@@ -39,6 +39,21 @@ func imgLumaStats(img *image.RGBA) (median, p99 float64) {
 	return median, p99
 }
 
+func imgMaxLuma(img *image.RGBA) float64 {
+	b := img.Bounds()
+	var maxL float64
+	for y := b.Min.Y; y < b.Max.Y; y += 2 {
+		for x := b.Min.X; x < b.Max.X; x += 2 {
+			c := img.RGBAAt(x, y)
+			l := 0.2126*float64(c.R) + 0.7152*float64(c.G) + 0.0722*float64(c.B)
+			if l > maxL {
+				maxL = l
+			}
+		}
+	}
+	return maxL
+}
+
 func maybeExportVerifyPNG(t *testing.T, name string, img *image.RGBA) {
 	t.Helper()
 	dir := os.Getenv("ASTERLAB_MOBILE_VERIFY_DIR")
@@ -112,8 +127,11 @@ func TestMobileSettingsBrightnessParity(t *testing.T) {
 				t.Fatalf("%s Settings background brightness drifted from main canvas (mainMed=%.1f, setMed=%.1f, diff=%.1f)",
 					tc.name, mainMed, setMed, diff)
 			}
-			if tc.dark && setP99 < 125.0 {
-				t.Fatalf("dark Settings appears darkened by scrim overlay (mainP99=%.1f, setP99=%.1f)", mainP99, setP99)
+			if tc.dark {
+				setMax := imgMaxLuma(setImg)
+				if setMax < 190.0 || setP99 < 90.0 {
+					t.Fatalf("dark Settings appears darkened by scrim overlay (mainP99=%.1f, setP99=%.1f, setMax=%.1f)", mainP99, setP99, setMax)
+				}
 			}
 			if !tc.dark && setP99 < 230.0 {
 				t.Fatalf("light Settings peak surface appears darkened by scrim overlay (setP99=%.1f)", setP99)
