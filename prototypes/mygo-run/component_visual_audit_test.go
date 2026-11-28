@@ -1141,12 +1141,6 @@ func TestStage4StorybookAndEnginesVisualAudit(t *testing.T) {
 		LiquidGlass:      true,
 		Density:          theme.DensityDefault,
 	}
-	a := &app{
-		shell:      sh,
-		vault:      v,
-		vaultIndex: vault.NewVaultIndex(v),
-		docStore:   vault.NewDocStore(v),
-	}
 	extraSections := storybook.BuildExtraSections()
 
 	// 1. Full Storybook: Tokens + Elevation + Motion (Light & Dark)
@@ -1302,12 +1296,6 @@ func TestStage5UnifiedEnginesAndCalendarVisualAudit(t *testing.T) {
 			{ID: exp1.RelPath, Title: exp1.Title, Date: "2026-11-24", FilePath: exp1.RelPath, Stage: shell.StageInProgress, StartHour: 9.5, DurationMin: 90},
 			{ID: exp2.RelPath, Title: exp2.Title, Date: "2026-11-28", FilePath: exp2.RelPath, Stage: shell.StageReady, StartHour: 14.0, DurationMin: 60},
 		},
-	}
-	a := &app{
-		shell:      sh,
-		vault:      v,
-		vaultIndex: vault.NewVaultIndex(v),
-		docStore:   vault.NewDocStore(v),
 	}
 	extraSections := storybook.BuildExtraSections()
 
@@ -1523,12 +1511,6 @@ func TestStage6EditorialStewardStorybookVisualAudit(t *testing.T) {
 		TodayDate:   "2026-11-25",
 		LiquidGlass: true,
 		Density:     theme.DensityDefault,
-	}
-	a := &app{
-		shell:      sh,
-		vault:      v,
-		vaultIndex: vault.NewVaultIndex(v),
-		docStore:   vault.NewDocStore(v),
 	}
 	extraSections := storybook.BuildExtraSections()
 
