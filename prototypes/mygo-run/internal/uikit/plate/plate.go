@@ -898,7 +898,14 @@ func View(c *ui.Context, props Props) {
 								if sc := btn.AnimateTo("wscale", targetScale, theme.MotionSnappy); sc > 0 && sc != 1.0 {
 									btn.Scale(sc, sc)
 								}
-								if badge != "" || (selected[id] && cellW >= 32) {
+								showBadge := badge != "" && (len([]rune(badge)) == 1 || wellGlyphFitsCircle(badge, func() float32 {
+									fp := float32(t.TextMeta) * 0.72
+									if cellW >= 40 {
+										fp = float32(t.TextMeta) * 0.86
+									}
+									return fp
+								}(), cellW))
+								if showBadge || (selected[id] && cellW >= 32) {
 									fontPx := float32(t.TextMeta) * 0.72
 									if cellW >= 40 {
 										fontPx = float32(t.TextMeta) * 0.86
@@ -907,7 +914,7 @@ func View(c *ui.Context, props Props) {
 									}
 									btn.Children(func() {
 										ui.Column(c).Fill().Center().Gap(1).Children(func() {
-											if badge != "" {
+											if showBadge {
 												ui.Text(c, badge).FontSize(fontPx).Bold().TextColor(ink).SingleLine()
 											}
 											if !props.Blind && assigned && well.Replicate > 0 && cellW >= 38 && props.ColorBy != "replicate" {
@@ -1241,13 +1248,13 @@ func View(c *ui.Context, props Props) {
 						p.Text(x+(cellW-fontPx*0.4)/2, y+(cellH-fontPx)*0.44, "!", fontPx, ink)
 					} else if !props.Blind && assigned {
 						badge := wellGlyphAdaptive(props, well, role, cellW)
-						if badge != "" {
-							fontPx := labelSize * 0.72
-							if cellW >= 40 {
-								fontPx = labelSize * 0.88
-							} else if len([]rune(badge)) == 1 {
-								fontPx = labelSize * 0.84
-							}
+						fontPx := labelSize * 0.72
+						if cellW >= 40 {
+							fontPx = labelSize * 0.88
+						} else if len([]rune(badge)) == 1 {
+							fontPx = labelSize * 0.84
+						}
+						if badge != "" && (len([]rune(badge)) == 1 || wellGlyphFitsCircle(badge, fontPx, cellW)) {
 							glyphW := estimatedBadgeWidth(badge, fontPx)
 							if maxW := cellW - 6; glyphW > maxW && maxW > 4 {
 								fontPx *= maxW / glyphW
@@ -1519,15 +1526,34 @@ func wellGlyph(props Props, well WellState, role string) string {
 	return wellGlyphAdaptive(props, well, role, 26)
 }
 
+func wellGlyphFitsCircle(glyph string, fontPx, cellW float32) bool {
+	if strings.TrimSpace(glyph) == "" || cellW <= 0 {
+		return false
+	}
+	return estimatedBadgeWidth(glyph, fontPx)*1.05 <= cellW*0.72
+}
+
 func wellGlyphAdaptive(props Props, well WellState, role string, cellW float32) string {
 	if rs := roleShort(role); rs != "" {
 		return rs
 	}
 	maxRunes := 3
+	baseFont := float32(12) * 0.72
 	if cellW >= 48 {
 		maxRunes = 7
+		baseFont = float32(12) * 0.86
 	} else if cellW >= 38 {
 		maxRunes = 6
+		baseFont = float32(12) * 0.86
+	}
+	fitOrEmpty := func(cand string) string {
+		if cand == "" {
+			return ""
+		}
+		if len([]rune(cand)) == 1 || wellGlyphFitsCircle(cand, baseFont, cellW) {
+			return cand
+		}
+		return ""
 	}
 	switch strings.ToLower(strings.TrimSpace(props.ColorBy)) {
 	case "replicate":
@@ -1536,25 +1562,25 @@ func wellGlyphAdaptive(props Props, well WellState, role string, cellW float32) 
 		}
 	case "sample":
 		if s := strings.TrimSpace(well.SampleID); s != "" {
-			return compactTag(s, maxRunes)
+			return fitOrEmpty(compactTag(s, maxRunes))
 		}
 	case "factor":
 		if props.FactorKey != "" && well.Factors != nil {
 			if v := strings.TrimSpace(well.Factors[props.FactorKey]); v != "" {
-				return compactTag(v, maxRunes)
+				return fitOrEmpty(compactTag(v, maxRunes))
 			}
 		}
 	default:
 		if cellW >= 38 {
 			if s := strings.TrimSpace(well.SampleID); s != "" {
-				return compactTag(s, maxRunes)
+				return fitOrEmpty(compactTag(s, maxRunes))
 			}
 			if well.Group != "" {
 				lbl := well.Group
 				if gl := strings.TrimSpace(props.GroupLabels[well.Group]); gl != "" {
 					lbl = gl
 				}
-				return compactTag(strings.TrimPrefix(lbl, "g-"), maxRunes)
+				return fitOrEmpty(compactTag(strings.TrimPrefix(lbl, "g-"), maxRunes))
 			}
 		}
 		if well.Replicate > 0 {

@@ -1327,19 +1327,38 @@ func (s *Shell) renderAppleWeekTimeGrid(c *ui.Context, tok theme.Tokens, cursor 
 		totalGridH := rowH * rowCount
 
 		ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			// UI-04: Virtualized single-canvas week hourly grid (O(1) layout nodes instead of
-			// 112 nested slot boxes) — eliminates hover lag completely and keeps the magnetic
-			// 30-minute timeline butter-smooth across all 7 weekday columns.
+			// UI-04: Virtualized single-canvas week hourly grid with quantized HandleInput —
+			// updates hover state only when the 5-min/30-min snapped line actually changes so
+			// horizontal pointer sweeps across columns cost zero full-window rebuilds.
 			axisBox := ui.Box(c.Key("wk-axis-canvas")).FillWidth().Height(totalGridH)
-			px, py, insideAxis := axisBox.PointerPosition()
-			if s.AnyModalOpen() {
-				s.weekHoverOn = false
-			} else if insideAxis && py >= 0 && py <= totalGridH {
-				s.weekHoverOn = true
-				s.weekHoverY = py
-			} else {
+			if s.AnyModalOpen() || !axisBox.Hovered() {
 				s.weekHoverOn = false
 			}
+			axisBox.HandleInput(func(ev ui.InputEvent) bool {
+				switch ev.Kind {
+				case ui.InputPointerDown:
+					s.weekHoverX = ev.X
+					s.weekHoverY = ev.Y
+					return false
+				case ui.InputPointerMove:
+					s.weekHoverX = ev.X
+					if s.AnyModalOpen() || ev.Y < 0 || ev.Y > totalGridH {
+						wasOn := s.weekHoverOn
+						s.weekHoverOn = false
+						return wasOn
+					}
+					nextMins, nextSnapped, _ := weekGridYToMinutes(ev.Y, rowH, startHr, endHr)
+					if s.weekHoverOn && nextMins == s.weekHoverMins && nextSnapped == s.weekHoverSnapped {
+						return false
+					}
+					s.weekHoverOn = true
+					s.weekHoverY = ev.Y
+					s.weekHoverMins = nextMins
+					s.weekHoverSnapped = nextSnapped
+					return true
+				}
+				return false
+			})
 
 			// Single GPU Draw pass for all 7 day columns, hour lines, time labels, and current-time line.
 			axisBox.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -1430,15 +1449,15 @@ func (s *Shell) renderAppleWeekTimeGrid(c *ui.Context, tok theme.Tokens, cursor 
 				})
 			})
 
-			if !s.AnyModalOpen() && axisBox.DoubleClicked() && px > gutterW {
+			if !s.AnyModalOpen() && axisBox.DoubleClicked() && s.weekHoverX > gutterW {
 				bounds := axisBox.LayoutBounds()
 				gridW := bounds.W - gutterW
 				if gridW > 0 {
-					dIdx := int((px - gutterW) / (gridW / 7.0))
+					dIdx := int((s.weekHoverX - gutterW) / (gridW / 7.0))
 					if dIdx >= 0 && dIdx < 7 {
 						ymd := days[dIdx].Format("2006-01-02")
 						s.SelectedDate = ymd
-						totalMins, _, _ := weekGridYToMinutes(py, rowH, startHr, endHr)
+						totalMins, _, _ := weekGridYToMinutes(s.weekHoverY, rowH, startHr, endHr)
 						startHHMM := fmt.Sprintf("%02d:%02d", totalMins/60, totalMins%60)
 						s.weekHoverOn = false
 						s.triggerCreateForDateTime(ymd, startHHMM)

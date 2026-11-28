@@ -255,9 +255,12 @@ type Shell struct {
 	calAnimDir      int
 	lastDayClickYMD string
 	lastDayClickAt  time.Time
-	weekHoverOn     bool
-	weekHoverY      float32
-	weekHoverDay    int
+	weekHoverOn      bool
+	weekHoverX       float32
+	weekHoverY       float32
+	weekHoverDay     int
+	weekHoverMins    int
+	weekHoverSnapped bool
 
 	ShowAllRuns          bool
 	OnContinue           func()

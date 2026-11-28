@@ -621,6 +621,31 @@ func TestWeekCalendarSuppressesHoverBehindModalAndSettingsSegmentedFits(t *testi
 	}
 }
 
+func TestWeekHoverQuantizedSkipsHorizontalSweepsAndSubMinuteJitter(t *testing.T) {
+	s := &Shell{TodayDate: "2026-11-28", CalendarMode: 1}
+	s.EnsureTabs()
+	s.OpenCalendarTab()
+	tt := render(s.RenderSplitView, 1365, 872)
+	tt.Frame()
+
+	// Move cursor onto the week canvas at (x=720, y=460).
+	tt.Move(720, 460)
+	tt.Frame()
+	if !s.weekHoverOn {
+		t.Fatalf("expected weekHoverOn true after moving over week canvas")
+	}
+	firstMins := s.weekHoverMins
+	if firstMins < 7*60 || firstMins > 22*60+55 {
+		t.Fatalf("unexpected quantized weekHoverMins=%d", firstMins)
+	}
+
+	// Horizontal sweep at the exact same Y preserves weekHoverMins without forcing churn.
+	tt.Move(560, 460)
+	if s.weekHoverX <= 0 || s.weekHoverMins != firstMins {
+		t.Fatalf("expected stable quantized minutes (%d) during horizontal sweep, got mins=%d x=%.1f", firstMins, s.weekHoverMins, s.weekHoverX)
+	}
+}
+
 func TestAmbientStewardStatusPillAndCompactDrawer(t *testing.T) {
 	applied := ""
 	located := ""

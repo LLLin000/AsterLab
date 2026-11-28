@@ -95,3 +95,33 @@ func TestPlateRecessedWellsAndNumericRollCounters(t *testing.T) {
 		}
 	}
 }
+
+func TestPlateWellGlyphFitsCircleSuppressesTruncatedGroupText(t *testing.T) {
+	props := Props{
+		GroupLabels: map[string]string{
+			"g-ctrl": "对照组",
+			"g-low":  "低剂量组",
+			"g-wt":   "WT",
+		},
+	}
+	for _, grp := range []string{"g-ctrl", "g-low"} {
+		w := WellState{Group: grp}
+		if got := wellGlyphAdaptive(props, w, "", 40); got != "" {
+			t.Fatalf("expected long CJK group %q to suppress glyph at 40px circle, got %q", grp, got)
+		}
+	}
+	// Short ASCII label "WT" and blank role "B" and replicate "#1" must fit cleanly.
+	if got := wellGlyphAdaptive(props, WellState{Group: "g-wt"}, "", 40); got != "WT" {
+		t.Fatalf("expected short ASCII label WT to fit 40px well, got %q", got)
+	}
+	if got := wellGlyphAdaptive(props, WellState{Group: "g-ctrl"}, "blank", 40); got != "B" {
+		t.Fatalf("expected blank role 'B' to always render, got %q", got)
+	}
+	if got := wellGlyphAdaptive(Props{ColorBy: "replicate"}, WellState{Replicate: 1}, "", 40); got != "#1" {
+		t.Fatalf("expected replicate '#1' to always render, got %q", got)
+	}
+	// Verify scaled font (1.2x -> 14.4*0.86 = 12.38px) rejects 3-4 CJK chars cleanly.
+	if wellGlyphFitsCircle("对照组", 14.4*0.86, 40) {
+		t.Fatalf("expected 对照组 not to fit 40px circle at 1.2x scale")
+	}
+}

@@ -274,7 +274,7 @@ func computeLivePreviewDecorationsFull(
 				}
 				if isMainStep {
 					// Scheme B Mainline Stage Header Pill: accent-tinted badge with 3px bold left stripe
-					pillW := estimateStepPillWidth(pillLabel, float32(tok.TextMeta)) + float32(tok.Spacing4)
+					pillW := estimateStepPillWidth(pillLabel, float32(tok.TextMeta)) + float32(tok.Spacing8)
 					repls = append(repls, editor.Replacement{
 						Start: lineStart,
 						End:   pillEnd,
@@ -298,7 +298,7 @@ func computeLivePreviewDecorationsFull(
 					})
 				} else {
 					// Scheme B2 Sub-Step Header Pill: crisp quiet muted number pill (continuous rail is drawn by container!)
-					pillW := estimateStepPillWidth(pillLabel, float32(tok.TextMeta)) - float32(tok.Spacing4)
+					pillW := estimateStepPillWidth(pillLabel, float32(tok.TextMeta))
 					repls = append(repls, editor.Replacement{
 						Start: lineStart,
 						End:   pillEnd,
@@ -1169,19 +1169,23 @@ func formatRelationChipLabel(ir InlineRelation, rr ResolvedRelation, hasResolved
 }
 
 func estimateStepPillWidth(label string, fontSize float32) float32 {
-	var w float32 = 24
+	// Include outer spacing, 3px left accent stripe, inner padding, and bold glyph advance
+	// so scaled UIs (1.2x/1.5x) never truncate "STEP 1" into "STE...".
+	w := fontSize*2.6 + 12
 	for _, r := range label {
 		switch {
 		case r > 0x7F:
-			w += fontSize * 1.02
+			w += fontSize * 1.06
 		case r == ' ':
 			w += fontSize * 0.42
+		case r >= 'A' && r <= 'Z':
+			w += fontSize * 0.78
 		default:
 			w += fontSize * 0.68
 		}
 	}
-	if w < 44 {
-		w = 44
+	if w < 52 {
+		w = 52
 	}
 	return w
 }
