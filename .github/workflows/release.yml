@@ -387,8 +387,46 @@ jobs:
           TAG="${{ needs.verify.outputs.tag }}"
           COMMIT="$(git rev-parse --short HEAD)"
           CHAN="$([[ '${{ needs.verify.outputs.prerelease }}' == 'true' ]] && echo 'prerelease' || echo 'stable')"
-          export VER TAG COMMIT CHAN
-          python3 -c 'import os, json, datetime; v=os.environ["VER"]; print(json.dumps({"version":v,"tag":os.environ["TAG"],"channel":os.environ["CHAN"],"commit":os.environ["COMMIT"],"builtAtUtc":datetime.datetime.now(datetime.timezone.utc).isoformat(),"assets":{"windowsSetup":f"AsterLab-MyGo-{v}-win-x64-setup.exe","windowsZip":f"AsterLab-MyGo-{v}-win-x64.zip","macosDmg":f"AsterLab-MyGo-{v}-macOS-universal.dmg","macosZip":f"AsterLab-MyGo-{v}-macOS-universal.zip","linuxDeb":f"AsterLab-MyGo-{v}-linux-amd64.deb","linuxTarX64":f"AsterLab-MyGo-{v}-linux-x64.tar.gz","linuxTarArm64":f"AsterLab-MyGo-{v}-linux-arm64.tar.gz","androidApk":f"AsterLab-MyGo-{v}-android-universal.apk","androidAab":f"AsterLab-MyGo-{v}-android-universal.aab","iosIpa":f"AsterLab-MyGo-{v}-ios-arm64.ipa","sums":"SHA256SUMS.txt"}}, indent=2))' > release/release-manifest.json
+          R2_PUB="${{ vars.R2_PUBLIC_URL || 'https://releases.asterlab.party' }}"
+          BASE_URL="${R2_PUB%/}/releases/${TAG}"
+          HTML_URL="https://github.com/${{ github.repository }}/releases/tag/${TAG}"
+          PREV_TAG="$(git tag --list 'v*' --sort=-v:refname | grep -Fxv "${TAG}" | head -n 1 || true)"
+          if [ -n "${PREV_TAG}" ]; then
+            NOTES="$(git log --no-merges --pretty=format:'- %s (%h)' "${PREV_TAG}..HEAD" | head -n 20 || true)"
+          else
+            NOTES="$(git log --no-merges --pretty=format:'- %s (%h)' -n 10 || true)"
+          fi
+          export VER TAG COMMIT CHAN BASE_URL HTML_URL NOTES
+          python3 -c 'import os, json, datetime; v=os.environ["VER"]; t=os.environ["TAG"]; print(json.dumps({"version":v,"tag":t,"name":f"AsterLab {t}","channel":os.environ["CHAN"],"commit":os.environ["COMMIT"],"builtAtUtc":datetime.datetime.now(datetime.timezone.utc).isoformat(),"baseUrl":os.environ["BASE_URL"],"htmlUrl":os.environ["HTML_URL"],"notes":os.environ["NOTES"],"assets":{"windowsSetup":f"AsterLab-MyGo-{v}-win-x64-setup.exe","windowsZip":f"AsterLab-MyGo-{v}-win-x64.zip","macosDmg":f"AsterLab-MyGo-{v}-macOS-universal.dmg","macosZip":f"AsterLab-MyGo-{v}-macOS-universal.zip","linuxDeb":f"AsterLab-MyGo-{v}-linux-amd64.deb","linuxTarX64":f"AsterLab-MyGo-{v}-linux-x64.tar.gz","linuxTarArm64":f"AsterLab-MyGo-{v}-linux-arm64.tar.gz","androidApk":f"AsterLab-MyGo-{v}-android-universal.apk","androidAab":f"AsterLab-MyGo-{v}-android-universal.aab","iosIpa":f"AsterLab-MyGo-{v}-ios-arm64.ipa","sums":"SHA256SUMS.txt"}}, indent=2, ensure_ascii=False))' > release/release-manifest.json
+      - name: Sync five-platform artifacts & static feeds to Cloudflare R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          CHAN: ${{ needs.verify.outputs.prerelease == 'true' && 'prerelease' || 'stable' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${AWS_ACCESS_KEY_ID}" ] || [ -z "${AWS_SECRET_ACCESS_KEY}" ] || [ -z "${R2_ENDPOINT}" ] || [ -z "${R2_BUCKET}" ]; then
+            echo "::notice::Cloudflare R2 credentials/vars not configured; skipping R2 mirror upload."
+            exit 0
+          fi
+          aws s3 cp release/ "s3://${R2_BUCKET}/releases/${TAG}/" \
+            --recursive \
+            --endpoint-url "${R2_ENDPOINT}" \
+            --cache-control "public, max-age=31536000, immutable"
+          aws s3 cp release/release-manifest.json "s3://${R2_BUCKET}/prerelease.json" \
+            --endpoint-url "${R2_ENDPOINT}" \
+            --content-type "application/json" \
+            --cache-control "public, max-age=60, must-revalidate"
+          if [ "${CHAN}" = "stable" ]; then
+            aws s3 cp release/release-manifest.json "s3://${R2_BUCKET}/stable.json" \
+              --endpoint-url "${R2_ENDPOINT}" \
+              --content-type "application/json" \
+              --cache-control "public, max-age=60, must-revalidate"
+          fi
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:

@@ -10,14 +10,22 @@ import (
 	"time"
 )
 
-// ReleaseManifest is an optional JSON sidecar published alongside releases for channel & kill-switch control.
+// ReleaseManifest is an optional JSON sidecar published alongside releases and hosted
+// as static channel feeds (stable.json / prerelease.json) on Cloudflare R2 CDN.
 type ReleaseManifest struct {
-	Version             string   `json:"version"`
-	Tag                 string   `json:"tag"`
-	Channel             string   `json:"channel"` // stable | prerelease
-	MinSupportedVersion string   `json:"minSupportedVersion,omitempty"`
-	YankedVersions      []string `json:"yankedVersions,omitempty"`
-	Notice              string   `json:"notice,omitempty"`
+	Version             string            `json:"version"`
+	Tag                 string            `json:"tag"`
+	Name                string            `json:"name,omitempty"`
+	Channel             string            `json:"channel"` // stable | prerelease
+	Commit              string            `json:"commit,omitempty"`
+	BuiltAtUTC          string            `json:"builtAtUtc,omitempty"`
+	BaseURL             string            `json:"baseUrl,omitempty"`
+	HTMLURL             string            `json:"htmlUrl,omitempty"`
+	Notes               string            `json:"notes,omitempty"`
+	Assets              map[string]string `json:"assets,omitempty"`
+	MinSupportedVersion string            `json:"minSupportedVersion,omitempty"`
+	YankedVersions      []string          `json:"yankedVersions,omitempty"`
+	Notice              string            `json:"notice,omitempty"`
 }
 
 // UpdateState tracks post-update boot verification so crash loops auto-rollback to .old binaries.
