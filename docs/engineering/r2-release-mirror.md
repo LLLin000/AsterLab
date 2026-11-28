@@ -40,6 +40,8 @@
 export AWS_ACCESS_KEY_ID="<你的 R2 Access Key ID>"
 export AWS_SECRET_ACCESS_KEY="<你的 R2 Secret Access Key>"
 export AWS_DEFAULT_REGION="auto"
+export AWS_REQUEST_CHECKSUM_CALCULATION="when_required"
+export AWS_RESPONSE_CHECKSUM_VALIDATION="when_required"
 R2_ENDPOINT="https://<account_id>.r2.cloudflarestorage.com"
 R2_BUCKET="asterlab-release"
 
