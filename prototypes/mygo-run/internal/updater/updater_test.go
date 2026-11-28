@@ -66,6 +66,11 @@ func TestCheckForUpdateAndAssetMatching(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	prevFeed := FeedBaseURL
+	FeedBaseURL = ""
+	defer func() { FeedBaseURL = prevFeed }()
+	t.Setenv("ASTERLAB_UPDATE_FEED_URL", "")
+
 	prevBase := APIBaseURL
 	APIBaseURL = srv.URL
 	defer func() { APIBaseURL = prevBase }()
@@ -133,6 +138,11 @@ func TestCheckForUpdateIgnoresNonAppModelBundleReleases(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	prevFeed := FeedBaseURL
+	FeedBaseURL = ""
+	defer func() { FeedBaseURL = prevFeed }()
+	t.Setenv("ASTERLAB_UPDATE_FEED_URL", "")
+
 	prevBase := APIBaseURL
 	APIBaseURL = srv.URL
 	defer func() { APIBaseURL = prevBase }()
@@ -143,6 +153,118 @@ func TestCheckForUpdateIgnoresNonAppModelBundleReleases(t *testing.T) {
 	}
 	if !res.HasUpdate || res.Latest == nil || res.Latest.TagName != "v0.1.13" {
 		t.Fatalf("expected v0.1.13 (ignoring nl-router-v1.3.0 and v9.9.9 non-app release), got %+v", res)
+	}
+}
+
+func TestCheckForUpdateStaticR2FeedPrimaryAndFallback(t *testing.T) {
+	t.Setenv("ASTERLAB_UPDATE_FEED_URL", "")
+
+	var ghHits int
+	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ghHits++
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"API rate limit exceeded"}`))
+	}))
+	defer ghSrv.Close()
+
+	prevBase := APIBaseURL
+	APIBaseURL = ghSrv.URL
+	defer func() { APIBaseURL = prevBase }()
+
+	var feedDown bool
+	var yankedTag string
+	var feedSrvURL string
+	feedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if feedDown {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		switch r.URL.Path {
+		case "/prerelease.json":
+			mf := ReleaseManifest{
+				Version: "0.1.15-unsigned",
+				Tag:     "v0.1.15",
+				Name:    "AsterLab v0.1.15",
+				Channel: "prerelease",
+				BaseURL: feedSrvURL + "/releases/v0.1.15",
+				Notes:   "- Static CDN release notes",
+				Assets: map[string]string{
+					"windowsZip":   "AsterLab-MyGo-0.1.15-unsigned-win-x64.zip",
+					"windowsSetup": "AsterLab-MyGo-0.1.15-unsigned-win-x64-setup.exe",
+					"macosDmg":     "AsterLab-MyGo-0.1.15-unsigned-macOS-universal.dmg",
+					"sums":         "SHA256SUMS.txt",
+				},
+			}
+			if yankedTag != "" {
+				mf.YankedVersions = []string{yankedTag}
+			}
+			_ = json.NewEncoder(w).Encode(mf)
+		case "/stable.json":
+			mf := ReleaseManifest{
+				Version: "0.1.14-unsigned",
+				Tag:     "v0.1.14",
+				Name:    "AsterLab v0.1.14",
+				Channel: "stable",
+				BaseURL: feedSrvURL + "/releases/v0.1.14",
+				Assets: map[string]string{
+					"windowsZip": "AsterLab-MyGo-0.1.14-unsigned-win-x64.zip",
+					"sums":       "SHA256SUMS.txt",
+				},
+			}
+			_ = json.NewEncoder(w).Encode(mf)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer feedSrv.Close()
+	feedSrvURL = feedSrv.URL
+
+	prevFeed := FeedBaseURL
+	FeedBaseURL = feedSrvURL
+	defer func() { FeedBaseURL = prevFeed }()
+
+	// Case A: prerelease channel uses static feed directly without touching GitHub API.
+	preRes, err := CheckForUpdate(context.Background(), "v0.1.14", true)
+	if err != nil {
+		t.Fatalf("CheckForUpdate static prerelease: %v", err)
+	}
+	if ghHits != 0 {
+		t.Fatalf("expected 0 GitHub API hits when static feed succeeds, got %d", ghHits)
+	}
+	if !preRes.HasUpdate || preRes.Latest == nil || preRes.Latest.TagName != "v0.1.15" {
+		t.Fatalf("expected v0.1.15 from static prerelease feed, got %+v", preRes)
+	}
+	if preRes.Latest.ZipURL != feedSrvURL+"/releases/v0.1.15/AsterLab-MyGo-0.1.15-unsigned-win-x64.zip" ||
+		preRes.Latest.SumsURL != feedSrvURL+"/releases/v0.1.15/SHA256SUMS.txt" ||
+		preRes.Latest.MacDmgURL != feedSrvURL+"/releases/v0.1.15/AsterLab-MyGo-0.1.15-unsigned-macOS-universal.dmg" {
+		t.Fatalf("unexpected resolved R2 asset URLs: %+v", preRes.Latest)
+	}
+
+	// Case B: stable channel ignores prerelease.json and selects v0.1.14.
+	stableRes, err := CheckForUpdate(context.Background(), "v0.1.13", false)
+	if err != nil {
+		t.Fatalf("CheckForUpdate static stable: %v", err)
+	}
+	if !stableRes.HasUpdate || stableRes.Latest == nil || stableRes.Latest.TagName != "v0.1.14" {
+		t.Fatalf("expected v0.1.14 from stable.json, got %+v", stableRes)
+	}
+
+	// Case C: yanked version suppresses update cleanly.
+	yankedTag = "v0.1.15"
+	yankedRes, err := CheckForUpdate(context.Background(), "v0.1.14", true)
+	if err != nil {
+		t.Fatalf("CheckForUpdate yanked: %v", err)
+	}
+	if yankedRes.HasUpdate || !strings.Contains(yankedRes.Summary, "撤回") {
+		t.Fatalf("expected yanked update suppression, got %+v", yankedRes)
+	}
+	yankedTag = ""
+
+	// Case D: static feed unavailable -> graceful fallback to GitHub API with clear Chinese 403 rate-limit hint.
+	feedDown = true
+	_, fbErr := CheckForUpdate(context.Background(), "v0.1.14", true)
+	if fbErr == nil || ghHits == 0 || !strings.Contains(fbErr.Error(), "限流") {
+		t.Fatalf("expected GitHub fallback rate-limit Chinese error, ghHits=%d err=%v", ghHits, fbErr)
 	}
 }
 

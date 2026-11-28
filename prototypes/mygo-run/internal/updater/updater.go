@@ -21,10 +21,11 @@ import (
 
 // Build-time injected metadata (set via -ldflags "-X ...").
 var (
-	Version    = "0.1.0-dev"
-	Commit     = "dev"
-	Repo       = "LLLin000/AsterLab"
-	APIBaseURL = "https://api.github.com"
+	Version     = "0.1.0-dev"
+	Commit      = "dev"
+	Repo        = "LLLin000/AsterLab"
+	FeedBaseURL = "https://releases.asterlab.party"
+	APIBaseURL  = "https://api.github.com"
 )
 
 // Status describes the lifecycle state of in-app update checking and installation.
@@ -288,12 +289,167 @@ func validateDownloadURL(raw string) error {
 	return fmt.Errorf("不安全的更新下载地址协议：%s", u.Scheme)
 }
 
-// CheckForUpdate queries GitHub Releases and selects the newest applicable release.
+func effectiveFeedBaseURL() string {
+	if env := strings.TrimSpace(os.Getenv("ASTERLAB_UPDATE_FEED_URL")); env != "" {
+		return strings.TrimRight(env, "/")
+	}
+	return strings.TrimRight(strings.TrimSpace(FeedBaseURL), "/")
+}
+
+func resolveAssetURL(baseURL, raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://") {
+		return raw
+	}
+	return strings.TrimRight(baseURL, "/") + "/" + strings.TrimLeft(raw, "/")
+}
+
+func fetchStaticManifest(ctx context.Context, client *http.Client, feedBase, channelFile, currentVersion string) (*ReleaseInfo, error) {
+	feedURL := strings.TrimRight(feedBase, "/") + "/" + strings.TrimLeft(channelFile, "/")
+	if err := validateDownloadURL(feedURL); err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, feedURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Cache-Control", "no-cache")
+	req.Header.Set("User-Agent", "AsterLab-Desktop/"+NormalizeVersion(currentVersion))
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+
+	var mf ReleaseManifest
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 512<<10)).Decode(&mf); err != nil {
+		return nil, err
+	}
+	tag := strings.TrimSpace(mf.Tag)
+	if tag == "" && strings.TrimSpace(mf.Version) != "" {
+		tag = "v" + NormalizeVersion(mf.Version)
+		mf.Tag = tag
+	}
+	if !parseSemver(tag).valid {
+		return nil, fmt.Errorf("invalid manifest tag %q", mf.Tag)
+	}
+
+	assetBase := strings.TrimRight(strings.TrimSpace(mf.BaseURL), "/")
+	if assetBase == "" {
+		assetBase = strings.TrimRight(feedBase, "/") + "/releases/" + tag
+	}
+	if err := validateDownloadURL(assetBase); err != nil {
+		return nil, err
+	}
+
+	name := strings.TrimSpace(mf.Name)
+	if name == "" {
+		name = "AsterLab " + tag
+	}
+	htmlURL := strings.TrimSpace(mf.HTMLURL)
+	if htmlURL == "" {
+		htmlURL = fmt.Sprintf("https://github.com/%s/releases/tag/%s", Repo, tag)
+	}
+	rel := &ReleaseInfo{
+		TagName:     tag,
+		Name:        name,
+		Body:        strings.TrimSpace(mf.Notes),
+		HTMLURL:     htmlURL,
+		Prerelease:  strings.EqualFold(strings.TrimSpace(mf.Channel), "prerelease"),
+		PublishedAt: strings.TrimSpace(mf.BuiltAtUTC),
+		Manifest:    &mf,
+	}
+	for _, entry := range mf.Assets {
+		dlURL := resolveAssetURL(assetBase, entry)
+		if dlURL == "" || validateDownloadURL(dlURL) != nil {
+			continue
+		}
+		fileName := filepath.Base(strings.SplitN(strings.SplitN(dlURL, "?", 2)[0], "#", 2)[0])
+		if fileName == "" || fileName == "." || fileName == "/" {
+			continue
+		}
+		rel.Assets = append(rel.Assets, ReleaseAsset{
+			Name:               fileName,
+			BrowserDownloadURL: dlURL,
+		})
+	}
+	populateMatchedAssets(rel)
+	if !hasMatchedClientAssets(rel) {
+		return nil, fmt.Errorf("static manifest %s has no client assets", tag)
+	}
+	return rel, nil
+}
+
+func checkStaticFeedUpdate(ctx context.Context, feedBase, currentVersion string, includePrerelease bool) (*ReleaseInfo, error) {
+	client := &http.Client{Timeout: 12 * time.Second}
+	channels := []string{"stable.json"}
+	if includePrerelease {
+		channels = []string{"prerelease.json", "stable.json"}
+	}
+	var best *ReleaseInfo
+	var lastErr error
+	for _, ch := range channels {
+		cand, err := fetchStaticManifest(ctx, client, feedBase, ch, currentVersion)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if best == nil || CompareVersions(cand.TagName, best.TagName) > 0 {
+			best = cand
+		}
+	}
+	if best == nil {
+		if lastErr != nil {
+			return nil, lastErr
+		}
+		return nil, fmt.Errorf("no release found in static feed")
+	}
+	return best, nil
+}
+
+func finalizeUpdateCheckResult(res CheckResult, best *ReleaseInfo, currentVersion string) CheckResult {
+	res.Latest = best
+	res.HasUpdate = CompareVersions(best.TagName, currentVersion) > 0
+	if res.HasUpdate && best.Manifest != nil {
+		for _, yanked := range best.Manifest.YankedVersions {
+			if CompareVersions(yanked, best.TagName) == 0 {
+				res.HasUpdate = false
+				res.Summary = fmt.Sprintf("版本 %s 已撤回推送，保持当前版本", best.TagName)
+				return res
+			}
+		}
+	}
+	if res.HasUpdate {
+		res.Summary = fmt.Sprintf("发现新版本 %s", best.TagName)
+	} else {
+		res.Summary = fmt.Sprintf("已是最新版本 (%s)", best.TagName)
+	}
+	return res
+}
+
+// CheckForUpdate queries the primary static CDN feed (if configured) and falls back to GitHub Releases.
 func CheckForUpdate(ctx context.Context, currentVersion string, includePrerelease bool) (CheckResult, error) {
 	if strings.TrimSpace(currentVersion) == "" {
 		currentVersion = Version
 	}
 	res := CheckResult{CurrentVersion: currentVersion}
+	if feedBase := effectiveFeedBaseURL(); feedBase != "" {
+		if best, err := checkStaticFeedUpdate(ctx, feedBase, currentVersion, includePrerelease); err == nil && best != nil {
+			return finalizeUpdateCheckResult(res, best, currentVersion), nil
+		}
+	}
+	return checkGitHubReleasesUpdate(ctx, res, currentVersion, includePrerelease)
+}
+
+func checkGitHubReleasesUpdate(ctx context.Context, res CheckResult, currentVersion string, includePrerelease bool) (CheckResult, error) {
 	base := strings.TrimRight(APIBaseURL, "/")
 	endpoint := fmt.Sprintf("%s/repos/%s/releases?per_page=25", base, Repo)
 	if err := validateDownloadURL(endpoint); err != nil {
@@ -314,7 +470,12 @@ func CheckForUpdate(ctx context.Context, currentVersion string, includePrereleas
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return res, fmt.Errorf("获取版本信息失败 (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		bodyStr := strings.TrimSpace(string(body))
+		if resp.StatusCode == http.StatusTooManyRequests ||
+			(resp.StatusCode == http.StatusForbidden && strings.Contains(strings.ToLower(bodyStr), "rate limit")) {
+			return res, fmt.Errorf("GitHub 更新接口匿名请求达到限流上限（HTTP %d），请稍后重试", resp.StatusCode)
+		}
+		return res, fmt.Errorf("获取版本信息失败 (HTTP %d): %s", resp.StatusCode, bodyStr)
 	}
 
 	var releases []ReleaseInfo
@@ -362,23 +523,7 @@ func CheckForUpdate(ctx context.Context, currentVersion string, includePrereleas
 			}
 		}
 	}
-	res.Latest = best
-	res.HasUpdate = CompareVersions(best.TagName, currentVersion) > 0
-	if res.HasUpdate && best.Manifest != nil {
-		for _, yanked := range best.Manifest.YankedVersions {
-			if CompareVersions(yanked, best.TagName) == 0 {
-				res.HasUpdate = false
-				res.Summary = fmt.Sprintf("版本 %s 已撤回推送，保持当前版本", best.TagName)
-				return res, nil
-			}
-		}
-	}
-	if res.HasUpdate {
-		res.Summary = fmt.Sprintf("发现新版本 %s", best.TagName)
-	} else {
-		res.Summary = fmt.Sprintf("已是最新版本 (%s)", best.TagName)
-	}
-	return res, nil
+	return finalizeUpdateCheckResult(res, best, currentVersion), nil
 }
 
 // ParseSHA256Sums parses SHA256SUMS.txt lines like "<HASH>  <filename> (<len> bytes)".
