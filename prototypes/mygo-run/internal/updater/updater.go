@@ -24,7 +24,7 @@ var (
 	Version     = "0.1.0-dev"
 	Commit      = "dev"
 	Repo        = "LLLin000/AsterLab"
-	FeedBaseURL = "https://releases.asterlab.party"
+	FeedBaseURL = "https://release.asterlab.party"
 	APIBaseURL  = "https://api.github.com"
 )
 
