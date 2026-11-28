@@ -876,6 +876,9 @@ func View(c *ui.Context, props Props) {
 								animFill := btn.AnimateColor("wfill", fill, theme.MotionSnappy)
 								animStroke := btn.AnimateColor("wstroke", strokeCol, theme.MotionSnappy)
 								btn.Background(animFill).Border(strokeW, animStroke)
+								if !assigned {
+									theme.ApplyRecessedWell(btn, t)
+								}
 								if isDishMatrix && cellW >= 24 {
 									innerRimCol := strokeCol.Alpha(0.45)
 									btn.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -895,7 +898,14 @@ func View(c *ui.Context, props Props) {
 								if sc := btn.AnimateTo("wscale", targetScale, theme.MotionSnappy); sc > 0 && sc != 1.0 {
 									btn.Scale(sc, sc)
 								}
-								if badge != "" || (selected[id] && cellW >= 32) {
+								showBadge := badge != "" && (len([]rune(badge)) == 1 || wellGlyphFitsCircle(badge, func() float32 {
+									fp := float32(t.TextMeta) * 0.72
+									if cellW >= 40 {
+										fp = float32(t.TextMeta) * 0.86
+									}
+									return fp
+								}(), cellW))
+								if showBadge || (selected[id] && cellW >= 32) {
 									fontPx := float32(t.TextMeta) * 0.72
 									if cellW >= 40 {
 										fontPx = float32(t.TextMeta) * 0.86
@@ -904,7 +914,7 @@ func View(c *ui.Context, props Props) {
 									}
 									btn.Children(func() {
 										ui.Column(c).Fill().Center().Gap(1).Children(func() {
-											if badge != "" {
+											if showBadge {
 												ui.Text(c, badge).FontSize(fontPx).Bold().TextColor(ink).SingleLine()
 											}
 											if !props.Blind && assigned && well.Replicate > 0 && cellW >= 38 && props.ColorBy != "replicate" {
@@ -1074,7 +1084,8 @@ func View(c *ui.Context, props Props) {
 			ui.Row(c).FillWidth().Height(float32(t.Spacing24)).Padding(0, float32(t.Spacing8)).
 				AlignItems(ui.Center).Gap(float32(t.Spacing12)).Children(func() {
 				allocText := fmt.Sprintf("%d / %d 孔已分配", len(props.Wells), rows*cols)
-				ui.Text(c, allocText).FontSize(labelSize).TextColor(t.TextMuted).FontFeatures("tnum").Shrink(0).SingleLine()
+				ui.Text(c, allocText).FontSize(labelSize).TextColor(t.TextMuted).FontFeatures("tnum").
+					ContentTransition(theme.NumericRoll(false)).Shrink(0).SingleLine()
 				ui.Box(c).Width(1).Height(float32(t.Spacing12)).Background(t.Border)
 				hoverText, hoverColor := "点击/框选或右键排板", t.TextMuted
 				if st.stickyHoverWell != "" {
@@ -1237,13 +1248,13 @@ func View(c *ui.Context, props Props) {
 						p.Text(x+(cellW-fontPx*0.4)/2, y+(cellH-fontPx)*0.44, "!", fontPx, ink)
 					} else if !props.Blind && assigned {
 						badge := wellGlyphAdaptive(props, well, role, cellW)
-						if badge != "" {
-							fontPx := labelSize * 0.72
-							if cellW >= 40 {
-								fontPx = labelSize * 0.88
-							} else if len([]rune(badge)) == 1 {
-								fontPx = labelSize * 0.84
-							}
+						fontPx := labelSize * 0.72
+						if cellW >= 40 {
+							fontPx = labelSize * 0.88
+						} else if len([]rune(badge)) == 1 {
+							fontPx = labelSize * 0.84
+						}
+						if badge != "" && (len([]rune(badge)) == 1 || wellGlyphFitsCircle(badge, fontPx, cellW)) {
 							glyphW := estimatedBadgeWidth(badge, fontPx)
 							if maxW := cellW - 6; glyphW > maxW && maxW > 4 {
 								fontPx *= maxW / glyphW
@@ -1305,13 +1316,16 @@ func View(c *ui.Context, props Props) {
 				for _, label := range legendOrder {
 					ui.Row(c).Gap(float32(t.Spacing4)).AlignItems(ui.Center).Children(func() {
 						ui.Box(c).Size(float32(t.Spacing8), float32(t.Spacing8)).Radius(float32(t.ControlRadius)).Background(legendColors[label])
-						ui.Text(c, fmt.Sprintf("%s %d", label, legendCounts[label])).FontSize(labelSize).TextColor(t.TextMuted).FontFeatures("tnum")
+						ui.Text(c, fmt.Sprintf("%s %d", label, legendCounts[label])).FontSize(labelSize).
+							TextColor(t.TextMuted).FontFeatures("tnum").ContentTransition(theme.NumericRoll(false))
 					})
 				}
 			})
 		}
 		if !mini && !props.HideFooter {
-			ui.Text(c, fmt.Sprintf("%d / %d 孔已分配 · 悬停查看分组与样本明细", len(props.Wells), rows*cols)).FontSize(labelSize).TextColor(t.TextMuted)
+			ui.Text(c, fmt.Sprintf("%d / %d 孔已分配 · 悬停查看分组与样本明细", len(props.Wells), rows*cols)).
+				FontSize(labelSize).TextColor(t.TextMuted).FontFeatures("tnum").
+				ContentTransition(theme.NumericRoll(false))
 		}
 	})
 }
@@ -1512,15 +1526,34 @@ func wellGlyph(props Props, well WellState, role string) string {
 	return wellGlyphAdaptive(props, well, role, 26)
 }
 
+func wellGlyphFitsCircle(glyph string, fontPx, cellW float32) bool {
+	if strings.TrimSpace(glyph) == "" || cellW <= 0 {
+		return false
+	}
+	return estimatedBadgeWidth(glyph, fontPx)*1.05 <= cellW*0.72
+}
+
 func wellGlyphAdaptive(props Props, well WellState, role string, cellW float32) string {
 	if rs := roleShort(role); rs != "" {
 		return rs
 	}
 	maxRunes := 3
+	baseFont := float32(12) * 0.72
 	if cellW >= 48 {
 		maxRunes = 7
+		baseFont = float32(12) * 0.86
 	} else if cellW >= 38 {
 		maxRunes = 6
+		baseFont = float32(12) * 0.86
+	}
+	fitOrEmpty := func(cand string) string {
+		if cand == "" {
+			return ""
+		}
+		if len([]rune(cand)) == 1 || wellGlyphFitsCircle(cand, baseFont, cellW) {
+			return cand
+		}
+		return ""
 	}
 	switch strings.ToLower(strings.TrimSpace(props.ColorBy)) {
 	case "replicate":
@@ -1529,25 +1562,25 @@ func wellGlyphAdaptive(props Props, well WellState, role string, cellW float32) 
 		}
 	case "sample":
 		if s := strings.TrimSpace(well.SampleID); s != "" {
-			return compactTag(s, maxRunes)
+			return fitOrEmpty(compactTag(s, maxRunes))
 		}
 	case "factor":
 		if props.FactorKey != "" && well.Factors != nil {
 			if v := strings.TrimSpace(well.Factors[props.FactorKey]); v != "" {
-				return compactTag(v, maxRunes)
+				return fitOrEmpty(compactTag(v, maxRunes))
 			}
 		}
 	default:
 		if cellW >= 38 {
 			if s := strings.TrimSpace(well.SampleID); s != "" {
-				return compactTag(s, maxRunes)
+				return fitOrEmpty(compactTag(s, maxRunes))
 			}
 			if well.Group != "" {
 				lbl := well.Group
 				if gl := strings.TrimSpace(props.GroupLabels[well.Group]); gl != "" {
 					lbl = gl
 				}
-				return compactTag(strings.TrimPrefix(lbl, "g-"), maxRunes)
+				return fitOrEmpty(compactTag(strings.TrimPrefix(lbl, "g-"), maxRunes))
 			}
 		}
 		if well.Replicate > 0 {
@@ -1723,15 +1756,26 @@ func RenderCompactSummaryCard(
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(float32(t.Spacing8)).Children(func() {
 			components.Badge(c, geomLabel, components.BadgeOptions{Tone: components.BadgeAccent})
 			ui.Text(c, fmt.Sprintf("已排 %d / %d 孔", assignedWells, totalWells)).
-				FontSize(float32(t.TextMeta)).FontFeatures("tnum").TextColor(t.TextMuted)
+				FontSize(float32(t.TextMeta)).FontFeatures("tnum").TextColor(t.TextMuted).
+				ContentTransition(theme.NumericRoll(false))
 			if len(selected) > 0 {
-				components.Badge(c, fmt.Sprintf("已选 %d 孔", len(selected)), components.BadgeOptions{Tone: components.BadgeNeutral})
+				ui.Row(c).Padding(float32(t.Spacing4)*0.5, float32(t.Spacing8)).
+					Radius(float32(t.PillRadius)).
+					Background(t.AccentSoftBg).
+					Border(1, t.BorderSelected).
+					AlignItems(ui.Center).Children(func() {
+					ui.Text(c, fmt.Sprintf("已选 %d 孔", len(selected))).
+						FontSize(float32(t.TextMeta)).Bold().FontFeatures("tnum").
+						TextColor(t.Accent).ContentTransition(theme.NumericRoll(false)).SingleLine()
+				})
 			}
 		})
 
 		// Proportional group color bar
-		ui.Row(c).FillWidth().Height(float32(t.Spacing12)).Radius(float32(t.ControlRadius)).
-			Clip().Background(t.Surface).Border(1, t.Border).Gap(0).Children(func() {
+		propBar := ui.Row(c).FillWidth().Height(float32(t.Spacing12)).Radius(float32(t.ControlRadius)).
+			Clip().Background(t.Surface).Border(1, t.Border).Gap(0)
+		theme.ApplyRecessedWell(propBar, t)
+		propBar.Children(func() {
 			sumCounts := 0
 			for _, item := range legend {
 				if item.Count > 0 {
@@ -1752,7 +1796,8 @@ func RenderCompactSummaryCard(
 						ui.Box(c).Size(float32(t.Spacing8), float32(t.Spacing8)).
 							Radius(float32(t.ControlRadius)).Background(item.Color)
 						ui.Text(c, fmt.Sprintf("%s (%d)", dispLbl, item.Count)).
-							FontSize(float32(t.TextMeta)).TextColor(t.TextMuted).FontFeatures("tnum")
+							FontSize(float32(t.TextMeta)).TextColor(t.TextMuted).FontFeatures("tnum").
+							ContentTransition(theme.NumericRoll(false))
 					})
 				}
 			})
@@ -1809,8 +1854,10 @@ func RenderTouchModeSelector(c *ui.Context, st *InteractionState, onClear func()
 	}
 
 	ui.Column(c).FillWidth().Gap(float32(t.Spacing8)).Children(func() {
-		ui.Row(c).FillWidth().Padding(float32(t.Spacing4)).Radius(float32(t.PanelRadius)).
-			Background(t.Elevated).Border(1, t.Border).Gap(float32(t.Spacing4)).Children(func() {
+		modeTrack := ui.Row(c).FillWidth().Padding(float32(t.Spacing4)).Radius(float32(t.PanelRadius)).
+			Background(t.Elevated).Border(1, t.Border).Gap(float32(t.Spacing4))
+		theme.ApplyRecessedWell(modeTrack, t)
+		modeTrack.Children(func() {
 			for _, m := range modes {
 				m := m
 				active := st.TouchMode == m.mode
@@ -1826,6 +1873,7 @@ func RenderTouchModeSelector(c *ui.Context, st *InteractionState, onClear func()
 					st.TouchMode = m.mode
 					mygo.Haptics.Selection()
 				})
+				theme.ApplyTactilePress(btn)
 				btn.Children(func() {
 					txt := ui.Text(c, m.label).FontSize(float32(t.TextMeta)).TextColor(fg).SingleLine()
 					if active {
@@ -1899,29 +1947,48 @@ func renderMobilePlateSheet(
 		}
 
 		ui.Column(c).FillWidth().Height(sheetBodyH).Padding(float32(t.Spacing12)).Gap(float32(t.Spacing8)).Children(func() {
-			// Header bar
+			// Header Row 1: Geometry title + well count + Done CTA (never clipped on narrow phones)
 			ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(float32(t.Spacing8)).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(float32(t.Spacing4)).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(float32(t.Spacing4)*0.5).Children(func() {
 					ui.Text(c, plateGeometryLabel(rows, cols, props.Topology)).
-						FontSize(float32(t.TextSection)).Bold().TextColor(t.Text).SingleLine()
+						FontSize(float32(t.TextSection)).Bold().TextColor(t.Text).SingleLine().Ellipsis("…")
 					sub := fmt.Sprintf("已排 %d / %d 孔 · 已选 %d 孔", len(props.Wells), rows*cols, len(props.SelectedIDs))
-					ui.Text(c, sub).FontSize(float32(t.TextMeta)).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+					ui.Text(c, sub).FontSize(float32(t.TextMeta)).FontFeatures("tnum").TextColor(t.TextMuted).
+						ContentTransition(theme.NumericRoll(false)).SingleLine().Ellipsis("…")
 				})
-				if components.IconButton(c, lucide.ZoomOut(), "缩小孔板", components.IconButtonCompact).Clicked() {
-					st.ZoomState.Scale = max(1, st.ZoomState.Scale-0.5)
-				}
-				ui.Text(c, fmt.Sprintf("%.0f%%", st.ZoomState.Scale*100)).
-					FontSize(float32(t.TextMeta)).FontFeatures("tnum").TextColor(t.TextMuted)
-				if components.IconButton(c, lucide.ZoomIn(), "放大孔板", components.IconButtonCompact).Clicked() {
-					st.ZoomState.Scale = min(maxZoom, st.ZoomState.Scale+0.5)
-				}
-				if components.Button(c, "重置", components.ButtonGhost).Clicked() {
-					st.ZoomState.Reset()
-				}
-				doneBtn := components.Button(c, "完成", components.ButtonPrimary).MinHeight(float32(t.ButtonHeight))
+				doneBtn := components.Button(c, "完成", components.ButtonPrimary).MinHeight(float32(t.Spacing32) + float32(t.Spacing8))
 				if doneBtn.Clicked() {
 					mygo.Haptics.Light()
 					st.MobileSheetOpen = false
+				}
+			})
+			// Header Row 2: Dedicated thumb-friendly Zoom Bar [- | 100% | + | 重置]
+			zoomTrack := ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Gap(float32(t.Spacing8)).
+				Padding(float32(t.Spacing4), float32(t.Spacing8)).
+				Radius(float32(t.ControlRadius)).Background(t.Elevated).Border(1, t.BorderSubtle)
+			theme.ApplyRecessedWell(zoomTrack, t)
+			zoomTrack.Children(func() {
+				zoomBtnH := float32(t.Spacing32) + float32(t.Spacing4)
+				zoomOutBtn := ui.ButtonBase(c.Key("plate-zoom-out")).Size(zoomBtnH, zoomBtnH).Radius(float32(t.ControlRadius)).Center().Label("缩小孔板")
+				zoomOutBtn.Children(func() {
+					ui.Icon(c, lucide.ZoomOut()).Size(float32(t.IconMd), float32(t.IconMd)).TextColor(t.Text)
+				})
+				if zoomOutBtn.Clicked() {
+					st.ZoomState.Scale = max(1, st.ZoomState.Scale-0.5)
+				}
+				ui.Text(c, fmt.Sprintf("%.0f%%", st.ZoomState.Scale*100)).
+					FontSize(float32(t.TextData)).Bold().FontFeatures("tnum").TextColor(t.Text).
+					ContentTransition(theme.NumericRoll(false)).
+					MinWidth(float32(t.Spacing48)).Center()
+				zoomInBtn := ui.ButtonBase(c.Key("plate-zoom-in")).Size(zoomBtnH, zoomBtnH).Radius(float32(t.ControlRadius)).Center().Label("放大孔板")
+				zoomInBtn.Children(func() {
+					ui.Icon(c, lucide.ZoomIn()).Size(float32(t.IconMd), float32(t.IconMd)).TextColor(t.Text)
+				})
+				if zoomInBtn.Clicked() {
+					st.ZoomState.Scale = min(maxZoom, st.ZoomState.Scale+0.5)
+				}
+				if components.Button(c, "重置", components.ButtonGhost).MinHeight(zoomBtnH).Clicked() {
+					st.ZoomState.Reset()
 				}
 			})
 
@@ -1955,7 +2022,11 @@ func renderMobilePlateSheet(
 
 			// Thumb-friendly group assignment bar
 			if props.Interactive {
-				ui.ScrollHorizontal(c).FillWidth().Children(func() {
+				grpScroll := ui.ScrollHorizontal(c.Key("pl-sheet-grp-scroll")).FillWidth()
+				grpScrollSt := ui.Local(grpScroll, "scroll-st", func() ui.ScrollState { return ui.ScrollState{} })
+				grpScroll.TrackScroll(grpScrollSt)
+				theme.ApplyEdgeFadeX(grpScroll, t, grpScrollSt.X > 2, grpScrollSt.MaxX > 2 && grpScrollSt.X < grpScrollSt.MaxX-2)
+				grpScroll.Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(float32(t.Spacing8)).Children(func() {
 						seenGrp := map[string]bool{}
 						var groupIDs []string

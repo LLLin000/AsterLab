@@ -53,6 +53,86 @@ var (
 		Oklab:    true,
 	}
 
+	// Mobile Motion System tokens (Spatial vs Effects dual-track).
+	baseMotionTouchPress = ui.Animation{
+		Duration: 90 * time.Millisecond,
+		Ease:     ui.EaseOut,
+		Oklab:    true,
+	}
+	baseMotionEffect = ui.Animation{
+		Duration:  180 * time.Millisecond,
+		Ease:      ui.EaseOut,
+		Oklab:     true,
+		NonMotion: true,
+	}
+	baseMotionInline = ui.Animation{
+		Spring: ui.SpringOptions{
+			Duration: 260 * time.Millisecond,
+			Bounce:   0,
+		},
+		Oklab: true,
+	}
+	baseMotionDrawer = ui.Animation{
+		Spring: ui.SpringOptions{
+			Duration: 300 * time.Millisecond,
+			Bounce:   0,
+		},
+		Oklab: true,
+	}
+	baseMotionPagePush = ui.Animation{
+		Spring: ui.SpringOptions{
+			Duration: 330 * time.Millisecond,
+			Bounce:   0,
+		},
+		Oklab: true,
+	}
+	baseMotionSheet = ui.Animation{
+		Spring: ui.SpringOptions{
+			Duration: 340 * time.Millisecond,
+			Bounce:   0.04,
+		},
+		Oklab: true,
+	}
+
+	// Spatial Emergence Motion tokens (frequency-aware & calibrated per surface distance).
+	baseMotionQuickPalette = ui.Animation{
+		Duration: 95 * time.Millisecond,
+		Ease:     ui.EaseOut,
+		Oklab:    true,
+	}
+	baseMotionPopover = ui.Animation{
+		Spring: ui.SpringOptions{
+			Duration: 150 * time.Millisecond,
+			Bounce:   0,
+		},
+		Oklab: true,
+	}
+	baseMotionModal = ui.Animation{
+		Spring: ui.SpringOptions{
+			Duration: 190 * time.Millisecond,
+			Bounce:   0.02,
+		},
+		Oklab: true,
+	}
+	baseMotionLightbox = ui.Animation{
+		Spring: ui.SpringOptions{
+			Duration: 220 * time.Millisecond,
+			Bounce:   0,
+		},
+		Oklab: true,
+	}
+	baseMotionSheetBackdrop = ui.Animation{
+		Spring: ui.SpringOptions{
+			Duration: 340 * time.Millisecond,
+			Bounce:   0,
+		},
+		Oklab: true,
+	}
+
+	// SheetBackdropScale is the background canvas depth-recede scale when a mobile
+	// bottom sheet rises over the workspace.
+	SheetBackdropScale = float32(0.94)
+
 	// MotionInstant drives high-frequency hover/tab color snaps per the frequency-tiered motion law.
 	MotionInstant = baseMotionInstant
 
@@ -72,6 +152,39 @@ var (
 
 	// MotionHero drives spatial continuity across larger distances (figure & plate lightbox zoom).
 	MotionHero = baseMotionHero
+
+	// MotionTouchPress drives mobile 90ms :active press feedback.
+	MotionTouchPress = baseMotionTouchPress
+
+	// MotionEffect drives pure opacity/scrim/color transitions (zero spatial overshoot, NonMotion).
+	MotionEffect = baseMotionEffect
+
+	// MotionInline drives mobile compact inline accordions and dock <-> edit bar crossfades.
+	MotionInline = baseMotionInline
+
+	// MotionDrawer drives symmetric 1:1 mobile drawer open/close settle springs.
+	MotionDrawer = baseMotionDrawer
+
+	// MotionPagePush drives full-screen mobile page push/pop transitions.
+	MotionPagePush = baseMotionPagePush
+
+	// MotionSheet drives mobile bottom sheets and tab overview spatial scaling.
+	MotionSheet = baseMotionSheet
+
+	// MotionQuickPalette drives ultra-snappy ~95ms ease-out emergence for high-frequency Ctrl+K / Search.
+	MotionQuickPalette = baseMotionQuickPalette
+
+	// MotionPopover drives crisp ~150ms critically damped anchored popover & menu emergence.
+	MotionPopover = baseMotionPopover
+
+	// MotionModal drives smooth ~190ms modal/dialog spring emergence.
+	MotionModal = baseMotionModal
+
+	// MotionLightbox drives calm ~220ms darkroom lightbox image emergence.
+	MotionLightbox = baseMotionLightbox
+
+	// MotionSheetBackdrop drives synchronized ~340ms background canvas depth-recede when a sheet rises.
+	MotionSheetBackdrop = baseMotionSheetBackdrop
 )
 
 func applyMotionPreference(reduce bool) {
@@ -81,6 +194,16 @@ func applyMotionPreference(reduce bool) {
 		MotionSnappy = instantMotion
 		MotionFluid = instantMotion
 		MotionHero = instantMotion
+		MotionTouchPress = instantMotion
+		MotionInline = instantMotion
+		MotionDrawer = instantMotion
+		MotionPagePush = instantMotion
+		MotionSheet = instantMotion
+		MotionQuickPalette = instantMotion
+		MotionPopover = instantMotion
+		MotionModal = instantMotion
+		MotionLightbox = instantMotion
+		MotionSheetBackdrop = instantMotion
 		return
 	}
 	MotionInstant = baseMotionInstant
@@ -88,6 +211,17 @@ func applyMotionPreference(reduce bool) {
 	MotionSnappy = baseMotionSnappy
 	MotionFluid = baseMotionFluid
 	MotionHero = baseMotionHero
+	MotionTouchPress = baseMotionTouchPress
+	MotionEffect = baseMotionEffect
+	MotionInline = baseMotionInline
+	MotionDrawer = baseMotionDrawer
+	MotionPagePush = baseMotionPagePush
+	MotionSheet = baseMotionSheet
+	MotionQuickPalette = baseMotionQuickPalette
+	MotionPopover = baseMotionPopover
+	MotionModal = baseMotionModal
+	MotionLightbox = baseMotionLightbox
+	MotionSheetBackdrop = baseMotionSheetBackdrop
 }
 
 // ReducedMotionEnabled reports whether in-app reduced motion is active.
@@ -132,6 +266,105 @@ func DialogSurfaceTransition() ui.ElementTransition {
 	}
 }
 
+func reducedFadeTransition(exit time.Duration, anim *ui.Animation) ui.ElementTransition {
+	return ui.ElementTransition{
+		Animation:    anim,
+		ExitDuration: exit,
+		ExitEase:     ui.EaseOut,
+		Enter:        &ui.Motion{Opacity: 0},
+		Exit:         &ui.Motion{Opacity: 0},
+	}
+}
+
+// QuickPaletteTransition drives ultra-snappy ~95ms emergence for high-frequency
+// Ctrl+K command palette and global search overlays with zero cognitive tax.
+func QuickPaletteTransition() ui.ElementTransition {
+	if ReducedMotionEnabled() {
+		return reducedFadeTransition(75*time.Millisecond, &MotionMicroFade)
+	}
+	return ui.ElementTransition{
+		Animation:    &MotionQuickPalette,
+		ExitDuration: 75 * time.Millisecond,
+		ExitEase:     ui.EaseOut,
+		Enter:        &ui.Motion{Opacity: 0, Scale: 0.98, Y: -4},
+		Exit:         &ui.Motion{Opacity: 0, Scale: 0.99, Y: -2},
+	}
+}
+
+// AnchoredPopoverTransition drives crisp ~150ms anchored emergence with 6px directional
+// slide (automatically mirrored via Flip when flipped above an anchor) and 0.96 -> 1.0 scale.
+func AnchoredPopoverTransition() ui.ElementTransition {
+	if ReducedMotionEnabled() {
+		return reducedFadeTransition(80*time.Millisecond, &MotionMicroFade)
+	}
+	return ui.ElementTransition{
+		Animation:    &MotionPopover,
+		ExitDuration: 105 * time.Millisecond,
+		ExitEase:     ui.EaseOut,
+		Enter:        &ui.Motion{Opacity: 0, Scale: 0.96, Y: -6, Flip: true},
+		Exit:         &ui.Motion{Opacity: 0, Scale: 0.98, Y: -4, Flip: true},
+	}
+}
+
+// ModalDialogTransition drives smooth ~190ms modal/dialog spring emergence (0.96 -> 1.0).
+func ModalDialogTransition() ui.ElementTransition {
+	if ReducedMotionEnabled() {
+		return reducedFadeTransition(90*time.Millisecond, &MotionMicroFade)
+	}
+	return ui.ElementTransition{
+		Animation:    &MotionModal,
+		ExitDuration: 120 * time.Millisecond,
+		ExitEase:     ui.EaseOut,
+		Enter:        &ui.Motion{Opacity: 0, Scale: 0.96, Y: 6},
+		Exit:         &ui.Motion{Opacity: 0, Scale: 0.98, Y: 4},
+	}
+}
+
+// DarkroomLightboxTransition drives calm ~220ms darkroom fade + 0.93 -> 1.0 image scale-in.
+func DarkroomLightboxTransition() ui.ElementTransition {
+	if ReducedMotionEnabled() {
+		return reducedFadeTransition(120*time.Millisecond, &MotionEffect)
+	}
+	return ui.ElementTransition{
+		Animation:    &MotionLightbox,
+		ExitDuration: 150 * time.Millisecond,
+		ExitEase:     ui.EaseOut,
+		Enter:        &ui.Motion{Opacity: 0, Scale: 0.93},
+		Exit:         &ui.Motion{Opacity: 0, Scale: 0.95},
+	}
+}
+
+// ContactSheetCardTransition drives crisp ~150ms thumbnail/card emergence in the Contact-Sheet Lab Gallery.
+func ContactSheetCardTransition() ui.ElementTransition {
+	if ReducedMotionEnabled() {
+		return reducedFadeTransition(80*time.Millisecond, &MotionMicroFade)
+	}
+	return ui.ElementTransition{
+		Animation:    &MotionPopover,
+		ExitDuration: 100 * time.Millisecond,
+		ExitEase:     ui.EaseOut,
+		Enter:        &ui.Motion{Opacity: 0, Scale: 0.96},
+		Exit:         &ui.Motion{Opacity: 0, Scale: 0.97},
+	}
+}
+
+// ApplySheetBackdropDepth scales the underlying canvas subtly to SheetBackdropScale (0.94)
+// while a mobile bottom sheet is open, creating layered spatial depth.
+func ApplySheetBackdropDepth(elem ui.Element, sheetOpen bool) ui.Element {
+	if ReducedMotionEnabled() {
+		return elem
+	}
+	target := float32(1.0)
+	if sheetOpen {
+		target = SheetBackdropScale
+	}
+	s := elem.AnimateTo("sheet-backdrop-depth", target, MotionSheetBackdrop)
+	if s > 0 && s != 1.0 {
+		elem.Scale(s, s)
+	}
+	return elem
+}
+
 // SharedPillTransition creates a magnetic shared-geometry transition (`layoutId` / `matchedGeometryEffect`)
 // for active tab indicators, command palette cursor highlight, and plate layer pills.
 func SharedPillTransition(matchKey any) ui.ElementTransition {
@@ -161,6 +394,73 @@ func HeroFlyTransition(matchKey any) ui.ElementTransition {
 		Fly:          true,
 		ScaleContent: true,
 		Animation:    &MotionHero,
+	}
+}
+
+// MobilePagePushTransition pushes full-screen mobile overlay views in from the trailing
+// edge with a critically damped MotionPagePush spring and exits swiftly in 200ms.
+func MobilePagePushTransition() ui.ElementTransition {
+	return ui.ElementTransition{
+		Animation:    &MotionPagePush,
+		ExitDuration: 200 * time.Millisecond,
+		ExitEase:     ui.EaseOut,
+		Enter:        &ui.Motion{XPercent: 1.0, Opacity: 1},
+		Exit:         &ui.Motion{XPercent: 1.0, Opacity: 1},
+	}
+}
+
+// MobileOverlayFadeTransition drives pure scrim/backdrop opacity without spatial overshoot.
+func MobileOverlayFadeTransition() ui.ElementTransition {
+	return ui.ElementTransition{
+		Animation:    &MotionEffect,
+		ExitDuration: 150 * time.Millisecond,
+		ExitEase:     ui.EaseOut,
+		Enter:        &ui.Motion{Opacity: 0},
+		Exit:         &ui.Motion{Opacity: 0},
+	}
+}
+
+// MobileTabOverviewTransition scales the mobile tab switcher cleanly into view.
+func MobileTabOverviewTransition() ui.ElementTransition {
+	return ui.ElementTransition{
+		Animation:    &MotionSheet,
+		ExitDuration: 180 * time.Millisecond,
+		ExitEase:     ui.EaseOut,
+		Enter:        &ui.Motion{Opacity: 0, Scale: 0.94},
+		Exit:         &ui.Motion{Opacity: 0, Scale: 0.96},
+	}
+}
+
+// MobileInlineAccordionTransition collapses/expands inline mobile footnotes cleanly.
+func MobileInlineAccordionTransition() ui.ElementTransition {
+	return ui.ElementTransition{
+		Animation:    &MotionInline,
+		ExitDuration: 170 * time.Millisecond,
+		ExitEase:     ui.EaseOut,
+		Enter:        &ui.Motion{Collapse: true, Opacity: 0, Y: -4},
+		Exit:         &ui.Motion{Collapse: true, Opacity: 0, Y: -4},
+	}
+}
+
+// MobileComposerCardTransition lifts keyboard-docked mobile floating composers cleanly.
+func MobileComposerCardTransition() ui.ElementTransition {
+	return ui.ElementTransition{
+		Animation:    &MotionInline,
+		ExitDuration: 160 * time.Millisecond,
+		ExitEase:     ui.EaseOut,
+		Enter:        &ui.Motion{Opacity: 0, Y: 14, Scale: 0.97},
+		Exit:         &ui.Motion{Opacity: 0, Y: 10, Scale: 0.98},
+	}
+}
+
+// MobileDockCrossfadeTransition crossfades between Navigation Dock and Keyboard Edit Toolbar.
+func MobileDockCrossfadeTransition() ui.ElementTransition {
+	return ui.ElementTransition{
+		Animation:    &MotionInline,
+		ExitDuration: 140 * time.Millisecond,
+		ExitEase:     ui.EaseOut,
+		Enter:        &ui.Motion{Opacity: 0, Y: 8},
+		Exit:         &ui.Motion{Opacity: 0, Y: 6},
 	}
 }
 
@@ -217,4 +517,103 @@ func ApplyNudge(elem ui.Element, seq int) ui.Element {
 		elem.Translate(dx, 0)
 	}
 	return elem
+}
+
+// ApplyTopLitBorder applies a studio top-lit border gradient on dark surfaces
+// (bright SpecularRimTop fading through Border to a subtle SpecularRimBottom)
+// and a crisp Border in light mode.
+func ApplyTopLitBorder(el ui.Element, tok Tokens, width float32) ui.Element {
+	if width <= 0 {
+		return el
+	}
+	if !tok.Dark {
+		return el.Border(width, tok.Border)
+	}
+	return el.Border(width, tok.Border).BorderLinearGradient(ui.LinearGradient{
+		Angle: 180,
+		Stops: []ui.GradientStop{
+			{Color: tok.SpecularRimTop, At: 0},
+			{Color: tok.Border, At: 0.35},
+			{Color: tok.SpecularRimBottom, At: 1},
+		},
+	})
+}
+
+func applyEdgeFade(el ui.Element, tok Tokens, angle, feather float32, startFade, endFade bool) ui.Element {
+	if !startFade && !endFade {
+		return el
+	}
+	solid := tok.MaskSolid
+	if solid.A == 0 {
+		solid = ui.RGB(0, 0, 0)
+	}
+	stops := make([]ui.GradientStop, 0, 4)
+	if startFade {
+		stops = append(stops,
+			ui.GradientStop{Color: ui.Transparent, At: 0},
+			ui.GradientStop{Color: solid, At: feather},
+		)
+	} else {
+		stops = append(stops, ui.GradientStop{Color: solid, At: 0})
+	}
+	if endFade {
+		stops = append(stops,
+			ui.GradientStop{Color: solid, At: 1 - feather},
+			ui.GradientStop{Color: ui.Transparent, At: 1},
+		)
+	} else {
+		stops = append(stops, ui.GradientStop{Color: solid, At: 1})
+	}
+	return el.MaskLinearGradient(ui.LinearGradient{
+		Angle: angle,
+		Stops: stops,
+	})
+}
+
+// ApplyEdgeFadeX applies horizontal alpha mask feathering (8% on enabled edges)
+// for scrollable strips, tab bars, and horizontal ribbons without literal color hexes.
+func ApplyEdgeFadeX(el ui.Element, tok Tokens, leftFade, rightFade bool) ui.Element {
+	return applyEdgeFade(el, tok, 90, 0.08, leftFade, rightFade)
+}
+
+// ApplyEdgeFadeY applies vertical alpha mask feathering (6% on enabled edges)
+// for scrollable lists and drawers without literal color hexes.
+func ApplyEdgeFadeY(el ui.Element, tok Tokens, topFade, bottomFade bool) ui.Element {
+	return applyEdgeFade(el, tok, 180, 0.06, topFade, bottomFade)
+}
+
+// ApplyRecessedWell imparts tactile recessed inner depth to segmented tracks,
+// keycaps, empty wells, and inputs using tok.InsetShadow (plus a subtle bottom
+// catch-light in dark mode).
+func ApplyRecessedWell(el ui.Element, tok Tokens) ui.Element {
+	el.InsetShadow(0, 1, 2, 0, tok.InsetShadow)
+	if tok.Dark {
+		el.InsetShadow(0, -1, 0, 0, tok.SpecularRimBottom)
+	}
+	return el
+}
+
+// ApplyParentParallaxRecede implements directional motion for push-style child
+// views: when childOpen is true (and ReduceMotion is off), the parent canvas
+// smoothly shifts left by 48px using MotionPagePush and dims to 0.86 opacity
+// via MotionEffect, springing back cleanly to (0, 1.0) on close.
+func ApplyParentParallaxRecede(el ui.Element, childOpen bool) ui.Element {
+	if ReducedMotionEnabled() {
+		return el
+	}
+	targetX := float32(0)
+	targetOpacity := float32(1.0)
+	if childOpen {
+		targetX = -48
+		targetOpacity = 0.86
+	}
+	dx := el.AnimateTo("parent-parallax-x", targetX, MotionPagePush)
+	if dx != 0 {
+		el.Translate(dx, 0)
+	}
+	op := el.AnimateTo("parent-parallax-opacity", targetOpacity, MotionEffect)
+	if op > 0 && op < 1.0 {
+		el.Opacity(op)
+	}
+	return el
 }

@@ -88,15 +88,42 @@ func (s *Shell) activeDrawerContext() drawerContextKind {
 	return drawerCtxDocument
 }
 
-func (s *Shell) drawerTabsForContext(ctx drawerContextKind) (shortLabels, fullTitles []string) {
+type rightDrawerTabSpec struct {
+	short string
+	title string
+	icon  *ui.SVG
+}
+
+func (s *Shell) drawerTabSpecsForContext(ctx drawerContextKind) []rightDrawerTabSpec {
 	switch ctx {
 	case drawerCtxCalendar:
-		return []string{"日程概览", "速算计时"}, []string{"日程概览", "速算与计时"}
+		return []rightDrawerTabSpec{
+			{short: "日程概览", title: "日程概览", icon: lucide.CalendarDays()},
+			{short: "速算计时", title: "速算与计时", icon: lucide.Calculator()},
+		}
 	case drawerCtxPantry:
-		return []string{"库存概览", "速算计时"}, []string{"试剂库存概览", "速算与计时"}
+		return []rightDrawerTabSpec{
+			{short: "库存概览", title: "试剂库存概览", icon: lucide.Package()},
+			{short: "速算计时", title: "速算与计时", icon: lucide.Calculator()},
+		}
 	default:
-		return []string{"大纲", "速算计时", "关联体检"}, []string{"步骤大纲", "速算与计时", "关联与诊断"}
+		return []rightDrawerTabSpec{
+			{short: "大纲", title: "步骤大纲", icon: lucide.ListTree()},
+			{short: "速算计时", title: "速算与计时", icon: lucide.Calculator()},
+			{short: "关联体检", title: "关联与诊断", icon: lucide.Link2()},
+		}
 	}
+}
+
+func (s *Shell) drawerTabsForContext(ctx drawerContextKind) (shortLabels, fullTitles []string) {
+	specs := s.drawerTabSpecsForContext(ctx)
+	shortLabels = make([]string, len(specs))
+	fullTitles = make([]string, len(specs))
+	for i, sp := range specs {
+		shortLabels[i] = sp.short
+		fullTitles[i] = sp.title
+	}
+	return shortLabels, fullTitles
 }
 
 func (s *Shell) rightDrawerHeader(c *ui.Context) {
@@ -121,7 +148,7 @@ func (s *Shell) rightDrawer(c *ui.Context) {
 	}
 
 	var topInset float32
-	if s.window != nil {
+	if s.window != nil && !s.IsMobileLayout(c) {
 		topInset = sidebar.HeaderHeight(c)
 	}
 
@@ -131,19 +158,21 @@ func (s *Shell) rightDrawer(c *ui.Context) {
 	}
 	drawerCol.Children(func() {
 		ui.Row(c).FillWidth().Padding(float32(tok.Spacing8), float32(tok.Spacing12)).Children(func() {
-			ui.Row(c).FillWidth().Padding(float32(tok.Spacing4)).
+			tabTrack := ui.Row(c).FillWidth().Padding(float32(tok.Spacing4)).
 				Radius(float32(tok.ControlRadius)).Background(tok.Elevated).
-				Gap(float32(tok.Spacing4)).AlignItems(ui.Center).Children(func() {
+				Gap(float32(tok.Spacing4)).AlignItems(ui.Center)
+			theme.ApplyRecessedWell(tabTrack, tok)
+			tabTrack.Children(func() {
 				for idx, lbl := range shortLabels {
 					idx, lbl := idx, lbl
 					active := s.RightTab == idx
 					btn := ui.ButtonBase(c.Key(fmt.Sprintf("rd-tab-%d-%d", ctx, idx))).
 						Grow(1).MinWidth(0).Center().
 						Padding(float32(tok.Spacing4), float32(tok.Spacing4)).
-						Radius(float32(tok.ControlRadius)).Label(ariaLabels[idx])
+						Radius(tok.InnerControlRadius(tok.Spacing4)).Label(ariaLabels[idx])
 					fg := tok.TextMuted
 					if active {
-						btn.Background(tok.Surface).Border(1, tok.Border.Alpha(0.75))
+						btn.Background(tok.Surface).Border(1, tok.BorderSubtle)
 						fg = tok.Text
 					} else if btn.Hovered() {
 						btn.Background(tok.GhostHover)
@@ -159,33 +188,42 @@ func (s *Shell) rightDrawer(c *ui.Context) {
 			})
 		})
 		ui.Box(c).FillWidth().Height(1).Background(tok.BorderSubtle)
+		s.rightDrawerBodyOnly(c, tok)
+	})
+}
 
-		ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).Gap(float32(tok.Spacing8)).Children(func() {
-				switch ctx {
-				case drawerCtxCalendar:
-					if s.RightTab == 0 {
-						s.renderDrawerCalendarSummary(c, tok)
-					} else {
-						s.renderDrawerTimerAndCalc(c, tok)
-					}
-				case drawerCtxPantry:
-					if s.RightTab == 0 {
-						s.renderDrawerPantrySummary(c, tok)
-					} else {
-						s.renderDrawerTimerAndCalc(c, tok)
-					}
-				default:
-					switch s.RightTab {
-					case 0:
-						s.renderDrawerOutline(c, tok)
-					case 1:
-						s.renderDrawerTimerAndCalc(c, tok)
-					case 2:
-						s.renderDrawerLinksAndDiagnostics(c, tok)
-					}
+func (s *Shell) rightDrawerBodyOnly(c *ui.Context, tok theme.Tokens) {
+	s.ensureRightDrawerDefaults()
+	ctx := s.activeDrawerContext()
+	specs := s.drawerTabSpecsForContext(ctx)
+	if s.RightTab >= len(specs) {
+		s.RightTab = 0
+	}
+	ui.Scroll(c.Key("rd-body-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+		ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).Gap(float32(tok.Spacing8)).Children(func() {
+			switch ctx {
+			case drawerCtxCalendar:
+				if s.RightTab == 0 {
+					s.renderDrawerCalendarSummary(c, tok)
+				} else {
+					s.renderDrawerTimerAndCalc(c, tok)
 				}
-			})
+			case drawerCtxPantry:
+				if s.RightTab == 0 {
+					s.renderDrawerPantrySummary(c, tok)
+				} else {
+					s.renderDrawerTimerAndCalc(c, tok)
+				}
+			default:
+				switch s.RightTab {
+				case 0:
+					s.renderDrawerOutline(c, tok)
+				case 1:
+					s.renderDrawerTimerAndCalc(c, tok)
+				case 2:
+					s.renderDrawerLinksAndDiagnostics(c, tok)
+				}
+			}
 		})
 	})
 }
@@ -225,11 +263,11 @@ func (s *Shell) renderDrawerCalendarSummary(c *ui.Context, tok theme.Tokens) {
 
 	// Stage overview card
 	ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).Radius(float32(tok.PanelRadius)).
-		Background(tok.Elevated).Border(1, tok.Border).Gap(float32(tok.Spacing8)).Children(func() {
+		Background(tok.Surface).Border(1, tok.Border).Gap(float32(tok.Spacing8)).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			components.Text(c, "实验排期统计").FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text)
 			ui.Spacer(c)
-			components.Badge(c, fmt.Sprintf("共 %d 项", len(s.Experiments)))
+			components.Badge(c, fmt.Sprintf("共 %d 项", len(s.Experiments))).ContentTransition(theme.NumericRoll(false))
 		})
 		ui.Row(c).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
 			renderDrawerStatTile(c, tok, "进行中", fmt.Sprintf("%d", activeCnt), tok.Accent)
@@ -240,7 +278,7 @@ func (s *Shell) renderDrawerCalendarSummary(c *ui.Context, tok theme.Tokens) {
 
 	// Selected date agenda card
 	ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).Radius(float32(tok.PanelRadius)).
-		Background(tok.Elevated).Border(1, tok.Border).Gap(float32(tok.Spacing8)).Children(func() {
+		Background(tok.Surface).Border(1, tok.Border).Gap(float32(tok.Spacing8)).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
 			components.Text(c, "选中日期 · "+selDate).FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text).FontFeatures("tnum")
 			ui.Spacer(c)
@@ -258,7 +296,10 @@ func (s *Shell) renderDrawerCalendarSummary(c *ui.Context, tok theme.Tokens) {
 				exp := exp
 				btn := ui.ButtonBase(c.Key("rd-cal-day-"+exp.ID)).FillWidth().Justify(ui.Start).
 					Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
-					Radius(float32(tok.ControlRadius)).Background(tok.Surface).Border(1, tok.Border.Alpha(0.75)).Label(exp.Title)
+					Radius(tok.InnerPanelRadius(tok.Spacing4)).Background(tok.Elevated).Label(exp.Title)
+				if btn.Hovered() {
+					btn.Background(tok.SelectedRow)
+				}
 				btn.Children(func() {
 					components.Text(c, exp.Title).FontSize(float32(tok.TextData)).TextColor(tok.Text).SingleLine().Ellipsis("…")
 				})
@@ -307,7 +348,7 @@ func (s *Shell) renderDrawerCalendarSummary(c *ui.Context, tok theme.Tokens) {
 	upSum := schedule.SummarizeUpcoming(s.CalendarEvents, todayYMD, 7)
 	if len(upSum.NextEvents) > 0 {
 		ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).Radius(float32(tok.PanelRadius)).
-			Background(tok.Elevated).Border(1, tok.Border).Gap(float32(tok.Spacing4)).Children(func() {
+			Background(tok.Surface).Border(1, tok.Border).Gap(float32(tok.Spacing4)).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
 				ui.Icon(c, lucide.FlaskConical()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).TextColor(tok.Accent)
 				components.Text(c, "未来 7 天试剂与动物节点").FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
@@ -317,7 +358,10 @@ func (s *Shell) renderDrawerCalendarSummary(c *ui.Context, tok theme.Tokens) {
 				ev := ev
 				row := ui.ButtonBase(c.Key(fmt.Sprintf("rd-dom-%d-%s", i, ev.ID))).FillWidth().Justify(ui.Start).
 					Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
-					Radius(float32(tok.ControlRadius)).Background(tok.Surface).Border(1, tok.BorderSubtle).Label(ev.Title)
+					Radius(tok.InnerPanelRadius(tok.Spacing4)).Background(tok.Elevated).Label(ev.Title)
+				if row.Hovered() {
+					row.Background(tok.SelectedRow)
+				}
 				row.Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
 						dtCol := tok.Accent
@@ -355,11 +399,11 @@ func (s *Shell) renderDrawerPantrySummary(c *ui.Context, tok theme.Tokens) {
 	}
 
 	ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).Radius(float32(tok.PanelRadius)).
-		Background(tok.Elevated).Border(1, tok.Border).Gap(float32(tok.Spacing8)).Children(func() {
+		Background(tok.Surface).Border(1, tok.Border).Gap(float32(tok.Spacing8)).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			components.Text(c, "试剂耗材健康度").FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text)
 			ui.Spacer(c)
-			components.Badge(c, fmt.Sprintf("%d 项", len(s.PantryItems)))
+			components.Badge(c, fmt.Sprintf("%d 项", len(s.PantryItems))).ContentTransition(theme.NumericRoll(false))
 		})
 		ui.Row(c).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
 			renderDrawerStatTile(c, tok, "充足", fmt.Sprintf("%d", okCnt), tok.Success)
@@ -374,7 +418,7 @@ func (s *Shell) renderDrawerPantrySummary(c *ui.Context, tok theme.Tokens) {
 
 	if len(lowItems) == 0 && len(expItems) == 0 {
 		ui.Row(c).FillWidth().Padding(float32(tok.Spacing12)).Radius(float32(tok.PanelRadius)).
-			Background(tok.Elevated).Border(1, tok.Border).AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+			Background(tok.Surface).Border(1, tok.Border).AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
 			ui.Icon(c, lucide.CircleCheck()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).TextColor(tok.Success)
 			components.Text(c, "当前试剂库存充足，暂无低库存或过期预警。").
 				FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).Grow(1).MinWidth(0)
@@ -402,16 +446,17 @@ func (s *Shell) renderDrawerPantrySummary(c *ui.Context, tok theme.Tokens) {
 
 func renderDrawerStatTile(c *ui.Context, tok theme.Tokens, label, val string, accent ui.Color) {
 	ui.Column(c).Grow(1).MinWidth(0).Padding(float32(tok.Spacing8)).
-		Radius(float32(tok.ControlRadius)).Background(tok.Surface).Border(1, tok.Border.Alpha(0.75)).
+		Radius(tok.InnerPanelRadius(tok.Spacing4)).Background(tok.Elevated).
 		AlignItems(ui.Center).Gap(2).Children(func() {
-		ui.Text(c, val).FontSize(float32(tok.TextSection)).Bold().TextColor(accent).FontFeatures("tnum").SingleLine()
+		ui.Text(c, val).FontSize(float32(tok.TextSection)).Bold().TextColor(accent).
+			FontFeatures("tnum").SingleLine().ContentTransition(theme.NumericRoll(false))
 		ui.Text(c, label).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
 	})
 }
 
 func renderDrawerPantryAlertRow(c *ui.Context, tok theme.Tokens, key string, it QuickPantryItem, tone ui.Color) {
 	ui.Row(c.Key(key)).FillWidth().Padding(float32(tok.Spacing8)).Radius(float32(tok.ControlRadius)).
-		Background(tok.Elevated).Border(1, tone.Alpha(0.32)).AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+		Background(tok.Surface).Border(1, tone.Alpha(0.32)).AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			components.Text(c, it.Name).FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
 			meta := firstNonEmptyStr(it.Location, it.LotNumber)
@@ -435,41 +480,54 @@ func (s *Shell) renderDrawerOutline(c *ui.Context, tok theme.Tokens) {
 			FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
 		return
 	}
-	// Compact segmented filter: [ 全部 | 仅步骤 ]
+	// Compact segmented filter: [ 全部 | 仅步骤 ] + visible step count
 	hasSteps := false
 	hasHeadings := false
+	visibleCount := 0
 	for _, it := range s.OutlineSteps {
 		if it.IsStep {
 			hasSteps = true
 		} else {
 			hasHeadings = true
 		}
+		if !s.OutlineOnlySteps || it.IsStep {
+			visibleCount++
+		}
 	}
-	if hasSteps && hasHeadings {
-		ui.Row(c).FillWidth().Padding(0, 0, float32(tok.Spacing8), 0).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-			for idx, lbl := range []string{"全部", "仅步骤"} {
-				idx, lbl := idx, lbl
-				active := (idx == 1) == s.OutlineOnlySteps
-				pill := ui.ButtonBase(c.Key(fmt.Sprintf("rd-ol-flt-%d", idx))).
-					Height(float32(tok.Spacing24)).Padding(0, float32(tok.Spacing8)).
-					AlignItems(ui.Center).Radius(float32(tok.ControlRadius)).Label("大纲筛选：" + lbl)
-				fg := tok.TextMuted
-				if active {
-					pill.Background(tok.AccentSoftBg).Border(1, tok.Accent.Alpha(0.32))
-					fg = tok.Accent
-				} else if pill.Hovered() {
-					pill.Background(tok.Text.Alpha(0.04))
-					fg = tok.Text
+	ui.Row(c).FillWidth().Padding(0, 0, float32(tok.Spacing8), 0).AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+		if hasSteps && hasHeadings {
+			fltTrack := ui.Row(c).Padding(float32(tok.Spacing4)*0.5).Radius(float32(tok.ControlRadius)).
+				Background(tok.Elevated).Border(1, tok.BorderSubtle).AlignItems(ui.Center).Gap(2)
+			theme.ApplyRecessedWell(fltTrack, tok)
+			fltTrack.Children(func() {
+				for idx, lbl := range []string{"全部", "仅步骤"} {
+					idx, lbl := idx, lbl
+					active := (idx == 1) == s.OutlineOnlySteps
+					pill := ui.ButtonBase(c.Key(fmt.Sprintf("rd-ol-flt-%d", idx))).
+						Height(float32(tok.Spacing24)).Padding(0, float32(tok.Spacing8)).
+						AlignItems(ui.Center).Radius(tok.InnerControlRadius(tok.Spacing4/2)).Label("大纲筛选：" + lbl)
+					fg := tok.TextMuted
+					if active {
+						pill.Background(tok.Surface).Border(1, tok.BorderSubtle)
+						fg = tok.Text
+					} else if pill.Hovered() {
+						pill.Background(tok.GhostHover)
+						fg = tok.Text
+					}
+					pill.Children(func() {
+						ui.Text(c, lbl).FontSize(float32(tok.TextMeta)).Bold().TextColor(fg).SingleLine()
+					})
+					if pill.Clicked() {
+						s.OutlineOnlySteps = idx == 1
+					}
 				}
-				pill.Children(func() {
-					ui.Text(c, lbl).FontSize(float32(tok.TextMeta)).Bold().TextColor(fg).SingleLine()
-				})
-				if pill.Clicked() {
-					s.OutlineOnlySteps = idx == 1
-				}
-			}
-		})
-	}
+			})
+		}
+		ui.Spacer(c)
+		ui.Text(c.Key("rd-ol-count"), fmt.Sprintf("%d 项", visibleCount)).
+			FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum").
+			ContentTransition(theme.NumericRoll(false)).SingleLine()
+	})
 
 	for _, item := range s.OutlineSteps {
 		item := item
@@ -522,7 +580,8 @@ func (s *Shell) renderDrawerOutline(c *ui.Context, tok theme.Tokens) {
 					titleTxt.Bold()
 				}
 				if item.Meta != "" {
-					ui.Text(c, item.Meta).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum").Shrink(0)
+					ui.Text(c, item.Meta).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
+						FontFeatures("tnum").ContentTransition(theme.NumericRoll(false)).Shrink(0)
 				}
 			})
 		})
@@ -554,7 +613,8 @@ func (s *Shell) renderDrawerTimerAndCalc(c *ui.Context, tok theme.Tokens) {
 					components.Text(c, fmt.Sprintf("%s · %s", firstNonEmptyStr(vt.DocTitle, vt.RelPath), vt.Title)).
 						FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
 					components.Text(c, formatVaultTimerClock(vt, now)).
-						FontSize(float32(tok.TextMeta)).TextColor(tok.Accent).FontFeatures("tnum")
+						FontSize(float32(tok.TextMeta)).TextColor(tok.Accent).FontFeatures("tnum").
+						ContentTransition(theme.NumericRoll(vt.Mode == "countdown"))
 				})
 				if s.OnOpenSearchHit != nil && components.Button(c, "打开", components.ButtonGhost).Clicked() {
 					s.OnOpenSearchHit(vt.RelPath, "")
@@ -573,7 +633,8 @@ func (s *Shell) renderDrawerTimerAndCalc(c *ui.Context, tok theme.Tokens) {
 				ui.Icon(c, lucide.Timer()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).TextColor(tok.Accent)
 				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 					components.Text(c, tm.RunTitle).FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
-					components.Text(c, formatTimerClock(tm)).FontSize(float32(tok.TextMeta)).TextColor(tok.Accent).FontFeatures("tnum")
+					components.Text(c, formatTimerClock(tm)).FontSize(float32(tok.TextMeta)).TextColor(tok.Accent).
+						FontFeatures("tnum").ContentTransition(theme.NumericRoll(tm.RemainingS != nil))
 				})
 				if s.OnTimerSelect != nil && components.Button(c, "跳转", components.ButtonGhost).Clicked() {
 					s.OnTimerSelect(tm.RunID)
@@ -629,7 +690,7 @@ func (s *Shell) renderDrawerBenchTimer(c *ui.Context, tok theme.Tokens) {
 	}
 
 	ui.Column(c.Key("rd-bench-timer")).FillWidth().Padding(float32(tok.Spacing12)).
-		Radius(float32(tok.PanelRadius)).Background(tok.Elevated).Border(1, tok.Border).
+		Radius(float32(tok.PanelRadius)).Background(tok.Surface).Border(1, tok.Border).
 		Gap(float32(tok.Spacing8)).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
 			ui.Icon(c, lucide.Timer()).Size(float32(tok.Spacing12)+2, float32(tok.Spacing12)+2).TextColor(tok.Accent)
@@ -648,7 +709,11 @@ func (s *Shell) renderDrawerBenchTimer(c *ui.Context, tok theme.Tokens) {
 		})
 
 		// Presets row: 5m / 15m / 30m / 60m
-		ui.Row(c).FillWidth().Gap(float32(tok.Spacing4)).Children(func() {
+		presetTrack := ui.Row(c).FillWidth().Padding(float32(tok.Spacing4)*0.5).
+			Radius(float32(tok.ControlRadius)).Background(tok.Elevated).Border(1, tok.BorderSubtle).
+			Gap(float32(tok.Spacing4)).AlignItems(ui.Center)
+		theme.ApplyRecessedWell(presetTrack, tok)
+		presetTrack.Children(func() {
 			for _, m := range []int{5, 15, 30, 60} {
 				m := m
 				active := bt.PresetMin == m
@@ -656,17 +721,14 @@ func (s *Shell) renderDrawerBenchTimer(c *ui.Context, tok theme.Tokens) {
 				btn := ui.ButtonBase(c.Key(fmt.Sprintf("rd-bt-preset-%d", m))).
 					Grow(1).MinWidth(0).Center().
 					Padding(float32(tok.Spacing4), float32(tok.Spacing4)).
-					Radius(float32(tok.ControlRadius)).Label(lbl)
+					Radius(tok.InnerControlRadius(tok.Spacing4/2)).Label(lbl)
 				fg := tok.TextMuted
 				if active {
-					btn.Background(tok.AccentSoftBg).Border(1, tok.Accent.Alpha(0.55))
-					fg = tok.Accent
-				} else {
-					btn.Background(tok.Surface).Border(1, tok.Border.Alpha(0.75))
-					if btn.Hovered() {
-						btn.Background(tok.AccentSoftBg.Alpha(0.5))
-						fg = tok.Text
-					}
+					btn.Background(tok.Surface).Border(1, tok.BorderSubtle)
+					fg = tok.Text
+				} else if btn.Hovered() {
+					btn.Background(tok.GhostHover)
+					fg = tok.Text
 				}
 				btn.Children(func() {
 					ui.Text(c, lbl).FontSize(float32(tok.TextMeta)).Bold().TextColor(fg).SingleLine()
@@ -698,17 +760,20 @@ func (s *Shell) renderDrawerBenchTimer(c *ui.Context, tok theme.Tokens) {
 		})
 
 		// Countdown readout + Start/Pause/Reset
-		ui.Row(c).FillWidth().Padding(float32(tok.Spacing8)).Radius(float32(tok.ControlRadius)).
-			Background(tok.Surface).Border(1, tok.Border.Alpha(0.75)).
-			AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+		timerWell := ui.Row(c).FillWidth().Padding(float32(tok.Spacing8)).Radius(tok.InnerPanelRadius(tok.Spacing4)).
+			Background(tok.Elevated).Border(1, tok.BorderSubtle).
+			AlignItems(ui.Center).Gap(float32(tok.Spacing8))
+		theme.ApplyRecessedWell(timerWell, tok)
+		timerWell.Children(func() {
 			clockColor := tok.Text
 			if bt.Running {
 				clockColor = tok.Accent
 			} else if bt.TotalSec > 0 && bt.RemainingSec == 0 {
 				clockColor = tok.Warning
 			}
-			ui.Text(c, formatBenchCountdown(bt.RemainingSec)).
-				FontSize(float32(tok.TextPage)).Bold().TextColor(clockColor).FontFeatures("tnum")
+			ui.Text(c.Key("rd-bt-clock"), formatBenchCountdown(bt.RemainingSec)).
+				FontSize(float32(tok.TextPage)).Bold().TextColor(clockColor).FontFeatures("tnum").
+				ContentTransition(theme.NumericRoll(true))
 			ui.Spacer(c)
 			if bt.Running {
 				if components.Button(c, "暂停", components.ButtonSecondary).Clicked() {
@@ -805,7 +870,7 @@ func (s *Shell) renderDrawerLinksAndDiagnostics(c *ui.Context, tok theme.Tokens)
 					Padding(float32(tok.Spacing8)).Radius(float32(tok.ControlRadius)).
 					Background(tok.Elevated).Border(1, sevCol.Alpha(0.32)).Gap(float32(tok.Spacing4)).Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-						ui.Box(c).Size(6, 6).Radius(3).Background(sevCol)
+						ui.Box(c).Size(6, 6).Radius(float32(tok.PillRadius)).Background(sevCol)
 						ui.Text(c, sevLbl).FontSize(float32(tok.TextMeta)).Bold().TextColor(sevCol)
 						ui.Spacer(c)
 						if diag.PantryItemID != "" && s.OnLocatePantry != nil {
@@ -929,7 +994,7 @@ func (s *Shell) renderDrawerLinksAndDiagnostics(c *ui.Context, tok theme.Tokens)
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
 						ui.Icon(c, lucide.FileText()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).TextColor(tok.Accent)
 						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-							ui.Text(c, firstNonEmptyStr(rd.Title, rd.RelPath)).
+							ui.Text(c, kit.MiddleTruncate(firstNonEmptyStr(rd.Title, rd.RelPath), 26)).
 								FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
 							meta := firstNonEmptyStr(rd.Date, rd.Folder)
 							if rd.Date != "" && rd.Folder != "" {
@@ -1064,22 +1129,24 @@ func defaultCompatibleTargetUnit(stockUnit string) string {
 // and strict compatible-unit filtering (no unusable options ever shown).
 func (s *Shell) renderDrawerQuickCalc(c *ui.Context, tok theme.Tokens) {
 	// Segmented mode switch: top calculator toggles between C1V1 dilution and Molar weighing.
-	ui.Row(c).FillWidth().Padding(float32(tok.Spacing4)).
+	calcSeg := ui.Row(c).FillWidth().Padding(float32(tok.Spacing4)).
 		Radius(float32(tok.ControlRadius)).Background(tok.Elevated).
-		Gap(float32(tok.Spacing4)).AlignItems(ui.Center).Children(func() {
+		Gap(float32(tok.Spacing4)).AlignItems(ui.Center)
+	theme.ApplyRecessedWell(calcSeg, tok)
+	calcSeg.Children(func() {
 		for idx, lbl := range []string{"C₁V₁ 稀释", "摩尔称量"} {
 			idx, lbl := idx, lbl
 			active := s.RightCalc.Mode == idx
 			btn := ui.ButtonBase(c.Key(fmt.Sprintf("rd-calc-%d", idx))).
 				Grow(1).MinWidth(0).Center().
 				Padding(float32(tok.Spacing4), float32(tok.Spacing4)).
-				Radius(float32(tok.ControlRadius)).Label(lbl)
+				Radius(tok.InnerControlRadius(tok.Spacing4)).Label(lbl)
 			fg := tok.TextMuted
 			if active {
-				btn.Background(tok.Surface).Border(1, tok.Border.Alpha(0.75))
+				btn.Background(tok.Surface).Border(1, tok.BorderSubtle)
 				fg = tok.Text
 			} else if btn.Hovered() {
-				btn.Background(tok.Text.Alpha(0.04))
+				btn.Background(tok.GhostHover)
 				fg = tok.Text
 			}
 			btn.Children(func() {
@@ -1106,7 +1173,7 @@ func (s *Shell) renderDrawerQuickCalc(c *ui.Context, tok theme.Tokens) {
 		}
 
 		ui.Column(c.Key("rd-dil-card")).FillWidth().Padding(float32(tok.Spacing12)).Radius(float32(tok.PanelRadius)).
-			Background(tok.Elevated).Border(1, tok.Border).Gap(float32(tok.Spacing12)).Children(func() {
+			Background(tok.Surface).Border(1, tok.Border).Gap(float32(tok.Spacing12)).Children(func() {
 			drawerLabeledInput(c, tok, "母液浓度 (C₁)", &s.RightCalc.Stock, "例如 100", &s.RightCalc.StockUnit, quickAllStockUnits)
 			// Re-check compatibility immediately if user just changed StockUnit
 			if f1, _ := quickConcUnitBase(s.RightCalc.StockUnit); f1 != "" {
@@ -1124,8 +1191,10 @@ func (s *Shell) renderDrawerQuickCalc(c *ui.Context, tok theme.Tokens) {
 				strings.TrimSpace(s.RightCalc.Target) == "" ||
 				strings.TrimSpace(s.RightCalc.FinalVol) == ""
 			v1UL, diluentUL, msg := computeQuickDilution(s.RightCalc)
-			ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).Radius(float32(tok.ControlRadius)).
-				Background(tok.Surface).Border(1, tok.Accent.Alpha(0.28)).Gap(float32(tok.Spacing4)).Children(func() {
+			dilWell := ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).Radius(tok.InnerPanelRadius(tok.Spacing4)).
+				Background(tok.Elevated).Border(1, tok.BorderSubtle).Gap(float32(tok.Spacing4))
+			theme.ApplyRecessedWell(dilWell, tok)
+			dilWell.Children(func() {
 				if blankDil {
 					ui.Row(c).FillWidth().AlignItems(ui.Baseline).Children(func() {
 						ui.Text(c, "取母液 V₁").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
@@ -1147,13 +1216,13 @@ func (s *Shell) renderDrawerQuickCalc(c *ui.Context, tok theme.Tokens) {
 					ui.Text(c, "取母液 V₁").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
 					ui.Spacer(c)
 					ui.Text(c.Key("rd-dil-v1"), formatQuickVolUL(v1UL)).FontSize(float32(tok.TextSection)).Bold().
-						TextColor(tok.Accent).FontFeatures("tnum")
+						TextColor(tok.Accent).FontFeatures("tnum").ContentTransition(theme.NumericRoll(false))
 				})
 				ui.Row(c).FillWidth().AlignItems(ui.Baseline).Children(func() {
 					ui.Text(c, "补加稀释液").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
 					ui.Spacer(c)
 					ui.Text(c.Key("rd-dil-dil"), formatQuickVolUL(diluentUL)).FontSize(float32(tok.TextData)).Bold().
-						TextColor(tok.Text).FontFeatures("tnum")
+						TextColor(tok.Text).FontFeatures("tnum").ContentTransition(theme.NumericRoll(false))
 				})
 			})
 		})
@@ -1169,7 +1238,7 @@ func (s *Shell) renderDrawerQuickCalc(c *ui.Context, tok theme.Tokens) {
 		s.RightCalc.MolarVolUnit = "mL"
 	}
 	ui.Column(c.Key("rd-mol-card")).FillWidth().Padding(float32(tok.Spacing12)).Radius(float32(tok.PanelRadius)).
-		Background(tok.Elevated).Border(1, tok.Border).Gap(float32(tok.Spacing12)).Children(func() {
+		Background(tok.Surface).Border(1, tok.Border).Gap(float32(tok.Spacing12)).Children(func() {
 		drawerLabeledInput(c, tok, "目标摩尔浓度", &s.RightCalc.MolarTarget, "例如 10", &s.RightCalc.MolarTargetUnit, quickMolarUnits)
 		drawerLabeledInput(c, tok, "配置总体积", &s.RightCalc.MolarVol, "例如 5", &s.RightCalc.MolarVolUnit, quickVolUnits)
 		ui.Column(c).FillWidth().Gap(float32(tok.Spacing4)).Children(func() {
@@ -1183,8 +1252,10 @@ func (s *Shell) renderDrawerQuickCalc(c *ui.Context, tok theme.Tokens) {
 			strings.TrimSpace(s.RightCalc.MolarVol) == "" ||
 			strings.TrimSpace(s.RightCalc.MolarMass) == ""
 		massMg, msg := computeQuickMolarMass(s.RightCalc)
-		ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).Radius(float32(tok.ControlRadius)).
-			Background(tok.Surface).Border(1, tok.Accent.Alpha(0.28)).Gap(float32(tok.Spacing4)).Children(func() {
+		molWell := ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).Radius(tok.InnerPanelRadius(tok.Spacing4)).
+			Background(tok.Elevated).Border(1, tok.BorderSubtle).Gap(float32(tok.Spacing4))
+		theme.ApplyRecessedWell(molWell, tok)
+		molWell.Children(func() {
 			if blankMol {
 				ui.Row(c).FillWidth().AlignItems(ui.Baseline).Children(func() {
 					ui.Text(c, "需称量溶质").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
@@ -1201,7 +1272,7 @@ func (s *Shell) renderDrawerQuickCalc(c *ui.Context, tok theme.Tokens) {
 				ui.Text(c, "需称量溶质").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
 				ui.Spacer(c)
 				ui.Text(c.Key("rd-mol-res"), formatQuickMassMg(massMg)).FontSize(float32(tok.TextSection)).Bold().
-					TextColor(tok.Accent).FontFeatures("tnum")
+					TextColor(tok.Accent).FontFeatures("tnum").ContentTransition(theme.NumericRoll(false))
 			})
 		})
 	})

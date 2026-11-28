@@ -23,7 +23,6 @@ on:
         type: boolean
   push:
     tags:
-      - 'v*'
       - 'mobile-v*'
 
 permissions:
@@ -81,10 +80,19 @@ jobs:
           key: android-gradle-${{ hashFiles('prototypes/mygo-run/mygo.json', 'prototypes/mygo-run/go.sum') }}
           restore-keys: android-gradle-
 
-      - name: Install MyGo CLI (v0.10.0)
+      - name: Patch MyGo mobile touch UX & build patched CLI (v0.10.0)
+        working-directory: prototypes/mygo-run
         run: |
-          go install github.com/egoist/mygo/cmd/mygo@v0.10.0
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          go mod download github.com/egoist/mygo
+          MYGO_SRC="$(go list -m -f '{{.Dir}}' github.com/egoist/mygo)"
+          PATCHED="$RUNNER_TEMP/mygo-patched"
+          rm -rf "$PATCHED"
+          cp -R "$MYGO_SRC" "$PATCHED"
+          chmod -R u+w "$PATCHED"
+          python3 ../../scripts/ci/patch_mygo_mobile_ux.py "$PATCHED"
+          (cd "$PATCHED" && go build -o "$RUNNER_TEMP/mygo-patched-bin" ./cmd/mygo)
+          go mod edit -replace "github.com/egoist/mygo=$PATCHED"
 
       - name: Verify MyGo mobile environment & build Android (.apk + .aab)
         working-directory: prototypes/mygo-run
@@ -92,9 +100,9 @@ jobs:
           MYGO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.MYGO_ANDROID_KEYSTORE_PASSWORD }}
           MYGO_ANDROID_KEY_PASSWORD: ${{ secrets.MYGO_ANDROID_KEY_PASSWORD }}
         run: |
-          mygo doctor || true
+          "$RUNNER_TEMP/mygo-patched-bin" doctor || true
           TARGET="${{ inputs.android_target || 'android' }}"
-          mygo build -platform "${TARGET}"
+          "$RUNNER_TEMP/mygo-patched-bin" build -platform "${TARGET}"
           ls -lh dist/android/
 
       - name: Upload Android APK & AAB artifacts
@@ -120,18 +128,59 @@ jobs:
           go-version-file: prototypes/mygo-run/go.mod
           cache-dependency-path: prototypes/mygo-run/go.sum
 
-      - name: Install MyGo CLI (v0.10.0)
+      - name: Run L1 UI Hygiene & L2 Go Mobile Quality Gates
+        working-directory: prototypes/mygo-run
         run: |
-          go install github.com/egoist/mygo/cmd/mygo@v0.10.0
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          python3 ../../scripts/ci/check_ui_hygiene.py
+          go test ./internal/theme ./internal/asterdoc
+          go test ./internal/shell -run "TestMobile|TestObsidianMobile|TestPhotoRouteOptions"
+
+      - name: Patch MyGo mobile touch UX & build patched CLI (v0.10.0)
+        working-directory: prototypes/mygo-run
+        run: |
+          set -euo pipefail
+          go mod download github.com/egoist/mygo
+          MYGO_SRC="$(go list -m -f '{{.Dir}}' github.com/egoist/mygo)"
+          PATCHED="$RUNNER_TEMP/mygo-patched"
+          rm -rf "$PATCHED"
+          cp -R "$MYGO_SRC" "$PATCHED"
+          chmod -R u+w "$PATCHED"
+          python3 ../../scripts/ci/patch_mygo_mobile_ux.py "$PATCHED"
+          (cd "$PATCHED" && go build -o "$RUNNER_TEMP/mygo-patched-bin" ./cmd/mygo)
+          go mod edit -replace "github.com/egoist/mygo=$PATCHED"
 
       - name: Verify Xcode & build iOS Simulator (.app)
         working-directory: prototypes/mygo-run
         run: |
           xcodebuild -version
-          mygo doctor || true
-          mygo build -platform ios/simulator
+          "$RUNNER_TEMP/mygo-patched-bin" doctor || true
+          "$RUNNER_TEMP/mygo-patched-bin" build -platform ios/simulator
           ls -lh dist/ios-simulator/
+
+      - name: Install Maestro CLI for L3 Simulator Smoke Gate
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://get.maestro.mobile.dev" | bash || true
+          if [ -d "$HOME/.maestro/bin" ]; then
+            echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Run L3 Real iOS Simulator Smoke & Screenshot Audit Gate
+        run: |
+          set -euo pipefail
+          APP_PATH="$(find prototypes/mygo-run/dist/ios-simulator -maxdepth 2 -name '*.app' -type d | head -n 1)"
+          python3 scripts/ci/ios_sim_gate.py "$APP_PATH" \
+            --maestro-flow .maestro/ios-smoke.yaml \
+            --out-dir "$RUNNER_TEMP/sim-gate-screenshots"
+
+      - name: Upload L3 iOS Simulator gate screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-sim-gate-screenshots-${{ github.sha }}
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/sim-gate-screenshots
 
       - name: Upload iOS Simulator .app artifact
         uses: actions/upload-artifact@v4
@@ -142,6 +191,7 @@ jobs:
 
   build-ios-unsigned:
     name: build-ios-unsigned
+    needs: [build-ios-sim]
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -165,31 +215,9 @@ jobs:
           cp -R "$MYGO_SRC" "$PATCHED"
           chmod -R u+w "$PATCHED"
 
-          python3 - <<'PY' "$PATCHED/cmd/mygo/ios.go"
-          import pathlib, sys
-          p = pathlib.Path(sys.argv[1])
-          src = p.read_text(encoding="utf-8")
-          repls = [
-              (
-                  "\tvar prof *profile\n\tif !simulator {",
-                  "\tunsigned := !simulator && os.Getenv(\"MYGO_IOS_UNSIGNED\") == \"1\"\n\tvar prof *profile\n\tif !simulator && !unsigned {",
-              ),
-              (
-                  "\t\tif simulator {\n\t\t\terr = signForSimulator(bundle)",
-                  "\t\tif simulator || unsigned {\n\t\t\terr = signForSimulator(bundle)",
-              ),
-              (
-                  "\t\tartifact = filepath.Join(stage, c.slug()+\"-\"+c.Version+\".ipa\")",
-                  "\t\tsuffix := \"\"\n\t\tif unsigned {\n\t\t\tsuffix = \"-unsigned\"\n\t\t}\n\t\tartifact = filepath.Join(stage, c.slug()+\"-\"+c.Version+suffix+\".ipa\")",
-              ),
-          ]
-          for old, new in repls:
-              assert old in src, f"Missing target snippet: {old!r}"
-              src = src.replace(old, new, 1)
-          p.write_text(src, encoding="utf-8")
-          PY
-
+          python3 ../../scripts/ci/patch_mygo_mobile_ux.py "$PATCHED" --unsigned-ipa
           (cd "$PATCHED" && go build -o "$RUNNER_TEMP/mygo-unsigned" ./cmd/mygo)
+          go mod edit -replace "github.com/egoist/mygo=$PATCHED"
           MYGO_IOS_UNSIGNED=1 "$RUNNER_TEMP/mygo-unsigned" build -platform ios
           ls -lh dist/ios-arm64/*-unsigned.ipa
 
@@ -208,6 +236,7 @@ jobs:
 
   build-ios-signed:
     name: build-ios-signed
+    needs: [build-ios-sim]
     runs-on: macos-latest
     timeout-minutes: 45
     if: ${{ vars.ENABLE_IOS_SIGNED == 'true' || (github.event_name == 'workflow_dispatch' && inputs.build_ios_signed) }}
@@ -221,10 +250,19 @@ jobs:
           go-version-file: prototypes/mygo-run/go.mod
           cache-dependency-path: prototypes/mygo-run/go.sum
 
-      - name: Install MyGo CLI (v0.10.0)
+      - name: Patch MyGo mobile touch UX & build patched CLI (v0.10.0)
+        working-directory: prototypes/mygo-run
         run: |
-          go install github.com/egoist/mygo/cmd/mygo@v0.10.0
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          go mod download github.com/egoist/mygo
+          MYGO_SRC="$(go list -m -f '{{.Dir}}' github.com/egoist/mygo)"
+          PATCHED="$RUNNER_TEMP/mygo-patched"
+          rm -rf "$PATCHED"
+          cp -R "$MYGO_SRC" "$PATCHED"
+          chmod -R u+w "$PATCHED"
+          python3 ../../scripts/ci/patch_mygo_mobile_ux.py "$PATCHED"
+          (cd "$PATCHED" && go build -o "$RUNNER_TEMP/mygo-patched-bin" ./cmd/mygo)
+          go mod edit -replace "github.com/egoist/mygo=$PATCHED"
 
       - name: Import Apple distribution certificate & provisioning profile
         env:
@@ -254,7 +292,7 @@ jobs:
       - name: Build signed iOS (.ipa)
         working-directory: prototypes/mygo-run
         run: |
-          mygo build -platform ios
+          "$RUNNER_TEMP/mygo-patched-bin" build -platform ios
           ls -lh dist/ios-arm64/
 
       - name: Upload signed iOS .ipa artifact

@@ -127,15 +127,86 @@ func (s *Shell) renderFileTreePane(c *ui.Context, tok theme.Tokens) {
 		if components.IconButton(c, lucide.FolderPlus(), "新建项目文件夹", components.IconButtonPlain).Clicked() {
 			s.startNewFolderPrompt("")
 		}
-		if components.IconButton(c, lucide.ChevronsDownUp(), "折叠全部文件夹", components.IconButtonPlain).Clicked() {
-			for k := range s.folderOpen {
-				s.folderOpen[k] = false
-			}
+		collapseIcon, collapseLabel := s.collapseAllFolderButtonMeta(true)
+		if components.IconButton(c, collapseIcon, collapseLabel, components.IconButtonPlain).Clicked() {
+			s.toggleAllVaultFolders()
 		}
 	})
 	ui.Divider(c)
 	s.renderFileTreeScrollBody(c, tok)
 	s.renderVaultSwitcherFooter(c, tok)
+}
+
+func (s *Shell) collectVaultFolderNodes() []*vault.TreeNode {
+	var out []*vault.TreeNode
+	var walk func(nodes []*vault.TreeNode)
+	walk = func(nodes []*vault.TreeNode) {
+		for _, n := range nodes {
+			if n == nil || !n.IsDir {
+				continue
+			}
+			if s.HideAssetsInTree && n.Name == vault.AssetsDirName {
+				continue
+			}
+			out = append(out, n)
+			walk(n.Children)
+		}
+	}
+	if s.VaultTree != nil {
+		walk(s.VaultTree.Children)
+	}
+	return out
+}
+
+func (s *Shell) anyVaultFolderOpen() bool {
+	if s.folderOpen == nil {
+		s.folderOpen = map[string]bool{}
+	}
+	nodes := s.collectVaultFolderNodes()
+	if len(nodes) == 0 {
+		for _, open := range s.folderOpen {
+			if open {
+				return true
+			}
+		}
+		return false
+	}
+	for _, n := range nodes {
+		open, seen := s.folderOpen[n.RelPath]
+		if !seen {
+			open = n.Name != vault.AssetsDirName
+		}
+		if open {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Shell) collapseAllFolderButtonMeta(desktop bool) (*ui.SVG, string) {
+	if s.anyVaultFolderOpen() {
+		if desktop {
+			return lucide.ChevronsDownUp(), "折叠全部文件夹"
+		}
+		return lucide.ChevronsDownUp(), "折叠全部"
+	}
+	if desktop {
+		return lucide.ChevronsUpDown(), "展开全部文件夹"
+	}
+	return lucide.ChevronsUpDown(), "展开全部"
+}
+
+func (s *Shell) toggleAllVaultFolders() {
+	if s.folderOpen == nil {
+		s.folderOpen = map[string]bool{}
+	}
+	nextOpen := !s.anyVaultFolderOpen()
+	for k := range s.folderOpen {
+		s.folderOpen[k] = nextOpen
+	}
+	for _, n := range s.collectVaultFolderNodes() {
+		s.folderOpen[n.RelPath] = nextOpen
+	}
 }
 
 func (s *Shell) renderFileTreeScrollBody(c *ui.Context, tok theme.Tokens) {
@@ -267,7 +338,11 @@ func (s *Shell) renderTreeNode(c *ui.Context, tok theme.Tokens, node *vault.Tree
 						dispName = "图片与附件"
 					}
 				}
-				components.Text(c, dispName).FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text).
+				dispTrunc := kit.MiddleTruncate(dispName, 24)
+				if dispTrunc != dispName {
+					components.Tooltip(c, row, node.RelPath)
+				}
+				components.Text(c, dispTrunc).FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text).
 					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
 		})
@@ -420,7 +495,11 @@ func (s *Shell) renderTreeNode(c *ui.Context, tok theme.Tokens, node *vault.Tree
 				icoCol = tok.Text
 			}
 			ui.Icon(c, icon).Size(float32(tok.IconMd), float32(tok.IconMd)).TextColor(icoCol)
-			components.Text(c, node.Name).FontSize(float32(tok.TextData)).TextColor(tok.Text).
+			dispFile := kit.MiddleTruncate(node.Name, 24)
+			if dispFile != node.Name {
+				components.Tooltip(c, row, node.Name)
+			}
+			components.Text(c, dispFile).FontSize(float32(tok.TextData)).TextColor(tok.Text).
 				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			if shortDate != "" {
 				ui.Text(c, shortDate).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
@@ -552,19 +631,59 @@ func (s *Shell) startNewFolderPrompt(parentRel string) {
 func (s *Shell) renderVaultDialogs(c *ui.Context) {
 	tok := theme.GetTokens(c.Theme())
 	if s.newFolderDialogOpen {
+		submit := func() {
+			name := strings.TrimSpace(s.newFolderName)
+			if name != "" && s.OnVaultCreateFolder != nil {
+				s.OnVaultCreateFolder(s.newFolderParent, name)
+				s.newFolderDialogOpen = false
+			}
+		}
+		if s.IsMobileLayout(c) {
+			ui.Overlay(c, func() {
+				t := c.Theme()
+				topSafe, rightSafe, bottomSafe, leftSafe := c.SafeArea()
+				s.renderMobileSwipeBackContainer(c, "mb-newfolder-root", tok, func() {
+					s.newFolderDialogOpen = false
+				}, func() {
+					ui.Row(c).FillWidth().
+						Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe).
+						MinHeight(t.Space(12)+topSafe).
+						AlignItems(ui.Center).Gap(t.Space(2)).Background(tok.Surface).Children(func() {
+						if components.Button(c.Key("mb-nf-cancel"), "取消", components.ButtonGhost).Shrink(0).Clicked() {
+							s.newFolderDialogOpen = false
+						}
+						ui.Text(c, "新建项目文件夹").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).
+							Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+						if components.Button(c.Key("mb-nf-create"), "创建", components.ButtonPrimary).Shrink(0).Clicked() {
+							submit()
+						}
+					})
+					ui.Box(c).FillWidth().Height(1).Background(tok.BorderSubtle)
+					ui.Column(c).FillWidth().
+						Padding(t.Space(4), t.Space(4)+rightSafe, t.Space(6)+bottomSafe, t.Space(4)+leftSafe).
+						Gap(t.Space(2)).Children(func() {
+						ui.Text(c, "项目或课题名称").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted)
+						tb := components.TextBox(c.Key("mb-nf-input"), &s.newFolderName, components.TextBoxOptions{}).
+							Placeholder("输入项目或课题名称").FillWidth()
+						tb.AutoFocus()
+						tb.OnTextKey(func(k ui.TextKey) bool {
+							if k.Key == ui.KeyEnter && k.Mods == 0 {
+								submit()
+								return true
+							}
+							return false
+						})
+					})
+				})
+			})
+			return
+		}
 		open := s.newFolderDialogOpen
 		components.Dialog(c, &open, components.DialogOptions{Label: "新建项目文件夹"}, func(panel ui.Element) {
 			panel.Width(float32(tok.Spacing48)*7.5).Gap(float32(tok.Spacing12)).Children(func() {
 				components.Text(c, "新建项目文件夹").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
 				tb := components.TextBox(c, &s.newFolderName, components.TextBoxOptions{}).Placeholder("输入项目或课题名称").FillWidth()
 				tb.AutoFocus()
-				submit := func() {
-					name := strings.TrimSpace(s.newFolderName)
-					if name != "" && s.OnVaultCreateFolder != nil {
-						s.OnVaultCreateFolder(s.newFolderParent, name)
-						s.newFolderDialogOpen = false
-					}
-				}
 				tb.OnTextKey(func(k ui.TextKey) bool {
 					if k.Key == ui.KeyEnter && k.Mods == 0 {
 						submit()

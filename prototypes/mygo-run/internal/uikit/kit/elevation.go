@@ -58,17 +58,8 @@ func ApplyElevation(el ui.Element, tok theme.Tokens, level Elevation) ui.Element
 		}
 	}
 
-	if tok.Dark && tok.TopHighlight.A > 0 && level >= ElevationCard {
-		hlCol := tok.TopHighlight
-		rad := float32(tok.PanelRadius)
-		if level == ElevationModal {
-			rad = float32(tok.DialogRadius)
-		}
-		el.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if r.W > rad*2+4 {
-				p.Line(r.X+rad*0.75, r.Y+1, r.X+r.W-rad*0.75, r.Y+1, 1, hlCol)
-			}
-		})
+	if tok.Dark && level >= ElevationCard {
+		theme.ApplyTopLitBorder(el, tok, 1)
 	}
 	return el
 }

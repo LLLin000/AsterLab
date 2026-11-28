@@ -5,12 +5,14 @@ package shell
 
 import (
 	"fmt"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/mobile"
 	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/oneo-me/onevra/source/shells/sidebar"
@@ -98,8 +100,28 @@ const (
 	SyncImagePolicyAlwaysOriginal = string(syncengine.PolicyAlwaysOriginal)
 )
 
-// SyncSettings holds WebDAV connection parameters and the dual-track scientific image download policy.
+const (
+	SyncProviderWebDAV   = "webdav"
+	SyncProviderOneDrive = "onedrive"
+	SyncProviderGDrive   = "gdrive"
+)
+
+// NormalizeSyncProvider maps empty/unknown sync provider strings to canonical keys.
+func NormalizeSyncProvider(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case SyncProviderOneDrive:
+		return SyncProviderOneDrive
+	case SyncProviderGDrive, "google_drive", "google":
+		return SyncProviderGDrive
+	default:
+		return SyncProviderWebDAV
+	}
+}
+
+// SyncSettings holds WebDAV / OneDrive / Google Drive connection parameters and the
+// dual-track scientific image download policy.
 type SyncSettings struct {
+	Provider          string // "webdav" | "onedrive" | "gdrive"
 	Enabled           bool
 	Endpoint          string
 	Username          string
@@ -109,6 +131,12 @@ type SyncSettings struct {
 	ImagePolicy       string // "preview_only" | "threshold" | "always_original"
 	ImageThresholdMB  int    // 1 | 2 | 5 | 10
 	WiFiOnlyOriginals bool
+	OAuthClientID     string
+	OAuthAuthorized   bool
+	OAuthAccountHint  string
+	OAuthUserCode     string
+	OAuthVerifyURL    string
+	OAuthPending      bool
 }
 
 // NormalizeImagePolicy maps syncengine.DownloadPolicyMode or UI policy values into canonical UI keys.
@@ -221,14 +249,18 @@ type Shell struct {
 	OnToggleScheduleEventDone func(ev schedule.Event)
 	OnCreateReagentForDate    func(dateYMD string)
 	OnCreateAnimalForDate     func(dateYMD string)
+	OnOpenLabGallery          func()
 	DayPopoverOpen            bool
 	DayPopoverDate  string
 	calAnimDir      int
 	lastDayClickYMD string
 	lastDayClickAt  time.Time
-	weekHoverOn     bool
-	weekHoverY      float32
-	weekHoverDay    int
+	weekHoverOn      bool
+	weekHoverX       float32
+	weekHoverY       float32
+	weekHoverDay     int
+	weekHoverMins    int
+	weekHoverSnapped bool
 
 	ShowAllRuns          bool
 	OnContinue           func()
@@ -280,9 +312,6 @@ type Shell struct {
 	CreateTargetFolder   string
 	CreateTargetTemplate string
 	VaultSettingsOpen     bool
-	ComponentGalleryOpen  bool
-	galleryState          kit.GalleryState
-	GalleryExtraSections  []kit.StorySection
 	Layers                kit.LayerStack
 	Commands              *kit.CommandRegistry
 	Toasts                *kit.ToastQueue
@@ -309,6 +338,8 @@ type Shell struct {
 	MobileAutoHideDock  bool
 	MobileEditToolbar   bool
 	MobileTabSwitcherOpen bool
+	MobileMenuSheetOpen   bool
+	MobileKeyboardOpen    bool
 	MobileDockForceNav    bool
 	MobileDockHidden      bool
 	MobileDrawerProgress  float32
@@ -405,8 +436,10 @@ type Shell struct {
 	OnRevealInExplorer     func(relPath string)
 	OnPickVaultPath        func() string
 	OnSwitchVaultPath      func(newPath string)
+	OnSwitchVaultPathErr   func(newPath string) error
 	OnCreateVault          func(targetPath string, seedDemo bool) error
 	OnOpenSandboxVault     func()
+	OnDismissVaultLauncher func()
 	OnRemoveRecentVault    func(vaultPath string)
 	OnToggleHideAssets     func(hide bool)
 	SyncSettings           SyncSettings
@@ -417,6 +450,8 @@ type Shell struct {
 	OnSaveSyncSettings     func()
 	OnTestSyncConnection   func()
 	OnTriggerSyncNow       func()
+	OnStartCloudOAuth      func(provider string)
+	OnDisconnectCloudOAuth func(provider string)
 	OnClearOriginalsCache  func()
 	OnResolveSyncConflict  func(relPath, conflictPath, choice string)
 	OnVaultBackupZip       func()
@@ -432,7 +467,8 @@ type Shell struct {
 	ExternalModalOpen      bool
 	IsExternalModalOpen    func() bool
 
-	window *sidebar.Shell
+	window    *sidebar.Shell
+	mobileWin *mygo.Window
 }
 
 // AnyModalOpen reports whether any shell or host modal/dialog/popover currently covers the canvas,
@@ -441,15 +477,24 @@ func (s *Shell) AnyModalOpen() bool {
 	if s.ExternalModalOpen || (s.IsExternalModalOpen != nil && s.IsExternalModalOpen()) {
 		return true
 	}
-	return s.VaultSettingsOpen || s.PaletteOpen || s.ComponentGalleryOpen ||
+	return s.VaultSettingsOpen || s.PaletteOpen || s.MobileMenuSheetOpen ||
 		s.DayPopoverOpen || s.VaultLauncherOpen ||
 		s.newFolderDialogOpen || s.FeedbackOpen || s.WelcomeOpen || s.GlobalSearchOpen
 }
 
 // NewWindow creates the AsterLab window with Ribbon + File Tree on the left
 // and the slim companion drawer (collapsed by default) on the right.
+// On native iOS / Android, it mounts a chromeless mobile window without desktop sidebar chrome.
 func (s *Shell) NewWindow() *sidebar.Shell {
 	s.EnsureTabs()
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		s.window = nil
+		s.mobileWin = mygo.NewWindow(mygo.WindowOptions{
+			Title:   "AsterLab",
+			Content: ui.View(s.mobileRootView),
+		})
+		return nil
+	}
 	s.window = sidebar.NewShell(sidebar.ShellOptions{
 		Title:          "AsterLab",
 		Width:          1380,
@@ -476,18 +521,26 @@ func (s *Shell) NewWindow() *sidebar.Shell {
 	return s.window
 }
 
+func (s *Shell) mobileRootView(c *ui.Context) {
+	c.SetTheme(theme.Window(c))
+	s.page(c)
+	components.Toasts(c, components.ToastOptions{})
+}
+
 func (s *Shell) Invalidate() {
 	if s.window != nil {
 		s.window.Window().Invalidate()
+	} else if s.mobileWin != nil {
+		s.mobileWin.Invalidate()
 	}
 }
 
 // MyGoWindow returns the underlying native mygo.Window when mounted (nil in headless tests).
 func (s *Shell) MyGoWindow() *mygo.Window {
-	if s.window == nil {
-		return nil
+	if s.window != nil {
+		return s.window.Window()
 	}
-	return s.window.Window()
+	return s.mobileWin
 }
 
 // LeftExpanded reports whether the left navigation sidebar is currently visible.
@@ -691,8 +744,8 @@ func (s *Shell) StepUIScale(c *ui.Context, delta float32) {
 // SetInitialThemeLook loads persisted appearance settings without letting first-frame
 // defaults overwrite an explicitly saved LiquidGlass=false preference.
 func (s *Shell) SetInitialThemeLook(preset string, liquidGlass bool) {
-	if preset == "" || preset == "aurora" {
-		preset = theme.PresetObsidian
+	if preset == "" || preset == "aurora" || preset == "obsidian" {
+		preset = theme.PresetPaper
 	}
 	s.ThemePreset = preset
 	s.LiquidGlass = liquidGlass
@@ -700,27 +753,29 @@ func (s *Shell) SetInitialThemeLook(preset string, liquidGlass bool) {
 	theme.SetActiveLook(s.ThemePreset, s.LiquidGlass)
 }
 
-// SyncThemeLook ensures Shell's ThemePreset ("obsidian" | "zinc" | "warm"),
+// SyncThemeLook ensures Shell's ThemePreset ("paper" | "zinc" | "warm"),
 // LiquidGlass, TextScale, and ReduceMotion are synced to package theme and installed on c.
 func (s *Shell) SyncThemeLook(c *ui.Context) theme.Tokens {
 	if !s.themeLookInited {
 		s.themeLookInited = true
-		if s.ThemePreset == "" || s.ThemePreset == "aurora" {
-			s.ThemePreset = theme.PresetObsidian
+		if s.ThemePreset == "" || s.ThemePreset == "aurora" || s.ThemePreset == "obsidian" {
+			s.ThemePreset = theme.PresetPaper
 		}
 		if !s.LiquidGlass {
 			s.LiquidGlass = true
 		}
 	}
-	if s.ThemePreset == "" || s.ThemePreset == "aurora" {
-		s.ThemePreset = theme.PresetObsidian
+	if s.ThemePreset == "" || s.ThemePreset == "aurora" || s.ThemePreset == "obsidian" {
+		s.ThemePreset = theme.PresetPaper
 	}
 	theme.SetActiveLook(s.ThemePreset, s.LiquidGlass)
 	theme.SetActiveDensity(s.Density)
 	theme.SetAccessibilityPrefs(s.TextScale, s.ReduceMotion)
 	if c != nil {
 		c.SetTheme(theme.Window(c))
-		return theme.GetTokens(c.Theme())
+		tok := theme.GetTokens(c.Theme())
+		c.Root().Background(tok.Canvas)
+		return tok
 	}
 	return theme.LightTokens()
 }
@@ -770,7 +825,6 @@ func (s *Shell) page(c *ui.Context) {
 	s.renderVaultDialogs(c)
 	s.renderFeedbackDialog(c)
 	s.renderWelcomeDialog(c)
-	s.renderComponentGalleryDialog(c)
 	if !s.inSplitViewRoot {
 		s.renderSpotlightTour(c, tok)
 	}
@@ -780,44 +834,6 @@ func (s *Shell) page(c *ui.Context) {
 	if s.Toasts != nil {
 		s.Toasts.Render(c, tok)
 	}
-}
-
-func (s *Shell) renderComponentGalleryDialog(c *ui.Context) {
-	if !s.ComponentGalleryOpen {
-		return
-	}
-	tok := theme.GetTokens(c.Theme())
-	open := s.ComponentGalleryOpen
-	w, h := c.Size()
-	if w <= 0 {
-		w = 1280
-	}
-	if h <= 0 {
-		h = 880
-	}
-	dlgW := min(float32(tok.Spacing48)*26.5, w*0.95)
-	dlgH := min(float32(tok.Spacing48)*18.2, h*0.92)
-	ui.Box(c.Key("kit-gallery-dlg")).Children(func() {
-		components.Dialog(c, &open, components.DialogOptions{Label: "AsterLab 全站 UI 组件画廊"}, func(panel ui.Element) {
-			panel.Width(dlgW).Height(dlgH).Padding(0).Gap(0).Clip()
-			kit.ApplyElevation(panel, tok, kit.ElevationModal)
-			panel.Children(func() {
-				ui.Row(c).FillWidth().Padding(float32(tok.Spacing12), float32(tok.Spacing16)).
-					AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-					ui.Icon(c, lucide.Layers()).Size(float32(tok.IconMd), float32(tok.IconMd)).TextColor(tok.Accent)
-					ui.Text(c, "全站 UI 组件画廊 (Storybook)").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
-					ui.Spacer(c)
-					if components.IconButton(c, lucide.X(), "关闭画廊", components.IconButtonPlain).Clicked() {
-						open = false
-					}
-				})
-				ui.Box(c).FillWidth().Height(1).Background(tok.BorderSubtle)
-				extra := append([]kit.StorySection{s.BuiltinShellStorySection()}, s.GalleryExtraSections...)
-				kit.RenderComponentGallery(c, &s.galleryState, extra...)
-			})
-		})
-	})
-	s.ComponentGalleryOpen = open
 }
 
 func (s *Shell) renderDesktopStatusBar(c *ui.Context, tok theme.Tokens) {
@@ -858,7 +874,7 @@ func (s *Shell) renderDesktopStatusBar(c *ui.Context, tok theme.Tokens) {
 			if warnLbl != "" {
 				dotCol = tok.Warning
 			}
-			ui.Box(c).Size(6, 6).Radius(3).Background(dotCol)
+			ui.Box(c).Size(6, 6).Radius(float32(tok.PillRadius)).Background(dotCol)
 			ui.Text(c, saveLbl).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
 		})
 		if warnLbl != "" {
@@ -892,13 +908,13 @@ func (s *Shell) renderDesktopStatusBar(c *ui.Context, tok theme.Tokens) {
 						if blockingCnt > 0 {
 							dotCol = tok.Danger
 						}
-						ui.Box(c).Size(6, 6).Radius(3).Background(dotCol)
+						ui.Box(c).Size(6, 6).Radius(float32(tok.PillRadius)).Background(dotCol)
 						ui.Text(c, fmt.Sprintf("%d 项提醒", alertCnt)).FontSize(float32(tok.TextMeta)).TextColor(dotCol).FontFeatures("tnum").SingleLine()
 					case sugCnt > 0:
 						ui.Icon(c, lucide.Sparkles()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).TextColor(tok.Accent)
 						ui.Text(c, fmt.Sprintf("%d 处可结构化", sugCnt)).FontSize(float32(tok.TextMeta)).TextColor(tok.Accent).FontFeatures("tnum").SingleLine()
 					default:
-						ui.Box(c).Size(6, 6).Radius(3).Background(tok.Success)
+						ui.Box(c).Size(6, 6).Radius(float32(tok.PillRadius)).Background(tok.Success)
 						ui.Text(c, "方案就绪").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
 					}
 				})
@@ -945,7 +961,7 @@ func (s *Shell) renderDesktopStatusBar(c *ui.Context, tok theme.Tokens) {
 				ui.Text(c, "指南").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
 			})
 		})
-		components.MenuButton(c, guideBtn, func(m *components.Menu) {
+		s.shellMenuButton(c, guideBtn, func(m *shellMenu) {
 			if m.Item("1 分钟界面区域导览").Chosen() {
 				s.StartTour()
 			}
@@ -1121,7 +1137,11 @@ func (s *Shell) renderPaneTabBar(c *ui.Context, tok theme.Tokens, pane *PaneNode
 			}
 		}
 
-		ui.ScrollHorizontal(c.Key("tab-scroll-"+pane.ID)).Grow(1).MinWidth(0).Children(func() {
+		tabScroll := ui.ScrollHorizontal(c.Key("tab-scroll-"+pane.ID)).Grow(1).MinWidth(0).ScrollSnap(ui.SnapProximity)
+		tabScrollSt := ui.Local(tabScroll, "tab-scroll-st", func() ui.ScrollState { return ui.ScrollState{} })
+		tabScroll.TrackScroll(tabScrollSt)
+		theme.ApplyEdgeFadeX(tabScroll, tok, tabScrollSt.X > 2, tabScrollSt.MaxX == 0 || tabScrollSt.X < tabScrollSt.MaxX-2)
+		tabScroll.Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
 				for idx, tab := range pane.Tabs {
 					idx, tab := idx, tab
@@ -1139,7 +1159,7 @@ func (s *Shell) renderPaneTabBar(c *ui.Context, tok theme.Tokens, pane *PaneNode
 					pill := ui.Row(c.Key("ptab-"+pane.ID+"-"+tab.ID)).AlignItems(ui.Center).
 						Padding(float32(tok.Spacing4)*0.75, float32(tok.Spacing8)).
 						Radius(float32(tok.ControlRadius)).
-						Gap(float32(tok.Spacing4)).Shrink(0)
+						Gap(float32(tok.Spacing4)).Shrink(0).SnapAlign(ui.Start)
 					if active && tok.LiquidGlass {
 						pill.Border(1, tok.Border.Alpha(0.65)).Shadow(0, 1, 6, 0, tok.Text.Alpha(0.06))
 					} else if !active && pill.Hovered() {
@@ -1173,7 +1193,8 @@ func (s *Shell) renderPaneTabBar(c *ui.Context, tok theme.Tokens, pane *PaneNode
 									if len(pane.Tabs) >= 4 {
 										tabMaxW = float32(tok.Spacing48) * 2.8
 									}
-									components.Text(c, tab.Title).FontSize(float32(tok.TextData)).Bold().
+									dispTitle := kit.MiddleTruncate(tab.Title, 24)
+									components.Text(c, dispTitle).FontSize(float32(tok.TextData)).Bold().
 										TextColor(fg).SingleLine().Ellipsis("…").MaxWidth(tabMaxW)
 								}
 								if tab.Pinned {
@@ -1515,7 +1536,285 @@ func statusLabel(status string) string {
 }
 
 func (s *Shell) Quit() {
-	if s.window != nil {
-		s.window.Window().OnClosed(func() { mygo.App.Quit() })
+	if w := s.MyGoWindow(); w != nil {
+		w.OnClosed(func() { mygo.App.Quit() })
 	}
+}
+
+type shellMenuState struct {
+	open            bool
+	asSheet         bool
+	focus, keyboard bool
+	pointer         [2]float32
+	lastItems       int
+}
+
+type shellMenu struct {
+	c       *ui.Context
+	st      *shellMenuState
+	tok     theme.Tokens
+	moved   bool
+	asSheet bool
+	pending *shellMenuItem
+	divide  bool
+	shown   bool
+	items   []shellMenuRow
+}
+
+type shellMenuRow struct {
+	e       ui.Element
+	enabled bool
+}
+
+type shellMenuItem struct {
+	m              *shellMenu
+	label          string
+	disabled       bool
+	built, chosen  bool
+}
+
+func (m *shellMenu) Item(label string) *shellMenuItem {
+	m.flush()
+	it := &shellMenuItem{m: m, label: label}
+	m.pending = it
+	return it
+}
+
+func (m *shellMenu) Separator() {
+	m.flush()
+	m.divide = true
+}
+
+func (it *shellMenuItem) Chosen() bool {
+	it.m.flush()
+	return it.chosen
+}
+
+func (m *shellMenu) dividing() {
+	if m.divide && m.shown {
+		ui.Box(m.c).FillWidth().Height(1).
+			Margin(float32(m.tok.Spacing4), float32(m.tok.Spacing8), float32(m.tok.Spacing4), float32(m.tok.Spacing8)).
+			Background(m.tok.HairlineDivider).Shrink(0)
+	}
+	m.divide = false
+}
+
+func (m *shellMenu) flush() {
+	it := m.pending
+	if it == nil || it.built {
+		return
+	}
+	m.pending, it.built = nil, true
+	m.dividing()
+	m.shown = true
+	c, tok := m.c, m.tok
+	if m.asSheet {
+		if len(m.items) > 0 {
+			ui.Box(c).FillWidth().Height(1).Background(tok.HairlineDivider).Shrink(0)
+		}
+		rowH := float32(tok.Spacing48)
+		b := ui.ButtonBase(c).Key(len(m.items)).Label(it.label).Disabled(it.disabled).
+			FillWidth().MinWidth(0).MinHeight(rowH).
+			Padding(float32(tok.Spacing12), float32(tok.Spacing16)).
+			Radius(tok.InnerPanelRadius(tok.Spacing4)).
+			Justify(ui.Start).AlignItems(ui.Center).Gap(float32(tok.Spacing12)).
+			Role(ui.RoleMenuItem)
+		m.items = append(m.items, shellMenuRow{e: b, enabled: !it.disabled})
+		bg := tok.Surface
+		fg := tok.Text
+		if strings.Contains(it.label, "删除") || strings.Contains(it.label, "移入回收站") {
+			fg = tok.DangerText
+		}
+		if b.Pressed() && !it.disabled {
+			bg = tok.GhostActive
+		}
+		b.Background(bg).TextColor(fg)
+		b.Children(func() {
+			ui.Text(c, it.label).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(float32(tok.TextBody))
+		})
+		if m.st.open && !it.disabled && b.Clicked() {
+			mygo.Haptics.Selection()
+			it.chosen, m.st.open = true, false
+		}
+		return
+	}
+
+	b := ui.ButtonBase(c).Key(len(m.items)).Label(it.label).Disabled(it.disabled).FillWidth().MinWidth(0).
+		Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
+		Radius(tok.InnerPanelRadius(tok.Spacing4)).
+		Justify(ui.Start).AlignItems(ui.Center).Gap(float32(tok.Spacing8)).
+		Role(ui.RoleMenuItem).TextColor(tok.Text)
+	m.items = append(m.items, shellMenuRow{e: b, enabled: !it.disabled})
+
+	hoverBg := ui.Transparent
+	hovered := b.Hovered()
+	switch {
+	case hovered && m.moved && !b.Focused():
+		b.Focus()
+		fallthrough
+	case hovered, b.Focused():
+		hoverBg = tok.GhostHover
+	}
+	b.Background(b.AnimateColor("sh-menu-bg", hoverBg, theme.MotionInstant))
+	theme.ApplyTactilePress(b)
+	b.Children(func() {
+		ui.Text(c, it.label).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(float32(tok.TextData))
+	})
+	if b.Clicked() {
+		it.chosen, m.st.open = true, false
+	}
+}
+
+func (m *shellMenu) move(step int) {
+	at := -1
+	for i, r := range m.items {
+		if r.e.Focused() {
+			at = i
+		}
+	}
+	if at < 0 {
+		if step > 0 {
+			m.focusAt(0, 1)
+		} else {
+			m.focusAt(len(m.items)-1, -1)
+		}
+		return
+	}
+	n := len(m.items)
+	for i := 1; i <= n; i++ {
+		if r := m.items[((at+step*i)%n+n)%n]; r.enabled {
+			r.e.Focus()
+			return
+		}
+	}
+}
+
+func (m *shellMenu) focusAt(i, step int) {
+	for ; i >= 0 && i < len(m.items); i += step {
+		if m.items[i].enabled {
+			m.items[i].e.Focus()
+			return
+		}
+	}
+}
+
+// shellMenuButton attaches a kit-elevated desktop PopoverBase menu (ElevationFloating +
+// AnchoredPopoverTransition) or a haptic mobile bottom Sheet (>=48dp rows).
+func (s *Shell) shellMenuButton(c *ui.Context, button ui.Element, build func(m *shellMenu)) {
+	if c == nil || build == nil {
+		return
+	}
+	st := ui.Local(button, "shell-menu-btn", func() shellMenuState { return shellMenuState{} })
+	if st == nil {
+		return
+	}
+	isMobile := s.IsMobileLayout(c)
+	if button.Clicked() {
+		open := !st.open
+		*st = shellMenuState{open: open, asSheet: isMobile, focus: open, keyboard: button.FocusVisible(), lastItems: st.lastItems}
+		if open && isMobile {
+			mygo.Haptics.Medium()
+		}
+	}
+	button.Role(ui.RoleMenuButton)
+	if button.IsDisabled() && st.open {
+		st.open = false
+	}
+
+	tok := theme.GetTokens(c.Theme())
+	if st.asSheet {
+		rowH := float32(tok.Spacing48)
+		_, winH := c.Size()
+		if winH <= 0 {
+			winH = 800
+		}
+		estCount := st.lastItems
+		if estCount <= 0 {
+			estCount = 5
+		}
+		needH := float32(estCount)*rowH + rowH + float32(tok.Spacing32) + float32(tok.Spacing24)
+		detent := needH / winH
+		if detent < 0.34 {
+			detent = 0.34
+		}
+		if detent > 0.88 {
+			detent = 0.88
+		}
+		detents := []float32{detent}
+		if detent < 0.82 {
+			detents = append(detents, 0.88)
+		}
+		bg := tok.Surface
+		mobile.Sheet(c, &st.open, mobile.SheetOptions{
+			Detents:    detents,
+			Background: &bg,
+			Label:      "操作菜单",
+		}, func() {
+			ui.Column(c).Fill().Padding(float32(tok.Spacing4), float32(tok.Spacing16), float32(tok.Spacing12), float32(tok.Spacing16)).
+				Gap(float32(tok.Spacing8)).Children(func() {
+				ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
+					m := &shellMenu{c: c, st: st, tok: tok, asSheet: true}
+					ui.Column(c).FillWidth().Background(tok.Surface).Gap(float32(tok.Spacing4)).Children(func() {
+						build(m)
+						m.flush()
+					})
+					st.lastItems = len(m.items)
+				})
+				ui.Box(c).FillWidth().Height(1).Background(tok.HairlineDivider)
+				cancelBtn := ui.ButtonBase(c.Key("sh-sheet-cancel")).FillWidth().MinHeight(rowH).
+					Radius(tok.InnerPanelRadius(tok.Spacing4)).Background(tok.Elevated).Border(1, tok.HairlineDivider).Center().Label("取消")
+				if cancelBtn.Pressed() {
+					cancelBtn.Background(tok.GhostActive)
+				}
+				cancelBtn.Children(func() {
+					ui.Text(c, "取消").FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Accent)
+				})
+				if st.open && cancelBtn.Clicked() {
+					mygo.Haptics.Selection()
+					st.open = false
+				}
+			})
+		})
+		return
+	}
+
+	if !st.open {
+		return
+	}
+	ui.PopoverBase(c, button, &st.open, func(panel ui.Element) {
+		panel.Column().
+			Role(ui.RoleMenu).Focusable().
+			MinWidth(180).MaxWidth(360).
+			Padding(float32(tok.Spacing4)).Gap(1).
+			Margin(float32(tok.Spacing4), 0, 0, 0).
+			TextColor(tok.Text).
+			Transition(theme.AnchoredPopoverTransition())
+		kit.ApplyElevation(panel, tok, kit.ElevationFloating)
+
+		x, y, _ := panel.PointerPosition()
+		moved := [2]float32{x, y} != st.pointer
+		st.pointer = [2]float32{x, y}
+		m := &shellMenu{c: c, st: st, tok: tok, moved: moved}
+		panel.Children(func() {
+			build(m)
+			m.flush()
+		})
+		st.lastItems = len(m.items)
+		switch {
+		case !st.open:
+		case panel.Shortcut(0, ui.KeyDown):
+			m.move(1)
+		case panel.Shortcut(0, ui.KeyUp):
+			m.move(-1)
+		case panel.Shortcut(0, ui.KeyHome):
+			m.focusAt(0, 1)
+		case panel.Shortcut(0, ui.KeyEnd):
+			m.focusAt(len(m.items)-1, -1)
+		case st.focus && st.keyboard:
+			m.focusAt(0, 1)
+		case st.focus:
+			panel.Focus()
+		}
+		st.focus = false
+	})
 }

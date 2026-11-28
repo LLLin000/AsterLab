@@ -467,7 +467,15 @@ func TestObsidianMobileV2FloatingDockTabSwitcherAndEditToolbar(t *testing.T) {
 		t.Fatalf("expected active tab L929, got %+v", cur)
 	}
 
-	// 4. Edit mode shows icon-only Mobile Edit Toolbar instead of Nav Dock
+	// 4. Obsidian iOS logic: ModeEdit while browsing (keyboard closed) stays on Navigation Dock;
+	// opening keyboard reveals the icon-only Mobile Edit Toolbar cleanly.
+	if tt.HasText("+步骤") || !tt.HasText("功能菜单") {
+		t.Fatalf("expected Navigation Dock when ModeEdit keyboard is closed, texts=%q", tt.Texts())
+	}
+	s.MobileKeyboardOpen = true
+	tt.Frame()
+	tt.Advance(220 * time.Millisecond)
+	tt.Frame()
 	if err := tt.Click("+步骤"); err != nil {
 		t.Fatalf("click +步骤 in mobile edit toolbar: %v", err)
 	}
@@ -476,17 +484,40 @@ func TestObsidianMobileV2FloatingDockTabSwitcherAndEditToolbar(t *testing.T) {
 		t.Fatalf("expected add_step callback, got %+v", toolbarActs)
 	}
 
-	// 5. Toggle temporarily back to Navigation Dock while staying in Edit mode
+	// 5. Toggle temporarily back to Navigation Dock while staying in Edit mode & keyboard open
 	if err := tt.Click("切换底部导航栏"); err != nil {
 		t.Fatalf("click nav dock toggle: %v", err)
 	}
 	tt.Frame()
 	tt.Advance(220 * time.Millisecond)
 	tt.Frame()
+	s.MobileKeyboardOpen = false
+	tt.Frame()
+	tt.Advance(220 * time.Millisecond)
+	tt.Frame()
 
-	// 6. Open File Tree Drawer via ≡ button and verify Obsidian 3-tier bottom control island
-	if err := tt.Click("实验库与工具"); err != nil {
-		t.Fatalf("click tree drawer button: %v", err)
+	// 6. Click rightmost ≡ ("功能菜单") button -> opens Obsidian-style Ribbon Options Bottom Sheet (NOT Left Drawer!)
+	if err := tt.Click("功能菜单"); err != nil {
+		t.Fatalf("click ribbon options menu button: %v", err)
+	}
+	tt.Frame()
+	tt.Advance(240 * time.Millisecond)
+	tt.Frame()
+	if !s.MobileMenuSheetOpen || !tt.HasText("打开快速切换") || !tt.HasText("储藏室与动物房") || !tt.HasText("云同步与设置") {
+		t.Fatalf("expected Obsidian Ribbon Quick Options Sheet, open=%v texts=%q", s.MobileMenuSheetOpen, tt.Texts())
+	}
+	s.MobileMenuSheetOpen = false
+	for range 120 {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+		if !tt.HasText("打开快速切换") {
+			break
+		}
+	}
+
+	// 6b. Open File Tree Drawer via top-left orb ("打开实验库抽屉") and verify Obsidian 3-tier bottom control island
+	if err := tt.Click("打开实验库抽屉"); err != nil {
+		t.Fatalf("click left orb drawer button: %v", err)
 	}
 	tt.Frame()
 	tt.Advance(240 * time.Millisecond)
@@ -587,6 +618,31 @@ func TestWeekCalendarSuppressesHoverBehindModalAndSettingsSegmentedFits(t *testi
 	}
 	if el.W < 40 || el.X+el.W > 1365 {
 		t.Fatalf("unexpected 阅读态 bounds in 1365dp window: %+v", el)
+	}
+}
+
+func TestWeekHoverQuantizedSkipsHorizontalSweepsAndSubMinuteJitter(t *testing.T) {
+	s := &Shell{TodayDate: "2026-11-28", CalendarMode: 1}
+	s.EnsureTabs()
+	s.OpenCalendarTab()
+	tt := render(s.RenderSplitView, 1365, 872)
+	tt.Frame()
+
+	// Move cursor onto the week canvas at (x=720, y=460).
+	tt.Move(720, 460)
+	tt.Frame()
+	if !s.weekHoverOn {
+		t.Fatalf("expected weekHoverOn true after moving over week canvas")
+	}
+	firstMins := s.weekHoverMins
+	if firstMins < 7*60 || firstMins > 22*60+55 {
+		t.Fatalf("unexpected quantized weekHoverMins=%d", firstMins)
+	}
+
+	// Horizontal sweep at the exact same Y preserves weekHoverMins without forcing churn.
+	tt.Move(560, 460)
+	if s.weekHoverX <= 0 || s.weekHoverMins != firstMins {
+		t.Fatalf("expected stable quantized minutes (%d) during horizontal sweep, got mins=%d x=%.1f", firstMins, s.weekHoverMins, s.weekHoverX)
 	}
 }
 

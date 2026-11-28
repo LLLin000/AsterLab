@@ -182,3 +182,17 @@ func TestNativeScriptRunsAndScientificNotation(t *testing.T) {
 		t.Fatalf("250 should stay plain, got %q", got)
 	}
 }
+
+func TestStepPillWidthNeverClipsAtScaledFontSizes(t *testing.T) {
+	for _, scale := range []float32{1.0, 1.2, 1.5} {
+		fs := 12 * scale
+		for _, lbl := range []string{"STEP 1", "STEP 12"} {
+			w := estimateStepPillWidth(lbl, fs) + 8*scale
+			// Bold glyph advance + stripe(3) + border(2) + paddings(3*Spacing8 = 24*scale)
+			minNeeded := 3 + 2 + 24*scale + float32(len(lbl))*fs*0.65
+			if w < minNeeded {
+				t.Fatalf("scale=%.2f lbl=%q width=%.1f < minNeeded=%.1f", scale, lbl, w, minNeeded)
+			}
+		}
+	}
+}

@@ -34,6 +34,7 @@ func TestMobileToolbarCustomizationAndPersistence(t *testing.T) {
 		TodayDate:          "2026-11-20",
 		SelectedDate:       "2026-11-20",
 		ForceMobilePreview: true,
+		MobileKeyboardOpen: true,
 		VaultPathInput:     tmpVault,
 		OnMobileDocToolbarAction: func(tab WorkspaceTab, action string) {
 			fired = append(fired, action)
@@ -297,6 +298,7 @@ func TestMobileSafeAreaAndFileTreeSwipeActions(t *testing.T) {
 		TodayDate:          "2026-11-20",
 		SelectedDate:       "2026-11-20",
 		ForceMobilePreview: true,
+		MobileKeyboardOpen: true,
 		VaultPathInput:     tmpVault,
 		MobileDrawer:       "tree",
 		VaultTree: &vault.TreeNode{
@@ -324,8 +326,16 @@ func TestMobileSafeAreaAndFileTreeSwipeActions(t *testing.T) {
 	tt.Frame()
 	advanceMobileFrames(tt, 260*time.Millisecond)
 
-	if bottomReserve < 109 {
-		t.Fatalf("expected MobileBottomReserve to include 34dp SafeArea inset (>=110), got %v", bottomReserve)
+	if bottomReserve < 60 || bottomReserve > 72 {
+		t.Fatalf("expected MobileBottomReserve inside root SafeArea to be in [60, 72] without 2x safeBottom, got %v", bottomReserve)
+	}
+
+	hdrR, ok := tt.Find("实验库")
+	if !ok {
+		t.Fatalf("expected 实验库 drawer header, texts=%v", tt.Texts())
+	}
+	if hdrR.Y < 44 || hdrR.Y > 72 {
+		t.Fatalf("expected Left Drawer header to apply 1x top SafeArea (44..72), got %+v", hdrR)
 	}
 
 	rowRect, ok := tt.Find("exp1.asterml")
@@ -426,3 +436,30 @@ func TestMobileContextMenuLongPressActionSheet(t *testing.T) {
 		t.Fatalf("expected chosen='copy' on sheet tap, got %q", chosen)
 	}
 }
+
+func TestMobileDefaultFileOpenModeLab(t *testing.T) {
+	s := &Shell{}
+	s.ForceMobilePreview = true
+	if got := s.DefaultFileOpenMode(); got != ModeLab {
+		t.Fatalf("expected mobile default file open mode ModeLab, got %q", got)
+	}
+	s.DefaultOpenMode = "edit"
+	if got := s.DefaultFileOpenMode(); got != ModeEdit {
+		t.Fatalf("expected explicit edit override to return ModeEdit, got %q", got)
+	}
+	s.ForceMobilePreview = false
+	s.DefaultOpenMode = ""
+	if got := s.DefaultFileOpenMode(); got != ModeEdit {
+		t.Fatalf("expected desktop default file open mode ModeEdit, got %q", got)
+	}
+
+	s.ForceMobilePreview = true
+	s.MobileMenuSheetOpen = true
+	if !s.HandleMobileBack() {
+		t.Fatal("expected HandleMobileBack to dismiss MobileMenuSheetOpen")
+	}
+	if s.MobileMenuSheetOpen {
+		t.Fatal("expected MobileMenuSheetOpen to be false after HandleMobileBack")
+	}
+}
+

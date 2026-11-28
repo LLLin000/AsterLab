@@ -32,6 +32,28 @@ type paletteEntry struct {
 }
 
 func (s *Shell) renderCommandPalette(c *ui.Context) {
+	if s.IsMobileLayout(c) {
+		if !s.PaletteOpen {
+			return
+		}
+		entries := s.buildPaletteEntries()
+		if len(entries) == 0 {
+			s.PaletteCursor = 0
+		} else {
+			if s.PaletteCursor < 0 {
+				s.PaletteCursor = 0
+			}
+			if s.PaletteCursor >= len(entries) {
+				s.PaletteCursor = len(entries) - 1
+			}
+		}
+		tok := theme.GetTokens(c.Theme())
+		ui.Overlay(c, func() {
+			s.renderMobileCommandPalettePage(c, tok, entries)
+		})
+		return
+	}
+
 	if !s.PaletteOpen {
 		ui.Box(c.Key("command-palette-dlg")).Children(func() {
 			components.Dialog(c, &s.PaletteOpen, components.DialogOptions{Label: "命令面板"}, nil)
@@ -55,7 +77,8 @@ func (s *Shell) renderCommandPalette(c *ui.Context) {
 	ui.Box(c.Key("command-palette-dlg")).Children(func() {
 		components.Dialog(c, &open, components.DialogOptions{Label: "命令面板"}, func(panel ui.Element) {
 			panel.Width(float32(tok.Spacing48)*11.5).Padding(float32(tok.Spacing16)).Gap(float32(tok.Spacing8)).
-				MaxHeight(float32(tok.Spacing48) * 11.5)
+				MaxHeight(float32(tok.Spacing48) * 11.5).
+				Transition(theme.QuickPaletteTransition())
 			kit.ApplyElevation(panel, tok, kit.ElevationModal)
 		panel.Children(func() {
 			if len(entries) > 0 {
@@ -113,24 +136,203 @@ func (s *Shell) renderCommandPalette(c *ui.Context) {
 				})
 				inp.AutoFocus()
 
-				// Compact mode switcher chips (Obsidian Ctrl+O vs Ctrl+P separation — UI-14)
+				// Compact mode switcher track (Obsidian Ctrl+O vs Ctrl+P separation — UI-14)
+				modeTrack := ui.Row(c).AlignItems(ui.Center).
+					Padding(float32(tok.Spacing4)*0.5).Radius(float32(tok.ControlRadius)).
+					Background(tok.Elevated).Border(1, tok.BorderSubtle).Gap(2).Shrink(0)
+				theme.ApplyRecessedWell(modeTrack, tok)
+				modeTrack.Children(func() {
+					for _, m := range []struct{ key, lbl string }{
+						{"", "全部"},
+						{"files", "文件/储藏室"},
+						{"commands", "命令"},
+					} {
+						m := m
+						active := s.PaletteMode == m.key
+						bg, fg := ui.Transparent, tok.TextMuted
+						if active {
+							bg, fg = tok.Surface, tok.Text
+						}
+						chip := ui.ButtonBase(c.Key("pal-mode-"+m.key)).Label(m.lbl).
+							Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)).Radius(tok.InnerControlRadius(tok.Spacing4/2)).
+							Background(bg).Shrink(0).OnClick(func() {
+							s.PaletteMode = m.key
+							s.PaletteCursor = 0
+						})
+						if active {
+							chip.Border(1, tok.BorderSubtle)
+						}
+						chip.Children(func() {
+							txt := ui.Text(c, m.lbl).FontSize(float32(tok.TextMeta)).TextColor(fg).SingleLine()
+							if active {
+								txt.Bold()
+							}
+						})
+					}
+				})
+			})
+
+			ui.Divider(c)
+
+			if len(entries) == 0 {
+				kit.EmptyStateCard(c, tok, kit.EmptyStateProps{
+					Icon:        lucide.Search(),
+					Title:       "未找到匹配实验、试剂或命令",
+					Hint:        "尝试输入实验名称、试剂位置或直接清空搜索。",
+					ActionLabel: "清空搜索",
+					Shortcuts:   []string{"Ctrl", "K"},
+					OnAction: func() {
+						s.PaletteQuery = ""
+						s.PaletteCursor = 0
+					},
+				})
+				return
+			}
+
+			ui.Box(c).FillWidth().MaxHeight(float32(tok.Spacing48)*9.0).Clip().Children(func() {
+				ui.Scroll(c).Fill().Children(func() {
+					ui.Column(c).FillWidth().Gap(float32(tok.Spacing4)).Children(func() {
+						var lastKind paletteEntryKind = 255
+						for i, entry := range entries {
+							entry := entry
+							if entry.kind != lastKind {
+								lastKind = entry.kind
+								ui.Text(c, paletteGroupLabel(entry.kind)).
+									FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted).
+									Padding(float32(tok.Spacing4), float32(tok.Spacing4))
+							}
+							selected := i == s.PaletteCursor
+							palRow := ui.Row(c.Key("pal-"+entry.key)).FillWidth().Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
+								Radius(tok.InnerDialogRadius(tok.Spacing8)).
+								AlignItems(ui.Center).Gap(float32(tok.Spacing8))
+							targetBg := ui.Transparent
+							if selected {
+								targetBg = tok.SelectedRow
+							} else if palRow.Hovered() {
+								targetBg = tok.GhostHover
+							}
+							palRow.Background(palRow.AnimateColor("pal-bg", targetBg, theme.MotionSnappy))
+							palRow.Children(func() {
+								rowBtn := ui.ButtonBase(c).Grow(1).MinWidth(0).Justify(ui.Start).Label(entry.title)
+								theme.ApplyTactilePress(rowBtn)
+								rowBtn.Children(func() {
+									ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+										ui.Icon(c, paletteEntryIcon(entry)).Size(float32(tok.Spacing16), float32(tok.Spacing16)).TextColor(tok.Accent)
+										ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+											components.Text(c, entry.title).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
+											if entry.subtitle != "" {
+												components.Text(c, entry.subtitle).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Ellipsis("…")
+											}
+										})
+										if entry.shortcut != "" {
+											renderPaletteShortcutKeycaps(c, tok, entry.shortcut)
+										}
+									})
+								})
+								if rowBtn.Clicked() {
+									s.executePaletteEntry(entry, false)
+									open = false
+								}
+								if entry.kind == paletteExperiment && entry.exp != nil {
+									sp := components.IconButton(c, lucide.Columns2(), "在分屏中打开", components.IconButtonCompact)
+									if sp.Clicked() {
+										s.executePaletteEntry(entry, true)
+										open = false
+									}
+								}
+							})
+						}
+					})
+				})
+			})
+			ui.Divider(c)
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+				kit.ShortcutKeycaps(c, tok, "↑↓")
+				components.Text(c, "移动").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+				kit.ShortcutKeycaps(c, tok, "Enter")
+				components.Text(c, "打开").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+				kit.ShortcutKeycaps(c, tok, "Ctrl", "Enter")
+				components.Text(c, "分屏").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+				ui.Spacer(c)
+				kit.ShortcutKeycaps(c, tok, "Esc")
+				components.Text(c, "关闭").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+			})
+		})
+	})
+	})
+	s.PaletteOpen = open
+}
+
+func renderPaletteShortcutKeycaps(c *ui.Context, tok theme.Tokens, chord string) {
+	chord = strings.TrimSpace(chord)
+	if chord == "" {
+		return
+	}
+	alts := strings.Split(chord, "/")
+	ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Shrink(0).Children(func() {
+		for ai, alt := range alts {
+			alt = strings.TrimSpace(alt)
+			if alt == "" {
+				continue
+			}
+			if ai > 0 {
+				ui.Text(c, "/").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+			}
+			parts := strings.Split(alt, "+")
+			kit.ShortcutKeycaps(c, tok, parts...)
+		}
+	})
+}
+
+func (s *Shell) renderMobileCommandPalettePage(c *ui.Context, tok theme.Tokens, entries []paletteEntry) {
+	ui.Overlay(c, func() {
+		t := c.Theme()
+		topSafe, rightSafe, bottomSafe, leftSafe := c.SafeArea()
+	s.renderMobileSwipeBackContainer(c, "mb-pal-root", tok, func() {
+		s.PaletteOpen = false
+	}, func() {
+		// Sticky Full-Screen Header: Search box + Cancel + Scope selector row
+		ui.Column(c).FillWidth().
+			Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(3), t.Space(4)+leftSafe).
+			Gap(t.Space(2)).Background(tok.Surface).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
+				ui.Row(c).Grow(1).MinWidth(0).Padding(t.Space(2), t.Space(3)).
+					Radius(float32(tok.ControlRadius)).Background(tok.Elevated).Border(1, tok.Border).
+					AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
+					ui.Icon(c, lucide.Search()).Size(float32(tok.IconMd), float32(tok.IconMd)).TextColor(tok.Accent)
+					inp := ui.TextInputBase(c, &s.PaletteQuery).Grow(1).MinWidth(0).
+						FontSize(float32(tok.TextBody)).TextColor(tok.Text).
+						Placeholder("搜索实验、试剂或快捷命令…")
+					inp.AutoFocus()
+				})
+				if components.Button(c, "取消", components.ButtonGhost).Shrink(0).Clicked() {
+					s.PaletteOpen = false
+				}
+			})
+
+			modeTrack := ui.Row(c).FillWidth().AlignItems(ui.Center).
+				Padding(t.Space(1)/2).Radius(float32(tok.ControlRadius)).
+				Background(tok.Elevated).Border(1, tok.BorderSubtle).Gap(t.Space(1))
+			theme.ApplyRecessedWell(modeTrack, tok)
+			modeTrack.Children(func() {
 				for _, m := range []struct{ key, lbl string }{
 					{"", "全部"},
-					{"files", "文件/储藏室"},
+					{"files", "文件与储藏室"},
 					{"commands", "命令"},
 				} {
 					m := m
 					active := s.PaletteMode == m.key
-					bg, fg := ui.Transparent, tok.TextMuted
+					bg, fg, bd := ui.Transparent, tok.TextMuted, ui.Transparent
 					if active {
-						bg, fg = tok.AccentSoftBg, tok.Accent
+						bg, fg, bd = tok.Surface, tok.Accent, tok.BorderSubtle
 					}
-					chip := ui.ButtonBase(c.Key("pal-mode-"+m.key)).Label(m.lbl).
-						Padding(2, float32(tok.Spacing8)).Radius(float32(tok.ControlRadius)).
-						Background(bg).Shrink(0).OnClick(func() {
-						s.PaletteMode = m.key
-						s.PaletteCursor = 0
-					})
+					chip := ui.ButtonBase(c.Key("mb-pal-mode-"+m.key)).Label(m.lbl).
+						Grow(1).Basis(0).Padding(t.Space(1), t.Space(2)).
+						Radius(tok.InnerControlRadius(tok.Spacing4/2)).Background(bg).Border(1, bd).Center().
+						OnClick(func() {
+							s.PaletteMode = m.key
+							s.PaletteCursor = 0
+						})
 					chip.Children(func() {
 						txt := ui.Text(c, m.lbl).FontSize(float32(tok.TextMeta)).TextColor(fg).SingleLine()
 						if active {
@@ -139,82 +341,65 @@ func (s *Shell) renderCommandPalette(c *ui.Context) {
 					})
 				}
 			})
+		})
+		ui.Box(c).FillWidth().Height(1).Background(tok.BorderSubtle)
 
-			ui.Divider(c)
-
-			if len(entries) == 0 {
-				kit.EmptyState(c, tok, lucide.Search(), "未找到匹配实验、试剂或命令", "尝试输入实验名称、试剂位置或直接清空搜索。", "", nil)
-				return
-			}
-
-			ui.Scroll(c).FillWidth().MaxHeight(float32(tok.Spacing48) * 9.0).Children(func() {
-				ui.Column(c).FillWidth().Gap(float32(tok.Spacing4)).Children(func() {
-					var lastKind paletteEntryKind = 255
-					for i, entry := range entries {
-						entry := entry
-						if entry.kind != lastKind {
-							lastKind = entry.kind
-							ui.Text(c, paletteGroupLabel(entry.kind)).
-								FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted).
-								Padding(float32(tok.Spacing4), float32(tok.Spacing4))
-						}
-						selected := i == s.PaletteCursor
-						targetBg := ui.Transparent
-						if selected {
-							targetBg = tok.AccentSoftBg
-						}
-						palRow := ui.Row(c.Key("pal-"+entry.key)).FillWidth().Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
-							Radius(float32(tok.ControlRadius)).
-							AlignItems(ui.Center).Gap(float32(tok.Spacing8))
-						palRow.Background(palRow.AnimateColor("pal-bg", targetBg, theme.MotionSnappy))
-						palRow.Children(func() {
-							rowBtn := ui.ButtonBase(c).Grow(1).MinWidth(0).Justify(ui.Start).Label(entry.title)
-							theme.ApplyTactilePress(rowBtn)
-							rowBtn.Children(func() {
-								ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-									ui.Icon(c, paletteEntryIcon(entry)).Size(float32(tok.Spacing16), float32(tok.Spacing16)).TextColor(tok.Accent)
-									ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-										components.Text(c, entry.title).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
-										if entry.subtitle != "" {
-											components.Text(c, entry.subtitle).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Ellipsis("…")
-										}
-									})
-									if entry.shortcut != "" {
-										kit.Keycap(c, tok, entry.shortcut)
-									}
-								})
-							})
-							if rowBtn.Clicked() {
-								s.executePaletteEntry(entry, false)
-								open = false
-							}
-							if entry.kind == paletteExperiment && entry.exp != nil {
-								sp := components.IconButton(c, lucide.Columns2(), "在分屏中打开", components.IconButtonCompact)
-								if sp.Clicked() {
-									s.executePaletteEntry(entry, true)
-									open = false
-								}
-							}
-						})
-					}
+		if len(entries) == 0 {
+			ui.Column(c).FillWidth().Grow(1).MinHeight(0).
+				Padding(t.Space(4), t.Space(4)+rightSafe, t.Space(6)+bottomSafe, t.Space(4)+leftSafe).
+				Children(func() {
+				kit.EmptyStateCard(c, tok, kit.EmptyStateProps{
+					Icon:        lucide.Search(),
+					Title:       "未找到匹配实验、试剂或命令",
+					Hint:        "尝试输入实验名称、试剂位置或清空搜索词。",
+					ActionLabel: "清空搜索",
+					OnAction: func() {
+						s.PaletteQuery = ""
+						s.PaletteCursor = 0
+					},
 				})
 			})
-			ui.Divider(c)
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-				kit.Keycap(c, tok, "↑↓")
-				components.Text(c, "移动").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
-				kit.Keycap(c, tok, "Enter")
-				components.Text(c, "打开").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
-				kit.Keycap(c, tok, "Ctrl+Enter")
-				components.Text(c, "分屏").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
-				ui.Spacer(c)
-				kit.Keycap(c, tok, "Esc")
-				components.Text(c, "关闭").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+			return
+		}
+
+		ui.Scroll(c.Key("mb-pal-scroll")).FillWidth().Grow(1).Basis(0).MinHeight(0).Clip().Children(func() {
+			ui.Column(c).FillWidth().
+				Padding(t.Space(2), t.Space(4)+rightSafe, t.Space(8)+bottomSafe, t.Space(4)+leftSafe).
+				Gap(t.Space(1)).Children(func() {
+				var lastKind paletteEntryKind = 255
+				for _, entry := range entries {
+					entry := entry
+					if entry.kind != lastKind {
+						lastKind = entry.kind
+						ui.Text(c, paletteGroupLabel(entry.kind)).
+							FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted).
+							Padding(t.Space(2), t.Space(1), t.Space(1), t.Space(1))
+					}
+					rowBtn := ui.ButtonBase(c.Key("mb-pal-"+entry.key)).FillWidth().
+						MinHeight(float32(tok.Spacing48)).Padding(t.Space(2), t.Space(3)).
+						Radius(float32(tok.ControlRadius)).Background(tok.Elevated).Border(1, tok.BorderSubtle).
+						Justify(ui.Start).Label(entry.title).
+						OnClick(func() {
+							s.executePaletteEntry(entry, false)
+							s.PaletteOpen = false
+						})
+					theme.ApplyTactilePress(rowBtn)
+					rowBtn.Children(func() {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(3)).Children(func() {
+							kit.IconBox(c, tok, paletteEntryIcon(entry), tok.Accent)
+							ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+								components.Text(c, entry.title).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
+								if entry.subtitle != "" {
+									components.Text(c, entry.subtitle).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Ellipsis("…")
+								}
+							})
+						})
+					})
+				}
 			})
 		})
 	})
 	})
-	s.PaletteOpen = open
 }
 
 func pantryQuickStatusBadge(st string) (string, components.BadgeTone) {
@@ -393,9 +578,9 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 			runAct: func() { s.OpenPantryTab() },
 		},
 		paletteEntry{
-			kind: paletteAction, key: "cmd-preset-obsidian", title: "切换配色：纯净白纸 (Obsidian 默认)",
-			subtitle: "100% 纯净白纸底搭配 #f5f6f8 无边框冷灰层次与极克制淡紫标签",
-			runAct: func() { s.ThemePreset = theme.PresetObsidian; s.notifySettingsChanged(); s.Invalidate() },
+			kind: paletteAction, key: "cmd-preset-paper", title: "切换配色：纯净白纸 (默认)",
+			subtitle: "100% 纯净白纸底搭配无边框冷灰层次与克制主色",
+			runAct: func() { s.ThemePreset = theme.PresetPaper; s.notifySettingsChanged(); s.Invalidate() },
 		},
 		paletteEntry{
 			kind: paletteAction, key: "cmd-preset-zinc", title: "切换配色：冷银极简 (Cool Zinc)",
@@ -435,13 +620,6 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 			subtitle: "创建 CCK-8 示范实验与预置试剂，快速熟悉 AsterLab 结构",
 			runAct: func() {
 				s.WelcomeOpen = true
-			},
-		},
-		paletteEntry{
-			kind: paletteAction, key: "cmd-ui-storybook", title: "打开全站 UI 组件画廊 (Storybook)",
-			subtitle: "浏览全站 Token、动效、Shell、AsterDoc 模块、科学载体与动物贴纸",
-			runAct: func() {
-				s.ComponentGalleryOpen = true
 			},
 		},
 	)

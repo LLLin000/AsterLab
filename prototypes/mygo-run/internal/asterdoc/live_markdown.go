@@ -191,6 +191,7 @@ func computeLivePreviewDecorationsFull(
 	lineStart := 0
 	inCodeFence := false
 	fenceTicks := 0
+	inFootnoteDef := false
 	activeCalloutTone := ""
 
 	var resolvedAll []ResolvedRelation
@@ -273,7 +274,7 @@ func computeLivePreviewDecorationsFull(
 				}
 				if isMainStep {
 					// Scheme B Mainline Stage Header Pill: accent-tinted badge with 3px bold left stripe
-					pillW := estimateStepPillWidth(pillLabel, float32(tok.TextMeta)) + float32(tok.Spacing4)
+					pillW := estimateStepPillWidth(pillLabel, float32(tok.TextMeta)) + float32(tok.Spacing8)
 					repls = append(repls, editor.Replacement{
 						Start: lineStart,
 						End:   pillEnd,
@@ -297,7 +298,7 @@ func computeLivePreviewDecorationsFull(
 					})
 				} else {
 					// Scheme B2 Sub-Step Header Pill: crisp quiet muted number pill (continuous rail is drawn by container!)
-					pillW := estimateStepPillWidth(pillLabel, float32(tok.TextMeta)) - float32(tok.Spacing4)
+					pillW := estimateStepPillWidth(pillLabel, float32(tok.TextMeta))
 					repls = append(repls, editor.Replacement{
 						Start: lineStart,
 						End:   pillEnd,
@@ -407,6 +408,42 @@ func computeLivePreviewDecorationsFull(
 			}
 		}
 
+		// 1a-fndef. Markdown footnote definition lines (`[^1]: ...` + indented continuation)
+		if reFootnoteDefLine.FindStringIndex(lineText) != nil {
+			inFootnoteDef = true
+			if !isActive {
+				styles = append(styles, editor.LineStyle{
+					Line:       lineIdx,
+					Font:       ui.Font{Family: fontFamily, Size: 1},
+					LineHeight: 0.01,
+				})
+				repls = append(repls, editor.Replacement{
+					Start: lineStart,
+					End:   lineStart + len(lineText),
+					Text:  "",
+				})
+			}
+			lineStart += len(rawLine)
+			continue
+		}
+		if inFootnoteDef && (strings.HasPrefix(lineText, "  ") || strings.HasPrefix(lineText, "\t")) {
+			if !isActive {
+				styles = append(styles, editor.LineStyle{
+					Line:       lineIdx,
+					Font:       ui.Font{Family: fontFamily, Size: 1},
+					LineHeight: 0.01,
+				})
+				repls = append(repls, editor.Replacement{
+					Start: lineStart,
+					End:   lineStart + len(lineText),
+					Text:  "",
+				})
+			}
+			lineStart += len(rawLine)
+			continue
+		}
+		inFootnoteDef = false
+
 		// 1a-hr. Thematic break (`---`) -> sleek horizontal divider closing preceding step cleanly
 		if reThematicBreakLine.MatchString(lineText) && !isActive {
 			repls = append(repls, editor.Replacement{
@@ -478,7 +515,7 @@ func computeLivePreviewDecorationsFull(
 					Label: label,
 					Content: func(c *ui.Context, e ui.Element, r editor.Replacement) {
 						e.Row().AlignItems(ui.Center).Padding(0, float32(tok.Spacing4), 0, 0).Gap(float32(tok.Spacing4)).Children(func() {
-							ui.Box(c).Width(3).Height(float32(tok.Spacing24)-4).Radius(1.5).Background(col)
+							ui.Box(c).Width(3).Height(float32(tok.Spacing24)-4).Radius(float32(tok.PillRadius)).Background(col)
 							ui.Row(c).Height(float32(tok.Spacing24)-4).Padding(0, float32(tok.Spacing8)*0.75).
 								Radius(float32(tok.ControlRadius)).Background(col.Alpha(0.14)).
 								AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
@@ -501,7 +538,7 @@ func computeLivePreviewDecorationsFull(
 					Label: activeCalloutTone,
 					Content: func(c *ui.Context, e ui.Element, r editor.Replacement) {
 						e.Row().AlignItems(ui.Center).Padding(0, float32(tok.Spacing4), 0, 0).Gap(float32(tok.Spacing4)).Children(func() {
-							ui.Box(c).Width(3).Height(float32(tok.Spacing24)-4).Radius(1.5).Background(col)
+							ui.Box(c).Width(3).Height(float32(tok.Spacing24)-4).Radius(float32(tok.PillRadius)).Background(col)
 							ui.Icon(c, icon).Size(float32(tok.Spacing12)+2, float32(tok.Spacing12)+2).TextColor(col)
 						})
 					},
@@ -519,7 +556,7 @@ func computeLivePreviewDecorationsFull(
 					Width: float32(tok.Spacing12),
 					Content: func(c *ui.Context, e ui.Element, r editor.Replacement) {
 						e.Row().AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Width(3).Height(float32(tok.Spacing24)-4).Radius(1.5).Background(col.Alpha(0.8))
+							ui.Box(c).Width(3).Height(float32(tok.Spacing24)-4).Radius(float32(tok.PillRadius)).Background(col.Alpha(0.8))
 						})
 					},
 				})
@@ -874,7 +911,7 @@ func computeLivePreviewDecorationsFull(
 									tip = fmt.Sprintf("批注 %s（点击补充内容）", dispNum)
 								}
 								components.Tooltip(c, pill, tip)
-								if pill.Clicked() && fnHooks != nil && fnHooks.onClickFN != nil {
+								if pill.Clicked() && !pill.Dragging() && fnHooks != nil && fnHooks.onClickFN != nil {
 									fnHooks.onClickFN(fnID)
 								}
 								if fnHooks != nil && fnHooks.isPopOpen != nil && fnHooks.isPopOpen(fnID) && fnHooks.renderPop != nil {
@@ -1132,19 +1169,23 @@ func formatRelationChipLabel(ir InlineRelation, rr ResolvedRelation, hasResolved
 }
 
 func estimateStepPillWidth(label string, fontSize float32) float32 {
-	var w float32 = 24
+	// Include outer spacing, 3px left accent stripe, inner padding, and bold glyph advance
+	// so scaled UIs (1.2x/1.5x) never truncate "STEP 1" into "STE...".
+	w := fontSize*2.6 + 12
 	for _, r := range label {
 		switch {
 		case r > 0x7F:
-			w += fontSize * 1.02
+			w += fontSize * 1.06
 		case r == ' ':
 			w += fontSize * 0.42
+		case r >= 'A' && r <= 'Z':
+			w += fontSize * 0.78
 		default:
 			w += fontSize * 0.68
 		}
 	}
-	if w < 44 {
-		w = 44
+	if w < 52 {
+		w = 52
 	}
 	return w
 }
@@ -1284,7 +1325,40 @@ func (v *View) renderLiveMarkdownSegmentFull(
 
 	st.ReadOnly = readOnly
 	st.Placeholder = placeholder
-	st.Theme = liveEditorTheme(t, tok)
+	// Mobile native edit-menu commands & strict ModeLab single-tap shield (zero focus/caret on single tap,
+	// while long-press Clicks>=2 still selects a word for native iOS Copy / Select All).
+	st.OnInput = func(ev ui.InputEvent) bool {
+		if readOnly && v.MobileCompact && ev.Kind == ui.InputPointerDown && ev.Clicks == 1 {
+			return true
+		}
+		if !readOnly && ev.Kind == ui.InputCommand {
+			switch ev.Text {
+			case "formatBold":
+				v.lastFocusedLiveKey = key
+				v.applyMarkdownInlineWrap("**", "**")
+				return true
+			case "formatItalic":
+				v.lastFocusedLiveKey = key
+				v.applyMarkdownInlineWrap("*", "*")
+				return true
+			case "formatCode":
+				v.lastFocusedLiveKey = key
+				v.applyMarkdownInlineWrap("`", "`")
+				return true
+			case "formatFootnote":
+				v.lastFocusedLiveKey = key
+				v.InsertFootnoteAtActiveCursor()
+				return true
+			}
+		}
+		return false
+	}
+	edTheme := liveEditorTheme(t, tok)
+	if readOnly {
+		// In strict read-only ModeLab/Read views, hide the edit caret completely.
+		edTheme.Cursor = ui.Transparent
+	}
+	st.Theme = edTheme
 	fontFamily := "sans-serif"
 	if t != nil && t.Font != "" {
 		fontFamily = t.Font
@@ -1450,7 +1524,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			return
 		}
 		// Markdown footnote hover preview when hovering raw `[^id]` on an active line
-		if fnDoc := ParseFootnotes(v.Doc.Source); fnDoc != nil && len(fnDoc.Entries) > 0 {
+		if fnDoc := v.parsedFootnotes(); fnDoc != nil && len(fnDoc.Entries) > 0 {
 			bufText := st.Buffer.String()
 			for _, m := range reMDFootnoteRef.FindAllStringSubmatchIndex(bufText, -1) {
 				if req.Offset >= m[0] && req.Offset <= m[1] {
@@ -1636,7 +1710,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		}
 		var docFN *FootnoteDoc
 		if v.Doc != nil && HasFootnotes(v.Doc.Source) {
-			docFN = ParseFootnotes(v.Doc.Source)
+			docFN = v.parsedFootnotes()
 		}
 		fnHooks := &liveFootnoteHooks{
 			doc:      docFN,
@@ -1664,7 +1738,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			},
 			onClickFN: func(id string) {
 				if v.MobileCompact {
-					v.OpenMobileFootnoteSheet(id)
+					v.ToggleMobileInlineFootnote(id)
 					mygo.Haptics.Light()
 					return
 				}
@@ -1704,7 +1778,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		styles, repls, diags := computeLivePreviewDecorationsFull(
 			curBuf,
 			activeLine,
-			focused,
+			focused && !readOnly,
 			t,
 			tok,
 			v.Doc,
@@ -1741,6 +1815,18 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			v.OnLocatePantryCode,
 			v.OnOpenVaultLink,
 		)
+		if isMobileAsterdocViewport(c, v) {
+			vw, _ := c.Size()
+			maxHR := float32(tok.Spacing48) * 6.5
+			if vw > 0 {
+				maxHR = max(float32(tok.Spacing48)*4, vw-float32(tok.Spacing48)*1.5)
+			}
+			for i := range repls {
+				if repls[i].Width > maxHR {
+					repls[i].Width = maxHR
+				}
+			}
+		}
 		st.SetLineStyles(styles)
 		entry.baseRepls = repls
 		st.SetReplacements(repls)
@@ -1770,7 +1856,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		entry.lastNLTextSig = ""
 	}
 
-	ui.Box(c.Key("live-md:" + key)).FillWidth().Children(func() {
+	ui.Column(c.Key("live-md:" + key)).FillWidth().Children(func() {
 		edEl := editor.View(c, st).FillWidth()
 
 		// Record rendered line Y-offsets of inline `[^id]` refs for wide-screen right-margin collision avoidance
@@ -2025,7 +2111,96 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			v.pendingFocusLiveKey = ""
 			v.pendingInjectSlash = false
 		}
+		// Mobile Scheme A: Silky animated inline Tufte accordion note directly beneath the paragraph (zero heavy chrome).
+		if v.MobileCompact && strings.Contains(curBuf, "[^") && v.Doc != nil {
+			if mbDocFN := v.parsedFootnotes(); mbDocFN != nil {
+				v.renderMobileInlineFootnotes(c, tok, key, curBuf, mbDocFN)
+			}
+		}
 	})
+}
+
+func (v *View) renderMobileInlineFootnotes(c *ui.Context, tok theme.Tokens, key, curBuf string, docFN *FootnoteDoc) {
+	if v == nil || docFN == nil {
+		return
+	}
+	var ids []string
+	seen := map[string]bool{}
+	for pos := 0; pos <= len(curBuf); {
+		nl := strings.IndexByte(curBuf[pos:], '\n')
+		lnEnd := len(curBuf)
+		nextPos := len(curBuf) + 1
+		if nl >= 0 {
+			lnEnd = pos + nl
+			nextPos = lnEnd + 1
+		}
+		lnTxt := curBuf[pos:lnEnd]
+		if strings.Contains(lnTxt, "[^") && reFootnoteDefLine.FindStringIndex(lnTxt) == nil {
+			for _, fm := range reMDFootnoteRef.FindAllStringSubmatchIndex(lnTxt, -1) {
+				if fm[1] < len(lnTxt) && lnTxt[fm[1]] == ':' {
+					continue
+				}
+				fid := strings.TrimSpace(lnTxt[fm[2]:fm[3]])
+				if fid != "" && !seen[fid] {
+					seen[fid] = true
+					ids = append(ids, fid)
+				}
+			}
+		}
+		pos = nextPos
+	}
+	if len(ids) == 0 {
+		return
+	}
+	for _, fid := range ids {
+		fn := docFN.ByID[fid]
+		if fn == nil || !v.MobileInlineFootnoteExpanded(fn.ID) {
+			continue
+		}
+		inner := ui.Row(c.Key("mb-fn-card:" + key + ":" + fn.ID)).FillWidth().
+			Margin(float32(tok.Spacing4), 0, float32(tok.Spacing4), 0).
+			Radius(float32(tok.ControlRadius)).
+			Background(tok.Elevated).
+			Transition(theme.MobileInlineAccordionTransition()).
+			Clip()
+		inner.Children(func() {
+			ui.Box(c).Width(2).FillHeight().Background(tok.Accent.Alpha(0.75))
+			ui.Column(c).Grow(1).MinWidth(0).
+				Padding(float32(tok.Spacing8), float32(tok.Spacing12)).
+				Gap(float32(tok.Spacing4)).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(float32(tok.Spacing8)).Children(func() {
+					ui.Text(c, fmt.Sprintf("%d", fn.Number)).
+						FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Accent).FontFeatures("tnum").Shrink(0)
+					ui.Text(c, firstNonEmpty(strings.TrimSpace(fn.Body), "暂无批注内容")).
+						FontSize(float32(tok.TextData)).TextColor(tok.Text).Grow(1).MinWidth(0)
+				})
+				ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(float32(tok.Spacing12)).Children(func() {
+					if !v.ReadOnly && v.Can(PermDocumentEdit) {
+						editBtn := ui.ButtonBase(c.Key("mb-fn-edit:" + key + ":" + fn.ID)).
+							Padding(float32(tok.Spacing4), float32(tok.Spacing4)).
+							Center().Label("编辑批注")
+						editBtn.Children(func() {
+							ui.Text(c, "编辑").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Accent).SingleLine()
+						})
+						if editBtn.Clicked() {
+							v.OpenMobileFootnoteSheet(fn.ID)
+							mygo.Haptics.Selection()
+						}
+					}
+					foldBtn := ui.ButtonBase(c.Key("mb-fn-fold:" + key + ":" + fn.ID)).
+						Padding(float32(tok.Spacing4), float32(tok.Spacing4)).
+						Center().Label("收起批注")
+					foldBtn.Children(func() {
+						ui.Text(c, "收起").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+					})
+					if foldBtn.Clicked() {
+						v.mobileExpandedFootnotes[fn.ID] = false
+						mygo.Haptics.Light()
+					}
+				})
+			})
+		})
+	}
 }
 
 func slashCompletionKind(si SlashCommandItem) editor.CompletionKind {
@@ -2973,7 +3148,7 @@ func (v *View) applyMobileMentionSelection(it editor.Completion) {
 	if v.Doc != nil && v.OnChange != nil {
 		src := v.Doc.Source
 		insPos := len(src)
-		if fnDoc := ParseFootnotes(src); fnDoc != nil && fnDoc.TrailingDefStart >= 0 && fnDoc.TrailingDefStart < insPos {
+		if fnDoc := v.parsedFootnotes(); fnDoc != nil && fnDoc.TrailingDefStart >= 0 && fnDoc.TrailingDefStart < insPos {
 			insPos = fnDoc.TrailingDefStart
 		}
 		if nextSrc, err := ReplaceByteRange(src, insPos, insPos, it.Insert); err == nil {

@@ -203,6 +203,7 @@ type View struct {
 	// Mobile-native bottom sheets, touch swipe ergonomics, and active-context tracking.
 	mobileFootnoteSheetOpen  bool
 	mobileFootnoteSheetID    string
+	mobileExpandedFootnotes  map[string]bool
 	mobilePickerOpen         bool
 	mobilePickerMode         string // "slash" | "mention"
 	mobilePickerQuery        string
@@ -217,6 +218,20 @@ type View struct {
 	swipeStates              map[string]*mobile.SwipeState
 	swipeFlashTimers         map[string]time.Time
 	OnMobileOpenTimer        func()
+	cachedFootnoteSrc        string
+	cachedFootnoteDoc        *FootnoteDoc
+}
+
+func (v *View) parsedFootnotes() *FootnoteDoc {
+	if v == nil || v.Doc == nil || !HasFootnotes(v.Doc.Source) {
+		return nil
+	}
+	if v.cachedFootnoteDoc != nil && v.cachedFootnoteSrc == v.Doc.Source {
+		return v.cachedFootnoteDoc
+	}
+	v.cachedFootnoteSrc = v.Doc.Source
+	v.cachedFootnoteDoc = ParseFootnotes(v.Doc.Source)
+	return v.cachedFootnoteDoc
 }
 
 var (
@@ -332,7 +347,7 @@ func (v *View) renderUnifiedLiveDocument(c *ui.Context) {
 	// uses heading steps, so each STEP and Sub-step renders inside a TRUE continuous nested
 	// layout container with unbroken guide rails and strictly aligned indented components!
 	visualSegs := expandSegmentsForStepContainers(src, segs, stepTree, stepExcludeOff)
-	fnDoc := ParseFootnotes(src)
+	fnDoc := v.parsedFootnotes()
 	if v.footnoteAnchorY == nil {
 		v.footnoteAnchorY = map[string]float32{}
 	}
@@ -545,32 +560,67 @@ func (v *View) renderUnifiedLiveDocument(c *ui.Context) {
 				if isLastVisual && !isReadOnly {
 					renderedTrailingEditableProse = true
 				}
-				v.renderLiveMarkdownSegmentFull(
-					c,
-					segKey,
-					"科学笔记正文",
-					editText,
-					editStart,
-					isReadOnly,
-					!v.ReadOnly,
-					placeholder,
-					"",
-					isLastVisual,
-					func(nextText string) string {
-						if v.Doc == nil || v.OnChange == nil {
+				if v.MobileCompact && HasFootnotes(editText) && strings.Contains(editText, "\n\n") {
+					chunks := splitProseFootnoteChunks(src, editStart, editEnd)
+					for ci, ch := range chunks {
+						ch := ch
+						cKey := fmt.Sprintf("%s:p%d", segKey, ci)
+						cText := src[ch.start:ch.end]
+						v.renderLiveMarkdownSegmentFull(
+							c,
+							cKey,
+							"科学笔记正文",
+							cText,
+							ch.start,
+							isReadOnly,
+							!v.ReadOnly,
+							placeholder,
+							"",
+							isLastVisual && ci == len(chunks)-1,
+							func(nextText string) string {
+								if v.Doc == nil || v.OnChange == nil {
+									return ""
+								}
+								if ch.end < len(v.Doc.Source) && strings.HasPrefix(v.Doc.Source[ch.end:], "[^") && nextText != "" && !strings.HasSuffix(nextText, "\n") {
+									nextText += "\n\n"
+								}
+								if nextSrc, err := ReplaceByteRange(v.Doc.Source, ch.start, ch.end, nextText); err == nil {
+									v.OnChange(nextSrc)
+									return nextSrc
+								}
+								return ""
+							},
+							nil,
+						)
+					}
+				} else {
+					v.renderLiveMarkdownSegmentFull(
+						c,
+						segKey,
+						"科学笔记正文",
+						editText,
+						editStart,
+						isReadOnly,
+						!v.ReadOnly,
+						placeholder,
+						"",
+						isLastVisual,
+						func(nextText string) string {
+							if v.Doc == nil || v.OnChange == nil {
+								return ""
+							}
+							if editEnd < len(v.Doc.Source) && strings.HasPrefix(v.Doc.Source[editEnd:], "[^") && nextText != "" && !strings.HasSuffix(nextText, "\n") {
+								nextText += "\n\n"
+							}
+							if nextSrc, err := ReplaceByteRange(v.Doc.Source, editStart, editEnd, nextText); err == nil {
+								v.OnChange(nextSrc)
+								return nextSrc
+							}
 							return ""
-						}
-						if editEnd < len(v.Doc.Source) && strings.HasPrefix(v.Doc.Source[editEnd:], "[^") && nextText != "" && !strings.HasSuffix(nextText, "\n") {
-							nextText += "\n\n"
-						}
-						if nextSrc, err := ReplaceByteRange(v.Doc.Source, editStart, editEnd, nextText); err == nil {
-							v.OnChange(nextSrc)
-							return nextSrc
-						}
-						return ""
-					},
-					nil,
-				)
+						},
+						nil,
+					)
+				}
 
 			case SegmentEmbed:
 				embedOrdinal++
@@ -744,7 +794,7 @@ func (v *View) renderUnifiedLiveDocument(c *ui.Context) {
 							ui.Row(c.Key("step-body:"+sn.ID)).FillWidth().
 								Padding(0, 0, 0, railLeftPad).
 								AlignItems(ui.Stretch).Gap(float32(tok.Spacing12)).Children(func() {
-								ui.Box(c).Width(railW).Radius(1).Background(railColor).Shrink(0)
+								ui.Box(c).Width(railW).Radius(float32(tok.PillRadius)).Background(railColor).Shrink(0)
 								ui.Column(c).Grow(1).MinWidth(0).Gap(float32(tok.Spacing8)).Children(func() {
 									nestedW := colW - float32(tok.Spacing24)
 									if nestedW < 0 {
@@ -1019,7 +1069,7 @@ func (v *View) renderSidenoteRail(c *ui.Context, tok theme.Tokens, fnDoc *Footno
 
 			noteBox.Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Stretch).Gap(float32(tok.Spacing8)).Children(func() {
-					ui.Box(c).Width(2).Radius(1).Background(hairCol).Shrink(0)
+					ui.Box(c).Width(2).Radius(float32(tok.PillRadius)).Background(hairCol).Shrink(0)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(float32(tok.Spacing4)).Children(func() {
 						if collapsed && !isEditing {
 							cBtn := ui.ButtonBase(c.Key("sn-expand:"+fn.ID)).FillWidth().
@@ -1604,43 +1654,49 @@ func (v *View) plate(c *ui.Context, p *Plate) {
 			if v.UnifiedLive && (len(layerNames) > 0 || *newLayerOpen) {
 				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
 					ui.Text(c, "图层").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-					renderLayerPill := func(key, label string, active bool, onClick func()) {
-						fgCol := tok.TextMuted
-						if active {
-							fgCol = tok.Accent
-						}
-						btn := ui.ButtonBase(c.Key("pl-lpill:" + p.ID + ":" + key)).
-							Padding(float32(tok.Spacing4)*0.6, float32(tok.Spacing8)).Radius(float32(tok.ControlRadius)).
-							Label(label)
-						if active {
-							btn.Background(tok.AccentSoftBg).Border(1, tok.Accent)
-						} else {
-							hoverBg := ui.Transparent
-							if btn.Hovered() {
-								hoverBg = tok.Text.Alpha(0.04)
+					layerTrack := ui.Row(c).Wrap().Padding(float32(tok.Spacing4)*0.5).
+						Radius(float32(tok.ControlRadius)).Background(tok.Canvas).
+						Border(1, tok.BorderSubtle).AlignItems(ui.Center).Gap(float32(tok.Spacing4) * 0.5)
+					theme.ApplyRecessedWell(layerTrack, tok)
+					layerTrack.Children(func() {
+						renderLayerPill := func(key, label string, active bool, onClick func()) {
+							fgCol := tok.TextMuted
+							if active {
+								fgCol = tok.Accent
 							}
-							btn.Background(btn.AnimateColor("lpbg", hoverBg, theme.MotionMicroFade)).
-								Border(1, tok.Border)
+							btn := ui.ButtonBase(c.Key("pl-lpill:" + p.ID + ":" + key)).
+								Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)).Radius(tok.InnerControlRadius(tok.Spacing4 / 2)).
+								Label(label)
+							if active {
+								btn.Background(tok.AccentSoftBg).Border(1, tok.Accent)
+							} else {
+								hoverBg := ui.Transparent
+								if btn.Hovered() {
+									hoverBg = tok.Text.Alpha(0.04)
+								}
+								btn.Background(btn.AnimateColor("lpbg", hoverBg, theme.MotionMicroFade)).
+									Border(1, ui.Transparent)
+							}
+							fg := btn.AnimateColor("lpfg", fgCol, theme.MotionSnappy)
+							theme.ApplyTactilePress(btn)
+							btn.Children(func() {
+								ui.Text(c, label).FontSize(float32(tok.TextMeta)).Bold().TextColor(fg).SingleLine()
+							})
+							if btn.Clicked() {
+								onClick()
+							}
 						}
-						fg := btn.AnimateColor("lpfg", fgCol, theme.MotionSnappy)
-						theme.ApplyTactilePress(btn)
-						btn.Children(func() {
-							ui.Text(c, label).FontSize(float32(tok.TextMeta)).Bold().TextColor(fg).SingleLine()
+						renderLayerPill("__group__", "分组", colorBy == "group", func() {
+							v.plateColorBy[p.ID] = "group"
 						})
-						if btn.Clicked() {
-							onClick()
+						for _, lName := range layerNames {
+							lName := lName
+							renderLayerPill(lName, lName, colorBy == "factor" && factorKey == lName, func() {
+								v.plateColorBy[p.ID] = "factor"
+								v.plateFactorKey[p.ID] = lName
+							})
 						}
-					}
-					renderLayerPill("__group__", "分组", colorBy == "group", func() {
-						v.plateColorBy[p.ID] = "group"
 					})
-					for _, lName := range layerNames {
-						lName := lName
-						renderLayerPill(lName, lName, colorBy == "factor" && factorKey == lName, func() {
-							v.plateColorBy[p.ID] = "factor"
-							v.plateFactorKey[p.ID] = lName
-						})
-					}
 					if editable {
 						addLayerBtn := components.IconButton(c, lucide.Plus(), "新建孔板图层", components.IconButtonCompact)
 						if addLayerBtn.Clicked() {
@@ -1753,7 +1809,8 @@ func (v *View) plate(c *ui.Context, p *Plate) {
 			} else if v.LabMode && !v.ReadOnly && len(selected) > 0 {
 				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
 					ui.Text(c, fmt.Sprintf("实验模式已选 %d 孔（设计布局已锁）", len(selected))).
-						FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
+						FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum").
+						ContentTransition(theme.NumericRoll(false))
 					if components.Button(c, "标记 / 取消异常孔", components.ButtonOutline).Clicked() {
 						v.togglePlateExcludedWells(p, selected)
 					}
@@ -2026,7 +2083,8 @@ func (v *View) plateOverlay(c *ui.Context) {
 								if len(v.ExpandedWells) > 0 {
 									meta += fmt.Sprintf(" · 当前已选 %d 孔", len(v.ExpandedWells))
 								}
-								ui.Text(c, meta).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
+								ui.Text(c, meta).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum").
+									ContentTransition(theme.NumericRoll(false))
 							})
 							ui.Spacer(c)
 						})
@@ -2604,6 +2662,71 @@ func (v *View) GenericModuleEditor(c *ui.Context, moduleID string, data map[stri
 			if input.Type == "quantity" && draft[input.Name+"__unit"] == nil {
 				empty := ""
 				draft[input.Name+"__unit"] = &empty
+			}
+			if v.MobileCompact {
+				ui.Column(c).FillWidth().Gap(t.Space(1)).Padding(t.Space(1), 0).Children(func() {
+					ui.Text(c, genericPortLabel(input.Name)).FontSize(float32(tok.TextData)).Bold().TextColor(t.TextMuted)
+					switch input.Type {
+					case "string", "reference", "artifact":
+						if input.Type == "artifact" {
+							ui.Text(c, "结构化列表（在步骤工作台或源码中编辑）").FontSize(float32(tok.TextMeta)).TextColor(t.TextMuted)
+						} else {
+							ui.TextInput(c, draft[input.Name]).Label(input.Name).FillWidth()
+						}
+					case "enum":
+						ui.Select(c, draft[input.Name], input.Values)
+					case "bool", "boolean":
+						if bools[input.Name] == nil {
+							b := false
+							bools[input.Name] = &b
+						}
+						ui.Checkbox(c, bools[input.Name], "")
+					case "int", "integer", "number", "decimal":
+						kb := ui.KeyboardDecimal
+						if input.Type == "int" || input.Type == "integer" {
+							kb = ui.KeyboardNumber
+						}
+						ui.DecimalInput(c, draft[input.Name], "", "", "1").Keyboard(kb)
+					case "quantity":
+						ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
+							ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+								ui.DecimalInput(c, draft[input.Name], "", "", "1").Label(input.Name).Keyboard(ui.KeyboardDecimal)
+							})
+							ui.Box(c).Width(float32(tok.Spacing48)*1.8).Shrink(0).Children(func() {
+								ui.TextInput(c, draft[input.Name+"__unit"]).Label(input.Name + " unit").FillWidth()
+							})
+						})
+					case "string[]":
+						lists := v.moduleLists[moduleID]
+						if lists == nil {
+							lists = map[string][]string{}
+							v.moduleLists[moduleID] = lists
+						}
+						items := lists[input.Name]
+						ui.Column(c).FillWidth().Gap(t.Space(1)).Children(func() {
+							remove := -1
+							for i := range items {
+								i := i
+								ui.Row(c).FillWidth().Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
+									ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+										ui.TextInput(c, &items[i]).Label(fmt.Sprintf("%s[%d]", input.Name, i)).FillWidth()
+									})
+									if ui.Button(c, "删除").Clicked() {
+										remove = i
+									}
+								})
+							}
+							if remove >= 0 {
+								items = append(items[:remove], items[remove+1:]...)
+							}
+							if ui.Button(c, "+ 添加一项").Clicked() {
+								items = append(items, "")
+							}
+							lists[input.Name] = items
+						})
+					}
+				})
+				continue
 			}
 			ui.Row(c).FillWidth().Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, genericPortLabel(input.Name)).FontSize(float32(tok.TextData)).Bold().TextColor(t.TextMuted).Width(172)
@@ -3213,7 +3336,26 @@ func expandSegmentsForStepContainers(source string, segs []DocSegment, stepTree 
 	return out
 }
 
-// OpenMobileFootnoteSheet opens the keyboard-safe half-height bottom Sheet footnote editor.
+// ToggleMobileInlineFootnote smoothly expands/collapses an inline Tufte note card directly below the prose block.
+func (v *View) ToggleMobileInlineFootnote(id string) {
+	if v == nil || id == "" {
+		return
+	}
+	if v.mobileExpandedFootnotes == nil {
+		v.mobileExpandedFootnotes = map[string]bool{}
+	}
+	v.mobileExpandedFootnotes[id] = !v.mobileExpandedFootnotes[id]
+}
+
+// MobileInlineFootnoteExpanded reports whether the inline mobile Tufte note is expanded.
+func (v *View) MobileInlineFootnoteExpanded(id string) bool {
+	if v == nil || id == "" || v.mobileExpandedFootnotes == nil {
+		return false
+	}
+	return v.mobileExpandedFootnotes[id]
+}
+
+// OpenMobileFootnoteSheet opens the keyboard-docked minimalist footnote composer.
 func (v *View) OpenMobileFootnoteSheet(id string) {
 	if v == nil || id == "" {
 		return
@@ -3318,7 +3460,7 @@ func (v *View) renderMobileFootnoteSheet(c *ui.Context, tok theme.Tokens) {
 		v.mobileFootnoteSheetOpen = false
 		return
 	}
-	// Promote any footnote popover trigger (e.g. from InsertFootnoteAtActiveCursor) into the bottom Sheet.
+	// Promote any footnote popover trigger (e.g. from InsertFootnoteAtActiveCursor) into the composer card.
 	if !v.ShowRightSidenotes && v.openFootnotePopoverID != "" {
 		v.mobileFootnoteSheetID = v.openFootnotePopoverID
 		v.mobileFootnoteSheetOpen = true
@@ -3329,7 +3471,7 @@ func (v *View) renderMobileFootnoteSheet(c *ui.Context, tok theme.Tokens) {
 	}
 	var fnEntry *FootnoteEntry
 	if v.mobileFootnoteSheetOpen && v.Doc != nil {
-		if fnDoc := ParseFootnotes(v.Doc.Source); fnDoc != nil {
+		if fnDoc := v.parsedFootnotes(); fnDoc != nil {
 			fnEntry = fnDoc.ByID[v.mobileFootnoteSheetID]
 		}
 		if fnEntry == nil {
@@ -3337,60 +3479,72 @@ func (v *View) renderMobileFootnoteSheet(c *ui.Context, tok theme.Tokens) {
 			v.mobileFootnoteSheetID = ""
 		}
 	}
+	if !v.mobileFootnoteSheetOpen || fnEntry == nil {
+		return
+	}
 
-	wasOpen := v.mobileFootnoteSheetOpen
-	mobile.Sheet(c, &v.mobileFootnoteSheetOpen, mobile.SheetOptions{
-		Detents:    []float32{0.52, 0.85},
-		Background: &tok.Surface,
-		Label:      "批注编辑器",
-	}, func() {
-		if fnEntry == nil {
+	fn := *fnEntry
+	editable := !v.ReadOnly && v.Can(PermDocumentEdit)
+	if v.footnoteCollapsed == nil {
+		v.footnoteCollapsed = map[string]bool{}
+	}
+
+	ui.Overlay(c, func() {
+		topSafe, rightSafe, bottomSafe, leftSafe := c.SafeArea()
+		_, winH := c.Size()
+		if winH <= 0 {
+			winH = 844
+		}
+		maxCardH := max(float32(tok.Spacing48)*3.8, winH-topSafe-bottomSafe-float32(tok.Spacing32))
+
+		scrim := ui.Box(c.Key("mb-fn-composer-scrim")).Absolute().Fill().Background(tok.Scrim).
+			Transition(theme.MobileOverlayFadeTransition())
+		if scrim.Clicked() || scrim.OverlayShortcut(0, ui.KeyEscape) {
+			v.CloseMobileFootnoteSheet(true)
 			return
 		}
-		fn := *fnEntry
-		editable := !v.ReadOnly && v.Can(PermDocumentEdit)
-		if v.footnoteCollapsed == nil {
-			v.footnoteCollapsed = map[string]bool{}
-		}
-		collapsed := v.footnoteCollapsed[fn.ID]
 
-		ui.Column(c.Key("fn-mobile-sheet:"+fn.ID)).FillWidth().FillHeight().
-			Padding(float32(tok.Spacing8), float32(tok.Spacing16), float32(tok.Spacing16), float32(tok.Spacing16)).
-			Gap(float32(tok.Spacing12)).Children(func() {
-			ui.Row(c).FillWidth().MinHeight(float32(tok.Spacing48)).AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-				ui.Row(c).Height(float32(tok.Spacing24)).Padding(0, float32(tok.Spacing8)).Center().
-					Radius(float32(tok.ControlRadius)).Background(tok.AccentSoftBg).Children(func() {
-					ui.Text(c, fmt.Sprintf("批注 %d", fn.Number)).FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Accent).FontFeatures("tnum").SingleLine()
+		// Minimalist Linear/Apple-Notes keyboard-docked floating composer card strictly above safeBottom (IME).
+		card := ui.Column(c.Key("fn-mobile-sheet:"+fn.ID)).Absolute().
+			Left(leftSafe + float32(tok.Spacing12)).
+			Right(rightSafe + float32(tok.Spacing12)).
+			Bottom(bottomSafe + float32(tok.Spacing8)).
+			MaxHeight(maxCardH).
+			Radius(float32(tok.DialogRadius)).
+			Background(tok.Surface).
+			Border(1, tok.Border).
+			Shadow(0, 8, 28, 0, tok.ShadowColor).
+			Transition(theme.MobileComposerCardTransition()).
+			Clip()
+		card.Clicked()
+		card.Children(func() {
+			// Single ultra-clean top bar: Cancel | Title | Delete + Save (zero boxed buttons)
+			ui.Row(c).FillWidth().
+				Padding(float32(tok.Spacing8), float32(tok.Spacing16)).
+				AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+				cancelBtn := ui.ButtonBase(c.Key("fn-ms-done:"+fn.ID)).
+					MinHeight(float32(tok.Spacing32)+float32(tok.Spacing4)).
+					Padding(0, float32(tok.Spacing4)).Center().Label("关闭批注编辑器")
+				cancelBtn.Children(func() {
+					ui.Text(c, "取消").FontSize(float32(tok.TextBody)).TextColor(tok.TextMuted).SingleLine()
 				})
+				if cancelBtn.Clicked() {
+					v.CloseMobileFootnoteSheet(true)
+					mygo.Haptics.Light()
+					return
+				}
+
 				ui.Spacer(c)
-				foldLbl := "折叠"
-				foldIcon := lucide.ChevronUp()
-				if collapsed {
-					foldLbl = "展开"
-					foldIcon = lucide.ChevronDown()
-				}
-				foldBtn := ui.ButtonBase(c.Key("fn-ms-fold:"+fn.ID)).Height(float32(tok.Spacing32)+float32(tok.Spacing4)).
-					Padding(0, float32(tok.Spacing12)).Center().
-					Radius(float32(tok.ControlRadius)).Background(tok.Elevated).Border(1, tok.Border).Label(foldLbl + "批注")
-				foldBtn.Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-						ui.Icon(c, foldIcon).Size(float32(tok.IconSm), float32(tok.IconSm)).TextColor(tok.TextMuted)
-						ui.Text(c, foldLbl).FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Text).SingleLine()
-					})
-				})
-				if foldBtn.Clicked() {
-					v.footnoteCollapsed[fn.ID] = !collapsed
-					mygo.Haptics.Selection()
-				}
+				ui.Text(c, fmt.Sprintf("批注 %d", fn.Number)).
+					FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Text).FontFeatures("tnum").SingleLine()
+				ui.Spacer(c)
+
 				if editable {
-					delBtn := ui.ButtonBase(c.Key("fn-ms-del:"+fn.ID)).Height(float32(tok.Spacing32)+float32(tok.Spacing4)).
-						Padding(0, float32(tok.Spacing12)).Center().
-						Radius(float32(tok.ControlRadius)).Background(tok.DangerBg).Border(1, tok.Danger.Alpha(0.35)).Label("删除批注")
+					delBtn := ui.ButtonBase(c.Key("fn-ms-del:"+fn.ID)).
+						Size(float32(tok.Spacing32)+float32(tok.Spacing4), float32(tok.Spacing32)+float32(tok.Spacing4)).
+						Radius(float32(tok.ControlRadius)).Center().Label("删除批注")
 					delBtn.Children(func() {
-						ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-							ui.Icon(c, lucide.Trash()).Size(float32(tok.IconSm), float32(tok.IconSm)).TextColor(tok.DangerText)
-							ui.Text(c, "删除").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.DangerText).SingleLine()
-						})
+						ui.Icon(c, lucide.Trash()).Size(float32(tok.IconSm), float32(tok.IconSm)).TextColor(tok.DangerText)
 					})
 					if delBtn.Clicked() {
 						v.deleteFootnoteByID(fn.ID)
@@ -3398,52 +3552,35 @@ func (v *View) renderMobileFootnoteSheet(c *ui.Context, tok theme.Tokens) {
 						mygo.Haptics.Warning()
 						return
 					}
-				}
-				clsBtn := ui.ButtonBase(c.Key("fn-ms-done:"+fn.ID)).Height(float32(tok.Spacing32)+float32(tok.Spacing4)).
-					Padding(0, float32(tok.Spacing12)).Center().
-					Radius(float32(tok.ControlRadius)).Background(tok.Elevated).Border(1, tok.Border).Label("关闭批注编辑器")
-				clsBtn.Children(func() {
-					ui.Text(c, "完成").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Accent).SingleLine()
-				})
-				if clsBtn.Clicked() {
-					v.CloseMobileFootnoteSheet(true)
-					mygo.Haptics.Light()
-					return
+
+					draft := v.ensureFootnoteDraft(fn.ID, fn.Body)
+					saveBtn := ui.ButtonBase(c.Key("fn-ms-save:"+fn.ID)).
+						MinHeight(float32(tok.Spacing32)+float32(tok.Spacing4)).
+						Padding(0, float32(tok.Spacing4)).Center().Label("保存批注")
+					saveBtn.Children(func() {
+						ui.Text(c, "保存").FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Accent).SingleLine()
+					})
+					if saveBtn.Clicked() {
+						v.commitFootnoteBody(fn.ID, *draft)
+						v.CloseMobileFootnoteSheet(false)
+						mygo.Haptics.Success()
+						return
+					}
 				}
 			})
 
-			if collapsed {
-				expandCard := ui.ButtonBase(c.Key("fn-ms-collapsed-card:"+fn.ID)).FillWidth().
-					MinHeight(float32(tok.Spacing48)).
-					Padding(float32(tok.Spacing12), float32(tok.Spacing16)).
-					Radius(float32(tok.ControlRadius)).
-					Background(tok.Elevated).Border(1, tok.Border).
-					Label("展开批注内容")
-				expandCard.Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-						prev := firstNonEmpty(singleLineFootnotePreview(fn.Body), "批注已折叠，点击展开编辑…")
-						ui.Text(c, prev).FontSize(float32(tok.TextBody)).TextColor(tok.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						ui.Icon(c, lucide.ChevronDown()).Size(float32(tok.IconSm), float32(tok.IconSm)).TextColor(tok.Accent).Shrink(0)
-					})
-				})
-				if expandCard.Clicked() {
-					v.footnoteCollapsed[fn.ID] = false
-					mygo.Haptics.Selection()
-				}
-				return
-			}
+			ui.Box(c).FillWidth().Height(1).Background(tok.BorderSubtle)
 
 			if editable {
 				draft := v.ensureFootnoteDraft(fn.ID, fn.Body)
-				ti := ui.TextInputBase(c, draft).
-					FillWidth().Multiline(true).
+				ti := ui.TextAreaBase(c, draft).
+					FillWidth().
 					MinHeight(float32(tok.Spacing48)*2).
+					MaxHeight(max(float32(tok.Spacing48)*2.5, maxCardH-float32(tok.Spacing48)-float32(tok.Spacing16))).
 					FontSize(float32(tok.TextBody)).
 					TextColor(tok.Text).
-					Padding(float32(tok.Spacing12), float32(tok.Spacing12)).
-					Radius(float32(tok.ControlRadius)).
-					Background(tok.Elevated).
-					Border(1, tok.Border).
+					Padding(float32(tok.Spacing12), float32(tok.Spacing16)).
+					Background(tok.Surface).
 					Placeholder("输入操作注意事项、试剂配制提示或踩坑提醒…")
 				if v.footnoteFocusPending == fn.ID {
 					ti.AutoFocus()
@@ -3455,28 +3592,16 @@ func (v *View) renderMobileFootnoteSheet(c *ui.Context, tok theme.Tokens) {
 					mygo.Haptics.Success()
 					return
 				}
-				saveBtn := ui.ButtonBase(c.Key("fn-ms-save:"+fn.ID)).FillWidth().
-					Height(float32(tok.Spacing48)).Center().
-					Radius(float32(tok.ControlRadius)).Background(tok.Accent).Label("保存批注")
-				saveBtn.Children(func() {
-					ui.Text(c, "保存批注").FontSize(float32(tok.TextBody)).Bold().TextColor(tok.AccentText).SingleLine()
-				})
-				if saveBtn.Clicked() {
-					v.commitFootnoteBody(fn.ID, *draft)
-					v.CloseMobileFootnoteSheet(false)
-					mygo.Haptics.Success()
-				}
 			} else {
 				ui.Scroll(c.Key("fn-ms-ro:"+fn.ID)).FillWidth().Grow(1).MinHeight(0).Children(func() {
-					ui.Text(c, firstNonEmpty(strings.TrimSpace(fn.Body), "暂无批注内容")).
-						FontSize(float32(tok.TextBody)).TextColor(tok.Text)
+					ui.Column(c).FillWidth().Padding(float32(tok.Spacing12), float32(tok.Spacing16)).Children(func() {
+						ui.Text(c, firstNonEmpty(strings.TrimSpace(fn.Body), "暂无批注内容")).
+							FontSize(float32(tok.TextBody)).TextColor(tok.Text)
+					})
 				})
 			}
 		})
 	})
-	if wasOpen && !v.mobileFootnoteSheetOpen {
-		v.CloseMobileFootnoteSheet(true)
-	}
 }
 
 func (v *View) targetWritableLiveEntry() (string, *liveEditorEntry) {
@@ -3942,5 +4067,51 @@ func (v *View) toggleFoldActiveBlock() bool {
 	}
 	return false
 }
+
+type proseParagraphChunk struct {
+	start int
+	end   int
+}
+
+// splitProseFootnoteChunks splits a multi-paragraph prose span right after any paragraph
+// that contains an inline `[^id]` reference, keeping byte offsets exact in src so mobile
+// Tufte inline footnotes unfold immediately under their own paragraph instead of far below.
+func splitProseFootnoteChunks(src string, baseStart, baseEnd int) []proseParagraphChunk {
+	if baseEnd <= baseStart {
+		return nil
+	}
+	sub := src[baseStart:baseEnd]
+	var chunks []proseParagraphChunk
+	chunkStart := 0
+	pos := 0
+	for pos < len(sub) {
+		relBreak := strings.Index(sub[pos:], "\n\n")
+		if relBreak < 0 {
+			break
+		}
+		paraEnd := pos + relBreak
+		segText := sub[chunkStart:paraEnd]
+		nextStart := paraEnd + 2
+		for nextStart < len(sub) && sub[nextStart] == '\n' {
+			nextStart++
+		}
+		if reMDFootnoteRef.MatchString(segText) && nextStart < len(sub) {
+			chunks = append(chunks, proseParagraphChunk{
+				start: baseStart + chunkStart,
+				end:   baseStart + paraEnd,
+			})
+			chunkStart = nextStart
+		}
+		pos = nextStart
+	}
+	if chunkStart < len(sub) || len(chunks) == 0 {
+		chunks = append(chunks, proseParagraphChunk{
+			start: baseStart + chunkStart,
+			end:   baseEnd,
+		})
+	}
+	return chunks
+}
+
 
 

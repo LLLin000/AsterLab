@@ -256,8 +256,11 @@ type app struct {
 	newExpOpen       bool
 	newExpFolder     string
 	devInsp          devInspectorState
-	newExpTitle      string
-	newExpDate       string
+	newExpTitle        string
+	newExpDate         string
+	pendingPhotoRoute  *photoRouteRequest
+	sciCam             *sciCameraSession
+	labGallery         *labGalleryState
 	newExpStartTime  string
 	newExpTemplate   string
 	newExpTplQuery   string
@@ -273,6 +276,9 @@ type app struct {
 	syncPolicyOverride  *syncengine.DownloadPolicy
 	syncSecretsMu       sync.Mutex
 	syncSecretsFallback map[string]string
+	syncRunMu           sync.Mutex
+	syncAutoStop        chan struct{}
+	syncOAuthCancel     context.CancelFunc
 	recoveryHistory     *recovery.HistoryManager
 	crashGuardLogDir    string
 	crashGuardInstalled bool
@@ -2621,8 +2627,16 @@ func workspaceDataDir() string {
 			return filepath.Join(local, "AsterLab", "data")
 		}
 	}
-	if dir, err := os.UserConfigDir(); err == nil {
+	if dir, err := os.UserConfigDir(); err == nil && strings.TrimSpace(dir) != "" {
 		return filepath.Join(dir, "AsterLab", "data")
+	}
+	if runtime.GOOS == "ios" {
+		if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+			return filepath.Join(home, "Documents", ".asterlab-data")
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		return filepath.Join(home, ".asterlab-data")
 	}
 	return ""
 }
@@ -4685,6 +4699,11 @@ func (a *app) newToolsWorkspace() *tools.Workspace {
 		OnScheduleChanged: func() {
 			a.syncCalendarEventsToShell()
 		},
+		OnMobilePullRefresh: func(c *ui.Context, el ui.Element) {
+			if a.shell != nil {
+				a.shell.HandleMobilePullRefresh(c, el)
+			}
+		},
 	})
 }
 
@@ -4941,11 +4960,19 @@ func main() {
 		OnSwitchVaultPath: func(newPath string) {
 			a.switchVaultRoot(newPath)
 		},
+		OnSwitchVaultPathErr: func(newPath string) error {
+			return a.switchVaultRootErr(newPath)
+		},
 		OnCreateVault: func(targetPath string, seedDemo bool) error {
 			return a.createVaultAt(targetPath, seedDemo)
 		},
 		OnOpenSandboxVault: func() {
 			a.openSandboxVault()
+		},
+		OnDismissVaultLauncher: func() {
+			if a.vault != nil && loadLastVaultRoot() == "" {
+				saveLastVaultRoot(a.vault.Root)
+			}
 		},
 		OnRemoveRecentVault: func(vaultPath string) {
 			a.removeRecentVault(vaultPath)
@@ -5035,6 +5062,13 @@ func main() {
 			}
 			a.tools.OpenNewVivariumDialogOnDate(dateYMD)
 		},
+		OnOpenLabGallery: func() {
+			var curTab *shell.WorkspaceTab
+			if a.shell != nil {
+				curTab = a.shell.ActiveTab()
+			}
+			a.openLabGallery(curTab, nil)
+		},
 		RenderTabContent: func(c *ui.Context, pane *shell.PaneNode, tab shell.WorkspaceTab) {
 			a.renderVaultTabContent(c, pane, tab)
 		},
@@ -5047,11 +5081,16 @@ func main() {
 			a.renderSyncErrorBanner(c)
 			a.renderVaultNewExperimentDialog(c)
 			a.renderImportDialog(c)
+			a.renderPhotoRouteSheet(c)
+			a.renderSciCameraOverlay(c)
+			a.renderLabGalleryOverlay(c)
 			a.renderDevInspectorOverlay(c)
 		},
 		IsExternalModalOpen: func() bool {
 			return a.newExpOpen || a.importOpen || a.linkDialogOpen || a.confirmDesignSwitch ||
-				(a.tools != nil && (a.tools.PantryDialogOpen || a.tools.PantryBoxDialogOpen || a.tools.VivariumDialogOpen))
+				(a.pendingPhotoRoute != nil && a.pendingPhotoRoute.open) ||
+				a.isExternalModalOrGalleryOpen() ||
+				(a.tools != nil && (a.tools.PantryDialogOpen || a.tools.PantryBoxDialogOpen || a.tools.VivariumDialogOpen || a.tools.VivariumPeekOpen))
 		},
 		PaletteCommands: append([]shell.PaletteCommand{
 			{
@@ -5115,7 +5154,6 @@ func main() {
 		}, a.devInspectorPaletteCommands()...),
 		OnImport:             func() { a.importOpen = true },
 		OnPage:               func(p shell.Page) { a.shell.Page = p; a.saveVaultWorkspace() },
-		GalleryExtraSections: a.buildStorybookExtraSections(),
 		RenderPantryInspector: func(c *ui.Context, tok theme.Tokens) {
 			if a.tools != nil {
 				a.tools.RenderVivariumInspector(c, tok)
