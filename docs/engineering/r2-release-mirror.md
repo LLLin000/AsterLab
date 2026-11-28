@@ -2,18 +2,18 @@
 
 为彻底避免客户端匿名调用 `api.github.com` 触发共享出口 IP 限流（`HTTP 403 rate limit exceeded`），AsterLab 自动更新器优先读取托管在 Cloudflare R2 自定义域名上的纯静态清单：
 
-- **主更新源**：`https://releases.asterlab.party/prerelease.json` 与 `https://releases.asterlab.party/stable.json`
-- **版本包目录**：`https://releases.asterlab.party/releases/<tag>/AsterLab-MyGo-*`
+- **主更新源**：`https://release.asterlab.party/prerelease.json` 与 `https://release.asterlab.party/stable.json`
+- **版本包目录**：`https://release.asterlab.party/releases/<tag>/AsterLab-MyGo-*`
 - **容灾回退**：主静态源不可达时自动回退至 GitHub Releases API。
 
 ---
 
 ## 一、Cloudflare R2 初始化（一次性，约 3 分钟）
 
-1. 登录 Cloudflare Dashboard → **R2 Object Storage** → 创建 Bucket：`asterlab-releases`。
-2. 进入该 Bucket 的 **Settings → Custom Domains** → 绑定域名：`releases.asterlab.party`（同账号 Cloudflare DNS 会自动签发 HTTPS 证书并开启边缘 CDN 缓存）。
+1. 登录 Cloudflare Dashboard → **R2 Object Storage** → 创建 Bucket：`asterlab-release`。
+2. 进入该 Bucket 的 **Settings → Custom Domains** → 绑定域名：`release.asterlab.party`（同账号 Cloudflare DNS 会自动签发 HTTPS 证书并开启边缘 CDN 缓存）。
 3. 进入 **R2 → Manage R2 API Tokens → Create API token**：
-   - 权限选择 **Object Read & Write**（仅授权给 `asterlab-releases`）。
+   - 权限选择 **Object Read & Write**（仅授权给 `asterlab-release`）。
    - 记录生成的 `Access Key ID`、`Secret Access Key` 以及页面顶部的 S3 Endpoint（形如 `https://<account_id>.r2.cloudflarestorage.com`）。
 
 ---
@@ -27,8 +27,8 @@
 | Secret | `R2_ACCESS_KEY_ID` | R2 API Token 的 Access Key ID |
 | Secret | `R2_SECRET_ACCESS_KEY` | R2 API Token 的 Secret Access Key |
 | Variable | `R2_ENDPOINT` | `https://<account_id>.r2.cloudflarestorage.com` |
-| Variable | `R2_BUCKET` | `asterlab-releases` |
-| Variable *(可选)* | `R2_PUBLIC_URL` | `https://releases.asterlab.party`（默认即此值） |
+| Variable | `R2_BUCKET` | `asterlab-release` |
+| Variable *(可选)* | `R2_PUBLIC_URL` | `https://release.asterlab.party`（默认即此值） |
 
 ---
 
@@ -41,7 +41,7 @@ export AWS_ACCESS_KEY_ID="<你的 R2 Access Key ID>"
 export AWS_SECRET_ACCESS_KEY="<你的 R2 Secret Access Key>"
 export AWS_DEFAULT_REGION="auto"
 R2_ENDPOINT="https://<account_id>.r2.cloudflarestorage.com"
-R2_BUCKET="asterlab-releases"
+R2_BUCKET="asterlab-release"
 
 rm -rf /tmp/r2-v0.1.14 && mkdir -p /tmp/r2-v0.1.14
 gh release download v0.1.14 -R LLLin000/AsterLab -D /tmp/r2-v0.1.14

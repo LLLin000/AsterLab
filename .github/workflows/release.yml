@@ -387,7 +387,7 @@ jobs:
           TAG="${{ needs.verify.outputs.tag }}"
           COMMIT="$(git rev-parse --short HEAD)"
           CHAN="$([[ '${{ needs.verify.outputs.prerelease }}' == 'true' ]] && echo 'prerelease' || echo 'stable')"
-          R2_PUB="${{ vars.R2_PUBLIC_URL || 'https://releases.asterlab.party' }}"
+          R2_PUB="${{ vars.R2_PUBLIC_URL || 'https://release.asterlab.party' }}"
           BASE_URL="${R2_PUB%/}/releases/${TAG}"
           HTML_URL="https://github.com/${{ github.repository }}/releases/tag/${TAG}"
           PREV_TAG="$(git tag --list 'v*' --sort=-v:refname | grep -Fxv "${TAG}" | head -n 1 || true)"
