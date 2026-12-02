@@ -56,6 +56,8 @@ type liveEditorEntry struct {
 	lastDocHash          uint64
 	lastDocOffset        int
 	lastCompletionVer    uint64
+	lastCalloutFoldGen   uint64
+	lastLabMode          bool
 	dismissedSlashVer    uint64
 	toolbarSlashStart    int
 	toolbarSlashLen      int
@@ -75,7 +77,7 @@ type liveEditorEntry struct {
 
 var (
 	reMDHeading       = regexp.MustCompile(`^(#{1,4})([ \t]+)`)
-	reMDCalloutHeader = regexp.MustCompile(`(?i)^[ \t]*>[ \t]*\[!(note|tip|info|warning|caution|important|danger|check|todo)\][ \t]*(.*)$`)
+	reMDCalloutHeader = regexp.MustCompile(`(?i)^[ \t]*>[ \t]*\[!(note|tip|info|warning|caution|important|danger|check|todo)\]([+-])?[ \t]*(.*)$`)
 	reMDEmojiCallout  = regexp.MustCompile(`^[ \t]*>[ \t]*(⚠️|⚠|💡|📌|❗|ℹ️|ℹ|✅)[ \t]*`)
 	reMDBlockquote    = regexp.MustCompile(`^[ \t]*>[ \t]?`)
 	reMDTask          = regexp.MustCompile(`^([ \t]*)([-*+][ \t]+)\[([ xX])\]`)
@@ -147,6 +149,14 @@ type liveFootnoteHooks struct {
 	renderPop  func(c *ui.Context, tok theme.Tokens, fn FootnoteEntry, editable bool)
 }
 
+type liveCalloutHooks struct {
+	labMode       bool
+	dark          bool
+	isFolded      func(key, foldMod, tone string) bool
+	onToggleFold  func(key string, nextFolded bool)
+	onToggleTimer func(moduleID string)
+}
+
 // ComputeLivePreviewDecorations builds MyGo editor LineStyles, Replacements, and Diagnostics
 // for Obsidian-style Live Preview: non-active lines hide Markdown syntax markers, render
 // headings at display sizes, replace `- [ ]`/`- [x]` with interactive native checkboxes, and
@@ -164,7 +174,7 @@ func ComputeLivePreviewDecorations(
 	onToggleCheck func(start, end int, checked bool),
 	onClickTarget func(objID, sub string),
 ) (styles []editor.LineStyle, repls []editor.Replacement, diags []editor.Diagnostic) {
-	return computeLivePreviewDecorationsFull(text, activeLine, focused, t, tok, doc, docOffset, allowCheckToggle, nil, nil, onToggleCheck, onClickTarget, nil, nil)
+	return computeLivePreviewDecorationsFull(text, activeLine, focused, t, tok, doc, docOffset, allowCheckToggle, nil, nil, nil, onToggleCheck, onClickTarget, nil, nil)
 }
 
 func computeLivePreviewDecorationsFull(
@@ -178,6 +188,7 @@ func computeLivePreviewDecorationsFull(
 	allowCheckToggle bool,
 	pantryByKey map[string]PantryMentionItem,
 	fnHooks *liveFootnoteHooks,
+	calloutHooks *liveCalloutHooks,
 	onToggleCheck func(start, end int, checked bool),
 	onClickTarget func(objID, sub string),
 	onLocatePantry func(code string),
@@ -193,6 +204,40 @@ func computeLivePreviewDecorationsFull(
 	fenceTicks := 0
 	inFootnoteDef := false
 	activeCalloutTone := ""
+	activeCalloutFolded := false
+
+	calloutEndLine := map[int]int{}
+	{
+		curHdr := -1
+		scanFence := false
+		scanTicks := 0
+		for li, rl := range lines {
+			lt := strings.TrimRight(rl, "\r\n")
+			tr := strings.TrimSpace(lt)
+			if !scanFence {
+				if tk := countLeadingBackticks(tr); tk >= 3 {
+					scanFence = true
+					scanTicks = tk
+					curHdr = -1
+					continue
+				}
+			} else {
+				if isClosingBacktickFence(tr, scanTicks) {
+					scanFence = false
+					scanTicks = 0
+				}
+				continue
+			}
+			if reMDCalloutHeader.FindStringSubmatchIndex(lt) != nil {
+				curHdr = li
+				calloutEndLine[curHdr] = li
+			} else if curHdr >= 0 && reMDBlockquote.FindStringSubmatchIndex(lt) != nil {
+				calloutEndLine[curHdr] = li
+			} else {
+				curHdr = -1
+			}
+		}
+	}
 
 	var resolvedAll []ResolvedRelation
 	var stepTree *StepTree
@@ -493,35 +538,71 @@ func computeLivePreviewDecorationsFull(
 			}
 		}
 
-		// 2-quote. UI-01: Obsidian Callouts (`> [!warning]`, `> ⚠️ ...`) & crisp blockquotes (`> ...`)
+		// 2-quote. UI-01: Obsidian Callouts (`> [!warning]`, `> [!note]-`, `> ⚠️ ...`) & crisp blockquotes (`> ...`)
 		if cm := reMDCalloutHeader.FindStringSubmatchIndex(lineText); cm != nil {
 			kindKey := strings.ToLower(lineText[cm[2]:cm[3]])
+			foldMod := ""
+			if cm[4] >= 0 && cm[5] > cm[4] {
+				foldMod = lineText[cm[4]:cm[5]]
+			}
 			activeCalloutTone = calloutToneFromKeyword(kindKey)
+			calloutKey := fmt.Sprintf("%d:%s", docOffset+lineStart, kindKey)
+			folded := false
+			if calloutHooks != nil && calloutHooks.isFolded != nil {
+				folded = calloutHooks.isFolded(calloutKey, foldMod, activeCalloutTone)
+			} else if foldMod == "-" {
+				folded = true
+			}
+			if focused {
+				if endLn, ok := calloutEndLine[lineIdx]; ok && activeLine >= lineIdx && activeLine <= endLn {
+					folded = false
+				}
+			}
+			activeCalloutFolded = folded
 			if !isActive {
-				titleTail := strings.TrimSpace(lineText[cm[4]:cm[5]])
+				titleTail := strings.TrimSpace(lineText[cm[6]:cm[7]])
 				col, icon, label := calloutVisualMeta(tok, activeCalloutTone)
-				prefixEnd := cm[4]
+				prefixEnd := cm[6]
 				if titleTail == "" {
 					prefixEnd = cm[1]
 				}
-				badgeW := float32(tok.Spacing48) + float32(tok.Spacing12)
+				labelW := estimateChipWidth(label, float32(tok.TextMeta))
+				badgeW := labelW + float32(tok.Spacing32) + float32(tok.Spacing12)
 				if titleTail == "" {
 					badgeW += float32(tok.Spacing8)
 				}
+				chevIcon := lucide.ChevronDown()
+				if folded {
+					chevIcon = lucide.ChevronRight()
+				}
 				repls = append(repls, editor.Replacement{
-					Start: lineStart + cm[0],
-					End:   lineStart + prefixEnd,
-					Width: badgeW,
-					Label: label,
+					Start:       lineStart + cm[0],
+					End:         lineStart + prefixEnd,
+					Width:       badgeW,
+					Label:       label,
+					Interactive: calloutHooks != nil && calloutHooks.onToggleFold != nil,
 					Content: func(c *ui.Context, e ui.Element, r editor.Replacement) {
 						e.Row().AlignItems(ui.Center).Padding(0, float32(tok.Spacing4), 0, 0).Gap(float32(tok.Spacing4)).Children(func() {
 							ui.Box(c).Width(3).Height(float32(tok.Spacing24)-4).Radius(float32(tok.PillRadius)).Background(col)
-							ui.Row(c).Height(float32(tok.Spacing24)-4).Padding(0, float32(tok.Spacing8)*0.75).
-								Radius(float32(tok.ControlRadius)).Background(col.Alpha(0.14)).
-								AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-								ui.Icon(c, icon).Size(float32(tok.Spacing12), float32(tok.Spacing12)).TextColor(col)
-								ui.Text(c, label).FontSize(float32(tok.TextMeta)).Bold().TextColor(col).SingleLine()
+							pillBtn := ui.ButtonBase(c.Key("callout-fold:"+calloutKey)).
+								Height(float32(tok.Spacing24)-4).
+								Padding(0, float32(tok.Spacing8)).
+								Radius(float32(tok.ControlRadius)).
+								Background(col.Alpha(0.14)).
+								Label(label)
+							if pillBtn.Hovered() {
+								pillBtn.Background(col.Alpha(0.22))
+							}
+							pillBtn.Children(func() {
+								ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
+									ui.Icon(c, chevIcon).Size(float32(tok.Spacing12), float32(tok.Spacing12)).TextColor(col)
+									ui.Icon(c, icon).Size(float32(tok.Spacing12), float32(tok.Spacing12)).TextColor(col)
+									ui.Text(c, label).FontSize(float32(tok.TextMeta)).Bold().TextColor(col).SingleLine()
+								})
 							})
+							if pillBtn.Clicked() && calloutHooks != nil && calloutHooks.onToggleFold != nil {
+								calloutHooks.onToggleFold(calloutKey, !folded)
+							}
 						})
 					},
 				})
@@ -529,6 +610,7 @@ func computeLivePreviewDecorationsFull(
 		} else if em := reMDEmojiCallout.FindStringSubmatchIndex(lineText); em != nil {
 			emTok := lineText[em[2]:em[3]]
 			activeCalloutTone = calloutToneFromEmoji(emTok)
+			activeCalloutFolded = false
 			if !isActive {
 				col, icon, _ := calloutVisualMeta(tok, activeCalloutTone)
 				repls = append(repls, editor.Replacement{
@@ -549,20 +631,34 @@ func computeLivePreviewDecorationsFull(
 				activeCalloutTone = "quote"
 			}
 			if !isActive {
-				col, _, _ := calloutVisualMeta(tok, activeCalloutTone)
-				repls = append(repls, editor.Replacement{
-					Start: lineStart + bm[0],
-					End:   lineStart + bm[1],
-					Width: float32(tok.Spacing12),
-					Content: func(c *ui.Context, e ui.Element, r editor.Replacement) {
-						e.Row().AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Width(3).Height(float32(tok.Spacing24)-4).Radius(float32(tok.PillRadius)).Background(col.Alpha(0.8))
-						})
-					},
-				})
+				if activeCalloutFolded {
+					styles = append(styles, editor.LineStyle{
+						Line:       lineIdx,
+						Font:       ui.Font{Family: fontFamily, Size: 1},
+						LineHeight: 0.01,
+					})
+					repls = append(repls, editor.Replacement{
+						Start: lineStart,
+						End:   lineStart + len(lineText),
+						Text:  "",
+					})
+				} else {
+					col, _, _ := calloutVisualMeta(tok, activeCalloutTone)
+					repls = append(repls, editor.Replacement{
+						Start: lineStart + bm[0],
+						End:   lineStart + bm[1],
+						Width: float32(tok.Spacing12),
+						Content: func(c *ui.Context, e ui.Element, r editor.Replacement) {
+							e.Row().AlignItems(ui.Center).Children(func() {
+								ui.Box(c).Width(3).Height(float32(tok.Spacing24)-4).Radius(float32(tok.PillRadius)).Background(col.Alpha(0.8))
+							})
+						},
+					})
+				}
 			}
 		} else {
 			activeCalloutTone = ""
+			activeCalloutFolded = false
 		}
 
 		// 2. Task list `- [ ]` / `- [x]` -> Sleek 14x14 optically-centered checkbox + true multi-level indent (UI-04a)
@@ -847,6 +943,102 @@ func computeLivePreviewDecorationsFull(
 								})
 								if pill.Clicked() && onClickTarget != nil && objID != "" {
 									onClickTarget(objID, "")
+								}
+							})
+						},
+					})
+				}
+			}
+			// Live Inline Scientific Primitives (`{{@param.od600}}`, `{{@calc.id.key}}`, `{{@timer.id}}`, `{{@group.id}}`, `{{@plate.id:A5}}`)
+			if sciMatches := reMDInlineSciRef.FindAllStringSubmatchIndex(lineText, -1); len(sciMatches) > 0 {
+				var sciGraph *SciGraph
+				if doc != nil {
+					sciGraph = BuildSciGraph(doc)
+				}
+				useDark := calloutHooks != nil && calloutHooks.dark
+				for _, m := range sciMatches {
+					if inCodeSpan(m[0]) {
+						continue
+					}
+					kind := lineText[m[2]:m[3]]
+					ref := lineText[m[4]:m[5]]
+					res := resolveInlineSciRef(doc, sciGraph, kind, ref, useDark)
+					hasIconOrDot := res.Kind == "calc" || res.Kind == "timer" || res.HasColorDot || !res.Found
+					pillW := estimateInlinePillWidth(res.Text, float32(tok.TextMeta), hasIconOrDot) + float32(tok.Spacing8)
+					resCap := res
+					matchOff := lineStart + m[0]
+					repls = append(repls, editor.Replacement{
+						Start:       lineStart + m[0],
+						End:         lineStart + m[1],
+						Width:       pillW,
+						Interactive: true,
+						Label:       resCap.Text,
+						Content: func(c *ui.Context, e ui.Element, r editor.Replacement) {
+							e.Row().AlignItems(ui.Center).Children(func() {
+								bgCol := tok.Elevated
+								bdCol := tok.Border.Alpha(0.75)
+								fgCol := tok.Text
+								if !resCap.Found || resCap.IsDeviated {
+									bgCol = tok.WarningBg
+									bdCol = tok.Warning.Alpha(0.45)
+									fgCol = tok.WarningText
+								} else if resCap.Kind == "calc" {
+									bgCol = tok.AccentSoftBg.Alpha(0.65)
+									bdCol = tok.Accent.Alpha(0.28)
+									fgCol = tok.Accent
+								} else if resCap.Kind == "timer" {
+									switch resCap.TimerStatus {
+									case "running":
+										bgCol = tok.WarningBg
+										bdCol = tok.Warning.Alpha(0.50)
+										fgCol = tok.WarningText
+									case "completed":
+										bgCol = tok.Elevated
+										bdCol = tok.Success.Alpha(0.45)
+										fgCol = tok.Success
+									}
+								}
+								pill := ui.ButtonBase(c.Key(fmt.Sprintf("sci-ref:%s:%d", resCap.Kind, matchOff))).
+									Padding(0, float32(tok.Spacing8)*0.75).
+									Radius(float32(tok.ControlRadius)).
+									Background(bgCol).Border(1, bdCol).
+									KeepFocus().Label(resCap.Text)
+								if pill.Hovered() && resCap.Found {
+									pill.Background(tok.SelectedRow)
+								}
+								pill.Children(func() {
+									ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
+										if resCap.HasColorDot {
+											ui.Box(c).Size(float32(tok.Spacing8)*0.75, float32(tok.Spacing8)*0.75).
+												Radius(float32(tok.PillRadius)).Background(resCap.DotColor)
+										} else if resCap.Kind == "calc" && resCap.Found {
+											ui.Icon(c, lucide.Calculator()).Size(float32(tok.TextMeta), float32(tok.TextMeta)).TextColor(fgCol)
+										} else if resCap.Kind == "timer" && resCap.Found {
+											tmIcon := lucide.Play()
+											if resCap.TimerStatus == "running" {
+												tmIcon = lucide.Pause()
+											} else if resCap.TimerStatus == "completed" {
+												tmIcon = lucide.Check()
+											}
+											ui.Icon(c, tmIcon).Size(float32(tok.TextMeta), float32(tok.TextMeta)).TextColor(fgCol)
+										}
+										ui.Text(c, resCap.Text).
+											FontSize(float32(tok.TextMeta)).
+											Bold().
+											TextColor(fgCol).
+											FontFeatures("tnum").
+											SingleLine()
+									})
+								})
+								if resCap.Tooltip != "" {
+									components.Tooltip(c, pill, resCap.Tooltip)
+								}
+								if pill.Clicked() && resCap.Found {
+									if resCap.Kind == "timer" && calloutHooks != nil && calloutHooks.onToggleTimer != nil {
+										calloutHooks.onToggleTimer(resCap.TargetModuleID)
+									} else if onClickTarget != nil && resCap.TargetModuleID != "" {
+										onClickTarget(resCap.TargetModuleID, resCap.TargetSub)
+									}
 								}
 							})
 						},
@@ -1695,7 +1887,8 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	for _, pm := range v.PantryCompletionItems {
 		docHash = FastSourceHash(pm.ID+"|"+pm.Status+"|"+pm.Location+"|"+pm.LabelCode, "") ^ (docHash * 1315423911)
 	}
-	if ver != entry.lastVersion || activeLine != entry.lastActiveLn || focused != entry.lastFocused || dark != entry.lastDark || readOnly != entry.lastReadOnly || docHash != entry.lastDocHash || entry.docOffset != entry.lastDocOffset {
+	isLabLike := v.LabMode || v.Mode == ModeProtocol || v.Mode == ModeRun || v.docZoomTab == 1
+	if ver != entry.lastVersion || activeLine != entry.lastActiveLn || focused != entry.lastFocused || dark != entry.lastDark || readOnly != entry.lastReadOnly || docHash != entry.lastDocHash || entry.docOffset != entry.lastDocOffset || v.calloutFoldGen != entry.lastCalloutFoldGen || isLabLike != entry.lastLabMode {
 		pantryByKey := map[string]PantryMentionItem{}
 		for _, pm := range v.PantryCompletionItems {
 			if pm.LabelCode != "" {
@@ -1775,6 +1968,35 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				v.renderFootnotePopoverContent(hc, htok, fn, ed)
 			},
 		}
+		calloutHooks := &liveCalloutHooks{
+			labMode: isLabLike,
+			dark:    dark,
+			isFolded: func(calloutKey, foldMod, tone string) bool {
+				if v.calloutFolded != nil {
+					if val, exists := v.calloutFolded[calloutKey]; exists {
+						return val
+					}
+				}
+				if foldMod == "-" {
+					return true
+				}
+				if foldMod == "+" {
+					return false
+				}
+				if isLabLike && (tone == "note" || tone == "tip") {
+					return true
+				}
+				return false
+			},
+			onToggleFold: func(calloutKey string, nextFolded bool) {
+				if v.calloutFolded == nil {
+					v.calloutFolded = map[string]bool{}
+				}
+				v.calloutFolded[calloutKey] = nextFolded
+				v.calloutFoldGen++
+			},
+			onToggleTimer: v.toggleTimerByID,
+		}
 		styles, repls, diags := computeLivePreviewDecorationsFull(
 			curBuf,
 			activeLine,
@@ -1786,6 +2008,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			allowCheckToggle,
 			pantryByKey,
 			fnHooks,
+			calloutHooks,
 			func(start, end int, checked bool) {
 				raw := st.Buffer.String()
 				if start < 0 || end > len(raw) || start >= end {
@@ -1838,6 +2061,8 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		entry.lastReadOnly = readOnly
 		entry.lastDocHash = docHash
 		entry.lastDocOffset = entry.docOffset
+		entry.lastCalloutFoldGen = v.calloutFoldGen
+		entry.lastLabMode = isLabLike
 		entry.lastNLTextSig = ""
 	}
 

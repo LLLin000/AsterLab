@@ -184,13 +184,13 @@ func TestMobileBlockMoveAndFoldActions(t *testing.T) {
 		t.Fatalf("expected step %s to be collapsed after fold_block", stepID)
 	}
 
-	// Render frame with collapsed heading step and verify fold expand pill appears
+	// Render frame with collapsed heading step and verify module summary chips appear while body is hidden
 	tester := ui.NewTester(func(c *ui.Context) {
 		v.Render(c)
 	}, 390, 844)
 	tester.Frame()
-	if !tester.HasText("步骤已折叠 · 点击展开") {
-		t.Fatalf("expected collapsed heading step placeholder text")
+	if !tester.HasText("参数") || !tester.HasText("Timer") || tester.HasText("参数一") {
+		t.Fatalf("expected collapsed heading step summary chips (参数, Timer) with body hidden, got %v", tester.Texts())
 	}
 	if !v.DispatchMobileAction("fold_block") || v.stepCollapsed[stepID] {
 		t.Fatalf("expected second fold_block to unfold step")

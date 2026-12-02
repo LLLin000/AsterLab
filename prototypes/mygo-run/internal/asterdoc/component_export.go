@@ -318,6 +318,124 @@ func (v *View) renderGroupTableSVG(data map[string]any, tok theme.Tokens, dark b
 		}
 	}
 
+	factorCols := extractGroupTableFactors(data, rows)
+	if len(factorCols) > 0 && len(factorCols) <= 5 {
+		var coreIndices, qcIndices []int
+		for idx, rm := range rows {
+			if isGroupQCRow(rm, factorCols) {
+				qcIndices = append(qcIndices, idx)
+			} else {
+				coreIndices = append(coreIndices, idx)
+			}
+		}
+		w := 640
+		hdrY := 52
+		rowH := 36
+		extraH := 0
+		if len(qcIndices) > 0 {
+			extraH = 28 + len(qcIndices)*rowH
+		}
+		h := hdrY + 30 + len(coreIndices)*rowH + extraH + 22
+		var b strings.Builder
+		writeSVGCardShell(&b, w, h, title, fmt.Sprintf("%d 组", len(rows)), tok)
+
+		nameW := 180
+		nColW := 70
+		leftX := 32
+		factorAreaW := w - leftX - nameW - nColW - 32
+		colW := factorAreaW / len(factorCols)
+
+		fmt.Fprintf(&b, `  <line x1="22" y1="%d" x2="%d" y2="%d" stroke="%s" stroke-width="1"/>`+"\n", hdrY+28, w-22, hdrY+28, svgHex(tok.Border))
+		fmt.Fprintf(&b, `  <text x="%d" y="%d" font-family="Microsoft YaHei, PingFang SC, Inter, sans-serif" font-size="12" font-weight="600" fill="%s">组别</text>`+"\n", leftX, hdrY+18, svgHex(tok.TextMuted))
+		for fi, f := range factorCols {
+			cx := leftX + nameW + fi*colW + colW/2
+			fmt.Fprintf(&b, `  <text x="%d" y="%d" text-anchor="middle" font-family="Microsoft YaHei, PingFang SC, Inter, sans-serif" font-size="12" font-weight="600" fill="%s">%s</text>`+"\n", cx, hdrY+18, svgHex(tok.TextMuted), html.EscapeString(abbreviateCell(f, 10)))
+		}
+		fmt.Fprintf(&b, `  <text x="%d" y="%d" text-anchor="end" font-family="Microsoft YaHei, PingFang SC, Inter, sans-serif" font-size="12" font-weight="600" fill="%s">样本量</text>`+"\n", w-32, hdrY+18, svgHex(tok.TextMuted))
+
+		curY := hdrY + 30
+		for rOrd, idx := range coreIndices {
+			rm := rows[idx]
+			if rOrd%2 == 1 {
+				fmt.Fprintf(&b, `  <rect x="20" y="%d" width="%d" height="%d" rx="6" fill="%s" fill-opacity="0.55"/>`+"\n", curY, w-40, rowH, svgHex(tok.Elevated))
+			}
+			gid := textValue(rm, "id")
+			gname := firstNonEmpty(textValue(rm, "name"), gid)
+			swatch := plateui.GroupColorIndexed(gid, idxMap, dark)
+			fmt.Fprintf(&b, `  <circle cx="36" cy="%d" r="4.5" fill="%s"/>`+"\n", curY+18, svgHex(swatch))
+			fmt.Fprintf(&b, `  <text x="49" y="%d" font-family="Microsoft YaHei, PingFang SC, Inter, sans-serif" font-size="13" font-weight="700" fill="%s">%s</text>`+"\n",
+				curY+22, svgHex(tok.Text), html.EscapeString(abbreviateCell(gname, 14)))
+			fm, _ := rm["factors"].(map[string]any)
+			for fi, f := range factorCols {
+				cx := leftX + nameW + fi*colW + colW/2
+				var raw any
+				if fm != nil {
+					raw = fm[f]
+				}
+				state, disp := classifyFactorValue(raw)
+				switch state {
+				case "present":
+					fmt.Fprintf(&b, `  <circle cx="%d" cy="%d" r="4" fill="%s"/>`+"\n", cx, curY+18, svgHex(tok.Accent))
+				case "value":
+					fmt.Fprintf(&b, `  <text x="%d" y="%d" text-anchor="middle" font-family="Inter, ui-monospace, sans-serif" font-size="12" font-weight="600" fill="%s">%s</text>`+"\n",
+						cx, curY+22, svgHex(tok.Text), html.EscapeString(abbreviateCell(disp, 12)))
+				default:
+					fmt.Fprintf(&b, `  <text x="%d" y="%d" text-anchor="middle" font-family="Microsoft YaHei, PingFang SC, Inter, sans-serif" font-size="12" fill="%s">—</text>`+"\n",
+						cx, curY+22, svgHex(tok.TextMuted))
+				}
+			}
+			indN, _ := numericValue(rm["independent_n"])
+			techR, _ := numericValue(rm["technical_repeats"])
+			if techR == 0 {
+				techR, _ = numericValue(rm["replicate_count"])
+			}
+			nStr := "—"
+			if indN > 0 && techR > 0 {
+				nStr = fmt.Sprintf("n=%d × %d", int(indN), int(techR))
+			} else if indN > 0 {
+				nStr = fmt.Sprintf("n=%d", int(indN))
+			} else if techR > 0 {
+				nStr = fmt.Sprintf("rep=%d", int(techR))
+			}
+			fmt.Fprintf(&b, `  <text x="%d" y="%d" text-anchor="end" font-family="Inter, ui-monospace, sans-serif" font-size="12.5" font-weight="600" fill="%s">%s</text>`+"\n",
+				w-32, curY+22, svgHex(tok.Text), html.EscapeString(nStr))
+			curY += rowH
+		}
+
+		if len(qcIndices) > 0 {
+			fmt.Fprintf(&b, `  <line x1="22" y1="%d" x2="%d" y2="%d" stroke="%s" stroke-width="1"/>`+"\n", curY+4, w-22, curY+4, svgHex(tok.Border))
+			fmt.Fprintf(&b, `  <text x="32" y="%d" font-family="Microsoft YaHei, PingFang SC, Inter, sans-serif" font-size="11.5" font-weight="600" fill="%s">质控与校准（%d）</text>`+"\n",
+				curY+21, svgHex(tok.TextMuted), len(qcIndices))
+			curY += 28
+			for _, idx := range qcIndices {
+				rm := rows[idx]
+				gid := textValue(rm, "id")
+				gname := firstNonEmpty(textValue(rm, "name"), gid)
+				role := textValue(rm, "role")
+				roleLbl := firstNonEmpty(groupRoleLabel(role), role, "—")
+				cond := firstNonEmpty(textValue(rm, "condition"), "—")
+				indN, _ := numericValue(rm["independent_n"])
+				nStr := "—"
+				if indN > 0 {
+					nStr = fmt.Sprintf("n=%d", int(indN))
+				}
+				swatch := plateui.GroupColorIndexed(gid, idxMap, dark)
+				fmt.Fprintf(&b, `  <circle cx="36" cy="%d" r="4" fill="%s"/>`+"\n", curY+18, svgHex(swatch))
+				fmt.Fprintf(&b, `  <text x="49" y="%d" font-family="Microsoft YaHei, PingFang SC, Inter, sans-serif" font-size="12.5" font-weight="600" fill="%s">%s</text>`+"\n",
+					curY+22, svgHex(tok.Text), html.EscapeString(abbreviateCell(gname, 14)))
+				fmt.Fprintf(&b, `  <text x="210" y="%d" font-family="Microsoft YaHei, PingFang SC, Inter, sans-serif" font-size="11.5" fill="%s">%s</text>`+"\n",
+					curY+22, svgHex(tok.TextMuted), html.EscapeString(roleLbl))
+				fmt.Fprintf(&b, `  <text x="290" y="%d" font-family="Microsoft YaHei, PingFang SC, Inter, sans-serif" font-size="12" fill="%s">%s</text>`+"\n",
+					curY+22, svgHex(tok.TextMuted), html.EscapeString(abbreviateCell(cond, 24)))
+				fmt.Fprintf(&b, `  <text x="%d" y="%d" text-anchor="end" font-family="Inter, ui-monospace, sans-serif" font-size="12" font-weight="600" fill="%s">%s</text>`+"\n",
+					w-32, curY+22, svgHex(tok.Text), html.EscapeString(nStr))
+				curY += rowH
+			}
+		}
+		b.WriteString("</svg>\n")
+		return b.String()
+	}
+
 	w := 640
 	hdrY := 52
 	rowH := 36

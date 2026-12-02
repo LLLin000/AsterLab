@@ -98,7 +98,7 @@ func TestLivePreviewFootnoteSuperscriptAndCursorReveal(t *testing.T) {
 			hovered = id
 		},
 	}
-	_, replsUnfocused, _ := computeLivePreviewDecorationsFull(prose, 99, false, th, tok, doc, 0, true, nil, hooks, nil, nil, nil, nil)
+	_, replsUnfocused, _ := computeLivePreviewDecorationsFull(prose, 99, false, th, tok, doc, 0, true, nil, hooks, nil, nil, nil, nil, nil)
 	foundSup := false
 	for _, r := range replsUnfocused {
 		if r.Label == "脚注 "+strconv.Itoa(1) && r.Interactive {
@@ -111,7 +111,7 @@ func TestLivePreviewFootnoteSuperscriptAndCursorReveal(t *testing.T) {
 	_ = hovered
 
 	// Focused cursor on the active line reveals raw `[^noteA]` syntax for smooth editing.
-	_, replsFocused, _ := computeLivePreviewDecorationsFull(prose, 0, true, th, tok, doc, 0, true, nil, hooks, nil, nil, nil, nil)
+	_, replsFocused, _ := computeLivePreviewDecorationsFull(prose, 0, true, th, tok, doc, 0, true, nil, hooks, nil, nil, nil, nil, nil)
 	for _, r := range replsFocused {
 		if r.Label == "脚注 1" {
 			t.Fatalf("expected raw footnote marker on active cursor line, got replacement %+v", r)

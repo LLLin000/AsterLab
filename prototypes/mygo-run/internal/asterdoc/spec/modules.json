@@ -137,7 +137,8 @@
         {"name": "id", "type": "string", "required": true},
         {"name": "schema", "type": "int", "required": true},
         {"name": "title", "type": "string"},
-        {"name": "rows", "type": "object-list", "required": true, "description": "分组行对象数组：{id, name, role?(control|treatment|comparator|reference|blank|vehicle|positive_control|negative_control|standard|ntc|other), condition?, independent_n?(int), technical_repeats?(int)}"}
+        {"name": "factors", "type": "string[]", "description": "可选实验因素列顺序（如 [HAMA, Van, Lys]）；与 rows[].factors 配合按因子矩阵呈现"},
+        {"name": "rows", "type": "object-list", "required": true, "description": "分组行对象数组：{id, name, role?(control|treatment|comparator|reference|blank|vehicle|positive_control|negative_control|standard|ntc|other), condition?, factors?(map[string]any), independent_n?(int), technical_repeats?(int)}"}
       ],
       "outputs": [
         {"name": "group_specs", "type": "object", "origin": "view"}

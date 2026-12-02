@@ -861,72 +861,74 @@ func (v *View) renderUnifiedCalculator(c *ui.Context, tok theme.Tokens, moduleID
 					runit := textValue(rm, "unit")
 					formulaStr := strings.TrimSpace(textValue(rm, "formula"))
 
-					// Wrap multi-output formula result chips so each output looks clearly clickable and shows its computed value cleanly (UI-01).
-					ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-						if len(formulaIdxs) > 1 {
+					// Layer 1: Hero Output Tiles (primary bench takeaway at top) + Copy/Edit icons
+					ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(float32(tok.Spacing8)).Children(func() {
+						ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Stretch).Gap(float32(tok.Spacing8)).Children(func() {
 							for fPos, rIdx := range formulaIdxs {
 								fPos, rIdx := fPos, rIdx
 								fLbl := firstNonEmpty(textValue(rows[rIdx], "label"), fmt.Sprintf("结果 %d", fPos+1))
-								chipTxt := fLbl
+								vTxt := "—"
 								if res.Err == nil && rIdx < len(res.Rows) {
 									fu := textValue(rows[rIdx], "unit")
-									vTxt := formatNumber(res.Rows[rIdx].Amount)
+									vTxt = formatNumber(res.Rows[rIdx].Amount)
 									if fu != "" {
 										vTxt += " " + DisplayUnit(fu)
 									}
-									chipTxt = fmt.Sprintf("%s · %s", fLbl, vTxt)
 								}
 								isSel := fPos == activeFPos
-								tab := ui.ButtonBase(c.Key(fmt.Sprintf("calc-ftab:%s:%d", moduleID, fPos))).
-									Height(calcPillH).Padding(0, float32(tok.Spacing8)).
-									AlignItems(ui.Center).Radius(float32(tok.ControlRadius)).Label("查看公式：" + fLbl)
-								tfg := tok.TextMuted
+								tile := ui.ButtonBase(c.Key(fmt.Sprintf("calc-ftab:%s:%d", moduleID, fPos))).
+									Grow(1).MinWidth(float32(tok.Spacing48)*3.0).
+									Padding(float32(tok.Spacing8), float32(tok.Spacing12)).
+									Radius(float32(tok.ControlRadius)).
+									Label("查看公式：" + fLbl)
 								if isSel {
-									tab.Background(tok.AccentSoftBg).Border(1, tok.Accent.Alpha(0.55))
-									tfg = tok.Accent
+									tile.Background(tok.Surface).Border(1, tok.Accent.Alpha(0.55))
 								} else {
-									bg := tok.Surface
-									if tab.Hovered() {
+									bg := tok.Elevated.Alpha(0.6)
+									if tile.Hovered() {
 										bg = tok.GhostHover
-										tfg = tok.Text
 									}
-									tab.Background(bg).Border(1, tok.Border)
+									tile.Background(bg).Border(1, tok.Border.Alpha(0.75))
 								}
-								tab.Children(func() {
-									ui.Text(c, chipTxt).FontSize(float32(tok.TextMeta)).Bold().TextColor(tfg).FontFeatures("tnum").SingleLine()
+								tile.Children(func() {
+									ui.Column(c).FillWidth().Gap(float32(tok.Spacing4)*0.5).Children(func() {
+										ui.Text(c, fLbl).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Ellipsis("…")
+										ui.Text(c, vTxt).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).FontFeatures("tnum").SingleLine().Ellipsis("…")
+									})
 								})
-								if tab.Clicked() {
+								if tile.Clicked() {
 									*activeFormulaIdxStr = strconv.Itoa(fPos)
 								}
 							}
-						}
-						ui.Spacer(c)
-						if formulaStr != "" {
-							copyBtn := components.IconButton(c, lucide.Copy(), "复制公式", components.IconButtonPlain)
-							theme.ApplyTactilePress(copyBtn)
-							components.Tooltip(c, copyBtn, "复制公式")
-							if copyBtn.Clicked() {
-								c.Services().WriteClipboard(formulaStr)
+						})
+						ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
+							if formulaStr != "" {
+								copyBtn := components.IconButton(c, lucide.Copy(), "复制公式", components.IconButtonPlain)
+								theme.ApplyTactilePress(copyBtn)
+								components.Tooltip(c, copyBtn, "复制公式")
+								if copyBtn.Clicked() {
+									c.Services().WriteClipboard(formulaStr)
+								}
 							}
-						}
-						if editableDesign {
-							edTip := "编辑公式"
-							if *customOpen {
-								edTip = "收起公式编辑栏"
+							if editableDesign {
+								edTip := "编辑公式"
+								if *customOpen {
+									edTip = "收起公式编辑栏"
+								}
+								toggleBtn := components.IconButton(c, lucide.Pencil(), edTip, components.IconButtonPlain)
+								theme.ApplyTactilePress(toggleBtn)
+								if *customOpen {
+									toggleBtn.Background(tok.AccentSoftBg)
+								}
+								components.Tooltip(c, toggleBtn, edTip)
+								if toggleBtn.Clicked() {
+									*customOpen = !*customOpen
+								}
 							}
-							toggleBtn := components.IconButton(c, lucide.Pencil(), edTip, components.IconButtonPlain)
-							theme.ApplyTactilePress(toggleBtn)
-							if *customOpen {
-								toggleBtn.Background(tok.AccentSoftBg)
-							}
-							components.Tooltip(c, toggleBtn, edTip)
-							if toggleBtn.Clicked() {
-								*customOpen = !*customOpen
-							}
-						}
+						})
 					})
 
-					// Centered 2D Math Equation:  LHS = [Clickable 2D LaTeX AST] = [Bold Result]
+					// Layer 2: Compact 2D Math Verification Line:  LHS = [Clickable 2D LaTeX AST] = [Result]
 					dispAmt := "—"
 					if activeRowIdx < len(res.Rows) && res.Err == nil {
 						dispAmt = formatNumber(res.Rows[activeRowIdx].Amount)
@@ -935,7 +937,7 @@ func (v *View) renderUnifiedCalculator(c *ui.Context, tok theme.Tokens, moduleID
 						}
 					}
 					ui.Row(c).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Wrap().
-						Padding(float32(tok.Spacing8), 0).Gap(float32(tok.Spacing12)).Children(func() {
+						Padding(float32(tok.Spacing4), 0).Gap(float32(tok.Spacing8)).Children(func() {
 						// LHS symbol (e.g. V₁)
 						lhsNode := makeIdentNode(rkey)
 						RenderMathNode(c, tok, lhsNode, float32(tok.TextSection)+2, tok.Text)
@@ -1188,12 +1190,24 @@ func (v *View) renderUnifiedCalculator(c *ui.Context, tok theme.Tokens, moduleID
 				}
 			}
 
-			// 5. BOTTOM INPUT VARIABLES ZONE (UI-17: ultra-clean formula-first minimalism, single quiet `+ 变量 ▾` menu)
+			// 5. BOTTOM INPUT VARIABLES ZONE (Progressive disclosure: >=5 inputs default collapsed, 2-col grid on desktop)
+			varsOpenPtr := v.ensureWidgetBool("calc_vars_open:" + moduleID)
+			varsExpanded := len(inputIdxs) < 5 || *customOpen || *varsOpenPtr
+			mobileCalc := isMobileAsterdocViewport(c, v)
 			ui.Column(c).FillWidth().Gap(float32(tok.Spacing4)).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
 					ui.Text(c, "变量").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted)
+					if len(inputIdxs) >= 5 && !*customOpen {
+						toggleLbl := fmt.Sprintf("展开 %d 项参数 ▾", len(inputIdxs))
+						if varsExpanded {
+							toggleLbl = "收起参数 ▴"
+						}
+						if components.Button(c, toggleLbl, components.ButtonGhost).Clicked() {
+							*varsOpenPtr = !*varsOpenPtr
+						}
+					}
 					ui.Spacer(c)
-					if editableDesign {
+					if editableDesign && varsExpanded {
 						addVarBtn := ui.ButtonBase(c.Key("calc-addvar-menu:"+moduleID)).
 							Height(calcPillH).Padding(0, float32(tok.Spacing8)).
 							AlignItems(ui.Center).Radius(float32(tok.ControlRadius)).Label("添加或引用变量")
@@ -1303,25 +1317,69 @@ func (v *View) renderUnifiedCalculator(c *ui.Context, tok theme.Tokens, moduleID
 					}
 				})
 
-				for _, idx := range inputIdxs {
-					idx := idx
+				if !varsExpanded {
+					var summaryParts []string
+					for _, idx := range inputIdxs {
+						rm := rows[idx]
+						rkey := firstNonEmpty(textValue(rm, "key"), fmt.Sprintf("x_%d", idx+1))
+						rlbl := firstNonEmpty(textValue(rm, "label"), rkey)
+						runit := textValue(rm, "unit")
+						vStr := formatAnyValue(rm["value"])
+						if strings.HasPrefix(strings.TrimSpace(vStr), "@") && idx < len(res.Rows) {
+							vStr = formatNumber(res.Rows[idx].Amount)
+						}
+						if u := DisplayUnit(runit); u != "" && u != "1" {
+							vStr += " " + u
+						}
+						summaryParts = append(summaryParts, rlbl+" "+vStr)
+					}
+					sumBtn := ui.ButtonBase(c.Key("calc-vars-sum:" + moduleID)).
+						FillWidth().
+						Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
+						Radius(float32(tok.ControlRadius)).
+						Background(tok.Elevated.Alpha(0.55)).
+						Label("展开参数")
+					if sumBtn.Hovered() {
+						sumBtn.Background(tok.Elevated)
+					}
+					sumBtn.Children(func() {
+						ui.Text(c, strings.Join(summaryParts, " · ")).
+							FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum").
+							SingleLine().Ellipsis("…")
+					})
+					if sumBtn.Clicked() {
+						*varsOpenPtr = true
+					}
+				} else {
+					cols := 1
+					if !mobileCalc && !v.inPairedRow && len(inputIdxs) > 1 {
+						cols = 2
+					}
+					renderInputRow := func(idx int) {
 					rm := rows[idx]
 					rkey := firstNonEmpty(textValue(rm, "key"), fmt.Sprintf("x_%d", idx+1))
 					rlbl := firstNonEmpty(textValue(rm, "label"), rkey)
 					runit := textValue(rm, "unit")
 					valStr := formatAnyValue(rm["value"])
 
-					mobileCalc := isMobileAsterdocViewport(c, v)
-					valBoxW := float32(tok.Spacing48) * 2.3
-					unitBoxW := float32(tok.Spacing48) * 1.5
-					if mobileCalc {
+					valBoxW := float32(tok.Spacing48) * 2.1
+					unitBoxW := float32(tok.Spacing48) * 1.35
+					if cols == 2 {
+						valBoxW = float32(tok.Spacing48) * 1.75
+						unitBoxW = float32(tok.Spacing48) * 1.2
+					} else if mobileCalc {
 						valBoxW = float32(tok.Spacing48) * 1.9
 						unitBoxW = float32(tok.Spacing48) * 1.25
 					}
-					rowBox := ui.Row(c.Key(fmt.Sprintf("calc-in:%s:%d", moduleID, idx))).FillWidth().
-						Padding(float32(tok.Spacing4)*1.25, float32(tok.Spacing8)).
+					rowBox := ui.Row(c.Key(fmt.Sprintf("calc-in:%s:%d", moduleID, idx))).
+						Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
 						Radius(float32(tok.ControlRadius)).
-						AlignItems(ui.Center).Gap(float32(tok.Spacing8))
+						AlignItems(ui.Center).Gap(float32(tok.Spacing4))
+					if cols == 2 {
+						rowBox.Grow(1).MinWidth(0)
+					} else {
+						rowBox.FillWidth()
+					}
 					if mobileCalc {
 						rowBox.Wrap()
 					}
@@ -1332,19 +1390,19 @@ func (v *View) renderUnifiedCalculator(c *ui.Context, tok theme.Tokens, moduleID
 					}
 					rowBox.Background(rowBox.AnimateColor("calc-inbg", rowBg, theme.MotionMicroFade))
 					rowBox.Children(func() {
-						// Clickable Math Symbol Pill -> inserts `C_{1}` into active formula on click!
+						// Quiet monochrome Math Symbol Pill -> inserts `C_{1}` into active formula on click!
 						symPill := ui.ButtonBase(c.Key(fmt.Sprintf("calc-ins:%s:%d", moduleID, idx))).
-							Height(calcPillH).MinWidth(float32(tok.Spacing32)+float32(tok.Spacing12)).
-							Padding(0, float32(tok.Spacing8)).Center().
+							Height(calcPillH).MinWidth(float32(tok.Spacing32)).
+							Padding(0, float32(tok.Spacing4)).Center().
 							Radius(float32(tok.ControlRadius)).
-							Background(tok.AccentSoftBg).Border(1, tok.Accent.Alpha(0.32)).
+							Background(tok.Elevated).
 							Shrink(0).Label("插入变量 " + rkey)
 						if symPill.Hovered() {
-							symPill.Background(tok.Accent.Alpha(0.18))
+							symPill.Background(tok.AccentSoftBg)
 						}
 						symPill.Children(func() {
-							ui.Text(c, FormatVarSymbolPretty(rkey)).FontSize(float32(tok.TextData)).Bold().Italic().
-								TextColor(tok.Accent).SingleLine()
+							ui.Text(c, FormatVarSymbolPretty(rkey)).FontSize(float32(tok.TextMeta)).Italic().
+								TextColor(tok.TextMuted).SingleLine()
 						})
 						components.Tooltip(c, symPill, "点击插入 "+FormatVarLatexInsert(rkey)+" 到上方公式")
 						if symPill.Clicked() && editableDesign {
@@ -1357,14 +1415,14 @@ func (v *View) renderUnifiedCalculator(c *ui.Context, tok theme.Tokens, moduleID
 							if editableDesign {
 								lblKey := fmt.Sprintf("calc_lbl:%s:%d", moduleID, idx)
 								lblBuf := v.ensureWidgetDraft(lblKey, rlbl)
-								ti := BorderlessTextInput(c, tok, lblBuf, float32(tok.TextBody), false, "变量名称")
+								ti := BorderlessTextInput(c, tok, lblBuf, float32(tok.TextMeta), false, "变量名称")
 								if val, ok := v.syncDraftInput(lblKey, rlbl, ti, lblBuf); ok {
 									next := cloneRowsSlice(rows)
 									next[idx]["label"] = firstNonEmpty(val, rlbl)
 									v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
 								}
 							} else {
-								ui.Text(c, rlbl).FontSize(float32(tok.TextBody)).TextColor(tok.Text).SingleLine().Ellipsis("…")
+								ui.Text(c, rlbl).FontSize(float32(tok.TextMeta)).TextColor(tok.Text).SingleLine().Ellipsis("…")
 							}
 						})
 
@@ -1430,8 +1488,21 @@ func (v *View) renderUnifiedCalculator(c *ui.Context, tok theme.Tokens, moduleID
 								dispVal = "分组孔数"
 								linkTip = "联动实验分组孔数"
 							} else if strings.HasPrefix(ref, "@param.") {
-								dispVal = "实验参数"
-								linkTip = "联动参数表数值"
+								pKey := strings.TrimSpace(strings.TrimPrefix(ref, "@param."))
+								if pVal, pUnit, okP := docPlannedParamFloat(v.Doc, pKey); okP {
+									dispVal = formatNumber(pVal)
+									if pUnit != "" {
+										dispVal += " " + DisplayUnit(pUnit)
+									}
+								} else if idx < len(res.Rows) && res.Err == nil {
+									dispVal = formatNumber(res.Rows[idx].Amount)
+									if runit != "" {
+										dispVal += " " + DisplayUnit(runit)
+									}
+								} else {
+									dispVal = "实验参数"
+								}
+								linkTip = fmt.Sprintf("联动实验参数 %s（点击 × 可解除联动）", ref)
 							}
 						}
 
@@ -1531,6 +1602,27 @@ func (v *View) renderUnifiedCalculator(c *ui.Context, tok theme.Tokens, moduleID
 							})
 						}
 					})
+				}
+					if cols == 2 {
+						for i := 0; i < len(inputIdxs); i += 2 {
+							end := i + 2
+							if end > len(inputIdxs) {
+								end = len(inputIdxs)
+							}
+							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+								for j := i; j < end; j++ {
+									renderInputRow(inputIdxs[j])
+								}
+								if end-i == 1 {
+									ui.Box(c).Grow(1).MinWidth(0)
+								}
+							})
+						}
+					} else {
+						for _, idx := range inputIdxs {
+							renderInputRow(idx)
+						}
+					}
 				}
 			})
 		})

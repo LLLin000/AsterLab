@@ -3,6 +3,7 @@ package asterdoc
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -32,7 +33,8 @@ func (v *View) renderGroupTable(c *ui.Context, data map[string]any) {
 		}
 	}
 	if v.UnifiedLive {
-		v.renderUnifiedGroupTable(c, tok, dark, moduleID, title, rows, idxMap, editable)
+		factorCols := extractGroupTableFactors(data, rows)
+		v.renderUnifiedGroupTable(c, tok, dark, moduleID, title, rows, factorCols, idxMap, editable)
 		return
 	}
 	moduleCardFrame(v, c, lucide.Table2(), title, fmt.Sprintf("%d 组", len(rows)), nil, func() {
@@ -253,215 +255,614 @@ func (v *View) renderGroupTable(c *ui.Context, data map[string]any) {
 	})
 }
 
+func extractGroupTableFactors(data map[string]any, rows []map[string]any) []string {
+	seen := map[string]bool{}
+	var out []string
+	if data != nil {
+		for _, f := range stringList(data, "factors") {
+			f = strings.TrimSpace(f)
+			if f != "" && !seen[f] {
+				seen[f] = true
+				out = append(out, f)
+			}
+		}
+	}
+	var extra []string
+	for _, rm := range rows {
+		if fm, ok := rm["factors"].(map[string]any); ok {
+			for k := range fm {
+				k = strings.TrimSpace(k)
+				if k != "" && !seen[k] {
+					seen[k] = true
+					extra = append(extra, k)
+				}
+			}
+		}
+	}
+	if len(extra) > 0 {
+		sort.Strings(extra)
+		out = append(out, extra...)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func isGroupQCRow(rm map[string]any, factorCols []string) bool {
+	if len(factorCols) == 0 {
+		return false
+	}
+	fm, ok := rm["factors"].(map[string]any)
+	return !ok || len(fm) == 0
+}
+
+func classifyFactorValue(raw any) (state string, display string) {
+	if raw == nil {
+		return "absent", "—"
+	}
+	switch v := raw.(type) {
+	case bool:
+		if v {
+			return "present", "●"
+		}
+		return "absent", "—"
+	case string:
+		s := strings.TrimSpace(v)
+		if s == "" || s == "-" || s == "—" || strings.EqualFold(s, "false") {
+			return "absent", "—"
+		}
+		if strings.EqualFold(s, "true") {
+			return "present", "●"
+		}
+		return "value", s
+	default:
+		s := strings.TrimSpace(fmt.Sprint(v))
+		if s == "" || s == "-" || s == "—" {
+			return "absent", "—"
+		}
+		return "value", s
+	}
+}
+
+func groupTableHasTechRepeats(rows []map[string]any) bool {
+	for _, rm := range rows {
+		if tr, _ := numericValue(rm["technical_repeats"]); tr > 0 {
+			return true
+		}
+		if rc, _ := numericValue(rm["replicate_count"]); rc > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func cloneRowFactorsMap(rm map[string]any) map[string]any {
+	out := map[string]any{}
+	if fm, ok := rm["factors"].(map[string]any); ok {
+		for k, v := range fm {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 func (v *View) renderUnifiedGroupTable(
 	c *ui.Context, tok theme.Tokens, dark bool, moduleID, title string,
-	rows []map[string]any, idxMap map[string]int, editable bool,
+	rows []map[string]any, factorCols []string, idxMap map[string]int, editable bool,
 ) {
 	renderUnifiedModuleShell(v, c, lucide.Table2(), moduleID, title, fmt.Sprintf("%d 组", len(rows)), editable, nil, func() {
 		compact := v.MobileCompact || v.inPairedRow
 		if vw, _ := c.Size(); vw > 0 && vw < 520 {
 			compact = true
 		}
+		hasFactors := len(factorCols) > 0
+		hasTechRep := groupTableHasTechRepeats(rows)
+		matrixMode := hasFactors && !compact && len(factorCols) <= 5
+		touchMode := compact || v.MobileCompact || isMobileAsterdocViewport(c, v)
+
+		// Helper closures shared across matrix, compact, and legacy layouts.
+		renderNameField := func(idx int, gid, gname string) {
+			if editable {
+				nBuf := v.ensureWidgetDraft(fmt.Sprintf("gt_name:%s:%d:%s", moduleID, idx, gid), gname)
+				tb := BorderlessTextInput(c, tok, nBuf, float32(tok.TextBody), false, "组别名称").Bold()
+				if tb.Submitted() || (!tb.Focused() && strings.TrimSpace(*nBuf) != gname && strings.TrimSpace(*nBuf) != "") {
+					next := cloneRowsSlice(rows)
+					if idx < len(next) {
+						next[idx]["name"] = strings.TrimSpace(*nBuf)
+						v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
+					}
+				}
+			} else {
+				ui.Text(c, gname).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
+			}
+		}
+
+		renderRoleField := func(idx int, gid, role string) {
+			if editable {
+				rVal := firstNonEmpty(role, "treatment")
+				sel := components.Select(c.Key(fmt.Sprintf("gt-role:%s:%d:%s", moduleID, idx, gid)), &rVal)
+				StyleSelectQuiet(c, tok, sel)
+				sel.Trigger.Children(func() {
+					ui.Text(c, groupRoleLabel(rVal)).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+				})
+				sel.Popup(func(panel ui.Element) {
+					for _, opt := range []string{"control", "treatment", "comparator", "reference", "vehicle", "positive_control", "blank"} {
+						opt := opt
+						sel.Item(opt).Children(func() {
+							ui.Text(c, groupRoleLabel(opt)).FontSize(float32(tok.TextMeta)).TextColor(tok.Text)
+						})
+					}
+				})
+				if sel.Trigger.Changed() && rVal != role {
+					next := cloneRowsSlice(rows)
+					if idx < len(next) {
+						next[idx]["role"] = rVal
+						v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
+					}
+				}
+			} else if role != "" {
+				groupRoleBadge(c, role)
+			} else {
+				ui.Text(c, "—").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+			}
+		}
+
+		renderCondField := func(idx int, gid, cond string, rowHover bool) {
+			if editable {
+				cBuf := v.ensureWidgetDraft(fmt.Sprintf("gt_c:%s:%d:%s", moduleID, idx, gid), cond)
+				cPh := "—"
+				if rowHover || touchMode || cond != "" {
+					cPh = "处理条件"
+				}
+				tb := BorderlessTextInput(c, tok, cBuf, float32(tok.TextMeta), false, cPh).TextColor(tok.TextMuted)
+				if tb.Submitted() || (!tb.Focused() && strings.TrimSpace(*cBuf) != strings.TrimSpace(cond)) {
+					next := cloneRowsSlice(rows)
+					if idx < len(next) {
+						next[idx]["condition"] = strings.TrimSpace(*cBuf)
+						v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
+					}
+				}
+			} else {
+				ui.Text(c, firstNonEmpty(cond, "—")).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Ellipsis("…")
+			}
+		}
+
+		renderIntField := func(idx int, gid, draftSuffix, fieldKey, initStr, ph string, width float32, rowHover bool) {
+			if editable {
+				buf := v.ensureWidgetDraft(fmt.Sprintf("gt_%s:%s:%d:%s", draftSuffix, moduleID, idx, gid), initStr)
+				dispPh := "—"
+				if rowHover || touchMode || initStr != "" {
+					dispPh = ph
+				}
+				ui.Box(c).Width(width).Shrink(0).Children(func() {
+					tb := BorderlessTextInput(c, tok, buf, float32(tok.TextMeta), false, dispPh).FontFeatures("tnum")
+					if tb.Submitted() || (!tb.Focused() && strings.TrimSpace(*buf) != initStr) {
+						next := cloneRowsSlice(rows)
+						if idx < len(next) {
+							raw := strings.TrimSpace(*buf)
+							if raw == "" {
+								delete(next[idx], fieldKey)
+							} else if nv, err := strconv.Atoi(raw); err == nil && nv > 0 {
+								next[idx][fieldKey] = nv
+							}
+							v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
+						}
+					}
+				})
+			} else {
+				ui.Box(c).Width(width).Shrink(0).Children(func() {
+					ui.Text(c, firstNonEmpty(initStr, "—")).FontSize(float32(tok.TextMeta)).TextColor(tok.Text).FontFeatures("tnum").SingleLine()
+				})
+			}
+		}
+
+		renderDeleteBtn := func(idx int, gid string, rowHover bool) {
+			if !editable {
+				return
+			}
+			delOp := float32(0)
+			if rowHover || v.MobileCompact {
+				delOp = 1
+			}
+			delWrap := ui.Box(c.Key(fmt.Sprintf("gt-del:%s:%d:%s", moduleID, idx, gid))).Width(float32(tok.Spacing24)).Shrink(0)
+			delWrap.Opacity(delWrap.AnimateTo("gtdel", delOp, theme.MotionMicroFade)).Children(func() {
+				if components.IconButton(c, lucide.X(), "删除组别", components.IconButtonCompact).Clicked() {
+					next := removeSliceIndex(rows, idx)
+					v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
+				}
+			})
+		}
+
+		rowMeta := func(idx int, rm map[string]any) (gid, gname, role, cond, indStr, repStr string, indN, techR float64) {
+			gid = firstNonEmpty(textValue(rm, "id"), fmt.Sprintf("g-%d", idx+1))
+			gname = firstNonEmpty(textValue(rm, "name"), gid)
+			role = textValue(rm, "role")
+			cond = textValue(rm, "condition")
+			indN, _ = numericValue(rm["independent_n"])
+			techR, _ = numericValue(rm["technical_repeats"])
+			if techR == 0 {
+				techR, _ = numericValue(rm["replicate_count"])
+			}
+			if indN > 0 {
+				indStr = strconv.Itoa(int(indN))
+			}
+			if techR > 0 {
+				repStr = strconv.Itoa(int(techR))
+			}
+			return
+		}
+
 		ui.Column(c).FillWidth().Gap(float32(tok.Spacing4)).Children(func() {
 			if len(rows) == 0 {
 				ui.Text(c, "暂无实验分组").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-			} else if !compact {
-				ui.Row(c).FillWidth().Padding(0, float32(tok.Spacing4), float32(tok.Spacing4)*0.5, float32(tok.Spacing4)).
-					AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-					ui.Box(c).Width(float32(tok.Spacing8)).Shrink(0)
-					ui.Text(c, "组别").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).Grow(2).MinWidth(float32(tok.Spacing48) * 1.6)
-					ui.Text(c, "角色").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).Width(float32(tok.Spacing48) * 1.8).Shrink(0)
-					ui.Text(c, "处理条件").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).Grow(2).MinWidth(float32(tok.Spacing48) * 1.6)
-					ui.Text(c, "n").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).Width(float32(tok.Spacing48) * 0.95).Shrink(0)
-					ui.Text(c, "复孔").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).Width(float32(tok.Spacing48) * 1.05).Shrink(0)
-					if editable {
-						ui.Box(c).Width(float32(tok.Spacing24)).Shrink(0)
+			} else if hasFactors {
+				var coreIndices, qcIndices []int
+				for idx, rm := range rows {
+					if isGroupQCRow(rm, factorCols) {
+						qcIndices = append(qcIndices, idx)
+					} else {
+						coreIndices = append(coreIndices, idx)
 					}
-				})
-			}
-
-			for idx, rm := range rows {
-				idx, rm := idx, rm
-				gid := firstNonEmpty(textValue(rm, "id"), fmt.Sprintf("g-%d", idx+1))
-				gname := firstNonEmpty(textValue(rm, "name"), gid)
-				role := textValue(rm, "role")
-				cond := textValue(rm, "condition")
-				indN, _ := numericValue(rm["independent_n"])
-				techR, _ := numericValue(rm["technical_repeats"])
-				if techR == 0 {
-					techR, _ = numericValue(rm["replicate_count"])
-				}
-				indStr := ""
-				if indN > 0 {
-					indStr = strconv.Itoa(int(indN))
-				}
-				repStr := ""
-				if techR > 0 {
-					repStr = strconv.Itoa(int(techR))
 				}
 
-				touchMode := compact || v.MobileCompact || isMobileAsterdocViewport(c, v)
-				row := ui.Row(c.Key(fmt.Sprintf("ugt-row:%s:%d:%s", moduleID, idx, gid))).FillWidth().
-					Padding(float32(tok.Spacing4), float32(tok.Spacing4)).
-					Radius(float32(tok.ControlRadius)).
-					AlignItems(ui.Center).Gap(float32(tok.Spacing8))
-				if touchMode {
-					row.MinHeight(float32(tok.Spacing32) + float32(tok.Spacing8))
-				}
-				rowHover := row.Hovered()
-				if rowHover {
-					row.Background(tok.Text.Alpha(0.03))
-				}
-				row.Children(func() {
-					dotColor := plateui.GroupColorIndexed(gid, idxMap, dark)
-					ui.Box(c).Size(float32(tok.Spacing8), float32(tok.Spacing8)).
-						Radius(float32(tok.ControlRadius)).Shrink(0).Background(dotColor)
-
-					renderNameField := func() {
-						if editable {
-							nBuf := v.ensureWidgetDraft(fmt.Sprintf("gt_name:%s:%d:%s", moduleID, idx, gid), gname)
-							tb := BorderlessTextInput(c, tok, nBuf, float32(tok.TextBody), false, "组别名称").Bold()
-							if tb.Submitted() || (!tb.Focused() && strings.TrimSpace(*nBuf) != gname && strings.TrimSpace(*nBuf) != "") {
-								next := cloneRowsSlice(rows)
-								if idx < len(next) {
-									next[idx]["name"] = strings.TrimSpace(*nBuf)
-									v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
-								}
-							}
-						} else {
-							ui.Text(c, gname).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
-						}
-					}
-
-					renderRoleField := func() {
-						if editable {
-							rVal := firstNonEmpty(role, "treatment")
-							sel := components.Select(c.Key(fmt.Sprintf("gt-role:%s:%d:%s", moduleID, idx, gid)), &rVal)
-							StyleSelectQuiet(c, tok, sel)
-							sel.Trigger.Children(func() {
-								ui.Text(c, groupRoleLabel(rVal)).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+				if matrixMode && len(coreIndices) > 0 {
+					// Desktop Factor Matrix Header
+					ui.Row(c).FillWidth().Padding(0, float32(tok.Spacing4), float32(tok.Spacing4)*0.5, float32(tok.Spacing4)).
+						AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+						ui.Box(c).Width(float32(tok.Spacing8)).Shrink(0)
+						ui.Text(c, "组别").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).Grow(2).MinWidth(float32(tok.Spacing48) * 1.8)
+						for _, f := range factorCols {
+							ui.Row(c).Grow(1).MinWidth(float32(tok.Spacing48)).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, f).FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted).SingleLine().Ellipsis("…")
 							})
-							sel.Popup(func(panel ui.Element) {
-								for _, opt := range []string{"control", "treatment", "comparator", "reference"} {
-									opt := opt
-									sel.Item(opt).Children(func() {
-										ui.Text(c, groupRoleLabel(opt)).FontSize(float32(tok.TextMeta)).TextColor(tok.Text)
-									})
+						}
+						ui.Box(c).Width(float32(tok.Spacing48)).Shrink(0).Children(func() {
+							ui.Text(c, "n").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+						})
+						if hasTechRep {
+							ui.Box(c).Width(float32(tok.Spacing48)*1.05).Shrink(0).Children(func() {
+								ui.Text(c, "复孔").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+							})
+						}
+						if editable {
+							ui.Box(c).Width(float32(tok.Spacing24)).Shrink(0)
+						}
+					})
+
+					for _, idx := range coreIndices {
+						idx := idx
+						rm := rows[idx]
+						gid, gname, role, _, indStr, repStr, _, _ := rowMeta(idx, rm)
+						fm, _ := rm["factors"].(map[string]any)
+						row := ui.Row(c.Key(fmt.Sprintf("ugt-mrow:%s:%d:%s", moduleID, idx, gid))).FillWidth().
+							Padding(float32(tok.Spacing4), float32(tok.Spacing4)).
+							Radius(float32(tok.ControlRadius)).
+							AlignItems(ui.Center).Gap(float32(tok.Spacing8))
+						if touchMode {
+							row.MinHeight(float32(tok.Spacing32) + float32(tok.Spacing8))
+						}
+						rowHover := row.Hovered()
+						if rowHover {
+							row.Background(tok.Text.Alpha(0.03))
+						}
+						row.Children(func() {
+							dotColor := plateui.GroupColorIndexed(gid, idxMap, dark)
+							ui.Box(c).Size(float32(tok.Spacing8), float32(tok.Spacing8)).
+								Radius(float32(tok.ControlRadius)).Shrink(0).Background(dotColor)
+							ui.Row(c).Grow(2).MinWidth(float32(tok.Spacing48)*1.8).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
+								ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+									renderNameField(idx, gid, gname)
+								})
+								if role == "control" || role == "vehicle" {
+									ui.Text(c, groupRoleLabel(role)).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).Shrink(0).SingleLine()
 								}
 							})
-							if sel.Trigger.Changed() && rVal != role {
-								next := cloneRowsSlice(rows)
-								if idx < len(next) {
-									next[idx]["role"] = rVal
-									v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
+							for _, f := range factorCols {
+								f := f
+								var raw any
+								if fm != nil {
+									raw = fm[f]
 								}
-							}
-						} else if role != "" {
-							groupRoleBadge(c, role)
-						} else {
-							ui.Text(c, "—").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-						}
-					}
-
-					renderCondField := func() {
-						if editable {
-							cBuf := v.ensureWidgetDraft(fmt.Sprintf("gt_c:%s:%d:%s", moduleID, idx, gid), cond)
-							cPh := "—"
-							if rowHover || touchMode || cond != "" {
-								cPh = "处理条件"
-							}
-							tb := BorderlessTextInput(c, tok, cBuf, float32(tok.TextMeta), false, cPh).TextColor(tok.TextMuted)
-							if tb.Submitted() || (!tb.Focused() && strings.TrimSpace(*cBuf) != strings.TrimSpace(cond)) {
-								next := cloneRowsSlice(rows)
-								if idx < len(next) {
-									next[idx]["condition"] = strings.TrimSpace(*cBuf)
-									v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
-								}
-							}
-						} else {
-							ui.Text(c, firstNonEmpty(cond, "—")).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Ellipsis("…")
-						}
-					}
-
-					renderIntField := func(draftSuffix, fieldKey, initStr, ph string, width float32) {
-						if editable {
-							buf := v.ensureWidgetDraft(fmt.Sprintf("gt_%s:%s:%d:%s", draftSuffix, moduleID, idx, gid), initStr)
-							dispPh := "—"
-							if rowHover || touchMode || initStr != "" {
-								dispPh = ph
-							}
-							ui.Box(c).Width(width).Shrink(0).Children(func() {
-								tb := BorderlessTextInput(c, tok, buf, float32(tok.TextMeta), false, dispPh).FontFeatures("tnum")
-								if tb.Submitted() || (!tb.Focused() && strings.TrimSpace(*buf) != initStr) {
-									next := cloneRowsSlice(rows)
-									if idx < len(next) {
-										raw := strings.TrimSpace(*buf)
-										if raw == "" {
-											delete(next[idx], fieldKey)
-										} else if nv, err := strconv.Atoi(raw); err == nil && nv > 0 {
-											next[idx][fieldKey] = nv
+								state, disp := classifyFactorValue(raw)
+								cell := ui.Row(c.Key(fmt.Sprintf("ugt-fcell:%s:%d:%s:%s", moduleID, idx, gid, f))).
+									Grow(1).MinWidth(float32(tok.Spacing48)).
+									Justify(ui.Center).AlignItems(ui.Center)
+								cell.Children(func() {
+									if editable && (state == "present" || state == "absent") {
+										btn := ui.ButtonBase(c.Key(fmt.Sprintf("ugt-ftog:%s:%d:%s:%s", moduleID, idx, gid, f))).
+											Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
+											Radius(float32(tok.ControlRadius)).
+											Label(fmt.Sprintf("%s %s", gname, f))
+										if btn.Hovered() {
+											btn.Background(tok.Elevated)
 										}
-										v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
+										btn.Children(func() {
+											if state == "present" {
+												ui.Box(c).Size(float32(tok.Spacing8), float32(tok.Spacing8)).
+													Radius(float32(tok.PillRadius)).Background(tok.Accent)
+											} else {
+												ui.Text(c, "—").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted.Alpha(0.55)).SingleLine()
+											}
+										})
+										if btn.Clicked() {
+											next := cloneRowsSlice(rows)
+											if idx < len(next) {
+												nf := cloneRowFactorsMap(next[idx])
+												nf[f] = state == "absent"
+												next[idx]["factors"] = nf
+												v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
+											}
+										}
+									} else {
+										switch state {
+										case "present":
+											ui.Box(c).Size(float32(tok.Spacing8), float32(tok.Spacing8)).
+												Radius(float32(tok.PillRadius)).Background(tok.Accent)
+										case "value":
+											ui.Row(c).Padding(0, float32(tok.Spacing8)).
+												Radius(float32(tok.ControlRadius)).
+												Background(tok.Elevated).
+												Border(1, tok.Border.Alpha(0.75)).
+												AlignItems(ui.Center).Children(func() {
+												ui.Text(c, disp).FontSize(float32(tok.TextMeta)).TextColor(tok.Text).FontFeatures("tnum").SingleLine()
+											})
+										default:
+											ui.Text(c, "—").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted.Alpha(0.55)).SingleLine()
+										}
+									}
+								})
+							}
+							renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing48), rowHover)
+							if hasTechRep {
+								renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing48)*1.05, rowHover)
+							}
+							renderDeleteBtn(idx, gid, rowHover)
+						})
+					}
+				} else if len(coreIndices) > 0 {
+					// Compact or >5 factors: clean 2-line factor chip rows
+					for _, idx := range coreIndices {
+						idx := idx
+						rm := rows[idx]
+						gid, gname, role, cond, indStr, repStr, indN, techR := rowMeta(idx, rm)
+						fm, _ := rm["factors"].(map[string]any)
+						row := ui.Row(c.Key(fmt.Sprintf("ugt-crow:%s:%d:%s", moduleID, idx, gid))).FillWidth().
+							Padding(float32(tok.Spacing4), float32(tok.Spacing4)).
+							Radius(float32(tok.ControlRadius)).
+							AlignItems(ui.Center).Gap(float32(tok.Spacing8))
+						if touchMode {
+							row.MinHeight(float32(tok.Spacing32) + float32(tok.Spacing8))
+						}
+						rowHover := row.Hovered()
+						if rowHover {
+							row.Background(tok.Text.Alpha(0.03))
+						}
+						row.Children(func() {
+							dotColor := plateui.GroupColorIndexed(gid, idxMap, dark)
+							ui.Box(c).Size(float32(tok.Spacing8), float32(tok.Spacing8)).
+								Radius(float32(tok.ControlRadius)).Shrink(0).Background(dotColor)
+							ui.Column(c).Grow(1).MinWidth(0).Gap(float32(tok.Spacing4)*0.5).Children(func() {
+								ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
+									ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+										renderNameField(idx, gid, gname)
+									})
+									if role == "control" || role == "vehicle" {
+										ui.Text(c, groupRoleLabel(role)).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).Shrink(0).SingleLine()
+									}
+									nBadge := "—"
+									if indN > 0 && techR > 0 {
+										nBadge = fmt.Sprintf("n=%d×%d", int(indN), int(techR))
+									} else if indN > 0 {
+										nBadge = fmt.Sprintf("n=%d", int(indN))
+									} else if techR > 0 {
+										nBadge = fmt.Sprintf("%d复孔", int(techR))
+									}
+									if editable {
+										ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(tok.Spacing4) * 0.5).Children(func() {
+											if indStr != "" || rowHover || touchMode {
+												ui.Text(c, "n=").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
+											}
+											renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing24)+float32(tok.Spacing4), rowHover)
+										})
+									} else {
+										ui.Text(c, nBadge).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum").Shrink(0).SingleLine()
+									}
+								})
+								// Active factor chips
+								var activeChips []string
+								for _, f := range factorCols {
+									var raw any
+									if fm != nil {
+										raw = fm[f]
+									}
+									state, disp := classifyFactorValue(raw)
+									switch state {
+									case "present":
+										activeChips = append(activeChips, f)
+									case "value":
+										activeChips = append(activeChips, f+" "+disp)
 									}
 								}
+								ui.Row(c).FillWidth().Wrap().Gap(float32(tok.Spacing4)).Children(func() {
+									if len(activeChips) == 0 {
+										fallback := firstNonEmpty(cond, "基准 / 无添加")
+										ui.Text(c, fallback).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Ellipsis("…")
+									} else {
+										for _, chip := range activeChips {
+											ui.Row(c).Padding(0, float32(tok.Spacing8)).
+												Radius(float32(tok.ControlRadius)).
+												Background(tok.Elevated).
+												Border(1, tok.Border.Alpha(0.7)).Children(func() {
+												ui.Text(c, chip).FontSize(float32(tok.TextMeta)).TextColor(tok.Text).FontFeatures("tnum").SingleLine()
+											})
+										}
+									}
+								})
+							})
+							_ = repStr
+							renderDeleteBtn(idx, gid, rowHover)
+						})
+					}
+				}
+
+				// Hairline-separated QC & Calibration Footer
+				if len(qcIndices) > 0 {
+					ui.Box(c).FillWidth().Padding(float32(tok.Spacing4), 0).Children(func() {
+						ui.Box(c).FillWidth().Height(1).Background(tok.Border.Alpha(0.55))
+					})
+					ui.Row(c).FillWidth().Padding(0, float32(tok.Spacing4)).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, fmt.Sprintf("质控与校准（%d）", len(qcIndices))).
+							FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted)
+					})
+					for _, idx := range qcIndices {
+						idx := idx
+						rm := rows[idx]
+						gid, gname, role, cond, indStr, _, indN, _ := rowMeta(idx, rm)
+						row := ui.Row(c.Key(fmt.Sprintf("ugt-qrow:%s:%d:%s", moduleID, idx, gid))).FillWidth().
+							Padding(float32(tok.Spacing4), float32(tok.Spacing4)).
+							Radius(float32(tok.ControlRadius)).
+							AlignItems(ui.Center).Gap(float32(tok.Spacing8))
+						if touchMode {
+							row.MinHeight(float32(tok.Spacing32) + float32(tok.Spacing8))
+						}
+						rowHover := row.Hovered()
+						if rowHover {
+							row.Background(tok.Text.Alpha(0.03))
+						}
+						row.Children(func() {
+							dotColor := plateui.GroupColorIndexed(gid, idxMap, dark)
+							ui.Box(c).Size(float32(tok.Spacing8), float32(tok.Spacing8)).
+								Radius(float32(tok.ControlRadius)).Shrink(0).Background(dotColor)
+							if compact {
+								ui.Column(c).Grow(1).MinWidth(0).Gap(float32(tok.Spacing4)*0.5).Children(func() {
+									ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
+										ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+											renderNameField(idx, gid, gname)
+										})
+										ui.Box(c).Shrink(0).Children(func() {
+											renderRoleField(idx, gid, role)
+										})
+										if indN > 0 || editable {
+											ui.Text(c, fmt.Sprintf("n=%s", firstNonEmpty(indStr, "—"))).
+												FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum").Shrink(0)
+										}
+									})
+									if cond != "" || rowHover {
+										ui.Box(c).FillWidth().Children(func() {
+											renderCondField(idx, gid, cond, rowHover)
+										})
+									}
+								})
+							} else {
+								ui.Box(c).Grow(2).MinWidth(float32(tok.Spacing48) * 1.6).Children(func() {
+									renderNameField(idx, gid, gname)
+								})
+								ui.Box(c).Width(float32(tok.Spacing48) * 1.8).Shrink(0).Children(func() {
+									renderRoleField(idx, gid, role)
+								})
+								ui.Box(c).Grow(2).MinWidth(float32(tok.Spacing48) * 1.6).Children(func() {
+									renderCondField(idx, gid, cond, rowHover)
+								})
+								if indN > 0 || editable {
+									renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing48), rowHover)
+								} else {
+									ui.Box(c).Width(float32(tok.Spacing48)).Shrink(0)
+								}
+							}
+							renderDeleteBtn(idx, gid, rowHover)
+						})
+					}
+				}
+			} else {
+				// Legacy condition-only group_table (auto-hides empty 复孔 column)
+				if !compact {
+					ui.Row(c).FillWidth().Padding(0, float32(tok.Spacing4), float32(tok.Spacing4)*0.5, float32(tok.Spacing4)).
+						AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+						ui.Box(c).Width(float32(tok.Spacing8)).Shrink(0)
+						ui.Text(c, "组别").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).Grow(2).MinWidth(float32(tok.Spacing48) * 1.6)
+						ui.Text(c, "角色").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).Width(float32(tok.Spacing48) * 1.8).Shrink(0)
+						ui.Text(c, "处理条件").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).Grow(2).MinWidth(float32(tok.Spacing48) * 1.6)
+						ui.Text(c, "n").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).Width(float32(tok.Spacing48) * 0.95).Shrink(0)
+						if hasTechRep {
+							ui.Text(c, "复孔").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).Width(float32(tok.Spacing48) * 1.05).Shrink(0)
+						}
+						if editable {
+							ui.Box(c).Width(float32(tok.Spacing24)).Shrink(0)
+						}
+					})
+				}
+
+				for idx, rm := range rows {
+					idx, rm := idx, rm
+					gid, gname, role, cond, indStr, repStr, indN, techR := rowMeta(idx, rm)
+					row := ui.Row(c.Key(fmt.Sprintf("ugt-row:%s:%d:%s", moduleID, idx, gid))).FillWidth().
+						Padding(float32(tok.Spacing4), float32(tok.Spacing4)).
+						Radius(float32(tok.ControlRadius)).
+						AlignItems(ui.Center).Gap(float32(tok.Spacing8))
+					if touchMode {
+						row.MinHeight(float32(tok.Spacing32) + float32(tok.Spacing8))
+					}
+					rowHover := row.Hovered()
+					if rowHover {
+						row.Background(tok.Text.Alpha(0.03))
+					}
+					row.Children(func() {
+						dotColor := plateui.GroupColorIndexed(gid, idxMap, dark)
+						ui.Box(c).Size(float32(tok.Spacing8), float32(tok.Spacing8)).
+							Radius(float32(tok.ControlRadius)).Shrink(0).Background(dotColor)
+						if compact {
+							ui.Column(c).Grow(1).MinWidth(0).Gap(float32(tok.Spacing4)*0.5).Children(func() {
+								ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
+									ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+										renderNameField(idx, gid, gname)
+									})
+									ui.Box(c).Shrink(0).Children(func() {
+										renderRoleField(idx, gid, role)
+									})
+									nBadge := "—"
+									if indN > 0 && techR > 0 {
+										nBadge = fmt.Sprintf("n=%d×%d", int(indN), int(techR))
+									} else if indN > 0 {
+										nBadge = fmt.Sprintf("n=%d", int(indN))
+									} else if techR > 0 {
+										nBadge = fmt.Sprintf("%d复孔", int(techR))
+									}
+									if editable {
+										ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(tok.Spacing4) * 0.5).Children(func() {
+											if indStr != "" || rowHover || touchMode {
+												ui.Text(c, "n=").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
+											}
+											renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing24)+float32(tok.Spacing4), rowHover)
+										})
+									} else {
+										ui.Text(c, nBadge).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum").Shrink(0).SingleLine()
+									}
+								})
+								if cond != "" || rowHover || (editable && touchMode) {
+									ui.Box(c).FillWidth().Children(func() {
+										renderCondField(idx, gid, cond, rowHover)
+									})
+								}
 							})
 						} else {
-							ui.Box(c).Width(width).Shrink(0).Children(func() {
-								ui.Text(c, firstNonEmpty(initStr, "—")).FontSize(float32(tok.TextMeta)).TextColor(tok.Text).FontFeatures("tnum").SingleLine()
+							ui.Box(c).Grow(2).MinWidth(float32(tok.Spacing48) * 1.6).Children(func() {
+								renderNameField(idx, gid, gname)
 							})
-						}
-					}
-
-					if compact {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(float32(tok.Spacing4)*0.5).Children(func() {
-							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-								ui.Box(c).Grow(1).MinWidth(0).Children(renderNameField)
-								ui.Box(c).Shrink(0).Children(renderRoleField)
-								nBadge := "—"
-								if indN > 0 && techR > 0 {
-									nBadge = fmt.Sprintf("n=%d×%d", int(indN), int(techR))
-								} else if indN > 0 {
-									nBadge = fmt.Sprintf("n=%d", int(indN))
-								} else if techR > 0 {
-									nBadge = fmt.Sprintf("%d复孔", int(techR))
-								}
-								if editable {
-									ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(2).Children(func() {
-										if indStr != "" || rowHover || touchMode {
-											ui.Text(c, "n=").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
-										}
-										renderIntField("n", "independent_n", indStr, "n", float32(tok.Spacing24)+float32(tok.Spacing4))
-									})
-								} else {
-									ui.Text(c, nBadge).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum").Shrink(0).SingleLine()
-								}
+							ui.Box(c).Width(float32(tok.Spacing48) * 1.8).Shrink(0).Children(func() {
+								renderRoleField(idx, gid, role)
 							})
-							if cond != "" || rowHover || (editable && touchMode) {
-								ui.Box(c).FillWidth().Children(renderCondField)
+							ui.Box(c).Grow(2).MinWidth(float32(tok.Spacing48) * 1.6).Children(func() {
+								renderCondField(idx, gid, cond, rowHover)
+							})
+							renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing48)*0.95, rowHover)
+							if hasTechRep {
+								renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing48)*1.05, rowHover)
 							}
-						})
-					} else {
-						ui.Box(c).Grow(2).MinWidth(float32(tok.Spacing48) * 1.6).Children(renderNameField)
-						ui.Box(c).Width(float32(tok.Spacing48) * 1.8).Shrink(0).Children(renderRoleField)
-						ui.Box(c).Grow(2).MinWidth(float32(tok.Spacing48) * 1.6).Children(renderCondField)
-						renderIntField("n", "independent_n", indStr, "n", float32(tok.Spacing48)*0.95)
-						renderIntField("rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing48)*1.05)
-					}
-
-					if editable {
-						delOp := float32(0)
-						if rowHover || v.MobileCompact {
-							delOp = 1
 						}
-						delWrap := ui.Box(c.Key(fmt.Sprintf("gt-del:%s:%d:%s", moduleID, idx, gid))).Width(float32(tok.Spacing24)).Shrink(0)
-						delWrap.Opacity(delWrap.AnimateTo("gtdel", delOp, theme.MotionMicroFade)).Children(func() {
-							if components.IconButton(c, lucide.X(), "删除组别", components.IconButtonCompact).Clicked() {
-								next := removeSliceIndex(rows, idx)
-								v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
-							}
-						})
-					}
-				})
+						renderDeleteBtn(idx, gid, rowHover)
+					})
+				}
 			}
 
 			if editable {
@@ -469,11 +870,19 @@ func (v *View) renderUnifiedGroupTable(
 					if components.Button(c, "+ 添加组", components.ButtonGhost).Clicked() {
 						next := cloneRowsSlice(rows)
 						n := len(next) + 1
-						next = append(next, map[string]any{
+						newRow := map[string]any{
 							"id":   fmt.Sprintf("g-%d", n),
 							"name": fmt.Sprintf("分组 %d", n),
 							"role": "treatment",
-						})
+						}
+						if len(factorCols) > 0 {
+							fm := map[string]any{}
+							for _, f := range factorCols {
+								fm[f] = false
+							}
+							newRow["factors"] = fm
+						}
+						next = append(next, newRow)
 						v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
 					}
 				})
@@ -688,13 +1097,32 @@ func (v *View) renderParamTable(c *ui.Context, data map[string]any) {
 }
 
 func (v *View) renderUnifiedParamTable(c *ui.Context, tok theme.Tokens, moduleID, title string, rows []map[string]any, editableDesign bool) {
-	// UI-05: Compact high-density parameter strip (saves ~45% vertical height while preserving
-	// all SciGraph bindings, editable values/units, and actual-vs-planned tracking).
+	// Compact Instrument Spec Grid: muted labels on top, tight bold value+unit below,
+	// with click-to-edit inline tiles and full-width rows for long optical/instrument specs.
 	renderUnifiedModuleShell(v, c, lucide.SlidersHorizontal(), moduleID, title, fmt.Sprintf("%d 项", len(rows)), editableDesign, nil, func() {
-		ui.Column(c).FillWidth().Gap(2).Children(func() {
+		editingKeyPtr := v.ensureWidgetDraft("pt_editing:"+moduleID, "")
+		touchMode := v.MobileCompact || isMobileAsterdocViewport(c, v)
+		vw, _ := c.Size()
+		colsPerRow := 3
+		if v.inPairedRow || touchMode || (vw > 0 && vw < 640) {
+			colsPerRow = 2
+		}
+		if vw > 0 && vw < 340 {
+			colsPerRow = 1
+		}
 
+		var shortIdxs, longIdxs []int
 		for idx, rm := range rows {
-			idx, rm := idx, rm
+			valStr := formatAnyValue(rm["value"])
+			if len([]rune(valStr)) > 14 {
+				longIdxs = append(longIdxs, idx)
+			} else {
+				shortIdxs = append(shortIdxs, idx)
+			}
+		}
+
+		renderTile := func(idx int) {
+			rm := rows[idx]
 			key := firstNonEmpty(textValue(rm, "key"), fmt.Sprintf("p-%d", idx))
 			label := firstNonEmpty(textValue(rm, "label"), key)
 			unit := textValue(rm, "unit")
@@ -708,49 +1136,33 @@ func (v *View) renderUnifiedParamTable(c *ui.Context, tok theme.Tokens, moduleID
 			if pantryCode != "" && v.PantryLocationMap != nil {
 				locText = v.PantryLocationMap[pantryCode]
 			}
-
 			devOpenPtr := v.ensureWidgetBool(fmt.Sprintf("pt_dev:%s:%s", moduleID, key))
 			if actualStr != "" {
 				*devOpenPtr = true
 			}
+			isEditingTile := editableDesign && *editingKeyPtr == key
 
-			paramTouch := v.MobileCompact || isMobileAsterdocViewport(c, v)
-			rowBox := ui.Row(c.Key(fmt.Sprintf("live-pt:%s:%d:%s", moduleID, idx, key))).FillWidth().
-				Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)).
+			tile := ui.Column(c.Key(fmt.Sprintf("live-pt:%s:%d:%s", moduleID, idx, key))).
+				Grow(1).MinWidth(0).
+				Padding(float32(tok.Spacing8), float32(tok.Spacing12)).
 				Radius(float32(tok.ControlRadius)).
-				AlignItems(ui.Center).Wrap().Gap(float32(tok.Spacing8)).
-				Transition(theme.AccordionTransition())
-			if paramTouch {
-				rowBox.MinHeight(float32(tok.Spacing32) + float32(tok.Spacing8))
+				Background(tok.Elevated.Alpha(0.55)).
+				Gap(float32(tok.Spacing4))
+			if isEditingTile {
+				tile.Background(tok.Surface).Border(1, tok.Accent.Alpha(0.45))
 			}
-			rowHover := rowBox.Hovered()
-			targetRowBg := ui.Transparent
-			if rowHover {
-				targetRowBg = tok.Text.Alpha(0.03)
+			tileHover := tile.Hovered()
+			if tileHover && !isEditingTile {
+				tile.Background(tok.Elevated)
 			}
-			rowBox.Background(rowBox.AnimateColor("ptrow-bg", targetRowBg, theme.MotionSnappy))
-			rowBox.Children(func() {
-				// Column 1: Parameter label (+ optional pantry badge)
-				lblMinW := float32(tok.Spacing48) * 2.0
-				if isMobileAsterdocViewport(c, v) {
-					lblMinW = float32(tok.Spacing48) * 1.4
-				}
-				ui.Row(c).Grow(1).MinWidth(lblMinW).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-					if editableDesign {
-						lblBuf := v.ensureWidgetDraft(fmt.Sprintf("pt_lbl:%s:%d:%s", moduleID, idx, key), label)
-						ti := BorderlessTextInput(c, tok, lblBuf, float32(tok.TextBody), true, "参数名")
-						if ti.Submitted() || (!ti.Focused() && strings.TrimSpace(*lblBuf) != label) {
-							next := cloneRowsSlice(rows)
-							if idx < len(next) {
-								next[idx]["label"] = firstNonEmpty(strings.TrimSpace(*lblBuf), label)
-								v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
-							}
-						}
-					} else {
-						ui.Text(c, label).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
-					}
+
+			tile.Children(func() {
+				// Top row: muted label + optional pantry + hover/active actions
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
+					ui.Text(c, label).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
+						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					if locText != "" {
-						locBtn := ui.ButtonBase(c).Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)).
+						locBtn := ui.ButtonBase(c).Padding(0, float32(tok.Spacing4)).
 							Radius(float32(tok.ControlRadius)).Background(tok.AccentSoftBg).Shrink(0)
 						locBtn.Children(func() {
 							ui.Text(c, locText).FontSize(float32(tok.TextMeta)).TextColor(tok.Accent).SingleLine()
@@ -759,147 +1171,212 @@ func (v *View) renderUnifiedParamTable(c *ui.Context, tok theme.Tokens, moduleID
 							v.OnLocatePantryCode(pantryCode)
 						}
 					}
+					if !*devOpenPtr && !v.ReadOnly && (tileHover || touchMode || v.Mode == ModeProtocol) {
+						if components.Button(c, "记偏离", components.ButtonGhost).Clicked() {
+							*devOpenPtr = true
+						}
+					}
+					if editableDesign && len(rows) > 1 && (tileHover || isEditingTile || touchMode) {
+						if components.IconButton(c, lucide.X(), "删除参数", components.IconButtonCompact).Clicked() {
+							if *editingKeyPtr == key {
+								*editingKeyPtr = ""
+							}
+							next := removeSliceIndex(rows, idx)
+							v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
+						}
+					}
 				})
 
-				// Column 2: Target value + unit
-				ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-					if editableDesign {
-						valBuf := v.ensureWidgetDraft(fmt.Sprintf("pt_v:%s:%d:%s", moduleID, idx, key), valStr)
-						valW := float32(tok.Spacing48) * 3.8
-						if v.inPairedRow || isMobileAsterdocViewport(c, v) {
-							valW = float32(tok.Spacing48) * 2.0
+				// Main value + unit (hero) OR compact inline editor when clicked
+				if isEditingTile {
+					ui.Column(c).FillWidth().Gap(float32(tok.Spacing4)).Children(func() {
+						lblBuf := v.ensureWidgetDraft(fmt.Sprintf("pt_lbl:%s:%d:%s", moduleID, idx, key), label)
+						ti := BorderlessTextInput(c, tok, lblBuf, float32(tok.TextMeta), false, "参数名")
+						if ti.Submitted() || (!ti.Focused() && strings.TrimSpace(*lblBuf) != label && strings.TrimSpace(*lblBuf) != "") {
+							next := cloneRowsSlice(rows)
+							if idx < len(next) {
+								next[idx]["label"] = strings.TrimSpace(*lblBuf)
+								v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
+							}
 						}
-						ui.Box(c).Width(valW).Children(func() {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
+							valBuf := v.ensureWidgetDraft(fmt.Sprintf("pt_v:%s:%d:%s", moduleID, idx, key), valStr)
+							ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+								tb := BorderlessTextInput(c, tok, valBuf, float32(tok.TextData), true, "设定值").FontFeatures("tnum")
+								if tb.Submitted() || (!tb.Focused() && strings.TrimSpace(*valBuf) != valStr) {
+									next := cloneRowsSlice(rows)
+									if idx < len(next) {
+										raw := strings.TrimSpace(*valBuf)
+										if num, err := strconv.ParseFloat(raw, 64); err == nil {
+											next[idx]["value"] = num
+										} else {
+											next[idx]["value"] = raw
+										}
+										v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
+									}
+								}
+							})
+							dispUnit := DisplayUnit(unit)
+							unitBuf := v.ensureWidgetDraft(fmt.Sprintf("pt_u:%s:%d:%s", moduleID, idx, key), dispUnit)
+							ui.Box(c).Width(float32(tok.Spacing48)*1.25).Shrink(0).Children(func() {
+								tb := BorderlessTextInput(c, tok, unitBuf, float32(tok.TextMeta), false, "单位").TextColor(tok.TextMuted)
+								if !tb.Focused() && *unitBuf != dispUnit {
+									*unitBuf = dispUnit
+								}
+								if tb.Submitted() || (!tb.Focused() && strings.TrimSpace(*unitBuf) != dispUnit) {
+									next := cloneRowsSlice(rows)
+									if idx < len(next) {
+										next[idx]["unit"] = normalizeUnitSymbol(strings.TrimSpace(*unitBuf))
+										v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
+									}
+								}
+							})
+							if components.IconButton(c, lucide.Check(), "完成编辑", components.IconButtonCompact).Clicked() {
+								*editingKeyPtr = ""
+							}
+						})
+					})
+				} else {
+					disp := firstNonEmpty(valStr, "—")
+					if unit != "" && valStr != "" {
+						disp += " " + DisplayUnit(unit)
+					}
+					if editableDesign {
+						valBtn := ui.ButtonBase(c.Key(fmt.Sprintf("pt-val-btn:%s:%d:%s", moduleID, idx, key))).
+							FillWidth().AlignItems(ui.Start).Label(label + " " + disp)
+						valBtn.Children(func() {
+							ui.Text(c, disp).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).
+								FontFeatures("tnum").SingleLine().Ellipsis("…")
+						})
+						if valBtn.Clicked() {
+							*editingKeyPtr = key
+						}
+					} else {
+						ui.Text(c, disp).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).
+							FontFeatures("tnum").SingleLine().Ellipsis("…")
+					}
+				}
+
+				// Deviation row (shown only when opened or already recorded)
+				if *devOpenPtr {
+					actBuf := v.ensureWidgetDraft(fmt.Sprintf("pt_act:%s:%d:%s", moduleID, idx, key), actualStr)
+					if !v.ReadOnly {
+						ui.Row(c.Key("pt-dev-box:"+moduleID+":"+key)).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing4)).
+							Padding(0, float32(tok.Spacing4)).Radius(float32(tok.ControlRadius)).Background(tok.WarningBg).Children(func() {
+							ui.Text(c, "实测").FontSize(float32(tok.TextMeta)).TextColor(tok.WarningText).Shrink(0)
+							ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+								tb := BorderlessTextInput(c, tok, actBuf, float32(tok.TextMeta), false, "偏离值").FontFeatures("tnum")
+								if tb.Submitted() || (!tb.Focused() && strings.TrimSpace(*actBuf) != actualStr) {
+									next := cloneRowsSlice(rows)
+									if idx < len(next) {
+										trimmed := strings.TrimSpace(*actBuf)
+										if trimmed == "" {
+											delete(next[idx], "actual")
+											*devOpenPtr = false
+										} else if num, err := strconv.ParseFloat(trimmed, 64); err == nil {
+											next[idx]["actual"] = num
+										} else {
+											next[idx]["actual"] = trimmed
+										}
+										v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
+										if v.OnRecordActualParam != nil && trimmed != "" {
+											v.OnRecordActualParam(v.StepID, moduleID, key, trimmed, unit)
+										}
+									}
+								}
+							})
+						})
+					} else if actualStr != "" {
+						ui.Row(c).Padding(0, float32(tok.Spacing4)).Radius(float32(tok.ControlRadius)).Background(tok.WarningBg).Children(func() {
+							ui.Text(c, "实测 "+actualStr+" "+DisplayUnit(unit)).FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.WarningText).FontFeatures("tnum").SingleLine()
+						})
+					}
+				}
+			})
+		}
+
+		ui.Column(c).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
+			for i := 0; i < len(shortIdxs); i += colsPerRow {
+				end := i + colsPerRow
+				if end > len(shortIdxs) {
+					end = len(shortIdxs)
+				}
+				ui.Row(c).FillWidth().AlignItems(ui.Stretch).Gap(float32(tok.Spacing8)).Children(func() {
+					for j := i; j < end; j++ {
+						renderTile(shortIdxs[j])
+					}
+					for pad := end - i; pad < colsPerRow; pad++ {
+						ui.Box(c).Grow(1).MinWidth(0)
+					}
+				})
+			}
+
+			for li, idx := range longIdxs {
+				if li > 0 || len(shortIdxs) > 0 {
+					ui.Box(c).FillWidth().Height(1).Background(tok.Border.Alpha(0.4))
+				}
+				rm := rows[idx]
+				key := firstNonEmpty(textValue(rm, "key"), fmt.Sprintf("p-%d", idx))
+				label := firstNonEmpty(textValue(rm, "label"), key)
+				unit := textValue(rm, "unit")
+				valStr := formatAnyValue(rm["value"])
+				disp := firstNonEmpty(valStr, "—")
+				if unit != "" && valStr != "" {
+					disp += " " + DisplayUnit(unit)
+				}
+				isEditing := editableDesign && *editingKeyPtr == key
+				ui.Row(c.Key(fmt.Sprintf("live-pt-long:%s:%d:%s", moduleID, idx, key))).FillWidth().
+					Padding(float32(tok.Spacing4), float32(tok.Spacing4)).AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+					ui.Text(c, label).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
+						SingleLine().Ellipsis("…").Grow(1).MinWidth(float32(tok.Spacing48) * 1.8)
+					if isEditing {
+						valBuf := v.ensureWidgetDraft(fmt.Sprintf("pt_v:%s:%d:%s", moduleID, idx, key), valStr)
+						ui.Box(c).Grow(2).MinWidth(0).Children(func() {
 							tb := BorderlessTextInput(c, tok, valBuf, float32(tok.TextData), true, "设定值").FontFeatures("tnum")
 							if tb.Submitted() || (!tb.Focused() && strings.TrimSpace(*valBuf) != valStr) {
 								next := cloneRowsSlice(rows)
 								if idx < len(next) {
-									raw := strings.TrimSpace(*valBuf)
-									if num, err := strconv.ParseFloat(raw, 64); err == nil {
-										next[idx]["value"] = num
-									} else {
-										next[idx]["value"] = raw
-									}
+									next[idx]["value"] = strings.TrimSpace(*valBuf)
 									v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
 								}
 							}
 						})
-						dispUnit := DisplayUnit(unit)
-						unitBuf := v.ensureWidgetDraft(fmt.Sprintf("pt_u:%s:%d:%s", moduleID, idx, key), dispUnit)
-						unitPh := ""
-						if rowHover || paramTouch || dispUnit != "" {
-							unitPh = "单位"
+						if components.IconButton(c, lucide.Check(), "完成编辑", components.IconButtonCompact).Clicked() {
+							*editingKeyPtr = ""
 						}
-						unitW := float32(tok.Spacing48) * 1.45
-						if dispUnit == "" && !rowHover && !paramTouch {
-							unitW = float32(tok.Spacing48) * 0.95
-						}
-						ui.Box(c).Width(unitW).Children(func() {
-							tb := BorderlessTextInput(c, tok, unitBuf, float32(tok.TextMeta), false, unitPh).TextColor(tok.TextMuted)
-							if !tb.Focused() && *unitBuf != dispUnit {
-								*unitBuf = dispUnit
-							}
-							if tb.Submitted() || (!tb.Focused() && strings.TrimSpace(*unitBuf) != dispUnit) {
-								next := cloneRowsSlice(rows)
-								if idx < len(next) {
-									next[idx]["unit"] = normalizeUnitSymbol(strings.TrimSpace(*unitBuf))
-									v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
-								}
-							}
+					} else if editableDesign {
+						valBtn := ui.ButtonBase(c.Key(fmt.Sprintf("pt-lval-btn:%s:%d:%s", moduleID, idx, key))).
+							Shrink(0).Label(disp)
+						valBtn.Children(func() {
+							ui.Text(c, disp).FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text).FontFeatures("tnum").SingleLine().Ellipsis("…")
 						})
+						if valBtn.Clicked() {
+							*editingKeyPtr = key
+						}
 					} else {
-						disp := valStr
-						if unit != "" {
-							disp += " " + DisplayUnit(unit)
-						}
-						ui.Text(c, firstNonEmpty(disp, "—")).FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text).FontFeatures("tnum").SingleLine()
+						ui.Text(c, disp).FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text).FontFeatures("tnum").SingleLine().Ellipsis("…")
 					}
 				})
+			}
 
-				touchMode := v.MobileCompact
-				if !touchMode {
-					if vw, _ := c.Size(); vw > 0 && vw < 520 {
-						touchMode = true
+			if editableDesign {
+				ui.Row(c).FillWidth().Justify(ui.Start).Children(func() {
+					if components.Button(c, "+ 添加参数", components.ButtonGhost).Clicked() {
+						next := cloneRowsSlice(rows)
+						n := len(next) + 1
+						newKey := fmt.Sprintf("param_%d", n)
+						next = append(next, map[string]any{
+							"key":           newKey,
+							"label":         fmt.Sprintf("参数 %d", n),
+							"value":         "",
+							"unit":          "",
+							"record_actual": true,
+						})
+						*editingKeyPtr = newKey
+						v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
 					}
-				}
-				// Inline deviation ("实测/偏离") only shown when opened or already recorded
-				if *devOpenPtr {
-					actBuf := v.ensureWidgetDraft(fmt.Sprintf("pt_act:%s:%d:%s", moduleID, idx, key), actualStr)
-					devW := float32(tok.Spacing48) * 2.2
-					if touchMode {
-						devW = float32(tok.Spacing48) * 1.8
-					}
-					ui.Box(c.Key("pt-dev-box:"+moduleID+":"+key)).Width(devW).
-						Transition(theme.AccordionTransition()).Children(func() {
-						if !v.ReadOnly {
-							tb := BorderlessTextInput(c, tok, actBuf, float32(tok.TextMeta), false, "实测偏离值").FontFeatures("tnum")
-							if tb.Submitted() || (!tb.Focused() && strings.TrimSpace(*actBuf) != actualStr) {
-								next := cloneRowsSlice(rows)
-								if idx < len(next) {
-									trimmed := strings.TrimSpace(*actBuf)
-									if trimmed == "" {
-										delete(next[idx], "actual")
-										*devOpenPtr = false
-									} else if num, err := strconv.ParseFloat(trimmed, 64); err == nil {
-										next[idx]["actual"] = num
-									} else {
-										next[idx]["actual"] = trimmed
-									}
-									v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
-									if v.OnRecordActualParam != nil && trimmed != "" {
-										v.OnRecordActualParam(v.StepID, moduleID, key, trimmed, unit)
-									}
-								}
-							}
-						} else {
-							components.Badge(c, "实测 "+actualStr+" "+DisplayUnit(unit), components.BadgeOptions{Tone: components.BadgeWarning})
-						}
-					})
-				} else if !v.ReadOnly {
-					devOp := float32(0.0)
-					if rowHover || touchMode || v.Mode == ModeProtocol {
-						devOp = 1.0
-					}
-					devWrap := ui.Box(c.Key("pt-dev-btn:" + moduleID + ":" + key)).Shrink(0)
-					devWrap.Opacity(devWrap.AnimateTo("pt-dop", devOp, theme.MotionMicroFade)).Children(func() {
-						if components.Button(c, "记偏离", components.ButtonGhost).Clicked() {
-							*devOpenPtr = true
-						}
-					})
-				}
-
-				if editableDesign && len(rows) > 1 {
-					delOp := float32(0.0)
-					if rowHover || touchMode {
-						delOp = 1.0
-					}
-					delWrap := ui.Box(c.Key("pt-del-btn:" + moduleID + ":" + key)).Shrink(0)
-					delWrap.Opacity(delWrap.AnimateTo("pt-delop", delOp, theme.MotionMicroFade)).Children(func() {
-						if components.IconButton(c, lucide.X(), "删除参数", components.IconButtonCompact).Clicked() {
-							next := removeSliceIndex(rows, idx)
-							v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
-						}
-					})
-				}
-			})
-		}
-
-		if editableDesign {
-			ui.Row(c).FillWidth().Justify(ui.Start).Children(func() {
-				if components.Button(c, "+ 添加参数", components.ButtonGhost).Clicked() {
-					next := cloneRowsSlice(rows)
-					n := len(next) + 1
-					next = append(next, map[string]any{
-						"key":           fmt.Sprintf("param_%d", n),
-						"label":         fmt.Sprintf("参数 %d", n),
-						"value":         "",
-						"unit":          "",
-						"record_actual": true,
-					})
-					v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
-				}
-			})
-		}
+				})
+			}
 		})
 	})
 }
