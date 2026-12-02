@@ -10,11 +10,14 @@
 
 ## 1. 人类友好排布 5 条原则（让科学家进台一眼能用）
 
-1. **首屏克制**：顶部只放 `> **实验目标**：...` + 2–4 条纯文字要点 + 最多 1 张 `group_table`；**孔板（`plate`）就近放在首次加样的步骤下**，让第一屏直接看到第一步。
-2. **卡片克制 + 单一表达**：整篇控在 **5–8 张卡片**、单步骤 ≤ 2 张；同一条件不要在正文、参数表、计时器里重复写三遍。
-3. **步骤骨架用 `#@` / `##@`**：直接写 `#@ 配制前驱液`、`##@ 称量与溶解`（可加 `{#t0}` 锚点），**不必手写数字序号**（软件会自动编号）；操作细则与防呆提醒直接写 `- [ ]` 复选框。
-4. **正文格式**：支持标准 Markdown 与 Obsidian 风格行内/块级 LaTeX（`$...$` / `$$...$$`）；**暂不支持 Markdown 管道表**（`|---|---|`），普通数值直接加粗即可，不必乱包反引号。
-5. **严禁伪造数据 & 不用老式块**：`data_table` 待测列留 `null` 或省略，**公式列必须写 `value_kind: formula`**（列数建议 ≤ 8 列）；不要生成老式 `step` / `workflow` / `assay` / `experiment` / `prose` / `subflow` 块。
+1. **首屏克制 + 因素矩阵**：顶部只放简短 `> [!info] 实验目标`（≤ 2 行）+ 1 张 `group_table`（多因素实验用 `factors: [...]` 声明因子列，质控行留 `condition` 不混入因子矩阵）；长段设计依据与备选路线放入默认折叠 Callout（`> [!note]- 标题` / `> [!tip]- 备选方案`）。
+2. **组件优先 & 单一来源（Component First & SSOT）**：优先用 `group_table`、`param_table`、`plate`、`calculator`、`timer`、`attachment`、`data_table` 表达结构化数据；同一参数只在 `param_table` 定义一次，计算器输入行通过 `value: "@param.<key>"` 引用（切勿把 `@param.*` 直接写进 `formula:` 表达式）；不再限制死 5–8 张卡片，按步骤需要就近安放（相邻小卡会自动并排）。
+3. **原子化步骤清单**：用 `#@` / `##@` 建步骤骨架（可选 `{#t0}` 锚点），**不必手写数字序号**；每条 `- [ ]` 只承载 **1 个可独立确认的操作动作**（1–2 行内），防呆警示与原理说明移入 `> [!warning]` / `> [!note]-`，不要塞进复选框。
+4. **克制粗体 & 完整记录行**：支持标准 Markdown 与行内/块级 LaTeX（`$...$` / `$$...$$`），暂不支持 Markdown 管道表；**禁止对常规数值、剂量、时间逐个加粗**；`data_table` 必须按 `independent_n` 预生成全部独立重复行（如 R1–R3），待测值留空或 `null`。
+5. **严禁伪造数据 & 不用老式块**：公式列必须写 `value_kind: formula`（列数建议 ≤ 8 列）；不要生成老式 `step` / `workflow` / `assay` / `experiment` / `prose` / `subflow` 块。
+
+> Callout 折叠语法：`> [!note]- 设计依据`（默认折叠）、`> [!tip]- 备选方案`（默认折叠）、`> [!warning] 关键警示`（默认展开）。
+> 行内活引用语法：正文可用 `{{@param.<key>}}`、`{{@calc.<id>.<key>}}`、`{{@timer.<id>}}`、`{{@group.<id>}}`、`{{@plate.<id>:<well>}}` 直接内联显示参数值、计算结果、可点击迷你计时器与孔位分组色。
 
 ---
 
@@ -33,17 +36,20 @@ tags: [水凝胶, CFU]
 
 每个模块必须含 `kind`、文档内唯一 `id` 和 `schema: 1`：
 
-### ① `group_table`（实验分组表）
+### ① `group_table`（实验分组与因素矩阵）
 - `role` 合法值：`control` | `positive_control` | `negative_control` | `blank` | `vehicle` | `treatment` | `reference`
+- 多因素实验声明 `factors: [...]` 与行内 `factors: {...}`，质控/空白行只写 `condition` 即可自动分隔到底部质控区：
 
 ```asterlab
 kind: group_table
 id: gt-groups
 schema: 1
 title: 实验分组
+factors: [HAMA, Van, Lys]
 rows:
-  - {id: g-ctrl, name: 阴性对照, role: control, condition: PBS, independent_n: 3}
-  - {id: g-treat, name: 处理组, role: treatment, condition: 10 ug/mL, independent_n: 3}
+  - {id: g-ctrl, name: Growth, role: control, factors: {HAMA: false, Van: false, Lys: false}, independent_n: 3}
+  - {id: g-vl, name: HAMA + Van + Lys, role: treatment, factors: {HAMA: true, Van: "50 ug/mL", Lys: "1 mg/mL"}, independent_n: 3}
+  - {id: g-blank, name: 无菌空白对照, role: blank, condition: 无菌培养基（扣本底）}
 ```
 
 ### ② `plate`（孔板 / 培养皿 / 管架）
@@ -75,8 +81,9 @@ rows:
   - {key: enzyme, label: 胶原酶 II, value: 2, unit: U/mL}
 ```
 
-### ④ `calculator`（统一 `mode: formula`，支持 LaTeX 与 `@plate.sample_wells`）
+### ④ `calculator`（统一 `mode: formula`，支持 LaTeX 与 `@plate.sample_wells` / `@param.<key>`）
 - 公式变量下标用单下划线（如 `V_{0}` 对应 `key: V_0`，不要写 `\_`）
+- 引用 `param_table` 参数时，在 `input` 行写 `value: "@param.<key>"`，不要把 `@param.*` 直接写进 `formula:` 表达式
 
 ```asterlab
 kind: calculator
@@ -86,7 +93,7 @@ title: 预混液配制计算
 mode: formula
 rows:
   - {key: N, kind: input, label: 有效实验孔数, value: "@plate.sample_wells", unit: "1"}
-  - {key: V_0, kind: input, label: 单孔体积, value: 100, unit: uL}
+  - {key: V_0, kind: input, label: 单孔体积, value: "@param.well_vol", unit: uL}
   - {key: r, kind: input, label: 余量比例, value: 0.15, unit: "1"}
   - {key: V_tot, kind: formula, label: 配制总体积, formula: 'N \times V_{0} \times (1 + r)', unit: uL}
 ```

@@ -110,7 +110,7 @@ func ToggleTopLevelModuleFullWidthInSource(source, moduleID string, full bool) (
 // automatic rectangular twin pairing.
 func isPairableModuleKind(kind string) bool {
 	switch kind {
-	case "timer", "calculator", "group_table", "plate", "figure":
+	case "timer", "calculator", "group_table", "plate", "figure", "param_table", "attachment":
 		return true
 	default:
 		return false
@@ -129,7 +129,7 @@ func pairClassForSegment(vs visualFlowSeg) string {
 			return ""
 		}
 		switch vs.seg.Module.Kind {
-		case "timer", "calculator", "group_table", "plate":
+		case "timer", "calculator", "group_table", "plate", "param_table", "attachment":
 			return vs.seg.Module.Kind
 		case "figure":
 			return "media"
@@ -244,12 +244,28 @@ func estimatePairMetrics(vs visualFlowSeg) (pairSegmentMetrics, bool) {
 			estH = float32(mh) + 64
 		}
 		return pairSegmentMetrics{minW: 300, estH: estH, class: "media"}, true
+	case "param_table":
+		nRows := len(mapSlice(data["rows"]))
+		if nRows > 8 {
+			return pairSegmentMetrics{}, false
+		}
+		effRows := nRows
+		if effRows < 1 {
+			effRows = 1
+		}
+		return pairSegmentMetrics{
+			minW:  300,
+			estH:  88 + float32((effRows+1)/2)*58,
+			class: "param_table",
+		}, true
+	case "attachment":
+		return pairSegmentMetrics{minW: 300, estH: 150, class: "attachment"}, true
 	}
 	return pairSegmentMetrics{}, false
 }
 
 // canPairVisualSegments determines whether two adjacent visual segments form a
-// safe, rectangular twin pair at availW (both width-fit and height-balanced <= 1.40).
+// safe, rectangular twin pair at availW (both width-fit and height-balanced <= 1.50).
 func canPairVisualSegments(doc *Document, a, b visualFlowSeg, availW float32) bool {
 	_ = doc
 	if availW < 640 {
@@ -270,6 +286,16 @@ func canPairVisualSegments(doc *Document, a, b visualFlowSeg, availW float32) bo
 		pairAllowed = true
 	case ma.class == "media" && mb.class == "media":
 		pairAllowed = true
+	case ma.class == "param_table" && mb.class == "param_table":
+		pairAllowed = true
+	case (ma.class == "param_table" && mb.class == "plate") || (ma.class == "plate" && mb.class == "param_table"):
+		pairAllowed = true
+	case (ma.class == "param_table" && mb.class == "attachment") || (ma.class == "attachment" && mb.class == "param_table"):
+		pairAllowed = true
+	case (ma.class == "plate" && mb.class == "attachment") || (ma.class == "attachment" && mb.class == "plate"):
+		pairAllowed = true
+	case ma.class == "attachment" && mb.class == "attachment":
+		pairAllowed = true
 	}
 	if !pairAllowed {
 		return false
@@ -280,7 +306,7 @@ func canPairVisualSegments(doc *Document, a, b visualFlowSeg, availW float32) bo
 	}
 	maxH := float32(math.Max(float64(ma.estH), float64(mb.estH)))
 	minH := float32(math.Min(float64(ma.estH), float64(mb.estH)))
-	if minH <= 0 || maxH/minH > 1.40 {
+	if minH <= 0 || maxH/minH > 1.50 {
 		return false
 	}
 	return true

@@ -773,10 +773,33 @@ func drawPDFTable(pdf *gofpdf.Fpdf, font string, x, w, pageBreakY float64, title
 func renderGroupTablePDF(pdf *gofpdf.Fpdf, font string, x, w, pageBreakY float64, data map[string]any) {
 	title := firstNonEmpty(textValue(data, "title"), "实验分组表")
 	rawRows := mapSlice(data["rows"])
+	factorCols := extractGroupTableFactors(data, rawRows)
 	rows := make([][]string, 0, len(rawRows))
 	for _, rm := range rawRows {
 		role := groupRoleCN(textValue(rm, "role"))
-		cond := firstNonEmpty(textValue(rm, "condition"), textValue(rm, "dose"), "—")
+		cond := firstNonEmpty(textValue(rm, "condition"), textValue(rm, "dose"))
+		if cond == "" && len(factorCols) > 0 {
+			if fm, ok := rm["factors"].(map[string]any); ok && len(fm) > 0 {
+				var parts []string
+				for _, f := range factorCols {
+					state, disp := classifyFactorValue(fm[f])
+					switch state {
+					case "present":
+						parts = append(parts, f+"(+)")
+					case "value":
+						parts = append(parts, f+": "+disp)
+					}
+				}
+				if len(parts) > 0 {
+					cond = strings.Join(parts, " · ")
+				} else {
+					cond = "基准 / 无添加"
+				}
+			}
+		}
+		if cond == "" {
+			cond = "—"
+		}
 		if d := textValue(rm, "dose"); d != "" && cond != d && !strings.Contains(cond, d) {
 			cond = d + " · " + cond
 		}

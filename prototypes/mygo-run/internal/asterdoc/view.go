@@ -123,6 +123,13 @@ type View struct {
 	PantryLocationMap  map[string]string // reagent code/name -> human box/slot location
 	HideStepHeader     bool
 	stepCollapsed       map[string]bool
+	docZoomInit         bool
+	docZoomTab          int // 0=概览, 1=聚焦, 2=全文
+	activeFocusStepID   string
+	timelineOpen        bool
+	timelinePinIdx      int
+	timelinePinInit     bool
+	timelineTargetMin   int
 	liveEditors         map[string]*liveEditorEntry
 	nlHover             *nlHoverState
 	nlLineCacheDoc      string
@@ -199,6 +206,8 @@ type View struct {
 	openFootnotePopoverID string
 	footnoteDrafts        map[string]*string
 	footnoteFocusPending  string
+	calloutFolded         map[string]bool
+	calloutFoldGen        uint64
 
 	// Mobile-native bottom sheets, touch swipe ergonomics, and active-context tracking.
 	mobileFootnoteSheetOpen  bool
@@ -342,6 +351,17 @@ func (v *View) renderUnifiedLiveDocument(c *ui.Context) {
 	}
 	editableDesign := v.Mode == ModeDesign && !v.LabMode && !v.ReadOnly && v.Can(PermDocumentEdit)
 	labWritable := v.LabMode && !v.ReadOnly && v.Can(PermDocumentEdit)
+	if !v.docZoomInit {
+		v.docZoomTab = 2
+		v.docZoomInit = true
+	}
+	modByID := make(map[string]*Module, len(v.Doc.Modules))
+	for i := range v.Doc.Modules {
+		modByID[v.Doc.Modules[i].ID] = &v.Doc.Modules[i]
+	}
+	if v.ScrollToStepID != "" && stepTree != nil {
+		expandStepPath(v, stepTree, v.ScrollToStepID)
+	}
 
 	// Partition Prose segments at step-header / step-exit boundaries ONLY when the document
 	// uses heading steps, so each STEP and Sub-step renders inside a TRUE continuous nested
@@ -385,6 +405,74 @@ func (v *View) renderUnifiedLiveDocument(c *ui.Context) {
 		}
 		v.docRootTopY = docCol.Bounds().Y
 		docCol.Children(func() {
+		if stepTree != nil && len(stepTree.Roots) > 0 {
+			ov := computeDocOverviewSummary(v.Doc, stepTree)
+			ovLine := ov.CompactLine()
+			if v.MobileCompact {
+				ovLine = ov.MobileLine()
+			}
+			ui.Row(c.Key("doc-overview-strip")).FillWidth().
+				Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
+				Radius(float32(tok.ControlRadius)).
+				Background(tok.Elevated.Alpha(0.55)).
+				Border(1, tok.Border.Alpha(0.55)).
+				AlignItems(ui.Center).
+				Gap(float32(tok.Spacing8)).Children(func() {
+				ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+					ui.Text(c, ovLine).
+						FontSize(float32(tok.TextMeta)).
+						TextColor(tok.TextMuted).
+						FontFeatures("tnum").
+						SingleLine().
+						Ellipsis("…")
+				})
+				if ov.TimerCount > 0 {
+					tlBtn := ui.ButtonBase(c.Key("doc-tl-toggle")).
+						Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)).
+						Radius(float32(tok.ControlRadius)).
+						Border(1, tok.Border.Alpha(0.7)).
+						Shrink(0).
+						Label("时间轴")
+					tlCol := tok.TextMuted
+					if v.timelineOpen {
+						tlBtn.Background(tok.AccentSoftBg).Border(1, tok.Accent.Alpha(0.35))
+						tlCol = tok.Accent
+					} else if tlBtn.Hovered() {
+						tlBtn.Background(tok.Elevated)
+						tlCol = tok.Text
+					}
+					tlBtn.Children(func() {
+						ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
+							ui.Icon(c, lucide.Clock()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).TextColor(tlCol)
+							if !v.MobileCompact {
+								ui.Text(c, "时间轴").FontSize(float32(tok.TextMeta)).TextColor(tlCol).SingleLine()
+							}
+							chev := lucide.ChevronRight()
+							if v.timelineOpen {
+								chev = lucide.ChevronDown()
+							}
+							ui.Icon(c, chev).Size(float32(tok.Spacing12), float32(tok.Spacing12)).TextColor(tlCol)
+						})
+					})
+					if tlBtn.Clicked() {
+						v.timelineOpen = !v.timelineOpen
+					}
+				}
+				zoomIdx := v.docZoomTab
+				ui.Box(c).Shrink(0).Children(func() {
+					components.Tabs(c, &zoomIdx, components.TabsSegmented, "概览", "聚焦", "全文")
+				})
+				if zoomIdx != v.docZoomTab {
+					v.docZoomTab = zoomIdx
+					applySemanticZoom(v, stepTree, zoomIdx)
+				}
+			})
+			if v.timelineOpen && ov.TimerCount > 0 {
+				if tlNodes := buildRelativeTimeline(v.Doc, stepTree); len(tlNodes) > 0 {
+					v.renderRelativeTimelinePanel(c, tok, stepTree, tlNodes)
+				}
+			}
+		}
 		renderedTrailingEditableProse := false
 		prevAnchorID := "__start__"
 		embedOrdinal := 0
@@ -755,29 +843,102 @@ func (v *View) renderUnifiedLiveDocument(c *ui.Context) {
 						v.ScrollToStepID = ""
 					}
 					scopeCol.Children(func() {
-						// 1. Step header line (at current container's x-axis)
-						renderSingleSegment(vs, i == len(visualSegs)-1)
 						if v.stepCollapsed == nil {
 							v.stepCollapsed = map[string]bool{}
 						}
-						if v.stepCollapsed[sn.ID] {
-							if j > i+1 {
-								expandBtn := ui.ButtonBase(c.Key("step-fold-expand:"+sn.ID)).
-									MinHeight(float32(tok.Spacing32)).
-									Padding(float32(tok.Spacing4), float32(tok.Spacing12)).
-									Radius(float32(tok.ControlRadius)).
-									Background(tok.Elevated).Border(1, tok.Border).
-									AlignItems(ui.Center).
-									Label("展开折叠步骤 " + sn.Title)
-								expandBtn.Children(func() {
-									ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-										ui.Icon(c, lucide.ChevronRight()).Size(float32(tok.IconSm), float32(tok.IconSm)).TextColor(tok.Accent)
-										ui.Text(c, "步骤已折叠 · 点击展开").FontSize(float32(tok.TextMeta)).TextColor(tok.Accent).SingleLine()
-									})
-								})
-								if expandBtn.Clicked() {
-									v.stepCollapsed[sn.ID] = false
+						collapsed := v.stepCollapsed[sn.ID]
+						hasBody := j > i+1
+						badges := collectStepModuleSummaryBadges(sn, modByID)
+
+						// 1. Step header row with left fold chevron + live heading + right summary/progress pills
+						ui.Row(c.Key("step-hdr-row:"+sn.ID)).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
+							if hasBody {
+								chev := lucide.ChevronDown()
+								if collapsed {
+									chev = lucide.ChevronRight()
 								}
+								foldBtn := ui.ButtonBase(c.Key("step-fold-btn:"+sn.ID)).
+									Size(float32(tok.Spacing24), float32(tok.Spacing24)).
+									Radius(float32(tok.ControlRadius)).
+									AlignItems(ui.Center).Justify(ui.Center).
+									Shrink(0).
+									Label("折叠步骤 " + sn.Title)
+								if foldBtn.Hovered() {
+									foldBtn.Background(tok.Elevated)
+								}
+								foldBtn.Children(func() {
+									ui.Icon(c, chev).Size(float32(tok.IconSm), float32(tok.IconSm)).TextColor(tok.TextMuted)
+								})
+								if foldBtn.Clicked() {
+									v.stepCollapsed[sn.ID] = !collapsed
+									v.activeFocusStepID = sn.ID
+									collapsed = !collapsed
+								}
+							}
+							ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+								renderSingleSegment(vs, i == len(visualSegs)-1)
+							})
+							if (collapsed && !v.MobileCompact && len(badges) > 0) || sn.ChecksTotal > 0 || sn.RunningTimers > 0 {
+								ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
+									if collapsed && !v.MobileCompact {
+										for bi, b := range badges {
+											b := b
+											chipBtn := ui.ButtonBase(c.Key(fmt.Sprintf("step-sum-chip:%s:%d", sn.ID, bi))).
+												Padding(0, float32(tok.Spacing8)).
+												Radius(float32(tok.ControlRadius)).
+												Background(tok.Elevated).
+												Border(1, tok.Border.Alpha(0.65)).
+												Label(b)
+											if chipBtn.Hovered() {
+												chipBtn.Background(tok.SelectedRow)
+											}
+											chipBtn.Children(func() {
+												ui.Text(c, b).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+											})
+											if chipBtn.Clicked() {
+												v.stepCollapsed[sn.ID] = false
+												v.activeFocusStepID = sn.ID
+											}
+										}
+									}
+									if sn.ChecksTotal > 0 {
+										pCol := tok.TextMuted
+										if sn.ChecksDone == sn.ChecksTotal {
+											pCol = tok.Success
+										}
+										ui.Text(c, fmt.Sprintf("%d/%d", sn.ChecksDone, sn.ChecksTotal)).
+											FontSize(float32(tok.TextMeta)).TextColor(pCol).FontFeatures("tnum").SingleLine()
+									}
+									if sn.RunningTimers > 0 {
+										ui.Box(c).Size(float32(tok.Spacing8)*0.75, float32(tok.Spacing8)*0.75).
+											Radius(float32(tok.PillRadius)).Background(tok.Warning)
+									}
+								})
+							}
+						})
+
+						if collapsed {
+							if v.MobileCompact && len(badges) > 0 {
+								ui.Row(c).FillWidth().Wrap().
+									Padding(0, 0, 0, float32(tok.Spacing24)+float32(tok.Spacing4)).
+									Gap(float32(tok.Spacing4)).Children(func() {
+									for bi, b := range badges {
+										b := b
+										chipBtn := ui.ButtonBase(c.Key(fmt.Sprintf("step-msum-chip:%s:%d", sn.ID, bi))).
+											Padding(0, float32(tok.Spacing8)).
+											Radius(float32(tok.ControlRadius)).
+											Background(tok.Elevated).
+											Border(1, tok.Border.Alpha(0.65)).
+											Label(b)
+										chipBtn.Children(func() {
+											ui.Text(c, b).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+										})
+										if chipBtn.Clicked() {
+											v.stepCollapsed[sn.ID] = false
+											v.activeFocusStepID = sn.ID
+										}
+									}
+								})
 							}
 							return
 						}
