@@ -5053,7 +5053,7 @@ func main() {
 			return a.previewExperimentReschedule(relPath, newDateYMD, newStartHHMM)
 		},
 		OnRescheduleExperiment: func(relPath, newDateYMD, newStartHHMM string) {
-			a.rescheduleExperiment(relPath, newDateYMD, newStartHHMM)
+			_ = a.rescheduleExperiment(relPath, newDateYMD, newStartHHMM)
 		},
 		OnActivateTab: func(tab shell.WorkspaceTab) {
 			a.saveVaultWorkspace()

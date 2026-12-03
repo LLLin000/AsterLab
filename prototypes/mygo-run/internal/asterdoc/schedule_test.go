@@ -276,3 +276,277 @@ func TestAppendStepObservationInSourcePreservesProse(t *testing.T) {
 		t.Fatalf("obs[1] mismatch: %+v", proj.Observations[1])
 	}
 }
+
+func TestWindowTimerNotMisclassifiedAsPassiveWait(t *testing.T) {
+	src := `---
+asterml: "2.1"
+title: 窗口与等待正交测试
+scheduled_date: "2026-12-03"
+start_time: "09:00"
+---
+
+#@ 孵育后检测 {#step_win window=14:00-16:00}
+` + "```asterlab\n" + `id: tm-win
+kind: timer
+schema: 1
+mode: window
+title: 检测窗口
+anchor: t0
+offset:
+  value: 5
+  unit: h
+status: running
+started_at: "2026-12-03T09:00:00Z"
+` + "```\n\n" + `#@ 静置平衡 {#step_wait wait}
+` + "```asterlab\n" + `id: tm-wait
+kind: timer
+schema: 1
+mode: countdown
+title: 静置 1h
+duration:
+  value: 1
+  unit: h
+status: running
+started_at: "2026-12-03T09:00:00Z"
+` + "```\n"
+
+	doc, err := Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj := ProjectSchedule(doc, nil, time.Date(2026, 12, 3, 10, 0, 0, 0, time.Local))
+	if proj.Steps[0].ActionKind != ActionActive || proj.Steps[0].TimeConstraint != TimeWindow {
+		t.Fatalf("expected window step to be ActionActive+TimeWindow, got %+v", proj.Steps[0])
+	}
+	if proj.Steps[1].ActionKind != ActionWait {
+		t.Fatalf("expected explicit wait step to be ActionWait, got %+v", proj.Steps[1])
+	}
+	if len(proj.ActiveTimers) != 2 || proj.ActiveTimers[0].ActionKind != ActionActive || proj.ActiveTimers[1].ActionKind != ActionWait {
+		t.Fatalf("expected window timer ActionActive and wait timer ActionWait, got %+v", proj.ActiveTimers)
+	}
+}
+
+func TestMultiHopForwardRefTransitiveForecastAndCycleSafety(t *testing.T) {
+	src := `---
+asterml: "2.1"
+title: 多级依赖与环检测测试
+scheduled_date: "2026-12-03"
+start_time: "08:00"
+---
+
+#@ 前向引用步骤 {#step_fwd after=mid+2h}
+- [ ] 需要等待 mid 之后 2h
+
+#@ 中继步骤 {#mid after=t0+1h}
+` + "```asterlab\n" + `id: tm-mid
+kind: timer
+schema: 1
+mode: countdown
+title: 中继
+duration:
+  value: 30
+  unit: min
+started_at: "2026-12-03T01:30:00Z"
+` + "```\n\n" + `#@ 首步 {#t0}
+- [ ] 初始操作
+
+#@ 环路 A {#cyc_a after=cyc_b+1h}
+#@ 环路 B {#cyc_b after=cyc_a+1h}
+`
+	doc, err := Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj := ProjectSchedule(doc, nil, time.Date(2026, 12, 3, 10, 0, 0, 0, time.Local))
+	if proj.Steps[0].PlannedAt.Hour() != 11 {
+		t.Fatalf("expected forward-ref step PlannedAt at 11:00 (08:00+1h+2h), got %v", proj.Steps[0].PlannedAt)
+	}
+	expectedForecast := proj.Steps[1].ActualAt.Add(2 * time.Hour)
+	if !proj.Steps[0].ForecastAt.Equal(expectedForecast) {
+		t.Fatalf("expected transitive ForecastAt=%v, got %v", expectedForecast, proj.Steps[0].ForecastAt)
+	}
+	if !proj.Steps[3].CyclicDependency || !proj.Steps[4].CyclicDependency {
+		t.Fatalf("expected cyclic steps to be flagged CyclicDependency=true, got %+v / %+v", proj.Steps[3], proj.Steps[4])
+	}
+}
+
+func TestRealTimerLifecycleStartPauseParamMutateResumeComplete(t *testing.T) {
+	src := `---
+asterml: "2.1"
+title: Timer 生命周期测试
+scheduled_date: "2026-12-03"
+start_time: "09:00"
+---
+
+` + "```asterlab\n" + `id: p-blk
+kind: param_table
+schema: 1
+rows:
+  - key: mix_min
+    label: 混匀时间
+    value: 30
+    unit: min
+` + "```\n\n" + `#@ 混匀与静置 {#step_mix}
+- [ ] 准备混匀
+
+` + "```asterlab\n" + `id: tm-mix
+kind: timer
+schema: 1
+mode: countdown
+title: 混匀计时
+duration:
+  value: 10
+  unit: min
+  ref: "@param.mix_min"
+` + "```\n"
+
+	t0 := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	s1, err := ApplyTimerActionInSource(src, "step_mix", "tm-mix", "start", t0)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	s2, err := ApplyTimerActionInSource(s1, "step_mix", "tm-mix", "pause", t0.Add(5*time.Minute))
+	if err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	// Mutate @param.mix_min from 30 -> 60 after timer already started+paused
+	s3 := strings.Replace(s2, "value: 30", "value: 60", 1)
+	s4, err := ApplyTimerActionInSource(s3, "step_mix", "tm-mix", "start", t0.Add(6*time.Minute))
+	if err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	doc4, err := Parse(s4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj4 := ProjectSchedule(doc4, nil, t0.Add(7*time.Minute))
+	if len(proj4.ActiveTimers) != 1 || proj4.ActiveTimers[0].PlannedSec != 1800 || !proj4.ActiveTimers[0].Locked || proj4.ActiveTimers[0].ElapsedSec != 300 {
+		t.Fatalf("expected started/paused/resumed timer locked to 1800s with elapsed=300s, got %+v", proj4.ActiveTimers)
+	}
+
+	s5, err := ApplyTimerActionInSource(s4, "step_mix", "tm-mix", "complete", t0.Add(31*time.Minute))
+	if err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	doc5, _ := Parse(s5)
+	proj5 := ProjectSchedule(doc5, nil, t0.Add(31*time.Minute))
+	if proj5.Steps[0].Status == StepCompleted {
+		t.Fatalf("timer completion must NEVER auto-complete owning step")
+	}
+}
+
+func TestBuildPlanVsActualReviewDistinguishesMissingRenamedAddedDeleted(t *testing.T) {
+	origSrc := `---
+asterml: "2.1"
+title: 计划对照测试
+scheduled_date: "2026-12-03"
+start_time: "09:00"
+---
+
+#@ 原步骤一 {#s1}
+- [ ] A
+
+#@ 被删除的步骤 {#s2 after=t0+2h}
+- [ ] B
+`
+	curSrc := `---
+asterml: "2.1"
+title: 计划对照测试
+scheduled_date: "2026-12-04"
+start_time: "10:00"
+stage: "in_progress"
+plan_snapshot: "deadbeef"
+---
+
+#@ 改名后的步骤一 {#s1}
+- [x] A
+
+#@ 执行中新增步骤 {#s3}
+- [ ] C
+`
+	origDoc, _ := Parse(origSrc)
+	curDoc, _ := Parse(curSrc)
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.Local)
+
+	// 1. Missing snapshot -> NEVER falls back to current plan
+	missRev := BuildPlanVsActualReview(curDoc, nil, "deadbeef", now)
+	if missRev.SnapshotState != PlanSnapshotMissing || !missRev.OriginalPlannedStart.IsZero() {
+		t.Fatalf("expected PlanSnapshotMissing with zero OriginalPlannedStart, got %+v", missRev)
+	}
+
+	// 2. Locked snapshot -> tracks renamed, added, deleted steps accurately
+	lockedRev := BuildPlanVsActualReview(curDoc, origDoc, "deadbeef", now)
+	if lockedRev.SnapshotState != PlanSnapshotLocked || lockedRev.OriginalPlannedStart.Day() != 3 || lockedRev.CurrentPlannedStart.Day() != 4 {
+		t.Fatalf("expected locked baseline 12-03 vs current 12-04, got %+v", lockedRev)
+	}
+	if len(lockedRev.Steps) != 3 {
+		t.Fatalf("expected 3 comparison rows (renamed + added + deleted), got %+v", lockedRev.Steps)
+	}
+	if !lockedRev.Steps[0].Renamed || lockedRev.Steps[0].OriginalTitle != "原步骤一" {
+		t.Fatalf("expected s1 flagged Renamed, got %+v", lockedRev.Steps[0])
+	}
+	if !lockedRev.Steps[1].AddedAfterFreeze {
+		t.Fatalf("expected s3 flagged AddedAfterFreeze, got %+v", lockedRev.Steps[1])
+	}
+	if !lockedRev.Steps[2].DeletedFromCurrent || lockedRev.Steps[2].StepID != "s2" {
+		t.Fatalf("expected s2 flagged DeletedFromCurrent, got %+v", lockedRev.Steps[2])
+	}
+}
+
+func TestPrepareRepeatExperimentStripsAllExecutionArtifacts(t *testing.T) {
+	completedSrc := `---
+asterml: "2.1"
+title: 已完成实验
+scheduled_date: "2026-12-01"
+stage: "completed"
+plan_snapshot: "abc123"
+---
+
+#@ 步骤一 {#s1 status=completed}
+- [x] 勾选操作
+
+> [!obs] 12-01 10:00 · 现场观察应被清除
+
+` + "```asterlab\n" + `id: tm-1
+kind: timer
+schema: 1
+mode: countdown
+status: completed
+started_at: "2026-12-01T09:00:00Z"
+completed_at: "2026-12-01T09:30:00Z"
+elapsed_sec: 1800
+duration:
+  value: 30
+  unit: min
+` + "```\n\n" + "```asterlab\n" + `id: dt-1
+kind: data_table
+schema: 1
+title: 读数表
+columns:
+  - key: val
+    label: 值
+    value_kind: number
+rows:
+  - val: 1.23
+` + "```\n"
+
+	rep, err := PrepareRepeatExperiment(completedSrc, "重复实验 2", "2026-12-10", "2026/orig")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(rep, "plan_snapshot") || strings.Contains(rep, "现场观察应被清除") || strings.Contains(rep, "- [x]") || strings.Contains(rep, "status=completed") || strings.Contains(rep, "1.23") {
+		t.Fatalf("repeat experiment leaked execution artifacts:\n%s", rep)
+	}
+	fm, _, _ := ScanFrontmatter(rep)
+	if fm.Stage != "planned" || fm.ScheduledDate != "2026-12-10" || fm.RepeatOf != "2026/orig" {
+		t.Fatalf("unexpected repeat frontmatter: %+v", fm)
+	}
+	doc, err := Parse(rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj := ProjectSchedule(doc, nil, time.Now())
+	if len(proj.Observations) != 0 || len(proj.ActiveTimers) != 0 || proj.Steps[0].Status != StepPending {
+		t.Fatalf("expected clean pending projection after repeat, got %+v", proj)
+	}
+}

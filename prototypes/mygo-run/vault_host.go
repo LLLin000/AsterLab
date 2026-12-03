@@ -387,12 +387,7 @@ func (a *app) refreshVaultTreeAndCalendar() {
 			if durMin <= 0 {
 				durMin = idxDoc.TotalSpanMin
 			}
-			for _, ss := range idxDoc.StepSummaries {
-				if ss.Status != string(asterdoc.StepCompleted) && ss.Status != string(asterdoc.StepSkipped) && ss.ActionKind != string(asterdoc.ActionWait) {
-					resumeStepID = ss.StepID
-					break
-				}
-			}
+			resumeStepID = vault.SelectResumeStepFromSummaries(idxDoc.StepSummaries, time.Now())
 		}
 
 		exps = append(exps, shell.ExperimentItem{
@@ -615,13 +610,49 @@ func (a *app) previewExperimentReschedule(relPath, newDateYMD, newStartHHMM stri
 	return strings.Join(lines, "\n")
 }
 
-func (a *app) rescheduleExperiment(relPath, newDateYMD, newStartHHMM string) {
+func (a *app) commitDocumentEdit(relPath, nextSource string, takeEditSnapshot bool) error {
 	if a.vault == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" {
-		return
+		return nil
+	}
+	ld, err := a.docStore.Open(relPath)
+	if err != nil {
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "保存失败：" + err.Error()})
+		}
+		return err
+	}
+	if nextSource == ld.Source {
+		return nil
+	}
+	a.stageEmergencyDraft(relPath, nextSource, 0)
+	if err := ld.ApplyEdit(nextSource); err != nil {
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "保存失败：" + err.Error()})
+		}
+		return err
+	}
+	ld.NotifySaved(a.vault, false)
+	if takeEditSnapshot {
+		_, _, _ = a.snapshotDocFile(relPath, "edit", false)
+	}
+	if a.vaultIndex != nil {
+		a.vaultIndex.UpsertSource(relPath, ld.Source)
+	}
+	if a.liveEditorSynced != nil {
+		a.liveEditorSynced[relPath] = strings.ReplaceAll(ld.Source, "\r\n", "\n")
+	}
+	a.lastCompanionKey = ""
+	a.refreshVaultTreeAndCalendar()
+	return nil
+}
+
+func (a *app) rescheduleExperiment(relPath, newDateYMD, newStartHHMM string) error {
+	if a.vault == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" {
+		return nil
 	}
 	ld, err := a.docStore.Open(relPath)
 	if err != nil || ld == nil {
-		return
+		return err
 	}
 	next := ld.Source
 	if strings.TrimSpace(newDateYMD) != "" {
@@ -631,30 +662,32 @@ func (a *app) rescheduleExperiment(relPath, newDateYMD, newStartHHMM string) {
 		next = asterdoc.SetFrontmatterStartTime(next, normT)
 	}
 	if next != ld.Source {
-		_ = ld.ApplyEdit(next)
-		ld.NotifySaved(a.vault, false)
-		if a.vaultIndex != nil {
-			a.vaultIndex.UpsertSource(relPath, ld.Source)
-		}
-		a.refreshVaultTreeAndCalendar()
+		return a.commitDocumentEdit(relPath, next, false)
 	}
+	return nil
 }
 
 // ensureExecutionStartedAndPinned freezes the pre-execution plan_snapshot (via internal/recovery)
 // and promotes stage from "planned"/"" to "in_progress" on the first real execution action
-// (never on bare ModeLab browsing).
-func (a *app) ensureExecutionStartedAndPinned(relPath string, curSource string) string {
+// (never on bare ModeLab browsing). Fails hard if snapshot freezing fails so an experiment
+// never enters execution without a locked baseline plan.
+func (a *app) ensureExecutionStartedAndPinned(relPath string, curSource string) (string, error) {
 	fm, _, _ := asterdoc.ScanFrontmatter(curSource)
 	next := curSource
 	if strings.TrimSpace(fm.PlanSnapshot) == "" {
-		if snap, _, err := a.snapshotDocFile(relPath, "plan_freeze", true); err == nil && snap.SHA256 != "" {
-			next = asterdoc.SetFrontmatterPlanSnapshot(next, snap.SHA256)
+		snap, _, err := a.snapshotDocFile(relPath, "plan_freeze", true)
+		if err != nil || strings.TrimSpace(snap.SHA256) == "" {
+			if err == nil {
+				err = fmt.Errorf("empty snapshot hash")
+			}
+			return "", fmt.Errorf("无法冻结初始计划快照，已中止进入执行态：%w", err)
 		}
+		next = asterdoc.SetFrontmatterPlanSnapshot(next, snap.SHA256)
 	}
 	if fm.Stage == "" || fm.Stage == "planned" {
 		next = asterdoc.SetFrontmatterMetadata(next, "", fm.ScheduledDate, "in_progress")
 	}
-	return next
+	return next, nil
 }
 
 func (a *app) appendStepObservation(relPath, stepID, kind, content string) error {
@@ -665,18 +698,15 @@ func (a *app) appendStepObservation(relPath, stepID, kind, content string) error
 	if err != nil {
 		return err
 	}
-	base := a.ensureExecutionStartedAndPinned(relPath, ld.Source)
+	base, err := a.ensureExecutionStartedAndPinned(relPath, ld.Source)
+	if err != nil {
+		return err
+	}
 	next, err := asterdoc.AppendStepObservationInSource(base, stepID, kind, content, time.Now())
 	if err != nil {
 		return err
 	}
-	_ = ld.ApplyEdit(next)
-	ld.NotifySaved(a.vault, false)
-	if a.vaultIndex != nil {
-		a.vaultIndex.UpsertSource(relPath, ld.Source)
-	}
-	a.refreshVaultTreeAndCalendar()
-	return nil
+	return a.commitDocumentEdit(relPath, next, false)
 }
 
 func (a *app) setStepStatus(relPath, stepID string, status asterdoc.StepStatus) error {
@@ -687,18 +717,15 @@ func (a *app) setStepStatus(relPath, stepID string, status asterdoc.StepStatus) 
 	if err != nil {
 		return err
 	}
-	base := a.ensureExecutionStartedAndPinned(relPath, ld.Source)
+	base, err := a.ensureExecutionStartedAndPinned(relPath, ld.Source)
+	if err != nil {
+		return err
+	}
 	next, err := asterdoc.SetStepStatusInSource(base, stepID, status)
 	if err != nil {
 		return err
 	}
-	_ = ld.ApplyEdit(next)
-	ld.NotifySaved(a.vault, false)
-	if a.vaultIndex != nil {
-		a.vaultIndex.UpsertSource(relPath, ld.Source)
-	}
-	a.refreshVaultTreeAndCalendar()
-	return nil
+	return a.commitDocumentEdit(relPath, next, false)
 }
 
 func (a *app) loadPinnedPlanSnapshot(relPath, sha256Hex string) (string, bool) {

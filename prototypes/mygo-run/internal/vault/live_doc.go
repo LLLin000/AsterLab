@@ -138,18 +138,37 @@ func (s *DocStore) ReloadAllExternalChanged() []string {
 }
 
 // ApplyEdit replaces Source (pushing previous Source onto the Undo stack),
-// re-parses the document, and writes atomically to disk.
+// re-parses the document, and writes atomically to disk. If disk write fails,
+// all in-memory fields and undo/redo stacks are rolled back so memory never diverges from disk.
 func (ld *LiveDocument) ApplyEdit(nextSource string) error {
 	ld.mu.Lock()
 	defer ld.mu.Unlock()
 	if nextSource == ld.Source {
 		return nil
 	}
+	prevSource := ld.Source
+	prevParsed := ld.Parsed
+	prevParseErr := ld.ParseErr
+	prevDirty := ld.Dirty
+	prevUndoLen := len(ld.undoStack)
+	prevRedo := ld.redoStack
+
 	ld.pushUndoLocked(ld.Source)
 	ld.Source = nextSource
 	ld.Parsed, ld.ParseErr = asterdoc.Parse(nextSource)
 	ld.Dirty = true
-	return ld.writeLocked()
+	if err := ld.writeLocked(); err != nil {
+		ld.Source = prevSource
+		ld.Parsed = prevParsed
+		ld.ParseErr = prevParseErr
+		ld.Dirty = prevDirty
+		if len(ld.undoStack) > prevUndoLen {
+			ld.undoStack = ld.undoStack[:prevUndoLen]
+		}
+		ld.redoStack = prevRedo
+		return err
+	}
+	return nil
 }
 
 // ApplySourceDraft updates Source from raw text editor without failing if intermediate

@@ -56,11 +56,12 @@ type ScheduledStep struct {
 	HandsOnSec      int                `json:"handsOnSec,omitempty"`
 	DependsOnAnchor string             `json:"dependsOnAnchor,omitempty"`
 	DependsOnParam  string             `json:"dependsOnParam,omitempty"`
-	ChecksDone      int                `json:"checksDone"`
-	ChecksTotal     int                `json:"checksTotal"`
-	HasRunningTimer bool               `json:"hasRunningTimer,omitempty"`
-	RunningTimerID  string             `json:"runningTimerId,omitempty"`
-	Observations    []StepObservation  `json:"observations,omitempty"`
+	ChecksDone       int                `json:"checksDone"`
+	ChecksTotal      int                `json:"checksTotal"`
+	HasRunningTimer  bool               `json:"hasRunningTimer,omitempty"`
+	RunningTimerID   string             `json:"runningTimerId,omitempty"`
+	CyclicDependency bool               `json:"cyclicDependency,omitempty"`
+	Observations     []StepObservation  `json:"observations,omitempty"`
 }
 
 // ScheduleProjection is the complete reactive schedule & execution summary for one `.asterml` document.
@@ -238,8 +239,14 @@ func projectScheduleWithBase(doc *Document, graph *SciGraph, proj ScheduleProjec
 				planned = handsOn
 			}
 			ak := ActionActive
-			if strings.EqualFold(textValue(te.data, "mode"), "window") || strings.EqualFold(textValue(te.data, "action"), "wait") {
+			if strings.EqualFold(textValue(te.data, "action"), "wait") {
 				ak = ActionWait
+			}
+			for _, sn := range graph.Steps.Flat {
+				if sn.ID == te.stepID && sn.ActionKind == ActionWait {
+					ak = ActionWait
+					break
+				}
 			}
 			proj.ActiveTimers = append(proj.ActiveTimers, ProjectedTimer{
 				StepID:      te.stepID,
@@ -263,9 +270,11 @@ func projectScheduleWithBase(doc *Document, graph *SciGraph, proj ScheduleProjec
 	// Build anchor planned & actual lookup maps
 	anchorPlanned := map[string]time.Time{}
 	anchorActual := map[string]time.Time{}
+	anchorForecast := map[string]time.Time{}
 	for _, anc := range graph.Anchors {
 		if !anc.RecordedAt.IsZero() {
 			anchorActual[anc.ID] = anc.RecordedAt.In(loc)
+			anchorForecast[anc.ID] = anc.RecordedAt.In(loc)
 			if proj.ActualStart.IsZero() || anc.RecordedAt.In(loc).Before(proj.ActualStart) {
 				proj.ActualStart = anc.RecordedAt.In(loc)
 			}
@@ -286,6 +295,17 @@ func projectScheduleWithBase(doc *Document, graph *SciGraph, proj ScheduleProjec
 		anchorPlanned["t0"] = proj.PlannedStart
 	}
 
+	// Pass 1: Collect per-step timers, observations, orthogonal ActionKind/Status, and fixed/relative specs.
+	type stepRelSpec struct {
+		anchor      string
+		depAnchor   string
+		offSec      int
+		hasRelative bool
+		stepActual  time.Time
+	}
+	relSpecs := make([]stepRelSpec, len(graph.Steps.Flat))
+	stepAnchorDep := map[string]string{}
+
 	for i, sn := range graph.Steps.Flat {
 		obs := parseStepObservations(doc.Source, sn)
 		proj.Observations = append(proj.Observations, obs...)
@@ -300,6 +320,7 @@ func projectScheduleWithBase(doc *Document, graph *SciGraph, proj ScheduleProjec
 		var winTimerParam string
 		var hasWinTimer bool
 		var hasNonWindowTimer bool
+		var hasExplicitWaitTimer bool
 
 		for _, te := range stepTimers {
 			tStatus := strings.ToLower(strings.TrimSpace(textValue(te.data, "status")))
@@ -322,6 +343,9 @@ func projectScheduleWithBase(doc *Document, graph *SciGraph, proj ScheduleProjec
 			if sp > spanMax {
 				spanMax = sp
 			}
+			if strings.EqualFold(textValue(te.data, "action"), "wait") {
+				hasExplicitWaitTimer = true
+			}
 			if strings.EqualFold(textValue(te.data, "mode"), "window") {
 				hasWinTimer = true
 				winTimerRefAnchor = firstNonEmpty(textValue(te.data, "anchor"), "t0")
@@ -337,11 +361,19 @@ func projectScheduleWithBase(doc *Document, graph *SciGraph, proj ScheduleProjec
 		if stepActual.IsZero() && sn.Anchor != "" && !anchorActual[sn.Anchor].IsZero() {
 			stepActual = anchorActual[sn.Anchor]
 		}
-		if !stepActual.IsZero() && (proj.ActualStart.IsZero() || stepActual.Before(proj.ActualStart)) {
-			proj.ActualStart = stepActual
+		if !stepActual.IsZero() {
+			if proj.ActualStart.IsZero() || stepActual.Before(proj.ActualStart) {
+				proj.ActualStart = stepActual
+			}
+			if sn.Anchor != "" && anchorActual[sn.Anchor].IsZero() {
+				anchorActual[sn.Anchor] = stepActual
+			}
+			if sn.Anchor != "" && anchorForecast[sn.Anchor].IsZero() {
+				anchorForecast[sn.Anchor] = stepActual
+			}
 		}
 
-		// Orthogonal ActionKind
+		// Orthogonal ActionKind (P1-05: window != passive wait; stay unspecified unless explicit)
 		ak := sn.ActionKind
 		if ak == ActionUnspecified {
 			hasActionItems := sn.OwnChecksTotal > 0
@@ -355,7 +387,7 @@ func projectScheduleWithBase(doc *Document, graph *SciGraph, proj ScheduleProjec
 			}
 			if sn.WindowSpec != "" || hasActionItems || hasNonWindowTimer {
 				ak = ActionActive
-			} else if hasWinTimer {
+			} else if hasExplicitWaitTimer {
 				ak = ActionWait
 			}
 		}
@@ -370,10 +402,12 @@ func projectScheduleWithBase(doc *Document, graph *SciGraph, proj ScheduleProjec
 			}
 		}
 
-		// TimeConstraint + PlannedAt / ActualAt / ForecastAt
+		// TimeConstraint + fixed/window PlannedAt + relative dependency capture
 		tc := TimeUnscheduled
-		var plannedAt, windowEnd, forecastAt time.Time
+		var plannedAt, windowEnd time.Time
 		var depAnchor, depParam string
+		var offSec int
+		var hasRel bool
 		if winTimerParam != "" {
 			depParam = winTimerParam
 		}
@@ -391,28 +425,20 @@ func projectScheduleWithBase(doc *Document, graph *SciGraph, proj ScheduleProjec
 				plannedAt = time.Date(proj.PlannedStart.Year(), proj.PlannedStart.Month(), proj.PlannedStart.Day(), hh, mm, 0, 0, loc)
 			}
 		case sn.RelativeAfter != "":
-			if refA, offSec, pKey, ok := parseRelativeAfterSpec(doc, sn.RelativeAfter); ok {
+			if refA, oSec, pKey, ok := parseRelativeAfterSpec(doc, sn.RelativeAfter); ok {
 				tc = TimeRelative
 				depAnchor = refA
+				offSec = oSec
+				hasRel = true
 				if pKey != "" {
 					depParam = pKey
-				}
-				if baseP := anchorPlanned[refA]; !baseP.IsZero() {
-					plannedAt = baseP.Add(time.Duration(offSec) * time.Second)
-				}
-				if baseA := anchorActual[refA]; !baseA.IsZero() && stepActual.IsZero() && stStatus != StepCompleted && stStatus != StepSkipped {
-					forecastAt = baseA.Add(time.Duration(offSec) * time.Second)
 				}
 			}
 		case hasWinTimer:
 			tc = TimeRelative
 			depAnchor = winTimerRefAnchor
-			if baseP := anchorPlanned[winTimerRefAnchor]; !baseP.IsZero() {
-				plannedAt = baseP.Add(time.Duration(winTimerOffSec) * time.Second)
-			}
-			if baseA := anchorActual[winTimerRefAnchor]; !baseA.IsZero() && stepActual.IsZero() && stStatus != StepCompleted && stStatus != StepSkipped {
-				forecastAt = baseA.Add(time.Duration(winTimerOffSec) * time.Second)
-			}
+			offSec = winTimerOffSec
+			hasRel = true
 		case (i == 0 || strings.EqualFold(sn.Anchor, "t0")) && !proj.PlannedStart.IsZero():
 			tc = TimeFixed
 			plannedAt = proj.PlannedStart
@@ -421,8 +447,15 @@ func projectScheduleWithBase(doc *Document, graph *SciGraph, proj ScheduleProjec
 		if sn.Anchor != "" && !plannedAt.IsZero() && anchorPlanned[sn.Anchor].IsZero() {
 			anchorPlanned[sn.Anchor] = plannedAt
 		}
-		if sn.Anchor != "" && !stepActual.IsZero() && anchorActual[sn.Anchor].IsZero() {
-			anchorActual[sn.Anchor] = stepActual
+		if sn.Anchor != "" && hasRel && depAnchor != "" {
+			stepAnchorDep[sn.Anchor] = depAnchor
+		}
+		relSpecs[i] = stepRelSpec{
+			anchor:      sn.Anchor,
+			depAnchor:   depAnchor,
+			offSec:      offSec,
+			hasRelative: hasRel,
+			stepActual:  stepActual,
 		}
 
 		proj.Steps = append(proj.Steps, ScheduledStep{
@@ -436,7 +469,6 @@ func projectScheduleWithBase(doc *Document, graph *SciGraph, proj ScheduleProjec
 			PlannedAt:       plannedAt,
 			WindowEnd:       windowEnd,
 			ActualAt:        stepActual,
-			ForecastAt:      forecastAt,
 			DurationSec:     spanMax,
 			HandsOnSec:      handsOnSum,
 			DependsOnAnchor: depAnchor,
@@ -447,6 +479,67 @@ func projectScheduleWithBase(doc *Document, graph *SciGraph, proj ScheduleProjec
 			RunningTimerID:  runningTimerID,
 			Observations:    obs,
 		})
+	}
+
+	// Pass 2: Detect cycles in stepAnchor -> depAnchor graph (P1-06)
+	cyclicAnchors := map[string]bool{}
+	for a := range stepAnchorDep {
+		seen := map[string]bool{}
+		cur := a
+		for cur != "" {
+			if seen[cur] {
+				cyclicAnchors[a] = true
+				break
+			}
+			seen[cur] = true
+			cur = stepAnchorDep[cur]
+		}
+	}
+	for i := range proj.Steps {
+		rs := relSpecs[i]
+		if rs.hasRelative && ((rs.anchor != "" && cyclicAnchors[rs.anchor]) || (rs.depAnchor != "" && cyclicAnchors[rs.depAnchor])) {
+			proj.Steps[i].CyclicDependency = true
+		}
+	}
+
+	// Pass 3: Bounded fixed-point propagation for multi-hop, forward-ref, and transitive ForecastAt.
+	for iter := 0; iter < len(proj.Steps)+2; iter++ {
+		changed := false
+		for i := range proj.Steps {
+			st := &proj.Steps[i]
+			rs := relSpecs[i]
+			if !rs.hasRelative || st.CyclicDependency || rs.depAnchor == "" {
+				continue
+			}
+			if st.PlannedAt.IsZero() {
+				if baseP := anchorPlanned[rs.depAnchor]; !baseP.IsZero() {
+					st.PlannedAt = baseP.Add(time.Duration(rs.offSec) * time.Second)
+					changed = true
+					if rs.anchor != "" && anchorPlanned[rs.anchor].IsZero() {
+						anchorPlanned[rs.anchor] = st.PlannedAt
+					}
+				}
+			}
+			if rs.stepActual.IsZero() && st.Status != StepCompleted && st.Status != StepSkipped {
+				baseF := anchorActual[rs.depAnchor]
+				if baseF.IsZero() {
+					baseF = anchorForecast[rs.depAnchor]
+				}
+				if !baseF.IsZero() {
+					cand := baseF.Add(time.Duration(rs.offSec) * time.Second)
+					if !cand.Equal(st.ForecastAt) {
+						st.ForecastAt = cand
+						changed = true
+						if rs.anchor != "" && anchorActual[rs.anchor].IsZero() {
+							anchorForecast[rs.anchor] = cand
+						}
+					}
+				}
+			}
+		}
+		if !changed {
+			break
+		}
 	}
 	return proj
 }
@@ -651,4 +744,122 @@ func FormatForecastSummary(st ScheduledStep) string {
 		return fmt.Sprintf("预计 %s", eff.Format("01-02 15:04"))
 	}
 	return fmt.Sprintf("计划 %s", eff.Format("01-02 15:04"))
+}
+
+// PlanSnapshotState distinguishes unfrozen experiments, missing/corrupt snapshots, and locked baselines.
+type PlanSnapshotState string
+
+const (
+	PlanSnapshotUnfrozen PlanSnapshotState = "unfrozen"
+	PlanSnapshotMissing  PlanSnapshotState = "missing"
+	PlanSnapshotLocked   PlanSnapshotState = "locked"
+)
+
+// ReviewStepComparison aligns one step across the frozen original plan and actual execution.
+type ReviewStepComparison struct {
+	StepID             string
+	Number             string
+	Title              string
+	OriginalTitle      string
+	Renamed            bool
+	HasOriginal        bool
+	AddedAfterFreeze   bool
+	DeletedFromCurrent bool
+	Status             StepStatus
+	OriginalPlannedAt  time.Time
+	CurrentPlannedAt   time.Time
+	ActualAt           time.Time
+	ForecastAt         time.Time
+	ChecksDone         int
+	ChecksTotal        int
+	Observations       []StepObservation
+}
+
+// PlanVsActualReview is the strict comparison between a frozen pre-execution plan_snapshot
+// and the current execution state (P0-03: never substitutes current plan for missing baseline).
+type PlanVsActualReview struct {
+	SnapshotState        PlanSnapshotState
+	OriginalPlannedStart time.Time
+	CurrentPlannedStart  time.Time
+	ActualStart          time.Time
+	ActualProj           ScheduleProjection
+	Steps                []ReviewStepComparison
+}
+
+// BuildPlanVsActualReview builds a strict Plan-vs-Actual comparison without silently falling
+// back to the current document's plan when the frozen snapshot is missing or unfrozen.
+func BuildPlanVsActualReview(actualDoc, pinnedPlanDoc *Document, planSnapshotHash string, now time.Time) PlanVsActualReview {
+	actualProj := ProjectSchedule(actualDoc, nil, now)
+	rev := PlanVsActualReview{
+		SnapshotState:       PlanSnapshotUnfrozen,
+		CurrentPlannedStart: actualProj.PlannedStart,
+		ActualStart:         actualProj.ActualStart,
+		ActualProj:          actualProj,
+	}
+	if strings.TrimSpace(planSnapshotHash) != "" {
+		if pinnedPlanDoc == nil {
+			rev.SnapshotState = PlanSnapshotMissing
+		} else {
+			rev.SnapshotState = PlanSnapshotLocked
+		}
+	}
+
+	planByStep := map[string]ScheduledStep{}
+	var planOrder []ScheduledStep
+	if rev.SnapshotState == PlanSnapshotLocked {
+		planProj := ProjectSchedule(pinnedPlanDoc, nil, now)
+		rev.OriginalPlannedStart = planProj.PlannedStart
+		planOrder = planProj.Steps
+		for _, ps := range planProj.Steps {
+			planByStep[ps.StepID] = ps
+		}
+	}
+
+	seenInActual := map[string]bool{}
+	for _, st := range actualProj.Steps {
+		seenInActual[st.StepID] = true
+		comp := ReviewStepComparison{
+			StepID:           st.StepID,
+			Number:           st.Number,
+			Title:            st.Title,
+			Status:           st.Status,
+			CurrentPlannedAt: st.PlannedAt,
+			ActualAt:         st.ActualAt,
+			ForecastAt:       st.ForecastAt,
+			ChecksDone:       st.ChecksDone,
+			ChecksTotal:      st.ChecksTotal,
+			Observations:     st.Observations,
+		}
+		if rev.SnapshotState == PlanSnapshotLocked {
+			if ps, ok := planByStep[st.StepID]; ok {
+				comp.HasOriginal = true
+				comp.OriginalTitle = ps.Title
+				comp.OriginalPlannedAt = ps.PlannedAt
+				if strings.TrimSpace(ps.Title) != "" && strings.TrimSpace(ps.Title) != strings.TrimSpace(st.Title) {
+					comp.Renamed = true
+				}
+			} else {
+				comp.AddedAfterFreeze = true
+			}
+		}
+		rev.Steps = append(rev.Steps, comp)
+	}
+
+	if rev.SnapshotState == PlanSnapshotLocked {
+		for _, ps := range planOrder {
+			if seenInActual[ps.StepID] {
+				continue
+			}
+			rev.Steps = append(rev.Steps, ReviewStepComparison{
+				StepID:             ps.StepID,
+				Number:             ps.Number,
+				Title:              ps.Title,
+				OriginalTitle:      ps.Title,
+				HasOriginal:        true,
+				DeletedFromCurrent: true,
+				OriginalPlannedAt:  ps.PlannedAt,
+			})
+		}
+	}
+	return rev
 }

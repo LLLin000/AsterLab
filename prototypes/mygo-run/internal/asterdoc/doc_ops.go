@@ -2,6 +2,7 @@ package asterdoc
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -122,7 +123,24 @@ func SetFrontmatterPlanSnapshot(source, sha256Hex string) string {
 // ClearExecutionDataForTemplate creates a clean date-free template copy from
 // an experiment `.asterml` file by removing frontmatter date/status and clearing
 // inline execution values (done flags, actuals, timer runs, table row readouts).
+// ClearExecutionDataForTemplate removes all execution state (timers, readouts,
+// checklists, observations, plan_snapshot, seal, and step statuses) to produce a clean template.
 func ClearExecutionDataForTemplate(source, templateTitle string) (string, error) {
+	return stripExecutionArtifacts(source, templateTitle, "", "", "", true)
+}
+
+// PrepareRepeatExperiment creates a clean, unpinned, planned repeat draft from an
+// existing experiment while recording `repeat_of` provenance (ADR-0003 Hardening Gate #8).
+func PrepareRepeatExperiment(source, newTitle, targetDateYMD, repeatOf string) (string, error) {
+	return stripExecutionArtifacts(source, newTitle, targetDateYMD, "planned", repeatOf, false)
+}
+
+var (
+	reCheckedTaskLine    = regexp.MustCompile(`^(\s*[-*]\s+)\[[xX]\](\s+)`)
+	reStepStatusAttrWord = regexp.MustCompile(`\s+(?:done|status\s*=\s*(?:"[^"]*"|'[^']*'|[^\s}]+))`)
+)
+
+func stripExecutionArtifacts(source, newTitle, targetDateYMD, stage, repeatOf string, isTemplate bool) (string, error) {
 	flat, err := FlattenEnvelopeToSingleSource(source)
 	if err != nil {
 		flat = source
@@ -140,10 +158,48 @@ func ClearExecutionDataForTemplate(source, templateTitle string) (string, error)
 		switch m.Kind {
 		case "experiment":
 			props := map[string]any{"scheduled_date": "", "status": "planned", "conclusion": "", "outcome": ""}
-			if strings.TrimSpace(templateTitle) != "" {
-				props["title"] = strings.TrimSpace(templateTitle)
+			if strings.TrimSpace(newTitle) != "" {
+				props["title"] = strings.TrimSpace(newTitle)
+			}
+			if !isTemplate && strings.TrimSpace(targetDateYMD) != "" {
+				props["scheduled_date"] = strings.TrimSpace(targetDateYMD)
 			}
 			if next, uErr := curDoc.UpdateModule(m.ID, props); uErr == nil {
+				working = next
+			}
+		case "timer":
+			if next, uErr := curDoc.UpdateModule(m.ID, map[string]any{
+				"status":       nil,
+				"started_at":   nil,
+				"completed_at": nil,
+				"elapsed_sec":  nil,
+				"phase_index":  nil,
+				"round_index":  nil,
+			}); uErr == nil {
+				working = next
+			}
+		case "data_table":
+			if next, uErr := curDoc.UpdateModule(m.ID, map[string]any{"rows": []any{}}); uErr == nil {
+				working = next
+			}
+		case "checklist":
+			items := mapSlice(m.Data["items"])
+			for ii, it := range items {
+				delete(it, "done")
+				delete(it, "note")
+				items[ii] = it
+			}
+			if next, uErr := curDoc.UpdateModule(m.ID, map[string]any{"items": items}); uErr == nil {
+				working = next
+			}
+		case "param_table":
+			rows := mapSlice(m.Data["rows"])
+			for ri, r := range rows {
+				delete(r, "actual")
+				delete(r, "note")
+				rows[ri] = r
+			}
+			if next, uErr := curDoc.UpdateModule(m.ID, map[string]any{"rows": rows}); uErr == nil {
 				working = next
 			}
 		case "step":
@@ -169,6 +225,9 @@ func ClearExecutionDataForTemplate(source, templateTitle string) (string, error)
 					}
 					bm["rows"] = rows
 					changed = true
+				case "data_table":
+					bm["rows"] = []any{}
+					changed = true
 				case "timer":
 					delete(bm, "status")
 					delete(bm, "started_at")
@@ -187,20 +246,87 @@ func ClearExecutionDataForTemplate(source, templateTitle string) (string, error)
 			}
 		}
 	}
+
+	// Strip Markdown execution state: checked boxes, step status/done attrs, and > [!obs]/[!dev] callouts.
 	fm, fmEnd, hasFM := ScanFrontmatter(working)
+	body := working
 	if hasFM {
-		working = working[fmEnd:]
-		fm.ScheduledDate = ""
-		fm.Stage = ""
+		body = working[fmEnd:]
+	}
+	body = stripBodyExecutionArtifacts(body)
+	if hasFM {
+		fm.PlanSnapshot = ""
 		fm.Seal = nil
-		if strings.TrimSpace(templateTitle) != "" {
-			fm.Title = strings.TrimSpace(templateTitle)
+		if isTemplate {
+			fm.ScheduledDate = ""
+			fm.Stage = ""
+		} else {
+			fm.ScheduledDate = strings.TrimSpace(targetDateYMD)
+			fm.Stage = stage
+			if strings.TrimSpace(repeatOf) != "" {
+				fm.RepeatOf = strings.TrimSpace(repeatOf)
+			}
+		}
+		if strings.TrimSpace(newTitle) != "" {
+			fm.Title = strings.TrimSpace(newTitle)
 		}
 		if fmBytes, err := yaml.Marshal(fm); err == nil {
-			working = "---\n" + strings.TrimRight(string(fmBytes), "\r\n") + "\n---\n\n" + strings.TrimLeft(working, "\r\n")
+			working = "---\n" + strings.TrimRight(string(fmBytes), "\r\n") + "\n---\n\n" + strings.TrimLeft(body, "\r\n")
+		} else {
+			working = body
 		}
+	} else {
+		working = body
 	}
 	return working, nil
+}
+
+func stripBodyExecutionArtifacts(body string) string {
+	norm := strings.ReplaceAll(body, "\r\n", "\n")
+	lines := strings.Split(norm, "\n")
+	out := make([]string, 0, len(lines))
+	inFence := false
+	skipCallout := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") {
+			inFence = !inFence
+			skipCallout = false
+			out = append(out, line)
+			continue
+		}
+		if inFence {
+			out = append(out, line)
+			continue
+		}
+		if skipCallout {
+			if strings.HasPrefix(trimmed, ">") {
+				continue
+			}
+			skipCallout = false
+			if trimmed == "" {
+				continue
+			}
+		}
+		if reObsCalloutLine.MatchString(trimmed) {
+			skipCallout = true
+			continue
+		}
+		if reCheckedTaskLine.MatchString(line) {
+			line = reCheckedTaskLine.ReplaceAllString(line, "${1}[ ]${2}")
+		}
+		if strings.HasPrefix(trimmed, "#") && strings.Contains(line, "{") && strings.Contains(line, "}") {
+			if lbrace := strings.LastIndex(line, "{"); lbrace >= 0 {
+				if rbrace := strings.LastIndex(line, "}"); rbrace > lbrace {
+					attr := line[lbrace+1 : rbrace]
+					cleaned := reStepStatusAttrWord.ReplaceAllString(" "+attr, "")
+					line = line[:lbrace+1] + strings.TrimSpace(cleaned) + line[rbrace:]
+				}
+			}
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
 }
 
 // FlattenEnvelopeToSingleSource folds any legacy ```asterlab-exec``` ledger and
@@ -698,4 +824,102 @@ func EnsureUniqueBlockID(doc *Document, kind string) string {
 	}
 	_ = time.Now()
 	return cand
+}
+
+// ApplyTimerActionInSource executes start / pause / complete on either a top-level
+// timer@1 module OR a nested step@1.blocks timer, locking the resolved `@param.*`
+// duration/offset when first started so later parameter edits never mutate active runs.
+func ApplyTimerActionInSource(source, stepID, timerID, action string, now time.Time) (string, error) {
+	if strings.TrimSpace(timerID) == "" {
+		return "", fmt.Errorf("missing timer id")
+	}
+	doc, err := Parse(source)
+	if err != nil {
+		return "", err
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+
+	var curData map[string]any
+	var topLevelModID string
+	for _, m := range doc.Modules {
+		if m.Kind == "timer" && m.ID == timerID {
+			curData = m.Data
+			topLevelModID = m.ID
+			break
+		}
+		if m.Kind == "step" && (stepID == "" || m.ID == stepID) {
+			for _, bm := range mapSlice(m.Data["blocks"]) {
+				if textValue(bm, "kind") == "timer" && textValue(bm, "id") == timerID {
+					curData = bm
+					if stepID == "" {
+						stepID = m.ID
+					}
+					break
+				}
+			}
+			if curData != nil {
+				break
+			}
+		}
+	}
+	if curData == nil {
+		return "", fmt.Errorf("timer %q not found", timerID)
+	}
+
+	nowRFC := now.UTC().Format(time.RFC3339)
+	curStatus := strings.ToLower(strings.TrimSpace(textValue(curData, "status")))
+	patch := map[string]any{}
+
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "start":
+		if curStatus == "" || curStatus == "idle" {
+			handsOn, span, _, pRef, _ := resolveTimerBudget(doc, curData)
+			if pRef != "" {
+				mode := strings.ToLower(strings.TrimSpace(textValue(curData, "mode")))
+				if mode == "window" && span > 0 {
+					patch["offset"] = map[string]any{"value": span, "unit": "s", "ref": pRef}
+				} else if handsOn > 0 {
+					patch["duration"] = map[string]any{"value": handsOn, "unit": "s", "ref": pRef}
+				}
+			}
+		}
+		patch["status"] = "running"
+		patch["started_at"] = nowRFC
+	case "pause":
+		elapsed := int(numOrZero(curData["elapsed_sec"]))
+		if sa := textValue(curData, "started_at"); sa != "" {
+			if started, pErr := time.Parse(time.RFC3339, sa); pErr == nil {
+				delta := int(now.Sub(started).Seconds())
+				if delta > 0 {
+					elapsed += delta
+				}
+			}
+		}
+		patch["status"] = "paused"
+		patch["elapsed_sec"] = elapsed
+	case "complete":
+		elapsed := int(numOrZero(curData["elapsed_sec"]))
+		if curStatus == "running" {
+			if sa := textValue(curData, "started_at"); sa != "" {
+				if started, pErr := time.Parse(time.RFC3339, sa); pErr == nil {
+					delta := int(now.Sub(started).Seconds())
+					if delta > 0 {
+						elapsed += delta
+					}
+				}
+			}
+			patch["elapsed_sec"] = elapsed
+		}
+		patch["status"] = "completed"
+		patch["completed_at"] = nowRFC
+	default:
+		return source, nil
+	}
+
+	if topLevelModID != "" {
+		return doc.UpdateModule(topLevelModID, patch)
+	}
+	return UpdateStepBlockInSource(source, stepID, timerID, patch)
 }

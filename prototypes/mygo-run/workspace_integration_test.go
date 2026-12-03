@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -243,5 +244,195 @@ stage: "in_progress"
 	}
 	if activeTab == nil || activeTab.FilePath != entry.RelPath || activeTab.Mode != shell.ModeEdit {
 		t.Fatalf("expected active tab %q in ModeEdit, got %+v", entry.RelPath, activeTab)
+	}
+}
+
+func TestHardeningSaveFailureInjectionDoesNotPolluteIndexOrMemory(t *testing.T) {
+	vRoot := t.TempDir()
+	sh := &shell.Shell{TodayDate: "2026-12-03", SelectedDate: "2026-12-03"}
+	a := &app{shell: sh}
+	a.installCrashGuard()
+	if err := a.initVaultWorkspace(vRoot); err != nil {
+		t.Fatalf("initVaultWorkspace: %v", err)
+	}
+	a.wireRecoveryHost()
+
+	src := `---
+asterml: "2.1"
+title: 保存失败注入测试
+scheduled_date: "2026-12-03"
+start_time: "09:00"
+stage: "planned"
+---
+
+#@ 步骤一 {#s1}
+- [ ] 配制样本
+`
+	entry, err := a.vault.CreateExperiment("Proj", "保存失败注入测试", "2026-12-03", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.refreshVaultTreeAndCalendar()
+
+	ld, err := a.docStore.Open(entry.RelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origSource := ld.Source
+
+	// Pin snapshot first so only disk write of the target .asterml fails
+	if _, err := a.ensureExecutionStartedAndPinned(entry.RelPath, ld.Source); err != nil {
+		t.Fatal(err)
+	}
+
+	// Replace target .asterml file with a directory to force atomic write failure on Windows & Unix
+	absTarget := a.vault.AbsPath(entry.RelPath)
+	if err := os.Remove(absTarget); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(absTarget, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := a.appendStepObservation(entry.RelPath, "s1", "observation", "不应污染内存与索引"); err == nil {
+		t.Fatalf("expected appendStepObservation to fail when disk write fails")
+	}
+	if ld.Source != origSource {
+		t.Fatalf("LiveDocument.Source mutated despite disk write failure")
+	}
+	if hits := a.vaultIndex.SearchFullText("不应污染内存与索引", 5); len(hits) != 0 {
+		t.Fatalf("VaultIndex polluted despite disk write failure: %+v", hits)
+	}
+	if err := a.rescheduleExperiment(entry.RelPath, "2026-12-09", "11:00"); err == nil {
+		t.Fatalf("expected rescheduleExperiment to fail when disk write fails")
+	}
+	if doc, ok := a.vaultIndex.DocByRelPath(entry.RelPath); !ok || doc.Date != "2026-12-03" {
+		t.Fatalf("VaultIndex date mutated despite reschedule write failure: %+v", doc)
+	}
+}
+
+func TestHardeningPlanFreezeFailureBlocksExecutionTransition(t *testing.T) {
+	vRoot := t.TempDir()
+	sh := &shell.Shell{TodayDate: "2026-12-03", SelectedDate: "2026-12-03"}
+	a := &app{shell: sh}
+	a.installCrashGuard()
+	if err := a.initVaultWorkspace(vRoot); err != nil {
+		t.Fatalf("initVaultWorkspace: %v", err)
+	}
+	a.wireRecoveryHost()
+
+	src := `---
+asterml: "2.1"
+title: 冻结失败阻塞测试
+scheduled_date: "2026-12-03"
+stage: "planned"
+---
+
+#@ 步骤一 {#s1}
+- [ ] 配制样本
+`
+	entry, err := a.vault.CreateExperiment("Proj", "冻结失败阻塞测试", "2026-12-03", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Sabotage .asterlab/history with a regular file so snapshotDocFile fails
+	histPath := filepath.Join(vRoot, ".asterlab", "history")
+	_ = os.RemoveAll(histPath)
+	if err := os.WriteFile(histPath, []byte("not-a-dir"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := a.appendStepObservation(entry.RelPath, "s1", "observation", "冻结失败不应写入"); err == nil {
+		t.Fatalf("expected appendStepObservation to fail when plan freeze fails")
+	}
+	raw, _ := os.ReadFile(a.vault.AbsPath(entry.RelPath))
+	fm, _, _ := asterdoc.ScanFrontmatter(string(raw))
+	if fm.Stage != "planned" || fm.PlanSnapshot != "" {
+		t.Fatalf("experiment silently entered execution despite snapshot failure: %+v", fm)
+	}
+}
+
+func TestHardeningRealTimerLifecycleRestartRecovery(t *testing.T) {
+	vRoot := t.TempDir()
+	sh := &shell.Shell{TodayDate: "2026-12-03", SelectedDate: "2026-12-03"}
+	a := &app{shell: sh}
+	a.installCrashGuard()
+	if err := a.initVaultWorkspace(vRoot); err != nil {
+		t.Fatalf("initVaultWorkspace: %v", err)
+	}
+	a.wireRecoveryHost()
+
+	src := `---
+asterml: "2.1"
+title: 真实 Timer 重启恢复测试
+scheduled_date: "2026-12-03"
+stage: "planned"
+---
+
+` + "```asterlab\n" + `id: p-1
+kind: param_table
+schema: 1
+rows:
+  - key: mix_min
+    label: 混匀
+    value: 30
+    unit: min
+` + "```\n\n" + `#@ 混匀步骤 {#step_mix}
+- [ ] 执行混匀
+
+` + "```asterlab\n" + `id: tm-1
+kind: timer
+schema: 1
+mode: countdown
+title: 混匀倒计时
+duration:
+  value: 10
+  unit: min
+  ref: "@param.mix_min"
+` + "```\n"
+
+	entry, err := a.vault.CreateExperiment("Proj", "真实 Timer 重启恢复测试", "2026-12-03", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ld, err := a.docStore.Open(entry.RelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timerID := ""
+	if ld.Parsed != nil {
+		for _, m := range ld.Parsed.Modules {
+			if m.Kind == "timer" {
+				timerID = m.ID
+				break
+			}
+		}
+	}
+	if timerID == "" {
+		t.Fatalf("expected timer module in parsed document")
+	}
+	base, err := a.ensureExecutionStartedAndPinned(entry.RelPath, ld.Source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := asterdoc.ApplyTimerActionInSource(base, "", timerID, "start", time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.commitDocumentEdit(entry.RelPath, next, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fresh app restart
+	sh2 := &shell.Shell{TodayDate: "2026-12-03", SelectedDate: "2026-12-03"}
+	a2 := &app{shell: sh2}
+	a2.installCrashGuard()
+	if err := a2.initVaultWorkspace(vRoot); err != nil {
+		t.Fatal(err)
+	}
+	timers := a2.vaultIndex.ActiveTimers()
+	if len(timers) != 1 || timers[0].PlannedSec != 1800 || timers[0].Status != "running" {
+		t.Fatalf("expected running 1800s timer after restart, got %+v", timers)
 	}
 }

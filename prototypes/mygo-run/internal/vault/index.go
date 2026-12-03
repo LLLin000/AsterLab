@@ -14,7 +14,15 @@ import (
 	"asterlab-mygo-prototype/internal/asterdoc"
 )
 
-const IndexCacheFile = "cache/index.json"
+const (
+	IndexCacheFile          = "cache/index.json"
+	IndexCacheSchemaVersion = 2
+)
+
+type indexCacheFile struct {
+	SchemaVersion int                   `json:"schemaVersion"`
+	Docs          map[string]IndexedDoc `json:"docs"`
+}
 
 // IndexedDoc holds cached Obsidian-MetadataCache-equivalent metadata for one `.asterml` file.
 type IndexedDoc struct {
@@ -197,19 +205,24 @@ func (idx *VaultIndex) loadCache() {
 	if err != nil {
 		return
 	}
-	var cached map[string]IndexedDoc
-	if json.Unmarshal(raw, &cached) == nil && cached != nil {
+	var env indexCacheFile
+	if json.Unmarshal(raw, &env) == nil && env.SchemaVersion == IndexCacheSchemaVersion && env.Docs != nil {
 		idx.mu.Lock()
-		idx.docs = cached
+		idx.docs = env.Docs
 		idx.mu.Unlock()
 	}
+	// Legacy bare-map caches (v0.1.16) or mismatched schema versions are intentionally
+	// discarded so Refresh() re-indexes all files with modern AsterML semantics.
 }
 
 func (idx *VaultIndex) saveCacheLocked() {
 	if idx == nil || idx.vault == nil {
 		return
 	}
-	data, err := json.Marshal(idx.docs)
+	data, err := json.Marshal(indexCacheFile{
+		SchemaVersion: IndexCacheSchemaVersion,
+		Docs:          idx.docs,
+	})
 	if err != nil {
 		return
 	}
@@ -815,6 +828,45 @@ func (idx *VaultIndex) docsUsingResource(code string, cage bool) []DocRef {
 	return out
 }
 
+// SelectResumeStepFromSummaries chooses the canonical resume step ID using
+// asterdoc.SelectResumeStep so Calendar, TodayAgenda, and VaultTree share one rule (P1-04).
+func SelectResumeStepFromSummaries(summaries []IndexedStepSummary, now time.Time) string {
+	if len(summaries) == 0 {
+		return ""
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	loc := now.Location()
+	proj := asterdoc.ScheduleProjection{
+		Steps: make([]asterdoc.ScheduledStep, 0, len(summaries)),
+	}
+	for _, ss := range summaries {
+		planned, _ := parseRFC3339Local(ss.PlannedAtRFC, loc)
+		forecast, _ := parseRFC3339Local(ss.ForecastAtRFC, loc)
+		actual, _ := parseRFC3339Local(ss.ActualAtRFC, loc)
+		proj.Steps = append(proj.Steps, asterdoc.ScheduledStep{
+			StepID:          ss.StepID,
+			Number:          ss.Number,
+			Title:           ss.Title,
+			ActionKind:      asterdoc.ActionKind(ss.ActionKind),
+			TimeConstraint:  asterdoc.TimeConstraintKind(ss.TimeConstraint),
+			Status:          asterdoc.StepStatus(ss.Status),
+			PlannedAt:       planned,
+			ForecastAt:      forecast,
+			ActualAt:        actual,
+			ChecksDone:      ss.ChecksDone,
+			ChecksTotal:     ss.ChecksTotal,
+			HasRunningTimer: ss.HasRunningTimer,
+			RunningTimerID:  ss.RunningTimerID,
+		})
+	}
+	if chosen := asterdoc.SelectResumeStep(proj, now); chosen != nil {
+		return chosen.StepID
+	}
+	return ""
+}
+
 // TodayAgenda projects all non-template indexed documents into the 4-section
 // Today Agenda purely in memory (zero disk I/O or file re-parsing).
 func (idx *VaultIndex) TodayAgenda(now time.Time) TodayAgendaProjection {
@@ -845,13 +897,7 @@ func (idx *VaultIndex) TodayAgenda(now time.Time) TodayAgendaProjection {
 		if d.Status == "completed" {
 			continue
 		}
-		resumeStepID := ""
-		for _, ss := range d.StepSummaries {
-			if ss.Status != string(asterdoc.StepCompleted) && ss.Status != string(asterdoc.StepSkipped) && ss.ActionKind != string(asterdoc.ActionWait) {
-				resumeStepID = ss.StepID
-				break
-			}
-		}
+		resumeStepID := SelectResumeStepFromSummaries(d.StepSummaries, now)
 
 		matchedAnyBucket := false
 		for _, ss := range d.StepSummaries {

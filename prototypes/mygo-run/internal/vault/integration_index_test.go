@@ -1,11 +1,15 @@
 package vault
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"asterlab-mygo-prototype/internal/asterdoc"
 )
 
 func TestVaultIndexConsumesSciGraphModernTimersPantryAndObservations(t *testing.T) {
@@ -187,5 +191,132 @@ stage: "in_progress"
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		idx.UpsertSource(rel, fmt.Sprintf("%s\n> [!obs] 09:20 · #%d\n", src, i))
+	}
+}
+
+func TestVaultIndexInvalidatesLegacyV0116CacheWithoutSchemaVersion(t *testing.T) {
+	v, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := `---
+asterml: "2.1"
+title: 现代语义实验
+scheduled_date: "2026-12-03"
+stage: "in_progress"
+---
+
+#@ 步骤一 {#s1}
+使用 @pantry.VAN-01
+`
+	rel := "2026/modern.asterml"
+	if err := os.MkdirAll(filepath.Dir(v.AbsPath(rel)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(v.AbsPath(rel), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := os.Stat(v.AbsPath(rel))
+
+	// Write a legacy v0.1.16 bare-map cache with matching ModTime & Size but missing PantryCodes/StepSummaries
+	legacyCache := map[string]IndexedDoc{
+		rel: {
+			RelPath:     rel,
+			Title:       "现代语义实验",
+			ModTimeUnix: info.ModTime().UnixNano(),
+			Size:        info.Size(),
+		},
+	}
+	raw, _ := json.Marshal(legacyCache)
+	_ = os.MkdirAll(filepath.Dir(v.systemPath(filepath.FromSlash(IndexCacheFile))), 0o755)
+	_ = os.WriteFile(v.systemPath(filepath.FromSlash(IndexCacheFile)), raw, 0o644)
+
+	idx := NewVaultIndex(v)
+	if err := idx.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if got := idx.DocsUsingPantry("VAN-01"); len(got) != 1 || got[0].RelPath != rel {
+		t.Fatalf("expected legacy cache invalidation & re-index for VAN-01, got %+v", got)
+	}
+}
+
+func TestTodayAgendaUsesUnifiedSelectResumeStepForStep03EdgeCase(t *testing.T) {
+	v, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := `---
+asterml: "2.1"
+title: 统一落点测试
+scheduled_date: "2026-12-02"
+start_time: "09:00"
+stage: "in_progress"
+---
+
+#@ 明天才整理 {#step_01 after=t0+48h}
+- [ ] 汇总数据
+
+#@ 被动等待 {#step_02 wait}
+` + "```asterlab\n" + `id: tm-wait
+kind: timer
+schema: 1
+mode: countdown
+title: 平衡
+status: running
+started_at: "2026-12-02T09:00:00Z"
+duration:
+  value: 24
+  unit: h
+` + "```\n\n" + `#@ 今日主动检测 {#step_03 after=t0+24h}
+- [ ] 上机检测
+`
+	rel := "2026/resume.asterml"
+	_ = os.MkdirAll(filepath.Dir(v.AbsPath(rel)), 0o755)
+	_ = os.WriteFile(v.AbsPath(rel), []byte(src), 0o644)
+
+	idx := NewVaultIndex(v)
+	if err := idx.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.Local)
+	agenda := idx.TodayAgenda(now)
+	if len(agenda.TodayActions) != 1 || agenda.TodayActions[0].ResumeStepID != "step_03" {
+		t.Fatalf("expected TodayAgenda ResumeStepID=step_03, got %+v", agenda.TodayActions)
+	}
+}
+
+func TestDuplicateFileClearsExecutionStateAndSetsRepeatOf(t *testing.T) {
+	v, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := `---
+asterml: "2.1"
+title: 原实验
+scheduled_date: "2026-12-01"
+stage: "completed"
+plan_snapshot: "hash123"
+---
+
+#@ 步骤一 {#s1 status=completed}
+- [x] 已完成动作
+> [!obs] 12-01 09:30 · 原始观察
+`
+	entry, err := v.CreateExperiment("Proj", "原实验", "2026-12-01", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dup, err := v.DuplicateFile(entry.RelPath, "2026-12-12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dupBytes, _ := os.ReadFile(v.AbsPath(dup.RelPath))
+	dupStr := string(dupBytes)
+	if strings.Contains(dupStr, "plan_snapshot") || strings.Contains(dupStr, "原始观察") || strings.Contains(dupStr, "- [x]") {
+		t.Fatalf("DuplicateFile inherited execution artifacts:\n%s", dupStr)
+	}
+	fm, _, _ := asterdoc.ScanFrontmatter(dupStr)
+	if fm.Stage != "planned" || fm.RepeatOf == "" {
+		t.Fatalf("expected planned stage and repeat_of provenance, got %+v", fm)
 	}
 }

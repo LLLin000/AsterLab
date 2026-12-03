@@ -225,18 +225,9 @@ func (a *app) renderVaultTabContent(c *ui.Context, pane *shell.PaneNode, tab she
 		if next == ld.Source {
 			return
 		}
-		a.stageEmergencyDraft(tab.FilePath, next, 0)
-		_ = ld.ApplyEdit(next)
-		ld.NotifySaved(a.vault, false)
-		_, _, _ = a.snapshotDocFile(tab.FilePath, "edit", false)
-		if a.vaultIndex != nil {
-			a.vaultIndex.UpsertSource(tab.FilePath, ld.Source)
+		if err := a.commitDocumentEdit(tab.FilePath, next, true); err != nil {
+			return
 		}
-		if a.liveEditorSynced != nil {
-			a.liveEditorSynced[tab.FilePath] = strings.ReplaceAll(ld.Source, "\r\n", "\n")
-		}
-		a.lastCompanionKey = ""
-		a.refreshVaultTreeAndCalendar()
 		a.syncActiveDocCompanionState(tab.FilePath, ld.Source, ld.Parsed)
 	}
 
@@ -715,23 +706,33 @@ func (a *app) renderVaultTabContent(c *ui.Context, pane *shell.PaneNode, tab she
 		v.OnChange = func(nextSrc string) {
 			if v.LabMode && nextSrc != ld.Source {
 				// Pin original pre-mutation source and promote stage on first real Lab action.
-				fm, _, _ := asterdoc.ScanFrontmatter(ld.Source)
-				if strings.TrimSpace(fm.PlanSnapshot) == "" {
-					if snap, _, sErr := a.snapshotDocFile(tab.FilePath, "plan_freeze", true); sErr == nil && snap.SHA256 != "" {
-						nextSrc = asterdoc.SetFrontmatterPlanSnapshot(nextSrc, snap.SHA256)
+				base, err := a.ensureExecutionStartedAndPinned(tab.FilePath, ld.Source)
+				if err != nil {
+					if a.shell != nil {
+						a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
 					}
+					return
 				}
-				if fm.Stage == "" || fm.Stage == "planned" {
-					nextSrc = asterdoc.SetFrontmatterMetadata(nextSrc, "", fm.ScheduledDate, "in_progress")
+				baseFM, _, _ := asterdoc.ScanFrontmatter(base)
+				curFM, _, _ := asterdoc.ScanFrontmatter(nextSrc)
+				if strings.TrimSpace(curFM.PlanSnapshot) == "" && strings.TrimSpace(baseFM.PlanSnapshot) != "" {
+					nextSrc = asterdoc.SetFrontmatterPlanSnapshot(nextSrc, baseFM.PlanSnapshot)
+				}
+				if (curFM.Stage == "" || curFM.Stage == "planned") && baseFM.Stage == "in_progress" {
+					nextSrc = asterdoc.SetFrontmatterMetadata(nextSrc, "", curFM.ScheduledDate, "in_progress")
 				}
 			}
 			applyLiveSource(nextSrc)
 		}
 		v.OnAppendStepObservation = func(stepID, kind, content string) {
-			_ = a.appendStepObservation(tab.FilePath, stepID, kind, content)
+			if err := a.appendStepObservation(tab.FilePath, stepID, kind, content); err != nil && a.shell != nil {
+				a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "记录观察失败：" + err.Error()})
+			}
 		}
 		v.OnSetStepStatus = func(stepID string, status asterdoc.StepStatus) {
-			_ = a.setStepStatus(tab.FilePath, stepID, status)
+			if err := a.setStepStatus(tab.FilePath, stepID, status); err != nil && a.shell != nil {
+				a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "更新步骤状态失败：" + err.Error()})
+			}
 		}
 		v.OnInsertStepBlock = func(stepID string, afterIdx int, block map[string]any) {
 			if next, err := asterdoc.InsertStepBlockInSource(ld.Source, stepID, afterIdx, block); err == nil {
@@ -927,51 +928,21 @@ func (a *app) renderVaultTabContent(c *ui.Context, pane *shell.PaneNode, tab she
 			}
 		}
 		v.OnTimerAction = func(stepID, blockID, action string) {
-			var curProps map[string]any
-			if ld.Parsed != nil {
-				for _, m := range ld.Parsed.Modules {
-					if m.Kind == "step" && m.ID == stepID {
-						if blks, ok := m.Data["blocks"].([]any); ok {
-							for _, raw := range blks {
-								if bm, ok := raw.(map[string]any); ok && fmt.Sprint(bm["id"]) == blockID {
-									curProps = bm
-									break
-								}
-							}
-						}
-					}
+			base, err := a.ensureExecutionStartedAndPinned(tab.FilePath, ld.Source)
+			if err != nil {
+				if a.shell != nil {
+					a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
 				}
+				return
 			}
-			nowRFC := time.Now().UTC().Format(time.RFC3339)
-			patch := map[string]any{}
-			switch action {
-			case "start":
-				patch["status"] = "running"
-				patch["started_at"] = nowRFC
-			case "pause":
-				elapsed := 0
-				if curProps != nil {
-					if n, ok := curProps["elapsed_sec"].(int); ok {
-						elapsed = n
-					}
-					if sa, _ := curProps["started_at"].(string); sa != "" {
-						if started, err := time.Parse(time.RFC3339, sa); err == nil {
-							elapsed += int(time.Since(started).Seconds())
-						}
-					}
+			next, err := asterdoc.ApplyTimerActionInSource(base, stepID, blockID, action, time.Now())
+			if err != nil {
+				if a.shell != nil {
+					a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "计时操作失败：" + err.Error()})
 				}
-				patch["status"] = "paused"
-				patch["elapsed_sec"] = elapsed
-			case "complete":
-				patch["status"] = "completed"
-				patch["completed_at"] = nowRFC
+				return
 			}
-			if len(patch) > 0 {
-				base := a.ensureExecutionStartedAndPinned(tab.FilePath, ld.Source)
-				if next, err := asterdoc.UpdateStepBlockInSource(base, stepID, blockID, patch); err == nil {
-					applyLiveSource(next)
-				}
-			}
+			applyLiveSource(next)
 		}
 
 		// Sync unified Document Outline (plain chapters + orthogonal nested steps)
@@ -2586,26 +2557,17 @@ func (a *app) renderPlanVsActualReviewView(
 	applyLiveSource func(string),
 ) {
 	now := time.Now()
-	actualProj := asterdoc.ProjectSchedule(ld.Parsed, nil, now)
-
 	fm, _, _ := asterdoc.ScanFrontmatter(ld.Source)
-	var planProj *asterdoc.ScheduleProjection
-	hasPinnedPlan := false
+	var pinnedPlanDoc *asterdoc.Document
 	if strings.TrimSpace(fm.PlanSnapshot) != "" {
 		if snapSrc, ok := a.loadPinnedPlanSnapshot(tab.FilePath, fm.PlanSnapshot); ok {
 			if pDoc, err := asterdoc.Parse(snapSrc); err == nil {
-				pp := asterdoc.ProjectSchedule(pDoc, nil, now)
-				planProj = &pp
-				hasPinnedPlan = true
+				pinnedPlanDoc = pDoc
 			}
 		}
 	}
-	planByStep := map[string]asterdoc.ScheduledStep{}
-	if planProj != nil {
-		for _, ps := range planProj.Steps {
-			planByStep[ps.StepID] = ps
-		}
-	}
+	rev := asterdoc.BuildPlanVsActualReview(ld.Parsed, pinnedPlanDoc, fm.PlanSnapshot, now)
+	actualProj := rev.ActualProj
 
 	ui.Scroll(c.Key("review-scroll:"+tab.ID)).Fill().Children(func() {
 		ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
@@ -2616,10 +2578,13 @@ func (a *app) renderPlanVsActualReviewView(
 					ui.Column(c).Grow(1).MinWidth(0).Gap(float32(tok.Spacing4)).Children(func() {
 						ui.Text(c, docTitle).FontSize(float32(tok.TextPage)).Bold().TextColor(tok.Text)
 						meta := "计划 vs 实际回顾"
-						if hasPinnedPlan {
+						switch rev.SnapshotState {
+						case asterdoc.PlanSnapshotLocked:
 							meta += " · 原计划快照已锁定"
-						} else {
-							meta += " · 尚未触发执行冻结"
+						case asterdoc.PlanSnapshotMissing:
+							meta += " · 原计划快照缺失（无法对照初始计划）"
+						default:
+							meta += " · 尚未触发执行冻结（原计划不可用）"
 						}
 						ui.Text(c, meta).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
 					})
@@ -2637,20 +2602,29 @@ func (a *app) renderPlanVsActualReviewView(
 					}
 				})
 
-				// 2. Summary Strip
+				if rev.SnapshotState == asterdoc.PlanSnapshotMissing {
+					kit.InlineBanner(c, tok, lucide.TriangleAlert(), kit.BannerWarning,
+						"原计划快照缺失或损坏，以下仅展示当前方案与实际执行记录，不能替代初始计划对照。", "", nil)
+				}
+
+				// 2. Summary Strip (strictly separates Original Planned Start vs Current Planned Start vs Actual)
 				doneSteps := 0
 				for _, st := range actualProj.Steps {
 					if st.Status == asterdoc.StepCompleted {
 						doneSteps++
 					}
 				}
-				plannedStartStr := "未排期"
-				if !actualProj.PlannedStart.IsZero() {
-					plannedStartStr = actualProj.PlannedStart.Format("2006-01-02 15:04")
+				origStartStr := "原计划不可用"
+				if rev.SnapshotState == asterdoc.PlanSnapshotLocked {
+					if !rev.OriginalPlannedStart.IsZero() {
+						origStartStr = rev.OriginalPlannedStart.Format("2006-01-02 15:04")
+					} else {
+						origStartStr = "未排期"
+					}
 				}
 				actualStartStr := "尚未开始"
-				if !actualProj.ActualStart.IsZero() {
-					actualStartStr = actualProj.ActualStart.Format("2006-01-02 15:04")
+				if !rev.ActualStart.IsZero() {
+					actualStartStr = rev.ActualStart.Format("2006-01-02 15:04")
 				}
 				ui.Row(c).FillWidth().Wrap().Padding(float32(tok.Spacing12), float32(tok.Spacing16)).
 					Radius(float32(tok.PanelRadius)).Background(tok.Surface).Border(1, tok.Border).
@@ -2661,43 +2635,64 @@ func (a *app) renderPlanVsActualReviewView(
 							ui.Text(c, val).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).FontFeatures("tnum")
 						})
 					}
-					renderMetric("计划开始", plannedStartStr)
+					renderMetric("原计划开始", origStartStr)
+					if !rev.CurrentPlannedStart.IsZero() && !rev.CurrentPlannedStart.Equal(rev.OriginalPlannedStart) {
+						renderMetric("当前排期", rev.CurrentPlannedStart.Format("2006-01-02 15:04"))
+					}
 					renderMetric("实际开始", actualStartStr)
 					renderMetric("步骤完成", fmt.Sprintf("%d / %d", doneSteps, len(actualProj.Steps)))
 					renderMetric("现场观察", fmt.Sprintf("%d 条", len(actualProj.Observations)))
 				})
 
-				// 3. Step-by-Step Plan vs Actual Comparison
-				for _, st := range actualProj.Steps {
+				// 3. Step-by-Step Plan vs Actual Comparison (including renamed, added, deleted steps)
+				for _, st := range rev.Steps {
 					st := st
 					ui.Column(c.Key("rev-step:"+st.StepID)).FillWidth().
 						Padding(float32(tok.Spacing12), float32(tok.Spacing16)).
 						Radius(float32(tok.PanelRadius)).Background(tok.Surface).Border(1, tok.Border).
 						Gap(float32(tok.Spacing8)).Children(func() {
 						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-							ui.Text(c, st.Number+" "+st.Title).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
-							stLbl := "待执行"
-							stTone := components.BadgeNeutral
-							switch st.Status {
-							case asterdoc.StepCompleted:
-								stLbl, stTone = "已完成", components.BadgeSuccess
-							case asterdoc.StepInProgress:
-								stLbl, stTone = "进行中", components.BadgeAccent
-							case asterdoc.StepSkipped:
-								stLbl, stTone = "已跳过", components.BadgeWarning
+							titleTxt := st.Number + " " + st.Title
+							if st.Renamed && st.OriginalTitle != "" {
+								titleTxt += fmt.Sprintf("（原名：%s）", st.OriginalTitle)
 							}
-							components.Badge(c, stLbl, components.BadgeOptions{Tone: stTone})
+							ui.Text(c, titleTxt).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
+							if st.DeletedFromCurrent {
+								components.Badge(c, "原计划已删除", components.BadgeOptions{Tone: components.BadgeWarning})
+							} else {
+								if st.AddedAfterFreeze {
+									components.Badge(c, "执行中新增", components.BadgeOptions{Tone: components.BadgeNeutral})
+								}
+								stLbl := "待执行"
+								stTone := components.BadgeNeutral
+								switch st.Status {
+								case asterdoc.StepCompleted:
+									stLbl, stTone = "已完成", components.BadgeSuccess
+								case asterdoc.StepInProgress:
+									stLbl, stTone = "进行中", components.BadgeAccent
+								case asterdoc.StepSkipped:
+									stLbl, stTone = "已跳过", components.BadgeWarning
+								}
+								components.Badge(c, stLbl, components.BadgeOptions{Tone: stTone})
+							}
 						})
 
-						// Planned vs Actual timestamps
-						planTime := "未排期"
-						if ps, ok := planByStep[st.StepID]; ok && !ps.PlannedAt.IsZero() {
-							planTime = ps.PlannedAt.Format("01-02 15:04")
-						} else if !st.PlannedAt.IsZero() {
-							planTime = st.PlannedAt.Format("01-02 15:04")
+						// Planned vs Actual timestamps (never substitutes current plan for missing baseline)
+						planTime := "原计划不可用"
+						switch {
+						case rev.SnapshotState != asterdoc.PlanSnapshotLocked:
+							planTime = "原计划不可用"
+						case st.AddedAfterFreeze:
+							planTime = "执行中新增步骤"
+						case st.HasOriginal && !st.OriginalPlannedAt.IsZero():
+							planTime = st.OriginalPlannedAt.Format("01-02 15:04")
+						case st.HasOriginal:
+							planTime = "未排期"
 						}
 						actTime := "未记录"
-						if !st.ActualAt.IsZero() {
+						if st.DeletedFromCurrent {
+							actTime = "已在当前方案中删除"
+						} else if !st.ActualAt.IsZero() {
 							actTime = st.ActualAt.Format("01-02 15:04")
 						} else if !st.ForecastAt.IsZero() {
 							actTime = "预计 " + st.ForecastAt.Format("01-02 15:04")

@@ -602,11 +602,15 @@ func (v *Vault) DuplicateFile(relPath, targetDateYMD string) (FileEntry, error) 
 	base := strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs))
 	nextAbs := v.uniqueAsterMLPath(dirAbs, base)
 	newTitle := strings.TrimSuffix(filepath.Base(nextAbs), filepath.Ext(nextAbs))
-	src := string(rawBytes)
-	if strings.TrimSpace(targetDateYMD) != "" {
-		src = asterdoc.SetFrontmatterMetadata(src, newTitle, targetDateYMD, "planned")
-	} else {
-		src = asterdoc.SetFrontmatterMetadata(src, newTitle, "", "planned")
+	repeatOf := strings.TrimSuffix(filepath.ToSlash(relPath), filepath.Ext(relPath))
+	src, prepErr := asterdoc.PrepareRepeatExperiment(string(rawBytes), newTitle, strings.TrimSpace(targetDateYMD), repeatOf)
+	if prepErr != nil {
+		src = string(rawBytes)
+		if strings.TrimSpace(targetDateYMD) != "" {
+			src = asterdoc.SetFrontmatterMetadata(src, newTitle, targetDateYMD, "planned")
+		} else {
+			src = asterdoc.SetFrontmatterMetadata(src, newTitle, "", "planned")
+		}
 	}
 	if err := asterdoc.WriteFileAtomic(nextAbs, []byte(src)); err != nil {
 		return FileEntry{}, err
