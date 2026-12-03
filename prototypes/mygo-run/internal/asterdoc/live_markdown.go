@@ -583,21 +583,25 @@ func computeLivePreviewDecorationsFull(
 					Interactive: calloutHooks != nil && calloutHooks.onToggleFold != nil,
 					Content: func(c *ui.Context, e ui.Element, r editor.Replacement) {
 						e.Row().AlignItems(ui.Center).Padding(0, float32(tok.Spacing4), 0, 0).Gap(float32(tok.Spacing4)).Children(func() {
-							ui.Box(c).Width(3).Height(float32(tok.Spacing24)-4).Radius(float32(tok.PillRadius)).Background(col)
+							ui.Box(c).Width(2).Height(float32(tok.Spacing24)-4).Radius(float32(tok.PillRadius)).Background(col)
+							labelCol := tok.TextMuted
+							if activeCalloutTone == "warning" || activeCalloutTone == "danger" {
+								labelCol = col
+							}
 							pillBtn := ui.ButtonBase(c.Key("callout-fold:"+calloutKey)).
 								Height(float32(tok.Spacing24)-4).
-								Padding(0, float32(tok.Spacing8)).
+								Padding(0, float32(tok.Spacing4)).
 								Radius(float32(tok.ControlRadius)).
-								Background(col.Alpha(0.14)).
+								Background(ui.Transparent).
 								Label(label)
 							if pillBtn.Hovered() {
-								pillBtn.Background(col.Alpha(0.22))
+								pillBtn.Background(col.Alpha(0.10))
 							}
 							pillBtn.Children(func() {
 								ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-									ui.Icon(c, chevIcon).Size(float32(tok.Spacing12), float32(tok.Spacing12)).TextColor(col)
-									ui.Icon(c, icon).Size(float32(tok.Spacing12), float32(tok.Spacing12)).TextColor(col)
-									ui.Text(c, label).FontSize(float32(tok.TextMeta)).Bold().TextColor(col).SingleLine()
+									ui.Icon(c, chevIcon).Size(float32(tok.Spacing12), float32(tok.Spacing12)).TextColor(labelCol)
+									ui.Icon(c, icon).Size(float32(tok.Spacing12), float32(tok.Spacing12)).TextColor(labelCol)
+									ui.Text(c, label).FontSize(float32(tok.TextMeta)).Bold().TextColor(labelCol).SingleLine()
 								})
 							})
 							if pillBtn.Clicked() && calloutHooks != nil && calloutHooks.onToggleFold != nil {
@@ -963,8 +967,9 @@ func computeLivePreviewDecorationsFull(
 					kind := lineText[m[2]:m[3]]
 					ref := lineText[m[4]:m[5]]
 					res := resolveInlineSciRef(doc, sciGraph, kind, ref, useDark)
-					hasIconOrDot := res.Kind == "calc" || res.Kind == "timer" || res.HasColorDot || !res.Found
-					pillW := estimateInlinePillWidth(res.Text, float32(tok.TextMeta), hasIconOrDot) + float32(tok.Spacing8)
+					isTimerControl := res.Kind == "timer" && res.Found && !res.IsDeviated
+					isWarnPill := !res.Found || res.IsDeviated
+					pillW := estimateInlineSciRefWidth(res, float32(tok.TextData), tok)
 					resCap := res
 					matchOff := lineStart + m[0]
 					repls = append(repls, editor.Replacement{
@@ -975,18 +980,34 @@ func computeLivePreviewDecorationsFull(
 						Label:       resCap.Text,
 						Content: func(c *ui.Context, e ui.Element, r editor.Replacement) {
 							e.Row().AlignItems(ui.Center).Children(func() {
-								bgCol := tok.Elevated
-								bdCol := tok.Border.Alpha(0.75)
-								fgCol := tok.Text
-								if !resCap.Found || resCap.IsDeviated {
-									bgCol = tok.WarningBg
-									bdCol = tok.Warning.Alpha(0.45)
-									fgCol = tok.WarningText
-								} else if resCap.Kind == "calc" {
-									bgCol = tok.AccentSoftBg.Alpha(0.65)
-									bdCol = tok.Accent.Alpha(0.28)
-									fgCol = tok.Accent
-								} else if resCap.Kind == "timer" {
+								key := fmt.Sprintf("sci-ref:%s:%d", resCap.Kind, matchOff)
+								if isWarnPill {
+									pill := ui.ButtonBase(c.Key(key)).
+										Padding(0, float32(tok.Spacing4)).
+										Radius(float32(tok.ControlRadius)).
+										Background(tok.WarningBg).Border(1, tok.Warning.Alpha(0.45)).
+										KeepFocus().Label(resCap.Text)
+									pill.Children(func() {
+										ui.Text(c, resCap.Text).
+											FontSize(float32(tok.TextMeta)).
+											Bold().
+											TextColor(tok.WarningText).
+											FontFeatures("tnum").
+											SingleLine()
+									})
+									if resCap.Tooltip != "" {
+										components.Tooltip(c, pill, resCap.Tooltip)
+									}
+									if pill.Clicked() && resCap.Found && onClickTarget != nil && resCap.TargetModuleID != "" {
+										onClickTarget(resCap.TargetModuleID, resCap.TargetSub)
+									}
+									return
+								}
+
+								if isTimerControl {
+									bgCol := tok.Elevated
+									bdCol := tok.Border.Alpha(0.75)
+									fgCol := tok.Text
 									switch resCap.TimerStatus {
 									case "running":
 										bgCol = tok.WarningBg
@@ -997,23 +1018,16 @@ func computeLivePreviewDecorationsFull(
 										bdCol = tok.Success.Alpha(0.45)
 										fgCol = tok.Success
 									}
-								}
-								pill := ui.ButtonBase(c.Key(fmt.Sprintf("sci-ref:%s:%d", resCap.Kind, matchOff))).
-									Padding(0, float32(tok.Spacing8)*0.75).
-									Radius(float32(tok.ControlRadius)).
-									Background(bgCol).Border(1, bdCol).
-									KeepFocus().Label(resCap.Text)
-								if pill.Hovered() && resCap.Found {
-									pill.Background(tok.SelectedRow)
-								}
-								pill.Children(func() {
-									ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-										if resCap.HasColorDot {
-											ui.Box(c).Size(float32(tok.Spacing8)*0.75, float32(tok.Spacing8)*0.75).
-												Radius(float32(tok.PillRadius)).Background(resCap.DotColor)
-										} else if resCap.Kind == "calc" && resCap.Found {
-											ui.Icon(c, lucide.Calculator()).Size(float32(tok.TextMeta), float32(tok.TextMeta)).TextColor(fgCol)
-										} else if resCap.Kind == "timer" && resCap.Found {
+									pill := ui.ButtonBase(c.Key(key)).
+										Padding(0, float32(tok.Spacing8)*0.75).
+										Radius(float32(tok.ControlRadius)).
+										Background(bgCol).Border(1, bdCol).
+										KeepFocus().Label(resCap.Text)
+									if pill.Hovered() {
+										pill.Background(tok.SelectedRow)
+									}
+									pill.Children(func() {
+										ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
 											tmIcon := lucide.Play()
 											if resCap.TimerStatus == "running" {
 												tmIcon = lucide.Pause()
@@ -1021,24 +1035,70 @@ func computeLivePreviewDecorationsFull(
 												tmIcon = lucide.Check()
 											}
 											ui.Icon(c, tmIcon).Size(float32(tok.TextMeta), float32(tok.TextMeta)).TextColor(fgCol)
+											ui.Text(c, resCap.Text).
+												FontSize(float32(tok.TextMeta)).
+												Bold().
+												TextColor(fgCol).
+												FontFeatures("tnum").
+												SingleLine()
+										})
+									})
+									if resCap.Tooltip != "" {
+										components.Tooltip(c, pill, resCap.Tooltip)
+									}
+									if pill.Clicked() {
+										if calloutHooks != nil && calloutHooks.onToggleTimer != nil {
+											calloutHooks.onToggleTimer(resCap.TargetModuleID)
+										} else if onClickTarget != nil && resCap.TargetModuleID != "" {
+											onClickTarget(resCap.TargetModuleID, resCap.TargetSub)
 										}
-										ui.Text(c, resCap.Text).
-											FontSize(float32(tok.TextMeta)).
-											Bold().
-											TextColor(fgCol).
-											FontFeatures("tnum").
-											SingleLine()
+									}
+									return
+								}
+
+								// Data/link inline refs (`param`, `calc`, `group`, `plate`):
+								// render as calm inline typography rather than boxed pills.
+								linkBtn := ui.ButtonBase(c.Key(key)).
+									Padding(0, float32(tok.Spacing4)*0.5).
+									Radius(float32(tok.ControlRadius)).
+									Background(ui.Transparent).
+									KeepFocus().Label(resCap.Text)
+								if linkBtn.Hovered() {
+									linkBtn.Background(tok.GhostHover)
+								}
+								fgCol := tok.Text
+								if resCap.Kind == "plate" {
+									fgCol = tok.Accent
+								}
+								linkBtn.Children(func() {
+									ui.Column(c).Gap(0).Children(func() {
+										ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
+											if resCap.HasColorDot {
+												dotSz := float32(tok.Spacing8) * 0.75
+												ui.Box(c).Size(dotSz, dotSz).
+													Radius(float32(tok.PillRadius)).Background(resCap.DotColor)
+											}
+											txt := ui.Text(c, resCap.Text).
+												FontSize(float32(tok.TextData)).
+												TextColor(fgCol).
+												FontFeatures("tnum").
+												SingleLine()
+											if resCap.Kind == "param" || resCap.Kind == "calc" {
+												txt.Bold()
+											}
+										})
+										if resCap.Kind == "calc" {
+											ui.Box(c).FillWidth().Height(1).Background(tok.Accent.Alpha(0.45))
+										} else if resCap.Kind == "plate" {
+											ui.Box(c).FillWidth().Height(1).Background(tok.Accent.Alpha(0.30))
+										}
 									})
 								})
 								if resCap.Tooltip != "" {
-									components.Tooltip(c, pill, resCap.Tooltip)
+									components.Tooltip(c, linkBtn, resCap.Tooltip)
 								}
-								if pill.Clicked() && resCap.Found {
-									if resCap.Kind == "timer" && calloutHooks != nil && calloutHooks.onToggleTimer != nil {
-										calloutHooks.onToggleTimer(resCap.TargetModuleID)
-									} else if onClickTarget != nil && resCap.TargetModuleID != "" {
-										onClickTarget(resCap.TargetModuleID, resCap.TargetSub)
-									}
+								if linkBtn.Clicked() && onClickTarget != nil && resCap.TargetModuleID != "" {
+									onClickTarget(resCap.TargetModuleID, resCap.TargetSub)
 								}
 							})
 						},
@@ -1295,6 +1355,10 @@ func calloutToneFromKeyword(kw string) string {
 		return "danger"
 	case "tip", "check":
 		return "tip"
+	case "obs", "observation":
+		return "obs"
+	case "dev", "deviation":
+		return "dev"
 	default:
 		return "note"
 	}
@@ -1321,6 +1385,10 @@ func calloutVisualMeta(tok theme.Tokens, tone string) (col ui.Color, icon *ui.SV
 		return tok.Danger, lucide.CircleAlert(), "警告"
 	case "tip":
 		return tok.Success, lucide.Lightbulb(), "提示"
+	case "obs":
+		return tok.Accent, lucide.Eye(), "观察"
+	case "dev":
+		return tok.Warning, lucide.TriangleAlert(), "偏离"
 	case "quote":
 		return tok.BorderStrong, lucide.Quote(), "引用"
 	default:
@@ -1378,6 +1446,27 @@ func estimateStepPillWidth(label string, fontSize float32) float32 {
 	}
 	if w < 52 {
 		w = 52
+	}
+	return w
+}
+
+func estimateInlineSciRefWidth(res resolvedInlineSciRef, fontSize float32, tok theme.Tokens) float32 {
+	if res.Kind == "timer" && res.Found && !res.IsDeviated {
+		return estimateInlinePillWidth(res.Text, float32(tok.TextMeta), true) + float32(tok.Spacing8)
+	}
+	if !res.Found || res.IsDeviated {
+		return estimateInlinePillWidth(res.Text, float32(tok.TextMeta), false) + float32(tok.Spacing4)
+	}
+	var w float32 = float32(tok.Spacing4) + 2
+	if res.HasColorDot {
+		w += float32(tok.Spacing8)*0.75 + float32(tok.Spacing4)
+	}
+	for _, r := range res.Text {
+		if r > 0x7F {
+			w += fontSize * 1.02
+		} else {
+			w += fontSize * 0.60
+		}
 	}
 	return w
 }

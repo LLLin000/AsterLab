@@ -1144,16 +1144,17 @@ func (v *View) renderUnifiedParamTable(c *ui.Context, tok theme.Tokens, moduleID
 
 			tile := ui.Column(c.Key(fmt.Sprintf("live-pt:%s:%d:%s", moduleID, idx, key))).
 				Grow(1).MinWidth(0).
-				Padding(float32(tok.Spacing8), float32(tok.Spacing12)).
+				Padding(float32(tok.Spacing8), float32(tok.Spacing4)).
 				Radius(float32(tok.ControlRadius)).
-				Background(tok.Elevated.Alpha(0.55)).
+				Background(ui.Transparent).
 				Gap(float32(tok.Spacing4))
 			if isEditingTile {
-				tile.Background(tok.Surface).Border(1, tok.Accent.Alpha(0.45))
+				tile.Background(tok.Surface).Border(1, tok.Accent.Alpha(0.45)).
+					Padding(float32(tok.Spacing8), float32(tok.Spacing8))
 			}
 			tileHover := tile.Hovered()
 			if tileHover && !isEditingTile {
-				tile.Background(tok.Elevated)
+				tile.Background(tok.GhostHover)
 			}
 
 			tile.Children(func() {
@@ -1295,13 +1296,16 @@ func (v *View) renderUnifiedParamTable(c *ui.Context, tok theme.Tokens, moduleID
 			})
 		}
 
-		ui.Column(c).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
+		ui.Column(c).FillWidth().Gap(float32(tok.Spacing4)).Children(func() {
 			for i := 0; i < len(shortIdxs); i += colsPerRow {
+				if i > 0 {
+					ui.Box(c).FillWidth().Height(1).Background(tok.BorderSubtle)
+				}
 				end := i + colsPerRow
 				if end > len(shortIdxs) {
 					end = len(shortIdxs)
 				}
-				ui.Row(c).FillWidth().AlignItems(ui.Stretch).Gap(float32(tok.Spacing8)).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Stretch).Gap(float32(tok.Spacing12)).Children(func() {
 					for j := i; j < end; j++ {
 						renderTile(shortIdxs[j])
 					}
@@ -1313,7 +1317,7 @@ func (v *View) renderUnifiedParamTable(c *ui.Context, tok theme.Tokens, moduleID
 
 			for li, idx := range longIdxs {
 				if li > 0 || len(shortIdxs) > 0 {
-					ui.Box(c).FillWidth().Height(1).Background(tok.Border.Alpha(0.4))
+					ui.Box(c).FillWidth().Height(1).Background(tok.BorderSubtle)
 				}
 				rm := rows[idx]
 				key := firstNonEmpty(textValue(rm, "key"), fmt.Sprintf("p-%d", idx))

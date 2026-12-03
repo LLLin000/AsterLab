@@ -849,11 +849,9 @@ func (v *View) renderUnifiedCalculator(c *ui.Context, tok theme.Tokens, moduleID
 				v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
 			}
 
-			// 2. VISUAL CENTER HERO FORMULA STAGE (正中 2D LaTeX 数学公式 + 高亮结果!)
+			// 2. QUIET OUTPUT SUMMARY + 2D LATEX STAGE (无嵌套外框，单主结果 vs 多输出紧凑规格条)
 			ui.Column(c).FillWidth().
-				Padding(float32(tok.Spacing16), float32(tok.Spacing16)).
-				Radius(float32(tok.PanelRadius)).
-				Background(tok.Elevated).Border(1, tok.Border).
+				Padding(float32(tok.Spacing4), 0).
 				AlignItems(ui.Center).Gap(float32(tok.Spacing12)).Children(func() {
 				if activeRowIdx >= 0 {
 					rm := rows[activeRowIdx]
@@ -861,9 +859,10 @@ func (v *View) renderUnifiedCalculator(c *ui.Context, tok theme.Tokens, moduleID
 					runit := textValue(rm, "unit")
 					formulaStr := strings.TrimSpace(textValue(rm, "formula"))
 
-					// Layer 1: Hero Output Tiles (primary bench takeaway at top) + Copy/Edit icons
+					// Layer 1: Frameless Output Summary + Copy/Edit icons
 					ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(float32(tok.Spacing8)).Children(func() {
-						ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Stretch).Gap(float32(tok.Spacing8)).Children(func() {
+						ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.End).Gap(float32(tok.Spacing16)).Children(func() {
+							singleOutput := len(formulaIdxs) == 1
 							for fPos, rIdx := range formulaIdxs {
 								fPos, rIdx := fPos, rIdx
 								fLbl := firstNonEmpty(textValue(rows[rIdx], "label"), fmt.Sprintf("结果 %d", fPos+1))
@@ -877,23 +876,28 @@ func (v *View) renderUnifiedCalculator(c *ui.Context, tok theme.Tokens, moduleID
 								}
 								isSel := fPos == activeFPos
 								tile := ui.ButtonBase(c.Key(fmt.Sprintf("calc-ftab:%s:%d", moduleID, fPos))).
-									Grow(1).MinWidth(float32(tok.Spacing48)*3.0).
-									Padding(float32(tok.Spacing8), float32(tok.Spacing12)).
+									Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
 									Radius(float32(tok.ControlRadius)).
+									Background(ui.Transparent).
 									Label("查看公式：" + fLbl)
-								if isSel {
-									tile.Background(tok.Surface).Border(1, tok.Accent.Alpha(0.55))
-								} else {
-									bg := tok.Elevated.Alpha(0.6)
-									if tile.Hovered() {
-										bg = tok.GhostHover
-									}
-									tile.Background(bg).Border(1, tok.Border.Alpha(0.75))
+								if tile.Hovered() {
+									tile.Background(tok.GhostHover)
+								}
+								valFont := float32(tok.TextData)
+								if singleOutput || isSel {
+									valFont = float32(tok.TextSection)
 								}
 								tile.Children(func() {
-									ui.Column(c).FillWidth().Gap(float32(tok.Spacing4)*0.5).Children(func() {
+									ui.Column(c).Gap(float32(tok.Spacing4)*0.5).Children(func() {
 										ui.Text(c, fLbl).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Ellipsis("…")
-										ui.Text(c, vTxt).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).FontFeatures("tnum").SingleLine().Ellipsis("…")
+										ui.Text(c, vTxt).FontSize(valFont).Bold().TextColor(tok.Text).FontFeatures("tnum").SingleLine().Ellipsis("…")
+										if !singleOutput {
+											barCol := ui.Transparent
+											if isSel {
+												barCol = tok.Accent
+											}
+											ui.Box(c).FillWidth().Height(2).Radius(float32(tok.PillRadius)).Background(barCol)
+										}
 									})
 								})
 								if tile.Clicked() {
@@ -2152,14 +2156,16 @@ func (v *View) renderUnifiedTimer(c *ui.Context, tok theme.Tokens, moduleID, tit
 						playBtn := ui.ButtonBase(c.Key("tm-play:"+moduleID)).
 							Size(playBtnSz, playBtnSz).
 							Radius(playBtnSz/2).Center().
-							Background(tok.AccentSoftBg).Border(1, tok.Accent.Alpha(0.28)).
+							Background(tok.Elevated).Border(1, tok.Border).
 							Label("启动计时")
 						theme.ApplyTactilePress(playBtn)
+						playIconCol := tok.Text
 						if playBtn.Hovered() {
-							playBtn.Background(tok.Accent.Alpha(0.20))
+							playBtn.Background(tok.AccentSoftBg).Border(1, tok.Accent.Alpha(0.35))
+							playIconCol = tok.Accent
 						}
 						playBtn.Children(func() {
-							ui.Icon(c, lucide.Play()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).TextColor(tok.Accent)
+							ui.Icon(c, lucide.Play()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).TextColor(playIconCol)
 						})
 						components.Tooltip(c, playBtn, "启动计时")
 						if playBtn.Clicked() {
@@ -2207,9 +2213,11 @@ func (v *View) renderUnifiedTimer(c *ui.Context, tok theme.Tokens, moduleID, tit
 			if editableDesign && inlineStatus == "idle" {
 				clkBtn := ui.ButtonBase(c.Key("tm-clk-btn:"+moduleID)).
 					Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)).Radius(float32(tok.ControlRadius)).
-					Background(tok.Elevated.Alpha(0.85)).Label("设置计时参数")
-				if *cfgOpen || clkBtn.Hovered() {
+					Background(ui.Transparent).Label("设置计时参数")
+				if *cfgOpen {
 					clkBtn.Background(tok.AccentSoftBg)
+				} else if clkBtn.Hovered() {
+					clkBtn.Background(tok.Elevated)
 				}
 				clkBtn.Children(func() {
 					ui.Text(c, formatClockHMS(displaySec)).FontSize(float32(tok.TextData)).Bold().
@@ -2718,7 +2726,7 @@ func (v *View) renderAttachment(c *ui.Context, data map[string]any) {
 		}
 		scopeBadge = fmt.Sprintf("按格归档 · ×%d 视野", slots)
 		if plateLabel != "" {
-			containerSubtitle = fmt.Sprintf("关联容器：%s（点击或拖图到下方格位即可绑定）", plateLabel)
+			containerSubtitle = "关联容器：" + plateLabel
 		}
 	}
 

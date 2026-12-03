@@ -352,3 +352,295 @@ func TestParamTableAndCalculatorVisualHierarchy(t *testing.T) {
 		t.Fatalf("expanded calculator missing resolved '1 mL' for @param.treat_vol")
 	}
 }
+
+func TestVisualHierarchyHardening(t *testing.T) {
+	src := strings.Join([]string{
+		"---",
+		"title: Visual Hardening",
+		"---",
+		"",
+		"#@ 01 基准参数与加药",
+		"",
+		"> [!note]- 设计依据",
+		"> 折叠说明正文",
+		"",
+		"向 {{@plate.plate-1:A1-A3}} 加入 {{@param.treat_vol}}，配制 {{@calc.calc-1.V_tot}}，对应 {{@group.g_vl}}，计时 {{@timer.tm-1}}。",
+		"",
+		"```asterlab",
+		"kind: group_table",
+		"id: gt-1",
+		"schema: 1",
+		"title: 实验分组",
+		"factors: [HAMA, Van]",
+		"rows:",
+		"  - {id: g_vl, name: HAMA + Van, role: treatment, factors: {HAMA: true, Van: \"50 ug/mL\"}, independent_n: 3}",
+		"```",
+		"",
+		"```asterlab",
+		"kind: param_table",
+		"id: pt-1",
+		"schema: 1",
+		"title: 基准参数",
+		"rows:",
+		"  - {key: treat_vol, label: 处理液体积, value: 1.0, unit: mL}",
+		"  - {key: temp, label: 温度, value: 37, unit: Cel}",
+		"```",
+		"",
+		"```asterlab",
+		"kind: plate",
+		"id: plate-1",
+		"schema: 1",
+		"title: 共聚焦皿分配",
+		"format: 24",
+		"topology: dish",
+		"groups:",
+		"  g_vl: [A1, A2, A3]",
+		"```",
+		"",
+		"```asterlab",
+		"kind: calculator",
+		"id: calc-1",
+		"schema: 1",
+		"title: 处理液换算",
+		"mode: formula",
+		"rows:",
+		"  - {key: N, kind: input, label: 复皿数, value: 3, unit: \"1\"}",
+		"  - {key: V, kind: input, label: 单皿体积, value: \"@param.treat_vol\", unit: mL}",
+		"  - {key: V_tot, kind: formula, label: 总需求, formula: 'N \\times V', unit: mL}",
+		"  - {key: V_half, kind: formula, label: 半量参考, formula: 'N \\times V / 2', unit: mL}",
+		"```",
+		"",
+		"```asterlab",
+		"kind: timer",
+		"id: tm-1",
+		"schema: 1",
+		"title: 加药处理",
+		"mode: countdown",
+		"status: idle",
+		"duration: {value: 8, unit: h}",
+		"```",
+	}, "\n")
+
+	doc, err := Parse(src)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		w, h   int
+		mobile bool
+	}{
+		{"desktop", 960, 1100, false},
+		{"mobile", 402, 874, true},
+	} {
+		view := &View{
+			Doc:           doc,
+			Mode:          ModeDesign,
+			UnifiedLive:   true,
+			MobileCompact: tc.mobile,
+			OnChange:      func(string) {},
+		}
+		tt := ui.NewTester(func(c *ui.Context) {
+			c.SetTheme(theme.LightTheme())
+			view.Render(c)
+		}, tc.w, tc.h)
+		tt.Frame()
+		texts := strings.Join(tt.Texts(), "\n")
+		for _, want := range []string{"1 mL", "37 °C", "3 mL", "1.5 mL", "HAMA + Van", "08:00:00"} {
+			if !strings.Contains(texts, want) {
+				t.Fatalf("%s visual hardening render missing %q in:\n%s", tc.name, want, texts)
+			}
+		}
+		if strings.Contains(texts, "点击/框选或右键排板") {
+			t.Fatalf("%s populated plate should omit resting tutorial filler", tc.name)
+		}
+	}
+}
+
+func TestTimelineSemanticBoundaries(t *testing.T) {
+	// Verify:
+	// 1. Passive 48h incubation spanning 2 nights (D0 09:00 -> D2 09:00) yields 0 night hits
+	//    because only human touchpoints (start/end) are checked against 23:00-07:00.
+	// 2. Multi-day rollover, anchor t0 offset, parallel branch sharing start offset, and
+	//    undeclared/zero-duration timer handled gracefully without panics or corrupted offsets.
+	src := strings.Join([]string{
+		"---",
+		"title: Timeline Semantic Boundaries",
+		"---",
+		"",
+		"#@ 黏附与成膜 {#t0}",
+		"",
+		"```asterlab",
+		"kind: timer",
+		"id: tm-maturation",
+		"schema: 1",
+		"title: 48 h 成膜",
+		"mode: countdown",
+		"status: idle",
+		"anchor: t0",
+		"duration: {value: 48, unit: h}",
+		"```",
+		"",
+		"```asterlab",
+		"kind: timer",
+		"id: tm-zero",
+		"schema: 1",
+		"title: 即时确认",
+		"mode: stopwatch",
+		"status: idle",
+		"```",
+		"",
+		"#@ 支路 A · CLSM",
+		"",
+		"```asterlab",
+		"kind: timer",
+		"id: tm-a",
+		"schema: 1",
+		"title: 25 min 双染",
+		"mode: countdown",
+		"status: idle",
+		"duration: {value: 25, unit: min}",
+		"```",
+		"",
+		"#@ 支路 B · CV",
+		"",
+		"```asterlab",
+		"kind: timer",
+		"id: tm-b",
+		"schema: 1",
+		"title: 30 min 结晶紫",
+		"mode: countdown",
+		"status: idle",
+		"duration: {value: 30, unit: min}",
+		"```",
+	}, "\n")
+
+	doc, err := Parse(src)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	st := ParseStepTree(src, doc)
+	nodes := buildRelativeTimeline(doc, st)
+	if len(nodes) != 3 {
+		t.Fatalf("expected 3 timed nodes (0-duration stopwatch gracefully skipped), got %d", len(nodes))
+	}
+	// Branch B must align with Branch A start offset (48h = 2880 min)
+	if !nodes[2].ParallelBranch || nodes[2].StartOffsetMin != nodes[1].StartOffsetMin || nodes[2].StartOffsetMin != 2880 {
+		t.Fatalf("expected branch B parallel at 2880m, got A=%+v B=%+v", nodes[1], nodes[2])
+	}
+
+	// Start at D0 09:00 -> 48h maturation ends D2 09:00, branches end D2 09:25 and 09:30 -> 0 night hits!
+	_, slots, hits := solveTimelineFromAnchor(nodes, -1, false, 9*60)
+	if hits != 0 {
+		t.Fatalf("passive 48h incubation from 09:00 should have 0 night hits, got %d (%+v)", hits, slots)
+	}
+	if slots[0].StartDay != 0 || slots[0].EndDay != 2 || slots[0].EndClock != "09:00" {
+		t.Fatalf("expected D0->D2 09:00 rollover, got D%d %s -> D%d %s", slots[0].StartDay, slots[0].StartClock, slots[0].EndDay, slots[0].EndClock)
+	}
+
+	// Pinning branch B end at 01:00 forces a night touchpoint
+	_, _, nightPinHits := solveTimelineFromAnchor(nodes, 2, true, 1*60)
+	if nightPinHits == 0 {
+		t.Fatalf("expected night hit when branch end is pinned at 01:00")
+	}
+}
+
+func TestRefactoredBiofilmScientificFidelity(t *testing.T) {
+	// Self-contained scientific fidelity guard: verifies key experimental groups,
+	// SSOT parameters, calculator outputs, and inline live resolutions remain intact.
+	src := strings.Join([]string{
+		"---",
+		"title: Biofilm Fidelity",
+		"---",
+		"",
+		"```asterlab",
+		"kind: group_table",
+		"id: gt-biofilm-groups",
+		"schema: 1",
+		"title: 实验分组",
+		"factors: [HAMA, Van, Lys]",
+		"rows:",
+		"  - {id: g_ctrl, name: Growth, role: control, factors: {HAMA: false, Van: false, Lys: false}, independent_n: 3}",
+		"  - {id: g_hama, name: HAMA, role: vehicle, factors: {HAMA: true, Van: false, Lys: false}, independent_n: 3}",
+		"  - {id: g_van, name: HAMA + Van, role: treatment, factors: {HAMA: true, Van: \"50 ug/mL\", Lys: false}, independent_n: 3}",
+		"  - {id: g_lys, name: HAMA + Lys, role: treatment, factors: {HAMA: true, Van: false, Lys: \"1 mg/mL\"}, independent_n: 3}",
+		"  - {id: g_vl, name: HAMA + Van + Lys, role: treatment, factors: {HAMA: true, Van: \"50 ug/mL\", Lys: \"1 mg/mL\"}, independent_n: 3}",
+		"  - {id: g_pos, name: 死菌阳性对照, role: positive_control, condition: 75% 乙醇 30 min, independent_n: 1}",
+		"```",
+		"",
+		"```asterlab",
+		"kind: param_table",
+		"id: pt-biofilm-cond",
+		"schema: 1",
+		"title: 基准参数",
+		"rows:",
+		"  - {key: od600, label: OD600, value: 0.1, unit: AU}",
+		"  - {key: dish_vol, label: 成膜体积, value: 1.5, unit: mL}",
+		"  - {key: well_vol, label: 孔板体积, value: 100, unit: uL}",
+		"  - {key: treat_vol, label: 处理液体积, value: 1.0, unit: mL}",
+		"  - {key: temp, label: 温度, value: 37, unit: Cel}",
+		"```",
+		"",
+		"```asterlab",
+		"kind: plate",
+		"id: dish-biofilm-map",
+		"schema: 1",
+		"title: 共聚焦皿分配",
+		"format: 24",
+		"topology: dish",
+		"groups:",
+		"  g_hama: [A1, A2, A3]",
+		"  g_van: [B1, B2, B3]",
+		"  g_lys: [C1, C2, C3]",
+		"  g_vl: [D1, D2, D3]",
+		"  g_ctrl: [A4, B4, C4]",
+		"roles: {A5: positive_control, B5: blank}",
+		"```",
+		"",
+		"```asterlab",
+		"kind: calculator",
+		"id: calc-biofilm-treat",
+		"schema: 1",
+		"title: 处理液换算",
+		"mode: formula",
+		"rows:",
+		"  - {key: N_dish, kind: input, label: 复皿数, value: 3, unit: \"1\"}",
+		"  - {key: V_dish, kind: input, label: 单皿体积, value: \"@param.treat_vol\", unit: mL}",
+		"  - {key: N_well, kind: input, label: 复孔数, value: 6, unit: \"1\"}",
+		"  - {key: V_well, kind: input, label: 单孔体积, value: 0.1, unit: mL}",
+		"  - {key: r, kind: input, label: 余量, value: 0.2, unit: \"1\"}",
+		"  - {key: C_v0, kind: input, label: Van 母液, value: 10000, unit: ug/mL}",
+		"  - {key: C_v, kind: input, label: Van 目标, value: 50, unit: ug/mL}",
+		"  - {key: C_l0, kind: input, label: Lys 母液, value: 100, unit: mg/mL}",
+		"  - {key: C_l, kind: input, label: Lys 目标, value: 1.0, unit: mg/mL}",
+		"  - {key: V_tot, kind: formula, label: 总需求, formula: '(N_{dish} \\times V_{dish} + N_{well} \\times V_{well}) \\times (1 + r)', unit: mL}",
+		"  - {key: V_van, kind: formula, label: Van 取液, formula: 'C_{v} \\times (N_{dish} \\times V_{dish} + N_{well} \\times V_{well}) \\times (1 + r) \\times 1000 / C_{v0}', unit: uL}",
+		"  - {key: V_lys, kind: formula, label: Lys 取液, formula: 'C_{l} \\times (N_{dish} \\times V_{dish} + N_{well} \\times V_{well}) \\times (1 + r) \\times 1000 / C_{l0}', unit: uL}",
+		"```",
+	}, "\n")
+
+	doc, err := Parse(src)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	g := BuildSciGraph(doc)
+	for _, tc := range []struct {
+		kind, ref, want string
+	}{
+		{"param", "od600", "0.1 AU"},
+		{"param", "well_vol", "100 µL"},
+		{"param", "treat_vol", "1 mL"},
+		{"calc", "calc-biofilm-treat.V_tot", "4.32 mL"},
+		{"calc", "calc-biofilm-treat.V_van", "21.6 µL"},
+		{"calc", "calc-biofilm-treat.V_lys", "43.2 µL"},
+		{"group", "g_vl", "HAMA + Van + Lys"},
+		{"plate", "dish-biofilm-map:A1-D3", "A1–D3 (12 皿)"},
+		{"plate", "dish-biofilm-map:A4-C4", "A4–C4 (3 皿)"},
+	} {
+		got := resolveInlineSciRef(doc, g, tc.kind, tc.ref, false)
+		if !got.Found || got.Text != tc.want {
+			t.Fatalf("inline %s:%s got Found=%v Text=%q, want %q", tc.kind, tc.ref, got.Found, got.Text, tc.want)
+		}
+	}
+}

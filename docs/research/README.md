@@ -39,6 +39,7 @@
 32. [Step Detail 组件视觉审计](2026-11-08-component-visual-audit.md) — 两列组件布局、只读表格、Execution brief 和弹层关闭行为。
 33. [Kubai UI 技巧借鉴](2026-11-08-kubai-ui-principles.md) — 浮层分层、连续性、材质小配方和动画节奏在 AsterLab 的落地范围。
 34. [更广 UI 参考:表格、表单与定位](2026-11-08-broader-ui-research.md) — 数据表格等宽数字、嵌套圆角、长表单 Drawer 与“用户知道自己在哪”。
+35. [Adaptive Notebook 与康奈尔科学排版研究笔记](2026-12-03-adaptive-notebook-cornell-layout-study.md) — A/B/C/D 同尺寸实测收敛、六种确定性排版原语（含 `Composite`）、Storybook 基线与暂缓迁入说明（研究笔记，待工作空间闭环后重启）。
 
 ## 证据标签
 

@@ -517,3 +517,98 @@ func TestPantryStickerShelfDetailManualUploadAndURL(t *testing.T) {
 		t.Fatalf("expected persisted manual & URL after reload, got %+v", gotMeta)
 	}
 }
+
+func TestPantryAndVivariumLinkedExperimentsJump(t *testing.T) {
+	var openedRel, openedTitle string
+	w := New(Callbacks{
+		ListPantry: func() (runs.PantryLedger, error) {
+			return runs.PantryLedger{
+				Items: []runs.PantryItem{
+					{ID: "p-van", LabelCode: "VAN-01", Name: "万古霉素", Location: "4℃ 冰箱", Status: "opened"},
+					{ID: "p-empty", LabelCode: "PBS-01", Name: "PBS 缓冲液", Location: "常温架", Status: "unopened"},
+				},
+			}, nil
+		},
+		LoadVivarium: func() ([]VivariumCage, error) {
+			return []VivariumCage{
+				{ID: "cg-1", CageCode: "C-01", Species: "mouse", Strain: "C57BL/6J", MaleCount: 3, Status: "in_study"},
+				{ID: "cg-2", CageCode: "C-02", Species: "mouse", Strain: "BALB/c", MaleCount: 2, Status: "quarantine"},
+			}, nil
+		},
+		LinkedDocsForPantry: func(codes ...string) []LinkedDocRef {
+			for _, c := range codes {
+				if c == "VAN-01" {
+					return []LinkedDocRef{
+						{RelPath: "2026/biofilm.asterml", Title: "生物膜抗菌实验", Date: "2026-12-03", Status: "in_progress"},
+					}
+				}
+			}
+			return nil
+		},
+		LinkedDocsForCage: func(codes ...string) []LinkedDocRef {
+			for _, c := range codes {
+				if c == "C-01" {
+					return []LinkedDocRef{
+						{RelPath: "2026/mouse_model.asterml", Title: "小鼠伤口感染模型", Date: "2026-12-04", Status: "planned"},
+					}
+				}
+			}
+			return nil
+		},
+		OnOpenLinkedDoc: func(relPath, title string) {
+			openedRel = relPath
+			openedTitle = title
+		},
+	})
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		View(c, w)
+	}, 1360, 960)
+	tt.Frame()
+
+	// 1. Open Pantry reagent with 0 linked docs: no 关联实验 clutter
+	w.OpenPantryDetail(w.Pantry.Items[1])
+	tt.Frame()
+	if _, ok := tt.Find("关联实验"); ok {
+		t.Fatalf("expected no 关联实验 section for unlinked reagent")
+	}
+	w.PantryDialogOpen = false
+	tt.Frame()
+
+	// 2. Open Pantry reagent with linked doc and click to jump
+	w.OpenPantryDetail(w.Pantry.Items[0])
+	tt.Frame()
+	if _, ok := tt.Find("关联实验"); !ok {
+		t.Fatalf("expected 关联实验 section in Pantry detail dialog, texts=%v", tt.Texts())
+	}
+	linkBtn, ok := tt.Find("打开关联实验 生物膜抗菌实验")
+	if !ok {
+		t.Fatalf("expected linked experiment row in Pantry dialog, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(linkBtn.X+linkBtn.W/2, linkBtn.Y+linkBtn.H/2)
+	tt.Frame()
+	if w.PantryDialogOpen {
+		t.Fatalf("expected PantryDialogOpen to close after jumping to linked experiment")
+	}
+	if openedRel != "2026/biofilm.asterml" || openedTitle != "生物膜抗菌实验" {
+		t.Fatalf("unexpected OnOpenLinkedDoc args: rel=%q title=%q", openedRel, openedTitle)
+	}
+
+	// 3. Open Vivarium cage SidePeek and click linked doc to jump
+	openedRel, openedTitle = "", ""
+	w.vivariumPeekID = "cg-1"
+	w.VivariumPeekOpen = true
+	tt.Frame()
+	vivBtn, ok := tt.Find("打开关联实验 小鼠伤口感染模型")
+	if !ok {
+		t.Fatalf("expected linked experiment row in Vivarium SidePeek, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(vivBtn.X+vivBtn.W/2, vivBtn.Y+vivBtn.H/2)
+	tt.Frame()
+	if w.VivariumPeekOpen {
+		t.Fatalf("expected VivariumPeekOpen to close after jumping to linked experiment")
+	}
+	if openedRel != "2026/mouse_model.asterml" || openedTitle != "小鼠伤口感染模型" {
+		t.Fatalf("unexpected Vivarium OnOpenLinkedDoc args: rel=%q title=%q", openedRel, openedTitle)
+	}
+}

@@ -86,9 +86,15 @@ type ExperimentItem struct {
 	Stage       ExperimentStage
 	Summary     string
 	GapHint     string
-	StartHour   float32
-	DurationMin int
-	FileName    string
+	StartHour     float32
+	DurationMin   int
+	FileName      string
+	ResumeStepID  string
+	StepID        string
+	StepTitle     string
+	IsDerivedStep bool
+	ForecastLabel string
+	ActionKind    string
 }
 
 type DesignItem struct{ ID, Title, Meta string }
@@ -268,8 +274,18 @@ type Shell struct {
 	OnCreateForDate      func(dateYMD string)
 	OnCreateForDateTime  func(dateYMD, startTimeHHMM string)
 	OnOpenTemplatePicker func(dateYMD string)
-	OnOpenExperiment     func(ExperimentItem)
-	OnQuickStartRun      func(designID string)
+	OnOpenExperiment       func(ExperimentItem)
+	OnOpenIntent           func(OpenExperimentIntent)
+	OnPreviewReschedule    func(relPath, newDateYMD, newStartHHMM string) string
+	OnRescheduleExperiment func(relPath, newDateYMD, newStartHHMM string)
+	OnQuickStartRun        func(designID string)
+	TodayAgenda            vault.TodayAgendaProjection
+	TodayAgendaOpen        bool
+	rescheduleOpen         bool
+	rescheduleRelPath      string
+	rescheduleTitle        string
+	rescheduleDate         string
+	rescheduleTime         string
 	OnInspectDesign      func(designID string)
 	OnImport             func()
 	Content              func(*ui.Context)

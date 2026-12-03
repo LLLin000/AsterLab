@@ -537,6 +537,9 @@ func specValidatorFor(kind string, schema int) func(map[string]any) error {
 			case "timer-fields":
 				switch textValue(data, "mode") {
 				case "countdown":
+					if isParamRefValue(data["duration"]) || strings.HasPrefix(strings.TrimSpace(textValue(data, "duration_ref")), "@param.") {
+						break
+					}
 					dv, du, err := quantityParts(data["duration"])
 					if err != nil {
 						return fmt.Errorf("countdown timer needs duration: %w", err)
@@ -581,6 +584,9 @@ func specValidatorFor(kind string, schema int) func(map[string]any) error {
 						return fmt.Errorf("window timer needs anchor or schedule_window")
 					}
 					if off, ok := data["offset"]; ok && off != nil {
+						if isParamRefValue(off) || strings.HasPrefix(strings.TrimSpace(textValue(data, "offset_ref")), "@param.") {
+							break
+						}
 						ov, _, err := quantityParts(off)
 						if err != nil || validateQuantity(off, "time") != nil || ov < 0 {
 							return fmt.Errorf("window timer offset must be non-negative time")
@@ -688,12 +694,16 @@ func validatePortValue(input Port, value any) error {
 			}
 		}
 	case "quantity":
-		if err := validateQuantity(value, input.Dimension); err != nil {
-			return fmt.Errorf("field %q: %w", input.Name, err)
+		if !isParamRefValue(value) {
+			if err := validateQuantity(value, input.Dimension); err != nil {
+				return fmt.Errorf("field %q: %w", input.Name, err)
+			}
 		}
 	case "duration":
-		if err := validateQuantity(value, "time"); err != nil {
-			return fmt.Errorf("field %q: %w", input.Name, err)
+		if !isParamRefValue(value) {
+			if err := validateQuantity(value, "time"); err != nil {
+				return fmt.Errorf("field %q: %w", input.Name, err)
+			}
 		}
 	case "reference":
 		text, ok := value.(string)
@@ -796,6 +806,21 @@ func isInt(value any) bool {
 		return true
 	case float64:
 		return n == float64(int64(n))
+	}
+	return false
+}
+
+func isParamRefValue(v any) bool {
+	switch tv := v.(type) {
+	case string:
+		return strings.HasPrefix(strings.TrimSpace(tv), "@param.")
+	case map[string]any:
+		if r := strings.TrimSpace(textValue(tv, "ref")); strings.HasPrefix(r, "@param.") {
+			return true
+		}
+		if s, ok := tv["value"].(string); ok && strings.HasPrefix(strings.TrimSpace(s), "@param.") {
+			return true
+		}
 	}
 	return false
 }

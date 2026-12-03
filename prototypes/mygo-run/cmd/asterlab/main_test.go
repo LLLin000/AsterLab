@@ -172,3 +172,56 @@ func TestAsterLabVaultCLI(t *testing.T) {
 		t.Fatalf("expected exitNotFound (%d), got %d", exitNotFound, code)
 	}
 }
+
+func TestCLIVaultTodayAndResourceRefs(t *testing.T) {
+	root := t.TempDir()
+	v, err := vault.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	docSrc := `---
+title: "Vancomycin Biofilm Assay"
+scheduled_date: "2026-12-03"
+start_time: "09:00"
+stage: "in_progress"
+---
+
+# 1. 配制工作液 {#step_prep at="09:00"}
+
+使用 @pantry.VAN-01 与 @cage.C-03 开展实验。
+`
+	if err := asterdoc.WriteFileAtomic(v.AbsPath("2026/van.asterml"), []byte(docSrc)); err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(args ...string) (int, map[string]any) {
+		var out, errBuf bytes.Buffer
+		full := append([]string{"--vault", root}, args...)
+		code := runCLI(full, &out, &errBuf)
+		var parsed map[string]any
+		if uErr := json.Unmarshal(out.Bytes(), &parsed); uErr != nil {
+			t.Fatalf("args=%v invalid JSON (%v): %q", args, uErr, out.String())
+		}
+		return code, parsed
+	}
+
+	if code, res := run("vault.today", "--now", "2026-12-03T10:00:00+08:00"); code != exitOK || res["ok"] != true {
+		t.Fatalf("vault.today failed: code=%d res=%+v", code, res)
+	} else {
+		agenda, _ := res["agenda"].(map[string]any)
+		todayActions, _ := agenda["todayActions"].([]any)
+		if len(todayActions) != 1 {
+			t.Fatalf("expected 1 todayActions entry, got %+v", agenda)
+		}
+	}
+
+	if code, res := run("vault.resource_refs", "--pantry", "VAN-01"); code != exitOK || res["count"] != float64(1) {
+		t.Fatalf("vault.resource_refs --pantry failed: code=%d res=%+v", code, res)
+	}
+	if code, res := run("vault.resource_refs", "--cage", "C-03"); code != exitOK || res["count"] != float64(1) {
+		t.Fatalf("vault.resource_refs --cage failed: code=%d res=%+v", code, res)
+	}
+	if code, _ := run("vault.resource_refs"); code != exitUsage {
+		t.Fatalf("expected exitUsage (%d) when both flags omitted, got %d", exitUsage, code)
+	}
+}

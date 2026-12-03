@@ -1216,6 +1216,17 @@ func renderVivariumSidePeek(c *ui.Context, w *Workspace, tok theme.Tokens) {
 			})
 		}
 
+		// Linked experiments referencing this cage (@cage.<CageCode>)
+		if w.Callbacks.LinkedDocsForCage != nil {
+			linked := w.Callbacks.LinkedDocsForCage(cg.CageCode, cg.ID)
+			renderLinkedExperimentsCard(c, tok, "viv-linked-"+cg.ID, linked, func(relPath, docTitle string) {
+				w.VivariumPeekOpen = false
+				if w.Callbacks.OnOpenLinkedDoc != nil {
+					w.Callbacks.OnOpenLinkedDoc(relPath, docTitle)
+				}
+			})
+		}
+
 		// Inline experiment & welfare notes
 		ui.Column(c).FillWidth().Gap(4).Children(func() {
 			ui.Text(c, "关联实验课题").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted)
@@ -1271,6 +1282,14 @@ func (w *Workspace) RenderVivariumInspector(c *ui.Context, tok theme.Tokens) {
 						FontSize(float32(tok.TextMeta)).FontFeatures("tnum").TextColor(tok.TextMuted).SingleLine()
 				})
 			})
+			if w.Callbacks.LinkedDocsForCage != nil {
+				linked := w.Callbacks.LinkedDocsForCage(activeCage.CageCode, activeCage.ID)
+				renderLinkedExperimentsCard(c, tok, "viv-insp-linked-"+activeCage.ID, linked, func(relPath, docTitle string) {
+					if w.Callbacks.OnOpenLinkedDoc != nil {
+						w.Callbacks.OnOpenLinkedDoc(relPath, docTitle)
+					}
+				})
+			}
 		}
 	})
 }

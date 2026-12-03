@@ -35,6 +35,7 @@ type EnvelopeFrontmatter struct {
 	Stage         string        `yaml:"stage,omitempty" json:"stage,omitempty"`
 	Tags          []string      `yaml:"tags,omitempty" json:"tags,omitempty"`
 	RepeatOf      string        `yaml:"repeat_of,omitempty" json:"repeat_of,omitempty"`
+	PlanSnapshot  string        `yaml:"plan_snapshot,omitempty" json:"plan_snapshot,omitempty"`
 	Seal          *EnvelopeSeal `yaml:"seal,omitempty" json:"seal,omitempty"`
 }
 
@@ -121,7 +122,7 @@ func ScanFrontmatter(raw string) (EnvelopeFrontmatter, int, bool) {
 		return EnvelopeFrontmatter{}, 0, false
 	}
 	hasKnown := false
-	for _, k := range []string{"asterml", "id", "title", "date", "scheduled_date", "status", "stage", "repeat_of", "seal"} {
+	for _, k := range []string{"asterml", "id", "title", "date", "scheduled_date", "status", "stage", "repeat_of", "plan_snapshot", "seal"} {
 		if _, ok := m[k]; ok {
 			hasKnown = true
 			break

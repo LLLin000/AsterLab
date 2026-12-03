@@ -18,6 +18,7 @@
 | [`sdk/scigraph-nl-architecture.md`](./sdk/scigraph-nl-architecture.md) | **ADR：SciGraph 与端侧轻模型协同架构决策**（决策 1–9 详细工程依据） |
 | [`sdk/nl-router-upgrade.md`](./sdk/nl-router-upgrade.md) | **NL-Router 模型包契约与热升级指南**（Bundle v1、Zero-Shot 边界与本地重训导出命令） |
 | [`adr/0002-asterml-vault-pure-go-core.md`](./adr/0002-asterml-vault-pure-go-core.md) | **ADR-0002 架构决策**：`.asterml` 本地 Vault 单真源与 Pure-Go 统一核心 |
+| [`adr/0003-vault-run-ledger-and-scigraph-continuity.md`](./adr/0003-vault-run-ledger-and-scigraph-continuity.md) | **ADR-0003（已定稿 · Phase 0–4）**：Scientific Workspace Integration —— 响应式科学引擎（`SciGraph` + `ProjectSchedule` + `VaultIndex`）驱动的跨板块闭环联动 |
 | [`handbook/vault-storage.md`](./handbook/vault-storage.md) · [`handbook/mobile-and-sync.md`](./handbook/mobile-and-sync.md) | Vault 增量索引、快照恢复、双端同步与移动端边界 |
 | [`architecture.md`](./architecture.md) | 仓库级模块依赖与历史演进对照（Slint 节为历史） |
 

@@ -87,6 +87,7 @@ type Props struct {
 	GroupLabels      map[string]string
 	ExcludedIDs      map[string]bool
 	HideFooter       bool
+	HideLegend       bool
 	Zoom             float32
 	State            *InteractionState
 	DilutionFlow     *DilutionOverlay
@@ -668,7 +669,7 @@ func View(c *ui.Context, props Props) {
 			}
 
 			// UI-02: Place color legend cleanly in the top-right above the plate/dish so it never overlaps the dish rim.
-			if len(legendOrder) > 0 && !props.FullscreenSheet {
+			if len(legendOrder) > 0 && !props.FullscreenSheet && !props.HideLegend {
 				ui.Row(c).FillWidth().Wrap().Justify(ui.End).Gap(float32(t.Spacing8)).AlignItems(ui.Center).Children(func() {
 					for _, label := range legendOrder {
 						dispLbl := formatPlateSuperLabel(label)
@@ -1081,21 +1082,25 @@ func View(c *ui.Context, props Props) {
 			}
 
 			// UI-02: Single concise bottom status/hover bar strictly below the dish rim.
-			ui.Row(c).FillWidth().Height(float32(t.Spacing24)).Padding(0, float32(t.Spacing8)).
-				AlignItems(ui.Center).Gap(float32(t.Spacing12)).Children(func() {
-				allocText := fmt.Sprintf("%d / %d 孔已分配", len(props.Wells), rows*cols)
-				ui.Text(c, allocText).FontSize(labelSize).TextColor(t.TextMuted).FontFeatures("tnum").
-					ContentTransition(theme.NumericRoll(false)).Shrink(0).SingleLine()
-				ui.Box(c).Width(1).Height(float32(t.Spacing12)).Background(t.Border)
-				hoverText, hoverColor := "点击/框选或右键排板", t.TextMuted
-				if st.stickyHoverWell != "" {
-					hoverText, hoverColor = formatPlateSuperLabel(wellHoverSummary(props, st.stickyHoverWell)), t.Text
-				} else if len(props.Wells) == 0 {
-					hoverText = "尚无计划孔位分配 · 点击或拖拽框选"
-				}
-				ui.Text(c, hoverText).FontSize(labelSize).TextColor(hoverColor).
-					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			})
+			if !props.HideFooter {
+				ui.Row(c).FillWidth().Height(float32(t.Spacing24)).Padding(0, float32(t.Spacing8)).
+					AlignItems(ui.Center).Gap(float32(t.Spacing12)).Children(func() {
+					allocText := fmt.Sprintf("%d / %d 孔已分配", len(props.Wells), rows*cols)
+					ui.Text(c, allocText).FontSize(labelSize).TextColor(t.TextMuted).FontFeatures("tnum").
+						ContentTransition(theme.NumericRoll(false)).Shrink(0).SingleLine()
+					hoverText, hoverColor := "", t.TextMuted
+					if st.stickyHoverWell != "" {
+						hoverText, hoverColor = formatPlateSuperLabel(wellHoverSummary(props, st.stickyHoverWell)), t.Text
+					} else if len(props.Wells) == 0 {
+						hoverText = "点击或拖拽框选"
+					}
+					if hoverText != "" {
+						ui.Box(c).Width(1).Height(float32(t.Spacing12)).Background(t.Border)
+						ui.Text(c, hoverText).FontSize(labelSize).TextColor(hoverColor).
+							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					}
+				})
+			}
 			return
 		}
 
@@ -1311,7 +1316,7 @@ func View(c *ui.Context, props Props) {
 			})
 		}
 
-		if len(legendOrder) > 0 {
+		if len(legendOrder) > 0 && !props.HideLegend {
 			ui.Row(c).Wrap().Gap(float32(t.Spacing8)).AlignItems(ui.Center).Children(func() {
 				for _, label := range legendOrder {
 					ui.Row(c).Gap(float32(t.Spacing4)).AlignItems(ui.Center).Children(func() {

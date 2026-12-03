@@ -15,6 +15,7 @@ const (
 	ModeEdit ViewMode = iota
 	ModeLab
 	ModeSource
+	ModeReview
 	// ModeRead is a compatibility alias for ModeLab (anti-accidental-edit lab execution mode).
 	ModeRead = ModeLab
 )
@@ -1414,6 +1415,8 @@ func fmtTabTooltip(t WorkspaceTab) string {
 			modeLabel = "实验模式"
 		case ModeSource:
 			modeLabel = "源码"
+		case ModeReview:
+			modeLabel = "回顾对照"
 		}
 		if t.FilePath != "" {
 			return fmt.Sprintf("%s · %s", t.FilePath, modeLabel)

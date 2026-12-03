@@ -115,3 +115,30 @@ func TestAdaptiveMetricsAndInteractiveSelection(t *testing.T) {
 		t.Fatalf("row selection = %v, want %v", gotSelected, want)
 	}
 }
+
+func TestPlateHideLegendAndInteractiveHideFooter(t *testing.T) {
+	wells := map[string]WellState{
+		"A1": {Group: "g_ctrl", SampleID: "Ctrl-1", Replicate: 1},
+		"A2": {Group: "g_treat", SampleID: "Treat-1", Replicate: 1},
+	}
+	idxMap := map[string]int{"g_ctrl": 0, "g_treat": 1}
+	lblMap := map[string]string{"g_ctrl": "Control", "g_treat": "Treatment"}
+	st := &InteractionState{}
+	tt := ui.NewTester(func(c *ui.Context) {
+		View(c, Props{
+			Rows: 4, Cols: 6, Topology: "dish", Interactive: true,
+			Wells: wells, ColorBy: "group", GroupIndex: idxMap, GroupLabels: lblMap,
+			HideFooter: true, HideLegend: true, State: st,
+		})
+	}, 600, 480)
+	tt.Frame()
+	if tt.HasText("孔已分配") {
+		t.Fatalf("expected bottom footer suppressed when HideFooter=true, got %q", tt.Texts())
+	}
+	if tt.HasText("Control (1)") || tt.HasText("Treatment (1)") {
+		t.Fatalf("expected legend suppressed when HideLegend=true, got %q", tt.Texts())
+	}
+	if !tt.HasText("A") || !tt.HasText("1") {
+		t.Fatalf("expected well coordinate labels preserved, got %q", tt.Texts())
+	}
+}

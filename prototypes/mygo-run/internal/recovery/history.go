@@ -240,10 +240,49 @@ func (h *HistoryManager) RestoreSnapshot(relPath, snapshotID string) error {
 	return asterdoc.WriteFileAtomic(absPath, data)
 }
 
-// Prune enforces RetentionDays and MaxCopiesPerFile on relPath's history and
-// removes unreferenced content blobs. Returns the number of pruned snapshots.
-func (h *HistoryManager) Prune(relPath string) (int, error) {
+// ReadSnapshotBySHA256 reads and verifies a content-addressed `.blob` snapshot directly by SHA-256 hex.
+func (h *HistoryManager) ReadSnapshotBySHA256(relPath, sha256Hex string) ([]byte, error) {
 	normRel, _, err := h.resolveVaultFile(relPath)
+	if err != nil {
+		return nil, err
+	}
+	cleanHash := strings.ToLower(strings.TrimSpace(sha256Hex))
+	if cleanHash == "" || strings.ContainsAny(cleanHash, `/\..`) {
+		return nil, fmt.Errorf("recovery: invalid snapshot hash %q", sha256Hex)
+	}
+	dir := h.snapshotBucketDir(normRel)
+	blobBytes, err := os.ReadFile(filepath.Join(dir, cleanHash+".blob"))
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(blobBytes)
+	got := hex.EncodeToString(sum[:])
+	if !strings.EqualFold(got, cleanHash) {
+		return nil, fmt.Errorf("recovery: snapshot blob %s integrity check failed: got %s want %s", cleanHash, got, cleanHash)
+	}
+	return blobBytes, nil
+}
+
+func (h *HistoryManager) pinnedPlanSnapshotHash(absPath string) string {
+	if strings.TrimSpace(absPath) == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(absPath)
+	if err != nil {
+		return ""
+	}
+	fm, _, ok := asterdoc.ScanFrontmatter(string(raw))
+	if !ok {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(fm.PlanSnapshot))
+}
+
+// Prune enforces RetentionDays and MaxCopiesPerFile on relPath's history and
+// removes unreferenced content blobs while preserving any pinned `plan_snapshot`.
+// Returns the number of pruned snapshots.
+func (h *HistoryManager) Prune(relPath string) (int, error) {
+	normRel, absPath, err := h.resolveVaultFile(relPath)
 	if err != nil {
 		return 0, err
 	}
@@ -256,18 +295,25 @@ func (h *HistoryManager) Prune(relPath string) (int, error) {
 	if h.Policy.RetentionDays > 0 {
 		cutoff = h.nowUTC().AddDate(0, 0, -h.Policy.RetentionDays)
 	}
+	pinnedHash := h.pinnedPlanSnapshotHash(absPath)
 
 	pruned := 0
 	keptHashes := map[string]bool{}
-	for i, s := range snaps {
+	unpinnedSeen := 0
+	for _, s := range snaps {
+		if pinnedHash != "" && strings.EqualFold(s.SHA256, pinnedHash) {
+			keptHashes[strings.ToLower(s.SHA256)] = true
+			continue
+		}
 		tooOld := !cutoff.IsZero() && s.CreatedAt.Before(cutoff)
-		tooMany := h.Policy.MaxCopiesPerFile > 0 && i >= h.Policy.MaxCopiesPerFile
+		tooMany := h.Policy.MaxCopiesPerFile > 0 && unpinnedSeen >= h.Policy.MaxCopiesPerFile
 		if tooOld || tooMany {
 			_ = os.Remove(filepath.Join(dir, s.ID+".json"))
 			pruned++
 			continue
 		}
-		keptHashes[s.SHA256] = true
+		unpinnedSeen++
+		keptHashes[strings.ToLower(s.SHA256)] = true
 	}
 
 	if pruned > 0 {
@@ -275,7 +321,7 @@ func (h *HistoryManager) Prune(relPath string) (int, error) {
 		if rErr == nil {
 			for _, de := range entries {
 				if !de.IsDir() && strings.HasSuffix(de.Name(), ".blob") {
-					hash := strings.TrimSuffix(de.Name(), ".blob")
+					hash := strings.ToLower(strings.TrimSuffix(de.Name(), ".blob"))
 					if !keptHashes[hash] {
 						_ = os.Remove(filepath.Join(dir, de.Name()))
 					}

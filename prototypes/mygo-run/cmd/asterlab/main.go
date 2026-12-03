@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"asterlab-mygo-prototype/internal/astercmd"
 	"asterlab-mygo-prototype/internal/astercore"
@@ -71,6 +72,8 @@ func runCLIWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 			"  cmd.describe <id>    Describe schema for one Semantic Command\n"+
 			"  vault.list           List .asterml experiments (--status/--tag/--folder)\n"+
 			"  vault.search <q>     Full-text search across .asterml files\n"+
+			"  vault.today          Project today's 4-section experiment agenda (--now)\n"+
+			"  vault.resource_refs  Reverse-lookup experiments by @pantry or @cage code\n"+
 			"  asterdoc.read <f>    Parse frontmatter, steps & modules\n"+
 			"  asterdoc.objects <f> List stable-ID scientific objects\n"+
 			"  asterdoc.relations <f> Resolve inline ![[...]]{@...} relations\n"+
@@ -87,7 +90,7 @@ func runCLIWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 	}
 	rest := fs.Args()
 	if len(rest) == 0 {
-		return emitError(stdout, exitUsage, "missing subcommand (try: tools | cmd.list | cmd.describe | vault.list | vault.search | asterdoc.read | asterdoc.objects | asterdoc.relations | asterdoc.validate | asterdoc.suggest | asterdoc.preview | asterdoc.exec | asterdoc.assess | asterdoc.analyze)")
+		return emitError(stdout, exitUsage, "missing subcommand (try: tools | cmd.list | cmd.describe | vault.list | vault.search | vault.today | vault.resource_refs | asterdoc.read | asterdoc.objects | asterdoc.relations | asterdoc.validate | asterdoc.suggest | asterdoc.preview | asterdoc.exec | asterdoc.assess | asterdoc.analyze)")
 	}
 	cmd := rest[0]
 	cmdArgs := rest[1:]
@@ -107,6 +110,8 @@ func runCLIWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 				{"name": "cmd.describe", "description": "Describe input schema and permissions for one Semantic Command"},
 				{"name": "vault.list", "description": "List .asterml experiments with optional --status / --tag filters"},
 				{"name": "vault.search", "description": "Full-text search across all .asterml files"},
+				{"name": "vault.today", "description": "Project today's 4-section experiment agenda (TodayActions / OverdueIncomplete / Waiting / Unscheduled)"},
+				{"name": "vault.resource_refs", "description": "Reverse-lookup .asterml experiments referencing a @pantry or @cage code (--pantry / --cage)"},
 				{"name": "asterdoc.read", "description": "Parse and return AsterML frontmatter, docHash, steps & modules"},
 				{"name": "asterdoc.objects", "description": "List all stable-ID scientific objects (groups, plates, steps, blocks) with docHash"},
 				{"name": "asterdoc.relations", "description": "Extract and resolve all inline ![[...]]{@...} and attachment scientific relations"},
@@ -192,6 +197,79 @@ func runCLIWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 			"query": q,
 			"count": len(hits),
 			"hits":  hits,
+		})
+		return exitOK
+
+	case "vault.today":
+		sub := flag.NewFlagSet("vault.today", flag.ContinueOnError)
+		sub.SetOutput(stderr)
+		nowRaw := sub.String("now", "", "Reference timestamp (RFC3339 or YYYY-MM-DD, defaults to current time)")
+		if err := sub.Parse(cmdArgs); err != nil {
+			return emitError(stdout, exitUsage, err.Error())
+		}
+		now := time.Now()
+		if trimmed := strings.TrimSpace(*nowRaw); trimmed != "" {
+			if parsed, err := time.Parse(time.RFC3339, trimmed); err == nil {
+				now = parsed
+			} else if parsedDate, err2 := time.ParseInLocation("2006-01-02", trimmed, time.Local); err2 == nil {
+				now = time.Date(parsedDate.Year(), parsedDate.Month(), parsedDate.Day(), 12, 0, 0, 0, time.Local)
+			} else {
+				return emitError(stdout, exitUsage, fmt.Sprintf("invalid --now %q (want RFC3339 or YYYY-MM-DD)", trimmed))
+			}
+		}
+		if err := idx.Refresh(); err != nil {
+			return emitError(stdout, exitNotFound, err.Error())
+		}
+		proj := idx.TodayAgenda(now)
+		emitJSON(stdout, map[string]any{
+			"ok":     true,
+			"vault":  v.Root,
+			"now":    now.Format(time.RFC3339),
+			"agenda": proj,
+		})
+		return exitOK
+
+	case "vault.resource_refs":
+		sub := flag.NewFlagSet("vault.resource_refs", flag.ContinueOnError)
+		sub.SetOutput(stderr)
+		pantryCode := sub.String("pantry", "", "Pantry reagent label/ID code (e.g. VAN-01)")
+		cageCode := sub.String("cage", "", "Vivarium cage code (e.g. C-01)")
+		if err := sub.Parse(cmdArgs); err != nil {
+			return emitError(stdout, exitUsage, err.Error())
+		}
+		p := strings.TrimSpace(*pantryCode)
+		cg := strings.TrimSpace(*cageCode)
+		if p == "" && cg == "" {
+			return emitError(stdout, exitUsage, "vault.resource_refs requires --pantry <code> and/or --cage <code>")
+		}
+		if err := idx.Refresh(); err != nil {
+			return emitError(stdout, exitNotFound, err.Error())
+		}
+		seen := map[string]bool{}
+		var docs []vault.DocRef
+		if p != "" {
+			for _, d := range idx.DocsUsingPantry(p) {
+				if !seen[d.RelPath] {
+					seen[d.RelPath] = true
+					docs = append(docs, d)
+				}
+			}
+		}
+		if cg != "" {
+			for _, d := range idx.DocsUsingCage(cg) {
+				if !seen[d.RelPath] {
+					seen[d.RelPath] = true
+					docs = append(docs, d)
+				}
+			}
+		}
+		emitJSON(stdout, map[string]any{
+			"ok":     true,
+			"vault":  v.Root,
+			"pantry": p,
+			"cage":   cg,
+			"count":  len(docs),
+			"docs":   docs,
 		})
 		return exitOK
 

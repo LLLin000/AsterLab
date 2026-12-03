@@ -16,6 +16,7 @@ import (
 	"asterlab-mygo-prototype/internal/schedule"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
+	"asterlab-mygo-prototype/internal/vault"
 )
 
 // StageLabel returns the human-readable Chinese lifecycle label for an ExperimentStage.
@@ -467,6 +468,9 @@ func (s *Shell) calendarHomeBody(
 			})
 		}
 
+		// 1b. 4-Section Today Agenda Strip (Today Actions / Overdue / Waiting / Unscheduled)
+		s.renderTodayAgendaStrip(c, tok)
+
 		// 2. Apple Seamless Surface Grid (or Mobile 3-Day / Day Agenda with swipeable date strip)
 		if s.CalendarMode == 0 {
 			s.renderAppleMonthGrid(c, tok, cursor, todayYMD, selDateYMD, compactV, byDate, evByDate)
@@ -477,6 +481,9 @@ func (s *Shell) calendarHomeBody(
 			s.renderMobileAgendaView(c, tok, cursor, today, todayYMD, selDateYMD, byDate, evByDate)
 		} else {
 			s.renderAppleWeekTimeGrid(c, tok, cursor, todayYMD, selDateYMD, byDate, evByDate)
+		}
+		if s.rescheduleOpen {
+			s.renderRescheduleDialog(c, tok)
 		}
 	})
 }
@@ -1715,12 +1722,38 @@ func (s *Shell) renderAgendaExperimentRow(c *ui.Context, tok theme.Tokens, exp E
 			})
 		})
 		if mainBtn.Clicked() {
-			s.openExperiment(exp)
+			if exp.IsDerivedStep {
+				s.dispatchOpenIntent(OpenExperimentIntent{
+					FilePath: exp.FilePath,
+					Title:    exp.Title,
+					StepID:   exp.StepID,
+					Mode:     OpenModeLab,
+				})
+			} else {
+				s.openExperiment(exp)
+			}
 		}
 
 		splitBtn := components.IconButton(c, lucide.Columns2(), "在右侧分屏中打开", components.IconButtonCompact)
 		if splitBtn.Clicked() {
 			s.openExperimentInSplit(exp)
+		}
+
+		if s.OnRescheduleExperiment != nil && exp.FilePath != "" && exp.Stage != StageCompleted {
+			if components.Button(c, "调期", components.ButtonGhost).Clicked() {
+				s.DayPopoverOpen = false
+				s.rescheduleRelPath = exp.FilePath
+				s.rescheduleTitle = exp.Title
+				s.rescheduleDate = exp.Date
+				if exp.StartHour > 0 {
+					hr := int(exp.StartHour)
+					mn := int((exp.StartHour - float32(hr))*60 + 0.5)
+					s.rescheduleTime = fmt.Sprintf("%02d:%02d", hr, mn)
+				} else {
+					s.rescheduleTime = "09:00"
+				}
+				s.rescheduleOpen = true
+			}
 		}
 
 		switch exp.Stage {
@@ -1739,11 +1772,20 @@ func (s *Shell) renderAgendaExperimentRow(c *ui.Context, tok theme.Tokens, exp E
 			}
 		case StageInProgress:
 			if components.Button(c, "继续运行", components.ButtonSecondary).Clicked() {
-				s.openExperiment(exp)
+				s.dispatchOpenIntent(OpenExperimentIntent{
+					FilePath: exp.FilePath,
+					Title:    exp.Title,
+					StepID:   firstNonEmptyStr(exp.StepID, exp.ResumeStepID),
+					Mode:     OpenModeLab,
+				})
 			}
 		case StageCompleted:
 			if components.Button(c, "查看记录", components.ButtonSecondary).Clicked() {
-				s.openExperiment(exp)
+				s.dispatchOpenIntent(OpenExperimentIntent{
+					FilePath: exp.FilePath,
+					Title:    exp.Title,
+					Mode:     OpenModeReview,
+				})
 			}
 		}
 	})
@@ -1784,4 +1826,181 @@ func abs32Cal(v float32) float32 {
 		return -v
 	}
 	return v
+}
+
+func (s *Shell) renderTodayAgendaStrip(c *ui.Context, tok theme.Tokens) {
+	ag := s.TodayAgenda
+	total := len(ag.TodayActions) + len(ag.OverdueIncomplete) + len(ag.Waiting) + len(ag.Unscheduled)
+	if total == 0 {
+		return
+	}
+	ui.Column(c.Key("cal-today-agenda")).FillWidth().
+		Padding(float32(tok.Spacing8), float32(tok.Spacing12)).
+		Radius(float32(tok.ControlRadius)).Background(tok.Surface).Border(1, tok.Border).
+		Gap(float32(tok.Spacing8)).Children(func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+			components.Text(c, "今日实验").FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text)
+			summary := fmt.Sprintf("今日操作 %d · 未完成 %d · 等待 %d · 待安排 %d",
+				len(ag.TodayActions), len(ag.OverdueIncomplete), len(ag.Waiting), len(ag.Unscheduled))
+			components.Text(c, summary).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
+			ui.Spacer(c)
+
+			// Quick human-first resume CTA for top overdue or today actionable entry
+			var topAction *vault.AgendaEntry
+			if len(ag.OverdueIncomplete) > 0 {
+				topAction = &ag.OverdueIncomplete[0]
+			} else if len(ag.TodayActions) > 0 {
+				topAction = &ag.TodayActions[0]
+			}
+			if topAction != nil {
+				lbl := "继续运行：" + topAction.DocTitle
+				if components.Button(c, lbl, components.ButtonSecondary).Clicked() {
+					s.dispatchOpenIntent(OpenExperimentIntent{
+						FilePath: topAction.RelPath,
+						Title:    topAction.DocTitle,
+						StepID:   firstNonEmptyStr(topAction.StepID, topAction.ResumeStepID),
+						Mode:     OpenModeLab,
+					})
+				}
+			}
+
+			toggleLbl := "展开今日议程"
+			if s.TodayAgendaOpen {
+				toggleLbl = "收起议程"
+			}
+			if components.Button(c, toggleLbl, components.ButtonGhost).Clicked() {
+				s.TodayAgendaOpen = !s.TodayAgendaOpen
+			}
+		})
+
+		if !s.TodayAgendaOpen {
+			return
+		}
+
+		renderBucket := func(key, heading string, items []vault.AgendaEntry) {
+			if len(items) == 0 {
+				return
+			}
+			ui.Box(c).FillWidth().Height(1).Background(tok.BorderSubtle)
+			ui.Column(c.Key("ag-blk-"+key)).FillWidth().Gap(float32(tok.Spacing4)).Children(func() {
+				components.Text(c, fmt.Sprintf("%s (%d)", heading, len(items))).
+					FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted).FontFeatures("tnum")
+				for idx, it := range items {
+					it := it
+					rowBtn := ui.ButtonBase(c.Key(fmt.Sprintf("ag-it-%s-%d", key, idx))).FillWidth().
+						Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
+						Radius(float32(tok.ControlRadius)).Background(tok.Elevated).
+						Justify(ui.Start).Label(it.DocTitle + " " + it.StepTitle)
+					rowBtn.Children(func() {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+							components.Text(c, it.DocTitle).FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text).SingleLine()
+							if it.StepTitle != "" && it.StepTitle != it.DocTitle {
+								components.Text(c, "· "+it.StepTitle).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
+									SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							} else {
+								ui.Spacer(c)
+							}
+							if !it.ForecastAt.IsZero() && !it.ForecastAt.Equal(it.PlannedAt) {
+								components.Text(c, "预计 "+it.ForecastAt.Format("15:04")).
+									FontSize(float32(tok.TextMeta)).TextColor(tok.Accent).FontFeatures("tnum")
+							} else if !it.PlannedAt.IsZero() {
+								components.Text(c, it.PlannedAt.Format("15:04")).
+									FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
+							}
+							if it.ChecksTotal > 0 {
+								components.Text(c, fmt.Sprintf("%d/%d", it.ChecksDone, it.ChecksTotal)).
+									FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
+							}
+						})
+					})
+					if rowBtn.Clicked() {
+						s.dispatchOpenIntent(OpenExperimentIntent{
+							FilePath: it.RelPath,
+							Title:    it.DocTitle,
+							StepID:   firstNonEmptyStr(it.StepID, it.ResumeStepID),
+							Mode:     OpenModeLab,
+						})
+					}
+				}
+			})
+		}
+
+		renderBucket("today", "今日需要操作", ag.TodayActions)
+		renderBucket("overdue", "未完成", ag.OverdueIncomplete)
+		renderBucket("wait", "正在等待", ag.Waiting)
+
+		if len(ag.Unscheduled) > 0 {
+			ui.Box(c).FillWidth().Height(1).Background(tok.BorderSubtle)
+			ui.Column(c.Key("ag-blk-unsched")).FillWidth().Gap(float32(tok.Spacing4)).Children(func() {
+				components.Text(c, fmt.Sprintf("待安排实验 (%d)", len(ag.Unscheduled))).
+					FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted).FontFeatures("tnum")
+				ui.Row(c).FillWidth().Wrap().Gap(float32(tok.Spacing8)).Children(func() {
+					for idx, u := range ag.Unscheduled {
+						u := u
+						chip := ui.ButtonBase(c.Key(fmt.Sprintf("ag-un-%d", idx))).
+							Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
+							Radius(float32(tok.ControlRadius)).Background(tok.Elevated).Border(1, tok.Border).
+							Label(u.Title)
+						chip.Children(func() {
+							components.Text(c, u.Title).FontSize(float32(tok.TextMeta)).TextColor(tok.Text)
+						})
+						if chip.Clicked() {
+							s.dispatchOpenIntent(OpenExperimentIntent{
+								FilePath: u.RelPath,
+								Title:    u.Title,
+								Mode:     OpenModeEdit,
+							})
+						}
+					}
+				})
+			})
+		}
+	})
+}
+
+func (s *Shell) renderRescheduleDialog(c *ui.Context, tok theme.Tokens) {
+	open := s.rescheduleOpen
+	ui.Box(c.Key("cal-resched-dlg")).Children(func() {
+		components.Dialog(c, &open, components.DialogOptions{Label: "调整实验计划时间"}, func(panel ui.Element) {
+			panel.Width(float32(tok.Spacing48)*9).Padding(float32(tok.Spacing16)).Gap(float32(tok.Spacing12))
+			kit.ApplyElevation(panel, tok, kit.ElevationModal)
+			panel.Children(func() {
+				components.Text(c, "调整计划时间 · "+s.rescheduleTitle).
+					FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
+				ui.Row(c).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Gap(float32(tok.Spacing4)).Children(func() {
+						components.Text(c, "计划日期 (YYYY-MM-DD)").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+						components.TextBox(c, &s.rescheduleDate, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD").FillWidth()
+					})
+					ui.Column(c).Width(float32(tok.Spacing48)*2.5).Gap(float32(tok.Spacing4)).Children(func() {
+						components.Text(c, "开始时间 (HH:MM)").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+						components.TextBox(c, &s.rescheduleTime, components.TextBoxOptions{}).Placeholder("09:00").FillWidth()
+					})
+				})
+				if s.OnPreviewReschedule != nil {
+					preview := s.OnPreviewReschedule(s.rescheduleRelPath, s.rescheduleDate, s.rescheduleTime)
+					if preview != "" {
+						ui.Column(c).FillWidth().Padding(float32(tok.Spacing8), float32(tok.Spacing12)).
+							Radius(float32(tok.ControlRadius)).Background(tok.Elevated).Border(1, tok.BorderSubtle).Children(func() {
+							components.Text(c, preview).FontSize(float32(tok.TextMeta)).TextColor(tok.Text)
+						})
+					}
+				}
+				ui.Row(c).FillWidth().Justify(ui.End).Gap(float32(tok.Spacing8)).Children(func() {
+					if components.Button(c, "取消", components.ButtonGhost).Clicked() {
+						s.rescheduleOpen = false
+					}
+					if components.Button(c, "应用计划时间", components.ButtonPrimary).Clicked() {
+						if s.OnRescheduleExperiment != nil {
+							s.OnRescheduleExperiment(s.rescheduleRelPath, s.rescheduleDate, s.rescheduleTime)
+						}
+						s.rescheduleOpen = false
+					}
+				})
+			})
+		})
+	})
+	if !open {
+		s.rescheduleOpen = false
+	}
 }

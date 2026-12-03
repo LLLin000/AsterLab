@@ -616,8 +616,17 @@ func (s *Shell) renderDrawerTimerAndCalc(c *ui.Context, tok theme.Tokens) {
 						FontSize(float32(tok.TextMeta)).TextColor(tok.Accent).FontFeatures("tnum").
 						ContentTransition(theme.NumericRoll(vt.Mode == "countdown"))
 				})
-				if s.OnOpenSearchHit != nil && components.Button(c, "打开", components.ButtonGhost).Clicked() {
-					s.OnOpenSearchHit(vt.RelPath, "")
+				if components.Button(c, "打开", components.ButtonGhost).Clicked() {
+					if s.OnOpenIntent != nil {
+						s.dispatchOpenIntent(OpenExperimentIntent{
+							FilePath: vt.RelPath,
+							Title:    firstNonEmptyStr(vt.DocTitle, vt.RelPath),
+							StepID:   vt.StepID,
+							Mode:     OpenModeLab,
+						})
+					} else if s.OnOpenSearchHit != nil {
+						s.OnOpenSearchHit(vt.RelPath, "")
+					}
 				}
 			})
 		}

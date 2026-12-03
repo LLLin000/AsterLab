@@ -31,6 +31,15 @@ type Draft struct {
 	Assay *assays.Design
 }
 
+// LinkedDocRef is a lightweight read-only projection of an .asterml experiment
+// referencing a Pantry reagent or Vivarium cage (ADR-0003 Track E).
+type LinkedDocRef struct {
+	RelPath string
+	Title   string
+	Date    string
+	Status  string
+}
+
 type Callbacks struct {
 	UseInDesigner       func(blocks.Instance)
 	UseAsterPlate       func(source string, plateID string)
@@ -61,6 +70,9 @@ type Callbacks struct {
 	OnToast             func(kit.Toast)
 	OnScheduleChanged   func()
 	OnMobilePullRefresh func(c *ui.Context, el ui.Element)
+	LinkedDocsForPantry func(codes ...string) []LinkedDocRef
+	LinkedDocsForCage   func(codes ...string) []LinkedDocRef
+	OnOpenLinkedDoc     func(relPath, title string)
 }
 
 // Workspace holds editable tool drafts until an explicit handoff action.
@@ -564,4 +576,59 @@ func pantryItemStatus(item runs.PantryItem) string {
 	default:
 		return "未开封"
 	}
+}
+
+func linkedDocStageMeta(status string) (string, components.BadgeTone) {
+	switch strings.TrimSpace(strings.ToLower(status)) {
+	case "in_progress":
+		return "进行中", components.BadgeAccent
+	case "completed":
+		return "已完成", components.BadgeSuccess
+	default:
+		return "计划中", components.BadgeNeutral
+	}
+}
+
+func renderLinkedExperimentsCard(c *ui.Context, tok theme.Tokens, keyPrefix string, docs []LinkedDocRef, onOpen func(relPath, title string)) {
+	if len(docs) == 0 {
+		return
+	}
+	ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).
+		Radius(float32(tok.PanelRadius)).Background(tok.Elevated).Border(1, tok.Border).
+		Gap(float32(tok.Spacing8)).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+			ui.Icon(c, lucide.FileText()).Size(float32(tok.IconSm), float32(tok.IconSm)).TextColor(tok.Accent)
+			ui.Text(c, "关联实验").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
+			kit.Badge(c, fmt.Sprintf("%d 份", len(docs)), components.BadgeOptions{Tone: components.BadgeNeutral})
+		})
+		for i, doc := range docs {
+			doc := doc
+			if i > 0 {
+				ui.Box(c).FillWidth().Height(1).Background(tok.BorderSubtle)
+			}
+			title := firstNonEmptyStr(doc.Title, doc.RelPath)
+			stageLabel, stageTone := linkedDocStageMeta(doc.Status)
+			btn := ui.ButtonBase(c.Key(keyPrefix+"-"+doc.RelPath)).Label("打开关联实验 " + title).
+				FillWidth().Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
+				Radius(float32(tok.ControlRadius)).
+				OnClick(func() {
+					if onOpen != nil {
+						onOpen(doc.RelPath, title)
+					}
+				})
+			btn.Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+					ui.Text(c, title).FontSize(float32(tok.TextData)).TextColor(tok.Text).
+						Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+					if strings.TrimSpace(doc.Date) != "" {
+						ui.Text(c, doc.Date).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
+							FontFeatures("tnum").SingleLine().Shrink(0)
+					}
+					kit.Badge(c, stageLabel, components.BadgeOptions{Tone: stageTone})
+					ui.Icon(c, lucide.ArrowUpRight()).Size(float32(tok.IconSm), float32(tok.IconSm)).
+						TextColor(tok.Accent).Shrink(0)
+				})
+			})
+		}
+	})
 }

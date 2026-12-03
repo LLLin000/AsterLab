@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"asterlab-mygo-prototype/internal/asterdoc"
 )
 
 func TestHistorySnapshotsDedupRetentionAndRestore(t *testing.T) {
@@ -101,6 +103,61 @@ func TestHistorySnapshotsDedupRetentionAndRestore(t *testing.T) {
 	_ = os.WriteFile(blobPath, []byte("corrupted"), 0o644)
 	if _, err := hm.ReadSnapshot(rel, snapTamper.ID); err == nil {
 		t.Fatalf("expected ReadSnapshot to fail integrity check on corrupted blob")
+	}
+}
+
+func TestHistoryPrunePreservesPinnedPlanSnapshot(t *testing.T) {
+	vaultRoot := t.TempDir()
+	rel := "2026/pinned.asterml"
+	abs := filepath.Join(vaultRoot, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	hm := NewHistoryManager(vaultRoot, SnapshotPolicy{
+		MaxCopiesPerFile: 1,
+		RetentionDays:    7,
+		MinInterval:      0,
+	})
+	hm.NowFn = func() time.Time { return now }
+
+	planSrc := "---\nasterml: \"2.1\"\ntitle: 跨天实验\nscheduled_date: \"2026-12-01\"\n---\n\n#@ 样本准备 {#t0}\n- [ ] 准备样本\n"
+	if err := os.WriteFile(abs, []byte(planSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snapPlan, created, err := hm.SnapshotFile(rel, "freeze", true)
+	if err != nil || !created {
+		t.Fatalf("plan snapshot failed: created=%v err=%v", created, err)
+	}
+
+	// Pin plan_snapshot in frontmatter and record 2 later edits.
+	pinnedSrc := asterdoc.SetFrontmatterPlanSnapshot(planSrc, snapPlan.SHA256)
+	now = now.Add(time.Hour)
+	_ = os.WriteFile(abs, []byte(pinnedSrc+"\n> [!obs] 10:00 · 延迟\n"), 0o644)
+	snapLater1, _, _ := hm.SnapshotFile(rel, "edit", true)
+
+	now = now.Add(time.Hour)
+	_ = os.WriteFile(abs, []byte(pinnedSrc+"\n> [!obs] 11:00 · 完成\n"), 0o644)
+	snapLater2, _, _ := hm.SnapshotFile(rel, "edit", true)
+
+	// Advance clock past RetentionDays (10 days) and prune remaining unpinned snapshot (snapLater1 was already pruned by MaxCopiesPerFile=1).
+	now = now.AddDate(0, 0, 10)
+	pruned, err := hm.Prune(rel)
+	if err != nil {
+		t.Fatalf("Prune failed: %v", err)
+	}
+	if pruned != 1 {
+		t.Fatalf("expected 1 remaining unpinned expired snapshot pruned (got %d); pinned=%s later1=%s later2=%s",
+			pruned, snapPlan.ID, snapLater1.ID, snapLater2.ID)
+	}
+	rem, err := hm.ListSnapshots(rel)
+	if err != nil || len(rem) != 1 || rem[0].SHA256 != snapPlan.SHA256 {
+		t.Fatalf("expected pinned snapshot %s to survive prune, got %+v (err=%v)", snapPlan.SHA256, rem, err)
+	}
+	gotBytes, err := hm.ReadSnapshotBySHA256(rel, snapPlan.SHA256)
+	if err != nil || string(gotBytes) != planSrc {
+		t.Fatalf("ReadSnapshotBySHA256 failed or mismatch: err=%v len=%d", err, len(gotBytes))
 	}
 }
 

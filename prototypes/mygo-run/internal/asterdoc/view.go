@@ -118,9 +118,11 @@ type View struct {
 	OnAttachFilesForWell    func(stepID, blockID, wellID string, paths []string)
 	OnSavePlateExport     func(defaultName, format string, data []byte) error
 	OnCopyImage          func(pngBytes []byte) error
-	OnLocatePantryCode   func(code string)
-	OnSlashInsert      func(stepID string, afterIndex int, block map[string]any)
-	PantryLocationMap  map[string]string // reagent code/name -> human box/slot location
+	OnLocatePantryCode      func(code string)
+	OnSlashInsert           func(stepID string, afterIndex int, block map[string]any)
+	OnAppendStepObservation func(stepID, kind, content string)
+	OnSetStepStatus         func(stepID string, status StepStatus)
+	PantryLocationMap       map[string]string // reagent code/name -> human box/slot location
 	HideStepHeader     bool
 	stepCollapsed       map[string]bool
 	docZoomInit         bool
@@ -143,7 +145,10 @@ type View struct {
 	pendingFocusLiveKey string
 	pendingInjectSlash  bool
 	labBlankNotes       map[string]bool
-	widgetTextDrafts   map[string]*string
+	obsComposerStep     string
+	obsDraft            string
+	obsIsDev            bool
+	widgetTextDrafts    map[string]*string
 	widgetBoolDrafts   map[string]*bool
 	anchorClock        map[string]time.Time // live single-document runtime timestamps for {#t0} etc.
 	svgCache           map[string]*ui.SVG
@@ -915,6 +920,62 @@ func (v *View) renderUnifiedLiveDocument(c *ui.Context) {
 									}
 								})
 							}
+							if labWritable && (v.OnSetStepStatus != nil || v.OnAppendStepObservation != nil) {
+								ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
+									if v.OnSetStepStatus != nil {
+										isDone := sn.Status == StepCompleted
+										lbl := "✓ 完成"
+										col := tok.TextMuted
+										bg := tok.Elevated
+										if isDone {
+											lbl = "已完成"
+											col = tok.Success
+											bg = tok.SuccessBg
+										}
+										stBtn := ui.ButtonBase(c.Key("step-done-btn:"+sn.ID)).
+											Padding(0, float32(tok.Spacing8)).
+											Radius(float32(tok.ControlRadius)).
+											Background(bg).Border(1, tok.Border).Label(lbl)
+										stBtn.Children(func() {
+											ui.Text(c, lbl).FontSize(float32(tok.TextMeta)).Bold().TextColor(col).SingleLine()
+										})
+										if stBtn.Clicked() {
+											next := StepCompleted
+											if isDone {
+												next = StepInProgress
+											}
+											v.OnSetStepStatus(sn.ID, next)
+										}
+									}
+									if v.OnAppendStepObservation != nil {
+										activeObs := v.obsComposerStep == sn.ID
+										obsBg := tok.Elevated
+										obsCol := tok.TextMuted
+										if activeObs {
+											obsBg = tok.AccentSoftBg
+											obsCol = tok.Accent
+										}
+										obsBtn := ui.ButtonBase(c.Key("step-obs-btn:"+sn.ID)).
+											Padding(0, float32(tok.Spacing8)).
+											Radius(float32(tok.ControlRadius)).
+											Background(obsBg).Border(1, tok.Border).Label("+ 观察")
+										obsBtn.Children(func() {
+											ui.Text(c, "+ 观察").FontSize(float32(tok.TextMeta)).TextColor(obsCol).SingleLine()
+										})
+										if obsBtn.Clicked() {
+											if activeObs {
+												v.obsComposerStep = ""
+											} else {
+												v.obsComposerStep = sn.ID
+												v.obsDraft = ""
+												v.obsIsDev = false
+												v.stepCollapsed[sn.ID] = false
+												collapsed = false
+											}
+										}
+									}
+								})
+							}
 						})
 
 						if collapsed {
@@ -963,6 +1024,58 @@ func (v *View) renderUnifiedLiveDocument(c *ui.Context) {
 									}
 									renderRange(i+1, j, nestedW)
 								})
+							})
+						}
+						if labWritable && v.obsComposerStep == sn.ID && v.OnAppendStepObservation != nil {
+							ui.Row(c.Key("step-obs-box:"+sn.ID)).FillWidth().
+								Padding(float32(tok.Spacing8), float32(tok.Spacing12)).
+								Radius(float32(tok.ControlRadius)).
+								Background(tok.Surface).Border(1, tok.Border).
+								AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+								kindLbl := "观察"
+								kindBg := tok.AccentSoftBg
+								kindCol := tok.Accent
+								if v.obsIsDev {
+									kindLbl = "偏离"
+									kindBg = tok.WarningBg
+									kindCol = tok.WarningText
+								}
+								kBtn := ui.ButtonBase(c.Key("step-obs-kind:"+sn.ID)).
+									Padding(0, float32(tok.Spacing8)).
+									Radius(float32(tok.ControlRadius)).
+									Background(kindBg).Label(kindLbl)
+								kBtn.Children(func() {
+									ui.Text(c, kindLbl).FontSize(float32(tok.TextMeta)).Bold().TextColor(kindCol).SingleLine()
+								})
+								if kBtn.Clicked() {
+									v.obsIsDev = !v.obsIsDev
+								}
+								ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+									tb := components.TextBox(c, &v.obsDraft, components.TextBoxOptions{}).
+										Placeholder("记录当前步骤现场观察或偏离（自动继承步骤与时间）…").FillWidth()
+									if tb.Submitted() && strings.TrimSpace(v.obsDraft) != "" {
+										kind := "observation"
+										if v.obsIsDev {
+											kind = "deviation"
+										}
+										v.OnAppendStepObservation(sn.ID, kind, v.obsDraft)
+										v.obsDraft = ""
+										v.obsComposerStep = ""
+									}
+								})
+								if components.Button(c, "记录", components.ButtonPrimary).Clicked() && strings.TrimSpace(v.obsDraft) != "" {
+									kind := "observation"
+									if v.obsIsDev {
+										kind = "deviation"
+									}
+									v.OnAppendStepObservation(sn.ID, kind, v.obsDraft)
+									v.obsDraft = ""
+									v.obsComposerStep = ""
+								}
+								if components.Button(c, "取消", components.ButtonGhost).Clicked() {
+									v.obsDraft = ""
+									v.obsComposerStep = ""
+								}
 							})
 						}
 					})

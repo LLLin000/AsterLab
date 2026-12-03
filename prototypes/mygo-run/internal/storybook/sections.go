@@ -323,9 +323,10 @@ groups:
 // Editorial & Steward, and Mobile 402dp iOS Spec) for the standalone UI Gallery app.
 func BuildAllSections() []kit.StorySection {
 	sh := &shell.Shell{TodayDate: time.Now().Format("2006-01-02")}
-	out := make([]kit.StorySection, 0, 5)
+	out := make([]kit.StorySection, 0, 6)
 	out = append(out, sh.BuiltinShellStorySection())
 	out = append(out, BuildExtraSections()...)
 	out = append(out, sh.BuiltinMobileStorySection())
+	out = append(out, buildCornellBiofilmSection())
 	return out
 }

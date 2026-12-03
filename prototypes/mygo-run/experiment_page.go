@@ -351,9 +351,33 @@ func (a *app) renderVaultTabContent(c *ui.Context, pane *shell.PaneNode, tab she
 							})
 						})
 						if labSeg.Clicked() && !labAct {
-							_, _, _ = a.snapshotDocFile(tab.FilePath, "freeze", true)
 							setTabMode(shell.ModeLab)
 							tab.Mode = shell.ModeLab
+						}
+
+						revAct := tab.Mode == shell.ModeReview
+						revSeg := ui.ButtonBase(c.Key("doc-mode-rev:"+tab.ID)).
+							Height(float32(tok.Spacing24)-2).Padding(0, float32(tok.Spacing8)).
+							AlignItems(ui.Center).Radius(float32(tok.ControlRadius)).Label("计划 vs 实际回顾")
+						theme.ApplyTactilePress(revSeg)
+						revBg := ui.Transparent
+						if revAct {
+							revBg = tok.Surface
+						}
+						revSeg.Background(revSeg.AnimateColor("revseg-bg", revBg, theme.MotionInstant))
+						revSeg.Children(func() {
+							col := tok.TextMuted
+							if revAct {
+								col = tok.Text
+							}
+							ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
+								ui.Icon(c, lucide.Clock()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).TextColor(col)
+								ui.Text(c, "回顾").FontSize(float32(tok.TextMeta)).Bold().TextColor(col).SingleLine()
+							})
+						})
+						if revSeg.Clicked() && !revAct {
+							setTabMode(shell.ModeReview)
+							tab.Mode = shell.ModeReview
 						}
 					})
 				}
@@ -499,6 +523,12 @@ func (a *app) renderVaultTabContent(c *ui.Context, pane *shell.PaneNode, tab she
 					setTabMode(shell.ModeSource)
 				}
 			})
+			return
+		}
+
+		// 3b. Plan vs Actual Review Mode (read-only comparison against pinned plan_snapshot)
+		if tab.Mode == shell.ModeReview {
+			a.renderPlanVsActualReviewView(c, tok, tab, ld, docTitle, docDate, docStatus, applyLiveSource)
 			return
 		}
 
@@ -683,7 +713,25 @@ func (a *app) renderVaultTabContent(c *ui.Context, pane *shell.PaneNode, tab she
 			}
 		}
 		v.OnChange = func(nextSrc string) {
+			if v.LabMode && nextSrc != ld.Source {
+				// Pin original pre-mutation source and promote stage on first real Lab action.
+				fm, _, _ := asterdoc.ScanFrontmatter(ld.Source)
+				if strings.TrimSpace(fm.PlanSnapshot) == "" {
+					if snap, _, sErr := a.snapshotDocFile(tab.FilePath, "plan_freeze", true); sErr == nil && snap.SHA256 != "" {
+						nextSrc = asterdoc.SetFrontmatterPlanSnapshot(nextSrc, snap.SHA256)
+					}
+				}
+				if fm.Stage == "" || fm.Stage == "planned" {
+					nextSrc = asterdoc.SetFrontmatterMetadata(nextSrc, "", fm.ScheduledDate, "in_progress")
+				}
+			}
 			applyLiveSource(nextSrc)
+		}
+		v.OnAppendStepObservation = func(stepID, kind, content string) {
+			_ = a.appendStepObservation(tab.FilePath, stepID, kind, content)
+		}
+		v.OnSetStepStatus = func(stepID string, status asterdoc.StepStatus) {
+			_ = a.setStepStatus(tab.FilePath, stepID, status)
 		}
 		v.OnInsertStepBlock = func(stepID string, afterIdx int, block map[string]any) {
 			if next, err := asterdoc.InsertStepBlockInSource(ld.Source, stepID, afterIdx, block); err == nil {
@@ -919,7 +967,8 @@ func (a *app) renderVaultTabContent(c *ui.Context, pane *shell.PaneNode, tab she
 				patch["completed_at"] = nowRFC
 			}
 			if len(patch) > 0 {
-				if next, err := asterdoc.UpdateStepBlockInSource(ld.Source, stepID, blockID, patch); err == nil {
+				base := a.ensureExecutionStartedAndPinned(tab.FilePath, ld.Source)
+				if next, err := asterdoc.UpdateStepBlockInSource(base, stepID, blockID, patch); err == nil {
 					applyLiveSource(next)
 				}
 			}
@@ -2526,4 +2575,182 @@ func asFloat(v any) (float64, bool) {
 	default:
 		return 0, false
 	}
+}
+
+func (a *app) renderPlanVsActualReviewView(
+	c *ui.Context,
+	tok theme.Tokens,
+	tab shell.WorkspaceTab,
+	ld *vault.LiveDocument,
+	docTitle, docDate, docStatus string,
+	applyLiveSource func(string),
+) {
+	now := time.Now()
+	actualProj := asterdoc.ProjectSchedule(ld.Parsed, nil, now)
+
+	fm, _, _ := asterdoc.ScanFrontmatter(ld.Source)
+	var planProj *asterdoc.ScheduleProjection
+	hasPinnedPlan := false
+	if strings.TrimSpace(fm.PlanSnapshot) != "" {
+		if snapSrc, ok := a.loadPinnedPlanSnapshot(tab.FilePath, fm.PlanSnapshot); ok {
+			if pDoc, err := asterdoc.Parse(snapSrc); err == nil {
+				pp := asterdoc.ProjectSchedule(pDoc, nil, now)
+				planProj = &pp
+				hasPinnedPlan = true
+			}
+		}
+	}
+	planByStep := map[string]asterdoc.ScheduledStep{}
+	if planProj != nil {
+		for _, ps := range planProj.Steps {
+			planByStep[ps.StepID] = ps
+		}
+	}
+
+	ui.Scroll(c.Key("review-scroll:"+tab.ID)).Fill().Children(func() {
+		ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
+			ui.Column(c).FillWidth().MaxWidth(float32(tok.Spacing48)*18).
+				Padding(float32(tok.Spacing24)).Gap(float32(tok.Spacing16)).Children(func() {
+				// 1. Header + Explicit Experiment Completion Action
+				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Gap(float32(tok.Spacing4)).Children(func() {
+						ui.Text(c, docTitle).FontSize(float32(tok.TextPage)).Bold().TextColor(tok.Text)
+						meta := "计划 vs 实际回顾"
+						if hasPinnedPlan {
+							meta += " · 原计划快照已锁定"
+						} else {
+							meta += " · 尚未触发执行冻结"
+						}
+						ui.Text(c, meta).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+					})
+					if docStatus != "completed" {
+						if components.Button(c, "✓ 标记实验完成", components.ButtonPrimary).Clicked() {
+							next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, "completed")
+							applyLiveSource(next)
+						}
+					} else {
+						components.Badge(c, "已完成", components.BadgeOptions{Tone: components.BadgeSuccess})
+						if components.Button(c, "重新打开执行", components.ButtonGhost).Clicked() {
+							next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, "in_progress")
+							applyLiveSource(next)
+						}
+					}
+				})
+
+				// 2. Summary Strip
+				doneSteps := 0
+				for _, st := range actualProj.Steps {
+					if st.Status == asterdoc.StepCompleted {
+						doneSteps++
+					}
+				}
+				plannedStartStr := "未排期"
+				if !actualProj.PlannedStart.IsZero() {
+					plannedStartStr = actualProj.PlannedStart.Format("2006-01-02 15:04")
+				}
+				actualStartStr := "尚未开始"
+				if !actualProj.ActualStart.IsZero() {
+					actualStartStr = actualProj.ActualStart.Format("2006-01-02 15:04")
+				}
+				ui.Row(c).FillWidth().Wrap().Padding(float32(tok.Spacing12), float32(tok.Spacing16)).
+					Radius(float32(tok.PanelRadius)).Background(tok.Surface).Border(1, tok.Border).
+					Gap(float32(tok.Spacing24)).Children(func() {
+					renderMetric := func(lbl, val string) {
+						ui.Column(c).Gap(float32(tok.Spacing4)).Children(func() {
+							ui.Text(c, lbl).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+							ui.Text(c, val).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).FontFeatures("tnum")
+						})
+					}
+					renderMetric("计划开始", plannedStartStr)
+					renderMetric("实际开始", actualStartStr)
+					renderMetric("步骤完成", fmt.Sprintf("%d / %d", doneSteps, len(actualProj.Steps)))
+					renderMetric("现场观察", fmt.Sprintf("%d 条", len(actualProj.Observations)))
+				})
+
+				// 3. Step-by-Step Plan vs Actual Comparison
+				for _, st := range actualProj.Steps {
+					st := st
+					ui.Column(c.Key("rev-step:"+st.StepID)).FillWidth().
+						Padding(float32(tok.Spacing12), float32(tok.Spacing16)).
+						Radius(float32(tok.PanelRadius)).Background(tok.Surface).Border(1, tok.Border).
+						Gap(float32(tok.Spacing8)).Children(func() {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+							ui.Text(c, st.Number+" "+st.Title).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
+							stLbl := "待执行"
+							stTone := components.BadgeNeutral
+							switch st.Status {
+							case asterdoc.StepCompleted:
+								stLbl, stTone = "已完成", components.BadgeSuccess
+							case asterdoc.StepInProgress:
+								stLbl, stTone = "进行中", components.BadgeAccent
+							case asterdoc.StepSkipped:
+								stLbl, stTone = "已跳过", components.BadgeWarning
+							}
+							components.Badge(c, stLbl, components.BadgeOptions{Tone: stTone})
+						})
+
+						// Planned vs Actual timestamps
+						planTime := "未排期"
+						if ps, ok := planByStep[st.StepID]; ok && !ps.PlannedAt.IsZero() {
+							planTime = ps.PlannedAt.Format("01-02 15:04")
+						} else if !st.PlannedAt.IsZero() {
+							planTime = st.PlannedAt.Format("01-02 15:04")
+						}
+						actTime := "未记录"
+						if !st.ActualAt.IsZero() {
+							actTime = st.ActualAt.Format("01-02 15:04")
+						} else if !st.ForecastAt.IsZero() {
+							actTime = "预计 " + st.ForecastAt.Format("01-02 15:04")
+						}
+						metaLine := fmt.Sprintf("原计划：%s · 实际：%s", planTime, actTime)
+						if st.ChecksTotal > 0 {
+							metaLine += fmt.Sprintf(" · 核对 %d/%d", st.ChecksDone, st.ChecksTotal)
+						}
+						ui.Text(c, metaLine).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
+
+						for oi, obs := range st.Observations {
+							obs := obs
+							bg := tok.Elevated
+							fg := tok.Text
+							tag := "观察"
+							if obs.Kind == "deviation" {
+								bg = tok.WarningBg
+								fg = tok.WarningText
+								tag = "偏离"
+							}
+							ui.Row(c.Key(fmt.Sprintf("rev-obs:%s:%d", st.StepID, oi))).FillWidth().
+								Padding(float32(tok.Spacing8), float32(tok.Spacing12)).
+								Radius(float32(tok.ControlRadius)).Background(bg).
+								AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+								ui.Text(c, tag).FontSize(float32(tok.TextMeta)).Bold().TextColor(fg)
+								if obs.Timestamp != "" {
+									ui.Text(c, obs.Timestamp).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
+								}
+								ui.Text(c, obs.Content).FontSize(float32(tok.TextData)).TextColor(fg).Grow(1).MinWidth(0)
+							})
+						}
+					})
+				}
+
+				// 4. Recorded Data Table Readouts Summary (if present)
+				if ld.Parsed != nil {
+					for _, m := range ld.Parsed.Modules {
+						if m.Kind != "data_table" {
+							continue
+						}
+						rows, _ := m.Data["rows"].([]any)
+						title := firstNonEmpty(fmt.Sprint(m.Data["title"]), m.ID)
+						ui.Row(c.Key("rev-dt:"+m.ID)).FillWidth().
+							Padding(float32(tok.Spacing8), float32(tok.Spacing12)).
+							Radius(float32(tok.ControlRadius)).Background(tok.Surface).Border(1, tok.Border).
+							AlignItems(ui.Center).Children(func() {
+							ui.Text(c, "实测数据表 · "+title).FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text)
+							ui.Spacer(c)
+							ui.Text(c, fmt.Sprintf("%d 条读数", len(rows))).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
+						})
+					}
+				}
+			})
+		})
+	})
 }

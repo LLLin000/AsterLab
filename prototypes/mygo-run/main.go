@@ -4704,7 +4704,53 @@ func (a *app) newToolsWorkspace() *tools.Workspace {
 				a.shell.HandleMobilePullRefresh(c, el)
 			}
 		},
+		LinkedDocsForPantry: func(codes ...string) []tools.LinkedDocRef {
+			return a.linkedDocsForResource(false, codes...)
+		},
+		LinkedDocsForCage: func(codes ...string) []tools.LinkedDocRef {
+			return a.linkedDocsForResource(true, codes...)
+		},
+		OnOpenLinkedDoc: func(relPath, title string) {
+			a.openVaultIntentInActivePane(shell.OpenExperimentIntent{
+				FilePath: relPath,
+				Title:    title,
+				Mode:     shell.OpenModeEdit,
+			})
+		},
 	})
+}
+
+func (a *app) linkedDocsForResource(cage bool, codes ...string) []tools.LinkedDocRef {
+	if a.vaultIndex == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []tools.LinkedDocRef
+	for _, code := range codes {
+		c := strings.TrimSpace(code)
+		if c == "" {
+			continue
+		}
+		var refs []vault.DocRef
+		if cage {
+			refs = a.vaultIndex.DocsUsingCage(c)
+		} else {
+			refs = a.vaultIndex.DocsUsingPantry(c)
+		}
+		for _, d := range refs {
+			if seen[d.RelPath] {
+				continue
+			}
+			seen[d.RelPath] = true
+			out = append(out, tools.LinkedDocRef{
+				RelPath: d.RelPath,
+				Title:   d.Title,
+				Date:    d.Date,
+				Status:  d.Status,
+			})
+		}
+	}
+	return out
 }
 
 func toolsPage(c *ui.Context, a *app) {
@@ -4999,6 +5045,15 @@ func main() {
 			if item.DesignID != "" {
 				a.selectDesign(item.DesignID)
 			}
+		},
+		OnOpenIntent: func(intent shell.OpenExperimentIntent) {
+			a.openVaultIntentInActivePane(intent)
+		},
+		OnPreviewReschedule: func(relPath, newDateYMD, newStartHHMM string) string {
+			return a.previewExperimentReschedule(relPath, newDateYMD, newStartHHMM)
+		},
+		OnRescheduleExperiment: func(relPath, newDateYMD, newStartHHMM string) {
+			a.rescheduleExperiment(relPath, newDateYMD, newStartHHMM)
 		},
 		OnActivateTab: func(tab shell.WorkspaceTab) {
 			a.saveVaultWorkspace()

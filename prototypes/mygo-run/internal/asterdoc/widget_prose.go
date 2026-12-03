@@ -50,7 +50,7 @@ func renderUnifiedModuleShell(
 			ui.Column(c).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
 					if icon != nil {
-						ui.Icon(c, icon).Size(float32(tok.Spacing16), float32(tok.Spacing16)).TextColor(tok.Accent).Shrink(0)
+						ui.Icon(c, icon).Size(float32(tok.Spacing16), float32(tok.Spacing16)).TextColor(tok.TextMuted).Shrink(0)
 					}
 					if title != "" {
 						ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {

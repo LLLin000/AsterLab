@@ -1440,6 +1440,13 @@ func (w *Workspace) renderPantryDetailDialog(c *ui.Context) {
 						})
 					})
 
+					renderLinkedExperimentsCard(c, tok, "pantry-linked-"+w.PantryID, w.pantryLinkedDocs(), func(relPath, docTitle string) {
+						w.PantryDialogOpen = false
+						if w.Callbacks.OnOpenLinkedDoc != nil {
+							w.Callbacks.OnOpenLinkedDoc(relPath, docTitle)
+						}
+					})
+
 					// 2. Collapsible 12-vessel BioRender sticker picker & custom image import
 					if w.pantryPickerOpen {
 						ui.Column(c).FillWidth().Padding(t.Space(3)).Radius(float32(tok.PanelRadius)).
@@ -2265,6 +2272,13 @@ func (w *Workspace) renderMobilePantryDetailPage(c *ui.Context, tok theme.Tokens
 							Placeholder("如分装体积、避免反复冻融…").FillWidth()
 					})
 
+					renderLinkedExperimentsCard(c, tok, "mb-pantry-linked-"+w.PantryID, w.pantryLinkedDocs(), func(relPath, docTitle string) {
+						w.PantryDialogOpen = false
+						if w.Callbacks.OnOpenLinkedDoc != nil {
+							w.Callbacks.OnOpenLinkedDoc(relPath, docTitle)
+						}
+					})
+
 					if w.pantryDialogErr != "" {
 						ui.Row(c).FillWidth().Padding(t.Space(2), t.Space(3)).
 							Radius(float32(tok.ControlRadius)).Background(tok.DangerBg).Border(1, tok.Danger).Children(func() {
@@ -2328,4 +2342,18 @@ func firstNonEmptyStr(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func (w *Workspace) pantryLinkedDocs() []LinkedDocRef {
+	if w.PantryID == "" || w.Callbacks.LinkedDocsForPantry == nil {
+		return nil
+	}
+	var codes []string
+	if curItem, ok := findPantryItemByID(w.Pantry.Items, w.PantryID); ok {
+		if strings.TrimSpace(curItem.LabelCode) != "" {
+			codes = append(codes, curItem.LabelCode)
+		}
+	}
+	codes = append(codes, w.PantryID)
+	return w.Callbacks.LinkedDocsForPantry(codes...)
 }

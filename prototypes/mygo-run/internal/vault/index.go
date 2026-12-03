@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -17,23 +18,84 @@ const IndexCacheFile = "cache/index.json"
 
 // IndexedDoc holds cached Obsidian-MetadataCache-equivalent metadata for one `.asterml` file.
 type IndexedDoc struct {
-	RelPath      string            `json:"relPath"`
-	Title        string            `json:"title"`
-	Folder       string            `json:"folder"`
-	Date         string            `json:"date"`
-	Status       string            `json:"status"`
-	RepeatOf     string            `json:"repeatOf,omitempty"`
-	Tags         []string          `json:"tags,omitempty"`
-	IsTemplate   bool              `json:"isTemplate,omitempty"`
-	Steps        []string          `json:"steps,omitempty"`
-	PantryCodes  []string          `json:"pantryCodes,omitempty"`
-	WikiLinks    []string          `json:"wikiLinks,omitempty"`
-	Relations    []IndexedRelation `json:"relations,omitempty"`
-	ActiveTimers []VaultTimerEntry `json:"activeTimers,omitempty"`
-	GroupCount   int               `json:"groupCount,omitempty"`
-	Lines        []string          `json:"lines,omitempty"`
-	ModTimeUnix  int64             `json:"modTimeUnix"`
-	Size         int64             `json:"size"`
+	RelPath       string               `json:"relPath"`
+	Title         string               `json:"title"`
+	Folder        string               `json:"folder"`
+	Date          string               `json:"date"`
+	StartTime     string               `json:"startTime,omitempty"`
+	Status        string               `json:"status"`
+	RepeatOf      string               `json:"repeatOf,omitempty"`
+	PlanSnapshot  string               `json:"planSnapshot,omitempty"`
+	Tags          []string             `json:"tags,omitempty"`
+	IsTemplate    bool                 `json:"isTemplate,omitempty"`
+	Steps         []string             `json:"steps,omitempty"`
+	StepSummaries []IndexedStepSummary `json:"stepSummaries,omitempty"`
+	PantryCodes   []string             `json:"pantryCodes,omitempty"`
+	CageCodes     []string             `json:"cageCodes,omitempty"`
+	WikiLinks     []string             `json:"wikiLinks,omitempty"`
+	Relations     []IndexedRelation    `json:"relations,omitempty"`
+	ActiveTimers  []VaultTimerEntry    `json:"activeTimers,omitempty"`
+	GroupCount    int                  `json:"groupCount,omitempty"`
+	HandsOnMin    int                  `json:"handsOnMin,omitempty"`
+	TotalSpanMin  int                  `json:"totalSpanMin,omitempty"`
+	Lines         []string             `json:"lines,omitempty"`
+	ModTimeUnix   int64                `json:"modTimeUnix"`
+	Size          int64                `json:"size"`
+}
+
+// IndexedStepSummary holds lightweight derived schedule & completion metadata per step.
+type IndexedStepSummary struct {
+	StepID          string `json:"stepId"`
+	Number          string `json:"number"`
+	Title           string `json:"title"`
+	ActionKind      string `json:"actionKind,omitempty"`
+	TimeConstraint  string `json:"timeConstraint,omitempty"`
+	Status          string `json:"status,omitempty"`
+	PlannedAtRFC    string `json:"plannedAt,omitempty"`
+	ForecastAtRFC   string `json:"forecastAt,omitempty"`
+	ActualAtRFC     string `json:"actualAt,omitempty"`
+	WindowEndRFC    string `json:"windowEnd,omitempty"`
+	ChecksDone      int    `json:"checksDone,omitempty"`
+	ChecksTotal     int    `json:"checksTotal,omitempty"`
+	HasRunningTimer bool   `json:"hasRunningTimer,omitempty"`
+	RunningTimerID  string `json:"runningTimerId,omitempty"`
+	ObsCount        int    `json:"obsCount,omitempty"`
+}
+
+// DocRef is a lightweight back-reference from Pantry/Vivarium or Unscheduled agenda to an `.asterml` file.
+type DocRef struct {
+	RelPath string `json:"relPath"`
+	Title   string `json:"title"`
+	Folder  string `json:"folder"`
+	Date    string `json:"date"`
+	Status  string `json:"status"`
+}
+
+// AgendaEntry represents one scheduled/overdue/waiting step projected into Calendar's Today Agenda.
+type AgendaEntry struct {
+	RelPath        string    `json:"relPath"`
+	DocTitle       string    `json:"docTitle"`
+	Folder         string    `json:"folder"`
+	Stage          string    `json:"stage"`
+	StepID         string    `json:"stepId"`
+	StepTitle      string    `json:"stepTitle"`
+	ActionKind     string    `json:"actionKind"`
+	TimeConstraint string    `json:"timeConstraint"`
+	Status         string    `json:"status"`
+	PlannedAt      time.Time `json:"plannedAt,omitempty"`
+	ForecastAt     time.Time `json:"forecastAt,omitempty"`
+	ChecksDone     int       `json:"checksDone,omitempty"`
+	ChecksTotal    int       `json:"checksTotal,omitempty"`
+	RunningTimer   string    `json:"runningTimer,omitempty"`
+	ResumeStepID   string    `json:"resumeStepId,omitempty"`
+}
+
+// TodayAgendaProjection holds the 4-section Today Agenda derived purely in memory from VaultIndex.
+type TodayAgendaProjection struct {
+	TodayActions      []AgendaEntry `json:"todayActions,omitempty"`
+	OverdueIncomplete []AgendaEntry `json:"overdueIncomplete,omitempty"`
+	Waiting           []AgendaEntry `json:"waiting,omitempty"`
+	Unscheduled       []DocRef      `json:"unscheduled,omitempty"`
 }
 
 // VaultTimerEntry represents a running/paused timer inside any `.asterml` file in the Vault.
@@ -245,10 +307,15 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 	}
 
 	var steps []string
+	var stepSummaries []IndexedStepSummary
 	var pantryCodes []string
+	var cageCodes []string
 	var timers []VaultTimerEntry
 	var relations []IndexedRelation
 	groupCount := 0
+	handsOnMin := 0
+	totalSpanMin := 0
+
 	pantrySeen := map[string]bool{}
 	addPantry := func(c string) {
 		c = strings.TrimSpace(c)
@@ -257,44 +324,90 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 			pantryCodes = append(pantryCodes, c)
 		}
 	}
+	cageSeen := map[string]bool{}
+	addCage := func(c string) {
+		c = strings.TrimSpace(c)
+		if c != "" && !cageSeen[c] {
+			cageSeen[c] = true
+			cageCodes = append(cageCodes, c)
+		}
+	}
+
+	for _, c := range extractInlineResourceRefs(src, reInlinePantryRef) {
+		addPantry(c)
+	}
+	for _, c := range extractInlineResourceRefs(src, reInlineCageRef) {
+		addCage(c)
+	}
 
 	if parsed, err := asterdoc.Parse(src); err == nil && parsed != nil {
+		graph := asterdoc.BuildSciGraph(parsed)
+		proj := asterdoc.ProjectSchedule(parsed, graph, time.Now())
+		handsOnMin = (proj.HandsOnSec + 59) / 60
+		totalSpanMin = (proj.TotalSpanSec + 59) / 60
+
+		if graph != nil {
+			groupCount = len(graph.Groups)
+		}
+		for _, st := range proj.Steps {
+			steps = append(steps, firstNonEmptyStr(st.Title, st.StepID))
+			var pRFC, fRFC, aRFC, wRFC string
+			if !st.PlannedAt.IsZero() {
+				pRFC = st.PlannedAt.Format(time.RFC3339)
+			}
+			if !st.ForecastAt.IsZero() {
+				fRFC = st.ForecastAt.Format(time.RFC3339)
+			}
+			if !st.ActualAt.IsZero() {
+				aRFC = st.ActualAt.Format(time.RFC3339)
+			}
+			if !st.WindowEnd.IsZero() {
+				wRFC = st.WindowEnd.Format(time.RFC3339)
+			}
+			stepSummaries = append(stepSummaries, IndexedStepSummary{
+				StepID:          st.StepID,
+				Number:          st.Number,
+				Title:           st.Title,
+				ActionKind:      string(st.ActionKind),
+				TimeConstraint:  string(st.TimeConstraint),
+				Status:          string(st.Status),
+				PlannedAtRFC:    pRFC,
+				ForecastAtRFC:   fRFC,
+				ActualAtRFC:     aRFC,
+				WindowEndRFC:    wRFC,
+				ChecksDone:      st.ChecksDone,
+				ChecksTotal:     st.ChecksTotal,
+				HasRunningTimer: st.HasRunningTimer,
+				RunningTimerID:  st.RunningTimerID,
+				ObsCount:        len(st.Observations),
+			})
+		}
+		for _, tm := range proj.ActiveTimers {
+			timers = append(timers, VaultTimerEntry{
+				RelPath:    f.RelPath,
+				DocTitle:   title,
+				StepID:     tm.StepID,
+				TimerID:    tm.TimerID,
+				Title:      tm.Title,
+				Status:     tm.Status,
+				Mode:       tm.Mode,
+				PlannedSec: tm.PlannedSec,
+				ElapsedSec: tm.ElapsedSec,
+				StartedAt:  tm.StartedAt,
+			})
+		}
 		for _, m := range parsed.Modules {
 			switch m.Kind {
 			case "step":
-				stTitle, _ := m.Data["title"].(string)
-				steps = append(steps, firstNonEmptyStr(stTitle, m.ID))
 				if blks, ok := m.Data["blocks"].([]any); ok {
 					for _, raw := range blks {
 						bm, _ := raw.(map[string]any)
 						if bm == nil {
 							continue
 						}
-						bk, _ := bm["kind"].(string)
-						if bk == "group_table" {
+						if bk, _ := bm["kind"].(string); bk == "group_table" {
 							if rows, ok := bm["rows"].([]any); ok {
 								groupCount += len(rows)
-							}
-						} else if bk == "timer" {
-							if st, _ := bm["status"].(string); st == "running" || st == "paused" {
-								tid, _ := bm["id"].(string)
-								tt, _ := bm["title"].(string)
-								tmode, _ := bm["mode"].(string)
-								sa, _ := bm["started_at"].(string)
-								el := intFromAny(bm["elapsed_sec"])
-								pl := durationSecondsFromMap(bm["duration"])
-								timers = append(timers, VaultTimerEntry{
-									RelPath:    f.RelPath,
-									DocTitle:   title,
-									StepID:     m.ID,
-									TimerID:    tid,
-									Title:      firstNonEmptyStr(tt, "计时器"),
-									Status:     st,
-									Mode:       firstNonEmptyStr(tmode, "countdown"),
-									PlannedSec: pl,
-									ElapsedSec: el,
-									StartedAt:  sa,
-								})
 							}
 						}
 					}
@@ -304,7 +417,9 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 					addPantry(pc)
 				}
 			case "group":
-				groupCount++
+				if groupCount == 0 {
+					groupCount++
+				}
 			}
 		}
 		for _, rr := range asterdoc.ResolveRelations(parsed) {
@@ -334,23 +449,29 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 	}
 
 	return IndexedDoc{
-		RelPath:      f.RelPath,
-		Title:        title,
-		Folder:       f.Folder,
-		Date:         date,
-		Status:       status,
-		RepeatOf:     strings.TrimSpace(fm.RepeatOf),
-		Tags:         append([]string(nil), fm.Tags...),
-		IsTemplate:   f.IsTemplate,
-		Steps:        steps,
-		PantryCodes:  pantryCodes,
-		WikiLinks:    ExtractWikiLinks(src),
-		Relations:    relations,
-		ActiveTimers: timers,
-		GroupCount:   groupCount,
-		Lines:        lines,
-		ModTimeUnix:  mtime,
-		Size:         f.Size,
+		RelPath:       f.RelPath,
+		Title:         title,
+		Folder:        f.Folder,
+		Date:          date,
+		StartTime:     fm.StartTime,
+		Status:        status,
+		RepeatOf:      strings.TrimSpace(fm.RepeatOf),
+		PlanSnapshot:  strings.TrimSpace(fm.PlanSnapshot),
+		Tags:          append([]string(nil), fm.Tags...),
+		IsTemplate:    f.IsTemplate,
+		Steps:         steps,
+		StepSummaries: stepSummaries,
+		PantryCodes:   pantryCodes,
+		CageCodes:     cageCodes,
+		WikiLinks:     ExtractWikiLinks(src),
+		Relations:     relations,
+		ActiveTimers:  timers,
+		GroupCount:    groupCount,
+		HandsOnMin:    handsOnMin,
+		TotalSpanMin:  totalSpanMin,
+		Lines:         lines,
+		ModTimeUnix:   mtime,
+		Size:          f.Size,
 	}
 }
 
@@ -603,4 +724,232 @@ func durationSecondsFromMap(raw any) int {
 	default:
 		return int(v)
 	}
+}
+
+var (
+	reInlinePantryRef = regexp.MustCompile(`(?:@pantry\.|#pantry:|pantry_code:\s*)([A-Za-z0-9._-]+)`)
+	reInlineCageRef   = regexp.MustCompile(`(?:@cage\.|#cage:|cage_code:\s*)([A-Za-z0-9._-]+)`)
+)
+
+func extractInlineResourceRefs(src string, re *regexp.Regexp) []string {
+	if src == "" || re == nil {
+		return nil
+	}
+	matches := re.FindAllStringSubmatch(src, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(matches))
+	seen := map[string]bool{}
+	for _, m := range matches {
+		if len(m) < 2 {
+			continue
+		}
+		code := strings.TrimSpace(m[1])
+		if code != "" && !seen[code] {
+			seen[code] = true
+			out = append(out, code)
+		}
+	}
+	return out
+}
+
+// DocByRelPath returns the cached IndexedDoc snapshot for relPath if present.
+func (idx *VaultIndex) DocByRelPath(relPath string) (IndexedDoc, bool) {
+	if idx == nil || strings.TrimSpace(relPath) == "" {
+		return IndexedDoc{}, false
+	}
+	norm := filepath.ToSlash(strings.TrimSpace(relPath))
+	idx.mu.RLock()
+	d, ok := idx.docs[norm]
+	idx.mu.RUnlock()
+	return d, ok
+}
+
+// DocsUsingPantry returns all indexed non-template documents referencing pantryCode.
+func (idx *VaultIndex) DocsUsingPantry(pantryCode string) []DocRef {
+	return idx.docsUsingResource(pantryCode, false)
+}
+
+// DocsUsingCage returns all indexed non-template documents referencing cageCode.
+func (idx *VaultIndex) DocsUsingCage(cageCode string) []DocRef {
+	return idx.docsUsingResource(cageCode, true)
+}
+
+func (idx *VaultIndex) docsUsingResource(code string, cage bool) []DocRef {
+	want := strings.TrimSpace(code)
+	if idx == nil || want == "" {
+		return nil
+	}
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+
+	var out []DocRef
+	for _, d := range idx.docs {
+		if d.IsTemplate {
+			continue
+		}
+		list := d.PantryCodes
+		if cage {
+			list = d.CageCodes
+		}
+		for _, c := range list {
+			if strings.EqualFold(strings.TrimSpace(c), want) {
+				out = append(out, DocRef{
+					RelPath: d.RelPath,
+					Title:   d.Title,
+					Folder:  d.Folder,
+					Date:    d.Date,
+					Status:  d.Status,
+				})
+				break
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Date != out[j].Date {
+			return out[i].Date > out[j].Date
+		}
+		return out[i].RelPath < out[j].RelPath
+	})
+	return out
+}
+
+// TodayAgenda projects all non-template indexed documents into the 4-section
+// Today Agenda purely in memory (zero disk I/O or file re-parsing).
+func (idx *VaultIndex) TodayAgenda(now time.Time) TodayAgendaProjection {
+	if idx == nil {
+		return TodayAgendaProjection{}
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	loc := now.Location()
+	startOfToday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	endOfToday := time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 59, 0, loc)
+	todayYMD := startOfToday.Format("2006-01-02")
+
+	idx.mu.RLock()
+	docs := make([]IndexedDoc, 0, len(idx.docs))
+	for _, d := range idx.docs {
+		if !d.IsTemplate {
+			docs = append(docs, d)
+		}
+	}
+	idx.mu.RUnlock()
+
+	sort.Slice(docs, func(i, j int) bool { return docs[i].RelPath < docs[j].RelPath })
+
+	var proj TodayAgendaProjection
+	for _, d := range docs {
+		if d.Status == "completed" {
+			continue
+		}
+		resumeStepID := ""
+		for _, ss := range d.StepSummaries {
+			if ss.Status != string(asterdoc.StepCompleted) && ss.Status != string(asterdoc.StepSkipped) && ss.ActionKind != string(asterdoc.ActionWait) {
+				resumeStepID = ss.StepID
+				break
+			}
+		}
+
+		matchedAnyBucket := false
+		for _, ss := range d.StepSummaries {
+			if ss.Status == string(asterdoc.StepCompleted) || ss.Status == string(asterdoc.StepSkipped) {
+				continue
+			}
+			planned, _ := parseRFC3339Local(ss.PlannedAtRFC, loc)
+			forecast, _ := parseRFC3339Local(ss.ForecastAtRFC, loc)
+			actual, _ := parseRFC3339Local(ss.ActualAtRFC, loc)
+			eff := planned
+			if !forecast.IsZero() {
+				eff = forecast
+			}
+			if !actual.IsZero() {
+				eff = actual
+			}
+			entry := AgendaEntry{
+				RelPath:        d.RelPath,
+				DocTitle:       d.Title,
+				Folder:         d.Folder,
+				Stage:          d.Status,
+				StepID:         ss.StepID,
+				StepTitle:      ss.Title,
+				ActionKind:     ss.ActionKind,
+				TimeConstraint: ss.TimeConstraint,
+				Status:         ss.Status,
+				PlannedAt:      planned,
+				ForecastAt:     forecast,
+				ChecksDone:     ss.ChecksDone,
+				ChecksTotal:    ss.ChecksTotal,
+				RunningTimer:   ss.RunningTimerID,
+				ResumeStepID:   firstNonEmptyStr(resumeStepID, ss.StepID),
+			}
+
+			if ss.ActionKind == string(asterdoc.ActionWait) && (ss.HasRunningTimer || ss.Status == string(asterdoc.StepInProgress)) {
+				proj.Waiting = append(proj.Waiting, entry)
+				matchedAnyBucket = true
+				continue
+			}
+			if !eff.IsZero() {
+				if eff.Before(startOfToday) && d.Status == "in_progress" {
+					proj.OverdueIncomplete = append(proj.OverdueIncomplete, entry)
+					matchedAnyBucket = true
+					continue
+				}
+				if !eff.Before(startOfToday) && !eff.After(endOfToday) {
+					proj.TodayActions = append(proj.TodayActions, entry)
+					matchedAnyBucket = true
+					continue
+				}
+			}
+		}
+
+		if !matchedAnyBucket {
+			if d.Date == todayYMD {
+				proj.TodayActions = append(proj.TodayActions, AgendaEntry{
+					RelPath:      d.RelPath,
+					DocTitle:     d.Title,
+					Folder:       d.Folder,
+					Stage:        d.Status,
+					StepTitle:    d.Title,
+					ActionKind:   string(asterdoc.ActionActive),
+					Status:       d.Status,
+					ResumeStepID: resumeStepID,
+				})
+			} else if d.Date != "" && d.Date < todayYMD && d.Status == "in_progress" {
+				proj.OverdueIncomplete = append(proj.OverdueIncomplete, AgendaEntry{
+					RelPath:      d.RelPath,
+					DocTitle:     d.Title,
+					Folder:       d.Folder,
+					Stage:        d.Status,
+					StepTitle:    d.Title,
+					ActionKind:   string(asterdoc.ActionActive),
+					Status:       d.Status,
+					ResumeStepID: resumeStepID,
+				})
+			} else if d.Date == "" {
+				proj.Unscheduled = append(proj.Unscheduled, DocRef{
+					RelPath: d.RelPath,
+					Title:   d.Title,
+					Folder:  d.Folder,
+					Date:    d.Date,
+					Status:  d.Status,
+				})
+			}
+		}
+	}
+	return proj
+}
+
+func parseRFC3339Local(raw string, loc *time.Location) (time.Time, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t.In(loc), true
 }

@@ -1098,7 +1098,7 @@ func ComputeBudgetSummary(doc *Document) BudgetSummary {
 				sum.Wells += len(p.WellGroups())
 			}
 		case "timer":
-			sec, span, open := timerBudgetSec(m.Data)
+			sec, span, open, _, _ := resolveTimerBudget(doc, m.Data)
 			sum.HandsOnSec += sec
 			sum.TotalSpanSec += span
 			if open {
@@ -1107,6 +1107,100 @@ func ComputeBudgetSummary(doc *Document) BudgetSummary {
 		}
 	}
 	return sum
+}
+
+func extractParamRefKey(raw any, explicitRef string) string {
+	for _, cand := range []string{explicitRef} {
+		tr := strings.TrimSpace(cand)
+		if strings.HasPrefix(tr, "@param.") {
+			return strings.TrimSpace(strings.TrimPrefix(tr, "@param."))
+		}
+	}
+	switch tv := raw.(type) {
+	case string:
+		tr := strings.TrimSpace(tv)
+		if strings.HasPrefix(tr, "@param.") {
+			return strings.TrimSpace(strings.TrimPrefix(tr, "@param."))
+		}
+	case map[string]any:
+		if r := strings.TrimSpace(textValue(tv, "ref")); strings.HasPrefix(r, "@param.") {
+			return strings.TrimSpace(strings.TrimPrefix(r, "@param."))
+		}
+		if s, ok := tv["value"].(string); ok {
+			tr := strings.TrimSpace(s)
+			if strings.HasPrefix(tr, "@param.") {
+				return strings.TrimSpace(strings.TrimPrefix(tr, "@param."))
+			}
+		}
+	}
+	return ""
+}
+
+func resolveParamTimeSeconds(doc *Document, raw any, explicitRef string) (sec int, paramKey string, ok bool) {
+	key := extractParamRefKey(raw, explicitRef)
+	if key == "" || doc == nil {
+		return 0, "", false
+	}
+	val, unit, found := docPlannedParamFloat(doc, key)
+	if !found || val < 0 {
+		return 0, key, false
+	}
+	if strings.TrimSpace(unit) == "" {
+		unit = "min"
+	}
+	s, err := quantityIn(map[string]any{"value": val, "unit": unit}, "s")
+	if err != nil || s < 0 {
+		return 0, key, false
+	}
+	return int(s + 0.5), key, true
+}
+
+func isTimerInstanceLocked(data map[string]any) bool {
+	if data == nil {
+		return false
+	}
+	if strings.TrimSpace(textValue(data, "started_at")) != "" || strings.TrimSpace(textValue(data, "completed_at")) != "" {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(textValue(data, "status"))) {
+	case "running", "paused", "completed":
+		return true
+	}
+	if n, ok := numericValue(data["locked_duration_sec"]); ok && n > 0 {
+		return true
+	}
+	return false
+}
+
+// resolveTimerBudget computes timer hands-on/span seconds, resolving `@param.*` ONLY for
+// unstarted timer instances. Once a timer has started/paused/completed, its duration stays
+// locked to the instance value so subsequent design parameter edits never mutate active/past runs.
+func resolveTimerBudget(doc *Document, data map[string]any) (handsOn, span int, open bool, paramRef string, locked bool) {
+	mode := textValue(data, "mode")
+	if isTimerInstanceLocked(data) {
+		locked = true
+		if n, ok := numericValue(data["locked_duration_sec"]); ok && n > 0 {
+			sec := int(n + 0.5)
+			if mode == "window" {
+				return 0, sec, false, "", true
+			}
+			return sec, sec, false, "", true
+		}
+		h, sp, op := timerBudgetSec(data)
+		return h, sp, op, "", true
+	}
+	switch mode {
+	case "countdown":
+		if sec, pKey, ok := resolveParamTimeSeconds(doc, data["duration"], textValue(data, "duration_ref")); ok {
+			return sec, sec, false, pKey, false
+		}
+	case "window":
+		if sec, pKey, ok := resolveParamTimeSeconds(doc, data["offset"], textValue(data, "offset_ref")); ok {
+			return 0, sec, false, pKey, false
+		}
+	}
+	h, sp, op := timerBudgetSec(data)
+	return h, sp, op, "", false
 }
 
 func quantitySeconds(val any) int {

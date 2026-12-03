@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 // StepItem represents one ordered entry inside a step's content flow:
@@ -22,6 +23,35 @@ type StepItem struct {
 	ByteOffset  int    `json:"byteOffset"`
 }
 
+// ActionKind classifies whether a step requires hands-on action or is a passive wait.
+type ActionKind string
+
+const (
+	ActionUnspecified ActionKind = ""
+	ActionActive      ActionKind = "active"
+	ActionWait        ActionKind = "wait"
+)
+
+// TimeConstraintKind classifies how a step's schedule time is constrained.
+type TimeConstraintKind string
+
+const (
+	TimeUnscheduled TimeConstraintKind = "unscheduled"
+	TimeFixed       TimeConstraintKind = "fixed"
+	TimeRelative    TimeConstraintKind = "relative"
+	TimeWindow      TimeConstraintKind = "window"
+)
+
+// StepStatus expresses explicit researcher-level completion state independent of checklist/timer.
+type StepStatus string
+
+const (
+	StepPending    StepStatus = "pending"
+	StepInProgress StepStatus = "in_progress"
+	StepCompleted  StepStatus = "completed"
+	StepSkipped    StepStatus = "skipped"
+)
+
 // StepNode represents one unified executable step in an `.asterml` document,
 // derived either from the orthogonal heading syntax (`#@ 主步骤` / `##@ 子步骤`)
 // or from a legacy fenced `step@1` YAML module.
@@ -35,6 +65,11 @@ type StepNode struct {
 	ParentID       string      `json:"parentId,omitempty"`
 	SourceKind     string      `json:"sourceKind"` // "heading" | "module"
 	Optional       bool        `json:"optional,omitempty"`
+	ActionKind     ActionKind  `json:"actionKind,omitempty"`
+	Status         StepStatus  `json:"status,omitempty"`
+	FixedTimeHHMM  string      `json:"fixedTimeHHMM,omitempty"`
+	RelativeAfter  string      `json:"relativeAfter,omitempty"`
+	WindowSpec     string      `json:"windowSpec,omitempty"`
 	Line           int         `json:"line"`      // 1-based line number
 	LineStart      int         `json:"lineStart"` // Exact byte start of heading/fence
 	LineEnd        int         `json:"lineEnd"`   // Exact byte end of heading line
@@ -78,16 +113,21 @@ type OutlineNode struct {
 
 // ParsedHeadingStep holds the parsed tokens of a single `#@ 标题` / `##@ 子步骤` line.
 type ParsedHeadingStep struct {
-	Level      int
-	PrefixEnd  int // byte offset right after `#@ ` (title start)
-	TitleStart int // byte offset where title begins
-	TitleEnd   int // byte offset where title ends (before optional trailing `{...}`)
-	Title      string
-	Anchor     string
-	Optional   bool
-	AttrStart  int // byte offset of `{` if trailing `{...}` present, else -1
-	AttrEnd    int // byte offset after `}` if present, else -1
-	RawAttr    string
+	Level         int
+	PrefixEnd     int // byte offset right after `#@ ` (title start)
+	TitleStart    int // byte offset where title begins
+	TitleEnd      int // byte offset where title ends (before optional trailing `{...}`)
+	Title         string
+	Anchor        string
+	Optional      bool
+	ActionKind    ActionKind
+	Status        StepStatus
+	FixedTimeHHMM string
+	RelativeAfter string
+	WindowSpec    string
+	AttrStart     int // byte offset of `{` if trailing `{...}` present, else -1
+	AttrEnd       int // byte offset after `}` if present, else -1
+	RawAttr       string
 }
 
 var (
@@ -157,10 +197,30 @@ func ParseHeadingStepLine(line string) (ParsedHeadingStep, bool) {
 		out.TitleEnd = prefixEnd + am[0]
 		out.Title = strings.TrimSpace(rest[:am[0]])
 		for _, tok := range strings.Fields(attrContent) {
-			if strings.HasPrefix(tok, "#") && len(tok) > 1 {
+			low := strings.ToLower(strings.TrimSpace(tok))
+			switch {
+			case strings.HasPrefix(tok, "#") && len(tok) > 1:
 				out.Anchor = strings.TrimSpace(tok[1:])
-			} else if strings.EqualFold(tok, "optional") {
+			case low == "optional":
 				out.Optional = true
+			case low == "done" || low == "completed" || low == "status=completed":
+				out.Status = StepCompleted
+			case low == "in_progress" || low == "status=in_progress":
+				out.Status = StepInProgress
+			case low == "skipped" || low == "status=skipped":
+				out.Status = StepSkipped
+			case low == "status=pending":
+				out.Status = StepPending
+			case low == "wait" || low == "action=wait":
+				out.ActionKind = ActionWait
+			case low == "action=active":
+				out.ActionKind = ActionActive
+			case strings.HasPrefix(low, "at="):
+				out.FixedTimeHHMM = NormalizeStartTimeHHMM(strings.TrimSpace(tok[3:]))
+			case strings.HasPrefix(low, "after="):
+				out.RelativeAfter = strings.TrimSpace(tok[6:])
+			case strings.HasPrefix(low, "window="):
+				out.WindowSpec = strings.TrimSpace(tok[7:])
 			}
 		}
 	} else {
@@ -385,19 +445,28 @@ func ParseStepTreeExcludingLine(source string, doc *Document, activeByteOffset i
 					num = fmt.Sprintf("%s.%d", parent.Number, len(parent.Children)+1)
 				}
 				id := allocID(hs.Anchor, "step-"+strings.ReplaceAll(num, ".", "-"))
+				stStatus := hs.Status
+				if stStatus == "" {
+					stStatus = StepPending
+				}
 				nd := &StepNode{
-					ID:         id,
-					Anchor:     hs.Anchor,
-					Title:      hs.Title,
-					Number:     num,
-					Level:      hs.Level,
-					Depth:      depth,
-					ParentID:   parentID,
-					SourceKind: "heading",
-					Optional:   hs.Optional,
-					Line:       lineNum,
-					LineStart:  off,
-					LineEnd:    off + len(lineText),
+					ID:            id,
+					Anchor:        hs.Anchor,
+					Title:         hs.Title,
+					Number:        num,
+					Level:         hs.Level,
+					Depth:         depth,
+					ParentID:      parentID,
+					SourceKind:    "heading",
+					Optional:      hs.Optional,
+					ActionKind:    hs.ActionKind,
+					Status:        stStatus,
+					FixedTimeHHMM: hs.FixedTimeHHMM,
+					RelativeAfter: hs.RelativeAfter,
+					WindowSpec:    hs.WindowSpec,
+					Line:          lineNum,
+					LineStart:     off,
+					LineEnd:       off + len(lineText),
 				}
 				if parent == nil {
 					tree.Roots = append(tree.Roots, nd)
@@ -695,4 +764,109 @@ func countLegacyStepProgress(stepData map[string]any) (done, total, running int)
 		}
 	}
 	return done, total, running
+}
+
+// SetStepStatusInSource updates or inserts an explicit step completion status on the target
+// `#@` heading step (via `{... status=...}`) or legacy `step@1` YAML module, without touching
+// checklists, timers, or prose body.
+func SetStepStatusInSource(source, stepID string, status StepStatus) (string, error) {
+	if strings.TrimSpace(stepID) == "" {
+		return "", fmt.Errorf("stepID is required")
+	}
+	if status == "" {
+		status = StepPending
+	}
+	doc, _ := Parse(source)
+	tree := ParseStepTree(source, doc)
+	var target *StepNode
+	if tree != nil {
+		target = tree.ByID[stepID]
+	}
+	if target == nil {
+		return "", fmt.Errorf("step %q not found", stepID)
+	}
+	if target.SourceKind == "module" && doc != nil {
+		return doc.UpdateModule(target.ID, map[string]any{"status": string(status)})
+	}
+	if target.LineStart < 0 || target.LineEnd > len(source) || target.LineEnd <= target.LineStart {
+		return "", fmt.Errorf("invalid heading range for step %q", stepID)
+	}
+	lineText := source[target.LineStart:target.LineEnd]
+	hs, ok := ParseHeadingStepLine(lineText)
+	if !ok {
+		return "", fmt.Errorf("step %q is not a heading step", stepID)
+	}
+
+	var tokens []string
+	if hs.Anchor != "" {
+		tokens = append(tokens, "#"+hs.Anchor)
+	}
+	if hs.Optional {
+		tokens = append(tokens, "optional")
+	}
+	if hs.ActionKind != ActionUnspecified {
+		tokens = append(tokens, "action="+string(hs.ActionKind))
+	}
+	if hs.FixedTimeHHMM != "" {
+		tokens = append(tokens, "at="+hs.FixedTimeHHMM)
+	}
+	if hs.RelativeAfter != "" {
+		tokens = append(tokens, "after="+hs.RelativeAfter)
+	}
+	if hs.WindowSpec != "" {
+		tokens = append(tokens, "window="+hs.WindowSpec)
+	}
+	if status != StepPending {
+		tokens = append(tokens, "status="+string(status))
+	}
+
+	prefix := strings.Repeat("#", hs.Level) + "@ " + hs.Title
+	if len(tokens) > 0 {
+		prefix += " {" + strings.Join(tokens, " ") + "}"
+	}
+	return source[:target.LineStart] + prefix + source[target.LineEnd:], nil
+}
+
+// AppendStepObservationInSource appends a timestamped `> [!obs]` or `> [!dev]` callout
+// inside the target step's scope without altering any existing prose, checklists, or parameters.
+func AppendStepObservationInSource(source, stepID, kind, content string, ts time.Time) (string, error) {
+	body := strings.ReplaceAll(strings.TrimSpace(content), "\r\n", " ")
+	body = strings.ReplaceAll(body, "\n", " ")
+	if body == "" {
+		return "", fmt.Errorf("observation content cannot be empty")
+	}
+	if strings.TrimSpace(stepID) == "" {
+		return "", fmt.Errorf("stepID is required")
+	}
+	doc, _ := Parse(source)
+	tree := ParseStepTree(source, doc)
+	var target *StepNode
+	if tree != nil {
+		target = tree.ByID[stepID]
+	}
+	if target == nil {
+		return "", fmt.Errorf("step %q not found", stepID)
+	}
+	if ts.IsZero() {
+		ts = time.Now()
+	}
+	tag := "obs"
+	if strings.EqualFold(kind, "deviation") || strings.EqualFold(kind, "dev") {
+		tag = "dev"
+	}
+	line := fmt.Sprintf("> [!%s] %s · %s", tag, ts.Format("2006-01-02 15:04"), body)
+
+	end := target.ScopeEnd
+	if end < target.LineEnd {
+		end = target.LineEnd
+	}
+	if end > len(source) {
+		end = len(source)
+	}
+	before := strings.TrimRight(source[:end], "\r\n")
+	after := source[end:]
+	if after == "" {
+		return before + "\n" + line + "\n", nil
+	}
+	return before + "\n" + line + "\n\n" + strings.TrimLeft(after, "\r\n"), nil
 }

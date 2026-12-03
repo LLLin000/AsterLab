@@ -355,6 +355,7 @@ func (a *app) refreshVaultTreeAndCalendar() {
 	if a.vaultIndex != nil {
 		_ = a.vaultIndex.Refresh()
 		a.shell.VaultTimers = a.vaultIndex.ActiveTimers()
+		a.shell.TodayAgenda = a.vaultIndex.TodayAgenda(time.Now())
 	}
 
 	var exps []shell.ExperimentItem
@@ -374,18 +375,91 @@ func (a *app) refreshVaultTreeAndCalendar() {
 		if folder == "" {
 			folder = "根目录"
 		}
+		durMin := 0
+		resumeStepID := ""
+		var idxDoc vault.IndexedDoc
+		hasIdxDoc := false
+		if a.vaultIndex != nil {
+			idxDoc, hasIdxDoc = a.vaultIndex.DocByRelPath(f.RelPath)
+		}
+		if hasIdxDoc {
+			durMin = idxDoc.HandsOnMin
+			if durMin <= 0 {
+				durMin = idxDoc.TotalSpanMin
+			}
+			for _, ss := range idxDoc.StepSummaries {
+				if ss.Status != string(asterdoc.StepCompleted) && ss.Status != string(asterdoc.StepSkipped) && ss.ActionKind != string(asterdoc.ActionWait) {
+					resumeStepID = ss.StepID
+					break
+				}
+			}
+		}
+
 		exps = append(exps, shell.ExperimentItem{
-			ID:        f.RelPath,
-			DesignID:  f.RelPath,
-			FilePath:  f.RelPath,
-			Folder:    folder,
-			Title:     f.Title,
-			Date:      f.Date,
-			StartHour: f.StartHour,
-			Stage:     stage,
-			Summary:   folder,
-			FileName:  filepath.Base(f.RelPath),
+			ID:           f.RelPath,
+			DesignID:     f.RelPath,
+			FilePath:     f.RelPath,
+			Folder:       folder,
+			Title:        f.Title,
+			Date:         f.Date,
+			StartHour:    f.StartHour,
+			DurationMin:  durMin,
+			Stage:        stage,
+			Summary:      folder,
+			FileName:     filepath.Base(f.RelPath),
+			ResumeStepID: resumeStepID,
 		})
+
+		// Project cross-day derived step items onto Calendar without duplicating the primary day.
+		if hasIdxDoc && stage != shell.StageCompleted {
+			for _, ss := range idxDoc.StepSummaries {
+				if ss.Status == string(asterdoc.StepCompleted) || ss.Status == string(asterdoc.StepSkipped) {
+					continue
+				}
+				effRFC := ss.PlannedAtRFC
+				isForecast := false
+				if ss.ForecastAtRFC != "" {
+					effRFC = ss.ForecastAtRFC
+					isForecast = ss.ForecastAtRFC != ss.PlannedAtRFC
+				}
+				if effRFC == "" {
+					continue
+				}
+				ts, err := time.Parse(time.RFC3339, effRFC)
+				if err != nil {
+					continue
+				}
+				localTS := ts.In(time.Local)
+				effDate := localTS.Format("2006-01-02")
+				if effDate == "" || effDate == f.Date {
+					continue
+				}
+				effHour := float32(localTS.Hour()) + float32(localTS.Minute())/60.0
+				fcLbl := ""
+				if isForecast {
+					fcLbl = "预计 " + localTS.Format("15:04")
+				}
+				exps = append(exps, shell.ExperimentItem{
+					ID:            f.RelPath + "#" + ss.StepID,
+					DesignID:      f.RelPath,
+					FilePath:      f.RelPath,
+					Folder:        folder,
+					Title:         f.Title + " · " + ss.Title,
+					Date:          effDate,
+					StartHour:     effHour,
+					Stage:         stage,
+					Summary:       folder + " · 派生步骤",
+					FileName:      filepath.Base(f.RelPath),
+					ResumeStepID:  ss.StepID,
+					StepID:        ss.StepID,
+					StepTitle:     ss.Title,
+					IsDerivedStep: true,
+					ForecastLabel: fcLbl,
+					ActionKind:    ss.ActionKind,
+				})
+			}
+		}
+
 		designs = append(designs, shell.DesignItem{
 			ID:    f.RelPath,
 			Title: f.Title,
@@ -451,11 +525,21 @@ func (a *app) saveVaultWorkspace() {
 }
 
 func (a *app) openVaultFileInActivePane(relPath, title string) {
-	if a.shell == nil || strings.TrimSpace(relPath) == "" {
+	a.openVaultIntentInActivePane(shell.OpenExperimentIntent{
+		FilePath: relPath,
+		Title:    title,
+		Mode:     shell.OpenModeDefault,
+	})
+}
+
+func (a *app) openVaultIntentInActivePane(intent shell.OpenExperimentIntent) {
+	relPath := strings.TrimSpace(intent.FilePath)
+	if a.shell == nil || relPath == "" {
 		return
 	}
 	a.shell.EnsureTabs()
 	paneID := a.shell.ActivePaneID
+	title := intent.Title
 	if title == "" && a.vault != nil {
 		for _, f := range a.shell.VaultFiles {
 			if f.RelPath == relPath {
@@ -465,8 +549,168 @@ func (a *app) openVaultFileInActivePane(relPath, title string) {
 		}
 	}
 	mode := a.shell.DefaultFileOpenMode()
+	switch intent.Mode {
+	case shell.OpenModeEdit:
+		mode = shell.ModeEdit
+	case shell.OpenModeLab:
+		mode = shell.ModeLab
+	case shell.OpenModeReview:
+		mode = shell.ModeReview
+	case shell.OpenModeSource:
+		mode = shell.ModeSource
+	}
 	a.shell.OpenFileInPane(paneID, relPath, title, mode, false)
+
+	// Ensure an already-open tab in another mode transitions to the explicitly requested mode.
+	if intent.Mode != shell.OpenModeDefault {
+		if pane := a.shell.ActivePane(); pane != nil {
+			for i := range pane.Tabs {
+				if pane.Tabs[i].FilePath == relPath && pane.Tabs[i].Kind == shell.TabFile {
+					pane.Tabs[i].Mode = mode
+					break
+				}
+			}
+		}
+	}
+
+	targetStepID := strings.TrimSpace(intent.StepID)
+	if targetStepID == "" && (intent.Mode == shell.OpenModeLab || intent.Mode == shell.OpenModeReview) && a.docStore != nil {
+		if ld, err := a.docStore.Open(relPath); err == nil && ld != nil && ld.Parsed != nil {
+			proj := asterdoc.ProjectSchedule(ld.Parsed, nil, time.Now())
+			if resume := asterdoc.SelectResumeStep(proj, time.Now()); resume != nil {
+				targetStepID = resume.StepID
+			}
+		}
+	}
+	if targetStepID != "" {
+		a.designSelected = targetStepID
+		a.scrollToStepID = targetStepID
+	}
+	if strings.TrimSpace(intent.Query) != "" {
+		if a.pendingFindQuery == nil {
+			a.pendingFindQuery = map[string]string{}
+		}
+		a.pendingFindQuery[relPath] = strings.TrimSpace(intent.Query)
+	}
 	a.saveVaultWorkspace()
+}
+
+func (a *app) previewExperimentReschedule(relPath, newDateYMD, newStartHHMM string) string {
+	if a.docStore == nil || strings.TrimSpace(relPath) == "" {
+		return ""
+	}
+	ld, err := a.docStore.Open(relPath)
+	if err != nil || ld == nil || ld.Parsed == nil {
+		return ""
+	}
+	prev := asterdoc.PreviewReschedule(ld.Parsed, nil, newDateYMD, newStartHHMM, time.Now())
+	var lines []string
+	for _, st := range prev.Steps {
+		if !st.ActualAt.IsZero() {
+			lines = append(lines, fmt.Sprintf("• %s：已实际发生 (%s)，保持不变", st.Title, st.ActualAt.Format("01-02 15:04")))
+		} else if !st.PlannedAt.IsZero() {
+			lines = append(lines, fmt.Sprintf("• %s → %s", st.Title, st.PlannedAt.Format("01-02 15:04")))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (a *app) rescheduleExperiment(relPath, newDateYMD, newStartHHMM string) {
+	if a.vault == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" {
+		return
+	}
+	ld, err := a.docStore.Open(relPath)
+	if err != nil || ld == nil {
+		return
+	}
+	next := ld.Source
+	if strings.TrimSpace(newDateYMD) != "" {
+		next = asterdoc.SetFrontmatterMetadata(next, "", newDateYMD, "")
+	}
+	if normT := asterdoc.NormalizeStartTimeHHMM(newStartHHMM); normT != "" {
+		next = asterdoc.SetFrontmatterStartTime(next, normT)
+	}
+	if next != ld.Source {
+		_ = ld.ApplyEdit(next)
+		ld.NotifySaved(a.vault, false)
+		if a.vaultIndex != nil {
+			a.vaultIndex.UpsertSource(relPath, ld.Source)
+		}
+		a.refreshVaultTreeAndCalendar()
+	}
+}
+
+// ensureExecutionStartedAndPinned freezes the pre-execution plan_snapshot (via internal/recovery)
+// and promotes stage from "planned"/"" to "in_progress" on the first real execution action
+// (never on bare ModeLab browsing).
+func (a *app) ensureExecutionStartedAndPinned(relPath string, curSource string) string {
+	fm, _, _ := asterdoc.ScanFrontmatter(curSource)
+	next := curSource
+	if strings.TrimSpace(fm.PlanSnapshot) == "" {
+		if snap, _, err := a.snapshotDocFile(relPath, "plan_freeze", true); err == nil && snap.SHA256 != "" {
+			next = asterdoc.SetFrontmatterPlanSnapshot(next, snap.SHA256)
+		}
+	}
+	if fm.Stage == "" || fm.Stage == "planned" {
+		next = asterdoc.SetFrontmatterMetadata(next, "", fm.ScheduledDate, "in_progress")
+	}
+	return next
+}
+
+func (a *app) appendStepObservation(relPath, stepID, kind, content string) error {
+	if a.vault == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" {
+		return nil
+	}
+	ld, err := a.docStore.Open(relPath)
+	if err != nil {
+		return err
+	}
+	base := a.ensureExecutionStartedAndPinned(relPath, ld.Source)
+	next, err := asterdoc.AppendStepObservationInSource(base, stepID, kind, content, time.Now())
+	if err != nil {
+		return err
+	}
+	_ = ld.ApplyEdit(next)
+	ld.NotifySaved(a.vault, false)
+	if a.vaultIndex != nil {
+		a.vaultIndex.UpsertSource(relPath, ld.Source)
+	}
+	a.refreshVaultTreeAndCalendar()
+	return nil
+}
+
+func (a *app) setStepStatus(relPath, stepID string, status asterdoc.StepStatus) error {
+	if a.vault == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" {
+		return nil
+	}
+	ld, err := a.docStore.Open(relPath)
+	if err != nil {
+		return err
+	}
+	base := a.ensureExecutionStartedAndPinned(relPath, ld.Source)
+	next, err := asterdoc.SetStepStatusInSource(base, stepID, status)
+	if err != nil {
+		return err
+	}
+	_ = ld.ApplyEdit(next)
+	ld.NotifySaved(a.vault, false)
+	if a.vaultIndex != nil {
+		a.vaultIndex.UpsertSource(relPath, ld.Source)
+	}
+	a.refreshVaultTreeAndCalendar()
+	return nil
+}
+
+func (a *app) loadPinnedPlanSnapshot(relPath, sha256Hex string) (string, bool) {
+	hm := a.historyManager()
+	if hm == nil || strings.TrimSpace(sha256Hex) == "" {
+		return "", false
+	}
+	data, err := hm.ReadSnapshotBySHA256(relPath, sha256Hex)
+	if err != nil {
+		return "", false
+	}
+	return string(data), true
 }
 
 func (a *app) openNewExperimentDialog(folderRel, dateYMD string) {
