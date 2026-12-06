@@ -687,14 +687,20 @@ func (a *app) ensureExecutionStartedAndPinned(relPath string, curSource string) 
 	fm, _, _ := asterdoc.ScanFrontmatter(curSource)
 	next := curSource
 	if strings.TrimSpace(fm.PlanSnapshot) == "" {
-		snap, _, err := a.snapshotDocFile(relPath, "plan_freeze", true)
-		if err != nil || strings.TrimSpace(snap.SHA256) == "" {
+		hm := a.historyManager()
+		if hm == nil {
+			return "", fmt.Errorf("无法冻结初始计划快照，已中止进入执行态：recovery unavailable")
+		}
+		rec, err := hm.SavePinnedPlanSnapshot([]byte(curSource))
+		if err != nil || strings.TrimSpace(rec.SHA256) == "" {
 			if err == nil {
 				err = fmt.Errorf("empty snapshot hash")
 			}
 			return "", fmt.Errorf("无法冻结初始计划快照，已中止进入执行态：%w", err)
 		}
-		next = asterdoc.SetFrontmatterPlanSnapshot(next, snap.SHA256)
+		// Also mirror to local file recovery history for quick timeline visibility.
+		_, _, _ = a.snapshotDocFile(relPath, "plan_freeze", true)
+		next = asterdoc.SetFrontmatterPlanSnapshot(next, rec.SHA256)
 	}
 	if fm.Stage == "" || fm.Stage == "planned" {
 		next = asterdoc.SetFrontmatterMetadata(next, "", fm.ScheduledDate, "in_progress")
