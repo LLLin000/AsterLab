@@ -35,12 +35,12 @@ func TestToolsFourSectionNavSOPLibraryAndBenchCalc(t *testing.T) {
 	}, 1280, 820)
 	tt.Frame()
 
-	for _, want := range []string{"储藏室货架", "标准方案库", "孔板速排", "实验台速算"} {
+	for _, want := range []string{"储藏室货架", "参考示例", "孔板速排", "实验台速算"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing tool section %q in %v", want, tt.Texts())
 		}
 	}
-	for _, legacy := range []string{"实验参数表", "通用模块模板", "结构化数据导入"} {
+	for _, legacy := range []string{"标准方案库", "实验参数表", "通用模块模板", "结构化数据导入"} {
 		if tt.HasText(legacy) {
 			t.Fatalf("legacy retired tool %q still rendered", legacy)
 		}
@@ -51,8 +51,8 @@ func TestToolsFourSectionNavSOPLibraryAndBenchCalc(t *testing.T) {
 		}
 	}
 
-	// Switch to 标准方案库 and clone an SOP into Design.
-	if err := tt.Click("标准方案库"); err != nil {
+	// Switch to 参考示例 and clone an example into Design on explicit user demand.
+	if err := tt.Click("参考示例"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

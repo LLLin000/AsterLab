@@ -10,8 +10,8 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 )
 
-// SOPEntry represents a reusable standard laboratory protocol authored in
-// unified AsterML v2 syntax inside 资料与工具 → 标准方案库.
+// SOPEntry represents a reusable reference example protocol authored in
+// unified AsterML v2 syntax inside 资料与工具 → 参考示例.
 type SOPEntry struct {
 	ID       string
 	Title    string
@@ -91,8 +91,8 @@ func sopLibraryView(c *ui.Context, w *Workspace, tok theme.Tokens) {
 
 	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(float32(tok.Spacing4)*0.5).Children(func() {
-			ui.Text(c, "标准方案库 (SOP)").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
-			ui.Text(c, "沉淀经验证的 AsterML v2 标准化方案；整篇渲染即所见，支持一键导出 PDF 或克隆为新课题设计。").
+			ui.Text(c, "参考示例").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
+			ui.Text(c, "可选实验参考示例（非新建实验默认模板）；整篇渲染即所见，支持导出 PDF 或复制修改为个人实验设计。").
 				FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
 		})
 		if active.ID != "" {

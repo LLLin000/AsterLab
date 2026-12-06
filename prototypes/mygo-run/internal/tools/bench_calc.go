@@ -551,6 +551,11 @@ func (w *Workspace) insertBlockToDesign(block map[string]any) {
 	if len(block) == 0 {
 		return
 	}
+	if w.Callbacks.WritebackToTarget != nil || w.HasExplicitWritebackTarget() {
+		summary, _ := block["title"].(string)
+		_, _ = w.PrepareBenchBlockWriteback(summary, block)
+		return
+	}
 	w.Error, w.Status = "", "已生成并插入当前实验设计步骤"
 	if w.Callbacks.InsertAsterBlock != nil {
 		w.Callbacks.InsertAsterBlock(block)

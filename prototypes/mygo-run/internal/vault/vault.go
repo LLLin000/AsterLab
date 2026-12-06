@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"asterlab-mygo-prototype/internal/asterdoc"
@@ -30,13 +31,6 @@ const (
 	WorkspaceFile    = "workspace.json"
 	TrashMetaFile    = "trash_meta.json"
 )
-
-// LocalMachineState keeps machine-specific paths and UI layout isolated from
-// syncable `.asterlab/config.json` so cloud-syncing a Vault never overwrites another device's path.
-type LocalMachineState struct {
-	VaultPath      string `json:"vaultPath,omitempty"`
-	LastProjectDir string `json:"lastProjectDir,omitempty"`
-}
 
 // Config holds syncable vault & workspace preferences inside `.asterlab/config.json`.
 type Config struct {
@@ -101,9 +95,10 @@ type TrashItem struct {
 
 // Vault owns the local root directory, event bus, and atomic file operations.
 type Vault struct {
-	Root   string
-	Config Config
-	Events *EventBus
+	Root    string
+	Config  Config
+	Events  *EventBus
+	localMu sync.Mutex
 }
 
 // defaultVaultDirForOS computes the platform default vault directory cleanly so
@@ -232,25 +227,21 @@ func (v *Vault) LoadConfig() error {
 		}
 		v.Config = cfg
 	}
-	if localData, err := os.ReadFile(v.systemPath(LocalFileName)); err == nil {
-		var lm LocalMachineState
-		if json.Unmarshal(localData, &lm) == nil && lm.LastProjectDir != "" {
-			v.Config.LastProjectDir = lm.LastProjectDir
-		}
+	if lm, err := v.loadLocalState(); err == nil && lm.LastProjectDir != "" {
+		v.Config.LastProjectDir = lm.LastProjectDir
 	}
 	v.Config.VaultPath = v.Root
 	return nil
 }
 
 // SaveConfig persists syncable `.asterlab/config.json` (without machine-local absolute paths)
-// and stores machine-local state inside `.asterlab/local.json`.
+// and atomically updates machine-local fields inside `.asterlab/local.json` while preserving HomePins.
 func (v *Vault) SaveConfig() error {
-	lm := LocalMachineState{
-		VaultPath:      v.Root,
-		LastProjectDir: v.Config.LastProjectDir,
-	}
-	if lData, err := json.MarshalIndent(lm, "", "  "); err == nil {
-		_ = asterdoc.WriteFileAtomic(v.systemPath(LocalFileName), lData)
+	if err := v.updateLocalState(func(lm *LocalMachineState) {
+		lm.VaultPath = v.Root
+		lm.LastProjectDir = v.Config.LastProjectDir
+	}); err != nil {
+		return err
 	}
 	syncCfg := v.Config
 	syncCfg.VaultPath = ""
@@ -680,6 +671,7 @@ func (v *Vault) Rename(relPath, newName string) (string, error) {
 	if !info.IsDir() && strings.HasSuffix(strings.ToLower(newAbs), ".asterml") {
 		_, _ = v.RewriteWikiAndRepeatLinks(relPath, newRel)
 	}
+	_, _ = v.rewriteHomePinsPrefix(relPath, newRel)
 	if v.Events != nil {
 		v.Events.Emit(VaultEvent{Kind: EventRename, RelPath: newRel, OldPath: relPath})
 	}
@@ -716,6 +708,7 @@ func (v *Vault) Move(srcRel, destFolderRel string) (string, error) {
 	if info, stErr := os.Stat(destAbs); stErr == nil && !info.IsDir() && strings.HasSuffix(strings.ToLower(destAbs), ".asterml") {
 		_, _ = v.RewriteWikiAndRepeatLinks(srcRel, newRel)
 	}
+	_, _ = v.rewriteHomePinsPrefix(srcRel, newRel)
 	if v.Events != nil {
 		v.Events.Emit(VaultEvent{Kind: EventRename, RelPath: newRel, OldPath: srcRel})
 	}
@@ -776,7 +769,14 @@ func (v *Vault) RestoreFromTrash(trashName string) (string, error) {
 		return "", err
 	}
 	_ = v.saveTrashMeta(remaining)
-	return v.RelPath(origAbs), nil
+	restoredRel := v.RelPath(origAbs)
+	if target != nil && target.OrigRel != "" && normalizePinRelPath(target.OrigRel) != normalizePinRelPath(restoredRel) {
+		_, _ = v.rewriteHomePinsPrefix(target.OrigRel, restoredRel)
+	}
+	if v.Events != nil {
+		v.Events.Emit(VaultEvent{Kind: EventCreate, RelPath: restoredRel})
+	}
+	return restoredRel, nil
 }
 
 // ListTrash returns all recorded soft-deleted items in `.asterlab/trash/`, newest first.

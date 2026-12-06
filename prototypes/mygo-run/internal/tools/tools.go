@@ -26,6 +26,55 @@ const (
 	ToolDilution Tool = "dilution"
 )
 
+const (
+	SubTargetShelf    = "shelf"
+	SubTargetTable    = "table"
+	SubTargetBoxes    = "boxes"
+	SubTargetVivarium = "vivarium"
+)
+
+const (
+	WritebackModeInsert = "insert"
+	WritebackModeUpdate = "update"
+)
+
+// ToolWritebackTarget binds an explicit experiment document target (never inferred
+// from the currently active UI tab) when writing tool outputs back to an experiment.
+type ToolWritebackTarget struct {
+	DocumentPath string `json:"documentPath"`
+	StepID       string `json:"stepId,omitempty"`
+	AnchorID     string `json:"anchorId,omitempty"`
+	Mode         string `json:"mode,omitempty"` // "insert" | "update"
+}
+
+type WritebackPayloadKind string
+
+const (
+	WritebackPayloadBlock WritebackPayloadKind = "block"
+	WritebackPayloadPlate WritebackPayloadKind = "plate"
+)
+
+// WritebackPreview holds a pending tool output awaiting explicit user confirmation.
+type WritebackPreview struct {
+	Target      ToolWritebackTarget
+	PayloadKind WritebackPayloadKind
+	Summary     string
+	Block       map[string]any
+	PlateSource string
+	PlateID     string
+}
+
+type WritebackStepOption struct {
+	ID    string
+	Title string
+}
+
+type WritebackDocOption struct {
+	RelPath string
+	Title   string
+	Steps   []WritebackStepOption
+}
+
 type Draft struct {
 	Block *blocks.Instance
 	Assay *assays.Design
@@ -70,9 +119,11 @@ type Callbacks struct {
 	OnToast             func(kit.Toast)
 	OnScheduleChanged   func()
 	OnMobilePullRefresh func(c *ui.Context, el ui.Element)
-	LinkedDocsForPantry func(codes ...string) []LinkedDocRef
-	LinkedDocsForCage   func(codes ...string) []LinkedDocRef
-	OnOpenLinkedDoc     func(relPath, title string)
+	LinkedDocsForPantry  func(codes ...string) []LinkedDocRef
+	LinkedDocsForCage    func(codes ...string) []LinkedDocRef
+	OnOpenLinkedDoc      func(relPath, title string)
+	WritebackToTarget    func(target ToolWritebackTarget, preview WritebackPreview) error
+	ListWritebackTargets func() []WritebackDocOption
 }
 
 // Workspace holds editable tool drafts until an explicit handoff action.
@@ -163,6 +214,12 @@ type Workspace struct {
 	vivariumMsKindIdx    int // 0=收样取材, 1=计划称重, 2=造模给药
 	vivariumMsDateDraft  string
 	vivariumMsTitleDraft string
+
+	// Explicit writeback context & preview/confirm state (never inferred from active tab)
+	WritebackTarget      ToolWritebackTarget
+	PendingWriteback     *WritebackPreview
+	WritebackConfirmOpen bool
+	WritebackErr         string
 }
 
 func New(cb Callbacks) *Workspace {
@@ -349,7 +406,396 @@ func (w *Workspace) dilutionDraft() (blocks.Instance, error) {
 	}
 	return blockInstance(blocks.TypeDilutionCalculator, p)
 }
+// OpenTarget routes the unified Workbench directly to a tool and optional sub-target
+// (e.g. Cryo Box boxID, "shelf", "vivarium", Plate preset, BenchCalc mode, or Examples SOP ID)
+// while preserving all in-progress tool drafts across switches.
+// Returns false if an unknown tool or missing target degraded to a safe root fallback.
+func (w *Workspace) OpenTarget(tool Tool, subTarget string) bool {
+	if w == nil {
+		return false
+	}
+	normTool := Tool(strings.ToLower(strings.TrimSpace(string(tool))))
+	sub := strings.TrimSpace(subTarget)
+	w.Error = ""
+	if w.PantryRetry == nil {
+		w.Status = ""
+	}
+
+	switch normTool {
+	case ToolPantry:
+		w.Active = ToolPantry
+		lowerSub := strings.ToLower(sub)
+		switch {
+		case sub == "", lowerSub == SubTargetShelf:
+			w.pantryDomainTab = 0
+			w.pantryViewTab = 0
+			w.ClosePantryBox()
+			return true
+		case lowerSub == SubTargetTable:
+			w.pantryDomainTab = 0
+			w.pantryViewTab = 1
+			w.ClosePantryBox()
+			return true
+		case lowerSub == SubTargetBoxes:
+			w.pantryDomainTab = 0
+			w.pantryViewTab = 0
+			w.ClosePantryBox()
+			return true
+		case lowerSub == SubTargetVivarium:
+			w.pantryDomainTab = 1
+			w.ClosePantryBox()
+			w.EnsureVivariumLoaded()
+			return true
+		case strings.HasPrefix(lowerSub, "vivarium:") || strings.HasPrefix(lowerSub, "cage:"):
+			cageID := sub
+			if idx := strings.Index(sub, ":"); idx >= 0 {
+				cageID = strings.TrimSpace(sub[idx+1:])
+			}
+			w.ClosePantryBox()
+			if !w.OpenVivariumCageByID(cageID) {
+				w.Error = fmt.Sprintf("未找到动物笼卡 %q，已打开动物房列表", cageID)
+				return false
+			}
+			return true
+		case strings.HasPrefix(lowerSub, "item:") || strings.HasPrefix(lowerSub, "reagent:"):
+			itemID := sub
+			if idx := strings.Index(sub, ":"); idx >= 0 {
+				itemID = strings.TrimSpace(sub[idx+1:])
+			}
+			w.ClosePantryBox()
+			if !w.OpenPantryByID(itemID) {
+				w.Error = fmt.Sprintf("未找到试剂 %q，已回到储藏室货架", itemID)
+				return false
+			}
+			return true
+		case strings.HasPrefix(lowerSub, "box:"):
+			spec := strings.TrimSpace(sub[4:])
+			boxID, slot := splitBoxTarget(spec)
+			w.pantryDomainTab = 0
+			w.pantryViewTab = 0
+			if _, ok := w.FindPantryBox(boxID); !ok {
+				w.ClosePantryBox()
+				w.Error = fmt.Sprintf("未找到冻存盒 %q（可能已被删除），已回到储藏室货架", boxID)
+				return false
+			}
+			w.OpenPantryBox(boxID, slot)
+			return true
+		default:
+			boxID, slot := splitBoxTarget(sub)
+			if _, ok := w.FindPantryBox(boxID); ok {
+				w.pantryDomainTab = 0
+				w.pantryViewTab = 0
+				w.OpenPantryBox(boxID, slot)
+				return true
+			}
+			w.pantryDomainTab = 0
+			w.pantryViewTab = 0
+			w.ClosePantryBox()
+			w.Error = fmt.Sprintf("未找到目标 %q，已回到储藏室货架", sub)
+			return false
+		}
+
+	case ToolPlate:
+		w.Active = ToolPlate
+		if w.plateDoc == nil || w.plateView == nil {
+			w.initPlateStudio()
+		}
+		if sub == "" {
+			return true
+		}
+		lowerSub := strings.ToLower(sub)
+		if strings.HasPrefix(lowerSub, "history:") {
+			histID := strings.TrimSpace(sub[len("history:"):])
+			if !w.LoadHistoryEntry(histID) {
+				w.Error = fmt.Sprintf("未找到孔板历史 %q", histID)
+				return false
+			}
+			return true
+		}
+		if _, ok := presetForKey(lowerSub); ok {
+			w.SelectPlatePreset(lowerSub)
+			return true
+		}
+		w.Error = fmt.Sprintf("未知孔板目标 %q，已保留当前草稿", sub)
+		return false
+
+	case ToolDilution:
+		w.Active = ToolDilution
+		w.ensureBenchCalcInit()
+		switch strings.ToLower(sub) {
+		case "":
+			return true
+		case "molar", "0":
+			w.BenchCalc.Mode = 0
+			return true
+		case "dilution", "1":
+			w.BenchCalc.Mode = 1
+			return true
+		case "cell", "seeding", "2":
+			w.BenchCalc.Mode = 2
+			return true
+		case "mastermix", "pcr", "3":
+			w.BenchCalc.Mode = 3
+			return true
+		default:
+			w.Error = fmt.Sprintf("未知配液子模式 %q，已保留当前草稿", sub)
+			return false
+		}
+
+	case ToolSOP:
+		w.Active = ToolSOP
+		if sub == "" {
+			return true
+		}
+		for _, item := range w.availableSOPs() {
+			if item.ID == sub {
+				w.ActiveSOPID = sub
+				return true
+			}
+		}
+		w.Error = fmt.Sprintf("未找到参考示例 %q", sub)
+		return false
+
+	default:
+		w.Active = ToolPantry
+		w.pantryDomainTab = 0
+		w.pantryViewTab = 0
+		w.ClosePantryBox()
+		w.Error = fmt.Sprintf("未知工具 %q，已回到储藏室工作台", tool)
+		return false
+	}
+}
+
+func splitBoxTarget(spec string) (boxID, slot string) {
+	if at := strings.Index(spec, "@"); at >= 0 {
+		return strings.TrimSpace(spec[:at]), strings.TrimSpace(spec[at+1:])
+	}
+	return strings.TrimSpace(spec), ""
+}
+
+// SetWritebackTarget binds an explicit experiment target for subsequent tool writebacks.
+func (w *Workspace) SetWritebackTarget(target ToolWritebackTarget) {
+	if w == nil {
+		return
+	}
+	target.DocumentPath = strings.TrimSpace(target.DocumentPath)
+	target.StepID = strings.TrimSpace(target.StepID)
+	target.AnchorID = strings.TrimSpace(target.AnchorID)
+	target.Mode = normalizeWritebackMode(target.Mode)
+	w.WritebackTarget = target
+	w.WritebackErr = ""
+}
+
+// ClearWritebackTarget clears any bound writeback target and pending preview.
+func (w *Workspace) ClearWritebackTarget() {
+	if w == nil {
+		return
+	}
+	w.WritebackTarget = ToolWritebackTarget{}
+	w.PendingWriteback = nil
+	w.WritebackConfirmOpen = false
+	w.WritebackErr = ""
+}
+
+// HasExplicitWritebackTarget reports whether a target document path is currently bound.
+func (w *Workspace) HasExplicitWritebackTarget() bool {
+	return w != nil && strings.TrimSpace(w.WritebackTarget.DocumentPath) != ""
+}
+
+func normalizeWritebackMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case WritebackModeUpdate:
+		return WritebackModeUpdate
+	case "", WritebackModeInsert:
+		return WritebackModeInsert
+	default:
+		return strings.ToLower(strings.TrimSpace(mode))
+	}
+}
+
+func formatWritebackSummary(kind WritebackPayloadKind, label string, target ToolWritebackTarget) string {
+	action := "插入"
+	if normalizeWritebackMode(target.Mode) == WritebackModeUpdate {
+		action = "更新"
+	}
+	if strings.TrimSpace(target.DocumentPath) == "" {
+		return fmt.Sprintf("待%s「%s」：请先选择目标实验文档", action, label)
+	}
+	loc := target.DocumentPath
+	if target.StepID != "" {
+		loc += " · 步骤 " + target.StepID
+	}
+	if target.AnchorID != "" {
+		loc += " · 模块 " + target.AnchorID
+	}
+	kindName := "模块"
+	if kind == WritebackPayloadPlate {
+		kindName = "孔板"
+	}
+	return fmt.Sprintf("将%s「%s」%s至 %s", kindName, label, action, loc)
+}
+
+// PreparePlateWriteback builds a WritebackPreview for the current Plate Studio draft
+// using the explicit ToolWritebackTarget (never inferring from active tab).
+func (w *Workspace) PreparePlateWriteback() (WritebackPreview, error) {
+	if w == nil || w.plateDoc == nil {
+		return WritebackPreview{}, fmt.Errorf("孔板设计器尚未就绪")
+	}
+	plate := findPrimaryPlate(w.plateDoc)
+	if plate == nil {
+		return WritebackPreview{}, fmt.Errorf("未找到可回写的孔板")
+	}
+	title := strings.TrimSpace(plate.Title)
+	if title == "" {
+		title = presetForPlate(plate).DefaultTitle
+	}
+	target := w.WritebackTarget
+	target.Mode = normalizeWritebackMode(target.Mode)
+	preview := WritebackPreview{
+		Target:      target,
+		PayloadKind: WritebackPayloadPlate,
+		Summary:     formatWritebackSummary(WritebackPayloadPlate, title, target),
+		PlateSource: w.plateDoc.Source,
+		PlateID:     studioPlateID,
+	}
+	w.PendingWriteback = &preview
+	w.WritebackConfirmOpen = true
+	w.WritebackErr = ""
+	return preview, nil
+}
+
+// PrepareBenchBlockWriteback builds a WritebackPreview for a generated calculator/table block
+// using the explicit ToolWritebackTarget.
+func (w *Workspace) PrepareBenchBlockWriteback(label string, block map[string]any) (WritebackPreview, error) {
+	if w == nil || len(block) == 0 {
+		return WritebackPreview{}, fmt.Errorf("回写模块内容不能为空")
+	}
+	if strings.TrimSpace(label) == "" {
+		if t, _ := block["title"].(string); strings.TrimSpace(t) != "" {
+			label = strings.TrimSpace(t)
+		} else {
+			label = "配液计算结果"
+		}
+	}
+	target := w.WritebackTarget
+	target.Mode = normalizeWritebackMode(target.Mode)
+	preview := WritebackPreview{
+		Target:      target,
+		PayloadKind: WritebackPayloadBlock,
+		Summary:     formatWritebackSummary(WritebackPayloadBlock, label, target),
+		Block:       block,
+	}
+	w.PendingWriteback = &preview
+	w.WritebackConfirmOpen = true
+	w.WritebackErr = ""
+	return preview, nil
+}
+
+// SelectWritebackTargetDoc binds/retargets the pending writeback preview to docPath + step/anchor/mode.
+func (w *Workspace) SelectWritebackTargetDoc(docPath, stepID, anchorID, mode string) {
+	if w == nil {
+		return
+	}
+	target := ToolWritebackTarget{
+		DocumentPath: strings.TrimSpace(docPath),
+		StepID:       strings.TrimSpace(stepID),
+		AnchorID:     strings.TrimSpace(anchorID),
+		Mode:         normalizeWritebackMode(mode),
+	}
+	w.WritebackTarget = target
+	w.WritebackErr = ""
+	if w.PendingWriteback != nil {
+		w.PendingWriteback.Target = target
+		label := "内容"
+		if w.PendingWriteback.PayloadKind == WritebackPayloadPlate {
+			if plate := findPrimaryPlate(w.plateDoc); plate != nil && strings.TrimSpace(plate.Title) != "" {
+				label = strings.TrimSpace(plate.Title)
+			} else {
+				label = "孔板设计"
+			}
+		} else if t, _ := w.PendingWriteback.Block["title"].(string); strings.TrimSpace(t) != "" {
+			label = strings.TrimSpace(t)
+		}
+		w.PendingWriteback.Summary = formatWritebackSummary(w.PendingWriteback.PayloadKind, label, target)
+	}
+}
+
+// ConfirmWriteback validates the explicit target and commits PendingWriteback.
+// On validation or write failure, PendingWriteback is retained so the user can fix/retry safely.
+func (w *Workspace) ConfirmWriteback() error {
+	if w == nil || w.PendingWriteback == nil {
+		return fmt.Errorf("没有待确认的回写内容")
+	}
+	p := *w.PendingWriteback
+	target := p.Target
+	target.DocumentPath = strings.TrimSpace(target.DocumentPath)
+	target.StepID = strings.TrimSpace(target.StepID)
+	target.AnchorID = strings.TrimSpace(target.AnchorID)
+	target.Mode = normalizeWritebackMode(target.Mode)
+	p.Target = target
+
+	if target.DocumentPath == "" {
+		err := fmt.Errorf("请先选择目标实验文档")
+		w.WritebackErr = err.Error()
+		return err
+	}
+	if target.Mode != WritebackModeInsert && target.Mode != WritebackModeUpdate {
+		err := fmt.Errorf("不支持的回写模式 %q", target.Mode)
+		w.WritebackErr = err.Error()
+		return err
+	}
+	if target.Mode == WritebackModeUpdate && p.PayloadKind == WritebackPayloadBlock && target.AnchorID == "" {
+		err := fmt.Errorf("更新模式必须指定目标模块锚点 (AnchorID)")
+		w.WritebackErr = err.Error()
+		return err
+	}
+
+	if w.Callbacks.WritebackToTarget != nil {
+		if err := w.Callbacks.WritebackToTarget(target, p); err != nil {
+			w.WritebackErr = err.Error()
+			w.Error = err.Error()
+			w.Status = ""
+			return err
+		}
+	} else if p.PayloadKind == WritebackPayloadPlate && w.Callbacks.UseAsterPlate != nil {
+		w.Callbacks.UseAsterPlate(p.PlateSource, p.PlateID)
+	} else if p.PayloadKind == WritebackPayloadBlock && w.Callbacks.InsertAsterBlock != nil {
+		w.Callbacks.InsertAsterBlock(p.Block)
+	} else {
+		err := fmt.Errorf("未配置实验回写处理器")
+		w.WritebackErr = err.Error()
+		return err
+	}
+
+	if p.PayloadKind == WritebackPayloadPlate && w.activePlateAssignedCount() > 0 {
+		_, _ = w.SaveCurrentPlateToHistory()
+	}
+	w.PendingWriteback = nil
+	w.WritebackConfirmOpen = false
+	w.WritebackErr = ""
+	w.Error = ""
+	w.Status = "已回写至 " + target.DocumentPath
+	if w.Callbacks.OnToast != nil {
+		w.Callbacks.OnToast(kit.Toast{Tone: kit.ToastSuccess, Message: w.Status})
+	}
+	return nil
+}
+
+// CancelWriteback closes the confirmation preview without mutating any document.
+func (w *Workspace) CancelWriteback() {
+	if w == nil {
+		return
+	}
+	w.PendingWriteback = nil
+	w.WritebackConfirmOpen = false
+	w.WritebackErr = ""
+}
+
 func (w *Workspace) handoff() {
+	if w.Active == ToolPlate && (w.Callbacks.WritebackToTarget != nil || w.HasExplicitWritebackTarget()) {
+		_, _ = w.PreparePlateWriteback()
+		return
+	}
 	if w.Active == ToolPlate && w.Callbacks.UseAsterPlate != nil && (w.activePlateAssignedCount() > 0 || len(w.Plate.Props.Groups) == 0) && w.plateDoc != nil {
 		if w.activePlateAssignedCount() > 0 {
 			_, _ = w.SaveCurrentPlateToHistory()
@@ -465,7 +911,7 @@ func View(c *ui.Context, w *Workspace) {
 							icon  *ui.SVG
 						}{
 							{ToolPantry, "储藏室货架", lucide.FlaskConical()},
-							{ToolSOP, "标准方案库", lucide.BookOpen()},
+							{ToolSOP, "参考示例", lucide.BookOpen()},
 							{ToolPlate, "孔板速排", lucide.Grid2x2()},
 							{ToolDilution, "实验台速算", lucide.Calculator()},
 						}
@@ -526,6 +972,99 @@ func View(c *ui.Context, w *Workspace) {
 		renderVivariumSidePeek(c, w, tok)
 		renderVivariumDialog(c, w, tok)
 	}
+	w.renderWritebackConfirmDialog(c, tok)
+}
+
+func (w *Workspace) renderWritebackConfirmDialog(c *ui.Context, tok theme.Tokens) {
+	if !w.WritebackConfirmOpen || w.PendingWriteback == nil {
+		ui.Box(c.Key("writeback-confirm-dlg")).Children(func() {
+			components.Dialog(c, &w.WritebackConfirmOpen, components.DialogOptions{
+				Label: "确认回写实验",
+			}, nil)
+		})
+		return
+	}
+	t := c.Theme()
+	preview := w.PendingWriteback
+	ui.Box(c.Key("writeback-confirm-dlg")).Children(func() {
+		components.Dialog(c, &w.WritebackConfirmOpen, components.DialogOptions{
+			Label: "确认回写实验",
+		}, func(panel ui.Element) {
+			dlgW := float32(tok.Spacing48) * 11
+			if vw, _ := c.Size(); vw > 0 && vw < mobileBreakpointWidth {
+				dlgW = vw - float32(tok.Spacing24)
+			}
+			panel.Width(dlgW).Padding(t.Space(4)).Radius(float32(tok.DialogRadius)).
+				Background(tok.Surface).Border(1, tok.BorderStrong)
+
+			ui.Column(c).FillWidth().Gap(float32(tok.Spacing12)).Children(func() {
+				ui.Text(c, "确认回写到实验文档").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
+				ui.Box(c).FillWidth().Padding(float32(tok.Spacing12)).Radius(float32(tok.ControlRadius)).
+					Background(tok.Elevated).Border(1, tok.Border).Children(func() {
+					ui.Text(c, preview.Summary).FontSize(float32(tok.TextBody)).TextColor(tok.Text)
+				})
+
+				if w.Callbacks.ListWritebackTargets != nil {
+					docs := w.Callbacks.ListWritebackTargets()
+					if len(docs) > 0 {
+						ui.Column(c).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
+							ui.Text(c, "目标实验与步骤").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+							ui.Row(c).FillWidth().Wrap().Gap(float32(tok.Spacing8)).Children(func() {
+								for _, d := range docs {
+									d := d
+									variant := components.ButtonGhost
+									if preview.Target.DocumentPath == d.RelPath {
+										variant = components.ButtonSecondary
+									}
+									lbl := firstNonEmptyStr(d.Title, d.RelPath)
+									if components.Button(c, lbl, variant).Clicked() {
+										firstStep := ""
+										if len(d.Steps) > 0 {
+											firstStep = d.Steps[0].ID
+										}
+										w.SelectWritebackTargetDoc(d.RelPath, firstStep, preview.Target.AnchorID, preview.Target.Mode)
+									}
+								}
+							})
+							for _, d := range docs {
+								if d.RelPath == preview.Target.DocumentPath && len(d.Steps) > 0 {
+									ui.Row(c).FillWidth().Wrap().Gap(float32(tok.Spacing4)).Children(func() {
+										for _, st := range d.Steps {
+											st := st
+											variant := components.ButtonGhost
+											if preview.Target.StepID == st.ID {
+												variant = components.ButtonSecondary
+											}
+											if components.Button(c, firstNonEmptyStr(st.Title, st.ID), variant).Clicked() {
+												w.SelectWritebackTargetDoc(d.RelPath, st.ID, preview.Target.AnchorID, preview.Target.Mode)
+											}
+										}
+									})
+									break
+								}
+							}
+						})
+					}
+				}
+
+				if w.WritebackErr != "" {
+					ui.Row(c).FillWidth().Padding(float32(tok.Spacing8), float32(tok.Spacing12)).
+						Radius(float32(tok.ControlRadius)).Background(tok.DangerBg).Border(1, tok.Danger).Children(func() {
+						ui.Text(c, w.WritebackErr).FontSize(float32(tok.TextMeta)).TextColor(tok.DangerText)
+					})
+				}
+
+				ui.Row(c).FillWidth().Justify(ui.End).Gap(float32(tok.Spacing8)).Children(func() {
+					if components.Button(c, "取消", components.ButtonGhost).Clicked() {
+						w.CancelWriteback()
+					}
+					if components.Button(c, "确认写入", components.ButtonPrimary).Clicked() {
+						_ = w.ConfirmWriteback()
+					}
+				})
+			})
+		})
+	})
 }
 
 func pantryDate(value string) string {
