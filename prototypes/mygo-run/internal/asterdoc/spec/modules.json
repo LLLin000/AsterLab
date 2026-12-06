@@ -252,7 +252,9 @@
         {"name": "source_name", "type": "string", "description": "原始仪器文件名"},
         {"name": "source_sha256", "type": "string", "description": "原始仪器文件 SHA-256 校验摘要"},
         {"name": "imported_at", "type": "string", "description": "导入归档时间戳 (RFC3339)"},
-        {"name": "instrument", "type": "string", "description": "可选仪器型号或读数来源标识"}
+        {"name": "instrument", "type": "string", "description": "可选仪器型号或读数来源标识"},
+        {"name": "import_batches", "type": "object-list", "description": "导入批次溯源数组：{batch_id, source_asset, source_name, source_sha256, imported_at, instrument?, row_count}"},
+        {"name": "overwrite_history", "type": "object-list", "description": "显式确认覆盖已有非空读数的审计历史数组：{identity, plate_id?, well, sample_id?, timepoint?, replicate?, metric, old_value, new_value, batch_id, recorded_at}"}
       ],
       "outputs": [
         {"name": "table_view", "type": "object", "origin": "view"}

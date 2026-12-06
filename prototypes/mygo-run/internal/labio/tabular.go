@@ -41,8 +41,10 @@ type PlateWellReading struct {
 	Col           int                 `json:"col"` // 0-based
 	Value         *float64            `json:"value,omitempty"`
 	Raw           string              `json:"raw"`
+	PlateID       string              `json:"plateId,omitempty"`
 	SampleID      string              `json:"sampleId,omitempty"`
 	Group         string              `json:"group,omitempty"`
+	Role          string              `json:"role,omitempty"`
 	Timepoint     string              `json:"timepoint,omitempty"`
 	Replicate     int                 `json:"replicate,omitempty"`
 	BioReplicate  int                 `json:"bioReplicate,omitempty"`
@@ -66,27 +68,30 @@ type PlateImportResult struct {
 	Ordered       []PlateWellReading          `json:"ordered"`
 	Table         *TabularData                `json:"table,omitempty"`
 	MetricColumns []string                    `json:"metricColumns,omitempty"`
+	MetricUnits   map[string]string           `json:"metricUnits,omitempty"`
 	FromLongTable bool                        `json:"fromLongTable,omitempty"`
 	Instrument    string                      `json:"instrument,omitempty"`
 }
 
 // PlateImportPreview summarizes parsed plate readings before binding and commit.
 type PlateImportPreview struct {
-	Format        string   `json:"format"`
-	Sheet         string   `json:"sheet,omitempty"`
-	PlateFormat   int      `json:"plateFormat"`
-	RowCount      int      `json:"rowCount"`
-	WellCount     int      `json:"wellCount"`
-	Wells         []string `json:"wells"`
-	Columns       []string `json:"columns"`
-	MetricColumns []string `json:"metricColumns"`
-	MissingCount  int      `json:"missingCount"`
-	OverflowCount int      `json:"overflowCount"`
-	ZeroCount     int      `json:"zeroCount"`
-	HasGroup      bool     `json:"hasGroup"`
-	HasTimepoint  bool     `json:"hasTimepoint"`
-	HasReplicate  bool     `json:"hasReplicate"`
-	HasSampleID   bool     `json:"hasSampleId"`
+	Format        string            `json:"format"`
+	Sheet         string            `json:"sheet,omitempty"`
+	PlateFormat   int               `json:"plateFormat"`
+	RowCount      int               `json:"rowCount"`
+	WellCount     int               `json:"wellCount"`
+	Wells         []string          `json:"wells"`
+	Columns       []string          `json:"columns"`
+	MetricColumns []string          `json:"metricColumns"`
+	MetricUnits   map[string]string `json:"metricUnits,omitempty"`
+	MissingCount  int               `json:"missingCount"`
+	OverflowCount int               `json:"overflowCount"`
+	ZeroCount     int               `json:"zeroCount"`
+	HasGroup      bool              `json:"hasGroup"`
+	HasRole       bool              `json:"hasRole"`
+	HasTimepoint  bool              `json:"hasTimepoint"`
+	HasReplicate  bool              `json:"hasReplicate"`
+	HasSampleID   bool              `json:"hasSampleId"`
 }
 
 // TidyObservation is one normalized long-format data row for Prism / R / Python.
@@ -100,6 +105,7 @@ type TidyObservation struct {
 	Role          string            `json:"role,omitempty"`
 	BioReplicate  int               `json:"bioReplicate,omitempty"`
 	TechReplicate int               `json:"techReplicate,omitempty"`
+	ReplicateKind string            `json:"replicateKind,omitempty"` // biological | technical | biological_and_technical | unclassified
 	Replicate     int               `json:"replicate,omitempty"`
 	Timepoint     string            `json:"timepoint,omitempty"`
 	Metric        string            `json:"metric"`
@@ -257,6 +263,7 @@ func ExportTidyCSV(rows []TidyObservation, opts ...TidyCSVOptions) ([]byte, erro
 		"role",
 		"bio_replicate",
 		"tech_replicate",
+		"replicate_kind",
 		"timepoint",
 		"metric",
 		"value",
@@ -283,6 +290,19 @@ func ExportTidyCSV(rows []TidyObservation, opts ...TidyCSVOptions) ([]byte, erro
 		techRepStr := ""
 		if techRep > 0 {
 			techRepStr = strconv.Itoa(techRep)
+		}
+		repKind := strings.TrimSpace(r.ReplicateKind)
+		if repKind == "" {
+			switch {
+			case r.BioReplicate > 0 && techRep > 0:
+				repKind = "biological_and_technical"
+			case r.BioReplicate > 0:
+				repKind = "biological"
+			case techRep > 0:
+				repKind = "technical"
+			default:
+				repKind = "unclassified"
+			}
 		}
 
 		status := strings.ToLower(strings.TrimSpace(r.ValueStatus))
@@ -343,6 +363,7 @@ func ExportTidyCSV(rows []TidyObservation, opts ...TidyCSVOptions) ([]byte, erro
 			r.Role,
 			bioRepStr,
 			techRepStr,
+			repKind,
 			r.Timepoint,
 			r.Metric,
 			valStr,
@@ -446,9 +467,38 @@ func tryParseLabeledMatrix(tbl *TabularData, expectedFmt int) (*PlateImportResul
 	return nil, false
 }
 
+// ParseMetricHeaderUnit extracts a metric label and optional embedded unit from headers
+// like "OD450 [AU]", "Protein [mg/mL]", "LDH [U/mL]", or "OD450 (AU)".
+func ParseMetricHeaderUnit(header string) (label string, unit string) {
+	h := strings.TrimSpace(header)
+	if h == "" {
+		return "", ""
+	}
+	if strings.HasSuffix(h, "]") {
+		if idx := strings.LastIndex(h, "["); idx > 0 {
+			lbl := strings.TrimSpace(h[:idx])
+			u := strings.TrimSpace(h[idx+1 : len(h)-1])
+			if lbl != "" && u != "" {
+				return lbl, u
+			}
+		}
+	}
+	if strings.HasSuffix(h, ")") {
+		if idx := strings.LastIndex(h, "("); idx > 0 {
+			lbl := strings.TrimSpace(h[:idx])
+			u := strings.TrimSpace(h[idx+1 : len(h)-1])
+			if lbl != "" && u != "" {
+				return lbl, u
+			}
+		}
+	}
+	return h, ""
+}
+
 func isKnownLongMetaHeader(lh string) bool {
 	switch lh {
 	case "well", "coord", "coordinate", "position", "孔位",
+		"plate_id", "plate id", "plateid", "plate", "孔板", "孔板id",
 		"sample_id", "sample id", "sampleid", "样本", "样本id", "sample",
 		"group", "condition", "分组",
 		"timepoint", "time", "时间点",
@@ -476,13 +526,17 @@ func tryParseLongWellTable(tbl *TabularData, expectedFmt int) (*PlateImportResul
 		return nil, false
 	}
 	hdr := tbl.Rows[0]
-	wellCol, sampleCol, grpCol, tpCol, repCol, bioRepCol, techRepCol := -1, -1, -1, -1, -1, -1, -1
+	wellCol, plateCol, sampleCol, grpCol, roleCol, tpCol, repCol, bioRepCol, techRepCol := -1, -1, -1, -1, -1, -1, -1, -1, -1
 	for i, h := range hdr {
 		lh := strings.ToLower(strings.TrimSpace(h))
 		switch lh {
 		case "well", "coord", "coordinate", "position", "孔位":
 			if wellCol == -1 {
 				wellCol = i
+			}
+		case "plate_id", "plate id", "plateid", "plate", "孔板", "孔板id":
+			if plateCol == -1 {
+				plateCol = i
 			}
 		case "sample_id", "sample id", "sampleid", "样本", "样本id":
 			if sampleCol == -1 {
@@ -495,6 +549,10 @@ func tryParseLongWellTable(tbl *TabularData, expectedFmt int) (*PlateImportResul
 		case "group", "condition", "分组":
 			if grpCol == -1 {
 				grpCol = i
+			}
+		case "role", "角色":
+			if roleCol == -1 {
+				roleCol = i
 			}
 		case "timepoint", "time", "时间点":
 			if tpCol == -1 {
@@ -525,7 +583,7 @@ func tryParseLongWellTable(tbl *TabularData, expectedFmt int) (*PlateImportResul
 
 	var metricCols []int
 	for c, h := range hdr {
-		if c == wellCol || c == sampleCol || c == grpCol || c == tpCol || c == repCol || c == bioRepCol || c == techRepCol {
+		if c == wellCol || c == plateCol || c == sampleCol || c == grpCol || c == roleCol || c == tpCol || c == repCol || c == bioRepCol || c == techRepCol {
 			continue
 		}
 		lh := strings.ToLower(strings.TrimSpace(h))
@@ -580,13 +638,19 @@ func tryParseLongWellTable(tbl *TabularData, expectedFmt int) (*PlateImportResul
 		if valCol < len(row) {
 			rawVal = strings.TrimSpace(row[valCol])
 		}
-		var sid, grp, tp string
+		var pid, sid, grp, role, tp string
 		var rep, bioRep, techRep int
+		if plateCol >= 0 && plateCol < len(row) {
+			pid = strings.TrimSpace(row[plateCol])
+		}
 		if sampleCol >= 0 && sampleCol < len(row) {
 			sid = strings.TrimSpace(row[sampleCol])
 		}
 		if grpCol >= 0 && grpCol < len(row) {
 			grp = strings.TrimSpace(row[grpCol])
+		}
+		if roleCol >= 0 && roleCol < len(row) {
+			role = strings.TrimSpace(row[roleCol])
 		}
 		if tpCol >= 0 && tpCol < len(row) {
 			tp = strings.TrimSpace(row[tpCol])
@@ -605,8 +669,10 @@ func tryParseLongWellTable(tbl *TabularData, expectedFmt int) (*PlateImportResul
 			Row:           r,
 			Col:           c,
 			Raw:           rawVal,
+			PlateID:       pid,
 			SampleID:      sid,
 			Group:         grp,
+			Role:          role,
 			Timepoint:     tp,
 			Replicate:     rep,
 			BioReplicate:  bioRep,
@@ -643,12 +709,16 @@ func tryParseLongWellTable(tbl *TabularData, expectedFmt int) (*PlateImportResul
 	format, rowsN, colsN := inferPlateDimensions(expectedFmt, maxR+1, maxC+1)
 	res := newPlateResult(format, rowsN, colsN, tbl)
 	res.FromLongTable = true
+	res.MetricUnits = make(map[string]string, len(metricCols))
 	for _, mc := range metricCols {
 		colName := strings.TrimSpace(hdr[mc])
 		if colName == "" {
 			colName = fmt.Sprintf("col_%d", mc+1)
 		}
 		res.MetricColumns = append(res.MetricColumns, colName)
+		if _, u := ParseMetricHeaderUnit(colName); u != "" {
+			res.MetricUnits[colName] = u
+		}
 	}
 	for _, rd := range readings {
 		if rd.Row < rowsN && rd.Col < colsN {
@@ -848,6 +918,12 @@ func SummarizePlateImport(res *PlateImportResult) PlateImportPreview {
 		PlateFormat:   res.Format,
 		MetricColumns: append([]string(nil), res.MetricColumns...),
 	}
+	if len(res.MetricUnits) > 0 {
+		p.MetricUnits = make(map[string]string, len(res.MetricUnits))
+		for k, v := range res.MetricUnits {
+			p.MetricUnits[k] = v
+		}
+	}
 	if res.Table != nil {
 		p.Format = res.Table.Format
 		p.Sheet = res.Table.Sheet
@@ -873,6 +949,9 @@ func SummarizePlateImport(res *PlateImportResult) PlateImportPreview {
 		}
 		if w.Group != "" {
 			p.HasGroup = true
+		}
+		if w.Role != "" {
+			p.HasRole = true
 		}
 		if w.Timepoint != "" {
 			p.HasTimepoint = true
@@ -914,6 +993,9 @@ func SummarizePlateImport(res *PlateImportResult) PlateImportPreview {
 	}
 	if p.HasGroup {
 		p.Columns = append(p.Columns, "group")
+	}
+	if p.HasRole {
+		p.Columns = append(p.Columns, "role")
 	}
 	if p.HasTimepoint {
 		p.Columns = append(p.Columns, "timepoint")

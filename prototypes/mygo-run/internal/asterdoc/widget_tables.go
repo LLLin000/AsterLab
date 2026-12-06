@@ -1449,8 +1449,18 @@ func (v *View) renderUnifiedDataTable(c *ui.Context, tok theme.Tokens, dark bool
 	} else if strings.HasPrefix(sourceRef, "@plate") || containerRef != "" {
 		dtMeta = "已关联孔板 · " + dtMeta
 	}
-	if srcName := textValue(data, "source_name"); srcName != "" {
+	batches := mapSlice(data["import_batches"])
+	overwrites := mapSlice(data["overwrite_history"])
+	if len(batches) > 1 {
+		dtMeta += fmt.Sprintf(" · %d 批次导入", len(batches))
+		if srcName := textValue(data, "source_name"); srcName != "" {
+			dtMeta += " (最新 " + srcName + ")"
+		}
+	} else if srcName := textValue(data, "source_name"); srcName != "" {
 		dtMeta += " · 来源 " + srcName
+	}
+	if len(overwrites) > 0 {
+		dtMeta += fmt.Sprintf(" · %d 条覆盖记录", len(overwrites))
 	}
 	renderUnifiedModuleShell(v, c, lucide.TableProperties(), moduleID, title, dtMeta, editableDesign, func() {
 			if hasGeom && *layoutDraft == "matrix" && len(numericCols) > 1 {
@@ -1924,6 +1934,12 @@ func (v *View) renderDataTable(c *ui.Context, data map[string]any) {
 	badge := fmt.Sprintf("%d 列记录", len(cols))
 	if ep := firstNonEmpty(endpoint, schemaID); ep != "" && !IsRawIdentifier(ep) {
 		badge = ep
+	}
+	if batches := mapSlice(data["import_batches"]); len(batches) > 1 {
+		badge += fmt.Sprintf(" · %d 批次", len(batches))
+	}
+	if overwrites := mapSlice(data["overwrite_history"]); len(overwrites) > 0 {
+		badge += fmt.Sprintf(" · %d 覆盖", len(overwrites))
 	}
 	moduleCardFrame(v, c, lucide.Table2(), title, badge, nil, func() {
 		ui.Column(c).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
@@ -3056,6 +3072,18 @@ func (v *View) applyClipboardToDataTableAt(moduleID string, cols []map[string]an
 		}
 	}
 	return filledRows
+}
+
+// ValidateUCUMUnit reports whether unit is empty or a valid symbol in the shared UCUM subset.
+func ValidateUCUMUnit(unit string) error {
+	u := strings.TrimSpace(unit)
+	if u == "" {
+		return nil
+	}
+	if _, ok := unitFor(u); !ok {
+		return fmt.Errorf("unit %q is not in UCUM subset", u)
+	}
+	return nil
 }
 
 func resolveSafeTableSchemaID(moduleID, schemaID string) string {

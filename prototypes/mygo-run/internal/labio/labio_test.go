@@ -206,7 +206,7 @@ func TestExportTidyCSV(t *testing.T) {
 	}
 	for _, req := range []string{
 		"experiment", "table_id", "plate_id", "sample_id", "well", "group", "role",
-		"bio_replicate", "tech_replicate", "timepoint", "metric", "value",
+		"bio_replicate", "tech_replicate", "replicate_kind", "timepoint", "metric", "value",
 		"value_status", "unit", "data_kind", "excluded", "exclude_reason",
 		"operator", "passage",
 	} {
@@ -264,6 +264,66 @@ func TestImportPlateMatrixMultiMetricAndPreview(t *testing.T) {
 	}
 	if !prev.HasGroup || !prev.HasTimepoint || !prev.HasReplicate || !prev.HasSampleID {
 		t.Fatalf("expected all metadata flags true in preview: %+v", prev)
+	}
+}
+
+func TestParseMultiMetricHeaderUnitsAndReplicateClassification(t *testing.T) {
+	longCSV := strings.Join([]string{
+		"Plate_ID,Well,SampleID,Group,Role,Timepoint,Tech_Replicate,OD450 [AU],Protein [mg/mL],LDH [U/mL]",
+		"plate-1,A1,S1,Control,control,24h,1,0.450,1.25,48.2",
+		"plate-1,A2,S1,Control,control,24h,2,0.462,1.28,49.0",
+	}, "\n")
+	res, err := ImportPlateMatrix([]byte(longCSV))
+	if err != nil {
+		t.Fatalf("ImportPlateMatrix failed: %v", err)
+	}
+	if len(res.MetricColumns) != 3 {
+		t.Fatalf("expected 3 metric columns, got %v", res.MetricColumns)
+	}
+	wantUnits := map[string]string{
+		"OD450 [AU]":       "AU",
+		"Protein [mg/mL]": "mg/mL",
+		"LDH [U/mL]":      "U/mL",
+	}
+	for col, wantU := range wantUnits {
+		if res.MetricUnits[col] != wantU {
+			t.Fatalf("metric %q unit=%q, want %q", col, res.MetricUnits[col], wantU)
+		}
+	}
+	if w := res.Ordered[0]; w.PlateID != "plate-1" || w.Role != "control" || w.TechReplicate != 1 || w.BioReplicate != 0 {
+		t.Fatalf("unexpected parsed row metadata: %+v", w)
+	}
+	prev := SummarizePlateImport(res)
+	if !prev.HasRole || prev.MetricUnits["Protein [mg/mL]"] != "mg/mL" {
+		t.Fatalf("unexpected preview units/role: %+v", prev)
+	}
+
+	// Verify ExportTidyCSV never conflates TechReplicate with BioReplicate
+	tidyBytes, err := ExportTidyCSV([]TidyObservation{
+		{
+			TableID:       "dt-1",
+			Well:          "A1",
+			Group:         "Control",
+			TechReplicate: 2,
+			Metric:        "OD450",
+			Value:         0.45,
+			ValueStatus:   "ok",
+			Unit:          "AU",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recs, err := csv.NewReader(bytes.NewReader(tidyBytes)).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := map[string]int{}
+	for i, h := range recs[0] {
+		idx[h] = i
+	}
+	if recs[1][idx["bio_replicate"]] != "" || recs[1][idx["tech_replicate"]] != "2" || recs[1][idx["replicate_kind"]] != "technical" {
+		t.Fatalf("expected empty bio_replicate, tech_replicate=2, replicate_kind=technical; got row=%v", recs[1])
 	}
 }
 

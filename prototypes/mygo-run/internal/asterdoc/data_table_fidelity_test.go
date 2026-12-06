@@ -69,6 +69,56 @@ rows:
 	}
 }
 
+func TestDataTableImportBatchesAndOverwriteHistoryParse(t *testing.T) {
+	src := `---
+title: Multi-Batch Provenance Parse
+---
+
+` + "```asterlab" + `
+kind: data_table
+id: dt-multi-batch
+schema: 1
+title: 多时间点测定
+source_asset: ./assets/plate_72h.csv
+source_name: plate_72h.csv
+source_sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+imported_at: "2026-12-06T16:00:00Z"
+import_batches:
+  - {batch_id: batch-001, source_asset: ./assets/plate_24h.csv, source_name: plate_24h.csv, source_sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, imported_at: "2026-12-06T12:00:00Z", row_count: 2}
+  - {batch_id: batch-002, source_asset: ./assets/plate_72h.csv, source_name: plate_72h.csv, source_sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, imported_at: "2026-12-06T16:00:00Z", row_count: 2}
+overwrite_history:
+  - {identity: "p1|A1|S1|24h|1|od450", well: A1, metric: od450, old_value: 0.5, new_value: 0.55, batch_id: batch-002, recorded_at: "2026-12-06T16:00:00Z"}
+columns:
+  - {key: well, label: 孔位, value_kind: text}
+  - {key: timepoint, label: 时间点, value_kind: text}
+  - {key: import_batch_id, label: 导入批次, value_kind: text}
+  - {key: od450, label: OD450, value_kind: number, unit: AU}
+rows:
+  - {well: A1, timepoint: 24h, import_batch_id: batch-001, od450: 0.55}
+  - {well: A1, timepoint: 72h, import_batch_id: batch-002, od450: 1.12}
+` + "```" + `
+`
+	doc, err := Parse(src)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	dt := doc.Modules[0].Data
+	batches := mapSlice(dt["import_batches"])
+	if len(batches) != 2 || textValue(batches[0], "batch_id") != "batch-001" || textValue(batches[1], "source_name") != "plate_72h.csv" {
+		t.Fatalf("unexpected import_batches: %+v", batches)
+	}
+	overwrites := mapSlice(dt["overwrite_history"])
+	if len(overwrites) != 1 || textValue(overwrites[0], "metric") != "od450" {
+		t.Fatalf("unexpected overwrite_history: %+v", overwrites)
+	}
+	if err := ValidateUCUMUnit("mg/mL"); err != nil {
+		t.Fatalf("expected valid UCUM mg/mL, got %v", err)
+	}
+	if err := ValidateUCUMUnit("not_a_ucum_unit"); err == nil {
+		t.Fatalf("expected invalid UCUM unit error")
+	}
+}
+
 func TestDataTableImportExportCallbacksRender(t *testing.T) {
 	src := `---
 title: Data Table Callbacks UI
