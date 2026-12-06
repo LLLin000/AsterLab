@@ -292,6 +292,7 @@ func makeSampleHomeShell() *Shell {
 		PantryItems: []QuickPantryItem{
 			{ID: "p1", Name: "Vancomycin Stock", Status: "near_expiry", ExpiresOn: "2026-12-10"},
 		},
+		OnRemoveHomePin: func(string) {},
 	}
 }
 
@@ -318,18 +319,32 @@ func TestHomeResponsiveThreeTiersAndResumePriority(t *testing.T) {
 	ttWide.Frame()
 	ttWide.Frame() // second frame uses measured Bounds().W
 
-	leftHdr, okL := ttWide.Find("今日安排 (1)")
+	leftHdr, okL := ttWide.Find("今日安排")
 	rightHdr, okR := ttWide.Find("台面工具")
 	if !okL || !okR || rightHdr.X <= leftHdr.X+leftHdr.W {
 		t.Fatalf("expected 60/40 side-by-side columns at 1360x880, left=%+v(%v) right=%+v(%v)", leftHdr, okL, rightHdr, okR)
 	}
 
-	// Verify templates excluded from Recent Experiments & fixed "+ 新建实验" + deterministic oldest overdue resume
+	// Verify templates excluded from Recent Experiments, bottom orange alert boxes removed,
+	// fixed "+ 新建实验", deterministic oldest overdue spotlight, and overdue deduplication.
 	if ttWide.HasText("模板不应出现在最近实验") {
 		t.Fatalf("templates must not appear in recent experiments")
 	}
-	if !ttWide.HasText("+ 新建实验") || !ttWide.HasText("Biofilm · 染色记录 · 结晶紫染色") {
-		t.Fatalf("expected fixed + 新建实验 and oldest overdue resume row, texts=%q", ttWide.Texts())
+	if ttWide.HasText("需关注提醒") {
+		t.Fatalf("legacy orange alert boxes (需关注提醒) must be removed")
+	}
+	if !ttWide.HasText("+ 新建实验") || !ttWide.HasText("Biofilm · 染色记录") || !ttWide.HasText("结晶紫染色") {
+		t.Fatalf("expected fixed + 新建实验 and oldest overdue spotlight, texts=%q", ttWide.Texts())
+	}
+	if !ttWide.HasText("昨日未完实验") {
+		t.Fatalf("expected remaining non-spotlight overdue item in 需要处理")
+	}
+
+	// Verify 4 bench tool tiles are in ONE horizontal row (no 4+1 wrapping)
+	plateBox, okPlate := ttWide.Find("孔板")
+	shelfBox, okShelf := ttWide.Find("试剂")
+	if !okPlate || !okShelf || plateBox.Y != shelfBox.Y {
+		t.Fatalf("expected 4 bench tools in one horizontal row without wrapping: plate=%+v(%v) shelf=%+v(%v)", plateBox, okPlate, shelfBox, okShelf)
 	}
 
 	if err := ttWide.Click("继续 →"); err != nil {
@@ -357,7 +372,7 @@ func TestHomeResponsiveThreeTiersAndResumePriority(t *testing.T) {
 	// Switch back to Home and test Week Date Strip navigation + empty state
 	s.OpenHomeTab()
 	ttWide.Frame()
-	if err := ttWide.Click("‹ 上一周"); err != nil {
+	if err := ttWide.Click("上一周"); err != nil {
 		t.Fatalf("click prev week: %v", err)
 	}
 	ttWide.Frame()
@@ -367,12 +382,12 @@ func TestHomeResponsiveThreeTiersAndResumePriority(t *testing.T) {
 	if !ttWide.HasText("该日暂无安排的实验") {
 		t.Fatalf("expected explicit empty-date state on 2026-11-29, texts=%q", ttWide.Texts())
 	}
-	if err := ttWide.Click("返回今天"); err != nil {
-		t.Fatalf("click 返回今天: %v", err)
+	if err := ttWide.Click("回到今天"); err != nil {
+		t.Fatalf("click 回到今天 pill: %v", err)
 	}
 	ttWide.Frame()
 	if s.HomeDate != "2026-12-06" {
-		t.Fatalf("expected 返回今天 to restore 2026-12-06, got %q", s.HomeDate)
+		t.Fatalf("expected 回到今天 to restore 2026-12-06, got %q", s.HomeDate)
 	}
 	if err := ttWide.Click("移除"); err != nil {
 		t.Fatalf("click remove trashed pin: %v", err)
@@ -381,17 +396,28 @@ func TestHomeResponsiveThreeTiersAndResumePriority(t *testing.T) {
 		t.Fatalf("expected OnRemoveHomePin(pin-3), got %q", removedPin)
 	}
 
+	// Quick-Jump Pill opens Quick Open files palette
+	if err := ttWide.Click("快速跳转"); err != nil {
+		t.Fatalf("click 快速跳转 pill: %v", err)
+	}
+	ttWide.Frame()
+	if !s.PaletteOpen || s.PaletteMode != "files" {
+		t.Fatalf("expected 快速跳转 pill to open files palette, open=%v mode=%q", s.PaletteOpen, s.PaletteMode)
+	}
+	s.PaletteOpen = false
+	ttWide.Frame()
+
 	// Tier 2: Medium 900x600 (left sidebar open -> contentW ~616 < 820) -> single-column
 	ttMed := render(s.RenderSplitView, 900, 600)
 	ttMed.Frame()
 	ttMed.Frame()
-	medAgenda, okML := ttMed.Find("今日安排 (1)")
+	medAgenda, okML := ttMed.Find("今日安排")
 	medTools, okMR := ttMed.Find("台面工具")
 	if !okML || !okMR || medTools.Y <= medAgenda.Y {
 		t.Fatalf("expected single-column vertical flow at 900x600, agenda=%+v(%v) tools=%+v(%v)", medAgenda, okML, medTools, okMR)
 	}
 
-	// Tier 3: Mobile 402x874 -> native mobile Home
+	// Tier 3: Mobile 402x874 -> native mobile Home with single-line week nav
 	ttMob := ui.NewTesterWith(func(c *ui.Context) {
 		s.RenderSplitView(c)
 	}, 402, 874, ui.TesterOptions{Dark: false})
@@ -400,6 +426,11 @@ func TestHomeResponsiveThreeTiersAndResumePriority(t *testing.T) {
 	ttMob.Frame()
 	if !ttMob.HasText("今天") || !ttMob.HasText("+ 新建实验") || !ttMob.HasText("台面工具") {
 		t.Fatalf("expected native mobile Home sections at 402x874, texts=%q", ttMob.Texts())
+	}
+	mobRange, okRange := ttMob.Find("11/30 – 12/06")
+	mobCal, okCal := ttMob.Find("完整日历")
+	if !okRange || !okCal || mobCal.Y > mobRange.Y+mobRange.H {
+		t.Fatalf("expected week header on single line at 402dp mobile, range=%+v(%v) cal=%+v(%v)", mobRange, okRange, mobCal, okCal)
 	}
 
 	// Empty total agenda renders explicit empty state with next action
@@ -411,13 +442,13 @@ func TestHomeResponsiveThreeTiersAndResumePriority(t *testing.T) {
 		t.Fatalf("expected explicit empty state when total==0, texts=%q", ttEmpty.Texts())
 	}
 
-	// Clicking "完整日历 ↗" opens TabCalendar
-	if err := ttWide.Click("完整日历 ↗"); err != nil {
-		t.Fatalf("click 完整日历 ↗: %v", err)
+	// Clicking "完整日历" opens TabCalendar
+	if err := ttWide.Click("完整日历"); err != nil {
+		t.Fatalf("click 完整日历: %v", err)
 	}
 	ttWide.Frame()
 	if cur := s.ActiveTab(); cur == nil || cur.Kind != TabCalendar {
-		t.Fatalf("expected 完整日历 ↗ to open TabCalendar, got %+v", cur)
+		t.Fatalf("expected 完整日历 to open TabCalendar, got %+v", cur)
 	}
 }
 
@@ -445,34 +476,44 @@ func TestHomeScreenshotsExport(t *testing.T) {
 		}
 	}
 
-	// 1. Wide Desktop 1360x880
+	// 1. Wide Desktop Light 1360x880
 	{
 		s := makeSampleHomeShell()
-		tt := ui.NewTesterWith(func(c *ui.Context) { s.RenderSplitView(c) }, 1360, 880, ui.TesterOptions{})
+		tt := ui.NewTesterWith(func(c *ui.Context) { s.RenderSplitView(c) }, 1360, 880, ui.TesterOptions{Dark: false})
 		tt.Frame()
 		tt.Advance(220 * time.Millisecond)
 		tt.Frame()
-		exportPNG("home_wide_1360x880.png", tt)
+		exportPNG("home_craft_wide_light_1360x880.png", tt)
 	}
 
-	// 2. Medium / Narrow Desktop 900x600
+	// 2. Wide Desktop Dark 1360x880
 	{
 		s := makeSampleHomeShell()
-		tt := ui.NewTesterWith(func(c *ui.Context) { s.RenderSplitView(c) }, 900, 600, ui.TesterOptions{})
+		tt := ui.NewTesterWith(func(c *ui.Context) { s.RenderSplitView(c) }, 1360, 880, ui.TesterOptions{Dark: true})
 		tt.Frame()
 		tt.Advance(220 * time.Millisecond)
 		tt.Frame()
-		exportPNG("home_medium_900x600.png", tt)
+		exportPNG("home_craft_wide_dark_1360x880.png", tt)
 	}
 
-	// 3. Mobile 402x874
+	// 3. Medium / Narrow Desktop Light 900x600
 	{
 		s := makeSampleHomeShell()
-		tt := ui.NewTesterWith(func(c *ui.Context) { s.RenderSplitView(c) }, 402, 874, ui.TesterOptions{})
+		tt := ui.NewTesterWith(func(c *ui.Context) { s.RenderSplitView(c) }, 900, 600, ui.TesterOptions{Dark: false})
+		tt.Frame()
+		tt.Advance(220 * time.Millisecond)
+		tt.Frame()
+		exportPNG("home_craft_medium_light_900x600.png", tt)
+	}
+
+	// 4. Mobile Light 402x874
+	{
+		s := makeSampleHomeShell()
+		tt := ui.NewTesterWith(func(c *ui.Context) { s.RenderSplitView(c) }, 402, 874, ui.TesterOptions{Dark: false})
 		tt.SetInsets(44, 0, 34, 0)
 		tt.Frame()
 		tt.Advance(220 * time.Millisecond)
 		tt.Frame()
-		exportPNG("home_mobile_402x874.png", tt)
+		exportPNG("home_craft_mobile_light_402x874.png", tt)
 	}
 }

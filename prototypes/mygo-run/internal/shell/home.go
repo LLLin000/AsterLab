@@ -389,7 +389,7 @@ func (s *Shell) homeView(c *ui.Context) {
 	} else if isMobile {
 		padTop = s.MobileTopReserve(c) + float32(tok.Spacing8)
 		padH = float32(tok.Spacing12)
-		padB = s.MobileBottomReserve(c) + float32(tok.Spacing12)
+		padB = s.MobileBottomReserve(c) + float32(tok.Spacing48)
 	}
 
 	scroll.Children(func() {
@@ -409,7 +409,7 @@ func (s *Shell) homeView(c *ui.Context) {
 					})
 					ui.Box(c).Width(1).FillHeight().Background(tok.HairlineDivider)
 					ui.Column(c.Key("home-right-col")).Grow(2).MinWidth(0).Gap(float32(tok.Spacing16)).Children(func() {
-						s.renderHomeUtilityColumn(c, tok, selectedAg, false)
+						s.renderHomeUtilityColumn(c, tok, false)
 					})
 				})
 				return
@@ -418,7 +418,7 @@ func (s *Shell) homeView(c *ui.Context) {
 			ui.Column(c.Key("home-single-col")).FillWidth().Gap(float32(tok.Spacing16)).Children(func() {
 				s.renderHomeAgendaColumn(c, tok, today, todayYMD, selDate, selYMD, selectedAg, todayAg, isMobile)
 				ui.Box(c).FillWidth().Height(1).Background(tok.HairlineDivider)
-				s.renderHomeUtilityColumn(c, tok, selectedAg, isMobile)
+				s.renderHomeUtilityColumn(c, tok, isMobile)
 			})
 		})
 	})
@@ -437,23 +437,51 @@ func (s *Shell) renderHomeHeader(c *ui.Context, tok theme.Tokens, today time.Tim
 				FontFeatures("tnum").SingleLine().Ellipsis("…")
 		})
 		if !isMobile {
-			quickBtn := components.IconButton(c.Key("home-quick-open"), lucide.Command(), "快速打开 (Ctrl+O)", components.IconButtonPlain)
-			components.Tooltip(c, quickBtn, "快速打开 (Ctrl+O)")
+			quickBtn := ui.ButtonBase(c.Key("home-quick-open")).
+				MinHeight(float32(tok.ButtonHeight)).
+				Padding(float32(tok.Spacing4), float32(tok.Spacing12)).
+				Radius(float32(tok.PillRadius)).
+				Border(1, tok.BorderSubtle).
+				Center().
+				Shrink(0).
+				Label("快速跳转")
+			qBg := tok.Elevated
+			if quickBtn.Hovered() {
+				qBg = tok.ElementHover
+			}
+			quickBtn.Background(quickBtn.AnimateColor("hm-quick-bg", qBg, theme.MotionInstant))
+			theme.ApplyRecessedWell(quickBtn, tok)
+			theme.ApplyTactilePress(quickBtn)
+			kit.ApplyFocusRing(quickBtn, tok)
+			quickBtn.Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+					ui.Icon(c, lucide.Search()).Size(float32(tok.IconSm), float32(tok.IconSm)).TextColor(tok.TextMuted).Shrink(0)
+					ui.Text(c, "快速跳转").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+					kit.ShortcutKeycaps(c, tok, "Ctrl", "O")
+				})
+			})
+			components.Tooltip(c, quickBtn, "快速跳转 (Ctrl+O)")
 			if quickBtn.Clicked() {
 				s.PaletteMode = "files"
 				s.PaletteOpen = true
 				s.PaletteCursor = 0
 			}
-			searchBtn := components.IconButton(c.Key("home-global-search"), lucide.Search(), "全局搜索 (Ctrl+Shift+F)", components.IconButtonPlain)
-			components.Tooltip(c, searchBtn, "全局搜索 (Ctrl+Shift+F)")
+
+			searchBtn := components.IconButton(c.Key("home-global-search"), lucide.Search(), "全库搜索 (Ctrl+Shift+F)", components.IconButtonPlain)
+			components.Tooltip(c, searchBtn, "全库搜索 (Ctrl+Shift+F)")
 			if searchBtn.Clicked() {
 				s.GlobalSearchOpen = true
 				s.refreshGlobalSearch()
 			}
 		}
-		if components.Button(c.Key("home-new-exp-cta"), "+ 新建实验", components.ButtonPrimary).Shrink(0).Clicked() {
-			s.triggerCreateBlankExperiment()
-		}
+		ui.Box(c.Key("home-new-exp-cta-wrap")).Shrink(0).Children(func() {
+			cta := components.Button(c, "+ 新建实验", components.ButtonPrimary)
+			theme.ApplyTactilePress(cta)
+			theme.ApplyTopLitBorder(cta, tok, 1)
+			if cta.Clicked() {
+				s.triggerCreateBlankExperiment()
+			}
+		})
 	})
 }
 
@@ -468,30 +496,90 @@ func (s *Shell) renderHomeAgendaColumn(
 	todayAg vault.DayAgendaProjection,
 	isMobile bool,
 ) {
-	// 1. Concrete named "需要处理" resume row (deterministic priority)
-	if cand := selectHomeResumeCandidate(selectedAg, todayAg, s.Experiments); cand != nil {
+	// 1. Refined Leica Spotlight for top concrete resume candidate
+	cand := selectHomeResumeCandidate(selectedAg, todayAg, s.Experiments)
+	if cand != nil {
 		s.renderHomeResumeStrip(c, tok, *cand)
 	}
 
-	// 2. 7-Day Week Date Strip + navigation controls + full calendar entry
+	// 2. Single-line Week Navigation + 7-Day Recessed Well Date Strip
 	weekStart := selDate.AddDate(0, 0, -weekdayMondayIndex(selDate.Weekday()))
 	weekEnd := weekStart.AddDate(0, 0, 6)
 	rangeLbl := fmt.Sprintf("%s – %s", weekStart.Format("01/02"), weekEnd.Format("01/02"))
 
-	ui.Row(c.Key("home-week-nav")).FillWidth().Wrap().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-		components.Text(c, rangeLbl).FontSize(float32(tok.TextSection)).Bold().
-			TextColor(tok.Text).FontFeatures("tnum").SingleLine()
-		if components.Button(c.Key("home-prev-week"), "‹ 上一周", components.ButtonGhost).Clicked() {
+	navGap := float32(tok.Spacing8)
+	rangeFont := float32(tok.TextSection)
+	if isMobile {
+		navGap = float32(tok.Spacing4)
+		rangeFont = float32(tok.TextBody)
+	}
+	ui.Row(c.Key("home-week-nav")).FillWidth().AlignItems(ui.Center).Gap(navGap).Children(func() {
+		ui.Text(c, rangeLbl).
+			FontSize(rangeFont).Bold().
+			TextColor(tok.Text).
+			FontFeatures("tnum").
+			SingleLine().
+			ContentTransition(theme.NumericRoll(false)).
+			Shrink(0)
+
+		prevBtn := components.IconButton(c.Key("home-prev-week"), lucide.ChevronLeft(), "上一周", components.IconButtonCompact)
+		components.Tooltip(c, prevBtn, "上一周")
+		if prevBtn.Clicked() {
 			s.HomeDate = selDate.AddDate(0, 0, -7).Format("2006-01-02")
 		}
-		if components.Button(c.Key("home-back-today"), "返回今天", components.ButtonOutline).Clicked() {
-			s.HomeDate = todayYMD
-		}
-		if components.Button(c.Key("home-next-week"), "下一周", components.ButtonGhost).Clicked() {
+
+		nextBtn := components.IconButton(c.Key("home-next-week"), lucide.ChevronRight(), "下一周", components.IconButtonCompact)
+		components.Tooltip(c, nextBtn, "下一周")
+		if nextBtn.Clicked() {
 			s.HomeDate = selDate.AddDate(0, 0, 7).Format("2006-01-02")
 		}
+
+		todayPill := ui.ButtonBase(c.Key("home-back-today")).
+			Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)).
+			Radius(float32(tok.PillRadius)).
+			Background(tok.Elevated).
+			Border(1, tok.BorderSubtle).
+			Center().
+			Shrink(0).
+			Label("回到今天")
+		todayFg := tok.TextMuted
+		if selYMD != todayYMD {
+			todayFg = tok.Text
+		}
+		if todayPill.Hovered() {
+			todayPill.Background(tok.ElementHover)
+		}
+		theme.ApplyTactilePress(todayPill)
+		kit.ApplyFocusRing(todayPill, tok)
+		todayPill.Children(func() {
+			ui.Text(c, "今天").FontSize(float32(tok.TextMeta)).Bold().TextColor(todayFg).SingleLine()
+		})
+		if todayPill.Clicked() {
+			s.HomeDate = todayYMD
+		}
+
 		ui.Spacer(c)
-		if components.Button(c.Key("home-open-cal"), "完整日历 ↗", components.ButtonGhost).Clicked() {
+
+		calBtn := ui.ButtonBase(c.Key("home-open-cal")).
+			Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)).
+			Radius(float32(tok.ControlRadius)).
+			Center().
+			Shrink(0).
+			Label("完整日历")
+		calBg := ui.Transparent
+		if calBtn.Hovered() {
+			calBg = tok.GhostHover
+		}
+		calBtn.Background(calBtn.AnimateColor("hm-cal-bg", calBg, theme.MotionInstant))
+		theme.ApplyTactilePress(calBtn)
+		kit.ApplyFocusRing(calBtn, tok)
+		calBtn.Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)*0.5).Children(func() {
+				ui.Text(c, "完整日历").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+				ui.Icon(c, lucide.ArrowUpRight()).Size(float32(tok.IconSm), float32(tok.IconSm)).TextColor(tok.TextMuted).Shrink(0)
+			})
+		})
+		if calBtn.Clicked() {
 			s.SelectedDate = selYMD
 			s.CalendarCursor = selYMD
 			s.OpenCalendarTab()
@@ -500,76 +588,91 @@ func (s *Shell) renderHomeAgendaColumn(
 
 	s.renderHomeWeekDateStrip(c, tok, weekStart, todayYMD, selYMD, isMobile)
 
-	// 3. Selected-date agenda + real-time buckets + explicit empty state
+	// 3. Selected-date agenda + deduplicated overdue/waiting/unscheduled buckets
+	displayAg := selectedAg
+	if cand != nil && cand.IsOverdue && len(displayAg.OverdueIncomplete) > 0 {
+		filtered := make([]vault.AgendaEntry, 0, len(displayAg.OverdueIncomplete))
+		for _, ov := range displayAg.OverdueIncomplete {
+			if ov.RelPath == cand.RelPath {
+				continue
+			}
+			filtered = append(filtered, ov)
+		}
+		displayAg.OverdueIncomplete = filtered
+	}
+
 	todayHeading := "当日安排"
 	if selYMD == todayYMD {
 		todayHeading = "今日安排"
 	}
-	totalItems := len(selectedAg.DateActions) + len(selectedAg.DateCompleted) +
-		len(selectedAg.OverdueIncomplete) + len(selectedAg.Waiting) + len(selectedAg.Unscheduled)
 
-	if totalItems == 0 {
-		s.renderHomeEmptyAgendaState(c, tok, selYMD)
-		return
-	}
-
-	s.renderAgendaProjectionBuckets(c, tok, selectedAg, agendaBucketRenderOpts{
-		keyPrefix:          "hm",
-		todayHeading:       todayHeading,
-		completedHeading:   "已完成记录",
-		overdueHeading:     "需要处理",
-		waitingHeading:     "正在等待",
-		unscheduledHeading: "待安排",
-		flatPaperRows:      true,
-		unscheduledAsChips: false,
-		showEmptyDateNote:  len(selectedAg.DateActions) == 0 && len(selectedAg.DateCompleted) == 0,
-		selectedDateYMD:    selYMD,
-	})
+	s.renderHomeAgendaBuckets(c, tok, displayAg, todayHeading, isMobile)
 }
 
 func (s *Shell) renderHomeResumeStrip(c *ui.Context, tok theme.Tokens, cand homeResumeCandidate) {
-	accentCol := tok.Accent
-	badgeBg := tok.SelectedRow
-	badgeFg := tok.Text
+	signalCol := tok.Accent
+	badgeTone := components.BadgeAccent
 	if cand.IsOverdue {
-		accentCol = tok.Warning
-		badgeBg = tok.WarningBg
-		badgeFg = tok.WarningText
+		signalCol = tok.Warning
+		badgeTone = components.BadgeWarning
 	}
-	titleText := cand.Title
-	if cand.StepTitle != "" && cand.StepTitle != cand.Title {
-		titleText = cand.Title + " · " + cand.StepTitle
+	sub := cand.StepTitle
+	if sub == cand.Title {
+		sub = ""
 	}
+	if sub != "" && cand.Meta != "" {
+		sub = sub + " · " + cand.Meta
+	} else {
+		sub = firstNonEmptyStr(sub, cand.Meta)
+	}
+	displayTitle := kit.MiddleTruncate(cand.Title, 44)
 
-	ui.Row(c.Key("home-resume-row")).FillWidth().
-		Padding(float32(tok.Spacing8), float32(tok.Spacing12)).
-		Radius(float32(tok.ControlRadius)).
-		Background(tok.Elevated).
-		Border(1, tok.BorderSubtle).
+	card := ui.Row(c.Key("home-resume-row")).FillWidth().
+		Padding(float32(tok.Spacing12), float32(tok.Spacing12)).
 		AlignItems(ui.Center).
-		Gap(float32(tok.Spacing8)).Children(func() {
-		kit.IconBox(c, tok, lucide.Play(), accentCol)
-		ui.Box(c).Padding(0, float32(tok.Spacing8)).
-			Radius(float32(tok.ControlRadius)).
-			Background(badgeBg).Shrink(0).Children(func() {
-			components.Text(c, cand.Badge).FontSize(float32(tok.TextMeta)).Bold().TextColor(badgeFg).SingleLine()
-		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(float32(tok.Spacing4)*0.25).Children(func() {
-			components.Text(c, titleText).FontSize(float32(tok.TextData)).Bold().
-				TextColor(tok.Text).SingleLine().Ellipsis("…")
-			if cand.Meta != "" {
-				components.Text(c, cand.Meta).FontSize(float32(tok.TextMeta)).
+		Gap(float32(tok.Spacing12)).
+		Clip()
+	kit.ApplyElevation(card, tok, kit.ElevationCard)
+	card.Children(func() {
+		ui.Box(c).
+			Width(float32(tok.Spacing4)*0.75).
+			Height(float32(tok.Spacing32)).
+			Radius(float32(tok.PillRadius)).
+			Background(signalCol).
+			Shrink(0)
+		kit.IconBox(c, tok, lucide.Play(), signalCol)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(float32(tok.Spacing4)*0.5).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+				kit.Badge(c, cand.Badge, components.BadgeOptions{Tone: badgeTone})
+				titleEl := ui.Text(c, displayTitle).FontSize(float32(tok.TextBody)).Bold().
+					TextColor(tok.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				if displayTitle != cand.Title {
+					components.Tooltip(c, titleEl, cand.Title)
+				}
+			})
+			if sub != "" {
+				ui.Text(c, sub).FontSize(float32(tok.TextMeta)).
 					TextColor(tok.TextMuted).FontFeatures("tnum").SingleLine().Ellipsis("…")
 			}
 		})
-		if components.Button(c.Key("home-resume-btn"), "继续 →", components.ButtonSecondary).Shrink(0).Clicked() {
-			s.dispatchOpenIntent(OpenExperimentIntent{
-				FilePath: cand.RelPath,
-				Title:    cand.Title,
-				StepID:   cand.StepID,
-				Mode:     OpenModeLab,
+		ui.Box(c.Key("home-resume-btn-wrap")).Shrink(0).Children(func() {
+			btn := components.Button(c, "", components.ButtonSecondary).Label("继续 →")
+			theme.ApplyTactilePress(btn)
+			btn.Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
+					ui.Text(c, "继续").FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text).SingleLine()
+					ui.Icon(c, lucide.ArrowRight()).Size(float32(tok.IconSm), float32(tok.IconSm)).TextColor(tok.Text).Shrink(0)
+				})
 			})
-		}
+			if btn.Clicked() {
+				s.dispatchOpenIntent(OpenExperimentIntent{
+					FilePath: cand.RelPath,
+					Title:    cand.Title,
+					StepID:   cand.StepID,
+					Mode:     OpenModeLab,
+				})
+			}
+		})
 	})
 }
 
@@ -578,7 +681,15 @@ func (s *Shell) renderHomeWeekDateStrip(c *ui.Context, tok theme.Tokens, weekSta
 	if isMobile {
 		cellH = float32(tok.Spacing48) + float32(tok.Spacing12)
 	}
-	ui.Row(c.Key("home-week-strip")).FillWidth().Gap(float32(tok.Spacing4)).Children(func() {
+	innerRad := tok.InnerPanelRadius(tok.Spacing4)
+	track := ui.Row(c.Key("home-week-strip")).FillWidth().
+		Background(tok.Elevated).
+		Radius(float32(tok.PanelRadius)).
+		Padding(float32(tok.Spacing4)).
+		Border(1, tok.BorderSubtle).
+		Gap(float32(tok.Spacing4))
+	theme.ApplyRecessedWell(track, tok)
+	track.Children(func() {
 		for i := 0; i < 7; i++ {
 			day := weekStart.AddDate(0, 0, i)
 			ymd := day.Format("2006-01-02")
@@ -586,50 +697,63 @@ func (s *Shell) renderHomeWeekDateStrip(c *ui.Context, tok theme.Tokens, weekSta
 			isSel := ymd == selYMD
 			hasItems := s.homeHasDateItems(ymd)
 
-			bg := ui.Transparent
-			borderW := float32(0)
-			borderCol := ui.Transparent
-			numCol := tok.Text
-			wdCol := tok.TextMuted
+			cell := ui.ButtonBase(c.Key("home-day-"+ymd)).
+				Grow(1).MinWidth(0).Height(cellH).
+				Radius(innerRad).
+				Center().
+				Label("日期 " + ymd)
 
-			if isToday && isSel {
-				bg = tok.Accent
-				numCol = tok.AccentText
-				wdCol = tok.AccentText
-			} else if isSel {
-				bg = tok.SelectedRow
-				borderW = 1
-				borderCol = tok.BorderStrong
-				numCol = tok.Text
-				wdCol = tok.Text
-			} else if isToday {
-				borderW = 1
-				borderCol = tok.Accent
-				numCol = tok.Accent
-				wdCol = tok.Accent
-			}
-
-			cell := ui.ButtonBase(c.Key("home-day-"+ymd)).Grow(1).MinWidth(0).Height(cellH).
-				Radius(float32(tok.ControlRadius)).Background(bg).Border(borderW, borderCol).
-				Center().Label("日期 " + ymd)
+			hoverBg := ui.Transparent
 			if !isSel && cell.Hovered() {
-				cell.Background(tok.GhostHover)
+				hoverBg = tok.GhostHover
+			}
+			cell.Background(cell.AnimateColor("hm-day-"+ymd, hoverBg, theme.MotionInstant))
+			if !isSel && isToday {
+				cell.Border(1, tok.Accent)
 			}
 			theme.ApplyTactilePress(cell)
+			kit.ApplyFocusRing(cell, tok)
+
+			numCol := tok.Text
+			wdCol := tok.TextMuted
+			dotCol := ui.Transparent
+			if isSel {
+				numCol = tok.AccentText
+				wdCol = tok.AccentText
+				if hasItems {
+					dotCol = tok.AccentText
+				}
+			} else if isToday {
+				numCol = tok.Accent
+				wdCol = tok.Accent
+				if hasItems {
+					dotCol = tok.Accent
+				}
+			} else if hasItems {
+				dotCol = tok.Accent
+			}
+
 			cell.Children(func() {
-				ui.Column(c).Center().Gap(float32(tok.Spacing4)*0.5).Children(func() {
-					components.Text(c, weekdayCNShort(day.Weekday())).
+				if isSel {
+					pill := ui.Box(c.Key("home-week-pill-"+ymd)).
+						Absolute().Fill().
+						Radius(innerRad).
+						Background(tok.Accent).
+						IgnoreInput(true).
+						Transition(theme.SharedPillTransition("home-week-active-pill"))
+					theme.ApplyTopLitBorder(pill, tok, 1)
+				}
+				contentCol := ui.Column(c).Center().Gap(float32(tok.Spacing4) * 0.5)
+				if isSel {
+					// Paint above the absolute SharedPillTransition layer so day labels never get occluded.
+					contentCol.Absolute().Fill().IgnoreInput(true)
+				}
+				contentCol.Children(func() {
+					ui.Text(c, weekdayCNShort(day.Weekday())).
 						FontSize(float32(tok.TextMeta)).TextColor(wdCol).SingleLine()
-					components.Text(c, fmt.Sprintf("%d", day.Day())).
+					ui.Text(c, fmt.Sprintf("%d", day.Day())).
 						FontSize(float32(tok.TextBody)).Bold().TextColor(numCol).
 						FontFeatures("tnum").SingleLine()
-					dotCol := ui.Transparent
-					if hasItems {
-						dotCol = tok.Accent
-						if isToday && isSel {
-							dotCol = tok.AccentText
-						}
-					}
 					ui.Box(c).Size(float32(tok.Spacing4), float32(tok.Spacing4)).
 						Radius(float32(tok.PillRadius)).Background(dotCol)
 				})
@@ -641,110 +765,348 @@ func (s *Shell) renderHomeWeekDateStrip(c *ui.Context, tok theme.Tokens, weekSta
 	})
 }
 
-func (s *Shell) renderHomeEmptyAgendaState(c *ui.Context, tok theme.Tokens, selYMD string) {
-	ui.Box(c).FillWidth().Height(1).Background(tok.HairlineDivider)
-	ui.Column(c.Key("home-empty-agenda")).FillWidth().
-		Padding(float32(tok.Spacing24), float32(tok.Spacing16)).
-		Center().Gap(float32(tok.Spacing8)).Children(func() {
-		kit.IconBox(c, tok, lucide.CalendarDays(), tok.TextMuted)
-		components.Text(c, "该日暂无安排的实验").FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text)
-		components.Text(c, "可点击右上角「+ 新建实验」记录笔记，或将该日排期加入日历。").
-			FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-		if s.OnCreateForDate != nil || s.OnCreate != nil {
-			if components.Button(c.Key("home-empty-schedule-btn"), "在此日安排实验", components.ButtonOutline).Clicked() {
-				s.triggerCreateForDate(selYMD)
-			}
+func renderHomeSectionHeader(c *ui.Context, tok theme.Tokens, title string, count int, isWarning bool) {
+	col := tok.TextMuted
+	if isWarning {
+		col = tok.WarningText
+	}
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+		ui.Text(c, title).FontSize(float32(tok.TextMeta)).Bold().TextColor(col).SingleLine()
+		if count >= 0 {
+			ui.Box(c).
+				Padding(0, float32(tok.Spacing8)).
+				Radius(float32(tok.PillRadius)).
+				Background(tok.Elevated).
+				Border(1, tok.BorderSubtle).
+				Center().Children(func() {
+				ui.Text(c, fmt.Sprintf("%d", count)).
+					FontSize(float32(tok.TextMeta)).Bold().
+					FontFeatures("tnum").
+					TextColor(col).
+					ContentTransition(theme.NumericRoll(false)).
+					SingleLine()
+			})
 		}
 	})
 }
 
-func (s *Shell) renderHomeUtilityColumn(c *ui.Context, tok theme.Tokens, selectedAg vault.DayAgendaProjection, isMobile bool) {
-	// 1. Horizontal uniform line-icon bench tools
-	ui.Column(c.Key("home-tools-sec")).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
-		components.Text(c, "台面工具").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted)
-		ui.Row(c.Key("home-tools-bar")).FillWidth().Wrap().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-			type benchToolBtn struct {
-				key       string
-				label     string
-				icon      *ui.SVG
-				toolID    string
-				subTarget string
-			}
-			toolsList := []benchToolBtn{
-				{key: "plate", label: "孔板", icon: lucide.Grid2x2(), toolID: "plate"},
-				{key: "dilution", label: "配液", icon: lucide.Calculator(), toolID: "dilution"},
-				{key: "boxes", label: "冻存", icon: lucide.Snowflake(), toolID: "pantry", subTarget: "boxes"},
-				{key: "shelf", label: "试剂", icon: lucide.Package(), toolID: "pantry", subTarget: "shelf"},
-			}
-			for _, tb := range toolsList {
-				tb := tb
-				btn := ui.ButtonBase(c.Key("home-tool-"+tb.key)).
-					Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
-					Radius(float32(tok.ControlRadius)).
-					Label(tb.label)
-				if isMobile {
-					btn.MinHeight(float32(tok.Spacing48))
-				}
-				if btn.Hovered() {
-					btn.Background(tok.GhostHover)
-				}
-				theme.ApplyTactilePress(btn)
-				btn.Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-						kit.IconBox(c, tok, tb.icon, tok.Text)
-						components.Text(c, tb.label).FontSize(float32(tok.TextData)).TextColor(tok.Text).SingleLine()
-					})
-				})
-				components.Tooltip(c, btn, "打开工作台 · "+tb.label)
-				if btn.Clicked() {
-					s.OpenWorkbench(tb.toolID, tb.subTarget)
-				}
-			}
+func renderHomeHoverActionPill(c *ui.Context, tok theme.Tokens, label string, withArrow bool) {
+	pill := ui.Row(c).
+		Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)).
+		Radius(float32(tok.PillRadius)).
+		Background(tok.Elevated).
+		Border(1, tok.Border).
+		AlignItems(ui.Center).
+		Gap(float32(tok.Spacing4)*0.5)
+	pill.Children(func() {
+		ui.Text(c, label).FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Text).SingleLine()
+		if withArrow {
+			ui.Icon(c, lucide.ArrowRight()).Size(float32(tok.IconSm), float32(tok.IconSm)).TextColor(tok.Text).Shrink(0)
+		}
+	})
+}
 
-			moreBtn := ui.ButtonBase(c.Key("home-tool-more")).
-				Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
-				Radius(float32(tok.ControlRadius)).
-				Label("更多")
-			if isMobile {
-				moreBtn.MinHeight(float32(tok.Spacing48))
-			}
-			if moreBtn.Hovered() {
-				moreBtn.Background(tok.GhostHover)
-			}
-			moreBtn.Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-					kit.IconBox(c, tok, lucide.Ellipsis(), tok.TextMuted)
-					components.Text(c, "更多").FontSize(float32(tok.TextData)).TextColor(tok.TextMuted).SingleLine()
-				})
-			})
-			s.shellMenuButton(c, moreBtn, func(m *shellMenu) {
-				if m.Item("动物房").Chosen() {
-					s.OpenWorkbench("pantry", "vivarium")
-				}
-				if m.Item("参考示例").Chosen() {
-					s.OpenWorkbench("sop", "")
+func (s *Shell) renderHomeAgendaBuckets(c *ui.Context, tok theme.Tokens, ag vault.DayAgendaProjection, todayHeading string, isMobile bool) {
+	if len(ag.DateActions) == 0 && len(ag.DateCompleted) == 0 {
+		kit.EmptyState(c, tok, lucide.CalendarCheck2(), "该日暂无安排的实验", "点击周日期条切换日期，或从右上角新建空白实验", "", nil)
+	}
+
+	renderBucket := func(key, heading string, items []vault.AgendaEntry, mode OpenMode, icon *ui.SVG, iconCol ui.Color, isWarning bool, hoverAction string) {
+		if len(items) == 0 {
+			return
+		}
+		ui.Column(c.Key("hm-blk-"+key)).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
+			renderHomeSectionHeader(c, tok, heading, len(items), isWarning)
+			card := ui.Column(c).FillWidth().Padding(float32(tok.Spacing4)).Gap(0).Clip()
+			kit.ApplyElevation(card, tok, kit.ElevationCard)
+			card.Children(func() {
+				for idx, it := range items {
+					it := it
+					if idx > 0 {
+						ui.Box(c).FillWidth().Height(1).Background(tok.HairlineDivider)
+					}
+					sub := it.StepTitle
+					if sub == it.DocTitle {
+						sub = ""
+					}
+					timeLabel := ""
+					timeCol := tok.TextMuted
+					if !it.ForecastAt.IsZero() && !it.ForecastAt.Equal(it.PlannedAt) {
+						timeLabel = "预计 " + it.ForecastAt.Format("15:04")
+						timeCol = tok.Accent
+					} else if !it.PlannedAt.IsZero() {
+						timeLabel = it.PlannedAt.Format("15:04")
+					} else if isWarning && it.DocDate != "" {
+						timeLabel = it.DocDate
+						timeCol = tok.WarningText
+					}
+
+					row := kit.ListItem(c, fmt.Sprintf("hm-it-%s-%d", key, idx), tok, kit.ListItemOptions{
+						Label:    firstNonEmptyStr(it.DocTitle, it.RelPath),
+						Title:    kit.MiddleTruncate(it.DocTitle, 44),
+						Subtitle: sub,
+						StartSlot: func() {
+							kit.IconBox(c, tok, icon, iconCol)
+						},
+						EndSlot: func() {
+							if timeLabel != "" {
+								ui.Text(c, timeLabel).FontSize(float32(tok.TextMeta)).TextColor(timeCol).FontFeatures("tnum").SingleLine()
+							}
+							if it.ChecksTotal > 0 {
+								ui.Box(c).
+									Padding(0, float32(tok.Spacing8)).
+									Radius(float32(tok.PillRadius)).
+									Background(tok.Elevated).
+									Border(1, tok.BorderSubtle).
+									Center().Children(func() {
+									ui.Text(c, fmt.Sprintf("%d/%d", it.ChecksDone, it.ChecksTotal)).
+										FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum").SingleLine()
+								})
+							}
+						},
+						HoverEndSlot: func() {
+							renderHomeHoverActionPill(c, tok, hoverAction, hoverAction == "继续")
+						},
+						OnClick: func() {
+							s.dispatchOpenIntent(OpenExperimentIntent{
+								FilePath: it.RelPath,
+								Title:    it.DocTitle,
+								StepID:   firstNonEmptyStr(it.StepID, it.ResumeStepID),
+								Mode:     mode,
+							})
+						},
+					})
+					if isMobile {
+						row.MinHeight(float32(tok.Spacing48))
+					}
+					components.Tooltip(c, row, firstNonEmptyStr(it.DocTitle+" · "+it.StepTitle, it.DocTitle))
 				}
 			})
 		})
+	}
+
+	renderBucket("today", todayHeading, ag.DateActions, OpenModeLab, lucide.FlaskConical(), tok.Accent, false, "继续")
+	renderBucket("completed", "已完成记录", ag.DateCompleted, OpenModeReview, lucide.CircleCheck(), tok.Success, false, "打开")
+	renderBucket("overdue", "需要处理", ag.OverdueIncomplete, OpenModeLab, lucide.TriangleAlert(), tok.Warning, true, "继续")
+	renderBucket("wait", "正在等待", ag.Waiting, OpenModeLab, lucide.Clock(), tok.TextMuted, false, "继续")
+
+	if len(ag.Unscheduled) > 0 {
+		ui.Column(c.Key("hm-blk-unsched")).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
+			renderHomeSectionHeader(c, tok, "待安排", len(ag.Unscheduled), false)
+			card := ui.Column(c).FillWidth().Padding(float32(tok.Spacing4)).Gap(0).Clip()
+			kit.ApplyElevation(card, tok, kit.ElevationCard)
+			card.Children(func() {
+				for idx, u := range ag.Unscheduled {
+					u := u
+					if idx > 0 {
+						ui.Box(c).FillWidth().Height(1).Background(tok.HairlineDivider)
+					}
+					row := kit.ListItem(c, fmt.Sprintf("hm-un-%d", idx), tok, kit.ListItemOptions{
+						Label: u.Title,
+						Title: kit.MiddleTruncate(u.Title, 44),
+						StartSlot: func() {
+							kit.IconBox(c, tok, lucide.CircleDashed(), tok.TextMuted)
+						},
+						EndSlot: func() {
+							if u.Folder != "" {
+								ui.Text(c, u.Folder).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+							}
+						},
+						HoverEndSlot: func() {
+							renderHomeHoverActionPill(c, tok, "打开", false)
+						},
+						OnClick: func() {
+							s.dispatchOpenIntent(OpenExperimentIntent{
+								FilePath: u.RelPath,
+								Title:    u.Title,
+								Mode:     OpenModeEdit,
+							})
+						},
+					})
+					if isMobile {
+						row.MinHeight(float32(tok.Spacing48))
+					}
+					components.Tooltip(c, row, firstNonEmptyStr(u.RelPath, u.Title))
+				}
+			})
+		})
+	}
+}
+
+func (s *Shell) renderHomeUtilityColumn(c *ui.Context, tok theme.Tokens, isMobile bool) {
+	expiryItems := s.homeExpiryAlertItems()
+	expiredCnt, nearCnt := 0, 0
+	for _, it := range expiryItems {
+		if it.Status == "expired" {
+			expiredCnt++
+		} else {
+			nearCnt++
+		}
+	}
+	shelfTip := "打开工作台 · 试剂"
+	switch {
+	case expiredCnt > 0 && nearCnt > 0:
+		shelfTip = fmt.Sprintf("打开工作台 · 试剂（%d 项已过期，%d 项临期）", expiredCnt, nearCnt)
+	case expiredCnt > 0:
+		shelfTip = fmt.Sprintf("打开工作台 · 试剂（%d 项已过期）", expiredCnt)
+	case nearCnt > 0:
+		shelfTip = fmt.Sprintf("打开工作台 · 试剂（%d 项临近效期）", nearCnt)
+	}
+
+	type benchToolBtn struct {
+		key       string
+		label     string
+		icon      *ui.SVG
+		toolID    string
+		subTarget string
+	}
+	toolsList := []benchToolBtn{
+		{key: "plate", label: "孔板", icon: lucide.Grid2x2(), toolID: "plate"},
+		{key: "dilution", label: "配液", icon: lucide.Calculator(), toolID: "dilution"},
+		{key: "boxes", label: "冻存", icon: lucide.Snowflake(), toolID: "pantry", subTarget: "boxes"},
+		{key: "shelf", label: "试剂", icon: lucide.Package(), toolID: "pantry", subTarget: "shelf"},
+	}
+
+	renderToolTile := func(tb benchToolBtn, mobileStrip bool) {
+		tile := ui.ButtonBase(c.Key("home-tool-"+tb.key)).
+			Padding(float32(tok.Spacing12), float32(tok.Spacing8)).
+			Center().
+			Label(tb.label)
+		if mobileStrip {
+			tile.Width(float32(tok.Spacing48)*1.8).MinHeight(float32(tok.Spacing48)).SnapAlign(ui.Start)
+		} else {
+			tile.Grow(1).MinWidth(0)
+		}
+		kit.ApplyElevation(tile, tok, kit.ElevationCard)
+		bg := tok.Surface
+		if tile.Hovered() {
+			bg = tok.Elevated
+		}
+		tile.Background(tile.AnimateColor("hm-tool-"+tb.key, bg, theme.MotionInstant))
+		theme.ApplyTactilePress(tile)
+		kit.ApplyFocusRing(tile, tok)
+		tile.Children(func() {
+			if tb.key == "shelf" && len(expiryItems) > 0 {
+				ui.Box(c).Absolute().
+					Top(float32(tok.Spacing8)).Right(float32(tok.Spacing8)).
+					Size(float32(tok.Spacing4)*1.5, float32(tok.Spacing4)*1.5).
+					Radius(float32(tok.PillRadius)).
+					Background(tok.Warning).
+					IgnoreInput(true)
+			}
+			ui.Column(c).Center().Gap(float32(tok.Spacing4)).Children(func() {
+				kit.IconBox(c, tok, tb.icon, tok.Text)
+				ui.Text(c, tb.label).FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Text).SingleLine()
+			})
+		})
+		tip := "打开工作台 · " + tb.label
+		if tb.key == "shelf" {
+			tip = shelfTip
+		}
+		components.Tooltip(c, tile, tip)
+		if tile.Clicked() {
+			s.OpenWorkbench(tb.toolID, tb.subTarget)
+		}
+	}
+
+	// 1. 4-Column Tactile Bench Tool Dock
+	ui.Column(c.Key("home-tools-sec")).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "台面工具").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted).SingleLine()
+			ui.Spacer(c)
+			if !isMobile {
+				moreBtn := ui.ButtonBase(c.Key("home-tool-more")).
+					Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)).
+					Radius(float32(tok.ControlRadius)).
+					Center().
+					Shrink(0).
+					Label("更多 ↗")
+				moreBg := ui.Transparent
+				if moreBtn.Hovered() {
+					moreBg = tok.GhostHover
+				}
+				moreBtn.Background(moreBtn.AnimateColor("hm-more-bg", moreBg, theme.MotionInstant))
+				theme.ApplyTactilePress(moreBtn)
+				kit.ApplyFocusRing(moreBtn, tok)
+				moreBtn.Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)*0.5).Children(func() {
+						ui.Text(c, "更多").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+						ui.Icon(c, lucide.ArrowUpRight()).Size(float32(tok.IconSm), float32(tok.IconSm)).TextColor(tok.TextMuted).Shrink(0)
+					})
+				})
+				s.shellMenuButton(c, moreBtn, func(m *shellMenu) {
+					if m.Item("动物房").Chosen() {
+						s.OpenWorkbench("pantry", "vivarium")
+					}
+					if m.Item("参考示例").Chosen() {
+						s.OpenWorkbench("sop", "")
+					}
+				})
+			}
+		})
+
+		if isMobile {
+			strip := ui.ScrollHorizontal(c.Key("home-tools-bar")).FillWidth().ScrollSnap(ui.SnapMandatory)
+			theme.ApplyEdgeFadeX(strip, tok, true, true)
+			strip.Children(func() {
+				ui.Row(c).AlignItems(ui.Stretch).Padding(float32(tok.Spacing4), float32(tok.Spacing4)).Gap(float32(tok.Spacing8)).Children(func() {
+					for _, tb := range toolsList {
+						renderToolTile(tb, true)
+					}
+					moreTile := ui.ButtonBase(c.Key("home-tool-more")).
+						Width(float32(tok.Spacing48)*1.8).
+						MinHeight(float32(tok.Spacing48)).
+						SnapAlign(ui.Start).
+						Padding(float32(tok.Spacing12), float32(tok.Spacing8)).
+						Center().
+						Label("更多")
+					kit.ApplyElevation(moreTile, tok, kit.ElevationCard)
+					mBg := tok.Surface
+					if moreTile.Hovered() {
+						mBg = tok.Elevated
+					}
+					moreTile.Background(moreTile.AnimateColor("hm-tool-more", mBg, theme.MotionInstant))
+					theme.ApplyTactilePress(moreTile)
+					kit.ApplyFocusRing(moreTile, tok)
+					moreTile.Children(func() {
+						ui.Column(c).Center().Gap(float32(tok.Spacing4)).Children(func() {
+							kit.IconBox(c, tok, lucide.Ellipsis(), tok.TextMuted)
+							ui.Text(c, "更多").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted).SingleLine()
+						})
+					})
+					s.shellMenuButton(c, moreTile, func(m *shellMenu) {
+						if m.Item("动物房").Chosen() {
+							s.OpenWorkbench("pantry", "vivarium")
+						}
+						if m.Item("参考示例").Chosen() {
+							s.OpenWorkbench("sop", "")
+						}
+					})
+				})
+			})
+		} else {
+			ui.Row(c.Key("home-tools-bar")).FillWidth().AlignItems(ui.Stretch).Gap(float32(tok.Spacing8)).Children(func() {
+				for _, tb := range toolsList {
+					renderToolTile(tb, false)
+				}
+			})
+		}
 	})
 
 	ui.Box(c).FillWidth().Height(1).Background(tok.HairlineDivider)
 
-	// 2. Compact single-line HomePins list
+	// 2. Compact HomePins list
 	s.renderHomePinsSection(c, tok, isMobile)
 
 	ui.Box(c).FillWidth().Height(1).Background(tok.HairlineDivider)
 
 	// 3. Recent non-template experiments (3-5 rows)
 	s.renderHomeRecentSection(c, tok, isMobile)
-
-	// 4. Conditional overdue / expiry alerts ONLY (no duplicate running timer bar)
-	s.renderHomeConditionalAlerts(c, tok, selectedAg)
 }
 
 func (s *Shell) renderHomePinsSection(c *ui.Context, tok theme.Tokens, isMobile bool) {
-	ui.Column(c.Key("home-pins-sec")).FillWidth().Gap(float32(tok.Spacing4)).Children(func() {
-		components.Text(c, "固定入口").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted)
+	ui.Column(c.Key("home-pins-sec")).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
+		renderHomeSectionHeader(c, tok, "固定入口", len(s.HomePins), false)
 		if len(s.HomePins) == 0 {
 			components.Text(c, "暂无固定入口，可在文件树或工具中固定常用目标。").
 				FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
@@ -754,69 +1116,93 @@ func (s *Shell) renderHomePinsSection(c *ui.Context, tok theme.Tokens, isMobile 
 		if limit > 8 {
 			limit = 8
 		}
-		for idx := 0; idx < limit; idx++ {
-			pin := s.HomePins[idx]
-			if idx > 0 {
-				ui.Box(c).FillWidth().Height(1).Background(tok.HairlineDivider)
-			}
-			icon := lucide.FlaskConical()
-			icoCol := tok.TextMuted
-			switch pin.Kind {
-			case "folder":
-				icon = lucide.Folder()
-			case "box":
-				icon = lucide.Snowflake()
-			case "tool":
-				icon = lucide.Wrench()
-			}
-			if pin.Status == "trashed" || pin.Status == "missing" {
-				icon = lucide.TriangleAlert()
-				icoCol = tok.Warning
-			}
-			label := firstNonEmptyStr(pin.Label, pin.Target, "未命名入口")
-			tip := label
-			if pin.Target != "" && pin.Target != label {
-				tip = label + " · " + pin.Target
-			}
+		card := ui.Column(c).FillWidth().Padding(float32(tok.Spacing4)).Gap(0).Clip()
+		kit.ApplyElevation(card, tok, kit.ElevationCard)
+		card.Children(func() {
+			for idx := 0; idx < limit; idx++ {
+				pin := s.HomePins[idx]
+				if idx > 0 {
+					ui.Box(c).FillWidth().Height(1).Background(tok.HairlineDivider)
+				}
+				icon := lucide.FlaskConical()
+				icoCol := tok.TextMuted
+				switch pin.Kind {
+				case "folder":
+					icon = lucide.Folder()
+				case "box":
+					icon = lucide.Snowflake()
+				case "tool":
+					icon = lucide.Wrench()
+				}
+				broken := pin.Status == "trashed" || pin.Status == "missing"
+				if broken {
+					icon = lucide.TriangleAlert()
+					icoCol = tok.Warning
+				}
+				label := firstNonEmptyStr(pin.Label, pin.Target, "未命名入口")
+				tip := label
+				if pin.Target != "" && pin.Target != label {
+					tip = label + " · " + pin.Target
+				}
+				statusText := ""
+				switch pin.Status {
+				case "trashed":
+					statusText = "已移入回收站"
+				case "missing":
+					statusText = "已失效"
+				}
 
-			ui.Row(c.Key("home-pin-row-"+pin.ID)).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-				btn := ui.ButtonBase(c.Key("home-pin-"+pin.ID)).Grow(1).MinWidth(0).
-					Padding(float32(tok.Spacing4), float32(tok.Spacing4)).
-					Radius(float32(tok.ControlRadius)).Justify(ui.Start).Label(label)
-				if isMobile {
-					btn.MinHeight(float32(tok.Spacing48))
-				}
-				if btn.Hovered() {
-					btn.Background(tok.GhostHover)
-				}
-				btn.Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-						kit.IconBox(c, tok, icon, icoCol)
-						txtCol := tok.Text
-						if pin.Status == "trashed" || pin.Status == "missing" {
-							txtCol = tok.TextMuted
+				actionHandled := false
+				var hoverEnd func()
+				if !broken && s.OnRemoveHomePin != nil {
+					hoverEnd = func() {
+						xBtn := components.IconButton(c.Key("home-pin-unpin-"+pin.ID), lucide.X(), "取消固定", components.IconButtonCompact)
+						components.Tooltip(c, xBtn, "取消固定主页")
+						if xBtn.Clicked() {
+							actionHandled = true
+							s.OnRemoveHomePin(pin.ID)
 						}
-						components.Text(c, label).FontSize(float32(tok.TextData)).TextColor(txtCol).
-							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						switch pin.Status {
-						case "trashed":
-							components.Text(c, "已移入回收站").FontSize(float32(tok.TextMeta)).TextColor(tok.WarningText).SingleLine().Shrink(0)
-						case "missing":
-							components.Text(c, "已失效").FontSize(float32(tok.TextMeta)).TextColor(tok.WarningText).SingleLine().Shrink(0)
-						}
-					})
-				})
-				components.Tooltip(c, btn, tip)
-				if btn.Clicked() {
-					s.openHomePin(pin)
-				}
-				if (pin.Status == "trashed" || pin.Status == "missing") && s.OnRemoveHomePin != nil {
-					if components.Button(c.Key("home-pin-rm-"+pin.ID), "移除", components.ButtonGhost).Shrink(0).Clicked() {
-						s.OnRemoveHomePin(pin.ID)
 					}
 				}
-			})
-		}
+				row := kit.ListItem(c, "home-pin-"+pin.ID, tok, kit.ListItemOptions{
+					Label:    label,
+					Title:    kit.MiddleTruncate(label, 30),
+					Subtitle: statusText,
+					StartSlot: func() {
+						kit.IconBox(c, tok, icon, icoCol)
+					},
+					EndSlot: func() {
+						if broken && s.OnRemoveHomePin != nil {
+							rmBtn := ui.ButtonBase(c.Key("home-pin-rm-"+pin.ID)).
+								Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)).
+								Radius(float32(tok.PillRadius)).
+								Background(tok.WarningBg).
+								Border(1, tok.Warning).
+								Center().
+								Label("移除")
+							rmBtn.Children(func() {
+								ui.Text(c, "移除").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.WarningText).SingleLine()
+							})
+							if rmBtn.Clicked() {
+								actionHandled = true
+								s.OnRemoveHomePin(pin.ID)
+							}
+						}
+					},
+					HoverEndSlot: hoverEnd,
+					OnClick: func() {
+						if actionHandled {
+							return
+						}
+						s.openHomePin(pin)
+					},
+				})
+				if isMobile {
+					row.MinHeight(float32(tok.Spacing48))
+				}
+				components.Tooltip(c, row, tip)
+			}
+		})
 	})
 }
 
@@ -858,101 +1244,85 @@ func (s *Shell) openHomePin(pin HomePinItem) {
 
 func (s *Shell) renderHomeRecentSection(c *ui.Context, tok theme.Tokens, isMobile bool) {
 	recents := s.homeRecentExperiments(5)
-	ui.Column(c.Key("home-recent-sec")).FillWidth().Gap(float32(tok.Spacing4)).Children(func() {
-		components.Text(c, "最近实验").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted)
+	ui.Column(c.Key("home-recent-sec")).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
+		renderHomeSectionHeader(c, tok, "最近实验", len(recents), false)
 		if len(recents) == 0 {
 			components.Text(c, "暂无最近实验记录").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
 			return
 		}
-		for idx, r := range recents {
-			r := r
-			if idx > 0 {
-				ui.Box(c).FillWidth().Height(1).Background(tok.HairlineDivider)
-			}
-			rowBtn := ui.ButtonBase(c.Key(fmt.Sprintf("home-recent-%d", idx))).FillWidth().
-				Padding(float32(tok.Spacing4), float32(tok.Spacing4)).
-				Radius(float32(tok.ControlRadius)).Justify(ui.Start).Label(r.Title)
-			if isMobile {
-				rowBtn.MinHeight(float32(tok.Spacing48))
-			}
-			if rowBtn.Hovered() {
-				rowBtn.Background(tok.GhostHover)
-			}
-			rowBtn.Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-					kit.IconBox(c, tok, lucide.FlaskConical(), tok.TextMuted)
-					components.Text(c, r.Title).FontSize(float32(tok.TextData)).TextColor(tok.Text).
-						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					meta := firstNonEmptyStr(r.Date, r.Folder)
-					if meta != "" {
-						components.Text(c, meta).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
-							FontFeatures("tnum").SingleLine().Shrink(0)
+		card := ui.Column(c).FillWidth().Padding(float32(tok.Spacing4)).Gap(0).Clip()
+		kit.ApplyElevation(card, tok, kit.ElevationCard)
+		card.Children(func() {
+			for idx, r := range recents {
+				r := r
+				if idx > 0 {
+					ui.Box(c).FillWidth().Height(1).Background(tok.HairlineDivider)
+				}
+				rightMeta := firstNonEmptyStr(r.Date, r.Folder)
+				subFolder := ""
+				if r.Date != "" && r.Folder != "" {
+					subFolder = r.Folder
+				}
+				row := kit.ListItem(c, fmt.Sprintf("home-recent-%d", idx), tok, kit.ListItemOptions{
+					Label:    r.Title,
+					Title:    kit.MiddleTruncate(r.Title, 32),
+					Subtitle: subFolder,
+					StartSlot: func() {
+						kit.IconBox(c, tok, lucide.FlaskConical(), tok.TextMuted)
+					},
+					EndSlot: func() {
+						if rightMeta != "" {
+							ui.Text(c, rightMeta).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
+								FontFeatures("tnum").SingleLine()
+						}
+					},
+					HoverEndSlot: func() {
+						renderHomeHoverActionPill(c, tok, "打开", false)
+					},
+					OnClick: func() {
+						s.dispatchOpenIntent(OpenExperimentIntent{
+							FilePath: r.RelPath,
+							Title:    r.Title,
+							Mode:     OpenModeDefault,
+						})
+					},
+				})
+				if isMobile {
+					row.MinHeight(float32(tok.Spacing48))
+				}
+				tip := r.Title
+				if r.RelPath != "" {
+					tip = r.Title + " · " + r.RelPath
+				}
+				components.Tooltip(c, row, tip)
+				kit.ContextMenu(c, row, func(m *kit.Menu) {
+					if m.Item("打开").Chosen() {
+						s.dispatchOpenIntent(OpenExperimentIntent{
+							FilePath: r.RelPath,
+							Title:    r.Title,
+							Mode:     OpenModeDefault,
+						})
+					}
+					if m.Item("在新标签页打开").Chosen() && r.RelPath != "" {
+						s.OpenFileInPane(s.ActivePaneID, r.RelPath, r.Title, s.DefaultFileOpenMode(), true)
+					}
+					if m.Item("向右分屏打开").Chosen() && r.RelPath != "" {
+						s.SplitPaneWithTab(s.ActivePaneID, WorkspaceTab{
+							Kind: TabFile, Title: r.Title, FilePath: r.RelPath, Mode: s.DefaultFileOpenMode(),
+						}, "right")
+					}
+					if r.RelPath != "" && (s.OnPinToHome != nil || s.OnRemoveHomePin != nil) {
+						m.Separator()
+						if pinned, ok := s.findHomePin(vault.PinKindFile, r.RelPath); ok {
+							if s.OnRemoveHomePin != nil && m.Item("取消固定主页").Chosen() {
+								s.OnRemoveHomePin(pinned.ID)
+							}
+						} else if s.OnPinToHome != nil && m.Item("固定到主页").Chosen() {
+							s.OnPinToHome(vault.PinKindFile, r.RelPath, "", r.Title)
+						}
 					}
 				})
-			})
-			tip := r.Title
-			if r.RelPath != "" {
-				tip = r.Title + " · " + r.RelPath
 			}
-			components.Tooltip(c, rowBtn, tip)
-			if rowBtn.Clicked() {
-				s.dispatchOpenIntent(OpenExperimentIntent{
-					FilePath: r.RelPath,
-					Title:    r.Title,
-					Mode:     OpenModeDefault,
-				})
-			}
-		}
-	})
-}
-
-func (s *Shell) renderHomeConditionalAlerts(c *ui.Context, tok theme.Tokens, selectedAg vault.DayAgendaProjection) {
-	expiryItems := s.homeExpiryAlertItems()
-	overdueCnt := len(selectedAg.OverdueIncomplete)
-	if overdueCnt == 0 && len(expiryItems) == 0 {
-		return
-	}
-
-	ui.Box(c).FillWidth().Height(1).Background(tok.HairlineDivider)
-	ui.Column(c.Key("home-alerts-sec")).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
-		components.Text(c, "需关注提醒").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.WarningText)
-		if overdueCnt > 0 {
-			top := selectedAg.OverdueIncomplete[0]
-			msg := fmt.Sprintf("有 %d 项逾期未完实验（如「%s」）", overdueCnt, top.DocTitle)
-			kit.InlineBanner(c, tok, lucide.TriangleAlert(), kit.BannerWarning, msg, "查看", func() {
-				s.dispatchOpenIntent(OpenExperimentIntent{
-					FilePath: top.RelPath,
-					Title:    top.DocTitle,
-					StepID:   firstNonEmptyStr(top.StepID, top.ResumeStepID),
-					Mode:     OpenModeLab,
-				})
-			})
-		}
-		if len(expiryItems) > 0 {
-			expiredCnt, nearCnt := 0, 0
-			for _, it := range expiryItems {
-				if it.Status == "expired" {
-					expiredCnt++
-				} else {
-					nearCnt++
-				}
-			}
-			tone := kit.BannerWarning
-			if expiredCnt > 0 {
-				tone = kit.BannerDanger
-			}
-			msg := ""
-			switch {
-			case expiredCnt > 0 && nearCnt > 0:
-				msg = fmt.Sprintf("试剂效期：%d 项已过期 · %d 项临期", expiredCnt, nearCnt)
-			case expiredCnt > 0:
-				msg = fmt.Sprintf("试剂效期：%d 项已过期", expiredCnt)
-			default:
-				msg = fmt.Sprintf("试剂效期：%d 项临近效期", nearCnt)
-			}
-			kit.InlineBanner(c, tok, lucide.Package(), tone, msg, "查看试剂", func() {
-				s.OpenWorkbench("pantry", "shelf")
-			})
-		}
+		})
 	})
 }
