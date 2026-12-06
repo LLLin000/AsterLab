@@ -266,8 +266,11 @@ type app struct {
 	newExpTplQuery   string
 	newExpErr        string
 	newExpNudgeSeq   int
-	lastVaultSig     string
-	lastPantrySig    string
+	lastVaultSig          string
+	lastPantrySig         string
+	prevActiveTabKind     shell.TabKind
+	prevActiveFilePath    string
+	writebackBoundFromTab bool
 
 	mobileState      mobileLifecycleState
 	mobileMemWarnOff func()
@@ -4384,6 +4387,7 @@ func (a *app) savePantryBoxes(boxes []tools.PantryBox) error {
 		return err
 	}
 	a.syncShellOutlineAndPantry()
+	a.syncHomePinsToShell()
 	return nil
 }
 
@@ -4412,6 +4416,7 @@ func (a *app) saveVivarium(cages []tools.VivariumCage) error {
 		return err
 	}
 	a.syncShellOutlineAndPantry()
+	a.syncHomePinsToShell()
 	return nil
 }
 
@@ -4716,6 +4721,12 @@ func (a *app) newToolsWorkspace() *tools.Workspace {
 				Title:    title,
 				Mode:     shell.OpenModeEdit,
 			})
+		},
+		ListWritebackTargets: func() []tools.WritebackDocOption {
+			return a.listWritebackTargets()
+		},
+		WritebackToTarget: func(target tools.ToolWritebackTarget, preview tools.WritebackPreview) error {
+			return a.writebackToTarget(target, preview)
 		},
 	})
 }
@@ -5055,9 +5066,6 @@ func main() {
 		OnRescheduleExperiment: func(relPath, newDateYMD, newStartHHMM string) {
 			_ = a.rescheduleExperiment(relPath, newDateYMD, newStartHHMM)
 		},
-		OnActivateTab: func(tab shell.WorkspaceTab) {
-			a.saveVaultWorkspace()
-		},
 		OnSelectOutlineStep: func(stepID string) {
 			a.designSelected = stepID
 			a.scrollToStepID = stepID
@@ -5075,6 +5083,7 @@ func main() {
 			if a.tools == nil {
 				a.tools = a.newToolsWorkspace()
 			}
+			a.tools.Active = tools.ToolPantry
 			switch ev.Domain {
 			case schedule.DomainReagent:
 				a.tools.OpenPantryByID(ev.SourceID)
@@ -5103,6 +5112,7 @@ func main() {
 			if a.tools == nil {
 				a.tools = a.newToolsWorkspace()
 			}
+			a.tools.Active = tools.ToolPantry
 			if a.shell != nil {
 				a.shell.OpenPantryTab()
 			}
@@ -5112,6 +5122,7 @@ func main() {
 			if a.tools == nil {
 				a.tools = a.newToolsWorkspace()
 			}
+			a.tools.Active = tools.ToolPantry
 			if a.shell != nil {
 				a.shell.OpenPantryTab()
 			}
@@ -5185,6 +5196,9 @@ func main() {
 				Title:    "新建储藏室冻存盒 / 离心管架",
 				Subtitle: "打开储藏室并新建 -80°C 冻存盒、EP 管盒或离心管架",
 				OnRun: func() {
+					if a.tools != nil {
+						a.tools.Active = tools.ToolPantry
+					}
 					if a.shell != nil {
 						a.shell.OpenPantryTab()
 					}
@@ -5198,6 +5212,9 @@ func main() {
 				Title:    "新增储藏室试剂 / 生物样本",
 				Subtitle: "打开储藏室并录入新试剂、细胞株、菌株或质粒档案",
 				OnRun: func() {
+					if a.tools != nil {
+						a.tools.Active = tools.ToolPantry
+					}
 					if a.shell != nil {
 						a.shell.OpenPantryTab()
 					}
@@ -5216,6 +5233,7 @@ func main() {
 		},
 		Content: func(c *ui.Context) { contentPage(c, a) },
 	}
+	a.wireHomeAndWorkbenchCallbacks()
 
 	// runui workspace.
 	cb := runui.Callbacks{

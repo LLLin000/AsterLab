@@ -432,6 +432,17 @@ func (s *Shell) renderTreeNode(c *ui.Context, tok theme.Tokens, node *vault.Tree
 			if m.Item("新建子文件夹").Chosen() {
 				s.startNewFolderPrompt(node.RelPath)
 			}
+			if node.Name != vault.AssetsDirName {
+				if pinned, ok := s.findHomePin(vault.PinKindFolder, node.RelPath); ok {
+					if m.Item("取消固定主页").Chosen() && s.OnRemoveHomePin != nil {
+						s.OnRemoveHomePin(pinned.ID)
+					}
+				} else if s.OnPinToHome != nil {
+					if m.Item("固定到主页").Chosen() {
+						s.OnPinToHome(vault.PinKindFolder, node.RelPath, "", node.Name)
+					}
+				}
+			}
 			m.Separator()
 			if m.Item("重命名").Shortcut("F2").Disabled(node.IsSystem).Chosen() {
 				s.renamingRelPath = node.RelPath
@@ -574,6 +585,19 @@ func (s *Shell) renderTreeNode(c *ui.Context, tok theme.Tokens, node *vault.Tree
 			if !isTemplate && m.Item("存为模板").Chosen() && s.OnVaultSaveTemplate != nil {
 				s.OnVaultSaveTemplate(entry.RelPath)
 			}
+			if pinned, ok := s.findHomePin(vault.PinKindFile, entry.RelPath); ok {
+				if m.Item("取消固定主页").Chosen() && s.OnRemoveHomePin != nil {
+					s.OnRemoveHomePin(pinned.ID)
+				}
+			} else if s.OnPinToHome != nil {
+				if m.Item("固定到主页").Chosen() {
+					lbl := strings.TrimSpace(entry.Title)
+					if lbl == "" {
+						lbl = entry.Name
+					}
+					s.OnPinToHome(vault.PinKindFile, entry.RelPath, "", lbl)
+				}
+			}
 			if len(s.VaultFolders) > 0 && s.OnVaultMove != nil {
 				m.Group("移动至", func(sub *kit.Menu) {
 					if sub.Item("根目录 /").Chosen() {
@@ -600,6 +624,52 @@ func (s *Shell) renderTreeNode(c *ui.Context, tok theme.Tokens, node *vault.Tree
 			s.OnVaultDelete(node.RelPath)
 		}
 	})
+}
+
+func (s *Shell) findHomePin(kind, target string) (HomePinItem, bool) {
+	normKind := strings.ToLower(strings.TrimSpace(kind))
+	normTarget := strings.Trim(strings.ReplaceAll(strings.TrimSpace(target), "\\", "/"), "/")
+	if normKind == "" || normTarget == "" {
+		return HomePinItem{}, false
+	}
+	for _, p := range s.HomePins {
+		if strings.ToLower(strings.TrimSpace(p.Kind)) != normKind {
+			continue
+		}
+		pt := strings.Trim(strings.ReplaceAll(strings.TrimSpace(p.Target), "\\", "/"), "/")
+		if pt == normTarget {
+			return p, true
+		}
+	}
+	return HomePinItem{}, false
+}
+
+// SelectAndExpandFolder selects relPath in the Vault file tree, expands it and
+// all parent folders, and ensures the left sidebar is expanded.
+func (s *Shell) SelectAndExpandFolder(relPath string) {
+	norm := strings.Trim(strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/"), "/")
+	if norm == "" {
+		return
+	}
+	s.SelectedTreePath = norm
+	if s.folderOpen == nil {
+		s.folderOpen = map[string]bool{}
+	}
+	cur := ""
+	for _, part := range strings.Split(norm, "/") {
+		if part == "" {
+			continue
+		}
+		if cur == "" {
+			cur = part
+		} else {
+			cur += "/" + part
+		}
+		s.folderOpen[cur] = true
+	}
+	if s.window != nil && !s.window.LeftExpanded() {
+		s.window.SetLeftExpanded(true)
+	}
 }
 
 func (s *Shell) renderInlineTreeRename(c *ui.Context, tok theme.Tokens, relPath, origName string) {

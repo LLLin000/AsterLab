@@ -286,6 +286,7 @@ type Shell struct {
 	HomeAgendaForDate      func(targetDate, now time.Time) vault.DayAgendaProjection
 	OnOpenHomePin          func(pin HomePinItem)
 	OnRemoveHomePin        func(pinID string)
+	OnPinToHome            func(kind, target, subTarget, label string)
 	OnCreateBlank          func()
 	OnOpenWorkbench        func(toolID, subTarget string)
 	ActiveWorkbenchTool    string

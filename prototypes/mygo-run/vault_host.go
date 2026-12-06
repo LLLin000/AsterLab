@@ -20,6 +20,7 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/icons/lucide"
 
+	"asterlab-mygo-prototype/internal/astercmd"
 	"asterlab-mygo-prototype/internal/astercore"
 	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/diag"
@@ -214,7 +215,6 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 	if err != nil {
 		return err
 	}
-	_ = v.SeedTemplates(defaultTemplateSeeds())
 	_ = v.SeedAgentGuide()
 	// Only migrate legacy `%LOCALAPPDATA%/AsterLab/data/experiments` into the default
 	// built-in Vault; never pollute user-chosen / freshly created Vault directories.
@@ -289,6 +289,7 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 				a.saveVaultWorkspace()
 			}
 		}
+		a.syncPrevActiveTabFromShell()
 	}
 	a.refreshVaultTreeAndCalendar()
 	if firstRunNoVault && (runtime.GOOS == "ios" || runtime.GOOS == "android") && a.vault != nil {
@@ -464,6 +465,7 @@ func (a *app) refreshVaultTreeAndCalendar() {
 	a.shell.Experiments = exps
 	a.shell.Designs = designs
 	a.syncPantrySnapshotToShell()
+	a.syncHomePinsToShell()
 }
 
 func (a *app) syncPantrySnapshotToShell() {
@@ -765,8 +767,10 @@ func (a *app) openNewExperimentDialogAt(folderRel, dateYMD, startTimeHHMM string
 			a.newExpTemplate = boundTpl
 		}
 	}
-	if a.newExpTemplate == "" {
-		a.newExpTemplate = "templates/空白实验.asterml"
+	if a.newExpTemplate == "" && a.vault != nil {
+		if _, statErr := os.Stat(a.vault.AbsPath("templates/空白实验.asterml")); statErr == nil {
+			a.newExpTemplate = "templates/空白实验.asterml"
+		}
 	}
 	a.newExpTplQuery = ""
 	a.newExpErr = ""
@@ -1746,9 +1750,668 @@ func (a *app) applyVaultDiskSignatures(nextVaultSig, nextPantrySig string) bool 
 	return true
 }
 
+func (a *app) wireHomeAndWorkbenchCallbacks() {
+	if a.shell == nil {
+		return
+	}
+	a.shell.HomeAgendaForDate = func(targetDate, now time.Time) vault.DayAgendaProjection {
+		if a.vaultIndex == nil {
+			return vault.DayAgendaProjection{}
+		}
+		return a.vaultIndex.AgendaForDate(targetDate, now)
+	}
+	a.shell.OnOpenHomePin = func(pin shell.HomePinItem) {
+		a.openHomePin(pin)
+	}
+	a.shell.OnRemoveHomePin = func(pinID string) {
+		if a.vault == nil {
+			return
+		}
+		if err := a.vault.RemoveHomePin(pinID); err != nil {
+			if a.shell != nil {
+				a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "移除固定入口失败：" + err.Error()})
+			}
+			return
+		}
+		a.syncHomePinsToShell()
+	}
+	a.shell.OnPinToHome = func(kind, target, subTarget, label string) {
+		if a.vault == nil {
+			return
+		}
+		if _, err := a.vault.AddHomePin(vault.HomePin{
+			Kind:      kind,
+			Target:    target,
+			SubTarget: subTarget,
+		}); err != nil {
+			if a.shell != nil {
+				a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "固定到主页失败：" + err.Error()})
+			}
+			return
+		}
+		a.syncHomePinsToShell()
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "已固定到主页：" + firstNonEmpty(label, target)})
+		}
+	}
+	a.shell.OnCreateBlank = func() {
+		folder := ""
+		if a.vault != nil {
+			switch a.vault.Config.DefaultProjectDir {
+			case "/", "":
+				folder = ""
+			default:
+				folder = a.vault.Config.DefaultProjectDir
+			}
+		}
+		a.createBlankExperiment(folder)
+	}
+	a.shell.OnOpenWorkbench = func(toolID, subTarget string) {
+		a.openWorkbench(toolID, subTarget)
+	}
+	a.shell.OnActivateTab = func(tab shell.WorkspaceTab) {
+		if tab.Kind == shell.TabWorkbench || tab.Kind == shell.TabPantry {
+			if a.tools == nil {
+				a.tools = a.newToolsWorkspace()
+			}
+			if a.prevActiveTabKind == shell.TabFile && a.prevActiveFilePath != "" {
+				a.tools.SetWritebackTarget(tools.ToolWritebackTarget{
+					DocumentPath: a.prevActiveFilePath,
+					StepID:       a.designSelected,
+					Mode:         tools.WritebackModeInsert,
+				})
+				a.writebackBoundFromTab = true
+			} else if a.prevActiveTabKind == shell.TabHome || a.prevActiveTabKind == shell.TabCalendar ||
+				(a.writebackBoundFromTab && a.tools.HasExplicitWritebackTarget() && !a.isFileOpenInAnyPane(a.tools.WritebackTarget.DocumentPath)) {
+				a.tools.ClearWritebackTarget()
+				a.writebackBoundFromTab = false
+			}
+		}
+		a.prevActiveTabKind = tab.Kind
+		if tab.Kind == shell.TabFile {
+			a.prevActiveFilePath = tab.FilePath
+		} else if tab.Kind == shell.TabHome || tab.Kind == shell.TabCalendar {
+			a.prevActiveFilePath = ""
+		}
+		a.saveVaultWorkspace()
+	}
+}
+
 func (a *app) renderStandalonePantry(c *ui.Context) {
 	if a.tools == nil {
 		a.tools = a.newToolsWorkspace()
 	}
-	tools.ViewPantry(c, a.tools)
+	if a.shell != nil && a.shell.IsMobileLayout(c) && a.tools.Active == tools.ToolPantry {
+		tools.ViewPantry(c, a.tools)
+		return
+	}
+	tools.View(c, a.tools)
+}
+
+func (a *app) pinResolveOptions() *vault.PinResolveOptions {
+	if a.tools == nil {
+		return nil
+	}
+	return &vault.PinResolveOptions{
+		BoxNameLookup: func(boxID string) (string, bool) {
+			a.tools.EnsurePantryBoxesLoaded()
+			if bx, ok := a.tools.FindPantryBox(boxID); ok {
+				name := strings.TrimSpace(bx.Name)
+				if name == "" {
+					name = bx.ID
+				}
+				return name, true
+			}
+			return "", false
+		},
+	}
+}
+
+func mapResolvedPinToShell(rp vault.ResolvedHomePin) shell.HomePinItem {
+	status := ""
+	switch rp.Status {
+	case vault.PinStatusTrashed:
+		status = "trashed"
+	case vault.PinStatusMissing, vault.PinStatusDegraded:
+		status = "missing"
+	}
+	return shell.HomePinItem{
+		ID:        rp.Pin.ID,
+		Kind:      rp.Pin.Kind,
+		Target:    rp.Pin.Target,
+		SubTarget: rp.Pin.SubTarget,
+		Label:     rp.DisplayLabel,
+		Status:    status,
+	}
+}
+
+func (a *app) syncHomePinsToShell() {
+	if a.shell == nil || a.vault == nil {
+		return
+	}
+	resolved, err := a.vault.ResolveHomePins(a.pinResolveOptions())
+	if err != nil {
+		return
+	}
+	items := make([]shell.HomePinItem, 0, len(resolved))
+	for _, rp := range resolved {
+		items = append(items, mapResolvedPinToShell(rp))
+	}
+	a.shell.HomePins = items
+}
+
+func (a *app) syncPrevActiveTabFromShell() {
+	if a.shell == nil {
+		return
+	}
+	if tab := a.shell.ActiveTab(); tab != nil {
+		a.prevActiveTabKind = tab.Kind
+		if tab.Kind == shell.TabFile {
+			a.prevActiveFilePath = tab.FilePath
+		} else {
+			a.prevActiveFilePath = ""
+		}
+	}
+}
+
+func (a *app) isFileOpenInAnyPane(relPath string) bool {
+	if a.shell == nil || strings.TrimSpace(relPath) == "" {
+		return false
+	}
+	var walk func(n *shell.PaneNode) bool
+	walk = func(n *shell.PaneNode) bool {
+		if n == nil {
+			return false
+		}
+		for _, t := range n.Tabs {
+			if t.Kind == shell.TabFile && t.FilePath == relPath {
+				return true
+			}
+		}
+		return walk(n.First) || walk(n.Second)
+	}
+	return walk(a.shell.RootPane)
+}
+
+func (a *app) isFileOpenInLabMode(relPath string) bool {
+	if a.shell == nil || strings.TrimSpace(relPath) == "" {
+		return false
+	}
+	var walk func(n *shell.PaneNode) bool
+	walk = func(n *shell.PaneNode) bool {
+		if n == nil {
+			return false
+		}
+		for _, t := range n.Tabs {
+			if t.Kind == shell.TabFile && t.FilePath == relPath && t.Mode == shell.ModeLab {
+				return true
+			}
+		}
+		return walk(n.First) || walk(n.Second)
+	}
+	return walk(a.shell.RootPane)
+}
+
+func (a *app) createBlankExperiment(folderRel string) {
+	if a.vault == nil {
+		return
+	}
+	folder, err := vault.NormalizeFolderPath(folderRel)
+	if err != nil {
+		folder = ""
+	}
+	dirAbs := a.vault.AbsPath(folder)
+	if err := os.MkdirAll(dirAbs, 0o755); err != nil {
+		a.syncErr = fmt.Sprintf("新建空白实验失败：%v", err)
+		return
+	}
+	baseStem := "未命名实验"
+	cand := filepath.Join(dirAbs, baseStem+".asterml")
+	if _, stErr := os.Stat(cand); stErr == nil {
+		for n := 2; ; n++ {
+			c := filepath.Join(dirAbs, fmt.Sprintf("%s %d.asterml", baseStem, n))
+			if _, sErr := os.Stat(c); os.IsNotExist(sErr) {
+				cand = c
+				break
+			}
+		}
+	}
+	rel := a.vault.RelPath(cand)
+	title := strings.TrimSuffix(filepath.Base(cand), ".asterml")
+	nowRFC := time.Now().Format(time.RFC3339)
+	src := fmt.Sprintf("---\nasterml: %q\ntitle: %s\ncreated_at: %s\nstage: planned\n---\n\n",
+		asterdoc.EnvelopeFormatVersion, title, nowRFC)
+	if err := asterdoc.WriteFileAtomic(cand, []byte(src)); err != nil {
+		a.syncErr = fmt.Sprintf("新建空白实验失败：%v", err)
+		return
+	}
+	if a.vault.Events != nil {
+		a.vault.Events.Emit(vault.VaultEvent{Kind: vault.EventCreate, RelPath: rel})
+	}
+	a.refreshVaultTreeAndCalendar()
+	a.openVaultIntentInActivePane(shell.OpenExperimentIntent{
+		FilePath: rel,
+		Title:    title,
+		Mode:     shell.OpenModeEdit,
+	})
+}
+
+func (a *app) openHomePin(pin shell.HomePinItem) {
+	if a.shell == nil {
+		return
+	}
+	switch pin.Kind {
+	case vault.PinKindFile:
+		if pin.Status == "trashed" || pin.Status == "missing" {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "该实验当前不可用（已移入回收站或不存在）"})
+			return
+		}
+		if pin.Target != "" {
+			a.openVaultFileInActivePane(pin.Target, pin.Label)
+		}
+	case vault.PinKindFolder:
+		if pin.Status == "trashed" || pin.Status == "missing" {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "该文件夹当前不可用（已移入回收站或不存在）"})
+			return
+		}
+		if pin.Target != "" {
+			a.shell.SelectAndExpandFolder(pin.Target)
+		}
+	case vault.PinKindBox:
+		boxID := strings.TrimSpace(pin.SubTarget)
+		if boxID == "" {
+			boxID = strings.TrimSpace(pin.Target)
+		}
+		boxID = strings.TrimPrefix(boxID, "box:")
+		if boxID != "" {
+			a.shell.OpenWorkbench(string(tools.ToolPantry), "box:"+boxID)
+		} else {
+			a.shell.OpenWorkbench(string(tools.ToolPantry), tools.SubTargetBoxes)
+		}
+	case vault.PinKindTool:
+		a.shell.OpenWorkbench(pin.Target, pin.SubTarget)
+	}
+}
+
+func (a *app) openWorkbench(toolID, subTarget string) {
+	if a.tools == nil {
+		a.tools = a.newToolsWorkspace()
+	}
+	a.tools.OpenTarget(tools.Tool(toolID), subTarget)
+	a.saveVaultWorkspace()
+}
+
+func (a *app) listWritebackTargets() []tools.WritebackDocOption {
+	if a.vault == nil {
+		return nil
+	}
+	var files []vault.FileEntry
+	if a.shell != nil && len(a.shell.VaultFiles) > 0 {
+		files = a.shell.VaultFiles
+	} else {
+		_, scanned, err := a.vault.ScanTree()
+		if err != nil {
+			return nil
+		}
+		files = scanned
+	}
+	out := make([]tools.WritebackDocOption, 0, len(files))
+	for _, f := range files {
+		if f.IsTemplate || f.IsAsset {
+			continue
+		}
+		opt := tools.WritebackDocOption{
+			RelPath: f.RelPath,
+			Title:   firstNonEmpty(f.Title, f.Name, f.RelPath),
+		}
+		if a.vaultIndex != nil {
+			if idxDoc, ok := a.vaultIndex.DocByRelPath(f.RelPath); ok {
+				if strings.TrimSpace(idxDoc.Title) != "" {
+					opt.Title = idxDoc.Title
+				}
+				for _, ss := range idxDoc.StepSummaries {
+					opt.Steps = append(opt.Steps, tools.WritebackStepOption{
+						ID:    ss.StepID,
+						Title: firstNonEmpty(ss.Title, ss.StepID),
+					})
+				}
+			}
+		} else if a.docStore != nil {
+			if ld, err := a.docStore.Open(f.RelPath); err == nil && ld != nil && ld.Parsed != nil {
+				for _, m := range ld.Parsed.Modules {
+					if m.Kind == "step" {
+						opt.Steps = append(opt.Steps, tools.WritebackStepOption{
+							ID:    m.ID,
+							Title: firstNonEmpty(moduleString(m.Data, "title"), m.ID),
+						})
+					}
+				}
+			}
+		}
+		out = append(out, opt)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].RelPath < out[j].RelPath
+	})
+	return out
+}
+
+func findDocModuleWithStep(doc *asterdoc.Document, modID string) (*asterdoc.Module, string) {
+	if doc == nil || strings.TrimSpace(modID) == "" {
+		return nil, ""
+	}
+	for i := range doc.Modules {
+		m := &doc.Modules[i]
+		if m.ID == modID {
+			return m, ""
+		}
+		if m.Kind == "step" {
+			if rawBlocks, ok := m.Data["blocks"].([]any); ok {
+				for _, rb := range rawBlocks {
+					if bm, ok := rb.(map[string]any); ok {
+						if fmt.Sprint(bm["id"]) == modID {
+							return &asterdoc.Module{
+								ID:   modID,
+								Kind: fmt.Sprint(bm["kind"]),
+								Data: bm,
+							}, m.ID
+						}
+					}
+				}
+			}
+		}
+	}
+	return nil, ""
+}
+
+func docHasStep(doc *asterdoc.Document, stepID string) bool {
+	if doc == nil || strings.TrimSpace(stepID) == "" {
+		return false
+	}
+	for _, m := range doc.Modules {
+		if m.Kind == "step" && m.ID == stepID {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *app) writebackToTarget(target tools.ToolWritebackTarget, preview tools.WritebackPreview) error {
+	if a.vault == nil || a.docStore == nil {
+		return fmt.Errorf("实验库尚未就绪")
+	}
+	docPath := strings.TrimSpace(target.DocumentPath)
+	if docPath == "" {
+		return fmt.Errorf("请先选择目标实验文档")
+	}
+	if _, err := os.Stat(a.vault.AbsPath(docPath)); err != nil {
+		return fmt.Errorf("目标实验不存在或不可读：%w", err)
+	}
+	ld, err := a.docStore.Open(docPath)
+	if err != nil {
+		return fmt.Errorf("无法打开目标实验：%w", err)
+	}
+	dstDoc, err := asterdoc.Parse(ld.Source)
+	if err != nil {
+		return fmt.Errorf("目标实验语法解析失败：%w", err)
+	}
+
+	stepID := strings.TrimSpace(target.StepID)
+	anchorID := strings.TrimSpace(target.AnchorID)
+	mode := strings.ToLower(strings.TrimSpace(target.Mode))
+	if mode == "" {
+		mode = tools.WritebackModeInsert
+	}
+
+	cmdMode := astercmd.ModeEdit
+	if a.isFileOpenInLabMode(docPath) {
+		cmdMode = astercmd.ModeLab
+	}
+	platFmt, excPct := 96, 10
+	if a.shell != nil {
+		if a.shell.DefaultPlateFormat > 0 {
+			platFmt = a.shell.DefaultPlateFormat
+		}
+		if a.shell.DefaultExcessPct > 0 {
+			excPct = a.shell.DefaultExcessPct
+		}
+	}
+
+	var ops []astercmd.Operation
+	switch preview.PayloadKind {
+	case tools.WritebackPayloadBlock:
+		if len(preview.Block) == 0 {
+			return fmt.Errorf("回写模块内容为空")
+		}
+		kind, _ := preview.Block["kind"].(string)
+		kind = strings.TrimSpace(kind)
+		if kind == "" {
+			return fmt.Errorf("回写模块缺少 kind 字段")
+		}
+		props := make(map[string]any, len(preview.Block))
+		for k, v := range preview.Block {
+			if k == "kind" || k == "schema" {
+				continue
+			}
+			props[k] = v
+		}
+		if mode == tools.WritebackModeUpdate {
+			if anchorID == "" {
+				return fmt.Errorf("更新模式必须指定目标模块 ID")
+			}
+			mod, ownerStep := findDocModuleWithStep(dstDoc, anchorID)
+			if mod == nil {
+				return fmt.Errorf("目标文档中未找到模块 %q", anchorID)
+			}
+			if stepID == "" {
+				stepID = ownerStep
+			}
+			delete(props, "id")
+			ops = append(ops, astercmd.Operation{
+				CommandID: "block.update",
+				Args: map[string]any{
+					"module_id": anchorID,
+					"step_id":   stepID,
+					"props":     props,
+				},
+			})
+		} else {
+			if stepID != "" && !docHasStep(dstDoc, stepID) {
+				return fmt.Errorf("目标文档中未找到步骤 %q", stepID)
+			}
+			if rawID, ok := props["id"].(string); ok && strings.TrimSpace(rawID) != "" {
+				if mod, _ := findDocModuleWithStep(dstDoc, rawID); mod != nil {
+					delete(props, "id")
+				}
+			}
+			args := map[string]any{
+				"kind":  kind,
+				"props": props,
+			}
+			if stepID != "" {
+				args["step_id"] = stepID
+			}
+			if title, _ := preview.Block["title"].(string); strings.TrimSpace(title) != "" {
+				args["title"] = strings.TrimSpace(title)
+			}
+			ops = append(ops, astercmd.Operation{
+				CommandID: "block.insert",
+				Args:      args,
+			})
+		}
+
+	case tools.WritebackPayloadPlate:
+		srcDoc, pErr := asterdoc.Parse(preview.PlateSource)
+		if pErr != nil {
+			return fmt.Errorf("孔板数据解析失败：%w", pErr)
+		}
+		var srcPlate *asterdoc.Plate
+		for i := range srcDoc.Modules {
+			if srcDoc.Modules[i].Plate != nil && (preview.PlateID == "" || srcDoc.Modules[i].ID == preview.PlateID) {
+				srcPlate = srcDoc.Modules[i].Plate
+				break
+			}
+		}
+		if srcPlate == nil {
+			return fmt.Errorf("未找到可回写的孔板内容")
+		}
+
+		// Sync any new groups introduced in Plate Studio into target document.
+		existingGroups := map[string]bool{}
+		for _, g := range dstDoc.GroupList() {
+			if g.ID != "" {
+				existingGroups[g.ID] = true
+			}
+		}
+		srcGroupMeta := map[string]asterdoc.GroupInfo{}
+		for _, g := range srcDoc.GroupList() {
+			srcGroupMeta[g.ID] = g
+		}
+		var missingGroupRows []any
+		for _, gid := range srcPlate.GroupNames() {
+			if existingGroups[gid] {
+				continue
+			}
+			existingGroups[gid] = true
+			meta := srcGroupMeta[gid]
+			missingGroupRows = append(missingGroupRows, map[string]any{
+				"id":   gid,
+				"name": firstNonEmpty(meta.Name, gid),
+				"role": firstNonEmpty(meta.Role, "treatment"),
+			})
+		}
+		if len(missingGroupRows) > 0 {
+			var gtID string
+			var gtRows []any
+			for _, m := range dstDoc.Modules {
+				if m.Kind == "group_table" {
+					gtID = m.ID
+					if rawRows, ok := m.Data["rows"].([]any); ok {
+						gtRows = append(gtRows, rawRows...)
+					}
+					break
+				}
+			}
+			if gtID != "" {
+				gtRows = append(gtRows, missingGroupRows...)
+				ops = append(ops, astercmd.Operation{
+					CommandID: "block.update",
+					Args: map[string]any{
+						"module_id": gtID,
+						"props":     map[string]any{"rows": gtRows},
+					},
+				})
+			} else {
+				ops = append(ops, astercmd.Operation{
+					CommandID: "block.insert",
+					Args: map[string]any{
+						"kind":  "group_table",
+						"title": "实验分组",
+						"props": map[string]any{"rows": missingGroupRows},
+					},
+				})
+			}
+		}
+
+		plateProps := map[string]any{
+			"format": srcPlate.Format,
+			"groups": srcPlate.Groups,
+		}
+		if srcPlate.Topology != "" && srcPlate.Topology != "plate" {
+			plateProps["topology"] = srcPlate.Topology
+		}
+		if srcPlate.Rows > 0 {
+			plateProps["rows"] = srcPlate.Rows
+		}
+		if srcPlate.Columns > 0 {
+			plateProps["columns"] = srcPlate.Columns
+		}
+		if len(srcPlate.Samples) > 0 {
+			plateProps["samples"] = srcPlate.Samples
+		}
+		if len(srcPlate.Replicates) > 0 {
+			plateProps["replicates"] = srcPlate.Replicates
+		}
+		if len(srcPlate.Roles) > 0 {
+			plateProps["roles"] = srcPlate.Roles
+		}
+		if len(srcPlate.Factors) > 0 {
+			plateProps["factors"] = srcPlate.Factors
+		}
+
+		if mode == tools.WritebackModeUpdate {
+			if anchorID == "" {
+				var plates []string
+				for _, m := range dstDoc.Modules {
+					if m.Plate != nil {
+						plates = append(plates, m.ID)
+					} else if m.Kind == "step" && (stepID == "" || m.ID == stepID) {
+						if rawBlocks, ok := m.Data["blocks"].([]any); ok {
+							for _, rb := range rawBlocks {
+								if bm, ok := rb.(map[string]any); ok && fmt.Sprint(bm["kind"]) == "plate" {
+									plates = append(plates, fmt.Sprint(bm["id"]))
+								}
+							}
+						}
+					}
+				}
+				if len(plates) == 1 {
+					anchorID = plates[0]
+				} else {
+					return fmt.Errorf("更新模式必须指定目标孔板模块 ID")
+				}
+			}
+			mod, ownerStep := findDocModuleWithStep(dstDoc, anchorID)
+			if mod == nil || mod.Kind != "plate" {
+				return fmt.Errorf("目标文档中未找到孔板模块 %q", anchorID)
+			}
+			if stepID == "" {
+				stepID = ownerStep
+			}
+			if strings.TrimSpace(srcPlate.Title) != "" {
+				plateProps["title"] = strings.TrimSpace(srcPlate.Title)
+			}
+			ops = append(ops, astercmd.Operation{
+				CommandID: "block.update",
+				Args: map[string]any{
+					"module_id": anchorID,
+					"step_id":   stepID,
+					"props":     plateProps,
+				},
+			})
+		} else {
+			if stepID != "" && !docHasStep(dstDoc, stepID) {
+				return fmt.Errorf("目标文档中未找到步骤 %q", stepID)
+			}
+			args := map[string]any{
+				"kind":  "plate",
+				"title": firstNonEmpty(srcPlate.Title, "孔板排布"),
+				"props": plateProps,
+			}
+			if stepID != "" {
+				args["step_id"] = stepID
+			}
+			ops = append(ops, astercmd.Operation{
+				CommandID: "block.insert",
+				Args:      args,
+			})
+		}
+
+	default:
+		return fmt.Errorf("不支持的回写内容类型 %q", preview.PayloadKind)
+	}
+
+	res := astercmd.ExecuteBatch(ld.Source, astercmd.BatchRequest{
+		Mode:        cmdMode,
+		PlateFormat: platFmt,
+		ExcessPct:   excPct,
+		Operations:  ops,
+	})
+	if !res.OK {
+		if res.Error != nil {
+			return res.Error
+		}
+		return fmt.Errorf("回写实验文档失败")
+	}
+	return a.commitDocumentEdit(docPath, res.NextSource, true)
 }
