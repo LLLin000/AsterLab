@@ -187,7 +187,7 @@ func TestPlateAndDilutionSections(t *testing.T) {
 	d.Section = SectionPlate
 	plate := ui.NewTester(func(c *ui.Context) { ListView(c, d) }, 900, 600)
 	plate.Frame()
-	if !plate.HasText("3 / 12 孔已分配") || !plate.HasText("点击/框选或右键排板") {
+	if !plate.HasText("3 / 12 孔已分配") || !plate.HasText("孔位颜色表示计划组别；映射属于设计，不是实际执行记录。") {
 		t.Fatalf("12-well section missing: %q", plate.Texts())
 	}
 

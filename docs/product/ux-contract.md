@@ -1,69 +1,48 @@
 # AsterLab Product UX Contract v1
 
-Status: binding for all UI work from 2026-11-12. A UI change that cannot cite a
-rule id below is not reviewable. This contract governs product behaviour; it is
-deliberately separate from the module SDK manifest.
+Status: binding for all UI work from 2026-11-12 (updated 2026-12-06 for ADR-0002/0003 & V1.0 Pure-Go Vault alignment). A UI change that cannot cite a rule id below is not reviewable. This contract governs product behaviour; it is deliberately separate from the module SDK manifest.
 
 ## 1. Information architecture
 
-Obsidian-grade single-vault local experiment workbench organizing a minimalist `40px` left **Ribbon** + transparent Vault **File Tree** (`.asterlab/`, `assets/`, `templates/`, `<ProjectFolder>/*.asterml`) alongside a recursive **Peer Split-Pane Tree** (`PaneNode` hosting `TabCalendar`, `TabFile`, `TabPantry`), Back/Forward history, a 24px **Desktop Status Bar**, a slim collapsible 3-tab **Right Companion Drawer** (`步骤大纲` | `速算与计时` | `关联与诊断`), `Ctrl+K/O` floating Command Palette, and `Ctrl+Shift+F` **Vault Global Search Modal**.
+Obsidian-grade single-vault local experiment workbench organizing a minimalist `40px` left **Ribbon** + transparent Vault **File Tree** (`.asterlab/`, `assets/`, `templates/`, `<ProjectFolder>/*.asterml`) alongside a recursive **Peer Split-Pane Tree** (`PaneNode` hosting `TabHome`, `TabCalendar`, `TabFile`, `TabWorkbench` — with `TabPantry` preserved as a compatible singleton alias), Back/Forward history, a 24px **Desktop Status Bar**, a slim collapsible 3-tab **Right Companion Drawer** (`步骤大纲` | `速算与计时` | `关联与诊断`), `Ctrl+K/O` floating Command Palette, and `Ctrl+Shift+F` **Vault Global Search Modal**.
 
 | # | Surface | One job | Primary action | Does not belong here |
 |---|---|---|---|---|
-| 1 | 实验日历（`TabCalendar`） | Orthogonal date view (`月` / `周`) over project folders via frontmatter `date` + drag-to-schedule & day Popover | ＋ 新建实验 / double-click empty day / click day item | Editing module tables, 4-tool clutter |
-| 2 | 实验文档（`TabFile` · `编辑 \| 阅读 \| 源码`） | Single-source-of-truth `.asterml` Live-Preview workbench where Design & inline Execution progress live in one file | Inline edit/execute (`checklist`, `timer`, `param_table`, `plate`, `calculator`, `data_table`, `figure`) + `⋯` Export | Separate frozen `运行`/`记录` copies, manual Save blockers |
-| 3 | 储藏室货架（`TabPantry` · `tools.ViewPantry`） | Standalone reagent shelf, BioRender box/rack maps (`A1..L12`), lot/expiry & manuals | Quick locate from `Ctrl+K` or `param_table` coordinate badge | Nested 4-tool switcher chrome (`Plate Studio`/`Bench Calc`/`SOP Library`) |
+| 1 | 主页（`TabHome` · 全局固定入口） | Agenda-first daily entry: week date strip (`AgendaForDate`), named priority resume, `HomePins` (`local.json`), recent experiments & workbench quick-launch | `+ 新建实验`（固定主按钮） / resume priority step / open pinned or recent item | Full month calendar grid, module prose editing, running-timer duplication |
+| 2 | 实验日程（`TabCalendar` · 全局唯一可关闭） | Orthogonal date view (`月` / `周`) over project folders via frontmatter `scheduled_date` + cross-day `ProjectSchedule` projection, drag-to-schedule & day Popover | `＋ 新建实验` / double-click empty day / click day item | Editing module tables, 4-tool clutter |
+| 3 | 实验文档（`TabFile` · `编辑 \| 实验 \| 回顾 \| 源码`） | Single-source-of-truth `.asterml` Live-Preview workbench where Design, `ModeLab` execution, in-situ observations (`> [!obs]`/`> [!dev]`) & `ModeReview` plan-vs-actual live in one file | Inline edit/execute (`checklist`, `timer`, `param_table`, `plate`, `calculator`, `data_table`, `figure`) + `⋯` Export | Separate SQLite/Run copies, manual Save blockers |
+| 4 | 工作台与储藏室（`TabWorkbench` / `TabPantry` · 全局唯一） | Unified bench workspace (`tools.Workspace`): reagent shelf, cryo/PCR boxes, vivarium cages, standalone Plate Studio, Dilution Calc & reference SOP examples | Quick locate from `Ctrl+K`, Home tools bar or `param_table` coordinate badge + explicit `ToolWritebackTarget` confirmation | Silent writeback inferred from active tab, nested multi-tab chrome |
 
-Decisions taken:
+Decisions taken (ADR-0002 / ADR-0003 / V1.0):
 
 - **Obsidian Vault & Peer Split-Pane Shell (`internal/shell/` & `internal/vault/`)**:
-  - **40px Ribbon + File Tree (`file_tree.go`)**: hosts `实验日历`, `储藏室货架`, `+ 新建实验`, `+ 新建项目文件夹`, `库设置`, and a true-filesystem tree (`F2` inline rename, drag-to-move/split/schedule, full native `ContextMenu`). Project ownership = folder path; schedule = YAML frontmatter `date`.
-  - **Peer Split-Pane Tree (`tabs.go` & `shell.go`)**: every leaf pane is equal; supports 4-way edge drag-to-split (`left`/`right`/`up`/`down`), middle-click tab close, opening the same `.asterml` file side-by-side in `编辑` and `阅读` sharing one `*vault.LiveDocument` with unified 100-step `Ctrl+Z/Y` Undo/Redo, plus `workspace.json` session restore.
+  - **40px Ribbon + File Tree (`file_tree.go`)**: hosts `主页`, `实验日程`, `储藏室 / 工作台`, `+ 新建实验`, `+ 新建项目文件夹`, `库设置`, and a true-filesystem tree (`F2` inline rename, drag-to-move/split/schedule, full native `ContextMenu`). Project ownership = folder path; schedule = YAML frontmatter `scheduled_date` / `date`.
+  - **Peer Split-Pane Tree (`tabs.go` & `shell.go`)**: every leaf pane is equal; `TabHome` is the global pinned non-closable singleton at the head of the first leaf pane (clicking `+` or double-clicking blank tab bar focuses `TabHome`); `TabCalendar` is a closable global singleton; `TabWorkbench` / `TabPantry` share one global singleton `tools.Workspace` preserving drafts across switches; `TabFile` supports 4-way edge drag-to-split (`left`/`right`/`up`/`down`), middle-click tab close, opening the same `.asterml` file side-by-side sharing one `*vault.LiveDocument` with unified 100-step `Ctrl+Z/Y` Undo/Redo, plus `.asterlab/workspace.json` session restore.
   - **Motion System (`internal/theme/motion.go`)**: frequency-budgeted 4-tier springs (`MotionMicro`, `MotionSnappy`, `MotionFluid`, `MotionHero`), `NumericRoll`, `FloatingBarTransition`, `LiquidSplitTransition`, `HeroFlyTransition`, `Oklab` color interpolation, and `ApplyNudge` sponge shake.
-  - **UnifiedLive Document Canvas (`experiment_page.go` & `internal/asterdoc/`)**: strips frontmatter into `# Title` + 1-line property pills (`📅 日期` / `📁 项目` / `状态`), renders frameless `prose` & `checklist`/`timer` interactive in both `编辑` and `阅读`, reveals hover `⋮⋮` block grips + `+` insert gaps (`/` slash menu), layer-pill `plate@1` (`[分组]` + layers + `单值 | 平铺列表 | 等比序列` + right-click well ops), `data_table@1` header `Popover`, `figure@1` `Ctrl+V` clipboard PNG paste into `./assets/`, and `param_table@1` inline `记偏离` deviation input.
-- **Notebook keeps prose only.** The run-wide event timeline moves to Run as a
-  second tab (`run / history`), because Run already owns the authoritative
-  events (`internal/notebook` reads the same `runs.RunSnapshot`). Notebook must
-  not present a second, differently-shaped history.
-- **Tools stays a page** and gains a second handoff: "send to current Run task"
-  in addition to "send to Designer". Drafts persist for the session.
-- **Project workspace never hides designs.** The `6 - len(inProgress)` cap
-  (`internal/shell/shell.go:331-337`) is removed.
+  - **UnifiedLive Document Canvas (`experiment_page.go` & `internal/asterdoc/`)**: strips frontmatter into `# Title` + 1-line property pills (`📅 日期` / `📁 项目` / `状态`), renders frameless `prose` & interactive `checklist`/`timer` in both `编辑` (`ModeEdit`) and `实验` (`ModeLab`), reveals hover `⋮⋮` block grips + `+` insert gaps (`/` slash menu), layer-pill `plate@1` (`[分组]` + layers + `单值 | 平铺列表 | 等比序列` + right-click well ops), `data_table@1` header `Popover`, `figure@1` `Ctrl+V` clipboard PNG paste into `./assets/`, and `param_table@1` inline `记偏离` deviation input.
+- **Single `.asterml` SSOT (no separate SQLite / `Design / Run / Notebook` split)**: one `.asterml` file = one experiment archive (plan, execution, observations, and readings live together). Local `.asterlab/cache/index.json` is a disposable rebuildable acceleration cache; there is no `Runs.dll` or SQLite `records` store.
 
 Write boundaries (no exceptions):
 
-- Facts (measurements, checks, completion, asset links) are written only from
-  Run through Core commands.
-- Prose is written only from Notebook.
-- Plan structure and module values are written only from Design.
-- Protocol and the Run history are read-only.
+- **Committed-version projection**: editing updates local document preview immediately, while cross-surface projections (`TabHome` `AgendaForDate`, `TabCalendar`, `VaultIndex`, global timer badges) consume only committed on-disk `.asterml` versions via `VaultEventBus`. Timer countdown ticks refresh memory-only without writing disk or re-indexing.
+- **`ModeLab` anti-accidental-edit & `plan_snapshot` immutability**: switching to `ModeLab` (`实验模式 · 防误触`) locks existing plan prose and module structure at the UI layer and opens only execution slots (`checklist`, `timer`, `> [!obs]`/`> [!dev]` in-situ observations, `data_table@1` readings, and the end-of-document blank observation area). The first real execution action pins an immutable `plan_snapshot` in `.asterlab/plan-snapshots/<sha256>.asterml`; `ModeReview` (`回顾`) compares live execution against that frozen snapshot read-only.
+- **Workbench → Experiment explicit writeback (`ToolWritebackTarget`)**: `TabWorkbench` retains session drafts across tab/pane switches and writes back only to an explicitly bound `ToolWritebackTarget{DocumentPath, StepID, AnchorID, Mode}` after preview confirmation via `internal/astercmd` (never inferring the target from the currently active tab).
+- **Data fidelity (`data_table@1` & `./assets/`)**: instrument CSV/TSV/XLSX imports archive raw source bytes into `./assets/` with `source_asset` / `source_name` / `source_sha256` / `imported_at` provenance, require explicit plate choice when `>= 2` plates exist, and keep raw readings distinct from derived calculations and outlier exclusion flags.
 
-### 1.1 Protocol: frozen vs preview
+### 1.1 `plan_snapshot`: frozen vs plan preview
 
-Protocol renders two different objects and must never conflate them:
+`ModeReview` and `plan_snapshot` distinguish two states and must never conflate them:
 
-- **已冻结** — a Run exists; the text is the exact frozen AsterDoc revision. Show
-  the Run id and the frozen revision.
-- **预览** — no Run yet; the text is a read-only projection of an explicit
-  Design revision. Show the design revision and the word `预览`, never `冻结`.
+- **方案快照已锁定** — an execution action has pinned `.asterlab/plan-snapshots/<sha256>.asterml` and recorded `plan_snapshot` in frontmatter. Plan-vs-actual review compares against that immutable hash (protected from ephemeral history pruning).
+- **纯浏览 / 未锁定** — merely viewing `ModeLab` without an execution write does not prematurely freeze or mutate `stage: in_progress`.
 
-A preview must not be exportable as a frozen record, and a frozen document must
-not silently follow later design edits.
+### 1.2 In-situ observations vs plan structure
 
-### 1.2 Notebook: prose may cite facts, never create them
+In-situ observations (`> [!obs]`, `> [!dev]`) and `ModeLab` end-of-document blank notes record execution context with timestamps without mutating frozen plan steps. Derived statistical summaries (`astercore.AnalyzeDocument`) are read-only projections over `data_table@1` and never overwrite raw observations.
 
-Notebook writes interpretation. It may reference existing Run events, files,
-measurement ids and sample ids, and those references must resolve to the
-authoritative record. It must not provide any control that creates a
-measurement, completes a step, or attaches an execution file. A note that cites
-a fact is a citation, not a second copy of the fact.
+### 1.3 Workbench → Experiment: explicit `ToolWritebackTarget`
 
-### 1.3 Tools → Run: drafts, not facts
-
-"Send to current Run task" sends a structured draft or suggestion. The Run
-surface shows it as unconfirmed; nothing is written until the operator confirms
-it there, and the write goes through the same Core command as manual entry.
-Tools never writes execution facts directly.
+When launched from an experiment, `TabWorkbench` captures an explicit `ToolWritebackTarget` (validated against `ExpectedDocHash` and `StepID`/`AnchorID` before commit). When opened standalone or after the target document closes, the user must explicitly choose the destination experiment and step before committing through `astercmd`.
 
 ## 2. Enforceable UX principles
 
@@ -102,14 +81,14 @@ One word per state, used identically in every surface:
 | State | Meaning | Surface treatment |
 |---|---|---|
 | `设计中` | design missing objective/steps/modules/title | warning pill naming exact missing gap |
-| `方案就绪` | objective completeness rules pass | success pill; quick `开始实验` enabled |
+| `方案就绪` | `AsterCore` completeness rules pass | success pill; ready for execution |
 | `实时保存` / `实时已保存` | Obsidian-style instant sync active & persisted | quiet metadata / success pill; no manual Save |
 | `未保存` | offline/failed write with local draft preserved | warning pill + error cause + retry |
-| `校验中` | Core assessment running | disable Create Run, keep content readable |
-| `进行中` / `已完成` / `未开始` / `阻塞` | frozen task or run status | task row, calendar chip & header pill |
+| `校验中` | `AsterCore` assessment running | keep content readable while checking |
+| `进行中` / `已完成` / `未开始` / `阻塞` | experiment or step execution status | step row, home/calendar agenda & header pill |
 | `未解析` | a required binding is missing | warning; never silently substituted |
-| `已冻结` / `方案快照已锁定` | immutable snapshot | lock affordance; no plan edit controls rendered |
-| `记录已锁定` | signed/sealed final run notes | opens in `阅读`; edit modes locked |
+| `已冻结` / `方案快照已锁定` | immutable `plan_snapshot` pinned | lock affordance in `ModeLab` / `ModeReview` |
+| `记录已锁定` | signed/sealed final experiment archive | opens read-only; edit modes locked |
 
 `组织节点` (organizational step) is a node type, not a task state: it renders
 without a status dot and without counts.
@@ -121,9 +100,10 @@ Breakpoints: **≥1360 wide**, **1100–1359 medium**, **<1100 narrow** (covers
 derived.
 
 - **Obsidian Shell (`internal/shell/`):** 40px Ribbon + Vault File Tree (`file_tree.go`), peer `PaneNode` split tree with per-pane tab bars & 4-way edge drag-to-split overlays (`LiquidSplitTransition`), Back/Forward chrome + `Ctrl+O/K` palette + `Ctrl+Shift+F` Vault Global Search, 24px bottom Desktop Status Bar, and slim 3-tab Right Companion Drawer (`步骤大纲`, `速算与计时`, `关联与诊断`).
-- **Experiment Calendar (`实验日程`):** minimal top bar (`YYYY 年 MM 月`, `‹ 今天 ›`, `月 | 周`, search, `＋ 新建实验`), seamless month cells or `08:00–20:00` Week time grid, circular Today pill, drag-to-schedule/reschedule drop targets, double-click cell create dialog (project folder + template + date), and day Popover.
-- **UnifiedLive Experiment Canvas (`experiment_page.go`):** 1-row breadcrumb header (`项目 / 标题` + Read/Edit toggle + `Ctrl+F` in-page find + copy + `⋯`), unframed `# Title` + property pills (`日期` / `项目` / `状态`), Live-Preview step stream with collapsible step headers, hover `⋮⋮` drag handles, `+` insert gaps, `/` slash menu, and collapsible bottom `科学分析汇总 (AsterCore)` projection card; `checklist`, `subflow` & `timer` remain interactive in both `编辑` and `阅读` modes, persisting directly to `.asterml` alongside File Recovery snapshots (`.asterlab/snapshots/`).
-- **Standalone Pantry (`tools.ViewPantry`):** renders directly inside `TabPantry` without legacy 4-tool switcher chrome.
+- **Home (`TabHome`, `internal/shell/home.go`):** global pinned non-closable entry using pane content width `contentW` + `IsMobileLayout(c)` across 3 tiers (`contentW >= 820dp` 60/40 asymmetric two-column, `< 820dp` single-column, mobile single-column): 7-day week strip + `AgendaForDate` + priority resume strip + fixed top-right `+ 新建实验` + workbench quick tools + single-line `HomePins` (`.asterlab/local.json`) + recent experiments.
+- **Experiment Calendar (`TabCalendar`, `internal/shell/calendar.go`):** closable global singleton opened via Home `完整日历 ↗` or Ribbon; minimal top bar (`YYYY 年 MM 月`, `‹ 今天 ›`, `月 | 周`, search, `＋ 新建实验`), seamless month cells or `08:00–20:00` Week time grid, circular Today pill, drag-to-schedule/reschedule drop targets, double-click cell create dialog (project folder + template + date), and day Popover.
+- **UnifiedLive Experiment Canvas (`TabFile`, `experiment_page.go`):** 1-row breadcrumb header (`项目 / 标题` + `编辑 | 实验 | 回顾 | 源码` modes + `Ctrl+F` in-page find + copy + `⋯`), unframed `# Title` + property pills (`日期` / `项目` / `状态`), Live-Preview step stream with collapsible step headers, hover `⋮⋮` drag handles, `+` insert gaps, `/` slash menu, and collapsible bottom `读数自动汇总` / `AsterCore` projection card; `checklist`, `subflow` & `timer` remain interactive in both `编辑` and `实验` modes, persisting directly to `.asterml` alongside File Recovery snapshots (`.asterlab/snapshots/` and pinned `.asterlab/plan-snapshots/`).
+- **Unified Workbench & Pantry (`TabWorkbench` / `TabPantry`, `tools.Workspace`):** global singleton hosting Pantry reagent shelf, Cryo/PCR boxes, Vivarium, Plate Studio, Dilution Calc, and reference SOP examples with draft persistence and explicit `ToolWritebackTarget` routing.
 
 Primary-action budget: one accent-filled control per surface. Everything else is
 secondary or icon-with-tooltip, and every icon-only control has a text tooltip.

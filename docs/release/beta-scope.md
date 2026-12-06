@@ -1,8 +1,8 @@
-# AsterLab v0.1.0 Beta 交付范围
+# AsterLab V1.0（Pure-Go Windows x64）交付范围
 
-- 状态：v0.1.0 Beta 范围冻结候选；本文只定义交付范围，不定义字段、枚举或错误码。
-- 基线：`main` @ `0fac770`（2026-11-17，CLOSE-07 合并后；原 `320d5a0`（2026-11-13）已过期，仅留作范围冻结起草基线）。
-- 权威关系：领域术语以 [`CONTEXT.md`](../../CONTEXT.md) 为准，已实现字段以 [`AGENT_API.md`](../../AGENT_API.md) 为准，架构以 [`docs/architecture.md`](../architecture.md) 为准，UI 规则以 [`docs/product/ux-contract.md`](../product/ux-contract.md) 为准，文件所有权以 [`docs/product/ownership.md`](../product/ownership.md) 为准。本文与上述文档不一致时的处理见 §1.4。
+- 状态：V1.0 Pure-Go 交付范围权威定义（已依据 [ADR-0002](../adr/0002-asterml-vault-pure-go-core.md)、[ADR-0003](../adr/0003-vault-run-ledger-and-scigraph-continuity.md) 与 [V1.0 产品收口规范](../product/v1-home-and-workflow-design.md) 移除历史 Rust Core / `Runs.dll` / SQLite `records` 条款）。
+- 基线：`282f1c0` 已移除仓库内历史 Rust / Web / Slint 代码；V1.0 实现位于 Pure-Go `prototypes/mygo-run`。
+- 权威关系：领域术语以 [`CONTEXT.md`](../../CONTEXT.md) 为准，CLI 字段以 [`AGENT_API.md`](../../AGENT_API.md) 为准，架构以 [`docs/handbook/architecture.md`](../handbook/architecture.md) 与 [`docs/architecture.md`](../architecture.md) 为准，UI 规则以 [`docs/product/ux-contract.md`](../product/ux-contract.md) 为准，文档状态以 [`doc-authority.md`](doc-authority.md) 为准。
 - 引用方式：下游卡片写 `依据 DS-04`、`阻塞 L-02`；不要复制条目正文，也不要改写编号。
 
 ## 1. 交付平台
@@ -11,97 +11,78 @@
 
 | 项 | 定义 |
 |---|---|
-| 产品形态 | Windows x64 单机本地桌面应用；离线运行；单用户；无服务端部署、无云同步 |
-| 前端 | MyGo Native 桌面应用 `prototypes/mygo-run`（Go + MyGo pin `v0.8.4-0.20261108220316-c4197b7fe562`），六个表面：项目工作区 / 实验设计 / 实验运行 / Notebook / 实验方案 / 资料与工具 |
-| 后端 | Rust Core：`crates/asterlab-core`、`crates/asterlab-app`、`src/cli.rs`；校验、修订、幂等与事务提交的唯一权威 |
-| 前后端边界 | MyGo 经 native module `prototypes/mygo-run/modules/runs` 调用同一批 Rust 函数；Go 不直连 SQLite，不复制业务规则，正常业务调用不使用 `os/exec`（`os/exec` 仅出现在 `internal/agentedit/client.go` 的开发态 CLI 调试路径）；Core 是校验与投影的唯一权威，Go 侧 `internal/workflowtree` 显示投影仍保留、与 Core 对齐直至 GUI 迁移，不在其上另建领域推导（[`HANDOFF-VPS.md`](../../HANDOFF-VPS.md) §7） |
-| 数据 | 本地 SQLite（WAL）；默认 `%LOCALAPPDATA%\AsterLab\data\labworkbench.sqlite`，可由 `LABWORKBENCH_DATA_DIR` 覆盖；数据目录属于单机，不跨平台共享 |
-| Agent / CLI 面 | `labworkbench tools --json`、`labworkbench schema <命令>`；`GET /api/...` 本地 HTTP 契约继续服务自动化与历史 Web 适配层，不是 Beta 交付面，也不是对外服务 |
-| 验收泳道 | Windows Gate（`lane:win`）负责构建、安装、真实窗口与 GUI E2E；Linux VPS（`lane:vps`）只负责 Core / CLI / 非 GUI 包。Linux 上的 Go 测试使用 host-native `libRuns.so`，不能代替 Windows GUI 结论（[`HANDOFF-VPS.md`](../../HANDOFF-VPS.md) §1、[`cross-platform-builds.md`](../engineering/cross-platform-builds.md) §1） |
+| 正式主发布平台 | **Windows 10/11 x64** Pure-Go 本地单机桌面工作台（离线优先，无需服务端；可选 WebDAV 同步与 GitHub Releases 应用内更新） |
+| 伴随构建平台（非 V1.0 阻塞项） | `.github/workflows/release.yml` 同时产出 macOS Universal（`.dmg`/`.zip`）、Linux（`x64`/`arm64` `.tar.gz` + `.deb`）、Android（`.apk`/`.aab` 只读/轻量查看）与 iOS unsigned（`.ipa` 只读/轻量查看）；不阻断 Windows x64 V1.0 正式封版 |
+| 前端与桌面壳 | Pure-Go MyGo Native 桌面应用 `prototypes/mygo-run`（`mygo@v0.10.0` + `onevra`），四大核心标签表面：`TabHome`（全局固定主页）、`TabCalendar`（实验日程）、`TabFile`（UnifiedLive `.asterml` 实验文档：`编辑 \| 实验 \| 回顾 \| 源码`）、`TabWorkbench` / `TabPantry`（统一台面工具与储藏室） |
+| 核心引擎 | **Pure-Go Unified Core**：`internal/astercore`、`internal/astercmd`、`internal/vault`、`internal/asterdoc`、`internal/scimath`、`internal/nlengine`、`internal/labio`、`internal/recovery`、`internal/syncengine`、`internal/updater`。**已彻底移除 Rust Core、`Runs.dll`/`libRuns.so` FFI 与 SQLite `records` 库**（[ADR-0002](../adr/0002-asterml-vault-pure-go-core.md)） |
+| 数据真源与缓存 | **`.asterml` 本地 Vault 为单一事实源（SSOT）**：`<Vault>/<ProjectFolder>/*.asterml`、`./assets/`、`./templates/`；同步配置 `.asterlab/config.json`、`.asterlab/pantry.jsonl`、`.asterlab/vivarium.json` 与不可变计划快照 `.asterlab/plan-snapshots/<sha256>.asterml`；本机状态 `.asterlab/local.json`（含 `HomePins`）与 `.asterlab/workspace.json`；可丢弃重建加速缓存 `.asterlab/cache/index.json` 与 `.asterlab/cache/cmd-journal.json` |
+| Agent / CLI 面 | Pure-Go Vault-native CLI `asterlab.exe`（`prototypes/mygo-run/cmd/asterlab`，`cmd.*` / `vault.*` / `asterdoc.*`）与 `asterlab://` 深度链接（`internal/state`） |
+| 自动化门禁与验收泳道 | `.github/workflows/linux-tests.yml`（`ubuntu-24.04`：SDK 契约、UI 规范检查、`go vet ./...`、`go build ./...`、Pure-Go 测试）、`.github/workflows/windows-build.yml`（`windows-2022`：`scripts/mygo-build.ps1`、Pure-Go 测试、SHA256）、Windows Gate（`lane:win`）负责真实窗口、安装包、DPI 与 GUI E2E 验收 |
 
-平台结论：**v0.1.0 Beta 的正式交付平台是 Windows x64 + MyGo Native 桌面应用 + 本地 Rust Core。** 本平台不含 Linux/macOS GUI 交付物，也不含浏览器 Web 前端作为正式前端（见 §1.4）。
+平台结论：**V1.0 正式交付平台是 Windows x64 + Pure-Go MyGo Native 桌面应用（`mygo-run.exe` + `asterlab.exe`）+ `.asterml` 本地 Vault。** 不含 `Runs.dll`、Rust Core、SQLite 业务库、Web 包或 Slint 前端。
 
 ### 1.2 交付物
 
 | 产物 | 生成方式 | 说明 |
 |---|---|---|
-| `prototypes/mygo-run/dist/mygo-run.exe` | `scripts/mygo-build.ps1` | 桌面应用；不含 Rust/Node/Go 工具链依赖 |
-| `prototypes/mygo-run/dist/Runs.dll` | `cd prototypes/mygo-run && mygo native check .\modules\runs` | 与 EXE 匹配的 Rust native module；不跨平台复用 `libRuns.so` |
-| `BUILD_INFO.txt` | `scripts/mygo-build.ps1` | 构建来源信息 |
-| 安装包 | `scripts/mygo-package.ps1` + `scripts/mygo-installer.nsi` | NSIS 安装包；当前未签名 |
-| 验收记录 | `scripts/gui-e2e-v11.ps1`、`scripts/rc3-fixture.py`、`docs/release/MYGO_0.1.0_BETA_RC_VERIFICATION.md` | 原始输出与 SHA256 必须落盘 |
+| `prototypes/mygo-run/dist/mygo-run.exe` | `scripts/mygo-build.ps1`（`CGO_ENABLED=0`，发布包带 `-Release` / `-tags=mygo_noinspector`） | Pure-Go 桌面应用；零 Rust / Go / Node / `Runs.dll` 运行时依赖 |
+| `prototypes/mygo-run/dist/asterlab.exe` | `scripts/mygo-build.ps1` | Pure-Go Vault-native JSON CLI |
+| 离线 NL-Router 包（可选 `-IncludeNLModel`） | `scripts/mygo-release.ps1 -IncludeNLModel` | `models/nl-router/`（`manifest.json` + `router.int8.onnx` + `vocab.txt` + `schemas.json`）+ `onnxruntime.dll`；缺失时优雅降级为本地确定性规则 |
+| 便携压缩包与安装包 | `scripts/mygo-package.ps1` + `scripts/mygo-release.ps1` + `scripts/mygo-installer.nsi` | `release/AsterLab-MyGo-<version>-win-x64.zip` 与 `AsterLab-MyGo-<version>-win-x64-setup.exe` |
+| 校验清单与构建元数据 | `scripts/mygo-release.ps1` / `.github/workflows/release.yml` | `BUILD_INFO.txt`、`SHA256SUMS.txt`、`release-manifest.json` |
 
-未签名（Authenticode `NotSigned`）是当前已知状态，不是缺陷；不得在任何交付说明中暗示已签名。
+未签名（Authenticode `NotSigned`，除非在发布环境启用 `ENABLE_AZURE_SIGN == 'true'`）是已知状态，必须如实披露，不得暗示已签名。
 
 ### 1.3 平台边界
 
-- 只承诺 Windows 10/11 x64 行为。其他平台没有交付物，也没有验收结论。
-- `Runs.dll` 与 `libRuns.so` 是同一 Go/Rust 契约的不同产物；禁止互相覆盖。
-- 目标机器不需要 Rust、Go、Node；开发态需要，但打包产物不得包含工具链假设。
-- VPS 上通过的 Core/CLI 测试只是 Windows Gate 的前置条件，不构成 GUI 证据。
+- V1.0 正式支持承诺聚焦 **Windows 10/11 x64**；macOS / Linux / Android / iOS 为跨平台发布流水线伴随产物，其中移动端维持只读/轻量查看定位，不将双向移动端同步作为 Windows V1.0 阻塞条件。
+- 目标机器无需安装 Rust、Go、Node 或任何数据库服务；不构建、不加载、不分发 `Runs.dll` 或 `libRuns.so`。
+- Linux / Windows hosted CI 上的单元测试是 Windows Gate 的前置条件，但真实窗口 DPI、安装/升级/卸载和 GUI E2E 结论仍以 Windows Gate 实机验证为准。
 
-### 1.4 文档冲突与处置
+### 1.4 历史文档冲突处置
 
-本仓库存在未消解的平台表述冲突。按 `AGENTS.md`，此处记录冲突，而不是在实现中静默选边：
+| 位置 | 历史表述 | 现状与处置 |
+|---|---|---|
+| [`docs/adr/0001-web-first-beta.md`](../adr/0001-web-first-beta.md) | Web UI 为产品壳 | **已取代**：[ADR-0002](../adr/0002-asterml-vault-pure-go-core.md)（2026-11-20）正式取代其 Web-first 条款并退休 `Runs.dll` / SQLite `records` |
+| [`docs/product/ux-contract.md`](../product/ux-contract.md) | 旧 `Design / Run / Notebook` 写入边界与 `TabPantry` 3 表面 | **已对齐（2026-12-06）**：更新为 `.asterml` SSOT、`ModeLab` / `plan_snapshot`、`ToolWritebackTarget` 及 `TabHome` / `TabWorkbench` 四表面 |
+| [`docs/architecture.md`](../architecture.md) §1/§3 | 早期 Rust + SQLite + Slint 记录 | §3/§6 标为历史；现行架构见文档头部 ADR-0002 说明及 [`docs/handbook/architecture.md`](../handbook/architecture.md) |
+| 仓库根 [`README.md`](../../README.md) | 保留早期 Rust/Web/SQLite 说明段落 | 历史说明参考 [`doc-authority.md`](doc-authority.md) §3；以 ADR-0002 与本文为准 |
 
-| 位置 | 现表述 | 冲突 | 处置 |
-|---|---|---|---|
-| `docs/adr/0001-web-first-beta.md`（2026-11-07） | Web UI 是产品壳；Slint 不作第二正式前端 | 未被任何新 ADR 取代，但晚于它的 `docs/architecture/mygo-v1-contract.md`（2026-11-09，冻结）、`docs/product/ux-contract.md`（2026-11-12，绑定）、`docs/product/ownership.md`（2026-11-12）都按 MyGo 页面组织 | 本卡不改 ADR；**DS-12** 要求在发布前由独立卡新增取代该前端条款的 ADR；按 `doc-authority.md` §3，RC-05 已确认 DS-12 仍 `[UNVERIFIED]`，不得引用为“平台决策已获批准” |
-| `README.md` 第 3 行 | “Web UI 是本轮正式交付前端，Slint 仅保留为研究原型” | **已解决（2026-11-13）**：根 `README.md` 第 8–9 行已改为 MyGo Native 交付方向，与 §1.1 一致；`README.md`“启动/当前工作流”节保留为历史 Web 包记录并已标注迁移说明 | 读当前方向以 §1.1 为准 |
-| `docs/architecture.md` 第 38 行（现行文本已更新） | 旧记录称“Beta 交付面是 Web + Rust 本地服务” | **已解决**：`architecture.md` 现行 §1/§3 已写明 Beta 交付面是 MyGo Native + Rust 本地 Core，Slint §3/§6 标为历史 | 读现行 `architecture.md` §1 与 §3 章节头 |
-| `docs/design/MYGO_EVALUATION.md`（2026-11-09） | MyGo 是视觉基准，不是生产替代 | 结论早于 MyGo v1 契约冻结与 RC 安装验证 | 按历史评估读取，不作当前结论 |
-| `docs/release/MYGO_0.1.0_BETA_RC_VERIFICATION.md` | 与 Web 包同用 `0.1.0-beta` 版本名 | 两个 `0.1.0-beta` 产物并存，易误认 | 发布说明必须指明产物文件名与平台；Web 包不在本平台范围内 |
+## 2. V1.0 必须闭环
 
-冲突未消解前，本文只作为 Beta 范围定义，**不得被引用为“平台决策已获批准”**。
-
-## 2. 必须闭环
-
-本节是发布要求，不是现状说明。某条是否已达成的唯一依据是 §4 对应行的证据；没有证据即未达成，未即发布阻塞。
+以下五大科研闭环与工程边界（对应 [`v1-home-and-workflow-design.md`](../product/v1-home-and-workflow-design.md) §1.2）为发布硬要求；未验证项不得冒充完成。
 
 | ID | 必须闭环 | 必须成立 | 依据 |
 |---|---|---|---|
-| L-01 | 设计 → Protocol → Run → 记录 → 重启回读 | 一条真实设计经同一 Core 命令保存，创建 Run 后写入读数，关闭并重开应用后仍能读回同一值 | [`ux-contract.md`](../product/ux-contract.md) §1；[`mygo-v1-contract.md`](../architecture/mygo-v1-contract.md) RunService/DesignService |
-| L-02 | 版本与冻结 | Run 固定 DesignVersion、ProtocolVersion 与步骤块版本；已冻结 Run 不跟随后续设计修改；过期修订被拒绝并提示冲突，不静默覆盖 | [`CONTEXT.md`](../../CONTEXT.md) 读模型与执行身份；[`mygo-v1-contract.md`](../architecture/mygo-v1-contract.md) Errors |
-| L-03 | 写入边界 | 事实只从 Run 经 Core 命令写入；Notebook 只写散文且只能引用已有事实；Protocol 只读；Tools 只送草稿，确认后才写 | [`ux-contract.md`](../product/ux-contract.md) §1、§1.1–1.3；[`HANDOFF-VPS.md`](../../HANDOFF-VPS.md) §6.3 |
-| L-04 | SDK 模块闭环 | 新模块必须同时注册 `ASTERDOC_RULES`（`src/cli/asterdoc.rs`）与 `knownModuleRules`（`prototypes/mygo-run/internal/asterdoc/spec.go`）；模块在 Design / Protocol / Run / Notebook / CLI 可用；显示类模块不得要求 Core store/transaction 变更 | [`HANDOFF-VPS.md`](../../HANDOFF-VPS.md) §6.4–6.5；[`review-2026-11-12.md`](../product/review-2026-11-12.md) §3 |
-| L-05 | Windows 交付闭环 | 构建 → native check → `go test ./...` → GUI E2E → 安装 → 启动 → 重启 → 卸载，安装后 EXE/DLL 哈希与构建产物一致，用户数据库在卸载后仍可读 | [`cross-platform-builds.md`](../engineering/cross-platform-builds.md) §6、§8；[`MYGO_0.1.0_BETA_RC_VERIFICATION.md`](MYGO_0.1.0_BETA_RC_VERIFICATION.md) |
-| L-06 | 数据可恢复 | 交付平台上存在可执行验证的备份/恢复路径，恢复后记录、版本与执行事件可读且未被改写 | `BACKUP_RESTORE.md`（交付平台 MyGo 路径）+ `tests/backup-restore.cjs`（历史 Web 包路径）；语义以 QA-05 封闭文件复制验收为准，应用内按钮端到端见 `KNOWN_LIMITATIONS.md` |
+| L-01 | `01 写实验` & `02 安排实验` | 空白 `.asterml` 创建、Markdown Live Preview 编辑、`@param` 响应式计算与计时、`ProjectSchedule` 跨天预测、`TabHome` `AgendaForDate` 与 `TabCalendar` 拖改期均直接读写 `.asterml`，重启后回读一致 | [`ux-contract.md`](../product/ux-contract.md) §1；[`adr/0003`](../adr/0003-vault-run-ledger-and-scigraph-continuity.md) |
+| L-02 | `03 做实验` & `plan_snapshot` 冻结 | `ModeLab`（防误触）锁原文并仅在首个真实执行动作后锁定 `.asterlab/plan-snapshots/<sha256>.asterml` 与 `stage: in_progress`；`plan_snapshot` 跨设备同步且不被历史快照清理误删；Timer 到期绝不自动置步骤 `completed` | [`ux-contract.md`](../product/ux-contract.md) §1.1；[`adr/0003`](../adr/0003-vault-run-ledger-and-scigraph-continuity.md) §4.4 |
+| L-03 | 写入边界与 Workbench 回写安全 | `astercmd` 原子校验 `expected_hash` 与 `ModeLab` 写守卫；`TabWorkbench` 切换不丢草稿且仅写入显式绑定的 `ToolWritebackTarget`（检验文档路径、`StepID`/`AnchorID`、目标块类型与组别冲突），不从当前激活页签隐式猜测 | [`ux-contract.md`](../product/ux-contract.md) §1.3；[`v1-home-and-workflow-design.md`](../product/v1-home-and-workflow-design.md) §3.5 |
+| L-04 | `04 记录结果`（输入输出保真） | 7 步仪器文件导入（CSV/TSV/XLSX）将原文件以 64-bit/SHA-256 归档至 `./assets/`（防碰撞）、多孔板 `>=2` 必选板、优先填入已有 `data_table`；多数值列 Tidy CSV 完整保留单位、生物学/技术重复、`raw` vs `derived`、值状态与异常孔排除原因 | [`v1-home-and-workflow-design.md`](../product/v1-home-and-workflow-design.md) §3.6 |
+| L-05 | `05 复用实验` & `HomePins` 一致性 | 历史实验复制、个人模板复用与参考示例隔离（空 Vault 不污染个人模板）；`HomePins` 存于 `.asterlab/local.json` 并经原子读改写保护，文件/文件夹重命名移动与回收站恢复保持引用一致 | [`v1-home-and-workflow-design.md`](../product/v1-home-and-workflow-design.md) §3.4 |
+| L-06 | 索引可重建与快照可恢复 | 删除 `.asterlab/cache/index.json` 后重启可从 `.asterml` 全量重建；`internal/recovery` 快照与导入资产防碰撞恢复可用；Windows 构建、升级/回滚与卸载不破坏用户 Vault 数据 | [`adr/0002`](../adr/0002-asterml-vault-pure-go-core.md)；[`adr/0003`](../adr/0003-vault-run-ledger-and-scigraph-continuity.md) |
 
 ## 3. 非目标
 
-v0.1.0 Beta 明确不做以下内容；任何一项都不构成发布阻塞，也不得在发布说明中被描述为“即将支持”：
+V1.0 明确不做以下内容；任何一项都不构成发布阻塞，也不得在发布说明中被描述为“已内置”：
 
-1. 插件 ABI、模板市场、真实设备/仪器控制。SDK 是编译进二进制的模块加稳定契约（[`HANDOFF-VPS.md`](../../HANDOFF-VPS.md) §5、[`review-2026-11-12.md`](../product/review-2026-11-12.md) §3 第 4 条）。
-2. 多用户、协作、账号权限、云同步、自动定时备份、在线验收（[`docs/KNOWN_LIMITATIONS.md`](../KNOWN_LIMITATIONS.md)）。
-3. 电子签名或审计级签名链；`operator` / `checked_by` 只是记录标签（[`docs/KNOWN_LIMITATIONS.md`](../KNOWN_LIMITATIONS.md)）。
-4. 代码签名与签名流水线；当前产物未签名，签名状态如实披露（[`MYGO_0.1.0_BETA_RC_VERIFICATION.md`](MYGO_0.1.0_BETA_RC_VERIFICATION.md)）。
-5. 第二种正式前端：不同时维护 Web/MyGo 两套发布前端（[`docs/architecture.md`](../architecture.md) §1）。Web 包只作为历史交付物保留。
-6. Linux / macOS GUI 交付物；VPS 只验证 Core、CLI 与非 GUI Go 包（[`cross-platform-builds.md`](../engineering/cross-platform-builds.md) §1）。
-7. `renderers.static` 静态渲染器与 `object-list` 可编辑行（[`HANDOFF-VPS.md`](../../HANDOFF-VPS.md) §5、[`review-2026-11-12.md`](../product/review-2026-11-12.md) §4 Wave 3）。
-8. 完整 ISA / AnIML / OBI / RO-Crate 导入导出、通用工作流或脚本引擎、自动生成完整实验方案（[`docs/architecture.md`](../architecture.md) §8）。
-9. 跨平台共享数据目录；SQLite 数据属于单机单平台（[`cross-platform-builds.md`](../engineering/cross-platform-builds.md) §9）。
-10. 全仓 `cargo fmt`；会埋掉 review diff（[`HANDOFF-VPS.md`](../../HANDOFF-VPS.md) §5）。
-11. 文件附件、样本库存/试剂批次、可视化自定义字段类型系统与安全审计：Beta 不交付附件存储、库存/批次管理或可视化自定义字段类型系统，也不出具安全审计或渗透测试结论（根 [`README.md`](../../README.md) 第 55–58 行「当前限制」、[`docs/KNOWN_LIMITATIONS.md`](../KNOWN_LIMITATIONS.md)）。
+1. Rust Core、`Runs.dll` / `libRuns.so` 原生模块或 SQLite 权威记录库（已按 ADR-0002 正式退休）。
+2. 插件 ABI、模板市场、真实仪器串口/驱动直连控制。
+3. 多用户实时协同编辑、账号权限体系、服务器端集中数据库。
+4. 电子签名（CFR 21 Part 11）或法定审计链；`operator` / `checked_by` / `> [!obs]` 仅为实验记录字段。
+5. 移动端（Android / iOS）完整双向后台同步作为 Windows V1.0 的发布阻塞项。
+6. 完整 ISA / AnIML / OBI / RO-Crate 导入导出或自动化实验方案生成代理。
 
 ## 4. 发布 DoD
 
-> RC-05 已知结论（基线 `e2a4603`，`evidence/RC-05/notes-vs-scope.md`）：DS-08 `[BLOCKED]`（Windows 单测 `protocol_version_queries_return_expansion_and_stable_not_found` 确定性失败，OS error 32）；DS-12/DS-13 `[UNVERIFIED]`；DS-05 GUI E2E 步、DS-07 CLI `sdk.validate` 探针、`DS-04` GUI 冻结徽标截图 `[UNVERIFIED]`；DS-09 仅封闭文件语义已证、应用内按钮路径 `[UNVERIFIED]`。以下 DoD 仍是发布要求：未验证项不得冒充完成。
-
-
 | ID | 要求 | 证据（命令 / 工件） | 泳道 |
 |---|---|---|---|
-| DS-01 | 干净 Windows 机器安装后可直接启动，无需 Rust/Go/Node；窗口出现并创建数据目录与数据库 | 安装 `AsterLab-MyGo-*-setup.exe`；观察窗口标题与 `%LOCALAPPDATA%\AsterLab\data\labworkbench.sqlite`；`PRAGMA integrity_check` = `ok` | Windows |
-| DS-02 | 六个表面全部可达，且每面只有一个主操作，符合 IA 定义 | [`ux-contract.md`](../product/ux-contract.md) §1 表面表；900×600 与 1360×880 真实窗口截图 | Windows |
-| DS-03 | 设计与 Protocol 版本化写入闭环：保存产生新修订；过期修订返回冲突且保留草稿 | `go test ./...` 中 revision/rollback 用例；`stale_revision_rollback_test.go` | VPS + Windows |
-| DS-04 | Run 创建必须经人工确认，创建后显示冻结修订；冻结快照不随后续设计修改 | GUI E2E 的建 Run 步骤；`asterdoc_freeze_test.go`；截图含 `已冻结 · Run <id> · rev <n>` | Windows |
-| DS-05 | 读数与步骤完成写入走 Core 事务，重启后回读一致；重复操作 ID 不产生第二条事实 | `scripts/gui-e2e-v11.ps1`（粘贴 → 保存 → 重启 → 回读）；`cck8_loop_test.go`、`concurrency_cross_process_test.go` | Windows |
-| DS-06 | L-03 写入边界可被测试证明：Protocol 无编辑控件，Notebook 无记录控件，Tools 送出的是未确认草稿 | 页面测试 `notebook_page_test.go`、`protocol_page_test.go`；截图审查 | Windows |
-| DS-07 | SDK 模块双注册且可跨表面使用；未注册规则在启动时被两侧拒绝 | `cargo test --bin labworkbench`；`go test ./...`；`labworkbench sdk.validate` 接受 `rna_reagent_usage@1`、拒绝 `target_concentration > stock_concentration` | VPS + Windows |
-| DS-08 | Windows 门禁全绿：Rust 三组测试、native check、`go test ./...`、GUI E2E 输出 `GUI E2E PASS` | `cargo test --bin labworkbench`；`cargo test --manifest-path crates/asterlab-core/Cargo.toml`；`cargo test --manifest-path crates/asterlab-app/Cargo.toml`；`cd prototypes/mygo-run && mygo native check .\modules\runs`；`powershell -File scripts/gui-e2e-v11.ps1` | VPS + Windows |
-| DS-09 | L-06 数据可恢复：备份/恢复路径在交付平台可执行，恢复后数据一致 | 备份 → 恢复 → 重启回读的原始输出，恢复后 `PRAGMA integrity_check` = `ok` | Windows |
-| DS-10 | 交付物完整且可核对：EXE、DLL、安装包、`BUILD_INFO.txt`；公布 SHA256 与未签名状态；卸载不留残留 | `MYGO_0.1.0_BETA_RC_VERIFICATION.md` 格式的安装/启动/重启/卸载记录 | Windows |
-| DS-11 | 文档与实现一致：[`docs/KNOWN_LIMITATIONS.md`](../KNOWN_LIMITATIONS.md) 覆盖 §3 的非目标；发布说明不宣称未实现能力 | 逐条比对 §3 与 [`KNOWN_LIMITATIONS.md`](../KNOWN_LIMITATIONS.md)；评审签字 | 人工 |
-| DS-12 | 平台权威一致：新增 ADR 取代 `0001-web-first-beta.md` 的前端条款，并与 `README.md`、`docs/architecture.md` 表述一致 | 新 ADR 文件 + 两处文件修订 diff | 人工 |
-| DS-13 | RC-3 验收夹具仍可复现：`assess: warning []` 且 3 个 protocol task 未变 | `python3 scripts/rc3-fixture.py`（`LABWORKBENCH_CLI` 指向构建产物，数据目录为新建临时目录） | VPS |
+| DS-01 | 干净 Windows x64 机器安装/解压后可直接启动 `mygo-run.exe` 与 `asterlab.exe`，无需 Rust/Go/Node/`Runs.dll` | 运行 `AsterLab-MyGo-*-win-x64-setup.exe` 或解压 zip，启动后创建/打开纯文件 Vault | Windows |
+| DS-02 | 四大表面（`TabHome`、`TabCalendar`、`TabFile`、`TabWorkbench`）及分屏、伴侣抽屉、命令面板、全局搜索可达且符合设计规范 | `python scripts/ci/check_ui_hygiene.py` 0 违规；1360×880、900×600、402×874 截图审查 | VPS + Windows |
+| DS-03 | SDK 21 模块契约一致且 Pure-Go `astercore` / `astercmd` / `cmd/asterlab` 全量通过 | `python scripts/sdk/check.py`；`go vet ./...`；`go test -count=1 ./internal/... ./cmd/... ./e2e` | VPS + Windows |
+| DS-04 | `ModeLab` 防误触与 `plan_snapshot` 锁定、跨设备同步及重启 Plan-vs-Actual 回顾闭环通过 | `internal/recovery`、`internal/syncengine`、`internal/vault` 与 `TestPhase3ExecutionObservationAndPlanVsActualRestartRecovery` | VPS + Windows |
+| DS-05 | 7 步仪器导入、多数值列 Tidy CSV 导出、Word/PDF 导出与 `./assets/` SHA-256 防碰撞归档通过 | `TestDataFidelity*`、`TestTidyObservations*`、`TestM123LabIOImportExportAndShareWiring`、`internal/vault` 资产碰撞单测 | VPS + Windows |
+| DS-06 | `TabHome`、`HomePins`（`local.json` 原子读改写）与 `TabWorkbench` 显式 `ToolWritebackTarget` 回写安全通过 | `TestV1HomeIntegration*`、`internal/tools`、`internal/shell` 单测全绿 | VPS + Windows |
+| DS-07 | 根包 Pure-Go 测试门禁（显式 `-skip` 仅排除已退休 `Runs.dll` 与待对齐历史用例，不静默漏测新 V1.0 用例）在 Linux 与 Windows CI 全绿 | `.github/workflows/linux-tests.yml` 与 `.github/workflows/windows-build.yml` 原始输出 | VPS + Windows |
+| DS-08 | Windows x64 安装、Beta 覆盖升级、应用内更新（`internal/updater`）与回滚、100%/150%/200% DPI 与深浅主题、卸载保留 Vault 实机验收 | Windows Gate 实机原始输出、`SHA256SUMS.txt`、`BUILD_INFO.txt`、`release-manifest.json` | Windows |
 
-所有 DoD 的原始输出（命令、时间、机器）必须贴到发布记录或对应 PR；只写“通过”不算证据。
+所有 DoD 的原始输出（命令、时间、机器与 commit）必须贴到发布记录或对应 PR；只写“通过”不算证据。
