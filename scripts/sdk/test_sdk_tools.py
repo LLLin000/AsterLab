@@ -144,7 +144,6 @@ FILES = {
     spec.GO_SPEC: GO_SPEC,
     spec.GO_REGISTRY: GO_REGISTRY,
     spec.GO_MODULES: GO_MODULES,
-    spec.RUST_CLI: RUST_CLI,
     spec.CATALOG: CATALOG,
 }
 
@@ -233,10 +232,6 @@ class CheckTest(unittest.TestCase):
     def test_catalog_count_mismatch_fails(self):
         FIXTURE.write(spec.CATALOG, CATALOG.replace("1 个 `kind@schema`", "2 个 `kind@schema`"))
         self.assertIn("catalog", self.failing(check.check(FIXTURE.root)))
-
-    def test_rust_mirror_drift_fails(self):
-        FIXTURE.write(spec.RUST_CLI, RUST_CLI.replace('    "alpha-fields",', '    "alpha-fields",\n    "extra-rule",'))
-        self.assertIn("parity", self.failing(check.check(FIXTURE.root)))
 
     def test_duplicate_registration_fails(self):
         FIXTURE.write(

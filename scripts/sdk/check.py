@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SDK-01: check the AsterDoc module manifest against its Go/Rust mirrors.
+"""SDK-01: check the AsterDoc module manifest against its Pure-Go single source of truth.
 
 Checks
 ------
@@ -12,8 +12,6 @@ Checks
                   a Go `Perm*` constant.
 * `catalog`       `docs/sdk/module-catalog-v1.md` lists exactly the manifest keys
                   and its declared counts match the manifest.
-* `parity`        the Go and Rust rule names, Foundation port types, categories
-                  and rule dispatch arms are the same sets.
 * `scaffold`      generated skeleton directories under
                   `internal/asterdoc/_scaffold/` agree with their fragments.
 
@@ -31,10 +29,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import manifest_spec as spec  # noqa: E402  (path bootstrap must precede the import)
 
-SCAFFOLD_FILES = ("README.md", "manifest.json", "module.go", "registration.go", "module.rs", "module_test.go")
-SCAFFOLD_CONST_RE = re.compile(
-    r'SCAFFOLDED_MODULE: \(&str, i64\) = \("([^"]+)", ([0-9]+)\);'
-)
+SCAFFOLD_FILES = ("README.md", "manifest.json", "module.go", "registration.go", "module_test.go")
 
 
 def _append(report, check_id, problems, detail):
@@ -159,35 +154,7 @@ def _check_catalog(root, report, manifest):
     )
 
 
-def _check_parity(root, report):
-    go_rules = spec.go_rules(root)
-    rust_rules = spec.rust_rules(root)
-    go_types = spec.go_port_types(root)
-    rust_types = spec.rust_port_types(root)
-    go_categories = spec.go_categories(root)
-    rust_categories = spec.rust_categories(root)
-    dispatch = spec.rust_dispatch_rules(root)
-    problems = []
-    for name, go_set, rust_set in (
-        ("rule name", go_rules, rust_rules),
-        ("Foundation port type", go_types, rust_types),
-        ("module category", go_categories, rust_categories),
-        ("rule dispatch arm", rust_rules, dispatch),
-    ):
-        for value in sorted(go_set - rust_set):
-            problems.append(f"{name} {value!r}: present in Go, missing in Rust")
-        for value in sorted(rust_set - go_set):
-            problems.append(f"{name} {value!r}: present in Rust, missing in Go")
-    _append(
-        report,
-        "parity",
-        problems,
-        f"Go/Rust agree on {len(go_rules)} rules, {len(go_types)} port types, "
-        f"{len(go_categories)} categories and {len(dispatch)} dispatch arms",
-    )
-
-
-def _check_scaffold(root, report, manifest, port_types, categories, go_rules, rust_rules, permissions):
+def _check_scaffold(root, report, manifest, port_types, categories, go_rules, permissions):
     scaffold_root = Path(root) / spec.SCAFFOLD_ROOT
     problems = []
     directories = []
@@ -224,19 +191,6 @@ def _check_scaffold(root, report, manifest, port_types, categories, go_rules, ru
             )
         )
         problems.extend(spec.permission_problems(fragment, permissions))
-        for rule in fragment.get("rules", []) if isinstance(fragment.get("rules"), list) else []:
-            if rule not in rust_rules:
-                problems.append(f"{label}: rule {rule!r} is not registered in Rust")
-        rust_path = directory / "module.rs"
-        if not rust_path.is_file():
-            continue
-        declaration = SCAFFOLD_CONST_RE.search(rust_path.read_text(encoding="utf-8"))
-        if declaration is None:
-            problems.append(f"{label}: module.rs has no SCAFFOLDED_MODULE declaration")
-        elif (declaration.group(1), int(declaration.group(2))) != (kind, schema):
-            problems.append(
-                f"{label}: module.rs declares {declaration.group(1)}@{declaration.group(2)}"
-            )
         if expected in manifest_keys:
             problems.append(
                 f"{label}: skeleton is stale; {expected} is already in the manifest"
@@ -255,7 +209,6 @@ def check(root):
     port_types = spec.go_port_types(root)
     categories = spec.go_categories(root)
     go_rules = spec.go_rules(root)
-    rust_rules = spec.rust_rules(root)
     permissions = spec.go_permissions(root)
     report = {
         "ok": True,
@@ -270,9 +223,8 @@ def check(root):
     _check_schema(report, manifest)
     _check_permissions(report, manifest, permissions)
     _check_catalog(root, report, manifest)
-    _check_parity(root, report)
     _check_scaffold(
-        root, report, manifest, port_types, categories, go_rules, rust_rules, permissions
+        root, report, manifest, port_types, categories, go_rules, permissions
     )
     return report
 
@@ -294,7 +246,7 @@ def render_text(report):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Check the AsterDoc module manifest against its Go and Rust mirrors."
+        description="Check the AsterDoc module manifest against its Pure-Go single source of truth."
     )
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
     parser.add_argument(

@@ -7,11 +7,10 @@ import (
 	"testing"
 )
 
-// TestSharedParityFixture consumes the same sample file as the Rust test
-// `asterdoc_parity_samples`, so a validator drift shows up on both sides from
-// one source of truth.
+// TestSharedParityFixture consumes the Pure-Go canonical validator fixture in
+// `testdata/asterdoc_parity_samples.json`.
 func TestSharedParityFixture(t *testing.T) {
-	raw, err := os.ReadFile("../../../../tests/asterdoc_parity_samples.json")
+	raw, err := os.ReadFile("testdata/asterdoc_parity_samples.json")
 	if err != nil {
 		t.Fatalf("read shared parity fixture: %v", err)
 	}

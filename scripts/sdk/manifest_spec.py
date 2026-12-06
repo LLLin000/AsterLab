@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Load the AsterDoc module manifest and the Go/Rust mirrors it must match.
+"""Load the AsterDoc module manifest and the Pure-Go single source of truth it must match.
 
 `scripts/sdk/check.py` and `scripts/sdk/scaffold.py` share this module. It uses
 only the Python standard library so the SDK tools run on a bare interpreter on
 Linux and Windows runners.
 
-The manifest is authoritative; the Go and Rust validators mirror two field sets
-from it (rule names, Foundation port types, categories). Those mirrors are
-parsed from source text, not executed, so a drift fails here instead of at
-startup on a user's document.
+The manifest is authoritative; the Go validator mirrors its field sets
+(rule names, Foundation port types, categories). Those mirrors are parsed from
+source text, not executed, so a drift fails here instead of at startup on a
+user's document.
 """
 
 from __future__ import annotations
@@ -23,7 +23,6 @@ MANIFEST = "prototypes/mygo-run/internal/asterdoc/spec/modules.json"
 GO_SPEC = "prototypes/mygo-run/internal/asterdoc/spec.go"
 GO_REGISTRY = "prototypes/mygo-run/internal/asterdoc/registry.go"
 GO_MODULES = "prototypes/mygo-run/internal/asterdoc/modules.go"
-RUST_CLI = "src/cli/asterdoc.rs"
 CATALOG = "docs/sdk/module-catalog-v1.md"
 SCAFFOLD_ROOT = "prototypes/mygo-run/internal/asterdoc/_scaffold"
 
@@ -172,60 +171,6 @@ def go_registration_order(root):
         resolved = _resolve_keys(call_match.group(1), arguments, constructors, set())
         order.extend(sorted(resolved))
     return order
-
-
-def _string_block(root, relative, start_pattern, stop_pattern):
-    text = read_text(root, relative)
-    start = re.search(start_pattern, text)
-    if start is None:
-        raise SpecError(f"cannot find {start_pattern!r} in {relative}")
-    stop = re.search(stop_pattern, text[start.end():])
-    if stop is None:
-        raise SpecError(f"cannot find the end of the block starting at {start_pattern!r} in {relative}")
-    return text[start.end():start.end() + stop.start()]
-
-
-def rust_rules(root):
-    block = _string_block(
-        root, RUST_CLI, r"const ASTERDOC_RULES: &\[&str\] = &\[", r"\];"
-    )
-    values = re.findall(r'"([^"]+)"', block)
-    if not values:
-        raise SpecError(f"ASTERDOC_RULES in {RUST_CLI} is empty")
-    return set(values)
-
-
-def rust_port_types(root):
-    block = _string_block(root, RUST_CLI, r"let types = \[", r"\];")
-    return set(re.findall(r'"([^"]+)"', block))
-
-
-def rust_categories(root):
-    block = _string_block(root, RUST_CLI, r"let categories = \[", r"\];")
-    return set(re.findall(r'"([^"]+)"', block))
-
-
-def rust_dispatch_rules(root):
-    """Rule names with an arm in `validate_asterdoc_module`'s match block."""
-    text = read_text(root, RUST_CLI)
-    start = re.search(r'match rule\.as_str\(\)\.unwrap_or\(""\) \{', text)
-    if start is None:
-        raise SpecError(f"cannot find the rule match block in {RUST_CLI}")
-    stop = re.search(r"\n([ \t]*)other => \{", text[start.end():])
-    if stop is None:
-        raise SpecError(f"cannot find the end of the rule match block in {RUST_CLI}")
-    indent = stop.group(1)
-    block = text[start.end():start.end() + stop.start()]
-    rules = set()
-    for line in block.splitlines():
-        if not line.startswith(indent + '"'):
-            continue
-        arm = re.match(r'^\s*((?:"[^"]+"\s*\|?\s*)+)=>', line)
-        if arm is not None:
-            rules.update(re.findall(r'"([^"]+)"', arm.group(1)))
-    if not rules:
-        raise SpecError(f"cannot find rule match arms in {RUST_CLI}")
-    return rules
 
 
 CATALOG_ROW_RE = re.compile(r"^\| (?P<kind>[a-z][a-z0-9_]*)@(?P<schema>[0-9]+) \|", re.M)
