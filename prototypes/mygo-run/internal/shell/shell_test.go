@@ -125,6 +125,7 @@ func TestCalendarHomeScheduleAgendaAndRouting(t *testing.T) {
 		OnCreateForDate:  func(d string) { createdDate = d },
 		OnOpenExperiment: func(exp ExperimentItem) { opened = exp },
 	}
+	s.OpenCalendarTab()
 	tt := render(s.page, 1280, 820)
 	tt.Frame()
 	for _, want := range []string{"月", "周", "今天", "2026 年 11 月", "MTT 细胞毒性初筛", "RT-qPCR 多靶点定量", "四象限抑菌圈实验"} {
@@ -174,6 +175,7 @@ func TestEmptyCalendarHomeOffersDirectCreation(t *testing.T) {
 		CalendarCursor:  "2026-11-19",
 		OnCreateForDate: func(d string) { createdDate = d },
 	}
+	s.OpenCalendarTab()
 	tt := render(s.page, 900, 600)
 	tt.Frame()
 	if !tt.HasText("2026 年 11 月") || !tt.HasText("双击任意日期格新建实验") {

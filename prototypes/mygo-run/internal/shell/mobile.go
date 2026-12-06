@@ -854,9 +854,11 @@ func (s *Shell) renderMobileWorkbench(c *ui.Context, tok theme.Tokens) {
 						// 1A. Primary Tab Content
 						if activeTab != nil {
 							switch activeTab.Kind {
+							case TabHome:
+								s.homeView(c)
 							case TabCalendar:
 								s.calendarHomeView(c)
-							case TabPantry:
+							case TabPantry, TabWorkbench:
 								if s.RenderPantryContent != nil {
 									s.RenderPantryContent(c)
 								} else if s.Content != nil {
@@ -1111,6 +1113,10 @@ func (s *Shell) renderMobileRibbonMenuSheet(c *ui.Context, tok theme.Tokens) {
 			run   func()
 		}
 		items := []ribbonAction{
+			{
+				key: "home", icon: lucide.House(), label: "回到主页",
+				run: func() { s.OpenHomeTab() },
+			},
 			{
 				key: "quick-switcher", icon: lucide.FileSearch(), label: "打开快速切换",
 				run: func() { s.PaletteMode = "files"; s.PaletteOpen = true; s.PaletteCursor = 0 },
@@ -1699,7 +1705,7 @@ func (s *Shell) renderMobileRightDrawerBottomIsland(
 		}
 		if activeTab.Kind == TabFile {
 			docMeta = fmt.Sprintf("%d 个步骤 · %d 项关联", len(s.OutlineSteps), len(s.CurrentRelatedDocs)+len(s.CurrentBacklinks))
-		} else if activeTab.Kind == TabPantry {
+		} else if isWorkbenchTabKind(activeTab.Kind) {
 			docMeta = fmt.Sprintf("%d 项试剂耗材", len(s.PantryItems))
 		}
 	}
@@ -2289,17 +2295,21 @@ func (s *Shell) renderMobileTabSwitcherOverlay(c *ui.Context, tok theme.Tokens, 
 									ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
 										ico := lucide.FlaskConical()
 										switch t.Kind {
+										case TabHome:
+											ico = lucide.House()
 										case TabCalendar:
 											ico = lucide.CalendarDays()
 										case TabPantry:
 											ico = lucide.Package()
+										case TabWorkbench:
+											ico = lucide.Wrench()
 										}
 										ui.Icon(c, ico).Size(float32(tok.Spacing16), float32(tok.Spacing16)).TextColor(tok.Accent)
 										ui.Spacer(c)
 										if isActive {
 											components.Badge(c, "当前", components.BadgeOptions{Tone: components.BadgeAccent})
 										}
-										if !t.Pinned && len(activePane.Tabs) > 1 {
+										if !t.Pinned && t.Kind != TabHome && len(activePane.Tabs) > 1 {
 											xBtn := components.IconButton(c, lucide.X(), "关闭标签页", components.IconButtonCompact)
 											if xBtn.Clicked() {
 												closedCard = true
@@ -2311,8 +2321,12 @@ func (s *Shell) renderMobileTabSwitcherOverlay(c *ui.Context, tok theme.Tokens, 
 										FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
 									sub := "实验日程"
 									switch t.Kind {
+									case TabHome:
+										sub = "今日议程与工作入口"
 									case TabPantry:
 										sub = "试剂耗材储藏室"
+									case TabWorkbench:
+										sub = "科研工作台与工具"
 									case TabFile:
 										modeLbl := "编辑态"
 										if t.Mode == ModeRead {

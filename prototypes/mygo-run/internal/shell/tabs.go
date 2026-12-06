@@ -24,13 +24,29 @@ const (
 type TabKind uint8
 
 const (
-	TabCalendar TabKind = iota
-	TabFile
-	TabPantry
+	TabCalendar TabKind = iota // 0 (preserved for workspace.json compatibility)
+	TabFile                    // 1
+	TabPantry                  // 2
+	TabHome                    // 3 (global singleton, pinned, non-closable)
+	TabWorkbench               // 4 (global singleton, compatible alias with TabPantry)
 	// Legacy aliases preserved for backward test/caller compatibility.
 	TabExperiment = TabFile
 	TabTools      = TabPantry
 )
+
+func isWorkbenchTabKind(k TabKind) bool {
+	return k == TabPantry || k == TabWorkbench
+}
+
+// HomePinItem represents a pinned local shortcut entry rendered in Home's right column.
+type HomePinItem struct {
+	ID        string
+	Kind      string // "file" | "folder" | "box" | "tool"
+	Target    string
+	SubTarget string
+	Label     string
+	Status    string // "" | "trashed" | "missing"
+}
 
 // WorkspaceTab represents one open workspace tab inside a PaneNode leaf.
 type WorkspaceTab struct {
@@ -177,9 +193,11 @@ type WorkspacePersistState struct {
 }
 
 const (
-	calendarTabID = "calendar"
-	pantryTabID   = "pantry"
-	defaultPaneID = "pane-root"
+	homeTabID      = "home"
+	calendarTabID  = "calendar"
+	pantryTabID    = "pantry"
+	workbenchTabID = pantryTabID
+	defaultPaneID  = "pane-root"
 )
 
 func fileTabID(paneID, filePath string) string {
@@ -210,7 +228,8 @@ func normalizeExperimentStage(p Page) Page {
 	return Design
 }
 
-// EnsureTabs guarantees RootPane exists with a pinned Calendar tab and keeps flat mirror fields synced.
+// EnsureTabs guarantees RootPane exists with a global pinned non-closable Home tab
+// and keeps flat mirror fields synced. New vaults default to TabHome.
 func (s *Shell) EnsureTabs() {
 	if s == nil {
 		return
@@ -220,27 +239,31 @@ func (s *Shell) EnsureTabs() {
 	}
 	if s.RootPane == nil {
 		initialTabs := []WorkspaceTab{{
-			ID:     calendarTabID,
-			Kind:   TabCalendar,
-			Title:  "实验日程",
+			ID:     homeTabID,
+			Kind:   TabHome,
+			Title:  "主页",
 			Pinned: true,
 		}}
-		activeID := calendarTabID
+		activeID := homeTabID
 		if len(s.Tabs) > 0 {
 			initialTabs = nil
-			hasCal := false
+			hasHome := false
 			for _, t := range s.Tabs {
-				if t.Kind == TabCalendar {
+				if t.Kind == TabHome {
+					t.ID = homeTabID
 					t.Pinned = true
-					hasCal = true
+					if strings.TrimSpace(t.Title) == "" {
+						t.Title = "主页"
+					}
+					hasHome = true
 				}
 				initialTabs = append(initialTabs, t)
 			}
-			if !hasCal {
+			if !hasHome {
 				initialTabs = append([]WorkspaceTab{{
-					ID:     calendarTabID,
-					Kind:   TabCalendar,
-					Title:  "实验日程",
+					ID:     homeTabID,
+					Kind:   TabHome,
+					Title:  "主页",
 					Pinned: true,
 				}}, initialTabs...)
 			}
@@ -262,13 +285,13 @@ func (s *Shell) EnsureTabs() {
 			s.ActivePaneID = first.ID
 		}
 	}
-	// Guarantee at least one pinned calendar tab exists across the tree (or in first leaf when missing).
-	if s.findTabInTree(calendarTabID) == nil {
+	// Guarantee global singleton pinned TabHome exists in the first leaf pane without stealing focus.
+	if s.findTabInTree(homeTabID) == nil {
 		if leaf := s.firstLeaf(s.RootPane); leaf != nil {
-			cal := WorkspaceTab{ID: calendarTabID, Kind: TabCalendar, Title: "实验日程", Pinned: true}
-			leaf.Tabs = append([]WorkspaceTab{cal}, leaf.Tabs...)
+			home := WorkspaceTab{ID: homeTabID, Kind: TabHome, Title: "主页", Pinned: true}
+			leaf.Tabs = append([]WorkspaceTab{home}, leaf.Tabs...)
 			if leaf.ActiveTabID == "" {
-				leaf.ActiveTabID = calendarTabID
+				leaf.ActiveTabID = homeTabID
 			}
 		}
 	}
@@ -379,11 +402,12 @@ func (s *Shell) sanitizePaneTree() bool {
 	}
 	scanSeq(s.RootPane)
 
-	// Pass 2: deduplicate pane IDs, tab IDs, and singleton calendar/pantry tabs.
+	// Pass 2: deduplicate pane IDs, tab IDs, and singleton tabs (home/calendar/workbench-pantry).
 	seenPanes := map[string]bool{}
 	seenTabs := map[string]bool{}
+	seenHome := false
 	seenCalendar := false
-	seenPantry := false
+	seenWorkbench := false
 
 	var visit func(n *PaneNode)
 	visit = func(n *PaneNode) {
@@ -411,25 +435,53 @@ func (s *Shell) sanitizePaneTree() bool {
 			cleaned := make([]WorkspaceTab, 0, len(n.Tabs))
 			activeValid := false
 			for _, tab := range n.Tabs {
-				if tab.Kind == TabCalendar {
+				if tab.Kind == TabHome {
+					if seenHome {
+						repaired = true
+						continue
+					}
+					seenHome = true
+					wasActive := n.ActiveTabID == tab.ID && !activeValid
+					if tab.ID != homeTabID {
+						tab.ID = homeTabID
+						if wasActive {
+							n.ActiveTabID = homeTabID
+						}
+						repaired = true
+					}
+					if !tab.Pinned {
+						tab.Pinned = true
+						repaired = true
+					}
+					if strings.TrimSpace(tab.Title) == "" {
+						tab.Title = "主页"
+					}
+				} else if tab.Kind == TabCalendar {
 					if seenCalendar {
 						repaired = true
 						continue
 					}
 					seenCalendar = true
+					wasActive := n.ActiveTabID == tab.ID && !activeValid
 					if tab.ID != calendarTabID {
 						tab.ID = calendarTabID
+						if wasActive {
+							n.ActiveTabID = calendarTabID
+						}
 						repaired = true
 					}
-					tab.Pinned = true
-				} else if tab.Kind == TabPantry {
-					if seenPantry {
+				} else if isWorkbenchTabKind(tab.Kind) {
+					if seenWorkbench {
 						repaired = true
 						continue
 					}
-					seenPantry = true
+					seenWorkbench = true
+					wasActive := n.ActiveTabID == tab.ID && !activeValid
 					if tab.ID != pantryTabID {
 						tab.ID = pantryTabID
+						if wasActive {
+							n.ActiveTabID = pantryTabID
+						}
 						repaired = true
 					}
 				} else {
@@ -502,6 +554,10 @@ func (s *Shell) ResetWorkspaceForVault() {
 	s.DayPopoverOpen = false
 	s.PaletteOpen = false
 	s.GlobalSearchOpen = false
+	s.HomeDate = ""
+	s.HomePins = nil
+	s.ActiveWorkbenchTool = ""
+	s.ActiveWorkbenchSubTarget = ""
 	s.Error = ""
 	s.EnsureTabs()
 }
@@ -637,9 +693,9 @@ func (s *Shell) syncLegacyMirror() {
 	s.SplitOpen = s.leafCount() > 1
 	if t := s.ActiveTab(); t != nil {
 		switch t.Kind {
-		case TabCalendar:
+		case TabHome, TabCalendar:
 			s.Page = Project
-		case TabPantry:
+		case TabPantry, TabWorkbench:
 			s.Page = Tools
 		default:
 			s.Page = Design
@@ -770,7 +826,25 @@ func findPaneWithTab(n *PaneNode, tabID string) *PaneNode {
 
 func idOrEmpty(s string) string { return s }
 
-// OpenCalendarTab activates the Calendar tab in whichever pane holds it (or opens it in active pane).
+// OpenHomeTab activates the global singleton Home tab in whichever pane holds it
+// (or ensures it in the first leaf pane and focuses it).
+func (s *Shell) OpenHomeTab() {
+	s.EnsureTabs()
+	if pane := findPaneWithTab(s.RootPane, homeTabID); pane != nil {
+		s.SwitchTabInPane(pane.ID, homeTabID, true)
+		return
+	}
+	leaf := s.firstLeaf(s.RootPane)
+	if leaf == nil {
+		return
+	}
+	home := WorkspaceTab{ID: homeTabID, Kind: TabHome, Title: "主页", Pinned: true}
+	leaf.Tabs = append([]WorkspaceTab{home}, leaf.Tabs...)
+	s.SwitchTabInPane(leaf.ID, homeTabID, true)
+}
+
+// OpenCalendarTab activates the global singleton closable Calendar tab in whichever pane holds it
+// (or opens it in the active pane).
 func (s *Shell) OpenCalendarTab() {
 	s.EnsureTabs()
 	if pane := findPaneWithTab(s.RootPane, calendarTabID); pane != nil {
@@ -781,12 +855,64 @@ func (s *Shell) OpenCalendarTab() {
 	if pane == nil {
 		return
 	}
-	cal := WorkspaceTab{ID: calendarTabID, Kind: TabCalendar, Title: "实验日程", Pinned: true}
-	pane.Tabs = append([]WorkspaceTab{cal}, pane.Tabs...)
+	cal := WorkspaceTab{ID: calendarTabID, Kind: TabCalendar, Title: "实验日程", Pinned: false}
+	pane.Tabs = append(pane.Tabs, cal)
 	s.SwitchTabInPane(pane.ID, calendarTabID, true)
 }
 
-// OpenPantryTab opens or focuses the Storage Pantry tab.
+func workbenchTabTitle(toolID string) string {
+	switch strings.TrimSpace(toolID) {
+	case "plate":
+		return "孔板速排"
+	case "dilution":
+		return "配液计算"
+	case "sop":
+		return "参考示例"
+	case "pantry":
+		return "储藏室"
+	default:
+		return "工作台"
+	}
+}
+
+// OpenWorkbench opens or focuses the global singleton TabWorkbench (compatible alias with TabPantry)
+// and notifies the host via OnOpenWorkbench(toolID, subTarget).
+func (s *Shell) OpenWorkbench(toolID, subTarget string) {
+	s.EnsureTabs()
+	s.ActiveWorkbenchTool = strings.TrimSpace(toolID)
+	s.ActiveWorkbenchSubTarget = strings.TrimSpace(subTarget)
+	if pane := findPaneWithTab(s.RootPane, pantryTabID); pane != nil {
+		for i := range pane.Tabs {
+			if pane.Tabs[i].ID == pantryTabID {
+				if s.ActiveWorkbenchTool != "" {
+					pane.Tabs[i].Title = workbenchTabTitle(s.ActiveWorkbenchTool)
+				}
+				break
+			}
+		}
+		s.SwitchTabInPane(pane.ID, pantryTabID, true)
+		if s.OnOpenWorkbench != nil {
+			s.OnOpenWorkbench(s.ActiveWorkbenchTool, s.ActiveWorkbenchSubTarget)
+		}
+		return
+	}
+	pane := s.ActivePane()
+	if pane == nil {
+		return
+	}
+	wb := WorkspaceTab{
+		ID:    pantryTabID,
+		Kind:  TabWorkbench,
+		Title: workbenchTabTitle(s.ActiveWorkbenchTool),
+	}
+	pane.Tabs = append(pane.Tabs, wb)
+	s.SwitchTabInPane(pane.ID, pantryTabID, true)
+	if s.OnOpenWorkbench != nil {
+		s.OnOpenWorkbench(s.ActiveWorkbenchTool, s.ActiveWorkbenchSubTarget)
+	}
+}
+
+// OpenPantryTab opens or focuses the Storage Pantry tab (compatible singleton with TabWorkbench).
 func (s *Shell) OpenPantryTab() {
 	s.EnsureTabs()
 	if pane := findPaneWithTab(s.RootPane, pantryTabID); pane != nil {
@@ -886,11 +1012,14 @@ func (s *Shell) SplitPaneWithTab(targetPaneID string, tabCopy WorkspaceTab, dire
 	if target == nil {
 		return
 	}
-	// Calendar and Pantry are singleton surfaces: splitting them moves the existing
-	// tab into the new split pane instead of creating duplicate Calendar/Pantry tabs.
-	if tabCopy.Kind == TabCalendar || tabCopy.Kind == TabPantry {
+	// Home, Calendar, and Workbench/Pantry are singleton surfaces: splitting them moves the existing
+	// tab into the new split pane instead of creating duplicate singleton tabs.
+	if tabCopy.Kind == TabHome || tabCopy.Kind == TabCalendar || isWorkbenchTabKind(tabCopy.Kind) {
 		singletonID := calendarTabID
-		if tabCopy.Kind == TabPantry {
+		switch {
+		case tabCopy.Kind == TabHome:
+			singletonID = homeTabID
+		case isWorkbenchTabKind(tabCopy.Kind):
 			singletonID = pantryTabID
 		}
 		if src := findPaneWithTab(s.RootPane, singletonID); src != nil {
@@ -909,12 +1038,21 @@ func (s *Shell) splitPaneNode(target *PaneNode, tabCopy WorkspaceTab, direction 
 	if target == nil {
 		return
 	}
-	if tabCopy.Kind == TabCalendar {
-		tabCopy.ID = calendarTabID
+	switch {
+	case tabCopy.Kind == TabHome:
+		tabCopy.ID = homeTabID
 		tabCopy.Pinned = true
-	} else if tabCopy.Kind == TabPantry {
+	case tabCopy.Kind == TabCalendar:
+		tabCopy.ID = calendarTabID
+		if !preservePin {
+			tabCopy.Pinned = false
+		}
+	case isWorkbenchTabKind(tabCopy.Kind):
 		tabCopy.ID = pantryTabID
-	} else {
+		if !preservePin {
+			tabCopy.Pinned = false
+		}
+	default:
 		if tabCopy.ID == "" || s.findTabInTree(tabCopy.ID) != nil {
 			tabCopy.ID = s.nextTabID("split")
 		}
@@ -1053,7 +1191,7 @@ func (s *Shell) CloseTabInPane(paneID, tabID string) {
 	idx := -1
 	for i := range pane.Tabs {
 		if pane.Tabs[i].ID == tabID {
-			if pane.Tabs[i].Pinned {
+			if pane.Tabs[i].Pinned || pane.Tabs[i].Kind == TabHome {
 				return
 			}
 			idx = i
@@ -1077,10 +1215,10 @@ func (s *Shell) CloseTabInPane(paneID, tabID string) {
 			}
 		} else {
 			// Ensure root never stays completely blank.
-			cal := WorkspaceTab{ID: calendarTabID, Kind: TabCalendar, Title: "实验日程", Pinned: true}
-			pane.Tabs = []WorkspaceTab{cal}
-			pane.ActiveTabID = calendarTabID
-			s.notifyTabChange(cal)
+			home := WorkspaceTab{ID: homeTabID, Kind: TabHome, Title: "主页", Pinned: true}
+			pane.Tabs = []WorkspaceTab{home}
+			pane.ActiveTabID = homeTabID
+			s.notifyTabChange(home)
 			return
 		}
 	}
@@ -1116,7 +1254,7 @@ func (s *Shell) CloseOtherTabs(paneID, keepTabID string) {
 	}
 	kept := make([]WorkspaceTab, 0, len(pane.Tabs))
 	for _, t := range pane.Tabs {
-		if t.Pinned || t.ID == keepTabID {
+		if t.Pinned || t.Kind == TabHome || t.ID == keepTabID {
 			kept = append(kept, t)
 		}
 	}
@@ -1143,7 +1281,7 @@ func (s *Shell) CloseTabsToRight(paneID, tabID string) {
 	}
 	kept := append([]WorkspaceTab(nil), pane.Tabs[:pos+1]...)
 	for _, t := range pane.Tabs[pos+1:] {
-		if t.Pinned {
+		if t.Pinned || t.Kind == TabHome {
 			kept = append(kept, t)
 		}
 	}
@@ -1165,7 +1303,7 @@ func (s *Shell) CloseTabsToRight(paneID, tabID string) {
 	s.syncLegacyMirror()
 }
 
-// TogglePinTab toggles Pinned on tabID.
+// TogglePinTab toggles Pinned on tabID (TabHome remains permanently pinned).
 func (s *Shell) TogglePinTab(paneID, tabID string) {
 	pane := s.findPane(paneID)
 	if pane == nil {
@@ -1173,6 +1311,10 @@ func (s *Shell) TogglePinTab(paneID, tabID string) {
 	}
 	for i := range pane.Tabs {
 		if pane.Tabs[i].ID == tabID {
+			if pane.Tabs[i].Kind == TabHome {
+				pane.Tabs[i].Pinned = true
+				return
+			}
 			pane.Tabs[i].Pinned = !pane.Tabs[i].Pinned
 			s.notifyTabChange(pane.Tabs[i])
 			return
@@ -1361,11 +1503,51 @@ func (s *Shell) ExportPersistState() WorkspacePersistState {
 	}
 }
 
+func findTabKindRec(n *PaneNode, kind TabKind) *WorkspaceTab {
+	if n == nil {
+		return nil
+	}
+	if n.isLeaf() {
+		for i := range n.Tabs {
+			if n.Tabs[i].Kind == kind {
+				return &n.Tabs[i]
+			}
+		}
+		return nil
+	}
+	if t := findTabKindRec(n.First, kind); t != nil {
+		return t
+	}
+	return findTabKindRec(n.Second, kind)
+}
+
+func clearLegacyCalendarPinRec(n *PaneNode) {
+	if n == nil {
+		return
+	}
+	if n.isLeaf() {
+		for i := range n.Tabs {
+			if n.Tabs[i].Kind == TabCalendar {
+				n.Tabs[i].Pinned = false
+			}
+		}
+		return
+	}
+	clearLegacyCalendarPinRec(n.First)
+	clearLegacyCalendarPinRec(n.Second)
+}
+
 // RestorePersistState restores a saved `.asterlab/workspace.json` safely,
-// repairing any duplicate tab/pane IDs and advancing sequence counters.
-// Returns true if any corrupt or duplicate IDs were repaired.
+// migrating legacy vaults by prepending pinned TabHome to the first leaf pane
+// without changing restored ActiveTabID or split panes, repairing duplicate IDs,
+// and advancing sequence counters. Returns true if any migration or repair occurred.
 func (s *Shell) RestorePersistState(st WorkspacePersistState) bool {
+	migratedHome := false
 	if st.RootPane != nil {
+		if findTabKindRec(st.RootPane, TabHome) == nil {
+			clearLegacyCalendarPinRec(st.RootPane)
+			migratedHome = true
+		}
 		s.RootPane = st.RootPane
 		s.ActivePaneID = st.ActivePaneID
 	}
@@ -1378,7 +1560,7 @@ func (s *Shell) RestorePersistState(st WorkspacePersistState) bool {
 	}
 	repaired := s.sanitizePaneTree()
 	s.EnsureTabs()
-	return repaired
+	return repaired || migratedHome
 }
 
 func firstNonEmptyStr(vals ...string) string {
@@ -1404,10 +1586,14 @@ func fileStem(relPath string) string {
 
 func fmtTabTooltip(t WorkspaceTab) string {
 	switch t.Kind {
+	case TabHome:
+		return "主页"
 	case TabCalendar:
-		return "实验日程 (Cmd+1)"
+		return "实验日程 (Ctrl+1)"
 	case TabPantry:
 		return "储藏室"
+	case TabWorkbench:
+		return firstNonEmptyStr(t.Title, "工作台")
 	case TabFile:
 		modeLabel := "编辑"
 		switch t.Mode {

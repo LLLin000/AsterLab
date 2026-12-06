@@ -281,6 +281,15 @@ type Shell struct {
 	OnQuickStartRun        func(designID string)
 	TodayAgenda            vault.TodayAgendaProjection
 	TodayAgendaOpen        bool
+	HomeDate               string
+	HomePins               []HomePinItem
+	HomeAgendaForDate      func(targetDate, now time.Time) vault.DayAgendaProjection
+	OnOpenHomePin          func(pin HomePinItem)
+	OnRemoveHomePin        func(pinID string)
+	OnCreateBlank          func()
+	OnOpenWorkbench        func(toolID, subTarget string)
+	ActiveWorkbenchTool    string
+	ActiveWorkbenchSubTarget string
 	rescheduleOpen         bool
 	rescheduleRelPath      string
 	rescheduleTitle        string
@@ -669,7 +678,7 @@ func (s *Shell) handleGlobalShortcuts(c *ui.Context) {
 		}
 	}
 	if s.matchHotkey(c, "vault.new_exp", parsedHotkey{ui.Cmd, ui.KeyN}) {
-		s.triggerVaultNewFile("")
+		s.triggerCreateBlankExperiment()
 	}
 	if s.matchHotkey(c, "nav.right_drawer", parsedHotkey{ui.Cmd | ui.Shift, ui.KeyR}) {
 		s.ToggleRightDrawer()
@@ -866,10 +875,14 @@ func (s *Shell) renderDesktopStatusBar(c *ui.Context, tok theme.Tokens) {
 	modeLbl := ""
 	if tab != nil {
 		switch tab.Kind {
+		case TabHome:
+			modeLbl = "主页"
 		case TabCalendar:
 			modeLbl = "实验日程"
 		case TabPantry:
 			modeLbl = "储藏室货架"
+		case TabWorkbench:
+			modeLbl = firstNonEmptyStr(tab.Title, "工作台")
 		default:
 			switch tab.Mode {
 			case ModeLab:
@@ -1061,9 +1074,11 @@ func (s *Shell) renderLeafPane(c *ui.Context, tok theme.Tokens, pane *PaneNode) 
 		bodyBox.Children(func() {
 			if activeTab != nil {
 				switch activeTab.Kind {
+				case TabHome:
+					s.homeView(c)
 				case TabCalendar:
 					s.calendarHomeView(c)
-				case TabPantry:
+				case TabPantry, TabWorkbench:
 					if s.RenderPantryContent != nil {
 						s.RenderPantryContent(c)
 					} else if s.Content != nil {
@@ -1153,7 +1168,7 @@ func (s *Shell) renderPaneTabBar(c *ui.Context, tok theme.Tokens, pane *PaneNode
 			}
 		}
 
-		tabScroll := ui.ScrollHorizontal(c.Key("tab-scroll-"+pane.ID)).Grow(1).MinWidth(0).ScrollSnap(ui.SnapProximity)
+		tabScroll := ui.ScrollHorizontal(c.Key("tab-scroll-"+pane.ID)).Shrink(1).MinWidth(0).ScrollSnap(ui.SnapProximity)
 		tabScrollSt := ui.Local(tabScroll, "tab-scroll-st", func() ui.ScrollState { return ui.ScrollState{} })
 		tabScroll.TrackScroll(tabScrollSt)
 		theme.ApplyEdgeFadeX(tabScroll, tok, tabScrollSt.X > 2, tabScrollSt.MaxX == 0 || tabScrollSt.X < tabScrollSt.MaxX-2)
@@ -1191,10 +1206,14 @@ func (s *Shell) renderPaneTabBar(c *ui.Context, tok theme.Tokens, pane *PaneNode
 							ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
 								var icon *ui.SVG
 								switch tab.Kind {
+								case TabHome:
+									icon = lucide.House()
 								case TabCalendar:
 									icon = lucide.CalendarDays()
 								case TabPantry:
 									icon = lucide.Package()
+								case TabWorkbench:
+									icon = lucide.Wrench()
 								default:
 									icon = lucide.FlaskConical()
 								}
@@ -1244,7 +1263,7 @@ func (s *Shell) renderPaneTabBar(c *ui.Context, tok theme.Tokens, pane *PaneNode
 
 					// Right-click tab context menu
 					kit.ContextMenu(c, pill, func(m *kit.Menu) {
-						if m.Item("关闭").Shortcut("Ctrl+W").Disabled(tab.Pinned).Chosen() {
+						if m.Item("关闭").Shortcut("Ctrl+W").Disabled(tab.Pinned || tab.Kind == TabHome).Chosen() {
 							s.CloseTabInPane(pane.ID, tab.ID)
 						}
 						if m.Item("关闭其他标签页").Chosen() {
@@ -1264,12 +1283,14 @@ func (s *Shell) renderPaneTabBar(c *ui.Context, tok theme.Tokens, pane *PaneNode
 							cp.ID = ""
 							s.SplitPaneWithTab(pane.ID, cp, "down")
 						}
-						pinLbl := "固定标签页"
-						if tab.Pinned {
-							pinLbl = "取消固定"
-						}
-						if m.Item(pinLbl).Chosen() {
-							s.TogglePinTab(pane.ID, tab.ID)
+						if tab.Kind != TabHome {
+							pinLbl := "固定标签页"
+							if tab.Pinned {
+								pinLbl = "取消固定"
+							}
+							if m.Item(pinLbl).Chosen() {
+								s.TogglePinTab(pane.ID, tab.ID)
+							}
 						}
 						if tab.Kind == TabFile && tab.FilePath != "" {
 							m.Separator()
@@ -1290,17 +1311,17 @@ func (s *Shell) renderPaneTabBar(c *ui.Context, tok theme.Tokens, pane *PaneNode
 				}
 			})
 		})
-		// Keep trailing '+' new-tab button pinned immediately after the horizontal tab scroll
-		// so long Chinese tab titles can never push '+' off screen.
-		addBtn := components.IconButton(c, lucide.Plus(), "新建实验 (Ctrl+N)", components.IconButtonPlain)
+		// Keep trailing '+' button pinned immediately after the horizontal tab scroll
+		// and focus global TabHome on click or blank tab-bar double-click.
+		addBtn := components.IconButton(c, lucide.Plus(), "回到主页", components.IconButtonPlain)
 		if addBtn.Clicked() {
 			s.ActivePaneID = pane.ID
-			s.triggerVaultNewFile("")
+			s.OpenHomeTab()
 		}
-		spacerArea := ui.Box(c).Width(float32(tok.Spacing8)).Height(float32(tok.Spacing24)).Shrink(0)
+		spacerArea := ui.Box(c.Key("tab-bar-blank-"+pane.ID)).Grow(1).MinWidth(float32(tok.Spacing16)).Height(float32(tok.Spacing24))
 		if spacerArea.DoubleClicked() {
 			s.ActivePaneID = pane.ID
-			s.triggerVaultNewFile("")
+			s.OpenHomeTab()
 		}
 
 		// Unified Obsidian Top Bar: right-side compact Quick Open & Right Drawer toggle

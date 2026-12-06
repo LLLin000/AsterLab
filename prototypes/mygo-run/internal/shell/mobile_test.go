@@ -202,12 +202,18 @@ func TestMobileBackDismissalStack(t *testing.T) {
 	if !s.HandleMobileBack() || s.MobileDrawer != "" {
 		t.Fatalf("step 4: expected MobileDrawer dismissed")
 	}
-	// 5. History navigation goes back to calendar tab
+	// 5. History navigation goes back to calendar tab, then back to root Home tab
 	if !s.HandleMobileBack() {
 		t.Fatalf("step 5: expected history GoBack consumed")
 	}
 	if cur := s.ActiveTab(); cur == nil || cur.Kind != TabCalendar {
 		t.Fatalf("step 5: expected back to Calendar tab, got %+v", cur)
+	}
+	if !s.HandleMobileBack() {
+		t.Fatalf("step 5b: expected history GoBack to root Home consumed")
+	}
+	if cur := s.ActiveTab(); cur == nil || cur.Kind != TabHome {
+		t.Fatalf("step 5b: expected back to Home tab, got %+v", cur)
 	}
 	// 6. Root reached -> returns false so OS can background app
 	if s.HandleMobileBack() {

@@ -1834,6 +1834,13 @@ func (s *Shell) renderTodayAgendaStrip(c *ui.Context, tok theme.Tokens) {
 	if total == 0 {
 		return
 	}
+	dayProj := vault.DayAgendaProjection{
+		TargetDate:        s.resolvedToday().Format("2006-01-02"),
+		DateActions:       ag.TodayActions,
+		OverdueIncomplete: ag.OverdueIncomplete,
+		Waiting:           ag.Waiting,
+		Unscheduled:       ag.Unscheduled,
+	}
 	ui.Column(c.Key("cal-today-agenda")).FillWidth().
 		Padding(float32(tok.Spacing8), float32(tok.Spacing12)).
 		Radius(float32(tok.ControlRadius)).Background(tok.Surface).Border(1, tok.Border).
@@ -1877,67 +1884,150 @@ func (s *Shell) renderTodayAgendaStrip(c *ui.Context, tok theme.Tokens) {
 			return
 		}
 
-		renderBucket := func(key, heading string, items []vault.AgendaEntry) {
-			if len(items) == 0 {
-				return
-			}
-			ui.Box(c).FillWidth().Height(1).Background(tok.BorderSubtle)
-			ui.Column(c.Key("ag-blk-"+key)).FillWidth().Gap(float32(tok.Spacing4)).Children(func() {
-				components.Text(c, fmt.Sprintf("%s (%d)", heading, len(items))).
-					FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted).FontFeatures("tnum")
-				for idx, it := range items {
-					it := it
-					rowBtn := ui.ButtonBase(c.Key(fmt.Sprintf("ag-it-%s-%d", key, idx))).FillWidth().
-						Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
-						Radius(float32(tok.ControlRadius)).Background(tok.Elevated).
-						Justify(ui.Start).Label(it.DocTitle + " " + it.StepTitle)
-					rowBtn.Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-							components.Text(c, it.DocTitle).FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text).SingleLine()
-							if it.StepTitle != "" && it.StepTitle != it.DocTitle {
-								components.Text(c, "· "+it.StepTitle).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
-									SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-							} else {
-								ui.Spacer(c)
-							}
-							if !it.ForecastAt.IsZero() && !it.ForecastAt.Equal(it.PlannedAt) {
-								components.Text(c, "预计 "+it.ForecastAt.Format("15:04")).
-									FontSize(float32(tok.TextMeta)).TextColor(tok.Accent).FontFeatures("tnum")
-							} else if !it.PlannedAt.IsZero() {
-								components.Text(c, it.PlannedAt.Format("15:04")).
-									FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
-							}
-							if it.ChecksTotal > 0 {
-								components.Text(c, fmt.Sprintf("%d/%d", it.ChecksDone, it.ChecksTotal)).
-									FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
-							}
-						})
-					})
-					if rowBtn.Clicked() {
-						s.dispatchOpenIntent(OpenExperimentIntent{
-							FilePath: it.RelPath,
-							Title:    it.DocTitle,
-							StepID:   firstNonEmptyStr(it.StepID, it.ResumeStepID),
-							Mode:     OpenModeLab,
-						})
-					}
-				}
-			})
+		s.renderAgendaProjectionBuckets(c, tok, dayProj, agendaBucketRenderOpts{
+			keyPrefix:          "ag",
+			todayHeading:       "今日需要操作",
+			overdueHeading:     "未完成",
+			waitingHeading:     "正在等待",
+			unscheduledHeading: "待安排实验",
+			flatPaperRows:      false,
+			unscheduledAsChips: true,
+		})
+	})
+}
+
+type agendaBucketRenderOpts struct {
+	keyPrefix          string
+	todayHeading       string
+	completedHeading   string
+	overdueHeading     string
+	waitingHeading     string
+	unscheduledHeading string
+	flatPaperRows      bool
+	unscheduledAsChips bool
+	showEmptyDateNote  bool
+	selectedDateYMD    string
+}
+
+func (s *Shell) renderAgendaProjectionBuckets(c *ui.Context, tok theme.Tokens, ag vault.DayAgendaProjection, opts agendaBucketRenderOpts) {
+	renderBucket := func(key, heading string, items []vault.AgendaEntry, mode OpenMode, isWarning bool) {
+		if len(items) == 0 {
+			return
 		}
+		ui.Box(c).FillWidth().Height(1).Background(tok.HairlineDivider)
+		ui.Column(c.Key(opts.keyPrefix+"-blk-"+key)).FillWidth().Gap(float32(tok.Spacing4)).Children(func() {
+			hdCol := tok.TextMuted
+			if isWarning {
+				hdCol = tok.WarningText
+			}
+			components.Text(c, fmt.Sprintf("%s (%d)", heading, len(items))).
+				FontSize(float32(tok.TextMeta)).Bold().TextColor(hdCol).FontFeatures("tnum")
+			for idx, it := range items {
+				it := it
+				if idx > 0 && opts.flatPaperRows {
+					ui.Box(c).FillWidth().Height(1).Background(tok.HairlineDivider)
+				}
+				rowBg := tok.Elevated
+				if opts.flatPaperRows {
+					rowBg = ui.Transparent
+				}
+				rowBtn := ui.ButtonBase(c.Key(fmt.Sprintf("%s-it-%s-%d", opts.keyPrefix, key, idx))).FillWidth().
+					Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
+					Radius(float32(tok.ControlRadius)).Background(rowBg).
+					Justify(ui.Start).Label(it.DocTitle + " " + it.StepTitle)
+				if opts.flatPaperRows && rowBtn.Hovered() {
+					rowBtn.Background(tok.GhostHover)
+				}
+				rowBtn.Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+						if opts.flatPaperRows {
+							dotCol := tok.Accent
+							switch {
+							case isWarning:
+								dotCol = tok.Warning
+							case mode == OpenModeReview:
+								dotCol = tok.Success
+							case key == "wait":
+								dotCol = tok.TextMuted
+							}
+							ui.Box(c).Size(float32(tok.Spacing4)*1.5, float32(tok.Spacing4)*1.5).
+								Radius(float32(tok.PillRadius)).Background(dotCol).Shrink(0)
+						}
+						components.Text(c, it.DocTitle).FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text).SingleLine()
+						if it.StepTitle != "" && it.StepTitle != it.DocTitle {
+							components.Text(c, "· "+it.StepTitle).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
+								SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						} else {
+							ui.Spacer(c)
+						}
+						if !it.ForecastAt.IsZero() && !it.ForecastAt.Equal(it.PlannedAt) {
+							components.Text(c, "预计 "+it.ForecastAt.Format("15:04")).
+								FontSize(float32(tok.TextMeta)).TextColor(tok.Accent).FontFeatures("tnum")
+						} else if !it.PlannedAt.IsZero() {
+							components.Text(c, it.PlannedAt.Format("15:04")).
+								FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
+						} else if isWarning && it.DocDate != "" {
+							components.Text(c, it.DocDate).
+								FontSize(float32(tok.TextMeta)).TextColor(tok.WarningText).FontFeatures("tnum")
+						}
+						if it.ChecksTotal > 0 {
+							components.Text(c, fmt.Sprintf("%d/%d", it.ChecksDone, it.ChecksTotal)).
+								FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
+						}
+					})
+				})
+				components.Tooltip(c, rowBtn, firstNonEmptyStr(it.DocTitle+" · "+it.StepTitle, it.DocTitle))
+				if rowBtn.Clicked() {
+					s.dispatchOpenIntent(OpenExperimentIntent{
+						FilePath: it.RelPath,
+						Title:    it.DocTitle,
+						StepID:   firstNonEmptyStr(it.StepID, it.ResumeStepID),
+						Mode:     mode,
+					})
+				}
+			}
+		})
+	}
 
-		renderBucket("today", "今日需要操作", ag.TodayActions)
-		renderBucket("overdue", "未完成", ag.OverdueIncomplete)
-		renderBucket("wait", "正在等待", ag.Waiting)
+	if opts.showEmptyDateNote && len(ag.DateActions) == 0 && len(ag.DateCompleted) == 0 {
+		ui.Box(c).FillWidth().Height(1).Background(tok.HairlineDivider)
+		ui.Row(c.Key(opts.keyPrefix+"-empty-date")).FillWidth().
+			Padding(float32(tok.Spacing12), float32(tok.Spacing8)).
+			AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+			kit.IconBox(c, tok, lucide.CalendarDays(), tok.TextMuted)
+			components.Text(c, "该日暂无安排的实验").FontSize(float32(tok.TextData)).
+				TextColor(tok.TextMuted).Grow(1).MinWidth(0)
+			if opts.selectedDateYMD != "" && (s.OnCreateForDate != nil || s.OnCreate != nil) {
+				if components.Button(c, "安排到该日", components.ButtonGhost).Clicked() {
+					s.triggerCreateForDate(opts.selectedDateYMD)
+				}
+			}
+		})
+	}
 
-		if len(ag.Unscheduled) > 0 {
-			ui.Box(c).FillWidth().Height(1).Background(tok.BorderSubtle)
-			ui.Column(c.Key("ag-blk-unsched")).FillWidth().Gap(float32(tok.Spacing4)).Children(func() {
-				components.Text(c, fmt.Sprintf("待安排实验 (%d)", len(ag.Unscheduled))).
-					FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted).FontFeatures("tnum")
+	if opts.todayHeading != "" {
+		renderBucket("today", opts.todayHeading, ag.DateActions, OpenModeLab, false)
+	}
+	if opts.completedHeading != "" {
+		renderBucket("completed", opts.completedHeading, ag.DateCompleted, OpenModeReview, false)
+	}
+	if opts.overdueHeading != "" {
+		renderBucket("overdue", opts.overdueHeading, ag.OverdueIncomplete, OpenModeLab, true)
+	}
+	if opts.waitingHeading != "" {
+		renderBucket("wait", opts.waitingHeading, ag.Waiting, OpenModeLab, false)
+	}
+
+	if len(ag.Unscheduled) > 0 && opts.unscheduledHeading != "" {
+		ui.Box(c).FillWidth().Height(1).Background(tok.HairlineDivider)
+		ui.Column(c.Key(opts.keyPrefix+"-blk-unsched")).FillWidth().Gap(float32(tok.Spacing4)).Children(func() {
+			components.Text(c, fmt.Sprintf("%s (%d)", opts.unscheduledHeading, len(ag.Unscheduled))).
+				FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted).FontFeatures("tnum")
+			if opts.unscheduledAsChips {
 				ui.Row(c).FillWidth().Wrap().Gap(float32(tok.Spacing8)).Children(func() {
 					for idx, u := range ag.Unscheduled {
 						u := u
-						chip := ui.ButtonBase(c.Key(fmt.Sprintf("ag-un-%d", idx))).
+						chip := ui.ButtonBase(c.Key(fmt.Sprintf("%s-un-%d", opts.keyPrefix, idx))).
 							Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
 							Radius(float32(tok.ControlRadius)).Background(tok.Elevated).Border(1, tok.Border).
 							Label(u.Title)
@@ -1953,9 +2043,40 @@ func (s *Shell) renderTodayAgendaStrip(c *ui.Context, tok theme.Tokens) {
 						}
 					}
 				})
-			})
-		}
-	})
+				return
+			}
+			for idx, u := range ag.Unscheduled {
+				u := u
+				if idx > 0 {
+					ui.Box(c).FillWidth().Height(1).Background(tok.HairlineDivider)
+				}
+				rowBtn := ui.ButtonBase(c.Key(fmt.Sprintf("%s-un-%d", opts.keyPrefix, idx))).FillWidth().
+					Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
+					Radius(float32(tok.ControlRadius)).Justify(ui.Start).Label(u.Title)
+				if rowBtn.Hovered() {
+					rowBtn.Background(tok.GhostHover)
+				}
+				rowBtn.Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+						kit.IconBox(c, tok, lucide.FlaskConical(), tok.TextMuted)
+						components.Text(c, u.Title).FontSize(float32(tok.TextData)).TextColor(tok.Text).
+							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						if u.Folder != "" {
+							components.Text(c, u.Folder).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+						}
+					})
+				})
+				components.Tooltip(c, rowBtn, firstNonEmptyStr(u.RelPath, u.Title))
+				if rowBtn.Clicked() {
+					s.dispatchOpenIntent(OpenExperimentIntent{
+						FilePath: u.RelPath,
+						Title:    u.Title,
+						Mode:     OpenModeEdit,
+					})
+				}
+			}
+		})
+	}
 }
 
 func (s *Shell) renderRescheduleDialog(c *ui.Context, tok theme.Tokens) {

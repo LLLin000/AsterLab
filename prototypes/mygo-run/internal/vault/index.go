@@ -79,12 +79,13 @@ type DocRef struct {
 	Status  string `json:"status"`
 }
 
-// AgendaEntry represents one scheduled/overdue/waiting step projected into Calendar's Today Agenda.
+// AgendaEntry represents one scheduled/overdue/waiting/completed step projected into Calendar or Home Agenda.
 type AgendaEntry struct {
 	RelPath        string    `json:"relPath"`
 	DocTitle       string    `json:"docTitle"`
 	Folder         string    `json:"folder"`
 	Stage          string    `json:"stage"`
+	DocDate        string    `json:"docDate,omitempty"`
 	StepID         string    `json:"stepId"`
 	StepTitle      string    `json:"stepTitle"`
 	ActionKind     string    `json:"actionKind"`
@@ -96,6 +97,18 @@ type AgendaEntry struct {
 	ChecksTotal    int       `json:"checksTotal,omitempty"`
 	RunningTimer   string    `json:"runningTimer,omitempty"`
 	ResumeStepID   string    `json:"resumeStepId,omitempty"`
+}
+
+// DayAgendaProjection holds the dual-dimension Agenda-first projection derived purely in memory
+// from VaultIndex: Date-scoped buckets (DateActions, DateCompleted) follow targetDate, while
+// real-time status buckets (OverdueIncomplete, Waiting, Unscheduled) are always anchored to now.
+type DayAgendaProjection struct {
+	TargetDate        string        `json:"targetDate"`
+	DateActions       []AgendaEntry `json:"dateActions,omitempty"`
+	DateCompleted     []AgendaEntry `json:"dateCompleted,omitempty"`
+	OverdueIncomplete []AgendaEntry `json:"overdueIncomplete,omitempty"`
+	Waiting           []AgendaEntry `json:"waiting,omitempty"`
+	Unscheduled       []DocRef      `json:"unscheduled,omitempty"`
 }
 
 // TodayAgendaProjection holds the 4-section Today Agenda derived purely in memory from VaultIndex.
@@ -867,19 +880,29 @@ func SelectResumeStepFromSummaries(summaries []IndexedStepSummary, now time.Time
 	return ""
 }
 
-// TodayAgenda projects all non-template indexed documents into the 4-section
-// Today Agenda purely in memory (zero disk I/O or file re-parsing).
-func (idx *VaultIndex) TodayAgenda(now time.Time) TodayAgendaProjection {
+// AgendaForDate projects all non-template indexed documents into a dual-dimension agenda
+// purely in memory: Date-scoped buckets (DateActions, DateCompleted) reflect targetDate, while
+// Real-time status buckets (OverdueIncomplete, Waiting, Unscheduled) are always anchored to now
+// so selecting a future date never marks upcoming items as overdue.
+func (idx *VaultIndex) AgendaForDate(targetDate, now time.Time) DayAgendaProjection {
 	if idx == nil {
-		return TodayAgendaProjection{}
+		return DayAgendaProjection{}
 	}
 	if now.IsZero() {
 		now = time.Now()
 	}
 	loc := now.Location()
-	startOfToday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-	endOfToday := time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 59, 0, loc)
-	todayYMD := startOfToday.Format("2006-01-02")
+	if targetDate.IsZero() {
+		targetDate = now
+	}
+	tLocal := targetDate.In(loc)
+	startOfTarget := time.Date(tLocal.Year(), tLocal.Month(), tLocal.Day(), 0, 0, 0, 0, loc)
+	endOfTarget := time.Date(tLocal.Year(), tLocal.Month(), tLocal.Day(), 23, 59, 59, 0, loc)
+	targetYMD := startOfTarget.Format("2006-01-02")
+
+	startOfNow := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	endOfNow := time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 59, 0, loc)
+	nowYMD := startOfNow.Format("2006-01-02")
 
 	idx.mu.RLock()
 	docs := make([]IndexedDoc, 0, len(idx.docs))
@@ -892,14 +915,83 @@ func (idx *VaultIndex) TodayAgenda(now time.Time) TodayAgendaProjection {
 
 	sort.Slice(docs, func(i, j int) bool { return docs[i].RelPath < docs[j].RelPath })
 
-	var proj TodayAgendaProjection
+	proj := DayAgendaProjection{TargetDate: targetYMD}
 	for _, d := range docs {
+		resumeStepID := SelectResumeStepFromSummaries(d.StepSummaries, now)
+
+		// 1. Date-scoped pass (for targetDate, including completed records on past dates).
+		matchedDateBucket := false
+		for _, ss := range d.StepSummaries {
+			if ss.Status == string(asterdoc.StepSkipped) {
+				continue
+			}
+			planned, _ := parseRFC3339Local(ss.PlannedAtRFC, loc)
+			forecast, _ := parseRFC3339Local(ss.ForecastAtRFC, loc)
+			actual, _ := parseRFC3339Local(ss.ActualAtRFC, loc)
+			eff := planned
+			if !forecast.IsZero() {
+				eff = forecast
+			}
+			if !actual.IsZero() {
+				eff = actual
+			}
+			if d.Status != "completed" && ss.ActionKind == string(asterdoc.ActionWait) && (ss.HasRunningTimer || ss.Status == string(asterdoc.StepInProgress)) {
+				if !eff.IsZero() && !eff.Before(startOfTarget) && !eff.After(endOfTarget) {
+					matchedDateBucket = true
+				}
+				continue
+			}
+			if !eff.IsZero() && !eff.Before(startOfTarget) && !eff.After(endOfTarget) {
+				entry := AgendaEntry{
+					RelPath:        d.RelPath,
+					DocTitle:       d.Title,
+					Folder:         d.Folder,
+					Stage:          d.Status,
+					DocDate:        d.Date,
+					StepID:         ss.StepID,
+					StepTitle:      ss.Title,
+					ActionKind:     ss.ActionKind,
+					TimeConstraint: ss.TimeConstraint,
+					Status:         ss.Status,
+					PlannedAt:      planned,
+					ForecastAt:     forecast,
+					ChecksDone:     ss.ChecksDone,
+					ChecksTotal:    ss.ChecksTotal,
+					RunningTimer:   ss.RunningTimerID,
+					ResumeStepID:   firstNonEmptyStr(resumeStepID, ss.StepID),
+				}
+				if ss.Status == string(asterdoc.StepCompleted) || d.Status == "completed" {
+					proj.DateCompleted = append(proj.DateCompleted, entry)
+				} else {
+					proj.DateActions = append(proj.DateActions, entry)
+				}
+				matchedDateBucket = true
+			}
+		}
+		if !matchedDateBucket && d.Date == targetYMD {
+			docEntry := AgendaEntry{
+				RelPath:      d.RelPath,
+				DocTitle:     d.Title,
+				Folder:       d.Folder,
+				Stage:        d.Status,
+				DocDate:      d.Date,
+				StepTitle:    d.Title,
+				ActionKind:   string(asterdoc.ActionActive),
+				Status:       d.Status,
+				ResumeStepID: resumeStepID,
+			}
+			if d.Status == "completed" {
+				proj.DateCompleted = append(proj.DateCompleted, docEntry)
+			} else {
+				proj.DateActions = append(proj.DateActions, docEntry)
+			}
+		}
+
+		// 2. Real-time status pass (always anchored to real now; completed docs are never overdue/waiting/unscheduled).
 		if d.Status == "completed" {
 			continue
 		}
-		resumeStepID := SelectResumeStepFromSummaries(d.StepSummaries, now)
-
-		matchedAnyBucket := false
+		matchedRealTime := false
 		for _, ss := range d.StepSummaries {
 			if ss.Status == string(asterdoc.StepCompleted) || ss.Status == string(asterdoc.StepSkipped) {
 				continue
@@ -919,6 +1011,7 @@ func (idx *VaultIndex) TodayAgenda(now time.Time) TodayAgendaProjection {
 				DocTitle:       d.Title,
 				Folder:         d.Folder,
 				Stage:          d.Status,
+				DocDate:        d.Date,
 				StepID:         ss.StepID,
 				StepTitle:      ss.Title,
 				ActionKind:     ss.ActionKind,
@@ -934,41 +1027,30 @@ func (idx *VaultIndex) TodayAgenda(now time.Time) TodayAgendaProjection {
 
 			if ss.ActionKind == string(asterdoc.ActionWait) && (ss.HasRunningTimer || ss.Status == string(asterdoc.StepInProgress)) {
 				proj.Waiting = append(proj.Waiting, entry)
-				matchedAnyBucket = true
+				matchedRealTime = true
 				continue
 			}
 			if !eff.IsZero() {
-				if eff.Before(startOfToday) && d.Status == "in_progress" {
+				if eff.Before(startOfNow) && d.Status == "in_progress" {
 					proj.OverdueIncomplete = append(proj.OverdueIncomplete, entry)
-					matchedAnyBucket = true
+					matchedRealTime = true
 					continue
 				}
-				if !eff.Before(startOfToday) && !eff.After(endOfToday) {
-					proj.TodayActions = append(proj.TodayActions, entry)
-					matchedAnyBucket = true
+				if !eff.Before(startOfNow) && !eff.After(endOfNow) {
+					matchedRealTime = true
 					continue
 				}
 			}
 		}
 
-		if !matchedAnyBucket {
-			if d.Date == todayYMD {
-				proj.TodayActions = append(proj.TodayActions, AgendaEntry{
-					RelPath:      d.RelPath,
-					DocTitle:     d.Title,
-					Folder:       d.Folder,
-					Stage:        d.Status,
-					StepTitle:    d.Title,
-					ActionKind:   string(asterdoc.ActionActive),
-					Status:       d.Status,
-					ResumeStepID: resumeStepID,
-				})
-			} else if d.Date != "" && d.Date < todayYMD && d.Status == "in_progress" {
+		if !matchedRealTime {
+			if d.Date != "" && d.Date < nowYMD && d.Status == "in_progress" {
 				proj.OverdueIncomplete = append(proj.OverdueIncomplete, AgendaEntry{
 					RelPath:      d.RelPath,
 					DocTitle:     d.Title,
 					Folder:       d.Folder,
 					Stage:        d.Status,
+					DocDate:      d.Date,
 					StepTitle:    d.Title,
 					ActionKind:   string(asterdoc.ActionActive),
 					Status:       d.Status,
@@ -986,6 +1068,18 @@ func (idx *VaultIndex) TodayAgenda(now time.Time) TodayAgendaProjection {
 		}
 	}
 	return proj
+}
+
+// TodayAgenda projects all non-template indexed documents into the 4-section
+// Today Agenda purely in memory (zero disk I/O or file re-parsing).
+func (idx *VaultIndex) TodayAgenda(now time.Time) TodayAgendaProjection {
+	ag := idx.AgendaForDate(now, now)
+	return TodayAgendaProjection{
+		TodayActions:      ag.DateActions,
+		OverdueIncomplete: ag.OverdueIncomplete,
+		Waiting:           ag.Waiting,
+		Unscheduled:       ag.Unscheduled,
+	}
 }
 
 func parseRFC3339Local(raw string, loc *time.Location) (time.Time, bool) {

@@ -57,6 +57,7 @@ func TestCalendarTodayAgendaStripAndIntentDispatch(t *testing.T) {
 			gotIntents = append(gotIntents, intent)
 		},
 	}
+	s.OpenCalendarTab()
 
 	tt := render(s.page, 1280, 820)
 	tt.Frame()

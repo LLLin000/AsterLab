@@ -27,9 +27,11 @@ func (s *Shell) activeCommandContext() kit.CommandContext {
 	modeSource := false
 	if tab != nil {
 		switch tab.Kind {
+		case TabHome:
+			activePage = "home"
 		case TabCalendar:
 			activePage = "calendar"
-		case TabPantry:
+		case TabPantry, TabWorkbench:
 			activePage = "pantry"
 		case TabFile:
 			activePage = "file"
@@ -61,9 +63,14 @@ func (s *Shell) ensureCommandRegistry() *kit.CommandRegistry {
 
 	specs := []kit.CommandSpec{
 		{
-			ID: "vault.new_exp", Title: "新建实验", Subtitle: "在当前项目与日期新建 .asterml 实验文档",
+			ID: "vault.new_exp", Title: "新建实验", Subtitle: "新建空白 .asterml 实验文档（不自动排期）",
 			Category: "导航", DefaultShortcut: "Ctrl+N", Icon: lucide.Plus(),
-			Run: func() { s.triggerCreateForDate(s.ensureSelectedDate()) },
+			Run: func() { s.triggerCreateBlankExperiment() },
+		},
+		{
+			ID: "nav.home", Title: "回到主页", Subtitle: "查看今日议程、固定入口与台面工具",
+			Category: "导航", Icon: lucide.House(),
+			Run: func() { s.OpenHomeTab() },
 		},
 		{
 			ID: "nav.global_search", Title: "Vault 全局全文搜索", Subtitle: "跨所有 .asterml 实验步骤、配方、试剂编号与笔记全文检索",

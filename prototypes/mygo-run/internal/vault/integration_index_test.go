@@ -320,3 +320,106 @@ plan_snapshot: "hash123"
 		t.Fatalf("expected planned stage and repeat_of provenance, got %+v", fm)
 	}
 }
+
+func TestAgendaForDateDualDimensionAndFutureNeverOverdue(t *testing.T) {
+	v, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc := time.FixedZone("CST", 8*3600)
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, loc)
+
+	writeDoc := func(rel, content string) {
+		abs := v.AbsPath(rel)
+		_ = os.MkdirAll(filepath.Dir(abs), 0o755)
+		if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Past completed experiment (2026-12-05)
+	writeDoc("exp/past_done.asterml", `---
+asterml: "2.1"
+title: 前日已完成染色
+scheduled_date: "2026-12-05"
+start_time: "09:00"
+stage: "completed"
+---
+
+#@ 染色镜检 {#s1 status=completed}
+- [x] 完成拍照
+`)
+	// Yesterday overdue in_progress (2026-12-06)
+	writeDoc("exp/overdue.asterml", `---
+asterml: "2.1"
+title: 昨日未完检测
+scheduled_date: "2026-12-06"
+start_time: "14:00"
+stage: "in_progress"
+---
+
+#@ 酶标仪读数 {#s1}
+- [ ] 读取 OD450
+`)
+	// Today active experiment (2026-12-07)
+	writeDoc("exp/today.asterml", `---
+asterml: "2.1"
+title: 今日配液
+scheduled_date: "2026-12-07"
+start_time: "11:00"
+stage: "in_progress"
+---
+
+#@ 配制工作液 {#s1}
+- [ ] 稀释梯度
+`)
+	// Tomorrow planned experiment (2026-12-08)
+	writeDoc("exp/tomorrow.asterml", `---
+asterml: "2.1"
+title: 明日流式检测
+scheduled_date: "2026-12-08"
+start_time: "10:00"
+stage: "planned"
+---
+
+#@ 上机流式 {#s1}
+- [ ] 采集 10000 细胞
+`)
+
+	idx := NewVaultIndex(v)
+	if err := idx.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Querying past date (2026-12-05) surfaces completed records on that date,
+	// while real-time overdue stays anchored to now (2026-12-07) -> only yesterday's overdue.
+	past := idx.AgendaForDate(time.Date(2026, 12, 5, 12, 0, 0, 0, loc), now)
+	if len(past.DateCompleted) != 1 || past.DateCompleted[0].RelPath != "exp/past_done.asterml" {
+		t.Fatalf("expected completed record on past date 2026-12-05, got %+v", past.DateCompleted)
+	}
+	if len(past.OverdueIncomplete) != 1 || past.OverdueIncomplete[0].RelPath != "exp/overdue.asterml" {
+		t.Fatalf("expected real-time overdue anchored to now, got %+v", past.OverdueIncomplete)
+	}
+
+	// 2. Querying far future date (2026-12-10) must NEVER mark today's or tomorrow's experiments overdue.
+	future := idx.AgendaForDate(time.Date(2026, 12, 10, 12, 0, 0, 0, loc), now)
+	if len(future.DateActions) != 0 || len(future.DateCompleted) != 0 {
+		t.Fatalf("expected empty date-scoped actions on 2026-12-10, got actions=%+v completed=%+v", future.DateActions, future.DateCompleted)
+	}
+	if len(future.OverdueIncomplete) != 1 || future.OverdueIncomplete[0].RelPath != "exp/overdue.asterml" {
+		t.Fatalf("future targetDate must not mark today/tomorrow overdue; got %+v", future.OverdueIncomplete)
+	}
+
+	// 3. Querying tomorrow (2026-12-08) surfaces tomorrow's action in DateActions.
+	tomorrow := idx.AgendaForDate(time.Date(2026, 12, 8, 12, 0, 0, 0, loc), now)
+	if len(tomorrow.DateActions) != 1 || tomorrow.DateActions[0].RelPath != "exp/tomorrow.asterml" {
+		t.Fatalf("expected tomorrow DateActions, got %+v", tomorrow.DateActions)
+	}
+
+	// 4. TodayAgenda(now) delegates cleanly to AgendaForDate(now, now).
+	agToday := idx.AgendaForDate(now, now)
+	legacyToday := idx.TodayAgenda(now)
+	if len(legacyToday.TodayActions) != len(agToday.DateActions) || len(legacyToday.OverdueIncomplete) != len(agToday.OverdueIncomplete) {
+		t.Fatalf("TodayAgenda delegation mismatch: legacy=%+v vs agForDate=%+v", legacyToday, agToday)
+	}
+}

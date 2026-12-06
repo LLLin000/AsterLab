@@ -44,8 +44,9 @@ func (s *Shell) navigation(c *ui.Context) {
 
 func (s *Shell) renderRibbon(c *ui.Context, tok theme.Tokens) {
 	activeTab := s.ActiveTab()
+	homeActive := activeTab != nil && activeTab.Kind == TabHome
 	calActive := activeTab != nil && activeTab.Kind == TabCalendar
-	pantryActive := activeTab != nil && activeTab.Kind == TabPantry
+	pantryActive := activeTab != nil && isWorkbenchTabKind(activeTab.Kind)
 
 	ribbonBg := tok.Elevated.Alpha(0.75)
 	if c.Vibrancy() {
@@ -66,6 +67,15 @@ func (s *Shell) renderRibbon(c *ui.Context, tok theme.Tokens) {
 			s.VaultSettingsOpen = true
 		}
 		ui.Box(c).Width(float32(tok.Spacing24)).Height(1).Background(tok.Border.Alpha(0.7))
+
+		// Home Hub
+		homeBtn := components.IconButton(c, lucide.House(), "主页", components.IconButtonPlain)
+		if homeActive {
+			homeBtn.Background(tok.AccentSoftBg)
+		}
+		if homeBtn.Clicked() {
+			s.OpenHomeTab()
+		}
 
 		// Focus / open file tree (UI-19: never collapse sidebar when already showing file tree;
 		// hiding the sidebar belongs strictly to the top-left collapse button / Ctrl+B).
