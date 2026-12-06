@@ -2,12 +2,17 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -390,10 +395,14 @@ func (a *app) renderVaultTabContent(c *ui.Context, pane *shell.PaneNode, tab she
 						_ = a.exportDocumentDocx(c, tab.FilePath, ld.Parsed)
 					}
 					if m.Item("导出 Tidy CSV (Prism / R)…").Chosen() && ld.Parsed != nil {
-						_ = a.exportDocumentTidyCSV(c, tab.FilePath, ld.Parsed)
+						if err := a.exportDocumentTidyCSV(c, tab.FilePath, ld.Parsed, ""); err != nil {
+							addPageToast(c, "导出 Tidy CSV 失败："+err.Error(), components.ToastWarning)
+						}
 					}
 					if m.Item("导入酶标仪矩阵 (CSV / XLSX)…").Chosen() {
-						_ = a.importPlateDataIntoDoc(c, tab.FilePath)
+						if err := a.importPlateDataIntoDoc(c, tab.FilePath, ""); err != nil {
+							addPageToast(c, "导入仪器数据失败："+err.Error(), components.ToastWarning)
+						}
 					}
 					if m.Item("分享实验文档…").Chosen() && ld.Parsed != nil {
 						_ = a.shareDocument(c, tab.FilePath, ld.Parsed)
@@ -766,6 +775,16 @@ func (a *app) renderVaultTabContent(c *ui.Context, pane *shell.PaneNode, tab she
 		}
 		v.OnImportAssetBytes = func(data []byte, origName string) (string, error) {
 			return a.vault.ImportAssetBytes(data, origName)
+		}
+		v.OnImportPlateMatrixFile = func(targetTableID string) {
+			if err := a.importPlateDataIntoDoc(c, tab.FilePath, targetTableID); err != nil {
+				addPageToast(c, "导入仪器数据失败："+err.Error(), components.ToastWarning)
+			}
+		}
+		v.OnExportTidyCSV = func(onlyTableID string) {
+			if err := a.exportDocumentTidyCSV(c, tab.FilePath, ld.Parsed, onlyTableID); err != nil {
+				addPageToast(c, "导出 Tidy CSV 失败："+err.Error(), components.ToastWarning)
+			}
 		}
 		attachFilesToBlock := func(stepID, blockID, wellID string, paths []string) {
 			if len(paths) == 0 {
@@ -1364,6 +1383,7 @@ func (a *app) renderVaultTabContent(c *ui.Context, pane *shell.PaneNode, tab she
 				})
 			})
 			v.RenderPlateOverlay(c)
+			a.renderPlateImportDialog(c, tab.FilePath)
 		})
 	})
 }
@@ -1558,7 +1578,7 @@ func (a *app) handleMobileDocToolbarAction(c *ui.Context, curTab shell.Workspace
 	case "camera_photo":
 		a.importCameraPhotoIntoDoc(c, curTab, curLD, applyDoc)
 	case "export_tidy_csv":
-		if err := a.exportDocumentTidyCSV(c, curTab.FilePath, curLD.Parsed); err != nil {
+		if err := a.exportDocumentTidyCSV(c, curTab.FilePath, curLD.Parsed, ""); err != nil {
 			addPageToast(c, "导出 Tidy CSV 失败："+err.Error(), components.ToastWarning)
 		}
 	case "export_docx":
@@ -1566,7 +1586,7 @@ func (a *app) handleMobileDocToolbarAction(c *ui.Context, curTab shell.Workspace
 			addPageToast(c, "导出 Word 失败："+err.Error(), components.ToastWarning)
 		}
 	case "import_plate_data":
-		if err := a.importPlateDataIntoDoc(c, curTab.FilePath); err != nil {
+		if err := a.importPlateDataIntoDoc(c, curTab.FilePath, ""); err != nil {
 			addPageToast(c, "导入孔板数据失败："+err.Error(), components.ToastWarning)
 		}
 	case "share_doc":
@@ -1984,17 +2004,26 @@ func sanitizeExportStem(name string) string {
 	return s
 }
 
-func (a *app) exportDocumentTidyCSV(c *ui.Context, relPath string, doc *asterdoc.Document) error {
+func (a *app) exportDocumentTidyCSV(c *ui.Context, relPath string, doc *asterdoc.Document, onlyTableID string) error {
 	if doc == nil {
 		return errors.New("文档尚未解析")
 	}
 	title := docDisplayTitle(doc, relPath)
-	obs := buildTidyObservationsFromDoc(doc, title)
+	obs := buildTidyObservationsFromDoc(doc, title, onlyTableID)
+	if len(obs) == 0 {
+		return errors.New("当前无可导出的数值读数")
+	}
 	csvBytes, err := labio.ExportTidyCSV(obs, labio.TidyCSVOptions{IncludeUTF8BOM: true})
 	if err != nil {
 		return err
 	}
-	_, err = a.saveExportBytes(c, sanitizeExportStem(title)+"-tidy.csv", "导出 Tidy 长表 CSV", mygo.FileFilter{Name: "CSV", Extensions: []string{"csv"}}, csvBytes)
+	stem := sanitizeExportStem(title)
+	dlgTitle := "导出 Tidy 长表 CSV"
+	if tid := strings.TrimSpace(onlyTableID); tid != "" {
+		stem += "-" + sanitizeExportStem(tid)
+		dlgTitle = "导出单表 Tidy CSV"
+	}
+	_, err = a.saveExportBytes(c, stem+"-tidy.csv", dlgTitle, mygo.FileFilter{Name: "CSV", Extensions: []string{"csv"}}, csvBytes)
 	return err
 }
 
@@ -2016,7 +2045,90 @@ func (a *app) exportDocumentDocx(c *ui.Context, relPath string, doc *asterdoc.Do
 	return err
 }
 
-func (a *app) importPlateDataIntoDoc(c *ui.Context, relPath string) error {
+type plateImportTargetMode string
+
+const (
+	plateImportModeCreate        plateImportTargetMode = "create"
+	plateImportModeFill          plateImportTargetMode = "fill"
+	plateImportIndependentPlate                        = "__independent__"
+)
+
+type plateBindingOption struct {
+	ID     string
+	Title  string
+	Format int
+}
+
+type existingTableOption struct {
+	ID           string
+	Title        string
+	StepID       string
+	ContainerRef string
+	RowCount     int
+	PlannedEmpty bool
+	Data         map[string]any
+}
+
+type plateImportDraft struct {
+	Open             bool
+	RelPath          string
+	RawBytes         []byte
+	SourceName       string
+	SourceSHA256     string
+	Parsed           *labio.PlateImportResult
+	Preview          labio.PlateImportPreview
+	Plates           []plateBindingOption
+	SelectedPlate    string
+	ExistingTables   []existingTableOption
+	TargetMode       plateImportTargetMode
+	TargetTableID    string
+	TableTitle       string
+	MetricName       string
+	MetricUnit       string
+	Timepoint        string
+	ArchivedAssetRel string
+	IsLabMode        bool
+	ErrorMsg         string
+}
+
+var (
+	plateImportMu     sync.Mutex
+	plateImportDrafts = map[*app]*plateImportDraft{}
+)
+
+func (a *app) currentPlateImportDraft() *plateImportDraft {
+	if a == nil {
+		return nil
+	}
+	plateImportMu.Lock()
+	defer plateImportMu.Unlock()
+	return plateImportDrafts[a]
+}
+
+func (a *app) setPlateImportDraft(d *plateImportDraft) {
+	if a == nil {
+		return
+	}
+	plateImportMu.Lock()
+	defer plateImportMu.Unlock()
+	if d == nil {
+		delete(plateImportDrafts, a)
+		return
+	}
+	plateImportDrafts[a] = d
+}
+
+func (a *app) isPathInLabMode(relPath string) bool {
+	if a == nil || a.shell == nil {
+		return false
+	}
+	if t := a.shell.ActiveTab(); t != nil && t.FilePath == relPath {
+		return t.Mode == shell.ModeLab
+	}
+	return false
+}
+
+func (a *app) importPlateDataIntoDoc(c *ui.Context, relPath string, targetTableID string) error {
 	if a == nil || a.docStore == nil {
 		return errors.New("文档存储未就绪")
 	}
@@ -2047,131 +2159,902 @@ func (a *app) importPlateDataIntoDoc(c *ui.Context, relPath string) error {
 	if err != nil {
 		return err
 	}
-	nextSrc, err := a.importPlateMatrixBytesIntoDoc(relPath, raw, strings.TrimSuffix(filepath.Base(picked), filepath.Ext(picked)))
+	draft, err := a.preparePlateImportDraft(relPath, raw, filepath.Base(picked), targetTableID, a.isPathInLabMode(relPath))
 	if err != nil {
 		return err
 	}
-	if nextSrc != "" {
-		addPageToast(c, "已导入酶标仪矩阵并生成数据表", components.ToastSuccess)
+	// Headless / test callers without a UI context commit immediately when unambiguous.
+	if c == nil {
+		nextSrc, err := a.commitPlateImportDraft(nil, draft)
+		if err != nil {
+			return err
+		}
+		if nextSrc != "" {
+			addPageToast(c, "已导入酶标仪矩阵并生成数据表", components.ToastSuccess)
+		}
+		return nil
+	}
+	draft.Open = true
+	a.setPlateImportDraft(draft)
+	if a.shell != nil {
+		a.shell.Invalidate()
 	}
 	return nil
 }
 
 func (a *app) importPlateMatrixBytesIntoDoc(relPath string, rawBytes []byte, sourceTitle string) (string, error) {
+	draft, err := a.preparePlateImportDraft(relPath, rawBytes, sourceTitle, "", a.isPathInLabMode(relPath))
+	if err != nil {
+		return "", err
+	}
+	return a.commitPlateImportDraft(nil, draft)
+}
+
+func collectDocPlatesAndTables(doc *asterdoc.Document) ([]plateBindingOption, []existingTableOption) {
+	var plates []plateBindingOption
+	var tables []existingTableOption
+	if doc == nil {
+		return plates, tables
+	}
+	addPlate := func(id string, data map[string]any) {
+		fmtVal := 96
+		if n, ok := asFloat(data["format"]); ok && n > 0 {
+			fmtVal = int(n)
+		}
+		plates = append(plates, plateBindingOption{
+			ID:     id,
+			Title:  firstNonEmpty(stringField(data, "title"), id),
+			Format: fmtVal,
+		})
+	}
+	addTable := func(id, stepID string, data map[string]any) {
+		rows, _ := data["rows"].([]any)
+		cols, _ := data["columns"].([]any)
+		plannedEmpty := len(rows) == 0
+		if !plannedEmpty {
+			hasReading := false
+			var numKeys []string
+			for _, rc := range cols {
+				if cm, ok := rc.(map[string]any); ok {
+					vk := stringField(cm, "value_kind")
+					k := stringField(cm, "key")
+					if vk == "number" && !isTidyMetaColumnKey(k) {
+						numKeys = append(numKeys, k)
+					}
+				}
+			}
+			if len(numKeys) == 0 {
+				numKeys = []string{"value", "reading", "od450", "ct"}
+			}
+			for _, rr := range rows {
+				rm, _ := rr.(map[string]any)
+				if rm == nil {
+					continue
+				}
+				for _, nk := range numKeys {
+					if v, ok := rm[nk]; ok && v != nil && strings.TrimSpace(fmt.Sprint(v)) != "" {
+						hasReading = true
+						break
+					}
+				}
+				if hasReading {
+					break
+				}
+			}
+			plannedEmpty = !hasReading
+		}
+		tables = append(tables, existingTableOption{
+			ID:           id,
+			Title:        firstNonEmpty(stringField(data, "title"), id),
+			StepID:       stepID,
+			ContainerRef: firstNonEmpty(stringField(data, "container_ref"), stringField(data, "plate_id")),
+			RowCount:     len(rows),
+			PlannedEmpty: plannedEmpty,
+			Data:         data,
+		})
+	}
+	for _, m := range doc.Modules {
+		switch m.Kind {
+		case "plate":
+			addPlate(m.ID, m.Data)
+		case "data_table":
+			addTable(m.ID, "", m.Data)
+		case "step":
+			if blks, ok := m.Data["blocks"].([]any); ok {
+				for _, raw := range blks {
+					bm, _ := raw.(map[string]any)
+					if bm == nil {
+						continue
+					}
+					switch stringField(bm, "kind") {
+					case "plate":
+						addPlate(stringField(bm, "id"), bm)
+					case "data_table":
+						addTable(stringField(bm, "id"), m.ID, bm)
+					}
+				}
+			}
+		}
+	}
+	return plates, tables
+}
+
+func (a *app) preparePlateImportDraft(relPath string, rawBytes []byte, sourceName, targetTableID string, isLabMode bool) (*plateImportDraft, error) {
 	if a == nil || a.docStore == nil || a.vault == nil {
-		return "", errors.New("vault doc store unavailable")
+		return nil, errors.New("vault doc store unavailable")
 	}
 	ld, err := a.docStore.Open(relPath)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	parsedRes, err := labio.ImportPlateMatrix(rawBytes)
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(strings.TrimSpace(sourceName)), "."))
+	var tabOpt labio.TabularOptions
+	switch ext {
+	case "csv", "tsv", "xlsx":
+		tabOpt.Format = ext
+	}
+	parsedRes, err := labio.ImportPlateMatrix(rawBytes, labio.PlateImportOptions{TabularOptions: tabOpt})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	containerRef := ""
-	if ld.Parsed != nil {
-		for _, m := range ld.Parsed.Modules {
-			if m.Kind == "plate" {
-				containerRef = m.ID
+	preview := labio.SummarizePlateImport(parsedRes)
+	if preview.RowCount == 0 {
+		return nil, errors.New("未识别到有效孔位读数")
+	}
+
+	normName := strings.TrimSpace(filepath.Base(sourceName))
+	if normName == "" || normName == "." {
+		normName = "plate_import"
+	}
+	if filepath.Ext(normName) == "" {
+		fmtExt := preview.Format
+		if fmtExt == "" {
+			fmtExt = "csv"
+		}
+		normName += "." + fmtExt
+	}
+	sum := sha256.Sum256(rawBytes)
+	shaHex := hex.EncodeToString(sum[:])
+
+	plates, tables := collectDocPlatesAndTables(ld.Parsed)
+	selectedPlate := ""
+	switch len(plates) {
+	case 0:
+		selectedPlate = plateImportIndependentPlate
+	case 1:
+		selectedPlate = plates[0].ID
+	default:
+		// >= 2 plates: NEVER silently pick the first plate; require explicit selection!
+		selectedPlate = ""
+	}
+
+	targetMode := plateImportModeCreate
+	chosenTable := ""
+	if strings.TrimSpace(targetTableID) != "" {
+		for _, tb := range tables {
+			if tb.ID == targetTableID {
+				targetMode = plateImportModeFill
+				chosenTable = tb.ID
+				if tb.ContainerRef != "" {
+					selectedPlate = tb.ContainerRef
+				}
 				break
 			}
-			if m.Kind == "step" {
-				if blks, ok := m.Data["blocks"].([]any); ok {
-					for _, raw := range blks {
-						if bm, ok := raw.(map[string]any); ok && fmt.Sprint(bm["kind"]) == "plate" {
-							containerRef = fmt.Sprint(bm["id"])
+		}
+	} else {
+		for _, tb := range tables {
+			if tb.PlannedEmpty {
+				targetMode = plateImportModeFill
+				chosenTable = tb.ID
+				if tb.ContainerRef != "" {
+					selectedPlate = tb.ContainerRef
+				}
+				break
+			}
+		}
+	}
+
+	tblTitle := "酶标仪导入读数"
+	stemTitle := strings.TrimSuffix(normName, filepath.Ext(normName))
+	if stemTitle != "" && stemTitle != "plate_import" {
+		tblTitle = stemTitle + " 读数"
+	}
+	metricName := "测定读数"
+	metricUnit := ""
+	if len(parsedRes.MetricColumns) > 0 && parsedRes.MetricColumns[0] != "" {
+		metricName = parsedRes.MetricColumns[0]
+	}
+	if targetMode == plateImportModeFill && chosenTable != "" {
+		for _, tb := range tables {
+			if tb.ID == chosenTable && tb.Data != nil {
+				if cols, ok := tb.Data["columns"].([]any); ok {
+					for _, rc := range cols {
+						if cm, ok := rc.(map[string]any); ok && stringField(cm, "value_kind") == "number" && !isTidyMetaColumnKey(stringField(cm, "key")) {
+							metricName = firstNonEmpty(stringField(cm, "label"), stringField(cm, "key"), metricName)
+							metricUnit = stringField(cm, "unit")
 							break
 						}
 					}
 				}
 			}
-			if containerRef != "" {
+		}
+	}
+
+	sharedTP := ""
+	tpMixed := false
+	for _, w := range parsedRes.Ordered {
+		if w.Timepoint == "" {
+			continue
+		}
+		if sharedTP == "" {
+			sharedTP = w.Timepoint
+		} else if sharedTP != w.Timepoint {
+			tpMixed = true
+			break
+		}
+	}
+	if tpMixed {
+		sharedTP = ""
+	}
+
+	return &plateImportDraft{
+		RelPath:        relPath,
+		RawBytes:       append([]byte(nil), rawBytes...),
+		SourceName:     normName,
+		SourceSHA256:   shaHex,
+		Parsed:         parsedRes,
+		Preview:        preview,
+		Plates:         plates,
+		SelectedPlate:  selectedPlate,
+		ExistingTables: tables,
+		TargetMode:     targetMode,
+		TargetTableID:  chosenTable,
+		TableTitle:     tblTitle,
+		MetricName:     metricName,
+		MetricUnit:     metricUnit,
+		Timepoint:      sharedTP,
+		IsLabMode:      isLabMode,
+	}, nil
+}
+
+func sanitizeImportColKey(name string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'):
+			b.WriteRune(r)
+		case r == '_' || r == '-' || r == ' ':
+			b.WriteByte('_')
+		}
+	}
+	s := strings.Trim(b.String(), "_")
+	if s == "" {
+		return "value"
+	}
+	return s
+}
+
+func (a *app) commitPlateImportDraft(c *ui.Context, draft *plateImportDraft) (string, error) {
+	fail := func(err error) (string, error) {
+		if draft != nil && err != nil {
+			draft.ErrorMsg = err.Error()
+		}
+		return "", err
+	}
+	if a == nil || a.docStore == nil || a.vault == nil {
+		return fail(errors.New("vault doc store unavailable"))
+	}
+	if draft == nil || draft.Parsed == nil {
+		return fail(errors.New("导入草稿无效"))
+	}
+	if len(draft.Plates) >= 2 && strings.TrimSpace(draft.SelectedPlate) == "" {
+		return fail(errors.New("文档包含多块孔板，请显式选择目标孔板或独立表"))
+	}
+	containerRef := strings.TrimSpace(draft.SelectedPlate)
+	if containerRef == plateImportIndependentPlate {
+		containerRef = ""
+	}
+
+	ld, err := a.docStore.Open(draft.RelPath)
+	if err != nil {
+		return fail(err)
+	}
+
+	// Step 5: Archive raw instrument file via vault.ImportAssetBytes into ./assets/
+	assetRel := draft.ArchivedAssetRel
+	if assetRel == "" {
+		rel, impErr := a.vault.ImportAssetBytes(draft.RawBytes, draft.SourceName)
+		if impErr != nil {
+			return fail(fmt.Errorf("归档原始数据文件失败：%w", impErr))
+		}
+		assetRel = rel
+		draft.ArchivedAssetRel = rel
+	}
+	if draft.SourceSHA256 == "" {
+		sum := sha256.Sum256(draft.RawBytes)
+		draft.SourceSHA256 = hex.EncodeToString(sum[:])
+	}
+	importedAt := time.Now().UTC().Format(time.RFC3339)
+
+	// Determine target table & primary metric column key
+	var targetTable *existingTableOption
+	if draft.TargetMode == plateImportModeFill {
+		for i := range draft.ExistingTables {
+			if draft.ExistingTables[i].ID == draft.TargetTableID {
+				targetTable = &draft.ExistingTables[i]
 				break
 			}
 		}
+		if targetTable == nil {
+			return fail(fmt.Errorf("未找到目标数据表 %q", draft.TargetTableID))
+		}
 	}
-	rows := make([]any, 0, len(parsedRes.Ordered))
-	for _, w := range parsedRes.Ordered {
-		if w.Value == nil && w.Raw == "" {
+
+	type metricColSpec struct {
+		OrigName string
+		Key      string
+		Label    string
+		Unit     string
+	}
+	var metricSpecs []metricColSpec
+	unitVal := strings.TrimSpace(draft.MetricUnit)
+	if draft.Parsed.FromLongTable && len(draft.Parsed.MetricColumns) > 0 {
+		usedKeys := map[string]bool{"well": true, "group": true, "timepoint": true, "replicate": true, "sample_id": true, "bio_replicate": true, "tech_replicate": true}
+		for i, orig := range draft.Parsed.MetricColumns {
+			lbl := strings.TrimSpace(orig)
+			if len(draft.Parsed.MetricColumns) == 1 && strings.TrimSpace(draft.MetricName) != "" {
+				lbl = strings.TrimSpace(draft.MetricName)
+			}
+			k := sanitizeImportColKey(orig)
+			if len(draft.Parsed.MetricColumns) == 1 && targetTable != nil && targetTable.Data != nil {
+				if cols, ok := targetTable.Data["columns"].([]any); ok {
+					for _, rc := range cols {
+						if cm, ok := rc.(map[string]any); ok && stringField(cm, "value_kind") == "number" && !isTidyMetaColumnKey(stringField(cm, "key")) {
+							k = stringField(cm, "key")
+							break
+						}
+					}
+				}
+			}
+			baseK := k
+			for n := 2; usedKeys[k]; n++ {
+				k = fmt.Sprintf("%s_%d", baseK, n)
+			}
+			usedKeys[k] = true
+			if i > 0 && lbl == "" {
+				lbl = k
+			}
+			metricSpecs = append(metricSpecs, metricColSpec{
+				OrigName: orig,
+				Key:      k,
+				Label:    firstNonEmpty(lbl, k),
+				Unit:     unitVal,
+			})
+		}
+	} else {
+		k := "value"
+		if targetTable != nil && targetTable.Data != nil {
+			if cols, ok := targetTable.Data["columns"].([]any); ok {
+				for _, rc := range cols {
+					if cm, ok := rc.(map[string]any); ok && stringField(cm, "value_kind") == "number" && !isTidyMetaColumnKey(stringField(cm, "key")) {
+						k = stringField(cm, "key")
+						break
+					}
+				}
+			}
+		}
+		metricSpecs = append(metricSpecs, metricColSpec{
+			Key:   k,
+			Label: firstNonEmpty(strings.TrimSpace(draft.MetricName), "测定读数"),
+			Unit:  unitVal,
+		})
+	}
+
+	// Build normalized rows and track metadata columns present
+	var hasSampleID, hasGroup, hasTimepoint, hasReplicate, hasBioRep, hasTechRep bool
+	importedRows := make([]map[string]any, 0, len(draft.Parsed.Ordered))
+	globalTP := strings.TrimSpace(draft.Timepoint)
+	for _, w := range draft.Parsed.Ordered {
+		hasAny := w.Value != nil || w.Raw != ""
+		if !hasAny && len(w.MetricRaws) > 0 {
+			for _, mr := range w.MetricRaws {
+				if strings.TrimSpace(mr) != "" {
+					hasAny = true
+					break
+				}
+			}
+		}
+		if !hasAny && !draft.Parsed.FromLongTable {
 			continue
 		}
 		row := map[string]any{
 			"well": w.Coord,
 		}
-		if w.Value != nil {
-			row["value"] = *w.Value
-		} else {
-			row["value"] = w.Raw
+		if w.SampleID != "" {
+			row["sample_id"] = w.SampleID
+			hasSampleID = true
 		}
 		if w.Group != "" {
 			row["group"] = w.Group
+			hasGroup = true
 		}
-		if w.Timepoint != "" {
-			row["timepoint"] = w.Timepoint
+		tp := w.Timepoint
+		if tp == "" {
+			tp = globalTP
+		}
+		if tp != "" {
+			row["timepoint"] = tp
+			hasTimepoint = true
+		}
+		if w.BioReplicate > 0 {
+			row["bio_replicate"] = w.BioReplicate
+			hasBioRep = true
+		}
+		if w.TechReplicate > 0 {
+			row["tech_replicate"] = w.TechReplicate
+			hasTechRep = true
 		}
 		if w.Replicate > 0 {
 			row["replicate"] = w.Replicate
+			hasReplicate = true
 		}
-		rows = append(rows, row)
+		if draft.Parsed.FromLongTable && len(w.MetricRaws) > 0 {
+			for _, ms := range metricSpecs {
+				if mv, ok := w.MetricValues[ms.OrigName]; ok && mv != nil {
+					row[ms.Key] = *mv
+				} else if mr := strings.TrimSpace(w.MetricRaws[ms.OrigName]); mr != "" {
+					row[ms.Key] = mr
+				}
+			}
+		} else {
+			ms := metricSpecs[0]
+			if w.Value != nil {
+				row[ms.Key] = *w.Value
+			} else if w.Raw != "" {
+				row[ms.Key] = w.Raw
+			}
+		}
+		importedRows = append(importedRows, row)
 	}
-	if len(rows) == 0 {
-		return "", errors.New("未识别到有效孔位读数")
+	if len(importedRows) == 0 {
+		return fail(errors.New("未识别到有效孔位读数"))
 	}
-	tblTitle := "酶标仪导入读数"
-	if strings.TrimSpace(sourceTitle) != "" {
-		tblTitle = strings.TrimSpace(sourceTitle) + " 读数"
+
+	// Deliverable 2: Declare matching columns on data_table.columns so UI, re-parse, and export never drop them.
+	buildColumns := func(existingCols []any) []any {
+		colList := make([]any, 0, len(existingCols)+6+len(metricSpecs))
+		seen := map[string]int{}
+		for _, rc := range existingCols {
+			if cm, ok := rc.(map[string]any); ok {
+				cp := map[string]any{}
+				for k, v := range cm {
+					cp[k] = v
+				}
+				ck := stringField(cp, "key")
+				if ck != "" {
+					seen[ck] = len(colList)
+				}
+				colList = append(colList, cp)
+			}
+		}
+		ensureCol := func(key, label, valueKind, unit string) {
+			if idx, ok := seen[key]; ok {
+				if unit != "" {
+					if cm, ok := colList[idx].(map[string]any); ok && stringField(cm, "unit") == "" {
+						cm["unit"] = unit
+					}
+				}
+				return
+			}
+			col := map[string]any{
+				"key":        key,
+				"label":      label,
+				"value_kind": valueKind,
+			}
+			if unit != "" {
+				col["unit"] = unit
+			}
+			seen[key] = len(colList)
+			colList = append(colList, col)
+		}
+		ensureCol("well", "孔位", "text", "")
+		if hasSampleID {
+			ensureCol("sample_id", "样本", "text", "")
+		}
+		if hasGroup {
+			ensureCol("group", "分组", "categorical", "")
+		}
+		if hasTimepoint {
+			ensureCol("timepoint", "时间点", "text", "")
+		}
+		if hasBioRep {
+			ensureCol("bio_replicate", "生物学重复", "number", "")
+		}
+		if hasTechRep {
+			ensureCol("tech_replicate", "技术重复", "number", "")
+		}
+		if hasReplicate {
+			ensureCol("replicate", "重复", "number", "")
+		}
+		for _, ms := range metricSpecs {
+			ensureCol(ms.Key, ms.Label, "number", ms.Unit)
+		}
+		return colList
 	}
-	props := map[string]any{
-		"columns": []any{
-			map[string]any{"key": "well", "label": "孔位", "value_kind": "text"},
-			map[string]any{"key": "value", "label": "测定读数", "value_kind": "number"},
-		},
-		"rows": rows,
-	}
-	if containerRef != "" {
-		props["container_ref"] = containerRef
-	}
+
 	var platFmt, excPct int
 	if a.shell != nil {
 		platFmt = a.shell.DefaultPlateFormat
 		excPct = a.shell.DefaultExcessPct
 	}
-	res := astercmd.ExecuteBatch(ld.Source, astercmd.BatchRequest{
-		Mode:        astercmd.ModeEdit,
-		PlateFormat: platFmt,
-		ExcessPct:   excPct,
-		Operations: []astercmd.Operation{{
-			CommandID: "block.insert",
-			Args: map[string]any{
-				"kind":  "data_table",
-				"title": tblTitle,
-				"props": props,
-			},
-		}},
-	})
+
+	isLabMode := draft.IsLabMode || a.isPathInLabMode(draft.RelPath)
+	baseSource := ld.Source
+
+	var res astercmd.BatchResult
+	if targetTable != nil {
+		// Step 6 (Fill existing planned data_table): respect ADR-0003 plan_snapshot & execution boundaries.
+		if isLabMode {
+			pinned, pinErr := a.ensureExecutionStartedAndPinned(draft.RelPath, ld.Source)
+			if pinErr != nil {
+				return fail(pinErr)
+			}
+			baseSource = pinned
+		}
+		existingCols, _ := targetTable.Data["columns"].([]any)
+		mergedCols := buildColumns(existingCols)
+
+		existingRowsRaw, _ := targetTable.Data["rows"].([]any)
+		mergedRows := make([]any, 0, len(existingRowsRaw)+len(importedRows))
+		wellRowIdx := map[string]int{}
+		for _, rr := range existingRowsRaw {
+			if rm, ok := rr.(map[string]any); ok {
+				cp := map[string]any{}
+				for k, v := range rm {
+					cp[k] = v
+				}
+				w := strings.ToUpper(strings.TrimSpace(firstNonEmpty(stringField(cp, "well"), stringField(cp, "well_id"))))
+				if w != "" {
+					wellRowIdx[w] = len(mergedRows)
+				}
+				mergedRows = append(mergedRows, cp)
+			}
+		}
+		for _, ir := range importedRows {
+			w := strings.ToUpper(strings.TrimSpace(stringField(ir, "well")))
+			tp := strings.TrimSpace(stringField(ir, "timepoint"))
+			if idx, ok := wellRowIdx[w]; ok && idx >= 0 {
+				dst := mergedRows[idx].(map[string]any)
+				dstTP := strings.TrimSpace(stringField(dst, "timepoint"))
+				// Merge into planned row when it has no conflicting timepoint (dstTP == "" or matches tp).
+				if tp == "" || dstTP == "" || dstTP == tp {
+					for k, v := range ir {
+						if (k == "group" || k == "sample_id") && stringField(dst, k) != "" {
+							continue
+						}
+						dst[k] = v
+					}
+					wellRowIdx[w] = -1 // subsequent rows for same well append
+					continue
+				}
+			}
+			mergedRows = append(mergedRows, ir)
+		}
+
+		updateProps := map[string]any{
+			"columns":       mergedCols,
+			"rows":          mergedRows,
+			"source_asset":  assetRel,
+			"source_name":   draft.SourceName,
+			"source_sha256": draft.SourceSHA256,
+			"imported_at":   importedAt,
+		}
+		if containerRef != "" {
+			updateProps["container_ref"] = containerRef
+		} else if len(draft.Plates) >= 2 {
+			updateProps["container_ref"] = nil
+		}
+		if draft.Parsed.Instrument != "" {
+			updateProps["instrument"] = draft.Parsed.Instrument
+		}
+		res = astercmd.ExecuteBatch(baseSource, astercmd.BatchRequest{
+			Mode:        astercmd.ModeEdit,
+			PlateFormat: platFmt,
+			ExcessPct:   excPct,
+			Operations: []astercmd.Operation{{
+				CommandID: "block.update",
+				Args: map[string]any{
+					"module_id": targetTable.ID,
+					"step_id":   targetTable.StepID,
+					"props":     updateProps,
+				},
+			}},
+		})
+	} else {
+		// Step 6 (Create new data_table): enforce ModeLab structural boundary!
+		rowsAny := make([]any, len(importedRows))
+		for i, r := range importedRows {
+			rowsAny[i] = r
+		}
+		props := map[string]any{
+			"columns":       buildColumns(nil),
+			"rows":          rowsAny,
+			"source_asset":  assetRel,
+			"source_name":   draft.SourceName,
+			"source_sha256": draft.SourceSHA256,
+			"imported_at":   importedAt,
+		}
+		if containerRef != "" {
+			props["container_ref"] = containerRef
+		}
+		if draft.Parsed.Instrument != "" {
+			props["instrument"] = draft.Parsed.Instrument
+		}
+		cmdMode := astercmd.ModeEdit
+		if isLabMode {
+			cmdMode = astercmd.ModeLab
+		}
+		res = astercmd.ExecuteBatch(baseSource, astercmd.BatchRequest{
+			Mode:        cmdMode,
+			PlateFormat: platFmt,
+			ExcessPct:   excPct,
+			Operations: []astercmd.Operation{{
+				CommandID: "block.insert",
+				Args: map[string]any{
+					"kind":  "data_table",
+					"title": firstNonEmpty(strings.TrimSpace(draft.TableTitle), "酶标仪导入读数"),
+					"props": props,
+				},
+			}},
+		})
+	}
+
 	if !res.OK {
 		if res.Error != nil {
-			return "", res.Error
+			return fail(res.Error)
 		}
-		return "", errors.New("插入数据表失败")
+		return fail(errors.New("导入数据表失败"))
 	}
-	a.stageEmergencyDraft(relPath, res.NextSource, 0)
-	if err := ld.ApplyEdit(res.NextSource); err != nil {
-		return "", err
+
+	// Step 7: Commit atomically; on save failure retain pending draft, do NOT show success toast, allow safe retry!
+	if err := a.commitDocumentEdit(draft.RelPath, res.NextSource, !isLabMode); err != nil {
+		return fail(err)
 	}
-	ld.NotifySaved(a.vault, false)
-	_, _, _ = a.snapshotDocFile(relPath, "import-plate-data", false)
-	if a.vaultIndex != nil {
-		a.vaultIndex.UpsertSource(relPath, ld.Source)
+	delete(a.cachedAssays, draft.RelPath)
+	if ldAfter, openErr := a.docStore.Open(draft.RelPath); openErr == nil && ldAfter != nil {
+		if ldAfter.Parsed != nil {
+			_ = asterdoc.BuildSciGraph(ldAfter.Parsed)
+		}
+		a.syncActiveDocCompanionState(draft.RelPath, ldAfter.Source, ldAfter.Parsed)
 	}
-	if a.liveEditorSynced != nil {
-		a.liveEditorSynced[relPath] = strings.ReplaceAll(ld.Source, "\r\n", "\n")
+	a.setPlateImportDraft(nil)
+	if c != nil {
+		addPageToast(c, "已导入仪器数据并归档原文件", components.ToastSuccess)
 	}
-	a.lastCompanionKey = ""
-	a.refreshVaultTreeAndCalendar()
-	a.syncActiveDocCompanionState(relPath, ld.Source, ld.Parsed)
 	return res.NextSource, nil
+}
+
+func (a *app) renderPlateImportDialog(c *ui.Context, relPath string) {
+	draft := a.currentPlateImportDraft()
+	if draft == nil || !draft.Open || draft.RelPath != relPath {
+		return
+	}
+	tok := theme.GetTokens(c.Theme())
+	open := draft.Open
+	ui.Box(c.Key("plate-import-dlg:"+relPath)).Children(func() {
+		components.Dialog(c, &open, components.DialogOptions{Label: "导入仪器读数"}, func(panel ui.Element) {
+			panel.Width(float32(tok.Spacing48)*11).Padding(float32(tok.Spacing16)).Gap(float32(tok.Spacing12)).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+					kit.IconBox(c, tok, lucide.Table2(), tok.Accent)
+					ui.Column(c).Grow(1).MinWidth(0).Gap(float32(tok.Spacing4)).Children(func() {
+						ui.Text(c, "导入仪器数据并归档溯源").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
+						ui.Text(c, draft.SourceName).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Ellipsis("…")
+					})
+					kit.Badge(c, strings.ToUpper(firstNonEmpty(draft.Preview.Format, "CSV")), components.BadgeOptions{Tone: components.BadgeNeutral})
+				})
+
+				// Step 2: Parse & Preview summary
+				ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).Radius(float32(tok.PanelRadius)).
+					Background(tok.Elevated).Border(1, tok.BorderSubtle).Gap(float32(tok.Spacing4)).Children(func() {
+					summaryLine := fmt.Sprintf("识别 %d 行 · %d 孔位 · 列: %s",
+						draft.Preview.RowCount, draft.Preview.WellCount, strings.Join(draft.Preview.Columns, ", "))
+					ui.Text(c, summaryLine).FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Text).FontFeatures("tnum")
+					if draft.Preview.MissingCount > 0 || draft.Preview.OverflowCount > 0 || draft.Preview.ZeroCount > 0 {
+						statLine := fmt.Sprintf("缺失 %d · 超量程 %d · 零值 %d",
+							draft.Preview.MissingCount, draft.Preview.OverflowCount, draft.Preview.ZeroCount)
+						ui.Text(c, statLine).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
+					}
+					if len(draft.Parsed.Ordered) > 0 {
+						var samples []string
+						for _, w := range draft.Parsed.Ordered {
+							if w.Value == nil && w.Raw == "" {
+								continue
+							}
+							valDisp := w.Raw
+							if w.Value != nil {
+								valDisp = strconv.FormatFloat(*w.Value, 'g', -1, 64)
+							}
+							samples = append(samples, w.Coord+":"+valDisp)
+							if len(samples) >= 4 {
+								break
+							}
+						}
+						if len(samples) > 0 {
+							ui.Text(c, "预览："+strings.Join(samples, "  ")).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
+						}
+					}
+				})
+
+				// Step 3: Explicit plate binding + metric/unit/timepoint
+				ui.Column(c).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
+					ui.Text(c, "目标孔板绑定").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted)
+					switch len(draft.Plates) {
+					case 0:
+						ui.Text(c, "当前文档暂无孔板模块，将作为独立数据表导入。").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+					case 1:
+						p := draft.Plates[0]
+						pVal := draft.SelectedPlate
+						sel := components.Select(c.Key("imp-plate-1"), &pVal)
+						sel.Trigger.Children(func() {
+							lbl := "不绑定孔板（独立表）"
+							if pVal == p.ID {
+								lbl = fmt.Sprintf("自动绑定：%s (%d 孔)", p.Title, p.Format)
+							}
+							ui.Text(c, lbl).FontSize(float32(tok.TextData)).TextColor(tok.Text)
+						})
+						sel.Popup(func(pe ui.Element) {
+							sel.Item(p.ID).Children(func() {
+								ui.Text(c, fmt.Sprintf("%s (%d 孔)", p.Title, p.Format)).FontSize(float32(tok.TextData)).TextColor(tok.Text)
+							})
+							sel.Item(plateImportIndependentPlate).Children(func() {
+								ui.Text(c, "不绑定孔板（独立表）").FontSize(float32(tok.TextData)).TextColor(tok.Text)
+							})
+						})
+						if sel.Trigger.Changed() {
+							draft.SelectedPlate = pVal
+						}
+					default:
+						pVal := draft.SelectedPlate
+						sel := components.Select(c.Key("imp-plate-multi"), &pVal)
+						sel.Trigger.Children(func() {
+							lbl := "请选择目标孔板（必选）"
+							if pVal == plateImportIndependentPlate {
+								lbl = "不绑定孔板（独立表）"
+							} else {
+								for _, p := range draft.Plates {
+									if p.ID == pVal {
+										lbl = fmt.Sprintf("%s (%d 孔)", p.Title, p.Format)
+										break
+									}
+								}
+							}
+							col := tok.Text
+							if pVal == "" {
+								col = tok.WarningText
+							}
+							ui.Text(c, lbl).FontSize(float32(tok.TextData)).TextColor(col)
+						})
+						sel.Popup(func(pe ui.Element) {
+							for _, p := range draft.Plates {
+								p := p
+								sel.Item(p.ID).Children(func() {
+									ui.Text(c, fmt.Sprintf("%s (%d 孔 · %s)", p.Title, p.Format, p.ID)).FontSize(float32(tok.TextData)).TextColor(tok.Text)
+								})
+							}
+							sel.Item(plateImportIndependentPlate).Children(func() {
+								ui.Text(c, "不绑定孔板（独立表）").FontSize(float32(tok.TextData)).TextColor(tok.Text)
+							})
+						})
+						if sel.Trigger.Changed() {
+							draft.SelectedPlate = pVal
+							draft.ErrorMsg = ""
+						}
+					}
+				})
+
+				ui.Row(c).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
+					if len(draft.Parsed.MetricColumns) <= 1 {
+						ui.Column(c).Grow(2).MinWidth(0).Gap(float32(tok.Spacing4)).Children(func() {
+							ui.Text(c, "指标名称").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted)
+							components.TextBox(c, &draft.MetricName, components.TextBoxOptions{}).Placeholder("如 OD450")
+						})
+					}
+					ui.Column(c).Grow(1).MinWidth(0).Gap(float32(tok.Spacing4)).Children(func() {
+						ui.Text(c, "单位 (UCUM)").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted)
+						components.TextBox(c, &draft.MetricUnit, components.TextBoxOptions{}).Placeholder("AU / ug/mL")
+					})
+					ui.Column(c).Grow(1).MinWidth(0).Gap(float32(tok.Spacing4)).Children(func() {
+						ui.Text(c, "时间点（可选）").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted)
+						components.TextBox(c, &draft.Timepoint, components.TextBoxOptions{}).Placeholder("如 24h")
+					})
+				})
+
+				// Step 4: Fill existing planned data_table OR create new data_table
+				ui.Column(c).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
+					ui.Text(c, "写入目标").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted)
+					ui.Row(c).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
+						if len(draft.ExistingTables) > 0 {
+							fillVar := components.ButtonOutline
+							if draft.TargetMode == plateImportModeFill {
+								fillVar = components.ButtonSecondary
+							}
+							if components.Button(c, "写入已有数据表", fillVar).Clicked() {
+								draft.TargetMode = plateImportModeFill
+								if draft.TargetTableID == "" {
+									draft.TargetTableID = draft.ExistingTables[0].ID
+								}
+							}
+						}
+						newVar := components.ButtonOutline
+						if draft.TargetMode == plateImportModeCreate {
+							newVar = components.ButtonSecondary
+						}
+						if components.Button(c, "创建新数据表", newVar).Clicked() {
+							draft.TargetMode = plateImportModeCreate
+						}
+					})
+					if draft.TargetMode == plateImportModeFill && len(draft.ExistingTables) > 0 {
+						tVal := draft.TargetTableID
+						tSel := components.Select(c.Key("imp-target-tbl"), &tVal)
+						tSel.Trigger.Children(func() {
+							lbl := "选择已有数据表"
+							for _, tb := range draft.ExistingTables {
+								if tb.ID == tVal {
+									stateLbl := fmt.Sprintf("已有 %d 行", tb.RowCount)
+									if tb.PlannedEmpty {
+										stateLbl = "计划空表"
+									}
+									lbl = fmt.Sprintf("%s (%s)", tb.Title, stateLbl)
+									break
+								}
+							}
+							ui.Text(c, lbl).FontSize(float32(tok.TextData)).TextColor(tok.Text)
+						})
+						tSel.Popup(func(pe ui.Element) {
+							for _, tb := range draft.ExistingTables {
+								tb := tb
+								stateLbl := fmt.Sprintf("已有 %d 行", tb.RowCount)
+								if tb.PlannedEmpty {
+									stateLbl = "计划空表"
+								}
+								tSel.Item(tb.ID).Children(func() {
+									ui.Text(c, fmt.Sprintf("%s (%s · %s)", tb.Title, stateLbl, tb.ID)).FontSize(float32(tok.TextData)).TextColor(tok.Text)
+								})
+							}
+						})
+						if tSel.Trigger.Changed() {
+							draft.TargetTableID = tVal
+						}
+					} else {
+						components.TextBox(c, &draft.TableTitle, components.TextBoxOptions{}).Placeholder("新数据表标题")
+					}
+				})
+
+				ui.Text(c, "原文件将归档至 ./assets/ 并写入 SHA-256 与导入时间戳。").
+					FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+
+				if draft.ErrorMsg != "" {
+					kit.InlineBanner(c, tok, lucide.TriangleAlert(), kit.BannerDanger, draft.ErrorMsg, "", nil)
+				}
+
+				ui.Row(c).FillWidth().Justify(ui.End).Gap(float32(tok.Spacing8)).Children(func() {
+					if components.Button(c, "取消", components.ButtonGhost).Clicked() {
+						a.setPlateImportDraft(nil)
+					}
+					confirmLbl := "确认导入"
+					if draft.ErrorMsg != "" {
+						confirmLbl = "重试导入"
+					}
+					if components.Button(c, confirmLbl, components.ButtonPrimary).Clicked() {
+						_, _ = a.commitPlateImportDraft(c, draft)
+					}
+				})
+			})
+		})
+	})
+	if !open {
+		a.setPlateImportDraft(nil)
+	}
 }
 
 func (a *app) shareDocument(c *ui.Context, relPath string, doc *asterdoc.Document) error {
@@ -2218,7 +3101,80 @@ func (a *app) shareDocument(c *ui.Context, relPath string, doc *asterdoc.Documen
 	return err
 }
 
-func buildTidyObservationsFromDoc(doc *asterdoc.Document, docTitle string) []labio.TidyObservation {
+func isTidyMetaColumnKey(k string) bool {
+	switch strings.ToLower(strings.TrimSpace(k)) {
+	case "", "id", "well", "well_id", "sample", "sample_id", "group", "role",
+		"timepoint", "time", "replicate", "rep", "bio_replicate", "biological_replicate",
+		"bio_rep", "tech_replicate", "technical_replicate", "tech_rep",
+		"excluded", "exclude_reason", "reason", "note", "qualifier":
+		return true
+	}
+	return false
+}
+
+func classifyRawCellValue(rawVal any, hasVal bool) (val float64, status string, missing bool, rawStr string) {
+	if !hasVal || rawVal == nil {
+		return 0, "missing", true, ""
+	}
+	switch v := rawVal.(type) {
+	case float64:
+		if math.IsInf(v, 0) {
+			return 0, "overflow", true, fmt.Sprint(v)
+		}
+		if math.IsNaN(v) {
+			return 0, "missing", true, "NaN"
+		}
+		if v == 0 {
+			return 0, "zero", false, "0"
+		}
+		return v, "ok", false, ""
+	case float32:
+		f := float64(v)
+		if math.IsInf(f, 0) {
+			return 0, "overflow", true, fmt.Sprint(v)
+		}
+		if math.IsNaN(f) {
+			return 0, "missing", true, "NaN"
+		}
+		if f == 0 {
+			return 0, "zero", false, "0"
+		}
+		return f, "ok", false, ""
+	case int:
+		if v == 0 {
+			return 0, "zero", false, "0"
+		}
+		return float64(v), "ok", false, ""
+	case int64:
+		if v == 0 {
+			return 0, "zero", false, "0"
+		}
+		return float64(v), "ok", false, ""
+	default:
+		s := strings.TrimSpace(fmt.Sprint(rawVal))
+		if labio.IsOverflowValue(s) {
+			return 0, "overflow", true, s
+		}
+		if labio.IsMissingValue(s) {
+			return 0, "missing", true, s
+		}
+		if f, err := strconv.ParseFloat(strings.ReplaceAll(s, ",", ""), 64); err == nil {
+			if math.IsInf(f, 0) {
+				return 0, "overflow", true, s
+			}
+			if math.IsNaN(f) {
+				return 0, "missing", true, s
+			}
+			if f == 0 {
+				return 0, "zero", false, "0"
+			}
+			return f, "ok", false, ""
+		}
+		return 0, "missing", true, s
+	}
+}
+
+func buildTidyObservationsFromDoc(doc *asterdoc.Document, docTitle, onlyTableID string) []labio.TidyObservation {
 	if doc == nil {
 		return nil
 	}
@@ -2229,21 +3185,120 @@ func buildTidyObservationsFromDoc(doc *asterdoc.Document, docTitle string) []lab
 		groupRoles[g.ID] = g.Role
 	}
 	graph := asterdoc.BuildSciGraph(doc)
-	defaultPlateID := ""
-	if graph != nil {
-		if pl := graph.PrimaryPlate(); pl != nil {
-			defaultPlateID = pl.ID
+
+	type plateMeta struct {
+		plate          *asterdoc.Plate
+		timepoint      string
+		excludedSet    map[string]bool
+		excludeReasons map[string]string
+		samples        map[string]string
+		replicates     map[string]int
+		roles          map[string]string
+		bioIndex       map[string]int // groupID + "\x00" + sampleID -> 1-based bio replicate
+	}
+	platesByID := map[string]plateMeta{}
+	recordPlate := func(id string, data map[string]any, pl *asterdoc.Plate) {
+		if id == "" {
+			return
 		}
+		pm := plateMeta{
+			plate:          pl,
+			timepoint:      stringField(data, "timepoint"),
+			excludedSet:    map[string]bool{},
+			excludeReasons: map[string]string{},
+			samples:        map[string]string{},
+			replicates:     map[string]int{},
+			roles:          map[string]string{},
+			bioIndex:       map[string]int{},
+		}
+		if pl != nil {
+			if pm.timepoint == "" {
+				pm.timepoint = pl.Timepoint
+			}
+			for _, w := range pl.ExcludedWells {
+				if uw := strings.ToUpper(strings.TrimSpace(w)); uw != "" {
+					pm.excludedSet[uw] = true
+				}
+			}
+			for w, s := range pl.Samples {
+				if uw := strings.ToUpper(strings.TrimSpace(w)); uw != "" && strings.TrimSpace(s) != "" {
+					pm.samples[uw] = strings.TrimSpace(s)
+				}
+			}
+			for w, r := range pl.Replicates {
+				if uw := strings.ToUpper(strings.TrimSpace(w)); uw != "" && r > 0 {
+					pm.replicates[uw] = r
+				}
+			}
+			for w, r := range pl.Roles {
+				if uw := strings.ToUpper(strings.TrimSpace(w)); uw != "" && strings.TrimSpace(r) != "" {
+					pm.roles[uw] = strings.TrimSpace(r)
+				}
+			}
+		}
+		if erMap, ok := data["exclude_reasons"].(map[string]any); ok {
+			for w, rv := range erMap {
+				if uw := strings.ToUpper(strings.TrimSpace(w)); uw != "" {
+					if rStr := strings.TrimSpace(fmt.Sprint(rv)); rStr != "" && rStr != "<nil>" {
+						pm.excludeReasons[uw] = rStr
+					}
+				}
+			}
+		}
+		if ewRaw, ok := data["excluded_wells"].([]any); ok {
+			for _, w := range ewRaw {
+				if uw := strings.ToUpper(strings.TrimSpace(fmt.Sprint(w))); uw != "" {
+					pm.excludedSet[uw] = true
+				}
+			}
+		}
+		// Compute deterministic bio replicate index from distinct non-well samples per group
+		if len(pm.samples) > 0 {
+			wellKeys := make([]string, 0, len(pm.samples))
+			for w := range pm.samples {
+				wellKeys = append(wellKeys, w)
+			}
+			sort.Strings(wellKeys)
+			nextBioByGroup := map[string]int{}
+			for _, w := range wellKeys {
+				sid := pm.samples[w]
+				if sid == "" || strings.EqualFold(sid, w) {
+					continue
+				}
+				gid := ""
+				if graph != nil {
+					if u, ok := graph.UnitByPlateWell[id+":"+w]; ok {
+						gid = u.GroupID
+					}
+				}
+				bk := gid + "\x00" + sid
+				if _, seen := pm.bioIndex[bk]; !seen {
+					nextBioByGroup[gid]++
+					pm.bioIndex[bk] = nextBioByGroup[gid]
+				}
+			}
+		}
+		platesByID[id] = pm
 	}
 
 	var dataTables []map[string]any
 	for _, m := range doc.Modules {
-		if m.Kind == "data_table" {
+		switch m.Kind {
+		case "plate":
+			recordPlate(m.ID, m.Data, m.Plate)
+		case "data_table":
 			dataTables = append(dataTables, m.Data)
-		} else if m.Kind == "step" {
+		case "step":
 			if blks, ok := m.Data["blocks"].([]any); ok {
 				for _, raw := range blks {
-					if bm, ok := raw.(map[string]any); ok && fmt.Sprint(bm["kind"]) == "data_table" {
+					bm, ok := raw.(map[string]any)
+					if !ok {
+						continue
+					}
+					switch stringField(bm, "kind") {
+					case "plate":
+						recordPlate(stringField(bm, "id"), bm, nil)
+					case "data_table":
 						dataTables = append(dataTables, bm)
 					}
 				}
@@ -2251,11 +3306,34 @@ func buildTidyObservationsFromDoc(doc *asterdoc.Document, docTitle string) []lab
 		}
 	}
 
+	type tidyMetricCol struct {
+		key      string
+		label    string
+		unit     string
+		dataKind string
+		formula  string
+	}
+
 	var out []labio.TidyObservation
+	onlyID := strings.TrimSpace(onlyTableID)
 	for _, dt := range dataTables {
-		metricName := firstNonEmpty(stringField(dt, "title"), "value")
-		metricUnit := ""
-		valueKey := ""
+		tableID := stringField(dt, "id")
+		if onlyID != "" && tableID != onlyID {
+			continue
+		}
+
+		// NEVER fall back to defaultPlateID / graph.PrimaryPlate().
+		plateID := firstNonEmpty(stringField(dt, "container_ref"), stringField(dt, "plate_id"))
+		if plateID == "" {
+			if sr := stringField(dt, "source_ref"); strings.HasPrefix(sr, "@plate.") {
+				plateID = strings.TrimPrefix(sr, "@plate.")
+			}
+		}
+		pm, hasPlateMeta := platesByID[plateID]
+
+		rows, _ := dt["rows"].([]any)
+		var metricCols []tidyMetricCol
+		seenMetricKeys := map[string]bool{}
 		if cols, ok := dt["columns"].([]any); ok {
 			for _, rc := range cols {
 				cm, _ := rc.(map[string]any)
@@ -2263,82 +3341,254 @@ func buildTidyObservationsFromDoc(doc *asterdoc.Document, docTitle string) []lab
 					continue
 				}
 				k := stringField(cm, "key")
+				if isTidyMetaColumnKey(k) {
+					continue
+				}
 				vk := stringField(cm, "value_kind")
-				if (vk == "number" || k == "value" || k == "reading") && valueKey == "" {
-					valueKey = k
-					if lbl := stringField(cm, "label"); lbl != "" {
-						metricName = lbl
-					}
-					metricUnit = stringField(cm, "unit")
+				switch vk {
+				case "number":
+					seenMetricKeys[k] = true
+					dk := firstNonEmpty(stringField(cm, "data_kind"), "raw")
+					metricCols = append(metricCols, tidyMetricCol{
+						key:      k,
+						label:    firstNonEmpty(stringField(cm, "label"), k),
+						unit:     stringField(cm, "unit"),
+						dataKind: dk,
+					})
+				case "formula":
+					seenMetricKeys[k] = true
+					metricCols = append(metricCols, tidyMetricCol{
+						key:      k,
+						label:    firstNonEmpty(stringField(cm, "label"), k),
+						unit:     stringField(cm, "unit"),
+						dataKind: "derived",
+						formula:  stringField(cm, "formula"),
+					})
 				}
 			}
 		}
-		if valueKey == "" {
-			valueKey = "value"
+		if len(metricCols) == 0 {
+			// Fallback: inspect undeclared numeric/overflow keys in deterministic sorted order.
+			candKeys := map[string]bool{}
+			for _, rr := range rows {
+				if rm, ok := rr.(map[string]any); ok {
+					for k, v := range rm {
+						if isTidyMetaColumnKey(k) || seenMetricKeys[k] {
+							continue
+						}
+						if _, ok := asFloat(v); ok || labio.IsOverflowValue(fmt.Sprint(v)) {
+							candKeys[k] = true
+						}
+					}
+				}
+			}
+			sorted := make([]string, 0, len(candKeys))
+			for k := range candKeys {
+				sorted = append(sorted, k)
+			}
+			sort.Strings(sorted)
+			for _, k := range sorted {
+				lbl := k
+				if len(sorted) == 1 && k == "value" {
+					lbl = firstNonEmpty(stringField(dt, "title"), k)
+				}
+				metricCols = append(metricCols, tidyMetricCol{
+					key:      k,
+					label:    lbl,
+					dataKind: "raw",
+				})
+			}
 		}
-		plateID := firstNonEmpty(stringField(dt, "container_ref"), stringField(dt, "plate_id"), defaultPlateID)
-		rows, _ := dt["rows"].([]any)
+		if len(metricCols) == 0 {
+			metricCols = append(metricCols, tidyMetricCol{
+				key:      "value",
+				label:    firstNonEmpty(stringField(dt, "title"), "value"),
+				dataKind: "raw",
+			})
+		}
+
+		// Track per-table bio replicates if sample_id is present on rows without plate bioIndex
+		tableBioIdx := map[string]int{}
+		nextTableBioByGrp := map[string]int{}
+
 		for _, rr := range rows {
 			rm, _ := rr.(map[string]any)
 			if rm == nil {
 				continue
 			}
 			well := strings.ToUpper(strings.TrimSpace(firstNonEmpty(stringField(rm, "well"), stringField(rm, "well_id"))))
-			var grp, role, sampleID string
-			var rep int
-			if well != "" && graph != nil {
-				if unit, ok := graph.UnitForWell(plateID, well); ok {
+			var grp, groupID, role, sampleID, excludeReason string
+			var bioRep, techRep int
+			var excluded bool
+
+			if plateID != "" && well != "" {
+				var unit asterdoc.SciUnit
+				hasUnit := false
+				if graph != nil {
+					unit, hasUnit = graph.UnitByPlateWell[plateID+":"+well]
+				}
+				if hasUnit {
+					groupID = unit.GroupID
 					grp = firstNonEmpty(unit.GroupName, unit.GroupID)
 					role = groupRoles[unit.GroupID]
-					if unit.Blank && role == "" {
+					if unit.Blank {
 						role = "blank"
 					}
 					sampleID = unit.SampleID
-					rep = unit.RepIndex
+					techRep = unit.RepIndex
+					if unit.Excluded {
+						excluded = true
+					}
+				}
+				if hasPlateMeta {
+					if pm.samples[well] != "" && sampleID == "" {
+						sampleID = pm.samples[well]
+					}
+					if pm.replicates[well] > 0 {
+						techRep = pm.replicates[well]
+					}
+					if pm.roles[well] != "" && role == "" {
+						role = pm.roles[well]
+					}
+					if pm.excludedSet[well] {
+						excluded = true
+					}
+					if r := pm.excludeReasons[well]; r != "" {
+						excludeReason = r
+					}
+					if sampleID != "" {
+						if bi := pm.bioIndex[groupID+"\x00"+sampleID]; bi > 0 {
+							bioRep = bi
+						}
+					}
 				}
 			}
+
 			if g := stringField(rm, "group"); g != "" {
 				grp = firstNonEmpty(groupNames[g], g)
 				if role == "" {
 					role = groupRoles[g]
 				}
 			}
+			if r := stringField(rm, "role"); r != "" {
+				role = r
+			}
 			if sid := firstNonEmpty(stringField(rm, "sample_id"), stringField(rm, "sample")); sid != "" {
 				sampleID = sid
 			}
-			if rVal, ok := asFloat(rm["replicate"]); ok && rVal > 0 {
-				rep = int(rVal)
-			}
-			tp := stringField(rm, "timepoint")
-			rawVal, hasVal := rm[valueKey]
-			if !hasVal {
-				for _, alt := range []string{"value", "reading", "od450", "ct"} {
-					if v, ok := rm[alt]; ok {
-						rawVal, hasVal = v, true
-						break
-					}
+			if br, ok := asFloat(firstNonEmpty(stringField(rm, "bio_replicate"), stringField(rm, "biological_replicate"), stringField(rm, "bio_rep"))); ok && br > 0 {
+				bioRep = int(br)
+			} else if bioRep == 0 && sampleID != "" && sampleID != well {
+				bk := grp + "\x00" + sampleID
+				if bi, ok := tableBioIdx[bk]; ok {
+					bioRep = bi
+				} else {
+					nextTableBioByGrp[grp]++
+					bioRep = nextTableBioByGrp[grp]
+					tableBioIdx[bk] = bioRep
 				}
 			}
-			obs := labio.TidyObservation{
-				Experiment: docTitle,
-				Group:      grp,
-				Role:       role,
-				Timepoint:  tp,
-				Replicate:  rep,
-				Well:       well,
-				SampleID:   sampleID,
-				Metric:     metricName,
-				Unit:       metricUnit,
+
+			if tr, ok := asFloat(firstNonEmpty(stringField(rm, "tech_replicate"), stringField(rm, "technical_replicate"), stringField(rm, "tech_rep"))); ok && tr > 0 {
+				techRep = int(tr)
+			} else if rv, ok := asFloat(firstNonEmpty(stringField(rm, "replicate"), stringField(rm, "rep"))); ok && rv > 0 {
+				techRep = int(rv)
 			}
-			if !hasVal || rawVal == nil {
-				obs.Missing = true
-			} else if num, ok := asFloat(rawVal); ok {
-				obs.Value = num
-			} else {
-				obs.Missing = true
-				obs.RawValue = fmt.Sprint(rawVal)
+
+			tp := firstNonEmpty(stringField(rm, "timepoint"), stringField(rm, "time"))
+			if tp == "" && hasPlateMeta {
+				tp = pm.timepoint
 			}
-			out = append(out, obs)
+
+			if exB, ok := rm["excluded"].(bool); ok && exB {
+				excluded = true
+			} else if exS := strings.ToLower(stringField(rm, "excluded")); exS == "true" || exS == "1" {
+				excluded = true
+			}
+			if r := firstNonEmpty(stringField(rm, "exclude_reason"), stringField(rm, "reason")); r != "" {
+				excludeReason = r
+			}
+			if excluded && excludeReason == "" {
+				excludeReason = "excluded_well"
+			}
+
+			// Collect numeric variables for formula evaluation
+			rowVars := map[string]float64{}
+			for k, v := range rm {
+				if num, ok := asFloat(v); ok && !math.IsNaN(num) && !math.IsInf(num, 0) {
+					rowVars[k] = num
+				}
+			}
+
+			for _, mc := range metricCols {
+				var val float64
+				var status, rawStr string
+				var missing bool
+
+				if mc.dataKind == "derived" && mc.formula != "" {
+					if evalRes, evalErr := asterdoc.EvalFormula(mc.formula, rowVars); evalErr == nil && !math.IsNaN(evalRes) && !math.IsInf(evalRes, 0) {
+						val = evalRes
+						if val == 0 {
+							status = "zero"
+						} else {
+							status = "ok"
+						}
+					} else {
+						rawVal, hasVal := rm[mc.key]
+						val, status, missing, rawStr = classifyRawCellValue(rawVal, hasVal)
+					}
+				} else {
+					rawVal, hasVal := rm[mc.key]
+					if !hasVal && mc.key == "value" && len(metricCols) == 1 {
+						for _, alt := range []string{"value", "reading", "od450", "ct"} {
+							if v, ok := rm[alt]; ok {
+								rawVal, hasVal = v, true
+								break
+							}
+						}
+					}
+					val, status, missing, rawStr = classifyRawCellValue(rawVal, hasVal)
+				}
+
+				if qual := strings.TrimSpace(stringField(rm, "qualifier")); qual != "" {
+					if labio.IsOverflowValue(qual) {
+						status = "overflow"
+						missing = true
+						if rawStr == "" {
+							rawStr = qual
+						}
+					} else if labio.IsMissingValue(qual) {
+						status = "missing"
+						missing = true
+						if rawStr == "" {
+							rawStr = qual
+						}
+					}
+				}
+
+				out = append(out, labio.TidyObservation{
+					Experiment:    docTitle,
+					TableID:       tableID,
+					PlateID:       plateID,
+					SampleID:      sampleID,
+					Well:          well,
+					Group:         grp,
+					Role:          role,
+					BioReplicate:  bioRep,
+					TechReplicate: techRep,
+					Replicate:     techRep,
+					Timepoint:     tp,
+					Metric:        mc.label,
+					Value:         val,
+					ValueStatus:   status,
+					Missing:       missing,
+					RawValue:      rawStr,
+					Unit:          mc.unit,
+					DataKind:      mc.dataKind,
+					Excluded:      excluded,
+					ExcludeReason: excludeReason,
+				})
+			}
 		}
 	}
 	return out
@@ -2588,18 +3838,36 @@ func (a *app) renderPlanVsActualReviewView(
 						}
 						ui.Text(c, meta).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
 					})
-					if docStatus != "completed" {
-						if components.Button(c, "✓ 标记实验完成", components.ButtonPrimary).Clicked() {
-							next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, "completed")
-							applyLiveSource(next)
+					ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+						repBtn := components.Button(c, "导出报告 ▾", components.ButtonSecondary)
+						components.MenuButton(c, repBtn, func(m *components.Menu) {
+							if m.Item("导出 Tidy CSV（全部数据表）…").Chosen() && ld.Parsed != nil {
+								if err := a.exportDocumentTidyCSV(c, tab.FilePath, ld.Parsed, ""); err != nil {
+									addPageToast(c, "导出 Tidy CSV 失败："+err.Error(), components.ToastWarning)
+								}
+							}
+							if m.Item("导出 Word 报告 (.docx)…").Chosen() && ld.Parsed != nil {
+								if err := a.exportDocumentDocx(c, tab.FilePath, ld.Parsed); err != nil {
+									addPageToast(c, "导出 Word 失败："+err.Error(), components.ToastWarning)
+								}
+							}
+							if m.Item("导出 PDF 执行单…").Chosen() && ld.Parsed != nil {
+								a.startDocumentPDFExport(c, docTitle, "", "", a.vault.Root, ld.Parsed)
+							}
+						})
+						if docStatus != "completed" {
+							if components.Button(c, "✓ 标记实验完成", components.ButtonPrimary).Clicked() {
+								next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, "completed")
+								applyLiveSource(next)
+							}
+						} else {
+							components.Badge(c, "已完成", components.BadgeOptions{Tone: components.BadgeSuccess})
+							if components.Button(c, "重新打开执行", components.ButtonGhost).Clicked() {
+								next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, "in_progress")
+								applyLiveSource(next)
+							}
 						}
-					} else {
-						components.Badge(c, "已完成", components.BadgeOptions{Tone: components.BadgeSuccess})
-						if components.Button(c, "重新打开执行", components.ButtonGhost).Clicked() {
-							next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, "in_progress")
-							applyLiveSource(next)
-						}
-					}
+					})
 				})
 
 				if rev.SnapshotState == asterdoc.PlanSnapshotMissing {

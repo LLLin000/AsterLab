@@ -1446,8 +1446,11 @@ func (v *View) renderUnifiedDataTable(c *ui.Context, tok theme.Tokens, dark bool
 	dtMeta := fmt.Sprintf("%d 列", len(cols))
 	if strings.HasPrefix(sourceRef, "@groups") {
 		dtMeta = "已关联分组 · " + dtMeta
-	} else if strings.HasPrefix(sourceRef, "@plate") {
+	} else if strings.HasPrefix(sourceRef, "@plate") || containerRef != "" {
 		dtMeta = "已关联孔板 · " + dtMeta
+	}
+	if srcName := textValue(data, "source_name"); srcName != "" {
+		dtMeta += " · 来源 " + srcName
 	}
 	renderUnifiedModuleShell(v, c, lucide.TableProperties(), moduleID, title, dtMeta, editableDesign, func() {
 			if hasGeom && *layoutDraft == "matrix" && len(numericCols) > 1 {
@@ -1463,56 +1466,69 @@ func (v *View) renderUnifiedDataTable(c *ui.Context, tok theme.Tokens, dark bool
 					}
 				}
 			}
-			if !v.ReadOnly {
+			if !v.ReadOnly || v.OnExportTidyCSV != nil {
 				moreBtn := components.IconButton(c, lucide.Ellipsis(), "表格选项与数据源绑定", components.IconButtonCompact)
 				components.MenuButton(c, moreBtn, func(m *components.Menu) {
-					if m.Item("添加行").Chosen() {
-						next := cloneRowsSlice(authoredRows)
-						next = append(next, map[string]any{})
-						v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
-					}
-					if m.Item("添加列").Chosen() {
-						nextCols := cloneRowsSlice(cols)
-						n := len(nextCols) + 1
-						nextCols = append(nextCols, map[string]any{
-							"key":        fmt.Sprintf("c%d", n),
-							"label":      fmt.Sprintf("列 %d", n),
-							"value_kind": "number",
-						})
-						v.emitAnyModuleEdit(moduleID, map[string]any{"columns": nextCols})
-					}
-					if m.Item("从剪贴板粘贴表格数据").Chosen() {
-						clip := c.Services().ReadClipboard()
-						if strings.TrimSpace(clip) != "" {
-							v.applyClipboardToDataTableAt(moduleID, cols, len(authoredRows), 0, 0, clip)
-							// Also flush parsed cells into inline rows
-							v.flushTableCellsToSource(moduleID, cols, authoredRows)
+					if !v.ReadOnly {
+						if m.Item("添加行").Chosen() {
+							next := cloneRowsSlice(authoredRows)
+							next = append(next, map[string]any{})
+							v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
 						}
-					}
-					m.Separator()
-					if hasGeom {
-						lbl := map[bool]string{true: "切换为普通列表", false: "切换为孔板矩阵视图"}[*layoutDraft == "matrix"]
-						if m.Item(lbl).Chosen() {
-							nextLayout := map[bool]string{true: "rows", false: "matrix"}[*layoutDraft == "matrix"]
-							*layoutDraft = nextLayout
-							v.emitAnyModuleEdit(moduleID, map[string]any{"layout": nextLayout})
+						if m.Item("添加列").Chosen() {
+							nextCols := cloneRowsSlice(cols)
+							n := len(nextCols) + 1
+							nextCols = append(nextCols, map[string]any{
+								"key":        fmt.Sprintf("c%d", n),
+								"label":      fmt.Sprintf("列 %d", n),
+								"value_kind": "number",
+							})
+							v.emitAnyModuleEdit(moduleID, map[string]any{"columns": nextCols})
 						}
-					}
-					m.Separator()
-					if m.Item("行来源：自由表格").Checked(sourceRef == "").Chosen() {
-						v.emitAnyModuleEdit(moduleID, map[string]any{"source_ref": ""})
-					}
-					if m.Item("行来源：关联实验分组").Checked(strings.HasPrefix(sourceRef, "@groups")).Chosen() {
-						nextRows := cloneRowsSlice(authoredRows)
-						if v.Doc != nil && len(nextRows) == 0 {
-							for _, g := range v.Doc.GroupList() {
-								nextRows = append(nextRows, map[string]any{"group": firstNonEmpty(g.Name, g.ID)})
+						if m.Item("从剪贴板粘贴表格数据").Chosen() {
+							clip := c.Services().ReadClipboard()
+							if strings.TrimSpace(clip) != "" {
+								v.applyClipboardToDataTableAt(moduleID, cols, len(authoredRows), 0, 0, clip)
+								// Also flush parsed cells into inline rows
+								v.flushTableCellsToSource(moduleID, cols, authoredRows)
 							}
 						}
-						v.emitAnyModuleEdit(moduleID, map[string]any{"source_ref": "@groups", "rows": nextRows})
+						m.Separator()
+						if hasGeom {
+							lbl := map[bool]string{true: "切换为普通列表", false: "切换为孔板矩阵视图"}[*layoutDraft == "matrix"]
+							if m.Item(lbl).Chosen() {
+								nextLayout := map[bool]string{true: "rows", false: "matrix"}[*layoutDraft == "matrix"]
+								*layoutDraft = nextLayout
+								v.emitAnyModuleEdit(moduleID, map[string]any{"layout": nextLayout})
+							}
+						}
+						m.Separator()
+						if m.Item("行来源：自由表格").Checked(sourceRef == "").Chosen() {
+							v.emitAnyModuleEdit(moduleID, map[string]any{"source_ref": ""})
+						}
+						if m.Item("行来源：关联实验分组").Checked(strings.HasPrefix(sourceRef, "@groups")).Chosen() {
+							nextRows := cloneRowsSlice(authoredRows)
+							if v.Doc != nil && len(nextRows) == 0 {
+								for _, g := range v.Doc.GroupList() {
+									nextRows = append(nextRows, map[string]any{"group": firstNonEmpty(g.Name, g.ID)})
+								}
+							}
+							v.emitAnyModuleEdit(moduleID, map[string]any{"source_ref": "@groups", "rows": nextRows})
+						}
+						if pl != nil && m.Item("行来源：关联孔板孔位").Checked(strings.HasPrefix(sourceRef, "@plate")).Chosen() {
+							v.emitAnyModuleEdit(moduleID, map[string]any{"source_ref": "@plate." + pl.ID, "container_ref": pl.ID})
+						}
 					}
-					if pl != nil && m.Item("行来源：关联孔板孔位").Checked(strings.HasPrefix(sourceRef, "@plate")).Chosen() {
-						v.emitAnyModuleEdit(moduleID, map[string]any{"source_ref": "@plate." + pl.ID, "container_ref": pl.ID})
+					if (!v.ReadOnly && v.OnImportPlateMatrixFile != nil) || v.OnExportTidyCSV != nil {
+						if !v.ReadOnly {
+							m.Separator()
+						}
+						if !v.ReadOnly && v.OnImportPlateMatrixFile != nil && m.Item("导入仪器数据 (CSV / TSV / XLSX)…").Chosen() {
+							v.OnImportPlateMatrixFile(moduleID)
+						}
+						if v.OnExportTidyCSV != nil && m.Item("导出本表 Tidy CSV…").Chosen() {
+							v.OnExportTidyCSV(moduleID)
+						}
 					}
 				})
 			}
@@ -1911,7 +1927,7 @@ func (v *View) renderDataTable(c *ui.Context, data map[string]any) {
 	}
 	moduleCardFrame(v, c, lucide.Table2(), title, badge, nil, func() {
 		ui.Column(c).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
-			if interactiveRun || hasGeom {
+			if interactiveRun || hasGeom || (!v.ReadOnly && v.OnImportPlateMatrixFile != nil) || v.OnExportTidyCSV != nil {
 				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
 					if hasGeom {
 						rowVar := map[bool]components.ButtonVariant{true: components.ButtonSecondary, false: components.ButtonOutline}[*layoutDraft != "matrix"]
@@ -1960,6 +1976,16 @@ func (v *View) renderDataTable(c *ui.Context, data map[string]any) {
 						}
 					}
 					ui.Spacer(c)
+					if !v.ReadOnly && v.OnImportPlateMatrixFile != nil {
+						if iconButton(c, lucide.Upload(), "导入仪器数据", components.ButtonOutline).Clicked() {
+							v.OnImportPlateMatrixFile(moduleID)
+						}
+					}
+					if v.OnExportTidyCSV != nil {
+						if iconButton(c, lucide.Download(), "导出本表 Tidy CSV", components.ButtonOutline).Clicked() {
+							v.OnExportTidyCSV(moduleID)
+						}
+					}
 					if interactiveRun {
 						if st := v.TableSubmitStatus[moduleID]; st != "" {
 							ui.Row(c.Key("tbl-status:" + moduleID)).AlignItems(ui.Center).Children(func() {

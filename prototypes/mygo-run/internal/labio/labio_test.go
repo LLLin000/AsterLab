@@ -98,29 +98,89 @@ func TestImportPlateMatrixMinimalXLSX(t *testing.T) {
 func TestExportTidyCSV(t *testing.T) {
 	obs := []TidyObservation{
 		{
-			Experiment: "20261126_CCK8筛选",
-			Group:      "Control, DMSO",
-			Role:       "control",
-			Timepoint:  "24h",
-			Replicate:  1,
-			Well:       "A1",
-			SampleID:   "s-1",
-			Metric:     "OD450",
-			Value:      0.8125,
-			Unit:       "AU",
-			Extra:      map[string]string{"passage": "P4", "operator": "Lin"},
+			Experiment:    "20261126_CCK8筛选",
+			TableID:       "dt-1",
+			PlateID:       "plate-1",
+			Group:         "Control, DMSO",
+			Role:          "control",
+			BioReplicate:  1,
+			TechReplicate: 1,
+			Timepoint:     "24h",
+			Well:          "A1",
+			SampleID:      "s-1",
+			Metric:        "OD450",
+			Value:         0.8125,
+			ValueStatus:   "ok",
+			Unit:          "AU",
+			DataKind:      "raw",
+			Extra:         map[string]string{"passage": "P4", "operator": "Lin"},
 		},
 		{
-			Experiment: "20261126_CCK8筛选",
-			Group:      "Drug-10uM",
-			Role:       "treatment",
-			Timepoint:  "24h",
-			Replicate:  2,
-			Well:       "B4",
-			Metric:     "OD450",
-			Missing:    true,
-			Unit:       "AU",
-			Extra:      map[string]string{"passage": "P4"},
+			Experiment:    "20261126_CCK8筛选",
+			TableID:       "dt-1",
+			PlateID:       "plate-1",
+			Group:         "Drug-10uM",
+			Role:          "treatment",
+			BioReplicate:  2,
+			TechReplicate: 1,
+			Timepoint:     "24h",
+			Well:          "B4",
+			Metric:        "OD450",
+			Missing:       true,
+			ValueStatus:   "missing",
+			Unit:          "AU",
+			DataKind:      "raw",
+			Extra:         map[string]string{"passage": "P4"},
+		},
+		{
+			Experiment:    "20261126_CCK8筛选",
+			TableID:       "dt-1",
+			PlateID:       "plate-1",
+			Group:         "Blank",
+			Role:          "blank",
+			Timepoint:     "24h",
+			Well:          "H1",
+			Metric:        "OD450",
+			Value:         0,
+			ValueStatus:   "zero",
+			Unit:          "AU",
+			DataKind:      "raw",
+		},
+		{
+			Experiment:    "20261126_CCK8筛选",
+			TableID:       "dt-1",
+			PlateID:       "plate-1",
+			Group:         "Drug-10uM",
+			Role:          "treatment",
+			BioReplicate:  2,
+			TechReplicate: 2,
+			Timepoint:     "24h",
+			Well:          "B5",
+			Metric:        "OD450",
+			Missing:       true,
+			RawValue:      "OVRFLW",
+			ValueStatus:   "overflow",
+			Unit:          "AU",
+			DataKind:      "raw",
+			Excluded:      true,
+			ExcludeReason: "bubble",
+		},
+		{
+			Experiment:    "20261126_CCK8筛选",
+			TableID:       "dt-1",
+			PlateID:       "plate-1",
+			Group:         "Control, DMSO",
+			Role:          "control",
+			BioReplicate:  1,
+			TechReplicate: 1,
+			Timepoint:     "24h",
+			Well:          "A1",
+			SampleID:      "s-1",
+			Metric:        "Viability",
+			Value:         100,
+			ValueStatus:   "ok",
+			Unit:          "%",
+			DataKind:      "derived",
 		},
 	}
 
@@ -136,18 +196,74 @@ func TestExportTidyCSV(t *testing.T) {
 	if err != nil {
 		t.Fatalf("re-parse tidy CSV failed: %v", err)
 	}
-	if len(records) != 3 {
-		t.Fatalf("expected 3 rows (header + 2 obs), got %d", len(records))
+	if len(records) != 6 {
+		t.Fatalf("expected 6 rows (header + 5 obs), got %d", len(records))
 	}
-	// Extra columns sorted alphabetically: operator, passage
-	if records[0][10] != "operator" || records[0][11] != "passage" {
-		t.Fatalf("unexpected sorted extra headers: %v", records[0])
+	hdr := records[0]
+	colIdx := map[string]int{}
+	for i, h := range hdr {
+		colIdx[h] = i
 	}
-	if records[1][1] != "Control, DMSO" || records[1][8] != "0.812" && records[1][8] != "0.813" {
+	for _, req := range []string{
+		"experiment", "table_id", "plate_id", "sample_id", "well", "group", "role",
+		"bio_replicate", "tech_replicate", "timepoint", "metric", "value",
+		"value_status", "unit", "data_kind", "excluded", "exclude_reason",
+		"operator", "passage",
+	} {
+		if _, ok := colIdx[req]; !ok {
+			t.Fatalf("missing expected header %q in %v", req, hdr)
+		}
+	}
+	// Extra columns sorted alphabetically after standard columns
+	if hdr[len(hdr)-2] != "operator" || hdr[len(hdr)-1] != "passage" {
+		t.Fatalf("unexpected sorted extra headers: %v", hdr)
+	}
+	if records[1][colIdx["group"]] != "Control, DMSO" || (records[1][colIdx["value"]] != "0.812" && records[1][colIdx["value"]] != "0.813") || records[1][colIdx["value_status"]] != "ok" {
 		t.Fatalf("unexpected row 1 values: %v", records[1])
 	}
-	if records[2][8] != "NA" {
-		t.Fatalf("expected NA for missing value, got %q", records[2][8])
+	if records[2][colIdx["value"]] != "NA" || records[2][colIdx["value_status"]] != "missing" {
+		t.Fatalf("expected NA/missing for row 2, got %v", records[2])
+	}
+	if records[3][colIdx["value"]] != "0.000" || records[3][colIdx["value_status"]] != "zero" {
+		t.Fatalf("expected 0.000/zero for row 3, got %v", records[3])
+	}
+	if records[4][colIdx["value"]] != "OVRFLW" || records[4][colIdx["value_status"]] != "overflow" || records[4][colIdx["excluded"]] != "true" || records[4][colIdx["exclude_reason"]] != "bubble" {
+		t.Fatalf("expected OVRFLW/overflow/excluded for row 4, got %v", records[4])
+	}
+	if records[5][colIdx["data_kind"]] != "derived" {
+		t.Fatalf("expected derived data_kind for row 5, got %v", records[5])
+	}
+}
+
+func TestImportPlateMatrixMultiMetricAndPreview(t *testing.T) {
+	longCSV := strings.Join([]string{
+		"Well,SampleID,Group,Timepoint,Bio_Replicate,Tech_Replicate,OD450,OD600",
+		"A1,S1,Ctrl,0h,1,1,0.120,0.040",
+		"A1,S1,Ctrl,24h,1,1,0,0.041",
+		"A2,S1,Ctrl,24h,1,2,OVRFLW,NA",
+	}, "\n")
+	res, err := ImportPlateMatrix([]byte(longCSV))
+	if err != nil {
+		t.Fatalf("ImportPlateMatrix multi-metric failed: %v", err)
+	}
+	if len(res.MetricColumns) != 2 || res.MetricColumns[0] != "OD450" || res.MetricColumns[1] != "OD600" {
+		t.Fatalf("unexpected metric columns: %v", res.MetricColumns)
+	}
+	if len(res.Ordered) != 3 {
+		t.Fatalf("expected 3 ordered rows (multi-timepoint A1 preserved), got %d", len(res.Ordered))
+	}
+	if res.Ordered[1].Timepoint != "24h" || res.Ordered[1].BioReplicate != 1 || res.Ordered[1].TechReplicate != 1 {
+		t.Fatalf("unexpected row 1 metadata: %+v", res.Ordered[1])
+	}
+	if res.Ordered[2].MetricValues["OD450"] != nil || res.Ordered[2].MetricRaws["OD450"] != "OVRFLW" {
+		t.Fatalf("expected OVRFLW preserved on OD450, got %+v", res.Ordered[2])
+	}
+	prev := SummarizePlateImport(res)
+	if prev.RowCount != 3 || prev.WellCount != 2 || prev.ZeroCount != 1 || prev.OverflowCount != 1 || prev.MissingCount != 1 {
+		t.Fatalf("unexpected preview summary: %+v", prev)
+	}
+	if !prev.HasGroup || !prev.HasTimepoint || !prev.HasReplicate || !prev.HasSampleID {
+		t.Fatalf("expected all metadata flags true in preview: %+v", prev)
 	}
 }
 

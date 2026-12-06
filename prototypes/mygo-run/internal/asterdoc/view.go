@@ -116,7 +116,9 @@ type View struct {
 	OnPickAttachmentFile  func(stepID, blockID string)
 	OnPickAttachmentForWell func(stepID, blockID, wellID string)
 	OnAttachFilesForWell    func(stepID, blockID, wellID string, paths []string)
-	OnSavePlateExport     func(defaultName, format string, data []byte) error
+	OnSavePlateExport       func(defaultName, format string, data []byte) error
+	OnImportPlateMatrixFile func(targetTableID string)
+	OnExportTidyCSV         func(onlyTableID string)
 	OnCopyImage          func(pngBytes []byte) error
 	OnLocatePantryCode      func(code string)
 	OnSlashInsert           func(stepID string, afterIndex int, block map[string]any)
@@ -808,6 +810,15 @@ func (v *View) renderUnifiedLiveDocument(c *ui.Context) {
 								}
 							}
 							menu.Separator()
+							if m.Kind == "data_table" && (v.OnImportPlateMatrixFile != nil || v.OnExportTidyCSV != nil) {
+								if !v.ReadOnly && v.OnImportPlateMatrixFile != nil && menu.Item("导入仪器数据 (CSV / TSV / XLSX)…").Chosen() {
+									v.OnImportPlateMatrixFile(m.ID)
+								}
+								if v.OnExportTidyCSV != nil && menu.Item("导出本表 Tidy CSV…").Chosen() {
+									v.OnExportTidyCSV(m.ID)
+								}
+								menu.Separator()
+							}
 							if menu.Item("删除模块").Chosen() && v.OnChange != nil {
 								if next, err := RemoveTopLevelModuleInSource(v.Doc.Source, m.ID); err == nil {
 									v.OnChange(next)

@@ -64,7 +64,8 @@
         {"name": "roles", "type": "object", "description": "孔位到角色（sample/blank/vehicle/positive_control/negative_control/standard/ntc）"},
         {"name": "factors", "type": "object", "description": "正交实验因子标注映射（因子维度名 -> 孔位 -> 因子水平，如 靶点基因、加药浓度）"},
         {"name": "layers", "type": "object", "description": "统一多维属性图层映射（图层名 -> 孔位 -> 标注值），与 groups/factors 兼容共生"},
-        {"name": "excluded_wells", "type": "string[]", "description": "可选异常或排空孔位坐标列表"}
+        {"name": "excluded_wells", "type": "string[]", "description": "可选异常或排空孔位坐标列表"},
+        {"name": "exclude_reasons", "type": "object", "description": "可选异常孔位排除原因映射（孔位 -> 原因）"}
       ],
       "outputs": [
         {"name": "rows", "type": "int", "origin": "view"},
@@ -246,7 +247,12 @@
         {"name": "container_ref", "type": "reference", "target": "plate"},
         {"name": "layout", "type": "enum", "values": ["rows", "matrix"], "description": "表格呈现布局：按行列表 rows 或二维孔板矩阵 matrix"},
         {"name": "columns", "type": "object-list", "required": true, "description": "列定义对象数组：{key, label, value_kind(text|number|categorical|formula), unit?(UCUM单位), options?(categorical枚举选项数组), formula?(仅formula必填), min?(number), max?(number)}"},
-        {"name": "rows", "type": "object-list", "description": "数据行对象数组（设计预填或运行实测直接原地写入）"}
+        {"name": "rows", "type": "object-list", "description": "数据行对象数组（设计预填或运行实测直接原地写入）"},
+        {"name": "source_asset", "type": "string", "description": "归档至 Vault assets/ 的原始仪器文件相对路径"},
+        {"name": "source_name", "type": "string", "description": "原始仪器文件名"},
+        {"name": "source_sha256", "type": "string", "description": "原始仪器文件 SHA-256 校验摘要"},
+        {"name": "imported_at", "type": "string", "description": "导入归档时间戳 (RFC3339)"},
+        {"name": "instrument", "type": "string", "description": "可选仪器型号或读数来源标识"}
       ],
       "outputs": [
         {"name": "table_view", "type": "object", "origin": "view"}

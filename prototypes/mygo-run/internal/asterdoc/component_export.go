@@ -1099,6 +1099,15 @@ func (v *View) buildComponentShareMenu(c *ui.Context, m *asterMenu, kind string,
 			c.AddToast(ui.Toast{Title: "已复制组件 Markdown", Type: components.ToastSuccess})
 		}
 	}
+	if kind == "data_table" && (v.OnImportPlateMatrixFile != nil || v.OnExportTidyCSV != nil) {
+		m.Separator()
+		if !v.ReadOnly && v.OnImportPlateMatrixFile != nil && m.Item("导入仪器数据 (CSV / TSV / XLSX)…").Chosen() {
+			v.OnImportPlateMatrixFile(moduleID)
+		}
+		if v.OnExportTidyCSV != nil && m.Item("导出本表 Tidy CSV…").Chosen() {
+			v.OnExportTidyCSV(moduleID)
+		}
+	}
 	if v.OnSavePlateExport != nil {
 		m.Separator()
 		if m.Item("导出单张 PNG...").Chosen() {
