@@ -266,11 +266,14 @@ type app struct {
 	newExpTplQuery   string
 	newExpErr        string
 	newExpNudgeSeq   int
-	lastVaultSig          string
-	lastPantrySig         string
-	prevActiveTabKind     shell.TabKind
-	prevActiveFilePath    string
-	writebackBoundFromTab bool
+	lastVaultSig            string
+	lastPantrySig           string
+	prevActiveTabKind       shell.TabKind
+	prevActiveFilePath      string
+	writebackBoundFromTab   bool
+	lastWorkbenchSourceKind shell.TabKind
+	lastWorkbenchSourceFile string
+	docSelectedStep         map[string]string
 
 	mobileState      mobileLifecycleState
 	mobileMemWarnOff func()
@@ -4725,6 +4728,9 @@ func (a *app) newToolsWorkspace() *tools.Workspace {
 		ListWritebackTargets: func() []tools.WritebackDocOption {
 			return a.listWritebackTargets()
 		},
+		LookupWritebackDocHash: func(docPath string) string {
+			return a.lookupWritebackDocHash(docPath)
+		},
 		WritebackToTarget: func(target tools.ToolWritebackTarget, preview tools.WritebackPreview) error {
 			return a.writebackToTarget(target, preview)
 		},
@@ -5069,6 +5075,11 @@ func main() {
 		OnSelectOutlineStep: func(stepID string) {
 			a.designSelected = stepID
 			a.scrollToStepID = stepID
+			if a.shell != nil {
+				if tab := a.shell.ActiveTab(); tab != nil && tab.Kind == shell.TabFile && tab.FilePath != "" {
+					a.setDocSelectedStep(tab.FilePath, stepID)
+				}
+			}
 		},
 		OnLocatePantry: func(itemID string) {
 			if a.tools == nil {

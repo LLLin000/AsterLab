@@ -41,10 +41,13 @@ const (
 // ToolWritebackTarget binds an explicit experiment document target (never inferred
 // from the currently active UI tab) when writing tool outputs back to an experiment.
 type ToolWritebackTarget struct {
-	DocumentPath string `json:"documentPath"`
-	StepID       string `json:"stepId,omitempty"`
-	AnchorID     string `json:"anchorId,omitempty"`
-	Mode         string `json:"mode,omitempty"` // "insert" | "update"
+	DocumentPath    string `json:"documentPath"`
+	StepID          string `json:"stepId,omitempty"`
+	AnchorID        string `json:"anchorId,omitempty"`
+	Mode            string `json:"mode,omitempty"` // "insert" | "update"
+	ExpectedDocHash string `json:"expectedDocHash,omitempty"`
+	TargetKind      string `json:"targetKind,omitempty"`
+	TargetSchema    int    `json:"targetSchema,omitempty"`
 }
 
 type WritebackPayloadKind string
@@ -72,6 +75,7 @@ type WritebackStepOption struct {
 type WritebackDocOption struct {
 	RelPath string
 	Title   string
+	DocHash string
 	Steps   []WritebackStepOption
 }
 
@@ -122,8 +126,9 @@ type Callbacks struct {
 	LinkedDocsForPantry  func(codes ...string) []LinkedDocRef
 	LinkedDocsForCage    func(codes ...string) []LinkedDocRef
 	OnOpenLinkedDoc      func(relPath, title string)
-	WritebackToTarget    func(target ToolWritebackTarget, preview WritebackPreview) error
-	ListWritebackTargets func() []WritebackDocOption
+	WritebackToTarget      func(target ToolWritebackTarget, preview WritebackPreview) error
+	ListWritebackTargets   func() []WritebackDocOption
+	LookupWritebackDocHash func(docPath string) string
 }
 
 // Workspace holds editable tool drafts until an explicit handoff action.
@@ -582,6 +587,8 @@ func (w *Workspace) SetWritebackTarget(target ToolWritebackTarget) {
 	target.StepID = strings.TrimSpace(target.StepID)
 	target.AnchorID = strings.TrimSpace(target.AnchorID)
 	target.Mode = normalizeWritebackMode(target.Mode)
+	target.ExpectedDocHash = strings.TrimSpace(target.ExpectedDocHash)
+	target.TargetKind = strings.TrimSpace(target.TargetKind)
 	w.WritebackTarget = target
 	w.WritebackErr = ""
 }
@@ -691,16 +698,76 @@ func (w *Workspace) PrepareBenchBlockWriteback(label string, block map[string]an
 	return preview, nil
 }
 
+func (w *Workspace) lookupTargetDocHash(docPath string) string {
+	if w == nil {
+		return ""
+	}
+	docPath = strings.TrimSpace(docPath)
+	if docPath == "" {
+		return ""
+	}
+	if w.Callbacks.LookupWritebackDocHash != nil {
+		return strings.TrimSpace(w.Callbacks.LookupWritebackDocHash(docPath))
+	}
+	if w.Callbacks.ListWritebackTargets != nil {
+		for _, d := range w.Callbacks.ListWritebackTargets() {
+			if d.RelPath == docPath {
+				return strings.TrimSpace(d.DocHash)
+			}
+		}
+	}
+	return ""
+}
+
+// ReloadWritebackTargetHash refreshes ExpectedDocHash from the current live target document
+// and clears any previous writeback conflict error so the user can retry safely.
+func (w *Workspace) ReloadWritebackTargetHash() bool {
+	if w == nil {
+		return false
+	}
+	docPath := strings.TrimSpace(w.WritebackTarget.DocumentPath)
+	if docPath == "" && w.PendingWriteback != nil {
+		docPath = strings.TrimSpace(w.PendingWriteback.Target.DocumentPath)
+	}
+	if docPath == "" {
+		return false
+	}
+	nextHash := w.lookupTargetDocHash(docPath)
+	if nextHash == "" {
+		return false
+	}
+	w.WritebackTarget.ExpectedDocHash = nextHash
+	if w.PendingWriteback != nil {
+		w.PendingWriteback.Target.ExpectedDocHash = nextHash
+	}
+	w.WritebackErr = ""
+	w.Error = ""
+	return true
+}
+
 // SelectWritebackTargetDoc binds/retargets the pending writeback preview to docPath + step/anchor/mode.
 func (w *Workspace) SelectWritebackTargetDoc(docPath, stepID, anchorID, mode string) {
 	if w == nil {
 		return
 	}
+	prev := w.WritebackTarget
+	normDoc := strings.TrimSpace(docPath)
+	normAnchor := strings.TrimSpace(anchorID)
 	target := ToolWritebackTarget{
-		DocumentPath: strings.TrimSpace(docPath),
+		DocumentPath: normDoc,
 		StepID:       strings.TrimSpace(stepID),
-		AnchorID:     strings.TrimSpace(anchorID),
+		AnchorID:     normAnchor,
 		Mode:         normalizeWritebackMode(mode),
+	}
+	if normDoc != "" && normDoc == prev.DocumentPath {
+		target.ExpectedDocHash = prev.ExpectedDocHash
+		if normAnchor == prev.AnchorID {
+			target.TargetKind = prev.TargetKind
+			target.TargetSchema = prev.TargetSchema
+		}
+	}
+	if target.ExpectedDocHash == "" && normDoc != "" {
+		target.ExpectedDocHash = w.lookupTargetDocHash(normDoc)
 	}
 	w.WritebackTarget = target
 	w.WritebackErr = ""
@@ -769,6 +836,9 @@ func (w *Workspace) ConfirmWriteback() error {
 
 	if p.PayloadKind == WritebackPayloadPlate && w.activePlateAssignedCount() > 0 {
 		_, _ = w.SaveCurrentPlateToHistory()
+	}
+	if w.WritebackTarget.DocumentPath == target.DocumentPath {
+		w.WritebackTarget.ExpectedDocHash = w.lookupTargetDocHash(target.DocumentPath)
 	}
 	w.PendingWriteback = nil
 	w.WritebackConfirmOpen = false
@@ -1049,8 +1119,14 @@ func (w *Workspace) renderWritebackConfirmDialog(c *ui.Context, tok theme.Tokens
 
 				if w.WritebackErr != "" {
 					ui.Row(c).FillWidth().Padding(float32(tok.Spacing8), float32(tok.Spacing12)).
-						Radius(float32(tok.ControlRadius)).Background(tok.DangerBg).Border(1, tok.Danger).Children(func() {
-						ui.Text(c, w.WritebackErr).FontSize(float32(tok.TextMeta)).TextColor(tok.DangerText)
+						Radius(float32(tok.ControlRadius)).Background(tok.DangerBg).Border(1, tok.Danger).
+						AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+						ui.Text(c, w.WritebackErr).FontSize(float32(tok.TextMeta)).TextColor(tok.DangerText).Grow(1).MinWidth(0)
+						if preview.Target.DocumentPath != "" && (w.Callbacks.LookupWritebackDocHash != nil || w.Callbacks.ListWritebackTargets != nil) {
+							if components.Button(c, "重新加载目标", components.ButtonSecondary).Clicked() {
+								w.ReloadWritebackTargetHash()
+							}
+						}
 					})
 				}
 

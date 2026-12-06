@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"asterlab-mygo-prototype/internal/astercmd"
 	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/shell"
 	"asterlab-mygo-prototype/internal/theme"
@@ -36,6 +37,13 @@ func newWiredV1HomeIntegrationApp(t *testing.T, vRoot string) (*app, *shell.Shel
 	}
 	sh.OnOpenIntent = func(intent shell.OpenExperimentIntent) {
 		a.openVaultIntentInActivePane(intent)
+	}
+	sh.OnSelectOutlineStep = func(stepID string) {
+		a.designSelected = stepID
+		a.scrollToStepID = stepID
+		if tab := sh.ActiveTab(); tab != nil && tab.Kind == shell.TabFile && tab.FilePath != "" {
+			a.setDocSelectedStep(tab.FilePath, stepID)
+		}
 	}
 	sh.OnVaultRename = func(relPath, newName string) {
 		if a.vault == nil {
@@ -466,5 +474,718 @@ func TestV1HomeIntegrationWorkbenchRoutingDraftsAndWriteback(t *testing.T) {
 	}
 	if !hasPlate {
 		t.Fatalf("expected plate block inserted into %q, got:\n%s", stepID, string(afterPlateBytes))
+	}
+}
+
+func TestV1HomeIntegrationSplitPaneABWritebackIsolation(t *testing.T) {
+	vRoot := t.TempDir()
+	a, sh := newWiredV1HomeIntegrationApp(t, vRoot)
+
+	srcA := "---\nasterml: \"2.1\"\ntitle: 实验 A\nscheduled_date: \"2026-12-07\"\nstage: planned\n---\n\n```asterlab\nkind: step\nid: step-1\nschema: 1\ntitle: 01 细胞接种\n```\n\n```asterlab\nkind: step\nid: step-2\nschema: 1\ntitle: 02 加药排板\n```\n"
+	srcB := "---\nasterml: \"2.1\"\ntitle: 实验 B\nscheduled_date: \"2026-12-07\"\nstage: planned\n---\n\n```asterlab\nkind: step\nid: step-1\nschema: 1\ntitle: 01 B步骤一\n```\n\n```asterlab\nkind: step\nid: step-2\nschema: 1\ntitle: 02 B步骤二\n```\n"
+	expA, err := a.vault.CreateExperiment("ProjA", "实验 A", "2026-12-07", srcA)
+	if err != nil {
+		t.Fatalf("CreateExperiment A: %v", err)
+	}
+	expB, err := a.vault.CreateExperiment("ProjB", "实验 B", "2026-12-07", srcB)
+	if err != nil {
+		t.Fatalf("CreateExperiment B: %v", err)
+	}
+	a.refreshVaultTreeAndCalendar()
+
+	// Open A in pane 1, split pane right to open B in pane 2.
+	a.openVaultFileInActivePane(expA.RelPath, expA.Title)
+	pane1 := sh.ActivePane()
+	if pane1 == nil {
+		t.Fatal("expected pane 1")
+	}
+	tabAID := pane1.ActiveTabID
+	sh.SplitPaneWithTab(pane1.ID, shell.WorkspaceTab{
+		Kind:     shell.TabFile,
+		FilePath: expB.RelPath,
+		Title:    expB.Title,
+		Mode:     shell.ModeEdit,
+	}, "right")
+	if sh.RootPane == nil || sh.RootPane.First == nil || sh.RootPane.Second == nil {
+		t.Fatalf("expected split panes, got %+v", sh.RootPane)
+	}
+	pane1ID := sh.RootPane.First.ID
+	pane2ID := sh.RootPane.Second.ID
+	tabBID := sh.RootPane.Second.ActiveTabID
+
+	// Select step-1 in B first, then switch back to A and select step-2 in A.
+	docAInit, err := a.docStore.Open(expA.RelPath)
+	if err != nil {
+		t.Fatalf("open A: %v", err)
+	}
+	var stepA1, stepA2 string
+	for _, m := range docAInit.Parsed.Modules {
+		if m.Kind == "step" {
+			if strings.HasPrefix(m.ID, "step-1") {
+				stepA1 = m.ID
+			} else if strings.HasPrefix(m.ID, "step-2") {
+				stepA2 = m.ID
+			}
+		}
+	}
+	docBInit, err := a.docStore.Open(expB.RelPath)
+	if err != nil {
+		t.Fatalf("open B: %v", err)
+	}
+	var stepB1 string
+	for _, m := range docBInit.Parsed.Modules {
+		if m.Kind == "step" && strings.HasPrefix(m.ID, "step-1") {
+			stepB1 = m.ID
+			break
+		}
+	}
+	if stepA1 == "" || stepA2 == "" || stepB1 == "" {
+		t.Fatalf("expected instantiated step IDs, got A=(%q,%q) B=%q", stepA1, stepA2, stepB1)
+	}
+	origBBytes, err := os.ReadFile(a.vault.AbsPath(expB.RelPath))
+	if err != nil {
+		t.Fatalf("read orig B: %v", err)
+	}
+
+	sh.OnSelectOutlineStep(stepB1)
+	sh.SwitchTabInPane(pane1ID, tabAID, true)
+	sh.OnSelectOutlineStep(stepA2)
+
+	// Launch plate tool from A step 2.
+	sh.OpenWorkbench("plate", "plate-96")
+	if a.tools.WritebackTarget.DocumentPath != expA.RelPath || a.tools.WritebackTarget.StepID != stepA2 {
+		t.Fatalf("expected WritebackTarget bound to A %q, got %+v", stepA2, a.tools.WritebackTarget)
+	}
+	if a.tools.WritebackTarget.ExpectedDocHash == "" {
+		t.Fatalf("expected ExpectedDocHash captured on bind, got %+v", a.tools.WritebackTarget)
+	}
+	wbTab := sh.ActiveTab()
+	if wbTab == nil || wbTab.Kind != shell.TabWorkbench {
+		t.Fatalf("expected TabWorkbench active, got %+v", wbTab)
+	}
+
+	// Switch to B in pane 2 and mutate B's step selection (a.designSelected = stepB1).
+	sh.SwitchTabInPane(pane2ID, tabBID, true)
+	sh.OnSelectOutlineStep(stepB1)
+
+	// Return to the tool tab (must NOT overwrite bound target with B / stepB1).
+	sh.SwitchTab(wbTab.ID, true)
+	if a.tools.WritebackTarget.DocumentPath != expA.RelPath || a.tools.WritebackTarget.StepID != stepA2 {
+		t.Fatalf("returning to tool overwrote target! got %+v", a.tools.WritebackTarget)
+	}
+
+	// Annotate wells and commit writeback.
+	a.tools.SelectPlateWells([]string{"A1", "A2"})
+	if err := a.tools.AnnotateSelectedWells("处理组A"); err != nil {
+		t.Fatalf("AnnotateSelectedWells: %v", err)
+	}
+	if _, err := a.tools.PreparePlateWriteback(); err != nil {
+		t.Fatalf("PreparePlateWriteback: %v", err)
+	}
+	if err := a.tools.ConfirmWriteback(); err != nil {
+		t.Fatalf("ConfirmWriteback: %v", err)
+	}
+
+	// Verify plate written ONLY to A step-2, while A step-1 and B remain untouched.
+	afterA, err := os.ReadFile(a.vault.AbsPath(expA.RelPath))
+	if err != nil {
+		t.Fatalf("read A: %v", err)
+	}
+	docA, err := asterdoc.Parse(string(afterA))
+	if err != nil {
+		t.Fatalf("parse A: %v", err)
+	}
+	step1Plates, step2Plates := 0, 0
+	for _, m := range docA.Modules {
+		if m.Kind != "step" {
+			continue
+		}
+		rawBlocks, _ := m.Data["blocks"].([]any)
+		for _, rb := range rawBlocks {
+			if bm, ok := rb.(map[string]any); ok && bm["kind"] == "plate" {
+				if m.ID == stepA1 {
+					step1Plates++
+				} else if m.ID == stepA2 {
+					step2Plates++
+				}
+			}
+		}
+	}
+	if step1Plates != 0 || step2Plates != 1 {
+		t.Fatalf("expected plate ONLY in A %q (step1=%d, step2=%d):\n%s", stepA2, step1Plates, step2Plates, string(afterA))
+	}
+	afterB, err := os.ReadFile(a.vault.AbsPath(expB.RelPath))
+	if err != nil {
+		t.Fatalf("read B: %v", err)
+	}
+	if string(afterB) != string(origBBytes) {
+		t.Fatalf("expected B to remain untouched, got:\n%s", string(afterB))
+	}
+}
+
+func TestV1HomeIntegrationVaultSwitchWritebackIsolation(t *testing.T) {
+	vRoot1 := t.TempDir()
+	vRoot2 := t.TempDir()
+	a, sh := newWiredV1HomeIntegrationApp(t, vRoot1)
+
+	srcA := "---\nasterml: \"2.1\"\ntitle: Vault1 实验\nscheduled_date: \"2026-12-07\"\nstage: planned\n---\n\n```asterlab\nkind: step\nid: step-2\nschema: 1\ntitle: 02 步骤\n```\n"
+	expA, err := a.vault.CreateExperiment("Proj1", "Vault1 实验", "2026-12-07", srcA)
+	if err != nil {
+		t.Fatalf("CreateExperiment: %v", err)
+	}
+	a.refreshVaultTreeAndCalendar()
+	origV1, err := os.ReadFile(a.vault.AbsPath(expA.RelPath))
+	if err != nil {
+		t.Fatalf("read orig vault1 file: %v", err)
+	}
+	ldV1, err := a.docStore.Open(expA.RelPath)
+	if err != nil {
+		t.Fatalf("open vault1 doc: %v", err)
+	}
+	stepV1 := ldV1.Parsed.Modules[0].ID
+
+	a.openVaultIntentInActivePane(shell.OpenExperimentIntent{
+		FilePath: expA.RelPath,
+		Title:    expA.Title,
+		StepID:   stepV1,
+		Mode:     shell.OpenModeEdit,
+	})
+	sh.OpenWorkbench("plate", "plate-96")
+	a.tools.SelectPlateWells([]string{"B1"})
+	if err := a.tools.AnnotateSelectedWells("Vault1组"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.tools.PreparePlateWriteback(); err != nil {
+		t.Fatal(err)
+	}
+	if !a.tools.HasExplicitWritebackTarget() || a.tools.PendingWriteback == nil || !a.tools.WritebackConfirmOpen {
+		t.Fatalf("expected bound target and pending writeback before vault switch")
+	}
+
+	// Switch to Vault 2 -> must wipe WritebackTarget, PendingWriteback, and step selection.
+	if err := a.switchVaultRootErr(vRoot2); err != nil {
+		t.Fatalf("switchVaultRootErr(vRoot2): %v", err)
+	}
+	if a.tools.HasExplicitWritebackTarget() || a.tools.PendingWriteback != nil || a.tools.WritebackConfirmOpen {
+		t.Fatalf("expected WritebackTarget & PendingWriteback cleared on vault switch, target=%+v pending=%+v", a.tools.WritebackTarget, a.tools.PendingWriteback)
+	}
+	if a.designSelected != "" || a.writebackBoundFromTab {
+		t.Fatalf("expected designSelected & writebackBoundFromTab cleared, got sel=%q bound=%v", a.designSelected, a.writebackBoundFromTab)
+	}
+	if err := a.tools.ConfirmWriteback(); err == nil {
+		t.Fatal("expected ConfirmWriteback after vault switch to fail with no pending writeback")
+	}
+	afterV1, err := os.ReadFile(vRoot1 + "/" + expA.RelPath)
+	if err != nil {
+		t.Fatalf("read vault1 file: %v", err)
+	}
+	if string(afterV1) != string(origV1) {
+		t.Fatalf("vault1 file should remain untouched after vault switch, got:\n%s", string(afterV1))
+	}
+}
+
+func TestV1HomeIntegrationTargetFileClosedHandling(t *testing.T) {
+	vRoot := t.TempDir()
+	a, sh := newWiredV1HomeIntegrationApp(t, vRoot)
+
+	srcA := "---\nasterml: \"2.1\"\ntitle: 将被关闭的实验\nscheduled_date: \"2026-12-07\"\nstage: planned\n---\n\n```asterlab\nkind: step\nid: step-1\nschema: 1\ntitle: 01 步骤\n```\n"
+	expA, err := a.vault.CreateExperiment("ProjA", "将被关闭的实验", "2026-12-07", srcA)
+	if err != nil {
+		t.Fatalf("CreateExperiment: %v", err)
+	}
+	a.refreshVaultTreeAndCalendar()
+	origA, err := os.ReadFile(a.vault.AbsPath(expA.RelPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a.openVaultFileInActivePane(expA.RelPath, expA.Title)
+	pane := sh.ActivePane()
+	if pane == nil {
+		t.Fatal("expected active pane")
+	}
+	tabAID := pane.ActiveTabID
+	sh.OpenWorkbench("plate", "plate-96")
+	if !a.tools.HasExplicitWritebackTarget() || a.tools.WritebackTarget.DocumentPath != expA.RelPath {
+		t.Fatalf("expected WritebackTarget bound to %q, got %+v", expA.RelPath, a.tools.WritebackTarget)
+	}
+	wbTab := sh.ActiveTab()
+	if _, err := a.tools.PreparePlateWriteback(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Close A's tab while Workbench is open -> clears tab-bound WritebackTarget and PendingWriteback,
+	// and must NOT re-bind to the closed file A.
+	sh.CloseTab(tabAID)
+	if a.tools.HasExplicitWritebackTarget() || a.tools.PendingWriteback != nil {
+		t.Fatalf("expected WritebackTarget & PendingWriteback cleared when target file closed, got target=%+v pending=%+v", a.tools.WritebackTarget, a.tools.PendingWriteback)
+	}
+
+	// Re-focusing Workbench and trying to prepare+confirm writeback must refuse silent write without target doc.
+	sh.SwitchTab(wbTab.ID, true)
+	if a.tools.HasExplicitWritebackTarget() {
+		t.Fatalf("must not re-bind closed file %q, got %+v", expA.RelPath, a.tools.WritebackTarget)
+	}
+	if _, err := a.tools.PreparePlateWriteback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.tools.ConfirmWriteback(); err == nil {
+		t.Fatal("expected ConfirmWriteback without open target doc to fail cleanly")
+	}
+	afterA, err := os.ReadFile(a.vault.AbsPath(expA.RelPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(afterA) != string(origA) {
+		t.Fatalf("closed target file must not be modified, got:\n%s", string(afterA))
+	}
+}
+
+func TestV1HomeIntegrationTargetStepDeletedAndAnchorMissingRejection(t *testing.T) {
+	vRoot := t.TempDir()
+	a, _ := newWiredV1HomeIntegrationApp(t, vRoot)
+
+	src := `---
+asterml: "2.1"
+title: 锚点与步骤校验实验
+scheduled_date: "2026-12-07"
+stage: planned
+---
+
+` + "```asterlab" + `
+kind: step
+id: step-1
+schema: 1
+title: 01 配液步骤
+blocks:
+  - kind: prose
+    id: blk-first
+    schema: 1
+    body: 第一段说明
+  - kind: param_table
+    id: blk-second
+    schema: 1
+    title: 原参数表
+    rows:
+      - key: temp
+        label: 温度
+        value: 37
+        unit: Cel
+` + "```" + `
+
+` + "```asterlab" + `
+kind: step
+id: step-2
+schema: 1
+title: 02 孵育步骤
+blocks:
+  - kind: timer
+    id: blk-other-step
+    schema: 1
+    title: 孵育计时
+    mode: countdown
+    duration:
+      value: 10
+      unit: min
+` + "```" + `
+`
+	exp, err := a.vault.CreateExperiment("ProjA", "锚点与步骤校验实验", "2026-12-07", src)
+	if err != nil {
+		t.Fatalf("CreateExperiment: %v", err)
+	}
+	a.refreshVaultTreeAndCalendar()
+	ldInit, err := a.docStore.Open(exp.RelPath)
+	if err != nil {
+		t.Fatalf("open exp: %v", err)
+	}
+	if ldInit.Parsed == nil {
+		t.Fatalf("parse exp: %v", ldInit.ParseErr)
+	}
+	var step1ID, step2ID, blkFirstID, blkSecondID, blkOtherID string
+	for _, m := range ldInit.Parsed.Modules {
+		if m.Kind != "step" {
+			continue
+		}
+		if strings.HasPrefix(m.ID, "step-1") {
+			step1ID = m.ID
+		} else if strings.HasPrefix(m.ID, "step-2") {
+			step2ID = m.ID
+		}
+		if rawBlocks, ok := m.Data["blocks"].([]any); ok {
+			for _, rb := range rawBlocks {
+				if bm, ok := rb.(map[string]any); ok {
+					bid, _ := bm["id"].(string)
+					switch {
+					case strings.HasPrefix(bid, "blk-first"):
+						blkFirstID = bid
+					case strings.HasPrefix(bid, "blk-second"):
+						blkSecondID = bid
+					case strings.HasPrefix(bid, "blk-other-step"):
+						blkOtherID = bid
+					}
+				}
+			}
+		}
+	}
+	if step1ID == "" || step2ID == "" || blkFirstID == "" || blkSecondID == "" || blkOtherID == "" {
+		t.Fatalf("missing instantiated IDs: steps=(%q,%q) blks=(%q,%q,%q)", step1ID, step2ID, blkFirstID, blkSecondID, blkOtherID)
+	}
+
+	calcBlock := map[string]any{
+		"kind":  "calculator",
+		"id":    "blk-inserted-calc",
+		"title": "锚点插入计算器",
+		"mode":  "dilution",
+		"stock": map[string]any{"value": 100.0, "unit": "mg/mL"},
+		"target": map[string]any{
+			"value": 10.0,
+			"unit":  "mg/mL",
+		},
+		"final_volume": map[string]any{"value": 500.0, "unit": "uL"},
+	}
+
+	// 1. Deleted/missing target step must be rejected cleanly and retain PendingWriteback.
+	a.tools.SetWritebackTarget(tools.ToolWritebackTarget{
+		DocumentPath: exp.RelPath,
+		StepID:       "step-deleted-999",
+		Mode:         tools.WritebackModeInsert,
+	})
+	if _, err := a.tools.PrepareBenchBlockWriteback("锚点插入计算器", calcBlock); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.tools.ConfirmWriteback(); err == nil {
+		t.Fatal("expected deleted step rejection")
+	}
+	if a.tools.PendingWriteback == nil {
+		t.Fatal("expected PendingWriteback retained on step-deleted rejection")
+	}
+
+	// 2. Specified AnchorID missing in insert mode must fail cleanly (never blindly append!).
+	a.tools.SetWritebackTarget(tools.ToolWritebackTarget{
+		DocumentPath: exp.RelPath,
+		StepID:       step1ID,
+		AnchorID:     "missing-anchor-xyz",
+		Mode:         tools.WritebackModeInsert,
+	})
+	if _, err := a.tools.PrepareBenchBlockWriteback("锚点插入计算器", calcBlock); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.tools.ConfirmWriteback(); err == nil {
+		t.Fatal("expected missing AnchorID rejection in insert mode")
+	}
+	if a.tools.PendingWriteback == nil {
+		t.Fatal("expected PendingWriteback retained on AnchorID-missing rejection")
+	}
+
+	// 3. AnchorID belonging to step-2 while StepID is step-1 must fail cleanly.
+	a.tools.SetWritebackTarget(tools.ToolWritebackTarget{
+		DocumentPath: exp.RelPath,
+		StepID:       step1ID,
+		AnchorID:     blkOtherID,
+		Mode:         tools.WritebackModeInsert,
+	})
+	if _, err := a.tools.PrepareBenchBlockWriteback("锚点插入计算器", calcBlock); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.tools.ConfirmWriteback(); err == nil {
+		t.Fatal("expected cross-step AnchorID rejection")
+	}
+
+	// 4. Valid AnchorID (blk-first in step-1) inserts immediately AFTER blk-first (before blk-second).
+	a.tools.SetWritebackTarget(tools.ToolWritebackTarget{
+		DocumentPath: exp.RelPath,
+		StepID:       step1ID,
+		AnchorID:     blkFirstID,
+		Mode:         tools.WritebackModeInsert,
+	})
+	if _, err := a.tools.PrepareBenchBlockWriteback("锚点插入计算器", calcBlock); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.tools.ConfirmWriteback(); err != nil {
+		t.Fatalf("valid AnchorID insert failed: %v", err)
+	}
+	afterBytes, err := os.ReadFile(a.vault.AbsPath(exp.RelPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsedDoc, err := asterdoc.Parse(string(afterBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var step1IDs []string
+	for _, m := range parsedDoc.Modules {
+		if m.Kind == "step" && m.ID == step1ID {
+			if rawBlocks, ok := m.Data["blocks"].([]any); ok {
+				for _, rb := range rawBlocks {
+					if bm, ok := rb.(map[string]any); ok {
+						step1IDs = append(step1IDs, bm["id"].(string))
+					}
+				}
+			}
+		}
+	}
+	if len(step1IDs) != 3 || step1IDs[0] != blkFirstID || step1IDs[1] != "blk-inserted-calc" || step1IDs[2] != blkSecondID {
+		t.Fatalf("expected blk-inserted-calc immediately after %q, got order=%v", blkFirstID, step1IDs)
+	}
+
+	// 5. Update mode verifies Kind, Schema, and owning StepID match.
+	liveHash := astercmd.DocumentHash(string(afterBytes))
+	// 5a. Kind mismatch (blk-second is param_table, payload is calculator)
+	a.tools.SetWritebackTarget(tools.ToolWritebackTarget{
+		DocumentPath:    exp.RelPath,
+		StepID:          step1ID,
+		AnchorID:        blkSecondID,
+		Mode:            tools.WritebackModeUpdate,
+		ExpectedDocHash: liveHash,
+		TargetKind:      "param_table",
+		TargetSchema:    1,
+	})
+	if _, err := a.tools.PrepareBenchBlockWriteback("错类型更新", calcBlock); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.tools.ConfirmWriteback(); err == nil {
+		t.Fatal("expected Kind mismatch rejection in update mode")
+	}
+
+	// 5b. Schema mismatch (TargetSchema=2 vs actual v1)
+	calcV2 := map[string]any{
+		"kind":   "calculator",
+		"id":     "blk-inserted-calc",
+		"schema": 2,
+		"title":  "错版本更新",
+	}
+	a.tools.SetWritebackTarget(tools.ToolWritebackTarget{
+		DocumentPath:    exp.RelPath,
+		StepID:          step1ID,
+		AnchorID:        "blk-inserted-calc",
+		Mode:            tools.WritebackModeUpdate,
+		ExpectedDocHash: liveHash,
+		TargetKind:      "calculator",
+		TargetSchema:    2,
+	})
+	if _, err := a.tools.PrepareBenchBlockWriteback("错版本更新", calcV2); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.tools.ConfirmWriteback(); err == nil {
+		t.Fatal("expected Schema mismatch rejection in update mode")
+	}
+
+	// 5c. Owning StepID mismatch (blk-inserted-calc belongs to step-1, not step-2)
+	a.tools.SetWritebackTarget(tools.ToolWritebackTarget{
+		DocumentPath:    exp.RelPath,
+		StepID:          step2ID,
+		AnchorID:        "blk-inserted-calc",
+		Mode:            tools.WritebackModeUpdate,
+		ExpectedDocHash: liveHash,
+		TargetKind:      "calculator",
+		TargetSchema:    1,
+	})
+	if _, err := a.tools.PrepareBenchBlockWriteback("错步骤更新", calcBlock); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.tools.ConfirmWriteback(); err == nil {
+		t.Fatal("expected owning StepID mismatch rejection in update mode")
+	}
+}
+
+func TestV1HomeIntegrationConcurrentHashAndPlateGroupConflictRejection(t *testing.T) {
+	vRoot := t.TempDir()
+	a, sh := newWiredV1HomeIntegrationApp(t, vRoot)
+
+	src := `---
+asterml: "2.1"
+title: 并发与分组冲突测试
+scheduled_date: "2026-12-07"
+stage: planned
+---
+
+` + "```asterlab" + `
+kind: group_table
+id: groups-main
+schema: 1
+title: 实验分组
+rows:
+  - id: grp-ctrl
+    name: 对照组 (PBS)
+    role: control
+` + "```" + `
+
+` + "```asterlab" + `
+kind: step
+id: step-1
+schema: 1
+title: 01 排板步骤
+blocks:
+  - kind: plate
+    id: plate-target
+    schema: 1
+    title: 原孔板
+    format: 96
+    groups:
+      grp-ctrl: ["A1"]
+` + "```" + `
+`
+	exp, err := a.vault.CreateExperiment("ProjA", "并发与分组冲突测试", "2026-12-07", src)
+	if err != nil {
+		t.Fatalf("CreateExperiment: %v", err)
+	}
+	a.refreshVaultTreeAndCalendar()
+	origBytes, err := os.ReadFile(a.vault.AbsPath(exp.RelPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ldExp, err := a.docStore.Open(exp.RelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var targetStepID, targetPlateID string
+	for _, m := range ldExp.Parsed.Modules {
+		if m.Kind == "step" && strings.HasPrefix(m.ID, "step-1") {
+			targetStepID = m.ID
+			if rawBlocks, ok := m.Data["blocks"].([]any); ok {
+				for _, rb := range rawBlocks {
+					if bm, ok := rb.(map[string]any); ok && bm["kind"] == "plate" {
+						targetPlateID, _ = bm["id"].(string)
+					}
+				}
+			}
+		}
+	}
+	if targetStepID == "" || targetPlateID == "" {
+		t.Fatalf("expected instantiated step/plate IDs, got step=%q plate=%q", targetStepID, targetPlateID)
+	}
+
+	// 1. Concurrent modification (ExpectedDocHash mismatch) in update mode.
+	origHash := astercmd.DocumentHash(string(origBytes))
+	sh.OpenWorkbench("plate", "plate-96")
+	a.tools.SelectPlateWells([]string{"A1", "A2"})
+	if err := a.tools.AnnotateSelectedWells("新增给药组"); err != nil {
+		t.Fatal(err)
+	}
+	a.tools.SetWritebackTarget(tools.ToolWritebackTarget{
+		DocumentPath:    exp.RelPath,
+		StepID:          targetStepID,
+		AnchorID:        targetPlateID,
+		Mode:            tools.WritebackModeUpdate,
+		ExpectedDocHash: origHash,
+		TargetKind:      "plate",
+		TargetSchema:    1,
+	})
+	if _, err := a.tools.PreparePlateWriteback(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate concurrent external edit on disk before ConfirmWriteback.
+	concurrentSrc := strings.Replace(string(origBytes), "原孔板", "被并发编辑的孔板", 1)
+	if err := os.WriteFile(a.vault.AbsPath(exp.RelPath), []byte(concurrentSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	err = a.tools.ConfirmWriteback()
+	if err == nil {
+		t.Fatal("expected ExpectedDocHash mismatch rejection")
+	}
+	if !strings.Contains(err.Error(), "重新加载") && !strings.Contains(err.Error(), "并发") {
+		t.Fatalf("expected explicit reload/conflict error message, got: %v", err)
+	}
+	if a.tools.PendingWriteback == nil || !a.tools.WritebackConfirmOpen {
+		t.Fatal("expected PendingWriteback retained on concurrent hash mismatch")
+	}
+
+	// Reloading target hash resolves the stale hash and allows retry to succeed.
+	if !a.tools.ReloadWritebackTargetHash() {
+		t.Fatal("expected ReloadWritebackTargetHash to refresh live hash")
+	}
+	if err := a.tools.ConfirmWriteback(); err != nil {
+		t.Fatalf("ConfirmWriteback retry after reload failed: %v", err)
+	}
+
+	// 2. Plate group conflict guard: source plate group ID matches target group ID ("grp-ctrl")
+	//    with conflicting scientific name or role -> must refuse silent merge!
+	conflictDocSrc := `---
+asterml: "2.1"
+title: 冲突孔板目标
+scheduled_date: "2026-12-07"
+stage: planned
+---
+
+` + "```asterlab" + `
+kind: group_table
+id: groups-conflict
+schema: 1
+title: 实验分组
+rows:
+  - id: grp-ctrl
+    name: 对照组 (PBS)
+    role: control
+` + "```" + `
+
+` + "```asterlab" + `
+kind: step
+id: step-1
+schema: 1
+title: 01 排板
+` + "```" + `
+`
+	expConflict, err := a.vault.CreateExperiment("ProjA", "冲突孔板目标", "2026-12-07", conflictDocSrc)
+	if err != nil {
+		t.Fatalf("CreateExperiment conflict: %v", err)
+	}
+	a.refreshVaultTreeAndCalendar()
+	origConflictBytes, err := os.ReadFile(a.vault.AbsPath(expConflict.RelPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ldConflict, err := a.docStore.Open(expConflict.RelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var conflictStepID string
+	for _, m := range ldConflict.Parsed.Modules {
+		if m.Kind == "step" {
+			conflictStepID = m.ID
+			break
+		}
+	}
+
+	conflictPlateSource := "```asterlab\nkind: group\nid: grp-ctrl\nschema: 1\nname: 实验给药组\nrole: treatment\n```\n\n```asterlab\nkind: plate\nid: plate-studio\nschema: 1\ntitle: 冲突测试孔板\nformat: 96\ngroups:\n  grp-ctrl:\n    - A1\n    - A2\n```\n"
+	err = a.writebackToTarget(tools.ToolWritebackTarget{
+		DocumentPath: expConflict.RelPath,
+		StepID:       conflictStepID,
+		Mode:         tools.WritebackModeInsert,
+	}, tools.WritebackPreview{
+		PayloadKind: tools.WritebackPayloadPlate,
+		PlateSource: conflictPlateSource,
+		PlateID:     "plate-studio",
+	})
+	if err == nil {
+		t.Fatal("expected plate group conflict error when grp-ctrl name/role differs")
+	}
+	if !strings.Contains(err.Error(), "grp-ctrl") || !strings.Contains(err.Error(), "冲突") {
+		t.Fatalf("expected explicit group conflict message mentioning grp-ctrl, got: %v", err)
+	}
+
+	// Also verify same name + conflicting role is rejected.
+	roleConflictPlateSource := "```asterlab\nkind: group\nid: grp-ctrl\nschema: 1\nname: 对照组 (PBS)\nrole: treatment\n```\n\n```asterlab\nkind: plate\nid: plate-studio\nschema: 1\ntitle: 角色冲突测试孔板\nformat: 96\ngroups:\n  grp-ctrl:\n    - A1\n```\n"
+	err = a.writebackToTarget(tools.ToolWritebackTarget{
+		DocumentPath: expConflict.RelPath,
+		StepID:       conflictStepID,
+		Mode:         tools.WritebackModeInsert,
+	}, tools.WritebackPreview{
+		PayloadKind: tools.WritebackPayloadPlate,
+		PlateSource: roleConflictPlateSource,
+		PlateID:     "plate-studio",
+	})
+	if err == nil {
+		t.Fatal("expected plate group role conflict error")
+	}
+
+	// Verify target document remained completely untouched after both rejected attempts.
+	afterConflict, err := os.ReadFile(a.vault.AbsPath(expConflict.RelPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(afterConflict) != string(origConflictBytes) {
+		t.Fatalf("expected target doc untouched on group conflict rejection, got:\n%s", string(afterConflict))
 	}
 }

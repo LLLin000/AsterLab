@@ -273,3 +273,96 @@ func TestToolWritebackTargetPreviewConfirmAndFailureRetry(t *testing.T) {
 		t.Fatalf("CancelWriteback should clear pending without committing")
 	}
 }
+
+func TestToolWritebackTargetHashReloadAndClearSemantics(t *testing.T) {
+	liveHashes := map[string]string{
+		"ProjA/exp-1.asterml": "sha256:hash-a-v1",
+		"ProjB/exp-2.asterml": "sha256:hash-b-v1",
+	}
+	failConflict := true
+	w := New(Callbacks{
+		ListWritebackTargets: func() []WritebackDocOption {
+			return []WritebackDocOption{
+				{RelPath: "ProjA/exp-1.asterml", Title: "实验 A", DocHash: liveHashes["ProjA/exp-1.asterml"], Steps: []WritebackStepOption{{ID: "step-1", Title: "01"}}},
+				{RelPath: "ProjB/exp-2.asterml", Title: "实验 B", DocHash: liveHashes["ProjB/exp-2.asterml"], Steps: []WritebackStepOption{{ID: "step-2", Title: "02"}}},
+			}
+		},
+		LookupWritebackDocHash: func(docPath string) string {
+			return liveHashes[docPath]
+		},
+		WritebackToTarget: func(target ToolWritebackTarget, preview WritebackPreview) error {
+			if failConflict {
+				return errors.New("文档已被并发修改，请重新加载目标状态后重试")
+			}
+			if target.ExpectedDocHash != liveHashes[target.DocumentPath] {
+				return errors.New("hash mismatch")
+			}
+			return nil
+		},
+	})
+
+	w.SetWritebackTarget(ToolWritebackTarget{
+		DocumentPath:    "ProjA/exp-1.asterml",
+		StepID:          "step-1",
+		AnchorID:        "blk-1",
+		Mode:            WritebackModeUpdate,
+		ExpectedDocHash: "sha256:hash-a-v1",
+		TargetKind:      "plate",
+		TargetSchema:    1,
+	})
+	if _, err := w.PreparePlateWriteback(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate concurrent edit on A and failed ConfirmWriteback -> PendingWriteback retained & error surfaced.
+	liveHashes["ProjA/exp-1.asterml"] = "sha256:hash-a-v2"
+	if err := w.ConfirmWriteback(); err == nil {
+		t.Fatal("expected concurrent conflict error")
+	}
+	if !w.WritebackConfirmOpen || w.PendingWriteback == nil || w.WritebackErr == "" {
+		t.Fatalf("expected pending writeback retained on conflict error")
+	}
+
+	// UI dialog shows "重新加载目标" button; clicking it refreshes ExpectedDocHash and clears error.
+	tt := ui.NewTester(func(c *ui.Context) { View(c, w) }, 1280, 820)
+	tt.Frame()
+	if !tt.HasText("重新加载目标") {
+		t.Fatalf("expected reload target button in confirm dialog on error, texts=%v", tt.Texts())
+	}
+	if err := tt.Click("重新加载目标"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if w.PendingWriteback.Target.ExpectedDocHash != "sha256:hash-a-v2" || w.WritebackErr != "" {
+		t.Fatalf("expected hash reloaded to v2 and error cleared, got target=%+v err=%q", w.PendingWriteback.Target, w.WritebackErr)
+	}
+
+	failConflict = false
+	if err := w.ConfirmWriteback(); err != nil {
+		t.Fatalf("retry after reload failed: %v", err)
+	}
+
+	// Switching target doc clears old TargetKind/TargetSchema and loads new doc hash.
+	w.SetWritebackTarget(ToolWritebackTarget{
+		DocumentPath:    "ProjA/exp-1.asterml",
+		StepID:          "step-1",
+		AnchorID:        "blk-1",
+		Mode:            WritebackModeUpdate,
+		ExpectedDocHash: "sha256:hash-a-v2",
+		TargetKind:      "plate",
+		TargetSchema:    1,
+	})
+	w.SelectWritebackTargetDoc("ProjB/exp-2.asterml", "step-2", "", WritebackModeInsert)
+	if w.WritebackTarget.ExpectedDocHash != "sha256:hash-b-v1" || w.WritebackTarget.TargetKind != "" || w.WritebackTarget.TargetSchema != 0 {
+		t.Fatalf("expected doc switch to refresh hash and clear stale kind/schema, got %+v", w.WritebackTarget)
+	}
+
+	// ClearWritebackTarget wipes both WritebackTarget and PendingWriteback.
+	if _, err := w.PreparePlateWriteback(); err != nil {
+		t.Fatal(err)
+	}
+	w.ClearWritebackTarget()
+	if w.HasExplicitWritebackTarget() || w.PendingWriteback != nil || w.WritebackConfirmOpen {
+		t.Fatalf("expected ClearWritebackTarget to wipe target and pending preview")
+	}
+}

@@ -227,7 +227,16 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 	a.vaultIndex = vault.NewVaultIndex(v)
 	a.docStore = vault.NewDocStore(v)
 	a.ensureLiveViewsMap()
+	a.writebackBoundFromTab = false
+	a.prevActiveTabKind = 0
+	a.prevActiveFilePath = ""
+	a.lastWorkbenchSourceKind = 0
+	a.lastWorkbenchSourceFile = ""
+	a.designSelected = ""
+	a.scrollToStepID = ""
+	a.clearDocSelectedSteps()
 	if a.tools != nil {
+		a.tools.ClearWritebackTarget()
 		a.tools.ResetPantryState()
 	}
 
@@ -582,6 +591,7 @@ func (a *app) openVaultIntentInActivePane(intent shell.OpenExperimentIntent) {
 	if targetStepID != "" {
 		a.designSelected = targetStepID
 		a.scrollToStepID = targetStepID
+		a.setDocSelectedStep(relPath, targetStepID)
 	}
 	if strings.TrimSpace(intent.Query) != "" {
 		if a.pendingFindQuery == nil {
@@ -1186,6 +1196,18 @@ func (a *app) moveVaultFile(srcRel, destFolderRel string) {
 	if a.docStore != nil {
 		a.docStore.RenameKey(srcRel, newRel)
 	}
+	if a.docSelectedStep != nil {
+		if st, ok := a.docSelectedStep[srcRel]; ok {
+			delete(a.docSelectedStep, srcRel)
+			a.docSelectedStep[newRel] = st
+		}
+	}
+	if a.tools != nil && a.tools.WritebackTarget.DocumentPath == srcRel {
+		a.tools.WritebackTarget.DocumentPath = newRel
+		if a.tools.PendingWriteback != nil && a.tools.PendingWriteback.Target.DocumentPath == srcRel {
+			a.tools.PendingWriteback.Target.DocumentPath = newRel
+		}
+	}
 	if a.shell != nil {
 		a.shell.SyncFileRename(srcRel, newRel, "")
 	}
@@ -1203,6 +1225,13 @@ func (a *app) deleteVaultFile(relPath string) {
 	}
 	if a.docStore != nil {
 		a.docStore.Evict(relPath)
+	}
+	if a.docSelectedStep != nil {
+		delete(a.docSelectedStep, relPath)
+	}
+	if a.tools != nil && a.tools.HasExplicitWritebackTarget() && a.tools.WritebackTarget.DocumentPath == relPath {
+		a.tools.ClearWritebackTarget()
+		a.writebackBoundFromTab = false
 	}
 	if a.shell != nil {
 		a.shell.CloseTabsForFile(relPath)
@@ -1557,6 +1586,17 @@ func (a *app) switchVaultRootErr(newPath string) error {
 	a.liveTitleDrafts = nil
 	a.liveDateDrafts = nil
 	a.lastCompanionKey = ""
+	a.writebackBoundFromTab = false
+	a.prevActiveTabKind = 0
+	a.prevActiveFilePath = ""
+	a.lastWorkbenchSourceKind = 0
+	a.lastWorkbenchSourceFile = ""
+	a.designSelected = ""
+	a.scrollToStepID = ""
+	a.clearDocSelectedSteps()
+	if a.tools != nil {
+		a.tools.ClearWritebackTarget()
+	}
 	if err := a.initVaultWorkspace(clean); err != nil {
 		a.syncErr = fmt.Sprintf("切换实验库失败：%v", err)
 		return fmt.Errorf("切换实验库失败：%w", err)
@@ -1810,21 +1850,37 @@ func (a *app) wireHomeAndWorkbenchCallbacks() {
 		a.openWorkbench(toolID, subTarget)
 	}
 	a.shell.OnActivateTab = func(tab shell.WorkspaceTab) {
+		if a.tools != nil && a.writebackBoundFromTab && a.tools.HasExplicitWritebackTarget() &&
+			!a.isFileOpenInAnyPane(a.tools.WritebackTarget.DocumentPath) {
+			a.tools.ClearWritebackTarget()
+			a.writebackBoundFromTab = false
+		}
 		if tab.Kind == shell.TabWorkbench || tab.Kind == shell.TabPantry {
 			if a.tools == nil {
 				a.tools = a.newToolsWorkspace()
 			}
-			if a.prevActiveTabKind == shell.TabFile && a.prevActiveFilePath != "" {
-				a.tools.SetWritebackTarget(tools.ToolWritebackTarget{
-					DocumentPath: a.prevActiveFilePath,
-					StepID:       a.designSelected,
-					Mode:         tools.WritebackModeInsert,
-				})
-				a.writebackBoundFromTab = true
-			} else if a.prevActiveTabKind == shell.TabHome || a.prevActiveTabKind == shell.TabCalendar ||
-				(a.writebackBoundFromTab && a.tools.HasExplicitWritebackTarget() && !a.isFileOpenInAnyPane(a.tools.WritebackTarget.DocumentPath)) {
-				a.tools.ClearWritebackTarget()
-				a.writebackBoundFromTab = false
+			a.lastWorkbenchSourceKind = a.prevActiveTabKind
+			a.lastWorkbenchSourceFile = a.prevActiveFilePath
+			if a.prevActiveTabKind == shell.TabHome || a.prevActiveTabKind == shell.TabCalendar {
+				if a.tools.PendingWriteback == nil {
+					a.tools.ClearWritebackTarget()
+					a.writebackBoundFromTab = false
+				}
+			} else if a.prevActiveTabKind == shell.TabFile && a.prevActiveFilePath != "" &&
+				a.isFileOpenInAnyPane(a.prevActiveFilePath) &&
+				!a.tools.HasExplicitWritebackTarget() {
+				a.bindWritebackTargetFromDoc(a.prevActiveFilePath, "")
+			}
+		}
+		if tab.Kind == shell.TabFile && tab.FilePath != "" {
+			if step := a.selectedStepForDoc(tab.FilePath); step != "" {
+				a.designSelected = step
+			} else if a.designSelected != "" && a.docStore != nil {
+				if ld, err := a.docStore.Open(tab.FilePath); err == nil && ld != nil {
+					if d, pErr := asterdoc.Parse(ld.Source); pErr == nil && !docHasStep(d, a.designSelected) {
+						a.designSelected = ""
+					}
+				}
 			}
 		}
 		a.prevActiveTabKind = tab.Kind
@@ -2033,10 +2089,120 @@ func (a *app) openHomePin(pin shell.HomePinItem) {
 	}
 }
 
+func (a *app) setDocSelectedStep(relPath, stepID string) {
+	relPath = strings.TrimSpace(relPath)
+	if relPath == "" {
+		return
+	}
+	if a.docSelectedStep == nil {
+		a.docSelectedStep = map[string]string{}
+	}
+	a.docSelectedStep[relPath] = strings.TrimSpace(stepID)
+}
+
+func (a *app) selectedStepForDoc(relPath string) string {
+	if a.docSelectedStep == nil {
+		return ""
+	}
+	return strings.TrimSpace(a.docSelectedStep[strings.TrimSpace(relPath)])
+}
+
+func (a *app) clearDocSelectedSteps() {
+	a.docSelectedStep = nil
+}
+
+func (a *app) openLatestDoc(docPath string) (*vault.LiveDocument, error) {
+	if a.vault == nil || a.docStore == nil {
+		return nil, fmt.Errorf("实验库尚未就绪")
+	}
+	docPath = strings.TrimSpace(docPath)
+	if docPath == "" {
+		return nil, fmt.Errorf("请先选择目标实验文档")
+	}
+	absPath := a.vault.AbsPath(docPath)
+	if _, err := os.Stat(absPath); err != nil {
+		return nil, fmt.Errorf("目标实验不存在或不可读：%w", err)
+	}
+	ld, err := a.docStore.Open(docPath)
+	if err != nil {
+		return nil, fmt.Errorf("无法打开目标实验：%w", err)
+	}
+	_, _ = ld.ReloadIfExternalChanged()
+	if !ld.Dirty {
+		if diskBytes, rErr := os.ReadFile(absPath); rErr == nil {
+			if astercmd.DocumentHash(string(diskBytes)) != astercmd.DocumentHash(ld.Source) {
+				a.docStore.Evict(docPath)
+				if reloaded, oErr := a.docStore.Open(docPath); oErr == nil && reloaded != nil {
+					ld = reloaded
+				}
+			}
+		}
+	}
+	return ld, nil
+}
+
+func (a *app) lookupWritebackDocHash(docPath string) string {
+	ld, err := a.openLatestDoc(docPath)
+	if err != nil || ld == nil {
+		return ""
+	}
+	return astercmd.DocumentHash(ld.Source)
+}
+
+func (a *app) bindWritebackTargetFromDoc(relPath, explicitStepID string) {
+	if a.tools == nil {
+		return
+	}
+	relPath = strings.TrimSpace(relPath)
+	if relPath == "" {
+		return
+	}
+	stepID := strings.TrimSpace(explicitStepID)
+	if stepID == "" {
+		stepID = a.selectedStepForDoc(relPath)
+	}
+	var expectedHash string
+	var parsedDoc *asterdoc.Document
+	if ld, err := a.openLatestDoc(relPath); err == nil && ld != nil {
+		expectedHash = astercmd.DocumentHash(ld.Source)
+		if d, pErr := asterdoc.Parse(ld.Source); pErr == nil {
+			parsedDoc = d
+		}
+	}
+	if parsedDoc != nil {
+		if stepID == "" && a.designSelected != "" && docHasStep(parsedDoc, a.designSelected) && a.prevActiveFilePath == relPath {
+			stepID = a.designSelected
+		}
+		if stepID != "" && !docHasStep(parsedDoc, stepID) {
+			stepID = ""
+		}
+	}
+	a.tools.SetWritebackTarget(tools.ToolWritebackTarget{
+		DocumentPath:    relPath,
+		StepID:          stepID,
+		Mode:            tools.WritebackModeInsert,
+		ExpectedDocHash: expectedHash,
+	})
+	a.writebackBoundFromTab = true
+}
+
 func (a *app) openWorkbench(toolID, subTarget string) {
 	if a.tools == nil {
 		a.tools = a.newToolsWorkspace()
 	}
+	switch a.lastWorkbenchSourceKind {
+	case shell.TabHome, shell.TabCalendar:
+		a.tools.ClearWritebackTarget()
+		a.writebackBoundFromTab = false
+	case shell.TabFile:
+		if a.lastWorkbenchSourceFile != "" && a.isFileOpenInAnyPane(a.lastWorkbenchSourceFile) {
+			if a.tools.PendingWriteback == nil {
+				a.bindWritebackTargetFromDoc(a.lastWorkbenchSourceFile, "")
+			}
+		}
+	}
+	a.lastWorkbenchSourceKind = 0
+	a.lastWorkbenchSourceFile = ""
 	a.tools.OpenTarget(tools.Tool(toolID), subTarget)
 	a.saveVaultWorkspace()
 }
@@ -2063,6 +2229,11 @@ func (a *app) listWritebackTargets() []tools.WritebackDocOption {
 		opt := tools.WritebackDocOption{
 			RelPath: f.RelPath,
 			Title:   firstNonEmpty(f.Title, f.Name, f.RelPath),
+		}
+		if a.docStore != nil {
+			if ld, err := a.docStore.Open(f.RelPath); err == nil && ld != nil {
+				opt.DocHash = astercmd.DocumentHash(ld.Source)
+			}
 		}
 		if a.vaultIndex != nil {
 			if idxDoc, ok := a.vaultIndex.DocByRelPath(f.RelPath); ok {
@@ -2096,32 +2267,66 @@ func (a *app) listWritebackTargets() []tools.WritebackDocOption {
 	return out
 }
 
-func findDocModuleWithStep(doc *asterdoc.Document, modID string) (*asterdoc.Module, string) {
+func extractSchemaInt(raw any) int {
+	switch v := raw.(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case uint64:
+		return int(v)
+	case float64:
+		return int(v)
+	case float32:
+		return int(v)
+	}
+	return 0
+}
+
+func effectiveSchema(s int) int {
+	if s <= 0 {
+		return 1
+	}
+	return s
+}
+
+func normalizeDocHash(h string) string {
+	s := strings.ToLower(strings.TrimSpace(h))
+	return strings.TrimPrefix(s, "sha256:")
+}
+
+func findDocModuleAndIndex(doc *asterdoc.Document, modID string) (*asterdoc.Module, string, int) {
 	if doc == nil || strings.TrimSpace(modID) == "" {
-		return nil, ""
+		return nil, "", -1
 	}
 	for i := range doc.Modules {
 		m := &doc.Modules[i]
 		if m.ID == modID {
-			return m, ""
+			return m, "", -1
 		}
 		if m.Kind == "step" {
 			if rawBlocks, ok := m.Data["blocks"].([]any); ok {
-				for _, rb := range rawBlocks {
+				for bi, rb := range rawBlocks {
 					if bm, ok := rb.(map[string]any); ok {
 						if fmt.Sprint(bm["id"]) == modID {
 							return &asterdoc.Module{
-								ID:   modID,
-								Kind: fmt.Sprint(bm["kind"]),
-								Data: bm,
-							}, m.ID
+								ID:     modID,
+								Kind:   fmt.Sprint(bm["kind"]),
+								Schema: extractSchemaInt(bm["schema"]),
+								Data:   bm,
+							}, m.ID, bi
 						}
 					}
 				}
 			}
 		}
 	}
-	return nil, ""
+	return nil, "", -1
+}
+
+func findDocModuleWithStep(doc *asterdoc.Document, modID string) (*asterdoc.Module, string) {
+	mod, owner, _ := findDocModuleAndIndex(doc, modID)
+	return mod, owner
 }
 
 func docHasStep(doc *asterdoc.Document, stepID string) bool {
@@ -2136,6 +2341,127 @@ func docHasStep(doc *asterdoc.Document, stepID string) bool {
 	return false
 }
 
+func afterModuleFenceOffset(source string, mod *asterdoc.Module) int {
+	if mod == nil {
+		return -1
+	}
+	pos := mod.End
+	if pos < 0 {
+		pos = 0
+	}
+	if pos > len(source) {
+		return len(source)
+	}
+	if nl := strings.IndexByte(source[pos:], '\n'); nl >= 0 {
+		return pos + nl + 1
+	}
+	return len(source)
+}
+
+func resolveInsertPosition(doc *asterdoc.Document, stepID, anchorID string) (resolvedStepID string, insertIndex int, insertAtOffset int, err error) {
+	resolvedStepID = stepID
+	insertIndex = -1
+	insertAtOffset = -1
+	if stepID != "" && !docHasStep(doc, stepID) {
+		return "", -1, -1, fmt.Errorf("目标文档中未找到步骤 %q", stepID)
+	}
+	if anchorID == "" {
+		return resolvedStepID, -1, -1, nil
+	}
+	mod, ownerStep, blockIdx := findDocModuleAndIndex(doc, anchorID)
+	if mod == nil {
+		return "", -1, -1, fmt.Errorf("目标文档中未找到锚点模块 %q，已拒绝插入", anchorID)
+	}
+	if stepID != "" {
+		if ownerStep == stepID && blockIdx >= 0 {
+			return stepID, blockIdx + 1, -1, nil
+		}
+		if mod.ID == stepID && mod.Kind == "step" {
+			return stepID, 0, -1, nil
+		}
+		return "", -1, -1, fmt.Errorf("锚点模块 %q 不属于目标步骤 %q（实际位于 %s）", anchorID, stepID, firstNonEmpty(ownerStep, "顶层文档"))
+	}
+	if ownerStep != "" && blockIdx >= 0 {
+		return ownerStep, blockIdx + 1, -1, nil
+	}
+	return "", -1, afterModuleFenceOffset(doc.Source, mod), nil
+}
+
+func explicitGroupMap(doc *asterdoc.Document) map[string]asterdoc.GroupInfo {
+	out := map[string]asterdoc.GroupInfo{}
+	if doc == nil {
+		return out
+	}
+	collect := func(kind, id string, data map[string]any) {
+		switch kind {
+		case "group":
+			if id == "" {
+				return
+			}
+			if _, exists := out[id]; !exists {
+				out[id] = asterdoc.GroupInfo{
+					ID:   id,
+					Name: moduleString(data, "name"),
+					Role: moduleString(data, "role"),
+				}
+			}
+		case "group_table":
+			rows, _ := data["rows"].([]any)
+			for _, raw := range rows {
+				rm, _ := raw.(map[string]any)
+				gid := moduleString(rm, "id")
+				if gid == "" {
+					continue
+				}
+				if _, exists := out[gid]; !exists {
+					out[gid] = asterdoc.GroupInfo{
+						ID:   gid,
+						Name: moduleString(rm, "name"),
+						Role: moduleString(rm, "role"),
+					}
+				}
+			}
+		}
+	}
+	for _, m := range doc.Modules {
+		collect(m.Kind, m.ID, m.Data)
+		if m.Kind == "step" {
+			if rawBlocks, ok := m.Data["blocks"].([]any); ok {
+				for _, rb := range rawBlocks {
+					if bm, ok := rb.(map[string]any); ok {
+						collect(moduleString(bm, "kind"), moduleString(bm, "id"), bm)
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func findSingleTargetPlateID(doc *asterdoc.Document, stepID string) (string, error) {
+	if doc == nil {
+		return "", fmt.Errorf("更新模式必须指定目标孔板模块 ID")
+	}
+	var plates []string
+	for _, m := range doc.Modules {
+		if stepID == "" && m.Plate != nil {
+			plates = append(plates, m.ID)
+		} else if m.Kind == "step" && (stepID == "" || m.ID == stepID) {
+			if rawBlocks, ok := m.Data["blocks"].([]any); ok {
+				for _, rb := range rawBlocks {
+					if bm, ok := rb.(map[string]any); ok && fmt.Sprint(bm["kind"]) == "plate" {
+						plates = append(plates, fmt.Sprint(bm["id"]))
+					}
+				}
+			}
+		}
+	}
+	if len(plates) == 1 {
+		return plates[0], nil
+	}
+	return "", fmt.Errorf("更新模式必须指定目标孔板模块 ID")
+}
+
 func (a *app) writebackToTarget(target tools.ToolWritebackTarget, preview tools.WritebackPreview) error {
 	if a.vault == nil || a.docStore == nil {
 		return fmt.Errorf("实验库尚未就绪")
@@ -2144,20 +2470,26 @@ func (a *app) writebackToTarget(target tools.ToolWritebackTarget, preview tools.
 	if docPath == "" {
 		return fmt.Errorf("请先选择目标实验文档")
 	}
-	if _, err := os.Stat(a.vault.AbsPath(docPath)); err != nil {
-		return fmt.Errorf("目标实验不存在或不可读：%w", err)
+	if a.writebackBoundFromTab && a.tools != nil && a.tools.WritebackTarget.DocumentPath == docPath && !a.isFileOpenInAnyPane(docPath) {
+		return fmt.Errorf("目标实验文档标签页已关闭，请重新打开或在弹窗中重新选择目标文档")
 	}
-	ld, err := a.docStore.Open(docPath)
+	ld, err := a.openLatestDoc(docPath)
 	if err != nil {
-		return fmt.Errorf("无法打开目标实验：%w", err)
+		return err
 	}
 	dstDoc, err := asterdoc.Parse(ld.Source)
 	if err != nil {
 		return fmt.Errorf("目标实验语法解析失败：%w", err)
 	}
 
+	liveHash := astercmd.DocumentHash(ld.Source)
+	if expHash := normalizeDocHash(target.ExpectedDocHash); expHash != "" && expHash != normalizeDocHash(liveHash) {
+		return fmt.Errorf("目标实验文档已被并发修改（文档哈希已变化），请重新加载目标状态后重试")
+	}
+
 	stepID := strings.TrimSpace(target.StepID)
 	anchorID := strings.TrimSpace(target.AnchorID)
+	targetKind := strings.TrimSpace(target.TargetKind)
 	mode := strings.ToLower(strings.TrimSpace(target.Mode))
 	if mode == "" {
 		mode = tools.WritebackModeInsert
@@ -2177,7 +2509,9 @@ func (a *app) writebackToTarget(target tools.ToolWritebackTarget, preview tools.
 		}
 	}
 
-	var ops []astercmd.Operation
+	var groupOps []astercmd.Operation
+	var payloadOps []astercmd.Operation
+
 	switch preview.PayloadKind {
 	case tools.WritebackPayloadBlock:
 		if len(preview.Block) == 0 {
@@ -2188,6 +2522,7 @@ func (a *app) writebackToTarget(target tools.ToolWritebackTarget, preview tools.
 		if kind == "" {
 			return fmt.Errorf("回写模块缺少 kind 字段")
 		}
+		payloadSchema := extractSchemaInt(preview.Block["schema"])
 		props := make(map[string]any, len(preview.Block))
 		for k, v := range preview.Block {
 			if k == "kind" || k == "schema" {
@@ -2199,15 +2534,31 @@ func (a *app) writebackToTarget(target tools.ToolWritebackTarget, preview tools.
 			if anchorID == "" {
 				return fmt.Errorf("更新模式必须指定目标模块 ID")
 			}
-			mod, ownerStep := findDocModuleWithStep(dstDoc, anchorID)
+			mod, ownerStep, _ := findDocModuleAndIndex(dstDoc, anchorID)
 			if mod == nil {
 				return fmt.Errorf("目标文档中未找到模块 %q", anchorID)
+			}
+			if stepID != "" && ownerStep != stepID {
+				return fmt.Errorf("目标模块 %q 属于步骤 %q（而非 %q），已拒绝更新", anchorID, firstNonEmpty(ownerStep, "顶层文档"), stepID)
 			}
 			if stepID == "" {
 				stepID = ownerStep
 			}
+			if targetKind != "" && targetKind != mod.Kind {
+				return fmt.Errorf("目标模块 %q 类型不匹配（预期 %s，实际 %s），已拒绝更新", anchorID, targetKind, mod.Kind)
+			}
+			if mod.Kind != kind {
+				return fmt.Errorf("目标模块 %q 类型为 %s，与待写入模块 %s 不一致，已拒绝更新", anchorID, mod.Kind, kind)
+			}
+			modSchema := effectiveSchema(mod.Schema)
+			if target.TargetSchema > 0 && modSchema != target.TargetSchema {
+				return fmt.Errorf("目标模块 %q schema 版本不匹配（预期 v%d，实际 v%d），已拒绝更新", anchorID, target.TargetSchema, modSchema)
+			}
+			if payloadSchema > 0 && modSchema != payloadSchema {
+				return fmt.Errorf("目标模块 %q schema 版本为 v%d，与待写入模块 v%d 不一致，已拒绝更新", anchorID, modSchema, payloadSchema)
+			}
 			delete(props, "id")
-			ops = append(ops, astercmd.Operation{
+			payloadOps = append(payloadOps, astercmd.Operation{
 				CommandID: "block.update",
 				Args: map[string]any{
 					"module_id": anchorID,
@@ -2216,8 +2567,9 @@ func (a *app) writebackToTarget(target tools.ToolWritebackTarget, preview tools.
 				},
 			})
 		} else {
-			if stepID != "" && !docHasStep(dstDoc, stepID) {
-				return fmt.Errorf("目标文档中未找到步骤 %q", stepID)
+			resolvedStep, insertIdx, insertOff, rErr := resolveInsertPosition(dstDoc, stepID, anchorID)
+			if rErr != nil {
+				return rErr
 			}
 			if rawID, ok := props["id"].(string); ok && strings.TrimSpace(rawID) != "" {
 				if mod, _ := findDocModuleWithStep(dstDoc, rawID); mod != nil {
@@ -2228,13 +2580,18 @@ func (a *app) writebackToTarget(target tools.ToolWritebackTarget, preview tools.
 				"kind":  kind,
 				"props": props,
 			}
-			if stepID != "" {
-				args["step_id"] = stepID
+			if resolvedStep != "" {
+				args["step_id"] = resolvedStep
+				if insertIdx >= 0 {
+					args["index"] = insertIdx
+				}
+			} else if insertOff >= 0 {
+				args["at_offset"] = insertOff
 			}
 			if title, _ := preview.Block["title"].(string); strings.TrimSpace(title) != "" {
 				args["title"] = strings.TrimSpace(title)
 			}
-			ops = append(ops, astercmd.Operation{
+			payloadOps = append(payloadOps, astercmd.Operation{
 				CommandID: "block.insert",
 				Args:      args,
 			})
@@ -2254,6 +2611,104 @@ func (a *app) writebackToTarget(target tools.ToolWritebackTarget, preview tools.
 		}
 		if srcPlate == nil {
 			return fmt.Errorf("未找到可回写的孔板内容")
+		}
+
+		// Conflict guard: refuse silent merge if an existing group ID in target doc
+		// has a conflicting scientific name or role.
+		dstExplicitGroups := explicitGroupMap(dstDoc)
+		srcExplicitGroups := explicitGroupMap(srcDoc)
+		for _, gid := range srcPlate.GroupNames() {
+			dstG, inDst := dstExplicitGroups[gid]
+			srcG, inSrc := srcExplicitGroups[gid]
+			if !inDst || !inSrc {
+				continue
+			}
+			dstName := strings.TrimSpace(dstG.Name)
+			srcName := strings.TrimSpace(srcG.Name)
+			dstRole := strings.TrimSpace(dstG.Role)
+			srcRole := strings.TrimSpace(srcG.Role)
+			if (srcName != "" && dstName != "" && !strings.EqualFold(srcName, dstName)) ||
+				(srcRole != "" && dstRole != "" && !strings.EqualFold(srcRole, dstRole)) {
+				return fmt.Errorf("孔板分组 %q 与目标文档已有分组定义冲突（源：%s/%s，目标：%s/%s），已拒绝静默合并",
+					gid, firstNonEmpty(srcName, gid), firstNonEmpty(srcRole, "-"), firstNonEmpty(dstName, gid), firstNonEmpty(dstRole, "-"))
+			}
+		}
+
+		plateProps := map[string]any{
+			"format": srcPlate.Format,
+			"groups": srcPlate.Groups,
+		}
+		if srcPlate.Topology != "" && srcPlate.Topology != "plate" {
+			plateProps["topology"] = srcPlate.Topology
+		}
+		if srcPlate.Rows > 0 {
+			plateProps["rows"] = srcPlate.Rows
+		}
+		if srcPlate.Columns > 0 {
+			plateProps["columns"] = srcPlate.Columns
+		}
+		if len(srcPlate.Samples) > 0 {
+			plateProps["samples"] = srcPlate.Samples
+		}
+		if len(srcPlate.Replicates) > 0 {
+			plateProps["replicates"] = srcPlate.Replicates
+		}
+		if len(srcPlate.Roles) > 0 {
+			plateProps["roles"] = srcPlate.Roles
+		}
+		if len(srcPlate.Factors) > 0 {
+			plateProps["factors"] = srcPlate.Factors
+		}
+
+		if mode == tools.WritebackModeUpdate {
+			if stepID != "" && !docHasStep(dstDoc, stepID) {
+				return fmt.Errorf("目标文档中未找到步骤 %q", stepID)
+			}
+			if anchorID == "" {
+				foundID, fErr := findSingleTargetPlateID(dstDoc, stepID)
+				if fErr != nil {
+					return fErr
+				}
+				anchorID = foundID
+			}
+			mod, ownerStep, _ := findDocModuleAndIndex(dstDoc, anchorID)
+			if mod == nil {
+				return fmt.Errorf("目标文档中未找到孔板模块 %q", anchorID)
+			}
+			if targetKind != "" && targetKind != mod.Kind {
+				return fmt.Errorf("目标模块 %q 类型不匹配（预期 %s，实际 %s），已拒绝更新", anchorID, targetKind, mod.Kind)
+			}
+			if mod.Kind != "plate" {
+				return fmt.Errorf("目标模块 %q 类型为 %s（非 plate），已拒绝更新", anchorID, mod.Kind)
+			}
+			if stepID != "" && ownerStep != stepID {
+				return fmt.Errorf("目标孔板 %q 属于步骤 %q（而非 %q），已拒绝更新", anchorID, firstNonEmpty(ownerStep, "顶层文档"), stepID)
+			}
+			if stepID == "" {
+				stepID = ownerStep
+			}
+			modSchema := effectiveSchema(mod.Schema)
+			if target.TargetSchema > 0 && modSchema != target.TargetSchema {
+				return fmt.Errorf("目标孔板 %q schema 版本不匹配（预期 v%d，实际 v%d），已拒绝更新", anchorID, target.TargetSchema, modSchema)
+			}
+			if srcPlate.Schema > 0 && modSchema != srcPlate.Schema {
+				return fmt.Errorf("目标孔板 %q schema 版本为 v%d，与待写入孔板 v%d 不一致，已拒绝更新", anchorID, modSchema, srcPlate.Schema)
+			}
+			if strings.TrimSpace(srcPlate.Title) != "" {
+				plateProps["title"] = strings.TrimSpace(srcPlate.Title)
+			}
+			payloadOps = append(payloadOps, astercmd.Operation{
+				CommandID: "block.update",
+				Args: map[string]any{
+					"module_id": anchorID,
+					"step_id":   stepID,
+					"props":     plateProps,
+				},
+			})
+		} else {
+			if _, _, _, rErr := resolveInsertPosition(dstDoc, stepID, anchorID); rErr != nil {
+				return rErr
+			}
 		}
 
 		// Sync any new groups introduced in Plate Studio into target document.
@@ -2294,7 +2749,7 @@ func (a *app) writebackToTarget(target tools.ToolWritebackTarget, preview tools.
 			}
 			if gtID != "" {
 				gtRows = append(gtRows, missingGroupRows...)
-				ops = append(ops, astercmd.Operation{
+				groupOps = append(groupOps, astercmd.Operation{
 					CommandID: "block.update",
 					Args: map[string]any{
 						"module_id": gtID,
@@ -2302,7 +2757,7 @@ func (a *app) writebackToTarget(target tools.ToolWritebackTarget, preview tools.
 					},
 				})
 			} else {
-				ops = append(ops, astercmd.Operation{
+				groupOps = append(groupOps, astercmd.Operation{
 					CommandID: "block.insert",
 					Args: map[string]any{
 						"kind":  "group_table",
@@ -2313,85 +2768,14 @@ func (a *app) writebackToTarget(target tools.ToolWritebackTarget, preview tools.
 			}
 		}
 
-		plateProps := map[string]any{
-			"format": srcPlate.Format,
-			"groups": srcPlate.Groups,
-		}
-		if srcPlate.Topology != "" && srcPlate.Topology != "plate" {
-			plateProps["topology"] = srcPlate.Topology
-		}
-		if srcPlate.Rows > 0 {
-			plateProps["rows"] = srcPlate.Rows
-		}
-		if srcPlate.Columns > 0 {
-			plateProps["columns"] = srcPlate.Columns
-		}
-		if len(srcPlate.Samples) > 0 {
-			plateProps["samples"] = srcPlate.Samples
-		}
-		if len(srcPlate.Replicates) > 0 {
-			plateProps["replicates"] = srcPlate.Replicates
-		}
-		if len(srcPlate.Roles) > 0 {
-			plateProps["roles"] = srcPlate.Roles
-		}
-		if len(srcPlate.Factors) > 0 {
-			plateProps["factors"] = srcPlate.Factors
-		}
-
-		if mode == tools.WritebackModeUpdate {
-			if anchorID == "" {
-				var plates []string
-				for _, m := range dstDoc.Modules {
-					if m.Plate != nil {
-						plates = append(plates, m.ID)
-					} else if m.Kind == "step" && (stepID == "" || m.ID == stepID) {
-						if rawBlocks, ok := m.Data["blocks"].([]any); ok {
-							for _, rb := range rawBlocks {
-								if bm, ok := rb.(map[string]any); ok && fmt.Sprint(bm["kind"]) == "plate" {
-									plates = append(plates, fmt.Sprint(bm["id"]))
-								}
-							}
-						}
-					}
-				}
-				if len(plates) == 1 {
-					anchorID = plates[0]
-				} else {
-					return fmt.Errorf("更新模式必须指定目标孔板模块 ID")
-				}
-			}
-			mod, ownerStep := findDocModuleWithStep(dstDoc, anchorID)
-			if mod == nil || mod.Kind != "plate" {
-				return fmt.Errorf("目标文档中未找到孔板模块 %q", anchorID)
-			}
-			if stepID == "" {
-				stepID = ownerStep
-			}
-			if strings.TrimSpace(srcPlate.Title) != "" {
-				plateProps["title"] = strings.TrimSpace(srcPlate.Title)
-			}
-			ops = append(ops, astercmd.Operation{
-				CommandID: "block.update",
-				Args: map[string]any{
-					"module_id": anchorID,
-					"step_id":   stepID,
-					"props":     plateProps,
-				},
-			})
-		} else {
-			if stepID != "" && !docHasStep(dstDoc, stepID) {
-				return fmt.Errorf("目标文档中未找到步骤 %q", stepID)
-			}
+		if mode != tools.WritebackModeUpdate {
+			// Insert op is built after groupOps run so top-level anchor offsets stay exact.
 			args := map[string]any{
 				"kind":  "plate",
 				"title": firstNonEmpty(srcPlate.Title, "孔板排布"),
 				"props": plateProps,
 			}
-			if stepID != "" {
-				args["step_id"] = stepID
-			}
-			ops = append(ops, astercmd.Operation{
+			payloadOps = append(payloadOps, astercmd.Operation{
 				CommandID: "block.insert",
 				Args:      args,
 			})
@@ -2401,11 +2785,50 @@ func (a *app) writebackToTarget(target tools.ToolWritebackTarget, preview tools.
 		return fmt.Errorf("不支持的回写内容类型 %q", preview.PayloadKind)
 	}
 
-	res := astercmd.ExecuteBatch(ld.Source, astercmd.BatchRequest{
-		Mode:        cmdMode,
-		PlateFormat: platFmt,
-		ExcessPct:   excPct,
-		Operations:  ops,
+	workingSource := ld.Source
+	if len(groupOps) > 0 {
+		gRes := astercmd.ExecuteBatch(workingSource, astercmd.BatchRequest{
+			ExpectedHash: astercmd.DocumentHash(workingSource),
+			Mode:         cmdMode,
+			PlateFormat:  platFmt,
+			ExcessPct:    excPct,
+			Operations:   groupOps,
+		})
+		if !gRes.OK {
+			if gRes.Error != nil {
+				return gRes.Error
+			}
+			return fmt.Errorf("回写实验分组失败")
+		}
+		workingSource = gRes.NextSource
+	}
+
+	if preview.PayloadKind == tools.WritebackPayloadPlate && mode != tools.WritebackModeUpdate && len(payloadOps) > 0 {
+		curDoc, pErr := asterdoc.Parse(workingSource)
+		if pErr != nil {
+			return fmt.Errorf("目标实验语法解析失败：%w", pErr)
+		}
+		resolvedStep, insertIdx, insertOff, rErr := resolveInsertPosition(curDoc, stepID, anchorID)
+		if rErr != nil {
+			return rErr
+		}
+		args := payloadOps[0].Args
+		if resolvedStep != "" {
+			args["step_id"] = resolvedStep
+			if insertIdx >= 0 {
+				args["index"] = insertIdx
+			}
+		} else if insertOff >= 0 {
+			args["at_offset"] = insertOff
+		}
+	}
+
+	res := astercmd.ExecuteBatch(workingSource, astercmd.BatchRequest{
+		ExpectedHash: astercmd.DocumentHash(workingSource),
+		Mode:         cmdMode,
+		PlateFormat:  platFmt,
+		ExcessPct:    excPct,
+		Operations:   payloadOps,
 	})
 	if !res.OK {
 		if res.Error != nil {
