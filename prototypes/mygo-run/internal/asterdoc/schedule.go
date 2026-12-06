@@ -51,6 +51,7 @@ type ScheduledStep struct {
 	PlannedAt       time.Time          `json:"plannedAt,omitempty"`
 	WindowEnd       time.Time          `json:"windowEnd,omitempty"`
 	ActualAt        time.Time          `json:"actualAt,omitempty"`
+	CompletedAt     time.Time          `json:"completedAt,omitempty"`
 	ForecastAt      time.Time          `json:"forecastAt,omitempty"`
 	DurationSec     int                `json:"durationSec,omitempty"`
 	HandsOnSec      int                `json:"handsOnSec,omitempty"`
@@ -311,7 +312,9 @@ func projectScheduleWithBase(doc *Document, graph *SciGraph, proj ScheduleProjec
 		proj.Observations = append(proj.Observations, obs...)
 
 		stepTimers := timersByStep[sn.ID]
+		stepMeta := parseStepExtraMeta(doc, sn, loc)
 		var stepActual time.Time
+		var latestTimerCompleted time.Time
 		var hasRunningTimer bool
 		var runningTimerID string
 		var handsOnSum, spanMax int
@@ -338,6 +341,14 @@ func projectScheduleWithBase(doc *Document, graph *SciGraph, proj ScheduleProjec
 					}
 				}
 			}
+			if compStr := textValue(te.data, "completed_at"); compStr != "" {
+				if parsed, err := time.Parse(time.RFC3339, compStr); err == nil {
+					localTS := parsed.In(loc)
+					if latestTimerCompleted.IsZero() || localTS.After(latestTimerCompleted) {
+						latestTimerCompleted = localTS
+					}
+				}
+			}
 			h, sp, _, pRef, _ := resolveTimerBudget(doc, te.data)
 			handsOnSum += h
 			if sp > spanMax {
@@ -357,6 +368,9 @@ func projectScheduleWithBase(doc *Document, graph *SciGraph, proj ScheduleProjec
 					winTimerParam = pRef
 				}
 			}
+		}
+		if !stepMeta.explicitActual.IsZero() && (stepActual.IsZero() || stepMeta.explicitActual.Before(stepActual)) {
+			stepActual = stepMeta.explicitActual
 		}
 		if stepActual.IsZero() && sn.Anchor != "" && !anchorActual[sn.Anchor].IsZero() {
 			stepActual = anchorActual[sn.Anchor]
@@ -394,11 +408,22 @@ func projectScheduleWithBase(doc *Document, graph *SciGraph, proj ScheduleProjec
 
 		// Orthogonal StepStatus (timer expiry NEVER auto-completes a step!)
 		stStatus := sn.Status
+		if stStatus == "" && stepMeta.explicitStatus != "" {
+			stStatus = stepMeta.explicitStatus
+		}
 		if stStatus == "" || stStatus == StepPending {
 			if sn.ChecksDone > 0 || hasRunningTimer || !stepActual.IsZero() {
 				stStatus = StepInProgress
 			} else {
 				stStatus = StepPending
+			}
+		}
+		var stepCompletedAt time.Time
+		if stStatus == StepCompleted {
+			if !stepMeta.explicitCompleted.IsZero() {
+				stepCompletedAt = stepMeta.explicitCompleted
+			} else if !latestTimerCompleted.IsZero() {
+				stepCompletedAt = latestTimerCompleted
 			}
 		}
 
@@ -412,17 +437,29 @@ func projectScheduleWithBase(doc *Document, graph *SciGraph, proj ScheduleProjec
 			depParam = winTimerParam
 		}
 
+		baseStart := proj.PlannedStart
+		if !stepMeta.explicitDate.IsZero() {
+			hh, mm := 9, 0
+			if proj.HasExplicitStartTime && !proj.PlannedStart.IsZero() {
+				hh, mm = proj.PlannedStart.Hour(), proj.PlannedStart.Minute()
+			}
+			baseStart = time.Date(stepMeta.explicitDate.Year(), stepMeta.explicitDate.Month(), stepMeta.explicitDate.Day(), hh, mm, 0, 0, loc)
+		}
+
 		switch {
-		case sn.WindowSpec != "" && !proj.PlannedStart.IsZero():
-			if sT, eT, ok := parseWindowHHMMRange(proj.PlannedStart, sn.WindowSpec, loc); ok {
+		case !stepMeta.explicitAtTime.IsZero():
+			tc = TimeFixed
+			plannedAt = stepMeta.explicitAtTime
+		case sn.WindowSpec != "" && !baseStart.IsZero():
+			if sT, eT, ok := parseWindowHHMMRange(baseStart, sn.WindowSpec, loc); ok {
 				tc = TimeWindow
 				plannedAt = sT
 				windowEnd = eT
 			}
-		case sn.FixedTimeHHMM != "" && !proj.PlannedStart.IsZero():
+		case sn.FixedTimeHHMM != "" && !baseStart.IsZero():
 			if hh, mm, ok := parseHHMM(sn.FixedTimeHHMM); ok {
 				tc = TimeFixed
-				plannedAt = time.Date(proj.PlannedStart.Year(), proj.PlannedStart.Month(), proj.PlannedStart.Day(), hh, mm, 0, 0, loc)
+				plannedAt = time.Date(baseStart.Year(), baseStart.Month(), baseStart.Day(), hh, mm, 0, 0, loc)
 			}
 		case sn.RelativeAfter != "":
 			if refA, oSec, pKey, ok := parseRelativeAfterSpec(doc, sn.RelativeAfter); ok {
@@ -439,9 +476,16 @@ func projectScheduleWithBase(doc *Document, graph *SciGraph, proj ScheduleProjec
 			depAnchor = winTimerRefAnchor
 			offSec = winTimerOffSec
 			hasRel = true
+		case !stepMeta.explicitDate.IsZero():
+			tc = TimeUnscheduled
+			plannedAt = time.Date(stepMeta.explicitDate.Year(), stepMeta.explicitDate.Month(), stepMeta.explicitDate.Day(), 9, 0, 0, 0, loc)
 		case (i == 0 || strings.EqualFold(sn.Anchor, "t0")) && !proj.PlannedStart.IsZero():
-			tc = TimeFixed
 			plannedAt = proj.PlannedStart
+			if proj.HasExplicitStartTime {
+				tc = TimeFixed
+			} else {
+				tc = TimeUnscheduled
+			}
 		}
 
 		if sn.Anchor != "" && !plannedAt.IsZero() && anchorPlanned[sn.Anchor].IsZero() {
@@ -469,6 +513,7 @@ func projectScheduleWithBase(doc *Document, graph *SciGraph, proj ScheduleProjec
 			PlannedAt:       plannedAt,
 			WindowEnd:       windowEnd,
 			ActualAt:        stepActual,
+			CompletedAt:     stepCompletedAt,
 			DurationSec:     spanMax,
 			HandsOnSec:      handsOnSum,
 			DependsOnAnchor: depAnchor,
@@ -644,6 +689,121 @@ func parseStepObservations(src string, sn *StepNode) []StepObservation {
 		})
 	}
 	return out
+}
+
+type stepExtraMeta struct {
+	explicitActual    time.Time
+	explicitCompleted time.Time
+	explicitDate      time.Time
+	explicitAtTime    time.Time
+	explicitStatus    StepStatus
+}
+
+func parseStepExtraMeta(doc *Document, sn *StepNode, loc *time.Location) stepExtraMeta {
+	var out stepExtraMeta
+	if doc == nil || sn == nil {
+		return out
+	}
+	if sn.SourceKind == "module" {
+		for _, m := range doc.Modules {
+			if m.Kind == "step" && m.ID == sn.ID {
+				switch strings.ToLower(strings.TrimSpace(textValue(m.Data, "status"))) {
+				case "completed", "done":
+					out.explicitStatus = StepCompleted
+				case "in_progress":
+					out.explicitStatus = StepInProgress
+				case "skipped":
+					out.explicitStatus = StepSkipped
+				case "pending":
+					out.explicitStatus = StepPending
+				}
+				if ts, ok := parseFlexibleTime(firstNonEmpty(textValue(m.Data, "actual_at"), textValue(m.Data, "started_at")), loc); ok {
+					out.explicitActual = ts
+				}
+				if ts, ok := parseFlexibleTime(textValue(m.Data, "completed_at"), loc); ok {
+					out.explicitCompleted = ts
+				}
+				if d, ok := parseDateOnlyYMD(firstNonEmpty(textValue(m.Data, "scheduled_date"), textValue(m.Data, "date")), loc); ok {
+					out.explicitDate = d
+				}
+				if ts, ok := parseFlexibleTime(firstNonEmpty(textValue(m.Data, "planned_at"), textValue(m.Data, "scheduled_at")), loc); ok {
+					out.explicitAtTime = ts
+				}
+				break
+			}
+		}
+		return out
+	}
+	if sn.SourceKind != "heading" || sn.LineStart < 0 || sn.LineEnd > len(doc.Source) || sn.LineEnd <= sn.LineStart {
+		return out
+	}
+	hs, ok := ParseHeadingStepLine(doc.Source[sn.LineStart:sn.LineEnd])
+	if !ok || hs.AttrStart < 0 || hs.AttrEnd <= hs.AttrStart+1 {
+		return out
+	}
+	attrContent := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(hs.RawAttr, "{"), "}"))
+	for _, tok := range strings.Fields(attrContent) {
+		eq := strings.IndexByte(tok, '=')
+		if eq <= 0 {
+			continue
+		}
+		k := strings.ToLower(strings.TrimSpace(tok[:eq]))
+		v := strings.TrimSpace(tok[eq+1:])
+		switch k {
+		case "actual_at", "started_at":
+			if ts, ok := parseFlexibleTime(v, loc); ok {
+				out.explicitActual = ts
+			}
+		case "completed_at":
+			if ts, ok := parseFlexibleTime(v, loc); ok {
+				out.explicitCompleted = ts
+			}
+		case "date", "scheduled_date":
+			if d, ok := parseDateOnlyYMD(v, loc); ok {
+				out.explicitDate = d
+			}
+		case "at":
+			if ts, ok := parseFlexibleTime(v, loc); ok {
+				out.explicitAtTime = ts
+			} else if d, ok := parseDateOnlyYMD(v, loc); ok && out.explicitDate.IsZero() {
+				out.explicitDate = d
+			}
+		}
+	}
+	return out
+}
+
+func parseFlexibleTime(raw string, loc *time.Location) (time.Time, bool) {
+	s := strings.TrimSpace(strings.Trim(raw, `"'`))
+	if s == "" {
+		return time.Time{}, false
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t.In(loc), true
+	}
+	for _, layout := range []string{
+		"2006-01-02T15:04:05",
+		"2006-01-02T15:04",
+		"2006-01-02 15:04:05",
+		"2006-01-02 15:04",
+	} {
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+func parseDateOnlyYMD(raw string, loc *time.Location) (time.Time, bool) {
+	norm := NormalizeDateYMD(strings.Trim(strings.TrimSpace(raw), `"'`))
+	if norm == "" {
+		return time.Time{}, false
+	}
+	t, err := time.ParseInLocation("2006-01-02", norm, loc)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
 }
 
 func parseHHMM(raw string) (hh, mm int, ok bool) {

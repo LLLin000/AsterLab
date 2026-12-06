@@ -26,6 +26,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"asterlab-mygo-prototype/internal/recovery"
 )
 
 // mockWebDAVServer implements an in-memory WebDAV server with request counting,
@@ -1240,6 +1242,84 @@ func TestGoogleDriveStoreEndToEndAndAuthRefresh(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(vaultB, "2026", "gd_exp.asterml"))
 	if err != nil || string(got) != "# Google Drive Nested OK\n" {
 		t.Fatalf("expected nested file synced via Google Drive B, err=%v got=%q", err, string(got))
+	}
+}
+
+func TestPinnedPlanSnapshotSyncsAcrossDevicesWhileHistoryStaysLocal(t *testing.T) {
+	srv := newMockWebDAVServer()
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	vaultA := t.TempDir()
+	vaultB := t.TempDir()
+	expRel := "2026/freeze_exp.asterml"
+	_ = os.MkdirAll(filepath.Join(vaultA, "2026"), 0o755)
+	_ = os.MkdirAll(filepath.Join(vaultA, ".asterlab", "snapshots", "bucket1"), 0o755)
+
+	planBytes := []byte("---\nasterml: \"2.1\"\ntitle: 跨设备冻结实验\nscheduled_date: \"2026-12-06\"\n---\n\n#@ 步骤一 {#t0}\n- [ ] 配液\n")
+	if err := os.WriteFile(filepath.Join(vaultA, filepath.FromSlash(expRel)), planBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Save immutable ADR-0003 frozen plan snapshot (.asterlab/plan-snapshots/<sha256>.asterml)
+	hmA := recovery.NewHistoryManager(vaultA, recovery.DefaultSnapshotPolicy())
+	rec, err := hmA.SavePinnedPlanSnapshot(planBytes)
+	if err != nil {
+		t.Fatalf("SavePinnedPlanSnapshot failed: %v", err)
+	}
+	// Also save ephemeral local snapshots in .asterlab/history/ and .asterlab/snapshots/
+	if _, created, err := hmA.SnapshotFile(expRel, "auto", true); err != nil || !created {
+		t.Fatalf("SnapshotFile failed: created=%v err=%v", created, err)
+	}
+	if err := os.WriteFile(filepath.Join(vaultA, ".asterlab", "snapshots", "bucket1", "local_only.asterml"), []byte("ephemeral"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify pathnorm sync rules explicitly.
+	if IsSyncIgnored(rec.RelPath) {
+		t.Fatalf("expected %s to be sync-included (IsSyncIgnored=false)", rec.RelPath)
+	}
+	if !IsSyncIgnored(".asterlab/history/abcd/1234.blob") || !IsSyncIgnored(".asterlab/snapshots/bucket1/local_only.asterml") {
+		t.Fatalf("expected .asterlab/history/ and .asterlab/snapshots/ to be sync-ignored")
+	}
+
+	cA, _ := NewWebDAVClient(WebDAVConfig{BaseURL: ts.URL})
+	cB, _ := NewWebDAVClient(WebDAVConfig{BaseURL: ts.URL})
+	engA, _ := NewEngine(vaultA, cA, DefaultDesktopDownloadPolicy(), "dev-a")
+	engB, _ := NewEngine(vaultB, cB, DefaultDesktopDownloadPolicy(), "dev-b")
+
+	if _, err := engA.Sync(context.Background()); err != nil {
+		t.Fatalf("Sync A failed: %v", err)
+	}
+	if _, err := engB.Sync(context.Background()); err != nil {
+		t.Fatalf("Sync B failed: %v", err)
+	}
+
+	// Device B must receive `.asterlab/plan-snapshots/<sha256>.asterml` and load it via HistoryManager.
+	hmB := recovery.NewHistoryManager(vaultB, recovery.DefaultSnapshotPolicy())
+	gotPlan, ok := hmB.LoadPinnedPlanSnapshot(rec.SHA256)
+	if !ok || !bytes.Equal(gotPlan, planBytes) {
+		t.Fatalf("Device B failed to load synced plan snapshot %s: ok=%v len=%d", rec.SHA256, ok, len(gotPlan))
+	}
+
+	// Remote store and Device B must NOT contain `.asterlab/history/` or `.asterlab/snapshots/`.
+	srv.mu.Lock()
+	for k := range srv.files {
+		if strings.HasPrefix(k, ".asterlab/history/") || strings.HasPrefix(k, ".asterlab/snapshots/") {
+			srv.mu.Unlock()
+			t.Fatalf("ephemeral local snapshot leaked to remote store: %s", k)
+		}
+	}
+	_, hasPlanRemote := srv.files[rec.RelPath]
+	srv.mu.Unlock()
+	if !hasPlanRemote {
+		t.Fatalf("expected %s present on remote WebDAV store", rec.RelPath)
+	}
+	if _, err := os.Stat(filepath.Join(vaultB, ".asterlab", "history")); !os.IsNotExist(err) {
+		t.Fatalf("expected .asterlab/history NOT synced to Device B, stat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(vaultB, ".asterlab", "snapshots")); !os.IsNotExist(err) {
+		t.Fatalf("expected .asterlab/snapshots NOT synced to Device B, stat err=%v", err)
 	}
 }
 

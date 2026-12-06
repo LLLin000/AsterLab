@@ -16,7 +16,7 @@ import (
 
 const (
 	IndexCacheFile          = "cache/index.json"
-	IndexCacheSchemaVersion = 2
+	IndexCacheSchemaVersion = 3
 )
 
 type indexCacheFile struct {
@@ -62,6 +62,7 @@ type IndexedStepSummary struct {
 	PlannedAtRFC    string `json:"plannedAt,omitempty"`
 	ForecastAtRFC   string `json:"forecastAt,omitempty"`
 	ActualAtRFC     string `json:"actualAt,omitempty"`
+	CompletedAtRFC  string `json:"completedAt,omitempty"`
 	WindowEndRFC    string `json:"windowEnd,omitempty"`
 	ChecksDone      int    `json:"checksDone,omitempty"`
 	ChecksTotal     int    `json:"checksTotal,omitempty"`
@@ -93,6 +94,8 @@ type AgendaEntry struct {
 	Status         string    `json:"status"`
 	PlannedAt      time.Time `json:"plannedAt,omitempty"`
 	ForecastAt     time.Time `json:"forecastAt,omitempty"`
+	ActualAt       time.Time `json:"actualAt,omitempty"`
+	CompletedAt    time.Time `json:"completedAt,omitempty"`
 	ChecksDone     int       `json:"checksDone,omitempty"`
 	ChecksTotal    int       `json:"checksTotal,omitempty"`
 	RunningTimer   string    `json:"runningTimer,omitempty"`
@@ -377,7 +380,7 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 		}
 		for _, st := range proj.Steps {
 			steps = append(steps, firstNonEmptyStr(st.Title, st.StepID))
-			var pRFC, fRFC, aRFC, wRFC string
+			var pRFC, fRFC, aRFC, cRFC, wRFC string
 			if !st.PlannedAt.IsZero() {
 				pRFC = st.PlannedAt.Format(time.RFC3339)
 			}
@@ -386,6 +389,9 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 			}
 			if !st.ActualAt.IsZero() {
 				aRFC = st.ActualAt.Format(time.RFC3339)
+			}
+			if !st.CompletedAt.IsZero() {
+				cRFC = st.CompletedAt.Format(time.RFC3339)
 			}
 			if !st.WindowEnd.IsZero() {
 				wRFC = st.WindowEnd.Format(time.RFC3339)
@@ -400,6 +406,7 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 				PlannedAtRFC:    pRFC,
 				ForecastAtRFC:   fRFC,
 				ActualAtRFC:     aRFC,
+				CompletedAtRFC:  cRFC,
 				WindowEndRFC:    wRFC,
 				ChecksDone:      st.ChecksDone,
 				ChecksTotal:     st.ChecksTotal,
@@ -858,6 +865,8 @@ func SelectResumeStepFromSummaries(summaries []IndexedStepSummary, now time.Time
 		planned, _ := parseRFC3339Local(ss.PlannedAtRFC, loc)
 		forecast, _ := parseRFC3339Local(ss.ForecastAtRFC, loc)
 		actual, _ := parseRFC3339Local(ss.ActualAtRFC, loc)
+		completed, _ := parseRFC3339Local(ss.CompletedAtRFC, loc)
+		windowEnd, _ := parseRFC3339Local(ss.WindowEndRFC, loc)
 		proj.Steps = append(proj.Steps, asterdoc.ScheduledStep{
 			StepID:          ss.StepID,
 			Number:          ss.Number,
@@ -866,8 +875,10 @@ func SelectResumeStepFromSummaries(summaries []IndexedStepSummary, now time.Time
 			TimeConstraint:  asterdoc.TimeConstraintKind(ss.TimeConstraint),
 			Status:          asterdoc.StepStatus(ss.Status),
 			PlannedAt:       planned,
+			WindowEnd:       windowEnd,
 			ForecastAt:      forecast,
 			ActualAt:        actual,
+			CompletedAt:     completed,
 			ChecksDone:      ss.ChecksDone,
 			ChecksTotal:     ss.ChecksTotal,
 			HasRunningTimer: ss.HasRunningTimer,
@@ -901,7 +912,6 @@ func (idx *VaultIndex) AgendaForDate(targetDate, now time.Time) DayAgendaProject
 	targetYMD := startOfTarget.Format("2006-01-02")
 
 	startOfNow := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-	endOfNow := time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 59, 0, loc)
 	nowYMD := startOfNow.Format("2006-01-02")
 
 	idx.mu.RLock()
@@ -921,6 +931,7 @@ func (idx *VaultIndex) AgendaForDate(targetDate, now time.Time) DayAgendaProject
 
 		// 1. Date-scoped pass (for targetDate, including completed records on past dates).
 		matchedDateBucket := false
+		hasAnyStepTimestamp := false
 		for _, ss := range d.StepSummaries {
 			if ss.Status == string(asterdoc.StepSkipped) {
 				continue
@@ -928,20 +939,30 @@ func (idx *VaultIndex) AgendaForDate(targetDate, now time.Time) DayAgendaProject
 			planned, _ := parseRFC3339Local(ss.PlannedAtRFC, loc)
 			forecast, _ := parseRFC3339Local(ss.ForecastAtRFC, loc)
 			actual, _ := parseRFC3339Local(ss.ActualAtRFC, loc)
-			eff := planned
+			completed, _ := parseRFC3339Local(ss.CompletedAtRFC, loc)
+			if !planned.IsZero() || !forecast.IsZero() || !actual.IsZero() || !completed.IsZero() {
+				hasAnyStepTimestamp = true
+			}
+
+			isStepCompleted := ss.Status == string(asterdoc.StepCompleted)
+			dateAnchor := planned
 			if !forecast.IsZero() {
-				eff = forecast
+				dateAnchor = forecast
 			}
 			if !actual.IsZero() {
-				eff = actual
+				dateAnchor = actual
 			}
-			if d.Status != "completed" && ss.ActionKind == string(asterdoc.ActionWait) && (ss.HasRunningTimer || ss.Status == string(asterdoc.StepInProgress)) {
-				if !eff.IsZero() && !eff.Before(startOfTarget) && !eff.After(endOfTarget) {
+			if isStepCompleted && !completed.IsZero() {
+				dateAnchor = completed
+			}
+
+			if d.Status != "completed" && !isStepCompleted && ss.ActionKind == string(asterdoc.ActionWait) && (ss.HasRunningTimer || ss.Status == string(asterdoc.StepInProgress)) {
+				if !dateAnchor.IsZero() && !dateAnchor.Before(startOfTarget) && !dateAnchor.After(endOfTarget) {
 					matchedDateBucket = true
 				}
 				continue
 			}
-			if !eff.IsZero() && !eff.Before(startOfTarget) && !eff.After(endOfTarget) {
+			if !dateAnchor.IsZero() && !dateAnchor.Before(startOfTarget) && !dateAnchor.After(endOfTarget) {
 				entry := AgendaEntry{
 					RelPath:        d.RelPath,
 					DocTitle:       d.Title,
@@ -955,12 +976,15 @@ func (idx *VaultIndex) AgendaForDate(targetDate, now time.Time) DayAgendaProject
 					Status:         ss.Status,
 					PlannedAt:      planned,
 					ForecastAt:     forecast,
+					ActualAt:       actual,
+					CompletedAt:    completed,
 					ChecksDone:     ss.ChecksDone,
 					ChecksTotal:    ss.ChecksTotal,
 					RunningTimer:   ss.RunningTimerID,
 					ResumeStepID:   firstNonEmptyStr(resumeStepID, ss.StepID),
 				}
-				if ss.Status == string(asterdoc.StepCompleted) || d.Status == "completed" {
+				// Doc-level stage=completed must NEVER mark an individual pending/in_progress step as completed.
+				if isStepCompleted {
 					proj.DateCompleted = append(proj.DateCompleted, entry)
 				} else {
 					proj.DateActions = append(proj.DateActions, entry)
@@ -968,7 +992,7 @@ func (idx *VaultIndex) AgendaForDate(targetDate, now time.Time) DayAgendaProject
 				matchedDateBucket = true
 			}
 		}
-		if !matchedDateBucket && d.Date == targetYMD {
+		if !matchedDateBucket && d.Date == targetYMD && (len(d.StepSummaries) == 0 || !hasAnyStepTimestamp) {
 			docEntry := AgendaEntry{
 				RelPath:      d.RelPath,
 				DocTitle:     d.Title,
@@ -981,7 +1005,20 @@ func (idx *VaultIndex) AgendaForDate(targetDate, now time.Time) DayAgendaProject
 				ResumeStepID: resumeStepID,
 			}
 			if d.Status == "completed" {
-				proj.DateCompleted = append(proj.DateCompleted, docEntry)
+				if len(d.StepSummaries) == 0 {
+					proj.DateCompleted = append(proj.DateCompleted, docEntry)
+				} else {
+					hasCompletedStep := false
+					for _, ss := range d.StepSummaries {
+						if ss.Status == string(asterdoc.StepCompleted) {
+							hasCompletedStep = true
+							break
+						}
+					}
+					if hasCompletedStep {
+						proj.DateCompleted = append(proj.DateCompleted, docEntry)
+					}
+				}
 			} else {
 				proj.DateActions = append(proj.DateActions, docEntry)
 			}
@@ -999,6 +1036,8 @@ func (idx *VaultIndex) AgendaForDate(targetDate, now time.Time) DayAgendaProject
 			planned, _ := parseRFC3339Local(ss.PlannedAtRFC, loc)
 			forecast, _ := parseRFC3339Local(ss.ForecastAtRFC, loc)
 			actual, _ := parseRFC3339Local(ss.ActualAtRFC, loc)
+			completed, _ := parseRFC3339Local(ss.CompletedAtRFC, loc)
+			windowEnd, _ := parseRFC3339Local(ss.WindowEndRFC, loc)
 			eff := planned
 			if !forecast.IsZero() {
 				eff = forecast
@@ -1019,6 +1058,8 @@ func (idx *VaultIndex) AgendaForDate(targetDate, now time.Time) DayAgendaProject
 				Status:         ss.Status,
 				PlannedAt:      planned,
 				ForecastAt:     forecast,
+				ActualAt:       actual,
+				CompletedAt:    completed,
 				ChecksDone:     ss.ChecksDone,
 				ChecksTotal:    ss.ChecksTotal,
 				RunningTimer:   ss.RunningTimerID,
@@ -1030,21 +1071,40 @@ func (idx *VaultIndex) AgendaForDate(targetDate, now time.Time) DayAgendaProject
 				matchedRealTime = true
 				continue
 			}
-			if !eff.IsZero() {
-				if eff.Before(startOfNow) && d.Status == "in_progress" {
-					proj.OverdueIncomplete = append(proj.OverdueIncomplete, entry)
-					matchedRealTime = true
-					continue
+
+			isOverdue := false
+			switch asterdoc.TimeConstraintKind(ss.TimeConstraint) {
+			case asterdoc.TimeFixed, asterdoc.TimeRelative:
+				if !eff.IsZero() && eff.Before(now) {
+					isOverdue = true
 				}
-				if !eff.Before(startOfNow) && !eff.After(endOfNow) {
-					matchedRealTime = true
-					continue
+			case asterdoc.TimeWindow:
+				if !windowEnd.IsZero() {
+					isOverdue = windowEnd.Before(now)
+				} else if !eff.IsZero() {
+					isOverdue = eff.Before(now)
 				}
+			default: // TimeUnscheduled or untimed date-only
+				if !eff.IsZero() && eff.Before(startOfNow) {
+					isOverdue = true
+				}
+			}
+
+			if isOverdue {
+				proj.OverdueIncomplete = append(proj.OverdueIncomplete, entry)
+				matchedRealTime = true
+				continue
+			}
+			if !eff.IsZero() && !eff.Before(startOfNow) {
+				// Step is scheduled for today (not yet overdue) or a future date:
+				// ensures documents with any scheduled future step never enter Unscheduled.
+				matchedRealTime = true
+				continue
 			}
 		}
 
 		if !matchedRealTime {
-			if d.Date != "" && d.Date < nowYMD && d.Status == "in_progress" {
+			if d.Date != "" && d.Date < nowYMD {
 				proj.OverdueIncomplete = append(proj.OverdueIncomplete, AgendaEntry{
 					RelPath:      d.RelPath,
 					DocTitle:     d.Title,

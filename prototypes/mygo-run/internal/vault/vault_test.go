@@ -1,6 +1,9 @@
 package vault
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -212,5 +215,69 @@ func TestVaultRelatedDocsAndHybridSearch(t *testing.T) {
 	hits := idx.HybridSearch("水凝胶抑菌测试", 10)
 	if len(hits) == 0 {
 		t.Fatalf("expected HybridSearch to recall related hydrogel antibacterial docs")
+	}
+}
+
+func TestImportAssetBytesDedupAndPrefixCollisionDisambiguation(t *testing.T) {
+	root := t.TempDir()
+	v, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	payloadA := []byte("microscopy-image-alpha-bytes")
+	sumA := sha256.Sum256(payloadA)
+	shortA := hex.EncodeToString(sumA[:8])
+	fullA := hex.EncodeToString(sumA[:])
+
+	// 1. Initial import uses 16-hex (64-bit) suffix.
+	ref1, err := v.ImportAssetBytes(payloadA, "Gel Scan.png")
+	if err != nil {
+		t.Fatalf("ImportAssetBytes initial: %v", err)
+	}
+	wantShortRef := "./assets/Gel Scan_" + shortA + ".png"
+	if ref1 != wantShortRef {
+		t.Fatalf("expected 16-hex asset ref %q, got %q", wantShortRef, ref1)
+	}
+
+	// 2. Identical bytes deduplicate cleanly to the same 16-hex path.
+	ref2, err := v.ImportAssetBytes(payloadA, "Gel Scan.png")
+	if err != nil {
+		t.Fatalf("ImportAssetBytes dedup: %v", err)
+	}
+	if ref2 != wantShortRef {
+		t.Fatalf("expected dedup ref %q, got %q", wantShortRef, ref2)
+	}
+
+	// 3. Simulate a 64-bit prefix collision at dest with DIFFERENT bytes -> must NEVER reuse wrong bytes,
+	//    and must disambiguate to the full 64-hex SHA-256 filename.
+	destShort := filepath.Join(v.AssetsDir(), "Gel Scan_"+shortA+".png")
+	collidingBytes := []byte("different-payload-occupying-same-16hex-prefix")
+	if err := os.WriteFile(destShort, collidingBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	refCollision, err := v.ImportAssetBytes(payloadA, "Gel Scan.png")
+	if err != nil {
+		t.Fatalf("ImportAssetBytes collision fallback: %v", err)
+	}
+	wantFullRef := "./assets/Gel Scan_" + fullA + ".png"
+	if refCollision != wantFullRef {
+		t.Fatalf("expected full 64-hex fallback ref %q, got %q", wantFullRef, refCollision)
+	}
+
+	gotColliding, err := os.ReadFile(destShort)
+	if err != nil || !bytes.Equal(gotColliding, collidingBytes) {
+		t.Fatalf("existing file at colliding short path was overwritten or unreadable: err=%v", err)
+	}
+	gotFull, err := os.ReadFile(filepath.Join(v.AssetsDir(), "Gel Scan_"+fullA+".png"))
+	if err != nil || !bytes.Equal(gotFull, payloadA) {
+		t.Fatalf("full 64-hex fallback file content mismatch: err=%v got=%q", err, gotFull)
+	}
+
+	// 4. Calling ImportAssetBytes again with payloadA when collision still occupies short dest deduplicates to full path.
+	refCollisionDedup, err := v.ImportAssetBytes(payloadA, "Gel Scan.png")
+	if err != nil || refCollisionDedup != wantFullRef {
+		t.Fatalf("expected dedup to full 64-hex ref %q, got %q (err=%v)", wantFullRef, refCollisionDedup, err)
 	}
 }

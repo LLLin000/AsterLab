@@ -550,3 +550,41 @@ rows:
 		t.Fatalf("expected clean pending projection after repeat, got %+v", proj)
 	}
 }
+
+func TestProjectScheduleDistinguishesCompletedActualPlannedAndUntimedDateOnly(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	now := time.Date(2026, 12, 7, 15, 0, 0, 0, loc)
+
+	// 1. Untimed date-only step (scheduled_date without start_time) stays TimeUnscheduled.
+	untimedSrc := "---\nasterml: \"2.1\"\ntitle: 无时刻日期实验\nscheduled_date: \"2026-12-07\"\n---\n\n#@ 细胞传代 {#s1}\n- [ ] 传代\n"
+	untimedDoc, err := Parse(untimedSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	untimedProj := ProjectSchedule(untimedDoc, nil, now)
+	if untimedProj.Steps[0].TimeConstraint != TimeUnscheduled {
+		t.Fatalf("expected untimed date-only step TimeConstraint=TimeUnscheduled, got %q", untimedProj.Steps[0].TimeConstraint)
+	}
+
+	// 2. CompletedAt vs ActualAt (started) vs PlannedAt are tracked distinctly.
+	multiDaySrc := "---\nasterml: \"2.1\"\ntitle: 跨天执行完成\nscheduled_date: \"2026-12-05\"\nstart_time: \"09:00\"\n---\n\n" +
+		"#@ 过夜孵育 {#s1 status=completed actual_at=2026-12-06T10:00:00+08:00 completed_at=2026-12-07T14:30:00+08:00}\n" +
+		"- [x] 完成\n\n" +
+		"#@ 未完计时步骤 {#s2}\n" +
+		"```asterlab\nkind: timer\nid: tm2\nschema: 1\nmode: countdown\nstatus: completed\nduration:\n  value: 10\n  unit: min\nstarted_at: \"2026-12-06T11:00:00+08:00\"\ncompleted_at: \"2026-12-06T11:10:00+08:00\"\n```\n"
+	multiDoc, err := Parse(multiDaySrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	multiProj := ProjectSchedule(multiDoc, nil, now)
+	s1 := multiProj.Steps[0]
+	if s1.PlannedAt.Day() != 5 || s1.ActualAt.Day() != 6 || s1.CompletedAt.Day() != 7 {
+		t.Fatalf("expected PlannedAt=Dec5, ActualAt=Dec6, CompletedAt=Dec7, got planned=%v actual=%v completed=%v",
+			s1.PlannedAt, s1.ActualAt, s1.CompletedAt)
+	}
+	s2 := multiProj.Steps[1]
+	if s2.Status != StepInProgress || !s2.CompletedAt.IsZero() {
+		t.Fatalf("timer completion must not set step CompletedAt when step status != completed: status=%q completedAt=%v",
+			s2.Status, s2.CompletedAt)
+	}
+}

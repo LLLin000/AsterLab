@@ -21,6 +21,7 @@ const (
 	ManifestRelPath       = ".asterlab/sync-manifest.json"
 	LocalSyncStateRelPath = ".asterlab/sync-state.json"
 	PreviewsDirRel        = ".asterlab/previews"
+	PlanSnapshotsDirRel   = ".asterlab/plan-snapshots"
 	OriginalsDirRel       = "assets/originals"
 	PantryLedgerRelPath   = ".asterlab/pantry.jsonl"
 )
@@ -163,6 +164,10 @@ func IsSyncIgnored(rel string) bool {
 		".asterlab/index_cache.json",
 		".asterlab/migrated_legacy.flag":
 		return true
+	}
+	if strings.HasPrefix(lower, PlanSnapshotsDirRel+"/") || lower == PlanSnapshotsDirRel {
+		// ADR-0003 immutable frozen plan snapshots are intentionally sync-included across devices.
+		return false
 	}
 	for _, prefix := range []string{
 		".asterlab/history/",

@@ -5,6 +5,7 @@
 package vault
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -819,7 +820,9 @@ func (v *Vault) appendTrashMeta(item TrashItem) error {
 }
 
 // ImportAssetBytes stores pasted/dropped image or document bytes into `<Vault>/assets/`
-// using a short content hash to prevent collisions, returning a vault-relative `./assets/<file>` ref.
+// using a 16-hex (64-bit) content hash suffix with full SHA-256 collision verification,
+// falling back to a full 64-hex SHA-256 filename on prefix collision so two distinct files
+// never collide or reuse wrong bytes. Returns a vault-relative `./assets/<file>` ref.
 func (v *Vault) ImportAssetBytes(data []byte, origName string) (string, error) {
 	if len(data) == 0 {
 		return "", fmt.Errorf("空资源内容")
@@ -836,15 +839,58 @@ func (v *Vault) ImportAssetBytes(data []byte, origName string) (string, error) {
 		stem = "figure"
 	}
 	sum := sha256.Sum256(data)
-	shortHash := hex.EncodeToString(sum[:4])
+	shortHash := hex.EncodeToString(sum[:8])
 	fileName := fmt.Sprintf("%s_%s%s", stem, shortHash, ext)
 	dest := filepath.Join(v.AssetsDir(), fileName)
-	if _, err := os.Stat(dest); os.IsNotExist(err) {
-		if err := asterdoc.WriteFileAtomic(dest, data); err != nil {
+
+	existing, err := os.ReadFile(dest)
+	if err == nil {
+		if sha256.Sum256(existing) == sum && bytes.Equal(existing, data) {
+			return "./" + AssetsDirName + "/" + fileName, nil
+		}
+		fileName, dest, err = v.resolveFullHashAssetDest(stem, ext, sum, data)
+		if err != nil {
+			return "", err
+		}
+		if fileName == "" {
+			return "", fmt.Errorf("asset hash resolution failed")
+		}
+		if _, statErr := os.Stat(dest); statErr == nil {
+			return "./" + AssetsDirName + "/" + fileName, nil
+		}
+	} else if !os.IsNotExist(err) {
+		if _, statErr := os.Stat(dest); statErr == nil {
+			fileName, dest, err = v.resolveFullHashAssetDest(stem, ext, sum, data)
+			if err != nil {
+				return "", err
+			}
+			if _, st2 := os.Stat(dest); st2 == nil {
+				return "./" + AssetsDirName + "/" + fileName, nil
+			}
+		} else {
 			return "", err
 		}
 	}
+
+	if err := asterdoc.WriteFileAtomic(dest, data); err != nil {
+		return "", err
+	}
 	return "./" + AssetsDirName + "/" + fileName, nil
+}
+
+func (v *Vault) resolveFullHashAssetDest(stem, ext string, sum [sha256.Size]byte, data []byte) (string, string, error) {
+	fullHash := hex.EncodeToString(sum[:])
+	fileName := fmt.Sprintf("%s_%s%s", stem, fullHash, ext)
+	dest := filepath.Join(v.AssetsDir(), fileName)
+	if existing, err := os.ReadFile(dest); err == nil {
+		if sha256.Sum256(existing) == sum && bytes.Equal(existing, data) {
+			return fileName, dest, nil
+		}
+		return "", "", fmt.Errorf("asset full sha256 collision at %s", fileName)
+	} else if !os.IsNotExist(err) {
+		return "", "", err
+	}
+	return fileName, dest, nil
 }
 
 // ImportAssetFile copies an external local file into `<Vault>/assets/`.

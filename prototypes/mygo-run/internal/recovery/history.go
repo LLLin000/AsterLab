@@ -4,6 +4,7 @@
 package recovery
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -21,6 +22,7 @@ import (
 
 const (
 	HistoryDirRel           = ".asterlab/history"
+	PlanSnapshotsDirRel     = ".asterlab/plan-snapshots"
 	DefaultMaxCopiesPerFile = 30
 	DefaultRetentionDays    = 30
 	DefaultMinInterval      = 2 * time.Minute
@@ -50,6 +52,16 @@ type SnapshotEntry struct {
 	Size      int64     `json:"size"`
 	SHA256    string    `json:"sha256"`
 	Reason    string    `json:"reason,omitempty"`
+}
+
+// SnapshotRecord describes an immutable ADR-0003 frozen plan snapshot stored under
+// `.asterlab/plan-snapshots/<sha256>.asterml` (syncable across devices and never pruned).
+type SnapshotRecord struct {
+	SHA256    string    `json:"sha256"`
+	RelPath   string    `json:"relPath"`
+	AbsPath   string    `json:"absPath,omitempty"`
+	Size      int64     `json:"size"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 // HistoryManager manages automatic and manual File Recovery snapshots under `.asterlab/history/`.
@@ -240,19 +252,95 @@ func (h *HistoryManager) RestoreSnapshot(relPath, snapshotID string) error {
 	return asterdoc.WriteFileAtomic(absPath, data)
 }
 
-// ReadSnapshotBySHA256 reads and verifies a content-addressed `.blob` snapshot directly by SHA-256 hex.
+// SavePinnedPlanSnapshot writes an immutable ADR-0003 frozen plan snapshot to
+// `.asterlab/plan-snapshots/<sha256>.asterml` so it syncs across devices and is
+// never pruned as ephemeral local history.
+func (h *HistoryManager) SavePinnedPlanSnapshot(source []byte) (SnapshotRecord, error) {
+	if h == nil || strings.TrimSpace(h.VaultRoot) == "" {
+		return SnapshotRecord{}, errors.New("recovery: VaultRoot is required")
+	}
+	if len(source) == 0 {
+		return SnapshotRecord{}, errors.New("recovery: empty plan snapshot source")
+	}
+	sumBytes := sha256.Sum256(source)
+	sum := hex.EncodeToString(sumBytes[:])
+	relPath := PlanSnapshotsDirRel + "/" + sum + ".asterml"
+	absPath := filepath.Join(h.VaultRoot, filepath.FromSlash(relPath))
+	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
+		return SnapshotRecord{}, err
+	}
+	needWrite := true
+	if existing, err := os.ReadFile(absPath); err == nil {
+		if sha256.Sum256(existing) == sumBytes && bytes.Equal(existing, source) {
+			needWrite = false
+		}
+	}
+	if needWrite {
+		if err := asterdoc.WriteFileAtomic(absPath, source); err != nil {
+			return SnapshotRecord{}, err
+		}
+	}
+	return SnapshotRecord{
+		SHA256:    sum,
+		RelPath:   relPath,
+		AbsPath:   absPath,
+		Size:      int64(len(source)),
+		CreatedAt: h.nowUTC(),
+	}, nil
+}
+
+// LoadPinnedPlanSnapshot loads and verifies an immutable ADR-0003 frozen plan snapshot
+// by SHA-256 hex from `.asterlab/plan-snapshots/<sha256>.asterml`, falling back to
+// legacy `.asterlab/history/*/<sha256>.blob` buckets for 100% backward compatibility.
+func (h *HistoryManager) LoadPinnedPlanSnapshot(sha256Hex string) ([]byte, bool) {
+	if h == nil || strings.TrimSpace(h.VaultRoot) == "" {
+		return nil, false
+	}
+	cleanHash, ok := normalizeSHA256Hex(sha256Hex)
+	if !ok {
+		return nil, false
+	}
+	pinnedPath := filepath.Join(h.VaultRoot, filepath.FromSlash(PlanSnapshotsDirRel), cleanHash+".asterml")
+	if data, ok := readVerifiedSHA256File(pinnedPath, cleanHash); ok {
+		return data, true
+	}
+	// Fallback read from ephemeral local `.asterlab/history/` buckets for existing vaults.
+	historyRoot := filepath.Join(h.VaultRoot, filepath.FromSlash(HistoryDirRel))
+	entries, err := os.ReadDir(historyRoot)
+	if err != nil {
+		return nil, false
+	}
+	for _, de := range entries {
+		if !de.IsDir() {
+			continue
+		}
+		cand := filepath.Join(historyRoot, de.Name(), cleanHash+".blob")
+		if data, ok := readVerifiedSHA256File(cand, cleanHash); ok {
+			return data, true
+		}
+	}
+	return nil, false
+}
+
+// ReadSnapshotBySHA256 reads and verifies a content-addressed `.blob` snapshot directly by SHA-256 hex,
+// falling back to portable `.asterlab/plan-snapshots/<sha256>.asterml` when absent from local history.
 func (h *HistoryManager) ReadSnapshotBySHA256(relPath, sha256Hex string) ([]byte, error) {
 	normRel, _, err := h.resolveVaultFile(relPath)
 	if err != nil {
 		return nil, err
 	}
-	cleanHash := strings.ToLower(strings.TrimSpace(sha256Hex))
-	if cleanHash == "" || strings.ContainsAny(cleanHash, `/\..`) {
+	cleanHash, ok := normalizeSHA256Hex(sha256Hex)
+	if !ok {
 		return nil, fmt.Errorf("recovery: invalid snapshot hash %q", sha256Hex)
 	}
 	dir := h.snapshotBucketDir(normRel)
 	blobBytes, err := os.ReadFile(filepath.Join(dir, cleanHash+".blob"))
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			if data, ok := h.LoadPinnedPlanSnapshot(cleanHash); ok {
+				return data, nil
+			}
+		}
 		return nil, err
 	}
 	sum := sha256.Sum256(blobBytes)
@@ -261,6 +349,29 @@ func (h *HistoryManager) ReadSnapshotBySHA256(relPath, sha256Hex string) ([]byte
 		return nil, fmt.Errorf("recovery: snapshot blob %s integrity check failed: got %s want %s", cleanHash, got, cleanHash)
 	}
 	return blobBytes, nil
+}
+
+func normalizeSHA256Hex(raw string) (string, bool) {
+	clean := strings.ToLower(strings.TrimSpace(raw))
+	if len(clean) != 64 {
+		return "", false
+	}
+	if _, err := hex.DecodeString(clean); err != nil {
+		return "", false
+	}
+	return clean, true
+}
+
+func readVerifiedSHA256File(absPath, cleanHash string) ([]byte, bool) {
+	data, err := os.ReadFile(absPath)
+	if err != nil {
+		return nil, false
+	}
+	sum := sha256.Sum256(data)
+	if !strings.EqualFold(hex.EncodeToString(sum[:]), cleanHash) {
+		return nil, false
+	}
+	return data, true
 }
 
 func (h *HistoryManager) pinnedPlanSnapshotHash(absPath string) string {
