@@ -4,6 +4,7 @@ import (
 	"asterlab-mygo-prototype/internal/assays"
 	"asterlab-mygo-prototype/internal/blocks"
 	"asterlab-mygo-prototype/internal/blockui"
+	"asterlab-mygo-prototype/internal/uikit/kit"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 	"asterlab-mygo-prototype/internal/workflow"
 	"asterlab-mygo-prototype/modules/runs"
@@ -17,11 +18,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/LLLin000/asterui/components"
+	"github.com/LLLin000/asterui/icons/lucide"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/LLLin000/asterui/icons/lucide"
-	"github.com/oneo-me/onevra/source/shells/sidebar"
 )
 
 // Dock is where the floating inspector rests: against the right edge or along
@@ -161,6 +161,31 @@ type Designer struct {
 	lastDraft      []byte
 	lastDoc        []byte
 	historySuspend bool
+
+	hostCtx *ui.Context
+	host    *kit.ViewHost
+	pool    *kit.SignalPool
+}
+
+func (d *Designer) ensureUI() (*kit.ViewHost, *kit.SignalPool) {
+	ctx := ui.Current()
+	if d.hostCtx != ctx || d.host == nil {
+		d.hostCtx = ctx
+		d.host = &kit.ViewHost{}
+		d.pool = kit.NewSignalPool()
+	}
+	return d.host, d.pool
+}
+
+func (d *Designer) signalPool() *kit.SignalPool {
+	_, pool := d.ensureUI()
+	return pool
+}
+
+func (d *Designer) invalidate() {
+	if d != nil && d.host != nil {
+		d.host.Invalidate()
+	}
 }
 
 func New(designID, title string, revision uint64, svc runs.DesignService) *Designer {
@@ -187,6 +212,7 @@ func New(designID, title string, revision uint64, svc runs.DesignService) *Desig
 		d.ParamKeyDraft, d.ParamValueDraft = "", ""
 		d.StepTimepointsDraft = strings.Join(d.StepTimepoints[id], ", ")
 		d.loadAssayDraft(id)
+		d.invalidate()
 	}
 	d.Editor.BeforeDelete = func(id string) bool {
 		if len(d.Instances[id]) > 0 || d.StepAssays[id] != "" {
@@ -212,6 +238,7 @@ func New(designID, title string, revision uint64, svc runs.DesignService) *Desig
 	}
 	d.Editor.OnCommandPalette = func() {
 		d.CmdPaletteOpen = !d.CmdPaletteOpen
+		d.invalidate()
 	}
 	return d
 }
@@ -318,6 +345,7 @@ func (d *Designer) Load(ctx context.Context, designID string) {
 	d.Loading = false
 	d.Empty = len(d.Editor.Doc.Nodes) == 0
 	d.budgetLoaded = false
+	d.invalidate()
 }
 
 func (d *Designer) applySnapshot(snap runs.DesignSnapshot) error {
@@ -558,6 +586,7 @@ func (d *Designer) Touch() {
 	d.SaveState = SaveDraft
 	// Timing inputs feed the Core budget: any edit re-projects on next view.
 	d.budgetLoaded = false
+	d.invalidate()
 }
 
 // stepTasks materializes the explicit step→(assay, timepoint) authoring. Steps
@@ -644,6 +673,7 @@ func (d *Designer) Save(ctx context.Context) {
 	d.Dirty = false
 	d.SaveState = SaveSaved
 	d.budgetLoaded = false
+	d.invalidate()
 }
 
 // CreateRun creates a Run from the saved current design.
@@ -654,15 +684,18 @@ func (d *Designer) RequestCreateRun(ctx context.Context) {
 	d.Error = ""
 	if len(d.Editor.Doc.Nodes) == 0 {
 		d.Error = "请先添加实验步骤，再创建运行。"
+		d.invalidate()
 		return
 	}
 	if issues := d.PreflightErrors(); len(issues) > 0 {
 		d.Error = strings.Join(issues, "；")
+		d.invalidate()
 		return
 	}
 	if issues := d.PreflightWarnings(); len(issues) > 0 {
 		d.CreateRunWarnings = issues
 		d.ConfirmCreateRun = true
+		d.invalidate()
 		return
 	}
 	d.CreateRun(ctx)
@@ -744,11 +777,13 @@ func (d *Designer) CreateRun(ctx context.Context) {
 	if err != nil {
 		d.SaveState = SaveError
 		d.Error = err.Error()
+		d.invalidate()
 		return
 	}
 	if d.OnCreateRun != nil {
 		d.OnCreateRun(snap)
 	}
+	d.invalidate()
 }
 
 func (d *Designer) componentRefs(nodeID string) []string {
@@ -783,30 +818,40 @@ func (d *Designer) setComponentRefs(nodeID, value string) {
 // floating, non-modal panel over the canvas's trailing edge, so selecting a
 // step never reflows the design.
 func View(d *Designer) {
+	if d == nil {
+		return
+	}
+	host, _ := d.ensureUI()
+	host.Render(func() {
+		renderDesignerView(d)
+	})
+}
+
+func renderDesignerView(d *Designer) {
 	c := ui.Current()
 	narrow := false
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-	if w, _ := c.Size(); w > 0 && w < 1100 {
+	if w := c.Size().Peek().Width; w > 0 && w < 1100 {
 		narrow = true
 	}
 	if narrow && !d.InspectorUserToggled {
 		d.InspectorOpen = false
 	}
 
-	// TODO(mygo 1.0): c.OnShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown; for the keys while the focus is inside an element, el.OnShortcut(mods, key, fn)
-	c.OnShortcut(ui.Cmd, ui.KeyK, func() {
+	ui.Shortcut(ui.Cmd, ui.KeyK, func() {
 		d.CmdPaletteOpen = !d.CmdPaletteOpen
+		d.invalidate()
 	})
-	c.OnShortcut(ui.Cmd, ui.KeyS, func() {
+	ui.Shortcut(ui.Cmd, ui.KeyS, func() {
 		d.Save(context.Background())
 	})
-	c.OnShortcut(ui.Cmd|ui.Alt, ui.KeyI, func() {
+	ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyI, func() {
 		d.InspectorOpen = !d.InspectorOpen
 		d.InspectorUserToggled = true
+		d.invalidate()
 	})
-	c.OnShortcut(ui.Cmd, ui.KeyZ, func() { d.UndoDraft() })
-	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyZ, func() { d.RedoDraft() })
-	c.OnShortcut(ui.Cmd, ui.KeyY, func() { d.RedoDraft() })
+	ui.Shortcut(ui.Cmd, ui.KeyZ, func() { d.UndoDraft() })
+	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyZ, func() { d.RedoDraft() })
+	ui.Shortcut(ui.Cmd, ui.KeyY, func() { d.RedoDraft() })
 
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
 		toolbar(d)
@@ -816,7 +861,6 @@ func View(d *Designer) {
 					d.Editor.View()
 				}
 			})
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if d.InspectorOpen {
 				ui.Box().Style(s.Width(s.Fill), s.Height(320), s.NoShrink(true)).Children(func() {
 					inspectorColumn(d)
@@ -829,7 +873,6 @@ func View(d *Designer) {
 						d.Editor.View()
 					}
 				})
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if d.InspectorOpen {
 					ui.Box().Style(s.Width(360), s.NoShrink(true), s.Height(s.Fill)).Children(func() {
 						inspectorColumn(d)
@@ -848,7 +891,6 @@ func View(d *Designer) {
 }
 
 func inspectorColumn(d *Designer) {
-	// TODO(mygo 1.0): .Background(s.Palette.Background.Alpha(.97)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background.Alpha(.97)), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
 		panelHeader(d)
 		ui.Divider()
@@ -867,9 +909,9 @@ func inspectorColumn(d *Designer) {
 func inspectorPanel(d *Designer) {
 	c := ui.Current()
 	t := c.Theme()
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-	winW, winH := c.Size()
-	header := sidebar.HeaderHeight()
+	sz := c.Size().Peek()
+	winW, winH := sz.Width, sz.Height
+	header := kit.SidebarHeaderHeight()
 	top := header + t.Space(12)
 	bottom := t.Space(8) + t.Space(3)
 	left := float32(winW) - t.Space(3) - 360
@@ -881,19 +923,19 @@ func inspectorPanel(d *Designer) {
 		width = float32(winW) - left - t.Space(3)
 		height = 320
 	}
+	dragSig := ui.NewSignal(d.panelDrag)
 	ui.Overlay(func() {
-		// TODO(mygo 1.0): .Left(left) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Top(top) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Height(height) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Border(t.Background.Mix(t.Text, .25)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Background(s.Palette.Background.Alpha(.97)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Shadow(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Shadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
-		ui.Box().Style(s.Position(s.Absolute), s.Left(left), s.Top(top), s.Width(width), s.Height(height), s.Overflow(s.Clip), s.Radius(t.Radius*2), s.BorderWidth(1), s.BorderColor(t.Background.Mix(t.Text, .25)), s.Background(s.Palette.
-			Background.Alpha(.97)), s.Shadow(s.BoxShadow{X: 0, Y: t.Space(2), Blur: t.Space(6), Spread: 0, Color: s.RGBA(0, 0, 0, .14)})).Translate(d.panelDrag.X, d.panelDrag.Y).
+		ui.Box().Style(
+			s.Position(s.Absolute), s.Left(left), s.Top(top), s.Width(width), s.Height(height),
+			s.Overflow(s.Clip), s.Radius(t.Radius*2), s.BorderWidth(1), s.BorderColor(t.Background.Mix(t.Text, .25)),
+			s.Background(s.Palette.Background.Alpha(.97)),
+			s.Shadow(s.BoxShadow{X: 0, Y: t.Space(2), Blur: t.Space(6), Spread: 0, Color: s.RGBA(0, 0, 0, .14)}),
+			s.X(func() float32 { return dragSig.Get().X }),
+			s.Y(func() float32 { return dragSig.Get().Y }),
+		).
 			Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-					panelHandle(d)
+					panelHandle(d, dragSig)
 					panelHeader(d)
 					ui.Divider()
 					panelBody(d)
@@ -904,51 +946,54 @@ func inspectorPanel(d *Designer) {
 
 // panelHandle is the top-center grip. A sideways drag leaves the panel on the
 // right edge; a downward drag parks it along the bottom.
-func panelHandle(d *Designer) {
+func panelHandle(d *Designer, dragSig *ui.Signal[ui.Point]) {
 	c := ui.Current()
 	t := c.Theme()
-	// TODO(mygo 1.0): .Height(t.Space(4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Draggable takes a *ui.Signal[ui.Point] in 1.0, not a pointer: keep d.panelDrag in a signal and pass it
-	strip := ui.Box().Style(s.Width(s.Fill), s.Height(t.Space(4)), s.Align(s.Center), s.Justify(s.Center)).
-		Draggable(&d.panelDrag, ui.DraggableOptions{}).Children(func() {
-		// TODO(mygo 1.0): .Radius(t.Space(.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Background(s.Palette.Text.Alpha(.22)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Box().Size(t.Space(10), t.Space(1)).Style(s.Radius(t.Space(.5)), s.Background(s.Palette.Text.Alpha(.22)))
-	})
-	// TODO(mygo 1.0): Dragging() is gone: use .OnDragging(func(bool) { … })
-	if d.panelDragging && !strip.Dragging() {
-		d.InspectorDock = DockRight
-		if d.panelDrag.Y > 0 && abs(d.panelDrag.Y) > abs(d.panelDrag.X) {
-			d.InspectorDock = DockBottom
-		}
-		d.panelDrag = ui.Point{}
-	}
-	// TODO(mygo 1.0): Dragging() is gone: use .OnDragging(func(bool) { … })
-	d.panelDragging = strip.Dragging()
+	ui.Box().Style(s.Width(s.Fill), s.Height(t.Space(4)), s.Align(s.Center), s.Justify(s.Center)).
+		Draggable(dragSig, ui.DraggableOptions{}).
+		OnDragging(func(dragging bool) {
+			if d.panelDragging && !dragging {
+				pt := dragSig.Peek()
+				d.InspectorDock = DockRight
+				if pt.Y > 0 && abs(pt.Y) > abs(pt.X) {
+					d.InspectorDock = DockBottom
+				}
+				d.panelDrag = ui.Point{}
+				dragSig.Set(ui.Point{})
+				d.invalidate()
+			}
+			d.panelDragging = dragging
+		}).
+		Children(func() {
+			ui.Box().Style(s.Width(t.Space(10)), s.Height(t.Space(1)), s.Radius(t.Space(.5)), s.Background(s.Palette.Text.Alpha(.22)))
+		})
 }
 
 func panelHeader(d *Designer) {
 	c := ui.Current()
 	t := c.Theme()
-	// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(s.Width(s.Fill), s.Padding(0, t.Space(2), t.Space(2), t.Space(3)), s.Gap(t.Space(1)), s.Align(s.Center)).Children(func() {
-		components.Text("检查器").FontWeight(500)
+		ui.Text("检查器").Style(s.FontWeight(500))
 		if d.SelectedNode != "" {
-			components.Text("· " + d.nodeTitle(d.SelectedNode)).TextColor(s.Palette.TextMuted).
-				FontSize(t.Rem(.78)).SingleLine().Ellipsis("…")
+			ui.Text("· "+d.nodeTitle(d.SelectedNode)).Style(s.TextColor(s.Palette.TextMuted),
+				s.FontSize(t.Rem(.78)), s.SingleLine(true), s.Ellipsis("…"))
 		}
 		ui.Spacer()
 		if d.InspectorDock == DockBottom {
-			if components.IconButton(lucide.PanelRight(), "停靠到右侧", components.IconButtonCompact).Clicked() {
+			components.IconButton(lucide.PanelRight(), "停靠到右侧", components.ButtonGhost).OnClick(func() {
 				d.InspectorDock = DockRight
-			}
-		} else if components.IconButton(lucide.PanelBottom(), "停靠到底部", components.IconButtonCompact).Clicked() {
-			d.InspectorDock = DockBottom
+				d.invalidate()
+			})
+		} else {
+			components.IconButton(lucide.PanelBottom(), "停靠到底部", components.ButtonGhost).OnClick(func() {
+				d.InspectorDock = DockBottom
+				d.invalidate()
+			})
 		}
-		if components.IconButton(lucide.X(), "收起检查器", components.IconButtonCompact).Clicked() {
+		components.IconButton(lucide.X(), "收起检查器", components.ButtonGhost).OnClick(func() {
 			d.InspectorOpen = false
-		}
+			d.invalidate()
+		})
 	})
 }
 
@@ -970,13 +1015,9 @@ func panelBody(d *Designer) {
 			assignmentModule(d)
 		}
 	}
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if d.InspectorDock == DockBottom {
-		view := components.ScrollView(components.ScrollViewOptions{Axes: components.ScrollBoth}).
-			Grow(1).MinHeight(0).ScrollbarInsets(t.Space(2), t.Space(2), t.Space(2), t.Space(3))
+		view := ui.ScrollView().Style(s.Overflow(s.ScrollBoth), s.Grow(1), s.MinHeight(0))
 		view.Children(func() {
-			// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(s.Padding(t.Space(3)), s.Gap(t.Space(3)), s.Align(s.Start)).Children(func() {
 				module(340, func() { stepInspector(d) })
 				if d.SelectedNode == "" {
@@ -992,9 +1033,7 @@ func panelBody(d *Designer) {
 		})
 		return
 	}
-	// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.ScrollView().Style(s.Grow(1), s.Padding(t.Space(3), t.Space(3), t.Space(4), t.Space(3))).Children(func() {
-		// TODO(mygo 1.0): .Gap(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(s.Gap(t.Space(3))).Children(modules)
 	})
 	if d.ConfirmClearWells {
@@ -1041,14 +1080,19 @@ func plateModule(d *Designer) {
 	}
 	properties("12 孔板计划映射", func(list *propertyList) {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-			components.Text(fmt.Sprintf("%d 个孔位 · %d 条时间点分配", assignedCount, len(params.Wells))).
-				TextColor(s.Palette.TextMuted).FontSize(t.Rem(.78))
+			ui.Text(fmt.Sprintf("%d 个孔位 · %d 条时间点分配", assignedCount, len(params.Wells))).
+				Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.78)))
 			ui.Spacer()
-			if len(d.SelectedWells) > 0 && components.Button("清除选择", components.ButtonGhost).Clicked() {
-				d.selectWells(nil)
+			if len(d.SelectedWells) > 0 {
+				components.Button("清除选择", components.ButtonGhost).OnClick(func() {
+					d.selectWells(nil)
+				})
 			}
-			if assignedCount > 0 && components.Button("清空", components.ButtonGhost).Clicked() {
-				d.ConfirmClearWells = true
+			if assignedCount > 0 {
+				components.Button("清空", components.ButtonGhost).OnClick(func() {
+					d.ConfirmClearWells = true
+					d.invalidate()
+				})
 			}
 		})
 		ui.Box().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
@@ -1060,8 +1104,8 @@ func plateModule(d *Designer) {
 				Cols:        4,
 			})
 		})
-		components.Text("孔位颜色表示计划组别；映射属于设计，不是实际执行记录。").
-			TextColor(s.Palette.TextMuted).FontSize(t.Rem(.75))
+		ui.Text("孔位颜色表示计划组别；映射属于设计，不是实际执行记录。").
+			Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.75)))
 	})
 }
 
@@ -1107,8 +1151,8 @@ func dilutionTotalsSection(d *Designer) {
 			sort.Strings(wells)
 			for _, id := range wells {
 				list.row(id, wellGroups[id], func() {
-					components.Text(fmt.Sprintf("母液 %.1f µL · 稀释液 %.1f µL", p.Result.StockVol, p.Result.DiluentVol)).
-						FontFeatures("tnum")
+					ui.Text(fmt.Sprintf("母液 %.1f µL · 稀释液 %.1f µL", p.Result.StockVol, p.Result.DiluentVol)).
+						Style(s.FontFeatures("tnum"))
 				})
 			}
 			groups := make([]string, 0, len(byGroup))
@@ -1119,9 +1163,9 @@ func dilutionTotalsSection(d *Designer) {
 			for _, group := range groups {
 				count := byGroup[group]
 				list.row(group, fmt.Sprintf("%d 孔", count), func() {
-					components.Text(fmt.Sprintf("母液 %.1f µL · 稀释液 %.1f µL",
+					ui.Text(fmt.Sprintf("母液 %.1f µL · 稀释液 %.1f µL",
 						p.Result.StockVol*float64(count), p.Result.DiluentVol*float64(count))).
-						FontFeatures("tnum")
+						Style(s.FontFeatures("tnum"))
 				})
 			}
 		})
@@ -1137,29 +1181,27 @@ func assayInspector(d *Designer) {
 		})
 		return
 	}
-	changed := false
-	properties("检测参数", func(list *propertyList) {
-		tagRow(list, "检测时间点", "该检测自己的时间点，用逗号分隔", &d.TimepointsDraft, "例如 24 h", &changed)
-		if textRow(list, "孔板实例 ID", "引用已有孔板实例；未知时留空", &d.PlateInstanceDraft,
-			"未引用孔板", lucide.Table2()) {
-			changed = true
-		}
-		if textRow(list, "技术重复数", "正整数；未知时留空", &d.ReplicatesDraft,
-			"未记录", lucide.Hash()) {
-			changed = true
-		}
-		selectRow(list, "对照组", "用于比较的组别", &d.ControlGroupDraft, groupIDs(d, d.ControlGroupDraft), &changed)
-		selectRow(list, "校准组", "用于校准的组别", &d.CalibratorGroupDraft, groupIDs(d, d.CalibratorGroupDraft), &changed)
-	})
-	if changed {
+	pool := d.signalPool()
+	prefix := "assay:" + d.SelectedNode + ":" + d.AssayIDDraft + ":"
+	saveDraft := func() {
 		if err := d.saveAssayDraft(); err != nil {
 			d.Error = err.Error()
 		} else {
 			d.Error = ""
 		}
+		d.invalidate()
 	}
-	components.Text("这些是设计参数；实际仪器设置和执行记录属于 Run。").
-		TextColor(s.Palette.TextMuted).FontSize(t.Rem(.75))
+	properties("检测参数", func(list *propertyList) {
+		tagRow(list, pool, prefix+"timepoints", "检测时间点", "该检测自己的时间点，用逗号分隔", &d.TimepointsDraft, "例如 24 h", saveDraft)
+		textRow(list, pool, prefix+"plate", "孔板实例 ID", "引用已有孔板实例；未知时留空", &d.PlateInstanceDraft,
+			"未引用孔板", lucide.Table2(), saveDraft)
+		textRow(list, pool, prefix+"replicates", "技术重复数", "正整数；未知时留空", &d.ReplicatesDraft,
+			"未记录", lucide.Hash(), saveDraft)
+		selectRow(list, pool, prefix+"control", "对照组", "用于比较的组别", &d.ControlGroupDraft, groupIDs(d, d.ControlGroupDraft), saveDraft)
+		selectRow(list, pool, prefix+"calibrator", "校准组", "用于校准的组别", &d.CalibratorGroupDraft, groupIDs(d, d.CalibratorGroupDraft), saveDraft)
+	})
+	ui.Text("这些是设计参数；实际仪器设置和执行记录属于 Run。").
+		Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.75)))
 }
 
 // confirmCreateRun shows the preflight warnings before freezing the design.
@@ -1169,31 +1211,28 @@ func confirmCreateRun(d *Designer) {
 		return
 	}
 	t := c.Theme()
-	components.Dialog(&d.ConfirmCreateRun, components.DialogOptions{Label: "创建运行前检查"}, func(panel ui.Element) {
-		panel.Width(540).Children(func() {
-			components.Text("创建运行前检查").FontSize(t.Rem(1.1)).FontWeight(600)
-			components.Text("以下任务在运行中不会自动关联设计模块。可以返回修改，或按当前设计创建。").
-				TextColor(s.Palette.TextMuted).FontSize(t.Rem(.85))
-			// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	openSig := d.signalPool().Bool("confirmCreateRun", &d.ConfirmCreateRun)
+	components.Dialog(openSig, func(panel ui.Element) {
+		panel.Style(s.Width(540)).Children(func() {
+			ui.Text("创建运行前检查").Style(s.FontSize(t.Rem(1.1)), s.FontWeight(600))
+			ui.Text("以下任务在运行中不会自动关联设计模块。可以返回修改，或按当前设计创建。").
+				Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.85)))
 			ui.Column().Style(s.Gap(t.Space(1.5))).Children(func() {
-				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				for _, warning := range d.CreateRunWarnings {
-					// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(s.Gap(t.Space(2)), s.Align(s.Start)).Children(func() {
-						// TODO(mygo 1.0): .Radius(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Margin(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Margin(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Box().Size(t.Space(1.5), t.Space(1.5)).Style(s.Radius(t.Space(1)), s.Background(s.Palette.Warning), s.Margin(t.Space(1.5), 0, 0, 0), s.NoShrink(true))
-						components.Text(warning).FontSize(t.Rem(.85))
+						ui.Box().Style(s.Width(t.Space(1.5)), s.Height(t.Space(1.5)), s.Radius(t.Space(1)), s.Background(s.Palette.Warning), s.Margin(t.Space(1.5), 0, 0, 0), s.NoShrink(true))
+						ui.Text(warning).Style(s.FontSize(t.Rem(.85)))
 					})
 				}
 			})
-			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Justify(s.End), s.Gap(t.Space(2))).Children(func() {
-				if components.Button("返回修改", components.ButtonSecondary).Clicked() {
+				components.Button("返回修改", components.ButtonSecondary).OnClick(func() {
 					d.CreateRunWarnings = nil
 					d.ConfirmCreateRun = false
-				}
-				if components.Button("仍要创建", components.ButtonPrimary).Clicked() {
+					openSig.Set(false)
+					d.invalidate()
+				})
+				components.Button("仍要创建", components.ButtonPrimary).OnClick(func() {
 					warnings := append([]string(nil), d.CreateRunWarnings...)
 					d.PreflightAck = &PreflightAck{
 						Warnings:       warnings,
@@ -1202,17 +1241,22 @@ func confirmCreateRun(d *Designer) {
 					}
 					d.CreateRunWarnings = nil
 					d.ConfirmCreateRun = false
+					openSig.Set(false)
 					d.Save(context.Background())
 					if d.SaveState == SaveSaved && !d.Dirty {
 						d.CreateRun(context.Background())
 					}
-				}
+				})
 			})
 		})
 	})
-	if !d.ConfirmCreateRun {
-		d.CreateRunWarnings = nil
-	}
+	ui.Watch(openSig.Get, func(open, _ bool) {
+		if !open && d.ConfirmCreateRun {
+			d.ConfirmCreateRun = false
+			d.CreateRunWarnings = nil
+			d.invalidate()
+		}
+	})
 }
 
 // toolbar is a floating island over the canvas: creation and navigation tools
@@ -1228,83 +1272,81 @@ func toolbar(d *Designer) {
 		})
 	}
 	island := func(children func()) {
-		// TODO(mygo 1.0): .Padding(t.Space(.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Radius(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Shadow(s.Palette.Text.Alpha(.08)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Shadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Gap(t.Space(.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(s.Padding(t.Space(.75), t.Space(1)), s.Radius(t.Space(1.5)), s.Background(s.Palette.
 			Surface), s.BorderWidth(1), s.BorderColor(s.Palette.
 			Border), s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 14, Spread: 0, Color: s.Palette.
 			Text.Alpha(.08)}), s.Gap(t.Space(.5)), s.Align(s.Center)).Children(children)
 	}
 	divider := func() { ui.Box().Style(s.Width(1), s.Height(18), s.Background(s.Palette.Border)) }
-	// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(s.Width(s.Fill), s.Padding(t.Space(2), t.Space(3)), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
 		island(func() {
-			if components.IconButton(lucide.FlaskConical(), "新建材料步骤", components.IconButtonPlain).Clicked() {
+			components.IconButton(lucide.FlaskConical(), "新建材料步骤", components.ButtonGhost).OnClick(func() {
 				add(workflow.KindFlask, "新材料")
-			}
-			if components.IconButton(lucide.Pipette(), "新建操作步骤", components.IconButtonPlain).Clicked() {
+			})
+			components.IconButton(lucide.Pipette(), "新建操作步骤", components.ButtonGhost).OnClick(func() {
 				add(workflow.KindPipette, "新操作")
-			}
-			if components.IconButton(lucide.Microscope(), "新建仪器步骤", components.IconButtonPlain).Clicked() {
+			})
+			components.IconButton(lucide.Microscope(), "新建仪器步骤", components.ButtonGhost).OnClick(func() {
 				add(workflow.KindPlate, "新仪器")
-			}
+			})
 			divider()
-			if components.IconButton(lucide.Undo2(), "撤销 (Ctrl+Z)", components.IconButtonPlain).Clicked() {
+			components.IconButton(lucide.Undo2(), "撤销 (Ctrl+Z)", components.ButtonGhost).OnClick(func() {
 				d.UndoDraft()
-			}
-			if components.IconButton(lucide.Redo2(), "重做 (Ctrl+Shift+Z)", components.IconButtonPlain).Clicked() {
+			})
+			components.IconButton(lucide.Redo2(), "重做 (Ctrl+Shift+Z)", components.ButtonGhost).OnClick(func() {
 				d.RedoDraft()
-			}
+			})
 			divider()
-			connect := components.IconButton(lucide.Link2(), "连接步骤", components.IconButtonPlain)
+			connect := components.IconButton(lucide.Link2(), "连接步骤", components.ButtonGhost)
 			if d.Editor.ConnectMode {
-				connect.Background(s.Palette.Accent.Alpha(.14)).TextColor(s.Palette.Accent)
+				connect.Style(s.Background(s.Palette.Accent.Alpha(.14)), s.TextColor(s.Palette.Accent))
 			}
-			if connect.Clicked() {
+			connect.OnClick(func() {
 				d.Editor.ConnectMode = !d.Editor.ConnectMode
 				if !d.Editor.ConnectMode {
 					d.Editor.ConnectFrom = ""
 				}
-			}
-			if components.IconButton(lucide.Maximize2(), "适应画布", components.IconButtonPlain).Clicked() {
+				d.invalidate()
+			})
+			components.IconButton(lucide.Maximize2(), "适应画布", components.ButtonGhost).OnClick(func() {
 				d.Editor.PanX, d.Editor.PanY, d.Editor.Zoom = 0, 0, 1
-			}
+				d.invalidate()
+			})
 			zoom := d.Editor.Zoom
 			if zoom <= 0 {
 				zoom = 1
 			}
-			components.Text(fmt.Sprintf("%.0f%%", zoom*100)).
-				TextColor(s.Palette.TextMuted).FontSize(t.Rem(.78)).FontFeatures("tnum").
-				Padding(0, t.Space(.5))
+			ui.Text(fmt.Sprintf("%.0f%%", zoom*100)).
+				Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.78)), s.FontFeatures("tnum"),
+					s.Padding(0, t.Space(.5)))
 		})
 		ui.Spacer()
 		if d.Loading {
-			components.Text("加载中…").TextColor(s.Palette.TextMuted).FontSize(t.Rem(.85))
+			ui.Text("加载中…").Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.85)))
 		}
 		if d.Error != "" {
 			// UX-P5 / UX-STATE / UX-DONE: retain the rejected write cause and show a concrete retry.
-			components.Text("未保存 · " + d.Error + " · 修复目标目录权限后点击保存重试。").
-				TextColor(s.Palette.Danger).FontSize(t.Rem(.75)).SingleLine().Ellipsis("…").MaxWidth(420)
+			ui.Text("未保存 · "+d.Error+" · 修复目标目录权限后点击保存重试。").
+				Style(s.TextColor(s.Palette.Danger), s.FontSize(t.Rem(.75)), s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(420))
 		}
 		saveBadge(d)
 		island(func() {
-			if components.IconButton(lucide.LayoutList(), "列表视图", components.IconButtonPlain).Clicked() {
+			components.IconButton(lucide.LayoutList(), "列表视图", components.ButtonGhost).OnClick(func() {
 				d.CanvasMode = false
-			}
-			if components.IconButton(lucide.Play(), "创建运行", components.IconButtonPlain).Clicked() {
+				d.invalidate()
+			})
+			components.IconButton(lucide.Play(), "创建运行", components.ButtonGhost).OnClick(func() {
 				d.RequestCreateRun(context.Background())
-			}
-			if components.IconButton(lucide.Save(), "保存", components.IconButtonPlain).Clicked() {
+			})
+			components.IconButton(lucide.Save(), "保存", components.ButtonGhost).OnClick(func() {
 				d.Save(context.Background())
-			}
+			})
 			divider()
-			if components.IconButton(lucide.PanelRight(), map[bool]string{true: "收起检查器", false: "展开检查器"}[d.InspectorOpen], components.IconButtonPlain).Clicked() {
+			components.IconButton(lucide.PanelRight(), map[bool]string{true: "收起检查器", false: "展开检查器"}[d.InspectorOpen], components.ButtonGhost).OnClick(func() {
 				d.InspectorOpen = !d.InspectorOpen
 				d.InspectorUserToggled = true
-			}
+				d.invalidate()
+			})
 		})
 	})
 }
@@ -1312,13 +1354,13 @@ func toolbar(d *Designer) {
 func saveBadge(d *Designer) {
 	switch {
 	case d.SaveState == SaveSaving:
-		components.Badge("正在保存…", components.BadgeOptions{Tone: components.BadgeNeutral})
+		components.Badge("正在保存…", components.BadgeNeutral)
 	case d.SaveState == SaveError:
-		components.Badge("保存失败", components.BadgeOptions{Tone: components.BadgeDanger})
+		components.Badge("保存失败", components.BadgeDanger)
 	case d.Dirty:
-		components.Badge(fmt.Sprintf("未保存 · rev %d", d.Revision), components.BadgeOptions{Tone: components.BadgeWarning})
+		components.Badge(fmt.Sprintf("未保存 · rev %d", d.Revision), components.BadgeWarning)
 	case d.SaveState == SaveSaved:
-		components.Badge(fmt.Sprintf("已保存 · rev %d", d.Revision), components.BadgeOptions{Tone: components.BadgeSuccess})
+		components.Badge(fmt.Sprintf("已保存 · rev %d", d.Revision), components.BadgeSuccess)
 	default:
 		components.Badge(fmt.Sprintf("就绪 · rev %d", d.Revision))
 	}
@@ -1333,17 +1375,14 @@ func statusBar(d *Designer) {
 	counts := fmt.Sprintf("%d 个步骤 · %d 条检测 · %d 个计划孔位",
 		len(d.Editor.Doc.Nodes), len(d.Assays), wells)
 	ui.Divider()
-	// TODO(mygo 1.0): .Height(t.Space(8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(s.Height(t.Space(8)), s.Padding(0, t.Space(3)), s.Gap(t.Space(2)), s.Align(s.Center)).Children(func() {
-		components.Text(counts).FontSize(t.Rem(.75)).TextColor(s.Palette.TextMuted)
+		ui.Text(counts).Style(s.FontSize(t.Rem(.75)), s.TextColor(s.Palette.TextMuted))
 		ui.Spacer()
 		if d.SelectedNode != "" {
-			components.Text("已选：" + d.nodeTitle(d.SelectedNode)).FontSize(t.Rem(.75)).
-				TextColor(s.Palette.TextMuted).SingleLine().Ellipsis("…").MaxWidth(280)
+			ui.Text("已选："+d.nodeTitle(d.SelectedNode)).Style(s.FontSize(t.Rem(.75)),
+				s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(280))
 		}
-		components.Text("⌘I 检查器 · ⌘K 命令 · ⌘S 保存").FontSize(t.Rem(.75)).TextColor(s.Palette.TextMuted)
+		ui.Text("⌘I 检查器 · ⌘K 命令 · ⌘S 保存").Style(s.FontSize(t.Rem(.75)), s.TextColor(s.Palette.TextMuted))
 	})
 }
 
@@ -1353,60 +1392,75 @@ func renderCommandPalette(d *Designer) {
 		return
 	}
 	t := c.Theme()
-	components.Dialog(&d.CmdPaletteOpen, components.DialogOptions{Label: "命令"}, func(panel ui.Element) {
-		panel.Width(520).Children(func() {
-			components.TextBox(&d.CmdQuery, components.TextBoxOptions{LeadingIcon: lucide.Search()}).
-				Label("搜索操作").Placeholder("搜索操作或步骤…").AutoFocus().FillWidth()
+	pool := d.signalPool()
+	openSig := pool.Bool("cmdPaletteOpen", &d.CmdPaletteOpen)
+	querySig := pool.String("cmdQuery", &d.CmdQuery)
+	components.Dialog(openSig, func(panel ui.Element) {
+		panel.Style(s.Width(520)).Children(func() {
+			components.TextBox(querySig, components.TextBoxOptions{
+				Label:       "搜索操作",
+				Placeholder: "搜索操作或步骤…",
+			}).OnChange(func() {
+				d.CmdQuery = querySig.Peek()
+			}).AutoFocus().Style(s.Width(s.Fill))
 			ui.Divider()
 			ui.ScrollView().Style(s.MaxHeight(320)).Children(func() {
-				cmdItem := func(title, desc string, act func()) {
-					if d.CmdQuery != "" && !strings.Contains(strings.ToLower(title), strings.ToLower(d.CmdQuery)) && !strings.Contains(strings.ToLower(desc), strings.ToLower(d.CmdQuery)) {
-						return
-					}
-					// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					b := ui.ButtonBase().Key(title).Label(title).Style(s.Width(s.Fill), s.Justify(s.Start), s.Padding(t.Space(2), t.Space(2.5)), s.Radius(t.Radius))
-					b.Children(func() {
-						// TODO(mygo 1.0): .Gap(t.Space(.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(.5))).Children(func() {
-							components.Text(title).FontWeight(500)
-							components.Text(desc).FontSize(t.Rem(.8)).TextColor(s.Palette.TextMuted).SingleLine().Ellipsis("…")
+				ui.DynamicOn(querySig.Get, func(query string) {
+					cmdItem := func(title, desc string, act func()) {
+						if query != "" && !strings.Contains(strings.ToLower(title), strings.ToLower(query)) && !strings.Contains(strings.ToLower(desc), strings.ToLower(query)) {
+							return
+						}
+						b := ui.ButtonBase().Key(title).Label(title).Style(s.Width(s.Fill), s.Justify(s.Start), s.Padding(t.Space(2), t.Space(2.5)), s.Radius(t.Radius))
+						b.Children(func() {
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(.5))).Children(func() {
+								ui.Text(title).Style(s.FontWeight(500))
+								ui.Text(desc).Style(s.FontSize(t.Rem(.8)), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
+							})
 						})
-					})
-					// TODO(mygo 1.0): this handler changes d.CmdPaletteOpen, d.CmdQuery, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-					b.OnClick(func() {
-						act()
-						d.CmdPaletteOpen = false
-						d.CmdQuery = ""
-					})
-				}
-
-				cmdItem("添加材料节点", "在画布中添加一个空白材料节点", func() {
-					d.Editor.AddNode(workflow.KindFlask, "新材料", workflow.Position{X: 60 + float32(len(d.Editor.Doc.Nodes)*220), Y: 70})
-				})
-				cmdItem("添加操作步骤", "在画布中添加一个空白操作节点", func() {
-					d.Editor.AddNode(workflow.KindPipette, "新操作", workflow.Position{X: 60 + float32(len(d.Editor.Doc.Nodes)*220), Y: 70})
-				})
-				cmdItem("添加仪器节点", "在画布中添加一个空白仪器节点", func() {
-					d.Editor.AddNode(workflow.KindPlate, "新仪器", workflow.Position{X: 60 + float32(len(d.Editor.Doc.Nodes)*220), Y: 70})
-				})
-				cmdItem("水平对齐所有节点", "将所有工作流节点按 220px 间距排列在 Y=70 轴线", func() {
-					for i := range d.Editor.Doc.Nodes {
-						d.Editor.Doc.Nodes[i].Pos = workflow.Position{X: 60 + float32(i*220), Y: 70}
+						b.OnClick(func() {
+							act()
+							d.CmdPaletteOpen = false
+							d.CmdQuery = ""
+							openSig.Set(false)
+							querySig.Set("")
+							d.invalidate()
+						})
 					}
-					d.Editor.PanX, d.Editor.PanY, d.Editor.Zoom = 0, 0, 1
-				})
-				cmdItem("保存当前设计", "保存工作流结构与孔位计划映射", func() {
-					d.Save(context.Background())
-				})
-				cmdItem("创建实验运行", "冻结当前实验设计版本并创建可追溯执行批次", func() {
-					d.RequestCreateRun(context.Background())
+
+					cmdItem("添加材料节点", "在画布中添加一个空白材料节点", func() {
+						d.Editor.AddNode(workflow.KindFlask, "新材料", workflow.Position{X: 60 + float32(len(d.Editor.Doc.Nodes)*220), Y: 70})
+					})
+					cmdItem("添加操作步骤", "在画布中添加一个空白操作节点", func() {
+						d.Editor.AddNode(workflow.KindPipette, "新操作", workflow.Position{X: 60 + float32(len(d.Editor.Doc.Nodes)*220), Y: 70})
+					})
+					cmdItem("添加仪器节点", "在画布中添加一个空白仪器节点", func() {
+						d.Editor.AddNode(workflow.KindPlate, "新仪器", workflow.Position{X: 60 + float32(len(d.Editor.Doc.Nodes)*220), Y: 70})
+					})
+					cmdItem("水平对齐所有节点", "将所有工作流节点按 220px 间距排列在 Y=70 轴线", func() {
+						for i := range d.Editor.Doc.Nodes {
+							d.Editor.Doc.Nodes[i].Pos = workflow.Position{X: 60 + float32(i*220), Y: 70}
+						}
+						d.Editor.PanX, d.Editor.PanY, d.Editor.Zoom = 0, 0, 1
+					})
+					cmdItem("保存当前设计", "保存工作流结构与孔位计划映射", func() {
+						d.Save(context.Background())
+					})
+					cmdItem("创建实验运行", "冻结当前实验设计版本并创建可追溯执行批次", func() {
+						d.RequestCreateRun(context.Background())
+					})
 				})
 			})
 		})
 	})
+	ui.Watch(openSig.Get, func(open, _ bool) {
+		if !open && d.CmdPaletteOpen {
+			d.CmdPaletteOpen = false
+			d.invalidate()
+		}
+	})
 }
 
-// propertyList draws Onevra-style setting rows inside one bordered surface: a
+// propertyList draws AsterUI setting rows inside one bordered surface: a
 // label and an optional description above its control.
 type propertyList struct {
 	c     *ui.Context
@@ -1415,7 +1469,7 @@ type propertyList struct {
 
 func (p *propertyList) separator() {
 	if !p.first {
-		ui.Divider(p.c)
+		ui.Divider()
 	}
 	p.first = false
 }
@@ -1423,14 +1477,11 @@ func (p *propertyList) separator() {
 func (p *propertyList) row(label, desc string, control func()) {
 	t := p.c.Theme()
 	p.separator()
-	// TODO(mygo 1.0): .Padding(t.Space(2.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Column(p.c).Style(s.Width(s.Fill), s.Padding(t.Space(2.5), t.Space(3)), s.Gap(t.Space(1.5))).Children(func() {
-		// TODO(mygo 1.0): .Gap(t.Space(.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Column(p.c).Style(s.Gap(t.Space(.5))).Children(func() {
-			components.Text(p.c, label).FontSize(t.Rem(.82)).FontWeight(500)
+	ui.Column().Style(s.Width(s.Fill), s.Padding(t.Space(2.5), t.Space(3)), s.Gap(t.Space(1.5))).Children(func() {
+		ui.Column().Style(s.Gap(t.Space(.5))).Children(func() {
+			ui.Text(label).Style(s.FontSize(t.Rem(.82)), s.FontWeight(500))
 			if desc != "" {
-				components.Text(p.c, desc).FontSize(t.Rem(.72)).TextColor(t.TextMuted)
+				ui.Text(desc).Style(s.FontSize(t.Rem(.72)), s.TextColor(t.TextMuted))
 			}
 		})
 		control()
@@ -1440,9 +1491,8 @@ func (p *propertyList) row(label, desc string, control func()) {
 func properties(title string, build func(*propertyList)) {
 	c := ui.Current()
 	t := c.Theme()
-	// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(s.Gap(t.Space(1.5))).Children(func() {
-		components.Text(title).FontSize(t.Rem(.75)).Bold().TextColor(s.Palette.TextMuted)
+		ui.Text(title).Style(s.FontSize(t.Rem(.75)), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
 		ui.Column().Style(s.Width(s.Fill), s.Radius(float32(14)), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Background(s.Palette.
 			Surface)).Children(func() {
 			build(&propertyList{c: c, first: true})
@@ -1450,60 +1500,69 @@ func properties(title string, build func(*propertyList)) {
 	})
 }
 
-func textRow(list *propertyList, label, desc string, value *string, placeholder string, icon *ui.SVG) bool {
-	changed := false
+func textRow(list *propertyList, pool *kit.SignalPool, key, label, desc string, value *string, placeholder string, _ *ui.SVG, onChange func()) {
+	sig := pool.String(key, value)
 	list.row(label, desc, func() {
-		ui.Box(list.c).Key(label).Children(func() {
-			if components.TextBox(list.c, value, components.TextBoxOptions{LeadingIcon: icon}).
-				Label(label).Placeholder(placeholder).FillWidth().Changed() {
-				changed = true
-			}
-		})
-	})
-	return changed
-}
-
-func tagRow(list *propertyList, label, desc string, value *string, placeholder string, changed *bool) {
-	list.row(label, desc, func() {
-		tags := splitCSV(*value)
-		ui.Box(list.c).Key(label).Children(func() {
-			if components.TagInput(list.c, &tags).Label(label).Placeholder(placeholder).
-				FillWidth().Changed() {
-				*value = strings.Join(tags, ", ")
-				*changed = true
-			}
+		ui.Box().Key(label).Children(func() {
+			components.TextBox(sig, components.TextBoxOptions{Label: label, Placeholder: placeholder}).
+				OnChange(func() {
+					*value = sig.Peek()
+					if onChange != nil {
+						onChange()
+					}
+				}).Style(s.Width(s.Fill))
 		})
 	})
 }
 
-func selectRow(list *propertyList, label, desc string, value *string, options []string, changed *bool) {
+func tagRow(list *propertyList, _ *kit.SignalPool, _ string, label, desc string, value *string, placeholder string, onChange func()) {
+	tagsSig := ui.NewSignal(splitCSV(*value))
 	list.row(label, desc, func() {
-		ui.Box(list.c).Key(label).Children(func() {
-			sel := components.Select(list.c, value)
-			sel.Trigger.Children(func() {
-				text := *value
-				if text == "" {
-					components.Text(list.c, "未设置").TextColor(list.c.Theme().TextMuted).SingleLine()
-					return
-				}
-				components.Text(list.c, text).SingleLine().Ellipsis("…")
-			})
-			sel.Popup(func(panel ui.Element) {
-				for _, opt := range append([]string{""}, options...) {
-					item := sel.Item(opt)
-					item.Children(func() {
-						label := opt
-						if label == "" {
-							label = "未设置"
-						}
-						components.Text(list.c, label).SingleLine()
-					})
-				}
-			})
-			if sel.Trigger.Changed() {
-				*changed = true
-			}
+		ui.Box().Key(label).Children(func() {
+			components.TagInput(tagsSig).Label(label).Placeholder(placeholder).
+				Style(s.Width(s.Fill))
 		})
+	})
+	initialized := false
+	ui.Watch(tagsSig.Get, func(tags, _ []string) {
+		if !initialized {
+			initialized = true
+			return
+		}
+		joined := strings.Join(tags, ", ")
+		if joined != strings.Join(splitCSV(*value), ", ") {
+			*value = joined
+			if onChange != nil {
+				onChange()
+			}
+		}
+	})
+}
+
+func selectRow(list *propertyList, pool *kit.SignalPool, key, label, desc string, value *string, options []string, onChange func()) {
+	selSig := pool.String(key, value)
+	opts := make([]components.SelectOption[string], 0, len(options)+1)
+	opts = append(opts, components.SelectOption[string]{Value: "", Label: "未设置"})
+	for _, opt := range options {
+		opts = append(opts, components.SelectOption[string]{Value: opt, Label: opt})
+	}
+	list.row(label, desc, func() {
+		ui.Box().Key(label).Children(func() {
+			components.Select(selSig, opts, label)
+		})
+	})
+	initialized := false
+	ui.Watch(selSig.Get, func(v, _ string) {
+		if !initialized {
+			initialized = true
+			return
+		}
+		if v != *value {
+			*value = v
+			if onChange != nil {
+				onChange()
+			}
+		}
 	})
 }
 
@@ -1534,36 +1593,48 @@ func stepInspector(d *Designer) {
 		return
 	}
 	title := d.nodeTitle(d.SelectedNode)
+	pool := d.signalPool()
+	prefix := "step:" + d.SelectedNode + ":"
 	properties("步骤属性", func(list *propertyList) {
-		if textRow(list, "步骤名称", "", &title, "为该步骤命名", lucide.Type()) {
+		textRow(list, pool, prefix+"title", "步骤名称", "", &title, "为该步骤命名", lucide.Type(), func() {
 			d.setNodeTitle(d.SelectedNode, title)
-		}
-		if textRow(list, "关联组件", "组件定义 ID，多个以逗号分隔", &d.ComponentRefsDraft,
-			"未关联组件", lucide.Boxes()) {
-			d.setComponentRefs(d.SelectedNode, d.ComponentRefsDraft)
-		}
+		})
+		textRow(list, pool, prefix+"refs", "关联组件", "组件定义 ID，多个以逗号分隔", &d.ComponentRefsDraft,
+			"未关联组件", lucide.Boxes(), func() {
+				d.setComponentRefs(d.SelectedNode, d.ComponentRefsDraft)
+			})
 	})
 	properties("检测关联", func(list *propertyList) {
-		if textRow(list, "检测 ID", "这一步引用的检测方案", &d.AssayIDInputDraft,
-			"例如 cck8", lucide.FlaskConical()) {
-			if err := d.setAssayID(d.SelectedNode, d.AssayIDInputDraft); err != nil {
-				d.AssayIDInputDraft = d.AssayIDDraft
-				d.Error = err.Error()
-			} else {
-				d.Error = ""
-			}
-		}
+		textRow(list, pool, prefix+"assay", "检测 ID", "这一步引用的检测方案", &d.AssayIDInputDraft,
+			"例如 cck8", lucide.FlaskConical(), func() {
+				if err := d.setAssayID(d.SelectedNode, d.AssayIDInputDraft); err != nil {
+					d.AssayIDInputDraft = d.AssayIDDraft
+					d.Error = err.Error()
+				} else {
+					d.Error = ""
+				}
+				d.invalidate()
+			})
 		list.row("本步骤时间点", "该步骤负责的执行时间点；留空的任务保持未关联", func() {
-			tags := splitCSV(d.StepTimepointsDraft)
+			tagsSig := ui.NewSignal(splitCSV(d.StepTimepointsDraft))
 			placeholder := "例如 24 h"
 			if points := d.Assays[d.AssayIDDraft].Timepoints; len(points) > 0 {
 				placeholder = strings.Join(points, ", ")
 			}
 			ui.Box().Key("step-timepoints").Children(func() {
-				if components.TagInput(&tags).Label("本步骤时间点").
-					Placeholder(placeholder).FillWidth().Changed() {
+				components.TagInput(tagsSig).Label("本步骤时间点").
+					Placeholder(placeholder).Style(s.Width(s.Fill))
+			})
+			initialized := false
+			ui.Watch(tagsSig.Get, func(tags, _ []string) {
+				if !initialized {
+					initialized = true
+					return
+				}
+				joined := strings.Join(tags, ", ")
+				if joined != strings.Join(splitCSV(d.StepTimepointsDraft), ", ") {
 					d.StepTimepoints[d.SelectedNode] = tags
-					d.StepTimepointsDraft = strings.Join(tags, ", ")
+					d.StepTimepointsDraft = joined
 					d.Touch()
 				}
 			})
@@ -1603,60 +1674,70 @@ func assignmentSection(d *Designer) {
 		})
 		return
 	}
-	components.Text("孔位顺序：" + strings.Join(wells, ", ")).
-		TextColor(s.Palette.TextMuted).FontSize(t.Rem(.75))
-	touched := false
+	ui.Text("孔位顺序："+strings.Join(wells, ", ")).
+		Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.75)))
+	pool := d.signalPool()
+	prefix := "assign:" + d.SelectedNode + ":" + d.AssayIDDraft + ":"
+	onTouch := func() { d.Touch() }
 	properties("写入所选孔位", func(list *propertyList) {
-		selectRow(list, "组别", "这批孔位所属的组", &d.GroupIDDraft, groupIDs(d, d.GroupIDDraft), &touched)
-		if textRow(list, "样本 ID", "计划样本标识，不推断独立 n", &d.SampleIDDraft,
-			"未记录样本", lucide.CircleDot()) {
-			touched = true
-		}
-		selectRow(list, "时间点", "这批孔位对应的时间点", &d.WellTimepointDraft,
-			params.Timepoints, &touched)
-		tagRow(list, "重复编号", fmt.Sprintf("按孔位顺序的 %d 个正整数", wellCount),
-			&d.WellReplicatesDraft, "例如 1, 2", &touched)
+		selectRow(list, pool, prefix+"group", "组别", "这批孔位所属的组", &d.GroupIDDraft, groupIDs(d, d.GroupIDDraft), onTouch)
+		textRow(list, pool, prefix+"sample", "样本 ID", "计划样本标识，不推断独立 n", &d.SampleIDDraft,
+			"未记录样本", lucide.CircleDot(), onTouch)
+		selectRow(list, pool, prefix+"tp", "时间点", "这批孔位对应的时间点", &d.WellTimepointDraft,
+			params.Timepoints, onTouch)
+		tagRow(list, pool, prefix+"rep", "重复编号", fmt.Sprintf("按孔位顺序的 %d 个正整数", wellCount),
+			&d.WellReplicatesDraft, "例如 1, 2", onTouch)
 	})
-	if touched {
-		d.Touch()
-	}
 	if replacements > 0 {
-		components.Text(fmt.Sprintf("保存时将替换当前时间点的 %d 条分配。", replacements)).
-			TextColor(s.Palette.TextMuted).FontSize(t.Rem(.75))
+		ui.Text(fmt.Sprintf("保存时将替换当前时间点的 %d 条分配。", replacements)).
+			Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.75)))
 	}
 	if otherTimepoints > 0 {
-		components.Text(fmt.Sprintf("所选孔位另有 %d 条其他时间点分配；本次不会移除。", otherTimepoints)).
-			TextColor(s.Palette.TextMuted).FontSize(t.Rem(.75))
+		ui.Text(fmt.Sprintf("所选孔位另有 %d 条其他时间点分配；本次不会移除。", otherTimepoints)).
+			Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.75)))
 	}
 	ui.Row().Children(func() {
-		if components.Button(fmt.Sprintf("保存到所选 %d 孔", wellCount), components.ButtonPrimary).Clicked() {
+		components.Button(fmt.Sprintf("保存到所选 %d 孔", wellCount), components.ButtonPrimary).OnClick(func() {
 			if err := d.AssignSelectedWells(); err != nil {
 				d.Error = err.Error()
 			} else {
 				d.Error = ""
 			}
-		}
+			d.invalidate()
+		})
 	})
 }
 
 func confirmClearWells(d *Designer) {
 	count := len(d.Assays[d.AssayIDDraft].Wells)
-	result := components.AlertDialog(&d.ConfirmClearWells, components.AlertDialogOptions{
-		Title:        "清空当前检测的孔位计划？",
-		Message:      fmt.Sprintf("将移除 %d 条时间点分配。操作只修改设计草稿；保存后生效，不会创建或删除实际运行记录。", count),
-		ConfirmLabel: "清空映射",
-		CancelLabel:  "取消",
+	openSig := d.signalPool().Bool("confirmClearWells", &d.ConfirmClearWells)
+	components.AlertDialog(openSig,
+		"清空当前检测的孔位计划？",
+		fmt.Sprintf("将移除 %d 条时间点分配。操作只修改设计草稿；保存后生效，不会创建或删除实际运行记录。", count),
+		components.AlertButton{Label: "取消", OnClick: func() {
+			d.ConfirmClearWells = false
+			openSig.Set(false)
+			d.invalidate()
+		}},
+		components.AlertButton{Label: "清空映射", Destructive: true, OnClick: func() {
+			d.ConfirmClearWells = false
+			openSig.Set(false)
+			params := d.Assays[d.AssayIDDraft]
+			params.Wells = nil
+			d.Assays[d.AssayIDDraft] = params
+			d.SelectedWells = nil
+			d.loadAssayDraft(d.SelectedNode)
+			d.Touch()
+			d.Error = ""
+			d.invalidate()
+		}},
+	)
+	ui.Watch(openSig.Get, func(open, _ bool) {
+		if !open && d.ConfirmClearWells {
+			d.ConfirmClearWells = false
+			d.invalidate()
+		}
 	})
-	if result != components.DialogConfirmed {
-		return
-	}
-	params := d.Assays[d.AssayIDDraft]
-	params.Wells = nil
-	d.Assays[d.AssayIDDraft] = params
-	d.SelectedWells = nil
-	d.loadAssayDraft(d.SelectedNode)
-	d.Touch()
-	d.Error = ""
 }
 
 func (d *Designer) selectWells(ids []string) {
@@ -1664,6 +1745,7 @@ func (d *Designer) selectWells(ids []string) {
 	sort.Strings(d.SelectedWells)
 	d.SampleIDDraft, d.GroupIDDraft, d.WellTimepointDraft, d.WellReplicatesDraft = "", "", "", ""
 	if len(d.SelectedWells) == 0 {
+		d.invalidate()
 		return
 	}
 	params := d.Assays[d.AssayIDDraft]
@@ -1682,10 +1764,12 @@ func (d *Designer) selectWells(ids []string) {
 			replicates[wellID] = assignment.Replicate
 		}
 		if matches != 1 {
+			d.invalidate()
 			return
 		}
 	}
 	if len(samples) != 1 || len(groups) != 1 || len(timepoints) != 1 {
+		d.invalidate()
 		return
 	}
 	for sample := range samples {
@@ -1702,6 +1786,7 @@ func (d *Designer) selectWells(ids []string) {
 		values[i] = strconv.Itoa(replicates[wellID])
 	}
 	d.WellReplicatesDraft = strings.Join(values, ", ")
+	d.invalidate()
 }
 
 func uniqueWellCount(assignments []assays.WellAssignment) int {
@@ -1762,29 +1847,28 @@ func (d *Designer) setNodeTitle(id, title string) {
 func modulesSection(d *Designer) {
 	c := ui.Current()
 	t := c.Theme()
-	// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(s.Gap(t.Space(2))).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-			components.Text("模块").FontSize(t.Rem(.75)).Bold().TextColor(s.Palette.TextMuted)
+			ui.Text("模块").Style(s.FontSize(t.Rem(.75)), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
 			ui.Spacer()
 			menu := components.Button("添加模块", components.ButtonGhost)
 			menu.Menu(func(m *ui.Menu) {
 				for _, typ := range blockui.Addable() {
 					typ := typ
-					if m.Item(blockui.TypeTitle(typ)).Chosen() {
+					m.Item(blockui.TypeTitle(typ)).OnClick(func() {
 						d.addModule(d.SelectedNode, typ)
-					}
+					})
 				}
 			})
 		})
 		if d.SelectedNode == "" {
-			components.Text("选择一个步骤后，这里列出它的模块。").TextColor(s.Palette.TextMuted).FontSize(t.Rem(.8))
+			ui.Text("选择一个步骤后，这里列出它的模块。").Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.8)))
 			return
 		}
 		insts := d.Instances[d.SelectedNode]
 		if len(insts) == 0 {
-			components.Text("这一步还没有模块。添加计算器、孔板或备注来承载它需要的参数。").
-				TextColor(s.Palette.TextMuted).FontSize(t.Rem(.8))
+			ui.Text("这一步还没有模块。添加计算器、孔板或备注来承载它需要的参数。").
+				Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.8)))
 		}
 		changed := false
 		for i := range insts {

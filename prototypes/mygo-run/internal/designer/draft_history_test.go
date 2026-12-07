@@ -67,6 +67,7 @@ func TestDesignerViewCapturesDraftChanges(t *testing.T) {
 	tt := ui.NewTester(func() { View(d) }, 1200, 760)
 	tt.Frame()
 	d.Title = "changed"
+	d.invalidate()
 	tt.Frame()
 	if !d.UndoDraft() || d.Title != "start" {
 		t.Fatalf("undo after View = %q", d.Title)

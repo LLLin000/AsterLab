@@ -4,16 +4,25 @@ import (
 	"fmt"
 	"strconv"
 
+	"asterlab-mygo-prototype/internal/uikit/kit"
+
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // View renders the grid, keeping all draft and selection state in Grid.
 func View(g *Grid, opts Options) {
-	c := ui.Current()
 	if g == nil {
 		return
 	}
+	host, pool := g.ensureUI()
+	host.Render(func() {
+		renderGridView(g, pool, opts)
+	})
+}
+
+func renderGridView(g *Grid, pool *kit.SignalPool, opts Options) {
+	c := ui.Current()
 	width := float32(112)
 	if opts.FullWidth {
 		width = 0
@@ -30,27 +39,28 @@ func View(g *Grid, opts Options) {
 				ui.Text(g.Error).Style(style.TextColor(style.Palette.Danger))
 			}
 			ui.Spacer()
-			// TODO(mygo 1.0): this handler changes g.Error, g.State, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			ui.Button("粘贴").OnClick(func() {
-				// TODO(mygo 1.0): c.ReadClipboard is gone: c.Clipboard().Text() (Data for other formats)
-				if _, err := g.PasteTSV(c.ReadClipboard()); err != nil {
+				if _, err := g.PasteTSV(c.Clipboard().Text()); err != nil {
 					g.Error = err.Error()
 					g.State = StateError
 				}
+				g.invalidate()
 			})
 		})
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if g.Preview != nil {
 			ui.Row().Style(style.Gap(8)).Children(func() {
 				message := fmt.Sprintf("Paste preview: %d × %d, %d overwrite(s)", g.Preview.Rows, g.Preview.Columns, g.Preview.Overwrites)
 				ui.Text(message)
-				// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 				if g.ConfirmOverwrite {
 					ui.Button("Confirm overwrite").OnClick(func() {
 						_ = g.ConfirmPasteOverwrite()
+						g.invalidate()
 					})
-				} else if ui.Button("Apply paste").Clicked() {
-					_ = g.CommitPaste()
+				} else {
+					ui.Button("Apply paste").OnClick(func() {
+						_ = g.CommitPaste()
+						g.invalidate()
+					})
 				}
 			})
 		}
@@ -71,8 +81,10 @@ func View(g *Grid, opts Options) {
 						for col := range g.Schema.ColumnLabels {
 							cc := col
 							cell, _ := g.CellAt(rr, cc)
+							cellSig := pool.String(fmt.Sprintf("cell:%d:%d", rr, cc), g.input(rr, cc))
 							commit := func() {
-								raw := *g.input(rr, cc)
+								raw := cellSig.Peek()
+								*g.input(rr, cc) = raw
 								v, err := strconv.ParseFloat(raw, 64)
 								if raw == "" {
 									cell.Value = nil
@@ -88,25 +100,33 @@ func View(g *Grid, opts Options) {
 									_ = g.SetCell(cell)
 								}
 							}
-							e := ui.TextInput(g.input(rr, cc)).Placeholder("—").OnSubmit(commit).OnPaste(func(text string) bool {
-								if _, err := g.PasteTSV(text); err != nil {
-									g.Error = err.Error()
-									g.State = StateError
-									return false
-								}
-								return true
-							}).Style(style.Width(width), style.Padding(6))
-
-							// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-							if e.Changed() {
-								commit()
-							}
-							e.OnClick(func() { g.SetSelection(Selection{rr, cc, rr, cc}) })
 							selected := rr >= min(g.Selection.StartRow, g.Selection.EndRow) && rr <= max(g.Selection.StartRow, g.Selection.EndRow) && cc >= min(g.Selection.StartColumn, g.Selection.EndColumn) && cc <= max(g.Selection.StartColumn, g.Selection.EndColumn)
+							attrs := []style.Attr{style.Width(width), style.Padding(6)}
 							if selected {
-								// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-								e.Background(style.Palette.Accent)
+								attrs = append(attrs, style.Background(style.Palette.Accent))
 							}
+							e := ui.TextInput(cellSig).Placeholder("—").
+								OnSubmit(func() {
+									commit()
+									g.invalidate()
+								}).
+								OnChange(func() {
+									commit()
+								}).
+								OnPaste(func(text string) bool {
+									if _, err := g.PasteTSV(text); err != nil {
+										g.Error = err.Error()
+										g.State = StateError
+										g.invalidate()
+										return false
+									}
+									g.invalidate()
+									return true
+								}).Style(attrs...)
+							e.OnClick(func() {
+								g.SetSelection(Selection{rr, cc, rr, cc})
+								g.invalidate()
+							})
 							status := cell.Status
 							switch status {
 							case "raw":
@@ -127,8 +147,7 @@ func View(g *Grid, opts Options) {
 			})
 		})
 	})
-	// TODO(mygo 1.0): c.OnShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown; for the keys while the focus is inside an element, el.OnShortcut(mods, key, fn)
-	c.OnShortcut(ui.Cmd, ui.KeyC, func() {
+	ui.Shortcut(ui.Cmd, ui.KeyC, func() {
 		var lines []string
 		for r := min(g.Selection.StartRow, g.Selection.EndRow); r <= max(g.Selection.StartRow, g.Selection.EndRow); r++ {
 			line := ""
@@ -145,25 +164,34 @@ func View(g *Grid, opts Options) {
 		}
 		c.WriteClipboard(stringsJoin(lines, "\n"))
 	})
-	c.OnShortcut(ui.Cmd, ui.KeyV, func() {
-		_, err := g.PasteTSV(c.ReadClipboard())
+	ui.Shortcut(ui.Cmd, ui.KeyV, func() {
+		_, err := g.PasteTSV(c.Clipboard().Text())
 		if err != nil {
 			g.Error = err.Error()
 			g.State = StateError
 		}
+		g.invalidate()
 	})
-	c.OnShortcut(ui.Cmd, ui.KeyZ, func() { g.Undo() })
-	c.OnShortcut(ui.Cmd, ui.KeyY, func() { g.Redo() })
-	c.OnShortcut(0, ui.KeyTab, func() { g.MoveSelection("tab", false) })
-	c.OnShortcut(0, ui.KeyEnter, func() { g.MoveSelection("enter", false) })
-	c.OnShortcut(0, ui.KeyLeft, func() { g.MoveSelection("left", false) })
-	c.OnShortcut(0, ui.KeyRight, func() { g.MoveSelection("right", false) })
-	c.OnShortcut(0, ui.KeyUp, func() { g.MoveSelection("up", false) })
-	c.OnShortcut(0, ui.KeyDown, func() { g.MoveSelection("down", false) })
-	c.OnShortcut(ui.Shift, ui.KeyLeft, func() { g.MoveSelection("left", true) })
-	c.OnShortcut(ui.Shift, ui.KeyRight, func() { g.MoveSelection("right", true) })
-	c.OnShortcut(ui.Shift, ui.KeyUp, func() { g.MoveSelection("up", true) })
-	c.OnShortcut(ui.Shift, ui.KeyDown, func() { g.MoveSelection("down", true) })
+	ui.Shortcut(ui.Cmd, ui.KeyZ, func() {
+		if g.Undo() {
+			g.invalidate()
+		}
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyY, func() {
+		if g.Redo() {
+			g.invalidate()
+		}
+	})
+	ui.Shortcut(0, ui.KeyTab, func() { g.MoveSelection("tab", false); g.invalidate() })
+	ui.Shortcut(0, ui.KeyEnter, func() { g.MoveSelection("enter", false); g.invalidate() })
+	ui.Shortcut(0, ui.KeyLeft, func() { g.MoveSelection("left", false); g.invalidate() })
+	ui.Shortcut(0, ui.KeyRight, func() { g.MoveSelection("right", false); g.invalidate() })
+	ui.Shortcut(0, ui.KeyUp, func() { g.MoveSelection("up", false); g.invalidate() })
+	ui.Shortcut(0, ui.KeyDown, func() { g.MoveSelection("down", false); g.invalidate() })
+	ui.Shortcut(ui.Shift, ui.KeyLeft, func() { g.MoveSelection("left", true); g.invalidate() })
+	ui.Shortcut(ui.Shift, ui.KeyRight, func() { g.MoveSelection("right", true); g.invalidate() })
+	ui.Shortcut(ui.Shift, ui.KeyUp, func() { g.MoveSelection("up", true); g.invalidate() })
+	ui.Shortcut(ui.Shift, ui.KeyDown, func() { g.MoveSelection("down", true); g.invalidate() })
 }
 func min(a, b int) int {
 	if a < b {
