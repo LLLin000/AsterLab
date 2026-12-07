@@ -10,12 +10,13 @@ import (
 	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/notebook/record"
 	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/internal/uikit/kit"
 	workflowtree "asterlab-mygo-prototype/internal/workflowtree"
 	"asterlab-mygo-prototype/modules/runs"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"github.com/LLLin000/asterui/components"
 	"github.com/LLLin000/asterui/icons/lucide"
 )
 
@@ -31,7 +32,7 @@ type Callbacks struct {
 	RetryLoad  func()
 	// Recording renders the recording module for a task. The host supplies it so
 	// the same module serves Design, Run, Notebook and PDF.
-	Recording func(c *ui.Context, task *RunTaskViewModel)
+	Recording func(task *RunTaskViewModel)
 	// LoadTimers lists the run's persisted timers; the bench renders them
 	// from these checkpoints only.
 	LoadTimers func(runID string) ([]runs.TimerRecord, error)
@@ -163,6 +164,11 @@ type State struct {
 	CheckError          string
 	CheckErrorTask      string
 	pendingCheckAcks    []CheckAckView
+
+	viewRev   *ui.Signal[uint64]
+	viewCtx   *ui.Context
+	benchView kit.ViewHost
+	signals   *kit.SignalPool
 }
 
 // NewState constructs the runtime state from a view model.
@@ -276,6 +282,51 @@ func (s *State) SyncFrom(vm *RunWorkspaceViewModel) {
 	if vm.Selected != nil {
 		s.Selected = vm.Selected.TaskKey
 	}
+	s.Invalidate()
+}
+
+func (s *State) ensureRev() *ui.Signal[uint64] {
+	if s.viewRev == nil {
+		s.viewRev = ui.NewSignal[uint64](0)
+	}
+	if s.viewCtx == nil {
+		s.viewCtx = ui.Current()
+	}
+	return s.viewRev
+}
+
+func (s *State) pool() *kit.SignalPool {
+	if s == nil {
+		return nil
+	}
+	if s.signals == nil {
+		s.signals = kit.NewSignalPool()
+	}
+	return s.signals
+}
+
+func (s *State) benchHost() *kit.ViewHost {
+	if s == nil {
+		return nil
+	}
+	return &s.benchView
+}
+
+// Invalidate schedules a reactive rebuild of the workspace and bench trees.
+func (s *State) Invalidate() {
+	if s == nil {
+		return
+	}
+	if s.viewRev != nil {
+		if s.viewCtx != nil {
+			s.viewCtx.Post(func() {
+				s.viewRev.Update(func(n uint64) uint64 { return n + 1 })
+			})
+		} else {
+			s.viewRev.Update(func(n uint64) uint64 { return n + 1 })
+		}
+	}
+	s.benchView.Invalidate()
 }
 
 // selectedTask returns the task view model for the current selection, falling
@@ -387,97 +438,133 @@ func View(s *State) {
 	if s == nil || s.VM == nil {
 		return
 	}
-	t := c.Theme()
-	tokens := theme.GetTokens(t)
+	type viewKey struct {
+		rev     uint64
+		stacked bool
+		railW   float32
+		propW   float32
+	}
+	rev := s.ensureRev()
+	ui.DynamicOn(func() viewKey {
+		return viewKey{
+			rev:     rev.Get(),
+			stacked: s.shouldStackTracked(),
+			railW:   railWidthTracked(),
+			propW:   propertiesWidthTracked(),
+		}
+	}, func(viewKey) {
+		t := c.Theme()
+		tokens := theme.GetTokens(t)
 
-	// TODO(mygo 1.0): .Background(tokens.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tokens.Canvas)).Children(func() {
-		runHeader(s, t, tokens)
-		if (s.LoadError != "" || s.VM.Status == "error") && len(s.VM.Steps) == 0 {
-			runLoadErrorState(s, t, tokens)
-			return
-		}
-		if s.LoadError != "" {
-			runLoadErrorBanner(s, t, tokens)
-		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if s.VM.Status == "loading" {
-			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tokens.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text("正在加载实验运行数据…").Style(style.FontSize(float32(tokens.TextBody)), style.TextColor(style.Palette.TextMuted))
-			})
-			return
-		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if len(s.VM.Steps) == 0 {
-			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-				ui.Column().Style(style.Gap(8), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-					// TODO(mygo 1.0): .FontSize(float32(tokens.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text("此运行没有任务").Style(style.FontSize(float32(tokens.TextSection)), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
-					// TODO(mygo 1.0): .FontSize(float32(tokens.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text("冻结方案中没有可执行步骤，或步骤未绑定检测。").
-						Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(style.Palette.TextMuted))
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tokens.Canvas)).Children(func() {
+			runHeader(s, t, tokens)
+			if (s.LoadError != "" || s.VM.Status == "error") && len(s.VM.Steps) == 0 {
+				runLoadErrorState(s, t, tokens)
+				return
+			}
+			if s.LoadError != "" {
+				runLoadErrorBanner(s, t, tokens)
+			}
+			if s.VM.Status == "loading" {
+				ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					ui.Text("正在加载实验运行数据…").Style(style.FontSize(float32(tokens.TextBody)), style.TextColor(style.Palette.TextMuted))
 				})
-			})
-			return
-		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if s.shouldStack() {
-			// UX-P1, UX-LAYOUT: at narrow widths put the recording action before
-			// navigation and procedure details in the initial viewport. The rail
-			// shares this scroll, so it must not reveal its selection here: that
-			// scrolled the recording's first rows off screen (UX-03).
-			s.railInline = true
-			ui.ScrollView().Style(style.Grow(1)).Children(func() {
-				ui.Column().Style(style.Width(style.Fill), style.Gap(12), style.Padding(12)).Children(func() {
-					taskWorkspace(s, t, tokens)
-					unassociatedRecords(s, t, tokens)
-					flowRail(s, t, tokens, true)
-				})
-			})
-			return
-		}
-		// ≥1100: left flow chain, middle record projection, right properties.
-		if s.railInline {
-			// The rail has its own scroll again after a wider layout: reveal the
-			// selection there instead of keeping the stale inline key (UX-03).
-			s.railInline = false
-			s.railScrollKey = ""
-		}
-		ui.Row().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
-			// TODO(mygo 1.0): .Width(railWidth()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tokens.RailBackground) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Box().Style(style.Width(railWidth()), style.NoShrink(true), style.Height(style.Fill), style.Background(tokens.RailBackground), style.BorderWidth(1), style.BorderColor(tokens.Border)).Children(func() {
-				ui.ScrollView().Style(style.Height(style.Fill)).Children(func() {
-					flowRail(s, t, tokens, false)
-				})
-			})
-			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill)).Children(func() {
-				ui.ScrollView().Style(style.Grow(1)).Children(func() {
-					ui.Column().Style(style.Width(style.Fill), style.Padding(16, 20)).Children(func() {
-						recordingWorkspace(s, t, tokens)
-						unassociatedRecords(s, t, tokens)
+				return
+			}
+			if len(s.VM.Steps) == 0 {
+				ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					ui.Column().Style(style.Gap(8), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+						ui.Text("此运行没有任务").Style(style.FontSize(float32(tokens.TextSection)), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
+						ui.Text("冻结方案中没有可执行步骤，或步骤未绑定检测。").
+							Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(style.Palette.TextMuted))
 					})
 				})
-			})
-			// TODO(mygo 1.0): .Width(propertiesWidth()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tokens.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Box().Style(style.Width(propertiesWidth()), style.NoShrink(true), style.Height(style.Fill), style.Background(tokens.Canvas), style.BorderWidth(1), style.BorderColor(tokens.Border)).Children(func() {
-				ui.ScrollView().Style(style.Height(style.Fill)).Children(func() {
-					ui.Column().Style(style.Width(style.Fill), style.Padding(16)).Children(func() {
-						propertiesPanel(s, t, tokens)
+				return
+			}
+			if s.shouldStack() {
+				// UX-P1, UX-LAYOUT: at narrow widths put the recording action before
+				// navigation and procedure details in the initial viewport. The rail
+				// shares this scroll, so it must not reveal its selection here: that
+				// scrolled the recording's first rows off screen (UX-03).
+				s.railInline = true
+				ui.ScrollView().Style(style.Grow(1)).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Gap(12), style.Padding(12)).Children(func() {
+						taskWorkspace(s, t, tokens)
+						unassociatedRecords(s, t, tokens)
+						flowRail(s, t, tokens, true)
+					})
+				})
+				return
+			}
+			// ≥1100: left flow chain, middle record projection, right properties.
+			if s.railInline {
+				// The rail has its own scroll again after a wider layout: reveal the
+				// selection there instead of keeping the stale inline key (UX-03).
+				s.railInline = false
+				s.railScrollKey = ""
+			}
+			ui.Row().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+				ui.Box().Style(style.Width(railWidth()), style.NoShrink(true), style.Height(style.Fill), style.Background(tokens.RailBackground), style.BorderWidth(1), style.BorderColor(tokens.Border)).Children(func() {
+					ui.ScrollView().Style(style.Height(style.Fill)).Children(func() {
+						flowRail(s, t, tokens, false)
+					})
+				})
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill)).Children(func() {
+					ui.ScrollView().Style(style.Grow(1)).Children(func() {
+						ui.Column().Style(style.Width(style.Fill), style.Padding(16, 20)).Children(func() {
+							recordingWorkspace(s, t, tokens)
+							unassociatedRecords(s, t, tokens)
+						})
+					})
+				})
+				ui.Box().Style(style.Width(propertiesWidth()), style.NoShrink(true), style.Height(style.Fill), style.Background(tokens.Canvas), style.BorderWidth(1), style.BorderColor(tokens.Border)).Children(func() {
+					ui.ScrollView().Style(style.Height(style.Fill)).Children(func() {
+						ui.Column().Style(style.Width(style.Fill), style.Padding(16)).Children(func() {
+							propertiesPanel(s, t, tokens)
+						})
 					})
 				})
 			})
 		})
+		if task := s.selectedTask(); task != nil && s.StepViews != nil {
+			if sv := s.StepViews[task.TaskKey]; sv != nil {
+				sv.RenderPlateOverlay()
+			}
+		}
 	})
-	if task := s.selectedTask(); task != nil && s.StepViews != nil {
-		if sv := s.StepViews[task.TaskKey]; sv != nil {
-			sv.RenderPlateOverlay()
+}
+
+func (s *State) shouldStackTracked() bool {
+	c := ui.Current()
+	if s.Narrow {
+		return true
+	}
+	if c != nil {
+		if w := c.Size().Get().Width; w > 0 && w < 1100 {
+			return true
 		}
 	}
+	return false
+}
+
+func railWidthTracked() float32 {
+	c := ui.Current()
+	if c != nil {
+		if w := c.Size().Get().Width; w > 0 && w < 1200 {
+			return 240
+		}
+	}
+	return 272
+}
+
+func propertiesWidthTracked() float32 {
+	c := ui.Current()
+	if c != nil {
+		if w := c.Size().Get().Width; w > 0 && w < 1360 {
+			return 300
+		}
+	}
+	return 360
 }
 
 func (s *State) shouldStack() bool {
@@ -486,8 +573,7 @@ func (s *State) shouldStack() bool {
 		return true
 	}
 	if c != nil {
-		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-		if w, _ := c.Size(); w > 0 && w < 1100 {
+		if w := c.Size().Peek().Width; w > 0 && w < 1100 {
 			return true
 		}
 	}
@@ -497,8 +583,7 @@ func (s *State) shouldStack() bool {
 func railWidth() float32 {
 	c := ui.Current()
 	if c != nil {
-		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-		if w, _ := c.Size(); w > 0 && w < 1200 {
+		if w := c.Size().Peek().Width; w > 0 && w < 1200 {
 			return 240
 		}
 	}
@@ -510,8 +595,7 @@ func railWidth() float32 {
 func propertiesWidth() float32 {
 	c := ui.Current()
 	if c != nil {
-		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-		if w, _ := c.Size(); w > 0 && w < 1360 {
+		if w := c.Size().Peek().Width; w > 0 && w < 1360 {
 			return 300
 		}
 	}
@@ -533,59 +617,41 @@ func runHeader(s *State, t *ui.Theme, tokens theme.Tokens) {
 			done++
 		}
 	}
-	// TODO(mygo 1.0): .Background(tokens.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(style.Width(style.Fill), style.Height(52), style.Padding(0, 16), style.Background(tokens.Surface), style.BorderWidth(1), style.BorderColor(tokens.Border), style.Align(style.Center)).Children(func() {
-		// TODO(mygo 1.0): .FontSize(float32(tokens.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(vm.Title).Style(style.FontSize(float32(tokens.TextSection)), style.FontWeight(style.Bold), style.TextColor(t.Text), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1), style.MaxWidth(420))
 		ui.Spacer()
 		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 			if vm.Status != "" {
 				statusPill(vm.Status, tokens)
 			}
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if vm.DesignRevision > 0 || vm.AsterDocRevision > 0 {
-				// TODO(mygo 1.0): .FontSize(float32(tokens.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("方案快照已锁定").Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(t.TextMuted))
 			}
-			// TODO(mygo 1.0): .FontSize(float32(tokens.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Textf("%d/%d 步已完成", done, total).Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(t.TextMuted), style.FontFeatures("tnum"))
-			if b := components.Button(blindSwitchLabel(s.bench().Blind), components.ButtonGhost); b.Clicked() {
+			components.Button(blindSwitchLabel(s.bench().Blind), components.ButtonGhost).OnClick(func() {
 				s.toggleBlind()
-			}
+				s.Invalidate()
+			})
 		})
 	})
 	// The banners below only exist when visible, so the default header stays
 	// pixel-identical to main: same 52px row, same border, nothing above it.
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if s.bench().Blind {
-		// TODO(mygo 1.0): .Background(tokens.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Padding(2, 16), style.Background(tokens.Surface), style.BorderWidth(1), style.BorderColor(tokens.Border), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
-			// TODO(mygo 1.0): .FontSize(t.Rem(.68)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("已设盲 · 分组已隐藏，孔位坐标保持可见").Style(style.FontSize(t.Rem(.68)), style.TextColor(t.TextMuted))
 		})
 	}
 	// UX-STATE, UX-P5: a rejected blind projection keeps the current mask
 	// and names cause + retry instead of failing silently.
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if s.BlindErr != "" {
-		// TODO(mygo 1.0): .Background(tokens.DangerBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Padding(6, 16), style.Background(tokens.DangerBg), style.Align(style.Center), style.Gap(t.Space(1.5))).Children(func() {
-			// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("设盲视图："+s.BlindErr).Style(style.FontSize(t.Rem(.72)), style.TextColor(tokens.DangerText))
 			ui.Spacer()
-			if components.Button("重试", components.ButtonGhost).Clicked() {
+			components.Button("重试", components.ButtonGhost).OnClick(func() {
 				s.BlindErr = ""
 				s.toggleBlind()
-			}
+				s.Invalidate()
+			})
 		})
 	}
 }
@@ -610,37 +676,25 @@ func statusPill(status string, tokens theme.Tokens) {
 	case "阻塞":
 		bg, fg = tokens.DangerBg, tokens.DangerText
 	}
-	// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(style.Padding(3, 9), style.Radius(6), style.Background(bg)).Children(func() {
-		// TODO(mygo 1.0): .FontSize(float32(tokens.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(label).Style(style.FontSize(float32(tokens.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fg))
 	})
 }
 
 // flowRail is the vertical execution navigation on the left (UX-STATE).
 func flowRail(s *State, t *ui.Theme, tokens theme.Tokens, inline bool) {
-	// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1)), style.Padding(t.Space(3), t.Space(2))).Children(func() {
-		// TODO(mygo 1.0): .FontSize(float32(tokens.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("实验流程").Style(style.FontSize(float32(tokens.TextMeta)), style.FontWeight(style.Bold), style.TextColor(t.TextMuted), style.Padding(0, 0, t.Space(2), 0))
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(s.VM.TreeIssues) > 0 {
-			open := s.ShowTreeIssues
+			openSig := s.pool().Bool("tree-issues", &s.ShowTreeIssues)
 			label := fmt.Sprintf("层级诊断（%d）", len(s.VM.TreeIssues))
-			components.Collapsible(label, &open, components.CollapsibleOptions{}, func() {
+			components.Collapsible(label, openSig, func() {
 				ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
 					for _, issue := range s.VM.TreeIssues {
-						// TODO(mygo 1.0): .FontSize(t.Rem(.66)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(tokens.WarningText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(issue).Style(style.FontSize(t.Rem(.66)), style.TextColor(tokens.WarningText))
 					}
 				})
 			})
-			s.ShowTreeIssues = open
 		}
 		if s.VM.Tree != nil {
 			fingerprint := s.treeExpansionFingerprint()
@@ -649,9 +703,9 @@ func flowRail(s *State, t *ui.Theme, tokens theme.Tokens, inline bool) {
 			}
 			s.expansionInitialized = true
 			s.expansionFingerprint = fingerprint
-			components.Tree(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
 				for _, root := range s.VM.Tree.Roots {
-					treeNode(s, t, tokens, root)
+					treeNode(s, t, tokens, root, 0)
 				}
 			})
 			return
@@ -665,16 +719,16 @@ func flowRail(s *State, t *ui.Theme, tokens theme.Tokens, inline bool) {
 	})
 }
 
-func treeNode(s *State, t *ui.Theme, tokens theme.Tokens, node *workflowtree.Node) {
+func treeNode(s *State, t *ui.Theme, tokens theme.Tokens, node *workflowtree.Node, depth int) {
 	if node == nil {
 		return
 	}
 	if node.Kind == workflowtree.KindTask {
-		treeLeafItem(s, t, tokens, node.Title, node)
+		treeLeafItem(s, t, tokens, node.Title, node, depth)
 		return
 	}
 	if !node.Organizational && !node.Composite && len(node.Children) == 1 && node.Children[0].Kind == workflowtree.KindTask {
-		treeLeafItem(s, t, tokens, node.Title, node.Children[0])
+		treeLeafItem(s, t, tokens, node.Title, node.Children[0], depth)
 		return
 	}
 	open := s.treeOpen(node.ID)
@@ -690,31 +744,50 @@ func treeNode(s *State, t *ui.Theme, tokens theme.Tokens, node *workflowtree.Nod
 	} else if status := treeStatusLabel(node.Status); status != "" {
 		label += " · " + status
 	}
-	item := components.TreeItemWithLeading(label, open, s.Selected == node.ID, func(size float32) {
-		if node.Organizational {
-			return
+	row := ui.ButtonBase().Style(
+		style.Width(style.Fill),
+		style.Padding(float32(tokens.Spacing4), float32(tokens.Spacing8), float32(tokens.Spacing4), float32(tokens.Spacing8)+float32(depth*12)),
+		style.Radius(float32(tokens.ControlRadius)),
+		style.Align(style.Center),
+		style.Gap(float32(tokens.Spacing4)),
+	)
+	if s.Selected == node.ID {
+		row.Style(style.Background(tokens.AccentSoftBg))
+	}
+	row.Children(func() {
+		if len(node.Children) > 0 {
+			chev := lucide.ChevronRight()
+			if *open {
+				chev = lucide.ChevronDown()
+			}
+			ui.Icon(chev).Style(style.Width(14), style.Height(14), style.TextColor(t.TextMuted), style.NoShrink(true))
 		}
-		if node.Composite {
-			components.Icon(lucide.Folder()).Size(size, size).TextColor(treeStatusColor(node.Status, t, tokens))
-			return
+		if !node.Organizational {
+			if node.Composite {
+				ui.Icon(lucide.Folder()).Style(style.Width(14), style.Height(14), style.TextColor(treeStatusColor(node.Status, t, tokens)), style.NoShrink(true))
+			} else {
+				ui.Box().Style(style.Width(7), style.Height(7), style.Radius(3.5), style.Background(treeStatusColor(node.Status, t, tokens)), style.NoShrink(true))
+			}
 		}
-		// TODO(mygo 1.0): .Background(treeStatusColor(node.Status, t, tokens)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Box().Size(7, 7).Style(style.Radius(3.5), style.Background(treeStatusColor(node.Status, t, tokens)))
-	}, func() {
-		for _, child := range node.Children {
-			treeNode(s, t, tokens, child)
-		}
+		ui.Text(label).Style(style.FontSize(float32(tokens.TextData)), style.TextColor(t.Text), style.Grow(1), style.MinWidth(0))
 	})
-	if item.Clicked() {
-		if node.Composite {
+	row.OnClick(func() {
+		if node.Composite || len(node.Children) > 1 || node.Organizational {
 			*open = !*open
+			s.Invalidate()
 		} else if len(node.Children) > 0 {
 			selectTreeTask(s, node.Children[0].ID)
+			s.Invalidate()
+		}
+	})
+	if *open {
+		for _, child := range node.Children {
+			treeNode(s, t, tokens, child, depth+1)
 		}
 	}
 }
 
-func treeLeafItem(s *State, t *ui.Theme, tokens theme.Tokens, title string, task *workflowtree.Node) {
+func treeLeafItem(s *State, t *ui.Theme, tokens theme.Tokens, title string, task *workflowtree.Node, depth int) {
 	selected := s.Selected == task.ID
 	label := title
 	if task.Timepoint != "" {
@@ -723,17 +796,28 @@ func treeLeafItem(s *State, t *ui.Theme, tokens theme.Tokens, title string, task
 	if status := treeStatusLabel(task.Status); status != "" {
 		label += " · " + status
 	}
-	item := components.TreeItemWithLeading(label, nil, selected, func(size float32) {
-		// TODO(mygo 1.0): .Background(treeStatusColor(task.Status, t, tokens)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Box().Size(7, 7).Style(style.Radius(3.5), style.Background(treeStatusColor(task.Status, t, tokens)))
-	}, nil)
+	item := ui.ButtonBase().Style(
+		style.Width(style.Fill),
+		style.Padding(float32(tokens.Spacing4), float32(tokens.Spacing8), float32(tokens.Spacing4), float32(tokens.Spacing8)+float32(depth*12)),
+		style.Radius(float32(tokens.ControlRadius)),
+		style.Align(style.Center),
+		style.Gap(float32(tokens.Spacing4)),
+	)
+	if selected {
+		item.Style(style.Background(tokens.AccentSoftBg))
+	}
+	item.Children(func() {
+		ui.Box().Style(style.Width(7), style.Height(7), style.Radius(3.5), style.Background(treeStatusColor(task.Status, t, tokens)), style.NoShrink(true))
+		ui.Text(label).Style(style.FontSize(float32(tokens.TextData)), style.TextColor(t.Text), style.Grow(1), style.MinWidth(0))
+	})
 	if !s.railInline && selected && s.railScrollKey != task.ID {
 		item.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Center})
 		s.railScrollKey = task.ID
 	}
-	if item.Clicked() {
+	item.OnClick(func() {
 		selectTreeTask(s, task.ID)
-	}
+		s.Invalidate()
+	})
 }
 
 func selectTreeTask(s *State, taskKey string) {
@@ -782,10 +866,7 @@ func treeStatusLabel(status string) string {
 // flowConnector draws the vertical link and arrow between two step nodes.
 func flowConnector(t *ui.Theme, tokens theme.Tokens) {
 	ui.Column().Style(style.Width(32), style.Height(20), style.Align(style.Center)).Children(func() {
-		// TODO(mygo 1.0): .Background(tokens.BorderStrong) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Width(2), style.Height(6), style.Background(tokens.BorderStrong))
-		// TODO(mygo 1.0): .FontSize(t.Rem(1.0)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(tokens.BorderStrong) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("↓").Style(style.FontSize(t.Rem(1.0)), style.TextColor(tokens.BorderStrong))
 	})
 }
@@ -799,21 +880,13 @@ func stepNode(s *State, t *ui.Theme, tokens theme.Tokens, step *RunTaskViewModel
 		}
 	}
 	ui.Column().Style(style.Width(style.Fill)).Children(func() {
-		// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Background(tokens.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		b := ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2), t.Space(2)), style.Radius(8), style.Background(tokens.Surface), style.BorderWidth(1), style.BorderColor(tokens.Border), style.Align(style.Center), style.Gap(t.Space(2)))
 		if selected {
-			// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			b.Background(t.Accent.Alpha(.10)).Border(1, t.Accent.Alpha(.45))
+			b.Style(style.Background(t.Accent.Alpha(.10)), style.BorderWidth(1), style.BorderColor(t.Accent.Alpha(.45)))
 		}
 		b.Children(func() {
 			statusDot(step.Status, t, tokens)
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
-				// TODO(mygo 1.0): .FontSize(t.Rem(.9)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(step.StepTitle).Style(style.FontSize(t.Rem(.9)), style.FontWeight(600), style.TextColor(t.Text), style.SingleLine(true), style.Ellipsis("…"))
 				meta := ""
 				if step.Timepoint != "" {
@@ -826,22 +899,20 @@ func stepNode(s *State, t *ui.Theme, tokens theme.Tokens, step *RunTaskViewModel
 					meta += status
 				}
 				if meta != "" {
-					// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(meta).Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 				}
 			})
 			if len(step.Children) > 1 {
-				if components.IconButton(lucide.ChevronDown(), "展开任务", components.IconButtonCompact).Clicked() {
+				components.IconButton(lucide.ChevronDown(), "展开任务", components.ButtonGhost).OnClick(func() {
 					s.Collapsed[step.TaskKey] = !s.Collapsed[step.TaskKey]
-				}
+					s.Invalidate()
+				})
 			}
 		})
 		if !s.railInline && selected && s.railScrollKey != step.TaskKey {
 			b.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Center})
 			s.railScrollKey = step.TaskKey
 		}
-		// TODO(mygo 1.0): this handler changes s.Selected, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 		b.OnClick(func() {
 			target := step.TaskKey
 			if len(step.Children) > 0 {
@@ -854,13 +925,11 @@ func stepNode(s *State, t *ui.Theme, tokens theme.Tokens, step *RunTaskViewModel
 			if s.Callbacks.SelectTask != nil {
 				s.Callbacks.SelectTask(target)
 			}
+			s.Invalidate()
 		})
 		// Collapsed by default when multiple tasks; the selected task is always
 		// reachable from the right panel anyway.
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(step.Children) > 1 && !s.Collapsed[step.TaskKey] {
-			// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(t.Space(.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(2), 0, 0, t.Space(3)), style.Gap(t.Space(.5))).
 				Children(func() {
 					for _, child := range step.Children {
@@ -873,12 +942,9 @@ func stepNode(s *State, t *ui.Theme, tokens theme.Tokens, step *RunTaskViewModel
 
 func childItem(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskViewModel) {
 	selected := s.Selected == task.TaskKey
-	// TODO(mygo 1.0): .Padding(t.Space(1.25)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	row := ui.ButtonBase().Style(style.Width(style.Fill), style.Radius(5), style.Padding(t.Space(1.25), t.Space(1.5)), style.Gap(t.Space(1.5)))
 	if selected {
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		row.Background(t.Accent.Alpha(.08))
+		row.Style(style.Background(t.Accent.Alpha(.08)))
 	}
 	row.Children(func() {
 		statusDot(task.Status, t, tokens)
@@ -889,20 +955,18 @@ func childItem(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskViewMode
 		if status := treeStatusLabel(string(task.Status)); status != "" {
 			label += " · " + status
 		}
-		// TODO(mygo 1.0): .FontSize(t.Rem(.78)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(label).Style(style.FontSize(t.Rem(.78)), style.TextColor(t.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 	})
 	if !s.railInline && selected && s.railScrollKey != task.TaskKey {
 		row.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Center})
 		s.railScrollKey = task.TaskKey
 	}
-	// TODO(mygo 1.0): this handler changes s.Selected, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	row.OnClick(func() {
 		s.Selected = task.TaskKey
 		if s.Callbacks.SelectTask != nil {
 			s.Callbacks.SelectTask(task.TaskKey)
 		}
+		s.Invalidate()
 	})
 }
 
@@ -916,26 +980,27 @@ func statusDot(status TaskStatus, t *ui.Theme, tokens theme.Tokens) {
 	case TaskStatusBlocked:
 		color = t.Danger
 	}
-	// TODO(mygo 1.0): .Background(color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Box().Size(8, 8).Style(style.Radius(4), style.NoShrink(true), style.Background(color))
+	ui.Box().Style(style.Width(8), style.Height(8), style.Radius(4), style.NoShrink(true), style.Background(color))
 }
 
 // taskWorkspace is the narrow single column: recording first, then the
 // procedure metadata collapsed below it (UX-P1, UX-LAYOUT).
 func taskWorkspace(s *State, t *ui.Theme, tokens theme.Tokens) {
 	task := s.selectedTask()
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if task == nil {
-		// TODO(mygo 1.0): .FontSize(float32(tokens.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("选择一个步骤查看操作说明").Style(style.FontSize(float32(tokens.TextBody)), style.TextColor(t.TextMuted))
 		return
 	}
-	// TODO(mygo 1.0): .Gap(float32(tokens.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tokens.Spacing12))).Children(func() {
-		tab := &s.WorkspaceTab
-		components.Tabs(tab, components.TabsHighlight, "任务", "历史", "时间线")
-		switch *tab {
+		tabSig := ui.NewSignal(s.WorkspaceTab)
+		ui.Watch(tabSig.Get, func(cur, _ int) {
+			if cur != s.WorkspaceTab {
+				s.WorkspaceTab = cur
+				s.Invalidate()
+			}
+		})
+		components.Tabs(tabSig, []string{"任务", "历史", "时间线"}, components.TabsHighlight)
+		switch s.WorkspaceTab {
 		case 1:
 			historyTab(s, t, tokens, task)
 			return
@@ -953,11 +1018,10 @@ func taskWorkspace(s *State, t *ui.Theme, tokens theme.Tokens) {
 		renderBench(s, task, t, tokens)
 		renderFrozenStepBlocks(s, task, t, tokens)
 		recordingLayer(s, t, tokens, task)
-		open := s.ShowProcedure
-		components.Collapsible("操作说明与元数据", &open, components.CollapsibleOptions{}, func() {
+		openSig := s.pool().Bool("show-procedure", &s.ShowProcedure)
+		components.Collapsible("操作说明与元数据", openSig, func() {
 			procedureLayer(s, t, tokens, task)
 		})
-		s.ShowProcedure = open
 	})
 }
 
@@ -982,18 +1046,20 @@ func isV2Doc(vm *RunWorkspaceViewModel) bool {
 // as the narrow layout, reusing RecordingView (no second fact store).
 func recordingWorkspace(s *State, t *ui.Theme, tokens theme.Tokens) {
 	task := s.selectedTask()
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if task == nil {
-		// TODO(mygo 1.0): .FontSize(float32(tokens.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("选择一个步骤查看操作说明").Style(style.FontSize(float32(tokens.TextBody)), style.TextColor(t.TextMuted))
 		return
 	}
-	// TODO(mygo 1.0): .Gap(float32(tokens.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tokens.Spacing12))).Children(func() {
-		tab := &s.WorkspaceTab
-		components.Tabs(tab, components.TabsHighlight, "任务", "历史", "时间线")
-		switch *tab {
+		tabSig := ui.NewSignal(s.WorkspaceTab)
+		ui.Watch(tabSig.Get, func(cur, _ int) {
+			if cur != s.WorkspaceTab {
+				s.WorkspaceTab = cur
+				s.Invalidate()
+			}
+		})
+		components.Tabs(tabSig, []string{"任务", "历史", "时间线"}, components.TabsHighlight)
+		switch s.WorkspaceTab {
 		case 1:
 			historyTab(s, t, tokens, task)
 			return
@@ -1065,53 +1131,39 @@ func v2StepPanel(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskViewMo
 		assetCount = len(s.Callbacks.TaskAssets(task.TaskKey))
 	}
 
-	// TODO(mygo 1.0): .Padding(float32(tokens.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Radius(float32(tokens.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(tokens.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(float32(tokens.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tokens.Spacing16)), style.Radius(float32(tokens.PanelRadius)), style.Background(tokens.Surface), style.BorderWidth(1), style.BorderColor(tokens.Border), style.Gap(float32(tokens.Spacing12))).Children(func() {
-		// TODO(mygo 1.0): .Gap(float32(tokens.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tokens.Spacing8))).Children(func() {
-			// TODO(mygo 1.0): .FontSize(float32(tokens.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tokens.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(fallback(task.StepTitle, "当前步骤")).
 				Style(style.FontSize(float32(tokens.TextSection)), style.FontWeight(600), style.TextColor(tokens.Text), style.Grow(1), style.MinWidth(0))
 			taskStatusPill(task.Status, t, tokens)
 		})
-		// TODO(mygo 1.0): .Gap(float32(tokens.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tokens.Spacing8))).Children(func() {
-			components.Badge("方案快照已锁定", components.BadgeOptions{Tone: components.BadgeNeutral})
+			components.Badge("方案快照已锁定", components.BadgeNeutral)
 			if strings.TrimSpace(task.Timepoint) != "" {
-				components.Badge(task.Timepoint, components.BadgeOptions{Tone: components.BadgeAccent})
+				components.Badge(task.Timepoint, components.BadgeAccent)
 			}
 		})
 
 		ui.Divider()
-		// TODO(mygo 1.0): .FontSize(float32(tokens.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(tokens.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("实测填写概览").Style(style.FontSize(float32(tokens.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tokens.TextMuted))
-		// TODO(mygo 1.0): .Gap(float32(tokens.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tokens.Spacing8))).Children(func() {
 			components.Badge(fmt.Sprintf("实测参数 %d 项", paramCount))
 			components.Badge(fmt.Sprintf("数据单元格 %d 格", tableCellCount))
 			components.Badge(fmt.Sprintf("检查确认 %d 项", checkedCount))
 			if skippedCount > 0 {
-				components.Badge(fmt.Sprintf("豁免 %d 项", skippedCount), components.BadgeOptions{Tone: components.BadgeWarning})
+				components.Badge(fmt.Sprintf("豁免 %d 项", skippedCount), components.BadgeWarning)
 			}
 			if assetCount > 0 {
 				components.Badge(fmt.Sprintf("关联附件 %d 个", assetCount))
 			}
 		})
 
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(task.Checks) > 0 {
 			ui.Divider()
 			checkList(s, t, tokens, task)
 		}
 
 		openChecks := len(s.openBlocking(task))
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if task.Status != TaskStatusCompleted && task.Status != TaskStatusSkipped {
 			ui.Divider()
 			errorText := ""
@@ -1119,13 +1171,7 @@ func v2StepPanel(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskViewMo
 				errorText = s.CompletionError
 			}
 			if errorText != "" {
-				// TODO(mygo 1.0): .Padding(float32(tokens.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Radius(float32(tokens.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Background(tokens.DangerBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Border(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tokens.Spacing8), float32(tokens.Spacing12)), style.Radius(float32(tokens.ControlRadius)), style.Background(tokens.DangerBg), style.BorderWidth(1), style.BorderColor(tokens.DangerText)).Children(func() {
-					// TODO(mygo 1.0): .FontSize(float32(tokens.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text("完成失败："+errorText).Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(tokens.DangerText))
 				})
 			}
@@ -1137,56 +1183,55 @@ func v2StepPanel(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskViewMo
 			}
 			btn := components.Button(label, components.ButtonPrimary)
 			btn.Disabled(s.Completing || s.Callbacks.Complete == nil || openChecks > 0)
-			if btn.Clicked() && !s.Completing && s.Callbacks.Complete != nil && openChecks == 0 {
-				s.complete(task)
-			}
+			btn.OnClick(func() {
+				if !s.Completing && s.Callbacks.Complete != nil && openChecks == 0 {
+					s.complete(task)
+					s.Invalidate()
+				}
+			})
 			if openChecks > 0 {
-				// TODO(mygo 1.0): .FontSize(float32(tokens.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tokens.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Textf("请先完成上方 %d 项执行确认。", openChecks).
 					Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(tokens.TextMuted))
 			}
 		}
 
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if s.Callbacks.AppendEvent != nil {
-			noteOpen := s.ShowStepNote
-			components.Collapsible("步骤备注与异常记录", &noteOpen, components.CollapsibleOptions{}, func() {
+			noteOpenSig := s.pool().Bool("step-note-open", &s.ShowStepNote)
+			components.Collapsible("步骤备注与异常记录", noteOpenSig, func() {
 				if s.StepNotes == nil {
 					s.StepNotes = map[string]string{}
 				}
 				draft := s.StepNotes[task.TaskKey]
-				// TODO(mygo 1.0): .Gap(float32(tokens.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				draftSig := s.pool().String("step-note:"+task.TaskKey, &draft)
 				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tokens.Spacing8))).Children(func() {
-					// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep draft in a *ui.Signal and pass it
-					ui.TextInput(&draft).Placeholder("记录本步观察现象或操作偏差…").Style(style.Width(style.Fill))
-					s.StepNotes[task.TaskKey] = draft
+					ui.TextInput(draftSig).Placeholder("记录本步观察现象或操作偏差…").Style(style.Width(style.Fill)).OnChange(func() {
+						s.StepNotes[task.TaskKey] = draftSig.Peek()
+					})
 					if strings.TrimSpace(s.StepNoteErr) != "" {
-						// TODO(mygo 1.0): .FontSize(float32(tokens.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(s.StepNoteErr).Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(tokens.DangerText))
 					} else if s.StepNoteSaved == task.TaskKey {
-						// TODO(mygo 1.0): .FontSize(float32(tokens.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(tokens.SuccessText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text("已写入执行记录").Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(tokens.SuccessText))
 					}
-					// TODO(mygo 1.0): .Gap(float32(tokens.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tokens.Spacing8))).Children(func() {
-						canSend := strings.TrimSpace(draft) != ""
+						canSend := func() bool { return strings.TrimSpace(draftSig.Get()) != "" }
 						obsBtn := components.Button("记录观察", components.ButtonSecondary)
-						obsBtn.Disabled(!canSend)
+						obsBtn.Disabled(func() bool { return !canSend() })
 						devBtn := components.Button("记录偏差", components.ButtonGhost)
-						devBtn.Disabled(!canSend)
+						devBtn.Disabled(func() bool { return !canSend() })
 						submitNote := func(isDev bool) {
+							curDraft := strings.TrimSpace(draftSig.Peek())
+							if curDraft == "" {
+								return
+							}
 							stepPath, assayID, pvID, tp := eventScope(task)
 							ev := runs.ExecutionEventInput{
 								EventType: "observation",
-								Content:   strings.TrimSpace(draft),
+								Content:   curDraft,
 								Timepoint: tp,
 							}
 							if isDev {
 								ev.EventType = "deviation"
-								ev.Deviation = strings.TrimSpace(draft)
+								ev.Deviation = curDraft
 							}
 							if assayID != "" {
 								ev.StepPath, ev.AssayID, ev.ProtocolVersionID = stepPath, assayID, pvID
@@ -1198,34 +1243,30 @@ func v2StepPanel(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskViewMo
 								s.StepNoteErr = ""
 								s.StepNoteSaved = task.TaskKey
 								s.StepNotes[task.TaskKey] = ""
+								draftSig.Set("")
 							}
+							s.Invalidate()
 						}
-						if canSend && obsBtn.Clicked() {
+						obsBtn.OnClick(func() {
 							submitNote(false)
-						}
-						if canSend && devBtn.Clicked() {
+						})
+						devBtn.OnClick(func() {
 							submitNote(true)
-						}
+						})
 					})
 				})
 			})
-			s.ShowStepNote = noteOpen
 		}
 
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if identity := frozenIdentity(task); len(identity) > 0 {
-			techOpen := s.ShowTechnical
-			components.Collapsible("技术属性（只读）", &techOpen, components.CollapsibleOptions{}, func() {
-				// TODO(mygo 1.0): .Gap(float32(tokens.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			techOpenSig := s.pool().Bool("show-technical", &s.ShowTechnical)
+			components.Collapsible("技术属性（只读）", techOpenSig, func() {
 				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tokens.Spacing4))).Children(func() {
 					for _, line := range identity {
-						// TODO(mygo 1.0): .FontSize(float32(tokens.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(tokens.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(line).Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(tokens.TextMuted))
 					}
 				})
 			})
-			s.ShowTechnical = techOpen
 		}
 	})
 }
@@ -1259,41 +1300,24 @@ func procedureLayer(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskVie
 		instruction = "执行本步骤，并在下方实验记录中录入读数。"
 	}
 
-	// TODO(mygo 1.0): .Radius(float32(tokens.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(tokens.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Padding(16), style.Radius(float32(tokens.PanelRadius)), style.Background(tokens.Surface), style.BorderWidth(1), style.BorderColor(tokens.Border), style.Gap(t.Space(2))).Children(func() {
-		// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-			// TODO(mygo 1.0): .FontSize(float32(tokens.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(task.StepTitle).Style(style.FontSize(float32(tokens.TextSection)), style.FontWeight(600), style.TextColor(t.Text))
 			ui.Spacer()
 			taskStatusPill(task.Status, t, tokens)
-			// TODO(mygo 1.0): .FontSize(t.Rem(.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("当前步骤").Style(style.FontSize(t.Rem(.7)), style.TextColor(t.TextMuted))
 		})
 		// The procedure and planned parameters are frozen; UX-STATE/UX-P2.
-		// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("操作说明 · 已冻结 · 只读").Style(style.FontSize(t.Rem(.72)), style.FontWeight(style.Bold), style.TextColor(t.TextMuted))
-		// TODO(mygo 1.0): .FontSize(t.Rem(.82)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(instruction).Style(style.FontSize(t.Rem(.82)), style.TextColor(t.Text))
 		// UX-P1, UX-P5, UX-STATE, UX-DONE: the no-readout step has one retryable primary action.
 		if !s.shouldStack() {
 			completionAction(s, t, tokens, task)
 		}
 
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(task.Parameters) > 0 {
 			ui.Divider()
-			// TODO(mygo 1.0): .FontSize(t.Rem(.78)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("操作参数 · 已冻结 · 只读").Style(style.FontSize(t.Rem(.78)), style.FontWeight(style.Bold), style.TextColor(t.TextMuted))
-			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Wrap(true), style.Gap(t.Space(2))).Children(func() {
 				for _, p := range task.Parameters {
 					paramChip(p, t, tokens)
@@ -1302,17 +1326,13 @@ func procedureLayer(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskVie
 		}
 
 		// Checks come before recording: the operator confirms the step first.
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(task.Checks) > 0 {
 			ui.Divider()
 			checkList(s, t, tokens, task)
 		}
 
 		ui.Divider()
-		// TODO(mygo 1.0): .FontSize(t.Rem(.78)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("要记录什么").Style(style.FontSize(t.Rem(.78)), style.FontWeight(style.Bold), style.TextColor(t.TextMuted))
-		// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(t.Space(2))).Children(func() {
 			statChip(fmt.Sprintf("已记录读数 %d", recorded), t, tokens)
 			statChip(fmt.Sprintf("执行确认 %d/%d", passed, total), t, tokens)
@@ -1320,58 +1340,35 @@ func procedureLayer(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskVie
 				statChip(fmt.Sprintf("关联文件 %d", files), t, tokens)
 			}
 		})
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if task.Actual != nil && len(task.Actual.Measurements) > 0 {
-			// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Wrap(true), style.Gap(t.Space(1.5))).Children(func() {
 				limit := len(task.Actual.Measurements)
 				if limit > 4 {
 					limit = 4
 				}
 				for _, m := range task.Actual.Measurements[:limit] {
-					// TODO(mygo 1.0): .Background(tokens.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(style.Padding(4, 9), style.Radius(6), style.Background(tokens.Elevated), style.BorderWidth(1), style.BorderColor(tokens.Border), style.Gap(6), style.Align(style.Center)).Children(func() {
-						// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(fallback(m.SampleID, "未分配")).Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
-						// TODO(mygo 1.0): .FontSize(t.Rem(.78)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(strings.TrimSpace(m.Field+" "+m.Value+" "+m.Unit)).Style(style.FontSize(t.Rem(.78)), style.FontWeight(600), style.TextColor(t.Text))
 					})
 				}
 				if len(task.Actual.Measurements) > limit {
-					// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Textf("+%d", len(task.Actual.Measurements)-limit).
 						Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
 				}
 			})
 		}
-		// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("在下方「实验记录」中录入读数；保存后写入 Run 记录。").
 			Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
 
-		// TODO(mygo 1.0): .Background(tokens.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Padding(6, 10), style.Radius(6), style.Background(tokens.Elevated), style.BorderWidth(1), style.BorderColor(tokens.Border), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
-			// TODO(mygo 1.0): .FontSize(t.Rem(.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("下一步").Style(style.FontSize(t.Rem(.7)), style.FontWeight(style.Bold), style.TextColor(t.TextMuted))
-			// TODO(mygo 1.0): .FontSize(t.Rem(.76)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(next).Style(style.FontSize(t.Rem(.76)), style.TextColor(t.Text))
 		})
 
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(task.Modules) > 0 {
 			ui.Divider()
-			// TODO(mygo 1.0): .FontSize(t.Rem(.78)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("步骤资源").Style(style.FontSize(t.Rem(.78)), style.FontWeight(style.Bold), style.TextColor(t.TextMuted))
-			// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Wrap(true), style.Gap(t.Space(1.5))).Children(func() {
 				for _, m := range task.Modules {
 					moduleChip(m, t, tokens)
@@ -1379,28 +1376,22 @@ func procedureLayer(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskVie
 			})
 		}
 
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if identity := frozenIdentity(task); len(identity) > 0 {
 			if s.shouldStack() {
 				// The narrow procedure panel is itself collapsed, so its body
 				// may carry the identifiers directly: one click on
 				// 操作说明与元数据 reveals them (UX-P2).
-				// TODO(mygo 1.0): .FontSize(t.Rem(.68)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("技术属性 · "+strings.Join(identity, " · ")).
 					Style(style.FontSize(t.Rem(.68)), style.TextColor(t.TextMuted))
 			} else {
-				open := s.ShowTechnical
-				components.Collapsible("技术属性（只读）", &open, components.CollapsibleOptions{}, func() {
+				techOpenSig := s.pool().Bool("show-technical", &s.ShowTechnical)
+				components.Collapsible("技术属性（只读）", techOpenSig, func() {
 					ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
 						for _, line := range identity {
-							// TODO(mygo 1.0): .FontSize(t.Rem(.68)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Text(line).Style(style.FontSize(t.Rem(.68)), style.TextColor(t.TextMuted))
 						}
 					})
 				})
-				s.ShowTechnical = open
 			}
 		}
 	})
@@ -1470,11 +1461,7 @@ func completionAction(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskV
 	}
 	ui.Divider()
 	if errorText != "" {
-		// TODO(mygo 1.0): .Background(tokens.DangerBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Border(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Padding(8, 10), style.Radius(6), style.Background(tokens.DangerBg), style.BorderWidth(1), style.BorderColor(tokens.DangerText)).Children(func() {
-			// TODO(mygo 1.0): .FontSize(t.Rem(.74)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("完成失败："+errorText).Style(style.FontSize(t.Rem(.74)), style.TextColor(tokens.DangerText))
 		})
 	}
@@ -1486,17 +1473,16 @@ func completionAction(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskV
 	}
 	button := components.Button(label, components.ButtonPrimary)
 	button.Disabled(s.Completing || s.Callbacks.Complete == nil)
-	if button.Clicked() && !s.Completing && s.Callbacks.Complete != nil {
-		s.complete(task)
-	}
+	button.OnClick(func() {
+		if !s.Completing && s.Callbacks.Complete != nil {
+			s.complete(task)
+			s.Invalidate()
+		}
+	})
 }
 
 func statChip(label string, t *ui.Theme, tokens theme.Tokens) {
-	// TODO(mygo 1.0): .Background(tokens.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(style.Padding(2, 7), style.Radius(5), style.Background(tokens.Elevated), style.BorderWidth(1), style.BorderColor(tokens.Border)).Children(func() {
-		// TODO(mygo 1.0): .FontSize(t.Rem(.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(label).Style(style.FontSize(t.Rem(.7)), style.TextColor(t.TextMuted))
 	})
 }
@@ -1513,10 +1499,7 @@ func taskStatusPill(status TaskStatus, t *ui.Theme, tokens theme.Tokens) {
 	case TaskStatusSkipped:
 		bg, fg = tokens.WarningBg, tokens.WarningText
 	}
-	// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(style.Padding(2, 7), style.Radius(5), style.Background(bg)).Children(func() {
-		// TODO(mygo 1.0): .FontSize(t.Rem(.68)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(StatusLabel(status)).Style(style.FontSize(t.Rem(.68)), style.FontWeight(style.Bold), style.TextColor(fg))
 	})
 }
@@ -1536,30 +1519,18 @@ func paramChip(p PlannedParameter, t *ui.Theme, tokens theme.Tokens) {
 	if p.Unit != "" {
 		value += " " + p.Unit
 	}
-	// TODO(mygo 1.0): .Background(tokens.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(style.Padding(4, 9), style.Radius(6), style.Background(tokens.Elevated), style.BorderWidth(1), style.BorderColor(tokens.Border), style.Gap(6), style.Align(style.Center)).Children(func() {
-		// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(p.Label).Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
-		// TODO(mygo 1.0): .FontSize(t.Rem(.78)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(value).Style(style.FontSize(t.Rem(.78)), style.FontWeight(600), style.TextColor(t.Text))
 	})
 }
 
 func moduleChip(m ModuleRef, t *ui.Theme, tokens theme.Tokens) {
-	// TODO(mygo 1.0): .Background(tokens.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(style.Padding(4, 9), style.Radius(6), style.Background(tokens.Elevated), style.BorderWidth(1), style.BorderColor(tokens.Border), style.Gap(6), style.Align(style.Center)).Children(func() {
-		// TODO(mygo 1.0): .FontSize(t.Rem(.76)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(moduleLabel(m.Kind, m.Title)).Style(style.FontSize(t.Rem(.76)), style.TextColor(t.Text))
 		// The raw module id is provenance: it stays in the properties
 		// disclosure instead of the default view (UX-P2).
 		if m.Role != "" {
-			// TODO(mygo 1.0): .FontSize(t.Rem(.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(moduleRoleLabel(m.Role)).Style(style.FontSize(t.Rem(.7)), style.TextColor(t.TextMuted))
 		}
 	})
@@ -1649,29 +1620,29 @@ func moduleLabel(kind, title string) string {
 
 func checkList(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskViewModel) {
 	open := s.openBlocking(task)
-	// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(style.Align(style.Center), style.Gap(t.Space(1.5))).Children(func() {
-		// TODO(mygo 1.0): .FontSize(t.Rem(.78)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("执行确认").Style(style.FontSize(t.Rem(.78)), style.FontWeight(style.Bold), style.TextColor(t.TextMuted))
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(open) > 0 {
-			// TODO(mygo 1.0): .Background(tokens.DangerBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Padding(2, 7), style.Radius(5), style.Background(tokens.DangerBg)).Children(func() {
-				// TODO(mygo 1.0): .FontSize(t.Rem(.68)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Textf("%d 项未确认", len(open)).Style(style.FontSize(t.Rem(.68)), style.FontWeight(style.Bold), style.TextColor(tokens.DangerText))
 			})
 		}
 	})
-	// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	for _, check := range task.Checks {
 		check := check
 		on := s.checkOn(task.TaskKey, check.CheckID)
-		box := components.Checkbox(on, labelOr(check.Label, check.CheckID))
-		if box.Changed() && s.Callbacks.SaveChecks != nil {
-			s.saveChecks(task)
-		}
+		onSig := s.pool().Bool("check:"+task.TaskKey+"\x00"+check.CheckID, on)
+		box := components.Checkbox(onSig, labelOr(check.Label, check.CheckID))
+		box.OnChange(func() {
+			*on = onSig.Peek()
+			if s.Callbacks.SaveChecks != nil {
+				s.saveChecks(task)
+			}
+			if onSig.Peek() != *on {
+				onSig.Set(*on)
+			}
+			s.Invalidate()
+		})
 		statusText, statusColor := "未知", t.TextMuted
 		switch check.Status {
 		case "passed":
@@ -1681,29 +1652,22 @@ func checkList(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskViewMode
 		case "pending":
 			statusText = "未确认"
 		}
-		// TODO(mygo 1.0): .FontSize(t.Rem(.66)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(statusColor) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(statusText).Style(style.FontSize(t.Rem(.66)), style.TextColor(statusColor))
 		if check.Instruction != "" {
-			// TODO(mygo 1.0): .FontSize(t.Rem(.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Padding(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(check.Instruction).Style(style.FontSize(t.Rem(.7)), style.TextColor(t.TextMuted), style.Padding(0, 0, 0, t.Space(1)))
 		}
 	}
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if s.CheckErrorTask == task.TaskKey && s.CheckError != "" {
-		// TODO(mygo 1.0): .Background(tokens.DangerBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Border(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(style.Width(style.Fill), style.Padding(8, 10), style.Radius(6), style.Gap(6), style.Background(tokens.DangerBg), style.BorderWidth(1), style.BorderColor(tokens.DangerText)).Children(func() {
-			// TODO(mygo 1.0): .FontSize(t.Rem(.74)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("未保存 · "+s.CheckError).Style(style.FontSize(t.Rem(.74)), style.TextColor(tokens.DangerText))
 			retryBtn := components.Button("重试", components.ButtonSecondary)
 			retryBtn.Disabled(s.Callbacks.SaveChecks == nil)
-			if retryBtn.Clicked() && s.Callbacks.SaveChecks != nil {
-				s.retryChecks(task)
-			}
+			retryBtn.OnClick(func() {
+				if s.Callbacks.SaveChecks != nil {
+					s.retryChecks(task)
+					s.Invalidate()
+				}
+			})
 		})
 	}
 }
@@ -1768,23 +1732,15 @@ func runLoadErrorState(s *State, t *ui.Theme, tokens theme.Tokens) {
 	if reason == "" {
 		reason = "无法读取实验运行数据。"
 	}
-	// TODO(mygo 1.0): .Padding(t.Space(4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(t.Space(4))).Children(func() {
-		// TODO(mygo 1.0): .Radius(float32(tokens.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Background(tokens.DangerBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Border(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(style.MaxWidth(520), style.Padding(16), style.Radius(float32(tokens.PanelRadius)), style.Background(tokens.DangerBg), style.BorderWidth(1), style.BorderColor(tokens.DangerText), style.Gap(t.Space(2))).Children(func() {
-			// TODO(mygo 1.0): .FontSize(float32(tokens.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("实验运行加载失败").Style(style.FontSize(float32(tokens.TextSection)), style.FontWeight(style.Bold), style.TextColor(tokens.DangerText))
-			// TODO(mygo 1.0): .FontSize(float32(tokens.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(reason).Style(style.FontSize(float32(tokens.TextBody)), style.TextColor(t.Text))
 			if s.Callbacks.RetryLoad != nil {
-				if components.Button("重试", components.ButtonPrimary).Clicked() {
+				components.Button("重试", components.ButtonPrimary).OnClick(func() {
 					s.Callbacks.RetryLoad()
-				}
+					s.Invalidate()
+				})
 			}
 		})
 	})
@@ -1795,19 +1751,15 @@ func runLoadErrorBanner(s *State, t *ui.Theme, tokens theme.Tokens) {
 	if reason == "" {
 		return
 	}
-	// TODO(mygo 1.0): .Background(tokens.DangerBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(style.Width(style.Fill), style.Padding(8, 16), style.Background(tokens.DangerBg), style.BorderWidth(1), style.BorderColor(tokens.DangerText), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 		ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-			// TODO(mygo 1.0): .FontSize(t.Rem(.78)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("实验运行加载失败："+reason).Style(style.FontSize(t.Rem(.78)), style.TextColor(tokens.DangerText))
 		})
 		if s.Callbacks.RetryLoad != nil {
-			if components.Button("重试", components.ButtonSecondary).Clicked() {
+			components.Button("重试", components.ButtonSecondary).OnClick(func() {
 				s.Callbacks.RetryLoad()
-			}
+				s.Invalidate()
+			})
 		}
 	})
 }
@@ -1820,27 +1772,15 @@ func labelOr(value, fallback string) string {
 }
 
 func recordingLayer(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskViewModel) {
-	// TODO(mygo 1.0): .Radius(float32(tokens.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(tokens.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Padding(16), style.Radius(float32(tokens.PanelRadius)), style.Background(tokens.Surface), style.BorderWidth(1), style.BorderColor(tokens.Border), style.Gap(t.Space(2))).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-			// TODO(mygo 1.0): .Gap(t.Space(.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Gap(t.Space(.5))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tokens.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("实验记录").Style(style.FontSize(float32(tokens.TextSection)), style.FontWeight(600), style.TextColor(t.Text))
-				// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(task.StepTitle).Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
 			})
 			ui.Spacer()
 			recorded := len(task.Actual.Measurements)
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if recorded > 0 {
-				// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Textf("已记录 %d 项", recorded).Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
 			}
 		})
@@ -1851,42 +1791,25 @@ func recordingLayer(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskVie
 			s.Callbacks.Recording(task)
 			return
 		}
-		// TODO(mygo 1.0): .FontSize(t.Rem(.78)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("没有可用的记录界面。").Style(style.FontSize(t.Rem(.78)), style.TextColor(t.TextMuted))
 	})
 }
 
 func historyLayer(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskViewModel) {
-	open := s.ShowHistory
-	components.Collapsible("操作历史", &open, components.CollapsibleOptions{}, func() {
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+	openSig := s.pool().Bool("show-history", &s.ShowHistory)
+	components.Collapsible("操作历史", openSig, func() {
 		if len(task.Events) == 0 {
-			// TODO(mygo 1.0): .FontSize(t.Rem(.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("尚无执行事件。").Style(style.FontSize(t.Rem(.75)), style.TextColor(t.TextMuted))
 			return
 		}
-		// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1.5))).Children(func() {
-			// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			for _, event := range task.Events {
 				event := event
-				// TODO(mygo 1.0): .Gap(t.Space(.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Padding(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Background(tokens.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(.5)), style.Padding(t.Space(1.5), t.Space(2)), style.Radius(6), style.Background(tokens.Elevated), style.BorderWidth(1), style.BorderColor(tokens.Border)).Children(func() {
-					// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
-						// TODO(mygo 1.0): .FontSize(t.Rem(.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(eventTypeLabel(event.Type)).Style(style.FontSize(t.Rem(.7)), style.FontWeight(style.Bold), style.TextColor(t.Text))
 						if event.CheckAck {
-							// TODO(mygo 1.0): .Background(tokens.SuccessBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Row().Style(style.Padding(1, 5), style.Radius(4), style.Background(tokens.SuccessBg)).Children(func() {
-								// TODO(mygo 1.0): .FontSize(t.Rem(.62)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .TextColor(tokens.SuccessText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Text("检查确认").Style(style.FontSize(t.Rem(.62)), style.TextColor(tokens.SuccessText))
 							})
 						}
@@ -1895,26 +1818,16 @@ func historyLayer(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskViewM
 						if when == "" {
 							when = event.OccurredAt
 						}
-						// TODO(mygo 1.0): .FontSize(t.Rem(.64)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(when).Style(style.FontSize(t.Rem(.64)), style.TextColor(t.TextMuted))
 					})
-					// TODO(mygo 1.0): .FontSize(t.Rem(.76)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(event.Content).Style(style.FontSize(t.Rem(.76)), style.TextColor(t.Text))
 					if event.Deviation != "" {
-						// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(tokens.WarningText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text("偏差："+event.Deviation).Style(style.FontSize(t.Rem(.72)), style.TextColor(tokens.WarningText))
 					}
 					if len(event.Checks) > 0 {
-						// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Row().Style(style.Wrap(true), style.Gap(t.Space(1))).Children(func() {
 							for _, check := range event.Checks {
-								// TODO(mygo 1.0): .Background(tokens.NeutralBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Row().Style(style.Padding(1, 5), style.Radius(4), style.Background(tokens.NeutralBg)).Children(func() {
-									// TODO(mygo 1.0): .FontSize(t.Rem(.64)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .TextColor(tokens.NeutralText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 									ui.Textf("%s · %s", check.CheckID, check.Status).
 										Style(style.FontSize(t.Rem(.64)), style.TextColor(tokens.NeutralText))
 								})
@@ -1922,22 +1835,16 @@ func historyLayer(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskViewM
 						})
 					}
 					if len(event.Materials) > 0 {
-						// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Row().Style(style.Wrap(true), style.Gap(t.Space(1))).Children(func() {
 							for _, material := range event.Materials {
-								// TODO(mygo 1.0): .FontSize(t.Rem(.66)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Textf("%s %.3g %s", material.Material, material.Amount, material.Unit).
 									Style(style.FontSize(t.Rem(.66)), style.TextColor(t.TextMuted))
 							}
 						})
 					}
 					if len(event.Parameters) > 0 {
-						// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Row().Style(style.Wrap(true), style.Gap(t.Space(1))).Children(func() {
 							for _, parameter := range event.Parameters {
-								// TODO(mygo 1.0): .FontSize(t.Rem(.64)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Text(strings.TrimSpace(fmt.Sprintf("%s %s %s", parameter.Key, parameter.Value, parameter.Unit))).
 									Style(style.FontSize(t.Rem(.64)), style.TextColor(t.TextMuted))
 							}
@@ -1945,16 +1852,12 @@ func historyLayer(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskViewM
 					}
 					if len(event.Lineage) > 0 {
 						for _, edge := range event.Lineage {
-							// TODO(mygo 1.0): .FontSize(t.Rem(.64)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Textf("%s:%s → %s:%s (%s)", edge.FromKind, edge.FromID, edge.ToKind, edge.ToID, edge.Relation).
 								Style(style.FontSize(t.Rem(.64)), style.TextColor(t.TextMuted))
 						}
 					}
 					if len(event.Measurements) > 0 {
 						for _, measurement := range event.Measurements {
-							// TODO(mygo 1.0): .FontSize(t.Rem(.66)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Textf("%s · %s %s %s", fallback(measurement.SampleID, "未分配"),
 								measurement.Field, measurement.Value, measurement.Unit).
 								Style(style.FontSize(t.Rem(.66)), style.TextColor(t.TextMuted))
@@ -1964,7 +1867,6 @@ func historyLayer(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskViewM
 			}
 		})
 	})
-	s.ShowHistory = open
 }
 
 func eventTypeLabel(kind string) string {
@@ -1993,31 +1895,16 @@ func unassociatedRecords(s *State, t *ui.Theme, tokens theme.Tokens) {
 	if s.VM == nil || (len(s.VM.UnassociatedMeasurements) == 0 && len(s.VM.UnassociatedEvents) == 0) {
 		return
 	}
-	// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Radius(float32(tokens.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(tokens.WarningBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tokens.WarningText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(2)), style.Radius(float32(tokens.PanelRadius)), style.Background(tokens.WarningBg), style.BorderWidth(1), style.BorderColor(tokens.WarningText), style.Gap(t.Space(1.5))).Children(func() {
-		// TODO(mygo 1.0): .FontSize(t.Rem(.85)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(tokens.WarningText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("未关联记录").Style(style.FontSize(t.Rem(.85)), style.FontWeight(style.Bold), style.TextColor(tokens.WarningText))
-		// TODO(mygo 1.0): .FontSize(t.Rem(.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(tokens.WarningText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("这些记录缺少可确认的 task key 或 protocol step path，未归入任何步骤。").
 			Style(style.FontSize(t.Rem(.7)), style.TextColor(tokens.WarningText))
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, measurement := range s.VM.UnassociatedMeasurements {
-			// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Textf("%s · %s %s %s", fallback(measurement.SampleID, "未分配"),
 				measurement.Field, measurement.Value, measurement.Unit).
 				Style(style.FontSize(t.Rem(.72)), style.TextColor(t.Text))
 		}
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, event := range s.VM.UnassociatedEvents {
-			// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Textf("%s · %s", eventTypeLabel(event.Type), event.Content).
 				Style(style.FontSize(t.Rem(.72)), style.TextColor(t.Text))
 		}
@@ -2032,51 +1919,32 @@ func historyTab(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskViewMod
 	// capture reconciliation); the entry list below stays the notebook.Build
 	// domain and is never re-derived here.
 	proj, tasks := s.historyRecord()
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if len(task.Events) == 0 && proj == nil {
-		// TODO(mygo 1.0): .FontSize(t.Rem(.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("尚无执行事件。").Style(style.FontSize(t.Rem(.75)), style.TextColor(t.TextMuted))
 		return
 	}
-	// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
 		if proj != nil {
 			renderHistoryRecord(s, proj, tasks, t, tokens)
 		}
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, event := range task.Events {
-			// TODO(mygo 1.0): .Gap(t.Space(.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Padding(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tokens.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(.5)), style.Padding(t.Space(1.5), t.Space(2)), style.Radius(6), style.Background(tokens.Elevated), style.BorderWidth(1), style.BorderColor(tokens.Border)).Children(func() {
-				// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
-					// TODO(mygo 1.0): .FontSize(t.Rem(.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(eventTypeLabel(event.Type)).Style(style.FontSize(t.Rem(.7)), style.FontWeight(style.Bold), style.TextColor(t.Text))
 					ui.Spacer()
 					when := event.RecordedAt
 					if when == "" {
 						when = event.OccurredAt
 					}
-					// TODO(mygo 1.0): .FontSize(t.Rem(.64)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(when).Style(style.FontSize(t.Rem(.64)), style.TextColor(t.TextMuted))
 				})
-				// TODO(mygo 1.0): .FontSize(t.Rem(.76)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(event.Content).Style(style.FontSize(t.Rem(.76)), style.TextColor(t.Text))
 				if event.BatchID != "" {
-					// TODO(mygo 1.0): .FontSize(t.Rem(.64)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text("Batch "+event.BatchID).Style(style.FontSize(t.Rem(.64)), style.TextColor(t.TextMuted))
 					if s.Callbacks.OpenBatch != nil {
-						btn := components.Button("打开原始孔板", components.ButtonGhost)
-						if btn.Clicked() {
+						components.Button("打开原始孔板", components.ButtonGhost).OnClick(func() {
 							s.Callbacks.OpenBatch(event.BatchID)
-						}
+						})
 					}
 				}
 			})
@@ -2087,39 +1955,25 @@ func historyTab(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskViewMod
 // timelineTab renders the Run's immutable Core events in recorded chronology (UX-LAYOUT).
 func timelineTab(s *State, t *ui.Theme, tokens theme.Tokens) {
 	events := BuildTimeline(s.VM)
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if len(events) == 0 {
-		// TODO(mygo 1.0): .FontSize(t.Rem(.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("尚无执行事件。").Style(style.FontSize(t.Rem(.75)), style.TextColor(t.TextMuted))
 		return
 	}
-	// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1.5))).Children(func() {
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, event := range events {
 			event := event
 			background := tokens.Elevated
 			if event.TaskKey == s.SelectedTimelineTask {
 				background = t.Selection
 			}
-			// TODO(mygo 1.0): .Gap(t.Space(.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Padding(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(background) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(.75)), style.Padding(t.Space(1.5), t.Space(2)), style.Background(background), style.BorderWidth(1), style.BorderColor(tokens.Border)).Children(func() {
-				// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
 					title := eventTypeLabel(event.Type)
 					if title == "" {
 						title = "执行事件"
 					}
-					// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(title).Style(style.FontSize(t.Rem(.72)), style.FontWeight(style.Bold), style.TextColor(t.Text))
 					if task := s.VM.TaskByKey[event.TaskKey]; task != nil && task.StepTitle != "" {
-						// TODO(mygo 1.0): .FontSize(t.Rem(.68)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(task.StepTitle).Style(style.FontSize(t.Rem(.68)), style.TextColor(t.TextMuted))
 					}
 					if event.Badge != "" {
@@ -2134,32 +1988,22 @@ func timelineTab(s *State, t *ui.Theme, tokens theme.Tokens) {
 						case "偏差":
 							bg, fg = tokens.WarningBg, tokens.WarningText
 						}
-						// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Row().Style(style.Padding(1, 6), style.Radius(4), style.Background(bg)).Children(func() {
-							// TODO(mygo 1.0): .FontSize(t.Rem(.64)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Text(event.Badge).Style(style.FontSize(t.Rem(.64)), style.FontWeight(style.Bold), style.TextColor(fg))
 						})
 					}
 					if event.Attempt > 1 {
-						// TODO(mygo 1.0): .FontSize(t.Rem(.64)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Textf("第 %d 次", event.Attempt).
 							Style(style.FontSize(t.Rem(.64)), style.TextColor(t.TextMuted))
 					}
 					ui.Spacer()
 					when := timelineTime(event)
-					// TODO(mygo 1.0): .FontSize(t.Rem(.64)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(when).Style(style.FontSize(t.Rem(.64)), style.TextColor(t.TextMuted))
 				})
 				if event.Content != "" {
-					// TODO(mygo 1.0): .FontSize(t.Rem(.74)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(event.Content).Style(style.FontSize(t.Rem(.74)), style.TextColor(t.Text))
 				}
 				if len(event.Checks) > 0 {
-					// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(style.Wrap(true), style.Gap(t.Space(1))).Children(func() {
 						for _, check := range event.Checks {
 							label, fg := timelineCheckStatus(check.Status), tokens.NeutralText
@@ -2172,38 +2016,25 @@ func timelineTab(s *State, t *ui.Theme, tokens theme.Tokens) {
 							case "skipped":
 								bg, fg = tokens.WarningBg, tokens.WarningText
 							}
-							// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Row().Style(style.Padding(1, 6), style.Radius(4), style.Background(bg)).Children(func() {
-								// TODO(mygo 1.0): .FontSize(t.Rem(.64)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Text("检查 · "+label).Style(style.FontSize(t.Rem(.64)), style.TextColor(fg))
 							})
 						}
 					})
 				}
 				for _, measurement := range event.Measurements {
-					// TODO(mygo 1.0): .FontSize(t.Rem(.68)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Textf("%s · %s %s %s", fallback(measurement.SampleID, "未分配"),
 						measurement.Field, measurement.Value, measurement.Unit).
 						Style(style.FontSize(t.Rem(.68)), style.TextColor(t.TextMuted))
 				}
 				if event.Deviation != "" {
-					// TODO(mygo 1.0): .FontSize(t.Rem(.68)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tokens.WarningText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text("偏差："+event.Deviation).Style(style.FontSize(t.Rem(.68)), style.TextColor(tokens.WarningText))
 				}
 				if event.StepStatus == "completed" {
-					// TODO(mygo 1.0): .FontSize(t.Rem(.68)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tokens.SuccessText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text("步骤已完成").Style(style.FontSize(t.Rem(.68)), style.TextColor(tokens.SuccessText))
 				} else if event.StepStatus == "blocked" {
-					// TODO(mygo 1.0): .FontSize(t.Rem(.68)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text("步骤阻塞").Style(style.FontSize(t.Rem(.68)), style.TextColor(tokens.DangerText))
 				} else if event.StepStatus == "skipped" {
-					// TODO(mygo 1.0): .FontSize(t.Rem(.68)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tokens.WarningText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text("步骤已跳过").Style(style.FontSize(t.Rem(.68)), style.TextColor(tokens.WarningText))
 				}
 			})
@@ -2925,19 +2756,11 @@ func renderFrozenStepBlocks(s *State, task *RunTaskViewModel, t *ui.Theme, token
 		}
 	}
 
-	// TODO(mygo 1.0): .Padding(float32(tokens.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Radius(float32(tokens.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(tokens.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(float32(tokens.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tokens.Spacing16)), style.Radius(float32(tokens.PanelRadius)), style.Background(tokens.Surface), style.BorderWidth(1), style.BorderColor(tokens.Border), style.Gap(float32(tokens.Spacing12))).Children(func() {
-		// TODO(mygo 1.0): .Gap(float32(tokens.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tokens.Spacing8))).Children(func() {
-			// TODO(mygo 1.0): .FontSize(float32(tokens.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("本步实验操作与记录").Style(style.FontSize(float32(tokens.TextSection)), style.FontWeight(style.Bold), style.TextColor(t.Text))
 			ui.Spacer()
-			components.Badge(fmt.Sprintf("%d 项模块", len(blocks)+len(refs)), components.BadgeOptions{Tone: components.BadgeAccent})
+			components.Badge(fmt.Sprintf("%d 项模块", len(blocks)+len(refs)), components.BadgeAccent)
 		})
 		asterdoc.StepBlockComposer(v, stepMod)
 	})

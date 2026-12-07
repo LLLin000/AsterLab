@@ -10,7 +10,7 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"github.com/LLLin000/asterui/components"
 )
 
 // Composer kinds. Empty means the composer is folded away.
@@ -131,18 +131,11 @@ func renderEventComposer(s *State, task *RunTaskViewModel, t *ui.Theme, tokens t
 	bench := s.bench()
 	form := bench.eventForm(task.TaskKey)
 
-	// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1.5))).Children(func() {
-		// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(1.5))).Children(func() {
-			// TODO(mygo 1.0): .FontSize(float32(tokens.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("偏差与跳过").Style(style.FontSize(float32(tokens.TextSection)), style.FontWeight(600), style.TextColor(t.Text))
-			// TODO(mygo 1.0): .FontSize(t.Rem(.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("经由执行事件写入").Style(style.FontSize(t.Rem(.7)), style.TextColor(t.TextMuted))
 		})
-		// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
 			for _, kind := range []struct{ value, label string }{
 				{eventKindSkip, "按规则跳过"},
@@ -154,13 +147,14 @@ func renderEventComposer(s *State, task *RunTaskViewModel, t *ui.Theme, tokens t
 				if form.Kind == kind.value {
 					label = "● " + label
 				}
-				if components.Button(label, components.ButtonSecondary).Clicked() {
+				components.Button(label, components.ButtonSecondary).OnClick(func() {
 					if form.Kind == kind.value {
 						form.Kind = ""
 					} else {
 						form.Kind = kind.value
 					}
-				}
+					s.Invalidate()
+				})
 			}
 		})
 		switch form.Kind {
@@ -171,44 +165,32 @@ func renderEventComposer(s *State, task *RunTaskViewModel, t *ui.Theme, tokens t
 		case eventKindObservation:
 			renderObservationForm(s, task, form, t, tokens)
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if form.Done != "" {
-			// TODO(mygo 1.0): .FontSize(t.Rem(.74)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tokens.SuccessText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(form.Done).Style(style.FontSize(t.Rem(.74)), style.TextColor(tokens.SuccessText))
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if form.Err != "" {
-			// TODO(mygo 1.0): .FontSize(t.Rem(.74)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("提交失败："+form.Err).Style(style.FontSize(t.Rem(.74)), style.TextColor(tokens.DangerText))
 		}
 	})
 }
 
 func renderSkipForm(s *State, task *RunTaskViewModel, form *eventForm, t *ui.Theme, tokens theme.Tokens) {
-	// TODO(mygo 1.0): .Padding(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(tokens.WarningBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tokens.WarningText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(1.5), t.Space(2)), style.Radius(6), style.Background(tokens.WarningBg), style.BorderWidth(1), style.BorderColor(tokens.WarningText), style.Gap(t.Space(1))).Children(func() {
-		// TODO(mygo 1.0): .FontSize(t.Rem(.74)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(tokens.WarningText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("按规则跳过只记录事件，不会把本步骤标为完成。").Style(style.FontSize(t.Rem(.74)), style.TextColor(tokens.WarningText))
-		// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("跳过原因（可选）").Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
-		// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep form.Text in a *ui.Signal and pass it
-		ui.TextInput(&form.Text).Placeholder("例如：无气泡，符合跳过条件").Style(style.Width(style.Fill))
-		// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		textSig := s.pool().String("event-text:"+task.TaskKey, &form.Text)
+		ui.TextInput(textSig).Placeholder("例如：无气泡，符合跳过条件").Style(style.Width(style.Fill)).OnChange(func() {
+			form.Text = textSig.Peek()
+		})
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
-			if submit := components.Button("确认按规则跳过", components.ButtonSecondary); submit.Clicked() && !form.Busy {
-				s.submitEvent(task, form, SkipEventInput(task, form.Text))
-			}
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+			components.Button("确认按规则跳过", components.ButtonSecondary).OnClick(func() {
+				if !form.Busy {
+					form.Text = textSig.Peek()
+					s.submitEvent(task, form, SkipEventInput(task, form.Text))
+					s.Invalidate()
+				}
+			})
 			if form.Busy {
-				// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("提交中…").Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
 			}
 		})
@@ -216,27 +198,28 @@ func renderSkipForm(s *State, task *RunTaskViewModel, form *eventForm, t *ui.The
 }
 
 func renderDeviationForm(s *State, task *RunTaskViewModel, form *eventForm, t *ui.Theme, tokens theme.Tokens) {
-	// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1))).Children(func() {
-		// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("偏离情况与现场处理说明（必填）").Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
-		// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep form.Text in a *ui.Signal and pass it
-		ui.TextInput(&form.Text).Placeholder("例如：实际离心 5 分钟，与方案 3 分钟不符").Style(style.Width(style.Fill))
-		renderPantryRow(s, form, t, tokens)
-		// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		textSig := s.pool().String("event-text:"+task.TaskKey, &form.Text)
+		ui.TextInput(textSig).Placeholder("例如：实际离心 5 分钟，与方案 3 分钟不符").Style(style.Width(style.Fill)).OnChange(func() {
+			form.Text = textSig.Peek()
+		})
+		renderPantryRow(s, task.TaskKey, form, t, tokens)
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
-			if submit := components.Button("记录偏差", components.ButtonSecondary); submit.Clicked() && !form.Busy {
+			components.Button("记录偏差", components.ButtonSecondary).OnClick(func() {
+				if form.Busy {
+					return
+				}
+				form.Text = textSig.Peek()
 				if strings.TrimSpace(form.Text) == "" {
 					form.Err = "请填写偏差说明"
+					s.Invalidate()
 					return
 				}
 				s.submitEvent(task, form, DeviationEventInput(task, form.Text))
-			}
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+				s.Invalidate()
+			})
 			if form.Busy {
-				// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("提交中…").Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
 			}
 		})
@@ -244,27 +227,28 @@ func renderDeviationForm(s *State, task *RunTaskViewModel, form *eventForm, t *u
 }
 
 func renderObservationForm(s *State, task *RunTaskViewModel, form *eventForm, t *ui.Theme, tokens theme.Tokens) {
-	// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1))).Children(func() {
-		// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("观察记录").Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
-		// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep form.Text in a *ui.Signal and pass it
-		ui.TextInput(&form.Text).Placeholder("例如：3% 组 405nm 固化 42 秒，表面平整").Style(style.Width(style.Fill))
-		renderPantryRow(s, form, t, tokens)
-		// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		textSig := s.pool().String("event-text:"+task.TaskKey, &form.Text)
+		ui.TextInput(textSig).Placeholder("例如：3% 组 405nm 固化 42 秒，表面平整").Style(style.Width(style.Fill)).OnChange(func() {
+			form.Text = textSig.Peek()
+		})
+		renderPantryRow(s, task.TaskKey, form, t, tokens)
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
-			if submit := components.Button("记录观察", components.ButtonSecondary); submit.Clicked() && !form.Busy {
+			components.Button("记录观察", components.ButtonSecondary).OnClick(func() {
+				if form.Busy {
+					return
+				}
+				form.Text = textSig.Peek()
 				if strings.TrimSpace(form.Text) == "" {
 					form.Err = "请填写观察内容"
+					s.Invalidate()
 					return
 				}
 				s.submitEvent(task, form, ObservationEventInput(task, form.Text, form.Pantry))
-			}
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+				s.Invalidate()
+			})
 			if form.Busy {
-				// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("提交中…").Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
 			}
 		})
@@ -274,13 +258,13 @@ func renderObservationForm(s *State, task *RunTaskViewModel, form *eventForm, t 
 // renderPantryRow offers the optional pantry reference. The ledger loads on
 // first expand through LoadPantry; without that callback the row stays hidden
 // and events carry no pantry reference.
-func renderPantryRow(s *State, form *eventForm, t *ui.Theme, tokens theme.Tokens) {
+func renderPantryRow(s *State, taskKey string, form *eventForm, t *ui.Theme, tokens theme.Tokens) {
 	if s.Callbacks.LoadPantry == nil {
 		return
 	}
 	bench := s.bench()
-	open := form.PantryOpen
-	components.Collapsible("关联耗材（可选）", &open, components.CollapsibleOptions{}, func() {
+	openSig := s.pool().Bool("event-pantry-open:"+taskKey, &form.PantryOpen)
+	components.Collapsible("关联耗材（可选）", openSig, func() {
 		if !bench.PantryLoaded && !bench.PantryBusy {
 			bench.PantryBusy = true
 			ledger, err := s.Callbacks.LoadPantry()
@@ -293,23 +277,15 @@ func renderPantryRow(s *State, form *eventForm, t *ui.Theme, tokens theme.Tokens
 			}
 			bench.PantryLoaded = true
 		}
-		// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		switch {
 		case bench.PantryBusy:
-			// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("台账加载中…").Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
 		case bench.PantryErr != "":
-			// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("台账加载失败："+bench.PantryErr).Style(style.FontSize(t.Rem(.72)), style.TextColor(tokens.DangerText))
 		case bench.Pantry == nil || len(bench.Pantry.Items) == 0:
-			// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("台账为空。").Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
 		default:
 			chosen := form.Pantry
-			// TODO(mygo 1.0): .Gap(t.Space(.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(.75))).Children(func() {
 				for _, item := range bench.Pantry.Items {
 					item := item
@@ -324,18 +300,18 @@ func renderPantryRow(s *State, form *eventForm, t *ui.Theme, tokens theme.Tokens
 					if chosen == item.ID {
 						prefix = "● "
 					}
-					if components.Button(prefix+label, components.ButtonGhost).Clicked() {
+					components.Button(prefix+label, components.ButtonGhost).OnClick(func() {
 						if form.Pantry == item.ID {
 							form.Pantry = ""
 						} else {
 							form.Pantry = item.ID
 						}
-					}
+						s.Invalidate()
+					})
 				}
 			})
 		}
 	})
-	form.PantryOpen = open
 }
 
 // pantryStatusLabel prints the stored pantry status, never the raw enum.

@@ -225,7 +225,7 @@ func TestPlateStudioWorkflowHistoryAndExport(t *testing.T) {
 	if svgBtn, ok := tt.Find("导出 SVG"); !ok {
 		t.Fatalf("missing 导出 SVG button")
 	} else {
-		tt.ClickAt(svgBtn.X+svgBtn.W/2, svgBtn.Y+svgBtn.H/2)
+		tt.ClickAt(ui.Point{X: svgBtn.X + svgBtn.W/2, Y: svgBtn.Y + svgBtn.H/2})
 		tt.Frame()
 	}
 	if err := xml.Unmarshal(exportedFiles["svg"], new(any)); err != nil {
@@ -234,7 +234,7 @@ func TestPlateStudioWorkflowHistoryAndExport(t *testing.T) {
 	if pngBtn, ok := tt.Find("导出 PNG"); !ok {
 		t.Fatalf("missing 导出 PNG button")
 	} else {
-		tt.ClickAt(pngBtn.X+pngBtn.W/2, pngBtn.Y+pngBtn.H/2)
+		tt.ClickAt(ui.Point{X: pngBtn.X + pngBtn.W/2, Y: pngBtn.Y + pngBtn.H/2})
 		tt.Frame()
 	}
 	if len(exportedFiles["png"]) == 0 {
@@ -263,7 +263,7 @@ func TestPlateStudioWorkflowHistoryAndExport(t *testing.T) {
 	if loadBtn, ok := ttLarge.Find("载入编辑"); !ok {
 		t.Fatalf("expected at least one 载入编辑 button on 2-column history card")
 	} else {
-		ttLarge.ClickAt(loadBtn.X+loadBtn.W/2, loadBtn.Y+loadBtn.H/2)
+		ttLarge.ClickAt(ui.Point{X: loadBtn.X + loadBtn.W/2, Y: loadBtn.Y + loadBtn.H/2})
 		ttLarge.Frame()
 	}
 
@@ -448,7 +448,7 @@ func TestPantryStickerShelfDetailManualUploadAndURL(t *testing.T) {
 	if btn, ok := tt.Find("SYBR Green 预混液"); !ok {
 		t.Fatalf("expected SYBR Green sticker on pantry shelf, texts=%v", tt.Texts())
 	} else {
-		tt.ClickAt(btn.X+btn.W/2, btn.Y+btn.H/2)
+		tt.ClickAt(ui.Point{X: btn.X + btn.W/2, Y: btn.Y + btn.H/2})
 		tt.Frame()
 	}
 	if !w.PantryDialogOpen || w.PantryID != "p-sybr" {
@@ -459,7 +459,7 @@ func TestPantryStickerShelfDetailManualUploadAndURL(t *testing.T) {
 	if upBtn, ok := tt.Find("上传说明书"); !ok {
 		t.Fatalf("missing 上传说明书 button in detail dialog")
 	} else {
-		tt.ClickAt(upBtn.X+upBtn.W/2, upBtn.Y+upBtn.H/2)
+		tt.ClickAt(ui.Point{X: upBtn.X + upBtn.W/2, Y: upBtn.Y + upBtn.H/2})
 		tt.Frame()
 	}
 	if len(w.pantryDraftMeta.Manuals) != 1 || w.pantryDraftMeta.Manuals[0].FileName != "SYBR_Green_Manual.pdf" {
@@ -470,7 +470,7 @@ func TestPantryStickerShelfDetailManualUploadAndURL(t *testing.T) {
 	if viewBtn, ok := tt.Find("查阅"); !ok {
 		t.Fatalf("missing 查阅 button for uploaded manual")
 	} else {
-		tt.ClickAt(viewBtn.X+viewBtn.W/2, viewBtn.Y+viewBtn.H/2)
+		tt.ClickAt(ui.Point{X: viewBtn.X + viewBtn.W/2, Y: viewBtn.Y + viewBtn.H/2})
 		tt.Frame()
 	}
 	if !strings.HasSuffix(filepath.ToSlash(openedLocal), "p-sybr/SYBR_Green_Manual.pdf") {
@@ -488,11 +488,12 @@ func TestPantryStickerShelfDetailManualUploadAndURL(t *testing.T) {
 
 	// Normalize & open valid vendor product URL, then save and verify persistence on reload.
 	w.pantryDraftMeta.ProductURL = "www.thermofisher.com/order/catalog/product/A25742"
+	w.Invalidate()
 	tt.Frame()
 	if openURLBtn, ok := tt.Find("打开网页"); !ok {
 		t.Fatalf("missing 打开网页 button in detail dialog")
 	} else {
-		tt.ClickAt(openURLBtn.X+openURLBtn.W/2, openURLBtn.Y+openURLBtn.H/2)
+		tt.ClickAt(ui.Point{X: openURLBtn.X + openURLBtn.W/2, Y: openURLBtn.Y + openURLBtn.H/2})
 		tt.Frame()
 	}
 	if openedURL != "https://www.thermofisher.com/order/catalog/product/A25742" {
@@ -573,6 +574,7 @@ func TestPantryAndVivariumLinkedExperimentsJump(t *testing.T) {
 		t.Fatalf("expected no 关联实验 section for unlinked reagent")
 	}
 	w.PantryDialogOpen = false
+	w.Invalidate()
 	tt.Frame()
 
 	// 2. Open Pantry reagent with linked doc and click to jump
@@ -585,7 +587,7 @@ func TestPantryAndVivariumLinkedExperimentsJump(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected linked experiment row in Pantry dialog, texts=%v", tt.Texts())
 	}
-	tt.ClickAt(linkBtn.X+linkBtn.W/2, linkBtn.Y+linkBtn.H/2)
+	tt.ClickAt(ui.Point{X: linkBtn.X + linkBtn.W/2, Y: linkBtn.Y + linkBtn.H/2})
 	tt.Frame()
 	if w.PantryDialogOpen {
 		t.Fatalf("expected PantryDialogOpen to close after jumping to linked experiment")
@@ -598,12 +600,13 @@ func TestPantryAndVivariumLinkedExperimentsJump(t *testing.T) {
 	openedRel, openedTitle = "", ""
 	w.vivariumPeekID = "cg-1"
 	w.VivariumPeekOpen = true
+	w.Invalidate()
 	tt.Frame()
 	vivBtn, ok := tt.Find("打开关联实验 小鼠伤口感染模型")
 	if !ok {
 		t.Fatalf("expected linked experiment row in Vivarium SidePeek, texts=%v", tt.Texts())
 	}
-	tt.ClickAt(vivBtn.X+vivBtn.W/2, vivBtn.Y+vivBtn.H/2)
+	tt.ClickAt(ui.Point{X: vivBtn.X + vivBtn.W/2, Y: vivBtn.Y + vivBtn.H/2})
 	tt.Frame()
 	if w.VivariumPeekOpen {
 		t.Fatalf("expected VivariumPeekOpen to close after jumping to linked experiment")

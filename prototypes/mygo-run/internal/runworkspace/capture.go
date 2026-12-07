@@ -10,7 +10,7 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"github.com/LLLin000/asterui/components"
 )
 
 // CoverageCell is one (well, timepoint) capture group rendered from recorded
@@ -318,34 +318,23 @@ func renderCaptureStrip(s *State, task *RunTaskViewModel, wells []string, timepo
 	}
 	cov := CoverageByWell(assets, wells, timepoint, fovPerWell)
 
-	// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1))).Children(func() {
-		// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space(1.5))).Children(func() {
-			// TODO(mygo 1.0): .FontSize(float32(tokens.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("采图进度").Style(style.FontSize(float32(tokens.TextSection)), style.FontWeight(600), style.TextColor(t.Text))
-			// TODO(mygo 1.0): .FontSize(t.Rem(.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Textf("%s · 每孔 %d 视野", timepointLabel(timepoint), fovPerWell).
 				Style(style.FontSize(t.Rem(.7)), style.TextColor(t.TextMuted))
 			ui.Spacer()
 			if s.Callbacks.RequestBatchLink != nil {
-				if batch := components.Button("批量关联", components.ButtonSecondary); batch.Clicked() {
+				components.Button("批量关联", components.ButtonSecondary).OnClick(func() {
 					s.Callbacks.RequestBatchLink(task.TaskKey)
-				}
+					s.Invalidate()
+				})
 			}
 		})
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if bench.BatchErr != "" {
-			// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("批量关联失败："+bench.BatchErr).Style(style.FontSize(t.Rem(.72)), style.TextColor(tokens.DangerText))
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if bench.BatchDone != "" {
-			// TODO(mygo 1.0): .FontSize(t.Rem(.74)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tokens.SuccessText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(bench.BatchDone).Style(style.FontSize(t.Rem(.74)), style.TextColor(tokens.SuccessText))
 		}
 		match := func(cell CoverageCell) bool {
@@ -367,12 +356,8 @@ func renderCaptureStrip(s *State, task *RunTaskViewModel, wells []string, timepo
 				full++
 			}
 		}
-		// TODO(mygo 1.0): .FontSize(t.Rem(.74)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Textf("%d/%d 孔已传满", full, total).Style(style.FontSize(t.Rem(.74)), style.TextColor(t.TextMuted))
-		// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(t.Space(1))).Children(func() {
-			// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			for _, cell := range cov {
 				if !match(cell) {
 					continue
@@ -385,25 +370,18 @@ func renderCaptureStrip(s *State, task *RunTaskViewModel, wells []string, timepo
 				} else if cell.Filled > 0 {
 					bg, fg = tokens.WarningBg, tokens.WarningText
 				}
-				// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Padding(3, 8), style.Radius(5), style.Background(bg), style.BorderWidth(1), style.BorderColor(tokens.Border)).
 					Children(func() {
-						// TODO(mygo 1.0): .FontSize(t.Rem(.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(label).Style(style.FontSize(t.Rem(.7)), style.FontWeight(style.Bold), style.TextColor(fg), style.FontFeatures("tnum"))
 					})
 			}
 		})
 		// Gap detail stays one glance away: only wells that still miss slots
 		// name them, so the strip never invents a missing file.
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, cell := range cov {
 			if !match(cell) || len(cell.Gaps) == 0 {
 				continue
 			}
-			// TODO(mygo 1.0): .FontSize(t.Rem(.68)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tokens.WarningText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Textf("%s 缺 FOV %v", wellLabel(cell), cell.Gaps).
 				Style(style.FontSize(t.Rem(.68)), style.TextColor(tokens.WarningText))
 		}

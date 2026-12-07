@@ -241,7 +241,7 @@ func TestRecordingGridLayoutsRenderAtBothBreakpointsAndThemes(t *testing.T) {
 						c.SetTheme(theme.LightTheme())
 					}
 					rv.Render()
-				}, size[0], size[1])
+				}, float32(size[0]), float32(size[1]))
 				tt.Frame()
 			}
 		}
@@ -455,6 +455,7 @@ func TestUnlabelledAssetOffersRelabelAndLabelledOffersRelabelUnlink(t *testing.T
 		WellID: "A1", Timepoint: "t6h", FOVIndex: 1,
 	}}
 	rv.OnOpenAsset = func(LinkedAsset) {}
+	rv.Invalidate()
 	tt.Frame()
 	// A labelled link can be opened, relabelled to a corrected slot, or
 	// unlinked; all three go through Core and sync every surface (UX-P5).

@@ -305,40 +305,34 @@ func renderBench(s *State, task *RunTaskViewModel, t *ui.Theme, tokens theme.Tok
 	if !hasTimers && !hasEvents && !hasCapture && !hasChannel {
 		return
 	}
-	// TODO(mygo 1.0): .Padding(float32(tokens.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Radius(float32(tokens.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(tokens.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(t.Space(2.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tokens.Spacing16)), style.Radius(float32(tokens.PanelRadius)), style.Background(tokens.Surface), style.BorderWidth(1), style.BorderColor(tokens.Border), style.Gap(t.Space(2.5))).Children(func() {
-		// The Run top-bar switch (view.go runHeader) is the single blind
-		// entry: it consumes Core's run.workspace blind projection. The
-		// bench keeps no second switch. UX-IA-1, UX-STATE.
-		// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(1.5))).Children(func() {
-			// TODO(mygo 1.0): .FontSize(float32(tokens.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text("执行台面").Style(style.FontSize(float32(tokens.TextSection)), style.FontWeight(600), style.TextColor(t.Text))
-			ui.Spacer()
+		s.benchHost().Render(func() {
+			// The Run top-bar switch (view.go runHeader) is the single blind
+			// entry: it consumes Core's run.workspace blind projection. The
+			// bench keeps no second switch. UX-IA-1, UX-STATE.
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(1.5))).Children(func() {
+				ui.Text("执行台面").Style(style.FontSize(float32(tokens.TextSection)), style.FontWeight(600), style.TextColor(t.Text))
+				ui.Spacer()
+			})
+			if hasTimers {
+				renderTimerSection(s, task, t, tokens)
+			}
+			if hasCapture {
+				renderCaptureStrip(s, task, wells, timepoint, fov, t, tokens)
+			}
+			if hasEvents {
+				renderEventComposer(s, task, t, tokens)
+			}
+			// UX-IA-1, UX-P1, UX-P4, UX-STATE: exclusion and typed readout
+			// entry render only for sample-bearing tasks (measurement plan,
+			// recorded measurements, or capture slots); procedure-only steps
+			// keep the generic skip/deviation/observation composer. Core owns
+			// all validation and every failure names cause + retry.
+			if hasChannel && taskCarriesSamples(task, wells) {
+				renderExclusionSection(s, task, t, tokens)
+				renderTypedReadoutSection(s, task, t, tokens)
+			}
 		})
-		if hasTimers {
-			renderTimerSection(s, task, t, tokens)
-		}
-		if hasCapture {
-			renderCaptureStrip(s, task, wells, timepoint, fov, t, tokens)
-		}
-		if hasEvents {
-			renderEventComposer(s, task, t, tokens)
-		}
-		// UX-IA-1, UX-P1, UX-P4, UX-STATE: exclusion and typed readout
-		// entry render only for sample-bearing tasks (measurement plan,
-		// recorded measurements, or capture slots); procedure-only steps
-		// keep the generic skip/deviation/observation composer. Core owns
-		// all validation and every failure names cause + retry.
-		if hasChannel && taskCarriesSamples(task, wells) {
-			renderExclusionSection(s, task, t, tokens)
-			renderTypedReadoutSection(s, task, t, tokens)
-		}
 	})
 }
 

@@ -50,7 +50,7 @@ func TestLB02Evidence(t *testing.T) {
 			c := ui.Current()
 			c.SetTheme(theme.Palette(dark))
 			View(s)
-		}, w, h, ui.TesterOptions{Dark: dark})
+		}, float32(w), float32(h), ui.TesterOptions{Dark: dark})
 		tt.Frame()
 		f, err := os.Create(filepath.Join(outDir, name))
 		if err != nil {

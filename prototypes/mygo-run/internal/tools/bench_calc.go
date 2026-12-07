@@ -10,7 +10,7 @@ import (
 	"asterlab-mygo-prototype/internal/theme"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"github.com/LLLin000/asterui/components"
 )
 
 // MasterMixComponent describes one single-reaction component row in the PCR MasterMix calculator.
@@ -260,405 +260,405 @@ func formatScaledVolume(valML float64) string {
 	return fmt.Sprintf("%.3f mL (%.1f uL)", valML, valML*1000.0)
 }
 
-func benchUnitSelect(tok theme.Tokens, ptr *string, opts []string, w float32) {
-	ui.Box().Style(style.Width(w)).Children(func() {
-		sel := components.Select(ptr)
-		sel.Trigger.Children(func() {
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(*ptr).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
-		})
-		sel.Popup(func(panel ui.Element) {
-			for _, o := range opts {
-				o := o
-				sel.Item(o).Children(func() {
-					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(o).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
-				})
-			}
-		})
+func benchUnitSelect(w *Workspace, key string, ptr *string, opts []string, width float32, onChange func()) {
+	sig := w.pool().String(key, ptr)
+	selectOpts := make([]components.SelectOption[string], len(opts))
+	for i, o := range opts {
+		selectOpts[i] = components.SelectOption[string]{Value: o, Label: o}
+	}
+	ui.Watch(sig.Get, func(cur, _ string) {
+		*ptr = cur
+		if onChange != nil {
+			onChange()
+		}
+	})
+	ui.Box().Style(style.Width(width)).Children(func() {
+		components.Select(sig, selectOpts).Style(style.Width(style.Fill))
 	})
 }
 
 func dilutionView(w *Workspace, tok theme.Tokens) {
 	w.ensureBenchCalcInit()
 	st := &w.BenchCalc
+	resRev := ui.NewSignal[uint64](0)
+	bumpRes := func() {
+		resRev.Update(func(n uint64) uint64 { return n + 1 })
+	}
 
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("实验台速算（4 合 1 配液中心）").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("摩尔母液称量、跨单位 C₁V₁=C₂V₂ 稀释、细胞铺板配平与 qPCR 预混液放大；计算结果可一键插入实验步骤。").
 				Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 		})
-		components.Tabs(&st.Mode, components.TabsSegmented, "摩尔配母液", "单位稀释", "细胞铺板", "PCR 预混液")
+		modeSig := ui.NewSignal(st.Mode)
+		ui.Watch(modeSig.Get, func(cur, _ int) {
+			if cur != st.Mode {
+				st.Mode = cur
+				w.Invalidate()
+			}
+		})
+		components.Tabs(modeSig, []string{"摩尔配母液", "单位稀释", "细胞铺板", "PCR 预混液"}, components.TabsSegmented)
 	})
 
 	var insertBlock map[string]any
 	idSuffix := fmt.Sprintf("bench-%d", time.Now().Unix()%100000)
 
-	// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	switch st.Mode {
 	case 0:
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		soluteSig := w.pool().String("bc-solute", &st.SoluteName)
+		mwSig := w.pool().String("bc-mw", &st.MolWeight)
+		concSig := w.pool().String("bc-molar-conc", &st.MolarConc)
+		volSig := w.pool().String("bc-molar-vol", &st.MolVol)
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
-			// TODO(mygo 1.0): .MinWidth(float32(tok.Spacing48) * 3) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("溶质 / 药物名称").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(&st.SoluteName, components.TextBoxOptions{}).Placeholder("如 万古霉素")
+				components.TextBox(soluteSig, components.TextBoxOptions{Placeholder: "如 万古霉素"}).OnChange(func() {
+					st.SoluteName = soluteSig.Peek()
+					bumpRes()
+				})
 			})
-			// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 2.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Width(float32(tok.Spacing48)*2.5), style.Gap(float32(tok.Spacing4))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("分子量 MW (g/mol)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(&st.MolWeight, components.TextBoxOptions{}).Placeholder("如 1449.25")
+				components.TextBox(mwSig, components.TextBoxOptions{Placeholder: "如 1449.25"}).OnChange(func() {
+					st.MolWeight = mwSig.Peek()
+					bumpRes()
+				})
 			})
 		})
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
-			// TODO(mygo 1.0): .MinWidth(float32(tok.Spacing48) * 3) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("目标母液摩尔浓度").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() { components.TextBox(&st.MolarConc, components.TextBoxOptions{}) })
-					benchUnitSelect(tok, &st.MolarUnit, []string{"M", "mM", "uM"}, float32(tok.Spacing48)*1.7)
+					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+						components.TextBox(concSig).OnChange(func() {
+							st.MolarConc = concSig.Peek()
+							bumpRes()
+						})
+					})
+					benchUnitSelect(w, "bc-molar-unit", &st.MolarUnit, []string{"M", "mM", "uM"}, float32(tok.Spacing48)*1.7, bumpRes)
 				})
 			})
-			// TODO(mygo 1.0): .MinWidth(float32(tok.Spacing48) * 3) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("配制终体积").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() { components.TextBox(&st.MolVol, components.TextBoxOptions{}) })
-					benchUnitSelect(tok, &st.MolVolUnit, []string{"mL", "uL"}, float32(tok.Spacing48)*1.7)
+					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+						components.TextBox(volSig).OnChange(func() {
+							st.MolVol = volSig.Peek()
+							bumpRes()
+						})
+					})
+					benchUnitSelect(w, "bc-molvol-unit", &st.MolVolUnit, []string{"mL", "uL"}, float32(tok.Spacing48)*1.7, bumpRes)
 				})
 			})
 		})
-		cVal, _ := strconv.ParseFloat(strings.TrimSpace(st.MolarConc), 64)
-		vVal, _ := strconv.ParseFloat(strings.TrimSpace(st.MolVol), 64)
-		mwVal, _ := strconv.ParseFloat(strings.TrimSpace(st.MolWeight), 64)
-		massMg, volML, warn, err := ComputeMolarStock(cVal, st.MolarUnit, vVal, st.MolVolUnit, mwVal)
-		renderBenchResultBox(tok, err, warn, func() {
-			massStr := fmt.Sprintf("%.2f mg", massMg)
-			if massMg >= 1000 {
-				massStr = fmt.Sprintf("%.3f g (%.1f mg)", massMg/1000.0, massMg)
-			} else if massMg < 1 {
-				massStr = fmt.Sprintf("%.3f mg (%.1f ug)", massMg, massMg*1000.0)
-			}
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Textf("精确称取 %s → 溶于 %s %s 定容（m = C·V·MW）", massStr, st.MolVol, st.MolVolUnit).
-				Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
-			_ = volML
-		}, "插入配液表到设计", func() {
-			insertBlock = map[string]any{
-				"kind": "param_table", "id": idSuffix + "-mol", "schema": 1,
-				"title": strings.TrimSpace(st.SoluteName) + " 母液配制参数",
-				"rows": []any{
-					map[string]any{"key": "stock_conc", "label": "目标母液浓度", "value": cVal, "unit": st.MolarUnit},
-					map[string]any{"key": "prep_vol", "label": "定容体积", "value": vVal, "unit": st.MolVolUnit},
-					map[string]any{"key": "solute_mass", "label": "应称取溶质质量", "value": math.Round(massMg*1000) / 1000, "unit": "mg"},
-				},
-			}
-			w.insertBlockToDesign(insertBlock)
+		ui.DynamicOn(resRev.Get, func(uint64) {
+			cVal, _ := strconv.ParseFloat(strings.TrimSpace(st.MolarConc), 64)
+			vVal, _ := strconv.ParseFloat(strings.TrimSpace(st.MolVol), 64)
+			mwVal, _ := strconv.ParseFloat(strings.TrimSpace(st.MolWeight), 64)
+			massMg, volML, warn, err := ComputeMolarStock(cVal, st.MolarUnit, vVal, st.MolVolUnit, mwVal)
+			renderBenchResultBox(tok, err, warn, func() {
+				massStr := fmt.Sprintf("%.2f mg", massMg)
+				if massMg >= 1000 {
+					massStr = fmt.Sprintf("%.3f g (%.1f mg)", massMg/1000.0, massMg)
+				} else if massMg < 1 {
+					massStr = fmt.Sprintf("%.3f mg (%.1f ug)", massMg, massMg*1000.0)
+				}
+				ui.Textf("精确称取 %s → 溶于 %s %s 定容（m = C·V·MW）", massStr, st.MolVol, st.MolVolUnit).
+					Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
+				_ = volML
+			}, "插入配液表到设计", func() {
+				insertBlock = map[string]any{
+					"kind": "param_table", "id": idSuffix + "-mol", "schema": 1,
+					"title": strings.TrimSpace(st.SoluteName) + " 母液配制参数",
+					"rows": []any{
+						map[string]any{"key": "stock_conc", "label": "目标母液浓度", "value": cVal, "unit": st.MolarUnit},
+						map[string]any{"key": "prep_vol", "label": "定容体积", "value": vVal, "unit": st.MolVolUnit},
+						map[string]any{"key": "solute_mass", "label": "应称取溶质质量", "value": math.Round(massMg*1000) / 1000, "unit": "mg"},
+					},
+				}
+				w.insertBlockToDesign(insertBlock)
+				w.Invalidate()
+			})
 		})
 
 	case 1:
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		dilNameSig := w.pool().String("bc-dil-name", &st.DilName)
+		dilStockSig := w.pool().String("bc-dil-stock", &st.DilStockVal)
+		dilFinalSig := w.pool().String("bc-dil-final", &st.DilFinalVal)
+		dilVolSig := w.pool().String("bc-dil-vol", &st.DilFinalVol)
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
-			// TODO(mygo 1.0): .MinWidth(float32(tok.Spacing48) * 4) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*4), style.Gap(float32(tok.Spacing4))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("试剂 / 工作液名称").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(&st.DilName, components.TextBoxOptions{})
+				components.TextBox(dilNameSig).OnChange(func() {
+					st.DilName = dilNameSig.Peek()
+					bumpRes()
+				})
 			})
 		})
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
-			// TODO(mygo 1.0): .MinWidth(float32(tok.Spacing48) * 3) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("母液浓度 (C₁)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() { components.TextBox(&st.DilStockVal, components.TextBoxOptions{}) })
-					benchUnitSelect(tok, &st.DilStockUnit, []string{"mg/mL", "ug/mL", "ng/mL", "M", "mM", "uM", "nM"}, float32(tok.Spacing48)*2.1)
+					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+						components.TextBox(dilStockSig).OnChange(func() {
+							st.DilStockVal = dilStockSig.Peek()
+							bumpRes()
+						})
+					})
+					benchUnitSelect(w, "bc-dil-stock-u", &st.DilStockUnit, []string{"mg/mL", "ug/mL", "ng/mL", "M", "mM", "uM", "nM"}, float32(tok.Spacing48)*2.1, bumpRes)
 				})
 			})
-			// TODO(mygo 1.0): .MinWidth(float32(tok.Spacing48) * 3) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("目标终浓度 (C₂)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() { components.TextBox(&st.DilFinalVal, components.TextBoxOptions{}) })
-					benchUnitSelect(tok, &st.DilFinalUnit, []string{"mg/mL", "ug/mL", "ng/mL", "M", "mM", "uM", "nM"}, float32(tok.Spacing48)*2.1)
+					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+						components.TextBox(dilFinalSig).OnChange(func() {
+							st.DilFinalVal = dilFinalSig.Peek()
+							bumpRes()
+						})
+					})
+					benchUnitSelect(w, "bc-dil-final-u", &st.DilFinalUnit, []string{"mg/mL", "ug/mL", "ng/mL", "M", "mM", "uM", "nM"}, float32(tok.Spacing48)*2.1, bumpRes)
 				})
 			})
-			// TODO(mygo 1.0): .MinWidth(float32(tok.Spacing48) * 3) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("配制终体积 (V₂)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() { components.TextBox(&st.DilFinalVol, components.TextBoxOptions{}) })
-					benchUnitSelect(tok, &st.DilVolUnit, []string{"mL", "uL"}, float32(tok.Spacing48)*1.6)
+					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+						components.TextBox(dilVolSig).OnChange(func() {
+							st.DilFinalVol = dilVolSig.Peek()
+							bumpRes()
+						})
+					})
+					benchUnitSelect(w, "bc-dil-vol-u", &st.DilVolUnit, []string{"mL", "uL"}, float32(tok.Spacing48)*1.6, bumpRes)
 				})
 			})
 		})
-		c1, _ := strconv.ParseFloat(strings.TrimSpace(st.DilStockVal), 64)
-		c2, _ := strconv.ParseFloat(strings.TrimSpace(st.DilFinalVal), 64)
-		v2, _ := strconv.ParseFloat(strings.TrimSpace(st.DilFinalVol), 64)
-		v1, dilVol, vUnit, err := ComputeUnitDilution(c1, st.DilStockUnit, c2, st.DilFinalUnit, v2, st.DilVolUnit)
-		renderBenchResultBox(tok, err, "", func() {
-			v1UL := v1
-			if vUnit == "mL" {
-				v1UL = v1 * 1000.0
-			}
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Textf("吸取母液：%.4g %s（%.2f uL） · 补加稀释液：%.4g %s", v1, vUnit, v1UL, dilVol, vUnit).
-				Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
-		}, "插入稀释计算器到设计", func() {
-			w.insertBlockToDesign(map[string]any{
-				"kind":         "calculator",
-				"id":           idSuffix + "-dil",
-				"schema":       1,
-				"title":        firstNonEmptyBench(st.DilName, "工作液稀释配液"),
-				"mode":         "dilution",
-				"stock":        map[string]any{"value": c1, "unit": st.DilStockUnit},
-				"target":       map[string]any{"value": c2, "unit": st.DilFinalUnit},
-				"final_volume": map[string]any{"value": v2, "unit": st.DilVolUnit},
+		ui.DynamicOn(resRev.Get, func(uint64) {
+			c1, _ := strconv.ParseFloat(strings.TrimSpace(st.DilStockVal), 64)
+			c2, _ := strconv.ParseFloat(strings.TrimSpace(st.DilFinalVal), 64)
+			v2, _ := strconv.ParseFloat(strings.TrimSpace(st.DilFinalVol), 64)
+			v1, dilVol, vUnit, err := ComputeUnitDilution(c1, st.DilStockUnit, c2, st.DilFinalUnit, v2, st.DilVolUnit)
+			renderBenchResultBox(tok, err, "", func() {
+				v1UL := v1
+				if vUnit == "mL" {
+					v1UL = v1 * 1000.0
+				}
+				ui.Textf("吸取母液：%.4g %s（%.2f uL） · 补加稀释液：%.4g %s", v1, vUnit, v1UL, dilVol, vUnit).
+					Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
+			}, "插入稀释计算器到设计", func() {
+				w.insertBlockToDesign(map[string]any{
+					"kind":         "calculator",
+					"id":           idSuffix + "-dil",
+					"schema":       1,
+					"title":        firstNonEmptyBench(st.DilName, "工作液稀释配液"),
+					"mode":         "dilution",
+					"stock":        map[string]any{"value": c1, "unit": st.DilStockUnit},
+					"target":       map[string]any{"value": c2, "unit": st.DilFinalUnit},
+					"final_volume": map[string]any{"value": v2, "unit": st.DilVolUnit},
+				})
+				w.Invalidate()
 			})
 		})
 
 	case 2:
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		cellNameSig := w.pool().String("bc-cell-name", &st.CellName)
+		cellStockSig := w.pool().String("bc-cell-stock", &st.CellStock)
+		cpwSig := w.pool().String("bc-cell-cpw", &st.CellsPerWell)
+		wcSig := w.pool().String("bc-cell-wc", &st.WellCount)
+		vpwSig := w.pool().String("bc-cell-vpw", &st.VolPerWellUL)
+		exSig := w.pool().String("bc-cell-ex", &st.CellExcessPct)
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
-			// TODO(mygo 1.0): .MinWidth(float32(tok.Spacing48) * 3) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("细胞名称").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(&st.CellName, components.TextBoxOptions{})
+				components.TextBox(cellNameSig).OnChange(func() {
+					st.CellName = cellNameSig.Peek()
+					bumpRes()
+				})
 			})
-			// TODO(mygo 1.0): .MinWidth(float32(tok.Spacing48) * 3) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("计数原始细胞密度").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() { components.TextBox(&st.CellStock, components.TextBoxOptions{}) })
-					benchUnitSelect(tok, &st.CellStockUnit, []string{"×10⁴/mL", "×10⁶/mL"}, float32(tok.Spacing48)*2.1)
+					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+						components.TextBox(cellStockSig).OnChange(func() {
+							st.CellStock = cellStockSig.Peek()
+							bumpRes()
+						})
+					})
+					benchUnitSelect(w, "bc-cell-stock-u", &st.CellStockUnit, []string{"×10⁴/mL", "×10⁶/mL"}, float32(tok.Spacing48)*2.1, bumpRes)
 				})
 			})
 		})
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
-			// TODO(mygo 1.0): .MinWidth(float32(tok.Spacing48) * 2.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*2.5), style.Gap(float32(tok.Spacing4))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("目标细胞数 / 孔").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(&st.CellsPerWell, components.TextBoxOptions{})
+				components.TextBox(cpwSig).OnChange(func() {
+					st.CellsPerWell = cpwSig.Peek()
+					bumpRes()
+				})
 			})
-			// TODO(mygo 1.0): .MinWidth(float32(tok.Spacing48) * 2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*2), style.Gap(float32(tok.Spacing4))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("铺板孔数").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(&st.WellCount, components.TextBoxOptions{})
+				components.TextBox(wcSig).OnChange(func() {
+					st.WellCount = wcSig.Peek()
+					bumpRes()
+				})
 			})
-			// TODO(mygo 1.0): .MinWidth(float32(tok.Spacing48) * 2.2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*2.2), style.Gap(float32(tok.Spacing4))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("每孔体系 (uL)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(&st.VolPerWellUL, components.TextBoxOptions{})
+				components.TextBox(vpwSig).OnChange(func() {
+					st.VolPerWellUL = vpwSig.Peek()
+					bumpRes()
+				})
 			})
-			// TODO(mygo 1.0): .MinWidth(float32(tok.Spacing48) * 2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*2), style.Gap(float32(tok.Spacing4))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("移液余量 (%)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(&st.CellExcessPct, components.TextBoxOptions{})
+				components.TextBox(exSig).OnChange(func() {
+					st.CellExcessPct = exSig.Peek()
+					bumpRes()
+				})
 			})
 		})
-		cs, _ := strconv.ParseFloat(strings.TrimSpace(st.CellStock), 64)
-		cpw, _ := strconv.ParseFloat(strings.TrimSpace(st.CellsPerWell), 64)
-		wc, _ := strconv.ParseFloat(strings.TrimSpace(st.WellCount), 64)
-		vpw, _ := strconv.ParseFloat(strings.TrimSpace(st.VolPerWellUL), 64)
-		ex, _ := strconv.ParseFloat(strings.TrimSpace(st.CellExcessPct), 64)
-		suspML, mediaML, totalML, err := ComputeCellSeeding(cs, st.CellStockUnit, cpw, wc, vpw, ex)
-		renderBenchResultBox(tok, err, "", func() {
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Textf("取原细胞悬液：%s  +  完全培养基：%.3f mL  =  总悬液 %.3f mL",
-				formatScaledVolume(suspML), mediaML, totalML).
-				Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
-		}, "插入铺板配液参数到设计", func() {
-			w.insertBlockToDesign(map[string]any{
-				"kind": "param_table", "id": idSuffix + "-cells", "schema": 1,
-				"title": firstNonEmptyBench(st.CellName, "细胞计数铺板方案"),
-				"rows": []any{
-					map[string]any{"key": "seeding_density", "label": "每孔接种密度", "value": cpw, "unit": "cells/well"},
-					map[string]any{"key": "susp_vol", "label": "所需原细胞悬液", "value": math.Round(suspML*1000) / 1000, "unit": "mL"},
-					map[string]any{"key": "media_vol", "label": "补加完全培养基", "value": math.Round(mediaML*1000) / 1000, "unit": "mL"},
-				},
+		ui.DynamicOn(resRev.Get, func(uint64) {
+			cs, _ := strconv.ParseFloat(strings.TrimSpace(st.CellStock), 64)
+			cpw, _ := strconv.ParseFloat(strings.TrimSpace(st.CellsPerWell), 64)
+			wc, _ := strconv.ParseFloat(strings.TrimSpace(st.WellCount), 64)
+			vpw, _ := strconv.ParseFloat(strings.TrimSpace(st.VolPerWellUL), 64)
+			ex, _ := strconv.ParseFloat(strings.TrimSpace(st.CellExcessPct), 64)
+			suspML, mediaML, totalML, err := ComputeCellSeeding(cs, st.CellStockUnit, cpw, wc, vpw, ex)
+			renderBenchResultBox(tok, err, "", func() {
+				ui.Textf("取原细胞悬液：%s  +  完全培养基：%.3f mL  =  总悬液 %.3f mL",
+					formatScaledVolume(suspML), mediaML, totalML).
+					Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
+			}, "插入铺板配液参数到设计", func() {
+				w.insertBlockToDesign(map[string]any{
+					"kind": "param_table", "id": idSuffix + "-cells", "schema": 1,
+					"title": firstNonEmptyBench(st.CellName, "细胞计数铺板方案"),
+					"rows": []any{
+						map[string]any{"key": "seeding_density", "label": "每孔接种密度", "value": cpw, "unit": "cells/well"},
+						map[string]any{"key": "susp_vol", "label": "所需原细胞悬液", "value": math.Round(suspML*1000) / 1000, "unit": "mL"},
+						map[string]any{"key": "media_vol", "label": "补加完全培养基", "value": math.Round(mediaML*1000) / 1000, "unit": "mL"},
+					},
+				})
+				w.Invalidate()
 			})
 		})
 
 	case 3:
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		mmTitleSig := w.pool().String("bc-mm-title", &st.MMTitle)
+		mmReactSig := w.pool().String("bc-mm-react", &st.MMReactions)
+		mmExSig := w.pool().String("bc-mm-excess", &st.MMExcessPct)
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
-			// TODO(mygo 1.0): .MinWidth(float32(tok.Spacing48) * 3.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3.5), style.Gap(float32(tok.Spacing4))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("预混液体系名称").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(&st.MMTitle, components.TextBoxOptions{})
+				components.TextBox(mmTitleSig).OnChange(func() {
+					st.MMTitle = mmTitleSig.Peek()
+					bumpRes()
+				})
 			})
-			// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Width(float32(tok.Spacing48)*2), style.Gap(float32(tok.Spacing4))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("反应孔数 N").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(&st.MMReactions, components.TextBoxOptions{})
+				components.TextBox(mmReactSig).OnChange(func() {
+					st.MMReactions = mmReactSig.Peek()
+					bumpRes()
+				})
 			})
-			// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Width(float32(tok.Spacing48)*2), style.Gap(float32(tok.Spacing4))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("死体积余量 (%)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(&st.MMExcessPct, components.TextBoxOptions{})
+				components.TextBox(mmExSig).OnChange(func() {
+					st.MMExcessPct = mmExSig.Peek()
+					bumpRes()
+				})
 			})
 		})
 		for i := range st.MMComponents {
+			i := i
 			row := &st.MMComponents[i]
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			rowNameSig := w.pool().String(fmt.Sprintf("bc-mm-name-%d", i), &row.Name)
+			rowPerWellSig := w.pool().String(fmt.Sprintf("bc-mm-pw-%d", i), &row.PerWellUL)
+			rowTplSig := w.pool().Bool(fmt.Sprintf("bc-mm-tpl-%d", i), &row.IsTemplate)
 			ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
 				ui.Box().Style(style.Grow(2), style.MinWidth(0)).Children(func() {
-					components.TextBox(&row.Name, components.TextBoxOptions{}).Placeholder("组分名称")
-				})
-				// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 2.2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Box().Style(style.Width(float32(tok.Spacing48) * 2.2)).Children(func() {
-					components.TextBox(&row.PerWellUL, components.TextBoxOptions{}).Placeholder("单孔 uL")
-				})
-				components.Checkbox(&row.IsTemplate, "单孔独加(不进Mix)")
-			})
-		}
-		if components.Button("+ 增加组分行", components.ButtonGhost).Clicked() {
-			st.MMComponents = append(st.MMComponents, MasterMixComponent{})
-		}
-		nVal, _ := strconv.ParseFloat(strings.TrimSpace(st.MMReactions), 64)
-		exVal, _ := strconv.ParseFloat(strings.TrimSpace(st.MMExcessPct), 64)
-		mmRows, mixTotal, singleTot, err := ComputeMasterMix(nVal, exVal, st.MMComponents)
-		renderBenchResultBox(tok, err, "", func() {
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Column().Style(style.Gap(float32(tok.Spacing4))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Textf("MasterMix 总配制量：%.2f uL（单管 %.1f uL · 已含 %.0f%% 余量）", mixTotal, singleTot, exVal).
-					Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
-				for _, r := range mmRows {
-					line := fmt.Sprintf("· %s：%.2f uL（每孔 %.2f uL）", r.Name, r.TotalUL, r.PerWellUL)
-					if r.IsTemplate {
-						line = fmt.Sprintf("· %s：每孔单独加入 %.2f uL（不预混）", r.Name, r.PerWellUL)
-					}
-					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(line).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
-				}
-			})
-		}, "插入 MasterMix 计算器到设计", func() {
-			var comps []any
-			for _, r := range mmRows {
-				if !r.IsTemplate {
-					comps = append(comps, map[string]any{
-						"name":            r.Name,
-						"volume_per_unit": map[string]any{"value": r.PerWellUL, "unit": "uL"},
+					components.TextBox(rowNameSig, components.TextBoxOptions{Placeholder: "组分名称"}).OnChange(func() {
+						row.Name = rowNameSig.Peek()
+						bumpRes()
 					})
+				})
+				ui.Box().Style(style.Width(float32(tok.Spacing48) * 2.2)).Children(func() {
+					components.TextBox(rowPerWellSig, components.TextBoxOptions{Placeholder: "单孔 uL"}).OnChange(func() {
+						row.PerWellUL = rowPerWellSig.Peek()
+						bumpRes()
+					})
+				})
+				components.Checkbox(rowTplSig, "单孔独加(不进Mix)").OnChange(func() {
+					row.IsTemplate = rowTplSig.Peek()
+					bumpRes()
+				})
+			})
+		}
+		components.Button("+ 增加组分行", components.ButtonGhost).OnClick(func() {
+			st.MMComponents = append(st.MMComponents, MasterMixComponent{})
+			w.Invalidate()
+		})
+		ui.DynamicOn(resRev.Get, func(uint64) {
+			nVal, _ := strconv.ParseFloat(strings.TrimSpace(st.MMReactions), 64)
+			exVal, _ := strconv.ParseFloat(strings.TrimSpace(st.MMExcessPct), 64)
+			mmRows, mixTotal, singleTot, err := ComputeMasterMix(nVal, exVal, st.MMComponents)
+			renderBenchResultBox(tok, err, "", func() {
+				ui.Column().Style(style.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Textf("MasterMix 总配制量：%.2f uL（单管 %.1f uL · 已含 %.0f%% 余量）", mixTotal, singleTot, exVal).
+						Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
+					for _, r := range mmRows {
+						line := fmt.Sprintf("· %s：%.2f uL（每孔 %.2f uL）", r.Name, r.TotalUL, r.PerWellUL)
+						if r.IsTemplate {
+							line = fmt.Sprintf("· %s：每孔单独加入 %.2f uL（不预混）", r.Name, r.PerWellUL)
+						}
+						ui.Text(line).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+					}
+				})
+			}, "插入 MasterMix 计算器到设计", func() {
+				var comps []any
+				for _, r := range mmRows {
+					if !r.IsTemplate {
+						comps = append(comps, map[string]any{
+							"name":            r.Name,
+							"volume_per_unit": map[string]any{"value": r.PerWellUL, "unit": "uL"},
+						})
+					}
 				}
-			}
-			w.insertBlockToDesign(map[string]any{
-				"kind":            "calculator",
-				"id":              idSuffix + "-mm",
-				"schema":          1,
-				"title":           firstNonEmptyBench(st.MMTitle, "PCR MasterMix 放大配液"),
-				"mode":            "group_mastermix",
-				"sample_count":    int(math.Round(nVal)),
-				"volume_per_unit": map[string]any{"value": singleTot, "unit": "uL"},
-				"excess_ratio":    exVal / 100.0,
-				"components":      comps,
+				w.insertBlockToDesign(map[string]any{
+					"kind":            "calculator",
+					"id":              idSuffix + "-mm",
+					"schema":          1,
+					"title":           firstNonEmptyBench(st.MMTitle, "PCR MasterMix 放大配液"),
+					"mode":            "group_mastermix",
+					"sample_count":    int(math.Round(nVal)),
+					"volume_per_unit": map[string]any{"value": singleTot, "unit": "uL"},
+					"excess_ratio":    exVal / 100.0,
+					"components":      comps,
+				})
+				w.Invalidate()
 			})
 		})
 	}
 }
 
 func renderBenchResultBox(tok theme.Tokens, err error, warn string, body func(), insertLabel string, onInsert func()) {
-	// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8))).Children(func() {
 		if err != nil {
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(err.Error()).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.DangerText))
 			return
 		}
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
 			ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(body)
-			if components.Button(insertLabel, components.ButtonPrimary).Clicked() && onInsert != nil {
-				onInsert()
-			}
+			components.Button(insertLabel, components.ButtonPrimary).OnClick(func() {
+				if onInsert != nil {
+					onInsert()
+				}
+			})
 		})
 		if warn != "" {
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.WarningBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(tok.Warning) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.WarningBg), style.BorderWidth(1), style.BorderColor(tok.Warning)).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.WarningText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(warn).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.WarningText))
 			})
 		}

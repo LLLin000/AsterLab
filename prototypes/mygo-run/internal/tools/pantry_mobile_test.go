@@ -121,7 +121,7 @@ func TestMobilePantryZoneChipsAndTouchCardList(t *testing.T) {
 
 	// Scroll horizontal temperature-zone chips to reveal and filter by 临期.
 	if chipAll, ok := tt.Find("全部 (4)"); ok {
-		tt.Scroll(chipAll.X+chipAll.W/2, chipAll.Y+chipAll.H/2, 240, 0)
+		tt.Scroll(ui.Point{X: chipAll.X + chipAll.W/2, Y: chipAll.Y + chipAll.H/2}, 240, 0)
 		tt.Frame()
 	}
 	if err := tt.Click("临期 (1)"); err != nil {
@@ -137,7 +137,7 @@ func TestMobilePantryZoneChipsAndTouchCardList(t *testing.T) {
 
 	// Scroll back left and reset to 全部.
 	if chipNear, ok := tt.Find("临期 (1)"); ok {
-		tt.Scroll(chipNear.X+chipNear.W/2, chipNear.Y+chipNear.H/2, -240, 0)
+		tt.Scroll(ui.Point{X: chipNear.X + chipNear.W/2, Y: chipNear.Y + chipNear.H/2}, -240, 0)
 		tt.Frame()
 	}
 	if err := tt.Click("全部 (4)"); err != nil {
@@ -233,8 +233,6 @@ func TestMobilePlateStudioCompactAndSheetAnnotation(t *testing.T) {
 		c := ui.Current()
 		tok := theme.GetTokens(c.Theme())
 		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12)), s.Gap(float32(tok.Spacing8))).Children(func() {
 				plateView(w, tok)
 			})

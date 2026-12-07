@@ -13,12 +13,24 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"github.com/LLLin000/asterui/components"
 	"github.com/LLLin000/asterui/icons/lucide"
 	"gopkg.in/yaml.v3"
 )
 
 const mobileBreakpointWidth = float32(680)
+
+func isMobileToolsLayoutTracked() bool {
+	c := ui.Current()
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		return true
+	}
+	if c == nil {
+		return false
+	}
+	w := c.Size().Get().Width
+	return w > 0 && w < mobileBreakpointWidth
+}
 
 func isMobileToolsLayout() bool {
 	c := ui.Current()
@@ -28,8 +40,7 @@ func isMobileToolsLayout() bool {
 	if c == nil {
 		return false
 	}
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-	w, _ := c.Size()
+	w := c.Size().Peek().Width
 	return w > 0 && w < mobileBreakpointWidth
 }
 
@@ -655,63 +666,51 @@ func plateView(w *Workspace, tok theme.Tokens) {
 	if w.plateView != nil {
 		w.plateView.MobileCompact = mobileLayout
 	}
-	// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
-	studioSheetOpen := ui.Local(c.Root(), mobilePlateSheetKey{w}, func() bool { return false })
+	studioSheetOpen := &w.mobilePlateSheetOpen
 
 	// Header row: title + quick actions (Save to History, Export SVG, Export PNG, Apply to Design)
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(style.Gap(float32(tok.Spacing4) * 0.5)).Children(func() {
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("孔板速排").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("先选择容器规格，再在画布框选孔位标注分组、样本与复孔；支持直接导出矢量 SVG 或高清 PNG。").
 				Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 		})
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if !mobileLayout {
 			ui.Spacer()
 		}
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			saveHistBtn := components.Button("保存至历史", components.ButtonGhost)
 			saveHistBtn.Disabled(w.activePlateAssignedCount() == 0)
-			if saveHistBtn.Clicked() {
+			saveHistBtn.OnClick(func() {
 				w.SaveCurrentPlateToHistory()
-			}
-			if components.Button("导出 SVG", components.ButtonSecondary).Clicked() {
+				w.Invalidate()
+			})
+			components.Button("导出 SVG", components.ButtonSecondary).OnClick(func() {
 				_, _, _ = w.ExportActivePlate("svg", dark)
-			}
-			if components.Button("导出 PNG", components.ButtonSecondary).Clicked() {
+				w.Invalidate()
+			})
+			components.Button("导出 PNG", components.ButtonSecondary).OnClick(func() {
 				_, _, _ = w.ExportActivePlate("png", dark)
-			}
-			if components.Button("应用到当前设计", components.ButtonPrimary).Clicked() {
+				w.Invalidate()
+			})
+			components.Button("应用到当前设计", components.ButtonPrimary).OnClick(func() {
 				w.handoff()
-			}
+				w.Invalidate()
+			})
 		})
 	})
 
 	// Step ①: Select plate format before designing
-	// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8))).Children(func() {
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			components.Badge("① 选择孔板", components.BadgeOptions{Tone: components.BadgeAccent})
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			components.Badge("① 选择孔板", components.BadgeAccent)
 			ui.Text("切换容器或新建空白板时，当前已标注内容会自动存入下方历史").
 				Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 			ui.Spacer()
-			if components.Button("新建空白板", components.ButtonGhost).Clicked() {
+			components.Button("新建空白板", components.ButtonGhost).OnClick(func() {
 				w.ResetBlankPlate()
-			}
+				w.Invalidate()
+			})
 		})
 		renderPresetChips := func() {
 			for _, preset := range StandardPlatePresets {
@@ -723,24 +722,22 @@ func plateView(w *Workspace, tok theme.Tokens) {
 				}
 				btn := components.Button(preset.Label, variant)
 				if mobileLayout {
-					btn.MinHeight(float32(tok.Spacing48))
+					btn.Style(style.MinHeight(float32(tok.Spacing48)))
 				}
-				if btn.Clicked() {
+				btn.OnClick(func() {
 					if mobileLayout {
 						mygo.Haptics.Selection()
 					}
 					w.SelectPlatePreset(preset.Key)
-				}
+					w.Invalidate()
+				})
 			}
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if mobileLayout {
 			ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill)).Children(func() {
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(renderPresetChips)
 			})
 		} else {
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(renderPresetChips)
 		}
 	})
@@ -758,39 +755,23 @@ func plateView(w *Workspace, tok theme.Tokens) {
 	}
 
 	// Lower Section: 2-Column (or 1-Column on mobile) 孔板历史 Component Wall
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing4), 0)).Children(func() {
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("孔板历史").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 			components.Badge(fmt.Sprintf("%d 份记录", len(w.PlateHistory)))
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("点击任意历史缩略板即可载入上方继续编辑，或直接导出 SVG / PNG").
 				Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 		})
 
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(w.PlateHistory) == 0 {
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing16)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border)).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("尚无历史孔板记录：在上方完成标注后点击「保存至历史」，或切换新建下一块孔板时会自动归档至此。").
 					Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 			})
 			return
 		}
 
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if mobileLayout {
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing12))).Children(func() {
 				for _, entry := range w.PlateHistory {
 					renderPlateHistoryCard(w, tok, dark, entry, true)
@@ -805,7 +786,6 @@ func plateView(w *Workspace, tok theme.Tokens) {
 				if hasRight {
 					right = w.PlateHistory[i+1]
 				}
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Key(fmt.Sprintf("plate-hist-row-%d", i/2)).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing12)), style.Align(style.Stretch)).Children(func() {
 					renderPlateHistoryCard(w, tok, dark, left, false)
 					if hasRight {
@@ -837,33 +817,22 @@ func renderPlateHistoryCard(w *Workspace, tok theme.Tokens, dark bool, entry Pla
 	if isEditing {
 		borderCol = tok.Accent
 	}
-	// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(borderCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	card := ui.Column().Key("plate-hist:"+entry.ID).Style(style.MinWidth(0), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(borderCol), style.Gap(float32(tok.Spacing8)))
 	if mobileLayout {
-		// TODO(mygo 1.0): .FillWidth is an attribute now: put s.FillWidth(…) in the element's Style, given a signal or a function of the state
-		card.FillWidth()
+		card.Style(style.Width(style.Fill))
 	} else {
-		// TODO(mygo 1.0): .Basis is an attribute now: put s.Basis(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Grow is an attribute now: put s.Grow(…) in the element's Style, given a signal or a function of the state
-		card.Grow(1).Basis(0)
+		card.Style(style.Grow(1), style.Basis(0))
 	}
 	card.Children(func() {
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			title := strings.TrimSpace(entry.Title)
 			if title == "" {
 				title = formatBadgeText(entry.Format, entry.Rows, entry.Cols, entry.Topology)
 			}
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 			components.Badge(formatBadgeText(entry.Format, entry.Rows, entry.Cols, entry.Topology))
 			if isEditing {
-				components.Badge("编辑中", components.BadgeOptions{Tone: components.BadgeAccent})
+				components.Badge("编辑中", components.BadgeAccent)
 			}
 		})
 
@@ -871,33 +840,22 @@ func renderPlateHistoryCard(w *Workspace, tok theme.Tokens, dark bool, entry Pla
 		if entry.UpdatedAt != "" {
 			meta += " · " + entry.UpdatedAt
 		}
-		// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(meta).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 
 		if mobileLayout {
 			if doc, err := asterdoc.Parse(entry.Source); err == nil {
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if props, _, ok := docToPlateProps(doc, "group", ""); ok {
 					legend := plateui.ComputeLegend(props, dark)
 					totalW := max(1, props.Rows*props.Cols)
-					// TODO(mygo 1.0): .Height(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(style.Width(style.Fill), style.Height(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Overflow(style.Clip), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(0)).Children(func() {
 						sum := 0
 						for _, item := range legend {
 							if item.Count > 0 {
 								sum += item.Count
-								// TODO(mygo 1.0): .Grow(float32(item.Count)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Grow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Background(item.Color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Box().Style(style.Height(style.Fill), style.Grow(float32(item.Count)), style.Basis(0), style.Background(item.Color))
 							}
 						}
 						if rem := totalW - sum; rem > 0 {
-							// TODO(mygo 1.0): .Grow(float32(rem)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Grow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Box().Style(style.Height(style.Fill), style.Grow(float32(rem)), style.Basis(0), style.Background(tok.Canvas))
 						}
 					})
@@ -905,11 +863,6 @@ func renderPlateHistoryCard(w *Workspace, tok theme.Tokens, dark bool, entry Pla
 			}
 		} else {
 			// Clickable miniature plate component preview (reusing plateui.View)
-			// TODO(mygo 1.0): .MinHeight(float32(tok.Spacing48) * 3) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			preview := ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(float32(tok.Spacing48)*3), style.Padding(float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Label("载入历史孔板 " + entry.Title)
 			preview.Children(func() {
 				if doc, err := asterdoc.Parse(entry.Source); err == nil {
@@ -926,7 +879,6 @@ func renderPlateHistoryCard(w *Workspace, tok theme.Tokens, dark bool, entry Pla
 		}
 
 		// Card footer: Load to Top / Export SVG / Export PNG / Delete
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 			loadLabel := "载入编辑"
 			if isEditing {
@@ -934,21 +886,25 @@ func renderPlateHistoryCard(w *Workspace, tok theme.Tokens, dark bool, entry Pla
 			}
 			loadBtn := components.Button(loadLabel, components.ButtonSecondary)
 			if mobileLayout {
-				loadBtn.MinHeight(float32(tok.Spacing48))
+				loadBtn.Style(style.MinHeight(float32(tok.Spacing48)))
 			}
-			if loadBtn.Clicked() {
+			loadBtn.OnClick(func() {
 				w.LoadHistoryEntry(entry.ID)
-			}
-			if components.Button("导出 SVG", components.ButtonGhost).Clicked() {
+				w.Invalidate()
+			})
+			components.Button("导出 SVG", components.ButtonGhost).OnClick(func() {
 				_, _, _ = w.ExportHistoryPlate(entry.ID, "svg", dark)
-			}
-			if components.Button("导出 PNG", components.ButtonGhost).Clicked() {
+				w.Invalidate()
+			})
+			components.Button("导出 PNG", components.ButtonGhost).OnClick(func() {
 				_, _, _ = w.ExportHistoryPlate(entry.ID, "png", dark)
-			}
+				w.Invalidate()
+			})
 			ui.Spacer()
-			if components.IconButton(lucide.Trash(), "删除历史记录 "+entry.Title, components.IconButtonCompact).Clicked() {
+			components.IconButton(lucide.Trash(), "删除历史记录 "+entry.Title, components.ButtonGhost).OnClick(func() {
 				w.DeleteHistoryEntry(entry.ID)
-			}
+				w.Invalidate()
+			})
 		})
 	})
 }

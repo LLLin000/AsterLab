@@ -505,6 +505,7 @@ func TestStackedRunViewStartsAtRecordingAndKeepsTableFirstRow(t *testing.T) {
 		t.Fatalf("recording header not in the initial viewport at 900x600: %+v ok=%v", header, ok)
 	}
 	kind = ViewTable
+	s.Invalidate()
 	tt.Frame()
 	first, ok := tt.Find("A1")
 	if !ok || first.W == 0 || first.Y < 0 || first.Y >= 600 {
@@ -550,12 +551,12 @@ func TestReadingFieldKeepsFocusAcrossBreakpointResize(t *testing.T) {
 	if !tt.Focused("A1 读数") {
 		t.Fatal("A1 reading did not take focus at 1360x880")
 	}
-	tt.SetSize(900, 600)
+	tt.Resize(900, 600)
 	tt.Frame()
 	if !tt.Focused("A1 读数") {
 		t.Fatal("A1 reading lost focus crossing to 900x600")
 	}
-	tt.SetSize(1360, 880)
+	tt.Resize(1360, 880)
 	tt.Frame()
 	if !tt.Focused("A1 读数") {
 		t.Fatal("A1 reading lost focus crossing back to 1360x880")
@@ -629,7 +630,7 @@ func TestDefaultViewHidesRawIdentifiers(t *testing.T) {
 				c := ui.Current()
 				c.SetTheme(theme.LightTheme())
 				View(s)
-			}, tc.width, tc.height)
+			}, float32(tc.width), float32(tc.height))
 			tt.Frame()
 			text := strings.Join(tt.Texts(), "\n")
 			for _, id := range []string{

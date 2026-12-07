@@ -55,7 +55,7 @@ func renderBenchAt(t *testing.T, s *State, width, height int) *ui.Tester {
 		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		renderBench(s, task, c.Theme(), theme.GetTokens(c.Theme()))
-	}, width, height)
+	}, float32(width), float32(height))
 	tt.Frame()
 	return tt
 }

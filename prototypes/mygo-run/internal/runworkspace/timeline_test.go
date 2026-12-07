@@ -88,7 +88,7 @@ func TestTimelineTabRendersCoreFactsAtSupportedLayouts(t *testing.T) {
 					c := ui.Current()
 					c.SetTheme(themeForTest)
 					View(s)
-				}, size[0], size[1])
+				}, float32(size[0]), float32(size[1]))
 				tt.Frame()
 				for _, text := range []string{"时间线", "已确认", "失败", "重试", "已完成", "测量", "偏差",
 					"首次检查失败", "复核通过", "另一项被阻塞", "可选检查跳过", "步骤结束", "记录读数", "0.8"} {

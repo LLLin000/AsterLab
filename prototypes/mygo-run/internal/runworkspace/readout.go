@@ -9,7 +9,7 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"github.com/LLLin000/asterui/components"
 
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/modules/runs"
@@ -298,18 +298,11 @@ func renderTypedReadoutSection(s *State, task *RunTaskViewModel, t *ui.Theme, to
 		return
 	}
 	form := s.typedReadoutForm(task.TaskKey)
-	// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1.5))).Children(func() {
-		// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(1.5))).Children(func() {
-			// TODO(mygo 1.0): .FontSize(float32(tokens.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("分类与表格读数").Style(style.FontSize(float32(tokens.TextSection)), style.FontWeight(600), style.TextColor(t.Text))
-			// TODO(mygo 1.0): .FontSize(t.Rem(.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("补充定性分级或自由表格实验记录").Style(style.FontSize(t.Rem(.7)), style.TextColor(t.TextMuted))
 		})
-		// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
 			for _, kind := range []string{typedReadoutCategorical, typedReadoutTable} {
 				kind := kind
@@ -317,66 +310,59 @@ func renderTypedReadoutSection(s *State, task *RunTaskViewModel, t *ui.Theme, to
 				if form.Kind == kind {
 					label = "● " + label
 				}
-				if components.Button(label, components.ButtonSecondary).Clicked() {
+				components.Button(label, components.ButtonSecondary).OnClick(func() {
 					if form.Kind == kind {
 						form.Kind = ""
 					} else {
 						form.Kind = kind
 					}
-				}
+					s.Invalidate()
+				})
 			}
 		})
 		if form.Kind == "" {
 			return
 		}
-		// TODO(mygo 1.0): .Padding(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Background(tokens.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		schemaIDSig := s.pool().String("ro-schemaid:"+task.TaskKey, &form.SchemaID)
+		schemaSig := s.pool().String("ro-schema:"+task.TaskKey, &form.Schema)
+		sampleIDSig := s.pool().String("ro-sampleid:"+task.TaskKey, &form.SampleID)
 		ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(1.5), t.Space(2)), style.Radius(6), style.Background(tokens.Elevated), style.BorderWidth(1), style.BorderColor(tokens.Border), style.Gap(t.Space(1))).Children(func() {
-			// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("观测指标标识（必填）").Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
-			// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep form.SchemaID in a *ui.Signal and pass it
-			ui.TextInput(&form.SchemaID).Placeholder("例如：wb_grade（条带显色分级）").Style(style.Width(style.Fill))
-			// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.TextInput(schemaIDSig).Placeholder("例如：wb_grade（条带显色分级）").Style(style.Width(style.Fill)).OnChange(func() {
+				form.SchemaID = schemaIDSig.Peek()
+			})
 			ui.Text("自定义指标规则（高级可选）").Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
-			// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep form.Schema in a *ui.Signal and pass it
-			ui.TextInput(&form.Schema).Placeholder("留空则按预设实验指标规则核查").Style(style.Width(style.Fill))
-			// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.TextInput(schemaSig).Placeholder("留空则按预设实验指标规则核查").Style(style.Width(style.Fill)).OnChange(func() {
+				form.Schema = schemaSig.Peek()
+			})
 			ui.Text("样本编号（可选）").Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
-			// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep form.SampleID in a *ui.Signal and pass it
-			ui.TextInput(&form.SampleID).Placeholder("例如：M3-1").Style(style.Width(style.Fill))
+			ui.TextInput(sampleIDSig).Placeholder("例如：M3-1").Style(style.Width(style.Fill)).OnChange(func() {
+				form.SampleID = sampleIDSig.Peek()
+			})
 			if form.Kind == typedReadoutCategorical {
-				renderCategoryEntry(form, t)
+				renderCategoryEntry(s, task.TaskKey, form, t)
 			} else {
-				renderTableEntry(form, t)
+				renderTableEntry(s, task.TaskKey, form, t)
 			}
-			// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
-				if submit := components.Button("提交读数", components.ButtonSecondary); submit.Clicked() && !form.Busy {
-					s.submitTypedReadout(task, form)
-				}
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+				components.Button("提交读数", components.ButtonSecondary).OnClick(func() {
+					if !form.Busy {
+						form.SchemaID = schemaIDSig.Peek()
+						form.Schema = schemaSig.Peek()
+						form.SampleID = sampleIDSig.Peek()
+						s.submitTypedReadout(task, form)
+						s.Invalidate()
+					}
+				})
 				if form.Busy {
-					// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text("提交中…").Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
 				}
 			})
 		})
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if form.Done != "" {
-			// TODO(mygo 1.0): .FontSize(t.Rem(.74)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tokens.SuccessText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(form.Done).Style(style.FontSize(t.Rem(.74)), style.TextColor(tokens.SuccessText))
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if form.Err != "" {
-			// TODO(mygo 1.0): .FontSize(t.Rem(.74)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("提交失败："+form.Err).Style(style.FontSize(t.Rem(.74)), style.TextColor(tokens.DangerText))
 		}
 	})
@@ -384,15 +370,15 @@ func renderTypedReadoutSection(s *State, task *RunTaskViewModel, t *ui.Theme, to
 
 // renderCategoryEntry draws the categorical value entry: an option-chip
 // shortcut row plus free text. Chips never constrain; Core validates.
-func renderCategoryEntry(form *typedReadoutForm, t *ui.Theme) {
-	// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+func renderCategoryEntry(s *State, taskKey string, form *typedReadoutForm, t *ui.Theme) {
+	optSig := s.pool().String("ro-opt:"+taskKey, &form.Options)
+	catSig := s.pool().String("ro-cat:"+taskKey, &form.Category)
 	ui.Text("候选项（可选，逗号分隔，仅作快捷选择）").Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
-	// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep form.Options in a *ui.Signal and pass it
-	ui.TextInput(&form.Options).Placeholder("例如：positive, negative").Style(style.Width(style.Fill))
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+	ui.TextInput(optSig).Placeholder("例如：positive, negative").Style(style.Width(style.Fill)).OnChange(func() {
+		form.Options = optSig.Peek()
+		s.Invalidate()
+	})
 	if options := readoutOptions(form.Options); len(options) > 0 {
-		// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
 			for _, option := range options {
 				option := option
@@ -400,32 +386,33 @@ func renderCategoryEntry(form *typedReadoutForm, t *ui.Theme) {
 				if form.Category == option {
 					label = "● " + option
 				}
-				if components.Button(label, components.ButtonSecondary).Clicked() {
+				components.Button(label, components.ButtonSecondary).OnClick(func() {
 					form.Category = option
-				}
+					catSig.Set(option)
+					s.Invalidate()
+				})
 			}
 		})
 	}
-	// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Text("分类结果（必填）").Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
-	// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep form.Category in a *ui.Signal and pass it
-	ui.TextInput(&form.Category).Placeholder("例如：positive").Style(style.Width(style.Fill))
+	ui.TextInput(catSig).Placeholder("例如：positive").Style(style.Width(style.Fill)).OnChange(func() {
+		form.Category = catSig.Peek()
+	})
 }
 
 // renderTableEntry draws the table value entry: comma-separated columns and
 // rows separated by "|" (or newlines); numeric cells stay numeric.
-func renderTableEntry(form *typedReadoutForm, t *ui.Theme) {
-	// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+func renderTableEntry(s *State, taskKey string, form *typedReadoutForm, t *ui.Theme) {
+	colsSig := s.pool().String("ro-cols:"+taskKey, &form.Columns)
+	rowsSig := s.pool().String("ro-rows:"+taskKey, &form.Rows)
 	ui.Text("列（必填，逗号分隔）").Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
-	// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep form.Columns in a *ui.Signal and pass it
-	ui.TextInput(&form.Columns).Placeholder("例如：lane, grade").Style(style.Width(style.Fill))
-	// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.TextInput(colsSig).Placeholder("例如：lane, grade").Style(style.Width(style.Fill)).OnChange(func() {
+		form.Columns = colsSig.Peek()
+	})
 	ui.Text("行（必填，行之间用 | 分隔，单元格用逗号分隔）").Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
-	// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep form.Rows in a *ui.Signal and pass it
-	ui.TextInput(&form.Rows).Placeholder("例如：1, + | 2, +++").Style(style.Width(style.Fill))
+	ui.TextInput(rowsSig).Placeholder("例如：1, + | 2, +++").Style(style.Width(style.Fill)).OnChange(func() {
+		form.Rows = rowsSig.Peek()
+	})
 }
 
 // submitTypedReadout sends one categorical/table readout through the Bridge
