@@ -328,5 +328,8 @@ func BuildAllSections() []kit.StorySection {
 	out = append(out, BuildExtraSections()...)
 	out = append(out, sh.BuiltinMobileStorySection())
 	out = append(out, buildCornellBiofilmSection())
+	out = append(out, buildManuscriptP0Section())
+	out = append(out, buildManuscriptP02Section())
+	out = append(out, buildAsterVizGallerySection())
 	return out
 }

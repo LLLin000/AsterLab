@@ -40,6 +40,10 @@
 33. [Kubai UI 技巧借鉴](2026-11-08-kubai-ui-principles.md) — 浮层分层、连续性、材质小配方和动画节奏在 AsterLab 的落地范围。
 34. [更广 UI 参考:表格、表单与定位](2026-11-08-broader-ui-research.md) — 数据表格等宽数字、嵌套圆角、长表单 Drawer 与“用户知道自己在哪”。
 35. [Adaptive Notebook 与康奈尔科学排版研究笔记](2026-12-03-adaptive-notebook-cornell-layout-study.md) — A/B/C/D 同尺寸实测收敛、六种确定性排版原语（含 `Composite`）、Storybook 基线与暂缓迁入说明（研究笔记，待工作空间闭环后重启）。
+36. [用极简表达承载复杂科学关系：产品哲学与跨模块可视化研究笔记](2026-12-07-simplifying-complex-scientific-relationships.md) — 跨领域调研（Shipman & Marshall、Prism、NC3Rs EDA、Bret Victor、Tufte、HCI Brushing & Linking）、6 类湿实验关系极简表达、以及「孔板 ↔ 分组 ↔ 配液 ↔ 读数 ↔ 显微照片」去文字化空间可视化候选（研究笔记，尚未进入生产代码实施）。
+37. [Scientific Manuscript：交互式科学手稿表现层架构提案](2026-12-07-scientific-manuscript-presentation.md) — 跳出多卡片与固定康奈尔，建立连续科学手稿、`Inline/Aside/Figure/Series/Margin` 五原语、科学对象三态语义缩放、`Hover/Focus/Inspect`、`Context Lens` 与“同源不等于同组”红线；含 P0 Storybook 四版对照原型（研究笔记，尚未迁入生产 `internal/asterdoc`）。
+38. [AsterViz：原生动态科学可视化引擎架构提案与 V0.1/V0.2 验证](2026-12-07-asterviz-dynamic-scientific-visualization.md) — 基于 `mygo v0.10.0`（`Painter` / `Path` / `Canvas` / `ui/chart` / `shader`）的响应式科学可视化引擎蓝图、预览态与实验事实隔离红线、以及 V0.1/V0.2 原生验证原型（研究笔记，尚未进入生产 `internal/asterdoc`）。
+39. [AsterLab 五大系统与 AsterViz 视觉引擎统一架构及实施路线图](2026-12-07-asterviz-architecture-and-roadmap.md) — 整合 Art Direction 工艺标准、五大核心系统边界、`ProjectionProvider` 协议、九大科学视觉原语与 `AV-01~AV-11` 垂直切片路线图（研究笔记，尚未迁入生产 `internal/asterdoc`）。
 
 ## 证据标签
 
