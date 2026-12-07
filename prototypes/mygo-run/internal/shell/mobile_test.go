@@ -8,7 +8,7 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"github.com/LLLin000/asterui/components"
 
 	"asterlab-mygo-prototype/internal/schedule"
 	"asterlab-mygo-prototype/internal/theme"
@@ -131,7 +131,7 @@ func TestMobileSettingsToolbarCustomizationAndPullActionUI(t *testing.T) {
 		ForceMobilePreview: true,
 		VaultPathInput:     tmpVault,
 		VaultSettingsOpen:  true,
-		SettingsView:       components.SettingsState{Category: "appearance"},
+		SettingsView:       SettingsState{Category: "appearance"},
 		OnSettingsChanged:  func() { changedCalls++ },
 	}
 	tt := render(s.RenderSplitView, 390, 844)
@@ -147,7 +147,7 @@ func TestMobileSettingsToolbarCustomizationAndPullActionUI(t *testing.T) {
 		if r, ok := tt.Find("上移 插入模块 /"); ok && r.Y >= 80 && r.Y+r.H <= 760 {
 			break
 		}
-		tt.Scroll(200, 450, 0, 240)
+		tt.Scroll(ui.Point{X: 200, Y: 450}, 0, 240)
 		tt.Frame()
 	}
 
@@ -283,15 +283,15 @@ func TestMobileCalendarAgendaAndSwipeableDateStrip(t *testing.T) {
 		t.Fatalf("expected date strip cell for 2026-11-20")
 	}
 	y := stripBox.Y + stripBox.H/2
-	tt.FingerDown(340, y)
+	tt.FingerDown(ui.Point{X: 340, Y: y})
 	tt.Advance(16 * time.Millisecond)
 	for x := float32(320); x >= 40; x -= 35 {
-		tt.FingerMove(x, y)
+		tt.FingerMove(ui.Point{X: x, Y: y})
 		tt.Frame()
 		tt.Advance(16 * time.Millisecond)
 	}
 	tt.Advance(200 * time.Millisecond)
-	tt.FingerUp(40, y)
+	tt.FingerUp(ui.Point{X: 40, Y: y})
 	advanceMobileFrames(tt, 2*time.Second)
 	if s.SelectedDate != "2026-11-27" {
 		t.Fatalf("expected swiping date strip left to advance SelectedDate to 2026-11-27, got %q (stripBox=%+v)", s.SelectedDate, stripBox)
@@ -352,15 +352,15 @@ func TestMobileSafeAreaAndFileTreeSwipeActions(t *testing.T) {
 	}
 	y := rowRect.Y + rowRect.H/2
 	// Swipe right to reveal Leading "置顶" action.
-	tt.FingerDown(40, y)
+	tt.FingerDown(ui.Point{X: 40, Y: y})
 	tt.Advance(16 * time.Millisecond)
 	for x := float32(60); x <= 180; x += 25 {
-		tt.FingerMove(x, y)
+		tt.FingerMove(ui.Point{X: x, Y: y})
 		tt.Frame()
 		tt.Advance(16 * time.Millisecond)
 	}
 	tt.Advance(150 * time.Millisecond)
-	tt.FingerUp(180, y)
+	tt.FingerUp(ui.Point{X: 180, Y: y})
 	advanceMobileFrames(tt, 600*time.Millisecond)
 
 	if err := tt.Click("置顶"); err != nil {
@@ -377,15 +377,15 @@ func TestMobileSafeAreaAndFileTreeSwipeActions(t *testing.T) {
 		t.Fatalf("expected pinned file row exp1.asterml")
 	}
 	y = rowRect.Y + rowRect.H/2
-	tt.FingerDown(260, y)
+	tt.FingerDown(ui.Point{X: 260, Y: y})
 	tt.Advance(16 * time.Millisecond)
 	for x := float32(240); x >= 60; x -= 30 {
-		tt.FingerMove(x, y)
+		tt.FingerMove(ui.Point{X: x, Y: y})
 		tt.Frame()
 		tt.Advance(16 * time.Millisecond)
 	}
 	tt.Advance(150 * time.Millisecond)
-	tt.FingerUp(60, y)
+	tt.FingerUp(ui.Point{X: 60, Y: y})
 	advanceMobileFrames(tt, 600*time.Millisecond)
 
 	if err := tt.Click("副本"); err != nil {
@@ -403,17 +403,18 @@ func TestMobileContextMenuLongPressActionSheet(t *testing.T) {
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
+		tok := theme.GetTokens(c.Theme())
 		card := ui.Box().Key("mobile-ctx-target").Style(style.Width(style.Fill), style.Height(80), style.Padding(16))
 		card.Children(func() {
 			ui.Text("长按测试卡片")
 		})
-		kit.ContextMenu(card, func(m *kit.Menu) {
-			if m.Item("复制实验").Chosen() {
+		kit.ContextMenu(card, tok, func(m *kit.Menu) {
+			m.Item("复制实验").OnClick(func() {
 				chosen = "copy"
-			}
-			if m.Item("移入回收站").Chosen() {
+			})
+			m.Item("移入回收站").OnClick(func() {
 				chosen = "trash"
-			}
+			})
 		})
 	}, 390, 844)
 	tt.Frame()
@@ -422,10 +423,10 @@ func TestMobileContextMenuLongPressActionSheet(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected target card")
 	}
-	tt.FingerDown(r.X+r.W/2, r.Y+r.H/2)
+	tt.FingerDown(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Advance(600 * time.Millisecond)
 	tt.Frame()
-	tt.FingerUp(r.X+r.W/2, r.Y+r.H/2)
+	tt.FingerUp(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	advanceMobileFrames(tt, 600*time.Millisecond)
 
 	if !tt.HasText("复制实验") || !tt.HasText("取消") {
@@ -438,8 +439,8 @@ func TestMobileContextMenuLongPressActionSheet(t *testing.T) {
 	if itemRect.H < 48 {
 		t.Fatalf("expected touch row height >= 48dp, got %v", itemRect.H)
 	}
-	tt.FingerDown(itemRect.X+itemRect.W/2, itemRect.Y+itemRect.H/2)
-	tt.FingerUp(itemRect.X+itemRect.W/2, itemRect.Y+itemRect.H/2)
+	tt.FingerDown(ui.Point{X: itemRect.X + itemRect.W/2, Y: itemRect.Y + itemRect.H/2})
+	tt.FingerUp(ui.Point{X: itemRect.X + itemRect.W/2, Y: itemRect.Y + itemRect.H/2})
 	tt.Frame()
 	if chosen != "copy" {
 		t.Fatalf("expected chosen='copy' on sheet tap, got %q", chosen)

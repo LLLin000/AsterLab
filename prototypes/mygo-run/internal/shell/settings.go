@@ -8,13 +8,348 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"github.com/LLLin000/asterui/components"
 	"github.com/LLLin000/asterui/icons/lucide"
-	"github.com/oneo-me/onevra/source/shells/sidebar"
 
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 )
+
+// SettingsState holds presentation state for the settings dialog/page.
+type SettingsState struct {
+	Category string
+	Query    string
+}
+
+type settingsCategory struct {
+	ID          string
+	Title       string
+	Section     string
+	Description string
+	Icon        *ui.SVG
+	Placeholder func()
+	Groups      []settingsGroup
+}
+
+type settingsGroup struct {
+	ID      string
+	Title   string
+	Items   []settingsItem
+	Actions func()
+}
+
+type settingsItem struct {
+	ID                 string
+	Title              string
+	Description        string
+	Keywords           []string
+	Build              func()
+	DescriptionContent func()
+	Stacked            bool
+	Content            func()
+}
+
+type settingsOptions struct {
+	Narrow            bool
+	Title             string
+	SearchPlaceholder string
+	CategoryLabel     string
+	ResultsTitle      string
+	EmptyText         string
+	Close             func()
+}
+
+type settingsResult struct{ Category, Group, Item int }
+
+func searchSettings(categories []settingsCategory, query string) []settingsResult {
+	terms := strings.Fields(strings.ToLower(query))
+	var results []settingsResult
+	for ci, category := range categories {
+		if category.Placeholder != nil {
+			continue
+		}
+		for gi, group := range category.Groups {
+			for ii, item := range group.Items {
+				haystack := strings.ToLower(strings.Join([]string{
+					category.Title, category.Section, category.Description,
+					group.Title, item.Title, item.Description,
+					strings.Join(item.Keywords, " "),
+				}, " "))
+				match := true
+				for _, term := range terms {
+					if !strings.Contains(haystack, term) {
+						match = false
+						break
+					}
+				}
+				if match {
+					results = append(results, settingsResult{ci, gi, ii})
+				}
+			}
+		}
+	}
+	return results
+}
+
+func settingsSelect[T comparable](cur T, opts []components.SelectOption[T], width float32, onChange func(T)) {
+	sig := ui.NewSignal(cur)
+	ui.Effect(func() {
+		v := sig.Get()
+		if v != cur && onChange != nil {
+			onChange(v)
+		}
+	})
+	sel := components.Select(sig, opts)
+	if width > 0 {
+		sel.Style(style.MinWidth(width), style.NoShrink(true))
+	} else {
+		sel.Style(style.Width(style.Fill))
+	}
+}
+
+func settingsSwitch(pool *kit.SignalPool, key string, ptr *bool, label string, onChange func()) {
+	sig := pool.Bool(key, ptr)
+	components.Switch(sig, "").Label(label).OnChange(func() {
+		if ptr != nil {
+			*ptr = sig.Peek()
+		}
+		if onChange != nil {
+			onChange()
+		}
+	})
+}
+
+func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, categories []settingsCategory, opts settingsOptions) {
+	c := ui.Current()
+	t := c.Theme()
+	pool := s.signalPool()
+	if state.Category == "" {
+		for _, cat := range categories {
+			if cat.Placeholder == nil {
+				state.Category = cat.ID
+				break
+			}
+		}
+	}
+	catSig := pool.String("settings-category", &state.Category)
+	qSig := pool.String("settings-query", &state.Query)
+
+	selectedIndex := func(catID string) int {
+		for i, cat := range categories {
+			if cat.ID == catID && cat.Placeholder == nil {
+				return i
+			}
+		}
+		for i, cat := range categories {
+			if cat.Placeholder == nil {
+				return i
+			}
+		}
+		return -1
+	}
+
+	ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0), style.Gap(0)).Children(func() {
+		if !opts.Narrow {
+			ui.Column().Style(
+				style.Width(t.Space(54)),
+				style.Height(style.Fill),
+				style.NoShrink(true),
+				style.Background(tok.RailBackground),
+				style.BorderWidth(0, 1, 0, 0),
+				style.BorderColor(tok.BorderSubtle),
+			).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.MinHeight(t.Space(14)), style.NoShrink(true), style.Align(style.Center), style.Padding(t.Space(3), t.Space(4))).Children(func() {
+					ui.Text(opts.Title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+				})
+				ui.Column().Style(style.Width(style.Fill), style.Padding(0, t.Space(3), t.Space(3), t.Space(3))).Children(func() {
+					components.TextBox(qSig, components.TextBoxOptions{
+						Placeholder: opts.SearchPlaceholder,
+						Label:       opts.Title,
+					}).Key("settings-search-box").Style(style.Width(style.Fill), style.MinWidth(0))
+				})
+				ui.ScrollView().Key("settings-nav-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Padding(0, t.Space(2), t.Space(3), t.Space(2)), style.Gap(float32(tok.Spacing4))).Children(func() {
+						lastSec := "\x00"
+						for _, cat := range categories {
+							cat := cat
+							if cat.Placeholder != nil {
+								cat.Placeholder()
+								continue
+							}
+							if cat.Section != "" && cat.Section != lastSec {
+								lastSec = cat.Section
+								ui.Text(cat.Section).Style(
+									style.FontSize(float32(tok.TextMeta)),
+									style.FontWeight(style.Bold),
+									style.TextColor(tok.TextMuted),
+									style.Padding(t.Space(2), t.Space(2), t.Space(1), t.Space(2)),
+								)
+							}
+							active := catSig.Get() == cat.ID
+							bg := style.Transparent
+							fg := tok.Text
+							if active {
+								bg = tok.SelectedRow
+							}
+							row := ui.ButtonBase().Key("settings-nav-"+cat.ID).Label(cat.Title).
+								Style(
+									style.Width(style.Fill),
+									style.MinHeight(float32(tok.RowHeight)),
+									style.Padding(t.Space(1.5), t.Space(2.5)),
+									style.Radius(float32(tok.ControlRadius)),
+									style.Background(bg),
+									style.Align(style.Center),
+									style.Justify(style.Start),
+									style.Gap(float32(tok.Spacing8)),
+								).
+								OnClick(func() {
+									state.Category = cat.ID
+									state.Query = ""
+									catSig.Set(cat.ID)
+									qSig.Set("")
+									s.Invalidate()
+								})
+							row.Children(func() {
+								if cat.Icon != nil {
+									ui.Icon(cat.Icon).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+								}
+								ui.Text(cat.Title).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"))
+							})
+						}
+					})
+				})
+			})
+		}
+
+		ui.Column().Style(style.Grow(1), style.Height(style.Fill), style.MinWidth(0), style.Background(tok.Surface)).Children(func() {
+			if opts.Narrow {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3), t.Space(4)), style.Gap(float32(tok.Spacing8)), style.BorderWidth(0, 0, 1, 0), style.BorderColor(tok.BorderSubtle)).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+						var catOpts []components.SelectOption[string]
+						for _, cat := range categories {
+							if cat.Placeholder == nil {
+								catOpts = append(catOpts, components.SelectOption[string]{Value: cat.ID, Label: cat.Title})
+							}
+						}
+						components.Select(catSig, catOpts, opts.CategoryLabel).Style(style.Grow(1), style.MinWidth(0))
+						if opts.Close != nil {
+							components.IconButton(lucide.X(), "关闭设置", components.ButtonGhost).OnClick(opts.Close)
+						}
+					})
+					components.TextBox(qSig, components.TextBoxOptions{Placeholder: opts.SearchPlaceholder}).Key("settings-search-narrow").Style(style.Width(style.Fill))
+				})
+			}
+
+			ui.Dynamic(func() {
+				q := qSig.Get()
+				curCat := catSig.Get()
+				state.Query = q
+				state.Category = curCat
+				searching := strings.TrimSpace(q) != ""
+				selIdx := selectedIndex(curCat)
+
+				headingTitle := opts.ResultsTitle
+				if !searching && selIdx >= 0 && selIdx < len(categories) {
+					headingTitle = categories[selIdx].Title
+				}
+				if !opts.Narrow {
+					ui.Row().Style(style.Width(style.Fill), style.MinHeight(t.Space(14)), style.NoShrink(true), style.Align(style.Center), style.Padding(t.Space(3), t.Space(5)), style.BorderWidth(0, 0, 1, 0), style.BorderColor(tok.BorderSubtle)).Children(func() {
+						ui.Text(headingTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+						if opts.Close != nil {
+							components.IconButton(lucide.X(), "关闭设置", components.ButtonGhost).OnClick(opts.Close)
+						}
+					})
+				}
+
+				results := searchSettings(categories, q)
+				ui.ScrollView().Key("settings-body-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(4), t.Space(5), t.Space(8), t.Space(5)), style.Gap(float32(tok.Spacing16))).Children(func() {
+						count, lastCat, lastGroup := 0, -1, -1
+						for _, res := range results {
+							if !searching && res.Category != selIdx {
+								continue
+							}
+							cat := categories[res.Category]
+							grp := cat.Groups[res.Group]
+							it := grp.Items[res.Item]
+							if searching && lastCat != res.Category {
+								ui.Text(cat.Title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+							}
+							if (lastCat != res.Category || lastGroup != res.Group) && (grp.Title != "" || grp.Actions != nil) {
+								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Padding(t.Space(1), 0, 0, 0)).Children(func() {
+									ui.Text(grp.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0))
+									if grp.Actions != nil {
+										grp.Actions()
+									}
+								})
+							}
+							lastCat, lastGroup = res.Category, res.Group
+							count++
+							ui.Column().Key("set-it-"+cat.ID+"-"+grp.ID+"-"+it.ID).Style(
+								style.Width(style.Fill),
+								style.Padding(float32(tok.Spacing12), 0),
+								style.BorderWidth(0, 0, 1, 0),
+								style.BorderColor(tok.BorderSubtle),
+								style.Gap(float32(tok.Spacing8)),
+							).Children(func() {
+								if it.Content != nil {
+									it.Content()
+									return
+								}
+								if it.Stacked || opts.Narrow {
+									if it.Title != "" || it.Description != "" || it.DescriptionContent != nil {
+										ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+											if it.Title != "" {
+												ui.Text(it.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+											}
+											if it.DescriptionContent != nil {
+												ui.RichText(it.DescriptionContent).Style(style.Width(style.Fill), style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)), style.Wrap(true))
+											} else if it.Description != "" {
+												ui.Text(it.Description).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+											}
+										})
+									}
+									if it.Build != nil {
+										it.Build()
+									}
+									return
+								}
+								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing16))).Children(func() {
+									ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+										if it.Title != "" {
+											ui.Text(it.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+										}
+										if it.DescriptionContent != nil {
+											ui.RichText(it.DescriptionContent).Style(style.Width(style.Fill), style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)), style.Wrap(true))
+										} else if it.Description != "" {
+											ui.Text(it.Description).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+										}
+									})
+									if it.Build != nil {
+										it.Build()
+									}
+								})
+							})
+						}
+						if count == 0 {
+							kit.EmptyStateCard(tok, kit.EmptyStateProps{
+								Icon:        lucide.Search(),
+								Title:       opts.EmptyText,
+								Hint:        "尝试更换关键词或清空搜索词查看全部设置。",
+								ActionLabel: "清空搜索",
+								OnAction: func() {
+									state.Query = ""
+									qSig.Set("")
+									s.Invalidate()
+								},
+							})
+						}
+					})
+				})
+			})
+		})
+	})
+}
 
 type hotkeySpec struct {
 	ID      string
@@ -46,7 +381,7 @@ func (s *Shell) ensureSettingsDefaults() {
 	if s.ThemeSource == "" {
 		s.ThemeSource = "system"
 	}
-	s.SyncThemeLook(nil)
+	s.SyncThemeLook()
 	if s.Density == "" {
 		s.Density = theme.DensityDefault
 	}
@@ -123,7 +458,6 @@ func (s *Shell) HotkeyDisplay(id string) string {
 
 func (s *Shell) renderObsidianSettingsDialog() {
 	c := ui.Current()
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if s.IsMobileLayout() {
 		extra := s.mobileExtra()
 		if !s.VaultSettingsOpen {
@@ -147,8 +481,8 @@ func (s *Shell) renderObsidianSettingsDialog() {
 	}
 	s.ensureSettingsDefaults()
 	t := c.Theme()
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-	w, h := c.Size()
+	sz := c.Size().Get()
+	w, h := sz.Width, sz.Height
 	if w <= 0 {
 		w = 1080
 	}
@@ -157,41 +491,50 @@ func (s *Shell) renderObsidianSettingsDialog() {
 	}
 	var inset float32 = 20
 	if s.window != nil {
-		inset = sidebar.HeaderHeight()
+		inset = kit.SidebarHeaderHeight()
 	}
 	width := min(t.Space(205), w*0.9, max(0, w-2*inset))
 	height := min(t.Space(175), h*0.86)
 	narrow := width < t.Space(170) || s.IsMobileLayout()
 
-	open := s.VaultSettingsOpen
+	openSig := s.signalPool().Bool("vault-settings-open", &s.VaultSettingsOpen)
 	tok := theme.GetTokens(t)
 	ui.Box().Key("obsidian-settings-dlg").Children(func() {
-		components.Dialog(&open, components.DialogOptions{Label: "设置", Inset: inset}, func(panel ui.Element) {
-			panel.Width(width).Height(height).Padding(0).Gap(0).Clip().
-				Transition(theme.ModalDialogTransition())
+		components.Dialog(openSig, func(panel ui.Element) {
+			panel.Label("设置").Style(
+				style.Width(width),
+				style.Height(height),
+				style.Padding(0),
+				style.Gap(0),
+				style.Overflow(style.Clip),
+				theme.ModalDialogTransition(),
+			)
 			kit.ApplyElevation(panel, tok, kit.ElevationModal)
-			components.Settings(&s.SettingsView, s.obsidianSettingsCategories(), components.SettingsOptions{
-				Narrow:            narrow,
-				Title:             "设置",
-				SearchPlaceholder: "搜索设置…",
-				CategoryLabel:     "设置",
-				ResultsTitle:      "搜索结果",
-				EmptyText:         "无匹配项",
-				Close: func() {
-					open = false
-				},
+			panel.Children(func() {
+				s.renderSettingsPanel(tok, &s.SettingsView, s.obsidianSettingsCategories(), settingsOptions{
+					Narrow:            narrow,
+					Title:             "设置",
+					SearchPlaceholder: "搜索设置…",
+					CategoryLabel:     "设置",
+					ResultsTitle:      "搜索结果",
+					EmptyText:         "无匹配项",
+					Close: func() {
+						s.VaultSettingsOpen = false
+						openSig.Set(false)
+						s.Invalidate()
+					},
+				})
 			})
 		})
 	})
-	s.VaultSettingsOpen = open
 }
 
 func (s *Shell) renderMobileSettingsPage(tok theme.Tokens, extra *mobileExtraState) {
 	c := ui.Current()
 	ui.Overlay(func() {
 		t := c.Theme()
-		// TODO(mygo 1.0): c.SafeArea() returns a ui.Reader[ui.Insets] in 1.0: read it with Get in a binding to follow it
-		topSafe, rightSafe, bottomSafe, leftSafe := c.SafeArea()
+		sa := c.SafeArea().Get()
+		topSafe, rightSafe, bottomSafe, leftSafe := sa.Top, sa.Right, sa.Bottom, sa.Left
 		if s.SettingsView.Category == "hotkeys" {
 			s.SettingsView.Category = ""
 			extra.mobileSettingsDetail = false
@@ -238,48 +581,40 @@ func (s *Shell) renderMobileSettingsPage(tok theme.Tokens, extra *mobileExtraSta
 		if !subPageOpen {
 			rootSwipe = onRootBack
 		}
+		qSig := s.signalPool().String("settings-query", &s.SettingsView.Query)
 		s.renderMobileSwipeBackContainer("mb-settings-root", tok, rootSwipe, func() {
 			stack := ui.Box().Key("mb-settings-stack").Style(style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip))
 			stack.Children(func() {
 				// Level 1: Obsidian Mobile Grouped Settings Home (recedes left with iOS parallax when sub-page pushes in).
-				// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				parentBox := ui.Column().Key("mb-settings-parent").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas))
 				theme.ApplyParentParallaxRecede(parentBox, subPageOpen)
 				if subPageOpen {
 					parentBox.IgnoreInput(true).AccessHidden(true)
 				}
 				parentBox.Children(func() {
-					// TODO(mygo 1.0): .Padding(t.Space(2) + topSafe) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .MinHeight(t.Space(12) + topSafe) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe), style.MinHeight(t.Space(12)+topSafe), style.Align(style.Center), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
-						// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Icon(lucide.Settings()).Size(float32(tok.IconMd), float32(tok.IconMd)).Style(style.TextColor(tok.Accent))
-						components.Text("设置").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).
-							Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-						// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-						doneBtn := components.Button(c.Key("mb-set-close"), "完成", components.ButtonGhost).Label("关闭设置").Shrink(0)
-						if doneBtn.Clicked() {
+						ui.Icon(lucide.Settings()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.Accent))
+						ui.Text("设置").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+						components.Button("完成", components.ButtonGhost).Key("mb-set-close").Label("关闭设置").Style(style.NoShrink(true)).OnClick(func() {
 							onRootBack()
-						}
+							s.Invalidate()
+						})
 					})
 
-					// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(2), t.Space(4)+rightSafe, t.Space(3), t.Space(4)+leftSafe), style.Background(tok.Surface)).Children(func() {
-						components.TextBox(c.Key("mb-set-search"), &s.SettingsView.Query, components.TextBoxOptions{
-							LeadingIcon: lucide.Search(),
-						}).Placeholder("搜索设置…").FillWidth()
+					ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2), t.Space(4)+rightSafe, t.Space(3), t.Space(4)+leftSafe), style.Background(tok.Surface), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+						ui.Icon(lucide.Search()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+						components.TextBox(qSig, components.TextBoxOptions{
+							Placeholder: "搜索设置…",
+						}).Key("mb-set-search").Style(style.Grow(1), style.MinWidth(0)).OnChange(func() {
+							s.SettingsView.Query = qSig.Peek()
+							s.Invalidate()
+						})
 					})
-					// TODO(mygo 1.0): .Background(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 
 					ui.ScrollView().Key("mb-set-home-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
-						// TODO(mygo 1.0): .Padding(t.Space(4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Gap(t.Space(5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(4), t.Space(4)+rightSafe, t.Space(8)+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(5))).Children(func() {
-							var workspaceCats, systemCats []components.SettingsCategory
+							var workspaceCats, systemCats []settingsCategory
 							for _, cat := range cats {
 								if cat.Placeholder != nil {
 									continue
@@ -291,27 +626,18 @@ func (s *Shell) renderMobileSettingsPage(tok theme.Tokens, extra *mobileExtraSta
 								}
 							}
 
-							renderGroup := func(groupTitle string, list []components.SettingsCategory) {
+							renderGroup := func(groupTitle string, list []settingsCategory) {
 								if len(list) == 0 {
 									return
 								}
-								// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
-									components.Text(groupTitle).FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted).
-										Padding(0, t.Space(1))
-									// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Text(groupTitle).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.Padding(0, t.Space(1)))
 									ui.Column().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Overflow(style.Clip)).Children(func() {
 										for i, cat := range list {
 											cat := cat
 											if i > 0 {
-												// TODO(mygo 1.0): .Background(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 												ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 											}
-											// TODO(mygo 1.0): .MinHeight(float32(tok.Spacing48) + t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-											// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-											// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 											row := ui.ButtonBase().Key("mb-set-cat-"+cat.ID).Label(cat.Title).
 												Style(style.Width(style.Fill), style.MinHeight(float32(tok.Spacing48)+t.Space(1)), style.Padding(t.Space(3), t.Space(4)), style.Background(tok.Surface), style.Justify(style.Start)).
 												OnClick(func() {
@@ -319,24 +645,19 @@ func (s *Shell) renderMobileSettingsPage(tok theme.Tokens, extra *mobileExtraSta
 													s.SettingsView.Category = cat.ID
 													s.SettingsView.Query = ""
 													extra.mobileSettingsDetail = true
+													s.Invalidate()
 												})
 											theme.ApplyTactilePress(row)
 											row.Children(func() {
-												// TODO(mygo 1.0): .Gap(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 												ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(3))).Children(func() {
 													if cat.Icon != nil {
 														kit.IconBox(tok, cat.Icon, tok.Accent)
 													}
-													// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-													// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 													ui.Text(cat.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 													if hint := s.mobileSettingsCategoryHint(cat.ID); hint != "" {
-														// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-														// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 														ui.Text(hint).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 													}
-													// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-													ui.Icon(lucide.ChevronRight()).Size(float32(tok.IconSm), float32(tok.IconSm)).Style(style.TextColor(tok.TextMuted))
+													ui.Icon(lucide.ChevronRight()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
 												})
 											})
 										}
@@ -351,53 +672,42 @@ func (s *Shell) renderMobileSettingsPage(tok theme.Tokens, extra *mobileExtraSta
 				})
 
 				// Level 2: Pushed Sub-Page / Search Results (slides in from right over receding parent).
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if subPageOpen {
 					s.renderMobileSwipeBackContainer("mb-settings-detail", tok, onDetailBack, func() {
-						// TODO(mygo 1.0): .Padding(t.Space(2) + topSafe) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .MinHeight(t.Space(12) + topSafe) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe), style.MinHeight(t.Space(12)+topSafe), style.Align(style.Center), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
-							// TODO(mygo 1.0): .Padding(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .MinHeight(t.Space(9)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							backBtn := ui.ButtonBase().Key("mb-set-back").Label("返回设置").
 								Style(style.Padding(t.Space(1), t.Space(2)), style.Radius(float32(tok.ControlRadius)), style.Background(style.Transparent), style.MinHeight(t.Space(9)), style.Align(style.Center), style.Justify(style.Center)).
 								OnClick(func() {
 									mygo.Haptics.Selection()
 									onDetailBack()
+									s.Invalidate()
 								})
 							backBtn.Children(func() {
-								// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Row().Style(style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
-									// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Icon(lucide.ChevronLeft()).Size(float32(tok.IconMd), float32(tok.IconMd)).Style(style.TextColor(tok.Accent))
-									// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Icon(lucide.ChevronLeft()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.Accent))
 									ui.Text("设置").Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Accent), style.SingleLine(true))
 								})
 							})
 
-							components.Text(pageTitle).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).
-								Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+							ui.Text(pageTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 
-							doneBtn := components.Button(c.Key("mb-set-detail-close"), "完成", components.ButtonGhost).Label("关闭设置").Shrink(0)
-							if doneBtn.Clicked() {
+							components.Button("完成", components.ButtonGhost).Key("mb-set-detail-close").Label("关闭设置").Style(style.NoShrink(true)).OnClick(func() {
 								onRootBack()
-							}
+								s.Invalidate()
+							})
 						})
 
 						if searching {
-							// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(2), t.Space(4)+rightSafe, t.Space(3), t.Space(4)+leftSafe), style.Background(tok.Surface)).Children(func() {
-								components.TextBox(c.Key("mb-set-search-detail"), &s.SettingsView.Query, components.TextBoxOptions{
-									LeadingIcon: lucide.Search(),
-								}).Placeholder("搜索设置…").FillWidth()
+							ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2), t.Space(4)+rightSafe, t.Space(3), t.Space(4)+leftSafe), style.Background(tok.Surface), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+								ui.Icon(lucide.Search()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+								components.TextBox(qSig, components.TextBoxOptions{
+									Placeholder: "搜索设置…",
+								}).Key("mb-set-search-detail").Style(style.Grow(1), style.MinWidth(0)).OnChange(func() {
+									s.SettingsView.Query = qSig.Peek()
+									s.Invalidate()
+								})
 							})
 						}
-						// TODO(mygo 1.0): .Background(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 
 						s.renderMobileSettingsResultsList(tok, cats, selected, searching, topSafe, rightSafe, bottomSafe, leftSafe)
@@ -458,7 +768,7 @@ func (s *Shell) mobileSettingsCategoryHint(catID string) string {
 func (s *Shell) renderMobileSettingsResultsList(
 
 	tok theme.Tokens,
-	cats []components.SettingsCategory,
+	cats []settingsCategory,
 	selected int,
 	searching bool,
 	topSafe, rightSafe, bottomSafe, leftSafe float32,
@@ -466,17 +776,14 @@ func (s *Shell) renderMobileSettingsResultsList(
 	c := ui.Current()
 	t := c.Theme()
 	_ = topSafe
-	results := components.SearchSettings(cats, s.SettingsView.Query)
+	results := searchSettings(cats, s.SettingsView.Query)
 	scrollKey := "mb-set-scroll-search"
 	if !searching && selected >= 0 && selected < len(cats) {
 		scrollKey = "mb-set-scroll-" + cats[selected].ID
 	}
 	ui.ScrollView().Key(scrollKey).Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
-		// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Gap(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3), t.Space(4)+rightSafe, t.Space(8)+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(3))).Children(func() {
 			count, lastCat, lastGroup := 0, -1, -1
-			// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			for _, res := range results {
 				if !searching && res.Category != selected {
 					continue
@@ -485,13 +792,11 @@ func (s *Shell) renderMobileSettingsResultsList(
 				grp := cat.Groups[res.Group]
 				it := grp.Items[res.Item]
 				if lastCat != res.Category && searching {
-					components.Text(cat.Title).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
+					ui.Text(cat.Title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 				}
 				if (lastCat != res.Category || lastGroup != res.Group) && (grp.Title != "" || grp.Actions != nil) {
-					// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Padding(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2)), style.Padding(t.Space(1), 0, 0, 0)).Children(func() {
-						components.Text(grp.Title).FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted).Grow(1).MinWidth(0)
+						ui.Text(grp.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0))
 						if grp.Actions != nil {
 							grp.Actions()
 						}
@@ -499,15 +804,9 @@ func (s *Shell) renderMobileSettingsResultsList(
 				}
 				lastCat, lastGroup = res.Category, res.Group
 				count++
-				// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				itemCard := ui.Column().Key("mb-set-it-"+cat.ID+"-"+grp.ID+"-"+it.ID).Style(style.Width(style.Fill), style.Gap(t.Space(2)))
 				if it.ID != "mobile-toolbar-customize" {
-					// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-					// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
-					// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
-					itemCard.Padding(t.Space(3)).Radius(float32(tok.PanelRadius)).
-						Background(tok.Elevated).Border(1, tok.Border)
+					itemCard.Style(style.Padding(t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border))
 				}
 				itemCard.Children(func() {
 					if it.Content != nil {
@@ -515,20 +814,17 @@ func (s *Shell) renderMobileSettingsResultsList(
 						return
 					}
 					if it.Title != "" || it.Description != "" || it.DescriptionContent != nil {
-						// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1))).Children(func() {
 							if it.Title != "" {
-								components.Text(it.Title).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text)
+								ui.Text(it.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 							}
 							switch {
 							case it.DescriptionContent != nil:
-								// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.RichText(func() {
 									it.DescriptionContent()
 								}).Style(style.Width(style.Fill), style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)), style.Wrap(true))
 							case it.Description != "":
-								components.Text(it.Description).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+								ui.Text(it.Description).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 							}
 						})
 					}
@@ -545,6 +841,7 @@ func (s *Shell) renderMobileSettingsResultsList(
 					ActionLabel: "清空搜索",
 					OnAction: func() {
 						s.SettingsView.Query = ""
+						s.Invalidate()
 					},
 				})
 			}
@@ -552,7 +849,7 @@ func (s *Shell) renderMobileSettingsResultsList(
 	})
 }
 
-func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
+func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 	c := ui.Current()
 	tok := theme.GetTokens(c.Theme())
 	isMobile := s.IsMobileLayout()
@@ -571,76 +868,87 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 			}
 		}
 		s.notifySettingsChanged()
-		// TODO(mygo 1.0): c.Invalidate is gone: change a signal, and what reads it updates (from a goroutine, in c.Post)
-		c.Invalidate()
+		s.Invalidate()
 	}
 
-	vaultCat := components.SettingsCategory{
+	vaultCat := settingsCategory{
 		ID:      "vault",
 		Title:   "文件与库",
 		Section: "工作区",
 		Icon:    lucide.FolderOpen(),
-		Groups: []components.SettingsGroup{
+		Groups: []settingsGroup{
 			{
 				ID:    "vault-location",
 				Title: "实验库",
-				Items: []components.SettingsItem{
+				Items: []settingsItem{
 					{
 						ID:       "vault-path",
 						Title:    "当前库路径",
 						Keywords: []string{"vault", "path", "目录", "路径", "切换"},
 						Stacked:  true,
 						Build: func() {
-							c := ui.Current()
-							// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+							pool := s.signalPool()
+							vpSig := pool.String("vault-path-input", &s.VaultPathInput)
 							if s.IsMobileLayout() {
-								t := c.Theme()
-								// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								t := ui.Current().Theme()
 								ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
-									components.TextBox(&s.VaultPathInput, components.TextBoxOptions{}).
-										Placeholder("选择本地实验库目录").FillWidth()
-									// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									components.TextBox(vpSig, components.TextBoxOptions{Placeholder: "选择本地实验库目录"}).Style(style.Width(style.Fill))
 									ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(t.Space(2)), style.Align(style.Center)).Children(func() {
-										if s.OnPickVaultPath != nil && components.Button("浏览…", components.ButtonOutline).Clicked() {
-											if picked := strings.TrimSpace(s.OnPickVaultPath()); picked != "" {
-												s.VaultPathInput = picked
-												if s.OnSwitchVaultPath != nil {
-													s.OnSwitchVaultPath(picked)
+										if s.OnPickVaultPath != nil {
+											components.Button("浏览…", components.ButtonOutline).OnClick(func() {
+												if picked := strings.TrimSpace(s.OnPickVaultPath()); picked != "" {
+													s.VaultPathInput = picked
+													vpSig.Set(picked)
+													if s.OnSwitchVaultPath != nil {
+														s.OnSwitchVaultPath(picked)
+													}
+													s.Invalidate()
 												}
-											}
+											})
 										}
-										if components.Button("切换", components.ButtonSecondary).Clicked() && s.OnSwitchVaultPath != nil {
-											s.OnSwitchVaultPath(strings.TrimSpace(s.VaultPathInput))
-											s.VaultSettingsOpen = false
+										if s.OnSwitchVaultPath != nil {
+											components.Button("切换", components.ButtonSecondary).OnClick(func() {
+												s.OnSwitchVaultPath(strings.TrimSpace(s.VaultPathInput))
+												s.VaultSettingsOpen = false
+												s.Invalidate()
+											})
 										}
-										if components.Button("切换 / 新建实验库", components.ButtonOutline).Clicked() {
+										components.Button("切换 / 新建实验库", components.ButtonOutline).OnClick(func() {
 											s.VaultSettingsOpen = false
 											s.openVaultLauncher()
-										}
+											s.Invalidate()
+										})
 									})
 								})
 								return
 							}
-							// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
 								ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-									components.TextBox(&s.VaultPathInput, components.TextBoxOptions{}).
-										Placeholder("选择本地实验库目录")
+									components.TextBox(vpSig, components.TextBoxOptions{Placeholder: "选择本地实验库目录"}).Style(style.Width(style.Fill))
 								})
-								if s.OnPickVaultPath != nil && components.Button("浏览…", components.ButtonOutline).Clicked() {
-									if picked := strings.TrimSpace(s.OnPickVaultPath()); picked != "" {
-										s.VaultPathInput = picked
-										if s.OnSwitchVaultPath != nil {
-											s.OnSwitchVaultPath(picked)
+								if s.OnPickVaultPath != nil {
+									components.Button("浏览…", components.ButtonOutline).OnClick(func() {
+										if picked := strings.TrimSpace(s.OnPickVaultPath()); picked != "" {
+											s.VaultPathInput = picked
+											vpSig.Set(picked)
+											if s.OnSwitchVaultPath != nil {
+												s.OnSwitchVaultPath(picked)
+											}
+											s.Invalidate()
 										}
-									}
+									})
 								}
-								if components.Button("切换", components.ButtonSecondary).Clicked() && s.OnSwitchVaultPath != nil {
-									s.OnSwitchVaultPath(strings.TrimSpace(s.VaultPathInput))
-									s.VaultSettingsOpen = false
+								if s.OnSwitchVaultPath != nil {
+									components.Button("切换", components.ButtonSecondary).OnClick(func() {
+										s.OnSwitchVaultPath(strings.TrimSpace(s.VaultPathInput))
+										s.VaultSettingsOpen = false
+										s.Invalidate()
+									})
 								}
-								if s.OnRevealInExplorer != nil && components.Button("打开目录", components.ButtonOutline).Clicked() {
-									s.OnRevealInExplorer("")
+								if s.OnRevealInExplorer != nil {
+									components.Button("打开目录", components.ButtonOutline).OnClick(func() {
+										s.OnRevealInExplorer("")
+									})
 								}
 							})
 						},
@@ -650,12 +958,13 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 						Title:    "隐藏 assets 文件夹",
 						Keywords: []string{"assets", "隐藏", "附件", "树"},
 						Build: func() {
-							if components.Switch(&s.HideAssetsInTree, "隐藏 assets", components.SwitchOptions{HideLabel: true}).Changed() {
+							settingsSwitch(s.signalPool(), "hide-assets", &s.HideAssetsInTree, "隐藏 assets", func() {
 								if s.OnToggleHideAssets != nil {
 									s.OnToggleHideAssets(s.HideAssetsInTree)
 								}
 								s.notifySettingsChanged()
-							}
+								s.Invalidate()
+							})
 						},
 					},
 					{
@@ -668,9 +977,10 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 						}(),
 						Keywords: []string{"paste", "drag", "assets", "图片", "相对路径", "拍照"},
 						Build: func() {
-							if components.Switch(&s.AutoArchiveAssets, "自动存至 assets", components.SwitchOptions{HideLabel: true}).Changed() {
+							settingsSwitch(s.signalPool(), "auto-archive-assets", &s.AutoArchiveAssets, "自动存至 assets", func() {
 								s.notifySettingsChanged()
-							}
+								s.Invalidate()
+							})
 						},
 					},
 					{
@@ -680,7 +990,6 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 						Build: func() {
 							c := ui.Current()
 							choices := append([]string{"", "/"}, s.VaultFolders...)
-							sel := components.Select(&s.DefaultProjectDir)
 							labelFor := func(v string) string {
 								switch v {
 								case "":
@@ -691,26 +1000,19 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 									return v
 								}
 							}
+							opts := make([]components.SelectOption[string], len(choices))
+							for i, ch := range choices {
+								opts[i] = components.SelectOption[string]{Value: ch, Label: labelFor(ch)}
+							}
+							w := c.Theme().Space(36)
 							if s.IsMobileLayout() {
-								sel.Trigger.FillWidth().Children(func() {
-									components.Text(labelFor(s.DefaultProjectDir)).SingleLine().Ellipsis("…")
-								})
-							} else {
-								sel.Trigger.MinWidth(c.Theme().Space(36)).Shrink(0).Children(func() {
-									components.Text(labelFor(s.DefaultProjectDir)).SingleLine().Ellipsis("…")
-								})
+								w = 0
 							}
-							sel.Popup(func(panel ui.Element) {
-								for _, ch := range choices {
-									ch := ch
-									sel.Item(ch).Children(func() {
-										components.Text(labelFor(ch)).SingleLine()
-									})
-								}
-							})
-							if sel.Trigger.Changed() {
+							settingsSelect(s.DefaultProjectDir, opts, w, func(v string) {
+								s.DefaultProjectDir = v
 								s.notifySettingsChanged()
-							}
+								s.Invalidate()
+							})
 						},
 					},
 				},
@@ -718,7 +1020,7 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 			{
 				ID:    "vault-trash",
 				Title: "文件恢复",
-				Items: []components.SettingsItem{
+				Items: []settingsItem{
 					{
 						ID:       "trash-restore-list",
 						Title:    "回收站",
@@ -726,7 +1028,7 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 						Stacked:  len(s.TrashItems) > 0,
 						Build: func() {
 							if len(s.TrashItems) == 0 {
-								components.Text("空").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Shrink(0)
+								ui.Text("空").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.NoShrink(true))
 								return
 							}
 							isMobile := s.IsMobileLayout()
@@ -736,27 +1038,23 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 								rowPad = float32(tok.Spacing8)
 								rowBg = tok.Surface
 							}
-							// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 								limit := len(s.TrashItems)
 								if limit > 8 {
 									limit = 8
 								}
-								// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 								for i := 0; i < limit; i++ {
 									it := s.TrashItems[i]
-									// TODO(mygo 1.0): .Padding(rowPad) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Background(rowBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 									ui.Row().Key("trash-it-"+it.TrashName).Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(rowPad, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(rowBg), style.Gap(float32(tok.Spacing8))).Children(func() {
 										ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-											components.Text(it.OrigRel).FontSize(float32(tok.TextBody)).TextColor(tok.Text).SingleLine().Ellipsis("…")
-											components.Text(it.DeletedAt.Format("2006-01-02 15:04")).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
+											ui.Text(it.OrigRel).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+											ui.Text(it.DeletedAt.Format("2006-01-02 15:04")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 										})
-										if components.Button("还原", components.ButtonSecondary).Clicked() && s.OnVaultRestoreTrash != nil {
-											s.OnVaultRestoreTrash(it.TrashName)
-										}
+										components.Button("还原", components.ButtonSecondary).OnClick(func() {
+											if s.OnVaultRestoreTrash != nil {
+												s.OnVaultRestoreTrash(it.TrashName)
+											}
+										})
 									})
 								}
 							})
@@ -770,11 +1068,11 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 						Stacked:     len(s.CurrentSnapshots) > 0,
 						Build: func() {
 							if s.CurrentDocRelPath == "" {
-								components.Text("需打开实验").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Shrink(0)
+								ui.Text("需打开实验").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.NoShrink(true))
 								return
 							}
 							if len(s.CurrentSnapshots) == 0 {
-								components.Text("暂无快照").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Shrink(0)
+								ui.Text("暂无快照").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.NoShrink(true))
 								return
 							}
 							isMobile := s.IsMobileLayout()
@@ -784,27 +1082,23 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 								rowPad = float32(tok.Spacing8)
 								rowBg = tok.Surface
 							}
-							// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 								limit := len(s.CurrentSnapshots)
 								if limit > 8 {
 									limit = 8
 								}
-								// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 								for i := 0; i < limit; i++ {
 									sn := s.CurrentSnapshots[i]
-									// TODO(mygo 1.0): .Padding(rowPad) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Background(rowBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 									ui.Row().Key("snap-"+sn.ID).Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(rowPad, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(rowBg), style.Gap(float32(tok.Spacing8))).Children(func() {
 										ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-											components.Text(sn.CreatedAt.Format("2006-01-02 15:04:05")).FontSize(float32(tok.TextBody)).TextColor(tok.Text).FontFeatures("tnum")
-											components.Text(fmt.Sprintf("%d B · %s", sn.Size, sn.RelPath)).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Ellipsis("…").FontFeatures("tnum")
+											ui.Text(sn.CreatedAt.Format("2006-01-02 15:04:05")).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+											ui.Text(fmt.Sprintf("%d B · %s", sn.Size, sn.RelPath)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"), style.FontFeatures("tnum"))
 										})
-										if components.Button("恢复此版本", components.ButtonSecondary).Clicked() && s.OnRestoreSnapshot != nil {
-											s.OnRestoreSnapshot(s.CurrentDocRelPath, sn.ID)
-										}
+										components.Button("恢复此版本", components.ButtonSecondary).OnClick(func() {
+											if s.OnRestoreSnapshot != nil {
+												s.OnRestoreSnapshot(s.CurrentDocRelPath, sn.ID)
+											}
+										})
 									})
 								}
 							})
@@ -817,14 +1111,17 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 						Keywords:    []string{"backup", "restore", "zip", "备份", "恢复", "整库", "导出"},
 						Stacked:     true,
 						Build: func() {
-							// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-								if components.Button("导出整库 .zip 备份", components.ButtonSecondary).Clicked() && s.OnVaultBackupZip != nil {
-									s.OnVaultBackupZip()
-								}
-								if components.Button("从 .zip 恢复整库", components.ButtonOutline).Clicked() && s.OnVaultRestoreZip != nil {
-									s.OnVaultRestoreZip()
-								}
+								components.Button("导出整库 .zip 备份", components.ButtonSecondary).OnClick(func() {
+									if s.OnVaultBackupZip != nil {
+										s.OnVaultBackupZip()
+									}
+								})
+								components.Button("从 .zip 恢复整库", components.ButtonOutline).OnClick(func() {
+									if s.OnVaultRestoreZip != nil {
+										s.OnVaultRestoreZip()
+									}
+								})
 							})
 						},
 					},
@@ -833,143 +1130,126 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 		},
 	}
 
-	var mobileItems []components.SettingsItem
+	var mobileItems []settingsItem
 	if !isMobileOS {
-		mobileItems = append(mobileItems, components.SettingsItem{
+		mobileItems = append(mobileItems, settingsItem{
 			ID:       "mobile-preview",
 			Title:    "移动端单栏预览",
 			Keywords: []string{"mobile", "android", "ios", "touch", "移动端", "自适应"},
 			Build: func() {
-				if components.Switch(&s.ForceMobilePreview, "移动预览模式", components.SwitchOptions{HideLabel: true}).Changed() {
+				settingsSwitch(s.signalPool(), "mobile-preview", &s.ForceMobilePreview, "移动预览模式", func() {
 					s.MobileDrawer = ""
 					s.MobileTabSwitcherOpen = false
-				}
+					s.Invalidate()
+				})
 			},
 		})
 	}
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if s.ForceMobilePreview || isMobile {
 		mobileItems = append(mobileItems,
-			components.SettingsItem{
+			settingsItem{
 				ID:       "mobile-pull-action",
 				Title:    "顶部下拉快捷动作",
 				Keywords: []string{"pull", "quick action", "下拉", "快捷手势", "命令面板"},
 				Build: func() {
-					labels := map[string]string{
-						"palette": "命令面板",
-						"new_exp": "新建实验",
-						"calc":    "速算与计时",
-						"tree":    "实验库",
+					opts := []components.SelectOption[string]{
+						{Value: "palette", Label: "命令面板"},
+						{Value: "new_exp", Label: "新建实验"},
+						{Value: "calc", Label: "速算与计时"},
+						{Value: "tree", Label: "实验库"},
 					}
-					sel := components.Select(&s.MobilePullAction)
-					sel.Trigger.Children(func() {
-						components.Text(firstNonEmptyStr(labels[s.MobilePullAction], "命令面板")).SingleLine()
-					})
-					sel.Popup(func(ui.Element) {
-						for _, opt := range []string{"palette", "new_exp", "calc", "tree"} {
-							opt := opt
-							sel.Item(opt).Children(func() {
-								components.Text(labels[opt]).SingleLine()
-							})
-						}
-					})
-					if sel.Trigger.Changed() {
+					settingsSelect(s.MobilePullAction, opts, 0, func(v string) {
+						s.MobilePullAction = v
 						mygo.Haptics.Selection()
 						s.notifySettingsChanged()
-					}
+						s.Invalidate()
+					})
 				},
 			},
-			components.SettingsItem{
+			settingsItem{
 				ID:       "mobile-autohide-dock",
 				Title:    "滚动时自动收起底栏",
 				Keywords: []string{"autohide", "dock", "scroll", "悬浮", "底栏"},
 				Build: func() {
-					if components.Switch(&s.MobileAutoHideDock, "自动隐藏底栏", components.SwitchOptions{HideLabel: true}).Changed() {
+					settingsSwitch(s.signalPool(), "mobile-autohide-dock", &s.MobileAutoHideDock, "自动隐藏底栏", func() {
 						if !s.MobileAutoHideDock {
 							s.MobileDockHidden = false
 						}
 						s.notifySettingsChanged()
-					}
+						s.Invalidate()
+					})
 				},
 			},
-			components.SettingsItem{
+			settingsItem{
 				ID:       "mobile-edit-toolbar",
 				Title:    "编辑态显示底部工具条",
 				Keywords: []string{"toolbar", "edit", "mobile", "工具栏", "编辑"},
 				Build: func() {
-					if components.Switch(&s.MobileEditToolbar, "移动编辑工具条", components.SwitchOptions{HideLabel: true}).Changed() {
+					settingsSwitch(s.signalPool(), "mobile-edit-toolbar", &s.MobileEditToolbar, "移动编辑工具条", func() {
 						s.MobileDockForceNav = false
 						s.notifySettingsChanged()
-					}
+						s.Invalidate()
+					})
 				},
 			},
-			components.SettingsItem{
+			settingsItem{
 				ID:       "mobile-toolbar-customize",
 				Title:    "自定义移动端编辑工具栏",
 				Keywords: []string{"toolbar", "customize", "order", "visible", "工具栏", "排序", "显隐", "移动端"},
 				Stacked:  true,
 				Build: func() {
-					c := ui.Current()
 					specs := s.MobileToolbarOrderedSpecs()
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-						// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-							components.Text(fmt.Sprintf("共 %d 项", len(specs))).
-								FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum").Grow(1).MinWidth(0)
-							if components.Button("恢复默认工具栏", components.ButtonGhost).Clicked() {
+							ui.Text(fmt.Sprintf("共 %d 项", len(specs))).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1), style.MinWidth(0))
+							components.Button("恢复默认工具栏", components.ButtonGhost).OnClick(func() {
 								mygo.Haptics.Selection()
 								s.ResetMobileToolbarConfig()
-							}
+								s.Invalidate()
+							})
 						})
-						// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Column().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Overflow(style.Clip)).Children(func() {
 							isMobile := s.IsMobileLayout()
-							// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 							for idx, spec := range specs {
 								idx := idx
 								spec := spec
 								vis := s.IsMobileToolbarActionVisible(spec.ID)
 								if idx > 0 {
-									// TODO(mygo 1.0): .Background(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 									ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 								}
-								// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Row().Key("mb-tb-cfg-"+spec.ID).Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Background(tok.Surface), style.Gap(float32(tok.Spacing8))).Children(func() {
 									kit.IconBox(tok, spec.Icon, tok.Text)
 									if isMobile {
 										ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
-											components.Text(spec.Label).FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text).
-												SingleLine().Ellipsis("…")
-											components.Text(spec.Group).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
-												SingleLine()
+											ui.Text(spec.Label).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+											ui.Text(spec.Group).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 										})
 									} else {
-										components.Text(spec.Label).FontSize(float32(tok.TextData)).TextColor(tok.Text).
-											SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-										components.Badge(spec.Group, components.BadgeOptions{Tone: components.BadgeNeutral})
+										ui.Text(spec.Label).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+										components.Badge(spec.Group, components.BadgeNeutral)
 									}
-									// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-									upBtn := components.IconButton(c.Key("mb-tb-up-"+spec.ID), lucide.ChevronUp(), "上移 "+spec.Label, components.IconButtonCompact).
-										Disabled(idx == 0)
-									if upBtn.Clicked() {
+									components.IconButton(lucide.ChevronUp(), "上移 "+spec.Label, components.ButtonGhost).
+										Key("mb-tb-up-"+spec.ID).
+										Disabled(idx == 0).
+										OnClick(func() {
+											mygo.Haptics.Selection()
+											s.MoveMobileToolbarAction(spec.ID, -1)
+											s.Invalidate()
+										})
+									components.IconButton(lucide.ChevronDown(), "下移 "+spec.Label, components.ButtonGhost).
+										Key("mb-tb-dn-"+spec.ID).
+										Disabled(idx == len(specs)-1).
+										OnClick(func() {
+											mygo.Haptics.Selection()
+											s.MoveMobileToolbarAction(spec.ID, 1)
+											s.Invalidate()
+										})
+									visSig := ui.NewSignal(vis)
+									components.Switch(visSig, "").Key("mb-tb-vis-"+spec.ID).Label("显示 "+spec.Label).OnChange(func() {
 										mygo.Haptics.Selection()
-										s.MoveMobileToolbarAction(spec.ID, -1)
-									}
-									dnBtn := components.IconButton(c.Key("mb-tb-dn-"+spec.ID), lucide.ChevronDown(), "下移 "+spec.Label, components.IconButtonCompact).
-										Disabled(idx == len(specs)-1)
-									if dnBtn.Clicked() {
-										mygo.Haptics.Selection()
-										s.MoveMobileToolbarAction(spec.ID, 1)
-									}
-									if components.Switch(c.Key("mb-tb-vis-"+spec.ID), &vis, "显示 "+spec.Label, components.SwitchOptions{HideLabel: true}).Changed() {
-										mygo.Haptics.Selection()
-										s.SetMobileToolbarActionVisible(spec.ID, vis)
-									}
+										s.SetMobileToolbarActionVisible(spec.ID, visSig.Peek())
+										s.Invalidate()
+									})
 								})
 							}
 						})
@@ -979,39 +1259,30 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 		)
 	}
 
-	appearanceCat := components.SettingsCategory{
+	appearanceCat := settingsCategory{
 		ID:      "appearance",
 		Title:   "外观",
 		Section: "工作区",
 		Icon:    lucide.Palette(),
-		Groups: []components.SettingsGroup{
+		Groups: []settingsGroup{
 			{
 				ID:    "theme-group",
 				Title: "界面风格",
-				Items: []components.SettingsItem{
+				Items: []settingsItem{
 					{
 						ID:       "theme-mode",
 						Title:    "外观模式",
 						Keywords: []string{"theme", "dark", "light", "system", "主题", "深色", "浅色"},
 						Build: func() {
 							c := ui.Current()
-							options := []string{"system", "light", "dark"}
-							names := map[string]string{"system": "跟随系统", "light": "浅色", "dark": "深色"}
-							sel := components.Select(&s.ThemeSource)
-							sel.Trigger.MinWidth(c.Theme().Space(32)).Shrink(0).Children(func() {
-								components.Text(names[s.ThemeSource]).SingleLine()
-							})
-							sel.Popup(func(panel ui.Element) {
-								for _, opt := range options {
-									opt := opt
-									sel.Item(opt).Children(func() {
-										components.Text(names[opt]).SingleLine()
-									})
-								}
-							})
-							if sel.Trigger.Changed() {
-								applyThemeChoice(s.ThemeSource)
+							opts := []components.SelectOption[string]{
+								{Value: "system", Label: "跟随系统"},
+								{Value: "light", Label: "浅色"},
+								{Value: "dark", Label: "深色"},
 							}
+							settingsSelect(s.ThemeSource, opts, c.Theme().Space(32), func(v string) {
+								applyThemeChoice(v)
+							})
 						},
 					},
 					{
@@ -1020,32 +1291,20 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 						Keywords: []string{"preset", "paper", "zinc", "warm", "配色", "画布", "冷灰", "纯白"},
 						Build: func() {
 							c := ui.Current()
-							options := []string{theme.PresetPaper, theme.PresetZinc, theme.PresetWarm}
-							names := map[string]string{
-								theme.PresetPaper: "纯净白纸",
-								theme.PresetZinc:  "冷银灰",
-								theme.PresetWarm:  "暖润纸面",
-							}
 							if s.ThemePreset == "" || s.ThemePreset == "aurora" || s.ThemePreset == "obsidian" {
 								s.ThemePreset = theme.PresetPaper
 							}
-							sel := components.Select(&s.ThemePreset)
-							sel.Trigger.MinWidth(c.Theme().Space(32)).Shrink(0).Children(func() {
-								components.Text(firstNonEmptyStr(names[s.ThemePreset], names[theme.PresetPaper])).SingleLine()
-							})
-							sel.Popup(func(panel ui.Element) {
-								for _, opt := range options {
-									opt := opt
-									sel.Item(opt).Children(func() {
-										components.Text(names[opt]).SingleLine()
-									})
-								}
-							})
-							if sel.Trigger.Changed() {
+							opts := []components.SelectOption[string]{
+								{Value: theme.PresetPaper, Label: "纯净白纸"},
+								{Value: theme.PresetZinc, Label: "冷银灰"},
+								{Value: theme.PresetWarm, Label: "暖润纸面"},
+							}
+							settingsSelect(s.ThemePreset, opts, c.Theme().Space(32), func(v string) {
+								s.ThemePreset = v
 								s.SyncThemeLook()
 								s.notifySettingsChanged()
-								c.Invalidate()
-							}
+								s.Invalidate()
+							})
 						},
 					},
 					{
@@ -1053,12 +1312,11 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 						Title:    "液态玻璃",
 						Keywords: []string{"glass", "liquid", "blur", "液态玻璃", "毛玻璃"},
 						Build: func() {
-							c := ui.Current()
-							if components.Switch(&s.LiquidGlass, "液态玻璃", components.SwitchOptions{HideLabel: true}).Changed() {
+							settingsSwitch(s.signalPool(), "liquid-glass", &s.LiquidGlass, "液态玻璃", func() {
 								s.SyncThemeLook()
 								s.notifySettingsChanged()
-								c.Invalidate()
-							}
+								s.Invalidate()
+							})
 						},
 					},
 					{
@@ -1077,35 +1335,18 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 							if s.TextScale <= 0 {
 								scaleStr = "0.00"
 							}
-							options := []string{"0.00", "0.90", "1.00", "1.10", "1.15", "1.25", "1.35", "1.50"}
-							names := map[string]string{
-								"0.00": "跟随系统",
-								"0.90": "90%",
-								"1.00": "100%",
-								"1.10": "110%",
-								"1.15": "115%",
-								"1.25": "125%",
-								"1.35": "135%",
-								"1.50": "150%",
+							opts := []components.SelectOption[string]{
+								{Value: "0.00", Label: "跟随系统"},
+								{Value: "0.90", Label: "90%"},
+								{Value: "1.00", Label: "100%"},
+								{Value: "1.10", Label: "110%"},
+								{Value: "1.15", Label: "115%"},
+								{Value: "1.25", Label: "125%"},
+								{Value: "1.35", Label: "135%"},
+								{Value: "1.50", Label: "150%"},
 							}
-							curLabel := names[scaleStr]
-							if curLabel == "" {
-								curLabel = fmt.Sprintf("%.0f%%", s.TextScale*100)
-							}
-							sel := components.Select(&scaleStr)
-							sel.Trigger.MinWidth(c.Theme().Space(32)).Shrink(0).Children(func() {
-								components.Text(curLabel).SingleLine()
-							})
-							sel.Popup(func(panel ui.Element) {
-								for _, opt := range options {
-									opt := opt
-									sel.Item(opt).Children(func() {
-										components.Text(names[opt]).SingleLine()
-									})
-								}
-							})
-							if sel.Trigger.Changed() {
-								switch scaleStr {
+							settingsSelect(scaleStr, opts, c.Theme().Space(32), func(v string) {
+								switch v {
 								case "0.90":
 									s.TextScale = 0.90
 								case "1.00":
@@ -1125,8 +1366,8 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 								}
 								s.SyncThemeLook()
 								s.notifySettingsChanged()
-								c.Invalidate()
-							}
+								s.Invalidate()
+							})
 						},
 					},
 					{
@@ -1136,29 +1377,17 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 						Build: func() {
 							c := ui.Current()
 							s.Density = theme.NormalizeDensity(s.Density)
-							options := []string{theme.DensityCompact, theme.DensityDefault, theme.DensityComfortable}
-							names := map[string]string{
-								theme.DensityCompact:     "紧凑",
-								theme.DensityDefault:     "标准",
-								theme.DensityComfortable: "舒展",
+							opts := []components.SelectOption[string]{
+								{Value: theme.DensityCompact, Label: "紧凑"},
+								{Value: theme.DensityDefault, Label: "标准"},
+								{Value: theme.DensityComfortable, Label: "舒展"},
 							}
-							sel := components.Select(&s.Density)
-							sel.Trigger.MinWidth(c.Theme().Space(32)).Shrink(0).Children(func() {
-								components.Text(firstNonEmptyStr(names[s.Density], names[theme.DensityDefault])).SingleLine()
-							})
-							sel.Popup(func(panel ui.Element) {
-								for _, opt := range options {
-									opt := opt
-									sel.Item(opt).Children(func() {
-										components.Text(names[opt]).SingleLine()
-									})
-								}
-							})
-							if sel.Trigger.Changed() {
+							settingsSelect(s.Density, opts, c.Theme().Space(32), func(v string) {
+								s.Density = v
 								s.SyncThemeLook()
 								s.notifySettingsChanged()
-								c.Invalidate()
-							}
+								s.Invalidate()
+							})
 						},
 					},
 					{
@@ -1166,12 +1395,11 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 						Title:    "减弱动效",
 						Keywords: []string{"motion", "animation", "reduce", "动效", "无障碍"},
 						Build: func() {
-							c := ui.Current()
-							if components.Switch(&s.ReduceMotion, "减弱动效", components.SwitchOptions{HideLabel: true}).Changed() {
+							settingsSwitch(s.signalPool(), "reduce-motion", &s.ReduceMotion, "减弱动效", func() {
 								s.SyncThemeLook()
 								s.notifySettingsChanged()
-								c.Invalidate()
-							}
+								s.Invalidate()
+							})
 						},
 					},
 				},
@@ -1184,16 +1412,16 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 		},
 	}
 
-	editorCat := components.SettingsCategory{
+	editorCat := settingsCategory{
 		ID:      "editor",
 		Title:   "编辑器",
 		Section: "工作区",
 		Icon:    lucide.SlidersHorizontal(),
-		Groups: []components.SettingsGroup{
+		Groups: []settingsGroup{
 			{
 				ID:    "doc-defaults",
 				Title: "实验默认",
-				Items: []components.SettingsItem{
+				Items: []settingsItem{
 					{
 						ID:       "default-open-mode",
 						Title:    "默认打开视图",
@@ -1201,10 +1429,6 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 						Build: func() {
 							// Avoid components.Tabs inside Settings Dialog (Onevra Tabs.Draw panics on Dialog Exit transition).
 							// Keep Shrink(0) on container and buttons so right-hand segmented pills never clip text (FB-103901).
-							// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							modeTrack := ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(2))
 							theme.ApplyRecessedWell(modeTrack, tok)
 							modeTrack.Children(func() {
@@ -1215,28 +1439,22 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 									if active {
 										targetBg, fg = tok.Surface, tok.Text
 									}
-									// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Radius(tok.InnerControlRadius(tok.Spacing4 / 2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 									btn := ui.ButtonBase().Key("set-open-mode-"+item.key).Label(item.lbl).
-										Style(style.NoShrink(true), style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)), style.Radius(tok.InnerControlRadius(tok.Spacing4/2)))
+										Style(style.NoShrink(true), style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)), style.Radius(tok.InnerControlRadius(tok.Spacing4/2)), style.Background(targetBg))
 									theme.ApplyTactilePress(btn)
-									// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-									// TODO(mygo 1.0): animations keyed on an element are gone: ui.AnimateColorTo(func() style.Color { … }, a) or ui.NewAnimatedColor, made once (see docs/ui/migration.md#animation)
-									btn.Background(btn.AnimateColor("sombg", targetBg, theme.MotionMicroFade)).
-										OnClick(func() {
-											if item.key != s.DefaultOpenMode {
-												s.DefaultOpenMode = item.key
-												s.notifySettingsChanged()
-											}
-										})
-									btn.Children(func() {
-										// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										txt := ui.Text(item.lbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg), style.SingleLine(true))
-										if active {
-											// TODO(mygo 1.0): .Bold is an attribute now: put s.Bold(…) in the element's Style, given a signal or a function of the state
-											txt.Bold()
+									btn.OnClick(func() {
+										if item.key != s.DefaultOpenMode {
+											s.DefaultOpenMode = item.key
+											s.notifySettingsChanged()
+											s.Invalidate()
 										}
+									})
+									btn.Children(func() {
+										fw := style.Regular
+										if active {
+											fw = style.Bold
+										}
+										ui.Text(item.lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(fw), style.TextColor(fg), style.SingleLine(true))
 									})
 								}
 							})
@@ -1248,22 +1466,16 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 						Keywords: []string{"plate", "96", "384", "24", "孔板", "默认"},
 						Build: func() {
 							c := ui.Current()
-							opts := []int{6, 12, 24, 48, 96, 384}
-							sel := components.Select(&s.DefaultPlateFormat)
-							sel.Trigger.MinWidth(c.Theme().Space(28)).Shrink(0).Children(func() {
-								components.Text(fmt.Sprintf("%d 孔板", s.DefaultPlateFormat)).SingleLine()
-							})
-							sel.Popup(func(panel ui.Element) {
-								for _, opt := range opts {
-									opt := opt
-									sel.Item(opt).Children(func() {
-										components.Text(fmt.Sprintf("%d 孔板", opt)).SingleLine()
-									})
-								}
-							})
-							if sel.Trigger.Changed() {
-								s.notifySettingsChanged()
+							raw := []int{6, 12, 24, 48, 96, 384}
+							opts := make([]components.SelectOption[int], len(raw))
+							for i, opt := range raw {
+								opts[i] = components.SelectOption[int]{Value: opt, Label: fmt.Sprintf("%d 孔板", opt)}
 							}
+							settingsSelect(s.DefaultPlateFormat, opts, c.Theme().Space(28), func(v int) {
+								s.DefaultPlateFormat = v
+								s.notifySettingsChanged()
+								s.Invalidate()
+							})
 						},
 					},
 					{
@@ -1272,22 +1484,16 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 						Keywords: []string{"excess", "calculator", "余量", "配液"},
 						Build: func() {
 							c := ui.Current()
-							opts := []int{10, 15, 20}
-							sel := components.Select(&s.DefaultExcessPct)
-							sel.Trigger.MinWidth(c.Theme().Space(28)).Shrink(0).Children(func() {
-								components.Text(fmt.Sprintf("+%d%%", s.DefaultExcessPct)).SingleLine()
-							})
-							sel.Popup(func(panel ui.Element) {
-								for _, opt := range opts {
-									opt := opt
-									sel.Item(opt).Children(func() {
-										components.Text(fmt.Sprintf("+%d%%", opt)).SingleLine()
-									})
-								}
-							})
-							if sel.Trigger.Changed() {
-								s.notifySettingsChanged()
+							raw := []int{10, 15, 20}
+							opts := make([]components.SelectOption[int], len(raw))
+							for i, opt := range raw {
+								opts[i] = components.SelectOption[int]{Value: opt, Label: fmt.Sprintf("+%d%%", opt)}
 							}
+							settingsSelect(s.DefaultExcessPct, opts, c.Theme().Space(28), func(v int) {
+								s.DefaultExcessPct = v
+								s.notifySettingsChanged()
+								s.Invalidate()
+							})
 						},
 					},
 				},
@@ -1295,24 +1501,24 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 		},
 	}
 
-	hotkeyGroups := []components.SettingsGroup{
+	hotkeyGroups := []settingsGroup{
 		{
 			ID:    "hotkeys-search",
 			Title: "键位绑定",
 			Actions: func() {
-				if components.Button("恢复默认", components.ButtonGhost).Clicked() {
+				components.Button("恢复默认", components.ButtonGhost).OnClick(func() {
 					for _, spec := range defaultHotkeySpecs {
 						s.Hotkeys[spec.ID] = spec.Default
 					}
 					s.notifySettingsChanged()
-				}
+					s.Invalidate()
+				})
 			},
-			Items: func() []components.SettingsItem {
-				var items []components.SettingsItem
-				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+			Items: func() []settingsItem {
+				var items []settingsItem
 				for _, spec := range defaultHotkeySpecs {
 					spec := spec
-					items = append(items, components.SettingsItem{
+					items = append(items, settingsItem{
 						ID:          "hk-" + spec.ID,
 						Title:       spec.Action,
 						Description: spec.Group,
@@ -1320,27 +1526,27 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 						Build: func() {
 							c := ui.Current()
 							cur := s.HotkeyDisplay(spec.ID)
-							// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+							hkSig := ui.NewSignal(cur)
 							if s.IsMobileLayout() {
 								ui.Box().Style(style.Width(style.Fill)).Children(func() {
-									components.TextBox(&cur, components.TextBoxOptions{}).Placeholder(spec.Default).FillWidth()
+									components.TextBox(hkSig, components.TextBoxOptions{Placeholder: spec.Default}).Style(style.Width(style.Fill)).OnChange(func() {
+										if v := strings.TrimSpace(hkSig.Peek()); v != "" && v != s.Hotkeys[spec.ID] {
+											s.Hotkeys[spec.ID] = v
+											s.notifySettingsChanged()
+										}
+									})
 								})
-								if strings.TrimSpace(cur) != s.Hotkeys[spec.ID] && strings.TrimSpace(cur) != "" {
-									s.Hotkeys[spec.ID] = strings.TrimSpace(cur)
-									s.notifySettingsChanged()
-								}
 								return
 							}
-							// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-								// TODO(mygo 1.0): .Width(c.Theme().Space(32)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Box().Style(style.Width(c.Theme().Space(32))).Children(func() {
-									components.TextBox(&cur, components.TextBoxOptions{}).Placeholder(spec.Default)
+									components.TextBox(hkSig, components.TextBoxOptions{Placeholder: spec.Default}).OnChange(func() {
+										if v := strings.TrimSpace(hkSig.Peek()); v != "" && v != s.Hotkeys[spec.ID] {
+											s.Hotkeys[spec.ID] = v
+											s.notifySettingsChanged()
+										}
+									})
 								})
-								if strings.TrimSpace(cur) != s.Hotkeys[spec.ID] && strings.TrimSpace(cur) != "" {
-									s.Hotkeys[spec.ID] = strings.TrimSpace(cur)
-									s.notifySettingsChanged()
-								}
 							})
 						},
 					})
@@ -1349,7 +1555,7 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 			}(),
 		},
 	}
-	hotkeysCat := components.SettingsCategory{
+	hotkeysCat := settingsCategory{
 		ID:      "hotkeys",
 		Title:   "快捷键",
 		Section: "交互",
@@ -1357,7 +1563,7 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 		Groups:  hotkeyGroups,
 	}
 
-	aboutAppItems := []components.SettingsItem{
+	aboutAppItems := []settingsItem{
 		{
 			ID:       "update-status",
 			Title:    "当前版本",
@@ -1366,9 +1572,7 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 			Build: func() {
 				curVer := firstNonEmptyStr(s.AppVersion, "0.1.0-dev")
 				commitStr := strings.TrimSpace(s.BuildCommit)
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(style.Wrap(true), style.Gap(float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
 						verLabel := "v" + strings.TrimPrefix(curVer, "v")
 						if commitStr != "" && commitStr != "dev" {
@@ -1377,49 +1581,44 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 						components.Badge(verLabel)
 						switch s.UpdateStatus {
 						case "checking":
-							components.Text("正在检查更新…").FontSize(float32(tok.TextData)).TextColor(tok.TextMuted)
+							ui.Text("正在检查更新…").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted))
 						case "up_to_date":
-							components.Text("已是最新版本").FontSize(float32(tok.TextData)).TextColor(tok.Success)
+							ui.Text("已是最新版本").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Success))
 						case "available":
 							components.Badge("发现新版本 " + s.UpdateLatestVersion)
 						case "downloading":
-							components.Text("正在下载更新…").FontSize(float32(tok.TextData)).TextColor(tok.Accent)
+							ui.Text("正在下载更新…").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Accent))
 						case "restarting":
-							components.Text("正在重启…").FontSize(float32(tok.TextData)).TextColor(tok.Accent)
+							ui.Text("正在重启…").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Accent))
 						case "error":
 							if s.UpdateErr != "" {
-								components.Text(s.UpdateErr).FontSize(float32(tok.TextData)).TextColor(tok.Danger)
+								ui.Text(s.UpdateErr).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Danger))
 							}
 						}
 					})
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(style.Wrap(true), style.Gap(float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
 						chkBtn := components.Button("检查更新", components.ButtonSecondary)
 						if s.UpdateStatus == "checking" || s.UpdateStatus == "downloading" || s.UpdateStatus == "restarting" {
 							chkBtn.Disabled(true)
 						}
-						if chkBtn.Clicked() && s.OnCheckUpdate != nil {
-							s.OnCheckUpdate()
-						}
-						if !isMobileOS && s.UpdateStatus == "available" && s.OnInstallUpdate != nil {
-							if components.Button("立即更新并重启", components.ButtonPrimary).Clicked() {
-								s.OnInstallUpdate()
+						chkBtn.OnClick(func() {
+							if s.OnCheckUpdate != nil {
+								s.OnCheckUpdate()
 							}
+						})
+						if !isMobileOS && s.UpdateStatus == "available" && s.OnInstallUpdate != nil {
+							components.Button("立即更新并重启", components.ButtonPrimary).OnClick(func() {
+								s.OnInstallUpdate()
+							})
 						}
 						if s.UpdateDownloadURL != "" && s.OnOpenUpdatePage != nil {
-							if components.Button("发布说明", components.ButtonGhost).Clicked() {
+							components.Button("发布说明", components.ButtonGhost).OnClick(func() {
 								s.OnOpenUpdatePage()
-							}
+							})
 						}
 					})
-					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if strings.TrimSpace(s.UpdateNotes) != "" && s.UpdateStatus == "available" {
-						// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Box().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated)).Children(func() {
-							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Text(s.UpdateNotes).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 						})
 					}
@@ -1429,35 +1628,35 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 	}
 	if !isMobileOS {
 		aboutAppItems = append(aboutAppItems,
-			components.SettingsItem{
+			settingsItem{
 				ID:       "update-auto-check",
 				Title:    "启动时检查更新",
 				Keywords: []string{"auto update", "自动检查"},
 				Build: func() {
-					if components.Switch(&s.UpdateAutoCheck, "自动检查", components.SwitchOptions{HideLabel: true}).Changed() {
+					settingsSwitch(s.signalPool(), "update-auto-check", &s.UpdateAutoCheck, "自动检查", func() {
 						s.notifySettingsChanged()
-					}
+					})
 				},
 			},
-			components.SettingsItem{
+			settingsItem{
 				ID:       "update-prerelease",
 				Title:    "接收预发布版本",
 				Keywords: []string{"prerelease", "beta", "rc", "预发布"},
 				Build: func() {
-					if components.Switch(&s.UpdateIncludePre, "预发布", components.SwitchOptions{HideLabel: true}).Changed() {
+					settingsSwitch(s.signalPool(), "update-prerelease", &s.UpdateIncludePre, "预发布", func() {
 						s.notifySettingsChanged()
-					}
+					})
 				},
 			},
 		)
 	}
 
-	aboutCat := components.SettingsCategory{
+	aboutCat := settingsCategory{
 		ID:      "about",
 		Title:   "关于",
 		Section: "系统",
 		Icon:    theme.LogoParsedSmall(),
-		Groups: []components.SettingsGroup{
+		Groups: []settingsGroup{
 			{
 				ID:    "app-update",
 				Title: "软件版本与更新",
@@ -1466,7 +1665,7 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 			{
 				ID:    "diag-feedback",
 				Title: "诊断与反馈",
-				Items: []components.SettingsItem{
+				Items: []settingsItem{
 					{
 						ID:    "feedback-mode",
 						Title: "可视化截图标注反馈模式",
@@ -1478,9 +1677,10 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 						}(),
 						Keywords: []string{"feedback", "beta", "反馈模式", "截图标注", "红框"},
 						Build: func() {
-							if components.Switch(&s.FeedbackMode, "反馈模式", components.SwitchOptions{HideLabel: true}).Changed() {
+							settingsSwitch(s.signalPool(), "feedback-mode", &s.FeedbackMode, "反馈模式", func() {
 								s.notifySettingsChanged()
-							}
+								s.Invalidate()
+							})
 						},
 					},
 					{
@@ -1489,14 +1689,16 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 						Description: "仅含脱敏日志，不含实验内容",
 						Keywords:    []string{"feedback", "bug", "log", "crash", "diagnostic", "反馈", "日志", "诊断"},
 						Build: func() {
-							// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Row().Style(style.Wrap(true), style.Gap(float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
-								if components.Button("导出诊断包 (.zip)", components.ButtonSecondary).Clicked() && s.OnExportDiagBundle != nil {
-									s.OnExportDiagBundle()
-								}
-								if components.Button("反馈问题 / 建议", components.ButtonPrimary).Clicked() {
+								components.Button("导出诊断包 (.zip)", components.ButtonSecondary).OnClick(func() {
+									if s.OnExportDiagBundle != nil {
+										s.OnExportDiagBundle()
+									}
+								})
+								components.Button("反馈问题 / 建议", components.ButtonPrimary).OnClick(func() {
 									s.FeedbackOpen = true
-								}
+									s.Invalidate()
+								})
 							})
 						},
 					},
@@ -1525,7 +1727,7 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 
 	syncCat := s.buildSyncSettingsCategory(tok)
 
-	cats := []components.SettingsCategory{
+	cats := []settingsCategory{
 		vaultCat,
 		syncCat,
 		appearanceCat,
@@ -1538,7 +1740,7 @@ func (s *Shell) obsidianSettingsCategories() []components.SettingsCategory {
 	return cats
 }
 
-func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) components.SettingsCategory {
+func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 	c := ui.Current()
 	intervalLabels := map[int]string{
 		0:  "仅手动",
@@ -1562,22 +1764,16 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) components.SettingsC
 			fg = tok.Text
 			bd = tok.BorderSelected
 		}
-		// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Border(bd) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		btn := ui.ButtonBase().Key(keyID).
 			Label(label).
 			Style(style.NoShrink(true), style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(bg), style.BorderWidth(1), style.BorderColor(bd))
 		theme.ApplyTactilePress(btn)
 		btn.Children(func() {
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			txt := ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg), style.SingleLine(true))
+			fw := style.Regular
 			if active {
-				// TODO(mygo 1.0): .Bold is an attribute now: put s.Bold(…) in the element's Style, given a signal or a function of the state
-				txt.Bold()
+				fw = style.Bold
 			}
+			ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(fw), style.TextColor(fg), style.SingleLine(true))
 		})
 		btn.OnClick(func() {
 			onClick()
@@ -1592,7 +1788,7 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) components.SettingsC
 		groupTitle = "Google Drive 云端同步"
 	}
 
-	syncBackendItems := []components.SettingsItem{
+	syncBackendItems := []settingsItem{
 		{
 			ID:          "sync-provider",
 			Title:       "同步后端",
@@ -1600,11 +1796,6 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) components.SettingsC
 			Keywords:    []string{"provider", "webdav", "onedrive", "google drive", "后端", "云盘", "网盘"},
 			Stacked:     true,
 			Build: func() {
-				// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Border(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				provTrack := ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Gap(float32(tok.Spacing4)))
 				theme.ApplyRecessedWell(provTrack, tok)
 				provTrack.Children(func() {
@@ -1632,9 +1823,10 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) components.SettingsC
 			Description: "基于单文件清单索引增量同步，避免目录遍历触发限流",
 			Keywords:    []string{"sync", "webdav", "同步", "启用", "多端"},
 			Build: func() {
-				if components.Switch(&s.SyncSettings.Enabled, "启用多端同步", components.SwitchOptions{HideLabel: true}).Changed() {
+				settingsSwitch(s.signalPool(), "sync-enabled", &s.SyncSettings.Enabled, "启用多端同步", func() {
 					s.saveSyncSettings()
-				}
+					s.Invalidate()
+				})
 			},
 		},
 		{
@@ -1643,9 +1835,7 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) components.SettingsC
 			Keywords: []string{"sync", "status", "状态", "同步", "待同步"},
 			Stacked:  true,
 			Build: func() {
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						badgeText := "未启用"
 						tone := components.BadgeNeutral
@@ -1666,13 +1856,12 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) components.SettingsC
 							badgeText = "已就绪"
 							tone = components.BadgeSuccess
 						}
-						kit.Badge(badgeText, components.BadgeOptions{Tone: tone})
+						kit.Badge(badgeText, tone)
 						if strings.TrimSpace(s.SyncState.LastSyncText) != "" {
-							components.Text("上次同步: " + s.SyncState.LastSyncText).
-								FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
+							ui.Text("上次同步: " + s.SyncState.LastSyncText).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 						}
 						if s.SyncState.PendingCount > 0 {
-							kit.Badge(fmt.Sprintf("待同步 %d 项", s.SyncState.PendingCount), components.BadgeOptions{Tone: components.BadgeWarning})
+							kit.Badge(fmt.Sprintf("待同步 %d 项", s.SyncState.PendingCount), components.BadgeWarning)
 						}
 					})
 					if strings.TrimSpace(s.SyncState.ErrorText) != "" {
@@ -1688,74 +1877,70 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) components.SettingsC
 		},
 	}
 
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if provider == SyncProviderWebDAV {
 		syncBackendItems = append(syncBackendItems,
-			components.SettingsItem{
+			settingsItem{
 				ID:          "sync-endpoint",
 				Title:       "服务器地址 (WebDAV)",
 				Description: "支持坚果云、群晖 NAS、Nextcloud 与 Alist；识别坚果云后自动启用防限流保护",
 				Keywords:    []string{"webdav", "url", "endpoint", "nutstore", "坚果云", "群晖", "nextcloud"},
 				Stacked:     true,
 				Build: func() {
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					epSig := s.signalPool().String("sync-endpoint", &s.SyncSettings.Endpoint)
 					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-						prev := s.SyncSettings.Endpoint
 						ui.Box().Key("sync-endpoint-box").Style(style.Width(style.Fill)).Children(func() {
-							components.TextBox(&s.SyncSettings.Endpoint, components.TextBoxOptions{LeadingIcon: lucide.Cloud()}).
-								Label("WebDAV 服务器地址").
-								Placeholder("https://dav.jianguoyun.com/dav/")
+							components.TextBox(epSig, components.TextBoxOptions{
+								Label:       "WebDAV 服务器地址",
+								Placeholder: "https://dav.jianguoyun.com/dav/",
+							}).Style(style.Width(style.Fill)).OnChange(func() {
+								s.SyncSettings.Endpoint = epSig.Peek()
+								s.saveSyncSettings()
+							})
 						})
-						if s.SyncSettings.Endpoint != prev {
-							s.saveSyncSettings()
-						}
-						// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 						if s.SyncSettings.IsNutstore() {
-							// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-								kit.Badge("坚果云自动限流保护 · 单线程并发", components.BadgeOptions{
-									Tone: components.BadgeAccent,
-									Icon: lucide.ShieldCheck(),
-								})
+							ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+								ui.Icon(lucide.ShieldCheck()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.Accent), style.NoShrink(true))
+								kit.Badge("坚果云自动限流保护 · 单线程并发", components.BadgeAccent)
 							})
 						}
 					})
 				},
 			},
-			components.SettingsItem{
+			settingsItem{
 				ID:       "sync-username",
 				Title:    "用户名",
 				Keywords: []string{"username", "account", "账号", "用户名"},
 				Stacked:  true,
 				Build: func() {
-					prev := s.SyncSettings.Username
+					userSig := s.signalPool().String("sync-username", &s.SyncSettings.Username)
 					ui.Box().Key("sync-username-box").Style(style.Width(style.Fill)).Children(func() {
-						components.TextBox(&s.SyncSettings.Username, components.TextBoxOptions{}).
-							Label("WebDAV 用户名").
-							Placeholder("账号邮箱或用户名")
+						components.TextBox(userSig, components.TextBoxOptions{
+							Label:       "WebDAV 用户名",
+							Placeholder: "账号邮箱或用户名",
+						}).Style(style.Width(style.Fill)).OnChange(func() {
+							s.SyncSettings.Username = userSig.Peek()
+							s.saveSyncSettings()
+						})
 					})
-					if s.SyncSettings.Username != prev {
-						s.saveSyncSettings()
-					}
 				},
 			},
-			components.SettingsItem{
+			settingsItem{
 				ID:       "sync-password",
 				Title:    "应用密码",
 				Keywords: []string{"password", "secret", "token", "密码", "应用密码"},
 				Stacked:  true,
 				Build: func() {
-					c := ui.Current()
-					prev := s.SyncSettings.Password
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					pwSig := s.signalPool().String("sync-password", &s.SyncSettings.Password)
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						ui.Box().Key("sync-password-box").Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-							tb := components.TextBox(&s.SyncSettings.Password, components.TextBoxOptions{LeadingIcon: lucide.Lock()}).
-								Label("WebDAV 应用密码").
-								Placeholder("输入 WebDAV 专用应用密码")
-							if !s.syncPasswordVisible {
-								tb.Password()
-							}
+							components.TextBox(pwSig, components.TextBoxOptions{
+								Label:       "WebDAV 应用密码",
+								Placeholder: "输入 WebDAV 专用应用密码",
+								Password:    !s.syncPasswordVisible,
+							}).Style(style.Width(style.Fill)).OnChange(func() {
+								s.SyncSettings.Password = pwSig.Peek()
+								s.saveSyncSettings()
+							})
 						})
 						eyeIcon := lucide.Eye()
 						eyeLabel := "显示密码"
@@ -1763,14 +1948,11 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) components.SettingsC
 							eyeIcon = lucide.EyeOff()
 							eyeLabel = "隐藏密码"
 						}
-						// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-						if components.IconButton(c.Key("sync-password-eye"), eyeIcon, eyeLabel, components.IconButtonCompact).Clicked() {
+						components.IconButton(eyeIcon, eyeLabel, components.ButtonGhost).Key("sync-password-eye").OnClick(func() {
 							s.syncPasswordVisible = !s.syncPasswordVisible
-						}
+							s.Invalidate()
+						})
 					})
-					if s.SyncSettings.Password != prev {
-						s.saveSyncSettings()
-					}
 				},
 			},
 		)
@@ -1782,44 +1964,44 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) components.SettingsC
 			clientIDPlaceholder = "输入 Google OAuth Desktop Client ID"
 		}
 		syncBackendItems = append(syncBackendItems,
-			components.SettingsItem{
+			settingsItem{
 				ID:          "sync-oauth-client-id",
 				Title:       cloudLabel + " OAuth Client ID",
 				Description: "使用 RFC 8628 设备码免回调授权，仅访问应用隔离目录；Token 仅存本机系统钥匙串",
 				Keywords:    []string{"oauth", "client", "onedrive", "google drive", "授权"},
 				Stacked:     true,
 				Build: func() {
-					prev := s.SyncSettings.OAuthClientID
+					cidSig := s.signalPool().String("sync-oauth-cid", &s.SyncSettings.OAuthClientID)
 					ui.Box().Key("sync-oauth-cid-box").Style(style.Width(style.Fill)).Children(func() {
-						components.TextBox(&s.SyncSettings.OAuthClientID, components.TextBoxOptions{LeadingIcon: lucide.KeyRound()}).
-							Label(cloudLabel + " Client ID").
-							Placeholder(clientIDPlaceholder)
+						components.TextBox(cidSig, components.TextBoxOptions{
+							Label:       cloudLabel + " Client ID",
+							Placeholder: clientIDPlaceholder,
+						}).Style(style.Width(style.Fill)).OnChange(func() {
+							s.SyncSettings.OAuthClientID = cidSig.Peek()
+							s.saveSyncSettings()
+						})
 					})
-					if s.SyncSettings.OAuthClientID != prev {
-						s.saveSyncSettings()
-					}
 				},
 			},
-			components.SettingsItem{
+			settingsItem{
 				ID:       "sync-oauth-auth",
 				Title:    cloudLabel + " 账号授权",
 				Keywords: []string{"auth", "login", "onedrive", "google drive", "登录", "授权"},
 				Stacked:  true,
 				Build: func() {
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-						// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 							if s.SyncSettings.OAuthAuthorized {
 								lbl := "已授权 " + cloudLabel
 								if strings.TrimSpace(s.SyncSettings.OAuthAccountHint) != "" {
 									lbl += " · " + s.SyncSettings.OAuthAccountHint
 								}
-								kit.Badge(lbl, components.BadgeOptions{Tone: components.BadgeSuccess, Icon: lucide.ShieldCheck()})
+								ui.Icon(lucide.ShieldCheck()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.Success), style.NoShrink(true))
+								kit.Badge(lbl, components.BadgeSuccess)
 							} else if s.SyncSettings.OAuthPending {
-								kit.Badge("等待浏览器授权确认…", components.BadgeOptions{Tone: components.BadgeAccent})
+								kit.Badge("等待浏览器授权确认…", components.BadgeAccent)
 							} else {
-								kit.Badge("尚未授权", components.BadgeOptions{Tone: components.BadgeNeutral})
+								kit.Badge("尚未授权", components.BadgeNeutral)
 							}
 						})
 						if s.SyncSettings.OAuthPending && strings.TrimSpace(s.SyncSettings.OAuthUserCode) != "" {
@@ -1827,29 +2009,33 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) components.SettingsC
 								firstNonEmptyStr(s.SyncSettings.OAuthVerifyURL, "验证页面"), s.SyncSettings.OAuthUserCode)
 							kit.InlineBanner(tok, lucide.KeyRound(), kit.BannerInfo, msg, "", nil)
 						}
-						// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 							if !s.SyncSettings.OAuthAuthorized {
 								authBtn := components.Button("开始授权登录", components.ButtonPrimary)
 								if s.SyncSettings.OAuthPending {
 									authBtn.Disabled(true)
 								}
-								if authBtn.Clicked() {
+								authBtn.OnClick(func() {
 									s.saveSyncSettings()
 									if s.OnStartCloudOAuth != nil {
 										s.OnStartCloudOAuth(provider)
 									}
-								}
+									s.Invalidate()
+								})
 							} else {
-								if components.Button("重新授权", components.ButtonOutline).Clicked() {
+								components.Button("重新授权", components.ButtonOutline).OnClick(func() {
 									s.saveSyncSettings()
 									if s.OnStartCloudOAuth != nil {
 										s.OnStartCloudOAuth(provider)
 									}
-								}
-								if components.Button("断开连接", components.ButtonGhost).Clicked() && s.OnDisconnectCloudOAuth != nil {
-									s.OnDisconnectCloudOAuth(provider)
-								}
+									s.Invalidate()
+								})
+								components.Button("断开连接", components.ButtonGhost).OnClick(func() {
+									if s.OnDisconnectCloudOAuth != nil {
+										s.OnDisconnectCloudOAuth(provider)
+									}
+									s.Invalidate()
+								})
 							}
 						})
 					})
@@ -1859,80 +2045,75 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) components.SettingsC
 	}
 
 	syncBackendItems = append(syncBackendItems,
-		components.SettingsItem{
+		settingsItem{
 			ID:       "sync-remote-path",
 			Title:    "远端目录路径",
 			Keywords: []string{"remote", "path", "目录", "远端"},
 			Stacked:  true,
 			Build: func() {
-				prev := s.SyncSettings.RemotePath
+				rpSig := s.signalPool().String("sync-remote-path", &s.SyncSettings.RemotePath)
 				ui.Box().Key("sync-remote-path-box").Style(style.Width(style.Fill)).Children(func() {
-					components.TextBox(&s.SyncSettings.RemotePath, components.TextBoxOptions{}).
-						Label("远端同步目录").
-						Placeholder("/AsterLab")
+					components.TextBox(rpSig, components.TextBoxOptions{
+						Label:       "远端同步目录",
+						Placeholder: "/AsterLab",
+					}).Style(style.Width(style.Fill)).OnChange(func() {
+						s.SyncSettings.RemotePath = rpSig.Peek()
+						s.saveSyncSettings()
+					})
 				})
-				if s.SyncSettings.RemotePath != prev {
-					s.saveSyncSettings()
-				}
 			},
 		},
-		components.SettingsItem{
+		settingsItem{
 			ID:       "sync-interval",
 			Title:    "自动同步间隔",
 			Keywords: []string{"interval", "auto", "同步间隔", "频率"},
 			Build: func() {
-				c := ui.Current()
-				opts := []int{0, 1, 5, 15, 30}
-				sel := components.Select(&s.SyncSettings.AutoIntervalMin)
-				sel.Trigger.MinWidth(c.Theme().Space(32)).Shrink(0).Children(func() {
-					components.Text(intervalLabel).SingleLine()
-				})
-				sel.Popup(func(ui.Element) {
-					for _, opt := range opts {
-						opt := opt
-						sel.Item(opt).Children(func() {
-							components.Text(intervalLabels[opt]).SingleLine()
-						})
-					}
-				})
-				if sel.Trigger.Changed() {
-					s.saveSyncSettings()
+				opts := []components.SelectOption[int]{
+					{Value: 0, Label: intervalLabels[0]},
+					{Value: 1, Label: intervalLabels[1]},
+					{Value: 5, Label: intervalLabels[5]},
+					{Value: 15, Label: intervalLabels[15]},
+					{Value: 30, Label: intervalLabels[30]},
 				}
+				settingsSelect(s.SyncSettings.AutoIntervalMin, opts, c.Theme().Space(32), func(v int) {
+					s.SyncSettings.AutoIntervalMin = v
+					s.saveSyncSettings()
+					s.Invalidate()
+				})
 			},
 		},
-		components.SettingsItem{
+		settingsItem{
 			ID:       "sync-actions",
 			Title:    "连接测试与手动同步",
 			Keywords: []string{"test", "sync", "测试连接", "立即同步"},
 			Stacked:  true,
 			Build: func() {
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					if components.Button("测试连接", components.ButtonOutline).Clicked() {
+					components.Button("测试连接", components.ButtonOutline).OnClick(func() {
 						s.saveSyncSettings()
 						if s.OnTestSyncConnection != nil {
 							s.OnTestSyncConnection()
 						}
-					}
+					})
 					syncNowBtn := components.Button("立即同步", components.ButtonPrimary)
 					if s.SyncState.Status == "syncing" {
 						syncNowBtn.Disabled(true)
 					}
-					if syncNowBtn.Clicked() {
+					syncNowBtn.OnClick(func() {
 						s.saveSyncSettings()
 						if s.OnTriggerSyncNow != nil {
 							s.OnTriggerSyncNow()
 						}
-					}
-					if components.Button("保存设置", components.ButtonSecondary).Clicked() {
+					})
+					components.Button("保存设置", components.ButtonSecondary).OnClick(func() {
 						s.saveSyncSettings()
-					}
+					})
 				})
 			},
 		},
 	)
 
-	groups := []components.SettingsGroup{
+	groups := []settingsGroup{
 		{
 			ID:    "sync-webdav",
 			Title: groupTitle,
@@ -1941,7 +2122,7 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) components.SettingsC
 		{
 			ID:    "sync-image-policy",
 			Title: "科学图像双轨同步策略",
-			Items: []components.SettingsItem{
+			Items: []settingsItem{
 				{
 					ID:       "sync-image-policy-banner",
 					Title:    "科学原图零损原则",
@@ -1957,9 +2138,7 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) components.SettingsC
 					Keywords:    []string{"preview_only", "threshold", "always_original", "仅同步预览图", "阈值内拉原图", "始终拉原图"},
 					Stacked:     true,
 					Build: func() {
-						// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-							// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 								for _, opt := range []struct {
 									key   string
@@ -1973,21 +2152,20 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) components.SettingsC
 									renderPillChoice("sync-pol-"+opt.key, opt.label, policyMode == opt.key, func() {
 										s.SyncSettings.ImagePolicy = opt.key
 										s.saveSyncSettings()
+										s.Invalidate()
 									})
 								}
 							})
-							// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 							if policyMode == SyncImagePolicyThreshold {
-								// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-									components.Text("自动拉取原图阈值:").
-										FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).Shrink(0)
+									ui.Text("自动拉取原图阈值:").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 									for _, mb := range []int{1, 2, 5, 10} {
 										mb := mb
 										lbl := fmt.Sprintf("%d MB", mb)
 										renderPillChoice(fmt.Sprintf("sync-thresh-%d", mb), lbl, s.SyncSettings.ImageThresholdMB == mb, func() {
 											s.SyncSettings.ImageThresholdMB = mb
 											s.saveSyncSettings()
+											s.Invalidate()
 										})
 									}
 								})
@@ -2001,9 +2179,9 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) components.SettingsC
 					Description: "蜂窝移动网络下仅拉取轻量预览图，避免流量消耗",
 					Keywords:    []string{"wifi", "cellular", "流量", "原图"},
 					Build: func() {
-						if components.Switch(&s.SyncSettings.WiFiOnlyOriginals, "切换仅 Wi-Fi 自动拉原图", components.SwitchOptions{HideLabel: true}).Changed() {
+						settingsSwitch(s.signalPool(), "sync-wifi-only", &s.SyncSettings.WiFiOnlyOriginals, "切换仅 Wi-Fi 自动拉原图", func() {
 							s.saveSyncSettings()
-						}
+						})
 					},
 				},
 				{
@@ -2014,66 +2192,64 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) components.SettingsC
 					Stacked:     true,
 					Build: func() {
 						label := fmt.Sprintf("本地原图缓存 %.1f MB · 一键释放", s.SyncState.LocalOriginalsCacheMB)
-						if components.Button(label, components.ButtonSecondary).Clicked() && s.OnClearOriginalsCache != nil {
-							s.OnClearOriginalsCache()
-						}
+						components.Button(label, components.ButtonSecondary).OnClick(func() {
+							if s.OnClearOriginalsCache != nil {
+								s.OnClearOriginalsCache()
+							}
+						})
 					},
 				},
 			},
 		},
 	}
 
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if len(s.SyncConflicts) > 0 {
-		conflictItems := make([]components.SettingsItem, 0, len(s.SyncConflicts))
+		conflictItems := make([]settingsItem, 0, len(s.SyncConflicts))
 		for idx, cf := range s.SyncConflicts {
 			idx := idx
 			cf := cf
-			conflictItems = append(conflictItems, components.SettingsItem{
+			conflictItems = append(conflictItems, settingsItem{
 				ID:       fmt.Sprintf("sync-conflict-%d", idx),
 				Title:    cf.RelPath,
 				Keywords: []string{"conflict", "冲突", cf.RelPath, cf.ConflictPath},
 				Stacked:  true,
 				Build: func() {
-					// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Background(tok.WarningBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Border(tok.Warning) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Column().Key(fmt.Sprintf("sync-conflict-row-%d", idx)).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.WarningBg), style.BorderWidth(1), style.BorderColor(tok.Warning), style.Gap(float32(tok.Spacing8))).Children(func() {
-						// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-							components.Text("冲突副本: " + cf.ConflictPath).
-								FontSize(float32(tok.TextMeta)).TextColor(tok.WarningText).SingleLine().Ellipsis("…")
+							ui.Text("冲突副本: " + cf.ConflictPath).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.WarningText), style.SingleLine(true), style.Ellipsis("…"))
 							if strings.TrimSpace(cf.DetectedAt) != "" {
-								components.Text("检测时间: " + cf.DetectedAt).
-									FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
+								ui.Text("检测时间: " + cf.DetectedAt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 							}
 						})
-						// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-							if components.Button("保留本地", components.ButtonSecondary).Clicked() && s.OnResolveSyncConflict != nil {
-								s.OnResolveSyncConflict(cf.RelPath, cf.ConflictPath, "keep_local")
-							}
-							if components.Button("采用远端", components.ButtonOutline).Clicked() && s.OnResolveSyncConflict != nil {
-								s.OnResolveSyncConflict(cf.RelPath, cf.ConflictPath, "use_remote")
-							}
-							if components.Button("打开副本", components.ButtonGhost).Clicked() && s.OnResolveSyncConflict != nil {
-								s.OnResolveSyncConflict(cf.RelPath, cf.ConflictPath, "open_copy")
-							}
+							components.Button("保留本地", components.ButtonSecondary).OnClick(func() {
+								if s.OnResolveSyncConflict != nil {
+									s.OnResolveSyncConflict(cf.RelPath, cf.ConflictPath, "keep_local")
+								}
+							})
+							components.Button("采用远端", components.ButtonOutline).OnClick(func() {
+								if s.OnResolveSyncConflict != nil {
+									s.OnResolveSyncConflict(cf.RelPath, cf.ConflictPath, "use_remote")
+								}
+							})
+							components.Button("打开副本", components.ButtonGhost).OnClick(func() {
+								if s.OnResolveSyncConflict != nil {
+									s.OnResolveSyncConflict(cf.RelPath, cf.ConflictPath, "open_copy")
+								}
+							})
 						})
 					})
 				},
 			})
 		}
-		groups = append(groups, components.SettingsGroup{
+		groups = append(groups, settingsGroup{
 			ID:    "sync-conflicts",
 			Title: "冲突副本处理",
 			Items: conflictItems,
 		})
 	}
 
-	return components.SettingsCategory{
+	return settingsCategory{
 		ID:      "sync",
 		Title:   "多端同步",
 		Section: "工作区",

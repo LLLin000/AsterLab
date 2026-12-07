@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"github.com/LLLin000/asterui/components"
 
 	"asterlab-mygo-prototype/internal/vault"
 )
@@ -16,17 +16,17 @@ func fingerDragSteps(tt *ui.Tester, x0, y0, x1, y1 float32, steps int) {
 	if steps < 4 {
 		steps = 4
 	}
-	tt.FingerDown(x0, y0)
+	tt.FingerDown(ui.Point{X: x0, Y: y0})
 	tt.Frame()
 	for i := 1; i <= steps; i++ {
 		f := float32(i) / float32(steps)
 		x := x0 + (x1-x0)*f
 		y := y0 + (y1-y0)*f
-		tt.FingerMove(x, y)
+		tt.FingerMove(ui.Point{X: x, Y: y})
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	tt.FingerUp(x1, y1)
+	tt.FingerUp(ui.Point{X: x1, Y: y1})
 	tt.Frame()
 }
 
@@ -391,5 +391,5 @@ func TestMobileVaultLauncherErrorRetentionAndCloudSyncCTA(t *testing.T) {
 		t.Fatalf("expected transition from launcher to sync settings, launcher=%v settings=%v cat=%q",
 			s.VaultLauncherOpen, s.VaultSettingsOpen, s.SettingsView.Category)
 	}
-	_ = components.SettingsState{}
+	_ = SettingsState{}
 }

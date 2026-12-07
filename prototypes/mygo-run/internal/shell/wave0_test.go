@@ -38,7 +38,7 @@ func TestHotkeySpecParser(t *testing.T) {
 func TestInitialBoolPreferencesNotOverwritten(t *testing.T) {
 	s := &Shell{}
 	s.SetInitialThemeLook(theme.PresetZinc, false)
-	s.SyncThemeLook(nil)
+	s.SyncThemeLook()
 	if s.LiquidGlass {
 		t.Fatalf("expected explicitly saved LiquidGlass=false to survive SyncThemeLook")
 	}
@@ -64,7 +64,7 @@ func TestAccessibilityPrefsScaleAndReduceMotion(t *testing.T) {
 
 	s := &Shell{TextScale: 1.25, ReduceMotion: true}
 	s.SetInitialThemeLook(theme.PresetObsidian, true)
-	tok := s.SyncThemeLook(nil)
+	tok := s.SyncThemeLook()
 	if tok.TextBody <= 15 {
 		t.Fatalf("expected TextScale=1.25 to enlarge TextBody (>15), got %d", tok.TextBody)
 	}
@@ -77,7 +77,7 @@ func TestAccessibilityPrefsScaleAndReduceMotion(t *testing.T) {
 
 	s.TextScale = 0
 	s.ReduceMotion = false
-	tok2 := s.SyncThemeLook(nil)
+	tok2 := s.SyncThemeLook()
 	if tok2.TextBody != 15 {
 		t.Fatalf("expected default TextBody=15 after reset, got %d", tok2.TextBody)
 	}

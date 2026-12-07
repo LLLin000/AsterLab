@@ -177,8 +177,8 @@ func TestTabBarPlusDoubleClickAndShortcuts(t *testing.T) {
 	tt.Frame()
 	if blankBox, ok := tt.Find("tab-bar-blank-" + s.ActivePaneID); ok && blankBox.W > 4 {
 		cx, cy := blankBox.X+blankBox.W/2, blankBox.Y+blankBox.H/2
-		tt.ClickAt(cx, cy)
-		tt.ClickAt(cx, cy)
+		tt.ClickAt(ui.Point{X: cx, Y: cy})
+		tt.ClickAt(ui.Point{X: cx, Y: cy})
 		tt.Frame()
 		if s.ActiveTab().Kind != TabHome {
 			t.Fatalf("expected blank tab-bar double-click to focus TabHome, got %+v", s.ActiveTab())

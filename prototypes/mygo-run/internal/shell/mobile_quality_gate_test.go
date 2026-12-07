@@ -316,7 +316,7 @@ func TestMobileLabReadOnlyNoCursorAndFormatCommands(t *testing.T) {
 		t.Fatalf("expected live editor element")
 	}
 	// Tap to focus prose, then run format commands via InputCommand (same dispatch path as UIEditMenuInteraction).
-	tt.ClickAt(r.X+42, r.Y+14)
+	tt.ClickAt(ui.Point{X: r.X + 42, Y: r.Y + 14})
 	tt.Frame()
 	tt.Command("selectAll")
 	tt.Frame()
@@ -358,7 +358,7 @@ func TestMobileScrollFrameBudgetGate(t *testing.T) {
 			dy = 24
 		}
 		start := time.Now()
-		tt.Wheel(200, 420, 0, dy)
+		tt.Wheel(ui.Point{X: 200, Y: 420}, 0, dy, false, 0)
 		tt.Frame()
 		durations = append(durations, time.Since(start))
 	}

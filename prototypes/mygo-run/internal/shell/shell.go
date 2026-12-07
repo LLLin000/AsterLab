@@ -299,7 +299,7 @@ type Shell struct {
 	rescheduleTime           string
 	OnInspectDesign          func(designID string)
 	OnImport                 func()
-	Content                  func(*ui.Context)
+	Content                  func()
 
 	// Peer split-tree state
 	RootPane     *PaneNode

@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func render(region func(*ui.Context), w, h int) *ui.Tester {
+func render(region func(), w, h int) *ui.Tester {
 	return ui.NewTester(func() {
 		c := ui.Current()
 		c.SetTheme(theme.LightTheme())

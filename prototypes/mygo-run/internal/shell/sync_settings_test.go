@@ -6,13 +6,13 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"github.com/LLLin000/asterui/components"
 
 	"asterlab-mygo-prototype/internal/syncengine"
 	"asterlab-mygo-prototype/internal/theme"
 )
 
-func renderThemeViewport(region func(*ui.Context), dark bool, w, h int) *ui.Tester {
+func renderThemeViewport(region func(), dark bool, w, h int) *ui.Tester {
 	return ui.NewTester(func() {
 		c := ui.Current()
 		if dark {
@@ -42,7 +42,7 @@ func scrollSettingsUntilFound(tt *ui.Tester, text string, w, h int) bool {
 			}
 			prevY = r.Y
 		}
-		tt.Scroll(cx, cy, 0, 140)
+		tt.Scroll(ui.Point{X: cx, Y: cy}, 0, 140)
 		tt.Frame()
 	}
 	return false
@@ -65,7 +65,7 @@ func TestSyncSettingsCategoryWebDAVAndNutstoreBadge(t *testing.T) {
 				TodayDate:          "2026-11-26",
 				ForceMobilePreview: tc.w < 680,
 				VaultSettingsOpen:  true,
-				SettingsView:       components.SettingsState{Category: "sync"},
+				SettingsView:       SettingsState{Category: "sync"},
 				SyncSettings: SyncSettings{
 					Enabled:          true,
 					Endpoint:         "https://dav.jianguoyun.com/dav/",
@@ -141,7 +141,7 @@ func TestSyncImageThresholdPolicyAndCacheClear(t *testing.T) {
 	s := &Shell{
 		TodayDate:         "2026-11-26",
 		VaultSettingsOpen: true,
-		SettingsView:      components.SettingsState{Category: "sync"},
+		SettingsView:      SettingsState{Category: "sync"},
 		SyncSettings: SyncSettings{
 			Enabled:           true,
 			Endpoint:          "https://nas.lab.local/dav/",
@@ -260,7 +260,7 @@ func TestSyncConflictResolutionAndZipBackupRestore(t *testing.T) {
 	s := &Shell{
 		TodayDate:         "2026-11-26",
 		VaultSettingsOpen: true,
-		SettingsView:      components.SettingsState{Category: "sync"},
+		SettingsView:      SettingsState{Category: "sync"},
 		SyncConflicts: []SyncConflictItem{
 			{
 				RelPath:      "肿瘤耐药/wb_blot.asterml",

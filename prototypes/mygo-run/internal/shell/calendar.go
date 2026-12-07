@@ -11,7 +11,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
-	"github.com/oneo-me/onevra/source/components"
+	"github.com/LLLin000/asterui/components"
 	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/schedule"
@@ -36,7 +36,7 @@ func StageLabel(stage ExperimentStage) string {
 	}
 }
 
-func stageTone(stage ExperimentStage) components.BadgeTone {
+func stageTone(stage ExperimentStage) components.BadgeVariant {
 	switch stage {
 	case StageDraft:
 		return components.BadgeWarning
@@ -267,15 +267,13 @@ func (s *Shell) calendarHomeView() {
 		}
 	}
 
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-	_, winH := c.Size()
+	winH := c.Size().Get().Height
 	compactV := winH > 0 && winH < 720
 	mobileMode := s.IsMobileLayout()
 	if s.CalendarMode < 0 || s.CalendarMode > 1 {
 		s.CalendarMode = 0
 	}
 
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if mobileMode {
 		sc := ui.ScrollView().Key("cal-mobile-scroll").Style(style.Width(style.Fill), style.Height(style.Fill)).
 			TrackScroll(s.MobileContentScrollState()).
@@ -315,29 +313,19 @@ func (s *Shell) calendarHomeBody(
 		padH = float32(tok.Spacing8)
 		padB = s.MobileBottomReserve() + float32(tok.Spacing8)
 	}
-	// TODO(mygo 1.0): .Padding(padTop) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	col := ui.Column().Style(style.Width(style.Fill), style.Padding(padTop, padH, padB, padH), style.Gap(float32(tok.Spacing16)))
 	if !mobileMode {
-		// TODO(mygo 1.0): .FillHeight is an attribute now: put s.FillHeight(…) in the element's Style, given a signal or a function of the state
-		col.FillHeight()
+		col.Style(style.Height(style.Fill))
 	}
 	col.Children(func() {
 		if len(allExps) == 0 {
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Icon(lucide.CalendarDays()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(style.TextColor(tok.Accent))
+				ui.Icon(lucide.CalendarDays()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
 				hint := "双击任意日期格新建实验，或从左侧文件树创建项目文件夹分类整理 .asterml 文件。"
 				if mobileMode {
 					hint = "点按「+ 新建」或「+ 安排」记录实验，从左边缘向右滑展开实验库。"
 				}
-				components.Text(hint).
-					FontSize(float32(tok.TextData)).TextColor(tok.TextMuted).Grow(1).MinWidth(0)
+				ui.Text(hint).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0))
 			})
 		}
 		if mobileMode {
@@ -347,27 +335,21 @@ func (s *Shell) calendarHomeBody(
 			// UI-16: Left & Right tracks share equal Grow(1) so the center "月 | 周" segmented control
 			// stays mathematically fixed in position regardless of date title width.
 			// UI-17: Week date range renders as a smaller muted subtitle next to the bold year-month title.
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
 				// Left track (Grow 1): Period heading + prev/today/next controls
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(style.Align(style.Baseline), style.Gap(float32(tok.Spacing8))).Children(func() {
-						components.Text(cursor.Format("2006 年 01 月")).FontSize(float32(tok.TextPage)).Bold().
-							TextColor(tok.Text).FontFeatures("tnum").SingleLine()
+						ui.Text(cursor.Format("2006 年 01 月")).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
 						if s.CalendarMode == 1 {
 							wStart := cursor.AddDate(0, 0, -weekdayMondayIndex(cursor.Weekday()))
 							wEnd := wStart.AddDate(0, 0, 6)
 							rangeLbl := fmt.Sprintf("%s – %s", wStart.Format("01/02"), wEnd.Format("01/02"))
-							components.Text(rangeLbl).FontSize(float32(tok.TextData)).
-								TextColor(tok.TextMuted).FontFeatures("tnum").SingleLine()
+							ui.Text(rangeLbl).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 						}
 					})
 
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)), style.NoShrink(true)).Children(func() {
-						if components.IconButton(lucide.ChevronLeft(), "上一时段", components.IconButtonCompact).Clicked() {
+						components.IconButton(lucide.ChevronLeft(), "上一时段", components.ButtonGhost).OnClick(func() {
 							s.calAnimDir = -1
 							s.DayPopoverOpen = false
 							if s.CalendarMode == 0 {
@@ -376,8 +358,9 @@ func (s *Shell) calendarHomeBody(
 								cursor = cursor.AddDate(0, 0, -7)
 							}
 							s.CalendarCursor = cursor.Format("2006-01-02")
-						}
-						if components.Button("今天", components.ButtonOutline).Clicked() {
+							s.Invalidate()
+						})
+						components.Button("今天", components.ButtonOutline).OnClick(func() {
 							s.calAnimDir = 0
 							s.SelectedDate = todayYMD
 							s.CalendarCursor = todayYMD
@@ -385,8 +368,9 @@ func (s *Shell) calendarHomeBody(
 							s.DayPopoverOpen = true
 							selDateYMD = todayYMD
 							cursor = today
-						}
-						if components.IconButton(lucide.ChevronRight(), "下一时段", components.IconButtonCompact).Clicked() {
+							s.Invalidate()
+						})
+						components.IconButton(lucide.ChevronRight(), "下一时段", components.ButtonGhost).OnClick(func() {
 							s.calAnimDir = 1
 							s.DayPopoverOpen = false
 							if s.CalendarMode == 0 {
@@ -395,45 +379,60 @@ func (s *Shell) calendarHomeBody(
 								cursor = cursor.AddDate(0, 0, 7)
 							}
 							s.CalendarCursor = cursor.Format("2006-01-02")
-						}
+							s.Invalidate()
+						})
 					})
 				})
 
 				// Center pinned track (Shrink 0): Month / Week segmented switcher
 				ui.Row().Style(style.NoShrink(true), style.Align(style.Center)).Children(func() {
-					modeTab := s.CalendarMode
-					components.Tabs(&modeTab, components.TabsSegmented, "月", "周")
-					if modeTab != s.CalendarMode {
-						s.DayPopoverOpen = false
-						s.CalendarMode = modeTab
-					}
+					modeSig := ui.NewSignal(s.CalendarMode)
+					ui.Effect(func() {
+						v := modeSig.Get()
+						if v != s.CalendarMode {
+							s.DayPopoverOpen = false
+							s.CalendarMode = v
+							s.Invalidate()
+						}
+					})
+					components.Segmented(modeSig, "月", "周")
 				})
 
 				// Right track (Grow 1): Search + Primary CTA + More menu
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.End), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep s.Query in a *ui.Signal and pass it
-					// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 3) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.TextInput(&s.Query).Placeholder("搜索实验…").Style(style.Width(float32(tok.Spacing48) * 3))
+					qSig := s.signalPool().String("cal-query", &s.Query)
+					components.TextBox(qSig, components.TextBoxOptions{Placeholder: "搜索实验…"}).Style(style.Width(float32(tok.Spacing48)*3)).OnChange(func() {
+						s.Query = qSig.Peek()
+						s.Invalidate()
+					})
 					if s.OnCreateForDate != nil || s.OnCreate != nil {
-						if components.Button("＋ 加入新实验", components.ButtonPrimary).Clicked() {
+						components.Button("＋ 加入新实验", components.ButtonPrimary).OnClick(func() {
 							s.triggerCreateForDate(selDateYMD)
-						}
+							s.Invalidate()
+						})
 					}
 					if s.OnOpenTemplatePicker != nil || s.OnImport != nil || s.OnCreateReagentForDate != nil || s.OnCreateAnimalForDate != nil {
-						moreBtn := components.IconButton(lucide.Ellipsis(), "更多创建方式", components.IconButtonCompact)
+						moreBtn := components.IconButton(lucide.Ellipsis(), "更多创建方式", components.ButtonGhost)
 						s.shellMenuButton(moreBtn, func(m *shellMenu) {
-							if s.OnOpenTemplatePicker != nil && m.Item("从模板创建实验…").Chosen() {
-								s.OnOpenTemplatePicker(selDateYMD)
+							if s.OnOpenTemplatePicker != nil {
+								m.Item("从模板创建实验…").OnClick(func() {
+									s.OnOpenTemplatePicker(selDateYMD)
+								})
 							}
-							if s.OnCreateReagentForDate != nil && m.Item("登记试剂购入…").Chosen() {
-								s.OnCreateReagentForDate(selDateYMD)
+							if s.OnCreateReagentForDate != nil {
+								m.Item("登记试剂购入…").OnClick(func() {
+									s.OnCreateReagentForDate(selDateYMD)
+								})
 							}
-							if s.OnCreateAnimalForDate != nil && m.Item("登记动物入栏 / 收样…").Chosen() {
-								s.OnCreateAnimalForDate(selDateYMD)
+							if s.OnCreateAnimalForDate != nil {
+								m.Item("登记动物入栏 / 收样…").OnClick(func() {
+									s.OnCreateAnimalForDate(selDateYMD)
+								})
 							}
-							if s.OnImport != nil && m.Item("导入 .asterml 文件…").Chosen() {
-								s.OnImport()
+							if s.OnImport != nil {
+								m.Item("导入 .asterml 文件…").OnClick(func() {
+									s.OnImport()
+								})
 							}
 						})
 					}
@@ -451,42 +450,42 @@ func (s *Shell) calendarHomeBody(
 				animalEvCnt++
 			}
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(s.CalendarEvents) > 0 || len(allExps) > 0 {
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("日历图层：").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.SingleLine(true))
 				allOn := s.CalendarDomainFilter.ShowExperiment && s.CalendarDomainFilter.ShowReagent && s.CalendarDomainFilter.ShowVivarium
 				allVar := components.ButtonGhost
 				if allOn {
-					allVar = components.ButtonToolbar
+					allVar = components.ButtonSecondary
 				}
-				if components.Button("全部三域", allVar).Clicked() {
+				components.Button("全部三域", allVar).OnClick(func() {
 					s.CalendarDomainFilter = schedule.DefaultFilter()
-				}
+					s.Invalidate()
+				})
 				expVar := components.ButtonGhost
 				if s.CalendarDomainFilter.ShowExperiment {
-					expVar = components.ButtonToolbar
+					expVar = components.ButtonSecondary
 				}
-				if components.Button(fmt.Sprintf("实验 (%d)", len(allExps)), expVar).FontFeatures("tnum").Clicked() {
+				components.Button(fmt.Sprintf("实验 (%d)", len(allExps)), expVar).Style(style.FontFeatures("tnum")).OnClick(func() {
 					s.CalendarDomainFilter.ShowExperiment = !s.CalendarDomainFilter.ShowExperiment
-				}
+					s.Invalidate()
+				})
 				rgVar := components.ButtonGhost
 				if s.CalendarDomainFilter.ShowReagent {
-					rgVar = components.ButtonToolbar
+					rgVar = components.ButtonSecondary
 				}
-				if components.Button(fmt.Sprintf("试剂效期与采购 (%d)", reagentEvCnt), rgVar).FontFeatures("tnum").Clicked() {
+				components.Button(fmt.Sprintf("试剂效期与采购 (%d)", reagentEvCnt), rgVar).Style(style.FontFeatures("tnum")).OnClick(func() {
 					s.CalendarDomainFilter.ShowReagent = !s.CalendarDomainFilter.ShowReagent
-				}
+					s.Invalidate()
+				})
 				anVar := components.ButtonGhost
 				if s.CalendarDomainFilter.ShowVivarium {
-					anVar = components.ButtonToolbar
+					anVar = components.ButtonSecondary
 				}
-				if components.Button(fmt.Sprintf("动物入栏与收样 (%d)", animalEvCnt), anVar).FontFeatures("tnum").Clicked() {
+				components.Button(fmt.Sprintf("动物入栏与收样 (%d)", animalEvCnt), anVar).Style(style.FontFeatures("tnum")).OnClick(func() {
 					s.CalendarDomainFilter.ShowVivarium = !s.CalendarDomainFilter.ShowVivarium
-				}
+					s.Invalidate()
+				})
 			})
 		}
 
@@ -511,16 +510,12 @@ func (s *Shell) calendarHomeBody(
 }
 
 func (s *Shell) renderMobileCalendarToolbar(tok theme.Tokens, cursor *time.Time, today time.Time, todayYMD string, selDateYMD *string) {
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			components.Text(cursor.Format("2006 年 01 月")).FontSize(float32(tok.TextSection)).Bold().
-				TextColor(tok.Text).FontFeatures("tnum").SingleLine().Grow(1).MinWidth(0)
+			ui.Text(cursor.Format("2006 年 01 月")).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)), style.NoShrink(true)).Children(func() {
-				if components.IconButton(lucide.ChevronLeft(), "上一时段", components.IconButtonCompact).Clicked() {
+				components.IconButton(lucide.ChevronLeft(), "上一时段", components.ButtonGhost).OnClick(func() {
 					s.calAnimDir = -1
 					s.DayPopoverOpen = false
 					if s.CalendarMode == 0 {
@@ -529,16 +524,18 @@ func (s *Shell) renderMobileCalendarToolbar(tok theme.Tokens, cursor *time.Time,
 						*cursor = cursor.AddDate(0, 0, -7)
 					}
 					s.CalendarCursor = cursor.Format("2006-01-02")
-				}
-				if components.Button("今天", components.ButtonOutline).Clicked() {
+					s.Invalidate()
+				})
+				components.Button("今天", components.ButtonOutline).OnClick(func() {
 					s.calAnimDir = 0
 					s.SelectedDate = todayYMD
 					s.CalendarCursor = todayYMD
 					s.DayPopoverOpen = false
 					*selDateYMD = todayYMD
 					*cursor = today
-				}
-				if components.IconButton(lucide.ChevronRight(), "下一时段", components.IconButtonCompact).Clicked() {
+					s.Invalidate()
+				})
+				components.IconButton(lucide.ChevronRight(), "下一时段", components.ButtonGhost).OnClick(func() {
 					s.calAnimDir = 1
 					s.DayPopoverOpen = false
 					if s.CalendarMode == 0 {
@@ -547,38 +544,51 @@ func (s *Shell) renderMobileCalendarToolbar(tok theme.Tokens, cursor *time.Time,
 						*cursor = cursor.AddDate(0, 0, 7)
 					}
 					s.CalendarCursor = cursor.Format("2006-01-02")
-				}
+					s.Invalidate()
+				})
 			})
 		})
 
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			modeTab := s.CalendarMode
-			components.Tabs(&modeTab, components.TabsSegmented, "月", "日程")
-			if modeTab != s.CalendarMode {
-				s.DayPopoverOpen = false
-				s.CalendarMode = modeTab
-			}
+			modeSig := ui.NewSignal(s.CalendarMode)
+			ui.Effect(func() {
+				v := modeSig.Get()
+				if v != s.CalendarMode {
+					s.DayPopoverOpen = false
+					s.CalendarMode = v
+					s.Invalidate()
+				}
+			})
+			components.Segmented(modeSig, "月", "日程")
 			ui.Spacer()
 			if s.OnCreateForDate != nil || s.OnCreate != nil {
-				if components.Button("＋ 新建", components.ButtonPrimary).Clicked() {
+				components.Button("＋ 新建", components.ButtonPrimary).OnClick(func() {
 					s.triggerCreateForDate(*selDateYMD)
-				}
+					s.Invalidate()
+				})
 			}
 			if s.OnOpenTemplatePicker != nil || s.OnImport != nil || s.OnCreateReagentForDate != nil || s.OnCreateAnimalForDate != nil {
-				moreBtn := components.IconButton(lucide.Ellipsis(), "更多创建方式", components.IconButtonCompact)
+				moreBtn := components.IconButton(lucide.Ellipsis(), "更多创建方式", components.ButtonGhost)
 				s.shellMenuButton(moreBtn, func(m *shellMenu) {
-					if s.OnOpenTemplatePicker != nil && m.Item("从模板创建实验…").Chosen() {
-						s.OnOpenTemplatePicker(*selDateYMD)
+					if s.OnOpenTemplatePicker != nil {
+						m.Item("从模板创建实验…").OnClick(func() {
+							s.OnOpenTemplatePicker(*selDateYMD)
+						})
 					}
-					if s.OnCreateReagentForDate != nil && m.Item("登记试剂购入…").Chosen() {
-						s.OnCreateReagentForDate(*selDateYMD)
+					if s.OnCreateReagentForDate != nil {
+						m.Item("登记试剂购入…").OnClick(func() {
+							s.OnCreateReagentForDate(*selDateYMD)
+						})
 					}
-					if s.OnCreateAnimalForDate != nil && m.Item("登记动物入栏 / 收样…").Chosen() {
-						s.OnCreateAnimalForDate(*selDateYMD)
+					if s.OnCreateAnimalForDate != nil {
+						m.Item("登记动物入栏 / 收样…").OnClick(func() {
+							s.OnCreateAnimalForDate(*selDateYMD)
+						})
 					}
-					if s.OnImport != nil && m.Item("导入 .asterml 文件…").Chosen() {
-						s.OnImport()
+					if s.OnImport != nil {
+						m.Item("导入 .asterml 文件…").OnClick(func() {
+							s.OnImport()
+						})
 					}
 				})
 			}
@@ -601,9 +611,9 @@ func (s *Shell) renderMobileAgendaView(
 		extra.calAgendaInited = true
 		extra.calAgenda3Day = true
 	}
-	if !extra.calStripInited {
+	if !extra.calStripInited || extra.calStripPage == nil {
 		extra.calStripInited = true
-		extra.calStripPage = mobile.PageState{Page: 1}
+		extra.calStripPage = ui.NewSignal(1)
 	}
 
 	selDate, err := time.Parse("2006-01-02", selDateYMD)
@@ -612,19 +622,27 @@ func (s *Shell) renderMobileAgendaView(
 		selDateYMD = selDate.Format("2006-01-02")
 	}
 
+	ui.Effect(func() {
+		p := extra.calStripPage.Get()
+		if p != 1 {
+			delta := (p - 1) * 7
+			nextCursor := cursor.AddDate(0, 0, delta)
+			nextSel := selDate.AddDate(0, 0, delta)
+			s.CalendarCursor = nextCursor.Format("2006-01-02")
+			s.SelectedDate = nextSel.Format("2006-01-02")
+			extra.calStripPage.Set(1)
+			mygo.Haptics.Selection()
+			s.Invalidate()
+		}
+	})
+
 	// 1. Swipeable Horizontal 7-Day Date Strip (Page 0 = prev week, Page 1 = current week, Page 2 = next week)
 	stripH := float32(tok.Spacing48) + float32(tok.Spacing16)
-	// TODO(mygo 1.0): .Height(stripH) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Box().Key("mb-cal-strip-wrap").Style(style.Width(style.Fill), style.Height(stripH), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Overflow(style.Clip)).Children(func() {
-		mobile.PageView(&extra.calStripPage, 3, func(pageIdx int) {
+		mobile.PageView(extra.calStripPage, 3, func(pageIdx int) {
 			weekShift := (pageIdx - 1) * 7
 			anchor := cursor.AddDate(0, 0, weekShift)
 			wStart := anchor.AddDate(0, 0, -weekdayMondayIndex(anchor.Weekday()))
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Padding(float32(tok.Spacing4)), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
 				for i := 0; i < 7; i++ {
 					day := wStart.AddDate(0, 0, i)
@@ -654,17 +672,12 @@ func (s *Shell) renderMobileAgendaView(
 						numCol = tok.Accent
 					}
 
-					// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					cell := ui.ButtonBase().Key("mb-strip-day-"+ymd).Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.Radius(float32(tok.ControlRadius)), style.Background(bg), style.BorderWidth(borderW), style.BorderColor(borderCol), style.Align(style.Center), style.Justify(style.Center)).Label("日期 " + ymd)
 					theme.ApplyTactilePress(cell)
 					cell.Children(func() {
-						// TODO(mygo 1.0): .Gap(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Column().Style(style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-							components.Text("周" + weekdayCNShort(day.Weekday())).
-								FontSize(float32(tok.TextMeta) * 0.85).TextColor(wdCol).SingleLine()
-							components.Text(fmt.Sprintf("%d", day.Day())).
-								FontSize(float32(tok.TextBody)).Bold().TextColor(numCol).
-								FontFeatures("tnum").SingleLine()
+							ui.Text("周"+weekdayCNShort(day.Weekday())).Style(style.FontSize(float32(tok.TextMeta)*0.85), style.TextColor(wdCol), style.SingleLine(true))
+							ui.Text(fmt.Sprintf("%d", day.Day())).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(numCol), style.FontFeatures("tnum"), style.SingleLine(true))
 							dotCol := style.Transparent
 							if hasItems {
 								dotCol = tok.Accent
@@ -672,33 +685,19 @@ func (s *Shell) renderMobileAgendaView(
 									dotCol = tok.AccentText
 								}
 							}
-							// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Box().Size(float32(tok.Spacing4), float32(tok.Spacing4)).
-								Style(style.Radius(float32(tok.ControlRadius)), style.Background(dotCol))
+							ui.Box().Style(style.Width(float32(tok.Spacing4)), style.Height(float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(dotCol))
 						})
 					})
-					// TODO(mygo 1.0): this handler changes s.SelectedDate, s.CalendarCursor, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 					cell.OnClick(func() {
 						mygo.Haptics.Selection()
 						s.SelectedDate = ymd
 						s.CalendarCursor = ymd
+						s.Invalidate()
 					})
 				}
 			})
-		}).Fill()
+		}).Style(style.Width(style.Fill), style.Height(style.Fill))
 	})
-
-	if extra.calStripPage.Page != 1 {
-		delta := (extra.calStripPage.Page - 1) * 7
-		nextCursor := cursor.AddDate(0, 0, delta)
-		nextSel := selDate.AddDate(0, 0, delta)
-		s.CalendarCursor = nextCursor.Format("2006-01-02")
-		s.SelectedDate = nextSel.Format("2006-01-02")
-		extra.calStripPage.Page = 1
-		mygo.Haptics.Selection()
-		selDate = nextSel
-		selDateYMD = s.SelectedDate
-	}
 
 	// 2. 3-Day / Single-Day Mode Toggle & Range Header
 	spanDays := 1
@@ -712,19 +711,21 @@ func (s *Shell) renderMobileAgendaView(
 	if !extra.calAgenda3Day {
 		agendaTab = 1
 	}
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-		components.Text(rangeText).FontSize(float32(tok.TextData)).Bold().
-			TextColor(tok.Text).FontFeatures("tnum").SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		components.Tabs(&agendaTab, components.TabsSegmented, "3日", "单日")
-		if (agendaTab == 0) != extra.calAgenda3Day {
-			extra.calAgenda3Day = (agendaTab == 0)
-			mygo.Haptics.Selection()
-		}
+		ui.Text(rangeText).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+		agSig := ui.NewSignal(agendaTab)
+		ui.Effect(func() {
+			v := agSig.Get()
+			if (v == 0) != extra.calAgenda3Day {
+				extra.calAgenda3Day = (v == 0)
+				mygo.Haptics.Selection()
+				s.Invalidate()
+			}
+		})
+		components.Segmented(agSig, "3日", "单日")
 	})
 
 	// 3. 3-Day / Day Agenda Flow Cards
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Key("mb-agenda-cards").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing12))).Children(func() {
 		for i := 0; i < spanDays; i++ {
 			day := selDate.AddDate(0, 0, i)
@@ -741,31 +742,26 @@ func (s *Shell) renderMobileAgendaView(
 			if isToday {
 				cardBorder = tok.Accent.Alpha(0.55)
 			}
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(cardBorder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Key("mb-ag-day-"+ymd).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(cardBorder), style.Gap(float32(tok.Spacing8))).Children(func() {
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					dayLbl := fmt.Sprintf("%d月%d日 · 周%s", day.Month(), day.Day(), weekdayCNShort(day.Weekday()))
-					components.Text(dayLbl).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).FontFeatures("tnum")
+					ui.Text(dayLbl).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"))
 					if isToday {
-						kit.Badge("今天", components.BadgeOptions{Tone: components.BadgeAccent})
+						kit.Badge("今天", components.BadgeAccent)
 					}
 					if totalCnt > 0 {
-						kit.Badge(fmt.Sprintf("%d 项", totalCnt), components.BadgeOptions{Tone: components.BadgeNeutral})
+						kit.Badge(fmt.Sprintf("%d 项", totalCnt), components.BadgeNeutral)
 					}
 					ui.Spacer()
-					if components.Button("+ 安排", components.ButtonGhost).Clicked() {
+					components.Button("+ 安排", components.ButtonGhost).OnClick(func() {
 						s.SelectedDate = ymd
 						s.triggerCreateForDate(ymd)
-					}
+						s.Invalidate()
+					})
 				})
 
 				if totalCnt == 0 {
-					components.Text("暂无排期事项").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+					ui.Text("暂无排期事项").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 					return
 				}
 
@@ -796,31 +792,16 @@ func (s *Shell) renderMobileAgendaExperimentCard(tok theme.Tokens, exp Experimen
 	if rowH < 48 {
 		rowH = 48
 	}
-	// TODO(mygo 1.0): .MinHeight(rowH) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	row := ui.ButtonBase().Key("mb-ag-card-"+exp.ID).Style(style.Width(style.Fill), style.MinHeight(rowH), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Justify(style.Start)).Label(exp.Title)
 	theme.ApplyTactilePress(row)
 	row.Children(func() {
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			// TODO(mygo 1.0): .Width(float32(tok.Spacing4) * 0.75) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Height(float32(tok.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(accentCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(style.Width(float32(tok.Spacing4)*0.75), style.Height(float32(tok.Spacing24)), style.Radius(float32(tok.ControlRadius)), style.Background(accentCol), style.NoShrink(true))
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(timeText).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true))
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-					components.Text(exp.Title).FontSize(float32(tok.TextBody)).Bold().
-						TextColor(tok.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					kit.Badge(StageLabel(exp.Stage), components.BadgeOptions{Tone: stageTone(exp.Stage)})
+					ui.Text(exp.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+					kit.Badge(StageLabel(exp.Stage), stageTone(exp.Stage))
 				})
 				sub := exp.Folder
 				if sub == "" {
@@ -835,30 +816,39 @@ func (s *Shell) renderMobileAgendaExperimentCard(tok theme.Tokens, exp Experimen
 					}
 				}
 				if sub != "" {
-					components.Text(sub).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
-						SingleLine().Ellipsis("…")
+					ui.Text(sub).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 				}
 			})
-			// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Icon(lucide.ChevronRight()).Size(float32(tok.IconMd), float32(tok.IconMd)).Style(style.TextColor(tok.TextMuted))
+			ui.Icon(lucide.ChevronRight()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.TextMuted))
 		})
 	})
 	row.OnClick(func() {
 		s.openExperiment(exp)
+		s.Invalidate()
 	})
 	if exp.FilePath != "" {
-		kit.ContextMenu(row, func(m *kit.Menu) {
-			if m.Item("打开实验").Chosen() {
+		kit.ContextMenu(row, tok, func(m *kit.Menu) {
+			m.Item("打开实验").OnClick(func() {
 				s.openExperiment(exp)
+				s.Invalidate()
+			})
+			if s.OnVaultDuplicate != nil {
+				m.Item("创建副本到今天").OnClick(func() {
+					s.OnVaultDuplicate(exp.FilePath, s.resolvedToday().Format("2006-01-02"))
+					s.Invalidate()
+				})
 			}
-			if s.OnVaultDuplicate != nil && m.Item("创建副本到今天").Chosen() {
-				s.OnVaultDuplicate(exp.FilePath, s.resolvedToday().Format("2006-01-02"))
+			if s.OnSetExperimentDate != nil {
+				m.Item("清除排期日期").OnClick(func() {
+					s.OnSetExperimentDate(exp.FilePath, "")
+					s.Invalidate()
+				})
 			}
-			if s.OnSetExperimentDate != nil && m.Item("清除排期日期").Chosen() {
-				s.OnSetExperimentDate(exp.FilePath, "")
-			}
-			if s.OnVaultDelete != nil && m.Item("移入回收站").Chosen() {
-				s.OnVaultDelete(exp.FilePath)
+			if s.OnVaultDelete != nil {
+				m.Item("移入回收站").OnClick(func() {
+					s.OnVaultDelete(exp.FilePath)
+					s.Invalidate()
+				})
 			}
 		})
 	}
@@ -869,18 +859,16 @@ func (s *Shell) renderMobileDayAgenda(tok theme.Tokens, ymd string, dayExps []Ex
 	if parsed, err := time.Parse("2006-01-02", ymd); err == nil {
 		dayHeading = fmt.Sprintf("%d月%d日 · 周%s", parsed.Month(), parsed.Day(), weekdayCNShort(parsed.Weekday()))
 	}
-	// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), 0), style.Gap(float32(tok.Spacing8))).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-			components.Text(dayHeading).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
-			if components.Button("+ 当日实验", components.ButtonGhost).Clicked() {
+			ui.Text(dayHeading).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+			components.Button("+ 当日实验", components.ButtonGhost).OnClick(func() {
 				s.triggerCreateForDate(ymd)
-			}
+				s.Invalidate()
+			})
 		})
 		if len(dayExps) == 0 && len(dayDomainEvs) == 0 {
-			components.Text("当天暂无排期实验，点击右上角「+ 新建」安排实验。").
-				FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+			ui.Text("当天暂无排期实验，点击右上角「+ 新建」安排实验。").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 			return
 		}
 		for _, exp := range dayExps {
@@ -915,48 +903,35 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 	if tok.LiquidGlass {
 		gridBg = tok.Surface.Alpha(0.84)
 	}
-	// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(gridBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tok.Border.Alpha(0.8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	gridBox := ui.Column().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Background(gridBg), style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.8)), style.Overflow(style.Clip))
 	if !s.IsMobileLayout() {
-		// TODO(mygo 1.0): .MinHeight is an attribute now: put s.MinHeight(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Grow is an attribute now: put s.Grow(…) in the element's Style, given a signal or a function of the state
-		gridBox.Grow(1).MinHeight(0)
+		gridBox.Style(style.Grow(1), style.MinHeight(0))
 	}
 	gridBox.Children(func() {
 		// Apple right-aligned weekday column headers above a crisp hairline separator
-		// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Background(gridBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Gap(0), style.Padding(float32(tok.Spacing4), 0), style.Background(gridBg)).Children(func() {
 			for idx, wd := range []string{"周一", "周二", "周三", "周四", "周五", "周六", "周日"} {
 				txtCol := tok.TextMuted
 				if idx >= 5 {
 					txtCol = tok.TextMuted.Alpha(.75)
 				}
-				// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.End), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8))).Children(func() {
-					components.Text(wd).FontSize(float32(tok.TextMeta)).Bold().TextColor(txtCol)
+					ui.Text(wd).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(txtCol))
 				})
 			}
 		})
-		// TODO(mygo 1.0): .Background(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
 
 		// Animated month grid body
 		gridBody := ui.Column().Key("cal-month-"+gridKey).Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Gap(0))
 		if slideX != 0 {
-			// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-			// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
-			// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
-			gridBody.Transition(ui.ElementTransition{
-				Enter:     &ui.Motion{X: slideX, Opacity: 0},
-				Animation: &theme.MotionFluid,
-			})
+			gridBody.Style(
+				style.Enter(style.X(slideX), style.Opacity(0)),
+				ui.Animate(&ui.Transition{Animation: theme.MotionFluid, Pose: true, Opacity: true}),
+			)
 		}
 		gridBody.Children(func() {
-			// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-			_, availH := c.Size()
+			availH := c.Size().Get().Height
 			cellMinH := float32(tok.Spacing48) * 1.9
 			if s.IsMobileLayout() {
 				cellMinH = float32(tok.Spacing48) * 0.95
@@ -967,18 +942,16 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 			if weeks == 6 || compactV {
 				maxShow = 2
 			}
+			popSig := s.signalPool().Bool("cal-day-popover", &s.DayPopoverOpen)
 			for w := 0; w < weeks; w++ {
 				week := gridDays[w*7 : (w+1)*7]
 				if w > 0 {
-					// TODO(mygo 1.0): .Background(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
 				}
-				// TODO(mygo 1.0): .MinHeight(cellMinH) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(cellMinH), style.Gap(0)).Children(func() {
 					for colIdx, day := range week {
 						day := day
 						if colIdx > 0 {
-							// TODO(mygo 1.0): .Background(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Box().Style(style.Height(style.Fill), style.Width(1), style.Background(tok.Border))
 						}
 						ymd := day.Format("2006-01-02")
@@ -997,21 +970,64 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 							cellBg = tok.AccentSoftBg.Mix(cellBg, .5)
 						}
 
-						// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Background(cellBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						btn := ui.ButtonBase().Key("cal-"+ymd).Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.Justify(style.Start), style.Align(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)), style.Background(cellBg)).Label("日历格 " + ymd)
+						dragHighlight := ui.NewSignal(false)
+						btn := ui.ButtonBase().Key("cal-"+ymd).Style(
+							style.Grow(1), style.MinWidth(0), style.Height(style.Fill),
+							style.Justify(style.Start), style.Align(style.Start),
+							style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)),
+							style.Background(cellBg),
+							style.Dynamic(func() style.Attr {
+								if dragHighlight.Get() {
+									return style.Of(style.BorderWidth(2), style.BorderColor(tok.Accent))
+								}
+								return style.Of()
+							}),
+						).Label("日历格 " + ymd)
 
-						dayClicked := false
-						dayDoubleClicked := false
+						handleDayClick := func() {
+							now := time.Now()
+							if s.lastDayClickYMD == ymd && !s.lastDayClickAt.IsZero() && now.Sub(s.lastDayClickAt) <= 450*time.Millisecond {
+								s.lastDayClickYMD = ""
+								s.lastDayClickAt = time.Time{}
+								s.DayPopoverOpen = false
+								popSig.Set(false)
+								s.SelectedDate = ymd
+								s.triggerCreateForDate(ymd)
+							} else {
+								s.lastDayClickYMD = ymd
+								s.lastDayClickAt = now
+								s.SelectedDate = ymd
+								if !s.IsMobileLayout() {
+									s.DayPopoverDate = ymd
+									s.DayPopoverOpen = true
+									popSig.Set(true)
+								} else {
+									s.DayPopoverOpen = false
+									popSig.Set(false)
+								}
+								if !inMonth {
+									s.CalendarCursor = ymd
+								}
+							}
+							s.Invalidate()
+						}
+						handleDayDoubleClick := func() {
+							s.lastDayClickYMD = ""
+							s.lastDayClickAt = time.Time{}
+							s.DayPopoverOpen = false
+							popSig.Set(false)
+							s.SelectedDate = ymd
+							s.triggerCreateForDate(ymd)
+							s.Invalidate()
+						}
+
 						btn.Children(func() {
-							// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 								// Top bar inside day cell: optional month label + top-right Apple day badge
 								mobileCell := s.IsMobileLayout()
 								hdrBtn := ui.ButtonBase().Key("cal-hdr-"+ymd).Style(style.Width(style.Fill), style.Justify(style.Start), style.Align(style.Center)).Label(ymd)
 
 								hdrBtn.Children(func() {
-									// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 									if mobileCell {
 										ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 											if day.Day() == 1 {
@@ -1019,51 +1035,37 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 												if isToday {
 													txtColor = tok.AccentText
 												}
-												// TODO(mygo 1.0): .Height(float32(tok.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-												// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-												// TODO(mygo 1.0): .Radius(float32(tok.Spacing24) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 												pill := ui.Box().Key("mob-m1-"+ymd).Style(style.Height(float32(tok.Spacing24)), style.Padding(0, float32(tok.Spacing4)), style.Radius(float32(tok.Spacing24)*0.5), style.Align(style.Center), style.Justify(style.Center))
 												if isToday {
-													// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-													pill.Background(tok.Accent)
+													pill.Style(style.Background(tok.Accent))
 												} else if isSelected {
-													// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-													// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-													pill.Background(tok.AccentSoftBg).Border(1, tok.Accent)
+													pill.Style(style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent))
 												}
 												pill.Children(func() {
-													components.Text(fmt.Sprintf("%d/%d", day.Month(), day.Day())).
-														FontSize(float32(tok.TextMeta)).Bold().TextColor(txtColor).
-														FontFeatures("tnum").SingleLine()
+													ui.Text(fmt.Sprintf("%d/%d", day.Month(), day.Day())).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(txtColor), style.FontFeatures("tnum"), style.SingleLine(true))
 												})
 											} else {
 												s.renderAppleDayNumberBadge(tok, day.Day(), isToday, isSelected, inMonth)
 											}
 										})
 									} else {
-										// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 										ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 											if day.Day() == 1 {
-												components.Text(fmt.Sprintf("%d月", day.Month())).
-													FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Accent)
+												ui.Text(fmt.Sprintf("%d月", day.Month())).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent))
 											}
 											ui.Spacer()
 											s.renderAppleDayNumberBadge(tok, day.Day(), isToday, isSelected, inMonth)
 										})
 									}
 								})
-								// TODO(mygo 1.0): DoubleClicked() is gone: use .OnPointer and the event's click count
-								if hdrBtn.DoubleClicked() {
-									dayDoubleClicked = true
-								}
-								// TODO(mygo 1.0): this handler changes dayClicked, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-								hdrBtn.OnClick(func() {
-									dayClicked = true
+								hdrBtn.OnClick(handleDayClick)
+								hdrBtn.OnPointer(func(ev ui.PointerEvent) {
+									if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks >= 2 {
+										handleDayDoubleClick()
+									}
 								})
-								// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 								if s.IsMobileLayout() {
 									if len(dayExps) > 0 || len(dayDomainEvs) > 0 {
-										// TODO(mygo 1.0): .Gap(float32(tok.Spacing4) * 0.75) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 										ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center), style.Wrap(true), style.Gap(float32(tok.Spacing4)*0.75)).Children(func() {
 											shownDots := 0
 											for _, exp := range dayExps {
@@ -1071,10 +1073,7 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 													break
 												}
 												_, accentCol, _ := stagePillColors(tok, exp.Stage)
-												// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-												// TODO(mygo 1.0): .Background(accentCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-												ui.Box().Size(float32(tok.Spacing4)*1.5, float32(tok.Spacing4)*1.5).
-													Style(style.Radius(float32(tok.ControlRadius)), style.Background(accentCol))
+												ui.Box().Style(style.Width(float32(tok.Spacing4)*1.5), style.Height(float32(tok.Spacing4)*1.5), style.Radius(float32(tok.ControlRadius)), style.Background(accentCol))
 												shownDots++
 											}
 											for _, dev := range dayDomainEvs {
@@ -1082,10 +1081,7 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 													break
 												}
 												_, dotCol, _ := domainEventColors(tok, dev)
-												// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-												// TODO(mygo 1.0): .Background(dotCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-												ui.Box().Size(float32(tok.Spacing4)*1.5, float32(tok.Spacing4)*1.5).
-													Style(style.Radius(float32(tok.ControlRadius)), style.Background(dotCol))
+												ui.Box().Style(style.Width(float32(tok.Spacing4)*1.5), style.Height(float32(tok.Spacing4)*1.5), style.Radius(float32(tok.ControlRadius)), style.Background(dotCol))
 												shownDots++
 											}
 										})
@@ -1108,9 +1104,6 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 										shown++
 									}
 									if totalCellItems > shown {
-										// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 										ui.Textf("还有 +%d 项…", totalCellItems-shown).
 											Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Padding(0, float32(tok.Spacing4)))
 									}
@@ -1118,77 +1111,63 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 							})
 						})
 
-						// TODO(mygo 1.0): DoubleClicked() is gone: use .OnPointer and the event's click count
-						dbl := dayDoubleClicked || btn.DoubleClicked()
-						// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-						if dayClicked || btn.Clicked() {
-							now := time.Now()
-							if dbl || (s.lastDayClickYMD == ymd && !s.lastDayClickAt.IsZero() && now.Sub(s.lastDayClickAt) <= 450*time.Millisecond) {
-								s.lastDayClickYMD = ""
-								s.lastDayClickAt = time.Time{}
-								s.DayPopoverOpen = false
-								s.SelectedDate = ymd
-								s.triggerCreateForDate(ymd)
-							} else {
-								s.lastDayClickYMD = ymd
-								s.lastDayClickAt = now
-								s.SelectedDate = ymd
-								if !s.IsMobileLayout() {
-									s.DayPopoverDate = ymd
-									s.DayPopoverOpen = true
-								} else {
-									s.DayPopoverOpen = false
-								}
-								if !inMonth {
-									s.CalendarCursor = ymd
-								}
+						btn.OnClick(handleDayClick)
+						btn.OnPointer(func(ev ui.PointerEvent) {
+							if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks >= 2 {
+								handleDayDoubleClick()
 							}
-						}
+						})
 						if ymd == s.DayPopoverDate {
-							components.Popover(btn, &s.DayPopoverOpen, func(panel ui.Element) {
+							components.Popover(btn, popSig, func(panel ui.Element) {
 								s.renderDayPopover(panel, tok, ymd, dayExps, dayDomainEvs)
 							})
 						}
-						// TODO(mygo 1.0): ui.DragOver is gone: use el.OnDragOver(func(v T, over bool) { … })
-						// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-						if dragged, over := ui.DragOver[fileDragPayload](btn); over && !dragged.IsDir {
-							// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-							btn.Border(2, tok.Accent)
-						}
-						// TODO(mygo 1.0): ui.Drop is gone: use el.OnDrop(func(v T, at ui.Point) { … })
-						// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-						if dragged, dropped := ui.Drop[fileDragPayload](btn); dropped && !dragged.IsDir && dragged.RelPath != "" {
-							if s.OnSetExperimentDate != nil {
+						btn.OnDragOver(func(dragged fileDragPayload, over bool) {
+							dragHighlight.Set(over && !dragged.IsDir)
+						})
+						btn.OnDrop(func(dragged fileDragPayload, _ ui.Point) {
+							dragHighlight.Set(false)
+							if !dragged.IsDir && dragged.RelPath != "" && s.OnSetExperimentDate != nil {
 								s.OnSetExperimentDate(dragged.RelPath, ymd)
+								s.Invalidate()
 							}
-						}
-						// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-						if dragged, over := ui.DragOver[ExperimentItem](btn); over && dragged.FilePath != "" {
-							// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-							btn.Border(2, tok.Accent)
-						}
-						// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-						if dragged, dropped := ui.Drop[ExperimentItem](btn); dropped && dragged.FilePath != "" {
-							if s.OnSetExperimentDate != nil {
+						})
+						btn.OnDragOver(func(dragged ExperimentItem, over bool) {
+							dragHighlight.Set(over && dragged.FilePath != "")
+						})
+						btn.OnDrop(func(dragged ExperimentItem, _ ui.Point) {
+							dragHighlight.Set(false)
+							if dragged.FilePath != "" && s.OnSetExperimentDate != nil {
 								s.OnSetExperimentDate(dragged.FilePath, ymd)
+								s.Invalidate()
 							}
-						}
-						kit.ContextMenu(btn, func(m *kit.Menu) {
-							if m.Item("在此日新建实验").Chosen() {
+						})
+						kit.ContextMenu(btn, tok, func(m *kit.Menu) {
+							m.Item("在此日新建实验").OnClick(func() {
 								s.SelectedDate = ymd
 								s.triggerCreateForDate(ymd)
+								s.Invalidate()
+							})
+							if s.OnCreateReagentForDate != nil {
+								m.Item("在此日登记试剂购入…").OnClick(func() {
+									s.SelectedDate = ymd
+									s.OnCreateReagentForDate(ymd)
+									s.Invalidate()
+								})
 							}
-							if s.OnCreateReagentForDate != nil && m.Item("在此日登记试剂购入…").Chosen() {
-								s.SelectedDate = ymd
-								s.OnCreateReagentForDate(ymd)
+							if s.OnCreateAnimalForDate != nil {
+								m.Item("在此日登记动物入栏 / 收样…").OnClick(func() {
+									s.SelectedDate = ymd
+									s.OnCreateAnimalForDate(ymd)
+									s.Invalidate()
+								})
 							}
-							if s.OnCreateAnimalForDate != nil && m.Item("在此日登记动物入栏 / 收样…").Chosen() {
-								s.SelectedDate = ymd
-								s.OnCreateAnimalForDate(ymd)
-							}
-							if s.OnOpenTemplatePicker != nil && m.Item("从模板新建…").Chosen() {
-								s.SelectedDate = ymd
-								s.OnOpenTemplatePicker(ymd)
+							if s.OnOpenTemplatePicker != nil {
+								m.Item("从模板新建…").OnClick(func() {
+									s.SelectedDate = ymd
+									s.OnOpenTemplatePicker(ymd)
+									s.Invalidate()
+								})
 							}
 						})
 					}
@@ -1203,23 +1182,14 @@ func (s *Shell) renderAppleDayNumberBadge(tok theme.Tokens, dayNum int, isToday,
 	badgeSize := float32(tok.Spacing24)
 	circleRad := badgeSize * 0.5
 	if isToday {
-		// TODO(mygo 1.0): .Radius(circleRad) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Background(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Box().Key("today-pill").Size(badgeSize, badgeSize).Style(style.Radius(circleRad), style.Background(tok.Accent), style.Align(style.Center), style.Justify(style.Center), ui.Animate(&ui.Transition{Animation: theme.MotionSnappy, Position: true, Size: true, Colors: true, Shadow: true})).Children(func() {
-			components.Text(numStr).FontSize(float32(tok.TextMeta)).Bold().
-				TextColor(tok.AccentText).FontFeatures("tnum")
+		ui.Box().Key("today-pill").Style(style.Width(badgeSize), style.Height(badgeSize), style.Radius(circleRad), style.Background(tok.Accent), style.Align(style.Center), style.Justify(style.Center), ui.Animate(&ui.Transition{Animation: theme.MotionSnappy, Position: true, Size: true, Colors: true, Shadow: true})).Children(func() {
+			ui.Text(numStr).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.AccentText), style.FontFeatures("tnum"))
 		})
 		return
 	}
 	if isSelected {
-		// TODO(mygo 1.0): .Radius(circleRad) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Background(tok.AccentSoftBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Border(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-		ui.Box().Key("sel-pill").Size(badgeSize, badgeSize).Style(style.Radius(circleRad), style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent), style.Align(style.Center), style.Justify(style.Center)).
-			Transition(theme.SharedPillTransition("cal-selected-circle")).Children(func() {
-			components.Text(numStr).FontSize(float32(tok.TextMeta)).Bold().
-				TextColor(tok.Accent).FontFeatures("tnum")
+		ui.Box().Key("sel-pill").Style(style.Width(badgeSize), style.Height(badgeSize), style.Radius(circleRad), style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent), style.Align(style.Center), style.Justify(style.Center), theme.SharedPillTransition("cal-selected-circle")).Children(func() {
+			ui.Text(numStr).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
 		})
 		return
 	}
@@ -1227,63 +1197,64 @@ func (s *Shell) renderAppleDayNumberBadge(tok theme.Tokens, dayNum int, isToday,
 	if !inMonth {
 		numColor = tok.TextMuted.Alpha(.5)
 	}
-	ui.Box().Size(badgeSize, badgeSize).Style(style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-		components.Text(numStr).FontSize(float32(tok.TextMeta)).
-			TextColor(numColor).FontFeatures("tnum")
+	ui.Box().Style(style.Width(badgeSize), style.Height(badgeSize), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+		ui.Text(numStr).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(numColor), style.FontFeatures("tnum"))
 	})
 }
 
 func (s *Shell) renderAppleEventPill(tok theme.Tokens, exp ExperimentItem, showDuration bool) {
 	bg, bar, fg := stagePillColors(tok, exp.Stage)
-	// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.35) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	pill := ui.Row().Key("cal-pill-"+exp.ID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)*0.35, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(bg), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-		// TODO(mygo 1.0): .Width(float32(tok.Spacing4) * 0.75) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Height(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius) * 0.35) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Background(bar) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Width(float32(tok.Spacing4)*0.75), style.Height(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)*0.35), style.Background(bar), style.NoShrink(true))
-		components.Text(exp.Title).FontSize(float32(tok.TextMeta)).TextColor(fg).
-			SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		ui.Text(exp.Title).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 		if showDuration && exp.DurationMin > 0 {
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(formatMinutesCompact(exp.DurationMin)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg), style.FontFeatures("tnum"), style.NoShrink(true))
 		}
 	})
 	if exp.FilePath != "" {
 		pill.Drag(exp)
-		kit.ContextMenu(pill, func(m *kit.Menu) {
-			if m.Item("打开").Chosen() {
+		kit.ContextMenu(pill, tok, func(m *kit.Menu) {
+			m.Item("打开").OnClick(func() {
 				s.openExperiment(exp)
-			}
-			if m.Item("向右分屏打开").Chosen() {
+				s.Invalidate()
+			})
+			m.Item("向右分屏打开").OnClick(func() {
 				s.openExperimentInSplit(exp)
+				s.Invalidate()
+			})
+			if s.OnVaultDuplicate != nil {
+				m.Item("创建副本到今天").OnClick(func() {
+					s.OnVaultDuplicate(exp.FilePath, s.resolvedToday().Format("2006-01-02"))
+					s.Invalidate()
+				})
 			}
-			if s.OnVaultDuplicate != nil && m.Item("创建副本到今天").Chosen() {
-				s.OnVaultDuplicate(exp.FilePath, s.resolvedToday().Format("2006-01-02"))
-			}
-			if s.OnSetExperimentDate != nil && m.Item("清除排期日期").Chosen() {
-				s.OnSetExperimentDate(exp.FilePath, "")
+			if s.OnSetExperimentDate != nil {
+				m.Item("清除排期日期").OnClick(func() {
+					s.OnSetExperimentDate(exp.FilePath, "")
+					s.Invalidate()
+				})
 			}
 			if len(s.VaultFolders) > 0 && s.OnVaultMove != nil {
-				m.Group("移动至项目", func(sub *kit.Menu) {
-					if sub.Item("根目录 /").Chosen() {
+				m.Submenu("移动至项目", func(sub *kit.Menu) {
+					sub.Item("根目录 /").OnClick(func() {
 						s.OnVaultMove(exp.FilePath, "")
-					}
+						s.Invalidate()
+					})
 					for _, dir := range s.VaultFolders {
 						dir := dir
-						if sub.Item(dir).Chosen() {
+						sub.Item(dir).OnClick(func() {
 							s.OnVaultMove(exp.FilePath, dir)
-						}
+							s.Invalidate()
+						})
 					}
 				})
 			}
 			m.Separator()
-			if s.OnVaultDelete != nil && m.Item("删除").Chosen() {
-				s.OnVaultDelete(exp.FilePath)
+			if s.OnVaultDelete != nil {
+				m.Item("删除").OnClick(func() {
+					s.OnVaultDelete(exp.FilePath)
+					s.Invalidate()
+				})
 			}
 		})
 	}
@@ -1320,33 +1291,24 @@ func domainEventIcon(ev schedule.Event) *ui.SVG {
 
 func (s *Shell) renderDomainEventPill(tok theme.Tokens, ev schedule.Event) {
 	bg, bar, fg := domainEventColors(tok, ev)
-	// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.35) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	btn := ui.ButtonBase().Key("cal-dom-"+ev.ID).Style(style.Width(style.Fill), style.Justify(style.Start), style.Padding(float32(tok.Spacing4)*0.35, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(bg)).Label(ev.Title)
 	btn.Children(func() {
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-			// TODO(mygo 1.0): .Width(float32(tok.Spacing4) * 0.75) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Height(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius) * 0.35) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(bar) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(style.Width(float32(tok.Spacing4)*0.75), style.Height(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)*0.35), style.Background(bar), style.NoShrink(true))
-			// TODO(mygo 1.0): .TextColor(bar) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Icon(domainEventIcon(ev)).Size(float32(tok.Spacing12), float32(tok.Spacing12)).Style(style.TextColor(bar), style.NoShrink(true))
-			components.Text(ev.Title).FontSize(float32(tok.TextMeta)).TextColor(fg).
-				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Icon(domainEventIcon(ev)).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(bar), style.NoShrink(true))
+			ui.Text(ev.Title).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 			if ev.Done {
-				// TODO(mygo 1.0): .TextColor(tok.Success) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Icon(lucide.Check()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).Style(style.TextColor(tok.Success), style.NoShrink(true))
+				ui.Icon(lucide.Check()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Success), style.NoShrink(true))
 			}
 		})
 	})
-	// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-	if btn.Clicked() && s.OnOpenScheduleEvent != nil {
-		s.DayPopoverOpen = false
-		s.OnOpenScheduleEvent(ev)
-	}
+	btn.OnClick(func() {
+		if s.OnOpenScheduleEvent != nil {
+			s.DayPopoverOpen = false
+			s.OnOpenScheduleEvent(ev)
+			s.Invalidate()
+		}
+	})
 }
 
 func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, todayYMD, selDateYMD string, byDate map[string][]ExperimentItem, evByDate map[string][]schedule.Event) {
@@ -1358,72 +1320,53 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 	}
 	gutterW := float32(tok.Spacing48) + float32(tok.Spacing8)
 
-	// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Overflow(style.Clip)).Children(func() {
 		// 1. Day Header Row
-		// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Background(tok.Surface), style.Gap(0), style.Padding(float32(tok.Spacing4), 0)).Children(func() {
-			// TODO(mygo 1.0): .Width(gutterW) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(style.Width(gutterW), style.NoShrink(true))
-			// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			for _, day := range days {
 				day := day
 				ymd := day.Format("2006-01-02")
 				isToday := ymd == todayYMD
 				isSel := ymd == selDateYMD
 				dayExps := byDate[ymd]
-				// TODO(mygo 1.0): .Background(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(style.Height(style.Fill), style.Width(1), style.Background(tok.Border))
-				// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				hdrBtn := ui.ButtonBase().Key("wk-hdr-"+ymd).Style(style.Grow(1), style.MinWidth(0), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8))).Label(ymd)
 
 				hdrBtn.Children(func() {
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-						components.Text("周" + weekdayCNShort(day.Weekday())).
-							FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+						ui.Text("周"+weekdayCNShort(day.Weekday())).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 						s.renderAppleDayNumberBadge(tok, day.Day(), isToday, isSel, true)
 					})
 				})
-				// TODO(mygo 1.0): this handler changes s.SelectedDate, s.DayPopoverDate, s.DayPopoverOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+				popSig := s.signalPool().Bool("cal-day-popover", &s.DayPopoverOpen)
 				hdrBtn.OnClick(func() {
 					s.SelectedDate = ymd
 					if !s.IsMobileLayout() {
 						s.DayPopoverDate = ymd
 						s.DayPopoverOpen = true
+						popSig.Set(true)
 					}
+					s.Invalidate()
 				})
 				if ymd == s.DayPopoverDate {
-					components.Popover(hdrBtn, &s.DayPopoverOpen, func(panel ui.Element) {
+					components.Popover(hdrBtn, popSig, func(panel ui.Element) {
 						s.renderDayPopover(panel, tok, ymd, dayExps, evByDate[ymd])
 					})
 				}
 			}
 		})
-		// TODO(mygo 1.0): .Background(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
 
 		// 2. All-Day / Unscheduled Hour Strip
-		// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Background(tok.Elevated), style.Gap(0)).Children(func() {
-			// TODO(mygo 1.0): .Width(gutterW) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Width(gutterW), style.NoShrink(true), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Align(style.Center), style.Justify(style.End)).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("全天").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 			})
-			// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			for _, day := range days {
 				day := day
 				ymd := day.Format("2006-01-02")
-				// TODO(mygo 1.0): .Background(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(style.Height(style.Fill), style.Width(1), style.Background(tok.Border))
-				// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(float32(tok.Spacing4)), style.Gap(float32(tok.Spacing4))).Children(func() {
 					allDay := filterAllDayExps(byDate[ymd])
 					for _, exp := range allDay {
@@ -1442,7 +1385,6 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 				})
 			}
 		})
-		// TODO(mygo 1.0): .Background(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
 
 		// 3. Scrollable 07:00 – 22:00 Hourly Axis (UI-09 & UI-18: full-width continuous timeline
@@ -1452,8 +1394,7 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 			now := time.Now()
 			curHour = float32(now.Hour()) + float32(now.Minute())/60.0
 		}
-		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-		_, availH := c.Size()
+		availH := c.Size().Get().Height
 		const startHr = 7
 		const endHr = 22
 		rowCount := float32(endHr - startHr + 1)
@@ -1467,41 +1408,40 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 		totalGridH := rowH * rowCount
 
 		ui.ScrollView().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
-			// UI-04: Virtualized single-canvas week hourly grid with quantized HandleInput —
+			// UI-04: Virtualized single-canvas week hourly grid with quantized ObserveInput —
 			// updates hover state only when the 5-min/30-min snapped line actually changes so
 			// horizontal pointer sweeps across columns cost zero full-window rebuilds.
-			// TODO(mygo 1.0): .Height(totalGridH) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			axisBox := ui.Box().Key("wk-axis-canvas").Style(style.Width(style.Fill), style.Height(totalGridH))
-			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-			if s.AnyModalOpen() || !axisBox.Hovered() {
-				s.weekHoverOn = false
-			}
-			// TODO(mygo 1.0): HandleInput is gone: use OnPointer, OnPointerMove, OnKey, OnScroll and OnTouch
-			axisBox.HandleInput(func(ev ui.InputEvent) bool {
-				// TODO(mygo 1.0): this ui.InputKind is gone: use OnPointer (ui.PointerEvent), OnPointerMove, OnKey (ui.KeyEvent), OnScroll, OnPinch and OnTouch
+			axisBox.OnHover(func(in bool) {
+				if !in || s.AnyModalOpen() {
+					s.weekHoverOn = false
+					axisBox.Repaint()
+				}
+			})
+			axisBox.ObserveInput(func(ev ui.InputEvent) {
 				switch ev.Kind {
 				case ui.InputPointerDown:
 					s.weekHoverX = ev.X
 					s.weekHoverY = ev.Y
-					return false
 				case ui.InputPointerMove:
 					s.weekHoverX = ev.X
 					if s.AnyModalOpen() || ev.Y < 0 || ev.Y > totalGridH {
-						wasOn := s.weekHoverOn
-						s.weekHoverOn = false
-						return wasOn
+						if s.weekHoverOn {
+							s.weekHoverOn = false
+							axisBox.Repaint()
+						}
+						return
 					}
 					nextMins, nextSnapped, _ := weekGridYToMinutes(ev.Y, rowH, startHr, endHr)
 					if s.weekHoverOn && nextMins == s.weekHoverMins && nextSnapped == s.weekHoverSnapped {
-						return false
+						return
 					}
 					s.weekHoverOn = true
 					s.weekHoverY = ev.Y
 					s.weekHoverMins = nextMins
 					s.weekHoverSnapped = nextSnapped
-					return true
+					axisBox.Repaint()
 				}
-				return false
 			})
 
 			// Single GPU Draw pass for all 7 day columns, hour lines, time labels, and current-time line.
@@ -1547,19 +1487,13 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 			// Mount accessible left hour gutter labels (16 static labels) + real buttons ONLY for scheduled hourly events.
 			axisBox.Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(0)).Children(func() {
-					// TODO(mygo 1.0): .Width(gutterW) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Column().Style(style.Width(gutterW), style.Height(style.Fill), style.NoShrink(true), style.Gap(0)).Children(func() {
 						for hr := startHr; hr <= endHr; hr++ {
-							// TODO(mygo 1.0): .Height(rowH) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Row().Style(style.Width(style.Fill), style.Height(rowH), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Align(style.Start), style.Justify(style.End)).Children(func() {
-								// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Textf("%02d:00", hr).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 							})
 						}
 					})
-					// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					for _, day := range days {
 						day := day
 						ymd := day.Format("2006-01-02")
@@ -1571,26 +1505,12 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 								}
 								topY := (exp.StartHour - float32(startHr)) * rowH
 								bg, bar, fg := stagePillColors(tok, exp.Stage)
-								// TODO(mygo 1.0): .Left(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Right(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Right(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Top(topY + 2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								blk := ui.ButtonBase().Key("wk-hr-"+exp.ID).Style(style.Position(style.Absolute), style.Left(float32(tok.Spacing4)), style.Right(float32(tok.Spacing4)), style.Top(topY+2), style.Justify(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(bg)).Label(exp.Title)
 								blk.Children(func() {
-									// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 									ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-										// TODO(mygo 1.0): .Width(float32(tok.Spacing4) * 0.75) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										// TODO(mygo 1.0): .Height(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius) * 0.35) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										// TODO(mygo 1.0): .Background(bar) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 										ui.Box().Style(style.Width(float32(tok.Spacing4)*0.75), style.Height(float32(tok.Spacing16)), style.Radius(float32(tok.ControlRadius)*0.35), style.Background(bar), style.NoShrink(true))
-										components.Text(exp.Title).FontSize(float32(tok.TextMeta)).Bold().
-											TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+										ui.Text(exp.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 										if exp.DurationMin > 0 {
-											// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-											// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 											ui.Text(formatMinutesCompact(exp.DurationMin)).
 												Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg), style.FontFeatures("tnum"), style.NoShrink(true))
 										}
@@ -1598,6 +1518,7 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 								})
 								blk.OnClick(func() {
 									s.openExperiment(exp)
+									s.Invalidate()
 								})
 							}
 						})
@@ -1605,22 +1526,24 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 				})
 			})
 
-			// TODO(mygo 1.0): DoubleClicked() is gone: use .OnPointer and the event's click count
-			if !s.AnyModalOpen() && axisBox.DoubleClicked() && s.weekHoverX > gutterW {
-				bounds := axisBox.LayoutBounds()
-				gridW := bounds.W - gutterW
-				if gridW > 0 {
-					dIdx := int((s.weekHoverX - gutterW) / (gridW / 7.0))
-					if dIdx >= 0 && dIdx < 7 {
-						ymd := days[dIdx].Format("2006-01-02")
-						s.SelectedDate = ymd
-						totalMins, _, _ := weekGridYToMinutes(s.weekHoverY, rowH, startHr, endHr)
-						startHHMM := fmt.Sprintf("%02d:%02d", totalMins/60, totalMins%60)
-						s.weekHoverOn = false
-						s.triggerCreateForDateTime(ymd, startHHMM)
+			axisBox.OnPointer(func(ev ui.PointerEvent) {
+				if !s.AnyModalOpen() && ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks >= 2 && s.weekHoverX > gutterW {
+					bounds := axisBox.LayoutBounds()
+					gridW := bounds.W - gutterW
+					if gridW > 0 {
+						dIdx := int((s.weekHoverX - gutterW) / (gridW / 7.0))
+						if dIdx >= 0 && dIdx < 7 {
+							ymd := days[dIdx].Format("2006-01-02")
+							s.SelectedDate = ymd
+							totalMins, _, _ := weekGridYToMinutes(s.weekHoverY, rowH, startHr, endHr)
+							startHHMM := fmt.Sprintf("%02d:%02d", totalMins/60, totalMins%60)
+							s.weekHoverOn = false
+							s.triggerCreateForDateTime(ymd, startHHMM)
+							s.Invalidate()
+						}
 					}
 				}
-			}
+			})
 
 			// Smooth click-through hover timeline with gentle ±7px 30-min snap and 5-min fine precision (:05/:15...).
 			axisBox.DrawOver(func(p *ui.Painter, r ui.Rect) {
@@ -1646,7 +1569,8 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 				}
 				p.Fill(ui.Rect{X: pillX, Y: pillY, W: pillW, H: pillH}, tok.Accent, float32(tok.ControlRadius))
 				fontPx := float32(tok.TextMeta) - 1
-				p.Text(pillX+float32(tok.Spacing4), pillY+(pillH-fontPx)*0.42, timeLbl, fontPx, tok.AccentText)
+				lblLayout := c.ShapeText(timeLbl, style.Of(style.FontSize(fontPx), style.FontFeatures("tnum")), pillW)
+				p.Text(lblLayout, pillX+float32(tok.Spacing4), pillY+(pillH-fontPx)*0.42, tok.AccentText)
 			})
 		})
 	})
@@ -1688,58 +1612,54 @@ func (s *Shell) renderDayPopover(panel ui.Element, tok theme.Tokens, ymd string,
 	}
 
 	panelW := float32(tok.Spacing48) * 9.6
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-	if vw, _ := c.Size(); vw > 0 && panelW > vw-float32(tok.Spacing24) {
+	if vw := c.Size().Get().Width; vw > 0 && panelW > vw-float32(tok.Spacing24) {
 		panelW = max(float32(tok.Spacing48)*5, vw-float32(tok.Spacing24))
 	}
-	panel.Width(panelW).MaxHeight(float32(tok.Spacing48) * 10.5).
-		Transition(theme.AnchoredPopoverTransition()).
-		Label(popoverTitle)
+	panel.Label(popoverTitle).Style(
+		style.Width(panelW),
+		style.MaxHeight(float32(tok.Spacing48)*10.5),
+		theme.AnchoredPopoverTransition(),
+	)
 	kit.ApplyElevation(panel, tok, kit.ElevationFloating)
 	panel.Children(func() {
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Icon(lucide.CalendarDays()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(style.TextColor(tok.Accent))
-			components.Text(popoverTitle).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).
-				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			kit.Badge(fmt.Sprintf("%d 项", totalItems), components.BadgeOptions{Tone: components.BadgeNeutral})
+			ui.Icon(lucide.CalendarDays()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
+			ui.Text(popoverTitle).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+			kit.Badge(fmt.Sprintf("%d 项", totalItems), components.BadgeNeutral)
 		})
 
 		if totalItems == 0 {
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(tok.InnerPanelRadius(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(tok.InnerPanelRadius(tok.Spacing8)), style.Background(tok.Elevated), style.Gap(float32(tok.Spacing8))).Children(func() {
-				components.Text("该日期暂无已安排实验、试剂提醒或动物房节点。").FontSize(float32(tok.TextBody)).TextColor(tok.TextMuted)
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("该日期暂无已安排实验、试剂提醒或动物房节点。").Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					if s.OnCreateForDate != nil || s.OnCreate != nil {
-						if components.Button("＋ 在此日新建实验", components.ButtonPrimary).Clicked() {
+						components.Button("＋ 在此日新建实验", components.ButtonPrimary).OnClick(func() {
 							s.triggerCreateForDate(ymd)
-						}
+							s.Invalidate()
+						})
 					}
-					if s.OnCreateReagentForDate != nil && components.Button("+ 试剂购入", components.ButtonSecondary).Clicked() {
-						s.DayPopoverOpen = false
-						s.OnCreateReagentForDate(ymd)
+					if s.OnCreateReagentForDate != nil {
+						components.Button("+ 试剂购入", components.ButtonSecondary).OnClick(func() {
+							s.DayPopoverOpen = false
+							s.OnCreateReagentForDate(ymd)
+							s.Invalidate()
+						})
 					}
-					if s.OnCreateAnimalForDate != nil && components.Button("+ 动物入栏", components.ButtonSecondary).Clicked() {
-						s.DayPopoverOpen = false
-						s.OnCreateAnimalForDate(ymd)
+					if s.OnCreateAnimalForDate != nil {
+						components.Button("+ 动物入栏", components.ButtonSecondary).OnClick(func() {
+							s.DayPopoverOpen = false
+							s.OnCreateAnimalForDate(ymd)
+							s.Invalidate()
+						})
 					}
 				})
 			})
 			return
 		}
 
-		// TODO(mygo 1.0): .MaxHeight(float32(tok.Spacing48) * 9.0) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MaxHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(float32(tok.Spacing48)*9.0)).Children(func() {
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 				if len(exps) > 0 {
-					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Textf("实验安排 (%d)", len(exps)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
 					for _, exp := range exps {
 						exp := exp
@@ -1755,16 +1675,12 @@ func (s *Shell) renderDayPopover(panel ui.Element, tok theme.Tokens, ymd string,
 					}
 				}
 				if len(reagentEvs) > 0 {
-					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Textf("试剂购入与效期 (%d)", len(reagentEvs)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
 					for _, ev := range reagentEvs {
 						s.renderAgendaDomainEventRow(tok, ev)
 					}
 				}
 				if len(animalEvs) > 0 {
-					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Textf("动物房节点 (%d)", len(animalEvs)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
 					for _, ev := range animalEvs {
 						s.renderAgendaDomainEventRow(tok, ev)
@@ -1773,22 +1689,27 @@ func (s *Shell) renderDayPopover(panel ui.Element, tok theme.Tokens, ymd string,
 			})
 		})
 
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if s.OnCreateForDate != nil || s.OnCreate != nil || s.OnCreateReagentForDate != nil || s.OnCreateAnimalForDate != nil {
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				if s.OnCreateForDate != nil || s.OnCreate != nil {
-					if components.Button("＋ 在此日新建实验", components.ButtonSecondary).Clicked() {
+					components.Button("＋ 在此日新建实验", components.ButtonSecondary).OnClick(func() {
 						s.triggerCreateForDate(ymd)
-					}
+						s.Invalidate()
+					})
 				}
-				if s.OnCreateReagentForDate != nil && components.Button("+ 登记试剂购入", components.ButtonGhost).Clicked() {
-					s.DayPopoverOpen = false
-					s.OnCreateReagentForDate(ymd)
+				if s.OnCreateReagentForDate != nil {
+					components.Button("+ 登记试剂购入", components.ButtonGhost).OnClick(func() {
+						s.DayPopoverOpen = false
+						s.OnCreateReagentForDate(ymd)
+						s.Invalidate()
+					})
 				}
-				if s.OnCreateAnimalForDate != nil && components.Button("+ 登记动物入栏", components.ButtonGhost).Clicked() {
-					s.DayPopoverOpen = false
-					s.OnCreateAnimalForDate(ymd)
+				if s.OnCreateAnimalForDate != nil {
+					components.Button("+ 登记动物入栏", components.ButtonGhost).OnClick(func() {
+						s.DayPopoverOpen = false
+						s.OnCreateAnimalForDate(ymd)
+						s.Invalidate()
+					})
 				}
 			})
 		}
@@ -1808,48 +1729,40 @@ func (s *Shell) renderAgendaDomainEventRow(tok theme.Tokens, ev schedule.Event) 
 	default:
 		tone = components.BadgeAccent
 	}
-	// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Key("agenda-dom-"+ev.ID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 		mainBtn := ui.ButtonBase().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start)).Label(ev.Title)
 		mainBtn.Children(func() {
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Box().Size(float32(tok.Spacing24), float32(tok.Spacing24)).
-					Style(style.Radius(float32(tok.ControlRadius)), style.Background(bg), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-					// TODO(mygo 1.0): .TextColor(bar) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Icon(domainEventIcon(ev)).Size(float32(tok.Spacing12), float32(tok.Spacing12)).Style(style.TextColor(bar))
+				ui.Box().Style(style.Width(float32(tok.Spacing24)), style.Height(float32(tok.Spacing24)), style.Radius(float32(tok.ControlRadius)), style.Background(bg), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					ui.Icon(domainEventIcon(ev)).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(bar))
 				})
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-						components.Text(ev.Title).FontSize(float32(tok.TextBody)).Bold().TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						kit.Badge(schedule.KindLabel(ev.Kind), components.BadgeOptions{Tone: tone})
+						ui.Text(ev.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+						kit.Badge(schedule.KindLabel(ev.Kind), tone)
 					})
 					if ev.Subtitle != "" {
-						components.Text(ev.Subtitle).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Ellipsis("…")
+						ui.Text(ev.Subtitle).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 					}
 				})
 			})
 		})
-		// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-		if mainBtn.Clicked() && s.OnOpenScheduleEvent != nil {
-			s.DayPopoverOpen = false
-			s.OnOpenScheduleEvent(ev)
-		}
+		mainBtn.OnClick(func() {
+			if s.OnOpenScheduleEvent != nil {
+				s.DayPopoverOpen = false
+				s.OnOpenScheduleEvent(ev)
+				s.Invalidate()
+			}
+		})
 		if ev.MilestoneID != "" && s.OnToggleScheduleEventDone != nil {
 			btnLbl := "✓ 完成"
 			if ev.Done {
 				btnLbl = "已完成"
 			}
-			if components.Button(btnLbl, components.ButtonSecondary).Clicked() {
+			components.Button(btnLbl, components.ButtonSecondary).OnClick(func() {
 				s.OnToggleScheduleEventDone(ev)
-			}
+				s.Invalidate()
+			})
 		}
 	})
 }
@@ -1877,33 +1790,19 @@ func (s *Shell) renderAgendaExperimentRow(tok theme.Tokens, exp ExperimentItem) 
 		}
 	}
 
-	// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Key("agenda-"+exp.ID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 		mainBtn := ui.ButtonBase().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start)).Label("打开 " + exp.Title)
 		mainBtn.Children(func() {
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Background(tok.AccentSoftBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Box().Size(float32(tok.Spacing24), float32(tok.Spacing24)).
-					Style(style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-					// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Icon(stageIcon(exp.Stage)).Size(float32(tok.Spacing12), float32(tok.Spacing12)).Style(style.TextColor(tok.Accent))
+				ui.Box().Style(style.Width(float32(tok.Spacing24)), style.Height(float32(tok.Spacing24)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					ui.Icon(stageIcon(exp.Stage)).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Accent))
 				})
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-						components.Text(exp.Title).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).
-							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						components.Badge(StageLabel(exp.Stage), components.BadgeOptions{Tone: stageTone(exp.Stage)})
+						ui.Text(exp.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+						components.Badge(StageLabel(exp.Stage), stageTone(exp.Stage))
 					})
-					components.Text(detailLine).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
-						SingleLine().Ellipsis("…")
+					ui.Text(detailLine).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 				})
 			})
 		})
@@ -1918,15 +1817,16 @@ func (s *Shell) renderAgendaExperimentRow(tok theme.Tokens, exp ExperimentItem) 
 			} else {
 				s.openExperiment(exp)
 			}
+			s.Invalidate()
 		})
 
-		splitBtn := components.IconButton(lucide.Columns2(), "在右侧分屏中打开", components.IconButtonCompact)
-		if splitBtn.Clicked() {
+		components.IconButton(lucide.Columns2(), "在右侧分屏中打开", components.ButtonGhost).OnClick(func() {
 			s.openExperimentInSplit(exp)
-		}
+			s.Invalidate()
+		})
 
 		if s.OnRescheduleExperiment != nil && exp.FilePath != "" && exp.Stage != StageCompleted {
-			if components.Button("调期", components.ButtonGhost).Clicked() {
+			components.Button("调期", components.ButtonGhost).OnClick(func() {
 				s.DayPopoverOpen = false
 				s.rescheduleRelPath = exp.FilePath
 				s.rescheduleTitle = exp.Title
@@ -1939,40 +1839,48 @@ func (s *Shell) renderAgendaExperimentRow(tok theme.Tokens, exp ExperimentItem) 
 					s.rescheduleTime = "09:00"
 				}
 				s.rescheduleOpen = true
-			}
+				s.Invalidate()
+			})
 		}
 
 		switch exp.Stage {
 		case StageDraft:
-			if components.Button("继续设计", components.ButtonSecondary).Clicked() {
+			components.Button("继续设计", components.ButtonSecondary).OnClick(func() {
 				s.openExperiment(exp)
-			}
+				s.Invalidate()
+			})
 		case StageReady:
 			if exp.DesignID != "" && s.OnQuickStartRun != nil {
-				if components.Button("开始实验", components.ButtonSecondary).Clicked() {
+				components.Button("开始实验", components.ButtonSecondary).OnClick(func() {
 					s.DayPopoverOpen = false
 					s.OnQuickStartRun(exp.DesignID)
-				}
-			} else if components.Button("打开", components.ButtonSecondary).Clicked() {
-				s.openExperiment(exp)
+					s.Invalidate()
+				})
+			} else {
+				components.Button("打开", components.ButtonSecondary).OnClick(func() {
+					s.openExperiment(exp)
+					s.Invalidate()
+				})
 			}
 		case StageInProgress:
-			if components.Button("继续运行", components.ButtonSecondary).Clicked() {
+			components.Button("继续运行", components.ButtonSecondary).OnClick(func() {
 				s.dispatchOpenIntent(OpenExperimentIntent{
 					FilePath: exp.FilePath,
 					Title:    exp.Title,
 					StepID:   firstNonEmptyStr(exp.StepID, exp.ResumeStepID),
 					Mode:     OpenModeLab,
 				})
-			}
+				s.Invalidate()
+			})
 		case StageCompleted:
-			if components.Button("查看记录", components.ButtonSecondary).Clicked() {
+			components.Button("查看记录", components.ButtonSecondary).OnClick(func() {
 				s.dispatchOpenIntent(OpenExperimentIntent{
 					FilePath: exp.FilePath,
 					Title:    exp.Title,
 					Mode:     OpenModeReview,
 				})
-			}
+				s.Invalidate()
+			})
 		}
 	})
 }
@@ -2027,18 +1935,12 @@ func (s *Shell) renderTodayAgendaStrip(tok theme.Tokens) {
 		Waiting:           ag.Waiting,
 		Unscheduled:       ag.Unscheduled,
 	}
-	// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Key("cal-today-agenda").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8))).Children(func() {
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			components.Text("今日实验").FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text)
+			ui.Text("今日实验").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 			summary := fmt.Sprintf("今日操作 %d · 未完成 %d · 等待 %d · 待安排 %d",
 				len(ag.TodayActions), len(ag.OverdueIncomplete), len(ag.Waiting), len(ag.Unscheduled))
-			components.Text(summary).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
+			ui.Text(summary).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 			ui.Spacer()
 
 			// Quick human-first resume CTA for top overdue or today actionable entry
@@ -2050,23 +1952,25 @@ func (s *Shell) renderTodayAgendaStrip(tok theme.Tokens) {
 			}
 			if topAction != nil {
 				lbl := "继续运行：" + topAction.DocTitle
-				if components.Button(lbl, components.ButtonSecondary).Clicked() {
+				components.Button(lbl, components.ButtonSecondary).OnClick(func() {
 					s.dispatchOpenIntent(OpenExperimentIntent{
 						FilePath: topAction.RelPath,
 						Title:    topAction.DocTitle,
 						StepID:   firstNonEmptyStr(topAction.StepID, topAction.ResumeStepID),
 						Mode:     OpenModeLab,
 					})
-				}
+					s.Invalidate()
+				})
 			}
 
 			toggleLbl := "展开今日议程"
 			if s.TodayAgendaOpen {
 				toggleLbl = "收起议程"
 			}
-			if components.Button(toggleLbl, components.ButtonGhost).Clicked() {
+			components.Button(toggleLbl, components.ButtonGhost).OnClick(func() {
 				s.TodayAgendaOpen = !s.TodayAgendaOpen
-			}
+				s.Invalidate()
+			})
 		})
 
 		if !s.TodayAgendaOpen {
@@ -2103,37 +2007,34 @@ func (s *Shell) renderAgendaProjectionBuckets(tok theme.Tokens, ag vault.DayAgen
 		if len(items) == 0 {
 			return
 		}
-		// TODO(mygo 1.0): .Background(tok.HairlineDivider) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Key(opts.keyPrefix+"-blk-"+key).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 			hdCol := tok.TextMuted
 			if isWarning {
 				hdCol = tok.WarningText
 			}
-			components.Text(fmt.Sprintf("%s (%d)", heading, len(items))).
-				FontSize(float32(tok.TextMeta)).Bold().TextColor(hdCol).FontFeatures("tnum")
+			ui.Text(fmt.Sprintf("%s (%d)", heading, len(items))).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(hdCol), style.FontFeatures("tnum"))
 			for idx, it := range items {
 				it := it
 				if idx > 0 && opts.flatPaperRows {
-					// TODO(mygo 1.0): .Background(tok.HairlineDivider) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 				}
 				rowBg := tok.Elevated
 				if opts.flatPaperRows {
 					rowBg = style.Transparent
 				}
-				// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Background(rowBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				rowBtn := ui.ButtonBase().Key(fmt.Sprintf("%s-it-%s-%d", opts.keyPrefix, key, idx)).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(rowBg), style.Justify(style.Start)).Label(it.DocTitle + " " + it.StepTitle)
-				// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-				if opts.flatPaperRows && rowBtn.Hovered() {
-					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-					rowBtn.Background(tok.GhostHover)
+				rowStyle := []style.Attr{
+					style.Width(style.Fill),
+					style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Background(rowBg),
+					style.Justify(style.Start),
 				}
+				if opts.flatPaperRows {
+					rowStyle = append(rowStyle, style.Hover(style.Background(tok.GhostHover)))
+				}
+				rowBtn := ui.ButtonBase().Key(fmt.Sprintf("%s-it-%s-%d", opts.keyPrefix, key, idx)).Style(rowStyle...).Label(it.DocTitle + " " + it.StepTitle)
 				rowBtn.Children(func() {
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						if opts.flatPaperRows {
 							dotCol := tok.Accent
@@ -2145,31 +2046,23 @@ func (s *Shell) renderAgendaProjectionBuckets(tok theme.Tokens, ag vault.DayAgen
 							case key == "wait":
 								dotCol = tok.TextMuted
 							}
-							// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Background(dotCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Box().Size(float32(tok.Spacing4)*1.5, float32(tok.Spacing4)*1.5).
-								Style(style.Radius(float32(tok.PillRadius)), style.Background(dotCol), style.NoShrink(true))
+							ui.Box().Style(style.Width(float32(tok.Spacing4)*1.5), style.Height(float32(tok.Spacing4)*1.5), style.Radius(float32(tok.PillRadius)), style.Background(dotCol), style.NoShrink(true))
 						}
-						components.Text(it.DocTitle).FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text).SingleLine()
+						ui.Text(it.DocTitle).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true))
 						if it.StepTitle != "" && it.StepTitle != it.DocTitle {
-							components.Text("· " + it.StepTitle).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
-								SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							ui.Text("· "+it.StepTitle).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 						} else {
 							ui.Spacer()
 						}
 						if !it.ForecastAt.IsZero() && !it.ForecastAt.Equal(it.PlannedAt) {
-							components.Text("预计 " + it.ForecastAt.Format("15:04")).
-								FontSize(float32(tok.TextMeta)).TextColor(tok.Accent).FontFeatures("tnum")
+							ui.Text("预计 "+it.ForecastAt.Format("15:04")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
 						} else if !it.PlannedAt.IsZero() {
-							components.Text(it.PlannedAt.Format("15:04")).
-								FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
+							ui.Text(it.PlannedAt.Format("15:04")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 						} else if isWarning && it.DocDate != "" {
-							components.Text(it.DocDate).
-								FontSize(float32(tok.TextMeta)).TextColor(tok.WarningText).FontFeatures("tnum")
+							ui.Text(it.DocDate).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.WarningText), style.FontFeatures("tnum"))
 						}
 						if it.ChecksTotal > 0 {
-							components.Text(fmt.Sprintf("%d/%d", it.ChecksDone, it.ChecksTotal)).
-								FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum")
+							ui.Text(fmt.Sprintf("%d/%d", it.ChecksDone, it.ChecksTotal)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 						}
 					})
 				})
@@ -2181,24 +2074,22 @@ func (s *Shell) renderAgendaProjectionBuckets(tok theme.Tokens, ag vault.DayAgen
 						StepID:   firstNonEmptyStr(it.StepID, it.ResumeStepID),
 						Mode:     mode,
 					})
+					s.Invalidate()
 				})
 			}
 		})
 	}
 
 	if opts.showEmptyDateNote && len(ag.DateActions) == 0 && len(ag.DateCompleted) == 0 {
-		// TODO(mygo 1.0): .Background(tok.HairlineDivider) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
-		// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Key(opts.keyPrefix+"-empty-date").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing8)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			kit.IconBox(tok, lucide.CalendarDays(), tok.TextMuted)
-			components.Text("该日暂无安排的实验").FontSize(float32(tok.TextData)).
-				TextColor(tok.TextMuted).Grow(1).MinWidth(0)
+			ui.Text("该日暂无安排的实验").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0))
 			if opts.selectedDateYMD != "" && (s.OnCreateForDate != nil || s.OnCreate != nil) {
-				if components.Button("安排到该日", components.ButtonGhost).Clicked() {
+				components.Button("安排到该日", components.ButtonGhost).OnClick(func() {
 					s.triggerCreateForDate(opts.selectedDateYMD)
-				}
+					s.Invalidate()
+				})
 			}
 		})
 	}
@@ -2217,26 +2108,18 @@ func (s *Shell) renderAgendaProjectionBuckets(tok theme.Tokens, ag vault.DayAgen
 	}
 
 	if len(ag.Unscheduled) > 0 && opts.unscheduledHeading != "" {
-		// TODO(mygo 1.0): .Background(tok.HairlineDivider) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Key(opts.keyPrefix+"-blk-unsched").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-			components.Text(fmt.Sprintf("%s (%d)", opts.unscheduledHeading, len(ag.Unscheduled))).
-				FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted).FontFeatures("tnum")
+			ui.Text(fmt.Sprintf("%s (%d)", opts.unscheduledHeading, len(ag.Unscheduled))).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 			if opts.unscheduledAsChips {
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
 					for idx, u := range ag.Unscheduled {
 						u := u
-						// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						chip := ui.ButtonBase().Key(fmt.Sprintf("%s-un-%d", opts.keyPrefix, idx)).
 							Style(style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border)).
 							Label(u.Title)
 						chip.Children(func() {
-							components.Text(u.Title).FontSize(float32(tok.TextMeta)).TextColor(tok.Text)
+							ui.Text(u.Title).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
 						})
 						chip.OnClick(func() {
 							s.dispatchOpenIntent(OpenExperimentIntent{
@@ -2244,6 +2127,7 @@ func (s *Shell) renderAgendaProjectionBuckets(tok theme.Tokens, ag vault.DayAgen
 								Title:    u.Title,
 								Mode:     OpenModeEdit,
 							})
+							s.Invalidate()
 						})
 					}
 				})
@@ -2252,25 +2136,15 @@ func (s *Shell) renderAgendaProjectionBuckets(tok theme.Tokens, ag vault.DayAgen
 			for idx, u := range ag.Unscheduled {
 				u := u
 				if idx > 0 {
-					// TODO(mygo 1.0): .Background(tok.HairlineDivider) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 				}
-				// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				rowBtn := ui.ButtonBase().Key(fmt.Sprintf("%s-un-%d", opts.keyPrefix, idx)).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Justify(style.Start)).Label(u.Title)
-				// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-				if rowBtn.Hovered() {
-					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-					rowBtn.Background(tok.GhostHover)
-				}
+				rowBtn := ui.ButtonBase().Key(fmt.Sprintf("%s-un-%d", opts.keyPrefix, idx)).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Justify(style.Start), style.Hover(style.Background(tok.GhostHover))).Label(u.Title)
 				rowBtn.Children(func() {
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						kit.IconBox(tok, lucide.FlaskConical(), tok.TextMuted)
-						components.Text(u.Title).FontSize(float32(tok.TextData)).TextColor(tok.Text).
-							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						ui.Text(u.Title).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 						if u.Folder != "" {
-							components.Text(u.Folder).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+							ui.Text(u.Folder).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 						}
 					})
 				})
@@ -2281,6 +2155,7 @@ func (s *Shell) renderAgendaProjectionBuckets(tok theme.Tokens, ag vault.DayAgen
 						Title:    u.Title,
 						Mode:     OpenModeEdit,
 					})
+					s.Invalidate()
 				})
 			}
 		})
@@ -2288,57 +2163,57 @@ func (s *Shell) renderAgendaProjectionBuckets(tok theme.Tokens, ag vault.DayAgen
 }
 
 func (s *Shell) renderRescheduleDialog(tok theme.Tokens) {
-	open := s.rescheduleOpen
+	openSig := s.signalPool().Bool("cal-resched-open", &s.rescheduleOpen)
+	dateSig := s.signalPool().String("cal-resched-date", &s.rescheduleDate)
+	timeSig := s.signalPool().String("cal-resched-time", &s.rescheduleTime)
 	ui.Box().Key("cal-resched-dlg").Children(func() {
-		components.Dialog(&open, components.DialogOptions{Label: "调整实验计划时间"}, func(panel ui.Element) {
-			panel.Width(float32(tok.Spacing48) * 9).Padding(float32(tok.Spacing16)).Gap(float32(tok.Spacing12))
+		components.Dialog(openSig, func(panel ui.Element) {
+			panel.Label("调整实验计划时间").Style(
+				style.Width(float32(tok.Spacing48)*9),
+				style.Padding(float32(tok.Spacing16)),
+				style.Gap(float32(tok.Spacing12)),
+			)
 			kit.ApplyElevation(panel, tok, kit.ElevationModal)
 			panel.Children(func() {
-				components.Text("调整计划时间 · " + s.rescheduleTitle).
-					FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("调整计划时间 · "+s.rescheduleTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
-						components.Text("计划日期 (YYYY-MM-DD)").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-						components.TextBox(&s.rescheduleDate, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD").FillWidth()
+						ui.Text("计划日期 (YYYY-MM-DD)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						components.TextBox(dateSig, components.TextBoxOptions{Placeholder: "YYYY-MM-DD"}).Style(style.Width(style.Fill))
 					})
-					// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 2.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Column().Style(style.Width(float32(tok.Spacing48)*2.5), style.Gap(float32(tok.Spacing4))).Children(func() {
-						components.Text("开始时间 (HH:MM)").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-						components.TextBox(&s.rescheduleTime, components.TextBoxOptions{}).Placeholder("09:00").FillWidth()
+						ui.Text("开始时间 (HH:MM)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						components.TextBox(timeSig, components.TextBoxOptions{Placeholder: "09:00"}).Style(style.Width(style.Fill))
 					})
 				})
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if s.OnPreviewReschedule != nil {
-					preview := s.OnPreviewReschedule(s.rescheduleRelPath, s.rescheduleDate, s.rescheduleTime)
-					if preview != "" {
-						// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Border(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle)).Children(func() {
-							components.Text(preview).FontSize(float32(tok.TextMeta)).TextColor(tok.Text)
-						})
+				ui.Dynamic(func() {
+					d := dateSig.Get()
+					tm := timeSig.Get()
+					if s.OnPreviewReschedule != nil {
+						preview := s.OnPreviewReschedule(s.rescheduleRelPath, d, tm)
+						if preview != "" {
+							ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle)).Children(func() {
+								ui.Text(preview).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
+							})
+						}
 					}
-				}
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				})
 				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
-					if components.Button("取消", components.ButtonGhost).Clicked() {
+					components.Button("取消", components.ButtonGhost).OnClick(func() {
 						s.rescheduleOpen = false
-					}
-					if components.Button("应用计划时间", components.ButtonPrimary).Clicked() {
+						openSig.Set(false)
+						s.Invalidate()
+					})
+					components.Button("应用计划时间", components.ButtonPrimary).OnClick(func() {
 						if s.OnRescheduleExperiment != nil {
-							s.OnRescheduleExperiment(s.rescheduleRelPath, s.rescheduleDate, s.rescheduleTime)
+							s.OnRescheduleExperiment(s.rescheduleRelPath, dateSig.Peek(), timeSig.Peek())
 						}
 						s.rescheduleOpen = false
-					}
+						openSig.Set(false)
+						s.Invalidate()
+					})
 				})
 			})
 		})
 	})
-	if !open {
-		s.rescheduleOpen = false
-	}
 }
