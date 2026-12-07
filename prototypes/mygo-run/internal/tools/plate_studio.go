@@ -206,6 +206,7 @@ func (w *Workspace) loadPlateDocumentSource(source, historyID string) bool {
 			OnChange: func(nextSource string) {
 				w.onPlateDocChange(nextSource)
 			},
+			OnAsyncInvalidate: w.Invalidate,
 		}
 	}
 	w.plateView.Doc = doc
@@ -657,16 +658,18 @@ func miniZoomForGrid(rows, cols int, topology string) float32 {
 }
 
 func plateView(w *Workspace, tok theme.Tokens) {
-	c := ui.Current()
-	if w.plateDoc == nil || w.plateView == nil {
-		w.initPlateStudio()
-	}
-	dark := c.Theme() != nil && c.Theme().Dark
-	mobileLayout := isMobileToolsLayout()
-	if w.plateView != nil {
-		w.plateView.MobileCompact = mobileLayout
-	}
-	studioSheetOpen := &w.mobilePlateSheetOpen
+	ui.DynamicOn(w.ensureRev().Get, func(uint64) {
+		c := ui.Current()
+		tok = theme.GetTokens(c.Theme())
+		if w.plateDoc == nil || w.plateView == nil {
+			w.initPlateStudio()
+		}
+		dark := c.Theme() != nil && c.Theme().Dark
+		mobileLayout := isMobileToolsLayout()
+		if w.plateView != nil {
+			w.plateView.MobileCompact = mobileLayout
+		}
+		studioSheetOpen := &w.mobilePlateSheetOpen
 
 	// Header row: title + quick actions (Save to History, Export SVG, Export PNG, Apply to Design)
 	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -796,6 +799,7 @@ func plateView(w *Workspace, tok theme.Tokens) {
 				})
 			}
 		}
+	})
 	})
 }
 

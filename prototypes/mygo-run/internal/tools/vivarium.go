@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/LLLin000/asterui/components"
+	"github.com/LLLin000/asterui/craft"
 	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/schedule"
@@ -272,7 +273,7 @@ func vivariumGradeLabel(grade string) string {
 	}
 }
 
-func vivariumStatusInfo(status string) (string, components.BadgeTone) {
+func vivariumStatusInfo(status string) (string, components.BadgeVariant) {
 	switch strings.TrimSpace(status) {
 	case "quarantine":
 		return "检疫适应", components.BadgeWarning
@@ -310,6 +311,7 @@ func (w *Workspace) OpenNewVivariumDialog() {
 	w.vivariumFemaleF = float64(w.vivariumDraft.FemaleCount)
 	w.vivariumWeightF = 20.0
 	w.VivariumDialogOpen = true
+	w.Invalidate()
 }
 
 // OpenEditVivariumDialog loads an existing cage card into the editor dialog.
@@ -327,6 +329,7 @@ func (w *Workspace) OpenEditVivariumDialog(c VivariumCage) {
 	w.vivariumFemaleF = float64(copyCage.FemaleCount)
 	w.vivariumWeightF = copyCage.WeightG
 	w.VivariumDialogOpen = true
+	w.Invalidate()
 }
 
 // SaveVivariumDraft validates and persists the current cage card draft.
@@ -395,6 +398,7 @@ func (w *Workspace) OpenVivariumPeek(cg VivariumCage) {
 	w.EnsureVivariumLoaded()
 	w.vivariumPeekID = cg.ID
 	w.VivariumPeekOpen = true
+	w.Invalidate()
 }
 
 func (w *Workspace) findVivariumCageIdx(id string) int {
@@ -485,16 +489,27 @@ func vivariumMatchesFilter(c VivariumCage, query, filter string) bool {
 	return strings.Contains(hay, q)
 }
 
-func vivariumMatchesFilterState(c VivariumCage, fs kit.FilterBarState) bool {
-	if !vivariumMatchesFilter(c, fs.Query, "") {
+func vivariumMatchesFilterState(c VivariumCage, fs *kit.FilterBarState) bool {
+	if fs == nil {
+		return true
+	}
+	q := ""
+	if fs.Query != nil {
+		q = fs.Query.Get()
+	}
+	if !vivariumMatchesFilter(c, q, "") {
 		return false
 	}
-	if len(fs.Active) == 0 {
+	var active []kit.ActiveFilter
+	if fs.Active != nil {
+		active = fs.Active.Get()
+	}
+	if len(active) == 0 {
 		return true
 	}
 	// Group active pills by FieldKey: OR within the same field, AND across fields.
 	byField := map[string][]string{}
-	for _, af := range fs.Active {
+	for _, af := range active {
 		byField[af.FieldKey] = append(byField[af.FieldKey], af.Value)
 	}
 	for fk, vals := range byField {
@@ -581,20 +596,36 @@ func renderVivariumView(w *Workspace, tok theme.Tokens) {
 					ui.Textf("%d 笼 · %d 只/尾", totalCages, totalAnimals).
 						Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 				})
-				if components.Button("+ 新建笼卡", components.ButtonPrimary).Shrink(0).Clicked() {
+				components.Button("+ 新建笼卡", components.ButtonPrimary).Style(style.NoShrink(true)).OnClick(func() {
 					w.OpenNewVivariumDialog()
+									w.Invalidate()
+				})
+			})
+			vivTabSig := ui.NewSignal(w.vivariumViewTab)
+			ui.Watch(vivTabSig.Get, func(cur, _ int) {
+				if cur != w.vivariumViewTab {
+					w.vivariumViewTab = cur
+					w.Invalidate()
 				}
 			})
-			components.Tabs(&w.vivariumViewTab, components.TabsSegmented, "笼架视图", "动物台账")
+			components.Tabs(vivTabSig, []string{"笼架视图", "动物台账"}, components.TabsSegmented)
 		})
 	} else {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			kit.SectionHeader(tok, lucide.PawPrint(), "动物房 · 笼卡与实验动物台账",
 				fmt.Sprintf("%d 笼 · %d 只/尾", totalCages, totalAnimals), func() {
-					components.Tabs(&w.vivariumViewTab, components.TabsSegmented, "笼架视图", "动物台账")
-					if components.Button("+ 新建笼卡", components.ButtonPrimary).Clicked() {
+					vivTabSig := ui.NewSignal(w.vivariumViewTab)
+					ui.Watch(vivTabSig.Get, func(cur, _ int) {
+						if cur != w.vivariumViewTab {
+							w.vivariumViewTab = cur
+							w.Invalidate()
+						}
+					})
+					components.Tabs(vivTabSig, []string{"笼架视图", "动物台账"}, components.TabsSegmented)
+					components.Button("+ 新建笼卡", components.ButtonPrimary).OnClick(func() {
 						w.OpenNewVivariumDialog()
-					}
+											w.Invalidate()
+					})
 				})
 		})
 	}
@@ -641,11 +672,14 @@ func renderVivariumView(w *Workspace, tok theme.Tokens) {
 		{ID: "density", Label: fmt.Sprintf("密度预警 (%d)", densityAlerts), Filters: []kit.ActiveFilter{{FieldKey: "density", Value: "alert"}}},
 	}
 	// Keep legacy vivariumSearch synced on first non-empty assignment
-	if w.vivariumSearch != "" && w.vivariumFilterState.Query == "" {
-		w.vivariumFilterState.Query = w.vivariumSearch
+	if w.vivariumFilterState == nil {
+		w.vivariumFilterState = craft.NewFilterBarState()
 	}
-	kit.FilterBar("vivarium-filter-bar", tok, &w.vivariumFilterState, fields, savedViews, "搜笼号、品系、基因型、伦理批件或实验…")
-	w.vivariumSearch = w.vivariumFilterState.Query
+	if w.vivariumSearch != "" && w.vivariumFilterState.Query.Peek() == "" {
+		w.vivariumFilterState.Query.Set(w.vivariumSearch)
+	}
+	kit.FilterBar(tok, w.vivariumFilterState, fields, savedViews, "搜笼号、品系、基因型、伦理批件或实验…")
+	w.vivariumSearch = w.vivariumFilterState.Query.Get()
 
 	var filtered []VivariumCage
 	for _, cg := range w.VivariumCages {
@@ -700,7 +734,7 @@ func renderVivariumView(w *Workspace, tok theme.Tokens) {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 					kit.IconBox(tok, lucide.Building(), tok.Accent)
 					ui.Text(vivariumGradeLabel(g)).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-					components.Badge(fmt.Sprintf("%d 笼", len(list)), components.BadgeOptions{Tone: components.BadgeNeutral})
+					components.Badge(fmt.Sprintf("%d 笼", len(list)), components.BadgeNeutral)
 				})
 				ui.Column().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Overflow(style.Clip)).Children(func() {
 					for i, cg := range list {
@@ -760,11 +794,12 @@ func renderVivariumCageCard(w *Workspace, tok theme.Tokens, cg VivariumCage, now
 
 	card := ui.ButtonBase().Key("viv-card-"+cg.ID).
 		Label("编辑笼卡 "+cg.CageCode+" "+cg.Strain).
-		Style(style.Width(float32(tok.Spacing48)*6.2), style.Padding(float32(tok.Spacing12), float32(tok.Spacing12)))
+		Style(
+			style.Width(float32(tok.Spacing48)*6.2),
+			style.Padding(float32(tok.Spacing12), float32(tok.Spacing12)),
+			style.Hover(style.BorderWidth(1), style.BorderColor(tok.BorderStrong)),
+		)
 	kit.ApplyElevation(card, tok, kit.ElevationCard)
-	if card.Hovered() {
-		card.Border(1, tok.BorderStrong)
-	}
 	theme.ApplyTactilePress(card)
 	kit.ApplyFocusRing(card, tok)
 
@@ -774,7 +809,7 @@ func renderVivariumCageCard(w *Workspace, tok theme.Tokens, cg VivariumCage, now
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Text(cg.CageCode).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
 				ui.Text(cg.Strain).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-				components.Badge(statusTxt, components.BadgeOptions{Tone: statusTone})
+				components.Badge(statusTxt, statusTone)
 			})
 
 			// Body: Animal vector sticker + census / genotype / age / weight
@@ -818,12 +853,12 @@ func renderVivariumCageCard(w *Workspace, tok theme.Tokens, cg VivariumCage, now
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 				if cg.IACUCNo != "" {
-					components.Badge("IACUC "+cg.IACUCNo, components.BadgeOptions{Tone: components.BadgeNeutral})
+					components.Badge("IACUC "+cg.IACUCNo, components.BadgeNeutral)
 				} else {
-					components.Badge("待补伦理批件", components.BadgeOptions{Tone: components.BadgeWarning})
+					components.Badge("待补伦理批件", components.BadgeWarning)
 				}
 				if densityWarn != "" {
-					components.Badge(densityWarn, components.BadgeOptions{Tone: components.BadgeDanger})
+					components.Badge(densityWarn, components.BadgeDanger)
 				}
 				if cg.ExperimentRef != "" {
 					ui.Text(cg.ExperimentRef).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
@@ -832,27 +867,32 @@ func renderVivariumCageCard(w *Workspace, tok theme.Tokens, cg VivariumCage, now
 		})
 	})
 
-	if w != nil && card.Clicked() {
-		w.OpenVivariumPeek(cg)
-	}
 	if w != nil {
-		kit.ContextMenu(card, func(m *kit.Menu) {
-			if m.Item("右侧滑出快速检查 (SidePeek)").Chosen() {
+		card.OnClick(func() {
+			w.OpenVivariumPeek(cg)
+			w.Invalidate()
+		})
+		kit.ContextMenu(card, tok, func(m *kit.Menu) {
+			m.Item("右侧滑出快速检查 (SidePeek)").OnClick(func() {
 				w.OpenVivariumPeek(cg)
-			}
-			if m.Item("完整弹窗编辑档案…").Chosen() {
+				w.Invalidate()
+			})
+			m.Item("完整弹窗编辑档案…").OnClick(func() {
 				w.OpenEditVivariumDialog(cg)
-			}
-			if m.Item("标记为实验中").Chosen() {
+				w.Invalidate()
+			})
+			m.Item("标记为实验中").OnClick(func() {
 				if idx := w.findVivariumCageIdx(cg.ID); idx >= 0 {
 					w.VivariumCages[idx].Status = "in_study"
 					_ = w.saveVivarium()
 				}
-			}
+				w.Invalidate()
+			})
 			m.Separator()
-			if m.Item("删除笼卡").Chosen() {
+			m.Item("删除笼卡").Danger().OnClick(func() {
 				w.deleteVivariumCage(cg.ID)
-			}
+				w.Invalidate()
+			})
 		})
 	}
 }
@@ -870,58 +910,55 @@ func renderVivariumTableView(w *Workspace, tok theme.Tokens, filtered []Vivarium
 		{ID: "iacuc", Title: "伦理批件", Width: 128},
 		{ID: "status", Title: "状态 (点切)", Width: 112},
 	}
-	components.Table(nil, cols, func() {
-		for _, cg := range filtered {
-			cg := cg
-			spec, _ := labsticker.LookupAnimal(cg.Species)
-			components.TableRow(cg.ID, cg.CageCode+" "+cg.Strain, false, func(col int) {
-				switch col {
-				case 0:
-					btn := ui.ButtonBase().Key("viv-row-"+cg.ID).Label("查看笼卡 "+cg.CageCode).
-						Style(style.Width(style.Fill), style.Justify(style.Start)).OnClick(func() {
-						w.OpenVivariumPeek(cg)
-					})
-					btn.Children(func() {
-						ui.Text(cg.CageCode).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
-					})
-				case 1:
-					lbl := cg.Strain
-					if spec.Title != "" {
-						lbl = spec.Title + " · " + cg.Strain
-					}
-					ui.Text(lbl).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
-				case 2:
-					ui.Text(firstNonEmptyStr(cg.Genotype, "—")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
-				case 3:
-					ui.Textf("%d♂/%d♀", cg.MaleCount, cg.FemaleCount).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.Text), style.SingleLine(true))
-				case 4:
-					ui.Text(VivariumAgeLabel(cg.DOB, now)).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.SingleLine(true))
-				case 5:
-					if idx := w.findVivariumCageIdx(cg.ID); idx >= 0 {
-						sc := kit.ScrubNumber("viv-tbl-wt-"+cg.ID, tok, &w.VivariumCages[idx].WeightG, kit.ScrubOptions{
-							Unit: "g", Min: 0.1, Max: 25000, Step: 0.2, Decimals: 1, Width: 96,
-						})
-						if sc.Committed {
-							_ = w.saveVivarium()
-						}
-					}
-				case 6:
-					loc := firstNonEmptyStr(strings.TrimSpace(cg.Room+" "+cg.RackPos), vivariumGradeLabel(cg.FacilityGrade))
-					ui.Text(loc).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
-				case 7:
-					ui.Text(firstNonEmptyStr(cg.IACUCNo, "—")).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
-				case 8:
-					txt, tone := vivariumStatusInfo(cg.Status)
-					stBtn := ui.ButtonBase().Key("viv-tbl-st-" + cg.ID).Label("切换状态 " + txt)
-					stBtn.Children(func() {
-						components.Badge(txt, components.BadgeOptions{Tone: tone})
-					})
-					stBtn.OnClick(func() {
-						if idx := w.findVivariumCageIdx(cg.ID); idx >= 0 {
-							w.VivariumCages[idx].Status = vivariumNextStatus(w.VivariumCages[idx].Status)
-							_ = w.saveVivarium()
-						}
-					})
+	components.Table(filtered, func(cg VivariumCage) string { return cg.ID }, cols, func(cg VivariumCage, col int) {
+		spec, _ := labsticker.LookupAnimal(cg.Species)
+		switch col {
+		case 0:
+			btn := ui.ButtonBase().Key("viv-row-"+cg.ID).Label("查看笼卡 "+cg.CageCode).
+				Style(style.Width(style.Fill), style.Justify(style.Start)).OnClick(func() {
+				w.OpenVivariumPeek(cg)
+				w.Invalidate()
+			})
+			btn.Children(func() {
+				ui.Text(cg.CageCode).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
+			})
+		case 1:
+			lbl := cg.Strain
+			if spec.Title != "" {
+				lbl = spec.Title + " · " + cg.Strain
+			}
+			ui.Text(lbl).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+		case 2:
+			ui.Text(firstNonEmptyStr(cg.Genotype, "—")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+		case 3:
+			ui.Textf("%d♂/%d♀", cg.MaleCount, cg.FemaleCount).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.Text), style.SingleLine(true))
+		case 4:
+			ui.Text(VivariumAgeLabel(cg.DOB, now)).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.SingleLine(true))
+		case 5:
+			if idx := w.findVivariumCageIdx(cg.ID); idx >= 0 {
+				sc := kit.ScrubNumber("viv-tbl-wt-"+cg.ID, tok, &w.VivariumCages[idx].WeightG, kit.ScrubOptions{
+					Unit: "g", Min: 0.1, Max: 25000, Step: 0.2, Decimals: 1, Width: 96,
+				})
+				if sc.Committed {
+					_ = w.saveVivarium()
+				}
+			}
+		case 6:
+			loc := firstNonEmptyStr(strings.TrimSpace(cg.Room+" "+cg.RackPos), vivariumGradeLabel(cg.FacilityGrade))
+			ui.Text(loc).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+		case 7:
+			ui.Text(firstNonEmptyStr(cg.IACUCNo, "—")).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+		case 8:
+			txt, tone := vivariumStatusInfo(cg.Status)
+			stBtn := ui.ButtonBase().Key("viv-tbl-st-" + cg.ID).Label("切换状态 " + txt)
+			stBtn.Children(func() {
+				components.Badge(txt, tone)
+			})
+			stBtn.OnClick(func() {
+				if idx := w.findVivariumCageIdx(cg.ID); idx >= 0 {
+					w.VivariumCages[idx].Status = vivariumNextStatus(w.VivariumCages[idx].Status)
+					_ = w.saveVivarium()
+					w.Invalidate()
 				}
 			})
 		}
@@ -950,40 +987,43 @@ func renderVivariumSidePeek(w *Workspace, tok theme.Tokens) {
 		Subtitle: fmt.Sprintf("%s · %s · %s", spec.Title, vivariumGradeLabel(cg.FacilityGrade), firstNonEmptyStr(cg.Room, "未分配房间")),
 		Icon:     lucide.PawPrint(),
 		HeaderActions: func() {
-			kit.Badge(statusTxt, components.BadgeOptions{Tone: statusTone})
+			kit.Badge(statusTxt, statusTone)
 			editLbl := "完整弹窗编辑"
 			if mobileLayout {
 				editLbl = "编辑"
 			}
-			if components.Button(editLbl, components.ButtonSecondary).Shrink(0).Clicked() {
+			components.Button(editLbl, components.ButtonSecondary).Style(style.NoShrink(true)).OnClick(func() {
 				snap := *cg
 				w.VivariumPeekOpen = false
 				w.OpenEditVivariumDialog(snap)
-			}
+							w.Invalidate()
+			})
 		},
 		Footer: func() {
 			ui.Box().Key("viv-peek-del-" + cg.ID).Children(func() {
-				h := components.HoldToConfirm(&w.vivariumHoldDelReady, "长按删除笼卡", components.HoldToConfirmOptions{
-					ConfirmedLabel: "已删除",
-					Duration:       800 * time.Millisecond,
-					Tone:           components.HoldDanger,
+				kit.HoldToConfirm(&w.vivariumHoldDelReady, "长按删除笼卡", kit.HoldToConfirmOptions{
+					Duration: 800 * time.Millisecond,
+					Tone:     kit.HoldDanger,
+					OnConfirm: func() {
+						w.vivariumHoldDelReady = false
+						w.deleteVivariumCage(cg.ID)
+						w.Invalidate()
+					},
 				})
-				if h.Changed() {
-					w.vivariumHoldDelReady = false
-					w.deleteVivariumCage(cg.ID)
-				}
 			})
 			ui.Spacer()
-			if components.Button("关闭", components.ButtonSecondary).Clicked() {
+			components.Button("关闭", components.ButtonSecondary).OnClick(func() {
 				w.VivariumPeekOpen = false
-			}
-			if components.Button("保存更新", components.ButtonPrimary).Clicked() {
+							w.Invalidate()
+			})
+			components.Button("保存更新", components.ButtonPrimary).OnClick(func() {
 				cg.UpdatedAt = time.Now().Format("2006-01-02 15:04")
 				_ = w.saveVivarium()
 				if w.Callbacks.OnToast != nil {
 					w.Callbacks.OnToast(kit.Toast{Tone: kit.ToastSuccess, Message: fmt.Sprintf("笼卡 %s 已保存", cg.CageCode)})
 				}
-			}
+							w.Invalidate()
+			})
 		},
 	}, func() {
 		// Species sticker + IACUC & Density summary
@@ -1041,20 +1081,24 @@ func renderVivariumSidePeek(w *Workspace, tok theme.Tokens) {
 
 		// Quick actions: log weight today + cycle status
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			if components.Button("+ 记录今日称重", components.ButtonSecondary).Clicked() && cg.WeightG > 0 {
-				cg.WeightHistory = append(cg.WeightHistory, WeightEntry{
-					Date:    time.Now().Format("2006-01-02"),
-					WeightG: cg.WeightG,
-				})
-				_ = w.saveVivarium()
-				if w.Callbacks.OnToast != nil {
-					w.Callbacks.OnToast(kit.Toast{Tone: kit.ToastSuccess, Message: fmt.Sprintf("已记录 %s 今日称重 %.1f g", cg.CageCode, cg.WeightG)})
+			components.Button("+ 记录今日称重", components.ButtonSecondary).OnClick(func() {
+				if cg.WeightG > 0 {
+					cg.WeightHistory = append(cg.WeightHistory, WeightEntry{
+						Date:    time.Now().Format("2006-01-02"),
+						WeightG: cg.WeightG,
+					})
+					_ = w.saveVivarium()
+					if w.Callbacks.OnToast != nil {
+						w.Callbacks.OnToast(kit.Toast{Tone: kit.ToastSuccess, Message: fmt.Sprintf("已记录 %s 今日称重 %.1f g", cg.CageCode, cg.WeightG)})
+					}
+					w.Invalidate()
 				}
-			}
-			if components.Button("切换状态 ("+statusTxt+")", components.ButtonGhost).Clicked() {
+			})
+			components.Button("切换状态 ("+statusTxt+")", components.ButtonGhost).OnClick(func() {
 				cg.Status = vivariumNextStatus(cg.Status)
 				_ = w.saveVivarium()
-			}
+				w.Invalidate()
+			})
 			if cg.TotalAnimals() >= 2 {
 				splitM, splitF := 0, 0
 				if cg.MaleCount > 1 {
@@ -1064,8 +1108,11 @@ func renderVivariumSidePeek(w *Workspace, tok theme.Tokens) {
 				} else if cg.MaleCount == 1 && cg.FemaleCount == 1 {
 					splitF = 1
 				}
-				if splitM+splitF > 0 && components.Button(fmt.Sprintf("分笼拆出 %d 只", splitM+splitF), components.ButtonSecondary).Clicked() {
-					_, _ = w.SplitVivariumCage(cg.ID, splitM, splitF)
+				if splitM+splitF > 0 {
+					components.Button(fmt.Sprintf("分笼拆出 %d 只", splitM+splitF), components.ButtonSecondary).OnClick(func() {
+						_, _ = w.SplitVivariumCage(cg.ID, splitM, splitF)
+						w.Invalidate()
+					})
 				}
 			}
 		})
@@ -1073,10 +1120,10 @@ func renderVivariumSidePeek(w *Workspace, tok theme.Tokens) {
 		// Scheduled Vivarium Milestones (Harvest / Weigh / Dosing -> synced directly to Calendar)
 		ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-				ui.Icon(lucide.CalendarClock()).Size(float32(tok.IconSm), float32(tok.IconSm)).Style(style.TextColor(tok.Accent))
+				ui.Icon(lucide.CalendarClock()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.Accent))
 				ui.Text("实验与收样节点（同步至日历）").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 				if cg.ArrivedOn != "" {
-					kit.Badge("入栏 "+cg.ArrivedOn, components.BadgeOptions{Tone: components.BadgeNeutral})
+					kit.Badge("入栏 "+cg.ArrivedOn, components.BadgeNeutral)
 				}
 			})
 			for mIdx := range cg.Milestones {
@@ -1099,12 +1146,13 @@ func renderVivariumSidePeek(w *Workspace, tok theme.Tokens) {
 					}
 					chkBtn := ui.ButtonBase().Label("完成节点 " + lbl).Style(style.Padding(float32(tok.Spacing4) * 0.5))
 					chkBtn.Children(func() {
-						ui.Icon(chkIco).Size(float32(tok.IconSm), float32(tok.IconSm)).Style(style.TextColor(chkCol))
+						ui.Icon(chkIco).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(chkCol))
 					})
 					chkBtn.OnClick(func() {
 						_, _ = w.ToggleVivariumMilestoneDone(cg.ID, ms.ID)
+						w.Invalidate()
 					})
-					kit.Badge(kindLbl, components.BadgeOptions{Tone: tone})
+					kit.Badge(kindLbl, tone)
 					ui.Text(ms.DateYMD).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.NoShrink(true))
 					ui.Text(lbl).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 				})
@@ -1129,18 +1177,19 @@ func renderVivariumSidePeek(w *Workspace, tok theme.Tokens) {
 				t := c.Theme()
 				ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-						if components.Button(msKinds[w.vivariumMsKindIdx].label, components.ButtonGhost).Shrink(0).Clicked() {
+						components.Button(msKinds[w.vivariumMsKindIdx].label, components.ButtonGhost).Style(style.NoShrink(true)).OnClick(func() {
 							w.vivariumMsKindIdx = (w.vivariumMsKindIdx + 1) % len(msKinds)
-						}
+													w.Invalidate()
+						})
 						ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-							components.TextBox(&w.vivariumMsDateDraft, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD").FillWidth()
+							components.TextBox(w.pool().String("viv-ms-date", &w.vivariumMsDateDraft), components.TextBoxOptions{Placeholder: "YYYY-MM-DD"}).Style(style.Width(style.Fill))
 						})
 					})
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 						ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-							components.TextBox(&w.vivariumMsTitleDraft, components.TextBoxOptions{}).Placeholder("如 处死取瘤/血清…").FillWidth()
+							components.TextBox(w.pool().String("viv-ms-title", &w.vivariumMsTitleDraft), components.TextBoxOptions{Placeholder: "如 处死取瘤/血清…"}).Style(style.Width(style.Fill))
 						})
-						if components.Button("+ 加节点", components.ButtonSecondary).Shrink(0).Clicked() {
+						components.Button("+ 加节点", components.ButtonSecondary).Style(style.NoShrink(true)).OnClick(func() {
 							chosen := msKinds[w.vivariumMsKindIdx]
 							title := strings.TrimSpace(w.vivariumMsTitleDraft)
 							if title == "" {
@@ -1157,21 +1206,23 @@ func renderVivariumSidePeek(w *Workspace, tok theme.Tokens) {
 							if w.Callbacks.OnToast != nil {
 								w.Callbacks.OnToast(kit.Toast{Tone: kit.ToastSuccess, Message: fmt.Sprintf("已添加 %s（%s）并同步日历", title, strings.TrimSpace(w.vivariumMsDateDraft))})
 							}
-						}
+													w.Invalidate()
+						})
 					})
 				})
 			} else {
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-					if components.Button(msKinds[w.vivariumMsKindIdx].label, components.ButtonGhost).Clicked() {
+					components.Button(msKinds[w.vivariumMsKindIdx].label, components.ButtonGhost).OnClick(func() {
 						w.vivariumMsKindIdx = (w.vivariumMsKindIdx + 1) % len(msKinds)
-					}
+											w.Invalidate()
+					})
 					ui.Box().Style(style.Width(float32(tok.Spacing48) * 2.3)).Children(func() {
-						components.TextBox(&w.vivariumMsDateDraft, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD")
+						components.TextBox(w.pool().String("viv-ms-date", &w.vivariumMsDateDraft), components.TextBoxOptions{Placeholder: "YYYY-MM-DD"})
 					})
 					ui.Box().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*2.0)).Children(func() {
-						components.TextBox(&w.vivariumMsTitleDraft, components.TextBoxOptions{}).Placeholder("如 处死取瘤/血清…")
+						components.TextBox(w.pool().String("viv-ms-title", &w.vivariumMsTitleDraft), components.TextBoxOptions{Placeholder: "如 处死取瘤/血清…"})
 					})
-					if components.Button("+ 加节点", components.ButtonSecondary).Clicked() {
+					components.Button("+ 加节点", components.ButtonSecondary).OnClick(func() {
 						chosen := msKinds[w.vivariumMsKindIdx]
 						title := strings.TrimSpace(w.vivariumMsTitleDraft)
 						if title == "" {
@@ -1188,7 +1239,8 @@ func renderVivariumSidePeek(w *Workspace, tok theme.Tokens) {
 						if w.Callbacks.OnToast != nil {
 							w.Callbacks.OnToast(kit.Toast{Tone: kit.ToastSuccess, Message: fmt.Sprintf("已添加 %s（%s）并同步日历", title, strings.TrimSpace(w.vivariumMsDateDraft))})
 						}
-					}
+											w.Invalidate()
+					})
 				})
 			}
 		})
@@ -1221,11 +1273,11 @@ func renderVivariumSidePeek(w *Workspace, tok theme.Tokens) {
 		// Inline experiment & welfare notes
 		ui.Column().Style(style.Width(style.Fill), style.Gap(4)).Children(func() {
 			ui.Text("关联实验课题").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
-			components.TextBox(&cg.ExperimentRef, components.TextBoxOptions{}).Placeholder("关联 .asterml 实验或实验分组")
+			components.TextBox(w.pool().String("viv-peek-exp-"+cg.ID, &cg.ExperimentRef), components.TextBoxOptions{Placeholder: "关联 .asterml 实验或实验分组"})
 		})
 		ui.Column().Style(style.Width(style.Fill), style.Gap(4)).Children(func() {
 			ui.Text("动物福利与健康观察（精神/被毛/人道终点）").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
-			components.TextBox(&cg.HealthNotes, components.TextBoxOptions{Multiline: true}).Placeholder("每日观察记录…")
+			components.TextArea(w.pool().String("viv-peek-notes-"+cg.ID, &cg.HealthNotes)).Placeholder("每日观察记录…")
 		})
 	})
 }
@@ -1255,7 +1307,7 @@ func (w *Workspace) RenderVivariumInspector(tok theme.Tokens) {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 			ui.Text("动物房 · 实时合规概览").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 			ui.Spacer()
-			components.Badge(fmt.Sprintf("%d 笼 / %d 只", totalCages, totalAnimals), components.BadgeOptions{Tone: components.BadgeAccent})
+			components.Badge(fmt.Sprintf("%d 笼 / %d 只", totalCages, totalAnimals), components.BadgeAccent)
 		})
 		if alertCages > 0 {
 			kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerDanger,
@@ -1299,13 +1351,13 @@ func renderVivariumDialog(w *Workspace, tok theme.Tokens) {
 		})
 		return
 	}
+	openSig := w.pool().Bool("vivarium-dlg-open", &w.VivariumDialogOpen)
 	if !w.VivariumDialogOpen {
 		ui.Box().Key("vivarium-dlg").Children(func() {
-			components.Dialog(&w.VivariumDialogOpen, components.DialogOptions{Label: "实验动物笼卡"}, nil)
+			components.Dialog(openSig, func(ui.Element) {})
 		})
 		return
 	}
-	open := w.VivariumDialogOpen
 	t := c.Theme()
 	title := "新建动物笼卡"
 	if w.vivariumEditingID != "" {
@@ -1313,13 +1365,21 @@ func renderVivariumDialog(w *Workspace, tok theme.Tokens) {
 	}
 
 	ui.Box().Key("vivarium-dlg").Children(func() {
-		components.Dialog(&open, components.DialogOptions{Label: title}, func(panel ui.Element) {
-			panel.Width(float32(tok.Spacing48) * 16.5).MaxHeight(float32(tok.Spacing48) * 15.5).Padding(0).Gap(0).Clip()
+		components.Dialog(openSig, func(panel ui.Element) {
+			dlgW := float32(tok.Spacing48) * 16.5
+			panel.Label(title).Style(
+				style.Width(dlgW),
+				style.MaxWidth(dlgW),
+				style.MaxHeight(float32(tok.Spacing48)*15.5),
+				style.Padding(0),
+				style.Gap(0),
+				style.Overflow(style.Clip),
+			)
 			kit.ApplyElevation(panel, tok, kit.ElevationModal)
 			panel.Children(func() {
 				// Top dialog header
 				ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Icon(lucide.PawPrint()).Size(float32(tok.IconMd), float32(tok.IconMd)).Style(style.TextColor(tok.Accent))
+					ui.Icon(lucide.PawPrint()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.Accent))
 					ui.Text(title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 					ui.Spacer()
 					if warn := VivariumDensityWarning(VivariumCage{
@@ -1328,11 +1388,13 @@ func renderVivariumDialog(w *Workspace, tok theme.Tokens) {
 						FemaleCount: int(w.vivariumFemaleF + 0.5),
 						Status:      w.vivariumDraft.Status,
 					}); warn != "" {
-						components.Badge("GB 14925 "+warn, components.BadgeOptions{Tone: components.BadgeWarning})
+						components.Badge("GB 14925 "+warn, components.BadgeWarning)
 					}
-					if components.IconButton(lucide.X(), "关闭", components.IconButtonPlain).Clicked() {
-						open = false
-					}
+					components.IconButton(lucide.X(), "关闭", components.ButtonGhost).OnClick(func() {
+						w.VivariumDialogOpen = false
+						openSig.Set(false)
+						w.Invalidate()
+					})
 				})
 				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 
@@ -1353,7 +1415,7 @@ func renderVivariumDialog(w *Workspace, tok theme.Tokens) {
 										Label(sp.Title).
 										Style(style.Width(float32(tok.Spacing48)*3.7), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle))
 									if sel {
-										tile.Background(tok.AccentSoftBg).Border(1.5, tok.Accent)
+										tile.Style(style.Background(tok.AccentSoftBg), style.BorderWidth(1.5), style.BorderColor(tok.Accent))
 									}
 									theme.ApplyTactilePress(tile)
 									tile.Children(func() {
@@ -1373,6 +1435,7 @@ func renderVivariumDialog(w *Workspace, tok theme.Tokens) {
 										if w.vivariumEditingID == "" {
 											w.vivariumDraft.Strain = strings.Split(sp.CommonStrains, " · ")[0]
 										}
+										w.Invalidate()
 									})
 								}
 							})
@@ -1382,15 +1445,15 @@ func renderVivariumDialog(w *Workspace, tok theme.Tokens) {
 						row1 := ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing12))).Children(func() {
 							ui.Column().Style(style.Width(float32(tok.Spacing48)*3.0), style.Gap(4)).Children(func() {
 								ui.Text("笼号 *").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-								components.TextBox(&w.vivariumDraft.CageCode, components.TextBoxOptions{}).Placeholder("如 C-01 / IVC-A2")
+								components.TextBox(w.pool().String("viv-cage-code", &w.vivariumDraft.CageCode), components.TextBoxOptions{Placeholder: "如 C-01 / IVC-A2"})
 							})
 							ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*4), style.Gap(4)).Children(func() {
 								ui.Text("品系 / 背景 *").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-								components.TextBox(&w.vivariumDraft.Strain, components.TextBoxOptions{}).Placeholder("C57BL/6J / SD 大鼠 / 新西兰白兔")
+								components.TextBox(w.pool().String("viv-strain", &w.vivariumDraft.Strain), components.TextBoxOptions{Placeholder: "C57BL/6J / SD 大鼠 / 新西兰白兔"})
 							})
 							ui.Column().Style(style.Width(float32(tok.Spacing48)*3.4), style.Gap(4)).Children(func() {
 								ui.Text("基因型").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-								components.TextBox(&w.vivariumDraft.Genotype, components.TextBoxOptions{}).Placeholder("WT / Het / KO")
+								components.TextBox(w.pool().String("viv-genotype", &w.vivariumDraft.Genotype), components.TextBoxOptions{Placeholder: "WT / Het / KO"})
 							})
 						})
 						_ = row1
@@ -1399,23 +1462,46 @@ func renderVivariumDialog(w *Workspace, tok theme.Tokens) {
 						ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.End), style.Gap(float32(tok.Spacing12))).Children(func() {
 							ui.Column().Style(style.Width(float32(tok.Spacing48)*3.1), style.Gap(4)).Children(func() {
 								ui.Text("雄性 ♂").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-								components.NumberInput(&w.vivariumMaleF, 0, 100, 1, components.NumberInputOptions{LeadingText: "♂"}).Label("雄性数量")
+								maleSig := w.pool().Float("viv-male", &w.vivariumMaleF)
+								firstMale := true
+								ui.Watch(maleSig.Get, func(cur, prev float64) {
+									if firstMale {
+										firstMale = false
+										return
+									}
+									if cur != prev {
+										w.Invalidate()
+									}
+								})
+								components.NumberInput(maleSig, 0, 100, 1).Label("雄性数量")
 							})
 							ui.Column().Style(style.Width(float32(tok.Spacing48)*3.1), style.Gap(4)).Children(func() {
 								ui.Text("雌性 ♀").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-								components.NumberInput(&w.vivariumFemaleF, 0, 100, 1, components.NumberInputOptions{LeadingText: "♀"}).Label("雌性数量")
+								femaleSig := w.pool().Float("viv-female", &w.vivariumFemaleF)
+								firstFemale := true
+								ui.Watch(femaleSig.Get, func(cur, prev float64) {
+									if firstFemale {
+										firstFemale = false
+										return
+									}
+									if cur != prev {
+										w.Invalidate()
+									}
+								})
+								components.NumberInput(femaleSig, 0, 100, 1).Label("雌性数量")
 							})
 							ui.Column().Style(style.Width(float32(tok.Spacing48)*3.4), style.Gap(4)).Children(func() {
 								ui.Text("当前均重 (g)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-								components.NumberInput(&w.vivariumWeightF, 0, 25000, 0.5, components.NumberInputOptions{LeadingText: "g"}).Label("体重")
+								components.NumberInput(w.pool().Float("viv-weight", &w.vivariumWeightF), 0, 25000, 0.5).Label("体重")
 							})
-							if components.Button("+ 记录今日称重", components.ButtonSecondary).Clicked() {
+							components.Button("+ 记录今日称重", components.ButtonSecondary).OnClick(func() {
 								today := time.Now().Format("2006-01-02")
 								w.vivariumDraft.WeightHistory = append(w.vivariumDraft.WeightHistory, WeightEntry{
 									Date:    today,
 									WeightG: w.vivariumWeightF,
 								})
-							}
+															w.Invalidate()
+							})
 						})
 
 						if len(w.vivariumDraft.WeightHistory) > 0 {
@@ -1423,7 +1509,7 @@ func renderVivariumDialog(w *Workspace, tok theme.Tokens) {
 								ui.Text("体重曲线记录：").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 								start := max(0, len(w.vivariumDraft.WeightHistory)-4)
 								for _, we := range w.vivariumDraft.WeightHistory[start:] {
-									components.Badge(fmt.Sprintf("%s: %.1fg", we.Date, we.WeightG), components.BadgeOptions{Tone: components.BadgeNeutral})
+									components.Badge(fmt.Sprintf("%s: %.1fg", we.Date, we.WeightG), components.BadgeNeutral)
 								}
 							})
 						}
@@ -1432,79 +1518,67 @@ func renderVivariumDialog(w *Workspace, tok theme.Tokens) {
 						ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing12))).Children(func() {
 							ui.Column().Style(style.Width(float32(tok.Spacing48)*3.4), style.Gap(4)).Children(func() {
 								ui.Text("出生日期 (DOB)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-								components.TextBox(&w.vivariumDraft.DOB, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD")
+								components.TextBox(w.pool().String("viv-dob", &w.vivariumDraft.DOB), components.TextBoxOptions{Placeholder: "YYYY-MM-DD"}).OnChange(func() {
+									w.Invalidate()
+								})
 								if age := VivariumAgeLabel(w.vivariumDraft.DOB, time.Now()); age != "—" {
 									ui.Text("当前："+age).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
 								}
 							})
 							ui.Column().Style(style.Width(float32(tok.Spacing48)*3.3), style.Gap(4)).Children(func() {
 								ui.Text("设施等级").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-								sel := components.Select(&w.vivariumDraft.FacilityGrade)
-								sel.Trigger.FillWidth().Children(func() {
-									components.Text(vivariumGradeLabel(w.vivariumDraft.FacilityGrade)).SingleLine()
-								})
-								sel.Popup(func(ui.Element) {
-									for _, g := range []string{"SPF", "conventional", "isolator", "aquatic"} {
-										g := g
-										sel.Item(g).Children(func() {
-											components.Text(vivariumGradeLabel(g)).SingleLine()
-										})
-									}
-								})
+								gradeOpts := make([]components.SelectOption[string], 0, 4)
+								for _, g := range []string{"SPF", "conventional", "isolator", "aquatic"} {
+									gradeOpts = append(gradeOpts, components.SelectOption[string]{Value: g, Label: vivariumGradeLabel(g)})
+								}
+								components.Select(w.pool().String("viv-grade", &w.vivariumDraft.FacilityGrade), gradeOpts, "设施等级").Style(style.Width(style.Fill))
 							})
 							ui.Column().Style(style.Width(float32(tok.Spacing48)*2.8), style.Gap(4)).Children(func() {
 								ui.Text("房间号").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-								components.TextBox(&w.vivariumDraft.Room, components.TextBoxOptions{}).Placeholder("SPF-01 房")
+								components.TextBox(w.pool().String("viv-room", &w.vivariumDraft.Room), components.TextBoxOptions{Placeholder: "SPF-01 房"})
 							})
 							ui.Column().Style(style.Width(float32(tok.Spacing48)*2.6), style.Gap(4)).Children(func() {
 								ui.Text("笼架坐标").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-								components.TextBox(&w.vivariumDraft.RackPos, components.TextBoxOptions{}).Placeholder("R2-B4")
+								components.TextBox(w.pool().String("viv-rackpos", &w.vivariumDraft.RackPos), components.TextBoxOptions{Placeholder: "R2-B4"})
 							})
 						})
 
 						ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing12))).Children(func() {
 							ui.Column().Style(style.Width(float32(tok.Spacing48)*3.8), style.Gap(4)).Children(func() {
 								ui.Text("伦理批件号 (IACUC)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-								components.TextBox(&w.vivariumDraft.IACUCNo, components.TextBoxOptions{}).Placeholder("如 IACUC-2026-0412")
+								components.TextBox(w.pool().String("viv-iacuc", &w.vivariumDraft.IACUCNo), components.TextBoxOptions{Placeholder: "如 IACUC-2026-0412"})
 							})
 							ui.Column().Style(style.Width(float32(tok.Spacing48)*3.4), style.Gap(4)).Children(func() {
 								ui.Text("个体标记方式与编号").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-								components.TextBox(&w.vivariumDraft.AnimalIDs, components.TextBoxOptions{}).Placeholder("剪耳/耳标 #01–#04")
+								components.TextBox(w.pool().String("viv-animal-ids", &w.vivariumDraft.AnimalIDs), components.TextBoxOptions{Placeholder: "剪耳/耳标 #01–#04"})
 							})
 							ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3.5), style.Gap(4)).Children(func() {
 								ui.Text("动物状态").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-								stSel := components.Select(&w.vivariumDraft.Status)
-								stSel.Trigger.FillWidth().Children(func() {
-									lbl, _ := vivariumStatusInfo(w.vivariumDraft.Status)
-									components.Text(lbl).SingleLine()
-								})
-								stSel.Popup(func(ui.Element) {
-									for _, sCode := range []string{"quarantine", "active", "in_study", "breeding", "archived"} {
-										sCode := sCode
-										lbl, _ := vivariumStatusInfo(sCode)
-										stSel.Item(sCode).Children(func() {
-											components.Text(lbl).SingleLine()
-										})
-									}
-								})
+								stCodes := []string{"quarantine", "active", "in_study", "breeding", "archived"}
+								stOpts := make([]components.SelectOption[string], 0, len(stCodes))
+								for _, sCode := range stCodes {
+									lbl, _ := vivariumStatusInfo(sCode)
+									stOpts = append(stOpts, components.SelectOption[string]{Value: sCode, Label: lbl})
+								}
+								components.Select(w.pool().String("viv-status", &w.vivariumDraft.Status), stOpts, "动物状态").Style(style.Width(style.Fill))
 							})
 						})
 
 						ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing12))).Children(func() {
 							ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*4), style.Gap(4)).Children(func() {
 								ui.Text("供应商 / 合格证号").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-								components.TextBox(&w.vivariumDraft.Vendor, components.TextBoxOptions{}).Placeholder("如 维通利华 / SCXK(京)2021-0006")
+								components.TextBox(w.pool().String("viv-vendor", &w.vivariumDraft.Vendor), components.TextBoxOptions{Placeholder: "如 维通利华 / SCXK(京)2021-0006"})
 							})
 							ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*4), style.Gap(4)).Children(func() {
 								ui.Text("关联实验课题").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-								components.TextBox(&w.vivariumDraft.ExperimentRef, components.TextBoxOptions{}).Placeholder("如 HAMA 水凝胶创面愈合实验")
+								components.TextBox(w.pool().String("viv-expref", &w.vivariumDraft.ExperimentRef), components.TextBoxOptions{Placeholder: "如 HAMA 水凝胶创面愈合实验"})
 							})
 						})
 
 						ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing12))).Children(func() {
 							ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3.0), style.Gap(4)).Children(func() {
 								ui.Text("购入入栏日 (ArrivedOn)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-								components.TextBox(&w.vivariumDraft.ArrivedOn, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD")
+								components.TextBox(w.pool().String("viv-arrived", &w.vivariumDraft.ArrivedOn), components.TextBoxOptions{Placeholder: "YYYY-MM-DD"})
 							})
 							ui.Column().Style(style.Width(float32(tok.Spacing48)*2.6), style.Gap(4)).Children(func() {
 								ui.Text("检疫适应期 (天)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
@@ -1517,13 +1591,13 @@ func renderVivariumDialog(w *Workspace, tok theme.Tokens) {
 							})
 							ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3.0), style.Gap(4)).Children(func() {
 								ui.Text("伦理批件到期日").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-								components.TextBox(&w.vivariumDraft.IACUCExpiresOn, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD")
+								components.TextBox(w.pool().String("viv-iacuc-exp", &w.vivariumDraft.IACUCExpiresOn), components.TextBoxOptions{Placeholder: "YYYY-MM-DD"})
 							})
 						})
 
 						ui.Column().Style(style.Width(style.Fill), style.Gap(4)).Children(func() {
 							ui.Text("动物福利与健康观察（精神/被毛/体重异常/人道终点）").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-							components.TextBox(&w.vivariumDraft.HealthNotes, components.TextBoxOptions{Multiline: true}).
+							components.TextArea(w.pool().String("viv-health-notes", &w.vivariumDraft.HealthNotes)).
 								Placeholder("记录采食饮水、手术恢复、肿瘤负荷或丰容环境观察…")
 						})
 					})
@@ -1533,31 +1607,36 @@ func renderVivariumDialog(w *Workspace, tok theme.Tokens) {
 				ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 					if w.vivariumEditingID != "" {
 						ui.Box().Key("viv-del-" + w.vivariumEditingID).Children(func() {
-							h := components.HoldToConfirm(&w.vivariumHoldDelReady, "长按删除笼卡", components.HoldToConfirmOptions{
-								ConfirmedLabel: "已删除",
-								Duration:       900 * time.Millisecond,
-								Tone:           components.HoldDanger,
+							kit.HoldToConfirm(&w.vivariumHoldDelReady, "长按删除笼卡", kit.HoldToConfirmOptions{
+								Duration: 900 * time.Millisecond,
+								Tone:     kit.HoldDanger,
+								OnConfirm: func() {
+									w.vivariumHoldDelReady = false
+									w.deleteVivariumCage(w.vivariumEditingID)
+									w.VivariumDialogOpen = false
+									openSig.Set(false)
+									w.Invalidate()
+								},
 							})
-							if h.Changed() {
-								w.deleteVivariumCage(w.vivariumEditingID)
-								open = false
-							}
 						})
 					}
 					ui.Spacer()
-					if components.Button("取消", components.ButtonGhost).Clicked() {
-						open = false
-					}
-					if components.Button("保存笼卡", components.ButtonPrimary).Clicked() {
+					components.Button("取消", components.ButtonGhost).OnClick(func() {
+						w.VivariumDialogOpen = false
+						openSig.Set(false)
+						w.Invalidate()
+					})
+					components.Button("保存笼卡", components.ButtonPrimary).OnClick(func() {
 						if w.SaveVivariumDraft() {
-							open = false
+							w.VivariumDialogOpen = false
+							openSig.Set(false)
 						}
-					}
+						w.Invalidate()
+					})
 				})
 			})
 		})
 	})
-	w.VivariumDialogOpen = open
 }
 
 func renderMobileVivariumCageRow(w *Workspace, tok theme.Tokens, cg VivariumCage, now time.Time) {
@@ -1589,7 +1668,7 @@ func renderMobileVivariumCageRow(w *Workspace, tok theme.Tokens, cg VivariumCage
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 					ui.Text(cg.CageCode).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
 					ui.Text(cg.Strain).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-					components.Badge(statusTxt, components.BadgeOptions{Tone: statusTone})
+					components.Badge(statusTxt, statusTone)
 				})
 				meta := fmt.Sprintf("♂%d ♀%d (%d%s)", cg.MaleCount, cg.FemaleCount, cg.TotalAnimals(), unit)
 				if ageLabel != "—" {
@@ -1606,27 +1685,31 @@ func renderMobileVivariumCageRow(w *Workspace, tok theme.Tokens, cg VivariumCage
 					ui.Text("⚠ "+densityWarn).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.DangerText), style.SingleLine(true), style.Ellipsis("…"))
 				}
 			})
-			ui.Icon(lucide.ChevronRight()).Size(float32(tok.IconSm), float32(tok.IconSm)).Style(style.TextColor(tok.TextMuted), style.NoShrink(true))
+			ui.Icon(lucide.ChevronRight()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 		})
 	})
 	if w != nil {
-		kit.ContextMenu(row, func(m *kit.Menu) {
-			if m.Item("查看笼卡详情").Chosen() {
+		kit.ContextMenu(row, tok, func(m *kit.Menu) {
+			m.Item("查看笼卡详情").OnClick(func() {
 				w.OpenVivariumPeek(cg)
-			}
-			if m.Item("编辑笼卡").Chosen() {
+				w.Invalidate()
+			})
+			m.Item("编辑笼卡").OnClick(func() {
 				w.OpenEditVivariumDialog(cg)
-			}
-			if m.Item("标记为实验中").Chosen() {
+				w.Invalidate()
+			})
+			m.Item("标记为实验中").OnClick(func() {
 				if idx := w.findVivariumCageIdx(cg.ID); idx >= 0 {
 					w.VivariumCages[idx].Status = "in_study"
 					_ = w.saveVivarium()
 				}
-			}
+				w.Invalidate()
+			})
 			m.Separator()
-			if m.Item("删除笼卡").Chosen() {
+			m.Item("删除笼卡").Danger().OnClick(func() {
 				w.deleteVivariumCage(cg.ID)
-			}
+				w.Invalidate()
+			})
 		})
 	}
 }
@@ -1673,12 +1756,13 @@ func renderMobileVivariumLedgerList(w *Workspace, tok theme.Tokens, filtered []V
 				})
 				stBtn := ui.ButtonBase().Key("mb-viv-tbl-st-" + cg.ID).Label("切换状态 " + statusTxt).Style(style.NoShrink(true))
 				stBtn.Children(func() {
-					components.Badge(statusTxt, components.BadgeOptions{Tone: statusTone})
+					components.Badge(statusTxt, statusTone)
 				})
 				stBtn.OnClick(func() {
 					if idx := w.findVivariumCageIdx(cg.ID); idx >= 0 {
 						w.VivariumCages[idx].Status = vivariumNextStatus(w.VivariumCages[idx].Status)
 						_ = w.saveVivarium()
+						w.Invalidate()
 					}
 				})
 			})
@@ -1689,19 +1773,22 @@ func renderMobileVivariumLedgerList(w *Workspace, tok theme.Tokens, filtered []V
 func (w *Workspace) renderMobileVivariumPage(tok theme.Tokens, title string) {
 	c := ui.Current()
 	t := c.Theme()
-	topSafe, rightSafe, bottomSafe, leftSafe := c.SafeArea()
+	sa := c.SafeArea().Peek()
+	topSafe, rightSafe, bottomSafe, leftSafe := sa.Top, sa.Right, sa.Bottom, sa.Left
 	ui.Column().Key("mb-viv-dlg-root").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas)).Modal().Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe), style.MinHeight(t.Space(12)+topSafe), style.Align(style.Center), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
-			if components.Button(c.Key("mb-viv-dlg-cancel"), "取消", components.ButtonGhost).Shrink(0).Clicked() {
+			components.Button("取消", components.ButtonGhost).Key("mb-viv-dlg-cancel").Style(style.NoShrink(true)).OnClick(func() {
 				w.VivariumDialogOpen = false
 				w.vivariumDialogErr = ""
-			}
+							w.Invalidate()
+			})
 			ui.Text(title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-			if components.Button(c.Key("mb-viv-dlg-save"), "保存笼卡", components.ButtonPrimary).Shrink(0).Clicked() {
+			components.Button("保存笼卡", components.ButtonPrimary).Key("mb-viv-dlg-save").Style(style.NoShrink(true)).OnClick(func() {
 				if w.SaveVivariumDraft() {
 					w.VivariumDialogOpen = false
 				}
-			}
+							w.Invalidate()
+			})
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 
@@ -1754,6 +1841,7 @@ func (w *Workspace) renderMobileVivariumPage(tok theme.Tokens, title string) {
 									if w.vivariumEditingID == "" {
 										w.vivariumDraft.Strain = strings.Split(sp.CommonStrains, " · ")[0]
 									}
+									w.Invalidate()
 								})
 							}
 						})
@@ -1763,135 +1851,145 @@ func (w *Workspace) renderMobileVivariumPage(tok theme.Tokens, title string) {
 				ui.Row().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
 					ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 						ui.Text("笼号 *").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						components.TextBox(&w.vivariumDraft.CageCode, components.TextBoxOptions{}).Placeholder("如 C-01").FillWidth()
+						components.TextBox(w.pool().String("viv-cage-code", &w.vivariumDraft.CageCode), components.TextBoxOptions{Placeholder: "如 C-01"}).Style(style.Width(style.Fill))
 					})
 					ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 						ui.Text("基因型").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						components.TextBox(&w.vivariumDraft.Genotype, components.TextBoxOptions{}).Placeholder("WT / KO").FillWidth()
+						components.TextBox(w.pool().String("viv-genotype", &w.vivariumDraft.Genotype), components.TextBoxOptions{Placeholder: "WT / KO"}).Style(style.Width(style.Fill))
 					})
 				})
 
 				ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1))).Children(func() {
 					ui.Text("品系 / 背景 *").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-					components.TextBox(&w.vivariumDraft.Strain, components.TextBoxOptions{}).Placeholder("C57BL/6J / SD 大鼠").FillWidth()
+					components.TextBox(w.pool().String("viv-strain", &w.vivariumDraft.Strain), components.TextBoxOptions{Placeholder: "C57BL/6J / SD 大鼠"}).Style(style.Width(style.Fill))
 				})
 
 				ui.Row().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
 					ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 						ui.Text("雄性 ♂").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						components.NumberInput(&w.vivariumMaleF, 0, 100, 1, components.NumberInputOptions{LeadingText: "♂"}).Label("雄性数量")
+						maleSig := w.pool().Float("viv-male", &w.vivariumMaleF)
+						firstMale := true
+						ui.Watch(maleSig.Get, func(cur, prev float64) {
+							if firstMale {
+								firstMale = false
+								return
+							}
+							if cur != prev {
+								w.Invalidate()
+							}
+						})
+						components.NumberInput(maleSig, 0, 100, 1).Label("雄性数量")
 					})
 					ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 						ui.Text("雌性 ♀").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						components.NumberInput(&w.vivariumFemaleF, 0, 100, 1, components.NumberInputOptions{LeadingText: "♀"}).Label("雌性数量")
+						femaleSig := w.pool().Float("viv-female", &w.vivariumFemaleF)
+						firstFemale := true
+						ui.Watch(femaleSig.Get, func(cur, prev float64) {
+							if firstFemale {
+								firstFemale = false
+								return
+							}
+							if cur != prev {
+								w.Invalidate()
+							}
+						})
+						components.NumberInput(femaleSig, 0, 100, 1).Label("雌性数量")
 					})
 				})
 
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.End), style.Gap(t.Space(2))).Children(func() {
 					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 						ui.Text("当前均重 (g)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						components.NumberInput(&w.vivariumWeightF, 0, 25000, 0.5, components.NumberInputOptions{LeadingText: "g"}).Label("体重")
+						components.NumberInput(w.pool().Float("viv-weight", &w.vivariumWeightF), 0, 25000, 0.5).Label("体重")
 					})
-					if components.Button("+ 记录今日称重", components.ButtonSecondary).Shrink(0).Clicked() {
+					components.Button("+ 记录今日称重", components.ButtonSecondary).Style(style.NoShrink(true)).OnClick(func() {
 						today := time.Now().Format("2006-01-02")
 						w.vivariumDraft.WeightHistory = append(w.vivariumDraft.WeightHistory, WeightEntry{
 							Date:    today,
 							WeightG: w.vivariumWeightF,
 						})
-					}
+						w.Invalidate()
+					})
 				})
 
 				ui.Row().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
 					ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 						ui.Text("出生日期 (DOB)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						components.TextBox(&w.vivariumDraft.DOB, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD").FillWidth()
+						components.TextBox(w.pool().String("viv-dob", &w.vivariumDraft.DOB), components.TextBoxOptions{Placeholder: "YYYY-MM-DD"}).Style(style.Width(style.Fill))
 					})
 					ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 						ui.Text("设施等级").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						sel := components.Select(&w.vivariumDraft.FacilityGrade)
-						sel.Trigger.FillWidth().Children(func() {
-							components.Text(vivariumGradeLabel(w.vivariumDraft.FacilityGrade)).SingleLine().Ellipsis("…")
-						})
-						sel.Popup(func(ui.Element) {
-							for _, g := range []string{"SPF", "conventional", "isolator", "aquatic"} {
-								g := g
-								sel.Item(g).Children(func() {
-									components.Text(vivariumGradeLabel(g)).SingleLine()
-								})
-							}
-						})
+						gradeOpts := make([]components.SelectOption[string], 0, 4)
+						for _, g := range []string{"SPF", "conventional", "isolator", "aquatic"} {
+							gradeOpts = append(gradeOpts, components.SelectOption[string]{Value: g, Label: vivariumGradeLabel(g)})
+						}
+						components.Select(w.pool().String("viv-grade", &w.vivariumDraft.FacilityGrade), gradeOpts, "设施等级").Style(style.Width(style.Fill))
 					})
 				})
 
 				ui.Row().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
 					ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 						ui.Text("房间号").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						components.TextBox(&w.vivariumDraft.Room, components.TextBoxOptions{}).Placeholder("SPF-01 房").FillWidth()
+						components.TextBox(w.pool().String("viv-room", &w.vivariumDraft.Room), components.TextBoxOptions{Placeholder: "SPF-01 房"}).Style(style.Width(style.Fill))
 					})
 					ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 						ui.Text("笼架坐标").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						components.TextBox(&w.vivariumDraft.RackPos, components.TextBoxOptions{}).Placeholder("R2-B4").FillWidth()
+						components.TextBox(w.pool().String("viv-rackpos", &w.vivariumDraft.RackPos), components.TextBoxOptions{Placeholder: "R2-B4"}).Style(style.Width(style.Fill))
 					})
 				})
 
 				ui.Row().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
 					ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 						ui.Text("伦理批件 (IACUC)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						components.TextBox(&w.vivariumDraft.IACUCNo, components.TextBoxOptions{}).Placeholder("IACUC-2026-0412").FillWidth()
+						components.TextBox(w.pool().String("viv-iacuc", &w.vivariumDraft.IACUCNo), components.TextBoxOptions{Placeholder: "IACUC-2026-0412"}).Style(style.Width(style.Fill))
 					})
 					ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 						ui.Text("动物状态").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						stSel := components.Select(&w.vivariumDraft.Status)
-						stSel.Trigger.FillWidth().Children(func() {
-							lbl, _ := vivariumStatusInfo(w.vivariumDraft.Status)
-							components.Text(lbl).SingleLine().Ellipsis("…")
-						})
-						stSel.Popup(func(ui.Element) {
-							for _, sCode := range []string{"quarantine", "active", "in_study", "breeding", "archived"} {
-								sCode := sCode
-								lbl, _ := vivariumStatusInfo(sCode)
-								stSel.Item(sCode).Children(func() {
-									components.Text(lbl).SingleLine()
-								})
-							}
-						})
+						stCodes := []string{"quarantine", "active", "in_study", "breeding", "archived"}
+						stOpts := make([]components.SelectOption[string], 0, len(stCodes))
+						for _, sCode := range stCodes {
+							lbl, _ := vivariumStatusInfo(sCode)
+							stOpts = append(stOpts, components.SelectOption[string]{Value: sCode, Label: lbl})
+						}
+						components.Select(w.pool().String("viv-status", &w.vivariumDraft.Status), stOpts, "动物状态").Style(style.Width(style.Fill))
 					})
 				})
 
 				ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1))).Children(func() {
 					ui.Text("个体标记与关联实验").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-					components.TextBox(&w.vivariumDraft.AnimalIDs, components.TextBoxOptions{}).Placeholder("剪耳/耳标 #01–#04").FillWidth()
-					components.TextBox(&w.vivariumDraft.ExperimentRef, components.TextBoxOptions{}).Placeholder("关联实验课题").FillWidth()
+					components.TextBox(w.pool().String("viv-animal-ids", &w.vivariumDraft.AnimalIDs), components.TextBoxOptions{Placeholder: "剪耳/耳标 #01–#04"}).Style(style.Width(style.Fill))
+					components.TextBox(w.pool().String("viv-expref", &w.vivariumDraft.ExperimentRef), components.TextBoxOptions{Placeholder: "关联实验课题"}).Style(style.Width(style.Fill))
 				})
 
 				ui.Row().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
 					ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 						ui.Text("入栏日").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						components.TextBox(&w.vivariumDraft.ArrivedOn, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD").FillWidth()
+						components.TextBox(w.pool().String("viv-arrived", &w.vivariumDraft.ArrivedOn), components.TextBoxOptions{Placeholder: "YYYY-MM-DD"}).Style(style.Width(style.Fill))
 					})
 					ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 						ui.Text("批件到期日").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						components.TextBox(&w.vivariumDraft.IACUCExpiresOn, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD").FillWidth()
+						components.TextBox(w.pool().String("viv-iacuc-exp", &w.vivariumDraft.IACUCExpiresOn), components.TextBoxOptions{Placeholder: "YYYY-MM-DD"}).Style(style.Width(style.Fill))
 					})
 				})
 
 				ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1))).Children(func() {
 					ui.Text("动物福利与健康观察").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-					components.TextBox(&w.vivariumDraft.HealthNotes, components.TextBoxOptions{Multiline: true}).
-						Placeholder("采食饮水、手术恢复或人道终点观察…").FillWidth()
+					components.TextArea(w.pool().String("viv-health-notes", &w.vivariumDraft.HealthNotes)).
+						Placeholder("采食饮水、手术恢复或人道终点观察…").Style(style.Width(style.Fill))
 				})
 
 				if w.vivariumEditingID != "" {
 					ui.Box().Key("mb-viv-del-" + w.vivariumEditingID).Children(func() {
-						h := components.HoldToConfirm(&w.vivariumHoldDelReady, "长按删除笼卡", components.HoldToConfirmOptions{
-							ConfirmedLabel: "已删除",
-							Duration:       900 * time.Millisecond,
-							Tone:           components.HoldDanger,
+						kit.HoldToConfirm(&w.vivariumHoldDelReady, "长按删除笼卡", kit.HoldToConfirmOptions{
+							Duration: 900 * time.Millisecond,
+							Tone:     kit.HoldDanger,
+							OnConfirm: func() {
+								w.vivariumHoldDelReady = false
+								w.deleteVivariumCage(w.vivariumEditingID)
+								w.VivariumDialogOpen = false
+								w.Invalidate()
+							},
 						})
-						if h.Changed() {
-							w.deleteVivariumCage(w.vivariumEditingID)
-							w.VivariumDialogOpen = false
-						}
 					})
 				}
 			})
