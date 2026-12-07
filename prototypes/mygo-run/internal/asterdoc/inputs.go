@@ -36,7 +36,9 @@ func BorderlessTextInput(tok theme.Tokens, value *string, fontSize float32, bold
 	if bold {
 		attrs = append(attrs, s.FontWeight(s.Bold))
 	}
-	return ui.TextInputBase(sig).Placeholder(placeholder).Style(attrs...)
+	ti := ui.TextInputBase(sig).Placeholder(placeholder)
+	ti.Style(attrs...)
+	return ti
 }
 
 // StyleSelectQuiet transforms a standard bordered ui.SelectBase trigger into an

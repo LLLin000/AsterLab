@@ -40,9 +40,7 @@ func (v *View) renderEmbedCard(seg DocSegment, resolvedBySpan map[int]ResolvedRe
 	}
 
 	// If user toggled raw inline syntax edit on this embed line, show single-line LiveMarkdownEditor
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if *srcEditOpen && canEditSource {
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Key("emb-raw-wrap:"+cardKey).Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing4))).Children(func() {
 			v.renderLiveMarkdownSegment("emb-raw:"+cardKey, strings.TrimRight(seg.Text, "\r\n"), seg.Start, false, false, "![[./assets/image.png]]{@plate-1:A1}", "", func(nextLine string) {
 				if v.Doc == nil || v.OnChange == nil {
@@ -474,20 +472,11 @@ func (v *View) renderPlateWellRelationsStrip(tok theme.Tokens, p *Plate, selecte
 	}
 
 	stripRad := tok.InnerPanelRadius(tok.Spacing8)
-	// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Radius(stripRad) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	strip := ui.Column().Key("pl-well-rels:"+p.ID).Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(stripRad), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle), s.Gap(float32(tok.Spacing8)))
 	applyDarkSpecularRim(strip, tok, stripRad)
 	strip.Children(func() {
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-			// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Icon(lucide.Images()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(s.TextColor(tok.Accent))
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Icon(lucide.Images()).Style(s.Width(float32(tok.Spacing16)), s.Height(float32(tok.Spacing16)), s.TextColor(tok.Accent))
 			ui.Textf("孔位 %s 关联图像 (%d)", wellSummary, len(matched)).
 				Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.FontFeatures("tnum")).
 				ContentTransition(theme.NumericRoll(false))

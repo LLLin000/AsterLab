@@ -183,12 +183,10 @@ func (v *View) RenderModulePNG(kind string, schema int, data map[string]any, dar
 		}
 		tok := theme.GetTokens(c.Theme())
 		bgCol = tok.Canvas
-		// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas), style.Padding(float32(tok.Spacing12))).Children(func() {
 			cv.RenderModule(kind, schema, data)
 		})
-	}, cardW, maxH, ui.TesterOptions{
+	}, float32(cardW), float32(maxH), ui.TesterOptions{
 		Dark:        dark,
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})

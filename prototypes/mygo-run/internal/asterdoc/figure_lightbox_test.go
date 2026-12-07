@@ -177,15 +177,12 @@ date: 2026-11-27
 					c.SetTheme(theme.LightTheme())
 				}
 				tok := theme.GetTokens(c.Theme())
-				// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.ScrollView().Key("fig-test-scroll").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas)).Children(func() {
-					// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing16)), s.Gap(float32(tok.Spacing12))).Children(func() {
 						v.Render()
 					})
 				})
-			}, vp.w, vp.h)
+			}, float32(vp.w), float32(vp.h))
 
 			if vp.mobile {
 				tt.SetInsets(59, 0, 34, 0)
@@ -248,43 +245,41 @@ date: 2026-11-27
 				t.Fatalf("expected OnOpenVaultLink callback with %q, got %q", imgRel, locatedVault)
 			}
 
-			// 2. Double-click stage center toggles 1x <-> 2x zoom
+			// 2. Single-tap on canvas hides HUD chrome, second tap restores it
+			// (also primes mygo 1.0 click-count tracking on the stage target before ClickCount(..., 2))
 			cx, cy := float32(vp.w)*0.5, float32(vp.h)*0.45
-			tt.ClickAt(cx, cy)
-			tt.Advance(40 * time.Millisecond)
-			tt.ClickAt(cx, cy)
-			settleFigureFrames(tt, 120)
-			if !tt.HasText("200%") {
-				t.Fatalf("expected double-click to zoom to 200%%, texts=%v", tt.Texts())
-			}
-			tt.Advance(600 * time.Millisecond)
-			tt.ClickAt(cx, cy)
-			tt.Advance(40 * time.Millisecond)
-			tt.ClickAt(cx, cy)
-			settleFigureFrames(tt, 120)
-			if !tt.HasText("100%") {
-				t.Fatalf("expected second double-click to reset zoom to 100%%, texts=%v", tt.Texts())
-			}
-
-			// 3. Single-tap on canvas hides HUD chrome, second tap restores it
-			tt.ClickAt(cx, cy)
+			tt.ClickAt(ui.Point{X: cx, Y: cy})
 			settleFigureFrames(tt, 220)
 			if tt.HasText("100%") {
 				t.Fatalf("expected single tap to hide HUD chrome, texts=%v", tt.Texts())
 			}
-			tt.ClickAt(cx, cy)
+			tt.ClickAt(ui.Point{X: cx, Y: cy})
 			settleFigureFrames(tt, 220)
 			if !tt.HasText("100%") {
 				t.Fatalf("expected second tap to restore HUD chrome, texts=%v", tt.Texts())
 			}
 
+			// 3. Double-click stage center toggles 1x <-> 2x zoom
+			tt.Advance(200 * time.Millisecond)
+			tt.ClickCount(ui.Point{X: cx, Y: cy}, 2)
+			settleFigureFrames(tt, 120)
+			if !tt.HasText("200%") {
+				t.Fatalf("expected double-click to zoom to 200%%, texts=%v", tt.Texts())
+			}
+			tt.Advance(600 * time.Millisecond)
+			tt.ClickCount(ui.Point{X: cx, Y: cy}, 2)
+			settleFigureFrames(tt, 120)
+			if !tt.HasText("100%") {
+				t.Fatalf("expected second double-click to reset zoom to 100%%, texts=%v", tt.Texts())
+			}
+
 			// 4. Vertical swipe-down dismisses DarkroomLightbox cleanly
-			tt.Press(cx, cy-60)
-			tt.Move(cx, cy+20)
+			tt.Press(ui.Point{X: cx, Y: cy - 60}, 0)
+			tt.MoveTo(ui.Point{X: cx, Y: cy + 20})
 			tt.Frame()
-			tt.Move(cx, cy+160)
+			tt.MoveTo(ui.Point{X: cx, Y: cy + 160})
 			tt.Frame()
-			tt.Release(cx, cy+160)
+			tt.Release(ui.Point{X: cx, Y: cy + 160})
 			settleFigureFrames(tt, 320)
 			if v.figureOpen {
 				t.Fatalf("expected vertical swipe-down to dismiss lightbox")
@@ -297,7 +292,7 @@ date: 2026-11-27
 				if r, ok := tt.Find("6h · FOV 1 · huvec_a1_6h.png"); ok && r.Y >= 60 && r.Y+r.H <= float32(vp.h)-40 {
 					break
 				}
-				tt.Scroll(float32(vp.w)*0.5, float32(vp.h)*0.5, 0, 220)
+				tt.Scroll(ui.Point{X: float32(vp.w) * 0.5, Y: float32(vp.h) * 0.5}, 0, 220)
 				settleFigureFrames(tt, 80)
 			}
 			if err := tt.Click("6h · FOV 1 · huvec_a1_6h.png"); err != nil {
@@ -432,10 +427,7 @@ func TestPlateAndDocCraftRolloutDesktopDarkAndMobile402x874(t *testing.T) {
 		c := ui.Current()
 		c.SetTheme(theme.DarkTheme())
 		tok := theme.GetTokens(c.Theme())
-		// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.ScrollView().Key("rollout-desk-scroll").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas)).Children(func() {
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing16)), s.Gap(float32(tok.Spacing12))).Children(func() {
 				vDesktop.Render()
 			})
@@ -456,7 +448,7 @@ func TestPlateAndDocCraftRolloutDesktopDarkAndMobile402x874(t *testing.T) {
 
 	// Scroll slightly so both the middle-truncated embed card and the plate + floating bar sit cleanly in frame.
 	if r, ok := ttDesk.Find("已选 2 孔 · 图层「分组」"); ok && r.Y+r.H > 748 {
-		ttDesk.Scroll(590, 380, 0, r.Y+r.H-720)
+		ttDesk.Scroll(ui.Point{X: 590, Y: 380}, 0, r.Y+r.H-720)
 		settleFigureFrames(ttDesk, 100)
 	}
 	savePlateDocRolloutShotIfRequested(t, ttDesk, "rollout_plate_doc_dark_1180x760.png")
@@ -478,16 +470,13 @@ func TestPlateAndDocCraftRolloutDesktopDarkAndMobile402x874(t *testing.T) {
 	if !ttDesk.HasText("向右滑动清空所选") {
 		t.Fatalf("expected SlideConfirm popover label, texts=%v", ttDesk.Texts())
 	}
-	handleInfo, ok := ttDesk.Access("向右滑动清空所选")
+	handleInfo, ok := ttDesk.AccessByRole(ui.RoleButton, "向右滑动清空所选")
 	if !ok {
 		t.Fatalf("expected accessible handle for SlideConfirm, texts=%v", ttDesk.Texts())
 	}
 	sx := handleInfo.Bounds.X + handleInfo.Bounds.W/2
 	sy := handleInfo.Bounds.Y + handleInfo.Bounds.H/2
-	ttDesk.Press(sx, sy)
-	ttDesk.Move(sx+240, sy)
-	ttDesk.Frame()
-	ttDesk.Release(sx+240, sy)
+	ttDesk.Drag(ui.Point{X: sx, Y: sy}, ui.Point{X: sx + 240, Y: sy})
 	settleFigureFrames(ttDesk, 240)
 	if updatedPlate, ok := vDesktop.Doc.PlateByID("plate-rollout"); !ok || len(updatedPlate.Groups["g-ctrl"]) != 1 || updatedPlate.Groups["g-ctrl"][0] != "A3" {
 		t.Fatalf("expected A1, A2 cleared from g-ctrl via SlideConfirm guard, src=\n%s", curSrc)
@@ -517,10 +506,7 @@ func TestPlateAndDocCraftRolloutDesktopDarkAndMobile402x874(t *testing.T) {
 		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
-		// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.ScrollView().Key("rollout-mob-scroll").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas)).Children(func() {
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing16)), s.Gap(float32(tok.Spacing12))).Children(func() {
 				vMob.Render()
 			})

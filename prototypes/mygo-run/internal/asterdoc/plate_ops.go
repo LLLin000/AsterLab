@@ -610,7 +610,8 @@ func (v *View) renderPlateFloatingBar(
 				ui.Box().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*4)).Children(func() {
 					tb := components.TextBox(draftSig, components.TextBoxOptions{
 						Placeholder: "输入处理、样本、引物或梯度（如 WT、GAPDH、100/2 uM、NTC）",
-					}).Style(style.Width(style.Fill))
+					})
+					tb.Style(style.Width(style.Fill))
 					tb.OnTextKey(func(k ui.TextKey) bool {
 						if k.Key == ui.KeyEnter && k.Mods == 0 && len(selected) > 0 && strings.TrimSpace(*draft) != "" {
 							applyText()
@@ -1112,7 +1113,8 @@ func (v *View) renderUnifiedPlateFloatingBar(
 						ph = "输入逗号分隔列表（如 DMSO, 1uM, 10uM, 100uM）依次铺入选中孔"
 					}
 					ui.Box().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*4)).Children(func() {
-						tb := components.TextBox(draftSig, components.TextBoxOptions{Placeholder: ph}).Style(style.Width(style.Fill))
+						tb := components.TextBox(draftSig, components.TextBoxOptions{Placeholder: ph})
+						tb.Style(style.Width(style.Fill))
 						tb.OnTextKey(func(k ui.TextKey) bool {
 							if k.Key == ui.KeyEnter && k.Mods == 0 && strings.TrimSpace(*draft) != "" {
 								applySingleOrList()
@@ -2053,7 +2055,7 @@ func (v *View) RenderMobilePlateStudio(plate *Plate, ownerStepID string, open *b
 					cur.Scale = max(1, cur.Scale-0.5)
 					zoomSig.Set(cur)
 				})
-				ui.Textf("%.0f%%", func() float32 { return zoomSig.Get().Scale * 100 }).
+				ui.Text(func() string { return fmt.Sprintf("%.0f%%", zoomSig.Get().Scale*100) }).
 					Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted)).
 					ContentTransition(ui.ContentTransition{Numeric: true})
 				compactIconButton(lucide.ZoomIn(), "放大孔板").OnClick(func() {

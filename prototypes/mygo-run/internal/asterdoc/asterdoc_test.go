@@ -215,7 +215,7 @@ func TestPlateZoomOverlaySelectsWellsAndReportsAssignment(t *testing.T) {
 	if err := tt.Click("放大孔板"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
+	settleFigureFrames(tt, 450)
 	if !tt.HasText("重置缩放") || !tt.HasText("关闭放大孔板") {
 		t.Fatalf("zoom overlay missing floating toolbar: %q", tt.Texts())
 	}
@@ -256,11 +256,11 @@ func TestPlateZoomOverlaySelectsWellsAndReportsAssignment(t *testing.T) {
 	}
 	ax, ay := center("A1")
 	cx, cy := center("A3")
-	tt.Press(ax, ay)
+	tt.Press(ui.Point{X: ax, Y: ay}, 0)
 	tt.Frame()
-	tt.Move(cx, cy)
+	tt.MoveTo(ui.Point{X: cx, Y: cy})
 	tt.Frame()
-	tt.Release(cx, cy)
+	tt.Release(ui.Point{X: cx, Y: cy})
 	tt.Frame()
 	if !tt.HasText("已选 3 孔") || len(v.ExpandedWells) != 3 ||
 		!containsString(v.ExpandedWells, "A1") ||
@@ -285,7 +285,7 @@ func TestPlate384OverlayMarqueeUsesRows(t *testing.T) {
 	if err := tt.Click("放大孔板"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
+	settleFigureFrames(tt, 450)
 	center := func(well string) (float32, float32) {
 		rect, ok := tt.Find("孔 " + well)
 		if !ok {
@@ -295,11 +295,11 @@ func TestPlate384OverlayMarqueeUsesRows(t *testing.T) {
 	}
 	ax, ay := center("A1")
 	cx, cy := center("C1")
-	tt.Press(ax, ay)
+	tt.Press(ui.Point{X: ax, Y: ay}, 0)
 	tt.Frame()
-	tt.Move(cx, cy)
+	tt.MoveTo(ui.Point{X: cx, Y: cy})
 	tt.Frame()
-	tt.Release(cx, cy)
+	tt.Release(ui.Point{X: cx, Y: cy})
 	tt.Frame()
 	if !tt.HasText("已选 3 孔") || len(v.ExpandedWells) != 3 ||
 		!containsString(v.ExpandedWells, "A1") ||
