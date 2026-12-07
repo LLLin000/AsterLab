@@ -322,15 +322,17 @@ func TestMobileLabReadOnlyNoCursorAndFormatCommands(t *testing.T) {
 	tt.Frame()
 	tt.Command("selectAll")
 	tt.Frame()
-	tt.Command("formatBold")
+	// MyGo 1.0 ui/editor restricts Command() to standard editCommands; markdown formatting
+	// is bound as editor shortcuts (Cmd+B / Cmd+Shift+M) in live_markdown.go.
+	tt.Key(ui.Cmd, ui.KeyB)
 	tt.Frame()
 	if !strings.Contains(doc.Source, "**") {
-		t.Fatalf("expected formatBold InputCommand to wrap text in **, got %q", doc.Source)
+		t.Fatalf("expected Cmd+B shortcut to wrap text in **, got %q", doc.Source)
 	}
-	tt.Command("formatFootnote")
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
 	tt.Frame()
 	if !strings.Contains(doc.Source, "[^2]") {
-		t.Fatalf("expected formatFootnote InputCommand to insert [^2], got %q", doc.Source)
+		t.Fatalf("expected Cmd+Shift+M shortcut to insert [^2], got %q", doc.Source)
 	}
 }
 

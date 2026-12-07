@@ -47,6 +47,7 @@ type SlashCommandItem struct {
 
 type liveEditorEntry struct {
 	state              *editor.State
+	mounted            bool
 	syncedText         string
 	lastOwnedSource    string
 	lastVersion        uint64
@@ -1622,11 +1623,39 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		}
 		v.liveEditors[key] = entry
 	}
+	rebuiltFocused := false
+	if entry.mounted {
+		rebuiltFocused = !readOnly && (entry.wasFocused || v.lastFocusedLiveKey == key)
+		oldSt := entry.state
+		sels := oldSt.Selections()
+		fresh := &editor.State{
+			Buffer:          oldSt.Buffer,
+			SoftWrap:        true,
+			LineNumbers:     editor.LineNumbersOff,
+			FitContent:      true,
+			NoScrollbars:    true,
+			NoActiveLine:    true,
+			NoIndentGuides:  true,
+			NoFolding:       true,
+			NoAutoClose:     true,
+			NoScrollPastEnd: true,
+			Placeholder:     placeholder,
+			Label:           a11yLabel,
+			ReadOnly:        readOnly,
+		}
+		if len(sels) > 0 {
+			fresh.SetSelections(sels...)
+		}
+		entry.state = fresh
+		entry.lastVersion = 0
+		entry.lastNLTextSig = ""
+	}
 	entry.docOffset = docOffset
 	entry.stepID = stepID
 	entry.onCommit = onCommit
 	st := entry.state
 	st.Label = a11yLabel
+	entry.mounted = true
 	if isTail && !readOnly {
 		v.lastActiveTailKey = key
 	}
@@ -2218,6 +2247,9 @@ func (v *View) renderLiveMarkdownSegmentFull(
 
 	ui.Column().Key("live-md:" + key).Style(style.Width(style.Fill)).Children(func() {
 		edEl := editor.View(st).Style(style.Width(style.Fill))
+		if rebuiltFocused {
+			edEl.Focus()
+		}
 
 		// Record rendered line Y-offsets of inline `[^id]` refs for wide-screen right-margin collision avoidance
 		if v.ShowRightSidenotes && v.footnoteAnchorY != nil && strings.Contains(curBuf, "[^") && edEl.Bounds().H > 0 {
@@ -2404,14 +2436,17 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			edEl.OnShortcut(ui.Cmd, ui.KeyB, func() {
 				v.lastFocusedLiveKey = key
 				v.applyMarkdownInlineWrap("**", "**")
+				v.invalidate()
 			})
 			edEl.OnShortcut(ui.Cmd, ui.KeyI, func() {
 				v.lastFocusedLiveKey = key
 				v.applyMarkdownInlineWrap("*", "*")
+				v.invalidate()
 			})
 			edEl.OnShortcut(ui.Cmd|ui.Shift, ui.KeyM, func() {
 				v.lastFocusedLiveKey = key
 				v.InsertFootnoteAtActiveCursor()
+				v.invalidate()
 			})
 			edEl.OnShortcut(ui.Alt, ui.KeyEnter, func() {
 				activateNLHoverForLine(st.Buffer.String(), st.Cursor(), true)
