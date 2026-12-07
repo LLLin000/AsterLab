@@ -19,7 +19,7 @@ func render(region func(), w, h int) *ui.Tester {
 		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		region()
-	}, w, h)
+	}, float32(w), float32(h))
 }
 
 func TestRibbonAndVaultFileTreeNavigation(t *testing.T) {
@@ -278,6 +278,7 @@ func TestSlimRightCompanionDrawerOutlineAndCalc(t *testing.T) {
 	s.RightCalc.Stock = "100"
 	s.RightCalc.Target = "50"
 	s.RightCalc.FinalVol = "4"
+	s.Invalidate()
 	tt.Frame()
 	if !tt.HasText("2.00 µL") {
 		t.Fatalf("quick dilution calculation mismatch: %q", tt.Texts())
@@ -322,6 +323,7 @@ func TestCommandPaletteSearchAndAction(t *testing.T) {
 		t.Fatalf("command palette did not render groups: open=%v texts=%q", s.PaletteOpen, tt.Texts())
 	}
 	s.PaletteQuery = "导出"
+	s.Invalidate()
 	tt.Frame()
 	if tt.HasText("SYBR Green 预混液") || !tt.HasText("导出当前实验 PDF") {
 		t.Fatalf("palette query filtering failed: texts=%q", tt.Texts())
@@ -384,7 +386,7 @@ func TestShellResponsiveThemeScreenshots(t *testing.T) {
 			if dark {
 				name = "dark"
 			}
-			tt := ui.NewTesterWith(func() { (&Shell{}).page() }, size.w, size.h, ui.TesterOptions{Dark: dark})
+			tt := ui.NewTesterWith(func() { (&Shell{}).page() }, float32(size.w), float32(size.h), ui.TesterOptions{Dark: dark})
 			tt.Frame()
 			f, err := os.Create("evidence-shell-" + size.label + "-" + name + ".png")
 			if err != nil {
@@ -436,16 +438,15 @@ func TestObsidianMobileV2FloatingDockTabSwitcherAndEditToolbar(t *testing.T) {
 	}
 
 	// 2. Scroll downward triggers auto-hide on dock; scroll back up reveals dock
-	st := s.MobileContentScrollState()
-	st.Y = 64
+	tt.Scroll(ui.Point{X: 200, Y: 400}, 0, 64)
 	tt.Frame()
 	if !s.MobileDockHidden {
-		t.Fatalf("expected MobileDockHidden=true after downward scroll")
+		t.Fatalf("expected MobileDockHidden=true after downward scroll (y=%.1f)", s.MobileContentScrollState().Y())
 	}
-	st.Y = 0
+	tt.Scroll(ui.Point{X: 200, Y: 400}, 0, -64)
 	tt.Frame()
 	if s.MobileDockHidden {
-		t.Fatalf("expected MobileDockHidden=false after scrolling back to top")
+		t.Fatalf("expected MobileDockHidden=false after scrolling back to top (y=%.1f)", s.MobileContentScrollState().Y())
 	}
 
 	// 3. Open Tab Switcher Card Overview via [2] badge button and switch to File Tab in Edit mode
@@ -477,6 +478,7 @@ func TestObsidianMobileV2FloatingDockTabSwitcherAndEditToolbar(t *testing.T) {
 		t.Fatalf("expected Navigation Dock when ModeEdit keyboard is closed, texts=%q", tt.Texts())
 	}
 	s.MobileKeyboardOpen = true
+	s.Invalidate()
 	tt.Frame()
 	tt.Advance(220 * time.Millisecond)
 	tt.Frame()
@@ -496,6 +498,7 @@ func TestObsidianMobileV2FloatingDockTabSwitcherAndEditToolbar(t *testing.T) {
 	tt.Advance(220 * time.Millisecond)
 	tt.Frame()
 	s.MobileKeyboardOpen = false
+	s.Invalidate()
 	tt.Frame()
 	tt.Advance(220 * time.Millisecond)
 	tt.Frame()
@@ -511,6 +514,8 @@ func TestObsidianMobileV2FloatingDockTabSwitcherAndEditToolbar(t *testing.T) {
 		t.Fatalf("expected Obsidian Ribbon Quick Options Sheet, open=%v texts=%q", s.MobileMenuSheetOpen, tt.Texts())
 	}
 	s.MobileMenuSheetOpen = false
+	s.Invalidate()
+	tt.Frame()
 	for range 120 {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
@@ -533,6 +538,7 @@ func TestObsidianMobileV2FloatingDockTabSwitcherAndEditToolbar(t *testing.T) {
 	// 7. Execute Pull-Down Quick Action (default: command palette)
 	s.MobileDrawer = ""
 	s.MobilePullOffset = 72
+	s.Invalidate()
 	tt.Frame()
 	if !s.PaletteOpen {
 		t.Fatalf("expected PaletteOpen after pull-down quick action past threshold")
@@ -552,14 +558,18 @@ func TestThemePresetAndLiquidGlassSwitching(t *testing.T) {
 	}
 
 	s.ThemePreset = theme.PresetZinc
+	s.Invalidate()
 	tt.Frame()
+	gotTok = theme.GetTokens(s.cachedTheme)
 	if gotTok.Preset != theme.PresetZinc || gotTok.Canvas != style.Hex("#f4f5f7") {
 		t.Fatalf("expected crisp zinc preset after live switch, got %+v", gotTok)
 	}
 
 	s.ThemePreset = theme.PresetWarm
 	s.LiquidGlass = false
+	s.Invalidate()
 	tt.Frame()
+	gotTok = theme.GetTokens(s.cachedTheme)
 	if gotTok.Preset != theme.PresetWarm || gotTok.LiquidGlass || gotTok.Canvas != style.Hex("#f7f6f3") {
 		t.Fatalf("expected warm non-glass fallback, got %+v", gotTok)
 	}
@@ -612,6 +622,7 @@ func TestWeekCalendarSuppressesHoverBehindModalAndSettingsSegmentedFits(t *testi
 	extModal = false
 	s.VaultSettingsOpen = true
 	s.SettingsView.Category = "editor"
+	s.Invalidate()
 	tt.Frame()
 	if !tt.HasText("默认打开视图") || !tt.HasText("阅读态") {
 		t.Fatalf("expected editor settings with 默认打开视图 / 阅读态, got %q", tt.Texts())
@@ -633,7 +644,7 @@ func TestWeekHoverQuantizedSkipsHorizontalSweepsAndSubMinuteJitter(t *testing.T)
 	tt.Frame()
 
 	// Move cursor onto the week canvas at (x=720, y=460).
-	tt.Move(720, 460)
+	tt.MoveTo(ui.Point{X: 720, Y: 460})
 	tt.Frame()
 	if !s.weekHoverOn {
 		t.Fatalf("expected weekHoverOn true after moving over week canvas")
@@ -644,7 +655,7 @@ func TestWeekHoverQuantizedSkipsHorizontalSweepsAndSubMinuteJitter(t *testing.T)
 	}
 
 	// Horizontal sweep at the exact same Y preserves weekHoverMins without forcing churn.
-	tt.Move(560, 460)
+	tt.MoveTo(ui.Point{X: 560, Y: 460})
 	if s.weekHoverX <= 0 || s.weekHoverMins != firstMins {
 		t.Fatalf("expected stable quantized minutes (%d) during horizontal sweep, got mins=%d x=%.1f", firstMins, s.weekHoverMins, s.weekHoverX)
 	}

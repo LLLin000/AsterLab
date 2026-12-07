@@ -1408,6 +1408,9 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 		totalGridH := rowH * rowCount
 
 		ui.ScrollView().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+			if s.AnyModalOpen() {
+				s.weekHoverOn = false
+			}
 			// UI-04: Virtualized single-canvas week hourly grid with quantized ObserveInput —
 			// updates hover state only when the 5-min/30-min snapped line actually changes so
 			// horizontal pointer sweeps across columns cost zero full-window rebuilds.
@@ -1419,29 +1422,29 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 				}
 			})
 			axisBox.ObserveInput(func(ev ui.InputEvent) {
-				switch ev.Kind {
-				case ui.InputPointerDown:
+				if ev.Kind == ui.InputPointerDown {
 					s.weekHoverX = ev.X
 					s.weekHoverY = ev.Y
-				case ui.InputPointerMove:
-					s.weekHoverX = ev.X
-					if s.AnyModalOpen() || ev.Y < 0 || ev.Y > totalGridH {
-						if s.weekHoverOn {
-							s.weekHoverOn = false
-							axisBox.Repaint()
-						}
-						return
-					}
-					nextMins, nextSnapped, _ := weekGridYToMinutes(ev.Y, rowH, startHr, endHr)
-					if s.weekHoverOn && nextMins == s.weekHoverMins && nextSnapped == s.weekHoverSnapped {
-						return
-					}
-					s.weekHoverOn = true
-					s.weekHoverY = ev.Y
-					s.weekHoverMins = nextMins
-					s.weekHoverSnapped = nextSnapped
-					axisBox.Repaint()
 				}
+			})
+			axisBox.OnPointerMove(func(x, y float32) {
+				s.weekHoverX = x
+				if s.AnyModalOpen() || y < 0 || y > totalGridH {
+					if s.weekHoverOn {
+						s.weekHoverOn = false
+						axisBox.Repaint()
+					}
+					return
+				}
+				nextMins, nextSnapped, _ := weekGridYToMinutes(y, rowH, startHr, endHr)
+				if s.weekHoverOn && nextMins == s.weekHoverMins && nextSnapped == s.weekHoverSnapped {
+					return
+				}
+				s.weekHoverOn = true
+				s.weekHoverY = y
+				s.weekHoverMins = nextMins
+				s.weekHoverSnapped = nextSnapped
+				axisBox.Repaint()
 			})
 
 			// Single GPU Draw pass for all 7 day columns, hour lines, time labels, and current-time line.

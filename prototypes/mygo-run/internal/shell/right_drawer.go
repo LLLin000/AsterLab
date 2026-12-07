@@ -1253,7 +1253,10 @@ func (s *Shell) renderDrawerQuickCalc(tok theme.Tokens) {
 		volSig := pool.String("rd-dil-vol", &s.RightCalc.FinalVol)
 		volUnitSig := pool.String("rd-dil-vol-unit", &s.RightCalc.VolUnit)
 
-		watchSignalChanged(stockUnitSig, func(u string) {
+		ui.Watch(stockUnitSig.Get, func(u, prev string) {
+			if prev == "" || u == prev {
+				return
+			}
 			if f1, _ := quickConcUnitBase(u); f1 != "" {
 				if f2, _ := quickConcUnitBase(targetUnitSig.Peek()); f2 != f1 {
 					next := defaultCompatibleTargetUnit(u)

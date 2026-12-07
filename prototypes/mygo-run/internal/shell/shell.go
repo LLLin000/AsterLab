@@ -494,11 +494,13 @@ type Shell struct {
 	ExternalModalOpen        bool
 	IsExternalModalOpen      func() bool
 
-	hostCtx       *ui.Context
-	host          *kit.ViewHost
-	pool          *kit.SignalPool
-	hostActive    bool
-	leftCollapsed bool
+	hostCtx        *ui.Context
+	host           *kit.ViewHost
+	pool           *kit.SignalPool
+	hostActive     bool
+	cachedThemeKey string
+	cachedTheme    *ui.Theme
+	leftCollapsed  bool
 	splitRatios   map[string]*ui.Signal[float32]
 	tabScrolls    map[string]*ui.ScrollState
 	menuStates    map[string]*shellMenuState
@@ -600,7 +602,7 @@ func (s *Shell) ensureUI() (*kit.ViewHost, *kit.SignalPool) {
 		s.pool = kit.NewSignalPool()
 	}
 	if s.host == nil {
-		s.host = kit.NewViewHost()
+		s.host = &kit.ViewHost{}
 	}
 	return s.host, s.pool
 }
@@ -619,9 +621,11 @@ func (s *Shell) withHost(fn func()) {
 		return
 	}
 	host, _ := s.ensureUI()
-	s.hostActive = true
-	defer func() { s.hostActive = false }()
-	host.Render(fn)
+	host.Render(func() {
+		s.hostActive = true
+		defer func() { s.hostActive = false }()
+		fn()
+	})
 }
 
 func (s *Shell) scrollStateFor(key string) *ui.ScrollState {
@@ -662,11 +666,7 @@ func (s *Shell) mobileRootView() {
 
 func (s *Shell) Invalidate() {
 	if s.host != nil {
-		if c := s.hostCtx; c != nil {
-			s.host.Invalidate(c)
-		} else {
-			s.host.Bump()
-		}
+		s.host.Invalidate()
 	}
 	if s.desktopWin != nil {
 		s.desktopWin.Invalidate()
@@ -794,12 +794,12 @@ func (s *Shell) handleGlobalShortcuts() {
 	// UI-14: Obsidian-style split shortcuts:
 	// Ctrl+O -> Quick Switcher (files + pantry two-group lookup)
 	// Ctrl+P / Ctrl+K -> Command Palette (workspace & tool actions)
-	ui.Shortcut(ui.Cmd, ui.KeyO, func() {
-		togglePalette("files")
-	})
 	s.bindHotkey("cmd.palette", func() {
 		togglePalette("commands")
 	}, parsedHotkey{ui.Cmd, ui.KeyK})
+	ui.Shortcut(ui.Cmd, ui.KeyO, func() {
+		togglePalette("files")
+	})
 	ui.Shortcut(ui.Cmd, ui.KeyP, func() {
 		togglePalette("commands")
 	})
@@ -942,10 +942,19 @@ func (s *Shell) SetInitialThemeLook(preset string, liquidGlass bool) {
 	theme.SetActiveLook(s.ThemePreset, s.LiquidGlass)
 }
 
+func currentUIContext() (c *ui.Context) {
+	defer func() {
+		if recover() != nil {
+			c = nil
+		}
+	}()
+	return ui.Current()
+}
+
 // SyncThemeLook ensures Shell's ThemePreset ("paper" | "zinc" | "warm"),
 // LiquidGlass, TextScale, and ReduceMotion are synced to package theme and installed on c.
 func (s *Shell) SyncThemeLook() theme.Tokens {
-	c := ui.Current()
+	c := currentUIContext()
 	if !s.themeLookInited {
 		s.themeLookInited = true
 		if s.ThemePreset == "" || s.ThemePreset == "aurora" || s.ThemePreset == "obsidian" {
@@ -962,8 +971,21 @@ func (s *Shell) SyncThemeLook() theme.Tokens {
 	theme.SetActiveDensity(s.Density)
 	theme.SetAccessibilityPrefs(s.TextScale, s.ReduceMotion)
 	if c != nil {
-		c.SetTheme(theme.Window())
-		tok := theme.GetTokens(c.Theme())
+		cur := c.Theme()
+		dark := cur != nil && cur.Dark
+		prefs := c.Preferences()
+		key := fmt.Sprintf("%s|%v|%s|%.3f|%v|%v|%.3f|%v",
+			s.ThemePreset, s.LiquidGlass, s.Density, s.TextScale, s.ReduceMotion,
+			dark, prefs.TextScale, prefs.HighContrast)
+		if s.cachedTheme == nil || s.cachedThemeKey != key {
+			s.cachedTheme = theme.Window()
+			s.cachedThemeKey = key
+		}
+		if cur != s.cachedTheme {
+			c.SetTheme(s.cachedTheme)
+			cur = c.Theme()
+		}
+		tok := theme.GetTokens(cur)
 		c.Root().Style(style.Background(tok.Canvas))
 		return tok
 	}

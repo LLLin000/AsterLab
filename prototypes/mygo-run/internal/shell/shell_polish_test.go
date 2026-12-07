@@ -50,52 +50,62 @@ func TestShellPolishModalsAndQuickPalette(t *testing.T) {
 
 	// 1. Command Palette
 	s.PaletteOpen = true
+	s.Invalidate()
 	tt.Frame()
 	advanceMobileFrames(tt, 140*time.Millisecond)
 	if !tt.HasText("新建实验") {
 		t.Fatalf("expected CommandPalette entries, got %v", tt.Texts())
 	}
 	s.PaletteOpen = false
+	s.Invalidate()
 	advanceMobileFrames(tt, 140*time.Millisecond)
 
 	// 2. Global Search Modal
 	s.GlobalSearchOpen = true
 	s.GlobalSearchQuery = "HUVEC"
+	s.Invalidate()
 	tt.Frame()
 	advanceMobileFrames(tt, 140*time.Millisecond)
 	if !tt.HasText("HUVEC 血管新生") {
 		t.Fatalf("expected GlobalSearch hit, got %v", tt.Texts())
 	}
 	s.GlobalSearchOpen = false
+	s.Invalidate()
 	advanceMobileFrames(tt, 140*time.Millisecond)
 
 	// 3. Feedback & Welcome Modals
 	s.FeedbackOpen = true
+	s.Invalidate()
 	tt.Frame()
 	advanceMobileFrames(tt, 220*time.Millisecond)
 	if !tt.HasText("反馈与诊断中心") {
 		t.Fatalf("expected Feedback dialog, got %v", tt.Texts())
 	}
 	s.FeedbackOpen = false
+	s.Invalidate()
 	advanceMobileFrames(tt, 160*time.Millisecond)
 
 	s.WelcomeOpen = true
+	s.Invalidate()
 	tt.Frame()
 	advanceMobileFrames(tt, 220*time.Millisecond)
 	if !tt.HasText("欢迎使用 AsterLab") {
 		t.Fatalf("expected Welcome dialog, got %v", tt.Texts())
 	}
 	s.WelcomeOpen = false
+	s.Invalidate()
 	advanceMobileFrames(tt, 160*time.Millisecond)
 
 	// 4. Settings Modal
 	s.VaultSettingsOpen = true
+	s.Invalidate()
 	tt.Frame()
 	advanceMobileFrames(tt, 220*time.Millisecond)
 	if !tt.HasText("设置") {
 		t.Fatalf("expected Settings dialog, got %v", tt.Texts())
 	}
 	s.VaultSettingsOpen = false
+	s.Invalidate()
 	advanceMobileFrames(tt, 160*time.Millisecond)
 }
 
@@ -110,22 +120,26 @@ func TestShellPolishSheetBackdropAndDrawerDrag(t *testing.T) {
 
 	// Open Ribbon Sheet -> backdrop depth recedes cleanly, then dismiss.
 	s.MobileMenuSheetOpen = true
+	s.Invalidate()
 	tt.Frame()
 	advanceMobileFrames(tt, 380*time.Millisecond)
 	if !tt.HasText("切换实验库") {
 		t.Fatalf("expected ribbon sheet items, got %v", tt.Texts())
 	}
 	s.MobileMenuSheetOpen = false
+	s.Invalidate()
 	advanceMobileFrames(tt, 380*time.Millisecond)
 
 	// Open Tab Switcher -> backdrop recedes cleanly, then dismiss.
 	s.MobileTabSwitcherOpen = true
+	s.Invalidate()
 	tt.Frame()
 	advanceMobileFrames(tt, 380*time.Millisecond)
 	if !tt.HasText("标签页概览 (2)") {
 		t.Fatalf("expected tab switcher overview, got %v", tt.Texts())
 	}
 	s.MobileTabSwitcherOpen = false
+	s.Invalidate()
 	advanceMobileFrames(tt, 380*time.Millisecond)
 
 	// Verify drawer Draggable still works normally after sheets close.
@@ -314,6 +328,7 @@ func TestShellRolloutCraftPrimitives(t *testing.T) {
 	s.RightCalc.Stock = "100"
 	s.RightCalc.Target = "50"
 	s.RightCalc.FinalVol = "4"
+	s.Invalidate()
 	tt.Frame()
 	if !tt.HasText("2.00 µL") || !tt.HasText("15:00") {
 		t.Fatalf("expected live calc & timer readouts in right drawer, got %v", tt.Texts())
@@ -329,6 +344,7 @@ func TestShellRolloutCraftPrimitives(t *testing.T) {
 	// 3. Command Palette EmptyStateCard + ShortcutKeycaps + 清空搜索 action.
 	s.PaletteOpen = true
 	s.PaletteQuery = "no-such-rollout-match"
+	s.Invalidate()
 	tt.Frame()
 	advanceMobileFrames(tt, 140*time.Millisecond)
 	if !tt.HasText("未找到匹配实验、试剂或命令") || !tt.HasText("清空搜索") {
@@ -345,17 +361,20 @@ func TestShellRolloutCraftPrimitives(t *testing.T) {
 		t.Fatalf("expected PaletteQuery cleared and entries restored, query=%q texts=%v", s.PaletteQuery, tt.Texts())
 	}
 	s.PaletteOpen = false
+	s.Invalidate()
 	advanceMobileFrames(tt, 120*time.Millisecond)
 
 	// 4. Global Search Modal EmptyStateCard (idle & empty hits) + ShortcutKeycaps.
 	s.GlobalSearchOpen = true
 	s.GlobalSearchQuery = ""
+	s.Invalidate()
 	tt.Frame()
 	advanceMobileFrames(tt, 140*time.Millisecond)
 	if !tt.HasText("输入关键词跨 Vault 全文检索") || !tt.HasText("Shift") {
 		t.Fatalf("expected GlobalSearch idle EmptyStateCard with shortcut keycaps, got %v", tt.Texts())
 	}
 	s.GlobalSearchQuery = "no-such-rollout-hit"
+	s.Invalidate()
 	tt.Frame()
 	if !tt.HasText("未找到包含该关键词的实验文档") || !tt.HasText("清空搜索") || !tt.HasText("Esc") {
 		t.Fatalf("expected GlobalSearch empty hits EmptyStateCard, got %v", tt.Texts())
@@ -368,6 +387,7 @@ func TestShellRolloutCraftPrimitives(t *testing.T) {
 		t.Fatalf("expected GlobalSearchQuery cleared, got %q", s.GlobalSearchQuery)
 	}
 	s.GlobalSearchOpen = false
+	s.Invalidate()
 	advanceMobileFrames(tt, 120*time.Millisecond)
 
 	// 5. Mobile Settings directional parallax sub-page push/pop + recessed sync provider track.

@@ -612,7 +612,7 @@ func (s *Shell) renderMobileSettingsPage(tok theme.Tokens, extra *mobileExtraSta
 					})
 					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 
-					ui.ScrollView().Key("mb-set-home-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
+					ui.ScrollView().Key("mb-set-home-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
 						ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(4), t.Space(4)+rightSafe, t.Space(8)+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(5))).Children(func() {
 							var workspaceCats, systemCats []settingsCategory
 							for _, cat := range cats {
@@ -781,7 +781,7 @@ func (s *Shell) renderMobileSettingsResultsList(
 	if !searching && selected >= 0 && selected < len(cats) {
 		scrollKey = "mb-set-scroll-" + cats[selected].ID
 	}
-	ui.ScrollView().Key(scrollKey).Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
+	ui.ScrollView().Key(scrollKey).Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3), t.Space(4)+rightSafe, t.Space(8)+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(3))).Children(func() {
 			count, lastCat, lastGroup := 0, -1, -1
 			for _, res := range results {

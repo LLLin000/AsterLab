@@ -174,6 +174,7 @@ func TestTabBarPlusDoubleClickAndShortcuts(t *testing.T) {
 
 	// Switch back to file tab and verify blank tab-bar double-click focuses global TabHome.
 	s.OpenFileInPane(s.ActivePaneID, "proj/exp.asterml", "测试实验", ModeEdit, false)
+	s.Invalidate()
 	tt.Frame()
 	if blankBox, ok := tt.Find("tab-bar-blank-" + s.ActivePaneID); ok && blankBox.W > 4 {
 		cx, cy := blankBox.X+blankBox.W/2, blankBox.Y+blankBox.H/2
@@ -199,6 +200,7 @@ func TestTabBarPlusDoubleClickAndShortcuts(t *testing.T) {
 		t.Fatalf("expected Ctrl+O to open Quick Open files palette, open=%v mode=%q", s.PaletteOpen, s.PaletteMode)
 	}
 	s.PaletteOpen = false
+	s.Invalidate()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Frame()
@@ -206,6 +208,7 @@ func TestTabBarPlusDoubleClickAndShortcuts(t *testing.T) {
 		t.Fatalf("expected Ctrl+K to open Command Palette, open=%v mode=%q", s.PaletteOpen, s.PaletteMode)
 	}
 	s.PaletteOpen = false
+	s.Invalidate()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyP)
 	tt.Frame()
@@ -213,6 +216,7 @@ func TestTabBarPlusDoubleClickAndShortcuts(t *testing.T) {
 		t.Fatalf("expected Ctrl+P to open Command Palette, open=%v mode=%q", s.PaletteOpen, s.PaletteMode)
 	}
 	s.PaletteOpen = false
+	s.Invalidate()
 	tt.Frame()
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyF)
 	tt.Frame()

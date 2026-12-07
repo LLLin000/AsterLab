@@ -23,7 +23,7 @@ func (s *Shell) BuiltinShellStorySection() kit.StorySection {
 		Title:    "4. 全局工作台壳层（Shell Chrome & Navigation）",
 		Subtitle: "多窗格激活紫条 · Pinned/Dirty 标签 · 文件树引导线 · 状态栏 · 移动端浮岛",
 		Icon:     lucide.AppWindow(),
-		Render: func(tok theme.Tokens) {
+		Render: func(_ *ui.Context, tok theme.Tokens) {
 			card := ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Gap(float32(tok.Spacing12)))
 			kit.ApplyElevation(card, tok, kit.ElevationCard)
 			card.Children(func() {
@@ -205,8 +205,7 @@ func (s *Shell) BuiltinMobileStorySection() kit.StorySection {
 		Title:    "8. 移动端 iOS 专属设计规范与 402×874 真机参考",
 		Subtitle: "顶部 64dp 安全避让 · 双向抽屉闭环 · 全屏页面与两级设置 · 移动端工具栏",
 		Icon:     lucide.Smartphone(),
-		Render: func(tok theme.Tokens) {
-			c := ui.Current()
+		Render: func(c *ui.Context, tok theme.Tokens) {
 			t := c.Theme()
 			card := ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3), t.Space(4)), style.Gap(t.Space(4)))
 			kit.ApplyElevation(card, tok, kit.ElevationCard)

@@ -298,7 +298,7 @@ func (s *Shell) renderMobileGlobalSearchPage(tok theme.Tokens, _ []vault.SearchH
 			})
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 
-			ui.ScrollView().Key("mb-gsearch-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
+			ui.ScrollView().Key("mb-gsearch-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
 				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3), t.Space(4)+rightSafe, t.Space(8)+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(3))).Children(func() {
 					ui.Dynamic(func() {
 						q := qSig.Get()
