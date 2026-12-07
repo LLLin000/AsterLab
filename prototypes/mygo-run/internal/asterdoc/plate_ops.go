@@ -1989,6 +1989,7 @@ func (v *View) RenderMobilePlateStudio(plate *Plate, ownerStepID string, open *b
 		SelectedIDs: selected,
 		OnSelect: func(ids []string) {
 			v.plateSelections[plate.ID] = ids
+			v.invalidate()
 		},
 		ColorBy:     colorBy,
 		FactorKey:   factorKey,
@@ -2153,12 +2154,13 @@ func (v *View) RenderMobilePlateStudio(plate *Plate, ownerStepID string, open *b
 							chip := ui.ButtonBase().Key("studio-sheet-grp-"+gid).Label("归入分组 "+lbl).
 								Style(style.MinHeight(float32(tok.Spacing48)), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border)).
 								OnClick(func() {
-									if len(selected) == 0 {
+									curSel := v.plateSelections[plate.ID]
+									if len(curSel) == 0 {
 										v.PlateSampleError = "请先点选或涂抹要标注的孔位"
 										v.invalidate()
 										return
 									}
-									if err := v.applyUnifiedPlateInput(plate, ownerStepID, selected, gid); err != nil {
+									if err := v.applyUnifiedPlateInput(plate, ownerStepID, curSel, gid); err != nil {
 										v.PlateSampleError = err.Error()
 										v.invalidate()
 										return
@@ -2177,20 +2179,22 @@ func (v *View) RenderMobilePlateStudio(plate *Plate, ownerStepID string, open *b
 							})
 						}
 						components.Button("空白(PBS)", components.ButtonSecondary).Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
-							if len(selected) > 0 {
+							curSel := v.plateSelections[plate.ID]
+							if len(curSel) > 0 {
 								mygo.Haptics.Success()
-								_ = v.applyUnifiedPlateInput(plate, ownerStepID, selected, "空白")
+								_ = v.applyUnifiedPlateInput(plate, ownerStepID, curSel, "空白")
 								v.plateSelections[plate.ID] = nil
 								v.invalidate()
 							}
 						})
 						if len(selected) > 0 {
 							components.Button("清空所选", components.ButtonGhost).Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
+								curSel := v.plateSelections[plate.ID]
 								mygo.Haptics.Light()
 								if v.OnClearWells != nil && ownerStepID == "" {
-									v.OnClearWells(plate.ID, append([]string(nil), selected...))
+									v.OnClearWells(plate.ID, append([]string(nil), curSel...))
 								} else {
-									_ = v.assign(selected, "")
+									_ = v.assign(curSel, "")
 								}
 								v.plateSelections[plate.ID] = nil
 								v.invalidate()
