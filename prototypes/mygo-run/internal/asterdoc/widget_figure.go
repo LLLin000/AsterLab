@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"github.com/LLLin000/asterui/components"
 	"github.com/LLLin000/asterui/icons/lucide"
 	_ "golang.org/x/image/tiff"
 
@@ -208,17 +208,16 @@ func (v *View) renderFigure(data map[string]any) {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Icon(lucide.Image()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(style.TextColor(tok.Accent), style.NoShrink(true))
+				ui.Icon(lucide.Image()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent), style.NoShrink(true))
 				ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center)).Children(func() {
 					renderInlineEditableTitle(v, moduleID, title, editableDesign)
 				})
 				inlineBadge(badge)
-				zoomBtn := components.IconButton(lucide.Maximize2(), "放大查看", components.IconButtonCompact)
-				components.Tooltip(zoomBtn, "放大查看示意图与文字标注")
-				if zoomBtn.Clicked() {
+				zoomBtn := compactIconButton(lucide.Maximize2(), "放大查看").OnClick(func() {
 					openLightbox()
-				}
+					v.invalidate()
+				})
+				components.Tooltip(zoomBtn, "放大查看示意图与文字标注")
 			})
 			// TODO(mygo 1.0): .Background(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
@@ -226,8 +225,7 @@ func (v *View) renderFigure(data map[string]any) {
 
 		heroBox := ui.Column().Key("fig-inline-hero:" + moduleID).Style(style.Width(style.Fill))
 		if !openFig {
-			// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-			heroBox.Transition(theme.HeroFlyTransition(figureHeroMatch{ID: moduleID}))
+			heroBox.Style(theme.HeroFlyTransition(figureHeroMatch{ID: moduleID}))
 		}
 		heroBox.Children(func() {
 			v.drawFigureCanvasInteractive(moduleID, src, svgRaw, annotations, maxH, 1, openLightbox)
@@ -243,28 +241,29 @@ func (v *View) renderFigure(data map[string]any) {
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if editableDesign {
 			openEd := v.ensureWidgetBool("fig_ed:" + moduleID)
-			components.Collapsible("编辑 SVG / 图片路径与图注（支持直接拖入本地文件）", openEd, components.CollapsibleOptions{}, func() {
+			openEdSig := boolSignalFromPtr(v, "fig_ed:"+moduleID, openEd)
+			components.Collapsible("编辑 SVG / 图片路径与图注（支持直接拖入本地文件）", openEdSig, func() {
 				srcBuf := v.ensureWidgetDraft("fig:"+moduleID+":src", src)
 				capBuf := v.ensureWidgetDraft("fig:"+moduleID+":cap", caption)
 				svgBuf := v.ensureWidgetDraft("fig:"+moduleID+":svg", svgRaw)
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				srcSig := stringSignalFromPtr(v, "fig:"+moduleID+":src", srcBuf)
+				capSig := stringSignalFromPtr(v, "fig:"+moduleID+":cap", capBuf)
+				svgSig := stringSignalFromPtr(v, "fig:"+moduleID+":svg", svgBuf)
 				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing8), 0, 0, 0)).Children(func() {
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
-						ui.Box().Style(style.Width(style.Fill)).Children(func() {
-							components.TextBox(srcBuf, components.TextBoxOptions{}).Placeholder("本地图片路径（可选，支持直接拖入文件）")
+						ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+							components.TextBox(srcSig, components.TextBoxOptions{Placeholder: "本地图片路径（可选，支持直接拖入文件）"}).Style(style.Width(style.Fill))
 						})
 						if v.OnPickFigureFile != nil {
-							if components.Button("选择文件", components.ButtonOutline).Clicked() {
+							components.Button("选择文件", components.ButtonOutline).OnClick(func() {
 								v.OnPickFigureFile(v.StepID, moduleID)
-							}
+							})
 						}
 					})
-					components.TextBox(capBuf, components.TextBoxOptions{}).Placeholder("图注 caption")
-					components.TextBox(svgBuf, components.TextBoxOptions{Multiline: true}).
-						Placeholder("内嵌 <svg viewBox=\"0 0 360 260\">…</svg> 源码").Lines(4, 10)
-					if components.Button("应用示意图", components.ButtonSecondary).Clicked() {
+					components.TextBox(capSig, components.TextBoxOptions{Placeholder: "图注 caption"}).Style(style.Width(style.Fill))
+					components.TextArea(svgSig).
+						Placeholder("内嵌 <svg viewBox=\"0 0 360 260\">…</svg> 源码").Lines(4, 10).Style(style.Width(style.Fill))
+					components.Button("应用示意图", components.ButtonSecondary).OnClick(func() {
 						props := map[string]any{"caption": strings.TrimSpace(*capBuf)}
 						if strings.TrimSpace(*srcBuf) != "" {
 							props["src"] = strings.TrimSpace(*srcBuf)
@@ -273,7 +272,8 @@ func (v *View) renderFigure(data map[string]any) {
 							props["svg"] = strings.TrimSpace(*svgBuf)
 						}
 						v.emitAnyModuleEdit(moduleID, props)
-					}
+						v.invalidate()
+					})
 				})
 			})
 		}
@@ -295,23 +295,26 @@ func (v *View) renderFigure(data map[string]any) {
 		HeroMatchKey: heroKey,
 	})
 	if editableDesign {
-		// TODO(mygo 1.0): FileDragOver() is gone: use .OnFileDragOver(func(over bool) { … })
-		if card.FileDragOver() {
-			// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-			card.Border(2, tok.Accent)
-		}
-		// TODO(mygo 1.0): DroppedFiles() is gone: use .OnFileDrop(func(files []string) { … })
-		if dropped := card.DroppedFiles(); len(dropped) > 0 {
-			picked := dropped[0]
-			srcVal := portableFigureAssetSrc(v.BaseDir, picked)
-			props := map[string]any{"src": srcVal}
-			if strings.EqualFold(filepath.Ext(picked), ".svg") {
-				if rawBytes, readErr := os.ReadFile(picked); readErr == nil && strings.Contains(string(rawBytes), "<svg") {
-					props["svg"] = string(rawBytes)
+		dragOver := ui.NewSignal(false)
+		card.Style(style.When(dragOver.Get, style.Border(2, tok.Accent))).
+			OnFileDragOver(func(over bool) {
+				dragOver.Set(over)
+			}).
+			OnFileDrop(func(dropped []string) {
+				if len(dropped) == 0 {
+					return
 				}
-			}
-			v.emitAnyModuleEdit(moduleID, props)
-		}
+				picked := dropped[0]
+				srcVal := portableFigureAssetSrc(v.BaseDir, picked)
+				props := map[string]any{"src": srcVal}
+				if strings.EqualFold(filepath.Ext(picked), ".svg") {
+					if rawBytes, readErr := os.ReadFile(picked); readErr == nil && strings.Contains(string(rawBytes), "<svg") {
+						props["svg"] = string(rawBytes)
+					}
+				}
+				v.emitAnyModuleEdit(moduleID, props)
+				v.invalidate()
+			})
 	}
 }
 
@@ -321,8 +324,7 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 		if v.ReadOnly {
 			return
 		}
-		// TODO(mygo 1.0): c.Services is gone: take c := ui.Current() before a goroutine starts and change signals in c.Post
-		data := c.Services().ReadClipboardData(transfer.PNG, transfer.FileList)
+		data := c.Clipboard().Data(transfer.PNG, transfer.FileList)
 		if b, err := data.Read(transfer.PNG); err == nil && len(b) > 0 {
 			fname := fmt.Sprintf("paste_%d.png", time.Now().UnixMilli())
 			if v.OnImportAssetBytes != nil {
@@ -374,55 +376,54 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 	card := ui.Column().Key("live-fig:"+moduleID).Focusable().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)))
 	kit.ApplyElevation(card, tok, kit.ElevationCard)
 
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	cardHover := card.Hovered()
-	// TODO(mygo 1.0): FileDragOver() is gone: use .OnFileDragOver(func(over bool) { … })
-	if editableDesign && card.FileDragOver() {
-		// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-		card.Border(2, tok.Accent)
+	cardHoverSig := ui.NewSignal(false)
+	dragOverSig := ui.NewSignal(false)
+	card := ui.Column().Key("live-fig:"+moduleID).Focusable().
+		Style(
+			style.Width(style.Fill),
+			style.Gap(float32(tok.Spacing8)),
+			style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)),
+			style.When(dragOverSig.Get, style.Border(2, tok.Accent)),
+		).
+		OnHover(func(in bool) { cardHoverSig.Set(in) })
+	kit.ApplyElevation(card, tok, kit.ElevationCard)
+	if editableDesign {
+		card.OnFileDragOver(func(over bool) { dragOverSig.Set(over) })
 	}
 	openFig := v.figureOpen && v.ExpandedFigureID == moduleID
 	openLightbox := func() {
 		v.ExpandedFigureID = moduleID
 		v.FigureZoom = 1
 		v.figureOpen = true
+		v.invalidate()
 	}
 	card.Children(func() {
 		if hasGraphic {
 			heroBox := ui.Column().Key("fig-inline-hero:" + moduleID).Style(style.Width(style.Fill))
 			if !openFig {
-				// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-				heroBox.Transition(theme.HeroFlyTransition(figureHeroMatch{ID: moduleID}))
+				heroBox.Style(theme.HeroFlyTransition(figureHeroMatch{ID: moduleID}))
 			}
 			heroBox.Children(func() {
 				v.drawFigureCanvasInteractive(moduleID, src, svgRaw, annotations, maxH, 1, openLightbox)
 			})
 		} else {
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(tok.InnerPanelRadius(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Elevated.Alpha(0.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			dropBox := ui.Row().Key("live-fig-empty:"+moduleID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Radius(tok.InnerPanelRadius(tok.Spacing8)), style.Background(tok.Elevated.Alpha(0.7)), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Align(style.Center), style.Gap(float32(tok.Spacing12)))
 			theme.ApplyRecessedWell(dropBox, tok)
 			dropBox.Children(func() {
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Icon(lucide.Image()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(style.TextColor(tok.TextMuted), style.NoShrink(true))
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Icon(lucide.Image()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 				ui.Text("拖入或点击添加实验图 / SVG").
 					Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.NoShrink(true), style.Gap(float32(tok.Spacing4))).Children(func() {
 					if v.OnPickFigureFile != nil && editableDesign {
-						if components.Button("选择文件", components.ButtonGhost).Clicked() {
+						components.Button("选择文件", components.ButtonGhost).OnClick(func() {
 							v.OnPickFigureFile(v.StepID, moduleID)
-						}
+						})
 					}
 					if editableDesign {
-						if components.Button("粘贴", components.ButtonGhost).Clicked() {
+						components.Button("粘贴", components.ButtonGhost).OnClick(func() {
 							pasteFromClipboard()
-						}
+							v.invalidate()
+						})
 					}
 				})
 			})
@@ -431,70 +432,70 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 		// Clean inline caption below figure (wraps naturally at rest; single click enters inline edit)
 		capBuf := v.ensureWidgetDraft("fig:"+moduleID+":cap", caption)
 		capFocusKey := "figcap:" + moduleID
+		focusedCellSig := stringSignalFromPtr(v, "focused-table-cell", &v.FocusedTableCell)
 		editingCap := editableDesign && (v.FocusedTableCell == capFocusKey || strings.TrimSpace(*capBuf) == "")
-		showCapRow := hasGraphic || strings.TrimSpace(*capBuf) != "" || cardHover
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+		showCapRow := hasGraphic || strings.TrimSpace(*capBuf) != "" || editableDesign
 		if showCapRow && (editableDesign || caption != "" || hasGraphic) {
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				if editingCap {
 					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-						capPh := ""
-						if cardHover || v.FocusedTableCell == capFocusKey || strings.TrimSpace(*capBuf) != "" {
-							capPh = "添加图注…"
+						capPh := "添加图注…"
+						if !cardHoverSig.Peek() && v.FocusedTableCell != capFocusKey && strings.TrimSpace(*capBuf) == "" {
+							capPh = ""
 						}
-						// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ti := BorderlessTextInput(tok, capBuf, float32(tok.TextMeta), false, capPh).
-							Style(style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
-						ti.FocusBind(&v.FocusedTableCell, capFocusKey)
-						// TODO(mygo 1.0): this handler changes v.FocusedTableCell, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+						ti := BorderlessTextInput(tok, capBuf, float32(tok.TextMeta), false, capPh)
+						ti.Style(style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 						ti.OnSubmit(func() {
 							v.FocusedTableCell = ""
-						})
-						// TODO(mygo 1.0): Submitted() is gone: run the code in .OnSubmit(func() { … })
-						if ti.Submitted() || (!ti.Focused() && strings.TrimSpace(*capBuf) != strings.TrimSpace(caption)) {
 							v.emitAnyModuleEdit(moduleID, map[string]any{"caption": strings.TrimSpace(*capBuf)})
-						}
+							v.invalidate()
+						})
+						ti.OnFocus(func(focused bool) {
+							if !focused && strings.TrimSpace(*capBuf) != strings.TrimSpace(caption) {
+								v.emitAnyModuleEdit(moduleID, map[string]any{"caption": strings.TrimSpace(*capBuf)})
+								v.invalidate()
+							}
+						})
+						ti.FocusBind(focusedCellSig, capFocusKey)
 					})
 				} else if strings.TrimSpace(*capBuf) != "" {
 					if editableDesign {
-						// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						capBtn := ui.ButtonBase().Key("fig-cap-btn:"+moduleID).
-							Style(style.Grow(1), style.MinWidth(0), style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius))).Label("编辑图注")
-						// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-						if capBtn.Hovered() {
-							// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-							capBtn.Background(tok.Text.Alpha(0.04))
-						}
+							Style(
+								style.Grow(1),
+								style.MinWidth(0),
+								style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Hover(style.Background(tok.Text.Alpha(0.04))),
+							).Label("编辑图注")
 						capBtn.Children(func() {
-							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Text(*capBuf).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Width(style.Fill))
 						})
 						capBtn.OnClick(func() {
 							v.FocusedTableCell = capFocusKey
+							focusedCellSig.Set(capFocusKey)
+							v.invalidate()
 						})
 					} else {
-						// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(*capBuf).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1), style.MinWidth(0))
 					}
 				} else {
 					ui.Spacer()
 				}
 				if hasGraphic {
-					zoomOp := float32(0)
-					if cardHover || v.MobileCompact {
-						zoomOp = 1.0
-					}
-					zoomWrap := ui.Box().Key("fig-zoom-wrap:" + moduleID).Style(style.NoShrink(true))
-					// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
-					// TODO(mygo 1.0): animations keyed on an element are gone: make an animated value once (ui.AnimateTo, ui.Spring) or animate the element's style with ui.Animate(…)
-					zoomWrap.Style(ui.LiveOpacity(zoomWrap.AnimateTo("fz-op", zoomOp, theme.MotionMicroFade))).Children(func() {
-						if components.IconButton(lucide.Maximize2(), "放大查看", components.IconButtonCompact).Clicked() {
+					zoomWrap := ui.Box().Key("fig-zoom-wrap:"+moduleID).Style(
+						style.NoShrink(true),
+						ui.LiveOpacity(ui.AnimateTo(func() float32 {
+							if cardHoverSig.Get() || v.MobileCompact {
+								return 1.0
+							}
+							return 0
+						}, theme.MotionMicroFade)),
+					)
+					zoomWrap.Children(func() {
+						compactIconButton(lucide.Maximize2(), "放大查看").OnClick(func() {
 							openLightbox()
-						}
+						})
 					})
 				}
 			})
@@ -504,13 +505,13 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 	if editableDesign {
 		card.OnClick(func() {
 			card.Focus()
-		})
-		// TODO(mygo 1.0): an element's shortcuts are .OnShortcut(mods, key, fn) in 1.0, or .OnKey(func(ev ui.KeyEvent) bool { … }) returning whether it took the key; window-wide, ui.Shortcut(mods, key, fn)
-		if card.Shortcut(ui.Cmd, ui.KeyV) {
+		}).OnShortcut(ui.Cmd, ui.KeyV, func() {
 			pasteFromClipboard()
-		}
-		// TODO(mygo 1.0): DroppedFiles() is gone: use .OnFileDrop(func(files []string) { … })
-		if dropped := card.DroppedFiles(); len(dropped) > 0 {
+			v.invalidate()
+		}).OnFileDrop(func(dropped []string) {
+			if len(dropped) == 0 {
+				return
+			}
 			picked := dropped[0]
 			srcVal := portableFigureAssetSrc(v.BaseDir, picked)
 			if v.OnImportAssetBytes != nil {
@@ -527,35 +528,44 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 				}
 			}
 			v.emitAnyModuleEdit(moduleID, props)
-		}
+			v.invalidate()
+		})
 	}
 
 	svgEdOpen := v.ensureWidgetBool("fig_svg_dlg:" + moduleID)
+	svgEdSig := boolSignalFromPtr(v, "fig_svg_dlg:"+moduleID, svgEdOpen)
 	asterContextMenu(card, func(m *asterMenu) {
 		if editableDesign && v.OnPickFigureFile != nil {
-			if m.Item("从本地选择图片…").Chosen() {
+			m.Item("从本地选择图片…").OnClick(func() {
 				v.OnPickFigureFile(v.StepID, moduleID)
-			}
+			})
 		}
 		if editableDesign {
-			if m.Item("从剪贴板粘贴图片").Shortcut("Ctrl+V").Chosen() {
+			m.Item("从剪贴板粘贴图片").Shortcut("Ctrl+V").OnClick(func() {
 				pasteFromClipboard()
-			}
+				v.invalidate()
+			})
 		}
 		if hasGraphic {
-			if m.Item("放大查看").Chosen() {
+			m.Item("放大查看").OnClick(func() {
 				v.ExpandedFigureID = moduleID
 				v.FigureZoom = 1
 				v.figureOpen = true
-			}
+				v.invalidate()
+			})
 		}
 		if editableDesign {
 			m.Separator()
-			if m.Item("编辑 SVG 源码…").Chosen() {
+			m.Item("编辑 SVG 源码…").OnClick(func() {
 				*svgEdOpen = true
-			}
-			if hasGraphic && m.Item("清除当前图像").Chosen() {
-				v.emitAnyModuleEdit(moduleID, map[string]any{"src": "", "svg": ""})
+				svgEdSig.Set(true)
+				v.invalidate()
+			})
+			if hasGraphic {
+				m.Item("清除当前图像").OnClick(func() {
+					v.emitAnyModuleEdit(moduleID, map[string]any{"src": "", "svg": ""})
+					v.invalidate()
+				})
 			}
 		}
 	})
@@ -578,29 +588,33 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 
 	if editableDesign {
 		svgBuf := v.ensureWidgetDraft("fig:"+moduleID+":svg", svgRaw)
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+		svgSig := stringSignalFromPtr(v, "fig:"+moduleID+":svg", svgBuf)
 		if *svgEdOpen && isMobileAsterdocViewport(v) {
 			renderMobileSVGEditorPage(tok, "mb-fig-svg-ed:"+moduleID, svgEdOpen, svgBuf, func(val string) {
 				v.emitAnyModuleEdit(moduleID, map[string]any{"svg": val})
+				v.invalidate()
 			})
 		} else {
 			ui.Box().Key("fig-svg-ed:" + moduleID).Children(func() {
-				components.Dialog(svgEdOpen, components.DialogOptions{Label: "编辑 SVG 矢量源码"}, func(panel ui.Element) {
-					panel.Width(float32(tok.Spacing48) * 11).Gap(float32(tok.Spacing12)).Children(func() {
-						components.TextBox(svgBuf, components.TextBoxOptions{Multiline: true}).
-							Placeholder("<svg viewBox=\"0 0 360 220\">…</svg>").Lines(8, 16)
-						// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-							ui.Spacer()
-							if components.Button("取消", components.ButtonOutline).Clicked() {
-								*svgEdOpen = false
-							}
-							if components.Button("应用 SVG", components.ButtonPrimary).Clicked() {
-								v.emitAnyModuleEdit(moduleID, map[string]any{"svg": strings.TrimSpace(*svgBuf)})
-								*svgEdOpen = false
-							}
+				components.DialogWith(svgEdSig, components.DialogOptions{
+					Title:    "编辑 SVG 矢量源码",
+					MaxWidth: float32(tok.Spacing48) * 11,
+					Footer: func() {
+						components.Button("取消", components.ButtonOutline).OnClick(func() {
+							*svgEdOpen = false
+							svgEdSig.Set(false)
+							v.invalidate()
 						})
-					})
+						components.Button("应用 SVG", components.ButtonPrimary).OnClick(func() {
+							v.emitAnyModuleEdit(moduleID, map[string]any{"svg": strings.TrimSpace(*svgBuf)})
+							*svgEdOpen = false
+							svgEdSig.Set(false)
+							v.invalidate()
+						})
+					},
+				}, func() {
+					components.TextArea(svgSig).
+						Placeholder("<svg viewBox=\"0 0 360 220\">…</svg>").Lines(8, 16).Style(style.Width(style.Fill))
 				})
 			})
 		}
@@ -613,8 +627,7 @@ func isMobileAsterdocViewport(v *View) bool {
 		return true
 	}
 	if c != nil {
-		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-		if w, _ := c.Size(); w > 0 && w < 680 {
+		if w := c.Size().Peek().Width; w > 0 && w < 680 {
 			return true
 		}
 	}
@@ -622,7 +635,6 @@ func isMobileAsterdocViewport(v *View) bool {
 }
 
 func renderResponsiveLightboxPage(
-
 	key any,
 	tok theme.Tokens,
 	title string,
@@ -634,27 +646,20 @@ func renderResponsiveLightboxPage(
 	c := ui.Current()
 	ui.Overlay(func() {
 		t := c.Theme()
-		// TODO(mygo 1.0): c.SafeArea() returns a ui.Reader[ui.Insets] in 1.0: read it with Get in a binding to follow it
-		topSafe, rightSafe, bottomSafe, leftSafe := c.SafeArea()
-		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-		_, vh := c.Size()
+		safe := c.SafeArea().Peek()
+		topSafe, rightSafe, bottomSafe, leftSafe := safe.Top, safe.Right, safe.Bottom, safe.Left
+		vh := c.Size().Peek().Height
 		maxH := float32(tok.Spacing48) * 9
 		if vh > 0 {
 			maxH = max(float32(tok.Spacing48)*5, vh-topSafe-bottomSafe-float32(tok.Spacing48)*4)
 		}
-		// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Key(key).Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas)).Modal().Children(func() {
-			// TODO(mygo 1.0): .Padding(t.Space(2) + topSafe) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .MinHeight(t.Space(12) + topSafe) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe), style.MinHeight(t.Space(12)+topSafe), style.Align(style.Center), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
-				// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-				if components.Button(c.Key("mb-lb-close"), "关闭", components.ButtonGhost).Shrink(0).Clicked() && onClose != nil {
-					onClose()
-				}
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				components.Button("关闭", components.ButtonGhost).Key("mb-lb-close").Style(style.NoShrink(true)).OnClick(func() {
+					if onClose != nil {
+						onClose()
+					}
+				})
 				ui.Text(title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 			})
 			// TODO(mygo 1.0): .Background(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -839,8 +844,8 @@ func (v *View) drawDarkroomFigureStage(src, svgRaw string, annotations []svgText
 	if zoom <= 0 {
 		zoom = 1
 	}
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-	vw, vh := c.Size()
+	sz := c.Size().Peek()
+	vw, vh := sz.Width, sz.Height
 	baseH := float32(320)
 	if vh > 0 {
 		baseH = min(float32(460), max(float32(220), vh*0.56))
@@ -884,10 +889,10 @@ func (v *View) drawDarkroomFigureStage(src, svgRaw string, annotations []svgText
 		frame := ui.Row().Style(style.Justify(style.Center), style.Padding(float32(dtok.Spacing16)), style.Radius(frameRad), style.Background(dtok.DarkroomSurface), style.BorderWidth(1), style.BorderColor(dtok.DarkroomBorder), style.Overflow(style.Clip))
 		applyDarkSpecularRim(frame, dtok, frameRad)
 		frame.Children(func() {
-			ui.Box().Size(drawW, drawH).DrawOver(func(p *ui.Painter, r ui.Rect) {
+			ui.Box().Style(style.Width(drawW), style.Height(drawH)).DrawOver(func(p *ui.Painter, r ui.Rect) {
 				v.paintSVGLabels(p, r, dtok, vbX, vbY, vbW, vbH, allLabels, zoom)
 			}).Children(func() {
-				ui.Image(parsedSVG).Size(drawW, drawH)
+				ui.Image(parsedSVG).Style(style.Width(drawW), style.Height(drawH))
 			})
 		})
 		return
@@ -910,11 +915,8 @@ func (v *View) drawDarkroomFigureStage(src, svgRaw string, annotations []svgText
 	// TODO(mygo 1.0): .Border(dtok.DarkroomBorder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	// TODO(mygo 1.0): .Gap(float32(dtok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(min(maxW, float32(dtok.Spacing48)*7)), style.Padding(float32(dtok.Spacing16)), style.Radius(float32(dtok.PanelRadius)), style.Background(dtok.DarkroomSurface), style.BorderWidth(1), style.BorderColor(dtok.DarkroomBorder), style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(dtok.Spacing8))).Children(func() {
-		// TODO(mygo 1.0): .TextColor(dtok.DarkroomMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Icon(lucide.Image()).Size(float32(dtok.IconLg), float32(dtok.IconLg)).Style(style.TextColor(dtok.DarkroomMuted))
+		ui.Icon(lucide.Image()).Style(style.Width(float32(dtok.IconLg)), style.Height(float32(dtok.IconLg)), style.TextColor(dtok.DarkroomMuted))
 		dispSrc := formatFigureDisplayName(v, firstNonEmpty(filepath.Base(src), src))
-		// TODO(mygo 1.0): .FontSize(float32(dtok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(dtok.DarkroomMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("图片引用："+dispSrc+"（"+firstNonEmpty(loadErr, "暂无可预览图像")+"）").
 			Style(style.FontSize(float32(dtok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(dtok.DarkroomMuted), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
 	})
@@ -924,36 +926,29 @@ func renderMobileSVGEditorPage(tok theme.Tokens, key any, open *bool, svgBuf *st
 	c := ui.Current()
 	ui.Overlay(func() {
 		t := c.Theme()
-		// TODO(mygo 1.0): c.SafeArea() returns a ui.Reader[ui.Insets] in 1.0: read it with Get in a binding to follow it
-		topSafe, rightSafe, bottomSafe, leftSafe := c.SafeArea()
-		// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		safe := c.SafeArea().Peek()
+		topSafe, rightSafe, bottomSafe, leftSafe := safe.Top, safe.Right, safe.Bottom, safe.Left
+		svgSig := ui.NewSignal(*svgBuf)
+		ui.Watch(svgSig.Get, func(cur, _ string) {
+			*svgBuf = cur
+		})
 		ui.Column().Key(key).Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas)).Modal().Children(func() {
-			// TODO(mygo 1.0): .Padding(t.Space(2) + topSafe) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .MinHeight(t.Space(12) + topSafe) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe), style.MinHeight(t.Space(12)+topSafe), style.Align(style.Center), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
-				// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-				if components.Button(c.Key("mb-svg-cancel"), "取消", components.ButtonGhost).Shrink(0).Clicked() {
+				components.Button("取消", components.ButtonGhost).Key("mb-svg-cancel").Style(style.NoShrink(true)).OnClick(func() {
 					*open = false
-				}
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				})
 				ui.Text("编辑 SVG 矢量源码").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-				if components.Button(c.Key("mb-svg-apply"), "应用 SVG", components.ButtonPrimary).Shrink(0).Clicked() {
+				components.Button("应用 SVG", components.ButtonPrimary).Key("mb-svg-apply").Style(style.NoShrink(true)).OnClick(func() {
 					if onApply != nil {
 						onApply(strings.TrimSpace(*svgBuf))
 					}
 					*open = false
-				}
+				})
 			})
-			// TODO(mygo 1.0): .Background(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
-			// TODO(mygo 1.0): .Padding(t.Space(4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(t.Space(4), t.Space(4)+rightSafe, t.Space(6)+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(2))).Children(func() {
-				components.TextBox(svgBuf, components.TextBoxOptions{Multiline: true}).
-					Placeholder("<svg viewBox=\"0 0 360 220\">…</svg>").Lines(10, 20).FillWidth()
+				components.TextArea(svgSig).
+					Placeholder("<svg viewBox=\"0 0 360 220\">…</svg>").Lines(10, 20).Style(style.Width(style.Fill))
 			})
 		})
 	})
@@ -1053,8 +1048,7 @@ func (v *View) drawFigureCanvasInteractive(moduleID, src, svgRaw string, annotat
 	if v.inPairedRow {
 		maxInlineW = 360
 	}
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-	if vw, _ := c.Size(); vw > 0 && (v.MobileCompact || vw < 680) {
+	if vw := c.Size().Peek().Width; vw > 0 && (v.MobileCompact || vw < 680) {
 		mobileMax := max(float32(tok.Spacing48)*4, vw-float32(tok.Spacing48)*2.0)
 		if mobileMax < maxInlineW {
 			maxInlineW = mobileMax
@@ -1090,35 +1084,32 @@ func (v *View) drawFigureCanvasInteractive(moduleID, src, svgRaw string, annotat
 			return
 		}
 		buildSVGContent := func() {
-			ui.Box().Size(drawW, drawH).DrawOver(func(p *ui.Painter, r ui.Rect) {
+			ui.Box().Style(style.Width(drawW), style.Height(drawH)).DrawOver(func(p *ui.Painter, r ui.Rect) {
 				v.paintSVGLabels(p, r, tok, vbX, vbY, vbW, vbH, allLabels, zoom)
 			}).Children(func() {
-				ui.Image(parsedSVG).Size(drawW, drawH)
+				ui.Image(parsedSVG).Style(style.Width(drawW), style.Height(drawH))
 			})
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if onTap != nil && zoom <= 1 {
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(frameRad) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			svgFrame := ui.ButtonBase().Key("fig-svg-btn:"+moduleID).Style(style.Width(style.Fill), style.Justify(style.Center), style.Padding(float32(tok.Spacing12)), style.Radius(frameRad), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Overflow(style.Clip)).
+			svgFrame := ui.ButtonBase().Key("fig-svg-btn:"+moduleID).
+				Style(
+					style.Width(style.Fill),
+					style.Justify(style.Center),
+					style.Padding(float32(tok.Spacing12)),
+					style.Radius(frameRad),
+					style.Background(tok.Elevated),
+					style.BorderWidth(1),
+					style.BorderColor(tok.BorderSubtle),
+					style.Overflow(style.Clip),
+					style.Hover(style.Border(1, tok.Border)),
+				).
 				Label("预览大图")
-			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-			if svgFrame.Hovered() {
-				// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-				svgFrame.Border(1, tok.Border)
-			}
 			applyDarkSpecularRim(svgFrame, tok, frameRad)
 			svgFrame.Children(buildSVGContent)
 			svgFrame.OnClick(func() {
 				onTap()
 			})
 		} else {
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(frameRad) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			svgFrame := ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center), style.Padding(float32(tok.Spacing12)), style.Radius(frameRad), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Overflow(style.Clip))
 			applyDarkSpecularRim(svgFrame, tok, frameRad)
 			svgFrame.Children(buildSVGContent)
@@ -1129,76 +1120,71 @@ func (v *View) drawFigureCanvasInteractive(moduleID, src, svgRaw string, annotat
 	if src != "" {
 		resolved := resolveFigurePath(v.BaseDir, src)
 		imgSrc, loadErr := v.cachedImageFile(resolved)
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if loadErr != "" {
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(frameRad) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			errRow := ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(frameRad), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Gap(float32(tok.Spacing8)), style.Align(style.Center))
 			applyDarkSpecularRim(errRow, tok, frameRad)
 			errRow.Children(func() {
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Icon(lucide.Image()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(style.TextColor(tok.TextMuted), style.NoShrink(true))
+				ui.Icon(lucide.Image()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 				dispSrc := formatFigureDisplayName(v, firstNonEmpty(filepath.Base(src), src))
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("图片引用："+dispSrc+"（"+loadErr+"）").Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 			})
 			return
 		}
-		renderImg := func(frameEl ui.Element, hovered, pressed bool) {
-			// TODO(mygo 1.0): .Radius(imgRad) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		renderImg := func(hovSig, prsSig *ui.Signal[bool]) {
 			imgEl := ui.Image(imgSrc).Style(style.Height(maxH*zoom), style.Radius(imgRad))
 			if zoom <= 1 {
-				// TODO(mygo 1.0): .MaxWidth is an attribute now: put s.MaxWidth(…) in the element's Style, given a signal or a function of the state
-				imgEl.MaxWidth(maxInlineW)
+				imgEl.Style(style.MaxWidth(maxInlineW))
 			}
 			if tok.Dark && zoom <= 1 {
-				op := float32(0.86)
-				if hovered || pressed {
-					op = 1.0
-				}
-				// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
-				imgEl.Style(ui.LiveOpacity(frameEl.AnimateTo("fig-dark-op", op, theme.MotionMicroFade)))
+				imgEl.Style(ui.LiveOpacity(ui.AnimateTo(func() float32 {
+					if hovSig.Get() || prsSig.Get() {
+						return 1.0
+					}
+					return 0.86
+				}, theme.MotionMicroFade)))
 			}
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if onTap != nil && zoom <= 1 {
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(frameRad) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			imgBtn := ui.ButtonBase().Key("fig-img-btn:"+moduleID).Style(style.Width(style.Fill), style.Justify(style.Center), style.Padding(float32(tok.Spacing12)), style.Radius(frameRad), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Overflow(style.Clip)).
-				Label("预览大图")
-			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-			if imgBtn.Hovered() {
-				// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-				imgBtn.Border(1, tok.Border)
-			}
+			hovSig := ui.NewSignal(false)
+			prsSig := ui.NewSignal(false)
+			imgBtn := ui.ButtonBase().Key("fig-img-btn:"+moduleID).
+				Style(
+					style.Width(style.Fill),
+					style.Justify(style.Center),
+					style.Padding(float32(tok.Spacing12)),
+					style.Radius(frameRad),
+					style.Background(tok.Elevated),
+					style.BorderWidth(1),
+					style.BorderColor(tok.BorderSubtle),
+					style.Overflow(style.Clip),
+					style.Hover(style.Border(1, tok.Border)),
+				).
+				Label("预览大图").
+				OnHover(func(in bool) { hovSig.Set(in) }).
+				OnPointer(func(ev ui.PointerEvent) bool {
+					if ev.Kind == ui.PointerDown {
+						prsSig.Set(true)
+					} else if ev.Kind == ui.PointerUp || ev.Kind == ui.PointerCancel {
+						prsSig.Set(false)
+					}
+					return false
+				})
 			applyDarkSpecularRim(imgBtn, tok, frameRad)
-			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-			// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
-			hov, prs := imgBtn.Hovered(), imgBtn.Pressed()
 			imgBtn.Children(func() {
-				renderImg(imgBtn, hov, prs)
+				renderImg(hovSig, prsSig)
 			})
 			imgBtn.OnClick(func() {
 				onTap()
 			})
 		} else {
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(frameRad) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			imgRow := ui.Row().Key("fig-img-row:"+moduleID).Style(style.Width(style.Fill), style.Justify(style.Center), style.Padding(float32(tok.Spacing12)), style.Radius(frameRad), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Overflow(style.Clip))
+			hovSig := ui.NewSignal(false)
+			prsSig := ui.NewSignal(false)
+			imgRow := ui.Row().Key("fig-img-row:"+moduleID).
+				Style(style.Width(style.Fill), style.Justify(style.Center), style.Padding(float32(tok.Spacing12)), style.Radius(frameRad), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Overflow(style.Clip)).
+				OnHover(func(in bool) { hovSig.Set(in) })
 			applyDarkSpecularRim(imgRow, tok, frameRad)
-			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-			// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
-			hov, prs := imgRow.Hovered(), imgRow.Pressed()
 			imgRow.Children(func() {
-				renderImg(imgRow, hov, prs)
+				renderImg(hovSig, prsSig)
 			})
 		}
 	}

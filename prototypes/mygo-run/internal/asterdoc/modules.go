@@ -4,9 +4,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/LLLin000/asterui/components"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"gopkg.in/yaml.v3"
 
 	"asterlab-mygo-prototype/internal/theme"
@@ -206,8 +206,7 @@ func groupSpec() ModuleSpec {
 		ui.Row().Style(s.Padding(t.Space(1.5), t.Space(2.5)), s.Radius(t.Radius), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.
 			Border), s.Gap(t.Space(2)), s.Align(s.Center)).Children(func() {
 			tok := theme.GetTokens(t)
-			// TODO(mygo 1.0): .Background(groupColorForCtx(textValue(data, "id"))) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Box().Size(t.Space(2), t.Space(2)).Style(s.Radius(t.Radius), s.Background(groupColorForCtx(textValue(data, "id"))))
+			ui.Box().Style(s.Width(t.Space(2)), s.Height(t.Space(2)), s.Radius(t.Radius), s.Background(groupColorForCtx(textValue(data, "id"))))
 			// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(textValue(data, "name")).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 			if role := textValue(data, "role"); role != "" {
@@ -229,14 +228,9 @@ func assaySpec() ModuleSpec {
 		// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		col := ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1)))
 		if v != nil && v.UnifiedLive {
-			// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
-			col.Padding(t.Space(1.5), 0)
+			col.Style(s.Padding(t.Space(1.5), 0))
 		} else {
-			// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
-			col.Padding(t.Space(3)).Radius(t.Radius).Background(s.Palette.Surface).Border(1, s.Palette.Border)
+			col.Style(s.Padding(t.Space(3)), s.Radius(t.Radius), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 		}
 		col.Children(func() {
 			tok := theme.GetTokens(t)
@@ -276,14 +270,9 @@ func renderStepSummary(v *View, data map[string]any) {
 	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	stepCol := ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8)))
 	if v == nil || !v.UnifiedLive {
-		// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
-		stepCol.Padding(float32(tok.Spacing12)).Radius(float32(tok.PanelRadius)).Background(tok.Surface).Border(1, tok.Border)
+		stepCol.Style(s.Padding(float32(tok.Spacing12)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border))
 	} else {
-		// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
-		stepCol.Padding(float32(tok.Spacing8), 0)
+		stepCol.Style(s.Padding(float32(tok.Spacing8), 0))
 	}
 	stepCol.Children(func() {
 		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -294,7 +283,7 @@ func renderStepSummary(v *View, data map[string]any) {
 			if exec := textValue(data, "execution"); exec == "organizational" {
 				components.Badge("组织分组")
 			} else if v == nil || !v.UnifiedLive {
-				components.Badge("步骤", components.BadgeOptions{Tone: components.BadgeAccent})
+				components.Badge("步骤", components.BadgeAccent)
 			}
 			ui.Spacer()
 			for _, tp := range stringList(data, "timepoints") {
@@ -365,14 +354,9 @@ func instrumentProfileSpec() ModuleSpec {
 		// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		col := ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1.5)))
 		if v != nil && v.UnifiedLive {
-			// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
-			col.Padding(t.Space(1.5), 0)
+			col.Style(s.Padding(t.Space(1.5), 0))
 		} else {
-			// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
-			col.Padding(t.Space(3)).Radius(t.Radius).Background(s.Palette.Surface).Border(1, s.Palette.Border)
+			col.Style(s.Padding(t.Space(3)), s.Radius(t.Radius), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 		}
 		col.Children(func() {
 			tok := theme.GetTokens(t)
@@ -468,7 +452,7 @@ func readoutSpec() ModuleSpec {
 				ui.Text(title).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
 				ui.Spacer()
 				if vkind != "" {
-					components.Badge(readoutKindLabel(vkind), components.BadgeOptions{Tone: components.BadgeAccent})
+					components.Badge(readoutKindLabel(vkind), components.BadgeAccent)
 				}
 				if unit != "" {
 					components.Badge(unit)

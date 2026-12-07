@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/LLLin000/asterui/components"
+	"github.com/LLLin000/asterui/icons/lucide"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/theme"
 )
@@ -16,6 +16,22 @@ import (
 // publication-clean sheet covering experiment metadata, group/material overviews,
 // unowned top-level blocks, and all sequential workflow steps in read-only fidelity.
 func (v *View) RenderDocumentSheet() {
+	if v == nil || v.Doc == nil {
+		return
+	}
+	if !v.inHostRender {
+		host, _ := v.ensureUI()
+		host.Render(func() {
+			v.inHostRender = true
+			defer func() { v.inHostRender = false }()
+			v.renderDocumentSheetBody()
+		})
+		return
+	}
+	v.renderDocumentSheetBody()
+}
+
+func (v *View) renderDocumentSheetBody() {
 	c := ui.Current()
 	if v == nil || v.Doc == nil || c == nil {
 		return
@@ -76,22 +92,18 @@ func (v *View) RenderDocumentSheet() {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
 				// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-					// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Icon(lucide.FileText()).Size(t.Space(5), t.Space(5)).Style(style.TextColor(tok.Accent))
-					// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .MinWidth(float32(tok.Spacing48) * 3.2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Icon(lucide.FileText()).Style(style.Width(t.Space(5)), style.Height(t.Space(5)), style.TextColor(tok.Accent))
 					ui.Text(expTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3.2))
 					if expData != nil {
 						if sched := NormalizeDateYMD(textValue(expData, "scheduled_date")); sched != "" {
-							components.Badge("计划 "+sched, components.BadgeOptions{Tone: components.BadgeNeutral})
+							components.Badge("计划 "+sched, components.BadgeNeutral)
 						}
 					}
 					sheetTag := "实验方案预览"
 					if strings.TrimSpace(v.RunID) != "" {
 						sheetTag = "实验实测记录"
 					}
-					components.Badge(sheetTag, components.BadgeOptions{Tone: components.BadgeAccent})
+					components.Badge(sheetTag, components.BadgeAccent)
 				})
 
 				if expData != nil {
@@ -172,7 +184,7 @@ func (v *View) RenderDocumentSheet() {
 					// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text("二、完整实验操作流程").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-					components.Badge(fmt.Sprintf("共 %d 步", len(steps)), components.BadgeOptions{Tone: components.BadgeNeutral})
+					components.Badge(fmt.Sprintf("共 %d 步", len(steps)), components.BadgeNeutral)
 				})
 			}
 
@@ -191,15 +203,13 @@ func (v *View) RenderDocumentSheet() {
 				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(t.Space(3))).Children(func() {
 					// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-						components.Badge(fmt.Sprintf("步骤 %02d", idx+1), components.BadgeOptions{Tone: components.BadgeAccent})
-						// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						components.Badge(fmt.Sprintf("步骤 %02d", idx+1), components.BadgeAccent)
 						ui.Text(stepTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 						if tps != "" {
-							components.Badge(tps, components.BadgeOptions{Tone: components.BadgeNeutral})
+							components.Badge(tps, components.BadgeNeutral)
 						}
 						if execMode == "organizational" {
-							components.Badge("组织分组", components.BadgeOptions{Tone: components.BadgeNeutral})
+							components.Badge("组织分组", components.BadgeNeutral)
 						}
 					})
 					StepBlockComposer(v, step)

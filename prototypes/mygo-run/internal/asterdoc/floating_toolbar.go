@@ -3,11 +3,11 @@ package asterdoc
 import (
 	"strings"
 
+	"github.com/LLLin000/asterui/components"
+	"github.com/LLLin000/asterui/icons/lucide"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/theme"
 )
@@ -133,8 +133,7 @@ func (v *View) RenderFloatingToolbar(locked bool) {
 
 	bar.Children(func() {
 		toolBtn := func(key string, icon *ui.SVG, tip string, accent bool, onClick func()) {
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-			btn := components.IconButton(c.Key("ftb-"+key), icon, tip, components.IconButtonCompact)
+			btn := compactIconButton(icon, tip, components.ButtonGhost).Key("ftb-" + key)
 			btn.KeepFocus()
 			theme.ApplyTactilePress(btn)
 			if locked {
@@ -143,11 +142,14 @@ func (v *View) RenderFloatingToolbar(locked bool) {
 				return
 			}
 			if accent {
-				btn.TextColor(tok.Accent)
+				btn.Style(s.TextColor(tok.Accent))
 			}
 			components.Tooltip(btn, tip)
-			if btn.Clicked() && onClick != nil {
-				onClick()
+			if onClick != nil {
+				btn.OnClick(func() {
+					onClick()
+					v.invalidate()
+				})
 			}
 		}
 

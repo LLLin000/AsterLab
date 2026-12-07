@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"sort"
 	"sync"
-
-	"github.com/egoist/mygo/ui"
 )
 
 type Mode string
@@ -107,7 +105,7 @@ type Registry struct {
 	renderers map[string]RendererFunc
 }
 
-type RendererFunc func(v *View, c *ui.Context, data map[string]any)
+type RendererFunc func(v *View, data map[string]any)
 
 func NewRegistry() *Registry {
 	return &Registry{specs: map[string]ModuleSpec{}, renderers: map[string]RendererFunc{}}

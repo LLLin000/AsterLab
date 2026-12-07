@@ -124,12 +124,16 @@ func RenderMathNode(tok theme.Tokens, node MathNode, baseSize float32, textColor
 			if x.Display == "□" || strings.EqualFold(x.Name, "pi") {
 				col = textColor
 			}
-			// TODO(mygo 1.0): .TextColor(col) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			txt := ui.Text(x.Display).Style(style.FontSize(baseSize), style.FontWeight(style.Bold), style.TextColor(col), style.SingleLine(true))
-			if !x.IsGreek && x.Display != "□" {
-				// TODO(mygo 1.0): .Italic is an attribute now: put s.Italic(…) in the element's Style, given a signal or a function of the state
-				txt.Italic()
+			attrs := []style.Attr{
+				style.FontSize(baseSize),
+				style.FontWeight(style.Bold),
+				style.TextColor(col),
+				style.SingleLine(true),
 			}
+			if !x.IsGreek && x.Display != "□" {
+				attrs = append(attrs, style.Italic(true))
+			}
+			ui.Text(x.Display).Style(attrs...)
 		}
 	case MathUnary:
 		ui.Row().Style(style.Align(style.Center), style.Gap(1)).Children(func() {

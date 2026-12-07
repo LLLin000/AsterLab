@@ -147,22 +147,18 @@ func lookupUIKey(tok string) (ui.Key, bool) {
 	return 0, false
 }
 
-// matchHotkey checks whether any shortcut bound to commandID (customized in Settings
-// or default fallback) fired on c this frame.
-func (s *Shell) matchHotkey(commandID string, fallback ...parsedHotkey) bool {
-	c := ui.Current()
+// bindHotkey registers fn for every shortcut bound to commandID (customized in
+// Settings or default fallback) for the lifetime of the current component.
+func (s *Shell) bindHotkey(commandID string, fn func(), fallback ...parsedHotkey) {
 	spec := s.HotkeyDisplay(commandID)
 	parsed := parseHotkeySpec(spec)
 	if len(parsed) == 0 {
 		parsed = fallback
 	}
 	for _, hk := range parsed {
-		// TODO(mygo 1.0):  (left as it is: the if has an init, an else, or leaves the function)
-		// TODO(mygo 1.0): c.Shortcut(mods, key) is gone: use ui.Shortcut(mods, key, func() { … })
-		// TODO(mygo 1.0): c.Shortcut is gone: use ui.Shortcut(mods, key, func() { … })
-		if c.Shortcut(hk.mods, hk.key) {
-			return true
-		}
+		ui.Shortcut(hk.mods, hk.key, func() {
+			fn()
+			s.Invalidate()
+		})
 	}
-	return false
 }

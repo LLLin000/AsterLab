@@ -11,10 +11,10 @@ import (
 	"asterlab-mygo-prototype/internal/uikit/labsticker"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 
+	"github.com/LLLin000/asterui/components"
+	"github.com/LLLin000/asterui/icons/lucide"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/LLLin000/asterui/icons/lucide"
 )
 
 // serialDilutionVesselSpec chooses the appropriate wet-lab centrifuge tube sticker
@@ -37,10 +37,7 @@ func serialDilutionVesselSpec(finalVolUL float64) (labsticker.VesselID, string) 
 // renderSerialDilutionTubeSchematic renders a clean serial-dilution schematic supporting
 // BOTH centrifuge tube strips AND 96-well multichannel pipetting strips (`vessel: "tube" | "plate96"`).
 func (v *View) renderSerialDilutionTubeSchematic(tok theme.Tokens, moduleID string, data map[string]any, res CalcResult) {
-	c := ui.Current()
 	if res.Err != nil {
-		// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(tok.Warning) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(friendlyCalcError(res.Err)).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Warning))
 		return
 	}
@@ -102,32 +99,21 @@ func (v *View) renderSerialDilutionTubeSchematic(tok theme.Tokens, moduleID stri
 
 	// 1. Clean single-line bench cue + subtle vessel badge + right-aligned 参数 Popover trigger
 	// (vessel switcher lives cleanly inside 参数 Popover — zero redundant toggle bar clutter!).
-	// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
-	cfgOpen := ui.Local(c.Root(), "sd-cfg:"+moduleID, func() bool { return false })
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	cfgOpen := boolSignalFromPtr(v, "sd-cfg:"+moduleID, v.ensureWidgetBool("sd-cfg:"+moduleID))
 	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 		vesselModeName := "离心管"
 		if vesselMode == "plate96" {
 			vesselModeName = "96 孔板排枪"
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if editableDesign {
-			// TODO(mygo 1.0): .Height(float32(tok.Spacing24) - 2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			modeChip := ui.ButtonBase().Key("sd-mode-chip:"+moduleID).
 				Style(s.Height(float32(tok.Spacing24)-2), s.Padding(0, float32(tok.Spacing8)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Align(s.Center)).Label("切换稀释容器")
 			theme.ApplyTactilePress(modeChip)
 			modeChip.Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(vesselModeName).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.SingleLine(true))
 			})
-			// TODO(mygo 1.0): this handler changes *cfgOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			modeChip.OnClick(func() {
-				*cfgOpen = !*cfgOpen
+				cfgOpen.Set(!cfgOpen.Peek())
 			})
 		} else {
 			components.Badge(vesselModeName)
@@ -137,47 +123,45 @@ func (v *View) renderSerialDilutionTubeSchematic(tok theme.Tokens, moduleID stri
 		if vesselMode == "plate96" {
 			benchCue = fmt.Sprintf("每孔预加 %s 稀释液 · 排枪 %s 混匀逐列转移（末列弃 %s）", diluentLabel, transferLabel, transferLabel)
 		}
-		// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(benchCue).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.FontFeatures("tnum"))
 		ui.Spacer()
 
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if editableDesign {
-			// TODO(mygo 1.0): .Height(float32(tok.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			paramBtn := ui.ButtonBase().Key("sd-param-btn:"+moduleID).
-				Style(s.Height(float32(tok.Spacing24)), s.Padding(0, float32(tok.Spacing8)), s.Radius(float32(tok.ControlRadius)), s.Align(s.Center)).Label("调整稀释参数")
+				Style(
+					s.Height(float32(tok.Spacing24)),
+					s.Padding(0, float32(tok.Spacing8)),
+					s.Radius(float32(tok.ControlRadius)),
+					s.Align(s.Center),
+					s.Background(func() s.Color {
+						if cfgOpen.Get() {
+							return tok.Text.Alpha(0.05)
+						}
+						return s.Transparent
+					}),
+					s.Hover(s.Background(tok.Text.Alpha(0.05))),
+					ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Colors: true}),
+				).Label("调整稀释参数")
 			theme.ApplyTactilePress(paramBtn)
-			hoverBg := s.Transparent
-			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-			if *cfgOpen || paramBtn.Hovered() {
-				hoverBg = tok.Text.Alpha(0.05)
-			}
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): animations keyed on an element are gone: ui.AnimateColorTo(func() style.Color { … }, a) or ui.NewAnimatedColor, made once (see docs/ui/migration.md#animation)
-			paramBtn.Background(paramBtn.AnimateColor("sd-pbg", hoverBg, theme.MotionMicroFade))
 			paramBtn.Children(func() {
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
-					// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Icon(lucide.SlidersHorizontal()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).Style(s.TextColor(tok.TextMuted))
-					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Icon(lucide.SlidersHorizontal()).Style(s.Width(float32(tok.Spacing12)), s.Height(float32(tok.Spacing12)), s.TextColor(tok.TextMuted))
 					ui.Text("参数").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true))
 				})
 			})
 			paramBtn.OnClick(func() {
-				*cfgOpen = !*cfgOpen
+				cfgOpen.Set(!cfgOpen.Peek())
 			})
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-			components.Popover(c.Key("sd-pop:"+moduleID), paramBtn, cfgOpen, func(panel ui.Element) {
-				panel.Width(float32(tok.Spacing48)*6.0).Padding(float32(tok.Spacing12)).
-					Background(tok.Surface).Border(1, tok.Border).Radius(float32(tok.PanelRadius)).
-					Gap(float32(tok.Spacing8)).Children(func() {
-					// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			components.Popover(paramBtn, cfgOpen, func(panel ui.Element) {
+				panel.Key("sd-pop:"+moduleID).Style(
+					s.Width(float32(tok.Spacing48)*6.0),
+					s.Padding(float32(tok.Spacing12)),
+					s.Background(tok.Surface),
+					s.BorderWidth(1),
+					s.BorderColor(tok.Border),
+					s.Radius(float32(tok.PanelRadius)),
+					s.Gap(float32(tok.Spacing8)),
+				).Children(func() {
 					ui.Text("稀释参数").Style(s.FontSize(float32(tok.TextData)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
 					dfDraft := v.ensureWidgetDraft("sd:"+moduleID+":df", formatNumber(df))
 					stDraft := v.ensureWidgetDraft("sd:"+moduleID+":steps", strconv.Itoa(steps))
@@ -192,10 +176,6 @@ func (v *View) renderSerialDilutionTubeSchematic(tok theme.Tokens, moduleID stri
 						stepsVal = float64(parsed)
 					}
 
-					// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing4)*0.5), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(2)).Children(func() {
 						for _, vm := range []struct {
 							id    string
@@ -206,24 +186,20 @@ func (v *View) renderSerialDilutionTubeSchematic(tok theme.Tokens, moduleID stri
 						} {
 							vm := vm
 							active := vesselMode == vm.id
-							// TODO(mygo 1.0): .Height(float32(tok.Spacing24) - 2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius) - 1) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							vBtn := ui.ButtonBase().Key("sd-ves:"+moduleID+":"+vm.id).
-								Style(s.Grow(1), s.Height(float32(tok.Spacing24)-2), s.Radius(float32(tok.ControlRadius)-1), s.Align(s.Center), s.Justify(s.Center)).Label(vm.label)
-							theme.ApplyTactilePress(vBtn)
 							targetBg, targetFg := s.Transparent, tok.TextMuted
 							if active {
 								targetBg, targetFg = tok.Surface, tok.Accent
 							}
-							// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-							vBtn.Background(vBtn.AnimateColor("sdv-bg", targetBg, theme.MotionMicroFade))
+							vBtn := ui.ButtonBase().Key("sd-ves:"+moduleID+":"+vm.id).
+								Style(s.Grow(1), s.Height(float32(tok.Spacing24)-2), s.Radius(float32(tok.ControlRadius)-1), s.Align(s.Center), s.Justify(s.Center), s.Background(targetBg)).Label(vm.label)
+							theme.ApplyTactilePress(vBtn)
 							vBtn.Children(func() {
-								// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .TextColor(targetFg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Text(vm.label).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(targetFg), s.SingleLine(true))
 							})
-							// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-							if vBtn.Clicked() && !active {
+							vBtn.OnClick(func() {
+								if active {
+									return
+								}
 								patch := map[string]any{}
 								if vm.id == "plate96" {
 									*vDraft = "200"
@@ -237,92 +213,80 @@ func (v *View) renderSerialDilutionTubeSchematic(tok theme.Tokens, moduleID stri
 									}
 								}
 								v.emitModuleDirectiveEdit(moduleID, "vessel", vm.id, patch)
-							}
+								v.invalidate()
+							})
 						}
 					})
 
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-						// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 1.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text("倍比 D").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.Width(float32(tok.Spacing48)*1.5))
 						ui.Box().Style(s.Grow(1)).Children(func() {
-							ni := components.NumberInput(&dfVal, 2, 1000, 1, components.NumberInputOptions{
-								LeadingText: "×",
-							}).Label("倍比 D")
-							if ni.Changed() {
-								*dfDraft = formatNumber(dfVal)
-							}
+							dfSig := ui.NewSignal(dfVal)
+							components.NumberInput(dfSig, 2, 1000, 1).Label("倍比 D")
+							ui.Watch(dfSig.Get, func(next, _ float64) {
+								*dfDraft = formatNumber(next)
+							})
 						})
 					})
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-						// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 1.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text("级数 (列/管)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.Width(float32(tok.Spacing48)*1.5))
 						ui.Box().Style(s.Grow(1)).Children(func() {
-							ni := components.NumberInput(&stepsVal, 1, 12, 1, components.NumberInputOptions{
-								LeadingText: "#",
-							}).Label("级数")
-							if ni.Changed() {
-								*stDraft = strconv.Itoa(int(math.Round(stepsVal)))
-							}
+							stSig := ui.NewSignal(stepsVal)
+							components.NumberInput(stSig, 1, 12, 1).Label("级数")
+							ui.Watch(stSig.Get, func(next, _ float64) {
+								*stDraft = strconv.Itoa(int(math.Round(next)))
+							})
 						})
 					})
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-						// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 1.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text("终体积 (µL)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.Width(float32(tok.Spacing48)*1.5))
-						// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+							vSig := stringSignalFromPtr(v, "sd:"+moduleID+":vpu", vDraft)
 							ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-								components.TextBox(vDraft, components.TextBoxOptions{}).Placeholder("200")
+								components.TextBox(vSig, components.TextBoxOptions{Placeholder: "200"})
 							})
 							scrubVol := finalVolUL
 							if parsed, err := strconv.ParseFloat(strings.TrimSpace(*vDraft), 64); err == nil && parsed > 0 {
 								scrubVol = parsed
 							}
-							sc := kit.ScrubNumber("sd-vol-scrub:"+moduleID, tok, &scrubVol, kit.ScrubOptions{
+							kit.ScrubNumber("sd-vol-scrub:"+moduleID, tok, &scrubVol, kit.ScrubOptions{
 								Label: "拖拽微调", Unit: "µL", Min: 10, Max: 50000, Step: 10, Decimals: 0, Width: float32(tok.Spacing48) * 3.0,
+								OnChange: func(next float64) {
+									vSig.Set(formatNumber(next))
+								},
+								OnCommit: func(next float64) {
+									vSig.Set(formatNumber(next))
+									v.emitModuleDirectiveEdit(moduleID, "", "", map[string]any{
+										"volume_per_unit": map[string]any{"value": next, "unit": "uL"},
+									})
+								},
 							})
-							if sc.Changed {
-								*vDraft = formatNumber(scrubVol)
-							}
-							if sc.Committed {
-								v.emitModuleDirectiveEdit(moduleID, "", "", map[string]any{
-									"volume_per_unit": map[string]any{"value": scrubVol, "unit": "uL"},
-								})
-							}
 						})
 					})
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(float32(tok.Spacing4))).Children(func() {
-						if components.Button("96孔板 180+20 µL", components.ButtonGhost).Clicked() {
+						components.Button("96孔板 180+20 µL", components.ButtonGhost).OnClick(func() {
 							*dfDraft = "10"
 							*vDraft = "200"
 							v.emitModuleDirectiveEdit(moduleID, "vessel", "plate96", map[string]any{
 								"dilution_factor": 10,
 								"volume_per_unit": map[string]any{"value": 200, "unit": "uL"},
 							})
-							*cfgOpen = false
-						}
-						if components.Button("EP管 900+100 µL", components.ButtonGhost).Clicked() {
+							cfgOpen.Set(false)
+							v.invalidate()
+						})
+						components.Button("EP管 900+100 µL", components.ButtonGhost).OnClick(func() {
 							*dfDraft = "10"
 							*vDraft = "1000"
 							v.emitModuleDirectiveEdit(moduleID, "vessel", "tube", map[string]any{
 								"dilution_factor": 10,
 								"volume_per_unit": map[string]any{"value": 1, "unit": "mL"},
 							})
-							*cfgOpen = false
-						}
+							cfgOpen.Set(false)
+							v.invalidate()
+						})
 					})
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(float32(tok.Spacing8))).Children(func() {
-						if components.Button("应用", components.ButtonPrimary).Clicked() {
+						components.Button("应用", components.ButtonPrimary).OnClick(func() {
 							patch := map[string]any{}
 							if ndf, err := strconv.ParseFloat(strings.TrimSpace(*dfDraft), 64); err == nil && ndf > 1 {
 								patch["dilution_factor"] = ndf
@@ -336,8 +300,9 @@ func (v *View) renderSerialDilutionTubeSchematic(tok theme.Tokens, moduleID stri
 							if len(patch) > 0 {
 								v.emitAnyModuleEdit(moduleID, patch)
 							}
-							*cfgOpen = false
-						}
+							cfgOpen.Set(false)
+							v.invalidate()
+						})
 					})
 				})
 			})
@@ -553,8 +518,7 @@ func renderTransferArrowBridge(tok theme.Tokens, transferLabel string) {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, float32(tok.Spacing4)*0.5), s.Gap(0)).Children(func() {
 			// TODO(mygo 1.0): .Background(tok.Accent.Alpha(0.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(s.Grow(1), s.Height(2), s.Background(tok.Accent.Alpha(0.75)))
-			// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Icon(lucide.ChevronRight()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).Style(s.TextColor(tok.Accent))
+			ui.Icon(lucide.ChevronRight()).Style(s.Width(float32(tok.Spacing12)), s.Height(float32(tok.Spacing12)), s.TextColor(tok.Accent))
 		})
 	})
 }

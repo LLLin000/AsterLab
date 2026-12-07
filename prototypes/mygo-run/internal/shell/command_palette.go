@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/LLLin000/asterui/components"
+	"github.com/LLLin000/asterui/icons/lucide"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
@@ -34,111 +34,114 @@ type paletteEntry struct {
 
 func (s *Shell) renderCommandPalette() {
 	c := ui.Current()
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+	tok := theme.GetTokens(c.Theme())
+	openSig := s.signalPool().Bool("palette-open", &s.PaletteOpen)
+	qSig := s.signalPool().String("palette-query", &s.PaletteQuery)
+	modeSig := s.signalPool().String("palette-mode", &s.PaletteMode)
+	cursorSig := ui.NewSignal(s.PaletteCursor)
+
+	clampCursor := func(n int) int {
+		if n <= 0 {
+			s.PaletteCursor = 0
+			return 0
+		}
+		cur := s.PaletteCursor
+		if cur < 0 {
+			cur = 0
+		}
+		if cur >= n {
+			cur = n - 1
+		}
+		s.PaletteCursor = cur
+		return cur
+	}
+
 	if s.IsMobileLayout() {
 		if !s.PaletteOpen {
 			return
 		}
-		entries := s.buildPaletteEntries()
-		if len(entries) == 0 {
-			s.PaletteCursor = 0
-		} else {
-			if s.PaletteCursor < 0 {
-				s.PaletteCursor = 0
-			}
-			if s.PaletteCursor >= len(entries) {
-				s.PaletteCursor = len(entries) - 1
-			}
-		}
-		tok := theme.GetTokens(c.Theme())
 		ui.Overlay(func() {
-			s.renderMobileCommandPalettePage(tok, entries)
+			s.renderMobileCommandPalettePage(tok, openSig, qSig, modeSig)
 		})
 		return
-	}
-
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if !s.PaletteOpen {
-		ui.Box().Key("command-palette-dlg").Children(func() {
-			components.Dialog(&s.PaletteOpen, components.DialogOptions{Label: "命令面板"}, nil)
-		})
-		return
-	}
-	tok := theme.GetTokens(c.Theme())
-	open := s.PaletteOpen
-	entries := s.buildPaletteEntries()
-	if len(entries) == 0 {
-		s.PaletteCursor = 0
-	} else {
-		if s.PaletteCursor < 0 {
-			s.PaletteCursor = 0
-		}
-		if s.PaletteCursor >= len(entries) {
-			s.PaletteCursor = len(entries) - 1
-		}
 	}
 
 	ui.Box().Key("command-palette-dlg").Children(func() {
-		components.Dialog(&open, components.DialogOptions{Label: "命令面板"}, func(panel ui.Element) {
-			panel.Width(float32(tok.Spacing48) * 11.5).Padding(float32(tok.Spacing16)).Gap(float32(tok.Spacing8)).
-				MaxHeight(float32(tok.Spacing48) * 11.5).
-				Transition(theme.QuickPaletteTransition())
+		components.Dialog(openSig, func(panel ui.Element) {
+			panel.Label("命令面板").Style(
+				style.Width(float32(tok.Spacing48)*11.5),
+				style.Padding(float32(tok.Spacing16)),
+				style.Gap(float32(tok.Spacing8)),
+				style.MaxHeight(float32(tok.Spacing48)*11.5),
+				theme.QuickPaletteTransition(),
+			)
 			kit.ApplyElevation(panel, tok, kit.ElevationModal)
-			panel.Children(func() {
-				if len(entries) > 0 {
-					if panel.Shortcut(0, ui.KeyDown) {
-						s.PaletteCursor = (s.PaletteCursor + 1) % len(entries)
-					}
-					if panel.Shortcut(0, ui.KeyUp) {
-						s.PaletteCursor = (s.PaletteCursor - 1 + len(entries)) % len(entries)
-					}
-					if panel.Shortcut(0, ui.KeyEnter) {
-						chosen := entries[s.PaletteCursor]
-						s.executePaletteEntry(chosen, false)
-						open = false
-						return
-					}
-					if panel.Shortcut(ui.Cmd, ui.KeyEnter) {
-						chosen := entries[s.PaletteCursor]
-						s.executePaletteEntry(chosen, true)
-						open = false
-						return
-					}
+			panel.OnShortcut(0, ui.KeyDown, func() {
+				entries := s.buildPaletteEntries()
+				if len(entries) == 0 {
+					return
 				}
+				s.PaletteCursor = (s.PaletteCursor + 1) % len(entries)
+				cursorSig.Set(s.PaletteCursor)
+			})
+			panel.OnShortcut(0, ui.KeyUp, func() {
+				entries := s.buildPaletteEntries()
+				if len(entries) == 0 {
+					return
+				}
+				s.PaletteCursor = (s.PaletteCursor - 1 + len(entries)) % len(entries)
+				cursorSig.Set(s.PaletteCursor)
+			})
+			panel.OnShortcut(0, ui.KeyEnter, func() {
+				entries := s.buildPaletteEntries()
+				if len(entries) == 0 {
+					return
+				}
+				chosen := entries[clampCursor(len(entries))]
+				s.executePaletteEntry(chosen, false)
+				openSig.Set(false)
+			})
+			panel.OnShortcut(ui.Cmd, ui.KeyEnter, func() {
+				entries := s.buildPaletteEntries()
+				if len(entries) == 0 {
+					return
+				}
+				chosen := entries[clampCursor(len(entries))]
+				s.executePaletteEntry(chosen, true)
+				openSig.Set(false)
+			})
 
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			panel.Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Icon(lucide.Search()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(style.TextColor(tok.Accent))
+					ui.Icon(lucide.Search()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
 					ph := "搜索实验 (.asterml)、试剂/样本或快捷命令…"
 					if s.PaletteMode == "files" {
 						ph = "快速切换：搜索实验文档 (.asterml) 或储藏室试剂 / 样本…"
 					} else if s.PaletteMode == "commands" {
 						ph = "命令面板：输入操作名称（如 新建、模板、冻存盒、导出、切库）…"
 					}
-					// TODO(mygo 1.0): ui.TextInputBase takes a signal in 1.0, not a pointer: keep s.PaletteQuery in a *ui.Signal and pass it
-					// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					inp := ui.TextInputBase(&s.PaletteQuery).
-						Placeholder(ph).Style(style.Width(style.Fill), style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)), style.Grow(1), style.MinWidth(0))
+					inp := ui.TextInputBase(qSig)
+					inp.Placeholder(ph).Style(style.Width(style.Fill), style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)), style.Grow(1), style.MinWidth(0))
 					// UI-15: Handle Enter / Up / Down directly on the focused TextInput so pressing Enter
 					// always executes the highlighted command or file immediately!
 					inp.OnTextKey(func(k ui.TextKey) bool {
+						entries := s.buildPaletteEntries()
 						if len(entries) == 0 {
 							return false
 						}
 						switch k.Key {
 						case ui.KeyDown:
 							s.PaletteCursor = (s.PaletteCursor + 1) % len(entries)
+							cursorSig.Set(s.PaletteCursor)
 							return true
 						case ui.KeyUp:
 							s.PaletteCursor = (s.PaletteCursor - 1 + len(entries)) % len(entries)
+							cursorSig.Set(s.PaletteCursor)
 							return true
 						case ui.KeyEnter:
-							chosen := entries[s.PaletteCursor]
+							chosen := entries[clampCursor(len(entries))]
 							s.executePaletteEntry(chosen, k.Mods&ui.Cmd != 0)
-							open = false
+							openSig.Set(false)
 							return true
 						}
 						return false
@@ -146,10 +149,6 @@ func (s *Shell) renderCommandPalette() {
 					inp.AutoFocus()
 
 					// Compact mode switcher track (Obsidian Ctrl+O vs Ctrl+P separation — UI-14)
-					// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Border(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					modeTrack := ui.Row().Style(style.Align(style.Center), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Gap(2), style.NoShrink(true))
 					theme.ApplyRecessedWell(modeTrack, tok)
 					modeTrack.Children(func() {
@@ -159,30 +158,36 @@ func (s *Shell) renderCommandPalette() {
 							{"commands", "命令"},
 						} {
 							m := m
-							active := s.PaletteMode == m.key
-							bg, fg := style.Transparent, tok.TextMuted
-							if active {
-								bg, fg = tok.Surface, tok.Text
-							}
-							// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Radius(tok.InnerControlRadius(tok.Spacing4 / 2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							chip := ui.ButtonBase().Key("pal-mode-"+m.key).Label(m.lbl).
-								Style(style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)), style.Radius(tok.InnerControlRadius(tok.Spacing4/2)), style.Background(bg), style.NoShrink(true)).OnClick(func() {
+								Style(
+									style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+									style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
+									style.Background(func() style.Color {
+										if modeSig.Get() == m.key {
+											return tok.Surface
+										}
+										return style.Transparent
+									}),
+									style.When(func() bool { return modeSig.Get() == m.key }, style.BorderWidth(1), style.BorderColor(tok.BorderSubtle)),
+									style.NoShrink(true),
+								).OnClick(func() {
 								s.PaletteMode = m.key
+								modeSig.Set(m.key)
 								s.PaletteCursor = 0
+								cursorSig.Set(0)
 							})
-							if active {
-								// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-								chip.Border(1, tok.BorderSubtle)
-							}
 							chip.Children(func() {
-								// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								txt := ui.Text(m.lbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg), style.SingleLine(true))
-								if active {
-									// TODO(mygo 1.0): .Bold is an attribute now: put s.Bold(…) in the element's Style, given a signal or a function of the state
-									txt.Bold()
-								}
+								ui.Text(m.lbl).Style(
+									style.FontSize(float32(tok.TextMeta)),
+									style.TextColor(func() style.Color {
+										if modeSig.Get() == m.key {
+											return tok.Text
+										}
+										return tok.TextMuted
+									}),
+									style.When(func() bool { return modeSig.Get() == m.key }, style.FontWeight(style.Bold)),
+									style.SingleLine(true),
+								)
 							})
 						}
 					})
@@ -190,106 +195,105 @@ func (s *Shell) renderCommandPalette() {
 
 				ui.Divider()
 
-				if len(entries) == 0 {
-					kit.EmptyStateCard(tok, kit.EmptyStateProps{
-						Icon:        lucide.Search(),
-						Title:       "未找到匹配实验、试剂或命令",
-						Hint:        "尝试输入实验名称、试剂位置或直接清空搜索。",
-						ActionLabel: "清空搜索",
-						Shortcuts:   []string{"Ctrl", "K"},
-						OnAction: func() {
-							s.PaletteQuery = ""
-							s.PaletteCursor = 0
-						},
-					})
-					return
-				}
+				ui.Dynamic(func() {
+					s.PaletteQuery = qSig.Get()
+					s.PaletteMode = modeSig.Get()
+					entries := s.buildPaletteEntries()
+					clampCursor(len(entries))
 
-				// TODO(mygo 1.0): .MaxHeight(float32(tok.Spacing48) * 9.0) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MaxHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Box().Style(style.Width(style.Fill), style.MaxHeight(float32(tok.Spacing48)*9.0), style.Overflow(style.Clip)).Children(func() {
-					ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-						// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-							var lastKind paletteEntryKind = 255
-							// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-							for i, entry := range entries {
-								entry := entry
-								if entry.kind != lastKind {
-									lastKind = entry.kind
-									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Text(paletteGroupLabel(entry.kind)).
-										Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)))
-								}
-								selected := i == s.PaletteCursor
-								// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Radius(tok.InnerDialogRadius(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								palRow := ui.Row().Key("pal-"+entry.key).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(tok.InnerDialogRadius(tok.Spacing8)), style.Align(style.Center), style.Gap(float32(tok.Spacing8)))
-								targetBg := style.Transparent
-								// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-								if selected {
-									targetBg = tok.SelectedRow
-								} else if palRow.Hovered() {
-									targetBg = tok.GhostHover
-								}
-								// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-								// TODO(mygo 1.0): animations keyed on an element are gone: ui.AnimateColorTo(func() style.Color { … }, a) or ui.NewAnimatedColor, made once (see docs/ui/migration.md#animation)
-								palRow.Background(palRow.AnimateColor("pal-bg", targetBg, theme.MotionSnappy))
-								palRow.Children(func() {
-									rowBtn := ui.ButtonBase().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start)).Label(entry.title)
-									theme.ApplyTactilePress(rowBtn)
-									rowBtn.Children(func() {
-										// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-											// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-											ui.Icon(paletteEntryIcon(entry)).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(style.TextColor(tok.Accent))
-											ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-												components.Text(entry.title).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
-												if entry.subtitle != "" {
-													components.Text(entry.subtitle).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Ellipsis("…")
+					if len(entries) == 0 {
+						kit.EmptyStateCard(tok, kit.EmptyStateProps{
+							Icon:        lucide.Search(),
+							Title:       "未找到匹配实验、试剂或命令",
+							Hint:        "尝试输入实验名称、试剂位置或直接清空搜索。",
+							ActionLabel: "清空搜索",
+							Shortcuts:   []string{"Ctrl", "K"},
+							OnAction: func() {
+								s.PaletteQuery = ""
+								qSig.Set("")
+								s.PaletteCursor = 0
+								cursorSig.Set(0)
+							},
+						})
+						return
+					}
+
+					ui.Box().Style(style.Width(style.Fill), style.MaxHeight(float32(tok.Spacing48)*9.0), style.Overflow(style.Clip)).Children(func() {
+						ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+							ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+								var lastKind paletteEntryKind = 255
+								for i, entry := range entries {
+									i := i
+									entry := entry
+									if entry.kind != lastKind {
+										lastKind = entry.kind
+										ui.Text(paletteGroupLabel(entry.kind)).
+											Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)))
+									}
+									palRow := ui.Row().Key("pal-"+entry.key).Style(
+										style.Width(style.Fill),
+										style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+										style.Radius(tok.InnerDialogRadius(tok.Spacing8)),
+										style.Align(style.Center),
+										style.Gap(float32(tok.Spacing8)),
+										style.Background(func() style.Color {
+											if i == cursorSig.Get() {
+												return tok.SelectedRow
+											}
+											return style.Transparent
+										}),
+										style.When(func() bool { return i != cursorSig.Get() }, style.Hover(style.Background(tok.GhostHover))),
+										ui.Animate(&ui.Transition{Animation: theme.MotionSnappy, Colors: true}),
+									)
+									palRow.Children(func() {
+										rowBtn := ui.ButtonBase().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start)).Label(entry.title)
+										theme.ApplyTactilePress(rowBtn)
+										rowBtn.Children(func() {
+											ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+												ui.Icon(paletteEntryIcon(entry)).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
+												ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+													ui.Text(entry.title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+													if entry.subtitle != "" {
+														ui.Text(entry.subtitle).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+													}
+												})
+												if entry.shortcut != "" {
+													renderPaletteShortcutKeycaps(tok, entry.shortcut)
 												}
 											})
-											if entry.shortcut != "" {
-												renderPaletteShortcutKeycaps(tok, entry.shortcut)
-											}
 										})
-									})
-									// TODO(mygo 1.0): this handler changes open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-									rowBtn.OnClick(func() {
-										s.executePaletteEntry(entry, false)
-										open = false
-									})
-									if entry.kind == paletteExperiment && entry.exp != nil {
-										sp := components.IconButton(lucide.Columns2(), "在分屏中打开", components.IconButtonCompact)
-										if sp.Clicked() {
-											s.executePaletteEntry(entry, true)
-											open = false
+										rowBtn.OnClick(func() {
+											s.executePaletteEntry(entry, false)
+											openSig.Set(false)
+										})
+										if entry.kind == paletteExperiment && entry.exp != nil {
+											components.IconButton(lucide.Columns2(), "在分屏中打开", components.ButtonGhost).OnClick(func() {
+												s.executePaletteEntry(entry, true)
+												openSig.Set(false)
+											})
 										}
-									}
-								})
-							}
+									})
+								}
+							})
 						})
 					})
 				})
+
 				ui.Divider()
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					kit.ShortcutKeycaps(tok, "↑↓")
-					components.Text("移动").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+					ui.Text("移动").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 					kit.ShortcutKeycaps(tok, "Enter")
-					components.Text("打开").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+					ui.Text("打开").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 					kit.ShortcutKeycaps(tok, "Ctrl", "Enter")
-					components.Text("分屏").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+					ui.Text("分屏").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 					ui.Spacer()
 					kit.ShortcutKeycaps(tok, "Esc")
-					components.Text("关闭").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
+					ui.Text("关闭").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 				})
 			})
 		})
 	})
-	s.PaletteOpen = open
 }
 
 func renderPaletteShortcutKeycaps(tok theme.Tokens, chord string) {
@@ -298,7 +302,6 @@ func renderPaletteShortcutKeycaps(tok theme.Tokens, chord string) {
 		return
 	}
 	alts := strings.Split(chord, "/")
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)), style.NoShrink(true)).Children(func() {
 		for ai, alt := range alts {
 			alt = strings.TrimSpace(alt)
@@ -306,8 +309,6 @@ func renderPaletteShortcutKeycaps(tok theme.Tokens, chord string) {
 				continue
 			}
 			if ai > 0 {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("/").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 			}
 			parts := strings.Split(alt, "+")
@@ -316,87 +317,92 @@ func renderPaletteShortcutKeycaps(tok theme.Tokens, chord string) {
 	})
 }
 
-func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, entries []paletteEntry) {
+func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Signal[bool], qSig, modeSig *ui.Signal[string]) {
 	c := ui.Current()
-	ui.Overlay(func() {
-		t := c.Theme()
-		// TODO(mygo 1.0): c.SafeArea() returns a ui.Reader[ui.Insets] in 1.0: read it with Get in a binding to follow it
-		topSafe, rightSafe, bottomSafe, leftSafe := c.SafeArea()
-		s.renderMobileSwipeBackContainer("mb-pal-root", tok, func() {
-			s.PaletteOpen = false
-		}, func() {
-			// Sticky Full-Screen Header: Search box + Cancel + Scope selector row
-			// TODO(mygo 1.0): .Padding(t.Space(2) + topSafe) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(3), t.Space(4)+leftSafe), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
-				// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-					// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Padding(t.Space(2), t.Space(3)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-						// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Icon(lucide.Search()).Size(float32(tok.IconMd), float32(tok.IconMd)).Style(style.TextColor(tok.Accent))
-						// TODO(mygo 1.0): ui.TextInputBase takes a signal in 1.0, not a pointer: keep s.PaletteQuery in a *ui.Signal and pass it
-						// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						inp := ui.TextInputBase(&s.PaletteQuery).
-							Placeholder("搜索实验、试剂或快捷命令…").Style(style.Grow(1), style.MinWidth(0), style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text))
-
-						inp.AutoFocus()
-					})
-					if components.Button("取消", components.ButtonGhost).Shrink(0).Clicked() {
-						s.PaletteOpen = false
-					}
+	t := c.Theme()
+	insets := c.SafeArea().Get()
+	topSafe, rightSafe, bottomSafe, leftSafe := insets.Top, insets.Right, insets.Bottom, insets.Left
+	s.renderMobileSwipeBackContainer("mb-pal-root", tok, func() {
+		s.PaletteOpen = false
+		openSig.Set(false)
+		s.Invalidate()
+	}, func() {
+		// Sticky Full-Screen Header: Search box + Cancel + Scope selector row
+		ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(3), t.Space(4)+leftSafe), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+				ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Padding(t.Space(2), t.Space(3)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+					ui.Icon(lucide.Search()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.Accent))
+					inp := ui.TextInputBase(qSig)
+					inp.Placeholder("搜索实验、试剂或快捷命令…").Style(style.Grow(1), style.MinWidth(0), style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text))
+					inp.AutoFocus()
 				})
-
-				// TODO(mygo 1.0): .Padding(t.Space(1) / 2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Border(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				modeTrack := ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(t.Space(1)/2), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Gap(t.Space(1)))
-				theme.ApplyRecessedWell(modeTrack, tok)
-				modeTrack.Children(func() {
-					for _, m := range []struct{ key, lbl string }{
-						{"", "全部"},
-						{"files", "文件与储藏室"},
-						{"commands", "命令"},
-					} {
-						m := m
-						active := s.PaletteMode == m.key
-						bg, fg, bd := style.Transparent, tok.TextMuted, style.Transparent
-						if active {
-							bg, fg, bd = tok.Surface, tok.Accent, tok.BorderSubtle
-						}
-						// TODO(mygo 1.0): .Padding(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Radius(tok.InnerControlRadius(tok.Spacing4 / 2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						chip := ui.ButtonBase().Key("mb-pal-mode-"+m.key).Label(m.lbl).
-							Style(style.Grow(1), style.Basis(0), style.Padding(t.Space(1), t.Space(2)), style.Radius(tok.InnerControlRadius(tok.Spacing4/2)), style.Background(bg), style.BorderWidth(1), style.BorderColor(bd), style.Align(style.Center), style.Justify(style.Center)).
-							OnClick(func() {
-								s.PaletteMode = m.key
-								s.PaletteCursor = 0
-							})
-						chip.Children(func() {
-							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							txt := ui.Text(m.lbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg), style.SingleLine(true))
-							if active {
-								// TODO(mygo 1.0): .Bold is an attribute now: put s.Bold(…) in the element's Style, given a signal or a function of the state
-								txt.Bold()
-							}
-						})
-					}
+				components.Button("取消", components.ButtonGhost).Style(style.Shrink(0)).OnClick(func() {
+					s.PaletteOpen = false
+					openSig.Set(false)
+					s.Invalidate()
 				})
 			})
-			// TODO(mygo 1.0): .Background(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
+
+			modeTrack := ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(t.Space(1)/2), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Gap(t.Space(1)))
+			theme.ApplyRecessedWell(modeTrack, tok)
+			modeTrack.Children(func() {
+				for _, m := range []struct{ key, lbl string }{
+					{"", "全部"},
+					{"files", "文件与储藏室"},
+					{"commands", "命令"},
+				} {
+					m := m
+					chip := ui.ButtonBase().Key("mb-pal-mode-"+m.key).Label(m.lbl).
+						Style(
+							style.Grow(1),
+							style.Basis(0),
+							style.Padding(t.Space(1), t.Space(2)),
+							style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
+							style.BorderWidth(1),
+							style.Background(func() style.Color {
+								if modeSig.Get() == m.key {
+									return tok.Surface
+								}
+								return style.Transparent
+							}),
+							style.BorderColor(func() style.Color {
+								if modeSig.Get() == m.key {
+									return tok.BorderSubtle
+								}
+								return style.Transparent
+							}),
+							style.Align(style.Center),
+							style.Justify(style.Center),
+						).
+						OnClick(func() {
+							s.PaletteMode = m.key
+							modeSig.Set(m.key)
+							s.PaletteCursor = 0
+						})
+					chip.Children(func() {
+						ui.Text(m.lbl).Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.TextColor(func() style.Color {
+								if modeSig.Get() == m.key {
+									return tok.Accent
+								}
+								return tok.TextMuted
+							}),
+							style.When(func() bool { return modeSig.Get() == m.key }, style.FontWeight(style.Bold)),
+							style.SingleLine(true),
+						)
+					})
+				}
+			})
+		})
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
+
+		ui.Dynamic(func() {
+			s.PaletteQuery = qSig.Get()
+			s.PaletteMode = modeSig.Get()
+			entries := s.buildPaletteEntries()
 
 			if len(entries) == 0 {
-				// TODO(mygo 1.0): .Padding(t.Space(4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(t.Space(4), t.Space(4)+rightSafe, t.Space(6)+bottomSafe, t.Space(4)+leftSafe)).
 					Children(func() {
 						kit.EmptyStateCard(tok, kit.EmptyStateProps{
@@ -406,6 +412,7 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, entries []palet
 							ActionLabel: "清空搜索",
 							OnAction: func() {
 								s.PaletteQuery = ""
+								qSig.Set("")
 								s.PaletteCursor = 0
 							},
 						})
@@ -414,39 +421,28 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, entries []palet
 			}
 
 			ui.ScrollView().Key("mb-pal-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
-				// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(2), t.Space(4)+rightSafe, t.Space(8)+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(1))).Children(func() {
 					var lastKind paletteEntryKind = 255
 					for _, entry := range entries {
 						entry := entry
 						if entry.kind != lastKind {
 							lastKind = entry.kind
-							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Text(paletteGroupLabel(entry.kind)).
 								Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.Padding(t.Space(2), t.Space(1), t.Space(1), t.Space(1)))
 						}
-						// TODO(mygo 1.0): .MinHeight(float32(tok.Spacing48)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Border(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						rowBtn := ui.ButtonBase().Key("mb-pal-"+entry.key).Style(style.Width(style.Fill), style.MinHeight(float32(tok.Spacing48)), style.Padding(t.Space(2), t.Space(3)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Justify(style.Start)).Label(entry.title).
 							OnClick(func() {
 								s.executePaletteEntry(entry, false)
-								s.PaletteOpen = false
+								openSig.Set(false)
 							})
 						theme.ApplyTactilePress(rowBtn)
 						rowBtn.Children(func() {
-							// TODO(mygo 1.0): .Gap(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(3))).Children(func() {
 								kit.IconBox(tok, paletteEntryIcon(entry), tok.Accent)
 								ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-									components.Text(entry.title).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
+									ui.Text(entry.title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
 									if entry.subtitle != "" {
-										components.Text(entry.subtitle).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Ellipsis("…")
+										ui.Text(entry.subtitle).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 									}
 								})
 							})
@@ -458,7 +454,7 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, entries []palet
 	})
 }
 
-func pantryQuickStatusBadge(st string) (string, components.BadgeTone) {
+func pantryQuickStatusBadge(st string) (string, components.BadgeVariant) {
 	switch st {
 	case "expired":
 		return "已过期", components.BadgeDanger
@@ -512,6 +508,7 @@ func (s *Shell) executePaletteEntry(entry paletteEntry, split bool) {
 	case palettePantry:
 		if s.OnLocatePantry != nil && entry.pantryID != "" {
 			s.OnLocatePantry(entry.pantryID)
+			s.Invalidate()
 			return
 		}
 		s.OpenPantryTab()
@@ -520,6 +517,7 @@ func (s *Shell) executePaletteEntry(entry paletteEntry, split bool) {
 			entry.runAct()
 		}
 	}
+	s.Invalidate()
 }
 
 func (s *Shell) buildPaletteEntries() []paletteEntry {

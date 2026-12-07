@@ -6,10 +6,10 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/LLLin000/asterui/components"
+	"github.com/LLLin000/asterui/icons/lucide"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
@@ -39,46 +39,40 @@ func (s *Shell) renderVaultSwitcherFooter(tok theme.Tokens) {
 		curName = "临时体验库"
 	}
 
-	// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	rowBtn := ui.ButtonBase().Key("vault-switcher-footer").
 		Label("切换实验库 "+curName).
-		Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)), style.Justify(style.Start)).
+		Style(
+			style.Width(style.Fill),
+			style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
+			style.Justify(style.Start),
+			style.Background(style.Transparent),
+			style.Hover(style.Background(tok.Elevated)),
+			ui.Animate(&ui.Transition{Animation: theme.MotionSnappy, Colors: true}),
+		).
 		OnClick(func() {
 			s.openVaultLauncher()
 		})
-	targetBg := style.Transparent
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if rowBtn.Hovered() {
-		targetBg = tok.Elevated
-	}
-	// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): animations keyed on an element are gone: ui.AnimateColorTo(func() style.Color { … }, a) or ui.NewAnimatedColor, made once (see docs/ui/migration.md#animation)
-	rowBtn.Background(rowBtn.AnimateColor("vsf-bg", targetBg, theme.MotionSnappy))
 	rowBtn.Children(func() {
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			iconCol := tok.TextMuted
 			if s.IsTempSandboxVault {
 				iconCol = tok.Warning
 			}
-			// TODO(mygo 1.0): .TextColor(iconCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Icon(lucide.Database()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(style.TextColor(iconCol), style.NoShrink(true))
+			ui.Icon(lucide.Database()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(iconCol), style.NoShrink(true))
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-					components.Text(curName).FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Text).
-						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					ui.Text(curName).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text),
+						style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 					if s.IsTempSandboxVault {
-						components.Badge("临时", components.BadgeOptions{Tone: components.BadgeWarning})
+						components.Badge("临时", components.BadgeWarning)
 					}
 				})
 				if curPath != "" {
-					components.Text(curPath).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
-						SingleLine().Ellipsis("…").MinWidth(0)
+					ui.Text(curPath).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted),
+						style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
 				}
 			})
-			// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Icon(lucide.ChevronsUpDown()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(style.TextColor(tok.TextMuted), style.NoShrink(true))
+			ui.Icon(lucide.ChevronsUpDown()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 		})
 	})
 
@@ -88,12 +82,14 @@ func (s *Shell) renderVaultSwitcherFooter(tok theme.Tokens) {
 	}
 	components.Tooltip(rowBtn, tip)
 
-	kit.ContextMenu(rowBtn, func(m *kit.Menu) {
-		if m.Item("切换 / 管理本地实验库…").Chosen() {
+	kit.ContextMenu(rowBtn, tok, func(m *kit.Menu) {
+		m.Item("切换 / 管理本地实验库…").OnClick(func() {
 			s.openVaultLauncher()
-		}
-		if s.OnRevealInExplorer != nil && m.Item("在资源管理器中打开当前库目录").Chosen() {
-			s.OnRevealInExplorer("")
+		})
+		if s.OnRevealInExplorer != nil {
+			m.Item("在资源管理器中打开当前库目录").OnClick(func() {
+				s.OnRevealInExplorer("")
+			})
 		}
 	})
 }
@@ -107,6 +103,7 @@ func (s *Shell) openVaultLauncher() {
 	}
 	s.VaultLauncherErr = ""
 	s.VaultLauncherOpen = true
+	s.Invalidate()
 }
 
 func defaultSuggestedVaultParent() string {
@@ -159,488 +156,438 @@ func (s *Shell) switchVaultFromLauncher(targetPath string) bool {
 // renderVaultLauncherDialog renders the Obsidian-style Vault Launcher & Switcher modal.
 // Always mounts its Dialog host cleanly across open/closed frames so exit transitions stay safe.
 func (s *Shell) renderVaultLauncherDialog() {
-	c := ui.Current()
-	if s.VaultLauncherOpen {
-		if strings.TrimSpace(s.VaultLauncherName) == "" {
-			s.VaultLauncherName = "AsterLab"
+	s.withHost(func() {
+		c := ui.Current()
+		tok := theme.GetTokens(c.Theme())
+		if s.VaultLauncherOpen {
+			if strings.TrimSpace(s.VaultLauncherName) == "" {
+				s.VaultLauncherName = "AsterLab"
+			}
+			if strings.TrimSpace(s.VaultLauncherParent) == "" {
+				s.VaultLauncherParent = defaultSuggestedVaultParent()
+			}
 		}
-		if strings.TrimSpace(s.VaultLauncherParent) == "" {
-			s.VaultLauncherParent = defaultSuggestedVaultParent()
-		}
-	}
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if s.IsMobileLayout() {
-		if !s.VaultLauncherOpen {
+		openSig := s.signalPool().Bool("vault-launcher-open", &s.VaultLauncherOpen)
+		nameSig := s.signalPool().String("vault-launcher-name", &s.VaultLauncherName)
+		parentSig := s.signalPool().String("vault-launcher-parent", &s.VaultLauncherParent)
+		seedSig := s.signalPool().Bool("vault-launcher-seed-demo", &s.VaultLauncherSeedDemo)
+
+		if s.IsMobileLayout() {
+			if s.VaultLauncherOpen {
+				ui.Overlay(func() {
+					s.renderMobileVaultLauncherPage(tok, openSig, nameSig, parentSig, seedSig)
+				})
+			}
 			return
 		}
-		tok := theme.GetTokens(c.Theme())
-		ui.Overlay(func() {
-			s.renderMobileVaultLauncherPage(tok)
+
+		ui.Watch(openSig.Get, func(isOpen, prev bool) {
+			if prev && !isOpen && s.VaultLauncherErr == "" && s.OnDismissVaultLauncher != nil {
+				s.OnDismissVaultLauncher()
+			}
 		})
-		return
-	}
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if !s.VaultLauncherOpen {
+
 		ui.Box().Key("vault-launcher-dlg-host").Children(func() {
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-			components.Dialog(c.Key("vault-launcher-dlg"), &s.VaultLauncherOpen, components.DialogOptions{
-				Label: "管理本地实验库",
-			}, nil)
-		})
-		return
-	}
-
-	tok := theme.GetTokens(c.Theme())
-	open := s.VaultLauncherOpen
-	ui.Box().Key("vault-launcher-dlg-host").Children(func() {
-		components.Dialog(c.Key("vault-launcher-dlg"), &open, components.DialogOptions{
-			Label: "选择或新建本地实验库",
-		}, func(panel ui.Element) {
-			panel.Width(float32(tok.Spacing48) * 14.5).Padding(0).Gap(0).Clip().
-				Transition(theme.ModalDialogTransition())
-			kit.ApplyElevation(panel, tok, kit.ElevationModal)
-
-			ui.Row().Style(style.Width(style.Fill), style.Gap(0)).Children(func() {
-				// Left Pane: Brand + Recent Vaults list
-				// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 5.2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Column().Style(style.Width(float32(tok.Spacing48)*5.2), style.Height(style.Fill), style.Padding(float32(tok.Spacing16)), style.Gap(float32(tok.Spacing12)), style.Background(tok.Elevated)).Children(func() {
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-						// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Icon(theme.LogoParsedSmall()).Size(float32(tok.Spacing24), float32(tok.Spacing24)).Style(style.TextColor(tok.Accent))
-						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
-							components.Text("AsterLab").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
-							components.Text("本地优先实验工作台").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-						})
-					})
-
-					ui.Divider()
-					components.Text("最近打开的实验库").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted)
-
-					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-					if len(s.RecentVaults) == 0 {
-						// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Radius(tok.InnerDialogRadius(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Border(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(tok.InnerDialogRadius(tok.Spacing8)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Gap(float32(tok.Spacing8))).Children(func() {
-							components.Text("还没有记录的实验库").FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text)
-							components.Text("所有 .asterml 实验文档、图片与 .asterlab/pantry.jsonl 储藏室台账都直接保存在你选定的本地文件夹里，方便用网盘或 Git 备份同步。").
-								FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-						})
-					} else {
-						// TODO(mygo 1.0): .MaxHeight(float32(tok.Spacing48) * 7) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MaxHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.ScrollView().Key("vault-recent-scroll").Style(style.Width(style.Fill), style.MaxHeight(float32(tok.Spacing48)*7)).Children(func() {
-							// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-								for _, rv := range s.RecentVaults {
-									rv := rv
-									bg := tok.Surface
-									bdr := tok.BorderSubtle
-									if rv.Active {
-										bg = tok.SelectedRow
-										bdr = tok.Border
-									}
-									// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Radius(tok.InnerDialogRadius(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Border(bdr) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Row().Key("rv-"+rv.Path).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8)), style.Radius(tok.InnerDialogRadius(tok.Spacing8)), style.Background(bg), style.BorderWidth(1), style.BorderColor(bdr), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-										pick := ui.ButtonBase().Key("rv-open-"+rv.Path).Label("打开 "+rv.Name).
-											Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start)).OnClick(func() {
-											if s.switchVaultFromLauncher(rv.Path) {
-												open = false
-											}
-										})
-										pick.Children(func() {
-											ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
-												// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-												ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-													components.Text(rv.Name).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).
-														SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-													if rv.Active {
-														components.Badge("当前", components.BadgeOptions{Tone: components.BadgeAccent})
-													} else if rv.Sandbox {
-														components.Badge("临时", components.BadgeOptions{Tone: components.BadgeWarning})
-													}
-												})
-												components.Text(rv.Path).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
-													SingleLine().Ellipsis("…").MinWidth(0)
-											})
-										})
-										if !rv.Active && s.OnRemoveRecentVault != nil {
-											if components.IconButton(c.Key("rv-rm-"+rv.Path), lucide.X(), "从列表移除", components.IconButtonCompact).Clicked() {
-												s.OnRemoveRecentVault(rv.Path)
-											}
-										}
-									})
-								}
-							})
-						})
-					}
-
-					ui.Spacer()
-					if s.VaultPathInput != "" {
-						components.Text("当前路径：" + s.VaultPathInput).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
-							SingleLine().Ellipsis("…")
-					}
-				})
-
-				// TODO(mygo 1.0): .Background(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(tok.Border))
-
-				// Right Pane: 3 Clear Actions (Create New / Open Existing / Quick Sandbox)
-				// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(float32(tok.Spacing16)), style.Gap(float32(tok.Spacing12))).Children(func() {
-					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-						components.Text("选择你的实验库目录").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
-						ui.Spacer()
-						if components.IconButton(c.Key("vault-launcher-x"), lucide.X(), "关闭", components.IconButtonCompact).Clicked() {
-							open = false
-							if s.OnDismissVaultLauncher != nil {
-								s.OnDismissVaultLauncher()
-							}
-						}
-					})
-
-					// 1. Create New Vault Card
-					// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Radius(tok.InnerPanelRadius(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(tok.InnerPanelRadius(tok.Spacing4)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8))).Children(func() {
-						// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-							// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Icon(lucide.FolderPlus()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(style.TextColor(tok.Accent))
-							components.Text("新建本地实验库").FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text)
-							components.Badge("推荐", components.BadgeOptions{Tone: components.BadgeAccent})
-						})
-						components.Text("在你指定的磁盘目录创建一个全新的独立实验库文件夹，自动初始化模板、试剂储藏室与 AI 协作规则。").
-							FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-
-						// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-							// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 2.8) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Column().Style(style.Width(float32(tok.Spacing48)*2.8), style.Gap(float32(tok.Spacing4))).Children(func() {
-								components.Text("实验库名称").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-								components.TextBox(c.Key("vl-name"), &s.VaultLauncherName, components.TextBoxOptions{}).
-									Placeholder("AsterLab")
-							})
-							// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
-								components.Text("存放位置").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-								// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-									ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-										components.TextBox(c.Key("vl-parent"), &s.VaultLauncherParent, components.TextBoxOptions{}).
-											Placeholder(`例如 D:\ 或文档目录`)
-									})
-									if s.OnPickVaultPath != nil && components.Button(c.Key("vl-browse"), "浏览…", components.ButtonSecondary).Clicked() {
-										if picked := strings.TrimSpace(s.OnPickVaultPath()); picked != "" {
-											s.VaultLauncherParent = picked
-										}
-									}
+			components.Dialog(openSig, func(panel ui.Element) {
+				panel.Key("vault-launcher-dlg").Label("选择或新建本地实验库").Style(
+					style.Width(float32(tok.Spacing48)*14.5),
+					style.Padding(0),
+					style.Gap(0),
+					style.Overflow(style.Clip),
+					theme.ModalDialogTransition(),
+				)
+				kit.ApplyElevation(panel, tok, kit.ElevationModal)
+				panel.Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Gap(0)).Children(func() {
+						// Left Pane: Brand + Recent Vaults list
+						ui.Column().Style(style.Width(float32(tok.Spacing48)*5.2), style.Height(style.Fill), style.Padding(float32(tok.Spacing16)), style.Gap(float32(tok.Spacing12)), style.Background(tok.Elevated)).Children(func() {
+							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+								ui.Icon(theme.LogoParsedSmall()).Style(style.Width(float32(tok.Spacing24)), style.Height(float32(tok.Spacing24)), style.TextColor(tok.Accent))
+								ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
+									ui.Text("AsterLab").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+									ui.Text("本地优先实验工作台").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 								})
 							})
-						})
 
-						previewPath := filepath.Join(strings.TrimSpace(s.VaultLauncherParent), strings.TrimSpace(s.VaultLauncherName))
-						if strings.TrimSpace(s.VaultLauncherParent) != "" && strings.TrimSpace(s.VaultLauncherName) != "" {
-							components.Text("将创建目录：" + previewPath).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
-								SingleLine().Ellipsis("…")
-						}
+							ui.Divider()
+							ui.Text("最近打开的实验库").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
 
-						// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-							components.Checkbox(c.Key("vl-seed-demo"), &s.VaultLauncherSeedDemo, "放入新手指南与示范实验 (CCK-8 / CFU)")
+							if len(s.RecentVaults) == 0 {
+								ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(tok.InnerDialogRadius(tok.Spacing8)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Gap(float32(tok.Spacing8))).Children(func() {
+									ui.Text("还没有记录的实验库").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+									ui.Text("所有 .asterml 实验文档、图片与 .asterlab/pantry.jsonl 储藏室台账都直接保存在你选定的本地文件夹里，方便用网盘或 Git 备份同步。").
+										Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+								})
+							} else {
+								ui.ScrollView().Key("vault-recent-scroll").Style(style.Width(style.Fill), style.MaxHeight(float32(tok.Spacing48)*7)).Children(func() {
+									ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+										for _, rv := range s.RecentVaults {
+											rv := rv
+											bg := tok.Surface
+											bdr := tok.BorderSubtle
+											if rv.Active {
+												bg = tok.SelectedRow
+												bdr = tok.Border
+											}
+											ui.Row().Key("rv-"+rv.Path).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8)), style.Radius(tok.InnerDialogRadius(tok.Spacing8)), style.Background(bg), style.BorderWidth(1), style.BorderColor(bdr), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+												pick := ui.ButtonBase().Key("rv-open-"+rv.Path).Label("打开 "+rv.Name).
+													Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start)).OnClick(func() {
+													if s.switchVaultFromLauncher(rv.Path) {
+														s.VaultLauncherOpen = false
+														openSig.Set(false)
+													}
+													s.Invalidate()
+												})
+												pick.Children(func() {
+													ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
+														ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+															ui.Text(rv.Name).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text),
+																style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+															if rv.Active {
+																kit.Badge("当前", components.BadgeAccent)
+															} else if rv.Sandbox {
+																kit.Badge("临时", components.BadgeWarning)
+															}
+														})
+														ui.Text(rv.Path).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted),
+															style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
+													})
+												})
+												if !rv.Active && s.OnRemoveRecentVault != nil {
+													components.IconButton(lucide.X(), "从列表移除", components.ButtonGhost).Key("rv-rm-"+rv.Path).OnClick(func() {
+														s.OnRemoveRecentVault(rv.Path)
+														s.Invalidate()
+													})
+												}
+											})
+										}
+									})
+								})
+							}
+
 							ui.Spacer()
-							if components.Button(c.Key("vl-create"), "创建并打开", components.ButtonPrimary).Clicked() {
-								name := strings.TrimSpace(s.VaultLauncherName)
-								parent := strings.TrimSpace(s.VaultLauncherParent)
-								if name == "" || parent == "" {
-									s.VaultLauncherErr = "请先填写实验库名称和存放位置"
-								} else if s.OnCreateVault != nil {
-									if err := s.OnCreateVault(filepath.Join(parent, name), s.VaultLauncherSeedDemo); err != nil {
-										s.VaultLauncherErr = err.Error()
-									} else {
-										s.VaultLauncherErr = ""
-										open = false
+							if s.VaultPathInput != "" {
+								ui.Text("当前路径：" + s.VaultPathInput).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted),
+									style.SingleLine(true), style.Ellipsis("…"))
+							}
+						})
+
+						ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(tok.Border))
+
+						// Right Pane: 3 Clear Actions (Create New / Open Existing / Quick Sandbox)
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(float32(tok.Spacing16)), style.Gap(float32(tok.Spacing12))).Children(func() {
+							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+								ui.Text("选择你的实验库目录").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+								ui.Spacer()
+								components.IconButton(lucide.X(), "关闭", components.ButtonGhost).Key("vault-launcher-x").OnClick(func() {
+									s.VaultLauncherOpen = false
+									openSig.Set(false)
+									if s.OnDismissVaultLauncher != nil {
+										s.OnDismissVaultLauncher()
 									}
+									s.Invalidate()
+								})
+							})
+
+							// 1. Create New Vault Card
+							ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(tok.InnerPanelRadius(tok.Spacing4)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8))).Children(func() {
+								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+									ui.Icon(lucide.FolderPlus()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
+									ui.Text("新建本地实验库").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+									kit.Badge("推荐", components.BadgeAccent)
+								})
+								ui.Text("在你指定的磁盘目录创建一个全新的独立实验库文件夹，自动初始化模板、试剂储藏室与 AI 协作规则。").
+									Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+
+								ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+									ui.Column().Style(style.Width(float32(tok.Spacing48)*2.8), style.Gap(float32(tok.Spacing4))).Children(func() {
+										ui.Text("实验库名称").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+										components.TextBox(nameSig).Placeholder("AsterLab").Key("vl-name")
+									})
+									ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+										ui.Text("存放位置").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+										ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+											ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+												components.TextBox(parentSig).Placeholder(`例如 D:\ 或文档目录`).Key("vl-parent")
+											})
+											if s.OnPickVaultPath != nil {
+												components.Button("浏览…", components.ButtonSecondary).Key("vl-browse").OnClick(func() {
+													if picked := strings.TrimSpace(s.OnPickVaultPath()); picked != "" {
+														s.VaultLauncherParent = picked
+														parentSig.Set(picked)
+													}
+												})
+											}
+										})
+									})
+								})
+
+								ui.Show(func() bool {
+									return strings.TrimSpace(parentSig.Get()) != "" && strings.TrimSpace(nameSig.Get()) != ""
+								}, func() {
+									ui.Text(func() string {
+										return "将创建目录：" + filepath.Join(strings.TrimSpace(parentSig.Get()), strings.TrimSpace(nameSig.Get()))
+									}).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+								})
+
+								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+									components.Checkbox(seedSig, "放入新手指南与示范实验 (CCK-8 / CFU)").Key("vl-seed-demo")
+									ui.Spacer()
+									components.Button("创建并打开", components.ButtonPrimary).Key("vl-create").OnClick(func() {
+										name := strings.TrimSpace(nameSig.Peek())
+										parent := strings.TrimSpace(parentSig.Peek())
+										if name == "" || parent == "" {
+											s.VaultLauncherErr = "请先填写实验库名称和存放位置"
+										} else if s.OnCreateVault != nil {
+											if err := s.OnCreateVault(filepath.Join(parent, name), seedSig.Peek()); err != nil {
+												s.VaultLauncherErr = err.Error()
+											} else {
+												s.VaultLauncherErr = ""
+												s.VaultLauncherOpen = false
+												openSig.Set(false)
+											}
+										}
+										s.Invalidate()
+									})
+								})
+							})
+
+							// 2. Open Existing Folder Card
+							ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(tok.InnerPanelRadius(tok.Spacing4)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
+								ui.Icon(lucide.FolderOpen()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.TextMuted))
+								ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+									ui.Text("打开电脑已有文件夹作为实验库").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+									ui.Text("直接打开已有的 .asterml 实验库、OneDrive/坚果云同步文件夹或 Git 仓库。").
+										Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+								})
+								if s.OnPickVaultPath != nil {
+									components.Button("选择文件夹…", components.ButtonSecondary).Key("vl-open-existing").OnClick(func() {
+										if picked := strings.TrimSpace(s.OnPickVaultPath()); picked != "" {
+											if s.switchVaultFromLauncher(picked) {
+												s.VaultLauncherOpen = false
+												openSig.Set(false)
+											}
+											s.Invalidate()
+										}
+									})
 								}
+							})
+
+							// 3. Quick Sandbox Fallback
+							ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(tok.InnerDialogRadius(tok.Spacing8)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+								ui.Text("只想先看看功能？可进入内置临时体验库，随时在左下角迁移到正式文件夹。").
+									Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0))
+								components.Button("进入临时体验库", components.ButtonGhost).Key("vl-sandbox").OnClick(func() {
+									if s.OnOpenSandboxVault != nil {
+										s.OnOpenSandboxVault()
+									}
+									s.VaultLauncherOpen = false
+									openSig.Set(false)
+									s.Invalidate()
+								})
+							})
+
+							if s.VaultLauncherErr != "" {
+								ui.Text(s.VaultLauncherErr).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Danger))
 							}
 						})
 					})
-
-					// 2. Open Existing Folder Card
-					// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Radius(tok.InnerPanelRadius(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Border(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(tok.InnerPanelRadius(tok.Spacing4)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
-						// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Icon(lucide.FolderOpen()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(style.TextColor(tok.TextMuted))
-						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-							components.Text("打开电脑已有文件夹作为实验库").FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text)
-							components.Text("直接打开已有的 .asterml 实验库、OneDrive/坚果云同步文件夹或 Git 仓库。").
-								FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-						})
-						if s.OnPickVaultPath != nil && components.Button(c.Key("vl-open-existing"), "选择文件夹…", components.ButtonSecondary).Clicked() {
-							if picked := strings.TrimSpace(s.OnPickVaultPath()); picked != "" {
-								if s.switchVaultFromLauncher(picked) {
-									open = false
-								}
-							}
-						}
-					})
-
-					// 3. Quick Sandbox Fallback
-					// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Radius(tok.InnerDialogRadius(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Border(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(tok.InnerDialogRadius(tok.Spacing8)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-						components.Text("只想先看看功能？可进入内置临时体验库，随时在左下角迁移到正式文件夹。").
-							FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).Grow(1).MinWidth(0)
-						if components.Button(c.Key("vl-sandbox"), "进入临时体验库", components.ButtonGhost).Clicked() {
-							if s.OnOpenSandboxVault != nil {
-								s.OnOpenSandboxVault()
-							}
-							open = false
-						}
-					})
-
-					if s.VaultLauncherErr != "" {
-						components.Text(s.VaultLauncherErr).FontSize(float32(tok.TextMeta)).TextColor(tok.Danger)
-					}
 				})
 			})
 		})
 	})
-	wasOpen := s.VaultLauncherOpen
-	s.VaultLauncherOpen = open
-	if wasOpen && !open && s.VaultLauncherErr == "" && s.OnDismissVaultLauncher != nil {
-		s.OnDismissVaultLauncher()
-	}
 }
 
-func (s *Shell) renderMobileVaultLauncherPage(tok theme.Tokens) {
+func (s *Shell) renderMobileVaultLauncherPage(tok theme.Tokens, openSig, nameSig, parentSig *ui.Signal[string], seedSig *ui.Signal[bool]) {
 	c := ui.Current()
-	ui.Overlay(func() {
-		t := c.Theme()
-		// TODO(mygo 1.0): c.SafeArea() returns a ui.Reader[ui.Insets] in 1.0: read it with Get in a binding to follow it
-		topSafe, rightSafe, bottomSafe, leftSafe := c.SafeArea()
-		isNativeMobileOS := runtime.GOOS == "ios" || runtime.GOOS == "android"
-		dismissLauncher := func() {
-			s.VaultLauncherOpen = false
-			if s.OnDismissVaultLauncher != nil {
-				s.OnDismissVaultLauncher()
-			}
+	t := c.Theme()
+	insets := c.SafeArea().Get()
+	topSafe, rightSafe, bottomSafe, leftSafe := insets.Top, insets.Right, insets.Bottom, insets.Left
+	isNativeMobileOS := runtime.GOOS == "ios" || runtime.GOOS == "android"
+	dismissLauncher := func() {
+		s.VaultLauncherOpen = false
+		openSig.Set(false)
+		if s.OnDismissVaultLauncher != nil {
+			s.OnDismissVaultLauncher()
 		}
-		s.renderMobileSwipeBackContainer("mb-vl-root", tok, dismissLauncher, func() {
-			// TODO(mygo 1.0): .Padding(t.Space(2) + topSafe) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .MinHeight(t.Space(12) + topSafe) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe), style.MinHeight(t.Space(12)+topSafe), style.Align(style.Center), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
-				// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Icon(theme.LogoParsedSmall()).Size(float32(tok.Spacing24), float32(tok.Spacing24)).Style(style.TextColor(tok.Accent))
-				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
-					components.Text("选择你的实验库目录").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
-					components.Text("AsterLab · 本地优先实验工作台").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
-				})
-				// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-				if components.Button(c.Key("mb-vl-close"), "完成", components.ButtonGhost).Label("关闭").Shrink(0).Clicked() {
-					dismissLauncher()
-				}
+		s.Invalidate()
+	}
+	s.renderMobileSwipeBackContainer("mb-vl-root", tok, dismissLauncher, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe), style.MinHeight(t.Space(12)+topSafe), style.Align(style.Center), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
+			ui.Icon(theme.LogoParsedSmall()).Style(style.Width(float32(tok.Spacing24)), style.Height(float32(tok.Spacing24)), style.TextColor(tok.Accent))
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
+				ui.Text("选择你的实验库目录").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+				ui.Text("AsterLab · 本地优先实验工作台").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 			})
-			// TODO(mygo 1.0): .Background(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
+			components.Button("完成", components.ButtonGhost).Key("mb-vl-close").Label("关闭").Style(style.Shrink(0)).OnClick(dismissLauncher)
+		})
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 
-			ui.ScrollView().Key("mb-vl-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
-				// TODO(mygo 1.0): .Padding(t.Space(4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Gap(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(4), t.Space(4)+rightSafe, t.Space(8)+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(3))).Children(func() {
-					// 1. Create New Vault Card (single column, full width)
-					// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Border(tok.Accent.Alpha(0.45)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.45)), style.Gap(t.Space(2))).Children(func() {
-						// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-							kit.IconBox(tok, lucide.FolderPlus(), tok.Accent)
-							components.Text("新建本地实验库").FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
-							components.Badge("推荐", components.BadgeOptions{Tone: components.BadgeAccent})
-						})
+		ui.ScrollView().Key("mb-vl-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(4), t.Space(4)+rightSafe, t.Space(8)+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(3))).Children(func() {
+				// 1. Create New Vault Card (single column, full width)
+				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.45)), style.Gap(t.Space(2))).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+						kit.IconBox(tok, lucide.FolderPlus(), tok.Accent)
+						ui.Text("新建本地实验库").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+						kit.Badge("推荐", components.BadgeAccent)
+					})
 
-						// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1))).Children(func() {
+						ui.Text("实验库名称").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						components.TextBox(nameSig).Placeholder("AsterLab").Key("mb-vl-name").Style(style.Width(style.Fill))
+					})
+
+					if !isNativeMobileOS {
 						ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1))).Children(func() {
-							components.Text("实验库名称").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-							components.TextBox(c.Key("mb-vl-name"), &s.VaultLauncherName, components.TextBoxOptions{}).
-								Placeholder("AsterLab").FillWidth()
-						})
-
-						if !isNativeMobileOS {
-							// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1))).Children(func() {
-								components.Text("存放位置").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-								// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Row().Style(style.Width(style.Fill), style.Gap(t.Space(2)), style.Align(style.Center)).Children(func() {
-									ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-										components.TextBox(c.Key("mb-vl-parent"), &s.VaultLauncherParent, components.TextBoxOptions{}).
-											Placeholder("Documents 目录").FillWidth()
-									})
-									if s.OnPickVaultPath != nil && components.Button(c.Key("mb-vl-browse"), "浏览…", components.ButtonSecondary).Shrink(0).Clicked() {
+							ui.Text("存放位置").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+							ui.Row().Style(style.Width(style.Fill), style.Gap(t.Space(2)), style.Align(style.Center)).Children(func() {
+								ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+									components.TextBox(parentSig).Placeholder("Documents 目录").Key("mb-vl-parent").Style(style.Width(style.Fill))
+								})
+								if s.OnPickVaultPath != nil {
+									components.Button("浏览…", components.ButtonSecondary).Key("mb-vl-browse").Style(style.Shrink(0)).OnClick(func() {
 										if picked := strings.TrimSpace(s.OnPickVaultPath()); picked != "" {
 											s.VaultLauncherParent = picked
+											parentSig.Set(picked)
 										}
-									}
-								})
+									})
+								}
 							})
-						} else {
-							dispName := strings.TrimSpace(s.VaultLauncherName)
+						})
+					} else {
+						ui.Text(func() string {
+							dispName := strings.TrimSpace(nameSig.Get())
 							if dispName == "" {
 								dispName = "AsterLab"
 							}
-							components.Text("存放位置：本机文档 / " + dispName).
-								FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Ellipsis("…")
-						}
+							return "存放位置：本机文档 / " + dispName
+						}).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+					}
 
-						previewPath := filepath.Join(strings.TrimSpace(s.VaultLauncherParent), strings.TrimSpace(s.VaultLauncherName))
-						if !isNativeMobileOS && strings.TrimSpace(s.VaultLauncherParent) != "" && strings.TrimSpace(s.VaultLauncherName) != "" {
-							components.Text("将创建目录：" + previewPath).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
-								SingleLine().Ellipsis("…")
-						}
+					if !isNativeMobileOS {
+						ui.Show(func() bool {
+							return strings.TrimSpace(parentSig.Get()) != "" && strings.TrimSpace(nameSig.Get()) != ""
+						}, func() {
+							ui.Text(func() string {
+								return "将创建目录：" + filepath.Join(strings.TrimSpace(parentSig.Get()), strings.TrimSpace(nameSig.Get()))
+							}).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+						})
+					}
 
-						components.Checkbox(c.Key("mb-vl-seed-demo"), &s.VaultLauncherSeedDemo, "放入新手指南与示范实验 (CCK-8 / CFU)")
-						if components.Button(c.Key("mb-vl-create"), "创建并打开", components.ButtonPrimary).FillWidth().Clicked() {
-							name := strings.TrimSpace(s.VaultLauncherName)
-							parent := strings.TrimSpace(s.VaultLauncherParent)
-							if parent == "" {
-								parent = defaultSuggestedVaultParent()
-								s.VaultLauncherParent = parent
-							}
-							if name == "" || parent == "" {
-								s.VaultLauncherErr = "请先填写实验库名称和存放位置"
-							} else if s.OnCreateVault != nil {
-								if err := s.OnCreateVault(filepath.Join(parent, name), s.VaultLauncherSeedDemo); err != nil {
-									s.VaultLauncherErr = err.Error()
-								} else {
-									s.VaultLauncherErr = ""
-									s.VaultLauncherOpen = false
-								}
+					components.Checkbox(seedSig, "放入新手指南与示范实验 (CCK-8 / CFU)").Key("mb-vl-seed-demo")
+					components.Button("创建并打开", components.ButtonPrimary).Key("mb-vl-create").Style(style.Width(style.Fill)).OnClick(func() {
+						name := strings.TrimSpace(nameSig.Peek())
+						parent := strings.TrimSpace(parentSig.Peek())
+						if parent == "" {
+							parent = defaultSuggestedVaultParent()
+							s.VaultLauncherParent = parent
+							parentSig.Set(parent)
+						}
+						if name == "" || parent == "" {
+							s.VaultLauncherErr = "请先填写实验库名称和存放位置"
+						} else if s.OnCreateVault != nil {
+							if err := s.OnCreateVault(filepath.Join(parent, name), seedSig.Peek()); err != nil {
+								s.VaultLauncherErr = err.Error()
+							} else {
+								s.VaultLauncherErr = ""
+								s.VaultLauncherOpen = false
+								openSig.Set(false)
 							}
 						}
+						s.Invalidate()
 					})
+				})
 
-					// 2. Recent Vaults Grouped List (single container + hairline dividers, zero box-in-box)
-					// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
-						components.Text("最近打开的实验库").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted).
-							Padding(0, t.Space(1))
-						// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-						if len(s.RecentVaults) == 0 {
-							components.Text("暂无其他实验库").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
-								Padding(0, t.Space(1))
-						} else {
-							// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Column().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Overflow(style.Clip)).Children(func() {
-								for i, rv := range s.RecentVaults {
-									rv := rv
-									if i > 0 {
-										// TODO(mygo 1.0): .Background(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
-									}
-									bg := tok.Surface
-									if rv.Active {
-										bg = tok.SelectedRow
-									}
-									// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Row().Key("mb-rv-"+rv.Path).Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Background(bg), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-										pick := ui.ButtonBase().Key("mb-rv-open-"+rv.Path).Label("打开 "+rv.Name).
-											Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start)).OnClick(func() {
-											if s.switchVaultFromLauncher(rv.Path) {
-												s.VaultLauncherOpen = false
-											}
-										})
-										pick.Children(func() {
-											ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
-												// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-												ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
-													components.Text(rv.Name).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).
-														SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-													if rv.Active {
-														components.Badge("当前", components.BadgeOptions{Tone: components.BadgeAccent})
-													} else if rv.Sandbox {
-														components.Badge("临时", components.BadgeOptions{Tone: components.BadgeWarning})
-													}
-												})
-												components.Text(rv.Path).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
-													SingleLine().Ellipsis("…").MinWidth(0)
-											})
-										})
-										if !rv.Active && s.OnRemoveRecentVault != nil {
-											if components.IconButton(c.Key("mb-rv-rm-"+rv.Path), lucide.X(), "从列表移除", components.IconButtonCompact).Clicked() {
-												s.OnRemoveRecentVault(rv.Path)
-											}
+				// 2. Recent Vaults Grouped List (single container + hairline dividers, zero box-in-box)
+				ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
+					ui.Text("最近打开的实验库").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.Padding(0, t.Space(1)))
+					if len(s.RecentVaults) == 0 {
+						ui.Text("暂无其他实验库").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Padding(0, t.Space(1)))
+					} else {
+						ui.Column().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Overflow(style.Clip)).Children(func() {
+							for i, rv := range s.RecentVaults {
+								rv := rv
+								if i > 0 {
+									ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
+								}
+								bg := tok.Surface
+								if rv.Active {
+									bg = tok.SelectedRow
+								}
+								ui.Row().Key("mb-rv-"+rv.Path).Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Background(bg), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+									pick := ui.ButtonBase().Key("mb-rv-open-"+rv.Path).Label("打开 "+rv.Name).
+										Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start)).OnClick(func() {
+										if s.switchVaultFromLauncher(rv.Path) {
+											s.VaultLauncherOpen = false
+											openSig.Set(false)
 										}
+										s.Invalidate()
 									})
-								}
-							})
-						}
-					})
+									pick.Children(func() {
+										ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
+											ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
+												ui.Text(rv.Name).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text),
+													style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+												if rv.Active {
+													kit.Badge("当前", components.BadgeAccent)
+												} else if rv.Sandbox {
+													kit.Badge("临时", components.BadgeWarning)
+												}
+											})
+											ui.Text(rv.Path).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted),
+												style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
+										})
+									})
+									if !rv.Active && s.OnRemoveRecentVault != nil {
+										components.IconButton(lucide.X(), "从列表移除", components.ButtonGhost).Key("mb-rv-rm-"+rv.Path).OnClick(func() {
+											s.OnRemoveRecentVault(rv.Path)
+											s.Invalidate()
+										})
+									}
+								})
+							}
+						})
+					}
+				})
 
-					// 3. Existing directory, Cloud Sync & Sandbox fallback
-					// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(t.Space(2))).Children(func() {
-						components.Text("其他入口").FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text)
-						if s.OnPickVaultPath != nil && components.Button(c.Key("mb-vl-open-existing"), "打开已有文件夹…", components.ButtonSecondary).FillWidth().Clicked() {
+				// 3. Existing directory, Cloud Sync & Sandbox fallback
+				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(t.Space(2))).Children(func() {
+					ui.Text("其他入口").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+					if s.OnPickVaultPath != nil {
+						components.Button("打开已有文件夹…", components.ButtonSecondary).Key("mb-vl-open-existing").Style(style.Width(style.Fill)).OnClick(func() {
 							if picked := strings.TrimSpace(s.OnPickVaultPath()); picked != "" {
 								if s.switchVaultFromLauncher(picked) {
 									s.VaultLauncherOpen = false
+									openSig.Set(false)
 								}
 							} else {
 								s.VaultLauncherErr = "未选择文件夹；可直接新建本机实验库或连接云端同步"
 							}
-						}
-						if components.Button(c.Key("mb-vl-cloud-sync"), "连接云端同步库", components.ButtonOutline).FillWidth().Clicked() {
-							s.VaultLauncherOpen = false
-							s.SettingsView.Category = "sync"
-							s.mobileExtra().mobileSettingsDetail = true
-							s.VaultSettingsOpen = true
-						}
-						if components.Button(c.Key("mb-vl-sandbox"), "进入临时体验库", components.ButtonGhost).FillWidth().Clicked() {
-							if s.OnOpenSandboxVault != nil {
-								s.OnOpenSandboxVault()
-							}
-							s.VaultLauncherOpen = false
-						}
-					})
-
-					if s.VaultLauncherErr != "" {
-						kit.InlineBanner(tok, lucide.CircleAlert(), kit.BannerDanger, s.VaultLauncherErr, "", nil)
+							s.Invalidate()
+						})
 					}
+					components.Button("连接云端同步库", components.ButtonOutline).Key("mb-vl-cloud-sync").Style(style.Width(style.Fill)).OnClick(func() {
+						s.VaultLauncherOpen = false
+						openSig.Set(false)
+						s.SettingsView.Category = "sync"
+						s.mobileExtra().mobileSettingsDetail = true
+						s.VaultSettingsOpen = true
+						s.Invalidate()
+					})
+					components.Button("进入临时体验库", components.ButtonGhost).Key("mb-vl-sandbox").Style(style.Width(style.Fill)).OnClick(func() {
+						if s.OnOpenSandboxVault != nil {
+							s.OnOpenSandboxVault()
+						}
+						s.VaultLauncherOpen = false
+						openSig.Set(false)
+						s.Invalidate()
+					})
 				})
+
+				if s.VaultLauncherErr != "" {
+					kit.InlineBanner(tok, lucide.CircleAlert(), kit.BannerDanger, s.VaultLauncherErr, "", nil)
+				}
 			})
 		})
 	})

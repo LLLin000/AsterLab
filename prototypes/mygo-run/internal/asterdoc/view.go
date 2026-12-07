@@ -13,11 +13,12 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/mobile"
-	"github.com/oneo-me/onevra/source/components"
+	"github.com/LLLin000/asterui/components"
 	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/protocol"
 	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/internal/uikit/kit"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 )
 
@@ -237,6 +238,31 @@ type View struct {
 	OnMobileOpenTimer        func()
 	cachedFootnoteSrc        string
 	cachedFootnoteDoc        *FootnoteDoc
+	host                     kit.ViewHost
+	signals                  *kit.SignalPool
+	inHostRender             bool
+}
+
+func (v *View) ensureUI() (*kit.ViewHost, *kit.SignalPool) {
+	if v.signals == nil {
+		v.signals = kit.NewSignalPool()
+	}
+	return &v.host, v.signals
+}
+
+func (v *View) invalidate() {
+	if v == nil {
+		return
+	}
+	v.host.Invalidate()
+	if v.OnAsyncInvalidate != nil {
+		v.OnAsyncInvalidate()
+	}
+}
+
+// Invalidate schedules a reactive rebuild of this View's hosted MyGo 1.0 subtree.
+func (v *View) Invalidate() {
+	v.invalidate()
 }
 
 func (v *View) parsedFootnotes() *FootnoteDoc {
@@ -307,6 +333,22 @@ func (v *View) PlateColorLayer(plateID string) (colorBy, factorKey string) {
 // Live Preview document stream interleaving editable Markdown segments, interactive
 // image/relation embed cards, and native scientific modules.
 func (v *View) Render() {
+	if v.Doc == nil {
+		return
+	}
+	host, _ := v.ensureUI()
+	if !v.inHostRender {
+		host.Render(func() {
+			v.inHostRender = true
+			defer func() { v.inHostRender = false }()
+			v.renderBody()
+		})
+		return
+	}
+	v.renderBody()
+}
+
+func (v *View) renderBody() {
 	c := ui.Current()
 	if v.Doc == nil {
 		return

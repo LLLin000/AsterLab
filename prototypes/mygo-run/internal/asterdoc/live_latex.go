@@ -319,35 +319,33 @@ func renderNativeScriptRow(tok theme.Tokens, expr string, baseSize float32, col 
 	}
 	offset := baseSize * 0.30
 	ui.Row().Style(style.Align(style.Center), style.Gap(0)).Children(func() {
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, r := range runs {
 			switch r.Kind {
 			case scriptSup:
 				ui.Box().Style(style.Padding(0, 0, offset, 0), style.AlignSelf(style.Start)).Children(func() {
-					t := ui.Text(r.Text).Style(style.FontSize(scriptSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true))
+					attrs := []style.Attr{style.FontSize(scriptSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true)}
 					if bold {
-						// TODO(mygo 1.0): .Bold is an attribute now: put s.Bold(…) in the element's Style, given a signal or a function of the state
-						t.Bold()
+						attrs = append(attrs, style.FontWeight(style.Bold))
 					}
+					ui.Text(r.Text).Style(attrs...)
 				})
 			case scriptSub:
 				ui.Box().Style(style.Padding(offset, 0, 0, 0), style.AlignSelf(style.End)).Children(func() {
-					t := ui.Text(r.Text).Style(style.FontSize(scriptSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true))
+					attrs := []style.Attr{style.FontSize(scriptSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true)}
 					if bold {
-						// TODO(mygo 1.0): .Bold is an attribute now: put s.Bold(…) in the element's Style, given a signal or a function of the state
-						t.Bold()
+						attrs = append(attrs, style.FontWeight(style.Bold))
 					}
+					ui.Text(r.Text).Style(attrs...)
 				})
 			default:
-				t := ui.Text(r.Text).Style(style.FontSize(baseSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true))
+				attrs := []style.Attr{style.FontSize(baseSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true)}
 				if italic {
-					// TODO(mygo 1.0): .Italic is an attribute now: put s.Italic(…) in the element's Style, given a signal or a function of the state
-					t.Italic()
+					attrs = append(attrs, style.Italic(true))
 				}
 				if bold {
-					// TODO(mygo 1.0): .Bold is an attribute now: put s.Bold(…) in the element's Style, given a signal or a function of the state
-					t.Bold()
+					attrs = append(attrs, style.FontWeight(style.Bold))
 				}
+				ui.Text(r.Text).Style(attrs...)
 			}
 		}
 	})

@@ -16,7 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/mobile"
-	"github.com/oneo-me/onevra/source/components"
+	"github.com/LLLin000/asterui/components"
 	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/theme"
@@ -327,19 +327,13 @@ func computeLivePreviewDecorationsFull(
 						Width: pillW,
 						Label: pillLabel,
 						Content: func(e ui.Element, r editor.Replacement) {
-							e.Row().AlignItems(style.Center).Justify(style.Start).Padding(0, float32(tok.Spacing8), 0, 0).Children(func() {
-								// TODO(mygo 1.0): .Height(float32(tok.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Background(tok.AccentSoftBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Border(tok.Accent.Alpha(0.32)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Row().Style(style.Height(float32(tok.Spacing24)), style.Align(style.Center), style.AlignSelf(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.32)), style.Overflow(style.Clip)).Children(func() {
-									// TODO(mygo 1.0): .Background(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Box().Style(style.Width(3), style.Height(style.Fill), style.Background(tok.Accent))
-									// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Row().Style(style.Padding(0, float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
-										// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Text(pillLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
+							e.Children(func() {
+								ui.Row().Style(style.Align(style.Center), style.Justify(style.Start), style.Padding(0, float32(tok.Spacing8), 0, 0)).Children(func() {
+									ui.Row().Style(style.Height(float32(tok.Spacing24)), style.Align(style.Center), style.AlignSelf(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.32)), style.Overflow(style.Clip)).Children(func() {
+										ui.Box().Style(style.Width(3), style.Height(style.Fill), style.Background(tok.Accent))
+										ui.Row().Style(style.Padding(0, float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
+											ui.Text(pillLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
+										})
 									})
 								})
 							})
@@ -354,16 +348,11 @@ func computeLivePreviewDecorationsFull(
 						Width: pillW,
 						Label: pillLabel,
 						Content: func(e ui.Element, r editor.Replacement) {
-							e.Row().AlignItems(style.Center).Justify(style.Start).Padding(0, float32(tok.Spacing8), 0, 0).Children(func() {
-								// TODO(mygo 1.0): .Height(float32(tok.Spacing24) - 4) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Padding(float32(tok.Spacing8) * 0.85) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Border(tok.BorderStrong.Alpha(0.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Row().Style(style.Height(float32(tok.Spacing24)-4), style.Padding(0, float32(tok.Spacing8)*0.85), style.Align(style.Center), style.AlignSelf(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderStrong.Alpha(0.7))).Children(func() {
-									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Text(pillLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+							e.Children(func() {
+								ui.Row().Style(style.Align(style.Center), style.Justify(style.Start), style.Padding(0, float32(tok.Spacing8), 0, 0)).Children(func() {
+									ui.Row().Style(style.Height(float32(tok.Spacing24)-4), style.Padding(0, float32(tok.Spacing8)*0.85), style.Align(style.Center), style.AlignSelf(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderStrong.Alpha(0.7))).Children(func() {
+										ui.Text(pillLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+									})
 								})
 							})
 						},
@@ -384,16 +373,11 @@ func computeLivePreviewDecorationsFull(
 							Width: aW,
 							Label: attrChip,
 							Content: func(e ui.Element, r editor.Replacement) {
-								e.Row().AlignItems(style.Center).Padding(0, 0, 0, float32(tok.Spacing4)).Children(func() {
-									// TODO(mygo 1.0): .Height(float32(tok.Spacing24) - 4) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Padding(float32(tok.Spacing8) * 0.75) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Background(tok.AccentSoftBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Border(tok.Accent.Alpha(0.28)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Row().Style(style.Height(float32(tok.Spacing24)-4), style.Padding(0, float32(tok.Spacing8)*0.75), style.Align(style.Center), style.AlignSelf(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.28))).Children(func() {
-										// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Text(attrChip).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
+								e.Children(func() {
+									ui.Row().Style(style.Align(style.Center), style.Padding(0, 0, 0, float32(tok.Spacing4))).Children(func() {
+										ui.Row().Style(style.Height(float32(tok.Spacing24)-4), style.Padding(0, float32(tok.Spacing8)*0.75), style.Align(style.Center), style.AlignSelf(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.28))).Children(func() {
+											ui.Text(attrChip).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
+										})
 									})
 								})
 							},
@@ -407,16 +391,11 @@ func computeLivePreviewDecorationsFull(
 							Width: aW,
 							Label: attrChip,
 							Content: func(e ui.Element, r editor.Replacement) {
-								e.Row().AlignItems(style.Center).Padding(0, 0, 0, float32(tok.Spacing4)).Children(func() {
-									// TODO(mygo 1.0): .Height(float32(tok.Spacing24) - 4) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Padding(float32(tok.Spacing8) * 0.75) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Row().Style(style.Height(float32(tok.Spacing24)-4), style.Padding(0, float32(tok.Spacing8)*0.75), style.Align(style.Center), style.AlignSelf(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border)).Children(func() {
-										// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Text(attrChip).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+								e.Children(func() {
+									ui.Row().Style(style.Align(style.Center), style.Padding(0, 0, 0, float32(tok.Spacing4))).Children(func() {
+										ui.Row().Style(style.Height(float32(tok.Spacing24)-4), style.Padding(0, float32(tok.Spacing8)*0.75), style.Align(style.Center), style.AlignSelf(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border)).Children(func() {
+											ui.Text(attrChip).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+										})
 									})
 								})
 							},
@@ -451,16 +430,22 @@ func computeLivePreviewDecorationsFull(
 					Width: mathW,
 					Label: pretty,
 					Content: func(e ui.Element, r editor.Replacement) {
-						e.Row().AlignItems(style.Center).Justify(style.Center).Padding(float32(tok.Spacing4), float32(tok.Spacing12)).
-							Radius(float32(tok.ControlRadius)).Background(tok.Elevated.Alpha(0.75)).Border(1, tok.Border.Alpha(0.7)).Children(func() {
-							// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-							if pErr == nil && parsedNode != nil {
-								RenderMathNode(tok, parsedNode, float32(tok.TextBody)+1, tok.Text)
-							} else {
-								// TODO(mygo 1.0): .FontSize(float32(tok.TextBody) + 1) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Text(pretty).Style(style.FontSize(float32(tok.TextBody)+1), style.Italic(true), style.TextColor(tok.Text), style.SingleLine(true))
-							}
+						e.Children(func() {
+							ui.Row().Style(
+								style.Align(style.Center),
+								style.Justify(style.Center),
+								style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Background(tok.Elevated.Alpha(0.75)),
+								style.BorderWidth(1),
+								style.BorderColor(tok.Border.Alpha(0.7)),
+							).Children(func() {
+								if pErr == nil && parsedNode != nil {
+									RenderMathNode(tok, parsedNode, float32(tok.TextBody)+1, tok.Text)
+								} else {
+									ui.Text(pretty).Style(style.FontSize(float32(tok.TextBody)+1), style.Italic(true), style.TextColor(tok.Text), style.SingleLine(true))
+								}
+							})
 						})
 					},
 				})
@@ -513,9 +498,10 @@ func computeLivePreviewDecorationsFull(
 				Width: float32(tok.Spacing48) * 10,
 				Label: "分隔线",
 				Content: func(e ui.Element, r editor.Replacement) {
-					e.Row().FillWidth().AlignItems(style.Center).Children(func() {
-						// TODO(mygo 1.0): .Background(tok.Border.Alpha(0.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border.Alpha(0.75)))
+					e.Children(func() {
+						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border.Alpha(0.75)))
+						})
 					})
 				},
 			})
@@ -599,42 +585,35 @@ func computeLivePreviewDecorationsFull(
 					Label:       label,
 					Interactive: calloutHooks != nil && calloutHooks.onToggleFold != nil,
 					Content: func(e ui.Element, r editor.Replacement) {
-						e.Row().AlignItems(style.Center).Padding(0, float32(tok.Spacing4), 0, 0).Gap(float32(tok.Spacing4)).Children(func() {
-							// TODO(mygo 1.0): .Height(float32(tok.Spacing24) - 4) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Background(col) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Box().Style(style.Width(2), style.Height(float32(tok.Spacing24)-4), style.Radius(float32(tok.PillRadius)), style.Background(col))
-							labelCol := tok.TextMuted
-							if activeCalloutTone == "warning" || activeCalloutTone == "danger" {
-								labelCol = col
-							}
-							// TODO(mygo 1.0): .Height(float32(tok.Spacing24) - 4) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							pillBtn := ui.ButtonBase().Key("callout-fold:"+calloutKey).
-								Style(style.Height(float32(tok.Spacing24)-4), style.Padding(0, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(style.Transparent)).
-								Label(label)
-							// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-							if pillBtn.Hovered() {
-								// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-								pillBtn.Background(col.Alpha(0.10))
-							}
-							pillBtn.Children(func() {
-								// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-									// TODO(mygo 1.0): .TextColor(labelCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Icon(chevIcon).Size(float32(tok.Spacing12), float32(tok.Spacing12)).Style(style.TextColor(labelCol))
-									// TODO(mygo 1.0): .TextColor(labelCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Icon(icon).Size(float32(tok.Spacing12), float32(tok.Spacing12)).Style(style.TextColor(labelCol))
-									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .TextColor(labelCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(labelCol), style.SingleLine(true))
+						e.Children(func() {
+							ui.Row().Style(style.Align(style.Center), style.Padding(0, float32(tok.Spacing4), 0, 0), style.Gap(float32(tok.Spacing4))).Children(func() {
+								ui.Box().Style(style.Width(2), style.Height(float32(tok.Spacing24)-4), style.Radius(float32(tok.PillRadius)), style.Background(col))
+								labelCol := tok.TextMuted
+								if activeCalloutTone == "warning" || activeCalloutTone == "danger" {
+									labelCol = col
+								}
+								pillBtn := ui.ButtonBase().Key("callout-fold:"+calloutKey).
+									Style(
+										style.Height(float32(tok.Spacing24)-4),
+										style.Padding(0, float32(tok.Spacing4)),
+										style.Radius(float32(tok.ControlRadius)),
+										style.Background(style.Transparent),
+										style.Hover(style.Background(col.Alpha(0.10))),
+									).
+									Label(label)
+								pillBtn.Children(func() {
+									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+										ui.Icon(chevIcon).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(labelCol))
+										ui.Icon(icon).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(labelCol))
+										ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(labelCol), style.SingleLine(true))
+									})
+								})
+								pillBtn.OnClick(func() {
+									if calloutHooks != nil && calloutHooks.onToggleFold != nil {
+										calloutHooks.onToggleFold(calloutKey, !folded)
+									}
 								})
 							})
-							// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-							if pillBtn.Clicked() && calloutHooks != nil && calloutHooks.onToggleFold != nil {
-								calloutHooks.onToggleFold(calloutKey, !folded)
-							}
 						})
 					},
 				})
@@ -651,13 +630,11 @@ func computeLivePreviewDecorationsFull(
 					Width: float32(tok.Spacing24) + float32(tok.Spacing4),
 					Label: activeCalloutTone,
 					Content: func(e ui.Element, r editor.Replacement) {
-						e.Row().AlignItems(style.Center).Padding(0, float32(tok.Spacing4), 0, 0).Gap(float32(tok.Spacing4)).Children(func() {
-							// TODO(mygo 1.0): .Height(float32(tok.Spacing24) - 4) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Background(col) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Box().Style(style.Width(3), style.Height(float32(tok.Spacing24)-4), style.Radius(float32(tok.PillRadius)), style.Background(col))
-							// TODO(mygo 1.0): .TextColor(col) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Icon(icon).Size(float32(tok.Spacing12)+2, float32(tok.Spacing12)+2).Style(style.TextColor(col))
+						e.Children(func() {
+							ui.Row().Style(style.Align(style.Center), style.Padding(0, float32(tok.Spacing4), 0, 0), style.Gap(float32(tok.Spacing4))).Children(func() {
+								ui.Box().Style(style.Width(3), style.Height(float32(tok.Spacing24)-4), style.Radius(float32(tok.PillRadius)), style.Background(col))
+								ui.Icon(icon).Style(style.Width(float32(tok.Spacing12)+2), style.Height(float32(tok.Spacing12)+2), style.TextColor(col))
+							})
 						})
 					},
 				})
@@ -685,11 +662,10 @@ func computeLivePreviewDecorationsFull(
 						End:   lineStart + bm[1],
 						Width: float32(tok.Spacing12),
 						Content: func(e ui.Element, r editor.Replacement) {
-							e.Row().AlignItems(style.Center).Children(func() {
-								// TODO(mygo 1.0): .Height(float32(tok.Spacing24) - 4) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Background(col.Alpha(0.8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Box().Style(style.Width(3), style.Height(float32(tok.Spacing24)-4), style.Radius(float32(tok.PillRadius)), style.Background(col.Alpha(0.8)))
+							e.Children(func() {
+								ui.Row().Style(style.Align(style.Center)).Children(func() {
+									ui.Box().Style(style.Width(3), style.Height(float32(tok.Spacing24)-4), style.Radius(float32(tok.PillRadius)), style.Background(col.Alpha(0.8)))
+								})
 							})
 						},
 					})
@@ -715,31 +691,36 @@ func computeLivePreviewDecorationsFull(
 					Interactive: allowCheckToggle,
 					Label:       map[bool]string{true: "已完成", false: "未完成"}[checked],
 					Content: func(e ui.Element, r editor.Replacement) {
-						e.Row().AlignItems(style.Center).Justify(style.Start).Padding(0, float32(tok.Spacing4), 0, indentPx).Children(func() {
-							boxSz := float32(tok.Spacing12) + 2 // crisp 14dp optical checkbox matching 14dp body text
-							// TODO(mygo 1.0): .Radius(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							chkEl := ui.ButtonBase().Size(boxSz, boxSz).Style(style.Radius(float32(tok.Spacing4)), style.AlignSelf(style.Center)).KeepFocus().Label(r.Label)
-							if checked {
-								// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-								chkEl.Background(tok.Accent)
-							} else {
-								// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-								// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-								chkEl.Background(tok.Surface).Border(1.5, tok.BorderStrong)
-							}
-							chkEl.DrawOver(func(p *ui.Painter, rect ui.Rect) {
+						e.Children(func() {
+							ui.Row().Style(style.Align(style.Center), style.Justify(style.Start), style.Padding(0, float32(tok.Spacing4), 0, indentPx)).Children(func() {
+								boxSz := float32(tok.Spacing12) + 2 // crisp 14dp optical checkbox matching 14dp body text
+								chkAttrs := []style.Attr{
+									style.Width(boxSz),
+									style.Height(boxSz),
+									style.Radius(float32(tok.Spacing4)),
+									style.AlignSelf(style.Center),
+								}
 								if checked {
-									var path ui.Path
-									path.MoveTo(rect.X+rect.W*0.22, rect.Y+rect.H*0.52).
-										LineTo(rect.X+rect.W*0.42, rect.Y+rect.H*0.72).
-										LineTo(rect.X+rect.W*0.78, rect.Y+rect.H*0.30)
-									p.StrokePath(&path, 1.75, tok.AccentText)
+									chkAttrs = append(chkAttrs, style.Background(tok.Accent))
+								} else {
+									chkAttrs = append(chkAttrs, style.Background(tok.Surface), style.BorderWidth(1.5), style.BorderColor(tok.BorderStrong))
+								}
+								chkEl := ui.ButtonBase().Style(chkAttrs...).KeepFocus().Label(r.Label)
+								chkEl.DrawOver(func(p *ui.Painter, rect ui.Rect) {
+									if checked {
+										var path ui.Path
+										path.MoveTo(rect.X+rect.W*0.22, rect.Y+rect.H*0.52).
+											LineTo(rect.X+rect.W*0.42, rect.Y+rect.H*0.72).
+											LineTo(rect.X+rect.W*0.78, rect.Y+rect.H*0.30)
+										p.StrokePath(&path, 1.75, tok.AccentText)
+									}
+								})
+								if allowCheckToggle && onToggleCheck != nil {
+									chkEl.OnClick(func() {
+										onToggleCheck(r.Start, r.End, !checked)
+									})
 								}
 							})
-							// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-							if allowCheckToggle && onToggleCheck != nil && chkEl.Clicked() {
-								onToggleCheck(r.Start, r.End, !checked)
-							}
 						})
 					},
 				})
@@ -759,10 +740,10 @@ func computeLivePreviewDecorationsFull(
 					Width: indentPx + float32(tok.Spacing16),
 					Label: glyph,
 					Content: func(e ui.Element, r editor.Replacement) {
-						e.Row().AlignItems(style.Center).Padding(0, float32(tok.Spacing4), 0, indentPx).Children(func() {
-							// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Text(glyph).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
+						e.Children(func() {
+							ui.Row().Style(style.Align(style.Center), style.Padding(0, float32(tok.Spacing4), 0, indentPx)).Children(func() {
+								ui.Text(glyph).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
+							})
 						})
 					},
 				})
@@ -783,10 +764,10 @@ func computeLivePreviewDecorationsFull(
 				Width: float32(tok.Spacing24),
 				Label: numTok,
 				Content: func(e ui.Element, r editor.Replacement) {
-					e.Row().AlignItems(style.Center).Justify(style.Start).Children(func() {
-						// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Text(numTok).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
+					e.Children(func() {
+						ui.Row().Style(style.Align(style.Center), style.Justify(style.Start)).Children(func() {
+							ui.Text(numTok).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
+						})
 					})
 				},
 			})
@@ -853,27 +834,21 @@ func computeLivePreviewDecorationsFull(
 						Interactive: true,
 						Label:       pillLabel,
 						Content: func(e ui.Element, r editor.Replacement) {
-							e.Row().AlignItems(style.Center).Children(func() {
-								// TODO(mygo 1.0): .Padding(float32(tok.Spacing8) * 0.75) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Background(tok.AccentSoftBg.Alpha(0.55)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Border(tok.Accent.Alpha(0.28)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								pill := ui.ButtonBase().
-									Style(style.Padding(0, float32(tok.Spacing8)*0.75), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg.Alpha(0.55)), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.28))).
-									KeepFocus().Label(pillLabel)
-								pill.Children(func() {
-									// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-										// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Icon(lucide.FileText()).Size(float32(tok.TextMeta), float32(tok.TextMeta)).Style(style.TextColor(tok.Accent))
-										// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Text(pillLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
+							e.Children(func() {
+								ui.Row().Style(style.Align(style.Center)).Children(func() {
+									pill := ui.ButtonBase().
+										Style(style.Padding(0, float32(tok.Spacing8)*0.75), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg.Alpha(0.55)), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.28))).
+										KeepFocus().Label(pillLabel)
+									pill.Children(func() {
+										ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+											ui.Icon(lucide.FileText()).Style(style.Width(float32(tok.TextMeta)), style.Height(float32(tok.TextMeta)), style.TextColor(tok.Accent))
+											ui.Text(pillLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
+										})
 									})
-								})
-								components.Tooltip(pill, "打开实验文档："+docRel)
-								pill.OnClick(func() {
-									onOpenVault(docRel)
+									components.Tooltip(pill, "打开实验文档："+docRel)
+									pill.OnClick(func() {
+										onOpenVault(docRel)
+									})
 								})
 							})
 						},
@@ -950,29 +925,24 @@ func computeLivePreviewDecorationsFull(
 						Interactive: true,
 						Label:       chipLabel,
 						Content: func(e ui.Element, r editor.Replacement) {
-							e.Row().AlignItems(style.Center).Children(func() {
-								// TODO(mygo 1.0): .Padding(float32(tok.Spacing8) * 0.75) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Background(bgCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Border(bdCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								pill := ui.ButtonBase().
-									Style(style.Padding(0, float32(tok.Spacing8)*0.75), style.Radius(float32(tok.ControlRadius)), style.Background(bgCol), style.BorderWidth(1), style.BorderColor(bdCol)).
-									KeepFocus().Label(chipLabel)
-								pill.Children(func() {
-									// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-										// TODO(mygo 1.0): .TextColor(fgCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Icon(icon).Size(float32(tok.TextMeta), float32(tok.TextMeta)).Style(style.TextColor(fgCol))
-										// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										// TODO(mygo 1.0): .TextColor(fgCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Text(rawLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fgCol), style.SingleLine(true))
+							e.Children(func() {
+								ui.Row().Style(style.Align(style.Center)).Children(func() {
+									pill := ui.ButtonBase().
+										Style(style.Padding(0, float32(tok.Spacing8)*0.75), style.Radius(float32(tok.ControlRadius)), style.Background(bgCol), style.BorderWidth(1), style.BorderColor(bdCol)).
+										KeepFocus().Label(chipLabel)
+									pill.Children(func() {
+										ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+											ui.Icon(icon).Style(style.Width(float32(tok.TextMeta)), style.Height(float32(tok.TextMeta)), style.TextColor(fgCol))
+											ui.Text(rawLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fgCol), style.SingleLine(true))
+										})
+									})
+									components.Tooltip(pill, tip)
+									pill.OnClick(func() {
+										if onLocatePantry != nil {
+											onLocatePantry(codeCapture)
+										}
 									})
 								})
-								components.Tooltip(pill, tip)
-								// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-								if pill.Clicked() && onLocatePantry != nil {
-									onLocatePantry(codeCapture)
-								}
 							})
 						},
 					})
@@ -987,28 +957,23 @@ func computeLivePreviewDecorationsFull(
 						Interactive: true,
 						Label:       chipLabel,
 						Content: func(e ui.Element, r editor.Replacement) {
-							e.Row().AlignItems(style.Center).Children(func() {
-								// TODO(mygo 1.0): .Padding(float32(tok.Spacing8) * 0.75) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Background(tok.AccentSoftBg.Alpha(0.55)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Border(tok.Accent.Alpha(0.28)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								pill := ui.ButtonBase().
-									Style(style.Padding(0, float32(tok.Spacing8)*0.75), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg.Alpha(0.55)), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.28))).
-									KeepFocus().Label(chipLabel)
-								pill.Children(func() {
-									// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-										// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Icon(lucide.Link2()).Size(float32(tok.TextMeta), float32(tok.TextMeta)).Style(style.TextColor(tok.Accent))
-										// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Text(rawLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
+							e.Children(func() {
+								ui.Row().Style(style.Align(style.Center)).Children(func() {
+									pill := ui.ButtonBase().
+										Style(style.Padding(0, float32(tok.Spacing8)*0.75), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg.Alpha(0.55)), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.28))).
+										KeepFocus().Label(chipLabel)
+									pill.Children(func() {
+										ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+											ui.Icon(lucide.Link2()).Style(style.Width(float32(tok.TextMeta)), style.Height(float32(tok.TextMeta)), style.TextColor(tok.Accent))
+											ui.Text(rawLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
+										})
+									})
+									pill.OnClick(func() {
+										if onClickTarget != nil && objID != "" {
+											onClickTarget(objID, "")
+										}
 									})
 								})
-								// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-								if pill.Clicked() && onClickTarget != nil && objID != "" {
-									onClickTarget(objID, "")
-								}
 							})
 						},
 					})
@@ -1040,144 +1005,126 @@ func computeLivePreviewDecorationsFull(
 						Interactive: true,
 						Label:       resCap.Text,
 						Content: func(e ui.Element, r editor.Replacement) {
-							e.Row().AlignItems(style.Center).Children(func() {
-								key := fmt.Sprintf("sci-ref:%s:%d", resCap.Kind, matchOff)
-								// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-								if isWarnPill {
-									// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Background(tok.WarningBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Border(tok.Warning.Alpha(0.45)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									pill := ui.ButtonBase().Key(key).
-										Style(style.Padding(0, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.WarningBg), style.BorderWidth(1), style.BorderColor(tok.Warning.Alpha(0.45))).
-										KeepFocus().Label(resCap.Text)
-									pill.Children(func() {
-										// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										// TODO(mygo 1.0): .TextColor(tok.WarningText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Text(resCap.Text).
-											Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.WarningText), style.FontFeatures("tnum"), style.SingleLine(true))
-									})
-									if resCap.Tooltip != "" {
-										components.Tooltip(pill, resCap.Tooltip)
-									}
-									// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-									if pill.Clicked() && resCap.Found && onClickTarget != nil && resCap.TargetModuleID != "" {
-										onClickTarget(resCap.TargetModuleID, resCap.TargetSub)
-									}
-									return
-								}
-
-								// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-								if isTimerControl {
-									bgCol := tok.Elevated
-									bdCol := tok.Border.Alpha(0.75)
-									fgCol := tok.Text
-									switch resCap.TimerStatus {
-									case "running":
-										bgCol = tok.WarningBg
-										bdCol = tok.Warning.Alpha(0.50)
-										fgCol = tok.WarningText
-									case "completed":
-										bgCol = tok.Elevated
-										bdCol = tok.Success.Alpha(0.45)
-										fgCol = tok.Success
-									}
-									// TODO(mygo 1.0): .Padding(float32(tok.Spacing8) * 0.75) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Background(bgCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Border(bdCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									pill := ui.ButtonBase().Key(key).
-										Style(style.Padding(0, float32(tok.Spacing8)*0.75), style.Radius(float32(tok.ControlRadius)), style.Background(bgCol), style.BorderWidth(1), style.BorderColor(bdCol)).
-										KeepFocus().Label(resCap.Text)
-									// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-									if pill.Hovered() {
-										// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-										pill.Background(tok.SelectedRow)
-									}
-									pill.Children(func() {
-										// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-											tmIcon := lucide.Play()
-											if resCap.TimerStatus == "running" {
-												tmIcon = lucide.Pause()
-											} else if resCap.TimerStatus == "completed" {
-												tmIcon = lucide.Check()
-											}
-											// TODO(mygo 1.0): .TextColor(fgCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-											ui.Icon(tmIcon).Size(float32(tok.TextMeta), float32(tok.TextMeta)).Style(style.TextColor(fgCol))
-											// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-											// TODO(mygo 1.0): .TextColor(fgCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							e.Children(func() {
+								ui.Row().Style(style.Align(style.Center)).Children(func() {
+									key := fmt.Sprintf("sci-ref:%s:%d", resCap.Kind, matchOff)
+									if isWarnPill {
+										pill := ui.ButtonBase().Key(key).
+											Style(style.Padding(0, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.WarningBg), style.BorderWidth(1), style.BorderColor(tok.Warning.Alpha(0.45))).
+											KeepFocus().Label(resCap.Text)
+										pill.Children(func() {
 											ui.Text(resCap.Text).
-												Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fgCol), style.FontFeatures("tnum"), style.SingleLine(true))
+												Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.WarningText), style.FontFeatures("tnum"), style.SingleLine(true))
+										})
+										if resCap.Tooltip != "" {
+											components.Tooltip(pill, resCap.Tooltip)
+										}
+										pill.OnClick(func() {
+											if resCap.Found && onClickTarget != nil && resCap.TargetModuleID != "" {
+												onClickTarget(resCap.TargetModuleID, resCap.TargetSub)
+											}
+										})
+										return
+									}
+
+									if isTimerControl {
+										bgCol := tok.Elevated
+										bdCol := tok.Border.Alpha(0.75)
+										fgCol := tok.Text
+										switch resCap.TimerStatus {
+										case "running":
+											bgCol = tok.WarningBg
+											bdCol = tok.Warning.Alpha(0.50)
+											fgCol = tok.WarningText
+										case "completed":
+											bgCol = tok.Elevated
+											bdCol = tok.Success.Alpha(0.45)
+											fgCol = tok.Success
+										}
+										pill := ui.ButtonBase().Key(key).
+											Style(
+												style.Padding(0, float32(tok.Spacing8)*0.75),
+												style.Radius(float32(tok.ControlRadius)),
+												style.Background(bgCol),
+												style.BorderWidth(1),
+												style.BorderColor(bdCol),
+												style.Hover(style.Background(tok.SelectedRow)),
+											).
+											KeepFocus().Label(resCap.Text)
+										pill.Children(func() {
+											ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+												tmIcon := lucide.Play()
+												if resCap.TimerStatus == "running" {
+													tmIcon = lucide.Pause()
+												} else if resCap.TimerStatus == "completed" {
+													tmIcon = lucide.Check()
+												}
+												ui.Icon(tmIcon).Style(style.Width(float32(tok.TextMeta)), style.Height(float32(tok.TextMeta)), style.TextColor(fgCol))
+												ui.Text(resCap.Text).
+													Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fgCol), style.FontFeatures("tnum"), style.SingleLine(true))
+											})
+										})
+										if resCap.Tooltip != "" {
+											components.Tooltip(pill, resCap.Tooltip)
+										}
+										pill.OnClick(func() {
+											if calloutHooks != nil && calloutHooks.onToggleTimer != nil {
+												calloutHooks.onToggleTimer(resCap.TargetModuleID)
+											} else if onClickTarget != nil && resCap.TargetModuleID != "" {
+												onClickTarget(resCap.TargetModuleID, resCap.TargetSub)
+											}
+										})
+										return
+									}
+
+									// Data/link inline refs (`param`, `calc`, `group`, `plate`):
+									// render as calm inline typography rather than boxed pills.
+									linkBtn := ui.ButtonBase().Key(key).
+										Style(
+											style.Padding(0, float32(tok.Spacing4)*0.5),
+											style.Radius(float32(tok.ControlRadius)),
+											style.Background(style.Transparent),
+											style.Hover(style.Background(tok.GhostHover)),
+										).
+										KeepFocus().Label(resCap.Text)
+									fgCol := tok.Text
+									if resCap.Kind == "plate" {
+										fgCol = tok.Accent
+									}
+									linkBtn.Children(func() {
+										ui.Column().Style(style.Gap(0)).Children(func() {
+											ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+												if resCap.HasColorDot {
+													dotSz := float32(tok.Spacing8) * 0.75
+													ui.Box().Style(style.Width(dotSz), style.Height(dotSz), style.Radius(float32(tok.PillRadius)), style.Background(resCap.DotColor))
+												}
+												txtAttrs := []style.Attr{
+													style.FontSize(float32(tok.TextData)),
+													style.TextColor(fgCol),
+													style.FontFeatures("tnum"),
+													style.SingleLine(true),
+												}
+												if resCap.Kind == "param" || resCap.Kind == "calc" {
+													txtAttrs = append(txtAttrs, style.FontWeight(style.Bold))
+												}
+												ui.Text(resCap.Text).Style(txtAttrs...)
+											})
+											if resCap.Kind == "calc" {
+												ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Accent.Alpha(0.45)))
+											} else if resCap.Kind == "plate" {
+												ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Accent.Alpha(0.30)))
+											}
 										})
 									})
 									if resCap.Tooltip != "" {
-										components.Tooltip(pill, resCap.Tooltip)
+										components.Tooltip(linkBtn, resCap.Tooltip)
 									}
-									pill.OnClick(func() {
-										if calloutHooks != nil && calloutHooks.onToggleTimer != nil {
-											calloutHooks.onToggleTimer(resCap.TargetModuleID)
-										} else if onClickTarget != nil && resCap.TargetModuleID != "" {
+									linkBtn.OnClick(func() {
+										if onClickTarget != nil && resCap.TargetModuleID != "" {
 											onClickTarget(resCap.TargetModuleID, resCap.TargetSub)
 										}
 									})
-									return
-								}
-
-								// Data/link inline refs (`param`, `calc`, `group`, `plate`):
-								// render as calm inline typography rather than boxed pills.
-								// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								linkBtn := ui.ButtonBase().Key(key).
-									Style(style.Padding(0, float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Background(style.Transparent)).
-									KeepFocus().Label(resCap.Text)
-								// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-								if linkBtn.Hovered() {
-									// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-									linkBtn.Background(tok.GhostHover)
-								}
-								fgCol := tok.Text
-								if resCap.Kind == "plate" {
-									fgCol = tok.Accent
-								}
-								linkBtn.Children(func() {
-									ui.Column().Style(style.Gap(0)).Children(func() {
-										// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-											// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-											if resCap.HasColorDot {
-												dotSz := float32(tok.Spacing8) * 0.75
-												// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-												// TODO(mygo 1.0): .Background(resCap.DotColor) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-												ui.Box().Size(dotSz, dotSz).
-													Style(style.Radius(float32(tok.PillRadius)), style.Background(resCap.DotColor))
-											}
-											// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-											// TODO(mygo 1.0): .TextColor(fgCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-											txt := ui.Text(resCap.Text).
-												Style(style.FontSize(float32(tok.TextData)), style.TextColor(fgCol), style.FontFeatures("tnum"), style.SingleLine(true))
-											if resCap.Kind == "param" || resCap.Kind == "calc" {
-												// TODO(mygo 1.0): .Bold is an attribute now: put s.Bold(…) in the element's Style, given a signal or a function of the state
-												txt.Bold()
-											}
-										})
-										// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-										if resCap.Kind == "calc" {
-											// TODO(mygo 1.0): .Background(tok.Accent.Alpha(0.45)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-											ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Accent.Alpha(0.45)))
-										} else if resCap.Kind == "plate" {
-											// TODO(mygo 1.0): .Background(tok.Accent.Alpha(0.30)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-											ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Accent.Alpha(0.30)))
-										}
-									})
 								})
-								if resCap.Tooltip != "" {
-									components.Tooltip(linkBtn, resCap.Tooltip)
-								}
-								// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-								if linkBtn.Clicked() && onClickTarget != nil && resCap.TargetModuleID != "" {
-									onClickTarget(resCap.TargetModuleID, resCap.TargetSub)
-								}
 							})
 						},
 					})
@@ -1213,56 +1160,62 @@ func computeLivePreviewDecorationsFull(
 						Interactive: true,
 						Label:       "脚注 " + dispNum,
 						Content: func(e ui.Element, r editor.Replacement) {
-							e.Row().AlignItems(style.Start).Padding(float32(tok.Spacing4)*0.3, 0, 0, 0).Children(func() {
-								active := fnHooks != nil && fnHooks.isActiveFN != nil && fnHooks.isActiveFN(fnID)
-								bg := tok.AccentSoftBg.Alpha(0.82)
-								fg := tok.Accent
-								if active {
-									bg = tok.Accent
-									fg = tok.Surface
-								}
-								// TODO(mygo 1.0): .Height(float32(tok.TextMeta) + float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								pill := ui.ButtonBase().Key(fmt.Sprintf("fn-sup:%s:%d", fnID, matchOff)).
-									Style(style.Height(float32(tok.TextMeta)+float32(tok.Spacing4)), style.Padding(0, float32(tok.Spacing4)), style.Align(style.Center), style.Justify(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(bg)).
-									KeepFocus().
-									Label("批注 " + dispNum)
-								pill.Children(func() {
-									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Text(dispNum).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fg), style.FontFeatures("tnum"), style.SingleLine(true))
-								})
-								// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-								if pill.Hovered() && fnHooks != nil && fnHooks.onHover != nil {
-									fnHooks.onHover(fnID)
-								}
-								tip := fmt.Sprintf("批注 %s", dispNum)
-								if strings.TrimSpace(entry.Body) != "" {
-									tip = fmt.Sprintf("批注 %s：%s", dispNum, singleLineFootnotePreview(entry.Body))
-								} else {
-									tip = fmt.Sprintf("批注 %s（点击补充内容）", dispNum)
-								}
-								components.Tooltip(pill, tip)
-								// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-								// TODO(mygo 1.0): Dragging() is gone: use .OnDragging(func(bool) { … })
-								if pill.Clicked() && !pill.Dragging() && fnHooks != nil && fnHooks.onClickFN != nil {
-									fnHooks.onClickFN(fnID)
-								}
-								if fnHooks != nil && fnHooks.isPopOpen != nil && fnHooks.isPopOpen(fnID) && fnHooks.renderPop != nil {
-									popOpen := true
-									components.Popover(pill, &popOpen, func(panel ui.Element) {
-										panel.Background(tok.Surface).
-											Border(1, tok.Border).
-											Radius(float32(tok.PanelRadius)).
-											Shadow(0, float32(tok.Spacing8), float32(tok.Spacing24), 0, tok.Text.Alpha(0.14))
-										fnHooks.renderPop(tok, entry, fnHooks.editable)
-									})
-									if !popOpen && fnHooks.setPopOpen != nil {
-										fnHooks.setPopOpen(fnID, false)
+							e.Children(func() {
+								ui.Row().Style(style.Align(style.Start), style.Padding(float32(tok.Spacing4)*0.3, 0, 0, 0)).Children(func() {
+									active := fnHooks != nil && fnHooks.isActiveFN != nil && fnHooks.isActiveFN(fnID)
+									bg := tok.AccentSoftBg.Alpha(0.82)
+									fg := tok.Accent
+									if active {
+										bg = tok.Accent
+										fg = tok.Surface
 									}
-								}
+									draggingSig := ui.NewSignal(false)
+									pill := ui.ButtonBase().Key(fmt.Sprintf("fn-sup:%s:%d", fnID, matchOff)).
+										Style(style.Height(float32(tok.TextMeta)+float32(tok.Spacing4)), style.Padding(0, float32(tok.Spacing4)), style.Align(style.Center), style.Justify(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(bg)).
+										KeepFocus().
+										Label("批注 " + dispNum).
+										OnHover(func(in bool) {
+											if in && fnHooks != nil && fnHooks.onHover != nil {
+												fnHooks.onHover(fnID)
+											}
+										}).
+										OnDragging(func(d bool) {
+											draggingSig.Set(d)
+										})
+									pill.Children(func() {
+										ui.Text(dispNum).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fg), style.FontFeatures("tnum"), style.SingleLine(true))
+									})
+									tip := fmt.Sprintf("批注 %s", dispNum)
+									if strings.TrimSpace(entry.Body) != "" {
+										tip = fmt.Sprintf("批注 %s：%s", dispNum, singleLineFootnotePreview(entry.Body))
+									} else {
+										tip = fmt.Sprintf("批注 %s（点击补充内容）", dispNum)
+									}
+									components.Tooltip(pill, tip)
+									pill.OnClick(func() {
+										if !draggingSig.Peek() && fnHooks != nil && fnHooks.onClickFN != nil {
+											fnHooks.onClickFN(fnID)
+										}
+									})
+									if fnHooks != nil && fnHooks.isPopOpen != nil && fnHooks.isPopOpen(fnID) && fnHooks.renderPop != nil {
+										popOpenSig := ui.NewSignal(true)
+										ui.Watch(popOpenSig.Get, func(open, _ bool) {
+											if !open && fnHooks.setPopOpen != nil {
+												fnHooks.setPopOpen(fnID, false)
+											}
+										})
+										components.Popover(pill, popOpenSig, func(panel ui.Element) {
+											panel.Style(
+												style.Background(tok.Surface),
+												style.BorderWidth(1),
+												style.BorderColor(tok.Border),
+												style.Radius(float32(tok.PanelRadius)),
+												style.Shadow(style.BoxShadow{X: 0, Y: float32(tok.Spacing8), Blur: float32(tok.Spacing24), Spread: 0, Color: tok.Text.Alpha(0.14)}),
+											)
+											fnHooks.renderPop(tok, entry, fnHooks.editable)
+										})
+									}
+								})
 							})
 						},
 					})
@@ -1299,14 +1252,19 @@ func computeLivePreviewDecorationsFull(
 					Width: chipW,
 					Label: pretty,
 					Content: func(e ui.Element, r editor.Replacement) {
-						e.Row().AlignItems(style.Center).Padding(0, float32(tok.Spacing4)*0.75).
-							Radius(float32(tok.ControlRadius) * 0.75).
-							Background(tok.AccentSoftBg.Alpha(0.55)).Children(func() {
-							if use2D {
-								RenderMathNode(tok, parsedNode, float32(tok.TextBody)-0.5, tok.Text)
-							} else {
-								renderNativeScriptRow(tok, expr, float32(tok.TextBody)-0.5, tok.Text, true, false)
-							}
+						e.Children(func() {
+							ui.Row().Style(
+								style.Align(style.Center),
+								style.Padding(0, float32(tok.Spacing4)*0.75),
+								style.Radius(float32(tok.ControlRadius)*0.75),
+								style.Background(tok.AccentSoftBg.Alpha(0.55)),
+							).Children(func() {
+								if use2D {
+									RenderMathNode(tok, parsedNode, float32(tok.TextBody)-0.5, tok.Text)
+								} else {
+									renderNativeScriptRow(tok, expr, float32(tok.TextBody)-0.5, tok.Text, true, false)
+								}
+							})
 						})
 					},
 				})
@@ -1336,8 +1294,10 @@ func computeLivePreviewDecorationsFull(
 					Width: powW,
 					Label: prettyPow,
 					Content: func(e ui.Element, r editor.Replacement) {
-						e.Row().AlignItems(style.Center).Children(func() {
-							renderNativeScriptRow(tok, rawPow, float32(tok.TextBody), tok.Text, false, false)
+						e.Children(func() {
+							ui.Row().Style(style.Align(style.Center)).Children(func() {
+								renderNativeScriptRow(tok, rawPow, float32(tok.TextBody), tok.Text, false, false)
+							})
 						})
 					},
 				})
@@ -1392,23 +1352,20 @@ func computeLivePreviewDecorationsFull(
 					Interactive: true,
 					Label:       chipLabel,
 					Content: func(e ui.Element, r editor.Replacement) {
-						e.Row().AlignItems(style.Center).Children(func() {
-							// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Background(bgCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Border(bdCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							pill := ui.ButtonBase().
-								Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(bgCol), style.BorderWidth(1), style.BorderColor(bdCol)).
-								KeepFocus().Label(chipLabel)
-							pill.Children(func() {
-								// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .TextColor(fgCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Text(chipLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fgCol), style.SingleLine(true))
+						e.Children(func() {
+							ui.Row().Style(style.Align(style.Center)).Children(func() {
+								pill := ui.ButtonBase().
+									Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(bgCol), style.BorderWidth(1), style.BorderColor(bdCol)).
+									KeepFocus().Label(chipLabel)
+								pill.Children(func() {
+									ui.Text(chipLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fgCol), style.SingleLine(true))
+								})
+								pill.OnClick(func() {
+									if onClickTarget != nil && clickObj != "" {
+										onClickTarget(clickObj, clickSub)
+									}
+								})
 							})
-							// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-							if pill.Clicked() && onClickTarget != nil && clickObj != "" {
-								onClickTarget(clickObj, clickSub)
-							}
 						})
 					},
 				})
@@ -2225,8 +2182,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			v.OnOpenVaultLink,
 		)
 		if isMobileAsterdocViewport(v) {
-			// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-			vw, _ := c.Size()
+			vw := c.Size().Peek().Width
 			maxHR := float32(tok.Spacing48) * 6.5
 			if vw > 0 {
 				maxHR = max(float32(tok.Spacing48)*4, vw-float32(tok.Spacing48)*1.5)
@@ -2269,7 +2225,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	}
 
 	ui.Column().Key("live-md:" + key).Style(style.Width(style.Fill)).Children(func() {
-		edEl := editor.View(st).FillWidth()
+		edEl := editor.View(st).Style(style.Width(style.Fill))
 
 		// Record rendered line Y-offsets of inline `[^id]` refs for wide-screen right-margin collision avoidance
 		if v.ShowRightSidenotes && v.footnoteAnchorY != nil && strings.Contains(curBuf, "[^") && edEl.Bounds().H > 0 {
@@ -2291,12 +2247,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 						}
 						fid := strings.TrimSpace(lnTxt[fm[2]:fm[3]])
 						if fid != "" {
-							if _, exists := v.footnoteAnchorY[fid]; !exists {
-								v.footnoteAnchorY[fid] = baseY + float32(st.LineTop(lnIdx)-st.ScrollY())
-							} else {
-								// Keep first-line anchor updated if the first ref sits in this segment
-								v.footnoteAnchorY[fid] = baseY + float32(st.LineTop(lnIdx)-st.ScrollY())
-							}
+							v.footnoteAnchorY[fid] = baseY + float32(st.LineTop(lnIdx)-st.ScrollY())
 						}
 					}
 				}
@@ -2307,11 +2258,13 @@ func (v *View) renderLiveMarkdownSegmentFull(
 
 		// Instant zero-delay real Alt+Hover tracking (rock-solid while Alt is held OR while pointer is on card/line)
 		if !v.MobileCompact && !readOnly && v.AltHoverPreviewQuery == "" {
-			_, py, insideEd := edEl.PointerPosition()
-			hitLine := -1
-			if insideEd {
+			edEl.OnPointerMove(func(_, py float32) {
+				if !altHeld {
+					return
+				}
 				contentY := float64(py) + st.ScrollY()
 				lineCount := strings.Count(curBuf, "\n") + 1
+				hitLine := -1
 				for ln := 0; ln < lineCount; ln++ {
 					top := st.LineTop(ln)
 					bot := st.LineTop(ln + 1)
@@ -2323,19 +2276,17 @@ func (v *View) renderLiveMarkdownSegmentFull(
 						break
 					}
 				}
-			}
-			activeHere := v.nlHover != nil && v.nlHover.editorKey == key
-			if altHeld {
-				// While Alt is held:
-				// 1. If pointer is already on the open card, keep it rock-solid (never kill it!).
-				// 2. If pointer is inside the editor on a line, activate/preserve that line.
-				// 3. If pointer is outside the editor (e.g. moving toward card), keep existing card rock-solid!
-				if activeHere && v.nlHover.overCard {
-					v.nlHover.hideAt = time.Time{}
-				} else if insideEd && hitLine >= 0 {
+				if hitLine >= 0 {
 					if lnStart, _, ok := lineBoundsForIndex(curBuf, hitLine); ok {
 						activateNLHoverForLine(curBuf, lnStart, false)
+						v.invalidate()
 					}
+				}
+			})
+			activeHere := v.nlHover != nil && v.nlHover.editorKey == key
+			if altHeld {
+				if activeHere && v.nlHover.overCard {
+					v.nlHover.hideAt = time.Time{}
 				} else if focused {
 					// Fallback: when user holds Alt while typing/cursoring without moving mouse onto the line
 					activateNLHoverForLine(curBuf, st.Cursor(), false)
@@ -2343,17 +2294,16 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					v.nlHover.hideAt = time.Time{}
 				}
 			} else if activeHere && !v.nlHover.byShortcut {
-				// Alt released: stay rock-solid indefinitely while pointer is over the card OR still on the highlighted line.
-				onActiveLine := insideEd && hitLine == v.nlHover.lineIdx
-				if v.nlHover.overCard || onActiveLine {
+				if v.nlHover.overCard {
 					v.nlHover.hideAt = time.Time{}
 				} else {
 					if v.nlHover.hideAt.IsZero() {
 						v.nlHover.hideAt = c.Now().Add(900 * time.Millisecond)
 					}
 					if wait := v.nlHover.hideAt.Sub(c.Now()); wait > 0 {
-						// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-						c.After(wait)
+						c.After(wait, func() {
+							v.invalidate()
+						})
 					} else {
 						v.nlHover = nil
 					}
@@ -2363,7 +2313,6 @@ func (v *View) renderLiveMarkdownSegmentFull(
 
 		// Quiet, single focused-line inline pill at right margin (L1 progressive disclosure: zero noise on unfocused lines).
 		// UI-21: Strictly memoized per (docSource, bufferVersion, activeLine) — zero per-frame SciGraph/ONNX churn!
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if !readOnly && focused && (v.nlHover == nil || v.nlHover.editorKey != key) {
 			if lnStart, lnEnd, ok := lineBoundsForIndex(curBuf, activeLine); ok {
 				if entry.sparkDocSrc != curDocSrc || entry.sparkBufVer != ver || entry.sparkLineIdx != activeLine {
@@ -2394,59 +2343,48 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					}
 					if v.MobileCompact {
 						btnH := float32(tok.Spacing32)
-						// TODO(mygo 1.0): .Top(lineTop + (lineH-btnH)/2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Height(btnH) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Background(tok.AccentSoftBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Border(tok.Accent.Alpha(0.45)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						sparkBtn := ui.ButtonBase().Key(fmt.Sprintf("nl-spark-mb:%s:%d", key, activeLine)).
 							Style(style.Position(style.Absolute), style.Top(lineTop+(lineH-btnH)/2), style.Right(2), style.Height(btnH), style.Padding(0, float32(tok.Spacing12)), style.Align(style.Center), style.Justify(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.45))).
 							Label("✨ 转结构")
 						sparkBtn.Children(func() {
-							// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-								// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Icon(lucide.Sparkles()).Size(float32(tok.IconSm), float32(tok.IconSm)).Style(style.TextColor(tok.Accent))
-								// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Icon(lucide.Sparkles()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.Accent))
 								ui.Text("转结构").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
 							})
 						})
 						sparkBtn.OnClick(func() {
 							v.OpenMobileNLSheetForLine(key, curBuf, lnStart)
+							v.invalidate()
 						})
 					} else {
 						chipIcon, chipLbl := shortNLChipLabel(entry.sparkSug)
 						btnH := float32(tok.Spacing24) - 2
-						// TODO(mygo 1.0): .Top(lineTop + (lineH-btnH)/2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Height(btnH) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Background(tok.AccentSoftBg.Alpha(0.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Border(tok.Accent.Alpha(0.28)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						sparkBtn := ui.ButtonBase().Key(fmt.Sprintf("nl-spark:%s:%d", key, activeLine)).
-							Style(style.Position(style.Absolute), style.Top(lineTop+(lineH-btnH)/2), style.Right(2), style.Height(btnH), style.Padding(0, float32(tok.Spacing8)), style.Align(style.Center), style.Justify(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg.Alpha(0.72)), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.28))).
+							Style(
+								style.Position(style.Absolute),
+								style.Top(lineTop+(lineH-btnH)/2),
+								style.Right(2),
+								style.Height(btnH),
+								style.Padding(0, float32(tok.Spacing8)),
+								style.Align(style.Center),
+								style.Justify(style.Center),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Background(tok.AccentSoftBg.Alpha(0.72)),
+								style.BorderWidth(1),
+								style.BorderColor(tok.Accent.Alpha(0.28)),
+								style.Hover(style.Background(tok.AccentSoftBg), style.Border(1, tok.Accent.Alpha(0.55))),
+							).
 							Label("转为" + chipLbl + "组件")
-						// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-						if sparkBtn.Hovered() {
-							// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-							// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-							sparkBtn.Background(tok.AccentSoftBg).Border(1, tok.Accent.Alpha(0.55))
-						}
 						sparkBtn.Children(func() {
-							// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-								// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Icon(chipIcon).Size(float32(tok.Spacing12), float32(tok.Spacing12)).Style(style.TextColor(tok.Accent))
-								// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta) - 1) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Icon(chipIcon).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Accent))
 								ui.Text(chipLbl).Style(style.FontSize(float32(tok.TextMeta)-1), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
 							})
 						})
 						components.Tooltip(sparkBtn, "转为交互组件（点击或 Alt+Enter）")
 						sparkBtn.OnClick(func() {
 							activateNLHoverForLine(curBuf, lnStart, true)
+							v.invalidate()
 						})
 					}
 				}
@@ -2588,11 +2526,7 @@ func (v *View) renderMobileInlineFootnotes(tok theme.Tokens, key, curBuf string,
 		if fn == nil || !v.MobileInlineFootnoteExpanded(fn.ID) {
 			continue
 		}
-		// TODO(mygo 1.0): .Margin(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Margin(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-		inner := ui.Row().Key("mb-fn-card:"+key+":"+fn.ID).Style(style.Width(style.Fill), style.Margin(float32(tok.Spacing4), 0, float32(tok.Spacing4), 0), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.Overflow(style.Clip)).Transition(theme.MobileInlineAccordionTransition())
+		inner := ui.Row().Key("mb-fn-card:"+key+":"+fn.ID).Style(style.Width(style.Fill), style.Margin(float32(tok.Spacing4), 0, float32(tok.Spacing4), 0), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.Overflow(style.Clip), theme.MobileInlineAccordionTransition())
 
 		inner.Children(func() {
 			// TODO(mygo 1.0): .Background(tok.Accent.Alpha(0.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -2755,94 +2689,120 @@ func (v *View) renderStyledCompletionMenu(panel ui.Element, m *editor.Completion
 		panelW = float32(tok.Spacing48) * 9.2
 	}
 	if v.MobileCompact {
-		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-		if winW, _ := c.Size(); winW > 32 && panelW > winW-24 {
+		if winW := c.Size().Peek().Width; winW > 32 && panelW > winW-24 {
 			panelW = winW - 24
 		}
 	}
-	panel.Background(tok.Surface).
-		Border(1, borderCol).
-		Radius(float32(tok.PanelRadius)).
-		Shadow(0, float32(tok.Spacing8), float32(tok.Spacing24), 0, tok.Text.Alpha(0.16)).
-		Padding(float32(tok.Spacing4)).
-		Width(panelW).
-		MaxHeight(float32(tok.Spacing48) * 7.2)
+	panel.Style(
+		style.Background(tok.Surface),
+		style.BorderWidth(1),
+		style.BorderColor(borderCol),
+		style.Radius(float32(tok.PanelRadius)),
+		style.Shadow(style.BoxShadow{X: 0, Y: float32(tok.Spacing8), Blur: float32(tok.Spacing24), Spread: 0, Color: tok.Text.Alpha(0.16)}),
+		style.Padding(float32(tok.Spacing4)),
+		style.Width(panelW),
+		style.MaxHeight(float32(tok.Spacing48)*7.2),
+	)
 
+	selSig := m.Selected()
 	panel.Children(func() {
 		// Micro-header with keyboard affordance hints
-		// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(headerTitle).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
 			ui.Spacer()
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("↑↓ · Enter").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 		})
-		// TODO(mygo 1.0): .Background(tok.Border.Alpha(0.55)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Margin(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Margin(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border.Alpha(0.55)), style.Margin(0, 0, float32(tok.Spacing4), 0))
 
 		renderList := func() {
-			// TODO(mygo 1.0): .MaxHeight(float32(tok.Spacing48) * 5.8) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MaxHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.ScrollView().Key("slash-rows").Style(style.Width(style.Fill), style.MaxHeight(float32(tok.Spacing48)*5.8)).Children(func() {
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
 					for i, it := range items {
 						if i >= 40 {
 							break
 						}
-						sel := i == m.Selected()
-						row := m.Item(i).Row().FillWidth().AlignItems(style.Center).
-							Gap(float32(tok.Spacing8)).
-							Padding(float32(tok.Spacing4)*1.25, float32(tok.Spacing8)).
-							Radius(float32(tok.ControlRadius))
+						i, it := i, it
+						isSel := func() bool { return selSig.Get() == i }
+						rowAttrs := []style.Attr{
+							style.Width(style.Fill),
+							style.Padding(float32(tok.Spacing4)*1.25, float32(tok.Spacing8)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.When(isSel, style.Background(tok.AccentSoftBg)),
+							style.When(func() bool { return !isSel() }, style.Hover(style.Background(tok.Text.Alpha(0.04)))),
+						}
 						if v.MobileCompact {
-							row.MinHeight(float32(tok.Spacing48))
+							rowAttrs = append(rowAttrs, style.MinHeight(float32(tok.Spacing48)))
 						}
-						if sel {
-							row.Background(tok.AccentSoftBg)
-						} else if row.Hovered() {
-							row.Background(tok.Text.Alpha(0.04))
-						}
+						row := m.Item(i).Style(rowAttrs...)
 						row.Children(func() {
-							iconBg := tok.Elevated
-							iconCol := tok.TextMuted
-							if sel {
-								iconBg = tok.Surface
-								iconCol = tok.Accent
-							}
-							// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Background(iconBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Border(tok.Border.Alpha(0.65)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Row().Size(float32(tok.Spacing24), float32(tok.Spacing24)).Style(style.Align(style.Center), style.Justify(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(iconBg), style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.65)), style.NoShrink(true)).Children(func() {
-								// TODO(mygo 1.0): .TextColor(iconCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Icon(completionIconForItem(it)).Size(float32(tok.Spacing12)+2, float32(tok.Spacing12)+2).Style(style.TextColor(iconCol))
-							})
-							lblCol := tok.Text
-							if sel {
-								lblCol = tok.Accent
-							}
-							// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .TextColor(lblCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Text(it.Label).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(lblCol), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
-							if it.Detail != "" {
-								badgeBg := tok.Elevated
-								badgeFg := tok.TextMuted
-								if sel {
-									badgeBg = tok.Accent.Alpha(0.14)
-									badgeFg = tok.Accent
-								}
-								// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.3) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Background(badgeBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Row().Style(style.Padding(float32(tok.Spacing4)*0.3, float32(tok.Spacing8)*0.65), style.Radius(float32(tok.ControlRadius)), style.Background(badgeBg), style.NoShrink(true)).Children(func() {
-									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .TextColor(badgeFg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Text(it.Detail).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(badgeFg), style.FontFeatures("tnum"), style.SingleLine(true))
+							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+								ui.Row().Style(
+									style.Width(float32(tok.Spacing24)),
+									style.Height(float32(tok.Spacing24)),
+									style.Align(style.Center),
+									style.Justify(style.Center),
+									style.Radius(float32(tok.ControlRadius)),
+									style.Background(func() style.Color {
+										if isSel() {
+											return tok.Surface
+										}
+										return tok.Elevated
+									}),
+									style.BorderWidth(1),
+									style.BorderColor(tok.Border.Alpha(0.65)),
+									style.NoShrink(true),
+								).Children(func() {
+									ui.Icon(completionIconForItem(it)).Style(
+										style.Width(float32(tok.Spacing12)+2),
+										style.Height(float32(tok.Spacing12)+2),
+										style.TextColor(func() style.Color {
+											if isSel() {
+												return tok.Accent
+											}
+											return tok.TextMuted
+										}),
+									)
 								})
-							}
+								ui.Text(it.Label).Style(
+									style.FontSize(float32(tok.TextData)),
+									style.FontWeight(style.Bold),
+									style.TextColor(func() style.Color {
+										if isSel() {
+											return tok.Accent
+										}
+										return tok.Text
+									}),
+									style.SingleLine(true),
+									style.Ellipsis("…"),
+									style.Grow(1),
+									style.MinWidth(0),
+								)
+								if it.Detail != "" {
+									ui.Row().Style(
+										style.Padding(float32(tok.Spacing4)*0.3, float32(tok.Spacing8)*0.65),
+										style.Radius(float32(tok.ControlRadius)),
+										style.Background(func() style.Color {
+											if isSel() {
+												return tok.Accent.Alpha(0.14)
+											}
+											return tok.Elevated
+										}),
+										style.NoShrink(true),
+									).Children(func() {
+										ui.Text(it.Detail).Style(
+											style.FontSize(float32(tok.TextMeta)),
+											style.TextColor(func() style.Color {
+												if isSel() {
+													return tok.Accent
+												}
+												return tok.TextMuted
+											}),
+											style.FontFeatures("tnum"),
+											style.SingleLine(true),
+										)
+									})
+								}
+							})
 						})
 					}
 				})
@@ -2854,31 +2814,22 @@ func (v *View) renderStyledCompletionMenu(panel ui.Element, m *editor.Completion
 			return
 		}
 
-		selIdx := m.Selected()
-		if selIdx < 0 || selIdx >= len(items) {
-			selIdx = 0
-		}
-		activeItem := items[selIdx]
-
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Align(style.Stretch)).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(renderList)
-			// TODO(mygo 1.0): .Background(tok.Border.Alpha(0.55)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(style.Width(1), style.Background(tok.Border.Alpha(0.55)))
-			// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 3.8) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Column().Style(style.Width(float32(tok.Spacing48)*3.8), style.NoShrink(true), style.Padding(float32(tok.Spacing8)), style.Gap(float32(tok.Spacing8)), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-				renderSlashVisualPreview(tok, activeItem)
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text(activeItem.Label).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true))
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if activeItem.Documentation != "" {
-					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(activeItem.Documentation).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+			ui.Dynamic(func() {
+				selIdx := selSig.Get()
+				if selIdx < 0 || selIdx >= len(items) {
+					selIdx = 0
 				}
+				activeItem := items[selIdx]
+				ui.Column().Style(style.Width(float32(tok.Spacing48)*3.8), style.NoShrink(true), style.Padding(float32(tok.Spacing8)), style.Gap(float32(tok.Spacing8)), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					renderSlashVisualPreview(tok, activeItem)
+					ui.Text(activeItem.Label).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true))
+					if activeItem.Documentation != "" {
+						ui.Text(activeItem.Documentation).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					}
+				})
 			})
 		})
 	})
@@ -3321,7 +3272,7 @@ func (v *View) renderRelationHoverContent(tok theme.Tokens, rr ResolvedRelation)
 		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Icon(lucide.Link2()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(style.TextColor(tok.Accent))
+			ui.Icon(lucide.Link2()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
 			// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(filepath.Base(rr.Asset)).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
@@ -3354,15 +3305,13 @@ func (v *View) renderRelationHoverContent(tok theme.Tokens, rr ResolvedRelation)
 					if tc.GroupID != "" {
 						// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						// TODO(mygo 1.0): .Background(plateui.GroupColorIndexed(tc.GroupID, idxMap, dark)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Box().Size(float32(tok.Spacing8), float32(tok.Spacing8)).
-							Style(style.Radius(float32(tok.ControlRadius)), style.Background(plateui.GroupColorIndexed(tc.GroupID, idxMap, dark)))
+						ui.Box().
+							Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(plateui.GroupColorIndexed(tc.GroupID, idxMap, dark)))
 					}
-					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 					ui.Spacer()
 					if tc.Excluded {
-						components.Badge("异常孔", components.BadgeOptions{Tone: components.BadgeWarning})
+						components.Badge("异常孔", components.BadgeWarning)
 					}
 				})
 				var details []string
@@ -3445,190 +3394,153 @@ func (v *View) renderMobilePickerSheet(tok theme.Tokens) {
 		searchPh = "搜索试剂、样本、孔板、步骤或文档…"
 	}
 
-	mobile.Sheet(&v.mobilePickerOpen, mobile.SheetOptions{
+	openSig := boolSignalFromPtr(v, "mb-picker-open", &v.mobilePickerOpen)
+	querySig := stringSignalFromPtr(v, "mb-picker-query", &v.mobilePickerQuery)
+	mobile.Sheet(openSig, mobile.SheetOptions{
 		Detents:    []float32{0.62, 0.92},
 		Background: &tok.Surface,
 		Label:      title,
 	}, func() {
-		q := strings.ToLower(strings.TrimSpace(v.mobilePickerQuery))
-		// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Key("mb-picker-sheet:"+v.mobilePickerMode).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing16), float32(tok.Spacing16), float32(tok.Spacing16)), style.Gap(float32(tok.Spacing12))).Children(func() {
-			// TODO(mygo 1.0): .MinHeight(float32(tok.Spacing48)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Width(style.Fill), style.MinHeight(float32(tok.Spacing48)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				ico := lucide.Plus()
 				if isMention {
 					ico = lucide.AtSign()
 				}
-				// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Icon(ico).Size(float32(tok.IconMd), float32(tok.IconMd)).Style(style.TextColor(tok.Accent))
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Icon(ico).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.Accent))
 				ui.Text(title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
-				// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				clsBtn := ui.ButtonBase().Key("mb-pk-close").Size(float32(tok.Spacing48), float32(tok.Spacing48)).
-					Style(style.Radius(float32(tok.ControlRadius)), style.Align(style.Center), style.Justify(style.Center)).Label("关闭选择器")
-				clsBtn.Children(func() {
-					// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Icon(lucide.X()).Size(float32(tok.IconMd), float32(tok.IconMd)).Style(style.TextColor(tok.TextMuted))
-				})
-				// TODO(mygo 1.0): this handler changes v.mobilePickerOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-				clsBtn.OnClick(func() {
-					v.mobilePickerOpen = false
-				})
+				ui.ButtonBase().Key("mb-pk-close").
+					Style(style.Width(float32(tok.Spacing48)), style.Height(float32(tok.Spacing48)), style.Radius(float32(tok.ControlRadius)), style.Align(style.Center), style.Justify(style.Center)).
+					Label("关闭选择器").
+					Children(func() {
+						ui.Icon(lucide.X()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.TextMuted))
+					}).
+					OnClick(func() {
+						v.mobilePickerOpen = false
+						openSig.Set(false)
+						v.invalidate()
+					})
 			})
 
-			ui.Box().Style(style.Width(style.Fill)).Children(func() {
-				components.TextBox(&v.mobilePickerQuery, components.TextBoxOptions{
-					LeadingIcon: lucide.Search(),
-				}).FillWidth().MinHeight(float32(tok.Spacing48)).Placeholder(searchPh).Keyboard(ui.KeyboardSearch)
+			ui.Row().Style(style.Width(style.Fill), style.MinHeight(float32(tok.Spacing48)), style.Padding(0, float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Icon(lucide.Search()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+				ui.TextInputBase(querySig).
+					Style(style.Width(style.Fill), style.Grow(1), style.MinWidth(0), style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text)).
+					Placeholder(searchPh).Keyboard(ui.KeyboardSearch)
 			})
 
 			ui.ScrollView().Key("mb-pk-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-					if !isMention {
+				ui.Dynamic(func() {
+					q := strings.ToLower(strings.TrimSpace(querySig.Get()))
+					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+						if !isMention {
+							shown := 0
+							for idx, si := range v.SlashItems {
+								if q != "" {
+									hay := strings.ToLower(si.Label + " " + si.Slash + " " + si.Detail + " " + si.SearchTerms)
+									if !strings.Contains(hay, q) {
+										continue
+									}
+								}
+								shown++
+								si := si
+								comp := editor.Completion{Label: si.Label, Detail: si.Slash}
+								row := ui.ButtonBase().Key(fmt.Sprintf("mb-pk-slash:%d:%s", idx, si.CommandID)).
+									Style(
+										style.Width(style.Fill),
+										style.MinHeight(float32(tok.Spacing48)),
+										style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+										style.Radius(float32(tok.ControlRadius)),
+										style.Background(tok.Elevated),
+										style.BorderWidth(1),
+										style.BorderColor(tok.Border.Alpha(0.65)),
+										style.Pressed(style.Background(tok.AccentSoftBg), style.Border(1, tok.Accent.Alpha(0.45))),
+									).
+									Label(si.Label)
+								row.Children(func() {
+									ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
+										ui.Row().Style(style.Width(float32(tok.Spacing32)), style.Height(float32(tok.Spacing32)), style.Align(style.Center), style.Justify(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.75)), style.NoShrink(true)).Children(func() {
+											ui.Icon(completionIconForItem(comp)).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.Accent))
+										})
+										ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+											ui.Text(si.Label).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+											if si.Detail != "" {
+												ui.Text(si.Detail).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+											}
+										})
+										if si.Slash != "" {
+											ui.Row().Style(style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.NoShrink(true)).Children(func() {
+												ui.Text(si.Slash).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
+											})
+										}
+									})
+								})
+								row.OnClick(func() {
+									mygo.Haptics.Selection()
+									v.applyMobileSlashSelection(si)
+									v.mobilePickerOpen = false
+									openSig.Set(false)
+									v.invalidate()
+								})
+							}
+							if shown == 0 {
+								ui.Row().Style(style.Width(style.Fill), style.MinHeight(float32(tok.Spacing48)), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+									ui.Text("未找到匹配的组件命令").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+								})
+							}
+							return
+						}
+
+						items := v.buildRelationTargetCompletions(v.mobilePickerInBraces)
 						shown := 0
-						for idx, si := range v.SlashItems {
+						for idx, it := range items {
 							if q != "" {
-								hay := strings.ToLower(si.Label + " " + si.Slash + " " + si.Detail + " " + si.SearchTerms)
+								hay := strings.ToLower(it.Label + " " + it.Detail + " " + it.FilterText)
 								if !strings.Contains(hay, q) {
 									continue
 								}
 							}
 							shown++
-							si := si
-							comp := editor.Completion{Label: si.Label, Detail: si.Slash}
-							// TODO(mygo 1.0): .MinHeight(float32(tok.Spacing48)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Border(tok.Border.Alpha(0.65)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							row := ui.ButtonBase().Key(fmt.Sprintf("mb-pk-slash:%d:%s", idx, si.CommandID)).
-								Style(style.Width(style.Fill), style.MinHeight(float32(tok.Spacing48)), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.65))).
-								Label(si.Label)
-							// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
-							if row.Pressed() {
-								// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-								// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-								row.Background(tok.AccentSoftBg).Border(1, tok.Accent.Alpha(0.45))
-							}
+							it := it
+							row := ui.ButtonBase().Key(fmt.Sprintf("mb-pk-at:%d:%s", idx, it.Insert)).
+								Style(
+									style.Width(style.Fill),
+									style.MinHeight(float32(tok.Spacing48)),
+									style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+									style.Radius(float32(tok.ControlRadius)),
+									style.Background(tok.Elevated),
+									style.BorderWidth(1),
+									style.BorderColor(tok.Border.Alpha(0.65)),
+									style.Pressed(style.Background(tok.AccentSoftBg), style.Border(1, tok.Accent.Alpha(0.45))),
+								).
+								Label(it.Label)
 							row.Children(func() {
-								// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
-									// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Border(tok.Border.Alpha(0.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Row().Size(float32(tok.Spacing32), float32(tok.Spacing32)).Style(style.Align(style.Center), style.Justify(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.75)), style.NoShrink(true)).Children(func() {
-										// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Icon(completionIconForItem(comp)).Size(float32(tok.IconMd), float32(tok.IconMd)).Style(style.TextColor(tok.Accent))
+									ui.Row().Style(style.Width(float32(tok.Spacing32)), style.Height(float32(tok.Spacing32)), style.Align(style.Center), style.Justify(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.75)), style.NoShrink(true)).Children(func() {
+										ui.Icon(completionIconForItem(it)).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.Accent))
 									})
-									ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-										// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Text(si.Label).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
-										if si.Detail != "" {
-											// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-											// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-											ui.Text(si.Detail).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
-										}
-									})
-									if si.Slash != "" {
-										// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										// TODO(mygo 1.0): .Background(tok.AccentSoftBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Text(it.Label).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+									if it.Detail != "" {
 										ui.Row().Style(style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.NoShrink(true)).Children(func() {
-											// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-											// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-											ui.Text(si.Slash).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
+											ui.Text(it.Detail).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
 										})
 									}
 								})
 							})
 							row.OnClick(func() {
 								mygo.Haptics.Selection()
-								v.applyMobileSlashSelection(si)
+								v.applyMobileMentionSelection(it)
 								v.mobilePickerOpen = false
+								openSig.Set(false)
+								v.invalidate()
 							})
 						}
 						if shown == 0 {
-							// TODO(mygo 1.0): .MinHeight(float32(tok.Spacing48)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Row().Style(style.Width(style.Fill), style.MinHeight(float32(tok.Spacing48)), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-								// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Text("未找到匹配的组件命令").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+								ui.Text("未找到匹配的试剂、组件或文档").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 							})
 						}
-						return
-					}
-
-					items := v.buildRelationTargetCompletions(v.mobilePickerInBraces)
-					shown := 0
-					// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-					for idx, it := range items {
-						if q != "" {
-							hay := strings.ToLower(it.Label + " " + it.Detail + " " + it.FilterText)
-							if !strings.Contains(hay, q) {
-								continue
-							}
-						}
-						shown++
-						it := it
-						// TODO(mygo 1.0): .MinHeight(float32(tok.Spacing48)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Border(tok.Border.Alpha(0.65)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						row := ui.ButtonBase().Key(fmt.Sprintf("mb-pk-at:%d:%s", idx, it.Insert)).
-							Style(style.Width(style.Fill), style.MinHeight(float32(tok.Spacing48)), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.65))).
-							Label(it.Label)
-						// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
-						if row.Pressed() {
-							// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-							// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-							row.Background(tok.AccentSoftBg).Border(1, tok.Accent.Alpha(0.45))
-						}
-						row.Children(func() {
-							// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
-								// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Border(tok.Border.Alpha(0.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Row().Size(float32(tok.Spacing32), float32(tok.Spacing32)).Style(style.Align(style.Center), style.Justify(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.75)), style.NoShrink(true)).Children(func() {
-									// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Icon(completionIconForItem(it)).Size(float32(tok.IconMd), float32(tok.IconMd)).Style(style.TextColor(tok.Accent))
-								})
-								// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Text(it.Label).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
-								if it.Detail != "" {
-									// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Background(tok.AccentSoftBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Row().Style(style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.NoShrink(true)).Children(func() {
-										// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Text(it.Detail).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
-									})
-								}
-							})
-						})
-						row.OnClick(func() {
-							mygo.Haptics.Selection()
-							v.applyMobileMentionSelection(it)
-							v.mobilePickerOpen = false
-						})
-					}
-					if shown == 0 {
-						// TODO(mygo 1.0): .MinHeight(float32(tok.Spacing48)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Row().Style(style.Width(style.Fill), style.MinHeight(float32(tok.Spacing48)), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Text("未找到匹配的试剂、组件或文档").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						})
-					}
+					})
 				})
 			})
 		})

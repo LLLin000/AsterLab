@@ -11,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 
 	"asterlab-mygo-prototype/internal/theme"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
@@ -1085,55 +1084,61 @@ func (v *View) buildComponentShareMenu(m *asterMenu, kind string, schema int, da
 	dark := c.Theme() != nil && c.Theme().Dark
 	baseName := firstNonEmpty(sanitizeIDFrag(moduleID), kind, "component")
 
-	if v.OnCopyImage != nil && m.Item("复制为 PNG 图片").Chosen() {
+	m.Item("复制为 PNG 图片").Disabled(v.OnCopyImage == nil).OnClick(func() {
+		if v.OnCopyImage == nil {
+			return
+		}
 		if pngBytes, err := v.RenderModulePNG(kind, schema, data, dark); err == nil && len(pngBytes) > 0 {
 			if err := v.OnCopyImage(pngBytes); err == nil {
-				c.AddToast(ui.Toast{Title: "已复制组件高清 PNG 图片", Type: components.ToastSuccess})
+				c.AddToast(ui.Toast{Title: "已复制组件高清 PNG 图片", Type: "success"})
 			}
 		}
-	}
-	if m.Item("复制为 SVG").Chosen() {
+	})
+	m.Item("复制为 SVG").OnClick(func() {
 		if svgText := v.RenderModuleSVG(kind, data, dark); svgText != "" {
-			// TODO(mygo 1.0): c.Services is gone: take c := ui.Current() before a goroutine starts and change signals in c.Post
-			c.Services().WriteClipboard(svgText)
-			c.AddToast(ui.Toast{Title: "已复制组件 SVG 矢量代码", Type: components.ToastSuccess})
+			c.WriteClipboard(svgText)
+			c.AddToast(ui.Toast{Title: "已复制组件 SVG 矢量代码", Type: "success"})
 		}
-	}
-	if m.Item("复制为 Markdown").Chosen() {
+	})
+	m.Item("复制为 Markdown").OnClick(func() {
 		if mdText := v.FormatModuleAsMarkdown(kind, data); mdText != "" {
-			c.Services().WriteClipboard(mdText)
-			c.AddToast(ui.Toast{Title: "已复制组件 Markdown", Type: components.ToastSuccess})
+			c.WriteClipboard(mdText)
+			c.AddToast(ui.Toast{Title: "已复制组件 Markdown", Type: "success"})
 		}
-	}
+	})
 	if kind == "data_table" && (v.OnImportPlateMatrixFile != nil || v.OnExportTidyCSV != nil) {
 		m.Separator()
-		if !v.ReadOnly && v.OnImportPlateMatrixFile != nil && m.Item("导入仪器数据 (CSV / TSV / XLSX)…").Chosen() {
-			v.OnImportPlateMatrixFile(moduleID)
+		if !v.ReadOnly && v.OnImportPlateMatrixFile != nil {
+			m.Item("导入仪器数据 (CSV / TSV / XLSX)…").OnClick(func() {
+				v.OnImportPlateMatrixFile(moduleID)
+			})
 		}
-		if v.OnExportTidyCSV != nil && m.Item("导出本表 Tidy CSV…").Chosen() {
-			v.OnExportTidyCSV(moduleID)
+		if v.OnExportTidyCSV != nil {
+			m.Item("导出本表 Tidy CSV…").OnClick(func() {
+				v.OnExportTidyCSV(moduleID)
+			})
 		}
 	}
 	if v.OnSavePlateExport != nil {
 		m.Separator()
-		if m.Item("导出单张 PNG...").Chosen() {
+		m.Item("导出单张 PNG...").OnClick(func() {
 			if pngBytes, err := v.RenderModulePNG(kind, schema, data, dark); err == nil && len(pngBytes) > 0 {
 				_ = v.OnSavePlateExport(baseName+".png", "png", pngBytes)
 			}
-		}
-		if m.Item("导出单张 SVG...").Chosen() {
+		})
+		m.Item("导出单张 SVG...").OnClick(func() {
 			if svgText := v.RenderModuleSVG(kind, data, dark); svgText != "" {
 				_ = v.OnSavePlateExport(baseName+".svg", "svg", []byte(svgText))
 			}
-		}
+		})
 		if kind == "plate" {
 			if pl, _ := v.findPlate(moduleID); pl != nil {
 				geom, _ := geometryForPlate(pl.Format, pl.Topology, pl.Rows, pl.Columns)
-				if m.Item("导出孔板 CSV...").Chosen() {
+				m.Item("导出孔板 CSV...").OnClick(func() {
 					csvText := formatPlateAsCSV(pl, geom)
-					c.Services().WriteClipboard(csvText)
+					c.WriteClipboard(csvText)
 					_ = v.OnSavePlateExport(baseName+".csv", "csv", []byte(csvText))
-				}
+				})
 			}
 		}
 	}

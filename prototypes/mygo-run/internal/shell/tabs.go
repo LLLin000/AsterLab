@@ -1471,9 +1471,7 @@ func (s *Shell) GoForward() {
 // ToggleRightDrawer opens or collapses the Right Companion Drawer.
 func (s *Shell) ToggleRightDrawer() {
 	s.RightOpen = !s.RightOpen
-	if s.window != nil {
-		s.window.SetRightExpanded(s.RightOpen)
-	}
+	s.Invalidate()
 }
 
 // SetRightDrawer opens the Right Companion Drawer on a specific tab (0 = 大纲, 1 = 速算与计时, 2 = 关联与诊断).
@@ -1482,21 +1480,15 @@ func (s *Shell) SetRightDrawer(open bool, toolTab int) {
 	if toolTab >= 0 && toolTab <= 2 {
 		s.RightTab = toolTab
 	}
-	if s.window != nil {
-		s.window.SetRightExpanded(open)
-	}
+	s.Invalidate()
 }
 
 // ExportPersistState captures the pane tree and UI layout for `.asterlab/workspace.json`.
 func (s *Shell) ExportPersistState() WorkspacePersistState {
-	leftCol := false
-	if s.window != nil {
-		leftCol = !s.window.LeftExpanded()
-	}
 	return WorkspacePersistState{
 		RootPane:      s.RootPane,
 		ActivePaneID:  s.ActivePaneID,
-		LeftCollapsed: leftCol,
+		LeftCollapsed: !s.LeftExpanded(),
 		RightOpen:     s.RightOpen,
 		RightTab:      s.RightTab,
 		CalendarMode:  s.CalendarMode,
