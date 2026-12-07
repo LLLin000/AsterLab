@@ -104,7 +104,7 @@ func TestGenericEditorSavesChangedInstrumentModel(t *testing.T) {
 	if !ok {
 		t.Fatal("model row not found")
 	}
-	tt.ClickAt(rect.X+240, rect.Y+rect.H/2)
+	tt.ClickAt(ui.Point{X: rect.X + 240, Y: rect.Y + rect.H/2})
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("UV-2")
 	tt.Frame()

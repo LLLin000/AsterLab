@@ -1191,9 +1191,8 @@ func rasterizeFigureSVGToPNG(svgRaw string, annotations []svgTextLabel) []byte {
 		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
-		// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Surface), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-			ui.Box().Size(float32(drawW-16), float32(drawH-16)).DrawOver(func(p *ui.Painter, r ui.Rect) {
+			ui.Box().Style(style.Width(float32(drawW-16)), style.Height(float32(drawH-16))).DrawOver(func(p *ui.Painter, r ui.Rect) {
 				sx := float64(r.W) / vbW
 				sy := float64(r.H) / vbH
 				for _, lbl := range allLabels {
@@ -1212,13 +1211,13 @@ func rasterizeFigureSVGToPNG(svgRaw string, annotations []svgTextLabel) []byte {
 					} else if lbl.Anchor == "end" {
 						px -= textW
 					}
-					p.Text(px, py-fsize*0.35, lbl.Text, fsize, tok.Text)
+					p.Text(p.ShapeText(lbl.Text, style.FontSize(fsize), 0), px, py-fsize*0.35, tok.Text)
 				}
 			}).Children(func() {
-				ui.Image(parsedSVG).Size(float32(drawW-16), float32(drawH-16))
+				ui.Image(parsedSVG).Style(style.Width(float32(drawW-16)), style.Height(float32(drawH-16)))
 			})
 		})
-	}, drawW, drawH)
+	}, float32(drawW), float32(drawH))
 	tt.SetScale(2.0)
 	tt.Frame()
 	img := tt.Image()

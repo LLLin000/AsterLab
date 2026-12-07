@@ -11,7 +11,7 @@ import (
 
 func settleMobileTester(tester *ui.Tester) {
 	tester.Frame()
-	for i := 0; i < 45 && tester.FramePending(); i++ {
+	for i := 0; i < 45 && tester.FrameRequested(); i++ {
 		tester.Advance(16 * time.Millisecond)
 		tester.Frame()
 	}
@@ -327,8 +327,8 @@ func TestMobileFootnoteBottomSheetLifecycle(t *testing.T) {
 	}, 390, 844)
 	settleMobileTester(labTester)
 	// Simulate tap onto first line of prose
-	labTester.FingerDown(80, 30)
-	labTester.FingerUp(80, 30)
+	labTester.FingerDown(ui.Point{X: 80, Y: 30})
+	labTester.FingerUp(ui.Point{X: 80, Y: 30})
 	settleMobileTester(labTester)
 	for _, ent := range labView.liveEditors {
 		if ent != nil && ent.state != nil && ent.state.ReadOnly && ent.state.Theme != nil {
@@ -414,6 +414,7 @@ func TestMobilePickerSheetsAndTouchHeights(t *testing.T) {
 
 	// Search filter narrows items
 	v.mobilePickerQuery = "孔板"
+	v.Invalidate()
 	settleMobileTester(tester)
 	if tester.HasText("计时器") || !tester.HasText("96 孔板") {
 		t.Fatalf("expected search filter to show only 96 孔板, texts=%v", tester.Texts())
@@ -576,7 +577,7 @@ title: 实验模式手势测试
 	if toggledCheck != "c1" || !toggledVal || !v.CheckedItems["c1"] {
 		t.Fatalf("expected c1 checked via swipe, got (%q, %v, checkedItems=%v)", toggledCheck, toggledVal, v.CheckedItems)
 	}
-	if !v.isSwipeFlashActive(nil, "chk-flash:chk-blk-1:c1") {
+	if !v.isSwipeFlashActive("chk-flash:chk-blk-1:c1") {
 		t.Fatalf("expected green swipe flash active right after swipe-done")
 	}
 
@@ -601,8 +602,8 @@ title: 实验模式手势测试
 	tester.Frame()
 	cx := chkRect.X + chkRect.W*0.5
 	cy := chkRect.Y + chkRect.H*0.5
-	tester.FingerDown(cx, cy)
-	tester.FingerMove(cx+110, cy)
-	tester.FingerUp(cx+110, cy)
+	tester.FingerDown(ui.Point{X: cx, Y: cy})
+	tester.FingerMove(ui.Point{X: cx + 110, Y: cy})
+	tester.FingerUp(ui.Point{X: cx + 110, Y: cy})
 	tester.Frame()
 }

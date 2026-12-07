@@ -122,12 +122,6 @@ func (v *View) RenderFloatingToolbar(locked bool) {
 		borderCol = tok.Border
 	}
 
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(bgCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(borderCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Shadow(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Shadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	bar := ui.Row().Key("doc-floating-toolbar").
 		Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4)), s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), s.Radius(float32(tok.PanelRadius)), s.Background(bgCol), s.BorderWidth(1), s.BorderColor(borderCol), s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: float32(tok.Spacing8), Spread: 0, Color: tok.ShadowAmbient}))
 
@@ -178,9 +172,6 @@ func (v *View) RenderFloatingToolbar(locked bool) {
 		})
 
 		// 1px vertical hairline divider between Markdown formatting and Component Inserter
-		// TODO(mygo 1.0): .Height(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Margin(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Margin(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Background(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(s.Width(1), s.Height(float32(tok.Spacing16)), s.Margin(0, float32(tok.Spacing4)), s.Background(tok.Border))
 
 		// Group B: Single unified component inserter button -> summons the exact same `/` Slash popup

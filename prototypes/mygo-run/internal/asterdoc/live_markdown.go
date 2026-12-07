@@ -300,7 +300,7 @@ func computeLivePreviewDecorationsFull(
 			}
 			styles = append(styles, editor.LineStyle{
 				Line:       lineIdx,
-				Font:       ui.Font{Family: fontFamily, Size: fSize, Weight: weight},
+				Font:       editor.Font{Family: fontFamily, Size: fSize, Weight: weight},
 				LineHeight: lh,
 			})
 			if !isActive {
@@ -421,7 +421,7 @@ func computeLivePreviewDecorationsFull(
 				mathW := max(estimateChipWidth(pretty, float32(tok.TextBody)+1)+float32(tok.Spacing24), float32(tok.Spacing48)*4)
 				styles = append(styles, editor.LineStyle{
 					Line:       lineIdx,
-					Font:       ui.Font{Family: fontFamily, Size: float32(tok.TextBody) + 2, Weight: 500},
+					Font:       editor.Font{Family: fontFamily, Size: float32(tok.TextBody) + 2, Weight: 500},
 					LineHeight: 1.9,
 				})
 				repls = append(repls, editor.Replacement{
@@ -460,7 +460,7 @@ func computeLivePreviewDecorationsFull(
 			if !isActive {
 				styles = append(styles, editor.LineStyle{
 					Line:       lineIdx,
-					Font:       ui.Font{Family: fontFamily, Size: 1},
+					Font:       editor.Font{Family: fontFamily, Size: 1},
 					LineHeight: 0.01,
 				})
 				repls = append(repls, editor.Replacement{
@@ -476,7 +476,7 @@ func computeLivePreviewDecorationsFull(
 			if !isActive {
 				styles = append(styles, editor.LineStyle{
 					Line:       lineIdx,
-					Font:       ui.Font{Family: fontFamily, Size: 1},
+					Font:       editor.Font{Family: fontFamily, Size: 1},
 					LineHeight: 0.01,
 				})
 				repls = append(repls, editor.Replacement{
@@ -530,7 +530,7 @@ func computeLivePreviewDecorationsFull(
 			}
 			styles = append(styles, editor.LineStyle{
 				Line:       lineIdx,
-				Font:       ui.Font{Family: fontFamily, Size: fSize, Weight: 700},
+				Font:       editor.Font{Family: fontFamily, Size: fSize, Weight: 700},
 				LineHeight: lh,
 			})
 			if !isActive {
@@ -647,7 +647,7 @@ func computeLivePreviewDecorationsFull(
 				if activeCalloutFolded {
 					styles = append(styles, editor.LineStyle{
 						Line:       lineIdx,
-						Font:       ui.Font{Family: fontFamily, Size: 1},
+						Font:       editor.Font{Family: fontFamily, Size: 1},
 						LineHeight: 0.01,
 					})
 					repls = append(repls, editor.Replacement{
@@ -1212,7 +1212,7 @@ func computeLivePreviewDecorationsFull(
 												style.Radius(float32(tok.PanelRadius)),
 												style.Shadow(style.BoxShadow{X: 0, Y: float32(tok.Spacing8), Blur: float32(tok.Spacing24), Spread: 0, Color: tok.Text.Alpha(0.14)}),
 											)
-											fnHooks.renderPop(tok, entry, fnHooks.editable)
+											fnHooks.renderPop(ui.Current(), tok, entry, fnHooks.editable)
 										})
 									}
 								})
@@ -1655,11 +1655,11 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	st.Placeholder = placeholder
 	// Mobile native edit-menu commands & strict ModeLab single-tap shield (zero focus/caret on single tap,
 	// while long-press Clicks>=2 still selects a word for native iOS Copy / Select All).
-	st.OnInput = func(ev ui.InputEvent) bool {
-		if readOnly && v.MobileCompact && ev.Kind == ui.InputPointerDown && ev.Clicks == 1 {
+	st.OnInput = func(ev editor.InputEvent) bool {
+		if readOnly && v.MobileCompact && ev.Kind == editor.InputPointerDown && ev.Clicks == 1 {
 			return true
 		}
-		if !readOnly && ev.Kind == ui.InputCommand {
+		if !readOnly && ev.Kind == editor.InputCommand {
 			switch ev.Text {
 			case "formatBold":
 				v.lastFocusedLiveKey = key
@@ -1691,7 +1691,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	if t != nil && t.Font != "" {
 		fontFamily = t.Font
 	}
-	st.Font = ui.Font{Family: fontFamily, Size: float32(tok.TextBody)}
+	st.Font = editor.Font{Family: fontFamily, Size: float32(tok.TextBody)}
 	st.LineHeight = 1.56
 
 	// Unified Hover Card for inline `{@...}` scientific relations AND instant real Alt+Hover NL->Module preview
@@ -1831,8 +1831,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			overCard:    v.nlHover != nil && v.nlHover.overCard,
 			jevReady:    jevReady,
 		}
-		// TODO(mygo 1.0): c.Invalidate is gone: change a signal, and what reads it updates (from a goroutine, in c.Post)
-		c.Invalidate()
+		v.invalidate()
 		return true
 	}
 
@@ -1866,15 +1865,8 @@ func (v *View) renderLiveMarkdownSegmentFull(
 						v.pillHoveredFNID = fid
 						fnCopy := *fn
 						st.ShowHover(m[0], m[1], "", func() {
-							// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .MaxWidth(float32(tok.Spacing48) * 6) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MaxWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Column().Style(style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.MaxWidth(float32(tok.Spacing48)*6), style.Gap(float32(tok.Spacing4))).Children(func() {
-								// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Textf("批注 %d", fnCopy.Number).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
-								// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Text(firstNonEmpty(strings.TrimSpace(fnCopy.Body), "暂无批注内容")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
 							})
 						})
@@ -2107,7 +2099,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					}
 				}
 			},
-			renderPop: func(htok theme.Tokens, fn FootnoteEntry, ed bool) {
+			renderPop: func(_ *ui.Context, htok theme.Tokens, fn FootnoteEntry, ed bool) {
 				v.renderFootnotePopoverContent(htok, fn, ed)
 			},
 		}
@@ -2372,7 +2364,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 								style.Background(tok.AccentSoftBg.Alpha(0.72)),
 								style.BorderWidth(1),
 								style.BorderColor(tok.Accent.Alpha(0.28)),
-								style.Hover(style.Background(tok.AccentSoftBg), style.Border(1, tok.Accent.Alpha(0.55))),
+								style.Hover(style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.55))),
 							).
 							Label("转为" + chipLbl + "组件")
 						sparkBtn.Children(func() {
@@ -2408,24 +2400,27 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		}
 
 		// Formatting hotkeys (Ctrl+B bold, Ctrl+I italic) directly inside Live Preview
-		if !readOnly && focused {
-			if edEl.Shortcut(ui.Cmd, ui.KeyB) {
+		if !readOnly {
+			edEl.OnShortcut(ui.Cmd, ui.KeyB, func() {
 				v.lastFocusedLiveKey = key
 				v.applyMarkdownInlineWrap("**", "**")
-			}
-			if edEl.Shortcut(ui.Cmd, ui.KeyI) {
+			})
+			edEl.OnShortcut(ui.Cmd, ui.KeyI, func() {
 				v.lastFocusedLiveKey = key
 				v.applyMarkdownInlineWrap("*", "*")
-			}
-			if edEl.Shortcut(ui.Cmd|ui.Shift, ui.KeyM) {
+			})
+			edEl.OnShortcut(ui.Cmd|ui.Shift, ui.KeyM, func() {
 				v.lastFocusedLiveKey = key
 				v.InsertFootnoteAtActiveCursor()
-			}
-			if edEl.Shortcut(ui.Alt, ui.KeyEnter) {
+			})
+			edEl.OnShortcut(ui.Alt, ui.KeyEnter, func() {
 				activateNLHoverForLine(st.Buffer.String(), st.Cursor(), true)
-			}
+			})
 			// If user pressed Esc to cancel a toolbar-injected lone `/`, cleanly strip it AND close the popup in 1 Esc
-			if entry.toolbarSlashActive && edEl.Shortcut(0, ui.KeyEscape) {
+			edEl.OnKey(func(ev ui.KeyEvent) bool {
+				if !entry.toolbarSlashActive || ev.Key != ui.KeyEscape || ev.Mods != 0 {
+					return false
+				}
 				raw := st.Buffer.String()
 				s := entry.toolbarSlashStart
 				e := s + entry.toolbarSlashLen
@@ -2443,7 +2438,8 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				entry.toolbarSlashLen = 0
 				entry.dismissedSlashVer = st.Buffer.Version()
 				st.ShowCompletions(-1, nil)
-			}
+				return true
+			})
 		}
 
 		// Handle deferred focus relay & single-`+` toolbar Slash trigger
@@ -2529,32 +2525,19 @@ func (v *View) renderMobileInlineFootnotes(tok theme.Tokens, key, curBuf string,
 		inner := ui.Row().Key("mb-fn-card:"+key+":"+fn.ID).Style(style.Width(style.Fill), style.Margin(float32(tok.Spacing4), 0, float32(tok.Spacing4), 0), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.Overflow(style.Clip), theme.MobileInlineAccordionTransition())
 
 		inner.Children(func() {
-			// TODO(mygo 1.0): .Background(tok.Accent.Alpha(0.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(style.Width(2), style.Height(style.Fill), style.Background(tok.Accent.Alpha(0.75)))
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Gap(float32(tok.Spacing4))).Children(func() {
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(float32(tok.Spacing8))).Children(func() {
-					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Textf("%d", fn.Number).
 						Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.NoShrink(true))
-					// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(firstNonEmpty(strings.TrimSpace(fn.Body), "暂无批注内容")).
 						Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 				})
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
-					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if !v.ReadOnly && v.Can(PermDocumentEdit) {
-						// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						editBtn := ui.ButtonBase().Key("mb-fn-edit:"+key+":"+fn.ID).
 							Style(style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)), style.Align(style.Center), style.Justify(style.Center)).Label("编辑批注")
 						editBtn.Children(func() {
-							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Text("编辑").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
 						})
 						editBtn.OnClick(func() {
@@ -2562,15 +2545,11 @@ func (v *View) renderMobileInlineFootnotes(tok theme.Tokens, key, curBuf string,
 							mygo.Haptics.Selection()
 						})
 					}
-					// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					foldBtn := ui.ButtonBase().Key("mb-fn-fold:"+key+":"+fn.ID).
 						Style(style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)), style.Align(style.Center), style.Justify(style.Center)).Label("收起批注")
 					foldBtn.Children(func() {
-						// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text("收起").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 					})
-					// TODO(mygo 1.0): this handler changes v.mobileExpandedFootnotes[fn.ID], which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 					foldBtn.OnClick(func() {
 						v.mobileExpandedFootnotes[fn.ID] = false
 						mygo.Haptics.Light()
@@ -2840,11 +2819,6 @@ func (v *View) renderStyledCompletionMenu(panel ui.Element, m *editor.Completion
 // instantaneously without reading paragraphs.
 func renderSlashVisualPreview(tok theme.Tokens, it editor.Completion) {
 	slash := strings.TrimSpace(it.Detail)
-	// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 3.2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Height(float32(tok.Spacing48) * 2.0) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tok.Border.Alpha(0.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	box := ui.Box().Key("slash-prev:"+slash).
 		Style(style.Width(float32(tok.Spacing48)*3.2), style.Height(float32(tok.Spacing48)*2.0), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.75)))
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -3266,15 +3240,9 @@ func (v *View) renderRelationHoverContent(tok theme.Tokens, rr ResolvedRelation)
 	idxMap := plateGroupPaletteMap(v.Doc, nil)
 	allRels := ResolveRelations(v.Doc)
 
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .MaxWidth(float32(tok.Spacing48) * 7) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MaxWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Gap(float32(tok.Spacing8)), style.MaxWidth(float32(tok.Spacing48)*7)).Children(func() {
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Icon(lucide.Link2()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(filepath.Base(rr.Asset)).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
 			if rr.Timepoint != "" {
 				components.Badge(rr.Timepoint)
@@ -3285,14 +3253,8 @@ func (v *View) renderRelationHoverContent(tok theme.Tokens, rr ResolvedRelation)
 		})
 		for _, tc := range rr.Contexts {
 			tc := tc
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.Gap(float32(tok.Spacing4))).Children(func() {
 				if !tc.Valid {
-					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tok.Warning) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(tc.Diagnostic).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Warning))
 					return
 				}
@@ -3300,11 +3262,8 @@ func (v *View) renderRelationHoverContent(tok theme.Tokens, rr ResolvedRelation)
 				if tc.SubTarget != "" {
 					title += " · 孔 " + tc.SubTarget
 				}
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					if tc.GroupID != "" {
-						// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Background(plateui.GroupColorIndexed(tc.GroupID, idxMap, dark)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Box().
 							Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(plateui.GroupColorIndexed(tc.GroupID, idxMap, dark)))
 					}
@@ -3325,22 +3284,16 @@ func (v *View) renderRelationHoverContent(tok theme.Tokens, rr ResolvedRelation)
 					details = append(details, k+"="+val)
 				}
 				if len(details) > 0 {
-					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(strings.Join(details, " · ")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 				}
 				if tc.SubTarget != "" {
 					siblings := RelationsForTarget(allRels, tc.ObjectID, tc.SubTarget)
-					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Textf("该孔已关联 %d 条实验图像/附件记录", len(siblings)).
 						Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
 				}
 			})
 		}
 		if rr.Note != "" {
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("备注: "+rr.Note).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 		}
 	})
@@ -3376,6 +3329,7 @@ func (v *View) openMobilePickerAt(targetKey, mode string, replaceStart, replaceE
 	if v.MobileCompact {
 		mygo.Haptics.Selection()
 	}
+	v.invalidate()
 }
 
 func (v *View) renderMobilePickerSheet(tok theme.Tokens) {
@@ -3398,7 +3352,7 @@ func (v *View) renderMobilePickerSheet(tok theme.Tokens) {
 	querySig := stringSignalFromPtr(v, "mb-picker-query", &v.mobilePickerQuery)
 	mobile.Sheet(openSig, mobile.SheetOptions{
 		Detents:    []float32{0.62, 0.92},
-		Background: &tok.Surface,
+		Background: tok.Surface,
 		Label:      title,
 	}, func() {
 		ui.Column().Key("mb-picker-sheet:"+v.mobilePickerMode).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing16), float32(tok.Spacing16), float32(tok.Spacing16)), style.Gap(float32(tok.Spacing12))).Children(func() {
@@ -3424,9 +3378,8 @@ func (v *View) renderMobilePickerSheet(tok theme.Tokens) {
 
 			ui.Row().Style(style.Width(style.Fill), style.MinHeight(float32(tok.Spacing48)), style.Padding(0, float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Icon(lucide.Search()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
-				ui.TextInputBase(querySig).
-					Style(style.Width(style.Fill), style.Grow(1), style.MinWidth(0), style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text)).
-					Placeholder(searchPh).Keyboard(ui.KeyboardSearch)
+				tiQ := ui.TextInputBase(querySig).Placeholder(searchPh).Keyboard(ui.KeyboardSearch)
+				tiQ.Style(style.Width(style.Fill), style.Grow(1), style.MinWidth(0), style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
 			})
 
 			ui.ScrollView().Key("mb-pk-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
@@ -3454,7 +3407,7 @@ func (v *View) renderMobilePickerSheet(tok theme.Tokens) {
 										style.Background(tok.Elevated),
 										style.BorderWidth(1),
 										style.BorderColor(tok.Border.Alpha(0.65)),
-										style.Pressed(style.Background(tok.AccentSoftBg), style.Border(1, tok.Accent.Alpha(0.45))),
+										style.Pressed(style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.45))),
 									).
 									Label(si.Label)
 								row.Children(func() {
@@ -3511,7 +3464,7 @@ func (v *View) renderMobilePickerSheet(tok theme.Tokens) {
 									style.Background(tok.Elevated),
 									style.BorderWidth(1),
 									style.BorderColor(tok.Border.Alpha(0.65)),
-									style.Pressed(style.Background(tok.AccentSoftBg), style.Border(1, tok.Accent.Alpha(0.45))),
+									style.Pressed(style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.45))),
 								).
 								Label(it.Label)
 							row.Children(func() {

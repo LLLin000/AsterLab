@@ -193,8 +193,6 @@ func (v *View) renderFigure(data map[string]any) {
 		return
 	}
 
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	card := ui.Column().Key("fig-card:"+moduleID).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)))
 	kit.ApplyElevation(card, tok, kit.ElevationCard)
 	openFig := v.figureOpen && v.ExpandedFigureID == moduleID
@@ -204,9 +202,7 @@ func (v *View) renderFigure(data map[string]any) {
 		v.figureOpen = true
 	}
 	card.Children(func() {
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Icon(lucide.Image()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent), style.NoShrink(true))
 				ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center)).Children(func() {
@@ -219,7 +215,6 @@ func (v *View) renderFigure(data map[string]any) {
 				})
 				components.Tooltip(zoomBtn, "放大查看示意图与文字标注")
 			})
-			// TODO(mygo 1.0): .Background(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 		})
 
@@ -231,14 +226,10 @@ func (v *View) renderFigure(data map[string]any) {
 			v.drawFigureCanvasInteractive(moduleID, src, svgRaw, annotations, maxH, 1, openLightbox)
 		})
 
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if caption != "" {
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(caption).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 		}
 
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if editableDesign {
 			openEd := v.ensureWidgetBool("fig_ed:" + moduleID)
 			openEdSig := boolSignalFromPtr(v, "fig_ed:"+moduleID, openEd)
@@ -296,7 +287,7 @@ func (v *View) renderFigure(data map[string]any) {
 	})
 	if editableDesign {
 		dragOver := ui.NewSignal(false)
-		card.Style(style.When(dragOver.Get, style.Border(2, tok.Accent))).
+		card.Style(style.When(dragOver.Get, style.BorderWidth(2), style.BorderColor(tok.Accent))).
 			OnFileDragOver(func(over bool) {
 				dragOver.Set(over)
 			}).
@@ -371,11 +362,6 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 	trimSVG := strings.TrimSpace(svgRaw)
 	isPlaceholderSVG := trimSVG == "" || (strings.HasPrefix(trimSVG, "<svg") && strings.HasSuffix(trimSVG, "></svg>") && strings.Count(trimSVG, "<") == 2)
 	hasGraphic := strings.TrimSpace(src) != "" || !isPlaceholderSVG
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	card := ui.Column().Key("live-fig:"+moduleID).Focusable().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)))
-	kit.ApplyElevation(card, tok, kit.ElevationCard)
-
 	cardHoverSig := ui.NewSignal(false)
 	dragOverSig := ui.NewSignal(false)
 	card := ui.Column().Key("live-fig:"+moduleID).Focusable().
@@ -383,7 +369,7 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 			style.Width(style.Fill),
 			style.Gap(float32(tok.Spacing8)),
 			style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)),
-			style.When(dragOverSig.Get, style.Border(2, tok.Accent)),
+			style.When(dragOverSig.Get, style.BorderWidth(2), style.BorderColor(tok.Accent)),
 		).
 		OnHover(func(in bool) { cardHoverSig.Set(in) })
 	kit.ApplyElevation(card, tok, kit.ElevationCard)
@@ -662,20 +648,12 @@ func renderResponsiveLightboxPage(
 				})
 				ui.Text(title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 			})
-			// TODO(mygo 1.0): .Background(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if toolbar != nil {
-				// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Padding(t.Space(2), t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe), style.Align(style.Center), style.Gap(t.Space(2)), style.Background(tok.Elevated)).Children(toolbar)
-				// TODO(mygo 1.0): .Background(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 			}
 			ui.ScrollView().Key("mb-lb-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
-				// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Gap(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3), t.Space(4)+rightSafe, t.Space(6)+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(3))).Children(func() {
 					if body != nil {
 						body(maxH)
@@ -819,6 +797,7 @@ func (v *View) renderDarkroomFigureLightbox(tok theme.Tokens, opts figureLightbo
 		OnClose: func() {
 			v.figureOpen = false
 			v.FigureZoom = 1
+			v.invalidate()
 		},
 	}
 
@@ -868,24 +847,13 @@ func (v *View) drawDarkroomFigureStage(src, svgRaw string, annotations []svgText
 			drawH = float32(vbH/vbW) * drawW
 		}
 		parsedSVG, err := v.cachedSVG(svgRaw)
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if err != nil {
-			// TODO(mygo 1.0): .Padding(float32(dtok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(float32(dtok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(dtok.DarkroomSurface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(dtok.Danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Padding(float32(dtok.Spacing8), float32(dtok.Spacing12)), style.Radius(float32(dtok.ControlRadius)), style.Background(dtok.DarkroomSurface), style.BorderWidth(1), style.BorderColor(dtok.Danger)).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(dtok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(dtok.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("SVG 解析失败："+err.Error()).Style(style.FontSize(float32(dtok.TextMeta)), style.TextColor(dtok.DangerText))
 			})
 			return
 		}
 		frameRad := float32(dtok.PanelRadius)
-		// TODO(mygo 1.0): .Padding(float32(dtok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Radius(frameRad) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Background(dtok.DarkroomSurface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Border(dtok.DarkroomBorder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		frame := ui.Row().Style(style.Justify(style.Center), style.Padding(float32(dtok.Spacing16)), style.Radius(frameRad), style.Background(dtok.DarkroomSurface), style.BorderWidth(1), style.BorderColor(dtok.DarkroomBorder), style.Overflow(style.Clip))
 		applyDarkSpecularRim(frame, dtok, frameRad)
 		frame.Children(func() {
@@ -900,20 +868,12 @@ func (v *View) drawDarkroomFigureStage(src, svgRaw string, annotations []svgText
 
 	if imgSrc != nil {
 		frameRad := float32(dtok.ControlRadius)
-		// TODO(mygo 1.0): .Radius(frameRad) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Radius(frameRad), style.Overflow(style.Clip)).Children(func() {
-			// TODO(mygo 1.0): .Radius(frameRad) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Image(imgSrc).Fit(ui.Contain).Style(style.Width(maxW*zoom), style.Height(baseH*zoom), style.Radius(frameRad))
+			ui.Image(func() ui.ImageSource { return imgSrc }).Fit(ui.Contain).Style(style.Width(maxW*zoom), style.Height(baseH*zoom), style.Radius(frameRad))
 		})
 		return
 	}
 
-	// TODO(mygo 1.0): .Width(min(maxW, float32(dtok.Spacing48)*7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Padding(float32(dtok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Radius(float32(dtok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(dtok.DarkroomSurface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(dtok.DarkroomBorder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(float32(dtok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(min(maxW, float32(dtok.Spacing48)*7)), style.Padding(float32(dtok.Spacing16)), style.Radius(float32(dtok.PanelRadius)), style.Background(dtok.DarkroomSurface), style.BorderWidth(1), style.BorderColor(dtok.DarkroomBorder), style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(dtok.Spacing8))).Children(func() {
 		ui.Icon(lucide.Image()).Style(style.Width(float32(dtok.IconLg)), style.Height(float32(dtok.IconLg)), style.TextColor(dtok.DarkroomMuted))
 		dispSrc := formatFigureDisplayName(v, firstNonEmpty(filepath.Base(src), src))
@@ -1029,7 +989,7 @@ func (v *View) paintSVGLabels(p *ui.Painter, r ui.Rect, tok theme.Tokens, vbX, v
 				}
 			}
 		}
-		p.Text(px, py-topOffset, lbl.Text, fsize, col)
+		p.Text(p.ShapeText(lbl.Text, style.FontSize(fsize), 0), px, py-topOffset, col)
 	}
 }
 
@@ -1070,15 +1030,8 @@ func (v *View) drawFigureCanvasInteractive(moduleID, src, svgRaw string, annotat
 			drawH = float32(vbH/vbW) * drawW
 		}
 		parsedSVG, err := v.cachedSVG(svgRaw)
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if err != nil {
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(frameRad) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Danger.Alpha(.08)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(tok.Danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(frameRad), style.Background(tok.Danger.Alpha(.08)), style.BorderWidth(1), style.BorderColor(tok.Danger)).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.Danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("SVG 解析失败："+err.Error()).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Danger))
 			})
 			return
@@ -1101,7 +1054,7 @@ func (v *View) drawFigureCanvasInteractive(moduleID, src, svgRaw string, annotat
 					style.BorderWidth(1),
 					style.BorderColor(tok.BorderSubtle),
 					style.Overflow(style.Clip),
-					style.Hover(style.Border(1, tok.Border)),
+					style.Hover(style.BorderWidth(1), style.BorderColor(tok.Border)),
 				).
 				Label("预览大图")
 			applyDarkSpecularRim(svgFrame, tok, frameRad)
@@ -1131,7 +1084,7 @@ func (v *View) drawFigureCanvasInteractive(moduleID, src, svgRaw string, annotat
 			return
 		}
 		renderImg := func(hovSig, prsSig *ui.Signal[bool]) {
-			imgEl := ui.Image(imgSrc).Style(style.Height(maxH*zoom), style.Radius(imgRad))
+			imgEl := ui.Image(func() ui.ImageSource { return imgSrc }).Style(style.Height(maxH*zoom), style.Radius(imgRad))
 			if zoom <= 1 {
 				imgEl.Style(style.MaxWidth(maxInlineW))
 			}
@@ -1157,17 +1110,16 @@ func (v *View) drawFigureCanvasInteractive(moduleID, src, svgRaw string, annotat
 					style.BorderWidth(1),
 					style.BorderColor(tok.BorderSubtle),
 					style.Overflow(style.Clip),
-					style.Hover(style.Border(1, tok.Border)),
+					style.Hover(style.BorderWidth(1), style.BorderColor(tok.Border)),
 				).
 				Label("预览大图").
 				OnHover(func(in bool) { hovSig.Set(in) }).
-				OnPointer(func(ev ui.PointerEvent) bool {
-					if ev.Kind == ui.PointerDown {
+				OnPointer(func(ev ui.PointerEvent) {
+					if ev.Kind == ui.PointerPress {
 						prsSig.Set(true)
-					} else if ev.Kind == ui.PointerUp || ev.Kind == ui.PointerCancel {
+					} else if ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel {
 						prsSig.Set(false)
 					}
-					return false
 				})
 			applyDarkSpecularRim(imgBtn, tok, frameRad)
 			imgBtn.Children(func() {

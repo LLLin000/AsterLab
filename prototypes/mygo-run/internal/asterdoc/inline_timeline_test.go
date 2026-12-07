@@ -238,7 +238,7 @@ func TestRelativeTimelineAndBackwardsSolver(t *testing.T) {
 			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
 			view.Render()
-		}, tc.w, tc.h)
+		}, float32(tc.w), float32(tc.h))
 		tt.Frame()
 		texts := strings.Join(tt.Texts(), "\n")
 		for _, want := range []string{"相对时间轴 · 倒推排班", "智能避夜", "2 h 黏附", "48 h 成膜"} {
@@ -449,7 +449,7 @@ func TestVisualHierarchyHardening(t *testing.T) {
 			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
 			view.Render()
-		}, tc.w, tc.h)
+		}, float32(tc.w), float32(tc.h))
 		tt.Frame()
 		texts := strings.Join(tt.Texts(), "\n")
 		for _, want := range []string{"1 mL", "37 °C", "3 mL", "1.5 mL", "HAMA + Van", "08:00:00"} {

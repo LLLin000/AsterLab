@@ -199,7 +199,7 @@ rows:
 	if !ok {
 		t.Fatalf("expected table title 活力测定 in view")
 	}
-	tt.RightClickAt(hdrRect.X+10, hdrRect.Y+hdrRect.H/2)
+	tt.RightClickAt(ui.Point{X: hdrRect.X + 10, Y: hdrRect.Y + hdrRect.H/2})
 	tt.Advance(180 * time.Millisecond)
 	tt.Frame()
 	if tt.HasText("导出本表 Tidy CSV…") {

@@ -66,7 +66,7 @@ func TestGroupTableFactorMatrixRenderAndExport(t *testing.T) {
 			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
 			view.Render()
-		}, tc.w, tc.h)
+		}, float32(tc.w), float32(tc.h))
 		tt.Frame()
 		texts := strings.Join(tt.Texts(), "\n")
 		for _, want := range []string{"HAMA", "Van", "Lys", "50 ug/mL", "1 mg/mL", "质控与校准（3）"} {

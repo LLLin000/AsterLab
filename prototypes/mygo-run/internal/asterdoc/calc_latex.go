@@ -111,11 +111,8 @@ func RenderMathNode(tok theme.Tokens, node MathNode, baseSize float32, textColor
 	case MathIdent:
 		if x.Sub != "" {
 			ui.Row().Style(style.Align(style.End), style.Gap(1)).Children(func() {
-				// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(x.Display).Style(style.FontSize(baseSize), style.Italic(true), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
 				ui.Box().Style(style.Padding(0, 0, 0, 0)).Children(func() {
-					// TODO(mygo 1.0): .FontSize(maxFloat32(10, baseSize*0.66)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tok.Accent.Alpha(0.88)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(x.Sub).Style(style.FontSize(maxFloat32(10, baseSize*0.66)), style.FontWeight(style.Bold), style.TextColor(tok.Accent.Alpha(0.88)), style.SingleLine(true))
 				})
 			})
@@ -146,10 +143,8 @@ func RenderMathNode(tok theme.Tokens, node MathNode, baseSize float32, textColor
 		})
 	case MathParen:
 		ui.Row().Style(style.Align(style.Center), style.Gap(2)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("(").Style(style.FontSize(baseSize*1.08), style.TextColor(tok.TextMuted), style.SingleLine(true))
 			RenderMathNode(tok, x.Inner, baseSize, textColor)
-			// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(")").Style(style.FontSize(baseSize*1.08), style.TextColor(tok.TextMuted), style.SingleLine(true))
 		})
 	case MathBinOp:
@@ -166,24 +161,18 @@ func RenderMathNode(tok theme.Tokens, node MathNode, baseSize float32, textColor
 		case "-":
 			opSym = "−"
 		}
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing4) * 1.2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)*1.2)).Children(func() {
 			RenderMathNode(tok, x.Left, baseSize, textColor)
-			// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(opSym).Style(style.FontSize(baseSize), style.TextColor(tok.TextMuted), style.SingleLine(true))
 			RenderMathNode(tok, x.Right, baseSize, textColor)
 		})
 	case MathFrac:
 		subSz := maxFloat32(11, baseSize*0.86)
-		// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(style.Align(style.Center), style.Gap(2), style.Padding(0, float32(tok.Spacing4))).Children(func() {
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Align(style.Center), style.Padding(0, float32(tok.Spacing4))).Children(func() {
 				RenderMathNode(tok, x.Num, subSz, textColor)
 			})
-			// TODO(mygo 1.0): .Background(textColor.Alpha(0.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(style.Width(style.Fill), style.Height(1.5), style.Background(textColor.Alpha(0.75)))
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Align(style.Center), style.Padding(0, float32(tok.Spacing4))).Children(func() {
 				RenderMathNode(tok, x.Den, subSz, textColor)
 			})
@@ -204,9 +193,7 @@ func RenderMathNode(tok theme.Tokens, node MathNode, baseSize float32, textColor
 		ui.Row().Style(style.Align(style.Center), style.Gap(1)).Children(func() {
 			ui.Text("√").Style(style.FontSize(baseSize*1.15), style.TextColor(textColor), style.SingleLine(true))
 			ui.Column().Style(style.Align(style.Start), style.Gap(1)).Children(func() {
-				// TODO(mygo 1.0): .Background(textColor.Alpha(0.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(style.Width(style.Fill), style.Height(1.25), style.Background(textColor.Alpha(0.75)))
-				// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Padding(0, float32(tok.Spacing4)*0.5), style.Align(style.Center)).Children(func() {
 					RenderMathNode(tok, x.Arg, baseSize*0.95, textColor)
 				})
