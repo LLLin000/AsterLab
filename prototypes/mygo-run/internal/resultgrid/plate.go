@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/internal/uikit/kit"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 
 	"github.com/egoist/mygo/style"
@@ -21,6 +22,16 @@ import (
 // column headers around a square well matrix, a single selected well with a
 // numeric editor, a status legend, and recorded/missing counts in the header.
 func PlateView(g *Grid) {
+	if g == nil || g.Rows() == 0 || g.Columns() == 0 {
+		return
+	}
+	host, pool := g.ensureUI()
+	host.Render(func() {
+		renderPlateView(g, pool)
+	})
+}
+
+func renderPlateView(g *Grid, pool *kit.SignalPool) {
 	c := ui.Current()
 	if g == nil || g.Rows() == 0 || g.Columns() == 0 {
 		return
@@ -109,10 +120,11 @@ func PlateView(g *Grid) {
 					if err != nil {
 						setGridError(g, err)
 					}
+					g.invalidate()
 				})
-				// TODO(mygo 1.0): this handler changes g.Preview, g.ConfirmOverwrite, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 				ui.Button("取消").OnClick(func() {
 					g.Preview, g.ConfirmOverwrite = nil, false
+					g.invalidate()
 				})
 			})
 		}
@@ -128,7 +140,7 @@ func PlateView(g *Grid) {
 			drawPlate(g, t, tokens)
 		}
 
-		selectedEditor(g, t, tokens, field)
+		selectedEditor(g, pool, t, tokens, field)
 	})
 }
 
@@ -197,6 +209,7 @@ func drawRack(g *Grid, t *ui.Theme, tokens theme.Tokens) {
 				if err := g.SelectCell(r, col); err != nil {
 					setGridError(g, err)
 				}
+				g.invalidate()
 				return
 			}
 		},
@@ -259,7 +272,7 @@ func legendRow(g *Grid, t *ui.Theme, tokens theme.Tokens) {
 func legendItem(color style.Color, label string, t *ui.Theme) {
 	ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
 		// TODO(mygo 1.0): .Border(t.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Box().Size(8, 8).Style(style.Radius(4), style.Background(color), style.BorderWidth(1), style.BorderColor(t.Border))
+		ui.Box().Style(style.Width(8), style.Height(8), style.Radius(4), style.Background(color), style.BorderWidth(1), style.BorderColor(t.Border))
 		// TODO(mygo 1.0): .FontSize(t.Rem(.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(label).Style(style.FontSize(t.Rem(.7)), style.TextColor(t.TextMuted))
@@ -277,8 +290,7 @@ func drawPlate(g *Grid, t *ui.Theme, tokens theme.Tokens) {
 		labelH  = float32(18)
 		bottom  = float32(6)
 	)
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-	windowW, _ := c.Size()
+	windowW := c.Size().Peek().Width
 	rail := float32(272)
 	if windowW > 0 && windowW < 1200 {
 		rail = 240
@@ -300,7 +312,10 @@ func drawPlate(g *Grid, t *ui.Theme, tokens theme.Tokens) {
 	var hoverRow, hoverCol = -1, -1
 	hitZone, hitRow, hitCol := "", 0, 0
 
-	plate := ui.Box().Size(plateW, height).Draw(func(p *ui.Painter, r ui.Rect) {
+	drawPlateText := func(p *ui.Painter, x, y float32, str string, sz float32, col style.Color) {
+		p.Text(p.ShapeText(str, style.FontSize(sz), 0), x, y, col)
+	}
+	plate := ui.Box().Style(style.Width(plateW), style.Height(height)).Draw(func(p *ui.Painter, r ui.Rect) {
 		x0 := r.X + labelW
 		y0 := r.Y + labelH
 
@@ -319,7 +334,7 @@ func drawPlate(g *Grid, t *ui.Theme, tokens theme.Tokens) {
 				color = t.Accent
 				p.Fill(ui.Rect{X: x + 3, Y: r.Y + labelH - 4, W: cell - 6, H: 2}, t.Accent, 1)
 			}
-			p.Text(x+cell/2-textWidth(label, labelSize)/2, r.Y+labelH-7, label, labelSize, color)
+			drawPlateText(p, x+cell/2-textWidth(label, labelSize)/2, r.Y+labelH-7, label, labelSize, color)
 		}
 		for row := 0; row < rows; row++ {
 			y := y0 + float32(row)*(cell+gap)
@@ -330,7 +345,7 @@ func drawPlate(g *Grid, t *ui.Theme, tokens theme.Tokens) {
 				color = t.Accent
 				p.Fill(ui.Rect{X: r.X + labelW - 5, Y: y + 3, W: 2, H: cell - 6}, t.Accent, 1)
 			}
-			p.Text(r.X+labelW-12, y+cell/2+labelSize*.36, label, labelSize, color)
+			drawPlateText(p, r.X+labelW-12, y+cell/2+labelSize*.36, label, labelSize, color)
 		}
 
 		for row := 0; row < rows; row++ {
@@ -377,7 +392,7 @@ func drawPlate(g *Grid, t *ui.Theme, tokens theme.Tokens) {
 					if size > 12 {
 						size = 12
 					}
-					p.Text(x+cell/2-textWidth(value, size)/2, y+cell/2+size*.36,
+					drawPlateText(p, x+cell/2-textWidth(value, size)/2, y+cell/2+size*.36,
 						value, size, t.Text)
 				} else if cellData.Status == "excluded" {
 					p.Line(x+cell*.32, y+cell*.68, x+cell*.68, y+cell*.32, 1.5, tokens.WarningText)
@@ -439,24 +454,27 @@ func drawPlate(g *Grid, t *ui.Theme, tokens theme.Tokens) {
 			g.SetSelection(Selection{StartRow: 0, StartColumn: hitCol, EndRow: rows - 1, EndColumn: hitCol})
 			g.BeginEdit(0, hitCol)
 			g.Error = ""
+			g.invalidate()
 		case "row":
 			g.SetSelection(Selection{StartRow: hitRow, StartColumn: 0, EndRow: hitRow, EndColumn: cols - 1})
 			g.BeginEdit(hitRow, 0)
 			g.Error = ""
+			g.invalidate()
 		case "well":
-			// TODO(mygo 1.0): ClickModifiers is gone: in the element's .OnClick, ui.Current().Modifiers() returns the keys its click was made with
-			if plate.ClickModifiers()&ui.Shift != 0 {
+			if ui.Current().Modifiers()&ui.Shift != 0 {
 				g.SetSelection(Selection{
 					StartRow: g.Selection.StartRow, StartColumn: g.Selection.StartColumn,
 					EndRow: hitRow, EndColumn: hitCol,
 				})
 				g.BeginEdit(g.Selection.StartRow, g.Selection.StartColumn)
 				g.Error = ""
+				g.invalidate()
 				return
 			}
 			if err := g.SelectCell(hitRow, hitCol); err != nil {
 				setGridError(g, err)
 			}
+			g.invalidate()
 		}
 	})
 	plate.Focusable()
@@ -464,40 +482,43 @@ func drawPlate(g *Grid, t *ui.Theme, tokens theme.Tokens) {
 	move := func(key string, extend bool) {
 		if err := g.CommitPendingEdit(); err != nil {
 			setGridError(g, err)
+			g.invalidate()
 			return
 		}
 		g.MoveSelection(key, extend)
 		g.BeginEdit(g.Selection.StartRow, g.Selection.StartColumn)
 		g.Error = ""
+		g.invalidate()
 	}
-	// TODO(mygo 1.0): c.OnShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown; for the keys while the focus is inside an element, el.OnShortcut(mods, key, fn)
-	c.OnShortcut(0, ui.KeyLeft, func() { move("left", false) })
-	c.OnShortcut(0, ui.KeyRight, func() { move("right", false) })
-	c.OnShortcut(0, ui.KeyUp, func() { move("up", false) })
-	c.OnShortcut(0, ui.KeyDown, func() { move("down", false) })
-	c.OnShortcut(ui.Shift, ui.KeyLeft, func() { move("left", true) })
-	c.OnShortcut(ui.Shift, ui.KeyRight, func() { move("right", true) })
-	c.OnShortcut(ui.Shift, ui.KeyUp, func() { move("up", true) })
-	c.OnShortcut(ui.Shift, ui.KeyDown, func() { move("down", true) })
-	c.OnShortcut(0, ui.KeyTab, func() { move("tab", false) })
-	c.OnShortcut(0, ui.KeyEnter, func() { move("enter", false) })
-	c.OnShortcut(ui.Cmd, ui.KeyC, func() { copySelection(g) })
-	c.OnShortcut(ui.Cmd, ui.KeyV, func() { pasteClipboard(g) })
-	c.OnShortcut(0, ui.KeyDelete, func() { clearSelection(g) })
-	c.OnShortcut(0, ui.KeyBackspace, func() { clearSelection(g) })
-	c.OnShortcut(ui.Cmd, ui.KeyZ, func() {
+	ui.Shortcut(0, ui.KeyLeft, func() { move("left", false) })
+	ui.Shortcut(0, ui.KeyRight, func() { move("right", false) })
+	ui.Shortcut(0, ui.KeyUp, func() { move("up", false) })
+	ui.Shortcut(0, ui.KeyDown, func() { move("down", false) })
+	ui.Shortcut(ui.Shift, ui.KeyLeft, func() { move("left", true) })
+	ui.Shortcut(ui.Shift, ui.KeyRight, func() { move("right", true) })
+	ui.Shortcut(ui.Shift, ui.KeyUp, func() { move("up", true) })
+	ui.Shortcut(ui.Shift, ui.KeyDown, func() { move("down", true) })
+	ui.Shortcut(0, ui.KeyTab, func() { move("tab", false) })
+	ui.Shortcut(0, ui.KeyEnter, func() { move("enter", false) })
+	ui.Shortcut(ui.Cmd, ui.KeyC, func() { copySelection(g) })
+	ui.Shortcut(ui.Cmd, ui.KeyV, func() { pasteClipboard(g) })
+	ui.Shortcut(0, ui.KeyDelete, func() { clearSelection(g) })
+	ui.Shortcut(0, ui.KeyBackspace, func() { clearSelection(g) })
+	ui.Shortcut(ui.Cmd, ui.KeyZ, func() {
 		if g.Undo() {
 			g.BeginEdit(g.Selection.StartRow, g.Selection.StartColumn)
+			g.invalidate()
 		}
 	})
-	c.OnShortcut(ui.Cmd, ui.KeyY, func() {
+	ui.Shortcut(ui.Cmd, ui.KeyY, func() {
 		if g.Redo() {
 			g.BeginEdit(g.Selection.StartRow, g.Selection.StartColumn)
+			g.invalidate()
 		}
 	})
 }
 
-func selectedEditor(g *Grid, t *ui.Theme, tokens theme.Tokens, field Field) {
+func selectedEditor(g *Grid, pool *kit.SignalPool, t *ui.Theme, tokens theme.Tokens, field Field) {
 	row, col := g.Selection.StartRow, g.Selection.StartColumn
 	if !g.validCoord(row, col) {
 		row, col = 0, 0
@@ -548,18 +569,31 @@ func selectedEditor(g *Grid, t *ui.Theme, tokens theme.Tokens, field Field) {
 		// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(field.Label).Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
-		input := ui.TextInput(draft).Placeholder("—").
+		draftSig := pool.String("editDraft:"+well, draft)
+		focusSig := pool.String("focusInput", &g.FocusInput)
+		input := ui.TextInput(draftSig).Placeholder("—").
 			OnSubmit(func() {
+				*draft = draftSig.Peek()
 				if err := g.CommitEdit(); err != nil {
 					setGridError(g, err)
+					g.invalidate()
 					return
 				}
 				g.MoveSelection("enter", false)
 				g.BeginEdit(g.Selection.StartRow, g.Selection.StartColumn)
 				g.Error = ""
+				g.invalidate()
 			}).Style(style.Width(104)).
-			FocusBind(&g.FocusInput, well).
-			OnChange(func() { g.MarkEditDirty() })
+			FocusBind(focusSig, well).
+			OnChange(func() {
+				*draft = draftSig.Peek()
+				wasDirty := g.EditDirty()
+				g.MarkEditDirty()
+				g.FocusInput = well
+				if !wasDirty {
+					g.invalidate()
+				}
+			})
 
 		if well == g.FocusInput {
 			// Focus follows the selected well across a breakpoint rebuild (UX-03).
@@ -626,10 +660,10 @@ func pasteClipboard(g *Grid) {
 		setGridError(g, err)
 		return
 	}
-	// TODO(mygo 1.0): c.ReadClipboard is gone: c.Clipboard().Text() (Data for other formats)
-	if _, err := g.PasteTSV(c.ReadClipboard()); err != nil {
+	if _, err := g.PasteTSV(c.Clipboard().Text()); err != nil {
 		setGridError(g, err)
 	}
+	g.invalidate()
 }
 
 func copySelection(g *Grid) {
@@ -659,6 +693,7 @@ func clearSelection(g *Grid) {
 		_ = g.SetCell(cell)
 	}
 	g.BeginEdit(g.Selection.StartRow, g.Selection.StartColumn)
+	g.invalidate()
 }
 
 func formatWellValue(v float64) string {

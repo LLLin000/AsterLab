@@ -10,6 +10,10 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"asterlab-mygo-prototype/internal/uikit/kit"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // Schema is the serializable description of a rectangular result table.
@@ -79,6 +83,26 @@ type Grid struct {
 	editRow, editCol int
 	editDraft        string
 	editDirty        bool
+
+	hostCtx *ui.Context
+	host    *kit.ViewHost
+	pool    *kit.SignalPool
+}
+
+func (g *Grid) ensureUI() (*kit.ViewHost, *kit.SignalPool) {
+	ctx := ui.Current()
+	if g.hostCtx != ctx || g.host == nil {
+		g.hostCtx = ctx
+		g.host = &kit.ViewHost{}
+		g.pool = kit.NewSignalPool()
+	}
+	return g.host, g.pool
+}
+
+func (g *Grid) invalidate() {
+	if g != nil && g.host != nil {
+		g.host.Invalidate()
+	}
 }
 
 func New(s Schema, cells []Cell) *Grid {
@@ -110,6 +134,7 @@ func New(s Schema, cells []Cell) *Grid {
 	}
 	return g
 }
+
 // CellsDigest returns a deterministic hash of Schema.ID and all grid cells
 // so retries reuse the same OperationID only when the payload is unchanged.
 func (g *Grid) CellsDigest() string {

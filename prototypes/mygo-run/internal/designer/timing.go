@@ -10,9 +10,9 @@ import (
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/workflow"
 	"asterlab-mygo-prototype/modules/runs"
-	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"github.com/LLLin000/asterui/icons/lucide"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 // Canonical step-timing param keys. Only these keys feed the Core time
@@ -374,42 +374,40 @@ func timingInspector(d *Designer) {
 		paramVal(node.Params, TimingAnchorKey)
 	kind2, dur2, repeat2 := paramVal(node.Params, TimingKind2Key),
 		paramVal(node.Params, TimingDur2Key), paramVal(node.Params, TimingRepeat2Key)
+	pool := d.signalPool()
+	prefix := "timing:" + node.ID + ":"
 	properties("计时", func(list *propertyList) {
-		changed := false
-		selectRow(list, "计时类型", "占手计入净占手；等待/定时终点计入总跨度与并行空窗", &kind,
-			[]string{TimingHandsOn, TimingWait, TimingTimed}, &changed)
-		if changed {
-			d.setNodeParam(node.ID, TimingKindKey, kind)
-		}
-		if textRow(list, "计时时长", "单次时长，如 5m、10min、1.5h、30s；留空即未知", &dur, "例如 5m", lucide.Timer()) {
+		selectRow(list, pool, prefix+"kind1", "计时类型", "占手计入净占手；等待/定时终点计入总跨度与并行空窗", &kind,
+			[]string{TimingHandsOn, TimingWait, TimingTimed}, func() {
+				d.setNodeParam(node.ID, TimingKindKey, kind)
+			})
+		textRow(list, pool, prefix+"dur1", "计时时长", "单次时长，如 5m、10min、1.5h、30s；留空即未知", &dur, "例如 5m", lucide.Timer(), func() {
 			d.setNodeParam(node.ID, TimingDurKey, dur)
-		}
-		if textRow(list, "重复次数", "正整数；留空为 1", &repeat, "例如 3", lucide.Repeat()) {
+		})
+		textRow(list, pool, prefix+"rep1", "重复次数", "正整数；留空为 1", &repeat, "例如 3", lucide.Repeat(), func() {
 			d.setNodeParam(node.ID, TimingRepeatKey, repeat)
-		}
-		if textRow(list, "时间锚点", "可选，如 t0；周期计划必填", &anchor, "例如 t0", lucide.Anchor()) {
+		})
+		textRow(list, pool, prefix+"anchor", "时间锚点", "可选，如 t0；周期计划必填", &anchor, "例如 t0", lucide.Anchor(), func() {
 			d.setNodeParam(node.ID, TimingAnchorKey, anchor)
-		}
-		changed2 := false
-		selectRow(list, "计时类型2", "交替循环的后段；留空则只有一段", &kind2,
-			[]string{TimingHandsOn, TimingWait, TimingTimed}, &changed2)
-		if changed2 {
-			d.setNodeParam(node.ID, TimingKind2Key, kind2)
-		}
-		if textRow(list, "计时时长2", "后段单次时长，如 10m", &dur2, "例如 10m", lucide.Timer()) {
+		})
+		selectRow(list, pool, prefix+"kind2", "计时类型2", "交替循环的后段；留空则只有一段", &kind2,
+			[]string{TimingHandsOn, TimingWait, TimingTimed}, func() {
+				d.setNodeParam(node.ID, TimingKind2Key, kind2)
+			})
+		textRow(list, pool, prefix+"dur2", "计时时长2", "后段单次时长，如 10m", &dur2, "例如 10m", lucide.Timer(), func() {
 			d.setNodeParam(node.ID, TimingDur2Key, dur2)
-		}
-		if textRow(list, "重复次数2", "后段重复次数；留空为 1", &repeat2, "例如 3", lucide.Repeat()) {
+		})
+		textRow(list, pool, prefix+"rep2", "重复次数2", "后段重复次数；留空为 1", &repeat2, "例如 3", lucide.Repeat(), func() {
 			d.setNodeParam(node.ID, TimingRepeat2Key, repeat2)
-		}
+		})
 	})
 	first, second := ParseStepTiming(node.Params)
 	for _, t := range []StepTiming{first, second} {
 		if t.Err != "" {
-			components.Text(t.Err).FontSize(c.Theme().Rem(.75)).TextColor(theme.GetTokens(c.Theme()).Danger)
+			ui.Text(t.Err).Style(s.FontSize(c.Theme().Rem(.75)), s.TextColor(theme.GetTokens(c.Theme()).Danger))
 		}
 	}
 	if sum := TimingSummary(first, second); sum != "" {
-		components.Text("本步计时：" + sum).FontSize(c.Theme().Rem(.75)).TextColor(theme.GetTokens(c.Theme()).TextMuted)
+		ui.Text("本步计时："+sum).Style(s.FontSize(c.Theme().Rem(.75)), s.TextColor(theme.GetTokens(c.Theme()).TextMuted))
 	}
 }

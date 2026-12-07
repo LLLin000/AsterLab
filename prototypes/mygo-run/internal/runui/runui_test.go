@@ -320,6 +320,7 @@ func TestNotebookViewRendersStoredTimeline(t *testing.T) {
 		t.Fatalf("查看任务 did not return to the task: view=%v selected=%q", w.NotebookView, w.Selected)
 	}
 	w.NotebookView = true
+	w.invalidate()
 	var opened string
 	w.Callbacks.OpenBatch = func(batchID string) { opened = batchID }
 	tt.Frame()

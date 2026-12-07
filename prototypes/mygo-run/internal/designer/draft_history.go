@@ -175,6 +175,7 @@ func (d *Designer) UndoDraft() bool {
 	d.Dirty = true
 	d.SaveState = SaveDraft
 	d.Error = ""
+	d.invalidate()
 	return true
 }
 
@@ -193,5 +194,6 @@ func (d *Designer) RedoDraft() bool {
 	d.Dirty = true
 	d.SaveState = SaveDraft
 	d.Error = ""
+	d.invalidate()
 	return true
 }
