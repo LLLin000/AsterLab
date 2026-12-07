@@ -398,7 +398,7 @@ func (s *Shell) renderVaultLauncherDialog() {
 	})
 }
 
-func (s *Shell) renderMobileVaultLauncherPage(tok theme.Tokens, openSig, nameSig, parentSig *ui.Signal[string], seedSig *ui.Signal[bool]) {
+func (s *Shell) renderMobileVaultLauncherPage(tok theme.Tokens, openSig *ui.Signal[bool], nameSig, parentSig *ui.Signal[string], seedSig *ui.Signal[bool]) {
 	c := ui.Current()
 	t := c.Theme()
 	insets := c.SafeArea().Get()
@@ -423,7 +423,7 @@ func (s *Shell) renderMobileVaultLauncherPage(tok theme.Tokens, openSig, nameSig
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 
-		ui.ScrollView().Key("mb-vl-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
+		ui.ScrollView().Key("mb-vl-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(4), t.Space(4)+rightSafe, t.Space(8)+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(3))).Children(func() {
 				// 1. Create New Vault Card (single column, full width)
 				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.45)), style.Gap(t.Space(2))).Children(func() {

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/LLLin000/asterui/components"
 
 	"asterlab-mygo-prototype/internal/vault"
 )
@@ -110,6 +109,7 @@ func TestMobileObsidianUnderlayDrawersAndRightBottomSwitcher402x874(t *testing.T
 
 	// 1. Open Left Drawer ("tree") -> main stage shifts right revealing mb-underlay-left underneath.
 	s.MobileDrawer = "tree"
+	s.Invalidate()
 	tt.Frame()
 	advanceMobileFrames(tt, 380*time.Millisecond)
 	maybeExportVerifyPNG(t, "05_left_underlay_reveal_402x874.png", tt.Image())
@@ -134,6 +134,7 @@ func TestMobileObsidianUnderlayDrawersAndRightBottomSwitcher402x874(t *testing.T
 
 	// Re-open left drawer and verify tapping mb-stage-veil closes it too.
 	s.MobileDrawer = "tree"
+	s.Invalidate()
 	tt.Frame()
 	advanceMobileFrames(tt, 360*time.Millisecond)
 	if err := tt.Click("关闭侧边栏"); err != nil {
@@ -146,6 +147,7 @@ func TestMobileObsidianUnderlayDrawersAndRightBottomSwitcher402x874(t *testing.T
 
 	// 2. Open Right Drawer ("outline") -> main stage shifts left revealing mb-underlay-right + bottom pill switcher.
 	s.MobileDrawer = "outline"
+	s.Invalidate()
 	tt.Frame()
 	advanceMobileFrames(tt, 380*time.Millisecond)
 	veilR, hasRightVeil := tt.Find("关闭侧边栏")
@@ -189,6 +191,7 @@ func TestMobileObsidianUnderlayDrawersAndRightBottomSwitcher402x874(t *testing.T
 
 	// Re-open Right Drawer and swipe right from peeking left workspace strip (X=30 -> 280).
 	s.MobileDrawer = "outline"
+	s.Invalidate()
 	tt.Frame()
 	advanceMobileFrames(tt, 360*time.Millisecond)
 	fingerDragSteps(tt, 30, 420, 280, 420, 10)

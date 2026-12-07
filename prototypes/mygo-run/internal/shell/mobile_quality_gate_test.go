@@ -108,6 +108,7 @@ func TestMobileSettingsBrightnessParity(t *testing.T) {
 			}
 
 			s.VaultSettingsOpen = true
+			s.Invalidate()
 			tt.Frame()
 			advanceMobileFrames(tt, 380*time.Millisecond)
 			setImg := tt.Image()
@@ -310,6 +311,7 @@ func TestMobileLabReadOnlyNoCursorAndFormatCommands(t *testing.T) {
 
 	// 2. Switch to Edit mode: double-click word then apply native InputCommand format actions.
 	view.LabMode = false
+	view.Invalidate()
 	tt.Frame()
 	r, ok := tt.Find("科学笔记正文")
 	if !ok {

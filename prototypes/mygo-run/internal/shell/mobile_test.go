@@ -8,7 +8,6 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/LLLin000/asterui/components"
 
 	"asterlab-mygo-prototype/internal/schedule"
 	"asterlab-mygo-prototype/internal/theme"
@@ -156,6 +155,7 @@ func TestMobileSettingsToolbarCustomizationAndPullActionUI(t *testing.T) {
 		t.Fatalf("click move up in settings: %v", err)
 	}
 	tt.Frame()
+	advanceMobileFrames(tt, 260*time.Millisecond)
 	order := s.MobileToolbarOrder()
 	if len(order) < 2 || order[0] != "slash_module" {
 		t.Fatalf("expected slash_module moved to index 0, got %v", order)
@@ -164,7 +164,14 @@ func TestMobileSettingsToolbarCustomizationAndPullActionUI(t *testing.T) {
 		t.Fatalf("expected OnSettingsChanged to be notified")
 	}
 
-	// Reset via Settings UI button.
+	// Reset via Settings UI button (s.Invalidate() rebuilds detail scroll at Y=0, so scroll down to it).
+	for i := 0; i < 12; i++ {
+		if r, ok := tt.Find("恢复默认工具栏"); ok && r.Y >= 80 && r.Y+r.H <= 760 {
+			break
+		}
+		tt.Scroll(ui.Point{X: 200, Y: 450}, 0, 240)
+		tt.Frame()
+	}
 	if err := tt.Click("恢复默认工具栏"); err != nil {
 		t.Fatalf("click reset toolbar in settings: %v", err)
 	}

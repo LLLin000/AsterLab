@@ -313,7 +313,7 @@ func (s *Shell) renderMobileFeedbackPage(tok theme.Tokens, openSig, logsSig *ui.
 			})
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 
-			ui.ScrollView().Key("mb-fb-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
+			ui.ScrollView().Key("mb-fb-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
 				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(4), t.Space(4)+rightSafe, t.Space(8)+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(4))).Children(func() {
 					ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
 						ui.Text("反馈类别").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
@@ -395,7 +395,7 @@ func (s *Shell) renderMobileWelcomePage(tok theme.Tokens, openSig *ui.Signal[boo
 			})
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 
-			ui.ScrollView().Key("mb-welcome-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
+			ui.ScrollView().Key("mb-welcome-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
 				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(4), t.Space(4)+rightSafe, t.Space(8)+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(4))).Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(3))).Children(func() {
 						ui.Image(theme.LogoParsedTriStream(tok.Dark)).Style(style.Width(float32(tok.Spacing48)), style.Height(float32(tok.Spacing48)*0.85))

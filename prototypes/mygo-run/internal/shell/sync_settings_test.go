@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/LLLin000/asterui/components"
 
 	"asterlab-mygo-prototype/internal/syncengine"
 	"asterlab-mygo-prototype/internal/theme"
@@ -21,7 +20,7 @@ func renderThemeViewport(region func(), dark bool, w, h int) *ui.Tester {
 			c.SetTheme(theme.LightTheme())
 		}
 		region()
-	}, w, h)
+	}, float32(w), float32(h))
 }
 
 func scrollSettingsUntilFound(tt *ui.Tester, text string, w, h int) bool {
@@ -32,6 +31,7 @@ func scrollSettingsUntilFound(tt *ui.Tester, text string, w, h int) bool {
 	}
 	prevY := float32(-1)
 	for i := 0; i < 30; i++ {
+		dy := float32(140)
 		if r, ok := tt.Find(text); ok && r.W > 0 && r.H > 0 {
 			if r.Y >= 100 && r.Y+r.H <= float32(h)-96 {
 				return true
@@ -40,9 +40,12 @@ func scrollSettingsUntilFound(tt *ui.Tester, text string, w, h int) bool {
 			if i > 0 && r.Y == prevY && r.Y >= 60 && r.Y+r.H <= float32(h)-56 {
 				return true
 			}
+			if r.Y < 100 {
+				dy = -140
+			}
 			prevY = r.Y
 		}
-		tt.Scroll(ui.Point{X: cx, Y: cy}, 0, 140)
+		tt.Scroll(ui.Point{X: cx, Y: cy}, 0, dy)
 		tt.Frame()
 	}
 	return false
@@ -185,6 +188,9 @@ func TestSyncImageThresholdPolicyAndCacheClear(t *testing.T) {
 	}
 
 	// Switch to preview_only.
+	if !scrollSettingsUntilFound(tt, "仅同步预览图", 1280, 800) {
+		t.Fatalf("expected 仅同步预览图 pill")
+	}
 	if err := tt.Click("仅同步预览图"); err != nil {
 		t.Fatalf("click 仅同步预览图: %v", err)
 	}
@@ -197,6 +203,9 @@ func TestSyncImageThresholdPolicyAndCacheClear(t *testing.T) {
 	}
 
 	// Switch to always_original.
+	if !scrollSettingsUntilFound(tt, "始终拉原图", 1280, 800) {
+		t.Fatalf("expected 始终拉原图 pill")
+	}
 	if err := tt.Click("始终拉原图"); err != nil {
 		t.Fatalf("click 始终拉原图: %v", err)
 	}
@@ -209,10 +218,16 @@ func TestSyncImageThresholdPolicyAndCacheClear(t *testing.T) {
 	}
 
 	// Switch back to threshold and pick 5 MB.
+	if !scrollSettingsUntilFound(tt, "阈值内拉原图 (1/2/5/10 MB)", 1280, 800) {
+		t.Fatalf("expected 阈值内拉原图 (1/2/5/10 MB) pill")
+	}
 	if err := tt.Click("阈值内拉原图 (1/2/5/10 MB)"); err != nil {
 		t.Fatalf("click threshold mode: %v", err)
 	}
 	tt.Frame()
+	if !scrollSettingsUntilFound(tt, "5 MB", 1280, 800) {
+		t.Fatalf("expected 5 MB pill")
+	}
 	if err := tt.Click("5 MB"); err != nil {
 		t.Fatalf("click 5 MB: %v", err)
 	}
@@ -310,6 +325,7 @@ func TestSyncConflictResolutionAndZipBackupRestore(t *testing.T) {
 
 	// Switch to vault category and verify backup/restore buttons in 文件恢复 group.
 	s.SettingsView.Category = "vault"
+	s.Invalidate()
 	tt.Frame()
 	advanceMobileFrames(tt, 120*time.Millisecond)
 
@@ -370,6 +386,7 @@ func TestMobileDrawerSyncIndicatorLightAndDark390x844(t *testing.T) {
 
 			// When conflicts exist, indicator switches to warning copy and tapping opens Sync settings.
 			s.SyncConflicts = []SyncConflictItem{{RelPath: "a.asterml", ConflictPath: "a.sync-conflict-m-1.asterml"}}
+			s.Invalidate()
 			tt.Frame()
 			if !tt.HasText("冲突 1") {
 				t.Fatalf("[%s] expected 冲突 1 warning indicator; texts=%q", name, tt.Texts())
