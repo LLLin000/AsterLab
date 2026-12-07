@@ -19,16 +19,13 @@ func runPage(a *app) {
 	a.pollRunBench()
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		a.documentToolbar()
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if a.showFrozenDoc && a.snap.AsterDoc != nil {
 			ui.ScrollView().Style(s.Height(260)).Children(func() {
-				// TODO(mygo 1.0): .Padding(c.Theme().Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Padding(c.Theme().Space(3), c.Theme().Space(4))).Children(func() {
 					a.renderFrozenAsterDoc(asterdoc.ModeRun)
 				})
 			})
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if a.batchView != "" {
 			batchPage(a)
 		} else if a.runWS != nil {

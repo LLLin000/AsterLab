@@ -12,7 +12,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"github.com/oneo-me/onevra/source/components"
+	"github.com/LLLin000/asterui/components"
 )
 
 type protocolPageState struct {
@@ -141,10 +141,7 @@ func protocolPage(a *app) {
 
 	t := c.Theme()
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(s.Width(s.Fill), s.Padding(t.Space(2), t.Space(4)), s.Gap(t.Space(2)), s.Align(s.Center)).Children(func() {
-			// TODO(mygo 1.0): .FontSize(t.Rem(.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("关联方案快照 · 只读").Style(s.FontSize(t.Rem(.75)), s.TextColor(s.Palette.TextMuted))
 			protocol.RenderVersions(versions, state.selectedVersionID, func(id string) {
 				state.selectedByUser = true
@@ -153,11 +150,9 @@ func protocolPage(a *app) {
 		})
 
 		// UX-STATE: a Run remains frozen even when a listed version is unresolved.
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if frozen {
 			protocol.RenderVersionState("frozen", shortID(a.snap.RunID), a.snap.AsterDoc.Revision)
 			if a.asterDoc == nil && a.asterErr == "" {
-				// TODO(mygo 1.0): .FontSize(t.Rem(.85)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("正在读取冻结文档…").Style(s.FontSize(t.Rem(.85)), s.TextColor(s.Palette.TextMuted))
 				return
 			}
@@ -165,22 +160,19 @@ func protocolPage(a *app) {
 				renderUnresolvedProtocol()
 				return
 			}
-			// TODO(mygo 1.0): .Padding(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(s.Width(s.Fill), s.Padding(t.Space(1), t.Space(4)), s.Gap(t.Space(1.5)), s.Align(s.Center)).Children(func() {
-				btn := components.Button("导出实验记录 PDF", components.ButtonSecondary)
-				btn.Disabled(a.pdfExporting || a.asterErr != "")
-				if btn.Clicked() && !a.pdfExporting && a.asterErr == "" {
-					a.startRunRecordPDFExport()
-				}
+				btn := components.Button("导出实验记录 PDF", components.ButtonSecondary).
+					Disabled(a.pdfExporting || a.asterErr != "").
+					OnClick(func() {
+						if !a.pdfExporting && a.asterErr == "" {
+							a.startRunRecordPDFExport()
+						}
+					})
+				_ = btn
 			})
 			if a.asterErr != "" {
-				// TODO(mygo 1.0): .Padding(t.Space(8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Column().Style(s.Grow(1), s.Padding(t.Space(8)), s.Gap(t.Space(2))).Children(func() {
-					// TODO(mygo 1.0): .FontSize(t.Rem(.95)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text("冻结文档无法读取。").Style(s.FontSize(t.Rem(.95)), s.FontWeight(s.Bold), s.TextColor(s.Palette.Danger))
-					// TODO(mygo 1.0): .FontSize(t.Rem(.82)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(a.asterErr).Style(s.FontSize(t.Rem(.82)), s.TextColor(s.Palette.TextMuted))
 				})
 				return
@@ -200,14 +192,9 @@ func protocolPage(a *app) {
 		}
 
 		protocol.RenderVersionState("frozen", shortID(a.snap.RunID), a.snap.DesignRevision)
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if a.snap.DesignData == "" {
-			// TODO(mygo 1.0): .Padding(t.Space(8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(s.Grow(1), s.Padding(t.Space(8)), s.Gap(t.Space(2))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(t.Rem(.95)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("已选择 Run，但它的冻结设计缺失。").Style(s.FontSize(t.Rem(.95)), s.FontWeight(s.Bold), s.TextColor(s.Palette.Danger))
-				// TODO(mygo 1.0): .FontSize(t.Rem(.82)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("不会改用实时设计；请检查该运行的设计快照。").
 					Style(s.FontSize(t.Rem(.82)), s.TextColor(s.Palette.TextMuted))
 			})
@@ -222,7 +209,6 @@ func renderUnresolvedProtocol() {
 	// UX-P5 / UX-STATE: missing content is explicit, not a fallback or error banner.
 	c := ui.Current()
 	protocol.RenderVersionState("unresolved", "", 0)
-	// TODO(mygo 1.0): .FontSize(c.Theme().Rem(.82)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Text("当前实验方案内容暂不可用。").Style(s.FontSize(c.Theme().Rem(.82)), s.TextColor(s.Palette.TextMuted))
 }
 
@@ -236,10 +222,8 @@ func renderProtocolDocument(source string, mode asterdoc.Mode, _ uint64) {
 	t := c.Theme()
 	// UX-P4 / UX-LAYOUT: document mode is centered and capped at 820px.
 	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		// TODO(mygo 1.0): .Padding(t.Space(6)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(s.Width(s.Fill), s.Padding(t.Space(6), t.Space(6)), s.Align(s.Center)).
 			Children(func() {
-				// TODO(mygo 1.0): .Padding(t.Space(7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(s.Width(s.Fill), s.MaxWidth(s.Percent(100)), s.Radius(t.Radius), s.BorderWidth(1), s.BorderColor(s.Palette.
 					Border), s.Background(s.Palette.
 					Surface), s.Padding(t.Space(7), t.Space(8))).Children(func() {
@@ -248,7 +232,7 @@ func renderProtocolDocument(source string, mode asterdoc.Mode, _ uint64) {
 						ReadOnly: true,
 					}
 					index := 0
-					protocol.RenderMarkdownWith(source, func(block *markdown.CodeBlockView) {
+					protocol.RenderMarkdownWith(source, func(_ *ui.Context, block *markdown.CodeBlockView) {
 						if block.Language != "asterlab" {
 							markdown.DefaultCodeBlock(block)
 							return

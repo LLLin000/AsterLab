@@ -56,7 +56,7 @@ func (a *app) syncMobileLifecycleState() {
 	a.mobileState.SelectedRunID = a.snap.RunID
 	a.mobileState.SelectedTask = a.selectedTask
 	if st := a.shell.MobileContentScrollState(); st != nil {
-		a.mobileState.MobileScrollY = st.Y
+		a.mobileState.MobileScrollY = st.Y()
 	}
 	if tab := a.shell.ActiveTab(); tab != nil {
 		a.mobileState.ActiveTabKind = uint8(tab.Kind)
@@ -93,7 +93,7 @@ func (a *app) applyRestoredMobileState() {
 	}
 	if a.mobileState.MobileScrollY > 0 {
 		if st := a.shell.MobileContentScrollState(); st != nil {
-			st.Y = a.mobileState.MobileScrollY
+			st.ScrollTo(0, a.mobileState.MobileScrollY)
 		}
 	}
 	a.shell.Invalidate()

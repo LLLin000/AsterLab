@@ -11,7 +11,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"github.com/LLLin000/asterui/components"
 
 	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/reagent"
@@ -44,11 +44,9 @@ func renderAuditDoc(t *testing.T, outDir, name, src string, w, h int, dark bool,
 	renderVisualPNGSteps(t, outDir, name, w, h, dark, func() {
 		c := ui.Current()
 		tok := theme.GetTokens(c.Theme())
-		// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(float32(tok.Spacing16))).Children(func() {
 			col := ui.Column().Style(s.Width(s.Fill))
 			if maxColW > 0 {
-				// TODO(mygo 1.0): .MaxWidth is an attribute now: put s.MaxWidth(…) in the element's Style, given a signal or a function of the state
 				col.MaxWidth(maxColW)
 			}
 			col.Children(func() {
@@ -600,8 +598,6 @@ func TestFB113233AndSettingsVisualAudit(t *testing.T) {
 		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
-		// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas), s.Justify(s.Center), s.Padding(float32(tok.Spacing16))).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(820)).Children(func() {
 				vSD.Render()
@@ -741,7 +737,6 @@ func TestStage1And2HighCraftVisualAudit(t *testing.T) {
 	renderVisualPNGSteps(t, outDir, "hc_01a_ctx_open.png", 920, 480, false, func() {
 		c := ui.Current()
 		tok := theme.GetTokens(c.Theme())
-		// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(tok.Spacing16))).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(780)).Children(func() {
 				ctxView.Render()
@@ -764,7 +759,6 @@ func TestStage1And2HighCraftVisualAudit(t *testing.T) {
 	renderVisualPNGSteps(t, outDir, "hc_01b_ctx_dismissed_inside.png", 920, 480, false, func() {
 		c := ui.Current()
 		tok := theme.GetTokens(c.Theme())
-		// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(tok.Spacing16))).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(780)).Children(func() {
 				ctxView.Render()
@@ -1612,20 +1606,13 @@ groups:
 	renderVisualPNGSteps(t, outDir, "s6_03_live_doc_wide_sidenotes_light.png", 1365, 872, false, func() {
 		c := ui.Current()
 		tok := theme.GetTokens(c.Theme())
-		// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas), s.Padding(float32(tok.Spacing16), float32(tok.Spacing32)), s.Gap(float32(tok.Spacing16))).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
 				wideView.RenderFloatingToolbar(false)
 			})
-			// TODO(mygo 1.0): .Background(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.BorderSubtle))
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Column().Style(s.Width(s.Fill), s.MaxWidth(1040), s.Gap(float32(tok.Spacing12))).Children(func() {
-					// TODO(mygo 1.0): .FontSize(float32(tok.TextPage)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text("L929 CCK-8 细胞活力测定").Style(s.FontSize(float32(tok.TextPage)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
 					wideView.Render()
 				})
@@ -1650,20 +1637,11 @@ groups:
 	renderVisualPNGSteps(t, outDir, "s6_04_live_doc_narrow_drawer_light.png", 1365, 872, false, func() {
 		c := ui.Current()
 		tok := theme.GetTokens(c.Theme())
-		// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas)).Children(func() {
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Padding(float32(tok.Spacing24), float32(tok.Spacing32)), s.Gap(float32(tok.Spacing12))).Children(func() {
-				// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("L929 CCK-8 细胞活力测定（窄区自动退化为上标气泡）").Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
 				narrowView.Render()
 			})
-			// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 7.2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(s.Width(float32(tok.Spacing48)*7.2), s.Height(s.Fill), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Padding(float32(tok.Spacing12))).Children(func() {
 				shell.RenderStewardPreviewPanel(tok)
 			})

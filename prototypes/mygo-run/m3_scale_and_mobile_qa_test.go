@@ -378,7 +378,7 @@ func TestM3_MobileAndHighDPIVisualMatrix(t *testing.T) {
 				},
 			}
 			s.OpenCalendarTab()
-			s.SyncThemeLook(nil)
+			s.SyncThemeLook()
 
 			tt := newM3VisualTester(t, 390, 844, 1.0, dark, func() {
 				s.RenderSplitView()
@@ -848,7 +848,7 @@ func TestM3_DataSafetyRoundtripQA(t *testing.T) {
 
 // --- Local QA helpers (self-contained inside m3_scale_and_mobile_qa_test.go) ---
 
-func newM3VisualTester(t *testing.T, w, h int, scale float32, dark bool, draw func(c *ui.Context)) *ui.Tester {
+func newM3VisualTester(t *testing.T, w, h int, scale float32, dark bool, draw func()) *ui.Tester {
 	t.Helper()
 	tt := ui.NewTesterWith(func() {
 		c := ui.Current()
@@ -858,11 +858,10 @@ func newM3VisualTester(t *testing.T, w, h int, scale float32, dark bool, draw fu
 			c.SetTheme(theme.LightTheme())
 		}
 		tok := theme.GetTokens(c.Theme())
-		// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas)).Children(func() {
 			draw()
 		})
-	}, w, h, ui.TesterOptions{Dark: dark})
+	}, float32(w), float32(h), ui.TesterOptions{Dark: dark})
 	tt.SetDark(dark)
 	if scale > 0 && scale != 1.0 {
 		tt.SetScale(scale)

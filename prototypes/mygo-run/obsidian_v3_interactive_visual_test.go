@@ -9,7 +9,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"github.com/LLLin000/asterui/components"
 
 	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/shell"
@@ -190,7 +190,6 @@ func TestObsidianVaultInteractiveExperienceAndVisualCatalog(t *testing.T) {
 			renderVisualPNGSteps(t, outDir, "plate_layers_serial_bar_light.png", 1120, 740, false, func() {
 				c := ui.Current()
 				tok := theme.GetTokens(c.Theme())
-				// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(tok.Spacing16))).Children(func() {
 					plView.RenderModule("plate", 1, plBlock)
 				})
@@ -463,8 +462,6 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 		renderVisualPNGSteps(t, outDir, "context_menu_plate_light.png", 960, 620, false, func() {
 			c := ui.Current()
 			tok := theme.GetTokens(c.Theme())
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(tok.Spacing24)), s.Background(tok.Canvas)).Children(func() {
 				plMenuView.RenderModule("plate", 1, plBlockCtx)
 			})

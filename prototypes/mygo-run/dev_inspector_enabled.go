@@ -21,7 +21,7 @@ import (
 	mygo "github.com/egoist/mygo"
 	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"github.com/LLLin000/asterui/components"
 	"github.com/LLLin000/asterui/icons/lucide"
 )
 
@@ -181,7 +181,6 @@ func (a *app) scheduleDelayedDevPick(delay time.Duration) {
 			a.devInsp.pickActive = true
 			a.devInsp.dragging = false
 			if a.shell != nil {
-				// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 				a.shell.Invalidate()
 			}
 		})
@@ -429,7 +428,6 @@ func (a *app) beginDraftFromPickAsync(rect devfeedback.Rect, pickKind string, wi
 			a.devInsp.draftCaptureErr = capErrStr
 			a.devInsp.draftOpen = true
 			if a.shell != nil {
-				// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 				a.shell.Invalidate()
 			}
 		})
@@ -494,8 +492,8 @@ func (a *app) syncLiveSessionAfterMutation(tok theme.Tokens) {
 		a.devInsp.exportErr = fmt.Sprintf("同步落盘失败: %v", err)
 		return
 	}
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-	winW, winH := c.Size()
+	sz := c.Size().Get()
+	winW, winH := sz.Width, sz.Height
 	liveDir := devfeedback.LiveSessionDir(baseDir)
 	if _, err := devfeedback.SyncRealtimeSession(liveDir, a.buildDevSessionMeta(winW, winH, tok), a.devInsp.issues); err != nil {
 		a.devInsp.exportErr = fmt.Sprintf("同步落盘失败: %v", err)
@@ -593,8 +591,8 @@ func (a *app) exportDevFeedbackBundle(tok theme.Tokens) {
 func (a *app) buildExportZipOnDisk(tok theme.Tokens) (string, string, error) {
 	c := ui.Current()
 	st := &a.devInsp
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-	winW, winH := c.Size()
+	sz := c.Size().Get()
+	winW, winH := sz.Width, sz.Height
 	sess := a.buildDevSessionMeta(winW, winH, tok)
 	outBase, dirErr := a.resolveDevFeedbackDir()
 	if dirErr != nil {
@@ -698,7 +696,6 @@ func (a *app) uploadDevFeedbackBundleAsync(tok theme.Tokens) {
 				}
 			}
 			if a.shell != nil {
-				// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 				a.shell.Invalidate()
 			}
 		})
@@ -731,17 +728,19 @@ func (a *app) renderDevInspectorOverlay() {
 
 	// Global feedback shortcuts: Ctrl+Shift+D toggles immediate UI pick mode;
 	// Ctrl+Shift+Y triggers 2-second delayed pick for open modals/menus.
-	// TODO(mygo 1.0): c.OnWindowShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown
-	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyD, func() {
+	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyD, func() {
 		a.toggleDevPickMode()
+		a.invalidateUI()
 	})
-	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyY, func() {
+	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyY, func() {
 		a.scheduleDelayedDevPick(2 * time.Second)
+		a.invalidateUI()
 	})
 	if st.pickActive {
-		c.OnWindowShortcut(0, ui.KeyEscape, func() {
+		ui.Shortcut(0, ui.KeyEscape, func() {
 			st.pickActive = false
 			st.dragging = false
+			a.invalidateUI()
 		})
 	}
 
@@ -777,39 +776,37 @@ func (a *app) renderDevInspectorOverlay() {
 func (a *app) renderDevPickOverlay(tok theme.Tokens) {
 	c := ui.Current()
 	st := &a.devInsp
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-	winW, winH := c.Size()
+	sz := c.Size().Get()
+	winW, winH := sz.Width, sz.Height
 	pageName, tabKind, _, _, _, leftW, rightW, leftOpen, rightOpen, _ := a.devContextSnapshot(winW, winH, tok)
 
 	ui.Overlay(func() {
 		// .Modal() ensures this capture layer sits ABOVE open Settings / Pantry / Dialog panels (UI-13).
-		// TODO(mygo 1.0): .Background(tok.Accent.Alpha(0.03)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): HandleInput is gone: use OnPointer, OnPointerMove, OnKey, OnScroll and OnTouch
 		capture := ui.Box().Key("dev-pick-surface").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Top(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Background(tok.Accent.Alpha(0.03))).Modal().
-			HandleInput(func(ev ui.InputEvent) bool {
+			OnPointer(func(ev ui.PointerEvent) {
 				defer diag.RecoverAndLog("dev-pick-input")
-				// TODO(mygo 1.0): this ui.InputKind is gone: use OnPointer (ui.PointerEvent), OnPointerMove, OnKey (ui.KeyEvent), OnScroll, OnPinch and OnTouch
 				switch ev.Kind {
-				case ui.InputPointerMove:
+				case ui.PointerMove:
 					st.hoverX, st.hoverY = ev.X, ev.Y
 					if st.dragging {
 						st.curX, st.curY = ev.X, ev.Y
 					}
-					return true
-				case ui.InputPointerDown:
+					a.invalidateUI()
+				case ui.PointerPress:
 					if ev.Button != 0 {
 						st.pickActive = false
 						st.dragging = false
-						return true
+						a.invalidateUI()
+						return
 					}
 					st.dragging = true
 					st.startX, st.startY = ev.X, ev.Y
 					st.curX, st.curY = ev.X, ev.Y
 					st.hoverX, st.hoverY = ev.X, ev.Y
-					return true
-				case ui.InputPointerUp:
+					a.invalidateUI()
+				case ui.PointerRelease:
 					if !st.dragging {
-						return true
+						return
 					}
 					st.dragging = false
 					st.curX, st.curY = ev.X, ev.Y
@@ -825,37 +822,24 @@ func (a *app) renderDevPickOverlay(tok theme.Tokens) {
 						rh = dy
 					}
 					a.beginDraftFromPickAsync(devfeedback.Rect{X: rx, Y: ry, W: rw, H: rh}, pickKind, winW, winH, tok)
-					return true
+					a.invalidateUI()
 				}
-				return false
 			})
 
 		capture.Children(func() {
 			// Crisp crosshair guides following cursor.
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if st.hoverX > 0 && st.hoverY > 0 {
-				// TODO(mygo 1.0): .Top(st.hoverY) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Background(tok.Danger.Alpha(0.35)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Top(st.hoverY), mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Background(tok.Danger.Alpha(0.35)))
-				// TODO(mygo 1.0): .Left(st.hoverX) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Background(tok.Danger.Alpha(0.35)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(st.hoverX), mygostyle.Top(0), mygostyle.Width(1), mygostyle.Height(mygostyle.Fill), mygostyle.Background(tok.Danger.Alpha(0.35)))
 			}
 
 			// Live red drag marquee rectangle.
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if st.dragging {
 				rx := min32Dev(st.startX, st.curX)
 				ry := min32Dev(st.startY, st.curY)
 				rw := abs32Dev(st.curX - st.startX)
 				rh := abs32Dev(st.curY - st.startY)
 				if rw >= 4 || rh >= 4 {
-					// TODO(mygo 1.0): .Left(rx) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Top(ry) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Width(rw) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Height(rh) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Background(tok.Danger.Alpha(0.14)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Border(tok.Danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(rx), mygostyle.Top(ry), mygostyle.Width(rw), mygostyle.Height(rh), mygostyle.Background(tok.Danger.Alpha(0.14)), mygostyle.BorderWidth(2), mygostyle.BorderColor(tok.Danger))
 				}
 			}
@@ -864,36 +848,24 @@ func (a *app) renderDevPickOverlay(tok theme.Tokens) {
 			reg := devfeedback.DetectRegion(st.hoverX, st.hoverY, winW, winH, leftW, rightW, leftOpen, rightOpen, pageName, tabKind)
 			hudText := fmt.Sprintf("反馈拾取模式 · 点击或拖拽框选页面细节 · 当前: %s (%.0f, %.0f) · Esc / 右键退出",
 				reg.Label, st.hoverX, st.hoverY)
-			// TODO(mygo 1.0): .Top(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Left(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(float32(tok.Spacing12)), mygostyle.Left(float32(tok.Spacing16)), mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(tok.Danger)).
 				Children(func() {
-					components.Text(hudText).FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Surface)
+					ui.Text(hudText).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Surface))
 				})
 		})
 	})
 }
 
 func (a *app) renderDevFloatingPill(tok theme.Tokens) {
-	c := ui.Current()
 	st := &a.devInsp
 	ui.Overlay(func() {
-		// TODO(mygo 1.0): .Right(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Right(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Bottom(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Bottom(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Border(tok.Accent.Alpha(0.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Key("dev-floating-pill").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(float32(tok.Spacing16)), mygostyle.Bottom(float32(tok.Spacing12)), mygostyle.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(tok.Surface), mygostyle.BorderWidth(1), mygostyle.BorderColor(tok.Accent.Alpha(0.75)), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).
 			Children(func() {
-				kit.Badge("反馈模式", components.BadgeOptions{Tone: components.BadgeAccent})
-				if components.Button("拾取细节 (Ctrl+Shift+D)", components.ButtonGhost).Clicked() {
+				kit.Badge("反馈模式", components.BadgeAccent)
+				components.Button("拾取细节 (Ctrl+Shift+D)", components.ButtonGhost).OnClick(func() {
 					a.toggleDevPickMode()
-				}
+					a.invalidateUI()
+				})
 				delayLbl := "延迟2s(截弹窗)"
 				if st.delayScheduled {
 					rem := time.Until(st.delayUntil).Seconds()
@@ -902,306 +874,287 @@ func (a *app) renderDevFloatingPill(tok theme.Tokens) {
 					}
 					delayLbl = fmt.Sprintf("%.1fs后拾取…", rem)
 				}
-				if components.Button(delayLbl, components.ButtonGhost).Clicked() {
+				components.Button(delayLbl, components.ButtonGhost).OnClick(func() {
 					a.scheduleDelayedDevPick(2 * time.Second)
-				}
+					a.invalidateUI()
+				})
 				queueLabel := fmt.Sprintf("队列 (%d)", len(st.issues))
 				if strings.TrimSpace(st.pendingCrashLog) != "" {
 					queueLabel = fmt.Sprintf("⚠ 队列 (%d+崩溃)", len(st.issues))
 				}
-				if components.Button(queueLabel, components.ButtonSecondary).Clicked() {
+				components.Button(queueLabel, components.ButtonSecondary).OnClick(func() {
 					st.queueOpen = !st.queueOpen
-				}
+					a.invalidateUI()
+				})
 				if len(st.issues) > 0 || strings.TrimSpace(st.pendingCrashLog) != "" {
-					if components.Button("导出 .zip…", components.ButtonGhost).Clicked() && !st.uploading {
-						a.exportDevFeedbackBundle(tok)
-					}
+					components.Button("导出 .zip…", components.ButtonGhost).Disabled(st.uploading).OnClick(func() {
+						if !st.uploading {
+							a.exportDevFeedbackBundle(tok)
+							a.invalidateUI()
+						}
+					})
 					if a.devUploadConfigured() {
 						btnLbl := "提交给开发者"
 						if st.uploading {
 							btnLbl = "上传中…"
 						}
-						if components.Button(btnLbl, components.ButtonPrimary).Clicked() && !st.uploading {
-							a.uploadDevFeedbackBundleAsync(tok)
-						}
+						components.Button(btnLbl, components.ButtonPrimary).Disabled(st.uploading).OnClick(func() {
+							if !st.uploading {
+								a.uploadDevFeedbackBundleAsync(tok)
+								a.invalidateUI()
+							}
+						})
 					}
 				}
 				if st.exportBanner != "" {
-					components.Text(st.exportBanner).FontSize(float32(tok.TextMeta)).TextColor(tok.Success)
+					ui.Text(st.exportBanner).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Success))
 				}
 				if st.exportErr != "" {
-					components.Text(st.exportErr).FontSize(float32(tok.TextMeta)).TextColor(tok.Danger)
+					ui.Text(st.exportErr).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Danger))
 				}
-				// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-				if components.IconButton(c.Key("fb-pill-close"), lucide.X(), "退出反馈模式", components.IconButtonCompact).Clicked() {
+				components.IconButton(lucide.X(), "退出反馈模式", components.ButtonGhost).Key("fb-pill-close").OnClick(func() {
 					a.setFeedbackMode(false)
-				}
+					a.invalidateUI()
+				})
 			})
 	})
 }
 
 func (a *app) renderDevDraftDialog(tok theme.Tokens) {
-	c := ui.Current()
 	st := &a.devInsp
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if !st.draftOpen {
-		ui.Box().Key("dev-draft-dlg-host").Children(func() {
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-			components.Dialog(c.Key("dev-draft-dlg"), &st.draftOpen, components.DialogOptions{
-				Label: "记录 UI 细节问题",
-			}, nil)
-		})
-		return
-	}
-	open := st.draftOpen
+	openSig := a.pool().Bool("dev-draft-dlg-open", &st.draftOpen)
+	suggSig := a.pool().String("dev-draft-sugg", &st.draftSuggestion)
 	ui.Box().Key("dev-draft-dlg-host").Children(func() {
-		components.Dialog(c.Key("dev-draft-dlg"), &open, components.DialogOptions{
-			Label: "记录 UI 细节问题",
-		}, func(panel ui.Element) {
-			panel.Width(540).Padding(float32(tok.Spacing16)).Gap(float32(tok.Spacing12)).
-				Background(tok.Surface).Border(1, tok.BorderStrong)
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(float32(tok.Spacing12))).Children(func() {
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
-					kit.Badge("可视化反馈拾取", components.BadgeOptions{Tone: components.BadgeAccent})
-					components.Text(st.draftRegion.Label).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
-					ui.Spacer()
-					coord := fmt.Sprintf("(%.0f, %.0f, %.0f×%.0f DIP)", st.draftRect.X, st.draftRect.Y, st.draftRect.W, st.draftRect.H)
-					components.Text(coord).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-				})
+		components.Dialog(openSig, func(panel ui.Element) {
+			panel.Key("dev-draft-dlg").Label("记录 UI 细节问题").Style(
+				mygostyle.Width(540), mygostyle.Padding(float32(tok.Spacing16)), mygostyle.Gap(float32(tok.Spacing12)),
+				mygostyle.Background(tok.Surface), mygostyle.BorderWidth(1), mygostyle.BorderColor(tok.BorderStrong),
+			)
+			panel.Children(func() {
+				ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(float32(tok.Spacing12))).Children(func() {
+					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
+						kit.Badge("可视化反馈拾取", components.BadgeAccent)
+						ui.Text(st.draftRegion.Label).Style(mygostyle.FontSize(float32(tok.TextSection)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Text))
+						ui.Spacer()
+						coord := fmt.Sprintf("(%.0f, %.0f, %.0f×%.0f DIP)", st.draftRect.X, st.draftRect.Y, st.draftRect.W, st.draftRect.H)
+						ui.Text(coord).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
+					})
 
-				if st.draftCaptureErr != "" {
-					components.Text(st.draftCaptureErr).FontSize(float32(tok.TextMeta)).TextColor(tok.Warning)
-				} else if len(st.draftFullPNG) > 0 {
-					components.Text(fmt.Sprintf("✓ 已捕获无遮挡红框全图 + 2x 局部放大图 (%d×%d px) · 保存即实时落盘", st.draftImgW, st.draftImgH)).
-						FontSize(float32(tok.TextMeta)).TextColor(tok.Success)
-				}
+					if st.draftCaptureErr != "" {
+						ui.Text(st.draftCaptureErr).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Warning))
+					} else if len(st.draftFullPNG) > 0 {
+						ui.Text(fmt.Sprintf("✓ 已捕获无遮挡红框全图 + 2x 局部放大图 (%d×%d px) · 保存即实时落盘", st.draftImgW, st.draftImgH)).
+							Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Success))
+					}
 
-				// Category chips
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Wrap(true), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
-					components.Text("分类:").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted)
-					for _, cat := range devCategories {
-						style := components.ButtonSecondary
-						if st.draftCategory == cat {
-							style = components.ButtonPrimary
+					// Category chips
+					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Wrap(true), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
+						ui.Text("分类:").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.TextMuted))
+						for _, cat := range devCategories {
+							cat := cat
+							variant := components.ButtonSecondary
+							if st.draftCategory == cat {
+								variant = components.ButtonPrimary
+							}
+							components.Button(cat, variant).Key("cat-"+cat).OnClick(func() {
+								st.draftCategory = cat
+								a.invalidateUI()
+							})
 						}
-						if components.Button(c.Key("cat-"+cat), cat, style).Clicked() {
-							st.draftCategory = cat
+					})
+
+					// Severity chips
+					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Wrap(true), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
+						ui.Text("严重度:").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.TextMuted))
+						for _, sev := range devSeverities {
+							sev := sev
+							variant := components.ButtonSecondary
+							if st.draftSeverity == sev {
+								variant = components.ButtonPrimary
+							}
+							components.Button(sev, variant).Key("sev-"+sev).OnClick(func() {
+								st.draftSeverity = sev
+								a.invalidateUI()
+							})
 						}
-					}
-				})
+					})
 
-				// Severity chips
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Wrap(true), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
-					components.Text("严重度:").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted)
-					for _, sev := range devSeverities {
-						style := components.ButtonSecondary
-						if st.draftSeverity == sev {
-							style = components.ButtonPrimary
-						}
-						if components.Button(c.Key("sev-"+sev), sev, style).Clicked() {
-							st.draftSeverity = sev
-						}
-					}
-				})
+					// Suggestion input
+					ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Text("修改建议（具体说明你看到的界面问题与期望效果）").
+							Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Text))
+						ui.TextInput(suggSig).
+							Placeholder("例如：此处按钮右边文字被裁切，建议加宽内边距或缩短文案…").Key("dev-suggestion-input").
+							Style(mygostyle.Width(mygostyle.Fill))
+					})
 
-				// Suggestion input
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(float32(tok.Spacing4))).Children(func() {
-					components.Text("修改建议（具体说明你看到的界面问题与期望效果）").
-						FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Text)
-					// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep st.draftSuggestion in a *ui.Signal and pass it
-					ui.TextInput(&st.draftSuggestion).
-						Placeholder("例如：此处按钮右边文字被裁切，建议加宽内边距或缩短文案…").Key("dev-suggestion-input").
-						Style(mygostyle.Width(mygostyle.Fill))
-
-				})
-
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Justify(mygostyle.End), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
-					if components.Button(c.Key("dev-draft-cancel"), "取消", components.ButtonGhost).Clicked() {
-						open = false
-					}
-					if components.Button(c.Key("dev-draft-save-cont"), "保存并继续拾取", components.ButtonSecondary).Clicked() {
-						a.commitDraftIssue(tok)
-						open = false
-						st.pickActive = true
-					}
-					if components.Button(c.Key("dev-draft-save"), "保存此条", components.ButtonPrimary).Clicked() {
-						a.commitDraftIssue(tok)
-						open = false
-					}
+					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Justify(mygostyle.End), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
+						components.Button("取消", components.ButtonGhost).Key("dev-draft-cancel").OnClick(func() {
+							st.draftOpen = false
+							openSig.Set(false)
+							a.invalidateUI()
+						})
+						components.Button("保存并继续拾取", components.ButtonSecondary).Key("dev-draft-save-cont").OnClick(func() {
+							a.commitDraftIssue(tok)
+							st.draftOpen = false
+							openSig.Set(false)
+							st.pickActive = true
+							a.invalidateUI()
+						})
+						components.Button("保存此条", components.ButtonPrimary).Key("dev-draft-save").OnClick(func() {
+							a.commitDraftIssue(tok)
+							st.draftOpen = false
+							openSig.Set(false)
+							a.invalidateUI()
+						})
+					})
 				})
 			})
 		})
 	})
-	st.draftOpen = open
 }
 
 func (a *app) renderDevQueueDialog(tok theme.Tokens) {
-	c := ui.Current()
 	st := &a.devInsp
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if !st.queueOpen {
-		ui.Box().Key("dev-queue-dlg-host").Children(func() {
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-			components.Dialog(c.Key("dev-queue-dlg"), &st.queueOpen, components.DialogOptions{
-				Label: "可视化截图标注反馈队列",
-			}, nil)
-		})
-		return
-	}
-	open := st.queueOpen
+	openSig := a.pool().Bool("dev-queue-dlg-open", &st.queueOpen)
+	testerSig := a.pool().String("dev-tester-name", &st.testerName)
 	ui.Box().Key("dev-queue-dlg-host").Children(func() {
-		components.Dialog(c.Key("dev-queue-dlg"), &open, components.DialogOptions{
-			Label: "可视化截图标注反馈队列",
-		}, func(panel ui.Element) {
-			panel.Width(640).Padding(float32(tok.Spacing16)).Gap(float32(tok.Spacing12)).
-				Background(tok.Surface).Border(1, tok.BorderStrong)
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(float32(tok.Spacing12))).Children(func() {
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
-					components.Text(fmt.Sprintf("已记录 %d 条 UI 反馈（每条实时落盘）", len(st.issues))).
-						FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
-					ui.Spacer()
-					if st.liveMDPath != "" {
-						if components.Button("打开实时目录", components.ButtonGhost).Clicked() {
-							revealInFileManager(st.liveMDPath, filepath.Dir(st.liveMDPath))
+		components.Dialog(openSig, func(panel ui.Element) {
+			panel.Key("dev-queue-dlg").Label("可视化截图标注反馈队列").Style(
+				mygostyle.Width(640), mygostyle.Padding(float32(tok.Spacing16)), mygostyle.Gap(float32(tok.Spacing12)),
+				mygostyle.Background(tok.Surface), mygostyle.BorderWidth(1), mygostyle.BorderColor(tok.BorderStrong),
+			)
+			panel.Children(func() {
+				ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(float32(tok.Spacing12))).Children(func() {
+					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
+						ui.Text(fmt.Sprintf("已记录 %d 条 UI 反馈（每条实时落盘）", len(st.issues))).
+							Style(mygostyle.FontSize(float32(tok.TextSection)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Text))
+						ui.Spacer()
+						if st.liveMDPath != "" {
+							components.Button("打开实时目录", components.ButtonGhost).OnClick(func() {
+								revealInFileManager(st.liveMDPath, filepath.Dir(st.liveMDPath))
+							})
 						}
-					}
-					if components.Button("延迟2s截弹窗", components.ButtonGhost).Clicked() {
-						a.scheduleDelayedDevPick(2 * time.Second)
-					}
-					if components.Button("+ 继续拾取", components.ButtonSecondary).Clicked() {
-						st.queueOpen = false
-						st.pickActive = true
-					}
-				})
-
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if strings.TrimSpace(st.pendingCrashLog) != "" {
-					// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Background(tok.DangerBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Border(tok.Danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(tok.DangerBg), mygostyle.BorderWidth(1), mygostyle.BorderColor(tok.Danger), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
-						msg := "检测到上次会话异常退出，已自动捕获完整脱敏崩溃堆栈，提交或导出时将一并附带。"
-						if st.pendingCrashSummary != "" {
-							msg = fmt.Sprintf("检测到上次异常退出（%s）— 已保留批注并自动附带崩溃日志。", st.pendingCrashSummary)
-						}
-						components.Text(msg).FontSize(float32(tok.TextMeta)).TextColor(tok.DangerText).Grow(1).MinWidth(0)
-					})
-				}
-
-				// Tester name row so incoming bundles in the private feedback repo are easy to identify
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
-					components.Text("测试者昵称:").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted).Shrink(0)
-					// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 4) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Box().Style(mygostyle.Width(float32(tok.Spacing48) * 4)).Children(func() {
-						components.TextBox(c.Key("dev-tester-name"), &st.testerName, components.TextBoxOptions{}).
-							Placeholder("如：小王 / Alice（方便开发者归类回复）")
-					})
-					ui.Spacer()
-					if st.liveMDPath != "" {
-						components.Text("实时落盘已开启").FontSize(float32(tok.TextMeta)).TextColor(tok.Success)
-					}
-				})
-
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if len(st.issues) == 0 {
-					// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(float32(tok.Spacing16)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(tok.Elevated)).Children(func() {
-						components.Text("暂无记录。点击「+ 继续拾取」或按 Ctrl+Shift+D 框选页面细节即可开始记录。").
-							FontSize(float32(tok.TextBody)).TextColor(tok.TextMuted)
-					})
-				} else {
-					ui.ScrollView().Key("dev-queue-scroll").Style(mygostyle.Width(mygostyle.Fill), mygostyle.MaxHeight(320)).Children(func() {
-						// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
-							deleteIdx := -1
-							for idx, it := range st.issues {
-								i := idx
-								item := it
-								// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Column().Key("dev-issue-"+item.ID).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(tok.Elevated), mygostyle.BorderWidth(1), mygostyle.BorderColor(tok.Border), mygostyle.Gap(float32(tok.Spacing4))).
-									Children(func() {
-										// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
-											kit.Badge(item.ID, components.BadgeOptions{Tone: components.BadgeAccent})
-											kit.Badge(item.Severity, components.BadgeOptions{Tone: components.BadgeWarning})
-											kit.Badge(item.Category, components.BadgeOptions{Tone: components.BadgeNeutral})
-											components.Text(item.Region.Label).FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Text)
-											ui.Spacer()
-											if components.Button(c.Key("del-"+item.ID), "删除", components.ButtonGhost).Clicked() {
-												deleteIdx = i
-											}
-										})
-										sugg := item.Suggestion
-										if sugg == "" {
-											sugg = "（未填写建议）"
-										}
-										components.Text(sugg).FontSize(float32(tok.TextBody)).TextColor(tok.Text)
-									})
-							}
-							if deleteIdx >= 0 && deleteIdx < len(st.issues) {
-								st.issues = append(st.issues[:deleteIdx], st.issues[deleteIdx+1:]...)
-								a.syncLiveSessionAfterMutation(tok)
-							}
+						components.Button("延迟2s截弹窗", components.ButtonGhost).OnClick(func() {
+							a.scheduleDelayedDevPick(2 * time.Second)
+							a.invalidateUI()
+						})
+						components.Button("+ 继续拾取", components.ButtonSecondary).OnClick(func() {
+							st.queueOpen = false
+							openSig.Set(false)
+							st.pickActive = true
+							a.invalidateUI()
 						})
 					})
-				}
 
-				if st.exportErr != "" {
-					components.Text(st.exportErr).FontSize(float32(tok.TextMeta)).TextColor(tok.Danger)
-				}
-				if st.exportBanner != "" {
-					components.Text(st.exportBanner).FontSize(float32(tok.TextMeta)).TextColor(tok.Success)
-				}
+					if strings.TrimSpace(st.pendingCrashLog) != "" {
+						ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(tok.DangerBg), mygostyle.BorderWidth(1), mygostyle.BorderColor(tok.Danger), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
+							msg := "检测到上次会话异常退出，已自动捕获完整脱敏崩溃堆栈，提交或导出时将一并附带。"
+							if st.pendingCrashSummary != "" {
+								msg = fmt.Sprintf("检测到上次异常退出（%s）— 已保留批注并自动附带崩溃日志。", st.pendingCrashSummary)
+							}
+							ui.Text(msg).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.DangerText), mygostyle.Grow(1), mygostyle.MinWidth(0))
+						})
+					}
 
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Justify(mygostyle.End), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
-					if len(st.issues) > 0 {
-						if components.Button("清空队列", components.ButtonGhost).Clicked() {
-							st.issues = nil
-							st.exportBanner = ""
-							st.exportErr = ""
-							a.syncLiveSessionAfterMutation(tok)
+					// Tester name row so incoming bundles in the private feedback repo are easy to identify
+					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
+						ui.Text("测试者昵称:").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.TextMuted), mygostyle.NoShrink(true))
+						ui.Box().Style(mygostyle.Width(float32(tok.Spacing48) * 4)).Children(func() {
+							components.TextBox(testerSig, components.TextBoxOptions{Placeholder: "如：小王 / Alice（方便开发者归类回复）"}).
+								Key("dev-tester-name")
+						})
+						ui.Spacer()
+						if st.liveMDPath != "" {
+							ui.Text("实时落盘已开启").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Success))
 						}
+					})
+
+					if len(st.issues) == 0 {
+						ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(float32(tok.Spacing16)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(tok.Elevated)).Children(func() {
+							ui.Text("暂无记录。点击「+ 继续拾取」或按 Ctrl+Shift+D 框选页面细节即可开始记录。").
+								Style(mygostyle.FontSize(float32(tok.TextBody)), mygostyle.TextColor(tok.TextMuted))
+						})
+					} else {
+						ui.ScrollView().Key("dev-queue-scroll").Style(mygostyle.Width(mygostyle.Fill), mygostyle.MaxHeight(320)).Children(func() {
+							ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
+								for idx, it := range st.issues {
+									i := idx
+									item := it
+									ui.Column().Key("dev-issue-"+item.ID).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(tok.Elevated), mygostyle.BorderWidth(1), mygostyle.BorderColor(tok.Border), mygostyle.Gap(float32(tok.Spacing4))).
+										Children(func() {
+											ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
+												kit.Badge(item.ID, components.BadgeAccent)
+												kit.Badge(item.Severity, components.BadgeWarning)
+												kit.Badge(item.Category, components.BadgeNeutral)
+												ui.Text(item.Region.Label).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Text))
+												ui.Spacer()
+												components.Button("删除", components.ButtonGhost).Key("del-"+item.ID).OnClick(func() {
+													if i >= 0 && i < len(st.issues) {
+														st.issues = append(st.issues[:i], st.issues[i+1:]...)
+														a.syncLiveSessionAfterMutation(tok)
+														a.invalidateUI()
+													}
+												})
+											})
+											sugg := item.Suggestion
+											if sugg == "" {
+												sugg = "（未填写建议）"
+											}
+											ui.Text(sugg).Style(mygostyle.FontSize(float32(tok.TextBody)), mygostyle.TextColor(tok.Text))
+										})
+								}
+							})
+						})
 					}
-					if components.Button(c.Key("dev-queue-close"), "关闭", components.ButtonSecondary).Clicked() {
-						open = false
+
+					if st.exportErr != "" {
+						ui.Text(st.exportErr).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Danger))
 					}
-					if len(st.issues) > 0 || strings.TrimSpace(st.pendingCrashLog) != "" {
-						if components.Button(c.Key("dev-queue-export"), "导出 .zip…", components.ButtonSecondary).Clicked() && !st.uploading {
-							a.exportDevFeedbackBundle(tok)
+					if st.exportBanner != "" {
+						ui.Text(st.exportBanner).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Success))
+					}
+
+					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Justify(mygostyle.End), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
+						if len(st.issues) > 0 {
+							components.Button("清空队列", components.ButtonGhost).OnClick(func() {
+								st.issues = nil
+								st.exportBanner = ""
+								st.exportErr = ""
+								a.syncLiveSessionAfterMutation(tok)
+								a.invalidateUI()
+							})
 						}
-						if a.devUploadConfigured() {
-							upLbl := "一键提交给开发者"
-							if st.uploading {
-								upLbl = "正在上传…"
+						components.Button("关闭", components.ButtonSecondary).Key("dev-queue-close").OnClick(func() {
+							st.queueOpen = false
+							openSig.Set(false)
+							a.invalidateUI()
+						})
+						if len(st.issues) > 0 || strings.TrimSpace(st.pendingCrashLog) != "" {
+							components.Button("导出 .zip…", components.ButtonSecondary).Key("dev-queue-export").Disabled(st.uploading).OnClick(func() {
+								if !st.uploading {
+									a.exportDevFeedbackBundle(tok)
+									a.invalidateUI()
+								}
+							})
+							if a.devUploadConfigured() {
+								upLbl := "一键提交给开发者"
+								if st.uploading {
+									upLbl = "正在上传…"
+								}
+								components.Button(upLbl, components.ButtonPrimary).Key("dev-queue-upload").Disabled(st.uploading).OnClick(func() {
+									if !st.uploading {
+										a.uploadDevFeedbackBundleAsync(tok)
+										a.invalidateUI()
+									}
+								})
 							}
-							if components.Button(c.Key("dev-queue-upload"), upLbl, components.ButtonPrimary).Clicked() && !st.uploading {
-								a.uploadDevFeedbackBundleAsync(tok)
-							}
 						}
-					}
+					})
 				})
 			})
 		})
 	})
-	st.queueOpen = open
 }
 
 func min32Dev(a, b float32) float32 {

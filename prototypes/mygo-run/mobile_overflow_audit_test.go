@@ -666,7 +666,6 @@ func TestMobileNativeGesturesScrimAndFootnoteUX402x874(t *testing.T) {
 		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		ui.ScrollView().Key("fn-ux-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			// TODO(mygo 1.0): .Padding(float32(theme.LightTokens().Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(theme.LightTokens().Spacing16))).Children(func() {
 				fnView.Render()
 			})

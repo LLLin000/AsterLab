@@ -26,11 +26,11 @@ import (
 	"asterlab-mygo-prototype/modules/runs"
 )
 
-func renderVisualPNG(t *testing.T, dir, name string, w, h int, dark bool, draw func(c *ui.Context)) {
+func renderVisualPNG(t *testing.T, dir, name string, w, h int, dark bool, draw func()) {
 	renderVisualPNGSteps(t, dir, name, w, h, dark, draw, nil)
 }
 
-func renderVisualPNGSteps(t *testing.T, dir, name string, w, h int, dark bool, draw func(c *ui.Context), afterFirstFrame func(tt *ui.Tester)) {
+func renderVisualPNGSteps(t *testing.T, dir, name string, w, h int, dark bool, draw func(), afterFirstFrame func(tt *ui.Tester)) {
 	t.Helper()
 	var tt *ui.Tester
 	tt = ui.NewTester(func() {
@@ -41,11 +41,10 @@ func renderVisualPNGSteps(t *testing.T, dir, name string, w, h int, dark bool, d
 			c.SetTheme(theme.LightTheme())
 		}
 		tok := theme.GetTokens(c.Theme())
-		// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas)).Children(func() {
 			draw()
 		})
-	}, w, h)
+	}, float32(w), float32(h))
 	tt.SetDark(dark)
 	tt.Frame()
 	if afterFirstFrame != nil {
@@ -870,8 +869,6 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 		renderVisualPNG(t, outDir, "comp_12_plate_geometries_v3.png", 1240, 920, false, func() {
 			c := ui.Current()
 			tok := theme.GetTokens(c.Theme())
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(tok.Spacing16)), s.Gap(float32(tok.Spacing12))).Children(func() {
 				var plates []*asterdoc.Module
 				for i := range geomDoc.Modules {
@@ -882,7 +879,6 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 				for i := 0; i < len(plates); i += 2 {
 					left := plates[i]
 					right := plates[i+1]
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing12)), s.Align(s.Stretch)).Children(func() {
 						ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
 							geomView.RenderModule("plate", 1, left.Data)
@@ -906,7 +902,6 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 								renderVisualPNG(t, outDir, "comp_04_figure_v2.png", 760, 420, false, func() {
 									c := ui.Current()
 									tok := theme.GetTokens(c.Theme())
-									// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 									ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(tok.Spacing16))).Children(func() {
 										figView.RenderModule("figure", 1, bm)
 									})
@@ -948,7 +943,6 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 			renderVisualPNGSteps(t, outDir, "comp_13_plate_96_v3.png", 1120, 740, false, func() {
 				c := ui.Current()
 				tok := theme.GetTokens(c.Theme())
-				// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(tok.Spacing16))).Children(func() {
 					qCompView.RenderModule("plate", 1, qpcrPlateData)
 				})
@@ -967,7 +961,6 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 			renderVisualPNGSteps(t, outDir, "comp_13b_plate_overlay_bar_v3.png", 1200, 840, false, func() {
 				c := ui.Current()
 				tok := theme.GetTokens(c.Theme())
-				// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(tok.Spacing16))).Children(func() {
 					qOvView.RenderModule("plate", 1, qpcrPlateData)
 				})
