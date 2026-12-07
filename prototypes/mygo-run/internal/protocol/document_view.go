@@ -19,7 +19,9 @@ func RenderMarkdownWith(text string, code func(*ui.Context, *markdown.CodeBlockV
 	c := ui.Current()
 	options := &markdown.Options{Theme: markdownTheme(c.Theme())}
 	if code != nil {
-		options.CodeBlock = code
+		options.CodeBlock = func(b *markdown.CodeBlockView) {
+			code(c, b)
+		}
 	}
 	markdown.View(text, options)
 }

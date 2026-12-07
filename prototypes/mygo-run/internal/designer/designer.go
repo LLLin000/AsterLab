@@ -1516,7 +1516,7 @@ func textRow(list *propertyList, pool *kit.SignalPool, key, label, desc string, 
 }
 
 func tagRow(list *propertyList, _ *kit.SignalPool, _ string, label, desc string, value *string, placeholder string, onChange func()) {
-	tagsSig := ui.NewSignal(splitCSV(*value))
+	tagsSig := ui.NewSignalFunc(splitCSV(*value), nil)
 	list.row(label, desc, func() {
 		ui.Box().Key(label).Children(func() {
 			components.TagInput(tagsSig).Label(label).Placeholder(placeholder).
@@ -1524,7 +1524,7 @@ func tagRow(list *propertyList, _ *kit.SignalPool, _ string, label, desc string,
 		})
 	})
 	initialized := false
-	ui.Watch(tagsSig.Get, func(tags, _ []string) {
+	ui.WatchFunc(tagsSig.Get, func(tags, _ []string) {
 		if !initialized {
 			initialized = true
 			return
@@ -1536,7 +1536,7 @@ func tagRow(list *propertyList, _ *kit.SignalPool, _ string, label, desc string,
 				onChange()
 			}
 		}
-	})
+	}, nil)
 }
 
 func selectRow(list *propertyList, pool *kit.SignalPool, key, label, desc string, value *string, options []string, onChange func()) {
@@ -1616,7 +1616,7 @@ func stepInspector(d *Designer) {
 				d.invalidate()
 			})
 		list.row("本步骤时间点", "该步骤负责的执行时间点；留空的任务保持未关联", func() {
-			tagsSig := ui.NewSignal(splitCSV(d.StepTimepointsDraft))
+			tagsSig := ui.NewSignalFunc(splitCSV(d.StepTimepointsDraft), nil)
 			placeholder := "例如 24 h"
 			if points := d.Assays[d.AssayIDDraft].Timepoints; len(points) > 0 {
 				placeholder = strings.Join(points, ", ")
@@ -1626,7 +1626,7 @@ func stepInspector(d *Designer) {
 					Placeholder(placeholder).Style(s.Width(s.Fill))
 			})
 			initialized := false
-			ui.Watch(tagsSig.Get, func(tags, _ []string) {
+			ui.WatchFunc(tagsSig.Get, func(tags, _ []string) {
 				if !initialized {
 					initialized = true
 					return
@@ -1637,7 +1637,7 @@ func stepInspector(d *Designer) {
 					d.StepTimepointsDraft = joined
 					d.Touch()
 				}
-			})
+			}, nil)
 		})
 	})
 	timingInspector(d)
