@@ -419,6 +419,7 @@ func (w *Workspace) OpenPantryBox(boxID, selectSlot string) {
 	w.boxMoveFromSlot = ""
 	if norm := NormalizeBoxSlot(selectSlot); norm != "" {
 		w.selectedBoxSlot = norm
+		w.Invalidate()
 		return
 	}
 	slotMap := w.BoxSlotMap(box)
@@ -427,11 +428,13 @@ func (w *Workspace) OpenPantryBox(boxID, selectSlot string) {
 			coord := FormatBoxSlot(r, c)
 			if _, occupied := slotMap[coord]; occupied {
 				w.selectedBoxSlot = coord
+				w.Invalidate()
 				return
 			}
 		}
 	}
 	w.selectedBoxSlot = "A1"
+	w.Invalidate()
 }
 
 // ClosePantryBox returns from a box interior view back up to Level 1 shelves.
@@ -440,6 +443,7 @@ func (w *Workspace) ClosePantryBox() {
 	w.selectedBoxSlot = ""
 	w.boxMoveItemID = ""
 	w.boxMoveFromSlot = ""
+	w.Invalidate()
 }
 
 // LocatePantryItem navigates straight to an item's box+slot (if boxed) or opens its detail dialog.
@@ -498,6 +502,7 @@ func (w *Workspace) OpenNewBoxDialog(presetZone string) {
 	w.boxDialogErr = ""
 	w.boxConfirmDel = false
 	w.PantryBoxDialogOpen = true
+	w.Invalidate()
 }
 
 // OpenEditBoxDialog opens the box configuration dialog for an existing storage box.
@@ -514,6 +519,7 @@ func (w *Workspace) OpenEditBoxDialog(box PantryBox) {
 	w.boxDialogErr = ""
 	w.boxConfirmDel = false
 	w.PantryBoxDialogOpen = true
+	w.Invalidate()
 }
 
 func (w *Workspace) selectBoxDraftPreset(kind PantryBoxKind) {
@@ -906,6 +912,7 @@ func (w *Workspace) OpenNewPantryDialogInBox(box PantryBox, slot string) {
 	w.pantryConfirmDel = false
 	w.pantryDialogErr = ""
 	w.PantryDialogOpen = true
+	w.Invalidate()
 }
 
 func boxSlotSearchMatches(query string, box PantryBox, slotMap map[string]runs.PantryItem, w *Workspace) map[string]bool {
@@ -948,30 +955,32 @@ func renderPantryBoxInteriorView(w *Workspace, tok theme.Tokens, box PantryBox) 
 
 	// 1. Breadcrumb Header
 	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-		if components.Button("← 返回货架", components.ButtonSecondary).Clicked() {
+		components.Button("← 返回货架", components.ButtonSecondary).OnClick(func() {
 			w.ClosePantryBox()
-			return
-		}
+			w.Invalidate()
+		})
 		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 			ui.Text(ZoneDisplayPrefix(box.ZoneKey)+" /").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 			ui.Text(box.Name).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
-			components.Badge(fmt.Sprintf("%s · %d×%d", spec.ShortTitle, box.Rows, box.Cols), components.BadgeOptions{Tone: components.BadgeNeutral})
+			components.Badge(fmt.Sprintf("%s · %d×%d", spec.ShortTitle, box.Rows, box.Cols), components.BadgeNeutral)
 			occTone := components.BadgeAccent
 			if alertCnt > 0 {
 				occTone = components.BadgeWarning
 			}
-			components.Badge(fmt.Sprintf("已放 %d 管 / %d/%d 孔", uniqueCnt, occupied, totalSlots), components.BadgeOptions{Tone: occTone})
+			components.Badge(fmt.Sprintf("已放 %d 管 / %d/%d 孔", uniqueCnt, occupied, totalSlots), occTone)
 		})
-		if components.Button("编辑盒子", components.ButtonGhost).Clicked() {
+		components.Button("编辑盒子", components.ButtonGhost).OnClick(func() {
 			w.OpenEditBoxDialog(box)
-		}
-		if components.Button("+ 在空位新增试剂", components.ButtonPrimary).Clicked() {
+					w.Invalidate()
+		})
+		components.Button("+ 在空位新增试剂", components.ButtonPrimary).OnClick(func() {
 			targetSlot := w.selectedBoxSlot
 			if _, taken := slotMap[targetSlot]; taken {
 				targetSlot = w.FirstEmptyBoxSlot(box)
 			}
 			w.OpenNewPantryDialogInBox(box, targetSlot)
-		}
+					w.Invalidate()
+		})
 	})
 
 	// 2. Quick Box Switcher Strip
@@ -983,11 +992,14 @@ func renderPantryBoxInteriorView(w *Workspace, tok theme.Tokens, box PantryBox) 
 				active := bx.ID == box.ID
 				variant := components.ButtonGhost
 				if active {
-					variant = components.ButtonToolbar
+					variant = components.ButtonSecondary
 				}
-				if components.Button(bx.Name, variant).Clicked() && !active {
-					w.OpenPantryBox(bx.ID, "")
-				}
+				components.Button(bx.Name, variant).OnClick(func() {
+					if !active {
+						w.OpenPantryBox(bx.ID, "")
+						w.Invalidate()
+					}
+				})
 			}
 		})
 	}
@@ -995,25 +1007,28 @@ func renderPantryBoxInteriorView(w *Workspace, tok theme.Tokens, box PantryBox) 
 	// 3. Inline Search + Move Banner
 	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Padding(t.Space(2), t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 		ui.Box().Style(style.Width(float32(tok.Spacing48) * 5.6)).Children(func() {
-			components.TextBox(&w.pantrySearch, components.TextBoxOptions{
-				LeadingIcon: lucide.Search(),
-			}).Placeholder("搜盒内试剂、货号、批号或孔位…")
+			searchSig := w.pool().String("pantry-search", &w.pantrySearch)
+			components.TextBox(searchSig, components.TextBoxOptions{Placeholder: "搜盒内试剂、货号、批号或孔位…"}).OnChange(func() {
+				w.Invalidate()
+			})
 		})
 		if strings.TrimSpace(w.pantrySearch) != "" {
-			if components.Button("清除高亮", components.ButtonGhost).Clicked() {
+			components.Button("清除高亮", components.ButtonGhost).OnClick(func() {
 				w.pantrySearch = ""
-			}
+							w.Invalidate()
+			})
 		}
 		if w.boxMoveItemID != "" {
 			moveLabel := "请选择空孔位"
 			if it, ok := findPantryItemByID(w.Pantry.Items, w.boxMoveItemID); ok {
 				moveLabel = fmt.Sprintf("移动模式：请点击左侧空孔位将「%s」从 %s 移入", it.Name, w.boxMoveFromSlot)
 			}
-			components.Badge(moveLabel, components.BadgeOptions{Tone: components.BadgeAccent})
-			if components.Button("取消移动", components.ButtonSecondary).Clicked() {
+			components.Badge(moveLabel, components.BadgeAccent)
+			components.Button("取消移动", components.ButtonSecondary).OnClick(func() {
 				w.boxMoveItemID = ""
 				w.boxMoveFromSlot = ""
-			}
+							w.Invalidate()
+			})
 		} else {
 			ui.Spacer()
 			ui.Text(spec.TubeHint).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
@@ -1038,27 +1053,31 @@ func renderPantryBoxInteriorView(w *Workspace, tok theme.Tokens, box PantryBox) 
 	})
 }
 
-type mobileBoxSheetKey struct{ w *Workspace }
-type mobileBoxZoomKey struct{ w *Workspace }
-type mobileLastBoxKey struct{ w *Workspace }
-
 func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 	c := ui.Current()
-	boxSheetOpen := ui.Local(c.Root(), mobileBoxSheetKey{w}, func() bool { return false })
-	boxZoom := ui.Local(c.Root(), mobileBoxZoomKey{w}, func() mobile.ZoomState { return mobile.ZoomState{Scale: 1} })
-	lastBoxID := ui.Local(c.Root(), mobileLastBoxKey{w}, func() string { return "" })
-
-	if w.activeBoxID != "" && *lastBoxID != w.activeBoxID {
-		*boxSheetOpen = true
-		boxZoom.Reset()
-		*lastBoxID = w.activeBoxID
-	} else if !*boxSheetOpen && w.activeBoxID != "" && *lastActiveOrEmpty(lastBoxID) == w.activeBoxID {
-		w.ClosePantryBox()
-		*lastBoxID = ""
-	} else if w.activeBoxID == "" {
-		*boxSheetOpen = false
-		*lastBoxID = ""
+	boxSheetOpen := w.pool().Bool("mobile-box-sheet-open", &w.mobileBoxSheetOpen)
+	if w.mobileBoxZoom == nil {
+		w.mobileBoxZoom = ui.NewSignal(mobile.Zoom{Scale: 1})
 	}
+	boxZoom := w.mobileBoxZoom
+
+	if w.activeBoxID != "" && w.mobileLastBoxID != w.activeBoxID {
+		w.mobileBoxSheetOpen = true
+		boxSheetOpen.Set(true)
+		boxZoom.Set(mobile.Zoom{Scale: 1})
+		w.mobileLastBoxID = w.activeBoxID
+	} else if w.activeBoxID == "" {
+		w.mobileBoxSheetOpen = false
+		boxSheetOpen.Set(false)
+		w.mobileLastBoxID = ""
+	}
+	ui.Watch(boxSheetOpen.Get, func(open, prev bool) {
+		if prev && !open && w.activeBoxID != "" {
+			w.ClosePantryBox()
+			w.mobileLastBoxID = ""
+			w.Invalidate()
+		}
+	})
 
 	box, hasBox := w.FindPantryBox(w.activeBoxID)
 	label := "冻存盒孔位"
@@ -1071,12 +1090,13 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 		Label:   label,
 	}, func() {
 		if !hasBox {
-			*boxSheetOpen = false
+			w.mobileBoxSheetOpen = false
+			boxSheetOpen.Set(false)
 			return
 		}
 		t := c.Theme()
-		_, winH := c.Size()
-		_, _, bottomSafe, _ := c.SafeArea()
+		winH := c.Size().Peek().Height
+		bottomSafe := c.SafeArea().Peek().Bottom
 		sheetBodyH := winH*0.94 - float32(tok.Spacing24) - bottomSafe
 		if sheetBodyH < float32(tok.Spacing48)*6 {
 			sheetBodyH = float32(tok.Spacing48) * 6
@@ -1090,8 +1110,10 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 		} else if _, _, ok := ParseBoxSlot(w.selectedBoxSlot, box.Rows, box.Cols); !ok {
 			w.selectedBoxSlot = "A1"
 		}
-		if boxZoom.Scale == 0 {
-			boxZoom.Scale = 1
+		if boxZoom.Peek().Scale == 0 {
+			z := boxZoom.Peek()
+			z.Scale = 1
+			boxZoom.Set(z)
 		}
 
 		ui.Column().Style(style.Width(style.Fill), style.Height(sheetBodyH), style.Padding(t.Space(3)), style.Gap(t.Space(2))).Children(func() {
@@ -1103,39 +1125,59 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 						Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 				})
 				if alertCnt > 0 {
-					components.Badge(fmt.Sprintf("含 %d 临期", alertCnt), components.BadgeOptions{Tone: components.BadgeWarning})
+					components.Badge(fmt.Sprintf("含 %d 临期", alertCnt), components.BadgeWarning)
 				}
-				if components.IconButton(lucide.ZoomOut(), "缩小冻存盒", components.IconButtonCompact).Clicked() {
-					boxZoom.Scale = max(1, boxZoom.Scale-0.5)
-				}
-				ui.Textf("%.0f%%", boxZoom.Scale*100).
+				components.IconButton(lucide.ZoomOut(), "缩小冻存盒", components.ButtonGhost).OnClick(func() {
+					z := boxZoom.Peek()
+					if z.Scale == 0 {
+						z.Scale = 1
+					}
+					z.Scale = max(1, z.Scale-0.5)
+					boxZoom.Set(z)
+				})
+				ui.Text(func() string {
+					sc := boxZoom.Get().Scale
+					if sc == 0 {
+						sc = 1
+					}
+					return fmt.Sprintf("%.0f%%", sc*100)
+				}).
 					Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
-				if components.IconButton(lucide.ZoomIn(), "放大冻存盒", components.IconButtonCompact).Clicked() {
-					boxZoom.Scale = min(4, boxZoom.Scale+0.5)
-				}
-				if components.Button("重置", components.ButtonGhost).Clicked() {
-					boxZoom.Reset()
-				}
-				if components.Button("关闭", components.ButtonPrimary).MinHeight(float32(tok.ButtonHeight)).Clicked() {
+				components.IconButton(lucide.ZoomIn(), "放大冻存盒", components.ButtonGhost).OnClick(func() {
+					z := boxZoom.Peek()
+					if z.Scale == 0 {
+						z.Scale = 1
+					}
+					z.Scale = min(4, z.Scale+0.5)
+					boxZoom.Set(z)
+				})
+				components.Button("重置", components.ButtonGhost).OnClick(func() {
+					boxZoom.Set(mobile.Zoom{Scale: 1})
+				})
+				components.Button("关闭", components.ButtonPrimary).Style(style.MinHeight(float32(tok.ButtonHeight))).OnClick(func() {
 					mygo.Haptics.Light()
-					*boxSheetOpen = false
+					w.mobileBoxSheetOpen = false
+					boxSheetOpen.Set(false)
 					w.ClosePantryBox()
-					*lastBoxID = ""
-				}
+					w.mobileLastBoxID = ""
+					w.Invalidate()
+				})
 			})
 
 			// Quick search + move mode status inside box
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-					components.TextBox(&w.pantrySearch, components.TextBoxOptions{
-						LeadingIcon: lucide.Search(),
-					}).Placeholder("搜盒内试剂、货号或孔位…")
+					searchSig := w.pool().String("pantry-search", &w.pantrySearch)
+					components.TextBox(searchSig, components.TextBoxOptions{Placeholder: "搜盒内试剂、货号或孔位…"}).OnChange(func() {
+						w.Invalidate()
+					})
 				})
 				if w.boxMoveItemID != "" {
-					if components.Button("取消移动", components.ButtonSecondary).Clicked() {
+					components.Button("取消移动", components.ButtonSecondary).OnClick(func() {
 						w.boxMoveItemID = ""
 						w.boxMoveFromSlot = ""
-					}
+						w.Invalidate()
+					})
 				}
 			})
 
@@ -1150,7 +1192,7 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 					ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(t.Space(2))).Children(func() {
 						renderBoxSlotGrid(w, tok, box, spec, slotMap)
 					})
-				}).Fill()
+				}).Style(style.Width(style.Fill), style.Height(style.Fill))
 			})
 
 			// Selected slot inspector card (thumb-friendly actions >= 48dp)
@@ -1158,40 +1200,47 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 			item, isOcc := slotMap[selSlot]
 			ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(t.Space(2))).Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-					components.Badge("孔位 "+selSlot, components.BadgeOptions{Tone: components.BadgeAccent})
+					components.Badge("孔位 "+selSlot, components.BadgeAccent)
 					if isOcc {
-						components.Badge(pantryItemStatus(item), components.BadgeOptions{Tone: detailStatusTone(item.Status)})
+						components.Badge(pantryItemStatus(item), detailStatusTone(item.Status))
 						ui.Text(item.Name).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 					} else {
-						components.Badge("空孔位", components.BadgeOptions{Tone: components.BadgeNeutral})
+						components.Badge("空孔位", components.BadgeNeutral)
 						ui.Text("点击任意孔位查看或放入试剂").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 					}
 				})
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(t.Space(2))).Children(func() {
 					if isOcc {
-						if components.Button("查看档案", components.ButtonPrimary).MinHeight(float32(tok.Spacing48)).Clicked() {
+						components.Button("查看档案", components.ButtonPrimary).Label("查看档案").Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
 							w.OpenPantryDetail(item)
-						}
-						if components.Button("移至其他孔位", components.ButtonSecondary).MinHeight(float32(tok.Spacing48)).Clicked() {
+							w.Invalidate()
+						})
+						components.Button("移至其他孔位", components.ButtonSecondary).Label("移至其他孔位").Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
 							w.boxMoveItemID = item.ID
 							w.boxMoveFromSlot = selSlot
-						}
-						if components.Button("移出本盒", components.ButtonGhost).MinHeight(float32(tok.Spacing48)).Clicked() {
+							w.Invalidate()
+						})
+						components.Button("移出本盒", components.ButtonGhost).Label("移出本盒").Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
 							_ = w.RemoveReagentFromBox(item.ID)
-						}
+							w.Invalidate()
+						})
 					} else {
-						if components.Button("+ 在 "+selSlot+" 新建试剂", components.ButtonPrimary).MinHeight(float32(tok.Spacing48)).Clicked() {
+						newLbl := "+ 在 " + selSlot + " 新建试剂"
+						components.Button(newLbl, components.ButtonPrimary).Label(newLbl).Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
 							w.OpenNewPantryDialogInBox(box, selSlot)
-						}
+							w.Invalidate()
+						})
 						if loose := w.looseReagentsForBox(box); len(loose) > 0 {
 							firstLoose := loose[0]
-							if components.Button("放入 "+truncateRunes(firstLoose.Name, 8), components.ButtonSecondary).MinHeight(float32(tok.Spacing48)).Clicked() {
+							putLbl := "放入 " + truncateRunes(firstLoose.Name, 8)
+							components.Button(putLbl, components.ButtonSecondary).Label(putLbl).Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
 								if err := w.PlaceReagentInBoxSlot(firstLoose.ID, box.ID, selSlot, false); err != nil {
 									w.Error = err.Error()
 								} else {
 									mygo.Haptics.Success()
 								}
-							}
+								w.Invalidate()
+							})
 						}
 					}
 				})
@@ -1313,40 +1362,55 @@ func renderBoxSlotGrid(
 
 					cellBtn := ui.ButtonBase().Key("box-slot-"+box.ID+"-"+coord).
 						Label("孔位 "+coord).
-						Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.MinHeight(cellMinH), style.Padding(t.Space(1), t.Space(0)), style.Radius(cellRadius), style.Align(style.Center), style.Justify(style.Center)).
+						Style(
+							style.Grow(1),
+							style.Basis(0),
+							style.MinWidth(0),
+							style.MinHeight(cellMinH),
+							style.Padding(t.Space(1), t.Space(0)),
+							style.Radius(cellRadius),
+							style.Align(style.Center),
+							style.Justify(style.Center),
+							style.Background(bg),
+							style.BorderWidth(borderW),
+							style.BorderColor(border),
+						).
 						OnClick(func() {
 							if w.boxMoveItemID != "" && !occupied {
 								if err := w.MoveReagentSlot(w.boxMoveItemID, box.ID, w.boxMoveFromSlot, coord); err != nil {
 									w.Error = err.Error()
 								}
+								w.Invalidate()
 								return
 							}
 							w.selectedBoxSlot = coord
+							w.Invalidate()
 						})
 
-					targetBorder := border
-					targetBg := bg
-					if cellBtn.Hovered() && !selected {
-						targetBorder = tok.Accent.Alpha(0.75)
-						targetBg = bg.Mix(tok.Accent, 0.04)
+					if !selected {
+						cellBtn.Style(style.Hover(
+							style.BorderColor(tok.Accent.Alpha(0.75)),
+							style.Background(bg.Mix(tok.Accent, 0.04)),
+						))
 					}
-					cellBtn.Background(cellBtn.AnimateColor("cell-bg", targetBg, theme.MotionSnappy)).
-						Border(borderW, cellBtn.AnimateColor("cell-bdr", targetBorder, theme.MotionSnappy))
 
 					cellBtn.Children(func() {
 						renderBoxCellContent(tok, box, spec, coord, item, occupied, selected, isMatch, dark)
 					})
 
-					if cellBtn.DoubleClicked() {
-						// UI-12: Double-clicking an empty slot immediately creates a new reagent in that slot;
-						// double-clicking an occupied slot opens its detail dialog.
-						w.selectedBoxSlot = coord
-						if occupied {
-							w.OpenPantryDetail(item)
-						} else {
-							w.OpenNewPantryDialogInBox(box, coord)
+					cellBtn.OnPointer(func(ev ui.PointerEvent) {
+						if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks >= 2 {
+							// UI-12: Double-clicking an empty slot immediately creates a new reagent in that slot;
+							// double-clicking an occupied slot opens its detail dialog.
+							w.selectedBoxSlot = coord
+							if occupied {
+								w.OpenPantryDetail(item)
+							} else {
+								w.OpenNewPantryDialogInBox(box, coord)
+							}
+							w.Invalidate()
 						}
-					}
+					})
 
 					if occupied {
 						tip := fmt.Sprintf("%s · %s · %s · 双击查看详情", coord, item.Name, pantryItemStatus(item))
@@ -1370,17 +1434,17 @@ func renderBoxSlotGrid(
 			ui.Text("图例：").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
 			ui.Row().Style(style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
 				dotSz := float32(tok.Spacing12)
-				ui.Box().Size(dotSz, dotSz).Style(style.Radius(dotSz*0.5), style.Background(tok.Accent))
+				ui.Box().Style(style.Width(dotSz), style.Height(dotSz), style.Radius(dotSz*0.5), style.Background(tok.Accent))
 				ui.Text("在库试剂管（按试剂配色）").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 			})
 			ui.Row().Style(style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
 				dotSz := float32(tok.Spacing12)
-				ui.Box().Size(dotSz, dotSz).Style(style.Radius(dotSz*0.5), style.Background(tok.Warning))
+				ui.Box().Style(style.Width(dotSz), style.Height(dotSz), style.Radius(dotSz*0.5), style.Background(tok.Warning))
 				ui.Text("临期/过期警戒").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 			})
 			ui.Row().Style(style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
 				dotSz := float32(tok.Spacing12)
-				ui.Box().Size(dotSz, dotSz).Style(style.Radius(dotSz*0.5), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.BorderStrong))
+				ui.Box().Style(style.Width(dotSz), style.Height(dotSz), style.Radius(dotSz*0.5), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.BorderStrong))
 				ui.Text("空孔位（点选后在右侧快捷放入）").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 			})
 		})
@@ -1437,14 +1501,14 @@ func renderBoxCellContent(
 		dotSz := float32(tok.Spacing12)
 		ui.Column().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(t.Space(0))).Children(func() {
 			ui.Text(coord).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.SingleLine(true))
-			ui.Box().Size(dotSz, dotSz).Style(style.Radius(dotSz*0.5), style.Background(capCol), style.BorderWidth(t.Space(0)+1), style.BorderColor(ringColor))
+			ui.Box().Style(style.Width(dotSz), style.Height(dotSz), style.Radius(dotSz*0.5), style.Background(capCol), style.BorderWidth(t.Space(0)+1), style.BorderColor(ringColor))
 		})
 		return
 	}
 	ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(0), t.Space(1)), style.Align(style.Center), style.Gap(t.Space(0))).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(t.Space(1))).Children(func() {
 			ui.Text(coord).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
-			ui.Box().Size(capSz, capSz).Style(style.Radius(capSz*0.5), style.Background(capCol), style.BorderWidth(t.Space(0)+1), style.BorderColor(ringColor))
+			ui.Box().Style(style.Width(capSz), style.Height(capSz), style.Radius(capSz*0.5), style.Background(capCol), style.BorderWidth(t.Space(0)+1), style.BorderColor(ringColor))
 		})
 		if box.Cols <= 5 {
 			ui.Text(item.Name).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
@@ -1477,15 +1541,15 @@ func renderBoxInspectorPanel(
 	// Card A: Selected Coordinate Inspector
 	ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(t.Space(2))).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-			components.Badge("孔位 "+selSlot, components.BadgeOptions{Tone: components.BadgeAccent})
+			components.Badge("孔位 "+selSlot, components.BadgeAccent)
 			if occupied {
-				components.Badge(pantryItemStatus(item), components.BadgeOptions{Tone: detailStatusTone(item.Status)})
+				components.Badge(pantryItemStatus(item), detailStatusTone(item.Status))
 			} else {
-				components.Badge("空孔位", components.BadgeOptions{Tone: components.BadgeNeutral})
+				components.Badge("空孔位", components.BadgeNeutral)
 			}
 			ui.Spacer()
 			if occupied {
-				ui.Icon(lucide.FlaskConical()).Size(t.Space(4), t.Space(4)).Style(style.TextColor(tok.Accent))
+				ui.Icon(lucide.FlaskConical()).Style(style.Width(t.Space(4)), style.Height(t.Space(4)), style.TextColor(tok.Accent))
 			}
 		})
 
@@ -1527,21 +1591,25 @@ func renderBoxInspectorPanel(
 			})
 
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(t.Space(2))).Children(func() {
-				if components.Button("查看档案与说明书", components.ButtonPrimary).Clicked() {
+				components.Button("查看档案与说明书", components.ButtonPrimary).OnClick(func() {
 					w.OpenPantryDetail(item)
-				}
-				if components.Button("移至其他孔位", components.ButtonSecondary).Clicked() {
+									w.Invalidate()
+				})
+				components.Button("移至其他孔位", components.ButtonSecondary).OnClick(func() {
 					w.boxMoveItemID = item.ID
 					w.boxMoveFromSlot = selSlot
-				}
+									w.Invalidate()
+				})
 				if len(allSlots) > 1 {
-					if components.Button("释放此孔", components.ButtonGhost).Clicked() {
+					components.Button("释放此孔", components.ButtonGhost).OnClick(func() {
 						_ = w.RemoveSlotFromReagent(item.ID, selSlot)
-					}
+											w.Invalidate()
+					})
 				} else {
-					if components.Button("移出本盒", components.ButtonGhost).Clicked() {
+					components.Button("移出本盒", components.ButtonGhost).OnClick(func() {
 						_ = w.RemoveReagentFromBox(item.ID)
-					}
+											w.Invalidate()
+					})
 				}
 			})
 		} else {
@@ -1549,20 +1617,22 @@ func renderBoxInspectorPanel(
 				Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(t.Space(2))).Children(func() {
-				if components.Button("+ 在 "+selSlot+" 新建试剂", components.ButtonPrimary).Clicked() {
+				components.Button("+ 在 "+selSlot+" 新建试剂", components.ButtonPrimary).OnClick(func() {
 					w.OpenNewPantryDialogInBox(box, selSlot)
-				}
+									w.Invalidate()
+				})
 				if box.Kind == BoxPCR96 {
 					rIdx, _, valid := ParseBoxSlot(selSlot, box.Rows, box.Cols)
 					if valid && box.Cols >= 8 {
 						// Quick helper if there's a loose PCR strip or any loose reagent in -20°C
 						if loose := w.looseReagentsForBox(box); len(loose) > 0 {
 							firstLoose := loose[0]
-							if components.Button(fmt.Sprintf("整排放入 %s", truncateRunes(firstLoose.Name, 6)), components.ButtonSecondary).Clicked() {
+							components.Button(fmt.Sprintf("整排放入 %s", truncateRunes(firstLoose.Name, 6)), components.ButtonSecondary).OnClick(func() {
 								if err := w.PlaceReagentInPCRStrip(firstLoose.ID, box.ID, rIdx); err != nil {
 									w.Error = err.Error()
 								}
-							}
+															w.Invalidate()
+							})
 						}
 					}
 				}
@@ -1577,11 +1647,12 @@ func renderBoxInspectorPanel(
 					cand := cand
 					ui.Row().Key("loose-"+cand.ID).Style(style.Width(style.Fill), style.Padding(t.Space(1), t.Space(2)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
 						ui.Text(cand.Name).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-						if components.Button("放入", components.ButtonGhost).Clicked() {
+						components.Button("放入", components.ButtonGhost).OnClick(func() {
 							if err := w.PlaceReagentInBoxSlot(cand.ID, box.ID, selSlot, false); err != nil {
 								w.Error = err.Error()
 							}
-						}
+													w.Invalidate()
+						})
 					})
 				}
 			}
@@ -1610,7 +1681,7 @@ func renderBoxInspectorPanel(
 	ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(t.Space(2))).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 			ui.Text("盒内试剂清单").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
-			components.Badge(fmt.Sprintf("%d 项", len(entries)), components.BadgeOptions{Tone: components.BadgeNeutral})
+			components.Badge(fmt.Sprintf("%d 项", len(entries)), components.BadgeNeutral)
 		})
 		if len(entries) == 0 {
 			ui.Text("盒内暂无已摆放的试剂，点击左侧任意空孔位放入。").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
@@ -1633,12 +1704,13 @@ func renderBoxInspectorPanel(
 						Style(style.Width(style.Fill), style.Padding(t.Space(1), t.Space(2)), style.Radius(float32(tok.ControlRadius)), style.Background(rowBg), style.BorderWidth(1), style.BorderColor(rowBorder)).
 						OnClick(func() {
 							w.selectedBoxSlot = e.slot
+							w.Invalidate()
 						})
 					btn.Children(func() {
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-							components.Badge(slotsDisp, components.BadgeOptions{Tone: components.BadgeNeutral})
+							components.Badge(slotsDisp, components.BadgeNeutral)
 							dotSz := float32(tok.Spacing8)
-							ui.Box().Size(dotSz, dotSz).Style(style.Radius(dotSz*0.5), style.Background(theme.CategoricalColor(e.item.ID, t.Dark)), style.NoShrink(true))
+							ui.Box().Style(style.Width(dotSz), style.Height(dotSz), style.Radius(dotSz*0.5), style.Background(theme.CategoricalColor(e.item.ID, t.Dark)), style.NoShrink(true))
 							ui.Text(e.item.Name).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 							ui.Text(pantryItemStatus(e.item)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 						})
@@ -1685,33 +1757,37 @@ func (w *Workspace) renderPantryBoxDialog() {
 		})
 		return
 	}
+	openSig := w.pool().Bool("pantry-box-dlg-open", &w.PantryBoxDialogOpen)
 	if !w.PantryBoxDialogOpen {
 		ui.Box().Key("pantry-box-dlg").Children(func() {
-			components.Dialog(&w.PantryBoxDialogOpen, components.DialogOptions{
-				Label: "新建储藏室收纳盒 / 离心管架",
-			}, nil)
+			components.Dialog(openSig, func(ui.Element) {})
 		})
 		return
 	}
 
 	ui.Box().Key("pantry-box-dlg").Children(func() {
-		components.Dialog(&w.PantryBoxDialogOpen, components.DialogOptions{
-			Label: title,
-		}, func(panel ui.Element) {
+		components.Dialog(openSig, func(panel ui.Element) {
 			boxDlgW := float32(tok.Spacing48) * 14
-			if vw, _ := c.Size(); vw > 0 && vw < mobileBreakpointWidth {
+			if vw := c.Size().Peek().Width; vw > 0 && vw < mobileBreakpointWidth {
 				boxDlgW = vw - float32(tok.Spacing24)
 			}
-			panel.Width(boxDlgW).Padding(t.Space(4)).Radius(float32(tok.DialogRadius)).
-				Background(tok.Surface).Border(1, tok.BorderStrong)
+			panel.Label(title).Style(
+				style.Width(boxDlgW),
+				style.MaxWidth(boxDlgW),
+				style.Padding(t.Space(4)),
+				style.Radius(float32(tok.DialogRadius)),
+				style.Background(tok.Surface),
+				style.BorderWidth(1),
+				style.BorderColor(tok.BorderStrong),
+			)
 
 			ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-					ui.Icon(lucide.Grid3x3()).Size(t.Space(4), t.Space(4)).Style(style.TextColor(tok.Accent))
+					ui.Icon(lucide.Grid3x3()).Style(style.Width(t.Space(4)), style.Height(t.Space(4)), style.TextColor(tok.Accent))
 					ui.Text(title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 					if r, er := strconv.Atoi(strings.TrimSpace(w.boxDraftRowsStr)); er == nil {
 						if col, ec := strconv.Atoi(strings.TrimSpace(w.boxDraftColsStr)); ec == nil && r > 0 && col > 0 {
-							components.Badge(fmt.Sprintf("共 %d 孔位", r*col), components.BadgeOptions{Tone: components.BadgeAccent})
+							components.Badge(fmt.Sprintf("共 %d 孔位", r*col), components.BadgeAccent)
 						}
 					}
 				})
@@ -1735,6 +1811,7 @@ func (w *Workspace) renderPantryBoxDialog() {
 								Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Padding(t.Space(2)), style.Radius(float32(tok.ControlRadius)), style.Background(bg), style.BorderWidth(1), style.BorderColor(bd)).
 								OnClick(func() {
 									w.selectBoxDraftPreset(sp.Kind)
+									w.Invalidate()
 								})
 							tile.Children(func() {
 								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
@@ -1756,17 +1833,21 @@ func (w *Workspace) renderPantryBoxDialog() {
 				ui.Row().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
 					ui.Column().Style(style.Grow(2), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 						ui.Text("盒子名称 *").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						components.TextBox(&w.boxDraft.Name, components.TextBoxOptions{}).Placeholder("如 抗体冻存盒 #1 / qPCR 引物 96 孔盒")
+						components.TextBox(w.pool().String("box-draft-name", &w.boxDraft.Name), components.TextBoxOptions{Placeholder: "如 抗体冻存盒 #1 / qPCR 引物 96 孔盒"})
 					})
 					// UI-10: PCR 96-well box has fixed standard 8×12 dimensions; other boxes let user edit rows/cols freely.
 					if w.boxDraft.Kind != BoxPCR96 {
 						ui.Column().Style(style.Width(float32(tok.Spacing48)*2.0), style.Gap(t.Space(1))).Children(func() {
 							ui.Text("行数 (2–12)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-							components.TextBox(&w.boxDraftRowsStr, components.TextBoxOptions{})
+							components.TextBox(w.pool().String("box-draft-rows", &w.boxDraftRowsStr), components.TextBoxOptions{}).OnChange(func() {
+								w.Invalidate()
+							})
 						})
 						ui.Column().Style(style.Width(float32(tok.Spacing48)*2.0), style.Gap(t.Space(1))).Children(func() {
 							ui.Text("列数 (2–12)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-							components.TextBox(&w.boxDraftColsStr, components.TextBoxOptions{})
+							components.TextBox(w.pool().String("box-draft-cols", &w.boxDraftColsStr), components.TextBoxOptions{}).OnChange(func() {
+								w.Invalidate()
+							})
 						})
 					}
 				})
@@ -1787,15 +1868,16 @@ func (w *Workspace) renderPantryBoxDialog() {
 								if w.boxDraft.ZoneKey == z.k {
 									variant = components.ButtonSecondary
 								}
-								if components.Button(z.lbl, variant).Clicked() {
+								components.Button(z.lbl, variant).OnClick(func() {
 									w.boxDraft.ZoneKey = z.k
-								}
+																	w.Invalidate()
+								})
 							}
 						})
 					})
 					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 						ui.Text("架层补充位置").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						components.TextBox(&w.boxDraft.ShelfPos, components.TextBoxOptions{}).Placeholder("如 二层左 / 门架顶格")
+						components.TextBox(w.pool().String("box-draft-shelfpos", &w.boxDraft.ShelfPos), components.TextBoxOptions{Placeholder: "如 二层左 / 门架顶格"})
 					})
 				})
 
@@ -1808,30 +1890,39 @@ func (w *Workspace) renderPantryBoxDialog() {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 					if w.boxEditingID != "" {
 						if !w.boxConfirmDel {
-							if components.Button("删除收纳盒", components.ButtonGhost).Clicked() {
+							components.Button("删除收纳盒", components.ButtonGhost).OnClick(func() {
 								w.boxConfirmDel = true
-							}
+															w.Invalidate()
+							})
 						} else {
 							ui.Text("盒内试剂将退回货架，不会被删除：").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.DangerText))
-							if components.Button("确认移除盒子", components.ButtonSecondary).Clicked() {
+							components.Button("确认移除盒子", components.ButtonSecondary).OnClick(func() {
 								_ = w.DeletePantryBox(w.boxEditingID)
 								w.PantryBoxDialogOpen = false
 								w.boxConfirmDel = false
-							}
-							if components.Button(c.Key("box-del-cancel"), "取消", components.ButtonGhost).Clicked() {
+															w.Invalidate()
+							})
+							components.Button("取消", components.ButtonGhost).Key("box-del-cancel").OnClick(func() {
 								w.boxConfirmDel = false
-							}
+															w.Invalidate()
+							})
 						}
 					}
 					ui.Spacer()
-					if components.Button(c.Key("box-dlg-cancel"), "取消", components.ButtonSecondary).Clicked() {
+					components.Button("取消", components.ButtonSecondary).Key("box-dlg-cancel").OnClick(func() {
 						w.PantryBoxDialogOpen = false
+						openSig.Set(false)
 						w.boxConfirmDel = false
 						w.boxDialogErr = ""
-					}
-					if components.Button(c.Key("box-dlg-save"), "保存收纳盒", components.ButtonPrimary).Clicked() {
+						w.Invalidate()
+					})
+					components.Button("保存收纳盒", components.ButtonPrimary).Key("box-dlg-save").OnClick(func() {
 						_ = w.SavePantryBoxDialog()
-					}
+						if !w.PantryBoxDialogOpen {
+							openSig.Set(false)
+						}
+						w.Invalidate()
+					})
 				})
 			})
 		})
@@ -1841,19 +1932,22 @@ func (w *Workspace) renderPantryBoxDialog() {
 func (w *Workspace) renderMobilePantryBoxPage(tok theme.Tokens, title string) {
 	c := ui.Current()
 	t := c.Theme()
-	topSafe, rightSafe, bottomSafe, leftSafe := c.SafeArea()
+	sa := c.SafeArea().Peek()
+	topSafe, rightSafe, bottomSafe, leftSafe := sa.Top, sa.Right, sa.Bottom, sa.Left
 	ui.Column().Key("mb-box-root").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas)).Modal().Children(func() {
 		// Full-Screen Form Navigation Bar: Cancel | Title | Save
 		ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe), style.MinHeight(t.Space(12)+topSafe), style.Align(style.Center), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
-			if components.Button(c.Key("mb-box-dlg-cancel"), "取消", components.ButtonGhost).Shrink(0).Clicked() {
+			components.Button("取消", components.ButtonGhost).Key("mb-box-dlg-cancel").Style(style.NoShrink(true)).OnClick(func() {
 				w.PantryBoxDialogOpen = false
 				w.boxConfirmDel = false
 				w.boxDialogErr = ""
-			}
+							w.Invalidate()
+			})
 			ui.Text(title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-			if components.Button(c.Key("mb-box-dlg-save"), "保存收纳盒", components.ButtonPrimary).Shrink(0).Clicked() {
+			components.Button("保存收纳盒", components.ButtonPrimary).Key("mb-box-dlg-save").Style(style.NoShrink(true)).OnClick(func() {
 				_ = w.SavePantryBoxDialog()
-			}
+							w.Invalidate()
+			})
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 
@@ -1864,7 +1958,7 @@ func (w *Workspace) renderMobilePantryBoxPage(tok theme.Tokens, title string) {
 					ui.Text("选择容器规格（贴纸与默认管型自动匹配）").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0))
 					if r, er := strconv.Atoi(strings.TrimSpace(w.boxDraftRowsStr)); er == nil {
 						if col, ec := strconv.Atoi(strings.TrimSpace(w.boxDraftColsStr)); ec == nil && r > 0 && col > 0 {
-							components.Badge(fmt.Sprintf("共 %d 孔位", r*col), components.BadgeOptions{Tone: components.BadgeAccent})
+							components.Badge(fmt.Sprintf("共 %d 孔位", r*col), components.BadgeAccent)
 						}
 					}
 				})
@@ -1884,6 +1978,7 @@ func (w *Workspace) renderMobilePantryBoxPage(tok theme.Tokens, title string) {
 								Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Padding(t.Space(2)), style.Radius(float32(tok.ControlRadius)), style.Background(bg), style.BorderWidth(1), style.BorderColor(bd)).
 								OnClick(func() {
 									w.selectBoxDraftPreset(sp.Kind)
+									w.Invalidate()
 								})
 							tile.Children(func() {
 								ui.Column().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
@@ -1901,18 +1996,22 @@ func (w *Workspace) renderMobilePantryBoxPage(tok theme.Tokens, title string) {
 
 				ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1))).Children(func() {
 					ui.Text("盒子名称 *").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-					components.TextBox(&w.boxDraft.Name, components.TextBoxOptions{}).Placeholder("如 抗体冻存盒 #1 / qPCR 引物 96 孔盒").FillWidth()
+					components.TextBox(w.pool().String("box-draft-name", &w.boxDraft.Name), components.TextBoxOptions{Placeholder: "如 抗体冻存盒 #1 / qPCR 引物 96 孔盒"}).Style(style.Width(style.Fill))
 				})
 
 				if w.boxDraft.Kind != BoxPCR96 {
 					ui.Row().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
 						ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 							ui.Text("行数 (2–12)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-							components.TextBox(&w.boxDraftRowsStr, components.TextBoxOptions{}).FillWidth()
+							components.TextBox(w.pool().String("box-draft-rows", &w.boxDraftRowsStr), components.TextBoxOptions{}).Style(style.Width(style.Fill)).OnChange(func() {
+								w.Invalidate()
+							})
 						})
 						ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 							ui.Text("列数 (2–12)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-							components.TextBox(&w.boxDraftColsStr, components.TextBoxOptions{}).FillWidth()
+							components.TextBox(w.pool().String("box-draft-cols", &w.boxDraftColsStr), components.TextBoxOptions{}).Style(style.Width(style.Fill)).OnChange(func() {
+								w.Invalidate()
+							})
 						})
 					})
 				}
@@ -1932,16 +2031,17 @@ func (w *Workspace) renderMobilePantryBoxPage(tok theme.Tokens, title string) {
 							if w.boxDraft.ZoneKey == z.k {
 								variant = components.ButtonSecondary
 							}
-							if components.Button(z.lbl, variant).Clicked() {
+							components.Button(z.lbl, variant).OnClick(func() {
 								w.boxDraft.ZoneKey = z.k
-							}
+															w.Invalidate()
+							})
 						}
 					})
 				})
 
 				ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1))).Children(func() {
 					ui.Text("架层补充位置").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-					components.TextBox(&w.boxDraft.ShelfPos, components.TextBoxOptions{}).Placeholder("如 二层左 / 门架顶格").FillWidth()
+					components.TextBox(w.pool().String("box-draft-shelfpos", &w.boxDraft.ShelfPos), components.TextBoxOptions{Placeholder: "如 二层左 / 门架顶格"}).Style(style.Width(style.Fill))
 				})
 
 				if w.boxDialogErr != "" {
@@ -1953,19 +2053,22 @@ func (w *Workspace) renderMobilePantryBoxPage(tok theme.Tokens, title string) {
 				if w.boxEditingID != "" {
 					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space(2)), style.Padding(t.Space(2), 0, 0, 0)).Children(func() {
 						if !w.boxConfirmDel {
-							if components.Button("删除收纳盒", components.ButtonGhost).Clicked() {
+							components.Button("删除收纳盒", components.ButtonGhost).OnClick(func() {
 								w.boxConfirmDel = true
-							}
+															w.Invalidate()
+							})
 						} else {
 							ui.Text("盒内试剂将退回货架：").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.DangerText))
-							if components.Button("确认移除盒子", components.ButtonSecondary).Clicked() {
+							components.Button("确认移除盒子", components.ButtonSecondary).OnClick(func() {
 								_ = w.DeletePantryBox(w.boxEditingID)
 								w.PantryBoxDialogOpen = false
 								w.boxConfirmDel = false
-							}
-							if components.Button(c.Key("mb-box-del-cancel"), "取消", components.ButtonGhost).Clicked() {
+															w.Invalidate()
+							})
+							components.Button("取消", components.ButtonGhost).Key("mb-box-del-cancel").OnClick(func() {
 								w.boxConfirmDel = false
-							}
+															w.Invalidate()
+							})
 						}
 					})
 				}
@@ -1974,7 +2077,7 @@ func (w *Workspace) renderMobilePantryBoxPage(tok theme.Tokens, title string) {
 	})
 }
 
-func detailStatusTone(status string) components.BadgeTone {
+func detailStatusTone(status string) components.BadgeVariant {
 	switch status {
 	case "near_expiry":
 		return components.BadgeWarning
