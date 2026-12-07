@@ -52,10 +52,8 @@ func TestManuscriptP02AllPresetsAndModesRender(t *testing.T) {
 			tt := ui.NewTester(func() {
 				c := ui.Current()
 				c.SetTheme(theme.LightTheme())
-				// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing16)), s.Background(tok.Canvas)).Children(func() {
-					sec.Render(tok)
+					sec.Render(c, tok)
 				})
 			}, 1360, 1850)
 			tt.Frame()
@@ -71,10 +69,8 @@ func TestManuscriptP02AllPresetsAndModesRender(t *testing.T) {
 		tt := ui.NewTester(func() {
 			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing16)), s.Background(tok.Canvas)).Children(func() {
-				sec.Render(tok)
+				sec.Render(c, tok)
 			})
 		}, 1360, 1850)
 		tt.Frame()
@@ -90,10 +86,8 @@ func TestManuscriptP02AllPresetsAndModesRender(t *testing.T) {
 		tt := ui.NewTester(func() {
 			c := ui.Current()
 			c.SetTheme(theme.DarkTheme())
-			// TODO(mygo 1.0): .Padding(float32(darkTok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(darkTok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(darkTok.Spacing16)), s.Background(darkTok.Canvas)).Children(func() {
-				sec.Render(darkTok)
+				sec.Render(c, darkTok)
 			})
 		}, 1360, 1850)
 		tt.Frame()
@@ -109,10 +103,8 @@ func TestManuscriptP02AllPresetsAndModesRender(t *testing.T) {
 			tt := ui.NewTester(func() {
 				c := ui.Current()
 				c.SetTheme(theme.LightTheme())
-				// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8)), s.Background(tok.Canvas)).Children(func() {
-					sec.Render(tok)
+					sec.Render(c, tok)
 				})
 			}, 402, 1600)
 			tt.Frame()
@@ -170,12 +162,10 @@ func TestExportManuscriptP02Screenshots(t *testing.T) {
 				if j.w < 680 {
 					pad = float32(tok.Spacing8)
 				}
-				// TODO(mygo 1.0): .Padding(pad) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Column().Style(s.Width(s.Fill), s.Padding(pad), s.Background(tok.Canvas)).Children(func() {
-					sec.Render(tok)
+					sec.Render(c, tok)
 				})
-			}, j.w, j.h)
+			}, float32(j.w), float32(j.h))
 			tt.Frame()
 			img := tt.Image()
 			if img == nil {

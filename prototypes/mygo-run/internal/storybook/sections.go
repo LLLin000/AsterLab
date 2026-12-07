@@ -3,9 +3,9 @@ package storybook
 import (
 	"time"
 
+	"github.com/LLLin000/asterui/icons/lucide"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/shell"
@@ -241,9 +241,7 @@ groups:
 			Title:    "5. AsterML v2 实验文档模块矩阵",
 			Subtitle: "Live Preview 正文 · checklist · group_table · param_table · timer · data_table",
 			Icon:     lucide.FileText(),
-			Render: func(tok theme.Tokens) {
-				// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			Render: func(c *ui.Context, tok theme.Tokens) {
 				card := ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), s.Gap(float32(tok.Spacing8)))
 				kit.ApplyElevation(card, tok, kit.ElevationCard)
 				card.Children(func() {
@@ -264,9 +262,7 @@ groups:
 			Title:    "6. 动物房笼卡与边界/错误压测",
 			Subtitle: "GB 14925 单笼密度预警 · 超长中英文混排截断 · Danger/Empty 状态",
 			Icon:     lucide.PawPrint(),
-			Render: func(tok theme.Tokens) {
-				// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			Render: func(c *ui.Context, tok theme.Tokens) {
 				card := ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), s.Gap(float32(tok.Spacing12)))
 				kit.ApplyElevation(card, tok, kit.ElevationCard)
 				card.Children(func() {
@@ -287,9 +283,7 @@ groups:
 			Title:    "7. 极简 Markdown 边注、@实体胶囊与隐形实验管家",
 			Subtitle: "标准 [^1] Tufte 右边注 · @试剂(正常/临期/过期)/组件/文档胶囊 · 窄屏上标降级 · 关联体检抽屉",
 			Icon:     lucide.MessageSquarePlus(),
-			Render: func(tok theme.Tokens) {
-				// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			Render: func(c *ui.Context, tok theme.Tokens) {
 				cardA := ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), s.Gap(float32(tok.Spacing12)))
 				kit.ApplyElevation(cardA, tok, kit.ElevationCard)
 				cardA.Children(func() {
@@ -302,26 +296,18 @@ groups:
 					}
 				})
 
-				// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				cardB := ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), s.Gap(float32(tok.Spacing12)))
 				kit.ApplyElevation(cardB, tok, kit.ElevationCard)
 				cardB.Children(func() {
 					kit.SectionHeader(tok, lucide.Sparkles(),
 						"7B. 窄屏/开抽屉自动降级（上标气泡预览）× 隐形实验管家「关联体检」抽屉",
 						"右侧抽屉展开或窗口变窄时自动收起侧边注，保留行内角标与体检卡片", nil)
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(float32(tok.Spacing16))).Children(func() {
-						// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Border(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Canvas), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle)).Children(func() {
 							if narrowEditorialView != nil {
 								narrowEditorialView.Render()
 							}
 						})
-						// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 7.2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Box().Style(s.Width(float32(tok.Spacing48)*7.2), s.NoShrink(true)).Children(func() {
 							shell.RenderStewardPreviewPanel(tok)
 						})

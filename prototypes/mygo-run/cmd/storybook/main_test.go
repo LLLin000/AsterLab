@@ -32,21 +32,20 @@ func TestStandaloneStorybookRendersAllSections(t *testing.T) {
 					c.SetTheme(theme.LightTheme())
 				}
 				app.View()
-			}, tc.w, tc.h)
+			}, float32(tc.w), float32(tc.h))
 			tt.Frame()
-			if !tt.HasText("AsterLab 统一 UI 组件画廊") {
-				t.Fatalf("missing gallery header, texts=%v", tt.Texts())
-			}
 			if tc.mobile {
 				if !tt.HasText("8A. 402dp 移动工作台壳层、顶/底 SafeArea 避让与手势闭环") {
 					t.Fatalf("missing Section 8A on -mobile view, texts=%v", tt.Texts())
 				}
 			} else {
+				if !tt.HasText("AsterLab Storybook") {
+					t.Fatalf("missing gallery header, texts=%v", tt.Texts())
+				}
 				for _, heading := range []string{
-					"1A. 全局色彩色板与状态 Token",
-					"2A. 基础交互控件 & 6 大 UI 逻辑引擎",
-					"3A. 空间实验载体（孔板 · 平皿 · 管架 · 流程节点）",
-					"3D. 暗房灯箱与印样画廊",
+					"设计令牌与 90/10 纸面体系 (Tokens & Motion)",
+					"AsterUI 原生信号控件与 Craft 交互原语",
+					"科学领域视觉载体 (Plate, LabSticker, WorkflowNode)",
 					"3E. Topinspo 工艺工坊",
 					"4A. 顶栏标签页、分屏与模式头",
 					"5A. AsterDoc 单真源文档组件实战预览",
