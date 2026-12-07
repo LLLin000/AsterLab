@@ -34,24 +34,29 @@ type VersionSummary struct {
 // A click selects the summary; the caller must resolve its content before
 // rendering a document (UX-P2, UX-P3).
 func RenderVersions(versions []VersionSummary, selectedID string, selectVersion func(string)) {
-	for i, version := range versions {
-		label := fmt.Sprintf("%s · v%d", display(version.Title, "Protocol"), version.Version)
-		// Duplicate titles/versions can exist as separate Protocol records.
-		for j := range i {
-			if versions[j].Title == version.Title && versions[j].Version == version.Version {
-				label = fmt.Sprintf("%s · 方案 %d", label, i+1)
-				break
+	selectedSig := ui.NewSignal(selectedID)
+	ui.DynamicOn(selectedSig.Get, func(cur string) {
+		for i, version := range versions {
+			id := version.ID
+			label := fmt.Sprintf("%s · v%d", display(version.Title, "Protocol"), version.Version)
+			// Duplicate titles/versions can exist as separate Protocol records.
+			for j := range i {
+				if versions[j].Title == version.Title && versions[j].Version == version.Version {
+					label = fmt.Sprintf("%s · 方案 %d", label, i+1)
+					break
+				}
 			}
+			if id == cur {
+				label = "✓ " + label
+			}
+			ui.Button(label).OnClick(func() {
+				selectedSig.Set(id)
+				if selectVersion != nil {
+					selectVersion(id)
+				}
+			})
 		}
-		if version.ID == selectedID {
-			label = "✓ " + label
-		}
-		// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if ui.Button(label).Clicked() && selectVersion != nil {
-			selectVersion(version.ID)
-		}
-	}
+	})
 }
 
 // RenderVersionState uses the UX contract's state vocabulary. Run identifiers
@@ -60,13 +65,10 @@ func RenderVersionState(state, runID string, revision uint64) {
 	c := ui.Current()
 	switch state {
 	case "frozen":
-		// TODO(mygo 1.0): .FontSize(c.Theme().Rem(.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Textf("已冻结 · Run %s · revision %d", runID, revision).Style(style.FontSize(c.Theme().Rem(.75)), style.TextColor(style.Palette.TextMuted))
 	case "preview":
-		// TODO(mygo 1.0): .FontSize(c.Theme().Rem(.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Textf("预览 · Design revision %d", revision).Style(style.FontSize(c.Theme().Rem(.75)), style.TextColor(style.Palette.TextMuted))
 	case "unresolved":
-		// TODO(mygo 1.0): .FontSize(c.Theme().Rem(.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("未解析").Style(style.FontSize(c.Theme().Rem(.75)), style.TextColor(style.Palette.TextMuted))
 	}
 }

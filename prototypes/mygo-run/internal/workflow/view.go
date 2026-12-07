@@ -4,12 +4,11 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/LLLin000/asterui/icons/lucide"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/components/gesture"
-	"github.com/LLLin000/asterui/icons/lucide"
 
+	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/internal/uikit/workflownode"
 )
 
@@ -18,20 +17,19 @@ func (e *Editor) View() {
 	t := c.Theme()
 
 	if !e.ExternalWrites {
-		// TODO(mygo 1.0): c.OnShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown; for the keys while the focus is inside an element, el.OnShortcut(mods, key, fn)
-		c.OnShortcut(0, ui.KeyDelete, func() { e.DeleteSelected() })
+		ui.Shortcut(0, ui.KeyDelete, func() { e.DeleteSelected() })
 	}
-	c.OnShortcut(ui.Shift, ui.KeyLeft, func() { e.PanX += 32 })
-	c.OnShortcut(ui.Shift, ui.KeyRight, func() { e.PanX -= 32 })
-	c.OnShortcut(ui.Shift, ui.KeyUp, func() { e.PanY += 32 })
-	c.OnShortcut(ui.Shift, ui.KeyDown, func() { e.PanY -= 32 })
-	c.OnShortcut(0, ui.KeyEscape, func() {
+	ui.Shortcut(ui.Shift, ui.KeyLeft, func() { e.PanX += 32; e.host.Invalidate() })
+	ui.Shortcut(ui.Shift, ui.KeyRight, func() { e.PanX -= 32; e.host.Invalidate() })
+	ui.Shortcut(ui.Shift, ui.KeyUp, func() { e.PanY += 32; e.host.Invalidate() })
+	ui.Shortcut(ui.Shift, ui.KeyDown, func() { e.PanY -= 32; e.host.Invalidate() })
+	ui.Shortcut(0, ui.KeyEscape, func() {
 		e.ConnectMode, e.ConnectFrom = false, ""
 		e.ClearSelection()
 	})
 	if !e.ExternalWrites {
-		c.OnShortcut(ui.Cmd, ui.KeyZ, func() { e.Undo() })
-		c.OnShortcut(ui.Cmd, ui.KeyY, func() { e.Redo() })
+		ui.Shortcut(ui.Cmd, ui.KeyZ, func() { e.Undo() })
+		ui.Shortcut(ui.Cmd, ui.KeyY, func() { e.Redo() })
 	}
 
 	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
@@ -42,9 +40,9 @@ func (e *Editor) View() {
 // canvas draws the workflow surface: a dot grid, the edges between steps, and
 // one card per step. Steps keep their business order, never their position.
 func canvas(e *Editor, t *ui.Theme) {
-	c := ui.Current()
-	z := e.zoomOr1()
-	root := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+	var root ui.Element
+	root = ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+		z := e.zoomOr1()
 		dot := t.Text.Alpha(.14)
 		step := float32(20) * z
 		startX := float32(math.Mod(float64(e.PanX*z), float64(step)))
@@ -116,52 +114,72 @@ func canvas(e *Editor, t *ui.Theme) {
 			}
 		}
 	}).Children(func() {
-		if len(e.Doc.Nodes) == 0 {
-			emptyState(t)
-		}
+		e.host.Render(func() {
+			z := e.zoomOr1()
+			if len(e.Doc.Nodes) == 0 {
+				emptyState(t)
+			}
 
-		nodeW := workflownode.CardWidth * z
-		nodeH := workflownode.CardHeight * z
-		hovered := ""
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		for i := range e.Doc.Nodes {
-			n := &e.Doc.Nodes[i]
-			off := ui.Point{X: (n.Pos.X + e.PanX) * z, Y: (n.Pos.Y + e.PanY) * z}
-			order := n.Order
-			if order == "" {
-				order = fmt.Sprintf("%02d", i+1)
-			}
-			state := workflownode.StateDefault
-			switch {
-			case e.selectedSet()[n.ID]:
-				state = workflownode.StateSelected
-			case n.ID == e.HoveredNode:
-				state = workflownode.StateHover
-			}
-			props := adaptWorkflowNode(*n, order, state)
-			nodeID := n.ID
-			// TODO(mygo 1.0): .Left(off.X) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Top(off.Y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			nodeElement := ui.Box().Style(s.Position(s.Absolute), s.Left(off.X), s.Top(off.Y)).Size(nodeW, nodeH).
-				Children(func() {
-					workflownode.View(props, z, func() { e.activateNode(nodeID, c.Modifiers()) })
+			nodeW := workflownode.CardWidth * z
+			nodeH := workflownode.CardHeight * z
+			for i := range e.Doc.Nodes {
+				n := &e.Doc.Nodes[i]
+				basePos := n.Pos
+				off := ui.Point{X: (basePos.X + e.PanX) * z, Y: (basePos.Y + e.PanY) * z}
+				order := n.Order
+				if order == "" {
+					order = fmt.Sprintf("%02d", i+1)
+				}
+				state := workflownode.StateDefault
+				switch {
+				case e.selectedSet()[n.ID]:
+					state = workflownode.StateSelected
+				case n.ID == e.HoveredNode:
+					state = workflownode.StateHover
+				}
+				props := adaptWorkflowNode(*n, order, state)
+				nodeID := n.ID
+				nodeElement := ui.Box().Key(nodeID).
+					Style(s.Position(s.Absolute), s.Left(off.X), s.Top(off.Y), s.Width(nodeW), s.Height(nodeH)).
+					Children(func() {
+						workflownode.View(props, z, func() {
+							e.activateNode(nodeID, ui.Current().Modifiers())
+							e.host.Invalidate()
+						})
+					})
+				nodeElement.OnHover(func(in bool) {
+					if in {
+						if e.HoveredNode != nodeID {
+							e.HoveredNode = nodeID
+							e.host.Invalidate()
+						}
+					} else if e.HoveredNode == nodeID {
+						e.HoveredNode = ""
+						e.host.Invalidate()
+					}
 				})
-			if !e.ReadOnly {
-				nodeElement = nodeElement.Draggable(&off, ui.DraggableOptions{})
+				if !e.ReadOnly {
+					dragOffset := ui.NewSignal(ui.Point{})
+					draggingSig := ui.NewSignal(false)
+					nodeElement.Draggable(dragOffset, ui.DraggableOptions{
+						Dragging: draggingSig,
+					})
+					ui.Effect(func() {
+						d := dragOffset.Get()
+						isDragging := draggingSig.Get()
+						pos := Position{X: basePos.X + d.X/z, Y: basePos.Y + d.Y/z}
+						if isDragging {
+							e.dragNode(nodeID, pos, true)
+							root.Repaint()
+						} else if e.MovingNode == nodeID {
+							e.dragNode(nodeID, pos, false)
+							e.host.Invalidate()
+							root.Repaint()
+						}
+					})
+				}
 			}
-			nodeElement = nodeElement.Key(nodeID)
-			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-			if nodeElement.Hovered() {
-				hovered = nodeID
-			}
-
-			pos := Position{X: off.X/z - e.PanX, Y: off.Y/z - e.PanY}
-			if pos != n.Pos || e.MovingNode == nodeID {
-				// TODO(mygo 1.0): Dragging() is gone: use .OnDragging(func(bool) { … })
-				e.dragNode(nodeID, pos, nodeElement.Dragging())
-			}
-		}
-		e.HoveredNode = hovered
+		})
 	}).DrawOver(func(p *ui.Painter, r ui.Rect) {
 		if !e.MarqueeActive {
 			return
@@ -174,17 +192,19 @@ func canvas(e *Editor, t *ui.Theme) {
 		p.Fill(rect, t.Accent.Alpha(.12), 0)
 		p.Border(rect, t.Accent, 0, 1)
 	})
-	e.Navigation.Handle(root, func(event gesture.Event) {
+	e.Navigation.Handle(root, func(event kit.GestureEvent) {
 		z := e.zoomOr1()
 		switch event.Kind {
-		case gesture.Pan:
-			e.PanX += event.DX / z
-			e.PanY += event.DY / z
-		case gesture.Zoom:
+		case kit.GesturePan:
+			e.PanX += event.DeltaX / z
+			e.PanY += event.DeltaY / z
+			e.host.Invalidate()
+			root.Repaint()
+		case kit.GestureZoom:
 			if event.Scale <= 0 {
 				return
 			}
-			next := z * float32(event.Scale)
+			next := z * event.Scale
 			if next < 0.35 {
 				next = 0.35
 			}
@@ -194,22 +214,29 @@ func canvas(e *Editor, t *ui.Theme) {
 			if next == z {
 				return
 			}
-			e.PanX += event.X * (1/next - 1/z)
-			e.PanY += event.Y * (1/next - 1/z)
+			e.PanX += event.Origin.X * (1/next - 1/z)
+			e.PanY += event.Origin.Y * (1/next - 1/z)
 			e.Zoom = next
+			e.host.Invalidate()
+			root.Repaint()
 		}
-	}, func(event ui.InputEvent) bool { return e.handleMarqueeInput(event) })
+	})
+	root.OnPointer(func(ev ui.PointerEvent) {
+		if e.handleMarqueePointer(ev) {
+			e.host.Invalidate()
+			root.Repaint()
+		}
+	})
 }
 
 // emptyState explains the canvas without inventing a design.
 func emptyState(t *ui.Theme) {
 	ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-		// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(s.Width(360), s.Align(s.Center), s.Gap(t.Space(1))).Children(func() {
-			components.Icon(lucide.Workflow).Size(t.Space(7), t.Space(7)).TextColor(t.TextMuted)
-			components.Text("空白工作流").FontWeight(600)
-			components.Text("从上方添加材料、操作或仪器节点，再用连线表达步骤顺序。").
-				TextColor(t.TextMuted).FontSize(t.Rem(.85)).TextAlign(s.Center).FillWidth()
+			ui.Icon(lucide.Workflow()).Style(s.Width(t.Space(7)), s.Height(t.Space(7)), s.TextColor(s.Palette.TextMuted))
+			ui.Text("空白工作流").Style(s.FontWeight(600))
+			ui.Text("从上方添加材料、操作或仪器节点，再用连线表达步骤顺序。").
+				Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.85)), s.TextAlign(s.Center), s.Width(s.Fill))
 		})
 	})
 }
@@ -234,17 +261,11 @@ func adaptWorkflowNode(n Node, order string, state workflownode.NodeState) workf
 	}
 }
 
-// handleMarqueeInput owns empty-canvas drag selection. It is passed through
-// gesture.Navigation because Navigation installs the root's single input
-// handler; a second HandleInput would replace it.
-func (e *Editor) handleMarqueeInput(event ui.InputEvent) bool {
-	if event.Button != 0 {
-		return false
-	}
-	// TODO(mygo 1.0): this ui.InputKind is gone: use OnPointer (ui.PointerEvent), OnPointerMove, OnKey (ui.KeyEvent), OnScroll, OnPinch and OnTouch
+// handleMarqueePointer owns empty-canvas drag selection.
+func (e *Editor) handleMarqueePointer(event ui.PointerEvent) bool {
 	switch event.Kind {
-	case ui.InputPointerDown:
-		if e.ConnectMode {
+	case ui.PointerPress:
+		if event.Button != 0 || event.Mods&ui.Alt != 0 || e.ConnectMode {
 			return false
 		}
 		z := e.zoomOr1()
@@ -264,7 +285,7 @@ func (e *Editor) handleMarqueeInput(event ui.InputEvent) bool {
 			e.MarqueeBase[id] = true
 		}
 		return true
-	case ui.InputPointerMove:
+	case ui.PointerMove:
 		if !e.MarqueeActive {
 			return false
 		}
@@ -280,12 +301,12 @@ func (e *Editor) handleMarqueeInput(event ui.InputEvent) bool {
 		h := abs32(e.MarqueeCurrentY-e.MarqueeStartY) / z
 		e.SelectInBounds(x0, y0, w, h, true)
 		return true
-	case ui.InputPointerUp:
+	case ui.PointerRelease, ui.PointerCancel:
 		if !e.MarqueeActive {
 			return false
 		}
 		e.MarqueeActive = false
-		if event.Canceled {
+		if event.Kind == ui.PointerCancel {
 			e.SelectedNodes = e.MarqueeBase
 		} else if abs32(e.MarqueeCurrentX-e.MarqueeStartX) < 3 && abs32(e.MarqueeCurrentY-e.MarqueeStartY) < 3 {
 			if !e.MarqueeAdditive {

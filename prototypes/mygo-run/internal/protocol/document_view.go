@@ -31,10 +31,8 @@ func ViewDocument(doc Document) {
 	c := ui.Current()
 	t := c.Theme()
 	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		// TODO(mygo 1.0): .Padding(t.Space(7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(s.Width(s.Fill), s.Padding(t.Space(7), t.Space(6)), s.Align(s.Center)).
 			Children(func() {
-				// TODO(mygo 1.0): .Padding(t.Space(8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(s.Width(s.Fill), s.MaxWidth(s.Percent(100)), s.Radius(float32(18)), s.BorderWidth(1), s.BorderColor(s.Palette.
 					Border), s.Background(s.Palette.
 					Surface), s.Padding(t.Space(8), t.Space(9))).Children(func() {

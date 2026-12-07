@@ -3,7 +3,7 @@ package workflow
 import (
 	"fmt"
 
-	"github.com/oneo-me/onevra/source/components/gesture"
+	"asterlab-mygo-prototype/internal/uikit/kit"
 )
 
 type NodeKind string
@@ -190,7 +190,8 @@ type Editor struct {
 	// definition. Selection remains available.
 	ReadOnly bool
 	// Navigation turns wheel/pinch/two-finger scroll into canvas pan and zoom.
-	Navigation gesture.Navigation
+	Navigation kit.GestureNav
+	host       kit.ViewHost
 }
 
 func NewEditor() *Editor {
@@ -216,6 +217,7 @@ func (e *Editor) AddNode(kind NodeKind, title string, pos Position) string {
 	if e.OnChange != nil {
 		e.OnChange()
 	}
+	e.host.Invalidate()
 	return id
 }
 
@@ -243,6 +245,9 @@ func (e *Editor) DeleteSelected() bool {
 	if ok && e.OnChange != nil {
 		e.OnChange()
 	}
+	if ok {
+		e.host.Invalidate()
+	}
 	return ok
 }
 
@@ -259,6 +264,9 @@ func (e *Editor) DuplicateSelected() string {
 	if id != "" && e.OnChange != nil {
 		e.OnChange()
 	}
+	if id != "" {
+		e.host.Invalidate()
+	}
 	return id
 }
 
@@ -270,6 +278,9 @@ func (e *Editor) Connect(from, to string) string {
 	id := e.Doc.AddEdge(from, to)
 	if id != "" && e.OnChange != nil {
 		e.OnChange()
+	}
+	if id != "" {
+		e.host.Invalidate()
 	}
 	return id
 }
@@ -284,6 +295,7 @@ func (e *Editor) MoveNode(id string, pos Position) bool {
 	if e.OnChange != nil {
 		e.OnChange()
 	}
+	e.host.Invalidate()
 	return true
 }
 func (e *Editor) dragNode(id string, pos Position, dragging bool) {
@@ -341,6 +353,7 @@ func (e *Editor) SelectNode(id string) {
 	if e.OnSelect != nil {
 		e.OnSelect(id)
 	}
+	e.host.Invalidate()
 }
 
 // ToggleNode adds or removes one node from a multi-selection. The last
@@ -371,6 +384,7 @@ func (e *Editor) ToggleNode(id string) {
 	if e.OnSelect != nil {
 		e.OnSelect(e.SelectedNode)
 	}
+	e.host.Invalidate()
 }
 
 func (e *Editor) selectedSet() map[string]bool {
@@ -431,6 +445,7 @@ func (e *Editor) SelectInBounds(x, y, w, h float32, additive bool) {
 	if e.OnSelect != nil {
 		e.OnSelect(e.SelectedNode)
 	}
+	e.host.Invalidate()
 }
 
 func (e *Editor) ClearSelection() {
@@ -440,6 +455,7 @@ func (e *Editor) ClearSelection() {
 	if e.OnSelect != nil {
 		e.OnSelect("")
 	}
+	e.host.Invalidate()
 }
 
 func (e *Editor) Undo() bool {
@@ -453,6 +469,7 @@ func (e *Editor) Undo() bool {
 	if e.OnChange != nil {
 		e.OnChange()
 	}
+	e.host.Invalidate()
 	return true
 }
 
@@ -467,6 +484,7 @@ func (e *Editor) Redo() bool {
 	if e.OnChange != nil {
 		e.OnChange()
 	}
+	e.host.Invalidate()
 	return true
 }
 

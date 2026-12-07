@@ -11,13 +11,15 @@ func TestWheelNavigationZoomsCanvas(t *testing.T) {
 	tt := ui.NewTester(func() { ed.View() }, 900, 600)
 	tt.Frame()
 	before := ed.Zoom
-	tt.Wheel(400, 300, 0, -120)
+	tt.HoldModifiers(ui.Ctrl)
+	tt.Wheel(ui.Point{X: 400, Y: 300}, 0, -120, false, ui.Ctrl)
 	tt.Frame()
+	tt.HoldModifiers(0)
 	if ed.Zoom <= before {
 		t.Fatalf("wheel did not zoom: %v -> %v", before, ed.Zoom)
 	}
 	panX := ed.PanX
-	tt.Wheel(400, 300, 40, 0)
+	tt.Wheel(ui.Point{X: 400, Y: 300}, 40, 0, false, 0)
 	tt.Frame()
 	if ed.PanX == panX {
 		t.Fatal("horizontal wheel did not pan")
@@ -66,11 +68,11 @@ func TestMarqueeOnEmptyCanvasSelectsNode(t *testing.T) {
 	ed.ClearSelection()
 	tt := ui.NewTester(func() { ed.View() }, 900, 600)
 	tt.Frame()
-	tt.Press(10, 10)
+	tt.Press(ui.Point{X: 10, Y: 10}, 0)
 	tt.Frame()
-	tt.Move(420, 300)
+	tt.MoveTo(ui.Point{X: 420, Y: 300})
 	tt.Frame()
-	tt.Release(420, 300)
+	tt.Release(ui.Point{X: 420, Y: 300})
 	tt.Frame()
 	if ids := ed.SelectedIDs(); len(ids) != 1 || ids[0] != id {
 		t.Fatalf("marquee selected = %v", ids)

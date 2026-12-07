@@ -12,11 +12,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/LLLin000/asterui/components"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 
 	"asterlab-mygo-prototype/internal/blocks"
+	"asterlab-mygo-prototype/internal/uikit/kit"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 )
 
@@ -67,8 +68,7 @@ func View(inst *blocks.Instance, mode Mode) bool {
 		return measurements(inst, mode)
 	case blocks.TypeNestedWorkflow:
 		card("嵌套工作流", nil, func() {
-			components.Text("嵌套工作流模块尚未有原生视图。").TextColor(s.Palette.TextMuted).
-				FontSize(c.Theme().Rem(.85))
+			ui.Text("嵌套工作流模块尚未有原生视图。").Style(s.TextColor(s.Palette.TextMuted), s.FontSize(c.Theme().Rem(.85)))
 		})
 	}
 	return false
@@ -134,17 +134,13 @@ func card(title string, trailing func(), body func()) {
 	c := ui.Current()
 	t := c.Theme()
 	ui.Column().Style(s.Width(s.Fill), s.Radius(float32(14)), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Background(s.Palette.Surface)).Children(func() {
-		// TODO(mygo 1.0): .Padding(t.Space(2.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(t.Space(2.5), t.Space(3), t.Space(1), t.Space(3)), s.Gap(t.Space(2)), s.Align(s.Center)).Children(func() {
-			components.Text(title).FontSize(t.Rem(.75)).Bold().TextColor(s.Palette.TextMuted).SingleLine()
+			ui.Text(title).Style(s.FontSize(t.Rem(.75)), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 			ui.Spacer()
 			if trailing != nil {
 				trailing()
 			}
 		})
-		// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(s.Width(s.Fill), s.Padding(0, t.Space(3), t.Space(3), t.Space(3)), s.Gap(t.Space(2))).Children(body)
 	})
 }
@@ -153,13 +149,11 @@ func card(title string, trailing func(), body func()) {
 func row(label, desc string, control func()) {
 	c := ui.Current()
 	t := c.Theme()
-	// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1.5))).Children(func() {
-		// TODO(mygo 1.0): .Gap(t.Space(.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(s.Gap(t.Space(.5))).Children(func() {
-			components.Text(label).FontSize(t.Rem(.82)).FontWeight(500)
+			ui.Text(label).Style(s.FontSize(t.Rem(.82)), s.FontWeight(500))
 			if desc != "" {
-				components.Text(desc).FontSize(t.Rem(.72)).TextColor(s.Palette.TextMuted)
+				ui.Text(desc).Style(s.FontSize(t.Rem(.72)), s.TextColor(s.Palette.TextMuted))
 			}
 		})
 		control()
@@ -186,39 +180,41 @@ func note(inst *blocks.Instance, mode Mode) bool {
 	if inst.DecodeProps(&p) != nil {
 		return false
 	}
-	changed := false
 	card(Title(*inst), nil, func() {
 		if mode != Design {
 			if p.Title == "" && p.Text == "" {
-				components.Text("未记录内容").TextColor(s.Palette.TextMuted).FontSize(t.Rem(.85))
+				ui.Text("未记录内容").Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.85)))
 				return
 			}
 			if p.Title != "" {
-				components.Text(p.Title).FontWeight(500)
+				ui.Text(p.Title).Style(s.FontWeight(500))
 			}
-			components.Text(p.Text).TextColor(s.Palette.TextMuted)
+			ui.Text(p.Text).Style(s.TextColor(s.Palette.TextMuted))
 			return
 		}
+		titleSig := ui.NewSignal(p.Title)
+		textSig := ui.NewSignal(p.Text)
 		ui.Box().Key("note-title").Children(func() {
-			before := p.Title
-			components.TextBox(&p.Title, components.TextBoxOptions{}).
-				Label("备注标题").Placeholder("标题").FillWidth()
-			if p.Title != before {
-				changed = true
-			}
+			components.TextBox(titleSig, components.TextBoxOptions{
+				Label:       "备注标题",
+				Placeholder: "标题",
+			}).OnChange(func() {
+				p.Title = titleSig.Peek()
+				write(inst, p)
+			}).Style(s.Width(s.Fill))
 		})
 		ui.Box().Key("note-text").Children(func() {
-			before := p.Text
-			components.TextBox(&p.Text, components.TextBoxOptions{Multiline: true}).
-				Label("备注内容").Placeholder("记录这一步的目的、条件或注意事项").Lines(3, 6).FillWidth()
-			if p.Text != before {
-				changed = true
-			}
+			components.TextArea(textSig).
+				Placeholder("记录这一步的目的、条件或注意事项").
+				Lines(3, 6).
+				OnChange(func() {
+					p.Text = textSig.Peek()
+					write(inst, p)
+				}).
+				Label("备注内容").
+				Style(s.Width(s.Fill))
 		})
 	})
-	if changed && write(inst, p) {
-		return true
-	}
 	return false
 }
 
@@ -229,68 +225,76 @@ func dilution(inst *blocks.Instance, mode Mode) bool {
 	if inst.DecodeProps(&p) != nil {
 		return false
 	}
-	changed := false
 	stock, final, volume := p.Input.StockConc, p.Input.FinalConc, p.Input.FinalVol
 	if p.Input.StockConc <= 0 {
 		stock = 0
 	}
 	card(Title(*inst), func() {
 		if mode == Design {
-			components.Text("只计算，不写入计划值").TextColor(s.Palette.TextMuted).FontSize(t.Rem(.72))
+			ui.Text("只计算，不写入计划值").Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.72)))
 		}
 	}, func() {
 		if mode != Design {
-			components.Text(fmt.Sprintf("母液 %g → 目标 %g · 终体积 %g µL",
-				p.Input.StockConc, p.Input.FinalConc, p.Input.FinalVol)).TextColor(s.Palette.TextMuted)
-			components.Text(fmt.Sprintf("需取母液 %.1f µL · 稀释液 %.1f µL",
-				p.Result.StockVol, p.Result.DiluentVol)).FontFeatures("tnum")
+			ui.Text(fmt.Sprintf("母液 %g → 目标 %g · 终体积 %g µL",
+				p.Input.StockConc, p.Input.FinalConc, p.Input.FinalVol)).Style(s.TextColor(s.Palette.TextMuted))
+			ui.Text(fmt.Sprintf("需取母液 %.1f µL · 稀释液 %.1f µL",
+				p.Result.StockVol, p.Result.DiluentVol)).Style(s.FontFeatures("tnum"))
 			return
 		}
+		stockSig := ui.NewSignal(stock)
+		finalSig := ui.NewSignal(final)
+		volSig := ui.NewSignal(volume)
+		host := &kit.ViewHost{}
 		row("母液浓度", "与目标浓度同一单位", func() {
-			if components.NumberInput(&stock, 0, 1e6, 0.1).
-				Label("母液浓度").FillWidth().Changed() {
-				changed = true
-			}
+			components.NumberInput(stockSig, 0, 1e6, 0.1).Label("母液浓度").Style(s.Width(s.Fill))
 		})
 		row("目标浓度", "与母液浓度同一单位", func() {
-			if components.NumberInput(&final, 0, 1e6, 0.1).
-				Label("目标浓度").FillWidth().Changed() {
-				changed = true
-			}
+			components.NumberInput(finalSig, 0, 1e6, 0.1).Label("目标浓度").Style(s.Width(s.Fill))
 		})
 		row("终体积", "单位 µL", func() {
-			if components.NumberInput(&volume, 0, 1e6, 1).
-				Label("终体积").FillWidth().Changed() {
-				changed = true
-			}
+			components.NumberInput(volSig, 0, 1e6, 1).Label("终体积").Style(s.Width(s.Fill))
 		})
-		if changed {
-			p.Input = blocks.DilutionInput{StockConc: stock, FinalConc: final, FinalVol: volume}
+		first := true
+		ui.Effect(func() {
+			next := blocks.DilutionInput{
+				StockConc: stockSig.Get(),
+				FinalConc: finalSig.Get(),
+				FinalVol:  volSig.Get(),
+			}
+			if first {
+				first = false
+				return
+			}
+			if next == p.Input {
+				return
+			}
+			p.Input = next
 			if res, err := blocks.CalculateDilution(p.Input); err == nil {
 				p.Result, p.Valid, p.Error = res, true, ""
 			} else {
 				p.Valid, p.Error = false, err.Error()
 			}
-		}
-		if p.Valid {
-			ui.Divider()
-			ui.Row().Style(s.Width(s.Fill)).Children(func() {
-				components.Text("需取母液").TextColor(s.Palette.TextMuted)
-				ui.Spacer()
-				components.Text(fmt.Sprintf("%.1f µL", p.Result.StockVol)).FontFeatures("tnum")
-			})
-			ui.Row().Style(s.Width(s.Fill)).Children(func() {
-				components.Text("稀释液").TextColor(s.Palette.TextMuted)
-				ui.Spacer()
-				components.Text(fmt.Sprintf("%.1f µL", p.Result.DiluentVol)).FontFeatures("tnum")
-			})
-		} else if p.Error != "" {
-			components.Text(p.Error).TextColor(s.Palette.Danger).FontSize(t.Rem(.8))
-		}
+			write(inst, p)
+			host.Invalidate()
+		})
+		host.Render(func() {
+			if p.Valid {
+				ui.Divider()
+				ui.Row().Style(s.Width(s.Fill)).Children(func() {
+					ui.Text("需取母液").Style(s.TextColor(s.Palette.TextMuted))
+					ui.Spacer()
+					ui.Text(fmt.Sprintf("%.1f µL", p.Result.StockVol)).Style(s.FontFeatures("tnum"))
+				})
+				ui.Row().Style(s.Width(s.Fill)).Children(func() {
+					ui.Text("稀释液").Style(s.TextColor(s.Palette.TextMuted))
+					ui.Spacer()
+					ui.Text(fmt.Sprintf("%.1f µL", p.Result.DiluentVol)).Style(s.FontFeatures("tnum"))
+				})
+			} else if p.Error != "" {
+				ui.Text(p.Error).Style(s.TextColor(s.Palette.Danger), s.FontSize(t.Rem(.8)))
+			}
+		})
 	})
-	if changed && write(inst, p) {
-		return true
-	}
 	return false
 }
 
@@ -306,7 +310,6 @@ func plateModule(inst *blocks.Instance, mode Mode) bool {
 	if p.Cols == 0 {
 		p.Cols = 12
 	}
-	changed := false
 	wells := make(map[string]plateui.WellState, len(p.Selected))
 	for _, idx := range p.Selected {
 		wells[wellID(idx, p.Cols)] = plateui.WellState{
@@ -318,9 +321,9 @@ func plateModule(inst *blocks.Instance, mode Mode) bool {
 		selected = append(selected, wellID(idx, p.Cols))
 	}
 	sort.Strings(selected)
+	countSig := ui.NewSignal(fmt.Sprintf("%d 孔", len(p.Selected)))
 	card(Title(*inst), func() {
-		components.Text(fmt.Sprintf("%d 孔", len(p.Selected))).TextColor(s.Palette.TextMuted).
-			FontSize(c.Theme().Rem(.75)).FontFeatures("tnum")
+		ui.Text(countSig).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(c.Theme().Rem(.75)), s.FontFeatures("tnum"))
 	}, func() {
 		ui.Box().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
 			plateui.View(plateui.Props{
@@ -336,18 +339,16 @@ func plateModule(inst *blocks.Instance, mode Mode) bool {
 					}
 					sort.Ints(next)
 					p.Selected = next
-					changed = true
+					countSig.Set(fmt.Sprintf("%d 孔", len(p.Selected)))
+					write(inst, p)
 				},
 			})
 		})
 		if mode == Design {
-			components.Text("选择孔位只记录在本模块；计划组别与样本仍由检测的孔位映射维护。").
-				TextColor(s.Palette.TextMuted).FontSize(c.Theme().Rem(.72))
+			ui.Text("选择孔位只记录在本模块；计划组别与样本仍由检测的孔位映射维护。").
+				Style(s.TextColor(s.Palette.TextMuted), s.FontSize(c.Theme().Rem(.72)))
 		}
 	})
-	if changed && write(inst, p) {
-		return true
-	}
 	return false
 }
 
@@ -358,72 +359,79 @@ func parameters(inst *blocks.Instance, mode Mode) bool {
 	if inst.DecodeProps(&p) != nil {
 		return false
 	}
-	changed := false
+	countSig := ui.NewSignal(fmt.Sprintf("%d 项", len(p.Rows)))
+	host := &kit.ViewHost{}
+	pool := kit.NewSignalPool()
 	card(Title(*inst), func() {
-		components.Text(fmt.Sprintf("%d 项", len(p.Rows))).TextColor(s.Palette.TextMuted).
-			FontSize(t.Rem(.75)).FontFeatures("tnum")
+		ui.Text(countSig).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.75)), s.FontFeatures("tnum"))
 	}, func() {
-		if len(p.Rows) == 0 {
-			components.Text("尚无参数").TextColor(s.Palette.TextMuted).FontSize(t.Rem(.85))
-		}
-		for i := range p.Rows {
-			i := i
-			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2)), s.Align(s.Center)).Children(func() {
-				ui.Box().Key(fmt.Sprintf("key-%d", i)).Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-					if mode != Design {
-						components.Text(labelOr(p.Rows[i].Key, "未命名参数"))
-						return
-					}
-					before := p.Rows[i].Key
-					components.TextBox(&p.Rows[i].Key, components.TextBoxOptions{}).
-						Label("参数名").Placeholder("参数名").FillWidth()
-					if p.Rows[i].Key != before {
-						changed = true
-					}
+		host.Render(func() {
+			if len(p.Rows) == 0 {
+				ui.Text("尚无参数").Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.85)))
+			}
+			for i := range p.Rows {
+				i := i
+				ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2)), s.Align(s.Center)).Children(func() {
+					ui.Box().Key(fmt.Sprintf("key-%d", i)).Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+						if mode != Design {
+							ui.Text(labelOr(p.Rows[i].Key, "未命名参数"))
+							return
+						}
+						keySig := pool.String(fmt.Sprintf("key-%d", i), &p.Rows[i].Key)
+						components.TextBox(keySig, components.TextBoxOptions{
+							Label:       "参数名",
+							Placeholder: "参数名",
+						}).OnChange(func() {
+							p.Rows[i].Key = keySig.Peek()
+							write(inst, p)
+						}).Style(s.Width(s.Fill))
+					})
+					ui.Box().Key(fmt.Sprintf("value-%d", i)).Style(s.Width(90), s.NoShrink(true)).Children(func() {
+						if mode != Design {
+							ui.Text(p.Rows[i].Value).Style(s.FontFeatures("tnum"))
+							return
+						}
+						valSig := pool.String(fmt.Sprintf("value-%d", i), &p.Rows[i].Value)
+						components.TextBox(valSig, components.TextBoxOptions{
+							Label:       "值",
+							Placeholder: "值",
+						}).OnChange(func() {
+							p.Rows[i].Value = valSig.Peek()
+							write(inst, p)
+						}).Style(s.Width(s.Fill))
+					})
+					ui.Box().Key(fmt.Sprintf("unit-%d", i)).Style(s.Width(64), s.NoShrink(true)).Children(func() {
+						if mode != Design {
+							ui.Text(p.Rows[i].Unit).Style(s.TextColor(s.Palette.TextMuted))
+							return
+						}
+						unitSig := pool.String(fmt.Sprintf("unit-%d", i), &p.Rows[i].Unit)
+						components.TextBox(unitSig, components.TextBoxOptions{
+							Label:       "单位",
+							Placeholder: "单位",
+						}).OnChange(func() {
+							p.Rows[i].Unit = unitSig.Peek()
+							write(inst, p)
+						}).Style(s.Width(s.Fill))
+					})
 				})
-				ui.Box().Key(fmt.Sprintf("value-%d", i)).Style(s.Width(90), s.NoShrink(true)).Children(func() {
-					if mode != Design {
-						components.Text(p.Rows[i].Value).FontFeatures("tnum")
-						return
-					}
-					before := p.Rows[i].Value
-					components.TextBox(&p.Rows[i].Value, components.TextBoxOptions{}).
-						Label("值").Placeholder("值").FillWidth()
-					if p.Rows[i].Value != before {
-						changed = true
-					}
+			}
+			if mode == Design {
+				ui.Row().Children(func() {
+					components.Button("添加参数", components.ButtonGhost).OnClick(func() {
+						p.Rows = append(p.Rows, blocks.ParamRow{})
+						write(inst, p)
+						countSig.Set(fmt.Sprintf("%d 项", len(p.Rows)))
+						host.Invalidate()
+					})
+					ui.Spacer()
 				})
-				ui.Box().Key(fmt.Sprintf("unit-%d", i)).Style(s.Width(64), s.NoShrink(true)).Children(func() {
-					if mode != Design {
-						components.Text(p.Rows[i].Unit).TextColor(s.Palette.TextMuted)
-						return
-					}
-					before := p.Rows[i].Unit
-					components.TextBox(&p.Rows[i].Unit, components.TextBoxOptions{}).
-						Label("单位").Placeholder("单位").FillWidth()
-					if p.Rows[i].Unit != before {
-						changed = true
-					}
-				})
-			})
-		}
-		if mode == Design {
-			ui.Row().Children(func() {
-				if components.Button("添加参数", components.ButtonGhost).Clicked() {
-					p.Rows = append(p.Rows, blocks.ParamRow{})
-					changed = true
-				}
-				ui.Spacer()
-			})
-		} else {
-			components.Text("执行完成状态记录在运行事件中，不写回冻结计划。").
-				TextColor(s.Palette.TextMuted).FontSize(t.Rem(.72))
-		}
+			} else {
+				ui.Text("执行完成状态记录在运行事件中，不写回冻结计划。").
+					Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.72)))
+			}
+		})
 	})
-	if changed && write(inst, p) {
-		return true
-	}
 	return false
 }
 
@@ -434,59 +442,70 @@ func checklist(inst *blocks.Instance, mode Mode) bool {
 	if inst.DecodeProps(&p) != nil {
 		return false
 	}
-	changed := false
-	card(Title(*inst), func() {
+	summaryText := func() string {
 		done := 0
 		for _, item := range p.Items {
 			if item.Checked {
 				done++
 			}
 		}
-		components.Text(fmt.Sprintf("%d/%d", done, len(p.Items))).TextColor(s.Palette.TextMuted).
-			FontSize(t.Rem(.75)).FontFeatures("tnum")
-	}, func() {
-		if len(p.Items) == 0 {
-			components.Text("尚无检查项").TextColor(s.Palette.TextMuted).FontSize(t.Rem(.85))
-		}
-		for i := range p.Items {
-			i := i
-			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2)), s.Align(s.Center)).Children(func() {
-				ui.Box().Key(fmt.Sprintf("check-%d", i)).Style(s.NoShrink(true)).Children(func() {
-					if components.Checkbox(&p.Items[i].Checked, "").Changed() {
-						changed = true
-					}
-				})
-				ui.Box().Key(fmt.Sprintf("text-%d", i)).Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-					if mode != Design {
-						components.Text(labelOr(p.Items[i].Text, "未命名检查项"))
-						return
-					}
-					before := p.Items[i].Text
-					components.TextBox(&p.Items[i].Text, components.TextBoxOptions{}).
-						Label("检查项").Placeholder("检查项").FillWidth()
-					if p.Items[i].Text != before {
-						changed = true
-					}
-				})
-			})
-		}
-		if mode == Design {
-			ui.Row().Children(func() {
-				if components.Button("添加检查项", components.ButtonGhost).Clicked() {
-					p.Items = append(p.Items, blocks.ChecklistItem{ID: fmt.Sprintf("check-%d", len(p.Items)+1)})
-					changed = true
-				}
-				ui.Spacer()
-			})
-		} else {
-			components.Text("执行完成状态记录在运行事件中，不写回冻结计划。").
-				TextColor(s.Palette.TextMuted).FontSize(t.Rem(.72))
-		}
-	})
-	if changed && write(inst, p) {
-		return true
+		return fmt.Sprintf("%d/%d", done, len(p.Items))
 	}
+	doneSig := ui.NewSignal(summaryText())
+	host := &kit.ViewHost{}
+	pool := kit.NewSignalPool()
+	card(Title(*inst), func() {
+		ui.Text(doneSig).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.75)), s.FontFeatures("tnum"))
+	}, func() {
+		host.Render(func() {
+			if len(p.Items) == 0 {
+				ui.Text("尚无检查项").Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.85)))
+			}
+			for i := range p.Items {
+				i := i
+				ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2)), s.Align(s.Center)).Children(func() {
+					ui.Box().Key(fmt.Sprintf("check-%d", i)).Style(s.NoShrink(true)).Children(func() {
+						checkedSig := pool.Bool(fmt.Sprintf("check-%d", i), &p.Items[i].Checked)
+						components.Checkbox(checkedSig, "")
+						ui.Effect(func() {
+							p.Items[i].Checked = checkedSig.Get()
+							if write(inst, p) {
+								doneSig.Set(summaryText())
+							}
+						})
+					})
+					ui.Box().Key(fmt.Sprintf("text-%d", i)).Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+						if mode != Design {
+							ui.Text(labelOr(p.Items[i].Text, "未命名检查项"))
+							return
+						}
+						textSig := pool.String(fmt.Sprintf("text-%d", i), &p.Items[i].Text)
+						components.TextBox(textSig, components.TextBoxOptions{
+							Label:       "检查项",
+							Placeholder: "检查项",
+						}).OnChange(func() {
+							p.Items[i].Text = textSig.Peek()
+							write(inst, p)
+						}).Style(s.Width(s.Fill))
+					})
+				})
+			}
+			if mode == Design {
+				ui.Row().Children(func() {
+					components.Button("添加检查项", components.ButtonGhost).OnClick(func() {
+						p.Items = append(p.Items, blocks.ChecklistItem{ID: fmt.Sprintf("check-%d", len(p.Items)+1)})
+						write(inst, p)
+						doneSig.Set(summaryText())
+						host.Invalidate()
+					})
+					ui.Spacer()
+				})
+			} else {
+				ui.Text("执行完成状态记录在运行事件中，不写回冻结计划。").
+					Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.72)))
+			}
+		})
+	})
 	return false
 }
 
@@ -498,26 +517,24 @@ func measurements(inst *blocks.Instance, mode Mode) bool {
 		return false
 	}
 	card(Title(*inst), func() {
-		components.Text(fmt.Sprintf("%d 行", len(p.Rows))).TextColor(s.Palette.TextMuted).
-			FontSize(t.Rem(.75)).FontFeatures("tnum")
+		ui.Text(fmt.Sprintf("%d 行", len(p.Rows))).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.75)), s.FontFeatures("tnum"))
 	}, func() {
 		if len(p.Rows) == 0 {
-			components.Text("尚无读数").TextColor(s.Palette.TextMuted).FontSize(t.Rem(.85))
+			ui.Text("尚无读数").Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.85)))
 		}
 		for _, r := range p.Rows {
-			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
-				components.Text(r.SampleID).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-				components.Text(fmt.Sprintf("%g %s", r.Value, r.Unit)).FontFeatures("tnum")
+				ui.Text(r.SampleID).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+				ui.Text(fmt.Sprintf("%g %s", r.Value, r.Unit)).Style(s.FontFeatures("tnum"))
 			})
 		}
 		if mode == Design {
-			components.Text("执行读数属于 Run；设计里只保留计划值。").
-				TextColor(s.Palette.TextMuted).FontSize(t.Rem(.72))
+			ui.Text("执行读数属于 Run；设计里只保留计划值。").
+				Style(s.TextColor(s.Palette.TextMuted), s.FontSize(t.Rem(.72)))
 		}
 		if mode == Review && len(p.Rows) > 0 {
 			ui.Divider()
-			components.Text(summary(p.Rows)).FontFeatures("tnum")
+			ui.Text(summary(p.Rows)).Style(s.FontFeatures("tnum"))
 		}
 	})
 	return false
