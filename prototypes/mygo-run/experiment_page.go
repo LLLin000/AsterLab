@@ -163,29 +163,6 @@ func (a *app) ensureLiveSourceEditor(relPath, src string) *editor.State {
 	return ed
 }
 
-func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab) {
-	c := ui.Current()
-	tok := theme.GetTokens(c.Theme())
-	if a.vault == nil || a.docStore == nil {
-		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(float32(tok.Spacing24))).Children(func() {
-			ui.Text("本地实验库尚未就绪").Style(style.FontSize(float32(tok.TextSection)), style.TextColor(tok.TextMuted))
-		})
-		return
-	}
-	if strings.TrimSpace(tab.FilePath) == "" {
-		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(float32(tok.Spacing24)), style.Gap(float32(tok.Spacing8))).Children(func() {
-			ui.Text("请选择或新建实验文件").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-			ui.Text("在左侧文件树或日历中选择实验，也可以拖拽左侧文件到此处分屏对照。").
-				Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-		})
-		return
-	}
-
-	ld, err := a.docStore.Open(tab.FilePath)
-	if err != nil {
-		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(float32(tok.Spacing24)), style.Gap(float32(tok.Spacing12))).Children(func() {
-			ui.Text("无法读取实验文件："+tab.FilePath).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Danger))
-			ui.Text(err.Error()).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 func (a *app) ensureDocFlag(key string, def bool) *bool {
 	if a.docFlags == nil {
 		a.docFlags = map[string]*bool{}
@@ -210,6 +187,29 @@ func (a *app) ensureDocQuery(key string) *string {
 	return &v
 }
 
+func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab) {
+	c := ui.Current()
+	tok := theme.GetTokens(c.Theme())
+	if a.vault == nil || a.docStore == nil {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(float32(tok.Spacing24))).Children(func() {
+			ui.Text("本地实验库尚未就绪").Style(style.FontSize(float32(tok.TextSection)), style.TextColor(tok.TextMuted))
+		})
+		return
+	}
+	if strings.TrimSpace(tab.FilePath) == "" {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(float32(tok.Spacing24)), style.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Text("请选择或新建实验文件").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+			ui.Text("在左侧文件树或日历中选择实验，也可以拖拽左侧文件到此处分屏对照。").
+				Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+		})
+		return
+	}
+
+	ld, err := a.docStore.Open(tab.FilePath)
+	if err != nil {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(float32(tok.Spacing24)), style.Gap(float32(tok.Spacing12))).Children(func() {
+			ui.Text("无法读取实验文件："+tab.FilePath).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Danger))
+			ui.Text(err.Error()).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 			components.Button("关闭此标签页", components.ButtonOutline).OnClick(func() {
 				if a.shell != nil {
 					a.shell.CloseTabInPane(pane.ID, tab.ID)
