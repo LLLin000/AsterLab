@@ -10,8 +10,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/LLLin000/asterui/icons/lucide"
+	"github.com/LLLin000/asterui/components"
 
 	"asterlab-mygo-prototype/internal/theme"
 )
@@ -120,7 +119,7 @@ func TestRenderLabStickerVisuals(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	capturePNG := func(name string, w, h int, dark bool, draw func(c *ui.Context)) {
+	capturePNG := func(name string, w, h float32, dark bool, draw func()) {
 		t.Helper()
 		tt := ui.NewTester(func() {
 			c := ui.Current()
@@ -226,7 +225,7 @@ func TestRenderLabStickerVisuals(t *testing.T) {
 		c := ui.Current()
 		t := c.Theme()
 		tok := theme.GetTokens(t)
-		query := ""
+		query := ui.NewSignal("")
 		zones := []string{"全部 (10)", "-80°C (2)", "-20°C (3)", "4°C (5)", "临期提醒 (2)"}
 		// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		// TODO(mygo 1.0): .Padding(t.Space(6)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -259,18 +258,15 @@ func TestRenderLabStickerVisuals(t *testing.T) {
 			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Padding(t.Space(2), t.Space(3)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border), s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: tok.Text.Alpha(0.04)}), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
 				ui.Box().Style(s.Width(240)).Children(func() {
-					components.TextBox(&query, components.TextBoxOptions{LeadingIcon: lucide.Search()}).
-						Placeholder("搜索试剂名称、货号或柜层…")
+					components.TextBox(query, components.TextBoxOptions{Placeholder: "搜索试剂名称、货号或柜层…"})
 				})
-				// TODO(mygo 1.0): .Height(t.Space(4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Background(tok.BorderStrong) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(s.Width(1), s.Height(t.Space(4)), s.Background(tok.BorderStrong))
 				for idx, z := range zones {
 					variant := components.ButtonGhost
 					if idx == 0 {
-						variant = components.ButtonToolbar
+						variant = components.ButtonSecondary
 					}
-					components.Button(z, variant).FontFeatures("tnum")
+					components.Button(z, variant).Style(s.FontFeatures("tnum"))
 				}
 			})
 

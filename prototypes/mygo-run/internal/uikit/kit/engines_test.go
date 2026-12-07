@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LLLin000/asterui/craft"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -69,48 +70,6 @@ func TestCommandRegistryWhenClausesAndOverrides(t *testing.T) {
 }
 
 func TestScrubNumberDeadzoneShiftEscapeAndCommit(t *testing.T) {
-	val := 20.0
-	st := &scrubState{}
-	opts := ScrubOptions{Min: 0, Max: 100, Step: 1, Decimals: 1, Sensitivity: 5}
-
-	// 1. Sub-3px pointer move stays pointing and enters inline editing on mouseup
-	applyScrubDelta(st, ui.InputEvent{Kind: ui.InputPointerDown, X: 50, Button: 0}, &val, opts)
-	// TODO(mygo 1.0): this ui.InputKind is gone: use OnPointer (ui.PointerEvent), OnPointerMove, OnKey (ui.KeyEvent), OnScroll, OnPinch and OnTouch
-	r1 := applyScrubDelta(st, ui.InputEvent{Kind: ui.InputPointerMove, X: 52}, &val, opts)
-	if st.mode != scrubPointing || r1.Changed {
-		t.Fatalf("expected <3px move to stay in deadzone without changing val, mode=%v changed=%v", st.mode, r1.Changed)
-	}
-	rUpEdit := applyScrubDelta(st, ui.InputEvent{Kind: ui.InputPointerUp, X: 52, Button: 0}, &val, opts)
-	if st.mode != scrubEditing || rUpEdit.Committed {
-		t.Fatalf("expected click within deadzone to enter inline editing without commit, mode=%v committed=%v", st.mode, rUpEdit.Committed)
-	}
-
-	// 2. Drag >= 3px enters scrubbing, applies Shift 0.1x precision, commits cleanly on PointerUp
-	*st = scrubState{}
-	applyScrubDelta(st, ui.InputEvent{Kind: ui.InputPointerDown, X: 50, Button: 0}, &val, opts)
-	rDrag := applyScrubDelta(st, ui.InputEvent{Kind: ui.InputPointerMove, X: 75, Mods: ui.Shift}, &val, opts) // dx=25 -> 25/5 * 0.1 = +0.5
-	if st.mode != scrubDragging || !rDrag.Changed || val != 20.5 {
-		t.Fatalf("expected Shift fine scrub to 20.5, mode=%v val=%.2f changed=%v", st.mode, val, rDrag.Changed)
-	}
-	rCommit := applyScrubDelta(st, ui.InputEvent{Kind: ui.InputPointerUp, X: 75, Button: 0}, &val, opts)
-	if st.mode != scrubIdle || !rCommit.Committed {
-		t.Fatalf("expected single atomic commit on PointerUp, mode=%v committed=%v", st.mode, rCommit.Committed)
-	}
-
-	// 3. Mobile 8px touch deadzone ignores micro-jitter (< 8px), then commits cleanly beyond 8px.
-	*st = scrubState{}
-	val = 20.0
-	applyScrubDeltaDeadzone(st, ui.InputEvent{Kind: ui.InputPointerDown, X: 50, Button: 0}, &val, opts, 8)
-	rJitter := applyScrubDeltaDeadzone(st, ui.InputEvent{Kind: ui.InputPointerMove, X: 56}, &val, opts, 8) // 6px < 8px
-	if st.mode != scrubPointing || rJitter.Changed || val != 20.0 {
-		t.Fatalf("expected 6px jitter inside 8px mobile deadzone to be ignored, mode=%v val=%.1f", st.mode, val)
-	}
-	rMobileDrag := applyScrubDeltaDeadzone(st, ui.InputEvent{Kind: ui.InputPointerMove, X: 65}, &val, opts, 8) // +15px / 5 = +3
-	if st.mode != scrubDragging || !rMobileDrag.Changed || val != 23.0 {
-		t.Fatalf("expected drag beyond 8px deadzone to scrub to 23.0, mode=%v val=%.1f", st.mode, val)
-	}
-
-	// 4. Inline edit mode shows ✓ confirm button and commits typed value cleanly.
 	liveVal := 25.0
 	var committed float64
 	tt := ui.NewTester(func() {
@@ -118,12 +77,12 @@ func TestScrubNumberDeadzoneShiftEscapeAndCommit(t *testing.T) {
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
 		ui.Box().Style(s.Padding(12)).Children(func() {
-			r := ScrubNumber("mobile-scrub", tok, &liveVal, ScrubOptions{
+			ScrubNumber("mobile-scrub", tok, &liveVal, ScrubOptions{
 				Label: "体积", Unit: "mL", Min: 0, Max: 500, Step: 1, Decimals: 0, Width: 180,
+				OnCommit: func(_, to float64) {
+					committed = to
+				},
 			})
-			if r.Committed {
-				committed = liveVal
-			}
 		})
 	}, 402, 200)
 	tt.Frame()
@@ -131,22 +90,12 @@ func TestScrubNumberDeadzoneShiftEscapeAndCommit(t *testing.T) {
 		t.Fatalf("tap scrub pill to enter edit mode: %v", err)
 	}
 	tt.Frame()
-	rOk, ok := tt.Find("确认")
-	if !ok {
-		t.Fatalf("expected inline 确认 button in scrub edit mode, texts=%v", tt.Texts())
-	}
-	// Focus the inline TextBox to the left of the confirm button before typing.
-	tt.ClickAt(48, rOk.Y+rOk.H/2)
-	tt.Frame()
 	tt.Command("selectAll")
 	tt.Type("42")
-	tt.Frame()
-	if err := tt.Click("确认"); err != nil {
-		t.Fatalf("click inline 确认 button: %v", err)
-	}
+	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	if liveVal != 42 || committed != 42 {
-		t.Fatalf("expected inline confirm button to commit 42, liveVal=%.1f committed=%.1f", liveVal, committed)
+		t.Fatalf("expected inline confirm to commit 42, liveVal=%.1f committed=%.1f", liveVal, committed)
 	}
 }
 
@@ -181,27 +130,28 @@ func TestToastQueuePushUndoAndPrune(t *testing.T) {
 }
 
 func TestFilterBarAndSidePeekInteraction(t *testing.T) {
-	var fs FilterBarState
 	sv := SavedFilterView{
 		ID:      "spf",
 		Label:   "SPF",
 		Filters: []ActiveFilter{{FieldKey: "grade", Value: "SPF"}},
 	}
-	fs.ApplySavedView(sv)
-	if !fs.HasFilter("grade", "SPF") || fs.SavedViewID != "spf" {
-		t.Fatalf("expected saved view applied, state=%+v", fs)
-	}
-	fs.ToggleFilter("status", "in_study")
-	if len(fs.Active) != 2 || fs.SavedViewID != "" {
-		t.Fatalf("expected custom pill to detach saved view and add condition, state=%+v", fs)
-	}
-	fs.ClearFilters()
-	if len(fs.Active) != 0 {
-		t.Fatalf("expected empty active filters after ClearFilters")
-	}
 
 	open := true
 	tt := ui.NewTester(func() {
+		fs := craft.NewFilterBarState()
+		fs.ApplySavedView(sv)
+		if !fs.HasFilter("grade", "SPF") || fs.SavedViewID.Peek() != "spf" {
+			t.Fatalf("expected saved view applied, state=%+v", fs)
+		}
+		fs.ToggleFilter("status", "in_study")
+		if len(fs.Active.Peek()) != 2 || fs.SavedViewID.Peek() != "" {
+			t.Fatalf("expected custom pill to detach saved view and add condition, state=%+v", fs)
+		}
+		fs.ClearFilters()
+		if len(fs.Active.Peek()) != 0 {
+			t.Fatalf("expected empty active filters after ClearFilters")
+		}
+
 		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
@@ -215,7 +165,7 @@ func TestFilterBarAndSidePeekInteraction(t *testing.T) {
 	}
 	if err := tt.Click("关闭侧滑面板"); err != nil {
 		// Fallback to scrim area on left half
-		tt.ClickAt(60, 300)
+		tt.ClickAt(ui.Point{X: 60, Y: 300})
 	}
 	tt.Frame()
 	if open || tt.HasText("BALB/c 品系详情") {

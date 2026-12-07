@@ -16,6 +16,8 @@ import (
 	"asterlab-mygo-prototype/internal/theme"
 )
 
+const craftStressFilename = "20261127_HUVEC_VEGF50ng_GroupB_Plate02_WellA01_6h_FOV02.dng"
+
 func TestMiddleTruncateUnicodeAndExtensions(t *testing.T) {
 	if got := MiddleTruncate("abc.dng", 0); got != "" {
 		t.Fatalf("expected empty for maxRunes<=0, got %q", got)
@@ -82,22 +84,27 @@ func TestShortcutKeycapsSkeletonAndEmptyStateCard(t *testing.T) {
 
 func TestMorphActionButtonWidthStabilityAndPhaseCycle(t *testing.T) {
 	st := MorphActionState{Phase: MorphIdle}
+	var rev *ui.Signal[int]
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
-		// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		rev = ui.NewSignal(0)
 		ui.Row().Style(s.Padding(float32(tok.Spacing12))).Children(func() {
-			if MorphActionButton(tok, &st, MorphActionOptions{
-				Key:       "test-morph",
-				IdleLabel: "归档数据",
-				BusyLabel: "归档校验中…",
-				DoneLabel: "已归档",
-				IdleIcon:  lucide.Archive(),
-				Primary:   true,
-			}) {
-				st.Phase = MorphBusy
-			}
+			ui.DynamicOn(rev.Get, func(int) {
+				MorphActionButton(tok, &st, MorphActionOptions{
+					Key:       "test-morph",
+					IdleLabel: "归档数据",
+					BusyLabel: "归档校验中…",
+					DoneLabel: "已归档",
+					IdleIcon:  lucide.Archive(),
+					Primary:   true,
+					OnClick: func() {
+						st.Phase = MorphBusy
+						rev.Update(func(n int) int { return n + 1 })
+					},
+				})
+			})
 		})
 	}, 400, 120)
 
@@ -124,6 +131,7 @@ func TestMorphActionButtonWidthStabilityAndPhaseCycle(t *testing.T) {
 	}
 
 	st.Phase = MorphDone
+	rev.Update(func(n int) int { return n + 1 })
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 	doneRect, ok := tt.Find("已归档")
@@ -139,26 +147,30 @@ func TestSlideConfirmDragSnapBackConfirmAndKeyboard(t *testing.T) {
 	var st SlideConfirmState
 	confirmedCount := 0
 
+	var rev *ui.Signal[int]
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		c.SetTheme(theme.DarkTheme())
 		tok := theme.GetTokens(c.Theme())
-		// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		rev = ui.NewSignal(0)
 		ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12))).Children(func() {
-			if SlideConfirm(tok, &st, SlideConfirmOptions{
-				Key:            "test-slide",
-				Label:          "滑动确认销毁",
-				ConfirmedLabel: "已确认销毁",
-				Danger:         true,
-				Width:          300,
-			}) {
-				confirmedCount++
-			}
+			ui.DynamicOn(rev.Get, func(int) {
+				SlideConfirm(tok, &st, SlideConfirmOptions{
+					Key:            "test-slide",
+					Label:          "滑动确认销毁",
+					ConfirmedLabel: "已确认销毁",
+					Danger:         true,
+					Width:          300,
+					OnConfirm: func() {
+						confirmedCount++
+					},
+				})
+			})
 		})
 	}, 360, 140)
 
 	tt.Frame()
-	handleInfo, ok := tt.Access("滑动确认销毁")
+	handleInfo, ok := tt.AccessByRole(ui.RoleButton, "滑动确认销毁")
 	if !ok {
 		t.Fatalf("expected accessible handle for SlideConfirm, all=%+v", tt.AccessAll())
 	}
@@ -166,10 +178,7 @@ func TestSlideConfirmDragSnapBackConfirmAndKeyboard(t *testing.T) {
 	startY := handleInfo.Bounds.Y + handleInfo.Bounds.H/2
 
 	// 1. Drag only ~40% (< 82% threshold) -> must snap back and stay unconfirmed.
-	tt.Press(startX, startY)
-	tt.Move(startX+105, startY)
-	tt.Frame()
-	tt.Release(startX+105, startY)
+	tt.Drag(ui.Point{X: startX, Y: startY}, ui.Point{X: startX + 105, Y: startY})
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 	if st.Confirmed || confirmedCount != 0 {
@@ -177,10 +186,7 @@ func TestSlideConfirmDragSnapBackConfirmAndKeyboard(t *testing.T) {
 	}
 
 	// 2. Drag >= 82% -> must lock confirmed and increment confirmedCount once.
-	tt.Press(startX, startY)
-	tt.Move(startX+250, startY)
-	tt.Frame()
-	tt.Release(startX+250, startY)
+	tt.Drag(ui.Point{X: startX, Y: startY}, ui.Point{X: startX + 250, Y: startY})
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
 	if !st.Confirmed || confirmedCount != 1 || !tt.HasText("已确认销毁") {
@@ -189,6 +195,7 @@ func TestSlideConfirmDragSnapBackConfirmAndKeyboard(t *testing.T) {
 
 	// 3. Reset and verify keyboard Enter confirms when handle is focused.
 	st.Reset()
+	rev.Update(func(n int) int { return n + 1 })
 	tt.Frame()
 	if st.Confirmed {
 		t.Fatal("expected Reset() to clear Confirmed")
@@ -205,21 +212,27 @@ func TestSlideConfirmDragSnapBackConfirmAndKeyboard(t *testing.T) {
 func TestFloatingSelectionBarAndClear(t *testing.T) {
 	count := 3
 	exported := false
+	var rev *ui.Signal[int]
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
-		// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		rev = ui.NewSignal(0)
 		ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12))).Children(func() {
-			FloatingSelectionBar(tok, FloatingSelectionBarProps{
-				Key:        "test-fsb",
-				Count:      count,
-				UnitLabel:  "项已选",
-				ClearLabel: "清空",
-				OnClear:    func() { count = 0 },
-				Actions: []FloatingSelectionAction{
-					{ID: "exp", Label: "批量导出", Primary: true, OnClick: func() { exported = true }},
-				},
+			ui.DynamicOn(rev.Get, func(int) {
+				FloatingSelectionBar(tok, FloatingSelectionBarProps{
+					Key:        "test-fsb",
+					Count:      count,
+					UnitLabel:  "项已选",
+					ClearLabel: "清空",
+					OnClear: func() {
+						count = 0
+						rev.Update(func(n int) int { return n + 1 })
+					},
+					Actions: []FloatingSelectionAction{
+						{ID: "exp", Label: "批量导出", Primary: true, OnClick: func() { exported = true }},
+					},
+				})
 			})
 		})
 	}, 480, 140)
@@ -462,7 +475,7 @@ func TestExportTopinspoCraftScreenshotsWhenRequested(t *testing.T) {
 		tt.Frame()
 		// Scroll preview canvas down so FloatingSelectionBar, SkeletonCard, EmptyStateCard,
 		// and the bottom-right Undo Toast countdown hairline are all clearly in view.
-		tt.Scroll(760, 500, 0, 360)
+		tt.Scroll(ui.Point{X: 760, Y: 500}, 0, 360)
 		tt.Frame()
 		tt.Advance(250 * time.Millisecond)
 		tt.Frame()

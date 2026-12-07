@@ -2,6 +2,7 @@ package kit
 
 import (
 	"fmt"
+	"time"
 	"math"
 
 	"github.com/egoist/mygo"
@@ -46,7 +47,7 @@ type DarkroomLightboxProps struct {
 	Caption      string
 	HeroMatchKey any
 	Image        ui.ImageSource
-	RenderImage  func(c *ui.Context, zoom float32)
+	RenderImage  func(zoom float32)
 	Actions      []DarkroomLightboxAction
 	OnClose      func()
 }
@@ -99,12 +100,8 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 
 	ui.Overlay(func() {
 		root := ui.Themed(theme.DarkTheme()).Key(rootKey).Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Transparent)).Modal()
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if st == nil {
-			// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
-			st = ui.Local(root, "lb-state", func() DarkroomLightboxState {
-				return DarkroomLightboxState{Zoom: lightboxMinZoom}
-			})
+			st = &DarkroomLightboxState{Zoom: lightboxMinZoom}
 		}
 		if st.Zoom < lightboxMinZoom {
 			st.Zoom = lightboxMinZoom
@@ -112,96 +109,100 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 			st.Zoom = lightboxMaxZoom
 		}
 
+		zoomSig := ui.NewSignal(st.Zoom)
+		chromeHiddenSig := ui.NewSignal(st.ChromeHidden)
+		dragSig := ui.NewSignal(st.DragOffset)
+
 		closeLightbox := func() {
 			*open = false
 			st.DragOffset = ui.Point{}
+			dragSig.Set(ui.Point{})
 			st.draggingPrev = false
 			st.ChromeHidden = false
+			chromeHiddenSig.Set(false)
 			st.Zoom = lightboxMinZoom
+			zoomSig.Set(lightboxMinZoom)
 			if props.OnClose != nil {
 				props.OnClose()
 			}
 		}
 
-		// TODO(mygo 1.0):  (left as it is: the if has an init, an else, or leaves the function)
-		// TODO(mygo 1.0): c.Shortcut(mods, key) is gone: use ui.Shortcut(mods, key, func() { … })
-		// TODO(mygo 1.0): c.Shortcut is gone: use ui.Shortcut(mods, key, func() { … })
-		if c.Shortcut(0, ui.KeyEscape) {
-			closeLightbox()
-			return
-		}
+		ui.Shortcut(0, ui.KeyEscape, closeLightbox)
 
-		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-		vw, vh := c.Size()
-		compact := vw > 0 && vw < mobileContextBreakpoint
-		// TODO(mygo 1.0): c.SafeArea() returns a ui.Reader[ui.Insets] in 1.0: read it with Get in a binding to follow it
-		topSafe, rightSafe, bottomSafe, leftSafe := c.SafeArea()
+		sz := c.Size().Peek()
+		vw, vh := sz.Width, sz.Height
+		compact := vw > 0 && vw < 680
+		ins := c.SafeArea().Peek()
+		topSafe, rightSafe, bottomSafe, leftSafe := ins.Top, ins.Right, ins.Bottom, ins.Left
 		dismissThreshold, scrimAlpha, dragScale := computeLightboxDismissMetrics(st.DragOffset.Y, vh)
 
 		root.Children(func() {
-			// Darkroom scrim backdrop fading smoothly during vertical swipe-down.
-			// TODO(mygo 1.0): .Background(tok.DarkroomCanvas.Alpha(scrimAlpha)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-			ui.Box().Key("lb-scrim").Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.DarkroomCanvas.Alpha(scrimAlpha))).
-				Transition(theme.MobileOverlayFadeTransition())
+			ui.Box().Key("lb-scrim").Style(
+				s.Position(s.Absolute),
+				s.Width(s.Fill),
+				s.Height(s.Fill),
+				s.Background(tok.DarkroomCanvas.Alpha(scrimAlpha)),
+				theme.MobileOverlayFadeTransition(),
+			)
 
-			// Centered interactive image stage.
 			stage := ui.ButtonBase().Key("lb-stage").Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).
 				Label("暗房画布")
 			if st.Zoom <= 1.01 {
-				stage.Draggable(&st.DragOffset, ui.DraggableOptions{
-					Axis: ui.Vertical,
+				stage.Draggable(dragSig, ui.DraggableOptions{
+					Axis: s.Vertical,
 					Bounds: &ui.Rect{
 						Y: -float32(tok.Spacing48),
 						H: max(float32(tok.Spacing48)*10, vh),
 					},
 					Snap: func(projected ui.Point) ui.Point {
 						if projected.Y >= dismissThreshold {
+							closeLightbox()
 							return ui.Point{Y: dismissThreshold + float32(tok.Spacing48)*3}
 						}
 						return ui.Point{}
 					},
 					Animation: theme.MotionLightbox,
 				})
-				// TODO(mygo 1.0): DragOffset is gone: .Draggable(offset, options) writes the offset, a *ui.Signal[ui.Point]
-				curDrag := stage.DragOffset()
-				// TODO(mygo 1.0): Dragging() is gone: use .OnDragging(func(bool) { … })
-				dragging := stage.Dragging()
-				_, scrimAlpha, dragScale = computeLightboxDismissMetrics(curDrag.Y, vh)
-				if !dragging && (st.DragOffset.Y >= dismissThreshold || (st.draggingPrev && curDrag.Y >= dismissThreshold)) {
-					closeLightbox()
+			}
+
+			var lastTapAt time.Time
+			var suppressNextClick bool
+			stage.OnPointer(func(ev ui.PointerEvent) {
+				if ev.Kind == ui.PointerPress && ev.Button == 0 {
+					now := ui.Current().Now()
+					isDbl := ev.Clicks >= 2 || (!lastTapAt.IsZero() && now.Sub(lastTapAt) <= 120*time.Millisecond)
+					if isDbl {
+						lastTapAt = time.Time{}
+						suppressNextClick = true
+						if zoomSig.Peek() > 1.05 {
+							st.Zoom = lightboxMinZoom
+						} else {
+							st.Zoom = lightboxDoubleZoom
+						}
+						zoomSig.Set(st.Zoom)
+						return
+					}
+					lastTapAt = now
+				}
+			})
+			stage.OnClick(func() {
+				if suppressNextClick {
+					suppressNextClick = false
 					return
 				}
-				st.draggingPrev = dragging
-			} else {
-				st.DragOffset = ui.Point{}
-				st.draggingPrev = false
-			}
+				next := !chromeHiddenSig.Peek()
+				st.ChromeHidden = next
+				chromeHiddenSig.Set(next)
+			})
 
-			// TODO(mygo 1.0): DoubleClicked() is gone: use .OnPointer and the event's click count
-			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-			// TODO(mygo 1.0): Dragging() is gone: use .OnDragging(func(bool) { … })
-			if stage.DoubleClicked() {
-				if st.Zoom > 1.05 {
-					st.Zoom = lightboxMinZoom
-				} else {
-					st.Zoom = lightboxDoubleZoom
-				}
-			} else if stage.Clicked() && !stage.Dragging() {
-				st.ChromeHidden = !st.ChromeHidden
-			}
-
-			// Visual image container with HeroFly or DarkroomLightbox transition and zoom/drag scale.
 			stage.Children(func() {
-				hero := ui.Column().Key("lb-hero").Style(s.Align(s.Center), s.Justify(s.Center), s.Overflow(s.Clip))
+				tr := theme.DarkroomLightboxTransition()
 				if props.HeroMatchKey != nil {
-					hero.Transition(theme.HeroFlyTransition(props.HeroMatchKey))
-				} else {
-					hero.Transition(theme.DarkroomLightboxTransition())
+					tr = theme.HeroFlyTransition(props.HeroMatchKey)
 				}
+				hero := ui.Column().Key("lb-hero").Style(s.Align(s.Center), s.Justify(s.Center), s.Overflow(s.Clip), tr)
 				if dragScale < 1.0 {
-					// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
-					hero.Scale(dragScale, dragScale)
+					hero.Style(s.Scale(dragScale))
 				}
 				hero.Children(func() {
 					if props.RenderImage != nil {
@@ -215,46 +216,31 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 						if vh > 0 {
 							maxH = vh * 0.72
 						}
-						// TODO(mygo 1.0): .Width(maxW * st.Zoom) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Height(maxH * st.Zoom) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Image(props.Image).
-							Fit(ui.Contain).Style(s.Width(maxW*st.Zoom), s.Height(maxH*st.Zoom), s.Radius(float32(tok.ControlRadius)))
+						imgSrc := props.Image
+						ui.Image(func() ui.ImageSource { return imgSrc }).
+							Fit(ui.Contain).Style(
+							s.Width(func() s.Length { return s.Px(maxW * zoomSig.Get()) }),
+							s.Height(func() s.Length { return s.Px(maxH * zoomSig.Get()) }),
+							s.Radius(float32(tok.ControlRadius)),
+						)
 					} else {
-						// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 6) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Height(float32(tok.Spacing48) * 4) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Background(tok.DarkroomSurface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Border(tok.DarkroomBorder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Column().Style(s.Width(float32(tok.Spacing48)*6), s.Height(float32(tok.Spacing48)*4), s.Align(s.Center), s.Justify(s.Center), s.Radius(float32(tok.PanelRadius)), s.Background(tok.DarkroomSurface), s.BorderWidth(1), s.BorderColor(tok.DarkroomBorder), s.Gap(float32(tok.Spacing8))).Children(func() {
-							// TODO(mygo 1.0): .TextColor(tok.DarkroomMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Icon(lucide.Image()).Size(float32(tok.IconLg), float32(tok.IconLg)).Style(s.TextColor(tok.DarkroomMuted))
-							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .TextColor(tok.DarkroomMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Icon(lucide.Image()).Style(s.Width(float32(tok.IconLg)), s.Height(float32(tok.IconLg)), s.TextColor(tok.DarkroomMuted))
 							ui.Text("暂无可预览图像").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.DarkroomMuted))
 						})
 					}
 				})
 			})
 
-			// Immersive HUD Chrome (top title/zoom bar + bottom tabular scientific footer strip).
-			// Rendered as direct siblings (never inside an IgnoreInput(true) parent) so buttons remain clickable when visible.
-			chromeTarget := float32(1.0)
-			if st.ChromeHidden {
-				chromeTarget = 0.0
-			}
-			// TODO(mygo 1.0): animations keyed on an element are gone: make an animated value once (ui.AnimateTo, ui.Spring) or animate the element's style with ui.Animate(…)
-			chromeAlpha := root.AnimateTo("lb-chrome-alpha", chromeTarget, theme.MotionMicroFade)
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if chromeAlpha > 0.01 {
-				// Top floating header strip
-				// TODO(mygo 1.0): .Padding(topSafe + float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Background(tok.DarkroomCanvas.Alpha(0.76)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Opacity(chromeAlpha) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				topBar := ui.Row().Key("lb-topbar").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Padding(topSafe+float32(tok.Spacing12), rightSafe+float32(tok.Spacing16), float32(tok.Spacing12), leftSafe+float32(tok.Spacing16)), s.Align(s.Center), s.Gap(float32(tok.Spacing8)), s.Background(tok.DarkroomCanvas.Alpha(0.76)), s.Opacity(chromeAlpha)).
-					IgnoreInput(st.ChromeHidden)
+			ui.Show(func() bool { return !chromeHiddenSig.Get() }, func() {
+				topBar := ui.Row().Key("lb-topbar").Style(
+					s.Position(s.Absolute),
+					s.Top(0), s.Left(0), s.Right(0),
+					s.Padding(topSafe+float32(tok.Spacing12), rightSafe+float32(tok.Spacing16), float32(tok.Spacing12), leftSafe+float32(tok.Spacing16)),
+					s.Align(s.Center),
+					s.Gap(float32(tok.Spacing8)),
+					s.Background(tok.DarkroomCanvas.Alpha(0.76)),
+				)
 				topBar.Children(func() {
 					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
@@ -284,35 +270,34 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 					zoomTrack := ui.Row().Style(s.Align(s.Center), s.Padding(float32(tok.Spacing4)*0.5), s.Radius(float32(tok.ControlRadius)), s.Background(tok.DarkroomSurface), s.BorderWidth(1), s.BorderColor(tok.DarkroomBorder), s.Gap(float32(tok.Spacing4)*0.5))
 					zoomBtnRad := tok.InnerControlRadius(tok.Spacing4 / 2)
 					zoomTrack.Children(func() {
-						// TODO(mygo 1.0): this handler changes st.Zoom, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 						renderDarkroomIconPill("lb-zoom-out", tok, lucide.ZoomOut(), "缩小", zoomBtnRad).OnClick(func() {
-							st.Zoom = max(lightboxMinZoom, st.Zoom-0.5)
+							st.Zoom = max(lightboxMinZoom, zoomSig.Peek()-0.5)
+							zoomSig.Set(st.Zoom)
 						})
-						zoomLbl := fmt.Sprintf("%.0f%%", st.Zoom*100)
-						// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Radius(zoomBtnRad) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						zoomBtn := ui.ButtonBase().Key("lb-zoom-reset").
-							Style(s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), s.Radius(zoomBtnRad), s.Background(s.Transparent)).
-							Label(zoomLbl)
-						// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-						if zoomBtn.Hovered() {
-							// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-							zoomBtn.Background(tok.DarkroomElevated)
-						}
+							Style(
+								s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+								s.Radius(zoomBtnRad),
+								s.Background(s.Transparent),
+								s.Hover(s.Background(tok.DarkroomElevated)),
+							).
+							Label(fmt.Sprintf("%.0f%%", st.Zoom*100))
 						zoomBtn.Children(func() {
-							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .TextColor(tok.DarkroomText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Text(zoomLbl).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.DarkroomText), s.SingleLine(true))
+							ui.Text(func() string {
+								return fmt.Sprintf("%.0f%%", zoomSig.Get()*100)
+							}).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.DarkroomText), s.SingleLine(true))
 						})
 						zoomBtn.OnClick(func() {
-							if st.Zoom > 1.05 {
+							if zoomSig.Peek() > 1.05 {
 								st.Zoom = lightboxMinZoom
 							} else {
 								st.Zoom = lightboxDoubleZoom
 							}
+							zoomSig.Set(st.Zoom)
 						})
 						renderDarkroomIconPill("lb-zoom-in", tok, lucide.ZoomIn(), "放大", zoomBtnRad).OnClick(func() {
-							st.Zoom = min(lightboxMaxZoom, st.Zoom+0.5)
+							st.Zoom = min(lightboxMaxZoom, zoomSig.Peek()+0.5)
+							zoomSig.Set(st.Zoom)
 						})
 					})
 
@@ -325,8 +310,7 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 				// Bottom tabular scientific footer strip
 				// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				// TODO(mygo 1.0): .Opacity(chromeAlpha) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				botWrap := ui.Column().Key("lb-botbar").Style(s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0), s.Padding(float32(tok.Spacing8), rightSafe+float32(tok.Spacing16), bottomSafe+float32(tok.Spacing12), leftSafe+float32(tok.Spacing16)), s.Opacity(chromeAlpha)).
-					IgnoreInput(st.ChromeHidden)
+				botWrap := ui.Column().Key("lb-botbar").Style(s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0), s.Padding(float32(tok.Spacing8), rightSafe+float32(tok.Spacing16), bottomSafe+float32(tok.Spacing12), leftSafe+float32(tok.Spacing16)))
 				botWrap.Children(func() {
 					// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -383,9 +367,9 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 							ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 								for i := 0; i < limit; i++ {
 									act := props.Actions[i]
-									// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-									if renderDarkroomActionBtn(tok, i, act, actionRad).Clicked() && act.OnClick != nil {
-										act.OnClick()
+									btn := renderDarkroomActionBtn(tok, i, act, actionRad)
+									if act.OnClick != nil {
+										btn.OnClick(act.OnClick)
 									}
 								}
 							})
@@ -407,7 +391,7 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 						}
 					})
 				})
-			}
+			})
 		})
 	})
 }
@@ -434,24 +418,22 @@ func renderDarkroomBadge(tok theme.Tokens, format, role string) {
 }
 
 func renderDarkroomIconPill(key string, tok theme.Tokens, icon *ui.SVG, label string, rad float32) ui.Element {
-	// TODO(mygo 1.0): .Background(tok.DarkroomSurface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tok.DarkroomBorder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	btn := ui.ButtonBase().Key(key).
-		Size(float32(tok.ButtonHeight), float32(tok.ButtonHeight)).
-		Style(s.Radius(rad), s.Background(tok.DarkroomSurface), s.BorderWidth(1), s.BorderColor(tok.DarkroomBorder), s.Align(s.Center), s.Justify(s.Center)).
+		Style(
+			s.Width(float32(tok.ButtonHeight)),
+			s.Height(float32(tok.ButtonHeight)),
+			s.Radius(rad),
+			s.Background(tok.DarkroomSurface),
+			s.BorderWidth(1),
+			s.BorderColor(tok.DarkroomBorder),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+			s.Hover(s.Background(tok.DarkroomElevated)),
+			s.Pressed(s.Background(tok.DarkroomElevated)),
+		).
 		Label(label)
-	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if btn.Pressed() {
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		btn.Background(tok.DarkroomElevated)
-	} else if btn.Hovered() {
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		btn.Background(tok.DarkroomElevated)
-	}
 	btn.Children(func() {
-		// TODO(mygo 1.0): .TextColor(tok.DarkroomText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Icon(icon).Size(float32(tok.IconSm), float32(tok.IconSm)).Style(s.TextColor(tok.DarkroomText))
+		ui.Icon(icon).Style(s.Width(float32(tok.IconSm)), s.Height(float32(tok.IconSm)), s.TextColor(tok.DarkroomText))
 	})
 	return btn
 }
@@ -463,29 +445,27 @@ func renderDarkroomActionBtn(tok theme.Tokens, idx int, act DarkroomLightboxActi
 		bg = tok.DarkroomText
 		fg = tok.DarkroomCanvas
 	}
-	// TODO(mygo 1.0): .MinHeight(float32(tok.ButtonHeight)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(tok.DarkroomBorder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	btn := ui.ButtonBase().Key(fmt.Sprintf("lb-act-%d-%s", idx, act.ID)).
-		Disabled(act.Disabled).
-		Style(s.MinHeight(float32(tok.ButtonHeight)), s.Padding(float32(tok.Spacing4), float32(tok.Spacing12)), s.Radius(rad), s.Background(bg), s.BorderWidth(1), s.BorderColor(tok.DarkroomBorder), s.Align(s.Center), s.Gap(float32(tok.Spacing4))).
-		Label(act.Label)
-	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
 	if act.Disabled {
 		fg = tok.DarkroomMuted
-	} else if btn.Pressed() {
-		// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
-		btn.Style(ui.LiveOpacity(0.82))
 	}
+	btn := ui.ButtonBase().Key(fmt.Sprintf("lb-act-%d-%s", idx, act.ID)).
+		Disabled(act.Disabled).
+		Style(
+			s.MinHeight(float32(tok.ButtonHeight)),
+			s.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+			s.Radius(rad),
+			s.Background(bg),
+			s.BorderWidth(1),
+			s.BorderColor(tok.DarkroomBorder),
+			s.Align(s.Center),
+			s.Gap(float32(tok.Spacing4)),
+			s.When(!act.Disabled, s.Pressed(s.Opacity(0.82))),
+		).
+		Label(act.Label)
 	btn.Children(func() {
 		if act.Icon != nil {
-			// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Icon(act.Icon).Size(float32(tok.IconSm), float32(tok.IconSm)).Style(s.TextColor(fg), s.NoShrink(true))
+			ui.Icon(act.Icon).Style(s.Width(float32(tok.IconSm)), s.Height(float32(tok.IconSm)), s.TextColor(fg), s.NoShrink(true))
 		}
-		// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(act.Label).Style(s.FontSize(float32(tok.TextData)), s.FontWeight(s.Bold), s.TextColor(fg), s.SingleLine(true))
 	})
 	return btn

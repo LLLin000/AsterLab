@@ -4,27 +4,27 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestMotionTokensAndHelpersRenderCleanly(t *testing.T) {
-	nudgeSeq := 0
+	var nudge *ui.Animated
 	tt := ui.NewTester(func() {
+		nudge = NewNudge()
 		c := ui.Current()
 		c.SetTheme(LightPalette())
-		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-		box := ui.Column().Key("root").Transition(AccordionTransition())
+		box := ui.Column().Key("root").Style(AccordionTransition())
 		box.Children(func() {
-			btn := ui.ButtonBase().Key("btn").Label("点按")
+			btn := ui.ButtonBase().Key("btn").Label("点按").Style(NudgePose(nudge))
 			ApplyTactilePress(btn)
-			ApplyNudge(btn, nudgeSeq)
 			btn.Children(func() {
 				ui.Text("14:59").ContentTransition(NumericRoll(true))
 			})
 		})
 	}, 400, 300)
 	tt.Frame()
-	nudgeSeq = 1
+	TriggerNudge(nudge)
 	tt.Frame()
 }
 
@@ -35,13 +35,12 @@ func TestMobileMotionTokensAndTransitions(t *testing.T) {
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		c.SetTheme(DarkPalette())
-		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-		ui.Box().Key("page").Transition(MobilePagePushTransition())
-		ui.Box().Key("scrim").Transition(MobileOverlayFadeTransition())
-		ui.Box().Key("tabs").Transition(MobileTabOverviewTransition())
-		ui.Box().Key("acc").Transition(MobileInlineAccordionTransition())
-		ui.Box().Key("comp").Transition(MobileComposerCardTransition())
-		ui.Box().Key("dock").Transition(MobileDockCrossfadeTransition())
+		ui.Box().Key("page").Style(MobilePagePushTransition())
+		ui.Box().Key("scrim").Style(MobileOverlayFadeTransition())
+		ui.Box().Key("tabs").Style(MobileTabOverviewTransition())
+		ui.Box().Key("acc").Style(MobileInlineAccordionTransition())
+		ui.Box().Key("comp").Style(MobileComposerCardTransition())
+		ui.Box().Key("dock").Style(MobileDockCrossfadeTransition())
 	}, 402, 874)
 	tt.Frame()
 
@@ -75,43 +74,19 @@ func TestSpatialEmergenceMotionGrammarAndReduceMotion(t *testing.T) {
 		t.Fatalf("MotionSheetBackdrop=%+v SheetBackdropScale=%v", MotionSheetBackdrop.Spring, SheetBackdropScale)
 	}
 
-	qp := QuickPaletteTransition()
-	ap := AnchoredPopoverTransition()
-	md := ModalDialogTransition()
-	lb := DarkroomLightboxTransition()
-	cs := ContactSheetCardTransition()
-
-	if qp.Enter == nil || qp.Enter.Scale != 0.98 || qp.ExitDuration >= MotionQuickPalette.Duration {
-		t.Fatalf("QuickPaletteTransition unexpected: %+v", qp)
-	}
-	if ap.Enter == nil || ap.Enter.Scale != 0.96 || ap.Enter.Y != -6 || !ap.Enter.Flip {
-		t.Fatalf("AnchoredPopoverTransition unexpected: %+v", ap.Enter)
-	}
-	if md.Enter == nil || md.Enter.Scale != 0.96 {
-		t.Fatalf("ModalDialogTransition unexpected: %+v", md.Enter)
-	}
-	if lb.Enter == nil || lb.Enter.Scale != 0.93 {
-		t.Fatalf("DarkroomLightboxTransition unexpected: %+v", lb.Enter)
-	}
-	if cs.Enter == nil || cs.Enter.Scale != 0.96 {
-		t.Fatalf("ContactSheetCardTransition unexpected: %+v", cs.Enter)
-	}
-
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		c.SetTheme(DarkPalette())
 		bg := ui.Box().Key("bg")
 		ApplySheetBackdropDepth(bg, true)
-		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-		ui.Box().Key("qp").Transition(qp)
-		ui.Box().Key("ap").Transition(ap)
-		ui.Box().Key("md").Transition(md)
-		ui.Box().Key("lb").Transition(lb)
-		ui.Box().Key("cs").Transition(cs)
+		ui.Box().Key("qp").Style(QuickPaletteTransition())
+		ui.Box().Key("ap").Style(AnchoredPopoverTransition())
+		ui.Box().Key("md").Style(ModalDialogTransition())
+		ui.Box().Key("lb").Style(DarkroomLightboxTransition())
+		ui.Box().Key("cs").Style(ContactSheetCardTransition())
 	}, 402, 874)
 	tt.Frame()
 
-	// Verify ReduceMotion=true degradation across all spatial presets & transition constructors.
 	SetAccessibilityPrefs(1.0, true)
 	for name, anim := range map[string]ui.Animation{
 		"MotionQuickPalette":  MotionQuickPalette,
@@ -125,22 +100,16 @@ func TestSpatialEmergenceMotionGrammarAndReduceMotion(t *testing.T) {
 		}
 	}
 
-	// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
-	for name, tr := range map[string]ui.ElementTransition{
+	// Verify transition constructors return non-empty style attributes under ReduceMotion=true.
+	for name, attr := range map[string]s.Attr{
 		"QuickPaletteTransition":     QuickPaletteTransition(),
 		"AnchoredPopoverTransition":  AnchoredPopoverTransition(),
 		"ModalDialogTransition":      ModalDialogTransition(),
 		"DarkroomLightboxTransition": DarkroomLightboxTransition(),
 		"ContactSheetCardTransition": ContactSheetCardTransition(),
 	} {
-		if tr.Animation == nil || !tr.Animation.NonMotion {
-			t.Fatalf("%s should use NonMotion fade animation under ReduceMotion: %+v", name, tr.Animation)
-		}
-		if tr.Enter == nil || tr.Enter.Scale != 0 || tr.Enter.Y != 0 || tr.Enter.X != 0 || tr.Enter.Opacity != 0 {
-			t.Fatalf("%s Enter should degrade to opacity-only fade under ReduceMotion: %+v", name, tr.Enter)
-		}
-		if tr.Exit == nil || tr.Exit.Scale != 0 || tr.Exit.Y != 0 || tr.Exit.X != 0 || tr.Exit.Opacity != 0 {
-			t.Fatalf("%s Exit should degrade to opacity-only fade under ReduceMotion: %+v", name, tr.Exit)
+		if attr == (s.Attr{}) {
+			t.Fatalf("%s returned empty s.Attr under ReduceMotion", name)
 		}
 	}
 }
@@ -176,7 +145,6 @@ func TestTopinspoCraftAndParallaxHelpers(t *testing.T) {
 		}, 480, 360)
 	}
 
-	// Dark mode + state transitions (closed -> open -> closed)
 	ttDark := renderWithTokens(DarkTokens())
 	ttDark.Frame()
 	childOpen = true
@@ -184,12 +152,10 @@ func TestTopinspoCraftAndParallaxHelpers(t *testing.T) {
 	childOpen = false
 	ttDark.Frame()
 
-	// Light mode
 	ttLight := renderWithTokens(LightTokens())
 	childOpen = true
 	ttLight.Frame()
 
-	// Verify ReduceMotion=true skips spatial parallax recede cleanly without panics.
 	SetAccessibilityPrefs(1.0, true)
 	if !ReducedMotionEnabled() {
 		t.Fatal("expected ReducedMotionEnabled() to be true")

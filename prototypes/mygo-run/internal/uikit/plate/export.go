@@ -351,7 +351,7 @@ func RenderPNG(props Props, title string, dark bool) ([]byte, error) {
 				})
 			})
 		})
-	}, cardW, cardH, ui.TesterOptions{Dark: dark})
+	}, float32(cardW), float32(cardH), ui.TesterOptions{Dark: dark})
 	tt.SetScale(2.0)
 	tt.Frame()
 

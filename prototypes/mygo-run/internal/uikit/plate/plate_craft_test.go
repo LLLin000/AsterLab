@@ -24,21 +24,26 @@ func TestPlateRecessedWellsAndNumericRollCounters(t *testing.T) {
 	selected := []string{"A1"}
 	st := &InteractionState{}
 
+	var rev *ui.Signal[int]
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		c.SetTheme(theme.DarkTheme())
-		View(Props{
-			Rows:        3,
-			Cols:        4,
-			Interactive: true,
-			Wells:       wells,
-			SelectedIDs: selected,
-			GroupIndex:  idxMap,
-			GroupLabels: labels,
-			State:       st,
-			OnSelect: func(ids []string) {
-				selected = ids
-			},
+		rev = ui.NewSignal(0)
+		ui.DynamicOn(rev.Get, func(int) {
+			View(Props{
+				Rows:        3,
+				Cols:        4,
+				Interactive: true,
+				Wells:       wells,
+				SelectedIDs: selected,
+				GroupIndex:  idxMap,
+				GroupLabels: labels,
+				State:       st,
+				OnSelect: func(ids []string) {
+					selected = ids
+					rev.Update(func(n int) int { return n + 1 })
+				},
+			})
 		})
 	}, 640, 480)
 	tt.Frame()
@@ -48,6 +53,7 @@ func TestPlateRecessedWellsAndNumericRollCounters(t *testing.T) {
 
 	// Add an assigned well and trigger NumericRoll transition frames.
 	wells["B2"] = WellState{Group: "g-drug", SampleID: "Drug-2", Replicate: 2}
+	rev.Update(func(n int) int { return n + 1 })
 	for range 8 {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()

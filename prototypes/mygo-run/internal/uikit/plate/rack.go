@@ -108,21 +108,23 @@ func Rack(props RackProps) {
 						if !props.Blind && lane.Group != "" {
 							ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 								// TODO(mygo 1.0): .Background(GroupColor(lane.Group, th.Dark)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Box().Size(8, 8).Style(s.Radius(4), s.Background(GroupColor(lane.Group, th.Dark)))
+								ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(GroupColor(lane.Group, th.Dark)))
 								ui.Text(lane.Group).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
 							})
 						}
 					})
 				})
-				// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-				if chip.Clicked() && props.Interactive && lane.Position != "" {
-					next := lane.Position
-					if props.Selected == lane.Position && props.OnSelect != nil {
-						next = ""
-					}
-					if props.OnSelect != nil {
-						props.OnSelect(next)
-					}
+				if props.Interactive && lane.Position != "" {
+					pos := lane.Position
+					chip.OnClick(func() {
+						next := pos
+						if props.Selected == pos && props.OnSelect != nil {
+							next = ""
+						}
+						if props.OnSelect != nil {
+							props.OnSelect(next)
+						}
+					})
 				}
 			}
 		})

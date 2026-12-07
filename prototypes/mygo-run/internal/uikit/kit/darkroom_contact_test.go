@@ -21,7 +21,7 @@ func TestElevationDarkSpecularRimAndNoLiquidGlass(t *testing.T) {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(tok.Spacing12)), s.Gap(float32(tok.Spacing8))).Children(func() {
 				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				for _, lvl := range []Elevation{ElevationCard, ElevationFloating, ElevationModal} {
-					box := ui.Box().Size(120, 48)
+					box := ui.Box().Style(s.Width(120), s.Height(48))
 					ApplyElevation(box, tok, lvl)
 					box.Children(func() {
 						// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -81,14 +81,14 @@ func TestDarkroomLightboxChromeZoomAndSwipeDismiss(t *testing.T) {
 	}
 
 	// Single tap on canvas toggles ChromeHidden
-	tt.ClickAt(201, 420)
+	tt.ClickAt(ui.Point{X: 201, Y: 420})
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 	if !st.ChromeHidden {
 		t.Fatalf("expected single tap on canvas to hide chrome")
 	}
 	// Tap again restores chrome
-	tt.ClickAt(201, 420)
+	tt.ClickAt(ui.Point{X: 201, Y: 420})
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 	if st.ChromeHidden {
@@ -96,9 +96,9 @@ func TestDarkroomLightboxChromeZoomAndSwipeDismiss(t *testing.T) {
 	}
 
 	// Double-click toggles 1.0x <-> 2.0x zoom
-	tt.ClickAt(201, 420)
+	tt.ClickAt(ui.Point{X: 201, Y: 420})
 	tt.Advance(40 * time.Millisecond)
-	tt.ClickAt(201, 420)
+	tt.ClickAt(ui.Point{X: 201, Y: 420})
 	tt.Frame()
 	if st.Zoom != 2.0 {
 		t.Fatalf("expected double-click to zoom to 2.0x, got %.2f", st.Zoom)
@@ -106,21 +106,21 @@ func TestDarkroomLightboxChromeZoomAndSwipeDismiss(t *testing.T) {
 
 	// Double-click again (after double-click window resets) resets back to 1.0x
 	tt.Advance(600 * time.Millisecond)
-	tt.ClickAt(201, 420)
+	tt.ClickAt(ui.Point{X: 201, Y: 420})
 	tt.Advance(40 * time.Millisecond)
-	tt.ClickAt(201, 420)
+	tt.ClickAt(ui.Point{X: 201, Y: 420})
 	tt.Frame()
 	if st.Zoom != 1.0 {
 		t.Fatalf("expected second double-click to reset zoom to 1.0x, got %.2f", st.Zoom)
 	}
 
 	// Vertical swipe down past dismiss threshold closes *open = false
-	tt.Press(201, 300)
-	tt.Move(201, 360)
+	tt.Press(ui.Point{X: 201, Y: 300}, 0)
+	tt.MoveTo(ui.Point{X: 201, Y: 360})
 	tt.Frame()
-	tt.Move(201, 480)
+	tt.MoveTo(ui.Point{X: 201, Y: 480})
 	tt.Frame()
-	tt.Release(201, 480)
+	tt.Release(ui.Point{X: 201, Y: 480})
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 	if open {

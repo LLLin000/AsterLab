@@ -1,4 +1,4 @@
-// Package workflownode draws one step of an experiment design as an Onevra
+// Package workflownode draws one step of an experiment design as an AsterUI
 // card: the same soft surface, hairline border, 14-point corners and type
 // scale as every other card in AsterLab.
 package workflownode
@@ -7,10 +7,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/LLLin000/asterui/icons/lucide"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/LLLin000/asterui/icons/lucide"
 )
 
 type NodeKind string
@@ -82,30 +81,21 @@ func View(props NodeProps, scale float32, onClick func()) ui.Element {
 		tagColor, iconColor = s.Palette.TextMuted, s.Palette.TextMuted
 	}
 	radius := float32(14) * scale
-	card := ui.Box().Size(CardWidth*scale, CardHeight*scale).Children(func() {
-		// TODO(mygo 1.0): .Padding(t.Space(3) * scale) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Gap(t.Space(1.5) * scale) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Shadow(t.Space(.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Shadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	card := ui.Box().Style(s.Width(CardWidth*scale), s.Height(CardHeight*scale)).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(t.Space(3)*scale, t.Space(3)*scale), s.Gap(t.Space(1.5)*scale), s.Radius(radius), s.Background(s.Palette.
 			Surface), s.BorderWidth(1.5), s.BorderColor(border), s.Shadow(s.BoxShadow{X: 0, Y: t.Space(.5), Blur: t.Space(3), Spread: 0, Color: s.RGBA(0, 0, 0, .05)})).
 			Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center)).Children(func() {
-					components.Text(tagText(props)).FontSize(t.Rem(.76) * scale).
-						TextColor(tagColor).SingleLine()
+					ui.Text(tagText(props)).Style(s.FontSize(t.Rem(.76)*scale), s.TextColor(tagColor), s.SingleLine(true))
 					ui.Spacer()
-					components.Text(orderText(props)).FontSize(t.Rem(.76) * scale).
-						TextColor(s.Palette.TextMuted).Shrink(0)
+					ui.Text(orderText(props)).Style(s.FontSize(t.Rem(.76)*scale), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 				})
-				// TODO(mygo 1.0): .Gap(t.Space(2) * scale) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(s.Gap(t.Space(2)*scale), s.Align(s.Center)).Children(func() {
 					iconTile(props.Kind, scale, border, iconColor)
-					// TODO(mygo 1.0): .Gap(t.Space(.5) * scale) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(.5)*scale)).Children(func() {
-						components.Text(props.Title).FontSize(t.Rem(.95) * scale).
-							FontWeight(500).SingleLine().Ellipsis("…")
+						ui.Text(props.Title).Style(s.FontSize(t.Rem(.95)*scale), s.FontWeight(500), s.SingleLine(true), s.Ellipsis("…"))
 						if props.Instruction != "" {
-							components.Text(props.Instruction).FontSize(t.Rem(.68) * scale).
-								TextColor(s.Palette.TextMuted).SingleLine().Ellipsis("…")
+							ui.Text(props.Instruction).Style(s.FontSize(t.Rem(.68)*scale), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
 						}
 					})
 				})
@@ -119,16 +109,15 @@ func View(props NodeProps, scale float32, onClick func()) ui.Element {
 	return card
 }
 
-// iconTile is the small rounded tile before the title, matching Onevra's
+// iconTile is the small rounded tile before the title, matching AsterUI's
 // leading slots.
 func iconTile(kind NodeKind, scale float32, border, color s.Color) {
 	c := ui.Current()
 	t := c.Theme()
 	size := t.Space(7) * scale
-	// TODO(mygo 1.0): .Radius(t.Space(2) * scale) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Box().Size(size, size).Style(s.NoShrink(true), s.Radius(t.Space(2)*scale), s.Background(s.Palette.
+	ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Radius(t.Space(2)*scale), s.Background(s.Palette.
 		Background), s.BorderWidth(1), s.BorderColor(border), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-		components.Icon(kindIcon(kind)).Size(size*.55, size*.55).Shrink(0).TextColor(color)
+		ui.Icon(kindIcon(kind)).Style(s.Width(size*.55), s.Height(size*.55), s.NoShrink(true), s.TextColor(color))
 	})
 }
 
@@ -138,8 +127,7 @@ func params(props NodeProps, scale float32) {
 	c := ui.Current()
 	t := c.Theme()
 	if props.ErrorText != "" {
-		components.Text("⚠ " + props.ErrorText).FontSize(t.Rem(.78) * scale).
-			TextColor(s.Palette.Danger).SingleLine().Ellipsis("…")
+		ui.Text("⚠ "+props.ErrorText).Style(s.FontSize(t.Rem(.78)*scale), s.TextColor(s.Palette.Danger), s.SingleLine(true), s.Ellipsis("…"))
 		return
 	}
 	if len(props.Params) == 0 {
@@ -150,20 +138,17 @@ func params(props NodeProps, scale float32) {
 				color = s.Palette.Warning
 			}
 		}
-		components.Text(label).FontSize(t.Rem(.78) * scale).TextColor(color)
+		ui.Text(label).Style(s.FontSize(t.Rem(.78)*scale), s.TextColor(color))
 		return
 	}
 	for i, param := range props.Params {
 		if i == 2 {
 			break
 		}
-		// TODO(mygo 1.0): .Gap(t.Space(2) * scale) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(t.Space(2)*scale)).Children(func() {
-			components.Text(param.Key).FontSize(t.Rem(.78) * scale).
-				TextColor(s.Palette.TextMuted).SingleLine()
+			ui.Text(param.Key).Style(s.FontSize(t.Rem(.78)*scale), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 			ui.Spacer()
-			components.Text(param.Val).FontSize(t.Rem(.78) * scale).
-				SingleLine().Ellipsis("…").Shrink(0)
+			ui.Text(param.Val).Style(s.FontSize(t.Rem(.78)*scale), s.SingleLine(true), s.Ellipsis("…"), s.NoShrink(true))
 		})
 	}
 }

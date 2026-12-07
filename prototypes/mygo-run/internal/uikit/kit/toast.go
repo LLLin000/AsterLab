@@ -6,7 +6,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"github.com/LLLin000/asterui/components"
 	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/theme"
@@ -169,10 +169,8 @@ func (q *ToastQueue) Render(tok theme.Tokens) {
 			case ToastDanger:
 				fg, icon = tok.Danger, lucide.CircleAlert()
 			}
-			// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
 			card := ui.Column().Key("toast-" + it.ID).
-				Style(s.Width(s.Fill)).
-				Transition(theme.AnchoredPopoverTransition())
+				Style(s.Width(s.Fill), theme.AnchoredPopoverTransition())
 			ApplyElevation(card, tok, ElevationFloating)
 			if !tok.Dark && tok.SpecularRim.A > 0 {
 				rim := tok.SpecularRim
@@ -197,35 +195,35 @@ func (q *ToastQueue) Render(tok theme.Tokens) {
 					// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-						// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Icon(icon).Size(float32(tok.IconSm), float32(tok.IconSm)).Style(s.TextColor(fg), s.NoShrink(true))
-						// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Icon(icon).Style(s.Width(float32(tok.IconSm)), s.Height(float32(tok.IconSm)), s.TextColor(fg), s.NoShrink(true))
 						ui.Text(it.Message).Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0))
 						if it.OnUndo != nil {
 							lbl := it.UndoLabel
 							if lbl == "" {
 								lbl = "撤销"
 							}
-							undoBtn := components.Button(lbl, components.ButtonSecondary).Radius(innerRad)
-							if undoBtn.Clicked() {
-								fn := it.OnUndo
-								id := it.ID
-								q.Dismiss(id)
-								fn()
-							}
+							components.Button(lbl, components.ButtonSecondary).
+								Style(s.Radius(innerRad)).
+								OnClick(func() {
+									fn := it.OnUndo
+									id := it.ID
+									q.Dismiss(id)
+									fn()
+								})
 						}
-						closeBtn := components.IconButton(lucide.X(), "关闭提示", components.IconButtonCompact).Radius(innerRad)
-						if closeBtn.Clicked() {
-							q.Dismiss(it.ID)
-						}
+						components.IconButton(lucide.X(), "关闭提示", components.ButtonGhost).
+							Style(s.Radius(innerRad)).
+							OnClick(func() {
+								q.Dismiss(it.ID)
+							})
 					})
-					// TODO(mygo 1.0): .Background(tok.HairlineDivider) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Box().Style(s.Width(s.Fill), s.Height(2), s.Background(tok.HairlineDivider)).Children(func() {
-						// TODO(mygo 1.0): .Background(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): ClipInset is an attribute now: s.ClipInset(s.Inset{…, Percent: true})
-						ui.Box().Key("toast-prog-"+it.ID).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(fg)).
-							ClipInsetPercent(0, elapsedPct*100, 0, 0, 0)
+						ui.Box().Key("toast-prog-"+it.ID).Style(
+							s.Width(s.Fill),
+							s.Height(s.Fill),
+							s.Background(fg),
+							s.ClipInset(s.Inset{Right: elapsedPct * 100, Percent: true}),
+						)
 					})
 				})
 			})

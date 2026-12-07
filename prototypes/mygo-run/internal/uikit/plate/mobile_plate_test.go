@@ -95,27 +95,33 @@ func TestMobilePlateFullscreenSheetAndTouchModes(t *testing.T) {
 	}
 	idxMap := map[string]int{"g-ctrl": 0, "g-drug": 1}
 
+	var rev *ui.Signal[int]
 	tt := ui.NewTester(func() {
-		View(Props{
-			Rows:        8,
-			Cols:        12,
-			Interactive: true,
-			Wells:       wells,
-			SelectedIDs: selected,
-			GroupIndex:  idxMap,
-			GroupLabels: labels,
-			State:       st,
-			OnSelect: func(ids []string) {
-				selected = ids
-			},
-			OnAssignGroup: func(gid string, wellIDs []string) {
-				assignedGroup = gid
-				assignedWells = append([]string(nil), wellIDs...)
-				for _, w := range wellIDs {
-					wells[w] = WellState{Group: gid, SampleID: labels[gid]}
-				}
-				selected = nil
-			},
+		rev = ui.NewSignal(0)
+		ui.DynamicOn(rev.Get, func(int) {
+			View(Props{
+				Rows:        8,
+				Cols:        12,
+				Interactive: true,
+				Wells:       wells,
+				SelectedIDs: selected,
+				GroupIndex:  idxMap,
+				GroupLabels: labels,
+				State:       st,
+				OnSelect: func(ids []string) {
+					selected = ids
+					rev.Update(func(n int) int { return n + 1 })
+				},
+				OnAssignGroup: func(gid string, wellIDs []string) {
+					assignedGroup = gid
+					assignedWells = append([]string(nil), wellIDs...)
+					for _, w := range wellIDs {
+						wells[w] = WellState{Group: gid, SampleID: labels[gid]}
+					}
+					selected = nil
+					rev.Update(func(n int) int { return n + 1 })
+				},
+			})
 		})
 	}, 390, 844)
 	tt.Frame()
@@ -176,9 +182,9 @@ func TestMobilePlateFullscreenSheetAndTouchModes(t *testing.T) {
 	if !ok1 || !ok2 {
 		t.Fatalf("expected C1 and D3 rects inside sheet: ok1=%v ok2=%v", ok1, ok2)
 	}
-	tt.FingerDown(rC1.X+rC1.W/2, rC1.Y+rC1.H/2)
-	tt.FingerMove(rD3.X+rD3.W/2, rD3.Y+rD3.H/2)
-	tt.FingerUp(rD3.X+rD3.W/2, rD3.Y+rD3.H/2)
+	tt.FingerDown(ui.Point{X: rC1.X + rC1.W/2, Y: rC1.Y + rC1.H/2})
+	tt.FingerMove(ui.Point{X: rD3.X + rD3.W/2, Y: rD3.Y + rD3.H/2})
+	tt.FingerUp(ui.Point{X: rD3.X + rD3.W/2, Y: rD3.Y + rD3.H/2})
 	tt.Frame()
 	for _, wantWell := range []string{"B2", "C1", "C2", "C3", "D1", "D2", "D3"} {
 		found := false
@@ -205,6 +211,7 @@ func TestMobilePlateFullscreenSheetAndTouchModes(t *testing.T) {
 		t.Fatalf("click 清空选区: %v", err)
 	}
 	tt.Frame()
+	settleSheetAnim(tt)
 	if len(selected) != 0 {
 		t.Fatalf("expected cleared selection, got %v", selected)
 	}
@@ -239,15 +246,15 @@ func TestMobilePlateFullscreenSheetAndTouchModes(t *testing.T) {
 		t.Fatalf("click 放大孔板: %v", err)
 	}
 	tt.Frame()
-	if st.ZoomState.Scale <= 1 {
-		t.Fatalf("expected ZoomState.Scale > 1 after zoom in, got %v", st.ZoomState.Scale)
+	if st.EnsureZoom().Peek().Scale <= 1 {
+		t.Fatalf("expected ZoomState.Scale > 1 after zoom in, got %v", st.EnsureZoom().Peek().Scale)
 	}
 	if err := tt.Click("重置"); err != nil {
 		t.Fatalf("click 重置: %v", err)
 	}
 	tt.Frame()
-	if st.ZoomState.Scale != 1 {
-		t.Fatalf("expected ZoomState.Scale == 1 after reset, got %v", st.ZoomState.Scale)
+	if st.EnsureZoom().Peek().Scale != 1 {
+		t.Fatalf("expected ZoomState.Scale == 1 after reset, got %v", st.EnsureZoom().Peek().Scale)
 	}
 
 	// 6. Thumb-friendly group assignment bar.

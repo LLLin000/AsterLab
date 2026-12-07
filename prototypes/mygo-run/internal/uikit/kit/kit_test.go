@@ -21,7 +21,7 @@ func TestKitListItemKeycapAndContextMenuDismissInside(t *testing.T) {
 		tok := theme.GetTokens(c.Theme())
 		// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		card := ui.Column().Key("kit-test-card").Size(460, 220).Style(s.Padding(float32(tok.Spacing12)), s.Gap(float32(tok.Spacing8)))
+		card := ui.Column().Key("kit-test-card").Style(s.Width(460), s.Height(220), s.Padding(float32(tok.Spacing12)), s.Gap(float32(tok.Spacing8)))
 		ApplyElevation(card, tok, ElevationCard)
 		card.Children(func() {
 			SectionHeader(tok, lucide.FlaskConical(), "Kit 测试卡片", "2 项", func() {
@@ -37,9 +37,9 @@ func TestKitListItemKeycapAndContextMenuDismissInside(t *testing.T) {
 				},
 			})
 		})
-		ContextMenu(card, func(m *Menu) {
-			_ = m.Item("菜单操作一").Shortcut("Ctrl+D").Chosen()
-			_ = m.Item("菜单操作二").Chosen()
+		ContextMenu(card, tok, func(m *Menu) {
+			m.Item("菜单操作一").Shortcut("Ctrl+D")
+			m.Item("菜单操作二")
 		})
 	}, 600, 320)
 
@@ -58,7 +58,7 @@ func TestKitListItemKeycapAndContextMenuDismissInside(t *testing.T) {
 	}
 
 	// Open context menu via right-click inside card title area
-	tt.RightClickAt(hdr.X+12, hdr.Y+hdr.H/2)
+	tt.RightClickAt(ui.Point{X: hdr.X + 12, Y: hdr.Y + hdr.H/2})
 	tt.Advance(180 * time.Millisecond)
 	tt.Frame()
 	if !tt.HasText("菜单操作一") {
@@ -66,7 +66,7 @@ func TestKitListItemKeycapAndContextMenuDismissInside(t *testing.T) {
 	}
 
 	// Left-click trailing "K" keycap inside SAME card (strictly outside popup panel) -> must dismiss!
-	tt.ClickAt(ctrlR.X+ctrlR.W/2, ctrlR.Y+ctrlR.H/2)
+	tt.ClickAt(ui.Point{X: ctrlR.X + ctrlR.W/2, Y: ctrlR.Y + ctrlR.H/2})
 	tt.Advance(180 * time.Millisecond)
 	tt.Frame()
 	if tt.HasText("菜单操作一") {
@@ -96,8 +96,8 @@ func TestRenderComponentGalleryLightAndDark(t *testing.T) {
 		}, 980, 720)
 		tt.SetDark(dark)
 		tt.Frame()
-		if !tt.HasText("AsterLab 统一 UI 组件画廊") || !tt.HasText("实验白小鼠") || !tt.HasText("斑马鱼") {
-			t.Fatalf("gallery render missing key sections/animals (dark=%v), texts=%v", dark, tt.Texts())
+		if !tt.HasText("AsterLab Storybook") || !tt.HasText("Tokens & 动效") {
+			t.Fatalf("gallery render missing key sections (dark=%v), texts=%v", dark, tt.Texts())
 		}
 	}
 }
@@ -146,24 +146,16 @@ func TestContextMenuSubmenuOpenDelaySafeTriangleAndCloseDelay(t *testing.T) {
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
 		// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		box := ui.Column().Key("sub-test-target").Size(320, 240).Style(s.Padding(float32(tok.Spacing12)))
+		box := ui.Column().Key("sub-test-target").Style(s.Width(320), s.Height(240), s.Padding(float32(tok.Spacing12)))
 		box.Children(func() {
-			// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("右键触发多级菜单").Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.Text))
 		})
-		ContextMenu(box, func(m *Menu) {
+		ContextMenu(box, tok, func(m *Menu) {
 			m.Submenu("导出与格式", func(sub *Menu) {
-				if sub.Item("导出 PDF").Chosen() {
-					chosen = "pdf"
-				}
-				if sub.Item("导出 CSV").Chosen() {
-					chosen = "csv"
-				}
+				sub.Item("导出 PDF").OnClick(func() { chosen = "pdf" })
+				sub.Item("导出 CSV").OnClick(func() { chosen = "csv" })
 			})
-			if m.Item("重命名实验").Chosen() {
-				chosen = "rename"
-			}
+			m.Item("重命名实验").OnClick(func() { chosen = "rename" })
 		})
 	}, 720, 420)
 	tt.Frame()
@@ -172,7 +164,7 @@ func TestContextMenuSubmenuOpenDelaySafeTriangleAndCloseDelay(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing context menu target")
 	}
-	tt.RightClickAt(targetR.X+20, targetR.Y+10)
+	tt.RightClickAt(ui.Point{X: targetR.X + 20, Y: targetR.Y + 10})
 	tt.Advance(60 * time.Millisecond)
 	tt.Frame()
 
@@ -180,13 +172,13 @@ func TestContextMenuSubmenuOpenDelaySafeTriangleAndCloseDelay(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected parent submenu trigger, texts=%v", tt.Texts())
 	}
-	renameRow, ok := tt.Find("重命名实验")
+	_, ok = tt.Find("重命名实验")
 	if !ok {
 		t.Fatalf("expected sibling menu item, texts=%v", tt.Texts())
 	}
 
 	// Hover trigger -> before 120ms open delay expires, submenu should not open yet
-	tt.Move(subRow.X+subRow.W*0.5, subRow.Y+subRow.H*0.5)
+	tt.MoveTo(ui.Point{X: subRow.X + subRow.W*0.5, Y: subRow.Y + subRow.H*0.5})
 	tt.Frame()
 	if tt.HasText("导出 PDF") {
 		t.Fatalf("submenu opened prematurely before open delay")
@@ -200,17 +192,19 @@ func TestContextMenuSubmenuOpenDelaySafeTriangleAndCloseDelay(t *testing.T) {
 		t.Fatalf("expected submenu items after open delay, texts=%v", tt.Texts())
 	}
 
-	// Move diagonally toward submenu through sibling row area inside Safe Triangle:
+	// Move diagonally toward submenu through gap inside Safe Triangle:
 	// submenu must remain open even past close delay while cursor is in triangle corridor.
-	tt.Move(renameRow.X+renameRow.W*0.85, renameRow.Y+renameRow.H*0.5)
+	tt.MoveTo(ui.Point{X: (subRow.X + subRow.W + pdfR.X) * 0.5, Y: subRow.Y + subRow.H*0.5 + 4})
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 	if !tt.HasText("导出 PDF") {
 		t.Fatalf("expected submenu to stay open inside Safe Triangle corridor, texts=%v", tt.Texts())
 	}
 
-	// Move clearly outside Safe Triangle onto left side of sibling -> closes after close delay
-	tt.Move(renameRow.X+12, renameRow.Y+renameRow.H*0.5)
+	// Move clearly outside Safe Triangle onto sibling row -> closes after close delay
+	if err := tt.Hover("重命名实验"); err != nil {
+		t.Fatalf("Hover 重命名实验: %v", err)
+	}
 	tt.Frame()
 	if !tt.HasText("导出 PDF") {
 		t.Fatalf("expected submenu to honor close delay before closing immediately")
