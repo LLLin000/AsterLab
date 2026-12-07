@@ -51,6 +51,7 @@
 | [`handbook/verification-and-backlog.md`](./handbook/verification-and-backlog.md) | 自动化门禁、视觉回归与已关闭优化热点 |
 | [`engineering/cross-platform-builds.md`](./engineering/cross-platform-builds.md) | 跨平台构建与 Windows Gate 执行手册 |
 | [`engineering/beta-feedback-workflow.md`](./engineering/beta-feedback-workflow.md) | 内测反馈机制、私有反馈仓拉取 SOP 与 Dev 包重打指南 |
+| [`engineering/mygo-v1-native-capabilities.md`](./engineering/mygo-v1-native-capabilities.md) | MyGo 1.0 原生能力盘点、三层 UI 边界与三步推进节奏（Anti-Reinvention 参考） |
 
 ## 归档与研究分组
 
