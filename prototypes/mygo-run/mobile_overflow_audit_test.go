@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 
@@ -128,9 +129,10 @@ status: "in_progress"
 	}
 
 	const topInset = float32(47)
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		sh.RenderSplitView(c)
+		sh.RenderSplitView()
 	}, 402, 874)
 	tt.SetInsets(topInset, 0, 34, 0)
 	settleIPhoneFrames(tt, 200)
@@ -286,11 +288,12 @@ status: "in_progress"
 		UnifiedLive:   true,
 		MobileCompact: true,
 	}
-	docTester := ui.NewTester(func(c *ui.Context) {
+	docTester := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		ui.Scroll(c.Key("aud-doc-scroll")).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(16).Gap(12).Children(func() {
-				docView.Render(c)
+		ui.ScrollView().Key("aud-doc-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
+				docView.Render()
 			})
 		})
 	}, 402, 874)
@@ -348,17 +351,17 @@ func TestMultiDeviceSafeAreaMatrix(t *testing.T) {
 	defer mobile.SetLook(mobile.Automatic)
 
 	type deviceCase struct {
-		name                             string
-		look                             mobile.Look
-		w, h                             int
-		top, right, bottom, left         float32
-		forceMobilePreview               bool
-		expectDockHidden                 bool
-		expectOrbMinY, expectOrbMaxY     float32
-		expectDockMaxBottom              float32
-		expectDockMinBottom              float32
-		snapshot                         string
-		openPantryToo                    bool
+		name                         string
+		look                         mobile.Look
+		w, h                         int
+		top, right, bottom, left     float32
+		forceMobilePreview           bool
+		expectDockHidden             bool
+		expectOrbMinY, expectOrbMaxY float32
+		expectDockMaxBottom          float32
+		expectDockMinBottom          float32
+		snapshot                     string
+		openPantryToo                bool
 	}
 
 	cases := []deviceCase{
@@ -462,9 +465,10 @@ func TestMultiDeviceSafeAreaMatrix(t *testing.T) {
 			_ = a
 			sh.OpenCalendarTab()
 
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTester(func() {
+				c := ui.Current()
 				c.SetTheme(theme.LightTheme())
-				sh.RenderSplitView(c)
+				sh.RenderSplitView()
 			}, dc.w, dc.h)
 			tt.SetInsets(dc.top, dc.right, dc.bottom, dc.left)
 			settleIPhoneFrames(tt, 450)
@@ -515,7 +519,7 @@ func TestMultiDeviceSafeAreaMatrix(t *testing.T) {
 				if rectsOverlap(titleR, orbR) {
 					t.Fatalf("[%s] top overlap 储藏室 %+v vs orb %+v", dc.name, titleR, orbR)
 				}
-			assertBoundsWithinWidth(t, tt, dc.name+"_Pantry", float32(dc.w)-dc.right)
+				assertBoundsWithinWidth(t, tt, dc.name+"_Pantry", float32(dc.w)-dc.right)
 			} else if dc.snapshot != "" {
 				saveAuditSnapshot(t, tt, dc.snapshot)
 			}
@@ -531,13 +535,14 @@ func TestMobileNativeGesturesScrimAndFootnoteUX402x874(t *testing.T) {
 	sh.OpenCalendarTab()
 
 	darkMode := false
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		if darkMode {
 			c.SetTheme(theme.DarkTheme())
 		} else {
 			c.SetTheme(theme.LightTheme())
 		}
-		sh.RenderSplitView(c)
+		sh.RenderSplitView()
 	}, 402, 874)
 	tt.SetInsets(59, 0, 34, 0)
 	settleIPhoneFrames(tt, 300)
@@ -657,11 +662,13 @@ func TestMobileNativeGesturesScrimAndFootnoteUX402x874(t *testing.T) {
 			}
 		},
 	}
-	fnTester := ui.NewTester(func(c *ui.Context) {
+	fnTester := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		ui.Scroll(c.Key("fn-ux-scroll")).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(float32(theme.LightTokens().Spacing16)).Children(func() {
-				fnView.Render(c)
+		ui.ScrollView().Key("fn-ux-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			// TODO(mygo 1.0): .Padding(float32(theme.LightTokens().Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(theme.LightTokens().Spacing16))).Children(func() {
+				fnView.Render()
 			})
 		})
 	}, 402, 874)

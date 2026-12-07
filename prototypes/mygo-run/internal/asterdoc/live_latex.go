@@ -10,6 +10,7 @@ import (
 
 	"asterlab-mygo-prototype/internal/theme"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -307,7 +308,7 @@ func parseRichScriptRuns(expr string) []scriptRun {
 
 // renderNativeScriptRow renders scientific expressions with native raised superscript
 // and lowered subscript ui.Text spans (UI-01).
-func renderNativeScriptRow(c *ui.Context, tok theme.Tokens, expr string, baseSize float32, col ui.Color, italic bool, bold bool) {
+func renderNativeScriptRow(tok theme.Tokens, expr string, baseSize float32, col style.Color, italic bool, bold bool) {
 	runs := parseRichScriptRuns(expr)
 	if len(runs) == 0 {
 		return
@@ -317,29 +318,34 @@ func renderNativeScriptRow(c *ui.Context, tok theme.Tokens, expr string, baseSiz
 		scriptSize = 10
 	}
 	offset := baseSize * 0.30
-	ui.Row(c).AlignItems(ui.Center).Gap(0).Children(func() {
+	ui.Row().Style(style.Align(style.Center), style.Gap(0)).Children(func() {
+		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, r := range runs {
 			switch r.Kind {
 			case scriptSup:
-				ui.Box(c).Padding(0, 0, offset, 0).AlignSelf(ui.Start).Children(func() {
-					t := ui.Text(c, r.Text).FontSize(scriptSize).TextColor(col).FontFeatures("tnum").SingleLine()
+				ui.Box().Style(style.Padding(0, 0, offset, 0), style.AlignSelf(style.Start)).Children(func() {
+					t := ui.Text(r.Text).Style(style.FontSize(scriptSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true))
 					if bold {
+						// TODO(mygo 1.0): .Bold is an attribute now: put s.Bold(…) in the element's Style, given a signal or a function of the state
 						t.Bold()
 					}
 				})
 			case scriptSub:
-				ui.Box(c).Padding(offset, 0, 0, 0).AlignSelf(ui.End).Children(func() {
-					t := ui.Text(c, r.Text).FontSize(scriptSize).TextColor(col).FontFeatures("tnum").SingleLine()
+				ui.Box().Style(style.Padding(offset, 0, 0, 0), style.AlignSelf(style.End)).Children(func() {
+					t := ui.Text(r.Text).Style(style.FontSize(scriptSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true))
 					if bold {
+						// TODO(mygo 1.0): .Bold is an attribute now: put s.Bold(…) in the element's Style, given a signal or a function of the state
 						t.Bold()
 					}
 				})
 			default:
-				t := ui.Text(c, r.Text).FontSize(baseSize).TextColor(col).FontFeatures("tnum").SingleLine()
+				t := ui.Text(r.Text).Style(style.FontSize(baseSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true))
 				if italic {
+					// TODO(mygo 1.0): .Italic is an attribute now: put s.Italic(…) in the element's Style, given a signal or a function of the state
 					t.Italic()
 				}
 				if bold {
+					// TODO(mygo 1.0): .Bold is an attribute now: put s.Bold(…) in the element's Style, given a signal or a function of the state
 					t.Bold()
 				}
 			}
@@ -382,7 +388,7 @@ func formatSciCompactText(v float64) string {
 }
 
 // renderSciNumber renders a number with native raised exponent when |v| >= 1000 or 0 < |v| <= 0.001 (UI-05).
-func renderSciNumber(c *ui.Context, tok theme.Tokens, v float64, unit string, baseSize float32, col ui.Color, bold bool) {
+func renderSciNumber(tok theme.Tokens, v float64, unit string, baseSize float32, col style.Color, bold bool) {
 	m, exp, isSci := formatSciParts(v)
 	var expr string
 	if !isSci {
@@ -395,7 +401,7 @@ func renderSciNumber(c *ui.Context, tok theme.Tokens, v float64, unit string, ba
 	if strings.TrimSpace(unit) != "" {
 		expr += " " + DisplayUnit(unit)
 	}
-	renderNativeScriptRow(c, tok, expr, baseSize, col, false, bold)
+	renderNativeScriptRow(tok, expr, baseSize, col, false, bold)
 }
 
 var (

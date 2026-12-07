@@ -101,8 +101,8 @@ func makeSampleV9Shell(dark bool) *Shell {
 func TestMobileObsidianUnderlayDrawersAndRightBottomSwitcher402x874(t *testing.T) {
 	s := makeSampleV9Shell(false)
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		s.RenderSplitView(c)
+	tt := ui.NewTesterWith(func() {
+		s.RenderSplitView()
 	}, 402, 874, ui.TesterOptions{Dark: false})
 	tt.SetInsets(44, 0, 34, 0)
 	tt.Frame()
@@ -202,8 +202,8 @@ func TestCollapseAllExpandAllToggleMobileAndDesktop(t *testing.T) {
 	// Mobile toggle: 折叠全部 <-> 展开全部
 	sMob := makeSampleV9Shell(false)
 	sMob.MobileDrawer = "tree"
-	ttMob := ui.NewTesterWith(func(c *ui.Context) {
-		sMob.RenderSplitView(c)
+	ttMob := ui.NewTesterWith(func() {
+		sMob.RenderSplitView()
 	}, 402, 874, ui.TesterOptions{})
 	ttMob.SetInsets(44, 0, 34, 0)
 	ttMob.Frame()
@@ -236,8 +236,8 @@ func TestCollapseAllExpandAllToggleMobileAndDesktop(t *testing.T) {
 	// Desktop helper state toggle: 折叠全部文件夹 <-> 展开全部文件夹
 	sDesk := makeSampleV9Shell(false)
 	sDesk.ForceMobilePreview = false
-	ttDesk := ui.NewTesterWith(func(c *ui.Context) {
-		sDesk.RenderSplitView(c)
+	ttDesk := ui.NewTesterWith(func() {
+		sDesk.RenderSplitView()
 	}, 1180, 760, ui.TesterOptions{})
 	ttDesk.Frame()
 	if !sDesk.anyVaultFolderOpen() {
@@ -266,8 +266,8 @@ func TestMobileSettingsCleanupAndSyncProviderSwitcher(t *testing.T) {
 	s := makeSampleV9Shell(false)
 	s.VaultSettingsOpen = true
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		s.RenderSplitView(c)
+	tt := ui.NewTesterWith(func() {
+		s.RenderSplitView()
 	}, 402, 874, ui.TesterOptions{})
 	tt.SetInsets(44, 0, 34, 0)
 	tt.Frame()
@@ -355,8 +355,8 @@ func TestMobileVaultLauncherErrorRetentionAndCloudSyncCTA(t *testing.T) {
 		return nil
 	}
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		s.RenderSplitView(c)
+	tt := ui.NewTesterWith(func() {
+		s.RenderSplitView()
 	}, 402, 874, ui.TesterOptions{})
 	tt.SetInsets(44, 0, 34, 0)
 	tt.Frame()

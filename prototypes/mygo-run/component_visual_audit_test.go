@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 
@@ -33,22 +34,25 @@ func renderAuditDoc(t *testing.T, outDir, name, src string, w, h int, dark bool,
 		t.Fatalf("%s parse error: %v", name, err)
 	}
 	v := &asterdoc.View{
-		Doc:         doc,
-		Mode:        asterdoc.ModeDesign,
-		UnifiedLive: true,
-		Allowed:     map[string]bool{asterdoc.PermDocumentEdit: true},
+		Doc:                  doc,
+		Mode:                 asterdoc.ModeDesign,
+		UnifiedLive:          true,
+		Allowed:              map[string]bool{asterdoc.PermDocumentEdit: true},
 		OnPickFigureFile:     func(stepID, moduleID string) {},
 		OnPickAttachmentFile: func(stepID, blockID string) {},
 	}
-	renderVisualPNGSteps(t, outDir, name, w, h, dark, func(c *ui.Context) {
+	renderVisualPNGSteps(t, outDir, name, w, h, dark, func() {
+		c := ui.Current()
 		tok := theme.GetTokens(c.Theme())
-		ui.Row(c).FillWidth().Justify(ui.Center).Padding(float32(tok.Spacing16)).Children(func() {
-			col := ui.Column(c).FillWidth()
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(float32(tok.Spacing16))).Children(func() {
+			col := ui.Column().Style(s.Width(s.Fill))
 			if maxColW > 0 {
+				// TODO(mygo 1.0): .MaxWidth is an attribute now: put s.MaxWidth(…) in the element's Style, given a signal or a function of the state
 				col.MaxWidth(maxColW)
 			}
 			col.Children(func() {
-				v.Render(c)
+				v.Render()
 			})
 		})
 	}, func(tt *ui.Tester) {
@@ -592,12 +596,15 @@ func TestFB113233AndSettingsVisualAudit(t *testing.T) {
 	}
 
 	var ttSD *ui.Tester
-	ttSD = ui.NewTester(func(c *ui.Context) {
+	ttSD = ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
-		ui.Row(c).Fill().Background(tok.Canvas).Justify(ui.Center).Padding(float32(tok.Spacing16)).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(820).Children(func() {
-				vSD.Render(c)
+		// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas), s.Justify(s.Center), s.Padding(float32(tok.Spacing16))).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(820)).Children(func() {
+				vSD.Render()
 			})
 		})
 	}, 880, 360)
@@ -665,41 +672,41 @@ func TestFB113233AndSettingsVisualAudit(t *testing.T) {
 
 	// L2+L3: Obsidian-minimal Settings screenshots
 	sh := &shell.Shell{
-		TodayDate:       "2026-11-24",
-		VaultPathInput:  `D:\LabVault\AsterLab`,
+		TodayDate:         "2026-11-24",
+		VaultPathInput:    `D:\LabVault\AsterLab`,
 		VaultFiles:        []vault.FileEntry{{RelPath: "a.asterml"}, {RelPath: "templates/t.asterml", IsTemplate: true}, {RelPath: "assets/p.png", IsAsset: true}},
-		AppVersion:      "0.1.10-devdebug-r9",
-		BuildCommit:     "9fa8ff9",
-		UpdateStatus:    "up_to_date",
-		LiquidGlass:     true,
+		AppVersion:        "0.1.10-devdebug-r9",
+		BuildCommit:       "9fa8ff9",
+		UpdateStatus:      "up_to_date",
+		LiquidGlass:       true,
 		VaultSettingsOpen: true,
-		SettingsView:    components.SettingsState{Category: "vault"},
+		SettingsView:      components.SettingsState{Category: "vault"},
 	}
-	renderVisualPNGSteps(t, outDir, "fb113233_03_settings_vault.png", 1040, 660, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "fb113233_03_settings_vault.png", 1040, 660, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(220 * time.Millisecond)
 		st.Frame()
 	})
 	sh.SettingsView = components.SettingsState{Category: "appearance"}
-	renderVisualPNGSteps(t, outDir, "fb113233_04_settings_appearance_light.png", 1040, 660, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "fb113233_04_settings_appearance_light.png", 1040, 660, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(220 * time.Millisecond)
 		st.Frame()
 	})
-	renderVisualPNGSteps(t, outDir, "fb113233_04_settings_appearance_dark.png", 1040, 660, true, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "fb113233_04_settings_appearance_dark.png", 1040, 660, true, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(220 * time.Millisecond)
 		st.Frame()
 	})
 	sh.SettingsView = components.SettingsState{Category: "about"}
-	renderVisualPNGSteps(t, outDir, "fb113233_05_settings_about.png", 1040, 660, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "fb113233_05_settings_about.png", 1040, 660, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(220 * time.Millisecond)
@@ -731,11 +738,13 @@ func TestStage1And2HighCraftVisualAudit(t *testing.T) {
 		Doc: ctxDoc, Mode: asterdoc.ModeDesign, UnifiedLive: true,
 		Allowed: map[string]bool{asterdoc.PermDocumentEdit: true},
 	}
-	renderVisualPNGSteps(t, outDir, "hc_01a_ctx_open.png", 920, 480, false, func(c *ui.Context) {
+	renderVisualPNGSteps(t, outDir, "hc_01a_ctx_open.png", 920, 480, false, func() {
+		c := ui.Current()
 		tok := theme.GetTokens(c.Theme())
-		ui.Column(c).Fill().Padding(float32(tok.Spacing16)).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(780).Children(func() {
-				ctxView.Render(c)
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(tok.Spacing16))).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(780)).Children(func() {
+				ctxView.Render()
 			})
 		})
 	}, func(st *ui.Tester) {
@@ -752,11 +761,13 @@ func TestStage1And2HighCraftVisualAudit(t *testing.T) {
 		}
 	})
 
-	renderVisualPNGSteps(t, outDir, "hc_01b_ctx_dismissed_inside.png", 920, 480, false, func(c *ui.Context) {
+	renderVisualPNGSteps(t, outDir, "hc_01b_ctx_dismissed_inside.png", 920, 480, false, func() {
+		c := ui.Current()
 		tok := theme.GetTokens(c.Theme())
-		ui.Column(c).Fill().Padding(float32(tok.Spacing16)).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(780).Children(func() {
-				ctxView.Render(c)
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(tok.Spacing16))).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(780)).Children(func() {
+				ctxView.Render()
 			})
 		})
 	}, func(st *ui.Tester) {
@@ -870,14 +881,14 @@ func TestStage1And2HighCraftVisualAudit(t *testing.T) {
 		vaultIndex: vault.NewVaultIndex(v),
 		docStore:   ds,
 	}
-	sh.RenderTabContent = func(c *ui.Context, pane *shell.PaneNode, tab shell.WorkspaceTab) {
-		a.renderVaultTabContent(c, pane, tab)
+	sh.RenderTabContent = func(pane *shell.PaneNode, tab shell.WorkspaceTab) {
+		a.renderVaultTabContent(pane, tab)
 	}
 	sh.EnsureTabs()
 	sh.OpenFileInPane(sh.ActivePaneID, expMain.RelPath, expMain.Title, shell.ModeEdit, true)
 
-	renderVisualPNGSteps(t, outDir, "hc_04a_docked_toolbar_scrolled_light.png", 1365, 872, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "hc_04a_docked_toolbar_scrolled_light.png", 1365, 872, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		for i := 0; i < 6; i++ {
@@ -887,8 +898,8 @@ func TestStage1And2HighCraftVisualAudit(t *testing.T) {
 		st.Advance(220 * time.Millisecond)
 		st.Frame()
 	})
-	renderVisualPNGSteps(t, outDir, "hc_04b_docked_toolbar_scrolled_dark.png", 1365, 872, true, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "hc_04b_docked_toolbar_scrolled_dark.png", 1365, 872, true, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		for i := 0; i < 6; i++ {
@@ -903,15 +914,15 @@ func TestStage1And2HighCraftVisualAudit(t *testing.T) {
 	sh.SplitPaneWithTab(sh.ActivePaneID, shell.WorkspaceTab{
 		Kind: shell.TabFile, Title: expAlt.Title, FilePath: expAlt.RelPath, Mode: shell.ModeEdit,
 	}, "right")
-	renderVisualPNGSteps(t, outDir, "hc_05a_split_pane_light.png", 1365, 872, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "hc_05a_split_pane_light.png", 1365, 872, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(220 * time.Millisecond)
 		st.Frame()
 	})
-	renderVisualPNGSteps(t, outDir, "hc_05b_split_pane_dark.png", 1365, 872, true, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "hc_05b_split_pane_dark.png", 1365, 872, true, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(220 * time.Millisecond)
@@ -929,16 +940,16 @@ func TestStage3UIKitAndVivariumVisualAudit(t *testing.T) {
 
 	// 1. UI Kit Component Gallery (Light & Dark)
 	galleryLight := &kit.GalleryState{SampleNum: 12, SelectedIdx: 1}
-	renderVisualPNGSteps(t, outDir, "s3_01a_kit_gallery_light.png", 1120, 860, false, func(c *ui.Context) {
-		kit.RenderComponentGallery(c, galleryLight)
+	renderVisualPNGSteps(t, outDir, "s3_01a_kit_gallery_light.png", 1120, 860, false, func() {
+		kit.RenderComponentGallery(galleryLight)
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(180 * time.Millisecond)
 		st.Frame()
 	})
 	galleryDark := &kit.GalleryState{SampleNum: 12, SelectedIdx: 1}
-	renderVisualPNGSteps(t, outDir, "s3_01b_kit_gallery_dark.png", 1120, 860, true, func(c *ui.Context) {
-		kit.RenderComponentGallery(c, galleryDark)
+	renderVisualPNGSteps(t, outDir, "s3_01b_kit_gallery_dark.png", 1120, 860, true, func() {
+		kit.RenderComponentGallery(galleryDark)
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(180 * time.Millisecond)
@@ -1026,8 +1037,8 @@ func TestStage3UIKitAndVivariumVisualAudit(t *testing.T) {
 		},
 	}
 
-	renderVisualPNGSteps(t, outDir, "s3_02a_vivarium_rack_light.png", 1280, 860, false, func(c *ui.Context) {
-		tools.ViewPantry(c, w)
+	renderVisualPNGSteps(t, outDir, "s3_02a_vivarium_rack_light.png", 1280, 860, false, func() {
+		tools.ViewPantry(w)
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Click("动物房")
@@ -1038,8 +1049,8 @@ func TestStage3UIKitAndVivariumVisualAudit(t *testing.T) {
 		}
 	})
 
-	renderVisualPNGSteps(t, outDir, "s3_02b_vivarium_rack_dark.png", 1280, 860, true, func(c *ui.Context) {
-		tools.ViewPantry(c, w)
+	renderVisualPNGSteps(t, outDir, "s3_02b_vivarium_rack_dark.png", 1280, 860, true, func() {
+		tools.ViewPantry(w)
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(200 * time.Millisecond)
@@ -1048,8 +1059,8 @@ func TestStage3UIKitAndVivariumVisualAudit(t *testing.T) {
 
 	// 3. Vivarium IACUC + ARRIVE 2.0 + GB 14925-2023 Form Dialog
 	w.OpenEditVivariumDialog(w.VivariumCages[0])
-	renderVisualPNGSteps(t, outDir, "s3_03_vivarium_dialog_light.png", 1120, 840, false, func(c *ui.Context) {
-		tools.ViewPantry(c, w)
+	renderVisualPNGSteps(t, outDir, "s3_03_vivarium_dialog_light.png", 1120, 840, false, func() {
+		tools.ViewPantry(w)
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(200 * time.Millisecond)
@@ -1085,15 +1096,15 @@ func TestStage3UIKitAndVivariumVisualAudit(t *testing.T) {
 		vaultIndex: vault.NewVaultIndex(v),
 		docStore:   ds,
 	}
-	sh.RenderTabContent = func(c *ui.Context, pane *shell.PaneNode, tab shell.WorkspaceTab) {
-		a.renderVaultTabContent(c, pane, tab)
+	sh.RenderTabContent = func(pane *shell.PaneNode, tab shell.WorkspaceTab) {
+		a.renderVaultTabContent(pane, tab)
 	}
 	sh.EnsureTabs()
 	sh.OpenFileInPane(sh.ActivePaneID, exp1.RelPath, exp1.Title, shell.ModeEdit, true)
 
 	sh.PaletteOpen = true
-	renderVisualPNGSteps(t, outDir, "s3_04_palette_keycaps_dark.png", 1280, 820, true, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "s3_04_palette_keycaps_dark.png", 1280, 820, true, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(200 * time.Millisecond)
@@ -1102,8 +1113,8 @@ func TestStage3UIKitAndVivariumVisualAudit(t *testing.T) {
 
 	sh.PaletteOpen = false
 	sh.VaultSettingsOpen = true
-	renderVisualPNGSteps(t, outDir, "s3_05_settings_density_light.png", 1160, 780, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "s3_05_settings_density_light.png", 1160, 780, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Click("外观")
@@ -1145,16 +1156,16 @@ func TestStage4StorybookAndEnginesVisualAudit(t *testing.T) {
 
 	// 1. Full Storybook: Tokens + Elevation + Motion (Light & Dark)
 	stTokens := &kit.GalleryState{ActiveSection: "tokens-motion", SampleNum: 12, ScrubVal: 22.5}
-	renderVisualPNGSteps(t, outDir, "s4_01a_storybook_tokens_light.png", 1280, 860, false, func(c *ui.Context) {
-		kit.RenderComponentGallery(c, stTokens, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
+	renderVisualPNGSteps(t, outDir, "s4_01a_storybook_tokens_light.png", 1280, 860, false, func() {
+		kit.RenderComponentGallery(stTokens, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
 	}, func(tt *ui.Tester) {
 		tt.Frame()
 		tt.Advance(180 * time.Millisecond)
 		tt.Frame()
 	})
 	stTokensDark := &kit.GalleryState{ActiveSection: "tokens-motion", SampleNum: 12, ScrubVal: 22.5}
-	renderVisualPNGSteps(t, outDir, "s4_01b_storybook_tokens_dark.png", 1280, 860, true, func(c *ui.Context) {
-		kit.RenderComponentGallery(c, stTokensDark, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
+	renderVisualPNGSteps(t, outDir, "s4_01b_storybook_tokens_dark.png", 1280, 860, true, func() {
+		kit.RenderComponentGallery(stTokensDark, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
 	}, func(tt *ui.Tester) {
 		tt.Frame()
 		tt.Advance(180 * time.Millisecond)
@@ -1163,8 +1174,8 @@ func TestStage4StorybookAndEnginesVisualAudit(t *testing.T) {
 
 	// 2. Full Storybook: Controls + 6 UI Engines (ScrubNumber, FilterBar, ContextMenu, Toast trigger)
 	stCtrl := &kit.GalleryState{ActiveSection: "controls-kit", SampleNum: 10, ScrubVal: 24.8, SelectedIdx: 1}
-	renderVisualPNGSteps(t, outDir, "s4_02_storybook_controls_engines_light.png", 1280, 860, false, func(c *ui.Context) {
-		kit.RenderComponentGallery(c, stCtrl, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
+	renderVisualPNGSteps(t, outDir, "s4_02_storybook_controls_engines_light.png", 1280, 860, false, func() {
+		kit.RenderComponentGallery(stCtrl, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
 	}, func(tt *ui.Tester) {
 		tt.Frame()
 		_ = tt.Click("触发乐观撤销 Toast")
@@ -1174,8 +1185,8 @@ func TestStage4StorybookAndEnginesVisualAudit(t *testing.T) {
 
 	// 3. Full Storybook: Science Carriers (Plate + Dish + Cryo Rack + Reagent Stickers + 8 Animals)
 	stSci := &kit.GalleryState{ActiveSection: "science-carriers", SampleNum: 12, ScrubVal: 20.0}
-	renderVisualPNGSteps(t, outDir, "s4_03_storybook_science_carriers_light.png", 1280, 920, false, func(c *ui.Context) {
-		kit.RenderComponentGallery(c, stSci, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
+	renderVisualPNGSteps(t, outDir, "s4_03_storybook_science_carriers_light.png", 1280, 920, false, func() {
+		kit.RenderComponentGallery(stSci, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
 	}, func(tt *ui.Tester) {
 		tt.Frame()
 		tt.Advance(180 * time.Millisecond)
@@ -1184,8 +1195,8 @@ func TestStage4StorybookAndEnginesVisualAudit(t *testing.T) {
 
 	// 4. Full Storybook: AsterDoc Modules + Shell Chrome (Dark)
 	stDoc := &kit.GalleryState{ActiveSection: "asterdoc-modules", SampleNum: 12}
-	renderVisualPNGSteps(t, outDir, "s4_04_storybook_asterdoc_shell_dark.png", 1280, 900, true, func(c *ui.Context) {
-		kit.RenderComponentGallery(c, stDoc, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
+	renderVisualPNGSteps(t, outDir, "s4_04_storybook_asterdoc_shell_dark.png", 1280, 900, true, func() {
+		kit.RenderComponentGallery(stDoc, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
 	}, func(tt *ui.Tester) {
 		tt.Frame()
 		tt.Advance(180 * time.Millisecond)
@@ -1207,7 +1218,7 @@ func TestStage4StorybookAndEnginesVisualAudit(t *testing.T) {
 			DOB: "2026-10-10", WeightG: 22.5, IACUCNo: "IACUC-2026-088",
 			Vendor: "维通利华", IDMethod: "耳标", AnimalIDs: "#01~#04",
 			WeightHistory: []tools.WeightEntry{{Date: "2026-11-17", WeightG: 21.8}, {Date: "2026-11-24", WeightG: 22.5}},
-			Status: "in_study", ExperimentRef: "HAMA 凝胶皮下移植瘤实验",
+			Status:        "in_study", ExperimentRef: "HAMA 凝胶皮下移植瘤实验",
 			HealthNotes: "皮下移植 7 天状态稳定，进食饮水正常",
 		},
 		{
@@ -1226,8 +1237,8 @@ func TestStage4StorybookAndEnginesVisualAudit(t *testing.T) {
 		},
 	}
 
-	renderVisualPNGSteps(t, outDir, "s4_05_vivarium_sidepeek_filterbar_light.png", 1320, 860, false, func(c *ui.Context) {
-		tools.ViewPantry(c, w)
+	renderVisualPNGSteps(t, outDir, "s4_05_vivarium_sidepeek_filterbar_light.png", 1320, 860, false, func() {
+		tools.ViewPantry(w)
 	}, func(tt *ui.Tester) {
 		tt.Frame()
 		_ = tt.Click("动物房")
@@ -1248,11 +1259,12 @@ func TestStage4StorybookAndEnginesVisualAudit(t *testing.T) {
 		UndoLabel: "撤销",
 		OnUndo:    func() {},
 	})
-	renderVisualPNGSteps(t, outDir, "s4_06_vivarium_table_inline_toast_dark.png", 1320, 860, true, func(c *ui.Context) {
+	renderVisualPNGSteps(t, outDir, "s4_06_vivarium_table_inline_toast_dark.png", 1320, 860, true, func() {
+		c := ui.Current()
 		tok := theme.GetTokens(c.Theme())
-		tools.ViewPantry(c, w)
+		tools.ViewPantry(w)
 		if sh.Toasts != nil {
-			sh.Toasts.Render(c, tok)
+			sh.Toasts.Render(tok)
 		}
 	}, func(tt *ui.Tester) {
 		tt.Frame()
@@ -1301,8 +1313,8 @@ func TestStage5UnifiedEnginesAndCalendarVisualAudit(t *testing.T) {
 
 	// 1a. Fixed Storybook Tokens & Controls (Light)
 	stTokens := &kit.GalleryState{ActiveSection: "tokens-motion", SampleNum: 12, ScrubVal: 22.5}
-	renderVisualPNGSteps(t, outDir, "s5_01a_storybook_tokens_fixed_light.png", 1280, 860, false, func(c *ui.Context) {
-		kit.RenderComponentGallery(c, stTokens, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
+	renderVisualPNGSteps(t, outDir, "s5_01a_storybook_tokens_fixed_light.png", 1280, 860, false, func() {
+		kit.RenderComponentGallery(stTokens, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
 	}, func(tt *ui.Tester) {
 		tt.Frame()
 		tt.Advance(180 * time.Millisecond)
@@ -1313,8 +1325,8 @@ func TestStage5UnifiedEnginesAndCalendarVisualAudit(t *testing.T) {
 	})
 
 	stCtrl := &kit.GalleryState{ActiveSection: "controls-kit", SampleNum: 10, ScrubVal: 24.8, SelectedIdx: 1}
-	renderVisualPNGSteps(t, outDir, "s5_01_storybook_fixed_tokens_controls_light.png", 1280, 860, false, func(c *ui.Context) {
-		kit.RenderComponentGallery(c, stCtrl, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
+	renderVisualPNGSteps(t, outDir, "s5_01_storybook_fixed_tokens_controls_light.png", 1280, 860, false, func() {
+		kit.RenderComponentGallery(stCtrl, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
 	}, func(tt *ui.Tester) {
 		tt.Frame()
 		tt.Advance(180 * time.Millisecond)
@@ -1323,8 +1335,8 @@ func TestStage5UnifiedEnginesAndCalendarVisualAudit(t *testing.T) {
 
 	// 2. Fixed Storybook Science Carriers + AsterDoc (Dark)
 	stSci := &kit.GalleryState{ActiveSection: "science-carriers", SampleNum: 12, ScrubVal: 20.0}
-	renderVisualPNGSteps(t, outDir, "s5_02a_storybook_carriers_fixed_light.png", 1280, 920, false, func(c *ui.Context) {
-		kit.RenderComponentGallery(c, stSci, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
+	renderVisualPNGSteps(t, outDir, "s5_02a_storybook_carriers_fixed_light.png", 1280, 920, false, func() {
+		kit.RenderComponentGallery(stSci, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
 	}, func(tt *ui.Tester) {
 		tt.Frame()
 		tt.Advance(180 * time.Millisecond)
@@ -1332,8 +1344,8 @@ func TestStage5UnifiedEnginesAndCalendarVisualAudit(t *testing.T) {
 	})
 
 	stDoc := &kit.GalleryState{ActiveSection: "asterdoc-modules", SampleNum: 12}
-	renderVisualPNGSteps(t, outDir, "s5_02_storybook_fixed_carriers_asterdoc_dark.png", 1280, 1480, true, func(c *ui.Context) {
-		kit.RenderComponentGallery(c, stDoc, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
+	renderVisualPNGSteps(t, outDir, "s5_02_storybook_fixed_carriers_asterdoc_dark.png", 1280, 1480, true, func() {
+		kit.RenderComponentGallery(stDoc, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
 	}, func(tt *ui.Tester) {
 		tt.Frame()
 		tt.Advance(180 * time.Millisecond)
@@ -1426,8 +1438,8 @@ func TestStage5UnifiedEnginesAndCalendarVisualAudit(t *testing.T) {
 	// 3a & 3b. 3-Domain Month Calendar + Right Drawer 7-day Upcoming Summary (Light & Dark)
 	sh.OpenCalendarTab()
 	sh.SetRightDrawer(true, 0) // Right Drawer 日程概览 & 未来 7 天试剂与动物节点
-	renderVisualPNGSteps(t, outDir, "s5_03a_calendar_3domain_month_light.png", 1400, 900, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "s5_03a_calendar_3domain_month_light.png", 1400, 900, false, func() {
+		sh.RenderSplitView()
 	}, func(tt *ui.Tester) {
 		tt.Frame()
 		tt.Advance(180 * time.Millisecond)
@@ -1436,8 +1448,8 @@ func TestStage5UnifiedEnginesAndCalendarVisualAudit(t *testing.T) {
 			t.Fatalf("expected 3-domain calendar layer bar, texts=%v", tt.Texts())
 		}
 	})
-	renderVisualPNGSteps(t, outDir, "s5_03b_calendar_3domain_month_dark.png", 1400, 900, true, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "s5_03b_calendar_3domain_month_dark.png", 1400, 900, true, func() {
+		sh.RenderSplitView()
 	}, func(tt *ui.Tester) {
 		tt.Frame()
 		tt.Advance(180 * time.Millisecond)
@@ -1448,8 +1460,8 @@ func TestStage5UnifiedEnginesAndCalendarVisualAudit(t *testing.T) {
 	sh.SetRightDrawer(false, 0)
 	sh.DayPopoverDate = "2026-11-24"
 	sh.DayPopoverOpen = true
-	renderVisualPNGSteps(t, outDir, "s5_04_calendar_day_popover_3domain_light.png", 1360, 880, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "s5_04_calendar_day_popover_3domain_light.png", 1360, 880, false, func() {
+		sh.RenderSplitView()
 	}, func(tt *ui.Tester) {
 		tt.Frame()
 		tt.Advance(180 * time.Millisecond)
@@ -1461,8 +1473,8 @@ func TestStage5UnifiedEnginesAndCalendarVisualAudit(t *testing.T) {
 	sh.DayPopoverOpen = false
 
 	// 5. Vivarium SidePeek with Welfare Weight Alert Banner, Split Cage, and Milestones Checklist
-	renderVisualPNGSteps(t, outDir, "s5_05_vivarium_milestones_split_sidepeek_light.png", 1320, 880, false, func(c *ui.Context) {
-		tools.ViewPantry(c, w)
+	renderVisualPNGSteps(t, outDir, "s5_05_vivarium_milestones_split_sidepeek_light.png", 1320, 880, false, func() {
+		tools.ViewPantry(w)
 	}, func(tt *ui.Tester) {
 		tt.Frame()
 		_ = tt.Click("动物房")
@@ -1481,8 +1493,8 @@ func TestStage5UnifiedEnginesAndCalendarVisualAudit(t *testing.T) {
 	if !w.OpenPantryByID("p-dmem") {
 		t.Fatalf("OpenPantryByID(p-dmem) returned false")
 	}
-	renderVisualPNGSteps(t, outDir, "s5_06_reagent_ledger_detail_light.png", 1280, 900, false, func(c *ui.Context) {
-		tools.ViewPantry(c, w)
+	renderVisualPNGSteps(t, outDir, "s5_06_reagent_ledger_detail_light.png", 1280, 900, false, func() {
+		tools.ViewPantry(w)
 	}, func(tt *ui.Tester) {
 		tt.Frame()
 		tt.Advance(180 * time.Millisecond)
@@ -1516,8 +1528,8 @@ func TestStage6EditorialStewardStorybookVisualAudit(t *testing.T) {
 
 	// 1 & 2. Full UI Gallery Section 7 (Light & Dark)
 	stEditorialLight := &kit.GalleryState{ActiveSection: "editorial-steward"}
-	renderVisualPNGSteps(t, outDir, "s6_01_storybook_editorial_sidenotes_light.png", 1360, 1460, false, func(c *ui.Context) {
-		kit.RenderComponentGallery(c, stEditorialLight, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
+	renderVisualPNGSteps(t, outDir, "s6_01_storybook_editorial_sidenotes_light.png", 1360, 1460, false, func() {
+		kit.RenderComponentGallery(stEditorialLight, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
 	}, func(tt *ui.Tester) {
 		tt.Frame()
 		tt.Advance(220 * time.Millisecond)
@@ -1529,8 +1541,8 @@ func TestStage6EditorialStewardStorybookVisualAudit(t *testing.T) {
 	})
 
 	stEditorialDark := &kit.GalleryState{ActiveSection: "editorial-steward"}
-	renderVisualPNGSteps(t, outDir, "s6_02_storybook_editorial_sidenotes_dark.png", 1360, 1460, true, func(c *ui.Context) {
-		kit.RenderComponentGallery(c, stEditorialDark, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
+	renderVisualPNGSteps(t, outDir, "s6_02_storybook_editorial_sidenotes_dark.png", 1360, 1460, true, func() {
+		kit.RenderComponentGallery(stEditorialDark, append([]kit.StorySection{sh.BuiltinShellStorySection()}, extraSections...)...)
 	}, func(tt *ui.Tester) {
 		tt.Frame()
 		tt.Advance(220 * time.Millisecond)
@@ -1597,17 +1609,25 @@ groups:
 		VaultCompletionTargets: []string{"Fig4/Van-Lys-抗菌测定.asterml"},
 		Allowed:                map[string]bool{asterdoc.PermDocumentEdit: true},
 	}
-	renderVisualPNGSteps(t, outDir, "s6_03_live_doc_wide_sidenotes_light.png", 1365, 872, false, func(c *ui.Context) {
+	renderVisualPNGSteps(t, outDir, "s6_03_live_doc_wide_sidenotes_light.png", 1365, 872, false, func() {
+		c := ui.Current()
 		tok := theme.GetTokens(c.Theme())
-		ui.Column(c).Fill().Background(tok.Canvas).Padding(float32(tok.Spacing16), float32(tok.Spacing32)).Gap(float32(tok.Spacing16)).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
-				wideView.RenderFloatingToolbar(c, false)
+		// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas), s.Padding(float32(tok.Spacing16), float32(tok.Spacing32)), s.Gap(float32(tok.Spacing16))).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
+				wideView.RenderFloatingToolbar(false)
 			})
-			ui.Box(c).FillWidth().Height(1).Background(tok.BorderSubtle)
-			ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
-				ui.Column(c).FillWidth().MaxWidth(1040).Gap(float32(tok.Spacing12)).Children(func() {
-					ui.Text(c, "L929 CCK-8 细胞活力测定").FontSize(float32(tok.TextPage)).Bold().TextColor(tok.Text)
-					wideView.Render(c)
+			// TODO(mygo 1.0): .Background(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.BorderSubtle))
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
+				// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Column().Style(s.Width(s.Fill), s.MaxWidth(1040), s.Gap(float32(tok.Spacing12))).Children(func() {
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextPage)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text("L929 CCK-8 细胞活力测定").Style(s.FontSize(float32(tok.TextPage)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+					wideView.Render()
 				})
 			})
 		})
@@ -1627,15 +1647,25 @@ groups:
 		VaultCompletionTargets: []string{"Fig4/Van-Lys-抗菌测定.asterml"},
 		Allowed:                map[string]bool{asterdoc.PermDocumentEdit: true},
 	}
-	renderVisualPNGSteps(t, outDir, "s6_04_live_doc_narrow_drawer_light.png", 1365, 872, false, func(c *ui.Context) {
+	renderVisualPNGSteps(t, outDir, "s6_04_live_doc_narrow_drawer_light.png", 1365, 872, false, func() {
+		c := ui.Current()
 		tok := theme.GetTokens(c.Theme())
-		ui.Row(c).Fill().Background(tok.Canvas).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).FillHeight().Padding(float32(tok.Spacing24), float32(tok.Spacing32)).Gap(float32(tok.Spacing12)).Children(func() {
-				ui.Text(c, "L929 CCK-8 细胞活力测定（窄区自动退化为上标气泡）").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
-				narrowView.Render(c)
+		// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas)).Children(func() {
+			// TODO(mygo 1.0): .Padding(float32(tok.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Padding(float32(tok.Spacing24), float32(tok.Spacing32)), s.Gap(float32(tok.Spacing12))).Children(func() {
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("L929 CCK-8 细胞活力测定（窄区自动退化为上标气泡）").Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+				narrowView.Render()
 			})
-			ui.Box(c).Width(float32(tok.Spacing48)*7.2).FillHeight().Background(tok.Elevated).Border(1, tok.Border).Padding(float32(tok.Spacing12)).Children(func() {
-				shell.RenderStewardPreviewPanel(c, tok)
+			// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 7.2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(s.Width(float32(tok.Spacing48)*7.2), s.Height(s.Fill), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Padding(float32(tok.Spacing12))).Children(func() {
+				shell.RenderStewardPreviewPanel(tok)
 			})
 		})
 	}, func(tt *ui.Tester) {

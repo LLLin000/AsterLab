@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/theme"
@@ -168,16 +169,20 @@ date: 2026-11-27
 				},
 			}
 
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTester(func() {
+				c := ui.Current()
 				if vp.dark {
 					c.SetTheme(theme.DarkTheme())
 				} else {
 					c.SetTheme(theme.LightTheme())
 				}
 				tok := theme.GetTokens(c.Theme())
-				ui.Scroll(c.Key("fig-test-scroll")).Fill().Background(tok.Canvas).Children(func() {
-					ui.Column(c).FillWidth().Padding(float32(tok.Spacing16)).Gap(float32(tok.Spacing12)).Children(func() {
-						v.Render(c)
+				// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.ScrollView().Key("fig-test-scroll").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas)).Children(func() {
+					// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing16)), s.Gap(float32(tok.Spacing12))).Children(func() {
+						v.Render()
 					})
 				})
 			}, vp.w, vp.h)
@@ -331,9 +336,10 @@ title: Classic Figure Test
 		UnifiedLive: false,
 		Allowed:     map[string]bool{PermDocumentEdit: true},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		v.Render(c)
+		v.Render()
 	}, 1180, 760)
 	settleFigureFrames(tt, 120)
 
@@ -422,12 +428,16 @@ func TestPlateAndDocCraftRolloutDesktopDarkAndMobile402x874(t *testing.T) {
 	}
 	vDesktop.SetPlateSelection("plate-rollout", []string{"A1", "A2"})
 
-	ttDesk := ui.NewTester(func(c *ui.Context) {
+	ttDesk := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.DarkTheme())
 		tok := theme.GetTokens(c.Theme())
-		ui.Scroll(c.Key("rollout-desk-scroll")).Fill().Background(tok.Canvas).Children(func() {
-			ui.Column(c).FillWidth().Padding(float32(tok.Spacing16)).Gap(float32(tok.Spacing12)).Children(func() {
-				vDesktop.Render(c)
+		// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.ScrollView().Key("rollout-desk-scroll").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas)).Children(func() {
+			// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing16)), s.Gap(float32(tok.Spacing12))).Children(func() {
+				vDesktop.Render()
 			})
 		})
 	}, 1180, 760)
@@ -503,12 +513,16 @@ func TestPlateAndDocCraftRolloutDesktopDarkAndMobile402x874(t *testing.T) {
 		Allowed:       map[string]bool{PermDocumentEdit: true},
 	}
 	vMob.SetPlateSelection("plate-rollout", []string{"A1"})
-	ttMob := ui.NewTester(func(c *ui.Context) {
+	ttMob := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
-		ui.Scroll(c.Key("rollout-mob-scroll")).Fill().Background(tok.Canvas).Children(func() {
-			ui.Column(c).FillWidth().Padding(float32(tok.Spacing16)).Gap(float32(tok.Spacing12)).Children(func() {
-				vMob.Render(c)
+		// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.ScrollView().Key("rollout-mob-scroll").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas)).Children(func() {
+			// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing16)), s.Gap(float32(tok.Spacing12))).Children(func() {
+				vMob.Render()
 			})
 		})
 	}, 402, 874)

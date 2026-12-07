@@ -9,8 +9,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/theme"
 )
@@ -44,13 +45,16 @@ func TestMiddleTruncateUnicodeAndExtensions(t *testing.T) {
 
 func TestShortcutKeycapsSkeletonAndEmptyStateCard(t *testing.T) {
 	acted := false
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.DarkTheme())
 		tok := theme.GetTokens(c.Theme())
-		ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).Gap(float32(tok.Spacing12)).Children(func() {
-			ShortcutKeycaps(c, tok, "Ctrl", "Shift", "K")
-			SkeletonCard(c, tok)
-			EmptyStateCard(c, tok, EmptyStateProps{
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12)), s.Gap(float32(tok.Spacing12))).Children(func() {
+			ShortcutKeycaps(tok, "Ctrl", "Shift", "K")
+			SkeletonCard(tok)
+			EmptyStateCard(tok, EmptyStateProps{
 				Icon:        lucide.FlaskConical(),
 				Title:       "暂无共聚焦样本",
 				Hint:        "拖入 DNG 文件或使用快捷键创建",
@@ -78,11 +82,13 @@ func TestShortcutKeycapsSkeletonAndEmptyStateCard(t *testing.T) {
 
 func TestMorphActionButtonWidthStabilityAndPhaseCycle(t *testing.T) {
 	st := MorphActionState{Phase: MorphIdle}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
-		ui.Row(c).Padding(float32(tok.Spacing12)).Children(func() {
-			if MorphActionButton(c, tok, &st, MorphActionOptions{
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Padding(float32(tok.Spacing12))).Children(func() {
+			if MorphActionButton(tok, &st, MorphActionOptions{
 				Key:       "test-morph",
 				IdleLabel: "归档数据",
 				BusyLabel: "归档校验中…",
@@ -133,11 +139,13 @@ func TestSlideConfirmDragSnapBackConfirmAndKeyboard(t *testing.T) {
 	var st SlideConfirmState
 	confirmedCount := 0
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.DarkTheme())
 		tok := theme.GetTokens(c.Theme())
-		ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).Children(func() {
-			if SlideConfirm(c, tok, &st, SlideConfirmOptions{
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12))).Children(func() {
+			if SlideConfirm(tok, &st, SlideConfirmOptions{
 				Key:            "test-slide",
 				Label:          "滑动确认销毁",
 				ConfirmedLabel: "已确认销毁",
@@ -197,11 +205,13 @@ func TestSlideConfirmDragSnapBackConfirmAndKeyboard(t *testing.T) {
 func TestFloatingSelectionBarAndClear(t *testing.T) {
 	count := 3
 	exported := false
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
-		ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).Children(func() {
-			FloatingSelectionBar(c, tok, FloatingSelectionBarProps{
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12))).Children(func() {
+			FloatingSelectionBar(tok, FloatingSelectionBarProps{
 				Key:        "test-fsb",
 				Count:      count,
 				UnitLabel:  "项已选",
@@ -259,11 +269,12 @@ func TestToastQueueCountdownProgressRatio(t *testing.T) {
 		Duration:         30 * time.Second,
 		OnUndo:           func() {},
 	})
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.DarkTheme())
 		tok := theme.GetTokens(c.Theme())
-		ui.Box(c).Fill().Children(func() {
-			q.Render(c, tok)
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			q.Render(tok)
 		})
 	}, 460, 220)
 	tt.Frame()
@@ -275,11 +286,12 @@ func TestToastQueueCountdownProgressRatio(t *testing.T) {
 func TestDarkroomLightboxMiddleTruncatesLongTitle(t *testing.T) {
 	open := true
 	st := DarkroomLightboxState{Zoom: 1.0}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.DarkTheme())
 		tok := theme.GetTokens(c.Theme())
-		ui.Box(c).Fill().Children(func() {
-			DarkroomLightbox(c, tok, &open, &st, DarkroomLightboxProps{
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			DarkroomLightbox(tok, &open, &st, DarkroomLightboxProps{
 				Key:         "trunc-lb",
 				Title:       craftStressFilename,
 				FormatBadge: "DNG",
@@ -299,9 +311,10 @@ func TestGalleryCraftWorkshopAndStressModeZeroOverflow402x874(t *testing.T) {
 		ActiveSection: "craft-workshop",
 		StressMode:    true,
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.DarkTheme())
-		RenderComponentGallery(c, st)
+		RenderComponentGallery(st)
 	}, 402, 874)
 
 	tt.Frame()
@@ -370,9 +383,10 @@ func TestExportTopinspoCraftScreenshotsWhenRequested(t *testing.T) {
 			CraftSelectedCount: 4,
 			CraftInit:          true,
 		}
-		tt := ui.NewTesterWith(func(c *ui.Context) {
+		tt := ui.NewTesterWith(func() {
+			c := ui.Current()
 			c.SetTheme(theme.DarkTheme())
-			RenderComponentGallery(c, st)
+			RenderComponentGallery(st)
 		}, 1360, 880, ui.TesterOptions{Dark: true})
 		tt.Frame()
 		tt.Advance(250 * time.Millisecond)
@@ -389,9 +403,10 @@ func TestExportTopinspoCraftScreenshotsWhenRequested(t *testing.T) {
 			CraftSelectedCount: 4,
 			CraftInit:          true,
 		}
-		tt := ui.NewTesterWith(func(c *ui.Context) {
+		tt := ui.NewTesterWith(func() {
+			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
-			RenderComponentGallery(c, st)
+			RenderComponentGallery(st)
 		}, 1360, 880, ui.TesterOptions{Dark: false})
 		tt.Frame()
 		tt.Advance(250 * time.Millisecond)
@@ -409,9 +424,10 @@ func TestExportTopinspoCraftScreenshotsWhenRequested(t *testing.T) {
 			CraftSelectedCount: 999,
 			CraftInit:          true,
 		}
-		tt := ui.NewTesterWith(func(c *ui.Context) {
+		tt := ui.NewTesterWith(func() {
+			c := ui.Current()
 			c.SetTheme(theme.DarkTheme())
-			RenderComponentGallery(c, st)
+			RenderComponentGallery(st)
 		}, 402, 874, ui.TesterOptions{Dark: true})
 		tt.Frame()
 		tt.Advance(250 * time.Millisecond)
@@ -438,9 +454,10 @@ func TestExportTopinspoCraftScreenshotsWhenRequested(t *testing.T) {
 			CraftInit:          true,
 			DemoToasts:         q,
 		}
-		tt := ui.NewTesterWith(func(c *ui.Context) {
+		tt := ui.NewTesterWith(func() {
+			c := ui.Current()
 			c.SetTheme(theme.DarkTheme())
-			RenderComponentGallery(c, st)
+			RenderComponentGallery(st)
 		}, 1360, 880, ui.TesterOptions{Dark: true})
 		tt.Frame()
 		// Scroll preview canvas down so FloatingSelectionBar, SkeletonCard, EmptyStateCard,

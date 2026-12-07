@@ -64,7 +64,7 @@ func TestCaptureSkipsActiveNodeDrag(t *testing.T) {
 
 func TestDesignerViewCapturesDraftChanges(t *testing.T) {
 	d := New("", "start", 0, nil)
-	tt := ui.NewTester(func(c *ui.Context) { View(c, d) }, 1200, 760)
+	tt := ui.NewTester(func() { View(d) }, 1200, 760)
 	tt.Frame()
 	d.Title = "changed"
 	tt.Frame()

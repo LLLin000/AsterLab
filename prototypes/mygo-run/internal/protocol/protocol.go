@@ -7,6 +7,7 @@ import (
 	"asterlab-mygo-prototype/internal/blocks"
 	"asterlab-mygo-prototype/internal/workflow"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,6 +21,7 @@ type State struct {
 	SelectedStepID string
 	OnSelectStep   func(string)
 }
+
 // VersionSummary is enough to identify one listed immutable Protocol version;
 // it deliberately carries no content that the Core query does not provide.
 type VersionSummary struct {
@@ -31,7 +33,7 @@ type VersionSummary struct {
 // RenderVersions lists available versions without exposing raw identifiers.
 // A click selects the summary; the caller must resolve its content before
 // rendering a document (UX-P2, UX-P3).
-func RenderVersions(c *ui.Context, versions []VersionSummary, selectedID string, selectVersion func(string)) {
+func RenderVersions(versions []VersionSummary, selectedID string, selectVersion func(string)) {
 	for i, version := range versions {
 		label := fmt.Sprintf("%s · v%d", display(version.Title, "Protocol"), version.Version)
 		// Duplicate titles/versions can exist as separate Protocol records.
@@ -44,7 +46,9 @@ func RenderVersions(c *ui.Context, versions []VersionSummary, selectedID string,
 		if version.ID == selectedID {
 			label = "✓ " + label
 		}
-		if ui.Button(c, label).Clicked() && selectVersion != nil {
+		// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+		if ui.Button(label).Clicked() && selectVersion != nil {
 			selectVersion(version.ID)
 		}
 	}
@@ -52,14 +56,18 @@ func RenderVersions(c *ui.Context, versions []VersionSummary, selectedID string,
 
 // RenderVersionState uses the UX contract's state vocabulary. Run identifiers
 // are shown only for the frozen object (UX-STATE); preview never says frozen.
-func RenderVersionState(c *ui.Context, state, runID string, revision uint64) {
+func RenderVersionState(state, runID string, revision uint64) {
+	c := ui.Current()
 	switch state {
 	case "frozen":
-		ui.Text(c, fmt.Sprintf("已冻结 · Run %s · revision %d", runID, revision)).FontSize(c.Theme().Rem(.75)).TextColor(c.Theme().TextMuted)
+		// TODO(mygo 1.0): .FontSize(c.Theme().Rem(.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Textf("已冻结 · Run %s · revision %d", runID, revision).Style(style.FontSize(c.Theme().Rem(.75)), style.TextColor(style.Palette.TextMuted))
 	case "preview":
-		ui.Text(c, fmt.Sprintf("预览 · Design revision %d", revision)).FontSize(c.Theme().Rem(.75)).TextColor(c.Theme().TextMuted)
+		// TODO(mygo 1.0): .FontSize(c.Theme().Rem(.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Textf("预览 · Design revision %d", revision).Style(style.FontSize(c.Theme().Rem(.75)), style.TextColor(style.Palette.TextMuted))
 	case "unresolved":
-		ui.Text(c, "未解析").FontSize(c.Theme().Rem(.75)).TextColor(c.Theme().TextMuted)
+		// TODO(mygo 1.0): .FontSize(c.Theme().Rem(.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text("未解析").Style(style.FontSize(c.Theme().Rem(.75)), style.TextColor(style.Palette.TextMuted))
 	}
 }
 

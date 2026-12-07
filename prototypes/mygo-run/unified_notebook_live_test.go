@@ -119,8 +119,8 @@ func TestUnifiedLivePreviewLabModeAndInlineRelations(t *testing.T) {
 
 	// 3. Capture Blank White-Paper Document (with centered top floating pure-icon toolbar, zero bottom buttons)
 	sh.OpenFileInPane(sh.ActivePaneID, blankRel, "空白实验", shell.ModeEdit, true)
-	renderVisualPNGSteps(t, outDir, "unified_blank_whitepaper_light.png", 1220, 760, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "unified_blank_whitepaper_light.png", 1220, 760, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		if st.HasText("+ 步骤预设 ▾") || st.HasText("+ 空白步骤") {
@@ -133,8 +133,8 @@ func TestUnifiedLivePreviewLabModeAndInlineRelations(t *testing.T) {
 
 	// 4. Capture Edit Mode HUVEC Live Preview (Light + Dark)
 	sh.OpenFileInPane(sh.ActivePaneID, relPath, "HUVEC 成管实验记录", shell.ModeEdit, true)
-	renderVisualPNGSteps(t, outDir, "unified_live_preview_huvec_light.png", 1220, 820, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "unified_live_preview_huvec_light.png", 1220, 820, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		if st.HasText("+ 步骤预设 ▾") {
@@ -144,16 +144,16 @@ func TestUnifiedLivePreviewLabModeAndInlineRelations(t *testing.T) {
 			t.Fatalf("expected inline relation badge FOV 1 on embed card")
 		}
 	})
-	renderVisualPNGSteps(t, outDir, "unified_live_preview_huvec_dark.png", 1220, 820, true, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "unified_live_preview_huvec_dark.png", 1220, 820, true, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 	})
 
 	// 5. Capture Compact Inline Relation Embed Card + Chips + Plate (Edit & Lab Mode)
 	sh.OpenFileInPane(sh.ActivePaneID, compactRel, "显微图像关联与实验模式", shell.ModeEdit, true)
-	renderVisualPNGSteps(t, outDir, "unified_embed_relation_card_light.png", 1220, 920, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "unified_embed_relation_card_light.png", 1220, 920, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		if !st.HasText("FOV 1") || !st.HasText("+ 关联") {
@@ -162,8 +162,8 @@ func TestUnifiedLivePreviewLabModeAndInlineRelations(t *testing.T) {
 	})
 
 	sh.SetActiveTabMode(shell.ModeLab)
-	renderVisualPNGSteps(t, outDir, "unified_lab_mode_huvec_light.png", 1220, 920, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "unified_lab_mode_huvec_light.png", 1220, 920, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		if !st.HasText("实验模式 · 防误触") {
@@ -187,8 +187,8 @@ func TestUnifiedLivePreviewLabModeAndInlineRelations(t *testing.T) {
 	sh.OpenFileInPane(sh.ActivePaneID, stepRel, "HUVEC 成管方案（轻量化步骤）", shell.ModeEdit, true)
 	sh.RightOpen = true
 	sh.RightTab = 0
-	renderVisualPNGSteps(t, outDir, "unified_heading_steps_light.png", 1360, 820, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "unified_heading_steps_light.png", 1360, 820, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		if !st.HasText("STEP 1") {
@@ -236,8 +236,8 @@ func TestFloatingToolbarSlashSingleEscAndInlineEmbedTyping(t *testing.T) {
 	sh.EnsureTabs()
 	sh.OpenFileInPane(sh.ActivePaneID, relPath, "终验回归测试", shell.ModeEdit, true)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	tt := ui.NewTester(func() {
+		sh.RenderSplitView()
 	}, 1280, 860)
 	tt.Frame()
 
@@ -610,27 +610,27 @@ rows:
 	sh.RightTab = 0
 
 	// Capture 4 vertical slices of the full complex protocol (Edit mode top/mid/lower + Lab Mode)
-	renderVisualPNGSteps(t, outDir, "unified_rich_huvec_p1_design.png", 1380, 920, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "unified_rich_huvec_p1_design.png", 1380, 920, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 	})
-	renderVisualPNGSteps(t, outDir, "unified_rich_huvec_p2_calc_steps.png", 1380, 920, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "unified_rich_huvec_p2_calc_steps.png", 1380, 920, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Scroll(650, 480, 0, 920)
 		st.Frame()
 	})
-	renderVisualPNGSteps(t, outDir, "unified_rich_huvec_p2b_custom_latex.png", 1380, 920, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "unified_rich_huvec_p2b_custom_latex.png", 1380, 920, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Scroll(650, 480, 0, 1460)
 		st.Frame()
 	})
-	renderVisualPNGSteps(t, outDir, "unified_rich_huvec_p3_timers_grid.png", 1380, 920, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "unified_rich_huvec_p3_timers_grid.png", 1380, 920, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Scroll(650, 480, 0, 2120)
@@ -638,8 +638,8 @@ rows:
 	})
 
 	sh.SetActiveTabMode(shell.ModeLab)
-	renderVisualPNGSteps(t, outDir, "unified_rich_huvec_p4_embed_lab.png", 1380, 920, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "unified_rich_huvec_p4_embed_lab.png", 1380, 920, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Scroll(650, 480, 0, 3050)
@@ -700,8 +700,8 @@ stage: in_progress
 
 	// 1. Alt+Hover over cycle timer sentence -> mini visual cycle timeline diagram
 	a.altHoverPreviewQuery = "80°C 水浴 5 min"
-	renderVisualPNGSteps(t, outDir, "alt_hover_timer_cycle.png", 1360, 860, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "alt_hover_timer_cycle.png", 1360, 860, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		if !st.HasText("循环计时器 · 3 轮") || !st.HasText("下方插入组件") {
@@ -711,8 +711,8 @@ stage: in_progress
 
 	// 2. Alt+Hover over dilution sentence -> mini 2D LaTeX equation V1 = (C2*V2)/C1 = 2.5 uL
 	a.altHoverPreviewQuery = "100 ug/mL VEGF"
-	renderVisualPNGSteps(t, outDir, "alt_hover_calc_dilution.png", 1360, 860, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "alt_hover_calc_dilution.png", 1360, 860, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		if !st.HasText("稀释配液计算器") || !st.HasText("2.5 µL") {
@@ -722,8 +722,8 @@ stage: in_progress
 
 	// 2b. Alt+Hover over partial-parameter dilution sentence -> Missing-Parameter Fallback UI (待补 + 缺参兜底横幅)
 	a.altHoverPreviewQuery = "将 VEGF 母液稀释至 50 ng/mL"
-	renderVisualPNGSteps(t, outDir, "alt_hover_missing_param_fallback.png", 1360, 860, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "alt_hover_missing_param_fallback.png", 1360, 860, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		if !st.HasText("稀释配液计算器") || !st.HasText("待补") {
@@ -733,8 +733,8 @@ stage: in_progress
 
 	// 3. Alt+Hover over 12-well plate sentence -> mini colored 3x4 plate diagram + click to insert!
 	a.altHoverPreviewQuery = "12 孔板，3%"
-	renderVisualPNGSteps(t, outDir, "alt_hover_plate_group.png", 1360, 860, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "alt_hover_plate_group.png", 1360, 860, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		if !st.HasText("12 孔板 + 4 组") {
@@ -748,8 +748,8 @@ stage: in_progress
 
 	// 4. After clicking "下方插入组件" -> live group_table + 12-well plate rendered inline!
 	a.altHoverPreviewQuery = ""
-	renderVisualPNGSteps(t, outDir, "alt_hover_after_insert_plate.png", 1360, 860, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "alt_hover_after_insert_plate.png", 1360, 860, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 	})
@@ -824,8 +824,8 @@ stage: in_progress
 	a.altHoverPreviewQuery = "" // STRICTLY ZERO FAKE HOOK — 100% real Alt + Mouse!
 
 	// First render to locate exact real coordinates of our live editor segment
-	renderVisualPNGSteps(t, outDir, "alt_real_hover_dilution_sweep.png", 1360, 860, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "alt_real_hover_dilution_sweep.png", 1360, 860, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		// Find the live-md editor containing "1.1 实验设计" (lines: 0=heading, 1=plate, 2=dilution, 3=partial dilution)
@@ -867,8 +867,8 @@ stage: in_progress
 	})
 
 	// Capture REAL Alt+Hover over partial-parameter sentence + verify zero occlusion + sweep to hard negative + release Alt & click insert!
-	renderVisualPNGSteps(t, outDir, "alt_real_hover_missing_fallback_sweep.png", 1360, 860, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "alt_real_hover_missing_fallback_sweep.png", 1360, 860, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		box, ok := st.Find("科学笔记正文")
@@ -896,8 +896,8 @@ stage: in_progress
 	})
 
 	// Test 3: Real Alt on line 1 (12-well plate) -> release Alt -> move mouse into card -> click "+ 下方插入组件"!
-	renderVisualPNGSteps(t, outDir, "alt_real_hover_plate_insert.png", 1360, 860, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "alt_real_hover_plate_insert.png", 1360, 860, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		box, ok := st.Find("科学笔记正文")

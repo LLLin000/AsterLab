@@ -22,9 +22,10 @@ func TestNotebookPageLoadsLatestMarkdownThreeModes(t *testing.T) {
 			{ID: "latest", Stage: "notebook", Content: "# 今日观察\n\n- 细胞贴壁良好", RecordedAt: "2026-11-10T10:00:00Z"},
 		},
 	}}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		notebookPage(c, a)
+		notebookPage(a)
 	}, 1200, 760)
 	tt.Frame()
 	for _, want := range []string{"编辑", "阅读", "源码", "导出 PDF", "导出 Markdown"} {
@@ -63,9 +64,10 @@ func TestNotebookAutoSavesWithoutManualSaveButton(t *testing.T) {
 	snap, _ := boardTestSnap("run-autosave-1")
 	svc := &sealStubSvc{snap: snap, proj: boardTestProj("")}
 	a := &app{snap: snap, runSvc: svc}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		notebookPage(c, a)
+		notebookPage(a)
 	}, 1200, 760)
 	tt.Frame()
 	if err := tt.Click("源码"); err != nil {
@@ -100,9 +102,10 @@ func TestNotebookReadingModeAndCompanionModulesRenderAsterBlocks(t *testing.T) {
 		runSvc:    svc,
 		asterDoc:  &asterdoc.FrozenAsterDoc{DesignID: "design-1", Revision: 3, Source: frozenDocSrc},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		notebookPage(c, a)
+		notebookPage(a)
 	}, 1360, 880)
 	tt.Frame()
 	if !tt.HasText("实测模块") || !tt.HasText("固化要求") {
@@ -127,9 +130,10 @@ func TestNotebookSealedRecordLocksIntoReadingMode(t *testing.T) {
 	if _, _, fetchErr := a.recordProjection(); strings.TrimSpace(fetchErr) != "" {
 		t.Fatalf("record fetch failed: %s", fetchErr)
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		notebookPage(c, a)
+		notebookPage(a)
 	}, 1200, 760)
 	tt.Frame()
 	if a.noteMode != 2 {

@@ -240,15 +240,15 @@ func newWiredFSMTestApp(t *testing.T, vaultRoot string) (*app, *shell.Shell) {
 	}
 	sh.OnUndo = func() { a.undoActiveLiveDoc() }
 	sh.OnRedo = func() { a.redoActiveLiveDoc() }
-	sh.RenderTabContent = func(c *ui.Context, pane *shell.PaneNode, tab shell.WorkspaceTab) {
-		a.renderVaultTabContent(c, pane, tab)
+	sh.RenderTabContent = func(pane *shell.PaneNode, tab shell.WorkspaceTab) {
+		a.renderVaultTabContent(pane, tab)
 	}
-	sh.RenderPantryContent = func(c *ui.Context) {
-		a.renderStandalonePantry(c)
+	sh.RenderPantryContent = func() {
+		a.renderStandalonePantry()
 	}
-	sh.RenderOverlays = func(c *ui.Context) {
-		a.renderVaultNewExperimentDialog(c)
-		a.renderImportDialog(c)
+	sh.RenderOverlays = func() {
+		a.renderVaultNewExperimentDialog()
+		a.renderImportDialog()
 	}
 	a.tools = a.newToolsWorkspace()
 	if err := a.initVaultWorkspace(vaultRoot); err != nil {
@@ -349,8 +349,8 @@ func TestFSM_CorruptWorkspaceRecoveryAndMultiDocOpening(t *testing.T) {
 		}
 	}
 
-	st := ui.NewTester(func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	st := ui.NewTester(func() {
+		sh.RenderSplitView()
 	}, 1440, 900)
 	assertBoundedFrame(t, st, "initial-clean-frame")
 
@@ -430,8 +430,8 @@ func TestFSM_SplitPaneModesHistoryAndPersistence(t *testing.T) {
 	}
 
 	a, sh := newWiredFSMTestApp(t, vaultRoot)
-	st := ui.NewTester(func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	st := ui.NewTester(func() {
+		sh.RenderSplitView()
 	}, 1440, 900)
 
 	// Open DocA in pane 1, split right with DocB in pane 2.
@@ -551,8 +551,8 @@ func TestFSM_AllSurfacesDialogsAndVaultSwitch(t *testing.T) {
 	a.tools.ResetPantryState()
 	a.syncPantrySnapshotToShell()
 
-	st := ui.NewTester(func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	st := ui.NewTester(func() {
+		sh.RenderSplitView()
 	}, 1440, 900)
 	assertBoundedFrame(t, st, "calendar-home")
 
@@ -669,8 +669,8 @@ func TestFSM_RealLocalTwoAntimicrobialDocsSmoke(t *testing.T) {
 	}
 
 	_, sh := newWiredFSMTestApp(t, tmpVault)
-	st := ui.NewTester(func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	st := ui.NewTester(func() {
+		sh.RenderSplitView()
 	}, 1440, 900)
 	assertBoundedFrame(t, st, "real-vault-init")
 
@@ -792,8 +792,8 @@ func TestFSM_StatefulActionSequenceFuzzer(t *testing.T) {
 	curDocs := docsA
 
 	makeTester := func() *ui.Tester {
-		return ui.NewTester(func(c *ui.Context) {
-			sh.RenderSplitView(c)
+		return ui.NewTester(func() {
+			sh.RenderSplitView()
 		}, 1280, 800)
 	}
 	st := makeTester()

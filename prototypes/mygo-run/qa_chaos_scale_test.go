@@ -46,8 +46,8 @@ func TestQA1_ChaosFS_CorruptTruncatedFilesNeverPanicOrLoseData(t *testing.T) {
 	a, sh := newWiredFSMTestApp(t, vaultRoot)
 	assertGlobalShellInvariants(t, sh, "chaos-boot")
 
-	st := ui.NewTester(func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	st := ui.NewTester(func() {
+		sh.RenderSplitView()
 	}, 1280, 800)
 	assertBoundedFrame(t, st, "chaos-initial-frame")
 
@@ -186,8 +186,8 @@ func TestQA3_ScaleAndPerformanceGate_200FilesAndHeavyDoc(t *testing.T) {
 
 	_, sh := newWiredFSMTestApp(t, vaultRoot)
 	sh.OpenFileInPane(sh.ActivePaneID, heavyRel, "超大型多步骤综合实验压测", shell.ModeEdit, false)
-	st := ui.NewTester(func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	st := ui.NewTester(func() {
+		sh.RenderSplitView()
 	}, 1440, 900)
 	// Warmup first frame, then measure 5 steady-state frames.
 	st.Frame()

@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/theme"
@@ -74,6 +75,7 @@ func TestScrubNumberDeadzoneShiftEscapeAndCommit(t *testing.T) {
 
 	// 1. Sub-3px pointer move stays pointing and enters inline editing on mouseup
 	applyScrubDelta(st, ui.InputEvent{Kind: ui.InputPointerDown, X: 50, Button: 0}, &val, opts)
+	// TODO(mygo 1.0): this ui.InputKind is gone: use OnPointer (ui.PointerEvent), OnPointerMove, OnKey (ui.KeyEvent), OnScroll, OnPinch and OnTouch
 	r1 := applyScrubDelta(st, ui.InputEvent{Kind: ui.InputPointerMove, X: 52}, &val, opts)
 	if st.mode != scrubPointing || r1.Changed {
 		t.Fatalf("expected <3px move to stay in deadzone without changing val, mode=%v changed=%v", st.mode, r1.Changed)
@@ -111,11 +113,12 @@ func TestScrubNumberDeadzoneShiftEscapeAndCommit(t *testing.T) {
 	// 4. Inline edit mode shows ✓ confirm button and commits typed value cleanly.
 	liveVal := 25.0
 	var committed float64
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
-		ui.Box(c).Padding(12).Children(func() {
-			r := ScrubNumber(c, "mobile-scrub", tok, &liveVal, ScrubOptions{
+		ui.Box().Style(s.Padding(12)).Children(func() {
+			r := ScrubNumber("mobile-scrub", tok, &liveVal, ScrubOptions{
 				Label: "体积", Unit: "mL", Min: 0, Max: 500, Step: 1, Decimals: 0, Width: 180,
 			})
 			if r.Committed {
@@ -198,11 +201,12 @@ func TestFilterBarAndSidePeekInteraction(t *testing.T) {
 	}
 
 	open := true
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
-		SidePeek(c, "peek-test", tok, &open, SidePeekOptions{Title: "侧滑笼卡 · C-01"}, func() {
-			ui.Text(c, "BALB/c 品系详情")
+		SidePeek("peek-test", tok, &open, SidePeekOptions{Title: "侧滑笼卡 · C-01"}, func() {
+			ui.Text("BALB/c 品系详情")
 		})
 	}, 900, 600)
 	tt.Frame()

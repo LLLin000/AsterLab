@@ -12,7 +12,7 @@ import (
 	"asterlab-mygo-prototype/modules/runs"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/LLLin000/asterui/icons/lucide"
 )
 
 // Canonical step-timing param keys. Only these keys feed the Core time
@@ -357,7 +357,8 @@ func (d *Designer) setNodeParam(nodeID, key, val string) {
 // only place that writes 计时* params; the budget bar and Run relay only
 // read them (UX-P3 reuses properties/textRow/selectRow, UX-P1 keeps the
 // primary Create-Run action in the toolbar).
-func timingInspector(c *ui.Context, d *Designer) {
+func timingInspector(d *Designer) {
+	c := ui.Current()
 	var node *workflow.Node
 	for i := range d.Editor.Doc.Nodes {
 		if d.Editor.Doc.Nodes[i].ID == d.SelectedNode {
@@ -373,7 +374,7 @@ func timingInspector(c *ui.Context, d *Designer) {
 		paramVal(node.Params, TimingAnchorKey)
 	kind2, dur2, repeat2 := paramVal(node.Params, TimingKind2Key),
 		paramVal(node.Params, TimingDur2Key), paramVal(node.Params, TimingRepeat2Key)
-	properties(c, "计时", func(list *propertyList) {
+	properties("计时", func(list *propertyList) {
 		changed := false
 		selectRow(list, "计时类型", "占手计入净占手；等待/定时终点计入总跨度与并行空窗", &kind,
 			[]string{TimingHandsOn, TimingWait, TimingTimed}, &changed)
@@ -405,10 +406,10 @@ func timingInspector(c *ui.Context, d *Designer) {
 	first, second := ParseStepTiming(node.Params)
 	for _, t := range []StepTiming{first, second} {
 		if t.Err != "" {
-			components.Text(c, t.Err).FontSize(c.Theme().Rem(.75)).TextColor(theme.GetTokens(c.Theme()).Danger)
+			components.Text(t.Err).FontSize(c.Theme().Rem(.75)).TextColor(theme.GetTokens(c.Theme()).Danger)
 		}
 	}
 	if sum := TimingSummary(first, second); sum != "" {
-		components.Text(c, "本步计时："+sum).FontSize(c.Theme().Rem(.75)).TextColor(theme.GetTokens(c.Theme()).TextMuted)
+		components.Text("本步计时：" + sum).FontSize(c.Theme().Rem(.75)).TextColor(theme.GetTokens(c.Theme()).TextMuted)
 	}
 }

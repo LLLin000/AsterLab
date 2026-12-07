@@ -45,9 +45,10 @@ func newStorybookApp(mobile, dark bool, section string) *storybookApp {
 	}
 }
 
-func (a *storybookApp) View(c *ui.Context) {
-	c.SetTheme(theme.Window(c))
-	kit.RenderComponentGallery(c, a.state, a.sections...)
+func (a *storybookApp) View() {
+	c := ui.Current()
+	c.SetTheme(theme.Window())
+	kit.RenderComponentGallery(a.state, a.sections...)
 }
 
 func main() {

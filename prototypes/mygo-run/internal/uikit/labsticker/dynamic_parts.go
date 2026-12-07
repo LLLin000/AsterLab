@@ -4,51 +4,52 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // LiquidPalette defines a named BioArt reagent liquid color ramp so scientific fluids
 // look like real laboratory solutions rather than flat UI ink.
 type LiquidPalette struct {
-	Top      ui.Color
-	Mid      ui.Color
-	Bottom   ui.Color
-	Meniscus ui.Color
-	Stroke   ui.Color
+	Top      style.Color
+	Mid      style.Color
+	Bottom   style.Color
+	Meniscus style.Color
+	Stroke   style.Color
 }
 
 var (
 	// LiquidPBS is a clear ice-blue buffer palette matching BioArt reagent bottles.
 	LiquidPBS = LiquidPalette{
-		Top:      ui.Hex("#BAE6FD"),
-		Mid:      ui.Hex("#38BDF8"),
-		Bottom:   ui.Hex("#0284C7"),
-		Meniscus: ui.Hex("#E0F2FE"),
-		Stroke:   ui.Hex("#0369A1"),
+		Top:      style.Hex("#BAE6FD"),
+		Mid:      style.Hex("#38BDF8"),
+		Bottom:   style.Hex("#0284C7"),
+		Meniscus: style.Hex("#E0F2FE"),
+		Stroke:   style.Hex("#0369A1"),
 	}
 	// LiquidStockBlue is a concentrated royal-blue stock solution palette.
 	LiquidStockBlue = LiquidPalette{
-		Top:      ui.Hex("#60A5FA"),
-		Mid:      ui.Hex("#2563EB"),
-		Bottom:   ui.Hex("#1D4ED8"),
-		Meniscus: ui.Hex("#93C5FD"),
-		Stroke:   ui.Hex("#1E40AF"),
+		Top:      style.Hex("#60A5FA"),
+		Mid:      style.Hex("#2563EB"),
+		Bottom:   style.Hex("#1D4ED8"),
+		Meniscus: style.Hex("#93C5FD"),
+		Stroke:   style.Hex("#1E40AF"),
 	}
 	// LiquidDMEM is a phenol-red rose culture media palette.
 	LiquidDMEM = LiquidPalette{
-		Top:      ui.Hex("#FECDD3"),
-		Mid:      ui.Hex("#FB7185"),
-		Bottom:   ui.Hex("#E11D48"),
-		Meniscus: ui.Hex("#FFE4E6"),
-		Stroke:   ui.Hex("#BE123C"),
+		Top:      style.Hex("#FECDD3"),
+		Mid:      style.Hex("#FB7185"),
+		Bottom:   style.Hex("#E11D48"),
+		Meniscus: style.Hex("#FFE4E6"),
+		Stroke:   style.Hex("#BE123C"),
 	}
 	// LiquidAmber is a rich amber LB / broth palette.
 	LiquidAmber = LiquidPalette{
-		Top:      ui.Hex("#FDE68A"),
-		Mid:      ui.Hex("#F59E0B"),
-		Bottom:   ui.Hex("#D97706"),
-		Meniscus: ui.Hex("#FEF3C7"),
-		Stroke:   ui.Hex("#B45309"),
+		Top:      style.Hex("#FDE68A"),
+		Mid:      style.Hex("#F59E0B"),
+		Bottom:   style.Hex("#D97706"),
+		Meniscus: style.Hex("#FEF3C7"),
+		Stroke:   style.Hex("#B45309"),
 	}
 )
 
@@ -129,7 +130,7 @@ func drawEllipticalMeniscus(p *ui.Painter, cx, y, rx, ry float32, pal LiquidPale
 		QuadTo(cx, y+ry*1.35, cx-rx, y).
 		Close()
 	p.FillPath(m, pal.Meniscus.Alpha(0.95))
-	p.StrokePath(m, 1.3, ui.Hex("#FFFFFF").Alpha(0.68))
+	p.StrokePath(m, 1.3, style.Hex("#FFFFFF").Alpha(0.68))
 }
 
 // DrawDynamicVessel renders a 4-layer BioArt laboratory vessel:
@@ -166,7 +167,7 @@ func DrawDynamicVessel(p *ui.Painter, r ui.Rect, id VesselID, opts DynamicLiquid
 		if basePal.Mid.A == 0 {
 			basePal = pal
 		}
-		p.Transform(ui.Scaling(scale, scale).Then(ui.Translation(ox, oy)), 0, 0, func() {
+		p.Transform(ui.Scaling(scale, scale).Then(ui.Translation(ox, oy)).Around(0, 0), func() {
 			p.ClipPath(part.clipPath, func() {
 				liqY := part.yEmpty - (part.yEmpty-part.yFull)*fillFrac
 				liqH := (part.yEmpty + 24) - liqY
@@ -247,7 +248,7 @@ func DrawDynamicPipette(p *ui.Painter, r ui.Rect, fillFrac float32, pal LiquidPa
 
 	// 3. Live Liquid Column Clipped Inside Tapered Tip
 	if fillFrac > 0.01 && dynPipette.tipClip != nil {
-		p.Transform(ui.Scaling(scale, scale).Then(ui.Translation(ox, oy)), 0, 0, func() {
+		p.Transform(ui.Scaling(scale, scale).Then(ui.Translation(ox, oy)).Around(0, 0), func() {
 			p.ClipPath(dynPipette.tipClip, func() {
 				const tipTop float32 = 324
 				const tipBot float32 = 459

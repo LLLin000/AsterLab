@@ -78,12 +78,12 @@ func TestScientificCameraHUDCaptureAndLabGallery402x874(t *testing.T) {
 	sh.ForceMobilePreview = true
 
 	origOverlays := sh.RenderOverlays
-	sh.RenderOverlays = func(c *ui.Context) {
+	sh.RenderOverlays = func() {
 		if origOverlays != nil {
-			origOverlays(c)
+			origOverlays()
 		}
-		a.renderSciCameraOverlay(c)
-		a.renderLabGalleryOverlay(c)
+		a.renderSciCameraOverlay()
+		a.renderLabGalleryOverlay()
 	}
 	sh.OnOpenLabGallery = func() {
 		a.openLabGallery(sh.ActiveTab(), nil)
@@ -96,9 +96,10 @@ func TestScientificCameraHUDCaptureAndLabGallery402x874(t *testing.T) {
 	curTab := shell.WorkspaceTab{Kind: shell.TabFile, FilePath: expPath, Title: "GelMA-Day3"}
 	curLD, _ := a.docStore.Open(curTab.FilePath)
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.DarkTheme())
-		sh.RenderSplitView(c)
+		sh.RenderSplitView()
 	}, 402, 874)
 	tt.SetInsets(59, 0, 34, 0)
 	settleIPhoneFrames(tt, 200)
@@ -302,12 +303,12 @@ func TestScientificCameraLabGalleryContactSheetAndLightbox402x874(t *testing.T) 
 	sh.ForceMobilePreview = true
 
 	origOverlays := sh.RenderOverlays
-	sh.RenderOverlays = func(c *ui.Context) {
+	sh.RenderOverlays = func() {
 		if origOverlays != nil {
-			origOverlays(c)
+			origOverlays()
 		}
-		a.renderSciCameraOverlay(c)
-		a.renderLabGalleryOverlay(c)
+		a.renderSciCameraOverlay()
+		a.renderLabGalleryOverlay()
 	}
 	sh.OnOpenLabGallery = func() {
 		a.openLabGallery(sh.ActiveTab(), nil)
@@ -375,9 +376,10 @@ func TestScientificCameraLabGalleryContactSheetAndLightbox402x874(t *testing.T) 
 	seedPhoto("20261126_HUVECTUBE_SMP_001", "B20261126-02", scicamera.RoleSample, "2026-11-26T18:05:00+08:00", imgGreen, "", 800, 1.0/60.0, 4800, 0.38, -2.0, 1.1)
 
 	// Render inside LightTheme to verify Camera -> Lab Gallery has ZERO white flash.
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		sh.RenderSplitView(c)
+		sh.RenderSplitView()
 	}, 402, 874)
 	tt.SetInsets(59, 0, 34, 0)
 	settleIPhoneFrames(tt, 180)
@@ -536,12 +538,12 @@ func TestScientificCameraLabGalleryCraftPrimitivesAndEmptyState402x874(t *testin
 	sh.ForceMobilePreview = true
 
 	origOverlays := sh.RenderOverlays
-	sh.RenderOverlays = func(c *ui.Context) {
+	sh.RenderOverlays = func() {
 		if origOverlays != nil {
-			origOverlays(c)
+			origOverlays()
 		}
-		a.renderSciCameraOverlay(c)
-		a.renderLabGalleryOverlay(c)
+		a.renderSciCameraOverlay()
+		a.renderLabGalleryOverlay()
 	}
 	sh.OnOpenLabGallery = func() {
 		a.openLabGallery(sh.ActiveTab(), nil)
@@ -591,9 +593,10 @@ func TestScientificCameraLabGalleryCraftPrimitivesAndEmptyState402x874(t *testin
 	seed(longPhotoID, imgCyan)
 	seed("20261127_HUVECTUBE_SMP_002", imgAmber)
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		sh.RenderSplitView(c)
+		sh.RenderSplitView()
 	}, 402, 874)
 	tt.SetInsets(59, 0, 34, 0)
 	settleIPhoneFrames(tt, 180)

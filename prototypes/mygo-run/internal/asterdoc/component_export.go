@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 
@@ -173,8 +174,9 @@ func (v *View) RenderModulePNG(kind string, schema int, data map[string]any, dar
 		maxH = 2000
 	}
 
-	var bgCol ui.Color
-	tt := ui.NewTesterWith(func(c *ui.Context) {
+	var bgCol style.Color
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
 		if dark {
 			c.SetTheme(theme.DarkTheme())
 		} else {
@@ -182,8 +184,10 @@ func (v *View) RenderModulePNG(kind string, schema int, data map[string]any, dar
 		}
 		tok := theme.GetTokens(c.Theme())
 		bgCol = tok.Canvas
-		ui.Column(c).Fill().Background(tok.Canvas).Padding(float32(tok.Spacing12)).Children(func() {
-			cv.RenderModule(c, kind, schema, data)
+		// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas), style.Padding(float32(tok.Spacing12))).Children(func() {
+			cv.RenderModule(kind, schema, data)
 		})
 	}, cardW, maxH, ui.TesterOptions{
 		Dark:        dark,
@@ -204,7 +208,7 @@ func (v *View) RenderModulePNG(kind string, schema int, data map[string]any, dar
 	return buf.Bytes(), nil
 }
 
-func cropBottomCanvasRows(img *image.RGBA, canvasCol ui.Color, bottomPadPx int) image.Image {
+func cropBottomCanvasRows(img *image.RGBA, canvasCol style.Color, bottomPadPx int) image.Image {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if w <= 0 || h <= 0 {
@@ -1069,7 +1073,8 @@ func renderVectorTextCardSVG(title, badge, body string, tok theme.Tokens) string
 
 // buildComponentShareMenu populates standardized standalone copy & export actions
 // (PNG, SVG, Markdown, and CSV for plates) across Edit, Read, and Run modes.
-func (v *View) buildComponentShareMenu(c *ui.Context, m *asterMenu, kind string, schema int, data map[string]any) {
+func (v *View) buildComponentShareMenu(m *asterMenu, kind string, schema int, data map[string]any) {
+	c := ui.Current()
 	if v == nil || data == nil {
 		return
 	}
@@ -1089,6 +1094,7 @@ func (v *View) buildComponentShareMenu(c *ui.Context, m *asterMenu, kind string,
 	}
 	if m.Item("复制为 SVG").Chosen() {
 		if svgText := v.RenderModuleSVG(kind, data, dark); svgText != "" {
+			// TODO(mygo 1.0): c.Services is gone: take c := ui.Current() before a goroutine starts and change signals in c.Post
 			c.Services().WriteClipboard(svgText)
 			c.AddToast(ui.Toast{Title: "已复制组件 SVG 矢量代码", Type: components.ToastSuccess})
 		}
@@ -1133,7 +1139,7 @@ func (v *View) buildComponentShareMenu(c *ui.Context, m *asterMenu, kind string,
 	}
 }
 
-func svgHex(col ui.Color) string {
+func svgHex(col style.Color) string {
 	return fmt.Sprintf("#%02x%02x%02x", col.R, col.G, col.B)
 }
 

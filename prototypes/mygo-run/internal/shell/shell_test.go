@@ -10,13 +10,15 @@ import (
 	"asterlab-mygo-prototype/internal/vault"
 	"asterlab-mygo-prototype/modules/runs"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func render(region func(*ui.Context), w, h int) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
+	return ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		region(c)
+		region()
 	}, w, h)
 }
 
@@ -102,7 +104,7 @@ func TestPageShortcuts(t *testing.T) {
 func TestShellThemes(t *testing.T) {
 	s := &Shell{TodayDate: "2026-11-20"}
 	for _, dark := range []bool{false, true} {
-		tt := ui.NewTesterWith(func(c *ui.Context) { s.page(c) }, 1200, 760, ui.TesterOptions{Dark: dark})
+		tt := ui.NewTesterWith(func() { s.page() }, 1200, 760, ui.TesterOptions{Dark: dark})
 		tt.Frame()
 		if tt.Image() == nil {
 			t.Fatalf("dark=%v image nil", dark)
@@ -196,7 +198,7 @@ func TestEmptyCalendarHomeOffersDirectCreation(t *testing.T) {
 func TestPeerSplitTreeHistoryAndSameFileInTwoPanes(t *testing.T) {
 	var activated []WorkspaceTab
 	s := &Shell{
-		TodayDate: "2026-11-19",
+		TodayDate:     "2026-11-19",
 		OnActivateTab: func(tab WorkspaceTab) { activated = append(activated, tab) },
 	}
 	tt := render(s.RenderSplitView, 1360, 880)
@@ -244,9 +246,9 @@ func TestPeerSplitTreeHistoryAndSameFileInTwoPanes(t *testing.T) {
 func TestSlimRightCompanionDrawerOutlineAndCalc(t *testing.T) {
 	jumpedStep := ""
 	s := &Shell{
-		TodayDate:    "2026-11-18",
-		RightOpen:    true,
-		OutlineSteps: []OutlineItem{{ID: "step-2", Title: "02 滤纸片贴敷", Meta: "3 块", Active: true}},
+		TodayDate:           "2026-11-18",
+		RightOpen:           true,
+		OutlineSteps:        []OutlineItem{{ID: "step-2", Title: "02 滤纸片贴敷", Meta: "3 块", Active: true}},
 		OnSelectOutlineStep: func(id string) { jumpedStep = id },
 	}
 	s.EnsureTabs()
@@ -382,7 +384,7 @@ func TestShellResponsiveThemeScreenshots(t *testing.T) {
 			if dark {
 				name = "dark"
 			}
-			tt := ui.NewTesterWith(func(c *ui.Context) { (&Shell{}).page(c) }, size.w, size.h, ui.TesterOptions{Dark: dark})
+			tt := ui.NewTesterWith(func() { (&Shell{}).page() }, size.w, size.h, ui.TesterOptions{Dark: dark})
 			tt.Frame()
 			f, err := os.Create("evidence-shell-" + size.label + "-" + name + ".png")
 			if err != nil {
@@ -540,25 +542,25 @@ func TestObsidianMobileV2FloatingDockTabSwitcherAndEditToolbar(t *testing.T) {
 func TestThemePresetAndLiquidGlassSwitching(t *testing.T) {
 	s := &Shell{TodayDate: "2026-11-20", ThemePreset: theme.PresetObsidian, LiquidGlass: true}
 	var gotTok theme.Tokens
-	tt := ui.NewTester(func(c *ui.Context) {
-		gotTok = s.SyncThemeLook(c)
-		s.RenderSplitView(c)
+	tt := ui.NewTester(func() {
+		gotTok = s.SyncThemeLook()
+		s.RenderSplitView()
 	}, 1100, 720)
 	tt.Frame()
-	if gotTok.Preset != theme.PresetObsidian || !gotTok.LiquidGlass || gotTok.Canvas != ui.Hex("#ffffff") {
+	if gotTok.Preset != theme.PresetObsidian || !gotTok.LiquidGlass || gotTok.Canvas != style.Hex("#ffffff") {
 		t.Fatalf("expected obsidian liquid glass default, got %+v", gotTok)
 	}
 
 	s.ThemePreset = theme.PresetZinc
 	tt.Frame()
-	if gotTok.Preset != theme.PresetZinc || gotTok.Canvas != ui.Hex("#f4f5f7") {
+	if gotTok.Preset != theme.PresetZinc || gotTok.Canvas != style.Hex("#f4f5f7") {
 		t.Fatalf("expected crisp zinc preset after live switch, got %+v", gotTok)
 	}
 
 	s.ThemePreset = theme.PresetWarm
 	s.LiquidGlass = false
 	tt.Frame()
-	if gotTok.Preset != theme.PresetWarm || gotTok.LiquidGlass || gotTok.Canvas != ui.Hex("#f7f6f3") {
+	if gotTok.Preset != theme.PresetWarm || gotTok.LiquidGlass || gotTok.Canvas != style.Hex("#f7f6f3") {
 		t.Fatalf("expected warm non-glass fallback, got %+v", gotTok)
 	}
 }

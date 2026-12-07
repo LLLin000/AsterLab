@@ -162,20 +162,21 @@ func ParseAnimalSVG(id AnimalSpeciesID) (*ui.SVG, error) {
 }
 
 // RenderAnimalSticker renders the crisp vector animal illustration at heightDIP (96:72 aspect).
-func RenderAnimalSticker(c *ui.Context, id AnimalSpeciesID, heightDIP float32) {
+func RenderAnimalSticker(id AnimalSpeciesID, heightDIP float32) {
 	if heightDIP <= 0 {
 		heightDIP = 44
 	}
 	svg, err := ParseAnimalSVG(id)
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if err != nil || svg == nil {
 		if id != AnimalMouseBlack {
 			if fallback, fErr := ParseAnimalSVG(AnimalMouseBlack); fErr == nil && fallback != nil {
-				ui.Image(c, fallback).Size(heightDIP*(96.0/72.0), heightDIP)
+				ui.Image(fallback).Size(heightDIP*(96.0/72.0), heightDIP)
 			}
 		}
 		return
 	}
-	ui.Image(c, svg).Size(heightDIP*(96.0/72.0), heightDIP)
+	ui.Image(svg).Size(heightDIP*(96.0/72.0), heightDIP)
 }
 
 // SuggestAnimalID infers the best animal species icon from free-text strain/species names.

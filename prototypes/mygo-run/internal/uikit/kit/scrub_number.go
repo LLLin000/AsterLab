@@ -7,9 +7,10 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/theme"
 )
@@ -93,6 +94,7 @@ func applyScrubDeltaDeadzone(st *scrubState, ev ui.InputEvent, val *float64, opt
 	if deadzonePx <= 0 {
 		deadzonePx = 3
 	}
+	// TODO(mygo 1.0): this ui.InputKind is gone: use OnPointer (ui.PointerEvent), OnPointerMove, OnKey (ui.KeyEvent), OnScroll, OnPinch and OnTouch
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		if ev.Button != 0 {
@@ -144,7 +146,8 @@ func applyScrubDeltaDeadzone(st *scrubState, ev ui.InputEvent, val *float64, opt
 // - Drag horizontally (>3px deadzone) to continuously scrub transient values; release commits once.
 // - Hold Shift while scrubbing for 0.1x precision, or Ctrl/Cmd for 5x steps.
 // - Click (<3px) to enter exact inline text edit (Enter commits, Esc cancels).
-func ScrubNumber(c *ui.Context, key any, tok theme.Tokens, val *float64, opts ScrubOptions) ScrubResult {
+func ScrubNumber(key any, tok theme.Tokens, val *float64, opts ScrubOptions) ScrubResult {
+	c := ui.Current()
 	var res ScrubResult
 	if c == nil || val == nil {
 		return res
@@ -157,15 +160,18 @@ func ScrubNumber(c *ui.Context, key any, tok theme.Tokens, val *float64, opts Sc
 	if decimals < 0 {
 		decimals = 0
 	}
-	host := ui.Row(c.Key(key)).AlignItems(ui.Center)
+	host := ui.Row().Key(key).Style(s.Align(s.Center))
 	if opts.Width > 0 {
+		// TODO(mygo 1.0): .Width is an attribute now: put s.Width(…) in the element's Style, given a signal or a function of the state
 		host.Width(opts.Width)
 	}
+	// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
 	st := ui.Local(host, "kit-scrub", func() scrubState { return scrubState{} })
 	if st == nil {
 		return res
 	}
 
+	// TODO(mygo 1.0): c.Shortcut is gone: use ui.Shortcut(mods, key, func() { … })
 	if st.mode == scrubDragging && c.Shortcut(0, ui.KeyEscape) {
 		if *val != st.startVal {
 			*val = st.startVal
@@ -175,6 +181,7 @@ func ScrubNumber(c *ui.Context, key any, tok theme.Tokens, val *float64, opts Sc
 		return res
 	}
 
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if st.mode == scrubEditing {
 		focPtr := ui.Local(host, "kit-scrub-foc", func() bool { return false })
 		commitEdit := func() {
@@ -191,29 +198,36 @@ func ScrubNumber(c *ui.Context, key any, tok theme.Tokens, val *float64, opts Sc
 		}
 		var tb ui.Element
 		okClicked := false
+		// TODO(mygo 1.0): .Gap is an attribute now: put s.Gap(…) in the element's Style, given a signal or a function of the state
 		host.Gap(float32(tok.Spacing4)).Children(func() {
-			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-				tb = components.TextBox(c, &st.editBuf, components.TextBoxOptions{
+			ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				tb = components.TextBox(&st.editBuf, components.TextBoxOptions{
 					LeadingText: opts.Label,
 				}).Keyboard(ui.KeyboardDecimal)
 			})
 			if opts.Unit != "" {
-				ui.Text(c, opts.Unit).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Shrink(0)
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(opts.Unit).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.NoShrink(true))
 			}
-			okBtn := ui.ButtonBase(c.Key("kit-scrub-ok")).
+			// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(tok.AccentSoftBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Border(tok.Accent.Alpha(0.35)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			okBtn := ui.ButtonBase().Key("kit-scrub-ok").
 				Size(float32(tok.Spacing32), float32(tok.Spacing32)).
-				Radius(float32(tok.ControlRadius)).
-				Background(tok.AccentSoftBg).
-				Border(1, tok.Accent.Alpha(0.35)).
-				Center().Label("确认")
+				Style(s.Radius(float32(tok.ControlRadius)), s.Background(tok.AccentSoftBg), s.BorderWidth(1), s.BorderColor(tok.Accent.Alpha(0.35)), s.Align(s.Center), s.Justify(s.Center)).Label("确认")
 			okBtn.Children(func() {
-				ui.Icon(c, lucide.Check()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).TextColor(tok.Accent)
+				// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Icon(lucide.Check()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(s.TextColor(tok.Accent))
 			})
+			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 			okClicked = okBtn.Clicked()
 		})
 		focusedNow := tb.Focused()
 		wasFocused := *focPtr
 		*focPtr = focusedNow
+		// TODO(mygo 1.0):  (left as it is: the if has an init, an else, or leaves the function)
+		// TODO(mygo 1.0): c.Shortcut(mods, key) is gone: use ui.Shortcut(mods, key, func() { … })
 		if c.Shortcut(0, ui.KeyEscape) {
 			*focPtr = false
 			st.mode = scrubIdle
@@ -225,33 +239,38 @@ func ScrubNumber(c *ui.Context, key any, tok theme.Tokens, val *float64, opts Sc
 		return res
 	}
 
+	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	vw, _ := c.Size()
 	deadzonePx := float32(3)
 	if runtime.GOOS == "ios" || runtime.GOOS == "android" || (vw > 0 && vw < 680) {
 		deadzonePx = 8
 	}
 	host.Children(func() {
-		pill := ui.ButtonBase(c).
-			FillWidth().
-			Height(float32(tok.InputHeight)).
-			Padding(0, float32(tok.Spacing8)).
-			Radius(float32(tok.ControlRadius)).
-			Background(tok.Surface).
-			Border(1, tok.Border).
-			Justify(ui.Start).
-			AlignItems(ui.Center)
+		// TODO(mygo 1.0): .Height(float32(tok.InputHeight)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		pill := ui.ButtonBase().
+			Style(s.Width(s.Fill), s.Height(float32(tok.InputHeight)), s.Padding(0, float32(tok.Spacing8)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border), s.Justify(s.Start), s.Align(s.Center))
 		lbl := opts.Label
 		if lbl == "" {
 			lbl = "数值"
 		}
 		pill.Label(fmt.Sprintf("%s %s %s", lbl, formatScrubValue(*val, decimals), opts.Unit))
 
+		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 		if st.mode == scrubDragging {
+			// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 			pill.Background(tok.AccentSoftBg).Border(1.5, tok.BorderFocused)
 		} else if pill.Hovered() {
+			// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 			pill.Background(tok.ElementHover).Border(1, tok.BorderStrong)
 		}
 
+		// TODO(mygo 1.0): HandleInput is gone: use OnPointer, OnPointerMove, OnKey, OnScroll and OnTouch
 		pill.HandleInput(func(ev ui.InputEvent) bool {
 			evRes := applyScrubDeltaDeadzone(st, ev, val, opts, deadzonePx)
 			if evRes.Changed {
@@ -260,20 +279,29 @@ func ScrubNumber(c *ui.Context, key any, tok theme.Tokens, val *float64, opts Sc
 			if evRes.Committed {
 				res.Committed = true
 			}
+			// TODO(mygo 1.0): this ui.InputKind is gone: use OnPointer (ui.PointerEvent), OnPointerMove, OnKey (ui.KeyEvent), OnScroll, OnPinch and OnTouch
 			return ev.Kind == ui.InputPointerDown || (st.mode == scrubDragging && ev.Kind == ui.InputPointerMove)
 		})
 
 		pill.Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
 				if opts.Label != "" {
-					ui.Text(c, opts.Label).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Shrink(0)
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(opts.Label).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.NoShrink(true))
 				}
-				ui.Spacer(c)
-				ui.Icon(c, lucide.MoveHorizontal()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).TextColor(tok.TextPlaceholder).Shrink(0)
+				ui.Spacer()
+				// TODO(mygo 1.0): .TextColor(tok.TextPlaceholder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Icon(lucide.MoveHorizontal()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).Style(s.TextColor(tok.TextPlaceholder), s.NoShrink(true))
 				valTxt := formatScrubValue(*val, decimals)
-				ui.Text(c, valTxt).FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text).FontFeatures("tnum").SingleLine().Shrink(0)
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(valTxt).Style(s.FontSize(float32(tok.TextData)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
 				if opts.Unit != "" {
-					ui.Text(c, opts.Unit).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Shrink(0)
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(opts.Unit).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.NoShrink(true))
 				}
 			})
 		})

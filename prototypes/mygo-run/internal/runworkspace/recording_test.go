@@ -20,9 +20,10 @@ func TestRecordingPlateView(t *testing.T) {
 		Fields:       []resultgrid.Field{{Key: "od450", Label: "OD450", Unit: "AU"}},
 	}, nil)
 	rv := &RecordingView{Kind: ViewPlate, Grid: grid, Task: task}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		rv.Render(c)
+		rv.Render()
 	}, 1000, 700)
 	tt.Frame()
 	if !tt.HasText("cck8.plate96.od450.v1") {
@@ -34,9 +35,10 @@ func TestRecordingTableViewShowsMeasurements(t *testing.T) {
 	vm := BuildViewModel(makeSnapshot(), makeFrozenDoc())
 	task := vm.TaskByKey["t-read"]
 	rv := &RecordingView{Kind: ViewTable, Task: task}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		rv.Render(c)
+		rv.Render()
 	}, 1000, 700)
 	tt.Frame()
 	if !tt.HasText("Control-1") {
@@ -52,8 +54,8 @@ func TestRecordingGalleryShowsFiles(t *testing.T) {
 	task := vm.TaskByKey["t-read"]
 	var relocated LinkedAsset
 	rv := &RecordingView{
-		Kind: ViewGallery,
-		Task: task,
+		Kind:       ViewGallery,
+		Task:       task,
 		OnRelocate: func(asset LinkedAsset) { relocated = asset },
 		Assets: []LinkedAsset{
 			{AssetID: "a1", RootID: "project-data", RelativePath: "huvec/d1/image_01.tif",
@@ -62,9 +64,10 @@ func TestRecordingGalleryShowsFiles(t *testing.T) {
 				MediaType: "image/tiff", Available: false, WellID: "A1", Timepoint: "t6h", FOVIndex: 1},
 		},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		rv.Render(c)
+		rv.Render()
 	}, 1000, 700)
 	tt.Frame()
 	if !tt.HasText("huvec/d1/image_01.tif") {
@@ -91,9 +94,10 @@ func TestRecordingCoreWriteErrorOffersRetry(t *testing.T) {
 	grid.State, grid.Error = resultgrid.StateError, "permission denied: asset root is read-only"
 	saved := false
 	rv := &RecordingView{Kind: ViewTable, Grid: grid, Task: task, OnSaveBatch: func([]resultgrid.Cell) { saved = true }}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		rv.Render(c)
+		rv.Render()
 	}, 900, 600)
 	tt.Frame()
 	// UX-P5 / UX-STATE / UX-DONE: show Core cause and permit an explicit retry.
@@ -117,9 +121,10 @@ func TestRecordingFormShowsPlannedParameters(t *testing.T) {
 		t.Fatal("task has no planned step")
 	}
 	rv := &RecordingView{Kind: ViewForm, Task: task}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		rv.Render(c)
+		rv.Render()
 	}, 1000, 700)
 	tt.Frame()
 	if !tt.HasText("计划与实际参数") {
@@ -164,9 +169,10 @@ func TestRecordingGridViewsShareEditsAndSave(t *testing.T) {
 		Kind: ViewPlate, Grid: grid, Task: vm.TaskByKey["t-read"],
 		OnSaveBatch: func(cells []resultgrid.Cell) { saved = cells },
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		rv.Render(c)
+		rv.Render()
 	}, 900, 600)
 	tt.Frame()
 
@@ -227,13 +233,14 @@ func TestRecordingGridLayoutsRenderAtBothBreakpointsAndThemes(t *testing.T) {
 			for _, view := range []ViewKind{ViewPlate, ViewTable} {
 				grid := resultgrid.New(resultgrid.Schema{ID: "96-well", RowLabels: rows, ColumnLabels: cols}, nil)
 				rv := &RecordingView{Kind: view, Grid: grid, Task: vm.TaskByKey["t-read"]}
-				tt := ui.NewTester(func(c *ui.Context) {
+				tt := ui.NewTester(func() {
+					c := ui.Current()
 					if dark {
 						c.SetTheme(theme.DarkTheme())
 					} else {
 						c.SetTheme(theme.LightTheme())
 					}
-					rv.Render(c)
+					rv.Render()
 				}, size[0], size[1])
 				tt.Frame()
 			}
@@ -275,9 +282,10 @@ func TestRecordingLinkErrorShowsCauseAndRetry(t *testing.T) {
 		Kind: ViewGallery, Task: task, LinkErr: "root is read-only: permission denied",
 		OnLinkFile: func(asset LinkedAsset) { linked++ },
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		rv.Render(c)
+		rv.Render()
 	}, 900, 600)
 	tt.Frame()
 	for _, text := range []string{"孔位 × 时间点", "关联失败：root is read-only: permission denied", "重新关联"} {
@@ -337,9 +345,10 @@ func TestRecordingAssetPreviewShowsCoordinatesAndTimelineLink(t *testing.T) {
 		}},
 		OnTimeline: func() { timeline = true },
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		rv.Render(c)
+		rv.Render()
 	}, 900, 600)
 	tt.Frame()
 	for _, text := range []string{"孔位：A1 · 时间点：t6h · 视野：2", "返回 Run 时间线"} {
@@ -364,9 +373,10 @@ func TestRecordingMatrixRendersEmptyPairsAsGaps(t *testing.T) {
 			{AssetID: "b", WellID: "B1", Timepoint: "t12h", FOVIndex: 1},
 		},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		rv.Render(c)
+		rv.Render()
 	}, 900, 600)
 	tt.Frame()
 	if !tt.HasText("1 个缺口 · 未关联视野") {
@@ -386,9 +396,10 @@ func TestRecordingMatrixGapPrefillUsesCellCoordinates(t *testing.T) {
 		},
 		OnLinkFile: func(asset LinkedAsset) { picked = asset },
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		rv.Render(c)
+		rv.Render()
 	}, 900, 600)
 	tt.Frame()
 	if err := tt.Click("补齐 FOV 2"); err != nil {
@@ -414,9 +425,10 @@ func TestUnlabelledAssetOffersRelabelAndLabelledOffersRelabelUnlink(t *testing.T
 			unlinked = append(unlinked, asset)
 		},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		rv.Render(c)
+		rv.Render()
 	}, 900, 600)
 	tt.Frame()
 	if !tt.HasText("未标注 · 可重设坐标或解除关联") {
@@ -494,9 +506,10 @@ func TestRecordingGalleryRendersWholePlanGapsWithRefill(t *testing.T) {
 		PlannedFOV:        2,
 		OnLinkFile:        func(asset LinkedAsset) { picked = asset },
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		rv.Render(c)
+		rv.Render()
 	}, 900, 600)
 	tt.Frame()
 	// The unphotographed A2 renders from the plan with its own refill.

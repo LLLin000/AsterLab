@@ -224,8 +224,8 @@ func TestTabBarPlusDoubleClickAndShortcuts(t *testing.T) {
 func makeSampleHomeShell() *Shell {
 	loc := time.FixedZone("CST", 8*3600)
 	return &Shell{
-		TodayDate: "2026-12-06",
-		HomeDate:  "2026-12-06",
+		TodayDate:    "2026-12-06",
+		HomeDate:     "2026-12-06",
 		VaultFolders: []string{"抗菌评价", "细胞毒性"},
 		VaultFiles: []vault.FileEntry{
 			{RelPath: "抗菌评价/biofilm.asterml", Name: "biofilm", Folder: "抗菌评价", Title: "Biofilm · 染色记录", Date: "2026-12-04", Status: "in_progress", ModTime: time.Date(2026, 12, 6, 9, 30, 0, 0, loc)},
@@ -418,8 +418,8 @@ func TestHomeResponsiveThreeTiersAndResumePriority(t *testing.T) {
 	}
 
 	// Tier 3: Mobile 402x874 -> native mobile Home with single-line week nav
-	ttMob := ui.NewTesterWith(func(c *ui.Context) {
-		s.RenderSplitView(c)
+	ttMob := ui.NewTesterWith(func() {
+		s.RenderSplitView()
 	}, 402, 874, ui.TesterOptions{Dark: false})
 	ttMob.SetInsets(44, 0, 34, 0)
 	ttMob.Frame()
@@ -479,7 +479,7 @@ func TestHomeScreenshotsExport(t *testing.T) {
 	// 1. Wide Desktop Light 1360x880
 	{
 		s := makeSampleHomeShell()
-		tt := ui.NewTesterWith(func(c *ui.Context) { s.RenderSplitView(c) }, 1360, 880, ui.TesterOptions{Dark: false})
+		tt := ui.NewTesterWith(func() { s.RenderSplitView() }, 1360, 880, ui.TesterOptions{Dark: false})
 		tt.Frame()
 		tt.Advance(220 * time.Millisecond)
 		tt.Frame()
@@ -489,7 +489,7 @@ func TestHomeScreenshotsExport(t *testing.T) {
 	// 2. Wide Desktop Dark 1360x880
 	{
 		s := makeSampleHomeShell()
-		tt := ui.NewTesterWith(func(c *ui.Context) { s.RenderSplitView(c) }, 1360, 880, ui.TesterOptions{Dark: true})
+		tt := ui.NewTesterWith(func() { s.RenderSplitView() }, 1360, 880, ui.TesterOptions{Dark: true})
 		tt.Frame()
 		tt.Advance(220 * time.Millisecond)
 		tt.Frame()
@@ -499,7 +499,7 @@ func TestHomeScreenshotsExport(t *testing.T) {
 	// 3. Medium / Narrow Desktop Light 900x600
 	{
 		s := makeSampleHomeShell()
-		tt := ui.NewTesterWith(func(c *ui.Context) { s.RenderSplitView(c) }, 900, 600, ui.TesterOptions{Dark: false})
+		tt := ui.NewTesterWith(func() { s.RenderSplitView() }, 900, 600, ui.TesterOptions{Dark: false})
 		tt.Frame()
 		tt.Advance(220 * time.Millisecond)
 		tt.Frame()
@@ -509,7 +509,7 @@ func TestHomeScreenshotsExport(t *testing.T) {
 	// 4. Mobile Light 402x874
 	{
 		s := makeSampleHomeShell()
-		tt := ui.NewTesterWith(func(c *ui.Context) { s.RenderSplitView(c) }, 402, 874, ui.TesterOptions{Dark: false})
+		tt := ui.NewTesterWith(func() { s.RenderSplitView() }, 402, 874, ui.TesterOptions{Dark: false})
 		tt.SetInsets(44, 0, 34, 0)
 		tt.Frame()
 		tt.Advance(220 * time.Millisecond)

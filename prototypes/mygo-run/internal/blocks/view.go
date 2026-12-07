@@ -1,38 +1,39 @@
 package blocks
 
 import (
-	"fmt"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // View renders a read-only preview of an instance into the given context.
-func View(c *ui.Context, inst Instance) {
+func View(inst Instance) {
+	c := ui.Current()
 	t := c.Theme()
+	// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	switch inst.Type {
 	case TypeNote:
 		var p NoteProps
 		_ = inst.DecodeProps(&p)
-		ui.Column(c).Gap(4).Children(func() {
+		ui.Column().Style(s.Gap(4)).Children(func() {
 			if p.Title != "" {
-				ui.Text(c, p.Title).Bold()
+				ui.Text(p.Title).Style(s.FontWeight(s.Bold))
 			}
-			ui.Text(c, p.Text)
+			ui.Text(p.Text)
 		})
 	case TypeParameterTable:
 		var p ParameterTableProps
 		_ = inst.DecodeProps(&p)
-		ui.Column(c).Gap(2).Children(func() {
+		ui.Column().Style(s.Gap(2)).Children(func() {
 			for _, r := range p.Rows {
-				ui.Text(c, fmt.Sprintf("%s = %s %s", r.Key, r.Value, r.Unit))
+				ui.Textf("%s = %s %s", r.Key, r.Value, r.Unit)
 			}
 		})
 	case TypeMeasurementTable:
 		var p MeasurementTableProps
 		_ = inst.DecodeProps(&p)
-		ui.Column(c).Gap(2).Children(func() {
+		ui.Column().Style(s.Gap(2)).Children(func() {
 			for _, r := range p.Rows {
-				ui.Text(c, fmt.Sprintf("%s: %g %s", r.SampleID, r.Value, r.Unit))
+				ui.Textf("%s: %g %s", r.SampleID, r.Value, r.Unit)
 			}
 		})
 	case TypePlate96:
@@ -44,10 +45,10 @@ func View(c *ui.Context, inst Instance) {
 		if p.Cols == 0 {
 			p.Cols = 12
 		}
-		ui.Column(c).Gap(2).Children(func() {
-			ui.Text(c, fmt.Sprintf("Plate %dx%d selected=%d", p.Rows, p.Cols, len(p.Selected)))
+		ui.Column().Style(s.Gap(2)).Children(func() {
+			ui.Textf("Plate %dx%d selected=%d", p.Rows, p.Cols, len(p.Selected))
 			for i := range p.Rows {
-				ui.Row(c).Gap(2).Children(func() {
+				ui.Row().Style(s.Gap(2)).Children(func() {
 					for j := range p.Cols {
 						idx := i*p.Cols + j
 						mark := "."
@@ -57,7 +58,7 @@ func View(c *ui.Context, inst Instance) {
 						if lbl, ok := p.Labels[idx]; ok && lbl != "" {
 							mark = lbl
 						}
-						ui.Text(c, mark)
+						ui.Text(mark)
 					}
 				})
 			}
@@ -71,10 +72,10 @@ func View(c *ui.Context, inst Instance) {
 		if p.Cols == 0 {
 			p.Cols = 4
 		}
-		ui.Column(c).Gap(2).Children(func() {
-			ui.Text(c, fmt.Sprintf("Plate %dx%d selected=%d", p.Rows, p.Cols, len(p.Selected)))
+		ui.Column().Style(s.Gap(2)).Children(func() {
+			ui.Textf("Plate %dx%d selected=%d", p.Rows, p.Cols, len(p.Selected))
 			for i := range p.Rows {
-				ui.Row(c).Gap(2).Children(func() {
+				ui.Row().Style(s.Gap(2)).Children(func() {
 					for j := range p.Cols {
 						idx := i*p.Cols + j
 						mark := "."
@@ -84,7 +85,7 @@ func View(c *ui.Context, inst Instance) {
 						if lbl, ok := p.Labels[idx]; ok && lbl != "" {
 							mark = lbl
 						}
-						ui.Text(c, mark)
+						ui.Text(mark)
 					}
 				})
 			}
@@ -92,42 +93,42 @@ func View(c *ui.Context, inst Instance) {
 	case TypeDilutionCalculator:
 		var p DilutionProps
 		_ = inst.DecodeProps(&p)
-		ui.Column(c).Gap(2).Children(func() {
-			ui.Text(c, fmt.Sprintf("stock=%g final=%g vol=%g", p.Input.StockConc, p.Input.FinalConc, p.Input.FinalVol))
+		ui.Column().Style(s.Gap(2)).Children(func() {
+			ui.Textf("stock=%g final=%g vol=%g", p.Input.StockConc, p.Input.FinalConc, p.Input.FinalVol)
 			if p.Valid {
-				ui.Text(c, fmt.Sprintf("stockVol=%g diluent=%g", p.Result.StockVol, p.Result.DiluentVol))
+				ui.Textf("stockVol=%g diluent=%g", p.Result.StockVol, p.Result.DiluentVol)
 			} else {
-				ui.Text(c, "invalid: "+p.Error)
+				ui.Text("invalid: " + p.Error)
 			}
 		})
 	case TypeChecklist:
 		var p ChecklistProps
 		_ = inst.DecodeProps(&p)
-		ui.Column(c).Gap(2).Children(func() {
+		ui.Column().Style(s.Gap(2)).Children(func() {
 			for _, it := range p.Items {
 				mark := "[ ]"
 				if it.Checked {
 					mark = "[x]"
 				}
-				ui.Text(c, mark+" "+it.Text)
+				ui.Text(mark + " " + it.Text)
 			}
 		})
 	case TypeNestedWorkflow:
 		var p NestedWorkflowProps
 		_ = inst.DecodeProps(&p)
-		ui.Text(c, fmt.Sprintf("workflow=%s step=%s", p.WorkflowID, p.StepRef))
+		ui.Textf("workflow=%s step=%s", p.WorkflowID, p.StepRef)
 	}
 	_ = t
 }
 
 // Gallery renders all block types for a PNG snapshot.
-func Gallery(c *ui.Context, insts []Instance) {
-	ui.Column(c).Gap(8).Padding(12).Children(func() {
-		ui.Text(c, "Blocks Gallery").Bold()
+func Gallery(insts []Instance) {
+	ui.Column().Style(s.Gap(8), s.Padding(12)).Children(func() {
+		ui.Text("Blocks Gallery").Style(s.FontWeight(s.Bold))
 		for _, inst := range insts {
-			ui.Row(c).Gap(8).Children(func() {
-				ui.Text(c, string(inst.Type)).TextColor(c.Theme().TextMuted)
-				View(c, inst)
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				ui.Text(string(inst.Type)).Style(s.TextColor(s.Palette.TextMuted))
+				View(inst)
 			})
 		}
 	})

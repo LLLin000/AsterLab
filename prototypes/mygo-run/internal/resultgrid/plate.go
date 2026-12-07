@@ -10,6 +10,7 @@ import (
 	"asterlab-mygo-prototype/internal/theme"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,7 +20,8 @@ import (
 // The layout follows the plate-map pattern used by Benchling and Labii: row and
 // column headers around a square well matrix, a single selected well with a
 // numeric editor, a status legend, and recorded/missing counts in the header.
-func PlateView(c *ui.Context, g *Grid) {
+func PlateView(g *Grid) {
+	c := ui.Current()
 	if g == nil || g.Rows() == 0 || g.Columns() == 0 {
 		return
 	}
@@ -52,43 +54,52 @@ func PlateView(c *ui.Context, g *Grid) {
 		mean = sum / float64(recorded)
 	}
 
-	ui.Column(c).FillWidth().Gap(t.Space(2)).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-			ui.Column(c).Gap(1).Children(func() {
-				ui.Text(c, plateLabel(rows, cols)).FontSize(t.Rem(.95)).Bold().TextColor(t.Text)
-				ui.Text(c, fmt.Sprintf("%s · %s (%s)", g.Schema.ID, field.Label, field.Unit)).
-					FontSize(t.Rem(.72)).TextColor(t.TextMuted)
+	// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
+		// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+			ui.Column().Style(style.Gap(1)).Children(func() {
+				// TODO(mygo 1.0): .FontSize(t.Rem(.95)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(plateLabel(rows, cols)).Style(style.FontSize(t.Rem(.95)), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
+				// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Textf("%s · %s (%s)", g.Schema.ID, field.Label, field.Unit).
+					Style(style.FontSize(t.Rem(.72)), style.TextColor(style.Palette.TextMuted))
 			})
-			ui.Spacer(c)
-			countChip(c, fmt.Sprintf("已记录 %d", recorded), tokens.SuccessBg, tokens.SuccessText, t)
-			countChip(c, fmt.Sprintf("缺失 %d", missing), tokens.NeutralBg, tokens.NeutralText, t)
+			ui.Spacer()
+			countChip(fmt.Sprintf("已记录 %d", recorded), tokens.SuccessBg, tokens.SuccessText, t)
+			countChip(fmt.Sprintf("缺失 %d", missing), tokens.NeutralBg, tokens.NeutralText, t)
 			if excluded > 0 {
-				countChip(c, fmt.Sprintf("排除 %d", excluded), tokens.WarningBg, tokens.WarningText, t)
+				countChip(fmt.Sprintf("排除 %d", excluded), tokens.WarningBg, tokens.WarningText, t)
 			}
 			if invalid > 0 {
-				countChip(c, fmt.Sprintf("无效 %d", invalid), tokens.DangerBg, tokens.DangerText, t)
+				countChip(fmt.Sprintf("无效 %d", invalid), tokens.DangerBg, tokens.DangerText, t)
 			}
 			if recorded > 0 {
-				ui.Text(c, fmt.Sprintf("均值 %.3g", mean)).FontSize(t.Rem(.72)).
-					TextColor(t.TextMuted).FontFeatures("tnum")
+				// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Textf("均值 %.3g", mean).Style(style.FontSize(t.Rem(.72)), style.TextColor(style.Palette.
+					TextMuted), style.FontFeatures("tnum"))
 			}
-			if ui.Button(c, "粘贴").Clicked() {
-				pasteClipboard(c, g)
-			}
+			ui.Button("粘贴").OnClick(func() {
+				pasteClipboard(g)
+			})
 		})
 
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if g.Preview != nil {
-			ui.Row(c).FillWidth().Padding(6, 10).Radius(6).Background(tokens.WarningBg).
-				AlignItems(ui.Center).Gap(t.Space(1.5)).Children(func() {
-				ui.Text(c, fmt.Sprintf("粘贴预览：%d × %d，覆盖 %d 个孔位",
-					g.Preview.Rows, g.Preview.Columns, g.Preview.Overwrites)).
-					FontSize(t.Rem(.74)).TextColor(tokens.WarningText)
-				ui.Spacer(c)
+			// TODO(mygo 1.0): .Background(tokens.WarningBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Width(style.Fill), style.Padding(6, 10), style.Radius(6), style.Background(tokens.WarningBg), style.Align(style.Center), style.Gap(t.Space(1.5))).Children(func() {
+				// TODO(mygo 1.0): .FontSize(t.Rem(.74)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tokens.WarningText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Textf("粘贴预览：%d × %d，覆盖 %d 个孔位",
+					g.Preview.Rows, g.Preview.Columns, g.Preview.Overwrites).
+					Style(style.FontSize(t.Rem(.74)), style.TextColor(tokens.WarningText))
+				ui.Spacer()
 				label := "应用粘贴"
 				if g.ConfirmOverwrite {
 					label = "确认覆盖"
 				}
-				if ui.Button(c, label).Clicked() {
+				ui.Button(label).OnClick(func() {
 					var err error
 					if g.ConfirmOverwrite {
 						err = g.ConfirmPasteOverwrite()
@@ -98,25 +109,26 @@ func PlateView(c *ui.Context, g *Grid) {
 					if err != nil {
 						setGridError(g, err)
 					}
-				}
-				if ui.Button(c, "取消").Clicked() {
+				})
+				// TODO(mygo 1.0): this handler changes g.Preview, g.ConfirmOverwrite, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+				ui.Button("取消").OnClick(func() {
 					g.Preview, g.ConfirmOverwrite = nil, false
-				}
+				})
 			})
 		}
 
-		legendRow(c, g, t, tokens)
+		legendRow(g, t, tokens)
 
 		// UX-P4, UX-P3, UX-DESIGN: a 1D container (tube rack, animal-number
 		// sequence) reads as a lane strip, not a plate matrix. The strip
 		// shares the 2D status palette and the same Grid data source.
 		if rows == 1 || cols == 1 {
-			drawRack(c, g, t, tokens)
+			drawRack(g, t, tokens)
 		} else {
-			drawPlate(c, g, t, tokens)
+			drawPlate(g, t, tokens)
 		}
 
-		selectedEditor(c, g, t, tokens, field)
+		selectedEditor(g, t, tokens, field)
 	})
 }
 
@@ -139,7 +151,7 @@ func plateLabel(rows, cols int) string {
 // is fill order along the single axis and positions are Core canonical
 // Lane<N>; the selection maps back onto grid coordinates so the same editor
 // below keeps working. Group treatment names follow the grid Blind flag.
-func drawRack(c *ui.Context, g *Grid, t *ui.Theme, tokens theme.Tokens) {
+func drawRack(g *Grid, t *ui.Theme, tokens theme.Tokens) {
 	rows, cols := g.Rows(), g.Columns()
 	n := rows * cols
 	lanes := make([]plateui.LaneState, 0, n)
@@ -168,7 +180,7 @@ func drawRack(c *ui.Context, g *Grid, t *ui.Theme, tokens theme.Tokens) {
 			selected = lanes[i].Position
 		}
 	}
-	plateui.Rack(c, plateui.RackProps{
+	plateui.Rack(plateui.RackProps{
 		Lanes:       lanes,
 		Blind:       g.Blind,
 		Selected:    selected,
@@ -190,13 +202,14 @@ func drawRack(c *ui.Context, g *Grid, t *ui.Theme, tokens theme.Tokens) {
 		},
 	})
 }
-func countChip(c *ui.Context, label string, bg, fg ui.Color, t *ui.Theme) {
-	ui.Row(c).Padding(2, 7).Radius(5).Background(bg).Children(func() {
-		ui.Text(c, label).FontSize(t.Rem(.7)).Bold().TextColor(fg)
+func countChip(label string, bg, fg style.Color, t *ui.Theme) {
+	ui.Row().Style(style.Padding(2, 7), style.Radius(5), style.Background(bg)).Children(func() {
+		// TODO(mygo 1.0): .FontSize(t.Rem(.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text(label).Style(style.FontSize(t.Rem(.7)), style.FontWeight(style.Bold), style.TextColor(fg))
 	})
 }
 
-func legendRow(c *ui.Context, g *Grid, t *ui.Theme, tokens theme.Tokens) {
+func legendRow(g *Grid, t *ui.Theme, tokens theme.Tokens) {
 	groups := map[string]int{}
 	for _, cell := range g.Cells {
 		if cell.Group != "" {
@@ -209,39 +222,52 @@ func legendRow(c *ui.Context, g *Grid, t *ui.Theme, tokens theme.Tokens) {
 	}
 	sort.Strings(names)
 
-	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-		legendItem(c, tokens.Accent, "有读数", t)
-		legendItem(c, tokens.Canvas, "缺失", t)
-		legendItem(c, tokens.Warning, "排除", t)
+	// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+		legendItem(tokens.Accent, "有读数", t)
+		legendItem(tokens.Canvas, "缺失", t)
+		legendItem(tokens.Warning, "排除", t)
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if g.Blind {
 			// Run blinding mask: group identity stays hidden, counts stay
 			// visible through the recorded/missing chips above.
-			ui.Box(c).Width(1).Height(12).Background(tokens.Border)
-			ui.Text(c, "已设盲 · 分组已隐藏").FontSize(t.Rem(.7)).TextColor(t.TextMuted)
+			// TODO(mygo 1.0): .Background(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(style.Width(1), style.Height(12), style.Background(tokens.Border))
+			// TODO(mygo 1.0): .FontSize(t.Rem(.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text("已设盲 · 分组已隐藏").Style(style.FontSize(t.Rem(.7)), style.TextColor(t.TextMuted))
 			return
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(names) > 0 {
-			ui.Box(c).Width(1).Height(12).Background(tokens.Border)
+			// TODO(mygo 1.0): .Background(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(style.Width(1), style.Height(12), style.Background(tokens.Border))
 		}
+		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for i, name := range names {
 			if i >= 5 {
-				ui.Text(c, fmt.Sprintf("+%d 组", len(names)-i)).FontSize(t.Rem(.7)).
-					TextColor(t.TextMuted)
+				// TODO(mygo 1.0): .FontSize(t.Rem(.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Textf("+%d 组", len(names)-i).Style(style.FontSize(t.Rem(.7)), style.TextColor(t.TextMuted))
 				break
 			}
-			legendItem(c, plateui.GroupColor(name, t.Dark), fmt.Sprintf("%s %d", name, groups[name]), t)
+			legendItem(plateui.GroupColor(name, t.Dark), fmt.Sprintf("%s %d", name, groups[name]), t)
 		}
 	})
 }
 
-func legendItem(c *ui.Context, color ui.Color, label string, t *ui.Theme) {
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(8, 8).Radius(4).Background(color).Border(1, t.Border)
-		ui.Text(c, label).FontSize(t.Rem(.7)).TextColor(t.TextMuted)
+func legendItem(color style.Color, label string, t *ui.Theme) {
+	ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+		// TODO(mygo 1.0): .Border(t.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Box().Size(8, 8).Style(style.Radius(4), style.Background(color), style.BorderWidth(1), style.BorderColor(t.Border))
+		// TODO(mygo 1.0): .FontSize(t.Rem(.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text(label).Style(style.FontSize(t.Rem(.7)), style.TextColor(t.TextMuted))
 	})
 }
 
-func drawPlate(c *ui.Context, g *Grid, t *ui.Theme, tokens theme.Tokens) {
+func drawPlate(g *Grid, t *ui.Theme, tokens theme.Tokens) {
+	c := ui.Current()
 	rows, cols := g.Rows(), g.Columns()
 	const (
 		maxCell = float32(30)
@@ -251,6 +277,7 @@ func drawPlate(c *ui.Context, g *Grid, t *ui.Theme, tokens theme.Tokens) {
 		labelH  = float32(18)
 		bottom  = float32(6)
 	)
+	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	windowW, _ := c.Size()
 	rail := float32(272)
 	if windowW > 0 && windowW < 1200 {
@@ -273,7 +300,7 @@ func drawPlate(c *ui.Context, g *Grid, t *ui.Theme, tokens theme.Tokens) {
 	var hoverRow, hoverCol = -1, -1
 	hitZone, hitRow, hitCol := "", 0, 0
 
-	plate := ui.Box(c).Size(plateW, height).Draw(func(p *ui.Painter, r ui.Rect) {
+	plate := ui.Box().Size(plateW, height).Draw(func(p *ui.Painter, r ui.Rect) {
 		x0 := r.X + labelW
 		y0 := r.Y + labelH
 
@@ -332,7 +359,7 @@ func drawPlate(c *ui.Context, g *Grid, t *ui.Theme, tokens theme.Tokens) {
 					stroke = tokens.BorderStrong
 				}
 				p.Fill(wr, fill, radius)
-				p.Stroke(wr, stroke, radius, 1)
+				p.Border(wr, stroke, 1, radius)
 
 				if cellData.Group != "" {
 					dot := plateui.GroupColor(cellData.Group, t.Dark)
@@ -359,9 +386,9 @@ func drawPlate(c *ui.Context, g *Grid, t *ui.Theme, tokens theme.Tokens) {
 						t.Border, 1.5)
 				}
 				if row == anchorRow && col == anchorCol {
-					p.Stroke(wr, tokens.Accent, radius, 2.5)
+					p.Border(wr, tokens.Accent, 2.5, radius)
 					outer := ui.Rect{X: x - 2, Y: y - 2, W: cell + 4, H: cell + 4}
-					p.Stroke(outer, tokens.Accent.Alpha(.28), radius+2, 1)
+					p.Border(outer, tokens.Accent.Alpha(.28), 1, radius+2)
 				}
 			}
 		}
@@ -417,6 +444,7 @@ func drawPlate(c *ui.Context, g *Grid, t *ui.Theme, tokens theme.Tokens) {
 			g.BeginEdit(hitRow, 0)
 			g.Error = ""
 		case "well":
+			// TODO(mygo 1.0): ClickModifiers is gone: in the element's .OnClick, ui.Current().Modifiers() returns the keys its click was made with
 			if plate.ClickModifiers()&ui.Shift != 0 {
 				g.SetSelection(Selection{
 					StartRow: g.Selection.StartRow, StartColumn: g.Selection.StartColumn,
@@ -442,6 +470,7 @@ func drawPlate(c *ui.Context, g *Grid, t *ui.Theme, tokens theme.Tokens) {
 		g.BeginEdit(g.Selection.StartRow, g.Selection.StartColumn)
 		g.Error = ""
 	}
+	// TODO(mygo 1.0): c.OnShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown; for the keys while the focus is inside an element, el.OnShortcut(mods, key, fn)
 	c.OnShortcut(0, ui.KeyLeft, func() { move("left", false) })
 	c.OnShortcut(0, ui.KeyRight, func() { move("right", false) })
 	c.OnShortcut(0, ui.KeyUp, func() { move("up", false) })
@@ -452,8 +481,8 @@ func drawPlate(c *ui.Context, g *Grid, t *ui.Theme, tokens theme.Tokens) {
 	c.OnShortcut(ui.Shift, ui.KeyDown, func() { move("down", true) })
 	c.OnShortcut(0, ui.KeyTab, func() { move("tab", false) })
 	c.OnShortcut(0, ui.KeyEnter, func() { move("enter", false) })
-	c.OnShortcut(ui.Cmd, ui.KeyC, func() { copySelection(c, g) })
-	c.OnShortcut(ui.Cmd, ui.KeyV, func() { pasteClipboard(c, g) })
+	c.OnShortcut(ui.Cmd, ui.KeyC, func() { copySelection(g) })
+	c.OnShortcut(ui.Cmd, ui.KeyV, func() { pasteClipboard(g) })
 	c.OnShortcut(0, ui.KeyDelete, func() { clearSelection(g) })
 	c.OnShortcut(0, ui.KeyBackspace, func() { clearSelection(g) })
 	c.OnShortcut(ui.Cmd, ui.KeyZ, func() {
@@ -468,7 +497,7 @@ func drawPlate(c *ui.Context, g *Grid, t *ui.Theme, tokens theme.Tokens) {
 	})
 }
 
-func selectedEditor(c *ui.Context, g *Grid, t *ui.Theme, tokens theme.Tokens, field Field) {
+func selectedEditor(g *Grid, t *ui.Theme, tokens theme.Tokens, field Field) {
 	row, col := g.Selection.StartRow, g.Selection.StartColumn
 	if !g.validCoord(row, col) {
 		row, col = 0, 0
@@ -499,19 +528,27 @@ func selectedEditor(c *ui.Context, g *Grid, t *ui.Theme, tokens theme.Tokens, fi
 		meta += fmt.Sprintf(" · 重复 %d", cell.Replicate)
 	}
 
-	ui.Row(c).FillWidth().Padding(t.Space(2)).Radius(8).
-		Background(tokens.Elevated).Border(1, tokens.Border).
-		AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-		ui.Text(c, well).FontSize(t.Rem(.92)).Bold().TextColor(t.Text).Width(34)
-		ui.Column(c).Gap(1).Children(func() {
-			ui.Text(c, sample).FontSize(t.Rem(.8)).TextColor(t.Text).SingleLine().Ellipsis("…")
-			ui.Text(c, meta).FontSize(t.Rem(.7)).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
+	// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Background(tokens.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Border(tokens.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2)), style.Radius(8), style.Background(tokens.Elevated), style.BorderWidth(1), style.BorderColor(tokens.Border), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+		// TODO(mygo 1.0): .FontSize(t.Rem(.92)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text(well).Style(style.FontSize(t.Rem(.92)), style.FontWeight(style.Bold), style.TextColor(t.Text), style.Width(34))
+		ui.Column().Style(style.Gap(1)).Children(func() {
+			// TODO(mygo 1.0): .FontSize(t.Rem(.8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(sample).Style(style.FontSize(t.Rem(.8)), style.TextColor(t.Text), style.SingleLine(true), style.Ellipsis("…"))
+			// TODO(mygo 1.0): .FontSize(t.Rem(.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(meta).Style(style.FontSize(t.Rem(.7)), style.TextColor(t.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 		})
-		ui.Spacer(c)
-		ui.Text(c, field.Label).FontSize(t.Rem(.72)).TextColor(t.TextMuted)
-		input := ui.TextInput(c, draft).Width(104).Placeholder("—").
-			FocusBind(&g.FocusInput, well).
-			OnChange(func() { g.MarkEditDirty() }).
+		ui.Spacer()
+		// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text(field.Label).Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
+		input := ui.TextInput(draft).Placeholder("—").
 			OnSubmit(func() {
 				if err := g.CommitEdit(); err != nil {
 					setGridError(g, err)
@@ -520,29 +557,40 @@ func selectedEditor(c *ui.Context, g *Grid, t *ui.Theme, tokens theme.Tokens, fi
 				g.MoveSelection("enter", false)
 				g.BeginEdit(g.Selection.StartRow, g.Selection.StartColumn)
 				g.Error = ""
-			})
+			}).Style(style.Width(104)).
+			FocusBind(&g.FocusInput, well).
+			OnChange(func() { g.MarkEditDirty() })
+
 		if well == g.FocusInput {
 			// Focus follows the selected well across a breakpoint rebuild (UX-03).
 			input.AutoFocus()
 		}
 		if field.Unit != "" {
-			ui.Text(c, field.Unit).FontSize(t.Rem(.72)).TextColor(t.TextMuted)
+			// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(field.Unit).Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
 		}
-		statusPill(c, cell.Status, t, tokens)
+		statusPill(cell.Status, t, tokens)
 	})
 
 	msg := "点行/列标题选中整行整列 · Shift+单击扩展选区 · Ctrl+C 复制 · Ctrl+V 粘贴"
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if g.Error != "" {
-		ui.Text(c, g.Error).FontSize(t.Rem(.72)).TextColor(t.Danger)
+		// TODO(mygo 1.0): .FontSize(t.Rem(.72)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .TextColor(t.Danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text(g.Error).Style(style.FontSize(t.Rem(.72)), style.TextColor(t.Danger))
 	} else if g.EditDirty() {
-		ui.Text(c, "未提交：按 Enter 或点击其他孔位写入").FontSize(t.Rem(.7)).
-			TextColor(t.Warning)
+		// TODO(mygo 1.0): .FontSize(t.Rem(.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .TextColor(t.Warning) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text("未提交：按 Enter 或点击其他孔位写入").Style(style.FontSize(t.Rem(.7)), style.TextColor(t.Warning))
 	} else {
-		ui.Text(c, msg).FontSize(t.Rem(.7)).TextColor(t.TextMuted)
+		// TODO(mygo 1.0): .FontSize(t.Rem(.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text(msg).Style(style.FontSize(t.Rem(.7)), style.TextColor(t.TextMuted))
 	}
 }
 
-func statusPill(c *ui.Context, status string, t *ui.Theme, tokens theme.Tokens) {
+func statusPill(status string, t *ui.Theme, tokens theme.Tokens) {
 	label, bg, fg := "缺失", tokens.NeutralBg, tokens.NeutralText
 	switch status {
 	case "raw":
@@ -556,8 +604,11 @@ func statusPill(c *ui.Context, status string, t *ui.Theme, tokens theme.Tokens) 
 	case "excluded":
 		label, bg, fg = "排除", tokens.WarningBg, tokens.WarningText
 	}
-	ui.Row(c).Padding(2, 7).Radius(5).Background(bg).Children(func() {
-		ui.Text(c, label).FontSize(t.Rem(.68)).Bold().TextColor(fg)
+	// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Style(style.Padding(2, 7), style.Radius(5), style.Background(bg)).Children(func() {
+		// TODO(mygo 1.0): .FontSize(t.Rem(.68)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text(label).Style(style.FontSize(t.Rem(.68)), style.FontWeight(style.Bold), style.TextColor(fg))
 	})
 }
 
@@ -569,17 +620,20 @@ func setGridError(g *Grid, err error) {
 	g.State = StateError
 }
 
-func pasteClipboard(c *ui.Context, g *Grid) {
+func pasteClipboard(g *Grid) {
+	c := ui.Current()
 	if err := g.CommitPendingEdit(); err != nil {
 		setGridError(g, err)
 		return
 	}
+	// TODO(mygo 1.0): c.ReadClipboard is gone: c.Clipboard().Text() (Data for other formats)
 	if _, err := g.PasteTSV(c.ReadClipboard()); err != nil {
 		setGridError(g, err)
 	}
 }
 
-func copySelection(c *ui.Context, g *Grid) {
+func copySelection(g *Grid) {
+	c := ui.Current()
 	sel := g.Selection
 	minRow, maxRow := minInt(sel.StartRow, sel.EndRow), maxInt(sel.StartRow, sel.EndRow)
 	minCol, maxCol := minInt(sel.StartColumn, sel.EndColumn), maxInt(sel.StartColumn, sel.EndColumn)

@@ -47,13 +47,13 @@ func TestEcosystemOnboardingFeedbackAndCrashBanner(t *testing.T) {
 		LoadPantryBoxes: func() ([]tools.PantryBox, error) { return nil, nil },
 		SavePantryBoxes: func([]tools.PantryBox) error { return nil },
 	})
-	sh.RenderTabContent = func(c *ui.Context, pane *shell.PaneNode, tab shell.WorkspaceTab) {
-		a.renderVaultTabContent(c, pane, tab)
+	sh.RenderTabContent = func(pane *shell.PaneNode, tab shell.WorkspaceTab) {
+		a.renderVaultTabContent(pane, tab)
 	}
-	sh.RenderPantryContent = func(c *ui.Context) { a.renderStandalonePantry(c) }
-	sh.RenderOverlays = func(c *ui.Context) {
-		a.renderVaultNewExperimentDialog(c)
-		a.renderImportDialog(c)
+	sh.RenderPantryContent = func() { a.renderStandalonePantry() }
+	sh.RenderOverlays = func() {
+		a.renderVaultNewExperimentDialog()
+		a.renderImportDialog()
 	}
 
 	a.refreshVaultTreeAndCalendar()
@@ -68,8 +68,8 @@ func TestEcosystemOnboardingFeedbackAndCrashBanner(t *testing.T) {
 	}
 
 	sh.EnsureTabs()
-	tt := ui.NewTester(func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	tt := ui.NewTester(func() {
+		sh.RenderSplitView()
 	}, 1440, 900)
 	tt.Frame()
 	if !tt.HasText("欢迎使用 AsterLab") || !tt.HasText("体验「CCK-8 细胞活力」完整示范实验") {

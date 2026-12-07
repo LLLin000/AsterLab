@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,9 +26,9 @@ func TestPantryDialogCancelDoesNotPanic(t *testing.T) {
 	w.OpenPantryBox(box.ID, "A1")
 	w.OpenNewPantryDialogInBox(box, "A1")
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Children(func() {
-			View(c, w)
+	tt := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			View(w)
 		})
 	}, 1280, 820)
 

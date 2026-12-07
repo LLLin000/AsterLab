@@ -135,14 +135,14 @@ func TestEmptyState(t *testing.T) {
 	if len(d.Editor.Doc.Nodes) != 0 || len(d.Assays) != 0 {
 		t.Fatalf("empty design received prefilled data: nodes=%d assays=%d", len(d.Editor.Doc.Nodes), len(d.Assays))
 	}
-	tt := ui.NewTester(func(c *ui.Context) { View(c, d) }, 1200, 760)
+	tt := ui.NewTester(func() { View(d) }, 1200, 760)
 	tt.Frame()
 	_ = tt.Image()
 }
 
 func TestScreenshot(t *testing.T) {
 	d := sampleDesigner(t)
-	tt := ui.NewTester(func(c *ui.Context) { View(c, d) }, 1200, 760)
+	tt := ui.NewTester(func() { View(d) }, 1200, 760)
 	tt.Frame()
 	f, err := os.Create("designer.png")
 	if err != nil {
@@ -179,7 +179,7 @@ func (s *persistedDesignService) Close() error { return nil }
 func TestDesignerUIMapSaveReopenCreateRun(t *testing.T) {
 	svc := &persistedDesignService{snapshot: runs.DesignSnapshot{DesignID: "design-1", Revision: 2, Title: "Test"}}
 	d := New("design-1", "Test", 2, svc)
-	tt := ui.NewTester(func(c *ui.Context) { View(c, d) }, 1200, 760)
+	tt := ui.NewTester(func() { View(d) }, 1200, 760)
 	d.Editor.AddNode(workflow.KindFlask, "Flask", workflow.Position{X: 80, Y: 80})
 	tt.Frame()
 	if d.SelectedNode == "" {
@@ -217,7 +217,7 @@ func TestDesignerUIMapSaveReopenCreateRun(t *testing.T) {
 		t.Fatalf("reopened mapping=%+v", got)
 	}
 	reopened.Editor.SelectNode(reopened.Editor.Doc.Nodes[0].ID)
-	tt = ui.NewTester(func(c *ui.Context) { View(c, reopened) }, 1200, 760)
+	tt = ui.NewTester(func() { View(reopened) }, 1200, 760)
 	tt.Frame()
 	f, err := os.Create("designer-mapping-roundtrip.png")
 	if err != nil {
@@ -323,9 +323,10 @@ func TestOnevraDesignerScreenshot(t *testing.T) {
 	d.Touch()
 	for dock, name := range []string{"designer-onevra-canvas.png", "designer-onevra-dock-bottom.png"} {
 		d.InspectorDock = Dock(dock)
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
-			View(c, d)
+			View(d)
 		}, 1100, 820)
 		tt.Frame()
 		f, err := os.Create(name)
@@ -346,7 +347,7 @@ func TestOnevraDesignerScreenshot(t *testing.T) {
 // the canvas shows it.
 func TestToolbarAddsSteps(t *testing.T) {
 	d := New("design-1", "Test Design", 1, &state.FakeDesignService{})
-	tt := ui.NewTester(func(c *ui.Context) { View(c, d) }, 1200, 760)
+	tt := ui.NewTester(func() { View(d) }, 1200, 760)
 	tt.Frame()
 	for _, label := range []string{"新建材料步骤", "新建操作步骤", "新建仪器步骤"} {
 		if err := tt.Click(label); err != nil {
@@ -373,9 +374,10 @@ func TestToolbarAddsSteps(t *testing.T) {
 func TestInspectorPanelControls(t *testing.T) {
 	d := New("design-1", "Test Design", 1, &state.FakeDesignService{})
 	d.Editor.AddNode(workflow.KindFlask, "细胞悬液", workflow.Position{X: 80, Y: 80})
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, d)
+		View(d)
 	}, 1100, 820)
 	tt.Frame()
 	if !d.InspectorOpen || !tt.HasText("步骤属性") {
@@ -559,7 +561,7 @@ func TestCreateRunDialogFlow(t *testing.T) {
 	d := New("design-1", "T", 1, svc)
 	node := d.Editor.AddNode(workflow.KindFlask, "铺板", workflow.Position{X: 80, Y: 80})
 	d.StepAssays[node] = "cck8"
-	tt := ui.NewTester(func(c *ui.Context) { View(c, d) }, 1200, 760)
+	tt := ui.NewTester(func() { View(d) }, 1200, 760)
 	tt.Frame()
 	if err := tt.Click("创建运行"); err != nil {
 		t.Fatal(err)
@@ -584,18 +586,20 @@ func TestInspectorDockedAtWideAndSheetAtNarrow(t *testing.T) {
 	d := New("design-1", "Test Design", 1, &state.FakeDesignService{})
 	d.Editor.AddNode(workflow.KindFlask, "细胞悬液", workflow.Position{X: 80, Y: 80})
 
-	wide := ui.NewTester(func(c *ui.Context) {
+	wide := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, d)
+		View(d)
 	}, 1200, 820)
 	wide.Frame()
 	if !wide.HasText("步骤属性") {
 		t.Fatalf("inspector not docked at 1200px: %q", wide.Texts())
 	}
 
-	narrow := ui.NewTester(func(c *ui.Context) {
+	narrow := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, d)
+		View(d)
 	}, 900, 600)
 	narrow.Frame()
 	if narrow.HasText("步骤属性") {
@@ -613,9 +617,10 @@ func TestCoreWriteErrorOffersRetry(t *testing.T) {
 	d := sampleDesigner(t)
 	d.Error = "permission denied: design root is read-only"
 	d.SaveState = SaveError
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, d)
+		View(d)
 	}, 900, 600)
 	tt.Frame()
 	// UX-P5 / UX-STATE / UX-DONE: preserve the error cause and tell the user how to retry Save.

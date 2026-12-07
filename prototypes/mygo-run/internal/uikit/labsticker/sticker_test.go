@@ -8,9 +8,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/theme"
 )
@@ -121,15 +122,17 @@ func TestRenderLabStickerVisuals(t *testing.T) {
 
 	capturePNG := func(name string, w, h int, dark bool, draw func(c *ui.Context)) {
 		t.Helper()
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			if dark {
 				c.SetTheme(theme.DarkTheme())
 			} else {
 				c.SetTheme(theme.LightTheme())
 			}
 			tok := theme.GetTokens(c.Theme())
-			ui.Box(c).Fill().Background(tok.Canvas).Children(func() {
-				draw(c)
+			// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas)).Children(func() {
+				draw()
 			})
 		}, w, h)
 		tt.SetDark(dark)
@@ -149,8 +152,8 @@ func TestRenderLabStickerVisuals(t *testing.T) {
 	}
 
 	// 1. Complete 12-vessel BioRender-style die-cut sticker specimen sheet
-	capturePNG("comp_16_labsticker_sheet_v3.png", 1280, 740, false, func(c *ui.Context) {
-		RenderStickerCatalogSheet(c)
+	capturePNG("comp_16_labsticker_sheet_v3.png", 1280, 740, false, func() {
+		RenderStickerCatalogSheet()
 	})
 
 	// 2 & 3. Crafted Pantry shelf preview (Light + Dark mode): paired compact cubbies (-80°C & -20°C)
@@ -219,44 +222,59 @@ func TestRenderLabStickerVisuals(t *testing.T) {
 		},
 	}
 
-	renderShelfShowcase := func(c *ui.Context) {
+	renderShelfShowcase := func() {
+		c := ui.Current()
 		t := c.Theme()
 		tok := theme.GetTokens(t)
 		query := ""
 		zones := []string{"全部 (10)", "-80°C (2)", "-20°C (3)", "4°C (5)", "临期提醒 (2)"}
-		ui.Column(c).Fill().Background(tok.Canvas).Padding(t.Space(6)).Gap(t.Space(3)).Children(func() {
+		// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Padding(t.Space(6)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas), s.Padding(t.Space(6)), s.Gap(t.Space(3))).Children(func() {
 			// Header + Action
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-				ui.Column(c).Gap(t.Space(0)).Children(func() {
-					ui.Text(c, "储藏室货架 · 试剂贴纸视图").FontSize(float32(tok.TextPage)*0.84).Bold().TextColor(tok.Text)
-					ui.Text(c, "按温区自然成组陈列，点击任意容器贴纸即可查阅批号、产品网址与已上传说明书 (PDF)。").
-						FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+				// TODO(mygo 1.0): .Gap(t.Space(0)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Column().Style(s.Gap(t.Space(0))).Children(func() {
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextPage) * 0.84) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text("储藏室货架 · 试剂贴纸视图").Style(s.FontSize(float32(tok.TextPage)*0.84), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text("按温区自然成组陈列，点击任意容器贴纸即可查阅批号、产品网址与已上传说明书 (PDF)。").
+						Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 				})
-				ui.Spacer(c)
-				components.Button(c, "导出贴标清单", components.ButtonSecondary)
-				components.Button(c, "+ 新试剂上架", components.ButtonPrimary)
+				ui.Spacer()
+				components.Button("导出贴标清单", components.ButtonSecondary)
+				components.Button("+ 新试剂上架", components.ButtonPrimary)
 			})
 
 			// Top Search & Zone Filter Toolbar
-			ui.Row(c).FillWidth().Wrap().Padding(t.Space(2), t.Space(3)).
-				Radius(float32(tok.PanelRadius)).Background(tok.Surface).Border(1, tok.Border).
-				Shadow(0, 1, 2, 0, tok.Text.Alpha(0.04)).
-				AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-				ui.Box(c).Width(240).Children(func() {
-					components.TextBox(c, &query, components.TextBoxOptions{LeadingIcon: lucide.Search()}).
+			// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Shadow(tok.Text.Alpha(0.04)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Shadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Padding(t.Space(2), t.Space(3)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border), s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: tok.Text.Alpha(0.04)}), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+				ui.Box().Style(s.Width(240)).Children(func() {
+					components.TextBox(&query, components.TextBoxOptions{LeadingIcon: lucide.Search()}).
 						Placeholder("搜索试剂名称、货号或柜层…")
 				})
-				ui.Box(c).Width(1).Height(t.Space(4)).Background(tok.BorderStrong)
+				// TODO(mygo 1.0): .Height(t.Space(4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Background(tok.BorderStrong) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Box().Style(s.Width(1), s.Height(t.Space(4)), s.Background(tok.BorderStrong))
 				for idx, z := range zones {
 					variant := components.ButtonGhost
 					if idx == 0 {
 						variant = components.ButtonToolbar
 					}
-					components.Button(c, z, variant).FontFeatures("tnum")
+					components.Button(z, variant).FontFeatures("tnum")
 				}
 			})
 
-			RenderShelfGrid(c, tiers, ShelfRenderOptions{
+			RenderShelfGrid(tiers, ShelfRenderOptions{
 				SelectedID:  "sybr",
 				OnAddInTier: func(ShelfTier) {},
 			})

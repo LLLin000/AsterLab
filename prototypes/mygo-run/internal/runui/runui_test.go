@@ -32,7 +32,7 @@ func TestSaveCallback(t *testing.T) {
 	var got []Measurement
 	w := NewWorkspace(v, Callbacks{SaveReadout: func(ms []Measurement) { got = ms }})
 	w.Draft.Rows = []DraftRow{{SampleID: "A1", Value: "1.2"}}
-	tt := ui.NewTester(func(c *ui.Context) { View(c, w) }, 1200, 760)
+	tt := ui.NewTester(func() { View(w) }, 1200, 760)
 	tt.Frame()
 	// invoke save directly
 	w.save()
@@ -67,7 +67,7 @@ func TestNarrowLayout(t *testing.T) {
 	w := NewWorkspace(v, Callbacks{})
 	w.Width = 900
 	w.Narrow = true
-	tt := ui.NewTester(func(c *ui.Context) { View(c, w) }, 900, 600)
+	tt := ui.NewTester(func() { View(w) }, 900, 600)
 	tt.Frame()
 	_ = tt.Image()
 }
@@ -76,7 +76,7 @@ func TestScreenshot(t *testing.T) {
 	v := sampleView()
 	w := NewWorkspace(v, Callbacks{})
 	w.State = StateSaved
-	tt := ui.NewTester(func(c *ui.Context) { View(c, w) }, 1200, 760)
+	tt := ui.NewTester(func() { View(w) }, 1200, 760)
 	tt.Frame()
 	f, err := os.Create("runui.png")
 	if err != nil {
@@ -118,9 +118,10 @@ func TestTaskPanelShowsFrozenProtocolReadOnly(t *testing.T) {
 	v.Tasks[1].Instruction = "保持 4°C 并轻柔混匀"
 	v.Tasks[1].Parameters = []FrozenParameter{{Key: "temp", Label: "温度", Value: "4", Unit: "°C"}}
 	w := NewWorkspace(v, Callbacks{})
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		taskPanel(c, w, c.Theme(), theme.GetTokens(c.Theme()))
+		taskPanel(w, c.Theme(), theme.GetTokens(c.Theme()))
 	}, 700, 700)
 	tt.Frame()
 	for _, text := range []string{"协议与参数 · 只读 · 已冻结", "协议版本 protocol-v2", "实验记录 v3 · 方案第 7 版 · 冻结流程 #4", "保持 4°C 并轻柔混匀", "温度 · 4 °C"} {
@@ -137,7 +138,7 @@ func TestRunShortcuts(t *testing.T) {
 		SaveReadout: func(ms []Measurement) { saved = true },
 	})
 	w.Draft.Rows = []DraftRow{{SampleID: "Sample-1", Value: "0.55"}}
-	tt := ui.NewTester(func(c *ui.Context) { View(c, w) }, 1200, 760)
+	tt := ui.NewTester(func() { View(w) }, 1200, 760)
 	tt.Frame()
 
 	// Cmd+N adds a draft row
@@ -172,7 +173,7 @@ func TestScalingAndThemesEvidence(t *testing.T) {
 	// 1. Light and Dark themes at 1200x760
 	for _, dark := range []bool{false, true} {
 		w := NewWorkspace(v, Callbacks{})
-		tt := ui.NewTesterWith(func(c *ui.Context) { View(c, w) }, 1200, 760, ui.TesterOptions{Dark: dark})
+		tt := ui.NewTesterWith(func() { View(w) }, 1200, 760, ui.TesterOptions{Dark: dark})
 		tt.Frame()
 		mode := "light"
 		if dark {
@@ -185,7 +186,7 @@ func TestScalingAndThemesEvidence(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		w := NewWorkspace(v, Callbacks{})
 		w.Width = 900
-		tt := ui.NewTesterWith(func(c *ui.Context) { View(c, w) }, 900, 600, ui.TesterOptions{Dark: dark})
+		tt := ui.NewTesterWith(func() { View(w) }, 900, 600, ui.TesterOptions{Dark: dark})
 		tt.Frame()
 		mode := "light"
 		if dark {
@@ -196,7 +197,7 @@ func TestScalingAndThemesEvidence(t *testing.T) {
 	// 2.5 User dimensions: 1186x753
 	{
 		w := NewWorkspace(v, Callbacks{})
-		tt := ui.NewTester(func(c *ui.Context) { View(c, w) }, 1186, 753)
+		tt := ui.NewTester(func() { View(w) }, 1186, 753)
 		tt.Frame()
 		saveImg("evidence-runui-1186x753.png", tt)
 	}
@@ -204,7 +205,7 @@ func TestScalingAndThemesEvidence(t *testing.T) {
 	// 3. Scaling at 150% and 200%
 	for _, sc := range []float32{1.5, 2.0} {
 		w := NewWorkspace(v, Callbacks{})
-		tt := ui.NewTester(func(c *ui.Context) { View(c, w) }, 1200, 760)
+		tt := ui.NewTester(func() { View(w) }, 1200, 760)
 		tt.SetScale(sc)
 		tt.Frame()
 		scaleName := "150"
@@ -219,7 +220,7 @@ func TestScalingAndThemesEvidence(t *testing.T) {
 		w := NewWorkspace(v, Callbacks{})
 		w.Draft.Rows = []DraftRow{{SampleID: "Invalid-Row", Value: "not-a-number"}}
 		w.save()
-		tt := ui.NewTester(func(c *ui.Context) { View(c, w) }, 1200, 760)
+		tt := ui.NewTester(func() { View(w) }, 1200, 760)
 		tt.Frame()
 		saveImg("evidence-runui-error.png", tt)
 	}
@@ -228,7 +229,7 @@ func TestScalingAndThemesEvidence(t *testing.T) {
 	{
 		w := NewWorkspace(v, Callbacks{})
 		w.State = StateSaved
-		tt := ui.NewTester(func(c *ui.Context) { View(c, w) }, 1200, 760)
+		tt := ui.NewTester(func() { View(w) }, 1200, 760)
 		tt.Frame()
 		saveImg("evidence-runui-saved.png", tt)
 	}
@@ -249,7 +250,7 @@ func TestReviewViewSummarizesRecordedCells(t *testing.T) {
 		{Row: 0, Column: 0, SampleID: "S1", Group: "Control", Field: "OD450", Value: &v1, Status: "raw"},
 		{Row: 0, Column: 0, SampleID: "S1", Group: "Control", Field: "OD450", Value: &v2, Status: "raw"},
 	}
-	tt := ui.NewTester(func(c *ui.Context) { View(c, w) }, 1200, 760)
+	tt := ui.NewTester(func() { View(w) }, 1200, 760)
 	tt.Frame()
 	if err := tt.Click("汇总"); err != nil {
 		t.Fatal(err)
@@ -293,9 +294,10 @@ func TestNotebookViewRendersStoredTimeline(t *testing.T) {
 			{ID: "evt-legacy", EventType: "observation", Content: "边缘气泡"},
 		},
 	})
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, w)
+		View(w)
 	}, 1200, 760)
 	tt.Frame()
 	if err := tt.Click("运行日志"); err != nil {
@@ -360,9 +362,10 @@ func TestTaskChecksPersistAndBlockCompletion(t *testing.T) {
 		SaveChecks:   func(taskKey string, checks []CheckAck) { saved = checks },
 		CompleteTask: func(taskKey string, checks []CheckAck) { completed = checks },
 	})
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, w)
+		View(w)
 	}, 1200, 760)
 	tt.Frame()
 	if !tt.HasText("空白孔已确认") {

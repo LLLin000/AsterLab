@@ -1,8 +1,7 @@
 package shell
 
 import (
-	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
@@ -122,17 +121,17 @@ func (s *Shell) ensureCommandRegistry() *kit.CommandRegistry {
 		{
 			ID: "theme.preset.paper", Title: "切换配色：纯净白纸 (默认)", Subtitle: "100% 纯净白纸底搭配冷灰层次",
 			Category: "外观",
-			Run: func() { s.ThemePreset = theme.PresetPaper; s.notifySettingsChanged(); s.Invalidate() },
+			Run:      func() { s.ThemePreset = theme.PresetPaper; s.notifySettingsChanged(); s.Invalidate() },
 		},
 		{
 			ID: "theme.preset.zinc", Title: "切换配色：冷银极简 (Cool Zinc)", Subtitle: "中性冷灰底配纯白卡片",
 			Category: "外观",
-			Run: func() { s.ThemePreset = theme.PresetZinc; s.notifySettingsChanged(); s.Invalidate() },
+			Run:      func() { s.ThemePreset = theme.PresetZinc; s.notifySettingsChanged(); s.Invalidate() },
 		},
 		{
 			ID: "theme.preset.warm", Title: "切换配色：经典暖润实验纸 (Warm Paper)", Subtitle: "温润米白护眼纸面 (#f7f6f3)",
 			Category: "外观",
-			Run: func() { s.ThemePreset = theme.PresetWarm; s.notifySettingsChanged(); s.Invalidate() },
+			Run:      func() { s.ThemePreset = theme.PresetWarm; s.notifySettingsChanged(); s.Invalidate() },
 		},
 	}
 	for _, sp := range specs {
@@ -141,7 +140,7 @@ func (s *Shell) ensureCommandRegistry() *kit.CommandRegistry {
 	return s.Commands
 }
 
-func (s *Shell) registerShellOverlays(c *ui.Context) {
+func (s *Shell) registerShellOverlays() {
 	if s == nil {
 		return
 	}

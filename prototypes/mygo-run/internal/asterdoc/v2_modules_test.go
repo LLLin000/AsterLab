@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/theme"
@@ -139,10 +140,11 @@ func TestStepBlockComposerRendersAndInsertsGenericModules(t *testing.T) {
 			insertedKind = textValue(blk, "kind")
 		},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		ui.Scroll(c).Fill().Children(func() {
-			StepBlockComposer(v, c, step)
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			StepBlockComposer(v, step)
 		})
 	}, 1100, 1400)
 	tt.Frame()

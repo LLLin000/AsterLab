@@ -4,18 +4,21 @@ import (
 	"fmt"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/components/gesture"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/uikit/workflownode"
 )
 
-func (e *Editor) View(c *ui.Context) {
+func (e *Editor) View() {
+	c := ui.Current()
 	t := c.Theme()
 
 	if !e.ExternalWrites {
+		// TODO(mygo 1.0): c.OnShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown; for the keys while the focus is inside an element, el.OnShortcut(mods, key, fn)
 		c.OnShortcut(0, ui.KeyDelete, func() { e.DeleteSelected() })
 	}
 	c.OnShortcut(ui.Shift, ui.KeyLeft, func() { e.PanX += 32 })
@@ -31,16 +34,17 @@ func (e *Editor) View(c *ui.Context) {
 		c.OnShortcut(ui.Cmd, ui.KeyY, func() { e.Redo() })
 	}
 
-	ui.Box(c).Fill().Background(t.Background).Children(func() {
-		canvas(c, e, t)
+	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
+		canvas(e, t)
 	})
 }
 
 // canvas draws the workflow surface: a dot grid, the edges between steps, and
 // one card per step. Steps keep their business order, never their position.
-func canvas(c *ui.Context, e *Editor, t *ui.Theme) {
+func canvas(e *Editor, t *ui.Theme) {
+	c := ui.Current()
 	z := e.zoomOr1()
-	root := ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+	root := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
 		dot := t.Text.Alpha(.14)
 		step := float32(20) * z
 		startX := float32(math.Mod(float64(e.PanX*z), float64(step)))
@@ -108,17 +112,18 @@ func canvas(c *ui.Context, e *Editor, t *ui.Theme) {
 			for _, px := range []float32{x, x + nodeW} {
 				port := ui.Rect{X: px - 3.5*z, Y: y - 3.5*z, W: 7 * z, H: 7 * z}
 				p.Fill(port, t.Surface, 3.5*z)
-				p.Stroke(port, t.Border, 3.5*z, z)
+				p.Border(port, t.Border, z, 3.5*z)
 			}
 		}
 	}).Children(func() {
 		if len(e.Doc.Nodes) == 0 {
-			emptyState(c, t)
+			emptyState(t)
 		}
 
 		nodeW := workflownode.CardWidth * z
 		nodeH := workflownode.CardHeight * z
 		hovered := ""
+		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for i := range e.Doc.Nodes {
 			n := &e.Doc.Nodes[i]
 			off := ui.Point{X: (n.Pos.X + e.PanX) * z, Y: (n.Pos.Y + e.PanY) * z}
@@ -135,20 +140,24 @@ func canvas(c *ui.Context, e *Editor, t *ui.Theme) {
 			}
 			props := adaptWorkflowNode(*n, order, state)
 			nodeID := n.ID
-			nodeElement := ui.Box(c).Absolute().Left(off.X).Top(off.Y).Size(nodeW, nodeH).
+			// TODO(mygo 1.0): .Left(off.X) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Top(off.Y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			nodeElement := ui.Box().Style(s.Position(s.Absolute), s.Left(off.X), s.Top(off.Y)).Size(nodeW, nodeH).
 				Children(func() {
-					workflownode.View(c, props, z, func() { e.activateNode(nodeID, c.Modifiers()) })
+					workflownode.View(props, z, func() { e.activateNode(nodeID, c.Modifiers()) })
 				})
 			if !e.ReadOnly {
 				nodeElement = nodeElement.Draggable(&off, ui.DraggableOptions{})
 			}
 			nodeElement = nodeElement.Key(nodeID)
+			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 			if nodeElement.Hovered() {
 				hovered = nodeID
 			}
 
 			pos := Position{X: off.X/z - e.PanX, Y: off.Y/z - e.PanY}
 			if pos != n.Pos || e.MovingNode == nodeID {
+				// TODO(mygo 1.0): Dragging() is gone: use .OnDragging(func(bool) { … })
 				e.dragNode(nodeID, pos, nodeElement.Dragging())
 			}
 		}
@@ -163,9 +172,9 @@ func canvas(c *ui.Context, e *Editor, t *ui.Theme) {
 		h := abs32(e.MarqueeCurrentY - e.MarqueeStartY)
 		rect := ui.Rect{X: x0, Y: y0, W: w, H: h}
 		p.Fill(rect, t.Accent.Alpha(.12), 0)
-		p.Stroke(rect, t.Accent, 1, 0)
+		p.Border(rect, t.Accent, 0, 1)
 	})
-	e.Navigation.Handle(c, root, func(event gesture.Event) {
+	e.Navigation.Handle(root, func(event gesture.Event) {
 		z := e.zoomOr1()
 		switch event.Kind {
 		case gesture.Pan:
@@ -193,13 +202,14 @@ func canvas(c *ui.Context, e *Editor, t *ui.Theme) {
 }
 
 // emptyState explains the canvas without inventing a design.
-func emptyState(c *ui.Context, t *ui.Theme) {
-	ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Center().Children(func() {
-		ui.Column(c).Width(360).AlignItems(ui.Center).Gap(t.Space(1)).Children(func() {
-			components.Icon(c, lucide.Workflow).Size(t.Space(7), t.Space(7)).TextColor(t.TextMuted)
-			components.Text(c, "空白工作流").FontWeight(600)
-			components.Text(c, "从上方添加材料、操作或仪器节点，再用连线表达步骤顺序。").
-				TextColor(t.TextMuted).FontSize(t.Rem(.85)).TextAlign(ui.Center).FillWidth()
+func emptyState(t *ui.Theme) {
+	ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(s.Width(360), s.Align(s.Center), s.Gap(t.Space(1))).Children(func() {
+			components.Icon(lucide.Workflow).Size(t.Space(7), t.Space(7)).TextColor(t.TextMuted)
+			components.Text("空白工作流").FontWeight(600)
+			components.Text("从上方添加材料、操作或仪器节点，再用连线表达步骤顺序。").
+				TextColor(t.TextMuted).FontSize(t.Rem(.85)).TextAlign(s.Center).FillWidth()
 		})
 	})
 }
@@ -231,6 +241,7 @@ func (e *Editor) handleMarqueeInput(event ui.InputEvent) bool {
 	if event.Button != 0 {
 		return false
 	}
+	// TODO(mygo 1.0): this ui.InputKind is gone: use OnPointer (ui.PointerEvent), OnPointerMove, OnKey (ui.KeyEvent), OnScroll, OnPinch and OnTouch
 	switch event.Kind {
 	case ui.InputPointerDown:
 		if e.ConnectMode {

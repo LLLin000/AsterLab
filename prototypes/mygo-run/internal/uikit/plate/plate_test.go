@@ -20,7 +20,7 @@ func TestTwelveWellGeometry(t *testing.T) {
 		t.Fatalf("12-well geometry = %v, want %v", got, want)
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) { View(c, Props{Rows: 3, Cols: 4}) }, 320, 240)
+	tester := ui.NewTester(func() { View(Props{Rows: 3, Cols: 4}) }, 320, 240)
 	tester.Frame()
 	if !tester.HasText("0 / 12 孔已分配 · 悬停查看分组与样本明细") {
 		t.Fatalf("12-well plate not rendered: %q", tester.Texts())
@@ -49,8 +49,8 @@ func TestPlateGeometriesAndWellSelectionRoundTrip(t *testing.T) {
 			if len(ids) != format.format {
 				t.Fatalf("geometry generated %d wells, want %d", len(ids), format.format)
 			}
-			tester := ui.NewTester(func(c *ui.Context) {
-				View(c, Props{Rows: format.rows, Cols: format.cols})
+			tester := ui.NewTester(func() {
+				View(Props{Rows: format.rows, Cols: format.cols})
 			}, 900, 600)
 			tester.Frame()
 			if !tester.HasText(fmt.Sprintf("0 / %d 孔已分配 · 悬停查看分组与样本明细", format.format)) {
@@ -95,8 +95,8 @@ func TestAdaptiveMetricsAndInteractiveSelection(t *testing.T) {
 
 	var gotSelected []string
 	st := &InteractionState{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, Props{
+	tt := ui.NewTester(func() {
+		View(Props{
 			Rows: 3, Cols: 4, Interactive: true,
 			SelectedIDs: gotSelected,
 			OnSelect: func(ids []string) {
@@ -124,8 +124,8 @@ func TestPlateHideLegendAndInteractiveHideFooter(t *testing.T) {
 	idxMap := map[string]int{"g_ctrl": 0, "g_treat": 1}
 	lblMap := map[string]string{"g_ctrl": "Control", "g_treat": "Treatment"}
 	st := &InteractionState{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, Props{
+	tt := ui.NewTester(func() {
+		View(Props{
 			Rows: 4, Cols: 6, Topology: "dish", Interactive: true,
 			Wells: wells, ColorBy: "group", GroupIndex: idxMap, GroupLabels: lblMap,
 			HideFooter: true, HideLegend: true, State: st,

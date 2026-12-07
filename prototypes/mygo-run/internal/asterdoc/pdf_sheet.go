@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/jung-kurt/gofpdf"
 	_ "golang.org/x/image/tiff"
@@ -1186,11 +1187,13 @@ func rasterizeFigureSVGToPNG(svgRaw string, annotations []svgTextLabel) []byte {
 		drawH = 380
 		drawW = int(math.Round(float64(drawH) * vbW / vbH))
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
-		ui.Box(c).Fill().Background(tok.Surface).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			ui.Box(c).Size(float32(drawW-16), float32(drawH-16)).DrawOver(func(p *ui.Painter, r ui.Rect) {
+		// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Surface), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			ui.Box().Size(float32(drawW-16), float32(drawH-16)).DrawOver(func(p *ui.Painter, r ui.Rect) {
 				sx := float64(r.W) / vbW
 				sy := float64(r.H) / vbH
 				for _, lbl := range allLabels {
@@ -1212,7 +1215,7 @@ func rasterizeFigureSVGToPNG(svgRaw string, annotations []svgTextLabel) []byte {
 					p.Text(px, py-fsize*0.35, lbl.Text, fsize, tok.Text)
 				}
 			}).Children(func() {
-				ui.Image(c, parsedSVG).Size(float32(drawW-16), float32(drawH-16))
+				ui.Image(parsedSVG).Size(float32(drawW-16), float32(drawH-16))
 			})
 		})
 	}, drawW, drawH)

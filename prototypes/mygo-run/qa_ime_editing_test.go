@@ -83,8 +83,8 @@ func TestQA2_IMEAndCJKLiveEditingRobustness(t *testing.T) {
 
 	a, sh := newWiredFSMTestApp(t, vaultRoot)
 	sh.OpenFileInPane(sh.ActivePaneID, rel, "中文输入测试", shell.ModeEdit, false)
-	st := ui.NewTester(func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	st := ui.NewTester(func() {
+		sh.RenderSplitView()
 	}, 1280, 800)
 	assertBoundedFrame(t, st, "ime-open-blank")
 

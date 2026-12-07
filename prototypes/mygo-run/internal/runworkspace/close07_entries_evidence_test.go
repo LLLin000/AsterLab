@@ -58,7 +58,7 @@ func TestClose07EntriesEvidence(t *testing.T) {
 			return runs.ExecuteCommandResult{}, nil
 		},
 		CaptureWells: func(taskKey string) ([]string, int) { return nil, 0 },
-		Recording: func(c *ui.Context, task *RunTaskViewModel) {
+		Recording: func(task *RunTaskViewModel) {
 			// The host only builds grids for measurement tasks; the
 			// procedure step has no recording grid, like production.
 			if task == nil || task.TaskKey != "t-read" {
@@ -72,16 +72,17 @@ func TestClose07EntriesEvidence(t *testing.T) {
 			}, nil)
 			rv := &RecordingView{Kind: ViewTable, Grid: grid, Task: task,
 				OnSaveBatch: func([]resultgrid.Cell) {}}
-			rv.Render(c)
+			rv.Render()
 		},
 	})
 
 	save := func(name, selected string, w, h int, dark, narrow bool) *ui.Tester {
 		s.Selected = selected
 		s.Narrow = narrow
-		tt := ui.NewTesterWith(func(c *ui.Context) {
+		tt := ui.NewTesterWith(func() {
+			c := ui.Current()
 			c.SetTheme(theme.Palette(dark))
-			View(c, s)
+			View(s)
 		}, w, h, ui.TesterOptions{Dark: dark})
 		tt.Frame()
 		f, err := os.Create(filepath.Join(outDir, name))
@@ -134,4 +135,3 @@ func TestClose07EntriesEvidence(t *testing.T) {
 	}
 	save("entries-procedure-900x600-dark.png", "t-spin", 900, 600, true, true)
 }
-

@@ -34,21 +34,22 @@ func TestLB02Evidence(t *testing.T) {
 	save := func(name string, w, h int, dark bool, mutate func(*State), table bool) {
 		s := buildTestState()
 		s.Callbacks.Complete = func(string, []CheckAckView) error { return nil }
-		s.Callbacks.Recording = func(c *ui.Context, task *RunTaskViewModel) {
+		s.Callbacks.Recording = func(task *RunTaskViewModel) {
 			rv := &RecordingView{Kind: ViewPlate, Grid: grid, Task: task}
 			if table {
 				// The narrow shot uses the table projection so the recording
 				// shows a populated record instead of an empty plate.
 				rv = &RecordingView{Kind: ViewTable, Task: task}
 			}
-			rv.Render(c)
+			rv.Render()
 		}
 		if mutate != nil {
 			mutate(s)
 		}
-		tt := ui.NewTesterWith(func(c *ui.Context) {
+		tt := ui.NewTesterWith(func() {
+			c := ui.Current()
 			c.SetTheme(theme.Palette(dark))
-			View(c, s)
+			View(s)
 		}, w, h, ui.TesterOptions{Dark: dark})
 		tt.Frame()
 		f, err := os.Create(filepath.Join(outDir, name))

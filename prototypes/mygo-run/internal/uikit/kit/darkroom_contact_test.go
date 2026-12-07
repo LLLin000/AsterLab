@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/theme"
@@ -12,14 +13,19 @@ import (
 func TestElevationDarkSpecularRimAndNoLiquidGlass(t *testing.T) {
 	for _, glass := range []bool{true, false} {
 		tok := theme.TokensFor(theme.PresetPaper, true, glass)
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			c.SetTheme(theme.DarkTheme())
-			ui.Column(c).Fill().Padding(float32(tok.Spacing12)).Gap(float32(tok.Spacing8)).Children(func() {
+			// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(tok.Spacing12)), s.Gap(float32(tok.Spacing8))).Children(func() {
+				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				for _, lvl := range []Elevation{ElevationCard, ElevationFloating, ElevationModal} {
-					box := ui.Box(c).Size(120, 48)
+					box := ui.Box().Size(120, 48)
 					ApplyElevation(box, tok, lvl)
 					box.Children(func() {
-						ui.Text(c, "elev").TextColor(tok.Text)
+						// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text("elev").Style(s.TextColor(tok.Text))
 					})
 				}
 			})
@@ -42,11 +48,12 @@ func TestDarkroomLightboxChromeZoomAndSwipeDismiss(t *testing.T) {
 	st := DarkroomLightboxState{Zoom: 1.0}
 	actionFired := false
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
-		ui.Box(c).Fill().Children(func() {
-			DarkroomLightbox(c, tok, &open, &st, DarkroomLightboxProps{
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			DarkroomLightbox(tok, &open, &st, DarkroomLightboxProps{
 				Key:         "test-lb",
 				Title:       "HUVEC 共定位成像",
 				FormatBadge: "DNG",
@@ -142,10 +149,11 @@ func TestContactSheetGridBatchesBadgesSelectionAndDarkroom(t *testing.T) {
 	for _, darkroom := range []bool{true, false} {
 		clickedID = ""
 		batchActionFired = false
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
 			tok := theme.GetTokens(c.Theme())
-			ContactSheetGrid(c, tok, batches, ContactSheetOptions{
+			ContactSheetGrid(tok, batches, ContactSheetOptions{
 				Darkroom:    darkroom,
 				SelectedIDs: selected,
 				SelectionOn: true,

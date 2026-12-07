@@ -155,9 +155,10 @@ rows:
 		},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		v.Render(c)
+		v.Render()
 	}, 960, 640)
 
 	tt.Frame()

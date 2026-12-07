@@ -9,15 +9,17 @@ import (
 
 func TestMotionTokensAndHelpersRenderCleanly(t *testing.T) {
 	nudgeSeq := 0
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(LightPalette())
-		box := ui.Column(c).Key("root").Transition(AccordionTransition())
+		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+		box := ui.Column().Key("root").Transition(AccordionTransition())
 		box.Children(func() {
-			btn := ui.ButtonBase(c).Key("btn").Label("点按")
+			btn := ui.ButtonBase().Key("btn").Label("点按")
 			ApplyTactilePress(btn)
 			ApplyNudge(btn, nudgeSeq)
 			btn.Children(func() {
-				ui.Text(c, "14:59").ContentTransition(NumericRoll(true))
+				ui.Text("14:59").ContentTransition(NumericRoll(true))
 			})
 		})
 	}, 400, 300)
@@ -30,14 +32,16 @@ func TestMobileMotionTokensAndTransitions(t *testing.T) {
 	if MotionDrawer.Spring.Duration == 0 || MotionPagePush.Spring.Duration == 0 || !MotionEffect.NonMotion {
 		t.Fatalf("expected mobile motion tokens initialized properly")
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(DarkPalette())
-		ui.Box(c).Key("page").Transition(MobilePagePushTransition())
-		ui.Box(c).Key("scrim").Transition(MobileOverlayFadeTransition())
-		ui.Box(c).Key("tabs").Transition(MobileTabOverviewTransition())
-		ui.Box(c).Key("acc").Transition(MobileInlineAccordionTransition())
-		ui.Box(c).Key("comp").Transition(MobileComposerCardTransition())
-		ui.Box(c).Key("dock").Transition(MobileDockCrossfadeTransition())
+		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+		ui.Box().Key("page").Transition(MobilePagePushTransition())
+		ui.Box().Key("scrim").Transition(MobileOverlayFadeTransition())
+		ui.Box().Key("tabs").Transition(MobileTabOverviewTransition())
+		ui.Box().Key("acc").Transition(MobileInlineAccordionTransition())
+		ui.Box().Key("comp").Transition(MobileComposerCardTransition())
+		ui.Box().Key("dock").Transition(MobileDockCrossfadeTransition())
 	}, 402, 874)
 	tt.Frame()
 
@@ -93,15 +97,17 @@ func TestSpatialEmergenceMotionGrammarAndReduceMotion(t *testing.T) {
 		t.Fatalf("ContactSheetCardTransition unexpected: %+v", cs.Enter)
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(DarkPalette())
-		bg := ui.Box(c).Key("bg")
+		bg := ui.Box().Key("bg")
 		ApplySheetBackdropDepth(bg, true)
-		ui.Box(c).Key("qp").Transition(qp)
-		ui.Box(c).Key("ap").Transition(ap)
-		ui.Box(c).Key("md").Transition(md)
-		ui.Box(c).Key("lb").Transition(lb)
-		ui.Box(c).Key("cs").Transition(cs)
+		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+		ui.Box().Key("qp").Transition(qp)
+		ui.Box().Key("ap").Transition(ap)
+		ui.Box().Key("md").Transition(md)
+		ui.Box().Key("lb").Transition(lb)
+		ui.Box().Key("cs").Transition(cs)
 	}, 402, 874)
 	tt.Frame()
 
@@ -119,6 +125,7 @@ func TestSpatialEmergenceMotionGrammarAndReduceMotion(t *testing.T) {
 		}
 	}
 
+	// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 	for name, tr := range map[string]ui.ElementTransition{
 		"QuickPaletteTransition":     QuickPaletteTransition(),
 		"AnchoredPopoverTransition":  AnchoredPopoverTransition(),
@@ -144,26 +151,27 @@ func TestTopinspoCraftAndParallaxHelpers(t *testing.T) {
 
 	childOpen := false
 	renderWithTokens := func(tok Tokens) *ui.Tester {
-		return ui.NewTester(func(c *ui.Context) {
+		return ui.NewTester(func() {
+			c := ui.Current()
 			if tok.Dark {
 				c.SetTheme(DarkPalette())
 			} else {
 				c.SetTheme(LightPalette())
 			}
-			canvas := ui.Column(c).Key("canvas")
+			canvas := ui.Column().Key("canvas")
 			ApplyParentParallaxRecede(canvas, childOpen)
 			canvas.Children(func() {
-				ApplyTopLitBorder(ui.Box(c).Key("toplit"), tok, 1)
-				ApplyTopLitBorder(ui.Box(c).Key("toplit-zero"), tok, 0)
-				ApplyRecessedWell(ui.Box(c).Key("well"), tok)
-				ApplyEdgeFadeX(ui.Box(c).Key("fadex-both"), tok, true, true)
-				ApplyEdgeFadeX(ui.Box(c).Key("fadex-left"), tok, true, false)
-				ApplyEdgeFadeX(ui.Box(c).Key("fadex-right"), tok, false, true)
-				ApplyEdgeFadeX(ui.Box(c).Key("fadex-none"), tok, false, false)
-				ApplyEdgeFadeY(ui.Box(c).Key("fadey-both"), tok, true, true)
-				ApplyEdgeFadeY(ui.Box(c).Key("fadey-top"), tok, true, false)
-				ApplyEdgeFadeY(ui.Box(c).Key("fadey-bottom"), tok, false, true)
-				ApplyEdgeFadeY(ui.Box(c).Key("fadey-none"), tok, false, false)
+				ApplyTopLitBorder(ui.Box().Key("toplit"), tok, 1)
+				ApplyTopLitBorder(ui.Box().Key("toplit-zero"), tok, 0)
+				ApplyRecessedWell(ui.Box().Key("well"), tok)
+				ApplyEdgeFadeX(ui.Box().Key("fadex-both"), tok, true, true)
+				ApplyEdgeFadeX(ui.Box().Key("fadex-left"), tok, true, false)
+				ApplyEdgeFadeX(ui.Box().Key("fadex-right"), tok, false, true)
+				ApplyEdgeFadeX(ui.Box().Key("fadex-none"), tok, false, false)
+				ApplyEdgeFadeY(ui.Box().Key("fadey-both"), tok, true, true)
+				ApplyEdgeFadeY(ui.Box().Key("fadey-top"), tok, true, false)
+				ApplyEdgeFadeY(ui.Box().Key("fadey-bottom"), tok, false, true)
+				ApplyEdgeFadeY(ui.Box().Key("fadey-none"), tok, false, false)
 			})
 		}, 480, 360)
 	}

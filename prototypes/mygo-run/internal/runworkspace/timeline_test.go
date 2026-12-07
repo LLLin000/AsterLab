@@ -35,7 +35,7 @@ func timelineTestState() *State {
 	task := &RunTaskViewModel{TaskKey: "task-1", StepTitle: "培养步骤", Status: TaskStatusPending}
 	vm := &RunWorkspaceViewModel{
 		TaskByKey: map[string]*RunTaskViewModel{"task-1": task},
-		Steps: []*RunTaskViewModel{task},
+		Steps:     []*RunTaskViewModel{task},
 	}
 	task.Events = []EventViewModel{
 		{ID: "check-failed", Type: "check", Content: "首次检查失败", TaskKey: task.TaskKey,
@@ -84,9 +84,10 @@ func TestTimelineTabRendersCoreFactsAtSupportedLayouts(t *testing.T) {
 				themeForTest = theme.DarkTheme()
 			}
 			t.Run(fmt.Sprintf("%s-%dx%d", themeName, size[0], size[1]), func(t *testing.T) {
-				tt := ui.NewTester(func(c *ui.Context) {
+				tt := ui.NewTester(func() {
+					c := ui.Current()
 					c.SetTheme(themeForTest)
-					View(c, s)
+					View(s)
 				}, size[0], size[1])
 				tt.Frame()
 				for _, text := range []string{"时间线", "已确认", "失败", "重试", "已完成", "测量", "偏差",

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 
@@ -95,14 +96,14 @@ func TestObsidianVaultInteractiveExperienceAndVisualCatalog(t *testing.T) {
 			},
 		}),
 	}
-	sh.RenderTabContent = func(c *ui.Context, pane *shell.PaneNode, tab shell.WorkspaceTab) {
-		a.renderVaultTabContent(c, pane, tab)
+	sh.RenderTabContent = func(pane *shell.PaneNode, tab shell.WorkspaceTab) {
+		a.renderVaultTabContent(pane, tab)
 	}
-	sh.RenderPantryContent = func(c *ui.Context) {
-		a.renderStandalonePantry(c)
+	sh.RenderPantryContent = func() {
+		a.renderStandalonePantry()
 	}
-	sh.RenderOverlays = func(c *ui.Context) {
-		a.renderVaultNewExperimentDialog(c)
+	sh.RenderOverlays = func() {
+		a.renderVaultNewExperimentDialog()
 	}
 	a.refreshVaultTreeAndCalendar()
 
@@ -112,8 +113,8 @@ func TestObsidianVaultInteractiveExperienceAndVisualCatalog(t *testing.T) {
 	sh.SplitPaneWithTab(sh.ActivePaneID, shell.WorkspaceTab{
 		Kind: shell.TabFile, Title: expHuvec.Title, FilePath: expHuvec.RelPath, Mode: shell.ModeRead,
 	}, "right")
-	renderVisualPNG(t, outDir, "workbench_obsidian_split_drawer_dark.png", 1440, 900, true, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNG(t, outDir, "workbench_obsidian_split_drawer_dark.png", 1440, 900, true, func() {
+		sh.RenderSplitView()
 	})
 
 	// 2. Capture UnifiedLive Edit, Read, and Source modes + test real interactive clicks on Timer/Pantry/Calendar!
@@ -129,8 +130,8 @@ func TestObsidianVaultInteractiveExperienceAndVisualCatalog(t *testing.T) {
 		tab := shell.WorkspaceTab{
 			ID: "tab-live", Kind: shell.TabFile, Title: expRich.Title, FilePath: expRich.RelPath, Mode: tc.mode,
 		}
-		renderVisualPNG(t, outDir, tc.name, 1360, 900, false, func(c *ui.Context) {
-			a.renderVaultTabContent(c, singlePane, tab)
+		renderVisualPNG(t, outDir, tc.name, 1360, 900, false, func() {
+			a.renderVaultTabContent(singlePane, tab)
 		})
 	}
 
@@ -138,9 +139,10 @@ func TestObsidianVaultInteractiveExperienceAndVisualCatalog(t *testing.T) {
 	readTab := shell.WorkspaceTab{
 		ID: "tab-read-int", Kind: shell.TabFile, Title: expRich.Title, FilePath: expRich.RelPath, Mode: shell.ModeRead,
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		a.renderVaultTabContent(c, singlePane, readTab)
+		a.renderVaultTabContent(singlePane, readTab)
 	}, 1360, 900)
 	tt.Frame()
 	if err := tt.Click("启动计时"); err != nil {
@@ -185,10 +187,12 @@ func TestObsidianVaultInteractiveExperienceAndVisualCatalog(t *testing.T) {
 					_ = ldDoc.ApplyEdit(next)
 				},
 			}
-			renderVisualPNGSteps(t, outDir, "plate_layers_serial_bar_light.png", 1120, 740, false, func(c *ui.Context) {
+			renderVisualPNGSteps(t, outDir, "plate_layers_serial_bar_light.png", 1120, 740, false, func() {
+				c := ui.Current()
 				tok := theme.GetTokens(c.Theme())
-				ui.Box(c).Fill().Padding(float32(tok.Spacing16)).Children(func() {
-					plView.RenderModule(c, "plate", 1, plBlock)
+				// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(tok.Spacing16))).Children(func() {
+					plView.RenderModule("plate", 1, plBlock)
 				})
 			}, func(pt *ui.Tester) {
 				_ = pt.Click("浓度梯度")
@@ -204,17 +208,17 @@ func TestObsidianVaultInteractiveExperienceAndVisualCatalog(t *testing.T) {
 	}
 
 	// 4. Standalone Pantry Shelf (no 4-tool clutter)
-	renderVisualPNG(t, outDir, "tools_pantry_standalone_light.png", 1360, 880, false, func(c *ui.Context) {
-		a.renderStandalonePantry(c)
+	renderVisualPNG(t, outDir, "tools_pantry_standalone_light.png", 1360, 880, false, func() {
+		a.renderStandalonePantry()
 	})
 
 	// 5. New Vault Experiment Dialog + empty title Nudge interactive test
 	a.openNewExperimentDialog(proj1, "2026-11-20")
 	a.newExpTitle = "L929 毒性筛选复测"
-	renderVisualPNGSteps(t, outDir, "vault_new_exp_dialog_light.png", 1080, 680, false, func(c *ui.Context) {
-		ui.Box(c).Fill().Children(func() {
-			sh.RenderSplitView(c)
-			a.renderVaultNewExperimentDialog(c)
+	renderVisualPNGSteps(t, outDir, "vault_new_exp_dialog_light.png", 1080, 680, false, func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			sh.RenderSplitView()
+			a.renderVaultNewExperimentDialog()
 		})
 	}, func(dt *ui.Tester) {
 		dt.Frame()
@@ -287,14 +291,14 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 			LoadPantryBoxes: func() ([]tools.PantryBox, error) { return nil, nil },
 		}),
 	}
-	sh.RenderTabContent = func(c *ui.Context, pane *shell.PaneNode, tab shell.WorkspaceTab) {
-		a.renderVaultTabContent(c, pane, tab)
+	sh.RenderTabContent = func(pane *shell.PaneNode, tab shell.WorkspaceTab) {
+		a.renderVaultTabContent(pane, tab)
 	}
-	sh.RenderPantryContent = func(c *ui.Context) {
-		a.renderStandalonePantry(c)
+	sh.RenderPantryContent = func() {
+		a.renderStandalonePantry()
 	}
-	sh.RenderOverlays = func(c *ui.Context) {
-		a.renderVaultNewExperimentDialog(c)
+	sh.RenderOverlays = func() {
+		a.renderVaultNewExperimentDialog()
 	}
 	sh.OnSettingsChanged = func() { a.saveVaultSettingsFromShell() }
 	sh.OnGlobalSearch = func(query string) []vault.SearchHit {
@@ -316,8 +320,8 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 	// 1. Obsidian Settings Center (Appearance Light + Hotkeys Dark + Vault File Recovery Dark)
 	sh.VaultSettingsOpen = true
 	sh.SettingsView = components.SettingsState{Category: "appearance"}
-	renderVisualPNGSteps(t, outDir, "vault_settings_appearance_light.png", 1080, 680, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "vault_settings_appearance_light.png", 1080, 680, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(220 * time.Millisecond)
@@ -327,8 +331,8 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 		}
 	})
 	sh.SettingsView = components.SettingsState{Category: "hotkeys"}
-	renderVisualPNGSteps(t, outDir, "vault_settings_hotkeys_dark.png", 1080, 680, true, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "vault_settings_hotkeys_dark.png", 1080, 680, true, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(220 * time.Millisecond)
@@ -338,8 +342,8 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 		}
 	})
 	sh.SettingsView = components.SettingsState{Category: "vault", Query: "恢复"}
-	renderVisualPNGSteps(t, outDir, "vault_settings_recovery_dark.png", 1080, 680, true, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "vault_settings_recovery_dark.png", 1080, 680, true, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(220 * time.Millisecond)
@@ -354,8 +358,8 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 	// 1b. Global Full-Text Search Modal (Ctrl+Shift+F) + Right Drawer Links & Diagnostics + AsterCore Summary
 	sh.GlobalSearchOpen = true
 	sh.GlobalSearchQuery = "CCK-8"
-	renderVisualPNGSteps(t, outDir, "workbench_global_search_dark.png", 1280, 800, true, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "workbench_global_search_dark.png", 1280, 800, true, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(220 * time.Millisecond)
@@ -367,8 +371,8 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 	sh.GlobalSearchOpen = false
 
 	sh.SetRightDrawer(true, 2)
-	renderVisualPNGSteps(t, outDir, "companion_drawer_links_diagnostics_light.png", 1360, 880, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "companion_drawer_links_diagnostics_light.png", 1360, 880, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		if err := st.Click("关联与诊断"); err != nil {
@@ -395,8 +399,8 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 		a.pendingFindQuery = map[string]string{}
 	}
 	a.pendingFindQuery[expAnalysis.RelPath] = "OD450"
-	renderVisualPNGSteps(t, outDir, "unified_live_analysis_summary_light.png", 1360, 1060, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "unified_live_analysis_summary_light.png", 1360, 1060, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(220 * time.Millisecond)
@@ -408,8 +412,8 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 	sh.OpenFileInPane(sh.ActivePaneID, expRich.RelPath, "L929 药物梯度测定", shell.ModeEdit, true)
 
 	// 2. Right-Click Context Menus Visual Archive
-	renderVisualPNGSteps(t, outDir, "context_menu_file_tree_light.png", 1160, 740, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "context_menu_file_tree_light.png", 1160, 740, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		if err := st.RightClick("L929 药物梯度测定"); err != nil {
@@ -422,8 +426,8 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 		}
 	})
 
-	renderVisualPNGSteps(t, outDir, "context_menu_pane_tab_light.png", 1160, 740, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "context_menu_pane_tab_light.png", 1160, 740, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		if err := st.RightClick("标签:L929 药物梯度测定"); err != nil {
@@ -456,10 +460,13 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 			Doc: ldRich.Parsed, Mode: asterdoc.ModeDesign, UnifiedLive: true,
 			Allowed: map[string]bool{asterdoc.PermDocumentEdit: true},
 		}
-		renderVisualPNGSteps(t, outDir, "context_menu_plate_light.png", 960, 620, false, func(c *ui.Context) {
+		renderVisualPNGSteps(t, outDir, "context_menu_plate_light.png", 960, 620, false, func() {
+			c := ui.Current()
 			tok := theme.GetTokens(c.Theme())
-			ui.Box(c).Fill().Padding(float32(tok.Spacing24)).Background(tok.Canvas).Children(func() {
-				plMenuView.RenderModule(c, "plate", 1, plBlockCtx)
+			// TODO(mygo 1.0): .Padding(float32(tok.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(tok.Spacing24)), s.Background(tok.Canvas)).Children(func() {
+				plMenuView.RenderModule("plate", 1, plBlockCtx)
 			})
 		}, func(st *ui.Tester) {
 			st.Frame()
@@ -474,8 +481,8 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 		})
 	}
 
-	renderVisualPNGSteps(t, outDir, "context_menu_step_block_light.png", 1100, 720, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "context_menu_step_block_light.png", 1100, 720, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		if err := st.RightClick("操作块 chk1"); err != nil {
@@ -489,8 +496,8 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 	})
 
 	sh.OpenCalendarTab()
-	renderVisualPNGSteps(t, outDir, "context_menu_calendar_light.png", 1160, 740, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "context_menu_calendar_light.png", 1160, 740, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		if err := st.RightClick("日历格 2026-11-19"); err != nil {
@@ -511,8 +518,8 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 	sh.MobileDockHidden = false
 	sh.MobileDockForceNav = false
 	sh.OpenCalendarTab()
-	renderVisualPNGSteps(t, outDir, "mobile_workbench_calendar_light.png", 390, 844, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "mobile_workbench_calendar_light.png", 390, 844, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(240 * time.Millisecond)
@@ -524,8 +531,8 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 
 	// Mobile File Tree Drawer with Obsidian 3-tier bottom control island
 	sh.MobileDrawer = "tree"
-	renderVisualPNGSteps(t, outDir, "mobile_drawer_tree_light.png", 390, 844, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "mobile_drawer_tree_light.png", 390, 844, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(260 * time.Millisecond)
@@ -538,8 +545,8 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 
 	// Mobile Experiment Edit view (borderless soft-gray Properties card + icon-only floating bar)
 	sh.OpenFileInPane(sh.ActivePaneID, expRich.RelPath, "L929 药物梯度测定", shell.ModeEdit, false)
-	renderVisualPNGSteps(t, outDir, "mobile_experiment_edit_light.png", 390, 844, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "mobile_experiment_edit_light.png", 390, 844, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(240 * time.Millisecond)
@@ -551,24 +558,24 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 
 	// Mobile Experiment Read view (exact Obsidian iOS comparison: clean icon-only nav pill + borderless Properties card)
 	sh.SetActiveTabMode(shell.ModeRead)
-	renderVisualPNGSteps(t, outDir, "mobile_experiment_read_obsidian_light.png", 390, 844, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "mobile_experiment_read_obsidian_light.png", 390, 844, false, func() {
+		sh.RenderSplitView()
 	}, nil)
-	renderVisualPNGSteps(t, outDir, "mobile_experiment_read_obsidian_dark.png", 390, 844, true, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "mobile_experiment_read_obsidian_dark.png", 390, 844, true, func() {
+		sh.RenderSplitView()
 	}, nil)
 	sh.SetActiveTabMode(shell.ModeEdit)
-	renderVisualPNGSteps(t, outDir, "mobile_experiment_edit_obsidian_dark.png", 390, 844, true, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "mobile_experiment_edit_obsidian_dark.png", 390, 844, true, func() {
+		sh.RenderSplitView()
 	}, nil)
-	renderVisualPNGSteps(t, outDir, "liquid_glass_desktop_exp_dark.png", 1280, 800, true, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "liquid_glass_desktop_exp_dark.png", 1280, 800, true, func() {
+		sh.RenderSplitView()
 	}, nil)
 
 	// Mobile Tab Switcher Card Grid view
 	sh.MobileTabSwitcherOpen = true
-	renderVisualPNGSteps(t, outDir, "mobile_tab_switcher_light.png", 390, 844, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "mobile_tab_switcher_light.png", 390, 844, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(240 * time.Millisecond)
@@ -581,19 +588,19 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 
 	// 4. Theme Preset + Liquid Glass Comparison Shots (Obsidian White vs Cool Zinc, Light vs Dark)
 	sh.OpenCalendarTab()
-	renderVisualPNGSteps(t, outDir, "liquid_glass_desktop_obsidian_light.png", 1280, 800, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "liquid_glass_desktop_obsidian_light.png", 1280, 800, false, func() {
+		sh.RenderSplitView()
 	}, nil)
-	renderVisualPNGSteps(t, outDir, "liquid_glass_desktop_obsidian_dark.png", 1280, 800, true, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "liquid_glass_desktop_obsidian_dark.png", 1280, 800, true, func() {
+		sh.RenderSplitView()
 	}, nil)
 
 	sh.ThemePreset = theme.PresetZinc
-	renderVisualPNGSteps(t, outDir, "liquid_glass_mobile_zinc_light.png", 390, 844, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "liquid_glass_mobile_zinc_light.png", 390, 844, false, func() {
+		sh.RenderSplitView()
 	}, nil)
-	renderVisualPNGSteps(t, outDir, "liquid_glass_desktop_zinc_light.png", 1280, 800, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "liquid_glass_desktop_zinc_light.png", 1280, 800, false, func() {
+		sh.RenderSplitView()
 	}, nil)
 
 	sh.ThemePreset = theme.PresetObsidian

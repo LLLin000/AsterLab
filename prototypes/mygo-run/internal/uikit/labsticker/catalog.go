@@ -18,18 +18,18 @@ var assetFS embed.FS
 type VesselID string
 
 const (
-	VesselPCRStrip         VesselID = "pcr_strip"
-	VesselEP15             VesselID = "ep_1_5ml"
-	VesselCryovial2        VesselID = "cryovial_2ml"
-	VesselScrewTube2       VesselID = "screw_tube_2ml"
-	VesselAmberMicrovial   VesselID = "amber_microvial"
-	VesselSerumVial        VesselID = "serum_vial"
-	VesselFalcon15         VesselID = "falcon_15ml"
-	VesselFalcon50         VesselID = "falcon_50ml"
-	VesselMediaBottle500   VesselID = "media_bottle_500ml"
-	VesselReagentGL45      VesselID = "reagent_bottle_gl45"
-	VesselAmberBottle500   VesselID = "amber_bottle_500ml"
-	VesselErlenmeyer250    VesselID = "erlenmeyer_250ml"
+	VesselPCRStrip       VesselID = "pcr_strip"
+	VesselEP15           VesselID = "ep_1_5ml"
+	VesselCryovial2      VesselID = "cryovial_2ml"
+	VesselScrewTube2     VesselID = "screw_tube_2ml"
+	VesselAmberMicrovial VesselID = "amber_microvial"
+	VesselSerumVial      VesselID = "serum_vial"
+	VesselFalcon15       VesselID = "falcon_15ml"
+	VesselFalcon50       VesselID = "falcon_50ml"
+	VesselMediaBottle500 VesselID = "media_bottle_500ml"
+	VesselReagentGL45    VesselID = "reagent_bottle_gl45"
+	VesselAmberBottle500 VesselID = "amber_bottle_500ml"
+	VesselErlenmeyer250  VesselID = "erlenmeyer_250ml"
 
 	// Curated BioRender-style storage boxes & tube racks (nested containers on pantry shelves).
 	VesselBoxCryo9x9  VesselID = "box_cryo_9x9"

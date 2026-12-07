@@ -87,8 +87,8 @@ func TestScenario_AllFourModernSOPWorkflowsEndToEnd(t *testing.T) {
 	}
 
 	a, sh := newWiredFSMTestApp(t, vaultRoot)
-	st := ui.NewTester(func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	st := ui.NewTester(func() {
+		sh.RenderSplitView()
 	}, 1360, 880)
 	assertBoundedFrame(t, st, "scenario-boot")
 
@@ -211,8 +211,8 @@ func TestScenario_AllFourModernSOPWorkflowsEndToEnd(t *testing.T) {
 	// Stage 7: Full app restart persistence check (fresh app + shell reading same Vault)
 	a.saveVaultWorkspace()
 	a2, sh2 := newWiredFSMTestApp(t, vaultRoot)
-	st2 := ui.NewTester(func(c *ui.Context) {
-		sh2.RenderSplitView(c)
+	st2 := ui.NewTester(func() {
+		sh2.RenderSplitView()
 	}, 1360, 880)
 	assertBoundedFrame(t, st2, "scenario-after-restart")
 	assertGlobalShellInvariants(t, sh2, "scenario-after-restart")
@@ -304,8 +304,8 @@ func TestScenario_WarmFrameLatencyP95Budget(t *testing.T) {
 	sh.OpenFileInPane(sh.ActivePaneID, "Lab/RT-qPCR.asterml", "RT-qPCR", shell.ModeEdit, false)
 	sh.SetRightDrawer(true, 0)
 
-	st := ui.NewTester(func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	st := ui.NewTester(func() {
+		sh.RenderSplitView()
 	}, 1440, 900)
 
 	// Warm up 3 frames (font/layout caches)

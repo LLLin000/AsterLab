@@ -75,7 +75,7 @@ func TestModulesRenderInBothModes(t *testing.T) {
 		}
 		for _, mode := range []Mode{Design, Run} {
 			inst := inst
-			tt := ui.NewTester(func(c *ui.Context) { View(c, &inst, mode) }, 380, 600)
+			tt := ui.NewTester(func() { View(&inst, mode) }, 380, 600)
 			tt.Frame()
 			if !tt.HasText(TypeTitle(typ)) {
 				t.Fatalf("%s mode=%d missing module title: %q", typ, mode, tt.Texts())
@@ -95,12 +95,12 @@ func TestReviewSummarisesRecordedRows(t *testing.T) {
 		{"sampleId":"C1","value":0.8,"unit":"AU"},
 		{"sampleId":"C2","value":0.9,"unit":"AU"},
 		{"sampleId":"C3","value":1.0,"unit":"AU"}]}`)
-	review := ui.NewTester(func(c *ui.Context) { View(c, &inst, Review) }, 380, 600)
+	review := ui.NewTester(func() { View(&inst, Review) }, 380, 600)
 	review.Frame()
 	if !review.HasText("全部读数 3 条") || !review.HasText("均值 0.900") {
 		t.Fatalf("review missing derivation: %q", review.Texts())
 	}
-	design := ui.NewTester(func(c *ui.Context) { View(c, &inst, Design) }, 380, 600)
+	design := ui.NewTester(func() { View(&inst, Design) }, 380, 600)
 	design.Frame()
 	if design.HasText("全部读数") {
 		t.Fatalf("design must not show recorded results: %q", design.Texts())

@@ -23,8 +23,8 @@ func rackLanes() []LaneState {
 // TestRackRendersSequenceNotMatrix checks the 1D contract: coordinates and
 // samples visible, shared palette, no plate-matrix wording (UX-P4, UX-DESIGN).
 func TestRackRendersSequenceNotMatrix(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		Rack(c, RackProps{Lanes: rackLanes(), Interactive: true})
+	tt := ui.NewTester(func() {
+		Rack(RackProps{Lanes: rackLanes(), Interactive: true})
 	}, 900, 600)
 	tt.Frame()
 	for _, want := range []string{"3 管架", "Lane1", "Lane3", "M3-1", "给药组", "已记录 1 · 缺失 2", "单击选择"} {
@@ -37,8 +37,8 @@ func TestRackRendersSequenceNotMatrix(t *testing.T) {
 // TestRackBlindMasksGroups keeps coordinates while group treatment names
 // disappear (UX-P2).
 func TestRackBlindMasksGroups(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		Rack(c, RackProps{Lanes: rackLanes(), Blind: true})
+	tt := ui.NewTester(func() {
+		Rack(RackProps{Lanes: rackLanes(), Blind: true})
 	}, 900, 600)
 	tt.Frame()
 	if !tt.HasText("已设盲 · 分组已隐藏") {
@@ -59,8 +59,8 @@ func TestRackBlindMasksGroups(t *testing.T) {
 // TestRackSelectsLane checks single selection round-trips the position.
 func TestRackSelectsLane(t *testing.T) {
 	var got string
-	tt := ui.NewTester(func(c *ui.Context) {
-		Rack(c, RackProps{Lanes: rackLanes(), Interactive: true, Selected: got,
+	tt := ui.NewTester(func() {
+		Rack(RackProps{Lanes: rackLanes(), Interactive: true, Selected: got,
 			OnSelect: func(position string) { got = position }})
 	}, 900, 600)
 	tt.Frame()

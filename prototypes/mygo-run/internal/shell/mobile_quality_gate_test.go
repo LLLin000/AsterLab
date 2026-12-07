@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/asterdoc"
@@ -94,8 +95,8 @@ func TestMobileSettingsBrightnessParity(t *testing.T) {
 			}
 			s.OpenFileInPane(defaultPaneID, "proj/huvec.asterml", "HUVEC 血管新生实验", ModeLab, false)
 
-			tt := ui.NewTesterWith(func(c *ui.Context) {
-				s.RenderSplitView(c)
+			tt := ui.NewTesterWith(func() {
+				s.RenderSplitView()
 			}, 402, 874, ui.TesterOptions{Dark: tc.dark})
 			tt.SetInsets(44, 0, 34, 0)
 			tt.Frame()
@@ -161,9 +162,9 @@ func TestMobileDrawerControlsAndVaultManagerGate(t *testing.T) {
 					Entry:   &vault.FileEntry{RelPath: "proj/cck8.asterml", Name: "cck8.asterml", Title: "CCK-8 细胞增殖"},
 				},
 				{
-					RelPath: "Templates",
-					Name:    "Templates",
-					IsDir:   true,
+					RelPath:  "Templates",
+					Name:     "Templates",
+					IsDir:    true,
 					IsSystem: true,
 					Children: []*vault.TreeNode{
 						{
@@ -178,8 +179,8 @@ func TestMobileDrawerControlsAndVaultManagerGate(t *testing.T) {
 	}
 	s.OpenCalendarTab()
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		s.RenderSplitView(c)
+	tt := ui.NewTesterWith(func() {
+		s.RenderSplitView()
 	}, 402, 874, ui.TesterOptions{Dark: true})
 	tt.SetInsets(44, 0, 34, 0)
 	tt.Frame()
@@ -233,8 +234,8 @@ func TestMobileModeToggleAndNoDesktopMenuGate(t *testing.T) {
 	}
 	s.OpenFileInPane(defaultPaneID, "proj/exp.asterml", "CCK-8", ModeLab, false)
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		s.RenderSplitView(c)
+	tt := ui.NewTesterWith(func() {
+		s.RenderSplitView()
 	}, 402, 874, ui.TesterOptions{Dark: true})
 	tt.Frame()
 	advanceMobileFrames(tt, 200*time.Millisecond)
@@ -281,12 +282,13 @@ func TestMobileLabReadOnlyNoCursorAndFormatCommands(t *testing.T) {
 		},
 	}
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
 		view.Doc = doc
 		c.SetTheme(theme.DarkTheme())
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(16).Children(func() {
-				view.Render(c)
+		ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(16)).Children(func() {
+				view.Render()
 			})
 		})
 	}, 402, 874, ui.TesterOptions{Dark: true})
@@ -339,8 +341,8 @@ func TestMobileScrollFrameBudgetGate(t *testing.T) {
 	}
 	s.OpenFileInPane(defaultPaneID, "proj/huvec.asterml", "HUVEC 细胞成管与 CCK-8", ModeLab, false)
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		s.RenderSplitView(c)
+	tt := ui.NewTesterWith(func() {
+		s.RenderSplitView()
 	}, 402, 874, ui.TesterOptions{Dark: true})
 	tt.SetInsets(44, 0, 34, 0)
 	// Warmup caches & layout

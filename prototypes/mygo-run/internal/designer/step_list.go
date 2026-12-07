@@ -8,9 +8,10 @@ import (
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/workflow"
 	"asterlab-mygo-prototype/modules/runs"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/LLLin000/asterui/icons/lucide"
 )
 
 // Section is the Design surface's content switch. Switching never touches the
@@ -291,7 +292,9 @@ func formatBudget(minutes int, known bool) string {
 // ListView is the Design surface: one budget bar, one section switch and one
 // vertical list of step cards. The workflow canvas stays available behind the
 // 画布 toggle; it is not deleted, only demoted from the default view.
-func ListView(c *ui.Context, d *Designer) {
+func ListView(d *Designer) {
+	c := ui.Current()
+	// TODO(mygo 1.0): c.OnShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown; for the keys while the focus is inside an element, el.OnShortcut(mods, key, fn)
 	c.OnShortcut(ui.Cmd, ui.KeyS, func() {
 		d.Save(context.Background())
 	})
@@ -299,46 +302,49 @@ func ListView(c *ui.Context, d *Designer) {
 		d.CanvasMode = true
 	})
 
-	ui.Column(c).Fill().Background(c.Theme().Background).Children(func() {
-		listToolbar(c, d)
-		listErrorBanner(c, d)
-		BudgetBar(c, d)
-		sectionSwitch(c, d)
-		ui.Box(c).Fill().Grow(1).MinHeight(0).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background)).Children(func() {
+		listToolbar(d)
+		listErrorBanner(d)
+		BudgetBar(d)
+		sectionSwitch(d)
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
 			switch d.Section {
 			case SectionPlate:
-				listSection(c, func() { plateModule(c, d) })
+				listSection(func() { plateModule(d) })
 			case SectionDilution:
-				listSection(c, func() {
-					modulesSection(c, d)
-					assayInspector(c, d)
-					dilutionTotalsSection(c, d)
+				listSection(func() {
+					modulesSection(d)
+					assayInspector(d)
+					dilutionTotalsSection(d)
 				})
 			default:
-				stepCardList(c, d)
+				stepCardList(d)
 			}
 		})
-		statusBar(c, d)
+		statusBar(d)
 	})
-	confirmCreateRun(c, d)
+	confirmCreateRun(d)
 	d.captureDraft()
 }
 
-func listToolbar(c *ui.Context, d *Designer) {
+func listToolbar(d *Designer) {
+	c := ui.Current()
 	t := c.Theme()
-	ui.Row(c).FillWidth().Wrap().Padding(t.Space(2), t.Space(4)).Background(t.Surface).
-		Border(1, t.Border).AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-		components.Text(c, d.listTitle()).FontSize(t.Rem(1.05)).FontWeight(600).TextColor(t.Text)
-		components.Text(c, fmt.Sprintf("rev %d", d.Revision)).FontSize(t.Rem(.75)).TextColor(t.TextMuted)
-		listStateChip(c, d)
-		ui.Spacer(c)
-		if components.IconButton(c, lucide.Workflow(), "画布视图", components.IconButtonCompact).Clicked() {
+	// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Padding(t.Space(2), t.Space(4)), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.
+		Border), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+		components.Text(d.listTitle()).FontSize(t.Rem(1.05)).FontWeight(600).TextColor(style.Palette.Text)
+		components.Text(fmt.Sprintf("rev %d", d.Revision)).FontSize(t.Rem(.75)).TextColor(style.Palette.TextMuted)
+		listStateChip(d)
+		ui.Spacer()
+		if components.IconButton(lucide.Workflow(), "画布视图", components.IconButtonCompact).Clicked() {
 			d.CanvasMode = true
 		}
-		if components.IconButton(c, lucide.Save(), "保存", components.IconButtonCompact).Clicked() {
+		if components.IconButton(lucide.Save(), "保存", components.IconButtonCompact).Clicked() {
 			d.Save(context.Background())
 		}
-		createBtn := components.Button(c, "创建 Run", components.ButtonPrimary)
+		createBtn := components.Button("创建 Run", components.ButtonPrimary)
 		createBtn.Disabled(d.Loading)
 		if createBtn.Clicked() && !d.Loading {
 			d.RequestCreateRun(context.Background())
@@ -346,18 +352,23 @@ func listToolbar(c *ui.Context, d *Designer) {
 	})
 }
 
-func listErrorBanner(c *ui.Context, d *Designer) {
+func listErrorBanner(d *Designer) {
+	c := ui.Current()
 	if d.Error == "" {
 		return
 	}
 	t := c.Theme()
-	ui.Row(c).FillWidth().Padding(t.Space(1.5), t.Space(4)).
-		Background(t.Danger.Alpha(.08)).Border(1, t.Danger.Alpha(.25)).
-		AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-		ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-			components.Text(c, "未保存 · "+d.Error).TextColor(t.Danger).FontSize(t.Rem(.78))
+	// TODO(mygo 1.0): .Padding(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Background(style.Palette.Danger.Alpha(.08)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Border(style.Palette.Danger.Alpha(.25)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(1.5), t.Space(4)), style.Background(style.Palette.
+		Danger.Alpha(.08)), style.BorderWidth(1), style.BorderColor(style.Palette.
+		Danger.Alpha(.25)), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+		ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+			components.Text("未保存 · " + d.Error).TextColor(style.Palette.Danger).FontSize(t.Rem(.78))
 		})
-		if components.Button(c, "重试", components.ButtonSecondary).Clicked() {
+		if components.Button("重试", components.ButtonSecondary).Clicked() {
 			d.retryListError(context.Background())
 		}
 	})
@@ -384,39 +395,43 @@ func (d *Designer) listTitle() string {
 
 // listStateChip names the design's state in the §3 vocabulary. The word is
 // the same one the canvas toolbar's save badge uses.
-func listStateChip(c *ui.Context, d *Designer) {
+func listStateChip(d *Designer) {
 	switch {
 	case d.Loading:
-		components.Badge(c, "校验中", components.BadgeOptions{Tone: components.BadgeNeutral})
+		components.Badge("校验中", components.BadgeOptions{Tone: components.BadgeNeutral})
 	case d.SaveState == SaveSaving:
-		components.Badge(c, "正在保存…", components.BadgeOptions{Tone: components.BadgeNeutral})
+		components.Badge("正在保存…", components.BadgeOptions{Tone: components.BadgeNeutral})
 	case d.SaveState == SaveError:
-		components.Badge(c, "未保存", components.BadgeOptions{Tone: components.BadgeDanger})
+		components.Badge("未保存", components.BadgeOptions{Tone: components.BadgeDanger})
 	case d.Dirty:
-		components.Badge(c, "未保存", components.BadgeOptions{Tone: components.BadgeWarning})
+		components.Badge("未保存", components.BadgeOptions{Tone: components.BadgeWarning})
 	case d.SaveState == SaveSaved:
-		components.Badge(c, "已保存", components.BadgeOptions{Tone: components.BadgeSuccess})
+		components.Badge("已保存", components.BadgeOptions{Tone: components.BadgeSuccess})
 	case d.Empty:
-		components.Badge(c, "草稿", components.BadgeOptions{Tone: components.BadgeNeutral})
+		components.Badge("草稿", components.BadgeOptions{Tone: components.BadgeNeutral})
 	default:
-		components.Badge(c, "草稿", components.BadgeOptions{Tone: components.BadgeNeutral})
+		components.Badge("草稿", components.BadgeOptions{Tone: components.BadgeNeutral})
 	}
 }
 
 // BudgetBar renders Core time when available and separately labeled design annotations otherwise.
-func BudgetBar(c *ui.Context, d *Designer) {
+func BudgetBar(d *Designer) {
+	c := ui.Current()
 	t := c.Theme()
 	tokens := theme.GetTokens(t)
 	b := d.designBudget()
 	chip := func(label, value string) {
-		ui.Row(c).Gap(float32(tokens.Spacing4)).AlignItems(ui.Center).Children(func() {
-			components.Text(c, label).FontSize(float32(tokens.TextMeta)).TextColor(tokens.TextMuted)
-			components.Text(c, value).FontSize(float32(tokens.TextBody)).FontWeight(600).
+		// TODO(mygo 1.0): .Gap(float32(tokens.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(style.Gap(float32(tokens.Spacing4)), style.Align(style.Center)).Children(func() {
+			components.Text(label).FontSize(float32(tokens.TextMeta)).TextColor(tokens.TextMuted)
+			components.Text(value).FontSize(float32(tokens.TextBody)).FontWeight(600).
 				TextColor(tokens.Text).FontFeatures("tnum")
 		})
 	}
-	ui.Row(c).FillWidth().Wrap().Padding(float32(tokens.Spacing8), float32(tokens.Spacing16)).
-		Background(tokens.Canvas).AlignItems(ui.Center).Gap(float32(tokens.Spacing16)).Children(func() {
+	// TODO(mygo 1.0): .Padding(float32(tokens.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Background(tokens.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Gap(float32(tokens.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Padding(float32(tokens.Spacing8), float32(tokens.Spacing16)), style.Background(tokens.Canvas), style.Align(style.Center), style.Gap(float32(tokens.Spacing16))).Children(func() {
 		if b.HasCore {
 			chip("来源", "方案耗时测算")
 			chip("总跨度", formatBudgetSeconds(b.Core.TotalSpanS, true))
@@ -428,10 +443,10 @@ func BudgetBar(c *ui.Context, d *Designer) {
 			chip("净占手", formatBudget(b.HandsOnMinutes, b.HasHandsOn))
 			chip("可并行空窗", "—")
 			if b.CoreErr != nil {
-				components.Text(c, "耗时测算暂不可用："+b.CoreErr.Error()).
+				components.Text("耗时测算暂不可用：" + b.CoreErr.Error()).
 					FontSize(float32(tokens.TextMeta)).TextColor(tokens.Danger)
 			} else {
-				components.Text(c, "当前步骤尚未配置预计耗时").
+				components.Text("当前步骤尚未配置预计耗时").
 					FontSize(float32(tokens.TextMeta)).TextColor(tokens.TextMuted)
 			}
 		}
@@ -441,7 +456,7 @@ func BudgetBar(c *ui.Context, d *Designer) {
 			chip("未知", fmt.Sprintf("%d 步", b.Unknown))
 		}
 		if len(b.Problems) > 0 {
-			components.Text(c, b.Problems[0]).
+			components.Text(b.Problems[0]).
 				FontSize(float32(tokens.TextMeta)).TextColor(tokens.Danger)
 		}
 		chip("步骤", fmt.Sprintf("%d", b.Steps))
@@ -449,7 +464,7 @@ func BudgetBar(c *ui.Context, d *Designer) {
 			chip("孔位", fmt.Sprintf("%d", b.Wells))
 		}
 		if b.CoreErr != nil {
-			if components.Button(c, "重试预算", components.ButtonSecondary).Clicked() {
+			if components.Button("重试预算", components.ButtonSecondary).Clicked() {
 				d.budgetLoaded = false
 				d.designBudget()
 			}
@@ -496,88 +511,105 @@ func formatBudgetWindows(windows []runs.TimeBudgetWindow) string {
 
 // sectionSwitch is the 流程 / 12 孔板 / 配液单 segmented control. Choosing a
 // section only changes what the main region draws.
-func sectionSwitch(c *ui.Context, d *Designer) {
+func sectionSwitch(d *Designer) {
+	c := ui.Current()
 	t := c.Theme()
 	index := int(d.Section)
-	ui.Row(c).FillWidth().Padding(0, t.Space(4), t.Space(1.5), t.Space(4)).Children(func() {
-		components.Tabs(c, &index, components.TabsSegmented,
+	// TODO(mygo 1.0): .Padding(t.Space(4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Style(style.Width(style.Fill), style.Padding(0, t.Space(4), t.Space(1.5), t.Space(4))).Children(func() {
+		components.Tabs(&index, components.TabsSegmented,
 			SectionFlow.String(), SectionPlate.String(), SectionDilution.String())
 	})
 	d.Section = Section(index)
 }
 
 // listSection wraps a secondary section (plate or dilution) in a scroll.
-func listSection(c *ui.Context, build func()) {
+func listSection(build func()) {
+	c := ui.Current()
 	t := c.Theme()
-	ui.Scroll(c).Fill().Children(func() {
-		ui.Column(c).FillWidth().Padding(t.Space(3), t.Space(4)).Gap(t.Space(3)).
+	ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3), t.Space(4)), style.Gap(t.Space(3))).
 			Children(build)
 	})
 }
 
-func stepCardList(c *ui.Context, d *Designer) {
+func stepCardList(d *Designer) {
+	c := ui.Current()
 	t := c.Theme()
 	cards := d.stepCardViews()
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if len(cards) == 0 {
-		ui.Column(c).Fill().Center().Gap(t.Space(2)).Children(func() {
-			components.Text(c, "还没有步骤").FontWeight(600)
-			components.Text(c, "切换回画布，用上方的工具添加材料、操作或仪器步骤。").
-				TextColor(t.TextMuted).FontSize(t.Rem(.85)).TextAlign(ui.Center)
+		// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(t.Space(2))).Children(func() {
+			components.Text("还没有步骤").FontWeight(600)
+			components.Text("切换回画布，用上方的工具添加材料、操作或仪器步骤。").
+				TextColor(style.Palette.TextMuted).FontSize(t.Rem(.85)).TextAlign(style.Center)
 		})
 		return
 	}
-	ui.Scroll(c).Fill().Children(func() {
-		ui.Column(c).FillWidth().Padding(t.Space(3), t.Space(4)).Gap(t.Space(2)).
+	ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3), t.Space(4)), style.Gap(t.Space(2))).
 			Children(func() {
 				for _, card := range cards {
-					stepCard(c, d, card)
+					stepCard(d, card)
 				}
 			})
 	})
 }
 
-func stepCard(c *ui.Context, d *Designer, card stepCardView) {
+func stepCard(d *Designer, card stepCardView) {
+	c := ui.Current()
 	t := c.Theme()
 	selected := d.SelectedNode == card.ID
-	border := t.Border
+	border := style.Palette.Border
 	if selected {
-		border = t.Accent
+		border = style.Palette.Accent
 	}
-	ui.Box(c).FillWidth().Key("step-" + card.ID).Children(func() {
-		ui.Column(c).FillWidth().Padding(t.Space(3), t.Space(3)).Gap(t.Space(1.5)).
-			Background(t.Surface).Border(1, border).Radius(t.Space(1.5)).Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space(1.5)).
+	ui.Box().Style(style.Width(style.Fill)).Key("step-" + card.ID).Children(func() {
+		// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Radius(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3), t.Space(3)), style.Gap(t.Space(1.5)), style.Background(style.Palette.
+			Surface), style.BorderWidth(1), style.BorderColor(border), style.Radius(t.Space(1.5))).Children(func() {
+			// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space(1.5))).
 				OnClick(func() { d.selectStep(card.ID) }).Children(func() {
-				orderChip(c, card.Order, selected)
-				components.Text(c, orStepTitle(card.Title)).FontSize(t.Rem(.95)).
-					FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").Grow(1)
+				orderChip(card.Order, selected)
+				components.Text(orStepTitle(card.Title)).FontSize(t.Rem(.95)).
+					FontWeight(600).TextColor(style.Palette.Text).SingleLine().Ellipsis("…").Grow(1)
 				if card.TypeTag != "" {
-					components.Badge(c, card.TypeTag, components.BadgeOptions{Tone: components.BadgeNeutral})
+					components.Badge(card.TypeTag, components.BadgeOptions{Tone: components.BadgeNeutral})
 				}
 				if label := card.durationLabel(); label != "" {
-					components.Badge(c, label, components.BadgeOptions{Tone: components.BadgeAccent})
+					components.Badge(label, components.BadgeOptions{Tone: components.BadgeAccent})
 				}
 			})
 			if summary := card.summary(); summary != "" {
-				components.Text(c, summary).FontSize(t.Rem(.8)).TextColor(t.TextMuted).
+				components.Text(summary).FontSize(t.Rem(.8)).TextColor(style.Palette.TextMuted).
 					SingleLine().Ellipsis("…")
 			}
-			cardProperties(c, d, card)
+			cardProperties(d, card)
 		})
 	})
 }
 
 // orderChip is the card's 序号: a small outlined square, the same weight as
 // workflownode's order label.
-func orderChip(c *ui.Context, order string, selected bool) {
+func orderChip(order string, selected bool) {
+	c := ui.Current()
 	t := c.Theme()
-	fg, edge := t.TextMuted, t.Border
+	fg, edge := style.Palette.TextMuted, style.Palette.Border
 	if selected {
-		fg, edge = t.Accent, t.Accent
+		fg, edge = style.Palette.Accent, style.Palette.Accent
 	}
-	ui.Box(c).Size(t.Space(6), t.Space(6)).Shrink(0).Center().Radius(t.Space(1)).
-		Background(t.Background).Border(1, edge).Children(func() {
-		components.Text(c, order).FontSize(t.Rem(.72)).FontWeight(600).TextColor(fg).
+	// TODO(mygo 1.0): .Radius(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Box().Size(t.Space(6), t.Space(6)).Style(style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center), style.Radius(t.Space(1)), style.Background(style.Palette.
+		Background), style.BorderWidth(1), style.BorderColor(edge)).Children(func() {
+		components.Text(order).FontSize(t.Rem(.72)).FontWeight(600).TextColor(fg).
 			FontFeatures("tnum")
 	})
 }
@@ -585,7 +617,8 @@ func orderChip(c *ui.Context, order string, selected bool) {
 // cardProperties is the UX-P2 disclosure: protocol path, reference ids and
 // block-version ids are built only while it is open, so the default view never
 // shows a raw identifier.
-func cardProperties(c *ui.Context, d *Designer, card stepCardView) {
+func cardProperties(d *Designer, card stepCardView) {
+	c := ui.Current()
 	t := c.Theme()
 	if d.PropertiesOpen == nil {
 		d.PropertiesOpen = map[string]*bool{}
@@ -596,24 +629,27 @@ func cardProperties(c *ui.Context, d *Designer, card stepCardView) {
 		open = &closed
 		d.PropertiesOpen[card.ID] = open
 	}
-	components.Collapsible(c, "技术属性", open, components.CollapsibleOptions{
+	components.Collapsible("技术属性", open, components.CollapsibleOptions{
 		Trailing: func() {
-			components.Text(c, bindingsHint(card)).FontSize(t.Rem(.7)).TextColor(t.TextMuted)
+			components.Text(bindingsHint(card)).FontSize(t.Rem(.7)).TextColor(style.Palette.TextMuted)
 		},
 	}, func() {
-		propertyRow(c, "Protocol path", orMissing(card.ProtocolPath))
-		propertyRow(c, "引用 ID", orMissing(strings.Join(card.References, ", ")))
-		propertyRow(c, "模块版本", orMissing(strings.Join(card.BlockVersions, ", ")))
+		propertyRow("Protocol path", orMissing(card.ProtocolPath))
+		propertyRow("引用 ID", orMissing(strings.Join(card.References, ", ")))
+		propertyRow("模块版本", orMissing(strings.Join(card.BlockVersions, ", ")))
 	})
 }
 
-func propertyRow(c *ui.Context, label, value string) {
+func propertyRow(label, value string) {
+	c := ui.Current()
 	t := c.Theme()
-	ui.Row(c).FillWidth().MinWidth(0).Gap(t.Space(2)).Children(func() {
-		ui.Box(c).Width(t.Space(24)).Shrink(0).Children(func() {
-			components.Text(c, label).FontSize(t.Rem(.72)).TextColor(t.TextMuted)
+	// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space(2))).Children(func() {
+		// TODO(mygo 1.0): .Width(t.Space(24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Box().Style(style.Width(t.Space(24)), style.NoShrink(true)).Children(func() {
+			components.Text(label).FontSize(t.Rem(.72)).TextColor(style.Palette.TextMuted)
 		})
-		components.Text(c, value).FontSize(t.Rem(.72)).TextColor(t.Text).
+		components.Text(value).FontSize(t.Rem(.72)).TextColor(style.Palette.Text).
 			SingleLine().Ellipsis("…")
 	})
 }

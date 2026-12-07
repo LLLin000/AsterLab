@@ -121,7 +121,7 @@ func TestOpenTargetDeepLinksAndDraftPreservation(t *testing.T) {
 		t.Fatalf("unexpected SOP state: active=%v sopID=%q", w.Active, w.ActiveSOPID)
 	}
 	// Verify UI renders 「参考示例」 label rather than legacy 「标准方案库」
-	tt := ui.NewTester(func(c *ui.Context) { View(c, w) }, 1280, 820)
+	tt := ui.NewTester(func() { View(w) }, 1280, 820)
 	tt.Frame()
 	if !tt.HasText("参考示例") || tt.HasText("标准方案库") {
 		t.Fatalf("expected ToolSOP labeled 参考示例 without 标准方案库, texts=%v", tt.Texts())
@@ -243,7 +243,7 @@ func TestToolWritebackTargetPreviewConfirmAndFailureRetry(t *testing.T) {
 	}
 
 	// Render UI dialog and pick target document + step + confirm via UI clicks
-	tt := ui.NewTester(func(c *ui.Context) { View(c, w) }, 1280, 820)
+	tt := ui.NewTester(func() { View(w) }, 1280, 820)
 	tt.Frame()
 	if !tt.HasText("确认回写到实验文档") || !tt.HasText("抑菌圈测定 2") {
 		t.Fatalf("expected writeback confirmation dialog with target doc picker, texts=%v", tt.Texts())
@@ -324,7 +324,7 @@ func TestToolWritebackTargetHashReloadAndClearSemantics(t *testing.T) {
 	}
 
 	// UI dialog shows "重新加载目标" button; clicking it refreshes ExpectedDocHash and clears error.
-	tt := ui.NewTester(func(c *ui.Context) { View(c, w) }, 1280, 820)
+	tt := ui.NewTester(func() { View(w) }, 1280, 820)
 	tt.Frame()
 	if !tt.HasText("重新加载目标") {
 		t.Fatalf("expected reload target button in confirm dialog on error, texts=%v", tt.Texts())

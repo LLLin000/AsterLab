@@ -75,9 +75,10 @@ func TestIPhonePantryTopClearanceAndAddReagent402x874(t *testing.T) {
 	sh.ForceMobilePreview = true
 	sh.OpenPantryTab()
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		sh.RenderSplitView(c)
+		sh.RenderSplitView()
 	}, 402, 874)
 	tt.SetInsets(47, 0, 34, 0)
 	settleIPhoneFrames(tt, 240)
@@ -132,9 +133,10 @@ func TestIPhoneDrawerSwipeOpenCloseAndRightPanelNoOverlap402x874(t *testing.T) {
 	sh.ForceMobilePreview = true
 	sh.OpenCalendarTab()
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		sh.RenderSplitView(c)
+		sh.RenderSplitView()
 	}, 402, 874)
 	tt.SetInsets(47, 0, 34, 0)
 	settleIPhoneFrames(tt, 240)
@@ -190,9 +192,10 @@ func TestIPhoneMobileSheetsWidthAndLabels402x874(t *testing.T) {
 		return runs.PantryLedger{}, nil
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		sh.RenderSplitView(c)
+		sh.RenderSplitView()
 	}, 402, 874)
 	tt.SetInsets(47, 0, 34, 0)
 	settleIPhoneFrames(tt, 160)
@@ -334,13 +337,14 @@ func TestIPhoneUIGalleryMobileSection402x874(t *testing.T) {
 				ActiveSection: "mobile-ios-design",
 				MobilePreview: tc.mobilePreview,
 			}
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTester(func() {
+				c := ui.Current()
 				if tc.dark {
 					c.SetTheme(theme.DarkTheme())
 				} else {
 					c.SetTheme(theme.LightTheme())
 				}
-				kit.RenderComponentGallery(c, st, sh.BuiltinShellStorySection(), sh.BuiltinMobileStorySection())
+				kit.RenderComponentGallery(st, sh.BuiltinShellStorySection(), sh.BuiltinMobileStorySection())
 			}, tc.w, tc.h)
 			if tc.insetTop > 0 || tc.insetBottom > 0 {
 				tt.SetInsets(tc.insetTop, 0, tc.insetBottom, 0)

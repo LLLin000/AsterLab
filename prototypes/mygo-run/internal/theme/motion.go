@@ -3,6 +3,7 @@ package theme
 import (
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -230,9 +231,11 @@ func ReducedMotionEnabled() bool {
 	return rm
 }
 
+// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 // AccordionTransition smoothly expands and collapses list items, folder children,
 // inline deviation inputs, and newly inserted document blocks without jarring layout jumps.
 func AccordionTransition() ui.ElementTransition {
+	// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 	return ui.ElementTransition{
 		Animation:    &MotionFluid,
 		ExitDuration: 115 * time.Millisecond,
@@ -242,9 +245,11 @@ func AccordionTransition() ui.ElementTransition {
 	}
 }
 
+// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 // FloatingBarTransition lifts a contextual toolbar (such as the plate annotation bar)
 // from 0.97 scale + 6px below, and tucks it away swiftly in 110ms when dismissed.
 func FloatingBarTransition() ui.ElementTransition {
+	// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 	return ui.ElementTransition{
 		Animation:    &MotionSnappy,
 		ExitDuration: 110 * time.Millisecond,
@@ -254,9 +259,11 @@ func FloatingBarTransition() ui.ElementTransition {
 	}
 }
 
+// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 // DialogSurfaceTransition gives custom overlay surfaces an origin-grounded 0.96 -> 1.0 entrance
 // and a fast 110ms exit (never scaling from 0).
 func DialogSurfaceTransition() ui.ElementTransition {
+	// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 	return ui.ElementTransition{
 		Animation:    &MotionSnappy,
 		ExitDuration: 110 * time.Millisecond,
@@ -266,7 +273,9 @@ func DialogSurfaceTransition() ui.ElementTransition {
 	}
 }
 
+// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 func reducedFadeTransition(exit time.Duration, anim *ui.Animation) ui.ElementTransition {
+	// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 	return ui.ElementTransition{
 		Animation:    anim,
 		ExitDuration: exit,
@@ -276,12 +285,14 @@ func reducedFadeTransition(exit time.Duration, anim *ui.Animation) ui.ElementTra
 	}
 }
 
+// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 // QuickPaletteTransition drives ultra-snappy ~95ms emergence for high-frequency
 // Ctrl+K command palette and global search overlays with zero cognitive tax.
 func QuickPaletteTransition() ui.ElementTransition {
 	if ReducedMotionEnabled() {
 		return reducedFadeTransition(75*time.Millisecond, &MotionMicroFade)
 	}
+	// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 	return ui.ElementTransition{
 		Animation:    &MotionQuickPalette,
 		ExitDuration: 75 * time.Millisecond,
@@ -291,12 +302,14 @@ func QuickPaletteTransition() ui.ElementTransition {
 	}
 }
 
+// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 // AnchoredPopoverTransition drives crisp ~150ms anchored emergence with 6px directional
 // slide (automatically mirrored via Flip when flipped above an anchor) and 0.96 -> 1.0 scale.
 func AnchoredPopoverTransition() ui.ElementTransition {
 	if ReducedMotionEnabled() {
 		return reducedFadeTransition(80*time.Millisecond, &MotionMicroFade)
 	}
+	// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 	return ui.ElementTransition{
 		Animation:    &MotionPopover,
 		ExitDuration: 105 * time.Millisecond,
@@ -306,11 +319,13 @@ func AnchoredPopoverTransition() ui.ElementTransition {
 	}
 }
 
+// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 // ModalDialogTransition drives smooth ~190ms modal/dialog spring emergence (0.96 -> 1.0).
 func ModalDialogTransition() ui.ElementTransition {
 	if ReducedMotionEnabled() {
 		return reducedFadeTransition(90*time.Millisecond, &MotionMicroFade)
 	}
+	// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 	return ui.ElementTransition{
 		Animation:    &MotionModal,
 		ExitDuration: 120 * time.Millisecond,
@@ -320,11 +335,13 @@ func ModalDialogTransition() ui.ElementTransition {
 	}
 }
 
+// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 // DarkroomLightboxTransition drives calm ~220ms darkroom fade + 0.93 -> 1.0 image scale-in.
 func DarkroomLightboxTransition() ui.ElementTransition {
 	if ReducedMotionEnabled() {
 		return reducedFadeTransition(120*time.Millisecond, &MotionEffect)
 	}
+	// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 	return ui.ElementTransition{
 		Animation:    &MotionLightbox,
 		ExitDuration: 150 * time.Millisecond,
@@ -334,11 +351,13 @@ func DarkroomLightboxTransition() ui.ElementTransition {
 	}
 }
 
+// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 // ContactSheetCardTransition drives crisp ~150ms thumbnail/card emergence in the Contact-Sheet Lab Gallery.
 func ContactSheetCardTransition() ui.ElementTransition {
 	if ReducedMotionEnabled() {
 		return reducedFadeTransition(80*time.Millisecond, &MotionMicroFade)
 	}
+	// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 	return ui.ElementTransition{
 		Animation:    &MotionPopover,
 		ExitDuration: 100 * time.Millisecond,
@@ -365,6 +384,7 @@ func ApplySheetBackdropDepth(elem ui.Element, sheetOpen bool) ui.Element {
 	return elem
 }
 
+// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 // SharedPillTransition creates a magnetic shared-geometry transition (`layoutId` / `matchedGeometryEffect`)
 // for active tab indicators, command palette cursor highlight, and plate layer pills.
 func SharedPillTransition(matchKey any) ui.ElementTransition {
@@ -374,9 +394,11 @@ func SharedPillTransition(matchKey any) ui.ElementTransition {
 	}
 }
 
+// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 // LiquidSplitTransition morphs the drag-to-split preview rectangle continuously across
 // left / right / top / bottom / center drop zones within a pane.
 func LiquidSplitTransition(matchKey any) ui.ElementTransition {
+	// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 	return ui.ElementTransition{
 		Match:        matchKey,
 		Animation:    &MotionFluid,
@@ -386,6 +408,7 @@ func LiquidSplitTransition(matchKey any) ui.ElementTransition {
 	}
 }
 
+// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 // HeroFlyTransition flies a thumbnail figure or inline plate smoothly into its enlarged
 // lightbox modal and back into its exact document slot on close.
 func HeroFlyTransition(matchKey any) ui.ElementTransition {
@@ -397,9 +420,11 @@ func HeroFlyTransition(matchKey any) ui.ElementTransition {
 	}
 }
 
+// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 // MobilePagePushTransition pushes full-screen mobile overlay views in from the trailing
 // edge with a critically damped MotionPagePush spring and exits swiftly in 200ms.
 func MobilePagePushTransition() ui.ElementTransition {
+	// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 	return ui.ElementTransition{
 		Animation:    &MotionPagePush,
 		ExitDuration: 200 * time.Millisecond,
@@ -409,8 +434,10 @@ func MobilePagePushTransition() ui.ElementTransition {
 	}
 }
 
+// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 // MobileOverlayFadeTransition drives pure scrim/backdrop opacity without spatial overshoot.
 func MobileOverlayFadeTransition() ui.ElementTransition {
+	// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 	return ui.ElementTransition{
 		Animation:    &MotionEffect,
 		ExitDuration: 150 * time.Millisecond,
@@ -420,8 +447,10 @@ func MobileOverlayFadeTransition() ui.ElementTransition {
 	}
 }
 
+// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 // MobileTabOverviewTransition scales the mobile tab switcher cleanly into view.
 func MobileTabOverviewTransition() ui.ElementTransition {
+	// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 	return ui.ElementTransition{
 		Animation:    &MotionSheet,
 		ExitDuration: 180 * time.Millisecond,
@@ -431,8 +460,10 @@ func MobileTabOverviewTransition() ui.ElementTransition {
 	}
 }
 
+// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 // MobileInlineAccordionTransition collapses/expands inline mobile footnotes cleanly.
 func MobileInlineAccordionTransition() ui.ElementTransition {
+	// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 	return ui.ElementTransition{
 		Animation:    &MotionInline,
 		ExitDuration: 170 * time.Millisecond,
@@ -442,8 +473,10 @@ func MobileInlineAccordionTransition() ui.ElementTransition {
 	}
 }
 
+// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 // MobileComposerCardTransition lifts keyboard-docked mobile floating composers cleanly.
 func MobileComposerCardTransition() ui.ElementTransition {
+	// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 	return ui.ElementTransition{
 		Animation:    &MotionInline,
 		ExitDuration: 160 * time.Millisecond,
@@ -453,8 +486,10 @@ func MobileComposerCardTransition() ui.ElementTransition {
 	}
 }
 
+// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 // MobileDockCrossfadeTransition crossfades between Navigation Dock and Keyboard Edit Toolbar.
 func MobileDockCrossfadeTransition() ui.ElementTransition {
+	// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 	return ui.ElementTransition{
 		Animation:    &MotionInline,
 		ExitDuration: 140 * time.Millisecond,
@@ -545,12 +580,12 @@ func applyEdgeFade(el ui.Element, tok Tokens, angle, feather float32, startFade,
 	}
 	solid := tok.MaskSolid
 	if solid.A == 0 {
-		solid = ui.RGB(0, 0, 0)
+		solid = style.RGB(0, 0, 0)
 	}
 	stops := make([]ui.GradientStop, 0, 4)
 	if startFade {
 		stops = append(stops,
-			ui.GradientStop{Color: ui.Transparent, At: 0},
+			ui.GradientStop{Color: style.Transparent, At: 0},
 			ui.GradientStop{Color: solid, At: feather},
 		)
 	} else {
@@ -559,7 +594,7 @@ func applyEdgeFade(el ui.Element, tok Tokens, angle, feather float32, startFade,
 	if endFade {
 		stops = append(stops,
 			ui.GradientStop{Color: solid, At: 1 - feather},
-			ui.GradientStop{Color: ui.Transparent, At: 1},
+			ui.GradientStop{Color: style.Transparent, At: 1},
 		)
 	} else {
 		stops = append(stops, ui.GradientStop{Color: solid, At: 1})
@@ -613,7 +648,7 @@ func ApplyParentParallaxRecede(el ui.Element, childOpen bool) ui.Element {
 	}
 	op := el.AnimateTo("parent-parallax-opacity", targetOpacity, MotionEffect)
 	if op > 0 && op < 1.0 {
-		el.Opacity(op)
+		el.Style(ui.LiveOpacity(op))
 	}
 	return el
 }

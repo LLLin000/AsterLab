@@ -234,9 +234,10 @@ func TestRelativeTimelineAndBackwardsSolver(t *testing.T) {
 			timelineOpen:  true,
 			OnChange:      func(string) {},
 		}
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
-			view.Render(c)
+			view.Render()
 		}, tc.w, tc.h)
 		tt.Frame()
 		texts := strings.Join(tt.Texts(), "\n")
@@ -301,9 +302,10 @@ func TestParamTableAndCalculatorVisualHierarchy(t *testing.T) {
 		UnifiedLive: true,
 		OnChange:    func(string) {},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		view.Render(c)
+		view.Render()
 	}, 960, 1400)
 	tt.Frame()
 	texts := strings.Join(tt.Texts(), "\n")
@@ -324,10 +326,11 @@ func TestParamTableAndCalculatorVisualHierarchy(t *testing.T) {
 	if calcData == nil {
 		t.Fatalf("missing calc-biofilm-treat in golden fixture")
 	}
-	ttCalc := ui.NewTester(func(c *ui.Context) {
+	ttCalc := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
-		view.renderUnifiedCalculator(c, tok, "calc-biofilm-treat", textValue(calcData, "title"), textValue(calcData, "mode"), calcData, true)
+		view.renderUnifiedCalculator(tok, "calc-biofilm-treat", textValue(calcData, "title"), textValue(calcData, "mode"), calcData, true)
 	}, 960, 800)
 	ttCalc.Frame()
 	calcTexts := strings.Join(ttCalc.Texts(), "\n")
@@ -338,10 +341,11 @@ func TestParamTableAndCalculatorVisualHierarchy(t *testing.T) {
 	}
 
 	*view.ensureWidgetBool("calc_vars_open:calc-biofilm-treat") = true
-	ttCalc2 := ui.NewTester(func(c *ui.Context) {
+	ttCalc2 := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
-		view.renderUnifiedCalculator(c, tok, "calc-biofilm-treat", textValue(calcData, "title"), textValue(calcData, "mode"), calcData, true)
+		view.renderUnifiedCalculator(tok, "calc-biofilm-treat", textValue(calcData, "title"), textValue(calcData, "mode"), calcData, true)
 	}, 960, 900)
 	ttCalc2.Frame()
 	texts2 := strings.Join(ttCalc2.Texts(), "\n")
@@ -441,9 +445,10 @@ func TestVisualHierarchyHardening(t *testing.T) {
 			MobileCompact: tc.mobile,
 			OnChange:      func(string) {},
 		}
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
-			view.Render(c)
+			view.Render()
 		}, tc.w, tc.h)
 		tt.Frame()
 		texts := strings.Join(tt.Texts(), "\n")

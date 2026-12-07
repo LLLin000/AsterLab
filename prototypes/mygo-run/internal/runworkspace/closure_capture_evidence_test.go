@@ -56,7 +56,7 @@ func TestClosureCaptureEvidence(t *testing.T) {
 		s.Callbacks.TaskAssets = func(string) []LinkedAsset { return assets }
 		s.Callbacks.CaptureWells = func(string) ([]string, int) { return wells, fov }
 		s.Callbacks.RequestBatchLink = func(string) { batchClicked = true }
-		s.Callbacks.Recording = func(c *ui.Context, task *RunTaskViewModel) {
+		s.Callbacks.Recording = func(task *RunTaskViewModel) {
 			rv := &RecordingView{
 				Kind: ViewGallery, Task: task, Assets: assets,
 				PlannedWells: wells, PlannedTimepoints: []string{"D1"}, PlannedFOV: fov,
@@ -66,7 +66,7 @@ func TestClosureCaptureEvidence(t *testing.T) {
 				OnUnlinkAsset:  func(LinkedAsset) {},
 				OnLinkFile:     func(LinkedAsset) {},
 			}
-			rv.Render(c)
+			rv.Render()
 		}
 		return s, &batchClicked
 	}
@@ -75,9 +75,10 @@ func TestClosureCaptureEvidence(t *testing.T) {
 		if narrow {
 			s.Narrow = true
 		}
-		tt := ui.NewTesterWith(func(c *ui.Context) {
+		tt := ui.NewTesterWith(func() {
+			c := ui.Current()
 			c.SetTheme(theme.Palette(dark))
-			View(c, s)
+			View(s)
 		}, w, h, ui.TesterOptions{Dark: dark})
 		tt.Frame()
 		f, err := os.Create(filepath.Join(outDir, name))

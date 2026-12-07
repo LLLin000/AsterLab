@@ -381,9 +381,10 @@ func TestComplexHUVECFullWorkflowAudit(t *testing.T) {
 	sh.RightOpen = true
 	sh.RightTab = 0
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(c.Theme())
-		sh.RenderSplitView(c)
+		sh.RenderSplitView()
 	}, 1400, 2600)
 	tt.Frame()
 
@@ -569,8 +570,8 @@ rows:
 	sh.RightOpen = false
 
 	// 1. Capture Calculator Formula Library + @plate.sample_wells (9 experimental wells -> 2070 uL)
-	renderVisualPNGSteps(t, outDir, "scigraph_calc_formula_library.png", 1280, 1100, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "scigraph_calc_formula_library.png", 1280, 1100, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		if err := st.Click("打开公式库"); err != nil {
@@ -601,8 +602,8 @@ title: SciGraph 多动作分路与上下文继承演示
 	}
 	sh.OpenFileInPane(sh.ActivePaneID, relStep, "多动作分路演示", shell.ModeEdit, true)
 	a.altHoverPreviewQuery = "室温避光二抗孵育 1 h；随后加 DAPI 染核 5 min"
-	renderVisualPNGSteps(t, outDir, "scigraph_multi_action_alt_hover.png", 1280, 760, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "scigraph_multi_action_alt_hover.png", 1280, 760, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Frame()

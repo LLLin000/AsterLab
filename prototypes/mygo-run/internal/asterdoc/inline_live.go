@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 )
@@ -24,7 +24,7 @@ type resolvedInlineSciRef struct {
 	TimerStatus    string
 	IsDeviated     bool
 	HasColorDot    bool
-	DotColor       ui.Color
+	DotColor       s.Color
 }
 
 func formatHumanUnit(u string) string {

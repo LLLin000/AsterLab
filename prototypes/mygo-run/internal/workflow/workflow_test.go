@@ -11,7 +11,7 @@ import (
 func TestWorkflowAddSelectUndo(t *testing.T) {
 	e := NewEditor()
 	e.OnSelect = func(string) {}
-	tt := ui.NewTester(func(c *ui.Context) { e.View(c) }, 800, 600)
+	tt := ui.NewTester(func() { e.View() }, 800, 600)
 	tt.Frame()
 	// add via model (UI button click could be used)
 	id := e.AddNode(KindFlask, "F1", Position{X: 10, Y: 10})
@@ -66,7 +66,7 @@ func TestWorkflowHeadlessPNG(t *testing.T) {
 	e.AddNode(KindPlate, "Plate", Position{X: 160, Y: 80})
 	e.AddNode(KindPipette, "Pipette", Position{X: 280, Y: 120})
 	e.Doc.AddEdge(e.Doc.Nodes[0].ID, e.Doc.Nodes[1].ID)
-	tt := ui.NewTester(func(c *ui.Context) { e.View(c) }, 900, 600)
+	tt := ui.NewTester(func() { e.View() }, 900, 600)
 	tt.Frame()
 	img := tt.Image()
 	f, err := os.Create("workflow-headless.png")
@@ -81,7 +81,7 @@ func TestWorkflowHeadlessPNG(t *testing.T) {
 
 func TestWorkflowCanvasEmptyState(t *testing.T) {
 	e := NewEditor()
-	tt := ui.NewTester(func(c *ui.Context) { e.View(c) }, 800, 600)
+	tt := ui.NewTester(func() { e.View() }, 800, 600)
 	tt.Frame()
 	if !tt.HasText("空白工作流") {
 		t.Fatalf("missing empty state: %q", tt.Texts())
@@ -92,7 +92,7 @@ func TestWorkflowCanvasShowsStepCards(t *testing.T) {
 	e := NewEditor()
 	e.AddNode(KindFlask, "GelMA 水凝胶", Position{X: 40, Y: 40})
 	e.AddNode(KindPipette, "铺板 96 孔", Position{X: 300, Y: 40})
-	tt := ui.NewTester(func(c *ui.Context) { e.View(c) }, 800, 600)
+	tt := ui.NewTester(func() { e.View() }, 800, 600)
 	tt.Frame()
 	for _, title := range []string{"GelMA 水凝胶", "铺板 96 孔", "未填写参数"} {
 		if !tt.HasText(title) {

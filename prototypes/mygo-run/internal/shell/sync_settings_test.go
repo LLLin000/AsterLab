@@ -13,13 +13,14 @@ import (
 )
 
 func renderThemeViewport(region func(*ui.Context), dark bool, w, h int) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
+	return ui.NewTester(func() {
+		c := ui.Current()
 		if dark {
 			c.SetTheme(theme.DarkTheme())
 		} else {
 			c.SetTheme(theme.LightTheme())
 		}
-		region(c)
+		region()
 	}, w, h)
 }
 

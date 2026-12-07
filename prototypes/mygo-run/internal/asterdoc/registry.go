@@ -265,15 +265,15 @@ func BuiltinError() error { return builtinErr }
 func BuiltinRegistry() *Registry {
 	builtinOnce.Do(func() {
 		builtin = NewRegistry()
-		if err := builtin.RegisterRenderer("generic.editor", func(v *View, c *ui.Context, data map[string]any) {
+		if err := builtin.RegisterRenderer("generic.editor", func(v *View, data map[string]any) {
 			moduleID, _ := data["id"].(string)
-			v.GenericModuleEditor(c, moduleID, data)
+			v.GenericModuleEditor(moduleID, data)
 		}); err != nil {
 			builtinErr = err
 			return
 		}
-		if err := builtin.RegisterRenderer("generic.run", func(v *View, c *ui.Context, data map[string]any) {
-			v.GenericModuleSummary(c, data)
+		if err := builtin.RegisterRenderer("generic.run", func(v *View, data map[string]any) {
+			v.GenericModuleSummary(data)
 		}); err != nil {
 			builtinErr = err
 			return

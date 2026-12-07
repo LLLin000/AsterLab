@@ -48,8 +48,8 @@ func TestQA5_Soak_LongRunningMemoryAndGoroutineStability(t *testing.T) {
 	}
 
 	a, sh := newWiredFSMTestApp(t, vaultRoot)
-	st := ui.NewTester(func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	st := ui.NewTester(func() {
+		sh.RenderSplitView()
 	}, 1280, 800)
 
 	// Warmup before taking baseline goroutine & heap measurements.

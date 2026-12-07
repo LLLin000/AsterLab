@@ -22,9 +22,10 @@ func TestGenericEditorEditsStringList(t *testing.T) {
 		"kind": "step", "id": "s1", "schema": 1, "title": "Seed",
 		"assay": "a1", "timepoints": []any{"D1"},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		v.GenericModuleEditor(c, "s1", data)
+		v.GenericModuleEditor("s1", data)
 	}, 900, 700)
 	tt.Frame()
 
@@ -60,9 +61,10 @@ func TestGenericEditorLeavesUnchangedListOutOfSave(t *testing.T) {
 		"kind": "step", "id": "s1", "schema": 1, "title": "Seed",
 		"assay": "a1", "timepoints": []any{"D1", "D3"},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		v.GenericModuleEditor(c, "s1", data)
+		v.GenericModuleEditor("s1", data)
 	}, 900, 700)
 	tt.Frame()
 	if err := tt.Click("保存"); err != nil {

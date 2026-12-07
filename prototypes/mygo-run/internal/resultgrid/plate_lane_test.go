@@ -36,9 +36,10 @@ func TestPlateViewRendersLaneStrip(t *testing.T) {
 		{Row: 0, Column: 0, SampleID: "M3-1", Group: "给药组", Field: "cfu", Value: &value, Status: "raw"},
 		{Row: 0, Column: 2, SampleID: "M3-3", Group: "对照组", Field: "cfu", Status: "excluded"},
 	})
-	render := func(c *ui.Context) {
+	render := func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		PlateView(c, grid)
+		PlateView(grid)
 	}
 	open := ui.NewTester(render, 900, 600)
 	open.Frame()

@@ -46,14 +46,14 @@ func TestVaultObsidianSplitHostEndToEnd(t *testing.T) {
 		vault:    v,
 		docStore: ds,
 	}
-	sh.RenderTabContent = func(c *ui.Context, pane *shell.PaneNode, tab shell.WorkspaceTab) {
-		a.renderVaultTabContent(c, pane, tab)
+	sh.RenderTabContent = func(pane *shell.PaneNode, tab shell.WorkspaceTab) {
+		a.renderVaultTabContent(pane, tab)
 	}
-	sh.RenderPantryContent = func(c *ui.Context) {
-		a.renderStandalonePantry(c)
+	sh.RenderPantryContent = func() {
+		a.renderStandalonePantry()
 	}
-	sh.RenderOverlays = func(c *ui.Context) {
-		a.renderVaultNewExperimentDialog(c)
+	sh.RenderOverlays = func() {
+		a.renderVaultNewExperimentDialog()
 	}
 	a.refreshVaultTreeAndCalendar()
 
@@ -71,9 +71,10 @@ func TestVaultObsidianSplitHostEndToEnd(t *testing.T) {
 	}
 
 	// Render the full shell with peer split panes (Edit left + Read right)
-	_ = ui.NewTester(func(c *ui.Context) {
+	_ = ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		sh.RenderSplitView(c)
+		sh.RenderSplitView()
 	}, 1280, 800)
 
 	// Verify shared LiveDocument edit + 100-step Undo/Redo

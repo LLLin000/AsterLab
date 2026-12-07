@@ -3,7 +3,7 @@ package theme
 import (
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 func TestDesignTokens(t *testing.T) {
@@ -12,13 +12,13 @@ func TestDesignTokens(t *testing.T) {
 	}
 	SetActiveLook(PresetPaper, true)
 	light, dark := LightTokens(), DarkTokens()
-	if light.Canvas != ui.Hex("#ffffff") || light.Elevated != ui.Hex("#f4f4f5") {
+	if light.Canvas != s.Hex("#ffffff") || light.Elevated != s.Hex("#f4f4f5") {
 		t.Fatalf("paper C1 light surfaces unexpected: canvas=%v elevated=%v", light.Canvas, light.Elevated)
 	}
-	if light.Accent != ui.Hex("#18181b") || light.AccentText != ui.Hex("#ffffff") || light.Text != ui.Hex("#18181b") || light.Warning != ui.Hex("#c87010") {
+	if light.Accent != s.Hex("#18181b") || light.AccentText != s.Hex("#ffffff") || light.Text != s.Hex("#18181b") || light.Warning != s.Hex("#c87010") {
 		t.Fatalf("paper C1 light ink/accent unexpected: accent=%v text=%v warn=%v", light.Accent, light.Text, light.Warning)
 	}
-	if dark.Canvas != ui.Hex("#111214") || dark.Accent != ui.Hex("#f4f4f5") || dark.AccentText != ui.Hex("#111214") || dark.Text != ui.Hex("#f4f4f5") || dark.Warning != ui.Hex("#f0a52b") {
+	if dark.Canvas != s.Hex("#111214") || dark.Accent != s.Hex("#f4f4f5") || dark.AccentText != s.Hex("#111214") || dark.Text != s.Hex("#f4f4f5") || dark.Warning != s.Hex("#f0a52b") {
 		t.Fatalf("paper C1 dark palette unexpected: %+v", dark)
 	}
 	if light.AccentSoftBg != light.SelectedRow || dark.AccentSoftBg != dark.SelectedRow {
@@ -29,13 +29,13 @@ func TestDesignTokens(t *testing.T) {
 	}
 
 	zinc := TokensFor(PresetZinc, false, true)
-	if zinc.Canvas != ui.Hex("#f4f5f7") || zinc.Accent != ui.Hex("#1f2430") {
+	if zinc.Canvas != s.Hex("#f4f5f7") || zinc.Accent != s.Hex("#1f2430") {
 		t.Fatalf("zinc preset mismatch: %+v", zinc)
 	}
 
 	warmL := TokensFor(PresetWarm, false, false)
 	warmD := TokensFor(PresetWarm, true, false)
-	if warmL.Canvas != ui.Hex("#f7f6f3") || warmD.Canvas != ui.Hex("#171614") {
+	if warmL.Canvas != s.Hex("#f7f6f3") || warmD.Canvas != s.Hex("#171614") {
 		t.Fatalf("warm preset compatibility broken: light=%v dark=%v", warmL.Canvas, warmD.Canvas)
 	}
 
@@ -153,17 +153,17 @@ func TestDarkroomAndSpecularTokens(t *testing.T) {
 	light, dark := LightTokens(), DarkTokens()
 
 	for name, tk := range map[string]Tokens{"light": light, "dark": dark} {
-		if tk.DarkroomCanvas != ui.Hex("#0b0c0e") ||
-			tk.DarkroomSurface != ui.Hex("#141518") ||
-			tk.DarkroomElevated != ui.Hex("#1d1f24") ||
-			tk.DarkroomText != ui.Hex("#f4f4f5") ||
-			tk.DarkroomMuted != ui.Hex("#9a9ca6") {
+		if tk.DarkroomCanvas != s.Hex("#0b0c0e") ||
+			tk.DarkroomSurface != s.Hex("#141518") ||
+			tk.DarkroomElevated != s.Hex("#1d1f24") ||
+			tk.DarkroomText != s.Hex("#f4f4f5") ||
+			tk.DarkroomMuted != s.Hex("#9a9ca6") {
 			t.Fatalf("%s darkroom solid colors mismatch: %+v", name, tk)
 		}
-		if tk.DarkroomBorder != ui.RGBA(255, 255, 255, 0.10) {
+		if tk.DarkroomBorder != s.RGBA(255, 255, 255, 0.10) {
 			t.Fatalf("%s DarkroomBorder mismatch: %+v", name, tk.DarkroomBorder)
 		}
-		if tk.DarkroomBadgeBg != ui.RGBA(11, 12, 14, 0.72) {
+		if tk.DarkroomBadgeBg != s.RGBA(11, 12, 14, 0.72) {
 			t.Fatalf("%s DarkroomBadgeBg mismatch: %+v", name, tk.DarkroomBadgeBg)
 		}
 		if tk.HairlineDivider.A == 0 {
@@ -171,10 +171,10 @@ func TestDarkroomAndSpecularTokens(t *testing.T) {
 		}
 	}
 
-	if dark.SpecularRim != ui.RGBA(255, 255, 255, 0.08) {
+	if dark.SpecularRim != s.RGBA(255, 255, 255, 0.08) {
 		t.Fatalf("dark SpecularRim mismatch: %+v", dark.SpecularRim)
 	}
-	if light.SpecularRim != ui.RGBA(255, 255, 255, 0.65) {
+	if light.SpecularRim != s.RGBA(255, 255, 255, 0.65) {
 		t.Fatalf("light SpecularRim mismatch: %+v", light.SpecularRim)
 	}
 }

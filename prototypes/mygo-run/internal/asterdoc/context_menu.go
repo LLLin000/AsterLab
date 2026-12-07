@@ -9,6 +9,6 @@ import (
 type asterMenu = kit.Menu
 type asterMenuItem = kit.MenuItem
 
-func asterContextMenu(c *ui.Context, target ui.Element, build func(m *asterMenu)) {
-	kit.ContextMenu(c, target, build)
+func asterContextMenu(target ui.Element, build func(m *asterMenu)) {
+	kit.ContextMenu(target, build)
 }

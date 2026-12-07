@@ -142,12 +142,12 @@ func TestPantryBoxUIDrillDownNavigationAndSelection(t *testing.T) {
 		ListPantry: func() (runs.PantryLedger, error) {
 			return runs.PantryLedger{Items: items}, nil
 		},
-		LoadPantryMeta: func() (map[string]PantryItemMeta, error) { return meta, nil },
+		LoadPantryMeta:  func() (map[string]PantryItemMeta, error) { return meta, nil },
 		LoadPantryBoxes: func() ([]PantryBox, error) { return boxes, nil },
 	})
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, w)
+	tt := ui.NewTester(func() {
+		View(w)
 	}, 1360, 920)
 	tt.Frame()
 

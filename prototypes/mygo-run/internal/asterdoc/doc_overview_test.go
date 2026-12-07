@@ -164,9 +164,10 @@ func TestSemanticZoomAndStepFoldingRender(t *testing.T) {
 		OnChange:    func(string) {},
 	}
 	applySemanticZoom(view, st, 0)
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		view.Render(c)
+		view.Render()
 	}, 960, 900)
 	tt.Frame()
 	texts := strings.Join(tt.Texts(), "\n")
@@ -184,9 +185,10 @@ func TestSemanticZoomAndStepFoldingRender(t *testing.T) {
 
 	// 3. ScrollToStepID auto-expands a collapsed step
 	view.ScrollToStepID = st.Roots[2].ID
-	tt2 := ui.NewTester(func(c *ui.Context) {
+	tt2 := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		view.Render(c)
+		view.Render()
 	}, 960, 900)
 	tt2.Frame()
 	if view.stepCollapsed[st.Roots[2].ID] {

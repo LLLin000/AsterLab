@@ -8,7 +8,7 @@ import (
 
 func TestWheelNavigationZoomsCanvas(t *testing.T) {
 	ed := NewEditor()
-	tt := ui.NewTester(func(c *ui.Context) { ed.View(c) }, 900, 600)
+	tt := ui.NewTester(func() { ed.View() }, 900, 600)
 	tt.Frame()
 	before := ed.Zoom
 	tt.Wheel(400, 300, 0, -120)
@@ -64,7 +64,7 @@ func TestMarqueeOnEmptyCanvasSelectsNode(t *testing.T) {
 	ed := NewEditor()
 	id := ed.AddNode(KindPipette, "A", Position{X: 120, Y: 100})
 	ed.ClearSelection()
-	tt := ui.NewTester(func(c *ui.Context) { ed.View(c) }, 900, 600)
+	tt := ui.NewTester(func() { ed.View() }, 900, 600)
 	tt.Frame()
 	tt.Press(10, 10)
 	tt.Frame()

@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/theme"
@@ -23,9 +24,10 @@ func TestPlateRecessedWellsAndNumericRollCounters(t *testing.T) {
 	selected := []string{"A1"}
 	st := &InteractionState{}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.DarkTheme())
-		View(c, Props{
+		View(Props{
 			Rows:        3,
 			Cols:        4,
 			Interactive: true,
@@ -56,11 +58,14 @@ func TestPlateRecessedWellsAndNumericRollCounters(t *testing.T) {
 
 	// Verify mobile compact summary card & recessed touch mode selector + 1D rack at 402x874.
 	var touchSt InteractionState
-	mob := ui.NewTester(func(c *ui.Context) {
+	mob := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.DarkTheme())
 		tok := theme.GetTokens(c.Theme())
-		ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).Gap(float32(tok.Spacing12)).Children(func() {
-			View(c, Props{
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12)), s.Gap(float32(tok.Spacing12))).Children(func() {
+			View(Props{
 				Rows:          8,
 				Cols:          12,
 				Interactive:   true,
@@ -70,8 +75,8 @@ func TestPlateRecessedWellsAndNumericRollCounters(t *testing.T) {
 				GroupIndex:    idxMap,
 				GroupLabels:   labels,
 			})
-			RenderTouchModeSelector(c, &touchSt, func() {})
-			Rack(c, RackProps{
+			RenderTouchModeSelector(&touchSt, func() {})
+			Rack(RackProps{
 				Interactive: true,
 				Lanes: []LaneState{
 					{Position: LanePosition(0), SampleID: "Ctrl-1", Group: "g-ctrl", HasValue: true},

@@ -145,24 +145,24 @@ func TestObsidianVaultPantryAnd27InchVisualAudit(t *testing.T) {
 		docStore:   ds,
 	}
 	a.tools = tools.New(tools.Callbacks{
-		ListPantry:        a.localListPantry,
-		UpsertPantry:      a.localUpsertPantry,
-		DeletePantry:      a.localDeletePantry,
-		ExportPantry:      a.localExportPantryLabels,
-		LoadPantryMeta:    func() (map[string]tools.PantryItemMeta, error) { return map[string]tools.PantryItemMeta{}, nil },
-		SavePantryMeta:    func(map[string]tools.PantryItemMeta) error { return nil },
-		LoadPantryBoxes:   func() ([]tools.PantryBox, error) { return nil, nil },
-		SavePantryBoxes:   func([]tools.PantryBox) error { return nil },
+		ListPantry:      a.localListPantry,
+		UpsertPantry:    a.localUpsertPantry,
+		DeletePantry:    a.localDeletePantry,
+		ExportPantry:    a.localExportPantryLabels,
+		LoadPantryMeta:  func() (map[string]tools.PantryItemMeta, error) { return map[string]tools.PantryItemMeta{}, nil },
+		SavePantryMeta:  func(map[string]tools.PantryItemMeta) error { return nil },
+		LoadPantryBoxes: func() ([]tools.PantryBox, error) { return nil, nil },
+		SavePantryBoxes: func([]tools.PantryBox) error { return nil },
 	})
-	sh.RenderTabContent = func(c *ui.Context, pane *shell.PaneNode, tab shell.WorkspaceTab) {
-		a.renderVaultTabContent(c, pane, tab)
+	sh.RenderTabContent = func(pane *shell.PaneNode, tab shell.WorkspaceTab) {
+		a.renderVaultTabContent(pane, tab)
 	}
-	sh.RenderPantryContent = func(c *ui.Context) {
-		a.renderStandalonePantry(c)
+	sh.RenderPantryContent = func() {
+		a.renderStandalonePantry()
 	}
-	sh.RenderOverlays = func(c *ui.Context) {
-		a.renderVaultNewExperimentDialog(c)
-		a.renderImportDialog(c)
+	sh.RenderOverlays = func() {
+		a.renderVaultNewExperimentDialog()
+		a.renderImportDialog()
 	}
 	a.wireUpdaterCallbacks()
 	a.refreshVaultTreeAndCalendar()
@@ -189,8 +189,8 @@ func TestObsidianVaultPantryAnd27InchVisualAudit(t *testing.T) {
 
 	sh.EnsureTabs()
 	sh.OpenPantryTab()
-	renderVisualPNGSteps(t, outDir, "desktop_27inch_pantry_light.png", 2560, 1440, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "desktop_27inch_pantry_light.png", 2560, 1440, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(200 * time.Millisecond)
@@ -207,8 +207,8 @@ func TestObsidianVaultPantryAnd27InchVisualAudit(t *testing.T) {
 		sh.OpenFileInPane(sh.ActivePaneID, "CCK-8 试剂测试.asterml", "CCK-8 试剂测试", shell.ModeEdit, true)
 	}
 	sh.SetRightDrawer(true, 1)
-	renderVisualPNGSteps(t, outDir, "desktop_27inch_edit_light.png", 2560, 1440, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "desktop_27inch_edit_light.png", 2560, 1440, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(200 * time.Millisecond)
@@ -224,8 +224,8 @@ func TestObsidianVaultPantryAnd27InchVisualAudit(t *testing.T) {
 
 	// Verify the release blank template renders cleanly as a frameless whitepaper live-markdown canvas.
 	sh.OpenFileInPane(sh.ActivePaneID, "templates/空白实验.asterml", "空白实验", shell.ModeEdit, true)
-	renderVisualPNGSteps(t, outDir, "desktop_27inch_blank_light.png", 2560, 1440, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "desktop_27inch_blank_light.png", 2560, 1440, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(200 * time.Millisecond)
@@ -241,8 +241,8 @@ func TestObsidianVaultPantryAnd27InchVisualAudit(t *testing.T) {
 	sh.UpdateNotes = "- 修复储藏室 Pure-Go 台账\n- 统一 27 寸桌面字号"
 	sh.SettingsView.Category = "about"
 	sh.VaultSettingsOpen = true
-	renderVisualPNGSteps(t, outDir, "desktop_27inch_settings_about_light.png", 2560, 1440, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "desktop_27inch_settings_about_light.png", 2560, 1440, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Advance(200 * time.Millisecond)
@@ -272,8 +272,8 @@ func TestStandalonePantrySingleClickOpensDetailAndBoxDialogs(t *testing.T) {
 	}
 	a.tools = a.newToolsWorkspace()
 
-	st := ui.NewTester(func(c *ui.Context) {
-		tools.ViewPantry(c, a.tools)
+	st := ui.NewTester(func() {
+		tools.ViewPantry(a.tools)
 	}, 1280, 800)
 	st.Frame()
 	if !st.HasText("Vancomycin Stock") {

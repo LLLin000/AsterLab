@@ -19,9 +19,10 @@ func TestAsterDesignPageRendersThreeTabWorkbench(t *testing.T) {
 	a := &app{designDoc: &runs.AsterDocSnapshot{
 		DesignID: "design-1", Revision: 3, Source: string(raw),
 	}}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		asterDesignPage(c, a)
+		asterDesignPage(a)
 	}, 1280, 820)
 	tt.Frame()
 	texts := strings.Join(tt.Texts(), " ")
@@ -60,9 +61,10 @@ func TestBrokenAsterMLSwitchesToSourceTabForRepair(t *testing.T) {
 	a := &app{designDoc: &runs.AsterDocSnapshot{
 		DesignID: "design-broken", Revision: 2, Source: "```asterlab\nkind: broken\n: [invalid\n```\n",
 	}, designTab: 0}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		asterDesignPage(c, a)
+		asterDesignPage(a)
 	}, 1280, 820)
 	tt.Frame()
 	if err := tt.Click("切换到源码修复"); err != nil {
@@ -85,9 +87,10 @@ func TestWorkflowTabRendersDocStepsAndBlockComposer(t *testing.T) {
 	a := &app{designDoc: &runs.AsterDocSnapshot{
 		DesignID: "design-1", Revision: 2, Source: string(raw),
 	}, designTab: 0}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		asterDesignPage(c, a)
+		asterDesignPage(a)
 	}, 1280, 820)
 	tt.Frame()
 	if !tt.HasText("seed") || !tt.HasText("read") || !tt.HasText("01") || !tt.HasText("02") {
@@ -116,9 +119,10 @@ func TestPreflightDialogShowsCoreIssues(t *testing.T) {
 		},
 		preflightOpen: true,
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		asterDesignPage(c, a)
+		asterDesignPage(a)
 	}, 1200, 760)
 	tt.Frame()
 	if !tt.HasText("创建运行前检查") || !tt.HasText("还没有可执行步骤") ||
@@ -130,9 +134,10 @@ func TestPreflightDialogShowsCoreIssues(t *testing.T) {
 func TestStepComposerOpensWithAsterMLV2Modules(t *testing.T) {
 	source := "```asterlab\nkind: experiment\nid: exp-1\nschema: 1\ntitle: SDK\n```\n```asterlab\nkind: assay\nid: assay-1\nschema: 1\ntitle: Assay\n```\n```asterlab\nkind: step\nid: step-uv\nschema: 1\ntitle: UV cure\nassay: assay-1\npath: root/uv\nblocks:\n  - kind: prose\n    id: blk-p1\n    schema: 1\n    title: 操作注意\n    body: Irradiate 30s\n```\n"
 	a := &app{designDoc: &runs.AsterDocSnapshot{DesignID: "design-1", Revision: 1, Source: source}, designTab: 0}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		asterDesignPage(c, a)
+		asterDesignPage(a)
 	}, 1280, 820)
 	tt.Frame()
 	if err := tt.Click("UV cure"); err != nil {

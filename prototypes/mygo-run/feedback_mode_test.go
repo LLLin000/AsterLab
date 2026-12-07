@@ -23,8 +23,8 @@ func TestBuiltinFeedbackModeToggleAndVaultPersistence(t *testing.T) {
 	if a.isFeedbackModeActive() || sh.FeedbackMode {
 		t.Fatalf("expected FeedbackMode default false")
 	}
-	ttOff := ui.NewTester(func(c *ui.Context) {
-		a.renderDevInspectorOverlay(c)
+	ttOff := ui.NewTester(func() {
+		a.renderDevInspectorOverlay()
 	}, 1280, 800)
 	ttOff.Frame()
 	if ttOff.HasText("反馈模式") || ttOff.HasText("拾取细节 (Ctrl+Shift+D)") {
@@ -48,8 +48,8 @@ func TestBuiltinFeedbackModeToggleAndVaultPersistence(t *testing.T) {
 		t.Fatalf("expected reopened vault Config.FeedbackMode true")
 	}
 
-	ttOn := ui.NewTester(func(c *ui.Context) {
-		a.renderDevInspectorOverlay(c)
+	ttOn := ui.NewTester(func() {
+		a.renderDevInspectorOverlay()
 	}, 1280, 800)
 	ttOn.Frame()
 	for _, want := range []string{"反馈模式", "拾取细节 (Ctrl+Shift+D)", "队列 (0)"} {

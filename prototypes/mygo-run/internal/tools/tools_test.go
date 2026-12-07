@@ -30,8 +30,8 @@ func TestToolsFourSectionNavSOPLibraryAndBenchCalc(t *testing.T) {
 		},
 	})
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, w)
+	tt := ui.NewTester(func() {
+		View(w)
 	}, 1280, 820)
 	tt.Frame()
 
@@ -116,7 +116,7 @@ func TestToolsFourSectionNavSOPLibraryAndBenchCalc(t *testing.T) {
 
 type screenshotApp struct{ workspace *Workspace }
 
-func (a *screenshotApp) view(c *ui.Context) { View(c, a.workspace) }
+func (a *screenshotApp) view() { View(a.workspace) }
 
 func TestToolsWorkspacePNG(t *testing.T) {
 	w := New(Callbacks{})
@@ -216,8 +216,8 @@ func TestPlateStudioWorkflowHistoryAndExport(t *testing.T) {
 
 	// Select A1..A3 so floating bar renders inside View and mount in strict ui.NewTester.
 	w.SelectPlateWells([]string{"A1", "A2"})
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, w)
+	tt := ui.NewTester(func() {
+		View(w)
 	}, 1360, 960)
 	tt.Frame()
 
@@ -256,8 +256,8 @@ func TestPlateStudioWorkflowHistoryAndExport(t *testing.T) {
 	tt.Frame()
 
 	// Verify clicking the top history card's miniature preview in UI clicks through to LoadHistoryEntry.
-	ttLarge := ui.NewTester(func(c *ui.Context) {
-		View(c, w)
+	ttLarge := ui.NewTester(func() {
+		View(w)
 	}, 1360, 1280)
 	ttLarge.Frame()
 	if loadBtn, ok := ttLarge.Find("载入编辑"); !ok {
@@ -439,8 +439,8 @@ func TestPantryStickerShelfDetailManualUploadAndURL(t *testing.T) {
 	}
 
 	w := newWorkspace()
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, w)
+	tt := ui.NewTester(func() {
+		View(w)
 	}, 1360, 960)
 	tt.Frame()
 
@@ -561,8 +561,8 @@ func TestPantryAndVivariumLinkedExperimentsJump(t *testing.T) {
 		},
 	})
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, w)
+	tt := ui.NewTester(func() {
+		View(w)
 	}, 1360, 960)
 	tt.Frame()
 

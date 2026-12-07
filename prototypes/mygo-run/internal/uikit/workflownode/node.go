@@ -7,9 +7,10 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/LLLin000/asterui/icons/lucide"
 )
 
 type NodeKind string
@@ -61,51 +62,55 @@ const (
 
 // View builds the card at the given canvas scale. The caller positions it; the
 // card owns only its face and its click.
-func View(c *ui.Context, props NodeProps, scale float32, onClick func()) ui.Element {
+func View(props NodeProps, scale float32, onClick func()) ui.Element {
+	c := ui.Current()
 	if scale <= 0 {
 		scale = 1
 	}
 	t := c.Theme()
-	border := t.Border
-	tagColor := t.TextMuted
-	iconColor := t.Text
+	border := s.Palette.Border
+	tagColor := s.Palette.TextMuted
+	iconColor := s.Palette.Text
 	switch props.State {
 	case StateHover:
 		border = t.Border.Mix(t.Text, .35)
 	case StateSelected:
-		border, tagColor, iconColor = t.Accent, t.Accent, t.Accent
+		border, tagColor, iconColor = s.Palette.Accent, s.Palette.Accent, s.Palette.Accent
 	case StateError:
-		border, tagColor = t.Danger, t.Danger
+		border, tagColor = s.Palette.Danger, s.Palette.Danger
 	case StateDisabled:
-		tagColor, iconColor = t.TextMuted, t.TextMuted
+		tagColor, iconColor = s.Palette.TextMuted, s.Palette.TextMuted
 	}
 	radius := float32(14) * scale
-	card := ui.Box(c).Size(CardWidth*scale, CardHeight*scale).Children(func() {
-		ui.Column(c).Fill().Padding(t.Space(3)*scale, t.Space(3)*scale).
-			Gap(t.Space(1.5)*scale).Radius(radius).Background(t.Surface).
-			Border(1.5, border).
-			Shadow(0, t.Space(.5), t.Space(3), 0, ui.RGBA(0, 0, 0, .05)).
+	card := ui.Box().Size(CardWidth*scale, CardHeight*scale).Children(func() {
+		// TODO(mygo 1.0): .Padding(t.Space(3) * scale) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(t.Space(1.5) * scale) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Shadow(t.Space(.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Shadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(t.Space(3)*scale, t.Space(3)*scale), s.Gap(t.Space(1.5)*scale), s.Radius(radius), s.Background(s.Palette.
+			Surface), s.BorderWidth(1.5), s.BorderColor(border), s.Shadow(s.BoxShadow{X: 0, Y: t.Space(.5), Blur: t.Space(3), Spread: 0, Color: s.RGBA(0, 0, 0, .05)})).
 			Children(func() {
-				ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
-					components.Text(c, tagText(props)).FontSize(t.Rem(.76) * scale).
+				ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center)).Children(func() {
+					components.Text(tagText(props)).FontSize(t.Rem(.76) * scale).
 						TextColor(tagColor).SingleLine()
-					ui.Spacer(c)
-					components.Text(c, orderText(props)).FontSize(t.Rem(.76) * scale).
-						TextColor(t.TextMuted).Shrink(0)
+					ui.Spacer()
+					components.Text(orderText(props)).FontSize(t.Rem(.76) * scale).
+						TextColor(s.Palette.TextMuted).Shrink(0)
 				})
-				ui.Row(c).Gap(t.Space(2) * scale).AlignItems(ui.Center).Children(func() {
-					iconTile(c, props.Kind, scale, border, iconColor)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(.5) * scale).Children(func() {
-						components.Text(c, props.Title).FontSize(t.Rem(.95) * scale).
+				// TODO(mygo 1.0): .Gap(t.Space(2) * scale) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(s.Gap(t.Space(2)*scale), s.Align(s.Center)).Children(func() {
+					iconTile(props.Kind, scale, border, iconColor)
+					// TODO(mygo 1.0): .Gap(t.Space(.5) * scale) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(.5)*scale)).Children(func() {
+						components.Text(props.Title).FontSize(t.Rem(.95) * scale).
 							FontWeight(500).SingleLine().Ellipsis("…")
 						if props.Instruction != "" {
-							components.Text(c, props.Instruction).FontSize(t.Rem(.68) * scale).
-								TextColor(t.TextMuted).SingleLine().Ellipsis("…")
+							components.Text(props.Instruction).FontSize(t.Rem(.68) * scale).
+								TextColor(s.Palette.TextMuted).SingleLine().Ellipsis("…")
 						}
 					})
 				})
-				ui.Divider(c)
-				params(c, props, scale)
+				ui.Divider()
+				params(props, scale)
 			})
 	})
 	if props.State != StateDisabled && onClick != nil {
@@ -116,44 +121,48 @@ func View(c *ui.Context, props NodeProps, scale float32, onClick func()) ui.Elem
 
 // iconTile is the small rounded tile before the title, matching Onevra's
 // leading slots.
-func iconTile(c *ui.Context, kind NodeKind, scale float32, border, color ui.Color) {
+func iconTile(kind NodeKind, scale float32, border, color s.Color) {
+	c := ui.Current()
 	t := c.Theme()
 	size := t.Space(7) * scale
-	ui.Box(c).Size(size, size).Shrink(0).Radius(t.Space(2)*scale).
-		Background(t.Background).Border(1, border).Center().Children(func() {
-		components.Icon(c, kindIcon(kind)).Size(size*.55, size*.55).Shrink(0).TextColor(color)
+	// TODO(mygo 1.0): .Radius(t.Space(2) * scale) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Box().Size(size, size).Style(s.NoShrink(true), s.Radius(t.Space(2)*scale), s.Background(s.Palette.
+		Background), s.BorderWidth(1), s.BorderColor(border), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		components.Icon(kindIcon(kind)).Size(size*.55, size*.55).Shrink(0).TextColor(color)
 	})
 }
 
 // params lists up to two recorded parameters, the same muted key and plain
 // value pairing the inspector uses.
-func params(c *ui.Context, props NodeProps, scale float32) {
+func params(props NodeProps, scale float32) {
+	c := ui.Current()
 	t := c.Theme()
 	if props.ErrorText != "" {
-		components.Text(c, "⚠ "+props.ErrorText).FontSize(t.Rem(.78) * scale).
-			TextColor(t.Danger).SingleLine().Ellipsis("…")
+		components.Text("⚠ " + props.ErrorText).FontSize(t.Rem(.78) * scale).
+			TextColor(s.Palette.Danger).SingleLine().Ellipsis("…")
 		return
 	}
 	if len(props.Params) == 0 {
-		label, color := "未填写参数", t.TextMuted
+		label, color := "未填写参数", s.Palette.TextMuted
 		if props.ParamStatus != "" {
 			label = props.ParamStatus
 			if strings.Contains(label, "未解析") {
-				color = t.Warning
+				color = s.Palette.Warning
 			}
 		}
-		components.Text(c, label).FontSize(t.Rem(.78) * scale).TextColor(color)
+		components.Text(label).FontSize(t.Rem(.78) * scale).TextColor(color)
 		return
 	}
 	for i, param := range props.Params {
 		if i == 2 {
 			break
 		}
-		ui.Row(c).FillWidth().MinWidth(0).Gap(t.Space(2) * scale).Children(func() {
-			components.Text(c, param.Key).FontSize(t.Rem(.78) * scale).
-				TextColor(t.TextMuted).SingleLine()
-			ui.Spacer(c)
-			components.Text(c, param.Val).FontSize(t.Rem(.78) * scale).
+		// TODO(mygo 1.0): .Gap(t.Space(2) * scale) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(t.Space(2)*scale)).Children(func() {
+			components.Text(param.Key).FontSize(t.Rem(.78) * scale).
+				TextColor(s.Palette.TextMuted).SingleLine()
+			ui.Spacer()
+			components.Text(param.Val).FontSize(t.Rem(.78) * scale).
 				SingleLine().Ellipsis("…").Shrink(0)
 		})
 	}

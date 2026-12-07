@@ -27,9 +27,10 @@ func TestBatchPageShowsStoredCellsReadOnly(t *testing.T) {
 			}},
 		},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		batchPage(c, a)
+		batchPage(a)
 	}, 1200, 760)
 	tt.Frame()
 	if !tt.HasText("原始读数") || !tt.HasText("Control-1") || !tt.HasText("0.82") {

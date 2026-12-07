@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -243,9 +244,10 @@ func TestM3_MobileMemoryWarningCacheRelease(t *testing.T) {
 
 	// Mount and render 3 live files so liveViews / liveEditors are genuinely populated,
 	// leaving Proj/Active.asterml as the active tab.
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		sh.RenderSplitView(c)
+		sh.RenderSplitView()
 	}, 390, 844)
 
 	for _, doc := range []struct {
@@ -378,8 +380,8 @@ func TestM3_MobileAndHighDPIVisualMatrix(t *testing.T) {
 			s.OpenCalendarTab()
 			s.SyncThemeLook(nil)
 
-			tt := newM3VisualTester(t, 390, 844, 1.0, dark, func(c *ui.Context) {
-				s.RenderSplitView(c)
+			tt := newM3VisualTester(t, 390, 844, 1.0, dark, func() {
+				s.RenderSplitView()
 			})
 			settleM3Frames(tt, 240*time.Millisecond)
 			if tt.HasText("07:00") {
@@ -403,8 +405,8 @@ func TestM3_MobileAndHighDPIVisualMatrix(t *testing.T) {
 			sh.MobileEditToolbar = true
 			sh.OpenFileInPane(sh.ActivePaneID, "Proj/Alpha.asterml", "Alpha", shell.ModeEdit, false)
 
-			tt := newM3VisualTester(t, 390, 844, 1.0, dark, func(c *ui.Context) {
-				sh.RenderSplitView(c)
+			tt := newM3VisualTester(t, 390, 844, 1.0, dark, func() {
+				sh.RenderSplitView()
 			})
 			settleM3Frames(tt, 240*time.Millisecond)
 			if !tt.HasText("+步骤") {
@@ -420,8 +422,8 @@ func TestM3_MobileAndHighDPIVisualMatrix(t *testing.T) {
 		// 3. Mobile 390x844: Mobile Pantry
 		t.Run("mobile_pantry_"+themeName, func(t *testing.T) {
 			w := newM3MobileToolsWorkspace()
-			tt := newM3VisualTester(t, 390, 844, 1.0, dark, func(c *ui.Context) {
-				tools.ViewPantry(c, w)
+			tt := newM3VisualTester(t, 390, 844, 1.0, dark, func() {
+				tools.ViewPantry(w)
 			})
 			settleM3Frames(tt, 200*time.Millisecond)
 			if !tt.HasText("临期 (1)") {
@@ -452,8 +454,8 @@ func TestM3_MobileAndHighDPIVisualMatrix(t *testing.T) {
 					}
 				},
 			}
-			tt := newM3VisualTester(t, 390, 844, 1.0, dark, func(c *ui.Context) {
-				v.Render(c)
+			tt := newM3VisualTester(t, 390, 844, 1.0, dark, func() {
+				v.Render()
 			})
 			settleM3Frames(tt, 200*time.Millisecond)
 			assertM3VisualFrame(t, tt, outDir, "04a_mobile_plate_summary_"+themeName, 390, 844, 1.0,
@@ -493,8 +495,8 @@ func TestM3_MobileAndHighDPIVisualMatrix(t *testing.T) {
 			}
 			v.OpenMobileFootnoteSheet("1")
 
-			tt := newM3VisualTester(t, 390, 844, 1.0, dark, func(c *ui.Context) {
-				v.Render(c)
+			tt := newM3VisualTester(t, 390, 844, 1.0, dark, func() {
+				v.Render()
 			})
 			settleM3Frames(tt, 600*time.Millisecond)
 			assertM3VisualFrame(t, tt, outDir, "05_mobile_footnote_sheet_"+themeName, 390, 844, 1.0,
@@ -516,8 +518,8 @@ func TestM3_MobileAndHighDPIVisualMatrix(t *testing.T) {
 				sh.OpenFileInPane(sh.ActivePaneID, "Proj/HUVEC.asterml", "HUVEC", shell.ModeEdit, false)
 				sh.SetRightDrawer(true, 0)
 
-				tt := newM3VisualTester(t, 1440, 900, dpiScale, dark, func(c *ui.Context) {
-					sh.RenderSplitView(c)
+				tt := newM3VisualTester(t, 1440, 900, dpiScale, dark, func() {
+					sh.RenderSplitView()
 				})
 				settleM3Frames(tt, 240*time.Millisecond)
 				assertM3VisualFrame(t, tt, outDir, fmt.Sprintf("06_desktop_scale_%s_%s", scaleLabel, themeName), 1440, 900, dpiScale,
@@ -848,15 +850,17 @@ func TestM3_DataSafetyRoundtripQA(t *testing.T) {
 
 func newM3VisualTester(t *testing.T, w, h int, scale float32, dark bool, draw func(c *ui.Context)) *ui.Tester {
 	t.Helper()
-	tt := ui.NewTesterWith(func(c *ui.Context) {
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
 		if dark {
 			c.SetTheme(theme.DarkTheme())
 		} else {
 			c.SetTheme(theme.LightTheme())
 		}
 		tok := theme.GetTokens(c.Theme())
-		ui.Box(c).Fill().Background(tok.Canvas).Children(func() {
-			draw(c)
+		// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas)).Children(func() {
+			draw()
 		})
 	}, w, h, ui.TesterOptions{Dark: dark})
 	tt.SetDark(dark)

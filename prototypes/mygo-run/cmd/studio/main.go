@@ -6,6 +6,7 @@ import (
 	"log"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 
@@ -26,33 +27,40 @@ var states = []workflownode.NodeState{
 	workflownode.StateError, workflownode.StateDisabled,
 }
 
-func (s *studio) View(c *ui.Context) {
+func (s *studio) View() {
+	c := ui.Current()
 	c.SetTheme(theme.Palette(s.dark))
 	t := c.Theme()
-	ui.Scroll(c).Fill().Children(func() {
-		ui.Column(c).Padding(t.Space(6)).Gap(t.Space(5)).Background(t.Background).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(t.Space(3)).Children(func() {
-				components.Text(c, "WorkflowNode").FontSize(t.Rem(1.4)).FontWeight(600)
-				components.Text(c, "Onevra 卡片 · 五种状态").TextColor(t.TextMuted)
-				ui.Spacer(c)
+	ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		// TODO(mygo 1.0): .Padding(t.Space(6)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(t.Space(5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(style.Padding(t.Space(6)), style.Gap(t.Space(5)), style.Background(style.Palette.Background)).Children(func() {
+			// TODO(mygo 1.0): .Gap(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Align(style.Center), style.Gap(t.Space(3))).Children(func() {
+				components.Text("WorkflowNode").FontSize(t.Rem(1.4)).FontWeight(600)
+				components.Text("Onevra 卡片 · 五种状态").TextColor(style.Palette.TextMuted)
+				ui.Spacer()
 				label := "深色"
 				if s.dark {
 					label = "浅色"
 				}
-				if components.Button(c, label, components.ButtonSecondary).Clicked() {
+				if components.Button(label, components.ButtonSecondary).Clicked() {
 					s.dark = !s.dark
 				}
 			})
-			components.Text(c, "以下均为隔离的展示 fixture，不是生产实验数据。").
-				TextColor(t.TextMuted).FontSize(t.Rem(.85))
+			components.Text("以下均为隔离的展示 fixture，不是生产实验数据。").
+				TextColor(style.Palette.TextMuted).FontSize(t.Rem(.85))
+			// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			for _, state := range states {
-				ui.Column(c).Gap(t.Space(2)).Children(func() {
-					components.Text(c, labelFor(state)).FontSize(t.Rem(.78)).TextColor(t.TextMuted)
-					ui.Row(c).Wrap().Gap(t.Space(4)).Children(func() {
+				// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Column().Style(style.Gap(t.Space(2))).Children(func() {
+					components.Text(labelFor(state)).FontSize(t.Rem(.78)).TextColor(style.Palette.TextMuted)
+					// TODO(mygo 1.0): .Gap(t.Space(4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(style.Wrap(true), style.Gap(t.Space(4))).Children(func() {
 						for _, fixture := range fixtures {
 							props := fixture
 							props.State = state
-							workflownode.View(c, props, 1, nil)
+							workflownode.View(props, 1, nil)
 						}
 					})
 				})

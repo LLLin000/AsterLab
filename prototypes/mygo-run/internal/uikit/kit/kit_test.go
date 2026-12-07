@@ -4,8 +4,9 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/theme"
 )
@@ -14,16 +15,19 @@ func TestKitListItemKeycapAndContextMenuDismissInside(t *testing.T) {
 	clicked := false
 	selectedIdx := -1
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
-		card := ui.Column(c.Key("kit-test-card")).Size(460, 220).Padding(float32(tok.Spacing12)).Gap(float32(tok.Spacing8))
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		card := ui.Column().Key("kit-test-card").Size(460, 220).Style(s.Padding(float32(tok.Spacing12)), s.Gap(float32(tok.Spacing8)))
 		ApplyElevation(card, tok, ElevationCard)
 		card.Children(func() {
-			SectionHeader(c, tok, lucide.FlaskConical(), "Kit 测试卡片", "2 项", func() {
-				Keycap(c, tok, "Ctrl+K")
+			SectionHeader(tok, lucide.FlaskConical(), "Kit 测试卡片", "2 项", func() {
+				Keycap(tok, "Ctrl+K")
 			})
-			ListItem(c, "row-1", tok, ListItemOptions{
+			ListItem("row-1", tok, ListItemOptions{
 				Title:    "实验样本 A",
 				Subtitle: "C57BL/6J · SPF",
 				Selected: selectedIdx == 0,
@@ -33,7 +37,7 @@ func TestKitListItemKeycapAndContextMenuDismissInside(t *testing.T) {
 				},
 			})
 		})
-		ContextMenu(c, card, func(m *Menu) {
+		ContextMenu(card, func(m *Menu) {
 			_ = m.Item("菜单操作一").Shortcut("Ctrl+D").Chosen()
 			_ = m.Item("菜单操作二").Chosen()
 		})
@@ -81,13 +85,14 @@ func TestKitListItemKeycapAndContextMenuDismissInside(t *testing.T) {
 func TestRenderComponentGalleryLightAndDark(t *testing.T) {
 	st := &GalleryState{SampleNum: 10}
 	for _, dark := range []bool{false, true} {
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			if dark {
 				c.SetTheme(theme.DarkTheme())
 			} else {
 				c.SetTheme(theme.LightTheme())
 			}
-			RenderComponentGallery(c, st)
+			RenderComponentGallery(st)
 		}, 980, 720)
 		tt.SetDark(dark)
 		tt.Frame()
@@ -98,11 +103,12 @@ func TestRenderComponentGalleryLightAndDark(t *testing.T) {
 }
 
 func TestIconBoxOpticalBounds(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			IconBox(c, tok, lucide.FlaskConical(), tok.Accent).Label("icon-slot-sample")
+		ui.Row().Style(s.Align(s.Center)).Children(func() {
+			IconBox(tok, lucide.FlaskConical(), tok.Accent).Label("icon-slot-sample")
 		})
 	}, 200, 100)
 	tt.Frame()
@@ -135,14 +141,18 @@ func TestSafeTriangleGeometry(t *testing.T) {
 
 func TestContextMenuSubmenuOpenDelaySafeTriangleAndCloseDelay(t *testing.T) {
 	chosen := ""
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		tok := theme.GetTokens(c.Theme())
-		box := ui.Column(c.Key("sub-test-target")).Size(320, 240).Padding(float32(tok.Spacing12))
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		box := ui.Column().Key("sub-test-target").Size(320, 240).Style(s.Padding(float32(tok.Spacing12)))
 		box.Children(func() {
-			ui.Text(c, "右键触发多级菜单").FontSize(float32(tok.TextData)).TextColor(tok.Text)
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text("右键触发多级菜单").Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.Text))
 		})
-		ContextMenu(c, box, func(m *Menu) {
+		ContextMenu(box, func(m *Menu) {
 			m.Submenu("导出与格式", func(sub *Menu) {
 				if sub.Item("导出 PDF").Chosen() {
 					chosen = "pdf"

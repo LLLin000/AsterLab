@@ -48,16 +48,16 @@ func TestRegisterRejectsUnimplementedDeclaredRenderer(t *testing.T) {
 
 func TestRendererKeysAreReusableAcrossModuleKindsAndModes(t *testing.T) {
 	registry := NewRegistry()
-	shared := func(_ *View, c *ui.Context, _ map[string]any) { ui.Text(c, "shared renderer") }
-	run := func(_ *View, c *ui.Context, _ map[string]any) { ui.Text(c, "run renderer") }
+	shared := func(_ *View, _ map[string]any) { ui.Text("shared renderer") }
+	run := func(_ *View, _ map[string]any) { ui.Text("run renderer") }
 	if err := registry.RegisterRenderer("generic.editor", shared); err != nil {
 		t.Fatal(err)
 	}
 	if err := registry.RegisterRenderer("generic.run", run); err != nil {
 		t.Fatal(err)
 	}
-	if err := registry.RegisterRenderer("alpha.document", func(_ *View, c *ui.Context, _ map[string]any) {
-		ui.Text(c, "document renderer")
+	if err := registry.RegisterRenderer("alpha.document", func(_ *View, _ map[string]any) {
+		ui.Text("document renderer")
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -85,9 +85,10 @@ func TestRendererKeysAreReusableAcrossModuleKindsAndModes(t *testing.T) {
 		want   string
 	}{{"beta", 1, ModeDesign, "shared renderer"}, {"beta", 1, ModeRun, "run renderer"}, {"alpha", 2, ModeProtocol, "document renderer"}} {
 		view := &View{Registry: registry, Mode: test.mode, ReadOnly: test.mode == ModeRun}
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
-			view.RenderModule(c, test.kind, test.schema, map[string]any{"id": "m1"})
+			view.RenderModule(test.kind, test.schema, map[string]any{"id": "m1"})
 		}, 500, 300)
 		tt.Frame()
 		if !tt.HasText(test.want) {
@@ -101,8 +102,8 @@ func TestRendererKeysAreReusableAcrossModuleKindsAndModes(t *testing.T) {
 
 func TestMissingRunSurfaceDoesNotFallBackToDocumentRenderer(t *testing.T) {
 	registry := NewRegistry()
-	if err := registry.RegisterRenderer("document.only", func(_ *View, c *ui.Context, _ map[string]any) {
-		ui.Text(c, "document only")
+	if err := registry.RegisterRenderer("document.only", func(_ *View, _ map[string]any) {
+		ui.Text("document only")
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -114,9 +115,10 @@ func TestMissingRunSurfaceDoesNotFallBackToDocumentRenderer(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := &View{Registry: registry, Mode: ModeRun, ReadOnly: true}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		view.RenderModule(c, "readme", 1, map[string]any{"id": "r1"})
+		view.RenderModule("readme", 1, map[string]any{"id": "r1"})
 	}, 500, 300)
 	tt.Frame()
 	if tt.HasText("document only") || !tt.HasText("readme@1 · 该模块未声明此视图的渲染能力") {
@@ -126,8 +128,8 @@ func TestMissingRunSurfaceDoesNotFallBackToDocumentRenderer(t *testing.T) {
 
 func TestGenericRunSummaryHonorsDensityAndIsReadOnly(t *testing.T) {
 	registry := NewRegistry()
-	if err := registry.RegisterRenderer("generic.run", func(v *View, c *ui.Context, data map[string]any) {
-		v.GenericModuleSummary(c, data)
+	if err := registry.RegisterRenderer("generic.run", func(v *View, data map[string]any) {
+		v.GenericModuleSummary(data)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -146,9 +148,10 @@ func TestGenericRunSummaryHonorsDensityAndIsReadOnly(t *testing.T) {
 		showD   bool
 	}{{DensityCompact, false}, {DensityFull, true}} {
 		view := &View{Registry: registry, Mode: ModeRun, Density: test.density, ReadOnly: true}
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
-			view.RenderModule(c, "planned", 1, data)
+			view.RenderModule("planned", 1, data)
 		}, 500, 400)
 		tt.Frame()
 		if tt.HasText("D") != test.showD {

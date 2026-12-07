@@ -99,9 +99,10 @@ func TestViewRendersNativePlateAndAssignRewritesSource(t *testing.T) {
 	var changed string
 	v := &View{Doc: doc, Allowed: map[string]bool{PermDocumentEdit: true},
 		OnChange: func(source string) { changed = source }}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		v.Render(c)
+		v.Render()
 	}, 1000, 900)
 	tt.Frame()
 	if !tt.HasText("96 孔板") || !tt.HasText("已排 6 孔") || tt.HasText("plate-cck8-d3") {
@@ -205,9 +206,10 @@ func TestPlateZoomOverlaySelectsWellsAndReportsAssignment(t *testing.T) {
 			assigned = append([]string(nil), wells...)
 		},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		v.Render(c)
+		v.Render()
 	}, 1200, 900)
 	tt.Frame()
 	if err := tt.Click("放大孔板"); err != nil {
@@ -274,9 +276,10 @@ func TestPlate384OverlayMarqueeUsesRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := &View{Doc: doc, Allowed: map[string]bool{PermDocumentEdit: true}}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		v.Render(c)
+		v.Render()
 	}, 1200, 900)
 	tt.Frame()
 	if err := tt.Click("放大孔板"); err != nil {
@@ -335,9 +338,10 @@ func TestPlateFormatsUseEditableOverlay(t *testing.T) {
 					gotWells = append([]string(nil), wells...)
 				},
 			}
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTester(func() {
+				c := ui.Current()
 				c.SetTheme(theme.LightTheme())
-				v.Render(c)
+				v.Render()
 			}, 1200, 900)
 			tt.Frame()
 			if err := tt.Click("放大孔板"); err != nil {
@@ -627,9 +631,10 @@ func TestSubflowStarterEmptyAndInteractiveAddDelete(t *testing.T) {
 			t.Fatalf("UpdateModule(%s): %v", id, err)
 		}
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		v.Render(c)
+		v.Render()
 	}, 960, 640)
 	tt.Frame()
 	if !tt.HasText("暂无子步骤") {

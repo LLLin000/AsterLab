@@ -1,9 +1,9 @@
 package plate
 
 import (
-	"fmt"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/theme"
@@ -40,7 +40,7 @@ func LanePosition(i int) string {
 
 // laneFill maps a lane status to the shared 2D plate palette: recorded tints
 // accent, excluded warns, invalid dangers, missing stays canvas.
-func laneFill(lane LaneState, t *ui.Theme, tokens theme.Tokens) ui.Color {
+func laneFill(lane LaneState, t *ui.Theme, tokens theme.Tokens) s.Color {
 	switch lane.Status {
 	case "excluded":
 		return tokens.WarningBg
@@ -57,7 +57,8 @@ func laneFill(lane LaneState, t *ui.Theme, tokens theme.Tokens) ui.Color {
 // Rack renders the tube-rack / animal-number sequence as a wrapped strip of
 // lane chips (UX-P4: a sequence reads as a sequence, not a plate matrix).
 // Click selects one lane; clicking it again clears it.
-func Rack(c *ui.Context, props RackProps) {
+func Rack(props RackProps) {
+	c := ui.Current()
 	th := c.Theme()
 	t := theme.GetTokens(th)
 	recorded := 0
@@ -66,19 +67,23 @@ func Rack(c *ui.Context, props RackProps) {
 			recorded++
 		}
 	}
-	ui.Column(c).FillWidth().Gap(float32(t.Spacing8)).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(t.Spacing8)).Children(func() {
-			ui.Text(c, fmt.Sprintf("%d 管架", len(props.Lanes))).FontSize(float32(t.TextMeta)).FontWeight(600).TextColor(th.Text).
-				FontFeatures("tnum").ContentTransition(theme.NumericRoll(false))
-			ui.Text(c, fmt.Sprintf("已记录 %d · 缺失 %d", recorded, len(props.Lanes)-recorded)).
-				FontSize(float32(t.TextMeta)).TextColor(th.TextMuted).
-				FontFeatures("tnum").ContentTransition(theme.NumericRoll(false))
-			ui.Spacer(c)
+	// TODO(mygo 1.0): .Gap(float32(t.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Column().Style(s.Width(s.Fill), s.Gap(float32(t.Spacing8))).Children(func() {
+		// TODO(mygo 1.0): .Gap(float32(t.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(t.Spacing8))).Children(func() {
+			// TODO(mygo 1.0): .FontSize(float32(t.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Textf("%d 管架", len(props.Lanes)).Style(s.FontSize(float32(t.TextMeta)), s.FontWeight(600), s.TextColor(s.Palette.Text), s.FontFeatures("tnum")).ContentTransition(theme.NumericRoll(false))
+			// TODO(mygo 1.0): .FontSize(float32(t.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Textf("已记录 %d · 缺失 %d", recorded, len(props.Lanes)-recorded).
+				Style(s.FontSize(float32(t.TextMeta)), s.TextColor(s.Palette.TextMuted), s.FontFeatures("tnum")).ContentTransition(theme.NumericRoll(false))
+			ui.Spacer()
 			if props.Blind {
-				ui.Text(c, "已设盲 · 分组已隐藏").FontSize(float32(t.TextMeta)).TextColor(th.TextMuted)
+				// TODO(mygo 1.0): .FontSize(float32(t.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("已设盲 · 分组已隐藏").Style(s.FontSize(float32(t.TextMeta)), s.TextColor(s.Palette.TextMuted))
 			}
 		})
-		ui.Row(c).FillWidth().Wrap().Gap(float32(t.Spacing8)).Children(func() {
+		// TODO(mygo 1.0): .Gap(float32(t.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(float32(t.Spacing8))).Children(func() {
 			for _, lane := range props.Lanes {
 				lane := lane
 				selected := props.Selected == lane.Position && lane.Position != ""
@@ -86,27 +91,30 @@ func Rack(c *ui.Context, props RackProps) {
 				if selected {
 					border = t.Accent
 				}
-				chip := ui.ButtonBase(c).Padding(6, 10).Radius(6).
-					Background(laneFill(lane, th, t)).Border(1, border)
+				// TODO(mygo 1.0): .Background(laneFill(lane, th, t)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Border(border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				chip := ui.ButtonBase().Style(s.Padding(6, 10), s.Radius(6), s.Background(laneFill(lane, th, t)), s.BorderWidth(1), s.BorderColor(border))
 				if !lane.HasValue {
 					theme.ApplyRecessedWell(chip, t)
 				}
 				chip.Children(func() {
-					ui.Column(c).Gap(2).Children(func() {
-						ui.Text(c, lane.Position).FontSize(11).FontWeight(600).TextColor(th.Text).FontFeatures("tnum")
+					ui.Column().Style(s.Gap(2)).Children(func() {
+						ui.Text(lane.Position).Style(s.FontSize(11), s.FontWeight(600), s.TextColor(s.Palette.Text), s.FontFeatures("tnum"))
 						label := lane.SampleID
 						if label == "" {
 							label = "未分配"
 						}
-						ui.Text(c, label).FontSize(10).TextColor(th.TextMuted).SingleLine().Ellipsis("…")
+						ui.Text(label).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
 						if !props.Blind && lane.Group != "" {
-							ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-								ui.Box(c).Size(8, 8).Radius(4).Background(GroupColor(lane.Group, th.Dark))
-								ui.Text(c, lane.Group).FontSize(10).TextColor(th.TextMuted).SingleLine().Ellipsis("…")
+							ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+								// TODO(mygo 1.0): .Background(GroupColor(lane.Group, th.Dark)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Box().Size(8, 8).Style(s.Radius(4), s.Background(GroupColor(lane.Group, th.Dark)))
+								ui.Text(lane.Group).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
 							})
 						}
 					})
 				})
+				// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 				if chip.Clicked() && props.Interactive && lane.Position != "" {
 					next := lane.Position
 					if props.Selected == lane.Position && props.OnSelect != nil {
@@ -118,7 +126,7 @@ func Rack(c *ui.Context, props RackProps) {
 				}
 			}
 		})
-		ui.Text(c, fmt.Sprintf("%d 个位置 · 单击选择", len(props.Lanes))).FontSize(float32(t.TextMeta)).TextColor(th.TextMuted).
-			FontFeatures("tnum").ContentTransition(theme.NumericRoll(false))
+		// TODO(mygo 1.0): .FontSize(float32(t.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Textf("%d 个位置 · 单击选择", len(props.Lanes)).Style(s.FontSize(float32(t.TextMeta)), s.TextColor(s.Palette.TextMuted), s.FontFeatures("tnum")).ContentTransition(theme.NumericRoll(false))
 	})
 }

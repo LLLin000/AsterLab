@@ -51,9 +51,10 @@ func benchHarness() (*State, **runs.ExecutionEventInput, *[]runs.TimerRecord) {
 func renderBenchAt(t *testing.T, s *State, width, height int) *ui.Tester {
 	t.Helper()
 	task := s.VM.TaskByKey["t-read"]
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		renderBench(c, s, task, c.Theme(), theme.GetTokens(c.Theme()))
+		renderBench(s, task, c.Theme(), theme.GetTokens(c.Theme()))
 	}, width, height)
 	tt.Frame()
 	return tt
@@ -119,9 +120,10 @@ func TestBenchSampleSectionsFollowTaskCapability(t *testing.T) {
 		CaptureWells: func(taskKey string) ([]string, int) { return nil, 0 },
 	})
 	renderAt := func(task *RunTaskViewModel) *ui.Tester {
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
-			renderBench(c, s, task, c.Theme(), theme.GetTokens(c.Theme()))
+			renderBench(s, task, c.Theme(), theme.GetTokens(c.Theme()))
 		}, 1200, 800)
 		tt.Frame()
 		return tt

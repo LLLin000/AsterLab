@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/asterdoc"
@@ -32,15 +33,17 @@ func renderVisualPNG(t *testing.T, dir, name string, w, h int, dark bool, draw f
 func renderVisualPNGSteps(t *testing.T, dir, name string, w, h int, dark bool, draw func(c *ui.Context), afterFirstFrame func(tt *ui.Tester)) {
 	t.Helper()
 	var tt *ui.Tester
-	tt = ui.NewTester(func(c *ui.Context) {
+	tt = ui.NewTester(func() {
+		c := ui.Current()
 		if dark {
 			c.SetTheme(theme.DarkTheme())
 		} else {
 			c.SetTheme(theme.LightTheme())
 		}
 		tok := theme.GetTokens(c.Theme())
-		ui.Box(c).Fill().Background(tok.Canvas).Children(func() {
-			draw(c)
+		// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas)).Children(func() {
+			draw()
 		})
 	}, w, h)
 	tt.SetDark(dark)
@@ -94,9 +97,9 @@ func writeSyntheticPetriDishPNG(t *testing.T, path string) {
 	cx, cy := float64(size)/2, float64(size)/2
 	type qdisc struct{ x, y, rHalo, rDisc float64 }
 	discs := []qdisc{
-		{74, 74, 9, 8},   // Q1 PBS (no inhibition zone)
-		{166, 74, 22, 8}, // Q2 HAMA
-		{74, 166, 34, 8}, // Q3 Vancomycin
+		{74, 74, 9, 8},    // Q1 PBS (no inhibition zone)
+		{166, 74, 22, 8},  // Q2 HAMA
+		{74, 166, 34, 8},  // Q3 Vancomycin
 		{166, 166, 26, 8}, // Q4 Lysozyme
 	}
 	for y := 0; y < size; y++ {
@@ -200,8 +203,8 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 			OnOpenExperiment: func(shell.ExperimentItem) {},
 			OnQuickStartRun:  func(string) {},
 		}
-		renderVisualPNGSteps(t, outDir, "home_calendar_month_"+suffix+".png", 1360, 880, dark, func(c *ui.Context) {
-			calShell.RenderSplitView(c)
+		renderVisualPNGSteps(t, outDir, "home_calendar_month_"+suffix+".png", 1360, 880, dark, func() {
+			calShell.RenderSplitView()
 		}, func(tt *ui.Tester) {
 			if !dark {
 				if err := tt.Click("2026-11-18"); err != nil {
@@ -227,8 +230,8 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 			OnOpenExperiment: func(shell.ExperimentItem) {},
 			OnQuickStartRun:  func(string) {},
 		}
-		renderVisualPNG(t, outDir, "home_calendar_week_light.png", 1360, 880, false, func(c *ui.Context) {
-			weekShell.RenderSplitView(c)
+		renderVisualPNG(t, outDir, "home_calendar_week_light.png", 1360, 880, false, func() {
+			weekShell.RenderSplitView()
 		})
 	}
 
@@ -259,14 +262,14 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 				vault:    v,
 				docStore: ds,
 			}
-			obsShell.RenderTabContent = func(c *ui.Context, pane *shell.PaneNode, tab shell.WorkspaceTab) {
-				primaryApp.renderVaultTabContent(c, pane, tab)
+			obsShell.RenderTabContent = func(pane *shell.PaneNode, tab shell.WorkspaceTab) {
+				primaryApp.renderVaultTabContent(pane, tab)
 			}
-			obsShell.RenderPantryContent = func(c *ui.Context) {
-				primaryApp.renderStandalonePantry(c)
+			obsShell.RenderPantryContent = func() {
+				primaryApp.renderStandalonePantry()
 			}
-			obsShell.RenderOverlays = func(c *ui.Context) {
-				primaryApp.renderVaultNewExperimentDialog(c)
+			obsShell.RenderOverlays = func() {
+				primaryApp.renderVaultNewExperimentDialog()
 			}
 			primaryApp.refreshVaultTreeAndCalendar()
 			obsShell.EnsureTabs()
@@ -275,8 +278,8 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 				Kind: shell.TabFile, Title: e2.Title, FilePath: e2.RelPath, Mode: shell.ModeRead,
 			}, "right")
 
-			renderVisualPNG(t, outDir, "workbench_obsidian_split_drawer_light.png", 1440, 900, false, func(c *ui.Context) {
-				obsShell.RenderSplitView(c)
+			renderVisualPNG(t, outDir, "workbench_obsidian_split_drawer_light.png", 1440, 900, false, func() {
+				obsShell.RenderSplitView()
 			})
 		}
 	}
@@ -298,8 +301,8 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 			},
 			PaletteOpen: true,
 		}
-		renderVisualPNG(t, outDir, "workbench_command_palette_light.png", 1360, 880, false, func(c *ui.Context) {
-			palShell.RenderSplitView(c)
+		renderVisualPNG(t, outDir, "workbench_command_palette_light.png", 1360, 880, false, func() {
+			palShell.RenderSplitView()
 		})
 	}
 
@@ -326,14 +329,14 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 		if dark {
 			suffix = "dark"
 		}
-		renderVisualPNG(t, outDir, "design_iz_tab0_"+suffix+".png", 1360, 880, dark, func(c *ui.Context) {
-			asterDesignPage(c, makeDesignApp(izSrc, "step-02-quadrants", 0))
+		renderVisualPNG(t, outDir, "design_iz_tab0_"+suffix+".png", 1360, 880, dark, func() {
+			asterDesignPage(makeDesignApp(izSrc, "step-02-quadrants", 0))
 		})
-		renderVisualPNG(t, outDir, "design_cfu_tab0_"+suffix+".png", 1360, 880, dark, func(c *ui.Context) {
-			asterDesignPage(c, makeDesignApp(cfuSrc, "step-03-count", 0))
+		renderVisualPNG(t, outDir, "design_cfu_tab0_"+suffix+".png", 1360, 880, dark, func() {
+			asterDesignPage(makeDesignApp(cfuSrc, "step-03-count", 0))
 		})
-		renderVisualPNG(t, outDir, "design_huvec_tab0_"+suffix+".png", 1360, 880, dark, func(c *ui.Context) {
-			asterDesignPage(c, makeDesignApp(huvecSrc, "step-02-coat-uv", 0))
+		renderVisualPNG(t, outDir, "design_huvec_tab0_"+suffix+".png", 1360, 880, dark, func() {
+			asterDesignPage(makeDesignApp(huvecSrc, "step-02-coat-uv", 0))
 		})
 	}
 
@@ -343,28 +346,28 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 		if dark {
 			suffix = "dark"
 		}
-		renderVisualPNG(t, outDir, "design_iz_tab1_sheet_"+suffix+".png", 1360, 880, dark, func(c *ui.Context) {
-			asterDesignPage(c, makeDesignApp(izSrc, "step-02-quadrants", 1))
+		renderVisualPNG(t, outDir, "design_iz_tab1_sheet_"+suffix+".png", 1360, 880, dark, func() {
+			asterDesignPage(makeDesignApp(izSrc, "step-02-quadrants", 1))
 		})
-		renderVisualPNG(t, outDir, "design_iz_tab2_source_"+suffix+".png", 1360, 880, dark, func(c *ui.Context) {
-			asterDesignPage(c, makeDesignApp(izSrc, "step-02-quadrants", 2))
+		renderVisualPNG(t, outDir, "design_iz_tab2_source_"+suffix+".png", 1360, 880, dark, func() {
+			asterDesignPage(makeDesignApp(izSrc, "step-02-quadrants", 2))
 		})
 	}
 
 	// 3. Compact viewport check (960x640)
-	renderVisualPNG(t, outDir, "design_iz_compact_960_light.png", 960, 640, false, func(c *ui.Context) {
-		asterDesignPage(c, makeDesignApp(izSrc, "step-02-quadrants", 0))
+	renderVisualPNG(t, outDir, "design_iz_compact_960_light.png", 960, 640, false, func() {
+		asterDesignPage(makeDesignApp(izSrc, "step-02-quadrants", 0))
 	})
 
 	// 4. New Design Template Picker Dialog
-	renderVisualPNG(t, outDir, "design_new_dialog_light.png", 1080, 680, false, func(c *ui.Context) {
+	renderVisualPNG(t, outDir, "design_new_dialog_light.png", 1080, 680, false, func() {
 		a := &app{newDesignOpen: true}
-		a.renderNewDesignDialog(c)
+		a.renderNewDesignDialog()
 	})
 
 	liveRunCallbacks := func() runworkspace.Callbacks {
 		return runworkspace.Callbacks{
-			Complete: func(string, []runworkspace.CheckAckView) error { return nil },
+			Complete:    func(string, []runworkspace.CheckAckView) error { return nil },
 			AppendEvent: func(string, runs.ExecutionEventInput) (string, error) { return "", nil },
 			ExecuteCommand: func(runs.ExecuteCommandInput) (runs.ExecuteCommandResult, error) {
 				return runs.ExecuteCommandResult{ResultJSON: `{"id":"ev-iz-saved"}`}, nil
@@ -394,28 +397,28 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 		vm := runworkspace.BuildViewModel(izSnap, izFrozen)
 		st := runworkspace.NewState(vm, liveRunCallbacks())
 		st.Selected = "t-02"
-		renderVisualPNG(t, outDir, "run_iz_mode_run_"+suffix+".png", 1360, 880, dark, func(c *ui.Context) {
-			runworkspace.View(c, st)
+		renderVisualPNG(t, outDir, "run_iz_mode_run_"+suffix+".png", 1360, 880, dark, func() {
+			runworkspace.View(st)
 		})
 	}
 
 	// 6. Widescreen 2560x1440 & Compact 960x640 Multi-Resolution Gate
-	renderVisualPNG(t, outDir, "design_huvec_2560_light.png", 2560, 1440, false, func(c *ui.Context) {
-		asterDesignPage(c, makeDesignApp(huvecSrc, "step-01-prep", 0))
+	renderVisualPNG(t, outDir, "design_huvec_2560_light.png", 2560, 1440, false, func() {
+		asterDesignPage(makeDesignApp(huvecSrc, "step-01-prep", 0))
 	})
 	{
 		vmCompact := runworkspace.BuildViewModel(izSnap, izFrozen)
 		stCompact := runworkspace.NewState(vmCompact, liveRunCallbacks())
 		stCompact.Selected = "t-02"
-		renderVisualPNG(t, outDir, "run_iz_compact_960_light.png", 960, 640, false, func(c *ui.Context) {
-			runworkspace.View(c, stCompact)
+		renderVisualPNG(t, outDir, "run_iz_compact_960_light.png", 960, 640, false, func() {
+			runworkspace.View(stCompact)
 		})
 	}
 
 	// 7. Figure@1 Lightbox 150% Zoom Inspection
 	zoomApp := makeDesignApp(izSrc, "step-02-quadrants", 0)
-	renderVisualPNGSteps(t, outDir, "design_iz_figure_zoom_light.png", 1360, 880, false, func(c *ui.Context) {
-		asterDesignPage(c, zoomApp)
+	renderVisualPNGSteps(t, outDir, "design_iz_figure_zoom_light.png", 1360, 880, false, func() {
+		asterDesignPage(zoomApp)
 	}, func(tt *ui.Tester) {
 		if err := tt.Click("放大查看"); err != nil {
 			t.Fatalf("click zoom button: %v", err)
@@ -467,8 +470,8 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 		vmTbl := runworkspace.BuildViewModel(izRichSnap, izFrozen)
 		stTbl := runworkspace.NewState(vmTbl, liveRunCallbacks())
 		stTbl.Selected = "t-04"
-		renderVisualPNGSteps(t, outDir, "run_iz_actuals_and_table_"+suffix+".png", 1360, 880, dark, func(c *ui.Context) {
-			runworkspace.View(c, stTbl)
+		renderVisualPNGSteps(t, outDir, "run_iz_actuals_and_table_"+suffix+".png", 1360, 880, dark, func() {
+			runworkspace.View(stTbl)
 		}, func(tt *ui.Tester) {
 			if err := tt.Click("保存本表数据"); err != nil {
 				t.Fatalf("submit readout table: %v", err)
@@ -497,8 +500,8 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 		}
 		stDish := runworkspace.NewState(vmDish, cbDish)
 		stDish.Selected = "t-03"
-		renderVisualPNG(t, outDir, "run_iz_dish_photo_light.png", 1360, 880, false, func(c *ui.Context) {
-			runworkspace.View(c, stDish)
+		renderVisualPNG(t, outDir, "run_iz_dish_photo_light.png", 1360, 880, false, func() {
+			runworkspace.View(stDish)
 		})
 	}
 
@@ -529,8 +532,8 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 		vmH := runworkspace.BuildViewModel(huvecSnap, huvecFrozen)
 		stH := runworkspace.NewState(vmH, liveRunCallbacks())
 		stH.Selected = "t-h1"
-		renderVisualPNG(t, outDir, spec.name, spec.w, spec.h, false, func(c *ui.Context) {
-			runworkspace.View(c, stH)
+		renderVisualPNG(t, outDir, spec.name, spec.w, spec.h, false, func() {
+			runworkspace.View(stH)
 		})
 	}
 
@@ -541,8 +544,8 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 			suffix = "dark"
 		}
 		qApp := makeDesignApp(qpcrSrc, "step-02-plate-setup", 0)
-		renderVisualPNGSteps(t, outDir, "design_qpcr_plate_multilayer_"+suffix+".png", 1360, 980, dark, func(c *ui.Context) {
-			asterDesignPage(c, qApp)
+		renderVisualPNGSteps(t, outDir, "design_qpcr_plate_multilayer_"+suffix+".png", 1360, 980, dark, func() {
+			asterDesignPage(qApp)
 		}, func(tt *ui.Tester) {
 			if err := tt.Click("孔 C1"); err != nil {
 				t.Fatalf("click inline C1 well: %v", err)
@@ -552,8 +555,8 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 	}
 	{
 		qOverlayApp := makeDesignApp(qpcrSrc, "step-02-plate-setup", 0)
-		renderVisualPNGSteps(t, outDir, "design_qpcr_plate_overlay_light.png", 1360, 880, false, func(c *ui.Context) {
-			asterDesignPage(c, qOverlayApp)
+		renderVisualPNGSteps(t, outDir, "design_qpcr_plate_overlay_light.png", 1360, 880, false, func() {
+			asterDesignPage(qOverlayApp)
 		}, func(tt *ui.Tester) {
 			if err := tt.Click("放大孔板"); err != nil {
 				t.Fatalf("click expand plate: %v", err)
@@ -607,8 +610,8 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 			runSvc:   &sealStubSvc{snap: splitSnap, proj: izNoteProj},
 			asterDoc: &asterdoc.FrozenAsterDoc{DesignID: "visual-design-1", Revision: 4, Source: izSrc},
 		}
-		renderVisualPNGSteps(t, outDir, "notebook_eln_split_"+suffix+".png", 1360, 880, dark, func(c *ui.Context) {
-			notebookPage(c, splitApp)
+		renderVisualPNGSteps(t, outDir, "notebook_eln_split_"+suffix+".png", 1360, 880, dark, func() {
+			notebookPage(splitApp)
 		}, func(tt *ui.Tester) {
 			if err := tt.Click("阅读"); err != nil {
 				t.Fatalf("click reading mode tab: %v", err)
@@ -631,8 +634,8 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 			runSvc:   &sealStubSvc{snap: liveSnap, proj: izNoteProj},
 			asterDoc: &asterdoc.FrozenAsterDoc{DesignID: "visual-design-1", Revision: 4, Source: izSrc},
 		}
-		renderVisualPNGSteps(t, outDir, "notebook_live_and_source_v2.png", 1360, 880, false, func(c *ui.Context) {
-			notebookPage(c, liveApp)
+		renderVisualPNGSteps(t, outDir, "notebook_live_and_source_v2.png", 1360, 880, false, func() {
+			notebookPage(liveApp)
 		}, func(tt *ui.Tester) {
 			if !tt.HasText("编辑") || !tt.HasText("阅读") || !tt.HasText("源码") {
 				t.Fatalf("3-mode segmented control missing: %q", tt.Texts())
@@ -733,55 +736,55 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 				},
 			}),
 		}
-		renderVisualPNG(t, outDir, "tools_pantry_workbench_v4.png", 1360, 880, false, func(c *ui.Context) {
-			toolsPage(c, toolApp)
+		renderVisualPNG(t, outDir, "tools_pantry_workbench_v4.png", 1360, 880, false, func() {
+			toolsPage(toolApp)
 		})
 
 		// Capture 5 BioRender box/rack die-cut sticker catalog
-		renderVisualPNG(t, outDir, "comp_16e_labsticker_boxes_v1.png", 1280, 420, false, func(c *ui.Context) {
-			labsticker.RenderBoxCatalogSheet(c)
+		renderVisualPNG(t, outDir, "comp_16e_labsticker_boxes_v1.png", 1280, 420, false, func() {
+			labsticker.RenderBoxCatalogSheet()
 		})
 
 		// Capture Level 2 Drill-Down: 9x9 Cryobox interior (Light + Dark)
 		toolApp.tools.OpenPantryBox("box-cryo-1", "C2")
-		renderVisualPNG(t, outDir, "tools_pantry_box_cryo_9x9_light.png", 1360, 900, false, func(c *ui.Context) {
-			toolsPage(c, toolApp)
+		renderVisualPNG(t, outDir, "tools_pantry_box_cryo_9x9_light.png", 1360, 900, false, func() {
+			toolsPage(toolApp)
 		})
-		renderVisualPNG(t, outDir, "tools_pantry_box_cryo_9x9_dark.png", 1360, 900, true, func(c *ui.Context) {
-			toolsPage(c, toolApp)
+		renderVisualPNG(t, outDir, "tools_pantry_box_cryo_9x9_dark.png", 1360, 900, true, func() {
+			toolsPage(toolApp)
 		})
 
 		// Capture Level 2 Drill-Down: 8x12 96-well PCR Box showing 8-strip + tubes + empty slot assignment
 		toolApp.tools.OpenPantryBox("box-pcr-1", "B1")
-		renderVisualPNG(t, outDir, "tools_pantry_box_pcr_96_light.png", 1360, 900, false, func(c *ui.Context) {
-			toolsPage(c, toolApp)
+		renderVisualPNG(t, outDir, "tools_pantry_box_pcr_96_light.png", 1360, 900, false, func() {
+			toolsPage(toolApp)
 		})
 
 		// Capture Level 2 Drill-Down: 5x5 15mL Conical Tube Rack
 		toolApp.tools.OpenPantryBox("box-f15-1", "A1")
-		renderVisualPNG(t, outDir, "tools_pantry_box_falcon_rack_light.png", 1360, 900, false, func(c *ui.Context) {
-			toolsPage(c, toolApp)
+		renderVisualPNG(t, outDir, "tools_pantry_box_falcon_rack_light.png", 1360, 900, false, func() {
+			toolsPage(toolApp)
 		})
 		toolApp.tools.ClosePantryBox()
 
 		// Capture opened Reagent Detail Dialog with BioRender hero sticker + live status badge + box/slot selector + vendor URL + attached PDF manuals
 		toolApp.tools.OpenPantryDetail(pantryItems[0])
-		renderVisualPNG(t, outDir, "comp_16d_pantry_reagent_detail_v3.png", 1360, 880, false, func(c *ui.Context) {
-			toolsPage(c, toolApp)
+		renderVisualPNG(t, outDir, "comp_16d_pantry_reagent_detail_v3.png", 1360, 880, false, func() {
+			toolsPage(toolApp)
 		})
 		toolApp.tools.PantryDialogOpen = false
 
 		// 13b. 标准方案库 (SOP Library)
 		toolApp.tools.Active = tools.ToolSOP
-		renderVisualPNG(t, outDir, "tools_sop_library_v1.png", 1360, 1020, false, func(c *ui.Context) {
-			toolsPage(c, toolApp)
+		renderVisualPNG(t, outDir, "tools_sop_library_v1.png", 1360, 1020, false, func() {
+			toolsPage(toolApp)
 		})
 
 		// 13c. 实验台速算 (4-in-1 Bench Calculator)
 		toolApp.tools.Active = tools.ToolDilution
 		toolApp.tools.BenchCalc.Mode = 3 // PCR MasterMix showcase (or toggle cleanly)
-		renderVisualPNG(t, outDir, "tools_bench_calc_v1.png", 1360, 880, false, func(c *ui.Context) {
-			toolsPage(c, toolApp)
+		renderVisualPNG(t, outDir, "tools_bench_calc_v1.png", 1360, 880, false, func() {
+			toolsPage(toolApp)
 		})
 
 		// 14. 孔板速排（7 规格不含培养皿 + `+ 追加标签` 精修悬浮条 + SVG/PNG 导出 + 两列孔板历史）
@@ -818,8 +821,8 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 		plateStudio.SelectPlateWells([]string{"C1", "C2", "C3"})
 		plateStudio.Status = ""
 
-		renderVisualPNG(t, outDir, "tools_plate_studio_v3.png", 1360, 1400, false, func(c *ui.Context) {
-			toolsPage(c, toolApp)
+		renderVisualPNG(t, outDir, "tools_plate_studio_v3.png", 1360, 1400, false, func() {
+			toolsPage(toolApp)
 		})
 
 		// Export genuine 2x Retina PNG of the active 12-well plate studio design
@@ -835,8 +838,8 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 			t.Fatalf("LoadHistoryEntry failed for %s", hist96.ID)
 		}
 		plateStudio.Status = ""
-		renderVisualPNGSteps(t, outDir, "tools_plate_studio_overlay_v3.png", 1360, 920, false, func(c *ui.Context) {
-			toolsPage(c, toolApp)
+		renderVisualPNGSteps(t, outDir, "tools_plate_studio_overlay_v3.png", 1360, 920, false, func() {
+			toolsPage(toolApp)
 		}, func(tt *ui.Tester) {
 			if err := tt.Click("放大孔板"); err != nil {
 				t.Fatalf("tools studio click expand plate: %v", err)
@@ -864,9 +867,12 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 			Doc: geomDoc, Mode: asterdoc.ModeDesign,
 			Allowed: map[string]bool{asterdoc.PermDocumentEdit: true},
 		}
-		renderVisualPNG(t, outDir, "comp_12_plate_geometries_v3.png", 1240, 920, false, func(c *ui.Context) {
+		renderVisualPNG(t, outDir, "comp_12_plate_geometries_v3.png", 1240, 920, false, func() {
+			c := ui.Current()
 			tok := theme.GetTokens(c.Theme())
-			ui.Column(c).Fill().Padding(float32(tok.Spacing16)).Gap(float32(tok.Spacing12)).Children(func() {
+			// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(tok.Spacing16)), s.Gap(float32(tok.Spacing12))).Children(func() {
 				var plates []*asterdoc.Module
 				for i := range geomDoc.Modules {
 					if geomDoc.Modules[i].Kind == "plate" {
@@ -876,12 +882,13 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 				for i := 0; i < len(plates); i += 2 {
 					left := plates[i]
 					right := plates[i+1]
-					ui.Row(c).FillWidth().Gap(float32(tok.Spacing12)).AlignItems(ui.Stretch).Children(func() {
-						ui.Box(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-							geomView.RenderModule(c, "plate", 1, left.Data)
+					// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing12)), s.Align(s.Stretch)).Children(func() {
+						ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
+							geomView.RenderModule("plate", 1, left.Data)
 						})
-						ui.Box(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-							geomView.RenderModule(c, "plate", 1, right.Data)
+						ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
+							geomView.RenderModule("plate", 1, right.Data)
 						})
 					})
 				}
@@ -896,10 +903,12 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 						for _, raw := range seq {
 							if bm, _ := raw.(map[string]any); bm != nil && bm["kind"] == "figure" {
 								figView := &asterdoc.View{Doc: izDoc, Mode: asterdoc.ModeDesign, Allowed: map[string]bool{asterdoc.PermDocumentEdit: true}}
-								renderVisualPNG(t, outDir, "comp_04_figure_v2.png", 760, 420, false, func(c *ui.Context) {
+								renderVisualPNG(t, outDir, "comp_04_figure_v2.png", 760, 420, false, func() {
+									c := ui.Current()
 									tok := theme.GetTokens(c.Theme())
-									ui.Box(c).Fill().Padding(float32(tok.Spacing16)).Children(func() {
-										figView.RenderModule(c, "figure", 1, bm)
+									// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(tok.Spacing16))).Children(func() {
+										figView.RenderModule("figure", 1, bm)
 									})
 								})
 								break
@@ -936,12 +945,14 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 				Doc: qpcrDoc, Mode: asterdoc.ModeDesign,
 				Allowed: map[string]bool{asterdoc.PermDocumentEdit: true},
 			}
-			renderVisualPNGSteps(t, outDir, "comp_13_plate_96_v3.png", 1120, 740, false, func(c *ui.Context) {
+			renderVisualPNGSteps(t, outDir, "comp_13_plate_96_v3.png", 1120, 740, false, func() {
+				c := ui.Current()
 				tok := theme.GetTokens(c.Theme())
-				ui.Box(c).Fill().Padding(float32(tok.Spacing16)).Children(func() {
-					qCompView.RenderModule(c, "plate", 1, qpcrPlateData)
+				// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(tok.Spacing16))).Children(func() {
+					qCompView.RenderModule("plate", 1, qpcrPlateData)
 				})
-				qCompView.RenderPlateOverlay(c)
+				qCompView.RenderPlateOverlay()
 			}, func(tt *ui.Tester) {
 				if err := tt.Click("孔 C1"); err != nil {
 					t.Fatalf("comp13 click C1: %v", err)
@@ -953,12 +964,14 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 				Doc: qpcrDoc, Mode: asterdoc.ModeDesign,
 				Allowed: map[string]bool{asterdoc.PermDocumentEdit: true},
 			}
-			renderVisualPNGSteps(t, outDir, "comp_13b_plate_overlay_bar_v3.png", 1200, 840, false, func(c *ui.Context) {
+			renderVisualPNGSteps(t, outDir, "comp_13b_plate_overlay_bar_v3.png", 1200, 840, false, func() {
+				c := ui.Current()
 				tok := theme.GetTokens(c.Theme())
-				ui.Box(c).Fill().Padding(float32(tok.Spacing16)).Children(func() {
-					qOvView.RenderModule(c, "plate", 1, qpcrPlateData)
+				// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(tok.Spacing16))).Children(func() {
+					qOvView.RenderModule("plate", 1, qpcrPlateData)
 				})
-				qOvView.RenderPlateOverlay(c)
+				qOvView.RenderPlateOverlay()
 			}, func(tt *ui.Tester) {
 				if err := tt.Click("放大孔板"); err != nil {
 					t.Fatalf("comp13b expand plate: %v", err)
@@ -973,8 +986,8 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 
 		// 16. Single-Page Continuous Sheet Preview (阅读 + 导出 PDF) on RT-qPCR
 		sheetApp := makeDesignApp(qpcrSrc, "", 1)
-		renderVisualPNG(t, outDir, "design_single_page_sheet_v2.png", 1360, 1180, false, func(c *ui.Context) {
-			asterDesignPage(c, sheetApp)
+		renderVisualPNG(t, outDir, "design_single_page_sheet_v2.png", 1360, 1180, false, func() {
+			asterDesignPage(sheetApp)
 		})
 	}
 }

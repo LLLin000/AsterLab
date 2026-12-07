@@ -543,9 +543,10 @@ groups: {}
 	*v.ensureWidgetDraft("pl_op:plate-blank", "/") = "/"
 	*v.ensureWidgetDraft("pl_dir:plate-blank", "row") = "col"
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		v.Render(c)
+		v.Render()
 	}, 1100, 820)
 	tt.Frame()
 	if err := tt.Click("生成梯度"); err != nil {

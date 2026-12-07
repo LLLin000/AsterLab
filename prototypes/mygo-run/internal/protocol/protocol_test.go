@@ -51,7 +51,7 @@ func TestViewScreenshot(t *testing.T) {
 		},
 		DesignID: "design-42", Revision: 3, SelectedStepID: "mix",
 	}
-	tt := ui.NewTester(func(c *ui.Context) { View(c, s) }, 1200, 760)
+	tt := ui.NewTester(func() { View(s) }, 1200, 760)
 	tt.Frame()
 	f, err := os.Create("protocol.png")
 	if err != nil {
@@ -68,8 +68,8 @@ func TestRenderVersionsListsSummariesWithoutRawIDs(t *testing.T) {
 		{ID: "id-1", Title: "CCK-8", Version: 1},
 		{ID: "id-2", Title: "CCK-8", Version: 2},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		RenderVersions(c, versions, "id-1", nil)
+	tt := ui.NewTester(func() {
+		RenderVersions(versions, "id-1", nil)
 	}, 900, 600)
 	tt.Frame()
 	for _, want := range []string{"CCK-8 · v1", "CCK-8 · v2"} {
@@ -95,8 +95,8 @@ func TestRenderProtocolStateVocabulary(t *testing.T) {
 		{state: "frozen", runID: "run-abc", rev: 4, want: "已冻结 · Run run-abc · revision 4"},
 	}
 	for _, test := range tests {
-		tt := ui.NewTester(func(c *ui.Context) {
-			RenderVersionState(c, test.state, test.runID, test.rev)
+		tt := ui.NewTester(func() {
+			RenderVersionState(test.state, test.runID, test.rev)
 		}, 900, 600)
 		tt.Frame()
 		if !tt.HasText(test.want) {

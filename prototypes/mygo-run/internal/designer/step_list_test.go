@@ -46,9 +46,10 @@ func TestStepCardShowsRecordedParameters(t *testing.T) {
 	budgetSvc := &fakeTimeBudgetService{}
 	d.TimeBudgetSvc = budgetSvc
 	d.SelectedNode, d.Editor.SelectedNode = "n1", "n1"
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		ListView(c, d)
+		ListView(d)
 	}, 1360, 880)
 	tt.Frame()
 
@@ -80,9 +81,10 @@ func TestCoreTimeBudgetRendersReturnedProjection(t *testing.T) {
 		ID: "n1", Kind: workflow.KindFlask, Title: "孵育",
 		Params: []workflow.NodeParam{{Key: "耗时", Val: "5m"}},
 	}}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		ListView(c, d)
+		ListView(d)
 	}, 1360, 880)
 	tt.Frame()
 	for _, want := range []string{"方案耗时测算", "2h30m", "净占手", "45m", "步骤03 2h (1h–3h) · t0"} {
@@ -101,9 +103,10 @@ func TestStepCardWithoutParametersShowsNoPlaceholder(t *testing.T) {
 	d := New("design-1", "空设计", 1, &state.FakeDesignService{})
 	d.Editor.Doc.Nodes = []workflow.Node{{ID: "n1", Kind: workflow.KindFlask, Title: "待补充步骤"}}
 	d.SelectedNode, d.Editor.SelectedNode = "n1", "n1"
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		ListView(c, d)
+		ListView(d)
 	}, 900, 600)
 	tt.Frame()
 	if !tt.HasText("待补充步骤") {
@@ -129,9 +132,10 @@ func TestSectionSwitchPreservesSelectionAndDraft(t *testing.T) {
 		t.Fatalf("setup failed: selected=%q dirty=%v", d.SelectedNode, d.Dirty)
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		ListView(c, d)
+		ListView(d)
 	}, 1200, 800)
 	tt.Frame()
 
@@ -185,14 +189,14 @@ func TestPlateAndDilutionSections(t *testing.T) {
 	d.Instances[d.SelectedNode] = []blocks.Instance{dilution}
 
 	d.Section = SectionPlate
-	plate := ui.NewTester(func(c *ui.Context) { ListView(c, d) }, 900, 600)
+	plate := ui.NewTester(func() { ListView(d) }, 900, 600)
 	plate.Frame()
 	if !plate.HasText("3 / 12 孔已分配") || !plate.HasText("孔位颜色表示计划组别；映射属于设计，不是实际执行记录。") {
 		t.Fatalf("12-well section missing: %q", plate.Texts())
 	}
 
 	d.Section = SectionDilution
-	dilutionView := ui.NewTester(func(c *ui.Context) { ListView(c, d) }, 900, 600)
+	dilutionView := ui.NewTester(func() { ListView(d) }, 900, 600)
 	dilutionView.Frame()
 	for _, text := range []string{"A1", "A2", "G1", "2 孔", "母液 5.0 µL · 稀释液 15.0 µL", "G2", "1 孔"} {
 		if !dilutionView.HasText(text) {
@@ -216,9 +220,10 @@ func TestTechnicalBindingsFoldedByDefault(t *testing.T) {
 	d.StepTimepoints[node] = []string{"24 h"}
 	d.StepTaskPaths[stepTaskKey(node, "24 h")] = "root/seed"
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		ListView(c, d)
+		ListView(d)
 	}, 1360, 880)
 	tt.Frame()
 

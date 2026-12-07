@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // View renders the grid, keeping all draft and selection state in Grid.
-func View(c *ui.Context, g *Grid, opts Options) {
+func View(g *Grid, opts Options) {
+	c := ui.Current()
 	if g == nil {
 		return
 	}
@@ -16,48 +18,56 @@ func View(c *ui.Context, g *Grid, opts Options) {
 	if opts.FullWidth {
 		width = 0
 	}
-	ui.Column(c).Fill().Padding(8).Gap(6).Children(func() {
-		ui.Row(c).Gap(8).Children(func() {
-			ui.Text(c, fmt.Sprintf("%s · %s", g.Schema.ID, g.State)).Bold()
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(8), style.Gap(6)).Children(func() {
+		ui.Row().Style(style.Gap(8)).Children(func() {
+			ui.Textf("%s · %s", g.Schema.ID, g.State).Style(style.FontWeight(style.Bold))
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if g.Schema.AssayID != "" {
-				ui.Text(c, g.Schema.AssayID).TextColor(c.Theme().TextMuted)
+				ui.Text(g.Schema.AssayID).Style(style.TextColor(style.Palette.TextMuted))
 			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if g.Error != "" {
-				ui.Text(c, g.Error).TextColor(c.Theme().Danger)
+				ui.Text(g.Error).Style(style.TextColor(style.Palette.Danger))
 			}
-			ui.Spacer(c)
-			if ui.Button(c, "粘贴").Clicked() {
+			ui.Spacer()
+			// TODO(mygo 1.0): this handler changes g.Error, g.State, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			ui.Button("粘贴").OnClick(func() {
+				// TODO(mygo 1.0): c.ReadClipboard is gone: c.Clipboard().Text() (Data for other formats)
 				if _, err := g.PasteTSV(c.ReadClipboard()); err != nil {
 					g.Error = err.Error()
 					g.State = StateError
 				}
-			}
+			})
 		})
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if g.Preview != nil {
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Row().Style(style.Gap(8)).Children(func() {
 				message := fmt.Sprintf("Paste preview: %d × %d, %d overwrite(s)", g.Preview.Rows, g.Preview.Columns, g.Preview.Overwrites)
-				ui.Text(c, message)
+				ui.Text(message)
+				// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 				if g.ConfirmOverwrite {
-					if ui.Button(c, "Confirm overwrite").Clicked() {
+					ui.Button("Confirm overwrite").OnClick(func() {
 						_ = g.ConfirmPasteOverwrite()
-					}
-				} else if ui.Button(c, "Apply paste").Clicked() {
+					})
+				} else if ui.Button("Apply paste").Clicked() {
 					_ = g.CommitPaste()
 				}
 			})
 		}
-		ui.ScrollBoth(c).Fill().Children(func() {
-			ui.Column(c).Gap(4).Children(func() {
-				ui.Row(c).Gap(2).Children(func() {
-					ui.Text(c, "").Width(38)
+		ui.ScrollView().Style(style.Overflow(style.ScrollBoth), style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Column().Style(style.Gap(4)).Children(func() {
+				ui.Row().Style(style.Gap(2)).Children(func() {
+					ui.Text("").Style(style.Width(38))
+					// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					for _, label := range g.Schema.ColumnLabels {
-						ui.Text(c, label).Width(width).Padding(6).Background(c.Theme().Surface).Bold()
+						ui.Text(label).Style(style.Width(width), style.Padding(6), style.Background(style.Palette.Surface), style.FontWeight(style.Bold))
 					}
 				})
+				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				for r, label := range g.Schema.RowLabels {
 					rr := r
-					ui.Row(c).Gap(2).Children(func() {
-						ui.Text(c, label).Width(38).Padding(6).Bold()
+					ui.Row().Style(style.Gap(2)).Children(func() {
+						ui.Text(label).Style(style.Width(38), style.Padding(6), style.FontWeight(style.Bold))
 						for col := range g.Schema.ColumnLabels {
 							cc := col
 							cell, _ := g.CellAt(rr, cc)
@@ -78,21 +88,24 @@ func View(c *ui.Context, g *Grid, opts Options) {
 									_ = g.SetCell(cell)
 								}
 							}
-							e := ui.TextInput(c, g.input(rr, cc)).Width(width).Padding(6).Placeholder("—").OnSubmit(commit).OnPaste(func(text string) bool {
+							e := ui.TextInput(g.input(rr, cc)).Placeholder("—").OnSubmit(commit).OnPaste(func(text string) bool {
 								if _, err := g.PasteTSV(text); err != nil {
 									g.Error = err.Error()
 									g.State = StateError
 									return false
 								}
 								return true
-							})
+							}).Style(style.Width(width), style.Padding(6))
+
+							// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 							if e.Changed() {
 								commit()
 							}
 							e.OnClick(func() { g.SetSelection(Selection{rr, cc, rr, cc}) })
 							selected := rr >= min(g.Selection.StartRow, g.Selection.EndRow) && rr <= max(g.Selection.StartRow, g.Selection.EndRow) && cc >= min(g.Selection.StartColumn, g.Selection.EndColumn) && cc <= max(g.Selection.StartColumn, g.Selection.EndColumn)
 							if selected {
-								e.Background(c.Theme().Accent)
+								// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+								e.Background(style.Palette.Accent)
 							}
 							status := cell.Status
 							switch status {
@@ -107,13 +120,14 @@ func View(c *ui.Context, g *Grid, opts Options) {
 							case "undetected":
 								status = "未检出"
 							}
-							ui.Text(c, status).Width(width).FontSize(9).TextColor(c.Theme().TextMuted)
+							ui.Text(status).Style(style.Width(width), style.FontSize(9), style.TextColor(style.Palette.TextMuted))
 						}
 					})
 				}
 			})
 		})
 	})
+	// TODO(mygo 1.0): c.OnShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown; for the keys while the focus is inside an element, el.OnShortcut(mods, key, fn)
 	c.OnShortcut(ui.Cmd, ui.KeyC, func() {
 		var lines []string
 		for r := min(g.Selection.StartRow, g.Selection.EndRow); r <= max(g.Selection.StartRow, g.Selection.EndRow); r++ {

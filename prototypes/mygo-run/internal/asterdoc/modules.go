@@ -1,10 +1,10 @@
 package asterdoc
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"gopkg.in/yaml.v3"
@@ -38,13 +38,13 @@ func plateFromData(data map[string]any) (Plate, error) {
 }
 
 func plateSpec() ModuleSpec {
-	renderPlate := func(v *View, c *ui.Context, data map[string]any) {
+	renderPlate := func(v *View, data map[string]any) {
 		plate, err := plateFromData(data)
 		if err != nil {
-			v.moduleError(c, err)
+			v.moduleError(err)
 			return
 		}
-		v.plate(c, &plate)
+		v.plate(&plate)
 	}
 	return ModuleSpec{
 		Descriptor: builtinDescriptor("plate"),
@@ -76,62 +76,62 @@ func widgetModuleSpec(desc Descriptor, validate func(map[string]any) error, rend
 }
 
 func proseSpec() ModuleSpec {
-	return widgetModuleSpec(builtinDescriptor("prose"), specValidator("prose"), func(v *View, c *ui.Context, data map[string]any) {
-		v.renderProse(c, data)
+	return widgetModuleSpec(builtinDescriptor("prose"), specValidator("prose"), func(v *View, data map[string]any) {
+		v.renderProse(data)
 	})
 }
 
 func groupTableSpec() ModuleSpec {
-	return widgetModuleSpec(builtinDescriptor("group_table"), specValidator("group_table"), func(v *View, c *ui.Context, data map[string]any) {
-		v.renderGroupTable(c, data)
+	return widgetModuleSpec(builtinDescriptor("group_table"), specValidator("group_table"), func(v *View, data map[string]any) {
+		v.renderGroupTable(data)
 	})
 }
 
 func paramTableSpec() ModuleSpec {
-	return widgetModuleSpec(builtinDescriptor("param_table"), specValidator("param_table"), func(v *View, c *ui.Context, data map[string]any) {
-		v.renderParamTable(c, data)
+	return widgetModuleSpec(builtinDescriptor("param_table"), specValidator("param_table"), func(v *View, data map[string]any) {
+		v.renderParamTable(data)
 	})
 }
 
 func figureSpec() ModuleSpec {
-	return widgetModuleSpec(builtinDescriptor("figure"), specValidator("figure"), func(v *View, c *ui.Context, data map[string]any) {
-		v.renderFigure(c, data)
+	return widgetModuleSpec(builtinDescriptor("figure"), specValidator("figure"), func(v *View, data map[string]any) {
+		v.renderFigure(data)
 	})
 }
 
 func dataTableSpec() ModuleSpec {
-	return widgetModuleSpec(builtinDescriptor("data_table"), specValidator("data_table"), func(v *View, c *ui.Context, data map[string]any) {
-		v.renderDataTable(c, data)
+	return widgetModuleSpec(builtinDescriptor("data_table"), specValidator("data_table"), func(v *View, data map[string]any) {
+		v.renderDataTable(data)
 	})
 }
 
 func checklistSpec() ModuleSpec {
-	return widgetModuleSpec(builtinDescriptor("checklist"), specValidator("checklist"), func(v *View, c *ui.Context, data map[string]any) {
-		v.renderChecklist(c, data)
+	return widgetModuleSpec(builtinDescriptor("checklist"), specValidator("checklist"), func(v *View, data map[string]any) {
+		v.renderChecklist(data)
 	})
 }
 
 func calculatorSpec() ModuleSpec {
-	return widgetModuleSpec(builtinDescriptor("calculator"), specValidator("calculator"), func(v *View, c *ui.Context, data map[string]any) {
-		v.renderCalculator(c, data)
+	return widgetModuleSpec(builtinDescriptor("calculator"), specValidator("calculator"), func(v *View, data map[string]any) {
+		v.renderCalculator(data)
 	})
 }
 
 func timerSpec() ModuleSpec {
-	return widgetModuleSpec(builtinDescriptor("timer"), specValidator("timer"), func(v *View, c *ui.Context, data map[string]any) {
-		v.renderTimer(c, data)
+	return widgetModuleSpec(builtinDescriptor("timer"), specValidator("timer"), func(v *View, data map[string]any) {
+		v.renderTimer(data)
 	})
 }
 
 func attachmentSpec() ModuleSpec {
-	return widgetModuleSpec(builtinDescriptor("attachment"), specValidator("attachment"), func(v *View, c *ui.Context, data map[string]any) {
-		v.renderAttachment(c, data)
+	return widgetModuleSpec(builtinDescriptor("attachment"), specValidator("attachment"), func(v *View, data map[string]any) {
+		v.renderAttachment(data)
 	})
 }
 
 func subflowSpec() ModuleSpec {
-	return widgetModuleSpec(builtinDescriptor("subflow"), specValidator("subflow"), func(v *View, c *ui.Context, data map[string]any) {
-		v.renderSubflow(c, data)
+	return widgetModuleSpec(builtinDescriptor("subflow"), specValidator("subflow"), func(v *View, data map[string]any) {
+		v.renderSubflow(data)
 	})
 }
 
@@ -146,81 +146,115 @@ func moduleDocumentSpec(descriptor Descriptor, validate func(map[string]any) err
 }
 
 func referenceSpec() ModuleSpec {
-	return moduleDocumentSpec(builtinDescriptor("reference"), specValidator("reference"), func(v *View, c *ui.Context, data map[string]any) {
+	return moduleDocumentSpec(builtinDescriptor("reference"), specValidator("reference"), func(v *View, data map[string]any) {
+		c := ui.Current()
 		t := c.Theme()
 		ref := textValue(data, "ref")
 		view := textValue(data, "view")
-		ui.Row(c).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).Background(t.Surface).
-			Border(1, t.Border).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
+		// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Padding(t.Space(2), t.Space(3)), s.Radius(t.Radius), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.
+			Border), s.Gap(t.Space(2)), s.Align(s.Center)).Children(func() {
 			tok := theme.GetTokens(t)
-			components.Badge(c, "引用")
-			ui.Text(c, ref).FontSize(float32(tok.TextData)).TextColor(t.Text)
+			components.Badge("引用")
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(ref).Style(s.FontSize(float32(tok.TextData)), s.TextColor(s.Palette.Text))
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if view != "" {
-				ui.Text(c, "· "+view).FontSize(float32(tok.TextMeta)).TextColor(t.TextMuted)
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("· "+view).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(s.Palette.TextMuted))
 			}
 		})
 	})
 }
 
 func experimentSpec() ModuleSpec {
-	return moduleDocumentSpec(builtinDescriptor("experiment"), specValidator("experiment"), func(v *View, c *ui.Context, data map[string]any) {
+	return moduleDocumentSpec(builtinDescriptor("experiment"), specValidator("experiment"), func(v *View, data map[string]any) {
+		c := ui.Current()
 		t := c.Theme()
-		ui.Column(c).FillWidth().Gap(t.Space(1)).Padding(t.Space(3)).Radius(t.Radius).
-			Background(t.Surface).Border(1, t.Border).Children(func() {
+		// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1)), s.Padding(t.Space(3)), s.Radius(t.Radius), s.Background(s.Palette.
+			Surface), s.BorderWidth(1), s.BorderColor(s.Palette.
+			Border)).Children(func() {
 			tok := theme.GetTokens(t)
-			ui.Text(c, textValue(data, "title")).FontSize(float32(tok.TextSection)).Bold().TextColor(t.Text)
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(textValue(data, "title")).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 			for _, key := range []string{"objective", "research_question", "experimental_unit"} {
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if value := textValue(data, key); value != "" {
-					ui.Text(c, value).FontSize(float32(tok.TextBody)).TextColor(t.TextMuted)
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(value).Style(s.FontSize(float32(tok.TextBody)), s.TextColor(s.Palette.TextMuted))
 				}
 			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if points := stringList(data, "timepoints"); len(points) > 0 {
-				ui.Text(c, "时间点 · "+strings.Join(points, " / ")).
-					FontSize(float32(tok.TextMeta)).TextColor(t.TextMuted)
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("时间点 · "+strings.Join(points, " / ")).
+					Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(s.Palette.TextMuted))
 			}
 		})
 	})
 }
 
 func groupSpec() ModuleSpec {
-	return moduleDocumentSpec(builtinDescriptor("group"), specValidator("group"), func(v *View, c *ui.Context, data map[string]any) {
+	return moduleDocumentSpec(builtinDescriptor("group"), specValidator("group"), func(v *View, data map[string]any) {
+		c := ui.Current()
 		t := c.Theme()
-		ui.Row(c).Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius).Background(t.Surface).
-			Border(1, t.Border).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
+		// TODO(mygo 1.0): .Padding(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Padding(t.Space(1.5), t.Space(2.5)), s.Radius(t.Radius), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.
+			Border), s.Gap(t.Space(2)), s.Align(s.Center)).Children(func() {
 			tok := theme.GetTokens(t)
-			ui.Box(c).Size(t.Space(2), t.Space(2)).Radius(t.Radius).Background(groupColorForCtx(c, textValue(data, "id")))
-			ui.Text(c, textValue(data, "name")).FontSize(float32(tok.TextBody)).Bold().TextColor(t.Text)
+			// TODO(mygo 1.0): .Background(groupColorForCtx(textValue(data, "id"))) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Size(t.Space(2), t.Space(2)).Style(s.Radius(t.Radius), s.Background(groupColorForCtx(textValue(data, "id"))))
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(textValue(data, "name")).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 			if role := textValue(data, "role"); role != "" {
-				components.Badge(c, role)
+				components.Badge(role)
 			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if condition := textValue(data, "condition"); condition != "" {
-				ui.Text(c, condition).FontSize(float32(tok.TextMeta)).TextColor(t.TextMuted)
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(condition).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(s.Palette.TextMuted))
 			}
 		})
 	})
 }
 
 func assaySpec() ModuleSpec {
-	return moduleDocumentSpec(builtinDescriptor("assay"), specValidator("assay"), func(v *View, c *ui.Context, data map[string]any) {
+	return moduleDocumentSpec(builtinDescriptor("assay"), specValidator("assay"), func(v *View, data map[string]any) {
+		c := ui.Current()
 		t := c.Theme()
-		col := ui.Column(c).FillWidth().Gap(t.Space(1))
+		// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		col := ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1)))
 		if v != nil && v.UnifiedLive {
+			// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
 			col.Padding(t.Space(1.5), 0)
 		} else {
-			col.Padding(t.Space(3)).Radius(t.Radius).Background(t.Surface).Border(1, t.Border)
+			// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
+			col.Padding(t.Space(3)).Radius(t.Radius).Background(s.Palette.Surface).Border(1, s.Palette.Border)
 		}
 		col.Children(func() {
 			tok := theme.GetTokens(t)
-			ui.Text(c, textValue(data, "title")).FontSize(float32(tok.TextSection)).Bold().TextColor(t.Text)
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(textValue(data, "title")).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 			line := strings.Join(nonEmpty([]string{
 				textValue(data, "endpoint"), textValue(data, "method"), textValue(data, "unit"),
 			}), " · ")
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if line != "" {
-				ui.Text(c, line).FontSize(float32(tok.TextData)).TextColor(t.TextMuted)
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(line).Style(s.FontSize(float32(tok.TextData)), s.TextColor(s.Palette.TextMuted))
 			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if points := stringList(data, "timepoints"); len(points) > 0 {
-				ui.Text(c, "时间点 · "+strings.Join(points, " / ")).
-					FontSize(float32(tok.TextMeta)).TextColor(t.TextMuted)
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("时间点 · "+strings.Join(points, " / ")).
+					Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(s.Palette.TextMuted))
 			}
 		})
 	})
@@ -233,29 +267,39 @@ func stepSpec() ModuleSpec {
 	}
 }
 
-func renderStepSummary(v *View, c *ui.Context, data map[string]any) {
+func renderStepSummary(v *View, data map[string]any) {
+	c := ui.Current()
 	tok := theme.GetTokens(c.Theme())
 	prevStep := v.StepID
 	v.StepID = textValue(data, "id")
 	defer func() { v.StepID = prevStep }()
-	stepCol := ui.Column(c).FillWidth().Gap(float32(tok.Spacing8))
+	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	stepCol := ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8)))
 	if v == nil || !v.UnifiedLive {
+		// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
 		stepCol.Padding(float32(tok.Spacing12)).Radius(float32(tok.PanelRadius)).Background(tok.Surface).Border(1, tok.Border)
 	} else {
+		// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
 		stepCol.Padding(float32(tok.Spacing8), 0)
 	}
 	stepCol.Children(func() {
-		ui.Row(c).FillWidth().Gap(float32(tok.Spacing8)).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, textValue(data, "title")).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
+		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8)), s.Align(s.Center)).Children(func() {
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(textValue(data, "title")).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
 			if exec := textValue(data, "execution"); exec == "organizational" {
-				components.Badge(c, "组织分组")
+				components.Badge("组织分组")
 			} else if v == nil || !v.UnifiedLive {
-				components.Badge(c, "步骤", components.BadgeOptions{Tone: components.BadgeAccent})
+				components.Badge("步骤", components.BadgeOptions{Tone: components.BadgeAccent})
 			}
-			ui.Spacer(c)
+			ui.Spacer()
 			for _, tp := range stringList(data, "timepoints") {
 				if strings.TrimSpace(tp) != "" {
-					components.Badge(c, tp)
+					components.Badge(tp)
 				}
 			}
 		})
@@ -270,7 +314,7 @@ func renderStepSummary(v *View, c *ui.Context, data map[string]any) {
 				if bs <= 0 {
 					bs = 1
 				}
-				v.RenderModule(c, bk, bs, bm)
+				v.RenderModule(bk, bs, bm)
 			}
 		}
 		if v.Doc != nil {
@@ -278,7 +322,7 @@ func renderStepSummary(v *View, c *ui.Context, data map[string]any) {
 				for i := range v.Doc.Modules {
 					if v.Doc.Modules[i].ID == refID {
 						m := v.Doc.Modules[i]
-						v.RenderModule(c, m.Kind, m.Schema, m.Data)
+						v.RenderModule(m.Kind, m.Schema, m.Data)
 						break
 					}
 				}
@@ -288,19 +332,26 @@ func renderStepSummary(v *View, c *ui.Context, data map[string]any) {
 }
 
 func workflowSpec() ModuleSpec {
-	return moduleDocumentSpec(builtinDescriptor("workflow"), specValidator("workflow"), func(v *View, c *ui.Context, data map[string]any) {
+	return moduleDocumentSpec(builtinDescriptor("workflow"), specValidator("workflow"), func(v *View, data map[string]any) {
+		c := ui.Current()
 		t := c.Theme()
 		steps := stringList(data, "steps")
 		edges, _ := data["edges"].([]any)
-		ui.Column(c).FillWidth().Gap(t.Space(1.5)).Padding(t.Space(3)).Radius(t.Radius).
-			Background(t.Surface).Border(1, t.Border).Children(func() {
+		// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1.5)), s.Padding(t.Space(3)), s.Radius(t.Radius), s.Background(s.Palette.
+			Surface), s.BorderWidth(1), s.BorderColor(s.Palette.
+			Border)).Children(func() {
 			tok := theme.GetTokens(t)
-			ui.Text(c, "流程").FontSize(float32(tok.TextSection)).Bold().TextColor(t.Text)
-			ui.Text(c, fmt.Sprintf("%d 个步骤 · %d 条依赖", len(steps), len(edges))).
-				FontSize(float32(tok.TextMeta)).TextColor(t.TextMuted).FontFeatures("tnum")
-			ui.Row(c).Wrap().Gap(t.Space(1)).Children(func() {
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text("流程").Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Textf("%d 个步骤 · %d 条依赖", len(steps), len(edges)).
+				Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(s.Palette.TextMuted), s.FontFeatures("tnum"))
+			// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(s.Wrap(true), s.Gap(t.Space(1))).Children(func() {
 				for _, step := range steps {
-					components.Badge(c, step)
+					components.Badge(step)
 				}
 			})
 		})
@@ -308,30 +359,43 @@ func workflowSpec() ModuleSpec {
 }
 
 func instrumentProfileSpec() ModuleSpec {
-	return moduleDocumentSpec(builtinDescriptor("instrument_profile"), specValidator("instrument_profile"), func(v *View, c *ui.Context, data map[string]any) {
+	return moduleDocumentSpec(builtinDescriptor("instrument_profile"), specValidator("instrument_profile"), func(v *View, data map[string]any) {
+		c := ui.Current()
 		t := c.Theme()
-		col := ui.Column(c).FillWidth().Gap(t.Space(1.5))
+		// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		col := ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1.5)))
 		if v != nil && v.UnifiedLive {
+			// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
 			col.Padding(t.Space(1.5), 0)
 		} else {
-			col.Padding(t.Space(3)).Radius(t.Radius).Background(t.Surface).Border(1, t.Border)
+			// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
+			col.Padding(t.Space(3)).Radius(t.Radius).Background(s.Palette.Surface).Border(1, s.Palette.Border)
 		}
 		col.Children(func() {
 			tok := theme.GetTokens(t)
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(1.5)).Children(func() {
-				ui.Text(c, textValue(data, "class")).FontSize(float32(tok.TextSection)).Bold().TextColor(t.Text)
+			// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(1.5))).Children(func() {
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(textValue(data, "class")).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if model := textValue(data, "model"); model != "" {
-					ui.Text(c, "· "+model).FontSize(float32(tok.TextData)).TextColor(t.TextMuted)
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text("· "+model).Style(s.FontSize(float32(tok.TextData)), s.TextColor(s.Palette.TextMuted))
 				}
-				ui.Spacer(c)
-				components.Badge(c, "能力档案")
+				ui.Spacer()
+				components.Badge("能力档案")
 			})
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if capabilities, ok := data["capabilities"].([]any); ok {
-				ui.Row(c).Wrap().Gap(t.Space(1)).Children(func() {
+				// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(s.Wrap(true), s.Gap(t.Space(1))).Children(func() {
 					for _, raw := range capabilities {
 						item, _ := raw.(map[string]any)
 						if name := textValue(item, "name"); name != "" {
-							components.Badge(c, name)
+							components.Badge(name)
 						}
 					}
 				})
@@ -341,28 +405,36 @@ func instrumentProfileSpec() ModuleSpec {
 }
 
 func materialSpec() ModuleSpec {
-	return moduleDocumentSpec(builtinDescriptor("material"), specValidator("material"), func(v *View, c *ui.Context, data map[string]any) {
+	return moduleDocumentSpec(builtinDescriptor("material"), specValidator("material"), func(v *View, data map[string]any) {
+		c := ui.Current()
 		t := c.Theme()
 		tok := theme.GetTokens(t)
-		ui.Row(c).Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius).Background(t.Surface).
-			Border(1, t.Border).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, textValue(data, "name")).FontSize(float32(tok.TextBody)).Bold().TextColor(t.Text)
+		// TODO(mygo 1.0): .Padding(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Padding(t.Space(1.5), t.Space(2.5)), s.Radius(t.Radius), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.
+			Border), s.Gap(t.Space(1.5)), s.Align(s.Center)).Children(func() {
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(textValue(data, "name")).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 			if role := textValue(data, "role"); role != "" {
-				components.Badge(c, role)
+				components.Badge(role)
 			}
 		})
 	})
 }
 
 func sampleSpec() ModuleSpec {
-	return moduleDocumentSpec(builtinDescriptor("sample"), specValidator("sample"), func(v *View, c *ui.Context, data map[string]any) {
+	return moduleDocumentSpec(builtinDescriptor("sample"), specValidator("sample"), func(v *View, data map[string]any) {
+		c := ui.Current()
 		t := c.Theme()
 		tok := theme.GetTokens(t)
-		ui.Row(c).Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius).Background(t.Surface).
-			Border(1, t.Border).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, textValue(data, "sample_id")).FontSize(float32(tok.TextBody)).Bold().TextColor(t.Text)
+		// TODO(mygo 1.0): .Padding(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Padding(t.Space(1.5), t.Space(2.5)), s.Radius(t.Radius), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.
+			Border), s.Gap(t.Space(1.5)), s.Align(s.Center)).Children(func() {
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(textValue(data, "sample_id")).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 			if grp := textValue(data, "group_ref"); grp != "" {
-				components.Badge(c, grp)
+				components.Badge(grp)
 			}
 		})
 	})
@@ -374,7 +446,8 @@ func readoutSpec() ModuleSpec {
 			return err
 		}
 		return validateReadoutFields(data)
-	}, func(v *View, c *ui.Context, data map[string]any) {
+	}, func(v *View, data map[string]any) {
+		c := ui.Current()
 		tok := theme.GetTokens(c.Theme())
 		endpoint := textValue(data, "endpoint")
 		schemaID := textValue(data, "schema_id")
@@ -382,19 +455,26 @@ func readoutSpec() ModuleSpec {
 		unit := textValue(data, "unit")
 		pfmt := textValue(data, "plate_format")
 		title := firstNonEmpty(textValue(data, "title"), endpoint, "观测读数定义")
-		ui.Column(c).FillWidth().Gap(float32(tok.Spacing4)).Padding(float32(tok.Spacing12)).
-			Radius(float32(tok.PanelRadius)).Background(tok.Surface).Border(1, tok.Border).Children(func() {
-			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-				ui.Text(c, title).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
-				ui.Spacer(c)
+		// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing4)), s.Padding(float32(tok.Spacing12)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border)).Children(func() {
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(title).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+				ui.Spacer()
 				if vkind != "" {
-					components.Badge(c, readoutKindLabel(vkind), components.BadgeOptions{Tone: components.BadgeAccent})
+					components.Badge(readoutKindLabel(vkind), components.BadgeOptions{Tone: components.BadgeAccent})
 				}
 				if unit != "" {
-					components.Badge(c, unit)
+					components.Badge(unit)
 				}
 				if pfmt != "" {
-					components.Badge(c, pfmt+" 孔")
+					components.Badge(pfmt + " 孔")
 				}
 			})
 			meta := nonEmpty([]string{
@@ -411,8 +491,11 @@ func readoutSpec() ModuleSpec {
 					return ""
 				}(),
 			})
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if len(meta) > 0 {
-				ui.Text(c, strings.Join(meta, " · ")).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(strings.Join(meta, " · ")).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 			}
 		})
 	})

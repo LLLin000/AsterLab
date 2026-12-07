@@ -72,11 +72,11 @@ func newWiredV1HomeIntegrationApp(t *testing.T, vRoot string) (*app, *shell.Shel
 	sh.OnSettingsChanged = func() {
 		a.saveVaultSettingsFromShell()
 	}
-	sh.RenderTabContent = func(c *ui.Context, pane *shell.PaneNode, tab shell.WorkspaceTab) {
-		a.renderVaultTabContent(c, pane, tab)
+	sh.RenderTabContent = func(pane *shell.PaneNode, tab shell.WorkspaceTab) {
+		a.renderVaultTabContent(pane, tab)
 	}
-	sh.RenderPantryContent = func(c *ui.Context) {
-		a.renderStandalonePantry(c)
+	sh.RenderPantryContent = func() {
+		a.renderStandalonePantry()
 	}
 	if err := a.initVaultWorkspace(vRoot); err != nil {
 		t.Fatalf("initVaultWorkspace(%s): %v", vRoot, err)
@@ -170,9 +170,10 @@ func TestV1HomeIntegrationPreReleaseHygieneAndBlankExperiment(t *testing.T) {
 	}
 
 	// Ctrl+N via UI Tester also invokes OnCreateBlank cleanly.
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		sh.RenderSplitView(c)
+		sh.RenderSplitView()
 	}, 1360, 880)
 	tt.Frame()
 	beforeFiles := len(sh.VaultFiles)
@@ -229,9 +230,10 @@ func TestV1HomeIntegrationPinsFileTreeContextMenuAndLifecycle(t *testing.T) {
 	}
 
 	// Verify file_tree context menu toggles "取消固定主页" vs "固定到主页".
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		sh.RenderSplitView(c)
+		sh.RenderSplitView()
 	}, 1360, 880)
 	tt.Frame()
 	if !tt.HasText("CCK8 药敏测定") {
@@ -366,9 +368,10 @@ func TestV1HomeIntegrationWorkbenchRoutingDraftsAndWriteback(t *testing.T) {
 	}
 
 	// Render TabWorkbench on desktop and verify tools.View renders「参考示例」cleanly.
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		sh.RenderSplitView(c)
+		sh.RenderSplitView()
 	}, 1360, 880)
 	tt.Frame()
 	if !tt.HasText("参考示例") || !tt.HasText("资料与工具") {

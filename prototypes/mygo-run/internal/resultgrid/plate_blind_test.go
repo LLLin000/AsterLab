@@ -41,9 +41,10 @@ func blindGrid(blind bool) *Grid {
 
 func TestPlateLegendBlindMask(t *testing.T) {
 	render := func(g *Grid) *ui.Tester {
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
-			PlateView(c, g)
+			PlateView(g)
 		}, 900, 600)
 		tt.Frame()
 		return tt

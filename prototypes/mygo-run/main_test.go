@@ -151,8 +151,8 @@ func TestRenderRunRecordsIncludesGroupedAndUnassociatedData(t *testing.T) {
 							{
 								Type: "measurement", Content: "读取完成", RecordedAt: "2026-11-13T12:00:00Z",
 								BatchID: "B-1", CheckAck: true, Deviation: "读数偏高",
-								Checks: []runworkspace.CheckAckView{{CheckID: "CHECK-1", Status: "passed"}},
-								Materials: []runworkspace.MaterialUseView{{Material: "试剂A", Amount: 1.25, Unit: "mL"}},
+								Checks:     []runworkspace.CheckAckView{{CheckID: "CHECK-1", Status: "passed"}},
+								Materials:  []runworkspace.MaterialUseView{{Material: "试剂A", Amount: 1.25, Unit: "mL"}},
 								Parameters: []runworkspace.PlannedParameter{{Key: "speed", Value: "3200", Unit: "rpm"}},
 								Lineage: []runworkspace.LineageView{{
 									FromKind: "sample", FromID: "S1", ToKind: "result", ToID: "R1", Relation: "measured",
@@ -616,15 +616,15 @@ func TestLinkAssetPathsRejectsOutOfBoundsBatchWithoutSavingFirstFile(t *testing.
 
 	spy := &assetSaveSpy{}
 	a := &app{
-		runSvc:              spy,
-		snap:                runs.RunSnapshot{RunID: "run-1", DesignID: "design-1"},
-		linkDialogOpen:      true,
-		linkDialogTask:      "task-1",
-		linkDialogWells:     []string{"A1"},
+		runSvc:               spy,
+		snap:                 runs.RunSnapshot{RunID: "run-1", DesignID: "design-1"},
+		linkDialogOpen:       true,
+		linkDialogTask:       "task-1",
+		linkDialogWells:      []string{"A1"},
 		linkDialogTimepoints: []string{"24 h"},
-		linkDialogWell:      "A1",
-		linkDialogTimepoint: "24 h",
-		linkDialogFOV:       "1",
+		linkDialogWell:       "A1",
+		linkDialogTimepoint:  "24 h",
+		linkDialogFOV:        "1",
 	}
 
 	a.submitAssetLinkForm(func(taskKey string, coordinate runs.AssetLink) error {
@@ -736,9 +736,10 @@ func TestSaveRunChecksFailureRevertsAndRetriesThroughApp(t *testing.T) {
 		SaveChecks: a.saveRunChecks,
 	})
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		runworkspace.View(c, a.runWS)
+		runworkspace.View(a.runWS)
 	}, 1360, 880)
 	tt.Frame()
 
@@ -796,9 +797,10 @@ func TestApplyRunLoadErrorUpdatesRunWorkspaceAndRetries(t *testing.T) {
 	})
 
 	a.selectRun("run-missing")
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		runPage(c, a)
+		runPage(a)
 	}, 1360, 880)
 	tt.Frame()
 
@@ -896,9 +898,10 @@ func TestLoadDesignFailuresVisibleKeepLoadedAndRetry(t *testing.T) {
 			t.Fatalf("failed LoadDesign overwrote loaded design-a: %+v", a.designDoc)
 		}
 
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
-			designPage(c, a)
+			designPage(a)
 		}, 1360, 880)
 		tt.Frame()
 
@@ -943,9 +946,10 @@ func TestLoadDesignFailuresVisibleKeepLoadedAndRetry(t *testing.T) {
 		a := &app{designSvc: svc, shell: &shell.Shell{Page: shell.Design}}
 		a.loadDesign("design-1")
 
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
-			designPage(c, a)
+			designPage(a)
 		}, 1360, 880)
 		tt.Frame()
 
@@ -985,9 +989,10 @@ func TestLoadDesignFailuresVisibleKeepLoadedAndRetry(t *testing.T) {
 		a := &app{designSvc: svc, shell: &shell.Shell{Page: shell.Design}}
 		a.loadDesign("design-1")
 
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
-			designPage(c, a)
+			designPage(a)
 		}, 1360, 880)
 		tt.Frame()
 
@@ -1116,9 +1121,10 @@ func TestRelabelUnlabelledAssetUpdatesRunAssetsAndMatrix(t *testing.T) {
 		Task:   vm.TaskByKey["task-1"],
 		Assets: a.runAssetsForTask("task-1"),
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		rv.Render(c)
+		rv.Render()
 	}, 900, 600)
 	tt.Frame()
 	if !tt.HasText("B2") {
@@ -1250,9 +1256,10 @@ func TestNotebookSaveFailureVisibleAndRetrySaves(t *testing.T) {
 		runSvc: spy,
 		snap:   spy.snap,
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		notebookPage(c, a)
+		notebookPage(a)
 	}, 1360, 880)
 	tt.Frame()
 
@@ -1321,9 +1328,10 @@ func TestNotebookDraftSurvivesRunSwitchAndRestart(t *testing.T) {
 	}
 
 	a := &app{snap: snapA}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		notebookPage(c, a)
+		notebookPage(a)
 	}, 1360, 880)
 	tt.Frame()
 
@@ -1355,9 +1363,10 @@ func TestNotebookDraftSurvivesRunSwitchAndRestart(t *testing.T) {
 	// Simulate full process restart with empty in-memory state and same LABWORKBENCH_DATA_DIR.
 	spy := &notebookSaveFailSpy{snap: snapA}
 	restarted := &app{runSvc: spy, snap: snapA}
-	ttRestart := ui.NewTester(func(c *ui.Context) {
+	ttRestart := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		notebookPage(c, restarted)
+		notebookPage(restarted)
 	}, 1360, 880)
 	ttRestart.Frame()
 	if restarted.noteDraft != "Run A 未保存草稿" || !restarted.noteDirty {
@@ -1374,9 +1383,10 @@ func TestNotebookDraftSurvivesRunSwitchAndRestart(t *testing.T) {
 		t.Fatalf("recovered draft failed to autosave: dirty=%v texts=%q", restarted.noteDirty, ttRestart.Texts())
 	}
 	afterSave := &app{snap: spy.snap}
-	ttClean := ui.NewTester(func(c *ui.Context) {
+	ttClean := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		notebookPage(c, afterSave)
+		notebookPage(afterSave)
 	}, 1360, 880)
 	ttClean.Frame()
 	if afterSave.noteDirty || ttClean.HasText("已从本地草稿恢复未保存修改。") || !ttClean.HasText("实时已保存") {
@@ -1411,9 +1421,10 @@ func TestNotebookStateWordsChineseLabelsAndProgressiveDisclosure(t *testing.T) {
 		},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		notebookPage(c, a)
+		notebookPage(a)
 	}, 1360, 880)
 	tt.Frame()
 
@@ -1458,16 +1469,16 @@ func TestNotebookStateWordsChineseLabelsAndProgressiveDisclosure(t *testing.T) {
 
 type readinessTestService struct {
 	runs.DesignService
-	designs         map[string]runs.DesignSnapshot
-	docs            map[string]runs.AsterDocSnapshot
-	failAssess      bool
-	assessCalls     int
-	failCreateRun   bool
-	createRunCalls  int
-	failApply       bool
-	applyCalls      int
-	lastApply       runs.AsterDocCommandInput
-	assessState     string
+	designs        map[string]runs.DesignSnapshot
+	docs           map[string]runs.AsterDocSnapshot
+	failAssess     bool
+	assessCalls    int
+	failCreateRun  bool
+	createRunCalls int
+	failApply      bool
+	applyCalls     int
+	lastApply      runs.AsterDocCommandInput
+	assessState    string
 }
 
 func (s *readinessTestService) LoadDesign(_ context.Context, id string) (runs.DesignSnapshot, error) {
@@ -1527,9 +1538,10 @@ func TestDesignReadinessStatesAndRetryOnFailure(t *testing.T) {
 		t.Fatalf("unexpected readiness after failure: readiness=%+v err=%q", a.readiness, a.readinessErr)
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		designPage(c, a)
+		designPage(a)
 	}, 1360, 880)
 	tt.Frame()
 
@@ -1602,9 +1614,10 @@ func TestDesignCreateRunCommandErrorsAndSilentNoOp(t *testing.T) {
 	a.loadDesign("d1")
 
 	a.createRunFromDesignDoc()
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		designPage(c, a)
+		designPage(a)
 	}, 1360, 880)
 	tt.Frame()
 	if !tt.HasText("END_OF_CREATE_RUN_ERROR") || !tt.HasText("重试") {
@@ -1651,9 +1664,10 @@ func TestDesignStepPropertyRealTimeAutosave(t *testing.T) {
 	a := &app{designSvc: svc, shell: &shell.Shell{Page: shell.Design}}
 	a.loadDesign("d1")
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		asterDesignPage(c, a)
+		asterDesignPage(a)
 	}, 1360, 880)
 	tt.Frame()
 
@@ -1695,9 +1709,10 @@ func TestDesignerListViewFullErrorRetryAndLoadingState(t *testing.T) {
 	d.SaveState = designer.SaveError
 	d.Error = "CONFLICT: design revision 2 differs from Core revision 4 because another session committed changes TAIL_END_UNCLIPPED"
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		designer.ListView(c, d)
+		designer.ListView(d)
 	}, 1360, 880)
 	tt.Frame()
 
@@ -1740,9 +1755,10 @@ func TestGridCommitFailureSetsStateErrorAndShowsBannerWithRetry(t *testing.T) {
 		},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		rv.Render(c)
+		rv.Render()
 	}, 1360, 880)
 	tt.Frame()
 
@@ -1881,9 +1897,10 @@ func TestSaveBatchPassesThroughStateSavingAndDistinguishesCauses(t *testing.T) {
 		RunID: "run-causes", Kind: runworkspace.ViewPlate, Grid: savingGrid, Task: task,
 		OnSaveBatch: func([]resultgrid.Cell) { savingCalls++ },
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		rv.Render(c)
+		rv.Render()
 	}, 1360, 880)
 	tt.Frame()
 	if !tt.HasText("保存中…") {
@@ -1993,7 +2010,7 @@ func TestAssetOpenFailureShowsPageBannerWithRetryAndLinkErrReachable(t *testing.
 	}
 	a.runWSVM = a.buildRunWorkspaceVM()
 	a.runWS = runworkspace.NewState(a.runWSVM, runworkspace.Callbacks{
-		Recording: func(c *ui.Context, task *runworkspace.RunTaskViewModel) {
+		Recording: func(task *runworkspace.RunTaskViewModel) {
 			linked := a.runAssetsForTask(task.TaskKey)
 			rv := runworkspace.RecordingView{
 				RunID: a.snap.RunID, Kind: runworkspace.ViewGallery, Assets: linked, Task: task,
@@ -2002,14 +2019,15 @@ func TestAssetOpenFailureShowsPageBannerWithRetryAndLinkErrReachable(t *testing.
 					_ = a.tryOpenRunAsset(task.TaskKey, asset)
 				},
 			}
-			rv.Render(c)
+			rv.Render()
 		},
 	})
 
 	// Height 1080 keeps the 1360 tier but gives headroom for the taller Bridge v2 bench.
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		contentPage(c, a)
+		contentPage(a)
 	}, 1360, 1080)
 	tt.Frame()
 
@@ -2057,9 +2075,10 @@ func TestSnapshotRejectionAndConflictRenderedOnContentPage(t *testing.T) {
 	}
 	a.guard.Accept(3)
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		contentPage(c, a)
+		contentPage(a)
 	}, 1360, 880)
 
 	// Stale snapshot rejected by StaleGuard must be visibly rendered.

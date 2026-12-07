@@ -43,8 +43,8 @@ func TestShellPolishModalsAndQuickPalette(t *testing.T) {
 		{Name: "ProjectB", Path: `D:\Lab\ProjectB`, Active: false},
 	}
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		s.RenderSplitView(c)
+	tt := ui.NewTesterWith(func() {
+		s.RenderSplitView()
 	}, 1280, 820, ui.TesterOptions{Dark: true})
 	tt.Frame()
 
@@ -101,8 +101,8 @@ func TestShellPolishModalsAndQuickPalette(t *testing.T) {
 
 func TestShellPolishSheetBackdropAndDrawerDrag(t *testing.T) {
 	s := makeSampleV9Shell(true)
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		s.RenderSplitView(c)
+	tt := ui.NewTesterWith(func() {
+		s.RenderSplitView()
 	}, 402, 874, ui.TesterOptions{Dark: true})
 	tt.SetInsets(44, 0, 34, 0)
 	tt.Frame()
@@ -139,8 +139,8 @@ func TestShellPolishSheetBackdropAndDrawerDrag(t *testing.T) {
 func TestShellPolishMenuButtonDesktopAndMobile(t *testing.T) {
 	// Mobile: clicking 文档与更多操作 opens bottom sheet (with 取消 button).
 	sMob := makeSampleV9Shell(true)
-	ttMob := ui.NewTesterWith(func(c *ui.Context) {
-		sMob.RenderSplitView(c)
+	ttMob := ui.NewTesterWith(func() {
+		sMob.RenderSplitView()
 	}, 402, 874, ui.TesterOptions{Dark: true})
 	ttMob.SetInsets(44, 0, 34, 0)
 	ttMob.Frame()
@@ -157,8 +157,8 @@ func TestShellPolishMenuButtonDesktopAndMobile(t *testing.T) {
 	// Desktop: clicking 新手指南与界面导览 opens floating popover.
 	sDesk := makeSampleV9Shell(false)
 	sDesk.ForceMobilePreview = false
-	ttDesk := ui.NewTesterWith(func(c *ui.Context) {
-		sDesk.RenderSplitView(c)
+	ttDesk := ui.NewTesterWith(func() {
+		sDesk.RenderSplitView()
 	}, 1280, 820, ui.TesterOptions{Dark: false})
 	ttDesk.Frame()
 	if err := ttDesk.Click("新手指南与界面导览"); err != nil {
@@ -180,8 +180,8 @@ func TestShellPolishScreenshots(t *testing.T) {
 	{
 		s := makeSampleV9Shell(true)
 		s.MobileMenuSheetOpen = true
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			s.RenderSplitView(c)
+		tt := ui.NewTesterWith(func() {
+			s.RenderSplitView()
 		}, 402, 874, ui.TesterOptions{Dark: true})
 		tt.SetInsets(44, 0, 34, 0)
 		tt.Frame()
@@ -193,8 +193,8 @@ func TestShellPolishScreenshots(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		s := makeSampleV9Shell(dark)
 		s.MobileDrawer = "outline"
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			s.RenderSplitView(c)
+		tt := ui.NewTesterWith(func() {
+			s.RenderSplitView()
 		}, 402, 874, ui.TesterOptions{Dark: dark})
 		tt.SetInsets(44, 0, 34, 0)
 		tt.Frame()
@@ -218,8 +218,8 @@ func TestShellPolishScreenshots(t *testing.T) {
 			{Name: "AsterLabVault", Path: "/Users/lab/AsterLabVault", Active: true},
 			{Name: "TumorScreen", Path: "/Users/lab/TumorScreen", Active: false},
 		}
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			s.RenderSplitView(c)
+		tt := ui.NewTesterWith(func() {
+			s.RenderSplitView()
 		}, 402, 874, ui.TesterOptions{Dark: dark})
 		tt.SetInsets(44, 0, 34, 0)
 		tt.Frame()
@@ -237,8 +237,8 @@ func TestShellPolishScreenshots(t *testing.T) {
 		s.OpenCalendarTab()
 		s.OpenPantryTab()
 		s.MobileTabSwitcherOpen = true
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			s.RenderSplitView(c)
+		tt := ui.NewTesterWith(func() {
+			s.RenderSplitView()
 		}, 402, 874, ui.TesterOptions{Dark: true})
 		tt.SetInsets(44, 0, 34, 0)
 		tt.Frame()
@@ -251,8 +251,8 @@ func TestShellPolishScreenshots(t *testing.T) {
 		s := makeSampleV9Shell(true)
 		s.ForceMobilePreview = false
 		s.PaletteOpen = true
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			s.RenderSplitView(c)
+		tt := ui.NewTesterWith(func() {
+			s.RenderSplitView()
 		}, 1280, 820, ui.TesterOptions{Dark: true})
 		tt.Frame()
 		advanceMobileFrames(tt, 200*time.Millisecond)
@@ -266,8 +266,8 @@ func TestShellPolishScreenshots(t *testing.T) {
 			{Name: "AsterLabVault", Path: `D:\Lab\AsterLabVault`, Active: true},
 			{Name: "TumorScreen", Path: `D:\Lab\TumorScreen`, Active: false},
 		}
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			s.RenderSplitView(c)
+		tt := ui.NewTesterWith(func() {
+			s.RenderSplitView()
 		}, 1280, 820, ui.TesterOptions{Dark: false})
 		tt.Frame()
 		advanceMobileFrames(tt, 240*time.Millisecond)
@@ -288,8 +288,8 @@ func TestShellRolloutCraftPrimitives(t *testing.T) {
 	s.RightTab = 0
 	s.OpenFileInPane(defaultPaneID, "2026/long-raw.asterml", longTitle, ModeEdit, true)
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		s.RenderSplitView(c)
+	tt := ui.NewTesterWith(func() {
+		s.RenderSplitView()
 	}, 1280, 820, ui.TesterOptions{Dark: true})
 	tt.Frame()
 
@@ -373,8 +373,8 @@ func TestShellRolloutCraftPrimitives(t *testing.T) {
 	// 5. Mobile Settings directional parallax sub-page push/pop + recessed sync provider track.
 	sMob := makeSampleV9Shell(true)
 	sMob.VaultSettingsOpen = true
-	ttMob := ui.NewTesterWith(func(c *ui.Context) {
-		sMob.RenderSplitView(c)
+	ttMob := ui.NewTesterWith(func() {
+		sMob.RenderSplitView()
 	}, 402, 874, ui.TesterOptions{Dark: true})
 	ttMob.SetInsets(44, 0, 34, 0)
 	ttMob.Frame()
@@ -421,8 +421,8 @@ func TestShellRolloutScreenshots(t *testing.T) {
 		s.OpenFileInPane(defaultPaneID, "2026/qpcr.asterml", "VEGF_qPCR_2026-11-27_Run02_Ct_Normalized.asterml", ModeLab, true)
 		s.PaletteOpen = true
 
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			s.RenderSplitView(c)
+		tt := ui.NewTesterWith(func() {
+			s.RenderSplitView()
 		}, 1280, 820, ui.TesterOptions{Dark: true})
 		tt.Frame()
 		advanceMobileFrames(tt, 220*time.Millisecond)
@@ -433,8 +433,8 @@ func TestShellRolloutScreenshots(t *testing.T) {
 	{
 		s := makeSampleV9Shell(true)
 		s.VaultSettingsOpen = true
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			s.RenderSplitView(c)
+		tt := ui.NewTesterWith(func() {
+			s.RenderSplitView()
 		}, 402, 874, ui.TesterOptions{Dark: true})
 		tt.SetInsets(44, 0, 34, 0)
 		tt.Frame()

@@ -24,8 +24,8 @@ func TestMobileInlinePlateCompactSummaryCard(t *testing.T) {
 	}
 
 	// Narrow mobile viewport (< 680dp) renders 96-well plate as compact summary card.
-	tt96 := ui.NewTester(func(c *ui.Context) {
-		View(c, Props{
+	tt96 := ui.NewTester(func() {
+		View(Props{
 			Rows: 8, Cols: 12,
 			Interactive: true,
 			Wells:       wells96,
@@ -44,8 +44,8 @@ func TestMobileInlinePlateCompactSummaryCard(t *testing.T) {
 	}
 
 	// 384-well plate on mobile also collapses to compact summary card.
-	tt384 := ui.NewTester(func(c *ui.Context) {
-		View(c, Props{
+	tt384 := ui.NewTester(func() {
+		View(Props{
 			Rows: 16, Cols: 24,
 			Interactive: true,
 			Wells:       wells96,
@@ -58,8 +58,8 @@ func TestMobileInlinePlateCompactSummaryCard(t *testing.T) {
 	}
 
 	// MobileCompact=true explicitly forces compact card even on wide viewport.
-	ttForced := ui.NewTester(func(c *ui.Context) {
-		View(c, Props{
+	ttForced := ui.NewTester(func() {
+		View(Props{
 			Rows: 8, Cols: 12,
 			Interactive:   true,
 			MobileCompact: true,
@@ -95,8 +95,8 @@ func TestMobilePlateFullscreenSheetAndTouchModes(t *testing.T) {
 	}
 	idxMap := map[string]int{"g-ctrl": 0, "g-drug": 1}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, Props{
+	tt := ui.NewTester(func() {
+		View(Props{
 			Rows:        8,
 			Cols:        12,
 			Interactive: true,
@@ -298,8 +298,8 @@ func TestMobilePlateSheetTwoRowHeader402x874(t *testing.T) {
 	}
 	idxMap := map[string]int{"g-ctrl": 0, "g-drug": 1}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, Props{
+	tt := ui.NewTester(func() {
+		View(Props{
 			Rows:        8,
 			Cols:        12,
 			Interactive: true,
@@ -340,4 +340,3 @@ func TestMobilePlateSheetTwoRowHeader402x874(t *testing.T) {
 		}
 	}
 }
-

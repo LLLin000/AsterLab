@@ -49,6 +49,7 @@ import (
 	"time"
 
 	mygo "github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/richtext"
@@ -210,10 +211,10 @@ type app struct {
 	deriveErr     string
 	deriveConfirm bool
 
-	noteMode     int
-	noteEditMode int
-	noteDoc      *richtext.Document
-	noteAster    *asterdoc.View
+	noteMode            int
+	noteEditMode        int
+	noteDoc             *richtext.Document
+	noteAster           *asterdoc.View
 	shell               *shell.Shell
 	ws                  *runui.Workspace
 	runWS               *runworkspace.State
@@ -241,31 +242,31 @@ type app struct {
 	runLinkArg string
 
 	// Obsidian-style local Vault + shared single-source LiveDocuments
-	vault             *vault.Vault
-	vaultIndex        *vault.VaultIndex
-	docStore          *vault.DocStore
-	liveViews         map[string]*asterdoc.View
-	liveEditors       map[string]*editor.State
-	liveEditorSynced  map[string]string
-	liveTitleDrafts   map[string]*string
-	liveDateDrafts    map[string]*string
-	pendingFindQuery  map[string]string
-	lastCompanionKey  string
-	cachedAssays      map[string]cachedAssayResult
-	scrollToStepID    string
-	newExpOpen       bool
-	newExpFolder     string
-	devInsp          devInspectorState
-	newExpTitle        string
-	newExpDate         string
-	pendingPhotoRoute  *photoRouteRequest
-	sciCam             *sciCameraSession
-	labGallery         *labGalleryState
-	newExpStartTime  string
-	newExpTemplate   string
-	newExpTplQuery   string
-	newExpErr        string
-	newExpNudgeSeq   int
+	vault                   *vault.Vault
+	vaultIndex              *vault.VaultIndex
+	docStore                *vault.DocStore
+	liveViews               map[string]*asterdoc.View
+	liveEditors             map[string]*editor.State
+	liveEditorSynced        map[string]string
+	liveTitleDrafts         map[string]*string
+	liveDateDrafts          map[string]*string
+	pendingFindQuery        map[string]string
+	lastCompanionKey        string
+	cachedAssays            map[string]cachedAssayResult
+	scrollToStepID          string
+	newExpOpen              bool
+	newExpFolder            string
+	devInsp                 devInspectorState
+	newExpTitle             string
+	newExpDate              string
+	pendingPhotoRoute       *photoRouteRequest
+	sciCam                  *sciCameraSession
+	labGallery              *labGalleryState
+	newExpStartTime         string
+	newExpTemplate          string
+	newExpTplQuery          string
+	newExpErr               string
+	newExpNudgeSeq          int
 	lastVaultSig            string
 	lastPantrySig           string
 	prevActiveTabKind       shell.TabKind
@@ -358,8 +359,8 @@ func toRunView(s runs.RunSnapshot) runui.RunView {
 	v := runui.RunView{
 		Title: s.Title, Status: s.Status, Revision: s.Revision,
 		DesignRevision: s.DesignRevision,
-		Measurements: make([]runui.Measurement, 0, len(s.Measurements)),
-		Events:       make([]runui.Event, 0, len(s.Events)),
+		Measurements:   make([]runui.Measurement, 0, len(s.Measurements)),
+		Events:         make([]runui.Event, 0, len(s.Events)),
 	}
 	if s.AsterDoc != nil {
 		v.AsterDocRevision = s.AsterDoc.Revision
@@ -376,19 +377,25 @@ func toRunView(s runs.RunSnapshot) runui.RunView {
 			Endpoint: endpoint, Unit: unit,
 		}
 		var params []struct {
-			Key string `json:"key"`
+			Key   string `json:"key"`
 			Label string `json:"label"`
-			Name string `json:"name"`
-			Value any `json:"value"`
-			Unit string `json:"unit"`
+			Name  string `json:"name"`
+			Value any    `json:"value"`
+			Unit  string `json:"unit"`
 		}
 		if json.Unmarshal([]byte(t.ParametersJSON), &params) == nil {
 			for _, p := range params {
 				label := p.Label
-				if label == "" { label = p.Name }
-				if label == "" { label = p.Key }
+				if label == "" {
+					label = p.Name
+				}
+				if label == "" {
+					label = p.Key
+				}
 				value := ""
-				if p.Value != nil { value = fmt.Sprint(p.Value) }
+				if p.Value != nil {
+					value = fmt.Sprint(p.Value)
+				}
 				task.Parameters = append(task.Parameters, runui.FrozenParameter{
 					Key: p.Key, Label: label, Value: value, Unit: p.Unit,
 				})
@@ -607,6 +614,7 @@ func (a *app) tryOpenRunAsset(taskKey string, asset runworkspace.LinkedAsset) er
 			_ = a.tryOpenRunAsset(taskKey, asset)
 		})
 		if a.shell != nil {
+			// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 			a.shell.Invalidate()
 		}
 		return err
@@ -624,6 +632,7 @@ func (a *app) tryRelocateRunAsset(taskKey string, asset runworkspace.LinkedAsset
 			_ = a.tryRelocateRunAsset(taskKey, asset)
 		})
 		if a.shell != nil {
+			// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 			a.shell.Invalidate()
 		}
 		return err
@@ -1380,7 +1389,8 @@ func (a *app) loadFrozenAsterDoc() {
 	a.asterDoc = &frozen
 }
 
-func (a *app) startPDFExport(c *ui.Context) {
+func (a *app) startPDFExport() {
+	c := ui.Current()
 	if a.pdfExporting {
 		return
 	}
@@ -1406,12 +1416,13 @@ func (a *app) startPDFExport(c *ui.Context) {
 	a.pdfExportResults = make(chan pdfExportResult, 1)
 	c.AddToast(ui.Toast{
 		ID: "asterlab-pdf-export", Title: "正在导出 PDF…", Timeout: -1,
-		Data: components.ToastContent{Leading: func() { components.Spinner(c, components.SpinnerRing) }},
+		Data: components.ToastContent{Leading: func() { components.Spinner(components.SpinnerRing) }},
 	})
 	results := a.pdfExportResults
 	go func() {
 		defer func() {
 			if a.shell != nil {
+				// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 				a.shell.Invalidate()
 			}
 		}()
@@ -1474,7 +1485,7 @@ func (a *app) startPDFExport(c *ui.Context) {
 	}()
 }
 
-func (a *app) startDesignPDFExport(c *ui.Context, doc *asterdoc.Document) {
+func (a *app) startDesignPDFExport(doc *asterdoc.Document) {
 	if doc == nil {
 		return
 	}
@@ -1484,10 +1495,11 @@ func (a *app) startDesignPDFExport(c *ui.Context, doc *asterdoc.Document) {
 		srcHash = a.designDoc.SourceHash
 	}
 	baseDir := a.designBaseDir()
-	a.startDocumentPDFExport(c, title, "", srcHash, baseDir, doc)
+	a.startDocumentPDFExport(title, "", srcHash, baseDir, doc)
 }
 
-func (a *app) startRunRecordPDFExport(c *ui.Context) {
+func (a *app) startRunRecordPDFExport() {
+	c := ui.Current()
 	if a.pdfExporting {
 		return
 	}
@@ -1582,13 +1594,14 @@ func (a *app) startRunRecordPDFExport(c *ui.Context) {
 	if c != nil {
 		c.AddToast(ui.Toast{
 			ID: "asterlab-pdf-export", Title: "正在渲染实验记录 PDF…", Timeout: -1,
-			Data: components.ToastContent{Leading: func() { components.Spinner(c, components.SpinnerRing) }},
+			Data: components.ToastContent{Leading: func() { components.Spinner(components.SpinnerRing) }},
 		})
 	}
 	results := a.pdfExportResults
 	go func() {
 		defer func() {
 			if a.shell != nil {
+				// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 				a.shell.Invalidate()
 			}
 		}()
@@ -1677,7 +1690,8 @@ func (a *app) startRunRecordPDFExport(c *ui.Context) {
 	}()
 }
 
-func (a *app) startDocumentPDFExport(c *ui.Context, title, rev, srcHash, baseDir string, doc *asterdoc.Document) {
+func (a *app) startDocumentPDFExport(title, rev, srcHash, baseDir string, doc *asterdoc.Document) {
+	c := ui.Current()
 	if doc == nil || a.pdfExporting {
 		return
 	}
@@ -1686,13 +1700,14 @@ func (a *app) startDocumentPDFExport(c *ui.Context, title, rev, srcHash, baseDir
 	if c != nil {
 		c.AddToast(ui.Toast{
 			ID: "asterlab-pdf-export", Title: "正在渲染实验方案 PDF…", Timeout: -1,
-			Data: components.ToastContent{Leading: func() { components.Spinner(c, components.SpinnerRing) }},
+			Data: components.ToastContent{Leading: func() { components.Spinner(components.SpinnerRing) }},
 		})
 	}
 	results := a.pdfExportResults
 	go func() {
 		defer func() {
 			if a.shell != nil {
+				// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 				a.shell.Invalidate()
 			}
 		}()
@@ -1894,7 +1909,8 @@ func pdfFilename(title string) string {
 	return name + ".pdf"
 }
 
-func (a *app) pollPDFExport(c *ui.Context) {
+func (a *app) pollPDFExport() {
+	c := ui.Current()
 	if a.pdfExportResults == nil {
 		return
 	}
@@ -1919,64 +1935,80 @@ func (a *app) pollPDFExport(c *ui.Context) {
 }
 
 // documentExportButton exports the complete Run record PDF using component-level rendering.
-func (a *app) documentExportButton(c *ui.Context) {
+func (a *app) documentExportButton() {
 	if a.snap.AsterDoc == nil {
 		return
 	}
-	button := components.Button(c, "导出实验记录 PDF", components.ButtonSecondary)
+	button := components.Button("导出实验记录 PDF", components.ButtonSecondary)
 	button.Disabled(a.pdfExporting || a.asterErr != "")
 	if button.Clicked() && !a.pdfExporting && a.asterErr == "" {
-		a.startRunRecordPDFExport(c)
+		a.startRunRecordPDFExport()
 	}
 }
 
-func (a *app) documentToolbar(c *ui.Context) {
+func (a *app) documentToolbar() {
+	c := ui.Current()
 	t := c.Theme()
 	tok := theme.GetTokens(t)
-	ui.Row(c).FillWidth().Padding(float32(tok.Spacing8), float32(tok.Spacing12)).
-		AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+	// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if a.snap.AsterDoc != nil {
-			ui.Text(c, "方案快照已锁定").
-				FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text("方案快照已锁定").
+				Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 		} else if a.snap.DesignRevision > 0 {
-			ui.Text(c, "已关联实验方案").
-				FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text("已关联实验方案").
+				Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 		} else {
-			ui.Text(c, "尚未关联实验方案").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text("尚未关联实验方案").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 		}
 		if a.snap.AsterDoc != nil {
 			label := "查看方案原文"
 			if a.showFrozenDoc {
 				label = "收起方案原文"
 			}
-			if components.Button(c, label, components.ButtonGhost).Clicked() {
+			if components.Button(label, components.ButtonGhost).Clicked() {
 				a.showFrozenDoc = !a.showFrozenDoc
 			}
 		}
-		a.documentExportButton(c)
+		a.documentExportButton()
 	})
 }
 
-func (a *app) renderFrozenAsterDoc(c *ui.Context, mode asterdoc.Mode) {
+func (a *app) renderFrozenAsterDoc(mode asterdoc.Mode) {
+	c := ui.Current()
 	t := c.Theme()
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if a.asterErr != "" {
-		ui.Text(c, "冻结文档无法读取："+a.asterErr).FontSize(t.Rem(.85)).TextColor(t.Danger)
+		// TODO(mygo 1.0): .FontSize(t.Rem(.85)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text("冻结文档无法读取："+a.asterErr).Style(style.FontSize(t.Rem(.85)), style.TextColor(style.Palette.Danger))
 		return
 	}
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if a.asterDoc == nil {
-		ui.Text(c, "正在读取冻结文档…").FontSize(t.Rem(.85)).TextColor(t.TextMuted)
+		// TODO(mygo 1.0): .FontSize(t.Rem(.85)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text("正在读取冻结文档…").Style(style.FontSize(t.Rem(.85)), style.TextColor(style.Palette.TextMuted))
 		return
 	}
 	doc, err := asterdoc.Parse(a.asterDoc.Source)
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if err != nil {
-		ui.Text(c, "冻结文档语法无法解析："+err.Error()).FontSize(t.Rem(.85)).TextColor(t.Danger)
+		// TODO(mygo 1.0): .FontSize(t.Rem(.85)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text("冻结文档语法无法解析："+err.Error()).Style(style.FontSize(t.Rem(.85)), style.TextColor(style.Palette.Danger))
 		return
 	}
 	view := &asterdoc.View{
 		Doc: doc, Registry: asterdoc.BuiltinRegistry(), Mode: mode,
 		ReadOnly: true,
 	}
-	view.RenderDocumentSheet(c)
+	view.RenderDocumentSheet()
 }
 
 //go:embed starter.asterml
@@ -2168,6 +2200,7 @@ func (a *app) pollVaultExternalChanges() {
 			return
 		}
 		if a.applyVaultDiskSignatures(nextVaultSig, nextPantrySig) && a.shell != nil {
+			// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 			a.shell.Invalidate()
 		}
 	})
@@ -2207,6 +2240,7 @@ func (a *app) pollExternalDesignChanges() {
 	if items, err := a.fetchDesigns(); err == nil && len(items) != knownDesignCount {
 		mygo.RunOnMain(func() {
 			a.applyDesigns(items, nil)
+			// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 			a.shell.Invalidate()
 		})
 	}
@@ -2910,6 +2944,7 @@ func (a *app) pollTimers() {
 	}
 	if !equalTimers(a.shell.ActiveTimers, timers) {
 		a.shell.ActiveTimers = timers
+		// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 		a.shell.Invalidate()
 	}
 }
@@ -3262,6 +3297,7 @@ func (a *app) preload() {
 			a.openRunLinkFromEnv()
 		}
 		if a.shell != nil {
+			// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 			a.shell.Invalidate()
 		}
 		return
@@ -3638,7 +3674,8 @@ func (a *app) selectDesign(id string) {
 	a.saveSession()
 }
 
-func (a *app) renderDesignSwitchConfirmation(c *ui.Context) {
+func (a *app) renderDesignSwitchConfirmation() {
+	c := ui.Current()
 	if !a.confirmDesignSwitch {
 		return
 	}
@@ -3650,25 +3687,26 @@ func (a *app) renderDesignSwitchConfirmation(c *ui.Context) {
 			break
 		}
 	}
-	components.Dialog(c, &a.confirmDesignSwitch, components.DialogOptions{Label: "切换设计"}, func(panel ui.Element) {
+	components.Dialog(&a.confirmDesignSwitch, components.DialogOptions{Label: "切换设计"}, func(panel ui.Element) {
 		panel.Width(460).Children(func() {
-			components.Text(c, "当前设计有未保存修改").FontSize(t.Rem(1.1)).FontWeight(600)
-			components.Text(c, fmt.Sprintf("切换到“%s”前，请先保存、明确放弃修改，或继续编辑。", title)).
-				TextColor(t.TextMuted)
-			ui.Row(c).FillWidth().Wrap().Justify(ui.End).Gap(t.Space(2)).Children(func() {
-				if components.Button(c, "继续编辑", components.ButtonSecondary).Clicked() {
+			components.Text("当前设计有未保存修改").FontSize(t.Rem(1.1)).FontWeight(600)
+			components.Text(fmt.Sprintf("切换到“%s”前，请先保存、明确放弃修改，或继续编辑。", title)).
+				TextColor(style.Palette.TextMuted)
+			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Justify(style.End), style.Gap(t.Space(2))).Children(func() {
+				if components.Button("继续编辑", components.ButtonSecondary).Clicked() {
 					a.confirmDesignSwitch = false
 					a.pendingDesignID = ""
 					a.shell.Selected = a.designer.DesignID
 				}
-				if components.Button(c, "放弃并切换", components.ButtonOutline).Clicked() {
+				if components.Button("放弃并切换", components.ButtonOutline).Clicked() {
 					id := a.pendingDesignID
 					a.confirmDesignSwitch = false
 					a.pendingDesignID = ""
 					a.shell.Selected = id
 					a.loadDesign(id)
 				}
-				if components.Button(c, "保存并切换", components.ButtonPrimary).Clicked() {
+				if components.Button("保存并切换", components.ButtonPrimary).Clicked() {
 					id := a.pendingDesignID
 					a.designer.Save(context.Background())
 					if a.designer.SaveState == designer.SaveSaved {
@@ -4707,9 +4745,9 @@ func (a *app) newToolsWorkspace() *tools.Workspace {
 		OnScheduleChanged: func() {
 			a.syncCalendarEventsToShell()
 		},
-		OnMobilePullRefresh: func(c *ui.Context, el ui.Element) {
+		OnMobilePullRefresh: func(el ui.Element) {
 			if a.shell != nil {
-				a.shell.HandleMobilePullRefresh(c, el)
+				a.shell.HandleMobilePullRefresh(el)
 			}
 		},
 		LinkedDocsForPantry: func(codes ...string) []tools.LinkedDocRef {
@@ -4770,12 +4808,12 @@ func (a *app) linkedDocsForResource(cage bool, codes ...string) []tools.LinkedDo
 	return out
 }
 
-func toolsPage(c *ui.Context, a *app) {
-	ui.Column(c).Fill().Children(func() {
+func toolsPage(a *app) {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 		if a.tools == nil {
 			a.tools = a.newToolsWorkspace()
 		}
-		tools.View(c, a.tools)
+		tools.View(a.tools)
 	})
 }
 
@@ -4822,14 +4860,14 @@ func main() {
 	timeBudgetSvc, timeBudgetErr := runs.NewTimeBudgetService()
 
 	a := &app{
-		page:       &page,
-		step:       &step,
-		runSvc:     runSvc,
-		designSvc:  designSvc,
+		page:          &page,
+		step:          &step,
+		runSvc:        runSvc,
+		designSvc:     designSvc,
 		timeBudgetSvc: timeBudgetSvc,
 		timeBudgetErr: timeBudgetErr,
-		snap:       runs.RunSnapshot{Title: "加载中", Status: "loading"},
-		assetRoots: map[string]string{}, runViewKinds: map[string]runworkspace.ViewKind{},
+		snap:          runs.RunSnapshot{Title: "加载中", Status: "loading"},
+		assetRoots:    map[string]string{}, runViewKinds: map[string]runworkspace.ViewKind{},
 		runLinkArg: runLink,
 	}
 	a.installCrashGuard()
@@ -5146,22 +5184,22 @@ func main() {
 			}
 			a.openLabGallery(curTab, nil)
 		},
-		RenderTabContent: func(c *ui.Context, pane *shell.PaneNode, tab shell.WorkspaceTab) {
-			a.renderVaultTabContent(c, pane, tab)
+		RenderTabContent: func(pane *shell.PaneNode, tab shell.WorkspaceTab) {
+			a.renderVaultTabContent(pane, tab)
 		},
-		RenderPantryContent: func(c *ui.Context) {
-			a.renderStandalonePantry(c)
+		RenderPantryContent: func() {
+			a.renderStandalonePantry()
 		},
-		RenderOverlays: func(c *ui.Context) {
-			a.pollPDFExport(c)
+		RenderOverlays: func() {
+			a.pollPDFExport()
 			a.pollTimers()
-			a.renderSyncErrorBanner(c)
-			a.renderVaultNewExperimentDialog(c)
-			a.renderImportDialog(c)
-			a.renderPhotoRouteSheet(c)
-			a.renderSciCameraOverlay(c)
-			a.renderLabGalleryOverlay(c)
-			a.renderDevInspectorOverlay(c)
+			a.renderSyncErrorBanner()
+			a.renderVaultNewExperimentDialog()
+			a.renderImportDialog()
+			a.renderPhotoRouteSheet()
+			a.renderSciCameraOverlay()
+			a.renderLabGalleryOverlay()
+			a.renderDevInspectorOverlay()
 		},
 		IsExternalModalOpen: func() bool {
 			return a.newExpOpen || a.importOpen || a.linkDialogOpen || a.confirmDesignSwitch ||
@@ -5235,14 +5273,14 @@ func main() {
 				},
 			},
 		}, a.devInspectorPaletteCommands()...),
-		OnImport:             func() { a.importOpen = true },
-		OnPage:               func(p shell.Page) { a.shell.Page = p; a.saveVaultWorkspace() },
-		RenderPantryInspector: func(c *ui.Context, tok theme.Tokens) {
+		OnImport: func() { a.importOpen = true },
+		OnPage:   func(p shell.Page) { a.shell.Page = p; a.saveVaultWorkspace() },
+		RenderPantryInspector: func(tok theme.Tokens) {
 			if a.tools != nil {
-				a.tools.RenderVivariumInspector(c, tok)
+				a.tools.RenderVivariumInspector(tok)
 			}
 		},
-		Content: func(c *ui.Context) { contentPage(c, a) },
+		Content: func() { contentPage(a) },
 	}
 	a.wireHomeAndWorkbenchCallbacks()
 
@@ -5425,7 +5463,8 @@ func main() {
 		OpenBatch: func(batchID string) {
 			a.batchView = batchID
 		},
-		Recording: func(c *ui.Context, task *runworkspace.RunTaskViewModel) {
+		Recording: func(task *runworkspace.RunTaskViewModel) {
+			c := ui.Current()
 			key := runTaskCacheKey(a.snap.RunID, task.TaskKey)
 			grid := (*resultgrid.Grid)(nil)
 			if a.ws != nil {
@@ -5490,6 +5529,7 @@ func main() {
 				OnRelabelAsset: func(asset runworkspace.LinkedAsset) {
 					a.openAssetLinkForm(task.TaskKey, asset)
 					if a.shell != nil {
+						// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 						a.shell.Invalidate()
 					}
 				},
@@ -5518,7 +5558,7 @@ func main() {
 					a.startSaveBatch(grid, task.TaskKey, cells)
 				},
 			}
-			rv.Render(c)
+			rv.Render()
 		},
 		FetchRecord: func() (runworkspace.RecordKey, record.Projection, error) {
 			return a.fetchRecord()
@@ -5532,27 +5572,31 @@ func main() {
 	a.runWS = runworkspace.NewState(a.runWSVM, rwcb)
 	// The Run surface renders the frozen design's modules through the same
 	// blockui the Designer uses: Run for open tasks, Review once completed.
-	a.ws.Modules = func(c *ui.Context, task runui.Task) {
+	a.ws.Modules = func(task runui.Task) {
+		c := ui.Current()
 		t := c.Theme()
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if a.snap.DesignData == "" {
-			ui.Text(c, "没有冻结设计数据").FontSize(12).TextColor(t.TextMuted)
+			ui.Text("没有冻结设计数据").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 			return
 		}
 		design, err := designer.DecodeBlocks(a.snap.DesignData)
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if err != nil {
-			ui.Text(c, "冻结设计无法读取："+err.Error()).FontSize(12).TextColor(t.Danger)
+			ui.Text("冻结设计无法读取："+err.Error()).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
 			return
 		}
 		insts := design.Instances[task.DesignStepID]
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(insts) == 0 {
-			ui.Text(c, "该步骤在设计里没有模块").FontSize(12).TextColor(t.TextMuted)
+			ui.Text("该步骤在设计里没有模块").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 		}
 		mode := blockui.Run
 		if task.Status == "completed" {
 			mode = blockui.Review
 		}
 		for i := range insts {
-			if blockui.View(c, &insts[i], mode) {
+			if blockui.View(&insts[i], mode) {
 				// The frozen design is read-only here by contract; blockui only
 				// reports edits in Design mode.
 			}
@@ -5565,13 +5609,16 @@ func main() {
 				modules = append(modules, module)
 			}
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(modules) == 0 {
 			if len(allModules) > 0 {
-				ui.Text(c, "该任务未绑定 SDK 模块").FontSize(t.Rem(.75)).TextColor(t.TextMuted)
+				// TODO(mygo 1.0): .FontSize(t.Rem(.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("该任务未绑定 SDK 模块").Style(style.FontSize(t.Rem(.75)), style.TextColor(style.Palette.TextMuted))
 			}
 			return
 		}
-		ui.Text(c, "SDK 模块 · 本任务绑定").FontSize(t.Rem(.8)).Bold().TextColor(t.TextMuted)
+		// TODO(mygo 1.0): .FontSize(t.Rem(.8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text("SDK 模块 · 本任务绑定").Style(style.FontSize(t.Rem(.8)), style.FontWeight(style.Bold), style.TextColor(style.Palette.TextMuted))
 		frozen := &asterdoc.View{Mode: asterdoc.ModeRun, ReadOnly: true}
 		for _, module := range modules {
 			kind, _ := module["kind"].(string)
@@ -5582,7 +5629,7 @@ func main() {
 			case int:
 				schema = value
 			}
-			frozen.RenderModule(c, kind, schema, module)
+			frozen.RenderModule(kind, schema, module)
 		}
 	}
 	a.ws.State = runui.StateLoading
@@ -5851,6 +5898,7 @@ func (a *app) startSaveBatch(grid *resultgrid.Grid, taskKey string, cells []resu
 		return
 	}
 	if a.shell != nil {
+		// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 		a.shell.Invalidate()
 	}
 	svc := a.runSvc
@@ -5865,33 +5913,39 @@ func (a *app) startSaveBatch(grid *resultgrid.Grid, taskKey string, cells []resu
 	}()
 }
 
-func (a *app) renderSyncErrorBanner(c *ui.Context) {
+func (a *app) renderSyncErrorBanner() {
+	c := ui.Current()
 	if a.syncErr == "" {
 		return
 	}
 	t := c.Theme()
 	tokens := theme.GetTokens(t)
-	ui.Row(c).FillWidth().Padding(t.Space(1), t.Space(2)).
-		Background(tokens.DangerBg).Border(1, tokens.DangerText).
-		AlignItems(ui.Center).Gap(t.Space(1.5)).Children(func() {
-		ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, a.syncErr).FontSize(float32(tokens.TextData)).TextColor(tokens.DangerText)
+	// TODO(mygo 1.0): .Padding(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Background(tokens.DangerBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Border(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Gap(t.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(1), t.Space(2)), style.Background(tokens.DangerBg), style.BorderWidth(1), style.BorderColor(tokens.DangerText), style.Align(style.Center), style.Gap(t.Space(1.5))).Children(func() {
+		ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+			// TODO(mygo 1.0): .FontSize(float32(tokens.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .TextColor(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(a.syncErr).Style(style.FontSize(float32(tokens.TextData)), style.TextColor(tokens.DangerText))
 		})
 		if a.runSvc != nil && (a.pendingRunID != "" || a.snap.RunID != "") {
-			if components.Button(c, "重新加载 Run", components.ButtonSecondary).Clicked() {
+			if components.Button("重新加载 Run", components.ButtonSecondary).Clicked() {
 				a.retryLoadRun()
 			}
 		}
-		if components.Button(c, "忽略", components.ButtonGhost).Clicked() {
+		if components.Button("忽略", components.ButtonGhost).Clicked() {
 			a.syncErr = ""
 		}
 	})
 }
 
-func (a *app) renderSecondaryTabContent(c *ui.Context, tab shell.WorkspaceTab) {
+func (a *app) renderSecondaryTabContent(tab shell.WorkspaceTab) {
+	c := ui.Current()
 	tok := theme.GetTokens(c.Theme())
 	if tab.Kind == shell.TabTools {
-		toolsPage(c, a)
+		toolsPage(a)
 		return
 	}
 	src := ""
@@ -5913,9 +5967,11 @@ func (a *app) renderSecondaryTabContent(c *ui.Context, tab shell.WorkspaceTab) {
 		}
 	}
 	if strings.TrimSpace(src) == "" {
-		ui.Column(c).Fill().Center().Padding(float32(tok.Spacing16)).Gap(float32(tok.Spacing8)).Children(func() {
-			components.Text(c, tab.Title).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
-			components.Text(c, "暂无可对照的设计内容，点击左侧工作区可继续编辑。").
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(float32(tok.Spacing16)), style.Gap(float32(tok.Spacing8))).Children(func() {
+			components.Text(tab.Title).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
+			components.Text("暂无可对照的设计内容，点击左侧工作区可继续编辑。").
 				FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
 		})
 		return
@@ -5925,11 +5981,15 @@ func (a *app) renderSecondaryTabContent(c *ui.Context, tab shell.WorkspaceTab) {
 		a.secondaryViews = map[string]*asterdoc.View{}
 	}
 	v := a.secondaryViews[cacheKey]
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if v == nil {
 		doc, err := asterdoc.Parse(src)
 		if err != nil {
-			ui.Column(c).Fill().Center().Padding(float32(tok.Spacing16)).Children(func() {
-				ui.Text(c, "方案源码存在语法待修复："+err.Error()).FontSize(float32(tok.TextMeta)).TextColor(tok.DangerText)
+			// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(float32(tok.Spacing16))).Children(func() {
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("方案源码存在语法待修复："+err.Error()).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.DangerText))
 			})
 			return
 		}
@@ -5946,46 +6006,55 @@ func (a *app) renderSecondaryTabContent(c *ui.Context, tab shell.WorkspaceTab) {
 			AsyncDecode: a.windowReady,
 			OnAsyncInvalidate: func() {
 				if a.shell != nil {
+					// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 					a.shell.Invalidate()
 				}
 			},
 		}
 		a.secondaryViews[cacheKey] = v
 	}
-	ui.Scroll(c).Fill().Children(func() {
-		v.RenderDocumentSheet(c)
+	ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		v.RenderDocumentSheet()
 	})
-	v.RenderPlateOverlay(c)
+	v.RenderPlateOverlay()
 }
 
-func (a *app) renderExperimentMissingRunPrompt(c *ui.Context, tab shell.WorkspaceTab) {
+func (a *app) renderExperimentMissingRunPrompt(tab shell.WorkspaceTab) {
+	c := ui.Current()
 	tok := theme.GetTokens(c.Theme())
-	ui.Column(c).Fill().Center().Padding(float32(tok.Spacing24)).Gap(float32(tok.Spacing12)).Children(func() {
-		ui.Text(c, fmt.Sprintf("「%s」尚未开始实验运行", tab.Title)).
-			FontSize(float32(tok.TextPage)).Bold().TextColor(tok.Text)
-		ui.Text(c, "当前实验尚无冻结的 Run 实例；你可以直接冻结当前方案启动运行，或先返回「设计」完善步骤。").
-			FontSize(float32(tok.TextBody)).TextColor(tok.TextMuted)
-		ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-			if components.Button(c, "开始实验", components.ButtonPrimary).Clicked() {
+	// TODO(mygo 1.0): .Padding(float32(tok.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(float32(tok.Spacing24)), style.Gap(float32(tok.Spacing12))).Children(func() {
+		// TODO(mygo 1.0): .FontSize(float32(tok.TextPage)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Textf("「%s」尚未开始实验运行", tab.Title).
+			Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+		// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text("当前实验尚无冻结的 Run 实例；你可以直接冻结当前方案启动运行，或先返回「设计」完善步骤。").
+			Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
+		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			if components.Button("开始实验", components.ButtonPrimary).Clicked() {
 				if tab.DesignID != "" && (a.designDoc == nil || a.designDoc.DesignID != tab.DesignID) {
 					a.selectDesign(tab.DesignID)
 				}
 				a.createRunFromDesignDoc()
 			}
-			if components.Button(c, "返回设计", components.ButtonSecondary).Clicked() {
+			if components.Button("返回设计", components.ButtonSecondary).Clicked() {
 				a.shell.SetActiveExperimentStage(shell.Design)
 			}
 		})
 	})
 }
 
-func contentPage(c *ui.Context, a *app) {
+func contentPage(a *app) {
 	a.syncMobileLifecycleState()
-	a.pollPDFExport(c)
+	a.pollPDFExport()
 	a.pollTimers()
-	ui.Column(c).Fill().Children(func() {
-		a.renderSyncErrorBanner(c)
-		ui.Box(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		a.renderSyncErrorBanner()
+		ui.Box().Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Children(func() {
 			var activeTab *shell.WorkspaceTab
 			if a.shell != nil {
 				activeTab = a.shell.ActiveTab()
@@ -5995,34 +6064,35 @@ func contentPage(c *ui.Context, a *app) {
 				((activeTab.RunID == "" && a.snap.DesignID != activeTab.DesignID) ||
 					(activeTab.RunID != "" && a.snap.RunID != activeTab.RunID))
 			if missingRun {
-				a.renderExperimentMissingRunPrompt(c, *activeTab)
+				a.renderExperimentMissingRunPrompt(*activeTab)
 				return
 			}
 			switch a.shell.Page {
 			case shell.Design:
-				designPage(c, a)
+				designPage(a)
 			case shell.Run:
-				runPage(c, a)
+				runPage(a)
 			case shell.Protocol:
 				if a.tools == nil {
 					a.tools = a.newToolsWorkspace()
 				}
 				a.tools.Active = tools.ToolSOP
-				tools.View(c, a.tools)
+				tools.View(a.tools)
 			case shell.Notebook:
-				notebookPage(c, a)
+				notebookPage(a)
 			case shell.Tools:
-				toolsPage(c, a)
+				toolsPage(a)
 			}
 		})
 	})
-	a.renderNewDesignDialog(c)
-	a.renderImportDialog(c)
-	a.renderDesignSwitchConfirmation(c)
-	a.renderAssetLinkDialog(c)
+	a.renderNewDesignDialog()
+	a.renderImportDialog()
+	a.renderDesignSwitchConfirmation()
+	a.renderAssetLinkDialog()
 }
 
-func (a *app) renderAssetLinkDialog(c *ui.Context) {
+func (a *app) renderAssetLinkDialog() {
+	c := ui.Current()
 	if !a.linkDialogOpen {
 		return
 	}
@@ -6038,32 +6108,46 @@ func (a *app) renderAssetLinkDialog(c *ui.Context) {
 		subtitle = "为未标注资产补齐孔位、时间点和视野坐标。"
 		submitLabel = "保存坐标"
 	}
-	components.Dialog(c, &open, components.DialogOptions{Label: title}, func(panel ui.Element) {
+	components.Dialog(&open, components.DialogOptions{Label: title}, func(panel ui.Element) {
 		panel.Width(520).Children(func() {
-			ui.Text(c, title).FontSize(float32(tokens.TextBody)).Bold().TextColor(t.Text)
-			ui.Text(c, subtitle).
-				FontSize(float32(tokens.TextMeta)).TextColor(t.TextMuted)
-			ui.Row(c).FillWidth().Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "孔位").FontSize(float32(tokens.TextMeta)).TextColor(t.TextMuted).Width(68)
-				ui.Select(c, &a.linkDialogWell, a.linkDialogWells).FillWidth()
+			// TODO(mygo 1.0): .FontSize(float32(tokens.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(title).Style(style.FontSize(float32(tokens.TextBody)), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
+			// TODO(mygo 1.0): .FontSize(float32(tokens.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(subtitle).
+				Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(style.Palette.TextMuted))
+			// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Width(style.Fill), style.Gap(t.Space(1)), style.Align(style.Center)).Children(func() {
+				// TODO(mygo 1.0): .FontSize(float32(tokens.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("孔位").Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(style.Palette.TextMuted), style.Width(68))
+				// TODO(mygo 1.0): ui.Select takes a signal in 1.0, not a pointer: keep a.linkDialogWell in a *ui.Signal and pass it
+				ui.Select(&a.linkDialogWell, a.linkDialogWells).Style(style.Width(style.Fill))
 			})
-			ui.Row(c).FillWidth().Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "时间点").FontSize(float32(tokens.TextMeta)).TextColor(t.TextMuted).Width(68)
-				ui.Select(c, &a.linkDialogTimepoint, a.linkDialogTimepoints).FillWidth()
+			// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Width(style.Fill), style.Gap(t.Space(1)), style.Align(style.Center)).Children(func() {
+				// TODO(mygo 1.0): .FontSize(float32(tokens.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("时间点").Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(style.Palette.TextMuted), style.Width(68))
+				// TODO(mygo 1.0): ui.Select takes a signal in 1.0, not a pointer: keep a.linkDialogTimepoint in a *ui.Signal and pass it
+				ui.Select(&a.linkDialogTimepoint, a.linkDialogTimepoints).Style(style.Width(style.Fill))
 			})
-			ui.Row(c).FillWidth().Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "FOV").FontSize(float32(tokens.TextMeta)).TextColor(t.TextMuted).Width(68)
-				ui.TextInput(c, &a.linkDialogFOV).Placeholder("≥ 1").FillWidth()
+			// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Width(style.Fill), style.Gap(t.Space(1)), style.Align(style.Center)).Children(func() {
+				// TODO(mygo 1.0): .FontSize(float32(tokens.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("FOV").Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(style.Palette.TextMuted), style.Width(68))
+				// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep a.linkDialogFOV in a *ui.Signal and pass it
+				ui.TextInput(&a.linkDialogFOV).Placeholder("≥ 1").Style(style.Width(style.Fill))
 			})
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if a.linkDialogErr != "" {
-				ui.Text(c, a.linkDialogErr).FontSize(float32(tokens.TextMeta)).TextColor(t.Danger)
+				// TODO(mygo 1.0): .FontSize(float32(tokens.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(a.linkDialogErr).Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(style.Palette.Danger))
 			}
-			ui.Row(c).FillWidth().Wrap().Justify(ui.End).Gap(t.Space(1)).Children(func() {
-				if components.Button(c, "取消", components.ButtonSecondary).Clicked() {
+			// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Justify(style.End), style.Gap(t.Space(1))).Children(func() {
+				if components.Button("取消", components.ButtonSecondary).Clicked() {
 					a.linkDialogOpen = false
 					a.linkDialogAssetID = ""
 				}
-				submit := components.Button(c, submitLabel, components.ButtonPrimary)
+				submit := components.Button(submitLabel, components.ButtonPrimary)
 				submit.Disabled(len(a.linkDialogWells) == 0 || len(a.linkDialogTimepoints) == 0)
 				if submit.Clicked() {
 					if relabelMode {
@@ -6098,6 +6182,7 @@ func (a *app) submitAssetLinkForm(linker func(string, runs.AssetLink) error) {
 		a.linkErr = err.Error()
 		a.linkErrTask = a.linkDialogTask
 		if a.shell != nil {
+			// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 			a.shell.Invalidate()
 		}
 		return
@@ -6111,7 +6196,8 @@ func (a *app) submitAssetLinkForm(linker func(string, runs.AssetLink) error) {
 
 // batchPage shows one stored readout batch as a read-only plate. Values come
 // from the execution event; nothing here can edit a cell.
-func batchPage(c *ui.Context, a *app) {
+func batchPage(a *app) {
+	c := ui.Current()
 	t := c.Theme()
 	tokens := theme.GetTokens(t)
 	var event *runs.RunEvent
@@ -6122,22 +6208,24 @@ func batchPage(c *ui.Context, a *app) {
 		}
 	}
 	header := func() {
-		ui.Row(c).FillWidth().Padding(12, 16).AlignItems(ui.Center).Gap(12).
-			Background(tokens.CardBackground).Border(1, tokens.CardBorder).Children(func() {
-			if components.Button(c, "← 返回实验记录", components.ButtonGhost).Clicked() {
+		// TODO(mygo 1.0): .Background(tokens.CardBackground) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Border(tokens.CardBorder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(style.Width(style.Fill), style.Padding(12, 16), style.Align(style.Center), style.Gap(12), style.Background(tokens.CardBackground), style.BorderWidth(1), style.BorderColor(tokens.CardBorder)).Children(func() {
+			if components.Button("← 返回实验记录", components.ButtonGhost).Clicked() {
 				a.batchView = ""
 			}
-			ui.Text(c, "原始读数").FontSize(18).Bold().TextColor(t.Text)
+			ui.Text("原始读数").Style(style.FontSize(18), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
 			if event != nil {
-				ui.Text(c, event.BatchID).FontSize(12).TextColor(t.TextMuted)
+				ui.Text(event.BatchID).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 			}
-			ui.Spacer(c)
-			ui.Text(c, "只读 · 来自保存时的执行事件").FontSize(11).TextColor(t.TextMuted)
+			ui.Spacer()
+			ui.Text("只读 · 来自保存时的执行事件").Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
 		})
 	}
 	if event == nil {
 		header()
-		ui.Text(c, "找不到这条批次记录；它可能已失效。").Padding(t.Space(6)).TextColor(t.Danger)
+		// TODO(mygo 1.0): .Padding(t.Space(6)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text("找不到这条批次记录；它可能已失效。").Style(style.Padding(t.Space(6)), style.TextColor(style.Palette.Danger))
 		return
 	}
 	schema, plan, err := assays.BuildSchema([]byte(a.snap.DesignData), event.AssayID, event.Timepoint)
@@ -6166,13 +6254,13 @@ func batchPage(c *ui.Context, a *app) {
 		}
 	}
 	header()
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).FillWidth().Padding(16).Gap(12).Children(func() {
-			ui.Row(c).Wrap().Gap(16).AlignItems(ui.Center).Children(func() {
+	ui.ScrollView().Style(style.Grow(1)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(16), style.Gap(12)).Children(func() {
+			ui.Row().Style(style.Wrap(true), style.Gap(16), style.Align(style.Center)).Children(func() {
 				meta := func(label, value string) {
-					ui.Row(c).Gap(4).Children(func() {
-						ui.Text(c, label).FontSize(11).TextColor(t.TextMuted)
-						ui.Text(c, value).FontSize(12).TextColor(t.Text)
+					ui.Row().Style(style.Gap(4)).Children(func() {
+						ui.Text(label).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+						ui.Text(value).Style(style.FontSize(12), style.TextColor(style.Palette.Text))
 					})
 				}
 				meta("检测", event.AssayID)
@@ -6188,40 +6276,43 @@ func batchPage(c *ui.Context, a *app) {
 					meta("排除", fmt.Sprintf("%d", excluded))
 				}
 			})
-			ui.Grid(c).Columns(len(schema.ColumnLabels)).Gap(4).Children(func() {
+			// TODO(mygo 1.0): .Columns(len(schema.ColumnLabels)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Columns(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(style.Columns(style.Repeat(len(schema.ColumnLabels), style.Fr(1))), style.Gap(4)).Children(func() {
+				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				for _, col := range schema.ColumnLabels {
-					ui.Text(c, col).FontSize(10).TextColor(t.TextMuted).Center()
+					ui.Text(col).Style(style.FontSize(10), style.TextColor(style.Palette.TextMuted), style.Align(style.Center), style.Justify(style.Center))
 				}
+				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				for row := range schema.RowLabels {
 					for col := range schema.ColumnLabels {
 						cell := grid.Cells[row*len(schema.ColumnLabels)+col]
 						value := "—"
-						color := t.TextMuted
+						color := style.Palette.TextMuted
 						if cell.Value != nil {
 							value = fmt.Sprintf("%.4g", *cell.Value)
-							color = t.Text
+							color = style.Palette.Text
 						}
 						if cell.Status == "excluded" {
 							value = "排除"
-							color = t.Warning
+							color = style.Palette.Warning
 						}
-						ui.Column(c).Padding(4).Gap(1).Radius(4).
-							Background(tokens.CardBackground).Border(1, tokens.CardBorder).Children(func() {
-							ui.Text(c, schema.RowLabels[row]+schema.ColumnLabels[col]).
-								FontSize(9).TextColor(t.TextMuted)
-							ui.Text(c, value).FontSize(12).FontFeatures("tnum").TextColor(color)
+						// TODO(mygo 1.0): .Background(tokens.CardBackground) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Border(tokens.CardBorder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Column().Style(style.Padding(4), style.Gap(1), style.Radius(4), style.Background(tokens.CardBackground), style.BorderWidth(1), style.BorderColor(tokens.CardBorder)).Children(func() {
+							ui.Text(schema.RowLabels[row]+schema.ColumnLabels[col]).
+								Style(style.FontSize(9), style.TextColor(style.Palette.TextMuted))
+							ui.Text(value).Style(style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(color))
 							sample := cell.SampleID
 							if sample == "" {
 								sample = "未分配"
 							}
-							ui.Text(c, sample).FontSize(9).TextColor(t.TextMuted).
-								SingleLine().Ellipsis("…")
+							ui.Text(sample).Style(style.FontSize(9), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 						})
 					}
 				}
 			})
-			ui.Text(c, "孔位、样本与数值均读取自该批次事件；此页不能修改原始读数。").
-				FontSize(11).TextColor(t.TextMuted)
+			ui.Text("孔位、样本与数值均读取自该批次事件；此页不能修改原始读数。").
+				Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
 		})
 	})
 }
@@ -6260,69 +6351,99 @@ func (a *app) refreshReadiness() {
 	a.readiness = &assessment
 }
 
-func (a *app) renderPreflight(c *ui.Context) {
+func (a *app) renderPreflight() {
+	c := ui.Current()
 	if !a.preflightOpen || a.designDoc == nil {
 		return
 	}
 	tok := theme.GetTokens(c.Theme())
 	open := a.preflightOpen
-	components.Dialog(c, &open, components.DialogOptions{Label: "创建运行前检查"}, func(panel ui.Element) {
+	components.Dialog(&open, components.DialogOptions{Label: "创建运行前检查"}, func(panel ui.Element) {
 		panel.Width(560).Children(func() {
-			ui.Text(c, "创建运行前检查").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
-			ui.Text(c, "开始实验前完整性核查").
-				FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text("创建运行前检查").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text("开始实验前完整性核查").
+				Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if a.readinessLoading {
-				ui.Text(c, "校验中 · 正在核查分组、参数与步骤完整性…").FontSize(float32(tok.TextBody)).TextColor(tok.TextMuted)
-				ui.Row(c).FillWidth().Wrap().Justify(ui.End).Gap(float32(tok.Spacing8)).Children(func() {
-					if components.Button(c, "返回修改", components.ButtonSecondary).Clicked() {
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("校验中 · 正在核查分组、参数与步骤完整性…").Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
+				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Justify(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
+					if components.Button("返回修改", components.ButtonSecondary).Clicked() {
 						a.preflightOpen = false
 					}
-					create := components.Button(c, "开始实验", components.ButtonPrimary)
+					create := components.Button("开始实验", components.ButtonPrimary)
 					create.Disabled(true)
 				})
 				return
 			}
 			assessment := a.readiness
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if assessment == nil {
-				ui.Text(c, "未解析 · 暂时无法完成实验方案核查").FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Danger)
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.Danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("未解析 · 暂时无法完成实验方案核查").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Danger))
 				if a.readinessErr != "" {
-					ui.Box(c).FillWidth().Padding(float32(tok.Spacing8), float32(tok.Spacing12)).Radius(float32(tok.ControlRadius)).
-						Background(tok.Danger.Alpha(.06)).Children(func() {
-						ui.Text(c, a.readinessErr).FontSize(float32(tok.TextBody)).TextColor(tok.Danger)
+					// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Background(tok.Danger.Alpha(.06)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Box().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Danger.Alpha(.06))).Children(func() {
+						// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .TextColor(tok.Danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text(a.readinessErr).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Danger))
 					})
 				}
-				ui.Row(c).FillWidth().Wrap().Justify(ui.End).Gap(float32(tok.Spacing8)).Children(func() {
-					if components.Button(c, "返回修改", components.ButtonSecondary).Clicked() {
+				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Justify(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
+					if components.Button("返回修改", components.ButtonSecondary).Clicked() {
 						a.preflightOpen = false
 					}
-					if components.Button(c, "重试", components.ButtonPrimary).Clicked() {
+					if components.Button("重试", components.ButtonPrimary).Clicked() {
 						a.refreshReadiness()
 					}
 				})
 				return
 			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if len(assessment.Errors) > 0 {
-				ui.Text(c, "必须修复").FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Danger)
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.Danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("必须修复").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Danger))
 				for _, issue := range assessment.Errors {
-					ui.Row(c).Padding(float32(tok.Spacing8), float32(tok.Spacing12)).Radius(float32(tok.ControlRadius)).
-						Background(tok.Danger.Alpha(.06)).Children(func() {
-						ui.Text(c, issue).FontSize(float32(tok.TextBody)).TextColor(tok.Danger)
+					// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Background(tok.Danger.Alpha(.06)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Danger.Alpha(.06))).Children(func() {
+						// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .TextColor(tok.Danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text(issue).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Danger))
 					})
 				}
 			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if len(assessment.Warnings) > 0 {
-				ui.Text(c, "可以确认的风险").FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Warning)
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.Warning) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("可以确认的风险").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Warning))
 				for _, warning := range assessment.Warnings {
-					ui.Text(c, warning).FontSize(float32(tok.TextBody)).TextColor(tok.TextMuted)
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(warning).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
 				}
-				components.Checkbox(c, &a.preflightRisk, "我已了解并确认这些风险")
+				components.Checkbox(&a.preflightRisk, "我已了解并确认这些风险")
 			}
 			canCreate := len(assessment.Errors) == 0 && (len(assessment.Warnings) == 0 || a.preflightRisk)
-			ui.Row(c).FillWidth().Wrap().Justify(ui.End).Gap(float32(tok.Spacing8)).Children(func() {
-				if components.Button(c, "返回修改", components.ButtonSecondary).Clicked() {
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Justify(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
+				if components.Button("返回修改", components.ButtonSecondary).Clicked() {
 					a.preflightOpen = false
 				}
-				create := components.Button(c, "开始实验", components.ButtonPrimary)
+				create := components.Button("开始实验", components.ButtonPrimary)
 				create.Disabled(!canCreate)
 				if create.Clicked() && canCreate {
 					a.preflightOpen = false
@@ -6336,7 +6457,8 @@ func (a *app) renderPreflight(c *ui.Context) {
 	}
 }
 
-func (a *app) renderNewDesignDialog(c *ui.Context) {
+func (a *app) renderNewDesignDialog() {
+	c := ui.Current()
 	if !a.newDesignOpen {
 		return
 	}
@@ -6350,38 +6472,50 @@ func (a *app) renderNewDesignDialog(c *ui.Context) {
 		a.newDesignOpen = false
 		a.createAsterDocDesign(src, title)
 	}
-	components.Dialog(c, &open, components.DialogOptions{Label: "加入新实验"}, func(panel ui.Element) {
+	components.Dialog(&open, components.DialogOptions{Label: "加入新实验"}, func(panel ui.Element) {
 		panel.Width(580).Gap(float32(tok.Spacing12)).Children(func() {
-			ui.Text(c, "加入新实验").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
-			ui.Text(c, "从空白实验开始自由组合步骤模块，或选用通用模块示范方案。").
-				FontSize(float32(tok.TextBody)).TextColor(tok.TextMuted)
-			ui.Box(c).FillWidth().Padding(float32(tok.Spacing12)).Radius(float32(tok.ControlRadius)).
-				Background(tok.Elevated).Border(1, tok.Border).Gap(float32(tok.Spacing8)).Children(func() {
-				ui.Text(c, "典型通用模块方案").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted)
-				ui.Row(c).FillWidth().Wrap().Gap(float32(tok.Spacing8)).Children(func() {
-					if components.Button(c, "抑菌圈实验（四象限SVG）", components.ButtonSecondary).Clicked() {
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text("加入新实验").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text("从空白实验开始自由组合步骤模块，或选用通用模块示范方案。").
+				Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
+			// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8))).Children(func() {
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("典型通用模块方案").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
+				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
+					if components.Button("抑菌圈实验（四象限SVG）", components.ButtonSecondary).Clicked() {
 						createTemplate(inhibitionZoneAsterDoc, "抑菌圈定量实验")
 					}
-					if components.Button(c, "涂板菌落计数（CFU）", components.ButtonSecondary).Clicked() {
+					if components.Button("涂板菌落计数（CFU）", components.ButtonSecondary).Clicked() {
 						createTemplate(cfuAsterDoc, "梯度稀释涂板 CFU")
 					}
-					if components.Button(c, "HUVEC 水凝胶成管（12孔板）", components.ButtonSecondary).Clicked() {
+					if components.Button("HUVEC 水凝胶成管（12孔板）", components.ButtonSecondary).Clicked() {
 						createTemplate(huvecAsterDoc, "HUVEC 水凝胶成管")
 					}
-					if components.Button(c, "RT-qPCR 多靶点复孔（96孔板）", components.ButtonSecondary).Clicked() {
+					if components.Button("RT-qPCR 多靶点复孔（96孔板）", components.ButtonSecondary).Clicked() {
 						createTemplate(rtQpcrAsterDoc, "RT-qPCR 多靶点定量实验")
 					}
-					if components.Button(c, "CCK-8 骨架", components.ButtonSecondary).Clicked() {
+					if components.Button("CCK-8 骨架", components.ButtonSecondary).Clicked() {
 						createTemplate(starterAsterDoc, "CCK-8 实验")
 					}
 				})
 			})
-			ui.Row(c).FillWidth().Wrap().Justify(ui.End).Gap(float32(tok.Spacing8)).Children(func() {
-				if components.Button(c, "取消", components.ButtonGhost).Clicked() {
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Justify(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
+				if components.Button("取消", components.ButtonGhost).Clicked() {
 					a.newDesignOpen = false
 					a.newDesignTargetDate = ""
 				}
-				if components.Button(c, "空白实验", components.ButtonPrimary).Clicked() {
+				if components.Button("空白实验", components.ButtonPrimary).Clicked() {
 					createTemplate(releaseBlankTemplateDoc, "新实验")
 				}
 			})
@@ -6393,7 +6527,8 @@ func (a *app) renderNewDesignDialog(c *ui.Context) {
 	}
 }
 
-func (a *app) renderAddModuleDialog(c *ui.Context, doc *asterdoc.Document) {
+func (a *app) renderAddModuleDialog(doc *asterdoc.Document) {
+	c := ui.Current()
 	if !a.addModuleOpen {
 		return
 	}
@@ -6409,11 +6544,14 @@ func (a *app) renderAddModuleDialog(c *ui.Context, doc *asterdoc.Document) {
 			assays = append(assays, module.ID)
 		}
 	}
-	components.Dialog(c, &open, components.DialogOptions{Label: "添加模块"}, func(panel ui.Element) {
+	components.Dialog(&open, components.DialogOptions{Label: "添加模块"}, func(panel ui.Element) {
 		panel.Width(420).Gap(float32(tok.Spacing12)).Children(func() {
-			ui.Text(c, "添加模块").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
-			ui.Row(c).Wrap().Gap(float32(tok.Spacing8)).Children(func() {
-				if components.Button(c, "分组", components.ButtonSecondary).Clicked() {
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text("添加模块").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
+				if components.Button("分组", components.ButtonSecondary).Clicked() {
 					id := fmt.Sprintf("group-%d", len(groups)+1)
 					if a.applyDesignRaw(map[string]any{"type": "add_module", "module": map[string]any{
 						"kind": "group", "id": id, "schema": 1, "name": id, "role": "treatment",
@@ -6421,7 +6559,7 @@ func (a *app) renderAddModuleDialog(c *ui.Context, doc *asterdoc.Document) {
 						a.addModuleOpen = false
 					}
 				}
-				assayBtn := components.Button(c, "检测", components.ButtonSecondary)
+				assayBtn := components.Button("检测", components.ButtonSecondary)
 				assayBtn.Disabled(len(groups) == 0)
 				if assayBtn.Clicked() && len(groups) > 0 {
 					id := fmt.Sprintf("assay-%d", len(assays)+1)
@@ -6432,7 +6570,7 @@ func (a *app) renderAddModuleDialog(c *ui.Context, doc *asterdoc.Document) {
 						a.addModuleOpen = false
 					}
 				}
-				plateBtn := components.Button(c, "孔板", components.ButtonSecondary)
+				plateBtn := components.Button("孔板", components.ButtonSecondary)
 				plateBtn.Disabled(len(assays) == 0 || len(groups) == 0)
 				if plateBtn.Clicked() && len(assays) > 0 && len(groups) > 0 {
 					groupMap := map[string]any{}
@@ -6449,8 +6587,10 @@ func (a *app) renderAddModuleDialog(c *ui.Context, doc *asterdoc.Document) {
 				}
 			})
 			if len(groups) == 0 {
-				ui.Text(c, "先添加一个分组，才能添加检测。").
-					FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("先添加一个分组，才能添加检测。").
+					Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 			}
 		})
 	})
@@ -6459,24 +6599,32 @@ func (a *app) renderAddModuleDialog(c *ui.Context, doc *asterdoc.Document) {
 	}
 }
 
-func (a *app) renderImportDialog(c *ui.Context) {
+func (a *app) renderImportDialog() {
+	c := ui.Current()
 	if !a.importOpen {
 		return
 	}
 	tok := theme.GetTokens(c.Theme())
 	open := a.importOpen
-	ui.Box(c.Key("vault-import-dlg")).Children(func() {
-		components.Dialog(c, &open, components.DialogOptions{Label: "导入 AsterML"}, func(panel ui.Element) {
+	ui.Box().Key("vault-import-dlg").Children(func() {
+		components.Dialog(&open, components.DialogOptions{Label: "导入 AsterML"}, func(panel ui.Element) {
 			panel.Width(560).Gap(float32(tok.Spacing12)).Children(func() {
-				ui.Text(c, "导入 AsterML 实验文档").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
-				ui.Text(c, "选择本地 .asterml 或 .md 实验方案文件，导入当前实验库后即可在工作台实时编辑。").
-					FontSize(float32(tok.TextBody)).TextColor(tok.TextMuted)
-				ui.Text(c, "文件路径").FontSize(float32(tok.TextData)).Bold().TextColor(tok.TextMuted)
-				ui.Row(c).FillWidth().Gap(float32(tok.Spacing8)).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-						components.TextBox(c, &a.importPath, components.TextBoxOptions{}).Placeholder("D:\\...\\experiment.asterml")
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("导入 AsterML 实验文档").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("选择本地 .asterml 或 .md 实验方案文件，导入当前实验库后即可在工作台实时编辑。").
+					Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("文件路径").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
+				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
+					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+						components.TextBox(&a.importPath, components.TextBoxOptions{}).Placeholder("D:\\...\\experiment.asterml")
 					})
-					if components.Button(c, "浏览文件…", components.ButtonSecondary).Clicked() {
+					if components.Button("浏览文件…", components.ButtonSecondary).Clicked() {
 						home, _ := os.UserHomeDir()
 						paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 							Parent:      mygo.FocusedWindow(),
@@ -6493,17 +6641,23 @@ func (a *app) renderImportDialog(c *ui.Context) {
 						}
 					}
 				})
-				ui.Text(c, "实验名称（可选，留空自动读取文件标题）").FontSize(float32(tok.TextData)).Bold().TextColor(tok.TextMuted)
-				components.TextBox(c, &a.importTitle, components.TextBoxOptions{}).Placeholder("例如 HUVEC 成管实验")
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("实验名称（可选，留空自动读取文件标题）").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
+				components.TextBox(&a.importTitle, components.TextBoxOptions{}).Placeholder("例如 HUVEC 成管实验")
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if a.importErr != "" {
-					ui.Text(c, a.importErr).FontSize(float32(tok.TextData)).TextColor(tok.Danger)
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(tok.Danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(a.importErr).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Danger))
 				}
-				ui.Row(c).FillWidth().Wrap().Justify(ui.End).Gap(float32(tok.Spacing8)).Children(func() {
-					if components.Button(c, "取消", components.ButtonGhost).Clicked() {
+				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Justify(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
+					if components.Button("取消", components.ButtonGhost).Clicked() {
 						a.importOpen = false
 						a.importErr = ""
 					}
-					if components.Button(c, "导入并打开", components.ButtonPrimary).Clicked() {
+					if components.Button("导入并打开", components.ButtonPrimary).Clicked() {
 						a.importAsterDocFile()
 					}
 				})

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/theme"
@@ -68,10 +69,13 @@ func TestAdaptiveNotebookAllPresetsRenderAndCompositeDedup(t *testing.T) {
 			t.Setenv("ASTERLAB_CORNELL_PRESET", tc.preset)
 			t.Setenv("ASTERLAB_CORNELL_RUN", tc.run)
 
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTester(func() {
+				c := ui.Current()
 				c.SetTheme(theme.LightTheme())
-				ui.Column(c).FillWidth().Padding(float32(tok.Spacing16)).Background(tok.Canvas).Children(func() {
-					sec.Render(c, tok)
+				// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing16)), s.Background(tok.Canvas)).Children(func() {
+					sec.Render(tok)
 				})
 			}, 1360, 1350)
 			tt.Frame()
@@ -122,10 +126,13 @@ func TestExportAdaptiveRefinedScreenshots(t *testing.T) {
 		t.Setenv("ASTERLAB_CORNELL_PRESET", j.preset)
 		t.Setenv("ASTERLAB_CORNELL_RUN", j.run)
 
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
-			ui.Column(c).FillWidth().Padding(float32(tok.Spacing16)).Background(tok.Canvas).Children(func() {
-				sec.Render(c, tok)
+			// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing16)), s.Background(tok.Canvas)).Children(func() {
+				sec.Render(tok)
 			})
 		}, 1360, 1350)
 		tt.Frame()

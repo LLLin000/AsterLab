@@ -4,9 +4,10 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/theme"
 )
@@ -25,12 +26,13 @@ type stepBlockDrag struct {
 
 // StepBlockComposer renders the Design-mode interactive step workbench:
 // step metadata header + ordered composable blocks[] + block_refs + 10-module insert palette.
-func StepBlockComposer(v *View, c *ui.Context, step *Module) {
+func StepBlockComposer(v *View, step *Module) {
+	c := ui.Current()
 	if v == nil || c == nil || step == nil {
 		return
 	}
 	if v.UnifiedLive {
-		renderLiveStepComposer(v, c, step)
+		renderLiveStepComposer(v, step)
 		return
 	}
 	tok := theme.GetTokens(c.Theme())
@@ -40,40 +42,52 @@ func StepBlockComposer(v *View, c *ui.Context, step *Module) {
 	assayRef := textValue(step.Data, "assay")
 	editable := v.Mode == ModeDesign && !v.ReadOnly && v.Can(PermDocumentEdit)
 
-	ui.Column(c).FillWidth().Gap(float32(tok.Spacing12)).Children(func() {
+	// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing12))).Children(func() {
 		// Step Header Card (skipped when parent workbench/Run card already renders header)
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if !v.HideStepHeader {
-			ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).Radius(float32(tok.PanelRadius)).
-				Background(tok.Surface).Border(1, tok.Border).Gap(float32(tok.Spacing8)).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
+			// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(float32(tok.Spacing8))).Children(func() {
+				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 					if editable {
 						titleBuf := v.ensureWidgetDraft("step_title:"+step.ID, stepTitle)
-						ui.Box(c).FillWidth().Children(func() {
-							components.TextBox(c, titleBuf, components.TextBoxOptions{}).Placeholder("步骤标题")
+						ui.Box().Style(s.Width(s.Fill)).Children(func() {
+							components.TextBox(titleBuf, components.TextBoxOptions{}).Placeholder("步骤标题")
 						})
 						if *titleBuf != stepTitle && strings.TrimSpace(*titleBuf) != "" {
-							if components.Button(c, "保存标题", components.ButtonSecondary).Clicked() && v.OnUpdateModule != nil {
+							if components.Button("保存标题", components.ButtonSecondary).Clicked() && v.OnUpdateModule != nil {
 								v.OnUpdateModule(step.ID, map[string]any{"title": strings.TrimSpace(*titleBuf)})
 							}
 						}
 					} else {
-						ui.Text(c, stepTitle).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
-						ui.Spacer(c)
+						// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text(stepTitle).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+						ui.Spacer()
 					}
 					if execMode == "organizational" {
-						components.Badge(c, "组织分组")
+						components.Badge("组织分组")
 					} else {
-						components.Badge(c, "可执行步骤", components.BadgeOptions{Tone: components.BadgeAccent})
+						components.Badge("可执行步骤", components.BadgeOptions{Tone: components.BadgeAccent})
 					}
 					if assayRef != "" {
-						components.Badge(c, assayRef)
+						components.Badge(assayRef)
 					}
 				})
 				if editable {
-					ui.Row(c).Gap(float32(tok.Spacing8)).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, fmt.Sprintf("ID: %s · 自由组合模块（无步骤类型限制）", step.ID)).
-							FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-						ui.Spacer(c)
+					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(s.Gap(float32(tok.Spacing8)), s.Align(s.Center)).Children(func() {
+						// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Textf("ID: %s · 自由组合模块（无步骤类型限制）", step.ID).
+							Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+						ui.Spacer()
 						toggleLabel := "转为组织分组"
 						nextExec := "organizational"
 						if execMode == "organizational" {
@@ -81,7 +95,7 @@ func StepBlockComposer(v *View, c *ui.Context, step *Module) {
 							nextExec = "executable"
 						}
 						if len(mapSlice(step.Data["blocks"])) == 0 && v.OnUpdateModule != nil {
-							if components.Button(c, toggleLabel, components.ButtonOutline).Clicked() {
+							if components.Button(toggleLabel, components.ButtonOutline).Clicked() {
 								props := map[string]any{"execution": nextExec}
 								if nextExec == "organizational" {
 									props["path"] = ""
@@ -97,15 +111,25 @@ func StepBlockComposer(v *View, c *ui.Context, step *Module) {
 
 		// Ordered inline blocks[] stream
 		blocks := mapSlice(step.Data["blocks"])
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(blocks) == 0 && len(stringList(step.Data, "block_refs")) == 0 {
-			ui.Column(c).FillWidth().Padding(float32(tok.Spacing24)).Radius(float32(tok.PanelRadius)).
-				Background(tok.Elevated).Border(1, tok.Border).AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-				ui.Text(c, "该步骤暂无内容模块").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
-				ui.Text(c, "从下方模块栏选择参数表、示意图/SVG、检查清单、计算器或数据表自由组合。").
-					FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+			// TODO(mygo 1.0): .Padding(float32(tok.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing24)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("该步骤暂无内容模块").Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("从下方模块栏选择参数表、示意图/SVG、检查清单、计算器或数据表自由组合。").
+					Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 			})
 		}
 
+		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for idx, bm := range blocks {
 			idx := idx
 			bk := textValue(bm, "kind")
@@ -114,18 +138,25 @@ func StepBlockComposer(v *View, c *ui.Context, step *Module) {
 			if bs <= 0 {
 				bs = 1
 			}
-			wrapper := ui.Column(c).FillWidth().Gap(float32(tok.Spacing4)).Radius(float32(tok.PanelRadius)).Children(func() {
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			wrapper := ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing4)), s.Radius(float32(tok.PanelRadius))).Children(func() {
 				if editable {
-					hdr := ui.Row(c).FillWidth().Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
-						Radius(float32(tok.ControlRadius)).Background(tok.Elevated).
-						AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-						ui.Icon(c, lucide.GripVertical()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).TextColor(tok.TextMuted)
-						ui.Text(c, fmt.Sprintf("#%d · %s", idx+1, blockKindLabel(bk))).
-							FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted).FontFeatures("tnum")
-						ui.Spacer(c)
+					// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					hdr := ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Elevated), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+						// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Icon(lucide.GripVertical()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(s.TextColor(tok.TextMuted))
+						// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Textf("#%d · %s", idx+1, blockKindLabel(bk)).
+							Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.TextMuted), s.FontFeatures("tnum"))
+						ui.Spacer()
 						if idx > 0 && (v.OnMoveStepBlock != nil || v.OnMoveStepBlockIndex != nil) {
-							upBtn := components.IconButton(c, lucide.ArrowUp(), "上移模块", components.IconButtonCompact)
-							components.Tooltip(c, upBtn, "上移此模块")
+							upBtn := components.IconButton(lucide.ArrowUp(), "上移模块", components.IconButtonCompact)
+							components.Tooltip(upBtn, "上移此模块")
 							if upBtn.Clicked() {
 								if v.OnMoveStepBlock != nil {
 									v.OnMoveStepBlock(step.ID, bid, "up")
@@ -135,8 +166,8 @@ func StepBlockComposer(v *View, c *ui.Context, step *Module) {
 							}
 						}
 						if idx < len(blocks)-1 && (v.OnMoveStepBlock != nil || v.OnMoveStepBlockIndex != nil) {
-							dnBtn := components.IconButton(c, lucide.ArrowDown(), "下移模块", components.IconButtonCompact)
-							components.Tooltip(c, dnBtn, "下移此模块")
+							dnBtn := components.IconButton(lucide.ArrowDown(), "下移模块", components.IconButtonCompact)
+							components.Tooltip(dnBtn, "下移此模块")
 							if dnBtn.Clicked() {
 								if v.OnMoveStepBlock != nil {
 									v.OnMoveStepBlock(step.ID, bid, "down")
@@ -146,25 +177,29 @@ func StepBlockComposer(v *View, c *ui.Context, step *Module) {
 							}
 						}
 						if v.OnRemoveStepBlock != nil {
-							rmBtn := components.IconButton(c, lucide.Trash(), "移除模块", components.IconButtonCompact)
-							components.Tooltip(c, rmBtn, "从步骤中移除此模块")
+							rmBtn := components.IconButton(lucide.Trash(), "移除模块", components.IconButtonCompact)
+							components.Tooltip(rmBtn, "从步骤中移除此模块")
 							if rmBtn.Clicked() {
 								v.OnRemoveStepBlock(step.ID, bid)
 							}
 						}
 					})
-					hdr.Cursor(ui.CursorGrab).Drag(stepBlockDrag{
+					// TODO(mygo 1.0): .Cursor is an attribute now: put s.Cursor(…) in the element's Style, given a signal or a function of the state
+					hdr.Cursor(s.CursorGrab).Drag(stepBlockDrag{
 						StepID:    step.ID,
 						BlockID:   bid,
 						FromIndex: idx,
 					})
 				}
-				v.RenderModule(c, bk, bs, bm)
+				v.RenderModule(bk, bs, bm)
 			})
 			if editable {
+				// TODO(mygo 1.0): ui.DragOver is gone: use el.OnDragOver(func(v T, over bool) { … })
 				if dragged, over := ui.DragOver[stepBlockDrag](wrapper); over && dragged.StepID == step.ID && dragged.FromIndex != idx {
+					// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
 					wrapper.Border(2, tok.Accent)
 				}
+				// TODO(mygo 1.0): ui.Drop is gone: use el.OnDrop(func(v T, at ui.Point) { … })
 				if dragged, dropped := ui.Drop[stepBlockDrag](wrapper); dropped && dragged.StepID == step.ID && dragged.FromIndex != idx {
 					if v.OnMoveStepBlockIndex != nil {
 						v.OnMoveStepBlockIndex(step.ID, dragged.BlockID, idx)
@@ -184,6 +219,7 @@ func StepBlockComposer(v *View, c *ui.Context, step *Module) {
 		}
 
 		// Resolved top-level block_refs previews (e.g. shared plate)
+		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, refID := range stringList(step.Data, "block_refs") {
 			refID := refID
 			if v.Doc == nil {
@@ -192,19 +228,20 @@ func StepBlockComposer(v *View, c *ui.Context, step *Module) {
 			for i := range v.Doc.Modules {
 				if v.Doc.Modules[i].ID == refID {
 					m := v.Doc.Modules[i]
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-						components.Badge(c, "引用全局模块 · "+firstNonEmpty(textValue(m.Data, "title"), blockKindLabel(m.Kind)))
-						ui.Spacer(c)
+					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+						components.Badge("引用全局模块 · " + firstNonEmpty(textValue(m.Data, "title"), blockKindLabel(m.Kind)))
+						ui.Spacer()
 						if editable && v.OnUpdateModule != nil {
-							unBtn := components.IconButton(c, lucide.Trash(), "取消引用", components.IconButtonCompact)
-							components.Tooltip(c, unBtn, "移除模块引用")
+							unBtn := components.IconButton(lucide.Trash(), "取消引用", components.IconButtonCompact)
+							components.Tooltip(unBtn, "移除模块引用")
 							if unBtn.Clicked() {
 								nextRefs := removeString(append([]string{}, stringList(step.Data, "block_refs")...), refID)
 								v.OnUpdateModule(step.ID, map[string]any{"block_refs": nextRefs})
 							}
 						}
 					})
-					v.RenderModule(c, m.Kind, m.Schema, m.Data)
+					v.RenderModule(m.Kind, m.Schema, m.Data)
 					break
 				}
 			}
@@ -213,6 +250,7 @@ func StepBlockComposer(v *View, c *ui.Context, step *Module) {
 		// UI-02 & UI-05: Focused Core-5 scientific modules + compact param_table & figure
 		// (retiring redundant checklist/prose/subflow from primary insert menus while preserving
 		// full SciGraph semantics, native Markdown `- [ ]`, and backward read compatibility).
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if editable && execMode != "organizational" && v.OnInsertStepBlock != nil {
 			entries := []paletteEntry{
 				{Kind: "group_table", Label: "分组表", Icon: lucide.Table2()},
@@ -223,14 +261,22 @@ func StepBlockComposer(v *View, c *ui.Context, step *Module) {
 				{Kind: "param_table", Label: "关键参数", Icon: lucide.SlidersHorizontal()},
 				{Kind: "figure", Label: "示意图 / 采图", Icon: lucide.Image()},
 			}
-			ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).Radius(float32(tok.PanelRadius)).
-				Background(tok.Surface).Border(1, tok.Border).Gap(float32(tok.Spacing8)).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-					ui.Icon(c, lucide.Plus()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).TextColor(tok.Accent)
-					ui.Text(c, "向本步骤插入通用模块").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
-					ui.Spacer(c)
-					menuBtn := iconButton(c, lucide.Plus(), "模块菜单", components.ButtonSecondary)
-					components.MenuButton(c, menuBtn, func(m *components.Menu) {
+			// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(float32(tok.Spacing8))).Children(func() {
+				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+					// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Icon(lucide.Plus()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(s.TextColor(tok.Accent))
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text("向本步骤插入通用模块").Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+					ui.Spacer()
+					menuBtn := iconButton(lucide.Plus(), "模块菜单", components.ButtonSecondary)
+					components.MenuButton(menuBtn, func(m *components.Menu) {
 						for i, ent := range entries {
 							if i == 5 || i == 9 {
 								m.Separator()
@@ -241,13 +287,14 @@ func StepBlockComposer(v *View, c *ui.Context, step *Module) {
 						}
 					})
 				})
-				ui.Row(c).FillWidth().Wrap().Gap(float32(tok.Spacing8)).Children(func() {
+				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(float32(tok.Spacing8))).Children(func() {
 					for _, ent := range entries {
 						ent := ent
-						if iconButton(c, ent.Icon, ent.Label, components.ButtonOutline).Clicked() {
+						iconButton(ent.Icon, ent.Label, components.ButtonOutline).OnClick(func() {
 							blk := defaultStarterBlock(v.Doc, step.ID, ent.Kind)
 							v.OnInsertStepBlock(step.ID, -1, blk)
-						}
+						})
 					}
 				})
 			})
@@ -513,7 +560,8 @@ func DefaultCalculatorPreset(doc *Document, stepID, preset string) map[string]an
 	}
 }
 
-func renderLiveStepComposer(v *View, c *ui.Context, step *Module) {
+func renderLiveStepComposer(v *View, step *Module) {
+	c := ui.Current()
 	tok := theme.GetTokens(c.Theme())
 	prevStep := v.StepID
 	v.StepID = step.ID
@@ -586,22 +634,28 @@ func renderLiveStepComposer(v *View, c *ui.Context, step *Module) {
 		if !editable || v.OnInsertStepBlock == nil {
 			return
 		}
-		gapBox := ui.Row(c.Key(fmt.Sprintf("gap-%s-%d", step.ID, insertIdx))).FillWidth().
-			Height(float32(tok.Spacing16)).AlignItems(ui.Center).Gap(float32(tok.Spacing4))
+		// TODO(mygo 1.0): .Height(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		gapBox := ui.Row().Key(fmt.Sprintf("gap-%s-%d", step.ID, insertIdx)).Style(s.Width(s.Fill), s.Height(float32(tok.Spacing16)), s.Align(s.Center), s.Gap(float32(tok.Spacing4)))
+		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 		hovered := gapBox.Hovered()
 		targetOp := float32(0)
 		if hovered || alwaysShow {
 			targetOp = 1
 		}
+		// TODO(mygo 1.0): animations keyed on an element are gone: make an animated value once (ui.AnimateTo, ui.Spring) or animate the element's style with ui.Animate(…)
 		op := gapBox.AnimateTo("gap-op", targetOp, theme.MotionMicroFade)
-		gapBox.Opacity(op).Children(func() {
+		// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
+		gapBox.Style(ui.LiveOpacity(op)).Children(func() {
 			if op > 0.02 || hovered || alwaysShow {
-				ui.Box(c).Grow(1).Height(1).Background(tok.Accent.Alpha(.35))
-				plusBtn := components.IconButton(c, lucide.Plus(), "在此处插入组件", components.IconButtonCompact)
-				components.MenuButton(c, plusBtn, func(m *components.Menu) {
+				// TODO(mygo 1.0): .Background(tok.Accent.Alpha(.35)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Box().Style(s.Grow(1), s.Height(1), s.Background(tok.Accent.Alpha(.35)))
+				plusBtn := components.IconButton(lucide.Plus(), "在此处插入组件", components.IconButtonCompact)
+				components.MenuButton(plusBtn, func(m *components.Menu) {
 					buildInsertMenu(m, insertIdx)
 				})
-				ui.Box(c).Grow(1).Height(1).Background(tok.Accent.Alpha(.35))
+				// TODO(mygo 1.0): .Background(tok.Accent.Alpha(.35)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Box().Style(s.Grow(1), s.Height(1), s.Background(tok.Accent.Alpha(.35)))
 			}
 		})
 	}
@@ -653,18 +707,22 @@ func renderLiveStepComposer(v *View, c *ui.Context, step *Module) {
 		}
 	}
 
-	stepBox := ui.Column(c).FillWidth().Radius(float32(tok.PanelRadius)).
-		Background(tok.Surface).Border(1, tok.Border).Clip()
+	// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	stepBox := ui.Column().Style(s.Width(s.Fill), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border), s.Overflow(s.Clip))
 	if stepMatchesSearch {
+		// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
 		stepBox.Border(1.5, tok.Accent)
 	}
 	stepBox.Children(func() {
 		// Distinct native Step Card header band so steps are unmistakably separated from inner components.
-		hdrRow := ui.Row(c.Key("live-step-hdr:"+step.ID)).FillWidth().
-			Padding(float32(tok.Spacing8)+2, float32(tok.Spacing16)).
-			Background(tok.Elevated.Alpha(0.65)).
-			AlignItems(ui.Center).Gap(float32(tok.Spacing8))
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing8) + 2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Background(tok.Elevated.Alpha(0.65)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		hdrRow := ui.Row().Key("live-step-hdr:"+step.ID).Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8)+2, float32(tok.Spacing16)), s.Background(tok.Elevated.Alpha(0.65)), s.Align(s.Center), s.Gap(float32(tok.Spacing8)))
 		if v.ScrollToStepID != "" && v.ScrollToStepID == step.ID {
+			// TODO(mygo 1.0): .ScrollIntoView takes ui.ScrollIntoViewOptions{Align: …} in 1.0 (zero: as little as shows it) and returns nothing
 			hdrRow.ScrollIntoView()
 			v.ScrollToStepID = ""
 		}
@@ -675,21 +733,27 @@ func renderLiveStepComposer(v *View, c *ui.Context, step *Module) {
 				chev = lucide.ChevronRight()
 				chevTip = "展开本步骤"
 			}
-			foldBtn := components.IconButton(c, chev, chevTip, components.IconButtonCompact)
+			foldBtn := components.IconButton(chev, chevTip, components.IconButtonCompact)
 			if foldBtn.Clicked() {
 				v.stepCollapsed[step.ID] = !collapsed
 			}
 			if stepOrdinal > 0 {
-				ui.Box(c).Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)).Radius(float32(tok.ControlRadius)).
-					Background(tok.AccentSoftBg).Shrink(0).Children(func() {
-					ui.Text(c, fmt.Sprintf("步骤 %d", stepOrdinal)).
-						FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Accent).FontFeatures("tnum").SingleLine()
+				// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Background(tok.AccentSoftBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Box().Style(s.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.AccentSoftBg), s.NoShrink(true)).Children(func() {
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Textf("步骤 %d", stepOrdinal).
+						Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.Accent), s.FontFeatures("tnum"), s.SingleLine(true))
 				})
 			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if editable {
 				stBuf := v.ensureWidgetDraft("live_step_t:"+step.ID, stepTitle)
-				ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-					ti := BorderlessTextInput(c, tok, stBuf, float32(tok.TextSection), true, "输入步骤名称…")
+				ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+					ti := BorderlessTextInput(tok, stBuf, float32(tok.TextSection), true, "输入步骤名称…")
+					// TODO(mygo 1.0): Submitted() is gone: run the code in .OnSubmit(func() { … })
 					if ti.Submitted() || (!ti.Focused() && strings.TrimSpace(*stBuf) != "" && strings.TrimSpace(*stBuf) != stepTitle) {
 						if v.OnUpdateModule != nil {
 							v.OnUpdateModule(step.ID, map[string]any{"title": strings.TrimSpace(*stBuf)})
@@ -701,21 +765,27 @@ func renderLiveStepComposer(v *View, c *ui.Context, step *Module) {
 					}
 				})
 			} else {
-				ui.Text(c, stepTitle).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(stepTitle).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0))
 			}
 			if collapsed && len(blocks) > 0 {
-				components.Badge(c, fmt.Sprintf("%d 个组件", len(blocks)))
+				components.Badge(fmt.Sprintf("%d 个组件", len(blocks)))
 			}
 			if totalStepChecks > 0 {
 				allDone := doneStepChecks == totalStepChecks
-				pillBox := ui.Row(c.Key("step-chk-prog:"+step.ID)).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).
-					Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)).Radius(float32(tok.ControlRadius)).Shrink(0)
-				targetBg := ui.Transparent
+				// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				pillBox := ui.Row().Key("step-chk-prog:"+step.ID).Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4)), s.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)), s.Radius(float32(tok.ControlRadius)), s.NoShrink(true))
+				targetBg := s.Transparent
 				targetFg := tok.TextMuted
 				if allDone {
 					targetBg = tok.Success.Alpha(.10)
 					targetFg = tok.Success
 				}
+				// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+				// TODO(mygo 1.0): animations keyed on an element are gone: ui.AnimateColorTo(func() style.Color { … }, a) or ui.NewAnimatedColor, made once (see docs/ui/migration.md#animation)
 				pillBox.Background(pillBox.AnimateColor("sbg", targetBg, theme.MotionSnappy))
 				fgCol := pillBox.AnimateColor("sfg", targetFg, theme.MotionSnappy)
 				pillBox.Children(func() {
@@ -723,18 +793,20 @@ func renderLiveStepComposer(v *View, c *ui.Context, step *Module) {
 					if allDone {
 						ico = lucide.Check()
 					}
-					ui.Icon(c, ico).Size(float32(tok.Spacing12), float32(tok.Spacing12)).TextColor(fgCol).ContentTransition(theme.IconMorph())
+					// TODO(mygo 1.0): .TextColor(fgCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Icon(ico).Size(float32(tok.Spacing12), float32(tok.Spacing12)).Style(s.TextColor(fgCol)).ContentTransition(theme.IconMorph())
 					lbl := fmt.Sprintf("本步核对 %d / %d", doneStepChecks, totalStepChecks)
 					if allDone {
 						lbl = fmt.Sprintf("本步核对已就绪 (%d/%d)", doneStepChecks, totalStepChecks)
 					}
-					ui.Text(c, lbl).FontSize(float32(tok.TextMeta)).Bold().TextColor(fgCol).SingleLine().
-						FontFeatures("tnum").ContentTransition(theme.NumericRoll(false))
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(fgCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(lbl).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(fgCol), s.SingleLine(true), s.FontFeatures("tnum")).ContentTransition(theme.NumericRoll(false))
 				})
 			}
 			if editable && v.OnInsertStepBlock != nil {
-				addBtn := components.Button(c, "+ 添加组件", components.ButtonSecondary)
-				components.MenuButton(c, addBtn, func(m *components.Menu) {
+				addBtn := components.Button("+ 添加组件", components.ButtonSecondary)
+				components.MenuButton(addBtn, func(m *components.Menu) {
 					buildInsertMenu(m, len(blocks))
 				})
 			}
@@ -742,41 +814,57 @@ func renderLiveStepComposer(v *View, c *ui.Context, step *Module) {
 		if collapsed {
 			return
 		}
-		ui.Box(c).FillWidth().Height(1).Background(tok.Border.Alpha(0.75))
+		// TODO(mygo 1.0): .Background(tok.Border.Alpha(0.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.Border.Alpha(0.75)))
 
 		// Step Card body containing all nested components clearly scoped to this step.
-		ui.Column(c.Key("live-step-body:"+step.ID)).FillWidth().
-			Padding(float32(tok.Spacing16)).Gap(float32(tok.Spacing12)).Children(func() {
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Key("live-step-body:"+step.ID).Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing16)), s.Gap(float32(tok.Spacing12))).Children(func() {
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if len(blocks) == 0 && len(stringList(step.Data, "block_refs")) == 0 {
 				if editable && v.OnInsertStepBlock != nil {
-					slotBtn := ui.ButtonBase(c.Key("empty-step-slot:"+step.ID)).FillWidth().
-						Padding(float32(tok.Spacing24), float32(tok.Spacing16)).
-						Radius(float32(tok.ControlRadius)).
-						Background(tok.Elevated.Alpha(0.45)).
-						Border(1.5, tok.BorderStrong).BorderStyle(ui.BorderDashed).
+					// TODO(mygo 1.0): .Padding(float32(tok.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Background(tok.Elevated.Alpha(0.45)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Border(tok.BorderStrong) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					slotBtn := ui.ButtonBase().Key("empty-step-slot:"+step.ID).Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing24), float32(tok.Spacing16)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Elevated.Alpha(0.45)), s.BorderWidth(1.5), s.BorderColor(tok.BorderStrong), s.BorderStyle(s.Dashed)).
 						Label("点击此处添加组件")
+					// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 					if slotBtn.Hovered() {
+						// TODO(mygo 1.0): .BorderColor is an attribute now: put s.BorderColor(…) in the element's Style, given a signal or a function of the state
+						// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 						slotBtn.Background(tok.AccentSoftBg.Alpha(0.45)).BorderColor(tok.Accent)
 					}
 					slotBtn.Children(func() {
-						ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-							ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-								ui.Icon(c, lucide.Plus()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).TextColor(tok.Accent)
-								ui.Text(c, "点击此处添加组件").FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text)
+						// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
+							// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+								// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Icon(lucide.Plus()).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(s.TextColor(tok.Accent))
+								// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Text("点击此处添加组件").Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
 							})
-							ui.Text(c, "文本说明 · 检查清单 · 计时器 · 参数表 · 孔板 · 数据表 · 计算器").
-								FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text("文本说明 · 检查清单 · 计时器 · 参数表 · 孔板 · 数据表 · 计算器").
+								Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 						})
 					})
-					components.MenuButton(c, slotBtn, func(m *components.Menu) {
+					components.MenuButton(slotBtn, func(m *components.Menu) {
 						buildInsertMenu(m, 0)
 					})
 				} else {
-					ui.Text(c, "此步骤暂无组件内容").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text("此步骤暂无组件内容").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 				}
 				return
 			}
 
+			// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			for idx, bm := range blocks {
 				idx, bm := idx, bm
 				bk := textValue(bm, "kind")
@@ -786,45 +874,56 @@ func renderLiveStepComposer(v *View, c *ui.Context, step *Module) {
 					bs = 1
 				}
 
-				blockRow := ui.Row(c.Key("blk-row-"+bid)).FillWidth().AlignItems(ui.Start).
-					Gap(float32(tok.Spacing4)).Transition(theme.AccordionTransition())
+				// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+				blockRow := ui.Row().Key("blk-row-"+bid).Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(float32(tok.Spacing4))).Transition(theme.AccordionTransition())
 				if v.ScrollToModuleID != "" && v.ScrollToModuleID == bid {
+					// TODO(mygo 1.0): .ScrollIntoView takes ui.ScrollIntoViewOptions{Align: …} in 1.0 (zero: as little as shows it) and returns nothing
 					blockRow.ScrollIntoView()
 					v.ScrollToModuleID = ""
 				}
+				// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 				rowHovered := blockRow.Hovered()
 				blockRow.Children(func() {
 					if editable {
-						grip := ui.Box(c.Key("grip-"+bid)).Width(float32(tok.Spacing16)).Height(float32(tok.Spacing24)).
-							Center().Cursor(ui.CursorGrab).Label("操作块 " + bid)
+						// TODO(mygo 1.0): .Width(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Height(float32(tok.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						grip := ui.Box().Key("grip-"+bid).Style(s.Width(float32(tok.Spacing16)), s.Height(float32(tok.Spacing24)), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorGrab)).Label("操作块 " + bid)
 						gripTarget := float32(0)
 						if rowHovered {
 							gripTarget = 1
 						}
 						gripOp := grip.AnimateTo("grip-op", gripTarget, theme.MotionMicroFade)
-						grip.Opacity(gripOp).Children(func() {
-							ui.Icon(c, lucide.GripVertical()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).TextColor(tok.TextMuted)
+						// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
+						grip.Style(ui.LiveOpacity(gripOp)).Children(func() {
+							// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Icon(lucide.GripVertical()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).Style(s.TextColor(tok.TextMuted))
 						})
 						grip.Drag(stepBlockDrag{StepID: step.ID, BlockID: bid, FromIndex: idx})
+						// TODO(mygo 1.0): Dragging() is gone: use .OnDragging(func(bool) { … })
 						if grip.Dragging() {
-							blockRow.Opacity(0.45)
+							// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
+							blockRow.Style(ui.LiveOpacity(0.45))
 						}
-						asterContextMenu(c, grip, func(m *asterMenu) {
-							v.buildBlockContextMenu(c, m, step.ID, bid, idx, len(blocks), bk, bs, bm, editable)
+						asterContextMenu(grip, func(m *asterMenu) {
+							v.buildBlockContextMenu(m, step.ID, bid, idx, len(blocks), bk, bs, bm, editable)
 						})
 					}
-					ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-						v.RenderModule(c, bk, bs, bm)
+					ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+						v.RenderModule(bk, bs, bm)
 					})
 				})
 
-				asterContextMenu(c, blockRow, func(m *asterMenu) {
-					v.buildBlockContextMenu(c, m, step.ID, bid, idx, len(blocks), bk, bs, bm, editable)
+				asterContextMenu(blockRow, func(m *asterMenu) {
+					v.buildBlockContextMenu(m, step.ID, bid, idx, len(blocks), bk, bs, bm, editable)
 				})
 				if editable {
+					// TODO(mygo 1.0): ui.DragOver is gone: use el.OnDragOver(func(v T, over bool) { … })
 					if dragged, over := ui.DragOver[stepBlockDrag](blockRow); over && dragged.StepID == step.ID && dragged.FromIndex != idx {
+						// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
 						blockRow.Border(2, tok.Accent)
 					}
+					// TODO(mygo 1.0): ui.Drop is gone: use el.OnDrop(func(v T, at ui.Point) { … })
 					if dragged, dropped := ui.Drop[stepBlockDrag](blockRow); dropped && dragged.StepID == step.ID && dragged.FromIndex != idx {
 						if v.OnMoveStepBlockIndex != nil {
 							v.OnMoveStepBlockIndex(step.ID, dragged.BlockID, idx)
@@ -837,11 +936,14 @@ func renderLiveStepComposer(v *View, c *ui.Context, step *Module) {
 						}
 					}
 					// Check slash menu open trigger from prose block
+					// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
 					slashOpen := ui.Local(c.Root(), "slash-menu-step:"+step.ID+":"+bid, func() bool { return false })
 					if *slashOpen && v.OnInsertStepBlock != nil {
-						components.Popover(c, blockRow, slashOpen, func(panel ui.Element) {
-							panel.Width(float32(tok.Spacing48)*5).Padding(float32(tok.Spacing8)).Gap(float32(tok.Spacing4)).Children(func() {
-								ui.Text(c, "插入组件").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.TextMuted)
+						components.Popover(blockRow, slashOpen, func(panel ui.Element) {
+							panel.Width(float32(tok.Spacing48) * 5).Padding(float32(tok.Spacing8)).Gap(float32(tok.Spacing4)).Children(func() {
+								// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Text("插入组件").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.TextMuted))
 								for _, ent := range []paletteEntry{
 									{Kind: "group_table", Label: "分组表", Icon: lucide.Table2()},
 									{Kind: "plate", Label: "孔板 / 平皿", Icon: lucide.Grid2x2()},
@@ -852,7 +954,7 @@ func renderLiveStepComposer(v *View, c *ui.Context, step *Module) {
 									{Kind: "figure", Label: "示意图 / 采图", Icon: lucide.Image()},
 								} {
 									ent := ent
-									if components.Button(c, ent.Label, components.ButtonGhost).Clicked() {
+									if components.Button(ent.Label, components.ButtonGhost).Clicked() {
 										*slashOpen = false
 										v.OnInsertStepBlock(step.ID, idx+1, DefaultStarterBlockWithPrefs(v.Doc, step.ID, ent.Kind, v.DefaultPlateFormat, v.DefaultExcessPct))
 									}
@@ -874,30 +976,37 @@ func renderLiveStepComposer(v *View, c *ui.Context, step *Module) {
 				for i := range v.Doc.Modules {
 					if v.Doc.Modules[i].ID == refID {
 						m := v.Doc.Modules[i]
-						v.RenderModule(c, m.Kind, m.Schema, m.Data)
+						v.RenderModule(m.Kind, m.Schema, m.Data)
 						break
 					}
 				}
 			}
 
 			// Compact dashed footer drop-slot inside populated step card for effortless appending.
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if editable && v.OnInsertStepBlock != nil {
-				addMore := ui.ButtonBase(c.Key("append-step-slot:"+step.ID)).FillWidth().
-					Padding(float32(tok.Spacing8), float32(tok.Spacing12)).
-					Radius(float32(tok.ControlRadius)).
-					Background(ui.Transparent).
-					Border(1, tok.Border).BorderStyle(ui.BorderDashed).
+				// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				addMore := ui.ButtonBase().Key("append-step-slot:"+step.ID).Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(tok.Border), s.BorderStyle(s.Dashed)).
 					Label("继续添加组件到本步骤")
+				// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 				if addMore.Hovered() {
+					// TODO(mygo 1.0): .BorderColor is an attribute now: put s.BorderColor(…) in the element's Style, given a signal or a function of the state
+					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 					addMore.Background(tok.AccentSoftBg.Alpha(0.35)).BorderColor(tok.Accent)
 				}
 				addMore.Children(func() {
-					ui.Row(c).FillWidth().Center().Gap(float32(tok.Spacing4)).Children(func() {
-						ui.Icon(c, lucide.Plus()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).TextColor(tok.TextMuted)
-						ui.Text(c, "点击此处继续添加组件").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+					// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
+						// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Icon(lucide.Plus()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).Style(s.TextColor(tok.TextMuted))
+						// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text("点击此处继续添加组件").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 					})
 				})
-				components.MenuButton(c, addMore, func(m *components.Menu) {
+				components.MenuButton(addMore, func(m *components.Menu) {
 					buildInsertMenu(m, len(blocks))
 				})
 			}
@@ -905,7 +1014,7 @@ func renderLiveStepComposer(v *View, c *ui.Context, step *Module) {
 	})
 }
 
-func (v *View) buildBlockContextMenu(c *ui.Context, m *asterMenu, stepID, blockID string, idx, total int, kind string, schema int, bm map[string]any, editable bool) {
+func (v *View) buildBlockContextMenu(m *asterMenu, stepID, blockID string, idx, total int, kind string, schema int, bm map[string]any, editable bool) {
 	if editable {
 		if m.Item("剪切").Shortcut("Ctrl+X").Chosen() {
 			sharedBlockClipboard = cloneAnyMap(bm)
@@ -951,5 +1060,5 @@ func (v *View) buildBlockContextMenu(c *ui.Context, m *asterMenu, stepID, blockI
 		}
 		m.Separator()
 	}
-	v.buildComponentShareMenu(c, m, kind, schema, bm)
+	v.buildComponentShareMenu(m, kind, schema, bm)
 }

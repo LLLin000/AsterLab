@@ -398,8 +398,8 @@ schedule_window: "t0 + 6 h 明场采图"
 	sh.RightOpen = false
 
 	// Capture Chained Calculator (`5400 uL` -> `270 mg` + `+ 引用上游计算` button) + Live {#t0} Window Wake-Up!
-	renderVisualPNGSteps(t, outDir, "scigraph_direction_a_chain_and_t0.png", 1280, 1260, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "scigraph_direction_a_chain_and_t0.png", 1280, 1260, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Frame()
@@ -681,8 +681,8 @@ rows:
 	sh.OpenFileInPane(sh.ActivePaneID, relPath, "HUVEC 闭环", shell.ModeEdit, true)
 	sh.RightOpen = false
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	tester := ui.NewTester(func() {
+		sh.RenderSplitView()
 	}, 1280, 1100)
 	tester.Frame()
 	tester.Frame()
@@ -734,8 +734,8 @@ func TestWetLabUXConvergenceAndSpotlightTourVisualGate(t *testing.T) {
 	_ = os.MkdirAll(outDir, 0o755)
 
 	// 2. Capture interactive user guide + live human calculator pill + [ 编辑 | 实验 ] header
-	renderVisualPNGSteps(t, outDir, "ux_convergence_guide_and_pills.png", 1360, 1080, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "ux_convergence_guide_and_pills.png", 1360, 1080, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Frame()
@@ -753,8 +753,8 @@ func TestWetLabUXConvergenceAndSpotlightTourVisualGate(t *testing.T) {
 	// 3. Capture interactive region-highlighted Spotlight Tour overlay (step 3: widgets & right-click menu)
 	sh.StartTour()
 	sh.TourStep = 2
-	renderVisualPNGSteps(t, outDir, "ux_convergence_spotlight_tour.png", 1360, 900, false, func(c *ui.Context) {
-		sh.RenderSplitView(c)
+	renderVisualPNGSteps(t, outDir, "ux_convergence_spotlight_tour.png", 1360, 900, false, func() {
+		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Frame()

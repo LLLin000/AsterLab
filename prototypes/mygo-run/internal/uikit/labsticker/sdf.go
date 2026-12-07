@@ -27,14 +27,14 @@ type StickerOptions struct {
 
 // StickerMetrics records the final DIP dimensions and padding of a rendered sticker.
 type StickerMetrics struct {
-	WidthDIP      float32
-	HeightDIP     float32
-	ArtWidthDIP   float32
-	ArtHeightDIP  float32
-	TopPadDIP     float32
-	BottomPadDIP  float32
-	LeftPadDIP    float32
-	RightPadDIP   float32
+	WidthDIP     float32
+	HeightDIP    float32
+	ArtWidthDIP  float32
+	ArtHeightDIP float32
+	TopPadDIP    float32
+	BottomPadDIP float32
+	LeftPadDIP   float32
+	RightPadDIP  float32
 }
 
 type cachedSticker struct {

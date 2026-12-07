@@ -14,9 +14,10 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/reagent"
 	"asterlab-mygo-prototype/internal/schedule"
@@ -38,21 +39,21 @@ type PantryManual struct {
 // PantryItemMeta persists rich UI & documentation metadata per PantryItem.ID
 // alongside Core's authoritative PantryLedger without changing native FFI structs.
 type PantryItemMeta struct {
-	ItemType         string              `json:"itemType,omitempty"` // ""|"reagent" | "biosample" (cells/strains/plasmids/tissues)
-	SampleKind       string              `json:"sampleKind,omitempty"`
-	Passage          string              `json:"passage,omitempty"`
-	FrozenOn         string              `json:"frozenOn,omitempty"`
-	CryoMedium       string              `json:"cryoMedium,omitempty"`
-	Concentration    string              `json:"concentration,omitempty"`
-	Operator         string              `json:"operator,omitempty"`
-	VesselID         labsticker.VesselID `json:"vesselId,omitempty"`
-	CustomStickerRel string              `json:"customStickerRel,omitempty"`
-	CatalogNo        string              `json:"catalogNo,omitempty"`
-	LotNo            string              `json:"lotNo,omitempty"`
-	VolumeNote       string              `json:"volumeNote,omitempty"`
-	ProductURL       string              `json:"productUrl,omitempty"`
-	Notes            string              `json:"notes,omitempty"`
-	Manuals          []PantryManual      `json:"manuals,omitempty"`
+	ItemType          string              `json:"itemType,omitempty"` // ""|"reagent" | "biosample" (cells/strains/plasmids/tissues)
+	SampleKind        string              `json:"sampleKind,omitempty"`
+	Passage           string              `json:"passage,omitempty"`
+	FrozenOn          string              `json:"frozenOn,omitempty"`
+	CryoMedium        string              `json:"cryoMedium,omitempty"`
+	Concentration     string              `json:"concentration,omitempty"`
+	Operator          string              `json:"operator,omitempty"`
+	VesselID          labsticker.VesselID `json:"vesselId,omitempty"`
+	CustomStickerRel  string              `json:"customStickerRel,omitempty"`
+	CatalogNo         string              `json:"catalogNo,omitempty"`
+	LotNo             string              `json:"lotNo,omitempty"`
+	VolumeNote        string              `json:"volumeNote,omitempty"`
+	ProductURL        string              `json:"productUrl,omitempty"`
+	Notes             string              `json:"notes,omitempty"`
+	Manuals           []PantryManual      `json:"manuals,omitempty"`
 	BoxID             string              `json:"boxId,omitempty"`
 	BoxSlot           string              `json:"boxSlot,omitempty"`
 	BoxSlots          []string            `json:"boxSlots,omitempty"`
@@ -760,33 +761,40 @@ func findPantryItemByID(items []runs.PantryItem, id string) (runs.PantryItem, bo
 	return runs.PantryItem{}, false
 }
 
-func pantryView(c *ui.Context, w *Workspace, tok theme.Tokens) {
+func pantryView(w *Workspace, tok theme.Tokens) {
+	c := ui.Current()
 	t := c.Theme()
 	w.EnsurePantryMetaLoaded()
 	w.EnsurePantryBoxesLoaded()
-	mobileLayout := isMobileToolsLayout(c)
+	mobileLayout := isMobileToolsLayout()
 
 	// Level 2 Drill-Down: Spatial Storage Box / Tube Rack Interior View (desktop split layout)
 	if !mobileLayout && w.pantryDomainTab == 0 && w.activeBoxID != "" {
 		if box, ok := w.FindPantryBox(w.activeBoxID); ok {
-			renderPantryBoxInteriorView(c, w, tok, box)
+			renderPantryBoxInteriorView(w, tok, box)
 			return
 		}
 		w.activeBoxID = ""
 	}
 
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if mobileLayout {
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-				ui.Text(c, "储藏室").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).SingleLine().Shrink(0)
-				ui.Spacer(c)
-				components.Tabs(c, &w.pantryDomainTab, components.TabsSegmented, "试剂耗材", "动物房")
+		// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
+			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("储藏室").Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.SingleLine(true), s.NoShrink(true))
+				ui.Spacer()
+				components.Tabs(&w.pantryDomainTab, components.TabsSegmented, "试剂耗材", "动物房")
 			})
 			if w.pantryDomainTab == 0 {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-					newBoxBtn := components.Button(c, "+ 收纳盒", components.ButtonSecondary).
+				// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+					newBoxBtn := components.Button("+ 收纳盒", components.ButtonSecondary).
 						Grow(1).Basis(0).MinHeight(float32(tok.Spacing48))
-					newReagentBtn := components.Button(c, "+ 新试剂", components.ButtonPrimary).
+					newReagentBtn := components.Button("+ 新试剂", components.ButtonPrimary).
 						Grow(1).Basis(0).MinHeight(float32(tok.Spacing48))
 					if newBoxBtn.Clicked() {
 						zone := w.pantryZoneFilter
@@ -802,28 +810,32 @@ func pantryView(c *ui.Context, w *Workspace, tok theme.Tokens) {
 			}
 		})
 	} else {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-				ui.Text(c, "储藏室").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).SingleLine().Shrink(0)
-				components.Tabs(c, &w.pantryDomainTab, components.TabsSegmented, "试剂耗材", "动物房")
+		// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("储藏室").Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.SingleLine(true), s.NoShrink(true))
+				components.Tabs(&w.pantryDomainTab, components.TabsSegmented, "试剂耗材", "动物房")
 			})
 			if w.pantryDomainTab == 0 {
-				components.Tabs(c, &w.pantryViewTab, components.TabsSegmented, "贴纸货架", "台账表格")
-				if components.Button(c, "+ 收纳盒", components.ButtonSecondary).Clicked() {
+				components.Tabs(&w.pantryViewTab, components.TabsSegmented, "贴纸货架", "台账表格")
+				if components.Button("+ 收纳盒", components.ButtonSecondary).Clicked() {
 					zone := w.pantryZoneFilter
 					if zone == "" || zone == "all" || zone == "near_expiry" {
 						zone = "-80"
 					}
 					w.OpenNewBoxDialog(zone)
 				}
-				if components.Button(c, "+ 新试剂", components.ButtonPrimary).Clicked() {
+				if components.Button("+ 新试剂", components.ButtonPrimary).Clicked() {
 					w.OpenNewPantryDialog(zonePresetLocation(w.pantryZoneFilter))
 				}
 			}
 		})
 	}
 	if w.pantryDomainTab == 1 {
-		renderVivariumView(c, w, tok)
+		renderVivariumView(w, tok)
 		return
 	}
 
@@ -859,15 +871,18 @@ func pantryView(c *ui.Context, w *Workspace, tok theme.Tokens) {
 		{"near_expiry", fmt.Sprintf("临期 (%d)", nearCount)},
 	}
 
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if mobileLayout {
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Children(func() {
-			components.TextBox(c, &w.pantrySearch, components.TextBoxOptions{
+		// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
+			components.TextBox(&w.pantrySearch, components.TextBoxOptions{
 				LeadingIcon: lucide.Search(),
 			}).Placeholder("搜试剂、货号、盒子或孔位…")
 
 			// Horizontal scrollable temperature-zone chips
-			ui.ScrollHorizontal(c).FillWidth().Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
+			ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill)).Children(func() {
+				// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
 					for _, f := range filters {
 						f := f
 						active := w.pantryZoneFilter == f.key || (w.pantryZoneFilter == "" && f.key == "all")
@@ -875,16 +890,23 @@ func pantryView(c *ui.Context, w *Workspace, tok theme.Tokens) {
 						if active {
 							bg, fg, bd = tok.AccentSoftBg, tok.Accent, tok.Accent
 						}
-						chip := ui.ButtonBase(c.Key("m-pantry-zone-"+f.key)).Label(f.label).
-							MinHeight(float32(tok.Spacing48)).Padding(t.Space(2), t.Space(3)).
-							Radius(float32(tok.ControlRadius)).Background(bg).Border(1, bd).Shrink(0).
+						// TODO(mygo 1.0): .MinHeight(float32(tok.Spacing48)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Border(bd) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						chip := ui.ButtonBase().Key("m-pantry-zone-"+f.key).Label(f.label).
+							Style(s.MinHeight(float32(tok.Spacing48)), s.Padding(t.Space(2), t.Space(3)), s.Radius(float32(tok.ControlRadius)), s.Background(bg), s.BorderWidth(1), s.BorderColor(bd), s.NoShrink(true)).
 							OnClick(func() {
 								mygo.Haptics.Selection()
 								w.pantryZoneFilter = f.key
 							})
 						chip.Children(func() {
-							txt := ui.Text(c, f.label).FontSize(float32(tok.TextMeta)).FontFeatures("tnum").TextColor(fg).SingleLine()
+							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							txt := ui.Text(f.label).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(fg), s.SingleLine(true))
 							if active {
+								// TODO(mygo 1.0): .Bold is an attribute now: put s.Bold(…) in the element's Style, given a signal or a function of the state
 								txt.Bold()
 							}
 						})
@@ -894,15 +916,22 @@ func pantryView(c *ui.Context, w *Workspace, tok theme.Tokens) {
 		})
 	} else {
 		// Top Search & Zone Filter Capsule Toolbar (tight width/gap keeps all controls cleanly in one bar)
-		ui.Row(c).FillWidth().Wrap().Padding(t.Space(2), t.Space(2.5)).
-			Radius(float32(tok.PanelRadius)).Background(tok.Elevated).Border(1, tok.Border).
-			AlignItems(ui.Center).Gap(float32(tok.Spacing4)+2).Children(func() {
-			ui.Box(c).Width(float32(tok.Spacing48)*3.8).Shrink(0).Children(func() {
-				components.TextBox(c, &w.pantrySearch, components.TextBoxOptions{
+		// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(float32(tok.Spacing4) + 2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Padding(t.Space(2), t.Space(2.5)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Align(s.Center), s.Gap(float32(tok.Spacing4)+2)).Children(func() {
+			// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 3.8) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(s.Width(float32(tok.Spacing48)*3.8), s.NoShrink(true)).Children(func() {
+				components.TextBox(&w.pantrySearch, components.TextBoxOptions{
 					LeadingIcon: lucide.Search(),
 				}).Placeholder("搜试剂、货号、盒子或孔位…")
 			})
-			ui.Box(c).Width(t.Space(0)+1).Height(t.Space(4)).Shrink(0).Background(tok.BorderStrong)
+			// TODO(mygo 1.0): .Width(t.Space(0) + 1) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Height(t.Space(4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(tok.BorderStrong) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(s.Width(t.Space(0)+1), s.Height(t.Space(4)), s.NoShrink(true), s.Background(tok.BorderStrong))
 			for _, f := range filters {
 				f := f
 				active := w.pantryZoneFilter == f.key || (w.pantryZoneFilter == "" && f.key == "all")
@@ -910,35 +939,46 @@ func pantryView(c *ui.Context, w *Workspace, tok theme.Tokens) {
 				if active {
 					variant = components.ButtonToolbar
 				}
-				if components.Button(c, f.label, variant).Shrink(0).FontFeatures("tnum").Clicked() {
+				if components.Button(f.label, variant).Shrink(0).FontFeatures("tnum").Clicked() {
 					w.pantryZoneFilter = f.key
 				}
 			}
-			ui.Spacer(c)
-			if components.Button(c, "导出贴标", components.ButtonGhost).Shrink(0).Clicked() {
+			ui.Spacer()
+			if components.Button("导出贴标", components.ButtonGhost).Shrink(0).Clicked() {
 				w.ExportPantryLabels()
 			}
-			if components.Button(c, "刷新", components.ButtonGhost).Shrink(0).Clicked() {
+			if components.Button("刷新", components.ButtonGhost).Shrink(0).Clicked() {
 				w.ReloadPantry()
 			}
 		})
 	}
 
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if !w.PantryLoaded && len(w.Pantry.Items) == 0 && len(w.PantryBoxes) == 0 {
-		ui.Text(c, "正在载入储藏室台账…").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+		// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text("正在载入储藏室台账…").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 		return
 	}
 
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if len(w.Pantry.Items) == 0 && len(w.PantryBoxes) == 0 {
-		ui.Column(c).FillWidth().Padding(t.Space(6)).Radius(float32(tok.PanelRadius)).
-			Background(tok.Elevated).Border(1, tok.Border).AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-			ui.Text(c, "储藏室货架暂无在库试剂与收纳盒，点击右上方「+ 新建收纳盒」或「+ 新试剂上架」。").
-				FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-			ui.Row(c).Gap(t.Space(2)).Children(func() {
-				if components.Button(c, "新建收纳盒", components.ButtonSecondary).Clicked() {
+		// TODO(mygo 1.0): .Padding(t.Space(6)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(s.Width(s.Fill), s.Padding(t.Space(6)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text("储藏室货架暂无在库试剂与收纳盒，点击右上方「+ 新建收纳盒」或「+ 新试剂上架」。").
+				Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(s.Gap(t.Space(2))).Children(func() {
+				if components.Button("新建收纳盒", components.ButtonSecondary).Clicked() {
 					w.OpenNewBoxDialog("-80")
 				}
-				if components.Button(c, "录入第一支试剂", components.ButtonSecondary).Clicked() {
+				if components.Button("录入第一支试剂", components.ButtonSecondary).Clicked() {
 					w.OpenNewPantryDialog("4°C 冷藏架")
 				}
 			})
@@ -946,29 +986,42 @@ func pantryView(c *ui.Context, w *Workspace, tok theme.Tokens) {
 		return
 	}
 
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if mobileLayout {
 		tiers, boxMatchSlot := w.buildShelfTiers(w.Pantry.Items)
 		if len(tiers) == 0 {
-			ui.Row(c).FillWidth().Padding(t.Space(4)).Radius(float32(tok.ControlRadius)).
-				Background(tok.Elevated).Border(1, tok.Border).AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-				ui.Text(c, "当前筛选条件下没有匹配的收纳盒或试剂。").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).Grow(1).MinWidth(0)
-				if components.Button(c, "重置筛选", components.ButtonSecondary).MinHeight(float32(tok.Spacing48)).Clicked() {
+			// TODO(mygo 1.0): .Padding(t.Space(4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(s.Width(s.Fill), s.Padding(t.Space(4)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("当前筛选条件下没有匹配的收纳盒或试剂。").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.Grow(1), s.MinWidth(0))
+				if components.Button("重置筛选", components.ButtonSecondary).MinHeight(float32(tok.Spacing48)).Clicked() {
 					w.pantrySearch = ""
 					w.pantryZoneFilter = "all"
 				}
 			})
 		} else {
-			renderMobilePantryCardList(c, w, tok, tiers, boxMatchSlot)
+			renderMobilePantryCardList(w, tok, tiers, boxMatchSlot)
 		}
-		renderMobilePantryBoxSheet(c, w, tok)
+		renderMobilePantryBoxSheet(w, tok)
 	} else if w.pantryViewTab == 0 {
 		tiers, boxMatchSlot := w.buildShelfTiers(w.Pantry.Items)
 		if len(tiers) == 0 {
-			ui.Row(c).FillWidth().Padding(t.Space(4)).Radius(float32(tok.ControlRadius)).
-				Background(tok.Elevated).Border(1, tok.Border).AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-				ui.Text(c, "当前筛选条件下没有匹配的收纳盒或试剂。").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-				ui.Spacer(c)
-				if components.Button(c, "重置筛选", components.ButtonSecondary).Clicked() {
+			// TODO(mygo 1.0): .Padding(t.Space(4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(s.Width(s.Fill), s.Padding(t.Space(4)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("当前筛选条件下没有匹配的收纳盒或试剂。").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+				ui.Spacer()
+				if components.Button("重置筛选", components.ButtonSecondary).Clicked() {
 					w.pantrySearch = ""
 					w.pantryZoneFilter = "all"
 				}
@@ -978,7 +1031,7 @@ func pantryView(c *ui.Context, w *Workspace, tok theme.Tokens) {
 			if w.PantryDialogOpen {
 				selectedID = w.PantryID
 			}
-			labsticker.RenderShelfGrid(c, tiers, labsticker.ShelfRenderOptions{
+			labsticker.RenderShelfGrid(tiers, labsticker.ShelfRenderOptions{
 				SelectedID: selectedID,
 				OnSelect: func(si labsticker.ShelfItem) {
 					if si.IsBox && strings.HasPrefix(si.ID, "box:") {
@@ -1008,33 +1061,42 @@ func pantryView(c *ui.Context, w *Workspace, tok theme.Tokens) {
 			})
 		}
 	} else {
-		renderPantryTableView(c, w, tok)
+		renderPantryTableView(w, tok)
 	}
 
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if w.PantryExportJSON != "" {
-		ui.Column(c).FillWidth().Gap(t.Space(1)).Children(func() {
-			ui.Text(c, "贴标清单明细").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Text)
-			components.TextBox(c, &w.PantryExportJSON, components.TextBoxOptions{Multiline: true, ReadOnly: true})
+		// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1))).Children(func() {
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text("贴标清单明细").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+			components.TextBox(&w.PantryExportJSON, components.TextBoxOptions{Multiline: true, ReadOnly: true})
 		})
 	}
 }
 
 func renderMobilePantryCardList(
-	c *ui.Context,
+
 	w *Workspace,
 	tok theme.Tokens,
 	tiers []labsticker.ShelfTier,
 	boxMatchSlot map[string]string,
 ) {
+	c := ui.Current()
 	t := c.Theme()
-	ui.Column(c).FillWidth().Gap(t.Space(3)).Children(func() {
+	// TODO(mygo 1.0): .Gap(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(3))).Children(func() {
 		for _, tier := range tiers {
 			tier := tier
-			ui.Column(c.Key("m-tier-"+tier.ZoneKey)).FillWidth().Gap(t.Space(2)).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-					ui.Text(c, tier.Title).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).
-						Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-					components.Badge(c, fmt.Sprintf("%d 件", len(tier.Items)), components.BadgeOptions{Tone: components.BadgeNeutral})
+			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Key("m-tier-"+tier.ZoneKey).Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
+				// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(tier.Title).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+					components.Badge(fmt.Sprintf("%d 件", len(tier.Items)), components.BadgeOptions{Tone: components.BadgeNeutral})
 				})
 				for _, si := range tier.Items {
 					si := si
@@ -1046,10 +1108,13 @@ func renderMobilePantryCardList(
 					if si.MatchHighlight {
 						borderCol = tok.Accent
 					}
-					card := ui.ButtonBase(c.Key("m-pantry-card-"+si.ID)).Label(cardLabel).
-						FillWidth().MinHeight(float32(tok.Spacing48)).
-						Padding(t.Space(2), t.Space(3)).
-						Radius(float32(tok.PanelRadius)).Background(tok.Surface).Border(1, borderCol).
+					// TODO(mygo 1.0): .MinHeight(float32(tok.Spacing48)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Border(borderCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					card := ui.ButtonBase().Key("m-pantry-card-"+si.ID).Label(cardLabel).
+						Style(s.Width(s.Fill), s.MinHeight(float32(tok.Spacing48)), s.Padding(t.Space(2), t.Space(3)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(borderCol)).
 						OnClick(func() {
 							mygo.Haptics.Selection()
 							if si.IsBox && strings.HasPrefix(si.ID, "box:") {
@@ -1062,15 +1127,18 @@ func renderMobilePantryCardList(
 							}
 						})
 					card.Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(3)).Children(func() {
-							labsticker.RenderSticker(c, si.Vessel, si.CustomImage, labsticker.StickerOptions{
+						// TODO(mygo 1.0): .Gap(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(3))).Children(func() {
+							labsticker.RenderSticker(si.Vessel, si.CustomImage, labsticker.StickerOptions{
 								TargetHeightDIP: float32(tok.Spacing32) + float32(tok.Spacing4),
 								BorderDIP:       2,
 								Exhausted:       si.Status == labsticker.StatusExhausted,
 							})
-							ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0)).Children(func() {
-								ui.Text(c, si.Name).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).
-									SingleLine().Ellipsis("…")
+							// TODO(mygo 1.0): .Gap(t.Space(0)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(0))).Children(func() {
+								// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Text(si.Name).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.SingleLine(true), s.Ellipsis("…"))
 								sub := firstNonEmptyStr(si.MetaLine, si.Location)
 								if si.IsBox && si.OccupancyText != "" && !strings.Contains(sub, si.OccupancyText) {
 									if sub != "" {
@@ -1079,9 +1147,11 @@ func renderMobilePantryCardList(
 										sub = si.OccupancyText
 									}
 								}
+								// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 								if sub != "" {
-									ui.Text(c, sub).FontSize(float32(tok.TextMeta)).FontFeatures("tnum").
-										TextColor(tok.TextMuted).SingleLine().Ellipsis("…")
+									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Text(sub).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
 								}
 							})
 							if si.BadgeText != "" {
@@ -1093,9 +1163,10 @@ func renderMobilePantryCardList(
 								} else if si.IsBox {
 									tone = components.BadgeAccent
 								}
-								components.Badge(c, si.BadgeText, components.BadgeOptions{Tone: tone})
+								components.Badge(si.BadgeText, components.BadgeOptions{Tone: tone})
 							}
-							ui.Icon(c, lucide.ChevronRight()).Size(float32(tok.IconMd), float32(tok.IconMd)).TextColor(tok.TextMuted)
+							// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Icon(lucide.ChevronRight()).Size(float32(tok.IconMd), float32(tok.IconMd)).Style(s.TextColor(tok.TextMuted))
 						})
 					})
 				}
@@ -1104,7 +1175,8 @@ func renderMobilePantryCardList(
 	})
 }
 
-func renderPantryTableView(c *ui.Context, w *Workspace, tok theme.Tokens) {
+func renderPantryTableView(w *Workspace, tok theme.Tokens) {
+	c := ui.Current()
 	t := c.Theme()
 	var filtered []runs.PantryItem
 	for _, it := range w.Pantry.Items {
@@ -1121,47 +1193,51 @@ func renderPantryTableView(c *ui.Context, w *Workspace, tok theme.Tokens) {
 		{ID: "cat", Title: "货号 / 批号", Width: 136},
 		{ID: "loc", Title: "存放位置", Width: 136},
 		{ID: "status", Title: "状态", Width: 88},
-		{ID: "exp", Title: "到期日", Width: 104, Align: ui.End},
+		{ID: "exp", Title: "到期日", Width: 104, Align: s.End},
 		{ID: "docs", Title: "资料与链接", Width: 112},
 		{ID: "act", Title: "操作", Width: 88, Fixed: true},
 	}
-	components.Table(c, nil, cols, func() {
+	components.Table(nil, cols, func() {
 		for _, item := range filtered {
 			item := item
 			meta := w.MetaForPantryItem(item)
 			_, _ = toLabStickerStatus(item)
-			components.TableRow(c, item.ID, item.Name, false, func(col int) {
+			components.TableRow(item.ID, item.Name, false, func(col int) {
 				switch col {
 				case 0:
-					nameBtn := ui.ButtonBase(c.Key("pantry-row-open-"+item.ID)).Label("查看 "+item.Name+" 详情").
-						FillWidth().Justify(ui.Start).OnClick(func() {
+					nameBtn := ui.ButtonBase().Key("pantry-row-open-"+item.ID).Label("查看 "+item.Name+" 详情").
+						Style(s.Width(s.Fill), s.Justify(s.Start)).OnClick(func() {
 						w.OpenPantryDetail(item)
 					})
 					nameBtn.Children(func() {
-						ui.Text(c, item.Name).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).
-							SingleLine().Ellipsis("…").MinWidth(0)
+						// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text(item.Name).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
 					})
 				case 1:
 					label := firstNonEmptyStr(meta.CatalogNo, meta.LotNo, "—")
 					if meta.CatalogNo != "" && meta.LotNo != "" {
 						label = meta.CatalogNo + " · " + meta.LotNo
 					}
-					ui.Text(c, label).FontSize(float32(tok.TextMeta)).FontFeatures("tnum").TextColor(tok.TextMuted).
-						SingleLine().Ellipsis("…").MinWidth(0)
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(label).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
 				case 2:
 					dispLoc := firstNonEmptyStr(w.FormatPantryDisplayLocation(item), "—")
+					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if box, ok := w.FindPantryBox(meta.BoxID); ok {
 						slots := ItemBoxSlots(meta)
 						firstSlot := "A1"
 						if len(slots) > 0 {
 							firstSlot = slots[0]
 						}
-						if components.Button(c, box.Name+" · "+firstNonEmptyStr(FormatSlotList(slots), firstSlot), components.ButtonGhost).Clicked() {
+						if components.Button(box.Name+" · "+firstNonEmptyStr(FormatSlotList(slots), firstSlot), components.ButtonGhost).Clicked() {
 							w.OpenPantryBox(box.ID, firstSlot)
 						}
 					} else {
-						ui.Text(c, dispLoc).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
-							SingleLine().Ellipsis("…").MinWidth(0)
+						// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text(dispLoc).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
 					}
 				case 3:
 					tone := components.BadgeNeutral
@@ -1173,23 +1249,31 @@ func renderPantryTableView(c *ui.Context, w *Workspace, tok theme.Tokens) {
 					case "opened":
 						tone = components.BadgeAccent
 					}
-					components.Badge(c, pantryItemStatus(item), components.BadgeOptions{Tone: tone})
+					components.Badge(pantryItemStatus(item), components.BadgeOptions{Tone: tone})
 				case 4:
-					ui.Text(c, pantryDate(item.ExpiresOn)).FontSize(float32(tok.TextMeta)).FontFeatures("tnum").TextColor(tok.TextMuted)
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(pantryDate(item.ExpiresOn)).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.TextMuted))
 				case 5:
-					ui.Row(c).AlignItems(ui.Center).Gap(t.Space(1)).Children(func() {
+					// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(s.Align(s.Center), s.Gap(t.Space(1))).Children(func() {
 						if len(meta.Manuals) > 0 {
-							components.Badge(c, fmt.Sprintf("说明书×%d", len(meta.Manuals)), components.BadgeOptions{Tone: components.BadgeAccent})
+							components.Badge(fmt.Sprintf("说明书×%d", len(meta.Manuals)), components.BadgeOptions{Tone: components.BadgeAccent})
 						}
+						// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 						if strings.TrimSpace(meta.ProductURL) != "" {
-							ui.Icon(c, lucide.Globe()).Size(t.Space(4), t.Space(4)).TextColor(tok.Accent)
+							// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Icon(lucide.Globe()).Size(t.Space(4), t.Space(4)).Style(s.TextColor(tok.Accent))
 						}
+						// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 						if len(meta.Manuals) == 0 && strings.TrimSpace(meta.ProductURL) == "" {
-							ui.Text(c, "—").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text("—").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 						}
 					})
 				case 6:
-					if components.Button(c, "详情", components.ButtonGhost).Clicked() {
+					if components.Button("详情", components.ButtonGhost).Clicked() {
 						w.OpenPantryDetail(item)
 					}
 				}
@@ -1198,689 +1282,353 @@ func renderPantryTableView(c *ui.Context, w *Workspace, tok theme.Tokens) {
 	})
 }
 
-func (w *Workspace) renderPantryDetailDialog(c *ui.Context) {
+func (w *Workspace) renderPantryDetailDialog() {
+	c := ui.Current()
 	t := c.Theme()
 	tok := theme.GetTokens(t)
 	title := "新增储藏室试剂"
 	if w.PantryID != "" {
 		title = "试剂档案 · " + firstNonEmptyStr(w.PantryName, "详情与说明书")
 	}
-	if isMobileToolsLayout(c) {
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+	if isMobileToolsLayout() {
 		if !w.PantryDialogOpen {
 			return
 		}
-		ui.Overlay(c, func() {
-			w.renderMobilePantryDetailPage(c, tok, title)
+		ui.Overlay(func() {
+			w.renderMobilePantryDetailPage(tok, title)
 		})
 		return
 	}
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if !w.PantryDialogOpen {
-		ui.Box(c.Key("pantry-detail-dlg")).Children(func() {
-			components.Dialog(c, &w.PantryDialogOpen, components.DialogOptions{
+		ui.Box().Key("pantry-detail-dlg").Children(func() {
+			components.Dialog(&w.PantryDialogOpen, components.DialogOptions{
 				Label: "新增储藏室试剂",
 			}, nil)
 		})
 		return
 	}
 
-		ui.Box(c.Key("pantry-detail-dlg")).Children(func() {
-		components.Dialog(c, &w.PantryDialogOpen, components.DialogOptions{
+	ui.Box().Key("pantry-detail-dlg").Children(func() {
+		components.Dialog(&w.PantryDialogOpen, components.DialogOptions{
 			Label: title,
 		}, func(panel ui.Element) {
-		dlgW := float32(tok.Spacing48) * 15.5
-		if vw, _ := c.Size(); vw > 0 && vw < mobileBreakpointWidth {
-			dlgW = vw - float32(tok.Spacing24)
-		}
-		panel.Width(dlgW).Padding(t.Space(3)).Radius(float32(tok.DialogRadius)).
-			Background(tok.Surface).Border(1, tok.BorderStrong)
+			dlgW := float32(tok.Spacing48) * 15.5
+			// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
+			if vw, _ := c.Size(); vw > 0 && vw < mobileBreakpointWidth {
+				dlgW = vw - float32(tok.Spacing24)
+			}
+			panel.Width(dlgW).Padding(t.Space(3)).Radius(float32(tok.DialogRadius)).
+				Background(tok.Surface).Border(1, tok.BorderStrong)
 
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Children(func() {
-			// Header strip
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-				ui.Icon(c, lucide.FlaskConical()).Size(t.Space(4), t.Space(4)).TextColor(tok.Accent)
-				ui.Text(c, title).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).
-					Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-				if w.PantryID != "" {
-					if curItem, ok := findPantryItemByID(w.Pantry.Items, w.PantryID); ok {
-						kit.Badge(c, pantryItemStatus(curItem), components.BadgeOptions{Tone: detailStatusTone(curItem.Status)})
+			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
+				// Header strip
+				// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+					// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Icon(lucide.FlaskConical()).Size(t.Space(4), t.Space(4)).Style(s.TextColor(tok.Accent))
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(title).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+					if w.PantryID != "" {
+						if curItem, ok := findPantryItemByID(w.Pantry.Items, w.PantryID); ok {
+							kit.Badge(pantryItemStatus(curItem), components.BadgeOptions{Tone: detailStatusTone(curItem.Status)})
+						} else {
+							kit.Badge("在库试剂", components.BadgeOptions{Tone: components.BadgeNeutral})
+						}
 					} else {
-						kit.Badge(c, "在库试剂", components.BadgeOptions{Tone: components.BadgeNeutral})
+						kit.Badge("新试剂上架", components.BadgeOptions{Tone: components.BadgeAccent})
 					}
-				} else {
-					kit.Badge(c, "新试剂上架", components.BadgeOptions{Tone: components.BadgeAccent})
-				}
-			})
+				})
 
-			// Scrollable body keeps dialog reachable even at 900x600 when vessel picker expands;
-			ui.Scroll(c).FillWidth().MaxHeight(float32(tok.Spacing48)*13.8).Children(func() {
-				ui.Column(c).FillWidth().Gap(t.Space(2)).Children(func() {
-					// 1. Hero Continuity Card: large white-bordered sticker + identity inputs + segmented status
-					ui.Row(c).FillWidth().Padding(t.Space(2)).Radius(float32(tok.PanelRadius)).
-						Background(tok.Elevated).Border(1, tok.Border).Gap(t.Space(2)).AlignItems(ui.Start).Children(func() {
-						// Left recessed sticker pedestal (Continuity from shelf sticker -> hero preview)
-						pedestal := ui.Column(c).Width(float32(tok.Spacing48)*3.1).Padding(t.Space(2)).Radius(float32(tok.ControlRadius)).
-							Border(1, tok.Border).
-							LinearGradient(ui.LinearGradient{
+				// Scrollable body keeps dialog reachable even at 900x600 when vessel picker expands;
+				// TODO(mygo 1.0): .MaxHeight(float32(tok.Spacing48) * 13.8) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MaxHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(float32(tok.Spacing48)*13.8)).Children(func() {
+					// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
+						// 1. Hero Continuity Card: large white-bordered sticker + identity inputs + segmented status
+						// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Row().Style(s.Width(s.Fill), s.Padding(t.Space(2)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(t.Space(2)), s.Align(s.Start)).Children(func() {
+							// Left recessed sticker pedestal (Continuity from shelf sticker -> hero preview)
+							// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 3.1) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .LinearGradient(ui.LinearGradient{Angle: 180, Oklab: true, From: tok.Canvas.Mix(tok.BorderStrong, 0.22), To: tok.Surface}) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.LinearGradient(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .InsetShadow(tok.Text.Alpha(0.06)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.InsetShadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							pedestal := ui.Column().Style(s.Width(float32(tok.Spacing48)*3.1), s.Padding(t.Space(2)), s.Radius(float32(tok.ControlRadius)), s.BorderWidth(1), s.BorderColor(tok.Border), ui.GradientFill(ui.LinearGradient{
 								Angle: 180, Oklab: true,
 								From: tok.Canvas.Mix(tok.BorderStrong, 0.22),
 								To:   tok.Surface,
-							}).
-							InsetShadow(0, 2, 4, 0, tok.Text.Alpha(0.06)).
-							AlignItems(ui.Center).Gap(t.Space(2))
-						pedestal.Children(func() {
-							customImg := w.loadCustomStickerImage(w.pantryDraftMeta.CustomStickerRel)
-							labsticker.RenderSticker(c, w.pantryDraftMeta.VesselID, customImg, labsticker.StickerOptions{
-								TargetHeightDIP: 84,
-								BorderDIP:       4.5,
-								Exhausted:       w.pantryStatusIdx == 2,
-							})
-							if spec, ok := labsticker.Lookup(w.pantryDraftMeta.VesselID); ok {
-								ui.Text(c, spec.Title).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
-									SingleLine().Ellipsis("…")
-							}
-							btnLabel := "更换器皿贴纸"
-							if w.pantryPickerOpen {
-								btnLabel = "收起贴纸库"
-							}
-							if components.Button(c, btnLabel, components.ButtonSecondary).Clicked() {
-								w.pantryPickerOpen = !w.pantryPickerOpen
-							}
-						})
-						if files := pedestal.DroppedFiles(); len(files) > 0 {
-							if err := w.SetDraftCustomSticker(files[0]); err != nil {
-								w.pantryDialogErr = err.Error()
-							}
-						}
-
-						// Right structured identity + stock fields (UI-12: Dual-mode Reagent vs Biosample/Cell/Strain)
-						isBio := w.pantryDraftMeta.ItemType == "biosample"
-						ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(2)).Children(func() {
-							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-								ui.Text(c, "条目类型").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-								ui.Row(c).Padding(float32(tok.Spacing4)*0.5).Radius(float32(tok.ControlRadius)).
-									Background(tok.Surface).Border(1, tok.Border).Gap(2).Children(func() {
-									for _, opt := range []struct{ key, lbl string }{
-										{"reagent", "试剂 / 耗材"},
-										{"biosample", "生物样本（细胞 / 菌株 / 质粒）"},
-									} {
-										opt := opt
-										active := (opt.key == "biosample") == isBio
-										bg, fg := ui.Transparent, tok.TextMuted
-										if active {
-											bg, fg = tok.AccentSoftBg, tok.Accent
-										}
-										btn := ui.ButtonBase(c.Key("pantry-type-"+opt.key)).Label(opt.lbl).
-											Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
-											Radius(float32(tok.ControlRadius) - 1).Background(bg).
-											OnClick(func() {
-												w.pantryDraftMeta.ItemType = opt.key
-												if opt.key == "biosample" && w.pantryDraftMeta.SampleKind == "" {
-													w.pantryDraftMeta.SampleKind = "细胞株"
-												}
-											})
-										btn.Children(func() {
-											txt := ui.Text(c, opt.lbl).FontSize(float32(tok.TextMeta)).TextColor(fg).SingleLine()
-											if active {
-												txt.Bold()
-											}
-										})
-									}
+							}), s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 4, Spread: 0, Color: tok.Text.Alpha(0.06), Inset: true}), s.Align(s.Center), s.Gap(t.Space(2)))
+							pedestal.Children(func() {
+								customImg := w.loadCustomStickerImage(w.pantryDraftMeta.CustomStickerRel)
+								labsticker.RenderSticker(w.pantryDraftMeta.VesselID, customImg, labsticker.StickerOptions{
+									TargetHeightDIP: 84,
+									BorderDIP:       4.5,
+									Exhausted:       w.pantryStatusIdx == 2,
 								})
-							})
-
-							ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.End).Children(func() {
-								ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-									nameLbl := "试剂 / 耗材名称 *"
-									namePH := "例如：SYBR Green Premix Ex Taq (2×)"
-									if isBio {
-										nameLbl = "细胞株 / 菌株 / 样本名称 *"
-										namePH = "例如：HUVEC / S. aureus ATCC 25923 / pEGFP-N1"
-									}
-									ui.Text(c, nameLbl).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-									components.TextBox(c, &w.PantryName, components.TextBoxOptions{}).
-										Placeholder(namePH)
-								})
-								if !isBio {
-									ui.Column(c).Gap(t.Space(1)).Children(func() {
-										ui.Text(c, "在库状态").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-										// NOTE: Do NOT use components.Tabs inside components.Dialog — Onevra's
-										// Tabs.Draw captures a frame-local ui.Element for slideBehind(), which
-										// panics ("element from pass N used in pass M") during Dialog's exit transition.
-										ui.Row(c).Padding(float32(tok.Spacing4)*0.5).Radius(float32(tok.ControlRadius)).
-											Background(tok.Surface).Border(1, tok.Border).Gap(2).Children(func() {
-											for idx, lbl := range []string{"未开封", "已开封", "已用尽"} {
-												idx, lbl := idx, lbl
-												active := w.pantryStatusIdx == idx
-												bg, fg := ui.Transparent, tok.TextMuted
-												if active {
-													bg, fg = tok.AccentSoftBg, tok.Accent
-												}
-												seg := ui.ButtonBase(c.Key(fmt.Sprintf("pantry-status-%d", idx))).Label(lbl).
-													Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
-													Radius(float32(tok.ControlRadius) - 1).Background(bg).
-													OnClick(func() { w.pantryStatusIdx = idx })
-												seg.Children(func() {
-													txt := ui.Text(c, lbl).FontSize(float32(tok.TextMeta)).TextColor(fg).SingleLine()
-													if active {
-														txt.Bold()
-													}
-												})
-											}
-										})
-									})
-								} else {
-									ui.Column(c).Gap(t.Space(1)).Children(func() {
-										ui.Text(c, "样本类别").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-										ui.Row(c).Padding(float32(tok.Spacing4)*0.5).Radius(float32(tok.ControlRadius)).
-											Background(tok.Surface).Border(1, tok.Border).Gap(2).Children(func() {
-											for _, sk := range []string{"细胞株", "菌株", "质粒", "组织"} {
-												sk := sk
-												active := w.pantryDraftMeta.SampleKind == sk
-												bg, fg := ui.Transparent, tok.TextMuted
-												if active {
-													bg, fg = tok.AccentSoftBg, tok.Accent
-												}
-												seg := ui.ButtonBase(c.Key("pantry-sk-"+sk)).Label(sk).
-													Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
-													Radius(float32(tok.ControlRadius) - 1).Background(bg).
-													OnClick(func() { w.pantryDraftMeta.SampleKind = sk })
-												seg.Children(func() {
-													txt := ui.Text(c, sk).FontSize(float32(tok.TextMeta)).TextColor(fg).SingleLine()
-													if active {
-														txt.Bold()
-													}
-												})
-											}
-										})
-									})
-								}
-							})
-							if !isBio {
-								ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-									ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-										ui.Text(c, "品牌与货号 (Catalog #)").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-										components.TextBox(c, &w.pantryDraftMeta.CatalogNo, components.TextBoxOptions{}).
-											Placeholder("如 Takara RR820A")
-									})
-									ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-										ui.Text(c, "批次号 (Lot #)").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-										components.TextBox(c, &w.pantryDraftMeta.LotNo, components.TextBoxOptions{}).
-											Placeholder("如 AJF1042A")
-									})
-									ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-										ui.Text(c, "货架标签说明").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-										components.TextBox(c, &w.pantryDraftMeta.VolumeNote, components.TextBoxOptions{}).
-											Placeholder("如 2 mL · 余 40%")
-									})
-								})
-							} else {
-								ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-									ui.Column(c).Width(float32(tok.Spacing48)*1.8).Gap(t.Space(1)).Children(func() {
-										ui.Text(c, "代次 (Passage)").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-										components.TextBox(c, &w.pantryDraftMeta.Passage, components.TextBoxOptions{}).
-											Placeholder("如 P4 / 原代")
-									})
-									ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-										ui.Text(c, "冻存液 / 保护体系").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-										components.TextBox(c, &w.pantryDraftMeta.CryoMedium, components.TextBoxOptions{}).
-											Placeholder("如 90% FBS + 10% DMSO / 25% 甘油")
-									})
-									ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-										ui.Text(c, "浓度 / 细胞数").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-										components.TextBox(c, &w.pantryDraftMeta.Concentration, components.TextBoxOptions{}).
-											Placeholder("如 1×10⁶ cells/mL · 1 mL")
-									})
-									ui.Column(c).Width(float32(tok.Spacing48)*2.0).Gap(t.Space(1)).Children(func() {
-										ui.Text(c, "冻存人 / 来源").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-										components.TextBox(c, &w.pantryDraftMeta.Operator, components.TextBoxOptions{}).
-											Placeholder("如 小林 / ATCC")
-									})
-								})
-							}
-						})
-					})
-
-					renderLinkedExperimentsCard(c, tok, "pantry-linked-"+w.PantryID, w.pantryLinkedDocs(), func(relPath, docTitle string) {
-						w.PantryDialogOpen = false
-						if w.Callbacks.OnOpenLinkedDoc != nil {
-							w.Callbacks.OnOpenLinkedDoc(relPath, docTitle)
-						}
-					})
-
-					// 2. Collapsible 12-vessel BioRender sticker picker & custom image import
-					if w.pantryPickerOpen {
-						ui.Column(c).FillWidth().Padding(t.Space(3)).Radius(float32(tok.PanelRadius)).
-							Background(tok.Elevated).Border(1, tok.Border).Gap(t.Space(2)).Children(func() {
-							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-								ui.Text(c, "选择容器样式").FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text)
-								ui.Spacer(c)
-								if components.Button(c, "上传自定义图片", components.ButtonSecondary).Clicked() && w.Callbacks.PickStickerImage != nil {
-									if p, err := w.Callbacks.PickStickerImage(); err == nil && p != "" {
-										if err := w.SetDraftCustomSticker(p); err != nil {
-											w.pantryDialogErr = err.Error()
-										}
-									}
-								}
-							})
-							specs := labsticker.AllVessels()
-							const cols = 6
-							for start := 0; start < len(specs); start += cols {
-								end := min(start+cols, len(specs))
-								ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-									for _, spec := range specs[start:end] {
-										spec := spec
-										chosen := w.pantryDraftMeta.CustomStickerRel == "" && w.pantryDraftMeta.VesselID == spec.ID
-										bg := tok.Surface
-										border := tok.Border
-										if chosen {
-											bg = tok.AccentSoftBg
-											border = tok.Accent
-										}
-										tile := ui.ButtonBase(c.Key("pick-vessel-"+string(spec.ID))).Label("选用 " + spec.Title).
-											Grow(1).Basis(0).MinWidth(0).Padding(t.Space(1)).
-											Radius(float32(tok.ControlRadius)).Background(bg).Border(1, border).
-											OnClick(func() {
-												w.SelectDraftVessel(spec.ID)
-											})
-										tile.Children(func() {
-											ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(0)).Children(func() {
-												labsticker.RenderSticker(c, spec.ID, nil, labsticker.StickerOptions{
-													TargetHeightDIP: 42,
-													BorderDIP:       3.0,
-												})
-												ui.Text(c, spec.Title).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
-													SingleLine().Ellipsis("…").MinWidth(0)
-											})
-										})
-									}
-								})
-							}
-						})
-					}
-
-					// 3. Storage Location & Dates
-					// UI-13: When already placed inside a storage box (e.g. -80°C freezer box),
-					// hide the redundant manual "存放柜层" & freezer quick-picker to avoid confusion.
-					w.EnsurePantryBoxesLoaded()
-					activeBox, placedInBox := w.FindPantryBox(w.pantryDraftMeta.BoxID)
-					if placedInBox {
-						w.PantryLocation = FormatBoxLocation(activeBox.ZoneKey, activeBox.Name, w.pantryDraftMeta.BoxSlot)
-					}
-					ui.Column(c).FillWidth().Padding(t.Space(2)).Radius(float32(tok.PanelRadius)).
-						Background(tok.Elevated).Border(1, tok.Border).Gap(t.Space(1)).Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-							secTitle := "存放位置与效期记录"
-							if placedInBox {
-								secTitle = "盒内定位与效期记录"
-							}
-							ui.Text(c, secTitle).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text)
-							ui.Spacer(c)
-							if placedInBox {
-								components.Badge(c, fmt.Sprintf("%s · %s · 孔位 %s", ZoneDisplayPrefix(activeBox.ZoneKey), activeBox.Name, firstNonEmptyStr(w.pantryDraftMeta.BoxSlot, "未选")), components.BadgeOptions{Tone: components.BadgeAccent})
-							} else {
-								curZoneKey := ""
-								if strings.TrimSpace(w.PantryLocation) != "" {
-									curZoneKey, _, _ = pantryZoneCategory(w.PantryLocation)
-								}
-								for _, zp := range []struct {
-									zoneKey string
-									preset  string
-								}{
-									{"-80", "-80°C"},
-									{"-20", "-20°C 酶盒"},
-									{"4C", "4°C 冷藏架"},
-									{"ambient", "常温避光"},
-								} {
-									zp := zp
-									variant := components.ButtonGhost
-									if curZoneKey == zp.zoneKey {
-										variant = components.ButtonSecondary
-									}
-									if components.Button(c, zp.preset, variant).Shrink(0).Clicked() {
-										w.PantryLocation = zp.preset
-									}
-								}
-							}
-						})
-						ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-							if !placedInBox {
-								ui.Column(c).Grow(2).MinWidth(0).Gap(t.Space(1)).Children(func() {
-									ui.Text(c, "存放柜层").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-									components.TextBox(c, &w.PantryLocation, components.TextBoxOptions{}).
-										Placeholder("点击上方温区或填写位置（留空归常温避光）")
-								})
-							}
-							ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-								ui.Text(c, "购入日期").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-								components.TextBox(c, &w.PantryPurchasedOn, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD")
-							})
-							ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-								ui.Text(c, "开封日期").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-								components.TextBox(c, &w.PantryOpenedOn, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD")
-							})
-							ui.Column(c).Width(float32(tok.Spacing48)*2.0).Gap(t.Space(1)).Children(func() {
-								ui.Text(c, "保质期(天)").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-								components.TextBox(c, &w.PantryShelfLifeDays, components.TextBoxOptions{}).Placeholder("365")
-							})
-						})
-
-						// Optional nested Box / Rack & Slot placement row
-						if len(w.PantryBoxes) > 0 {
-							ui.Row(c).FillWidth().AlignItems(ui.End).Gap(t.Space(2)).Children(func() {
-								ui.Column(c).Grow(2).MinWidth(0).Gap(t.Space(1)).Children(func() {
-									ui.Text(c, "放入收纳盒 / 离心管架（可选）").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-									boxSel := components.Select(c, &w.pantryDraftMeta.BoxID)
-									boxSel.Trigger.Children(func() {
-										lbl := "独立摆放（不放入盒子）"
-										if bx, ok := w.FindPantryBox(w.pantryDraftMeta.BoxID); ok {
-											lbl = fmt.Sprintf("%s · %s (%d×%d)", ZoneDisplayPrefix(bx.ZoneKey), bx.Name, bx.Rows, bx.Cols)
-										}
-										ui.Text(c, lbl).FontSize(float32(tok.TextMeta)).TextColor(tok.Text).SingleLine().Ellipsis("…")
-									})
-									boxSel.Popup(func(panel ui.Element) {
-										ui.Scroll(c).FillWidth().MaxHeight(float32(tok.Spacing48) * 5.2).Children(func() {
-											ui.Column(c).FillWidth().Gap(2).Children(func() {
-												noneItem := boxSel.Item("")
-												noneItem.Children(func() {
-													ui.Text(c, "独立摆放（不放入盒子）").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-												})
-												if noneItem.Clicked() {
-													w.pantryDraftMeta.BoxID = ""
-													w.pantryDraftMeta.BoxSlot = ""
-													w.pantryDraftMeta.BoxSlots = nil
-												}
-												for _, bx := range w.PantryBoxes {
-													bx := bx
-													it := boxSel.Item(bx.ID)
-													it.Children(func() {
-														ui.Text(c, fmt.Sprintf("%s · %s (%d×%d)", ZoneDisplayPrefix(bx.ZoneKey), bx.Name, bx.Rows, bx.Cols)).
-															FontSize(float32(tok.TextMeta)).TextColor(tok.Text)
-													})
-													if it.Clicked() {
-														w.pantryDraftMeta.BoxID = bx.ID
-														if w.pantryDraftMeta.BoxSlot == "" {
-															w.pantryDraftMeta.BoxSlot = w.FirstEmptyBoxSlot(bx)
-														}
-														w.PantryLocation = FormatBoxLocation(bx.ZoneKey, bx.Name, w.pantryDraftMeta.BoxSlot)
-													}
-												}
-											})
-										})
-									})
-								})
-								if bx, ok := w.FindPantryBox(w.pantryDraftMeta.BoxID); ok {
-									ui.Column(c).Width(float32(tok.Spacing48)*2.0).Gap(t.Space(1)).Children(func() {
-										ui.Text(c, "盒内孔位").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-										components.TextBox(c, &w.pantryDraftMeta.BoxSlot, components.TextBoxOptions{}).Placeholder("如 C2")
-									})
-									if components.Button(c, "选空位", components.ButtonSecondary).Clicked() {
-										if free := w.FirstEmptyBoxSlot(bx); free != "" {
-											w.pantryDraftMeta.BoxSlot = free
-											w.PantryLocation = FormatBoxLocation(bx.ZoneKey, bx.Name, free)
-										}
-									}
-								}
-							})
-						}
-					})
-
-					// 4. Manuals / Datasheets Upload + Vendor Product URL
-					ui.Column(c).FillWidth().Padding(t.Space(2)).Radius(float32(tok.PanelRadius)).
-						Background(tok.Elevated).Border(1, tok.Border).Gap(t.Space(1)).Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-							ui.Icon(c, lucide.FileText()).Size(t.Space(4), t.Space(4)).TextColor(tok.Accent)
-							ui.Text(c, "说明书与产品网址").FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text)
-							ui.Spacer(c)
-							if len(w.pantryDraftMeta.Manuals) > 0 {
-								components.Badge(c, fmt.Sprintf("%d 份文档", len(w.pantryDraftMeta.Manuals)), components.BadgeOptions{Tone: components.BadgeAccent})
-							}
-						})
-
-						// Vendor / Catalog URL row
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-							ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-								components.TextBox(c, &w.pantryDraftMeta.ProductURL, components.TextBoxOptions{
-									LeadingIcon: lucide.Globe(),
-								}).Placeholder("官网产品页 / 说明书链接（https://...）")
-							})
-							if host := extractURLHost(w.pantryDraftMeta.ProductURL); host != "" {
-								components.Badge(c, host, components.BadgeOptions{Tone: components.BadgeNeutral})
-							}
-							if components.Button(c, "打开网页", components.ButtonSecondary).Clicked() {
-								_ = w.ValidateAndOpenProductURL(w.pantryDraftMeta.ProductURL)
-							}
-						})
-
-						// Manual / COA / SDS upload dropzone + file list
-						dropBox := ui.Column(c).FillWidth().Padding(t.Space(2)).Radius(float32(tok.ControlRadius)).
-							Background(tok.Surface).Border(1, tok.Border).Gap(t.Space(2))
-						dropBox.Children(func() {
-							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-								ui.Icon(c, lucide.Upload()).Size(t.Space(4), t.Space(4)).TextColor(tok.TextMuted)
-								ui.Text(c, "拖入或选择试剂说明书、COA 质检单、SDS (PDF / 图片 / Word)").
-									FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
-									Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-								if components.Button(c, "上传说明书", components.ButtonSecondary).Clicked() && w.Callbacks.PickManualFiles != nil {
-									if paths, err := w.Callbacks.PickManualFiles(); err == nil && len(paths) > 0 {
-										_ = w.AttachManualFiles(paths)
-									}
-								}
-							})
-							for _, manual := range w.pantryDraftMeta.Manuals {
-								manual := manual
-								ui.Row(c).FillWidth().Padding(t.Space(1), t.Space(2)).
-									Radius(float32(tok.ControlRadius)).Background(tok.Elevated).Border(1, tok.Border).
-									AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-									components.FileIcon(c, manual.FileName)
-									ui.Text(c, manual.FileName).FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Text).
-										Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-									if manual.SizeBytes > 0 {
-										ui.Text(c, formatByteSize(manual.SizeBytes)).FontSize(float32(tok.TextMeta)).
-											FontFeatures("tnum").TextColor(tok.TextMuted)
-									}
-									if components.Button(c, "查阅", components.ButtonGhost).Clicked() {
-										_ = w.OpenManualFile(manual)
-									}
-									if components.IconButton(c, lucide.Trash(), "移除说明书", components.IconButtonCompact).Clicked() {
-										w.RemoveManualFile(manual.ID)
-									}
-								})
-							}
-						})
-						if dropped := dropBox.DroppedFiles(); len(dropped) > 0 {
-							_ = w.AttachManualFiles(dropped)
-						}
-					})
-
-					// 5. Reagent Engine: Remaining Qty, Low-Stock Threshold, Restock Date & Ledger Transactions
-					ui.Column(c).FillWidth().Padding(t.Space(2)).Radius(float32(tok.PanelRadius)).
-						Background(tok.Elevated).Border(1, tok.Border).Gap(t.Space(2)).Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-							ui.Icon(c, lucide.Gauge()).Size(t.Space(4), t.Space(4)).TextColor(tok.Accent)
-							ui.Text(c, "库存余量、计划补货与领用流水").FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
-							if w.pantryDraftMeta.LowStockThreshold > 0 && w.pantryDraftMeta.RemainingQty <= w.pantryDraftMeta.LowStockThreshold {
-								kit.Badge(c, "低库存预警", components.BadgeOptions{Tone: components.BadgeWarning})
-							}
-						})
-						if w.pantryDraftMeta.QtyUnit == "" {
-							w.pantryDraftMeta.QtyUnit = "mL"
-						}
-						ui.Row(c).FillWidth().Wrap().AlignItems(ui.End).Gap(t.Space(2)).Children(func() {
-							ui.Column(c).Gap(4).Children(func() {
-								ui.Text(c, "当前余量").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
-								kit.ScrubNumber(c, "rg-rem-qty", tok, &w.pantryDraftMeta.RemainingQty, kit.ScrubOptions{
-									Unit: w.pantryDraftMeta.QtyUnit, Min: 0, Max: 100000, Step: 0.5, Decimals: 1, Width: float32(tok.Spacing48) * 2.6,
-								})
-							})
-							ui.Column(c).Width(float32(tok.Spacing48)*1.3).Gap(4).Children(func() {
-								ui.Text(c, "单位").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
-								components.TextBox(c, &w.pantryDraftMeta.QtyUnit, components.TextBoxOptions{}).Placeholder("mL")
-							})
-							ui.Column(c).Gap(4).Children(func() {
-								ui.Text(c, "低库存警戒线").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
-								kit.ScrubNumber(c, "rg-low-thr", tok, &w.pantryDraftMeta.LowStockThreshold, kit.ScrubOptions{
-									Unit: w.pantryDraftMeta.QtyUnit, Min: 0, Max: 10000, Step: 0.5, Decimals: 1, Width: float32(tok.Spacing48) * 2.6,
-								})
-							})
-							ui.Column(c).Width(float32(tok.Spacing48)*2.9).Gap(4).Children(func() {
-								ui.Text(c, "计划补货 (日历)").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
-								components.TextBox(c, &w.pantryDraftMeta.RestockBy, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD")
-							})
-						})
-						ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-							if components.Button(c, "- 记领用 1 份", components.ButtonSecondary).Clicked() {
-								reagent.ApplyTransaction(&w.pantryDraftMeta.RemainingQty, &w.pantryDraftMeta.StockLedger, reagent.StockTx{
-									Kind: reagent.TxOut, Delta: -1, Unit: w.pantryDraftMeta.QtyUnit, Note: "实验领用",
-								})
-							}
-							if components.Button(c, "+ 记入库 5 份", components.ButtonSecondary).Clicked() {
-								reagent.ApplyTransaction(&w.pantryDraftMeta.RemainingQty, &w.pantryDraftMeta.StockLedger, reagent.StockTx{
-									Kind: reagent.TxIn, Delta: 5, Unit: w.pantryDraftMeta.QtyUnit, Note: "采购入库",
-								})
-							}
-							if len(w.pantryDraftMeta.StockLedger) > 0 {
-								last := w.pantryDraftMeta.StockLedger[len(w.pantryDraftMeta.StockLedger)-1]
-								absDelta := last.Delta
-								if absDelta < 0 {
-									absDelta = -absDelta
-								}
-								sign := "+"
-								if last.Kind == reagent.TxOut {
-									sign = "-"
-								}
-								ui.Text(c, fmt.Sprintf("最近流水：%s %s%.1f %s（%s）",
-									reagent.TxKindLabel(last.Kind), sign, absDelta, last.Unit, last.DateYMD)).
-									FontSize(float32(tok.TextMeta)).FontFeatures("tnum").TextColor(tok.TextMuted)
-							}
-						})
-					})
-
-					// 6. Notes
-					ui.Column(c).FillWidth().Padding(t.Space(2)).Radius(float32(tok.PanelRadius)).
-						Background(tok.Elevated).Border(1, tok.Border).Gap(t.Space(1)).Children(func() {
-						ui.Text(c, "配制与存放备注").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-						components.TextBox(c, &w.pantryDraftMeta.Notes, components.TextBoxOptions{}).
-							Placeholder("如分装体积、避免反复冻融、配制比例…")
-					})
-				})
-			})
-
-			if w.pantryDialogErr != "" {
-				ui.Row(c).FillWidth().Padding(t.Space(2), t.Space(3)).
-					Radius(float32(tok.ControlRadius)).Background(tok.DangerBg).Border(1, tok.Danger).
-					AlignItems(ui.Center).Children(func() {
-					ui.Text(c, w.pantryDialogErr).FontSize(float32(tok.TextMeta)).TextColor(tok.DangerText)
-				})
-			}
-
-			// Footer action bar: 001 single Primary CTA + 009 inline delete Popconfirm
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-				if w.PantryID != "" {
-					if !w.pantryConfirmDel {
-						if components.Button(c, "删除试剂", components.ButtonGhost).Clicked() {
-							w.pantryConfirmDel = true
-						}
-					} else {
-						ui.Text(c, "确认从台账移除？").FontSize(float32(tok.TextMeta)).TextColor(tok.DangerText)
-						if components.Button(c, "确认删除", components.ButtonSecondary).Clicked() {
-							if it, ok := findPantryItemByID(w.Pantry.Items, w.PantryID); ok {
-								w.DeletePantry(it)
-							}
-							w.PantryDialogOpen = false
-							w.pantryConfirmDel = false
-						}
-						if components.Button(c.Key("pantry-del-cancel"), "取消", components.ButtonGhost).Clicked() {
-							w.pantryConfirmDel = false
-						}
-					}
-				}
-				ui.Spacer(c)
-				if components.Button(c.Key("pantry-dlg-cancel"), "取消", components.ButtonSecondary).Clicked() {
-					w.PantryDialogOpen = false
-					w.pantryConfirmDel = false
-					w.pantryDialogErr = ""
-				}
-				if components.Button(c.Key("pantry-dlg-save"), "保存试剂档案", components.ButtonPrimary).Clicked() {
-					_ = w.SavePantryDetail()
-				}
-			})
-		})
-	})
-	})
-}
-
-func (w *Workspace) renderMobilePantryDetailPage(c *ui.Context, tok theme.Tokens, title string) {
-	t := c.Theme()
-	topSafe, rightSafe, bottomSafe, leftSafe := c.SafeArea()
-	ui.Column(c.Key("mb-rg-root")).Absolute().Fill().Modal().Background(tok.Canvas).Children(func() {
-		// Full-Screen Form Navigation Bar: Cancel | Title | Primary Save
-		ui.Row(c).FillWidth().
-			Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe).
-			MinHeight(t.Space(12)+topSafe).
-			AlignItems(ui.Center).Gap(t.Space(2)).Background(tok.Surface).Children(func() {
-			if components.Button(c.Key("mb-pantry-dlg-cancel"), "取消", components.ButtonGhost).Shrink(0).Clicked() {
-				w.PantryDialogOpen = false
-				w.pantryConfirmDel = false
-				w.pantryDialogErr = ""
-			}
-			ui.Text(c, title).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).
-				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-			if components.Button(c.Key("mb-pantry-dlg-save"), "保存试剂档案", components.ButtonPrimary).Shrink(0).Clicked() {
-				_ = w.SavePantryDetail()
-			}
-		})
-		ui.Box(c).FillWidth().Height(1).Background(tok.BorderSubtle)
-
-		// Clipped Single-Column Scroll Body
-		ui.Scroll(c.Key("mb-rg-scroll")).FillWidth().Grow(1).Basis(0).MinHeight(0).Clip().Children(func() {
-			ui.Column(c).FillWidth().
-				Padding(t.Space(4), t.Space(4)+rightSafe, t.Space(8)+bottomSafe, t.Space(4)+leftSafe).
-				Gap(t.Space(3)).Children(func() {
-				isBio := w.pantryDraftMeta.ItemType == "biosample"
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-					ui.Icon(c, lucide.FlaskConical()).Size(float32(tok.IconSm), float32(tok.IconSm)).TextColor(tok.Accent)
-					ui.Text(c, "台账状态").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).Grow(1).MinWidth(0)
-					if w.PantryID != "" {
-						if curItem, ok := findPantryItemByID(w.Pantry.Items, w.PantryID); ok {
-							kit.Badge(c, pantryItemStatus(curItem), components.BadgeOptions{Tone: detailStatusTone(curItem.Status)})
-						} else {
-							kit.Badge(c, "在库试剂", components.BadgeOptions{Tone: components.BadgeNeutral})
-						}
-					} else {
-						kit.Badge(c, "新试剂上架", components.BadgeOptions{Tone: components.BadgeAccent})
-					}
-				})
-
-					// 1. Compact Mobile Sticker + Identity Card
-					ui.Column(c).FillWidth().Padding(t.Space(3)).Radius(float32(tok.PanelRadius)).
-						Background(tok.Elevated).Border(1, tok.Border).Gap(t.Space(2)).Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(3)).Children(func() {
-							customImg := w.loadCustomStickerImage(w.pantryDraftMeta.CustomStickerRel)
-							labsticker.RenderSticker(c, w.pantryDraftMeta.VesselID, customImg, labsticker.StickerOptions{
-								TargetHeightDIP: 56,
-								BorderDIP:       3.5,
-								Exhausted:       w.pantryStatusIdx == 2,
-							})
-							ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
+								// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 								if spec, ok := labsticker.Lookup(w.pantryDraftMeta.VesselID); ok {
-									ui.Text(c, spec.Title).FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
+									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Text(spec.Title).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
 								}
 								btnLabel := "更换器皿贴纸"
 								if w.pantryPickerOpen {
 									btnLabel = "收起贴纸库"
 								}
-								if components.Button(c.Key("mb-rg-sticker"), btnLabel, components.ButtonSecondary).Clicked() {
+								if components.Button(btnLabel, components.ButtonSecondary).Clicked() {
 									w.pantryPickerOpen = !w.pantryPickerOpen
+								}
+							})
+							// TODO(mygo 1.0): DroppedFiles() is gone: use .OnFileDrop(func(files []string) { … })
+							if files := pedestal.DroppedFiles(); len(files) > 0 {
+								if err := w.SetDraftCustomSticker(files[0]); err != nil {
+									w.pantryDialogErr = err.Error()
+								}
+							}
+
+							// Right structured identity + stock fields (UI-12: Dual-mode Reagent vs Biosample/Cell/Strain)
+							isBio := w.pantryDraftMeta.ItemType == "biosample"
+							// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(2))).Children(func() {
+								// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Text("条目类型").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+									// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Row().Style(s.Padding(float32(tok.Spacing4)*0.5), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(2)).Children(func() {
+										for _, opt := range []struct{ key, lbl string }{
+											{"reagent", "试剂 / 耗材"},
+											{"biosample", "生物样本（细胞 / 菌株 / 质粒）"},
+										} {
+											opt := opt
+											active := (opt.key == "biosample") == isBio
+											bg, fg := s.Transparent, tok.TextMuted
+											if active {
+												bg, fg = tok.AccentSoftBg, tok.Accent
+											}
+											// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius) - 1) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											btn := ui.ButtonBase().Key("pantry-type-"+opt.key).Label(opt.lbl).
+												Style(s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), s.Radius(float32(tok.ControlRadius)-1), s.Background(bg)).
+												OnClick(func() {
+													w.pantryDraftMeta.ItemType = opt.key
+													if opt.key == "biosample" && w.pantryDraftMeta.SampleKind == "" {
+														w.pantryDraftMeta.SampleKind = "细胞株"
+													}
+												})
+											btn.Children(func() {
+												// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+												// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+												txt := ui.Text(opt.lbl).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(fg), s.SingleLine(true))
+												if active {
+													// TODO(mygo 1.0): .Bold is an attribute now: put s.Bold(…) in the element's Style, given a signal or a function of the state
+													txt.Bold()
+												}
+											})
+										}
+									})
+								})
+
+								// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2)), s.Align(s.End)).Children(func() {
+									// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+										nameLbl := "试剂 / 耗材名称 *"
+										namePH := "例如：SYBR Green Premix Ex Taq (2×)"
+										if isBio {
+											nameLbl = "细胞株 / 菌株 / 样本名称 *"
+											namePH = "例如：HUVEC / S. aureus ATCC 25923 / pEGFP-N1"
+										}
+										// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										ui.Text(nameLbl).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+										components.TextBox(&w.PantryName, components.TextBoxOptions{}).
+											Placeholder(namePH)
+									})
+									// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+									if !isBio {
+										// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										ui.Column().Style(s.Gap(t.Space(1))).Children(func() {
+											// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											ui.Text("在库状态").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+											// NOTE: Do NOT use components.Tabs inside components.Dialog — Onevra's
+											// Tabs.Draw captures a frame-local ui.Element for slideBehind(), which
+											// panics ("element from pass N used in pass M") during Dialog's exit transition.
+											// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											ui.Row().Style(s.Padding(float32(tok.Spacing4)*0.5), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(2)).Children(func() {
+												for idx, lbl := range []string{"未开封", "已开封", "已用尽"} {
+													idx, lbl := idx, lbl
+													active := w.pantryStatusIdx == idx
+													bg, fg := s.Transparent, tok.TextMuted
+													if active {
+														bg, fg = tok.AccentSoftBg, tok.Accent
+													}
+													// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+													// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius) - 1) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+													seg := ui.ButtonBase().Key(fmt.Sprintf("pantry-status-%d", idx)).Label(lbl).
+														Style(s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), s.Radius(float32(tok.ControlRadius)-1), s.Background(bg)).
+														OnClick(func() { w.pantryStatusIdx = idx })
+													seg.Children(func() {
+														// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+														// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+														txt := ui.Text(lbl).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(fg), s.SingleLine(true))
+														if active {
+															// TODO(mygo 1.0): .Bold is an attribute now: put s.Bold(…) in the element's Style, given a signal or a function of the state
+															txt.Bold()
+														}
+													})
+												}
+											})
+										})
+									} else {
+										// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										ui.Column().Style(s.Gap(t.Space(1))).Children(func() {
+											// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											ui.Text("样本类别").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+											// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											ui.Row().Style(s.Padding(float32(tok.Spacing4)*0.5), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(2)).Children(func() {
+												for _, sk := range []string{"细胞株", "菌株", "质粒", "组织"} {
+													sk := sk
+													active := w.pantryDraftMeta.SampleKind == sk
+													bg, fg := s.Transparent, tok.TextMuted
+													if active {
+														bg, fg = tok.AccentSoftBg, tok.Accent
+													}
+													// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+													// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius) - 1) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+													seg := ui.ButtonBase().Key("pantry-sk-"+sk).Label(sk).
+														Style(s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), s.Radius(float32(tok.ControlRadius)-1), s.Background(bg)).
+														OnClick(func() { w.pantryDraftMeta.SampleKind = sk })
+													seg.Children(func() {
+														// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+														// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+														txt := ui.Text(sk).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(fg), s.SingleLine(true))
+														if active {
+															// TODO(mygo 1.0): .Bold is an attribute now: put s.Bold(…) in the element's Style, given a signal or a function of the state
+															txt.Bold()
+														}
+													})
+												}
+											})
+										})
+									}
+								})
+								// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+								if !isBio {
+									// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
+										// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+											// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											ui.Text("品牌与货号 (Catalog #)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+											components.TextBox(&w.pantryDraftMeta.CatalogNo, components.TextBoxOptions{}).
+												Placeholder("如 Takara RR820A")
+										})
+										// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+											// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											ui.Text("批次号 (Lot #)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+											components.TextBox(&w.pantryDraftMeta.LotNo, components.TextBoxOptions{}).
+												Placeholder("如 AJF1042A")
+										})
+										// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+											// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											ui.Text("货架标签说明").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+											components.TextBox(&w.pantryDraftMeta.VolumeNote, components.TextBoxOptions{}).
+												Placeholder("如 2 mL · 余 40%")
+										})
+									})
+								} else {
+									// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
+										// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 1.8) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										ui.Column().Style(s.Width(float32(tok.Spacing48)*1.8), s.Gap(t.Space(1))).Children(func() {
+											// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											ui.Text("代次 (Passage)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+											components.TextBox(&w.pantryDraftMeta.Passage, components.TextBoxOptions{}).
+												Placeholder("如 P4 / 原代")
+										})
+										// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+											// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											ui.Text("冻存液 / 保护体系").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+											components.TextBox(&w.pantryDraftMeta.CryoMedium, components.TextBoxOptions{}).
+												Placeholder("如 90% FBS + 10% DMSO / 25% 甘油")
+										})
+										// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+											// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											ui.Text("浓度 / 细胞数").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+											components.TextBox(&w.pantryDraftMeta.Concentration, components.TextBoxOptions{}).
+												Placeholder("如 1×10⁶ cells/mL · 1 mL")
+										})
+										// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 2.0) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										ui.Column().Style(s.Width(float32(tok.Spacing48)*2.0), s.Gap(t.Space(1))).Children(func() {
+											// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											ui.Text("冻存人 / 来源").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+											components.TextBox(&w.pantryDraftMeta.Operator, components.TextBoxOptions{}).
+												Placeholder("如 小林 / ATCC")
+										})
+									})
 								}
 							})
 						})
 
+						renderLinkedExperimentsCard(tok, "pantry-linked-"+w.PantryID, w.pantryLinkedDocs(), func(relPath, docTitle string) {
+							w.PantryDialogOpen = false
+							if w.Callbacks.OnOpenLinkedDoc != nil {
+								w.Callbacks.OnOpenLinkedDoc(relPath, docTitle)
+							}
+						})
+
+						// 2. Collapsible 12-vessel BioRender sticker picker & custom image import
+						// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 						if w.pantryPickerOpen {
-							ui.Column(c).FillWidth().Padding(t.Space(2)).Radius(float32(tok.ControlRadius)).
-								Background(tok.Surface).Border(1, tok.Border).Gap(t.Space(2)).Children(func() {
-								ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-									ui.Text(c, "选择容器样式").FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
-									if components.Button(c.Key("mb-rg-custom-stk"), "上传自定义图片", components.ButtonGhost).Clicked() && w.Callbacks.PickStickerImage != nil {
+							// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Column().Style(s.Width(s.Fill), s.Padding(t.Space(3)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(t.Space(2))).Children(func() {
+								// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+									// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Text("选择容器样式").Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+									ui.Spacer()
+									if components.Button("上传自定义图片", components.ButtonSecondary).Clicked() && w.Callbacks.PickStickerImage != nil {
 										if p, err := w.Callbacks.PickStickerImage(); err == nil && p != "" {
 											if err := w.SetDraftCustomSticker(p); err != nil {
 												w.pantryDialogErr = err.Error()
@@ -1889,31 +1637,39 @@ func (w *Workspace) renderMobilePantryDetailPage(c *ui.Context, tok theme.Tokens
 									}
 								})
 								specs := labsticker.AllVessels()
-								const cols = 3
+								const cols = 6
 								for start := 0; start < len(specs); start += cols {
 									end := min(start+cols, len(specs))
-									ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
+									// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
 										for _, spec := range specs[start:end] {
 											spec := spec
 											chosen := w.pantryDraftMeta.CustomStickerRel == "" && w.pantryDraftMeta.VesselID == spec.ID
-											bg, bd := tok.Elevated, tok.Border
+											bg := tok.Surface
+											border := tok.Border
 											if chosen {
-												bg, bd = tok.AccentSoftBg, tok.Accent
+												bg = tok.AccentSoftBg
+												border = tok.Accent
 											}
-											tile := ui.ButtonBase(c.Key("mb-pick-vessel-"+string(spec.ID))).Label("选用 "+spec.Title).
-												Grow(1).Basis(0).MinWidth(0).Padding(t.Space(1)).
-												Radius(float32(tok.ControlRadius)).Background(bg).Border(1, bd).
+											// TODO(mygo 1.0): .Padding(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .Border(border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											tile := ui.ButtonBase().Key("pick-vessel-"+string(spec.ID)).Label("选用 "+spec.Title).
+												Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Padding(t.Space(1)), s.Radius(float32(tok.ControlRadius)), s.Background(bg), s.BorderWidth(1), s.BorderColor(border)).
 												OnClick(func() {
 													w.SelectDraftVessel(spec.ID)
 												})
 											tile.Children(func() {
-												ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(1)).Children(func() {
-													labsticker.RenderSticker(c, spec.ID, nil, labsticker.StickerOptions{
-														TargetHeightDIP: 36,
+												// TODO(mygo 1.0): .Gap(t.Space(0)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+												ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(0))).Children(func() {
+													labsticker.RenderSticker(spec.ID, nil, labsticker.StickerOptions{
+														TargetHeightDIP: 42,
 														BorderDIP:       3.0,
 													})
-													ui.Text(c, spec.Title).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
-														SingleLine().Ellipsis("…").MinWidth(0)
+													// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+													// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+													ui.Text(spec.Title).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
 												})
 											})
 										}
@@ -1922,392 +1678,1101 @@ func (w *Workspace) renderMobilePantryDetailPage(c *ui.Context, tok theme.Tokens
 							})
 						}
 
-						ui.Column(c).FillWidth().Gap(t.Space(1)).Children(func() {
-							ui.Text(c, "条目类型").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-							ui.Row(c).FillWidth().Padding(float32(tok.Spacing4)*0.5).Radius(float32(tok.ControlRadius)).
-								Background(tok.Surface).Border(1, tok.Border).Gap(2).Children(func() {
-								for _, opt := range []struct{ key, lbl string }{
-									{"reagent", "试剂 / 耗材"},
-									{"biosample", "生物样本"},
-								} {
-									opt := opt
-									active := (opt.key == "biosample") == isBio
-									bg, fg := ui.Transparent, tok.TextMuted
+						// 3. Storage Location & Dates
+						// UI-13: When already placed inside a storage box (e.g. -80°C freezer box),
+						// hide the redundant manual "存放柜层" & freezer quick-picker to avoid confusion.
+						w.EnsurePantryBoxesLoaded()
+						activeBox, placedInBox := w.FindPantryBox(w.pantryDraftMeta.BoxID)
+						if placedInBox {
+							w.PantryLocation = FormatBoxLocation(activeBox.ZoneKey, activeBox.Name, w.pantryDraftMeta.BoxSlot)
+						}
+						// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Column().Style(s.Width(s.Fill), s.Padding(t.Space(2)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(t.Space(1))).Children(func() {
+							// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+								secTitle := "存放位置与效期记录"
+								if placedInBox {
+									secTitle = "盒内定位与效期记录"
+								}
+								// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Text(secTitle).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+								ui.Spacer()
+								if placedInBox {
+									components.Badge(fmt.Sprintf("%s · %s · 孔位 %s", ZoneDisplayPrefix(activeBox.ZoneKey), activeBox.Name, firstNonEmptyStr(w.pantryDraftMeta.BoxSlot, "未选")), components.BadgeOptions{Tone: components.BadgeAccent})
+								} else {
+									curZoneKey := ""
+									if strings.TrimSpace(w.PantryLocation) != "" {
+										curZoneKey, _, _ = pantryZoneCategory(w.PantryLocation)
+									}
+									for _, zp := range []struct {
+										zoneKey string
+										preset  string
+									}{
+										{"-80", "-80°C"},
+										{"-20", "-20°C 酶盒"},
+										{"4C", "4°C 冷藏架"},
+										{"ambient", "常温避光"},
+									} {
+										zp := zp
+										variant := components.ButtonGhost
+										if curZoneKey == zp.zoneKey {
+											variant = components.ButtonSecondary
+										}
+										if components.Button(zp.preset, variant).Shrink(0).Clicked() {
+											w.PantryLocation = zp.preset
+										}
+									}
+								}
+							})
+							// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
+								// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+								if !placedInBox {
+									// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Column().Style(s.Grow(2), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+										// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										ui.Text("存放柜层").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+										components.TextBox(&w.PantryLocation, components.TextBoxOptions{}).
+											Placeholder("点击上方温区或填写位置（留空归常温避光）")
+									})
+								}
+								// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Text("购入日期").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+									components.TextBox(&w.PantryPurchasedOn, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD")
+								})
+								// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Text("开封日期").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+									components.TextBox(&w.PantryOpenedOn, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD")
+								})
+								// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 2.0) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Column().Style(s.Width(float32(tok.Spacing48)*2.0), s.Gap(t.Space(1))).Children(func() {
+									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Text("保质期(天)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+									components.TextBox(&w.PantryShelfLifeDays, components.TextBoxOptions{}).Placeholder("365")
+								})
+							})
+
+							// Optional nested Box / Rack & Slot placement row
+							// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+							if len(w.PantryBoxes) > 0 {
+								// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Row().Style(s.Width(s.Fill), s.Align(s.End), s.Gap(t.Space(2))).Children(func() {
+									// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Column().Style(s.Grow(2), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+										// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										ui.Text("放入收纳盒 / 离心管架（可选）").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+										boxSel := components.Select(&w.pantryDraftMeta.BoxID)
+										boxSel.Trigger.Children(func() {
+											lbl := "独立摆放（不放入盒子）"
+											if bx, ok := w.FindPantryBox(w.pantryDraftMeta.BoxID); ok {
+												lbl = fmt.Sprintf("%s · %s (%d×%d)", ZoneDisplayPrefix(bx.ZoneKey), bx.Name, bx.Rows, bx.Cols)
+											}
+											// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											ui.Text(lbl).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Text), s.SingleLine(true), s.Ellipsis("…"))
+										})
+										boxSel.Popup(func(panel ui.Element) {
+											// TODO(mygo 1.0): .MaxHeight(float32(tok.Spacing48) * 5.2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MaxHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(float32(tok.Spacing48)*5.2)).Children(func() {
+												ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+													noneItem := boxSel.Item("")
+													noneItem.Children(func() {
+														// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+														// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+														ui.Text("独立摆放（不放入盒子）").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+													})
+													if noneItem.Clicked() {
+														w.pantryDraftMeta.BoxID = ""
+														w.pantryDraftMeta.BoxSlot = ""
+														w.pantryDraftMeta.BoxSlots = nil
+													}
+													for _, bx := range w.PantryBoxes {
+														bx := bx
+														it := boxSel.Item(bx.ID)
+														it.Children(func() {
+															// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+															// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+															ui.Textf("%s · %s (%d×%d)", ZoneDisplayPrefix(bx.ZoneKey), bx.Name, bx.Rows, bx.Cols).
+																Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Text))
+														})
+														if it.Clicked() {
+															w.pantryDraftMeta.BoxID = bx.ID
+															if w.pantryDraftMeta.BoxSlot == "" {
+																w.pantryDraftMeta.BoxSlot = w.FirstEmptyBoxSlot(bx)
+															}
+															w.PantryLocation = FormatBoxLocation(bx.ZoneKey, bx.Name, w.pantryDraftMeta.BoxSlot)
+														}
+													}
+												})
+											})
+										})
+									})
+									if bx, ok := w.FindPantryBox(w.pantryDraftMeta.BoxID); ok {
+										// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 2.0) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										ui.Column().Style(s.Width(float32(tok.Spacing48)*2.0), s.Gap(t.Space(1))).Children(func() {
+											// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											ui.Text("盒内孔位").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+											components.TextBox(&w.pantryDraftMeta.BoxSlot, components.TextBoxOptions{}).Placeholder("如 C2")
+										})
+										if components.Button("选空位", components.ButtonSecondary).Clicked() {
+											if free := w.FirstEmptyBoxSlot(bx); free != "" {
+												w.pantryDraftMeta.BoxSlot = free
+												w.PantryLocation = FormatBoxLocation(bx.ZoneKey, bx.Name, free)
+											}
+										}
+									}
+								})
+							}
+						})
+
+						// 4. Manuals / Datasheets Upload + Vendor Product URL
+						// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Column().Style(s.Width(s.Fill), s.Padding(t.Space(2)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(t.Space(1))).Children(func() {
+							// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+								// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Icon(lucide.FileText()).Size(t.Space(4), t.Space(4)).Style(s.TextColor(tok.Accent))
+								// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Text("说明书与产品网址").Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+								ui.Spacer()
+								if len(w.pantryDraftMeta.Manuals) > 0 {
+									components.Badge(fmt.Sprintf("%d 份文档", len(w.pantryDraftMeta.Manuals)), components.BadgeOptions{Tone: components.BadgeAccent})
+								}
+							})
+
+							// Vendor / Catalog URL row
+							// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+								ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+									components.TextBox(&w.pantryDraftMeta.ProductURL, components.TextBoxOptions{
+										LeadingIcon: lucide.Globe(),
+									}).Placeholder("官网产品页 / 说明书链接（https://...）")
+								})
+								if host := extractURLHost(w.pantryDraftMeta.ProductURL); host != "" {
+									components.Badge(host, components.BadgeOptions{Tone: components.BadgeNeutral})
+								}
+								if components.Button("打开网页", components.ButtonSecondary).Clicked() {
+									_ = w.ValidateAndOpenProductURL(w.pantryDraftMeta.ProductURL)
+								}
+							})
+
+							// Manual / COA / SDS upload dropzone + file list
+							// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							dropBox := ui.Column().Style(s.Width(s.Fill), s.Padding(t.Space(2)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(t.Space(2)))
+							dropBox.Children(func() {
+								// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+									// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Icon(lucide.Upload()).Size(t.Space(4), t.Space(4)).Style(s.TextColor(tok.TextMuted))
+									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Text("拖入或选择试剂说明书、COA 质检单、SDS (PDF / 图片 / Word)").
+										Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+									if components.Button("上传说明书", components.ButtonSecondary).Clicked() && w.Callbacks.PickManualFiles != nil {
+										if paths, err := w.Callbacks.PickManualFiles(); err == nil && len(paths) > 0 {
+											_ = w.AttachManualFiles(paths)
+										}
+									}
+								})
+								// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+								for _, manual := range w.pantryDraftMeta.Manuals {
+									manual := manual
+									// TODO(mygo 1.0): .Padding(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Row().Style(s.Width(s.Fill), s.Padding(t.Space(1), t.Space(2)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+										components.FileIcon(manual.FileName)
+										// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										ui.Text(manual.FileName).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+										if manual.SizeBytes > 0 {
+											// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											ui.Text(formatByteSize(manual.SizeBytes)).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.TextMuted))
+										}
+										if components.Button("查阅", components.ButtonGhost).Clicked() {
+											_ = w.OpenManualFile(manual)
+										}
+										if components.IconButton(lucide.Trash(), "移除说明书", components.IconButtonCompact).Clicked() {
+											w.RemoveManualFile(manual.ID)
+										}
+									})
+								}
+							})
+							// TODO(mygo 1.0): DroppedFiles() is gone: use .OnFileDrop(func(files []string) { … })
+							if dropped := dropBox.DroppedFiles(); len(dropped) > 0 {
+								_ = w.AttachManualFiles(dropped)
+							}
+						})
+
+						// 5. Reagent Engine: Remaining Qty, Low-Stock Threshold, Restock Date & Ledger Transactions
+						// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Column().Style(s.Width(s.Fill), s.Padding(t.Space(2)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(t.Space(2))).Children(func() {
+							// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+								// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Icon(lucide.Gauge()).Size(t.Space(4), t.Space(4)).Style(s.TextColor(tok.Accent))
+								// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Text("库存余量、计划补货与领用流水").Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0))
+								if w.pantryDraftMeta.LowStockThreshold > 0 && w.pantryDraftMeta.RemainingQty <= w.pantryDraftMeta.LowStockThreshold {
+									kit.Badge("低库存预警", components.BadgeOptions{Tone: components.BadgeWarning})
+								}
+							})
+							if w.pantryDraftMeta.QtyUnit == "" {
+								w.pantryDraftMeta.QtyUnit = "mL"
+							}
+							// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.End), s.Gap(t.Space(2))).Children(func() {
+								ui.Column().Style(s.Gap(4)).Children(func() {
+									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Text("当前余量").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true))
+									kit.ScrubNumber("rg-rem-qty", tok, &w.pantryDraftMeta.RemainingQty, kit.ScrubOptions{
+										Unit: w.pantryDraftMeta.QtyUnit, Min: 0, Max: 100000, Step: 0.5, Decimals: 1, Width: float32(tok.Spacing48) * 2.6,
+									})
+								})
+								// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 1.3) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Column().Style(s.Width(float32(tok.Spacing48)*1.3), s.Gap(4)).Children(func() {
+									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Text("单位").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true))
+									components.TextBox(&w.pantryDraftMeta.QtyUnit, components.TextBoxOptions{}).Placeholder("mL")
+								})
+								ui.Column().Style(s.Gap(4)).Children(func() {
+									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Text("低库存警戒线").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true))
+									kit.ScrubNumber("rg-low-thr", tok, &w.pantryDraftMeta.LowStockThreshold, kit.ScrubOptions{
+										Unit: w.pantryDraftMeta.QtyUnit, Min: 0, Max: 10000, Step: 0.5, Decimals: 1, Width: float32(tok.Spacing48) * 2.6,
+									})
+								})
+								// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 2.9) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Column().Style(s.Width(float32(tok.Spacing48)*2.9), s.Gap(4)).Children(func() {
+									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Text("计划补货 (日历)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true))
+									components.TextBox(&w.pantryDraftMeta.RestockBy, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD")
+								})
+							})
+							// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+								if components.Button("- 记领用 1 份", components.ButtonSecondary).Clicked() {
+									reagent.ApplyTransaction(&w.pantryDraftMeta.RemainingQty, &w.pantryDraftMeta.StockLedger, reagent.StockTx{
+										Kind: reagent.TxOut, Delta: -1, Unit: w.pantryDraftMeta.QtyUnit, Note: "实验领用",
+									})
+								}
+								if components.Button("+ 记入库 5 份", components.ButtonSecondary).Clicked() {
+									reagent.ApplyTransaction(&w.pantryDraftMeta.RemainingQty, &w.pantryDraftMeta.StockLedger, reagent.StockTx{
+										Kind: reagent.TxIn, Delta: 5, Unit: w.pantryDraftMeta.QtyUnit, Note: "采购入库",
+									})
+								}
+								// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+								if len(w.pantryDraftMeta.StockLedger) > 0 {
+									last := w.pantryDraftMeta.StockLedger[len(w.pantryDraftMeta.StockLedger)-1]
+									absDelta := last.Delta
+									if absDelta < 0 {
+										absDelta = -absDelta
+									}
+									sign := "+"
+									if last.Kind == reagent.TxOut {
+										sign = "-"
+									}
+									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Textf("最近流水：%s %s%.1f %s（%s）",
+										reagent.TxKindLabel(last.Kind), sign, absDelta, last.Unit, last.DateYMD).
+										Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.TextMuted))
+								}
+							})
+						})
+
+						// 6. Notes
+						// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Column().Style(s.Width(s.Fill), s.Padding(t.Space(2)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(t.Space(1))).Children(func() {
+							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text("配制与存放备注").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+							components.TextBox(&w.pantryDraftMeta.Notes, components.TextBoxOptions{}).
+								Placeholder("如分装体积、避免反复冻融、配制比例…")
+						})
+					})
+				})
+
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+				if w.pantryDialogErr != "" {
+					// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Background(tok.DangerBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Border(tok.Danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(s.Width(s.Fill), s.Padding(t.Space(2), t.Space(3)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.DangerBg), s.BorderWidth(1), s.BorderColor(tok.Danger), s.Align(s.Center)).Children(func() {
+						// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .TextColor(tok.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text(w.pantryDialogErr).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.DangerText))
+					})
+				}
+
+				// Footer action bar: 001 single Primary CTA + 009 inline delete Popconfirm
+				// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+					if w.PantryID != "" {
+						if !w.pantryConfirmDel {
+							if components.Button("删除试剂", components.ButtonGhost).Clicked() {
+								w.pantryConfirmDel = true
+							}
+						} else {
+							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .TextColor(tok.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text("确认从台账移除？").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.DangerText))
+							if components.Button("确认删除", components.ButtonSecondary).Clicked() {
+								if it, ok := findPantryItemByID(w.Pantry.Items, w.PantryID); ok {
+									w.DeletePantry(it)
+								}
+								w.PantryDialogOpen = false
+								w.pantryConfirmDel = false
+							}
+							// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+							if components.Button(c.Key("pantry-del-cancel"), "取消", components.ButtonGhost).Clicked() {
+								w.pantryConfirmDel = false
+							}
+						}
+					}
+					ui.Spacer()
+					if components.Button(c.Key("pantry-dlg-cancel"), "取消", components.ButtonSecondary).Clicked() {
+						w.PantryDialogOpen = false
+						w.pantryConfirmDel = false
+						w.pantryDialogErr = ""
+					}
+					if components.Button(c.Key("pantry-dlg-save"), "保存试剂档案", components.ButtonPrimary).Clicked() {
+						_ = w.SavePantryDetail()
+					}
+				})
+			})
+		})
+	})
+}
+
+func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string) {
+	c := ui.Current()
+	t := c.Theme()
+	// TODO(mygo 1.0): c.SafeArea() returns a ui.Reader[ui.Insets] in 1.0: read it with Get in a binding to follow it
+	topSafe, rightSafe, bottomSafe, leftSafe := c.SafeArea()
+	// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Column().Key("mb-rg-root").Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas)).Modal().Children(func() {
+		// Full-Screen Form Navigation Bar: Cancel | Title | Primary Save
+		// TODO(mygo 1.0): .Padding(t.Space(2) + topSafe) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .MinHeight(t.Space(12) + topSafe) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Width(s.Fill), s.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe), s.MinHeight(t.Space(12)+topSafe), s.Align(s.Center), s.Gap(t.Space(2)), s.Background(tok.Surface)).Children(func() {
+			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+			if components.Button(c.Key("mb-pantry-dlg-cancel"), "取消", components.ButtonGhost).Shrink(0).Clicked() {
+				w.PantryDialogOpen = false
+				w.pantryConfirmDel = false
+				w.pantryDialogErr = ""
+			}
+			// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(title).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+			if components.Button(c.Key("mb-pantry-dlg-save"), "保存试剂档案", components.ButtonPrimary).Shrink(0).Clicked() {
+				_ = w.SavePantryDetail()
+			}
+		})
+		// TODO(mygo 1.0): .Background(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.BorderSubtle))
+
+		// Clipped Single-Column Scroll Body
+		ui.ScrollView().Key("mb-rg-scroll").Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() {
+			// TODO(mygo 1.0): .Padding(t.Space(4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Gap(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(s.Width(s.Fill), s.Padding(t.Space(4), t.Space(4)+rightSafe, t.Space(8)+bottomSafe, t.Space(4)+leftSafe), s.Gap(t.Space(3))).Children(func() {
+				isBio := w.pantryDraftMeta.ItemType == "biosample"
+				// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+					// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Icon(lucide.FlaskConical()).Size(float32(tok.IconSm), float32(tok.IconSm)).Style(s.TextColor(tok.Accent))
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text("台账状态").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.Grow(1), s.MinWidth(0))
+					if w.PantryID != "" {
+						if curItem, ok := findPantryItemByID(w.Pantry.Items, w.PantryID); ok {
+							kit.Badge(pantryItemStatus(curItem), components.BadgeOptions{Tone: detailStatusTone(curItem.Status)})
+						} else {
+							kit.Badge("在库试剂", components.BadgeOptions{Tone: components.BadgeNeutral})
+						}
+					} else {
+						kit.Badge("新试剂上架", components.BadgeOptions{Tone: components.BadgeAccent})
+					}
+				})
+
+				// 1. Compact Mobile Sticker + Identity Card
+				// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Column().Style(s.Width(s.Fill), s.Padding(t.Space(3)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(t.Space(2))).Children(func() {
+					// TODO(mygo 1.0): .Gap(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(3))).Children(func() {
+						customImg := w.loadCustomStickerImage(w.pantryDraftMeta.CustomStickerRel)
+						labsticker.RenderSticker(w.pantryDraftMeta.VesselID, customImg, labsticker.StickerOptions{
+							TargetHeightDIP: 56,
+							BorderDIP:       3.5,
+							Exhausted:       w.pantryStatusIdx == 2,
+						})
+						// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+							// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+							if spec, ok := labsticker.Lookup(w.pantryDraftMeta.VesselID); ok {
+								// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Text(spec.Title).Style(s.FontSize(float32(tok.TextData)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.SingleLine(true), s.Ellipsis("…"))
+							}
+							btnLabel := "更换器皿贴纸"
+							if w.pantryPickerOpen {
+								btnLabel = "收起贴纸库"
+							}
+							if components.Button(c.Key("mb-rg-sticker"), btnLabel, components.ButtonSecondary).Clicked() {
+								w.pantryPickerOpen = !w.pantryPickerOpen
+							}
+						})
+					})
+
+					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+					if w.pantryPickerOpen {
+						// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Column().Style(s.Width(s.Fill), s.Padding(t.Space(2)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(t.Space(2))).Children(func() {
+							// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+								// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Text("选择容器样式").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0))
+								if components.Button(c.Key("mb-rg-custom-stk"), "上传自定义图片", components.ButtonGhost).Clicked() && w.Callbacks.PickStickerImage != nil {
+									if p, err := w.Callbacks.PickStickerImage(); err == nil && p != "" {
+										if err := w.SetDraftCustomSticker(p); err != nil {
+											w.pantryDialogErr = err.Error()
+										}
+									}
+								}
+							})
+							specs := labsticker.AllVessels()
+							const cols = 3
+							for start := 0; start < len(specs); start += cols {
+								end := min(start+cols, len(specs))
+								// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
+									for _, spec := range specs[start:end] {
+										spec := spec
+										chosen := w.pantryDraftMeta.CustomStickerRel == "" && w.pantryDraftMeta.VesselID == spec.ID
+										bg, bd := tok.Elevated, tok.Border
+										if chosen {
+											bg, bd = tok.AccentSoftBg, tok.Accent
+										}
+										// TODO(mygo 1.0): .Padding(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										// TODO(mygo 1.0): .Border(bd) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										tile := ui.ButtonBase().Key("mb-pick-vessel-"+string(spec.ID)).Label("选用 "+spec.Title).
+											Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Padding(t.Space(1)), s.Radius(float32(tok.ControlRadius)), s.Background(bg), s.BorderWidth(1), s.BorderColor(bd)).
+											OnClick(func() {
+												w.SelectDraftVessel(spec.ID)
+											})
+										tile.Children(func() {
+											// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(1))).Children(func() {
+												labsticker.RenderSticker(spec.ID, nil, labsticker.StickerOptions{
+													TargetHeightDIP: 36,
+													BorderDIP:       3.0,
+												})
+												// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+												// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+												ui.Text(spec.Title).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
+											})
+										})
+									}
+								})
+							}
+						})
+					}
+
+					// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1))).Children(func() {
+						// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text("条目类型").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+						// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing4)*0.5), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(2)).Children(func() {
+							for _, opt := range []struct{ key, lbl string }{
+								{"reagent", "试剂 / 耗材"},
+								{"biosample", "生物样本"},
+							} {
+								opt := opt
+								active := (opt.key == "biosample") == isBio
+								bg, fg := s.Transparent, tok.TextMuted
+								if active {
+									bg, fg = tok.AccentSoftBg, tok.Accent
+								}
+								// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius) - 1) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								btn := ui.ButtonBase().Key("mb-pantry-type-"+opt.key).Label(opt.lbl).
+									Style(s.Grow(1), s.Basis(0), s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), s.Radius(float32(tok.ControlRadius)-1), s.Background(bg), s.Align(s.Center), s.Justify(s.Center)).
+									OnClick(func() {
+										w.pantryDraftMeta.ItemType = opt.key
+										if opt.key == "biosample" && w.pantryDraftMeta.SampleKind == "" {
+											w.pantryDraftMeta.SampleKind = "细胞株"
+										}
+									})
+								btn.Children(func() {
+									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									txt := ui.Text(opt.lbl).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(fg), s.SingleLine(true))
+									if active {
+										// TODO(mygo 1.0): .Bold is an attribute now: put s.Bold(…) in the element's Style, given a signal or a function of the state
+										txt.Bold()
+									}
+								})
+							}
+						})
+					})
+
+					// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1))).Children(func() {
+						nameLbl := "试剂 / 耗材名称 *"
+						namePH := "例如：SYBR Green Premix Ex Taq (2×)"
+						if isBio {
+							nameLbl = "细胞株 / 菌株 / 样本名称 *"
+							namePH = "例如：HUVEC / S. aureus ATCC 25923"
+						}
+						// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text(nameLbl).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+						components.TextBox(&w.PantryName, components.TextBoxOptions{}).Placeholder(namePH).FillWidth()
+					})
+
+					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+					if !isBio {
+						// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1))).Children(func() {
+							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text("在库状态").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+							// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing4)*0.5), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(2)).Children(func() {
+								for idx, lbl := range []string{"未开封", "已开封", "已用尽"} {
+									idx, lbl := idx, lbl
+									active := w.pantryStatusIdx == idx
+									bg, fg := s.Transparent, tok.TextMuted
 									if active {
 										bg, fg = tok.AccentSoftBg, tok.Accent
 									}
-									btn := ui.ButtonBase(c.Key("mb-pantry-type-"+opt.key)).Label(opt.lbl).
-										Grow(1).Basis(0).Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
-										Radius(float32(tok.ControlRadius) - 1).Background(bg).Center().
-										OnClick(func() {
-											w.pantryDraftMeta.ItemType = opt.key
-											if opt.key == "biosample" && w.pantryDraftMeta.SampleKind == "" {
-												w.pantryDraftMeta.SampleKind = "细胞株"
-											}
-										})
-									btn.Children(func() {
-										txt := ui.Text(c, opt.lbl).FontSize(float32(tok.TextMeta)).TextColor(fg).SingleLine()
+									// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius) - 1) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									seg := ui.ButtonBase().Key(fmt.Sprintf("mb-pantry-status-%d", idx)).Label(lbl).
+										Style(s.Grow(1), s.Basis(0), s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), s.Radius(float32(tok.ControlRadius)-1), s.Background(bg), s.Align(s.Center), s.Justify(s.Center)).
+										OnClick(func() { w.pantryStatusIdx = idx })
+									seg.Children(func() {
+										// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										txt := ui.Text(lbl).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(fg), s.SingleLine(true))
 										if active {
+											// TODO(mygo 1.0): .Bold is an attribute now: put s.Bold(…) in the element's Style, given a signal or a function of the state
 											txt.Bold()
 										}
 									})
 								}
 							})
 						})
-
-						ui.Column(c).FillWidth().Gap(t.Space(1)).Children(func() {
-							nameLbl := "试剂 / 耗材名称 *"
-							namePH := "例如：SYBR Green Premix Ex Taq (2×)"
-							if isBio {
-								nameLbl = "细胞株 / 菌株 / 样本名称 *"
-								namePH = "例如：HUVEC / S. aureus ATCC 25923"
-							}
-							ui.Text(c, nameLbl).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-							components.TextBox(c, &w.PantryName, components.TextBoxOptions{}).Placeholder(namePH).FillWidth()
+						// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
+							// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+								// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Text("品牌与货号 (Catalog #)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
+								components.TextBox(&w.pantryDraftMeta.CatalogNo, components.TextBoxOptions{}).Placeholder("如 Takara RR820A").FillWidth()
+							})
+							// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+								// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Text("批次号 (Lot #)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true))
+								components.TextBox(&w.pantryDraftMeta.LotNo, components.TextBoxOptions{}).Placeholder("如 AJF1042A").FillWidth()
+							})
 						})
-
-						if !isBio {
-							ui.Column(c).FillWidth().Gap(t.Space(1)).Children(func() {
-								ui.Text(c, "在库状态").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-								ui.Row(c).FillWidth().Padding(float32(tok.Spacing4)*0.5).Radius(float32(tok.ControlRadius)).
-									Background(tok.Surface).Border(1, tok.Border).Gap(2).Children(func() {
-									for idx, lbl := range []string{"未开封", "已开封", "已用尽"} {
-										idx, lbl := idx, lbl
-										active := w.pantryStatusIdx == idx
-										bg, fg := ui.Transparent, tok.TextMuted
-										if active {
-											bg, fg = tok.AccentSoftBg, tok.Accent
-										}
-										seg := ui.ButtonBase(c.Key(fmt.Sprintf("mb-pantry-status-%d", idx))).Label(lbl).
-											Grow(1).Basis(0).Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
-											Radius(float32(tok.ControlRadius) - 1).Background(bg).Center().
-											OnClick(func() { w.pantryStatusIdx = idx })
-										seg.Children(func() {
-											txt := ui.Text(c, lbl).FontSize(float32(tok.TextMeta)).TextColor(fg).SingleLine()
-											if active {
-												txt.Bold()
-											}
-										})
+						// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1))).Children(func() {
+							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text("货架标签说明").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+							components.TextBox(&w.pantryDraftMeta.VolumeNote, components.TextBoxOptions{}).Placeholder("如 2 mL · 余 40%").FillWidth()
+						})
+					} else {
+						// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1))).Children(func() {
+							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text("样本类别").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+							// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing4)*0.5), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(2)).Children(func() {
+								for _, sk := range []string{"细胞株", "菌株", "质粒", "组织"} {
+									sk := sk
+									active := w.pantryDraftMeta.SampleKind == sk
+									bg, fg := s.Transparent, tok.TextMuted
+									if active {
+										bg, fg = tok.AccentSoftBg, tok.Accent
 									}
-								})
-							})
-							ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-								ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(1)).Children(func() {
-									ui.Text(c, "品牌与货号 (Catalog #)").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine().Ellipsis("…")
-									components.TextBox(c, &w.pantryDraftMeta.CatalogNo, components.TextBoxOptions{}).Placeholder("如 Takara RR820A").FillWidth()
-								})
-								ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(1)).Children(func() {
-									ui.Text(c, "批次号 (Lot #)").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).SingleLine()
-									components.TextBox(c, &w.pantryDraftMeta.LotNo, components.TextBoxOptions{}).Placeholder("如 AJF1042A").FillWidth()
-								})
-							})
-							ui.Column(c).FillWidth().Gap(t.Space(1)).Children(func() {
-								ui.Text(c, "货架标签说明").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-								components.TextBox(c, &w.pantryDraftMeta.VolumeNote, components.TextBoxOptions{}).Placeholder("如 2 mL · 余 40%").FillWidth()
-							})
-						} else {
-							ui.Column(c).FillWidth().Gap(t.Space(1)).Children(func() {
-								ui.Text(c, "样本类别").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-								ui.Row(c).FillWidth().Padding(float32(tok.Spacing4)*0.5).Radius(float32(tok.ControlRadius)).
-									Background(tok.Surface).Border(1, tok.Border).Gap(2).Children(func() {
-									for _, sk := range []string{"细胞株", "菌株", "质粒", "组织"} {
-										sk := sk
-										active := w.pantryDraftMeta.SampleKind == sk
-										bg, fg := ui.Transparent, tok.TextMuted
+									// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius) - 1) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									seg := ui.ButtonBase().Key("mb-pantry-sk-"+sk).Label(sk).
+										Style(s.Grow(1), s.Basis(0), s.Padding(float32(tok.Spacing4), float32(tok.Spacing4)), s.Radius(float32(tok.ControlRadius)-1), s.Background(bg), s.Align(s.Center), s.Justify(s.Center)).
+										OnClick(func() { w.pantryDraftMeta.SampleKind = sk })
+									seg.Children(func() {
+										// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										txt := ui.Text(sk).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(fg), s.SingleLine(true))
 										if active {
-											bg, fg = tok.AccentSoftBg, tok.Accent
+											// TODO(mygo 1.0): .Bold is an attribute now: put s.Bold(…) in the element's Style, given a signal or a function of the state
+											txt.Bold()
 										}
-										seg := ui.ButtonBase(c.Key("mb-pantry-sk-"+sk)).Label(sk).
-											Grow(1).Basis(0).Padding(float32(tok.Spacing4), float32(tok.Spacing4)).
-											Radius(float32(tok.ControlRadius) - 1).Background(bg).Center().
-											OnClick(func() { w.pantryDraftMeta.SampleKind = sk })
-										seg.Children(func() {
-											txt := ui.Text(c, sk).FontSize(float32(tok.TextMeta)).TextColor(fg).SingleLine()
-											if active {
-												txt.Bold()
-											}
-										})
-									}
-								})
+									})
+								}
 							})
-							ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-								ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(1)).Children(func() {
-									ui.Text(c, "代次 (Passage)").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-									components.TextBox(c, &w.pantryDraftMeta.Passage, components.TextBoxOptions{}).Placeholder("如 P4").FillWidth()
-								})
-								ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(1)).Children(func() {
-									ui.Text(c, "冻存人 / 来源").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-									components.TextBox(c, &w.pantryDraftMeta.Operator, components.TextBoxOptions{}).Placeholder("如 ATCC").FillWidth()
-								})
+						})
+						// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
+							// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+								// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Text("代次 (Passage)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+								components.TextBox(&w.pantryDraftMeta.Passage, components.TextBoxOptions{}).Placeholder("如 P4").FillWidth()
 							})
-							ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-								ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(1)).Children(func() {
-									ui.Text(c, "冻存液 / 保护体系").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-									components.TextBox(c, &w.pantryDraftMeta.CryoMedium, components.TextBoxOptions{}).Placeholder("如 90% FBS + 10% DMSO").FillWidth()
-								})
-								ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(1)).Children(func() {
-									ui.Text(c, "浓度 / 细胞数").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-									components.TextBox(c, &w.pantryDraftMeta.Concentration, components.TextBoxOptions{}).Placeholder("如 1×10⁶ cells/mL").FillWidth()
-								})
+							// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+								// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Text("冻存人 / 来源").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+								components.TextBox(&w.pantryDraftMeta.Operator, components.TextBoxOptions{}).Placeholder("如 ATCC").FillWidth()
 							})
-						}
-					})
+						})
+						// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
+							// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+								// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Text("冻存液 / 保护体系").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+								components.TextBox(&w.pantryDraftMeta.CryoMedium, components.TextBoxOptions{}).Placeholder("如 90% FBS + 10% DMSO").FillWidth()
+							})
+							// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+								// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Text("浓度 / 细胞数").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+								components.TextBox(&w.pantryDraftMeta.Concentration, components.TextBoxOptions{}).Placeholder("如 1×10⁶ cells/mL").FillWidth()
+							})
+						})
+					}
+				})
 
-					// 2. Storage Location & Dates
-					w.EnsurePantryBoxesLoaded()
-					activeBox, placedInBox := w.FindPantryBox(w.pantryDraftMeta.BoxID)
+				// 2. Storage Location & Dates
+				w.EnsurePantryBoxesLoaded()
+				activeBox, placedInBox := w.FindPantryBox(w.pantryDraftMeta.BoxID)
+				if placedInBox {
+					w.PantryLocation = FormatBoxLocation(activeBox.ZoneKey, activeBox.Name, w.pantryDraftMeta.BoxSlot)
+				}
+				// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Column().Style(s.Width(s.Fill), s.Padding(t.Space(3)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(t.Space(2))).Children(func() {
+					secTitle := "存放位置与效期记录"
 					if placedInBox {
-						w.PantryLocation = FormatBoxLocation(activeBox.ZoneKey, activeBox.Name, w.pantryDraftMeta.BoxSlot)
+						secTitle = "盒内定位与效期记录"
 					}
-					ui.Column(c).FillWidth().Padding(t.Space(3)).Radius(float32(tok.PanelRadius)).
-						Background(tok.Elevated).Border(1, tok.Border).Gap(t.Space(2)).Children(func() {
-						secTitle := "存放位置与效期记录"
-						if placedInBox {
-							secTitle = "盒内定位与效期记录"
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(secTitle).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+					if placedInBox {
+						components.Badge(fmt.Sprintf("%s · %s · 孔位 %s", ZoneDisplayPrefix(activeBox.ZoneKey), activeBox.Name, firstNonEmptyStr(w.pantryDraftMeta.BoxSlot, "未选")), components.BadgeOptions{Tone: components.BadgeAccent})
+					} else {
+						curZoneKey := ""
+						if strings.TrimSpace(w.PantryLocation) != "" {
+							curZoneKey, _, _ = pantryZoneCategory(w.PantryLocation)
 						}
-						ui.Text(c, secTitle).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text)
-						if placedInBox {
-							components.Badge(c, fmt.Sprintf("%s · %s · 孔位 %s", ZoneDisplayPrefix(activeBox.ZoneKey), activeBox.Name, firstNonEmptyStr(w.pantryDraftMeta.BoxSlot, "未选")), components.BadgeOptions{Tone: components.BadgeAccent})
-						} else {
-							curZoneKey := ""
-							if strings.TrimSpace(w.PantryLocation) != "" {
-								curZoneKey, _, _ = pantryZoneCategory(w.PantryLocation)
-							}
-							ui.Row(c).FillWidth().Wrap().Gap(t.Space(2)).Children(func() {
-								for _, zp := range []struct{ zoneKey, preset string }{
-									{"-80", "-80°C"},
-									{"-20", "-20°C 酶盒"},
-									{"4C", "4°C 冷藏架"},
-									{"ambient", "常温避光"},
-								} {
-									zp := zp
-									variant := components.ButtonGhost
-									if curZoneKey == zp.zoneKey {
-										variant = components.ButtonSecondary
-									}
-									if components.Button(c, zp.preset, variant).Clicked() {
-										w.PantryLocation = zp.preset
-									}
+						// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(t.Space(2))).Children(func() {
+							for _, zp := range []struct{ zoneKey, preset string }{
+								{"-80", "-80°C"},
+								{"-20", "-20°C 酶盒"},
+								{"4C", "4°C 冷藏架"},
+								{"ambient", "常温避光"},
+							} {
+								zp := zp
+								variant := components.ButtonGhost
+								if curZoneKey == zp.zoneKey {
+									variant = components.ButtonSecondary
 								}
-							})
-							ui.Column(c).FillWidth().Gap(t.Space(1)).Children(func() {
-								ui.Text(c, "存放柜层").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-								components.TextBox(c, &w.PantryLocation, components.TextBoxOptions{}).
-									Placeholder("点击上方温区或填写位置").FillWidth()
-							})
-						}
-						ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-							ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(1)).Children(func() {
-								ui.Text(c, "购入日期").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-								components.TextBox(c, &w.PantryPurchasedOn, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD").FillWidth()
-							})
-							ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(1)).Children(func() {
-								ui.Text(c, "开封日期").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-								components.TextBox(c, &w.PantryOpenedOn, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD").FillWidth()
-							})
+								if components.Button(zp.preset, variant).Clicked() {
+									w.PantryLocation = zp.preset
+								}
+							}
 						})
-						ui.Column(c).FillWidth().Gap(t.Space(1)).Children(func() {
-							ui.Text(c, "保质期 (天)").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-							components.TextBox(c, &w.PantryShelfLifeDays, components.TextBoxOptions{}).Placeholder("365").FillWidth()
+						// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1))).Children(func() {
+							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text("存放柜层").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+							components.TextBox(&w.PantryLocation, components.TextBoxOptions{}).
+								Placeholder("点击上方温区或填写位置").FillWidth()
 						})
-						if len(w.PantryBoxes) > 0 {
-							ui.Column(c).FillWidth().Gap(t.Space(1)).Children(func() {
-								ui.Text(c, "放入收纳盒 / 离心管架（可选）").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-								boxSel := components.Select(c, &w.pantryDraftMeta.BoxID)
-								boxSel.Trigger.FillWidth().Children(func() {
-									lbl := "独立摆放（不放入盒子）"
-									if bx, ok := w.FindPantryBox(w.pantryDraftMeta.BoxID); ok {
-										lbl = fmt.Sprintf("%s · %s (%d×%d)", ZoneDisplayPrefix(bx.ZoneKey), bx.Name, bx.Rows, bx.Cols)
-									}
-									ui.Text(c, lbl).FontSize(float32(tok.TextMeta)).TextColor(tok.Text).SingleLine().Ellipsis("…")
-								})
-								boxSel.Popup(func(panel ui.Element) {
-									ui.Scroll(c).FillWidth().MaxHeight(float32(tok.Spacing48) * 5.2).Children(func() {
-										ui.Column(c).FillWidth().Gap(2).Children(func() {
-											noneItem := boxSel.Item("")
-											noneItem.Children(func() {
-												ui.Text(c, "独立摆放（不放入盒子）").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-											})
-											if noneItem.Clicked() {
-												w.pantryDraftMeta.BoxID = ""
-												w.pantryDraftMeta.BoxSlot = ""
-												w.pantryDraftMeta.BoxSlots = nil
-											}
-											for _, bx := range w.PantryBoxes {
-												bx := bx
-												it := boxSel.Item(bx.ID)
-												it.Children(func() {
-													ui.Text(c, fmt.Sprintf("%s · %s (%d×%d)", ZoneDisplayPrefix(bx.ZoneKey), bx.Name, bx.Rows, bx.Cols)).
-														FontSize(float32(tok.TextMeta)).TextColor(tok.Text)
-												})
-												if it.Clicked() {
-													w.pantryDraftMeta.BoxID = bx.ID
-													if w.pantryDraftMeta.BoxSlot == "" {
-														w.pantryDraftMeta.BoxSlot = w.FirstEmptyBoxSlot(bx)
-													}
-													w.PantryLocation = FormatBoxLocation(bx.ZoneKey, bx.Name, w.pantryDraftMeta.BoxSlot)
-												}
-											}
+					}
+					// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
+						// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text("购入日期").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+							components.TextBox(&w.PantryPurchasedOn, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD").FillWidth()
+						})
+						// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text("开封日期").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+							components.TextBox(&w.PantryOpenedOn, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD").FillWidth()
+						})
+					})
+					// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1))).Children(func() {
+						// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text("保质期 (天)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+						components.TextBox(&w.PantryShelfLifeDays, components.TextBoxOptions{}).Placeholder("365").FillWidth()
+					})
+					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+					if len(w.PantryBoxes) > 0 {
+						// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1))).Children(func() {
+							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text("放入收纳盒 / 离心管架（可选）").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+							boxSel := components.Select(&w.pantryDraftMeta.BoxID)
+							boxSel.Trigger.FillWidth().Children(func() {
+								lbl := "独立摆放（不放入盒子）"
+								if bx, ok := w.FindPantryBox(w.pantryDraftMeta.BoxID); ok {
+									lbl = fmt.Sprintf("%s · %s (%d×%d)", ZoneDisplayPrefix(bx.ZoneKey), bx.Name, bx.Rows, bx.Cols)
+								}
+								// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Text(lbl).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Text), s.SingleLine(true), s.Ellipsis("…"))
+							})
+							boxSel.Popup(func(panel ui.Element) {
+								// TODO(mygo 1.0): .MaxHeight(float32(tok.Spacing48) * 5.2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MaxHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(float32(tok.Spacing48)*5.2)).Children(func() {
+									ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+										noneItem := boxSel.Item("")
+										noneItem.Children(func() {
+											// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											ui.Text("独立摆放（不放入盒子）").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 										})
-									})
-								})
-							})
-							if bx, ok := w.FindPantryBox(w.pantryDraftMeta.BoxID); ok {
-								ui.Row(c).FillWidth().AlignItems(ui.End).Gap(t.Space(2)).Children(func() {
-									ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-										ui.Text(c, "盒内孔位").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-										components.TextBox(c, &w.pantryDraftMeta.BoxSlot, components.TextBoxOptions{}).Placeholder("如 C2").FillWidth()
-									})
-									if components.Button(c.Key("mb-rg-pick-slot"), "选空位", components.ButtonSecondary).Clicked() {
-										if free := w.FirstEmptyBoxSlot(bx); free != "" {
-											w.pantryDraftMeta.BoxSlot = free
-											w.PantryLocation = FormatBoxLocation(bx.ZoneKey, bx.Name, free)
+										if noneItem.Clicked() {
+											w.pantryDraftMeta.BoxID = ""
+											w.pantryDraftMeta.BoxSlot = ""
+											w.pantryDraftMeta.BoxSlots = nil
 										}
+										for _, bx := range w.PantryBoxes {
+											bx := bx
+											it := boxSel.Item(bx.ID)
+											it.Children(func() {
+												// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+												// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+												ui.Textf("%s · %s (%d×%d)", ZoneDisplayPrefix(bx.ZoneKey), bx.Name, bx.Rows, bx.Cols).
+													Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Text))
+											})
+											if it.Clicked() {
+												w.pantryDraftMeta.BoxID = bx.ID
+												if w.pantryDraftMeta.BoxSlot == "" {
+													w.pantryDraftMeta.BoxSlot = w.FirstEmptyBoxSlot(bx)
+												}
+												w.PantryLocation = FormatBoxLocation(bx.ZoneKey, bx.Name, w.pantryDraftMeta.BoxSlot)
+											}
+										}
+									})
+								})
+							})
+						})
+						if bx, ok := w.FindPantryBox(w.pantryDraftMeta.BoxID); ok {
+							// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.End), s.Gap(t.Space(2))).Children(func() {
+								// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Text("盒内孔位").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+									components.TextBox(&w.pantryDraftMeta.BoxSlot, components.TextBoxOptions{}).Placeholder("如 C2").FillWidth()
+								})
+								if components.Button(c.Key("mb-rg-pick-slot"), "选空位", components.ButtonSecondary).Clicked() {
+									if free := w.FirstEmptyBoxSlot(bx); free != "" {
+										w.pantryDraftMeta.BoxSlot = free
+										w.PantryLocation = FormatBoxLocation(bx.ZoneKey, bx.Name, free)
 									}
-								})
-							}
-						}
-					})
-
-					// 3. Manuals & Vendor URL
-					ui.Column(c).FillWidth().Padding(t.Space(3)).Radius(float32(tok.PanelRadius)).
-						Background(tok.Elevated).Border(1, tok.Border).Gap(t.Space(2)).Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-							ui.Icon(c, lucide.FileText()).Size(float32(tok.IconMd), float32(tok.IconMd)).TextColor(tok.Accent)
-							ui.Text(c, "说明书与产品网址").FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
-							if len(w.pantryDraftMeta.Manuals) > 0 {
-								components.Badge(c, fmt.Sprintf("%d 份文档", len(w.pantryDraftMeta.Manuals)), components.BadgeOptions{Tone: components.BadgeAccent})
-							}
-						})
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-							ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-								components.TextBox(c, &w.pantryDraftMeta.ProductURL, components.TextBoxOptions{
-									LeadingIcon: lucide.Globe(),
-								}).Placeholder("官网产品页链接（https://...）").FillWidth()
-							})
-							if components.Button(c.Key("mb-rg-open-url"), "打开网页", components.ButtonSecondary).Shrink(0).Clicked() {
-								_ = w.ValidateAndOpenProductURL(w.pantryDraftMeta.ProductURL)
-							}
-						})
-						ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-							ui.Text(c, "说明书 / COA / SDS (PDF · 图片)").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).Grow(1).MinWidth(0)
-							if components.Button(c.Key("mb-rg-upload"), "上传说明书", components.ButtonSecondary).Clicked() && w.Callbacks.PickManualFiles != nil {
-								if paths, err := w.Callbacks.PickManualFiles(); err == nil && len(paths) > 0 {
-									_ = w.AttachManualFiles(paths)
-								}
-							}
-						})
-						for _, manual := range w.pantryDraftMeta.Manuals {
-							manual := manual
-							ui.Row(c).FillWidth().Padding(t.Space(2)).
-								Radius(float32(tok.ControlRadius)).Background(tok.Surface).Border(1, tok.Border).
-								AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-								components.FileIcon(c, manual.FileName)
-								ui.Text(c, manual.FileName).FontSize(float32(tok.TextMeta)).Bold().TextColor(tok.Text).
-									Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-								if components.Button(c, "查阅", components.ButtonGhost).Clicked() {
-									_ = w.OpenManualFile(manual)
-								}
-								if components.IconButton(c, lucide.Trash(), "移除说明书", components.IconButtonCompact).Clicked() {
-									w.RemoveManualFile(manual.ID)
 								}
 							})
 						}
-					})
-
-					// 4. Stock Ledger
-					if w.pantryDraftMeta.QtyUnit == "" {
-						w.pantryDraftMeta.QtyUnit = "mL"
 					}
-					ui.Column(c).FillWidth().Padding(t.Space(3)).Radius(float32(tok.PanelRadius)).
-						Background(tok.Elevated).Border(1, tok.Border).Gap(t.Space(2)).Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-							ui.Icon(c, lucide.Gauge()).Size(float32(tok.IconMd), float32(tok.IconMd)).TextColor(tok.Accent)
-							ui.Text(c, "库存余量、计划补货与领用流水").FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
-							if w.pantryDraftMeta.LowStockThreshold > 0 && w.pantryDraftMeta.RemainingQty <= w.pantryDraftMeta.LowStockThreshold {
-								kit.Badge(c, "低库存预警", components.BadgeOptions{Tone: components.BadgeWarning})
-							}
-						})
-						ui.Row(c).FillWidth().Wrap().AlignItems(ui.End).Gap(t.Space(2)).Children(func() {
-							ui.Column(c).Gap(t.Space(1)).Children(func() {
-								ui.Text(c, "当前余量").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-								kit.ScrubNumber(c, "mb-rg-rem-qty", tok, &w.pantryDraftMeta.RemainingQty, kit.ScrubOptions{
-									Unit: w.pantryDraftMeta.QtyUnit, Min: 0, Max: 100000, Step: 0.5, Decimals: 1, Width: float32(tok.Spacing48) * 2.8,
-								})
-							})
-							ui.Column(c).Width(float32(tok.Spacing48)*1.6).Gap(t.Space(1)).Children(func() {
-								ui.Text(c, "单位").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-								components.TextBox(c, &w.pantryDraftMeta.QtyUnit, components.TextBoxOptions{}).Placeholder("mL").FillWidth()
-							})
-							ui.Column(c).Gap(t.Space(1)).Children(func() {
-								ui.Text(c, "低库存警戒线").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-								kit.ScrubNumber(c, "mb-rg-low-thr", tok, &w.pantryDraftMeta.LowStockThreshold, kit.ScrubOptions{
-									Unit: w.pantryDraftMeta.QtyUnit, Min: 0, Max: 10000, Step: 0.5, Decimals: 1, Width: float32(tok.Spacing48) * 2.8,
-								})
-							})
-							ui.Column(c).Grow(1).MinWidth(float32(tok.Spacing48)*2.6).Gap(t.Space(1)).Children(func() {
-								ui.Text(c, "计划补货 (日历)").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-								components.TextBox(c, &w.pantryDraftMeta.RestockBy, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD").FillWidth()
-							})
-						})
-						ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-							if components.Button(c.Key("mb-rg-tx-out"), "- 记领用 1 份", components.ButtonSecondary).Clicked() {
-								reagent.ApplyTransaction(&w.pantryDraftMeta.RemainingQty, &w.pantryDraftMeta.StockLedger, reagent.StockTx{
-									Kind: reagent.TxOut, Delta: -1, Unit: w.pantryDraftMeta.QtyUnit, Note: "实验领用",
-								})
-							}
-							if components.Button(c.Key("mb-rg-tx-in"), "+ 记入库 5 份", components.ButtonSecondary).Clicked() {
-								reagent.ApplyTransaction(&w.pantryDraftMeta.RemainingQty, &w.pantryDraftMeta.StockLedger, reagent.StockTx{
-									Kind: reagent.TxIn, Delta: 5, Unit: w.pantryDraftMeta.QtyUnit, Note: "采购入库",
-								})
-							}
-						})
-					})
+				})
 
-					// 5. Notes
-					ui.Column(c).FillWidth().Padding(t.Space(3)).Radius(float32(tok.PanelRadius)).
-						Background(tok.Elevated).Border(1, tok.Border).Gap(t.Space(1)).Children(func() {
-						ui.Text(c, "配制与存放备注").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-						components.TextBox(c, &w.pantryDraftMeta.Notes, components.TextBoxOptions{}).
-							Placeholder("如分装体积、避免反复冻融…").FillWidth()
-					})
-
-					renderLinkedExperimentsCard(c, tok, "mb-pantry-linked-"+w.PantryID, w.pantryLinkedDocs(), func(relPath, docTitle string) {
-						w.PantryDialogOpen = false
-						if w.Callbacks.OnOpenLinkedDoc != nil {
-							w.Callbacks.OnOpenLinkedDoc(relPath, docTitle)
+				// 3. Manuals & Vendor URL
+				// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Column().Style(s.Width(s.Fill), s.Padding(t.Space(3)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(t.Space(2))).Children(func() {
+					// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+						// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Icon(lucide.FileText()).Size(float32(tok.IconMd), float32(tok.IconMd)).Style(s.TextColor(tok.Accent))
+						// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text("说明书与产品网址").Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0))
+						if len(w.pantryDraftMeta.Manuals) > 0 {
+							components.Badge(fmt.Sprintf("%d 份文档", len(w.pantryDraftMeta.Manuals)), components.BadgeOptions{Tone: components.BadgeAccent})
 						}
 					})
-
-					if w.pantryDialogErr != "" {
-						ui.Row(c).FillWidth().Padding(t.Space(2), t.Space(3)).
-							Radius(float32(tok.ControlRadius)).Background(tok.DangerBg).Border(1, tok.Danger).Children(func() {
-							ui.Text(c, w.pantryDialogErr).FontSize(float32(tok.TextMeta)).TextColor(tok.DangerText)
+					// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+						ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+							components.TextBox(&w.pantryDraftMeta.ProductURL, components.TextBoxOptions{
+								LeadingIcon: lucide.Globe(),
+							}).Placeholder("官网产品页链接（https://...）").FillWidth()
 						})
-					}
-
-					if w.PantryID != "" {
-						ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-							if !w.pantryConfirmDel {
-								if components.Button(c, "删除试剂", components.ButtonGhost).Clicked() {
-									w.pantryConfirmDel = true
-								}
-							} else {
-								ui.Text(c, "确认从台账移除？").FontSize(float32(tok.TextMeta)).TextColor(tok.DangerText)
-								if components.Button(c, "确认删除", components.ButtonSecondary).Clicked() {
-									if it, ok := findPantryItemByID(w.Pantry.Items, w.PantryID); ok {
-										w.DeletePantry(it)
-									}
-									w.PantryDialogOpen = false
-									w.pantryConfirmDel = false
-								}
-								if components.Button(c.Key("mb-pantry-del-cancel"), "取消", components.ButtonGhost).Clicked() {
-									w.pantryConfirmDel = false
-								}
+						if components.Button(c.Key("mb-rg-open-url"), "打开网页", components.ButtonSecondary).Shrink(0).Clicked() {
+							_ = w.ValidateAndOpenProductURL(w.pantryDraftMeta.ProductURL)
+						}
+					})
+					// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+						// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text("说明书 / COA / SDS (PDF · 图片)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.Grow(1), s.MinWidth(0))
+						if components.Button(c.Key("mb-rg-upload"), "上传说明书", components.ButtonSecondary).Clicked() && w.Callbacks.PickManualFiles != nil {
+							if paths, err := w.Callbacks.PickManualFiles(); err == nil && len(paths) > 0 {
+								_ = w.AttachManualFiles(paths)
+							}
+						}
+					})
+					// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+					for _, manual := range w.pantryDraftMeta.Manuals {
+						manual := manual
+						// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Row().Style(s.Width(s.Fill), s.Padding(t.Space(2)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+							components.FileIcon(manual.FileName)
+							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text(manual.FileName).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+							if components.Button("查阅", components.ButtonGhost).Clicked() {
+								_ = w.OpenManualFile(manual)
+							}
+							if components.IconButton(lucide.Trash(), "移除说明书", components.IconButtonCompact).Clicked() {
+								w.RemoveManualFile(manual.ID)
 							}
 						})
 					}
 				})
+
+				// 4. Stock Ledger
+				if w.pantryDraftMeta.QtyUnit == "" {
+					w.pantryDraftMeta.QtyUnit = "mL"
+				}
+				// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Column().Style(s.Width(s.Fill), s.Padding(t.Space(3)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(t.Space(2))).Children(func() {
+					// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+						// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Icon(lucide.Gauge()).Size(float32(tok.IconMd), float32(tok.IconMd)).Style(s.TextColor(tok.Accent))
+						// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text("库存余量、计划补货与领用流水").Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0))
+						if w.pantryDraftMeta.LowStockThreshold > 0 && w.pantryDraftMeta.RemainingQty <= w.pantryDraftMeta.LowStockThreshold {
+							kit.Badge("低库存预警", components.BadgeOptions{Tone: components.BadgeWarning})
+						}
+					})
+					// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.End), s.Gap(t.Space(2))).Children(func() {
+						// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Column().Style(s.Gap(t.Space(1))).Children(func() {
+							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text("当前余量").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+							kit.ScrubNumber("mb-rg-rem-qty", tok, &w.pantryDraftMeta.RemainingQty, kit.ScrubOptions{
+								Unit: w.pantryDraftMeta.QtyUnit, Min: 0, Max: 100000, Step: 0.5, Decimals: 1, Width: float32(tok.Spacing48) * 2.8,
+							})
+						})
+						// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 1.6) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Column().Style(s.Width(float32(tok.Spacing48)*1.6), s.Gap(t.Space(1))).Children(func() {
+							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text("单位").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+							components.TextBox(&w.pantryDraftMeta.QtyUnit, components.TextBoxOptions{}).Placeholder("mL").FillWidth()
+						})
+						// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Column().Style(s.Gap(t.Space(1))).Children(func() {
+							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text("低库存警戒线").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+							kit.ScrubNumber("mb-rg-low-thr", tok, &w.pantryDraftMeta.LowStockThreshold, kit.ScrubOptions{
+								Unit: w.pantryDraftMeta.QtyUnit, Min: 0, Max: 10000, Step: 0.5, Decimals: 1, Width: float32(tok.Spacing48) * 2.8,
+							})
+						})
+						// TODO(mygo 1.0): .MinWidth(float32(tok.Spacing48) * 2.6) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Column().Style(s.Grow(1), s.MinWidth(float32(tok.Spacing48)*2.6), s.Gap(t.Space(1))).Children(func() {
+							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text("计划补货 (日历)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+							components.TextBox(&w.pantryDraftMeta.RestockBy, components.TextBoxOptions{}).Placeholder("YYYY-MM-DD").FillWidth()
+						})
+					})
+					// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+						if components.Button(c.Key("mb-rg-tx-out"), "- 记领用 1 份", components.ButtonSecondary).Clicked() {
+							reagent.ApplyTransaction(&w.pantryDraftMeta.RemainingQty, &w.pantryDraftMeta.StockLedger, reagent.StockTx{
+								Kind: reagent.TxOut, Delta: -1, Unit: w.pantryDraftMeta.QtyUnit, Note: "实验领用",
+							})
+						}
+						if components.Button(c.Key("mb-rg-tx-in"), "+ 记入库 5 份", components.ButtonSecondary).Clicked() {
+							reagent.ApplyTransaction(&w.pantryDraftMeta.RemainingQty, &w.pantryDraftMeta.StockLedger, reagent.StockTx{
+								Kind: reagent.TxIn, Delta: 5, Unit: w.pantryDraftMeta.QtyUnit, Note: "采购入库",
+							})
+						}
+					})
+				})
+
+				// 5. Notes
+				// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Column().Style(s.Width(s.Fill), s.Padding(t.Space(3)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(t.Space(1))).Children(func() {
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text("配制与存放备注").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+					components.TextBox(&w.pantryDraftMeta.Notes, components.TextBoxOptions{}).
+						Placeholder("如分装体积、避免反复冻融…").FillWidth()
+				})
+
+				renderLinkedExperimentsCard(tok, "mb-pantry-linked-"+w.PantryID, w.pantryLinkedDocs(), func(relPath, docTitle string) {
+					w.PantryDialogOpen = false
+					if w.Callbacks.OnOpenLinkedDoc != nil {
+						w.Callbacks.OnOpenLinkedDoc(relPath, docTitle)
+					}
+				})
+
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+				if w.pantryDialogErr != "" {
+					// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Background(tok.DangerBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Border(tok.Danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(s.Width(s.Fill), s.Padding(t.Space(2), t.Space(3)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.DangerBg), s.BorderWidth(1), s.BorderColor(tok.Danger)).Children(func() {
+						// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .TextColor(tok.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text(w.pantryDialogErr).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.DangerText))
+					})
+				}
+
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+				if w.PantryID != "" {
+					// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+						if !w.pantryConfirmDel {
+							if components.Button("删除试剂", components.ButtonGhost).Clicked() {
+								w.pantryConfirmDel = true
+							}
+						} else {
+							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .TextColor(tok.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text("确认从台账移除？").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.DangerText))
+							if components.Button("确认删除", components.ButtonSecondary).Clicked() {
+								if it, ok := findPantryItemByID(w.Pantry.Items, w.PantryID); ok {
+									w.DeletePantry(it)
+								}
+								w.PantryDialogOpen = false
+								w.pantryConfirmDel = false
+							}
+							if components.Button(c.Key("mb-pantry-del-cancel"), "取消", components.ButtonGhost).Clicked() {
+								w.pantryConfirmDel = false
+							}
+						}
+					})
+				}
+			})
 		})
 	})
 }

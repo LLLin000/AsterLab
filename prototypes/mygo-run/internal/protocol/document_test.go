@@ -89,9 +89,10 @@ func TestViewDocumentShowsFrozenVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		ViewDocument(c, doc)
+		ViewDocument(doc)
 	}, 1000, 800)
 	tt.Frame()
 	for _, want := range []string{"CCK-8 设计工作区", "冻结设计 · rev 4", "比较对照与处理组的细胞活力", "铺板", "步骤「读板」未关联检测"} {

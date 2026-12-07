@@ -13,10 +13,11 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/LLLin000/asterui/icons/lucide"
 	"github.com/oneo-me/onevra/source/shells/sidebar"
 
 	"asterlab-mygo-prototype/internal/theme"
@@ -25,12 +26,12 @@ import (
 )
 
 const (
-	mobileBreakpointWidth      = float32(680)
-	mobilePullActionThresh     = float32(56)
-	mobileDrawerWidthMax       = float32(320)
-	mobileEdgeSwipeZoneWidth   = float32(18)
-	mobileKeyboardInsetThresh  = float32(120)
-	mobileToolbarConfigFile    = "mobile_toolbar.json"
+	mobileBreakpointWidth     = float32(680)
+	mobilePullActionThresh    = float32(56)
+	mobileDrawerWidthMax      = float32(320)
+	mobileEdgeSwipeZoneWidth  = float32(18)
+	mobileKeyboardInsetThresh = float32(120)
+	mobileToolbarConfigFile   = "mobile_toolbar.json"
 )
 
 func mobileDockBottomMargin() float32 {
@@ -57,18 +58,19 @@ type MobileToolbarConfig struct {
 	PinnedFiles         []string        `json:"pinnedFiles,omitempty"`
 }
 
+// TODO(mygo 1.0): ui.RefreshState is gone: .PullToRefresh(refreshing *ui.Signal[bool], fn)
 type mobileExtraState struct {
-	order                  []string
-	hidden                 map[string]bool
-	pinnedFiles            map[string]bool
-	pullWasReady           bool
-	loadedVaultPath        string
-	explicitConfig         bool
-	calAgenda3Day          bool
-	calAgendaInited        bool
-	calModeInited          bool
-	calStripPage           mobile.PageState
-	calStripInited         bool
+	order                       []string
+	hidden                      map[string]bool
+	pinnedFiles                 map[string]bool
+	pullWasReady                bool
+	loadedVaultPath             string
+	explicitConfig              bool
+	calAgenda3Day               bool
+	calAgendaInited             bool
+	calModeInited               bool
+	calStripPage                mobile.PageState
+	calStripInited              bool
 	drawerX                     ui.Point
 	lastSyncedDrawer            string
 	revealClosingKind           string
@@ -506,14 +508,17 @@ func (s *Shell) EnsureMobileDefaults() {
 // IsMobileLayout reports whether AsterLab should adapt its workspace chrome to
 // single-pane touch-friendly mobile ergonomics (narrow viewport < 680dp, mobile OS,
 // or user-toggled mobile preview in Settings).
-func (s *Shell) IsMobileLayout(c *ui.Context) bool {
+func (s *Shell) IsMobileLayout() bool {
+	c := ui.Current()
 	if s.ForceMobilePreview || runtime.GOOS == "android" || runtime.GOOS == "ios" {
 		return true
 	}
+	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	w, _ := c.Size()
 	return w > 0 && w < mobileBreakpointWidth
 }
 
+// TODO(mygo 1.0): a ui.ScrollState is made with ui.NewScrollState() and bound with .TrackScroll(state); read its X(), Y(), MaxX() and MaxY(), and scroll with state.ScrollTo(x, y) (math.MaxFloat32 is the end)
 // MobileContentScrollState returns the tracked ui.ScrollState for the currently
 // active mobile tab so upward/downward scrolling can drive floating dock auto-hide
 // and top pull-down Quick Action cleanly.
@@ -536,7 +541,8 @@ func (s *Shell) MobileContentScrollState() *ui.ScrollState {
 // MobileTopReserve returns top clearance below the floating iOS/Android Liquid Glass controls
 // (left drawer orb + right mode/more pill) when Liquid Glass is active.
 // MyGo's root already applies system status/cutout SafeArea padding via padInsets, so this excludes SafeArea.
-func (s *Shell) MobileTopReserve(c *ui.Context) float32 {
+func (s *Shell) MobileTopReserve() float32 {
+	c := ui.Current()
 	tok := theme.GetTokens(c.Theme())
 	if !tok.LiquidGlass {
 		return 0
@@ -546,7 +552,8 @@ func (s *Shell) MobileTopReserve(c *ui.Context) float32 {
 
 // MobileBottomReserve returns the bottom clearance inside the root SafeArea needed so scrolled
 // content clears the floating bottom capsule cleanly without double-counting system bottom SafeArea.
-func (s *Shell) MobileBottomReserve(c *ui.Context) float32 {
+func (s *Shell) MobileBottomReserve() float32 {
+	c := ui.Current()
 	_ = c
 	return 48 + mobileDockBottomMargin() + 8
 }
@@ -613,8 +620,9 @@ func (s *Shell) executeMobilePullAction() {
 
 // HandleMobilePullRefresh wires native OS pull-to-refresh (iOS rubber band / Android overscroll)
 // on top-level mobile scroll views to trigger the configured Quick Action.
-func (s *Shell) HandleMobilePullRefresh(c *ui.Context, el ui.Element) {
-	if s == nil || c == nil || !s.IsMobileLayout(c) {
+func (s *Shell) HandleMobilePullRefresh(el ui.Element) {
+	c := ui.Current()
+	if s == nil || c == nil || !s.IsMobileLayout() {
 		return
 	}
 	extra := s.mobileExtra()
@@ -631,27 +639,33 @@ type mobileSwipeBackShownKey struct{ id string }
 // renderMobileSwipeBackContainer wraps a full-screen mobile page in ui.Overlay with
 // native horizontal right-swipe-to-go-back physics.
 func (s *Shell) renderMobileSwipeBackContainer(
-	c *ui.Context,
+
 	key string,
 	tok theme.Tokens,
 	onBack func(),
 	content func(),
 ) {
+	c := ui.Current()
+	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	vw, _ := c.Size()
 	if vw <= 0 {
 		vw = 402
 	}
+	// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
 	offset := ui.Local(c.Root(), mobileSwipeBackKey{key}, func() ui.Point { return ui.Point{} })
 	lastShownX := ui.Local(c.Root(), mobileSwipeBackShownKey{key}, func() float32 { return 0 })
 	// Emit backdrop scrim BEFORE panel in Z-order so full-screen overlays keep full brightness.
 	scrimAlpha := float32(1) - max(0, min(1, (*lastShownX)/max(vw, 1)))
-	ui.Box(c.Key(key + "-scrim")).Absolute().Fill().PassThrough().
-		Background(tok.Scrim.Alpha(scrimAlpha)).
+	// TODO(mygo 1.0): .Background(tok.Scrim.Alpha(scrimAlpha)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+	ui.Box().Key(key+"-scrim").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Scrim.Alpha(scrimAlpha))).PassThrough(true).
 		Transition(theme.MobileOverlayFadeTransition())
 
-	panel := ui.Column(c.Key(key)).Absolute().Fill().Modal().Background(tok.Canvas).
-		Shadow(0, 8, 32, 0, tok.ShadowColor).
+	// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Shadow(tok.ShadowColor) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Shadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	panel := ui.Column().Key(key).Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas), style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 32, Spread: 0, Color: tok.ShadowColor})).Modal().
 		Transition(theme.MobilePagePushTransition())
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if onBack != nil {
 		panel.Draggable(offset, ui.DraggableOptions{
 			Axis:      ui.Horizontal,
@@ -660,8 +674,10 @@ func (s *Shell) renderMobileSwipeBackContainer(
 			Animation: theme.MotionPagePush,
 			Snap:      ui.Nearest(ui.Point{}, ui.Point{X: vw}),
 		})
+		// TODO(mygo 1.0): DragOffset is gone: .Draggable(offset, options) writes the offset, a *ui.Signal[ui.Point]
 		shownX := panel.DragOffset().X
 		*lastShownX = shownX
+		// TODO(mygo 1.0): Dragging() is gone: use .OnDragging(func(bool) { … })
 		if !panel.Dragging() && offset.X > vw*0.45 {
 			*offset = ui.Point{}
 			*lastShownX = 0
@@ -669,6 +685,8 @@ func (s *Shell) renderMobileSwipeBackContainer(
 			onBack()
 			return
 		}
+		// TODO(mygo 1.0): Dragging() is gone: use .OnDragging(func(bool) { … })
+		// TODO(mygo 1.0): .Transitioning() returns a ui.Reader[bool] in 1.0: read it with Get in a binding
 		if !panel.Dragging() && !panel.Transitioning() && offset.X != 0 {
 			*offset = ui.Point{}
 		}
@@ -676,7 +694,8 @@ func (s *Shell) renderMobileSwipeBackContainer(
 	panel.Children(content)
 }
 
-func (s *Shell) renderMobileWorkbench(c *ui.Context, tok theme.Tokens) {
+func (s *Shell) renderMobileWorkbench(tok theme.Tokens) {
+	c := ui.Current()
 	s.EnsureTabs()
 	s.EnsureMobileDefaults()
 	if ex := s.mobileExtra(); !ex.calModeInited {
@@ -686,24 +705,25 @@ func (s *Shell) renderMobileWorkbench(c *ui.Context, tok theme.Tokens) {
 		}
 	}
 	s.ensureToolbarConfigLoaded()
-	tok = s.SyncThemeLook(c)
+	tok = s.SyncThemeLook()
 	s.updateMobileScrollBehavior()
 
-	if c.Shortcut(0, ui.KeyEscape) {
+	ui.Shortcut(0, ui.KeyEscape, func() {
 		s.HandleMobileBack()
-	}
+	})
 
 	// MyGo's runtime padInsets already pads the window root for OS SafeArea bars/cutouts/IME.
 	// Only add sidebar.HeaderHeight when a desktop window is narrowed into mobile preview.
 	var topInset float32
 	if s.window != nil {
-		topInset = sidebar.HeaderHeight(c)
+		topInset = sidebar.HeaderHeight()
 	}
 	activeTab := s.ActiveTab()
 	activePane := s.findPane(s.ActivePaneID)
 	if activePane == nil {
 		activePane = s.firstLeaf(s.RootPane)
 	}
+	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	vw, _ := c.Size()
 	sheetMaxW := mobileDrawerWidthMax
 	if vw > 0 && vw*0.84 < sheetMaxW {
@@ -719,8 +739,10 @@ func (s *Shell) renderMobileWorkbench(c *ui.Context, tok theme.Tokens) {
 	}
 	extra := s.mobileExtra()
 
-	rootBox := ui.Box(c.Key("mobile-workbench-root")).Fill().Padding(topInset, 0, 0, 0)
-	c.Root().Background(tok.Canvas)
+	// TODO(mygo 1.0): .Padding(topInset) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	rootBox := ui.Box().Key("mobile-workbench-root").Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(topInset, 0, 0, 0))
+	// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	c.Root().Style(style.Background(tok.Canvas))
 	theme.PaintCanvasBackground(rootBox, tok)
 	rootBox.Children(func() {
 		extra.drawerX.Y = 0
@@ -753,7 +775,7 @@ func (s *Shell) renderMobileWorkbench(c *ui.Context, tok theme.Tokens) {
 		modalBlocking := s.MobileTabSwitcherOpen || s.MobileMenuSheetOpen || s.AnyModalOpen()
 		underlayDragging := false
 
-		drawerViewport := ui.Box(c.Key("mb-drawer-viewport")).Fill().Clip()
+		drawerViewport := ui.Box().Key("mb-drawer-viewport").Style(style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip))
 		drawerViewport.Children(func() {
 			// Layer 0 (Underlay, z=0): Left & Right drawers sit underneath the main workspace panel
 			// like Obsidian Mobile; dragging the main stage reveals them 1:1 without mounting overlays.
@@ -761,19 +783,22 @@ func (s *Shell) renderMobileWorkbench(c *ui.Context, tok theme.Tokens) {
 			showRight := s.MobileDrawer == "outline" || extra.drawerX.X < -1 || extra.revealClosingKind == "outline"
 
 			if showLeft {
-				s.renderMobileLeftUnderlay(c, tok, extra, sheetMaxW, modalBlocking, &underlayDragging)
+				s.renderMobileLeftUnderlay(tok, extra, sheetMaxW, modalBlocking, &underlayDragging)
 			}
 			if showRight && !showLeft {
-				s.renderMobileRightUnderlay(c, tok, extra, sheetMaxW, activeTab, modalBlocking, &underlayDragging)
+				s.renderMobileRightUnderlay(tok, extra, sheetMaxW, activeTab, modalBlocking, &underlayDragging)
 			}
 
 			// Layer 1 (Main Workspace Stage, z=1): ONE persistent Draggable container across open/close/drag
 			// so finger momentum and spring settle never stutter or drop frames.
-			stageWrap := ui.Box(c.Key("mb-main-stage")).Absolute().Fill().Background(tok.Canvas).Clip()
+			// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			stageWrap := ui.Box().Key("mb-main-stage").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas), style.Overflow(style.Clip))
 			theme.ApplySheetBackdropDepth(stageWrap, s.MobileMenuSheetOpen || s.MobileTabSwitcherOpen)
 			if s.MobileDrawer != "" || math.Abs(float64(extra.drawerX.X)) > 1 {
+				// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(…) in the element's Style, given a signal or a function of the state
 				stageWrap.Shadow(0, 0, 24, 0, tok.ShadowColor)
 			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if !modalBlocking {
 				dragAnim := theme.MotionDrawer
 				if underlayDragging {
@@ -812,6 +837,7 @@ func (s *Shell) renderMobileWorkbench(c *ui.Context, tok theme.Tokens) {
 					Animation: dragAnim,
 					Snap:      stageSnap,
 				})
+				// TODO(mygo 1.0): Dragging() is gone: use .OnDragging(func(bool) { … })
 				if !stageWrap.Dragging() && !underlayDragging && s.MobileDrawer == extra.lastSyncedDrawer {
 					nextDrawer := ""
 					switch {
@@ -838,94 +864,97 @@ func (s *Shell) renderMobileWorkbench(c *ui.Context, tok theme.Tokens) {
 						mygo.Haptics.Light()
 					}
 				}
+				// TODO(mygo 1.0): Dragging() is gone: use .OnDragging(func(bool) { … })
+				// TODO(mygo 1.0): .Transitioning() returns a ui.Reader[bool] in 1.0: read it with Get in a binding
 				if extra.revealClosingKind != "" && !stageWrap.Dragging() && !stageWrap.Transitioning() && math.Abs(float64(extra.drawerX.X)) <= 1 {
 					extra.revealClosingKind = ""
 				}
 			}
 
 			stageWrap.Children(func() {
-				ui.Column(c).Fill().Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 					if !tok.LiquidGlass {
-						s.renderMobileDockedTopChrome(c, tok, activeTab)
+						s.renderMobileDockedTopChrome(tok, activeTab)
 					}
 
-					stageBody := ui.Box(c.Key("mb-body-stage")).FillWidth().Grow(1).MinHeight(0)
+					stageBody := ui.Box().Key("mb-body-stage").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
 					stageBody.Children(func() {
 						// 1A. Primary Tab Content
 						if activeTab != nil {
 							switch activeTab.Kind {
 							case TabHome:
-								s.homeView(c)
+								s.homeView()
 							case TabCalendar:
-								s.calendarHomeView(c)
+								s.calendarHomeView()
 							case TabPantry, TabWorkbench:
 								if s.RenderPantryContent != nil {
-									s.RenderPantryContent(c)
+									s.RenderPantryContent()
 								} else if s.Content != nil {
-									s.Content(c)
+									s.Content()
 								}
 							default:
 								if s.RenderTabContent != nil && activePane != nil {
-									s.RenderTabContent(c, activePane, *activeTab)
+									s.RenderTabContent(activePane, *activeTab)
 								} else if s.Content != nil {
-									s.Content(c)
+									s.Content()
 								}
 							}
 						}
 
 						// 1B. Floating Obsidian iOS 26 Top Bar (Open center, left circular orb + right twin-icon pill)
 						if tok.LiquidGlass {
-							topBar := ui.Box(c.Key("mb-top-bar-static")).Absolute().Top(0).Left(0).Right(0).PassThrough()
+							topBar := ui.Box().Key("mb-top-bar-static").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0)).PassThrough(true)
 							topBar.Children(func() {
-								s.renderMobileGlassTopBar(c, tok, activeTab)
+								s.renderMobileGlassTopBar(tok, activeTab)
 							})
 						}
 
 						// 1C. Centered Compact Icon-Only Liquid Glass Bottom Capsule
-						dockStatic := ui.Box(c.Key("mb-dock-static")).Absolute().Fill().PassThrough()
+						dockStatic := ui.Box().Key("mb-dock-static").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill)).PassThrough(true)
 						dockStatic.Children(func() {
-							s.renderMobileFloatingBottomBar(c, tok, stageWrap, activePane, activeTab)
+							s.renderMobileFloatingBottomBar(tok, stageWrap, activePane, activeTab)
 						})
 					})
 				})
 
 				// Tap peeking main workspace strip to dismiss open drawer; dragging anywhere on it slides stageWrap smoothly.
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if s.MobileDrawer != "" {
-					veil := ui.ButtonBase(c.Key("mb-stage-veil")).Absolute().Fill().
-						Background(tok.Scrim.Alpha(0.14)).Label("关闭侧边栏")
-					if veil.Clicked() {
+					// TODO(mygo 1.0): .Background(tok.Scrim.Alpha(0.14)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					veil := ui.ButtonBase().Key("mb-stage-veil").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Scrim.Alpha(0.14))).Label("关闭侧边栏")
+					veil.OnClick(func() {
 						s.closeMobileDrawer(extra)
-					}
+					})
 				}
 			})
 		})
 
 		// 3. Obsidian-style Tab Switcher Card Overview
 		if s.MobileTabSwitcherOpen {
-			s.renderMobileTabSwitcherOverlay(c, tok, activePane, activeTab)
+			s.renderMobileTabSwitcherOverlay(tok, activePane, activeTab)
 		}
 
 		// 4. Obsidian iOS Ribbon Quick Options Bottom Sheet (≡ button)
-		s.renderMobileRibbonMenuSheet(c, tok)
+		s.renderMobileRibbonMenuSheet(tok)
 	})
 
-	s.renderCommandPalette(c)
-	s.renderGlobalSearchModal(c)
-	s.renderVaultDialogs(c)
-	s.renderFeedbackDialog(c)
-	s.renderWelcomeDialog(c)
-	s.renderSpotlightTour(c, tok)
+	s.renderCommandPalette()
+	s.renderGlobalSearchModal()
+	s.renderVaultDialogs()
+	s.renderFeedbackDialog()
+	s.renderWelcomeDialog()
+	s.renderSpotlightTour(tok)
 	if s.RenderOverlays != nil {
-		s.RenderOverlays(c)
+		s.RenderOverlays()
 	}
 	if s.Toasts != nil {
-		s.Toasts.Render(c, tok)
+		s.Toasts.Render(tok)
 	}
 }
 
-func (s *Shell) renderMobileGlassTopBar(c *ui.Context, tok theme.Tokens, activeTab *WorkspaceTab) {
+func (s *Shell) renderMobileGlassTopBar(tok theme.Tokens, activeTab *WorkspaceTab) {
 	// Soft atmospheric top scroll feather so scrolled headings melt gently at top edge
-	components.ScrollEdge(c, components.ScrollEdgeOptions{
+	components.ScrollEdge(components.ScrollEdgeOptions{
 		Style:      components.ScrollEdgeSoft,
 		Bottom:     false,
 		Extent:     48,
@@ -933,29 +962,37 @@ func (s *Shell) renderMobileGlassTopBar(c *ui.Context, tok theme.Tokens, activeT
 	})
 
 	// Left: Standalone 40x40 circular Liquid Glass sidebar button (matches Obsidian iOS)
-	leftOrb := ui.ButtonBase(c.Key("mb-top-sidebar")).Absolute().Top(float32(tok.Spacing4)).Left(14).
-		Size(40, 40).Radius(float32(tok.PillRadius)).Center().Label("打开实验库抽屉")
+	// TODO(mygo 1.0): .Top(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	leftOrb := ui.ButtonBase().Key("mb-top-sidebar").Style(style.Position(style.Absolute), style.Top(float32(tok.Spacing4)), style.Left(14), style.Radius(float32(tok.PillRadius)), style.Align(style.Center), style.Justify(style.Center)).Size(40, 40).Label("打开实验库抽屉")
 	theme.ApplyCapsuleGlass(leftOrb, tok, true)
 	theme.ApplyTactilePress(leftOrb)
 	leftOrb.Children(func() {
-		ui.Icon(c, lucide.PanelLeft()).Size(18, 18).TextColor(tok.Text)
+		// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Icon(lucide.PanelLeft()).Size(18, 18).Style(style.TextColor(tok.Text))
 	})
-	if leftOrb.Clicked() {
+	// TODO(mygo 1.0): this handler changes s.MobileDrawer, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+	leftOrb.OnClick(func() {
 		if s.MobileDrawer == "tree" {
 			s.MobileDrawer = ""
 		} else {
 			s.MobileDrawer = "tree"
 		}
-	}
+	})
 
 	// Right: Clean twin-icon merged Liquid Glass pill (Zero nested boxes!)
-	rightPill := ui.Row(c.Key("mb-top-right-pill")).Absolute().Top(float32(tok.Spacing4)).Right(14).
-		Height(40).Padding(0, float32(tok.Spacing8)).Radius(float32(tok.PillRadius)).AlignItems(ui.Center).Gap(2)
+	// TODO(mygo 1.0): .Top(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	rightPill := ui.Row().Key("mb-top-right-pill").Style(style.Position(style.Absolute), style.Top(float32(tok.Spacing4)), style.Right(14), style.Height(40), style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Align(style.Center), style.Gap(2))
 	theme.ApplyCapsuleGlass(rightPill, tok, false)
 	rightPill.Children(func() {
 		pillIcon := func(key string, icon *ui.SVG, label string, active bool, onClick func()) ui.Element {
-			btn := ui.ButtonBase(c.Key("mb-tr-"+key)).Size(36, 36).Radius(float32(tok.PillRadius)).Center().Label(label)
+			// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			btn := ui.ButtonBase().Key("mb-tr-"+key).Size(36, 36).Style(style.Radius(float32(tok.PillRadius)), style.Align(style.Center), style.Justify(style.Center)).Label(label)
+			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 			if btn.Hovered() {
+				// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 				btn.Background(tok.Text.Alpha(0.05))
 			}
 			theme.ApplyTactilePress(btn)
@@ -964,14 +1001,16 @@ func (s *Shell) renderMobileGlassTopBar(c *ui.Context, tok theme.Tokens, activeT
 				fg = tok.Accent
 			}
 			btn.Children(func() {
-				ui.Icon(c, icon).Size(18, 18).TextColor(fg)
+				// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Icon(icon).Size(18, 18).Style(style.TextColor(fg))
 			})
-			if btn.Clicked() {
+			btn.OnClick(func() {
 				onClick()
-			}
+			})
 			return btn
 		}
 
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if activeTab != nil && activeTab.Kind == TabFile {
 			if activeTab.Mode == ModeEdit {
 				pillIcon("mode-lab", lucide.FlaskConical(), "切换到实验模式（防误触）", false, func() {
@@ -984,15 +1023,19 @@ func (s *Shell) renderMobileGlassTopBar(c *ui.Context, tok theme.Tokens, activeT
 					s.SetActiveTabMode(ModeEdit)
 				})
 			}
-			moreB := ui.ButtonBase(c.Key("mb-tr-more")).Size(36, 36).Radius(float32(tok.PillRadius)).Center().Label("文档与更多操作")
+			// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			moreB := ui.ButtonBase().Key("mb-tr-more").Size(36, 36).Style(style.Radius(float32(tok.PillRadius)), style.Align(style.Center), style.Justify(style.Center)).Label("文档与更多操作")
+			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 			if moreB.Hovered() {
+				// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 				moreB.Background(tok.Text.Alpha(0.05))
 			}
 			theme.ApplyTactilePress(moreB)
 			moreB.Children(func() {
-				ui.Icon(c, lucide.Ellipsis()).Size(18, 18).TextColor(tok.Text)
+				// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Icon(lucide.Ellipsis()).Size(18, 18).Style(style.TextColor(tok.Text))
 			})
-			s.attachMobileDocMenu(c, moreB, activeTab)
+			s.attachMobileDocMenu(moreB, activeTab)
 		} else {
 			pillIcon("calc", lucide.Calculator(), "速算与计时器", s.MobileDrawer == "outline", func() {
 				s.RightTab = 1
@@ -1010,8 +1053,8 @@ func (s *Shell) renderMobileGlassTopBar(c *ui.Context, tok theme.Tokens, activeT
 	})
 }
 
-func (s *Shell) attachMobileDocMenu(c *ui.Context, trigger ui.Element, activeTab *WorkspaceTab) {
-	s.shellMenuButton(c, trigger, func(m *shellMenu) {
+func (s *Shell) attachMobileDocMenu(trigger ui.Element, activeTab *WorkspaceTab) {
+	s.shellMenuButton(trigger, func(m *shellMenu) {
 		if m.Item("步骤大纲与速算").Chosen() {
 			s.MobileDrawer = "outline"
 		}
@@ -1054,15 +1097,16 @@ func (s *Shell) attachMobileDocMenu(c *ui.Context, trigger ui.Element, activeTab
 	})
 }
 
-func (s *Shell) renderMobileDockedTopChrome(c *ui.Context, tok theme.Tokens, activeTab *WorkspaceTab) {
+func (s *Shell) renderMobileDockedTopChrome(tok theme.Tokens, activeTab *WorkspaceTab) {
 	title := "实验日程"
 	if activeTab != nil && activeTab.Title != "" {
 		title = activeTab.Title
 	}
-	ui.Row(c).FillWidth().Height(46).Padding(float32(tok.Spacing4), float32(tok.Spacing12)).
-		Background(tok.Surface).
-		AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-		treeBtn := components.IconButton(c, lucide.PanelLeft(), "打开实验库抽屉", components.IconButtonCompact)
+	// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Style(style.Width(style.Fill), style.Height(46), style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)), style.Background(tok.Surface), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+		treeBtn := components.IconButton(lucide.PanelLeft(), "打开实验库抽屉", components.IconButtonCompact)
 		if treeBtn.Clicked() {
 			if s.MobileDrawer == "tree" {
 				s.MobileDrawer = ""
@@ -1071,37 +1115,38 @@ func (s *Shell) renderMobileDockedTopChrome(c *ui.Context, tok theme.Tokens, act
 			}
 		}
 
-		components.Text(c, kit.MiddleTruncate(title, 24)).FontSize(float32(tok.TextBody)).Bold().
+		components.Text(kit.MiddleTruncate(title, 24)).FontSize(float32(tok.TextBody)).Bold().
 			TextColor(tok.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 
 		if activeTab != nil && activeTab.Kind == TabFile {
 			if activeTab.Mode == ModeEdit {
-				labBtn := components.IconButton(c, lucide.FlaskConical(), "切换到实验模式（防误触）", components.IconButtonCompact)
+				labBtn := components.IconButton(lucide.FlaskConical(), "切换到实验模式（防误触）", components.IconButtonCompact)
 				if labBtn.Clicked() {
 					s.MobileDockForceNav = false
 					s.SetActiveTabMode(ModeLab)
 				}
 			} else {
-				editBtn := components.IconButton(c, lucide.PenLine(), "切换到编辑态", components.IconButtonCompact)
+				editBtn := components.IconButton(lucide.PenLine(), "切换到编辑态", components.IconButtonCompact)
 				if editBtn.Clicked() {
 					s.MobileDockForceNav = false
 					s.SetActiveTabMode(ModeEdit)
 				}
 			}
-			moreBtn := components.IconButton(c, lucide.Ellipsis(), "文档与更多操作", components.IconButtonCompact)
-			s.attachMobileDocMenu(c, moreBtn, activeTab)
+			moreBtn := components.IconButton(lucide.Ellipsis(), "文档与更多操作", components.IconButtonCompact)
+			s.attachMobileDocMenu(moreBtn, activeTab)
 		} else {
-			if components.IconButton(c, lucide.Search(), "快速打开 (Ctrl+K)", components.IconButtonCompact).Clicked() {
+			if components.IconButton(lucide.Search(), "快速打开 (Ctrl+K)", components.IconButtonCompact).Clicked() {
 				s.PaletteOpen = true
 				s.PaletteCursor = 0
 			}
 		}
 	})
-	ui.Box(c).FillWidth().Height(1).Background(tok.Border)
+	// TODO(mygo 1.0): .Background(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
 }
 
-func (s *Shell) renderMobileRibbonMenuSheet(c *ui.Context, tok theme.Tokens) {
-	mobile.Sheet(c, &s.MobileMenuSheetOpen, mobile.SheetOptions{
+func (s *Shell) renderMobileRibbonMenuSheet(tok theme.Tokens) {
+	mobile.Sheet(&s.MobileMenuSheetOpen, mobile.SheetOptions{
 		Detents:    []float32{0.68, 0.90},
 		Background: &tok.Surface,
 		Label:      "功能菜单",
@@ -1167,59 +1212,71 @@ func (s *Shell) renderMobileRibbonMenuSheet(c *ui.Context, tok theme.Tokens) {
 			},
 		}
 
-		ui.Scroll(c.Key("mb-ribbon-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).FillWidth().
-				Padding(float32(tok.Spacing8), float32(tok.Spacing16), float32(tok.Spacing24), float32(tok.Spacing16)).
+		ui.ScrollView().Key("mb-ribbon-sheet-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+			// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing16), float32(tok.Spacing24), float32(tok.Spacing16))).
 				Children(func() {
-				listBorder := tok.BorderSubtle
-				if tok.Dark {
-					listBorder = tok.SpecularRim
-				}
-				ui.Column(c).FillWidth().Padding(float32(tok.Spacing4)).
-					Radius(float32(tok.PanelRadius)).Background(tok.Elevated).Border(1, listBorder).Clip().Children(func() {
-					for i, item := range items {
-						item := item
-						if i > 0 {
-							ui.Box(c).FillWidth().Height(1).Background(tok.HairlineDivider)
-						}
-						row := ui.ButtonBase(c.Key("mb-ribbon-"+item.key)).FillWidth().
-							MinHeight(float32(tok.Spacing48)).
-							Padding(float32(tok.Spacing8), float32(tok.Spacing12)).
-							Radius(tok.InnerPanelRadius(tok.Spacing4)).
-							Justify(ui.Start).Label(item.label).
-							OnClick(func() {
-								mygo.Haptics.Selection()
-								s.MobileMenuSheetOpen = false
-								item.run()
-							})
-						rowBg := ui.Transparent
-						if row.Pressed() {
-							rowBg = tok.GhostActive
-						} else if row.Hovered() {
-							rowBg = tok.GhostHover
-						}
-						row.Background(row.AnimateColor("mb-rib-bg", rowBg, theme.MotionInstant))
-						theme.ApplyTactilePress(row)
-						row.Children(func() {
-							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing12)).Children(func() {
-								kit.IconBox(c, tok, item.icon, tok.TextMuted)
-								ui.Text(c, item.label).FontSize(float32(tok.TextBody)).TextColor(tok.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-							})
-						})
+					listBorder := tok.BorderSubtle
+					if tok.Dark {
+						listBorder = tok.SpecularRim
 					}
+					// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Border(listBorder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(listBorder), style.Overflow(style.Clip)).Children(func() {
+						for i, item := range items {
+							item := item
+							if i > 0 {
+								// TODO(mygo 1.0): .Background(tok.HairlineDivider) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+							}
+							// TODO(mygo 1.0): .MinHeight(float32(tok.Spacing48)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Radius(tok.InnerPanelRadius(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							row := ui.ButtonBase().Key("mb-ribbon-"+item.key).Style(style.Width(style.Fill), style.MinHeight(float32(tok.Spacing48)), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(tok.InnerPanelRadius(tok.Spacing4)), style.Justify(style.Start)).Label(item.label).
+								OnClick(func() {
+									mygo.Haptics.Selection()
+									s.MobileMenuSheetOpen = false
+									item.run()
+								})
+							rowBg := style.Transparent
+							// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+							// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+							if row.Pressed() {
+								rowBg = tok.GhostActive
+							} else if row.Hovered() {
+								rowBg = tok.GhostHover
+							}
+							// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+							// TODO(mygo 1.0): animations keyed on an element are gone: ui.AnimateColorTo(func() style.Color { … }, a) or ui.NewAnimatedColor, made once (see docs/ui/migration.md#animation)
+							row.Background(row.AnimateColor("mb-rib-bg", rowBg, theme.MotionInstant))
+							theme.ApplyTactilePress(row)
+							row.Children(func() {
+								// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
+									kit.IconBox(tok, item.icon, tok.TextMuted)
+									// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Text(item.label).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+								})
+							})
+						}
+					})
 				})
-			})
 		})
 	})
 }
 
 func (s *Shell) renderMobileFloatingBottomBar(
-	c *ui.Context,
+
 	tok theme.Tokens,
 	stage ui.Element,
 	activePane *PaneNode,
 	activeTab *WorkspaceTab,
 ) {
+	c := ui.Current()
+	// TODO(mygo 1.0): c.SafeArea() returns a ui.Reader[ui.Insets] in 1.0: read it with Get in a binding to follow it
 	_, _, safeBottom, _ := c.SafeArea()
 	keyboardOpen := safeBottom > mobileKeyboardInsetThresh || s.MobileKeyboardOpen
 	editingBar := s.MobileEditToolbar &&
@@ -1240,14 +1297,16 @@ func (s *Shell) renderMobileFloatingBottomBar(
 	}
 	bottomMargin := mobileDockBottomMargin()
 	if hideT > 0.85 {
-		pill := ui.ButtonBase(c.Key("mb-dock-reveal")).Absolute().
-			Left(120).Right(120).Bottom(4).Height(18).Center().Label("显示导航栏")
+		pill := ui.ButtonBase().Key("mb-dock-reveal").Style(style.Position(style.Absolute), style.Left(120), style.Right(120), style.Bottom(4), style.Height(18), style.Align(style.Center), style.Justify(style.Center)).Label("显示导航栏")
 		pill.Children(func() {
-			ui.Box(c).Width(42).Height(4).Radius(float32(tok.PillRadius)).Background(tok.TextMuted.Alpha(0.45))
+			// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(tok.TextMuted.Alpha(0.45)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(style.Width(42), style.Height(4), style.Radius(float32(tok.PillRadius)), style.Background(tok.TextMuted.Alpha(0.45)))
 		})
-		if pill.Clicked() {
+		// TODO(mygo 1.0): this handler changes s.MobileDockHidden, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		pill.OnClick(func() {
 			s.MobileDockHidden = false
-		}
+		})
 	}
 
 	tabCount := 1
@@ -1257,43 +1316,54 @@ func (s *Shell) renderMobileFloatingBottomBar(
 
 	// Centered compact floating capsule positioned by platform HIG/M3 spacing above root SafeArea.
 	// Keep mounted while translated offscreen so glass pipelines are not torn down mid-scroll.
+	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	vw, _ := c.Size()
 	maxCapsuleW := float32(360)
 	if vw > 48 {
 		maxCapsuleW = vw - 32
 	}
-	ui.Row(c.Key("mb-dock-wrap")).Absolute().Left(16).Right(16).Bottom(bottomMargin).Center().PassThrough().Children(func() {
-		capsule := ui.Row(c.Key("mb-dock-capsule")).Height(48).MaxWidth(maxCapsuleW).Radius(float32(tok.PillRadius)).
-			Padding(0, float32(tok.Spacing12)).AlignItems(ui.Center).Gap(4).Clip().
-			Translate(0, hideT*78).
-			Opacity(1 - hideT*0.92)
+	// TODO(mygo 1.0): .Bottom(bottomMargin) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Bottom(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Key("mb-dock-wrap").Style(style.Position(style.Absolute), style.Left(16), style.Right(16), style.Bottom(bottomMargin), style.Align(style.Center), style.Justify(style.Center)).PassThrough(true).Children(func() {
+		// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Opacity(1 - hideT*0.92) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
+		capsule := ui.Row().Key("mb-dock-capsule").Style(style.Height(48), style.MaxWidth(maxCapsuleW), style.Radius(float32(tok.PillRadius)), style.Padding(0, float32(tok.Spacing12)), style.Align(style.Center), style.Gap(4), style.Overflow(style.Clip), style.Opacity(1-hideT*0.92)).Translate(0, hideT*78)
+
 		if hideT > 0.85 {
 			capsule.PassThrough()
 		}
 		theme.ApplyCapsuleGlass(capsule, tok, false)
 		capsule.Children(func() {
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if editingBar {
-				ui.Row(c.Key("mb-dock-edit-inner")).AlignItems(ui.Center).Gap(4).
+				// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+				ui.Row().Key("mb-dock-edit-inner").Style(style.Align(style.Center), style.Gap(4)).
 					Transition(theme.MobileDockCrossfadeTransition()).Children(func() {
-					s.renderMobileEditToolbarCapsule(c, tok, maxCapsuleW-24, activeTab)
+					s.renderMobileEditToolbarCapsule(tok, maxCapsuleW-24, activeTab)
 				})
 				return
 			}
-			ui.Row(c.Key("mb-dock-nav-inner")).AlignItems(ui.Center).Gap(4).
+			ui.Row().Key("mb-dock-nav-inner").Style(style.Align(style.Center), style.Gap(4)).
 				Transition(theme.MobileDockCrossfadeTransition()).Children(func() {
-				s.renderMobileNavDockItems(c, tok, activeTab, tabCount)
+				s.renderMobileNavDockItems(tok, activeTab, tabCount)
 			})
 		})
 	})
 }
 
-func (s *Shell) renderMobileNavDockItems(c *ui.Context, tok theme.Tokens, activeTab *WorkspaceTab, tabCount int) {
-	navBtn := func(key, label string, enabled, active bool, custom func(fg ui.Color), onClick func()) {
-		b := ui.ButtonBase(c.Key("mb-nav-"+key)).Size(40, 40).Radius(float32(tok.PillRadius)).Center().
+func (s *Shell) renderMobileNavDockItems(tok theme.Tokens, activeTab *WorkspaceTab, tabCount int) {
+	c := ui.Current()
+	navBtn := func(key, label string, enabled, active bool, custom func(fg style.Color), onClick func()) {
+		// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		b := ui.ButtonBase().Key("mb-nav-"+key).Size(40, 40).Style(style.Radius(float32(tok.PillRadius)), style.Align(style.Center), style.Justify(style.Center)).
 			Disabled(!enabled).Label(label)
+		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 		if b.Hovered() && enabled {
+			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 			b.Background(tok.Text.Alpha(0.06))
 		} else if active {
+			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 			b.Background(tok.Text.Alpha(0.07))
 		}
 		theme.ApplyTactilePress(b)
@@ -1310,24 +1380,25 @@ func (s *Shell) renderMobileNavDockItems(c *ui.Context, tok theme.Tokens, active
 		b.Children(func() {
 			custom(fg)
 		})
+		// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 		if enabled && b.Clicked() {
 			onClick()
 		}
 	}
 
 	// 1. Back (<)
-	navBtn("back", "后退", s.CanBack(), false, func(fg ui.Color) {
-		ui.Icon(c, lucide.ChevronLeft()).Size(20, 20).TextColor(fg)
+	navBtn("back", "后退", s.CanBack(), false, func(fg style.Color) {
+		ui.Icon(lucide.ChevronLeft()).Size(20, 20).Style(style.TextColor(fg))
 	}, func() { s.GoBack() })
 
 	// 2. Forward (>)
-	navBtn("fwd", "前进", s.CanForward(), false, func(fg ui.Color) {
-		ui.Icon(c, lucide.ChevronRight()).Size(20, 20).TextColor(fg)
+	navBtn("fwd", "前进", s.CanForward(), false, func(fg style.Color) {
+		ui.Icon(lucide.ChevronRight()).Size(20, 20).Style(style.TextColor(fg))
 	}, func() { s.GoForward() })
 
 	// 3. Search / Quick Switcher (🔍)
-	navBtn("search", "搜索", true, s.PaletteOpen, func(fg ui.Color) {
-		ui.Icon(c, lucide.Search()).Size(19, 19).TextColor(fg)
+	navBtn("search", "搜索", true, s.PaletteOpen, func(fg style.Color) {
+		ui.Icon(lucide.Search()).Size(19, 19).Style(style.TextColor(fg))
 	}, func() {
 		s.MobileDrawer = ""
 		s.MobileTabSwitcherOpen = false
@@ -1336,8 +1407,8 @@ func (s *Shell) renderMobileNavDockItems(c *ui.Context, tok theme.Tokens, active
 	})
 
 	// 4. New Experiment (+)
-	navBtn("new", "新建", true, false, func(fg ui.Color) {
-		ui.Icon(c, lucide.Plus()).Size(21, 21).TextColor(fg)
+	navBtn("new", "新建", true, false, func(fg style.Color) {
+		ui.Icon(lucide.Plus()).Size(21, 21).Style(style.TextColor(fg))
 	}, func() {
 		s.MobileDrawer = ""
 		s.MobileTabSwitcherOpen = false
@@ -1346,8 +1417,10 @@ func (s *Shell) renderMobileNavDockItems(c *ui.Context, tok theme.Tokens, active
 	})
 
 	// 5. Tab Counter Box ([N]) - faithful to Obsidian iOS Tab Switcher glyph!
-	navBtn("tabs", "标签", true, s.MobileTabSwitcherOpen, func(fg ui.Color) {
-		ui.Box(c).Size(20, 20).Radius(float32(tok.ControlRadius)).Border(1.6, fg).Center().Children(func() {
+	navBtn("tabs", "标签", true, s.MobileTabSwitcherOpen, func(fg style.Color) {
+		// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Box().Size(20, 20).Style(style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1.6), style.BorderColor(fg), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 			components.Text(c.Key("mb-nav-tab-count"), fmt.Sprintf("%d", tabCount)).
 				FontSize(float32(tok.TextMeta)).Bold().TextColor(fg).FontFeatures("tnum").SingleLine().
 				ContentTransition(theme.NumericRoll(false))
@@ -1358,8 +1431,8 @@ func (s *Shell) renderMobileNavDockItems(c *ui.Context, tok theme.Tokens, active
 	})
 
 	// 6. Ribbon Quick Options Sheet (≡) - matches Obsidian iOS bottom quick actions menu
-	navBtn("menu", "功能菜单", true, s.MobileMenuSheetOpen, func(fg ui.Color) {
-		ui.Icon(c, lucide.Menu()).Size(20, 20).TextColor(fg)
+	navBtn("menu", "功能菜单", true, s.MobileMenuSheetOpen, func(fg style.Color) {
+		ui.Icon(lucide.Menu()).Size(20, 20).Style(style.TextColor(fg))
 	}, func() {
 		s.MobileDrawer = ""
 		s.MobileTabSwitcherOpen = false
@@ -1367,7 +1440,7 @@ func (s *Shell) renderMobileNavDockItems(c *ui.Context, tok theme.Tokens, active
 	})
 }
 
-func (s *Shell) renderMobileEditToolbarCapsule(c *ui.Context, tok theme.Tokens, innerW float32, activeTab *WorkspaceTab) {
+func (s *Shell) renderMobileEditToolbarCapsule(tok theme.Tokens, innerW float32, activeTab *WorkspaceTab) {
 	showSwitchNav := s.IsMobileToolbarActionVisible("switch_nav")
 	scrollMaxW := innerW
 	if showSwitchNav && innerW > float32(tok.Spacing48) {
@@ -1381,28 +1454,36 @@ func (s *Shell) renderMobileEditToolbarCapsule(c *ui.Context, tok theme.Tokens, 
 			scrollMaxW = avail
 		}
 	}
-	editScroll := ui.ScrollHorizontal(c.Key("mb-edit-tb-scroll")).MaxWidth(scrollMaxW).Height(40).
-		Scrollbars(false).ScrollSnap(ui.SnapProximity)
+	editScroll := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.MaxWidth(scrollMaxW), style.Height(40)).Key("mb-edit-tb-scroll").
+		Scrollbars(false).ScrollSnap(style.SnapProximity)
+	// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
+	// TODO(mygo 1.0): a ui.ScrollState is made with ui.NewScrollState() and bound with .TrackScroll(state); read its X(), Y(), MaxX() and MaxY(), and scroll with state.ScrollTo(x, y) (math.MaxFloat32 is the end)
 	editScrollSt := ui.Local(editScroll, "mb-edit-tb-scroll-st", func() ui.ScrollState { return ui.ScrollState{} })
 	editScroll.TrackScroll(editScrollSt)
 	theme.ApplyEdgeFadeX(editScroll, tok, editScrollSt.X > 2, editScrollSt.MaxX == 0 || editScrollSt.X < editScrollSt.MaxX-2)
 	editScroll.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-			s.renderMobileEditToolbarItems(c, tok, activeTab)
+		// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+			s.renderMobileEditToolbarItems(tok, activeTab)
 		})
 	})
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if showSwitchNav {
-		ui.Box(c).Width(1).Height(float32(tok.Spacing16)).Background(tok.BorderStrong.Alpha(0.55))
-		s.renderMobileToolbarButton(c, tok, activeTab, MobileToolbarActionSpec{
+		// TODO(mygo 1.0): .Height(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Background(tok.BorderStrong.Alpha(0.55)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Box().Style(style.Width(1), style.Height(float32(tok.Spacing16)), style.Background(tok.BorderStrong.Alpha(0.55)))
+		s.renderMobileToolbarButton(tok, activeTab, MobileToolbarActionSpec{
 			ID: "switch_nav", Label: "切换底部导航栏", Icon: lucide.LayoutGrid(),
 		})
 	}
 }
 
-func (s *Shell) renderMobileToolbarButton(c *ui.Context, tok theme.Tokens, activeTab *WorkspaceTab, spec MobileToolbarActionSpec) {
-	b := ui.ButtonBase(c.Key("mb-ed-"+spec.ID)).Size(36, 36).Radius(float32(tok.PillRadius)).
-		Center().SnapAlign(ui.Start).Label(spec.Label)
+func (s *Shell) renderMobileToolbarButton(tok theme.Tokens, activeTab *WorkspaceTab, spec MobileToolbarActionSpec) {
+	// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	b := ui.ButtonBase().Key("mb-ed-"+spec.ID).Size(36, 36).Style(style.Radius(float32(tok.PillRadius)), style.Align(style.Center), style.Justify(style.Center), style.SnapAlign(style.Start)).Label(spec.Label)
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	if b.Hovered() {
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 		b.Background(tok.Text.Alpha(0.06))
 	}
 	theme.ApplyTactilePress(b)
@@ -1411,15 +1492,17 @@ func (s *Shell) renderMobileToolbarButton(c *ui.Context, tok theme.Tokens, activ
 		fg = tok.Accent
 	}
 	b.Children(func() {
-		ui.Icon(c, spec.Icon).Size(float32(tok.IconMd), float32(tok.IconMd)).TextColor(fg)
+		// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Icon(spec.Icon).Size(float32(tok.IconMd), float32(tok.IconMd)).Style(style.TextColor(fg))
 	})
-	if b.Clicked() {
+	b.OnClick(func() {
 		mygo.Haptics.Selection()
-		s.dispatchMobileToolbarAction(c, activeTab, spec)
-	}
+		s.dispatchMobileToolbarAction(activeTab, spec)
+	})
 }
 
-func (s *Shell) dispatchMobileToolbarAction(c *ui.Context, activeTab *WorkspaceTab, spec MobileToolbarActionSpec) {
+func (s *Shell) dispatchMobileToolbarAction(activeTab *WorkspaceTab, spec MobileToolbarActionSpec) {
+	c := ui.Current()
 	act := spec.DispatchAction
 	if act == "" {
 		act = spec.ID
@@ -1430,6 +1513,7 @@ func (s *Shell) dispatchMobileToolbarAction(c *ui.Context, activeTab *WorkspaceT
 		return
 	case "hide_keyboard":
 		if c != nil {
+			// TODO(mygo 1.0): .Focus() gives the focus once and returns nothing in 1.0 (called every frame, it kept it): in a view, .AutoFocus(); from a handler, el.Focus()
 			c.Root().Focus(ui.FocusOptions{PreventScroll: true})
 		}
 		if s.OnMobileDocToolbarAction != nil && activeTab != nil {
@@ -1465,10 +1549,11 @@ func (s *Shell) dispatchMobileToolbarAction(c *ui.Context, activeTab *WorkspaceT
 	}
 }
 
-func (s *Shell) renderMobileEditToolbarItems(c *ui.Context, tok theme.Tokens, activeTab *WorkspaceTab) {
+func (s *Shell) renderMobileEditToolbarItems(tok theme.Tokens, activeTab *WorkspaceTab) {
 	specs := s.MobileToolbarOrderedSpecs()
 	prevGroup := ""
 	renderedAny := false
+	// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	for _, spec := range specs {
 		if spec.ID == "switch_nav" {
 			continue
@@ -1477,9 +1562,11 @@ func (s *Shell) renderMobileEditToolbarItems(c *ui.Context, tok theme.Tokens, ac
 			continue
 		}
 		if renderedAny && prevGroup != "" && spec.Group != prevGroup {
-			ui.Box(c).Width(1).Height(float32(tok.Spacing16)).Background(tok.BorderStrong.Alpha(0.55))
+			// TODO(mygo 1.0): .Height(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(tok.BorderStrong.Alpha(0.55)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(style.Width(1), style.Height(float32(tok.Spacing16)), style.Background(tok.BorderStrong.Alpha(0.55)))
 		}
-		s.renderMobileToolbarButton(c, tok, activeTab, spec)
+		s.renderMobileToolbarButton(tok, activeTab, spec)
 		prevGroup = spec.Group
 		renderedAny = true
 	}
@@ -1499,17 +1586,18 @@ func (s *Shell) closeMobileDrawer(extra *mobileExtraState) {
 }
 
 func (s *Shell) renderMobileLeftUnderlay(
-	c *ui.Context,
+
 	tok theme.Tokens,
 	extra *mobileExtraState,
 	sheetMaxW float32,
 	modalBlocking bool,
 	underlayDragging *bool,
 ) {
+	c := ui.Current()
 	t := c.Theme()
 
-	underlay := ui.Column(c.Key("mb-underlay-left")).Absolute().Top(0).Bottom(0).Left(0).Width(sheetMaxW).
-		Background(tok.Surface).Clip()
+	// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	underlay := ui.Column().Key("mb-underlay-left").Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Left(0), style.Width(sheetMaxW), style.Background(tok.Surface), style.Overflow(style.Clip))
 	var dragX float32
 	if s.MobileDrawer == "tree" && !modalBlocking {
 		underlay.Draggable(&extra.underlayCloseDrag, ui.DraggableOptions{
@@ -1518,6 +1606,7 @@ func (s *Shell) renderMobileLeftUnderlay(
 			Rigid:     true,
 			Animation: ui.Animation{Duration: time.Millisecond},
 		})
+		// TODO(mygo 1.0): Dragging() is gone: use .OnDragging(func(bool) { … })
 		if underlay.Dragging() {
 			*underlayDragging = true
 			dragX = extra.underlayCloseDrag.X
@@ -1527,6 +1616,7 @@ func (s *Shell) renderMobileLeftUnderlay(
 			}
 			extra.drawerX.X = nextX
 		} else if extra.underlayCloseDrag.X != 0 {
+			// TODO(mygo 1.0): DragVelocity is gone: DraggableOptions' OnDragEnd gets the velocity
 			vx, _ := underlay.DragVelocity()
 			if extra.underlayCloseDrag.X < -sheetMaxW*0.25 || vx < -320 {
 				s.closeMobileDrawer(extra)
@@ -1539,33 +1629,37 @@ func (s *Shell) renderMobileLeftUnderlay(
 	}
 
 	underlay.Children(func() {
-		inner := ui.Column(c.Key("mb-underlay-left-inner")).Fill()
+		inner := ui.Column().Key("mb-underlay-left-inner").Style(style.Width(style.Fill), style.Height(style.Fill))
 		if dragX != 0 {
 			// Cancel Draggable's own visual shift so the underlay remains anchored beneath the sliding main canvas.
+			// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
 			inner.Translate(-dragX, 0)
 		}
 		inner.Children(func() {
-			ui.Row(c).FillWidth().
-				Padding(t.Space(2), t.Space(3), t.Space(2), t.Space(3)).
-				AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-				ui.Icon(c, lucide.FolderOpen()).Size(float32(tok.IconMd), float32(tok.IconMd)).TextColor(tok.Accent)
-				components.Text(c, "实验库").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
+			// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2), t.Space(3), t.Space(2), t.Space(3)), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+				// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Icon(lucide.FolderOpen()).Size(float32(tok.IconMd), float32(tok.IconMd)).Style(style.TextColor(tok.Accent))
+				components.Text("实验库").FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
+				// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 				if components.IconButton(c.Key("mb-left-close"), lucide.X(), "关闭实验库抽屉", components.IconButtonPlain).Clicked() {
 					s.closeMobileDrawer(extra)
 				}
 			})
-			ui.Box(c).FillWidth().Height(1).Background(tok.BorderSubtle)
-			ui.Box(c).FillWidth().Grow(1).MinHeight(0).Clip().
-				Padding(t.Space(1), t.Space(2), 0, t.Space(2)).Children(func() {
-				s.renderMobileFileTreeScrollBody(c, tok)
+			// TODO(mygo 1.0): .Background(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
+			// TODO(mygo 1.0): .Padding(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Overflow(style.Clip), style.Padding(t.Space(1), t.Space(2), 0, t.Space(2))).Children(func() {
+				s.renderMobileFileTreeScrollBody(tok)
 			})
-			s.renderMobileDrawerBottomIsland(c, tok, "tree")
+			s.renderMobileDrawerBottomIsland(tok, "tree")
 		})
 	})
 }
 
 func (s *Shell) renderMobileRightUnderlay(
-	c *ui.Context,
+
 	tok theme.Tokens,
 	extra *mobileExtraState,
 	sheetMaxW float32,
@@ -1573,6 +1667,7 @@ func (s *Shell) renderMobileRightUnderlay(
 	modalBlocking bool,
 	underlayDragging *bool,
 ) {
+	c := ui.Current()
 	t := c.Theme()
 	s.ensureRightDrawerDefaults()
 	ctx := s.activeDrawerContext()
@@ -1582,8 +1677,8 @@ func (s *Shell) renderMobileRightUnderlay(
 	}
 	activeSpec := specs[s.RightTab]
 
-	underlay := ui.Column(c.Key("mb-underlay-right")).Absolute().Top(0).Bottom(0).Right(0).Width(sheetMaxW).
-		Background(tok.Surface).Clip()
+	// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	underlay := ui.Column().Key("mb-underlay-right").Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Right(0), style.Width(sheetMaxW), style.Background(tok.Surface), style.Overflow(style.Clip))
 	var dragX float32
 	if s.MobileDrawer == "outline" && !modalBlocking {
 		underlay.Draggable(&extra.underlayCloseDrag, ui.DraggableOptions{
@@ -1592,6 +1687,7 @@ func (s *Shell) renderMobileRightUnderlay(
 			Rigid:     true,
 			Animation: ui.Animation{Duration: time.Millisecond},
 		})
+		// TODO(mygo 1.0): Dragging() is gone: use .OnDragging(func(bool) { … })
 		if underlay.Dragging() {
 			*underlayDragging = true
 			dragX = extra.underlayCloseDrag.X
@@ -1601,6 +1697,7 @@ func (s *Shell) renderMobileRightUnderlay(
 			}
 			extra.drawerX.X = nextX
 		} else if extra.underlayCloseDrag.X != 0 {
+			// TODO(mygo 1.0): DragVelocity is gone: DraggableOptions' OnDragEnd gets the velocity
 			vx, _ := underlay.DragVelocity()
 			if extra.underlayCloseDrag.X > sheetMaxW*0.25 || vx > 320 {
 				s.closeMobileDrawer(extra)
@@ -1613,85 +1710,96 @@ func (s *Shell) renderMobileRightUnderlay(
 	}
 
 	underlay.Children(func() {
-		inner := ui.Column(c.Key("mb-underlay-right-inner")).Fill()
+		inner := ui.Column().Key("mb-underlay-right-inner").Style(style.Width(style.Fill), style.Height(style.Fill))
 		if dragX != 0 {
+			// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
 			inner.Translate(-dragX, 0)
 		}
 		inner.Children(func() {
-			ui.Row(c).FillWidth().
-				Padding(t.Space(2), t.Space(3), t.Space(2), t.Space(3)).
-				AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-				ui.Icon(c, activeSpec.icon).Size(float32(tok.IconMd), float32(tok.IconMd)).TextColor(tok.Accent)
-				components.Text(c, activeSpec.title).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
+			// TODO(mygo 1.0): .Padding(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Gap(t.Space(2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2), t.Space(3), t.Space(2), t.Space(3)), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+				// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Icon(activeSpec.icon).Size(float32(tok.IconMd), float32(tok.IconMd)).Style(style.TextColor(tok.Accent))
+				components.Text(activeSpec.title).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
+				// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 				if components.IconButton(c.Key("mb-right-close"), lucide.X(), "关闭右侧抽屉", components.IconButtonPlain).Clicked() {
 					s.closeMobileDrawer(extra)
 				}
 			})
-			ui.Box(c).FillWidth().Height(1).Background(tok.BorderSubtle)
+			// TODO(mygo 1.0): .Background(tok.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 
 			// Content area + floating Obsidian upward panel-switcher popup anchored cleanly above the bottom pill.
-			bodyWrap := ui.Box(c.Key("mb-right-body-wrap")).FillWidth().Grow(1).MinHeight(0).Clip()
+			bodyWrap := ui.Box().Key("mb-right-body-wrap").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Overflow(style.Clip))
 			bodyWrap.Children(func() {
-				s.rightDrawerBodyOnly(c, tok)
+				s.rightDrawerBodyOnly(tok)
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if extra.rightSwitcherOpen {
-					dismiss := ui.ButtonBase(c.Key("mb-right-switcher-dismiss")).Absolute().Fill().
-						Background(tok.Scrim.Alpha(0.18)).
+					// TODO(mygo 1.0): .Background(tok.Scrim.Alpha(0.18)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+					dismiss := ui.ButtonBase().Key("mb-right-switcher-dismiss").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Scrim.Alpha(0.18))).
 						Transition(theme.MobileOverlayFadeTransition()).
 						Label("收起面板切换菜单")
-					if dismiss.Clicked() {
+					// TODO(mygo 1.0): this handler changes extra.rightSwitcherOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+					dismiss.OnClick(func() {
 						extra.rightSwitcherOpen = false
-					}
-					menuCard := ui.Column(c.Key("mb-right-switcher-menu")).Absolute().
-						Left(float32(tok.Spacing12)).Right(float32(tok.Spacing12)).
-						Bottom(float32(tok.Spacing8)).
-						Padding(float32(tok.Spacing8)).
-						Gap(float32(tok.Spacing4)).
+					})
+					// TODO(mygo 1.0): .Left(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Right(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Right(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Bottom(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Bottom(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					menuCard := ui.Column().Key("mb-right-switcher-menu").Style(style.Position(style.Absolute), style.Left(float32(tok.Spacing12)), style.Right(float32(tok.Spacing12)), style.Bottom(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing8)), style.Gap(float32(tok.Spacing4))).
 						Transition(theme.AnchoredPopoverTransition())
 					kit.ApplyElevation(menuCard, tok, kit.ElevationFloating)
 					menuCard.Children(func() {
 						for idx, sp := range specs {
 							idx, sp := idx, sp
 							selected := s.RightTab == idx
-							rowBg := ui.Transparent
+							rowBg := style.Transparent
 							fg := tok.Text
 							if selected {
 								rowBg = tok.SelectedRow
 							}
-							rowBtn := ui.ButtonBase(c.Key(fmt.Sprintf("mb-right-opt-%d-%d", ctx, idx))).
-								FillWidth().MinHeight(float32(tok.Spacing32)+float32(tok.Spacing8)).
-								Padding(float32(tok.Spacing8), float32(tok.Spacing12)).
-								Radius(tok.InnerDialogRadius(tok.Spacing8)).
-								Background(rowBg).
-								Justify(ui.Start).
+							// TODO(mygo 1.0): .MinHeight(float32(tok.Spacing32) + float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Radius(tok.InnerDialogRadius(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							rowBtn := ui.ButtonBase().Key(fmt.Sprintf("mb-right-opt-%d-%d", ctx, idx)).
+								Style(style.Width(style.Fill), style.MinHeight(float32(tok.Spacing32)+float32(tok.Spacing8)), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(tok.InnerDialogRadius(tok.Spacing8)), style.Background(rowBg), style.Justify(style.Start)).
 								Label(sp.title)
 							theme.ApplyTactilePress(rowBtn)
 							rowBtn.Children(func() {
-								ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-									ui.Icon(c, sp.icon).Size(float32(tok.IconMd), float32(tok.IconMd)).TextColor(fg)
-									components.Text(c, sp.title).FontSize(float32(tok.TextBody)).Bold().TextColor(fg).
+								// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+									// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Icon(sp.icon).Size(float32(tok.IconMd), float32(tok.IconMd)).Style(style.TextColor(fg))
+									components.Text(sp.title).FontSize(float32(tok.TextBody)).Bold().TextColor(fg).
 										SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 									if selected {
-										ui.Icon(c, lucide.Check()).Size(float32(tok.IconSm), float32(tok.IconSm)).TextColor(tok.Accent)
+										// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										ui.Icon(lucide.Check()).Size(float32(tok.IconSm), float32(tok.IconSm)).Style(style.TextColor(tok.Accent))
 									}
 								})
 							})
-							if rowBtn.Clicked() {
+							// TODO(mygo 1.0): this handler changes s.RightTab, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+							rowBtn.OnClick(func() {
 								mygo.Haptics.Selection()
 								s.RightTab = idx
 								extra.rightSwitcherOpen = false
-							}
+							})
 						}
 					})
 				}
 			})
 
-			s.renderMobileRightDrawerBottomIsland(c, tok, extra, activeSpec, activeTab)
+			s.renderMobileRightDrawerBottomIsland(tok, extra, activeSpec, activeTab)
 		})
 	})
 }
 
 func (s *Shell) renderMobileRightDrawerBottomIsland(
-	c *ui.Context,
+
 	tok theme.Tokens,
 	extra *mobileExtraState,
 	activeSpec rightDrawerTabSpec,
@@ -1710,39 +1818,44 @@ func (s *Shell) renderMobileRightDrawerBottomIsland(
 		}
 	}
 
-	ui.Column(c.Key("mb-right-drawer-island")).FillWidth().
-		Padding(float32(tok.Spacing8), float32(tok.Spacing16), float32(tok.Spacing16), float32(tok.Spacing16)).
-		Gap(float32(tok.Spacing12)).Children(func() {
-		pillBtn := ui.ButtonBase(c.Key("mb-right-mode-pill")).FillWidth().
-			Height(float32(tok.Spacing32)+float32(tok.Spacing8)).
-			Radius(float32(tok.PillRadius)).
-			Padding(0, float32(tok.Spacing16)).
-			Background(tok.Elevated).
+	// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Column().Key("mb-right-drawer-island").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing16), float32(tok.Spacing16), float32(tok.Spacing16)), style.Gap(float32(tok.Spacing12))).Children(func() {
+		// TODO(mygo 1.0): .Height(float32(tok.Spacing32) + float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		pillBtn := ui.ButtonBase().Key("mb-right-mode-pill").Style(style.Width(style.Fill), style.Height(float32(tok.Spacing32)+float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Padding(0, float32(tok.Spacing16)), style.Background(tok.Elevated)).
 			Label("切换右侧面板 " + activeSpec.title)
 		theme.ApplyTactilePress(pillBtn)
 		pillBtn.Children(func() {
-			ui.Row(c).Fill().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-				ui.Icon(c, activeSpec.icon).Size(float32(tok.IconMd), float32(tok.IconMd)).TextColor(tok.Text)
-				components.Text(c, activeSpec.title).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
-				ui.Icon(c, lucide.ChevronsUpDown()).Size(float32(tok.IconSm), float32(tok.IconSm)).TextColor(tok.TextMuted)
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Icon(activeSpec.icon).Size(float32(tok.IconMd), float32(tok.IconMd)).Style(style.TextColor(tok.Text))
+				components.Text(activeSpec.title).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
+				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Icon(lucide.ChevronsUpDown()).Size(float32(tok.IconSm), float32(tok.IconSm)).Style(style.TextColor(tok.TextMuted))
 			})
 		})
-		if pillBtn.Clicked() {
+		// TODO(mygo 1.0): this handler changes extra.rightSwitcherOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		pillBtn.OnClick(func() {
 			mygo.Haptics.Selection()
 			extra.rightSwitcherOpen = !extra.rightSwitcherOpen
-		}
+		})
 
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				components.Text(c, kit.MiddleTruncate(docTitle, 24)).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
-				components.Text(c, docMeta).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum").ContentTransition(theme.NumericRoll(false)).SingleLine().Ellipsis("…")
+		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				components.Text(kit.MiddleTruncate(docTitle, 24)).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
+				components.Text(docMeta).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum").ContentTransition(theme.NumericRoll(false)).SingleLine().Ellipsis("…")
 			})
-			s.renderMobileDrawerSyncIndicator(c, tok)
+			s.renderMobileDrawerSyncIndicator(tok)
 		})
 	})
 }
 
-func (s *Shell) renderMobileDrawerBottomIsland(c *ui.Context, tok theme.Tokens, activeMode string) {
+func (s *Shell) renderMobileDrawerBottomIsland(tok theme.Tokens, activeMode string) {
 	expCnt, tplCnt := 0, 0
 	for _, f := range s.VaultFiles {
 		if f.IsTemplate {
@@ -1755,20 +1868,22 @@ func (s *Shell) renderMobileDrawerBottomIsland(c *ui.Context, tok theme.Tokens, 
 		expCnt = len(s.Experiments)
 	}
 
-	ui.Column(c.Key("mb-drawer-island")).FillWidth().
-		Padding(float32(tok.Spacing8), float32(tok.Spacing16), float32(tok.Spacing16), float32(tok.Spacing16)).
-		Gap(float32(tok.Spacing12)).Children(func() {
+	// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Column().Key("mb-drawer-island").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing16), float32(tok.Spacing16), float32(tok.Spacing16)), style.Gap(float32(tok.Spacing12))).Children(func() {
 		// Tier 1: Quiet centered icon-only action toolbar (New, Folder, Calendar, Pantry, Collapse)
-		ui.Row(c).FillWidth().Justify(ui.SpaceEvenly).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceEvenly), style.Align(style.Center)).Children(func() {
 			miniAction := func(icon *ui.SVG, label string, onClick func()) {
-				b := ui.ButtonBase(c).Size(36, 36).Radius(float32(tok.PillRadius)).Center().Label(label)
+				// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				b := ui.ButtonBase().Size(36, 36).Style(style.Radius(float32(tok.PillRadius)), style.Align(style.Center), style.Justify(style.Center)).Label(label)
 				theme.ApplyTactilePress(b)
 				b.Children(func() {
-					ui.Icon(c, icon).Size(18, 18).TextColor(tok.Text)
+					// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Icon(icon).Size(18, 18).Style(style.TextColor(tok.Text))
 				})
-				if b.Clicked() {
+				b.OnClick(func() {
 					onClick()
-				}
+				})
 			}
 			miniAction(lucide.SquarePen(), "新建实验", func() {
 				s.MobileDrawer = ""
@@ -1803,24 +1918,31 @@ func (s *Shell) renderMobileDrawerBottomIsland(c *ui.Context, tok theme.Tokens, 
 			modeIcon = lucide.ListTree()
 			modeText = "步骤与速算"
 		}
-		pillSwitch := ui.ButtonBase(c.Key("mb-drawer-mode-pill")).FillWidth().Height(float32(tok.Spacing32)+float32(tok.Spacing8)).
-			Radius(float32(tok.PillRadius)).Padding(0, float32(tok.Spacing16)).Background(tok.Elevated).Label(modeText)
+		// TODO(mygo 1.0): .Height(float32(tok.Spacing32) + float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		pillSwitch := ui.ButtonBase().Key("mb-drawer-mode-pill").Style(style.Width(style.Fill), style.Height(float32(tok.Spacing32)+float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Padding(0, float32(tok.Spacing16)), style.Background(tok.Elevated)).Label(modeText)
 		theme.ApplyTactilePress(pillSwitch)
 		pillSwitch.Children(func() {
-			ui.Row(c).Fill().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-				ui.Icon(c, modeIcon).Size(float32(tok.IconMd), float32(tok.IconMd)).TextColor(tok.Text)
-				components.Text(c, modeText).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
-				ui.Icon(c, lucide.ChevronsUpDown()).Size(float32(tok.IconSm), float32(tok.IconSm)).TextColor(tok.TextMuted)
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Icon(modeIcon).Size(float32(tok.IconMd), float32(tok.IconMd)).Style(style.TextColor(tok.Text))
+				components.Text(modeText).FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
+				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Icon(lucide.ChevronsUpDown()).Size(float32(tok.IconSm), float32(tok.IconSm)).Style(style.TextColor(tok.TextMuted))
 			})
 		})
-		if pillSwitch.Clicked() {
+		// TODO(mygo 1.0): this handler changes extra.mobileDrawerFilterTemplates, s.MobileDrawer, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		pillSwitch.OnClick(func() {
 			mygo.Haptics.Selection()
 			if activeMode == "tree" {
 				extra.mobileDrawerFilterTemplates = !extra.mobileDrawerFilterTemplates
 			} else {
 				s.MobileDrawer = "tree"
 			}
-		}
+		})
 
 		// Tier 3: Clickable Vault Manager trigger (Vault title/stats on left) + Sync status pill + Settings Gear!
 		vaultTitle := "AsterLab"
@@ -1829,36 +1951,42 @@ func (s *Shell) renderMobileDrawerBottomIsland(c *ui.Context, tok theme.Tokens, 
 				vaultTitle = base
 			}
 		}
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-			vaultBtn := ui.ButtonBase(c.Key("mb-drawer-vault-mgr")).Grow(1).MinWidth(0).
-				Radius(float32(tok.ControlRadius)).Padding(float32(tok.Spacing4)).
-				Justify(ui.Start).Label("管理实验库 " + vaultTitle)
+		// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			vaultBtn := ui.ButtonBase().Key("mb-drawer-vault-mgr").Style(style.Grow(1), style.MinWidth(0), style.Radius(float32(tok.ControlRadius)), style.Padding(float32(tok.Spacing4)), style.Justify(style.Start)).Label("管理实验库 " + vaultTitle)
 			theme.ApplyTactilePress(vaultBtn)
 			vaultBtn.Children(func() {
-				ui.Column(c).FillWidth().Gap(2).Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-						components.Text(c, vaultTitle).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
-						ui.Icon(c, lucide.ChevronDown()).Size(float32(tok.IconSm), float32(tok.IconSm)).TextColor(tok.TextMuted)
+				ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
+					// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+						components.Text(vaultTitle).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
+						// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Icon(lucide.ChevronDown()).Size(float32(tok.IconSm), float32(tok.IconSm)).Style(style.TextColor(tok.TextMuted))
 					})
-					components.Text(c, fmt.Sprintf("%d 份实验 · %d 模板", expCnt, tplCnt)).
+					components.Text(fmt.Sprintf("%d 份实验 · %d 模板", expCnt, tplCnt)).
 						FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).FontFeatures("tnum").SingleLine()
 				})
 			})
-			if vaultBtn.Clicked() {
+			vaultBtn.OnClick(func() {
 				mygo.Haptics.Selection()
 				s.closeMobileDrawer(extra)
 				s.openVaultLauncher()
-			}
+			})
 
-			s.renderMobileDrawerSyncIndicator(c, tok)
+			s.renderMobileDrawerSyncIndicator(tok)
 
-			gearBtn := ui.ButtonBase(c.Key("mb-drawer-settings")).Size(float32(tok.Spacing32)+float32(tok.Spacing8), float32(tok.Spacing32)+float32(tok.Spacing8)).Radius(float32(tok.PillRadius)).Center().Label("打开设置")
+			// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			gearBtn := ui.ButtonBase().Key("mb-drawer-settings").Size(float32(tok.Spacing32)+float32(tok.Spacing8), float32(tok.Spacing32)+float32(tok.Spacing8)).Style(style.Radius(float32(tok.PillRadius)), style.Align(style.Center), style.Justify(style.Center)).Label("打开设置")
 			theme.ApplyCapsuleGlass(gearBtn, tok, true)
 			theme.ApplyTactilePress(gearBtn)
 			gearBtn.Children(func() {
-				ui.Icon(c, lucide.Settings()).Size(18, 18).TextColor(tok.Text)
+				// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Icon(lucide.Settings()).Size(18, 18).Style(style.TextColor(tok.Text))
 			})
-			if gearBtn.Clicked() {
+			// TODO(mygo 1.0): this handler changes s.SettingsView.Category, s.SettingsView.Query, s.VaultSettingsOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			gearBtn.OnClick(func() {
 				s.MobileDrawer = ""
 				s.SettingsView.Category = ""
 				s.SettingsView.Query = ""
@@ -1866,12 +1994,12 @@ func (s *Shell) renderMobileDrawerBottomIsland(c *ui.Context, tok theme.Tokens, 
 				extra.mobileSettingsLastOpen = false
 				extra.mobileSettingsDetail = false
 				s.VaultSettingsOpen = true
-			}
+			})
 		})
 	})
 }
 
-func (s *Shell) renderMobileDrawerSyncIndicator(c *ui.Context, tok theme.Tokens) {
+func (s *Shell) renderMobileDrawerSyncIndicator(tok theme.Tokens) {
 	dotColor := tok.TextMuted
 	bgColor := tok.Elevated
 	borderColor := tok.BorderSubtle
@@ -1911,25 +2039,28 @@ func (s *Shell) renderMobileDrawerSyncIndicator(c *ui.Context, tok theme.Tokens)
 		}
 	}
 
-	syncPill := ui.ButtonBase(c.Key("mb-drawer-sync-status")).
-		Height(float32(tok.Spacing24)).
-		Padding(0, float32(tok.Spacing8)).
-		Radius(float32(tok.ControlRadius)).
-		Background(bgColor).
-		Border(1, borderColor).
-		Shrink(0).
-		Center().
+	// TODO(mygo 1.0): .Height(float32(tok.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Background(bgColor) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Border(borderColor) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	syncPill := ui.ButtonBase().Key("mb-drawer-sync-status").
+		Style(style.Height(float32(tok.Spacing24)), style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(bgColor), style.BorderWidth(1), style.BorderColor(borderColor), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).
 		Label("同步状态 " + label)
 	theme.ApplyTactilePress(syncPill)
 	syncPill.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-			ui.Box(c).Size(float32(tok.Spacing8), float32(tok.Spacing8)).
-				Radius(float32(tok.Spacing4)).Background(dotColor).Shrink(0)
-			components.Text(c, label).FontSize(float32(tok.TextMeta)).
+		// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+			// TODO(mygo 1.0): .Radius(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(dotColor) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Size(float32(tok.Spacing8), float32(tok.Spacing8)).
+				Style(style.Radius(float32(tok.Spacing4)), style.Background(dotColor), style.NoShrink(true))
+			components.Text(label).FontSize(float32(tok.TextMeta)).
 				TextColor(textColor).SingleLine().FontFeatures("tnum")
 		})
 	})
-	if syncPill.Clicked() {
+	// TODO(mygo 1.0): this handler changes s.SettingsView.Category, s.VaultSettingsOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+	syncPill.OnClick(func() {
 		mygo.Haptics.Selection()
 		if hasConflict || !s.SyncSettings.Enabled || s.SyncState.Status == "error" || s.OnTriggerSyncNow == nil {
 			s.closeMobileDrawer(s.mobileExtra())
@@ -1938,36 +2069,42 @@ func (s *Shell) renderMobileDrawerSyncIndicator(c *ui.Context, tok theme.Tokens)
 		} else {
 			s.OnTriggerSyncNow()
 		}
-	}
+	})
 }
 
-func (s *Shell) renderMobileFileTreeScrollBody(c *ui.Context, tok theme.Tokens) {
+func (s *Shell) renderMobileFileTreeScrollBody(tok theme.Tokens) {
 	if s.folderOpen == nil {
 		s.folderOpen = map[string]bool{}
 	}
 	s.ensureToolbarConfigLoaded()
 
-	scrollArea := ui.Scroll(c).FillWidth().Grow(1).MinHeight(0)
+	scrollArea := ui.ScrollView().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
 	scrollArea.Children(func() {
-		ui.Column(c).FillWidth().Padding(float32(tok.Spacing4)).Gap(float32(tok.Spacing4)).Children(func() {
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)), style.Gap(float32(tok.Spacing4))).Children(func() {
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if s.VaultTree == nil || len(s.VaultTree.Children) == 0 {
-				ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).Gap(float32(tok.Spacing4)).Children(func() {
-					components.Text(c, "暂无实验文件").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
-					if components.Button(c, "新建实验", components.ButtonGhost).Clicked() {
+				// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Gap(float32(tok.Spacing4))).Children(func() {
+					components.Text("暂无实验文件").FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted)
+					if components.Button("新建实验", components.ButtonGhost).Clicked() {
 						s.MobileDrawer = ""
 						s.triggerVaultNewFile("")
 					}
 				})
 				return
 			}
-			ui.Column(c).FillWidth().Gap(float32(tok.Spacing4) * 0.5).Children(func() {
-				s.renderMobileTreeChildren(c, tok, s.VaultTree.Children, 0)
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+				s.renderMobileTreeChildren(tok, s.VaultTree.Children, 0)
 			})
 		})
 	})
 }
 
-func (s *Shell) renderMobileTreeChildren(c *ui.Context, tok theme.Tokens, children []*vault.TreeNode, depth int) {
+func (s *Shell) renderMobileTreeChildren(tok theme.Tokens, children []*vault.TreeNode, depth int) {
 	filterTemplates := s.mobileExtra().mobileDrawerFilterTemplates
 	var nodeHasTemplate func(n *vault.TreeNode) bool
 	nodeHasTemplate = func(n *vault.TreeNode) bool {
@@ -2002,20 +2139,22 @@ func (s *Shell) renderMobileTreeChildren(c *ui.Context, tok theme.Tokens, childr
 		}
 	}
 	for _, node := range pinnedFiles {
-		s.renderMobileTreeNode(c, tok, node, depth)
+		s.renderMobileTreeNode(tok, node, depth)
 	}
 	for _, node := range dirs {
-		s.renderMobileTreeNode(c, tok, node, depth)
+		s.renderMobileTreeNode(tok, node, depth)
 	}
 	for _, node := range otherFiles {
-		s.renderMobileTreeNode(c, tok, node, depth)
+		s.renderMobileTreeNode(tok, node, depth)
 	}
 }
 
-func (s *Shell) renderMobileTreeNode(c *ui.Context, tok theme.Tokens, node *vault.TreeNode, depth int) {
+func (s *Shell) renderMobileTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int) {
+	c := ui.Current()
 	if node == nil {
 		return
 	}
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if node.IsDir {
 		if _, seen := s.folderOpen[node.RelPath]; !seen {
 			s.folderOpen[node.RelPath] = node.Name != vault.AssetsDirName
@@ -2023,7 +2162,7 @@ func (s *Shell) renderMobileTreeNode(c *ui.Context, tok theme.Tokens, node *vaul
 		open := s.folderOpen[node.RelPath]
 		selected := s.SelectedTreePath == node.RelPath
 		if s.renamingRelPath == node.RelPath {
-			s.renderInlineTreeRename(c, tok, node.RelPath, node.Name)
+			s.renderInlineTreeRename(tok, node.RelPath, node.Name)
 			return
 		}
 		icon := lucide.Folder()
@@ -2035,26 +2174,31 @@ func (s *Shell) renderMobileTreeNode(c *ui.Context, tok theme.Tokens, node *vaul
 		} else if node.Name == vault.AssetsDirName {
 			icon = lucide.Paperclip()
 		}
-		row := ui.ButtonBase(c.Key("mb-tree-dir:"+node.RelPath)).Label(node.Name).
-			FillWidth().MinWidth(0).MinHeight(float32(tok.Spacing48)*0.85).
-			Justify(ui.Start).Radius(float32(tok.ControlRadius)).
-			Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing4)).
-			TextColor(tok.Text)
+		// TODO(mygo 1.0): .MinHeight(float32(tok.Spacing48) * 0.85) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		row := ui.ButtonBase().Key("mb-tree-dir:"+node.RelPath).Label(node.Name).
+			Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(float32(tok.Spacing48)*0.85), style.Justify(style.Start), style.Radius(float32(tok.ControlRadius)), style.Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing4)), style.TextColor(tok.Text))
 		if selected {
+			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 			row.Background(tok.SelectedRow)
 		}
 		theme.ApplyTactilePress(row)
 		row.Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-				renderTreeIndentGuides(c, tok, depth)
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+				renderTreeIndentGuides(tok, depth)
 				chev := lucide.ChevronRight()
 				if open {
 					chev = lucide.ChevronDown()
 				}
-				ui.Box(c).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Center().Shrink(0).Children(func() {
-					ui.Icon(c, chev).Size(float32(tok.IconSm), float32(tok.IconSm)).TextColor(tok.TextMuted)
+				ui.Box().Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+					// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Icon(chev).Size(float32(tok.IconSm), float32(tok.IconSm)).Style(style.TextColor(tok.TextMuted))
 				})
-				ui.Icon(c, icon).Size(float32(tok.IconMd), float32(tok.IconMd)).TextColor(tok.TextMuted)
+				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Icon(icon).Size(float32(tok.IconMd), float32(tok.IconMd)).Style(style.TextColor(tok.TextMuted))
 				dispName := node.Name
 				if node.IsSystem {
 					switch strings.ToLower(node.Name) {
@@ -2064,16 +2208,17 @@ func (s *Shell) renderMobileTreeNode(c *ui.Context, tok theme.Tokens, node *vaul
 						dispName = "图片与附件"
 					}
 				}
-				components.Text(c, dispName).FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text).
+				components.Text(dispName).FontSize(float32(tok.TextData)).Bold().TextColor(tok.Text).
 					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
 		})
-		if row.Clicked() {
+		// TODO(mygo 1.0): this handler changes s.SelectedTreePath, s.folderOpen[node.RelPath], open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		row.OnClick(func() {
 			s.SelectedTreePath = node.RelPath
 			s.folderOpen[node.RelPath] = !open
 			open = !open
-		}
-		kit.ContextMenu(c, row, func(m *kit.Menu) {
+		})
+		kit.ContextMenu(row, func(m *kit.Menu) {
 			if m.Item("在此文件夹新建实验").Chosen() {
 				s.MobileDrawer = ""
 				s.triggerVaultNewFile(node.RelPath)
@@ -2091,16 +2236,16 @@ func (s *Shell) renderMobileTreeNode(c *ui.Context, tok theme.Tokens, node *vaul
 			}
 		})
 		if open && len(node.Children) > 0 {
-			ui.Column(c.Key("mb-tree-dir-body:"+node.RelPath)).FillWidth().
-				Gap(float32(tok.Spacing4) * 0.25).Children(func() {
-				s.renderMobileTreeChildren(c, tok, node.Children, depth+1)
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4) * 0.25) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Key("mb-tree-dir-body:"+node.RelPath).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)*0.25)).Children(func() {
+				s.renderMobileTreeChildren(tok, node.Children, depth+1)
 			})
 		}
 		return
 	}
 
 	if s.renamingRelPath == node.RelPath {
-		s.renderInlineTreeRename(c, tok, node.RelPath, node.Name)
+		s.renderInlineTreeRename(tok, node.RelPath, node.Name)
 		return
 	}
 	entry := node.Entry
@@ -2160,6 +2305,7 @@ func (s *Shell) renderMobileTreeNode(c *ui.Context, tok theme.Tokens, node *vaul
 		})
 	}
 
+	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 	mobile.SwipeRow(c.Key("mb-swipe-"+node.RelPath), nil, mobile.SwipeOptions{
 		Leading:  leading,
 		Trailing: trailing,
@@ -2168,37 +2314,44 @@ func (s *Shell) renderMobileTreeNode(c *ui.Context, tok theme.Tokens, node *vaul
 		if selected {
 			rowBg = tok.SelectedRow
 		}
-		row := ui.ButtonBase(c.Key("mb-tree-file:"+node.RelPath)).Label(node.Name).
-			FillWidth().MinWidth(0).MinHeight(float32(tok.Spacing48)*0.85).
-			Justify(ui.Start).Radius(float32(tok.ControlRadius)).
-			Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing4)).
-			Background(rowBg).TextColor(tok.Text)
+		// TODO(mygo 1.0): .MinHeight(float32(tok.Spacing48) * 0.85) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Background(rowBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		row := ui.ButtonBase().Key("mb-tree-file:"+node.RelPath).Label(node.Name).
+			Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(float32(tok.Spacing48)*0.85), style.Justify(style.Start), style.Radius(float32(tok.ControlRadius)), style.Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing4)), style.Background(rowBg), style.TextColor(tok.Text))
 		theme.ApplyTactilePress(row)
 		row.Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-				renderTreeIndentGuides(c, tok, depth)
-				ui.Box(c).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Center().Shrink(0).Children(func() {
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+				renderTreeIndentGuides(tok, depth)
+				ui.Box().Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if pinned {
-						ui.Icon(c, lucide.Pin()).Size(float32(tok.IconSm), float32(tok.IconSm)).TextColor(tok.Accent)
+						// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Icon(lucide.Pin()).Size(float32(tok.IconSm), float32(tok.IconSm)).Style(style.TextColor(tok.Accent))
 					}
 				})
 				icoCol := tok.TextMuted
 				if selected {
 					icoCol = tok.Text
 				}
-				ui.Icon(c, icon).Size(float32(tok.IconMd), float32(tok.IconMd)).TextColor(icoCol)
-				nameTxt := components.Text(c, kit.MiddleTruncate(node.Name, 24)).FontSize(float32(tok.TextData)).TextColor(tok.Text).
+				// TODO(mygo 1.0): .TextColor(icoCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Icon(icon).Size(float32(tok.IconMd), float32(tok.IconMd)).Style(style.TextColor(icoCol))
+				nameTxt := components.Text(kit.MiddleTruncate(node.Name, 24)).FontSize(float32(tok.TextData)).TextColor(tok.Text).
 					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				if selected {
 					nameTxt.Bold()
 				}
 				if shortDate != "" {
-					ui.Text(c, shortDate).FontSize(float32(tok.TextMeta)).TextColor(tok.TextMuted).
-						FontFeatures("tnum").Shrink(0)
+					// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(shortDate).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true))
 				}
 			})
 		})
-		if row.Clicked() {
+		row.OnClick(func() {
 			s.SelectedTreePath = node.RelPath
 			if entry != nil && !isAsset {
 				s.OpenFileInPane(s.ActivePaneID, entry.RelPath, entry.Title, s.DefaultFileOpenMode(), false)
@@ -2206,8 +2359,8 @@ func (s *Shell) renderMobileTreeNode(c *ui.Context, tok theme.Tokens, node *vaul
 			} else if isAsset && s.OnRevealInExplorer != nil {
 				s.OnRevealInExplorer(node.RelPath)
 			}
-		}
-		kit.ContextMenu(c, row, func(m *kit.Menu) {
+		})
+		kit.ContextMenu(row, func(m *kit.Menu) {
 			if entry != nil && !isAsset {
 				if m.Item("打开").Chosen() {
 					s.OpenFileInPane(s.ActivePaneID, entry.RelPath, entry.Title, s.DefaultFileOpenMode(), false)
@@ -2235,124 +2388,138 @@ func (s *Shell) renderMobileTreeNode(c *ui.Context, tok theme.Tokens, node *vaul
 	})
 }
 
-func (s *Shell) renderMobileTabSwitcherOverlay(c *ui.Context, tok theme.Tokens, activePane *PaneNode, activeTab *WorkspaceTab) {
+func (s *Shell) renderMobileTabSwitcherOverlay(tok theme.Tokens, activePane *PaneNode, activeTab *WorkspaceTab) {
+	c := ui.Current()
 	if activePane == nil {
 		s.MobileTabSwitcherOpen = false
 		return
 	}
-	ui.Overlay(c, func() {
+	ui.Overlay(func() {
+		// TODO(mygo 1.0): c.SafeArea() returns a ui.Reader[ui.Insets] in 1.0: read it with Get in a binding to follow it
 		safeTop, safeRight, safeBottom, safeLeft := c.SafeArea()
-		overlay := ui.Column(c.Key("mb-tab-switcher")).Absolute().Fill().Modal().
-			Padding(float32(tok.Spacing16)+safeTop, float32(tok.Spacing16)+safeRight, float32(tok.Spacing16)+safeBottom, float32(tok.Spacing16)+safeLeft).
-			Gap(float32(tok.Spacing12)).
+		// TODO(mygo 1.0): .Padding(float32(tok.Spacing16) + safeTop) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+		overlay := ui.Column().Key("mb-tab-switcher").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Padding(float32(tok.Spacing16)+safeTop, float32(tok.Spacing16)+safeRight, float32(tok.Spacing16)+safeBottom, float32(tok.Spacing16)+safeLeft), style.Gap(float32(tok.Spacing12))).Modal().
 			Transition(theme.MobileTabOverviewTransition())
 		theme.ApplyPanelGlass(overlay, tok, 0.35)
 		overlay.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-			components.Text(c, fmt.Sprintf("标签页概览 (%d)", len(activePane.Tabs))).
-				FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
-			if components.Button(c, "+ 新建实验", components.ButtonGhost).Clicked() {
-				s.MobileTabSwitcherOpen = false
-				s.triggerVaultNewFile("")
-			}
-			if components.Button(c, "完成", components.ButtonPrimary).Clicked() {
-				s.MobileTabSwitcherOpen = false
-			}
-		})
-
-		ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).FillWidth().Gap(float32(tok.Spacing8)).Padding(0, 0, float32(tok.Spacing24), 0).Children(func() {
-				for idx := 0; idx < len(activePane.Tabs); idx += 2 {
-					ui.Row(c).FillWidth().Gap(float32(tok.Spacing8)).Children(func() {
-						for j := 0; j < 2; j++ {
-							pos := idx + j
-							if pos >= len(activePane.Tabs) {
-								ui.Box(c).Grow(1).MinWidth(0)
-								continue
-							}
-							t := activePane.Tabs[pos]
-							isActive := activeTab != nil && activeTab.ID == t.ID
-							cardBg := tok.Elevated
-							var borderW float32 = 1
-							cardBorder := tok.BorderSubtle
-							if tok.Dark {
-								cardBorder = tok.SpecularRim
-							}
-							if isActive {
-								cardBg = tok.SelectedRow
-								cardBorder = tok.Accent
-								borderW = 1.5
-							}
-
-							card := ui.ButtonBase(c.Key("mb-ts-"+t.ID)).Grow(1).MinWidth(0).Height(96).
-								Padding(float32(tok.Spacing12)).Radius(float32(tok.DialogRadius)).
-								Background(cardBg).Border(borderW, cardBorder).
-								Label(t.Title)
-							theme.ApplyTactilePress(card)
-							closedCard := false
-							card.Children(func() {
-								ui.Column(c).Fill().Gap(float32(tok.Spacing4)).Children(func() {
-									ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-										ico := lucide.FlaskConical()
-										switch t.Kind {
-										case TabHome:
-											ico = lucide.House()
-										case TabCalendar:
-											ico = lucide.CalendarDays()
-										case TabPantry:
-											ico = lucide.Package()
-										case TabWorkbench:
-											ico = lucide.Wrench()
-										}
-										ui.Icon(c, ico).Size(float32(tok.Spacing16), float32(tok.Spacing16)).TextColor(tok.Accent)
-										ui.Spacer(c)
-										if isActive {
-											components.Badge(c, "当前", components.BadgeOptions{Tone: components.BadgeAccent})
-										}
-										if !t.Pinned && t.Kind != TabHome && len(activePane.Tabs) > 1 {
-											xBtn := components.IconButton(c, lucide.X(), "关闭标签页", components.IconButtonCompact)
-											if xBtn.Clicked() {
-												closedCard = true
-												s.CloseTabInPane(activePane.ID, t.ID)
-											}
-										}
-									})
-									components.Text(c, firstNonEmptyStr(t.Title, "未命名")).
-										FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
-									sub := "实验日程"
-									switch t.Kind {
-									case TabHome:
-										sub = "今日议程与工作入口"
-									case TabPantry:
-										sub = "试剂耗材储藏室"
-									case TabWorkbench:
-										sub = "科研工作台与工具"
-									case TabFile:
-										modeLbl := "编辑态"
-										if t.Mode == ModeRead {
-											modeLbl = "阅读态"
-										} else if t.Mode == ModeSource {
-											modeLbl = "源码态"
-										}
-										dir := filepath.ToSlash(filepath.Dir(t.FilePath))
-										if dir == "" || dir == "." {
-											dir = "根目录"
-										}
-										sub = fmt.Sprintf("%s · %s", dir, modeLbl)
-									}
-									components.Text(c, sub).FontSize(float32(tok.TextMeta)*0.88).
-										TextColor(tok.TextMuted).SingleLine().Ellipsis("…")
-								})
-							})
-							if !closedCard && card.Clicked() {
-								s.SwitchTabInPane(activePane.ID, t.ID, true)
-								s.MobileTabSwitcherOpen = false
-							}
-						}
-					})
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				components.Text(fmt.Sprintf("标签页概览 (%d)", len(activePane.Tabs))).
+					FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text).Grow(1).MinWidth(0)
+				if components.Button("+ 新建实验", components.ButtonGhost).Clicked() {
+					s.MobileTabSwitcherOpen = false
+					s.triggerVaultNewFile("")
+				}
+				if components.Button("完成", components.ButtonPrimary).Clicked() {
+					s.MobileTabSwitcherOpen = false
 				}
 			})
+
+			ui.ScrollView().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Padding(float32(tok.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Padding(0, 0, float32(tok.Spacing24), 0)).Children(func() {
+					// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+					for idx := 0; idx < len(activePane.Tabs); idx += 2 {
+						// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+							for j := 0; j < 2; j++ {
+								pos := idx + j
+								if pos >= len(activePane.Tabs) {
+									ui.Box().Style(style.Grow(1), style.MinWidth(0))
+									continue
+								}
+								t := activePane.Tabs[pos]
+								isActive := activeTab != nil && activeTab.ID == t.ID
+								cardBg := tok.Elevated
+								var borderW float32 = 1
+								cardBorder := tok.BorderSubtle
+								if tok.Dark {
+									cardBorder = tok.SpecularRim
+								}
+								if isActive {
+									cardBg = tok.SelectedRow
+									cardBorder = tok.Accent
+									borderW = 1.5
+								}
+
+								// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .Radius(float32(tok.DialogRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .Background(cardBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .Border(cardBorder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								card := ui.ButtonBase().Key("mb-ts-"+t.ID).Style(style.Grow(1), style.MinWidth(0), style.Height(96), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.DialogRadius)), style.Background(cardBg), style.BorderWidth(borderW), style.BorderColor(cardBorder)).
+									Label(t.Title)
+								theme.ApplyTactilePress(card)
+								closedCard := false
+								card.Children(func() {
+									// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+										// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+											ico := lucide.FlaskConical()
+											switch t.Kind {
+											case TabHome:
+												ico = lucide.House()
+											case TabCalendar:
+												ico = lucide.CalendarDays()
+											case TabPantry:
+												ico = lucide.Package()
+											case TabWorkbench:
+												ico = lucide.Wrench()
+											}
+											// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+											ui.Icon(ico).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(style.TextColor(tok.Accent))
+											ui.Spacer()
+											if isActive {
+												components.Badge("当前", components.BadgeOptions{Tone: components.BadgeAccent})
+											}
+											if !t.Pinned && t.Kind != TabHome && len(activePane.Tabs) > 1 {
+												xBtn := components.IconButton(lucide.X(), "关闭标签页", components.IconButtonCompact)
+												if xBtn.Clicked() {
+													closedCard = true
+													s.CloseTabInPane(activePane.ID, t.ID)
+												}
+											}
+										})
+										components.Text(firstNonEmptyStr(t.Title, "未命名")).
+											FontSize(float32(tok.TextBody)).Bold().TextColor(tok.Text).SingleLine().Ellipsis("…")
+										sub := "实验日程"
+										switch t.Kind {
+										case TabHome:
+											sub = "今日议程与工作入口"
+										case TabPantry:
+											sub = "试剂耗材储藏室"
+										case TabWorkbench:
+											sub = "科研工作台与工具"
+										case TabFile:
+											modeLbl := "编辑态"
+											if t.Mode == ModeRead {
+												modeLbl = "阅读态"
+											} else if t.Mode == ModeSource {
+												modeLbl = "源码态"
+											}
+											dir := filepath.ToSlash(filepath.Dir(t.FilePath))
+											if dir == "" || dir == "." {
+												dir = "根目录"
+											}
+											sub = fmt.Sprintf("%s · %s", dir, modeLbl)
+										}
+										components.Text(sub).FontSize(float32(tok.TextMeta) * 0.88).
+											TextColor(tok.TextMuted).SingleLine().Ellipsis("…")
+									})
+								})
+								// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
+								if !closedCard && card.Clicked() {
+									s.SwitchTabInPane(activePane.ID, t.ID, true)
+									s.MobileTabSwitcherOpen = false
+								}
+							}
+						})
+					}
+				})
+			})
 		})
-	})
 	})
 }

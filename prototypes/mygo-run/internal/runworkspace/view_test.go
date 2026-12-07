@@ -25,9 +25,10 @@ func buildTestState() *State {
 
 func TestViewRendersRailAndPanel(t *testing.T) {
 	s := buildTestState()
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, s)
+		View(s)
 	}, 1200, 760)
 	tt.Frame()
 	if !tt.HasText("实验流程") {
@@ -55,9 +56,10 @@ func TestProcedureShowsFrozenProtocolReadOnly(t *testing.T) {
 	}
 	s := NewState(vm, Callbacks{})
 	s.Selected = "t-read"
-	render := func(c *ui.Context) {
+	render := func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, s)
+		View(s)
 	}
 	closed := ui.NewTester(render, 1360, 880)
 	closed.Frame()
@@ -86,9 +88,10 @@ func TestViewSelectsStepOnClick(t *testing.T) {
 	s := buildTestState()
 	var selectedKeys []string
 	s.Callbacks.SelectTask = func(key string) { selectedKeys = append(selectedKeys, key) }
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, s)
+		View(s)
 	}, 1200, 760)
 	tt.Frame()
 	if s.Selected == "" {
@@ -102,9 +105,10 @@ func TestViewSelectsStepOnClick(t *testing.T) {
 func TestViewNarrowStacks(t *testing.T) {
 	s := buildTestState()
 	s.Narrow = true
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, s)
+		View(s)
 	}, 900, 600)
 	tt.Frame()
 	// UX-P1, UX-LAYOUT: recording controls precede procedure and navigation at 900×600.
@@ -132,9 +136,10 @@ func TestFlowRailShowsHierarchyProgressTimepointAndCoreStatus(t *testing.T) {
 		},
 		{ID: "org", Title: "Organization", Kind: workflowtree.KindStep, Composite: true, Organizational: true, Completed: 99, Total: 99},
 	}}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, s)
+		View(s)
 	}, 1200, 760)
 	tt.Frame()
 	text := strings.Join(tt.Texts(), "\n")
@@ -163,7 +168,6 @@ func TestRecordingDirtyTracksEachTask(t *testing.T) {
 		t.Fatalf("saved task remains dirty: %+v", s.RecordingDirty)
 	}
 }
-
 
 func TestCheckTogglesCallback(t *testing.T) {
 	s := buildTestState()
@@ -198,9 +202,10 @@ func TestSaveChecksFailureShowsErrorRevertsCheckboxAndRetries(t *testing.T) {
 		}
 		return nil
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, s)
+		View(s)
 	}, 1360, 880)
 	tt.Frame()
 
@@ -249,9 +254,10 @@ func TestRunLoadErrorShowsReasonRetryAndNeverShowsLoading(t *testing.T) {
 	s.VM.Status = "error"
 	s.LoadError = "NOT_FOUND: run missing"
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, s)
+		View(s)
 	}, 1360, 880)
 	tt.Frame()
 
@@ -303,9 +309,10 @@ func TestEmptyCheckTaskOffersCompletion(t *testing.T) {
 	task := s.VM.TaskByKey["t-read"]
 	task.Checks = nil
 	s.Selected = task.TaskKey
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, s)
+		View(s)
 	}, 1360, 880)
 	tt.Frame()
 	if !tt.HasText("标记完成") {
@@ -317,9 +324,10 @@ func TestTaskWithChecksDoesNotOfferMarkComplete(t *testing.T) {
 	s := buildTestState()
 	task := s.VM.TaskByKey["t-read"]
 	s.Selected = task.TaskKey
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, s)
+		View(s)
 	}, 1360, 880)
 	tt.Frame()
 	if tt.HasText("标记完成") {
@@ -340,9 +348,10 @@ func TestMarkCompleteCallsCallbackOnce(t *testing.T) {
 		}
 		return nil
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, s)
+		View(s)
 	}, 1360, 880)
 	tt.Frame()
 	if err := tt.Click("标记完成"); err != nil {
@@ -367,9 +376,10 @@ func TestFailedCompletionShowsCauseAndRetry(t *testing.T) {
 		}
 		return nil
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, s)
+		View(s)
 	}, 1360, 880)
 	tt.Frame()
 	if err := tt.Click("标记完成"); err != nil {
@@ -394,9 +404,10 @@ func TestTaskWithMeasurementPlanDoesNotOfferMarkComplete(t *testing.T) {
 	task.Checks = nil
 	task.Modules = append(task.Modules, ModuleRef{Kind: "measurement_profile"})
 	s.Selected = task.TaskKey
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, s)
+		View(s)
 	}, 1360, 880)
 	tt.Frame()
 	if tt.HasText("标记完成") {
@@ -440,9 +451,10 @@ func TestHistoryTabListsStoredEventAndOpensBatch(t *testing.T) {
 	s := NewState(vm, Callbacks{OpenBatch: func(id string) { opened = id }})
 	s.WorkspaceTab = 1
 	s.Selected = "t-read"
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, s)
+		View(s)
 	}, 1200, 760)
 	tt.Frame()
 	if !tt.HasText("OD recorded") {
@@ -478,13 +490,14 @@ func TestStackedRunViewStartsAtRecordingAndKeepsTableFirstRow(t *testing.T) {
 		Fields: []resultgrid.Field{{Key: "od450", Label: "OD450", Unit: "AU"}},
 	}, nil)
 	kind := ViewPlate
-	s := NewState(vm, Callbacks{Recording: func(c *ui.Context, task *RunTaskViewModel) {
+	s := NewState(vm, Callbacks{Recording: func(task *RunTaskViewModel) {
 		rv := &RecordingView{Kind: kind, Grid: grid, Task: task}
-		rv.Render(c)
+		rv.Render()
 	}})
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, s)
+		View(s)
 	}, 900, 600)
 	tt.Frame()
 	header, ok := tt.Find("实验记录")
@@ -520,13 +533,14 @@ func TestReadingFieldKeepsFocusAcrossBreakpointResize(t *testing.T) {
 		RowLabels: rows, ColumnLabels: cols,
 		Fields: []resultgrid.Field{{Key: "od450", Label: "OD450", Unit: "AU"}},
 	}, nil)
-	s := NewState(vm, Callbacks{Recording: func(c *ui.Context, task *RunTaskViewModel) {
+	s := NewState(vm, Callbacks{Recording: func(task *RunTaskViewModel) {
 		rv := &RecordingView{Kind: ViewTable, Grid: grid, Task: task}
-		rv.Render(c)
+		rv.Render()
 	}})
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, s)
+		View(s)
 	}, 1360, 880)
 	tt.Frame()
 	if err := tt.Click("A1 读数"); err != nil {
@@ -556,9 +570,10 @@ func TestSelectingStepGroupReportsTaskKey(t *testing.T) {
 	vm := BuildViewModel(makeSnapshot(), makeFrozenDoc())
 	var selected string
 	s := NewState(vm, Callbacks{SelectTask: func(key string) { selected = key }})
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, s)
+		View(s)
 	}, 1200, 760)
 	tt.Frame()
 	if err := tt.Click("CCK-8 检测"); err != nil {
@@ -576,9 +591,10 @@ func TestSelectingStepGroupReportsTaskKey(t *testing.T) {
 // ≥1100: left flow chain, middle record projection, right compact properties.
 func TestWideLayoutPlacesRecordingBetweenFlowAndProperties(t *testing.T) {
 	s := buildTestState()
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, s)
+		View(s)
 	}, 1360, 880)
 	tt.Frame()
 	flow, okFlow := tt.Find("实验流程")
@@ -609,9 +625,10 @@ func TestDefaultViewHidesRawIdentifiers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := buildTestState()
 			s.Narrow = tc.narrow
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTester(func() {
+				c := ui.Current()
 				c.SetTheme(theme.LightTheme())
-				View(c, s)
+				View(s)
 			}, tc.width, tc.height)
 			tt.Frame()
 			text := strings.Join(tt.Texts(), "\n")
@@ -706,9 +723,10 @@ func TestViewRendersFrozenStepBlocksSameSourceModeRun(t *testing.T) {
 		t.Fatalf("FOVPerWellForDoc = %d, want 4", got)
 	}
 	st := NewState(vm, Callbacks{})
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, st)
+		View(st)
 	}, 1280, 820)
 	tt.Frame()
 	for _, want := range []string{"本步实验操作与记录", "4 项模块", "抑菌关键参数", "四象限抑菌圈示意图", "操作确认"} {
@@ -799,9 +817,10 @@ func TestModeRunHydratesActualsSubmitsTableAndFeedsCalculator(t *testing.T) {
 			return runs.ExecuteCommandResult{ResultJSON: `{"id":"ev-new"}`}, nil
 		},
 	})
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, st)
+		View(st)
 	}, 1280, 900)
 	tt.Frame()
 	if !tt.HasText("已按实测值换算 · S-Keep=250 ng/uL") {

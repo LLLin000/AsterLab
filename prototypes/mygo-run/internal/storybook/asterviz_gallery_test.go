@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/theme"
@@ -51,10 +52,13 @@ func TestAsterVizGalleryRendersLightDarkMobile(t *testing.T) {
 
 	t.Run("desktop_light", func(t *testing.T) {
 		tok := theme.LightTokens()
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
-			ui.Column(c).FillWidth().Padding(float32(tok.Spacing16)).Background(tok.Canvas).Children(func() {
-				sec.Render(c, tok)
+			// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing16)), s.Background(tok.Canvas)).Children(func() {
+				sec.Render(tok)
 			})
 		}, 1360, 1450)
 		tt.Frame()
@@ -67,10 +71,13 @@ func TestAsterVizGalleryRendersLightDarkMobile(t *testing.T) {
 
 	t.Run("desktop_dark", func(t *testing.T) {
 		tok := theme.DarkTokens()
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			c.SetTheme(theme.DarkTheme())
-			ui.Column(c).FillWidth().Padding(float32(tok.Spacing16)).Background(tok.Canvas).Children(func() {
-				sec.Render(c, tok)
+			// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing16)), s.Background(tok.Canvas)).Children(func() {
+				sec.Render(tok)
 			})
 		}, 1360, 1450)
 		tt.Frame()
@@ -81,10 +88,13 @@ func TestAsterVizGalleryRendersLightDarkMobile(t *testing.T) {
 
 	t.Run("mobile_light", func(t *testing.T) {
 		tok := theme.LightTokens()
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
-			ui.Column(c).FillWidth().Padding(float32(tok.Spacing8)).Background(tok.Canvas).Children(func() {
-				sec.Render(c, tok)
+			// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8)), s.Background(tok.Canvas)).Children(func() {
+				sec.Render(tok)
 			})
 		}, 402, 1650)
 		tt.Frame()
@@ -131,14 +141,17 @@ func TestExportAsterVizScreenshots(t *testing.T) {
 				tok = theme.DarkTokens()
 				th = theme.DarkTheme()
 			}
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTester(func() {
+				c := ui.Current()
 				c.SetTheme(th)
 				pad := float32(tok.Spacing16)
 				if j.w < 680 {
 					pad = float32(tok.Spacing8)
 				}
-				ui.Column(c).FillWidth().Padding(pad).Background(tok.Canvas).Children(func() {
-					sec.Render(c, tok)
+				// TODO(mygo 1.0): .Padding(pad) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Background(tok.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Column().Style(s.Width(s.Fill), s.Padding(pad), s.Background(tok.Canvas)).Children(func() {
+					sec.Render(tok)
 				})
 			}, j.w, j.h)
 			tt.Frame()

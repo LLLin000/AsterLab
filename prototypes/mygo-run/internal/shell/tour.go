@@ -3,9 +3,10 @@ package shell
 import (
 	"fmt"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/theme"
 )
@@ -97,7 +98,8 @@ func (s *Shell) syncTourRightDrawer() {
 }
 
 // renderSpotlightTour draws a calm region-highlighted overlay teaching the 5 workbench zones.
-func (s *Shell) renderSpotlightTour(c *ui.Context, tok theme.Tokens) {
+func (s *Shell) renderSpotlightTour(tok theme.Tokens) {
+	c := ui.Current()
 	if !s.TourOpen {
 		return
 	}
@@ -109,143 +111,201 @@ func (s *Shell) renderSpotlightTour(c *ui.Context, tok theme.Tokens) {
 	}
 	step := workbenchTourSteps[s.TourStep]
 
-	if s.IsMobileLayout(c) {
-		ui.Overlay(c, func() {
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+	if s.IsMobileLayout() {
+		ui.Overlay(func() {
 			t := c.Theme()
+			// TODO(mygo 1.0): c.SafeArea() returns a ui.Reader[ui.Insets] in 1.0: read it with Get in a binding to follow it
 			topSafe, rightSafe, bottomSafe, leftSafe := c.SafeArea()
-			ui.Box(c.Key("mb-spotlight-tour-scrim")).Absolute().Fill().Modal().
-				Background(tok.Text.Alpha(0.36)).
-				Padding(t.Space(4)+topSafe, t.Space(4)+rightSafe, t.Space(4)+bottomSafe, t.Space(4)+leftSafe).
-				Center().Children(func() {
-			card := ui.Column(c.Key(fmt.Sprintf("mb-tour-card-%d", s.TourStep))).
-				FillWidth().
-				Padding(float32(tok.Spacing16)).
-				Radius(float32(tok.PanelRadius)).
-				Background(tok.Surface).Border(1, tok.BorderStrong).
-				Gap(float32(tok.Spacing12))
-			card.Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-					components.Badge(c, step.Badge, components.BadgeOptions{Tone: components.BadgeAccent})
-					ui.Spacer(c)
-					if components.IconButton(c, lucide.X(), "关闭导览", components.IconButtonCompact).Clicked() {
-						s.TourOpen = false
-						s.syncTourRightDrawer()
-					}
-				})
-				ui.Text(c, step.Title).FontSize(float32(tok.TextSection)).Bold().TextColor(tok.Text)
-				ui.Text(c, step.Summary).FontSize(float32(tok.TextBody)).TextColor(tok.TextMuted)
-				if len(step.Tips) > 0 {
-					ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).
-						Radius(float32(tok.ControlRadius)).Background(tok.Elevated).
-						Gap(float32(tok.Spacing8)).Children(func() {
-						for idx, tip := range step.Tips {
-							ui.Row(c.Key(fmt.Sprintf("mb-tour-tip-%d-%d", s.TourStep, idx))).FillWidth().
-								AlignItems(ui.Start).Gap(float32(tok.Spacing8)).Children(func() {
-								ui.Box(c).Size(float32(tok.Spacing8), float32(tok.Spacing8)).Radius(float32(tok.PillRadius)).Background(tok.Accent).Margin(float32(tok.Spacing4), 0, 0, 0).Shrink(0)
-								ui.Text(c, tip).FontSize(float32(tok.TextData)).TextColor(tok.Text).Grow(1).MinWidth(0)
+			// TODO(mygo 1.0): .Background(tok.Text.Alpha(0.36)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Padding(t.Space(4) + topSafe) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Key("mb-spotlight-tour-scrim").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Text.Alpha(0.36)), style.Padding(t.Space(4)+topSafe, t.Space(4)+rightSafe, t.Space(4)+bottomSafe, t.Space(4)+leftSafe), style.Align(style.Center), style.Justify(style.Center)).Modal().
+				Children(func() {
+					// TODO(mygo 1.0): .Padding(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Border(tok.BorderStrong) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					card := ui.Column().Key(fmt.Sprintf("mb-tour-card-%d", s.TourStep)).
+						Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing16)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.BorderStrong), style.Gap(float32(tok.Spacing12)))
+					card.Children(func() {
+						// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+							components.Badge(step.Badge, components.BadgeOptions{Tone: components.BadgeAccent})
+							ui.Spacer()
+							if components.IconButton(lucide.X(), "关闭导览", components.IconButtonCompact).Clicked() {
+								s.TourOpen = false
+								s.syncTourRightDrawer()
+							}
+						})
+						// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text(step.Title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+						// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text(step.Summary).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
+						if len(step.Tips) > 0 {
+							// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.Gap(float32(tok.Spacing8))).Children(func() {
+								for idx, tip := range step.Tips {
+									// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Row().Key(fmt.Sprintf("mb-tour-tip-%d-%d", s.TourStep, idx)).Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(float32(tok.Spacing8))).Children(func() {
+										// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										// TODO(mygo 1.0): .Background(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										// TODO(mygo 1.0): .Margin(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Margin(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										ui.Box().Size(float32(tok.Spacing8), float32(tok.Spacing8)).Style(style.Radius(float32(tok.PillRadius)), style.Background(tok.Accent), style.Margin(float32(tok.Spacing4), 0, 0, 0), style.NoShrink(true))
+										// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+										ui.Text(tip).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+									})
+								}
 							})
 						}
-					})
-				}
-				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
-						for i := range workbenchTourSteps {
-							dotCol := tok.BorderStrong
-							dotW := float32(tok.Spacing8)
-							if i == s.TourStep {
-								dotCol = tok.Accent
-								dotW = float32(tok.Spacing16)
+						// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+							// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+								for i := range workbenchTourSteps {
+									dotCol := tok.BorderStrong
+									dotW := float32(tok.Spacing8)
+									if i == s.TourStep {
+										dotCol = tok.Accent
+										dotW = float32(tok.Spacing16)
+									}
+									// TODO(mygo 1.0): .Width(dotW) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .Height(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									// TODO(mygo 1.0): .Background(dotCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									ui.Box().Style(style.Width(dotW), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(dotCol))
+								}
+							})
+							ui.Spacer()
+							if s.TourStep > 0 {
+								if components.Button("上一步", components.ButtonOutline).Clicked() {
+									s.TourStep--
+									s.syncTourRightDrawer()
+								}
 							}
-							ui.Box(c).Width(dotW).Height(float32(tok.Spacing8)).Radius(float32(tok.PillRadius)).Background(dotCol)
-						}
+							if s.TourStep < len(workbenchTourSteps)-1 {
+								if components.Button("下一步", components.ButtonPrimary).Clicked() {
+									s.TourStep++
+									s.syncTourRightDrawer()
+								}
+							} else {
+								if components.Button("开始使用", components.ButtonPrimary).Clicked() {
+									s.TourOpen = false
+									s.syncTourRightDrawer()
+								}
+							}
+						})
 					})
-					ui.Spacer(c)
-					if s.TourStep > 0 {
-						if components.Button(c, "上一步", components.ButtonOutline).Clicked() {
-							s.TourStep--
-							s.syncTourRightDrawer()
-						}
-					}
-					if s.TourStep < len(workbenchTourSteps)-1 {
-						if components.Button(c, "下一步", components.ButtonPrimary).Clicked() {
-							s.TourStep++
-							s.syncTourRightDrawer()
-						}
-					} else {
-						if components.Button(c, "开始使用", components.ButtonPrimary).Clicked() {
-							s.TourOpen = false
-							s.syncTourRightDrawer()
-						}
-					}
 				})
-			})
-		})
 		})
 		return
 	}
 
 	// Full-window calm scrim overlay
-	ui.Box(c.Key("spotlight-tour-scrim")).Absolute().Fill().
-		Background(tok.Text.Alpha(0.32)).Children(func() {
+	// TODO(mygo 1.0): .Background(tok.Text.Alpha(0.32)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Box().Key("spotlight-tour-scrim").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Text.Alpha(0.32))).Children(func() {
 		// Visual spotlight frame highlighting the target region of the current step
-		hl := ui.Box(c.Key("tour-hl-"+step.Region)).Absolute().
-			Radius(float32(tok.PanelRadius)).
-			Background(tok.Accent.Alpha(0.08)).
-			Border(2, tok.Accent)
+		// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Background(tok.Accent.Alpha(0.08)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Border(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		hl := ui.Box().Key("tour-hl-"+step.Region).Style(style.Position(style.Absolute), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Accent.Alpha(0.08)), style.BorderWidth(2), style.BorderColor(tok.Accent))
 		switch step.Region {
 		case "left":
+			// TODO(mygo 1.0): .Width is an attribute now: put s.Width(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Left is an attribute now: put s.Left(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Bottom is an attribute now: put s.Bottom(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Top is an attribute now: put s.Top(…) in the element's Style, given a signal or a function of the state
 			hl.Top(8).Bottom(34).Left(8).Width(252)
 		case "top":
+			// TODO(mygo 1.0): .Height is an attribute now: put s.Height(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Right is an attribute now: put s.Right(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Left is an attribute now: put s.Left(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Top is an attribute now: put s.Top(…) in the element's Style, given a signal or a function of the state
 			hl.Top(4).Left(272).Right(14).Height(88)
 		case "center":
+			// TODO(mygo 1.0): .Right is an attribute now: put s.Right(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Left is an attribute now: put s.Left(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Bottom is an attribute now: put s.Bottom(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Top is an attribute now: put s.Top(…) in the element's Style, given a signal or a function of the state
 			hl.Top(62).Bottom(44).Left(292).Right(48)
 		case "ai":
+			// TODO(mygo 1.0): .Height is an attribute now: put s.Height(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Right is an attribute now: put s.Right(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Left is an attribute now: put s.Left(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Top is an attribute now: put s.Top(…) in the element's Style, given a signal or a function of the state
 			hl.Top(160).Left(320).Right(80).Height(110)
 		case "right":
+			// TODO(mygo 1.0): .Width is an attribute now: put s.Width(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Right is an attribute now: put s.Right(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Bottom is an attribute now: put s.Bottom(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Top is an attribute now: put s.Top(…) in the element's Style, given a signal or a function of the state
 			hl.Top(4).Bottom(4).Right(4).Width(float32(tok.Spacing48)*6.2 + 2)
 		}
 
 		// Centered floating guide card with crisp step navigation
-		cardWrap := ui.Box(c.Key("tour-card-wrap")).Absolute().Fill().Center()
+		cardWrap := ui.Box().Key("tour-card-wrap").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center))
 		cardWrap.Children(func() {
-			card := ui.Column(c.Key(fmt.Sprintf("tour-card-%d", s.TourStep))).
-				Width(float32(tok.Spacing48)*10.5).
-				Padding(float32(tok.Spacing24)).
-				Radius(float32(tok.PanelRadius)).
-				Background(tok.Surface).Border(1, tok.BorderStrong).
-				Gap(float32(tok.Spacing12))
+			// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 10.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Padding(float32(tok.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(tok.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Border(tok.BorderStrong) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			card := ui.Column().Key(fmt.Sprintf("tour-card-%d", s.TourStep)).
+				Style(style.Width(float32(tok.Spacing48)*10.5), style.Padding(float32(tok.Spacing24)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.BorderStrong), style.Gap(float32(tok.Spacing12)))
 			card.Children(func() {
 				// Top header: step badge + close
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-					components.Badge(c, step.Badge, components.BadgeOptions{Tone: components.BadgeAccent})
-					ui.Spacer(c)
-					closeBtn := components.IconButton(c, lucide.X(), "关闭导览", components.IconButtonCompact)
+				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+					components.Badge(step.Badge, components.BadgeOptions{Tone: components.BadgeAccent})
+					ui.Spacer()
+					closeBtn := components.IconButton(lucide.X(), "关闭导览", components.IconButtonCompact)
 					if closeBtn.Clicked() {
 						s.TourOpen = false
 						s.syncTourRightDrawer()
 					}
 				})
 
-				ui.Text(c, step.Title).FontSize(float32(tok.TextSection)+1).Bold().TextColor(tok.Text)
-				ui.Text(c, step.Summary).FontSize(float32(tok.TextBody)).TextColor(tok.TextMuted)
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextSection) + 1) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(step.Title).Style(style.FontSize(float32(tok.TextSection)+1), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+				// TODO(mygo 1.0): .FontSize(float32(tok.TextBody)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(step.Summary).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
 
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if len(step.Tips) > 0 {
-					ui.Column(c).FillWidth().Padding(float32(tok.Spacing12)).
-						Radius(float32(tok.ControlRadius)).Background(tok.Elevated).
-						Gap(float32(tok.Spacing8)).Children(func() {
+					// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Background(tok.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.Gap(float32(tok.Spacing8))).Children(func() {
 						for idx, tip := range step.Tips {
-							ui.Row(c.Key(fmt.Sprintf("tour-tip-%d-%d", s.TourStep, idx))).FillWidth().
-								AlignItems(ui.Start).Gap(float32(tok.Spacing8)).Children(func() {
-								ui.Box(c).Size(6, 6).Radius(float32(tok.PillRadius)).Background(tok.Accent).Margin(6, 0, 0, 0).Shrink(0)
-								ui.Text(c, tip).FontSize(float32(tok.TextData)).TextColor(tok.Text).Grow(1).MinWidth(0)
+							// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Row().Key(fmt.Sprintf("tour-tip-%d-%d", s.TourStep, idx)).Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(float32(tok.Spacing8))).Children(func() {
+								// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .Background(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Box().Size(6, 6).Style(style.Radius(float32(tok.PillRadius)), style.Background(tok.Accent), style.Margin(6, 0, 0, 0), style.NoShrink(true))
+								// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Text(tip).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 							})
 						}
 					})
 				}
 
 				// Progress dots + actions
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(float32(tok.Spacing8)).Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(float32(tok.Spacing4)).Children(func() {
+				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+					// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+						// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 						for i := range workbenchTourSteps {
 							dotCol := tok.BorderStrong
 							dotW := float32(6)
@@ -253,30 +313,32 @@ func (s *Shell) renderSpotlightTour(c *ui.Context, tok theme.Tokens) {
 								dotCol = tok.Accent
 								dotW = 18
 							}
-							ui.Box(c).Width(dotW).Height(6).Radius(float32(tok.PillRadius)).Background(dotCol)
+							// TODO(mygo 1.0): .Radius(float32(tok.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							// TODO(mygo 1.0): .Background(dotCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Box().Style(style.Width(dotW), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(dotCol))
 						}
 					})
-					ui.Spacer(c)
+					ui.Spacer()
 					if s.OnOpenUserGuide != nil {
-						if components.Button(c, "打开新手指南文档", components.ButtonGhost).Clicked() {
+						if components.Button("打开新手指南文档", components.ButtonGhost).Clicked() {
 							s.TourOpen = false
 							s.syncTourRightDrawer()
 							s.OnOpenUserGuide()
 						}
 					}
 					if s.TourStep > 0 {
-						if components.Button(c, "上一步", components.ButtonOutline).Clicked() {
+						if components.Button("上一步", components.ButtonOutline).Clicked() {
 							s.TourStep--
 							s.syncTourRightDrawer()
 						}
 					}
 					if s.TourStep < len(workbenchTourSteps)-1 {
-						if components.Button(c, "下一步", components.ButtonPrimary).Clicked() {
+						if components.Button("下一步", components.ButtonPrimary).Clicked() {
 							s.TourStep++
 							s.syncTourRightDrawer()
 						}
 					} else {
-						if components.Button(c, "开始使用", components.ButtonPrimary).Clicked() {
+						if components.Button("开始使用", components.ButtonPrimary).Clicked() {
 							s.TourOpen = false
 							s.syncTourRightDrawer()
 						}

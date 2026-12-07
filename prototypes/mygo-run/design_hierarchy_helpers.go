@@ -11,7 +11,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func designNarrow(c *ui.Context) bool {
+func designNarrow() bool {
+	c := ui.Current()
 	bounds := c.Root().LayoutBounds()
 	return bounds.W > 0 && bounds.W < 960
 }

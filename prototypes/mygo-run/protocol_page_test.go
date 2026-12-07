@@ -11,9 +11,10 @@ import (
 
 func TestProtocolNeverFallsBackToLiveDesignForSelectedRun(t *testing.T) {
 	a := &app{snap: runs.RunSnapshot{RunID: "run-1", DesignID: "design-1", DesignRevision: 3}}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		protocolPage(c, a)
+		protocolPage(a)
 	}, 900, 600)
 	tt.Frame()
 	if !tt.HasText("已选择 Run，但它的冻结设计缺失。") {
@@ -42,9 +43,10 @@ func TestProtocolFrozenDocOffersUnifiedRunRecordPDFExport(t *testing.T) {
 			{ProtocolVersionID: "pv-1", Title: "HUVEC SOP", Version: 1},
 		},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		protocolPage(c, a)
+		protocolPage(a)
 	}, 1080, 760)
 	tt.Frame()
 	for _, want := range []string{"关联方案快照 · 只读", "导出实验记录 PDF", "405nm 固化"} {

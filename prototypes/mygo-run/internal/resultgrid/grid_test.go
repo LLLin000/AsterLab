@@ -87,7 +87,7 @@ func TestBlankInvalidOverwriteAndUndo(t *testing.T) {
 }
 func TestGridUIAndScreenshot(t *testing.T) {
 	g := New(schema(), nil)
-	tt := ui.NewTester(func(c *ui.Context) { View(c, g, Options{FullWidth: true}) }, 1200, 760)
+	tt := ui.NewTester(func() { View(g, Options{FullWidth: true}) }, 1200, 760)
 	tt.Frame()
 	f, err := os.Create("resultgrid.png")
 	if err != nil {

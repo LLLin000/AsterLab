@@ -62,9 +62,10 @@ func TestGroupTableFactorMatrixRenderAndExport(t *testing.T) {
 			MobileCompact: tc.mobile,
 			OnChange:      func(string) {},
 		}
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
-			view.Render(c)
+			view.Render()
 		}, tc.w, tc.h)
 		tt.Frame()
 		texts := strings.Join(tt.Texts(), "\n")
@@ -104,9 +105,10 @@ func TestGroupTableFactorMatrixRenderAndExport(t *testing.T) {
 		t.Fatalf("Parse legacy failed: %v", err)
 	}
 	legView := &View{Doc: legDoc, Mode: ModeDesign, UnifiedLive: true, OnChange: func(string) {}}
-	ttLeg := ui.NewTester(func(c *ui.Context) {
+	ttLeg := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		legView.Render(c)
+		legView.Render()
 	}, 960, 720)
 	ttLeg.Frame()
 	legTexts := strings.Join(ttLeg.Texts(), "\n")

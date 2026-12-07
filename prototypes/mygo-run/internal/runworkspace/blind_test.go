@@ -30,9 +30,10 @@ func TestBlindToggleConsumesWorkspaceProjection(t *testing.T) {
 		got, calls = input, calls+1
 		return runs.QueryProjectionResult{ResultJSON: `{"ok":true}`}, nil
 	}
-	render := func(c *ui.Context) {
+	render := func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, s)
+		View(s)
 	}
 	before := ui.NewTester(render, 1360, 880)
 	before.Frame()
@@ -81,9 +82,10 @@ func TestBlindToggleSurfacesInvalidBasis(t *testing.T) {
 	s.Callbacks.QueryProjection = func(runs.QueryProjectionInput) (runs.QueryProjectionResult, error) {
 		return runs.QueryProjectionResult{}, errors.New("INVALID_INPUT: blinding basis missing")
 	}
-	render := func(c *ui.Context) {
+	render := func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		View(c, s)
+		View(s)
 	}
 	tt := ui.NewTester(render, 1360, 880)
 	tt.Frame()
@@ -128,9 +130,10 @@ func TestRecordingBlindMasksTableGroups(t *testing.T) {
 	grid := blindGridForTable()
 	for _, blind := range []bool{false, true} {
 		rv := &RecordingView{Kind: ViewTable, Grid: grid, Task: task, Blind: blind}
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
-			rv.Render(c)
+			rv.Render()
 		}, 1000, 700)
 		tt.Frame()
 		if !tt.HasText("A1") {

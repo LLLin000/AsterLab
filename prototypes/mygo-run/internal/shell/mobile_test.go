@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 
@@ -323,10 +324,11 @@ func TestMobileSafeAreaAndFileTreeSwipeActions(t *testing.T) {
 	s.OpenCalendarTab()
 
 	var bottomReserve float32
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		bottomReserve = s.MobileBottomReserve(c)
-		s.RenderSplitView(c)
+		bottomReserve = s.MobileBottomReserve()
+		s.RenderSplitView()
 	}, 390, 844)
 	tt.SetInsets(44, 0, 34, 0)
 	tt.Frame()
@@ -398,13 +400,14 @@ func TestMobileSafeAreaAndFileTreeSwipeActions(t *testing.T) {
 
 func TestMobileContextMenuLongPressActionSheet(t *testing.T) {
 	chosen := ""
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		card := ui.Box(c.Key("mobile-ctx-target")).FillWidth().Height(80).Padding(16)
+		card := ui.Box().Key("mobile-ctx-target").Style(style.Width(style.Fill), style.Height(80), style.Padding(16))
 		card.Children(func() {
-			ui.Text(c, "长按测试卡片")
+			ui.Text("长按测试卡片")
 		})
-		kit.ContextMenu(c, card, func(m *kit.Menu) {
+		kit.ContextMenu(card, func(m *kit.Menu) {
 			if m.Item("复制实验").Chosen() {
 				chosen = "copy"
 			}
@@ -468,4 +471,3 @@ func TestMobileDefaultFileOpenModeLab(t *testing.T) {
 		t.Fatal("expected MobileMenuSheetOpen to be false after HandleMobileBack")
 	}
 }
-

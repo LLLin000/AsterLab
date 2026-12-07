@@ -64,9 +64,10 @@ func TestUnifiedLiveRenderSmokeEditAndReadModes(t *testing.T) {
 			OnRemoveStepBlock: func(string, string) {
 			},
 		}
-		_ = ui.NewTester(func(c *ui.Context) {
+		_ = ui.NewTester(func() {
+			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
-			view.Render(c)
+			view.Render()
 		}, 960, 720)
 	}
 }

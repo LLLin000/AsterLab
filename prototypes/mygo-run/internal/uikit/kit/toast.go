@@ -4,9 +4,10 @@ import (
 	"fmt"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/theme"
 )
@@ -135,7 +136,8 @@ func (q *ToastQueue) Items() []Toast {
 }
 
 // Render paints up to 3 active toasts stacked at the bottom-right corner without blocking background input.
-func (q *ToastQueue) Render(c *ui.Context, tok theme.Tokens) {
+func (q *ToastQueue) Render(tok theme.Tokens) {
+	c := ui.Current()
 	if q == nil || c == nil {
 		return
 	}
@@ -148,11 +150,14 @@ func (q *ToastQueue) Render(c *ui.Context, tok theme.Tokens) {
 	if len(visible) > 3 {
 		visible = visible[len(visible)-3:]
 	}
-	stack := ui.Column(c.Key("kit-toast-stack")).
-		Absolute().Bottom(float32(tok.Spacing24)).Right(float32(tok.Spacing24)).
-		Width(float32(tok.Spacing48) * 7.6).
-		Gap(float32(tok.Spacing8))
+	// TODO(mygo 1.0): .Bottom(float32(tok.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Bottom(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Right(float32(tok.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Right(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 7.6) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	stack := ui.Column().Key("kit-toast-stack").
+		Style(s.Position(s.Absolute), s.Bottom(float32(tok.Spacing24)), s.Right(float32(tok.Spacing24)), s.Width(float32(tok.Spacing48)*7.6), s.Gap(float32(tok.Spacing8)))
 	stack.Children(func() {
+		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, it := range visible {
 			it := it
 			fg, icon := tok.Accent, lucide.Info()
@@ -164,8 +169,9 @@ func (q *ToastQueue) Render(c *ui.Context, tok theme.Tokens) {
 			case ToastDanger:
 				fg, icon = tok.Danger, lucide.CircleAlert()
 			}
-			card := ui.Column(c.Key("toast-" + it.ID)).
-				FillWidth().
+			// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+			card := ui.Column().Key("toast-" + it.ID).
+				Style(s.Width(s.Fill)).
 				Transition(theme.AnchoredPopoverTransition())
 			ApplyElevation(card, tok, ElevationFloating)
 			if !tok.Dark && tok.SpecularRim.A > 0 {
@@ -173,7 +179,7 @@ func (q *ToastQueue) Render(c *ui.Context, tok theme.Tokens) {
 				rad := float32(tok.PanelRadius)
 				card.DrawOver(func(p *ui.Painter, r ui.Rect) {
 					if r.W > 4 && r.H > 4 {
-						p.Stroke(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, rim, theme.ConcentricRadius(rad, 1), 1)
+						p.Border(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, rim, 1, theme.ConcentricRadius(rad, 1))
 					}
 				})
 			}
@@ -186,19 +192,22 @@ func (q *ToastQueue) Render(c *ui.Context, tok theme.Tokens) {
 				elapsedPct = 1
 			}
 			card.Children(func() {
-				ui.Column(c).FillWidth().Radius(float32(tok.PanelRadius)).Clip().Children(func() {
-					ui.Row(c).FillWidth().
-						Padding(float32(tok.Spacing8), float32(tok.Spacing12)).
-						AlignItems(ui.Center).
-						Gap(float32(tok.Spacing8)).Children(func() {
-						ui.Icon(c, icon).Size(float32(tok.IconSm), float32(tok.IconSm)).TextColor(fg).Shrink(0)
-						ui.Text(c, it.Message).FontSize(float32(tok.TextData)).TextColor(tok.Text).Grow(1).MinWidth(0)
+				// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Column().Style(s.Width(s.Fill), s.Radius(float32(tok.PanelRadius)), s.Overflow(s.Clip)).Children(func() {
+					// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+						// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Icon(icon).Size(float32(tok.IconSm), float32(tok.IconSm)).Style(s.TextColor(fg), s.NoShrink(true))
+						// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text(it.Message).Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0))
 						if it.OnUndo != nil {
 							lbl := it.UndoLabel
 							if lbl == "" {
 								lbl = "撤销"
 							}
-							undoBtn := components.Button(c, lbl, components.ButtonSecondary).Radius(innerRad)
+							undoBtn := components.Button(lbl, components.ButtonSecondary).Radius(innerRad)
 							if undoBtn.Clicked() {
 								fn := it.OnUndo
 								id := it.ID
@@ -206,14 +215,16 @@ func (q *ToastQueue) Render(c *ui.Context, tok theme.Tokens) {
 								fn()
 							}
 						}
-						closeBtn := components.IconButton(c, lucide.X(), "关闭提示", components.IconButtonCompact).Radius(innerRad)
+						closeBtn := components.IconButton(lucide.X(), "关闭提示", components.IconButtonCompact).Radius(innerRad)
 						if closeBtn.Clicked() {
 							q.Dismiss(it.ID)
 						}
 					})
-					ui.Box(c).FillWidth().Height(2).Background(tok.HairlineDivider).Children(func() {
-						ui.Box(c.Key("toast-prog-"+it.ID)).Fill().
-							Background(fg).
+					// TODO(mygo 1.0): .Background(tok.HairlineDivider) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Box().Style(s.Width(s.Fill), s.Height(2), s.Background(tok.HairlineDivider)).Children(func() {
+						// TODO(mygo 1.0): .Background(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): ClipInset is an attribute now: s.ClipInset(s.Inset{…, Percent: true})
+						ui.Box().Key("toast-prog-"+it.ID).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(fg)).
 							ClipInsetPercent(0, elapsedPct*100, 0, 0, 0)
 					})
 				})

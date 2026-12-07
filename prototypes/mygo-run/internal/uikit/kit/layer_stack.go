@@ -63,10 +63,12 @@ func (s *LayerStack) DismissTop() bool {
 }
 
 // HandleEscape dismisses the topmost open overlay when Escape is pressed and returns true if consumed.
-func (s *LayerStack) HandleEscape(c *ui.Context) bool {
+func (s *LayerStack) HandleEscape() bool {
+	c := ui.Current()
 	if s == nil || len(s.entries) == 0 || c == nil {
 		return false
 	}
+	// TODO(mygo 1.0): c.Shortcut is gone: use ui.Shortcut(mods, key, func() { … })
 	if !c.Shortcut(0, ui.KeyEscape) {
 		return false
 	}

@@ -16,13 +16,13 @@ func historyProjFixture() record.Projection {
 		RunID: "run-cck8",
 		Parameters: []record.ParamCompare{
 			{
-				ScopeID:  "root/read",
-				Slot:     "od450",
-				Label:    new("OD450"),
-				Unit:     new("AU"),
-				Planned:  json.RawMessage(`0.82`),
-				Actual:   []record.ActualParam{{Value: json.RawMessage(`0.82`), Unit: new("AU"), EventID: "e1"}},
-				Status:   "matches",
+				ScopeID: "root/read",
+				Slot:    "od450",
+				Label:   new("OD450"),
+				Unit:    new("AU"),
+				Planned: json.RawMessage(`0.82`),
+				Actual:  []record.ActualParam{{Value: json.RawMessage(`0.82`), Unit: new("AU"), EventID: "e1"}},
+				Status:  "matches",
 			},
 		},
 		Images: record.ImageMatrix{
@@ -131,9 +131,10 @@ func TestHistoryTabRendersSharedProjection(t *testing.T) {
 	})
 	s.Selected = "t-read"
 	task := vm.TaskByKey["t-read"]
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		historyTab(c, s, c.Theme(), theme.GetTokens(c.Theme()), task)
+		historyTab(s, c.Theme(), theme.GetTokens(c.Theme()), task)
 	}, 1000, 700)
 	tt.Frame()
 	for _, want := range []string{"计划 vs 实际", "采图对账", "细胞接种", "CCK-8 检测", "计划 0.82 → 实际 0.82"} {

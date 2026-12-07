@@ -24,13 +24,14 @@ func TestStandaloneStorybookRendersAllSections(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := newStorybookApp(tc.mobile, tc.dark, "")
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTester(func() {
+				c := ui.Current()
 				if tc.dark {
 					c.SetTheme(theme.DarkTheme())
 				} else {
 					c.SetTheme(theme.LightTheme())
 				}
-				app.View(c)
+				app.View()
 			}, tc.w, tc.h)
 			tt.Frame()
 			if !tt.HasText("AsterLab 统一 UI 组件画廊") {
@@ -86,9 +87,10 @@ func TestExportStorybookScreenshotsWhenRequested(t *testing.T) {
 	// 1. Desktop Light 1360x880 (Section 1 + full overview)
 	{
 		app := newStorybookApp(false, false, "")
-		tt := ui.NewTesterWith(func(c *ui.Context) {
+		tt := ui.NewTesterWith(func() {
+			c := ui.Current()
 			c.SetTheme(theme.LightTheme())
-			app.View(c)
+			app.View()
 		}, 1360, 880, ui.TesterOptions{Dark: false})
 		tt.Frame()
 		tt.Advance(250 * time.Millisecond)
@@ -99,9 +101,10 @@ func TestExportStorybookScreenshotsWhenRequested(t *testing.T) {
 	// 2. Desktop Dark 1360x880 (focused on darkroom-contact-sheet so contact sheet + elevation are crisp)
 	{
 		app := newStorybookApp(false, true, "darkroom-contact-sheet")
-		tt := ui.NewTesterWith(func(c *ui.Context) {
+		tt := ui.NewTesterWith(func() {
+			c := ui.Current()
 			c.SetTheme(theme.DarkTheme())
-			app.View(c)
+			app.View()
 		}, 1360, 880, ui.TesterOptions{Dark: true})
 		tt.Frame()
 		tt.Advance(250 * time.Millisecond)
@@ -112,9 +115,10 @@ func TestExportStorybookScreenshotsWhenRequested(t *testing.T) {
 	// 3. Mobile Dark 402x874 (3-col Contact Sheet + responsive header)
 	{
 		app := newStorybookApp(false, true, "darkroom-contact-sheet")
-		tt := ui.NewTesterWith(func(c *ui.Context) {
+		tt := ui.NewTesterWith(func() {
+			c := ui.Current()
 			c.SetTheme(theme.DarkTheme())
-			app.View(c)
+			app.View()
 		}, 402, 874, ui.TesterOptions{Dark: true})
 		tt.Frame()
 		tt.Advance(250 * time.Millisecond)

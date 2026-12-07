@@ -285,8 +285,8 @@ func TestQA4_VisualRegression_MultiThemeAndViewportMatrix(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.setup()
 			fname := tc.name + ".png"
-			renderVisualPNGSteps(t, outDir, fname, tc.w, tc.h, tc.dark, func(c *ui.Context) {
-				sh.RenderSplitView(c)
+			renderVisualPNGSteps(t, outDir, fname, tc.w, tc.h, tc.dark, func() {
+				sh.RenderSplitView()
 			}, func(st *ui.Tester) {
 				st.Frame()
 				for _, want := range tc.wantTexts {

@@ -55,7 +55,7 @@ func TestPlate12InstanceRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tester := ui.NewTester(func(c *ui.Context) { View(c, inst) }, 240, 180)
+	tester := ui.NewTester(func() { View(inst) }, 240, 180)
 	tester.Frame()
 	if !tester.HasText("Plate 3x4 selected=1") || !tester.HasText("C4") {
 		t.Fatalf("12-well block not rendered: %q", tester.Texts())
@@ -193,6 +193,6 @@ type galleryApp struct {
 	insts []Instance
 }
 
-func (g *galleryApp) view(c *ui.Context) {
-	Gallery(c, g.insts)
+func (g *galleryApp) view() {
+	Gallery(g.insts)
 }

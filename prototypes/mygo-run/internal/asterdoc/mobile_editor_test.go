@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -185,8 +186,8 @@ func TestMobileBlockMoveAndFoldActions(t *testing.T) {
 	}
 
 	// Render frame with collapsed heading step and verify module summary chips appear while body is hidden
-	tester := ui.NewTester(func(c *ui.Context) {
-		v.Render(c)
+	tester := ui.NewTester(func() {
+		v.Render()
 	}, 390, 844)
 	tester.Frame()
 	if !tester.HasText("参数") || !tester.HasText("Timer") || tester.HasText("参数一") {
@@ -252,8 +253,8 @@ func TestMobileFootnoteBottomSheetLifecycle(t *testing.T) {
 	}
 
 	// Render keyboard-docked footnote composer card above soft keyboard inset (336dp)
-	tester := ui.NewTester(func(c *ui.Context) {
-		v.Render(c)
+	tester := ui.NewTester(func() {
+		v.Render()
 	}, 390, 844)
 	tester.SetInsets(59, 0, 336, 0)
 	settleMobileTester(tester)
@@ -321,8 +322,8 @@ func TestMobileFootnoteBottomSheetLifecycle(t *testing.T) {
 		UnifiedLive:   true,
 		MobileCompact: true,
 	}
-	labTester := ui.NewTester(func(c *ui.Context) {
-		labView.Render(c)
+	labTester := ui.NewTester(func() {
+		labView.Render()
 	}, 390, 844)
 	settleMobileTester(labTester)
 	// Simulate tap onto first line of prose
@@ -331,7 +332,7 @@ func TestMobileFootnoteBottomSheetLifecycle(t *testing.T) {
 	settleMobileTester(labTester)
 	for _, ent := range labView.liveEditors {
 		if ent != nil && ent.state != nil && ent.state.ReadOnly && ent.state.Theme != nil {
-			if ent.state.Theme.Cursor != ui.Transparent {
+			if ent.state.Theme.Cursor != s.Transparent {
 				t.Fatalf("expected transparent cursor in read-only ModeLab prose")
 			}
 		}
@@ -397,8 +398,8 @@ func TestMobilePickerSheetsAndTouchHeights(t *testing.T) {
 		t.Fatalf("ActiveMobileSheetKind = %q, want slash", v.ActiveMobileSheetKind())
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		v.Render(c)
+	tester := ui.NewTester(func() {
+		v.Render()
 	}, 390, 844)
 	settleMobileTester(tester)
 
@@ -475,8 +476,8 @@ func TestMobileNLStructuringBottomSheet(t *testing.T) {
 		t.Fatalf("ActiveMobileSheetKind = %q, want nl", v.ActiveMobileSheetKind())
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		v.Render(c)
+	tester := ui.NewTester(func() {
+		v.Render()
 	}, 390, 844)
 	settleMobileTester(tester)
 	if !tester.HasText("智能转结构预览") || !tester.HasText("一键插入组件") {
@@ -548,8 +549,8 @@ title: 实验模式手势测试
 	}
 
 	// Render ModeLab + MobileCompact and verify >=48dp rows
-	tester := ui.NewTester(func(c *ui.Context) {
-		v.Render(c)
+	tester := ui.NewTester(func() {
+		v.Render()
 	}, 390, 844)
 	settleMobileTester(tester)
 

@@ -487,9 +487,10 @@ blocks:
 
 	// 4. Verify Review mode renders "导出报告 ▾" button cleanly
 	tab.Mode = shell.ModeReview
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		a.renderVaultTabContent(c, a.shell.ActivePane(), tab)
+		a.renderVaultTabContent(a.shell.ActivePane(), tab)
 	}, 1100, 760)
 	tt.Frame()
 	if !tt.HasText("导出报告 ▾") {
@@ -541,9 +542,10 @@ groups:
 	draft.Open = true
 	a.setPlateImportDraft(draft)
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		a.renderVaultTabContent(c, a.shell.ActivePane(), tab)
+		a.renderVaultTabContent(a.shell.ActivePane(), tab)
 	}, 1100, 820)
 	tt.Frame()
 
@@ -799,9 +801,10 @@ rows:
 	// Render dialog UI and verify per-column mapping controls appear
 	d2.Open = true
 	a2.setPlateImportDraft(d2)
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
-		a2.renderVaultTabContent(c, a2.shell.ActivePane(), tab2)
+		a2.renderVaultTabContent(a2.shell.ActivePane(), tab2)
 	}, 1100, 860)
 	tt.Frame()
 	if !tt.HasText("逐列指标与单位映射 (UCUM)") || !tt.HasText("请选择目标列") {

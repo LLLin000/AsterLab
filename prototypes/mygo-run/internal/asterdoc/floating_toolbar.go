@@ -3,10 +3,11 @@ package asterdoc
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/theme"
 )
@@ -109,7 +110,8 @@ func (v *View) activeWritableLiveKey() string {
 // RenderFloatingToolbar draws the ultra-lightweight centered floating icon-only toolbar
 // (5 Markdown formatting icons | 1 unified component `+` trigger that opens the Slash palette).
 // In Lab Mode (locked == true), it renders in-place in a muted disabled state with zero layout jump.
-func (v *View) RenderFloatingToolbar(c *ui.Context, locked bool) {
+func (v *View) RenderFloatingToolbar(locked bool) {
+	c := ui.Current()
 	t := c.Theme()
 	tok := theme.GetTokens(t)
 	dark := t != nil && t.Dark
@@ -120,29 +122,30 @@ func (v *View) RenderFloatingToolbar(c *ui.Context, locked bool) {
 		borderCol = tok.Border
 	}
 
-	bar := ui.Row(c.Key("doc-floating-toolbar")).
-		AlignItems(ui.Center).
-		Gap(float32(tok.Spacing4)).
-		Padding(float32(tok.Spacing4), float32(tok.Spacing8)).
-		Radius(float32(tok.PanelRadius)).
-		Background(bgCol).
-		Border(1, borderCol).
-		Shadow(0, 2, float32(tok.Spacing8), 0, tok.ShadowAmbient)
+	// TODO(mygo 1.0): .Gap(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Background(bgCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Border(borderCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Shadow(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Shadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	bar := ui.Row().Key("doc-floating-toolbar").
+		Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4)), s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), s.Radius(float32(tok.PanelRadius)), s.Background(bgCol), s.BorderWidth(1), s.BorderColor(borderCol), s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: float32(tok.Spacing8), Spread: 0, Color: tok.ShadowAmbient}))
 
 	bar.Children(func() {
 		toolBtn := func(key string, icon *ui.SVG, tip string, accent bool, onClick func()) {
+			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 			btn := components.IconButton(c.Key("ftb-"+key), icon, tip, components.IconButtonCompact)
 			btn.KeepFocus()
 			theme.ApplyTactilePress(btn)
 			if locked {
-				btn.Disabled(true).Opacity(0.45)
-				components.Tooltip(c, btn, "实验模式已锁定排版，切换编辑模式可修改")
+				btn.Disabled(true).Style(ui.LiveOpacity(0.45))
+				components.Tooltip(btn, "实验模式已锁定排版，切换编辑模式可修改")
 				return
 			}
 			if accent {
 				btn.TextColor(tok.Accent)
 			}
-			components.Tooltip(c, btn, tip)
+			components.Tooltip(btn, tip)
 			if btn.Clicked() && onClick != nil {
 				onClick()
 			}
@@ -173,7 +176,10 @@ func (v *View) RenderFloatingToolbar(c *ui.Context, locked bool) {
 		})
 
 		// 1px vertical hairline divider between Markdown formatting and Component Inserter
-		ui.Box(c).Width(1).Height(float32(tok.Spacing16)).Margin(0, float32(tok.Spacing4)).Background(tok.Border)
+		// TODO(mygo 1.0): .Height(float32(tok.Spacing16)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Margin(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Margin(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Background(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Box().Style(s.Width(1), s.Height(float32(tok.Spacing16)), s.Margin(0, float32(tok.Spacing4)), s.Background(tok.Border))
 
 		// Group B: Single unified component inserter button -> summons the exact same `/` Slash popup
 		toolBtn("insert", lucide.Plus(), "插入科学组件 / 步骤 / 图片 (/)", true, func() {
