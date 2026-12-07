@@ -1379,12 +1379,12 @@ func taskPanel(w *Workspace, t *ui.Theme, tokens theme.Tokens) {
 				onSig := pool.Bool("check:"+checkKey(ct.Key, check.CheckID), on)
 				components.Checkbox(onSig, labelOr(check.Label, check.CheckID))
 				initialized := false
-				ui.Watch(onSig.Get, func(v, _ bool) {
+				ui.Watch(onSig.Get, func(v, prev bool) {
 					if !initialized {
 						initialized = true
 						return
 					}
-					if v != *on {
+					if v != prev {
 						*on = v
 						w.pendingCheck = ct.Key
 						w.invalidate()

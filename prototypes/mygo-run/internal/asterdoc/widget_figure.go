@@ -418,7 +418,7 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 		// Clean inline caption below figure (wraps naturally at rest; single click enters inline edit)
 		capBuf := v.ensureWidgetDraft("fig:"+moduleID+":cap", caption)
 		capFocusKey := "figcap:" + moduleID
-		focusedCellSig := stringSignalFromPtr(v, "focused-table-cell", &v.FocusedTableCell)
+		focusedCellSig := freshFocusSignal(v)
 		editingCap := editableDesign && (v.FocusedTableCell == capFocusKey || strings.TrimSpace(*capBuf) == "")
 		showCapRow := hasGraphic || strings.TrimSpace(*capBuf) != "" || editableDesign
 		if showCapRow && (editableDesign || caption != "" || hasGraphic) {

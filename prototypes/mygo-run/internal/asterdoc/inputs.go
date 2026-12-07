@@ -8,6 +8,16 @@ import (
 	"asterlab-mygo-prototype/internal/theme"
 )
 
+func freshFocusSignal(v *View) *ui.Signal[string] {
+	sig := ui.NewSignal(v.FocusedTableCell)
+	ui.Watch(sig.Get, func(next, prev string) {
+		if next != prev {
+			v.FocusedTableCell = next
+		}
+	})
+	return sig
+}
+
 // BorderlessTextInput builds a clean Notion/Obsidian-style inline text input on raw
 // ui.TextInputBase: transparent and borderless at rest, with only a subtle animated
 // surface wash on hover or focus so documents never look like boxed XP forms.

@@ -1768,7 +1768,7 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 				}
 			})
 
-			focusedCellSig := stringSignalFromPtr(v, "focused-table-cell", &v.FocusedTableCell)
+			focusedCellSig := freshFocusSignal(v)
 
 			// Rows
 			rowCnt := len(authoredRows)
@@ -2070,7 +2070,7 @@ func (v *View) renderDataTable(data map[string]any) {
 	if overwrites := mapSlice(data["overwrite_history"]); len(overwrites) > 0 {
 		badge += fmt.Sprintf(" · %d 覆盖", len(overwrites))
 	}
-	focusedCellSig := stringSignalFromPtr(v, "focused-table-cell", &v.FocusedTableCell)
+	focusedCellSig := freshFocusSignal(v)
 	moduleCardFrame(v, lucide.Table2(), title, badge, nil, func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 			if interactiveRun || hasGeom || (!v.ReadOnly && v.OnImportPlateMatrixFile != nil) || v.OnExportTidyCSV != nil {
@@ -2512,7 +2512,7 @@ func (v *View) renderMobileDataTableCards(
 			sampleID := firstNonEmpty(v.dataTableCellVal(moduleID, rIdx, "sample_id", pre), fmt.Sprintf("row-%d", rIdx+1))
 
 			ui.Column().Key(fmt.Sprintf("mb-dt-card:%s:%d", moduleID, rIdx)).Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(t.Space(2))).Children(func() {
-				focusedCellSig := stringSignalFromPtr(v, "focused-table-cell", &v.FocusedTableCell)
+				focusedCellSig := freshFocusSignal(v)
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 					components.Badge(fmt.Sprintf("#%d", rIdx+1), components.BadgeNeutral)
 					ui.Text(sampleID).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
@@ -2909,7 +2909,7 @@ func (v *View) renderDataTableMatrix(
 								ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 							})
 							if interactiveRun {
-								focusedCellSig := stringSignalFromPtr(v, "focused-table-cell", &v.FocusedTableCell)
+								focusedCellSig := freshFocusSignal(v)
 								bufSig := stringSignalFromPtr(v, "dt_mat_cell_sig:"+cellKey, buf)
 								tb := components.TextBox(bufSig, components.TextBoxOptions{Placeholder: "—"})
 								commit := func() {
