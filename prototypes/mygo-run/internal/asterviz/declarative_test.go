@@ -1,6 +1,8 @@
 package asterviz
 
 import (
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -160,5 +162,98 @@ func TestParseDeclarativeSceneWhitelistRejections(t *testing.T) {
 				t.Fatalf("expected ParseDeclarativeSceneStrict to return error")
 			}
 		})
+	}
+}
+
+func TestParseDeclarativeSceneSEH10CapsBindingsAndUnits(t *testing.T) {
+	if MaxNodes != 64 || MaxTransfers != 64 || MaxAnnotations != 64 {
+		t.Fatalf("expected SEH-10 caps 64/64/64, got %d/%d/%d", MaxNodes, MaxTransfers, MaxAnnotations)
+	}
+
+	// Build 64 nodes (allowed), 65 nodes (rejected)
+	makePayload := func(nNodes, nTransfers, nAnns int) []byte {
+		nodes := make([]DeclarativeNode, 0, nNodes)
+		for i := 0; i < nNodes; i++ {
+			nodes = append(nodes, DeclarativeNode{
+				ID:    fmt.Sprintf("n%d", i),
+				Kind:  "readout",
+				Role:  "secondary",
+				Label: fmt.Sprintf("Node %d", i),
+				Bind:  "module:calc_1.stock_ml",
+				Unit:  "mL",
+			})
+		}
+		transfers := make([]DeclarativeTransfer, 0, nTransfers)
+		for i := 0; i < nTransfers; i++ {
+			transfers = append(transfers, DeclarativeTransfer{
+				ID:         fmt.Sprintf("t%d", i),
+				FromNode:   "n0",
+				FromAnchor: AnchorMouth,
+				ToNode:     "n0",
+				ToAnchor:   AnchorBottom,
+				Label:      "10 uL",
+				Unit:       "uL",
+			})
+		}
+		anns := make([]DeclarativeAnnotation, 0, nAnns)
+		for i := 0; i < nAnns; i++ {
+			anns = append(anns, DeclarativeAnnotation{
+				ID:         fmt.Sprintf("a%d", i),
+				TargetNode: "n0",
+				Anchor:     AnchorSurface,
+				Text:       "ok",
+			})
+		}
+		p := DeclarativeScenePayload{
+			Version:     "asterviz/v1",
+			ID:          "cap_test",
+			Title:       "Cap Test",
+			Nodes:       nodes,
+			Transfers:   transfers,
+			Annotations: anns,
+		}
+		b, _ := json.Marshal(p)
+		return b
+	}
+
+	// 64/64/64 succeeds
+	_, res64 := ParseDeclarativeScene(makePayload(64, 64, 64))
+	if !res64.Valid || res64.UsedFallback {
+		t.Fatalf("expected 64/64/64 to pass, got %+v", res64)
+	}
+
+	// 65 nodes fails with CAP_EXCEEDED_NODES
+	spec65, res65 := ParseDeclarativeScene(makePayload(65, 0, 0))
+	if res65.Valid || !res65.UsedFallback || spec65.ID != "agent_safe_fallback" {
+		t.Fatalf("expected 65 nodes to fallback, got res=%+v spec=%+v", res65, spec65)
+	}
+	if len(res65.Issues) == 0 || res65.Issues[0].Code != "CAP_EXCEEDED_NODES" {
+		t.Fatalf("expected CAP_EXCEEDED_NODES issue, got %+v", res65.Issues)
+	}
+
+	// 65 transfers fails with CAP_EXCEEDED_TRANSFERS
+	_, resTr65 := ParseDeclarativeScene(makePayload(1, 65, 0))
+	if resTr65.Valid || len(resTr65.Issues) == 0 || resTr65.Issues[0].Code != "CAP_EXCEEDED_TRANSFERS" {
+		t.Fatalf("expected CAP_EXCEEDED_TRANSFERS issue, got %+v", resTr65.Issues)
+	}
+
+	// 65 annotations fails with CAP_EXCEEDED_ANNOTATIONS
+	_, resAnn65 := ParseDeclarativeScene(makePayload(1, 0, 65))
+	if resAnn65.Valid || len(resAnn65.Issues) == 0 || resAnn65.Issues[0].Code != "CAP_EXCEEDED_ANNOTATIONS" {
+		t.Fatalf("expected CAP_EXCEEDED_ANNOTATIONS issue, got %+v", resAnn65.Issues)
+	}
+
+	// Malformed binding & unknown unit produce structured ValidationIssues
+	badBindUnit := `{"id":"s1","title":"Bad","nodes":[{"id":"n1","kind":"readout","role":"primary","label":"X","bind":"module:bad.","unit":"furlongs"}]}`
+	specBad, resBad := ParseDeclarativeScene([]byte(badBindUnit))
+	if resBad.Valid || !resBad.UsedFallback || specBad.ID != "agent_safe_fallback" {
+		t.Fatalf("expected fallback for bad binding & unknown unit")
+	}
+	codes := map[string]bool{}
+	for _, iss := range resBad.Issues {
+		codes[iss.Code] = true
+	}
+	if !codes["INVALID_BINDING"] || !codes["UNKNOWN_UNIT"] {
+		t.Fatalf("expected INVALID_BINDING and UNKNOWN_UNIT issues, got %+v", resBad.Issues)
 	}
 }
