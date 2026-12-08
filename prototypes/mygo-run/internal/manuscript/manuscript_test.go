@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/asterdoc"
+	"asterlab-mygo-prototype/internal/asterviz"
 	"asterlab-mygo-prototype/internal/theme"
 )
 
@@ -470,6 +471,101 @@ func TestProjectionRegistryAllSevenKinds(t *testing.T) {
 		if !entry.Capability.SupportsMicro || !entry.Capability.SupportsBody || !entry.Capability.SupportsOperate {
 			t.Fatalf("kind %q missing Micro/Body/Operate capability", k)
 		}
+	}
+}
+
+func TestVisualBudgetMultiModuleStepAndUserPinOverride(t *testing.T) {
+	multiSrc := `---
+id: exp-budget
+title: Multi-module Visual Budget Test
+---
+# Multi-module Visual Budget Test
+
+` + "```asterlab" + `
+kind: group_table
+id: grp-b
+schema: 1
+title: 分组
+rows:
+  - {id: g1, name: 对照, role: control, technical_repeats: 3}
+` + "```" + `
+
+#@ 1. 配液与孔板读数 {#multi}
+- 按配方配液并分配至孔板
+
+` + "```asterlab" + `
+kind: calculator
+id: calc-b
+schema: 1
+title: 工作液配方
+mode: formula
+rows:
+  - {key: vol_a, label: 基础液, value: 4.32, unit: mL}
+  - {key: vol_b, label: 助剂, value: 21.6, unit: uL}
+` + "```" + `
+
+` + "```asterlab" + `
+kind: plate
+id: plate-b
+schema: 1
+title: 96 孔板分配
+format: 96
+rows: 8
+columns: 12
+groups:
+  g1: [A1, A2, A3]
+` + "```" + `
+
+` + "```asterlab" + `
+kind: data_table
+id: dt-b
+schema: 1
+title: 终点读数
+columns:
+  - {key: group, label: 分组, value_kind: text}
+  - {key: value, label: OD590, value_kind: number, unit: AU}
+rows:
+  - {group: g1, value: 0.72, unit: AU}
+` + "```" + `
+`
+	doc, graph := parseDocAndGraph(t, multiSrc)
+	st := NewState(doc, graph)
+	if len(st.Composed.Steps) != 1 {
+		t.Fatalf("expected 1 composed step, got %d", len(st.Composed.Steps))
+	}
+	step := st.Composed.Steps[0]
+	if step.PrimaryObject == nil || len(step.ParallelObjects) != 2 {
+		t.Fatalf("expected 1 primary + 2 parallel modules, got primary=%v parallel=%d", step.PrimaryObject, len(step.ParallelObjects))
+	}
+
+	pMode, bModes := resolveStepModuleModes(step, st.ProjectionPrefs, false)
+	if pMode != ModeBody || bModes[0] != ModeCompact || bModes[1] != ModeMicro {
+		t.Fatalf("expected budget modes (Body, [Compact, Micro]), got (%q, %v)", pMode, bModes)
+	}
+
+	// Render with visual budget active: secondary plate & data_table demote gracefully.
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(theme.LightTheme())
+		View(st)
+	}, 1360, 900)
+	tt.Frame()
+	if !tt.HasText("8×12 孔板 · 3 孔已分配") {
+		t.Fatalf("expected demoted secondary plate in ModeCompact summary")
+	}
+	if !tt.HasText("终点读数 (1 行)") {
+		t.Fatalf("expected 3rd heavy module demoted to ModeMicro")
+	}
+
+	// Explicit user pin in UserProjectionPrefs overrides visual budget for plate-b.
+	st.SetModuleDensity("plate-b", asterviz.DensityBody)
+	pMode2, bModes2 := resolveStepModuleModes(step, st.ProjectionPrefs, false)
+	if pMode2 != ModeBody || bModes2[0] != ModeBody || bModes2[1] != ModeCompact {
+		t.Fatalf("expected user pin on plate-b to restore ModeBody (and dt-b as 1st demoted -> ModeCompact), got (%q, %v)", pMode2, bModes2)
+	}
+	tt.Frame()
+	if tt.HasText("8×12 孔板 · 3 孔已分配") {
+		t.Fatalf("expected pinned plate-b to render full ModeBody rather than ModeCompact summary")
 	}
 }
 

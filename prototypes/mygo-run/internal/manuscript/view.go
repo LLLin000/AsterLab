@@ -1,6 +1,7 @@
 package manuscript
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -13,10 +14,25 @@ import (
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 )
 
+// ErrRevisionConflict is returned by OnPatchModule when a write transaction's
+// BaseRevision no longer matches the authoritative backend/document revision.
+var ErrRevisionConflict = errors.New("文档版本冲突：底层源文档已更新，已保留当前预览草稿，请刷新后重试")
+
+// ModulePatchCommand describes a patch-only optimistic-concurrency transaction
+// targeting specific fields of a single module without replacing whole stale module objects.
+type ModulePatchCommand struct {
+	DocumentID   string
+	ModuleID     string
+	BaseRevision uint64
+	Patches      map[string]any
+}
+
 // State holds the reactive presentation state for manuscript.View(state).
 // It consumes read-only asterdoc.Document + asterdoc.SciGraph and never
 // writes or duplicates AsterML data.
 type State struct {
+	DocumentID      string
+	Revision        uint64
 	Doc             *asterdoc.Document
 	Graph           *asterdoc.SciGraph
 	Composed        *ManuscriptDoc
@@ -32,6 +48,7 @@ type State struct {
 	CalcDrafts      map[string]map[string]any
 	WriteError      *ui.Signal[string]
 	IsRunLocked     bool
+	OnPatchModule   func(cmd ModulePatchCommand) error
 	OnUpdateModule  func(moduleID string, props map[string]any) error
 	OnAssignWells   func(plateID string, wells []string, groupID string) error
 }
@@ -41,9 +58,18 @@ func NewState(doc *asterdoc.Document, graph *asterdoc.SciGraph) *State {
 	if doc != nil && graph == nil {
 		graph = asterdoc.BuildSciGraph(doc)
 	}
+	var docID string
+	var rev uint64
+	if doc != nil {
+		fm, _, _ := asterdoc.ScanFrontmatter(doc.Source)
+		docID = strings.TrimSpace(fm.ID)
+		rev = 1
+	}
 	fc := NewFocusController()
 	fc.BindSciGraph(doc, graph)
 	st := &State{
+		DocumentID:   docID,
+		Revision:     rev,
 		Doc:          doc,
 		Graph:        graph,
 		Composed:     Compose(doc, graph),
@@ -182,8 +208,9 @@ func (st *State) CancelAllDrafts() {
 	}
 }
 
-// CommitCalcDraft commits the pending draft for moduleID via st.OnUpdateModule.
-// On error, the draft stays open and the error is surfaced in st.WriteError.
+// CommitCalcDraft commits the pending patch draft for moduleID via st.OnPatchModule
+// (falling back to legacy st.OnUpdateModule when OnPatchModule is nil).
+// On revision conflict or error, the draft stays open and the error is surfaced in st.WriteError.
 func (st *State) CommitCalcDraft(moduleID string) error {
 	if st == nil || moduleID == "" {
 		return nil
@@ -199,14 +226,43 @@ func (st *State) CommitCalcDraft(moduleID string) error {
 	if len(props) == 0 {
 		return nil
 	}
-	if st.OnUpdateModule != nil {
-		if err := st.OnUpdateModule(moduleID, props); err != nil {
+	patches := clonePatchMap(props)
+	if len(patches) == 0 {
+		return nil
+	}
+
+	prevRev := st.Revision
+	if st.OnPatchModule != nil {
+		docID := st.DocumentID
+		if docID == "" && st.Doc != nil {
+			fm, _, _ := asterdoc.ScanFrontmatter(st.Doc.Source)
+			docID = strings.TrimSpace(fm.ID)
+		}
+		cmd := ModulePatchCommand{
+			DocumentID:   docID,
+			ModuleID:     moduleID,
+			BaseRevision: st.Revision,
+			Patches:      patches,
+		}
+		if err := st.OnPatchModule(cmd); err != nil {
 			if st.WriteError != nil {
 				st.WriteError.Set(err.Error())
 			}
 			return err
 		}
+		if st.Revision == prevRev {
+			st.Revision++
+		}
+	} else if st.OnUpdateModule != nil {
+		if err := st.OnUpdateModule(moduleID, patches); err != nil {
+			if st.WriteError != nil {
+				st.WriteError.Set(err.Error())
+			}
+			return err
+		}
+		st.Revision++
 	}
+
 	delete(st.CalcDrafts, moduleID)
 	if st.WriteError != nil {
 		st.WriteError.Set("")
@@ -215,6 +271,40 @@ func (st *State) CommitCalcDraft(moduleID string) error {
 		st.CalcRevision.Set(st.CalcRevision.Peek() + 1)
 	}
 	return nil
+}
+
+func clonePatchMap(src map[string]any) map[string]any {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(src))
+	for k, v := range src {
+		// Patch-only guard: never replace module identity/type/schema fields.
+		if k == "id" || k == "kind" || k == "schema" {
+			continue
+		}
+		out[k] = clonePatchValue(v)
+	}
+	return out
+}
+
+func clonePatchValue(v any) any {
+	switch tv := v.(type) {
+	case map[string]any:
+		cp := make(map[string]any, len(tv))
+		for k, val := range tv {
+			cp[k] = clonePatchValue(val)
+		}
+		return cp
+	case []any:
+		cp := make([]any, len(tv))
+		for i, item := range tv {
+			cp[i] = clonePatchValue(item)
+		}
+		return cp
+	default:
+		return v
+	}
 }
 
 func (st *State) checkSignal(key string, initial bool) *ui.Signal[bool] {
@@ -295,6 +385,9 @@ func View(st *State) {
 		})
 		scroll.Children(func() {
 			ui.Dynamic(func() {
+				if st.CalcRevision != nil {
+					_ = st.CalcRevision.Get()
+				}
 				vw := winSize.Get().Width
 				lctx := NewLayoutContext(tok, dark, vw)
 				pctx := ProjectionContext{
@@ -303,6 +396,7 @@ func View(st *State) {
 					Focus:         st.Focus,
 					PlateState:    st.PlateState,
 					OnAssignWells: st.OnAssignWells,
+					OnSetDensity:  st.SetModuleDensity,
 					IsRunLocked:   st.IsRunLocked,
 					WriteError:    st.WriteError,
 				}
@@ -352,6 +446,24 @@ func View(st *State) {
 					}
 					paper.Children(func() {
 						renderEditorialHeader(lctx, doc)
+						if st.WriteError != nil {
+							ui.Dynamic(func() {
+								errMsg := st.WriteError.Get()
+								if errMsg == "" || st.Focus.OperateModule.Get() != "" {
+									return
+								}
+								ui.Row().Style(
+									style.Width(style.Fill),
+									style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+									style.Radius(float32(tok.ControlRadius)),
+									style.Background(tok.Danger.Alpha(0.12)),
+									style.BorderWidth(1),
+									style.BorderColor(tok.Danger),
+								).Children(func() {
+									ui.Text(errMsg).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Danger), style.Grow(1), style.MinWidth(0))
+								})
+							})
+						}
 						for _, band := range doc.Bands {
 							switch band.Kind {
 							case BandDesignIndex:
@@ -393,6 +505,7 @@ func View(st *State) {
 				Focus:         st.Focus,
 				PlateState:    st.PlateState,
 				OnAssignWells: st.OnAssignWells,
+				OnSetDensity:  st.SetModuleDensity,
 				IsRunLocked:   st.IsRunLocked,
 				WriteError:    st.WriteError,
 			}
@@ -540,10 +653,11 @@ func renderStepBand(ctx ProjectionContext, st *State, step ComposedStep) {
 	}
 
 	if step.PrimaryObject != nil {
+		primaryMode, branchModes := resolveStepModuleModes(step, st.ProjectionPrefs, ctx.Layout.Mobile)
 		RenderAside(ctx.Layout, renderNarrative, func() {
-			st.Registry.Render(ctx, *step.PrimaryObject, ModeBody)
-			for _, branch := range step.ParallelObjects {
-				st.Registry.Render(ctx, branch, ModeBody)
+			st.Registry.Render(ctx, *step.PrimaryObject, primaryMode)
+			for i, branch := range step.ParallelObjects {
+				st.Registry.Render(ctx, branch, branchModes[i])
 			}
 		})
 		return
@@ -802,7 +916,11 @@ func renderMobileExecutionView(ctx ProjectionContext, st *State, doc *Manuscript
 		})
 
 		if step.PrimaryObject != nil {
-			st.Registry.Render(ctx, *step.PrimaryObject, ModeBody)
+			primaryMode, branchModes := resolveStepModuleModes(step, st.ProjectionPrefs, true)
+			st.Registry.Render(ctx, *step.PrimaryObject, primaryMode)
+			for i, branch := range step.ParallelObjects {
+				st.Registry.Render(ctx, branch, branchModes[i])
+			}
 		}
 
 		for _, chk := range step.Checks {
@@ -957,4 +1075,65 @@ func renderOperateOverlay(ctx ProjectionContext, st *State, doc *ManuscriptDoc, 
 
 func stFocus(ctx ProjectionContext) *FocusController {
 	return ctx.Focus
+}
+
+const maxSimultaneousBodyHeavy = 1
+
+func isHeavyProjectionKind(kind string) bool {
+	switch kind {
+	case "plate", "calculator", "data_table", "figure", "group_table", "sample":
+		return true
+	default:
+		return false
+	}
+}
+
+// resolveStepModuleModes enforces the multi-module visual budget per step:
+// at most maxSimultaneousBodyHeavy unpinned heavy modules render in ModeBody;
+// secondary heavy modules gracefully degrade to ModeCompact (first overflow) or
+// ModeMicro (subsequent overflows) unless explicitly pinned in UserProjectionPrefs.
+func resolveStepModuleModes(step ComposedStep, prefs asterviz.UserProjectionPrefs, mobile bool) (ProjectionMode, []ProjectionMode) {
+	heavyBodyUsed := 0
+	demotedHeavy := 0
+
+	pick := func(mod ModuleRef) ProjectionMode {
+		heavy := isHeavyProjectionKind(mod.Kind)
+		if mod.ID != "" && prefs.PinnedDensity != nil {
+			if pinned, ok := prefs.PinnedDensity[mod.ID]; ok && asterviz.IsValidDensity(pinned) {
+				switch pinned {
+				case asterviz.DensityMicro:
+					return ModeMicro
+				case asterviz.DensityCompact:
+					return ModeCompact
+				case asterviz.DensityBody, asterviz.DensityOperate:
+					if heavy {
+						heavyBodyUsed++
+					}
+					return ModeBody
+				}
+			}
+		}
+		if !heavy {
+			return ModeBody
+		}
+		if heavyBodyUsed < maxSimultaneousBodyHeavy {
+			heavyBodyUsed++
+			return ModeBody
+		}
+		demotedHeavy++
+		if mobile || demotedHeavy > 1 {
+			return ModeMicro
+		}
+		return ModeCompact
+	}
+
+	var primaryMode ProjectionMode
+	if step.PrimaryObject != nil {
+		primaryMode = pick(*step.PrimaryObject)
+	}
+	branchModes := make([]ProjectionMode, len(step.ParallelObjects))
+	for i, branch := range step.ParallelObjects {
+		branchModes[i] = pick(branch)
+	}
+	return primaryMode, branchModes
 }

@@ -113,8 +113,11 @@ func BuildAbstractCalcViewData(
 		viewData.Kind = asterviz.CalcSerialDilution
 		viewData.LadderSteps = buildSerialLadderSteps(calcData)
 
+	case asterdoc.CalcStructureFormulaTable:
+		populateFormulaTableViewData(calcData, &viewData, &decision)
+
 	default:
-		populateFormulaOrScalarViewData(calcData, &viewData, &decision)
+		populateScalarViewData(calcData, &viewData, &decision)
 	}
 
 	return viewData, decision, calcData
@@ -235,78 +238,146 @@ func buildSerialLadderSteps(calcData asterdoc.CalcProjectionData) []asterviz.Ser
 	return steps
 }
 
-func populateFormulaOrScalarViewData(
+func populateFormulaTableViewData(
+	calcData asterdoc.CalcProjectionData,
+	viewData *asterviz.AbstractCalcViewData,
+	decision *asterviz.ProjectionDecision,
+) {
+	// Formula tables can mix heterogeneous rows (e.g. Biofilm vol_hama=4.32 mL group total
+	// alongside per-group stock aliquots vol_van=21.6 uL and vol_lys=43.2 uL).
+	// Never sum row volumes into a phantom total or fabricate a conservation ratio bar.
+	viewData.CategoryLabel = "FORMULA / COMPOSITION"
+	viewData.Kind = asterviz.CalcSingleDilution
+	viewData.TargetVolumeText = ""
+	viewData.Segments = nil
+	viewData.ContainerCandidates = nil
+	decision.ContainerCandidates = nil
+
+	if len(calcData.Rows) > 0 {
+		parts := make([]string, 0, len(calcData.Rows))
+		for _, r := range calcData.Rows {
+			parts = append(parts, formatRowAmountUnit(r.Amount, r.Unit))
+		}
+		if viewData.FormulaSummary == "" {
+			viewData.FormulaSummary = strings.Join(parts, " · ")
+		}
+	}
+}
+
+func populateScalarViewData(
 	calcData asterdoc.CalcProjectionData,
 	viewData *asterviz.AbstractCalcViewData,
 	decision *asterviz.ProjectionDecision,
 ) {
 	viewData.Kind = asterviz.CalcSingleDilution
-	type volRow struct {
-		label   string
-		volML   float64
-		volText string
-	}
-	var volRows []volRow
-	var totalML float64
-	for _, r := range calcData.Rows {
-		dim, _, known := asterdoc.UnitDimension(r.Unit)
-		if known && dim == "volume" {
-			if ml, ok, same := asterdoc.ConvertScientificUnit(r.Amount, r.Unit, "mL"); ok && same && ml > 0 {
-				volRows = append(volRows, volRow{
-					label:   r.Label,
-					volML:   ml,
-					volText: formatRowAmountUnit(r.Amount, r.Unit),
-				})
-				totalML += ml
-			}
-		}
-	}
+	viewData.Segments = nil
+	viewData.ContainerCandidates = nil
+	decision.ContainerCandidates = nil
 
-	if totalML > 0 && len(volRows) > 0 {
-		totalText := formatVolumeML(totalML)
-		if viewData.TargetVolumeText == "" {
-			viewData.TargetVolumeText = totalText
-		}
-		if len(viewData.ContainerCandidates) == 0 {
-			cands := asterviz.AdviseContainers(asterviz.ContainerRequest{
-				VolumeML:  totalML,
-				Operation: asterviz.OpMix,
-			})
-			viewData.ContainerCandidates = cands
-			decision.ContainerCandidates = cands
-		}
-		parts := make([]string, 0, len(volRows))
-		segs := make([]asterviz.RatioSegment, 0, len(volRows))
-		for i, vr := range volRows {
-			frac := vr.volML / totalML
-			isMicro := frac > 0 && frac < 0.02
-			zoomDetail := ""
-			if isMicro {
-				zoomDetail = fmt.Sprintf("%s / %s = %.2f%%", vr.volText, totalText, frac*100)
-			}
-			parts = append(parts, fmt.Sprintf("%s %s", vr.label, vr.volText))
-			segs = append(segs, asterviz.RatioSegment{
-				ID:             fmt.Sprintf("fseg-%d", i),
-				Label:          vr.label,
-				VolumeText:     vr.volText,
-				PctText:        fmt.Sprintf("%.1f%%", frac*100),
-				Fraction:       frac,
-				IsStock:        i > 0,
-				IsMicroZoom:    isMicro,
-				ZoomDetailText: zoomDetail,
-			})
-		}
-		viewData.Segments = segs
-		if viewData.FormulaSummary == "" {
-			viewData.FormulaSummary = strings.Join(parts, " + ")
-		}
-		return
-	}
-
-	if len(calcData.Rows) > 0 && viewData.TargetVolumeText == "" {
+	if len(calcData.Rows) == 1 && viewData.TargetVolumeText == "" {
 		r0 := calcData.Rows[0]
 		viewData.TargetVolumeText = formatRowAmountUnit(r0.Amount, r0.Unit)
 	}
+	if viewData.FormulaSummary == "" && len(calcData.Rows) > 0 {
+		parts := make([]string, 0, len(calcData.Rows))
+		for _, r := range calcData.Rows {
+			parts = append(parts, fmt.Sprintf("%s %s", r.Label, formatRowAmountUnit(r.Amount, r.Unit)))
+		}
+		viewData.FormulaSummary = strings.Join(parts, " · ")
+	}
+}
+
+func shouldRenderFormulaTable(calcData asterdoc.CalcProjectionData, viewData asterviz.AbstractCalcViewData) bool {
+	if calcData.Structure == asterdoc.CalcStructureFormulaTable {
+		return true
+	}
+	return len(viewData.Segments) == 0 && len(viewData.Components) == 0 && len(viewData.LadderSteps) == 0 && len(calcData.Rows) > 0
+}
+
+// renderFormulaCompositionTable renders authoritative formula/composition rows as a crisp
+// 90/10 monochrome paper three-line table without fabricating totals or ratio bars.
+func renderFormulaCompositionTable(tok theme.Tokens, title string, calcData asterdoc.CalcProjectionData, density asterviz.DensityLevel) {
+	pad := float32(tok.Spacing16)
+	gap := float32(tok.Spacing12)
+	if density == asterviz.DensityCompact {
+		pad = float32(tok.Spacing12)
+		gap = float32(tok.Spacing8)
+	} else if density == asterviz.DensityOperate {
+		pad = float32(tok.Spacing24)
+		gap = float32(tok.Spacing12)
+	}
+
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Padding(pad),
+		s.Background(tok.Surface),
+		s.Radius(float32(tok.PanelRadius)),
+		s.BorderWidth(1),
+		s.BorderColor(tok.BorderSubtle),
+		s.Gap(gap),
+	).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing12))).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(float32(tok.Spacing4))).Children(func() {
+				ui.Text("FORMULA / COMPOSITION").Style(
+					s.FontSize(float32(tok.TextMeta)),
+					s.FontWeight(s.Semibold),
+					s.TextColor(tok.TextMuted),
+				)
+				ui.Text(title).Style(
+					s.FontSize(float32(tok.TextSection)),
+					s.FontWeight(s.Bold),
+					s.TextColor(tok.Text),
+				)
+				if calcData.Summary != "" && density != asterviz.DensityCompact {
+					ui.Text(calcData.Summary).Style(
+						s.FontSize(float32(tok.TextMeta)),
+						s.FontFeatures("tnum"),
+						s.TextColor(tok.TextMuted),
+					)
+				}
+			})
+			if len(calcData.Rows) > 0 {
+				ui.Text(fmt.Sprintf("%d 项", len(calcData.Rows))).Style(
+					s.FontSize(float32(tok.TextMeta)),
+					s.FontFeatures("tnum"),
+					s.TextColor(tok.TextMuted),
+				)
+			}
+		})
+
+		if len(calcData.Rows) == 0 {
+			return
+		}
+
+		ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing4))).Children(func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.BorderStrong))
+			if density != asterviz.DensityCompact {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(float32(tok.Spacing4), 0)).Children(func() {
+					ui.Text("组分 / 参数").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Semibold), s.TextColor(tok.TextMuted), s.Grow(1), s.MinWidth(0))
+					ui.Text("用量").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Semibold), s.TextColor(tok.TextMuted))
+				})
+				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.BorderSubtle))
+			}
+			for _, r := range calcData.Rows {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8)), s.Padding(float32(tok.Spacing4), 0)).Children(func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Text(r.Label).Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.Text))
+						if density != asterviz.DensityCompact && r.Note != "" && r.Note != "参数" {
+							ui.Text(r.Note).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+						}
+					})
+					ui.Text(formatRowAmountUnit(r.Amount, r.Unit)).Style(
+						s.FontSize(float32(tok.TextData)),
+						s.FontWeight(s.Bold),
+						s.TextColor(tok.Text),
+						s.FontFeatures("tnum"),
+						s.NoShrink(true),
+					)
+				})
+			}
+			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.BorderStrong))
+		})
+	})
 }
 
 func formatVolumeML(ml float64) string {
@@ -428,23 +499,10 @@ func renderCalculatorBridgeWithDensity(ctx ProjectionContext, st *State, mod Mod
 			renderOperateTrigger(ctx, mod, "调参")
 		})
 
-		asterviz.RenderAbstractCalculator(ui.Current(), tok, viewData)
-
-		// Render three-line formula breakdown in Body/Operate when formula rows are present.
-		if decision.Density != asterviz.DensityCompact && len(calcData.Rows) > 0 && calcData.Structure == asterdoc.CalcStructureFormulaTable {
-			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.BorderStrong))
-			for _, r := range calcData.Rows {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(float32(tok.Spacing4), 0)).Children(func() {
-					ui.Text(r.Label).Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0))
-					ui.Text(formatRowAmountUnit(r.Amount, r.Unit)).Style(
-						s.FontSize(float32(tok.TextData)),
-						s.FontWeight(s.Bold),
-						s.TextColor(tok.Accent),
-						s.FontFeatures("tnum"),
-					)
-				})
-			}
-			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.BorderStrong))
+		if shouldRenderFormulaTable(calcData, viewData) {
+			renderFormulaCompositionTable(tok, viewData.Title, calcData, decision.Density)
+		} else {
+			asterviz.RenderAbstractCalculator(ui.Current(), tok, viewData)
 		}
 	})
 }
@@ -530,7 +588,11 @@ func renderCalculatorBridgeOperate(ctx ProjectionContext, st *State, mod ModuleR
 			renderDensitySwitcherRow(tok, st, mod.ID, pinned, true)
 		})
 
-		asterviz.RenderAbstractCalculator(ui.Current(), tok, viewData)
+		if shouldRenderFormulaTable(calcData, viewData) {
+			renderFormulaCompositionTable(tok, viewData.Title, calcData, asterviz.DensityOperate)
+		} else {
+			asterviz.RenderAbstractCalculator(ui.Current(), tok, viewData)
+		}
 
 		if st != nil && st.IsRunLocked {
 			ui.Row().Style(

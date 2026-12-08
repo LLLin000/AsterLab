@@ -91,10 +91,66 @@ type cachedManuscriptEntry struct {
 	state  *manuscript.State
 }
 
+type manuscriptDocRev struct {
+	source   string
+	revision uint64
+}
+
 var (
-	manuscriptStateMu    sync.Mutex
-	manuscriptStateCache = map[*app]map[string]*cachedManuscriptEntry{}
+	manuscriptStateMu      sync.Mutex
+	manuscriptStateCache   = map[*app]map[string]*cachedManuscriptEntry{}
+	manuscriptDocRevCache  = map[*app]map[string]*manuscriptDocRev{}
 )
+
+func manuscriptDocKey(viewKey string) string {
+	parts := strings.SplitN(viewKey, "|", 3)
+	if len(parts) == 3 && strings.TrimSpace(parts[2]) != "" {
+		return parts[2]
+	}
+	return viewKey
+}
+
+func (a *app) ensureManuscriptRevisionLocked(docKey, source string) uint64 {
+	byDoc := manuscriptDocRevCache[a]
+	if byDoc == nil {
+		byDoc = map[string]*manuscriptDocRev{}
+		manuscriptDocRevCache[a] = byDoc
+	}
+	rev, ok := byDoc[docKey]
+	if !ok || rev == nil {
+		byDoc[docKey] = &manuscriptDocRev{source: source, revision: 1}
+		return 1
+	}
+	if rev.source != source {
+		rev.source = source
+		rev.revision++
+	}
+	return rev.revision
+}
+
+func (a *app) currentManuscriptRevision(docKey, source string) uint64 {
+	manuscriptStateMu.Lock()
+	defer manuscriptStateMu.Unlock()
+	return a.ensureManuscriptRevisionLocked(docKey, source)
+}
+
+func (a *app) bumpManuscriptRevision(docKey, nextSource string) uint64 {
+	manuscriptStateMu.Lock()
+	defer manuscriptStateMu.Unlock()
+	byDoc := manuscriptDocRevCache[a]
+	if byDoc == nil {
+		byDoc = map[string]*manuscriptDocRev{}
+		manuscriptDocRevCache[a] = byDoc
+	}
+	rev, ok := byDoc[docKey]
+	if !ok || rev == nil {
+		byDoc[docKey] = &manuscriptDocRev{source: nextSource, revision: 2}
+		return 2
+	}
+	rev.source = nextSource
+	rev.revision++
+	return rev.revision
+}
 
 func (a *app) cachedManuscriptState(viewKey, source string, doc *asterdoc.Document) *manuscript.State {
 	manuscriptStateMu.Lock()
@@ -109,10 +165,13 @@ func (a *app) cachedManuscriptState(viewKey, source string, doc *asterdoc.Docume
 			other.state.CancelAllDrafts()
 		}
 	}
+	rev := a.ensureManuscriptRevisionLocked(manuscriptDocKey(viewKey), source)
 	if entry, ok := byTab[viewKey]; ok && entry.source == source && entry.state != nil {
+		entry.state.Revision = rev
 		return entry.state
 	}
 	st := manuscript.NewState(doc, nil)
+	st.Revision = rev
 	if prev, ok := byTab[viewKey]; ok && prev != nil && prev.state != nil {
 		prev.state.CancelAllDrafts()
 		st.RestoreProjectionPrefs(prev.state.CloneProjectionPrefs())
@@ -636,26 +695,55 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			return
 		}
 
-		// 3c. Scientific Manuscript Presentation Mode (editorial view + SEH-05 writeback)
+		// 3c. Scientific Manuscript Presentation Mode (editorial view + SEH-05 optimistic-concurrency writeback)
 		if tab.Mode == shell.ModeManuscript {
-			st := a.cachedManuscriptState(pane.ID+"|"+tab.ID+"|"+tab.FilePath, ld.Source, ld.Parsed)
+			viewKey := pane.ID + "|" + tab.ID + "|" + tab.FilePath
+			docKey := manuscriptDocKey(viewKey)
+			st := a.cachedManuscriptState(viewKey, ld.Source, ld.Parsed)
 			isRunLocked := strings.TrimSpace(fm.PlanSnapshot) != "" || strings.TrimSpace(fm.Stage) == "completed"
 			st.IsRunLocked = isRunLocked
-			st.OnUpdateModule = func(moduleID string, props map[string]any) error {
-				if isRunLocked {
+			st.OnPatchModule = func(cmd manuscript.ModulePatchCommand) error {
+				curLD := ld
+				if a.docStore != nil && strings.TrimSpace(tab.FilePath) != "" {
+					if opened, openErr := a.docStore.Open(tab.FilePath); openErr == nil && opened != nil {
+						curLD = opened
+					}
+				}
+				if curLD == nil {
+					return fmt.Errorf("当前文档不可用，无法写回")
+				}
+				currentRev := a.currentManuscriptRevision(docKey, curLD.Source)
+				if cmd.BaseRevision != currentRev {
+					return fmt.Errorf("%w（请求版本 %d，当前文档版本 %d）", manuscript.ErrRevisionConflict, cmd.BaseRevision, currentRev)
+				}
+				curFM, _, _ := asterdoc.ScanFrontmatter(curLD.Source)
+				if cmd.DocumentID != "" && strings.TrimSpace(curFM.ID) != "" && cmd.DocumentID != strings.TrimSpace(curFM.ID) {
+					return fmt.Errorf("%w（文档标识不匹配）", manuscript.ErrRevisionConflict)
+				}
+				if strings.TrimSpace(curFM.PlanSnapshot) != "" || strings.TrimSpace(curFM.Stage) == "completed" {
 					return fmt.Errorf("当前实验已锁定执行快照（plan_snapshot），禁止修改方案参数")
 				}
-				if ld.Parsed == nil {
+				if curLD.Parsed == nil {
 					return fmt.Errorf("当前文档未解析，无法写回")
 				}
-				next, err := ld.Parsed.UpdateModule(moduleID, props)
+				patchProps := make(map[string]any, len(cmd.Patches))
+				for k, v := range cmd.Patches {
+					if k == "id" || k == "kind" || k == "schema" {
+						continue
+					}
+					patchProps[k] = v
+				}
+				if len(patchProps) == 0 {
+					return fmt.Errorf("补丁字段为空，未执行写回")
+				}
+				next, err := curLD.Parsed.UpdateModule(cmd.ModuleID, patchProps)
 				if err != nil {
 					foundInline := false
-					for _, m := range ld.Parsed.Modules {
+					for _, m := range curLD.Parsed.Modules {
 						if m.Kind != "step" {
 							continue
 						}
-						if stepNext, stepErr := asterdoc.UpdateStepBlockInSource(ld.Source, m.ID, moduleID, props); stepErr == nil {
+						if stepNext, stepErr := asterdoc.UpdateStepBlockInSource(curLD.Source, m.ID, cmd.ModuleID, patchProps); stepErr == nil {
 							next = stepNext
 							err = nil
 							foundInline = true
@@ -666,25 +754,44 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 						return err
 					}
 				}
-				if next != ld.Source {
+				if next != curLD.Source {
 					if err := a.commitDocumentEdit(tab.FilePath, next, true); err != nil {
 						return err
 					}
-					a.syncActiveDocCompanionState(tab.FilePath, ld.Source, ld.Parsed)
+					st.Revision = a.bumpManuscriptRevision(docKey, next)
+					a.syncActiveDocCompanionState(tab.FilePath, curLD.Source, curLD.Parsed)
 				}
 				return nil
 			}
+			st.OnUpdateModule = func(moduleID string, props map[string]any) error {
+				return st.OnPatchModule(manuscript.ModulePatchCommand{
+					DocumentID:   st.DocumentID,
+					ModuleID:     moduleID,
+					BaseRevision: st.Revision,
+					Patches:      props,
+				})
+			}
 			st.OnAssignWells = func(plateID string, wells []string, groupID string) error {
-				if isRunLocked {
+				curLD := ld
+				if a.docStore != nil && strings.TrimSpace(tab.FilePath) != "" {
+					if opened, openErr := a.docStore.Open(tab.FilePath); openErr == nil && opened != nil {
+						curLD = opened
+					}
+				}
+				if curLD == nil {
+					return fmt.Errorf("当前文档不可用，无法写回")
+				}
+				curFM, _, _ := asterdoc.ScanFrontmatter(curLD.Source)
+				if strings.TrimSpace(curFM.PlanSnapshot) != "" || strings.TrimSpace(curFM.Stage) == "completed" {
 					return fmt.Errorf("当前实验已锁定执行快照（plan_snapshot），禁止修改孔板分组")
 				}
-				if ld.Parsed == nil {
+				if curLD.Parsed == nil {
 					return fmt.Errorf("当前文档未解析，无法写回")
 				}
 				var targetPlate *asterdoc.Plate
-				for i := range ld.Parsed.Modules {
-					if ld.Parsed.Modules[i].ID == plateID && ld.Parsed.Modules[i].Plate != nil {
-						targetPlate = ld.Parsed.Modules[i].Plate
+				for i := range curLD.Parsed.Modules {
+					if curLD.Parsed.Modules[i].ID == plateID && curLD.Parsed.Modules[i].Plate != nil {
+						targetPlate = curLD.Parsed.Modules[i].Plate
 						break
 					}
 				}
@@ -716,15 +823,16 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 						}
 					}
 				}
-				next, err := ld.Parsed.UpdatePlate(plateID, groups)
+				next, err := curLD.Parsed.UpdatePlate(plateID, groups)
 				if err != nil {
 					return err
 				}
-				if next != ld.Source {
+				if next != curLD.Source {
 					if err := a.commitDocumentEdit(tab.FilePath, next, true); err != nil {
 						return err
 					}
-					a.syncActiveDocCompanionState(tab.FilePath, ld.Source, ld.Parsed)
+					st.Revision = a.bumpManuscriptRevision(docKey, next)
+					a.syncActiveDocCompanionState(tab.FilePath, curLD.Source, curLD.Parsed)
 				}
 				return nil
 			}

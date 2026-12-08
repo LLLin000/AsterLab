@@ -89,19 +89,38 @@ func TestAV10CalculatorBridgeBodyAndOperate(t *testing.T) {
 	}, 1360, 900)
 	tt.Frame()
 
-	// ModeBody should render the authoritative Biofilm 4.32 mL abstract ratio visual + formula rows,
-	// with ZERO hardcoded 500 mL PBS bottle.
+	// ModeBody should render the authoritative Biofilm 4.32 mL / 21.6 µL / 43.2 µL formula table verbatim,
+	// with ZERO hardcoded 500 mL PBS bottle and ZERO fabricated 4.38 mL summation!
 	if tt.HasText("500 mL") || tt.HasText("10× PBS") {
 		t.Fatalf("must NOT render hardcoded 500 mL PBS bottle in ModeBody")
 	}
-	if !tt.HasText("各组工作液配方") || !tt.HasText("空白凝胶浸提液") || !tt.HasText("4.32 mL") {
-		t.Fatalf("expected authoritative Biofilm calculator title, rows, and 4.32 mL in ModeBody")
+	if tt.HasText("4.38") || tt.HasText("4.38 mL") {
+		t.Fatalf("must NOT fabricate 4.38 mL sum across heterogeneous formula rows")
+	}
+	if !tt.HasText("各组工作液配方") || !tt.HasText("空白凝胶浸提液") || !tt.HasText("4.32 mL") ||
+		(!tt.HasText("21.6 μL") && !tt.HasText("21.6 µL")) ||
+		(!tt.HasText("43.2 μL") && !tt.HasText("43.2 µL")) {
+		t.Fatalf("expected authoritative Biofilm calculator title and verbatim 4.32 mL / 21.6 μL / 43.2 μL rows in ModeBody, texts=%q", tt.Texts())
+	}
+
+	vd, _, cd := BuildAbstractCalcViewData(doc, ModuleRef{
+		ID:     "calc-dil",
+		Kind:   "calculator",
+		Title:  "各组工作液配方",
+		Module: findModuleInDoc(doc, "calc-dil"),
+	}, asterviz.DensityBody, 1360, st.ProjectionPrefs)
+	if cd.Structure != asterdoc.CalcStructureFormulaTable || vd.TargetVolumeText != "" || len(vd.Segments) != 0 || len(vd.ContainerCandidates) != 0 {
+		t.Fatalf("expected CalcStructureFormulaTable to avoid summing/ratio-bar, got struct=%q targetVol=%q segs=%d cands=%d",
+			cd.Structure, vd.TargetVolumeText, len(vd.Segments), len(vd.ContainerCandidates))
 	}
 
 	// Open controlled Operate overlay for calc-dil.
 	st.Focus.OpenOperate("calc-dil")
 	tt.Frame()
 
+	if tt.HasText("4.38") || tt.HasText("4.38 mL") {
+		t.Fatalf("must NOT fabricate 4.38 mL sum inside Operate overlay")
+	}
 	if !tt.HasText("OPERATE · 各组工作液配方") {
 		t.Fatalf("expected OPERATE overlay header when Operate is open")
 	}
@@ -316,6 +335,81 @@ func TestRunLockIsolationAndErrorKeepsDraftOpen(t *testing.T) {
 	st.CancelAllDrafts()
 	if len(st.CalcDrafts) != 0 || st.WriteError.Peek() != "" {
 		t.Fatalf("expected CancelAllDrafts to clear drafts and WriteError")
+	}
+}
+
+func TestOptimisticConcurrencyPatchConflictAndDraftPreservation(t *testing.T) {
+	doc, err := asterdoc.Parse(biofilmAsterML)
+	if err != nil {
+		t.Fatalf("parse biofilmAsterML: %v", err)
+	}
+	st := NewState(doc, nil)
+	if st.Revision != 1 || st.DocumentID != "exp-007" {
+		t.Fatalf("expected initial Revision=1 and DocumentID=exp-007, got rev=%d id=%q", st.Revision, st.DocumentID)
+	}
+
+	backendRev := uint64(2) // Simulate concurrent edit advancing backend to rev 2
+	backendOverwrite := false
+	var lastCmd ModulePatchCommand
+	st.OnPatchModule = func(cmd ModulePatchCommand) error {
+		lastCmd = cmd
+		if cmd.BaseRevision != backendRev {
+			return ErrRevisionConflict
+		}
+		backendOverwrite = true
+		backendRev++
+		return nil
+	}
+
+	// Stage a preview draft including identity keys to verify patch-only filtering.
+	st.SetCalcDraft("calc-dil", map[string]any{
+		"id":     "stale-id-should-strip",
+		"kind":   "calculator",
+		"schema": 1,
+		"title":  "调整后工作液配方",
+	})
+
+	// Stale BaseRevision (1 != 2) must fail with ErrRevisionConflict, not overwrite, and keep draft.
+	err = st.CommitCalcDraft("calc-dil")
+	if !errors.Is(err, ErrRevisionConflict) {
+		t.Fatalf("expected ErrRevisionConflict, got %v", err)
+	}
+	if backendOverwrite {
+		t.Fatalf("stale BaseRevision must NOT overwrite backend state")
+	}
+	if lastCmd.BaseRevision != 1 || lastCmd.ModuleID != "calc-dil" || lastCmd.DocumentID != "exp-007" {
+		t.Fatalf("unexpected ModulePatchCommand metadata: %+v", lastCmd)
+	}
+	if _, hasID := lastCmd.Patches["id"]; hasID {
+		t.Fatalf("ModulePatchCommand.Patches must strip whole-object identity keys")
+	}
+	if len(st.CalcDrafts["calc-dil"]) == 0 {
+		t.Fatalf("expected preview draft kept open on ErrRevisionConflict")
+	}
+	if !strings.Contains(st.WriteError.Peek(), "冲突") {
+		t.Fatalf("expected conflict banner message in WriteError, got %q", st.WriteError.Peek())
+	}
+
+	// Render Operate overlay and verify conflict banner is visibly surfaced while draft stays intact.
+	st.Focus.OpenOperate("calc-dil")
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(theme.LightTheme())
+		View(st)
+	}, 1360, 900)
+	tt.Frame()
+	if !tt.HasText("文档版本冲突") || !tt.HasText("取消预览") {
+		t.Fatalf("expected visible conflict banner and preserved draft controls in Operate UI")
+	}
+
+	// Syncing st.Revision to backendRev allows patch commit to succeed.
+	st.Revision = backendRev
+	if err := st.CommitCalcDraft("calc-dil"); err != nil {
+		t.Fatalf("expected CommitCalcDraft to succeed at matching revision, got %v", err)
+	}
+	if !backendOverwrite || st.Revision != 3 || len(st.CalcDrafts["calc-dil"]) != 0 || st.WriteError.Peek() != "" {
+		t.Fatalf("unexpected post-commit state: overwrite=%v rev=%d drafts=%v err=%q",
+			backendOverwrite, st.Revision, st.CalcDrafts, st.WriteError.Peek())
 	}
 }
 

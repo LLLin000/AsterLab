@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"asterlab-mygo-prototype/internal/asterviz"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 )
 
@@ -39,6 +40,7 @@ type ProjectionContext struct {
 	Focus         *FocusController
 	PlateState    *plateui.InteractionState
 	OnAssignWells func(plateID string, wells []string, groupID string) error
+	OnSetDensity  func(moduleID string, density asterviz.DensityLevel)
 	IsRunLocked   bool
 	WriteError    *ui.Signal[string]
 }
@@ -67,6 +69,7 @@ func NewDefaultRegistry() *ProjectionRegistry {
 	reg.Register(ProjectionEntry{
 		Capability:    ProjectionCapability{Kind: "plate", Label: "孔板", SupportsMicro: true, SupportsCompact: true, SupportsBody: true, SupportsOperate: true},
 		RenderMicro:   renderPlateMicro,
+		RenderCompact: renderPlateCompact,
 		RenderBody:    renderPlateBody,
 		RenderOperate: renderPlateOperate,
 	})
@@ -79,30 +82,35 @@ func NewDefaultRegistry() *ProjectionRegistry {
 	reg.Register(ProjectionEntry{
 		Capability:    ProjectionCapability{Kind: "group_table", Label: "实验分组", SupportsMicro: true, SupportsCompact: true, SupportsBody: true, SupportsOperate: true},
 		RenderMicro:   renderGroupTableMicro,
+		RenderCompact: renderGroupTableBody,
 		RenderBody:    renderGroupTableBody,
 		RenderOperate: renderGroupTableOperate,
 	})
 	reg.Register(ProjectionEntry{
 		Capability:    ProjectionCapability{Kind: "data_table", Label: "读数数据表", SupportsMicro: true, SupportsCompact: true, SupportsBody: true, SupportsOperate: true},
 		RenderMicro:   renderDataTableMicro,
+		RenderCompact: renderDataTableCompact,
 		RenderBody:    renderDataTableBody,
 		RenderOperate: renderDataTableOperate,
 	})
 	reg.Register(ProjectionEntry{
 		Capability:    ProjectionCapability{Kind: "timer", Label: "计时", SupportsMicro: true, SupportsCompact: true, SupportsBody: true, SupportsOperate: true},
 		RenderMicro:   renderTimerMicro,
+		RenderCompact: renderTimerBody,
 		RenderBody:    renderTimerBody,
 		RenderOperate: renderTimerOperate,
 	})
 	reg.Register(ProjectionEntry{
 		Capability:    ProjectionCapability{Kind: "figure", Label: "显微/图像", SupportsMicro: true, SupportsCompact: true, SupportsBody: true, SupportsOperate: true},
 		RenderMicro:   renderFigureMicro,
+		RenderCompact: renderFigureCompact,
 		RenderBody:    renderFigureBody,
 		RenderOperate: renderFigureOperate,
 	})
 	reg.Register(ProjectionEntry{
 		Capability:    ProjectionCapability{Kind: "sample", Label: "样品", SupportsMicro: true, SupportsCompact: true, SupportsBody: true, SupportsOperate: true},
 		RenderMicro:   renderSampleMicro,
+		RenderCompact: renderSampleCompact,
 		RenderBody:    renderSampleBody,
 		RenderOperate: renderSampleOperate,
 	})
@@ -197,6 +205,26 @@ func renderOperateTrigger(ctx ProjectionContext, mod ModuleRef, label string) {
 	})
 }
 
+func renderExpandToBodyTrigger(ctx ProjectionContext, mod ModuleRef) {
+	if ctx.OnSetDensity == nil || mod.ID == "" {
+		return
+	}
+	tok := ctx.Layout.Tokens
+	btn := ui.ButtonBase().Key("ms-dens-expand:"+mod.ID).Style(
+		style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+		style.Radius(float32(tok.ControlRadius)),
+		style.Background(tok.Elevated),
+		style.BorderWidth(1),
+		style.BorderColor(tok.BorderSubtle),
+	).Label("展开")
+	btn.Children(func() {
+		ui.Text("展开").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+	})
+	btn.OnClick(func() {
+		ctx.OnSetDensity(mod.ID, asterviz.DensityBody)
+	})
+}
+
 // --- 1. Plate Projections ---
 
 func buildPlateWells(ctx ProjectionContext, mod ModuleRef) (int, int, string, map[string]plateui.WellState) {
@@ -235,7 +263,7 @@ func buildPlateWells(ctx ProjectionContext, mod ModuleRef) (int, int, string, ma
 func renderPlateMicro(ctx ProjectionContext, mod ModuleRef) {
 	tok := ctx.Layout.Tokens
 	rows, cols, _, wells := buildPlateWells(ctx, mod)
-	ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 		ui.Column().Style(style.Gap(float32(tok.Spacing4) / 2)).Children(func() {
 			rLimit := rows
 			if rLimit > 4 {
@@ -258,7 +286,34 @@ func renderPlateMicro(ctx ProjectionContext, mod ModuleRef) {
 				})
 			}
 		})
-		ui.Text(mod.Title).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+		ui.Text(mod.Title).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1), style.MinWidth(0))
+		renderExpandToBodyTrigger(ctx, mod)
+	})
+}
+
+func renderPlateCompact(ctx ProjectionContext, mod ModuleRef) {
+	tok := ctx.Layout.Tokens
+	rows, cols, _, wells := buildPlateWells(ctx, mod)
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Align(style.Center),
+		style.Gap(float32(tok.Spacing8)),
+		style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+		style.Background(tok.Elevated),
+		style.Radius(float32(tok.ControlRadius)),
+		style.BorderWidth(1),
+		style.BorderColor(tok.BorderSubtle),
+	).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+			ui.Text(mod.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+			ui.Text(fmt.Sprintf("%d×%d 孔板 · %d 孔已分配", rows, cols, len(wells))).Style(
+				style.FontSize(float32(tok.TextMeta)),
+				style.TextColor(tok.TextMuted),
+				style.FontFeatures("tnum"),
+			)
+		})
+		renderExpandToBodyTrigger(ctx, mod)
+		renderOperateTrigger(ctx, mod, "编辑孔板")
 	})
 }
 
@@ -442,11 +497,42 @@ func renderGroupTableOperate(ctx ProjectionContext, mod ModuleRef) {
 func renderDataTableMicro(ctx ProjectionContext, mod ModuleRef) {
 	tok := ctx.Layout.Tokens
 	rows, _ := mod.Data["rows"].([]any)
-	ui.Text(fmt.Sprintf("%s (%d 行)", mod.Title, len(rows))).Style(
-		style.FontSize(float32(tok.TextMeta)),
-		style.TextColor(tok.TextMuted),
-		style.FontFeatures("tnum"),
-	)
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+		ui.Text(fmt.Sprintf("%s (%d 行)", mod.Title, len(rows))).Style(
+			style.FontSize(float32(tok.TextMeta)),
+			style.TextColor(tok.TextMuted),
+			style.FontFeatures("tnum"),
+			style.Grow(1),
+			style.MinWidth(0),
+		)
+		renderExpandToBodyTrigger(ctx, mod)
+	})
+}
+
+func renderDataTableCompact(ctx ProjectionContext, mod ModuleRef) {
+	tok := ctx.Layout.Tokens
+	rows, _ := mod.Data["rows"].([]any)
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Align(style.Center),
+		style.Gap(float32(tok.Spacing8)),
+		style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+		style.Background(tok.Elevated),
+		style.Radius(float32(tok.ControlRadius)),
+		style.BorderWidth(1),
+		style.BorderColor(tok.BorderSubtle),
+	).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+			ui.Text(mod.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+			ui.Text(fmt.Sprintf("%d 条读数记录", len(rows))).Style(
+				style.FontSize(float32(tok.TextMeta)),
+				style.TextColor(tok.TextMuted),
+				style.FontFeatures("tnum"),
+			)
+		})
+		renderExpandToBodyTrigger(ctx, mod)
+		renderOperateTrigger(ctx, mod, "核对读数")
+	})
 }
 
 func renderDataTableBody(ctx ProjectionContext, mod ModuleRef) {
@@ -542,7 +628,28 @@ func timerDurationLabel(mod ModuleRef) string {
 
 func renderFigureMicro(ctx ProjectionContext, mod ModuleRef) {
 	tok := ctx.Layout.Tokens
-	ui.Text("FIG · "+mod.Title).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+		ui.Text("FIG · "+mod.Title).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0))
+		renderExpandToBodyTrigger(ctx, mod)
+	})
+}
+
+func renderFigureCompact(ctx ProjectionContext, mod ModuleRef) {
+	tok := ctx.Layout.Tokens
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Align(style.Center),
+		style.Gap(float32(tok.Spacing8)),
+		style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+		style.Background(tok.Elevated),
+		style.Radius(float32(tok.ControlRadius)),
+		style.BorderWidth(1),
+		style.BorderColor(tok.BorderSubtle),
+	).Children(func() {
+		ui.Text("FIG · "+mod.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+		renderExpandToBodyTrigger(ctx, mod)
+		renderOperateTrigger(ctx, mod, "检视图像")
+	})
 }
 
 func renderFigureBody(ctx ProjectionContext, mod ModuleRef) {
@@ -576,7 +683,32 @@ func renderFigureOperate(ctx ProjectionContext, mod ModuleRef) {
 
 func renderSampleMicro(ctx ProjectionContext, mod ModuleRef) {
 	tok := ctx.Layout.Tokens
-	ui.Text(mod.Title).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+		ui.Text(mod.Title).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.Grow(1), style.MinWidth(0))
+		renderExpandToBodyTrigger(ctx, mod)
+	})
+}
+
+func renderSampleCompact(ctx ProjectionContext, mod ModuleRef) {
+	tok := ctx.Layout.Tokens
+	rows, _ := mod.Data["rows"].([]any)
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Align(style.Center),
+		style.Gap(float32(tok.Spacing8)),
+		style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+		style.Background(tok.Elevated),
+		style.Radius(float32(tok.ControlRadius)),
+		style.BorderWidth(1),
+		style.BorderColor(tok.BorderSubtle),
+	).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+			ui.Text(mod.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+			ui.Text(fmt.Sprintf("%d 个样品", len(rows))).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+		})
+		renderExpandToBodyTrigger(ctx, mod)
+		renderOperateTrigger(ctx, mod, "血缘详情")
+	})
 }
 
 func renderSampleBody(ctx ProjectionContext, mod ModuleRef) {
