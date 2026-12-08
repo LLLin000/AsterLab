@@ -17,17 +17,23 @@ import (
 // It consumes read-only asterdoc.Document + asterdoc.SciGraph and never
 // writes or duplicates AsterML data.
 type State struct {
-	Doc          *asterdoc.Document
-	Graph        *asterdoc.SciGraph
-	Composed     *ManuscriptDoc
-	Focus        *FocusController
-	Registry     *ProjectionRegistry
-	MobileMode   *ui.Signal[string] // "read" | "execute"
-	ExecStepIdx  *ui.Signal[int]
-	Checks       map[string]*ui.Signal[bool]
-	PlateState   *plateui.InteractionState
-	CalcParams   map[string]asterviz.DilutionParams
-	CalcRevision *ui.Signal[int]
+	Doc             *asterdoc.Document
+	Graph           *asterdoc.SciGraph
+	Composed        *ManuscriptDoc
+	Focus           *FocusController
+	Registry        *ProjectionRegistry
+	MobileMode      *ui.Signal[string] // "read" | "execute"
+	ExecStepIdx     *ui.Signal[int]
+	Checks          map[string]*ui.Signal[bool]
+	PlateState      *plateui.InteractionState
+	CalcParams      map[string]asterviz.DilutionParams
+	CalcRevision    *ui.Signal[int]
+	ProjectionPrefs asterviz.UserProjectionPrefs
+	CalcDrafts      map[string]map[string]any
+	WriteError      *ui.Signal[string]
+	IsRunLocked     bool
+	OnUpdateModule  func(moduleID string, props map[string]any) error
+	OnAssignWells   func(plateID string, wells []string, groupID string) error
 }
 
 // NewState initializes a manuscript presentation State for a read-only Document + SciGraph.
@@ -49,9 +55,166 @@ func NewState(doc *asterdoc.Document, graph *asterdoc.SciGraph) *State {
 		PlateState:   &plateui.InteractionState{},
 		CalcParams:   map[string]asterviz.DilutionParams{},
 		CalcRevision: ui.NewSignal(0),
+		ProjectionPrefs: asterviz.UserProjectionPrefs{
+			PinnedFamily:  map[string]asterviz.VisualFamily{},
+			PinnedDensity: map[string]asterviz.DensityLevel{},
+		},
+		CalcDrafts: map[string]map[string]any{},
+		WriteError: ui.NewSignal(""),
 	}
 	InstallAsterVizBridge(st.Registry, st)
 	return st
+}
+
+// SetModuleDensity pins a user-chosen 4-tier density for moduleID and triggers re-render.
+func (st *State) SetModuleDensity(moduleID string, density asterviz.DensityLevel) {
+	if st == nil || !asterviz.IsValidDensity(density) {
+		return
+	}
+	if st.ProjectionPrefs.PinnedDensity == nil {
+		st.ProjectionPrefs.PinnedDensity = map[string]asterviz.DensityLevel{}
+	}
+	if moduleID != "" {
+		st.ProjectionPrefs.PinnedDensity[moduleID] = density
+	} else {
+		st.ProjectionPrefs.DefaultDensity = density
+	}
+	if st.CalcRevision != nil {
+		st.CalcRevision.Set(st.CalcRevision.Peek() + 1)
+	}
+}
+
+// SetDefaultDensity sets the global fallback density preference on st.
+func (st *State) SetDefaultDensity(density asterviz.DensityLevel) {
+	if st == nil || !asterviz.IsValidDensity(density) {
+		return
+	}
+	st.ProjectionPrefs.DefaultDensity = density
+	if st.CalcRevision != nil {
+		st.CalcRevision.Set(st.CalcRevision.Peek() + 1)
+	}
+}
+
+// CloneProjectionPrefs returns a deep copy of st.ProjectionPrefs for persistence across edits/tabs.
+func (st *State) CloneProjectionPrefs() asterviz.UserProjectionPrefs {
+	if st == nil {
+		return asterviz.UserProjectionPrefs{}
+	}
+	out := asterviz.UserProjectionPrefs{
+		DefaultFamily:  st.ProjectionPrefs.DefaultFamily,
+		DefaultDensity: st.ProjectionPrefs.DefaultDensity,
+		PinnedFamily:   map[string]asterviz.VisualFamily{},
+		PinnedDensity:  map[string]asterviz.DensityLevel{},
+	}
+	for k, v := range st.ProjectionPrefs.PinnedFamily {
+		out.PinnedFamily[k] = v
+	}
+	for k, v := range st.ProjectionPrefs.PinnedDensity {
+		out.PinnedDensity[k] = v
+	}
+	return out
+}
+
+// RestoreProjectionPrefs applies a previously cloned UserProjectionPrefs onto st.
+func (st *State) RestoreProjectionPrefs(prefs asterviz.UserProjectionPrefs) {
+	if st == nil {
+		return
+	}
+	st.ProjectionPrefs.DefaultFamily = prefs.DefaultFamily
+	st.ProjectionPrefs.DefaultDensity = prefs.DefaultDensity
+	st.ProjectionPrefs.PinnedFamily = map[string]asterviz.VisualFamily{}
+	for k, v := range prefs.PinnedFamily {
+		st.ProjectionPrefs.PinnedFamily[k] = v
+	}
+	st.ProjectionPrefs.PinnedDensity = map[string]asterviz.DensityLevel{}
+	for k, v := range prefs.PinnedDensity {
+		st.ProjectionPrefs.PinnedDensity[k] = v
+	}
+}
+
+// SetCalcDraft stores an uncommitted preview draft for moduleID without mutating st.Doc.
+func (st *State) SetCalcDraft(moduleID string, props map[string]any) {
+	if st == nil || moduleID == "" {
+		return
+	}
+	if st.CalcDrafts == nil {
+		st.CalcDrafts = map[string]map[string]any{}
+	}
+	cp := make(map[string]any, len(props))
+	for k, v := range props {
+		cp[k] = v
+	}
+	st.CalcDrafts[moduleID] = cp
+	if st.WriteError != nil {
+		st.WriteError.Set("")
+	}
+	if st.CalcRevision != nil {
+		st.CalcRevision.Set(st.CalcRevision.Peek() + 1)
+	}
+}
+
+// CancelCalcDraft discards any pending uncommitted preview draft for moduleID.
+func (st *State) CancelCalcDraft(moduleID string) {
+	if st == nil || moduleID == "" {
+		return
+	}
+	if st.CalcDrafts != nil {
+		delete(st.CalcDrafts, moduleID)
+	}
+	if st.WriteError != nil {
+		st.WriteError.Set("")
+	}
+	if st.CalcRevision != nil {
+		st.CalcRevision.Set(st.CalcRevision.Peek() + 1)
+	}
+}
+
+// CancelAllDrafts discards all uncommitted preview drafts on st (e.g. on tab/doc switch).
+func (st *State) CancelAllDrafts() {
+	if st == nil {
+		return
+	}
+	if len(st.CalcDrafts) > 0 {
+		st.CalcDrafts = map[string]map[string]any{}
+	}
+	if st.WriteError != nil {
+		st.WriteError.Set("")
+	}
+}
+
+// CommitCalcDraft commits the pending draft for moduleID via st.OnUpdateModule.
+// On error, the draft stays open and the error is surfaced in st.WriteError.
+func (st *State) CommitCalcDraft(moduleID string) error {
+	if st == nil || moduleID == "" {
+		return nil
+	}
+	if st.IsRunLocked {
+		err := fmt.Errorf("当前实验已锁定执行快照（plan_snapshot），禁止写回方案参数")
+		if st.WriteError != nil {
+			st.WriteError.Set(err.Error())
+		}
+		return err
+	}
+	props := st.CalcDrafts[moduleID]
+	if len(props) == 0 {
+		return nil
+	}
+	if st.OnUpdateModule != nil {
+		if err := st.OnUpdateModule(moduleID, props); err != nil {
+			if st.WriteError != nil {
+				st.WriteError.Set(err.Error())
+			}
+			return err
+		}
+	}
+	delete(st.CalcDrafts, moduleID)
+	if st.WriteError != nil {
+		st.WriteError.Set("")
+	}
+	if st.CalcRevision != nil {
+		st.CalcRevision.Set(st.CalcRevision.Peek() + 1)
+	}
+	return nil
 }
 
 func (st *State) checkSignal(key string, initial bool) *ui.Signal[bool] {
@@ -85,6 +248,12 @@ func View(st *State) {
 	}
 	if st.CalcRevision == nil {
 		st.CalcRevision = ui.NewSignal(0)
+	}
+	if st.WriteError == nil {
+		st.WriteError = ui.NewSignal("")
+	}
+	if st.CalcDrafts == nil {
+		st.CalcDrafts = map[string]map[string]any{}
 	}
 	if st.Registry == nil {
 		st.Registry = NewDefaultRegistry()
@@ -129,10 +298,13 @@ func View(st *State) {
 				vw := winSize.Get().Width
 				lctx := NewLayoutContext(tok, dark, vw)
 				pctx := ProjectionContext{
-					Layout:     lctx,
-					Doc:        doc,
-					Focus:      st.Focus,
-					PlateState: st.PlateState,
+					Layout:        lctx,
+					Doc:           doc,
+					Focus:         st.Focus,
+					PlateState:    st.PlateState,
+					OnAssignWells: st.OnAssignWells,
+					IsRunLocked:   st.IsRunLocked,
+					WriteError:    st.WriteError,
 				}
 
 				if lctx.Mobile && st.MobileMode.Get() == "execute" {
@@ -216,10 +388,13 @@ func View(st *State) {
 			vw := winSize.Get().Width
 			lctx := NewLayoutContext(tok, dark, vw)
 			pctx := ProjectionContext{
-				Layout:     lctx,
-				Doc:        doc,
-				Focus:      st.Focus,
-				PlateState: st.PlateState,
+				Layout:        lctx,
+				Doc:           doc,
+				Focus:         st.Focus,
+				PlateState:    st.PlateState,
+				OnAssignWells: st.OnAssignWells,
+				IsRunLocked:   st.IsRunLocked,
+				WriteError:    st.WriteError,
 			}
 			renderOperateOverlay(pctx, st, doc, opID)
 		})
@@ -705,6 +880,7 @@ func renderOperateOverlay(ctx ProjectionContext, st *State, doc *ManuscriptDoc, 
 
 	ui.Overlay(func() {
 		ui.Shortcut(0, ui.KeyEscape, func() {
+			st.CancelCalcDraft(moduleID)
 			ctx.Focus.CloseOperate()
 		})
 		ui.Box().Key("ms-op-backdrop").Style(
@@ -743,9 +919,25 @@ func renderOperateOverlay(ctx ProjectionContext, st *State, doc *ManuscriptDoc, 
 							ui.Text("完成").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 						})
 						cls.OnClick(func() {
+							st.CancelCalcDraft(moduleID)
 							ctx.Focus.CloseOperate()
 						})
 					})
+
+					if st.WriteError != nil {
+						if errMsg := st.WriteError.Get(); errMsg != "" {
+							ui.Row().Style(
+								style.Width(style.Fill),
+								style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Background(tok.Danger.Alpha(0.12)),
+								style.BorderWidth(1),
+								style.BorderColor(tok.Danger),
+							).Children(func() {
+								ui.Text(errMsg).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Danger), style.Grow(1), style.MinWidth(0))
+							})
+						}
+					}
 
 					ui.ScrollView().Key("ms-op-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
 						reg := st.Registry

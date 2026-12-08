@@ -13,6 +13,8 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 
+	"asterlab-mygo-prototype/internal/asterdoc"
+	"asterlab-mygo-prototype/internal/manuscript"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/internal/uikit/labsticker"
@@ -191,6 +193,7 @@ func buildAsterVizGallerySection() kit.StorySection {
 			stockML := ui.NewSignal(initStockML)
 			totalML := ui.NewSignal(initTotalML)
 			applied := ui.NewSignal(false)
+			msState := buildStorybookManuscriptState()
 
 			winSize := c.Size()
 			isMobileFn := func() bool {
@@ -213,6 +216,7 @@ func buildAsterVizGallerySection() kit.StorySection {
 						renderAsterVizNativeChartShowcase(tok, mobile)
 						renderAsterVizDiffViewShowcase(tok, mobile)
 						renderAsterVizMarkdownStreamShowcase(tok, mobile)
+						renderAsterVizManuscriptProductionShowcase(tok, mobile, msState)
 					})
 				})
 			})
@@ -943,6 +947,123 @@ func renderAsterVizMarkdownStreamShowcase(tok theme.Tokens, _ bool) {
 			markdown.Stream(sampleMD, streamDone, &markdown.Options{
 				Theme: mdTheme,
 			})
+		})
+	})
+}
+
+// --- V0.6: Production manuscript.View(st) Showcase on Real .asterml (SEH-07 / R08) ---
+
+const storybookManuscriptFixture = `---
+id: sb-huvec-manuscript
+project: huvec
+title: HUVEC 水凝胶体外成管测定
+subtitle: 真实 .asterml 生产态 Manuscript 渲染（SEH-07）
+---
+
+# HUVEC 水凝胶体外成管测定
+
+` + "```asterlab" + `
+kind: group_table
+id: gt-sb-huvec
+schema: 1
+title: 实验分组
+rows:
+  - id: g3
+    name: 3% GelMA
+    role: control
+    condition: 低刚度基质
+    technical_repeats: 4
+  - id: g5
+    name: 5% GelMA
+    role: treatment
+    condition: 中刚度基质
+    technical_repeats: 4
+  - id: g7
+    name: 7% GelMA
+    role: treatment
+    condition: 高刚度基质
+    technical_repeats: 4
+` + "```" + `
+
+` + "```asterlab" + `
+kind: plate
+id: plate-sb-huvec
+schema: 1
+title: 12 孔铺胶板
+format: 12
+topology: plate
+rows: 3
+columns: 4
+groups:
+  g3: [A1, A2, A3, A4]
+  g5: [B1, B2, B3, B4]
+  g7: [C1, C2, C3, C4]
+` + "```" + `
+
+#@ 1. VEGF 因子稀释与铺胶混液 {#prep}
+- [ ] 配制 50 ng/mL VEGF 工作液并按每孔 500 µL 铺胶
+
+` + "```asterlab" + `
+kind: calculator
+id: blk-sb-vegf-dil
+schema: 1
+title: VEGF 因子稀释（100 µg/mL → 50 ng/mL）
+mode: dilution
+stock: {value: 100, unit: ug/mL}
+target: {value: 50, unit: ng/mL}
+final_volume: {value: 8, unit: mL}
+` + "```" + `
+`
+
+func buildStorybookManuscriptState() *manuscript.State {
+	doc, err := asterdoc.Parse(storybookManuscriptFixture)
+	if err != nil {
+		return nil
+	}
+	return manuscript.NewState(doc, nil)
+}
+
+func renderAsterVizManuscriptProductionShowcase(tok theme.Tokens, _ bool, st *manuscript.State) {
+	if st == nil {
+		return
+	}
+	card := ui.Column().Style(
+		s.Width(s.Fill),
+		s.Padding(float32(tok.Spacing24)),
+		s.Background(tok.Surface),
+		s.Radius(float32(tok.PanelRadius)),
+		s.BorderWidth(1),
+		s.BorderColor(tok.BorderSubtle),
+		s.Gap(float32(tok.Spacing12)),
+	)
+	card.Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.Text("V0.6 · 生产态 manuscript.View(st) 实测画廊（SEH-07 / R08）").
+					Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+				ui.Text("直接消费真实 .asterml 解析结果与 asterdoc.BuildCalcProjectionData，零独立 Demo 模型").
+					Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+			})
+			ui.Box().Style(
+				s.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+				s.Radius(float32(tok.PillRadius)),
+				s.Background(tok.Elevated),
+				s.BorderWidth(1),
+				s.BorderColor(tok.BorderSubtle),
+			).Children(func() {
+				ui.Text("manuscript.View").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.TextMuted))
+			})
+		})
+
+		ui.Box().Style(
+			s.Width(s.Fill),
+			s.Height(float32(tok.Spacing48)*14),
+			s.Radius(tok.InnerPanelRadius(tok.Spacing8)),
+			s.Background(tok.Canvas),
+			s.BorderWidth(1),
+			s.BorderColor(tok.BorderSubtle),
+		).Children(func() {
+			manuscript.View(st)
 		})
 	})
 }
