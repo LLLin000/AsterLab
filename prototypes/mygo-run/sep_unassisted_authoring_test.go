@@ -523,13 +523,13 @@ func TestSEPUnassistedAuthoring_InteractiveDensityAndOperateRoundTrip(t *testing
 	if err := tm.click(tt, "编辑孔板"); err != nil {
 		t.Fatalf("click 编辑孔板: %v", err)
 	}
-	if !tt.HasText("OPERATE · A · CV & CCK-8 96 孔板（B2–E5）") {
+	if !tt.HasText("参数与操作 · A · CV & CCK-8 96 孔板（B2–E5）") {
 		t.Fatalf("expected plate Operate overlay header, texts=%q", tt.Texts())
 	}
 	if err := tm.click(tt, "完成"); err != nil {
 		t.Fatalf("close plate Operate overlay: %v", err)
 	}
-	if tt.HasText("OPERATE · A · CV & CCK-8 96 孔板（B2–E5）") {
+	if tt.HasText("参数与操作 · A · CV & CCK-8 96 孔板（B2–E5）") {
 		t.Fatalf("plate Operate overlay remained stuck open after clicking 完成")
 	}
 
@@ -578,7 +578,7 @@ func TestSEPUnassistedAuthoring_InteractiveDensityAndOperateRoundTrip(t *testing
 	if err := tm.click(tt, "调参"); err != nil {
 		t.Fatalf("click 调参: %v", err)
 	}
-	if !tt.HasText("OPERATE · 各组工作液配方") || !tt.HasText("配液规模") || !tt.HasText("应用到方案") {
+	if !tt.HasText("参数与操作 · 各组工作液配方") || !tt.HasText("配液规模") || !tt.HasText("应用到方案") {
 		t.Fatalf("expected calculator Operate overlay with 配液规模 and 应用到方案, texts=%q", tt.Texts())
 	}
 
@@ -608,7 +608,7 @@ func TestSEPUnassistedAuthoring_InteractiveDensityAndOperateRoundTrip(t *testing
 	if err := tm.click(tt, "完成"); err != nil {
 		t.Fatalf("click 完成 to close calculator Operate overlay: %v", err)
 	}
-	if tt.HasText("OPERATE · 各组工作液配方") {
+	if tt.HasText("参数与操作 · 各组工作液配方") {
 		t.Fatalf("calculator Operate overlay remained stuck open")
 	}
 

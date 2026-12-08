@@ -330,5 +330,6 @@ func BuildAllSections() []kit.StorySection {
 	out = append(out, buildManuscriptP0Section())
 	out = append(out, buildManuscriptP02Section())
 	out = append(out, buildAsterVizGallerySection())
+	out = append(out, buildSCCCraftSection())
 	return out
 }

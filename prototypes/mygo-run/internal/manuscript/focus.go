@@ -349,22 +349,31 @@ func renderMiniPlateLens(ctx LayoutContext, doc *ManuscriptDoc, active string, l
 		ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(col))
 		ui.Text(label).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 	})
-	// Compact 4x6 dot matrix highlighting active group wells
+	// Compact dot matrix covering all rows used by aligned plate_glyphs (e.g. Row E for Van+Lys).
 	var matchedRow = -1
 	var c0, c1 int
+	rowsCount := 4
 	for _, p := range doc.AlignedPanels {
 		if p.Kind == "plate_glyphs" {
+			if p.PlateRows > rowsCount {
+				rowsCount = p.PlateRows
+			}
 			for _, cell := range p.Cells {
+				if cell.PlateRow+1 > rowsCount {
+					rowsCount = cell.PlateRow + 1
+				}
 				if cell.AxisID == active {
 					matchedRow = cell.PlateRow
 					c0, c1 = cell.PlateCol0, cell.PlateCol1
-					break
 				}
 			}
 		}
 	}
+	if rowsCount > 8 {
+		rowsCount = 8
+	}
 	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)/2)).Children(func() {
-		for r := 0; r < 4; r++ {
+		for r := 0; r < rowsCount; r++ {
 			r := r
 			ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)/2)).Children(func() {
 				for c := 0; c < 6; c++ {
@@ -382,7 +391,7 @@ func renderMiniPlateLens(ctx LayoutContext, doc *ManuscriptDoc, active string, l
 			})
 		}
 	})
-	ui.Text("仅同组视觉高亮（SharedCondition）").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+	ui.Text("仅同组实验条件联动高亮（独立物理容器）").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 }
 
 func renderSampleDistLens(ctx LayoutContext, doc *ManuscriptDoc, active string, label string) {

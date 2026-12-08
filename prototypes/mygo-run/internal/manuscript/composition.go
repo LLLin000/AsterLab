@@ -45,11 +45,14 @@ const (
 
 // AxisItem represents one coordinate entry along the shared alignment axis.
 type AxisItem struct {
-	ID       string
-	Label    string
-	Sublabel string
-	Role     string
-	Repeats  int
+	ID          string
+	Label       string
+	Sublabel    string
+	Role        string
+	Repeats     int
+	PlannedN    int
+	TechRepeats int
+	Factors     map[string]string
 }
 
 // InlineSegment represents one semantic inline span inside step prose.
@@ -93,28 +96,41 @@ type ModuleRef struct {
 
 // AlignedCell represents one cell aligned to a specific AxisItem column.
 type AlignedCell struct {
-	AxisID     string
-	Value      float64
-	ValueText  string
-	SubText    string
-	Aspect     string // "square" | "wide" | "tall"
-	PlateRow   int
-	PlateCol0  int
-	PlateCol1  int
-	WellIDs    []string
-	ModuleID   string
-	BandWeight int
-	LiveN      int
-	DeadN      int
+	AxisID          string
+	Value           float64
+	RawValue        float64
+	ValueText       string
+	SubText         string
+	Aspect          string // "square" | "wide" | "tall"
+	Topology        string // "plate" | "dish" | "rack_1d" | "cohort"
+	PlateRow        int
+	PlateCol0       int
+	PlateCol1       int
+	WellIDs         []string
+	SampleLabels    []string
+	SourceLabel     string
+	ModuleID        string
+	BandWeight      int
+	LiveN           int
+	DeadN           int
+	Missing         bool
+	Excluded        bool
+	ReplicateValues []float64
 }
 
 // AlignedPanel represents one horizontal strip of cells aligned on the shared axis.
 type AlignedPanel struct {
-	ID       string
-	Label    string
-	Kind     string // "bar_quant" | "image_series" | "plate_glyphs" | "table_summary"
-	ModuleID string
-	Cells    []AlignedCell
+	ID        string
+	Label     string
+	Kind      string // "bar_quant" | "image_series" | "plate_glyphs" | "table_summary"
+	ModuleID  string
+	Unit      string
+	DataMax   float64
+	DataKind  string // "single" | "summary" | "replicates"
+	Topology  string // "plate" | "dish" | "rack_1d" | "cohort"
+	PlateRows int
+	Caption   string
+	Cells     []AlignedCell
 }
 
 // ComposedStep represents one composed experimental step in sequence.
@@ -152,7 +168,8 @@ type ManuscriptDoc struct {
 	AxisItems      []AxisItem
 	AxisIndex      map[string]int
 	AxisLabels     map[string]string
-	DesignFootnote string
+	DesignFootnote    string
+	FactorCols        []string
 	Steps             []ComposedStep
 	LinearBands       []ComposedStep
 	AlignedTitle      string
@@ -278,6 +295,8 @@ func detectAlignmentAxis(doc *asterdoc.Document, graph *asterdoc.SciGraph, out *
 	case len(graph.Groups) >= 2 && len(timepoints) < 2:
 		out.AlignAxis = AxisGroup
 		out.AlignLabel = "DESIGN · 按实验分组对齐"
+		factorCols, factorMap, indNMap, techMap := extractStructuredGroupMatrix(doc)
+		out.FactorCols = factorCols
 		for i, g := range graph.Groups {
 			id := g.ID
 			if id == "" {
@@ -291,12 +310,23 @@ func detectAlignmentAxis(doc *asterdoc.Document, graph *asterdoc.SciGraph, out *
 			if sub == "" {
 				sub = neutralizeRoleLabel(g.Role)
 			}
+			plannedN := indNMap[id]
+			if plannedN == 0 {
+				plannedN = g.IndependentN
+			}
+			techR := techMap[id]
+			if techR == 0 {
+				techR = g.TechnicalRepeats
+			}
 			out.AxisItems = append(out.AxisItems, AxisItem{
-				ID:       id,
-				Label:    lbl,
-				Sublabel: sub,
-				Role:     g.Role,
-				Repeats:  g.Repeats,
+				ID:          id,
+				Label:       lbl,
+				Sublabel:    sub,
+				Role:        g.Role,
+				Repeats:     g.Repeats,
+				PlannedN:    plannedN,
+				TechRepeats: techR,
+				Factors:     factorMap[id],
 			})
 			out.AxisIndex[id] = i
 			out.AxisLabels[id] = lbl
@@ -382,7 +412,7 @@ func buildDesignFootnote(graph *asterdoc.SciGraph) string {
 		}
 	}
 	if len(graph.Containers) > 1 || len(graph.Groups) > 0 {
-		parts = append(parts, "跨容器仅共享实验条件（SharedCondition），不直接等同于同一物理孔位")
+		parts = append(parts, "跨容器仅共享实验条件，不直接等同于同一物理样本")
 	}
 	return strings.Join(parts, " · ")
 }
@@ -505,8 +535,89 @@ func sortTimepointsNatural(list []string) {
 	})
 }
 
+func extractStructuredGroupMatrix(doc *asterdoc.Document) ([]string, map[string]map[string]string, map[string]int, map[string]int) {
+	var cols []string
+	colSeen := map[string]bool{}
+	factorsByGroup := map[string]map[string]string{}
+	indNByGroup := map[string]int{}
+	techByGroup := map[string]int{}
+	if doc == nil {
+		return nil, factorsByGroup, indNByGroup, techByGroup
+	}
+	for _, m := range doc.Modules {
+		if m.Kind != "group_table" || m.Data == nil {
+			continue
+		}
+		if fc, ok := m.Data["factors"].([]any); ok {
+			for _, raw := range fc {
+				if colName := strings.TrimSpace(fmt.Sprint(raw)); colName != "" && !colSeen[colName] {
+					colSeen[colName] = true
+					cols = append(cols, colName)
+				}
+			}
+		}
+		if rows, ok := m.Data["rows"].([]any); ok {
+			for _, rr := range rows {
+				rm, _ := rr.(map[string]any)
+				if rm == nil {
+					continue
+				}
+				gid, _ := rm["id"].(string)
+				gid = strings.TrimSpace(gid)
+				if gid == "" {
+					continue
+				}
+				if n := intValue(rm["independent_n"]); n > 0 {
+					indNByGroup[gid] = n
+				}
+				if tr := intValue(rm["technical_repeats"]); tr > 0 {
+					techByGroup[gid] = tr
+				}
+				if rf, ok := rm["factors"].(map[string]any); ok && len(rf) > 0 {
+					fm := make(map[string]string, len(rf))
+					for k, v := range rf {
+						k = strings.TrimSpace(k)
+						if k == "" {
+							continue
+						}
+						if !colSeen[k] {
+							colSeen[k] = true
+							cols = append(cols, k)
+						}
+						switch b := v.(type) {
+						case bool:
+							if b {
+								fm[k] = "+"
+							} else {
+								fm[k] = "−"
+							}
+						default:
+							fm[k] = strings.TrimSpace(fmt.Sprint(v))
+						}
+					}
+					factorsByGroup[gid] = fm
+				}
+			}
+		}
+	}
+	return cols, factorsByGroup, indNByGroup, techByGroup
+}
+
 func collectDistinctSamples(doc *asterdoc.Document) []AxisItem {
 	seen := map[string]bool{}
+	groupTitles := map[string]string{}
+	for _, g := range doc.GroupList() {
+		if g.ID != "" {
+			groupTitles[g.ID] = g.Name
+		}
+	}
+	for _, m := range doc.Modules {
+		if m.Kind == "group" && m.ID != "" && m.Data != nil {
+			if nm, ok := m.Data["name"].(string); ok && strings.TrimSpace(nm) != "" {
+				groupTitles[m.ID] = strings.TrimSpace(nm)
+			}
+		}
+	}
 	var items []AxisItem
 	for _, m := range doc.Modules {
 		if m.Kind == "sample" && m.Data != nil {
@@ -515,6 +626,9 @@ func collectDistinctSamples(doc *asterdoc.Document) []AxisItem {
 				if !seen[sid] {
 					seen[sid] = true
 					sub, _ := m.Data["group_ref"].(string)
+					if lbl := groupTitles[strings.TrimSpace(sub)]; lbl != "" {
+						sub = lbl
+					}
 					items = append(items, AxisItem{ID: sid, Label: sid, Sublabel: sub})
 				}
 			} else if rows, ok := m.Data["rows"].([]any); ok {
@@ -676,9 +790,10 @@ func appendMarkdownProseIntoStep(step *ComposedStep, text string, outTitle strin
 		}
 		if cm := reStepChkLine.FindStringSubmatch(tr); cm != nil {
 			flushPara()
+			chkText := strings.ReplaceAll(strings.TrimSpace(cm[2]), "**", "")
 			step.Checks = append(step.Checks, StepCheck{
 				Key:     fmt.Sprintf("%s:%d", step.ID, len(step.Checks)),
-				Text:    strings.TrimSpace(cm[2]),
+				Text:    chkText,
 				Checked: cm[1] != " ",
 			})
 			continue
@@ -990,6 +1105,11 @@ func makeModuleRef(mod *asterdoc.Module, sc *asterdoc.SciContainer) ModuleRef {
 		title = sc.Title
 	}
 	if title == "" {
+		if nm, ok := mod.Data["name"].(string); ok && strings.TrimSpace(nm) != "" {
+			title = strings.TrimSpace(nm)
+		}
+	}
+	if title == "" {
 		title = mod.ID
 	}
 	tp, _ := mod.Data["timepoint"].(string)
@@ -1051,39 +1171,76 @@ func extractStepMarginNotes(doc *asterdoc.Document, sn *asterdoc.StepNode, cs *C
 	}
 }
 
+var reBoldInline = regexp.MustCompile(`\*\*([^*]+)\*\*`)
+
 func parseInlineSegments(text string) []InlineSegment {
-	// Split cleanly on `{...}` or numeric+unit tokens while keeping static numbers as plain tnum.
-	words := strings.Fields(text)
-	if len(words) == 0 {
+	// Parse **bold** spans first so literal "**" never leaks into UI, then split remaining
+	// plain text on semantic tokens while keeping static numbers as plain tnum.
+	if strings.TrimSpace(text) == "" {
 		return nil
 	}
-	segs := make([]InlineSegment, 0, len(words))
+	var segs []InlineSegment
 	pushSeg := func(textSeg, kind string) {
+		if textSeg == "" {
+			return
+		}
 		if kind == "plain" && len(segs) > 0 && segs[len(segs)-1].Kind == "plain" {
 			segs[len(segs)-1].Text += textSeg
 			return
 		}
 		segs = append(segs, InlineSegment{Text: textSeg, Kind: kind})
 	}
-	for i, w := range words {
-		if i > 0 {
+	parseChunk := func(chunk string) {
+		words := strings.Fields(chunk)
+		if len(words) == 0 {
+			if strings.TrimSpace(chunk) == "" && chunk != "" {
+				pushSeg(" ", "plain")
+			}
+			return
+		}
+		if strings.HasPrefix(chunk, " ") {
 			pushSeg(" ", "plain")
 		}
-		kind := "plain"
-		switch {
-		case strings.HasPrefix(w, "⏱"):
-			kind = "timer"
-		case strings.HasPrefix(w, "=") && len(w) > 1 || strings.HasPrefix(w, "@calc"):
-			kind = "calc"
-		case strings.HasPrefix(w, "@sample"):
-			kind = "sample_ref"
-		case strings.HasPrefix(w, "@plate"):
-			kind = "well_ref"
+		for i, w := range words {
+			if i > 0 {
+				pushSeg(" ", "plain")
+			}
+			kind := "plain"
+			switch {
+			case strings.HasPrefix(w, "⏱"):
+				kind = "timer"
+			case strings.HasPrefix(w, "=") && len(w) > 1 || strings.HasPrefix(w, "@calc"):
+				kind = "calc"
+			case strings.HasPrefix(w, "@sample"):
+				kind = "sample_ref"
+			case strings.HasPrefix(w, "@plate"):
+				kind = "well_ref"
+			}
+			pushSeg(w, kind)
 		}
-		pushSeg(w, kind)
+		if strings.HasSuffix(chunk, " ") {
+			pushSeg(" ", "plain")
+		}
+	}
+
+	pos := 0
+	for _, loc := range reBoldInline.FindAllStringSubmatchIndex(text, -1) {
+		if loc[0] > pos {
+			parseChunk(text[pos:loc[0]])
+		}
+		boldInner := strings.TrimSpace(text[loc[2]:loc[3]])
+		if boldInner != "" {
+			pushSeg(boldInner, "bold")
+		}
+		pos = loc[1]
+	}
+	if pos < len(text) {
+		parseChunk(text[pos:])
 	}
 	return segs
 }
+
+var reLeadingPanelLetter = regexp.MustCompile(`^\s*[A-Z]\s*·\s*`)
 
 func composeAlignedPanels(
 	doc *asterdoc.Document,
@@ -1107,7 +1264,7 @@ func composeAlignedPanels(
 				out.AlignedPanels = append(out.AlignedPanels, panel)
 			}
 		case "plate":
-			if sc, ok := containerByID[mod.ID]; ok && len(sc.GroupWells) > 0 && out.AlignAxis == AxisGroup {
+			if sc, ok := containerByID[mod.ID]; ok && len(sc.GroupWells) > 0 && (out.AlignAxis == AxisGroup || sc.Topology == "rack_1d") {
 				panel := buildPlateGlyphPanel(sc, out)
 				if len(panel.Cells) > 0 {
 					out.AlignedPanels = append(out.AlignedPanels, panel)
@@ -1136,24 +1293,41 @@ func composeAlignedPanels(
 		if sub == "" {
 			sub = rel.Label
 		}
+		srcLbl := strings.TrimSpace(rel.Extra["source"])
+		if srcLbl == "" {
+			srcLbl = strings.TrimSpace(rel.Asset)
+		}
 		inlineCells = append(inlineCells, AlignedCell{
-			AxisID:     axisID,
-			SubText:    sub,
-			Aspect:     aspect,
-			BandWeight: bandW,
-			LiveN:      liveN,
-			DeadN:      deadN,
+			AxisID:      axisID,
+			SubText:     sub,
+			SourceLabel: srcLbl,
+			Aspect:      aspect,
+			BandWeight:  bandW,
+			LiveN:       liveN,
+			DeadN:       deadN,
 		})
 	}
 	if len(inlineCells) > 0 {
+		capText := "各独立分组原始影像对照"
+		if out.AlignAxis == AxisSample {
+			capText = "每条带保留独立原始图像与来源标识（非跨泳道拼接膜图）"
+		}
 		imgPanel := AlignedPanel{
-			ID:    "inline-image-series",
-			Label: "B · 显微 / 条带成像对照",
-			Kind:  "image_series",
-			Cells: inlineCells,
+			ID:      "inline-image-series",
+			Label:   "显微 / 条带成像对照",
+			Kind:    "image_series",
+			Caption: capText,
+			Cells:   inlineCells,
 		}
 		sortAlignedPanelCellsByAxis(out, &imgPanel)
 		out.AlignedPanels = append(out.AlignedPanels, imgPanel)
+	}
+	// Normalize sequential A ·, B ·, C · ... lettering so duplicate prefixes never occur.
+	for i := range out.AlignedPanels {
+		cleanLbl := strings.TrimSpace(reLeadingPanelLetter.ReplaceAllString(out.AlignedPanels[i].Label, ""))
+		if cleanLbl != "" {
+			out.AlignedPanels[i].Label = fmt.Sprintf("%c · %s", 'A'+i, cleanLbl)
+		}
 	}
 	_ = graph
 }
@@ -1171,6 +1345,19 @@ func matchInlineRelationAxis(rel asterdoc.InlineRelation, out *ManuscriptDoc) st
 		if _, ok := out.AxisIndex[t.ObjectID]; ok {
 			return t.ObjectID
 		}
+		for _, sub := range t.SubTargets {
+			if _, ok := out.AxisIndex[sub]; ok {
+				return sub
+			}
+		}
+	}
+	// Fallback: match target ID prefix/sample_id against AxisLabels
+	for _, t := range rel.Targets {
+		for axID, lbl := range out.AxisLabels {
+			if strings.EqualFold(t.ObjectID, lbl) || strings.Contains(strings.ToLower(t.ObjectID), strings.ToLower(axID)) {
+				return axID
+			}
+		}
 	}
 	return ""
 }
@@ -1178,23 +1365,50 @@ func matchInlineRelationAxis(rel asterdoc.InlineRelation, out *ManuscriptDoc) st
 func buildDataTableAlignedPanel(mod *asterdoc.Module, out *ManuscriptDoc) AlignedPanel {
 	title, _ := mod.Data["title"].(string)
 	if title == "" {
+		if nm, ok := mod.Data["name"].(string); ok && strings.TrimSpace(nm) != "" {
+			title = strings.TrimSpace(nm)
+		}
+	}
+	if title == "" {
 		title = mod.ID
+	}
+	panelUnit := ""
+	hasSummaryCol := false
+	if cols, ok := mod.Data["columns"].([]any); ok {
+		for _, c := range cols {
+			if cm, ok := c.(map[string]any); ok {
+				k, _ := cm["key"].(string)
+				u, _ := cm["unit"].(string)
+				vk, _ := cm["value_kind"].(string)
+				if vk == "number" && strings.TrimSpace(u) != "" && panelUnit == "" {
+					panelUnit = strings.TrimSpace(u)
+				}
+				kl := strings.ToLower(k)
+				if strings.Contains(kl, "mean") || strings.Contains(kl, "sd") || strings.Contains(kl, "sem") {
+					hasSummaryCol = true
+				}
+			}
+		}
 	}
 	panel := AlignedPanel{
 		ID:       mod.ID,
 		Label:    title,
 		Kind:     "bar_quant",
 		ModuleID: mod.ID,
+		Unit:     panelUnit,
 	}
 	rows, _ := mod.Data["rows"].([]any)
-	maxVal := 0.0
-	type rawCell struct {
-		axisID string
-		val    float64
-		text   string
-		sub    string
+	type groupedObs struct {
+		axisID   string
+		vals     []float64
+		text     string
+		sub      string
+		missing  bool
+		excluded bool
 	}
-	var raw []rawCell
+	byAxis := map[string]*groupedObs{}
+	var order []string
+	maxVal := 0.0
 	for _, r := range rows {
 		rm, ok := r.(map[string]any)
 		if !ok {
@@ -1204,24 +1418,98 @@ func buildDataTableAlignedPanel(mod *asterdoc.Module, out *ManuscriptDoc) Aligne
 		if axisID == "" {
 			continue
 		}
-		val, valText := extractNumericCell(rm)
-		if val > maxVal {
-			maxVal = val
+		obs, exists := byAxis[axisID]
+		if !exists {
+			obs = &groupedObs{axisID: axisID}
+			byAxis[axisID] = obs
+			order = append(order, axisID)
 		}
-		sub, _ := rm["unit"].(string)
-		raw = append(raw, rawCell{axisID: axisID, val: val, text: valText, sub: sub})
+		if excl, ok := rm["excluded"].(bool); ok && excl {
+			obs.excluded = true
+		}
+		if stStr, _ := rm["status"].(string); strings.EqualFold(stStr, "excluded") {
+			obs.excluded = true
+		} else if strings.EqualFold(stStr, "missing") || strings.EqualFold(stStr, "na") {
+			obs.missing = true
+		}
+		val, valText, okNum := extractNumericCellStatus(rm)
+		if !okNum {
+			obs.missing = true
+			if obs.text == "" {
+				obs.text = "缺失"
+			}
+			continue
+		}
+		obs.vals = append(obs.vals, val)
+		obs.text = valText
+		if sub, _ := rm["unit"].(string); strings.TrimSpace(sub) != "" {
+			obs.sub = strings.TrimSpace(sub)
+			if panel.Unit == "" {
+				panel.Unit = obs.sub
+			}
+		}
 	}
-	for _, rc := range raw {
-		norm := rc.val
-		if maxVal > 0 {
-			norm = rc.val / maxVal
+	hasReplicates := false
+	for _, aid := range order {
+		obs := byAxis[aid]
+		if len(obs.vals) > 1 {
+			hasReplicates = true
+		}
+		meanV := 0.0
+		if len(obs.vals) > 0 {
+			for _, v := range obs.vals {
+				meanV += v
+			}
+			meanV /= float64(len(obs.vals))
+			if meanV > maxVal {
+				maxVal = meanV
+			}
+			for _, v := range obs.vals {
+				if v > maxVal {
+					maxVal = v
+				}
+			}
+		}
+	}
+	panel.DataMax = maxVal
+	switch {
+	case hasReplicates:
+		panel.DataKind = "replicates"
+		panel.Caption = "均值柱高与真实独立重复散点（非虚拟误差线）"
+	case hasSummaryCol:
+		panel.DataKind = "summary"
+		panel.Caption = "分组汇总值（未附原始单孔散点）"
+	default:
+		panel.DataKind = "single"
+		panel.Caption = "单次观测值（未提供重复散点）"
+	}
+	for _, aid := range order {
+		obs := byAxis[aid]
+		meanV := 0.0
+		valTxt := obs.text
+		if len(obs.vals) > 0 {
+			for _, v := range obs.vals {
+				meanV += v
+			}
+			meanV /= float64(len(obs.vals))
+			if len(obs.vals) > 1 {
+				valTxt = strconv.FormatFloat(meanV, 'f', 3, 64)
+			}
+		}
+		norm := 0.0
+		if maxVal > 0 && !obs.missing && !obs.excluded {
+			norm = meanV / maxVal
 		}
 		panel.Cells = append(panel.Cells, AlignedCell{
-			AxisID:    rc.axisID,
-			Value:     norm,
-			ValueText: rc.text,
-			SubText:   rc.sub,
-			ModuleID:  mod.ID,
+			AxisID:          obs.axisID,
+			Value:           norm,
+			RawValue:        meanV,
+			ValueText:       valTxt,
+			SubText:         obs.sub,
+			ModuleID:        mod.ID,
+			Missing:         obs.missing && len(obs.vals) == 0,
+			Excluded:        obs.excluded,
+			ReplicateValues: obs.vals,
 		})
 	}
 	sortAlignedPanelCellsByAxis(out, &panel)
@@ -1244,6 +1532,11 @@ func sortAlignedPanelCellsByAxis(out *ManuscriptDoc, panel *AlignedPanel) {
 
 func buildFigureAlignedPanel(mod *asterdoc.Module, out *ManuscriptDoc) AlignedPanel {
 	title, _ := mod.Data["title"].(string)
+	if title == "" {
+		if nm, ok := mod.Data["name"].(string); ok && strings.TrimSpace(nm) != "" {
+			title = strings.TrimSpace(nm)
+		}
+	}
 	if title == "" {
 		title = mod.ID
 	}
@@ -1291,29 +1584,86 @@ func buildFigureAlignedPanel(mod *asterdoc.Module, out *ManuscriptDoc) AlignedPa
 }
 
 func buildPlateGlyphPanel(sc *asterdoc.SciContainer, out *ManuscriptDoc) AlignedPanel {
-	panel := AlignedPanel{
-		ID:       sc.ID + ":glyphs",
-		Label:    sc.Title + " · 空间位置",
-		Kind:     "plate_glyphs",
-		ModuleID: sc.ID,
+	topo := strings.TrimSpace(sc.Topology)
+	if topo == "" {
+		topo = "plate"
 	}
+	capText := "共享处理条件 · 独立物理容器"
+	if topo == "rack_1d" {
+		capText = "1D 电泳泳道与样品血缘对齐"
+	}
+	panel := AlignedPanel{
+		ID:        sc.ID + ":glyphs",
+		Label:     sc.Title + " · 空间位置",
+		Kind:      "plate_glyphs",
+		ModuleID:  sc.ID,
+		Topology:  topo,
+		PlateRows: sc.Rows,
+		Caption:   capText,
+	}
+	maxRowUsed := 3
 	for _, item := range out.AxisItems {
 		wells := sc.GroupWells[item.ID]
 		if len(wells) == 0 {
 			continue
 		}
 		sorted := append([]string(nil), wells...)
-		sort.Strings(sorted)
+		sort.SliceStable(sorted, func(i, j int) bool {
+			ri, ci := parseWellCoord(sorted[i])
+			rj, cj := parseWellCoord(sorted[j])
+			if ri != rj {
+				return ri < rj
+			}
+			if ci != cj {
+				return ci < cj
+			}
+			return sorted[i] < sorted[j]
+		})
+		var sampleNames []string
+		for _, w := range sorted {
+			if sn := strings.TrimSpace(sc.SampleByWell[w]); sn != "" {
+				sampleNames = append(sampleNames, sn)
+			}
+		}
+		subTxt := ""
+		switch topo {
+		case "dish":
+			subTxt = fmt.Sprintf("%d 皿", len(sorted))
+			if len(sampleNames) > 0 {
+				subTxt += " · " + strings.Join(sampleNames, ", ")
+			}
+		case "rack_1d":
+			subTxt = fmt.Sprintf("Lane %s", strings.Join(sorted, ","))
+			if len(sampleNames) > 0 {
+				subTxt += " · " + strings.Join(sampleNames, ", ")
+			}
+		default:
+			if len(sorted) > 0 {
+				subTxt = fmt.Sprintf("%s–%s (%d 孔)", sorted[0], sorted[len(sorted)-1], len(sorted))
+			}
+		}
 		r0, c0 := parseWellCoord(sorted[0])
 		_, c1 := parseWellCoord(sorted[len(sorted)-1])
+		if r0 > maxRowUsed {
+			maxRowUsed = r0
+		}
 		panel.Cells = append(panel.Cells, AlignedCell{
-			AxisID:    item.ID,
-			PlateRow:  r0,
-			PlateCol0: c0,
-			PlateCol1: c1,
-			WellIDs:   sorted,
-			ModuleID:  sc.ID,
+			AxisID:       item.ID,
+			SubText:      subTxt,
+			Topology:     topo,
+			PlateRow:     r0,
+			PlateCol0:    c0,
+			PlateCol1:    c1,
+			WellIDs:      sorted,
+			SampleLabels: sampleNames,
+			ModuleID:     sc.ID,
 		})
+	}
+	if panel.PlateRows < maxRowUsed+1 {
+		panel.PlateRows = maxRowUsed + 1
+	}
+	if panel.PlateRows > 8 {
+		panel.PlateRows = 8
 	}
 	return panel
 }
@@ -1330,22 +1680,31 @@ func matchAxisID(rm map[string]any, out *ManuscriptDoc) string {
 	return ""
 }
 
-func extractNumericCell(rm map[string]any) (float64, string) {
+func extractNumericCellStatus(rm map[string]any) (float64, string, bool) {
 	for _, key := range []string{"value", "mean", "od", "ratio", "reading"} {
-		if raw, exists := rm[key]; exists {
+		if raw, exists := rm[key]; exists && raw != nil {
 			switch v := raw.(type) {
 			case float64:
-				return v, strconv.FormatFloat(v, 'f', 3, 64)
+				return v, strconv.FormatFloat(v, 'f', 3, 64), true
 			case int:
-				return float64(v), strconv.Itoa(v)
+				return float64(v), strconv.Itoa(v), true
 			case string:
-				if f, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
-					return f, strings.TrimSpace(v)
+				tr := strings.TrimSpace(v)
+				if tr == "" || strings.EqualFold(tr, "na") || strings.EqualFold(tr, "null") {
+					return 0, "缺失", false
+				}
+				if f, err := strconv.ParseFloat(tr, 64); err == nil {
+					return f, tr, true
 				}
 			}
 		}
 	}
-	return 0, ""
+	return 0, "", false
+}
+
+func extractNumericCell(rm map[string]any) (float64, string) {
+	v, t, _ := extractNumericCellStatus(rm)
+	return v, t
 }
 
 func intValue(v any) int {
@@ -1361,6 +1720,12 @@ func intValue(v any) int {
 
 func parseWellCoord(well string) (int, int) {
 	well = strings.ToUpper(strings.TrimSpace(well))
+	if well == "" {
+		return 0, 0
+	}
+	if idx, err := strconv.Atoi(well); err == nil && idx >= 1 {
+		return 0, idx - 1
+	}
 	if len(well) < 2 {
 		return 0, 0
 	}

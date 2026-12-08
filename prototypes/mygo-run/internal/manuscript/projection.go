@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/asterviz"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 )
@@ -434,6 +435,11 @@ func buildPlateWells(ctx ProjectionContext, mod ModuleRef) (int, int, string, ma
 					st.Role = p.Roles[w]
 				}
 				wells[w] = st
+				if topology != "plate" {
+					if idx, err := strconv.Atoi(w); err == nil && idx >= 1 {
+						wells[fmt.Sprintf("A%d", idx)] = st
+					}
+				}
 			}
 		}
 	}
@@ -863,10 +869,45 @@ func renderFigureOperate(ctx ProjectionContext, mod ModuleRef) {
 
 // --- 7. Sample Projections ---
 
+func sampleDisplayTitle(mod ModuleRef) string {
+	if mod.Data != nil {
+		if sid, ok := mod.Data["sample_id"].(string); ok && strings.TrimSpace(sid) != "" {
+			return strings.TrimSpace(sid)
+		}
+		if nm, ok := mod.Data["name"].(string); ok && strings.TrimSpace(nm) != "" {
+			return strings.TrimSpace(nm)
+		}
+	}
+	return mod.Title
+}
+
+func sampleGroupDisplayLabel(ctx ProjectionContext, rawGroup string) string {
+	rawGroup = strings.TrimSpace(rawGroup)
+	if rawGroup == "" {
+		return ""
+	}
+	if ctx.Doc != nil && ctx.Doc.AxisLabels != nil {
+		if lbl, ok := ctx.Doc.AxisLabels[rawGroup]; ok && strings.TrimSpace(lbl) != "" {
+			return lbl
+		}
+	}
+	for _, step := range ctx.Doc.Steps {
+		if step.PrimaryObject != nil && step.PrimaryObject.ID == rawGroup && step.PrimaryObject.Title != "" {
+			return step.PrimaryObject.Title
+		}
+		for _, p := range step.ParallelObjects {
+			if p.ID == rawGroup && p.Title != "" {
+				return p.Title
+			}
+		}
+	}
+	return rawGroup
+}
+
 func renderSampleMicro(ctx ProjectionContext, mod ModuleRef) {
 	tok := ctx.Layout.Tokens
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-		ui.Text(mod.Title).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.Grow(1), style.MinWidth(0))
+		ui.Text(sampleDisplayTitle(mod)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.Grow(1), style.MinWidth(0))
 		renderExpandToBodyTrigger(ctx, mod)
 	})
 }
@@ -874,6 +915,10 @@ func renderSampleMicro(ctx ProjectionContext, mod ModuleRef) {
 func renderSampleCompact(ctx ProjectionContext, mod ModuleRef) {
 	tok := ctx.Layout.Tokens
 	rows, _ := mod.Data["rows"].([]any)
+	subCount := len(rows)
+	if subCount == 0 {
+		subCount = 1
+	}
 	ui.Row().Style(
 		style.Width(style.Fill),
 		style.Align(style.Center),
@@ -885,8 +930,8 @@ func renderSampleCompact(ctx ProjectionContext, mod ModuleRef) {
 		style.BorderColor(tok.BorderSubtle),
 	).Children(func() {
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
-			ui.Text(mod.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-			ui.Text(fmt.Sprintf("%d 个样品", len(rows))).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+			ui.Text(sampleDisplayTitle(mod)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+			ui.Text(fmt.Sprintf("%d 个样本", subCount)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 		})
 		renderExpandToBodyTrigger(ctx, mod)
 		renderOperateTrigger(ctx, mod, "血缘详情")
@@ -897,22 +942,45 @@ func renderSampleBody(ctx ProjectionContext, mod ModuleRef) {
 	tok := ctx.Layout.Tokens
 	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-			ui.Text(mod.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
+			ui.Text(sampleDisplayTitle(mod)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
 			ui.Spacer()
 			renderOperateTrigger(ctx, mod, "血缘详情")
 		})
 		rows, _ := mod.Data["rows"].([]any)
+		if len(rows) == 0 && mod.Data != nil {
+			gref, _ := mod.Data["group_ref"].(string)
+			gLabel := sampleGroupDisplayLabel(ctx, gref)
+			amtText := ""
+			if amt, ok := mod.Data["amount"].(map[string]any); ok {
+				if v, ok2 := amt["value"]; ok2 {
+					u, _ := amt["unit"].(string)
+					amtText = strings.TrimSpace(fmt.Sprintf("%v %s", v, asterdoc.DisplayUnit(u)))
+				}
+			}
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				if gLabel != "" {
+					ui.Text("条件: "+gLabel).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
+				}
+				if amtText != "" {
+					ui.Text("上样量 "+amtText).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+				}
+			})
+			return
+		}
 		for _, r := range rows {
 			rm, ok := r.(map[string]any)
 			if !ok {
 				continue
 			}
 			name, _ := rm["name"].(string)
+			if strings.TrimSpace(name) == "" {
+				name, _ = rm["sample_id"].(string)
+			}
 			cond, _ := rm["condition"].(string)
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Text(name).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 				if cond != "" {
-					ui.Text(cond).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					ui.Text(sampleGroupDisplayLabel(ctx, cond)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 				}
 			})
 		}
@@ -922,7 +990,7 @@ func renderSampleBody(ctx ProjectionContext, mod ModuleRef) {
 func renderSampleOperate(ctx ProjectionContext, mod ModuleRef) {
 	tok := ctx.Layout.Tokens
 	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing12))).Children(func() {
-		ui.Text(mod.Title+" · 1-hop 样品血缘").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+		ui.Text(sampleDisplayTitle(mod)+" · 样本血缘").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 		renderSampleBody(ctx, mod)
 	})
 }

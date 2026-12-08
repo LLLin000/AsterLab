@@ -38,9 +38,10 @@ type State struct {
 	Composed        *ManuscriptDoc
 	Focus           *FocusController
 	Registry        *ProjectionRegistry
-	MobileMode      *ui.Signal[string] // "read" | "execute"
-	ExecStepIdx     *ui.Signal[int]
-	Checks          map[string]*ui.Signal[bool]
+	MobileMode       *ui.Signal[string] // "read" | "execute"
+	ExecStepIdx      *ui.Signal[int]
+	MobileBgExpanded *ui.Signal[bool]
+	Checks           map[string]*ui.Signal[bool]
 	PlateState      *plateui.InteractionState
 	CalcParams      map[string]asterviz.DilutionParams
 	CalcRevision    *ui.Signal[int]
@@ -75,9 +76,10 @@ func NewState(doc *asterdoc.Document, graph *asterdoc.SciGraph) *State {
 		Composed:     Compose(doc, graph),
 		Focus:        fc,
 		Registry:     NewDefaultRegistry(),
-		MobileMode:   ui.NewSignal("read"),
-		ExecStepIdx:  ui.NewSignal(0),
-		Checks:       map[string]*ui.Signal[bool]{},
+		MobileMode:       ui.NewSignal("read"),
+		ExecStepIdx:      ui.NewSignal(0),
+		MobileBgExpanded: ui.NewSignal(false),
+		Checks:           map[string]*ui.Signal[bool]{},
 		PlateState:   &plateui.InteractionState{},
 		CalcParams:   map[string]asterviz.DilutionParams{},
 		CalcRevision: ui.NewSignal(0),
@@ -208,9 +210,48 @@ func (st *State) CancelAllDrafts() {
 	}
 }
 
+// ValidateCalcDraft checks pending patch properties against asterdoc scientific rules
+// (such as target <= stock and non-negative quantities) before persisting to the backend.
+func (st *State) ValidateCalcDraft(moduleID string) error {
+	if st == nil || st.Doc == nil || moduleID == "" {
+		return nil
+	}
+	props := st.CalcDrafts[moduleID]
+	if len(props) == 0 {
+		return nil
+	}
+	var origData map[string]any
+	for _, m := range st.Doc.Modules {
+		if m.ID == moduleID {
+			origData = m.Data
+			break
+		}
+	}
+	merged := make(map[string]any, len(origData)+len(props))
+	for k, v := range origData {
+		merged[k] = v
+	}
+	for k, v := range props {
+		merged[k] = v
+	}
+	probeDoc := &asterdoc.Document{
+		Modules: []asterdoc.Module{{
+			Kind: "calculator",
+			ID:   moduleID,
+			Data: merged,
+		}},
+	}
+	for _, d := range asterdoc.DiagnoseDocument(probeDoc, nil) {
+		if d.Severity == asterdoc.SeverityBlocking {
+			return fmt.Errorf("%s: %s", d.Code, d.Summary)
+		}
+	}
+	return nil
+}
+
 // CommitCalcDraft commits the pending patch draft for moduleID via st.OnPatchModule
 // (falling back to legacy st.OnUpdateModule when OnPatchModule is nil).
-// On revision conflict or error, the draft stays open and the error is surfaced in st.WriteError.
+// On validation block, revision conflict or error, the draft stays open and the error is surfaced in st.WriteError.
 func (st *State) CommitCalcDraft(moduleID string) error {
 	if st == nil || moduleID == "" {
 		return nil
@@ -225,6 +266,12 @@ func (st *State) CommitCalcDraft(moduleID string) error {
 	props := st.CalcDrafts[moduleID]
 	if len(props) == 0 {
 		return nil
+	}
+	if err := st.ValidateCalcDraft(moduleID); err != nil {
+		if st.WriteError != nil {
+			st.WriteError.Set(err.Error())
+		}
+		return err
 	}
 	patches := clonePatchMap(props)
 	if len(patches) == 0 {
@@ -585,9 +632,81 @@ func renderDesignIndexBand(ctx LayoutContext, doc *ManuscriptDoc, fc *FocusContr
 		}
 		RenderSeries(ctx, items)
 
+		if len(doc.FactorCols) > 0 && !ctx.Mobile {
+			renderFactorMatrixStrip(ctx, doc, fc)
+		}
+
 		if doc.DesignFootnote != "" {
 			ui.Text(doc.DesignFootnote).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 		}
+	})
+}
+
+func renderFactorMatrixStrip(ctx LayoutContext, doc *ManuscriptDoc, fc *FocusController) {
+	tok := ctx.Tokens
+	ui.Column().Style(
+		style.Width(style.Fill),
+		style.Padding(float32(tok.Spacing8), 0),
+		style.Gap(float32(tok.Spacing4)),
+	).Children(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderStrong))
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing4), 0)).Children(func() {
+			ui.Text("实验因素矩阵").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.Grow(2), style.MinWidth(0))
+			for _, fCol := range doc.FactorCols {
+				ui.Text(fCol).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0))
+			}
+			ui.Text("独立 n").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0))
+		})
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
+		for _, item := range doc.AxisItems {
+			item := item
+			baseCol := plateui.GroupColorIndexed(item.ID, doc.AxisIndex, ctx.Dark)
+			rowBtn := ui.ButtonBase().Key("ms-fmat:"+item.ID).Style(
+				style.Width(style.Fill),
+				style.Padding(float32(tok.Spacing4), 0),
+			).Label(item.Label)
+			rowBtn.Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Row().Style(style.Grow(2), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+						ui.Box().Style(style.Width(float32(tok.Spacing4)), style.Height(float32(tok.Spacing12)), style.Radius(float32(tok.PillRadius)), style.Background(func() style.Color {
+							if fc.IsDimmed(item.ID) {
+								return baseCol.Alpha(0.28)
+							}
+							return baseCol
+						}))
+						ui.Text(item.Label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(func() style.Color {
+							if fc.IsDimmed(item.ID) {
+								return tok.TextMuted.Alpha(0.45)
+							}
+							return tok.Text
+						}))
+					})
+					for _, fCol := range doc.FactorCols {
+						val := "−"
+						if item.Factors != nil && strings.TrimSpace(item.Factors[fCol]) != "" {
+							val = item.Factors[fCol]
+						}
+						valCol := tok.TextMuted
+						if val != "−" && val != "-" {
+							valCol = tok.Text
+						}
+						ui.Text(val).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(valCol), style.FontFeatures("tnum"), style.Grow(1), style.MinWidth(0))
+					}
+					nTxt := "n 待确认"
+					if item.PlannedN > 0 {
+						nTxt = fmt.Sprintf("n = %d", item.PlannedN)
+						if item.TechRepeats > 0 {
+							nTxt += fmt.Sprintf(" (×%d)", item.TechRepeats)
+						}
+					}
+					ui.Text(nTxt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1), style.MinWidth(0))
+				})
+			})
+			rowBtn.OnClick(func() {
+				fc.ToggleFocus(item.ID)
+			})
+		}
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderStrong))
 	})
 }
 
@@ -700,6 +819,13 @@ func renderInlineParagraph(ctx LayoutContext, segs []InlineSegment) {
 					style.TextColor(tok.Text),
 					style.FontFeatures("tnum"),
 				)
+			case "bold":
+				ui.Text(s.Text).Style(
+					style.FontSize(float32(tok.TextBody)),
+					style.FontWeight(style.Bold),
+					style.TextColor(tok.Text),
+					style.FontFeatures("tnum"),
+				)
 			case "editable":
 				ui.Column().Style(style.Align(style.Center)).Children(func() {
 					ui.Text(s.Text).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
@@ -769,21 +895,50 @@ func renderAlignedResultsBand(ctx ProjectionContext, doc *ManuscriptDoc) {
 
 		for _, panel := range doc.AlignedPanels {
 			panel := panel
-			RenderFigure(ctx.Layout, panel.Label, "", func() {
+			RenderFigure(ctx.Layout, panel.Label, panel.Caption, func() {
 				cellItems := make([]func(), 0, len(panel.Cells))
 				for _, cell := range panel.Cells {
 					cell := cell
 					cellItems = append(cellItems, func() {
-						renderAlignedCell(ctx, doc, panel.Kind, cell)
+						renderAlignedCell(ctx, doc, panel, cell)
 					})
 				}
-				RenderSeries(ctx.Layout, cellItems)
+				if panel.Kind == "bar_quant" && !ctx.Layout.Mobile && panel.DataMax > 0 {
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
+						renderQuantYAxis(tok, panel.DataMax, panel.Unit)
+						ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+							RenderSeries(ctx.Layout, cellItems)
+							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderStrong))
+						})
+					})
+				} else {
+					RenderSeries(ctx.Layout, cellItems)
+				}
 			})
 		}
 	})
 }
 
-func renderAlignedCell(ctx ProjectionContext, doc *ManuscriptDoc, panelKind string, cell AlignedCell) {
+func renderQuantYAxis(tok theme.Tokens, dataMax float64, unit string) {
+	maxStr := fmt.Sprintf("%.2f", dataMax)
+	midStr := fmt.Sprintf("%.2f", dataMax/2.0)
+	if unit != "" {
+		maxStr += " " + unit
+	}
+	ui.Column().Style(
+		style.Height(float32(tok.Spacing48)*2+float32(tok.Spacing24)),
+		style.Justify(style.SpaceBetween),
+		style.Align(style.End),
+		style.Padding(0, float32(tok.Spacing4), 0, 0),
+		style.NoShrink(true),
+	).Children(func() {
+		ui.Text(maxStr).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+		ui.Text(midStr).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+		ui.Text("0").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+	})
+}
+
+func renderAlignedCell(ctx ProjectionContext, doc *ManuscriptDoc, panel AlignedPanel, cell AlignedCell) {
 	tok := ctx.Layout.Tokens
 	fc := stFocus(ctx)
 	baseCol := plateui.GroupColorIndexed(cell.AxisID, doc.AxisIndex, ctx.Layout.Dark)
@@ -797,26 +952,68 @@ func renderAlignedCell(ctx ProjectionContext, doc *ManuscriptDoc, panelKind stri
 		return baseCol
 	}
 
-	switch panelKind {
+	switch panel.Kind {
 	case "bar_quant":
+		if cell.Missing || cell.Excluded {
+			markerTxt := "缺失"
+			if cell.Excluded {
+				markerTxt = "已排除"
+			}
+			ui.Column().Style(
+				style.Width(style.Fill),
+				style.Height(float32(tok.Spacing48)*2+float32(tok.Spacing24)),
+				style.Justify(style.End),
+				style.Align(style.Center),
+				style.Gap(float32(tok.Spacing4)),
+			).Children(func() {
+				ui.Text(markerTxt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Warning), style.FontWeight(style.Bold))
+				ui.Box().Style(
+					style.Width(float32(tok.Spacing48)),
+					style.Height(float32(tok.Spacing16)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Background(tok.Canvas),
+					style.BorderWidth(1),
+					style.BorderColor(tok.BorderStrong),
+				)
+			})
+			break
+		}
 		barH := float32(tok.Spacing48)*2*float32(cell.Value) + float32(tok.Spacing8)
 		if barH > float32(tok.Spacing48)*2 {
 			barH = float32(tok.Spacing48) * 2
 		}
-		ui.Column().Style(
+		barBtn := ui.ButtonBase().Key("ms-bar:"+panel.ID+":"+cell.AxisID).Style(
 			style.Width(style.Fill),
 			style.Height(float32(tok.Spacing48)*2+float32(tok.Spacing24)),
-			style.Justify(style.End),
-			style.Align(style.Center),
-			style.Gap(float32(tok.Spacing4)),
-		).Children(func() {
-			ui.Text(cell.ValueText).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(func() style.Color {
-				if isDim() {
-					return tok.TextMuted.Alpha(0.45)
+		).Label(cell.ValueText)
+		barBtn.Children(func() {
+			ui.Column().Style(
+				style.Width(style.Fill),
+				style.Height(style.Fill),
+				style.Justify(style.End),
+				style.Align(style.Center),
+				style.Gap(float32(tok.Spacing4)),
+			).Children(func() {
+				ui.Text(cell.ValueText).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(func() style.Color {
+					if isDim() {
+						return tok.TextMuted.Alpha(0.45)
+					}
+					return tok.Text
+				}), style.FontFeatures("tnum"))
+				if len(cell.ReplicateValues) > 1 {
+					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+						for range cell.ReplicateValues {
+							ui.Box().Style(style.Width(float32(tok.Spacing4)), style.Height(float32(tok.Spacing4)), style.Radius(float32(tok.PillRadius)), style.Background(cellCol))
+						}
+					})
 				}
-				return tok.Text
-			}), style.FontFeatures("tnum"))
-			ui.Box().Style(style.Width(float32(tok.Spacing48)), style.Height(barH), style.Radius(float32(tok.ControlRadius)), style.Background(cellCol))
+				ui.Box().Style(style.Width(float32(tok.Spacing48)), style.Height(barH), style.Radius(float32(tok.ControlRadius)), style.Background(cellCol))
+			})
+		})
+		barBtn.OnClick(func() {
+			if fc != nil {
+				fc.ToggleFocus(cell.AxisID)
+			}
 		})
 
 	case "image_series":
@@ -826,7 +1023,7 @@ func renderAlignedCell(ctx ProjectionContext, doc *ManuscriptDoc, panelKind stri
 		} else if cell.Aspect == "tall" {
 			h = float32(tok.Spacing48)*2 - float32(tok.Spacing12)
 		}
-		ui.Column().Style(style.Width(style.Fill), style.Height(float32(tok.Spacing48)*2), style.Justify(style.Center)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(float32(tok.Spacing48)*2+float32(tok.Spacing16)), style.Justify(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 			ui.Column().Style(
 				style.Width(style.Fill),
 				style.Height(h),
@@ -875,21 +1072,71 @@ func renderAlignedCell(ctx ProjectionContext, doc *ManuscriptDoc, panelKind stri
 		if cell.SubText != "" {
 			ui.Text(cell.SubText).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 		}
+		if cell.SourceLabel != "" {
+			ui.Text(cell.SourceLabel).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted.Alpha(0.75)))
+		}
 
 	case "plate_glyphs":
-		ui.Column().Style(style.Width(float32(tok.Spacing48)+float32(tok.Spacing16)), style.Gap(float32(tok.Spacing4)/2)).Children(func() {
-			for r := 0; r < 4; r++ {
-				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)/2)).Children(func() {
-					for c := 0; c < 6; c++ {
-						col := tok.BorderSubtle
-						if r == cell.PlateRow && c >= cell.PlateCol0 && c <= cell.PlateCol1 {
-							col = cellCol()
-						}
-						ui.Box().Style(style.Grow(1), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(col))
-					}
-				})
+		switch panel.Topology {
+		case "dish":
+			ui.Row().Style(style.Gap(float32(tok.Spacing4)), style.Align(style.Center)).Children(func() {
+				cnt := len(cell.WellIDs)
+				if cnt < 1 {
+					cnt = 1
+				}
+				for i := 0; i < cnt && i < 6; i++ {
+					ui.Box().Style(
+						style.Width(float32(tok.Spacing12)),
+						style.Height(float32(tok.Spacing12)),
+						style.Radius(float32(tok.PillRadius)),
+						style.Background(cellCol),
+					)
+				}
+			})
+		case "rack_1d":
+			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+				ui.Box().Style(
+					style.Width(style.Fill),
+					style.Height(float32(tok.Spacing12)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Background(cellCol),
+				)
+			})
+		default:
+			rows := panel.PlateRows
+			if rows < cell.PlateRow+1 {
+				rows = cell.PlateRow + 1
 			}
-		})
+			if rows < 4 {
+				rows = 4
+			}
+			if rows > 8 {
+				rows = 8
+			}
+			cols := 6
+			if cell.PlateCol1+1 > cols {
+				cols = cell.PlateCol1 + 1
+			}
+			if cols > 12 {
+				cols = 12
+			}
+			ui.Column().Style(style.Width(float32(tok.Spacing48)+float32(tok.Spacing24)), style.Gap(float32(tok.Spacing4)/2)).Children(func() {
+				for r := 0; r < rows; r++ {
+					ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)/2)).Children(func() {
+						for c := 0; c < cols; c++ {
+							col := tok.BorderSubtle
+							if r == cell.PlateRow && c >= cell.PlateCol0 && c <= cell.PlateCol1 {
+								col = cellCol()
+							}
+							ui.Box().Style(style.Grow(1), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(col))
+						}
+					})
+				}
+			})
+		}
+		if cell.SubText != "" {
+			ui.Text(cell.SubText).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+		}
 	}
 
 	if ctx.Layout.Mobile {
@@ -931,6 +1178,13 @@ func renderMobileExecutionView(ctx ProjectionContext, st *State, doc *Manuscript
 			})
 		})
 
+		// Safety redline MarginNotes (IsWarn) are ALWAYS visible above collapsible background prose on mobile.
+		for _, mn := range step.MarginNotes {
+			if mn.IsWarn {
+				RenderMarginNote(tok, mn.Text, true)
+			}
+		}
+
 		if step.PrimaryObject != nil {
 			primaryMode, branchModes := resolveStepModuleModes(step, st.ProjectionPrefs, true)
 			st.Registry.Render(ctx, *step.PrimaryObject, primaryMode)
@@ -964,12 +1218,47 @@ func renderMobileExecutionView(ctx ProjectionContext, st *State, doc *Manuscript
 			})
 		}
 
-		for _, p := range step.Paragraphs {
-			renderInlineParagraph(ctx.Layout, p)
+		// Non-critical background prose & informational notes collapse cleanly to keep mobile step-first.
+		hasBgNotes := len(step.Paragraphs) > 0
+		if !hasBgNotes {
+			for _, mn := range step.MarginNotes {
+				if !mn.IsWarn {
+					hasBgNotes = true
+					break
+				}
+			}
 		}
-
-		for _, mn := range step.MarginNotes {
-			RenderMarginNote(tok, mn.Text, mn.IsWarn)
+		if hasBgNotes {
+			bgToggle := ui.ButtonBase().Key("ms-mbg:"+step.ID).Style(
+				style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Background(tok.Elevated),
+			).Label("背景说明")
+			bgToggle.Children(func() {
+				ui.Text(func() string {
+					if st.MobileBgExpanded != nil && st.MobileBgExpanded.Get() {
+						return "收起背景说明"
+					}
+					return "展开背景说明"
+				}).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+			})
+			bgToggle.OnClick(func() {
+				if st.MobileBgExpanded != nil {
+					st.MobileBgExpanded.Set(!st.MobileBgExpanded.Peek())
+				}
+			})
+			ui.Show(func() bool { return st.MobileBgExpanded != nil && st.MobileBgExpanded.Get() }, func() {
+				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+					for _, p := range step.Paragraphs {
+						renderInlineParagraph(ctx.Layout, p)
+					}
+					for _, mn := range step.MarginNotes {
+						if !mn.IsWarn {
+							RenderMarginNote(tok, mn.Text, false)
+						}
+					}
+				})
+			})
 		}
 
 		nextLabel := "下一步骤"
@@ -1042,7 +1331,7 @@ func renderOperateOverlay(ctx ProjectionContext, st *State, doc *ManuscriptDoc, 
 					style.Gap(float32(tok.Spacing12)),
 				).Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-						ui.Text("OPERATE · "+target.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
+						ui.Text("参数与操作 · "+target.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
 						ui.Spacer()
 						cls := ui.ButtonBase().Key("ms-op-close").Style(
 							style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),

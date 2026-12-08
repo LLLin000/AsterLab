@@ -86,7 +86,7 @@ func BuildAbstractCalcViewData(
 	}
 
 	viewData := asterviz.AbstractCalcViewData{
-		CategoryLabel:       "PREPARATION / CALCULATION",
+		CategoryLabel:       "配液计算",
 		Title:               title,
 		FormulaSummary:      calcData.Summary,
 		Density:             decision.Density,
@@ -246,7 +246,7 @@ func populateFormulaTableViewData(
 	// Formula tables can mix heterogeneous rows (e.g. Biofilm vol_hama=4.32 mL group total
 	// alongside per-group stock aliquots vol_van=21.6 uL and vol_lys=43.2 uL).
 	// Never sum row volumes into a phantom total or fabricate a conservation ratio bar.
-	viewData.CategoryLabel = "FORMULA / COMPOSITION"
+	viewData.CategoryLabel = "配方构成"
 	viewData.Kind = asterviz.CalcSingleDilution
 	viewData.TargetVolumeText = ""
 	viewData.Segments = nil
@@ -318,7 +318,7 @@ func renderFormulaCompositionTable(tok theme.Tokens, title string, calcData aste
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing12))).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(float32(tok.Spacing4))).Children(func() {
-				ui.Text("FORMULA / COMPOSITION").Style(
+				ui.Text("配方构成").Style(
 					s.FontSize(float32(tok.TextMeta)),
 					s.FontWeight(s.Semibold),
 					s.TextColor(tok.TextMuted),

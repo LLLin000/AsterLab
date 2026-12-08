@@ -53,11 +53,29 @@
   - 页面级分隔：`Spacing32 / Spacing48`（900×600 下压至 `Spacing24 / Spacing32`，绝不低于 `Spacing4`）。
 - **普通 Markdown 正文 vs. 结构化科学组件的视觉区分（一眼可辨）**：
   - **普通 Markdown 正文（纸面层 Paper Layer）**：直接铺在 `tok.Canvas` 纸面上，**零卡片底色、零外边框、零标题头栏**，呈现无干扰的 Obsidian 纸面书写体验。
-  - **结构化科学组件（模块卡片层 Module Surface Layer）**：所有顶层科学组件（`group_table`、`plate`、`param_table`、`data_table`、`calculator`、`figure`、`attachment`、`subflow`、`embed_card`）统一由 `renderUnifiedModuleShell` 承载：
+  - **经典模块检视表面（`renderUnifiedModuleShell` 适用范围）**：仅适用于独立检视器、对话框与传统受控表单表面（`group_table`、`plate`、`param_table`、`data_table`、`calculator`、`figure`、`attachment`、`subflow`、`embed_card` 在独立的模块工作台形态）：
     - 表面：`Background(tok.Surface)` + `Border(1, tok.Border)` + `Radius(tok.PanelRadius)` + `Padding(tok.Spacing12, tok.Spacing16)`；
-    - **统一头部骨架（所有组件必须一致，严禁有的有图标有的没图标）**：
+    - **统一头部骨架**：
       `[16px 语义图标 (tok.Accent)]` + `[可编辑标题 (TextSection Bold)]` + `[Spacer]` + `[右对齐计数/状态摘要 (TextMeta tnum)]` + `[可选紧凑图标动作，如放大/源码]` → 下接 `1px` 发丝线 `tok.Border.Alpha(0.55)` → 组件详情区；
     - 嵌套于 `step@1` 步骤卡片内的子块自动省略外层重边框，仅保留统一的 `[图标 + 标题 + 摘要] + 发丝线 + 内容区`，严禁卡片套重卡片。
+
+### 2.1 独立科学表现层与六态呈现契约（Scientific Presentation Layer）
+
+为了在 **设计（Design）/ 执行（Run）/ 科学手稿（Manuscript）** 之间共享一套无卡片割裂感的科学视觉语法，同时守住各模式的权限边界与包依赖隔离，科学文档表面统一遵循以下契约：
+
+1. **六态呈现模型与权限边界**：
+   - **Edit（Design 编辑态）**：无外框卡片，直接嵌入实验纸面与步骤流；允许编辑实验方案、分组因素、容器布局与计算输入（经 Core 写命令原子持久化，不写 Run 实测）。
+   - **Focus（聚焦态）**：悬浮或点选任意实验组、样本或孔位时触发轻轮廓与顶部「清除聚焦」轻操作条，严格 **Zero-Reflow（零排版跳动）**；跨物理容器共享条件仅作同组视觉联动高亮（`EdgeSharedCondition`），**严禁跨容器传播异常剔除**。
+   - **Run（实验执行态）**：冻结实验计划基准只读，仅写入实测读数、操作补记与步进核对（`Record` 与 `Design` 隔离）。
+   - **Manuscript（科学手稿态）**：无卡片编辑式手稿投影（`internal/manuscript`），仅允许阅读、图谱聚焦、公式预览与数据溯源查看，**禁止直接写回计划或实测数据**。
+   - **Operate（局部工作台态）**：按需在行内或抽屉展开完整交互（孔板框选、稀释试算、血缘排查），强制遵循 `Preview -> Validate -> Apply / Cancel` 受控提交流水线，取消时零副作用回滚。
+   - **Mobile Execute（`< 680dp` 移动执行态）**：当前操作步骤、必检清单与主关联对象优先置于首屏，折叠长段非关键背景描述，但**严禁隐藏安全红线警示（`IsWarn`）、临界参数约束及必检样品确认**。
+2. **包依赖铁律（严禁环状依赖）**：
+   - `internal/manuscript` 与 `internal/asterdoc` 同级消费无 GUI 核心与视觉原语库 `internal/asterviz`；
+   - `internal/manuscript` 可依赖 `internal/asterdoc`（只读语义解析与诊断），但 **`internal/asterdoc` 严禁反向导入 `internal/manuscript`**；跨模式共用的定量比例条、放大标注、微图版等原语下沉至 `internal/asterviz` 或 `internal/uikit`。
+3. **跨模块关系与排版原语基线**：
+   - 跨容器同条件关系边由 `internal/asterdoc/scigraph_edges.go`（`EdgeSharedCondition`，对应单测 `scigraph_edges_test.go`）建模并在 `internal/manuscript/focus.go` 强制执行 `PropagatesExclusion == false`；
+   - 桌面并排对齐与窄屏自动换列由 `internal/manuscript/layout.go`（`RenderSeries` / `RenderFigure`）统一驱动。
 - **语义嵌套**：容器内边距 ≥ 子元素间距；同一层嵌套的上下左右取同一档；相邻同级元素均分剩余空间。
 
 ## 3. 圆角与同心圆角几何（Concentric Border Radius）

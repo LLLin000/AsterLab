@@ -95,3 +95,144 @@ volume_per_unit: {value: 100, unit: uL}
 		t.Fatalf("expected 2 cross-module warnings, got %d: %v", len(warns), warns)
 	}
 }
+
+func TestDiagnoseDocumentContradictionsAndCleanCases(t *testing.T) {
+	biofilmRaw := `---
+id: exp-biofilm-raw
+title: Biofilm assay (Contradictions)
+stage: planned
+---
+` + "```asterlab" + `
+kind: group_table
+id: grp-1
+schema: 1
+rows:
+  - {id: hama, name: HAMA, role: control, independent_n: 3, technical_repeats: 3}
+  - {id: van, name: Van, role: treatment, independent_n: 3, technical_repeats: 3}
+  - {id: lys, name: Lys, role: treatment, independent_n: 3, technical_repeats: 3}
+  - {id: vl, name: Van + Lys, role: synergy, condition: 联合处理组, independent_n: 3, technical_repeats: 3}
+` + "```" + `
+#@ 样本制备 {#prep}
+- 96孔板按每组 6 孔准备浸提液，同时分配至 CLSM 共聚焦玻底皿 3 皿。
+` + "```asterlab" + `
+kind: plate
+id: plate-cv
+schema: 1
+format: 96
+groups:
+  hama: [B2, B3, B4, B5]
+  van: [C2, C3, C4, C5]
+  lys: [D2, D3, D4, D5]
+  vl: [E2, E3, E4, E5]
+` + "```" + `
+` + "```asterlab" + `
+kind: calculator
+id: calc-dil
+schema: 1
+title: 各组工作液配方
+mode: formula
+rows:
+  - {key: vol_van, label: Van 20 µg/mL 母液, value: 21.6, unit: µL}
+` + "```" + `
+` + "```asterlab" + `
+kind: data_table
+id: dt-cv
+schema: 1
+title: CV OD590
+columns:
+  - {key: group, label: 分组, value_kind: text}
+  - {key: value, label: OD590, value_kind: number}
+rows:
+  - {group: hama, value: 0.858}
+` + "```" + `
+`
+	docRaw, err := Parse(biofilmRaw)
+	if err != nil {
+		t.Fatalf("Parse biofilmRaw: %v", err)
+	}
+	diags := DiagnoseDocument(docRaw, nil)
+	hasCodeSev := func(code string, sev DiagnosticSeverity) bool {
+		for _, d := range diags {
+			if d.Code == code && d.Severity == sev {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasCodeSev("SCI-01", SeverityBlocking) {
+		t.Fatalf("expected SCI-01 Blocking for illegal role: synergy, got %+v", diags)
+	}
+	if !hasCodeSev("SCI-01", SeverityNeedsConfirmation) {
+		t.Fatalf("expected SCI-01 NeedsConfirmation for 3/4/6 & missing samples, got %+v", diags)
+	}
+	if !hasCodeSev("SCI-02", SeverityNeedsConfirmation) {
+		t.Fatalf("expected SCI-02 NeedsConfirmation for missing CLSM dish container, got %+v", diags)
+	}
+	if !hasCodeSev("SCI-03", SeverityNeedsConfirmation) {
+		t.Fatalf("expected SCI-03 NeedsConfirmation for missing stock concentration, got %+v", diags)
+	}
+	if !hasCodeSev("SCI-04", SeverityNeedsConfirmation) {
+		t.Fatalf("expected SCI-04 NeedsConfirmation for planned+data provenance, got %+v", diags)
+	}
+
+	wbRaw := `---
+id: exp-wb-raw
+title: Western Blot Raw
+stage: planned
+---
+` + "```asterlab" + `
+kind: group
+id: g-wb
+schema: 1
+name: WB Lanes
+` + "```" + `
+` + "```asterlab" + `
+kind: sample
+id: smp-ctrl
+schema: 1
+sample_id: Lane 1 · Ctrl
+group_ref: g-wb
+amount: {value: 10, unit: uL}
+` + "```" + `
+` + "```asterlab" + `
+kind: sample
+id: smp-lps
+schema: 1
+sample_id: Lane 2 · LPS
+group_ref: g-wb
+amount: {value: 10, unit: uL}
+` + "```" + `
+![[wb_ctrl.png]]{sample="Lane 1 · Ctrl" aspect=wide band=1}
+![[wb_lps.png]]{sample="Lane 2 · LPS" aspect=wide band=4}
+` + "```asterlab" + `
+kind: data_table
+id: dt-wb
+schema: 1
+title: p-AKT / GAPDH
+columns:
+  - {key: sample, label: 泳道, value_kind: text}
+  - {key: value, label: 比值, value_kind: number}
+rows:
+  - {sample: Lane 1 · Ctrl, value: 0.24}
+  - {sample: Lane 2 · LPS, value: 0.94}
+` + "```" + `
+结论：LPS 刺激后 p-AKT 蛋白磷酸化水平较对照组显著上调。
+`
+	docWB, err := Parse(wbRaw)
+	if err != nil {
+		t.Fatalf("Parse wbRaw: %v", err)
+	}
+	diags = DiagnoseDocument(docWB, nil)
+	if !hasCodeSev("SCI-01", SeverityNeedsConfirmation) {
+		t.Fatalf("expected SCI-01 NeedsConfirmation for collapsed g-wb group, got %+v", diags)
+	}
+	if !hasCodeSev("SCI-05", SeverityAdvisory) {
+		t.Fatalf("expected SCI-05 Advisory for significance claim on single values, got %+v", diags)
+	}
+	if !hasCodeSev("SCI-06", SeverityNeedsConfirmation) {
+		t.Fatalf("expected SCI-06 NeedsConfirmation for unlinked band images, got %+v", diags)
+	}
+	if hasCodeSev("SCI-05", SeverityBlocking) {
+		t.Fatalf("SCI-05 must NEVER be Blocking, got %+v", diags)
+	}
+}

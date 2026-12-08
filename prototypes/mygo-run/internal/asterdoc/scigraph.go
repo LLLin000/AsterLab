@@ -16,7 +16,10 @@ import (
 type SciContainer struct {
 	ID            string
 	Title         string
+	Topology      string
 	Format        int
+	Rows          int
+	Columns       int
 	Assigned      bool // false when plate has zero assigned group wells (unassigned blank plate!)
 	TotalWells    int
 	SampleWells   int // Assigned wells excluding role == "blank" AND excluded_wells
@@ -1394,12 +1397,26 @@ func compilePlateContainer(m Module) SciContainer {
 	sc := SciContainer{
 		ID:           m.ID,
 		Title:        firstNonEmpty(textValue(m.Data, "title"), m.ID),
+		Topology:     firstNonEmpty(textValue(m.Data, "topology"), "plate"),
 		Format:       int(numOrZero(m.Data["format"])),
+		Rows:         int(numOrZero(m.Data["rows"])),
+		Columns:      int(numOrZero(m.Data["columns"])),
 		BlankSet:     map[string]bool{},
 		ExcludedSet:  map[string]bool{},
 		SampleByWell: map[string]string{},
 		GroupWells:   map[string][]string{},
 		ByteOffset:   m.Start,
+	}
+	if m.Plate != nil {
+		if strings.TrimSpace(m.Plate.Topology) != "" {
+			sc.Topology = strings.TrimSpace(m.Plate.Topology)
+		}
+		if m.Plate.Rows > 0 {
+			sc.Rows = m.Plate.Rows
+		}
+		if m.Plate.Columns > 0 {
+			sc.Columns = m.Plate.Columns
+		}
 	}
 	if sm, ok := m.Data["samples"].(map[string]any); ok {
 		for w, sv := range sm {

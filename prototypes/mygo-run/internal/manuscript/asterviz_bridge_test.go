@@ -121,8 +121,8 @@ func TestAV10CalculatorBridgeBodyAndOperate(t *testing.T) {
 	if tt.HasText("4.38") || tt.HasText("4.38 mL") {
 		t.Fatalf("must NOT fabricate 4.38 mL sum inside Operate overlay")
 	}
-	if !tt.HasText("OPERATE · 各组工作液配方") {
-		t.Fatalf("expected OPERATE overlay header when Operate is open")
+	if !tt.HasText("参数与操作 · 各组工作液配方") {
+		t.Fatalf("expected 参数与操作 overlay header when Operate is open")
 	}
 	if !tt.HasText("应用到方案") || !tt.HasText("配液规模") {
 		t.Fatalf("expected authoritative Operate controls inside Operate overlay")

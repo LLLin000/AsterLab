@@ -947,6 +947,8 @@ func groupRoleLabel(role string) string {
 		return "对照组"
 	case "treatment":
 		return "处理组"
+	case "synergy", "synergistic":
+		return "联合处理组"
 	case "comparator", "positive_control":
 		return "阳性对照"
 	case "negative_control":
