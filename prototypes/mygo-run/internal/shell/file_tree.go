@@ -20,6 +20,9 @@ type fileDragPayload struct {
 	Date    string
 }
 
+// RenderNavigation renders the left icon ribbon and vault file tree.
+func (s *Shell) RenderNavigation() { s.navigation() }
+
 // renderLeftRibbonAndTree draws the 40px Obsidian-style icon Ribbon on the far left
 // alongside the Vault Project File Tree inside the left sidebar slot.
 func (s *Shell) navigation() {
@@ -355,7 +358,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 				style.BorderColor(tok.Accent),
 				ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade}),
 			).
-			Selected(selected)
+			AccessSelected(selected)
 		theme.ApplyTactilePress(row)
 		row.Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
@@ -566,7 +569,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade}),
 			theme.AccordionTransition(),
 		).
-		Selected(selected)
+		AccessSelected(selected)
 	theme.ApplyTactilePress(row)
 	row.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {

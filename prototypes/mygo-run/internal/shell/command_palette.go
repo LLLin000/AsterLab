@@ -1,13 +1,18 @@
 package shell
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/LLLin000/asterui/components"
 	"github.com/LLLin000/asterui/icons/lucide"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/command"
 
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
@@ -32,6 +37,53 @@ type paletteEntry struct {
 	runAct   func()
 }
 
+func (e paletteEntry) toCommandItem() command.Item {
+	return command.Item{
+		ID:       e.key,
+		Title:    e.title,
+		Detail:   e.subtitle,
+		Keywords: e.subtitle,
+	}
+}
+
+type paletteListRow struct {
+	isHeader bool
+	header   string
+	entry    paletteEntry
+	entryIdx int
+	key      string
+}
+
+func buildPaletteListRows(entries []paletteEntry) []paletteListRow {
+	rows := make([]paletteListRow, 0, len(entries)+3)
+	var lastKind paletteEntryKind = 255
+	for i, entry := range entries {
+		if entry.kind != lastKind {
+			lastKind = entry.kind
+			rows = append(rows, paletteListRow{
+				isHeader: true,
+				header:   paletteGroupLabel(entry.kind),
+				key:      fmt.Sprintf("hdr-%d", entry.kind),
+			})
+		}
+		rows = append(rows, paletteListRow{
+			entry:    entry,
+			entryIdx: i,
+			key:      entry.key,
+		})
+	}
+	return rows
+}
+
+func paletteRowIndexForCursor(rows []paletteListRow, cursor int) int {
+	for i, r := range rows {
+		if !r.isHeader && r.entryIdx == cursor {
+			return i
+		}
+	}
+	return -1
+}
+
 func (s *Shell) renderCommandPalette() {
 	c := ui.Current()
 	tok := theme.GetTokens(c.Theme())
@@ -39,6 +91,20 @@ func (s *Shell) renderCommandPalette() {
 	qSig := s.signalPool().String("palette-query", &s.PaletteQuery)
 	modeSig := s.signalPool().String("palette-mode", &s.PaletteMode)
 	cursorSig := ui.NewSignal(s.PaletteCursor)
+	chosenKeySig := ui.NewSignal("")
+	if initEntries := s.buildPaletteEntries(); len(initEntries) > 0 {
+		cur := s.PaletteCursor
+		if cur < 0 || cur >= len(initEntries) {
+			cur = 0
+		}
+		chosenKeySig.Set(initEntries[cur].key)
+	}
+	shownRowsMemo := ui.NewMemoFunc(func() []paletteListRow {
+		s.PaletteQuery = qSig.Get()
+		s.PaletteMode = modeSig.Get()
+		return buildPaletteListRows(s.buildPaletteEntries())
+	}, nil)
+	var palList *ui.ListElement[paletteListRow, string]
 
 	clampCursor := func(n int) int {
 		if n <= 0 {
@@ -54,6 +120,38 @@ func (s *Shell) renderCommandPalette() {
 		}
 		s.PaletteCursor = cur
 		return cur
+	}
+
+	syncSelection := func(entries []paletteEntry, rows []paletteListRow, scroll bool) {
+		if len(entries) == 0 {
+			s.PaletteCursor = 0
+			cursorSig.Set(0)
+			chosenKeySig.Set("")
+			return
+		}
+		cur := clampCursor(len(entries))
+		cursorSig.Set(cur)
+		chosenKeySig.Set(entries[cur].key)
+		if scroll && palList != nil {
+			if rIdx := paletteRowIndexForCursor(rows, cur); rIdx >= 0 {
+				palList.ScrollTo(rIdx, 0)
+			}
+		}
+	}
+
+	stepCursor := func(delta int) {
+		entries := s.buildPaletteEntries()
+		if len(entries) == 0 {
+			return
+		}
+		n := len(entries)
+		next := (s.PaletteCursor + delta) % n
+		if next < 0 {
+			next += n
+		}
+		s.PaletteCursor = next
+		rows := buildPaletteListRows(entries)
+		syncSelection(entries, rows, true)
 	}
 
 	if s.IsMobileLayout() {
@@ -76,22 +174,10 @@ func (s *Shell) renderCommandPalette() {
 				theme.QuickPaletteTransition(),
 			)
 			kit.ApplyElevation(panel, tok, kit.ElevationModal)
-			panel.OnShortcut(0, ui.KeyDown, func() {
-				entries := s.buildPaletteEntries()
-				if len(entries) == 0 {
-					return
-				}
-				s.PaletteCursor = (s.PaletteCursor + 1) % len(entries)
-				cursorSig.Set(s.PaletteCursor)
-			})
-			panel.OnShortcut(0, ui.KeyUp, func() {
-				entries := s.buildPaletteEntries()
-				if len(entries) == 0 {
-					return
-				}
-				s.PaletteCursor = (s.PaletteCursor - 1 + len(entries)) % len(entries)
-				cursorSig.Set(s.PaletteCursor)
-			})
+			panel.OnShortcut(0, ui.KeyDown, func() { stepCursor(1) })
+			panel.OnShortcut(0, ui.KeyUp, func() { stepCursor(-1) })
+			panel.OnShortcut(0, ui.KeyPageDown, func() { stepCursor(8) })
+			panel.OnShortcut(0, ui.KeyPageUp, func() { stepCursor(-8) })
 			panel.OnShortcut(0, ui.KeyEnter, func() {
 				entries := s.buildPaletteEntries()
 				if len(entries) == 0 {
@@ -111,6 +197,7 @@ func (s *Shell) renderCommandPalette() {
 				openSig.Set(false)
 			})
 
+			var inp *ui.TextInputElement
 			panel.Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					ui.Icon(lucide.Search()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
@@ -120,10 +207,11 @@ func (s *Shell) renderCommandPalette() {
 					} else if s.PaletteMode == "commands" {
 						ph = "命令面板：输入操作名称（如 新建、模板、冻存盒、导出、切库）…"
 					}
-					inp := ui.TextInputBase(qSig)
+					inp = ui.TextInputBase(qSig)
+					inp.Label("命令面板").Role(ui.RoleComboBox)
+					inp.AutoComplete(ui.AutoCompleteList).HasPopup(ui.PopupListBox)
 					inp.Placeholder(ph).Style(style.Width(style.Fill), style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)), style.Grow(1), style.MinWidth(0))
-					// UI-15: Handle Enter / Up / Down directly on the focused TextInput so pressing Enter
-					// always executes the highlighted command or file immediately!
+					// UI-15: Handle Enter / Up / Down / PageUp / PageDown directly on the focused TextInput
 					inp.OnTextKey(func(k ui.TextKey) bool {
 						entries := s.buildPaletteEntries()
 						if len(entries) == 0 {
@@ -131,12 +219,16 @@ func (s *Shell) renderCommandPalette() {
 						}
 						switch k.Key {
 						case ui.KeyDown:
-							s.PaletteCursor = (s.PaletteCursor + 1) % len(entries)
-							cursorSig.Set(s.PaletteCursor)
+							stepCursor(1)
 							return true
 						case ui.KeyUp:
-							s.PaletteCursor = (s.PaletteCursor - 1 + len(entries)) % len(entries)
-							cursorSig.Set(s.PaletteCursor)
+							stepCursor(-1)
+							return true
+						case ui.KeyPageDown:
+							stepCursor(8)
+							return true
+						case ui.KeyPageUp:
+							stepCursor(-8)
 							return true
 						case ui.KeyEnter:
 							chosen := entries[clampCursor(len(entries))]
@@ -195,88 +287,114 @@ func (s *Shell) renderCommandPalette() {
 
 				ui.Divider()
 
-				ui.Dynamic(func() {
-					s.PaletteQuery = qSig.Get()
-					s.PaletteMode = modeSig.Get()
-					entries := s.buildPaletteEntries()
-					clampCursor(len(entries))
-
-					if len(entries) == 0 {
-						kit.EmptyStateCard(tok, kit.EmptyStateProps{
-							Icon:        lucide.Search(),
-							Title:       "未找到匹配实验、试剂或命令",
-							Hint:        "尝试输入实验名称、试剂位置或直接清空搜索。",
-							ActionLabel: "清空搜索",
-							Shortcuts:   []string{"Ctrl", "K"},
-							OnAction: func() {
-								s.PaletteQuery = ""
-								qSig.Set("")
-								s.PaletteCursor = 0
-								cursorSig.Set(0)
-							},
-						})
-						return
+				// Sync selection whenever query or mode changes
+				ui.Watch(func() string { return qSig.Get() + "\x00" + modeSig.Get() }, func(_, _ string) {
+					rows := shownRowsMemo.Get()
+					var entries []paletteEntry
+					for _, r := range rows {
+						if !r.isHeader {
+							entries = append(entries, r.entry)
+						}
 					}
+					syncSelection(entries, rows, false)
+				})
 
-					ui.Box().Style(style.Width(style.Fill), style.MaxHeight(float32(tok.Spacing48)*9.0), style.Overflow(style.Clip)).Children(func() {
-						ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-							ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-								var lastKind paletteEntryKind = 255
-								for i, entry := range entries {
-									i := i
-									entry := entry
-									if entry.kind != lastKind {
-										lastKind = entry.kind
-										ui.Text(paletteGroupLabel(entry.kind)).
-											Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)))
-									}
-									palRow := ui.Row().Key("pal-"+entry.key).Style(
-										style.Width(style.Fill),
-										style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-										style.Radius(tok.InnerDialogRadius(tok.Spacing8)),
-										style.Align(style.Center),
-										style.Gap(float32(tok.Spacing8)),
-										style.Background(func() style.Color {
-											if i == cursorSig.Get() {
-												return tok.SelectedRow
-											}
-											return style.Transparent
-										}),
-										style.When(func() bool { return i != cursorSig.Get() }, style.Hover(style.Background(tok.GhostHover))),
-										ui.Animate(&ui.Transition{Animation: theme.MotionSnappy, Colors: true}),
-									)
-									palRow.Children(func() {
-										rowBtn := ui.ButtonBase().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start)).Label(entry.title)
-										theme.ApplyTactilePress(rowBtn)
-										rowBtn.Children(func() {
-											ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-												ui.Icon(paletteEntryIcon(entry)).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
-												ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-													ui.Text(entry.title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
-													if entry.subtitle != "" {
-														ui.Text(entry.subtitle).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
-													}
-												})
-												if entry.shortcut != "" {
-													renderPaletteShortcutKeycaps(tok, entry.shortcut)
-												}
-											})
-										})
-										rowBtn.OnClick(func() {
-											s.executePaletteEntry(entry, false)
-											openSig.Set(false)
-										})
-										if entry.kind == paletteExperiment && entry.exp != nil {
-											components.IconButton(lucide.Columns2(), "在分屏中打开", components.ButtonGhost).OnClick(func() {
-												s.executePaletteEntry(entry, true)
-												openSig.Set(false)
-											})
-										}
-									})
-								}
-							})
-						})
+				ui.Show(func() bool { return len(shownRowsMemo.Get()) == 0 }, func() {
+					kit.EmptyStateCard(tok, kit.EmptyStateProps{
+						Icon:        lucide.Search(),
+						Title:       "未找到匹配实验、试剂或命令",
+						Hint:        "尝试输入实验名称、试剂位置或直接清空搜索。",
+						ActionLabel: "清空搜索",
+						Shortcuts:   []string{"Ctrl", "K"},
+						OnAction: func() {
+							s.PaletteQuery = ""
+							qSig.Set("")
+							s.PaletteCursor = 0
+							cursorSig.Set(0)
+						},
 					})
+				})
+
+				rowH := float32(tok.Spacing48)
+				listMaxH := float32(tok.Spacing48) * 9.0
+				ui.Show(func() bool { return len(shownRowsMemo.Get()) > 0 }, func() {
+					palList = ui.List(shownRowsMemo, func(r paletteListRow) string { return r.key }, func(r paletteListRow, row ui.ListRow) {
+						if r.isHeader {
+							row.Element().Disabled(true).Style(
+								style.Width(style.Fill),
+								style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+								style.Align(style.Center),
+							)
+							ui.Text(r.header).Style(
+								style.FontSize(float32(tok.TextMeta)),
+								style.FontWeight(style.Bold),
+								style.TextColor(tok.TextMuted),
+								style.SingleLine(true),
+							)
+							return
+						}
+
+						entry := r.entry
+						row.Element().OnClick(func() {
+							s.executePaletteEntry(entry, false)
+							openSig.Set(false)
+						})
+						if entry.subtitle != "" {
+							row.Element().Description(entry.subtitle)
+						}
+						ui.Effect(func() {
+							if row.Selected() && inp != nil {
+								inp.ActiveDescendant(row.Element())
+							}
+						})
+						row.Element().Style(
+							style.Width(style.Fill),
+							style.Direction(style.Horizontal),
+							style.Align(style.Center),
+							style.Gap(float32(tok.Spacing8)),
+							style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+							style.Radius(tok.InnerDialogRadius(tok.Spacing8)),
+							style.Background(func() style.Color {
+								if row.Selected() {
+									return tok.SelectedRow
+								}
+								return style.Transparent
+							}),
+							style.When(func() bool { return !row.Selected() }, style.Hover(style.Background(tok.GhostHover))),
+							style.Checked(style.Background(tok.SelectedRow), style.TextColor(tok.Text)),
+							ui.Animate(&ui.Transition{Animation: theme.MotionSnappy, Colors: true}),
+						)
+
+						ui.Icon(paletteEntryIcon(entry)).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent), style.NoShrink(true))
+						ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+							ui.Text(entry.title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+							if entry.subtitle != "" {
+								ui.Text(entry.subtitle).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+							}
+						})
+						if entry.shortcut != "" {
+							renderPaletteShortcutKeycaps(tok, entry.shortcut)
+						}
+						if entry.kind == paletteExperiment && entry.exp != nil {
+							components.IconButton(lucide.Columns2(), "在分屏中打开", components.ButtonGhost).OnClick(func() {
+								s.executePaletteEntry(entry, true)
+								openSig.Set(false)
+							})
+						}
+					}).
+						Select(chosenKeySig).
+						RowHeight(rowH).
+						RowLabel(func(r paletteListRow) string {
+							if r.isHeader {
+								return r.header
+							}
+							return r.entry.title
+						})
+					palList.KeepFocus()
+					palList.Label("命令面板").Style(style.Width(style.Fill), style.Height(listMaxH), style.MinHeight(0), style.Padding(0))
+					if inp != nil {
+						inp.Controls(palList.Element)
+					}
 				})
 
 				ui.Divider()
@@ -520,24 +638,163 @@ func (s *Shell) executePaletteEntry(entry paletteEntry, split bool) {
 	s.Invalidate()
 }
 
+func paletteScoreEntry(e paletteEntry, terms [][]rune) (int, bool) {
+	if len(terms) == 0 {
+		return 0, true
+	}
+	total := 0
+	for _, q := range terms {
+		a, okA := paletteFuzzyScore(e.title, q)
+		b, okB := paletteFuzzyScore(e.subtitle, q)
+		if !okA && !okB {
+			return 0, false
+		}
+		if okA {
+			a += 500
+		}
+		if !okA {
+			a = b
+		} else if okB {
+			a = max(a, b)
+		}
+		total += a
+	}
+	return total, true
+}
+
+func paletteFuzzyScore(text string, query []rune) (int, bool) {
+	if len(query) == 0 {
+		return 0, true
+	}
+	best, found := 0, false
+	var prev rune
+	pos := 0
+	for _, r := range text {
+		if paletteFoldEqual(r, query[0]) && paletteWordStart(prev, r, pos) {
+			if score, ok := paletteFuzzyFrom(text, query, pos); ok && (!found || score > best) {
+				best, found = score, true
+			}
+		}
+		prev, pos = r, pos+1
+	}
+	if found {
+		return best, true
+	}
+	return paletteFuzzyFrom(text, query, 0)
+}
+
+func paletteWordStart(prev, r rune, pos int) bool {
+	return pos == 0 || (!unicode.IsLetter(prev) && !unicode.IsDigit(prev)) || (unicode.IsLower(prev) && unicode.IsUpper(r))
+}
+
+func paletteFuzzyFrom(text string, query []rune, start int) (int, bool) {
+	n := utf8.RuneCountInString(text)
+	score, at, last, first := -n/4, 0, -2, -1
+	var prev rune
+	pos := 0
+	for _, r := range text {
+		if pos < start {
+			prev, pos = r, pos+1
+			continue
+		}
+		if paletteFoldEqual(r, query[at]) {
+			if first < 0 {
+				first = pos
+			}
+			score += 10 - pos
+			if paletteWordStart(prev, r, pos) {
+				score += 24
+			}
+			if pos == last+1 {
+				score += 14
+			}
+			last = pos
+			at++
+			if at == len(query) {
+				if first == 0 && last == len(query)-1 {
+					score += 2000
+					if n == len(query) {
+						score += 2000
+					}
+				}
+				return score, true
+			}
+		}
+		prev, pos = r, pos+1
+	}
+	return 0, false
+}
+
+func paletteFoldEqual(a, b rune) bool {
+	if a == b {
+		return true
+	}
+	if a < utf8.RuneSelf && b < utf8.RuneSelf {
+		if a >= 'A' && a <= 'Z' {
+			a += 'a' - 'A'
+		}
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		return a == b
+	}
+	for r := unicode.SimpleFold(a); r != a; r = unicode.SimpleFold(r) {
+		if r == b {
+			return true
+		}
+	}
+	return false
+}
+
+type scoredPaletteEntry struct {
+	entry paletteEntry
+	score int
+}
+
+func filterAndRankPaletteEntries(items []paletteEntry, terms [][]rune) []paletteEntry {
+	if len(terms) == 0 {
+		return items
+	}
+	matched := make([]scoredPaletteEntry, 0, len(items))
+	for _, it := range items {
+		if sc, ok := paletteScoreEntry(it, terms); ok {
+			matched = append(matched, scoredPaletteEntry{entry: it, score: sc})
+		}
+	}
+	slices.SortStableFunc(matched, func(a, b scoredPaletteEntry) int {
+		return cmp.Compare(b.score, a.score)
+	})
+	out := make([]paletteEntry, len(matched))
+	for i, m := range matched {
+		out[i] = m.entry
+	}
+	return out
+}
+
 func (s *Shell) buildPaletteEntries() []paletteEntry {
-	q := strings.ToLower(strings.TrimSpace(s.PaletteQuery))
+	rawQ := strings.TrimSpace(s.PaletteQuery)
+	var terms [][]rune
+	if rawQ != "" {
+		fields := strings.Fields(rawQ)
+		terms = make([][]rune, len(fields))
+		for i, f := range fields {
+			terms[i] = []rune(f)
+		}
+	}
 	var out []paletteEntry
 	includeFiles := s.PaletteMode != "commands"
 	includeCommands := s.PaletteMode != "files"
 
 	if includeFiles {
 		// 1. Experiments
+		var exps []paletteEntry
 		for _, exp := range s.resolvedExperiments() {
 			exp := exp
 			sub := fmt.Sprintf("%s · %s", firstNonEmptyStr(exp.Date, s.resolvedToday().Format("2006-01-02")), StageLabel(exp.Stage))
 			if exp.Summary != "" {
 				sub += " · " + exp.Summary
 			}
-			if q != "" && !strings.Contains(strings.ToLower(exp.Title+" "+sub), q) {
-				continue
-			}
-			out = append(out, paletteEntry{
+			exps = append(exps, paletteEntry{
 				kind:     paletteExperiment,
 				key:      "exp-" + exp.ID,
 				title:    exp.Title,
@@ -545,18 +802,20 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 				exp:      &exp,
 			})
 		}
+		out = append(out, filterAndRankPaletteEntries(exps, terms)...)
 
 		// 2. Pantry reagents & biosamples
+		var pantry []paletteEntry
 		for _, p := range s.PantryItems {
 			stLabel, _ := pantryQuickStatusBadge(p.Status)
 			sub := fmt.Sprintf("%s · %s", p.Location, stLabel)
 			if p.ExpiresOn != "" {
 				sub += " · 效期 " + p.ExpiresOn
 			}
-			if q != "" && !strings.Contains(strings.ToLower(p.Name+" "+sub+" "+p.LotNumber), q) {
-				continue
+			if p.LotNumber != "" {
+				sub += " · " + p.LotNumber
 			}
-			out = append(out, paletteEntry{
+			pantry = append(pantry, paletteEntry{
 				kind:     palettePantry,
 				key:      "pan-" + p.ID,
 				title:    p.Name,
@@ -564,6 +823,7 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 				pantryID: p.ID,
 			})
 		}
+		out = append(out, filterAndRankPaletteEntries(pantry, terms)...)
 	}
 
 	if !includeCommands {
@@ -677,11 +937,6 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 			},
 		},
 	)
-	for _, b := range actions {
-		if q != "" && !strings.Contains(strings.ToLower(b.title+" "+b.subtitle), q) {
-			continue
-		}
-		out = append(out, b)
-	}
+	out = append(out, filterAndRankPaletteEntries(actions, terms)...)
 	return out
 }

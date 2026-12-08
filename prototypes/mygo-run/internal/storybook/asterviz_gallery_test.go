@@ -10,8 +10,10 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"asterlab-mygo-prototype/internal/shell"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/labsticker"
+	"asterlab-mygo-prototype/internal/vault"
 )
 
 func TestAsterVizDilutionMathAndClamping(t *testing.T) {
@@ -58,9 +60,9 @@ func TestAsterVizGalleryRendersLightDarkMobile(t *testing.T) {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing16)), s.Background(tok.Canvas)).Children(func() {
 				sec.Render(c, tok)
 			})
-		}, 1360, 1450)
+		}, 1360, 2600)
 		tt.Frame()
-		for _, want := range []string{"65 µL", "80 mL", "420 mL", "1.60×"} {
+		for _, want := range []string{"65 µL", "80 mL", "420 mL", "1.60×", "AV-08 · CCK-8 细胞活力分组柱图", "ui/editor.DiffView", "实验结果摘要（Agent 流式解读）"} {
 			if !tt.HasText(want) {
 				t.Fatalf("desktop_light missing %q", want)
 			}
@@ -75,10 +77,12 @@ func TestAsterVizGalleryRendersLightDarkMobile(t *testing.T) {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing16)), s.Background(tok.Canvas)).Children(func() {
 				sec.Render(c, tok)
 			})
-		}, 1360, 1450)
+		}, 1360, 2600)
 		tt.Frame()
-		if !tt.HasText("1.60×") {
-			t.Fatalf("desktop_dark missing 1.60×")
+		for _, want := range []string{"1.60×", "ui/chart · 90/10 Paper", "ui/markdown.Stream"} {
+			if !tt.HasText(want) {
+				t.Fatalf("desktop_dark missing %q", want)
+			}
 		}
 	})
 
@@ -90,10 +94,12 @@ func TestAsterVizGalleryRendersLightDarkMobile(t *testing.T) {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8)), s.Background(tok.Canvas)).Children(func() {
 				sec.Render(c, tok)
 			})
-		}, 402, 1650)
+		}, 402, 3100)
 		tt.Frame()
-		if !tt.HasText("80 mL") || !tt.HasText("420 mL") {
-			t.Fatalf("mobile_light missing dilution KPIs")
+		for _, want := range []string{"80 mL", "420 mL", "AV-09 · 72h 细胞汇合度时间轴", "ui/markdown.Stream"} {
+			if !tt.HasText(want) {
+				t.Fatalf("mobile_light missing %q", want)
+			}
 		}
 	})
 }
@@ -162,4 +168,86 @@ func TestExportAsterVizScreenshots(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("asterviz_stage3_native_light.png", func(t *testing.T) {
+		tok := theme.LightTokens()
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			c.SetTheme(theme.LightTheme())
+			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing16)), s.Background(tok.Canvas), s.Gap(float32(tok.Spacing16))).Children(func() {
+				renderAsterVizNativeChartShowcase(tok, false)
+				renderAsterVizDiffViewShowcase(tok, false)
+				renderAsterVizMarkdownStreamShowcase(tok, false)
+			})
+		}, 1280, 1280)
+		tt.Frame()
+		img := tt.Image()
+		if img == nil {
+			t.Fatalf("Image() returned nil")
+		}
+		dst := filepath.Join(outDir, "asterviz_stage3_native_light.png")
+		f, err := os.Create(dst)
+		if err != nil {
+			t.Fatalf("create %s: %v", dst, err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, img); err != nil {
+			t.Fatalf("encode %s: %v", dst, err)
+		}
+	})
+
+	t.Run("file_tree_light_selection.png", func(t *testing.T) {
+		root := t.TempDir()
+		v, err := vault.Open(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proj, err := v.CreateFolder("", "肿瘤耐药")
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := "```asterlab\nkind: experiment\nid: e1\nschema: 1\ntitle: CCK8_Viability\nscheduled_date: 2026-12-08\n```\n"
+		if _, err := v.CreateExperiment(proj, "CCK8_Viability", "2026-12-08", src); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := v.CreateExperiment(proj, "WB_Phospho_AKT", "2026-12-07", src); err != nil {
+			t.Fatal(err)
+		}
+		tree, files, err := v.ScanTree()
+		if err != nil {
+			t.Fatal(err)
+		}
+		selectedPath := ""
+		if len(files) > 0 {
+			selectedPath = files[0].RelPath
+		}
+		sh := &shell.Shell{
+			SelectedTreePath: selectedPath,
+			VaultTree:        tree,
+			VaultFiles:       files,
+			VaultFolders:     v.ProjectFolders(),
+		}
+		tok := theme.LightTokens()
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			c.SetTheme(theme.LightTheme())
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas)).Children(func() {
+				sh.RenderNavigation()
+			})
+		}, 320, 540)
+		tt.Frame()
+		img := tt.Image()
+		if img == nil {
+			t.Fatalf("Image() returned nil")
+		}
+		dst := filepath.Join(outDir, "file_tree_light_selection.png")
+		f, err := os.Create(dst)
+		if err != nil {
+			t.Fatalf("create %s: %v", dst, err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, img); err != nil {
+			t.Fatalf("encode %s: %v", dst, err)
+		}
+	})
 }

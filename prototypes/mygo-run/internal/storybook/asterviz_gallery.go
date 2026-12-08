@@ -10,6 +10,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/chart"
+	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/markdown"
 
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
@@ -208,6 +210,9 @@ func buildAsterVizGallerySection() kit.StorySection {
 					rootCol.Children(func() {
 						renderAsterVizV01Pipette(tok, mobile, pipetteUL, vesselKind)
 						renderAsterVizV02Dilution(tok, mobile, stockX, stockML, totalML, applied, initStockX, initStockML, initTotalML)
+						renderAsterVizNativeChartShowcase(tok, mobile)
+						renderAsterVizDiffViewShowcase(tok, mobile)
+						renderAsterVizMarkdownStreamShowcase(tok, mobile)
 					})
 				})
 			})
@@ -648,5 +653,296 @@ func renderAsterVizV02Dilution(tok theme.Tokens, mobile bool, stockX, stockML, t
 
 		ui.Text("注：颜色深浅用于区分母液与稀释液构成，不代表实际溶液颜色。拖动液面或滑块即可观察实时联动。").
 			Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+	})
+}
+
+// --- V0.3: MyGo 1.0 Native ui/chart 90/10 Paper Showcase (AV-08 / AV-09) ---
+
+func renderAsterVizNativeChartShowcase(tok theme.Tokens, mobile bool) {
+	card := ui.Column().Style(
+		s.Width(s.Fill),
+		s.Padding(float32(tok.Spacing24)),
+		s.Background(tok.Surface),
+		s.Radius(float32(tok.PanelRadius)),
+		s.BorderWidth(1),
+		s.BorderColor(tok.BorderSubtle),
+		s.Gap(float32(tok.Spacing16)),
+	)
+	card.Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.Text("V0.3 · MyGo 1.0 原生 ui/chart 90/10 科研图表（AV-08 / AV-09）").
+					Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+				ui.Text("复用 chart.NewBand / NewLinear / Plot / Rect / CurveMonotone，零自建坐标轴与刻度取整").
+					Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+			})
+			ui.Box().Style(
+				s.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+				s.Radius(float32(tok.PillRadius)),
+				s.Background(tok.Elevated),
+				s.BorderWidth(1),
+				s.BorderColor(tok.BorderSubtle),
+			).Children(func() {
+				ui.Text("ui/chart · 90/10 Paper").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.TextMuted))
+			})
+		})
+
+		chartH := float32(tok.Spacing48)*3 + float32(tok.Spacing24)
+
+		renderDoseBar := func() {
+			ui.Column().Style(
+				s.Grow(1), s.MinWidth(0),
+				s.Padding(float32(tok.Spacing16)),
+				s.Background(tok.Canvas),
+				s.Radius(tok.InnerPanelRadius(tok.Spacing8)),
+				s.BorderWidth(1),
+				s.BorderColor(tok.BorderSubtle),
+				s.Gap(float32(tok.Spacing8)),
+			).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+					ui.Text("AV-08 · CCK-8 细胞活力分组柱图").Style(s.FontSize(float32(tok.TextData)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+					ui.Spacer()
+					ui.Text("50% IC50 基准线").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Warning), s.FontFeatures("tnum"))
+				})
+				labels := []string{"Ctrl", "1 µM", "10 µM", "50 µM"}
+				vals := []float64{100, 84, 48, 19}
+				bandPadInner, bandPadOuter := float32(0.32), float32(0.16)
+				x := chart.NewBand(labels...).Padding(bandPadInner, bandPadOuter)
+				y := chart.NewLinear(0, 120).Nice(4)
+				chart.Plot(chart.Axes{
+					Left:   y.Ticks(4),
+					Bottom: x.Ticks(),
+					Gap:    float32(tok.Spacing8),
+				}, func(area ui.Element) {
+					area.Draw(func(p *ui.Painter, r ui.Rect) {
+						for _, tk := range y.Ticks(4) {
+							py := chart.Y(r, tk.At)
+							p.Line(r.X, py, r.X+r.W, py, 1, tok.BorderSubtle)
+						}
+					})
+					for i, v := range vals {
+						col := labsticker.LiquidStockBlue.Mid
+						if i == 0 {
+							col = tok.TextMuted.Alpha(0.55)
+						} else if i == 3 {
+							col = tok.Accent
+						}
+						chart.Rect(x.Band(i), y.Span(0, v)).Style(
+							s.Background(col),
+							s.Radius(float32(tok.ControlRadius)),
+						)
+					}
+					chart.RuleY(y.At(50), 1).Style(s.Background(tok.Warning.Alpha(0.85)))
+				}).Style(s.Width(s.Fill), s.Height(chartH))
+			})
+		}
+
+		renderTimeSeries := func() {
+			ui.Column().Style(
+				s.Grow(1), s.MinWidth(0),
+				s.Padding(float32(tok.Spacing16)),
+				s.Background(tok.Canvas),
+				s.Radius(tok.InnerPanelRadius(tok.Spacing8)),
+				s.BorderWidth(1),
+				s.BorderColor(tok.BorderSubtle),
+				s.Gap(float32(tok.Spacing8)),
+			).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+					ui.Text("AV-09 · 72h 细胞汇合度时间轴").Style(s.FontSize(float32(tok.TextData)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+					ui.Spacer()
+					ui.Text("Vehicle vs Drug A").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+				})
+				x := chart.NewLinear(0, 72)
+				y := chart.NewLinear(0, 100)
+				hours := []float64{0, 12, 24, 36, 48, 60, 72}
+				veh := []float64{18, 28, 44, 61, 76, 88, 94}
+				drug := []float64{18, 24, 31, 35, 38, 40, 41}
+				xs := make([]float32, len(hours))
+				ysVeh := make([]float32, len(hours))
+				ysDrug := make([]float32, len(hours))
+				ysZero := make([]float32, len(hours))
+				for i := range hours {
+					xs[i] = x.At(hours[i])
+					ysVeh[i] = y.At(veh[i])
+					ysDrug[i] = y.At(drug[i])
+				}
+				chart.Plot(chart.Axes{
+					Left:   y.Ticks(4),
+					Bottom: x.Ticks(4),
+					Gap:    float32(tok.Spacing8),
+				}, func(area ui.Element) {
+					area.Draw(func(p *ui.Painter, r ui.Rect) {
+						for _, tk := range y.Ticks(4) {
+							py := chart.Y(r, tk.At)
+							p.Line(r.X, py, r.X+r.W, py, 1, tok.BorderSubtle)
+						}
+						p.StrokePath(chart.Line(r, xs, ysVeh, chart.CurveMonotone), 1.5, tok.TextMuted.Alpha(0.75))
+						p.FillPath(chart.Area(r, xs, ysZero, ysDrug, chart.CurveMonotone), labsticker.LiquidPBS.Mid.Alpha(0.14))
+						p.StrokePath(chart.Line(r, xs, ysDrug, chart.CurveMonotone), 2, labsticker.LiquidStockBlue.Mid)
+					})
+					ptSize := float32(tok.Spacing8)
+					for i := range hours {
+						chart.Point(xs[i], ysDrug[i], ptSize, ptSize).Style(
+							s.Radius(float32(tok.PillRadius)),
+							s.Background(labsticker.LiquidStockBlue.Mid),
+							s.BorderWidth(1),
+							s.BorderColor(tok.Surface),
+						)
+					}
+				}).Style(s.Width(s.Fill), s.Height(chartH))
+			})
+		}
+
+		if mobile {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing12))).Children(func() {
+				renderDoseBar()
+				renderTimeSeries()
+			})
+		} else {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing16))).Children(func() {
+				renderDoseBar()
+				renderTimeSeries()
+			})
+		}
+	})
+}
+
+// --- V0.4: MyGo 1.0 Native ui/editor.DiffView Protocol Version Diff Showcase ---
+
+func renderAsterVizDiffViewShowcase(tok theme.Tokens, mobile bool) {
+	oldYAML := "step_id: wash-and-incubate\nincubation_min: 30\ntemp_c: 37.0\nbuffer: PBS 1x\nnotes: standard protocol"
+	newYAML := "step_id: wash-and-incubate\nincubation_min: 45\ntemp_c: 37.5\nwash_cycles: 3\nbuffer: PBS 1x\nnotes: extended incubation for primary Ab"
+
+	layout := editor.DiffSplit
+	if mobile {
+		layout = editor.DiffUnified
+	}
+	diffState := &editor.DiffState{
+		Old:          editor.NewBuffer(oldYAML),
+		New:          editor.NewBuffer(newYAML),
+		Layout:       layout,
+		Inline:       editor.DiffInlineWordAlt,
+		Indicators:   editor.DiffBars,
+		ContextLines: 2,
+		FitContent:   true,
+		Wrap:         true,
+		NoScrollbars: true,
+	}
+
+	card := ui.Column().Style(
+		s.Width(s.Fill),
+		s.Padding(float32(tok.Spacing24)),
+		s.Background(tok.Surface),
+		s.Radius(float32(tok.PanelRadius)),
+		s.BorderWidth(1),
+		s.BorderColor(tok.BorderSubtle),
+		s.Gap(float32(tok.Spacing12)),
+	)
+	card.Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.Text("V0.4 · MyGo 1.0 原生 ui/editor.DiffView（协议版本对比）").
+					Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+				ui.Text("词级 DiffInlineWordAlt 高亮与 DiffBars 变更条，供 AsterML / Protocol 修订审阅复用").
+					Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+			})
+			ui.Box().Style(
+				s.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+				s.Radius(float32(tok.PillRadius)),
+				s.Background(tok.Elevated),
+				s.BorderWidth(1),
+				s.BorderColor(tok.BorderSubtle),
+			).Children(func() {
+				ui.Text("ui/editor.DiffView").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.TextMuted))
+			})
+		})
+
+		ui.Box().Style(
+			s.Width(s.Fill),
+			s.Radius(tok.InnerPanelRadius(tok.Spacing8)),
+			s.BorderWidth(1),
+			s.BorderColor(tok.BorderSubtle),
+			s.Background(tok.Canvas),
+			s.Padding(float32(tok.Spacing8)),
+			s.Overflow(styleClip),
+		).Children(func() {
+			editor.DiffView(diffState).Style(s.Width(s.Fill))
+		})
+	})
+}
+
+const styleClip = s.Clip
+
+// --- V0.5: MyGo 1.0 Native ui/markdown.Stream Showcase (2manuscript / Agent) ---
+
+func renderAsterVizMarkdownStreamShowcase(tok theme.Tokens, _ bool) {
+	sampleMD := `### 实验结果摘要（Agent 流式解读）
+
+在 **Drug A (10 µM)** 处理 48 小时后，细胞活力降至 ` + "`48%`" + `（` + "`IC50 ≈ 8.4 µM`" + `），显著低于对照组（100%）。
+
+| 组别 | 48h 汇合度 | 统计显著性 |
+|---|---|---|
+| Vehicle | 76% | baseline |
+| Drug A | 38% | p < 0.01 |
+
+> [!NOTE]
+> 本段落由 MyGo 原生 ` + "`markdown.Stream`" + ` 增量解析渲染，支持 GFM 表格、公式与 Alerts。`
+
+	streamDone := ui.NewSignal(true)
+	mdTheme := &markdown.Theme{
+		FontSize:            float32(tok.TextBody),
+		Text:                tok.Text,
+		Muted:               tok.TextMuted,
+		Strong:              tok.Text,
+		CodeBackground:      tok.Elevated,
+		CodeBlockBackground: tok.Elevated,
+		CodeBlockBorder:     tok.BorderSubtle,
+		CodeBlockRadius:     float32(tok.ControlRadius),
+		TableBorder:         tok.BorderSubtle,
+		TableHeader:         tok.Elevated,
+		Rule:                tok.BorderSubtle,
+		QuoteBar:            tok.Accent,
+	}
+
+	card := ui.Column().Style(
+		s.Width(s.Fill),
+		s.Padding(float32(tok.Spacing24)),
+		s.Background(tok.Surface),
+		s.Radius(float32(tok.PanelRadius)),
+		s.BorderWidth(1),
+		s.BorderColor(tok.BorderSubtle),
+		s.Gap(float32(tok.Spacing12)),
+	)
+	card.Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.Text("V0.5 · MyGo 1.0 原生 ui/markdown.Stream（Agent / 2manuscript）").
+					Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+				ui.Text("增量尾部解析、跨块选区与 90/10 纸面排版主题，供 Agent 流式对话与论文草稿复用").
+					Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+			})
+			ui.Box().Style(
+				s.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+				s.Radius(float32(tok.PillRadius)),
+				s.Background(tok.Elevated),
+				s.BorderWidth(1),
+				s.BorderColor(tok.BorderSubtle),
+			).Children(func() {
+				ui.Text("ui/markdown.Stream").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.TextMuted))
+			})
+		})
+
+		ui.Box().Style(
+			s.Width(s.Fill),
+			s.Padding(float32(tok.Spacing16)),
+			s.Radius(tok.InnerPanelRadius(tok.Spacing8)),
+			s.Background(tok.Canvas),
+			s.BorderWidth(1),
+			s.BorderColor(tok.BorderSubtle),
+		).Children(func() {
+			markdown.Stream(sampleMD, streamDone, &markdown.Options{
+				Theme: mdTheme,
+			})
+		})
 	})
 }

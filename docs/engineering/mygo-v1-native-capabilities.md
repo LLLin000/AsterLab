@@ -77,18 +77,14 @@
 
 ## 4. 三步推进节奏（由主控统一调度）
 
-1. **阶段一 — 收官 `chore/mygo-v1-migration` 全量迁移（当前）**：
-   * 按既定 Wave 节奏迁移完 `internal/*` 与根包 `.`，清零所有 `onevra` 依赖；
-   * 扩展 `scripts/ci/check_ui_hygiene.py` 门禁，跑通 `go vet` / `go test` / `mygo vet` / `sdk check.py`，并完成桌面与移动端真实渲染截图核验。
-   * 本阶段不中途改动 `asterui` 架构，确保迁移稳态落地。
-2. **阶段二 — 升级开源 `LLLin000/asterui`（减脂 + 皮肤预设 + Web Demo）**：
-   * 将 `ScrubNumber`、`ContextMenu`、`PreviewCard` 等收敛为基于 MyGo 1.0 原生 `Element.Scrub` / `PopoverMenu` / `ui.PreviewCard` 的轻量主题层；
-   * 补齐面向 `ui/chart`、`ui.Table`、`ui/command` 的 90/10 极简主题预设；
-   * 使用 `mygo build -platform web` 为 `LLLin000/asterui` 生成静态 WebAssembly 在线交互 Gallery。
-3. **阶段三 — AsterLab / AsterViz 后续需求原生对接**：
-   * `AV-08` / `AV-09` 图表与时间轴 → `ui/chart` + `ui/shader`（大热图）+ `plugins/render`（动图/高清导出）；
-   * Agent 流式对话 → `ui/markdown.Stream`；
-   * 全局快捷命令 → `ui/command`；
-   * 协议版本对比 → `ui/editor.DiffView`；
-   * 移动端扫码/拍照 → `plugins/camera` + `ui/mobile`；
-   * Windows Gate / 移动端 E2E 验收 → `plugins/automation`。
+1. **阶段一 — 收官 `chore/mygo-v1-migration` 全量迁移 `[已完成]`**：
+   * `[x]` 迁移完 `internal/*` 与根包 `.`，清零所有 `onevra` 依赖；
+   * `[x]` 扩展 `scripts/ci/check_ui_hygiene.py` 门禁，跑通 `go vet` / `go test` / `mygo vet` 与真实渲染截图核验。
+2. **阶段二 — 升级开源 `LLLin000/asterui`（减脂 + 皮肤预设 + Web Demo） `[进行中]`**：
+   * `[ ]` 将 `ScrubNumber`、`ContextMenu`、`PreviewCard` 等收敛为基于 MyGo 1.0 原生 `Element.Scrub` / `PopoverMenu` / `ui.PreviewCard` 的轻量主题层；
+   * `[x]` 补齐面向 `ui/chart`、`ui/command`、`ui/editor.DiffView`、`ui/markdown.Stream` 的 90/10 极简纸面主题预设与 Storybook 参考实现；
+   * `[ ]` 使用 `mygo build -platform web` 为 `LLLin000/asterui` 生成静态 WebAssembly 在线交互 Gallery。
+3. **阶段三 — AsterLab / AsterViz 后续需求原生对接 `[进行中]`**：
+   * `[x]` 全局快捷命令 → `ui/command` CJK/Unicode 子序列模糊匹配 + `ui.List` 虚拟列表已接入 `internal/shell/command_palette.go`；
+   * `[x]` `AV-08` / `AV-09` 图表与时间轴、协议版本对比（`ui/editor.DiffView`）、Agent/`2manuscript` 流式输出（`ui/markdown.Stream`）→ 90/10 纸面参考故事已落地 `internal/storybook/asterviz_gallery.go`；
+   * `[ ]` `AV-08` / `AV-09` 业务数据表与 `ui/shader` / `plugins/render`、`2manuscript` 业务集成、移动端 `plugins/camera` + `ui/mobile` 与 `plugins/automation` E2E 验收。
