@@ -618,3 +618,130 @@ func TestExportManuscriptScreenshots(t *testing.T) {
 		})
 	}
 }
+
+func TestManuscriptContentFidelityTimepointsAndFallbacks(t *testing.T) {
+	src := `---
+id: exp-fidelity
+title: 完整内容保真与排序回归
+---
+
+# 完整内容保真与排序回归
+
+## 研究目的与实验背景
+
+顶层自由散文说明材料处理前的准备事项。
+
+- 准备条目 Alpha
+- 准备条目 Beta
+
+| 参数项 | 设定值 | 单位 |
+|---|---|---|
+| 孵育温度 | 37 | °C |
+
+` + "```asterlab" + `
+kind: checklist
+id: chk-top
+schema: 1
+title: 顶层核查清单
+items:
+  - id: i1
+    label: 生物安全柜紫外消杀
+    done: true
+  - id: i2
+    label: 耗材无菌复核
+    done: false
+` + "```" + `
+
+#@ 01 分时点采样 {#step-1}
+- [ ] 记录基线读数
+
+` + "```asterlab" + `
+kind: param_table
+id: pm-step1
+schema: 1
+title: 反应条件参数
+rows:
+  - label: 转速
+    value: 200
+    unit: rpm
+` + "```" + `
+
+` + "```asterlab" + `
+kind: data_table
+id: dt-tps
+schema: 1
+title: 时序读数
+columns:
+  - key: timepoint
+    label: 时间点
+    value_kind: text
+  - key: value
+    label: OD450
+    value_kind: number
+rows:
+  - timepoint: D14
+    value: 1.40
+  - timepoint: D3
+    value: 0.62
+  - timepoint: D0
+    value: 0.12
+  - timepoint: D1
+    value: 0.35
+  - timepoint: D7
+    value: 1.05
+` + "```" + `
+
+## 附注说明
+
+步骤后的独立补充说明段落。
+`
+
+	doc, graph := parseDocAndGraph(t, src)
+	md := Compose(doc, graph)
+
+	// 1. Timepoints must be sorted chronologically (D0, D1, D3, D7, D14), NOT insertion order.
+	wantTPs := []string{"D0", "D1", "D3", "D7", "D14"}
+	if len(md.AxisItems) != len(wantTPs) {
+		t.Fatalf("AxisItems len = %d, want %d (%v)", len(md.AxisItems), len(wantTPs), md.AxisItems)
+	}
+	for i, w := range wantTPs {
+		if md.AxisItems[i].Label != w {
+			t.Fatalf("timepoint[%d] = %q, want %q (all=%+v)", i, md.AxisItems[i].Label, w, md.AxisItems)
+		}
+	}
+
+	// 2. Duplicate step number prefix `01 ` stripped from step Title.
+	if len(md.Steps) != 1 || md.Steps[0].Number != "01" || md.Steps[0].Title != "分时点采样" {
+		t.Fatalf("unexpected step numbering/title: %+v", md.Steps)
+	}
+
+	// 3. Render in View and verify zero dropped top-level prose/table/checklist/param_table and zero raw kind leaks.
+	st := NewState(doc, graph)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(theme.LightTheme())
+		View(st)
+	}, 1360, 900)
+	tt.Frame()
+
+	for _, wantText := range []string{
+		"研究目的与实验背景",
+		"顶层自由散文说明材料处理前的准备事项",
+		"准备条目 Alpha",
+		"孵育温度",
+		"顶层核查清单",
+		"生物安全柜紫外消杀",
+		"反应条件参数",
+		"200 rpm",
+		"步骤后的独立补充说明段落",
+	} {
+		if !tt.HasText(wantText) {
+			t.Errorf("missing expected content %q in rendered Manuscript, texts=%q", wantText, tt.Texts())
+		}
+	}
+	for _, forbidden := range []string{"checklist", "param_table", "01 分时点采样"} {
+		if tt.HasText(forbidden) {
+			t.Errorf("leaked raw identifier or duplicate number %q in rendered Manuscript", forbidden)
+		}
+	}
+}

@@ -251,9 +251,9 @@ func TestSEPUnassistedAuthoring_BlankToManuscriptPBS(t *testing.T) {
 	if !tt.HasText("空白PBS实验") {
 		t.Fatalf("expected manuscript.View to render document title '空白PBS实验', texts=%q", tt.Texts())
 	}
-	// Check whether top-level prose ("10x PBS dilution plan") outside #@ step is rendered in Manuscript mode.
+	// Verify top-level prose ("10x PBS dilution plan") outside #@ step ALSO renders faithfully in Manuscript mode.
 	if !tt.HasText("10x PBS dilution plan") {
-		tm.friction("ModeManuscript (compose.go) only renders prose inside #@ steps; top-level prose outside #@ steps ('10x PBS dilution plan') is omitted in Manuscript view")
+		t.Fatalf("expected top-level prose '10x PBS dilution plan' to render in ModeManuscript, texts=%q", tt.Texts())
 	}
 
 	// 5. Switch back to "编辑" and trigger Undo (Ctrl+Z).

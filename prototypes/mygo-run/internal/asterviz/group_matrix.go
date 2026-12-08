@@ -24,8 +24,9 @@ type FactorialCell struct {
 	Col                int
 	FactorA            bool
 	FactorB            bool
-	Label              string
-	IndependentN       int
+	Label                        string
+	ExperimentalUnitIndependence string
+	IndependentN                 int
 	TechRepsPerUnit    int
 	Mean               float64
 	SD                 float64
@@ -136,6 +137,9 @@ func ValidateNeutralLabels(cells []FactorialCell) error {
 		if !IsNeutralLabel(c.Label) {
 			return fmt.Errorf("group %q uses non-neutral label %q (use 联合处理组 instead of assuming synergy)", c.ID, c.Label)
 		}
+		if strings.EqualFold(strings.TrimSpace(c.ExperimentalUnitIndependence), "unknown") {
+			return fmt.Errorf("group %q has unknown experimental unit independence (cannot treat unknown n as 0)", c.ID)
+		}
 		if c.IndependentN <= 0 {
 			return fmt.Errorf("group %q must declare explicit independent n >= 1", c.ID)
 		}
@@ -224,12 +228,12 @@ func (GroupMatrixProvider) BuildScene(ctx ProjectionContext, obj ScientificObjec
 	if title == "" {
 		title = model.Title
 	}
-	nVal := 0
+	nSummary := "n 待确认"
 	if len(model.Cells) > 0 {
-		nVal = model.Cells[0].IndependentN
+		nSummary = formatGroupNLabel(model.Cells[0].ExperimentalUnitIndependence, model.Cells[0].IndependentN, true)
 	}
-	summaryNote := fmt.Sprintf("2×2 (%s × %s) · %d 组 · n=%d 独立重复",
-		model.FactorA.Label, model.FactorB.Label, len(model.Cells), nVal)
+	summaryNote := fmt.Sprintf("2×2 (%s × %s) · %d 组 · %s",
+		model.FactorA.Label, model.FactorB.Label, len(model.Cells), nSummary)
 
 	nodes := make([]SceneNode, 0, len(model.Cells))
 	for _, cell := range model.Cells {
@@ -242,7 +246,7 @@ func (GroupMatrixProvider) BuildScene(ctx ProjectionContext, obj ScientificObjec
 			Kind:       NodeReadout,
 			Role:       role,
 			Label:      cell.Label,
-			Sublabel:   fmt.Sprintf("n=%d 独立重复 · %d 复孔", cell.IndependentN, cell.TechRepsPerUnit),
+			Sublabel:   fmt.Sprintf("%s · %d 复孔", formatGroupNLabel(cell.ExperimentalUnitIndependence, cell.IndependentN, true), cell.TechRepsPerUnit),
 			ValueLabel: fmt.Sprintf("%.3f ± %.3f %s", cell.Mean, cell.SD, cell.Unit),
 			Precision:  ctx.Precision,
 		})
@@ -456,12 +460,25 @@ func renderGroupMatrixTable(tok theme.Tokens, model *GroupMatrixModel, steelDeep
 				ui.Text(cell.Label).Style(s.Grow(1), s.MinWidth(0), s.FontSize(float32(tok.TextData)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
 				condStr := fmt.Sprintf("A:%s B:%s", factorSign(cell.FactorA), factorSign(cell.FactorB))
 				ui.Text(condStr).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.FontFeatures("tnum"))
-				ui.Text(fmt.Sprintf("n=%d", cell.IndependentN)).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.FontFeatures("tnum"))
+				ui.Text(formatGroupNLabel(cell.ExperimentalUnitIndependence, cell.IndependentN, false)).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.FontFeatures("tnum"))
 				ui.Text(fmt.Sprintf("%.3f ± %.3f %s", cell.Mean, cell.SD, cell.Unit)).
 					Style(s.FontSize(float32(tok.TextData)), s.FontWeight(s.Bold), s.TextColor(steelDeep), s.FontFeatures("tnum"))
 			})
 		}
 	})
+}
+
+func formatGroupNLabel(status string, n int, withSuffix bool) string {
+	if strings.EqualFold(strings.TrimSpace(status), "unknown") || n <= 0 {
+		if withSuffix {
+			return "n 待确认（独立重复未证实）"
+		}
+		return "n 待确认"
+	}
+	if withSuffix {
+		return fmt.Sprintf("n = %d 独立重复", n)
+	}
+	return fmt.Sprintf("n=%d", n)
 }
 
 func factorSign(on bool) string {
@@ -660,7 +677,7 @@ func renderFactorialCell(
 			})
 
 			// Explicit independent n vs technical replicate count
-			ui.Text(fmt.Sprintf("n = %d 独立重复 · %d 复孔", cell.IndependentN, cell.TechRepsPerUnit)).
+			ui.Text(fmt.Sprintf("%s · %d 复孔", formatGroupNLabel(cell.ExperimentalUnitIndependence, cell.IndependentN, true), cell.TechRepsPerUnit)).
 				Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(mutedCol), s.FontFeatures("tnum"))
 
 			// Mean ± SD readout

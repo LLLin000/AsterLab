@@ -729,6 +729,23 @@ func (v *View) renderUnifiedLiveDocument() {
 					if isLastVisual && !isReadOnly {
 						renderedTrailingEditableProse = true
 					}
+					makeSpanCommit := func(start, end int) func(string) string {
+						curStart, curEnd := start, end
+						return func(nextText string) string {
+							if v.Doc == nil || v.OnChange == nil {
+								return ""
+							}
+							if curEnd < len(v.Doc.Source) && strings.HasPrefix(v.Doc.Source[curEnd:], "[^") && nextText != "" && !strings.HasSuffix(nextText, "\n") {
+								nextText += "\n\n"
+							}
+							if nextSrc, err := ReplaceByteRange(v.Doc.Source, curStart, curEnd, nextText); err == nil {
+								curEnd = curStart + len(nextText)
+								v.OnChange(nextSrc)
+								return nextSrc
+							}
+							return ""
+						}
+					}
 					if v.MobileCompact && HasFootnotes(editText) && strings.Contains(editText, "\n\n") {
 						chunks := splitProseFootnoteChunks(src, editStart, editEnd)
 						for ci, ch := range chunks {
@@ -746,19 +763,7 @@ func (v *View) renderUnifiedLiveDocument() {
 								placeholder,
 								"",
 								isLastVisual && ci == len(chunks)-1,
-								func(nextText string) string {
-									if v.Doc == nil || v.OnChange == nil {
-										return ""
-									}
-									if ch.end < len(v.Doc.Source) && strings.HasPrefix(v.Doc.Source[ch.end:], "[^") && nextText != "" && !strings.HasSuffix(nextText, "\n") {
-										nextText += "\n\n"
-									}
-									if nextSrc, err := ReplaceByteRange(v.Doc.Source, ch.start, ch.end, nextText); err == nil {
-										v.OnChange(nextSrc)
-										return nextSrc
-									}
-									return ""
-								},
+								makeSpanCommit(ch.start, ch.end),
 								nil,
 							)
 						}
@@ -774,19 +779,7 @@ func (v *View) renderUnifiedLiveDocument() {
 							placeholder,
 							"",
 							isLastVisual,
-							func(nextText string) string {
-								if v.Doc == nil || v.OnChange == nil {
-									return ""
-								}
-								if editEnd < len(v.Doc.Source) && strings.HasPrefix(v.Doc.Source[editEnd:], "[^") && nextText != "" && !strings.HasSuffix(nextText, "\n") {
-									nextText += "\n\n"
-								}
-								if nextSrc, err := ReplaceByteRange(v.Doc.Source, editStart, editEnd, nextText); err == nil {
-									v.OnChange(nextSrc)
-									return nextSrc
-								}
-								return ""
-							},
+							makeSpanCommit(editStart, editEnd),
 							nil,
 						)
 					}
@@ -1243,6 +1236,8 @@ func (v *View) renderUnifiedLiveDocument() {
 						tailOff--
 					}
 				}
+				tailCommitted := false
+				tailSpanStart, tailSpanEnd := 0, 0
 				v.renderLiveMarkdownSegmentFull(
 
 					tailKey,
@@ -1255,7 +1250,18 @@ func (v *View) renderUnifiedLiveDocument() {
 					"",
 					true,
 					func(nextText string) string {
-						if v.Doc == nil || v.OnChange == nil || nextText == "" {
+						if v.Doc == nil || v.OnChange == nil {
+							return ""
+						}
+						if !tailCommitted && nextText == "" {
+							return ""
+						}
+						if tailCommitted {
+							if nextSrc, err := ReplaceByteRange(v.Doc.Source, tailSpanStart, tailSpanEnd, nextText); err == nil {
+								tailSpanEnd = tailSpanStart + len(nextText)
+								v.OnChange(nextSrc)
+								return nextSrc
+							}
 							return ""
 						}
 						if fnDoc != nil && fnDoc.TrailingDefStart >= 0 {
@@ -1272,6 +1278,9 @@ func (v *View) renderUnifiedLiveDocument() {
 								suffix = "\n\n"
 							}
 							nextSrc := v.Doc.Source[:insertAt] + prefix + nextText + suffix + strings.TrimLeft(v.Doc.Source[insertAt:], "\r\n")
+							tailCommitted = true
+							tailSpanStart = insertAt + len(prefix)
+							tailSpanEnd = tailSpanStart + len(nextText)
 							v.OnChange(nextSrc)
 							return nextSrc
 						}
@@ -1281,6 +1290,9 @@ func (v *View) renderUnifiedLiveDocument() {
 						} else if !strings.HasSuffix(v.Doc.Source, "\n") {
 							sep = "\n\n"
 						}
+						tailCommitted = true
+						tailSpanStart = len(v.Doc.Source) + len(sep)
+						tailSpanEnd = tailSpanStart + len(nextText)
 						nextSrc := v.Doc.Source + sep + nextText
 						v.OnChange(nextSrc)
 						return nextSrc

@@ -1362,6 +1362,20 @@ func TestSEPStressManuscript_ComplexScaleAndPerf(t *testing.T) {
 	if !ttDesk.HasText("3×4 孔板 · 9 孔已分配") || !ttDesk.HasText("FIG · 三分支六孔板空间耦合拓扑示意") {
 		t.Fatalf("expected crowded step-04 secondary plate/figure to demote to Compact/Micro")
 	}
+	wantStressTPs := []string{"D0", "D1", "D2", "D3", "D5", "D7", "D14"}
+	if len(md.AxisItems) != len(wantStressTPs) {
+		t.Fatalf("stress timepoints = %v, want %v", md.AxisItems, wantStressTPs)
+	}
+	for i, wtp := range wantStressTPs {
+		if md.AxisItems[i].Label != wtp {
+			t.Fatalf("stress timepoint[%d] = %q, want %q", i, md.AxisItems[i].Label, wtp)
+		}
+	}
+	for _, forbiddenLeak := range []string{"checklist", "param_table", "01 实验分组设计与独立样本单位确认"} {
+		if ttDesk.HasText(forbiddenLeak) {
+			t.Fatalf("unexpected raw fallback or duplicate step prefix in stress manuscript: %q", forbiddenLeak)
+		}
+	}
 	// Verify empty-margin step without aside object spans full paper inner width (zero margin column)
 	if paperRect, ok := ttDesk.Find("GelMA-Cu 多模态骨缺损微环境重塑与酶动力学纵贯研究"); ok {
 		if step13Chk, ok13 := ttDesk.Find("导出原始酶标仪 CSV 至 Vault 归档并锁存时间点摘要（独立样本量 n = 4，显著性阈值 α = 0.05）。"); ok13 {

@@ -184,10 +184,190 @@ func (r *ProjectionRegistry) Render(ctx ProjectionContext, mod ModuleRef, mode P
 }
 
 func renderFallbackModule(ctx ProjectionContext, mod ModuleRef) {
+	switch mod.Kind {
+	case "checklist":
+		renderChecklistModule(ctx, mod)
+		return
+	case "param_table":
+		renderParamTableModule(ctx, mod)
+		return
+	}
 	tok := ctx.Layout.Tokens
-	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-		ui.Text(mod.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
-		ui.Text(mod.Kind).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
+	label := localizedModuleKindLabel(mod.Kind)
+	title := strings.TrimSpace(mod.Title)
+	if title == "" {
+		title = label
+	}
+	ui.Column().Style(
+		style.Width(style.Fill),
+		style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+		style.Radius(float32(tok.ControlRadius)),
+		style.BorderWidth(1),
+		style.BorderColor(tok.BorderSubtle),
+		style.Gap(float32(tok.Spacing4)),
+	).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+			ui.Text(title).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+			ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+		})
+	})
+}
+
+func localizedModuleKindLabel(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "checklist":
+		return "核查清单"
+	case "param_table":
+		return "实验参数"
+	case "attachment":
+		return "实验附件"
+	case "subflow":
+		return "子流程"
+	case "step":
+		return "实验步骤"
+	case "group":
+		return "分组"
+	case "protocol_block":
+		return "方法模块"
+	default:
+		return "科学组件"
+	}
+}
+
+func renderChecklistModule(ctx ProjectionContext, mod ModuleRef) {
+	tok := ctx.Layout.Tokens
+	rawItems, _ := mod.Data["items"].([]any)
+	if len(rawItems) == 0 {
+		rawItems, _ = mod.Data["rows"].([]any)
+	}
+	doneCount := 0
+	type chkEntry struct {
+		label string
+		done  bool
+	}
+	var items []chkEntry
+	for _, r := range rawItems {
+		switch rm := r.(type) {
+		case map[string]any:
+			lbl, _ := rm["label"].(string)
+			if lbl == "" {
+				lbl, _ = rm["title"].(string)
+			}
+			if lbl == "" {
+				lbl, _ = rm["text"].(string)
+			}
+			done, _ := rm["done"].(bool)
+			if !done {
+				done, _ = rm["checked"].(bool)
+			}
+			if done {
+				doneCount++
+			}
+			if strings.TrimSpace(lbl) != "" {
+				items = append(items, chkEntry{label: strings.TrimSpace(lbl), done: done})
+			}
+		case string:
+			if strings.TrimSpace(rm) != "" {
+				items = append(items, chkEntry{label: strings.TrimSpace(rm)})
+			}
+		}
+	}
+	title := strings.TrimSpace(mod.Title)
+	if title == "" {
+		title = "核查清单"
+	}
+	ui.Column().Style(
+		style.Width(style.Fill),
+		style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+		style.Radius(float32(tok.ControlRadius)),
+		style.BorderWidth(1),
+		style.BorderColor(tok.BorderSubtle),
+		style.Gap(float32(tok.Spacing4)),
+	).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+			ui.Text(title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0))
+			if len(items) > 0 {
+				ui.Text(fmt.Sprintf("%d/%d 完成", doneCount, len(items))).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+			}
+		})
+		for _, it := range items {
+			mark := "○"
+			markCol := tok.TextMuted
+			if it.done {
+				mark = "✓"
+				markCol = tok.Accent
+			}
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Text(mark).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(markCol), style.NoShrink(true))
+				ui.Text(it.label).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+			})
+		}
+	})
+}
+
+func renderParamTableModule(ctx ProjectionContext, mod ModuleRef) {
+	tok := ctx.Layout.Tokens
+	rawRows, _ := mod.Data["rows"].([]any)
+	if len(rawRows) == 0 {
+		rawRows, _ = mod.Data["params"].([]any)
+	}
+	type paramEntry struct {
+		label string
+		value string
+		unit  string
+	}
+	var rows []paramEntry
+	for _, r := range rawRows {
+		rm, ok := r.(map[string]any)
+		if !ok {
+			continue
+		}
+		lbl, _ := rm["label"].(string)
+		if lbl == "" {
+			lbl, _ = rm["name"].(string)
+		}
+		if lbl == "" {
+			lbl, _ = rm["key"].(string)
+		}
+		var valStr string
+		if rawVal, exists := rm["value"]; exists && rawVal != nil {
+			valStr = fmt.Sprintf("%v", rawVal)
+		}
+		unit, _ := rm["unit"].(string)
+		if strings.TrimSpace(lbl) != "" || strings.TrimSpace(valStr) != "" {
+			rows = append(rows, paramEntry{label: strings.TrimSpace(lbl), value: strings.TrimSpace(valStr), unit: strings.TrimSpace(unit)})
+		}
+	}
+	title := strings.TrimSpace(mod.Title)
+	if title == "" {
+		title = "实验参数"
+	}
+	ui.Column().Style(
+		style.Width(style.Fill),
+		style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+		style.Radius(float32(tok.ControlRadius)),
+		style.BorderWidth(1),
+		style.BorderColor(tok.BorderSubtle),
+		style.Gap(float32(tok.Spacing4)),
+	).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+			ui.Text(title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0))
+			if len(rows) > 0 {
+				ui.Text(fmt.Sprintf("%d 项参数", len(rows))).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+			}
+		})
+		for _, pr := range rows {
+			valText := pr.value
+			if valText == "" {
+				valText = "—"
+			} else if pr.unit != "" {
+				valText = valText + " " + pr.unit
+			}
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Text(pr.label).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+				ui.Text(valText).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+			})
+		}
 	})
 }
 
@@ -484,7 +664,9 @@ func renderGroupTableOperate(ctx ProjectionContext, mod ModuleRef) {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing4), 0)).Children(func() {
 				ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(col))
 				ui.Text(item.Label).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
-				if item.Repeats > 0 {
+				if ctx.Doc != nil && ctx.Doc.UnitStatus == "unknown" {
+					ui.Text("n 待确认").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted))
+				} else if item.Repeats > 0 {
 					ui.Text(fmt.Sprintf("n = %d", item.Repeats)).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 				}
 			})

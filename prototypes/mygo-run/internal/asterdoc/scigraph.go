@@ -58,7 +58,33 @@ type BiologicalUnit struct {
 	TechWells                    []string
 	ExperimentalUnitIndependence string // "confirmed" | "inferred" | "unknown"
 	IndependentN                 int
+	IndependentNKnown            bool
 	UnitStatus                   string
+}
+
+// EffectiveIndependentN reports the confirmed/inferred experimental sample size n and whether n is known.
+// When ExperimentalUnitIndependence is "unknown", it returns (0, false) so callers never mistake unknown for n=0.
+func (bu BiologicalUnit) EffectiveIndependentN() (int, bool) {
+	if bu.ExperimentalUnitIndependence == "unknown" || !bu.IndependentNKnown || bu.IndependentN <= 0 {
+		return 0, false
+	}
+	return bu.IndependentN, true
+}
+
+// IndependentNPtr returns a pointer to the known independent unit count, or nil when unknown.
+func (bu BiologicalUnit) IndependentNPtr() *int {
+	if n, ok := bu.EffectiveIndependentN(); ok {
+		return &n
+	}
+	return nil
+}
+
+// FormatSampleN formats the sample count for display, avoiding "n = 0" when unit independence is unknown.
+func (bu BiologicalUnit) FormatSampleN() string {
+	if n, ok := bu.EffectiveIndependentN(); ok {
+		return fmt.Sprintf("n = %d", n)
+	}
+	return "n 待确认 (unknown)"
 }
 
 // SciGroup represents one experimental group node from group_table@1.
@@ -139,7 +165,33 @@ type SciGraph struct {
 	Steps                        *StepTree
 	ExperimentalUnitIndependence string // "confirmed" | "inferred" | "unknown"
 	IndependentN                 int
+	IndependentNKnown            bool
 	UnitStatus                   string
+}
+
+// EffectiveIndependentN reports the confirmed/inferred document-level sample size n and whether it is known.
+// When ExperimentalUnitIndependence is "unknown", it returns (0, false) so downstream code never treats unknown as n=0.
+func (g *SciGraph) EffectiveIndependentN() (int, bool) {
+	if g == nil || g.ExperimentalUnitIndependence == "unknown" || !g.IndependentNKnown || g.IndependentN <= 0 {
+		return 0, false
+	}
+	return g.IndependentN, true
+}
+
+// IndependentNPtr returns a nullable pointer to the independent sample count (nil when unknown).
+func (g *SciGraph) IndependentNPtr() *int {
+	if n, ok := g.EffectiveIndependentN(); ok {
+		return &n
+	}
+	return nil
+}
+
+// FormatSampleN formats the document-level sample count safely for UI/statistical summaries.
+func (g *SciGraph) FormatSampleN() string {
+	if n, ok := g.EffectiveIndependentN(); ok {
+		return fmt.Sprintf("n = %d", n)
+	}
+	return "n 待确认 (unknown)"
 }
 
 // NLZone classifies a line's structural role in the AsterML document.
@@ -579,6 +631,7 @@ func populateSciUnitsWithMeta(g *SciGraph, meta unitDesignMeta) {
 	g.BiologicalUnits = nil
 	g.ExperimentalUnitIndependence = ""
 	g.IndependentN = 0
+	g.IndependentNKnown = false
 	g.UnitStatus = ""
 	if g.UnitByPlateWell == nil {
 		g.UnitByPlateWell = map[string]SciUnit{}
@@ -760,6 +813,7 @@ func populateSciUnitsWithMeta(g *SciGraph, meta unitDesignMeta) {
 						TechWells:                    techWells,
 						ExperimentalUnitIndependence: indepStatus,
 						IndependentN:                 indN,
+						IndependentNKnown:            indepStatus != "unknown" && indN > 0,
 						UnitStatus:                   indepStatus,
 					})
 				}
@@ -792,6 +846,7 @@ func populateSciUnitsWithMeta(g *SciGraph, meta unitDesignMeta) {
 						TechWells:                    techWells,
 						ExperimentalUnitIndependence: indepStatus,
 						IndependentN:                 indN,
+						IndependentNKnown:            indepStatus != "unknown" && indN > 0,
 						UnitStatus:                   indepStatus,
 					})
 				}
@@ -866,6 +921,7 @@ func populateSciUnitsWithMeta(g *SciGraph, meta unitDesignMeta) {
 					TechWells:                    techWells,
 					ExperimentalUnitIndependence: "inferred",
 					IndependentN:                 inferredN,
+					IndependentNKnown:            inferredN > 0,
 					UnitStatus:                   "inferred",
 				})
 			}
@@ -939,6 +995,7 @@ func populateSciUnitsWithMeta(g *SciGraph, meta unitDesignMeta) {
 	if len(g.BiologicalUnits) == 0 || hasUnassigned {
 		g.ExperimentalUnitIndependence = "unknown"
 		g.IndependentN = 0
+		g.IndependentNKnown = false
 		g.UnitStatus = "unknown"
 		return
 	}
@@ -957,14 +1014,17 @@ func populateSciUnitsWithMeta(g *SciGraph, meta unitDesignMeta) {
 	case hasUnknown:
 		g.ExperimentalUnitIndependence = "unknown"
 		g.IndependentN = 0
+		g.IndependentNKnown = false
 		g.UnitStatus = "unknown"
 	case hasInferred:
 		g.ExperimentalUnitIndependence = "inferred"
 		g.IndependentN = len(g.BiologicalUnits)
+		g.IndependentNKnown = len(g.BiologicalUnits) > 0
 		g.UnitStatus = "inferred"
 	default:
 		g.ExperimentalUnitIndependence = "confirmed"
 		g.IndependentN = len(g.BiologicalUnits)
+		g.IndependentNKnown = len(g.BiologicalUnits) > 0
 		g.UnitStatus = "confirmed"
 	}
 }

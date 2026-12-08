@@ -2,6 +2,7 @@ package manuscript
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -129,6 +130,7 @@ type ComposedStep struct {
 	PrimaryObject   *ModuleRef
 	ParallelObjects []ModuleRef
 	Rule            CompositionRule
+	StartOffset     int
 }
 
 // ComposedBand is one deterministic layout band in the composed manuscript.
@@ -151,13 +153,16 @@ type ManuscriptDoc struct {
 	AxisIndex      map[string]int
 	AxisLabels     map[string]string
 	DesignFootnote string
-	Steps          []ComposedStep
-	AlignedTitle   string
-	AlignedPanels  []AlignedPanel
-	Bands          []ComposedBand
-	Conclusion     string
-	Relations      []asterdoc.ResolvedRelation
-	RegionCount    int // Guaranteed <= 2 content regions by default
+	Steps             []ComposedStep
+	LinearBands       []ComposedStep
+	AlignedTitle      string
+	AlignedPanels     []AlignedPanel
+	Bands             []ComposedBand
+	Conclusion        string
+	Relations         []asterdoc.ResolvedRelation
+	RegionCount       int // Guaranteed <= 2 content regions by default
+	UnitStatus        string
+	IndependentNKnown bool
 }
 
 // Compose deterministically transforms a read-only asterdoc.Document + asterdoc.SciGraph
@@ -186,13 +191,18 @@ func Compose(doc *asterdoc.Document, graph *asterdoc.SciGraph) *ManuscriptDoc {
 	}
 
 	out.Relations = asterdoc.ResolveRelations(doc)
+	out.UnitStatus = graph.UnitStatus
+	out.IndependentNKnown = graph.IndependentNKnown
 	modByID := indexModules(doc)
 	containerByID := indexContainers(graph)
 
 	// 1. Detect shared alignment axis deterministically from SciGraph + Modules.
 	detectAlignmentAxis(doc, graph, out)
 
-	// 2. Compose ordered steps (Sequence + Association + Parallel).
+	// 1b. Extract conclusion before composeSteps so composeSteps won't duplicate it into BandLinearProse.
+	out.Conclusion = extractConclusion(doc.Source[bodyStart:])
+
+	// 2. Compose ordered steps (Sequence + Association + Parallel) + top-level content.
 	composeSteps(doc, graph, modByID, containerByID, out)
 
 	// 3. Compose aligned result panels when an alignment axis exists.
@@ -202,9 +212,6 @@ func Compose(doc *asterdoc.Document, graph *asterdoc.SciGraph) *ManuscriptDoc {
 
 	// 4. Assemble deterministic bands (default <= 2 content regions).
 	assembleBands(out)
-
-	// 5. Extract conclusion / trailing note if present.
-	out.Conclusion = extractConclusion(doc.Source[bodyStart:])
 
 	return out
 }
@@ -362,6 +369,8 @@ func buildDesignFootnote(graph *asterdoc.SciGraph) string {
 	}
 	if maxBioRep > 0 {
 		parts = append(parts, fmt.Sprintf("每组 n = %d 独立生物重复", maxBioRep))
+	} else if graph.ExperimentalUnitIndependence == "unknown" && len(graph.BiologicalUnits) > 0 {
+		parts = append(parts, "独立实验单位 n 待确认（未证实随机化/独立处理分配）")
 	}
 	if len(graph.Containers) > 0 {
 		c := graph.Containers[0]
@@ -413,7 +422,87 @@ func collectDistinctTimepoints(doc *asterdoc.Document, graph *asterdoc.SciGraph)
 		}
 	}
 	_ = graph
+	sortTimepointsNatural(list)
 	return list
+}
+
+var (
+	reTimepointUnit = regexp.MustCompile(`(?i)^\s*(?:d|day)?\s*(\d+(?:\.\d+)?)\s*(s|sec|secs|m|min|mins|h|hr|hrs|d|day|days|w|wk|wks|week|weeks|mo|month|months|小时|分|分钟|天|日|周|月)?\s*$`)
+	reTimepointPref = regexp.MustCompile(`(?i)^\s*(?:d|day|t|tp|w|wk|h|hr|时间点)[-_:\s]*(\d+(?:\.\d+)?)\s*$`)
+)
+
+type timepointSortKey struct {
+	bucket  int // 0=baseline, 1=duration, 2=ordinal, 3=other
+	seconds float64
+	raw     string
+}
+
+func parseTimepointSortKey(tp string) timepointSortKey {
+	tr := strings.TrimSpace(tp)
+	low := strings.ToLower(tr)
+	if low == "baseline" || low == "pre" || low == "ctrl" || low == "control" || strings.Contains(tr, "基线") || strings.Contains(tr, "对照") {
+		return timepointSortKey{bucket: 0, seconds: -1, raw: low}
+	}
+	if m := reTimepointPref.FindStringSubmatch(tr); m != nil {
+		if v, err := strconv.ParseFloat(m[1], 64); err == nil {
+			mult := 86400.0
+			switch strings.ToLower(tr[:1]) {
+			case "h":
+				mult = 3600.0
+			case "w":
+				mult = 7 * 86400.0
+			case "t":
+				return timepointSortKey{bucket: 2, seconds: v, raw: low}
+			}
+			return timepointSortKey{bucket: 1, seconds: v * mult, raw: low}
+		}
+	}
+	if m := reTimepointUnit.FindStringSubmatch(tr); m != nil {
+		if v, err := strconv.ParseFloat(m[1], 64); err == nil {
+			unit := strings.ToLower(m[2])
+			mult := 1.0
+			hasDayPrefix := strings.HasPrefix(low, "d") || strings.HasPrefix(low, "day")
+			switch unit {
+			case "s", "sec", "secs":
+				mult = 1
+			case "m", "min", "mins", "分", "分钟":
+				mult = 60
+			case "h", "hr", "hrs", "小时":
+				mult = 3600
+			case "d", "day", "days", "天", "日":
+				mult = 86400
+			case "w", "wk", "wks", "week", "weeks", "周":
+				mult = 7 * 86400
+			case "mo", "month", "months", "月":
+				mult = 30 * 86400
+			case "":
+				if hasDayPrefix {
+					mult = 86400
+				} else {
+					return timepointSortKey{bucket: 2, seconds: v, raw: low}
+				}
+			}
+			return timepointSortKey{bucket: 1, seconds: v * mult, raw: low}
+		}
+	}
+	return timepointSortKey{bucket: 3, raw: low}
+}
+
+func sortTimepointsNatural(list []string) {
+	if len(list) <= 1 {
+		return
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		ka := parseTimepointSortKey(list[i])
+		kb := parseTimepointSortKey(list[j])
+		if ka.bucket != kb.bucket {
+			return ka.bucket < kb.bucket
+		}
+		if ka.seconds != kb.seconds {
+			return ka.seconds < kb.seconds
+		}
+		return ka.raw < kb.raw
+	})
 }
 
 func collectDistinctSamples(doc *asterdoc.Document) []AxisItem {
@@ -490,6 +579,248 @@ func collectDistinctConcentrations(doc *asterdoc.Document) []string {
 	return list
 }
 
+var reStepDupPrefix = regexp.MustCompile(`^\s*0*(\d+)\s*(?:[.、:：\-]|\s)\s*(.+)$`)
+
+func stripDuplicateStepPrefix(stepIndex int, title string) string {
+	tr := strings.TrimSpace(title)
+	if m := reStepDupPrefix.FindStringSubmatch(tr); m != nil {
+		if n, err := strconv.Atoi(m[1]); err == nil && n == stepIndex {
+			if rest := strings.TrimSpace(m[2]); rest != "" {
+				return rest
+			}
+		}
+	}
+	return tr
+}
+
+var (
+	reStepChkLine   = regexp.MustCompile(`^\s*-\s*\[([ xX])\]\s*(.+)$`)
+	reStepBulLine   = regexp.MustCompile(`^\s*[-*]\s+(.+)$`)
+	reStepOrdLine   = regexp.MustCompile(`^\s*(\d+[.)])\s+(.+)$`)
+	reTableSepLine  = regexp.MustCompile(`^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$`)
+	reHeadingPrefix = regexp.MustCompile(`^(#{1,6})\s+(.+)$`)
+)
+
+func appendMarkdownProseIntoStep(step *ComposedStep, text string, outTitle string, hasConclusion bool) {
+	if step == nil || strings.TrimSpace(text) == "" {
+		return
+	}
+	var paraBuf []string
+	flushPara := func() {
+		if len(paraBuf) == 0 {
+			return
+		}
+		joined := strings.TrimSpace(strings.Join(paraBuf, " "))
+		paraBuf = nil
+		if joined != "" {
+			step.Paragraphs = append(step.Paragraphs, parseInlineSegments(joined))
+		}
+	}
+	skipConclusion := false
+	for _, rawLn := range strings.Split(text, "\n") {
+		tr := strings.TrimSpace(rawLn)
+		if tr == "" {
+			flushPara()
+			continue
+		}
+		if strings.HasPrefix(tr, "```") || strings.HasPrefix(tr, "#@") || tr == "---" || tr == "***" {
+			flushPara()
+			continue
+		}
+		if hm := reHeadingPrefix.FindStringSubmatch(tr); hm != nil {
+			flushPara()
+			headingTxt := strings.TrimSpace(hm[2])
+			low := strings.ToLower(headingTxt)
+			if hasConclusion && (strings.Contains(low, "结论") || strings.Contains(low, "conclusion") || strings.Contains(low, "小结")) {
+				skipConclusion = true
+				continue
+			}
+			skipConclusion = false
+			if len(hm[1]) == 1 && outTitle != "" && headingTxt == outTitle {
+				continue
+			}
+			if step.Title == "" && len(step.Paragraphs) == 0 && len(step.Checks) == 0 {
+				step.Title = headingTxt
+			} else {
+				step.Paragraphs = append(step.Paragraphs, []InlineSegment{{Text: headingTxt, Kind: "plain"}})
+			}
+			continue
+		}
+		if skipConclusion {
+			continue
+		}
+		if strings.HasPrefix(tr, "> ") {
+			flushPara()
+			note := strings.TrimSpace(strings.TrimPrefix(tr, "> "))
+			if note != "" {
+				isWarn := strings.Contains(note, "偏差") || strings.Contains(note, "注意") ||
+					strings.Contains(note, "警告") || strings.Contains(strings.ToLower(note), "warn")
+				// Only add margin note here when not already present.
+				exists := false
+				for _, mn := range step.MarginNotes {
+					if mn.Text == note {
+						exists = true
+						break
+					}
+				}
+				if !exists {
+					step.MarginNotes = append(step.MarginNotes, MarginAnnotation{
+						Text:     note,
+						IsWarn:   isWarn,
+						TargetID: step.ID,
+						EdgeKind: EdgeCalcDependency,
+					})
+				}
+			}
+			continue
+		}
+		if cm := reStepChkLine.FindStringSubmatch(tr); cm != nil {
+			flushPara()
+			step.Checks = append(step.Checks, StepCheck{
+				Key:     fmt.Sprintf("%s:%d", step.ID, len(step.Checks)),
+				Text:    strings.TrimSpace(cm[2]),
+				Checked: cm[1] != " ",
+			})
+			continue
+		}
+		if bm := reStepBulLine.FindStringSubmatch(tr); bm != nil {
+			flushPara()
+			step.Paragraphs = append(step.Paragraphs, parseInlineSegments("• "+strings.TrimSpace(bm[1])))
+			continue
+		}
+		if om := reStepOrdLine.FindStringSubmatch(tr); om != nil {
+			flushPara()
+			step.Paragraphs = append(step.Paragraphs, parseInlineSegments(om[1]+" "+strings.TrimSpace(om[2])))
+			continue
+		}
+		if strings.HasPrefix(tr, "|") && strings.Contains(tr[1:], "|") {
+			flushPara()
+			if reTableSepLine.MatchString(tr) {
+				continue
+			}
+			cells := strings.Split(strings.Trim(tr, "|"), "|")
+			cleaned := make([]string, 0, len(cells))
+			for _, cell := range cells {
+				if c := strings.TrimSpace(cell); c != "" {
+					cleaned = append(cleaned, c)
+				}
+			}
+			if len(cleaned) > 0 {
+				step.Paragraphs = append(step.Paragraphs, parseInlineSegments(strings.Join(cleaned, " · ")))
+			}
+			continue
+		}
+		paraBuf = append(paraBuf, tr)
+	}
+	flushPara()
+}
+
+func appendLinearSegmentToBands(
+	bands *[]ComposedStep,
+	seg asterdoc.DocSegment,
+	containerByID map[string]*asterdoc.SciContainer,
+	out *ManuscriptDoc,
+	usedModules map[string]bool,
+) {
+	switch seg.Kind {
+	case asterdoc.SegmentProse:
+		if strings.TrimSpace(seg.Text) == "" {
+			return
+		}
+		// Split prose segments on `## ` headings so each top-level section renders cleanly.
+		var curHeading string
+		var curOffset = seg.Start
+		var curLines []string
+		flushChunk := func() {
+			rawChunk := strings.Join(curLines, "\n")
+			curLines = nil
+			if strings.TrimSpace(rawChunk) == "" && curHeading == "" {
+				return
+			}
+			tmp := ComposedStep{
+				ID:          fmt.Sprintf("linear-%d", len(*bands)+1),
+				Title:       curHeading,
+				Rule:        RuleLinear,
+				StartOffset: curOffset,
+			}
+			appendMarkdownProseIntoStep(&tmp, rawChunk, out.Title, out.Conclusion != "")
+			if tmp.Title == "" && len(tmp.Paragraphs) == 0 && len(tmp.Checks) == 0 && len(tmp.MarginNotes) == 0 {
+				return
+			}
+			*bands = append(*bands, tmp)
+			curHeading = ""
+		}
+		off := seg.Start
+		for _, ln := range strings.SplitAfter(seg.Text, "\n") {
+			tr := strings.TrimSpace(strings.TrimSuffix(ln, "\n"))
+			if hm := reHeadingPrefix.FindStringSubmatch(tr); hm != nil {
+				headingTxt := strings.TrimSpace(hm[2])
+				low := strings.ToLower(headingTxt)
+				if out.Conclusion != "" && (strings.Contains(low, "结论") || strings.Contains(low, "conclusion") || strings.Contains(low, "小结")) {
+					flushChunk()
+					return
+				}
+				if len(hm[1]) == 1 && out.Title != "" && headingTxt == out.Title {
+					off += len(ln)
+					continue
+				}
+				flushChunk()
+				curHeading = headingTxt
+				curOffset = off
+				off += len(ln)
+				continue
+			}
+			curLines = append(curLines, strings.TrimSuffix(ln, "\n"))
+			off += len(ln)
+		}
+		flushChunk()
+
+	case asterdoc.SegmentEmbed:
+		if seg.Embed == nil {
+			return
+		}
+		// If aligned panel already consumed this embed into AlignedPanels, avoid duplicate card; still preserve unaligned standalone images.
+		if matchInlineRelationAxis(*seg.Embed, out) != "" {
+			return
+		}
+		label := firstNonEmptyStr(seg.Embed.Note, seg.Embed.Label, seg.Embed.Asset)
+		*bands = append(*bands, ComposedStep{
+			ID:          fmt.Sprintf("linear-img-%d", len(*bands)+1),
+			Rule:        RuleLinear,
+			StartOffset: seg.Start,
+			Paragraphs:  [][]InlineSegment{{{Text: fmt.Sprintf("附图：%s", label), Kind: "plain"}}},
+		})
+
+	case asterdoc.SegmentModule:
+		mod := seg.Module
+		if mod == nil || usedModules[mod.ID] || mod.Kind == "step" || mod.Kind == "workflow" {
+			return
+		}
+		if mod.Kind == "group_table" && out.AlignAxis == AxisGroup {
+			usedModules[mod.ID] = true
+			return
+		}
+		usedModules[mod.ID] = true
+		ref := makeModuleRef(mod, containerByID[mod.ID])
+		cs := ComposedStep{
+			ID:          fmt.Sprintf("linear-mod-%s", mod.ID),
+			Rule:        RuleAssociation,
+			StartOffset: seg.Start,
+		}
+		assignStepObjects(&cs, []ModuleRef{ref})
+		*bands = append(*bands, cs)
+	}
+}
+
+func firstNonEmptyStr(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
 func composeSteps(
 	doc *asterdoc.Document,
 	graph *asterdoc.SciGraph,
@@ -497,51 +828,93 @@ func composeSteps(
 	containerByID map[string]*asterdoc.SciContainer,
 	out *ManuscriptDoc,
 ) {
-	// If SciGraph has parsed StepTree roots, compose from them; otherwise derive from step modules.
 	var stepNodes []*asterdoc.StepNode
 	if graph.Steps != nil && len(graph.Steps.Roots) > 0 {
 		stepNodes = graph.Steps.Roots
 	}
 
+	segs := asterdoc.SplitDocumentSegments(doc.Source, doc)
 	usedModules := map[string]bool{}
+	type byteSpan struct {
+		start int
+		end   int
+	}
+	stepSpans := make([]byteSpan, 0, len(stepNodes))
+
 	for idx, sn := range stepNodes {
+		stepSpans = append(stepSpans, byteSpan{start: sn.LineStart, end: sn.ScopeEnd})
 		cs := ComposedStep{
-			ID:       sn.ID,
-			Number:   fmt.Sprintf("%02d", idx+1),
-			Title:    sn.Title,
-			Anchor:   sn.Anchor,
-			Rule:     RuleSequence,
+			ID:          sn.ID,
+			Number:      fmt.Sprintf("%02d", idx+1),
+			Title:       stripDuplicateStepPrefix(idx+1, sn.Title),
+			Anchor:      sn.Anchor,
+			Rule:        RuleSequence,
+			StartOffset: sn.LineStart,
 		}
 		if sn.ActionKind == asterdoc.ActionWait {
 			cs.Subtitle = "Incubation / Wait"
 		}
 
+		// Render all prose/lists/tables/images inside [sn.LineEnd, sn.ScopeEnd) in exact source byte order.
 		var attached []ModuleRef
-		for _, item := range sn.Items {
-			switch item.Kind {
-			case "action":
-				if item.HasCheckbox {
-					cs.Checks = append(cs.Checks, StepCheck{
-						Key:     fmt.Sprintf("%s:%d", sn.ID, len(cs.Checks)),
-						Text:    item.Text,
-						Checked: item.Checked,
-					})
-				} else if strings.TrimSpace(item.Text) != "" {
-					cs.Paragraphs = append(cs.Paragraphs, parseInlineSegments(item.Text))
+		seenItems := false
+		for _, seg := range segs {
+			if seg.End <= sn.LineEnd || seg.Start >= sn.ScopeEnd {
+				continue
+			}
+			switch seg.Kind {
+			case asterdoc.SegmentProse:
+				sliceStart := maxInt(seg.Start, sn.LineEnd)
+				sliceEnd := minInt(seg.End, sn.ScopeEnd)
+				if sliceEnd > sliceStart {
+					appendMarkdownProseIntoStep(&cs, doc.Source[sliceStart:sliceEnd], out.Title, out.Conclusion != "")
+					seenItems = true
 				}
-			case "module":
-				if mod, ok := modByID[item.ModuleID]; ok {
-					usedModules[mod.ID] = true
-					ref := makeModuleRef(mod, containerByID[mod.ID])
-					attached = append(attached, ref)
+			case asterdoc.SegmentEmbed:
+				if seg.Embed != nil && matchInlineRelationAxis(*seg.Embed, out) == "" {
+					label := firstNonEmptyStr(seg.Embed.Note, seg.Embed.Label, seg.Embed.Asset)
+					cs.Paragraphs = append(cs.Paragraphs, []InlineSegment{{Text: fmt.Sprintf("附图：%s", label), Kind: "plain"}})
+				}
+			case asterdoc.SegmentModule:
+				if seg.Module != nil {
+					mod := modByID[seg.Module.ID]
+					if mod == nil {
+						mod = seg.Module
+					}
+					if !usedModules[mod.ID] && mod.Kind != "step" && mod.Kind != "workflow" {
+						usedModules[mod.ID] = true
+						attached = append(attached, makeModuleRef(mod, containerByID[mod.ID]))
+					}
 				}
 			}
 		}
 
-		// Also associate any modules whose byte offset falls within this step scope.
+		if !seenItems {
+			for _, item := range sn.Items {
+				switch item.Kind {
+				case "action":
+					if item.HasCheckbox {
+						cs.Checks = append(cs.Checks, StepCheck{
+							Key:     fmt.Sprintf("%s:%d", sn.ID, len(cs.Checks)),
+							Text:    item.Text,
+							Checked: item.Checked,
+						})
+					} else if strings.TrimSpace(item.Text) != "" {
+						cs.Paragraphs = append(cs.Paragraphs, parseInlineSegments(item.Text))
+					}
+				case "module":
+					if mod, ok := modByID[item.ModuleID]; ok && !usedModules[mod.ID] {
+						usedModules[mod.ID] = true
+						attached = append(attached, makeModuleRef(mod, containerByID[mod.ID]))
+					}
+				}
+			}
+		}
+
+		// Ensure any remaining step-scoped modules (legacy/child modules) are attached.
 		for i := range doc.Modules {
 			mod := &doc.Modules[i]
-			if usedModules[mod.ID] || mod.Kind == "step" || mod.Kind == "group_table" {
+			if usedModules[mod.ID] || mod.Kind == "step" || mod.Kind == "workflow" || mod.Kind == "group_table" {
 				continue
 			}
 			if mod.Start >= sn.LineStart && mod.Start <= sn.ScopeEnd {
@@ -551,29 +924,64 @@ func composeSteps(
 		}
 
 		assignStepObjects(&cs, attached)
-		extractStepMarginNotes(doc, sn, &cs)
+		if !seenItems {
+			extractStepMarginNotes(doc, sn, &cs)
+		}
 		out.Steps = append(out.Steps, cs)
 	}
 
-	// Fallback if no StepTree nodes were parsed: build a single linear step from remaining prose/modules.
-	if len(out.Steps) == 0 {
-		cs := ComposedStep{
-			ID:     "step-01",
-			Number: "01",
-			Title:  out.Title,
-			Rule:   RuleLinear,
-		}
-		var attached []ModuleRef
-		for i := range doc.Modules {
-			mod := &doc.Modules[i]
-			if mod.Kind == "group_table" {
-				continue
+	// Preserve all top-level prose, headings, lists, tables, images, and standalone modules outside #@ steps in exact source order.
+	insideStep := func(seg asterdoc.DocSegment) bool {
+		mid := seg.Start
+		for _, sp := range stepSpans {
+			if mid >= sp.start && mid < sp.end {
+				return true
 			}
-			attached = append(attached, makeModuleRef(mod, containerByID[mod.ID]))
 		}
-		assignStepObjects(&cs, attached)
-		out.Steps = append(out.Steps, cs)
+		return false
 	}
+
+	for _, seg := range segs {
+		if seg.Kind == asterdoc.SegmentProse && len(stepSpans) > 0 {
+			// Emit only parts of this prose segment outside any overlapping step span.
+			cur := seg.Start
+			for _, sp := range stepSpans {
+				if sp.end <= cur || sp.start >= seg.End {
+					continue
+				}
+				if sp.start > cur {
+					sub := asterdoc.DocSegment{Kind: asterdoc.SegmentProse, Start: cur, End: sp.start, Text: doc.Source[cur:sp.start]}
+					appendLinearSegmentToBands(&out.LinearBands, sub, containerByID, out, usedModules)
+				}
+				if sp.end > cur {
+					cur = sp.end
+				}
+			}
+			if cur < seg.End {
+				sub := asterdoc.DocSegment{Kind: asterdoc.SegmentProse, Start: cur, End: seg.End, Text: doc.Source[cur:seg.End]}
+				appendLinearSegmentToBands(&out.LinearBands, sub, containerByID, out, usedModules)
+			}
+			continue
+		}
+		if insideStep(seg) {
+			continue
+		}
+		appendLinearSegmentToBands(&out.LinearBands, seg, containerByID, out, usedModules)
+	}
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }
 
 func makeModuleRef(mod *asterdoc.Module, sc *asterdoc.SciContainer) ModuleRef {
@@ -650,22 +1058,29 @@ func parseInlineSegments(text string) []InlineSegment {
 		return nil
 	}
 	segs := make([]InlineSegment, 0, len(words))
+	pushSeg := func(textSeg, kind string) {
+		if kind == "plain" && len(segs) > 0 && segs[len(segs)-1].Kind == "plain" {
+			segs[len(segs)-1].Text += textSeg
+			return
+		}
+		segs = append(segs, InlineSegment{Text: textSeg, Kind: kind})
+	}
 	for i, w := range words {
 		if i > 0 {
-			segs = append(segs, InlineSegment{Text: " ", Kind: "plain"})
+			pushSeg(" ", "plain")
 		}
 		kind := "plain"
 		switch {
 		case strings.HasPrefix(w, "⏱"):
 			kind = "timer"
-		case strings.HasPrefix(w, "=") || strings.HasPrefix(w, "@calc"):
+		case strings.HasPrefix(w, "=") && len(w) > 1 || strings.HasPrefix(w, "@calc"):
 			kind = "calc"
 		case strings.HasPrefix(w, "@sample"):
 			kind = "sample_ref"
 		case strings.HasPrefix(w, "@plate"):
 			kind = "well_ref"
 		}
-		segs = append(segs, InlineSegment{Text: w, Kind: kind})
+		pushSeg(w, kind)
 	}
 	return segs
 }
@@ -731,12 +1146,14 @@ func composeAlignedPanels(
 		})
 	}
 	if len(inlineCells) > 0 {
-		out.AlignedPanels = append(out.AlignedPanels, AlignedPanel{
+		imgPanel := AlignedPanel{
 			ID:    "inline-image-series",
 			Label: "B · 显微 / 条带成像对照",
 			Kind:  "image_series",
 			Cells: inlineCells,
-		})
+		}
+		sortAlignedPanelCellsByAxis(out, &imgPanel)
+		out.AlignedPanels = append(out.AlignedPanels, imgPanel)
 	}
 	_ = graph
 }
@@ -807,7 +1224,22 @@ func buildDataTableAlignedPanel(mod *asterdoc.Module, out *ManuscriptDoc) Aligne
 			ModuleID:  mod.ID,
 		})
 	}
+	sortAlignedPanelCellsByAxis(out, &panel)
 	return panel
+}
+
+func sortAlignedPanelCellsByAxis(out *ManuscriptDoc, panel *AlignedPanel) {
+	if out == nil || panel == nil || len(panel.Cells) <= 1 {
+		return
+	}
+	sort.SliceStable(panel.Cells, func(i, j int) bool {
+		idxI, okI := out.AxisIndex[panel.Cells[i].AxisID]
+		idxJ, okJ := out.AxisIndex[panel.Cells[j].AxisID]
+		if okI != okJ {
+			return okI
+		}
+		return idxI < idxJ
+	})
 }
 
 func buildFigureAlignedPanel(mod *asterdoc.Module, out *ManuscriptDoc) AlignedPanel {
@@ -947,15 +1379,40 @@ func assembleBands(out *ManuscriptDoc) {
 			Rule: RuleAlignment,
 		})
 	}
+	type orderedStep struct {
+		offset int
+		seq    int
+		step   *ComposedStep
+		linear bool
+	}
+	var combined []orderedStep
 	for i := range out.Steps {
 		st := &out.Steps[i]
+		combined = append(combined, orderedStep{offset: st.StartOffset, seq: len(combined), step: st, linear: false})
+	}
+	for i := range out.LinearBands {
+		lb := &out.LinearBands[i]
+		combined = append(combined, orderedStep{offset: lb.StartOffset, seq: len(combined), step: lb, linear: true})
+	}
+	sort.SliceStable(combined, func(i, j int) bool {
+		if combined[i].offset != combined[j].offset {
+			return combined[i].offset < combined[j].offset
+		}
+		return combined[i].seq < combined[j].seq
+	})
+	for _, entry := range combined {
+		st := entry.step
 		kind := BandStep
-		if st.Rule == RuleLinear && st.PrimaryObject == nil {
+		if entry.linear || (st.Rule == RuleLinear && st.PrimaryObject == nil) {
 			kind = BandLinearProse
 		} else if st.Rule == RuleParallel {
 			kind = BandParallelBranch
 			out.RegionCount = 2
 		} else if st.PrimaryObject != nil {
+			kind = BandStep
+			out.RegionCount = 2
+		}
+		if st.PrimaryObject != nil {
 			out.RegionCount = 2
 		}
 		out.Bands = append(out.Bands, ComposedBand{

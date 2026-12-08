@@ -89,3 +89,45 @@
   - 根包重点门禁 `go test -v -count=1 -run "TestSEP|TestSEHVerticalSlice|TestManuscriptWorkbench|TestV2WorkbenchVisualGate|TestVisualArchiveSettingsMobileAndContextMenus|TestFloatingToolbarSlashSingleEscAndInlineEmbedTyping|TestLoadDesignFailuresVisibleKeepLoadedAndRetry" .`：全部通过（`9.483s`）
 - **仍为 Release Blocker（未完成项）**：
   - **`SEH-13` 真机物理硬件验收**：上述所有渲染与帧耗时均在无头 CPU `ui.Tester` 沙箱中测得，**不可等价为桌面 GPU 真实光栅化帧延迟或手机触摸屏响应**；Windows 桌面与真机触控录屏及跨端包验收仍须按 `Windows Gate` 在目标物理设备上执行并贴出原始录屏/实测证据后方可解除发布阻塞。
+
+---
+
+## 四、SEP Final Product Review（以 `eadddcd` 为基线的终审修复与 5 类完整实验交付）
+
+### 4.1 已修复的剩余内容保真与科学语义问题
+
+1. **P0 — Manuscript 完整保留顶层内容与原始文档顺序**（`internal/manuscript/composition.go`、`internal/manuscript/view.go`）：
+   - 利用 `asterdoc.SplitDocumentSegments` 将文档正文按字节区间切分，步骤外顶层标题、自由散文、列表、Markdown 管道表格、未对齐图片及独立科学模块通过 `BandLinearProse` / `BandStep` 按原始字节偏移 (`StartOffset`) 有序交错编排，不再要求必须写在 `#@` 步骤内才能显示。
+   - 修正 `ExtractConclusion` 提取时序，避免 `## 结论` 在 `BandLinearProse` 与页底 `RenderMarginNote` 重复输出；步骤内 `appendMarkdownProseIntoStep` 已提取的旁注不再与 `extractStepMarginNotes` 重复写入。
+   - 顺带捕获并修复 `internal/asterdoc/view.go` Live Markdown 编辑器在多次键入后未重建时的严重 UTF-8 偏移错位 bug（`onCommit` 闭包捕获静态 `editEnd` 导致 `Type("#") + Ctrl+Z` 在中文句末留下截断字节 `\x82` -> 已改为动态追踪 `curEnd = curStart + len(nextText)`）。
+2. **P0/P1 — 时间点自然时序对齐与对齐面板排序**（`internal/manuscript/composition.go`）：
+   - `collectDistinctTimepoints` 新增 `sortTimepointsNatural`（支持基线、秒/分/时/天/周/月与 `D0..D14`、`T0..Tn` 自然数值排序），且 `AlignedPanels` 单元按 `AxisIndex` 排序（例如 `CCK-8` 的 `24 h / 48 h / 72 h` 与顶部时间轴色彩严格对齐）。
+3. **P1 — 模块类型名泄漏与步骤双序号清理**（`internal/manuscript/projection.go`、`composition.go`）：
+   - 保持默认 7 类科学模块注册表契约不变，在 `renderFallbackModule` 中对 `checklist` 与 `param_table`（以及其他扩展组件通过 `localizedModuleKindLabel`）实现原生结构化渲染，消除 `"checklist"` / `"param_table"` 英文标识泄漏。
+   - 新增 `stripDuplicateStepPrefix`，清理诸如 `"01 分时点采样"` 与步骤序号列叠加产生的 `"01 01 ..."` 重复前缀。
+4. **P0 — `IndependentN` `unknown` 状态防误读隔离**（`internal/asterdoc/scigraph.go`、`internal/asterviz/group_matrix.go`、`internal/manuscript/composition.go`、`projection.go`）：
+   - 为 `BiologicalUnit` 与 `SciGraph` 新增 `IndependentNKnown bool`、`EffectiveIndependentN() (int, bool)`、`IndependentNPtr() *int` 及 `FormatSampleN() string`；`ExperimentalUnitIndependence == "unknown"` 时返回 `nil` / `"n 待确认 (unknown)"`。
+   - `group_matrix.go`（`ValidateNeutralLabels` 与 `formatGroupNLabel`）与 `manuscript` 设计脚注/分组操作面板同步拦截 `unknown` 状态，避免将其渲染或误用为实测 `n = 0`。
+
+### 4.2 5 类完整生产实验交付包（实跑真实 Editor / `manuscript.View` / Vault 路径导出）
+
+导出工具 `prototypes/mygo-run/sep_final_bundle_export_test.go`（设置 `ASTERLAB_SEP_EXPORT_DIR` 触发）已生成 5 套完整生产交付包（位于会话 `scratch/sep-final-deliverables/`，含原始 `protocol.asterml`、完整拼接手稿长图 `manuscript_full_desktop_1360.png`、编辑态 `edit_mode_desktop_1360x900.png`、密度与调参浮层 `manuscript_density_operate_1360x900.png`、实验执行态 `run_mode_desktop_1360x900.png`、移动端 `mobile_402x874.png` 及实时键鼠交互视频 `interaction_recording.mp4`）：
+
+| 目录 | 实测交互帧数 | MP4 体积 |
+|---|---|---|
+| `01_pbs_linear_sop` | `46 frames` | `381,471 bytes` |
+| `02_bca_protein_assay` | `46 frames` | `666,018 bytes` |
+| `03_cck8_timecourse` | `33 frames` | `419,056 bytes` |
+| `04_western_blot` | `30 frames` | `390,539 bytes` |
+| `05_biofilm_dual_branch` | `46 frames` | `757,305 bytes` |
+
+### 4.3 最终代码验证结果与硬件门禁现状（Honest Scope）
+
+- **全量检查均在最终代码编辑后实跑退出码 `0`**：
+  - `python scripts/ci/check_ui_hygiene.py`（活跃包 `0` 违规）与 `python scripts/sdk/check.py`（`21` 模块 / `sdk 2.0.0`）
+  - `go vet ./...`、`go build ./...`、`go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.4 vet ./...`、`go build -tags=mygo_noinspector -o .../asterlab-desktop.exe .`
+  - 6 个核心包测试全部通过：`asterdoc 4.005s`、`asterviz 0.418s`、`manuscript 0.423s`、`labsticker 0.438s`、`storybook 0.620s`、`shell 1.653s`
+  - 根包门禁全套通过（`10.663s`）：含新增 `TestManuscriptContentFidelityTimepointsAndFallbacks`、`TestSEPStressManuscript_ComplexScaleAndPerf`（`compose_ms=12.97`, `initial_render_ms=58.83`, `idle_delta_frames=0`, `idle_delta_painted=0`, `headless_scroll_p95_ms=2.74`, `heap_alloc_mb_delta=1.02`）、`TestSEPUnassistedAuthoring_BlankToManuscriptPBS`（`frictions: none`）及 `TestSEPUnassistedAuthoring_InteractiveDensityAndOperateRoundTrip`
+- **`SEH-13` Windows / 移动端物理硬件门禁（如实标注未闭合边界）**：
+  - 本机已确认具备物理 GPU（`NVIDIA GeForce RTX 5060 Laptop GPU` + `Intel(R) Arc(TM) 140T GPU`）并成功编译发布版 `asterlab-desktop.exe`；启动试运行时，因用户自 09:10 起已运行的 `D:\programs\AsterLab\mygo-run.exe`（`PID 38980`）持有单实例互斥锁，`asterlab-desktop.exe` 按 `RequestSingleInstanceLock()` 预期退让退出（无崩溃日志），未在破坏用户现存进程的前提下强行接管窗口。
+  - **结论**：桌面 GPU 真实交互窗口实录（关闭既有 `mygo-run.exe` 后的 IME 中文连续输入与真实交换链帧耗时）及物理 Android/iOS 真机触控验收（本机未连接移动端设备）仍保持为 **`SEH-13` 发布阻塞项**。

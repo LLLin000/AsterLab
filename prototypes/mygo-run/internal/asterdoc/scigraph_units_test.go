@@ -236,8 +236,11 @@ samples:
 		if g.ExperimentalUnitIndependence != "unknown" {
 			t.Errorf("SciGraph.ExperimentalUnitIndependence = %q, want %q", g.ExperimentalUnitIndependence, "unknown")
 		}
-		if g.IndependentN != 0 {
-			t.Errorf("SciGraph.IndependentN = %d, want 0", g.IndependentN)
+		if g.IndependentN != 0 || g.IndependentNKnown || g.IndependentNPtr() != nil {
+			t.Errorf("SciGraph unknown sample count leaked as numeric: n=%d known=%v ptr=%v", g.IndependentN, g.IndependentNKnown, g.IndependentNPtr())
+		}
+		if g.FormatSampleN() == "n = 0" || !strings.Contains(g.FormatSampleN(), "待确认") {
+			t.Errorf("SciGraph.FormatSampleN() = %q, must report 待确认 rather than n=0", g.FormatSampleN())
 		}
 		if g.UnitStatus != "unknown" {
 			t.Errorf("SciGraph.UnitStatus = %q, want %q", g.UnitStatus, "unknown")
@@ -246,7 +249,7 @@ samples:
 			t.Fatalf("expected 1 unconfirmed BiologicalUnit placeholder (NOT 4 slices equated to n=4), got %d", len(g.BiologicalUnits))
 		}
 		bu := g.BiologicalUnits[0]
-		if bu.ExperimentalUnitIndependence != "unknown" || bu.IndependentN != 0 || bu.UnitStatus != "unknown" || bu.BioRepIndex != 0 {
+		if bu.ExperimentalUnitIndependence != "unknown" || bu.IndependentN != 0 || bu.IndependentNKnown || bu.IndependentNPtr() != nil || bu.UnitStatus != "unknown" || bu.BioRepIndex != 0 {
 			t.Errorf("unexpected BiologicalUnit for ambiguous multi-slice: %+v", bu)
 		}
 		if len(bu.TechWells) != 4 {

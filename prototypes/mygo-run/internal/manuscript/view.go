@@ -594,22 +594,30 @@ func renderDesignIndexBand(ctx LayoutContext, doc *ManuscriptDoc, fc *FocusContr
 func renderStepBand(ctx ProjectionContext, st *State, step ComposedStep) {
 	tok := ctx.Layout.Tokens
 	renderNarrative := func() {
-		// Large light-gray step numeral + title (rhythm without full-width divider lines)
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
-			ui.Text(step.Number).Style(
-				style.FontSize(float32(tok.TextPage)),
-				style.FontWeight(style.Bold),
-				style.TextColor(tok.TextMuted.Alpha(0.45)),
-				style.FontFeatures("tnum"),
-				style.NoShrink(true),
-			)
-			ui.Column().Style(style.MinWidth(0)).Children(func() {
-				ui.Text(step.Title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-				if step.Subtitle != "" {
-					ui.Text(step.Subtitle).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+		if step.Number != "" || step.Title != "" {
+			// Large light-gray step numeral + title (rhythm without full-width divider lines)
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
+				if step.Number != "" {
+					ui.Text(step.Number).Style(
+						style.FontSize(float32(tok.TextPage)),
+						style.FontWeight(style.Bold),
+						style.TextColor(tok.TextMuted.Alpha(0.45)),
+						style.FontFeatures("tnum"),
+						style.NoShrink(true),
+					)
+				}
+				if step.Title != "" || step.Subtitle != "" {
+					ui.Column().Style(style.MinWidth(0)).Children(func() {
+						if step.Title != "" {
+							ui.Text(step.Title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+						}
+						if step.Subtitle != "" {
+							ui.Text(step.Subtitle).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						}
+					})
 				}
 			})
-		})
+		}
 
 		for _, chk := range step.Checks {
 			chk := chk
@@ -675,6 +683,14 @@ func renderStepBand(ctx ProjectionContext, st *State, step ComposedStep) {
 
 func renderInlineParagraph(ctx LayoutContext, segs []InlineSegment) {
 	tok := ctx.Tokens
+	if len(segs) == 1 && (segs[0].Kind == "" || segs[0].Kind == "plain") {
+		ui.Text(segs[0].Text).Style(
+			style.Width(style.Fill),
+			style.FontSize(float32(tok.TextBody)),
+			style.TextColor(tok.Text),
+		)
+		return
+	}
 	RenderInline(ctx, func() {
 		for _, s := range segs {
 			switch s.Kind {
