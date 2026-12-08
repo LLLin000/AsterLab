@@ -487,6 +487,7 @@ func TestFSM_SplitPaneModesHistoryAndPersistence(t *testing.T) {
 	}
 	badDate := "2026/11"
 	a.liveDateDrafts["Proj/DocB.asterml"] = &badDate
+	sh.Invalidate()
 	ldB, err := a.docStore.Open("Proj/DocB.asterml")
 	if err != nil {
 		t.Fatal(err)
@@ -570,6 +571,7 @@ func TestFSM_AllSurfacesDialogsAndVaultSwitch(t *testing.T) {
 	// 2. Global Search modal finds keyword across Vault & clicking hit opens the document.
 	sh.GlobalSearchOpen = true
 	sh.GlobalSearchQuery = "贴片质控清单"
+	sh.Invalidate()
 	assertBoundedFrame(t, st, "global-search-open")
 	if !st.HasText("Van-Lys 滤纸片扩散抑菌圈计划") {
 		t.Fatalf("expected Global Search hit for 贴片质控清单, got: %q", st.Texts())
@@ -625,8 +627,8 @@ func TestFSM_AllSurfacesDialogsAndVaultSwitch(t *testing.T) {
 	a.switchVaultRoot(vault2)
 	assertBoundedFrame(t, st, "switched-to-vault2")
 	assertUniquePaneTreeIDs(t, sh.RootPane)
-	if len(sh.ActivePane().Tabs) != 1 || sh.ActivePane().Tabs[0].Kind != shell.TabCalendar {
-		t.Fatalf("expected fresh Vault2 to start cleanly with only Calendar tab, got: %+v", sh.ActivePane().Tabs)
+	if len(sh.ActivePane().Tabs) != 1 || sh.ActivePane().Tabs[0].Kind != shell.TabHome {
+		t.Fatalf("expected fresh Vault2 to start cleanly with only Home tab, got: %+v", sh.ActivePane().Tabs)
 	}
 	if len(a.tools.Pantry.Items) != 0 || len(sh.PantryItems) != 0 {
 		t.Fatalf("expected Vault2 pantry isolated, tools=%d shell=%d", len(a.tools.Pantry.Items), len(sh.PantryItems))
@@ -713,7 +715,7 @@ func assertGlobalShellInvariants(t *testing.T, sh *shell.Shell, stepDesc string)
 		t.Fatalf("[%s] RootPane has 0 leaf panes", stepDesc)
 	}
 	activePaneFound := false
-	calCount := 0
+	homeCount := 0
 	pantryCount := 0
 	for _, p := range leaves {
 		if p.ID == sh.ActivePaneID {
@@ -723,8 +725,8 @@ func assertGlobalShellInvariants(t *testing.T, sh *shell.Shell, stepDesc string)
 			t.Fatalf("[%s] empty leaf pane %q was not collapsed", stepDesc, p.ID)
 		}
 		for _, tab := range p.Tabs {
-			if tab.Kind == shell.TabCalendar {
-				calCount++
+			if tab.Kind == shell.TabHome {
+				homeCount++
 			}
 			if tab.Kind == shell.TabPantry {
 				pantryCount++
@@ -734,8 +736,8 @@ func assertGlobalShellInvariants(t *testing.T, sh *shell.Shell, stepDesc string)
 	if !activePaneFound {
 		t.Fatalf("[%s] ActivePaneID %q not found among %d leaves", stepDesc, sh.ActivePaneID, len(leaves))
 	}
-	if calCount != 1 {
-		t.Fatalf("[%s] expected exactly 1 TabCalendar across tree, got %d", stepDesc, calCount)
+	if homeCount != 1 {
+		t.Fatalf("[%s] expected exactly 1 TabHome across tree, got %d", stepDesc, homeCount)
 	}
 	if pantryCount > 1 {
 		t.Fatalf("[%s] expected at most 1 TabPantry across tree, got %d", stepDesc, pantryCount)
@@ -918,6 +920,7 @@ func TestFSM_StatefulActionSequenceFuzzer(t *testing.T) {
 			desc = fmt.Sprintf("step=%d ColdRestart(vault=%s)", step, filepath.Base(curVault))
 			a.saveVaultWorkspace()
 			a, sh = newWiredFSMTestApp(t, curVault)
+			sh.EnsureTabs()
 			st = makeTester()
 		case 16: // Switch Vault A <-> Vault B
 			if curVault == vaultA {

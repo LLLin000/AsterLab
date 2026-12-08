@@ -690,7 +690,7 @@ func (s *Shell) renderMobileSwipeBackContainer(
 	content func(),
 ) {
 	c := ui.Current()
-	vw := c.Size().Get().Width
+	vw := c.Size().Peek().Width
 	if vw <= 0 {
 		vw = 402
 	}
@@ -776,7 +776,7 @@ func (s *Shell) renderMobileWorkbench(tok theme.Tokens) {
 	if activePane == nil {
 		activePane = s.firstLeaf(s.RootPane)
 	}
-	vw := c.Size().Get().Width
+	vw := c.Size().Peek().Width
 	sheetMaxW := mobileDrawerWidthMax
 	if vw > 0 && vw*0.84 < sheetMaxW {
 		sheetMaxW = vw * 0.84
@@ -808,17 +808,17 @@ func (s *Shell) renderMobileWorkbench(tok theme.Tokens) {
 			case "outline":
 				targetX = -sheetMaxW
 			}
-			extra.drawerX.Set(ui.Point{X: targetX})
+			extra.drawerX = ui.NewSignal(ui.Point{X: targetX})
 			extra.lastSyncedDrawer = s.MobileDrawer
-			extra.underlayCloseDrag.Set(ui.Point{})
+			extra.underlayCloseDrag = ui.NewSignal(ui.Point{})
 			if s.MobileDrawer != "outline" {
 				extra.rightSwitcherOpen = false
 			}
 		}
 		if curX := extra.drawerX.Peek().X; curX > sheetMaxW {
-			extra.drawerX.Set(ui.Point{X: sheetMaxW})
+			extra.drawerX = ui.NewSignal(ui.Point{X: sheetMaxW})
 		} else if curX < -sheetMaxW {
-			extra.drawerX.Set(ui.Point{X: -sheetMaxW})
+			extra.drawerX = ui.NewSignal(ui.Point{X: -sheetMaxW})
 		}
 
 		modalBlocking := s.MobileTabSwitcherOpen || s.MobileMenuSheetOpen || s.AnyModalOpen()
@@ -1337,7 +1337,7 @@ func (s *Shell) renderMobileFloatingBottomBar(
 ) {
 	c := ui.Current()
 	extra := s.mobileExtra()
-	safeBottom := c.SafeArea().Get().Bottom
+	safeBottom := c.SafeArea().Peek().Bottom
 	keyboardOpen := safeBottom > mobileKeyboardInsetThresh || s.MobileKeyboardOpen
 	editingBar := s.MobileEditToolbar &&
 		activeTab != nil &&
@@ -1350,12 +1350,10 @@ func (s *Shell) renderMobileFloatingBottomBar(
 	if s.MobileDockHidden && !editingBar {
 		targetHide = 1
 	}
-	if extra.dockHideAnim == nil {
+	if extra.dockHideAnim == nil || extra.dockHideAnim.Peek() != targetHide {
 		extra.dockHideAnim = ui.NewAnimated(targetHide, theme.MotionInline)
-	} else {
-		extra.dockHideAnim.Set(targetHide)
 	}
-	hideT := extra.dockHideAnim.Get()
+	hideT := extra.dockHideAnim.Peek()
 
 	if safeBottom > mobileKeyboardInsetThresh && !editingBar {
 		return
@@ -1379,7 +1377,7 @@ func (s *Shell) renderMobileFloatingBottomBar(
 
 	// Centered compact floating capsule positioned by platform HIG/M3 spacing above root SafeArea.
 	// Keep mounted while translated offscreen so glass pipelines are not torn down mid-scroll.
-	vw := c.Size().Get().Width
+	vw := c.Size().Peek().Width
 	maxCapsuleW := float32(360)
 	if vw > 48 {
 		maxCapsuleW = vw - 32
@@ -1428,7 +1426,7 @@ func (s *Shell) renderMobileNavDockItems(tok theme.Tokens, activeTab *WorkspaceT
 			style.Align(style.Center),
 			style.Justify(style.Center),
 			style.Background(bg),
-			style.Hover(style.When(enabled, style.Background(tok.Text.Alpha(0.06)))),
+			style.When(enabled, style.Hover(style.Background(tok.Text.Alpha(0.06)))),
 		).Disabled(!enabled).Label(label)
 		theme.ApplyTactilePress(b)
 		fg := tok.Text
@@ -1650,6 +1648,40 @@ func (s *Shell) renderMobileLeftUnderlay(
 	t := c.Theme()
 
 	underlay := ui.Column().Key("mb-underlay-left").Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Left(0), style.Width(sheetMaxW), style.Background(tok.Surface), style.Overflow(style.Clip))
+	if s.MobileDrawer == "tree" && !modalBlocking {
+		var downX float32
+		var tracking bool
+		underlay.OnPointer(func(ev ui.PointerEvent) {
+			switch ev.Kind {
+			case ui.PointerPress:
+				downX = ev.Window.X
+				tracking = true
+			case ui.PointerMove:
+				if tracking && s.MobileDrawer == "tree" {
+					dx := ev.Window.X - downX
+					if dx < -12 {
+						nextX := sheetMaxW + dx
+						if nextX < 0 {
+							nextX = 0
+						}
+						extra.drawerX.Set(ui.Point{X: nextX})
+					}
+				}
+			case ui.PointerRelease, ui.PointerCancel:
+				if tracking && s.MobileDrawer == "tree" {
+					dx := ev.Window.X - downX
+					if dx < -sheetMaxW*0.25 {
+						s.closeMobileDrawer(extra)
+						mygo.Haptics.Light()
+						s.Invalidate()
+					} else if dx < -12 {
+						extra.drawerX.Set(ui.Point{X: sheetMaxW})
+					}
+				}
+				tracking = false
+			}
+		})
+	}
 
 	underlay.Children(func() {
 		inner := ui.Column().Key("mb-underlay-left-inner").Style(
@@ -1693,30 +1725,36 @@ func (s *Shell) renderMobileRightUnderlay(
 
 	underlay := ui.Column().Key("mb-underlay-right").Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Right(0), style.Width(sheetMaxW), style.Background(tok.Surface), style.Overflow(style.Clip))
 	if s.MobileDrawer == "outline" && !modalBlocking {
-		underlay.Draggable(extra.underlayCloseDrag, ui.DraggableOptions{
-			Axis:      style.Horizontal,
-			Bounds:    &ui.Rect{X: 0, W: sheetMaxW},
-			Rigid:     true,
-			Animation: ui.Animation{Duration: time.Millisecond},
-			Dragging:  extra.underlayDragging,
-			OnDragEnd: func(vel ui.Point) {
-				if extra.underlayCloseDrag.Peek().X > sheetMaxW*0.25 || vel.X > 320 {
-					s.closeMobileDrawer(extra)
-					mygo.Haptics.Light()
-					s.Invalidate()
-				} else {
-					extra.underlayCloseDrag.Set(ui.Point{})
-					extra.drawerX.Set(ui.Point{X: -sheetMaxW})
+		var downX float32
+		var tracking bool
+		underlay.OnPointer(func(ev ui.PointerEvent) {
+			switch ev.Kind {
+			case ui.PointerPress:
+				downX = ev.Window.X
+				tracking = true
+			case ui.PointerMove:
+				if tracking && s.MobileDrawer == "outline" {
+					dx := ev.Window.X - downX
+					if dx > 12 {
+						nextX := -sheetMaxW + dx
+						if nextX > 0 {
+							nextX = 0
+						}
+						extra.drawerX.Set(ui.Point{X: nextX})
+					}
 				}
-			},
-		})
-		ui.Watch(extra.underlayCloseDrag.Get, func(pt, _ ui.Point) {
-			if extra.underlayDragging.Peek() && s.MobileDrawer == "outline" {
-				nextX := -sheetMaxW + pt.X
-				if nextX > 0 {
-					nextX = 0
+			case ui.PointerRelease, ui.PointerCancel:
+				if tracking && s.MobileDrawer == "outline" {
+					dx := ev.Window.X - downX
+					if dx > sheetMaxW*0.25 {
+						s.closeMobileDrawer(extra)
+						mygo.Haptics.Light()
+						s.Invalidate()
+					} else if dx > 12 {
+						extra.drawerX.Set(ui.Point{X: -sheetMaxW})
+					}
 				}
-				extra.drawerX.Set(ui.Point{X: nextX})
+				tracking = false
 			}
 		})
 	}
@@ -1725,12 +1763,6 @@ func (s *Shell) renderMobileRightUnderlay(
 		inner := ui.Column().Key("mb-underlay-right-inner").Style(
 			style.Width(style.Fill),
 			style.Height(style.Fill),
-			style.X(func() float32 {
-				if extra.underlayDragging.Get() {
-					return -extra.underlayCloseDrag.Get().X
-				}
-				return 0
-			}),
 		)
 		inner.Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2), t.Space(3), t.Space(2), t.Space(3)), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
@@ -1745,6 +1777,25 @@ func (s *Shell) renderMobileRightUnderlay(
 
 			// Content area + floating Obsidian upward panel-switcher popup anchored cleanly above the bottom pill.
 			bodyWrap := ui.Box().Key("mb-right-body-wrap").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Overflow(style.Clip))
+			if s.MobileDrawer == "outline" && !modalBlocking {
+				bodyWrap.Draggable(extra.underlayCloseDrag, ui.DraggableOptions{
+					Axis:      style.Horizontal,
+					Bounds:    &ui.Rect{X: 0, W: sheetMaxW},
+					Rigid:     true,
+					Animation: ui.Animation{Duration: time.Millisecond},
+					Dragging:  extra.underlayDragging,
+					OnDragEnd: func(vel ui.Point) {
+						if extra.underlayCloseDrag.Peek().X > sheetMaxW*0.25 || vel.X > 320 {
+							s.closeMobileDrawer(extra)
+							mygo.Haptics.Light()
+							s.Invalidate()
+						} else {
+							extra.underlayCloseDrag.Set(ui.Point{})
+							extra.drawerX.Set(ui.Point{X: -sheetMaxW})
+						}
+					},
+				})
+			}
 			bodyWrap.Children(func() {
 				s.rightDrawerBodyOnly(tok)
 				if extra.rightSwitcherOpen {
@@ -2390,7 +2441,7 @@ func (s *Shell) renderMobileTabSwitcherOverlay(tok theme.Tokens, activePane *Pan
 		return
 	}
 	ui.Overlay(func() {
-		sa := c.SafeArea().Get()
+		sa := c.SafeArea().Peek()
 		safeTop, safeRight, safeBottom, safeLeft := sa.Top, sa.Right, sa.Bottom, sa.Left
 		overlay := ui.Column().Key("mb-tab-switcher").Style(
 			style.Position(style.Absolute),

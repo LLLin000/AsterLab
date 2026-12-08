@@ -290,6 +290,7 @@ func TestStandalonePantrySingleClickOpensDetailAndBoxDialogs(t *testing.T) {
 		t.Fatalf("expected reagent detail dialog to actually render in ViewPantry, got: %q", st.Texts())
 	}
 	a.tools.PantryDialogOpen = false
+	a.tools.Invalidate()
 	st.Frame()
 
 	// Single click on "+ 收纳盒" must open AND render the Box Dialog.

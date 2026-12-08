@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 	"github.com/LLLin000/asterui/components"
+	"github.com/LLLin000/asterui/craft"
 	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/theme"
@@ -73,10 +74,8 @@ func (s *InteractionState) ResetZoom() {
 }
 
 func (s *InteractionState) EnsureTouchMode() *ui.Signal[TouchMode] {
-	if s.TouchModeSig == nil {
+	if s.TouchModeSig == nil || s.TouchModeSig.Peek() != s.TouchMode {
 		s.TouchModeSig = ui.NewSignal(s.TouchMode)
-	} else if s.TouchModeSig.Peek() != s.TouchMode {
-		s.TouchModeSig.Set(s.TouchMode)
 	}
 	return s.TouchModeSig
 }
@@ -129,6 +128,7 @@ type Props struct {
 	TouchMode        *TouchMode
 	OnAssignGroup    func(groupID string, wellIDs []string)
 	OnClearWells     func(wellIDs []string)
+	ContextMenu      func(m *craft.Menu)
 }
 
 const (
@@ -1077,6 +1077,9 @@ func View(props Props) {
 									}
 								}
 								btn.OnPointer(handleBrushPointer)
+								if props.ContextMenu != nil {
+									craft.ContextMenu(t.Tokens, btn, props.ContextMenu)
+								}
 								btn.OnPointerMove(func(x, y float32) {
 									handleBrushPointer(ui.PointerEvent{Kind: ui.PointerMove, X: x, Y: y})
 								})

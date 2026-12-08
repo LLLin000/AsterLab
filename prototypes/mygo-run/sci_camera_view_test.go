@@ -156,7 +156,7 @@ func TestScientificCameraHUDCaptureAndLabGallery402x874(t *testing.T) {
 	}
 
 	// 1. Minimalist 4-zone Pro Camera HUD (default DNG+JPG, side-view visual level, zoom stops, live Auto readouts)
-	a.openSciCamera(nil, curTab, curLD, nil)
+	a.openSciCamera(curTab, curLD, nil)
 	sess.telemetry = liveTelem
 	settleIPhoneFrames(tt, 180)
 	assertNoHorizontalOverflow402(t, tt, "SciCameraHUDv5")
@@ -384,7 +384,7 @@ func TestScientificCameraLabGalleryContactSheetAndLightbox402x874(t *testing.T) 
 	tt.SetInsets(59, 0, 34, 0)
 	settleIPhoneFrames(tt, 180)
 
-	a.openSciCamera(nil, curTab, curLD, nil)
+	a.openSciCamera(curTab, curLD, nil)
 	settleIPhoneFrames(tt, 160)
 	if luma := imageMeanLuma(tt.Image()); luma >= 60 {
 		t.Fatalf("expected darkroom camera canvas in LightTheme (mean_luma < 60), got %.1f", luma)
@@ -452,13 +452,13 @@ func TestScientificCameraLabGalleryContactSheetAndLightbox402x874(t *testing.T) 
 
 	// Single-tap stage toggles chrome hidden, tap again restores chrome
 	g := a.ensureLabGallery()
-	tt.ClickAt(201, 420)
+	tt.ClickAt(ui.Point{X: 201, Y: 420})
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 	if !g.lightboxState.ChromeHidden {
 		t.Fatalf("expected single tap on lightbox stage to hide chrome")
 	}
-	tt.ClickAt(201, 420)
+	tt.ClickAt(ui.Point{X: 201, Y: 420})
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 	if g.lightboxState.ChromeHidden {
@@ -466,17 +466,17 @@ func TestScientificCameraLabGalleryContactSheetAndLightbox402x874(t *testing.T) 
 	}
 
 	// Double-click toggles 1.0x <-> 2.0x zoom
-	tt.ClickAt(201, 420)
+	tt.ClickAt(ui.Point{X: 201, Y: 420})
 	tt.Advance(40 * time.Millisecond)
-	tt.ClickAt(201, 420)
+	tt.ClickAt(ui.Point{X: 201, Y: 420})
 	tt.Frame()
 	if g.lightboxState.Zoom != 2.0 || !tt.HasText("200%") {
 		t.Fatalf("expected double-click 2.0x zoom, got %.2f texts=%v", g.lightboxState.Zoom, tt.Texts())
 	}
 	tt.Advance(600 * time.Millisecond)
-	tt.ClickAt(201, 420)
+	tt.ClickAt(ui.Point{X: 201, Y: 420})
 	tt.Advance(40 * time.Millisecond)
-	tt.ClickAt(201, 420)
+	tt.ClickAt(ui.Point{X: 201, Y: 420})
 	tt.Frame()
 	if g.lightboxState.Zoom != 1.0 {
 		t.Fatalf("expected second double-click back to 1.0x, got %.2f", g.lightboxState.Zoom)

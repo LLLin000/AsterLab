@@ -31,6 +31,7 @@ func (v *View) TriggerSlashFromToolbar() {
 	}
 	v.pendingFocusLiveKey = target
 	v.pendingInjectSlash = true
+	v.invalidate()
 }
 
 // InsertFootnoteAtActiveCursor inserts a standard Markdown `[^n]` footnote at the active cursor

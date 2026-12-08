@@ -3,13 +3,13 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/LLLin000/asterui/components"
 
 	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/shell"
@@ -318,7 +318,7 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 
 	// 1. Obsidian Settings Center (Appearance Light + Hotkeys Dark + Vault File Recovery Dark)
 	sh.VaultSettingsOpen = true
-	sh.SettingsView = components.SettingsState{Category: "appearance"}
+	sh.SettingsView = shell.SettingsState{Category: "appearance"}
 	renderVisualPNGSteps(t, outDir, "vault_settings_appearance_light.png", 1080, 680, false, func() {
 		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
@@ -329,7 +329,7 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 			t.Fatalf("expected Obsidian settings appearance content, got: %q", st.Texts())
 		}
 	})
-	sh.SettingsView = components.SettingsState{Category: "hotkeys"}
+	sh.SettingsView = shell.SettingsState{Category: "hotkeys"}
 	renderVisualPNGSteps(t, outDir, "vault_settings_hotkeys_dark.png", 1080, 680, true, func() {
 		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
@@ -340,7 +340,7 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 			t.Fatalf("expected Obsidian hotkeys settings content")
 		}
 	})
-	sh.SettingsView = components.SettingsState{Category: "vault", Query: "恢复"}
+	sh.SettingsView = shell.SettingsState{Category: "vault", Query: "恢复"}
 	renderVisualPNGSteps(t, outDir, "vault_settings_recovery_dark.png", 1080, 680, true, func() {
 		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
@@ -351,7 +351,7 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 			t.Fatalf("expected File Recovery snapshot restore item in dark settings")
 		}
 	})
-	sh.SettingsView = components.SettingsState{}
+	sh.SettingsView = shell.SettingsState{}
 	sh.VaultSettingsOpen = false
 
 	// 1b. Global Full-Text Search Modal (Ctrl+Shift+F) + Right Drawer Links & Diagnostics + AsterCore Summary
@@ -404,7 +404,7 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 		st.Frame()
 		st.Advance(220 * time.Millisecond)
 		st.Frame()
-		if !st.HasText("科学分析汇总 (AsterCore)") || !st.HasText("相对活力") {
+		if !st.HasText("读数自动汇总") || !st.HasText("相对活力") {
 			t.Fatalf("expected AsterCore analysis summary card, got: %q", st.Texts())
 		}
 	})
@@ -434,8 +434,8 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 		}
 		st.Advance(220 * time.Millisecond)
 		st.Frame()
-		if !st.HasText("关闭其他标签页") {
-			t.Fatalf("expected pane tab context menu item")
+		if !st.HasText("关闭其他标签页") && !slices.Contains(st.Menu(), "关闭其他标签页") {
+			t.Fatalf("expected pane tab context menu item, menu=%v", st.Menu())
 		}
 	})
 
@@ -481,6 +481,8 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 	renderVisualPNGSteps(t, outDir, "context_menu_step_block_light.png", 1100, 720, false, func() {
 		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
+		st.Frame()
+		st.Scroll(ui.Point{X: 550, Y: 360}, 0, 160)
 		st.Frame()
 		if err := st.RightClick("操作块 chk1"); err != nil {
 			t.Fatalf("RightClick step block: %v", err)
@@ -534,7 +536,7 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 		st.Frame()
 		st.Advance(260 * time.Millisecond)
 		st.Frame()
-		if !st.HasText("实验列表") || !st.HasText("AsterLab") {
+		if !st.HasText("实验列表") || !st.HasText("打开设置") {
 			t.Fatalf("expected mobile drawer bottom island, got: %q", st.Texts())
 		}
 	})

@@ -13,21 +13,42 @@ import (
 // Call Render(fn) once inside a window view, and call Invalidate() whenever
 // underlying model state changes outside fine-grained signals.
 type ViewHost struct {
-	mu  sync.Mutex
-	rev *ui.Signal[uint64]
-	ctx *ui.Context
+	mu       sync.Mutex
+	rev      *ui.Signal[uint64]
+	ctx      *ui.Context
+	inRender bool
+	pending  bool
+}
+
+// SafeCurrentContext returns the active MyGo UI context or nil when called outside a window/frame.
+func SafeCurrentContext() *ui.Context {
+	defer func() { _ = recover() }()
+	return ui.Current()
 }
 
 func (h *ViewHost) ensureRev() *ui.Signal[uint64] {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if cur := SafeCurrentContext(); cur != nil {
+		if h.ctx != nil && h.ctx != cur {
+			h.rev = ui.NewSignal[uint64](0)
+		}
+		h.ctx = cur
+	}
 	if h.rev == nil {
 		h.rev = ui.NewSignal[uint64](0)
 	}
-	if h.ctx == nil {
-		h.ctx = ui.Current()
-	}
 	return h.rev
+}
+
+// Mounted reports whether Render has attached this ViewHost to a live signal tree.
+func (h *ViewHost) Mounted() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.rev != nil
 }
 
 // Invalidate schedules a reactive rebuild of the ViewHost subtree.
@@ -36,6 +57,10 @@ func (h *ViewHost) Invalidate() {
 		return
 	}
 	h.mu.Lock()
+	if h.inRender {
+		h.mu.Unlock()
+		return
+	}
 	rev := h.rev
 	ctx := h.ctx
 	h.mu.Unlock()
@@ -43,7 +68,17 @@ func (h *ViewHost) Invalidate() {
 		return
 	}
 	if ctx != nil {
+		h.mu.Lock()
+		if h.pending {
+			h.mu.Unlock()
+			return
+		}
+		h.pending = true
+		h.mu.Unlock()
 		ctx.Post(func() {
+			h.mu.Lock()
+			h.pending = false
+			h.mu.Unlock()
 			rev.Update(func(n uint64) uint64 { return n + 1 })
 		})
 		return
@@ -54,12 +89,26 @@ func (h *ViewHost) Invalidate() {
 // Render mounts fn inside a ui.DynamicOn keyed by the ViewHost revision signal.
 func (h *ViewHost) Render(fn func()) {
 	if h == nil {
-		fn()
+		ui.Untrack(func() struct{} {
+			fn()
+			return struct{}{}
+		})
 		return
 	}
 	rev := h.ensureRev()
 	ui.DynamicOn(rev.Get, func(uint64) {
-		fn()
+		h.mu.Lock()
+		h.inRender = true
+		h.mu.Unlock()
+		defer func() {
+			h.mu.Lock()
+			h.inRender = false
+			h.mu.Unlock()
+		}()
+		ui.Untrack(func() struct{} {
+			fn()
+			return struct{}{}
+		})
 	})
 }
 

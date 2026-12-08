@@ -55,17 +55,17 @@ func rectsOverlap(a, b ui.Rect) bool {
 }
 
 func swipeHorizontal(tt *ui.Tester, x1, x2, y float32) {
-	tt.FingerDown(x1, y)
+	tt.FingerDown(ui.Point{X: x1, Y: y})
 	tt.Advance(16 * time.Millisecond)
 	const steps = 12
 	for i := 1; i <= steps; i++ {
 		t := float32(i) / float32(steps)
 		x := x1 + (x2-x1)*t
-		tt.FingerMove(x, y)
+		tt.FingerMove(ui.Point{X: x, Y: y})
 		tt.Frame()
 		tt.Advance(16 * time.Millisecond)
 	}
-	tt.FingerUp(x2, y)
+	tt.FingerUp(ui.Point{X: x2, Y: y})
 	settleIPhoneFrames(tt, 420)
 }
 
@@ -99,7 +99,7 @@ func TestIPhonePantryTopClearanceAndAddReagent402x874(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected floating calc button")
 	}
-	searchR, ok := tt.Find("快速打开 (Ctrl+K)")
+	searchR, ok := tt.Find("快速打开")
 	if !ok {
 		t.Fatalf("expected floating command palette button")
 	}
@@ -166,8 +166,12 @@ func TestIPhoneDrawerSwipeOpenCloseAndRightPanelNoOverlap402x874(t *testing.T) {
 	if tt.HasText("实验列表") || tt.HasText("新建文件夹") {
 		t.Fatalf("Right Drawer must not render Left Drawer bottom island, texts=%v", tt.Texts())
 	}
-	if err := tt.Click("速算计时"); err != nil {
-		t.Fatalf("switch Right Drawer tab to 速算计时: %v", err)
+	if err := tt.Click("切换右侧面板 日程概览"); err != nil {
+		t.Fatalf("open Right Drawer panel switcher: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("速算与计时"); err != nil {
+		t.Fatalf("switch Right Drawer tab to 速算与计时: %v", err)
 	}
 	settleIPhoneFrames(tt, 120)
 	startR, ok := tt.Find("开始")
@@ -202,6 +206,7 @@ func TestIPhoneMobileSheetsWidthAndLabels402x874(t *testing.T) {
 
 	// 1. Vault Launcher full-screen page
 	sh.VaultLauncherOpen = true
+	sh.Invalidate()
 	settleIPhoneFrames(tt, 120)
 	maybeSaveIPhoneSnapshot(t, tt, "mobile_402x874_vault_launcher.png")
 	for _, lbl := range []string{"选择你的实验库目录", "新建本地实验库", "创建并打开"} {
@@ -214,10 +219,12 @@ func TestIPhoneMobileSheetsWidthAndLabels402x874(t *testing.T) {
 		}
 	}
 	sh.VaultLauncherOpen = false
+	sh.Invalidate()
 	settleIPhoneFrames(tt, 120)
 
 	// 2. Command Palette full-screen page
 	sh.PaletteOpen = true
+	sh.Invalidate()
 	settleIPhoneFrames(tt, 120)
 	maybeSaveIPhoneSnapshot(t, tt, "mobile_402x874_command_palette.png")
 	if tt.HasText("Ctrl+Enter") {
@@ -228,11 +235,13 @@ func TestIPhoneMobileSheetsWidthAndLabels402x874(t *testing.T) {
 		t.Fatalf("Command Palette mobile scope chip invalid: ok=%v rect=%+v", ok, scopeR)
 	}
 	sh.PaletteOpen = false
+	sh.Invalidate()
 	settleIPhoneFrames(tt, 120)
 
 	// 3. Obsidian 2-level full-screen Settings Page (Level 1 Home -> Level 2 Appearance -> Back -> Files)
 	sh.VaultSettingsOpen = true
 	sh.SettingsView.Category = ""
+	sh.Invalidate()
 	settleIPhoneFrames(tt, 120)
 	maybeSaveIPhoneSnapshot(t, tt, "mobile_402x874_settings_level1.png")
 	for _, lbl := range []string{"工作区", "文件与库", "多端同步", "外观", "系统", "关于"} {
@@ -252,7 +261,7 @@ func TestIPhoneMobileSheetsWidthAndLabels402x874(t *testing.T) {
 		if r, ok := tt.Find("标题 H1–H3"); ok && r.Y >= 120 && r.Y+r.H <= 840 {
 			break
 		}
-		tt.Scroll(200, 480, 0, 260)
+		tt.Scroll(ui.Point{X: 200, Y: 480}, 0, 260)
 		tt.Frame()
 	}
 	maybeSaveIPhoneSnapshot(t, tt, "mobile_402x874_settings_level2_appearance.png")
@@ -303,6 +312,7 @@ func TestIPhoneMobileSheetsWidthAndLabels402x874(t *testing.T) {
 		}
 	}
 	a.tools.PantryDialogOpen = false
+	a.tools.Invalidate()
 	settleIPhoneFrames(tt, 120)
 
 	// 5. New Experiment full-screen page
@@ -345,7 +355,7 @@ func TestIPhoneUIGalleryMobileSection402x874(t *testing.T) {
 					c.SetTheme(theme.LightTheme())
 				}
 				kit.RenderComponentGallery(st, sh.BuiltinShellStorySection(), sh.BuiltinMobileStorySection())
-			}, tc.w, tc.h)
+			}, float32(tc.w), float32(tc.h))
 			if tc.insetTop > 0 || tc.insetBottom > 0 {
 				tt.SetInsets(tc.insetTop, 0, tc.insetBottom, 0)
 			}
@@ -353,7 +363,7 @@ func TestIPhoneUIGalleryMobileSection402x874(t *testing.T) {
 			if !tt.HasText("8A. 402dp 移动工作台壳层、顶/底 SafeArea 避让与手势闭环") {
 				t.Fatalf("missing mobile showcase section 8A heading, texts=%v", tt.Texts())
 			}
-			if !tt.HasText("8B. 全屏移动页面规范（Obsidian 两级设置页 & 全屏表单导航栏）") {
+			if !tt.HasText("8B. 全屏移动页面规范（两级设置页 & 全屏表单导航栏）") {
 				t.Fatalf("missing mobile showcase 8B heading, texts=%v", tt.Texts())
 			}
 			maybeSaveIPhoneSnapshot(t, tt, tc.snapshot)

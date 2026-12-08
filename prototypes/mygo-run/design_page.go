@@ -99,10 +99,7 @@ func renderDesignErrorBanner(message string, onRetry func()) {
 			ui.Text(message).Style(mygostyle.FontSize(float32(tokens.TextMeta)), mygostyle.TextColor(tokens.DangerText))
 		})
 		if onRetry != nil {
-			components.Button("重试", components.ButtonSecondary).OnClick(func() {
-				onRetry()
-				a.invalidateUI()
-			})
+			components.Button("重试", components.ButtonSecondary).OnClick(onRetry)
 		}
 	})
 }
@@ -112,7 +109,10 @@ func (a *app) retryDesignFunc() func() {
 	if id == "" {
 		return nil
 	}
-	return func() { a.loadDesign(id) }
+	return func() {
+		a.loadDesign(id)
+		a.invalidateUI()
+	}
 }
 
 func (a *app) designDocRetryFunc() func() {
@@ -189,9 +189,15 @@ func designProvenanceLine(a *app) string {
 }
 
 func designPage(a *app) {
+	a.ensureDesignHost().Render(func() {
+		designPageBody(a)
+	})
+}
+
+func designPageBody(a *app) {
 	c := ui.Current()
 	if a.designDoc != nil {
-		asterDesignPage(a)
+		asterDesignPageBody(a)
 		return
 	}
 	retryLoad := a.retryDesignFunc()
@@ -241,7 +247,7 @@ func designPage(a *app) {
 		message = "设计服务不可用。"
 	}
 	ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
-		ui.Text("还没有打开的设计").Style(mygostyle.FontSize(float32(tok.TextPage)), mygostyle.FontWeight(mygostyle.SemiBold))
+		ui.Text("还没有打开的设计").Style(mygostyle.FontSize(float32(tok.TextPage)), mygostyle.FontWeight(mygostyle.Semibold))
 		ui.Text(message).Style(mygostyle.FontSize(float32(tok.TextBody)), mygostyle.TextColor(mygostyle.Palette.TextMuted))
 	})
 }
@@ -354,6 +360,12 @@ func (a *app) ensureDesignView(doc *asterdoc.Document, stepID string) *asterdoc.
 
 // asterDesignPage renders the 3-Tab AsterML v2 Scientific Design Workbench.
 func asterDesignPage(a *app) {
+	a.ensureDesignHost().Render(func() {
+		asterDesignPageBody(a)
+	})
+}
+
+func asterDesignPageBody(a *app) {
 	c := ui.Current()
 	t := c.Theme()
 	tok := theme.GetTokens(t)
@@ -489,7 +501,7 @@ func asterDesignPage(a *app) {
 			renderDesignErrorBanner("启动实验失败："+a.createRunErr, func() { a.createRunFromDesignDoc() })
 		}
 
-		ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Grow(1), mygostyle.MinHeight(0)).Children(func() {
+		ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.MinHeight(0)).Children(func() {
 			switch a.designTab {
 			case 0:
 				renderStepWorkbenchTab(a, doc)
@@ -644,7 +656,7 @@ func renderStepWorkbenchTab(a *app, doc *asterdoc.Document) {
 	ui.Watch(splitSig.Get, func(cur, _ float32) {
 		a.designSplitW = cur
 	})
-	components.Split(splitSig, railFn, detailFn).
+	ui.Split(splitSig, railFn, detailFn).
 		Limits(ui.SplitLimits{FirstMin: 220, SecondMin: 420}).
 		Reset(280).
 		Label("步骤大纲与设计画布分隔条").

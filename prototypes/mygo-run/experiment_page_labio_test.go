@@ -79,7 +79,7 @@ groups:
 	}
 
 	// Attempting commit without plate selection fails and retains draft
-	if _, err := aMulti.commitPlateImportDraft(nil, draft); err == nil {
+	if _, err := aMulti.commitPlateImportDraft(draft); err == nil {
 		t.Fatalf("expected commit without plate selection to fail")
 	}
 	if draft.ErrorMsg == "" {
@@ -91,7 +91,7 @@ groups:
 	draft.SelectedPlate = wantPlateID
 	draft.ColumnMappings[0].TargetLabel = "OD450"
 	draft.ColumnMappings[0].Unit = "not_a_ucum_unit"
-	if _, err := aMulti.commitPlateImportDraft(nil, draft); err == nil {
+	if _, err := aMulti.commitPlateImportDraft(draft); err == nil {
 		t.Fatalf("expected commit with invalid UCUM unit to fail")
 	}
 	if draft.ErrorMsg == "" {
@@ -100,11 +100,11 @@ groups:
 
 	// Valid UCUM unit still requires resolving SciGraph conflict (plate-b A1=给药组 vs CSV A1=Treatment)
 	draft.ColumnMappings[0].Unit = "AU"
-	if _, err := aMulti.commitPlateImportDraft(nil, draft); err == nil {
+	if _, err := aMulti.commitPlateImportDraft(draft); err == nil {
 		t.Fatalf("expected commit with unresolved SciGraph group conflict to fail")
 	}
 	draft.ConflictResolution = "use_imported"
-	if _, err := aMulti.commitPlateImportDraft(nil, draft); err != nil {
+	if _, err := aMulti.commitPlateImportDraft(draft); err != nil {
 		t.Fatalf("retry commit failed: %v", err)
 	}
 
@@ -212,7 +212,7 @@ rows:
 		t.Fatal(err)
 	}
 	badCreateDraft.TargetMode = plateImportModeCreate
-	if _, err := aPlan.commitPlateImportDraft(nil, badCreateDraft); err == nil {
+	if _, err := aPlan.commitPlateImportDraft(badCreateDraft); err == nil {
 		t.Fatalf("expected creating new data_table in ModeLab to be blocked")
 	}
 
@@ -228,11 +228,11 @@ rows:
 	if len(fillDraft.Conflicts) == 0 {
 		t.Fatalf("expected SciGraph conflict detected on A1 (对照组 vs Treatment)")
 	}
-	if _, err := aPlan.commitPlateImportDraft(nil, fillDraft); err == nil {
+	if _, err := aPlan.commitPlateImportDraft(fillDraft); err == nil {
 		t.Fatalf("expected commit without ConflictResolution to fail")
 	}
 	fillDraft.ConflictResolution = "use_plan"
-	if _, err := aPlan.commitPlateImportDraft(nil, fillDraft); err != nil {
+	if _, err := aPlan.commitPlateImportDraft(fillDraft); err != nil {
 		t.Fatalf("fill existing planned table in ModeLab failed: %v", err)
 	}
 	ldPlan, _ := aPlan.docStore.Open(tabPlan.FilePath)
@@ -465,10 +465,10 @@ blocks:
 	if indepTableID == "" {
 		t.Fatalf("could not find 独立蛋白定量表 in instantiated doc")
 	}
-	if err := a.exportDocumentTidyCSV(nil, tab.FilePath, ld.Parsed, indepTableID); err != nil {
+	if err := a.exportDocumentTidyCSV(tab.FilePath, ld.Parsed, indepTableID); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.exportDocumentTidyCSV(nil, tab.FilePath, ld.Parsed, ""); err != nil {
+	if err := a.exportDocumentTidyCSV(tab.FilePath, ld.Parsed, ""); err != nil {
 		t.Fatal(err)
 	}
 	var singleCSV, allCSV []byte
@@ -646,7 +646,7 @@ rows:
 	if d1.FillBlankCount != 1 || len(d1.OverwriteConflicts) != 0 {
 		t.Fatalf("expected FillBlankCount=1 and 0 overwrite conflicts, got fill=%d conflicts=%+v", d1.FillBlankCount, d1.OverwriteConflicts)
 	}
-	if _, err := a.commitPlateImportDraft(nil, d1); err != nil {
+	if _, err := a.commitPlateImportDraft(d1); err != nil {
 		t.Fatalf("blank-cell fill failed: %v", err)
 	}
 
@@ -658,7 +658,7 @@ rows:
 	if dDup.DuplicateBatchID == "" {
 		t.Fatalf("expected DuplicateBatchID populated for duplicate SHA-256")
 	}
-	if _, err := a.commitPlateImportDraft(nil, dDup); err == nil {
+	if _, err := a.commitPlateImportDraft(dDup); err == nil {
 		t.Fatalf("expected duplicate re-import to be rejected without confirmation")
 	}
 
@@ -671,11 +671,11 @@ rows:
 	if len(dOv.OverwriteConflicts) != 1 {
 		t.Fatalf("expected 1 overwrite conflict, got %+v", dOv.OverwriteConflicts)
 	}
-	if _, err := a.commitPlateImportDraft(nil, dOv); err == nil {
+	if _, err := a.commitPlateImportDraft(dOv); err == nil {
 		t.Fatalf("expected overwrite without AllowOverwriteExisting to fail")
 	}
 	dOv.AllowOverwriteExisting = true
-	if _, err := a.commitPlateImportDraft(nil, dOv); err != nil {
+	if _, err := a.commitPlateImportDraft(dOv); err != nil {
 		t.Fatalf("explicit confirmed overwrite failed: %v", err)
 	}
 	ldAfterOv, _ := a.docStore.Open(tab.FilePath)
@@ -709,7 +709,7 @@ rows:
 	if err := ldCur.ApplyEdit(ldCur.Source + "\n<!-- concurrent edit -->\n"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.commitPlateImportDraft(nil, dAppend); err == nil {
+	if _, err := a.commitPlateImportDraft(dAppend); err == nil {
 		t.Fatalf("expected concurrent modification to reject commit")
 	}
 	if !dAppend.DocChangedConcurrently || dAppend.ErrorMsg == "" {
@@ -740,7 +740,7 @@ func TestP002PerColumnMappingAndNoSilentFirstNumericColumn(t *testing.T) {
 		draft.ColumnMappings[2].TargetKey != "ldh" || draft.ColumnMappings[2].Unit != "U/mL" {
 		t.Fatalf("unexpected auto-parsed ColumnMappings: %+v", draft.ColumnMappings)
 	}
-	if _, err := a.commitPlateImportDraft(nil, draft); err != nil {
+	if _, err := a.commitPlateImportDraft(draft); err != nil {
 		t.Fatal(err)
 	}
 	ld, _ := a.docStore.Open(tab.FilePath)
@@ -795,7 +795,7 @@ rows:
 	if d2.ColumnMappings[0].TargetKey != "" {
 		t.Fatalf("expected empty TargetKey when target table has >=2 numeric columns, got %q", d2.ColumnMappings[0].TargetKey)
 	}
-	if _, err := a2.commitPlateImportDraft(nil, d2); err == nil {
+	if _, err := a2.commitPlateImportDraft(d2); err == nil {
 		t.Fatalf("expected commit without explicit target column selection to fail")
 	}
 	// Render dialog UI and verify per-column mapping controls appear
@@ -815,7 +815,7 @@ rows:
 	d2.ColumnMappings[0].TargetKey = "protein"
 	d2.ColumnMappings[0].TargetLabel = "Protein"
 	d2.ColumnMappings[0].Unit = "mg/mL"
-	if _, err := a2.commitPlateImportDraft(nil, d2); err != nil {
+	if _, err := a2.commitPlateImportDraft(d2); err != nil {
 		t.Fatalf("explicit selection of protein column failed: %v", err)
 	}
 }
@@ -861,11 +861,11 @@ replicates:
 	if len(d1.Conflicts) < 5 {
 		t.Fatalf("expected conflicts across group, sample_id, timepoint, replicate, role; got %+v", d1.Conflicts)
 	}
-	if _, err := a1.commitPlateImportDraft(nil, d1); err == nil {
+	if _, err := a1.commitPlateImportDraft(d1); err == nil {
 		t.Fatalf("expected unresolved metadata conflicts to block commit")
 	}
 	d1.ConflictResolution = "use_plan"
-	if _, err := a1.commitPlateImportDraft(nil, d1); err != nil {
+	if _, err := a1.commitPlateImportDraft(d1); err != nil {
 		t.Fatalf("use_plan commit failed: %v", err)
 	}
 	ld1, _ := a1.docStore.Open(tab1.FilePath)
@@ -881,7 +881,7 @@ replicates:
 		t.Fatal(err)
 	}
 	d2.ConflictResolution = "use_imported"
-	if _, err := a2.commitPlateImportDraft(nil, d2); err != nil {
+	if _, err := a2.commitPlateImportDraft(d2); err != nil {
 		t.Fatalf("use_imported commit failed: %v", err)
 	}
 	ld2, _ := a2.docStore.Open(tab2.FilePath)
@@ -1095,7 +1095,7 @@ rows: []
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := a.commitPlateImportDraft(nil, d); err != nil {
+		if _, err := a.commitPlateImportDraft(d); err != nil {
 			t.Fatalf("batch %s commit failed: %v", f.name, err)
 		}
 	}
@@ -1176,7 +1176,7 @@ rows:
 	if dActualInEdit.Intent != ImportIntentActualReadings {
 		t.Fatalf("expected default Intent=ImportIntentActualReadings, got %q", dActualInEdit.Intent)
 	}
-	if _, err := aEdit.commitPlateImportDraft(nil, dActualInEdit); err != nil {
+	if _, err := aEdit.commitPlateImportDraft(dActualInEdit); err != nil {
 		t.Fatalf("actual_readings commit in ModeEdit failed: %v", err)
 	}
 	ldAfterActual, _ := aEdit.docStore.Open(tabEdit.FilePath)
@@ -1200,7 +1200,7 @@ rows:
 		t.Fatal(err)
 	}
 	dPlanInEdit.Intent = ImportIntentPlannedStructure
-	if _, err := aPlan.commitPlateImportDraft(nil, dPlanInEdit); err != nil {
+	if _, err := aPlan.commitPlateImportDraft(dPlanInEdit); err != nil {
 		t.Fatalf("planned_structure commit in ModeEdit failed: %v", err)
 	}
 	ldAfterPlan, _ := aPlan.docStore.Open(tabPlan.FilePath)
@@ -1215,7 +1215,7 @@ rows:
 		t.Fatal(err)
 	}
 	dPlanInLab.Intent = ImportIntentPlannedStructure
-	if _, err := aPlan.commitPlateImportDraft(nil, dPlanInLab); err == nil {
+	if _, err := aPlan.commitPlateImportDraft(dPlanInLab); err == nil {
 		t.Fatalf("expected ImportIntentPlannedStructure in ModeLab to be rejected")
 	}
 }

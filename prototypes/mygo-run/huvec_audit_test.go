@@ -396,27 +396,35 @@ func TestComplexHUVECFullWorkflowAudit(t *testing.T) {
 	if !tt.HasText("4997.5 μL") {
 		t.Fatalf("[4a] Expected 4997.5 μL after switching tab")
 	}
-	if !tt.HasText("公式库") || !tt.HasText("复制 LaTeX") {
-		t.Fatalf("[4a] Expected Formula Library button & Copy LaTeX button in calculator")
+	if !tt.HasText("计算场景") || !tt.HasText("复制公式") {
+		t.Fatalf("[4a] Expected 计算场景 & 复制公式 button in calculator")
 	}
 	t.Logf("[4a. CALC TAB + LIB] Verified 4997.5 μL, 公式库, 复制 LaTeX")
 
-	// 4b. Check clicking "切换计算模式：% w/v 称量" on calc-vegf
+	// 4b. Check clicking "切换计算场景" -> "固体称量配母液（m = C·V·MW）" on calc-vegf
 	beforeLD, _ := a.docStore.Open(relPath)
 	beforeSrc := beforeLD.Source
-	if err := tt.Click("切换计算模式：% w/v 称量"); err != nil {
-		t.Fatalf("[4b] Cannot click 切换计算模式：%% w/v 称量: %v", err)
+	if err := tt.Click("切换计算场景"); err != nil {
+		t.Fatalf("[4b] Cannot click 切换计算场景: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("固体称量配母液（m = C·V·MW）"); err != nil {
+		t.Fatalf("[4b] Cannot click 固体称量配母液（m = C·V·MW）: %v", err)
 	}
 	tt.Frame()
 	afterLD, _ := a.docStore.Open(relPath)
-	if beforeSrc == afterLD.Source || !strings.Contains(afterLD.Source, "% w/v 称量配液计算") {
-		t.Fatalf("[4b] Mode switch to %% w/v 称量 did NOT update source!")
+	if beforeSrc == afterLD.Source || !strings.Contains(afterLD.Source, "摩尔称量配液计算") {
+		t.Fatalf("[4b] Mode switch to 摩尔称量配液计算 did NOT update source!")
 	}
-	t.Logf("[4b. CALC MODE SWITCH] Clicked %% w/v 称量 -> persisted=true")
+	t.Logf("[4b. CALC MODE SWITCH] Clicked 固体称量配母液（m = C·V·MW） -> persisted=true")
 
-	// 4c. Check clicking "切换计算模式：孔板预混" -> verify @plate.sample_wells == 9 -> 2070 uL!
-	if err := tt.Click("切换计算模式：孔板预混"); err != nil {
-		t.Fatalf("[4c] Cannot click 切换计算模式：孔板预混: %v", err)
+	// 4c. Check clicking "切换计算场景" -> "孔板铺板 / Master Mix 预混液" -> verify @plate.sample_wells == 9 -> 2070 uL!
+	if err := tt.Click("切换计算场景"); err != nil {
+		t.Fatalf("[4c] Cannot click 切换计算场景: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("孔板铺板 / Master Mix 预混液"); err != nil {
+		t.Fatalf("[4c] Cannot click 孔板铺板 / Master Mix 预混液: %v", err)
 	}
 	tt.Frame()
 	afterLD, _ = a.docStore.Open(relPath)
@@ -436,20 +444,20 @@ func TestComplexHUVECFullWorkflowAudit(t *testing.T) {
 		t.Fatalf("[4c] calc-vegf module not found after mastermix switch")
 	}
 
-	// 4d. Check "编辑公式" opens editor AND "收起公式栏" ACTUALLY COLLAPSES it!
-	if err := tt.Click("编辑公式"); err != nil {
-		t.Fatalf("[4d] Cannot click 编辑公式: %v", err)
+	// 4d. Check "点击编辑公式" opens editor AND clicking it again collapses it!
+	if err := tt.Click("点击编辑公式"); err != nil {
+		t.Fatalf("[4d] Cannot click 点击编辑公式: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("收起公式栏") || !tt.HasText("插入符号") {
-		t.Fatalf("[4d] Expected formula editor open after clicking 编辑公式")
+	if !tt.HasText("插入符号") {
+		t.Fatalf("[4d] Expected formula editor open after clicking 点击编辑公式")
 	}
-	if err := tt.Click("收起公式栏"); err != nil {
-		t.Fatalf("[4d] Cannot click 收起公式栏: %v", err)
+	if err := tt.Click("点击编辑公式"); err != nil {
+		t.Fatalf("[4d] Cannot click 点击编辑公式 to collapse: %v", err)
 	}
 	tt.Frame()
 	if tt.HasText("插入符号") {
-		t.Fatalf("[4d] Expected formula editor COLLAPSED after clicking 收起公式栏")
+		t.Fatalf("[4d] Expected formula editor COLLAPSED after clicking 点击编辑公式 again")
 	}
 	t.Logf("[4d. CALC EDIT TOGGLE] Open & Collapse verified cleanly!")
 
@@ -574,12 +582,12 @@ rows:
 		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
-		if err := st.Click("打开公式库"); err != nil {
+		if err := st.Click("切换计算场景"); err != nil {
 			t.Fatalf("failed to open Formula Library menu: %v", err)
 		}
 		st.Frame()
-		if !st.HasText("2070") || !st.HasText("连续倍比稀释") {
-			t.Fatalf("expected 2070 uL and Formula Library menu items visible")
+		if !st.HasText("2070") || !st.HasText("倍比梯度稀释（离心管 / 96 孔板）") {
+			t.Fatalf("expected 2070 uL and Formula Library menu items visible, got texts=%v", st.Texts())
 		}
 	})
 

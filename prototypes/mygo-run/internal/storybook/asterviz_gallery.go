@@ -88,7 +88,7 @@ func renderNativeTrackSlider(tok theme.Tokens, fillCol s.Color, key, label, unit
 
 			track := ui.Box().Key(key+"-trk").Style(s.Grow(1), s.MinWidth(0), s.Height(float32(tok.Spacing24)))
 			track.Draw(func(p *ui.Painter, r ui.Rect) {
-				frac := float32((val.Get() - lo) / (hi - lo))
+				frac := float32((val.Peek() - lo) / (hi - lo))
 				if frac < 0 {
 					frac = 0
 				}
@@ -259,7 +259,7 @@ func renderAsterVizV01Pipette(tok theme.Tokens, mobile bool, pipetteUL *ui.Signa
 				// BioArt Layered P100 Pipette
 				pipEl := ui.Box().Key("av-pip-draw").Style(s.Width(float32(tok.Spacing48)*2+float32(tok.Spacing24)), s.Height(canvasH-float32(tok.Spacing16)))
 				pipEl.Draw(func(p *ui.Painter, r ui.Rect) {
-					frac := float32((pipetteUL.Get() - 10) / 90.0)
+					frac := float32((pipetteUL.Peek() - 10) / 90.0)
 					labsticker.DrawDynamicPipette(p, r, frac, labsticker.LiquidPBS)
 				})
 				ui.Effect(func() {
@@ -273,8 +273,8 @@ func renderAsterVizV01Pipette(tok theme.Tokens, mobile bool, pipetteUL *ui.Signa
 					return labsticker.VesselHitTest(vesselKind.Peek(), x, y, r)
 				})
 				tubeEl.Draw(func(p *ui.Painter, r ui.Rect) {
-					frac := float32(pipetteUL.Get() / 100.0)
-					labsticker.DrawDynamicVessel(p, r, vesselKind.Get(), labsticker.DynamicLiquidOpts{
+					frac := float32(pipetteUL.Peek() / 100.0)
+					labsticker.DrawDynamicVessel(p, r, vesselKind.Peek(), labsticker.DynamicLiquidOpts{
 						FillFrac: frac,
 						Palette:  labsticker.LiquidPBS,
 					})

@@ -248,7 +248,7 @@ func TestFloatingToolbarSlashSingleEscAndInlineEmbedTyping(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("↑↓ · Enter") {
-		t.Fatalf("expected Slash menu to stay open after clicking floating toolbar '+'")
+		t.Fatalf("expected Slash menu to stay open after clicking floating toolbar '+', texts=%v", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -619,21 +619,21 @@ rows:
 		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
-		st.Scroll(650, 480, 0, 920)
+		st.Scroll(ui.Point{X: 650, Y: 480}, 0, 920)
 		st.Frame()
 	})
 	renderVisualPNGSteps(t, outDir, "unified_rich_huvec_p2b_custom_latex.png", 1380, 920, false, func() {
 		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
-		st.Scroll(650, 480, 0, 1460)
+		st.Scroll(ui.Point{X: 650, Y: 480}, 0, 1460)
 		st.Frame()
 	})
 	renderVisualPNGSteps(t, outDir, "unified_rich_huvec_p3_timers_grid.png", 1380, 920, false, func() {
 		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
-		st.Scroll(650, 480, 0, 2120)
+		st.Scroll(ui.Point{X: 650, Y: 480}, 0, 2120)
 		st.Frame()
 	})
 
@@ -642,7 +642,7 @@ rows:
 		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
-		st.Scroll(650, 480, 0, 3050)
+		st.Scroll(ui.Point{X: 650, Y: 480}, 0, 3050)
 		st.Frame()
 	})
 }
@@ -836,7 +836,7 @@ stage: in_progress
 		// Hover line 2 ("将 100 ug/mL VEGF 母液稀释至 50 ng/mL...") with REAL Alt held!
 		targetX := box.X + 140
 		targetY := box.Y + 68 // below H2 heading (~36px) + line 1 (~24px) -> middle of line 2
-		st.Move(targetX, targetY)
+		st.MoveTo(ui.Point{X: targetX, Y: targetY})
 		st.Frame()
 		// Without Alt held, NO NL preview card should appear!
 		if st.HasText("稀释配液计算器") {
@@ -877,7 +877,7 @@ stage: in_progress
 		}
 		// Hover line 3 ("将 VEGF 母液稀释至 50 ng/mL 工作液" -> missing C1 & V2!) then hold real Alt!
 		line3Y := box.Y + 88
-		st.Move(box.X+140, line3Y)
+		st.MoveTo(ui.Point{X: box.X+140, Y: line3Y})
 		st.Frame()
 		st.CodeDown(ui.Alt, ui.CodeAltLeft)
 		st.Frame()
@@ -905,7 +905,7 @@ stage: in_progress
 			t.Fatalf("could not find live markdown editor bounds")
 		}
 		// Hover line 1 (12-well plate) and hold real Alt -> opens plate card
-		st.Move(box.X+140, box.Y+44)
+		st.MoveTo(ui.Point{X: box.X+140, Y: box.Y+44})
 		st.Frame()
 		st.CodeDown(ui.Alt, ui.CodeAltLeft)
 		st.Frame()
@@ -925,7 +925,7 @@ stage: in_progress
 		if !okBtn {
 			t.Fatalf("expected 下方插入组件 button in plate preview card")
 		}
-		st.Move(insRect.X+insRect.W/2, insRect.Y+insRect.H/2)
+		st.MoveTo(ui.Point{X: insRect.X+insRect.W/2, Y: insRect.Y+insRect.H/2})
 		for i := 0; i < 12; i++ {
 			st.Advance(130 * time.Millisecond)
 			st.Frame()

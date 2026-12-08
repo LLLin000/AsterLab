@@ -133,8 +133,7 @@ func (v *View) renderChecklist(data map[string]any) {
 						}
 						row.Children(func() {
 							if interactiveLive {
-								chkSig := boolSignalFromPtr(v, "chk:"+moduleID+":"+cid, chkPtr)
-								chkSig.Set(checkedVal)
+								chkSig := ui.NewSignal(checkedVal)
 								ui.Watch(chkSig.Get, func(cur, _ bool) {
 									if cur != checkedVal {
 										*chkPtr = cur
@@ -338,8 +337,7 @@ func (v *View) renderChecklist(data map[string]any) {
 					chkRow := ui.Row().Style(chkAttrs...)
 					chkRow.Children(func() {
 						if interactiveRun && skipReason == "" {
-							chkSig := boolSignalFromPtr(v, "chk-leg:"+moduleID+":"+cid, chkPtr)
-							chkSig.Set(checkedVal)
+							chkSig := ui.NewSignal(checkedVal)
 							ui.Watch(chkSig.Get, func(cur, _ bool) {
 								if cur != checkedVal {
 									*chkPtr = cur
@@ -1891,29 +1889,31 @@ func (v *View) renderTimer(data map[string]any) {
 							})
 						}
 					})
-					if tmModeSig.Get() != "stopwatch" && tmModeSig.Get() != "cycle" {
-						ui.Box().Style(mygostyle.Width(float32(tok.Spacing48) * 1.5)).Children(func() {
-							components.TextBox(tmValSig, components.TextBoxOptions{Placeholder: "数值"}).Keyboard(ui.KeyboardDecimal)
-						})
-						uSel := ui.SelectBase(tmUnitSig)
-						uSel.Trigger.Children(func() {
-							ui.Text(tmUnitSig.Get).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.TextColor(tok.Text))
-						})
-						uSel.Popup(func(panel ui.Element) {
-							for _, opt := range []string{"s", "min", "h", "d"} {
-								opt := opt
-								uSel.Item(opt).Children(func() {
-									ui.Text(opt).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.TextColor(tok.Text))
-								})
-							}
-						})
-					}
-					if tmModeSig.Get() == "cycle" {
-						ui.Text("轮数").Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.TextColor(tok.TextMuted))
-						ui.Box().Style(mygostyle.Width(float32(tok.Spacing48) * 1.2)).Children(func() {
-							components.TextBox(tmRoundsSig, components.TextBoxOptions{Placeholder: "轮数"}).Keyboard(ui.KeyboardNumber)
-						})
-					}
+					ui.DynamicOn(tmModeSig.Get, func(curMode string) {
+						if curMode != "stopwatch" && curMode != "cycle" {
+							ui.Box().Style(mygostyle.Width(float32(tok.Spacing48) * 1.5)).Children(func() {
+								components.TextBox(tmValSig, components.TextBoxOptions{Placeholder: "数值"}).Keyboard(ui.KeyboardDecimal)
+							})
+							uSel := ui.SelectBase(tmUnitSig)
+							uSel.Trigger.Children(func() {
+								ui.Text(tmUnitSig.Get).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.TextColor(tok.Text))
+							})
+							uSel.Popup(func(panel ui.Element) {
+								for _, opt := range []string{"s", "min", "h", "d"} {
+									opt := opt
+									uSel.Item(opt).Children(func() {
+										ui.Text(opt).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.TextColor(tok.Text))
+									})
+								}
+							})
+						}
+						if curMode == "cycle" {
+							ui.Text("轮数").Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.TextColor(tok.TextMuted))
+							ui.Box().Style(mygostyle.Width(float32(tok.Spacing48) * 1.2)).Children(func() {
+								components.TextBox(tmRoundsSig, components.TextBoxOptions{Placeholder: "轮数"}).Keyboard(ui.KeyboardNumber)
+							})
+						}
+					})
 					ui.Spacer()
 					components.Button("保存计时设定", components.ButtonSecondary).OnClick(func() {
 						curMode := tmModeSig.Peek()
@@ -2066,8 +2066,7 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 				ui.Text("计时设置").Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Text))
 				tmMode := v.ensureWidgetDraft("tm:"+moduleID+":mode", mode)
 				*tmMode = mode
-				tmModeSig := stringSignalFromPtr(v, "tm:"+moduleID+":mode", tmMode)
-				tmModeSig.Set(mode)
+				tmModeSig := ui.NewSignal(mode)
 				ui.Watch(tmModeSig.Get, func(cur, _ string) {
 					if cur != mode && cur != "" {
 						*tmMode = cur
@@ -2463,8 +2462,7 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 								})
 								pUnit := v.ensureWidgetDraft(fmt.Sprintf("tm:%s:ph:%d:u", moduleID, pIdx), pu)
 								*pUnit = pu
-								pUnitSig := stringSignalFromPtr(v, fmt.Sprintf("tm:%s:ph:%d:u", moduleID, pIdx), pUnit)
-								pUnitSig.Set(pu)
+								pUnitSig := ui.NewSignal(pu)
 								ui.Watch(pUnitSig.Get, func(cur, _ string) {
 									if cur != pu && cur != "" {
 										*pUnit = cur
@@ -3292,8 +3290,7 @@ func (v *View) renderSubflow(data map[string]any) {
 						sfRow.Children(func() {
 							ui.Textf("%d.", idx+1).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Accent), mygostyle.FontFeatures("tnum"))
 							if (v.UnifiedLive || v.Mode == ModeRun) && !v.ReadOnly {
-								doneSig := boolSignalFromPtr(v, "sf_chk:"+moduleID+":"+sid, donePtr)
-								doneSig.Set(initDone)
+								doneSig := ui.NewSignal(initDone)
 								ui.Watch(doneSig.Get, func(cur, _ bool) {
 									if cur != initDone {
 										*donePtr = cur

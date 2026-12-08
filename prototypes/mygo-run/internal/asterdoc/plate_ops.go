@@ -1041,7 +1041,6 @@ func (v *View) renderUnifiedPlateFloatingBar(
 							v.PlateSampleError = ""
 							clearSlideSt.Reset()
 							*clearGuardOpen = false
-							clearGuardSig.Set(false)
 							setSelected(nil)
 							v.invalidate()
 						}

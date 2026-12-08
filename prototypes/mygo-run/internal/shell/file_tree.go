@@ -52,7 +52,7 @@ func (s *Shell) renderRibbon(tok theme.Tokens) {
 	pantryActive := activeTab != nil && isWorkbenchTabKind(activeTab.Kind)
 
 	ribbonBg := tok.Elevated.Alpha(0.75)
-	if c.Vibrancy().Get() {
+	if c.Vibrancy().Peek() {
 		ribbonBg = tok.Text.Alpha(0.025)
 	}
 	ui.Column().Style(style.Width(float32(tok.Spacing48)), style.Height(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing4)), style.Gap(float32(tok.Spacing8)), style.Align(style.Center), style.Background(ribbonBg)).Children(func() {
@@ -345,7 +345,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 				style.Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing4)),
 				style.TextColor(tok.Text),
 				style.Background(targetBg),
-				style.Hover(style.When(!selected, style.Background(tok.Text.Alpha(0.04)))),
+				style.When(!selected, style.Hover(style.Background(tok.Text.Alpha(0.04)))),
 				style.BorderWidth(func() float32 {
 					if dragOver.Get() {
 						return 1
@@ -562,7 +562,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			style.Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing4)),
 			style.TextColor(tok.Text),
 			style.Background(targetBg),
-			style.Hover(style.When(!selected, style.Background(tok.Text.Alpha(0.04)))),
+			style.When(!selected, style.Hover(style.Background(tok.Text.Alpha(0.04)))),
 			ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade}),
 			theme.AccordionTransition(),
 		).
@@ -832,7 +832,7 @@ func (s *Shell) renderVaultDialogs() {
 	if s.newFolderDialogOpen && s.IsMobileLayout() {
 		ui.Overlay(func() {
 			t := c.Theme()
-			sa := c.SafeArea().Get()
+			sa := c.SafeArea().Peek()
 			s.renderMobileSwipeBackContainer("mb-newfolder-root", tok, func() {
 				s.newFolderDialogOpen = false
 				newFolderOpenSig.Set(false)

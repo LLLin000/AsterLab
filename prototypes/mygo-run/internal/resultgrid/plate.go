@@ -570,7 +570,7 @@ func selectedEditor(g *Grid, pool *kit.SignalPool, t *ui.Theme, tokens theme.Tok
 		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(field.Label).Style(style.FontSize(t.Rem(.72)), style.TextColor(t.TextMuted))
 		draftSig := pool.String("editDraft:"+well, draft)
-		focusSig := pool.String("focusInput", &g.FocusInput)
+		focusSig := ui.NewSignal(g.FocusInput)
 		input := ui.TextInput(draftSig).Placeholder("—").
 			OnSubmit(func() {
 				*draft = draftSig.Peek()

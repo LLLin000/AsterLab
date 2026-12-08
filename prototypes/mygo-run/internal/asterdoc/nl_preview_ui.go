@@ -186,13 +186,6 @@ func (v *View) renderNLLineSweepHighlight(
 	lineH float32,
 	openedAt time.Time,
 ) ui.Element {
-	c := ui.Current()
-	if !theme.ReducedMotionEnabled() {
-		// Re-trigger pulse frame only while mounted
-		c.After(28*time.Millisecond, func() {
-			v.invalidate()
-		})
-	}
 	return ui.Box().Key("nl-sweep-line").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(lineTop), style.Height(lineH)).
 		PassThrough(true)
 }

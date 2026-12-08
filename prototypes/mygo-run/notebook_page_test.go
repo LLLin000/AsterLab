@@ -143,6 +143,7 @@ func TestNotebookSealedRecordLocksIntoReadingMode(t *testing.T) {
 		t.Fatalf("sealed state word missing: %q", tt.Texts())
 	}
 	a.noteMode = 0
+	a.invalidateUI()
 	tt.Frame()
 	if !tt.HasText("记录已锁定") || !tt.HasText("该实验记录为只读状态") {
 		t.Fatalf("sealed live mode did not lock: %q", tt.Texts())

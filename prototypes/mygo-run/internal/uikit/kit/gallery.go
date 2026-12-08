@@ -97,10 +97,11 @@ func RenderComponentGallery(st *GalleryState, extra ...StorySection) {
 	}
 	tok := theme.GetTokens(c.Theme())
 
-	activeSig := ui.NewSignal(st.ActiveSection)
-	if activeSig.Peek() == "" {
-		activeSig.Set("tokens-motion")
+	initSec := st.ActiveSection
+	if initSec == "" {
+		initSec = "tokens-motion"
 	}
+	activeSig := ui.NewSignal(initSec)
 
 	builtin := []StorySection{
 		{

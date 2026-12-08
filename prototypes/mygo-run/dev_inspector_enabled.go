@@ -722,8 +722,9 @@ func revealInFileManager(zipPath, folderPath string) {
 }
 
 func (a *app) renderDevInspectorOverlay() {
-	c := ui.Current()
-	defer diag.RecoverAndLog("dev-overlay")
+	a.ensureDevHost().Render(func() {
+		c := ui.Current()
+		defer diag.RecoverAndLog("dev-overlay")
 	st := &a.devInsp
 
 	// Global feedback shortcuts: Ctrl+Shift+D toggles immediate UI pick mode;
@@ -763,14 +764,20 @@ func (a *app) renderDevInspectorOverlay() {
 	tok := theme.GetTokens(c.Theme())
 
 	// 2. Floating Compact Feedback Pill (bottom-right, ONLY when FeedbackMode or active flow is on)
-	if activeSurface {
-		a.renderDevFloatingPill(tok)
-	}
+	ui.Show(func() bool {
+		st := &a.devInsp
+		return !st.pickActive && !st.capturePending && (a.isFeedbackModeActive() || st.delayScheduled || st.draftOpen || st.queueOpen)
+	}, func() {
+		ui.Overlay(func() {
+			a.renderDevFloatingPill(tok)
+		})
+	})
 
 	// 3 & 4. Always keep Dialog wrappers mounted (nil body when closed) so closing/canceling
 	// completes MyGo's modal exit lifecycle cleanly without corrupting modal state.
 	a.renderDevDraftDialog(tok)
 	a.renderDevQueueDialog(tok)
+	})
 }
 
 func (a *app) renderDevPickOverlay(tok theme.Tokens) {
@@ -858,9 +865,8 @@ func (a *app) renderDevPickOverlay(tok theme.Tokens) {
 
 func (a *app) renderDevFloatingPill(tok theme.Tokens) {
 	st := &a.devInsp
-	ui.Overlay(func() {
-		ui.Row().Key("dev-floating-pill").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(float32(tok.Spacing16)), mygostyle.Bottom(float32(tok.Spacing12)), mygostyle.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(tok.Surface), mygostyle.BorderWidth(1), mygostyle.BorderColor(tok.Accent.Alpha(0.75)), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).
-			Children(func() {
+	ui.Row().Key("dev-floating-pill").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(float32(tok.Spacing16)), mygostyle.Bottom(float32(tok.Spacing12)), mygostyle.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(tok.Surface), mygostyle.BorderWidth(1), mygostyle.BorderColor(tok.Accent.Alpha(0.75)), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).
+		Children(func() {
 				kit.Badge("反馈模式", components.BadgeAccent)
 				components.Button("拾取细节 (Ctrl+Shift+D)", components.ButtonGhost).OnClick(func() {
 					a.toggleDevPickMode()
@@ -912,12 +918,11 @@ func (a *app) renderDevFloatingPill(tok theme.Tokens) {
 				if st.exportErr != "" {
 					ui.Text(st.exportErr).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Danger))
 				}
-				components.IconButton(lucide.X(), "退出反馈模式", components.ButtonGhost).Key("fb-pill-close").OnClick(func() {
-					a.setFeedbackMode(false)
-					a.invalidateUI()
-				})
+			components.IconButton(lucide.X(), "退出反馈模式", components.ButtonGhost).Key("fb-pill-close").OnClick(func() {
+				a.setFeedbackMode(false)
+				a.invalidateUI()
 			})
-	})
+		})
 }
 
 func (a *app) renderDevDraftDialog(tok theme.Tokens) {

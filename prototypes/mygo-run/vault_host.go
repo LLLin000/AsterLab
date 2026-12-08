@@ -792,6 +792,7 @@ func (a *app) openNewExperimentDialogAt(folderRel, dateYMD, startTimeHHMM string
 	a.newExpTplQuery = ""
 	a.newExpErr = ""
 	a.newExpOpen = true
+	a.invalidateUI()
 }
 
 func (a *app) renderVaultNewExperimentDialog() {
@@ -963,7 +964,7 @@ func (a *app) renderVaultNewExperimentDialog() {
 func (a *app) renderMobileNewExperimentPage(tok theme.Tokens) {
 	c := ui.Current()
 	t := c.Theme()
-	ins := c.SafeArea().Get()
+	ins := c.SafeArea().Peek()
 	topSafe, rightSafe, bottomSafe, leftSafe := ins.Top, ins.Right, ins.Bottom, ins.Left
 	if a.newExpNudge == nil {
 		a.newExpNudge = theme.NewNudge()

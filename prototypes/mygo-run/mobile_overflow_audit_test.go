@@ -174,20 +174,24 @@ status: "in_progress"
 	assertHeaderSafeArea402(t, tt, "VivariumNewCage", "保存笼卡", topInset)
 	assertNoHorizontalOverflow402(t, tt, "VivariumNewCage")
 	a.tools.VivariumDialogOpen = false
+	a.tools.Invalidate()
 	settleIPhoneFrames(tt, 120)
 
 	// 3. Global Search Full-Screen Page
 	sh.GlobalSearchOpen = true
 	sh.GlobalSearchQuery = "Audit"
+	sh.Invalidate()
 	settleIPhoneFrames(tt, 160)
 	saveAuditSnapshot(t, tt, "05_global_search_page.png")
 	assertHeaderSafeArea402(t, tt, "GlobalSearch", "取消", topInset)
 	assertNoHorizontalOverflow402(t, tt, "GlobalSearch")
 	sh.GlobalSearchOpen = false
+	sh.Invalidate()
 	settleIPhoneFrames(tt, 120)
 
 	// 4. New Folder Full-Screen Page (opened via Left Drawer bottom island)
 	sh.MobileDrawer = "tree"
+	sh.Invalidate()
 	settleIPhoneFrames(tt, 160)
 	if err := tt.Click("新建文件夹"); err != nil {
 		t.Fatalf("click 新建文件夹 in mobile drawer: %v", err)
@@ -203,34 +207,41 @@ status: "in_progress"
 
 	// 5. Feedback Full-Screen Page
 	sh.FeedbackOpen = true
+	sh.Invalidate()
 	settleIPhoneFrames(tt, 160)
 	saveAuditSnapshot(t, tt, "07_feedback_page.png")
 	assertHeaderSafeArea402(t, tt, "Feedback", "取消", topInset)
 	assertNoHorizontalOverflow402(t, tt, "Feedback")
 	sh.FeedbackOpen = false
+	sh.Invalidate()
 	settleIPhoneFrames(tt, 120)
 
 	// 6. Welcome Full-Screen Page
 	sh.WelcomeOpen = true
+	sh.Invalidate()
 	settleIPhoneFrames(tt, 160)
 	saveAuditSnapshot(t, tt, "08_welcome_page.png")
 	assertHeaderSafeArea402(t, tt, "Welcome", "稍后探索", topInset)
 	assertNoHorizontalOverflow402(t, tt, "Welcome")
 	sh.WelcomeOpen = false
+	sh.Invalidate()
 	settleIPhoneFrames(tt, 120)
 
 	// 7. Spotlight Tour Mobile Overlay
 	sh.TourOpen = true
 	sh.TourStep = 0
+	sh.Invalidate()
 	settleIPhoneFrames(tt, 160)
 	saveAuditSnapshot(t, tt, "09_spotlight_tour_mobile.png")
 	assertNoHorizontalOverflow402(t, tt, "SpotlightTour")
 	sh.TourOpen = false
+	sh.Invalidate()
 	settleIPhoneFrames(tt, 120)
 
 	// 8. Obsidian Settings Level 1 + All 5 Mobile Level 2 Subpages
 	sh.VaultSettingsOpen = true
 	sh.SettingsView.Category = ""
+	sh.Invalidate()
 	settleIPhoneFrames(tt, 160)
 	assertHeaderSafeArea402(t, tt, "SettingsLevel1", "完成", topInset)
 	assertNoHorizontalOverflow402(t, tt, "SettingsLevel1")
@@ -258,6 +269,7 @@ status: "in_progress"
 		settleIPhoneFrames(tt, 140)
 	}
 	sh.VaultSettingsOpen = false
+	sh.Invalidate()
 	settleIPhoneFrames(tt, 120)
 
 	// 9. Experiment Document Page (group_table, param_table, calculator, data_table, figure, ---)
@@ -268,7 +280,7 @@ status: "in_progress"
 
 	// Scroll down through modules and verify no element overflows horizontally anywhere
 	for step := 1; step <= 4; step++ {
-		tt.Scroll(200, 480, 0, 320)
+		tt.Scroll(ui.Point{X: 200, Y: 480}, 0, 320)
 		settleIPhoneFrames(tt, 120)
 		assertNoHorizontalOverflow402(t, tt, fmt.Sprintf("ExperimentDocScroll%d", step))
 		if step == 4 {
@@ -305,7 +317,7 @@ status: "in_progress"
 		if r, ok := docTester.Find("放大查看"); ok && r.Y >= lightboxTopInset && r.Y+r.H <= 840 {
 			break
 		}
-		docTester.Scroll(200, 350, 0, 260)
+		docTester.Scroll(ui.Point{X: 200, Y: 350}, 0, 260)
 		settleIPhoneFrames(docTester, 100)
 	}
 	if err := docTester.Click("放大查看"); err != nil {
@@ -469,7 +481,7 @@ func TestMultiDeviceSafeAreaMatrix(t *testing.T) {
 				c := ui.Current()
 				c.SetTheme(theme.LightTheme())
 				sh.RenderSplitView()
-			}, dc.w, dc.h)
+			}, float32(dc.w), float32(dc.h))
 			tt.SetInsets(dc.top, dc.right, dc.bottom, dc.left)
 			settleIPhoneFrames(tt, 450)
 
@@ -534,14 +546,18 @@ func TestMobileNativeGesturesScrimAndFootnoteUX402x874(t *testing.T) {
 	sh.ForceMobilePreview = true
 	sh.OpenCalendarTab()
 
-	darkMode := false
+	var winCtx *ui.Context
+	darkSig := ui.NewSignal(false)
 	tt := ui.NewTester(func() {
 		c := ui.Current()
-		if darkMode {
-			c.SetTheme(theme.DarkTheme())
-		} else {
-			c.SetTheme(theme.LightTheme())
-		}
+		winCtx = c
+		ui.Effect(func() {
+			if darkSig.Get() {
+				c.SetTheme(theme.DarkTheme())
+			} else {
+				c.SetTheme(theme.LightTheme())
+			}
+		})
 		sh.RenderSplitView()
 	}, 402, 874)
 	tt.SetInsets(59, 0, 34, 0)
@@ -555,7 +571,9 @@ func TestMobileNativeGesturesScrimAndFootnoteUX402x874(t *testing.T) {
 	}
 
 	// Verify Dark-mode drawer scrim is pure black translucent (NOT white tok.Text haze!)
-	darkMode = true
+	winCtx.Post(func() { darkSig.Set(true) })
+	tt.SetDark(true)
+	sh.Invalidate()
 	settleIPhoneFrames(tt, 180)
 	saveAuditSnapshot(t, tt, "mobile_dark_drawer_scrim.png")
 	if img := tt.Image(); img != nil {
@@ -622,8 +640,10 @@ func TestMobileNativeGesturesScrimAndFootnoteUX402x874(t *testing.T) {
 	settleIPhoneFrames(tt, 220)
 
 	// 3. Full-screen Settings two-level swipe-back closure
-	darkMode = false
+	winCtx.Post(func() { darkSig.Set(false) })
+	tt.SetDark(false)
 	sh.VaultSettingsOpen = true
+	sh.Invalidate()
 	settleIPhoneFrames(tt, 200)
 	if err := tt.Click("文件与库"); err != nil {
 		t.Fatalf("enter Settings Level 2 文件与库: %v", err)

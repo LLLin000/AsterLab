@@ -94,11 +94,13 @@ func TestEcosystemOnboardingFeedbackAndCrashBanner(t *testing.T) {
 
 	// Verify feedback & diagnostics modal renders cleanly and report scrubs usernames.
 	sh.FeedbackOpen = true
+	sh.Invalidate()
 	tt.Frame()
 	if !tt.HasText("反馈与诊断中心") || !tt.HasText("导出脱敏诊断包 (.zip)") {
 		t.Fatalf("expected feedback & diagnostics modal controls, got: %q", tt.Texts())
 	}
 	sh.FeedbackOpen = false
+	sh.Invalidate()
 
 	// Verify external .asterml file opening jumps right to the clicked file.
 	extAbs := v.AbsPath("示范实验项目")

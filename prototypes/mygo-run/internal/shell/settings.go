@@ -185,7 +185,7 @@ func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, cate
 									style.Padding(t.Space(2), t.Space(2), t.Space(1), t.Space(2)),
 								)
 							}
-							active := catSig.Get() == cat.ID
+							active := catSig.Peek() == cat.ID
 							bg := style.Transparent
 							fg := tok.Text
 							if active {
@@ -533,7 +533,7 @@ func (s *Shell) renderMobileSettingsPage(tok theme.Tokens, extra *mobileExtraSta
 	c := ui.Current()
 	ui.Overlay(func() {
 		t := c.Theme()
-		sa := c.SafeArea().Get()
+		sa := c.SafeArea().Peek()
 		topSafe, rightSafe, bottomSafe, leftSafe := sa.Top, sa.Right, sa.Bottom, sa.Left
 		if s.SettingsView.Category == "hotkeys" {
 			s.SettingsView.Category = ""

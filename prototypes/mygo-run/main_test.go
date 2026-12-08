@@ -1285,11 +1285,13 @@ func TestNotebookSaveFailureVisibleAndRetrySaves(t *testing.T) {
 	}
 
 	a.noteState = "saving"
+	a.invalidateUI()
 	tt.Frame()
 	if !tt.HasText("保存中") {
 		t.Fatalf("saving state missing 保存中 label: %q", tt.Texts())
 	}
 	a.noteState = "error"
+	a.invalidateUI()
 	tt.Frame()
 
 	if err := tt.Click("重试"); err != nil {
@@ -1449,6 +1451,7 @@ func TestNotebookStateWordsChineseLabelsAndProgressiveDisclosure(t *testing.T) {
 	}
 	view := a.noteView()
 	view.expanded["event:evt-uuid-123"] = true
+	a.invalidateUI()
 	tt.Frame()
 	if !tt.HasText("原始来源：execution_event evt-uuid-123") {
 		t.Fatalf("expanded detail did not reveal raw event identifier: %q", tt.Texts())
@@ -1551,6 +1554,7 @@ func TestDesignReadinessStatesAndRetryOnFailure(t *testing.T) {
 
 	// Preflight dialog also shows 未解析, reason, and 重试.
 	a.preflightOpen = true
+	a.invalidateUI()
 	tt.Frame()
 	if !tt.HasText("未解析 · 暂时无法完成实验方案核查") || !tt.HasText("INTERNAL: assessment service timeout for d1 rev 2") {
 		t.Fatalf("preflight dialog missing reason on assessment failure: %v", tt.Texts())
@@ -1571,6 +1575,7 @@ func TestDesignReadinessStatesAndRetryOnFailure(t *testing.T) {
 	// 校验中 state disables 开始实验.
 	a.preflightOpen = false
 	a.readinessLoading = true
+	a.invalidateUI()
 	tt.Frame()
 	if !tt.HasText("校验中") {
 		t.Fatalf("missing 校验中 state word: %v", tt.Texts())
@@ -1638,6 +1643,7 @@ func TestDesignCreateRunCommandErrorsAndSilentNoOp(t *testing.T) {
 	if a.applyDesignRaw(map[string]any{"type": "update_module", "moduleId": "step-seed", "properties": map[string]any{"title": "X"}}) {
 		t.Fatal("expected applyDesignRaw failure")
 	}
+	a.invalidateUI()
 	tt.Frame()
 	if !tt.HasText("END_OF_APPLY_ERR") || !tt.HasText("重试") {
 		t.Fatalf("designDocErr missing full text or retry: %v", tt.Texts())
@@ -1680,6 +1686,7 @@ func TestDesignStepPropertyRealTimeAutosave(t *testing.T) {
 	}
 
 	a.canvasTitle = "seed-edited-draft"
+	a.invalidateUI()
 	tt.Frame()
 	if svc.applyCalls != 1 || !strings.Contains(svc.lastApply.Command, "seed-edited-draft") {
 		t.Fatalf("expected immediate real-time autosave on edit, calls=%d cmd=%q", svc.applyCalls, svc.lastApply.Command)
@@ -1729,6 +1736,7 @@ func TestDesignerListViewFullErrorRetryAndLoadingState(t *testing.T) {
 	}
 
 	d.Loading = true
+	d.Invalidate()
 	tt.Frame()
 	if !tt.HasText("校验中") {
 		t.Fatalf("ListView missing 校验中 while loading: %v", tt.Texts())
@@ -1789,6 +1797,7 @@ func TestGridCommitFailureSetsStateErrorAndShowsBannerWithRetry(t *testing.T) {
 	// Clicking 保存读数 / 重试保存 with invalid pending edit also fails with StateError and never invokes OnSaveBatch.
 	grid.State = resultgrid.StateDraft
 	grid.Error = ""
+	rv.Invalidate()
 	tt.Frame()
 	if err := tt.Click("保存读数"); err != nil {
 		t.Fatal(err)
@@ -1916,6 +1925,7 @@ func TestSaveBatchPassesThroughStateSavingAndDistinguishesCauses(t *testing.T) {
 	spy.saveErr = fmt.Errorf("CONFLICT: expected revision 1, got 2")
 	a.saveBatch(schema, grid.Cells)
 	rv.Grid = grid
+	rv.Invalidate()
 	tt.Frame()
 	if grid.State != resultgrid.StateError || !tt.HasText("CONFLICT: expected revision 1, got 2") || !tt.HasText("实验记录已在其他窗口更新") || !tt.HasText("重试保存") {
 		t.Fatalf("revision conflict banner incorrect: state=%q texts=%v", grid.State, tt.Texts())
@@ -1928,6 +1938,7 @@ func TestSaveBatchPassesThroughStateSavingAndDistinguishesCauses(t *testing.T) {
 	spy.saveErr = nil
 	spy.accepted = 1
 	a.saveBatch(schema, grid.Cells)
+	rv.Invalidate()
 	tt.Frame()
 	if grid.State != resultgrid.StateError || !tt.HasText("1/2") || !tt.HasText("单元格") || !tt.HasText("重试保存") {
 		t.Fatalf("rejected cells banner incorrect: state=%q texts=%v", grid.State, tt.Texts())
@@ -1940,6 +1951,7 @@ func TestSaveBatchPassesThroughStateSavingAndDistinguishesCauses(t *testing.T) {
 	spy.accepted = -1
 	spy.loadErr = fmt.Errorf("INTERNAL: sqlite busy during refresh")
 	a.saveBatch(schema, grid.Cells)
+	rv.Invalidate()
 	tt.Frame()
 	if grid.State != resultgrid.StateError || !tt.HasText("实验数据已保存") || !tt.HasText("INTERNAL: sqlite busy during refresh") || !tt.HasText("重试保存") {
 		t.Fatalf("refresh failure banner incorrect: state=%q texts=%v", grid.State, tt.Texts())

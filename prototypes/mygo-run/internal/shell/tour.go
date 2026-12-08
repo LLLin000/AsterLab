@@ -116,7 +116,7 @@ func (s *Shell) renderSpotlightTour(tok theme.Tokens) {
 	if s.IsMobileLayout() {
 		ui.Overlay(func() {
 			t := c.Theme()
-			insets := c.SafeArea().Get()
+			insets := c.SafeArea().Peek()
 			topSafe, rightSafe, bottomSafe, leftSafe := insets.Top, insets.Right, insets.Bottom, insets.Left
 			ui.Box().Key("mb-spotlight-tour-scrim").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Text.Alpha(0.36)), style.Padding(t.Space(4)+topSafe, t.Space(4)+rightSafe, t.Space(4)+bottomSafe, t.Space(4)+leftSafe), style.Align(style.Center), style.Justify(style.Center)).Modal().
 				Children(func() {

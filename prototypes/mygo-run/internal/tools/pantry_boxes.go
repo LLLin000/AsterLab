@@ -1055,22 +1055,19 @@ func renderPantryBoxInteriorView(w *Workspace, tok theme.Tokens, box PantryBox) 
 
 func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 	c := ui.Current()
-	boxSheetOpen := w.pool().Bool("mobile-box-sheet-open", &w.mobileBoxSheetOpen)
-	if w.mobileBoxZoom == nil {
-		w.mobileBoxZoom = ui.NewSignal(mobile.Zoom{Scale: 1})
-	}
-	boxZoom := w.mobileBoxZoom
-
 	if w.activeBoxID != "" && w.mobileLastBoxID != w.activeBoxID {
 		w.mobileBoxSheetOpen = true
-		boxSheetOpen.Set(true)
-		boxZoom.Set(mobile.Zoom{Scale: 1})
+		w.mobileBoxZoom = ui.NewSignal(mobile.Zoom{Scale: 1})
 		w.mobileLastBoxID = w.activeBoxID
 	} else if w.activeBoxID == "" {
 		w.mobileBoxSheetOpen = false
-		boxSheetOpen.Set(false)
 		w.mobileLastBoxID = ""
 	}
+	if w.mobileBoxZoom == nil {
+		w.mobileBoxZoom = ui.NewSignal(mobile.Zoom{Scale: 1})
+	}
+	boxSheetOpen := ui.NewSignal(w.mobileBoxSheetOpen)
+	boxZoom := w.mobileBoxZoom
 	ui.Watch(boxSheetOpen.Get, func(open, prev bool) {
 		if prev && !open && w.activeBoxID != "" {
 			w.ClosePantryBox()

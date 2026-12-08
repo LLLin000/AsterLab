@@ -182,6 +182,11 @@ func (d *Designer) signalPool() *kit.SignalPool {
 	return pool
 }
 
+// Invalidate schedules a reactive rebuild of the Designer view.
+func (d *Designer) Invalidate() {
+	d.invalidate()
+}
+
 func (d *Designer) invalidate() {
 	if d != nil && d.host != nil {
 		d.host.Invalidate()

@@ -2246,7 +2246,27 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	}
 
 	ui.Column().Key("live-md:" + key).Style(style.Width(style.Fill)).Children(func() {
+		blurPark := ui.Box().Focusable().Style(style.Position(style.Absolute))
 		edEl := editor.View(st).Style(style.Width(style.Fill))
+		if !readOnly && onCommit != nil {
+			ui.Watch(st.Version, func(_, _ uint64) {
+				if entry.toolbarSlashActive {
+					return
+				}
+				nextBuf := strings.ReplaceAll(st.Buffer.String(), "\r\n", "\n")
+				if nextBuf != entry.syncedText {
+					prevSynced := entry.syncedText
+					entry.syncedText = nextBuf
+					entry.lastOwnedSource = onCommit(nextBuf)
+					if strings.Count(nextBuf, "\n") != strings.Count(prevSynced, "\n") {
+						if st.Focused() && blurPark.Valid() {
+							blurPark.Focus(ui.FocusOptions{PreventScroll: true})
+						}
+						v.invalidate()
+					}
+				}
+			})
+		}
 		if rebuiltFocused {
 			edEl.Focus()
 		}
@@ -2283,7 +2303,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		// Instant zero-delay real Alt+Hover tracking (rock-solid while Alt is held OR while pointer is on card/line)
 		if !v.MobileCompact && !readOnly && v.AltHoverPreviewQuery == "" {
 			edEl.OnPointerMove(func(_, py float32) {
-				if !altHeld {
+				if c.Modifiers()&ui.Alt == 0 {
 					return
 				}
 				contentY := float64(py) + st.ScrollY()
@@ -2497,12 +2517,10 @@ func (v *View) renderLiveMarkdownSegmentFull(
 						injectStr = "\n/"
 						slashStart = cursor + 1
 					}
-					st.Buffer.Edit(editor.Edit{Start: cursor, End: cursor, Text: injectStr})
-					nextCursor := cursor + len(injectStr)
-					st.Select(nextCursor, nextCursor)
 					entry.toolbarSlashStart = cursor
 					entry.toolbarSlashLen = len(injectStr)
 					entry.toolbarSlashActive = true
+					st.Insert(injectStr)
 					entry.syncedText = st.Buffer.String()
 					entry.lastCompletionVer = st.Buffer.Version()
 					st.ShowCompletions(slashStart, buildSlashItems())
@@ -2719,7 +2737,7 @@ func (v *View) renderStyledCompletionMenu(panel ui.Element, m *editor.Completion
 	)
 
 	selSig := m.Selected()
-	panel.Children(func() {
+	ui.Column().Style(style.Width(style.Fill)).Children(func() {
 		// Micro-header with keyboard affordance hints
 		ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
 			ui.Text(headerTitle).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))

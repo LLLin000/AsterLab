@@ -202,6 +202,7 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 			OnOpenExperiment: func(shell.ExperimentItem) {},
 			OnQuickStartRun:  func(string) {},
 		}
+		calShell.OpenCalendarTab()
 		renderVisualPNGSteps(t, outDir, "home_calendar_month_"+suffix+".png", 1360, 880, dark, func() {
 			calShell.RenderSplitView()
 		}, func(tt *ui.Tester) {
@@ -229,6 +230,7 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 			OnOpenExperiment: func(shell.ExperimentItem) {},
 			OnQuickStartRun:  func(string) {},
 		}
+		weekShell.OpenCalendarTab()
 		renderVisualPNG(t, outDir, "home_calendar_week_light.png", 1360, 880, false, func() {
 			weekShell.RenderSplitView()
 		})
@@ -419,6 +421,14 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 	renderVisualPNGSteps(t, outDir, "design_iz_figure_zoom_light.png", 1360, 880, false, func() {
 		asterDesignPage(zoomApp)
 	}, func(tt *ui.Tester) {
+		for i := 0; i < 8; i++ {
+			if r, ok := tt.Find("放大查看"); ok && r.Y >= 80 && r.Y+r.H <= 840 {
+				break
+			}
+			tt.Scroll(ui.Point{X: 800, Y: 440}, 0, 280)
+			tt.Advance(250 * time.Millisecond)
+			tt.Frame()
+		}
 		if err := tt.Click("放大查看"); err != nil {
 			t.Fatalf("click zoom button: %v", err)
 		}

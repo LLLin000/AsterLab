@@ -132,6 +132,10 @@ type app struct {
 	asterDraftSuspend          bool
 	asterDraftSelection        string
 	designTab                  int
+	designHost                 *kit.ViewHost
+	noteHost                   *kit.ViewHost
+	contentHost                *kit.ViewHost
+	devHost                    *kit.ViewHost
 	designSplitW               float32
 	designSrcSplitPct          float32
 	asterSrcEditor             *editor.State
@@ -307,9 +311,49 @@ func (a *app) pool() *kit.SignalPool {
 	return a.signals
 }
 
+func (a *app) ensureDesignHost() *kit.ViewHost {
+	if a.designHost == nil {
+		a.designHost = &kit.ViewHost{}
+	}
+	return a.designHost
+}
+
+func (a *app) ensureDevHost() *kit.ViewHost {
+	if a.devHost == nil {
+		a.devHost = &kit.ViewHost{}
+	}
+	return a.devHost
+}
+
+func (a *app) ensureNoteHost() *kit.ViewHost {
+	if a.noteHost == nil {
+		a.noteHost = &kit.ViewHost{}
+	}
+	return a.noteHost
+}
+
+func (a *app) ensureContentHost() *kit.ViewHost {
+	if a.contentHost == nil {
+		a.contentHost = &kit.ViewHost{}
+	}
+	return a.contentHost
+}
+
 func (a *app) invalidateUI() {
 	if a.shell != nil {
 		a.shell.Invalidate()
+	}
+	if a.designHost != nil {
+		a.designHost.Invalidate()
+	}
+	if a.noteHost != nil {
+		a.noteHost.Invalidate()
+	}
+	if a.contentHost != nil {
+		a.contentHost.Invalidate()
+	}
+	if a.devHost != nil {
+		a.devHost.Invalidate()
 	}
 }
 
@@ -447,6 +491,7 @@ func toRunView(s runs.RunSnapshot) runui.RunView {
 }
 
 func (a *app) applySnap(snap runs.RunSnapshot) {
+	defer a.invalidateUI()
 	switchingRun := a.snap.RunID != "" && snap.RunID != "" && a.snap.RunID != snap.RunID
 	if switchingRun {
 		// StaleGuard tracks revisions within a single Run; switching Runs resets it so
@@ -631,15 +676,11 @@ func (a *app) tryOpenRunAsset(taskKey string, asset runworkspace.LinkedAsset) er
 		a.setAssetError(taskKey, "无法打开文件："+err.Error(), func() {
 			_ = a.tryOpenRunAsset(taskKey, asset)
 		})
-		if a.shell != nil {
-			a.shell.Invalidate()
-		}
+		a.invalidateUI()
 		return err
 	}
 	a.clearAssetError()
-	if a.shell != nil {
-		a.shell.Invalidate()
-	}
+	a.invalidateUI()
 	return nil
 }
 
@@ -3685,7 +3726,7 @@ func (a *app) renderDesignSwitchConfirmation() {
 	components.Dialog(openSig, func(panel ui.Element) {
 		panel.Label("切换设计").Style(style.Width(460), style.Gap(t.Space(2)))
 		panel.Children(func() {
-			ui.Text("当前设计有未保存修改").Style(style.FontSize(t.Rem(1.1)), style.FontWeight(style.SemiBold))
+			ui.Text("当前设计有未保存修改").Style(style.FontSize(t.Rem(1.1)), style.FontWeight(style.Semibold))
 			ui.Text(fmt.Sprintf("切换到“%s”前，请先保存、明确放弃修改，或继续编辑。", title)).
 				Style(style.TextColor(style.Palette.TextMuted))
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Justify(style.End), style.Gap(t.Space(2))).Children(func() {
@@ -6025,46 +6066,48 @@ func (a *app) renderExperimentMissingRunPrompt(tab shell.WorkspaceTab) {
 }
 
 func contentPage(a *app) {
-	a.syncMobileLifecycleState()
-	a.pollPDFExport()
-	a.pollTimers()
-	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-		a.renderSyncErrorBanner()
-		ui.Box().Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Children(func() {
-			var activeTab *shell.WorkspaceTab
-			if a.shell != nil {
-				activeTab = a.shell.ActiveTab()
-			}
-			missingRun := (a.shell.Page == shell.Run || a.shell.Page == shell.Notebook) &&
-				activeTab != nil && activeTab.Kind == shell.TabExperiment && activeTab.DesignID != "" &&
-				((activeTab.RunID == "" && a.snap.DesignID != activeTab.DesignID) ||
-					(activeTab.RunID != "" && a.snap.RunID != activeTab.RunID))
-			if missingRun {
-				a.renderExperimentMissingRunPrompt(*activeTab)
-				return
-			}
-			switch a.shell.Page {
-			case shell.Design:
-				designPage(a)
-			case shell.Run:
-				runPage(a)
-			case shell.Protocol:
-				if a.tools == nil {
-					a.tools = a.newToolsWorkspace()
+	a.ensureContentHost().Render(func() {
+		a.syncMobileLifecycleState()
+		a.pollPDFExport()
+		a.pollTimers()
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			a.renderSyncErrorBanner()
+			ui.Box().Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Children(func() {
+				var activeTab *shell.WorkspaceTab
+				if a.shell != nil {
+					activeTab = a.shell.ActiveTab()
 				}
-				a.tools.Active = tools.ToolSOP
-				tools.View(a.tools)
-			case shell.Notebook:
-				notebookPage(a)
-			case shell.Tools:
-				toolsPage(a)
-			}
+				missingRun := (a.shell.Page == shell.Run || a.shell.Page == shell.Notebook) &&
+					activeTab != nil && activeTab.Kind == shell.TabExperiment && activeTab.DesignID != "" &&
+					((activeTab.RunID == "" && a.snap.DesignID != activeTab.DesignID) ||
+						(activeTab.RunID != "" && a.snap.RunID != activeTab.RunID))
+				if missingRun {
+					a.renderExperimentMissingRunPrompt(*activeTab)
+					return
+				}
+				switch a.shell.Page {
+				case shell.Design:
+					designPage(a)
+				case shell.Run:
+					runPage(a)
+				case shell.Protocol:
+					if a.tools == nil {
+						a.tools = a.newToolsWorkspace()
+					}
+					a.tools.Active = tools.ToolSOP
+					tools.View(a.tools)
+				case shell.Notebook:
+					notebookPage(a)
+				case shell.Tools:
+					toolsPage(a)
+				}
+			})
 		})
+		a.renderNewDesignDialog()
+		a.renderImportDialog()
+		a.renderDesignSwitchConfirmation()
+		a.renderAssetLinkDialog()
 	})
-	a.renderNewDesignDialog()
-	a.renderImportDialog()
-	a.renderDesignSwitchConfirmation()
-	a.renderAssetLinkDialog()
 }
 
 func (a *app) renderAssetLinkDialog() {
@@ -6074,6 +6117,15 @@ func (a *app) renderAssetLinkDialog() {
 	}
 	t := c.Theme()
 	tokens := theme.GetTokens(t)
+	relabelMode := a.linkDialogAssetID != ""
+	title := "关联本地文件"
+	subtitle := "先标注孔位、时间点和视野；所选坐标应用于本次选择的每个文件。"
+	submitLabel := "选择文件"
+	if relabelMode {
+		title = "重设资产坐标"
+		subtitle = "为未标注资产补齐孔位、时间点和视野坐标。"
+		submitLabel = "保存坐标"
+	}
 	openSig := a.pool().Bool("asset-link-dlg-open", &a.linkDialogOpen)
 	wellSig := a.pool().String("asset-link-well", &a.linkDialogWell)
 	tpSig := a.pool().String("asset-link-tp", &a.linkDialogTimepoint)

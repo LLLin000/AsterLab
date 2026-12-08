@@ -320,7 +320,7 @@ func renderPaletteShortcutKeycaps(tok theme.Tokens, chord string) {
 func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Signal[bool], qSig, modeSig *ui.Signal[string]) {
 	c := ui.Current()
 	t := c.Theme()
-	insets := c.SafeArea().Get()
+	insets := c.SafeArea().Peek()
 	topSafe, rightSafe, bottomSafe, leftSafe := insets.Top, insets.Right, insets.Bottom, insets.Left
 	s.renderMobileSwipeBackContainer("mb-pal-root", tok, func() {
 		s.PaletteOpen = false

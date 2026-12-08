@@ -146,6 +146,8 @@ func (v *View) RenderModulePNG(kind string, schema int, data map[string]any, dar
 	var cv View
 	if v != nil {
 		cv = *v
+		cv.host = nil
+		cv.signals = nil
 	}
 	cv.ReadOnly = true
 	cv.UnifiedLive = false

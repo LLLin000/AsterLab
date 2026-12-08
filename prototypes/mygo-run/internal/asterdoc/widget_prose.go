@@ -54,7 +54,9 @@ func renderUnifiedModuleShell(
 					}
 					if title != "" {
 						ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center)).Children(func() {
-							renderInlineEditableTitleHover(v, moduleID, title, editableTitle, cardHover.Get() || (v != nil && v.MobileCompact))
+							ui.DynamicOn(cardHover.Get, func(hovered bool) {
+								renderInlineEditableTitleHover(v, moduleID, title, editableTitle, hovered || (v != nil && v.MobileCompact))
+							})
 						})
 					} else {
 						ui.Spacer()

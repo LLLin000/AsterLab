@@ -30,7 +30,7 @@ func TestSnap(t *testing.T) {
 		contentPage(a)
 	}
 	for _, sz := range []struct{ w, h int }{{1200, 760}, {900, 600}} {
-		tt := ui.NewTester(root, sz.w, sz.h)
+		tt := ui.NewTester(root, float32(sz.w), float32(sz.h))
 		tt.Frame()
 		name := "snapshot-" + strconv.Itoa(sz.w) + "x" + strconv.Itoa(sz.h) + ".png"
 		f, err := os.Create(name)

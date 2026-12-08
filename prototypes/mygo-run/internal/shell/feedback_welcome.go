@@ -291,7 +291,7 @@ func (s *Shell) renderMobileFeedbackPage(tok theme.Tokens, openSig, logsSig *ui.
 	c := ui.Current()
 	ui.Overlay(func() {
 		t := c.Theme()
-		insets := c.SafeArea().Get()
+		insets := c.SafeArea().Peek()
 		topSafe, rightSafe, bottomSafe, leftSafe := insets.Top, insets.Right, insets.Bottom, insets.Left
 		s.renderMobileSwipeBackContainer("mb-feedback-root", tok, func() {
 			s.FeedbackOpen = false
@@ -374,7 +374,7 @@ func (s *Shell) renderMobileWelcomePage(tok theme.Tokens, openSig *ui.Signal[boo
 	c := ui.Current()
 	ui.Overlay(func() {
 		t := c.Theme()
-		insets := c.SafeArea().Get()
+		insets := c.SafeArea().Peek()
 		topSafe, rightSafe, bottomSafe, leftSafe := insets.Top, insets.Right, insets.Bottom, insets.Left
 		choose := func(choice string) {
 			s.WelcomeOpen = false

@@ -495,14 +495,14 @@ func vivariumMatchesFilterState(c VivariumCage, fs *kit.FilterBarState) bool {
 	}
 	q := ""
 	if fs.Query != nil {
-		q = fs.Query.Get()
+		q = fs.Query.Peek()
 	}
 	if !vivariumMatchesFilter(c, q, "") {
 		return false
 	}
 	var active []kit.ActiveFilter
 	if fs.Active != nil {
-		active = fs.Active.Get()
+		active = fs.Active.Peek()
 	}
 	if len(active) == 0 {
 		return true
@@ -674,12 +674,12 @@ func renderVivariumView(w *Workspace, tok theme.Tokens) {
 	// Keep legacy vivariumSearch synced on first non-empty assignment
 	if w.vivariumFilterState == nil {
 		w.vivariumFilterState = craft.NewFilterBarState()
-	}
-	if w.vivariumSearch != "" && w.vivariumFilterState.Query.Peek() == "" {
-		w.vivariumFilterState.Query.Set(w.vivariumSearch)
+		if w.vivariumSearch != "" {
+			w.vivariumFilterState.Query = ui.NewSignal(w.vivariumSearch)
+		}
 	}
 	kit.FilterBar(tok, w.vivariumFilterState, fields, savedViews, "搜笼号、品系、基因型、伦理批件或实验…")
-	w.vivariumSearch = w.vivariumFilterState.Query.Get()
+	w.vivariumSearch = w.vivariumFilterState.Query.Peek()
 
 	var filtered []VivariumCage
 	for _, cg := range w.VivariumCages {

@@ -267,7 +267,7 @@ func (s *Shell) calendarHomeView() {
 		}
 	}
 
-	winH := c.Size().Get().Height
+	winH := c.Size().Peek().Height
 	compactV := winH > 0 && winH < 720
 	mobileMode := s.IsMobileLayout()
 	if s.CalendarMode < 0 || s.CalendarMode > 1 {
@@ -622,8 +622,7 @@ func (s *Shell) renderMobileAgendaView(
 		selDateYMD = selDate.Format("2006-01-02")
 	}
 
-	ui.Effect(func() {
-		p := extra.calStripPage.Get()
+	ui.Watch(extra.calStripPage.Get, func(p, _ int) {
 		if p != 1 {
 			delta := (p - 1) * 7
 			nextCursor := cursor.AddDate(0, 0, delta)
@@ -931,7 +930,7 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 			)
 		}
 		gridBody.Children(func() {
-			availH := c.Size().Get().Height
+			availH := c.Size().Peek().Height
 			cellMinH := float32(tok.Spacing48) * 1.9
 			if s.IsMobileLayout() {
 				cellMinH = float32(tok.Spacing48) * 0.95
@@ -1394,7 +1393,7 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 			now := time.Now()
 			curHour = float32(now.Hour()) + float32(now.Minute())/60.0
 		}
-		availH := c.Size().Get().Height
+		availH := c.Size().Peek().Height
 		const startHr = 7
 		const endHr = 22
 		rowCount := float32(endHr - startHr + 1)

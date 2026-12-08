@@ -254,7 +254,6 @@ func (g *labGalleryState) cachedThumb(path string) ui.ImageSource {
 }
 
 func (a *app) openSciCamera(curTab shell.WorkspaceTab, _ *vault.LiveDocument, applyDoc func(string)) {
-	c := ui.Current()
 	sess := a.ensureSciCamera()
 	if sess.cam != nil {
 		sess.cam.Destroy()
@@ -309,9 +308,7 @@ func (a *app) openSciCamera(curTab shell.WorkspaceTab, _ *vault.LiveDocument, ap
 			a.applySciControl(scicamera.ControlRequest{LevelEnabled: &lvl})
 		}
 	}
-	if c != nil {
-		a.invalidateUI()
-	}
+	a.invalidateUI()
 }
 
 func (s *sciCameraSession) setToast(msg string) {
@@ -357,6 +354,7 @@ func (a *app) openLabGallery(curTab *shell.WorkspaceTab, applyDoc func(string)) 
 		g.applyDoc = a.sciCam.applyDoc
 	}
 	a.refreshLabGallery()
+	a.invalidateUI()
 }
 
 func (a *app) refreshLabGallery() {
@@ -605,7 +603,6 @@ func (a *app) executeSciCaptureNow() {
 }
 
 func (a *app) handleSciCaptureSuccess(res scicamera.CaptureResult) {
-	c := ui.Current()
 	sess := a.sciCam
 	if sess == nil || a.vault == nil {
 		return
@@ -741,9 +738,7 @@ func (a *app) handleSciCaptureSuccess(res scicamera.CaptureResult) {
 	}
 	sess.setToast(tag + " (" + archived.LabPhotoID + ")")
 	mygo.Haptics.Success()
-	if c != nil {
-		a.invalidateUI()
-	}
+	a.invalidateUI()
 }
 
 func (a *app) shareLabFilesWithResult(files []string, label string, emitPageToast bool) (bool, string, kit.ToastTone) {
@@ -832,6 +827,7 @@ func (a *app) exportLabFilesWithFeedback(files []string, label string, morph *ki
 			Duration: 5 * time.Second,
 		})
 	}
+	a.invalidateUI()
 }
 
 func (a *app) routeArchivedPhotoIntoDoc(relAsset, rawAbs, labID string) {
@@ -2083,23 +2079,24 @@ func (a *app) renderLabGalleryOverlay() {
 						})
 					}
 					if len(g.items) > 0 {
-						if kit.MorphActionButton(tok, &g.exportAllMorph, kit.MorphActionOptions{
+						kit.MorphActionButton(tok, &g.exportAllMorph, kit.MorphActionOptions{
 							Key:       "gal-export-all",
 							IdleLabel: "全部导出",
 							BusyLabel: "导出中…",
 							DoneLabel: "已导出",
 							IdleIcon:  lucide.Download(),
-						}) {
-							var allRaw []string
-							for _, it := range g.items {
-								if it.RawAbs != "" {
-									allRaw = append(allRaw, it.RawAbs)
-								} else if it.PreviewAbs != "" {
-									allRaw = append(allRaw, it.PreviewAbs)
+							OnClick: func() {
+								var allRaw []string
+								for _, it := range g.items {
+									if it.RawAbs != "" {
+										allRaw = append(allRaw, it.RawAbs)
+									} else if it.PreviewAbs != "" {
+										allRaw = append(allRaw, it.PreviewAbs)
+									}
 								}
-							}
-							a.exportLabFilesWithFeedback(allRaw, "AsterLab 科研原片批导出", &g.exportAllMorph)
-						}
+								a.exportLabFilesWithFeedback(allRaw, "AsterLab 科研原片批导出", &g.exportAllMorph)
+							},
+						})
 					}
 					closeLabel := "关闭"
 					if g.fromCamera {
@@ -2152,6 +2149,7 @@ func (a *app) renderLabGalleryOverlay() {
 								OnClick(func() {
 									g.filterRole = f.id
 									mygo.Haptics.Selection()
+									a.invalidateUI()
 								})
 							b.Children(func() {
 								ui.Text(f.lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fg), style.SingleLine(true))
@@ -2191,10 +2189,6 @@ func (a *app) renderLabGalleryOverlay() {
 							return
 						}
 
-						var activeHero any
-						if g.lightboxOpen && lightboxItem != nil {
-							activeHero = lightboxItem.LabPhotoID
-						}
 						tileGap := float32(tok.Spacing4) * 0.5
 						ui.Column().Key("gal-batches-col").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing16))).Children(func() {
 							for _, batch := range batches {
@@ -2212,15 +2206,16 @@ func (a *app) renderLabGalleryOverlay() {
 											}
 										})
 										batchMorph := g.batchMorphState(batch.ID)
-										if kit.MorphActionButton(tok, batchMorph, kit.MorphActionOptions{
+										kit.MorphActionButton(tok, batchMorph, kit.MorphActionOptions{
 											Key:       "cs-act-" + batch.ID,
 											IdleLabel: "导出本批",
 											BusyLabel: "打包中…",
 											DoneLabel: "已导出",
 											IdleIcon:  lucide.Download(),
-										}) {
-											a.exportLabFilesWithFeedback(batch.RawFiles, batch.BatchID, batchMorph)
-										}
+											OnClick: func() {
+												a.exportLabFilesWithFeedback(batch.RawFiles, batch.BatchID, batchMorph)
+											},
+										})
 									})
 									ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.DarkroomBorder))
 
@@ -2230,11 +2225,7 @@ func (a *app) renderLabGalleryOverlay() {
 											tile := ui.ButtonBase().Key("cs-tile-"+item.ID).
 												Style(style.Width(style.Fill), style.AspectRatio(1), style.Overflow(style.Clip), style.Background(tok.DarkroomElevated), style.Pressed(style.Opacity(0.86))).
 												Label(item.Title)
-											if item.HeroMatchKey != nil && item.HeroMatchKey != activeHero {
-												tile.Style(theme.HeroFlyTransition(item.HeroMatchKey))
-											} else if item.HeroMatchKey == nil {
-												tile.Style(theme.ContactSheetCardTransition())
-											}
+											tile.Style(theme.ContactSheetCardTransition())
 											tile.Children(func() {
 												if item.Image != nil {
 													imgSrc := item.Image
@@ -2262,6 +2253,7 @@ func (a *app) renderLabGalleryOverlay() {
 												g.lightboxState = kit.DarkroomLightboxState{Zoom: 1.0}
 												g.lightboxOpen = true
 												mygo.Haptics.Selection()
+												a.invalidateUI()
 											})
 										}
 									})

@@ -164,7 +164,7 @@ func TestM123MobileToolbarActionDispatchAndCameraPhoto(t *testing.T) {
 	a.ensureLiveViewsMap()
 	a.liveViews[a.shell.ActivePaneID+"|"+tab.ID+"|"+tab.FilePath] = v
 	a.shell.OnMobileDocToolbarAction = func(curTab shell.WorkspaceTab, action string) {
-		a.handleMobileDocToolbarAction(nil, curTab, action)
+		a.handleMobileDocToolbarAction(curTab, action)
 	}
 
 	// Verify cursor, formatting, indent, footnote, mention, slash, NL, block move, and fold actions
@@ -265,8 +265,19 @@ func TestM123MobileToolbarActionDispatchAndCameraPhoto(t *testing.T) {
 			figSrc, _ = m.Data["src"].(string)
 		}
 	}
+	if figSrc == "" {
+		if idx := strings.Index(reloaded.Source, "![[./assets/"); idx >= 0 {
+			rest := reloaded.Source[idx+len("![["):]
+			if end := strings.Index(rest, "]]"); end >= 0 {
+				figSrc = rest[:end]
+				if bar := strings.Index(figSrc, "|"); bar >= 0 {
+					figSrc = figSrc[:bar]
+				}
+			}
+		}
+	}
 	if figSrc == "" || !strings.HasPrefix(figSrc, "./assets/") {
-		t.Fatalf("expected camera_photo to insert figure@1 with ./assets/ src, got %q", figSrc)
+		t.Fatalf("expected camera_photo to insert figure@1 or ![[./assets/...]] embed, got %q (src=%s)", figSrc, reloaded.Source)
 	}
 	origBytes, err := os.ReadFile(a.vault.AbsPath(strings.TrimPrefix(figSrc, "./")))
 	if err != nil || len(origBytes) == 0 {
@@ -282,7 +293,7 @@ func TestM123LabIOImportExportAndShareWiring(t *testing.T) {
 	src := "---\ntitle: M123 LabIO 导出测试\nscheduled_date: 2026-11-26\nstage: in_progress\n---\n\n#@ 1. 分组与孔板\n本实验记录细胞活力测定[^1]。\n\n```asterlab\nkind: group_table\nid: gt-1\nschema: 1\ntitle: 分组\nrows:\n  - id: g_ctrl\n    name: 对照组\n    role: control\n  - id: g_trt\n    name: 给药组\n    role: treatment\n```\n\n```asterlab\nkind: plate\nid: plate-1\nschema: 1\ntitle: 96孔板\nformat: 96\ngroups:\n  g_ctrl: [A1, A2, A3]\n  g_trt: [B1, B2, B3]\n```\n\n[^1]: 孔板读数采用 OD450 测定。\n"
 	a, tab := newM123TestApp(t, src)
 	a.shell.OnMobileDocToolbarAction = func(curTab shell.WorkspaceTab, action string) {
-		a.handleMobileDocToolbarAction(nil, curTab, action)
+		a.handleMobileDocToolbarAction(curTab, action)
 	}
 
 	// Embed a tiny PNG figure so Docx export also exercises embedded PNG packaging.

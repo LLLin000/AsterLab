@@ -467,8 +467,8 @@ func checklist(inst *blocks.Instance, mode Mode) bool {
 					ui.Box().Key(fmt.Sprintf("check-%d", i)).Style(s.NoShrink(true)).Children(func() {
 						checkedSig := pool.Bool(fmt.Sprintf("check-%d", i), &p.Items[i].Checked)
 						components.Checkbox(checkedSig, "")
-						ui.Effect(func() {
-							p.Items[i].Checked = checkedSig.Get()
+						ui.Watch(checkedSig.Get, func(cur, _ bool) {
+							p.Items[i].Checked = cur
 							if write(inst, p) {
 								doneSig.Set(summaryText())
 							}

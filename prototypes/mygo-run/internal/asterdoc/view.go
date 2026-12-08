@@ -238,23 +238,29 @@ type View struct {
 	OnMobileOpenTimer        func()
 	cachedFootnoteSrc        string
 	cachedFootnoteDoc        *FootnoteDoc
-	host                     kit.ViewHost
+	host                     *kit.ViewHost
 	signals                  *kit.SignalPool
 	inHostRender             bool
 }
 
 func (v *View) ensureUI() (*kit.ViewHost, *kit.SignalPool) {
+	if v.host == nil {
+		v.host = &kit.ViewHost{}
+	}
 	if v.signals == nil {
 		v.signals = kit.NewSignalPool()
 	}
-	return &v.host, v.signals
+	return v.host, v.signals
 }
 
 func (v *View) invalidate() {
 	if v == nil {
 		return
 	}
-	v.host.Invalidate()
+	if v.host != nil && v.host.Mounted() {
+		v.host.Invalidate()
+		return
+	}
 	if v.OnAsyncInvalidate != nil {
 		v.OnAsyncInvalidate()
 	}
@@ -2133,23 +2139,7 @@ func (v *View) plate(p *Plate) {
 			})
 		}
 
-		plateGridBox := ui.Column().Key("plate-grid:" + p.ID).Style(style.Width(style.Fill))
-		if v.ExpandedPlate != p.ID {
-			plateGridBox.Style(theme.HeroFlyTransition(plateHeroMatch{PlateID: p.ID}))
-		}
-		plateGridBox.Children(func() {
-			plateui.View(plateui.Props{
-				Wells: wells, Rows: geometry.Rows, Cols: geometry.Columns,
-				Topology: p.Topology, Roles: p.Roles, Interactive: editable || (v.LabMode && !v.ReadOnly),
-				SelectedIDs: selected,
-				OnSelect: func(ids []string) {
-					v.plateSelections[p.ID] = ids
-					v.invalidate()
-				},
-				ColorBy: colorBy, FactorKey: factorKey, GroupIndex: idxMap, GroupLabels: lblMap, ExcludedIDs: excludedSet, Zoom: v.PlateZoom, State: st,
-			})
-		})
-		asterContextMenu(plateGridBox, func(m *asterMenu) {
+		buildPlateMenu := func(m *asterMenu) {
 			if editable {
 				m.Item("清空选区标注").Disabled(len(selected) == 0).OnClick(func() {
 					_ = v.assign(selected, "")
@@ -2227,7 +2217,26 @@ func (v *View) plate(p *Plate) {
 				m.Separator()
 			}
 			v.buildComponentShareMenu(m, "plate", 1, map[string]any{"id": p.ID, "title": p.Title})
+		}
+
+		plateGridBox := ui.Column().Key("plate-grid:" + p.ID).Style(style.Width(style.Fill))
+		if v.ExpandedPlate != p.ID {
+			plateGridBox.Style(theme.HeroFlyTransition(plateHeroMatch{PlateID: p.ID}))
+		}
+		plateGridBox.Children(func() {
+			plateui.View(plateui.Props{
+				Wells: wells, Rows: geometry.Rows, Cols: geometry.Columns,
+				Topology: p.Topology, Roles: p.Roles, Interactive: editable || (v.LabMode && !v.ReadOnly),
+				SelectedIDs: selected,
+				OnSelect: func(ids []string) {
+					v.plateSelections[p.ID] = ids
+					v.invalidate()
+				},
+				ColorBy: colorBy, FactorKey: factorKey, GroupIndex: idxMap, GroupLabels: lblMap, ExcludedIDs: excludedSet, Zoom: v.PlateZoom, State: st,
+				ContextMenu: buildPlateMenu,
+			})
 		})
+		asterContextMenu(plateGridBox, buildPlateMenu)
 
 		if editable {
 			if len(selected) > 0 {
@@ -2303,6 +2312,9 @@ func (v *View) plate(p *Plate) {
 			v.ExpandedWells = append([]string(nil), selected...)
 			v.PlateZoom = 1
 			v.invalidate()
+			if v.OnAsyncInvalidate != nil {
+				v.OnAsyncInvalidate()
+			}
 		})
 	}, renderPlateBody)
 }

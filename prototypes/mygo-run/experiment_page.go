@@ -274,17 +274,19 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 
 	pageCol := ui.Column().Key("vault-page:"+pane.ID+":"+tab.ID+":"+tab.FilePath).Style(style.Width(style.Fill), style.Height(style.Fill))
 	theme.PaintCanvasBackground(pageCol, tok)
-	findOpen := ui.Local(c.Root(), "doc-find-open:"+pane.ID+":"+tab.ID, func() bool { return false })
-	findQuery := ui.Local(c.Root(), "doc-find-q:"+pane.ID+":"+tab.ID, func() string { return "" })
+	findOpen := a.pool().Bool("doc-find-open:"+pane.ID+":"+tab.ID, a.ensureDocFlag("doc-find-open:"+pane.ID+":"+tab.ID, false))
+	findQuery := a.pool().String("doc-find-q:"+pane.ID+":"+tab.ID, a.ensureDocQuery("doc-find-q:"+pane.ID+":"+tab.ID))
 	if a.pendingFindQuery != nil {
 		if pq := a.pendingFindQuery[tab.FilePath]; pq != "" {
-			*findQuery = pq
-			*findOpen = true
+			findQuery.Set(pq)
+			findOpen.Set(true)
 			delete(a.pendingFindQuery, tab.FilePath)
 		}
 	}
-	if pane.ID == a.shell.ActivePaneID && c.Shortcut(ui.Cmd, ui.KeyF) {
-		*findOpen = !*findOpen
+	if pane.ID == a.shell.ActivePaneID {
+		ui.Shortcut(ui.Cmd, ui.KeyF, func() {
+			findOpen.Set(!findOpen.Peek())
+		})
 	}
 	if a.shell != nil && pane.ID == a.shell.ActivePaneID {
 		a.syncActiveDocCompanionState(tab.FilePath, ld.Source, ld.Parsed)
@@ -305,153 +307,168 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		// 1. Clean Obsidian 1-row Document Header on Desktop/Tablet (Breadcrumbs + single Read/Edit toggle + Find + More)
 		if !mobileLayout {
 			ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)), style.Background(tok.Surface.Alpha(0.86)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				chosenCrumb := -1
 				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-					bc := components.Breadcrumbs([]string{folderLabel, docTitle}, &chosenCrumb)
-					if bc.Changed() && chosenCrumb == 0 && a.shell != nil {
-						a.shell.SelectedTreePath = folderRel
-					}
+					components.Breadcrumbs([]string{folderLabel, docTitle}, func(i int) {
+						if i == 0 && a.shell != nil {
+							a.shell.SelectedTreePath = folderRel
+							a.invalidateUI()
+						}
+					})
 				})
 
 				if ld.ParseErr != nil {
-					components.Badge("待语法闭合", components.BadgeOptions{Tone: components.BadgeWarning}).AlignSelf(style.Center)
+					components.Badge("待语法闭合", components.BadgeWarning).Style(style.AlignSelf(style.Center))
 				}
 
 				if tab.Mode == shell.ModeSource {
-					components.Badge("高级源码视图", components.BadgeOptions{Tone: components.BadgeWarning}).AlignSelf(style.Center)
-					if components.Button("返回编辑", components.ButtonSecondary).Clicked() {
+					components.Badge("高级源码视图", components.BadgeWarning).Style(style.AlignSelf(style.Center))
+					components.Button("返回编辑", components.ButtonSecondary).OnClick(func() {
 						setTabMode(shell.ModeEdit)
 						tab.Mode = shell.ModeEdit
-					}
+					})
 				} else {
 					// Calm compact 2-segment mode switch: [ 编辑 | 实验 ]
 					ui.Row().Key("doc-mode-seg:"+tab.ID).Style(style.AlignSelf(style.Center), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(2)).Children(func() {
 						edAct := tab.Mode == shell.ModeEdit
-						edSeg := ui.ButtonBase().Key("doc-mode-ed:"+tab.ID).
-							Style(style.Height(float32(tok.Spacing24)-2), style.Padding(0, float32(tok.Spacing8)), style.Align(style.Center), style.Radius(float32(tok.ControlRadius))).Label("编辑设计模式 (Ctrl+E)")
-						theme.ApplyTactilePress(edSeg)
 						edBg := style.Transparent
 						if edAct {
 							edBg = tok.Surface
 						}
-						edSeg.Background(edSeg.AnimateColor("edseg-bg", edBg, theme.MotionInstant))
+						edSeg := ui.ButtonBase().Key("doc-mode-ed:"+tab.ID).
+							Style(style.Height(float32(tok.Spacing24)-2), style.Padding(0, float32(tok.Spacing8)), style.Align(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(edBg), ui.Animate(&ui.Transition{Animation: theme.MotionInstant, Colors: true})).
+							Label("编辑设计模式 (Ctrl+E)").
+							OnClick(func() {
+								if !edAct {
+									setTabMode(shell.ModeEdit)
+									tab.Mode = shell.ModeEdit
+								}
+							})
+						theme.ApplyTactilePress(edSeg)
 						edSeg.Children(func() {
 							col := tok.TextMuted
 							if edAct {
 								col = tok.Text
 							}
 							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-								ui.Icon(lucide.Pencil()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).Style(style.TextColor(col))
+								ui.Icon(lucide.Pencil()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(col))
 								ui.Text("编辑").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(col), style.SingleLine(true))
 							})
 						})
-						if edSeg.Clicked() && !edAct {
-							setTabMode(shell.ModeEdit)
-							tab.Mode = shell.ModeEdit
-						}
 
 						labAct := tab.Mode == shell.ModeLab
-						labSeg := ui.ButtonBase().Key("doc-mode-lab:"+tab.ID).
-							Style(style.Height(float32(tok.Spacing24)-2), style.Padding(0, float32(tok.Spacing8)), style.Align(style.Center), style.Radius(float32(tok.ControlRadius))).Label("实验执行模式 · 防误触 (Ctrl+E)")
-						theme.ApplyTactilePress(labSeg)
 						labBg := style.Transparent
 						if labAct {
 							labBg = tok.AccentSoftBg
 						}
-						labSeg.Background(labSeg.AnimateColor("labseg-bg", labBg, theme.MotionInstant))
+						labSeg := ui.ButtonBase().Key("doc-mode-lab:"+tab.ID).
+							Style(style.Height(float32(tok.Spacing24)-2), style.Padding(0, float32(tok.Spacing8)), style.Align(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(labBg), ui.Animate(&ui.Transition{Animation: theme.MotionInstant, Colors: true})).
+							Label("实验执行模式 · 防误触 (Ctrl+E)").
+							OnClick(func() {
+								if !labAct {
+									setTabMode(shell.ModeLab)
+									tab.Mode = shell.ModeLab
+								}
+							})
+						theme.ApplyTactilePress(labSeg)
 						labSeg.Children(func() {
 							col := tok.TextMuted
 							if labAct {
 								col = tok.Accent
 							}
 							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-								ui.Icon(lucide.FlaskConical()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).Style(style.TextColor(col))
+								ui.Icon(lucide.FlaskConical()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(col))
 								ui.Text("实验").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(col), style.SingleLine(true))
 							})
 						})
-						if labSeg.Clicked() && !labAct {
-							setTabMode(shell.ModeLab)
-							tab.Mode = shell.ModeLab
-						}
 
 						revAct := tab.Mode == shell.ModeReview
-						revSeg := ui.ButtonBase().Key("doc-mode-rev:"+tab.ID).
-							Style(style.Height(float32(tok.Spacing24)-2), style.Padding(0, float32(tok.Spacing8)), style.Align(style.Center), style.Radius(float32(tok.ControlRadius))).Label("计划 vs 实际回顾")
-						theme.ApplyTactilePress(revSeg)
 						revBg := style.Transparent
 						if revAct {
 							revBg = tok.Surface
 						}
-						revSeg.Background(revSeg.AnimateColor("revseg-bg", revBg, theme.MotionInstant))
+						revSeg := ui.ButtonBase().Key("doc-mode-rev:"+tab.ID).
+							Style(style.Height(float32(tok.Spacing24)-2), style.Padding(0, float32(tok.Spacing8)), style.Align(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(revBg), ui.Animate(&ui.Transition{Animation: theme.MotionInstant, Colors: true})).
+							Label("计划 vs 实际回顾").
+							OnClick(func() {
+								if !revAct {
+									setTabMode(shell.ModeReview)
+									tab.Mode = shell.ModeReview
+								}
+							})
+						theme.ApplyTactilePress(revSeg)
 						revSeg.Children(func() {
 							col := tok.TextMuted
 							if revAct {
 								col = tok.Text
 							}
 							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-								ui.Icon(lucide.Clock()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).Style(style.TextColor(col))
+								ui.Icon(lucide.Clock()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(col))
 								ui.Text("回顾").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(col), style.SingleLine(true))
 							})
 						})
-						if revSeg.Clicked() && !revAct {
-							setTabMode(shell.ModeReview)
-							tab.Mode = shell.ModeReview
-						}
 					})
 				}
 
-				findBtn := components.IconButton(lucide.Search(), "页内查找 (Ctrl+F)", components.IconButtonPlain)
-				if *findOpen {
-					findBtn.Background(tok.AccentSoftBg)
-				}
-				if findBtn.Clicked() {
-					*findOpen = !*findOpen
-				}
+				findBtn := components.IconButton(lucide.Search(), "页内查找 (Ctrl+F)", components.ButtonGhost).
+					Style(style.Dynamic(func() style.Attr {
+						if findOpen.Get() {
+							return style.Background(tok.AccentSoftBg)
+						}
+						return style.Attr{}
+					})).
+					OnClick(func() {
+						findOpen.Set(!findOpen.Peek())
+					})
+				_ = findBtn
 
-				moreBtn := components.IconButton(lucide.Ellipsis(), "更多文档操作", components.IconButtonPlain)
-				components.MenuButton(moreBtn, func(m *components.Menu) {
-					if m.Item("导出 PDF 执行单…").Chosen() && ld.Parsed != nil {
-						a.startDocumentPDFExport(docTitle, "", "", a.vault.Root, ld.Parsed)
+				moreBtn := components.IconButton(lucide.Ellipsis(), "更多文档操作", components.ButtonGhost)
+				moreBtn.PopoverMenuButton(func(m *ui.Menu) {
+					if ld.Parsed != nil {
+						m.Item("导出 PDF 执行单…").OnClick(func() {
+							a.startDocumentPDFExport(docTitle, "", "", a.vault.Root, ld.Parsed)
+						})
+						m.Item("导出 Word 报告 (.docx)…").OnClick(func() {
+							_ = a.exportDocumentDocx(tab.FilePath, ld.Parsed)
+						})
+						m.Item("导出 Tidy CSV (Prism / R)…").OnClick(func() {
+							if err := a.exportDocumentTidyCSV(tab.FilePath, ld.Parsed, ""); err != nil {
+								addPageToast("导出 Tidy CSV 失败："+err.Error(), "warning")
+							}
+						})
 					}
-					if m.Item("导出 Word 报告 (.docx)…").Chosen() && ld.Parsed != nil {
-						_ = a.exportDocumentDocx(tab.FilePath, ld.Parsed)
-					}
-					if m.Item("导出 Tidy CSV (Prism / R)…").Chosen() && ld.Parsed != nil {
-						if err := a.exportDocumentTidyCSV(tab.FilePath, ld.Parsed, ""); err != nil {
-							addPageToast("导出 Tidy CSV 失败："+err.Error(), components.ToastWarning)
-						}
-					}
-					if m.Item("导入酶标仪矩阵 (CSV / XLSX)…").Chosen() {
+					m.Item("导入酶标仪矩阵 (CSV / XLSX)…").OnClick(func() {
 						if err := a.importPlateDataIntoDoc(tab.FilePath, ""); err != nil {
-							addPageToast("导入仪器数据失败："+err.Error(), components.ToastWarning)
+							addPageToast("导入仪器数据失败："+err.Error(), "warning")
 						}
-					}
-					if m.Item("分享实验文档…").Chosen() && ld.Parsed != nil {
-						_ = a.shareDocument(tab.FilePath, ld.Parsed)
+					})
+					if ld.Parsed != nil {
+						m.Item("分享实验文档…").OnClick(func() {
+							_ = a.shareDocument(tab.FilePath, ld.Parsed)
+						})
 					}
 					m.Separator()
-					if m.Item("另存为模板").Chosen() {
+					m.Item("另存为模板").OnClick(func() {
 						if tpl, err := a.vault.SaveAsTemplate(tab.FilePath, docTitle); err == nil {
 							a.refreshVaultTreeAndCalendar()
-							c.AddToast(ui.Toast{Title: "已保存为模板：" + tpl.Name, Type: components.ToastSuccess})
+							c.AddToast(ui.Toast{Title: "已保存为模板：" + tpl.Name, Type: "success"})
 						}
-					}
-					if m.Item("创建副本").Chosen() {
+					})
+					m.Item("创建副本").OnClick(func() {
 						if dup, err := a.vault.DuplicateFile(tab.FilePath, docDate); err == nil {
 							a.refreshVaultTreeAndCalendar()
 							a.openVaultFileInActivePane(dup.RelPath, dup.Title)
 						}
-					}
+					})
 					m.Separator()
-					if m.Item("复制纯文本原文").Chosen() {
-						c.Services().WriteClipboard(ld.Source)
-						c.AddToast(ui.Toast{Title: "已复制文档原文", Type: components.ToastSuccess})
-					}
+					m.Item("复制纯文本原文").OnClick(func() {
+						c.WriteClipboard(ld.Source)
+						c.AddToast(ui.Toast{Title: "已复制文档原文", Type: "success"})
+					})
 					srcLbl := "查看源码（高级）"
 					if tab.Mode == shell.ModeSource {
 						srcLbl = "返回可视化编辑"
 					}
-					if m.Item(srcLbl).Chosen() {
+					m.Item(srcLbl).OnClick(func() {
 						if tab.Mode == shell.ModeSource {
 							setTabMode(shell.ModeEdit)
 							tab.Mode = shell.ModeEdit
@@ -459,44 +476,46 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							setTabMode(shell.ModeSource)
 							tab.Mode = shell.ModeSource
 						}
-					}
+					})
 					m.Separator()
-					if m.Item("在文件管理器中显示").Chosen() {
+					m.Item("在文件管理器中显示").OnClick(func() {
 						a.revealPathInOS(tab.FilePath)
-					}
-					if m.Item("移入回收站").Chosen() {
+					})
+					m.Item("移入回收站").OnClick(func() {
 						a.deleteVaultFile(tab.FilePath)
-					}
+					})
 				})
 			})
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
 		}
 
 		// In-page Find Bar (Ctrl+F)
-		if *findOpen && tab.Mode != shell.ModeSource {
+		ui.Show(func() bool { return findOpen.Get() && tab.Mode != shell.ModeSource }, func() {
 			ui.Row().Key("doc-find-bar").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)), style.Background(tok.Elevated), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Icon(lucide.Search()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).Style(style.TextColor(tok.Accent))
+				ui.Icon(lucide.Search()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Accent))
 				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-					tb := components.TextBox(findQuery, components.TextBoxOptions{}).Placeholder("在当前实验步骤与模块中查找…").FillWidth()
+					tb := components.TextBox(findQuery, components.TextBoxOptions{Placeholder: "在当前实验步骤与模块中查找…"}).Style(style.Width(style.Fill))
 					tb.AutoFocus()
-					if tb.Shortcut(0, ui.KeyEscape) {
-						*findOpen = false
-						*findQuery = ""
-					}
+					tb.OnShortcut(0, ui.KeyEscape, func() {
+						findOpen.Set(false)
+						findQuery.Set("")
+					})
 				})
-				if strings.TrimSpace(*findQuery) != "" {
-					qLower := strings.ToLower(strings.TrimSpace(*findQuery))
-					hits := strings.Count(strings.ToLower(ld.Source), qLower)
-					components.Badge(fmt.Sprintf("%d 处匹配", hits))
-				}
+				ui.Show(func() bool { return strings.TrimSpace(findQuery.Get()) != "" }, func() {
+					components.Badge(func() string {
+						qLower := strings.ToLower(strings.TrimSpace(findQuery.Get()))
+						hits := strings.Count(strings.ToLower(ld.Source), qLower)
+						return fmt.Sprintf("%d 处匹配", hits)
+					})
+				})
 				ui.Spacer()
-				if components.IconButton(lucide.X(), "关闭查找", components.IconButtonCompact).Clicked() {
-					*findOpen = false
-					*findQuery = ""
-				}
+				components.IconButton(lucide.X(), "关闭查找", components.ButtonGhost).OnClick(func() {
+					findOpen.Set(false)
+					findQuery.Set("")
+				})
 			})
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
-		}
+		})
 
 		// 2. Source Mode
 		if tab.Mode == shell.ModeSource {
@@ -522,7 +541,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 					})
 				}
 				ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Background(tok.CodeBg)).Children(func() {
-					editor.View(srcEd).Fill()
+					editor.View(srcEd).Style(style.Width(style.Fill), style.Height(style.Fill))
 				})
 			})
 			return
@@ -538,9 +557,9 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.DangerBg), style.BorderWidth(1), style.BorderColor(tok.Danger)).Children(func() {
 					ui.Text(errTxt).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.DangerText))
 				})
-				if components.Button("切换到源码模式修复", components.ButtonSecondary).Clicked() {
+				components.Button("切换到源码模式修复", components.ButtonSecondary).OnClick(func() {
 					setTabMode(shell.ModeSource)
-				}
+				})
 			})
 			return
 		}
@@ -575,7 +594,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		}
 		v.Doc = doc
 		v.DocumentTitle = docTitle
-		v.SearchQuery = *findQuery
+		v.SearchQuery = findQuery.Peek()
 		v.BaseDir = a.vault.Root
 		v.MobileCompact = mobileLayout
 		v.AltHoverPreviewQuery = a.altHoverPreviewQuery
@@ -666,6 +685,8 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				})
 				if res.OK {
 					applyLiveSource(res.NextSource)
+					v.Doc = ld.Parsed
+					v.Invalidate()
 				}
 				return
 			}
@@ -696,7 +717,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 					v.RequestFocusTailProse()
 				}
 			} else if res.Error != nil {
-				c.AddToast(ui.Toast{Title: res.Error.Message, Type: components.ToastWarning})
+				c.AddToast(ui.Toast{Title: res.Error.Message, Type: "warning"})
 			}
 		}
 		v.OnExecuteSlash = runSlashCmd
@@ -728,7 +749,9 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			})
 			if res.OK {
 				applyLiveSource(res.NextSource)
-				c.AddToast(ui.Toast{Title: fmt.Sprintf("已关联照片到 %s", targetSpec), Type: components.ToastSuccess})
+				v.Doc = ld.Parsed
+				v.Invalidate()
+				c.AddToast(ui.Toast{Title: fmt.Sprintf("已关联照片到 %s", targetSpec), Type: "success"})
 			}
 		}
 		v.OnChange = func(nextSrc string) {
@@ -751,6 +774,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				}
 			}
 			applyLiveSource(nextSrc)
+			v.Doc = ld.Parsed
 		}
 		v.OnAppendStepObservation = func(stepID, kind, content string) {
 			if err := a.appendStepObservation(tab.FilePath, stepID, kind, content); err != nil && a.shell != nil {
@@ -797,12 +821,12 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		}
 		v.OnImportPlateMatrixFile = func(targetTableID string) {
 			if err := a.importPlateDataIntoDoc(tab.FilePath, targetTableID); err != nil {
-				addPageToast("导入仪器数据失败："+err.Error(), components.ToastWarning)
+				addPageToast("导入仪器数据失败："+err.Error(), "warning")
 			}
 		}
 		v.OnExportTidyCSV = func(onlyTableID string) {
 			if err := a.exportDocumentTidyCSV(tab.FilePath, ld.Parsed, onlyTableID); err != nil {
-				addPageToast("导出 Tidy CSV 失败："+err.Error(), components.ToastWarning)
+				addPageToast("导出 Tidy CSV 失败："+err.Error(), "warning")
 			}
 		}
 		attachFilesToBlock := func(stepID, blockID, wellID string, paths []string) {
@@ -952,7 +976,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				if wErr := os.WriteFile(path, data, 0o644); wErr != nil {
 					return wErr
 				}
-				c.AddToast(ui.Toast{Title: "已导出：" + filepath.Base(path), Type: components.ToastSuccess})
+				c.AddToast(ui.Toast{Title: "已导出：" + filepath.Base(path), Type: "success"})
 			}
 			return nil
 		}
@@ -1026,7 +1050,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			docScroll := ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill))
 			if mobileLayout && a.shell != nil {
 				docScroll.TrackScroll(a.shell.MobileContentScrollState()).
-					ScrollbarInsets(a.shell.MobileTopReserve(), 0, a.shell.MobileBottomReserve(), 0)
+					ScrollbarInsets(style.Pad(a.shell.MobileTopReserve(), 0, a.shell.MobileBottomReserve(), 0))
 				a.shell.HandleMobilePullRefresh(docScroll)
 			}
 			padTop := float32(tok.Spacing16)
@@ -1042,7 +1066,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			}
 			docScroll.Children(func() {
 				// Readable line length adapts smoothly to viewport width (widens gently on 27"+ monitors)
-				winW, _ := c.Size()
+				winW := c.Size().Peek().Width
 				paneW := docScroll.Bounds().W
 				if paneW <= 0 {
 					paneW = winW - float32(tok.Spacing48)*5
@@ -1100,10 +1124,17 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								a.liveTitleDrafts[tab.FilePath] = tBuf
 							}
 							ti := asterdoc.BorderlessTextInput(tok, tBuf, float32(tok.TextPage), true, "输入实验名称…")
-							if ti.Submitted() || (!ti.Focused() && strings.TrimSpace(*tBuf) != "" && strings.TrimSpace(*tBuf) != docTitle) {
-								next := asterdoc.SetFrontmatterMetadata(ld.Source, strings.TrimSpace(*tBuf), docDate, docStatus)
-								applyLiveSource(next)
-							}
+							ti.OnSubmit(func() {
+								if strings.TrimSpace(*tBuf) != "" && strings.TrimSpace(*tBuf) != docTitle {
+									next := asterdoc.SetFrontmatterMetadata(ld.Source, strings.TrimSpace(*tBuf), docDate, docStatus)
+									applyLiveSource(next)
+								}
+							}).OnFocus(func(focused bool) {
+								if !focused && strings.TrimSpace(*tBuf) != "" && strings.TrimSpace(*tBuf) != docTitle {
+									next := asterdoc.SetFrontmatterMetadata(ld.Source, strings.TrimSpace(*tBuf), docDate, docStatus)
+									applyLiveSource(next)
+								}
+							})
 						} else {
 							ui.Text(docTitle).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 						}
@@ -1137,7 +1168,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 										labelW = float32(tok.Spacing48) * 1.35
 									}
 									ui.Row().Style(style.Width(labelW), style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-										ui.Icon(icon).Size(float32(tok.Spacing16)*0.9, float32(tok.Spacing16)*0.9).Style(style.TextColor(tok.TextMuted))
+										ui.Icon(icon).Style(style.Width(float32(tok.Spacing16)*0.9), style.Height(float32(tok.Spacing16)*0.9), style.TextColor(tok.TextMuted))
 										ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 									})
 									ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(valueFn)
@@ -1150,9 +1181,9 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.Gap(float32(tok.Spacing8))).Children(func() {
 										propRow(lucide.Calendar(), "日期", func() {
 											if tab.Mode == shell.ModeEdit {
-												dt := asterdoc.BorderlessTextInput(tok, dBuf, float32(tok.TextBody), false, "YYYY-MM-DD").
-													FontFeatures("tnum")
-												if dt.Submitted() || (!dt.Focused() && strings.TrimSpace(*dBuf) != docDate) {
+												dt := asterdoc.BorderlessTextInput(tok, dBuf, float32(tok.TextBody), false, "YYYY-MM-DD")
+												dt.Style(style.FontFeatures("tnum"))
+												commitDate := func() {
 													rawDate := strings.TrimSpace(*dBuf)
 													if rawDate == "" {
 														next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, "", docStatus)
@@ -1167,13 +1198,28 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 														*dBuf = docDate
 													}
 												}
+												dt.OnSubmit(commitDate).OnFocus(func(focused bool) {
+													if !focused && strings.TrimSpace(*dBuf) != docDate {
+														commitDate()
+														a.invalidateUI()
+													}
+												})
+												if strings.TrimSpace(*dBuf) != docDate && asterdoc.NormalizeDateYMD(strings.TrimSpace(*dBuf)) == "" && strings.TrimSpace(*dBuf) != "" {
+													*dBuf = docDate
+												}
 											} else {
 												ui.Text(dateBadge).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
 											}
 										})
 										propRow(lucide.Folder(), "项目", func() {
 											if tab.Mode == shell.ModeEdit {
-												pSel := components.Select(&folderVal)
+												pSig := ui.NewSignal(folderVal)
+												ui.Watch(pSig.Get, func(next, prev string) {
+													if next != prev && next != folderRel {
+														a.moveVaultFile(tab.FilePath, next)
+													}
+												})
+												pSel := ui.SelectBase(pSig)
 												asterdoc.StyleSelectQuiet(tok, pSel)
 												pSel.Trigger.Children(func() {
 													ui.Text(folderLabel).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text))
@@ -1187,18 +1233,22 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 														})
 													}
 												})
-												if pSel.Trigger.Changed() && folderVal != folderRel {
-													a.moveVaultFile(tab.FilePath, folderVal)
-												}
 											} else {
 												ui.Text(folderLabel).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text))
 											}
 										})
 										propRow(lucide.Tag(), "状态", func() {
-											sSel := components.Select(&sVal)
+											sSig := ui.NewSignal(sVal)
+											ui.Watch(sSig.Get, func(nextVal, prev string) {
+												if nextVal != prev && nextVal != docStatus {
+													next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, nextVal)
+													applyLiveSource(next)
+												}
+											})
+											sSel := ui.SelectBase(sSig)
 											asterdoc.StyleSelectQuiet(tok, sSel)
 											sSel.Trigger.Children(func() {
-												components.Badge(statusLabels[sVal], components.BadgeOptions{Tone: components.BadgeAccent})
+												components.Badge(statusLabels[sVal], components.BadgeAccent)
 											})
 											sSel.Popup(func(panel ui.Element) {
 												for _, opt := range []string{"planned", "in_progress", "completed"} {
@@ -1208,10 +1258,6 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 													})
 												}
 											})
-											if sSel.Trigger.Changed() && sVal != docStatus {
-												next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, sVal)
-												applyLiveSource(next)
-											}
 										})
 									})
 								})
@@ -1220,12 +1266,12 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 
 							ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
 								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-									ui.Icon(lucide.Calendar()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).Style(style.TextColor(tok.TextMuted))
+									ui.Icon(lucide.Calendar()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
 									if tab.Mode == shell.ModeEdit {
 										ui.Box().Style(style.Width(float32(tok.Spacing48) * 1.9)).Children(func() {
-											dt := asterdoc.BorderlessTextInput(tok, dBuf, float32(tok.TextMeta), false, "YYYY-MM-DD").
-												FontFeatures("tnum")
-											if dt.Submitted() || (!dt.Focused() && strings.TrimSpace(*dBuf) != docDate) {
+											dt := asterdoc.BorderlessTextInput(tok, dBuf, float32(tok.TextMeta), false, "YYYY-MM-DD")
+											dt.Style(style.FontFeatures("tnum"))
+											commitDate := func() {
 												rawDate := strings.TrimSpace(*dBuf)
 												if rawDate == "" {
 													next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, "", docStatus)
@@ -1240,6 +1286,15 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 													*dBuf = docDate
 												}
 											}
+											dt.OnSubmit(commitDate).OnFocus(func(focused bool) {
+												if !focused && strings.TrimSpace(*dBuf) != docDate {
+													commitDate()
+													a.invalidateUI()
+												}
+											})
+											if strings.TrimSpace(*dBuf) != docDate && asterdoc.NormalizeDateYMD(strings.TrimSpace(*dBuf)) == "" && strings.TrimSpace(*dBuf) != "" {
+												*dBuf = docDate
+											}
 										})
 									} else {
 										ui.Text(dateBadge).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
@@ -1247,11 +1302,17 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								})
 
 								if tab.Mode == shell.ModeEdit {
-									pSel := components.Select(&folderVal)
+									pSig := ui.NewSignal(folderVal)
+									ui.Watch(pSig.Get, func(next, prev string) {
+										if next != prev && next != folderRel {
+											a.moveVaultFile(tab.FilePath, next)
+										}
+									})
+									pSel := ui.SelectBase(pSig)
 									asterdoc.StyleSelectQuiet(tok, pSel)
 									pSel.Trigger.Children(func() {
 										ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-											ui.Icon(lucide.Folder()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).Style(style.TextColor(tok.TextMuted))
+											ui.Icon(lucide.Folder()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
 											ui.Text(folderLabel).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
 										})
 									})
@@ -1264,21 +1325,25 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 											})
 										}
 									})
-									if pSel.Trigger.Changed() && folderVal != folderRel {
-										a.moveVaultFile(tab.FilePath, folderVal)
-									}
 								} else {
 									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-										ui.Icon(lucide.Folder()).Size(float32(tok.Spacing12), float32(tok.Spacing12)).Style(style.TextColor(tok.TextMuted))
+										ui.Icon(lucide.Folder()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
 										ui.Text(folderLabel).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted))
 									})
 								}
 
-								sSel := components.Select(&sVal)
+								sSig := ui.NewSignal(sVal)
+								ui.Watch(sSig.Get, func(nextVal, prev string) {
+									if nextVal != prev && nextVal != docStatus {
+										next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, nextVal)
+										applyLiveSource(next)
+									}
+								})
+								sSel := ui.SelectBase(sSig)
 								asterdoc.StyleSelectQuiet(tok, sSel)
 								sSel.Trigger.Children(func() {
 									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-										ui.Box().Size(float32(tok.Spacing4)*1.5, float32(tok.Spacing4)*1.5).Style(style.Radius(float32(tok.ControlRadius)), style.Background(tok.Accent))
+										ui.Box().Style(style.Width(float32(tok.Spacing4)*1.5), style.Height(float32(tok.Spacing4)*1.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Accent))
 										ui.Text(statusLabels[sVal]).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Accent))
 									})
 								})
@@ -1290,10 +1355,6 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 										})
 									}
 								})
-								if sSel.Trigger.Changed() && sVal != docStatus {
-									next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, sVal)
-									applyLiveSource(next)
-								}
 							})
 							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border.Alpha(0.45)))
 						}
@@ -1304,23 +1365,24 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 
 						// Deterministic Pure-Go Scientific Analysis Projection (CCK-8 / RT-qPCR ΔΔCq / Descriptive)
 						if summaries := a.cachedDocumentAnalysis(tab.FilePath, ld.Source, doc); len(summaries) > 0 {
-							analOpen := ui.Local(c.Root(), "doc-analysis-open:"+pane.ID+":"+tab.ID, func() bool { return true })
+							analOpen := a.pool().Bool("doc-analysis-open:"+pane.ID+":"+tab.ID, a.ensureDocFlag("doc-analysis-open:"+pane.ID+":"+tab.ID, true))
 							ui.Column().Key("doc-analysis-card:"+tab.FilePath).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8))).Children(func() {
 								hdrBtn := ui.Row().Key("doc-analysis-hdr").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8)))
-								chev := lucide.ChevronRight()
-								if *analOpen {
-									chev = lucide.ChevronDown()
-								}
 								hdrBtn.Children(func() {
-									ui.Icon(chev).Size(float32(tok.Spacing16), float32(tok.Spacing16)).Style(style.TextColor(tok.Accent))
+									ui.Show(analOpen.Get, func() {
+										ui.Icon(lucide.ChevronDown()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
+									})
+									ui.Show(func() bool { return !analOpen.Get() }, func() {
+										ui.Icon(lucide.ChevronRight()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
+									})
 									ui.Text("读数自动汇总").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 									ui.Spacer()
 									components.Badge(fmt.Sprintf("%d 项统计", len(summaries)))
 								})
 								hdrBtn.OnClick(func() {
-									*analOpen = !*analOpen
+									analOpen.Set(!analOpen.Peek())
 								})
-								if *analOpen {
+								ui.Show(analOpen.Get, func() {
 									for sIdx, sum := range summaries {
 										sum := sum
 										ui.Column().Key(fmt.Sprintf("sum-%d-%s", sIdx, sum.Kind)).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -1344,7 +1406,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 														ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
 															lblEl := ui.Text(asterdoc.FormatDisplayText(g.Group)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 															if !mobileLayout {
-																lblEl.MinWidth(160)
+																lblEl.Style(style.MinWidth(160))
 															}
 															ui.Textf("均值 %s ± %s（%d 复孔）", asterdoc.FormatSciStat(g.Mean), asterdoc.FormatSciStat(g.SD), g.N).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1))
 															ui.Textf("相对活力 %.1f%%", g.RelativeActivity*100).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
@@ -1357,7 +1419,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 														ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
 															lblEl := ui.Text(asterdoc.FormatDisplayText(g.SampleID)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 															if !mobileLayout {
-																lblEl.MinWidth(160)
+																lblEl.Style(style.MinWidth(160))
 															}
 															ui.Textf("ΔΔCq %.2f", g.DeltaDeltaCq).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1))
 															ui.Textf("相对表达 %.2f×", g.FoldChange).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
@@ -1369,7 +1431,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 													ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
 														lblEl := ui.Text(asterdoc.FormatDisplayText(g.Group)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 														if !mobileLayout {
-															lblEl.MinWidth(160)
+															lblEl.Style(style.MinWidth(160))
 														}
 														repTxt := fmt.Sprintf("%d 复孔", g.TechReplicates)
 														if g.BioSamples > 0 {
@@ -1385,7 +1447,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 											}
 										})
 									}
-								}
+								})
 							})
 						}
 
@@ -1475,6 +1537,7 @@ func mapMobileToolbarActionToAsterDoc(action string) (string, bool) {
 }
 
 func addPageToast(title string, tone string) {
+	defer func() { _ = recover() }()
 	c := ui.Current()
 	if c != nil && strings.TrimSpace(title) != "" {
 		c.AddToast(ui.Toast{Title: title, Type: tone})
@@ -1482,7 +1545,6 @@ func addPageToast(title string, tone string) {
 }
 
 func (a *app) handleMobileDocToolbarAction(curTab shell.WorkspaceTab, action string) {
-	c := ui.Current()
 	if a == nil || a.docStore == nil || a.vault == nil || strings.TrimSpace(curTab.FilePath) == "" {
 		return
 	}
@@ -1548,9 +1610,11 @@ func (a *app) handleMobileDocToolbarAction(curTab shell.WorkspaceTab, action str
 		})
 		if res.OK {
 			applyDoc(res.NextSource)
-			addPageToast(toastTitle, components.ToastSuccess)
-		} else if res.Error != nil {
-			addPageToast(res.Error.Message, components.ToastWarning)
+			if a.windowReady {
+				addPageToast(toastTitle, "success")
+			}
+		} else if res.Error != nil && a.windowReady {
+			addPageToast(res.Error.Message, "warning")
 		}
 	}
 
@@ -1591,19 +1655,19 @@ func (a *app) handleMobileDocToolbarAction(curTab shell.WorkspaceTab, action str
 		a.importCameraPhotoIntoDoc(curTab, curLD, applyDoc)
 	case "export_tidy_csv":
 		if err := a.exportDocumentTidyCSV(curTab.FilePath, curLD.Parsed, ""); err != nil {
-			addPageToast("导出 Tidy CSV 失败："+err.Error(), components.ToastWarning)
+			addPageToast("导出 Tidy CSV 失败："+err.Error(), "warning")
 		}
 	case "export_docx":
 		if err := a.exportDocumentDocx(curTab.FilePath, curLD.Parsed); err != nil {
-			addPageToast("导出 Word 失败："+err.Error(), components.ToastWarning)
+			addPageToast("导出 Word 失败："+err.Error(), "warning")
 		}
 	case "import_plate_data":
 		if err := a.importPlateDataIntoDoc(curTab.FilePath, ""); err != nil {
-			addPageToast("导入孔板数据失败："+err.Error(), components.ToastWarning)
+			addPageToast("导入孔板数据失败："+err.Error(), "warning")
 		}
 	case "share_doc":
 		if err := a.shareDocument(curTab.FilePath, curLD.Parsed); err != nil {
-			addPageToast("分享实验文档失败："+err.Error(), components.ToastWarning)
+			addPageToast("分享实验文档失败："+err.Error(), "warning")
 		}
 	case "open_timer", "timer":
 		if a.shell != nil {
@@ -1619,9 +1683,9 @@ func (a *app) handleMobileDocToolbarAction(curTab shell.WorkspaceTab, action str
 			}
 		}
 	case "copy_source":
-		if c != nil {
-			c.Services().WriteClipboard(curLD.Source)
-			addPageToast("已复制 AsterML 原文", components.ToastSuccess)
+		if a.windowReady {
+			ui.Current().WriteClipboard(curLD.Source)
+			addPageToast("已复制 AsterML 原文", "success")
 		}
 	case "export_pdf":
 		if curLD.Parsed != nil {
@@ -1630,7 +1694,9 @@ func (a *app) handleMobileDocToolbarAction(curTab shell.WorkspaceTab, action str
 	case "save_template":
 		if tpl, tErr := a.vault.SaveAsTemplate(curTab.FilePath, docTitle); tErr == nil {
 			a.refreshVaultTreeAndCalendar()
-			addPageToast("已保存为模板："+tpl.Name, components.ToastSuccess)
+			if a.windowReady {
+				addPageToast("已保存为模板："+tpl.Name, "success")
+			}
 		}
 	case "duplicate":
 		if dup, dErr := a.vault.DuplicateFile(curTab.FilePath, docDate); dErr == nil {
@@ -1849,7 +1915,7 @@ func (a *app) importCameraPhotoIntoDoc(curTab shell.WorkspaceTab, curLD *vault.L
 		err = nil
 	}
 	if err != nil {
-		addPageToast("拍照失败："+err.Error(), components.ToastWarning)
+		addPageToast("拍照失败："+err.Error(), "warning")
 		return
 	}
 	if strings.TrimSpace(photoPath) == "" {
@@ -1857,7 +1923,7 @@ func (a *app) importCameraPhotoIntoDoc(curTab shell.WorkspaceTab, curLD *vault.L
 	}
 	relAsset, err := a.vault.ImportAssetFile(photoPath)
 	if err != nil {
-		addPageToast("导入照片原图失败："+err.Error(), components.ToastWarning)
+		addPageToast("导入照片原图失败："+err.Error(), "warning")
 		return
 	}
 	_, _ = a.generateAssetPreviewSidecar(relAsset)
@@ -1883,9 +1949,9 @@ func (a *app) importCameraPhotoIntoDoc(curTab shell.WorkspaceTab, curLD *vault.L
 	res := executePhotoRouteChoice(curLD.Source, astercmd.ModeEdit, platFmt, excPct, safeAsset, photoRouteOption{Kind: "inline_embed"})
 	if res.OK {
 		applyDoc(res.NextSource)
-		addPageToast("已无损归档照片并插入 ![[...]] 图片卡片", components.ToastSuccess)
+		addPageToast("已无损归档照片并插入 ![[...]] 图片卡片", "success")
 	} else if res.Error != nil {
-		addPageToast(res.Error.Message, components.ToastWarning)
+		addPageToast(res.Error.Message, "warning")
 	}
 }
 
@@ -1896,9 +1962,10 @@ func (a *app) renderPhotoRouteSheet() {
 	}
 	req := a.pendingPhotoRoute
 	tok := theme.GetTokens(c.Theme())
-	mobile.Sheet(&req.open, mobile.SheetOptions{
+	openSig := a.pool().Bool("photo-route-sheet-open", &req.open)
+	mobile.Sheet(openSig, mobile.SheetOptions{
 		Detents:    []float32{0.50, 0.80},
-		Background: &tok.Surface,
+		Background: tok.Surface,
 		Label:      "选择照片归档位置",
 	}, func() {
 		ui.Column().Key("photo-route-sheet").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing16), float32(tok.Spacing24), float32(tok.Spacing16)), style.Gap(float32(tok.Spacing12))).Children(func() {
@@ -1906,7 +1973,7 @@ func (a *app) renderPhotoRouteSheet() {
 				kit.IconBox(tok, lucide.Camera(), tok.Accent)
 				ui.Text("选择照片归档位置").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 				if req.rawAbs != "" {
-					kit.Badge("无损 DNG", components.BadgeOptions{Tone: components.BadgeAccent})
+					kit.Badge("无损 DNG", components.BadgeAccent)
 					expBtn := ui.ButtonBase().Key("photo-route-export-raw").
 						Style(style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg)).
 						Label("导出原片").
@@ -1945,9 +2012,9 @@ func (a *app) renderPhotoRouteSheet() {
 									req.applyDoc(res.NextSource)
 								}
 								mygo.Haptics.Success()
-								addPageToast("已归档现场照片", components.ToastSuccess)
+								addPageToast("已归档现场照片", "success")
 							} else if res.Error != nil {
-								addPageToast(res.Error.Message, components.ToastWarning)
+								addPageToast(res.Error.Message, "warning")
 							}
 						})
 					theme.ApplyTactilePress(row)
@@ -1986,7 +2053,7 @@ func (a *app) saveExportBytes(defaultName, title string, filter mygo.FileFilter,
 	if wErr := asterdoc.WriteFileAtomic(path, data); wErr != nil {
 		return "", wErr
 	}
-	addPageToast("已导出："+filepath.Base(path), components.ToastSuccess)
+	addPageToast("已导出："+filepath.Base(path), "success")
 	return path, nil
 }
 
@@ -2183,7 +2250,7 @@ func (a *app) isPathInLabMode(relPath string) bool {
 }
 
 func (a *app) importPlateDataIntoDoc(relPath string, targetTableID string) error {
-	c := ui.Current()
+	c := kit.SafeCurrentContext()
 	if a == nil || a.docStore == nil {
 		return errors.New("文档存储未就绪")
 	}
@@ -2220,12 +2287,12 @@ func (a *app) importPlateDataIntoDoc(relPath string, targetTableID string) error
 	}
 	// Headless / test callers without a UI context commit immediately when unambiguous.
 	if c == nil {
-		nextSrc, err := a.commitPlateImportDraft(nil, draft)
+		nextSrc, err := a.commitPlateImportDraft(draft)
 		if err != nil {
 			return err
 		}
 		if nextSrc != "" {
-			addPageToast("已导入酶标仪矩阵并生成数据表", components.ToastSuccess)
+			addPageToast("已导入酶标仪矩阵并生成数据表", "success")
 		}
 		return nil
 	}
@@ -2242,7 +2309,7 @@ func (a *app) importPlateMatrixBytesIntoDoc(relPath string, rawBytes []byte, sou
 	if err != nil {
 		return "", err
 	}
-	return a.commitPlateImportDraft(nil, draft)
+	return a.commitPlateImportDraft(draft)
 }
 
 func collectDocPlatesAndTables(doc *asterdoc.Document) ([]plateBindingOption, []existingTableOption) {
@@ -3410,10 +3477,11 @@ func refreshPlateImportAnalysis(draft *plateImportDraft, doc *asterdoc.Document)
 }
 
 func (a *app) commitPlateImportDraft(draft *plateImportDraft) (string, error) {
-	c := ui.Current()
 	fail := func(err error) (string, error) {
 		if draft != nil && err != nil {
 			draft.ErrorMsg = err.Error()
+			a.pool().String("imp-err:"+draft.RelPath, &draft.ErrorMsg).Set(draft.ErrorMsg)
+			a.invalidateUI()
 		}
 		return "", err
 	}
@@ -3794,8 +3862,8 @@ func (a *app) commitPlateImportDraft(draft *plateImportDraft) (string, error) {
 		a.syncActiveDocCompanionState(draft.RelPath, ldAfter.Source, ldAfter.Parsed)
 	}
 	a.setPlateImportDraft(nil)
-	if c != nil {
-		addPageToast("已导入仪器数据并归档原文件", components.ToastSuccess)
+	if a.windowReady {
+		addPageToast("已导入仪器数据并归档原文件", "success")
 	}
 	return res.NextSource, nil
 }
@@ -3817,17 +3885,17 @@ func (a *app) renderPlateImportDialog(relPath string) {
 	}
 
 	tok := theme.GetTokens(c.Theme())
-	open := draft.Open
+	openSig := a.pool().Bool("plate-import-dlg-open:"+relPath, &draft.Open)
 	ui.Box().Key("plate-import-dlg:" + relPath).Children(func() {
-		components.Dialog(&open, components.DialogOptions{Label: "导入仪器读数"}, func(panel ui.Element) {
-			panel.Width(float32(tok.Spacing48) * 12).Padding(float32(tok.Spacing16)).Gap(float32(tok.Spacing12)).Children(func() {
+		components.Dialog(openSig, func(panel ui.Element) {
+			panel.Label("导入仪器读数").Style(style.Width(float32(tok.Spacing48)*12), style.Padding(float32(tok.Spacing16)), style.Gap(float32(tok.Spacing12))).Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					kit.IconBox(tok, lucide.Table2(), tok.Accent)
 					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
 						ui.Text("导入仪器数据并归档溯源").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 						ui.Text(draft.SourceName).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 					})
-					kit.Badge(strings.ToUpper(firstNonEmpty(draft.Preview.Format, "CSV")), components.BadgeOptions{Tone: components.BadgeNeutral})
+					kit.Badge(strings.ToUpper(firstNonEmpty(draft.Preview.Format, "CSV")), components.BadgeNeutral)
 				})
 
 				// Step 2: Parse & Preview summary
@@ -3874,19 +3942,19 @@ func (a *app) renderPlateImportDialog(relPath string) {
 						if draft.Intent == "" || draft.Intent == ImportIntentActualReadings {
 							actualVar = components.ButtonSecondary
 						}
-						if components.Button("实测读数 (锁定计划快照)", actualVar).Clicked() {
+						components.Button("实测读数 (锁定计划快照)", actualVar).OnClick(func() {
 							draft.Intent = ImportIntentActualReadings
 							draft.ErrorMsg = ""
-						}
+						})
 						if !draft.IsLabMode {
 							planVar := components.ButtonOutline
 							if draft.Intent == ImportIntentPlannedStructure {
 								planVar = components.ButtonSecondary
 							}
-							if components.Button("计划结构 (仅编辑模式)", planVar).Clicked() {
+							components.Button("计划结构 (仅编辑模式)", planVar).OnClick(func() {
 								draft.Intent = ImportIntentPlannedStructure
 								draft.ErrorMsg = ""
-							}
+							})
 						}
 					})
 				})
@@ -3899,14 +3967,22 @@ func (a *app) renderPlateImportDialog(relPath string) {
 						ui.Text("当前文档暂无孔板模块，将作为独立数据表导入。").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 					case 1:
 						p := draft.Plates[0]
-						pVal := draft.SelectedPlate
-						sel := components.Select(c.Key("imp-plate-1"), &pVal)
-						sel.Trigger.Children(func() {
-							lbl := "不绑定孔板（独立表）"
-							if pVal == p.ID {
-								lbl = fmt.Sprintf("自动绑定：%s (%d 孔)", p.Title, p.Format)
+						pSig := ui.NewSignal(draft.SelectedPlate)
+						ui.Watch(pSig.Get, func(nextVal, prev string) {
+							if nextVal != prev {
+								draft.SelectedPlate = nextVal
+								draft.ConflictResolution = ""
+								refreshAnalysis()
 							}
-							ui.Text(lbl).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
+						})
+						sel := ui.SelectBase(pSig)
+						sel.Trigger.Children(func() {
+							ui.Text(func() string {
+								if pSig.Get() == p.ID {
+									return fmt.Sprintf("自动绑定：%s (%d 孔)", p.Title, p.Format)
+								}
+								return "不绑定孔板（独立表）"
+							}).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
 						})
 						sel.Popup(func(pe ui.Element) {
 							sel.Item(p.ID).Children(func() {
@@ -3916,31 +3992,35 @@ func (a *app) renderPlateImportDialog(relPath string) {
 								ui.Text("不绑定孔板（独立表）").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
 							})
 						})
-						if sel.Trigger.Changed() {
-							draft.SelectedPlate = pVal
-							draft.ConflictResolution = ""
-							refreshAnalysis()
-						}
 					default:
-						pVal := draft.SelectedPlate
-						sel := components.Select(c.Key("imp-plate-multi"), &pVal)
+						pSig := ui.NewSignal(draft.SelectedPlate)
+						ui.Watch(pSig.Get, func(nextVal, prev string) {
+							if nextVal != prev {
+								draft.SelectedPlate = nextVal
+								draft.ConflictResolution = ""
+								draft.ErrorMsg = ""
+								refreshAnalysis()
+							}
+						})
+						sel := ui.SelectBase(pSig)
 						sel.Trigger.Children(func() {
-							lbl := "请选择目标孔板（必选）"
-							if pVal == plateImportIndependentPlate {
-								lbl = "不绑定孔板（独立表）"
-							} else {
+							ui.Text(func() string {
+								pVal := pSig.Get()
+								if pVal == plateImportIndependentPlate {
+									return "不绑定孔板（独立表）"
+								}
 								for _, p := range draft.Plates {
 									if p.ID == pVal {
-										lbl = fmt.Sprintf("%s (%d 孔)", p.Title, p.Format)
-										break
+										return fmt.Sprintf("%s (%d 孔)", p.Title, p.Format)
 									}
 								}
-							}
-							col := tok.Text
-							if pVal == "" {
-								col = tok.WarningText
-							}
-							ui.Text(lbl).Style(style.FontSize(float32(tok.TextData)), style.TextColor(col))
+								return "请选择目标孔板（必选）"
+							}).Style(style.FontSize(float32(tok.TextData)), style.TextColor(func() style.Color {
+								if pSig.Get() == "" {
+									return tok.WarningText
+								}
+								return tok.Text
+							}))
 						})
 						sel.Popup(func(pe ui.Element) {
 							for _, p := range draft.Plates {
@@ -3953,12 +4033,6 @@ func (a *app) renderPlateImportDialog(relPath string) {
 								ui.Text("不绑定孔板（独立表）").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
 							})
 						})
-						if sel.Trigger.Changed() {
-							draft.SelectedPlate = pVal
-							draft.ConflictResolution = ""
-							draft.ErrorMsg = ""
-							refreshAnalysis()
-						}
 					}
 				})
 
@@ -3971,41 +4045,49 @@ func (a *app) renderPlateImportDialog(relPath string) {
 							if draft.TargetMode == plateImportModeFill {
 								fillVar = components.ButtonSecondary
 							}
-							if components.Button("写入已有数据表", fillVar).Clicked() {
+							components.Button("写入已有数据表", fillVar).OnClick(func() {
 								draft.TargetMode = plateImportModeFill
 								if draft.TargetTableID == "" {
 									draft.TargetTableID = draft.ExistingTables[0].ID
 								}
 								draft.ColumnMappings = buildColumnMappingsForTarget(draft.Parsed, findExistingTableByID(draft.ExistingTables, draft.TargetTableID), draft.ColumnMappings)
 								refreshAnalysis()
-							}
+							})
 						}
 						newVar := components.ButtonOutline
 						if draft.TargetMode == plateImportModeCreate {
 							newVar = components.ButtonSecondary
 						}
-						if components.Button("创建新数据表", newVar).Clicked() {
+						components.Button("创建新数据表", newVar).OnClick(func() {
 							draft.TargetMode = plateImportModeCreate
 							draft.ColumnMappings = buildColumnMappingsForTarget(draft.Parsed, nil, draft.ColumnMappings)
 							refreshAnalysis()
-						}
+						})
 					})
 					if draft.TargetMode == plateImportModeFill && len(draft.ExistingTables) > 0 {
-						tVal := draft.TargetTableID
-						tSel := components.Select(c.Key("imp-target-tbl"), &tVal)
-						tSel.Trigger.Children(func() {
-							lbl := "选择已有数据表"
-							for _, tb := range draft.ExistingTables {
-								if tb.ID == tVal {
-									stateLbl := fmt.Sprintf("已有 %d 行", tb.RowCount)
-									if tb.PlannedEmpty {
-										stateLbl = "计划空表"
-									}
-									lbl = fmt.Sprintf("%s (%s)", tb.Title, stateLbl)
-									break
-								}
+						tSig := ui.NewSignal(draft.TargetTableID)
+						ui.Watch(tSig.Get, func(nextVal, prev string) {
+							if nextVal != prev {
+								draft.TargetTableID = nextVal
+								draft.ColumnMappings = buildColumnMappingsForTarget(draft.Parsed, findExistingTableByID(draft.ExistingTables, nextVal), draft.ColumnMappings)
+								refreshAnalysis()
 							}
-							ui.Text(lbl).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
+						})
+						tSel := ui.SelectBase(tSig)
+						tSel.Trigger.Children(func() {
+							ui.Text(func() string {
+								tVal := tSig.Get()
+								for _, tb := range draft.ExistingTables {
+									if tb.ID == tVal {
+										stateLbl := fmt.Sprintf("已有 %d 行", tb.RowCount)
+										if tb.PlannedEmpty {
+											stateLbl = "计划空表"
+										}
+										return fmt.Sprintf("%s (%s)", tb.Title, stateLbl)
+									}
+								}
+								return "选择已有数据表"
+							}).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
 						})
 						tSel.Popup(func(pe ui.Element) {
 							for _, tb := range draft.ExistingTables {
@@ -4019,13 +4101,9 @@ func (a *app) renderPlateImportDialog(relPath string) {
 								})
 							}
 						})
-						if tSel.Trigger.Changed() {
-							draft.TargetTableID = tVal
-							draft.ColumnMappings = buildColumnMappingsForTarget(draft.Parsed, findExistingTableByID(draft.ExistingTables, tVal), draft.ColumnMappings)
-							refreshAnalysis()
-						}
 					} else {
-						components.TextBox(&draft.TableTitle, components.TextBoxOptions{}).Placeholder("新数据表标题")
+						titleSig := a.pool().String("imp-table-title:"+relPath, &draft.TableTitle)
+						components.TextBox(titleSig, components.TextBoxOptions{Placeholder: "新数据表标题"})
 					}
 				})
 
@@ -4034,7 +4112,8 @@ func (a *app) renderPlateImportDialog(relPath string) {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						ui.Text("逐列指标与单位映射 (UCUM)").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.Grow(1))
 						ui.Box().Style(style.Width(float32(tok.Spacing48) * 2.5)).Children(func() {
-							components.TextBox(&draft.Timepoint, components.TextBoxOptions{}).Placeholder("全局时间点(可选)")
+							tpSig := a.pool().String("imp-tp:"+relPath, &draft.Timepoint)
+							components.TextBox(tpSig, components.TextBoxOptions{Placeholder: "全局时间点(可选)"})
 						})
 					})
 					var targetNumCols []map[string]any
@@ -4048,22 +4127,41 @@ func (a *app) renderPlateImportDialog(relPath string) {
 							Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 							ui.Text(mp.SourceColumn).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Width(float32(tok.Spacing48)*2.0), style.SingleLine(true), style.Ellipsis("…"))
 							if draft.TargetMode == plateImportModeFill && len(targetNumCols) > 0 {
-								kVal := mp.TargetKey
-								kSel := components.Select(c.Key(fmt.Sprintf("imp-col-tgt:%d", idx)), &kVal)
-								kSel.Trigger.Children(func() {
-									lbl := "请选择目标列"
-									col := tok.WarningText
-									if kVal != "" {
-										lbl = kVal
-										col = tok.Text
+								kSig := ui.NewSignal(mp.TargetKey)
+								ui.Watch(kSig.Get, func(nextVal, prev string) {
+									if nextVal != prev {
+										mp.TargetKey = nextVal
 										for _, nc := range targetNumCols {
-											if stringField(nc, "key") == kVal {
-												lbl = firstNonEmpty(stringField(nc, "label"), kVal)
+											if stringField(nc, "key") == nextVal {
+												if mp.Unit == "" {
+													mp.Unit = stringField(nc, "unit")
+												}
+												mp.TargetLabel = firstNonEmpty(stringField(nc, "label"), mp.TargetLabel)
 												break
 											}
 										}
+										refreshAnalysis()
 									}
-									ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(col), style.SingleLine(true), style.Ellipsis("…"))
+								})
+								kSel := ui.SelectBase(kSig)
+								kSel.Trigger.Children(func() {
+									ui.Text(func() string {
+										kVal := kSig.Get()
+										if kVal == "" {
+											return "请选择目标列"
+										}
+										for _, nc := range targetNumCols {
+											if stringField(nc, "key") == kVal {
+												return firstNonEmpty(stringField(nc, "label"), kVal)
+											}
+										}
+										return kVal
+									}).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(func() style.Color {
+										if kSig.Get() == "" {
+											return tok.WarningText
+										}
+										return tok.Text
+									}), style.SingleLine(true), style.Ellipsis("…"))
 								})
 								kSel.Popup(func(pe ui.Element) {
 									for _, nc := range targetNumCols {
@@ -4083,30 +4181,24 @@ func (a *app) renderPlateImportDialog(relPath string) {
 										ui.Text("新建列 ("+newKey+")").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 									})
 								})
-								if kSel.Trigger.Changed() {
-									mp.TargetKey = kVal
-									for _, nc := range targetNumCols {
-										if stringField(nc, "key") == kVal {
-											if mp.Unit == "" {
-												mp.Unit = stringField(nc, "unit")
-											}
-											mp.TargetLabel = firstNonEmpty(stringField(nc, "label"), mp.TargetLabel)
-											break
-										}
-									}
-									refreshAnalysis()
-								}
 							}
 							ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-								components.TextBox(&mp.TargetLabel, components.TextBoxOptions{}).Placeholder("指标名")
+								lblSig := a.pool().String(fmt.Sprintf("imp-col-lbl:%s:%d", relPath, idx), &mp.TargetLabel)
+								components.TextBox(lblSig, components.TextBoxOptions{Placeholder: "指标名"})
 							})
 							ui.Box().Style(style.Width(float32(tok.Spacing48) * 1.7)).Children(func() {
-								components.TextBox(&mp.Unit, components.TextBoxOptions{}).Placeholder("单位(如AU)")
+								unitSig := a.pool().String(fmt.Sprintf("imp-col-unit:%s:%d", relPath, idx), &mp.Unit)
+								components.TextBox(unitSig, components.TextBoxOptions{Placeholder: "单位(如AU)"})
 							})
-							vkVal := firstNonEmpty(mp.ValueKind, "number")
-							vkSel := components.Select(c.Key(fmt.Sprintf("imp-col-vk:%d", idx)), &vkVal)
+							vkSig := ui.NewSignal(firstNonEmpty(mp.ValueKind, "number"))
+							ui.Watch(vkSig.Get, func(nextVal, prev string) {
+								if nextVal != prev {
+									mp.ValueKind = nextVal
+								}
+							})
+							vkSel := ui.SelectBase(vkSig)
 							vkSel.Trigger.Children(func() {
-								ui.Text(vkVal).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+								ui.Text(vkSig.Get).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 							})
 							vkSel.Popup(func(pe ui.Element) {
 								for _, opt := range []string{"number", "text", "categorical"} {
@@ -4116,9 +4208,6 @@ func (a *app) renderPlateImportDialog(relPath string) {
 									})
 								}
 							})
-							if vkSel.Trigger.Changed() {
-								mp.ValueKind = vkVal
-							}
 						})
 					}
 				})
@@ -4142,65 +4231,75 @@ func (a *app) renderPlateImportDialog(relPath string) {
 							if draft.ConflictResolution == "use_plan" {
 								planBtnVar = components.ButtonSecondary
 							}
-							if components.Button("以实验计划为准", planBtnVar).Clicked() {
+							components.Button("以实验计划为准", planBtnVar).OnClick(func() {
 								draft.ConflictResolution = "use_plan"
 								draft.ErrorMsg = ""
 								refreshAnalysis()
-							}
+							})
 							impBtnVar := components.ButtonOutline
 							if draft.ConflictResolution == "use_imported" {
 								impBtnVar = components.ButtonSecondary
 							}
-							if components.Button("以导入文件为准", impBtnVar).Clicked() {
+							components.Button("以导入文件为准", impBtnVar).OnClick(func() {
 								draft.ConflictResolution = "use_imported"
 								draft.ErrorMsg = ""
 								refreshAnalysis()
-							}
+							})
 						})
 					})
 				}
 
 				// P0-01: Duplicate re-import & Overwrite confirmation gates
 				if draft.DuplicateBatchID != "" {
-					components.Checkbox(&draft.AllowDuplicateImport, fmt.Sprintf("检测到与批次 %s 相同 SHA-256 的文件，仍要重复导入", draft.DuplicateBatchID))
+					dupSig := a.pool().Bool("imp-dup:"+relPath, &draft.AllowDuplicateImport)
+					components.Checkbox(dupSig, fmt.Sprintf("检测到与批次 %s 相同 SHA-256 的文件，仍要重复导入", draft.DuplicateBatchID))
 				}
 				if len(draft.OverwriteConflicts) > 0 {
-					components.Checkbox(&draft.AllowOverwriteExisting, fmt.Sprintf("允许覆盖 %d 个已有非空读数并记录覆盖审计历史", len(draft.OverwriteConflicts)))
+					ovSig := a.pool().Bool("imp-ov:"+relPath, &draft.AllowOverwriteExisting)
+					components.Checkbox(ovSig, fmt.Sprintf("允许覆盖 %d 个已有非空读数并记录覆盖审计历史", len(draft.OverwriteConflicts)))
 				}
 
 				ui.Text("原文件将归档至 ./assets/ 并写入批次 SHA-256 与导入时间戳。").
 					Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 
-				if draft.ErrorMsg != "" {
-					kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerDanger, draft.ErrorMsg, "", nil)
-				}
+				errSig := a.pool().String("imp-err:"+relPath, &draft.ErrorMsg)
+				ui.Dynamic(func() {
+					if msg := errSig.Get(); msg != "" {
+						kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerDanger, msg, "", nil)
+					}
+				})
 
 				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
-					if components.Button("取消", components.ButtonGhost).Clicked() {
+					components.Button("取消", components.ButtonGhost).OnClick(func() {
 						a.setPlateImportDraft(nil)
+					})
+					if draft.DocChangedConcurrently {
+						components.Button("刷新文档状态", components.ButtonOutline).OnClick(func() {
+							if ldNow, lErr := a.docStore.Open(draft.RelPath); lErr == nil && ldNow != nil {
+								draft.PreviewDocHash = docSourceSHA256(ldNow.Source)
+								draft.Plates, draft.ExistingTables = collectDocPlatesAndTables(ldNow.Parsed)
+								draft.DocChangedConcurrently = false
+								draft.ErrorMsg = ""
+								errSig.Set("")
+								curDoc = ldNow.Parsed
+								refreshAnalysis()
+							}
+						})
 					}
-					if draft.DocChangedConcurrently && components.Button("刷新文档状态", components.ButtonOutline).Clicked() {
-						if ldNow, lErr := a.docStore.Open(draft.RelPath); lErr == nil && ldNow != nil {
-							draft.PreviewDocHash = docSourceSHA256(ldNow.Source)
-							draft.Plates, draft.ExistingTables = collectDocPlatesAndTables(ldNow.Parsed)
-							draft.DocChangedConcurrently = false
-							draft.ErrorMsg = ""
-							curDoc = ldNow.Parsed
-							refreshAnalysis()
+					ui.Dynamic(func() {
+						confirmLbl := "确认导入"
+						if errSig.Get() != "" {
+							confirmLbl = "重试导入"
 						}
-					}
-					confirmLbl := "确认导入"
-					if draft.ErrorMsg != "" {
-						confirmLbl = "重试导入"
-					}
-					if components.Button(confirmLbl, components.ButtonPrimary).Clicked() {
-						_, _ = a.commitPlateImportDraft(draft)
-					}
+						components.Button(confirmLbl, components.ButtonPrimary).OnClick(func() {
+							_, _ = a.commitPlateImportDraft(draft)
+						})
+					})
 				})
 			})
 		})
 	})
-	if !open {
+	if !draft.Open {
 		a.setPlateImportDraft(nil)
 	}
 }
@@ -5077,32 +5176,34 @@ func (a *app) renderPlanVsActualReviewView(
 					})
 					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						repBtn := components.Button("导出报告 ▾", components.ButtonSecondary)
-						components.MenuButton(repBtn, func(m *components.Menu) {
-							if m.Item("导出 Tidy CSV（全部数据表）…").Chosen() && ld.Parsed != nil {
-								if err := a.exportDocumentTidyCSV(tab.FilePath, ld.Parsed, ""); err != nil {
-									addPageToast("导出 Tidy CSV 失败："+err.Error(), components.ToastWarning)
-								}
-							}
-							if m.Item("导出 Word 报告 (.docx)…").Chosen() && ld.Parsed != nil {
-								if err := a.exportDocumentDocx(tab.FilePath, ld.Parsed); err != nil {
-									addPageToast("导出 Word 失败："+err.Error(), components.ToastWarning)
-								}
-							}
-							if m.Item("导出 PDF 执行单…").Chosen() && ld.Parsed != nil {
-								a.startDocumentPDFExport(docTitle, "", "", a.vault.Root, ld.Parsed)
+						repBtn.PopoverMenuButton(func(m *ui.Menu) {
+							if ld.Parsed != nil {
+								m.Item("导出 Tidy CSV（全部数据表）…").OnClick(func() {
+									if err := a.exportDocumentTidyCSV(tab.FilePath, ld.Parsed, ""); err != nil {
+										addPageToast("导出 Tidy CSV 失败："+err.Error(), "warning")
+									}
+								})
+								m.Item("导出 Word 报告 (.docx)…").OnClick(func() {
+									if err := a.exportDocumentDocx(tab.FilePath, ld.Parsed); err != nil {
+										addPageToast("导出 Word 失败："+err.Error(), "warning")
+									}
+								})
+								m.Item("导出 PDF 执行单…").OnClick(func() {
+									a.startDocumentPDFExport(docTitle, "", "", a.vault.Root, ld.Parsed)
+								})
 							}
 						})
 						if docStatus != "completed" {
-							if components.Button("✓ 标记实验完成", components.ButtonPrimary).Clicked() {
+							components.Button("✓ 标记实验完成", components.ButtonPrimary).OnClick(func() {
 								next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, "completed")
 								applyLiveSource(next)
-							}
+							})
 						} else {
-							components.Badge("已完成", components.BadgeOptions{Tone: components.BadgeSuccess})
-							if components.Button("重新打开执行", components.ButtonGhost).Clicked() {
+							components.Badge("已完成", components.BadgeSuccess)
+							components.Button("重新打开执行", components.ButtonGhost).OnClick(func() {
 								next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, "in_progress")
 								applyLiveSource(next)
-							}
+							})
 						}
 					})
 				})
@@ -5158,10 +5259,10 @@ func (a *app) renderPlanVsActualReviewView(
 							}
 							ui.Text(titleTxt).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 							if st.DeletedFromCurrent {
-								components.Badge("原计划已删除", components.BadgeOptions{Tone: components.BadgeWarning})
+								components.Badge("原计划已删除", components.BadgeWarning)
 							} else {
 								if st.AddedAfterFreeze {
-									components.Badge("执行中新增", components.BadgeOptions{Tone: components.BadgeNeutral})
+									components.Badge("执行中新增", components.BadgeNeutral)
 								}
 								stLbl := "待执行"
 								stTone := components.BadgeNeutral
@@ -5173,7 +5274,7 @@ func (a *app) renderPlanVsActualReviewView(
 								case asterdoc.StepSkipped:
 									stLbl, stTone = "已跳过", components.BadgeWarning
 								}
-								components.Badge(stLbl, components.BadgeOptions{Tone: stTone})
+								components.Badge(stLbl, stTone)
 							}
 						})
 

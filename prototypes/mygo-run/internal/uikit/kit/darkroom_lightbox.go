@@ -174,6 +174,8 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 					if isDbl {
 						lastTapAt = time.Time{}
 						suppressNextClick = true
+						st.ChromeHidden = false
+						chromeHiddenSig.Set(false)
 						if zoomSig.Peek() > 1.05 {
 							st.Zoom = lightboxMinZoom
 						} else {

@@ -16,13 +16,13 @@ go test -run TestSnap
 
 The snapshot is written to `docs/design/mygo-prototype.png`.
 
-It uses MyGo Native UI, the **Onevra** component library (`github.com/oneo-me/onevra/source`) for the window shell and every
-control, and the generated Rust Native Module. The module calls the shared `asterlab-app` library, which includes the
+It uses **MyGo v1.0** (`github.com/egoist/mygo`) and **AsterUI** (`github.com/LLLin000/asterui`) for the window shell and UI
+controls, and the generated Rust Native Module. The module calls the shared `asterlab-app` library, which includes the
 existing CLI command implementation over SQLite.
 
-What Onevra owns:
+What AsterUI / MyGo v1.0 own:
 
-- `shells/sidebar`: the window frame, floating header, custom caption buttons, and the resizable navigation column
+- `internal/shell` + `asterui`: the window frame, floating header, custom caption buttons, and the resizable navigation column
 - `components`: sidebar rows, segmented tabs, buttons, text boxes, badges, dialogs, split dividers, typography
 - `icons/lucide`: every icon
 

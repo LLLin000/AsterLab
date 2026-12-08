@@ -128,9 +128,10 @@ func noteTabToMode(tab int) int {
 // notebookPage offers three streamlined modes over stored Markdown + embedded AsterML blocks:
 // 编辑 (0), 阅读 (2), and 源码 (1), unified right-aligned left of 导出 PDF.
 func notebookPage(a *app) {
-	c := ui.Current()
-	t := c.Theme()
-	tokens := theme.GetTokens(t)
+	a.ensureNoteHost().Render(func() {
+		c := ui.Current()
+		t := c.Theme()
+		tokens := theme.GetTokens(t)
 	if a.snap.RunID == "" {
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Gap(float32(tokens.Spacing8))).Children(func() {
 			ui.Text("实验记录").Style(mygostyle.FontSize(float32(tokens.TextPage)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(mygostyle.Palette.Text))
@@ -466,7 +467,7 @@ func notebookPage(a *app) {
 			view.rightTabInitialized = true
 		}
 		projection := notebook.Build(a.snap)
-		width := c.Size().Get().Width
+		width := c.Size().Peek().Width
 		if width >= 1100 {
 			if view.splitPct <= 0 {
 				view.splitPct = 62
@@ -512,6 +513,7 @@ func notebookPage(a *app) {
 			return
 		}
 		a.notebookProse(t)
+	})
 	})
 }
 
@@ -1134,6 +1136,7 @@ func (a *app) autoSaveNotebook() {
 }
 
 func (a *app) saveNotebook() {
+	defer a.invalidateUI()
 	source := a.noteSource()
 	a.noteDraft = source
 	// Archived guard: Core locked the notes at sign/archive, so no save
@@ -1227,6 +1230,7 @@ func (a *app) markNotebookDirty() {
 	a.noteDirty = true
 	a.noteState = ""
 	a.noteErr = ""
+	a.invalidateUI()
 	a.persistNotebookDraft()
 }
 

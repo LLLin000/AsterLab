@@ -614,7 +614,15 @@ func (s *Shell) signalPool() *kit.SignalPool {
 
 func (s *Shell) withHost(fn func()) {
 	if c := ui.Current(); c != nil {
-		s.hostCtx = c
+		if s.hostCtx != c {
+			s.hostCtx = c
+			ui.Watch(c.SafeArea().Get, func(_, _ ui.Insets) {
+				s.Invalidate()
+			})
+			ui.Watch(c.Size().Get, func(_, _ ui.Size) {
+				s.Invalidate()
+			})
+		}
 	}
 	if s.hostActive {
 		fn()
@@ -645,14 +653,12 @@ func (s *Shell) splitRatioSignal(node *PaneNode) *ui.Signal[float32] {
 		s.splitRatios = map[string]*ui.Signal[float32]{}
 	}
 	sig, ok := s.splitRatios[node.ID]
-	if !ok {
+	if !ok || sig.Peek() != node.Ratio {
 		sig = ui.NewSignal(node.Ratio)
 		s.splitRatios[node.ID] = sig
 		ui.Effect(func() {
 			node.Ratio = sig.Get()
 		})
-	} else if sig.Peek() != node.Ratio {
-		sig.Set(node.Ratio)
 	}
 	return sig
 }
@@ -1411,7 +1417,7 @@ func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
 							style.NoShrink(true),
 							style.SnapAlign(style.Start),
 							style.Background(targetBg),
-							style.Hover(style.When(!active, style.Background(tok.Text.Alpha(0.05)))),
+							style.When(!active, style.Hover(style.Background(tok.Text.Alpha(0.05)))),
 							ui.Animate(&ui.Transition{Animation: theme.MotionInstant}),
 						}
 						if active && tok.LiquidGlass {
@@ -1467,6 +1473,43 @@ func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
 							selBtn.OnClick(func() {
 								s.SwitchTabInPane(pane.ID, tab.ID, true)
 								s.Invalidate()
+							})
+							kit.ContextMenu(selBtn, tok, func(m *kit.Menu) {
+								m.Item("关闭").Shortcut("Ctrl+W").Disabled(tab.Pinned || tab.Kind == TabHome).OnClick(func() {
+									s.CloseTabInPane(pane.ID, tab.ID)
+									s.Invalidate()
+								})
+								m.Item("关闭其他标签页").OnClick(func() {
+									s.CloseOtherTabs(pane.ID, tab.ID)
+									s.Invalidate()
+								})
+								m.Item("关闭右侧标签页").OnClick(func() {
+									s.CloseTabsToRight(pane.ID, tab.ID)
+									s.Invalidate()
+								})
+								m.Separator()
+								m.Item("向右分屏").Shortcut("Ctrl+\\").OnClick(func() {
+									cp := tab
+									cp.ID = ""
+									s.SplitPaneWithTab(pane.ID, cp, "right")
+									s.Invalidate()
+								})
+								m.Item("向下分屏").OnClick(func() {
+									cp := tab
+									cp.ID = ""
+									s.SplitPaneWithTab(pane.ID, cp, "down")
+									s.Invalidate()
+								})
+								if tab.Kind != TabHome {
+									pinLbl := "固定标签页"
+									if tab.Pinned {
+										pinLbl = "取消固定"
+									}
+									m.Item(pinLbl).OnClick(func() {
+										s.TogglePinTab(pane.ID, tab.ID)
+										s.Invalidate()
+									})
+								}
 							})
 							// Middle-mouse click closes non-pinned tab cleanly
 							if !tab.Pinned {
@@ -1730,7 +1773,7 @@ func (s *Shell) renderSplitView() {
 	root.Children(func() {
 		// Responsive sidebar clamping on narrow viewports (< 1100 DIP) so the center
 		// document editor always retains >= 460 DIP instead of clipping title/tables.
-		winW := c.Size().Get().Width
+		winW := c.Size().Peek().Width
 		leftW := float32(284)
 		rightW := float32(tok.Spacing48) * 6.2
 		if winW > 0 && winW < 1100 {
@@ -1944,7 +1987,7 @@ func (m *shellMenu) buildItem(it *shellMenuItem) {
 				style.Justify(style.Start), style.Align(style.Center),
 				style.Gap(float32(tok.Spacing12)),
 				style.Background(tok.Surface), style.TextColor(fg),
-				style.Pressed(style.When(!it.disabled, style.Background(tok.GhostActive))),
+				style.When(!it.disabled, style.Pressed(style.Background(tok.GhostActive))),
 			).
 			Role(ui.RoleMenuItem)
 		m.items = append(m.items, shellMenuRow{e: b, enabled: !it.disabled})
@@ -1974,7 +2017,7 @@ func (m *shellMenu) buildItem(it *shellMenuItem) {
 			style.Justify(style.Start), style.Align(style.Center),
 			style.Gap(float32(tok.Spacing8)), style.TextColor(tok.Text),
 			style.Background(style.Transparent),
-			style.Hover(style.When(!it.disabled, style.Background(tok.GhostHover))),
+			style.When(!it.disabled, style.Hover(style.Background(tok.GhostHover))),
 			style.Focused(style.Background(tok.GhostHover)),
 			ui.Animate(&ui.Transition{Animation: theme.MotionInstant}),
 		).
@@ -2050,7 +2093,7 @@ func (s *Shell) shellMenuButton(button ui.Element, build func(m *shellMenu)) {
 	tok := theme.GetTokens(c.Theme())
 	if isMobile {
 		rowH := float32(tok.Spacing48)
-		winH := c.Size().Get().Height
+		winH := c.Size().Peek().Height
 		if winH <= 0 {
 			winH = 800
 		}

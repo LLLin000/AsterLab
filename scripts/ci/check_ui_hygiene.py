@@ -48,7 +48,7 @@ LEGACY_MAX_BASELINE = {
     "Radius": 64,
 }
 
-LITERAL_COLOR_RE = re.compile(r"\bui\.(Hex|RGBA)\(")
+LITERAL_COLOR_RE = re.compile(r"\b(?:ui|s|style)\.(Hex|RGBA)\(")
 TINY_REM_RE = re.compile(r"\bt\.Rem\(\s*0?\.(?:[0-7]\d*|8[0-4])\s*\)")
 RAW_CTX_MENU_RE = re.compile(r"\bcomponents\.ContextMenu\(")
 LITERAL_FONT_RE = re.compile(r"\bFontSize\(\s*[0-9]")

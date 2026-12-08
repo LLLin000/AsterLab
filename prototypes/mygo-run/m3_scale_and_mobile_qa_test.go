@@ -403,6 +403,7 @@ func TestM3_MobileAndHighDPIVisualMatrix(t *testing.T) {
 			_, sh := newWiredFSMTestApp(t, vaultRoot)
 			sh.ForceMobilePreview = true
 			sh.MobileEditToolbar = true
+			sh.MobileKeyboardOpen = true
 			sh.OpenFileInPane(sh.ActivePaneID, "Proj/Alpha.asterml", "Alpha", shell.ModeEdit, false)
 
 			tt := newM3VisualTester(t, 390, 844, 1.0, dark, func() {
@@ -500,7 +501,7 @@ func TestM3_MobileAndHighDPIVisualMatrix(t *testing.T) {
 			})
 			settleM3Frames(tt, 600*time.Millisecond)
 			assertM3VisualFrame(t, tt, outDir, "05_mobile_footnote_sheet_"+themeName, 390, 844, 1.0,
-				[]string{"批注 1", "保存批注", "折叠", "删除"})
+				[]string{"批注 1", "保存批注", "取消", "删除批注"})
 		})
 
 		// 6. Desktop 1440x900 @ 1.25 and 1.5 DPI scale

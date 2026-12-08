@@ -184,7 +184,7 @@ func (s *Shell) rightDrawer() {
 								style.Radius(tok.InnerControlRadius(tok.Spacing4)),
 								style.Background(bg),
 								style.BorderWidth(borderW), style.BorderColor(borderCol),
-								style.Hover(style.When(!active, style.Background(tok.GhostHover))),
+								style.When(!active, style.Hover(style.Background(tok.GhostHover))),
 							).Label(ariaLabels[idx])
 						btn.Children(func() {
 							ui.Text(lbl).Style(
@@ -535,7 +535,7 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 							style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
 							style.Background(bg),
 							style.BorderWidth(borderW), style.BorderColor(borderCol),
-							style.Hover(style.When(!active, style.Background(tok.GhostHover))),
+							style.When(!active, style.Hover(style.Background(tok.GhostHover))),
 						).Label("大纲筛选：" + lbl)
 					pill.Children(func() {
 						ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fg), style.SingleLine(true))
@@ -579,7 +579,7 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 			style.Padding(float32(tok.Spacing4)*1.25, float32(tok.Spacing8), float32(tok.Spacing4)*1.25, leftPad),
 			style.Radius(float32(tok.ControlRadius)),
 			style.Background(bg),
-			style.Hover(style.When(!item.Active, style.Background(tok.Text.Alpha(0.045)))),
+			style.When(!item.Active, style.Hover(style.Background(tok.Text.Alpha(0.045)))),
 			ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade}),
 		).Label("跳至 " + item.Title)
 		theme.ApplyTactilePress(btn)
@@ -772,7 +772,7 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 						style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
 						style.Background(bg),
 						style.BorderWidth(borderW), style.BorderColor(borderCol),
-						style.Hover(style.When(!active, style.Background(tok.GhostHover))),
+						style.When(!active, style.Hover(style.Background(tok.GhostHover))),
 					).Label(lbl)
 				btn.Children(func() {
 					ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fg), style.SingleLine(true))
@@ -1220,7 +1220,7 @@ func (s *Shell) renderDrawerQuickCalc(tok theme.Tokens) {
 					style.Radius(tok.InnerControlRadius(tok.Spacing4)),
 					style.Background(bg),
 					style.BorderWidth(borderW), style.BorderColor(borderCol),
-					style.Hover(style.When(!active, style.Background(tok.GhostHover))),
+					style.When(!active, style.Hover(style.Background(tok.GhostHover))),
 				).Label(lbl)
 			btn.Children(func() {
 				ui.Text(lbl).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"))

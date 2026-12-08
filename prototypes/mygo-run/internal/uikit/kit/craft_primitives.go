@@ -291,12 +291,13 @@ func SlideConfirm(tok theme.Tokens, st *SlideConfirmState, opts SlideConfirmOpti
 		maxTravel = handleSz
 	}
 
-	dragSig := ui.NewSignal(st.DragOffset)
-	confirmedSig := ui.NewSignal(st.Confirmed)
+	initOffset := st.DragOffset
 	if st.Confirmed {
-		dragSig.Set(ui.Point{X: maxTravel})
+		initOffset = ui.Point{X: maxTravel}
 		st.Progress = 1
 	}
+	dragSig := ui.NewSignal(initOffset)
+	confirmedSig := ui.NewSignal(st.Confirmed)
 
 	track.Children(func() {
 		ui.Box().Key("slide-fill").

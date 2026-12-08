@@ -145,7 +145,7 @@ func TestQA4_VisualRegression_MultiThemeAndViewportMatrix(t *testing.T) {
 		sh.VaultSettingsOpen = false
 		a.tools.PantryDialogOpen = false
 		sh.TextScale = 0
-		sh.SyncThemeLook(nil)
+		sh.SyncThemeLook()
 		sh.SetRightDrawer(false, 0)
 	}
 
@@ -334,14 +334,14 @@ func TestQA4_VisualRegression_MultiThemeAndViewportMatrix(t *testing.T) {
 
 	// Verify Ctrl+= / Ctrl+- / Ctrl+0 unified zoom scaling changes TextScale cleanly.
 	resetOverlays()
-	sh.StepUIScale(nil, 0.15)
+	sh.StepUIScale(0.15)
 	if sh.TextScale < 1.14 || sh.TextScale > 1.16 {
 		t.Fatalf("expected StepUIScale(+0.15) from 1.0 -> 1.15, got %.2f", sh.TextScale)
 	}
-	sh.StepUIScale(nil, -0.35)
+	sh.StepUIScale(-0.35)
 	if sh.TextScale < 0.84 || sh.TextScale > 0.86 {
 		t.Fatalf("expected StepUIScale clamp to 0.85, got %.2f", sh.TextScale)
 	}
 	sh.TextScale = 0
-	sh.SyncThemeLook(nil)
+	sh.SyncThemeLook()
 }

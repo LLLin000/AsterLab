@@ -260,7 +260,7 @@ func (s *Shell) renderMobileGlobalSearchPage(tok theme.Tokens, _ []vault.SearchH
 	c := ui.Current()
 	ui.Overlay(func() {
 		t := c.Theme()
-		insets := c.SafeArea().Get()
+		insets := c.SafeArea().Peek()
 		topSafe, rightSafe, bottomSafe, leftSafe := insets.Top, insets.Right, insets.Bottom, insets.Left
 		s.renderMobileSwipeBackContainer("mb-gsearch-root", tok, func() {
 			s.GlobalSearchOpen = false

@@ -401,7 +401,7 @@ func (s *Shell) renderVaultLauncherDialog() {
 func (s *Shell) renderMobileVaultLauncherPage(tok theme.Tokens, openSig *ui.Signal[bool], nameSig, parentSig *ui.Signal[string], seedSig *ui.Signal[bool]) {
 	c := ui.Current()
 	t := c.Theme()
-	insets := c.SafeArea().Get()
+	insets := c.SafeArea().Peek()
 	topSafe, rightSafe, bottomSafe, leftSafe := insets.Top, insets.Right, insets.Bottom, insets.Left
 	isNativeMobileOS := runtime.GOOS == "ios" || runtime.GOOS == "android"
 	dismissLauncher := func() {

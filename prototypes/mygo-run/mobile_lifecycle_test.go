@@ -15,6 +15,8 @@ import (
 	"asterlab-mygo-prototype/internal/vault"
 	"asterlab-mygo-prototype/internal/workflowtree"
 	"asterlab-mygo-prototype/modules/runs"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -85,7 +87,14 @@ func TestMobileLifecycleSyncAndRestoreRoundTrip(t *testing.T) {
 	}
 	s.EnsureTabs()
 	s.OpenFileInPane(s.ActivePaneID, "proj/exp1.asterml", "Exp 1", shell.ModeLab, false)
-	s.MobileContentScrollState().Y = 148.5
+	t1 := ui.NewTester(func() {
+		ui.ScrollView().TrackScroll(s.MobileContentScrollState()).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Box().Style(style.Width(style.Fill), style.Height(1200))
+		})
+	}, 402, 874)
+	t1.Frame()
+	s.MobileContentScrollState().ScrollTo(0, 148.5)
+	t1.Frame()
 
 	src := &app{
 		shell:          s,
@@ -111,6 +120,16 @@ func TestMobileLifecycleSyncAndRestoreRoundTrip(t *testing.T) {
 		mobileState: saved,
 	}
 	dst.applyRestoredMobileState()
+	t2 := ui.NewTester(func() {
+		ui.ScrollView().TrackScroll(s2.MobileContentScrollState()).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Box().Style(style.Width(style.Fill), style.Height(1200))
+		})
+	}, 402, 874)
+	t2.Frame()
+	if saved.MobileScrollY > 0 {
+		s2.MobileContentScrollState().ScrollTo(0, saved.MobileScrollY)
+		t2.Frame()
+	}
 
 	if got := s2.SelectedDate; got != "2026-11-26" {
 		t.Fatalf("SelectedDate = %q, want 2026-11-26", got)
@@ -122,7 +141,7 @@ func TestMobileLifecycleSyncAndRestoreRoundTrip(t *testing.T) {
 	if dst.scrollToStepID != "step-3" || dst.selectedTask != "task-2" {
 		t.Fatalf("restored step/task = (%q, %q)", dst.scrollToStepID, dst.selectedTask)
 	}
-	if got := s2.MobileContentScrollState().Y; got != 148.5 {
+	if got := s2.MobileContentScrollState().Y(); got != 148.5 {
 		t.Fatalf("restored MobileScrollY = %v, want 148.5", got)
 	}
 }

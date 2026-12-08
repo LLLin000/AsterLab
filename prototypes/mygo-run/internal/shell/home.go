@@ -67,7 +67,7 @@ func (s *Shell) resolveHomeContentWidth(scrollEl ui.Element) float32 {
 	if bw := scrollEl.Bounds().W; bw > 0 {
 		return bw
 	}
-	winW := c.Size().Get().Width
+	winW := c.Size().Peek().Width
 	if winW <= 0 {
 		return 0
 	}
@@ -693,7 +693,7 @@ func (s *Shell) renderHomeWeekDateStrip(tok theme.Tokens, weekStart time.Time, t
 				style.Grow(1), style.MinWidth(0), style.Height(cellH),
 				style.Radius(innerRad), style.Align(style.Center), style.Justify(style.Center),
 				style.Background(style.Transparent),
-				style.Hover(style.When(!isSel, style.Background(tok.GhostHover))),
+				style.When(!isSel, style.Hover(style.Background(tok.GhostHover))),
 				ui.Animate(&ui.Transition{Animation: theme.MotionInstant}),
 			}
 			if !isSel && isToday {
