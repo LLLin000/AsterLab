@@ -83,9 +83,12 @@ func BuildCalcProjectionData(doc *Document, mod *Module, actuals *CalcActualCont
 	if hasRowsTable {
 		if res.Mode == "standard_curve" {
 			out.Structure = CalcStructureStandardCurve
-		} else {
-			out.Structure = CalcStructureFormulaTable
+			return out
 		}
+		if conserved, ok := tryBuildConservedSolutionFromRows(mod, res, out); ok {
+			return conserved
+		}
+		out.Structure = CalcStructureFormulaTable
 		return out
 	}
 
@@ -246,6 +249,128 @@ func BuildCalcProjectionData(doc *Document, mod *Module, actuals *CalcActualCont
 	}
 
 	return out
+}
+
+func tryBuildConservedSolutionFromRows(mod *Module, res CalcResult, base CalcProjectionData) (CalcProjectionData, bool) {
+	if res.Err != nil || mod == nil || mod.Data == nil {
+		return base, false
+	}
+	rawRows := mapSlice(mod.Data["rows"])
+	if len(rawRows) == 0 || len(rawRows) != len(res.Rows) {
+		return base, false
+	}
+
+	type volEntry struct {
+		row   CalcRow
+		volML float64
+	}
+	var (
+		hasTotal   bool
+		totalEntry volEntry
+		hasSolvent bool
+		solvEntry  volEntry
+		stocks     []volEntry
+	)
+
+	for i, rm := range rawRows {
+		r := res.Rows[i]
+		rowKind := strings.ToLower(strings.TrimSpace(textValue(rm, "kind")))
+		key := strings.ToLower(strings.TrimSpace(textValue(rm, "key")))
+		volML, isVol := volumeToML(r.Amount, r.Unit)
+		if !isVol {
+			if rowKind == "input" {
+				continue
+			}
+			return base, false
+		}
+		if volML < 0 {
+			return base, false
+		}
+
+		switch {
+		case isTotalVolumeRow(key, r.Label):
+			if hasTotal || volML <= 0 {
+				return base, false
+			}
+			hasTotal = true
+			totalEntry = volEntry{row: r, volML: volML}
+		case isSolventVolumeRow(key, r.Label):
+			if hasSolvent {
+				return base, false
+			}
+			hasSolvent = true
+			solvEntry = volEntry{row: r, volML: volML}
+		case rowKind == "input":
+			continue
+		default:
+			if volML <= 0 {
+				return base, false
+			}
+			stocks = append(stocks, volEntry{row: r, volML: volML})
+		}
+	}
+
+	if !hasTotal || !hasSolvent || len(stocks) == 0 || totalEntry.volML <= 0 {
+		return base, false
+	}
+
+	var stockSumML float64
+	for _, st := range stocks {
+		stockSumML += st.volML
+	}
+	tol := math.Max(1e-4, 1e-3*totalEntry.volML)
+	if math.Abs((solvEntry.volML+stockSumML)-totalEntry.volML) > tol {
+		return base, false
+	}
+
+	out := base
+	out.TargetVolumeML = round4(totalEntry.volML)
+	out.SolventVolumeML = round4(solvEntry.volML)
+	if len(stocks) == 1 {
+		out.Structure = CalcStructureDilution
+		out.StockVolumeML = round4(stocks[0].volML)
+	} else {
+		out.Structure = CalcStructureMultiComponent
+	}
+	for _, st := range stocks {
+		out.Components = append(out.Components, CalcComponentPart{
+			Label:    st.row.Label,
+			VolumeML: round4(st.volML),
+			Ratio:    round4(st.volML / totalEntry.volML),
+			Unit:     st.row.Unit,
+			Note:     st.row.Note,
+		})
+	}
+	out.Components = append(out.Components, CalcComponentPart{
+		Label:    solvEntry.row.Label,
+		VolumeML: round4(solvEntry.volML),
+		Ratio:    round4(solvEntry.volML / totalEntry.volML),
+		Unit:     solvEntry.row.Unit,
+		Note:     solvEntry.row.Note,
+	})
+	return out, true
+}
+
+func isTotalVolumeRow(key, label string) bool {
+	switch key {
+	case "v_tot", "v_total", "total_vol", "v2", "v_2", "final_volume":
+		return true
+	}
+	return strings.Contains(label, "总体积") ||
+		strings.Contains(label, "终体积") ||
+		strings.Contains(label, "目标总体积") ||
+		strings.Contains(label, "总需求")
+}
+
+func isSolventVolumeRow(key, label string) bool {
+	switch key {
+	case "solvent", "v_solvent", "diluent", "v_diluent", "v_solv", "v_buf", "v_buffer", "v_h2o", "v_water", "v_medium":
+		return true
+	}
+	return strings.Contains(label, "稀释液") ||
+		strings.Contains(label, "溶剂") ||
+		strings.Contains(label, "补液") ||
+		strings.Contains(label, "补足")
 }
 
 func volumeToML(val float64, unit string) (float64, bool) {

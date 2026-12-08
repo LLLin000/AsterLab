@@ -271,3 +271,218 @@ rows:
 		t.Errorf("total_vol = %v, want 660", got.Rows[2].Amount)
 	}
 }
+
+func TestBuildCalcProjectionData_BiofilmStoichiometryAndConservation(t *testing.T) {
+	t.Run("heterogeneous_biofilm_group_table_never_sums_to_4_3848", func(t *testing.T) {
+		src := `---
+asterml: "2.1"
+title: Biofilm Stoichiometry
+---
+
+` + "```asterlab" + `
+kind: calculator
+id: calc-dil
+schema: 1
+title: 各组工作液配方
+mode: formula
+rows:
+  - key: vol_hama
+    label: 空白凝胶浸提液
+    value: 4.32
+    unit: mL
+  - key: vol_van
+    label: Van 20 µg/mL 母液
+    value: 21.6
+    unit: µL
+  - key: vol_lys
+    label: Lys 50 µg/mL 母液
+    value: 43.2
+    unit: µL
+` + "```" + `
+`
+		doc, err := Parse(src)
+		if err != nil {
+			t.Fatalf("Parse error: %v", err)
+		}
+		mod := findModuleByID(doc, "calc-dil")
+		if mod == nil {
+			t.Fatal("module calc-dil not found")
+		}
+		got := BuildCalcProjectionData(doc, mod, nil)
+		if got.Err != nil {
+			t.Fatalf("BuildCalcProjectionData error: %v", got.Err)
+		}
+		if got.Structure != CalcStructureFormulaTable {
+			t.Fatalf("Structure = %q, want %q", got.Structure, CalcStructureFormulaTable)
+		}
+		if got.TargetVolumeML != 0 {
+			t.Fatalf("TargetVolumeML = %v, want 0 for heterogeneous formula table (must never sum to 4.3848 mL)", got.TargetVolumeML)
+		}
+		if len(got.Components) != 0 {
+			t.Fatalf("expected no merged Components for heterogeneous formula table, got %+v", got.Components)
+		}
+		if len(got.Rows) != 3 {
+			t.Fatalf("len(Rows) = %d, want 3", len(got.Rows))
+		}
+		if !almostEq(got.Rows[0].Amount, 4.32) || !almostEq(got.Rows[1].Amount, 21.6) || !almostEq(got.Rows[2].Amount, 43.2) {
+			t.Errorf("unexpected rows = %+v", got.Rows)
+		}
+	})
+
+	t.Run("biofilm_formula_total_and_aliquots_stay_formula_table", func(t *testing.T) {
+		src := `---
+asterml: "2.1"
+title: Biofilm Treat Calculator
+---
+
+` + "```asterlab" + `
+kind: param_table
+id: pt-biofilm
+schema: 1
+rows:
+  - {key: treat_vol, label: 单皿体积, value: 1, unit: mL}
+` + "```" + `
+
+` + "```asterlab" + `
+kind: calculator
+id: calc-biofilm-treat
+schema: 1
+title: 处理液换算
+mode: formula
+rows:
+  - {key: N_dish, kind: input, label: 复皿数, value: 3, unit: "1"}
+  - {key: V_dish, kind: input, label: 单皿体积, value: "@param.treat_vol", unit: mL}
+  - {key: N_well, kind: input, label: 复孔数, value: 6, unit: "1"}
+  - {key: V_well, kind: input, label: 单孔体积, value: 0.1, unit: mL}
+  - {key: r, kind: input, label: 余量, value: 0.2, unit: "1"}
+  - {key: C_v0, kind: input, label: Van 母液, value: 10000, unit: ug/mL}
+  - {key: C_v, kind: input, label: Van 目标, value: 50, unit: ug/mL}
+  - {key: C_l0, kind: input, label: Lys 母液, value: 100, unit: mg/mL}
+  - {key: C_l, kind: input, label: Lys 目标, value: 1.0, unit: mg/mL}
+  - {key: V_tot, kind: formula, label: 总需求, formula: '(N_{dish} \times V_{dish} + N_{well} \times V_{well}) \times (1 + r)', unit: mL}
+  - {key: V_van, kind: formula, label: Van 取液, formula: 'C_{v} \times (N_{dish} \times V_{dish} + N_{well} \times V_{well}) \times (1 + r) \times 1000 / C_{v0}', unit: uL}
+  - {key: V_lys, kind: formula, label: Lys 取液, formula: 'C_{l} \times (N_{dish} \times V_{dish} + N_{well} \times V_{well}) \times (1 + r) \times 1000 / C_{l0}', unit: uL}
+` + "```" + `
+`
+		doc, err := Parse(src)
+		if err != nil {
+			t.Fatalf("Parse error: %v", err)
+		}
+		mod := findModuleByID(doc, "calc-biofilm-treat")
+		if mod == nil {
+			t.Fatal("module calc-biofilm-treat not found")
+		}
+		got := BuildCalcProjectionData(doc, mod, nil)
+		if got.Err != nil {
+			t.Fatalf("BuildCalcProjectionData error: %v", got.Err)
+		}
+		if got.Structure != CalcStructureFormulaTable {
+			t.Fatalf("Structure = %q, want %q", got.Structure, CalcStructureFormulaTable)
+		}
+		if got.TargetVolumeML != 0 {
+			t.Fatalf("TargetVolumeML = %v, want 0 (must not sum V_tot + stocks)", got.TargetVolumeML)
+		}
+		n := len(got.Rows)
+		if n < 3 {
+			t.Fatalf("expected at least 3 rows, got %d", n)
+		}
+		if !almostEq(got.Rows[n-3].Amount, 4.32) || !almostEq(got.Rows[n-2].Amount, 21.6) || !almostEq(got.Rows[n-1].Amount, 43.2) {
+			t.Errorf("got last 3 rows = %+v, want (4.32 mL, 21.6 uL, 43.2 uL)", got.Rows[n-3:])
+		}
+	})
+
+	t.Run("conserved_single_working_solution_conserves_4_32_mL", func(t *testing.T) {
+		src := `---
+asterml: "2.1"
+title: Biofilm Conserved VL Mix
+---
+
+` + "```asterlab" + `
+kind: calculator
+id: calc-vl-conserved
+schema: 1
+title: VL 组工作液混配 (4.32 mL 总体系)
+mode: formula
+rows:
+  - {key: V_tot, kind: formula, label: 目标总体积, formula: '(3 * 1.0 + 6 * 0.1) * 1.2', unit: mL}
+  - {key: V_van, kind: formula, label: Van 母液, formula: '50 * V_tot * 1000 / 10000', unit: uL}
+  - {key: V_lys, kind: formula, label: Lys 母液, formula: '1.0 * V_tot * 1000 / 100', unit: uL}
+  - {key: V_solvent, kind: formula, label: 空白凝胶浸提液稀释液, formula: 'V_tot - V_van / 1000 - V_lys / 1000', unit: mL}
+` + "```" + `
+`
+		doc, err := Parse(src)
+		if err != nil {
+			t.Fatalf("Parse error: %v", err)
+		}
+		mod := findModuleByID(doc, "calc-vl-conserved")
+		if mod == nil {
+			t.Fatal("module calc-vl-conserved not found")
+		}
+		got := BuildCalcProjectionData(doc, mod, nil)
+		if got.Err != nil {
+			t.Fatalf("BuildCalcProjectionData error: %v", got.Err)
+		}
+		if got.Structure != CalcStructureMultiComponent {
+			t.Fatalf("Structure = %q, want %q", got.Structure, CalcStructureMultiComponent)
+		}
+		if !almostEq(got.TargetVolumeML, 4.32) {
+			t.Fatalf("TargetVolumeML = %v, want 4.32", got.TargetVolumeML)
+		}
+		if !almostEq(got.SolventVolumeML, 4.2552) {
+			t.Fatalf("SolventVolumeML = %v, want 4.2552", got.SolventVolumeML)
+		}
+		if len(got.Components) != 3 {
+			t.Fatalf("len(Components) = %d, want 3", len(got.Components))
+		}
+		var sumML, sumRatio float64
+		for _, c := range got.Components {
+			sumML += c.VolumeML
+			sumRatio += c.Ratio
+		}
+		if !almostEq(sumML, 4.32) {
+			t.Errorf("volume conservation violated: sum(Components.VolumeML) = %v, want 4.32", sumML)
+		}
+		if !almostEq(sumRatio, 1.0) {
+			t.Errorf("ratio conservation violated: sum(Components.Ratio) = %v, want 1.0", sumRatio)
+		}
+	})
+
+	t.Run("non_conserved_4_3848_mL_mix_rejected_to_formula_table", func(t *testing.T) {
+		src := `---
+asterml: "2.1"
+title: Non-conserved Sum Rejected
+---
+
+` + "```asterlab" + `
+kind: calculator
+id: calc-unconserved
+schema: 1
+title: 非守恒校验
+mode: formula
+rows:
+  - {key: V_tot, label: 目标总体积, value: 4.32, unit: mL}
+  - {key: V_van, label: Van 母液, value: 21.6, unit: uL}
+  - {key: V_lys, label: Lys 母液, value: 43.2, unit: uL}
+  - {key: V_solvent, label: 稀释液, value: 4.32, unit: mL}
+` + "```" + `
+`
+		doc, err := Parse(src)
+		if err != nil {
+			t.Fatalf("Parse error: %v", err)
+		}
+		mod := findModuleByID(doc, "calc-unconserved")
+		if mod == nil {
+			t.Fatal("module calc-unconserved not found")
+		}
+		got := BuildCalcProjectionData(doc, mod, nil)
+		if got.Err != nil {
+			t.Fatalf("BuildCalcProjectionData error: %v", got.Err)
+		}
+		if got.Structure != CalcStructureFormulaTable {
+			t.Fatalf("non-conserved mix must stay CalcStructureFormulaTable, got %q", got.Structure)
+		}
+		if got.TargetVolumeML != 0 {
+			t.Fatalf("non-conserved mix TargetVolumeML = %v, want 0", got.TargetVolumeML)
+		}
+	})
+}

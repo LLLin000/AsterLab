@@ -50,22 +50,27 @@ type SciUnit struct {
 // aggregating its k technical replicate wells (plateID:wellID) so biological sample size n is never
 // conflated with technical well count n*k.
 type BiologicalUnit struct {
-	ID          string
-	GroupID     string
-	GroupName   string
-	BioRepIndex int
-	SampleIDs   []string
-	TechWells   []string
+	ID                           string
+	GroupID                      string
+	GroupName                    string
+	BioRepIndex                  int
+	SampleIDs                    []string
+	TechWells                    []string
+	ExperimentalUnitIndependence string // "confirmed" | "inferred" | "unknown"
+	IndependentN                 int
+	UnitStatus                   string
 }
 
 // SciGroup represents one experimental group node from group_table@1.
 type SciGroup struct {
-	ID         string
-	Name       string
-	Role       string
-	Condition  string
-	Repeats    int
-	ByteOffset int
+	ID               string
+	Name             string
+	Role             string
+	Condition        string
+	Repeats          int
+	IndependentN     int
+	TechnicalRepeats int
+	ByteOffset       int
 }
 
 // SciReagent captures upstream quantitative reagent facts extracted from calculators/params
@@ -119,19 +124,22 @@ type SciModuleNode struct {
 //   - Deterministic structural zone gating (blocking headings/metadata/materials/review from NL popups)
 //   - Dynamic upstream context inheritance (reagents, plate, anchors, enclosing step, previous line)
 type SciGraph struct {
-	SourceHash      string
-	Source          string
-	Containers      []SciContainer
-	Groups          []SciGroup
-	Units           []SciUnit
-	BiologicalUnits []BiologicalUnit
-	UnitByPlateWell map[string]SciUnit // key: plateID + ":" + strings.ToUpper(wellID)
-	Reagents        []SciReagent
-	Anchors         []SciAnchor
-	CalcOutputs     []SciCalcOutput
-	Modules         []SciModuleNode
-	Outline         []*OutlineNode
-	Steps           *StepTree
+	SourceHash                   string
+	Source                       string
+	Containers                   []SciContainer
+	Groups                       []SciGroup
+	Units                        []SciUnit
+	BiologicalUnits              []BiologicalUnit
+	UnitByPlateWell              map[string]SciUnit // key: plateID + ":" + strings.ToUpper(wellID)
+	Reagents                     []SciReagent
+	Anchors                      []SciAnchor
+	CalcOutputs                  []SciCalcOutput
+	Modules                      []SciModuleNode
+	Outline                      []*OutlineNode
+	Steps                        *StepTree
+	ExperimentalUnitIndependence string // "confirmed" | "inferred" | "unknown"
+	IndependentN                 int
+	UnitStatus                   string
 }
 
 // NLZone classifies a line's structural role in the AsterML document.
@@ -412,12 +420,14 @@ func compileSciGraph(doc *Document, hash string) *SciGraph {
 					repeats = indN
 				}
 				g.Groups = append(g.Groups, SciGroup{
-					ID:         textValue(rm, "id"),
-					Name:       textValue(rm, "name"),
-					Role:       textValue(rm, "role"),
-					Condition:  textValue(rm, "condition"),
-					Repeats:    repeats,
-					ByteOffset: m.Start,
+					ID:               textValue(rm, "id"),
+					Name:             textValue(rm, "name"),
+					Role:             textValue(rm, "role"),
+					Condition:        textValue(rm, "condition"),
+					Repeats:          repeats,
+					IndependentN:     indN,
+					TechnicalRepeats: techR,
+					ByteOffset:       m.Start,
 				})
 			}
 		case "calculator":
@@ -450,19 +460,126 @@ func compileSciGraph(doc *Document, hash string) *SciGraph {
 	}
 
 	// 2b. Build unified experimental units table (SciUnit) linking every plate well to group/role/rep/excluded
-	populateSciUnits(g)
+	populateSciUnitsWithMeta(g, collectUnitDesignMeta(doc))
 
 	// 3. Evaluate upstream calculator outputs in document order for reactive `@calc.<id>.<key>` chaining
 	populateCalcOutputsDAG(doc, g)
 	return g
 }
 
+type unitDesignMeta struct {
+	ExperimentalUnit string
+	Randomization    string
+	GroupIndepN      map[string]int
+	GroupTechRep     map[string]int
+	PlateBioReps     map[string]map[string]int
+}
+
+func collectUnitDesignMeta(doc *Document) unitDesignMeta {
+	meta := unitDesignMeta{
+		GroupIndepN:  map[string]int{},
+		GroupTechRep: map[string]int{},
+		PlateBioReps: map[string]map[string]int{},
+	}
+	if doc == nil {
+		return meta
+	}
+	flat, _ := flattenModules(doc.Modules)
+	for _, m := range flat {
+		switch m.Kind {
+		case "experiment":
+			if meta.ExperimentalUnit == "" {
+				meta.ExperimentalUnit = strings.TrimSpace(textValue(m.Data, "experimental_unit"))
+			}
+			if meta.Randomization == "" {
+				meta.Randomization = strings.TrimSpace(textValue(m.Data, "randomization"))
+			}
+		case "group":
+			gid := textValue(m.Data, "id")
+			if gid != "" {
+				if indN := int(numOrZero(m.Data["independent_n"])); indN > 0 {
+					meta.GroupIndepN[gid] = indN
+				}
+				if techR := int(numOrZero(m.Data["technical_repeats"])); techR > 0 {
+					meta.GroupTechRep[gid] = techR
+				}
+			}
+		case "group_table":
+			for _, rm := range mapSlice(m.Data["rows"]) {
+				gid := textValue(rm, "id")
+				if gid == "" {
+					continue
+				}
+				if indN := int(numOrZero(rm["independent_n"])); indN > 0 {
+					meta.GroupIndepN[gid] = indN
+				}
+				if techR := int(numOrZero(rm["technical_repeats"])); techR > 0 {
+					meta.GroupTechRep[gid] = techR
+				}
+			}
+		case "plate":
+			if m.ID == "" {
+				continue
+			}
+			brMap := map[string]int{}
+			if rawBR, ok := m.Data["bio_replicates"].(map[string]any); ok {
+				for w, bv := range rawBR {
+					if uw := strings.ToUpper(strings.TrimSpace(w)); uw != "" {
+						if n := int(numOrZero(bv)); n > 0 {
+							brMap[uw] = n
+						}
+					}
+				}
+			}
+			if layersMap, ok := m.Data["layers"].(map[string]any); ok {
+				if brLayer, ok := layersMap["bio_replicate"].(map[string]any); ok {
+					for w, bv := range brLayer {
+						if uw := strings.ToUpper(strings.TrimSpace(w)); uw != "" {
+							if n := int(numOrZero(bv)); n > 0 {
+								brMap[uw] = n
+							}
+						}
+					}
+				}
+			}
+			if len(brMap) > 0 {
+				meta.PlateBioReps[m.ID] = brMap
+			}
+		}
+	}
+	return meta
+}
+
+func isSubOrganismalSliceUnit(expUnit string) bool {
+	low := strings.ToLower(strings.TrimSpace(expUnit))
+	if low == "" {
+		return false
+	}
+	for _, cue := range []string{"slice", "section", "fov", "field", "切片", "视野"} {
+		if strings.Contains(low, cue) {
+			return true
+		}
+	}
+	return false
+}
+
 func populateSciUnits(g *SciGraph) {
+	populateSciUnitsWithMeta(g, unitDesignMeta{
+		GroupIndepN:  map[string]int{},
+		GroupTechRep: map[string]int{},
+		PlateBioReps: map[string]map[string]int{},
+	})
+}
+
+func populateSciUnitsWithMeta(g *SciGraph, meta unitDesignMeta) {
 	if g == nil {
 		return
 	}
 	g.Units = nil
 	g.BiologicalUnits = nil
+	g.ExperimentalUnitIndependence = ""
+	g.IndependentN = 0
+	g.UnitStatus = ""
 	if g.UnitByPlateWell == nil {
 		g.UnitByPlateWell = map[string]SciUnit{}
 	} else {
@@ -471,7 +588,12 @@ func populateSciUnits(g *SciGraph) {
 
 	groupNames := map[string]string{}
 	groupRoles := map[string]string{}
-	groupRepeats := map[string]int{}
+	groupIndepN := map[string]int{}
+	for gid, indN := range meta.GroupIndepN {
+		if indN > 0 {
+			groupIndepN[gid] = indN
+		}
+	}
 	var groupOrder []string
 	seenGroup := map[string]bool{}
 	for _, grp := range g.Groups {
@@ -484,14 +606,18 @@ func populateSciUnits(g *SciGraph) {
 		}
 		groupNames[grp.ID] = firstNonEmpty(grp.Name, grp.ID)
 		groupRoles[grp.ID] = grp.Role
-		if grp.Repeats > 0 {
-			groupRepeats[grp.ID] = grp.Repeats
+		if grp.IndependentN > 0 {
+			groupIndepN[grp.ID] = grp.IndependentN
 		}
 	}
 
 	activeUnitIdxByGroup := map[string][]int{}
+	groupedWellByPlate := map[string]map[string]bool{}
 	var extraGroupIDs []string
 	for _, c := range g.Containers {
+		if groupedWellByPlate[c.ID] == nil {
+			groupedWellByPlate[c.ID] = map[string]bool{}
+		}
 		cGroupOrder := make([]string, 0, len(c.GroupWells))
 		seenInC := map[string]bool{}
 		for _, gid := range groupOrder {
@@ -525,6 +651,7 @@ func populateSciUnits(g *SciGraph) {
 				if uw == "" {
 					continue
 				}
+				groupedWellByPlate[c.ID][uw] = true
 				isBlank := c.BlankSet != nil && c.BlankSet[uw]
 				isExcl := c.ExcludedSet != nil && c.ExcludedSet[uw]
 				role := gRole
@@ -558,10 +685,14 @@ func populateSciUnits(g *SciGraph) {
 	sort.Strings(extraGroupIDs)
 	allGroupOrder := append(append([]string(nil), groupOrder...), extraGroupIDs...)
 
+	hasExpUnit := meta.ExperimentalUnit != ""
+	hasRand := meta.Randomization != ""
+	hasSliceUnit := isSubOrganismalSliceUnit(meta.ExperimentalUnit)
+
 	for _, gid := range allGroupOrder {
 		unitIdxs := activeUnitIdxByGroup[gid]
-		n := groupRepeats[gid]
-		if len(unitIdxs) == 0 && n <= 0 {
+		indN := groupIndepN[gid]
+		if len(unitIdxs) == 0 && indN <= 0 {
 			continue
 		}
 		gName := firstNonEmpty(groupNames[gid], gid)
@@ -581,70 +712,260 @@ func populateSciUnits(g *SciGraph) {
 			bySample[sid] = append(bySample[sid], idx)
 		}
 
-		if allHaveSample && (n <= 0 || len(distinctSamples) == n) {
-			for bIdx, sid := range distinctSamples {
-				bioID := fmt.Sprintf("%s:bio-%d", gid, bIdx+1)
-				techIdxs := bySample[sid]
-				techWells := make([]string, 0, len(techIdxs))
-				for tIdx, uIdx := range techIdxs {
+		var distinctBioReps []int
+		byBioRep := map[int][]int{}
+		allHaveBioRep := len(unitIdxs) > 0
+		for _, idx := range unitIdxs {
+			u := g.Units[idx]
+			br := meta.PlateBioReps[u.PlateID][u.WellID]
+			if br <= 0 {
+				allHaveBioRep = false
+				break
+			}
+			if _, ok := byBioRep[br]; !ok {
+				distinctBioReps = append(distinctBioReps, br)
+			}
+			byBioRep[br] = append(byBioRep[br], idx)
+		}
+		sort.Ints(distinctBioReps)
+
+		// Detect pseudoreplication conflict: every well has an explicit sample ID,
+		// yet fewer distinct samples exist than declared independent_n (e.g. multiple
+		// slices from the same subject counted as separate n) without bio_replicates.
+		sampleConflict := allHaveSample && indN > 0 && len(distinctSamples) < indN && !(allHaveBioRep && len(distinctBioReps) == indN)
+
+		if indN > 0 && !sampleConflict {
+			indepStatus := "inferred"
+			if hasExpUnit || hasRand || (allHaveBioRep && len(distinctBioReps) == indN) {
+				indepStatus = "confirmed"
+			}
+
+			if allHaveSample && len(distinctSamples) == indN {
+				for bIdx, sid := range distinctSamples {
+					bioID := fmt.Sprintf("%s:bio-%d", gid, bIdx+1)
+					techIdxs := bySample[sid]
+					techWells := make([]string, 0, len(techIdxs))
+					for tIdx, uIdx := range techIdxs {
+						g.Units[uIdx].BiologicalUnitID = bioID
+						g.Units[uIdx].TechRepIndex = tIdx + 1
+						g.UnitByPlateWell[g.Units[uIdx].PlateID+":"+g.Units[uIdx].WellID] = g.Units[uIdx]
+						techWells = append(techWells, g.Units[uIdx].PlateID+":"+g.Units[uIdx].WellID)
+					}
+					g.BiologicalUnits = append(g.BiologicalUnits, BiologicalUnit{
+						ID:                           bioID,
+						GroupID:                      gid,
+						GroupName:                    gName,
+						BioRepIndex:                  bIdx + 1,
+						SampleIDs:                    []string{sid},
+						TechWells:                    techWells,
+						ExperimentalUnitIndependence: indepStatus,
+						IndependentN:                 indN,
+						UnitStatus:                   indepStatus,
+					})
+				}
+				continue
+			}
+
+			if allHaveBioRep && len(distinctBioReps) == indN {
+				for bIdx, br := range distinctBioReps {
+					bioID := fmt.Sprintf("%s:bio-%d", gid, bIdx+1)
+					techIdxs := byBioRep[br]
+					techWells := make([]string, 0, len(techIdxs))
+					var sampleIDs []string
+					seenS := map[string]bool{}
+					for tIdx, uIdx := range techIdxs {
+						g.Units[uIdx].BiologicalUnitID = bioID
+						g.Units[uIdx].TechRepIndex = tIdx + 1
+						g.UnitByPlateWell[g.Units[uIdx].PlateID+":"+g.Units[uIdx].WellID] = g.Units[uIdx]
+						techWells = append(techWells, g.Units[uIdx].PlateID+":"+g.Units[uIdx].WellID)
+						if sid := strings.TrimSpace(g.Units[uIdx].SampleID); sid != "" && !seenS[sid] {
+							seenS[sid] = true
+							sampleIDs = append(sampleIDs, sid)
+						}
+					}
+					g.BiologicalUnits = append(g.BiologicalUnits, BiologicalUnit{
+						ID:                           bioID,
+						GroupID:                      gid,
+						GroupName:                    gName,
+						BioRepIndex:                  bIdx + 1,
+						SampleIDs:                    sampleIDs,
+						TechWells:                    techWells,
+						ExperimentalUnitIndependence: indepStatus,
+						IndependentN:                 indN,
+						UnitStatus:                   indepStatus,
+					})
+				}
+				continue
+			}
+
+			W := len(unitIdxs)
+			base := W / indN
+			rem := W % indN
+			pos := 0
+			for b := 0; b < indN; b++ {
+				count := base
+				if b < rem {
+					count++
+				}
+				bioID := fmt.Sprintf("%s:bio-%d", gid, b+1)
+				var techWells []string
+				var sampleIDs []string
+				seenSample := map[string]bool{}
+				for t := 0; t < count && pos < W; t++ {
+					uIdx := unitIdxs[pos]
+					pos++
 					g.Units[uIdx].BiologicalUnitID = bioID
-					g.Units[uIdx].TechRepIndex = tIdx + 1
+					g.Units[uIdx].TechRepIndex = t + 1
 					g.UnitByPlateWell[g.Units[uIdx].PlateID+":"+g.Units[uIdx].WellID] = g.Units[uIdx]
 					techWells = append(techWells, g.Units[uIdx].PlateID+":"+g.Units[uIdx].WellID)
+					if sid := strings.TrimSpace(g.Units[uIdx].SampleID); sid != "" && !seenSample[sid] {
+						seenSample[sid] = true
+						sampleIDs = append(sampleIDs, sid)
+					}
 				}
 				g.BiologicalUnits = append(g.BiologicalUnits, BiologicalUnit{
-					ID:          bioID,
-					GroupID:     gid,
-					GroupName:   gName,
-					BioRepIndex: bIdx + 1,
-					SampleIDs:   []string{sid},
-					TechWells:   techWells,
+					ID:                           bioID,
+					GroupID:                      gid,
+					GroupName:                    gName,
+					BioRepIndex:                  b + 1,
+					SampleIDs:                    sampleIDs,
+					TechWells:                    techWells,
+					ExperimentalUnitIndependence: indepStatus,
+					IndependentN:                 indN,
+					UnitStatus:                   indepStatus,
 				})
 			}
 			continue
 		}
 
-		if n <= 0 {
-			n = 1
-		}
-		W := len(unitIdxs)
-		base := 0
-		rem := 0
-		if n > 0 {
-			base = W / n
-			rem = W % n
-		}
-		pos := 0
-		for b := 0; b < n; b++ {
-			count := base
-			if b < rem {
-				count++
+		// Explicit bio_replicates mapping + randomization/experimental_unit without explicit independent_n
+		if indN <= 0 && allHaveBioRep && (hasExpUnit || hasRand) && !hasSliceUnit {
+			inferredN := len(distinctBioReps)
+			for bIdx, br := range distinctBioReps {
+				bioID := fmt.Sprintf("%s:bio-%d", gid, bIdx+1)
+				techIdxs := byBioRep[br]
+				techWells := make([]string, 0, len(techIdxs))
+				var sampleIDs []string
+				seenS := map[string]bool{}
+				for tIdx, uIdx := range techIdxs {
+					g.Units[uIdx].BiologicalUnitID = bioID
+					g.Units[uIdx].TechRepIndex = tIdx + 1
+					g.UnitByPlateWell[g.Units[uIdx].PlateID+":"+g.Units[uIdx].WellID] = g.Units[uIdx]
+					techWells = append(techWells, g.Units[uIdx].PlateID+":"+g.Units[uIdx].WellID)
+					if sid := strings.TrimSpace(g.Units[uIdx].SampleID); sid != "" && !seenS[sid] {
+						seenS[sid] = true
+						sampleIDs = append(sampleIDs, sid)
+					}
+				}
+				g.BiologicalUnits = append(g.BiologicalUnits, BiologicalUnit{
+					ID:                           bioID,
+					GroupID:                      gid,
+					GroupName:                    gName,
+					BioRepIndex:                  bIdx + 1,
+					SampleIDs:                    sampleIDs,
+					TechWells:                    techWells,
+					ExperimentalUnitIndependence: "inferred",
+					IndependentN:                 inferredN,
+					UnitStatus:                   "inferred",
+				})
 			}
-			bioID := fmt.Sprintf("%s:bio-%d", gid, b+1)
+			continue
+		}
+
+		// Ambiguous / unconfirmed independence: NEVER equate well/slice/technical count to independent n.
+		var techWells []string
+		var sampleIDs []string
+		seenSample := map[string]bool{}
+		for _, uIdx := range unitIdxs {
+			u := g.Units[uIdx]
+			techWells = append(techWells, u.PlateID+":"+u.WellID)
+			if sid := strings.TrimSpace(u.SampleID); sid != "" && !seenSample[sid] {
+				seenSample[sid] = true
+				sampleIDs = append(sampleIDs, sid)
+			}
+		}
+		g.BiologicalUnits = append(g.BiologicalUnits, BiologicalUnit{
+			ID:                           fmt.Sprintf("%s:unknown", gid),
+			GroupID:                      gid,
+			GroupName:                    gName,
+			BioRepIndex:                  0,
+			SampleIDs:                    sampleIDs,
+			TechWells:                    techWells,
+			ExperimentalUnitIndependence: "unknown",
+			IndependentN:                 0,
+			UnitStatus:                   "unknown",
+		})
+	}
+
+	// Detect unassigned physical samples in containers (e.g. multiple samples/slices without group assignment).
+	hasUnassigned := false
+	for _, c := range g.Containers {
+		grouped := groupedWellByPlate[c.ID]
+		var unassignedWells []string
+		for w := range c.SampleByWell {
+			uw := strings.ToUpper(strings.TrimSpace(w))
+			if uw == "" || grouped[uw] || c.BlankSet[uw] || c.ExcludedSet[uw] {
+				continue
+			}
+			unassignedWells = append(unassignedWells, uw)
+		}
+		if len(unassignedWells) > 0 {
+			hasUnassigned = true
+			sort.Strings(unassignedWells)
 			var techWells []string
 			var sampleIDs []string
-			seenSample := map[string]bool{}
-			for t := 0; t < count && pos < W; t++ {
-				uIdx := unitIdxs[pos]
-				pos++
-				g.Units[uIdx].BiologicalUnitID = bioID
-				g.Units[uIdx].TechRepIndex = t + 1
-				g.UnitByPlateWell[g.Units[uIdx].PlateID+":"+g.Units[uIdx].WellID] = g.Units[uIdx]
-				techWells = append(techWells, g.Units[uIdx].PlateID+":"+g.Units[uIdx].WellID)
-				if sid := strings.TrimSpace(g.Units[uIdx].SampleID); sid != "" && !seenSample[sid] {
-					seenSample[sid] = true
+			seenS := map[string]bool{}
+			for _, uw := range unassignedWells {
+				techWells = append(techWells, c.ID+":"+uw)
+				if sid := strings.TrimSpace(c.SampleByWell[uw]); sid != "" && !seenS[sid] {
+					seenS[sid] = true
 					sampleIDs = append(sampleIDs, sid)
 				}
 			}
 			g.BiologicalUnits = append(g.BiologicalUnits, BiologicalUnit{
-				ID:          bioID,
-				GroupID:     gid,
-				GroupName:   gName,
-				BioRepIndex: b + 1,
-				SampleIDs:   sampleIDs,
-				TechWells:   techWells,
+				ID:                           fmt.Sprintf("%s:unassigned:unknown", c.ID),
+				GroupID:                      "",
+				GroupName:                    "unassigned",
+				BioRepIndex:                  0,
+				SampleIDs:                    sampleIDs,
+				TechWells:                    techWells,
+				ExperimentalUnitIndependence: "unknown",
+				IndependentN:                 0,
+				UnitStatus:                   "unknown",
 			})
 		}
+	}
+
+	if len(g.BiologicalUnits) == 0 || hasUnassigned {
+		g.ExperimentalUnitIndependence = "unknown"
+		g.IndependentN = 0
+		g.UnitStatus = "unknown"
+		return
+	}
+
+	hasUnknown := false
+	hasInferred := false
+	for _, bu := range g.BiologicalUnits {
+		switch bu.ExperimentalUnitIndependence {
+		case "unknown", "":
+			hasUnknown = true
+		case "inferred":
+			hasInferred = true
+		}
+	}
+	switch {
+	case hasUnknown:
+		g.ExperimentalUnitIndependence = "unknown"
+		g.IndependentN = 0
+		g.UnitStatus = "unknown"
+	case hasInferred:
+		g.ExperimentalUnitIndependence = "inferred"
+		g.IndependentN = len(g.BiologicalUnits)
+		g.UnitStatus = "inferred"
+	default:
+		g.ExperimentalUnitIndependence = "confirmed"
+		g.IndependentN = len(g.BiologicalUnits)
+		g.UnitStatus = "confirmed"
 	}
 }
 
