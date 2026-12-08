@@ -159,20 +159,57 @@ rows:
 		}
 		return false
 	}
-	if !hasCodeSev("SCI-01", SeverityBlocking) {
-		t.Fatalf("expected SCI-01 Blocking for illegal role: synergy, got %+v", diags)
+	if !hasCodeSev("SCI-01", SeverityAdvisory) {
+		t.Fatalf("expected SCI-01 Advisory for non-standard role: synergy (must not block), got %+v", diags)
+	}
+	for _, d := range diags {
+		if d.Severity == SeverityBlocking {
+			t.Fatalf("heuristic/role/prose check must NEVER emit Blocking, got %+v", d)
+		}
 	}
 	if !hasCodeSev("SCI-01", SeverityNeedsConfirmation) {
-		t.Fatalf("expected SCI-01 NeedsConfirmation for 3/4/6 & missing samples, got %+v", diags)
+		t.Fatalf("expected SCI-01 NeedsConfirmation for 3/4/6 tension, got %+v", diags)
 	}
-	if !hasCodeSev("SCI-02", SeverityNeedsConfirmation) {
-		t.Fatalf("expected SCI-02 NeedsConfirmation for missing CLSM dish container, got %+v", diags)
+	if hasCodeSev("SCI-02", SeverityNeedsConfirmation) {
+		t.Fatalf("prose mention of CLSM/玻底皿 must NOT emit SCI-02, got %+v", diags)
 	}
 	if !hasCodeSev("SCI-03", SeverityNeedsConfirmation) {
 		t.Fatalf("expected SCI-03 NeedsConfirmation for missing stock concentration, got %+v", diags)
 	}
-	if !hasCodeSev("SCI-04", SeverityNeedsConfirmation) {
-		t.Fatalf("expected SCI-04 NeedsConfirmation for planned+data provenance, got %+v", diags)
+	if !hasCodeSev("SCI-04", SeverityAdvisory) {
+		t.Fatalf("expected SCI-04 Advisory for planned+data provenance, got %+v", diags)
+	}
+
+	// Only 100%-certain physical impossibility (target > stock) emits SeverityBlocking.
+	badStock := `---
+id: exp-bad-stock
+title: Bad Stock
+---
+` + "```asterlab" + `
+kind: calculator
+id: calc-bad
+schema: 1
+mode: group_mastermix
+volume_per_unit: {value: 100, unit: uL}
+components: [{name: Van}]
+stock: {value: 10, unit: mg/mL}
+target: {value: 25, unit: mg/mL}
+` + "```" + `
+`
+	docBadStock, err := Parse(badStock)
+	if err != nil {
+		t.Fatalf("Parse badStock: %v", err)
+	}
+	diagsBad := DiagnoseDocument(docBadStock, nil)
+	foundBlk := false
+	for _, d := range diagsBad {
+		if d.Code == "SCI-03" && d.Severity == SeverityBlocking {
+			foundBlk = true
+			break
+		}
+	}
+	if !foundBlk {
+		t.Fatalf("expected SCI-03 Blocking for target > stock, got %+v", diagsBad)
 	}
 
 	wbRaw := `---
@@ -223,16 +260,36 @@ rows:
 		t.Fatalf("Parse wbRaw: %v", err)
 	}
 	diags = DiagnoseDocument(docWB, nil)
-	if !hasCodeSev("SCI-01", SeverityNeedsConfirmation) {
-		t.Fatalf("expected SCI-01 NeedsConfirmation for collapsed g-wb group, got %+v", diags)
+	if !hasCodeSev("SCI-01", SeverityAdvisory) {
+		t.Fatalf("expected SCI-01 Advisory for collapsed g-wb group, got %+v", diags)
 	}
 	if !hasCodeSev("SCI-05", SeverityAdvisory) {
 		t.Fatalf("expected SCI-05 Advisory for significance claim on single values, got %+v", diags)
 	}
-	if !hasCodeSev("SCI-06", SeverityNeedsConfirmation) {
-		t.Fatalf("expected SCI-06 NeedsConfirmation for unlinked band images, got %+v", diags)
+	if !hasCodeSev("SCI-06", SeverityAdvisory) {
+		t.Fatalf("expected SCI-06 Advisory for unlinked band images, got %+v", diags)
 	}
-	if hasCodeSev("SCI-05", SeverityBlocking) {
-		t.Fatalf("SCI-05 must NEVER be Blocking, got %+v", diags)
+	if hasCodeSev("SCI-05", SeverityBlocking) || hasCodeSev("SCI-01", SeverityBlocking) || hasCodeSev("SCI-06", SeverityBlocking) {
+		t.Fatalf("WB heuristic hints must NEVER be Blocking, got %+v", diags)
+	}
+}
+
+func TestFreeformBlankNotebookZeroNags(t *testing.T) {
+	freeform := `---
+title: Biofilm 自由笔记
+stage: planned
+---
+
+## 实验记录
+
+今天准备采用 HAMA、Van、Lys 与联合处理组开展生物膜实验，后续使用 CLSM 玻底皿与结晶紫定量观察，最终比较是否具有明显清除效果。
+`
+	doc, err := Parse(freeform)
+	if err != nil {
+		t.Fatalf("Parse freeform: %v", err)
+	}
+	diags := DiagnoseDocument(doc, nil)
+	if len(diags) != 0 {
+		t.Fatalf("expected 0 diagnostics on freeform Markdown note, got %+v", diags)
 	}
 }

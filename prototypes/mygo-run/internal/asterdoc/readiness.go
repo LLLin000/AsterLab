@@ -258,7 +258,7 @@ func DiagnoseDocument(doc *Document, graph *SciGraph) []ScientificDiagnostic {
 					Code:       "SCI-01",
 					TargetID:   m.ID,
 					FieldPath:  fmt.Sprintf("group.%s.role", m.ID),
-					Severity:   SeverityBlocking,
+					Severity:   SeverityAdvisory,
 					Summary:    fmt.Sprintf("分组「%s」使用了非规范角色 %q", firstNonEmpty(textValue(m.Data, "name"), m.ID), role),
 					Evidence:   fmt.Sprintf("role=%q 不在 AsterML v2 分组角色枚举中", role),
 					NextAction: "改为 role: treatment 并在 condition 或 factors 中中性标注「联合处理组」",
@@ -286,8 +286,8 @@ func DiagnoseDocument(doc *Document, graph *SciGraph) []ScientificDiagnostic {
 						Code:        "SCI-01",
 						TargetID:    firstNonEmpty(gid, m.ID),
 						FieldPath:   fmt.Sprintf("group_table.%s.rows[%d].role", m.ID, rIdx),
-						Severity:    SeverityBlocking,
-						Summary:     fmt.Sprintf("分组「%s」存在非规范角色定义 %q（需在统计学验证前保持中性）", firstNonEmpty(gname, gid), role),
+						Severity:    SeverityAdvisory,
+						Summary:     fmt.Sprintf("分组「%s」存在非规范角色定义 %q（建议保持统计学中性表述）", firstNonEmpty(gname, gid), role),
 						Evidence:    fmt.Sprintf("group_table.%s.rows[%d].role = %q", m.ID, rIdx, role),
 						AffectedIDs: []string{m.ID, gid},
 						NextAction:  "将 role 改为 treatment，并在 condition/factors 中中性标为「联合处理组」",
@@ -320,7 +320,6 @@ func DiagnoseDocument(doc *Document, graph *SciGraph) []ScientificDiagnostic {
 		byGroup    map[string]int
 	}
 	containers := make([]containerStat, 0)
-	hasDishContainer := false
 	hasRack1D := false
 	for _, m := range flat {
 		if m.Kind != "plate" {
@@ -329,9 +328,6 @@ func DiagnoseDocument(doc *Document, graph *SciGraph) []ScientificDiagnostic {
 		topo := firstNonEmpty(textValue(m.Data, "topology"), "plate")
 		if m.Plate != nil && strings.TrimSpace(m.Plate.Topology) != "" {
 			topo = strings.TrimSpace(m.Plate.Topology)
-		}
-		if topo == "dish" || strings.Contains(strings.ToLower(m.ID+textValue(m.Data, "title")), "dish") || strings.Contains(textValue(m.Data, "title"), "皿") {
-			hasDishContainer = true
 		}
 		if topo == "rack_1d" {
 			hasRack1D = true
@@ -377,8 +373,8 @@ func DiagnoseDocument(doc *Document, graph *SciGraph) []ScientificDiagnostic {
 				Code:        "SCI-01",
 				TargetID:    cs.id,
 				FieldPath:   fmt.Sprintf("plate.%s.samples", cs.id),
-				Severity:    SeverityNeedsConfirmation,
-				Summary:     fmt.Sprintf("容器「%s」已分配 %d 个槽位，但未声明显式 samples/replicates 映射", cs.title, cs.total),
+				Severity:    SeverityAdvisory,
+				Summary:     fmt.Sprintf("容器「%s」已分配 %d 个槽位，尚未声明显式 samples/replicates 映射", cs.title, cs.total),
 				Evidence:    fmt.Sprintf("plate.%s.samples 为空，无法区分物理槽位分别属于哪一个独立实验单位", cs.id),
 				AffectedIDs: []string{cs.id},
 				NextAction:  "确认每个物理孔位/玻底皿对应的独立生物重复 sample_id 与 replicates 编号",
@@ -547,35 +543,22 @@ func DiagnoseDocument(doc *Document, graph *SciGraph) []ScientificDiagnostic {
 	}
 	for gref, sids := range samplesByGroup {
 		// If 2+ distinct samples share a single group while no group_table separates their conditions,
-		// surface the collapsed treatment structure for confirmation (e.g. WB g-wb catch-all group).
+		// surface the collapsed treatment structure as an Advisory hint (e.g. WB g-wb catch-all group).
 		if len(sids) >= 2 && len(declaredGroups) <= 2 && declaredGroups[gref].moduleID == gref {
 			add(ScientificDiagnostic{
 				Code:        "SCI-01",
 				TargetID:    gref,
 				FieldPath:   fmt.Sprintf("group.%s", gref),
-				Severity:    SeverityNeedsConfirmation,
-				Summary:     fmt.Sprintf("分组「%s」下聚合了 %d 个不同处理样本，缺少独立处理条件分组结构", firstNonEmpty(declaredGroups[gref].name, gref), len(sids)),
+				Severity:    SeverityAdvisory,
+				Summary:     fmt.Sprintf("分组「%s」下聚合了 %d 个不同处理样本，建议拆分为独立处理条件分组", firstNonEmpty(declaredGroups[gref].name, gref), len(sids)),
 				Evidence:    strings.Join(sids, "、"),
 				AffectedIDs: append([]string{gref}, sids...),
-				NextAction:  "改用 group_table 分别声明各处理条件，或补充 rack_1d 容器泳道与分组映射",
+				NextAction:  "如需要分条件统计，可改用 group_table 或为 rack_1d 补充条件映射",
 			})
 		}
 	}
 
-	// SCI-02: Prose / calculator mentions secondary dish container (e.g. CLSM 玻底皿) without structured plate(topology: dish).
-	if (strings.Contains(proseOnly, "玻底皿") || strings.Contains(proseOnly, "CLSM") || strings.Contains(strings.ToLower(proseOnly), "dish")) && !hasDishContainer {
-		add(ScientificDiagnostic{
-			Code:       "SCI-02",
-			TargetID:   "dish-clsm",
-			FieldPath:  "plate(topology=dish)",
-			Severity:   SeverityNeedsConfirmation,
-			Summary:    "方案正文提及共聚焦玻底皿/第二容器支路，但缺少结构化 plate (topology: dish) 容器与配液绑定",
-			Evidence:   "文档提及「玻底皿/CLSM」，但现有 plate 模块中无 topology: dish 记录",
-			NextAction: "补充 topology: dish 的容器模块并确认皿数与独立生物重复的对应关系",
-		})
-	}
-
-	// SCI-03: Calculator formula dependencies, missing stock concentration, and dilution semantics.
+	// SCI-03: Calculator physical impossibility (Blocking) & dilution-mode hint (Advisory).
 	for _, m := range flat {
 		if m.Kind != "calculator" {
 			continue
@@ -676,8 +659,8 @@ func DiagnoseDocument(doc *Document, graph *SciGraph) []ScientificDiagnostic {
 				Code:        "SCI-04",
 				TargetID:    m.ID,
 				FieldPath:   fmt.Sprintf("data_table.%s.rows", m.ID),
-				Severity:    SeverityNeedsConfirmation,
-				Summary:     fmt.Sprintf("文档处于 planned 阶段，但数据表「%s」已包含未声明来源的数值行", firstNonEmpty(textValue(m.Data, "title"), m.ID)),
+				Severity:    SeverityAdvisory,
+				Summary:     fmt.Sprintf("文档处于 planned 阶段，数据表「%s」包含数值行（尚未声明数据来源）", firstNonEmpty(textValue(m.Data, "title"), m.ID)),
 				Evidence:    fmt.Sprintf("frontmatter.stage=planned 且 %s 缺少 source_asset/source_name/instrument 溯源字段", m.ID),
 				AffectedIDs: []string{m.ID},
 				NextAction:  "确认该数据是预置参考示例、历史基线导入还是已执行的 Run 实测记录",
@@ -745,8 +728,8 @@ func DiagnoseDocument(doc *Document, graph *SciGraph) []ScientificDiagnostic {
 				Code:        "SCI-06",
 				TargetID:    unlinked[0],
 				FieldPath:   "figure.sample_id",
-				Severity:    SeverityNeedsConfirmation,
-				Summary:     fmt.Sprintf("%d 张实验图像/条带图缺少强类型 @sample / @container 引用关联", len(unlinked)),
+				Severity:    SeverityAdvisory,
+				Summary:     fmt.Sprintf("%d 张实验图像/条带图尚未建立 @sample / @container 引用关联", len(unlinked)),
 				Evidence:    strings.Join(unlinked, "、"),
 				AffectedIDs: unlinked,
 				NextAction:  "使用 {@sample-id} 或 {@rack-id:slot} 为每张原始图像建立结构化样本血缘，禁止未确认时自动拼接",

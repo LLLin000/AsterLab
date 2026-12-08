@@ -192,11 +192,19 @@ func AssessDocument(doc *asterdoc.Document, knownPantryCodes map[string]bool) As
 		}
 	}
 
-	if !hasStep {
-		add("NO_STEPS", SeverityNeedsConfirmation, "steps", "实验尚未包含任何操作步骤。", "点击 + 添加至少一个实验步骤。")
+	// Freeform Markdown documents without any structured module are valid and ready by default;
+	// only assess structural completeness once the author opts into structured scientific modules.
+	hasStructuredModules := hasStep || hasAnyGroup || hasPlate
+	if !hasStructuredModules {
+		if asterdoc.NormalizeDateYMD(fm.ScheduledDate) == "" {
+			add("UNSCHEDULED_DATE", SeverityAdvisory, "frontmatter.date", "实验尚未排期（未填写日期）。", "可在需要排期时填写实验日期。")
+		}
+		rep.Ready = rep.Blocking == 0 && rep.Confirm == 0
+		return rep
 	}
+
 	if !hasAnyGroup {
-		add("NO_GROUPS", SeverityNeedsConfirmation, "groups", "实验尚未声明分组与对照关系。", "插入「实验分组表」明确对照组与处理组。")
+		add("NO_GROUPS", SeverityNeedsConfirmation, "groups", "已创建步骤或孔板，但尚未声明分组与对照关系。", "如涉及对照比较，可插入「实验分组表」。")
 	} else if !hasControlGroup {
 		add("NO_CONTROL_GROUP", SeverityNeedsConfirmation, "groups", "当前分组中缺少对照组。", "将空白或溶剂组角色设为「对照组」。")
 	}

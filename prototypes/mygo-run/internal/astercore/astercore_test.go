@@ -390,3 +390,21 @@ rows:
 		}
 	}
 }
+
+func TestFreeformMarkdownNoteIsReady(t *testing.T) {
+	freeform := `---
+title: "Biofilm 随手记"
+stage: planned
+---
+
+今天接种金黄色葡萄球菌，设置 HAMA、Van、Lys 与联合组，后续用 CLSM 观察生物膜。
+`
+	doc, err := asterdoc.Parse(freeform)
+	if err != nil {
+		t.Fatalf("Parse freeform: %v", err)
+	}
+	rep := AssessDocument(doc, nil)
+	if !rep.Ready || rep.Blocking != 0 || rep.Confirm != 0 {
+		t.Fatalf("freeform Markdown note must be Ready with 0 Blocking/Confirm, got %+v", rep)
+	}
+}

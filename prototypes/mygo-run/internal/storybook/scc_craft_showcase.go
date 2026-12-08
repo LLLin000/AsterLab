@@ -585,12 +585,13 @@ func RenderSCCDiagnosticPanel(tok theme.Tokens, title string, diags []asterdoc.S
 
 func buildSCCCraftSection() kit.StorySection {
 	activeKey := ui.NewSignal("bf_clean")
+	diagOpen := ui.NewSignal(false)
 	return kit.StorySection{
 		ID:       "scc-craft",
 		Group:    "科学手稿",
 		NavTitle: "SCC 对照与诊断",
-		Title:    "SCC-01~08 · 真实实验关系图版与科学矛盾诊断",
-		Subtitle: "对照原始矛盾稿与 AsterML v2 规范稿（Biofilm 双容器 + 因素矩阵 / Western Blot 1D 泳道与单次观测边界）",
+		Title:    "SCC-01~08 · 真实实验关系图版与按需诊断",
+		Subtitle: "默认保持安静纸面阅读体验；仅在主动点开「关联体检」或存在 100% 确定性物理阻断错误时展开诊断",
 		Icon:     lucide.Microscope(),
 		Render: func(c *ui.Context, tok theme.Tokens) {
 			tabs := []struct {
@@ -599,12 +600,12 @@ func buildSCCCraftSection() kit.StorySection {
 				src   string
 			}{
 				{"bf_clean", "Biofilm 规范稿", SCCBiofilmCleanFixture},
-				{"bf_raw", "Biofilm 原始诊断", SCCBiofilmDiagnosticFixture},
+				{"bf_raw", "Biofilm 原始稿（参考）", SCCBiofilmDiagnosticFixture},
 				{"wb_clean", "WB 泳道规范稿", SCCWesternBlotCleanFixture},
-				{"wb_raw", "WB 原始诊断", SCCWesternBlotDiagnosticFixture},
+				{"wb_raw", "WB 原始稿（参考）", SCCWesternBlotDiagnosticFixture},
 			}
 			ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing12))).Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(float32(tok.Spacing8))).Children(func() {
 					for _, tb := range tabs {
 						tb := tb
 						btn := ui.ButtonBase().Key("scc-tab:"+tb.key).Style(
@@ -650,7 +651,33 @@ func buildSCCCraftSection() kit.StorySection {
 					}
 					graph := asterdoc.BuildSciGraph(doc)
 					diags := asterdoc.DiagnoseDocument(doc, graph)
-					RenderSCCDiagnosticPanel(tok, strings.TrimSpace(lbl+" · 科学一致性诊断"), diags)
+					hasBlocking := false
+					for _, d := range diags {
+						if d.Severity == asterdoc.SeverityBlocking {
+							hasBlocking = true
+							break
+						}
+					}
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+						toggleLbl := fmt.Sprintf("关联体检（%d 条参考提示）", len(diags))
+						if len(diags) == 0 {
+							toggleLbl = "关联体检（0 项提示）"
+						}
+						tBtn := ui.ButtonBase().Key("scc-diag-toggle").Style(
+							s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+							s.Radius(float32(tok.ControlRadius)),
+							s.Background(tok.Elevated),
+						).Label(toggleLbl)
+						tBtn.Children(func() {
+							ui.Text(toggleLbl).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.FontFeatures("tnum"))
+						})
+						tBtn.OnClick(func() {
+							diagOpen.Set(!diagOpen.Peek())
+						})
+					})
+					if hasBlocking || diagOpen.Get() {
+						RenderSCCDiagnosticPanel(tok, strings.TrimSpace(lbl+" · 科学关联体检"), diags)
+					}
 					st := manuscript.NewState(doc, graph)
 					manuscript.View(st)
 				})

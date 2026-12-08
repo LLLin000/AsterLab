@@ -17,7 +17,7 @@ import (
 )
 
 func TestSCCDiagnosticDetectionAndCleanParity(t *testing.T) {
-	// 1. Raw Biofilm contradiction fixture must surface SCI-01 (Blocking synergy + 3/4/6 tension), SCI-02, SCI-03, SCI-04.
+	// 1. Raw Biofilm fixture: heuristic/role issues emit Advisory/NeedsConfirmation, ZERO false Blocking.
 	docRawBF, err := asterdoc.Parse(SCCBiofilmDiagnosticFixture)
 	if err != nil {
 		t.Fatalf("Parse SCCBiofilmDiagnosticFixture: %v", err)
@@ -32,21 +32,33 @@ func TestSCCDiagnosticDetectionAndCleanParity(t *testing.T) {
 		}
 		t.Fatalf("%s missing diagnostic (%s, %s), got: %+v", name, code, sev, diags)
 	}
-	assertHasDiag("BiofilmRaw", diagsBF, "SCI-01", asterdoc.SeverityBlocking)
+	for _, d := range diagsBF {
+		if d.Severity == asterdoc.SeverityBlocking {
+			t.Fatalf("BiofilmRaw must NOT emit Blocking without 100%% physical impossibility, got %+v", d)
+		}
+		if d.Code == "SCI-02" {
+			t.Fatalf("prose mention of CLSM/玻底皿 must NOT emit SCI-02, got %+v", d)
+		}
+	}
+	assertHasDiag("BiofilmRaw", diagsBF, "SCI-01", asterdoc.SeverityAdvisory)
 	assertHasDiag("BiofilmRaw", diagsBF, "SCI-01", asterdoc.SeverityNeedsConfirmation)
-	assertHasDiag("BiofilmRaw", diagsBF, "SCI-02", asterdoc.SeverityNeedsConfirmation)
 	assertHasDiag("BiofilmRaw", diagsBF, "SCI-03", asterdoc.SeverityNeedsConfirmation)
-	assertHasDiag("BiofilmRaw", diagsBF, "SCI-04", asterdoc.SeverityNeedsConfirmation)
+	assertHasDiag("BiofilmRaw", diagsBF, "SCI-04", asterdoc.SeverityAdvisory)
 
-	// 2. Raw WB fixture must surface SCI-01 (collapsed g-wb), SCI-05 (Advisory only), SCI-06.
+	// 2. Raw WB fixture: non-blocking hints stay Advisory.
 	docRawWB, err := asterdoc.Parse(SCCWesternBlotDiagnosticFixture)
 	if err != nil {
 		t.Fatalf("Parse SCCWesternBlotDiagnosticFixture: %v", err)
 	}
 	diagsWB := asterdoc.DiagnoseDocument(docRawWB, nil)
-	assertHasDiag("WBRaw", diagsWB, "SCI-01", asterdoc.SeverityNeedsConfirmation)
+	for _, d := range diagsWB {
+		if d.Severity == asterdoc.SeverityBlocking {
+			t.Fatalf("WBRaw must NOT emit Blocking, got %+v", d)
+		}
+	}
+	assertHasDiag("WBRaw", diagsWB, "SCI-01", asterdoc.SeverityAdvisory)
 	assertHasDiag("WBRaw", diagsWB, "SCI-05", asterdoc.SeverityAdvisory)
-	assertHasDiag("WBRaw", diagsWB, "SCI-06", asterdoc.SeverityNeedsConfirmation)
+	assertHasDiag("WBRaw", diagsWB, "SCI-06", asterdoc.SeverityAdvisory)
 
 	// 3. Clean schema-reference Biofilm & WB fixtures must have 0 Blocking and 0 NeedsConfirmation.
 	for _, tc := range []struct {

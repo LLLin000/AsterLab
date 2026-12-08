@@ -74,6 +74,30 @@ same words, and every failed or unsaved state offers a way back. *Test:* the
 state word comes from §3; a failure shows cause + retry; navigation and restart
 do not silently discard a draft.
 
+**P6 Freeform-first and progressive formalization (自由文档是默认状态，科学结构按需赋予).**
+A blank `.asterml` opens as plain writing paper; ordinary Markdown without any
+fenced scientific module (`step`, `group_table`, `plate`, `calculator`) is a
+valid, complete, saveable, and exportable experiment record. Built-in experiment
+templates / recipe wizards MUST NOT be required or foregrounded as creation
+gates. Generic modules and `AsterViz` are opt-in expressive tools rather than
+authoring constraints. *Test (`Blank Notebook Test`)*: a human researcher with
+0 AI, 0 preset templates, and 0 hand-written YAML can write freeform text,
+insert modules via `/` on demand, bind plates/calculators visually, execute in
+`ModeLab`, save, and reload without data loss.
+
+**P7 100%-certain-only blocking and calm diagnostics (仅百分百确定错误允许阻断).**
+`SeverityBlocking` is strictly limited to 100%-certain hard errors: syntax/parse
+corruption, physical/mathematical impossibility (such as `target > stock` on
+compatible units or negative/non-finite quantities), duplicate well or revision
+write conflicts, and locked `plan_snapshot` write attempts. Heuristic,
+wording, provenance, or unmodeled-context findings (e.g., prose mentioning
+`"CLSM"`/`"玻底皿"` without a `dish` container, `"显著"`/`"协同"` phrasing,
+non-standard group roles like `synergy`, unmapped draft `samples`, or
+`stage: planned` containing reference tables) MUST NEVER emit `Blocking` and
+MUST NOT inject an always-expanded diagnostic panel above the writing canvas;
+when relevant to explicitly declared modules, they remain quiet, opt-in
+`Advisory` or inspectable hints inside `关联与诊断`.
+
 ## 3. State vocabulary
 
 One word per state, used identically in every surface:
