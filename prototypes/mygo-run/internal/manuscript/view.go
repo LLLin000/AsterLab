@@ -925,7 +925,10 @@ func renderOperateOverlay(ctx ProjectionContext, st *State, doc *ManuscriptDoc, 
 					})
 
 					if st.WriteError != nil {
-						if errMsg := st.WriteError.Get(); errMsg != "" {
+						ui.DynamicOn(st.WriteError.Get, func(errMsg string) {
+							if errMsg == "" {
+								return
+							}
 							ui.Row().Style(
 								style.Width(style.Fill),
 								style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
@@ -936,7 +939,7 @@ func renderOperateOverlay(ctx ProjectionContext, st *State, doc *ManuscriptDoc, 
 							).Children(func() {
 								ui.Text(errMsg).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Danger), style.Grow(1), style.MinWidth(0))
 							})
-						}
+						})
 					}
 
 					ui.ScrollView().Key("ms-op-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
