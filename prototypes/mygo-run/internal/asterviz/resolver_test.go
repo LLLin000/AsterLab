@@ -114,3 +114,88 @@ func TestResolveProjectionViewportAndStructureMatrix(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveVisualBudgetFiveCalculatorsAndUserPin(t *testing.T) {
+	reqs := make([]ProjectionRequest, 5)
+	for i := range reqs {
+		reqs[i] = ProjectionRequest{
+			ObjectID:         "calc_" + string(rune('1'+i)),
+			ModuleKind:       "calculator",
+			Structure:        StructSingleDilution,
+			ViewportWidth:    1280,
+			RequestedDensity: DensityBody,
+		}
+	}
+
+	decisions := ResolveVisualBudget(reqs, UserProjectionPrefs{})
+	if len(decisions) != 5 {
+		t.Fatalf("expected 5 decisions, got %d", len(decisions))
+	}
+	if decisions[0].Density != DensityBody {
+		t.Fatalf("expected primary slot 0 to remain DensityBody, got %q", decisions[0].Density)
+	}
+	if decisions[1].Density != DensityCompact {
+		t.Fatalf("expected secondary slot 1 to demote to DensityCompact, got %q", decisions[1].Density)
+	}
+	for i := 2; i < 5; i++ {
+		if decisions[i].Density != DensityMicro {
+			t.Fatalf("expected crowded slot %d to demote to DensityMicro, got %q", i, decisions[i].Density)
+		}
+		if decisions[i].Family != VisualInlineReadout {
+			t.Fatalf("expected micro slot %d to use VisualInlineReadout, got %q", i, decisions[i].Family)
+		}
+	}
+
+	// Explicit IsPrimaryObjective on slot 2 shifts full body budget to slot 2 only.
+	reqs[2].IsPrimaryObjective = true
+	decisionsPrimary2 := ResolveVisualBudget(reqs, UserProjectionPrefs{})
+	bodyCount := 0
+	for i, d := range decisionsPrimary2 {
+		if d.Density == DensityBody {
+			bodyCount++
+			if i != 2 {
+				t.Fatalf("expected only slot 2 to receive DensityBody, but slot %d also got %q", i, d.Density)
+			}
+		}
+	}
+	if bodyCount != 1 {
+		t.Fatalf("expected exactly 1 DensityBody slot, got %d", bodyCount)
+	}
+
+	// User explicitly pinned density on calc_4 overrides budget demotion.
+	prefs := UserProjectionPrefs{
+		PinnedDensity: map[string]DensityLevel{
+			"calc_4": DensityBody,
+		},
+	}
+	decisionsPinned := ResolveVisualBudget(reqs, prefs)
+	if decisionsPinned[3].Density != DensityBody {
+		t.Fatalf("expected user-pinned calc_4 to keep DensityBody, got %q", decisionsPinned[3].Density)
+	}
+	if decisionsPinned[4].Density != DensityMicro {
+		t.Fatalf("expected unpinned calc_5 to still demote to DensityMicro, got %q", decisionsPinned[4].Density)
+	}
+}
+
+func TestResolveProjectionDirectStepRankDemotion(t *testing.T) {
+	secondary := ProjectionRequest{
+		ObjectID:         "calc_sec",
+		ModuleKind:       "calculator",
+		Structure:        StructMultiComponent,
+		ViewportWidth:    1280,
+		RequestedDensity: DensityBody,
+		BudgetSlotCount:  3,
+		StepModuleRank:   1,
+	}
+	d := ResolveProjection(secondary, UserProjectionPrefs{})
+	if d.Density != DensityCompact {
+		t.Fatalf("expected direct ResolveProjection demotion to DensityCompact, got %q", d.Density)
+	}
+
+	// Primary objective flag exempts even if StepModuleRank > 0.
+	secondary.IsPrimaryObjective = true
+	dPrim := ResolveProjection(secondary, UserProjectionPrefs{})
+	if dPrim.Density != DensityBody {
+		t.Fatalf("expected IsPrimaryObjective=true to preserve DensityBody, got %q", dPrim.Density)
+	}
+}

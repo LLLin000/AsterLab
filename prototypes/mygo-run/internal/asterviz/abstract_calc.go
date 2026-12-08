@@ -135,11 +135,11 @@ func RenderAbstractCalculator(c *ui.Context, tok theme.Tokens, state AbstractCal
 
 		switch state.Kind {
 		case CalcMultiComponent:
-			renderMultiComponentAbstract(tok, state, density, mobile)
+			renderMultiComponentAbstract(c, tok, state, density, mobile)
 		case CalcSerialDilution:
-			renderSerialDilutionAbstract(tok, state, density, mobile)
+			renderSerialDilutionAbstract(c, tok, state, density, mobile)
 		default:
-			renderSingleDilutionRatioBar(tok, state, density)
+			renderSingleDilutionRatioBar(c, tok, state, density)
 		}
 
 		if len(state.ContainerCandidates) > 0 && density != DensityCompact {
@@ -298,29 +298,32 @@ func renderConcPresetPills(tok theme.Tokens, presets []ConcPresetOption) {
 	})
 }
 
-func segmentColors(tok theme.Tokens, seg RatioSegment, idx int) (fill s.Color, textOnFill s.Color) {
-	steelBlue := toStyleColor(EditorialSteelBlue)
-	steelDeep := toStyleColor(EditorialSteelDeep)
-	steelLight := toStyleColor(EditorialSteelLight)
-	steelMist := toStyleColor(EditorialSteelMist)
-	amber := toStyleColor(EditorialWarmAmber)
-
-	if seg.IsStock {
-		if idx%2 == 1 {
-			return amber, tok.AccentText
+func toRatioSegmentSpecs(segments []RatioSegment) []RatioSegmentSpec {
+	specs := make([]RatioSegmentSpec, 0, len(segments))
+	for i, seg := range segments {
+		tone := RatioToneNeutral
+		if seg.IsStock {
+			if i%2 == 1 {
+				tone = RatioToneAccent
+			} else {
+				tone = RatioTonePrimary
+			}
 		}
-		if tok.Dark {
-			return steelBlue, tok.Text
-		}
-		return steelDeep, tok.AccentText
+		specs = append(specs, RatioSegmentSpec{
+			ID:             seg.ID,
+			Label:          seg.Label,
+			ValueText:      seg.VolumeText,
+			PctText:        seg.PctText,
+			Fraction:       seg.Fraction,
+			Tone:           tone,
+			IsMicroZoom:    seg.IsMicroZoom,
+			ZoomDetailText: seg.ZoomDetailText,
+		})
 	}
-	if tok.Dark {
-		return theme.MixColor(tok.Elevated, steelLight, 0.28), tok.Text
-	}
-	return steelMist, toStyleColor(EditorialSlateInk)
+	return specs
 }
 
-func renderSingleDilutionRatioBar(tok theme.Tokens, state AbstractCalcViewData, density DensityLevel) {
+func renderSingleDilutionRatioBar(c *ui.Context, tok theme.Tokens, state AbstractCalcViewData, density DensityLevel) {
 	barH := float32(tok.Spacing24)
 	if density == DensityOperate {
 		barH = float32(tok.Spacing32)
@@ -328,140 +331,15 @@ func renderSingleDilutionRatioBar(tok theme.Tokens, state AbstractCalcViewData, 
 		barH = float32(tok.Spacing16)
 	}
 
-	renderProportionalRatioBar(tok, state.Segments, barH)
-
-	// Exact tnum volume & percentage legend rows
-	if len(state.Segments) > 0 {
-		ui.Row().Style(
-			s.Width(s.Fill),
-			s.Wrap(true),
-			s.Gap(float32(tok.Spacing16)),
-		).Children(func() {
-			for i, seg := range state.Segments {
-				swatch, _ := segmentColors(tok, seg, i)
-				ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Box().Style(
-						s.Width(float32(tok.Spacing8)),
-						s.Height(float32(tok.Spacing8)),
-						s.Radius(float32(tok.ControlRadius)),
-						s.Background(swatch),
-					)
-					ui.Text(seg.Label).Style(
-						s.FontSize(float32(tok.TextMeta)),
-						s.FontWeight(s.Semibold),
-						s.TextColor(tok.Text),
-					)
-					ui.Text(seg.VolumeText).Style(
-						s.FontSize(float32(tok.TextData)),
-						s.FontFeatures("tnum"),
-						s.TextColor(tok.Text),
-					)
-					if seg.PctText != "" {
-						ui.Text(seg.PctText).Style(
-							s.FontSize(float32(tok.TextMeta)),
-							s.FontFeatures("tnum"),
-							s.TextColor(tok.TextMuted),
-						)
-					}
-				})
-			}
-		})
-	}
-
-	// Hairline zoomed inset for micro-volumes (e.g. 0.43%)
-	for _, seg := range state.Segments {
-		if seg.IsMicroZoom && seg.ZoomDetailText != "" {
-			renderMicroZoomInset(tok, seg)
-		}
-	}
-}
-
-func renderProportionalRatioBar(tok theme.Tokens, segments []RatioSegment, barH float32) {
-	if len(segments) == 0 {
-		return
-	}
-	ui.Row().Style(
-		s.Width(s.Fill),
-		s.Height(barH),
-		s.Radius(float32(tok.ControlRadius)),
-		s.BorderWidth(1),
-		s.BorderColor(tok.BorderSubtle),
-		s.Background(tok.Elevated),
-	).Children(func() {
-		for i, seg := range segments {
-			fill, _ := segmentColors(tok, seg, i)
-			frac := seg.Fraction
-			if frac < 0 {
-				frac = 0
-			}
-			if frac > 1 {
-				frac = 1
-			}
-			// Keep micro-volumes visible as a crisp hairline without distorting the main bar
-			if frac > 0 && frac < 0.015 {
-				ui.Box().Style(
-					s.Width(2),
-					s.Height(s.Fill),
-					s.Background(fill),
-				)
-				continue
-			}
-			weight := float32(frac * 100.0)
-			if weight <= 0 {
-				continue
-			}
-			ui.Box().Style(
-				s.Grow(weight),
-				s.Height(s.Fill),
-				s.Background(fill),
-			)
-		}
+	RenderStackedRatioBar(c, tok, RatioBarSpec{
+		Segments:      toRatioSegmentSpecs(state.Segments),
+		BarHeight:     barH,
+		ShowLegend:    true,
+		ShowMicroZoom: true,
 	})
 }
 
-func renderMicroZoomInset(tok theme.Tokens, seg RatioSegment) {
-	steelMid := toStyleColor(EditorialSteelBlue)
-	steelDeep := toStyleColor(EditorialSteelDeep)
-	if tok.Dark {
-		steelDeep = toStyleColor(EditorialSteelLight)
-	}
-
-	ui.Row().Style(
-		s.Width(s.Fill),
-		s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
-		s.Background(tok.Elevated),
-		s.Radius(float32(tok.ControlRadius)),
-		s.BorderWidth(1),
-		s.BorderColor(steelMid.Alpha(0.45)),
-		s.Align(s.Center),
-		s.Gap(float32(tok.Spacing12)),
-	).Children(func() {
-		// Hairline callout indicator
-		ui.Box().Style(
-			s.Width(2),
-			s.Height(float32(tok.Spacing16)),
-			s.Background(steelMid),
-		)
-		ui.Text("微量放大镜").Style(
-			s.FontSize(float32(tok.TextMeta)),
-			s.FontWeight(s.Semibold),
-			s.TextColor(steelDeep),
-		)
-		ui.Text(seg.Label).Style(
-			s.FontSize(float32(tok.TextMeta)),
-			s.TextColor(tok.Text),
-		)
-		ui.Spacer()
-		ui.Text(seg.ZoomDetailText).Style(
-			s.FontSize(float32(tok.TextMeta)),
-			s.FontFeatures("tnum"),
-			s.FontWeight(s.Semibold),
-			s.TextColor(tok.Text),
-		)
-	})
-}
-
-func renderMultiComponentAbstract(tok theme.Tokens, state AbstractCalcViewData, density DensityLevel, mobile bool) {
+func renderMultiComponentAbstract(c *ui.Context, tok theme.Tokens, state AbstractCalcViewData, density DensityLevel, mobile bool) {
 	steelMid := toStyleColor(EditorialSteelBlue)
 	steelDeep := toStyleColor(EditorialSteelDeep)
 	if tok.Dark {
@@ -564,81 +442,32 @@ func renderMultiComponentAbstract(tok theme.Tokens, state AbstractCalcViewData, 
 	if density == DensityCompact {
 		barH = float32(tok.Spacing16)
 	}
-	renderProportionalRatioBar(tok, state.Segments, barH)
+	RenderStackedRatioBar(c, tok, RatioBarSpec{
+		Segments:      toRatioSegmentSpecs(state.Segments),
+		BarHeight:     barH,
+		ShowLegend:    false,
+		ShowMicroZoom: false,
+	})
 }
 
-func renderSerialDilutionAbstract(tok theme.Tokens, state AbstractCalcViewData, density DensityLevel, mobile bool) {
-	steelMist := toStyleColor(EditorialSteelMist)
-	steelDeep := toStyleColor(EditorialSteelDeep)
-	if tok.Dark {
-		steelMist = tok.Elevated
-		steelDeep = toStyleColor(EditorialSteelBlue)
-	}
-
+func renderSerialDilutionAbstract(c *ui.Context, tok theme.Tokens, state AbstractCalcViewData, density DensityLevel, mobile bool) {
 	if len(state.LadderSteps) == 0 {
 		return
 	}
-
-	ui.Row().Style(
-		s.Width(s.Fill),
-		s.Wrap(mobile),
-		s.Align(s.Center),
-		s.Gap(float32(tok.Spacing8)),
-	).Children(func() {
-		for i, step := range state.LadderSteps {
-			shade := step.ShadeNorm
-			if shade < 0 {
-				shade = 0
-			}
-			if shade > 1 {
-				shade = 1
-			}
-			bg := theme.MixColor(steelMist, steelDeep, float32(shade))
-			fg := tok.Text
-			if !tok.Dark && shade > 0.55 {
-				fg = tok.AccentText
-			}
-
-			ui.Column().Style(
-				s.Grow(1),
-				s.MinWidth(0),
-				s.Padding(float32(tok.Spacing8)),
-				s.Background(bg),
-				s.Radius(float32(tok.ControlRadius)),
-				s.BorderWidth(1),
-				s.BorderColor(tok.BorderSubtle),
-				s.Gap(float32(tok.Spacing4)),
-			).Children(func() {
-				ui.Text(step.Label).Style(
-					s.FontSize(float32(tok.TextMeta)),
-					s.FontWeight(s.Semibold),
-					s.TextColor(fg),
-				)
-				ui.Text(step.ConcText).Style(
-					s.FontSize(float32(tok.TextData)),
-					s.FontFeatures("tnum"),
-					s.FontWeight(s.Bold),
-					s.TextColor(fg),
-				)
-				if step.TotalVolText != "" && density != DensityCompact {
-					ui.Text(step.TotalVolText).Style(
-						s.FontSize(float32(tok.TextMeta)),
-						s.FontFeatures("tnum"),
-						s.TextColor(fg),
-					)
-				}
-			})
-
-			// Transfer volume callout between ladder steps
-			if i < len(state.LadderSteps)-1 && step.TransferText != "" {
-				ui.Text(step.TransferText).Style(
-					s.FontSize(float32(tok.TextMeta)),
-					s.FontFeatures("tnum"),
-					s.FontWeight(s.Semibold),
-					s.TextColor(tok.TextMuted),
-				)
-			}
-		}
+	nodes := make([]LadderNodeSpec, 0, len(state.LadderSteps))
+	for _, step := range state.LadderSteps {
+		nodes = append(nodes, LadderNodeSpec{
+			StepIndex:      step.StepIndex,
+			Label:          step.Label,
+			PrimaryText:    step.ConcText,
+			SecondaryText:  step.TotalVolText,
+			TransitionText: step.TransferText,
+			IntensityNorm:  step.ShadeNorm,
+		})
+	}
+	RenderConcentrationLadder(c, tok, nodes, LadderSpec{
+		Density: density,
+		Wrap:    mobile,
 	})
 }
 

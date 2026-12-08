@@ -81,10 +81,13 @@ type ProjectionRequest struct {
 	ComponentCount   int
 	SeriesSteps      int
 	HasCurveData     bool
-	RequestedDensity DensityLevel
-	VolumeML         float64
-	Operation        ContainerOperation
-	AvailableParts   []string
+	RequestedDensity   DensityLevel
+	VolumeML           float64
+	Operation          ContainerOperation
+	AvailableParts     []string
+	BudgetSlotCount    int
+	StepModuleRank     int
+	IsPrimaryObjective bool
 }
 
 // UserProjectionPrefs holds persisted user overrides per object ID or globally.
@@ -106,15 +109,19 @@ type ProjectionDecision struct {
 }
 
 // ResolveProjection deterministically selects a DensityLevel and VisualFamily from
-// scientific structure, viewport width, and persisted UserProjectionPrefs.
+// scientific structure, viewport width, visual budget rank, and persisted UserProjectionPrefs.
 // Volume changes (e.g. 14 mL -> 16 mL) never alter VisualFamily; only ContainerCandidates update.
 func ResolveProjection(req ProjectionRequest, prefs UserProjectionPrefs) ProjectionDecision {
 	density := resolveDensity(req, prefs)
+	density, budgetDemoted := applyVisualBudgetDemotion(req, prefs, density)
 	structuralFamily := resolveStructuralFamily(req, density)
 
 	family := structuralFamily
 	overridden := false
 	rationale := "按科学结构与视口宽度自动选择投影"
+	if budgetDemoted {
+		rationale = "按同步骤视觉预算自动降级次要模块密度"
+	}
 
 	if req.ObjectID != "" {
 		if pinned, ok := prefs.PinnedFamily[req.ObjectID]; ok && IsValidVisualFamily(pinned) {
@@ -146,6 +153,86 @@ func ResolveProjection(req ProjectionRequest, prefs UserProjectionPrefs) Project
 		OverriddenByUser:    overridden,
 		Rationale:           rationale,
 	}
+}
+
+// ResolveVisualBudget resolves projections across all modules sharing a step's viewport budget.
+// In crowded multi-module steps (e.g. 5 calculators), only the primary objective keeps full
+// Body/Operate density while secondary modules are demoted to Compact/Micro unless explicitly pinned.
+func ResolveVisualBudget(reqs []ProjectionRequest, prefs UserProjectionPrefs) []ProjectionDecision {
+	n := len(reqs)
+	if n == 0 {
+		return nil
+	}
+
+	hasExplicitPrimary := false
+	hasExplicitRank := false
+	for _, r := range reqs {
+		if r.IsPrimaryObjective {
+			hasExplicitPrimary = true
+		}
+		if r.StepModuleRank > 0 {
+			hasExplicitRank = true
+		}
+	}
+
+	decisions := make([]ProjectionDecision, n)
+	secondaryRank := 1
+	for i, req := range reqs {
+		eff := req
+		if eff.BudgetSlotCount <= 0 {
+			eff.BudgetSlotCount = n
+		}
+		if n > 1 && !hasExplicitRank {
+			if hasExplicitPrimary {
+				if eff.IsPrimaryObjective {
+					eff.StepModuleRank = 0
+				} else {
+					eff.StepModuleRank = secondaryRank
+					secondaryRank++
+				}
+			} else {
+				eff.StepModuleRank = i
+				if i == 0 {
+					eff.IsPrimaryObjective = true
+				}
+			}
+		}
+		decisions[i] = ResolveProjection(eff, prefs)
+	}
+	return decisions
+}
+
+func hasPinnedDensity(req ProjectionRequest, prefs UserProjectionPrefs) bool {
+	if req.ObjectID == "" {
+		return false
+	}
+	pinned, ok := prefs.PinnedDensity[req.ObjectID]
+	return ok && IsValidDensity(pinned)
+}
+
+func applyVisualBudgetDemotion(req ProjectionRequest, prefs UserProjectionPrefs, density DensityLevel) (DensityLevel, bool) {
+	if req.BudgetSlotCount <= 1 || req.StepModuleRank <= 0 || req.IsPrimaryObjective {
+		return density, false
+	}
+	if hasPinnedDensity(req, prefs) {
+		return density, false
+	}
+	demoted := density
+	switch {
+	case req.BudgetSlotCount >= 4 && req.StepModuleRank >= 2:
+		if density == DensityOperate || density == DensityBody || density == DensityCompact {
+			demoted = DensityMicro
+		}
+	case req.StepModuleRank >= 3:
+		if density == DensityOperate || density == DensityBody || density == DensityCompact {
+			demoted = DensityMicro
+		}
+	default:
+		if density == DensityOperate || density == DensityBody {
+			demoted = DensityCompact
+		}
+	}
+	return demoted, demoted != density
 }
 
 func resolveDensity(req ProjectionRequest, prefs UserProjectionPrefs) DensityLevel {
