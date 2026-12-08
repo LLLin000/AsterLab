@@ -27,6 +27,7 @@ import (
 	"asterlab-mygo-prototype/internal/astercore"
 	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/labio"
+	"asterlab-mygo-prototype/internal/manuscript"
 	"asterlab-mygo-prototype/internal/shell"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
@@ -83,6 +84,35 @@ func (a *app) ensureLiveViewsMap() {
 	if a.liveEditors == nil {
 		a.liveEditors = map[string]*editor.State{}
 	}
+}
+
+type cachedManuscriptEntry struct {
+	source string
+	state  *manuscript.State
+}
+
+var (
+	manuscriptStateMu    sync.Mutex
+	manuscriptStateCache = map[*app]map[string]*cachedManuscriptEntry{}
+)
+
+func (a *app) cachedManuscriptState(viewKey, source string, doc *asterdoc.Document) *manuscript.State {
+	manuscriptStateMu.Lock()
+	defer manuscriptStateMu.Unlock()
+	byTab := manuscriptStateCache[a]
+	if byTab == nil {
+		byTab = map[string]*cachedManuscriptEntry{}
+		manuscriptStateCache[a] = byTab
+	}
+	if entry, ok := byTab[viewKey]; ok && entry.source == source && entry.state != nil {
+		return entry.state
+	}
+	st := manuscript.NewState(doc, nil)
+	byTab[viewKey] = &cachedManuscriptEntry{
+		source: source,
+		state:  st,
+	}
+	return st
 }
 
 func (a *app) buildPantryLocationMap() map[string]string {
@@ -252,6 +282,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			}
 		}
 		a.saveVaultWorkspace()
+		a.invalidateUI()
 	}
 
 	applyLiveSource := func(next string) {
@@ -404,6 +435,32 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 								ui.Icon(lucide.Clock()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(col))
 								ui.Text("回顾").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(col), style.SingleLine(true))
+							})
+						})
+
+						msAct := tab.Mode == shell.ModeManuscript
+						msBg := style.Transparent
+						if msAct {
+							msBg = tok.Surface
+						}
+						msSeg := ui.ButtonBase().Key("doc-mode-ms:"+tab.ID).
+							Style(style.Height(float32(tok.Spacing24)-2), style.Padding(0, float32(tok.Spacing8)), style.Align(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(msBg), ui.Animate(&ui.Transition{Animation: theme.MotionInstant, Colors: true})).
+							Label("科学手稿视图").
+							OnClick(func() {
+								if !msAct {
+									setTabMode(shell.ModeManuscript)
+									tab.Mode = shell.ModeManuscript
+								}
+							})
+						theme.ApplyTactilePress(msSeg)
+						msSeg.Children(func() {
+							col := tok.TextMuted
+							if msAct {
+								col = tok.Text
+							}
+							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+								ui.Icon(lucide.BookOpen()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(col))
+								ui.Text("手稿").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(col), style.SingleLine(true))
 							})
 						})
 					})
@@ -567,6 +624,24 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		// 3b. Plan vs Actual Review Mode (read-only comparison against pinned plan_snapshot)
 		if tab.Mode == shell.ModeReview {
 			a.renderPlanVsActualReviewView(tok, tab, ld, docTitle, docDate, docStatus, applyLiveSource)
+			return
+		}
+
+		// 3c. Scientific Manuscript Presentation Mode (read-only editorial view)
+		if tab.Mode == shell.ModeManuscript {
+			st := a.cachedManuscriptState(pane.ID+"|"+tab.ID+"|"+tab.FilePath, ld.Source, ld.Parsed)
+			if mobileLayout && a.shell != nil {
+				ui.Box().Style(
+					style.Width(style.Fill),
+					style.Grow(1),
+					style.MinHeight(0),
+					style.Padding(a.shell.MobileTopReserve(), 0, a.shell.MobileBottomReserve(), 0),
+				).Children(func() {
+					manuscript.View(st)
+				})
+			} else {
+				manuscript.View(st)
+			}
 			return
 		}
 
