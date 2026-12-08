@@ -1,6 +1,6 @@
 # AsterLab 五大系统与 AsterViz 视觉引擎统一架构及实施路线图
 
-- **状态**: 架构提案与 `AV-01 ~ AV-05`（Calculator 垂直切片）核心引擎已落地（`internal/asterviz` + `internal/uikit/labsticker/anchors.go` 已通过验证，后续按 `AV-06 ~ AV-11` 推进并接入生产 `internal/asterdoc`）
+- **状态**: `AV-01 ~ AV-11` 核心引擎、交互投影与受约束声明式加载器已全部落地 `internal/asterviz`（并通过 `AV-10` 嵌入 `internal/manuscript` 与工作台 `ModeManuscript`）
 - **日期**: 2026-12-07
 - **关联资产**: `prototypes/mygo-run/internal/asterdoc/registry.go` · `prototypes/mygo-run/internal/uikit/labsticker/dynamic_parts.go` · `prototypes/mygo-run/internal/theme/motion.go` · [Scientific Manuscript：交互式科学手稿表现层架构提案](2026-12-07-scientific-manuscript-presentation.md) · [AsterViz：原生动态科学可视化引擎架构提案与 V0.1/V0.2 验证](2026-12-07-asterviz-dynamic-scientific-visualization.md)
 

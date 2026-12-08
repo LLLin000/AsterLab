@@ -1,6 +1,6 @@
 # Scientific Manuscript：交互式科学手稿表现层架构提案
 
-- **状态**: 架构提案与 P0–P2 独立表现层实现已落地（`internal/manuscript` + `internal/asterdoc/scigraph_edges.go` 已通过验证，尚未替换生产 `internal/asterdoc/view.go` 默认视图）
+- **状态**: P0–P2 独立表现层、`4` 级 `SciGraph` 边语义、`AV-10` AsterViz 嵌入式投影与工作台 `ModeManuscript`（「手稿」）切换入口已全部落地并通过验证
 - **日期**: 2026-12-07
 - **关联资产**: `prototypes/mygo-run/internal/storybook/manuscript_p0.go` · `prototypes/mygo-run/internal/storybook/manuscript_p02.go` · `prototypes/mygo-run/internal/asterdoc/scigraph.go` · `prototypes/mygo-run/internal/asterdoc/relations.go` · [用极简表达承载复杂科学关系：产品哲学与跨模块可视化研究笔记](2026-12-07-simplifying-complex-scientific-relationships.md) · [Adaptive Notebook 与康奈尔科学排版研究笔记](2026-12-03-adaptive-notebook-cornell-layout-study.md) · [设计系统规范](../product/design-system.md)
 

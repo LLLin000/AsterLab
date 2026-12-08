@@ -87,4 +87,4 @@
 3. **阶段三 — AsterLab / AsterViz 后续需求原生对接 `[进行中]`**：
    * `[x]` 全局快捷命令 → `ui/command` CJK/Unicode 子序列模糊匹配 + `ui.List` 虚拟列表已接入 `internal/shell/command_palette.go`；
    * `[x]` `AV-08` / `AV-09` 图表与时间轴、协议版本对比（`ui/editor.DiffView`）、Agent/`2manuscript` 流式输出（`ui/markdown.Stream`）→ 90/10 纸面参考故事已落地 `internal/storybook/asterviz_gallery.go`；
-   * `[ ]` `AV-08` / `AV-09` 业务数据表与 `ui/shader` / `plugins/render`、`2manuscript` 业务集成、移动端 `plugins/camera` + `ui/mobile` 与 `plugins/automation` E2E 验收。
+   * `[x]` `AV-01 ~ AV-11`（含 `ui/chart` 散点/热图/时间轴、`2×2` 因子矩阵、孔板科学数据空间与白名单声明式加载）+ `2manuscript`（`ModeManuscript`「手稿」工作台切换与 `AV-10` 桥接）已落地并验收；后续按需接入 `ui/shader` 大规模热图、`plugins/render` 视频导出、`plugins/camera` 移动端扫码与 `plugins/automation` E2E。
