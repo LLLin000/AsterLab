@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"asterlab-mygo-prototype/internal/asterdoc"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 )
 
@@ -21,19 +22,20 @@ const (
 )
 
 // EdgeKind classifies the 4-tier SciGraph relationship semantics (§4.2).
-type EdgeKind string
+// Aliased to asterdoc.SciEdgeKind so manuscript and asterdoc share a single source of truth.
+type EdgeKind = asterdoc.SciEdgeKind
 
 const (
 	// EdgeExactObjectRef binds to a specific physical container and well (e.g. {@plate:B2}).
 	// Outlier exclusion propagation is strictly restricted to ExactObjectRef.
-	EdgeExactObjectRef EdgeKind = "exact_object_ref"
+	EdgeExactObjectRef EdgeKind = asterdoc.EdgeExactObjectRef
 	// EdgeSampleLineage links physical sample aliquots or repeat_of derivations.
-	EdgeSampleLineage EdgeKind = "sample_lineage"
+	EdgeSampleLineage EdgeKind = asterdoc.EdgeSampleLineage
 	// EdgeSharedCondition links modules sharing an experimental group/condition.
 	// Triggers visual Hover/Focus highlighting ONLY; never propagates outlier exclusion.
-	EdgeSharedCondition EdgeKind = "shared_condition"
+	EdgeSharedCondition EdgeKind = asterdoc.EdgeSharedCondition
 	// EdgeCalcDependency links parameter -> dilution -> step forecast propagation.
-	EdgeCalcDependency EdgeKind = "calc_dependency"
+	EdgeCalcDependency EdgeKind = asterdoc.EdgeCalcDependency
 )
 
 // LensKind identifies the polymorphic ContextLens morphology.
@@ -55,6 +57,7 @@ type FocusController struct {
 	OperateModule *ui.Signal[string]
 	ScrollOffset  *ui.Signal[float32]
 	OnJumpToStep  func(stepID string)
+	Edges         []asterdoc.SciEdge
 }
 
 // NewFocusController creates a FocusController with initialized reactive signals.
@@ -107,10 +110,45 @@ func (fc *FocusController) ActiveIDPeek() string {
 	return fc.Hover.Peek()
 }
 
+// BindSciGraph compiles canonical 4-tier SciGraph edges from doc and graph.
+func (fc *FocusController) BindSciGraph(doc *asterdoc.Document, graph *asterdoc.SciGraph) {
+	if fc == nil {
+		return
+	}
+	fc.Edges = asterdoc.BuildSciEdges(doc, graph)
+}
+
+// RelatedObjects returns all canonical SciGraph edges incident to objectID across all 4 tiers.
+func (fc *FocusController) RelatedObjects(objectID string) []asterdoc.SciEdge {
+	if fc == nil {
+		return nil
+	}
+	return asterdoc.RelatedObjects(fc.Edges, objectID)
+}
+
+// ExclusionScope returns the deterministic set of object IDs that should be excluded when
+// objectID is marked as an outlier, strictly enforcing that EdgeSharedCondition never
+// propagates exclusion across physical containers.
+func (fc *FocusController) ExclusionScope(objectID string) []string {
+	if fc == nil {
+		return nil
+	}
+	return asterdoc.ExclusionScope(fc.Edges, objectID)
+}
+
 // IsDimmed reports whether an item with id should be visually dimmed while another item is focused/hovered.
+// Items connected to the active target via canonical SciGraph edges remain highlighted.
 func (fc *FocusController) IsDimmed(id string) bool {
 	active := fc.ActiveID()
-	return active != "" && active != id
+	if active == "" || active == id {
+		return false
+	}
+	for _, e := range fc.RelatedObjects(active) {
+		if e.FromID == id || e.ToID == id {
+			return false
+		}
+	}
+	return true
 }
 
 // SetHover sets the transient hover target without altering layout geometry.

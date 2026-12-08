@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/asterdoc"
+	"asterlab-mygo-prototype/internal/asterviz"
 	"asterlab-mygo-prototype/internal/theme"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 )
@@ -16,15 +17,17 @@ import (
 // It consumes read-only asterdoc.Document + asterdoc.SciGraph and never
 // writes or duplicates AsterML data.
 type State struct {
-	Doc         *asterdoc.Document
-	Graph       *asterdoc.SciGraph
-	Composed    *ManuscriptDoc
-	Focus       *FocusController
-	Registry    *ProjectionRegistry
-	MobileMode  *ui.Signal[string] // "read" | "execute"
-	ExecStepIdx *ui.Signal[int]
-	Checks      map[string]*ui.Signal[bool]
-	PlateState  *plateui.InteractionState
+	Doc          *asterdoc.Document
+	Graph        *asterdoc.SciGraph
+	Composed     *ManuscriptDoc
+	Focus        *FocusController
+	Registry     *ProjectionRegistry
+	MobileMode   *ui.Signal[string] // "read" | "execute"
+	ExecStepIdx  *ui.Signal[int]
+	Checks       map[string]*ui.Signal[bool]
+	PlateState   *plateui.InteractionState
+	CalcParams   map[string]asterviz.DilutionParams
+	CalcRevision *ui.Signal[int]
 }
 
 // NewState initializes a manuscript presentation State for a read-only Document + SciGraph.
@@ -32,17 +35,23 @@ func NewState(doc *asterdoc.Document, graph *asterdoc.SciGraph) *State {
 	if doc != nil && graph == nil {
 		graph = asterdoc.BuildSciGraph(doc)
 	}
-	return &State{
-		Doc:         doc,
-		Graph:       graph,
-		Composed:    Compose(doc, graph),
-		Focus:       NewFocusController(),
-		Registry:    NewDefaultRegistry(),
-		MobileMode:  ui.NewSignal("read"),
-		ExecStepIdx: ui.NewSignal(0),
-		Checks:      map[string]*ui.Signal[bool]{},
-		PlateState:  &plateui.InteractionState{},
+	fc := NewFocusController()
+	fc.BindSciGraph(doc, graph)
+	st := &State{
+		Doc:          doc,
+		Graph:        graph,
+		Composed:     Compose(doc, graph),
+		Focus:        fc,
+		Registry:     NewDefaultRegistry(),
+		MobileMode:   ui.NewSignal("read"),
+		ExecStepIdx:  ui.NewSignal(0),
+		Checks:       map[string]*ui.Signal[bool]{},
+		PlateState:   &plateui.InteractionState{},
+		CalcParams:   map[string]asterviz.DilutionParams{},
+		CalcRevision: ui.NewSignal(0),
 	}
+	InstallAsterVizBridge(st.Registry, st)
+	return st
 }
 
 func (st *State) checkSignal(key string, initial bool) *ui.Signal[bool] {
@@ -68,8 +77,18 @@ func View(st *State) {
 	if st.Focus == nil {
 		st.Focus = NewFocusController()
 	}
+	if len(st.Focus.Edges) == 0 && (st.Doc != nil || st.Graph != nil) {
+		st.Focus.BindSciGraph(st.Doc, st.Graph)
+	}
+	if st.CalcParams == nil {
+		st.CalcParams = map[string]asterviz.DilutionParams{}
+	}
+	if st.CalcRevision == nil {
+		st.CalcRevision = ui.NewSignal(0)
+	}
 	if st.Registry == nil {
 		st.Registry = NewDefaultRegistry()
+		InstallAsterVizBridge(st.Registry, st)
 	}
 	if st.MobileMode == nil {
 		st.MobileMode = ui.NewSignal("read")
@@ -202,7 +221,7 @@ func View(st *State) {
 				Focus:      st.Focus,
 				PlateState: st.PlateState,
 			}
-			renderOperateOverlay(pctx, doc, opID)
+			renderOperateOverlay(pctx, st, doc, opID)
 		})
 	})
 }
@@ -665,7 +684,7 @@ func renderMobileExecutionView(ctx ProjectionContext, st *State, doc *Manuscript
 	})
 }
 
-func renderOperateOverlay(ctx ProjectionContext, doc *ManuscriptDoc, moduleID string) {
+func renderOperateOverlay(ctx ProjectionContext, st *State, doc *ManuscriptDoc, moduleID string) {
 	tok := ctx.Layout.Tokens
 	var target *ModuleRef
 	for i := range doc.Steps {
@@ -697,35 +716,46 @@ func renderOperateOverlay(ctx ProjectionContext, doc *ManuscriptDoc, moduleID st
 			style.Align(style.Center),
 			style.Padding(float32(tok.Spacing24)),
 		).Children(func() {
-			ui.Column().Key("ms-op-drawer").Style(
-				style.Width(style.Fill),
-				style.MaxWidth(float32(tok.Spacing48)*16),
-				style.Padding(float32(tok.Spacing24)),
-				style.Background(tok.Surface),
-				style.BorderWidth(1),
-				style.BorderColor(tok.BorderStrong),
-				style.Radius(float32(tok.DialogRadius)),
-				style.Gap(float32(tok.Spacing16)),
-			).Children(func() {
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-					ui.Text("OPERATE · "+target.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
-					ui.Spacer()
-					cls := ui.ButtonBase().Key("ms-op-close").Style(
-						style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-						style.Radius(float32(tok.ControlRadius)),
-						style.Background(tok.Elevated),
-					).Label("完成")
-					cls.Children(func() {
-						ui.Text("完成").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+				drawerPad := float32(tok.Spacing24)
+				if ctx.Layout.Mobile {
+					drawerPad = float32(tok.Spacing12)
+				}
+				ui.Column().Key("ms-op-drawer").Style(
+					style.Width(style.Fill),
+					style.MaxWidth(float32(tok.Spacing48)*16),
+					style.MaxHeight(float32(tok.Spacing48)*16),
+					style.Padding(drawerPad),
+					style.Background(tok.Surface),
+					style.BorderWidth(1),
+					style.BorderColor(tok.BorderStrong),
+					style.Radius(float32(tok.DialogRadius)),
+					style.Gap(float32(tok.Spacing12)),
+				).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+						ui.Text("OPERATE · "+target.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
+						ui.Spacer()
+						cls := ui.ButtonBase().Key("ms-op-close").Style(
+							style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Background(tok.Elevated),
+						).Label("完成")
+						cls.Children(func() {
+							ui.Text("完成").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+						})
+						cls.OnClick(func() {
+							ctx.Focus.CloseOperate()
+						})
 					})
-					cls.OnClick(func() {
-						ctx.Focus.CloseOperate()
+
+					ui.ScrollView().Key("ms-op-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+						reg := st.Registry
+						if reg == nil {
+							reg = NewDefaultRegistry()
+							InstallAsterVizBridge(reg, st)
+						}
+						reg.Render(ctx, *target, ModeOperate)
 					})
 				})
-
-				reg := NewDefaultRegistry()
-				reg.Render(ctx, *target, ModeOperate)
-			})
 		})
 	})
 }
