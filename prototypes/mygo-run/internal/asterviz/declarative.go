@@ -11,13 +11,20 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"asterlab-mygo-prototype/internal/scimath"
 )
 
 const (
+	// SEH-10 hard caps on declarative scene graph complexity.
+	MaxNodes       = 64
+	MaxTransfers   = 64
+	MaxAnnotations = 64
+
 	maxDeclarativePayloadBytes = 64 * 1024
-	maxDeclarativeNodes        = 16
-	maxDeclarativeTransfers    = 24
-	maxDeclarativeAnnotations  = 24
+	maxDeclarativeNodes        = MaxNodes
+	maxDeclarativeTransfers    = MaxTransfers
+	maxDeclarativeAnnotations  = MaxAnnotations
 	maxDeclarativeTextRunes    = 160
 )
 
@@ -36,6 +43,7 @@ type DeclarativeNode struct {
 	ValueLabel string  `json:"value_label,omitempty" yaml:"value_label,omitempty"`
 	FillFrac   float64 `json:"fill_frac,omitempty" yaml:"fill_frac,omitempty"`
 	Bind       string  `json:"bind,omitempty" yaml:"bind,omitempty"`
+	Unit       string  `json:"unit,omitempty" yaml:"unit,omitempty"`
 }
 
 // DeclarativeTransfer describes a constrained anchor-to-anchor transfer arc.
@@ -46,6 +54,7 @@ type DeclarativeTransfer struct {
 	ToNode     string  `json:"to_node" yaml:"to_node"`
 	ToAnchor   string  `json:"to_anchor" yaml:"to_anchor"`
 	Label      string  `json:"label" yaml:"label"`
+	Unit       string  `json:"unit,omitempty" yaml:"unit,omitempty"`
 	Progress   float64 `json:"progress,omitempty" yaml:"progress,omitempty"`
 }
 
@@ -71,12 +80,21 @@ type DeclarativeScenePayload struct {
 	Annotations []DeclarativeAnnotation `json:"annotations,omitempty" yaml:"annotations,omitempty"`
 }
 
+// ValidationIssue describes a structured SEH-10 validation error or warning.
+type ValidationIssue struct {
+	Code     string `json:"code"`
+	Path     string `json:"path"`
+	Message  string `json:"message"`
+	Severity string `json:"severity"` // "error" | "warning"
+}
+
 // DeclarativeValidationResult reports whether the Agent payload passed strict whitelist checks.
 type DeclarativeValidationResult struct {
 	Valid        bool
 	UsedFallback bool
 	Format       string // "json" | "yaml" | "unknown"
 	Errors       []string
+	Issues       []ValidationIssue
 }
 
 var allowedNodeKinds = map[string]NodeKind{
@@ -155,6 +173,34 @@ var allowedAnchors = map[string]bool{
 	AnchorTip:       true,
 }
 
+var (
+	structuredModuleBindRe = regexp.MustCompile(`^module:[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\.[a-zA-Z0-9_]{1,64}$`)
+	structuredWellBindRe   = regexp.MustCompile(`^well:[a-zA-Z0-9][a-zA-Z0-9_-]{0,15}$`)
+)
+
+func isAllowedBindTarget(bind string) bool {
+	if allowedBindTargets[bind] {
+		return true
+	}
+	return structuredModuleBindRe.MatchString(bind) || structuredWellBindRe.MatchString(bind)
+}
+
+func isAllowedDeclarativeUnit(unit string) bool {
+	u := strings.TrimSpace(unit)
+	if u == "" {
+		return true
+	}
+	if _, _, ok := scimath.DimensionOf(u); ok {
+		return true
+	}
+	switch u {
+	case "%", "×", "x", "°C", "degC", "rpm", "×g":
+		return true
+	default:
+		return false
+	}
+}
+
 func isAllowedAnchor(a string) bool {
 	if allowedAnchors[a] {
 		return true
@@ -212,22 +258,26 @@ func SafeFallbackSceneSpec(reason string) SceneSpec {
 func ParseDeclarativeScene(raw []byte) (SceneSpec, DeclarativeValidationResult) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
+		msg := "empty declarative payload"
 		res := DeclarativeValidationResult{
 			Valid:        false,
 			UsedFallback: true,
 			Format:       "unknown",
-			Errors:       []string{"empty declarative payload"},
+			Errors:       []string{msg},
+			Issues:       []ValidationIssue{{Code: "EMPTY_PAYLOAD", Path: "$", Message: msg, Severity: "error"}},
 		}
-		return SafeFallbackSceneSpec(res.Errors[0]), res
+		return SafeFallbackSceneSpec(msg), res
 	}
 	if len(trimmed) > maxDeclarativePayloadBytes {
+		msg := fmt.Sprintf("payload exceeds %d bytes limit", maxDeclarativePayloadBytes)
 		res := DeclarativeValidationResult{
 			Valid:        false,
 			UsedFallback: true,
 			Format:       "unknown",
-			Errors:       []string{fmt.Sprintf("payload exceeds %d bytes limit", maxDeclarativePayloadBytes)},
+			Errors:       []string{msg},
+			Issues:       []ValidationIssue{{Code: "PAYLOAD_TOO_LARGE", Path: "$", Message: msg, Severity: "error"}},
 		}
-		return SafeFallbackSceneSpec(res.Errors[0]), res
+		return SafeFallbackSceneSpec(msg), res
 	}
 
 	var payload DeclarativeScenePayload
@@ -237,21 +287,25 @@ func ParseDeclarativeScene(raw []byte) (SceneSpec, DeclarativeValidationResult) 
 		dec := json.NewDecoder(bytes.NewReader(trimmed))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&payload); err != nil {
+			msg := fmt.Sprintf("invalid json: %v", err)
 			res := DeclarativeValidationResult{
 				Valid:        false,
 				UsedFallback: true,
 				Format:       format,
-				Errors:       []string{fmt.Sprintf("invalid json: %v", err)},
+				Errors:       []string{msg},
+				Issues:       []ValidationIssue{{Code: "INVALID_JSON", Path: "$", Message: msg, Severity: "error"}},
 			}
 			return SafeFallbackSceneSpec("JSON 解析失败"), res
 		}
 		// Reject trailing non-whitespace tokens after JSON object
 		if err := dec.Decode(&struct{}{}); err != io.EOF {
+			msg := "trailing tokens after JSON payload"
 			res := DeclarativeValidationResult{
 				Valid:        false,
 				UsedFallback: true,
 				Format:       format,
-				Errors:       []string{"trailing tokens after JSON payload"},
+				Errors:       []string{msg},
+				Issues:       []ValidationIssue{{Code: "TRAILING_JSON_TOKENS", Path: "$", Message: msg, Severity: "error"}},
 			}
 			return SafeFallbackSceneSpec("JSON 存在多余内容"), res
 		}
@@ -259,23 +313,30 @@ func ParseDeclarativeScene(raw []byte) (SceneSpec, DeclarativeValidationResult) 
 		dec := yaml.NewDecoder(bytes.NewReader(trimmed))
 		dec.KnownFields(true)
 		if err := dec.Decode(&payload); err != nil {
+			msg := fmt.Sprintf("invalid yaml: %v", err)
 			res := DeclarativeValidationResult{
 				Valid:        false,
 				UsedFallback: true,
 				Format:       format,
-				Errors:       []string{fmt.Sprintf("invalid yaml: %v", err)},
+				Errors:       []string{msg},
+				Issues:       []ValidationIssue{{Code: "INVALID_YAML", Path: "$", Message: msg, Severity: "error"}},
 			}
 			return SafeFallbackSceneSpec("YAML 解析失败"), res
 		}
 	}
 
-	errs := validateDeclarativePayload(&payload)
-	if len(errs) > 0 {
+	issues := validateDeclarativePayloadIssues(&payload)
+	if len(issues) > 0 {
+		errs := make([]string, 0, len(issues))
+		for _, iss := range issues {
+			errs = append(errs, iss.Message)
+		}
 		res := DeclarativeValidationResult{
 			Valid:        false,
 			UsedFallback: true,
 			Format:       format,
 			Errors:       errs,
+			Issues:       issues,
 		}
 		return SafeFallbackSceneSpec(errs[0]), res
 	}
@@ -298,121 +359,139 @@ func ParseDeclarativeSceneStrict(raw []byte) (SceneSpec, error) {
 	return spec, nil
 }
 
-func validateDeclarativePayload(p *DeclarativeScenePayload) []string {
-	var errs []string
+func validateDeclarativePayloadIssues(p *DeclarativeScenePayload) []ValidationIssue {
+	var issues []ValidationIssue
+	add := func(code, path, msg string) {
+		issues = append(issues, ValidationIssue{
+			Code:     code,
+			Path:     path,
+			Message:  msg,
+			Severity: "error",
+		})
+	}
+
 	if p.Version != "" && p.Version != "1" && p.Version != "asterviz/v1" {
-		errs = append(errs, fmt.Sprintf("unsupported version %q", p.Version))
+		add("UNSUPPORTED_VERSION", "version", fmt.Sprintf("unsupported version %q", p.Version))
 	}
 	if !safeIDRegexp.MatchString(p.ID) {
-		errs = append(errs, fmt.Sprintf("invalid scene id %q", p.ID))
+		add("INVALID_SCENE_ID", "id", fmt.Sprintf("invalid scene id %q", p.ID))
 	}
 	if _, ok := sanitizePlainText(p.Title); !ok || strings.TrimSpace(p.Title) == "" {
-		errs = append(errs, "invalid or empty scene title")
+		add("INVALID_TITLE", "title", "invalid or empty scene title")
 	}
 	if _, ok := sanitizePlainText(p.Subtitle); !ok {
-		errs = append(errs, "invalid scene subtitle")
+		add("INVALID_SUBTITLE", "subtitle", "invalid scene subtitle")
 	}
 	if _, ok := sanitizePlainText(p.SummaryNote); !ok {
-		errs = append(errs, "invalid scene summary_note")
+		add("INVALID_SUMMARY_NOTE", "summary_note", "invalid scene summary_note")
 	}
 	if p.Precision != "" {
 		if _, ok := allowedPrecisions[p.Precision]; !ok {
-			errs = append(errs, fmt.Sprintf("precision %q not in whitelist", p.Precision))
+			add("UNKNOWN_PRECISION", "precision", fmt.Sprintf("precision %q not in whitelist", p.Precision))
 		}
 	}
 
 	if len(p.Nodes) == 0 {
-		errs = append(errs, "nodes must not be empty")
+		add("EMPTY_NODES", "nodes", "nodes must not be empty")
 	} else if len(p.Nodes) > maxDeclarativeNodes {
-		errs = append(errs, fmt.Sprintf("nodes count %d exceeds limit %d", len(p.Nodes), maxDeclarativeNodes))
+		add("CAP_EXCEEDED_NODES", "nodes", fmt.Sprintf("nodes count %d exceeds limit %d", len(p.Nodes), maxDeclarativeNodes))
 	}
 	if len(p.Transfers) > maxDeclarativeTransfers {
-		errs = append(errs, fmt.Sprintf("transfers count %d exceeds limit %d", len(p.Transfers), maxDeclarativeTransfers))
+		add("CAP_EXCEEDED_TRANSFERS", "transfers", fmt.Sprintf("transfers count %d exceeds limit %d", len(p.Transfers), maxDeclarativeTransfers))
 	}
 	if len(p.Annotations) > maxDeclarativeAnnotations {
-		errs = append(errs, fmt.Sprintf("annotations count %d exceeds limit %d", len(p.Annotations), maxDeclarativeAnnotations))
+		add("CAP_EXCEEDED_ANNOTATIONS", "annotations", fmt.Sprintf("annotations count %d exceeds limit %d", len(p.Annotations), maxDeclarativeAnnotations))
 	}
 
 	nodeIDs := make(map[string]bool, len(p.Nodes))
 	for i, n := range p.Nodes {
+		np := fmt.Sprintf("nodes[%d]", i)
 		if !safeIDRegexp.MatchString(n.ID) {
-			errs = append(errs, fmt.Sprintf("node[%d] invalid id %q", i, n.ID))
+			add("INVALID_NODE_ID", np+".id", fmt.Sprintf("node[%d] invalid id %q", i, n.ID))
 		} else if nodeIDs[n.ID] {
-			errs = append(errs, fmt.Sprintf("duplicate node id %q", n.ID))
+			add("DUPLICATE_NODE_ID", np+".id", fmt.Sprintf("duplicate node id %q", n.ID))
 		} else {
 			nodeIDs[n.ID] = true
 		}
 
 		if _, ok := allowedNodeKinds[n.Kind]; !ok {
-			errs = append(errs, fmt.Sprintf("node %q kind %q not in whitelist", n.ID, n.Kind))
+			add("UNKNOWN_NODE_KIND", np+".kind", fmt.Sprintf("node %q kind %q not in whitelist", n.ID, n.Kind))
 		}
 		if n.Primitive != "" && !allowedPrimitives[n.Primitive] {
-			errs = append(errs, fmt.Sprintf("node %q primitive %q not in whitelist", n.ID, n.Primitive))
+			add("UNKNOWN_PRIMITIVE", np+".primitive", fmt.Sprintf("node %q primitive %q not in whitelist", n.ID, n.Primitive))
 		}
 		if n.Kind == string(NodeVessel) && n.PartID != "" && !allowedVesselParts[n.PartID] {
-			errs = append(errs, fmt.Sprintf("node %q part_id %q not in vessel whitelist", n.ID, n.PartID))
+			add("UNKNOWN_PART_ID", np+".part_id", fmt.Sprintf("node %q part_id %q not in vessel whitelist", n.ID, n.PartID))
 		}
 		if n.Role != "" {
 			if _, ok := allowedRoles[n.Role]; !ok {
-				errs = append(errs, fmt.Sprintf("node %q role %q not in whitelist", n.ID, n.Role))
+				add("UNKNOWN_ROLE", np+".role", fmt.Sprintf("node %q role %q not in whitelist", n.ID, n.Role))
 			}
 		}
 		if n.Precision != "" {
 			if _, ok := allowedPrecisions[n.Precision]; !ok {
-				errs = append(errs, fmt.Sprintf("node %q precision %q not in whitelist", n.ID, n.Precision))
+				add("UNKNOWN_PRECISION", np+".precision", fmt.Sprintf("node %q precision %q not in whitelist", n.ID, n.Precision))
 			}
 		}
-		if !allowedBindTargets[n.Bind] {
-			errs = append(errs, fmt.Sprintf("node %q bind %q not in whitelist", n.ID, n.Bind))
+		if !isAllowedBindTarget(n.Bind) {
+			add("INVALID_BINDING", np+".bind", fmt.Sprintf("node %q bind %q not in whitelist", n.ID, n.Bind))
+		}
+		if !isAllowedDeclarativeUnit(n.Unit) {
+			add("UNKNOWN_UNIT", np+".unit", fmt.Sprintf("node %q unknown unit %q", n.ID, n.Unit))
 		}
 		if math.IsNaN(n.FillFrac) || math.IsInf(n.FillFrac, 0) || n.FillFrac < 0 || n.FillFrac > 1 {
-			errs = append(errs, fmt.Sprintf("node %q fill_frac %.3f out of [0,1]", n.ID, n.FillFrac))
+			add("INVALID_FILL_FRAC", np+".fill_frac", fmt.Sprintf("node %q fill_frac %.3f out of [0,1]", n.ID, n.FillFrac))
 		}
 		for _, txt := range []string{n.Label, n.Sublabel, n.ValueLabel} {
 			if _, ok := sanitizePlainText(txt); !ok {
-				errs = append(errs, fmt.Sprintf("node %q contains disallowed text", n.ID))
+				add("DISALLOWED_TEXT", np, fmt.Sprintf("node %q contains disallowed text", n.ID))
 				break
 			}
 		}
 	}
 
 	for i, tr := range p.Transfers {
+		tp := fmt.Sprintf("transfers[%d]", i)
 		if !safeIDRegexp.MatchString(tr.ID) {
-			errs = append(errs, fmt.Sprintf("transfer[%d] invalid id %q", i, tr.ID))
+			add("INVALID_TRANSFER_ID", tp+".id", fmt.Sprintf("transfer[%d] invalid id %q", i, tr.ID))
 		}
 		if !nodeIDs[tr.FromNode] {
-			errs = append(errs, fmt.Sprintf("transfer %q unknown from_node %q", tr.ID, tr.FromNode))
+			add("UNKNOWN_NODE_REF", tp+".from_node", fmt.Sprintf("transfer %q unknown from_node %q", tr.ID, tr.FromNode))
 		}
 		if !nodeIDs[tr.ToNode] {
-			errs = append(errs, fmt.Sprintf("transfer %q unknown to_node %q", tr.ID, tr.ToNode))
+			add("UNKNOWN_NODE_REF", tp+".to_node", fmt.Sprintf("transfer %q unknown to_node %q", tr.ID, tr.ToNode))
 		}
 		if !isAllowedAnchor(tr.FromAnchor) {
-			errs = append(errs, fmt.Sprintf("transfer %q from_anchor %q not in whitelist", tr.ID, tr.FromAnchor))
+			add("UNKNOWN_ANCHOR", tp+".from_anchor", fmt.Sprintf("transfer %q from_anchor %q not in whitelist", tr.ID, tr.FromAnchor))
 		}
 		if !isAllowedAnchor(tr.ToAnchor) {
-			errs = append(errs, fmt.Sprintf("transfer %q to_anchor %q not in whitelist", tr.ID, tr.ToAnchor))
+			add("UNKNOWN_ANCHOR", tp+".to_anchor", fmt.Sprintf("transfer %q to_anchor %q not in whitelist", tr.ID, tr.ToAnchor))
+		}
+		if !isAllowedDeclarativeUnit(tr.Unit) {
+			add("UNKNOWN_UNIT", tp+".unit", fmt.Sprintf("transfer %q unknown unit %q", tr.ID, tr.Unit))
 		}
 		if _, ok := sanitizePlainText(tr.Label); !ok {
-			errs = append(errs, fmt.Sprintf("transfer %q label disallowed", tr.ID))
+			add("DISALLOWED_TEXT", tp+".label", fmt.Sprintf("transfer %q label disallowed", tr.ID))
 		}
 	}
 
 	for i, ann := range p.Annotations {
+		ap := fmt.Sprintf("annotations[%d]", i)
 		if !safeIDRegexp.MatchString(ann.ID) {
-			errs = append(errs, fmt.Sprintf("annotation[%d] invalid id %q", i, ann.ID))
+			add("INVALID_ANNOTATION_ID", ap+".id", fmt.Sprintf("annotation[%d] invalid id %q", i, ann.ID))
 		}
 		if !nodeIDs[ann.TargetNode] {
-			errs = append(errs, fmt.Sprintf("annotation %q unknown target_node %q", ann.ID, ann.TargetNode))
+			add("UNKNOWN_NODE_REF", ap+".target_node", fmt.Sprintf("annotation %q unknown target_node %q", ann.ID, ann.TargetNode))
 		}
 		if !isAllowedAnchor(ann.Anchor) {
-			errs = append(errs, fmt.Sprintf("annotation %q anchor %q not in whitelist", ann.ID, ann.Anchor))
+			add("UNKNOWN_ANCHOR", ap+".anchor", fmt.Sprintf("annotation %q anchor %q not in whitelist", ann.ID, ann.Anchor))
 		}
 		if _, ok := sanitizePlainText(ann.Text); !ok {
-			errs = append(errs, fmt.Sprintf("annotation %q text disallowed", ann.ID))
+			add("DISALLOWED_TEXT", ap+".text", fmt.Sprintf("annotation %q text disallowed", ann.ID))
 		}
 	}
 
-	return errs
+	return issues
 }
 
 func buildSceneFromDeclarative(p DeclarativeScenePayload) SceneSpec {
