@@ -104,10 +104,19 @@ func (a *app) cachedManuscriptState(viewKey, source string, doc *asterdoc.Docume
 		byTab = map[string]*cachedManuscriptEntry{}
 		manuscriptStateCache[a] = byTab
 	}
+	for k, other := range byTab {
+		if k != viewKey && other != nil && other.state != nil {
+			other.state.CancelAllDrafts()
+		}
+	}
 	if entry, ok := byTab[viewKey]; ok && entry.source == source && entry.state != nil {
 		return entry.state
 	}
 	st := manuscript.NewState(doc, nil)
+	if prev, ok := byTab[viewKey]; ok && prev != nil && prev.state != nil {
+		prev.state.CancelAllDrafts()
+		st.RestoreProjectionPrefs(prev.state.CloneProjectionPrefs())
+	}
 	byTab[viewKey] = &cachedManuscriptEntry{
 		source: source,
 		state:  st,
@@ -627,9 +636,98 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			return
 		}
 
-		// 3c. Scientific Manuscript Presentation Mode (read-only editorial view)
+		// 3c. Scientific Manuscript Presentation Mode (editorial view + SEH-05 writeback)
 		if tab.Mode == shell.ModeManuscript {
 			st := a.cachedManuscriptState(pane.ID+"|"+tab.ID+"|"+tab.FilePath, ld.Source, ld.Parsed)
+			isRunLocked := strings.TrimSpace(fm.PlanSnapshot) != "" || strings.TrimSpace(fm.Stage) == "completed"
+			st.IsRunLocked = isRunLocked
+			st.OnUpdateModule = func(moduleID string, props map[string]any) error {
+				if isRunLocked {
+					return fmt.Errorf("当前实验已锁定执行快照（plan_snapshot），禁止修改方案参数")
+				}
+				if ld.Parsed == nil {
+					return fmt.Errorf("当前文档未解析，无法写回")
+				}
+				next, err := ld.Parsed.UpdateModule(moduleID, props)
+				if err != nil {
+					foundInline := false
+					for _, m := range ld.Parsed.Modules {
+						if m.Kind != "step" {
+							continue
+						}
+						if stepNext, stepErr := asterdoc.UpdateStepBlockInSource(ld.Source, m.ID, moduleID, props); stepErr == nil {
+							next = stepNext
+							err = nil
+							foundInline = true
+							break
+						}
+					}
+					if !foundInline {
+						return err
+					}
+				}
+				if next != ld.Source {
+					if err := a.commitDocumentEdit(tab.FilePath, next, true); err != nil {
+						return err
+					}
+					a.syncActiveDocCompanionState(tab.FilePath, ld.Source, ld.Parsed)
+				}
+				return nil
+			}
+			st.OnAssignWells = func(plateID string, wells []string, groupID string) error {
+				if isRunLocked {
+					return fmt.Errorf("当前实验已锁定执行快照（plan_snapshot），禁止修改孔板分组")
+				}
+				if ld.Parsed == nil {
+					return fmt.Errorf("当前文档未解析，无法写回")
+				}
+				var targetPlate *asterdoc.Plate
+				for i := range ld.Parsed.Modules {
+					if ld.Parsed.Modules[i].ID == plateID && ld.Parsed.Modules[i].Plate != nil {
+						targetPlate = ld.Parsed.Modules[i].Plate
+						break
+					}
+				}
+				if targetPlate == nil {
+					return fmt.Errorf("未找到孔板 %q", plateID)
+				}
+				wellSet := make(map[string]bool, len(wells))
+				for _, w := range wells {
+					wellSet[strings.ToUpper(strings.TrimSpace(w))] = true
+				}
+				groups := map[string][]string{}
+				for gid, list := range targetPlate.Groups {
+					var kept []string
+					for _, w := range list {
+						nw := strings.ToUpper(strings.TrimSpace(w))
+						if !wellSet[nw] {
+							kept = append(kept, nw)
+						}
+					}
+					if len(kept) > 0 {
+						groups[gid] = kept
+					}
+				}
+				if groupID != "" {
+					for _, w := range wells {
+						nw := strings.ToUpper(strings.TrimSpace(w))
+						if nw != "" {
+							groups[groupID] = append(groups[groupID], nw)
+						}
+					}
+				}
+				next, err := ld.Parsed.UpdatePlate(plateID, groups)
+				if err != nil {
+					return err
+				}
+				if next != ld.Source {
+					if err := a.commitDocumentEdit(tab.FilePath, next, true); err != nil {
+						return err
+					}
+					a.syncActiveDocCompanionState(tab.FilePath, ld.Source, ld.Parsed)
+				}
+				return nil
+			}
 			if mobileLayout && a.shell != nil {
 				ui.Box().Style(
 					style.Width(style.Fill),

@@ -12,11 +12,12 @@ import (
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 )
 
-// ProjectionMode selects one of the three semantic zoom levels for any scientific object.
+// ProjectionMode selects one of the four semantic zoom levels for any scientific object.
 type ProjectionMode string
 
 const (
 	ModeMicro   ProjectionMode = "Micro"
+	ModeCompact ProjectionMode = "Compact"
 	ModeBody    ProjectionMode = "Body"
 	ModeOperate ProjectionMode = "Operate"
 )
@@ -26,25 +27,30 @@ type ProjectionCapability struct {
 	Kind            string
 	Label           string
 	SupportsMicro   bool
+	SupportsCompact bool
 	SupportsBody    bool
 	SupportsOperate bool
 }
 
 // ProjectionContext carries rendering context for a projected scientific object.
 type ProjectionContext struct {
-	Layout     LayoutContext
-	Doc        *ManuscriptDoc
-	Focus      *FocusController
-	PlateState *plateui.InteractionState
+	Layout        LayoutContext
+	Doc           *ManuscriptDoc
+	Focus         *FocusController
+	PlateState    *plateui.InteractionState
+	OnAssignWells func(plateID string, wells []string, groupID string) error
+	IsRunLocked   bool
+	WriteError    *ui.Signal[string]
 }
 
 // ProjectionRenderer renders a ModuleRef at a specific ProjectionMode.
 type ProjectionRenderer func(ctx ProjectionContext, mod ModuleRef)
 
-// ProjectionEntry binds capability metadata to the three semantic zoom renderers.
+// ProjectionEntry binds capability metadata to the four semantic zoom renderers.
 type ProjectionEntry struct {
 	Capability    ProjectionCapability
 	RenderMicro   ProjectionRenderer
+	RenderCompact ProjectionRenderer
 	RenderBody    ProjectionRenderer
 	RenderOperate ProjectionRenderer
 }
@@ -59,43 +65,43 @@ type ProjectionRegistry struct {
 func NewDefaultRegistry() *ProjectionRegistry {
 	reg := &ProjectionRegistry{entries: map[string]ProjectionEntry{}}
 	reg.Register(ProjectionEntry{
-		Capability:    ProjectionCapability{Kind: "plate", Label: "孔板", SupportsMicro: true, SupportsBody: true, SupportsOperate: true},
+		Capability:    ProjectionCapability{Kind: "plate", Label: "孔板", SupportsMicro: true, SupportsCompact: true, SupportsBody: true, SupportsOperate: true},
 		RenderMicro:   renderPlateMicro,
 		RenderBody:    renderPlateBody,
 		RenderOperate: renderPlateOperate,
 	})
 	reg.Register(ProjectionEntry{
-		Capability:    ProjectionCapability{Kind: "calculator", Label: "配液计算", SupportsMicro: true, SupportsBody: true, SupportsOperate: true},
+		Capability:    ProjectionCapability{Kind: "calculator", Label: "配液计算", SupportsMicro: true, SupportsCompact: true, SupportsBody: true, SupportsOperate: true},
 		RenderMicro:   renderCalculatorMicro,
 		RenderBody:    renderCalculatorBody,
 		RenderOperate: renderCalculatorOperate,
 	})
 	reg.Register(ProjectionEntry{
-		Capability:    ProjectionCapability{Kind: "group_table", Label: "实验分组", SupportsMicro: true, SupportsBody: true, SupportsOperate: true},
+		Capability:    ProjectionCapability{Kind: "group_table", Label: "实验分组", SupportsMicro: true, SupportsCompact: true, SupportsBody: true, SupportsOperate: true},
 		RenderMicro:   renderGroupTableMicro,
 		RenderBody:    renderGroupTableBody,
 		RenderOperate: renderGroupTableOperate,
 	})
 	reg.Register(ProjectionEntry{
-		Capability:    ProjectionCapability{Kind: "data_table", Label: "读数数据表", SupportsMicro: true, SupportsBody: true, SupportsOperate: true},
+		Capability:    ProjectionCapability{Kind: "data_table", Label: "读数数据表", SupportsMicro: true, SupportsCompact: true, SupportsBody: true, SupportsOperate: true},
 		RenderMicro:   renderDataTableMicro,
 		RenderBody:    renderDataTableBody,
 		RenderOperate: renderDataTableOperate,
 	})
 	reg.Register(ProjectionEntry{
-		Capability:    ProjectionCapability{Kind: "timer", Label: "计时", SupportsMicro: true, SupportsBody: true, SupportsOperate: true},
+		Capability:    ProjectionCapability{Kind: "timer", Label: "计时", SupportsMicro: true, SupportsCompact: true, SupportsBody: true, SupportsOperate: true},
 		RenderMicro:   renderTimerMicro,
 		RenderBody:    renderTimerBody,
 		RenderOperate: renderTimerOperate,
 	})
 	reg.Register(ProjectionEntry{
-		Capability:    ProjectionCapability{Kind: "figure", Label: "显微/图像", SupportsMicro: true, SupportsBody: true, SupportsOperate: true},
+		Capability:    ProjectionCapability{Kind: "figure", Label: "显微/图像", SupportsMicro: true, SupportsCompact: true, SupportsBody: true, SupportsOperate: true},
 		RenderMicro:   renderFigureMicro,
 		RenderBody:    renderFigureBody,
 		RenderOperate: renderFigureOperate,
 	})
 	reg.Register(ProjectionEntry{
-		Capability:    ProjectionCapability{Kind: "sample", Label: "样品", SupportsMicro: true, SupportsBody: true, SupportsOperate: true},
+		Capability:    ProjectionCapability{Kind: "sample", Label: "样品", SupportsMicro: true, SupportsCompact: true, SupportsBody: true, SupportsOperate: true},
 		RenderMicro:   renderSampleMicro,
 		RenderBody:    renderSampleBody,
 		RenderOperate: renderSampleOperate,
@@ -144,6 +150,15 @@ func (r *ProjectionRegistry) Render(ctx ProjectionContext, mod ModuleRef, mode P
 	case ModeMicro:
 		if entry.RenderMicro != nil {
 			entry.RenderMicro(ctx, mod)
+			return
+		}
+	case ModeCompact:
+		if entry.RenderCompact != nil {
+			entry.RenderCompact(ctx, mod)
+			return
+		}
+		if entry.RenderBody != nil {
+			entry.RenderBody(ctx, mod)
 			return
 		}
 	case ModeOperate:
@@ -281,16 +296,32 @@ func renderPlateOperate(ctx ProjectionContext, mod ModuleRef) {
 	rows, cols, topology, wells := buildPlateWells(ctx, mod)
 	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing12))).Children(func() {
 		ui.Text(mod.Title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+		if ctx.IsRunLocked {
+			ui.Text("已锁定执行快照（plan_snapshot），孔板分组为只读视图").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+		}
+		var onAssign func(groupID string, wellIDs []string)
+		if !ctx.IsRunLocked && ctx.OnAssignWells != nil {
+			onAssign = func(groupID string, wellIDs []string) {
+				if err := ctx.OnAssignWells(mod.ID, wellIDs, groupID); err != nil {
+					if ctx.WriteError != nil {
+						ctx.WriteError.Set(err.Error())
+					}
+				} else if ctx.WriteError != nil {
+					ctx.WriteError.Set("")
+				}
+			}
+		}
 		plateui.View(plateui.Props{
-			Wells:       wells,
-			Rows:        rows,
-			Cols:        cols,
-			Topology:    topology,
-			Interactive: true,
-			ColorBy:     "group",
-			GroupIndex:  ctx.Doc.AxisIndex,
-			GroupLabels: ctx.Doc.AxisLabels,
-			State:       ctx.PlateState,
+			Wells:         wells,
+			Rows:          rows,
+			Cols:          cols,
+			Topology:      topology,
+			Interactive:   !ctx.IsRunLocked,
+			ColorBy:       "group",
+			GroupIndex:    ctx.Doc.AxisIndex,
+			GroupLabels:   ctx.Doc.AxisLabels,
+			State:         ctx.PlateState,
+			OnAssignGroup: onAssign,
 		})
 	})
 }

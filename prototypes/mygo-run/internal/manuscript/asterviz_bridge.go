@@ -3,18 +3,20 @@ package manuscript
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/asterviz"
 	"asterlab-mygo-prototype/internal/theme"
-	"asterlab-mygo-prototype/internal/uikit/labsticker"
 )
 
-// InstallAsterVizBridge wires AV-10 calculator Transfer (ModeBody) and Operate
-// (ModeOperate via asterviz.RenderCalculatorVerticalSlice) projections into reg.
+// InstallAsterVizBridge wires SEH-01/SEH-04 authoritative calculator projections
+// (asterdoc.BuildCalcProjectionData -> asterviz.ResolveProjection -> asterviz.RenderAbstractCalculator)
+// across all 4 semantic density levels into reg.
 func InstallAsterVizBridge(reg *ProjectionRegistry, st *State) {
 	if reg == nil {
 		return
@@ -24,12 +26,18 @@ func InstallAsterVizBridge(reg *ProjectionRegistry, st *State) {
 			Kind:            "calculator",
 			Label:           "配液计算",
 			SupportsMicro:   true,
+			SupportsCompact: true,
 			SupportsBody:    true,
 			SupportsOperate: true,
 		},
-		RenderMicro: renderCalculatorMicro,
+		RenderMicro: func(ctx ProjectionContext, mod ModuleRef) {
+			renderCalculatorBridgeWithDensity(ctx, st, mod, asterviz.DensityMicro)
+		},
+		RenderCompact: func(ctx ProjectionContext, mod ModuleRef) {
+			renderCalculatorBridgeWithDensity(ctx, st, mod, asterviz.DensityCompact)
+		},
 		RenderBody: func(ctx ProjectionContext, mod ModuleRef) {
-			renderCalculatorBridgeBody(ctx, st, mod)
+			renderCalculatorBridgeWithDensity(ctx, st, mod, asterviz.DensityBody)
 		},
 		RenderOperate: func(ctx ProjectionContext, mod ModuleRef) {
 			renderCalculatorBridgeOperate(ctx, st, mod)
@@ -37,41 +45,729 @@ func InstallAsterVizBridge(reg *ProjectionRegistry, st *State) {
 	})
 }
 
-// ExtractDilutionParams resolves SciMath-validated DilutionParams for a calculator ModuleRef,
-// preferring committed transaction state in saved before falling back to module data or defaults.
-func ExtractDilutionParams(mod ModuleRef, saved map[string]asterviz.DilutionParams) asterviz.DilutionParams {
-	if saved != nil && mod.ID != "" {
-		if p, ok := saved[mod.ID]; ok {
-			if err := asterviz.ValidateDilutionParams(p); err == nil {
-				return p
+// BuildAbstractCalcViewData compiles authoritative asterdoc.CalcProjectionData into
+// asterviz.ProjectionDecision and asterviz.AbstractCalcViewData without any hardcoded defaults.
+func BuildAbstractCalcViewData(
+	doc *asterdoc.Document,
+	mod ModuleRef,
+	requestedDensity asterviz.DensityLevel,
+	viewportWidth float32,
+	prefs asterviz.UserProjectionPrefs,
+) (asterviz.AbstractCalcViewData, asterviz.ProjectionDecision, asterdoc.CalcProjectionData) {
+	rawMod := mod.Module
+	if rawMod == nil || mod.Data != nil {
+		rawMod = &asterdoc.Module{
+			ID:   mod.ID,
+			Kind: "calculator",
+			Data: mod.Data,
+		}
+	}
+	calcData := asterdoc.BuildCalcProjectionData(doc, rawMod, nil)
+
+	req := asterviz.ProjectionRequest{
+		ObjectID:         mod.ID,
+		ModuleKind:       "calculator",
+		Structure:        mapCalcStructure(calcData.Structure),
+		ViewportWidth:    viewportWidth,
+		ComponentCount:   len(calcData.Components),
+		SeriesSteps:      len(calcData.Steps),
+		RequestedDensity: requestedDensity,
+		VolumeML:         calcData.TargetVolumeML,
+		Operation:        asterviz.OpMix,
+	}
+	decision := asterviz.ResolveProjection(req, prefs)
+
+	title := strings.TrimSpace(mod.Title)
+	if title == "" {
+		title = strings.TrimSpace(calcData.Title)
+	}
+	if title == "" {
+		title = "配液计算"
+	}
+
+	viewData := asterviz.AbstractCalcViewData{
+		CategoryLabel:       "PREPARATION / CALCULATION",
+		Title:               title,
+		FormulaSummary:      calcData.Summary,
+		Density:             decision.Density,
+		ContainerCandidates: decision.ContainerCandidates,
+		Disclaimer:          asterviz.ContainerAdvisorDisclaimer,
+	}
+	if calcData.TargetVolumeML > 0 {
+		viewData.TargetVolumeText = formatVolumeML(calcData.TargetVolumeML)
+	}
+	if calcData.TargetConcX > 0 {
+		viewData.TargetConcText = fmt.Sprintf("终浓度 %s", formatConcFromModule(mod.Data, calcData.TargetConcX))
+	}
+
+	switch calcData.Structure {
+	case asterdoc.CalcStructureDilution:
+		viewData.Kind = asterviz.CalcSingleDilution
+		viewData.Segments = buildDilutionSegments(calcData)
+
+	case asterdoc.CalcStructureMultiComponent, asterdoc.CalcStructureMultiGroup:
+		viewData.Kind = asterviz.CalcMultiComponent
+		viewData.Components, viewData.Segments = buildMultiComponentItems(calcData)
+
+	case asterdoc.CalcStructureSerialDilution:
+		viewData.Kind = asterviz.CalcSerialDilution
+		viewData.LadderSteps = buildSerialLadderSteps(calcData)
+
+	default:
+		populateFormulaOrScalarViewData(calcData, &viewData, &decision)
+	}
+
+	return viewData, decision, calcData
+}
+
+func mapCalcStructure(s asterdoc.CalcStructureKind) asterviz.ScientificStructureKind {
+	switch s {
+	case asterdoc.CalcStructureDilution:
+		return asterviz.StructSingleDilution
+	case asterdoc.CalcStructureMultiComponent:
+		return asterviz.StructMultiComponent
+	case asterdoc.CalcStructureSerialDilution:
+		return asterviz.StructSerialDilution
+	case asterdoc.CalcStructureMultiGroup:
+		return asterviz.StructAlignedMatrix
+	case asterdoc.CalcStructureStandardCurve:
+		return asterviz.StructStandardCurve
+	case asterdoc.CalcStructureFormulaTable:
+		return asterviz.StructFormulaTable
+	default:
+		return asterviz.StructScalarReadout
+	}
+}
+
+func buildDilutionSegments(calcData asterdoc.CalcProjectionData) []asterviz.RatioSegment {
+	totalText := formatVolumeML(calcData.TargetVolumeML)
+	segs := make([]asterviz.RatioSegment, 0, len(calcData.Components))
+	for i, comp := range calcData.Components {
+		volText := formatRowAmountUnit(comp.VolumeML, "mL")
+		if len(calcData.Rows) > i {
+			volText = formatRowAmountUnit(calcData.Rows[i].Amount, calcData.Rows[i].Unit)
+		}
+		frac := comp.Ratio
+		if frac < 0 {
+			frac = 0
+		}
+		if frac > 1 {
+			frac = 1
+		}
+		pctText := fmt.Sprintf("%.1f%%", frac*100)
+		isMicro := frac > 0 && frac < 0.02
+		zoomDetail := ""
+		if isMicro && totalText != "" {
+			zoomDetail = fmt.Sprintf("%s / %s = %.2f%%", volText, totalText, frac*100)
+		}
+		segs = append(segs, asterviz.RatioSegment{
+			ID:             fmt.Sprintf("seg-%d", i),
+			Label:          comp.Label,
+			VolumeText:     volText,
+			PctText:        pctText,
+			Fraction:       frac,
+			IsStock:        i == 0,
+			IsMicroZoom:    isMicro,
+			ZoomDetailText: zoomDetail,
+		})
+	}
+	return segs
+}
+
+func buildMultiComponentItems(calcData asterdoc.CalcProjectionData) ([]asterviz.ComponentFlowItem, []asterviz.RatioSegment) {
+	comps := make([]asterviz.ComponentFlowItem, 0, len(calcData.Components))
+	segs := make([]asterviz.RatioSegment, 0, len(calcData.Components))
+	for i, part := range calcData.Components {
+		volText := formatRowAmountUnit(part.VolumeML, "mL")
+		if part.Unit != "" && part.VolumeML == 0 {
+			volText = part.Note
+		} else if part.VolumeML > 0 && part.VolumeML < 0.5 {
+			volText = fmt.Sprintf("%s µL", formatCompactFloat(part.VolumeML*1000))
+		}
+		frac := part.Ratio
+		if frac < 0 {
+			frac = 0
+		}
+		if frac > 1 {
+			frac = 1
+		}
+		pctText := fmt.Sprintf("%.1f%%", frac*100)
+		comps = append(comps, asterviz.ComponentFlowItem{
+			ID:           fmt.Sprintf("comp-%d", i),
+			Name:         part.Label,
+			StockText:    part.Note,
+			TransferText: volText,
+			PctText:      pctText,
+			Fraction:     frac,
+			IsMicro:      frac > 0 && frac < 0.02,
+		})
+		if frac > 0 {
+			segs = append(segs, asterviz.RatioSegment{
+				ID:         fmt.Sprintf("mseg-%d", i),
+				Label:      part.Label,
+				VolumeText: volText,
+				PctText:    pctText,
+				Fraction:   frac,
+				IsStock:    i > 0,
+			})
+		}
+	}
+	return comps, segs
+}
+
+func buildSerialLadderSteps(calcData asterdoc.CalcProjectionData) []asterviz.SerialStepItem {
+	n := len(calcData.Steps)
+	steps := make([]asterviz.SerialStepItem, 0, n)
+	for i, st := range calcData.Steps {
+		norm := 0.5
+		if n > 1 {
+			norm = 1.0 - float64(i)/float64(n-1)*0.85
+		}
+		steps = append(steps, asterviz.SerialStepItem{
+			StepIndex:    i + 1,
+			Label:        st.StepLabel,
+			ConcText:     st.ConcText,
+			TransferText: "→ " + st.TransferText,
+			TotalVolText: st.TotalText,
+			ShadeNorm:    norm,
+		})
+	}
+	return steps
+}
+
+func populateFormulaOrScalarViewData(
+	calcData asterdoc.CalcProjectionData,
+	viewData *asterviz.AbstractCalcViewData,
+	decision *asterviz.ProjectionDecision,
+) {
+	viewData.Kind = asterviz.CalcSingleDilution
+	type volRow struct {
+		label   string
+		volML   float64
+		volText string
+	}
+	var volRows []volRow
+	var totalML float64
+	for _, r := range calcData.Rows {
+		dim, _, known := asterdoc.UnitDimension(r.Unit)
+		if known && dim == "volume" {
+			if ml, ok, same := asterdoc.ConvertScientificUnit(r.Amount, r.Unit, "mL"); ok && same && ml > 0 {
+				volRows = append(volRows, volRow{
+					label:   r.Label,
+					volML:   ml,
+					volText: formatRowAmountUnit(r.Amount, r.Unit),
+				})
+				totalML += ml
 			}
 		}
 	}
-	p := asterviz.DefaultPBSDilutionParams()
-	if mod.Data == nil {
-		return p
+
+	if totalML > 0 && len(volRows) > 0 {
+		totalText := formatVolumeML(totalML)
+		if viewData.TargetVolumeText == "" {
+			viewData.TargetVolumeText = totalText
+		}
+		if len(viewData.ContainerCandidates) == 0 {
+			cands := asterviz.AdviseContainers(asterviz.ContainerRequest{
+				VolumeML:  totalML,
+				Operation: asterviz.OpMix,
+			})
+			viewData.ContainerCandidates = cands
+			decision.ContainerCandidates = cands
+		}
+		parts := make([]string, 0, len(volRows))
+		segs := make([]asterviz.RatioSegment, 0, len(volRows))
+		for i, vr := range volRows {
+			frac := vr.volML / totalML
+			isMicro := frac > 0 && frac < 0.02
+			zoomDetail := ""
+			if isMicro {
+				zoomDetail = fmt.Sprintf("%s / %s = %.2f%%", vr.volText, totalText, frac*100)
+			}
+			parts = append(parts, fmt.Sprintf("%s %s", vr.label, vr.volText))
+			segs = append(segs, asterviz.RatioSegment{
+				ID:             fmt.Sprintf("fseg-%d", i),
+				Label:          vr.label,
+				VolumeText:     vr.volText,
+				PctText:        fmt.Sprintf("%.1f%%", frac*100),
+				Fraction:       frac,
+				IsStock:        i > 0,
+				IsMicroZoom:    isMicro,
+				ZoomDetailText: zoomDetail,
+			})
+		}
+		viewData.Segments = segs
+		if viewData.FormulaSummary == "" {
+			viewData.FormulaSummary = strings.Join(parts, " + ")
+		}
+		return
 	}
 
-	cand := p
-	if v, ok := asFloat(mod.Data["stock_conc_x"]); ok && v > 0 {
-		cand.StockConcX = v
+	if len(calcData.Rows) > 0 && viewData.TargetVolumeText == "" {
+		r0 := calcData.Rows[0]
+		viewData.TargetVolumeText = formatRowAmountUnit(r0.Amount, r0.Unit)
 	}
-	if v, ok := asFloat(mod.Data["stock_vol_ml"]); ok && v >= 0 {
-		cand.StockVolML = v
+}
+
+func formatVolumeML(ml float64) string {
+	if ml <= 0 {
+		return "0 mL"
 	}
-	if v, ok := asFloat(mod.Data["total_vol_ml"]); ok && v > 0 {
-		cand.TotalVolML = v
+	if ml < 0.5 {
+		return fmt.Sprintf("%s µL", formatCompactFloat(ml*1000))
 	}
-	if v, ok := asFloat(mod.Data["capacity_ml"]); ok && v > 0 {
-		cand.CapacityML = v
+	return fmt.Sprintf("%s mL", formatCompactFloat(ml))
+}
+
+func formatRowAmountUnit(val float64, unit string) string {
+	u := asterdoc.DisplayUnit(unit)
+	if u == "" {
+		return formatCompactFloat(val)
 	}
-	if v, ok := asFloat(mod.Data["pipette_ul"]); ok && v >= 0 {
-		cand.PipetteUL = v
+	return strings.TrimSpace(formatCompactFloat(val) + " " + u)
+}
+
+func formatCompactFloat(v float64) string {
+	if math.Abs(v-math.Round(v)) < 1e-6 {
+		return fmt.Sprintf("%.0f", math.Round(v))
 	}
-	if err := asterviz.ValidateDilutionParams(cand); err == nil {
-		return cand
+	s := strconv.FormatFloat(v, 'f', 2, 64)
+	s = strings.TrimRight(s, "0")
+	s = strings.TrimRight(s, ".")
+	return s
+}
+
+func formatConcFromModule(data map[string]any, val float64) string {
+	if data != nil {
+		if tm, ok := data["target"].(map[string]any); ok {
+			if u, ok := tm["unit"].(string); ok && strings.TrimSpace(u) != "" {
+				return fmt.Sprintf("%s %s", formatCompactFloat(val), asterdoc.DisplayUnit(u))
+			}
+		}
 	}
-	return p
+	return fmt.Sprintf("%s×", formatCompactFloat(val))
+}
+
+func previewModuleWithDraft(st *State, mod ModuleRef) ModuleRef {
+	if st == nil || mod.ID == "" || len(st.CalcDrafts) == 0 {
+		return mod
+	}
+	draft, ok := st.CalcDrafts[mod.ID]
+	if !ok || len(draft) == 0 {
+		return mod
+	}
+	merged := make(map[string]any, len(mod.Data)+len(draft))
+	for k, v := range mod.Data {
+		merged[k] = v
+	}
+	for k, v := range draft {
+		merged[k] = v
+	}
+	cp := mod
+	cp.Data = merged
+	cp.Module = &asterdoc.Module{
+		ID:   mod.ID,
+		Kind: "calculator",
+		Data: merged,
+	}
+	return cp
+}
+
+func renderCalculatorBridgeWithDensity(ctx ProjectionContext, st *State, mod ModuleRef, requested asterviz.DensityLevel) {
+	tok := ctx.Layout.Tokens
+	if st != nil && st.CalcRevision != nil {
+		_ = st.CalcRevision.Get()
+	}
+
+	effMod := previewModuleWithDraft(st, mod)
+	var prefs asterviz.UserProjectionPrefs
+	if st != nil {
+		prefs = st.ProjectionPrefs
+	}
+	// When rendering in default Body mode, allow UserProjectionPrefs.DefaultDensity
+	// to take effect unless a module-specific PinnedDensity is already set.
+	reqDensity := requested
+	if requested == asterviz.DensityBody && asterviz.IsValidDensity(prefs.DefaultDensity) {
+		reqDensity = ""
+	}
+
+	viewData, decision, calcData := BuildAbstractCalcViewData(
+		docOrNil(st),
+		effMod,
+		reqDensity,
+		ctx.Layout.ViewportWidth,
+		prefs,
+	)
+
+	ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8))).Children(func() {
+		if decision.Density == asterviz.DensityMicro {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+					asterviz.RenderAbstractCalculator(ui.Current(), tok, viewData)
+				})
+				if st != nil && mod.ID != "" {
+					exp := ui.ButtonBase().Key("ms-dens-expand:"+mod.ID).Style(
+						s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+						s.Radius(float32(tok.ControlRadius)),
+						s.Background(tok.Elevated),
+					).Label("展开")
+					exp.Children(func() {
+						ui.Text("展开").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Accent))
+					})
+					exp.OnClick(func() {
+						st.SetModuleDensity(mod.ID, asterviz.DensityBody)
+					})
+				}
+			})
+			return
+		}
+
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+			renderDensitySwitcherRow(tok, st, mod.ID, decision.Density, false)
+			ui.Spacer()
+			renderOperateTrigger(ctx, mod, "调参")
+		})
+
+		asterviz.RenderAbstractCalculator(ui.Current(), tok, viewData)
+
+		// Render three-line formula breakdown in Body/Operate when formula rows are present.
+		if decision.Density != asterviz.DensityCompact && len(calcData.Rows) > 0 && calcData.Structure == asterdoc.CalcStructureFormulaTable {
+			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.BorderStrong))
+			for _, r := range calcData.Rows {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(float32(tok.Spacing4), 0)).Children(func() {
+					ui.Text(r.Label).Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0))
+					ui.Text(formatRowAmountUnit(r.Amount, r.Unit)).Style(
+						s.FontSize(float32(tok.TextData)),
+						s.FontWeight(s.Bold),
+						s.TextColor(tok.Accent),
+						s.FontFeatures("tnum"),
+					)
+				})
+			}
+			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.BorderStrong))
+		}
+	})
+}
+
+func renderDensitySwitcherRow(tok theme.Tokens, st *State, moduleID string, active asterviz.DensityLevel, includeOperate bool) {
+	if st == nil || moduleID == "" {
+		return
+	}
+	tiers := []struct {
+		level asterviz.DensityLevel
+		label string
+	}{
+		{asterviz.DensityMicro, "微缩"},
+		{asterviz.DensityCompact, "紧凑"},
+		{asterviz.DensityBody, "正文"},
+	}
+	if includeOperate {
+		tiers = append(tiers, struct {
+			level asterviz.DensityLevel
+			label string
+		}{asterviz.DensityOperate, "操作"})
+	}
+	ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
+		for _, tier := range tiers {
+			t := tier
+			isAct := active == t.level
+			bg := tok.Elevated
+			bd := tok.BorderSubtle
+			fg := tok.TextMuted
+			if isAct {
+				bg = tok.Accent.Alpha(0.14)
+				bd = tok.Accent
+				fg = tok.Accent
+			}
+			btn := ui.ButtonBase().Key("ms-dens:"+moduleID+":"+string(t.level)).Style(
+				s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+				s.Radius(float32(tok.PillRadius)),
+				s.Background(bg),
+				s.BorderWidth(1),
+				s.BorderColor(bd),
+			).Label(t.label)
+			btn.Children(func() {
+				ui.Text(t.label).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Semibold), s.TextColor(fg))
+			})
+			btn.OnClick(func() {
+				st.SetModuleDensity(moduleID, t.level)
+			})
+		}
+	})
+}
+
+func renderCalculatorBridgeOperate(ctx ProjectionContext, st *State, mod ModuleRef) {
+	tok := ctx.Layout.Tokens
+	if st != nil && st.CalcRevision != nil {
+		_ = st.CalcRevision.Get()
+	}
+
+	effMod := previewModuleWithDraft(st, mod)
+	var prefs asterviz.UserProjectionPrefs
+	if st != nil {
+		prefs = st.ProjectionPrefs
+	}
+
+	viewData, _, calcData := BuildAbstractCalcViewData(
+		docOrNil(st),
+		effMod,
+		asterviz.DensityOperate,
+		ctx.Layout.ViewportWidth,
+		prefs,
+	)
+
+	hasDraft := st != nil && len(st.CalcDrafts[mod.ID]) > 0
+
+	ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing12))).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Text("默认投影密度").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+			pinned := asterviz.DensityBody
+			if st != nil {
+				if p, ok := st.ProjectionPrefs.PinnedDensity[mod.ID]; ok && asterviz.IsValidDensity(p) {
+					pinned = p
+				}
+			}
+			renderDensitySwitcherRow(tok, st, mod.ID, pinned, true)
+		})
+
+		asterviz.RenderAbstractCalculator(ui.Current(), tok, viewData)
+
+		if st != nil && st.IsRunLocked {
+			ui.Row().Style(
+				s.Width(s.Fill),
+				s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+				s.Radius(float32(tok.ControlRadius)),
+				s.Background(tok.Elevated),
+				s.BorderWidth(1),
+				s.BorderColor(tok.BorderSubtle),
+			).Children(func() {
+				ui.Text("已锁定执行快照（plan_snapshot），仅支持只读预览，禁止修改方案参数。").Style(
+					s.FontSize(float32(tok.TextMeta)),
+					s.TextColor(tok.TextMuted),
+				)
+			})
+		}
+
+		// Authoritative parameter adjusters backed by the module's real fields.
+		renderOperateAuthoritativeControls(tok, st, effMod, calcData)
+
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+			if hasDraft {
+				cancelBtn := ui.ButtonBase().Key("ms-calc-cancel:"+mod.ID).Style(
+					s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+					s.Radius(float32(tok.ControlRadius)),
+					s.Background(tok.Elevated),
+					s.BorderWidth(1),
+					s.BorderColor(tok.BorderSubtle),
+				).Label("取消预览")
+				cancelBtn.Children(func() {
+					ui.Text("取消预览").Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.Text))
+				})
+				cancelBtn.OnClick(func() {
+					st.CancelCalcDraft(mod.ID)
+				})
+			}
+			ui.Spacer()
+			applyBtn := ui.ButtonBase().Key("ms-calc-apply:"+mod.ID).Style(
+				s.Padding(float32(tok.Spacing8), float32(tok.Spacing16)),
+				s.Radius(float32(tok.ControlRadius)),
+				s.Background(tok.Accent),
+			).Label("应用到方案")
+			applyBtn.Children(func() {
+				ui.Text("应用到方案").Style(s.FontSize(float32(tok.TextData)), s.FontWeight(s.Bold), s.TextColor(tok.AccentText))
+			})
+			applyBtn.OnClick(func() {
+				if st != nil {
+					_ = st.CommitCalcDraft(mod.ID)
+				}
+			})
+		})
+	})
+}
+
+func renderOperateAuthoritativeControls(tok theme.Tokens, st *State, mod ModuleRef, calcData asterdoc.CalcProjectionData) {
+	if st == nil || mod.Data == nil {
+		return
+	}
+	mode, _ := mod.Data["mode"].(string)
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Padding(float32(tok.Spacing12)),
+		s.Radius(float32(tok.ControlRadius)),
+		s.Background(tok.Elevated),
+		s.BorderWidth(1),
+		s.BorderColor(tok.BorderSubtle),
+		s.Gap(float32(tok.Spacing8)),
+	).Children(func() {
+		ui.Text("参数调节（预览草稿，点击「应用到方案」写回文档）").Style(
+			s.FontSize(float32(tok.TextMeta)),
+			s.FontWeight(s.Semibold),
+			s.TextColor(tok.TextMuted),
+		)
+
+		switch mode {
+		case "dilution":
+			curVol := calcData.TargetVolumeML
+			if curVol <= 0 {
+				curVol = 10
+			}
+			presets := []float64{5, 8, 10, 20, 50}
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Text("目标总体积").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+				for _, pv := range presets {
+					v := pv
+					lbl := fmt.Sprintf("%s mL", formatCompactFloat(v))
+					isSel := math.Abs(curVol-v) < 1e-4
+					btn := ui.ButtonBase().Key("ms-dil-vol:"+mod.ID+":"+lbl).Style(
+						s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+						s.Radius(float32(tok.PillRadius)),
+						s.Background(func() s.Color {
+							if isSel {
+								return tok.Accent.Alpha(0.16)
+							}
+							return tok.Surface
+						}),
+						s.BorderWidth(1),
+						s.BorderColor(func() s.Color {
+							if isSel {
+								return tok.Accent
+							}
+							return tok.BorderSubtle
+						}),
+					).Label(lbl)
+					btn.Children(func() {
+						ui.Text(lbl).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.Text))
+					})
+					btn.OnClick(func() {
+						st.SetCalcDraft(mod.ID, map[string]any{
+							"final_volume": map[string]any{"value": v, "unit": "mL"},
+						})
+					})
+				}
+			})
+
+		case "group_mastermix":
+			curPerWell := 200.0
+			curUnit := "uL"
+			if vpu, ok := mod.Data["volume_per_unit"].(map[string]any); ok {
+				if v, ok := asFloat(vpu["value"]); ok && v > 0 {
+					curPerWell = v
+				}
+				if u, ok := vpu["unit"].(string); ok && u != "" {
+					curUnit = u
+				}
+			}
+			presets := []float64{100, 200, 500, 1000}
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Text("每孔体系").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+				for _, pv := range presets {
+					v := pv
+					lbl := fmt.Sprintf("%s %s", formatCompactFloat(v), asterdoc.DisplayUnit(curUnit))
+					isSel := math.Abs(curPerWell-v) < 1e-4
+					btn := ui.ButtonBase().Key("ms-mm-vpu:"+mod.ID+":"+lbl).Style(
+						s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+						s.Radius(float32(tok.PillRadius)),
+						s.Background(func() s.Color {
+							if isSel {
+								return tok.Accent.Alpha(0.16)
+							}
+							return tok.Surface
+						}),
+						s.BorderWidth(1),
+						s.BorderColor(func() s.Color {
+							if isSel {
+								return tok.Accent
+							}
+							return tok.BorderSubtle
+						}),
+					).Label(lbl)
+					btn.Children(func() {
+						ui.Text(lbl).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.Text))
+					})
+					btn.OnClick(func() {
+						st.SetCalcDraft(mod.ID, map[string]any{
+							"volume_per_unit": map[string]any{"value": v, "unit": curUnit},
+						})
+					})
+				}
+			})
+
+		default:
+			// Formula rows (e.g. Biofilm 4.32 mL / 21.6 µL / 43.2 µL): scale factor presets.
+			if rawRows, ok := mod.Data["rows"].([]any); ok && len(rawRows) > 0 {
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Text("配液规模").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+					for _, scale := range []struct {
+						mult  float64
+						label string
+					}{
+						{0.5, "0.5× 减半"},
+						{1.0, "1× 原方案"},
+						{2.0, "2× 倍增"},
+					} {
+						sc := scale
+						btn := ui.ButtonBase().Key("ms-scale:"+mod.ID+":"+sc.label).Style(
+							s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+							s.Radius(float32(tok.PillRadius)),
+							s.Background(tok.Surface),
+							s.BorderWidth(1),
+							s.BorderColor(tok.BorderSubtle),
+						).Label(sc.label)
+						btn.Children(func() {
+							ui.Text(sc.label).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.Text))
+						})
+						btn.OnClick(func() {
+							if sc.mult == 1.0 {
+								st.CancelCalcDraft(mod.ID)
+								return
+							}
+							baseRows, _ := mod.Data["rows"].([]any)
+							if origMod := findModuleInDoc(st.Doc, mod.ID); origMod != nil {
+								if r2, ok := origMod.Data["rows"].([]any); ok {
+									baseRows = r2
+								}
+							}
+							scaled := make([]any, 0, len(baseRows))
+							for _, item := range baseRows {
+								rm, ok := item.(map[string]any)
+								if !ok {
+									continue
+								}
+								cp := make(map[string]any, len(rm))
+								for k, v := range rm {
+									cp[k] = v
+								}
+								if val, ok := asFloat(rm["value"]); ok {
+									cp["value"] = math.Round(val*sc.mult*1000) / 1000
+								}
+								scaled = append(scaled, cp)
+							}
+							st.SetCalcDraft(mod.ID, map[string]any{"rows": scaled})
+						})
+					}
+				})
+			}
+		}
+	})
+}
+
+func findModuleInDoc(doc *asterdoc.Document, moduleID string) *asterdoc.Module {
+	if doc == nil || moduleID == "" {
+		return nil
+	}
+	for i := range doc.Modules {
+		if doc.Modules[i].ID == moduleID {
+			return &doc.Modules[i]
+		}
+	}
+	return nil
+}
+
+func docOrNil(st *State) *asterdoc.Document {
+	if st == nil {
+		return nil
+	}
+	return st.Doc
 }
 
 func asFloat(v any) (float64, bool) {
@@ -90,190 +786,4 @@ func asFloat(v any) (float64, bool) {
 	default:
 		return 0, false
 	}
-}
-
-func avToStyleColor(c asterviz.Color) s.Color {
-	col := s.RGB(c.R, c.G, c.B)
-	if c.A < 255 {
-		return col.Alpha(float32(c.A) / 255.0)
-	}
-	return col
-}
-
-func avToLabPalette(p asterviz.ReagentPalette) labsticker.LiquidPalette {
-	return labsticker.LiquidPalette{
-		Top:      avToStyleColor(p.Top),
-		Mid:      avToStyleColor(p.Mid),
-		Bottom:   avToStyleColor(p.Bottom),
-		Meniscus: avToStyleColor(p.Meniscus),
-		Stroke:   avToStyleColor(p.Stroke),
-	}
-}
-
-func renderCalculatorBridgeBody(ctx ProjectionContext, st *State, mod ModuleRef) {
-	tok := ctx.Layout.Tokens
-	if st != nil && st.CalcRevision != nil {
-		_ = st.CalcRevision.Get()
-	}
-
-	var saved map[string]asterviz.DilutionParams
-	if st != nil {
-		saved = st.CalcParams
-	}
-	params := ExtractDilutionParams(mod, saved)
-
-	provider := asterviz.CalculatorProjectionProvider{}
-	spec, err := provider.BuildScene(asterviz.ProjectionContext{
-		Mode:         asterviz.ModeTransfer,
-		Precision:    asterviz.PrecisionProportional,
-		Dark:         ctx.Layout.Dark,
-		Mobile:       ctx.Layout.Mobile,
-		ReduceMotion: theme.ReducedMotionEnabled(),
-	}, asterviz.ScientificObject{
-		Kind:    "calculator",
-		ID:      mod.ID,
-		Title:   mod.Title,
-		Payload: params,
-	})
-
-	steelMid := avToStyleColor(asterviz.EditorialSteelBlue)
-	steelDeep := avToStyleColor(asterviz.EditorialSteelDeep)
-	if tok.Dark {
-		steelDeep = avToStyleColor(asterviz.EditorialSteelLight)
-	}
-
-	ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8))).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-			ui.Text(mod.Title).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.TextMuted))
-			ui.Spacer()
-			renderOperateTrigger(ctx, mod, "调参")
-		})
-
-		if err == nil {
-			sceneH := float32(tok.Spacing48)*3 + float32(tok.Spacing16)
-			if ctx.Layout.Mobile {
-				sceneH = float32(tok.Spacing48)*2 + float32(tok.Spacing32)
-			}
-			sceneKey := "ms-av-transfer:" + mod.ID
-			sceneBox := ui.Box().Key(sceneKey).Style(
-				s.Width(s.Fill),
-				s.Height(sceneH),
-				s.Radius(float32(tok.ControlRadius)),
-				s.Background(tok.Canvas),
-				s.BorderWidth(1),
-				s.BorderColor(tok.BorderSubtle),
-			)
-			sceneBox.Draw(func(p *ui.Painter, r ui.Rect) {
-				rt := asterviz.BuildSceneRuntime(spec, asterviz.Rect{X: r.X, Y: r.Y, W: r.W, H: r.H}, ctx.Layout.Mobile)
-				for _, node := range rt.Spec.Nodes {
-					nb, ok := rt.NodeBounds[node.ID]
-					if !ok {
-						continue
-					}
-					vr := ui.Rect{X: nb.X, Y: nb.Y, W: nb.W, H: nb.H}
-					if node.Kind == asterviz.NodeVessel {
-						labsticker.DrawDynamicVessel(p, vr, labsticker.VesselID(node.PartID), labsticker.DynamicLiquidOpts{
-							FillFrac:     float32(node.FillFrac),
-							BaseTierFrac: float32(node.BaseTierFrac),
-							Palette:      avToLabPalette(node.Palette),
-							BasePalette:  avToLabPalette(node.BasePalette),
-						})
-					}
-					p.Text(p.ShapeText(node.Label, s.FontSize(float32(tok.TextMeta)), 0), vr.X, r.Y+float32(tok.Spacing4), tok.TextMuted)
-					if node.ValueLabel != "" {
-						p.Text(p.ShapeText(node.ValueLabel, s.FontSize(float32(tok.TextMeta)), 0), vr.X, vr.Y+vr.H+float32(tok.Spacing4), steelDeep)
-					}
-				}
-				for _, tr := range rt.Spec.Transfers {
-					fromNB, ok1 := rt.NodeBounds[tr.FromNode]
-					toNB, ok2 := rt.NodeBounds[tr.ToNode]
-					if !ok1 || !ok2 {
-						continue
-					}
-					fromPt, okA := labsticker.VesselAnchor(ui.Rect{X: fromNB.X, Y: fromNB.Y, W: fromNB.W, H: fromNB.H}, labsticker.VesselReagentGL45, tr.FromAnchor, 0.5)
-					toPt, okB := labsticker.VesselAnchor(ui.Rect{X: toNB.X, Y: toNB.Y, W: toNB.W, H: toNB.H}, labsticker.VesselMediaBottle500, tr.ToAnchor, float32(params.TotalVolML/500.0))
-					if !okA || !okB {
-						continue
-					}
-					x0, y0 := fromPt.X, fromPt.Y
-					x1, y1 := toPt.X, toPt.Y
-					arcH := r.H * 0.14
-					arc := (&ui.Path{}).MoveTo(x0, y0).CubeTo(x0+r.W*0.10, y0-arcH, x1-r.W*0.10, y1-arcH, x1, y1)
-					p.StrokePath(arc, 2, steelMid)
-					p.Text(p.ShapeText(tr.Label, s.FontSize(float32(tok.TextMeta)), 0), (x0+x1)*0.5-float32(tok.Spacing24), y0-arcH*0.5-float32(tok.Spacing8), steelDeep)
-				}
-				for _, ann := range rt.ResolvedAnnotations {
-					ar := ui.Rect{X: ann.Rect.X, Y: ann.Rect.Y, W: ann.Rect.W, H: ann.Rect.H}
-					p.Fill(ar, tok.Surface.Alpha(0.92), float32(tok.ControlRadius))
-					p.Border(ar, tok.BorderSubtle, 1, float32(tok.ControlRadius))
-					annCol := avToStyleColor(ann.Color)
-					if tok.Dark {
-						annCol = tok.Text
-					}
-					p.Text(p.ShapeText(ann.Text, s.FontSize(float32(tok.TextMeta)), 0), ar.X+float32(tok.Spacing8), ar.Y+float32(tok.Spacing4), annCol)
-				}
-			})
-
-			ui.Text(spec.SummaryNote).Style(
-				s.FontSize(float32(tok.TextMeta)),
-				s.TextColor(steelDeep),
-				s.FontFeatures("tnum"),
-			)
-		}
-
-		// Preserve three-line formula rows from the AsterML calculator block if present.
-		if rows, ok := mod.Data["rows"].([]any); ok && len(rows) > 0 {
-			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.BorderStrong))
-			for _, r := range rows {
-				rm, ok := r.(map[string]any)
-				if !ok {
-					continue
-				}
-				lbl, _ := rm["label"].(string)
-				expr, _ := rm["formula"].(string)
-				if expr == "" {
-					expr = fmt.Sprintf("%v", rm["value"])
-				}
-				unit, _ := rm["unit"].(string)
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(float32(tok.Spacing4), 0)).Children(func() {
-					ui.Text(lbl).Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0))
-					ui.Text(strings.TrimSpace(expr+" "+unit)).Style(s.FontSize(float32(tok.TextData)), s.FontWeight(s.Bold), s.TextColor(tok.Accent), s.FontFeatures("tnum"))
-				})
-			}
-			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.BorderStrong))
-		}
-	})
-}
-
-func renderCalculatorBridgeOperate(ctx ProjectionContext, st *State, mod ModuleRef) {
-	tok := ctx.Layout.Tokens
-	var saved map[string]asterviz.DilutionParams
-	if st != nil {
-		saved = st.CalcParams
-	}
-	initial := ExtractDilutionParams(mod, saved)
-
-	asterviz.RenderCalculatorVerticalSlice(ui.Current(), tok, asterviz.CalculatorViewOpts{
-		InitialMode:  asterviz.ModeOperate,
-		InitialDraft: initial,
-		Precision:    asterviz.PrecisionProportional,
-		ReduceMotion: theme.ReducedMotionEnabled(),
-		OnCommit: func(committed asterviz.DilutionParams) error {
-			if err := asterviz.ValidateDilutionParams(committed); err != nil {
-				return err
-			}
-			if st != nil {
-				if st.CalcParams == nil {
-					st.CalcParams = map[string]asterviz.DilutionParams{}
-				}
-				if mod.ID != "" {
-					st.CalcParams[mod.ID] = committed
-				}
-				if st.CalcRevision != nil {
-					st.CalcRevision.Set(st.CalcRevision.Peek() + 1)
-				}
-			}
-			return nil
-		},
-	})
 }

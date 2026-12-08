@@ -1,14 +1,17 @@
 package manuscript
 
 import (
+	"errors"
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/asterdoc"
+	"asterlab-mygo-prototype/internal/asterviz"
 	"asterlab-mygo-prototype/internal/theme"
 )
 
@@ -71,6 +74,14 @@ func TestAV10CalculatorBridgeBodyAndOperate(t *testing.T) {
 	st := NewState(doc, graph)
 	st.Focus.ScrollOffset.Set(280)
 
+	var committedMod string
+	var committedProps map[string]any
+	st.OnUpdateModule = func(moduleID string, props map[string]any) error {
+		committedMod = moduleID
+		committedProps = props
+		return nil
+	}
+
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
@@ -78,12 +89,13 @@ func TestAV10CalculatorBridgeBodyAndOperate(t *testing.T) {
 	}, 1360, 900)
 	tt.Frame()
 
-	// ModeBody should render the compact Transfer BioArt projection + formula rows.
-	if !tt.HasText("母液 50.0 mL") {
-		t.Fatalf("expected compact Transfer summary in ModeBody")
+	// ModeBody should render the authoritative Biofilm 4.32 mL abstract ratio visual + formula rows,
+	// with ZERO hardcoded 500 mL PBS bottle.
+	if tt.HasText("500 mL") || tt.HasText("10× PBS") {
+		t.Fatalf("must NOT render hardcoded 500 mL PBS bottle in ModeBody")
 	}
-	if !tt.HasText("各组工作液配方") || !tt.HasText("空白凝胶浸提液") {
-		t.Fatalf("expected calculator title and formula rows in ModeBody")
+	if !tt.HasText("各组工作液配方") || !tt.HasText("空白凝胶浸提液") || !tt.HasText("4.32 mL") {
+		t.Fatalf("expected authoritative Biofilm calculator title, rows, and 4.32 mL in ModeBody")
 	}
 
 	// Open controlled Operate overlay for calc-dil.
@@ -93,31 +105,39 @@ func TestAV10CalculatorBridgeBodyAndOperate(t *testing.T) {
 	if !tt.HasText("OPERATE · 各组工作液配方") {
 		t.Fatalf("expected OPERATE overlay header when Operate is open")
 	}
-	if !tt.HasText("应用到方案") || !tt.HasText("稀释响应曲线") {
-		t.Fatalf("expected asterviz.RenderCalculatorVerticalSlice controls inside Operate overlay")
+	if !tt.HasText("应用到方案") || !tt.HasText("配液规模") {
+		t.Fatalf("expected authoritative Operate controls inside Operate overlay")
 	}
 
-	// Preview 100 mL preset: Draft changes, Saved (st.CalcParams) MUST NOT mutate before Apply.
-	if err := tt.Click("100 mL"); err != nil {
-		t.Fatalf("failed to click 100 mL preset: %v", err)
+	// Preview 2× scale: Draft changes, OnUpdateModule MUST NOT be called before Apply.
+	if err := tt.Click("2× 倍增"); err != nil {
+		t.Fatalf("failed to click 2× 倍增 preset: %v", err)
 	}
 	tt.Frame()
-	if _, committed := st.CalcParams["calc-dil"]; committed {
-		t.Fatalf("Preview must not commit to st.CalcParams before Apply")
+	if committedMod != "" {
+		t.Fatalf("Preview must not call OnUpdateModule before Apply")
+	}
+	if len(st.CalcDrafts["calc-dil"]) == 0 {
+		t.Fatalf("expected preview draft stored in st.CalcDrafts[calc-dil]")
+	}
+	if !tt.HasText("8.64 mL") {
+		t.Fatalf("expected live preview to show 8.64 mL after 2× scale")
 	}
 
-	// Click Apply ("应用到方案") -> validates via SciMath and commits to st.CalcParams.
+	// Click Apply ("应用到方案") -> invokes OnUpdateModule and clears draft.
 	if err := tt.Click("应用到方案"); err != nil {
 		t.Fatalf("failed to click 应用到方案: %v", err)
 	}
 	tt.Frame()
 
-	committed, ok := st.CalcParams["calc-dil"]
-	if !ok || committed.StockVolML != 100 {
-		t.Fatalf("expected committed StockVolML=100 after Apply, got %+v (ok=%v)", committed, ok)
+	if committedMod != "calc-dil" || len(committedProps) == 0 {
+		t.Fatalf("expected OnUpdateModule called for calc-dil, got (%q, %v)", committedMod, committedProps)
+	}
+	if len(st.CalcDrafts["calc-dil"]) != 0 {
+		t.Fatalf("expected CalcDrafts cleared after successful Apply")
 	}
 
-	// Close Operate overlay and verify scroll position is preserved and ModeBody updated.
+	// Close Operate overlay and verify scroll position is preserved.
 	if err := tt.Click("完成"); err != nil {
 		t.Fatalf("failed to click 完成: %v", err)
 	}
@@ -129,8 +149,173 @@ func TestAV10CalculatorBridgeBodyAndOperate(t *testing.T) {
 	if st.Focus.ScrollOffset.Peek() != 280 {
 		t.Fatalf("ScrollOffset mutated by Operate transaction: got %v, want 280", st.Focus.ScrollOffset.Peek())
 	}
-	if !tt.HasText("母液 100.0 mL") {
-		t.Fatalf("expected ModeBody summary to reflect committed 100.0 mL")
+}
+
+func TestHUVECCalculatorBridgeAuthoritative(t *testing.T) {
+	huvecSrc := `---
+id: test-huvec-calc
+title: HUVEC 成管测定
+---
+# HUVEC 成管测定
+
+` + "```asterlab" + `
+kind: group_table
+id: gt-huvec
+schema: 1
+title: 实验分组
+rows:
+  - id: g3
+    name: 3% GelMA
+    role: control
+    technical_repeats: 4
+  - id: g5
+    name: 5% GelMA
+    role: treatment
+    technical_repeats: 4
+` + "```" + `
+
+` + "```asterlab" + `
+kind: plate
+id: plate-huvec
+schema: 1
+title: 12 孔板
+format: 12
+rows: 3
+columns: 4
+groups:
+  g3: [A1, A2, A3, A4]
+  g5: [B1, B2, B3, B4]
+` + "```" + `
+
+#@ 1. 配液 {#prep}
+- 配制 VEGF 与铺胶体系
+
+` + "```asterlab" + `
+kind: calculator
+id: blk-huvec-vegf-dil
+schema: 1
+title: VEGF 因子稀释
+mode: dilution
+stock: {value: 100, unit: ug/mL}
+target: {value: 50, unit: ng/mL}
+final_volume: {value: 8, unit: mL}
+` + "```" + `
+
+#@ 2. 铺胶混液 {#mix}
+- 分装 GelMA 混液
+
+` + "```asterlab" + `
+kind: calculator
+id: blk-huvec-mix
+schema: 1
+title: 12 孔板铺胶反应体系分装
+mode: group_mastermix
+plate_ref: plate-huvec
+volume_per_unit: {value: 500, unit: uL}
+excess_ratio: 0.15
+components:
+  - name: GelMA 凝胶前驱液
+    target_percent: 5
+  - name: LAP 光引发剂
+    stock_percent: 2.5
+    target_percent: 0.25
+` + "```" + `
+`
+	doc, err := asterdoc.Parse(huvecSrc)
+	if err != nil {
+		t.Fatalf("parse huvecSrc: %v", err)
+	}
+	st := NewState(doc, nil)
+
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(theme.LightTheme())
+		View(st)
+	}, 1360, 900)
+	tt.Frame()
+
+	if tt.HasText("500 mL") || tt.HasText("10× PBS") {
+		t.Fatalf("HUVEC calculator must NOT render hardcoded 500 mL PBS")
+	}
+	if !tt.HasText("VEGF 因子稀释") || !tt.HasText("8 mL") {
+		t.Fatalf("expected authoritative VEGF 8 mL dilution in HUVEC manuscript")
+	}
+	if !tt.HasText("12 孔板铺胶反应体系分装") || !tt.HasText("GelMA 凝胶前驱液") {
+		t.Fatalf("expected authoritative group_mastermix components in HUVEC manuscript")
+	}
+}
+
+func TestDensityPersistenceAcrossEditsAndTabs(t *testing.T) {
+	doc, err := asterdoc.Parse(biofilmAsterML)
+	if err != nil {
+		t.Fatalf("parse biofilmAsterML: %v", err)
+	}
+	st := NewState(doc, nil)
+	st.SetModuleDensity("calc-dil", asterviz.DensityCompact)
+
+	if got := st.ProjectionPrefs.PinnedDensity["calc-dil"]; got != asterviz.DensityCompact {
+		t.Fatalf("expected PinnedDensity[calc-dil]=compact, got %q", got)
+	}
+
+	// Simulate parameter edit / tab rebuild restoring UserProjectionPrefs.
+	cloned := st.CloneProjectionPrefs()
+	st2 := NewState(doc, nil)
+	st2.RestoreProjectionPrefs(cloned)
+
+	if got := st2.ProjectionPrefs.PinnedDensity["calc-dil"]; got != asterviz.DensityCompact {
+		t.Fatalf("expected restored PinnedDensity[calc-dil]=compact after edit/tab switch, got %q", got)
+	}
+
+	vd, dec, _ := BuildAbstractCalcViewData(doc, ModuleRef{
+		ID:     "calc-dil",
+		Kind:   "calculator",
+		Title:  "各组工作液配方",
+		Module: findModuleInDoc(doc, "calc-dil"),
+	}, asterviz.DensityBody, 1360, st2.ProjectionPrefs)
+	if dec.Density != asterviz.DensityCompact || vd.Density != asterviz.DensityCompact {
+		t.Fatalf("expected ResolveProjection to honor persisted DensityCompact, got decision=%q viewData=%q", dec.Density, vd.Density)
+	}
+}
+
+func TestRunLockIsolationAndErrorKeepsDraftOpen(t *testing.T) {
+	doc, err := asterdoc.Parse(biofilmAsterML)
+	if err != nil {
+		t.Fatalf("parse biofilmAsterML: %v", err)
+	}
+	st := NewState(doc, nil)
+	st.SetCalcDraft("calc-dil", map[string]any{"title": "修改后"})
+
+	// 1. Run-locked state rejects writeback, preserves draft, and surfaces error.
+	st.IsRunLocked = true
+	if err := st.CommitCalcDraft("calc-dil"); err == nil {
+		t.Fatalf("expected CommitCalcDraft to fail when IsRunLocked=true")
+	}
+	if len(st.CalcDrafts["calc-dil"]) == 0 {
+		t.Fatalf("expected preview draft kept open on Run-lock error")
+	}
+	if !strings.Contains(st.WriteError.Peek(), "plan_snapshot") {
+		t.Fatalf("expected WriteError to mention plan_snapshot, got %q", st.WriteError.Peek())
+	}
+
+	// 2. Callback error also keeps preview draft open and surfaces error.
+	st.IsRunLocked = false
+	st.OnUpdateModule = func(moduleID string, props map[string]any) error {
+		return errors.New("simulated write failure")
+	}
+	if err := st.CommitCalcDraft("calc-dil"); err == nil {
+		t.Fatalf("expected CommitCalcDraft to return callback error")
+	}
+	if len(st.CalcDrafts["calc-dil"]) == 0 {
+		t.Fatalf("expected preview draft kept open on write error")
+	}
+	if st.WriteError.Peek() != "simulated write failure" {
+		t.Fatalf("expected WriteError=%q, got %q", "simulated write failure", st.WriteError.Peek())
+	}
+
+	// 3. Tab/doc switch cancels pending uncommitted preview cleanly.
+	st.CancelAllDrafts()
+	if len(st.CalcDrafts) != 0 || st.WriteError.Peek() != "" {
+		t.Fatalf("expected CancelAllDrafts to clear drafts and WriteError")
 	}
 }
 
@@ -152,10 +337,14 @@ func TestExportAV10BridgeScreenshots(t *testing.T) {
 	jobs := []struct {
 		file    string
 		operate bool
+		dark    bool
 		w, h    float32
 	}{
-		{"av10_bridge_desktop_1360x900.png", true, 1360, 900},
-		{"av10_bridge_mobile_402x874.png", true, 402, 874},
+		{"biofilm_body_desktop_light_1360x900.png", false, false, 1360, 900},
+		{"biofilm_body_desktop_dark_1360x900.png", false, true, 1360, 900},
+		{"biofilm_operate_desktop_light_1360x900.png", true, false, 1360, 900},
+		{"biofilm_body_mobile_402x874.png", false, false, 402, 874},
+		{"biofilm_operate_mobile_402x874.png", true, false, 402, 874},
 	}
 
 	for _, j := range jobs {
@@ -166,7 +355,11 @@ func TestExportAV10BridgeScreenshots(t *testing.T) {
 			}
 			tt := ui.NewTester(func() {
 				c := ui.Current()
-				c.SetTheme(theme.LightTheme())
+				if j.dark {
+					c.SetTheme(theme.DarkTheme())
+				} else {
+					c.SetTheme(theme.LightTheme())
+				}
 				View(st)
 			}, j.w, j.h)
 			tt.Frame()
