@@ -1,0 +1,735 @@
+package manuscript
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"asterlab-mygo-prototype/internal/asterdoc"
+	"asterlab-mygo-prototype/internal/theme"
+	plateui "asterlab-mygo-prototype/internal/uikit/plate"
+)
+
+// State holds the reactive presentation state for manuscript.View(state).
+// It consumes read-only asterdoc.Document + asterdoc.SciGraph and never
+// writes or duplicates AsterML data.
+type State struct {
+	Doc         *asterdoc.Document
+	Graph       *asterdoc.SciGraph
+	Composed    *ManuscriptDoc
+	Focus       *FocusController
+	Registry    *ProjectionRegistry
+	MobileMode  *ui.Signal[string] // "read" | "execute"
+	ExecStepIdx *ui.Signal[int]
+	Checks      map[string]*ui.Signal[bool]
+	PlateState  *plateui.InteractionState
+}
+
+// NewState initializes a manuscript presentation State for a read-only Document + SciGraph.
+func NewState(doc *asterdoc.Document, graph *asterdoc.SciGraph) *State {
+	if doc != nil && graph == nil {
+		graph = asterdoc.BuildSciGraph(doc)
+	}
+	return &State{
+		Doc:         doc,
+		Graph:       graph,
+		Composed:    Compose(doc, graph),
+		Focus:       NewFocusController(),
+		Registry:    NewDefaultRegistry(),
+		MobileMode:  ui.NewSignal("read"),
+		ExecStepIdx: ui.NewSignal(0),
+		Checks:      map[string]*ui.Signal[bool]{},
+		PlateState:  &plateui.InteractionState{},
+	}
+}
+
+func (st *State) checkSignal(key string, initial bool) *ui.Signal[bool] {
+	if st.Checks == nil {
+		st.Checks = map[string]*ui.Signal[bool]{}
+	}
+	if sig, ok := st.Checks[key]; ok {
+		return sig
+	}
+	sig := ui.NewSignal(initial)
+	st.Checks[key] = sig
+	return sig
+}
+
+// View renders the Scientific Manuscript Presentation Layer using MyGo 1.0 + AsterUI Signals.
+func View(st *State) {
+	if st == nil {
+		return
+	}
+	if st.Composed == nil && st.Doc != nil {
+		st.Composed = Compose(st.Doc, st.Graph)
+	}
+	if st.Focus == nil {
+		st.Focus = NewFocusController()
+	}
+	if st.Registry == nil {
+		st.Registry = NewDefaultRegistry()
+	}
+	if st.MobileMode == nil {
+		st.MobileMode = ui.NewSignal("read")
+	}
+	if st.ExecStepIdx == nil {
+		st.ExecStepIdx = ui.NewSignal(0)
+	}
+	if st.PlateState == nil {
+		st.PlateState = &plateui.InteractionState{}
+	}
+
+	c := ui.Current()
+	tok := theme.GetTokens(c.Theme())
+	dark := c.Theme() != nil && c.Theme().Dark
+	winSize := c.Size()
+
+	doc := st.Composed
+	if doc == nil {
+		return
+	}
+
+	ui.Box().Key("ms-root").Style(
+		style.Width(style.Fill),
+		style.Height(style.Fill),
+		style.Background(tok.Canvas),
+	).Children(func() {
+		// Main scrolling manuscript canvas (scroll position preserved across Operate open/close)
+		scroll := ui.ScrollView().Key("ms-scroll").Style(
+			style.Width(style.Fill),
+			style.Height(style.Fill),
+		)
+		scroll.OnScroll(func(ev ui.ScrollEvent) bool {
+			st.Focus.ScrollOffset.Set(st.Focus.ScrollOffset.Peek() + ev.DY)
+			return false
+		})
+		scroll.Children(func() {
+			ui.Dynamic(func() {
+				vw := winSize.Get().Width
+				lctx := NewLayoutContext(tok, dark, vw)
+				pctx := ProjectionContext{
+					Layout:     lctx,
+					Doc:        doc,
+					Focus:      st.Focus,
+					PlateState: st.PlateState,
+				}
+
+				if lctx.Mobile && st.MobileMode.Get() == "execute" {
+					renderMobileExecutionView(pctx, st, doc)
+					return
+				}
+
+				maxW := float32(tok.Spacing48) * 20 // 960px
+				if doc.AlignAxis == AxisNone {
+					maxW = float32(tok.Spacing48) * 16 // 768px comfortable linear measure
+				}
+
+				outerPad := float32(tok.Spacing16)
+				if lctx.Mobile {
+					outerPad = float32(tok.Spacing8)
+				}
+
+				ui.Row().Style(
+					style.Width(style.Fill),
+					style.Justify(style.Center),
+					style.Padding(outerPad),
+				).Children(func() {
+					var paper ui.Element
+					if lctx.Mobile {
+						paper = ui.Column().Key("ms-paper").Style(
+							style.Width(style.Fill),
+							style.Padding(float32(tok.Spacing16), float32(tok.Spacing12)),
+							style.Background(tok.Surface),
+							style.Radius(float32(tok.PanelRadius)),
+							style.BorderWidth(1),
+							style.BorderColor(tok.BorderSubtle),
+							style.Gap(float32(tok.Spacing16)),
+						)
+					} else {
+						paper = ui.Column().Key("ms-paper").Style(
+							style.Width(style.Fill),
+							style.MaxWidth(maxW),
+							style.Padding(float32(tok.Spacing24), float32(tok.Spacing32)),
+							style.Background(tok.Surface),
+							style.Radius(float32(tok.PanelRadius)),
+							style.BorderWidth(1),
+							style.BorderColor(tok.BorderSubtle),
+							style.Gap(float32(tok.Spacing24)),
+						)
+					}
+					paper.Children(func() {
+						renderEditorialHeader(lctx, doc)
+						for _, band := range doc.Bands {
+							switch band.Kind {
+							case BandDesignIndex:
+								renderDesignIndexBand(lctx, doc, st.Focus)
+							case BandStep, BandParallelBranch, BandLinearProse:
+								if band.Step != nil {
+									renderStepBand(pctx, st, *band.Step)
+								}
+							case BandAlignedResults:
+								renderAlignedResultsBand(pctx, doc)
+							}
+						}
+						if strings.TrimSpace(doc.Conclusion) != "" {
+							RenderMarginNote(tok, doc.Conclusion, false)
+						}
+					})
+				})
+			})
+		})
+
+		// Floating polymorphic ContextLens (zero-reflow: absolute positioned, hides when unfocused)
+		ui.Dynamic(func() {
+			vw := winSize.Get().Width
+			lctx := NewLayoutContext(tok, dark, vw)
+			RenderContextLens(lctx, doc, st.Focus)
+		})
+
+		// Controlled Operate overlay/drawer preserving main reading scroll position
+		ui.Dynamic(func() {
+			opID := st.Focus.OperateModule.Get()
+			if opID == "" {
+				return
+			}
+			vw := winSize.Get().Width
+			lctx := NewLayoutContext(tok, dark, vw)
+			pctx := ProjectionContext{
+				Layout:     lctx,
+				Doc:        doc,
+				Focus:      st.Focus,
+				PlateState: st.PlateState,
+			}
+			renderOperateOverlay(pctx, doc, opID)
+		})
+	})
+}
+
+func renderEditorialHeader(ctx LayoutContext, doc *ManuscriptDoc) {
+	tok := ctx.Tokens
+	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+		if doc.Eyebrow != "" {
+			ui.Text(doc.Eyebrow).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+		}
+		ui.Text(doc.Title).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+		if doc.Subtitle != "" {
+			ui.Text(doc.Subtitle).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted))
+		}
+	})
+	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
+}
+
+func renderDesignIndexBand(ctx LayoutContext, doc *ManuscriptDoc, fc *FocusController) {
+	tok := ctx.Tokens
+	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+			ui.Text(doc.AlignLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
+			ui.Spacer()
+			ui.Show(func() bool { return fc.Focus.Get() != "" }, func() {
+				clr := ui.ButtonBase().Key("ms-clr-focus").Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius))).Label("清除聚焦")
+				clr.Children(func() {
+					ui.Text("清除聚焦").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent))
+				})
+				clr.OnClick(func() {
+					fc.ClearFocus()
+				})
+			})
+		})
+
+		items := make([]func(), 0, len(doc.AxisItems))
+		for _, item := range doc.AxisItems {
+			item := item
+			items = append(items, func() {
+				baseCol := plateui.GroupColorIndexed(item.ID, doc.AxisIndex, ctx.Dark)
+				btn := ui.ButtonBase().Key("ms-idx:"+item.ID).Style(
+					style.Width(style.Fill),
+					style.Padding(float32(tok.Spacing4), 0),
+				).Label(item.Label)
+				btn.Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Box().Style(style.Width(style.Fill), style.Height(float32(tok.Spacing4)), style.Radius(float32(tok.PillRadius)), style.Background(func() style.Color {
+							if fc.IsDimmed(item.ID) {
+								return baseCol.Alpha(0.28)
+							}
+							return baseCol
+						}))
+						ui.Text(item.Label).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(func() style.Color {
+							if fc.IsDimmed(item.ID) {
+								return tok.TextMuted.Alpha(0.45)
+							}
+							return tok.Text
+						}))
+						if item.Sublabel != "" {
+							ui.Text(item.Sublabel).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(func() style.Color {
+								if fc.IsDimmed(item.ID) {
+									return tok.TextMuted.Alpha(0.35)
+								}
+								return tok.TextMuted
+							}))
+						}
+					})
+				})
+				btn.OnClick(func() {
+					fc.ToggleFocus(item.ID)
+				})
+			})
+		}
+		RenderSeries(ctx, items)
+
+		if doc.DesignFootnote != "" {
+			ui.Text(doc.DesignFootnote).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+		}
+	})
+}
+
+func renderStepBand(ctx ProjectionContext, st *State, step ComposedStep) {
+	tok := ctx.Layout.Tokens
+	renderNarrative := func() {
+		// Large light-gray step numeral + title (rhythm without full-width divider lines)
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
+			ui.Text(step.Number).Style(
+				style.FontSize(float32(tok.TextPage)),
+				style.FontWeight(style.Bold),
+				style.TextColor(tok.TextMuted.Alpha(0.45)),
+				style.FontFeatures("tnum"),
+				style.NoShrink(true),
+			)
+			ui.Column().Style(style.MinWidth(0)).Children(func() {
+				ui.Text(step.Title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+				if step.Subtitle != "" {
+					ui.Text(step.Subtitle).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+				}
+			})
+		})
+
+		for _, chk := range step.Checks {
+			chk := chk
+			sig := st.checkSignal(chk.Key, chk.Checked)
+			btn := ui.ButtonBase().Key("ms-chk:"+chk.Key).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), 0)).Label(chk.Text)
+			btn.Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Text(func() string {
+						if sig.Get() {
+							return "●"
+						}
+						return "○"
+					}).Style(style.FontSize(float32(tok.TextData)), style.TextColor(func() style.Color {
+						if sig.Get() {
+							return tok.Accent
+						}
+						return tok.TextMuted
+					}), style.NoShrink(true))
+					ui.Text(chk.Text).Style(style.FontSize(float32(tok.TextData)), style.TextColor(func() style.Color {
+						if sig.Get() {
+							return tok.TextMuted
+						}
+						return tok.Text
+					}), style.Grow(1), style.MinWidth(0))
+				})
+			})
+			btn.OnClick(func() {
+				sig.Set(!sig.Peek())
+			})
+		}
+
+		for _, para := range step.Paragraphs {
+			renderInlineParagraph(ctx.Layout, para)
+		}
+
+		if step.PrimaryObject != nil && len(step.MarginNotes) > 0 {
+			for _, mn := range step.MarginNotes {
+				RenderMarginNote(tok, mn.Text, mn.IsWarn)
+			}
+		}
+	}
+
+	if step.PrimaryObject != nil {
+		RenderAside(ctx.Layout, renderNarrative, func() {
+			st.Registry.Render(ctx, *step.PrimaryObject, ModeBody)
+			for _, branch := range step.ParallelObjects {
+				st.Registry.Render(ctx, branch, ModeBody)
+			}
+		})
+		return
+	}
+
+	hasMargin := len(step.MarginNotes) > 0
+	RenderMargin(ctx.Layout, hasMargin, renderNarrative, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+			for _, mn := range step.MarginNotes {
+				RenderMarginNote(tok, mn.Text, mn.IsWarn)
+			}
+		})
+	})
+}
+
+func renderInlineParagraph(ctx LayoutContext, segs []InlineSegment) {
+	tok := ctx.Tokens
+	RenderInline(ctx, func() {
+		for _, s := range segs {
+			switch s.Kind {
+			case "", "plain":
+				ui.Text(s.Text).Style(
+					style.FontSize(float32(tok.TextBody)),
+					style.TextColor(tok.Text),
+					style.FontFeatures("tnum"),
+				)
+			case "editable":
+				ui.Column().Style(style.Align(style.Center)).Children(func() {
+					ui.Text(s.Text).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
+					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Accent.Alpha(0.55)))
+				})
+			case "calc":
+				ui.Text(s.Text).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
+			case "timer":
+				ui.Text(s.Text).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+			case "sample_ref", "well_ref":
+				ui.Text(s.Text).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
+			}
+		}
+	})
+}
+
+func renderAlignedResultsBand(ctx ProjectionContext, doc *ManuscriptDoc) {
+	tok := ctx.Layout.Tokens
+	fc := stFocus(ctx)
+	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing16))).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+			ui.Text(doc.AlignedTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+			ui.Spacer()
+			ui.Show(func() bool { return fc != nil && fc.Focus.Get() != "" }, func() {
+				clr := ui.ButtonBase().Key("ms-clr-res").Style(style.Padding(0, float32(tok.Spacing8))).Label("清除聚焦")
+				clr.Children(func() {
+					ui.Text("清除聚焦").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent))
+				})
+				clr.OnClick(func() {
+					fc.ClearFocus()
+				})
+			})
+		})
+
+		if !ctx.Layout.Mobile {
+			hdrItems := make([]func(), 0, len(doc.AxisItems))
+			for _, item := range doc.AxisItems {
+				item := item
+				hdrItems = append(hdrItems, func() {
+					baseCol := plateui.GroupColorIndexed(item.ID, doc.AxisIndex, ctx.Layout.Dark)
+					btn := ui.ButtonBase().Key("ms-ax:"+item.ID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), 0)).Label(item.Label)
+					btn.Children(func() {
+						ui.Column().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Box().Style(style.Width(style.Fill), style.Height(float32(tok.Spacing4)/2), style.Background(func() style.Color {
+								if fc != nil && fc.IsDimmed(item.ID) {
+									return baseCol.Alpha(0.25)
+								}
+								return baseCol
+							}))
+							ui.Text(item.Label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(func() style.Color {
+								if fc != nil && fc.IsDimmed(item.ID) {
+									return tok.TextMuted.Alpha(0.45)
+								}
+								return tok.Text
+							}))
+						})
+					})
+					btn.OnClick(func() {
+						if fc != nil {
+							fc.ToggleFocus(item.ID)
+						}
+					})
+				})
+			}
+			RenderSeries(ctx.Layout, hdrItems)
+		}
+
+		for _, panel := range doc.AlignedPanels {
+			panel := panel
+			RenderFigure(ctx.Layout, panel.Label, "", func() {
+				cellItems := make([]func(), 0, len(panel.Cells))
+				for _, cell := range panel.Cells {
+					cell := cell
+					cellItems = append(cellItems, func() {
+						renderAlignedCell(ctx, doc, panel.Kind, cell)
+					})
+				}
+				RenderSeries(ctx.Layout, cellItems)
+			})
+		}
+	})
+}
+
+func renderAlignedCell(ctx ProjectionContext, doc *ManuscriptDoc, panelKind string, cell AlignedCell) {
+	tok := ctx.Layout.Tokens
+	fc := stFocus(ctx)
+	baseCol := plateui.GroupColorIndexed(cell.AxisID, doc.AxisIndex, ctx.Layout.Dark)
+	isDim := func() bool {
+		return fc != nil && fc.IsDimmed(cell.AxisID)
+	}
+	cellCol := func() style.Color {
+		if isDim() {
+			return baseCol.Alpha(0.22)
+		}
+		return baseCol
+	}
+
+	switch panelKind {
+	case "bar_quant":
+		barH := float32(tok.Spacing48)*2*float32(cell.Value) + float32(tok.Spacing8)
+		if barH > float32(tok.Spacing48)*2 {
+			barH = float32(tok.Spacing48) * 2
+		}
+		ui.Column().Style(
+			style.Width(style.Fill),
+			style.Height(float32(tok.Spacing48)*2+float32(tok.Spacing24)),
+			style.Justify(style.End),
+			style.Align(style.Center),
+			style.Gap(float32(tok.Spacing4)),
+		).Children(func() {
+			ui.Text(cell.ValueText).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(func() style.Color {
+				if isDim() {
+					return tok.TextMuted.Alpha(0.45)
+				}
+				return tok.Text
+			}), style.FontFeatures("tnum"))
+			ui.Box().Style(style.Width(float32(tok.Spacing48)), style.Height(barH), style.Radius(float32(tok.ControlRadius)), style.Background(cellCol))
+		})
+
+	case "image_series":
+		h := float32(tok.Spacing48) + float32(tok.Spacing24)
+		if cell.Aspect == "wide" {
+			h = float32(tok.Spacing48)
+		} else if cell.Aspect == "tall" {
+			h = float32(tok.Spacing48)*2 - float32(tok.Spacing12)
+		}
+		ui.Column().Style(style.Width(style.Fill), style.Height(float32(tok.Spacing48)*2), style.Justify(style.Center)).Children(func() {
+			ui.Column().Style(
+				style.Width(style.Fill),
+				style.Height(h),
+				style.Padding(float32(tok.Spacing8)),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Background(tok.Elevated),
+				style.BorderWidth(1),
+				style.BorderColor(tok.BorderSubtle),
+				style.Justify(style.End),
+				style.Gap(float32(tok.Spacing4)),
+			).Children(func() {
+				if cell.BandWeight > 0 {
+					ui.Box().Style(style.Width(float32(tok.Spacing16)*float32(cell.BandWeight)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(func() style.Color {
+						if isDim() {
+							return tok.TextMuted.Alpha(0.25)
+						}
+						return tok.Text
+					}))
+					ui.Box().Style(style.Width(float32(tok.Spacing48)), style.Height(float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.TextMuted.Alpha(0.55)))
+				} else {
+					ui.Row().Style(style.Width(style.Fill), style.Grow(1), style.Align(style.End), style.Gap(float32(tok.Spacing4))).Children(func() {
+						for i := 0; i < 4; i++ {
+							bCol := tok.BorderSubtle
+							if i < cell.LiveN {
+								bCol = tok.Success.Alpha(0.75)
+							}
+							if isDim() {
+								bCol = bCol.Alpha(0.25)
+							}
+							ui.Box().Style(style.Grow(1), style.Height(float32(tok.Spacing8)+float32(i)*float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(bCol))
+						}
+						for i := 0; i < 4; i++ {
+							bCol := tok.BorderSubtle
+							if i < cell.DeadN {
+								bCol = tok.Danger.Alpha(0.75)
+							}
+							if isDim() {
+								bCol = bCol.Alpha(0.25)
+							}
+							ui.Box().Style(style.Grow(1), style.Height(float32(tok.Spacing8)+float32(i)*float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(bCol))
+						}
+					})
+				}
+			})
+		})
+		if cell.SubText != "" {
+			ui.Text(cell.SubText).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+		}
+
+	case "plate_glyphs":
+		ui.Column().Style(style.Width(float32(tok.Spacing48)+float32(tok.Spacing16)), style.Gap(float32(tok.Spacing4)/2)).Children(func() {
+			for r := 0; r < 4; r++ {
+				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)/2)).Children(func() {
+					for c := 0; c < 6; c++ {
+						col := tok.BorderSubtle
+						if r == cell.PlateRow && c >= cell.PlateCol0 && c <= cell.PlateCol1 {
+							col = cellCol()
+						}
+						ui.Box().Style(style.Grow(1), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(col))
+					}
+				})
+			}
+		})
+	}
+
+	if ctx.Layout.Mobile {
+		ui.Text(doc.AxisLabels[cell.AxisID]).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+	}
+}
+
+func renderMobileExecutionView(ctx ProjectionContext, st *State, doc *ManuscriptDoc) {
+	tok := ctx.Layout.Tokens
+	if len(doc.Steps) == 0 {
+		return
+	}
+	idx := st.ExecStepIdx.Get()
+	if idx < 0 || idx >= len(doc.Steps) {
+		idx = 0
+	}
+	step := doc.Steps[idx]
+
+	ui.Column().Style(
+		style.Width(style.Fill),
+		style.Padding(float32(tok.Spacing16)),
+		style.Background(tok.Surface),
+		style.Radius(float32(tok.PanelRadius)),
+		style.BorderWidth(1),
+		style.BorderColor(tok.BorderSubtle),
+		style.Gap(float32(tok.Spacing16)),
+	).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Text(fmt.Sprintf("%s / %s", step.Number, doc.Title)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+			ui.Text(step.Title).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+			ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+				for i := range doc.Steps {
+					barCol := tok.BorderSubtle
+					if i <= idx {
+						barCol = tok.Accent
+					}
+					ui.Box().Style(style.Grow(1), style.Height(float32(tok.Spacing4)), style.Radius(float32(tok.PillRadius)), style.Background(barCol))
+				}
+			})
+		})
+
+		if step.PrimaryObject != nil {
+			st.Registry.Render(ctx, *step.PrimaryObject, ModeBody)
+		}
+
+		for _, chk := range step.Checks {
+			chk := chk
+			sig := st.checkSignal(chk.Key, chk.Checked)
+			btn := ui.ButtonBase().Key("ms-echk:"+chk.Key).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), 0)).Label(chk.Text)
+			btn.Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Text(func() string {
+						if sig.Get() {
+							return "●"
+						}
+						return "○"
+					}).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(func() style.Color {
+						if sig.Get() {
+							return tok.Accent
+						}
+						return tok.TextMuted
+					}), style.NoShrink(true))
+					ui.Text(chk.Text).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+				})
+			})
+			btn.OnClick(func() {
+				sig.Set(!sig.Peek())
+			})
+		}
+
+		for _, p := range step.Paragraphs {
+			renderInlineParagraph(ctx.Layout, p)
+		}
+
+		for _, mn := range step.MarginNotes {
+			RenderMarginNote(tok, mn.Text, mn.IsWarn)
+		}
+
+		nextLabel := "下一步骤"
+		if idx == len(doc.Steps)-1 {
+			nextLabel = "返回第 1 步"
+		}
+		cta := ui.ButtonBase().Key("ms-next").Style(
+			style.Width(style.Fill),
+			style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)),
+			style.Radius(float32(tok.ControlRadius)),
+			style.Background(tok.Accent),
+		).Label(nextLabel)
+		cta.Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center)).Children(func() {
+				ui.Text(nextLabel).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.AccentText))
+			})
+		})
+		cta.OnClick(func() {
+			st.ExecStepIdx.Set((idx + 1) % len(doc.Steps))
+		})
+	})
+}
+
+func renderOperateOverlay(ctx ProjectionContext, doc *ManuscriptDoc, moduleID string) {
+	tok := ctx.Layout.Tokens
+	var target *ModuleRef
+	for i := range doc.Steps {
+		if doc.Steps[i].PrimaryObject != nil && doc.Steps[i].PrimaryObject.ID == moduleID {
+			target = doc.Steps[i].PrimaryObject
+			break
+		}
+		for j := range doc.Steps[i].ParallelObjects {
+			if doc.Steps[i].ParallelObjects[j].ID == moduleID {
+				target = &doc.Steps[i].ParallelObjects[j]
+				break
+			}
+		}
+	}
+	if target == nil {
+		return
+	}
+
+	ui.Overlay(func() {
+		ui.Shortcut(0, ui.KeyEscape, func() {
+			ctx.Focus.CloseOperate()
+		})
+		ui.Box().Key("ms-op-backdrop").Style(
+			style.Position(style.Absolute),
+			style.Width(style.Fill),
+			style.Height(style.Fill),
+			style.Background(tok.Scrim),
+			style.Justify(style.Center),
+			style.Align(style.Center),
+			style.Padding(float32(tok.Spacing24)),
+		).Children(func() {
+			ui.Column().Key("ms-op-drawer").Style(
+				style.Width(style.Fill),
+				style.MaxWidth(float32(tok.Spacing48)*16),
+				style.Padding(float32(tok.Spacing24)),
+				style.Background(tok.Surface),
+				style.BorderWidth(1),
+				style.BorderColor(tok.BorderStrong),
+				style.Radius(float32(tok.DialogRadius)),
+				style.Gap(float32(tok.Spacing16)),
+			).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+					ui.Text("OPERATE · "+target.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
+					ui.Spacer()
+					cls := ui.ButtonBase().Key("ms-op-close").Style(
+						style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+						style.Radius(float32(tok.ControlRadius)),
+						style.Background(tok.Elevated),
+					).Label("完成")
+					cls.Children(func() {
+						ui.Text("完成").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+					})
+					cls.OnClick(func() {
+						ctx.Focus.CloseOperate()
+					})
+				})
+
+				reg := NewDefaultRegistry()
+				reg.Render(ctx, *target, ModeOperate)
+			})
+		})
+	})
+}
+
+func stFocus(ctx ProjectionContext) *FocusController {
+	return ctx.Focus
+}
