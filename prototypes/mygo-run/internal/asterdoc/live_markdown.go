@@ -1623,9 +1623,10 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		}
 		v.liveEditors[key] = entry
 	}
+	wasLiveFocused := entry.state != nil && entry.state.Focused()
 	rebuiltFocused := false
 	if entry.mounted {
-		rebuiltFocused = !readOnly && (entry.wasFocused || v.lastFocusedLiveKey == key)
+		rebuiltFocused = !readOnly && (wasLiveFocused || (v.lastFocusedLiveKey == key && entry.wasFocused))
 		oldSt := entry.state
 		sels := oldSt.Selections()
 		fresh := &editor.State{
@@ -1685,6 +1686,20 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	// Mobile native edit-menu commands & strict ModeLab single-tap shield (zero focus/caret on single tap,
 	// while long-press Clicks>=2 still selects a word for native iOS Copy / Select All).
 	st.OnInput = func(ev editor.InputEvent) bool {
+		if ev.Kind == editor.InputPointerDown {
+			if readOnly {
+				if v.lastFocusedLiveKey != "" {
+					v.lastFocusedLiveKey = ""
+					v.invalidate()
+				}
+			} else {
+				if v.lastFocusedLiveKey != "" && v.lastFocusedLiveKey != key {
+					v.invalidate()
+				}
+				v.lastFocusedLiveKey = key
+				entry.wasFocused = true
+			}
+		}
 		if readOnly && v.MobileCompact && ev.Kind == editor.InputPointerDown && ev.Clicks == 1 {
 			return true
 		}
@@ -2033,11 +2048,11 @@ func (v *View) renderLiveMarkdownSegmentFull(
 
 	// Recompute Obsidian Live Preview decorations whenever buffer version, caret line, focus, or theme changes
 	activeLine := st.CursorPos().Line
-	focused := st.Focused()
+	focused := st.Focused() || rebuiltFocused
 	if focused && !readOnly {
 		v.lastFocusedLiveKey = key
 	}
-	if entry.wasFocused && !focused && onBlur != nil {
+	if !rebuiltFocused && entry.wasFocused && !focused && onBlur != nil {
 		onBlur(curBuf)
 	}
 	entry.wasFocused = focused
@@ -2248,27 +2263,75 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	ui.Column().Key("live-md:" + key).Style(style.Width(style.Fill)).Children(func() {
 		blurPark := ui.Box().Focusable().Style(style.Position(style.Absolute))
 		edEl := editor.View(st).Style(style.Width(style.Fill))
+		parkFocusForRebuild := func() {
+			if st.Focused() {
+				v.lastFocusedLiveKey = key
+				entry.wasFocused = true
+				if blurPark.Valid() {
+					blurPark.Focus(ui.FocusOptions{PreventScroll: true})
+				}
+			}
+		}
+		if !readOnly && (v.OnDocUndo != nil || v.OnDocRedo != nil) {
+			edEl.OnKey(func(ev ui.KeyEvent) bool {
+				if ev.Mods == ui.Cmd && ev.Key == ui.KeyZ && !st.Buffer.CanUndo() && v.OnDocUndo != nil {
+					parkFocusForRebuild()
+					if v.OnDocUndo() {
+						v.invalidate()
+					}
+					return true
+				}
+				if ((ev.Mods == (ui.Cmd|ui.Shift) && ev.Key == ui.KeyZ) || (ev.Mods == ui.Cmd && ev.Key == ui.KeyY)) && !st.Buffer.CanRedo() && v.OnDocRedo != nil {
+					parkFocusForRebuild()
+					if v.OnDocRedo() {
+						v.invalidate()
+					}
+					return true
+				}
+				return false
+			})
+		}
 		if !readOnly && onCommit != nil {
 			ui.Watch(st.Version, func(_, _ uint64) {
+				nextBuf := strings.ReplaceAll(st.Buffer.String(), "\r\n", "\n")
+				if reSlashSentinel.MatchString(nextBuf) {
+					entry.toolbarSlashActive = false
+					entry.toolbarSlashStart = -1
+					entry.toolbarSlashLen = 0
+					parkFocusForRebuild()
+					v.invalidate()
+					return
+				}
 				if entry.toolbarSlashActive {
 					return
 				}
-				nextBuf := strings.ReplaceAll(st.Buffer.String(), "\r\n", "\n")
 				if nextBuf != entry.syncedText {
 					prevSynced := entry.syncedText
+					newlineChanged := strings.Count(nextBuf, "\n") != strings.Count(prevSynced, "\n")
 					entry.syncedText = nextBuf
 					entry.lastOwnedSource = onCommit(nextBuf)
-					if strings.Count(nextBuf, "\n") != strings.Count(prevSynced, "\n") {
-						if st.Focused() && blurPark.Valid() {
-							blurPark.Focus(ui.FocusOptions{PreventScroll: true})
+					if st.Focused() {
+						v.lastFocusedLiveKey = key
+						entry.wasFocused = true
+					}
+					verNow := st.Buffer.Version()
+					if st.Focused() && verNow != entry.lastCompletionVer && verNow != entry.dismissedSlashVer {
+						sel := st.Selection()
+						if sel.Start() == sel.End() && len(nextBuf) >= len(prevSynced) {
+							if triggerPopupAtCursor(nextBuf, st.Cursor()) {
+								entry.lastCompletionVer = verNow
+							}
 						}
+					}
+					if newlineChanged {
+						parkFocusForRebuild()
 						v.invalidate()
 					}
 				}
 			})
 		}
 		if rebuiltFocused {
-			edEl.Focus()
+			edEl.AutoFocus(ui.FocusOptions{PreventScroll: true})
 		}
 
 		// Record rendered line Y-offsets of inline `[^id]` refs for wide-screen right-margin collision avoidance

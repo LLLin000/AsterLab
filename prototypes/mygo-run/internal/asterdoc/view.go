@@ -112,6 +112,8 @@ type View struct {
 	PantryCompletionItems   []PantryMentionItem
 	OnOpenVaultLink         func(relPath string)
 	OnExecuteSlash          func(item SlashCommandItem, stepID string, insertOffset int)
+	OnDocUndo               func() bool
+	OnDocRedo               func() bool
 	OnAttachPhotoToWell     func(plateID string, wells []string)
 	OnDuplicateBlock        func(stepID, blockID string)
 	OnImportAssetBytes      func(data []byte, origName string) (string, error)
@@ -1329,7 +1331,11 @@ func (v *View) renderUnifiedLiveDocument() {
 							"",
 							true,
 							func(next string) string {
+								prevNonEmpty := strings.TrimSpace(*draft) != ""
 								*draft = next
+								if (strings.TrimSpace(next) != "") != prevNonEmpty {
+									v.invalidate()
+								}
 								return ""
 							},
 							func(curText string) {

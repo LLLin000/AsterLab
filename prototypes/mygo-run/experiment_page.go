@@ -1002,6 +1002,14 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			}
 		}
 		v.OnExecuteSlash = runSlashCmd
+		v.OnDocUndo = func() bool {
+			a.undoActiveLiveDoc()
+			return true
+		}
+		v.OnDocRedo = func() bool {
+			a.redoActiveLiveDoc()
+			return true
+		}
 		v.OnAttachPhotoToWell = func(plateID string, wells []string) {
 			paths, pErr := mygo.Dialog.Open(mygo.OpenDialogOptions{
 				Parent: mygo.FocusedWindow(),
