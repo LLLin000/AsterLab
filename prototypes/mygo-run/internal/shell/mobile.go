@@ -1131,6 +1131,17 @@ func (s *Shell) attachMobileDocMenu(trigger ui.Element, activeTab *WorkspaceTab)
 			s.PaletteCursor = 0
 		})
 		m.Separator()
+		msLbl := "科学手稿视图"
+		if activeTab.Mode == ModeManuscript {
+			msLbl = "返回可视化编辑"
+		}
+		m.Item(msLbl).OnClick(func() {
+			if activeTab.Mode == ModeManuscript {
+				s.SetActiveTabMode(ModeEdit)
+			} else {
+				s.SetActiveTabMode(ModeManuscript)
+			}
+		})
 		srcLbl := "查看 AsterML 源码"
 		if activeTab.Mode == ModeSource {
 			srcLbl = "返回可视化编辑"
@@ -2539,6 +2550,10 @@ func (s *Shell) renderMobileTabSwitcherOverlay(tok theme.Tokens, activePane *Pan
 												modeLbl = "阅读态"
 											} else if t.Mode == ModeSource {
 												modeLbl = "源码态"
+											} else if t.Mode == ModeReview {
+												modeLbl = "回顾态"
+											} else if t.Mode == ModeManuscript {
+												modeLbl = "手稿态"
 											}
 											dir := filepath.ToSlash(filepath.Dir(t.FilePath))
 											if dir == "" || dir == "." {

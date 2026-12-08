@@ -7,8 +7,9 @@ const (
 	OpenModeDefault OpenMode = ""
 	OpenModeEdit    OpenMode = "edit"
 	OpenModeLab     OpenMode = "lab"
-	OpenModeReview  OpenMode = "review"
-	OpenModeSource  OpenMode = "source"
+	OpenModeReview     OpenMode = "review"
+	OpenModeManuscript OpenMode = "manuscript"
+	OpenModeSource     OpenMode = "source"
 )
 
 // OpenExperimentIntent carries explicit user intent from Calendar, Timers, Search, or File Tree.

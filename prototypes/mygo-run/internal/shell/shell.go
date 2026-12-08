@@ -1079,6 +1079,10 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 				modeLbl = "实验模式（防误触）"
 			case ModeSource:
 				modeLbl = "源码模式"
+			case ModeReview:
+				modeLbl = "回顾对照"
+			case ModeManuscript:
+				modeLbl = "手稿视图"
 			default:
 				modeLbl = "编辑模式"
 			}
