@@ -3,7 +3,7 @@ module asterlab-mygo-prototype
 go 1.27.3
 
 require (
-	github.com/LLLin000/asterui v0.0.0-20261207094431-9d1fc327f741
+	github.com/LLLin000/asterui v0.0.0-20261208031404-9426a2a6a711
 	github.com/egoist/mygo v1.0.0-beta.4
 	github.com/jung-kurt/gofpdf v1.16.2
 	golang.org/x/image v0.47.0

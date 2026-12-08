@@ -656,7 +656,7 @@ func renderStepWorkbenchTab(a *app, doc *asterdoc.Document) {
 	ui.Watch(splitSig.Get, func(cur, _ float32) {
 		a.designSplitW = cur
 	})
-	ui.Split(splitSig, railFn, detailFn).
+	components.Split(splitSig, railFn, detailFn).
 		Limits(ui.SplitLimits{FirstMin: 220, SecondMin: 420}).
 		Reset(280).
 		Label("步骤大纲与设计画布分隔条").
