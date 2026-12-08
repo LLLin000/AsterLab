@@ -10,6 +10,40 @@ import (
 // ContainerAdvisorDisclaimer is the mandatory safety disclaimer for all container advice results.
 const ContainerAdvisorDisclaimer = "仅按容量与操作初筛，具体以实际定容与材料相容性为准"
 
+// ContainerSelectionState tracks the ownership lifecycle of a container choice.
+// Only ContainerSuggested may be replaced automatically when upstream volumes change;
+// ContainerSelected and ContainerActual represent explicit user or execution choices
+// and must never be silently overwritten by re-advising.
+type ContainerSelectionState string
+
+const (
+	ContainerSuggested ContainerSelectionState = "suggested"
+	ContainerSelected  ContainerSelectionState = "selected"
+	ContainerActual    ContainerSelectionState = "actual"
+)
+
+// ContainerRecommendation is the structured container advice & selection record.
+// Note: the 70-80% max-fill threshold is a default capacity-screening heuristic
+// (reserving ~20-30% working headroom for mixing/centrifugation/culture) rather
+// than a rigid physical or chemical-compatibility rule.
+type ContainerRecommendation struct {
+	ContainerID   string
+	Name          string
+	NominalVolume float64
+	WorkingVolume float64
+	Operation     ContainerOperation
+	State         ContainerSelectionState
+	Reasons       []string
+	Warnings      []string
+	Confirmed     bool
+	FillFraction  float64
+	HeadroomPct   float64
+	InStock       bool
+	HasInventory  bool
+	Score         float64
+	Disclaimer    string
+}
+
 // ContainerOperation classifies the intended laboratory unit operation (Tier 2).
 type ContainerOperation string
 
@@ -279,16 +313,155 @@ var defaultVesselCatalog = []vesselSpec{
 }
 
 // AdviseContainers ranks suitable lab vessels using the 3-tier ContainerAdvisor:
-// Tier 1: Capacity with ~70-80% working headroom (e.g. 1.5 mL liquid never picks a 1.5 mL tube).
+// Tier 1: Capacity with a default 70-80% fill capacity-screening heuristic
+//
+//	(reserving ~20-30% working headroom, e.g. 1.5 mL liquid never picks a 1.5 mL tube).
+//
 // Tier 2: Operation compatibility (storage/mix/centrifuge/culture/reaction/volumetric).
 // Tier 3: Optional lab inventory filter (AvailablePartIDs).
 func AdviseContainers(req ContainerRequest) []ContainerCandidate {
+	_, candidates := screenVessels(req)
+	return candidates
+}
+
+// AdviseRecommendations returns structured ContainerRecommendation records in the
+// ContainerSuggested state using the default 70-80% capacity-screening heuristic.
+// To preserve user-locked selections across volume recalculations, pair with
+// ReconcileContainerSelection.
+func AdviseRecommendations(req ContainerRequest) []ContainerRecommendation {
+	volML, candidates := screenVessels(req)
+	if len(candidates) == 0 {
+		return nil
+	}
+	recs := make([]ContainerRecommendation, 0, len(candidates))
+	for _, c := range candidates {
+		reasons := []string{
+			buildCapacityHeuristicReason(c),
+			fmt.Sprintf("适配操作类型：%s", c.Operation),
+		}
+		if c.HasInventory && c.InStock {
+			reasons = append(reasons, "实验室库存可用")
+		}
+		var warnings []string
+		if c.HasInventory && !c.InStock {
+			warnings = append(warnings, "当前不在可用库存清单中")
+		}
+		if c.Operation != OpVolumetric && c.FillFraction > 0.72 {
+			warnings = append(warnings, "接近默认 70-80% 容量初筛上限，请确认实际混匀/离心余量")
+		}
+		recs = append(recs, ContainerRecommendation{
+			ContainerID:   c.PartID,
+			Name:          c.Name,
+			NominalVolume: c.NominalML,
+			WorkingVolume: volML,
+			Operation:     c.Operation,
+			State:         ContainerSuggested,
+			Reasons:       reasons,
+			Warnings:      warnings,
+			Confirmed:     false,
+			FillFraction:  c.FillFraction,
+			HeadroomPct:   c.HeadroomPct,
+			InStock:       c.InStock,
+			HasInventory:  c.HasInventory,
+			Score:         c.Score,
+			Disclaimer:    c.Disclaimer,
+		})
+	}
+	return recs
+}
+
+// ReconcileContainerSelection reconciles an existing container record with newly advised
+// candidates after an upstream volume or parameter edit.
+// It NEVER silently overwrites a ContainerSelected or ContainerActual container; those
+// states survive upstream volume recalculations intact (appending non-destructive Warnings
+// only if the new working volume exceeds nominal capacity or default screening headroom).
+func ReconcileContainerSelection(existing *ContainerRecommendation, advised []ContainerRecommendation) ContainerRecommendation {
+	if existing == nil {
+		if len(advised) > 0 {
+			return cloneRecommendation(advised[0])
+		}
+		return ContainerRecommendation{State: ContainerSuggested}
+	}
+
+	if existing.State == ContainerSelected || existing.State == ContainerActual {
+		out := cloneRecommendation(*existing)
+		if len(advised) > 0 && advised[0].WorkingVolume > 0 && out.NominalVolume > 0 {
+			newVol := advised[0].WorkingVolume
+			if newVol > out.NominalVolume+1e-9 {
+				appendUniqueWarning(&out.Warnings, fmt.Sprintf(
+					"上游工作体积 %.2f mL 超出已锁定容器标称容量 %.2f mL（未自动替换）",
+					newVol, out.NominalVolume,
+				))
+			} else if maxFill := lookupMaxFill(out.ContainerID, out.Operation); maxFill > 0 && newVol/out.NominalVolume > maxFill+1e-9 {
+				appendUniqueWarning(&out.Warnings, fmt.Sprintf(
+					"上游工作体积 %.2f mL 超出默认 70-80%% 容量初筛余量（上限 %.0f%%），已保留当前锁定容器",
+					newVol, maxFill*100.0,
+				))
+			}
+		}
+		return out
+	}
+
+	if len(advised) > 0 {
+		return cloneRecommendation(advised[0])
+	}
+	out := cloneRecommendation(*existing)
+	if out.State == "" {
+		out.State = ContainerSuggested
+	}
+	return out
+}
+
+func cloneRecommendation(rec ContainerRecommendation) ContainerRecommendation {
+	out := rec
+	if len(rec.Reasons) > 0 {
+		out.Reasons = append([]string(nil), rec.Reasons...)
+	}
+	if len(rec.Warnings) > 0 {
+		out.Warnings = append([]string(nil), rec.Warnings...)
+	}
+	return out
+}
+
+func appendUniqueWarning(dst *[]string, msg string) {
+	for _, existing := range *dst {
+		if existing == msg {
+			return
+		}
+	}
+	*dst = append(*dst, msg)
+}
+
+func lookupMaxFill(containerID string, op ContainerOperation) float64 {
+	normOp := NormalizeContainerOperation(op)
+	for _, v := range defaultVesselCatalog {
+		if v.PartID == containerID {
+			if mf, ok := v.MaxFill[normOp]; ok {
+				return mf
+			}
+			break
+		}
+	}
+	if normOp == OpVolumetric {
+		return 1.0
+	}
+	return 0.78
+}
+
+func buildCapacityHeuristicReason(c ContainerCandidate) string {
+	if c.Operation == OpVolumetric {
+		return fmt.Sprintf("定容容量匹配：占容 %.0f%%（默认定容初筛）", c.FillFraction*100.0)
+	}
+	return fmt.Sprintf("默认 70-80%% 容量初筛启发式：占容 %.0f%%（预留 %.0f%% 余量）", c.FillFraction*100.0, c.HeadroomPct)
+}
+
+func screenVessels(req ContainerRequest) (float64, []ContainerCandidate) {
 	volML := req.VolumeML
 	if volML <= 0 && req.VolumeUL > 0 {
 		volML = req.VolumeUL / 1000.0
 	}
 	if math.IsNaN(volML) || math.IsInf(volML, 0) || volML <= 0 {
-		return nil
+		return 0, nil
 	}
 
 	op := NormalizeContainerOperation(req.Operation)
@@ -313,7 +486,7 @@ func AdviseContainers(req ContainerRequest) []ContainerCandidate {
 			continue
 		}
 		fillFrac := volML / v.NominalML
-		// Tier 1: Enforce working headroom (~70-80% max fill for non-volumetric; 100% for volumetric).
+		// Tier 1: Default 70-80% capacity-screening heuristic (100% for volumetric).
 		if fillFrac > maxFill+1e-9 {
 			continue
 		}
@@ -375,7 +548,7 @@ func AdviseContainers(req ContainerRequest) []ContainerCandidate {
 	if len(candidates) > maxRes {
 		candidates = candidates[:maxRes]
 	}
-	return candidates
+	return volML, candidates
 }
 
 func buildContainerRationale(v vesselSpec, volML, fillFrac, headroomPct float64, op ContainerOperation, hasInv, inStock bool) string {
