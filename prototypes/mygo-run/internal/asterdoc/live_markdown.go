@@ -1690,11 +1690,11 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			if readOnly {
 				if v.lastFocusedLiveKey != "" {
 					v.lastFocusedLiveKey = ""
-					v.invalidate()
+					c.Post(func() { v.invalidate() })
 				}
 			} else {
 				if v.lastFocusedLiveKey != "" && v.lastFocusedLiveKey != key {
-					v.invalidate()
+					c.Post(func() { v.invalidate() })
 				}
 				v.lastFocusedLiveKey = key
 				entry.wasFocused = true
@@ -2294,11 +2294,24 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		if !readOnly && onCommit != nil {
 			ui.Watch(st.Version, func(_, _ uint64) {
 				nextBuf := strings.ReplaceAll(st.Buffer.String(), "\r\n", "\n")
-				if reSlashSentinel.MatchString(nextBuf) {
+				if nextClean, slashCmd, slashPos, matched := extractSlashSentinel(nextBuf, v.SlashItems); matched {
 					entry.toolbarSlashActive = false
 					entry.toolbarSlashStart = -1
 					entry.toolbarSlashLen = 0
+					st.Buffer = editor.NewBuffer(nextClean)
+					if lang := editor.LanguageFor("note.md"); lang != nil {
+						st.Buffer.SetLanguage(lang)
+					}
+					entry.syncedText = nextClean
+					entry.lastVersion = 0
 					parkFocusForRebuild()
+					if onCommit != nil {
+						entry.lastOwnedSource = onCommit(nextClean)
+					}
+					if v.OnExecuteSlash != nil {
+						insertAt := entry.docOffset + min(slashPos, len(nextClean))
+						v.OnExecuteSlash(slashCmd, stepID, insertAt)
+					}
 					v.invalidate()
 					return
 				}
@@ -3325,7 +3338,7 @@ func findWikiTrigger(text string, cursor int) (int, bool) {
 	return lineStart + open, true
 }
 
-var reSlashSentinel = regexp.MustCompile(`__ASTER_SLASH__([^|]+)\|([^|]*)\|([^_]*)__`)
+var reSlashSentinel = regexp.MustCompile(`__ASTER_SLASH__([^|]+)\|([^|]*)\|(.*?)__`)
 
 func extractSlashSentinel(text string, items []SlashCommandItem) (cleaned string, chosen SlashCommandItem, slashPos int, ok bool) {
 	m := reSlashSentinel.FindStringSubmatchIndex(text)

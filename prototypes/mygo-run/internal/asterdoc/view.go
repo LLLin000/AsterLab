@@ -208,6 +208,7 @@ type View struct {
 	ShowRightSidenotes    bool
 	SidenoteWidth         float32
 	docRootTopY           float32
+	docBlurPark           ui.Element
 	footnoteAnchorY       map[string]float32
 	footnoteNoteH         map[string]float32
 	footnoteCollapsed     map[string]bool
@@ -255,10 +256,41 @@ func (v *View) ensureUI() (*kit.ViewHost, *kit.SignalPool) {
 	return v.host, v.signals
 }
 
+func (v *View) parkFocusedLiveEditor() {
+	if v == nil || !v.docBlurPark.Valid() || v.liveEditors == nil {
+		return
+	}
+	for k, ent := range v.liveEditors {
+		if ent != nil && ent.state != nil && ent.state.Focused() {
+			if !ent.state.ReadOnly {
+				v.lastFocusedLiveKey = k
+				ent.wasFocused = true
+			}
+			v.docBlurPark.Focus(ui.FocusOptions{PreventScroll: true})
+			return
+		}
+	}
+}
+
+// ClearLiveFocus drops active-editor tracking cleanly across mode switches (e.g. ModeEdit <-> ModeLab).
+func (v *View) ClearLiveFocus() {
+	if v == nil {
+		return
+	}
+	v.parkFocusedLiveEditor()
+	v.lastFocusedLiveKey = ""
+	for _, ent := range v.liveEditors {
+		if ent != nil {
+			ent.wasFocused = false
+		}
+	}
+}
+
 func (v *View) invalidate() {
 	if v == nil {
 		return
 	}
+	v.parkFocusedLiveEditor()
 	if v.host != nil && v.host.Mounted() {
 		v.host.Invalidate()
 		return
@@ -469,6 +501,7 @@ func (v *View) renderUnifiedLiveDocument() {
 		}
 		v.docRootTopY = docCol.Bounds().Y
 		docCol.Children(func() {
+			v.docBlurPark = ui.Box().Key("doc-blur-park").Focusable().Style(style.Position(style.Absolute))
 			if stepTree != nil && len(stepTree.Roots) > 0 {
 				ov := computeDocOverviewSummary(v.Doc, stepTree)
 				ovLine := ov.CompactLine()
@@ -1311,6 +1344,10 @@ func (v *View) renderUnifiedLiveDocument() {
 					commitLabDraft := func(textToSave string) {
 						if strings.TrimSpace(textToSave) == "" || v.OnChange == nil {
 							return
+						}
+						v.parkFocusedLiveEditor()
+						if v.lastFocusedLiveKey == labTailKey {
+							v.lastFocusedLiveKey = ""
 						}
 						sep := "\n\n"
 						if strings.HasSuffix(src, "\n\n") {
@@ -2261,6 +2298,17 @@ func (v *View) plate(p *Plate) {
 				v.renderPlateFloatingBar(p, ownerStepID, selected, func(next []string) {
 					v.plateSelections[p.ID] = next
 				}, false, 1, nil)
+			} else if len(p.Groups) == 0 && v.Doc != nil && len(v.Doc.GroupList()) > 0 {
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Text("框选孔位后分配分组，或直接复用当前实验分组：").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					components.Button("复用实验分组排布", components.ButtonGhost).OnClick(func() {
+						patch := distributeDocGroupsIntoPlate(v.Doc, p, geometry)
+						if len(patch) > 0 {
+							v.plateSelections[p.ID] = nil
+							v.emitAnyModuleEdit(p.ID, patch)
+						}
+					})
+				})
 			}
 		} else if v.LabMode && !v.ReadOnly && len(selected) > 0 {
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -2284,31 +2332,76 @@ func (v *View) plate(p *Plate) {
 		_ = dark
 	}
 	renderUnifiedModuleShell(v, plateIcon, p.ID, title, meta, editable, func() {
-		if editable && (p.Topology == "" || p.Topology == "grid_2d") {
+		if editable {
+			normTopo := normalizePlateTopology(p.Topology)
+			topoSig := ui.NewSignal(normTopo)
+			ui.Watch(topoSig.Get, func(cur, _ string) {
+				nextTopo := normalizePlateTopology(cur)
+				if nextTopo != normTopo {
+					v.plateSelections[p.ID] = nil
+					v.emitAnyModuleEdit(p.ID, buildPlateTopologyPatch(p, nextTopo))
+				}
+			})
+			tSel := ui.SelectBase(topoSig)
+			tSel.Trigger.Key("plate-topo:" + p.ID)
+			StyleSelectQuiet(tok, tSel)
+			tSel.Trigger.Children(func() {
+				ui.Text(func() string { return plateTopologyLabel(topoSig.Get()) }).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+			})
+			tSel.Popup(func(panel ui.Element) {
+				for _, opt := range []struct {
+					val, lbl string
+				}{
+					{"plate", "孔板"},
+					{"dish", "培养皿"},
+					{"rack_1d", "1D 泳道"},
+				} {
+					opt := opt
+					tSel.Item(opt.val).Children(func() {
+						ui.Text(opt.lbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
+					})
+				}
+			})
+
 			fmtStr := strconv.Itoa(p.Format)
+			if p.Format <= 0 && geometry.Rows*geometry.Columns > 0 {
+				fmtStr = strconv.Itoa(geometry.Rows * geometry.Columns)
+			}
 			fmtSig := ui.NewSignal(fmtStr)
 			ui.Watch(fmtSig.Get, func(cur, _ string) {
-				if nextFmt, err := strconv.Atoi(cur); err == nil && nextFmt != p.Format {
-					patch := map[string]any{"format": nextFmt}
-					if p.Title == fmt.Sprintf("%d 孔板布局", p.Format) || p.Title == fmt.Sprintf("%d 孔板", p.Format) {
-						patch["title"] = fmt.Sprintf("%d 孔板布局", nextFmt)
-					}
+				if nextFmt, err := strconv.Atoi(cur); err == nil && nextFmt > 0 && nextFmt != p.Format {
 					v.plateSelections[p.ID] = nil
-					v.emitAnyModuleEdit(p.ID, patch)
+					v.emitAnyModuleEdit(p.ID, buildPlateFormatPatch(p, normTopo, nextFmt))
 				}
 			})
 			fSel := ui.SelectBase(fmtSig)
 			fSel.Trigger.Key("plate-fmt:" + p.ID)
 			StyleSelectQuiet(tok, fSel)
 			fSel.Trigger.Children(func() {
-				ui.Textf("%d 孔", p.Format).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+				unitLbl := "孔"
+				switch normTopo {
+				case "dish":
+					unitLbl = "皿/区"
+				case "rack_1d":
+					unitLbl = "泳道"
+				}
+				ui.Text(func() string { return fmtSig.Get() + " " + unitLbl }).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 			})
 			fSel.Popup(func(panel ui.Element) {
-				for _, opt := range []int{4, 6, 12, 24, 48, 96, 384} {
+				opts := []int{4, 6, 12, 24, 48, 96, 384}
+				suffix := " 孔板"
+				if normTopo == "dish" {
+					opts = []int{4, 6, 12}
+					suffix = " 区培养皿"
+				} else if normTopo == "rack_1d" {
+					opts = []int{4, 6, 8, 12}
+					suffix = " 位泳道"
+				}
+				for _, opt := range opts {
 					opt := opt
 					optStr := strconv.Itoa(opt)
 					fSel.Item(optStr).Children(func() {
-						ui.Textf("%d 孔板", opt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+						ui.Text(optStr + suffix).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
 					})
 				}
 			})
@@ -2354,6 +2447,250 @@ func (v *View) ownerStepForPlate(plateID string) string {
 		}
 	}
 	return ""
+}
+
+func normalizePlateTopology(topo string) string {
+	switch strings.TrimSpace(topo) {
+	case "dish":
+		return "dish"
+	case "rack_1d":
+		return "rack_1d"
+	default:
+		return "plate"
+	}
+}
+
+func plateTopologyLabel(topo string) string {
+	switch normalizePlateTopology(topo) {
+	case "dish":
+		return "培养皿"
+	case "rack_1d":
+		return "1D 泳道"
+	default:
+		return "孔板"
+	}
+}
+
+func dishDimsForFormat(format int) (int, int) {
+	switch format {
+	case 4:
+		return 2, 2
+	case 6:
+		return 2, 3
+	default:
+		return 3, 4
+	}
+}
+
+func isDefaultPlateTitle(title string) bool {
+	tr := strings.TrimSpace(title)
+	return tr == "" || strings.HasSuffix(tr, "孔板") || strings.HasSuffix(tr, "孔板布局") ||
+		strings.Contains(tr, "培养皿") || strings.Contains(tr, "泳道")
+}
+
+func buildPlateTopologyPatch(p *Plate, nextTopo string) map[string]any {
+	nextFmt, nextRows, nextCols := 96, 8, 12
+	defaultTitle := "96 孔板布局"
+	switch nextTopo {
+	case "dish":
+		nextFmt, nextRows, nextCols = 12, 3, 4
+		defaultTitle = "培养皿分区（12 皿）"
+	case "rack_1d":
+		nextFmt, nextRows, nextCols = 6, 1, 6
+		defaultTitle = "6 位 1D 泳道"
+	}
+	patch := prunePlateMapsForGeometry(p, nextTopo, nextRows, nextCols)
+	patch["topology"] = nextTopo
+	patch["format"] = nextFmt
+	patch["rows"] = nextRows
+	patch["columns"] = nextCols
+	if isDefaultPlateTitle(p.Title) {
+		patch["title"] = defaultTitle
+	}
+	return patch
+}
+
+func buildPlateFormatPatch(p *Plate, topo string, nextFmt int) map[string]any {
+	nextRows, nextCols := 8, 12
+	switch normalizePlateTopology(topo) {
+	case "dish":
+		nextRows, nextCols = dishDimsForFormat(nextFmt)
+	case "rack_1d":
+		nextRows, nextCols = 1, nextFmt
+	default:
+		if g, ok := geometryFor(nextFmt); ok {
+			nextRows, nextCols = g.Rows, g.Columns
+		}
+	}
+	patch := prunePlateMapsForGeometry(p, normalizePlateTopology(topo), nextRows, nextCols)
+	patch["format"] = nextFmt
+	patch["rows"] = nextRows
+	patch["columns"] = nextCols
+	if p.Title == fmt.Sprintf("%d 孔板布局", p.Format) || p.Title == fmt.Sprintf("%d 孔板", p.Format) {
+		patch["title"] = fmt.Sprintf("%d 孔板布局", nextFmt)
+	}
+	return patch
+}
+
+func prunePlateMapsForGeometry(p *Plate, topo string, rows, cols int) map[string]any {
+	valid := func(w string) bool {
+		return ValidPlateWell(w, topo, rows, cols)
+	}
+	groups := map[string][]string{}
+	assigned := map[string]bool{}
+	for gid, list := range p.Groups {
+		var kept []string
+		for _, raw := range list {
+			w := strings.ToUpper(strings.TrimSpace(raw))
+			if valid(w) && !assigned[w] {
+				kept = append(kept, w)
+				assigned[w] = true
+			}
+		}
+		if len(kept) > 0 {
+			groups[gid] = kept
+		}
+	}
+	samples := map[string]string{}
+	for raw, sid := range p.Samples {
+		w := strings.ToUpper(strings.TrimSpace(raw))
+		if assigned[w] && strings.TrimSpace(sid) != "" {
+			samples[w] = sid
+		}
+	}
+	replicates := map[string]int{}
+	for raw, rep := range p.Replicates {
+		w := strings.ToUpper(strings.TrimSpace(raw))
+		if assigned[w] && samples[w] != "" && rep >= 1 {
+			replicates[w] = rep
+		}
+	}
+	roles := map[string]string{}
+	for raw, rv := range p.Roles {
+		w := strings.ToUpper(strings.TrimSpace(raw))
+		if valid(w) && strings.TrimSpace(rv) != "" {
+			roles[w] = rv
+		}
+	}
+	factors := map[string]map[string]string{}
+	for dim, fm := range p.Factors {
+		sub := map[string]string{}
+		for raw, val := range fm {
+			w := strings.ToUpper(strings.TrimSpace(raw))
+			if assigned[w] && strings.TrimSpace(val) != "" {
+				sub[w] = val
+			}
+		}
+		if len(sub) > 0 {
+			factors[dim] = sub
+		}
+	}
+	return map[string]any{
+		"groups":     groups,
+		"samples":    samples,
+		"replicates": replicates,
+		"roles":      roles,
+		"factors":    factors,
+	}
+}
+
+// distributeDocGroupsIntoPlate allocates declared experimental groups across an empty container
+// (supporting plate, dish, and rack_1d topologies) with unique sample/replicate mappings.
+func distributeDocGroupsIntoPlate(doc *Document, p *Plate, geom Geometry) map[string]any {
+	if doc == nil || p == nil {
+		return nil
+	}
+	docGroups := doc.GroupList()
+	if len(docGroups) == 0 {
+		return nil
+	}
+	topo := normalizePlateTopology(p.Topology)
+	rows, cols := geom.Rows, geom.Columns
+	if rows <= 0 {
+		rows = 8
+	}
+	if cols <= 0 {
+		cols = 12
+	}
+	groups := map[string][]string{}
+	samples := map[string]string{}
+	replicates := map[string]int{}
+
+	switch topo {
+	case "rack_1d":
+		maxSlots := rows * cols
+		for i, g := range docGroups {
+			if i >= maxSlots {
+				break
+			}
+			slot := strconv.Itoa(i + 1)
+			groups[g.ID] = []string{slot}
+			samples[slot] = g.ID + "-1"
+		}
+	case "dish":
+		allSlots := make([]string, 0, rows*cols)
+		for r := 0; r < rows; r++ {
+			for c := 0; c < cols; c++ {
+				allSlots = append(allSlots, fmt.Sprintf("%c%d", 'A'+r, c+1))
+			}
+		}
+		perGroup := len(allSlots) / len(docGroups)
+		if perGroup < 1 {
+			perGroup = 1
+		}
+		cursor := 0
+		for _, g := range docGroups {
+			cnt := perGroup
+			if g.IndependentN > 0 && g.IndependentN <= perGroup {
+				cnt = g.IndependentN
+			}
+			for k := 0; k < cnt && cursor < len(allSlots); k++ {
+				w := allSlots[cursor]
+				cursor++
+				groups[g.ID] = append(groups[g.ID], w)
+				samples[w] = fmt.Sprintf("%s-dish-%d", g.ID, k+1)
+			}
+		}
+	default:
+		startRow := 1
+		if len(docGroups) > rows-1 {
+			startRow = 0
+		}
+		startCol := 2
+		if cols < 6 {
+			startCol = 1
+		}
+		for gi, g := range docGroups {
+			rIdx := (startRow + gi) % rows
+			rowChar := byte('A' + rIdx)
+			indN := g.IndependentN
+			if indN <= 0 {
+				indN = 1
+			}
+			tech := g.TechnicalRepeats
+			if tech <= 0 {
+				tech = 3
+			}
+			need := indN * tech
+			avail := cols - startCol + 1
+			if need > avail {
+				need = avail
+			}
+			for k := 0; k < need; k++ {
+				w := fmt.Sprintf("%c%d", rowChar, startCol+k)
+				groups[g.ID] = append(groups[g.ID], w)
+				bioIdx := k/tech + 1
+				repIdx := k%tech + 1
+				samples[w] = fmt.Sprintf("%s-%d", g.ID, bioIdx)
+				replicates[w] = repIdx
+			}
+		}
+	}
+	return map[string]any{
+		"groups":     groups,
+		"samples":    samples,
+		"replicates": replicates,
+	}
 }
 
 const (

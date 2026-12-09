@@ -339,7 +339,11 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		folderLabel = "根目录"
 	}
 
+	var modeBlurPark ui.Element
 	setTabMode := func(m shell.ViewMode) {
+		if modeBlurPark.Valid() {
+			modeBlurPark.Focus(ui.FocusOptions{PreventScroll: true})
+		}
 		if a.shell == nil {
 			return
 		}
@@ -403,6 +407,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 	}
 
 	pageCol.Children(func() {
+		modeBlurPark = ui.Box().Key("mode-blur-park:"+pane.ID+":"+tab.ID).Focusable().Style(style.Position(style.Absolute))
 		// 1. Clean Obsidian 1-row Document Header on Desktop/Tablet (Breadcrumbs + single Read/Edit toggle + Find + More)
 		if !mobileLayout {
 			ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)), style.Background(tok.Surface.Alpha(0.86)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -907,7 +912,11 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			}
 			a.openVaultFileInActivePane(resolved, "")
 		}
-		if tab.Mode == shell.ModeLab {
+		nextLabMode := tab.Mode == shell.ModeLab
+		if v.LabMode != nextLabMode {
+			v.ClearLiveFocus()
+		}
+		if nextLabMode {
 			v.Mode = asterdoc.ModeProtocol
 			v.LabMode = true
 			v.ReadOnly = false // Reserved execution slots & blank note areas stay interactive in Lab Mode!
@@ -994,9 +1003,11 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			})
 			if res.OK {
 				applyLiveSource(res.NextSource)
+				v.Doc = ld.Parsed
 				if stepID == "" {
 					v.RequestFocusTailProse()
 				}
+				v.Invalidate()
 			} else if res.Error != nil {
 				c.AddToast(ui.Toast{Title: res.Error.Message, Type: "warning"})
 			}

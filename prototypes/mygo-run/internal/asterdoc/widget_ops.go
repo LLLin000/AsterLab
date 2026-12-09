@@ -799,12 +799,14 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 					{"dilution", "溶液稀释（C₁V₁ = C₂V₂）"},
 					{"weighing", "固体称量配母液（m = C·V·MW）"},
 					{"serial_dilution", "倍比梯度稀释（离心管 / 96 孔板）"},
+					{"group_mastermix_bound", "组分配液（关联容器）"},
 					{"mastermix", "孔板铺板 / Master Mix 预混液"},
 				}
 				for _, sc := range scenarios {
 					sc := sc
 					m.Item(sc.label).OnClick(func() {
-						if sc.id == "serial_dilution" {
+						switch sc.id {
+						case "serial_dilution":
 							*customOpen = false
 							v.emitAnyModuleEdit(moduleID, map[string]any{
 								"title":           "10 倍系列稀释梯度计算",
@@ -815,7 +817,33 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 								"volume_per_unit": map[string]any{"value": 1, "unit": "mL"},
 								"rows":            []any{},
 							})
-						} else {
+						case "group_mastermix_bound":
+							*customOpen = false
+							pref := ""
+							sampleCnt := 12
+							if primaryPlate != nil {
+								pref = primaryPlate.ID
+								if primaryPlate.TotalWells > 0 {
+									sampleCnt = primaryPlate.TotalWells
+								}
+							}
+							patch := map[string]any{
+								"title":           "孔板组分配液计算",
+								"mode":            "group_mastermix",
+								"sample_count":    sampleCnt,
+								"volume_per_unit": map[string]any{"value": 100, "unit": "uL"},
+								"excess_ratio":    0.2,
+								"components": []any{
+									map[string]any{"name": "基础缓冲液", "volume_per_unit": map[string]any{"value": 95, "unit": "uL"}, "role": "solvent"},
+									map[string]any{"name": "工作母液", "volume_per_unit": map[string]any{"value": 5, "unit": "uL"}, "role": "reagent"},
+								},
+								"rows": []any{},
+							}
+							if pref != "" {
+								patch["plate_ref"] = pref
+							}
+							v.emitAnyModuleEdit(moduleID, patch)
+						default:
 							applyCalcPreset(sc.id)
 						}
 					})
@@ -843,7 +871,12 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 				return
 			}
 
-			// Fallback for other legacy non-row modes (dilution / group_mastermix / sample_normalize)
+			if mode == "group_mastermix" && len(rows) == 0 {
+				v.renderMastermixVisualEditor(tok, moduleID, data, res, docGraph, editableDesign)
+				return
+			}
+
+			// Fallback for other legacy non-row modes (dilution / sample_normalize)
 			if len(rows) == 0 {
 				if res.Err != nil {
 					ui.Text(friendlyCalcError(res.Err)).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Warning))
@@ -3627,4 +3660,216 @@ func (v *View) ToggleStepTimerForStep(stepID string) (moduleID, nextStatus strin
 		mygo.Haptics.Medium()
 	}
 	return tmID, "running", true
+}
+
+// renderMastermixVisualEditor renders visual container binding (plate_ref), excess ratio selector,
+// component list editing (+ 添加组分), and authoritative CalcResult outputs without hand-editing YAML.
+func (v *View) renderMastermixVisualEditor(
+	tok theme.Tokens,
+	moduleID string,
+	data map[string]any,
+	res CalcResult,
+	docGraph *SciGraph,
+	editable bool,
+) {
+	curPref := firstNonEmpty(textValue(data, "plate_ref"), textValue(data, "container_ref"))
+	excessVal, _ := numericValue(data["excess_ratio"])
+	comps := mapSlice(data["components"])
+
+	var containers []SciContainer
+	if docGraph != nil {
+		containers = docGraph.Containers
+	}
+	prefLabel := "未绑定容器（按样本数）"
+	for _, cs := range containers {
+		if cs.ID == curPref {
+			prefLabel = cs.Title
+			break
+		}
+	}
+
+	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Wrap(true), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
+		ui.Text("关联容器").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
+		if editable {
+			prefSig := ui.NewSignal(curPref)
+			ui.Watch(prefSig.Get, func(cur, _ string) {
+				if cur != curPref {
+					patch := map[string]any{"plate_ref": cur}
+					for _, cs := range containers {
+						if cs.ID == cur && cs.TotalWells > 0 {
+							patch["sample_count"] = cs.TotalWells
+							break
+						}
+					}
+					v.emitAnyModuleEdit(moduleID, patch)
+					v.invalidate()
+				}
+			})
+			pSel := ui.SelectBase(prefSig)
+			pSel.Trigger.Key("calc-pref:" + moduleID)
+			StyleSelectQuiet(tok, pSel)
+			pSel.Trigger.Children(func() {
+				ui.Text(func() string {
+					cur := prefSig.Get()
+					for _, cs := range containers {
+						if cs.ID == cur {
+							return cs.Title
+						}
+					}
+					return "未绑定容器（按样本数）"
+				}).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Text), mygostyle.SingleLine(true))
+			})
+			pSel.Popup(func(panel ui.Element) {
+				pSel.Item("").Children(func() {
+					ui.Text("未绑定容器（按样本数）").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
+				})
+				for _, cs := range containers {
+					cs := cs
+					pSel.Item(cs.ID).Children(func() {
+						ui.Text(fmt.Sprintf("%s (%d 孔/位)", cs.Title, cs.TotalWells)).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Text), mygostyle.FontFeatures("tnum"))
+					})
+				}
+			})
+		} else {
+			ui.Text(prefLabel).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Text))
+		}
+
+		ui.Spacer()
+		ui.Text("余量").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
+		for _, opt := range []struct {
+			ratio float64
+			label string
+		}{
+			{0, "0%"},
+			{0.1, "10%"},
+			{0.2, "20%"},
+		} {
+			opt := opt
+			active := mathAbs(excessVal-opt.ratio) < 0.01
+			if editable {
+				variant := components.ButtonGhost
+				if active {
+					variant = components.ButtonSecondary
+				}
+				btn := components.Button(opt.label, variant)
+				btn.Key(fmt.Sprintf("calc-ex:%s:%s", moduleID, opt.label))
+				btn.OnClick(func() {
+					v.emitAnyModuleEdit(moduleID, map[string]any{"excess_ratio": opt.ratio})
+					v.invalidate()
+				})
+			} else if active {
+				ui.Text(opt.label).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Text), mygostyle.FontFeatures("tnum"))
+			}
+		}
+	})
+
+	cloneComps := func() []map[string]any {
+		out := make([]map[string]any, len(comps))
+		for i, cMap := range comps {
+			cp := make(map[string]any, len(cMap))
+			for k, val := range cMap {
+				cp[k] = val
+			}
+			out[i] = cp
+		}
+		return out
+	}
+
+	ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(float32(tok.Spacing4))).Children(func() {
+		ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Background(tok.BorderSubtle))
+		for idx, cm := range comps {
+			idx, cm := idx, cm
+			cName := textValue(cm, "name")
+			vVal, vUnit, vErr := quantityParts(cm["volume_per_unit"])
+			if vErr != nil {
+				vVal, _ = numericValue(cm["volume"])
+				vUnit = textValue(cm, "unit")
+			}
+			if vUnit == "" {
+				vUnit = "uL"
+			}
+			valStr := formatNumber(vVal)
+			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8)), mygostyle.Padding(float32(tok.Spacing4), 0)).Children(func() {
+				if editable {
+					nBuf := v.ensureWidgetDraft(fmt.Sprintf("calc_cname:%s:%d:%s", moduleID, idx, cName), cName)
+					ui.Box().Style(mygostyle.Grow(1), mygostyle.MinWidth(0)).Children(func() {
+						tb := BorderlessTextInput(tok, nBuf, float32(tok.TextData), false, "组分名称")
+						v.bindDraftInput(tb, nBuf, cName, func(nextName string) {
+							if nextName == "" {
+								return
+							}
+							next := cloneComps()
+							next[idx]["name"] = nextName
+							v.emitAnyModuleEdit(moduleID, map[string]any{"components": next})
+							v.invalidate()
+						})
+					})
+					vBuf := v.ensureWidgetDraft(fmt.Sprintf("calc_cvol:%s:%d:%s", moduleID, idx, valStr), valStr)
+					ui.Box().Style(mygostyle.Width(float32(tok.Spacing48)*1.4)).Children(func() {
+						vb := BorderlessTextInput(tok, vBuf, float32(tok.TextData), false, "单份量")
+						vb.Style(mygostyle.FontFeatures("tnum"))
+						v.bindDraftInput(vb, vBuf, valStr, func(nextTxt string) {
+							if parsed, err := strconv.ParseFloat(nextTxt, 64); err == nil && parsed > 0 {
+								next := cloneComps()
+								next[idx]["volume_per_unit"] = map[string]any{"value": parsed, "unit": vUnit}
+								v.emitAnyModuleEdit(moduleID, map[string]any{"components": next})
+								v.invalidate()
+							}
+						})
+					})
+					ui.Text(DisplayUnit(vUnit)+"/孔").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted), mygostyle.NoShrink(true))
+					if len(comps) > 1 {
+						compactIconButton(lucide.Trash(), "删除组分", components.ButtonGhost).OnClick(func() {
+							next := cloneComps()
+							next = append(next[:idx], next[idx+1:]...)
+							v.emitAnyModuleEdit(moduleID, map[string]any{"components": next})
+							v.invalidate()
+						})
+					}
+				} else {
+					ui.Text(cName).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.TextColor(tok.Text), mygostyle.Grow(1), mygostyle.MinWidth(0))
+					ui.Text(fmt.Sprintf("%s %s/孔", valStr, DisplayUnit(vUnit))).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted), mygostyle.FontFeatures("tnum"))
+				}
+			})
+		}
+		if editable {
+			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Justify(mygostyle.Start)).Children(func() {
+				addCompBtn := components.Button("+ 添加组分", components.ButtonGhost)
+				addCompBtn.Key("calc-add-comp:" + moduleID)
+				addCompBtn.OnClick(func() {
+					next := cloneComps()
+					next = append(next, map[string]any{
+						"name":            fmt.Sprintf("组分 %d", len(next)+1),
+						"volume_per_unit": map[string]any{"value": 5.0, "unit": "uL"},
+						"role":            "reagent",
+					})
+					v.emitAnyModuleEdit(moduleID, map[string]any{"components": next})
+					v.invalidate()
+				})
+			})
+		}
+		ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Background(tok.BorderStrong))
+	})
+
+	if res.Err != nil {
+		ui.Text(friendlyCalcError(res.Err)).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Warning))
+		return
+	}
+	for _, r := range res.Rows {
+		r := r
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(float32(tok.Spacing4), 0), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Text(r.Label).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.TextColor(tok.Text), mygostyle.Grow(1), mygostyle.MinWidth(0))
+			if r.Note != "" {
+				ui.Text(r.Note).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
+			}
+			renderSciNumber(tok, r.Amount, r.Unit, float32(tok.TextData), tok.Accent, true)
+		})
+	}
+}
+
+func mathAbs(v float64) float64 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }

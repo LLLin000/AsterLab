@@ -906,7 +906,42 @@ func (v *View) renderUnifiedGroupTable(
 			}
 
 			if editable {
-				ui.Row().Style(style.Width(style.Fill), style.Justify(style.Start), style.Padding(float32(tok.Spacing4)*0.5, 0, 0, 0)).Children(func() {
+				addFacOpen := v.ensureWidgetBool("gt_add_fac_open:" + moduleID)
+				addFacDraft := v.ensureWidgetDraft("gt_add_fac_name:"+moduleID, "")
+				commitAddFactor := func() {
+					colName := strings.TrimSpace(*addFacDraft)
+					if colName == "" {
+						return
+					}
+					nextFactors := make([]any, 0, len(factorCols)+1)
+					exists := false
+					for _, f := range factorCols {
+						nextFactors = append(nextFactors, f)
+						if strings.EqualFold(f, colName) {
+							exists = true
+						}
+					}
+					if !exists {
+						nextFactors = append(nextFactors, colName)
+					}
+					nextRows := cloneRowsSlice(rows)
+					for idx := range nextRows {
+						fm := cloneRowFactorsMap(nextRows[idx])
+						if _, ok := fm[colName]; !ok {
+							fm[colName] = false
+						}
+						nextRows[idx]["factors"] = fm
+					}
+					*addFacDraft = ""
+					*addFacOpen = false
+					v.emitAnyModuleEdit(moduleID, map[string]any{
+						"factors": nextFactors,
+						"rows":    nextRows,
+					})
+					v.invalidate()
+				}
+
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Justify(style.Start), style.Gap(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing4)*0.5, 0, 0, 0)).Children(func() {
 					components.Button("+ 添加组", components.ButtonGhost).OnClick(func() {
 						next := cloneRowsSlice(rows)
 						n := len(next) + 1
@@ -926,6 +961,29 @@ func (v *View) renderUnifiedGroupTable(
 						v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
 						v.invalidate()
 					})
+
+					if !*addFacOpen {
+						addFacBtn := components.Button("+ 因子列", components.ButtonGhost)
+						addFacBtn.Key("gt-add-fac-btn:" + moduleID)
+						addFacBtn.OnClick(func() {
+							*addFacOpen = true
+							v.invalidate()
+						})
+					} else {
+						ui.Box().Style(style.Width(float32(tok.Spacing48)*3.2)).Children(func() {
+							tb := BorderlessTextInput(tok, addFacDraft, float32(tok.TextMeta), false, "因子名（如 Van / 浓度）")
+							tb.OnSubmit(commitAddFactor)
+						})
+						okBtn := components.Button("添加因子", components.ButtonSecondary)
+						okBtn.Key("gt-add-fac-confirm:" + moduleID)
+						okBtn.OnClick(commitAddFactor)
+						cancelBtn := components.Button("取消", components.ButtonGhost)
+						cancelBtn.OnClick(func() {
+							*addFacDraft = ""
+							*addFacOpen = false
+							v.invalidate()
+						})
+					}
 				})
 			}
 		})
