@@ -539,4 +539,26 @@ func TestManuscriptSharedVizUIBridge(t *testing.T) {
 			t.Fatalf("expected shared editorial tree readouts, got %v", tt.Texts())
 		}
 	})
+
+	t.Run("shared_coauthor_sheet", func(t *testing.T) {
+		sc := coreviz.NewMultiComponentGalleryScene()
+		sc.Spec.Components = append(sc.Spec.Components, coreviz.ComponentDecl{
+			ID:       "doc_sheet",
+			Type:     "manuscript",
+			Children: []string{"multi_root"},
+		})
+		sc.Spec.Root = "doc_sheet"
+		st := vizui.NewSceneCardState(sc)
+		tt := ui.NewTester(func() {
+			RenderSharedCoauthorSheet(ctx, st)
+		}, 960, 540)
+		tt.Frame()
+		if err := tt.Click("Edit multi_root"); err != nil {
+			t.Fatalf("click Edit multi_root: %v", err)
+		}
+		tt.Frame()
+		if !tt.HasText("+ Note") || !tt.HasText("Done") {
+			t.Fatalf("expected in-place coauthor toolbar in AsterLab manuscript, got %v", tt.Texts())
+		}
+	})
 }

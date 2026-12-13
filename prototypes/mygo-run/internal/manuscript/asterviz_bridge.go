@@ -864,6 +864,17 @@ func RenderSharedEditorialScene(ctx ProjectionContext, st *vizui.SceneCardState,
 	)
 }
 
+// RenderSharedCoauthorSheet renders any declarative Composition Tree InteractiveScene
+// in calm reading mode with in-place human co-authoring (0 LLM calls).
+func RenderSharedCoauthorSheet(ctx ProjectionContext, st *vizui.SceneCardState) {
+	vizui.RenderCoauthorSheet(
+		ctx.Layout.Tokens.Tokens,
+		st,
+		ctx.Layout.Mobile,
+		ctx.Layout.ViewportWidth,
+	)
+}
+
 // RenderSharedEditorialTree renders any declarative Composition Tree InteractiveScene
 // on a calm Layer 4 Editorial sheet using AsterLab's active LayoutContext.
 func RenderSharedEditorialTree(ctx ProjectionContext, st *vizui.SceneCardState) {
