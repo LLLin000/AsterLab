@@ -864,6 +864,17 @@ func RenderSharedEditorialScene(ctx ProjectionContext, st *vizui.SceneCardState,
 	)
 }
 
+// RenderSharedEditorialTree renders any declarative Composition Tree InteractiveScene
+// on a calm Layer 4 Editorial sheet using AsterLab's active LayoutContext.
+func RenderSharedEditorialTree(ctx ProjectionContext, st *vizui.SceneCardState) {
+	vizui.RenderEditorialTree(
+		ctx.Layout.Tokens.Tokens,
+		st,
+		ctx.Layout.Mobile,
+		ctx.Layout.ViewportWidth,
+	)
+}
+
 // RenderSharedManuscriptStep renders a Layer 4 mixed-density Scientific Manuscript step
 // via the shared AsterCore/vizui budget-driven Editorial renderer.
 func RenderSharedManuscriptStep(

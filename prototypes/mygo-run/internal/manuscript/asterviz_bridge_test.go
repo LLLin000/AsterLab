@@ -517,8 +517,26 @@ func TestManuscriptSharedVizUIBridge(t *testing.T) {
 			RenderSharedManuscriptStep(ctx, dilSt, allocSt, coreviz.DefaultStainingTimeline())
 		}, 960, 820)
 		tt.Frame()
-		if !tt.HasText("02 · Primary antibody staining") || !tt.HasText("14 slides") || !tt.HasText("15 h total") {
+		if !tt.HasText("02 · Primary antibody staining") || !tt.HasText("14 slides") || !tt.HasText("14.5 h total") {
 			t.Fatalf("expected shared manuscript step readouts, got %v", tt.Texts())
+		}
+	})
+
+	t.Run("shared_editorial_tree", func(t *testing.T) {
+		sc := coreviz.NewMultiComponentGalleryScene()
+		sc.Spec.Components = append(sc.Spec.Components, coreviz.ComponentDecl{
+			ID:       "doc_sheet",
+			Type:     "manuscript",
+			Children: []string{"multi_root"},
+		})
+		sc.Spec.Root = "doc_sheet"
+		st := vizui.NewSceneCardState(sc)
+		tt := ui.NewTester(func() {
+			RenderSharedEditorialTree(ctx, st)
+		}, 960, 540)
+		tt.Frame()
+		if !tt.HasText("5.00 mL") || !tt.HasText("10× PBS Buffer") {
+			t.Fatalf("expected shared editorial tree readouts, got %v", tt.Texts())
 		}
 	})
 }
