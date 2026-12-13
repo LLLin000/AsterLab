@@ -322,8 +322,8 @@ func TestShellRolloutCraftPrimitives(t *testing.T) {
 	}
 
 	// 2. Right drawer calculator + timer NumericRoll readouts.
-	if err := tt.Click("速算计时"); err != nil {
-		t.Fatalf("switch right drawer to 速算计时: %v", err)
+	if err := tt.Click("速算与计时"); err != nil {
+		t.Fatalf("switch right drawer to 速算与计时: %v", err)
 	}
 	s.RightCalc.Stock = "100"
 	s.RightCalc.Target = "50"

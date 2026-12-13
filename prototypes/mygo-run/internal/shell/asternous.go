@@ -86,16 +86,29 @@ func (s *Shell) ensureNousOpen() *ui.Signal[bool] {
 	return s.nousOpen
 }
 
+func (s *Shell) renderDockedAsterNous() {
+	ctrl := s.ensureNous()
+	nousui.RenderChat(s.ensureNousStore(), nousui.ChatCallbacks{
+		OnSend:    ctrl.Send,
+		OnApprove: ctrl.Approve,
+		StaticOrb: s.nousStaticOrb,
+	})
+}
+
 func (s *Shell) renderFloatingAsterNous() {
+	if s.RightOpen && s.RightTab == 3 {
+		return
+	}
 	ctrl := s.ensureNous()
 	docLabel := ""
 	if tab := s.ActiveTab(); tab != nil && tab.Title != "" {
 		docLabel = tab.Title
 	}
 	nousui.RenderFloatingAssistant(s.ensureNousStore(), nousui.FloatingOptions{
-		Open:      s.ensureNousOpen(),
-		DocLabel:  docLabel,
-		StaticOrb: s.nousStaticOrb,
+		Open:        s.ensureNousOpen(),
+		DocLabel:    docLabel,
+		StaticOrb:   s.nousStaticOrb,
+		RightOffset: 58,
 		Callbacks: nousui.ChatCallbacks{
 			OnSend:    ctrl.Send,
 			OnApprove: ctrl.Approve,

@@ -23,13 +23,15 @@ func TestExportAsterLabNousScreenshots(t *testing.T) {
 	}
 
 	shots := []struct {
-		name string
-		open bool
-		dark bool
+		name     string
+		right    bool
+		rightTab int
+		dark     bool
 	}{
-		{"asterlab_v3_orb_closed_light.png", false, false},
-		{"asterlab_v3_orb_closed_dark.png", false, true},
-		{"asterlab_v3_orb_open_light.png", true, false},
+		{"asterlab_v4_rail_collapsed_light.png", false, 0, false},
+		{"asterlab_v4_rail_outline_light.png", true, 0, false},
+		{"asterlab_v4_rail_nous_docked_light.png", true, 3, false},
+		{"asterlab_v4_rail_collapsed_dark.png", false, 0, true},
 	}
 
 	for _, tc := range shots {
@@ -38,8 +40,8 @@ func TestExportAsterLabNousScreenshots(t *testing.T) {
 			s := &Shell{
 				VaultPathInput: t.TempDir(),
 				Page:           Design,
-				RightOpen:      true,
-				RightTab:       0,
+				RightOpen:      tc.right,
+				RightTab:       tc.rightTab,
 				nousStaticOrb:  true,
 				Tabs: []WorkspaceTab{{
 					ID: "tab-if", Title: "IF 实验", Kind: TabFile, Mode: ModeEdit,
@@ -48,7 +50,7 @@ func TestExportAsterLabNousScreenshots(t *testing.T) {
 				ActiveTabID: "tab-if",
 			}
 			nousui.SeedDemoTranscript(s.ensureNousStore())
-			s.ensureNousOpen().Set(tc.open)
+			s.ensureNousOpen().Set(false)
 
 			tt := ui.NewTesterWith(func() {
 				s.RenderSplitView()

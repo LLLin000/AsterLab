@@ -65,7 +65,7 @@ func TestGlobalSearchModalAndCompanionDiagnosticsTab(t *testing.T) {
 
 	// Open document tab and companion drawer tab 2 ("关联与诊断")
 	s.OpenFileInPane(s.ActivePaneID, "2026/cck8.asterml", "CCK-8 筛选实验", ModeEdit, false)
-	s.SetRightDrawer(true, 2)
+	s.SetRightDrawer(true, 0)
 	tt.Frame()
 	if err := tt.Click("关联与诊断"); err != nil {
 		t.Fatal(err)

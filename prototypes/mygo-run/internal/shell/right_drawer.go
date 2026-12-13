@@ -8,8 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LLLin000/AsterUI/agent"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
+	nousui "github.com/LLLin000/AsterNous/ui"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -130,6 +132,17 @@ func (s *Shell) rightDrawerHeader() {
 	c := ui.Current()
 	tok := theme.GetTokens(c.Theme())
 	s.ensureRightDrawerDefaults()
+	if s.RightTab == 3 {
+		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			agent.AsterOrb(tok.Tokens, agent.OrbOptions{
+				Size:   float32(tok.Spacing20),
+				State:  s.nousOrbState(),
+				Static: s.nousStaticOrb,
+			})
+			ui.Text("AsterNous").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+		})
+		return
+	}
 	ctx := s.activeDrawerContext()
 	_, titles := s.drawerTabsForContext(ctx)
 	idx := s.RightTab
@@ -207,6 +220,12 @@ func (s *Shell) rightDrawer() {
 
 func (s *Shell) rightDrawerBodyOnly(tok theme.Tokens) {
 	s.ensureRightDrawerDefaults()
+	if s.RightTab == 3 {
+		ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+			s.renderDockedAsterNous()
+		})
+		return
+	}
 	ctx := s.activeDrawerContext()
 	specs := s.drawerTabSpecsForContext(ctx)
 	if s.RightTab >= len(specs) {
@@ -237,6 +256,131 @@ func (s *Shell) rightDrawerBodyOnly(tok theme.Tokens) {
 					s.renderDrawerLinksAndDiagnostics(tok)
 				}
 			}
+		})
+	})
+}
+
+func (s *Shell) nousOrbState() agent.OrbState {
+	store := s.ensureNousStore()
+	if store.Streaming.Get() {
+		return agent.OrbThinking
+	}
+	for _, t := range store.Turns.Get() {
+		if t != nil && t.Approval.Get() != nil {
+			return agent.OrbApproval
+		}
+	}
+	if (s.RightOpen && s.RightTab == 3) || s.ensureNousOpen().Get() {
+		return agent.OrbOpen
+	}
+	return agent.OrbIdle
+}
+
+// renderDesktopRightRail renders a slim 40px vertical tool rail on the far right
+// edge of the desktop workbench, mirroring the left activity ribbon.
+func (s *Shell) renderDesktopRightRail(tok theme.Tokens) {
+	s.ensureRightDrawerDefaults()
+	ctx := s.activeDrawerContext()
+	specs := s.drawerTabSpecsForContext(ctx)
+	railW := float32(tok.Spacing32) + float32(tok.Spacing8)
+	btnDim := float32(tok.Spacing32)
+
+	ui.Row().Style(
+		style.Width(railW),
+		style.Height(style.Fill),
+		style.Background(tok.RailBackground),
+		style.NoShrink(true),
+	).Children(func() {
+		ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(tok.BorderSubtle))
+		ui.Column().Style(
+			style.Grow(1),
+			style.Height(style.Fill),
+			style.Padding(float32(tok.Spacing8), float32(tok.Spacing4)),
+			style.Gap(float32(tok.Spacing8)),
+			style.Align(style.Center),
+		).Children(func() {
+			for idx, sp := range specs {
+				idx, sp := idx, sp
+				active := s.RightOpen && s.RightTab == idx
+				bg := style.Transparent
+				fg := tok.TextMuted
+				var borderW float32
+				borderCol := style.Transparent
+				if active {
+					bg = tok.Surface
+					borderW = 1
+					borderCol = tok.BorderSubtle
+					fg = tok.Text
+				}
+				btn := ui.ButtonBase().Key(fmt.Sprintf("right-rail-%d-%d", ctx, idx)).
+					Style(
+						style.Width(btnDim),
+						style.Height(btnDim),
+						style.Radius(float32(tok.ControlRadius)),
+						style.Align(style.Center),
+						style.Justify(style.Center),
+						style.Background(bg),
+						style.BorderWidth(borderW),
+						style.BorderColor(borderCol),
+						style.Cursor(style.CursorPointer),
+						style.When(!active, style.Hover(style.Background(tok.GhostHover))),
+					).Label(sp.title)
+				btn.Children(func() {
+					kit.IconBox(tok, sp.icon, fg)
+				})
+				btn.OnClick(func() {
+					if s.RightOpen && s.RightTab == idx {
+						s.RightOpen = false
+					} else {
+						s.RightOpen = true
+						s.RightTab = idx
+					}
+					s.Invalidate()
+				})
+			}
+
+			ui.Box().Style(style.Width(float32(tok.Spacing20)), style.Height(1), style.Background(tok.BorderSubtle))
+
+			nousActive := s.RightOpen && s.RightTab == 3
+			nousBg := style.Transparent
+			var nousBorderW float32
+			nousBorderCol := style.Transparent
+			if nousActive {
+				nousBg = tok.Surface
+				nousBorderW = 1
+				nousBorderCol = tok.BorderSubtle
+			}
+			nousBtn := ui.ButtonBase().Key("right-rail-asternous").
+				Style(
+					style.Width(btnDim),
+					style.Height(btnDim),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.Background(nousBg),
+					style.BorderWidth(nousBorderW),
+					style.BorderColor(nousBorderCol),
+					style.Cursor(style.CursorPointer),
+					style.When(!nousActive, style.Hover(style.Background(tok.GhostHover))),
+				).Label("AsterNous AI")
+			nousBtn.Children(func() {
+				agent.AsterOrb(tok.Tokens, agent.OrbOptions{
+					Size:   float32(tok.Spacing24),
+					State:  s.nousOrbState(),
+					Static: s.nousStaticOrb,
+				})
+			})
+			nousBtn.OnClick(func() {
+				if s.RightOpen && s.RightTab == 3 {
+					s.RightOpen = false
+				} else {
+					s.RightOpen = true
+					s.RightTab = 3
+					s.ensureNousOpen().Set(false)
+				}
+				s.Invalidate()
+			})
+			_ = nousui.RenderChat // ensure package usage stays linked if needed
 		})
 	})
 }

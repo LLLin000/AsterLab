@@ -583,8 +583,9 @@ func (s *Shell) NewWindow() *kit.SidebarShell {
 						})
 					})
 					if s.RightOpen {
-						s.renderDesktopRightDrawer(tok, float32(tok.Spacing48)*6.2)
+						s.renderDesktopRightDrawer(tok, s.desktopRightDrawerWidth(tok, 0))
 					}
+					s.renderDesktopRightRail(tok)
 				})
 			})
 		},
@@ -1739,7 +1740,21 @@ func (s *Shell) renderDropZoneOverlay(tok theme.Tokens, paneID, zone string) {
 	ui.Box().Key("split-ov-" + paneID + "-" + zone).Style(attrs...)
 }
 
+func (s *Shell) desktopRightDrawerWidth(tok theme.Tokens, winW float32) float32 {
+	if s.RightTab == 3 {
+		if winW > 0 && winW < 1100 {
+			return 300
+		}
+		return 400
+	}
+	if winW > 0 && winW < 1100 {
+		return 220
+	}
+	return float32(tok.Spacing48) * 6.2
+}
+
 func (s *Shell) renderDesktopRightDrawer(tok theme.Tokens, rightW float32) {
+	c := ui.Current()
 	rightCol := ui.Column().Style(
 		style.Width(rightW), style.Height(style.Fill),
 		style.Background(tok.SidebarBackground),
@@ -1760,8 +1775,12 @@ func (s *Shell) renderDesktopRightDrawer(tok theme.Tokens, rightW float32) {
 				s.ToggleRightDrawer()
 			})
 		})
-		ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
-			s.rightDrawer()
+		bodyBox := ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
+		if !c.Vibrancy().Get() {
+			bodyBox.Style(style.Background(tok.Surface.Alpha(0.92)))
+		}
+		bodyBox.Children(func() {
+			s.rightDrawerBodyOnly(tok)
 		})
 	})
 }
@@ -1790,12 +1809,9 @@ func (s *Shell) renderSplitView() {
 		// document editor always retains >= 460 DIP instead of clipping title/tables.
 		winW := c.Size().Peek().Width
 		leftW := float32(284)
-		rightW := float32(tok.Spacing48) * 6.2
+		rightW := s.desktopRightDrawerWidth(tok, winW)
 		if winW > 0 && winW < 1100 {
 			leftW = 220
-			if s.RightOpen {
-				rightW = 220
-			}
 		}
 		if !s.leftCollapsed {
 			// Content/Sidebar panels stay crisp solid structural surfaces (no stacked glass-on-glass washout)
@@ -1821,6 +1837,7 @@ func (s *Shell) renderSplitView() {
 		if s.RightOpen {
 			s.renderDesktopRightDrawer(tok, rightW)
 		}
+		s.renderDesktopRightRail(tok)
 		s.renderFloatingAsterNous()
 		s.renderSpotlightTour(tok)
 	})
