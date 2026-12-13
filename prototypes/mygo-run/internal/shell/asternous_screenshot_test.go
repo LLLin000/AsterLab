@@ -25,9 +25,11 @@ func TestExportAsterLabNousScreenshots(t *testing.T) {
 	shots := []struct {
 		name string
 		open bool
+		dark bool
 	}{
-		{"asterlab_v2_orb_closed_light.png", false},
-		{"asterlab_v2_orb_open_light.png", true},
+		{"asterlab_v3_orb_closed_light.png", false, false},
+		{"asterlab_v3_orb_closed_dark.png", false, true},
+		{"asterlab_v3_orb_open_light.png", true, false},
 	}
 
 	for _, tc := range shots {
@@ -50,8 +52,12 @@ func TestExportAsterLabNousScreenshots(t *testing.T) {
 
 			tt := ui.NewTesterWith(func() {
 				s.RenderSplitView()
-			}, 1280, 800, ui.TesterOptions{})
-			theme.SetActiveLook(theme.PresetPaper, false)
+			}, 1280, 800, ui.TesterOptions{Dark: tc.dark})
+			if tc.dark {
+				theme.SetActiveLook(theme.PresetObsidian, false)
+			} else {
+				theme.SetActiveLook(theme.PresetPaper, false)
+			}
 			tt.Advance(300 * time.Millisecond)
 
 			img := tt.Image()
