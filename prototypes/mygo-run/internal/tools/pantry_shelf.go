@@ -16,8 +16,8 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/LLLin000/asterui/components"
-	"github.com/LLLin000/asterui/icons/lucide"
+	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/reagent"
 	"asterlab-mygo-prototype/internal/schedule"

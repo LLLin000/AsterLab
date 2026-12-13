@@ -10,7 +10,7 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/LLLin000/asterui/components"
+	"github.com/LLLin000/AsterUI/components"
 )
 
 // CoverageCell is one (well, timepoint) capture group rendered from recorded

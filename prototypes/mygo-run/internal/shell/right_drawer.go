@@ -8,8 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/LLLin000/asterui/components"
-	"github.com/LLLin000/asterui/icons/lucide"
+	nousui "github.com/LLLin000/AsterNous/ui"
+	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -20,7 +21,7 @@ import (
 )
 
 func (s *Shell) ensureRightDrawerDefaults() {
-	if s.RightTab < 0 || s.RightTab > 2 {
+	if s.RightTab < 0 || s.RightTab > 3 {
 		s.RightTab = 0
 	}
 	if !s.RightCalc.Initialized {
@@ -111,6 +112,7 @@ func (s *Shell) drawerTabSpecsForContext(ctx drawerContextKind) []rightDrawerTab
 			{short: "大纲", title: "步骤大纲", icon: lucide.ListTree()},
 			{short: "速算计时", title: "速算与计时", icon: lucide.Calculator()},
 			{short: "关联体检", title: "关联与诊断", icon: lucide.Link2()},
+			{short: "AI 助手", title: "AsterNous 科研助手", icon: lucide.Sparkles()},
 		}
 	}
 }
@@ -235,6 +237,12 @@ func (s *Shell) rightDrawerBodyOnly(tok theme.Tokens) {
 					s.renderDrawerTimerAndCalc(tok)
 				case 2:
 					s.renderDrawerLinksAndDiagnostics(tok)
+				case 3:
+					ctrl := s.ensureNous()
+					nousui.RenderChat(s.ensureNousStore(), nousui.ChatCallbacks{
+						OnSend:    ctrl.Send,
+						OnApprove: ctrl.Approve,
+					})
 				}
 			}
 		})

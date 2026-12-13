@@ -10,19 +10,21 @@ import (
 	"strings"
 	"time"
 
-	"github.com/LLLin000/asterui/components"
-	"github.com/LLLin000/asterui/icons/lucide"
+	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 
+	"asterlab-mygo-prototype/internal/nousadapter"
 	"asterlab-mygo-prototype/internal/schedule"
 	"asterlab-mygo-prototype/internal/syncengine"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/internal/vault"
 	"asterlab-mygo-prototype/modules/runs"
+	nousui "github.com/LLLin000/AsterNous/ui"
 )
 
 type Page int
@@ -487,12 +489,19 @@ type Shell struct {
 	OnUndo                   func()
 	OnRedo                   func()
 	OnMobileDocToolbarAction func(tab WorkspaceTab, action string)
-	RenderTabContent         func(*PaneNode, WorkspaceTab)
-	RenderPantryContent      func()
-	RenderSecondaryContent   func(WorkspaceTab)
-	RenderOverlays           func()
-	ExternalModalOpen        bool
-	IsExternalModalOpen      func() bool
+	// AsterNous live-document hooks (optional; nil falls back to reading the
+	// active tab's file from VaultPathInput, not dirty, no reload callback).
+	NousDocSource          func() string
+	NousDocDirty           func() bool
+	OnNousCommitted        func(newSource string)
+	nousStore              *nousui.ChatStore
+	nousCtrl               *nousadapter.LiveController
+	RenderTabContent       func(*PaneNode, WorkspaceTab)
+	RenderPantryContent    func()
+	RenderSecondaryContent func(WorkspaceTab)
+	RenderOverlays         func()
+	ExternalModalOpen      bool
+	IsExternalModalOpen    func() bool
 
 	hostCtx        *ui.Context
 	host           *kit.ViewHost
@@ -501,12 +510,12 @@ type Shell struct {
 	cachedThemeKey string
 	cachedTheme    *ui.Theme
 	leftCollapsed  bool
-	splitRatios   map[string]*ui.Signal[float32]
-	tabScrolls    map[string]*ui.ScrollState
-	menuStates    map[string]*shellMenuState
-	window        *kit.SidebarShell
-	desktopWin    *mygo.Window
-	mobileWin     *mygo.Window
+	splitRatios    map[string]*ui.Signal[float32]
+	tabScrolls     map[string]*ui.ScrollState
+	menuStates     map[string]*shellMenuState
+	window         *kit.SidebarShell
+	desktopWin     *mygo.Window
+	mobileWin      *mygo.Window
 }
 
 // AnyModalOpen reports whether any shell or host modal/dialog/popover currently covers the canvas,
@@ -1025,7 +1034,7 @@ func (s *Shell) renderPage() {
 		s.timerStrip()
 		if s.Error != "" {
 			ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(1), t.Space(2)), style.Gap(t.Space(.5)), style.Background(tok.Surface)).Children(func() {
-				ui.Text("未保存 · " + s.Error).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Danger))
+				ui.Text("未保存 · "+s.Error).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Danger))
 				ui.Text("检查目标目录权限后，返回当前操作并重试保存。").Style(style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)))
 			})
 		}
@@ -1431,7 +1440,7 @@ func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
 								style.Shadow(style.BoxShadow{Y: 1, Blur: 6, Color: tok.Text.Alpha(0.06)}),
 							)
 						}
-						pill := ui.Row().Key("ptab-"+pane.ID+"-"+tab.ID).Style(pillAttrs...)
+						pill := ui.Row().Key("ptab-" + pane.ID + "-" + tab.ID).Style(pillAttrs...)
 						pill.Children(func() {
 							selBtn := ui.ButtonBase().Style(style.Justify(style.Start), style.Align(style.Center)).Label("标签:" + tab.Title)
 							theme.ApplyTactilePress(selBtn)

@@ -5,8 +5,8 @@ import (
 	"math"
 	"strings"
 
-	"github.com/LLLin000/asterui/components"
-	"github.com/LLLin000/asterui/icons/lucide"
+	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/icons/lucide"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 

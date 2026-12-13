@@ -1,0 +1,79 @@
+package shell
+
+import (
+	"os"
+	"path/filepath"
+
+	"asterlab-mygo-prototype/internal/nousadapter"
+
+	nousui "github.com/LLLin000/AsterNous/ui"
+)
+
+// nousDocProvider builds the live accessor over the active document. All
+// closures re-read shell state per call, so the cached controller/host stay
+// valid across tab switches and vault changes.
+func (s *Shell) nousDocProvider() nousadapter.DocProvider {
+	return nousadapter.DocProvider{
+		Path: func() string {
+			tab := s.ActiveTab()
+			rel := ""
+			if tab != nil {
+				rel = tab.FilePath
+			}
+			if rel == "" {
+				rel = s.CurrentDocRelPath
+			}
+			if rel == "" || filepath.IsAbs(rel) {
+				return rel
+			}
+			if root := s.VaultPathInput; root != "" {
+				return filepath.Join(root, rel)
+			}
+			return rel
+		},
+		Source: func() string {
+			if s.NousDocSource != nil {
+				return s.NousDocSource()
+			}
+			p := s.nousDocProviderPath()
+			if p == "" {
+				return ""
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return ""
+			}
+			return string(b)
+		},
+		Dirty: func() bool { return s.NousDocDirty != nil && s.NousDocDirty() },
+		ModeLab: func() bool {
+			tab := s.ActiveTab()
+			return tab != nil && tab.Mode == ModeLab
+		},
+		VaultRoot: func() string { return s.VaultPathInput },
+		OnCommitted: func(newSource string) {
+			if s.OnNousCommitted != nil {
+				s.OnNousCommitted(newSource)
+			}
+			s.Invalidate()
+		},
+	}
+}
+
+func (s *Shell) nousDocProviderPath() string { return s.nousDocProvider().Path() }
+
+func (s *Shell) ensureNousStore() *nousui.ChatStore {
+	s.ensureNous()
+	return s.nousStore
+}
+
+// ensureNous lazily creates the AsterNous store/controller pair.
+func (s *Shell) ensureNous() *nousadapter.LiveController {
+	if s.nousStore == nil {
+		s.nousStore = nousui.NewChatStore()
+	}
+	if s.nousCtrl == nil {
+		s.nousCtrl = nousadapter.NewLiveController(s.nousDocProvider(), s.nousStore)
+	}
+	return s.nousCtrl
+}

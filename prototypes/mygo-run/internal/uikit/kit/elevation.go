@@ -3,7 +3,7 @@
 package kit
 
 import (
-	"github.com/LLLin000/asterui/craft"
+	"github.com/LLLin000/AsterUI/craft"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 

@@ -53,7 +53,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/richtext"
-	"github.com/LLLin000/asterui/components"
+	"github.com/LLLin000/AsterUI/components"
 )
 
 type sample struct{ id, value string }

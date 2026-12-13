@@ -30,8 +30,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/richtext"
-	"github.com/LLLin000/asterui/components"
-	"github.com/LLLin000/asterui/icons/lucide"
+	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/icons/lucide"
 	"gopkg.in/yaml.v3"
 )
 

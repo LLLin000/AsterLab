@@ -5,11 +5,12 @@ import (
 	"runtime"
 	"strings"
 
+	nousui "github.com/LLLin000/AsterNous/ui"
+	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/LLLin000/asterui/components"
-	"github.com/LLLin000/asterui/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
@@ -1229,7 +1230,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 										components.Badge(spec.Group, components.BadgeNeutral)
 									}
 									components.IconButton(lucide.ChevronUp(), "上移 "+spec.Label, components.ButtonGhost).
-										Key("mb-tb-up-"+spec.ID).
+										Key("mb-tb-up-" + spec.ID).
 										Disabled(idx == 0).
 										OnClick(func() {
 											mygo.Haptics.Selection()
@@ -1237,7 +1238,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 											s.Invalidate()
 										})
 									components.IconButton(lucide.ChevronDown(), "下移 "+spec.Label, components.ButtonGhost).
-										Key("mb-tb-dn-"+spec.ID).
+										Key("mb-tb-dn-" + spec.ID).
 										Disabled(idx == len(specs)-1).
 										OnClick(func() {
 											mygo.Haptics.Selection()
@@ -1245,7 +1246,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 											s.Invalidate()
 										})
 									visSig := ui.NewSignal(vis)
-									components.Switch(visSig, "").Key("mb-tb-vis-"+spec.ID).Label("显示 "+spec.Label).OnChange(func() {
+									components.Switch(visSig, "").Key("mb-tb-vis-" + spec.ID).Label("显示 " + spec.Label).OnChange(func() {
 										mygo.Haptics.Selection()
 										s.SetMobileToolbarActionVisible(spec.ID, visSig.Peek())
 										s.Invalidate()
@@ -1727,11 +1728,45 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 
 	syncCat := s.buildSyncSettingsCategory(tok)
 
+	asternousCat := settingsCategory{
+		ID:          "asternous",
+		Title:       "AsterNous AI",
+		Section:     "AI",
+		Description: "科研助手模型与会话设置",
+		Icon:        lucide.Sparkles(),
+		Groups: []settingsGroup{
+			{
+				ID:    "asternous-settings",
+				Title: "AsterNous",
+				Items: []settingsItem{
+					{
+						ID:          "asternous-panel",
+						Title:       "AsterNous AI 助手",
+						Description: "模型、凭据与会话轨迹设置",
+						Keywords:    []string{"asternous", "ai", "assistant", "model", "模型", "助手"},
+						Stacked:     true,
+						Content: func() {
+							t := ui.Current().Theme()
+							ui.Box().Style(style.Width(style.Fill), style.Height(t.Space(110))).Children(func() {
+								// Embedded dialog pane is too narrow for upstream's 240px desktop nav; compact 2-level list fits.
+								nousui.RenderSettings(s.ensureNousStore(), true, func(nousui.SettingsState) {
+									s.notifySettingsChanged()
+									s.Invalidate()
+								})
+							})
+						},
+					},
+				},
+			},
+		},
+	}
+
 	cats := []settingsCategory{
 		vaultCat,
 		syncCat,
 		appearanceCat,
 		editorCat,
+		asternousCat,
 	}
 	if !isMobile {
 		cats = append(cats, hotkeysCat)
@@ -1858,7 +1893,7 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 						}
 						kit.Badge(badgeText, tone)
 						if strings.TrimSpace(s.SyncState.LastSyncText) != "" {
-							ui.Text("上次同步: " + s.SyncState.LastSyncText).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+							ui.Text("上次同步: "+s.SyncState.LastSyncText).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 						}
 						if s.SyncState.PendingCount > 0 {
 							kit.Badge(fmt.Sprintf("待同步 %d 项", s.SyncState.PendingCount), components.BadgeWarning)
@@ -2216,9 +2251,9 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 				Build: func() {
 					ui.Column().Key(fmt.Sprintf("sync-conflict-row-%d", idx)).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.WarningBg), style.BorderWidth(1), style.BorderColor(tok.Warning), style.Gap(float32(tok.Spacing8))).Children(func() {
 						ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-							ui.Text("冲突副本: " + cf.ConflictPath).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.WarningText), style.SingleLine(true), style.Ellipsis("…"))
+							ui.Text("冲突副本: "+cf.ConflictPath).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.WarningText), style.SingleLine(true), style.Ellipsis("…"))
 							if strings.TrimSpace(cf.DetectedAt) != "" {
-								ui.Text("检测时间: " + cf.DetectedAt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+								ui.Text("检测时间: "+cf.DetectedAt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 							}
 						})
 						ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {

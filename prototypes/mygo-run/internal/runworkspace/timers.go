@@ -12,7 +12,7 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/LLLin000/asterui/components"
+	"github.com/LLLin000/AsterUI/components"
 )
 
 // TimerDisplay is the checkpoint rendering of one persisted TimerRecord. Every

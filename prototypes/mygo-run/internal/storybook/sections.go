@@ -3,7 +3,7 @@ package storybook
 import (
 	"time"
 
-	"github.com/LLLin000/asterui/icons/lucide"
+	"github.com/LLLin000/AsterUI/icons/lucide"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 

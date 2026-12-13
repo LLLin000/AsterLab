@@ -1,4 +1,4 @@
-// Package theme is AsterLab's visual system, backed by github.com/LLLin000/asterui/tokens.
+// Package theme is AsterLab's visual system, backed by github.com/LLLin000/AsterUI/tokens.
 // It preserves AsterLab-specific helpers (PresetObsidian alias, AccessibilityPrefs,
 // WellRoleColor, Window/Apply, and brand_logo) while delegating all design tokens
 // and surface styles to AsterUI.
@@ -7,8 +7,8 @@ package theme
 import (
 	"strings"
 
-	"github.com/LLLin000/asterui/motion"
-	"github.com/LLLin000/asterui/tokens"
+	"github.com/LLLin000/AsterUI/motion"
+	"github.com/LLLin000/AsterUI/tokens"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )

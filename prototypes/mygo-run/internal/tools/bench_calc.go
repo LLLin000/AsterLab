@@ -10,7 +10,7 @@ import (
 	"asterlab-mygo-prototype/internal/theme"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/LLLin000/asterui/components"
+	"github.com/LLLin000/AsterUI/components"
 )
 
 // MasterMixComponent describes one single-reaction component row in the PCR MasterMix calculator.

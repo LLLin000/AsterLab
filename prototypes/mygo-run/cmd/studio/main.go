@@ -5,7 +5,7 @@ package main
 import (
 	"log"
 
-	"github.com/LLLin000/asterui/components"
+	"github.com/LLLin000/AsterUI/components"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"

@@ -1,7 +1,7 @@
 package kit
 
 import (
-	"github.com/LLLin000/asterui/craft"
+	"github.com/LLLin000/AsterUI/craft"
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/theme"
