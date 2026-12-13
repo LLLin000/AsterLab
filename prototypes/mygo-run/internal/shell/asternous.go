@@ -7,6 +7,7 @@ import (
 	"asterlab-mygo-prototype/internal/nousadapter"
 
 	nousui "github.com/LLLin000/AsterNous/ui"
+	"github.com/egoist/mygo/ui"
 )
 
 // nousDocProvider builds the live accessor over the active document. All
@@ -76,4 +77,29 @@ func (s *Shell) ensureNous() *nousadapter.LiveController {
 		s.nousCtrl = nousadapter.NewLiveController(s.nousDocProvider(), s.nousStore)
 	}
 	return s.nousCtrl
+}
+
+func (s *Shell) ensureNousOpen() *ui.Signal[bool] {
+	if s.nousOpen == nil {
+		s.nousOpen = ui.NewSignal(false)
+	}
+	return s.nousOpen
+}
+
+func (s *Shell) renderFloatingAsterNous() {
+	ctrl := s.ensureNous()
+	docLabel := ""
+	if tab := s.ActiveTab(); tab != nil && tab.Title != "" {
+		docLabel = tab.Title
+	}
+	nousui.RenderFloatingAssistant(s.ensureNousStore(), nousui.FloatingOptions{
+		Open:      s.ensureNousOpen(),
+		DocLabel:  docLabel,
+		StaticOrb: s.nousStaticOrb,
+		Callbacks: nousui.ChatCallbacks{
+			OnSend:    ctrl.Send,
+			OnApprove: ctrl.Approve,
+			StaticOrb: s.nousStaticOrb,
+		},
+	})
 }

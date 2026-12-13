@@ -496,6 +496,8 @@ type Shell struct {
 	OnNousCommitted        func(newSource string)
 	nousStore              *nousui.ChatStore
 	nousCtrl               *nousadapter.LiveController
+	nousOpen               *ui.Signal[bool]
+	nousStaticOrb          bool
 	RenderTabContent       func(*PaneNode, WorkspaceTab)
 	RenderPantryContent    func()
 	RenderSecondaryContent func(WorkspaceTab)
@@ -1819,6 +1821,7 @@ func (s *Shell) renderSplitView() {
 		if s.RightOpen {
 			s.renderDesktopRightDrawer(tok, rightW)
 		}
+		s.renderFloatingAsterNous()
 		s.renderSpotlightTour(tok)
 	})
 }
