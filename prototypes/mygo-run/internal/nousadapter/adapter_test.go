@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/LLLin000/AsterNous/pkg/host"
 	"github.com/LLLin000/AsterNous/pkg/tx"
@@ -122,4 +123,82 @@ func TestAdapterCommitRejectsDirtyAndModeLab(t *testing.T) {
 	}
 }
 
+func TestAdapterWorkspaceReadsAndInProcessAsterCmd(t *testing.T) {
+	p, _, committed := setupProvider(t)
+	today := time.Now().Format("2006-01-02")
+	p.CalendarEvents = func() []CalendarEntry {
+		return []CalendarEntry{
+			{ID: "ev1", Domain: "experiment", Kind: "exp_planned", DateYMD: today, Title: "IF Staining"},
+		}
+	}
+	p.PantryItems = func() []PantryEntry {
+		return []PantryEntry{
+			{ID: "r1", Name: "Anti-CD31", Location: "-20C", Status: "expired", ExpiresOn: "2026-01-01"},
+			{ID: "r2", Name: "PBS", Location: "RT", Status: "opened"},
+		}
+	}
+	p.MatchedReagents = func() []PantryEntry {
+		return []PantryEntry{{ID: "r1", Name: "Anti-CD31", Status: "expired"}}
+	}
+	p.ActiveTimers = func() []TimerEntry {
+		return []TimerEntry{{Source: "bench", ID: "t1", Title: "Incubation", Status: "running", RemainingSec: 300}}
+	}
+	p.VaultFiles = func() []VaultFileEntry {
+		return []VaultFileEntry{{RelPath: "exp.asterml", Title: "Test", Date: today}}
+	}
+
+	h := NewHost(p)
+	if h.Workspace == nil {
+		t.Fatal("expected non-nil WorkspaceHost")
+	}
+
+	for uri, want := range map[string]string{
+		"calendar://today":            "IF Staining",
+		"calendar://upcoming":         "IF Staining",
+		"pantry://expired":            "Anti-CD31",
+		"pantry://matched":            "Anti-CD31",
+		"timer://active":              "Incubation",
+		"vault://index":               "exp.asterml",
+		"cmd://list":                  "group.create",
+		"cmd://describe/group.create": "name",
+	} {
+		got, err := h.Workspace.ReadWorkspace(uri, "", 0, 0)
+		if err != nil {
+			t.Fatalf("ReadWorkspace(%s): %v", uri, err)
+		}
+		if !strings.Contains(got, want) {
+			t.Fatalf("ReadWorkspace(%s) missing %q:\n%s", uri, want, got)
+		}
+	}
+
+	ops := []tx.EditOp{
+		{CommandID: "group.create", ClientRef: "g1", Args: map[string]any{"name": "Treat", "color": "teal"}},
+		{CommandID: "plate.create", ClientRef: "p1", Args: map[string]any{"title": "96-well", "format": 96}},
+	}
+	diff, err := h.Docs.PreviewEdit(h.Docs.DiskHash(), ops)
+	if err != nil {
+		t.Fatalf("PreviewEdit astercmd: %v", err)
+	}
+	if !strings.Contains(diff, "Treat") || !strings.Contains(diff, "96-well") {
+		t.Fatalf("unexpected diff:\n%s", diff)
+	}
+	if _, err := h.Docs.CommitEdit(h.Docs.DiskHash(), "adapter-cmd-1", ops); err != nil {
+		t.Fatalf("CommitEdit astercmd: %v", err)
+	}
+	if !strings.Contains(*committed, "Treat") {
+		t.Fatalf("OnCommitted missing Treat:\n%s", *committed)
+	}
+
+	// ModeLab allows doc.append_note while blocking group.create
+	p.ModeLab = func() bool { return true }
+	hLab := NewHost(p)
+	if _, err := hLab.Docs.PreviewEdit(hLab.Docs.DiskHash(), []tx.EditOp{{CommandID: "doc.append_note", Args: map[string]any{"text": "Lab note"}}}); err != nil {
+		t.Fatalf("ModeLab AllowInLab failed: %v", err)
+	}
+	if _, err := hLab.Docs.PreviewEdit(hLab.Docs.DiskHash(), []tx.EditOp{{CommandID: "group.create", Args: map[string]any{"name": "X"}}}); err == nil || !strings.Contains(err.Error(), tx.ErrModeLabShield.Error()) {
+		t.Fatalf("ModeLab expected ErrModeLabShield for group.create, got %v", err)
+	}
+}
+
 var _ host.DocumentHost = (*adapter)(nil)
+var _ host.WorkspaceHost = (*adapter)(nil)

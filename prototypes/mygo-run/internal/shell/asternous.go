@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -57,6 +58,121 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 				s.OnNousCommitted(newSource)
 			}
 			s.Invalidate()
+		},
+		CalendarEvents: func() []nousadapter.CalendarEntry {
+			out := make([]nousadapter.CalendarEntry, 0, len(s.CalendarEvents))
+			for _, ev := range s.CalendarEvents {
+				out = append(out, nousadapter.CalendarEntry{
+					ID:         ev.ID,
+					Domain:     string(ev.Domain),
+					Kind:       string(ev.Kind),
+					DateYMD:    ev.DateYMD,
+					Title:      ev.Title,
+					Subtitle:   ev.Subtitle,
+					Severity:   string(ev.Severity),
+					SourceID:   ev.SourceID,
+					SourceType: ev.SourceType,
+					Done:       ev.Done,
+				})
+			}
+			return out
+		},
+		PantryItems: func() []nousadapter.PantryEntry {
+			out := make([]nousadapter.PantryEntry, 0, len(s.PantryItems))
+			for _, it := range s.PantryItems {
+				out = append(out, nousadapter.PantryEntry{
+					ID:            it.ID,
+					Name:          it.Name,
+					Location:      it.Location,
+					Status:        it.Status,
+					ExpiresOn:     it.ExpiresOn,
+					LotNumber:     it.LotNumber,
+					CatalogNumber: it.CatalogNumber,
+				})
+			}
+			return out
+		},
+		MatchedReagents: func() []nousadapter.PantryEntry {
+			out := make([]nousadapter.PantryEntry, 0, len(s.CurrentMatchedReagents))
+			for _, it := range s.CurrentMatchedReagents {
+				out = append(out, nousadapter.PantryEntry{
+					ID:        it.ID,
+					Name:      it.Name,
+					Location:  it.Location,
+					Status:    it.Status,
+					ExpiresOn: it.ExpiresOn,
+				})
+			}
+			return out
+		},
+		ActiveTimers: func() []nousadapter.TimerEntry {
+			out := make([]nousadapter.TimerEntry, 0, len(s.ActiveTimers)+len(s.VaultTimers)+1)
+			for _, t := range s.ActiveTimers {
+				rem := 0
+				if t.RemainingS != nil {
+					rem = int(*t.RemainingS)
+				}
+				out = append(out, nousadapter.TimerEntry{
+					Source:       "run",
+					ID:           t.TimerID,
+					Title:        fmt.Sprintf("%s (%s)", t.RunTitle, t.TaskKey),
+					Status:       t.Status,
+					Mode:         t.Mode,
+					ElapsedSec:   int(t.ElapsedS),
+					RemainingSec: rem,
+				})
+			}
+			for _, t := range s.VaultTimers {
+				rem := t.PlannedSec - t.ElapsedSec
+				if rem < 0 {
+					rem = 0
+				}
+				out = append(out, nousadapter.TimerEntry{
+					Source:       "vault",
+					ID:           t.TimerID,
+					Title:        fmt.Sprintf("%s · %s", t.DocTitle, t.Title),
+					Status:       t.Status,
+					Mode:         t.Mode,
+					ElapsedSec:   t.ElapsedSec,
+					RemainingSec: rem,
+					RelPath:      t.RelPath,
+				})
+			}
+			if s.BenchTimer.Initialized && (s.BenchTimer.Running || s.BenchTimer.RemainingSec > 0) {
+				status := "paused"
+				if s.BenchTimer.Running {
+					status = "running"
+				}
+				out = append(out, nousadapter.TimerEntry{
+					Source:       "bench",
+					ID:           "bench-timer",
+					Title:        "Bench Countdown",
+					Status:       status,
+					Mode:         "countdown",
+					ElapsedSec:   s.BenchTimer.TotalSec - s.BenchTimer.RemainingSec,
+					RemainingSec: s.BenchTimer.RemainingSec,
+				})
+			}
+			return out
+		},
+		VaultFiles: func() []nousadapter.VaultFileEntry {
+			out := make([]nousadapter.VaultFileEntry, 0, len(s.VaultFiles))
+			for _, f := range s.VaultFiles {
+				if f.IsTemplate || f.IsAsset {
+					continue
+				}
+				title := f.Title
+				if title == "" {
+					title = f.Name
+				}
+				out = append(out, nousadapter.VaultFileEntry{
+					RelPath: f.RelPath,
+					Title:   title,
+					Folder:  f.Folder,
+					Date:    f.Date,
+				})
+			}
+			return out
 		},
 	}
 }

@@ -8,26 +8,80 @@ package nousadapter
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/LLLin000/AsterNous/pkg/host"
 	astercorehost "github.com/LLLin000/AsterNous/pkg/host/astercore"
 	"github.com/LLLin000/AsterNous/pkg/tx"
 )
 
+// CalendarEntry is a lightweight projection of a scheduled event from AsterLab Shell.
+type CalendarEntry struct {
+	ID         string `json:"id"`
+	Domain     string `json:"domain"`
+	Kind       string `json:"kind"`
+	DateYMD    string `json:"date_ymd"`
+	Title      string `json:"title"`
+	Subtitle   string `json:"subtitle,omitempty"`
+	Severity   string `json:"severity,omitempty"`
+	SourceID   string `json:"source_id,omitempty"`
+	SourceType string `json:"source_type,omitempty"`
+	Done       bool   `json:"done,omitempty"`
+}
+
+// PantryEntry is a lightweight projection of a pantry reagent from AsterLab Shell.
+type PantryEntry struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Location      string `json:"location,omitempty"`
+	Status        string `json:"status,omitempty"`
+	ExpiresOn     string `json:"expires_on,omitempty"`
+	LotNumber     string `json:"lot_number,omitempty"`
+	CatalogNumber string `json:"catalog_number,omitempty"`
+}
+
+// TimerEntry is a lightweight projection of an active bench/run/vault timer.
+type TimerEntry struct {
+	Source       string `json:"source"`
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	Status       string `json:"status"`
+	Mode         string `json:"mode,omitempty"`
+	ElapsedSec   int    `json:"elapsed_sec"`
+	RemainingSec int    `json:"remaining_sec,omitempty"`
+	RelPath      string `json:"rel_path,omitempty"`
+}
+
+// VaultFileEntry is a lightweight projection of an indexed vault `.asterml` file.
+type VaultFileEntry struct {
+	RelPath string `json:"rel_path"`
+	Title   string `json:"title"`
+	Folder  string `json:"folder,omitempty"`
+	Date    string `json:"date,omitempty"`
+}
+
 // DocProvider is a live accessor for the document currently shown in the
 // AsterLab editor. Every func may be nil (treated as the zero value), and
 // funcs are re-evaluated on each host call so tab switches, saves and mode
 // changes are picked up without rebuilding the host.
 type DocProvider struct {
-	Path        func() string
-	Source      func() string
-	Dirty       func() bool
-	ModeLab     func() bool
-	VaultRoot   func() string
-	OnCommitted func(newSource string)
+	Path            func() string
+	Source          func() string
+	Dirty           func() bool
+	ModeLab         func() bool
+	VaultRoot       func() string
+	OnCommitted     func(newSource string)
+	CalendarEvents  func() []CalendarEntry
+	PantryItems     func() []PantryEntry
+	MatchedReagents func() []PantryEntry
+	ActiveTimers    func() []TimerEntry
+	VaultFiles      func() []VaultFileEntry
 }
 
 func (p DocProvider) path() string {
@@ -69,9 +123,10 @@ type adapter struct {
 }
 
 var (
-	_ host.DocumentHost = (*adapter)(nil)
-	_ host.ComputeHost  = (*adapter)(nil)
-	_ host.VizHost      = (*adapter)(nil)
+	_ host.DocumentHost  = (*adapter)(nil)
+	_ host.ComputeHost   = (*adapter)(nil)
+	_ host.VizHost       = (*adapter)(nil)
+	_ host.WorkspaceHost = (*adapter)(nil)
 )
 
 // NewHost returns an asternous.Host backed by AsterCore semantics and the
@@ -83,7 +138,7 @@ func NewHost(p DocProvider) *host.Host {
 		// astercorehost.NewHost never returns nil; keep a.host non-nil guard simple.
 		a.host = &host.Host{}
 	}
-	return &host.Host{Docs: a, Compute: a, Viz: a}
+	return &host.Host{Docs: a, Compute: a, Viz: a, Workspace: a}
 }
 
 // refresh points the inner astercore host's LiveDocument at the provider's
@@ -127,11 +182,11 @@ func (a *adapter) Inspect(uri string) (string, error) {
 func (a *adapter) PreviewEdit(expectedHash string, ops []tx.EditOp) (string, error) {
 	src := a.p.source()
 	if expectedHash != "" {
-		if cur := tx.SHA256Hex([]byte(src)); cur != expectedHash {
+		if cur := tx.SHA256Hex([]byte(src)); tx.NormalizeHash(cur) != tx.NormalizeHash(expectedHash) {
 			return "", fmt.Errorf("%w: disk=%s expected=%s", tx.ErrConflict, cur[:8], expectedHash[:min(8, len(expectedHash))])
 		}
 	}
-	next, err := tx.ApplyHybridEdit(src, ops)
+	next, err := astercorehost.ApplyOps(src, ops, a.p.modeLab())
 	if err != nil {
 		return "", err
 	}
@@ -222,4 +277,183 @@ func (a *adapter) CompileToAsterML(sceneID string) (string, error) {
 	defer a.mu.Unlock()
 	a.refresh()
 	return a.host.Viz.CompileToAsterML(sceneID)
+}
+
+func (a *adapter) ReadWorkspace(uri, query string, offset, limit int) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(uri))
+	if err != nil {
+		return "", fmt.Errorf("invalid workspace URI %q: %w", uri, err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	hostPart := strings.ToLower(u.Host)
+	pathPart := strings.TrimPrefix(u.Path, "/")
+	qParam := strings.TrimSpace(query)
+	if qParam == "" {
+		qParam = strings.TrimSpace(u.Query().Get("q"))
+	}
+	qLower := strings.ToLower(qParam)
+
+	switch scheme {
+	case "calendar":
+		if a.p.CalendarEvents != nil {
+			events := a.p.CalendarEvents()
+			today := time.Now().Format("2006-01-02")
+			var filtered []CalendarEntry
+			for _, ev := range events {
+				if qLower != "" {
+					hay := strings.ToLower(ev.Title + " " + ev.Subtitle + " " + ev.Kind + " " + ev.Domain)
+					if !strings.Contains(hay, qLower) {
+						continue
+					}
+				}
+				switch hostPart {
+				case "", "today":
+					if ev.DateYMD != today {
+						continue
+					}
+				case "upcoming":
+					days := 7
+					if dStr := u.Query().Get("days"); dStr != "" {
+						if d, cerr := strconv.Atoi(dStr); cerr == nil && d > 0 {
+							days = d
+						}
+					}
+					cutoff := time.Now().AddDate(0, 0, days).Format("2006-01-02")
+					if ev.DateYMD < today || ev.DateYMD > cutoff {
+						continue
+					}
+				case "date":
+					target := strings.TrimSpace(pathPart)
+					if target == "" {
+						target = today
+					}
+					if ev.DateYMD != target {
+						continue
+					}
+				case "range":
+					from := strings.TrimSpace(u.Query().Get("from"))
+					to := strings.TrimSpace(u.Query().Get("to"))
+					if (from != "" && ev.DateYMD < from) || (to != "" && ev.DateYMD > to) {
+						continue
+					}
+				case "all":
+				default:
+					return "", fmt.Errorf("unsupported calendar:// view %q", hostPart)
+				}
+				filtered = append(filtered, ev)
+			}
+			return marshalJSON(map[string]any{
+				"engine": "asterlab-live",
+				"today":  today,
+				"view":   hostPart,
+				"total":  len(filtered),
+				"events": sliceAny(filtered, offset, limit),
+			})
+		}
+	case "pantry":
+		if hostPart == "matched" && a.p.MatchedReagents != nil {
+			items := a.p.MatchedReagents()
+			return marshalJSON(map[string]any{
+				"engine": "asterlab-live",
+				"view":   "matched",
+				"total":  len(items),
+				"items":  sliceAny(items, offset, limit),
+			})
+		}
+		if a.p.PantryItems != nil && hostPart != "boxes" && hostPart != "item" {
+			items := a.p.PantryItems()
+			var filtered []PantryEntry
+			for _, it := range items {
+				st := strings.ToLower(strings.TrimSpace(it.Status))
+				switch hostPart {
+				case "low":
+					if st != "low" && st != "exhausted" {
+						continue
+					}
+				case "expired":
+					if st != "expired" {
+						continue
+					}
+				case "expiring":
+					if st != "near_expiry" && st != "expired" {
+						continue
+					}
+				case "", "all", "search", "matched":
+				default:
+					return "", fmt.Errorf("unsupported pantry:// view %q", hostPart)
+				}
+				if qLower != "" {
+					hay := strings.ToLower(it.ID + " " + it.Name + " " + it.Location + " " + it.LotNumber + " " + it.CatalogNumber + " " + it.Status)
+					if !strings.Contains(hay, qLower) {
+						continue
+					}
+				}
+				filtered = append(filtered, it)
+			}
+			return marshalJSON(map[string]any{
+				"engine": "asterlab-live",
+				"view":   hostPart,
+				"total":  len(filtered),
+				"items":  sliceAny(filtered, offset, limit),
+			})
+		}
+	case "timer":
+		if a.p.ActiveTimers != nil {
+			timers := a.p.ActiveTimers()
+			return marshalJSON(map[string]any{
+				"engine": "asterlab-live",
+				"total":  len(timers),
+				"timers": sliceAny(timers, offset, limit),
+			})
+		}
+	case "vault":
+		if hostPart == "index" && a.p.VaultFiles != nil {
+			files := a.p.VaultFiles()
+			var filtered []VaultFileEntry
+			for _, f := range files {
+				if qLower != "" {
+					hay := strings.ToLower(f.RelPath + " " + f.Title + " " + f.Date + " " + f.Folder)
+					if !strings.Contains(hay, qLower) {
+						continue
+					}
+				}
+				filtered = append(filtered, f)
+			}
+			return marshalJSON(map[string]any{
+				"engine": "asterlab-live",
+				"total":  len(filtered),
+				"files":  sliceAny(filtered, offset, limit),
+			})
+		}
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.refresh()
+	if a.host.Workspace != nil {
+		return a.host.Workspace.ReadWorkspace(uri, query, offset, limit)
+	}
+	return astercorehost.ReadBuiltinWorkspace(a.p.vaultRoot(), uri, query, offset, limit)
+}
+
+func sliceAny[T any](items []T, offset, limit int) []T {
+	if offset < 0 {
+		offset = 0
+	}
+	if offset >= len(items) {
+		return []T{}
+	}
+	end := len(items)
+	if limit > 0 && offset+limit < end {
+		end = offset + limit
+	}
+	return items[offset:end]
+}
+
+func marshalJSON(v any) (string, error) {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
 }
