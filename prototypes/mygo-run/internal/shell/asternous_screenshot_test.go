@@ -27,11 +27,9 @@ func TestExportAsterLabNousScreenshots(t *testing.T) {
 		right    bool
 		rightTab int
 		dark     bool
+		w, h     float32
 	}{
-		{"asterlab_v4_rail_collapsed_light.png", false, 0, false},
-		{"asterlab_v4_rail_outline_light.png", true, 0, false},
-		{"asterlab_v4_rail_nous_docked_light.png", true, 3, false},
-		{"asterlab_v4_rail_collapsed_dark.png", false, 0, true},
+		{"asterlab_v5_docked_interactive_light.png", true, 3, false, 1280, 860},
 	}
 
 	for _, tc := range shots {
@@ -54,7 +52,7 @@ func TestExportAsterLabNousScreenshots(t *testing.T) {
 
 			tt := ui.NewTesterWith(func() {
 				s.RenderSplitView()
-			}, 1280, 800, ui.TesterOptions{Dark: tc.dark})
+			}, tc.w, tc.h, ui.TesterOptions{Dark: tc.dark})
 			if tc.dark {
 				theme.SetActiveLook(theme.PresetObsidian, false)
 			} else {
