@@ -5068,6 +5068,47 @@ func main() {
 			a.refreshVaultTreeAndCalendar()
 			a.syncActiveDocCompanionState(rel, ld.Source, ld.Parsed)
 		},
+		OnNousInsertAsterML: func(asterml string) error {
+			if a.shell == nil || a.docStore == nil || a.shell.CurrentDocRelPath == "" {
+				return fmt.Errorf("请先打开一个实验文档再插入内容")
+			}
+			block := strings.TrimSpace(asterml)
+			if block == "" {
+				return nil
+			}
+			rel := a.shell.CurrentDocRelPath
+			ld, err := a.docStore.Open(rel)
+			if err != nil {
+				return err
+			}
+			if a.vault != nil {
+				_ = a.vault.RecordSnapshot(rel, ld.Source, false)
+			}
+			base := strings.TrimRight(ld.Source, "\r\n")
+			next := block + "\n"
+			if base != "" {
+				next = base + "\n\n" + block + "\n"
+			}
+			if err := ld.ApplyEdit(next); err != nil {
+				a.syncErr = fmt.Sprintf("插入 AsterML 失败：%v", err)
+				return err
+			}
+			if err := ld.Flush(); err != nil {
+				return err
+			}
+			if a.vault != nil {
+				ld.NotifySaved(a.vault, false)
+			}
+			if a.vaultIndex != nil {
+				a.vaultIndex.UpsertSource(rel, ld.Source)
+			}
+			a.lastCompanionKey = ""
+			a.refreshVaultTreeAndCalendar()
+			a.syncActiveDocCompanionState(rel, ld.Source, ld.Parsed)
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "已插入到文档"})
+			a.shell.Invalidate()
+			return nil
+		},
 		OnApplyDocSuggestion: func(item shell.DocSuggestionItem) {
 			if a.shell == nil || a.docStore == nil || a.shell.CurrentDocRelPath == "" {
 				return

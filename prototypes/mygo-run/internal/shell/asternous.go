@@ -6,8 +6,13 @@ import (
 	"path/filepath"
 
 	"asterlab-mygo-prototype/internal/nousadapter"
+	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/internal/uikit/kit"
 
 	nousui "github.com/LLLin000/AsterNous/ui"
+	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/icons/lucide"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -59,6 +64,7 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 			}
 			s.Invalidate()
 		},
+		OnInsertAsterML: s.OnNousInsertAsterML,
 		CalendarEvents: func() []nousadapter.CalendarEntry {
 			out := make([]nousadapter.CalendarEntry, 0, len(s.CalendarEvents))
 			for _, ev := range s.CalendarEvents {
@@ -190,7 +196,17 @@ func (s *Shell) ensureNous() *nousadapter.LiveController {
 		s.nousStore = nousui.NewChatStore()
 	}
 	if s.nousCtrl == nil {
-		s.nousCtrl = nousadapter.NewLiveController(s.nousDocProvider(), s.nousStore)
+		postFn := func(fn func()) {
+			if fn == nil {
+				return
+			}
+			if s.hostCtx != nil {
+				s.hostCtx.Post(fn)
+				return
+			}
+			fn()
+		}
+		s.nousCtrl = nousadapter.NewLiveControllerWithPost(s.nousDocProvider(), s.nousStore, postFn)
 	}
 	return s.nousCtrl
 }
@@ -202,12 +218,94 @@ func (s *Shell) ensureNousOpen() *ui.Signal[bool] {
 	return s.nousOpen
 }
 
+func (s *Shell) ensureNousDockedSettings() *ui.Signal[bool] {
+	if s.nousDockedSettings == nil {
+		s.nousDockedSettings = ui.NewSignal(false)
+	}
+	return s.nousDockedSettings
+}
+
+func (s *Shell) nousSaveSettings(ctrl *nousadapter.LiveController) func(nousui.SettingsState) {
+	return func(st nousui.SettingsState) {
+		if err := ctrl.SaveSettings(st); err != nil {
+			s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+			return
+		}
+		s.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "AsterNous settings saved"})
+	}
+}
+
+func (s *Shell) nousChatCallbacks(ctrl *nousadapter.LiveController) nousui.ChatCallbacks {
+	return nousui.ChatCallbacks{
+		OnSend:    ctrl.Send,
+		OnSteer:   ctrl.Steer,
+		OnStop:    ctrl.Cancel,
+		OnApprove: ctrl.Approve,
+		OnSelectModel: func(modelID string) {
+			st := nousui.ApplyModelPreset(s.ensureNousStore().Settings.Peek(), modelID)
+			_ = ctrl.SaveSettings(st)
+		},
+		OnNewSession: ctrl.NewSession,
+		OnSwitchSession: func(id string) {
+			_ = ctrl.SwitchSession(id)
+		},
+		OnInsertAsterML: func(aml string) {
+			if err := ctrl.InsertAsterML(aml); err != nil {
+				s.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
+			}
+		},
+		StaticOrb: s.nousStaticOrb,
+	}
+}
+
 func (s *Shell) renderDockedAsterNous() {
 	ctrl := s.ensureNous()
-	nousui.RenderChat(s.ensureNousStore(), nousui.ChatCallbacks{
-		OnSend:    ctrl.Send,
-		OnApprove: ctrl.Approve,
-		StaticOrb: s.nousStaticOrb,
+	store := s.ensureNousStore()
+	inSettings := s.ensureNousDockedSettings()
+	tok := theme.GetTokens(ui.Current().Theme())
+
+	ui.Column().Style(
+		style.Width(style.Fill),
+		style.Height(style.Fill),
+	).Children(func() {
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Align(style.Center),
+			style.Justify(style.SpaceBetween),
+			style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+			style.Background(tok.Surface),
+		).Children(func() {
+			title := "AsterNous"
+			if inSettings.Get() {
+				title = "Assistant Settings"
+			}
+			ui.Text(title).Style(
+				style.FontSize(float32(tok.TextMeta)),
+				style.FontWeight(style.Semibold),
+				style.TextColor(tok.TextMuted),
+			)
+			icon := lucide.Settings()
+			label := "Assistant Settings"
+			if inSettings.Get() {
+				icon = lucide.MessageSquare()
+				label = "Back to Chat"
+			}
+			components.IconButton(icon, label, components.ButtonGhost).OnClick(func() {
+				inSettings.Set(!inSettings.Peek())
+			})
+		})
+		components.HairlineDivider()
+		ui.Box().Style(
+			style.Width(style.Fill),
+			style.Grow(1),
+			style.MinHeight(0),
+		).Children(func() {
+			ui.Show(inSettings, func() {
+				nousui.RenderSettings(store, true, s.nousSaveSettings(ctrl))
+			}, func() {
+				nousui.RenderChat(store, s.nousChatCallbacks(ctrl))
+			})
+		})
 	})
 }
 
@@ -225,10 +323,7 @@ func (s *Shell) renderFloatingAsterNous() {
 		DocLabel:    docLabel,
 		StaticOrb:   s.nousStaticOrb,
 		RightOffset: 58,
-		Callbacks: nousui.ChatCallbacks{
-			OnSend:    ctrl.Send,
-			OnApprove: ctrl.Approve,
-			StaticOrb: s.nousStaticOrb,
-		},
+		OnSave:      s.nousSaveSettings(ctrl),
+		Callbacks:   s.nousChatCallbacks(ctrl),
 	})
 }

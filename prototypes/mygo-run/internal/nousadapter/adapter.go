@@ -77,6 +77,7 @@ type DocProvider struct {
 	ModeLab         func() bool
 	VaultRoot       func() string
 	OnCommitted     func(newSource string)
+	OnInsertAsterML func(asterml string) error
 	CalendarEvents  func() []CalendarEntry
 	PantryItems     func() []PantryEntry
 	MatchedReagents func() []PantryEntry
@@ -123,10 +124,13 @@ type adapter struct {
 }
 
 var (
-	_ host.DocumentHost  = (*adapter)(nil)
-	_ host.ComputeHost   = (*adapter)(nil)
-	_ host.VizHost       = (*adapter)(nil)
-	_ host.WorkspaceHost = (*adapter)(nil)
+	_ host.DocumentHost    = (*adapter)(nil)
+	_ host.ComputeHost     = (*adapter)(nil)
+	_ host.VizHost         = (*adapter)(nil)
+	_ host.StateVizHost    = (*adapter)(nil)
+	_ host.SceneStoreHost  = (*adapter)(nil)
+	_ host.SceneMutateHost = (*adapter)(nil)
+	_ host.WorkspaceHost   = (*adapter)(nil)
 )
 
 // NewHost returns an asternous.Host backed by AsterCore semantics and the
@@ -277,6 +281,46 @@ func (a *adapter) CompileToAsterML(sceneID string) (string, error) {
 	defer a.mu.Unlock()
 	a.refresh()
 	return a.host.Viz.CompileToAsterML(sceneID)
+}
+
+func (a *adapter) PatchState(sceneID, stateID string, value any) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.refresh()
+	if sv, ok := a.host.Viz.(host.StateVizHost); ok {
+		return sv.PatchState(sceneID, stateID, value)
+	}
+	return "", fmt.Errorf("nousadapter: viz host does not implement StateVizHost")
+}
+
+func (a *adapter) SnapshotScenes() ([]byte, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.refresh()
+	if ss, ok := a.host.Viz.(host.SceneStoreHost); ok {
+		return ss.SnapshotScenes()
+	}
+	return nil, fmt.Errorf("nousadapter: viz host does not implement SceneStoreHost")
+}
+
+func (a *adapter) RestoreScenes(raw []byte) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.refresh()
+	if ss, ok := a.host.Viz.(host.SceneStoreHost); ok {
+		return ss.RestoreScenes(raw)
+	}
+	return fmt.Errorf("nousadapter: viz host does not implement SceneStoreHost")
+}
+
+func (a *adapter) ReplaceSceneSnapshot(sceneID string, snapshotJSON []byte) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.refresh()
+	if sm, ok := a.host.Viz.(host.SceneMutateHost); ok {
+		return sm.ReplaceSceneSnapshot(sceneID, snapshotJSON)
+	}
+	return "", fmt.Errorf("nousadapter: viz host does not implement SceneMutateHost")
 }
 
 func (a *adapter) ReadWorkspace(uri, query string, offset, limit int) (string, error) {

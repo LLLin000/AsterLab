@@ -494,9 +494,11 @@ type Shell struct {
 	NousDocSource          func() string
 	NousDocDirty           func() bool
 	OnNousCommitted        func(newSource string)
+	OnNousInsertAsterML    func(asterml string) error
 	nousStore              *nousui.ChatStore
 	nousCtrl               *nousadapter.LiveController
 	nousOpen               *ui.Signal[bool]
+	nousDockedSettings     *ui.Signal[bool]
 	nousStaticOrb          bool
 	RenderTabContent       func(*PaneNode, WorkspaceTab)
 	RenderPantryContent    func()
