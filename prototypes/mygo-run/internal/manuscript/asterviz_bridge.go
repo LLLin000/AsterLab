@@ -9,6 +9,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	coreviz "github.com/LLLin000/AsterCore/asterviz"
+	"github.com/LLLin000/AsterCore/vizui"
 	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/asterviz"
 	"asterlab-mygo-prototype/internal/theme"
@@ -848,4 +850,34 @@ func asFloat(v any) (float64, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// RenderSharedEditorialScene routes an AsterCore InteractiveScene through the shared
+// AsterCore/vizui semantic projection dispatcher using AsterLab's active LayoutContext.
+func RenderSharedEditorialScene(ctx ProjectionContext, st *vizui.SceneCardState, density coreviz.DensityLevel) bool {
+	return vizui.RenderEditorialProjection(
+		ctx.Layout.Tokens.Tokens,
+		st,
+		density,
+		ctx.Layout.Mobile,
+		vizui.ProjectionRenderOpts{EmbeddedInManuscript: true},
+	)
+}
+
+// RenderSharedManuscriptStep renders a Layer 4 mixed-density Scientific Manuscript step
+// via the shared AsterCore/vizui budget-driven Editorial renderer.
+func RenderSharedManuscriptStep(
+	ctx ProjectionContext,
+	dilutionSt *vizui.SceneCardState,
+	allocSt *vizui.SceneCardState,
+	timeline coreviz.TimelineStripData,
+) {
+	vizui.RenderManuscriptStep(
+		ctx.Layout.Tokens.Tokens,
+		ctx.Layout.Mobile,
+		ctx.Layout.ViewportWidth,
+		dilutionSt,
+		allocSt,
+		timeline,
+	)
 }

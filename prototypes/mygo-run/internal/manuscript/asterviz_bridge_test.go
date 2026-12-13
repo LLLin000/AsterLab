@@ -10,6 +10,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	coreviz "github.com/LLLin000/AsterCore/asterviz"
+	"github.com/LLLin000/AsterCore/vizui"
 	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/asterviz"
 	"asterlab-mygo-prototype/internal/theme"
@@ -473,4 +475,50 @@ func TestExportAV10BridgeScreenshots(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestManuscriptSharedVizUIBridge(t *testing.T) {
+	tok := theme.LightTokens()
+	ctx := ProjectionContext{
+		Layout: NewLayoutContext(tok, false, 960),
+	}
+
+	scenes := []struct {
+		name   string
+		st     *vizui.SceneCardState
+		expect string
+	}{
+		{"dilution", vizui.NewSceneCardState(coreviz.NewDilutionGalleryScene()), "1.92 mL"},
+		{"multicomp", vizui.NewSceneCardState(coreviz.NewMultiComponentGalleryScene()), "5.00 mL"},
+		{"ladder", vizui.NewSceneCardState(coreviz.NewDilutionLadderGalleryScene()), "100.0 μM"},
+		{"allocation", vizui.NewSceneCardState(coreviz.NewAllocationGalleryScene()), "14 slides"},
+		{"plate", vizui.NewSceneCardState(coreviz.NewPlateGalleryScene()), "16 / 96 wells"},
+		{"curve", vizui.NewSceneCardState(coreviz.NewStandardCurveGalleryScene()), "BCA protein standard curve"},
+	}
+
+	for _, tc := range scenes {
+		t.Run(tc.name, func(t *testing.T) {
+			tt := ui.NewTester(func() {
+				if !RenderSharedEditorialScene(ctx, tc.st, coreviz.DensityBody) {
+					t.Fatalf("expected RenderSharedEditorialScene to handle %s", tc.name)
+				}
+			}, 960, 540)
+			tt.Frame()
+			if !tt.HasText(tc.expect) {
+				t.Fatalf("%s: expected %q in rendered manuscript bridge, got %v", tc.name, tc.expect, tt.Texts())
+			}
+		})
+	}
+
+	t.Run("manuscript_step", func(t *testing.T) {
+		dilSt := vizui.NewSceneCardState(coreviz.NewDilutionGalleryScene())
+		allocSt := vizui.NewSceneCardState(coreviz.NewAllocationGalleryScene())
+		tt := ui.NewTester(func() {
+			RenderSharedManuscriptStep(ctx, dilSt, allocSt, coreviz.DefaultStainingTimeline())
+		}, 960, 820)
+		tt.Frame()
+		if !tt.HasText("02 · Primary antibody staining") || !tt.HasText("14 slides") || !tt.HasText("15 h total") {
+			t.Fatalf("expected shared manuscript step readouts, got %v", tt.Texts())
+		}
+	})
 }

@@ -3,6 +3,8 @@ module asterlab-mygo-prototype
 go 1.27.3
 
 require (
+	github.com/LLLin000/AsterCore v0.0.0-20261213114144-db3a0439e656
+	github.com/LLLin000/AsterCore/vizui v0.4.0
 	github.com/LLLin000/AsterNous v0.0.0
 	github.com/LLLin000/AsterNous/ui v0.0.0
 	github.com/LLLin000/AsterUI v0.0.0
@@ -14,8 +16,6 @@ require (
 )
 
 require (
-	github.com/LLLin000/AsterCore v0.0.0-20261213105836-ccdd0f81dbfa // indirect
-	github.com/LLLin000/AsterCore/vizui v0.3.0 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
 	github.com/buger/jsonparser v1.1.1 // indirect
 	github.com/bytedance/gopkg v0.1.3 // indirect
