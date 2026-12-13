@@ -5025,6 +5025,49 @@ func main() {
 			}
 			return a.vaultIndex.HybridSearch(query, 50)
 		},
+		NousDocSource: func() string {
+			if a.shell == nil || a.docStore == nil || a.shell.CurrentDocRelPath == "" {
+				return ""
+			}
+			ld, err := a.docStore.Open(a.shell.CurrentDocRelPath)
+			if err == nil && ld != nil {
+				return ld.Source
+			}
+			return ""
+		},
+		NousDocDirty: func() bool {
+			if a.shell == nil || a.docStore == nil || a.shell.CurrentDocRelPath == "" {
+				return false
+			}
+			ld, err := a.docStore.Open(a.shell.CurrentDocRelPath)
+			return err == nil && ld != nil && ld.Dirty
+		},
+		OnNousCommitted: func(newSource string) {
+			if a.shell == nil || a.docStore == nil || a.shell.CurrentDocRelPath == "" {
+				return
+			}
+			rel := a.shell.CurrentDocRelPath
+			ld, err := a.docStore.Open(rel)
+			if err != nil {
+				return
+			}
+			if a.vault != nil {
+				_ = a.vault.RecordSnapshot(rel, ld.Source, false)
+			}
+			if err := ld.ApplyEdit(newSource); err != nil {
+				a.syncErr = fmt.Sprintf("AI 编辑同步失败：%v", err)
+				return
+			}
+			if a.vault != nil {
+				ld.NotifySaved(a.vault, false)
+			}
+			if a.vaultIndex != nil {
+				a.vaultIndex.UpsertSource(rel, ld.Source)
+			}
+			a.lastCompanionKey = ""
+			a.refreshVaultTreeAndCalendar()
+			a.syncActiveDocCompanionState(rel, ld.Source, ld.Parsed)
+		},
 		OnApplyDocSuggestion: func(item shell.DocSuggestionItem) {
 			if a.shell == nil || a.docStore == nil || a.shell.CurrentDocRelPath == "" {
 				return
