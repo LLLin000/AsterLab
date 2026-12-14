@@ -5507,6 +5507,25 @@ func (a *app) renderPlanVsActualReviewView(
 										return "冻结文档为空"
 									}
 									m.Item(fmt.Sprintf("导出 Run #%d 冻结 Tidy CSV…", selRun.RunNumber)).OnClick(func() {
+										hasRunReadout := false
+										for _, rop := range selRun.Operations {
+											if rop.Readout != nil && len(rop.Readout.Rows) > 0 && !rop.Readout.ManualSummaryOnly {
+												hasRunReadout = true
+												break
+											}
+										}
+										if hasRunReadout {
+											csvBytes, err := asterdoc.ExportRunTidyCSV(selRun, "")
+											if err != nil {
+												addPageToast("导出 Tidy CSV 失败："+err.Error(), "warning")
+												return
+											}
+											stem := sanitizeExportStem(docTitle) + fmt.Sprintf("-run%d-tidy.csv", selRun.RunNumber)
+											if _, err := a.saveExportBytes(stem, "导出 Run Tidy CSV", mygo.FileFilter{Name: "CSV", Extensions: []string{"csv"}}, csvBytes); err != nil {
+												addPageToast("导出 Tidy CSV 失败："+err.Error(), "warning")
+											}
+											return
+										}
 										if fErr != nil || frozenDoc == nil {
 											addPageToast("冻结设计解析失败，无法导出："+frozenErrText(), "warning")
 											return

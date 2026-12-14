@@ -3,8 +3,8 @@ module asterlab-mygo-prototype
 go 1.27.3
 
 require (
-	github.com/LLLin000/AsterCore v0.0.0-20261214135742-36be9821e3f3
-	github.com/LLLin000/AsterCore/vizui v0.7.2-0.20261214135742-36be9821e3f3
+	github.com/LLLin000/AsterCore v0.0.0-20261214150333-a8860387129b
+	github.com/LLLin000/AsterCore/vizui v0.7.2-0.20261214150333-a8860387129b
 	github.com/LLLin000/AsterNous v0.0.0
 	github.com/LLLin000/AsterNous/ui v0.0.0
 	github.com/LLLin000/AsterUI v0.0.0

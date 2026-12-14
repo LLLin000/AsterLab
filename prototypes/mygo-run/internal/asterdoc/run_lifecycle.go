@@ -1,6 +1,8 @@
 package asterdoc
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"sort"
@@ -10,6 +12,9 @@ import (
 
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 	corescimath "github.com/LLLin000/AsterCore/scimath"
+
+	"asterlab-mygo-prototype/internal/analysis"
+	"asterlab-mygo-prototype/internal/labio"
 )
 
 // RunLifecycleStatus tracks the execution lifecycle state of one independent ScientificRun.
@@ -43,15 +48,18 @@ const (
 
 // RunCellCountRecord holds live bench hemocytometer measurements isolated to one ScientificRun.
 type RunCellCountRecord struct {
-	SquareCounts     []int     `json:"squareCounts,omitempty"`
-	DeadCounts       []int     `json:"deadCounts,omitempty"`
-	DilutionFactor   float64   `json:"dilutionFactor"`
-	ChamberVolumeML  float64   `json:"chamberVolumeML,omitempty"`
-	ViableCellsPerML float64   `json:"viableCellsPerML"`
-	TotalCellsPerML  *float64  `json:"totalCellsPerML,omitempty"`
-	ViabilityPct     *float64  `json:"viabilityPct,omitempty"`
-	LowViabilityWarn bool      `json:"lowViabilityWarn,omitempty"`
-	RecordedAt       time.Time `json:"recordedAt"`
+	SquareCounts           []int     `json:"squareCounts,omitempty"`
+	DeadCounts             []int     `json:"deadCounts,omitempty"`
+	DilutionFactor         float64   `json:"dilutionFactor"`
+	ChamberVolumeML        float64   `json:"chamberVolumeML,omitempty"`
+	ViableCellsPerML       float64   `json:"viableCellsPerML"`
+	TotalCellsPerML        *float64  `json:"totalCellsPerML,omitempty"`
+	ViabilityPct           *float64  `json:"viabilityPct,omitempty"`
+	LowViabilityWarn       bool      `json:"lowViabilityWarn,omitempty"`
+	RecordedAt             time.Time `json:"recordedAt"`
+	AvailableStockVolumeUL *float64  `json:"availableStockVolumeUL,omitempty"`
+	MinViabilityWarnPct    *float64  `json:"minViabilityWarnPct,omitempty"`
+	MinPipetteWarnUL       *float64  `json:"minPipetteWarnUL,omitempty"`
 }
 
 // RunSeedingDerived holds deterministic cell-seeding outputs derived inside one ScientificRun.
@@ -89,6 +97,7 @@ type RunChecklistItem struct {
 	ID        string     `json:"id"`
 	Text      string     `json:"text"`
 	Checked   bool       `json:"checked"`
+	Required  bool       `json:"required,omitempty"`
 	CheckedAt *time.Time `json:"checkedAt,omitempty"`
 }
 
@@ -100,23 +109,73 @@ type RunTimerRecord struct {
 	FinishedAt *time.Time `json:"finishedAt,omitempty"`
 }
 
+// RunReadoutWellRow is one bound well reading imported into a Run.
+type RunReadoutWellRow struct {
+	RunID         string   `json:"runID,omitempty"`
+	RunNumber     int      `json:"runNumber,omitempty"`
+	PlateID       string   `json:"plateID,omitempty"`
+	Well          string   `json:"well"`
+	GroupID       string   `json:"groupID,omitempty"`
+	GroupName     string   `json:"groupName,omitempty"`
+	Role          string   `json:"role,omitempty"`
+	SampleID      string   `json:"sampleID,omitempty"`
+	Replicate     int      `json:"replicate,omitempty"`
+	Metric        string   `json:"metric,omitempty"`
+	Value         *float64 `json:"value,omitempty"`
+	ValueStatus   string   `json:"valueStatus,omitempty"`
+	RawValue      string   `json:"rawValue,omitempty"`
+	Unit          string   `json:"unit,omitempty"`
+	Excluded      bool     `json:"excluded,omitempty"`
+	ExcludeReason string   `json:"excludeReason,omitempty"`
+}
+
+// RunCCK8Group mirrors analysis.CCK8Group with camelCase JSON tags.
+type RunCCK8Group struct {
+	Group            string  `json:"group"`
+	N                int     `json:"n"`
+	Missing          int     `json:"missing"`
+	Invalid          int     `json:"invalid"`
+	Undetected       int     `json:"undetected"`
+	Mean             float64 `json:"mean"`
+	SD               float64 `json:"sd"`
+	RelativeActivity float64 `json:"relativeActivity"`
+}
+
+// RunCCK8Summary is the persisted CCK-8 analysis for one imported readout.
+type RunCCK8Summary struct {
+	ControlGroup string         `json:"controlGroup,omitempty"`
+	PlateIDs     []string       `json:"plateIDs,omitempty"`
+	Groups       []RunCCK8Group `json:"groups,omitempty"`
+}
+
 // RunReadoutRecord holds data-table readout recording state for one Run operation.
 type RunReadoutRecord struct {
-	TableID      string     `json:"tableID"`
-	TableTitle   string     `json:"tableTitle,omitempty"`
-	RecordedRows int        `json:"recordedRows"`
-	Note         string     `json:"note,omitempty"`
-	RecordedAt   *time.Time `json:"recordedAt,omitempty"`
+	TableID           string              `json:"tableID"`
+	TableTitle        string              `json:"tableTitle,omitempty"`
+	RecordedRows      int                 `json:"recordedRows"`
+	Note              string              `json:"note,omitempty"`
+	RecordedAt        *time.Time          `json:"recordedAt,omitempty"`
+	SourceFileName    string              `json:"sourceFileName,omitempty"`
+	SourceFormat      string              `json:"sourceFormat,omitempty"`
+	SourceSHA256      string              `json:"sourceSHA256,omitempty"`
+	PlateID           string              `json:"plateID,omitempty"`
+	MetricColumns     []string            `json:"metricColumns,omitempty"`
+	MetricUnits       map[string]string   `json:"metricUnits,omitempty"`
+	Rows              []RunReadoutWellRow `json:"rows,omitempty"`
+	AnalysisSummary   *RunCCK8Summary     `json:"analysisSummary,omitempty"`
+	ManualSummaryOnly bool                `json:"manualSummaryOnly,omitempty"`
 }
 
 // RunAmendmentRecord is an audited correction to a Run operation.
 type RunAmendmentRecord struct {
-	ID            string    `json:"id"`
-	Field         string    `json:"field"`
-	Reason        string    `json:"reason"`
-	BeforeSummary string    `json:"beforeSummary"`
-	AfterSummary  string    `json:"afterSummary"`
-	AmendedAt     time.Time `json:"amendedAt"`
+	ID            string         `json:"id"`
+	Field         string         `json:"field"`
+	Reason        string         `json:"reason"`
+	BeforeSummary string         `json:"beforeSummary"`
+	AfterSummary  string         `json:"afterSummary"`
+	BeforeData    map[string]any `json:"beforeData,omitempty"`
+	AfterData     map[string]any `json:"afterData,omitempty"`
+	AmendedAt     time.Time      `json:"amendedAt"`
 }
 
 // RunWellStatusRecord is the decoupled per-well status inside one Run.
@@ -172,6 +231,7 @@ type RunOperationRecord struct {
 	Timer              *RunTimerRecord                   `json:"timer,omitempty"`
 	Readout            *RunReadoutRecord                 `json:"readout,omitempty"`
 	ActualConfirmation RunActualConfirmation             `json:"actualConfirmation,omitempty"`
+	ActualInputs       map[string]any                    `json:"actualInputs,omitempty"`
 	SkipReason         string                            `json:"skipReason,omitempty"`
 	Amendments         []RunAmendmentRecord              `json:"amendments,omitempty"`
 }
@@ -313,7 +373,13 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 			var checks []RunChecklistItem
 			for idx, item := range sn.Items {
 				if item.HasCheckbox {
-					checks = append(checks, RunChecklistItem{ID: fmt.Sprintf("%s-chk-%d", sn.ID, idx), Text: item.Text, Checked: item.Checked})
+					txt, req := parseRequiredChecklistText(item.Text)
+					checks = append(checks, RunChecklistItem{ID: fmt.Sprintf("%s-chk-%d", sn.ID, idx), Text: txt, Checked: item.Checked, Required: req})
+				}
+			}
+			for _, mid := range sn.OwnedModuleIDs {
+				if cm, ok := modulesByID[mid]; ok && cm.Kind == "checklist" {
+					checks = append(checks, checklistModuleItems(cm, mid)...)
 				}
 			}
 			var owned []Module
@@ -369,6 +435,31 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 			consumedModules[m.ID] = true
 		}
 	}
+	// Document-level checklist modules: attach required items to the first op.
+	{
+		var extra []RunChecklistItem
+		for _, m := range flat {
+			if m.Kind == "checklist" {
+				extra = append(extra, checklistModuleItems(m, m.ID)...)
+			}
+		}
+		seenChk := map[string]bool{}
+		for _, op := range ops {
+			for _, c := range op.CheckItems {
+				seenChk[c.ID] = true
+			}
+		}
+		var fresh []RunChecklistItem
+		for _, c := range extra {
+			if !seenChk[c.ID] {
+				fresh = append(fresh, c)
+				seenChk[c.ID] = true
+			}
+		}
+		if len(fresh) > 0 && len(ops) > 0 {
+			ops[0].CheckItems = append(ops[0].CheckItems, fresh...)
+		}
+	}
 
 	activeOpID := ""
 	for _, op := range ops {
@@ -400,6 +491,196 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 
 func filepathToSlashTrim(rel string) string {
 	return strings.TrimSpace(strings.ReplaceAll(rel, "\\", "/"))
+}
+
+func parseRequiredChecklistText(text string) (string, bool) {
+	req := false
+	t := text
+	for _, marker := range []string{"[!]", "(必需)", "（必需）"} {
+		if strings.Contains(t, marker) {
+			req = true
+			t = strings.ReplaceAll(t, marker, "")
+		}
+	}
+	return strings.TrimSpace(t), req
+}
+
+func checklistBlockItems(bm map[string]any, prefix string) []RunChecklistItem {
+	var out []RunChecklistItem
+	if prefix == "" {
+		prefix = "checklist"
+	}
+	for idx, raw := range mapSlice(bm["items"]) {
+		if raw == nil {
+			continue
+		}
+		rm := raw
+		id := firstNonEmpty(textValue(rm, "id"), fmt.Sprintf("%s-chk-%d", prefix, idx))
+		txt := firstNonEmpty(textValue(rm, "label"), textValue(rm, "text"), textValue(rm, "name"))
+		checked := false
+		if b, ok := rm["done"].(bool); ok && b {
+			checked = true
+		}
+		if b, ok := rm["checked"].(bool); ok && b {
+			checked = true
+		}
+		req := false
+		if b, ok := rm["required"].(bool); ok && b {
+			req = true
+		}
+		clean, markerReq := parseRequiredChecklistText(txt)
+		out = append(out, RunChecklistItem{ID: id, Text: clean, Checked: checked, Required: req || markerReq})
+	}
+	return out
+}
+
+func checklistModuleItems(m Module, prefix string) []RunChecklistItem {
+	return checklistBlockItems(m.Data, firstNonEmpty(prefix, m.ID))
+}
+
+func cloneFloatPtr(v *float64) *float64 {
+	if v == nil {
+		return nil
+	}
+	x := *v
+	return &x
+}
+
+func setActualInput(op *RunOperationRecord, key string, val any) {
+	if op == nil || key == "" {
+		return
+	}
+	if val == nil {
+		if op.ActualInputs != nil {
+			delete(op.ActualInputs, key)
+		}
+		return
+	}
+	if op.ActualInputs == nil {
+		op.ActualInputs = map[string]any{}
+	}
+	op.ActualInputs[key] = val
+}
+
+func cellCountData(cc *RunCellCountRecord) map[string]any {
+	if cc == nil {
+		return nil
+	}
+	m := map[string]any{
+		"squareCounts":     append([]int(nil), cc.SquareCounts...),
+		"deadCounts":       append([]int(nil), cc.DeadCounts...),
+		"dilutionFactor":   cc.DilutionFactor,
+		"chamberVolumeML":  cc.ChamberVolumeML,
+		"viableCellsPerML": cc.ViableCellsPerML,
+	}
+	if cc.AvailableStockVolumeUL != nil {
+		m["availableStockVolumeUL"] = *cc.AvailableStockVolumeUL
+	}
+	if cc.MinViabilityWarnPct != nil {
+		m["minViabilityWarnPct"] = *cc.MinViabilityWarnPct
+	}
+	if cc.MinPipetteWarnUL != nil {
+		m["minPipetteWarnUL"] = *cc.MinPipetteWarnUL
+	}
+	if cc.TotalCellsPerML != nil {
+		m["totalCellsPerML"] = *cc.TotalCellsPerML
+	}
+	if cc.ViabilityPct != nil {
+		m["viabilityPct"] = *cc.ViabilityPct
+	}
+	return m
+}
+
+func opActualData(op *RunOperationRecord) map[string]any {
+	if op == nil {
+		return nil
+	}
+	m := map[string]any{}
+	if op.ActualVolumeUL != nil {
+		m["actualVolumeUL"] = *op.ActualVolumeUL
+	}
+	if op.ActualNote != "" {
+		m["actualNote"] = op.ActualNote
+	}
+	if op.ActualConfirmation != "" {
+		m["actualConfirmation"] = string(op.ActualConfirmation)
+	}
+	if op.CellCount != nil {
+		for k, v := range cellCountData(op.CellCount) {
+			m[k] = v
+		}
+	}
+	if op.Timer != nil {
+		if op.Timer.ActualSec != nil {
+			m["actualSec"] = *op.Timer.ActualSec
+		}
+		m["plannedSec"] = op.Timer.PlannedSec
+	}
+	if len(op.ActualInputs) > 0 {
+		for k, v := range op.ActualInputs {
+			m[k] = v
+		}
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	return m
+}
+
+func timerDataMap(t *RunTimerRecord) map[string]any {
+	if t == nil {
+		return nil
+	}
+	m := map[string]any{"plannedSec": t.PlannedSec}
+	if t.ActualSec != nil {
+		m["actualSec"] = *t.ActualSec
+	}
+	return m
+}
+
+func readoutDataMap(r *RunReadoutRecord) map[string]any {
+	if r == nil {
+		return nil
+	}
+	m := map[string]any{
+		"tableID": r.TableID, "recordedRows": r.RecordedRows,
+		"sourceFileName": r.SourceFileName, "sourceFormat": r.SourceFormat,
+		"sourceSHA256": r.SourceSHA256, "plateID": r.PlateID,
+		"manualSummaryOnly": r.ManualSummaryOnly, "rowCount": len(r.Rows),
+	}
+	if r.Note != "" {
+		m["note"] = r.Note
+	}
+	if len(r.MetricColumns) > 0 {
+		m["metricColumns"] = append([]string(nil), r.MetricColumns...)
+	}
+	if r.AnalysisSummary != nil {
+		m["analysisSummary"] = map[string]any{"controlGroup": r.AnalysisSummary.ControlGroup, "plateIDs": append([]string(nil), r.AnalysisSummary.PlateIDs...)}
+	}
+	return m
+}
+
+func anyFloat(v any) (float64, bool) {
+	switch x := v.(type) {
+	case float64:
+		return x, true
+	case float32:
+		return float64(x), true
+	case int:
+		return float64(x), true
+	case int64:
+		return float64(x), true
+	}
+	return 0, false
+}
+
+func approxEqualFloat(a, b float64) bool {
+	if math.IsNaN(a) || math.IsNaN(b) {
+		return false
+	}
+	diff := math.Abs(a - b)
+	scale := math.Max(1, math.Max(math.Abs(a), math.Abs(b)))
+	return 1e-9 >= diff/scale
 }
 
 func buildRunTimerOp(m Module) RunOperationRecord {
@@ -575,15 +856,18 @@ func buildRunOpForModule(
 		if len(seedingIn.Count.SquareCounts) > 0 {
 			cRes := corescimath.CountCells(seedingIn.Count)
 			rec.CellCount = &RunCellCountRecord{
-				SquareCounts:     append([]int(nil), seedingIn.Count.SquareCounts...),
-				DeadCounts:       append([]int(nil), seedingIn.Count.DeadCounts...),
-				DilutionFactor:   seedingIn.Count.DilutionFactor,
-				ChamberVolumeML:  seedingIn.Count.ChamberVolumeML,
-				ViableCellsPerML: cRes.ViableCellsPerML,
-				TotalCellsPerML:  cRes.TotalCellsPerML,
-				ViabilityPct:     cRes.ViabilityPct,
-				LowViabilityWarn: cRes.LowViabilityWarn,
-				RecordedAt:       now,
+				SquareCounts:           append([]int(nil), seedingIn.Count.SquareCounts...),
+				DeadCounts:             append([]int(nil), seedingIn.Count.DeadCounts...),
+				DilutionFactor:         seedingIn.Count.DilutionFactor,
+				ChamberVolumeML:        seedingIn.Count.ChamberVolumeML,
+				ViableCellsPerML:       cRes.ViableCellsPerML,
+				TotalCellsPerML:        cRes.TotalCellsPerML,
+				ViabilityPct:           cRes.ViabilityPct,
+				LowViabilityWarn:       cRes.LowViabilityWarn,
+				RecordedAt:             now,
+				AvailableStockVolumeUL: cloneFloatPtr(seedInput.AvailableStockVolumeUL),
+				MinViabilityWarnPct:    func() *float64 { v := seedingIn.Count.MinViabilityWarnPct; return &v }(),
+				MinPipetteWarnUL:       func() *float64 { v := seedInput.MinPipetteWarnUL; return &v }(),
 			}
 			if cRes.HasCount && cRes.ViableCellsPerML > 0 && seedInput.ActualStockCellsPerML == nil {
 				v := cRes.ViableCellsPerML
@@ -839,6 +1123,9 @@ func recomputeRunSeeding(run *ScientificRun, op *RunOperationRecord, override Ru
 	if mod == nil {
 		return fmt.Errorf("冻结设计中未找到操作模块 %q", op.ModuleID)
 	}
+	if override.AvailableStockVolumeUL == nil && op.CellCount != nil && op.CellCount.AvailableStockVolumeUL != nil {
+		override.AvailableStockVolumeUL = cloneFloatPtr(op.CellCount.AvailableStockVolumeUL)
+	}
 	opCtx := BuildRunPlateOperationContext(frozenDoc, run)
 	inputs, wells, bErr := BuildWave1CellSeedingInputsForContext(frozenDoc, opCtx, mod.Data, nil, &override)
 	if bErr != nil {
@@ -865,15 +1152,32 @@ func recomputeRunSeeding(run *ScientificRun, op *RunOperationRecord, override Ru
 	}
 	seedRes := corescimath.ComputeCellSeeding(seedInput)
 	op.CellCount = &RunCellCountRecord{
-		SquareCounts:     append([]int(nil), inputs.Count.SquareCounts...),
-		DeadCounts:       append([]int(nil), inputs.Count.DeadCounts...),
-		DilutionFactor:   inputs.Count.DilutionFactor,
-		ChamberVolumeML:  inputs.Count.ChamberVolumeML,
-		ViableCellsPerML: cRes.ViableCellsPerML,
-		TotalCellsPerML:  cRes.TotalCellsPerML,
-		ViabilityPct:     cRes.ViabilityPct,
-		LowViabilityWarn: cRes.LowViabilityWarn,
-		RecordedAt:       now,
+		SquareCounts:           append([]int(nil), inputs.Count.SquareCounts...),
+		DeadCounts:             append([]int(nil), inputs.Count.DeadCounts...),
+		DilutionFactor:         inputs.Count.DilutionFactor,
+		ChamberVolumeML:        inputs.Count.ChamberVolumeML,
+		ViableCellsPerML:       cRes.ViableCellsPerML,
+		TotalCellsPerML:        cRes.TotalCellsPerML,
+		ViabilityPct:           cRes.ViabilityPct,
+		LowViabilityWarn:       cRes.LowViabilityWarn,
+		RecordedAt:             now,
+		AvailableStockVolumeUL: cloneFloatPtr(seedInput.AvailableStockVolumeUL),
+		MinViabilityWarnPct:    func() *float64 { v := inputs.Count.MinViabilityWarnPct; return &v }(),
+		MinPipetteWarnUL:       func() *float64 { v := seedInput.MinPipetteWarnUL; return &v }(),
+	}
+	// Persist all calculation-affecting actual inputs.
+	setActualInput(op, "squareCounts", append([]int(nil), op.CellCount.SquareCounts...))
+	setActualInput(op, "deadCounts", append([]int(nil), op.CellCount.DeadCounts...))
+	setActualInput(op, "dilutionFactor", op.CellCount.DilutionFactor)
+	setActualInput(op, "chamberVolumeML", op.CellCount.ChamberVolumeML)
+	if op.CellCount.AvailableStockVolumeUL != nil {
+		setActualInput(op, "availableStockVolumeUL", *op.CellCount.AvailableStockVolumeUL)
+	}
+	if op.CellCount.MinViabilityWarnPct != nil {
+		setActualInput(op, "minViabilityWarnPct", *op.CellCount.MinViabilityWarnPct)
+	}
+	if op.CellCount.MinPipetteWarnUL != nil {
+		setActualInput(op, "minPipetteWarnUL", *op.CellCount.MinPipetteWarnUL)
 	}
 	op.PlannedVolumeUL = seedRes.TotalSuspensionUL
 	op.SeedingDerived = &RunSeedingDerived{
@@ -1059,6 +1363,7 @@ func AmendRunCellCount(run *ScientificRun, opID string, override RunCellCountOve
 	}
 	now = normalizeRunNow(now)
 	before := runSeedingSummaryText(op)
+	beforeData := cellCountData(op.CellCount)
 	if err := recomputeRunSeeding(run, op, override, now); err != nil {
 		return err
 	}
@@ -1069,6 +1374,8 @@ func AmendRunCellCount(run *ScientificRun, opID string, override RunCellCountOve
 		Reason:        reason,
 		BeforeSummary: before,
 		AfterSummary:  after,
+		BeforeData:    beforeData,
+		AfterData:     cellCountData(op.CellCount),
 		AmendedAt:     now,
 	})
 	recordRunDeviation(run, op.OperationID, "amendment", fmt.Sprintf("更正操作 %s（%s）：%s -> %s", op.Title, reason, before, after), now)
@@ -1123,18 +1430,37 @@ func CompleteRunOperationWithConfirm(run *ScientificRun, opID string, confirmMod
 		return fmt.Errorf("当前操作前置条件未满足：%s", firstNonEmpty(op.BlockReason, "请先完成前置输入"))
 	}
 	now = normalizeRunNow(now)
+	// Required checklist gate: block unless explicit override note given.
+	hasUncheckedRequired := false
+	for _, ci := range op.CheckItems {
+		if ci.Required && !ci.Checked {
+			hasUncheckedRequired = true
+			break
+		}
+	}
+	if hasUncheckedRequired && strings.TrimSpace(note) == "" {
+		return fmt.Errorf("存在未核对的必需检查项，请勾选或填写偏离/跳过原因后再完成")
+	}
 	if actualVolUL != nil {
 		v := *actualVolUL
 		op.ActualVolumeUL = &v
+		setActualInput(op, "actualVolumeUL", v)
 	}
 	op.ActualConfirmation = mode
 	op.ActualNote = strings.TrimSpace(note)
+	if strings.TrimSpace(note) != "" {
+		setActualInput(op, "actualNote", strings.TrimSpace(note))
+	}
+	setActualInput(op, "actualConfirmation", string(mode))
 	op.Status = RunOpCompleted
 	op.SkipReason = ""
 	op.BlockReason = ""
 	ts := now
 	op.CompletedAt = &ts
 	run.UpdatedAt = now
+	if hasUncheckedRequired {
+		recordRunDeviation(run, op.OperationID, "unchecked_required_checklist", fmt.Sprintf("必需检查项未勾选即完成操作 %s，偏离原因：%s", op.Title, strings.TrimSpace(note)), now)
+	}
 	advanceActiveOperation(run)
 	return nil
 }
@@ -1167,14 +1493,21 @@ func AmendRunOperationActual(run *ScientificRun, opID string, confirmMode RunAct
 	}
 	now = normalizeRunNow(now)
 	before := runOpActualSummary(*op)
+	beforeData := opActualData(op)
 	if actualVolUL != nil {
 		v := *actualVolUL
 		op.ActualVolumeUL = &v
+		setActualInput(op, "actualVolumeUL", v)
 	} else {
 		op.ActualVolumeUL = nil
+		setActualInput(op, "actualVolumeUL", nil)
 	}
 	op.ActualConfirmation = mode
 	op.ActualNote = strings.TrimSpace(note)
+	setActualInput(op, "actualConfirmation", string(mode))
+	if strings.TrimSpace(note) != "" {
+		setActualInput(op, "actualNote", strings.TrimSpace(note))
+	}
 	op.Status = RunOpCompleted
 	op.SkipReason = ""
 	op.BlockReason = ""
@@ -1189,6 +1522,8 @@ func AmendRunOperationActual(run *ScientificRun, opID string, confirmMode RunAct
 		Reason:        reason,
 		BeforeSummary: before,
 		AfterSummary:  after,
+		BeforeData:    beforeData,
+		AfterData:     opActualData(op),
 		AmendedAt:     now,
 	})
 	recordRunDeviation(run, op.OperationID, "amendment", fmt.Sprintf("更正操作 %s 实际记录（%s）：%s -> %s", op.Title, reason, before, after), now)
@@ -1270,6 +1605,9 @@ func RecordRunTimerActual(run *ScientificRun, opID string, actualSec int, note s
 	if err != nil {
 		return err
 	}
+	if op.Status == RunOpCompleted {
+		return fmt.Errorf("操作已完成，请使用更正记录 (Amend) 填写修改原因")
+	}
 	now = normalizeRunNow(now)
 	if op.Timer == nil {
 		op.Timer = &RunTimerRecord{}
@@ -1279,9 +1617,65 @@ func RecordRunTimerActual(run *ScientificRun, opID string, actualSec int, note s
 	ts := now
 	op.Timer.FinishedAt = &ts
 	op.ActualConfirmation = ActualMeasured
+	setActualInput(op, "actualSec", actualSec)
+	setActualInput(op, "actualConfirmation", string(ActualMeasured))
 	if strings.TrimSpace(note) != "" {
 		op.ActualNote = strings.TrimSpace(note)
+		setActualInput(op, "actualNote", strings.TrimSpace(note))
 	}
+	run.UpdatedAt = now
+	return nil
+}
+
+// AmendRunTimerActual audited-corrects a timer actual record.
+func AmendRunTimerActual(run *ScientificRun, opID string, actualSec int, note, reason string, now time.Time) error {
+	if run == nil {
+		return fmt.Errorf("Run 实例为空")
+	}
+	if run.Status != RunStatusRunning {
+		return fmt.Errorf("当前 Run 状态为 %s，仅进行中状态可更正计时实测", run.Status)
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return fmt.Errorf("更正原因不能为空")
+	}
+	if !(actualSec >= 0) {
+		return fmt.Errorf("实际时长不能为负")
+	}
+	op, err := findRunOperation(run, opID)
+	if err != nil {
+		return err
+	}
+	now = normalizeRunNow(now)
+	beforeData := timerDataMap(op.Timer)
+	before := runOpActualSummary(*op)
+	if op.Timer == nil {
+		op.Timer = &RunTimerRecord{}
+	}
+	v := actualSec
+	op.Timer.ActualSec = &v
+	ts := now
+	op.Timer.FinishedAt = &ts
+	op.ActualConfirmation = ActualMeasured
+	setActualInput(op, "actualSec", actualSec)
+	setActualInput(op, "actualConfirmation", string(ActualMeasured))
+	if strings.TrimSpace(note) != "" {
+		op.ActualNote = strings.TrimSpace(note)
+		setActualInput(op, "actualNote", strings.TrimSpace(note))
+	}
+	op.Status = RunOpCompleted
+	op.BlockReason = ""
+	if op.CompletedAt == nil {
+		ct := now
+		op.CompletedAt = &ct
+	}
+	after := runOpActualSummary(*op)
+	op.Amendments = append(op.Amendments, RunAmendmentRecord{
+		ID: fmt.Sprintf("%s-amend-%d", op.OperationID, len(op.Amendments)+1), Field: "timer_actual", Reason: reason,
+		BeforeSummary: before, AfterSummary: after, BeforeData: beforeData, AfterData: timerDataMap(op.Timer), AmendedAt: now,
+	})
+	recordRunDeviation(run, op.OperationID, "amendment", fmt.Sprintf("更正操作 %s 计时实测（%s）：%s -> %s", op.Title, reason, before, after), now)
+	run.Revision++
 	run.UpdatedAt = now
 	return nil
 }
@@ -1301,17 +1695,723 @@ func RecordRunReadout(run *ScientificRun, opID string, recordedRows int, note st
 	if err != nil {
 		return err
 	}
+	if op.Status == RunOpCompleted {
+		return fmt.Errorf("操作已完成，请使用更正记录 (Amend) 填写修改原因")
+	}
 	now = normalizeRunNow(now)
 	if op.Readout == nil {
 		op.Readout = &RunReadoutRecord{TableID: op.ModuleID, TableTitle: op.Title}
 	}
 	op.Readout.RecordedRows = recordedRows
 	op.Readout.Note = strings.TrimSpace(note)
+	op.Readout.ManualSummaryOnly = true
 	ts := now
 	op.Readout.RecordedAt = &ts
 	op.ActualConfirmation = ActualMeasured
 	op.ActualNote = strings.TrimSpace(note)
+	setActualInput(op, "recordedRows", recordedRows)
+	setActualInput(op, "manualSummaryOnly", true)
+	setActualInput(op, "actualConfirmation", string(ActualMeasured))
 	run.UpdatedAt = now
+	return nil
+}
+
+// RunPlateReadoutPreview summarizes a parsed plate readout before binding/commit.
+type RunPlateReadoutPreview struct {
+	OperationID     string              `json:"operationID,omitempty"`
+	PlateID         string              `json:"plateID,omitempty"`
+	SourceFileName  string              `json:"sourceFileName,omitempty"`
+	SourceFormat    string              `json:"sourceFormat,omitempty"`
+	SourceSHA256    string              `json:"sourceSHA256,omitempty"`
+	Format          int                 `json:"format,omitempty"`
+	TotalRows       int                 `json:"totalRows"`
+	MatchedWells    int                 `json:"matchedWells"`
+	UnmatchedWells  int                 `json:"unmatchedWells"`
+	SampleBoundRows int                 `json:"sampleBoundRows"`
+	ExcludedRows    int                 `json:"excludedRows"`
+	Wells           []string            `json:"wells,omitempty"`
+	MetricColumns   []string            `json:"metricColumns,omitempty"`
+	MetricUnits     map[string]string   `json:"metricUnits,omitempty"`
+	Rows            []RunReadoutWellRow `json:"rows,omitempty"`
+}
+
+type readoutWellBinding struct {
+	groupID, groupName, role, sampleID string
+	replicate                          int
+	matched                            bool
+}
+
+func resolveReadoutPlate(run *ScientificRun, op *RunOperationRecord, plateID string) (*Document, *Plate, string, error) {
+	frozenDoc, err := Parse(run.FrozenDesignSource)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("冻结设计解析失败：%w", err)
+	}
+	plateID = strings.TrimSpace(plateID)
+	if plateID == "" && op != nil && strings.TrimSpace(op.ContainerID) != "" {
+		plateID = strings.TrimSpace(op.ContainerID)
+	}
+	var plates []*Plate
+	var plateIDs []string
+	flat, _ := flattenModules(frozenDoc.Modules)
+	for _, m := range flat {
+		if m.Kind != "plate" {
+			continue
+		}
+		p := m.Plate
+		if p == nil {
+			if pp, e2 := plateFromData(m.Data); e2 == nil {
+				p = &pp
+			}
+		}
+		if p != nil {
+			plates = append(plates, p)
+			plateIDs = append(plateIDs, m.ID)
+		}
+	}
+	if plateID != "" {
+		for i, id := range plateIDs {
+			if id == plateID {
+				return frozenDoc, plates[i], plateID, nil
+			}
+		}
+		return nil, nil, "", fmt.Errorf("冻结设计中不存在孔板 %q", plateID)
+	}
+	if len(plates) == 1 {
+		return frozenDoc, plates[0], plateIDs[0], nil
+	}
+	if len(plates) == 0 {
+		return nil, nil, "", fmt.Errorf("冻结设计中不存在孔板，无法导入读数")
+	}
+	return nil, nil, "", fmt.Errorf("存在多块孔板，请指定 plateID 后再导入读数")
+}
+
+func readoutFormatOf(res *labio.PlateImportResult, sourceName string, opts labio.PlateImportOptions) string {
+	if res != nil && res.Table != nil && strings.TrimSpace(res.Table.Format) != "" {
+		return res.Table.Format
+	}
+	if strings.TrimSpace(opts.Format) != "" {
+		return opts.Format
+	}
+	ext := strings.ToLower(sourceName)
+	if strings.HasSuffix(ext, ".tsv") {
+		return "tsv"
+	}
+	if strings.HasSuffix(ext, ".xlsx") {
+		return "xlsx"
+	}
+	if strings.HasSuffix(ext, ".csv") {
+		return "csv"
+	}
+	return ""
+}
+
+func buildReadoutRows(run *ScientificRun, frozenDoc *Document, plate *Plate, plateID string, res *labio.PlateImportResult) []RunReadoutWellRow {
+	groupInfo := map[string]GroupInfo{}
+	for _, gi := range frozenDoc.GroupList() {
+		groupInfo[gi.ID] = gi
+		if gi.Name != "" {
+			groupInfo[gi.Name] = gi
+		}
+	}
+	wellGroup := map[string]string{}
+	for gid, wells := range plate.Groups {
+		for _, w := range wells {
+			wellGroup[strings.ToUpper(strings.TrimSpace(w))] = gid
+		}
+	}
+	metrics := res.MetricColumns
+	var rows []RunReadoutWellRow
+	for _, rd := range res.Ordered {
+		well := strings.ToUpper(strings.TrimSpace(rd.Coord))
+		if well == "" {
+			continue
+		}
+		hasMetricVals := len(rd.MetricValues) > 0 || len(rd.MetricRaws) > 0
+		if rd.Value == nil && strings.TrimSpace(rd.Raw) == "" && !hasMetricVals {
+			continue
+		}
+		b := readoutWellBinding{matched: false}
+		if gid, ok := wellGroup[well]; ok {
+			b.groupID = gid
+			b.matched = true
+			if gi, ok2 := groupInfo[gid]; ok2 {
+				b.groupName = firstNonEmpty(gi.Name, gid)
+				b.role = strings.TrimSpace(gi.Role)
+			} else {
+				b.groupName = gid
+			}
+		}
+		if plate.Roles != nil {
+			if r, ok := plate.Roles[well]; ok && strings.TrimSpace(r) != "" {
+				b.role = strings.TrimSpace(r)
+			}
+		}
+		if rd.Group != "" && b.groupID == "" {
+			b.groupID = rd.Group
+			b.groupName = rd.Group
+			b.matched = true
+		}
+		if rd.Role != "" && b.role == "" {
+			b.role = rd.Role
+		}
+		if plate.Samples != nil {
+			b.sampleID = strings.TrimSpace(plate.Samples[well])
+		}
+		if b.sampleID == "" {
+			b.sampleID = strings.TrimSpace(rd.SampleID)
+			if b.sampleID != "" {
+				b.matched = true
+			}
+		}
+		if plate.Replicates != nil {
+			if rv, ok := plate.Replicates[well]; ok {
+				b.replicate = rv
+			}
+		}
+		if b.replicate == 0 {
+			b.replicate = rd.Replicate
+			if b.replicate == 0 {
+				b.replicate = rd.TechReplicate
+			}
+		}
+		excluded := false
+		excludeReason := ""
+		if run != nil && run.WellStatuses != nil && run.WellStatuses[plateID] != nil {
+			if st, ok := run.WellStatuses[plateID][well]; ok {
+				if st.Removed {
+					excluded = true
+					excludeReason = "removed"
+				} else if st.ExcludeFromAnalysis {
+					excluded = true
+					excludeReason = "exclude_from_analysis"
+				}
+			}
+		}
+		makeRow := func(metric string, val *float64, raw, unit string) RunReadoutWellRow {
+			status := labio.ClassifyValueStatus(raw, val)
+			var vcopy *float64
+			if val != nil {
+				vv := *val
+				vcopy = &vv
+			}
+			return RunReadoutWellRow{
+				RunID: run.RunID, RunNumber: run.RunNumber, PlateID: plateID, Well: well,
+				GroupID: b.groupID, GroupName: b.groupName, Role: b.role, SampleID: b.sampleID,
+				Replicate: b.replicate, Metric: metric, Value: vcopy, ValueStatus: status,
+				RawValue: raw, Unit: unit, Excluded: excluded, ExcludeReason: excludeReason,
+			}
+		}
+		if len(metrics) > 0 && hasMetricVals {
+			for _, mc := range metrics {
+				var mv *float64
+				if rd.MetricValues != nil {
+					mv = rd.MetricValues[mc]
+				}
+				raw := ""
+				if rd.MetricRaws != nil {
+					raw = rd.MetricRaws[mc]
+				}
+				unit := ""
+				if res.MetricUnits != nil {
+					unit = res.MetricUnits[mc]
+				}
+				rows = append(rows, makeRow(mc, mv, raw, unit))
+			}
+		} else {
+			rows = append(rows, makeRow("value", rd.Value, rd.Raw, ""))
+		}
+		_ = b.matched
+	}
+	return rows
+}
+
+func readoutPreviewCounts(rows []RunReadoutWellRow) (matched, unmatched, sampleBound, excluded int, wells []string) {
+	seenWell := map[string]bool{}
+	matchedWells := map[string]bool{}
+	for _, r := range rows {
+		if r.GroupID != "" || r.SampleID != "" {
+			matchedWells[r.Well] = true
+		}
+		if r.SampleID != "" {
+			sampleBound++
+		}
+		if r.Excluded {
+			excluded++
+		}
+		if !seenWell[r.Well] {
+			seenWell[r.Well] = true
+			wells = append(wells, r.Well)
+		}
+	}
+	matched = len(matchedWells)
+	unmatched = len(seenWell) - matched
+	if 0 > unmatched {
+		unmatched = 0
+	}
+	sort.Strings(wells)
+	return matched, unmatched, sampleBound, excluded, wells
+}
+
+func computeCCK8Summary(run *ScientificRun, frozenDoc *Document, plate *Plate, plateID string, rows []RunReadoutWellRow, sha string) *RunCCK8Summary {
+	// Cross-plate ambiguity guard: multiple plates without explicit linkage.
+	plateSet := map[string]bool{}
+	for _, r := range rows {
+		if r.PlateID != "" {
+			plateSet[r.PlateID] = true
+		}
+	}
+	if len(plateSet) >= 2 {
+		linkage := ""
+		if plate != nil {
+			linkage = strings.TrimSpace(plate.SampleLinkage)
+		}
+		if linkage != "shared_units" && linkage != "independent_units" {
+			return nil
+		}
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	primary := rows[0].Metric
+	groupRole := map[string]string{}
+	for _, gi := range frozenDoc.GroupList() {
+		groupRole[gi.ID] = strings.TrimSpace(gi.Role)
+		if gi.Name != "" {
+			groupRole[gi.Name] = strings.TrimSpace(gi.Role)
+		}
+	}
+	control := ""
+	for _, r := range rows {
+		gid := firstNonEmpty(r.GroupID, r.GroupName)
+		role := firstNonEmpty(r.Role, groupRole[gid], groupRole[r.GroupName])
+		if strings.EqualFold(role, "control") || strings.EqualFold(role, "negative_control") || strings.EqualFold(groupRole[gid], "control") || strings.EqualFold(groupRole[r.GroupName], "control") {
+			control = gid
+			break
+		}
+	}
+	if control == "" {
+		for _, r := range rows {
+			gid := firstNonEmpty(r.GroupID, r.GroupName)
+			role := firstNonEmpty(r.Role, groupRole[gid], groupRole[r.GroupName])
+			if strings.EqualFold(role, "vehicle") {
+				control = gid
+				break
+			}
+		}
+	}
+	if control == "" {
+		return nil
+	}
+	if strings.EqualFold(groupRole[control], "blank") || strings.EqualFold(control, "blank") {
+		return nil
+	}
+	var cells []analysis.Cell
+	for _, r := range rows {
+		if r.Metric != primary || r.Excluded || r.Value == nil {
+			continue
+		}
+		gid := firstNonEmpty(r.GroupID, r.GroupName)
+		if gid == "" {
+			continue
+		}
+		role := firstNonEmpty(r.Role, groupRole[gid], groupRole[r.GroupName])
+		if strings.EqualFold(role, "blank") {
+			continue
+		}
+		st := analysis.Raw
+		switch strings.ToLower(r.ValueStatus) {
+		case "missing":
+			st = analysis.Missing
+		case "overflow", "invalid":
+			st = analysis.Invalid
+		case "undetected":
+			st = analysis.Undetected
+		}
+		cells = append(cells, analysis.Cell{Group: gid, SampleID: r.SampleID, Replicate: r.Replicate, Value: r.Value, Status: st})
+	}
+	if len(cells) == 0 {
+		return nil
+	}
+	res, err := analysis.AnalyzeCCK8(cells, control, analysis.Provenance{BatchID: sha, EventID: "run-readout:" + sha})
+	if err != nil {
+		return nil
+	}
+	sum := &RunCCK8Summary{ControlGroup: res.ControlGroup}
+	for pid := range plateSet {
+		sum.PlateIDs = append(sum.PlateIDs, pid)
+	}
+	sort.Strings(sum.PlateIDs)
+	for _, g := range res.Groups {
+		sum.Groups = append(sum.Groups, RunCCK8Group{Group: g.Group, N: g.N, Missing: g.Missing, Invalid: g.Invalid, Undetected: g.Undetected, Mean: g.Mean, SD: g.SD, RelativeActivity: g.RelativeActivity})
+	}
+	_ = plateID
+	return sum
+}
+
+// PreviewRunPlateReadout parses rawBytes and builds bound preview rows without mutating run.
+func PreviewRunPlateReadout(run *ScientificRun, opID, plateID, sourceName string, rawBytes []byte, opts labio.PlateImportOptions) (RunPlateReadoutPreview, error) {
+	if run == nil {
+		return RunPlateReadoutPreview{}, fmt.Errorf("Run 实例为空")
+	}
+	op, err := findRunOperation(run, opID)
+	if err != nil {
+		return RunPlateReadoutPreview{}, err
+	}
+	res, err := labio.ImportPlateMatrix(rawBytes, opts)
+	if err != nil {
+		return RunPlateReadoutPreview{}, err
+	}
+	frozenDoc, plate, resolvedPlateID, err := resolveReadoutPlate(run, op, plateID)
+	if err != nil {
+		return RunPlateReadoutPreview{}, err
+	}
+	rows := buildReadoutRows(run, frozenDoc, plate, resolvedPlateID, res)
+	matched, unmatched, sampleBound, excluded, wells := readoutPreviewCounts(rows)
+	metrics := res.MetricColumns
+	if len(metrics) == 0 {
+		metrics = []string{"value"}
+	}
+	sum256 := sha256.Sum256(rawBytes)
+	return RunPlateReadoutPreview{
+		OperationID: op.OperationID, PlateID: resolvedPlateID, SourceFileName: sourceName,
+		SourceFormat: readoutFormatOf(res, sourceName, opts), SourceSHA256: hex.EncodeToString(sum256[:]),
+		Format: res.Format, TotalRows: len(rows), MatchedWells: matched, UnmatchedWells: unmatched,
+		SampleBoundRows: sampleBound, ExcludedRows: excluded, Wells: wells,
+		MetricColumns: append([]string(nil), metrics...), MetricUnits: res.MetricUnits, Rows: rows,
+	}, nil
+}
+
+func applyRunPlateReadout(run *ScientificRun, op *RunOperationRecord, plateID, sourceName string, rawBytes []byte, opts labio.PlateImportOptions, now time.Time, note string) error {
+	res, err := labio.ImportPlateMatrix(rawBytes, opts)
+	if err != nil {
+		return err
+	}
+	frozenDoc, plate, resolvedPlateID, err := resolveReadoutPlate(run, op, plateID)
+	if err != nil {
+		return err
+	}
+	rows := buildReadoutRows(run, frozenDoc, plate, resolvedPlateID, res)
+	// Cross-plate ambiguity: rows spanning 2+ plates require explicit linkage.
+	plateSet := map[string]bool{}
+	for _, r := range rows {
+		plateSet[r.PlateID] = true
+	}
+	if len(plateSet) >= 2 {
+		linkage := strings.TrimSpace(plate.SampleLinkage)
+		if linkage != "shared_units" && linkage != "independent_units" {
+			return fmt.Errorf("跨多块孔板读数未确认样本关联 (sample_linkage)，拒绝未确认的跨板分析")
+		}
+	}
+	sum256 := sha256.Sum256(rawBytes)
+	sha := hex.EncodeToString(sum256[:])
+	metrics := res.MetricColumns
+	if len(metrics) == 0 {
+		metrics = []string{"value"}
+	}
+	summary := computeCCK8Summary(run, frozenDoc, plate, resolvedPlateID, rows, sha)
+	if op.Readout == nil {
+		op.Readout = &RunReadoutRecord{TableID: op.ModuleID, TableTitle: op.Title}
+	}
+	op.Readout.SourceFileName = sourceName
+	op.Readout.SourceFormat = readoutFormatOf(res, sourceName, opts)
+	op.Readout.SourceSHA256 = sha
+	op.Readout.PlateID = resolvedPlateID
+	op.Readout.MetricColumns = append([]string(nil), metrics...)
+	if len(res.MetricUnits) > 0 {
+		op.Readout.MetricUnits = map[string]string{}
+		for k, v := range res.MetricUnits {
+			op.Readout.MetricUnits[k] = v
+		}
+	} else {
+		op.Readout.MetricUnits = nil
+	}
+	op.Readout.Rows = rows
+	op.Readout.AnalysisSummary = summary
+	op.Readout.ManualSummaryOnly = false
+	op.Readout.RecordedRows = len(rows)
+	op.Readout.Note = strings.TrimSpace(note)
+	ts := now
+	op.Readout.RecordedAt = &ts
+	op.ActualConfirmation = ActualMeasured
+	if strings.TrimSpace(note) != "" {
+		op.ActualNote = strings.TrimSpace(note)
+	}
+	op.Status = RunOpCompleted
+	op.BlockReason = ""
+	if op.CompletedAt == nil {
+		ct := now
+		op.CompletedAt = &ct
+	} else {
+		ct := now
+		op.CompletedAt = &ct
+	}
+	setActualInput(op, "sourceFileName", sourceName)
+	setActualInput(op, "sourceSHA256", sha)
+	setActualInput(op, "sourceFormat", op.Readout.SourceFormat)
+	setActualInput(op, "plateID", resolvedPlateID)
+	setActualInput(op, "recordedRows", len(rows))
+	setActualInput(op, "manualSummaryOnly", false)
+	setActualInput(op, "actualConfirmation", string(ActualMeasured))
+	advanceActiveOperation(run)
+	run.UpdatedAt = now
+	return nil
+}
+
+// ImportRunPlateReadout imports a real plate-reader file into a running Run operation.
+func ImportRunPlateReadout(run *ScientificRun, opID, plateID, sourceName string, rawBytes []byte, opts labio.PlateImportOptions, now time.Time) error {
+	if run == nil {
+		return fmt.Errorf("Run 实例为空")
+	}
+	if run.Status != RunStatusRunning {
+		return fmt.Errorf("当前 Run 状态为 %s，仅进行中状态可导入读数", run.Status)
+	}
+	op, err := findRunOperation(run, opID)
+	if err != nil {
+		return err
+	}
+	if op.Status == RunOpCompleted {
+		return fmt.Errorf("请使用更正读数 (AmendRunReadout) 填写修改原因")
+	}
+	now = normalizeRunNow(now)
+	return applyRunPlateReadout(run, op, plateID, sourceName, rawBytes, opts, now, op.ActualNote)
+}
+
+// AmendRunReadout audited-corrects a readout operation with a newly imported file.
+func AmendRunReadout(run *ScientificRun, opID, plateID, sourceName string, rawBytes []byte, opts labio.PlateImportOptions, note, reason string, now time.Time) error {
+	if run == nil {
+		return fmt.Errorf("Run 实例为空")
+	}
+	if run.Status != RunStatusRunning {
+		return fmt.Errorf("当前 Run 状态为 %s，仅进行中状态可更正读数", run.Status)
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return fmt.Errorf("更正原因不能为空")
+	}
+	op, err := findRunOperation(run, opID)
+	if err != nil {
+		return err
+	}
+	now = normalizeRunNow(now)
+	beforeData := readoutDataMap(op.Readout)
+	before := runOpActualSummary(*op)
+	if err := applyRunPlateReadout(run, op, plateID, sourceName, rawBytes, opts, now, note); err != nil {
+		return err
+	}
+	after := runOpActualSummary(*op)
+	op.Amendments = append(op.Amendments, RunAmendmentRecord{
+		ID: fmt.Sprintf("%s-amend-%d", op.OperationID, len(op.Amendments)+1), Field: "readout", Reason: reason,
+		BeforeSummary: before, AfterSummary: after, BeforeData: beforeData, AfterData: readoutDataMap(op.Readout), AmendedAt: now,
+	})
+	recordRunDeviation(run, op.OperationID, "amendment", fmt.Sprintf("更正操作 %s 读数（%s）：%s -> %s", op.Title, reason, before, after), now)
+	run.Revision++
+	run.UpdatedAt = now
+	return nil
+}
+
+// ExportRunTidyCSV exports imported readout rows as tidy CSV.
+func ExportRunTidyCSV(run *ScientificRun, opID string) ([]byte, error) {
+	if run == nil {
+		return nil, fmt.Errorf("Run 实例为空")
+	}
+	var ops []RunOperationRecord
+	if strings.TrimSpace(opID) != "" {
+		op, err := findRunOperation(run, opID)
+		if err != nil {
+			return nil, err
+		}
+		ops = []RunOperationRecord{*op}
+	} else {
+		for _, op := range run.Operations {
+			if op.Readout != nil && len(op.Readout.Rows) > 0 {
+				ops = append(ops, op)
+			}
+		}
+	}
+	var obs []labio.TidyObservation
+	for _, op := range ops {
+		if op.Readout == nil || len(op.Readout.Rows) == 0 {
+			continue
+		}
+		amendCount := strconv.Itoa(len(op.Amendments))
+		for _, r := range op.Readout.Rows {
+			val := 0.0
+			if r.Value != nil {
+				val = *r.Value
+			}
+			status := r.ValueStatus
+			if status == "raw" {
+				status = "ok"
+			}
+			if status == "" && r.Value != nil {
+				status = "ok"
+			}
+			obs = append(obs, labio.TidyObservation{
+				Experiment: run.DesignTitle, TableID: op.Readout.TableID, PlateID: r.PlateID,
+				SampleID: r.SampleID, Well: r.Well, Group: firstNonEmpty(r.GroupName, r.GroupID),
+				Role: r.Role, Replicate: r.Replicate, Metric: firstNonEmpty(r.Metric, "value"),
+				Value: val, ValueStatus: status, Missing: r.Value == nil, RawValue: r.RawValue,
+				Unit: r.Unit, DataKind: "raw", Excluded: r.Excluded, ExcludeReason: r.ExcludeReason,
+				Extra: map[string]string{
+					"run_id": run.RunID, "run_number": strconv.Itoa(run.RunNumber),
+					"source_file": op.Readout.SourceFileName, "source_sha256": op.Readout.SourceSHA256,
+					"amendment_count": amendCount,
+				},
+			})
+		}
+	}
+	if len(obs) == 0 {
+		return nil, fmt.Errorf("无真实导入的读数行可导出（ManualSummaryOnly 或空 Rows）")
+	}
+	return labio.ExportTidyCSV(obs, labio.TidyCSVOptions{IncludeUTF8BOM: true})
+}
+
+// RecomputeAndVerifyRun re-runs seeding/ratio calculations from persisted actuals and verifies persisted outputs.
+func RecomputeAndVerifyRun(run *ScientificRun) error {
+	if run == nil {
+		return fmt.Errorf("Run 实例为空")
+	}
+	frozenDoc, err := Parse(run.FrozenDesignSource)
+	if err != nil {
+		return fmt.Errorf("冻结设计解析失败：%w", err)
+	}
+	opCtx := BuildRunPlateOperationContext(frozenDoc, run)
+	flat, _ := flattenModules(frozenDoc.Modules)
+	modulesByID := map[string]Module{}
+	for _, m := range flat {
+		if m.ID != "" {
+			modulesByID[m.ID] = m
+		}
+	}
+	for i := range run.Operations {
+		op := &run.Operations[i]
+		if op.Kind != "seeding" && op.Kind != "ratio_dilution" {
+			continue
+		}
+		mod, ok := modulesByID[op.ModuleID]
+		if !ok {
+			return fmt.Errorf("操作 %s：冻结设计中未找到模块 %q", op.OperationID, op.ModuleID)
+		}
+		if op.Kind == "seeding" {
+			var override *RunCellCountOverride
+			if op.CellCount != nil {
+				override = &RunCellCountOverride{
+					SquareCounts:           append([]int(nil), op.CellCount.SquareCounts...),
+					DeadCounts:             append([]int(nil), op.CellCount.DeadCounts...),
+					DilutionFactor:         func() *float64 { v := op.CellCount.DilutionFactor; return &v }(),
+					AvailableStockVolumeUL: cloneFloatPtr(op.CellCount.AvailableStockVolumeUL),
+				}
+				// ActualInputs cross-check for available stock.
+				if av, ok2 := anyFloat(op.ActualInputs["availableStockVolumeUL"]); ok2 && op.CellCount.AvailableStockVolumeUL != nil && !approxEqualFloat(av, *op.CellCount.AvailableStockVolumeUL) {
+					return fmt.Errorf("操作 %s：ActualInputs.availableStockVolumeUL (%v) 与 CellCount.availableStockVolumeUL (%v) 不一致", op.OperationID, av, *op.CellCount.AvailableStockVolumeUL)
+				}
+			}
+			inputs, _, bErr := BuildWave1CellSeedingInputsForContext(frozenDoc, opCtx, mod.Data, nil, override)
+			if bErr != nil {
+				return fmt.Errorf("操作 %s：重算接种输入失败：%w", op.OperationID, bErr)
+			}
+			targetCount := inputs.Seed.TargetWellCount
+			if targetCount == 0 && op.SourceMode == "manual" {
+				targetCount = op.ManualTargetCount
+			}
+			seedInput := inputs.Seed
+			seedInput.TargetWellCount = targetCount
+			cRes := corescimath.CountCells(inputs.Count)
+			if cRes.HasCount && cRes.ViableCellsPerML > 0 && seedInput.ActualStockCellsPerML == nil {
+				v := cRes.ViableCellsPerML
+				seedInput.ActualStockCellsPerML = &v
+			}
+			seedRes := corescimath.ComputeCellSeeding(seedInput)
+			fail := func(field string, got, want any) error {
+				return fmt.Errorf("操作 %s：重算不一致 %s：持久化=%v 重算=%v", op.OperationID, field, got, want)
+			}
+			if op.CellCount != nil {
+				if !approxEqualFloat(op.CellCount.ChamberVolumeML, inputs.Count.ChamberVolumeML) {
+					return fail("chamberVolumeML", op.CellCount.ChamberVolumeML, inputs.Count.ChamberVolumeML)
+				}
+				if !approxEqualFloat(op.CellCount.ViableCellsPerML, cRes.ViableCellsPerML) {
+					return fail("viableCellsPerML", op.CellCount.ViableCellsPerML, cRes.ViableCellsPerML)
+				}
+				if !approxEqualFloat(op.CellCount.DilutionFactor, inputs.Count.DilutionFactor) {
+					return fail("dilutionFactor", op.CellCount.DilutionFactor, inputs.Count.DilutionFactor)
+				}
+				if op.CellCount.AvailableStockVolumeUL != nil || seedInput.AvailableStockVolumeUL != nil {
+					if op.CellCount.AvailableStockVolumeUL == nil || seedInput.AvailableStockVolumeUL == nil {
+						return fail("availableStockVolumeUL", op.CellCount.AvailableStockVolumeUL, seedInput.AvailableStockVolumeUL)
+					}
+					if !approxEqualFloat(*op.CellCount.AvailableStockVolumeUL, *seedInput.AvailableStockVolumeUL) {
+						return fail("availableStockVolumeUL", *op.CellCount.AvailableStockVolumeUL, *seedInput.AvailableStockVolumeUL)
+					}
+				}
+				if op.CellCount.MinViabilityWarnPct != nil && !approxEqualFloat(*op.CellCount.MinViabilityWarnPct, inputs.Count.MinViabilityWarnPct) {
+					return fail("minViabilityWarnPct", *op.CellCount.MinViabilityWarnPct, inputs.Count.MinViabilityWarnPct)
+				}
+				if op.CellCount.MinPipetteWarnUL != nil && !approxEqualFloat(*op.CellCount.MinPipetteWarnUL, seedInput.MinPipetteWarnUL) {
+					return fail("minPipetteWarnUL", *op.CellCount.MinPipetteWarnUL, seedInput.MinPipetteWarnUL)
+				}
+			}
+			if op.SeedingDerived != nil {
+				d := op.SeedingDerived
+				if d.TargetWells != targetCount {
+					return fail("seedingDerived.targetWells", d.TargetWells, targetCount)
+				}
+				if !approxEqualFloat(d.TotalSuspensionUL, seedRes.TotalSuspensionUL) {
+					return fail("seedingDerived.totalSuspensionUL", d.TotalSuspensionUL, seedRes.TotalSuspensionUL)
+				}
+				if !approxEqualFloat(d.TotalCellsNeeded, seedRes.TotalCellsNeeded) {
+					return fail("seedingDerived.totalCellsNeeded", d.TotalCellsNeeded, seedRes.TotalCellsNeeded)
+				}
+				if (d.StockSuspensionUL == nil) != (seedRes.StockSuspensionUL == nil) {
+					return fail("seedingDerived.stockSuspensionUL", d.StockSuspensionUL, seedRes.StockSuspensionUL)
+				}
+				if d.StockSuspensionUL != nil && seedRes.StockSuspensionUL != nil && !approxEqualFloat(*d.StockSuspensionUL, *seedRes.StockSuspensionUL) {
+					return fail("seedingDerived.stockSuspensionUL", *d.StockSuspensionUL, *seedRes.StockSuspensionUL)
+				}
+				if (d.MediaVolumeUL == nil) != (seedRes.MediaVolumeUL == nil) {
+					return fail("seedingDerived.mediaVolumeUL", d.MediaVolumeUL, seedRes.MediaVolumeUL)
+				}
+				if d.MediaVolumeUL != nil && seedRes.MediaVolumeUL != nil && !approxEqualFloat(*d.MediaVolumeUL, *seedRes.MediaVolumeUL) {
+					return fail("seedingDerived.mediaVolumeUL", *d.MediaVolumeUL, *seedRes.MediaVolumeUL)
+				}
+			}
+			// Status verification for non-terminal ops.
+			if op.Status != RunOpCompleted && op.Status != RunOpSkipped {
+				if seedRes.Readiness == corescimath.OpReadinessReady {
+					if op.Status != RunOpPending {
+						return fail("status", op.Status, RunOpPending)
+					}
+				} else if op.Status != RunOpBlocked {
+					return fail("status", op.Status, RunOpBlocked)
+				}
+			}
+			continue
+		}
+		// ratio_dilution
+		ratioIn, _, bErr := BuildWave1RatioInputForContext(frozenDoc, opCtx, mod.Data)
+		if bErr != nil {
+			return fmt.Errorf("操作 %s：重算配液输入失败：%w", op.OperationID, bErr)
+		}
+		// ActualInputs may carry ratio overrides; verify they match persisted derived when present.
+		rRes := corescimath.ComputeRatioDilution(ratioIn)
+		if op.RatioDerived != nil {
+			d := op.RatioDerived
+			if !approxEqualFloat(d.TotalVolumeUL, rRes.TotalVolumeUL) || !approxEqualFloat(d.StockVolumeUL, rRes.StockVolumeUL) || !approxEqualFloat(d.DiluentVolumeUL, rRes.DiluentVolumeUL) {
+				return fmt.Errorf("操作 %s：重算不一致 ratioDerived：持久化 total=%v stock=%v diluent=%v 重算 total=%v stock=%v diluent=%v", op.OperationID, d.TotalVolumeUL, d.StockVolumeUL, d.DiluentVolumeUL, rRes.TotalVolumeUL, rRes.StockVolumeUL, rRes.DiluentVolumeUL)
+			}
+			if d.Valid != rRes.Valid {
+				return fmt.Errorf("操作 %s：重算不一致 ratioDerived.valid：持久化=%v 重算=%v", op.OperationID, d.Valid, rRes.Valid)
+			}
+		}
+		if op.Status != RunOpCompleted && op.Status != RunOpSkipped {
+			if rRes.Valid {
+				if op.Status != RunOpPending {
+					return fmt.Errorf("操作 %s：重算不一致 status：持久化=%s 重算=%s", op.OperationID, op.Status, RunOpPending)
+				}
+			} else if op.Status != RunOpBlocked {
+				return fmt.Errorf("操作 %s：重算不一致 status：持久化=%s 重算=%s", op.OperationID, op.Status, RunOpBlocked)
+			}
+		}
+	}
 	return nil
 }
 

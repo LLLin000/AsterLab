@@ -91,7 +91,8 @@ func (v *Vault) ListRunsForDesign(designRelPath string) ([]*asterdoc.ScientificR
 	return v.ListRunsForDesignWithID(designRelPath, "")
 }
 
-// ListRunsForDesignWithID matches by design doc ID (when non-empty) OR by design rel path.
+// ListRunsForDesignWithID matches strictly by design doc ID when both sides have one;
+// otherwise (legacy docs with an empty DesignDocID on either side) it falls back to rel path.
 func (v *Vault) ListRunsForDesignWithID(designRelPath, designDocID string) ([]*asterdoc.ScientificRun, error) {
 	if v == nil || v.Root == "" {
 		return nil, nil
@@ -118,7 +119,14 @@ func (v *Vault) ListRunsForDesignWithID(designRelPath, designDocID string) ([]*a
 		if rErr != nil || run == nil {
 			continue
 		}
-		if (wantID != "" && strings.TrimSpace(run.DesignDocID) == wantID) || (wantRel != "" && normalizeRunDesignRelPath(run.DesignRelPath) == wantRel) {
+		runIDTrim := strings.TrimSpace(run.DesignDocID)
+		matched := false
+		if wantID != "" && runIDTrim != "" {
+			matched = runIDTrim == wantID
+		} else if wantRel != "" {
+			matched = normalizeRunDesignRelPath(run.DesignRelPath) == wantRel
+		}
+		if matched {
 			out = append(out, run)
 		}
 	}

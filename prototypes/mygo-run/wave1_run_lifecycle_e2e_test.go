@@ -12,9 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LLLin000/AsterCore/analysis"
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/asterdoc"
+	"asterlab-mygo-prototype/internal/labio"
 	"asterlab-mygo-prototype/internal/shell"
 	"asterlab-mygo-prototype/internal/theme"
 )
@@ -272,7 +274,9 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 			clickUI(fmt.Sprintf("组别 %d 角色", i+1))
 			clickUI(gs.role)
 		}
-		replaceInputText(fmt.Sprintf("组别 %d n", i+1), gs.n, true)
+		if gs.role != "空白组" {
+			replaceInputText(fmt.Sprintf("组别 %d n", i+1), gs.n, true)
+		}
 		replaceInputText(fmt.Sprintf("组别 %d 复孔", i+1), gs.rep, true)
 	}
 
@@ -372,11 +376,18 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	if len(p2Units) != 2 || fmt.Sprint(p2Units["g-2-1"]) != "[1 2 3]" || fmt.Sprint(p2Units["g-2-2"]) != "[1 2 3]" {
 		t.Fatalf("Plate 2 Drug A units = %+v, want g-2-1:[1 2 3] and g-2-2:[1 2 3]", p2Units)
 	}
-	diagReport := asterdoc.DiagnoseDocument(ldPlates.Parsed, nil)
-	for _, d := range diagReport {
-		if strings.HasPrefix(d.Code, "SCI-UNIT-") && d.TargetID == plate1ID {
-			t.Fatalf("unexpected Plate 1 sample-unit diagnostic: %+v", d)
+	if diagReport := asterdoc.DiagnoseDocument(ldPlates.Parsed, nil); len(diagReport) >= 0 {
+		for _, d := range diagReport {
+			if strings.HasPrefix(d.Code, "SCI-UNIT-") && d.TargetID == plate1ID {
+				t.Fatalf("unexpected Plate 1 sample-unit diagnostic: %+v", d)
+			}
 		}
+	}
+	if fmBlank, _, _ := asterdoc.ScanFrontmatter(ldPlates.Source); strings.TrimSpace(fmBlank.ID) == "" {
+		t.Fatalf("expected newly created blank experiment to carry non-empty stable id frontmatter, got:\n%s", ldPlates.Source)
+	}
+	if !tt.HasText("个空白孔") {
+		t.Fatalf("expected Blank group rendered as \"个空白孔\" rather than biological n=1×3; texts=%v", tt.Texts())
 	}
 
 	insertFromComponentBrowser("插入 实验步骤节")
@@ -698,10 +709,11 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	_ = shell.ModeReview
 }
 
-// TestWave1_Hardening_MixedExperimentUnifiedRunE2E verifies mixed-experiment unified Run orchestration,
-// stock-shortage blocking, checklist/timer/data_table execution, skip/amend/terminate gates,
-// rename/move Run lookup preservation by DesignDocID, and SHA-256 tamper rejection.
-func TestWave1_Hardening_MixedExperimentUnifiedRunE2E(t *testing.T) {
+// TestWave1_Hardening_MixedExperimentUnifiedRunIntegration verifies mixed-experiment unified Run orchestration,
+// persisted calculation provenance & RecomputeAndVerifyRun, real raw plate readout preview/import/CCK-8/Tidy CSV export,
+// required checklist gate, post-completion Timer/Readout amend gates, same-path DocID isolation, cross-plate analysis guard,
+// and SHA-256 tamper rejection.
+func TestWave1_Hardening_MixedExperimentUnifiedRunIntegration(t *testing.T) {
 	vaultRoot := filepath.Join(t.TempDir(), "Wave1HardeningMixedVault")
 	if err := os.MkdirAll(vaultRoot, 0o755); err != nil {
 		t.Fatal(err)
@@ -837,7 +849,7 @@ inputs:
 ` + "```" + `
 
 #@ 5. 药物处理
-- [ ] 吸除旧培养基并加入工作液
+- [ ] [!] 确认阳性/阴性加药无遗漏
 - [ ] 标记空白对照孔未加药
 
 #@ 6. 酶标仪检测与原始数据记录
@@ -846,6 +858,7 @@ kind: data_table
 schema: 1
 id: table-mix-readout
 title: CCK-8 酶标仪 450 nm 读数表
+container_ref: plate-mix-01
 columns:
   - { key: well, label: 孔位, value_kind: text }
   - { key: group, label: 分组, value_kind: text }
@@ -922,12 +935,15 @@ rows: []
 		t.Fatal(err)
 	}
 
-	// Step 3 Timer + Step 4 Ratio (Skip requires non-empty reason) + Step 5 Checklist + Step 6 DataTable
+	// Step 3 Timer + post-completion rewrite rejection + audited Amend
 	if err := asterdoc.RecordRunTimerActual(run, run.Operations[2].OperationID, 24*3600+900, "实际培养 24h15m", t0.Add(9*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if err := asterdoc.CompleteRunOperationWithConfirm(run, run.Operations[2].OperationID, asterdoc.ActualConfirmedAsPlanned, nil, "孵育结束", t0.Add(10*time.Minute)); err != nil {
 		t.Fatal(err)
+	}
+	if err := asterdoc.RecordRunTimerActual(run, run.Operations[2].OperationID, 25*3600, "未走更正", t0.Add(10*time.Minute+5*time.Second)); err == nil {
+		t.Fatalf("expected completed timer to reject direct RecordRunTimerActual overwrite")
 	}
 	if err := asterdoc.SkipRunOperation(run, run.Operations[3].OperationID, "", t0.Add(11*time.Minute)); err == nil {
 		t.Fatalf("expected SkipRunOperation to reject empty reason")
@@ -935,11 +951,62 @@ rows: []
 	if err := asterdoc.SkipRunOperation(run, run.Operations[3].OperationID, "使用现成预配工作液批号 LOT-202612", t0.Add(12*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
+	// Step 5 Required checklist gate: reject unchecked required item without override note
+	if err := asterdoc.CompleteRunOperationWithConfirm(run, run.Operations[4].OperationID, asterdoc.ActualConfirmedAsPlanned, nil, "", t0.Add(12*time.Minute+30*time.Second)); err == nil {
+		t.Fatalf("expected required checklist item to block completion when unchecked without override note")
+	}
+	if err := asterdoc.ToggleRunChecklistItem(run, run.Operations[4].OperationID, run.Operations[4].CheckItems[0].ID, t0.Add(12*time.Minute+45*time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	if err := asterdoc.CompleteRunOperationWithConfirm(run, run.Operations[4].OperationID, asterdoc.ActualConfirmedAsPlanned, nil, "加药完成", t0.Add(13*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if err := asterdoc.RecordRunReadout(run, run.Operations[5].OperationID, 15, "已导入 15 孔 OD450 原始读数", t0.Add(14*time.Minute)); err != nil {
-		t.Fatal(err)
+
+	// Step 6 DataTable: real 96-well CCK-8 CSV -> PreviewRunPlateReadout -> ImportRunPlateReadout -> CCK-8 Summary -> ExportRunTidyCSV
+	cck8CSV := strings.Join([]string{
+		"Row,1,2,3,4,5,6,7,8,9,10,11,12",
+		"A,,,,,,,,,,,,",
+		"B,,0.812,0.795,0.806,0.820,0.798,0.809,,,,,",
+		"C,,0.410,0.405,0.415,0.422,0.408,0.412,,,,,",
+		"D,,,,,,,,,,,,",
+		"E,,,,,,,,,,,,",
+		"F,,,,,,,,,,,,",
+		"G,,,,,,,,,,,,",
+		"H,,,,,,,,,,0.095,0.098,0.096",
+	}, "\n")
+	prev, err := asterdoc.PreviewRunPlateReadout(run, run.Operations[5].OperationID, "plate-mix-01", "cck8_plate.csv", []byte(cck8CSV), labio.PlateImportOptions{})
+	if err != nil {
+		t.Fatalf("PreviewRunPlateReadout failed: %v", err)
+	}
+	if prev.MatchedWells != 15 || prev.SampleBoundRows != 15 {
+		t.Fatalf("expected 15 matched & sample-bound wells in preview, got %+v", prev)
+	}
+	if err := asterdoc.ImportRunPlateReadout(run, run.Operations[5].OperationID, "plate-mix-01", "cck8_plate.csv", []byte(cck8CSV), labio.PlateImportOptions{}, t0.Add(14*time.Minute)); err != nil {
+		t.Fatalf("ImportRunPlateReadout failed: %v", err)
+	}
+	if err := asterdoc.RecordRunReadout(run, run.Operations[5].OperationID, 99, "direct overwrite", t0.Add(14*time.Minute+10*time.Second)); err == nil {
+		t.Fatalf("expected completed readout op to reject direct RecordRunReadout overwrite")
+	}
+	ro := run.Operations[5].Readout
+	if ro == nil || ro.ManualSummaryOnly || len(ro.Rows) != 15 || ro.AnalysisSummary == nil || len(ro.AnalysisSummary.Groups) != 2 {
+		t.Fatalf("expected full Run readout dataset + CCK-8 summary (Control + Treated, Blank excluded), got %+v", ro)
+	}
+	tidyCSV, err := asterdoc.ExportRunTidyCSV(run, "")
+	if err != nil {
+		t.Fatalf("ExportRunTidyCSV failed: %v", err)
+	}
+	tidyStr := string(tidyCSV)
+	for _, colWant := range []string{"plate-mix-01", "g-1-1", "g-2-1", "0.812", "cck8_plate.csv", run.RunID} {
+		if !strings.Contains(tidyStr, colWant) {
+			t.Fatalf("ExportRunTidyCSV missing %q:\n%s", colWant, tidyStr)
+		}
+	}
+	// Cross-plate CCK-8 pooling without confirmed linkage must fail
+	if _, err := analysis.AnalyzeCCK8([]analysis.Cell{
+		{PlateID: "plate-a", Group: "Control", Value: func() *float64 { v := 0.8; return &v }(), Status: analysis.Raw},
+		{PlateID: "plate-b", Group: "Treated", Value: func() *float64 { v := 0.4; return &v }(), Status: analysis.Raw},
+	}, "Control", analysis.Provenance{BatchID: "b1", EventID: "e1"}); err == nil {
+		t.Fatalf("expected unconfirmed cross-plate CCK-8 pooling to fail")
 	}
 
 	// Terminate requires reason -> terminate -> verify Review termination banner
@@ -966,16 +1033,35 @@ rows: []
 	if len(loadedRuns) != 1 || loadedRuns[0].RunID != run.RunID || loadedRuns[0].DesignDocID != "exp-w1-hardening-mixed-001" {
 		t.Fatalf("expected Run lookup preserved across Rename+Move, got %+v", loadedRuns)
 	}
+	// Verify persisted AvailableStockVolumeUL=200 + structured BeforeData/AfterData + RecomputeAndVerifyRun after reload!
+	reloaded := loadedRuns[0]
+	if reloaded.Operations[1].CellCount == nil || reloaded.Operations[1].CellCount.AvailableStockVolumeUL == nil || *reloaded.Operations[1].CellCount.AvailableStockVolumeUL != 200 {
+		t.Fatalf("expected persisted AvailableStockVolumeUL=200 on reloaded Run, got %+v", reloaded.Operations[1].CellCount)
+	}
+	if len(reloaded.Operations[1].Amendments) != 1 || len(reloaded.Operations[1].Amendments[0].BeforeData) == 0 || len(reloaded.Operations[1].Amendments[0].AfterData) == 0 {
+		t.Fatalf("expected structured BeforeData/AfterData on amendment, got %+v", reloaded.Operations[1].Amendments)
+	}
+	if err := asterdoc.RecomputeAndVerifyRun(reloaded); err != nil {
+		t.Fatalf("RecomputeAndVerifyRun failed on reloaded Run: %v", err)
+	}
+	// Recreating a different experiment (new DesignDocID) at the OLD path must NOT inherit old Runs!
+	recreatedSrc := strings.Replace(mixedSource, "exp-w1-hardening-mixed-001", "exp-w1-recreated-new-id", 1)
+	if err := os.WriteFile(filepath.Join(vaultRoot, mixedRel), []byte(recreatedSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if leaked := a.loadRunsForDesign(mixedRel); len(leaked) != 0 {
+		t.Fatalf("new doc with different DesignDocID at old path must NOT inherit old Runs, got %+v", leaked)
+	}
 
-	// UI Review banner for Terminated Run
+	// UI Review banner + CCK-8 summary + structured amendment for Terminated Run
 	ttRev := ui.NewTesterWith(func() {
 		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
 		a.renderScientificRunReviewPanel(movedRel, "混合细胞药物处理与酶标仪检测", mixedSource, loadedRuns)
 	}, 1280, 860, ui.TesterOptions{Dark: false})
 	ttRev.Frame()
-	if !ttRev.HasText("终止原因：酶标仪临时校准维护") || !ttRev.HasText("已更正 1 次") {
-		t.Fatalf("expected Review termination banner and amendment badge, texts=%v", ttRev.Texts())
+	if !ttRev.HasText("终止原因：酶标仪临时校准维护") || !ttRev.HasText("已更正 1 次") || !ttRev.HasText("cck8_plate.csv") {
+		t.Fatalf("expected Review termination banner, amendment badge, and CCK-8 source file, texts=%v", ttRev.Texts())
 	}
 
 	// Dump mixed experiment artifacts if requested
@@ -985,6 +1071,7 @@ rows: []
 		if b, err := json.MarshalIndent(loadedRuns[0], "", "  "); err == nil {
 			_ = os.WriteFile(filepath.Join(dumpDir, "w1_hardening_mixed_run.json"), b, 0o644)
 		}
+		_ = os.WriteFile(filepath.Join(dumpDir, "w1_closure_run1_tidy.csv"), tidyCSV, 0o644)
 	}
 
 	// SHA-256 tamper rejection on disk

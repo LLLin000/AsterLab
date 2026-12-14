@@ -6,6 +6,7 @@ package vault
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -528,8 +529,73 @@ func (v *Vault) CreateFolder(parentRel, name string) (string, error) {
 	return v.RelPath(targetAbs), nil
 }
 
-// CreateExperiment creates a new `.asterml` file in folderRel ("" for root)
-// with optional template source and scheduled date, avoiding filename collisions.
+// NewExperimentDocID returns a fresh stable DesignDocID: exp-DATE-HEX.
+func NewExperimentDocID() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("exp-%s-%d", time.Now().UTC().Format("20060102"), time.Now().UnixNano())
+	}
+	return fmt.Sprintf("exp-%s-%s", time.Now().UTC().Format("20060102"), hex.EncodeToString(b[:]))
+}
+
+// ensureFrontmatterDocID sets the frontmatter id only when missing or empty, preserving other keys.
+func ensureFrontmatterDocID(src, docID string) string {
+	return setFrontmatterDocID(src, docID, false)
+}
+
+// forceFrontmatterDocID replaces or assigns the frontmatter id unconditionally.
+func forceFrontmatterDocID(src, docID string) string {
+	return setFrontmatterDocID(src, docID, true)
+}
+
+func setFrontmatterDocID(src, docID string, force bool) string {
+	docID = strings.TrimSpace(docID)
+	if docID == "" {
+		return src
+	}
+	prefix := ""
+	work := src
+	if strings.HasPrefix(work, "\ufeff") {
+		prefix = "\ufeff"
+		work = work[len(prefix):]
+	}
+	work = strings.ReplaceAll(work, "\r\n", "\n")
+	lines := strings.SplitAfter(work, "\n")
+	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
+		return prefix + "---\nid: " + docID + "\n---\n\n" + work
+	}
+	closeIdx := -1
+	for i := 1; i < len(lines); i++ {
+		tr := strings.TrimSpace(lines[i])
+		if tr == "---" || tr == "..." {
+			closeIdx = i
+			break
+		}
+		if strings.HasPrefix(tr, "```") {
+			break
+		}
+	}
+	if closeIdx < 0 {
+		return prefix + "---\nid: " + docID + "\n---\n\n" + work
+	}
+	for i := 1; i < closeIdx; i++ {
+		trimmed := strings.TrimRight(lines[i], "\n")
+		if strings.HasPrefix(trimmed, "id:") || strings.HasPrefix(trimmed, "id :") {
+			v := strings.TrimPrefix(strings.TrimPrefix(trimmed, "id:"), "id :")
+			v = strings.Trim(strings.TrimSpace(v), "\"'")
+			if force || v == "" {
+				lines[i] = "id: " + docID + "\n"
+			}
+			return prefix + strings.Join(lines, "")
+		}
+	}
+	lines = append(lines, "")
+	copy(lines[2:], lines[1:])
+	lines[1] = "id: " + docID + "\n"
+	return prefix + strings.Join(lines, "")
+}
+
+// CreateExperiment creates a new .asterml file in folderRel.
 func (v *Vault) CreateExperiment(folderRel, title, dateYMD, templateSource string) (FileEntry, error) {
 	baseTitle := strings.TrimSpace(title)
 	if baseTitle == "" {
@@ -554,6 +620,8 @@ func (v *Vault) CreateExperiment(folderRel, title, dateYMD, templateSource strin
 	} else {
 		src = asterdoc.SetFrontmatterMetadata(src, baseTitle, "", "planned")
 	}
+	// Fresh DesignDocID: never share the template's id (or lack of one).
+	src = forceFrontmatterDocID(src, NewExperimentDocID())
 	if err := asterdoc.WriteFileAtomic(targetAbs, []byte(src)); err != nil {
 		return FileEntry{}, err
 	}
@@ -603,6 +671,9 @@ func (v *Vault) DuplicateFile(relPath, targetDateYMD string) (FileEntry, error) 
 		} else {
 			src = asterdoc.SetFrontmatterMetadata(src, newTitle, "", "planned")
 		}
+	}
+	if strings.EqualFold(filepath.Ext(relPath), ".asterml") {
+		src = forceFrontmatterDocID(src, NewExperimentDocID())
 	}
 	if err := asterdoc.WriteFileAtomic(nextAbs, []byte(src)); err != nil {
 		return FileEntry{}, err

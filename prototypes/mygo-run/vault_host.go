@@ -2001,8 +2001,8 @@ func (a *app) createBlankExperiment(folderRel string) {
 	rel := a.vault.RelPath(cand)
 	title := strings.TrimSuffix(filepath.Base(cand), ".asterml")
 	nowRFC := time.Now().Format(time.RFC3339)
-	src := fmt.Sprintf("---\nasterml: %q\ntitle: %s\ncreated_at: %s\nstage: planned\n---\n\n",
-		asterdoc.EnvelopeFormatVersion, title, nowRFC)
+	src := fmt.Sprintf("---\nasterml: %q\nid: %s\ntitle: %s\ncreated_at: %s\nstage: planned\n---\n\n",
+		asterdoc.EnvelopeFormatVersion, vault.NewExperimentDocID(), title, nowRFC)
 	if err := asterdoc.WriteFileAtomic(cand, []byte(src)); err != nil {
 		a.syncErr = fmt.Sprintf("新建空白实验失败：%v", err)
 		return

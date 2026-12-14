@@ -293,3 +293,130 @@ func TestVaultRuns_RenameMoveTrashAndSyncConflictIgnore(t *testing.T) {
 		t.Fatalf("conflict file must remain listed after rewrite, got %v err=%v", conflicts, err)
 	}
 }
+
+func TestListRunsForDesignWithID_StrictIDNoSamePathLeakage(t *testing.T) {
+	root := t.TempDir()
+	v, err := Open(root)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t0 := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
+	relPath := "proj/doc.asterml"
+	if err := os.MkdirAll(filepath.Join(root, "proj"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "proj", "doc.asterml"), []byte("---\nasterml: \"2.1\"\nid: exp-doc-a\ntitle: Doc A\n---\n\n# A\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runA, err := asterdoc.StartScientificRun(relPath, vaultRunTestDesignSrc, 1, t0)
+	if err != nil {
+		t.Fatalf("StartScientificRun A: %v", err)
+	}
+	runA.DesignDocID = "exp-doc-a"
+	if err := v.SaveRun(runA); err != nil {
+		t.Fatalf("SaveRun A: %v", err)
+	}
+	if _, err := v.Trash(relPath); err != nil {
+		t.Fatalf("Trash A: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "proj", "doc.asterml"), []byte("---\nasterml: \"2.1\"\nid: exp-doc-b\ntitle: Doc B\n---\n\n# B\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	listB, err := v.ListRunsForDesignWithID(relPath, "exp-doc-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listB) != 0 {
+		t.Fatalf("Doc B at same path must inherit 0 runs, got %d", len(listB))
+	}
+	listA, err := v.ListRunsForDesignWithID("moved/path.asterml", "exp-doc-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listA) != 1 || listA[0].RunID != runA.RunID {
+		t.Fatalf("moved Doc A must resolve Run #1 strictly by ID, got %d runs", len(listA))
+	}
+	// Legacy fallback: run with empty DesignDocID resolves by path.
+	legacy, err := asterdoc.StartScientificRun("legacy/old.asterml", vaultRunTestDesignSrc, 1, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy.DesignDocID = ""
+	if err := v.SaveRun(legacy); err != nil {
+		t.Fatal(err)
+	}
+	byPath, err := v.ListRunsForDesignWithID("legacy/old.asterml", "exp-anything")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byPath) != 1 || byPath[0].RunID != legacy.RunID {
+		t.Fatalf("legacy run must resolve by relPath, got %d runs", len(byPath))
+	}
+	byPathNoID, err := v.ListRunsForDesignWithID("legacy/old.asterml", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byPathNoID) != 1 {
+		t.Fatalf("legacy run without wantID must resolve by relPath, got %d", len(byPathNoID))
+	}
+}
+
+func TestCreateAndDuplicateAssignDistinctDocIDs(t *testing.T) {
+	root := t.TempDir()
+	v, err := Open(root)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	tmpl := "---\nasterml: \"2.1\"\nid: exp-template-id\ntitle: Tmpl\nstage: planned\n---\n\n# Body\n"
+	e1, err := v.CreateExperiment("", "Exp One", "", tmpl)
+	if err != nil {
+		t.Fatalf("CreateExperiment 1: %v", err)
+	}
+	e2, err := v.CreateExperiment("", "Exp Two", "", tmpl)
+	if err != nil {
+		t.Fatalf("CreateExperiment 2: %v", err)
+	}
+	readID := func(rel string) string {
+		raw, rErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if rErr != nil {
+			t.Fatalf("read %s: %v", rel, rErr)
+		}
+		fm, _, ok := asterdoc.ScanFrontmatter(string(raw))
+		if !ok {
+			t.Fatalf("ScanFrontmatter failed for %s:\n%s", rel, string(raw))
+		}
+		return strings.TrimSpace(fm.ID)
+	}
+	id1, id2 := readID(e1.RelPath), readID(e2.RelPath)
+	if id1 == "" || id2 == "" {
+		t.Fatalf("created experiments must have non-empty id, got %q %q", id1, id2)
+	}
+	if id1 == id2 || id1 == "exp-template-id" || id2 == "exp-template-id" {
+		t.Fatalf("template instances must not share template id, got %q %q", id1, id2)
+	}
+	dup, err := v.DuplicateFile(e1.RelPath, "")
+	if err != nil {
+		t.Fatalf("DuplicateFile: %v", err)
+	}
+	idDup := readID(dup.RelPath)
+	if idDup == "" || idDup == id1 {
+		t.Fatalf("duplicate must have fresh non-empty id distinct from original %q, got %q", id1, idDup)
+	}
+	if idDup == id2 {
+		t.Fatalf("duplicate id must also differ from other experiment, got %q", idDup)
+	}
+	// ensure helper: preserves existing id, fills missing, preserves other keys.
+	kept := ensureFrontmatterDocID("---\nasterml: \"2.1\"\nid: exp-keep\ntitle: Keep\n---\n\n# X\n", "exp-new")
+	fm, _, ok := asterdoc.ScanFrontmatter(kept)
+	if !ok || fm.ID != "exp-keep" || fm.Title != "Keep" {
+		t.Fatalf("ensure must keep existing id and keys, got %+v ok=%v", fm, ok)
+	}
+	filled := ensureFrontmatterDocID("---\nasterml: \"2.1\"\ntitle: NoID\ncustom_key: 42\n---\n\n# X\n", "exp-filled")
+	fm2, _, ok2 := asterdoc.ScanFrontmatter(filled)
+	if !ok2 || fm2.ID != "exp-filled" {
+		t.Fatalf("ensure must fill missing id, got %+v ok=%v src=%s", fm2, ok2, filled)
+	}
+	if !strings.Contains(filled, "custom_key: 42") {
+		t.Fatalf("ensure must preserve unknown frontmatter keys, got %s", filled)
+	}
+}

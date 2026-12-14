@@ -296,7 +296,9 @@ func TestWave1_UserJourney_BlankToMultiPlateUIOnlyE2E(t *testing.T) {
 			clickUI(fmt.Sprintf("组别 %d 角色", i+1))
 			clickUI(gs.role)
 		}
-		replaceInputText(fmt.Sprintf("组别 %d n", i+1), gs.n, true)
+		if gs.role != "空白组" {
+			replaceInputText(fmt.Sprintf("组别 %d n", i+1), gs.n, true)
+		}
 		replaceInputText(fmt.Sprintf("组别 %d 复孔", i+1), gs.rep, true)
 	}
 

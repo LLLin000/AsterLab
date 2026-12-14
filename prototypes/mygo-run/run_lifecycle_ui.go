@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/asterdoc"
+	"asterlab-mygo-prototype/internal/labio"
 	"asterlab-mygo-prototype/internal/shell"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
@@ -21,6 +22,35 @@ import (
 )
 
 const runPreviewSentinel = "__preview__"
+
+// runReadoutPreviewByOp caches the last plate-readout preview per Run operation (key: baseKey).
+var runReadoutPreviewByOp = map[string]asterdoc.RunPlateReadoutPreview{}
+
+func renderRunCCK8SummaryPills(tok theme.Tokens, sum *asterdoc.RunCCK8Summary) {
+	if sum == nil || len(sum.Groups) == 0 {
+		return
+	}
+	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+		components.Badge("CCK-8 分组汇总", components.BadgeNeutral)
+		for _, g := range sum.Groups {
+			prefix := ""
+			if g.Group == sum.ControlGroup {
+				prefix = "对照组 "
+			}
+			components.Badge(fmt.Sprintf("%s%s 均值 %.3f ± SD %.3f · 相对活性 %.1f%% (n=%d)", prefix, g.Group, g.Mean, g.SD, g.RelativeActivity*100, g.N), components.BadgeNeutral)
+		}
+	})
+}
+
+func distinctRunWells(rows []asterdoc.RunReadoutWellRow) int {
+	seen := map[string]bool{}
+	for _, r := range rows {
+		if r.Well != "" {
+			seen[r.Well] = true
+		}
+	}
+	return len(seen)
+}
 
 func (a *app) runInputSig(key, defaultVal string) *ui.Signal[string] {
 	if a.runInputSigs == nil {
@@ -419,7 +449,11 @@ func (a *app) renderScientificRunConsole(relPath, currentDesignSource string, ru
 					if chk.Checked {
 						mark = "✓"
 					}
-					components.Button(mark+" "+chk.Text, components.ButtonGhost).OnClick(func() {
+					label := mark + " " + chk.Text
+					if chk.Required {
+						label += "（必需）"
+					}
+					components.Button(label, components.ButtonGhost).OnClick(func() {
 						if err := asterdoc.ToggleRunChecklistItem(run, activeOp.OperationID, chk.ID, time.Now()); err != nil {
 							a.setRunError(relPath, err.Error())
 							a.invalidateUI()
@@ -433,8 +467,13 @@ func (a *app) renderScientificRunConsole(relPath, currentDesignSource string, ru
 
 		if activeOp.Kind == "timer" && activeOp.Timer != nil {
 			baseKey := run.RunID + ":" + activeOp.OperationID
-			timerSig := a.runInputSig("timer-min:"+baseKey, "")
+			defaultMin := ""
+			if activeOp.Timer.ActualSec != nil {
+				defaultMin = strconv.Itoa(*activeOp.Timer.ActualSec / 60)
+			}
+			timerSig := a.runInputSig("timer-min:"+baseKey, defaultMin)
 			noteSig := a.runInputSig("timer-note:"+baseKey, "")
+			reasonSig := a.runInputSig("timer-amend-reason:"+baseKey, "")
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Textf("计划时长 %d 分钟", activeOp.Timer.PlannedSec/60).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 				ui.Column().Style(style.Width(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
@@ -447,56 +486,166 @@ func (a *app) renderScientificRunConsole(relPath, currentDesignSource string, ru
 					ti := ui.TextInputBase(noteSig).Placeholder("可选").Key("run-timer-note:" + baseKey).Label("计时备注")
 					ti.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1), style.BorderColor(tok.Border))
 				})
-				components.Button("记录耗时", components.ButtonOutline).OnClick(func() {
-					mins, err := strconv.Atoi(strings.TrimSpace(timerSig.Peek()))
-					if err != nil {
-						a.setRunError(relPath, "实测耗时 (分钟) 必须为整数")
-						a.invalidateUI()
-						return
-					}
-					if err := asterdoc.RecordRunTimerActual(run, activeOp.OperationID, mins*60, noteSig.Peek(), time.Now()); err != nil {
-						a.setRunError(relPath, err.Error())
-						a.invalidateUI()
-						return
-					}
-					a.saveUpdatedRun(relPath, run)
-				})
+				if activeOp.Status == asterdoc.RunOpCompleted {
+					ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Text("计时更正原因").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						ti := ui.TextInputBase(reasonSig).Placeholder("必填").Key("run-timer-amend-reason:" + baseKey).Label("计时更正原因")
+						ti.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1), style.BorderColor(tok.Border))
+					})
+					components.Button("更正耗时记录", components.ButtonOutline).OnClick(func() {
+						mins, err := strconv.Atoi(strings.TrimSpace(timerSig.Peek()))
+						if err != nil {
+							a.setRunError(relPath, "实测耗时 (分钟) 必须为整数")
+							a.invalidateUI()
+							return
+						}
+						if err := asterdoc.AmendRunTimerActual(run, activeOp.OperationID, mins*60, noteSig.Peek(), reasonSig.Peek(), time.Now()); err != nil {
+							a.setRunError(relPath, err.Error())
+							a.invalidateUI()
+							return
+						}
+						a.saveUpdatedRun(relPath, run)
+					})
+				} else {
+					components.Button("记录耗时", components.ButtonOutline).OnClick(func() {
+						mins, err := strconv.Atoi(strings.TrimSpace(timerSig.Peek()))
+						if err != nil {
+							a.setRunError(relPath, "实测耗时 (分钟) 必须为整数")
+							a.invalidateUI()
+							return
+						}
+						if err := asterdoc.RecordRunTimerActual(run, activeOp.OperationID, mins*60, noteSig.Peek(), time.Now()); err != nil {
+							a.setRunError(relPath, err.Error())
+							a.invalidateUI()
+							return
+						}
+						a.saveUpdatedRun(relPath, run)
+					})
+				}
 			})
 		}
 
 		if activeOp.Kind == "data_table" {
 			baseKey := run.RunID + ":" + activeOp.OperationID
 			rowsSig := a.runInputSig("readout-rows:"+baseKey, "")
+			rawCSVSig := a.runInputSig("readout-csv:"+baseKey, "")
+			srcNameSig := a.runInputSig("readout-src:"+baseKey, "plate_readout.csv")
 			rNoteSig := a.runInputSig("readout-note:"+baseKey, "")
+			amendReasonSig := a.runInputSig("readout-amend-reason:"+baseKey, "")
 			tableTitle := activeOp.Title
 			if activeOp.Readout != nil && strings.TrimSpace(activeOp.Readout.TableTitle) != "" {
 				tableTitle = activeOp.Readout.TableTitle
 			}
-			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Text(tableTitle).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-				ui.Column().Style(style.Width(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Text("实测读数行数").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-					ti := ui.TextInputBase(rowsSig).Placeholder("如 24").Key("run-readout-rows:" + baseKey).Label("实测读数行数")
-					ti.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1), style.BorderColor(tok.Border))
+				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Text("原始读数 CSV/TSV").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					ta := ui.TextAreaBase(rawCSVSig).Placeholder("粘贴 96/384 孔板矩阵或长表 CSV/TSV 内容").Key("run-readout-csv:" + baseKey).Label("原始读数 CSV/TSV")
+					ta.Style(style.Width(style.Fill), style.Height(float32(tok.Spacing48)*2), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1), style.BorderColor(tok.Border))
 				})
-				ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Text("读数备注").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-					ti := ui.TextInputBase(rNoteSig).Placeholder("可选").Key("run-readout-note:" + baseKey).Label("读数备注")
-					ti.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1), style.BorderColor(tok.Border))
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Column().Style(style.Width(float32(tok.Spacing48)*4), style.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Text("来源文件名").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						ti := ui.TextInputBase(srcNameSig).Placeholder("plate_readout.csv").Key("run-readout-src:" + baseKey).Label("来源文件名")
+						ti.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1), style.BorderColor(tok.Border))
+					})
+					ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Text("读数备注").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						ti := ui.TextInputBase(rNoteSig).Placeholder("可选").Key("run-readout-note:" + baseKey).Label("读数备注")
+						ti.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1), style.BorderColor(tok.Border))
+					})
+					if activeOp.Status == asterdoc.RunOpCompleted {
+						ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Text("读数更正原因").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+							ti := ui.TextInputBase(amendReasonSig).Placeholder("必填").Key("run-readout-amend-reason:" + baseKey).Label("读数更正原因")
+							ti.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1), style.BorderColor(tok.Border))
+						})
+					}
+					components.Button("预览读数绑定", components.ButtonOutline).OnClick(func() {
+						preview, err := asterdoc.PreviewRunPlateReadout(run, activeOp.OperationID, activeOp.ContainerID, srcNameSig.Peek(), []byte(rawCSVSig.Peek()), labio.PlateImportOptions{})
+						if err != nil {
+							delete(runReadoutPreviewByOp, baseKey)
+							a.setRunError(relPath, err.Error())
+							a.invalidateUI()
+							return
+						}
+						runReadoutPreviewByOp[baseKey] = preview
+						a.invalidateUI()
+					})
+					if activeOp.Status == asterdoc.RunOpCompleted {
+						components.Button("更正读数记录", components.ButtonPrimary).OnClick(func() {
+							if err := asterdoc.AmendRunReadout(run, activeOp.OperationID, activeOp.ContainerID, srcNameSig.Peek(), []byte(rawCSVSig.Peek()), labio.PlateImportOptions{}, rNoteSig.Peek(), amendReasonSig.Peek(), time.Now()); err != nil {
+								a.setRunError(relPath, err.Error())
+								a.invalidateUI()
+								return
+							}
+							delete(runReadoutPreviewByOp, baseKey)
+							a.saveUpdatedRun(relPath, run)
+						})
+					} else {
+						components.Button("写入本 Run 数据集", components.ButtonPrimary).OnClick(func() {
+							if err := asterdoc.ImportRunPlateReadout(run, activeOp.OperationID, activeOp.ContainerID, srcNameSig.Peek(), []byte(rawCSVSig.Peek()), labio.PlateImportOptions{}, time.Now()); err != nil {
+								a.setRunError(relPath, err.Error())
+								a.invalidateUI()
+								return
+							}
+							delete(runReadoutPreviewByOp, baseKey)
+							a.setRunError(relPath, "")
+							a.saveUpdatedRun(relPath, run)
+						})
+					}
 				})
-				components.Button("记录读数", components.ButtonOutline).OnClick(func() {
-					rows, err := strconv.Atoi(strings.TrimSpace(rowsSig.Peek()))
-					if err != nil {
-						a.setRunError(relPath, "实测读数行数必须为整数")
-						a.invalidateUI()
-						return
+				if preview, ok := runReadoutPreviewByOp[baseKey]; ok {
+					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+						components.Badge(fmt.Sprintf("预览：匹配 %d 孔 · 未匹配 %d 孔", preview.MatchedWells, preview.UnmatchedWells), components.BadgeNeutral)
+						components.Badge(fmt.Sprintf("样本绑定 %d 条 · 排除 %d 条", preview.SampleBoundRows, preview.ExcludedRows), components.BadgeNeutral)
+						components.Badge("指标 "+strings.Join(preview.MetricColumns, ", "), components.BadgeNeutral)
+						if len(preview.Wells) > 0 {
+							ui.Textf("孔位：%s", strings.Join(preview.Wells, ", ")).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+						}
+					})
+				}
+				if activeOp.Readout != nil {
+					ro := activeOp.Readout
+					if len(ro.Rows) > 0 && !ro.ManualSummaryOnly {
+						ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+								components.Badge("来源文件 "+firstNonEmptyRun(ro.SourceFileName, "—"), components.BadgeNeutral)
+								if ro.PlateID != "" {
+									components.Badge("孔板 "+ro.PlateID, components.BadgeNeutral)
+								}
+								components.Badge("指标 "+strings.Join(ro.MetricColumns, ", "), components.BadgeNeutral)
+								ui.Textf("已绑定 %d 条孔位读数", len(ro.Rows)).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+							})
+							if ro.AnalysisSummary != nil {
+								renderRunCCK8SummaryPills(tok, ro.AnalysisSummary)
+							}
+						})
+					} else if ro.ManualSummaryOnly || (len(ro.Rows) == 0 && ro.RecordedRows > 0) {
+						components.Badge("仅手工记录行数（未导入原始读数）", components.BadgeWarning)
 					}
-					if err := asterdoc.RecordRunReadout(run, activeOp.OperationID, rows, rNoteSig.Peek(), time.Now()); err != nil {
-						a.setRunError(relPath, err.Error())
-						a.invalidateUI()
-						return
-					}
-					a.saveUpdatedRun(relPath, run)
+				}
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Text("仅记行数备注").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					ui.Column().Style(style.Width(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Text("实测读数行数").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						ti := ui.TextInputBase(rowsSig).Placeholder("如 24").Key("run-readout-rows:" + baseKey).Label("实测读数行数")
+						ti.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1), style.BorderColor(tok.Border))
+					})
+					components.Button("仅记行数", components.ButtonGhost).OnClick(func() {
+						rows, err := strconv.Atoi(strings.TrimSpace(rowsSig.Peek()))
+						if err != nil {
+							a.setRunError(relPath, "实测读数行数必须为整数")
+							a.invalidateUI()
+							return
+						}
+						if err := asterdoc.RecordRunReadout(run, activeOp.OperationID, rows, rNoteSig.Peek(), time.Now()); err != nil {
+							a.setRunError(relPath, err.Error())
+							a.invalidateUI()
+							return
+						}
+						a.saveUpdatedRun(relPath, run)
+					})
 				})
 			})
 		}
@@ -550,8 +699,12 @@ func (a *app) renderRunSeedingPanel(relPath string, run *asterdoc.ScientificRun,
 
 	defaultSq := ""
 	defaultDead := ""
+	defaultAvail := ""
 	defaultDil := "2"
 	if op.CellCount != nil {
+		if op.CellCount.AvailableStockVolumeUL != nil {
+			defaultAvail = strconv.FormatFloat(*op.CellCount.AvailableStockVolumeUL, 'f', -1, 64)
+		}
 		if len(op.CellCount.SquareCounts) > 0 {
 			defaultSq = joinIntSliceCSV(op.CellCount.SquareCounts)
 		}
@@ -566,7 +719,7 @@ func (a *app) renderRunSeedingPanel(relPath string, run *asterdoc.ScientificRun,
 	sqSig := a.runInputSig("squares:"+baseKey, defaultSq)
 	deadSig := a.runInputSig("dead:"+baseKey, defaultDead)
 	dilSig := a.runInputSig("dilution:"+baseKey, defaultDil)
-	availSig := a.runInputSig("avail-stock:"+baseKey, "")
+	availSig := a.runInputSig("avail-stock:"+baseKey, defaultAvail)
 	amendReasonSig := a.runInputSig("amend-reason:"+baseKey, "")
 	buildOverride := func() (asterdoc.RunCellCountOverride, error) {
 		sqs, err := parseIntCSV(sqSig.Peek())
@@ -1202,6 +1355,76 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 					})
 					if strings.TrimSpace(op.Note) != "" {
 						ui.Text("备注："+op.Note).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					}
+					var rawOp *asterdoc.RunOperationRecord
+					for i := range selectedRun.Operations {
+						if selectedRun.Operations[i].OperationID == op.OperationID {
+							rawOp = &selectedRun.Operations[i]
+							break
+						}
+					}
+					if op.Kind == "data_table" && rawOp != nil && rawOp.Readout != nil && len(rawOp.Readout.Rows) > 0 && !rawOp.Readout.ManualSummaryOnly {
+						ro := rawOp.Readout
+						ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+								components.Badge("来源文件 "+firstNonEmptyRun(ro.SourceFileName, "—"), components.BadgeNeutral)
+								if ro.PlateID != "" {
+									components.Badge("孔板 "+ro.PlateID, components.BadgeNeutral)
+								}
+								components.Badge("指标 "+strings.Join(ro.MetricColumns, ", "), components.BadgeNeutral)
+								ui.Textf("已绑定 %d 条孔位读数（%d 孔）", len(ro.Rows), distinctRunWells(ro.Rows)).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+							})
+							if ro.AnalysisSummary != nil {
+								var parts []string
+								for _, g := range ro.AnalysisSummary.Groups {
+									if g.Group == ro.AnalysisSummary.ControlGroup {
+										parts = append(parts, fmt.Sprintf("对照组 %s 相对活性 %.1f%%", g.Group, g.RelativeActivity*100))
+									} else {
+										parts = append(parts, fmt.Sprintf("处理组 %s %.1f%%", g.Group, g.RelativeActivity*100))
+									}
+								}
+								if len(parts) > 0 {
+									ui.Text("CCK-8 相对活力："+strings.Join(parts, " / ")).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+								}
+								renderRunCCK8SummaryPills(tok, ro.AnalysisSummary)
+							}
+						})
+					}
+					if op.AmendmentCount > 0 && rawOp != nil && len(rawOp.Amendments) > 0 {
+						ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+							for _, am := range rawOp.Amendments {
+								changeTxt := ""
+								if len(am.BeforeData) > 0 || len(am.AfterData) > 0 {
+									keySet := map[string]bool{}
+									for k := range am.BeforeData {
+										keySet[k] = true
+									}
+									for k := range am.AfterData {
+										keySet[k] = true
+									}
+									keys := make([]string, 0, len(keySet))
+									for k := range keySet {
+										keys = append(keys, k)
+									}
+									sort.Strings(keys)
+									var diffs []string
+									for _, k := range keys {
+										bv, bok := am.BeforeData[k]
+										av, aok := am.AfterData[k]
+										bs := fmt.Sprintf("%v", bv)
+										as := fmt.Sprintf("%v", av)
+										if bok != aok || bs != as {
+											diffs = append(diffs, fmt.Sprintf("%s: %s -> %s", k, bs, as))
+										}
+									}
+									changeTxt = strings.Join(diffs, " · ")
+								}
+								if changeTxt == "" {
+									changeTxt = fmt.Sprintf("%s -> %s", am.BeforeSummary, am.AfterSummary)
+								}
+								ui.Textf("更正（%s）%s · %s（原因：%s，%s）", am.Field, am.ID, changeTxt, am.Reason, am.AmendedAt.Format("2006-01-02 15:04:05")).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+							}
+						})
 					}
 				})
 			}

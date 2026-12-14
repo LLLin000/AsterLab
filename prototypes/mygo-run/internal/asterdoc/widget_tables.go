@@ -7,14 +7,14 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 
-	"github.com/LLLin000/AsterCore/vizui"
 	"asterlab-mygo-prototype/internal/theme"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
+	"github.com/LLLin000/AsterCore/vizui"
 )
 
 func (v *View) renderGroupTable(data map[string]any) {
@@ -60,7 +60,9 @@ func (v *View) renderGroupTable(data map[string]any) {
 						techR, _ = numericValue(rm["replicate_count"])
 					}
 					nLabel := "—"
-					if indN > 0 && techR > 0 {
+					if strings.EqualFold(role, "blank") {
+						nLabel = fmt.Sprintf("%d 个空白孔", v.blankWellCountForGroup(gid, role, indN, techR))
+					} else if indN > 0 && techR > 0 {
 						nLabel = fmt.Sprintf("n=%d × %d 复孔", int(indN), int(techR))
 					} else if indN > 0 {
 						nLabel = fmt.Sprintf("n=%d", int(indN))
@@ -132,7 +134,9 @@ func (v *View) renderGroupTable(data map[string]any) {
 						ui.Text(firstNonEmpty(cond, "—")).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 					case 3:
 						nLabel := "—"
-						if indN > 0 && techR > 0 {
+						if strings.EqualFold(role, "blank") {
+							nLabel = fmt.Sprintf("%d 个空白孔", v.blankWellCountForGroup(gid, role, indN, techR))
+						} else if indN > 0 && techR > 0 {
 							nLabel = fmt.Sprintf("n=%d × %d 复孔", int(indN), int(techR))
 						} else if indN > 0 {
 							nLabel = fmt.Sprintf("n=%d", int(indN))
@@ -633,7 +637,7 @@ func (v *View) renderUnifiedGroupTable(
 					for _, idx := range coreIndices {
 						idx := idx
 						rm := rows[idx]
-						gid, gname, role, _, indStr, repStr, _, _ := rowMeta(idx, rm)
+						gid, gname, role, _, indStr, repStr, indN, techR := rowMeta(idx, rm)
 						fm, _ := rm["factors"].(map[string]any)
 						rowHover := ui.NewSignal(false)
 						rowAttrs := []style.Attr{
@@ -711,7 +715,11 @@ func (v *View) renderUnifiedGroupTable(
 									}
 								})
 							}
-							renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing48), rowHover)
+							if strings.EqualFold(role, "blank") {
+								ui.Text(fmt.Sprintf("%d 个空白孔", v.blankWellCountForGroup(gid, role, indN, techR))).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true))
+							} else {
+								renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing48), rowHover)
+							}
 							if hasTechRep {
 								renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing48)*1.05, rowHover)
 							}
@@ -751,7 +759,9 @@ func (v *View) renderUnifiedGroupTable(
 										ui.Text(groupRoleLabel(role)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true), style.SingleLine(true))
 									}
 									nBadge := "—"
-									if indN > 0 && techR > 0 {
+									if strings.EqualFold(role, "blank") {
+										nBadge = fmt.Sprintf("%d 个空白孔", v.blankWellCountForGroup(gid, role, indN, techR))
+									} else if indN > 0 && techR > 0 {
 										nBadge = fmt.Sprintf("n=%d×%d", int(indN), int(techR))
 									} else if indN > 0 {
 										nBadge = fmt.Sprintf("n=%d", int(indN))
@@ -759,12 +769,19 @@ func (v *View) renderUnifiedGroupTable(
 										nBadge = fmt.Sprintf("%d复孔", int(techR))
 									}
 									if editable {
-										ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-											if indStr != "" || touchMode {
-												ui.Text("n=").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
-											}
-											renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing24)+float32(tok.Spacing4), rowHover)
-										})
+										if strings.EqualFold(role, "blank") {
+											ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+												renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing24)+float32(tok.Spacing8), rowHover)
+												ui.Text("个空白孔").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+											})
+										} else {
+											ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+												if indStr != "" || touchMode {
+													ui.Text("n=").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+												}
+												renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing24)+float32(tok.Spacing4), rowHover)
+											})
+										}
 									} else {
 										ui.Text(nBadge).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true))
 									}
@@ -842,7 +859,10 @@ func (v *View) renderUnifiedGroupTable(
 										ui.Box().Style(style.NoShrink(true)).Children(func() {
 											renderRoleField(idx, gid, role)
 										})
-										if indN > 0 || editable {
+										if strings.EqualFold(role, "blank") {
+											ui.Text(fmt.Sprintf("%d 个空白孔", v.blankWellCountForGroup(gid, role, indN, 0))).
+												Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true))
+										} else if indN > 0 || editable {
 											ui.Textf("n=%s", firstNonEmpty(indStr, "—")).
 												Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true))
 										}
@@ -863,7 +883,9 @@ func (v *View) renderUnifiedGroupTable(
 								ui.Box().Style(style.Grow(2), style.MinWidth(float32(tok.Spacing48)*1.6)).Children(func() {
 									renderCondField(idx, gid, cond, rowHover)
 								})
-								if indN > 0 || editable {
+								if strings.EqualFold(role, "blank") {
+									ui.Text(fmt.Sprintf("%d 个空白孔", v.blankWellCountForGroup(gid, role, indN, 0))).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true))
+								} else if indN > 0 || editable {
 									renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing48), rowHover)
 								} else {
 									ui.Box().Style(style.Width(float32(tok.Spacing48)), style.NoShrink(true))
@@ -927,7 +949,9 @@ func (v *View) renderUnifiedGroupTable(
 									}
 									ui.Spacer()
 									nBadge := "—"
-									if indN > 0 && techR > 0 {
+									if strings.EqualFold(role, "blank") {
+										nBadge = fmt.Sprintf("%d 个空白孔", v.blankWellCountForGroup(gid, role, indN, techR))
+									} else if indN > 0 && techR > 0 {
 										nBadge = fmt.Sprintf("n=%d×%d", int(indN), int(techR))
 									} else if indN > 0 {
 										nBadge = fmt.Sprintf("n=%d", int(indN))
@@ -935,14 +959,21 @@ func (v *View) renderUnifiedGroupTable(
 										nBadge = fmt.Sprintf("%d复孔", int(techR))
 									}
 									if editable {
-										ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-											if indStr != "" || touchMode {
-												ui.Text("n=").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
-											}
-											renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing24)+float32(tok.Spacing4), rowHover)
-											ui.Text("×").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-											renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing24)+float32(tok.Spacing8), rowHover)
-										})
+										if strings.EqualFold(role, "blank") {
+											ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+												renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing24)+float32(tok.Spacing8), rowHover)
+												ui.Text("个空白孔").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+											})
+										} else {
+											ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+												if indStr != "" || touchMode {
+													ui.Text("n=").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+												}
+												renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing24)+float32(tok.Spacing4), rowHover)
+												ui.Text("×").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+												renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing24)+float32(tok.Spacing8), rowHover)
+											})
+										}
 									} else {
 										ui.Text(nBadge).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true))
 									}
@@ -963,7 +994,11 @@ func (v *View) renderUnifiedGroupTable(
 							ui.Box().Style(style.Grow(2), style.MinWidth(float32(tok.Spacing48)*1.6)).Children(func() {
 								renderCondField(idx, gid, cond, rowHover)
 							})
-							renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing48)*0.95, rowHover)
+							if strings.EqualFold(role, "blank") {
+								ui.Text(fmt.Sprintf("%d 个空白孔", v.blankWellCountForGroup(gid, role, indN, techR))).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true))
+							} else {
+								renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing48)*0.95, rowHover)
+							}
 							if hasTechRep || editable {
 								renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing48)*1.05, rowHover)
 							}
@@ -1041,7 +1076,7 @@ func (v *View) renderUnifiedGroupTable(
 							v.invalidate()
 						})
 					} else {
-						ui.Box().Style(style.Width(float32(tok.Spacing48)*3.2)).Children(func() {
+						ui.Box().Style(style.Width(float32(tok.Spacing48) * 3.2)).Children(func() {
 							tb := BorderlessTextInput(tok, addFacDraft, float32(tok.TextMeta), false, "因子名（如 Van / 浓度）")
 							tb.OnSubmit(commitAddFactor)
 						})
@@ -1059,6 +1094,32 @@ func (v *View) renderUnifiedGroupTable(
 			}
 		})
 	})
+}
+
+func (v *View) blankWellCountForGroup(gid, role string, indN, techR float64) int {
+	if !strings.EqualFold(strings.TrimSpace(role), "blank") {
+		return 0
+	}
+	if v != nil && v.Doc != nil {
+		flat, _ := flattenModules(v.Doc.Modules)
+		for _, m := range flat {
+			if m.Kind == "plate" && m.Plate != nil {
+				if ws, ok := m.Plate.Groups[gid]; ok && len(ws) > 0 {
+					return len(ws)
+				}
+			}
+		}
+	}
+	if indN > 0 && techR > 0 {
+		return int(indN * techR)
+	}
+	if techR > 0 {
+		return int(techR)
+	}
+	if indN > 0 {
+		return int(indN)
+	}
+	return 0
 }
 
 func groupRoleBadge(role string) {
