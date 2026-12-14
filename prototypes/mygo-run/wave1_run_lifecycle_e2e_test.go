@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -309,6 +310,75 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	dragSelectWellsInPlateIdx(1, "B2", "B7")
 	clickUI("分配分组：Drug A")
 
+	// Verify exact sample-unit identity on Plate 1 and Plate 2 (no raw g-1/g-2 pseudo-units, 0 SCI-UNIT-* on Plate 1)
+	ldPlates, err := a.docStore.Open(relPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1Doc, _ := ldPlates.Parsed.PlateByID(plate1ID)
+	p2Doc, _ := ldPlates.Parsed.PlateByID(plate2ID)
+	if p1Doc == nil || p2Doc == nil {
+		t.Fatalf("expected both Plate 1 and Plate 2 parsed")
+	}
+	countUnits := func(p *asterdoc.Plate) map[string][]int {
+		out := map[string][]int{}
+		for wid, sid := range p.Samples {
+			if sid != "" {
+				out[sid] = append(out[sid], p.Replicates[wid])
+			}
+		}
+		for k := range out {
+			sort.Ints(out[k])
+		}
+		return out
+	}
+	p1Units := countUnits(p1Doc)
+	wantP1Units := map[string][]int{
+		"g-1-1": {1, 2, 3},
+		"g-1-2": {1, 2, 3},
+		"g-2-1": {1, 2, 3},
+		"g-2-2": {1, 2, 3},
+		"g-3-1": {1, 2, 3},
+		"g-3-2": {1, 2, 3},
+		"g-4-1": {1, 2, 3},
+	}
+	if len(p1Units) != len(wantP1Units) {
+		t.Fatalf("Plate 1 sample unit mismatch: got %+v, want %+v", p1Units, wantP1Units)
+	}
+	for uid, wantReps := range wantP1Units {
+		gotReps := p1Units[uid]
+		if fmt.Sprint(gotReps) != fmt.Sprint(wantReps) {
+			t.Fatalf("Plate 1 unit %s replicates = %v, want %v (all=%+v)", uid, gotReps, wantReps, p1Units)
+		}
+	}
+	// Specifically assert B2..B4 belong to Control unit g-1-1 (reps 1,2,3) and B5..B7 belong to g-1-2
+	p1GroupOf := map[string]string{}
+	for gid, ws := range p1Doc.Groups {
+		for _, wid := range ws {
+			p1GroupOf[wid] = gid
+		}
+	}
+	for idx, wid := range []string{"B2", "B3", "B4"} {
+		if p1GroupOf[wid] != "g-1" || p1Doc.Samples[wid] != "g-1-1" || p1Doc.Replicates[wid] != idx+1 {
+			t.Fatalf("Plate 1 well %s = grp=%q sample=%q rep=%d, want g-1 / g-1-1 / rep %d", wid, p1GroupOf[wid], p1Doc.Samples[wid], p1Doc.Replicates[wid], idx+1)
+		}
+	}
+	for idx, wid := range []string{"B5", "B6", "B7"} {
+		if p1GroupOf[wid] != "g-1" || p1Doc.Samples[wid] != "g-1-2" || p1Doc.Replicates[wid] != idx+1 {
+			t.Fatalf("Plate 1 well %s = grp=%q sample=%q rep=%d, want g-1 / g-1-2 / rep %d", wid, p1GroupOf[wid], p1Doc.Samples[wid], p1Doc.Replicates[wid], idx+1)
+		}
+	}
+	p2Units := countUnits(p2Doc)
+	if len(p2Units) != 2 || fmt.Sprint(p2Units["g-2-1"]) != "[1 2 3]" || fmt.Sprint(p2Units["g-2-2"]) != "[1 2 3]" {
+		t.Fatalf("Plate 2 Drug A units = %+v, want g-2-1:[1 2 3] and g-2-2:[1 2 3]", p2Units)
+	}
+	diagReport := asterdoc.DiagnoseDocument(ldPlates.Parsed, nil)
+	for _, d := range diagReport {
+		if strings.HasPrefix(d.Code, "SCI-UNIT-") && d.TargetID == plate1ID {
+			t.Fatalf("unexpected Plate 1 sample-unit diagnostic: %+v", d)
+		}
+	}
+
 	insertFromComponentBrowser("插入 实验步骤节")
 	insertFromComponentBrowser("插入 操作检查清单")
 
@@ -400,6 +470,12 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 		t.Fatalf("expected active Run #1 header and frozen snapshot badge, texts=%v", tt.Texts())
 	}
 
+	// Strict CompleteRun gate: must reject completing Run #1 while ops are pending or blocked
+	clickUI("完成 Run")
+	if !tt.HasText("尚有未完成或阻塞操作") {
+		t.Fatalf("expected CompleteRun gate to reject pending/blocked ops, texts=%v", tt.Texts())
+	}
+
 	// 7. Blocked Seeding op MUST reject completion before bench cell count entry
 	clickUI("完成当前操作")
 	if !tt.HasText("当前操作前置条件未满足：待录入实测细胞计数后可执行") {
@@ -415,12 +491,12 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 		t.Fatalf("expected deterministic Run #1 seeding calculations, texts=%v", tt.Texts())
 	}
 
-	// 9. Mark Run-level outlier well B4 + enter actual volume 1950 uL + deviation note -> Complete op
+	// 9. Mark Run-level outlier well B4 (flagged ONLY — must not exclude from Ratio Prep!) + enter actual volume 1950 uL -> Complete op
 	replaceFieldByLabel("异常孔位", "B4")
 	replaceFieldByLabel("异常原因", "气泡污染")
 	clickUI("标记异常孔")
-	if !tt.HasText("异常孔 B4") {
-		t.Fatalf("expected Run-local B4 outlier recorded in UI, texts=%v", tt.Texts())
+	if !tt.HasText("异常标记 B4") || !tt.HasText("异常孔 B4") {
+		t.Fatalf("expected Run-local B4 outlier badge & deviation in UI, texts=%v", tt.Texts())
 	}
 	replaceFieldByLabel("实测用量 (µL)", "1950")
 	replaceFieldByLabel("执行备注或偏离说明", "B4 孔发现气泡，实际配制 1950 uL")
@@ -429,12 +505,25 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 		t.Fatalf("expected Seeding operation completed in Run #1, texts=%v", tt.Texts())
 	}
 
-	// 10. Export w1_step3_run_active.png on desktop Run #1 console (showing completed seeding metrics + plate + B4 outlier)
+	// Test audited Amend gate on completed Seeding op: empty reason rejected -> non-empty reason accepted
 	clickUI("✓ 细胞计数与接种 (18 孔)")
+	replaceFieldByLabel("执行备注或偏离说明", "")
+	clickUI("更正实测记录")
+	if !tt.HasText("更正原因不能为空") {
+		t.Fatalf("expected AmendRunOperationActual to reject empty reason, texts=%v", tt.Texts())
+	}
+	replaceFieldByLabel("实测用量 (µL)", "1950")
+	replaceFieldByLabel("执行备注或偏离说明", "二次复核实测配制体积 1950 uL")
+	clickUI("更正实测记录")
+	if !tt.HasText("已更正 1 次") {
+		t.Fatalf("expected amendment badge after audited AmendRunOperationActual, texts=%v", tt.Texts())
+	}
+
+	// 10. Export w1_step3_run_active.png on desktop Run #1 console (showing completed seeding metrics + plate + B4 outlier)
 	scrollToTop()
 	saveShot(tt, "w1_step3_run_active.png")
 
-	// 11. Pause Run -> verify blocked op completion -> Resume -> verify Ratio Prep (1:50, 46.2 uL, 2.310 mL) -> Complete op & Complete Run
+	// 11. Pause Run -> verify blocked op completion -> Resume -> verify Ratio Prep (still 21 wells! 46.2 uL, 2.310 mL) -> Complete without actual (ActualUnrecorded) & Complete Run
 	clickUI("暂停 Run")
 	if !tt.HasText("Run 已暂停") {
 		t.Fatalf("expected paused Run banner, texts=%v", tt.Texts())
@@ -445,8 +534,8 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 		t.Fatalf("expected paused Run to reject operation completion, texts=%v", tt.Texts())
 	}
 	clickUI("恢复 Run")
-	if !tt.HasText("46.2 µL") || !tt.HasText("2.310 mL") {
-		t.Fatalf("expected frozen 1:50 Ratio Prep readout (46.2 uL / 2.310 mL), texts=%v", tt.Texts())
+	if !tt.HasText("目标 21 孔") || !tt.HasText("46.2 µL") || !tt.HasText("2.310 mL") {
+		t.Fatalf("expected frozen 1:50 Ratio Prep readout across 21 wells even with B4 flagged, texts=%v", tt.Texts())
 	}
 	clickUI("完成当前操作")
 	clickUI("完成 Run")
@@ -488,11 +577,23 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	if run1 == nil || run2 == nil {
 		t.Fatalf("expected both Run #1 and Run #2, got %+v", allRuns)
 	}
-	if len(run1.ExcludedWellsByPlate[plate1ID]) != 1 || run1.ExcludedWellsByPlate[plate1ID][0] != "B4" {
-		t.Fatalf("Run #1 lost B4 outlier: %+v", run1.ExcludedWellsByPlate)
+	if stB4 := run1.WellStatuses[plate1ID]["B4"]; !stB4.Flagged || stB4.FlagReason != "气泡污染" {
+		t.Fatalf("Run #1 lost flagged B4 status: %+v", run1.WellStatuses)
 	}
-	if len(run2.ExcludedWellsByPlate[plate1ID]) != 0 {
-		t.Fatalf("Run #2 leaked outlier from Run #1: %+v", run2.ExcludedWellsByPlate)
+	if len(run1.ExcludedWellsByPlate[plate1ID]) != 0 {
+		t.Fatalf("flagged-only B4 must NOT enter ExcludedWellsByPlate: %+v", run1.ExcludedWellsByPlate)
+	}
+	if len(run1.Operations[1].ResolvedWells) != 21 {
+		t.Fatalf("Ratio Prep must keep 21 target wells when B4 is only flagged, got %d", len(run1.Operations[1].ResolvedWells))
+	}
+	if run1.Operations[1].ActualConfirmation != asterdoc.ActualUnrecorded {
+		t.Fatalf("Ratio Prep completed without measurement must be ActualUnrecorded, got %q", run1.Operations[1].ActualConfirmation)
+	}
+	if len(run1.Operations[0].Amendments) != 1 {
+		t.Fatalf("expected 1 audited Amendment on Seeding op, got %+v", run1.Operations[0].Amendments)
+	}
+	if len(run2.WellStatuses[plate1ID]) != 0 || len(run2.ExcludedWellsByPlate[plate1ID]) != 0 {
+		t.Fatalf("Run #2 leaked well status from Run #1: statuses=%+v excluded=%+v", run2.WellStatuses, run2.ExcludedWellsByPlate)
 	}
 	if run1.Operations[0].SeedingDerived == nil || math.Abs(*run1.Operations[0].SeedingDerived.StockSuspensionUL-66.0) > 0.05 {
 		t.Fatalf("Run #1 seeding altered: %+v", run1.Operations[0].SeedingDerived)
@@ -553,14 +654,28 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	}
 	for _, want := range []string{
 		"设计已更新，历史 Run 保持冻结快照不变",
-		"1:50 · 46.2 µL + 2.264 mL = 2.310 mL",
-		"悬液 66.0 µL + 培养基 1.914 mL = 1.980 mL",
+		"01 · 冻结计划 (Planned)",
+		"02 · 执行方案 (Resolved)",
+		"03 · 实际执行记录 (Actual)",
+		"18 孔 · 5000 细胞/孔 · 100.0 µL/孔 · 余量 10%",
+		"实测 1.50×10⁶ cells/mL → 悬液 66.0 µL + 培养基 1.914 mL = 1.980 mL",
+		"1:50 · 100.0 µL/孔 · 21 孔",
+		"46.2 µL + 2.264 mL = 2.310 mL",
+		"已完成（未记录实际数值）",
 		"-30.0 µL",
-		"异常孔：B4",
+		"已更正 1 次",
+		"异常标记孔（待判）：",
 	} {
 		if !ttFresh.HasText(want) {
 			t.Fatalf("Review missing frozen Run #1 detail %q; texts=%v", want, ttFresh.Texts())
 		}
+	}
+	if ttFresh.HasText("已按计划配制完成") {
+		t.Fatalf("Review must NEVER claim fake \"已按计划配制完成\" when unrecorded; texts=%v", ttFresh.Texts())
+	}
+	revRun1 := asterdoc.BuildRunReviewSummary(run1, "")
+	if strings.Contains(revRun1.Operations[0].PlannedSummary, "66.0 µL") {
+		t.Fatalf("Seeding PlannedSummary must NOT leak bench-derived 66.0 uL: %q", revRun1.Operations[0].PlannedSummary)
 	}
 	if ttFresh.HasText("原计划快照缺失") {
 		t.Fatalf("Review should NOT show legacy PlanSnapshotMissing when Runs exist; texts=%v", ttFresh.Texts())
@@ -581,4 +696,311 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 		}
 	}
 	_ = shell.ModeReview
+}
+
+// TestWave1_Hardening_MixedExperimentUnifiedRunE2E verifies mixed-experiment unified Run orchestration,
+// stock-shortage blocking, checklist/timer/data_table execution, skip/amend/terminate gates,
+// rename/move Run lookup preservation by DesignDocID, and SHA-256 tamper rejection.
+func TestWave1_Hardening_MixedExperimentUnifiedRunE2E(t *testing.T) {
+	vaultRoot := filepath.Join(t.TempDir(), "Wave1HardeningMixedVault")
+	if err := os.MkdirAll(vaultRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a, sh := newWiredFSMTestApp(t, vaultRoot)
+	_ = sh
+
+	const mixedRel = "混合细胞药物处理与酶标仪检测.asterml"
+	const mixedSource = `---
+id: exp-w1-hardening-mixed-001
+title: 混合细胞药物处理与酶标仪检测
+date: 2026-12-14
+status: planning
+---
+# 混合细胞药物处理与酶标仪检测
+
+` + "```asterlab" + `
+kind: group_table
+schema: 1
+id: grp-mix-01
+title: 实验分组
+rows:
+  - { id: g-1, name: Control, role: control, n: 2, rep: 3 }
+  - { id: g-2, name: Treated, role: treatment, n: 2, rep: 3 }
+  - { id: g-3, name: Blank, role: blank, n: 1, rep: 3 }
+` + "```" + `
+
+` + "```asterlab" + `
+kind: plate
+schema: 1
+id: plate-mix-01
+title: 96 孔混合实验板
+format: 96
+groups:
+  g-1: [B2, B3, B4, B5, B6, B7]
+  g-2: [C2, C3, C4, C5, C6, C7]
+  g-3: [H10, H11, H12]
+samples:
+  B2: g-1-1
+  B3: g-1-1
+  B4: g-1-1
+  B5: g-1-2
+  B6: g-1-2
+  B7: g-1-2
+  C2: g-2-1
+  C3: g-2-1
+  C4: g-2-1
+  C5: g-2-2
+  C6: g-2-2
+  C7: g-2-2
+  H10: g-3-1
+  H11: g-3-1
+  H12: g-3-1
+replicates:
+  B2: 1
+  B3: 2
+  B4: 3
+  B5: 1
+  B6: 2
+  B7: 3
+  C2: 1
+  C3: 2
+  C4: 3
+  C5: 1
+  C6: 2
+  C7: 3
+  H10: 1
+  H11: 2
+  H12: 3
+roles:
+  B2: negative_control
+  B3: negative_control
+  B4: negative_control
+  B5: negative_control
+  B6: negative_control
+  B7: negative_control
+  C2: sample
+  C3: sample
+  C4: sample
+  C5: sample
+  C6: sample
+  C7: sample
+  H10: blank
+  H11: blank
+  H12: blank
+` + "```" + `
+
+#@ 1. 细胞复苏
+- [ ] 37°C 水浴快速解冻
+- [ ] 离心重悬并更换完全培养基
+
+#@ 2. 细胞计数与接种
+` + "```asterlab" + `
+kind: calculator
+schema: 1
+id: calc-mix-seeding
+title: 细胞计数与接种
+mode: seeding
+inputs:
+  plate_ref: plate-mix-01
+  target_scope: cell_seeded_wells
+  target_cells_per_well: 5000
+  volume_per_well_ul: 100
+  overage_pct: 10
+  available_stock_volume_ul: 100
+` + "```" + `
+
+#@ 3. 培养 24 h
+` + "```asterlab" + `
+kind: timer
+schema: 1
+id: timer-mix-24h
+title: 培养 24 h 贴壁
+mode: countdown
+duration:
+  value: 24
+  unit: h
+` + "```" + `
+
+#@ 4. 工作液配制
+` + "```asterlab" + `
+kind: calculator
+schema: 1
+id: calc-mix-ratio
+title: 工作液配制
+mode: ratio_dilution
+inputs:
+  plate_ref: plate-mix-01
+  target_scope: all_occupied_wells
+  ratio_denom: 50
+  volume_per_target_ul: 100
+  overage_pct: 10
+` + "```" + `
+
+#@ 5. 药物处理
+- [ ] 吸除旧培养基并加入工作液
+- [ ] 标记空白对照孔未加药
+
+#@ 6. 酶标仪检测与原始数据记录
+` + "```asterlab" + `
+kind: data_table
+schema: 1
+id: table-mix-readout
+title: CCK-8 酶标仪 450 nm 读数表
+columns:
+  - { key: well, label: 孔位, value_kind: text }
+  - { key: group, label: 分组, value_kind: text }
+  - { key: od450, label: OD450, unit: "1", value_kind: number }
+rows: []
+` + "```" + `
+`
+
+	if err := os.WriteFile(filepath.Join(vaultRoot, mixedRel), []byte(mixedSource), 0o644); err != nil {
+		t.Fatalf("write mixed design failed: %v", err)
+	}
+	a.openVaultFileInActivePane(mixedRel, "")
+
+	t0 := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	run, err := asterdoc.StartScientificRun(mixedRel, mixedSource, 1, t0)
+	if err != nil {
+		t.Fatalf("StartScientificRun failed: %v", err)
+	}
+	if len(run.Operations) != 6 {
+		t.Fatalf("expected 6 unified operations in document order, got %d: %+v", len(run.Operations), run.Operations)
+	}
+	wantKinds := []string{"step", "seeding", "timer", "ratio_dilution", "step", "data_table"}
+	for i, wk := range wantKinds {
+		if run.Operations[i].Kind != wk {
+			t.Fatalf("op[%d].Kind = %q, want %q (all=%+v)", i, run.Operations[i].Kind, wk, run.Operations)
+		}
+	}
+
+	// Step 1 checklist toggle + complete
+	if err := asterdoc.ToggleRunChecklistItem(run, run.Operations[0].OperationID, run.Operations[0].CheckItems[0].ID, t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := asterdoc.CompleteRunOperationWithConfirm(run, run.Operations[0].OperationID, asterdoc.ActualConfirmedAsPlanned, nil, "解冻完成", t0.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Step 2: 20,20,20,20 / dil 2 -> 0.40e6 cells/mL -> stock needed = 165.0 uL > available_stock_volume_ul 100 uL -> MUST BLOCK!
+	dil := 2.0
+	err = asterdoc.RecordRunCellCountWithOverride(run, run.Operations[1].OperationID, asterdoc.RunCellCountOverride{
+		SquareCounts:   []int{20, 20, 20, 20},
+		DilutionFactor: &dil,
+	}, t0.Add(3*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Operations[1].Status != asterdoc.RunOpBlocked || !strings.Contains(run.Operations[1].BlockReason, "100") {
+		t.Fatalf("expected stock-shortage block when needed > available 100 uL, got status=%s reason=%q", run.Operations[1].Status, run.Operations[1].BlockReason)
+	}
+	if err := asterdoc.CompleteRunOperationWithConfirm(run, run.Operations[1].OperationID, asterdoc.ActualConfirmedAsPlanned, nil, "", t0.Add(4*time.Minute)); err == nil {
+		t.Fatalf("expected blocked seeding op to reject completion")
+	}
+
+	// Resolve shortage by supplying available_stock_volume_ul override, then complete + amend
+	avail := 200.0
+	if err := asterdoc.RecordRunCellCountWithOverride(run, run.Operations[1].OperationID, asterdoc.RunCellCountOverride{
+		SquareCounts:           []int{20, 20, 20, 20},
+		DilutionFactor:         &dil,
+		AvailableStockVolumeUL: &avail,
+	}, t0.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if run.Operations[1].Status == asterdoc.RunOpBlocked {
+		t.Fatalf("expected seeding unblocked once available stock updated to 200 uL, got %q", run.Operations[1].BlockReason)
+	}
+	vActual := 1320.0
+	if err := asterdoc.CompleteRunOperationWithConfirm(run, run.Operations[1].OperationID, asterdoc.ActualMeasured, &vActual, "完成接种", t0.Add(6*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := asterdoc.AmendRunOperationActual(run, run.Operations[1].OperationID, asterdoc.ActualMeasured, &vActual, "复核混悬液用量", "", t0.Add(7*time.Minute)); err == nil {
+		t.Fatalf("expected AmendRunOperationActual to reject empty reason")
+	}
+	vAmended := 1315.0
+	if err := asterdoc.AmendRunOperationActual(run, run.Operations[1].OperationID, asterdoc.ActualMeasured, &vAmended, "复核混悬液用量", "移液校正后实测 1315 uL", t0.Add(8*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Step 3 Timer + Step 4 Ratio (Skip requires non-empty reason) + Step 5 Checklist + Step 6 DataTable
+	if err := asterdoc.RecordRunTimerActual(run, run.Operations[2].OperationID, 24*3600+900, "实际培养 24h15m", t0.Add(9*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := asterdoc.CompleteRunOperationWithConfirm(run, run.Operations[2].OperationID, asterdoc.ActualConfirmedAsPlanned, nil, "孵育结束", t0.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := asterdoc.SkipRunOperation(run, run.Operations[3].OperationID, "", t0.Add(11*time.Minute)); err == nil {
+		t.Fatalf("expected SkipRunOperation to reject empty reason")
+	}
+	if err := asterdoc.SkipRunOperation(run, run.Operations[3].OperationID, "使用现成预配工作液批号 LOT-202612", t0.Add(12*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := asterdoc.CompleteRunOperationWithConfirm(run, run.Operations[4].OperationID, asterdoc.ActualConfirmedAsPlanned, nil, "加药完成", t0.Add(13*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := asterdoc.RecordRunReadout(run, run.Operations[5].OperationID, 15, "已导入 15 孔 OD450 原始读数", t0.Add(14*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Terminate requires reason -> terminate -> verify Review termination banner
+	if err := asterdoc.TerminateRun(run, "", t0.Add(15*time.Minute)); err == nil {
+		t.Fatalf("expected TerminateRun to reject empty reason")
+	}
+	if err := asterdoc.TerminateRun(run, "酶标仪临时校准维护，本次 Run 中止并保留已采样本", t0.Add(16*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.vault.SaveRun(run); err != nil {
+		t.Fatal(err)
+	}
+
+	// Rename + Move Design -> loadRunsForDesign MUST still resolve Run #1 via DesignDocID & rewritten path
+	renamedRel, err := a.vault.Rename(mixedRel, "混合细胞实验_已重命名.asterml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	movedRel, err := a.vault.Move(renamedRel, "Archive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loadedRuns := a.loadRunsForDesign(movedRel)
+	if len(loadedRuns) != 1 || loadedRuns[0].RunID != run.RunID || loadedRuns[0].DesignDocID != "exp-w1-hardening-mixed-001" {
+		t.Fatalf("expected Run lookup preserved across Rename+Move, got %+v", loadedRuns)
+	}
+
+	// UI Review banner for Terminated Run
+	ttRev := ui.NewTesterWith(func() {
+		c := ui.Current()
+		c.SetTheme(theme.LightTheme())
+		a.renderScientificRunReviewPanel(movedRel, "混合细胞药物处理与酶标仪检测", mixedSource, loadedRuns)
+	}, 1280, 860, ui.TesterOptions{Dark: false})
+	ttRev.Frame()
+	if !ttRev.HasText("终止原因：酶标仪临时校准维护") || !ttRev.HasText("已更正 1 次") {
+		t.Fatalf("expected Review termination banner and amendment badge, texts=%v", ttRev.Texts())
+	}
+
+	// Dump mixed experiment artifacts if requested
+	if dumpDir := strings.TrimSpace(os.Getenv("ASTERLAB_DUMP_W1_STEP3_DIR")); dumpDir != "" {
+		_ = os.MkdirAll(dumpDir, 0o755)
+		_ = os.WriteFile(filepath.Join(dumpDir, "w1_hardening_mixed_design.asterml"), []byte(mixedSource), 0o644)
+		if b, err := json.MarshalIndent(loadedRuns[0], "", "  "); err == nil {
+			_ = os.WriteFile(filepath.Join(dumpDir, "w1_hardening_mixed_run.json"), b, 0o644)
+		}
+	}
+
+	// SHA-256 tamper rejection on disk
+	runPath := filepath.Join(vaultRoot, ".asterlab", "runs", run.RunID+".json")
+	rawJSON, err := os.ReadFile(runPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered := strings.Replace(string(rawJSON), "37°C 水浴快速解冻", "TAMPERED_STEP", 1)
+	if tampered == string(rawJSON) {
+		t.Fatalf("failed to tamper frozen design string in JSON")
+	}
+	if err := os.WriteFile(runPath, []byte(tampered), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.vault.LoadRun(run.RunID); err == nil {
+		t.Fatalf("expected LoadRun to reject SHA-256 tampered JSON")
+	}
 }

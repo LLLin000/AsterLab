@@ -58,6 +58,7 @@
         {"name": "columns", "type": "int", "description": "自定义列数"},
         {"name": "assay", "type": "reference", "target": "assay", "description": "关联检测 ID"},
         {"name": "timepoint", "type": "timepoint", "description": "所属时间点"},
+        {"name": "sample_linkage", "type": "string", "description": "跨容器样本关联模式（shared_units 同一批独立单位重复测定 / independent_units 新增独立单位）"},
         {"name": "groups", "type": "well-map", "required": true, "description": "组别 ID 到孔位/槽位列表（rack_1d 的 Marker 等对照泳道若未归组则只放 roles 不放 samples）"},
         {"name": "samples", "type": "object", "description": "孔位到显式 sample ID（例如 {\"B2\": \"smp-ctrl-1\"}；建议与 replicates 成对填写以通过完整度检查）"},
         {"name": "replicates", "type": "object", "description": "孔位到正整数技术重复编号（1, 2, ...）；只要填写了 replicates，对应孔位必须在 samples 中声明 sample_id"},

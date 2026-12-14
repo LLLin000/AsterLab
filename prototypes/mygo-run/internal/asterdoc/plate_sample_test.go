@@ -202,3 +202,47 @@ func TestUnifiedPlateAnnotationOrderIndependenceAndGradients(t *testing.T) {
 		t.Fatalf("expected Roles[D6]=ntc, got %+v", pl.Roles)
 	}
 }
+
+func TestDeclaredGroupManualAssignmentCreatesIndependentUnits(t *testing.T) {
+	src := "```asterlab\nkind: group_table\nid: grp-1\nschema: 1\nrows:\n  - id: g-1\n    name: Control\n    role: control\n    independent_n: 2\n    technical_repeats: 3\n  - id: g-2\n    name: Drug A\n    role: treatment\n    independent_n: 2\n    technical_repeats: 3\n```\n\n```asterlab\nkind: plate\nid: plate-1\nschema: 1\nformat: 96\ngroups: {}\n```\n\n```asterlab\nkind: plate\nid: plate-2\nschema: 1\nformat: 96\ngroups: {}\n```\n"
+	doc, err := Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pl1, ok := doc.PlateByID("plate-1")
+	if !ok {
+		t.Fatal("missing plate-1")
+	}
+	res, err := ApplyUnifiedPlateAnnotation(doc, pl1, []string{"B2", "B3"}, "Control")
+	if err != nil {
+		t.Fatal(err)
+	}
+	samples := res.PlateProps["samples"].(map[string]string)
+	reps := res.PlateProps["replicates"].(map[string]int)
+	if samples["B2"] != "g-1-1" || samples["B3"] != "g-1-1" || reps["B2"] != 1 || reps["B3"] != 2 {
+		t.Fatalf("Control B2:B3 should be g-1-1 rep1/2, got samples=%+v reps=%+v", samples, reps)
+	}
+	pl2, ok := doc.PlateByID("plate-2")
+	if !ok {
+		t.Fatal("missing plate-2")
+	}
+	res2, err := ApplyUnifiedPlateAnnotation(doc, pl2, []string{"B2", "B3", "B4", "B5", "B6", "B7"}, "Drug A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	samples2 := res2.PlateProps["samples"].(map[string]string)
+	reps2 := res2.PlateProps["replicates"].(map[string]int)
+	for _, w := range []string{"B2", "B3", "B4"} {
+		if samples2[w] != "g-2-1" {
+			t.Fatalf("%s should be g-2-1, got %+v", w, samples2)
+		}
+	}
+	for _, w := range []string{"B5", "B6", "B7"} {
+		if samples2[w] != "g-2-2" {
+			t.Fatalf("%s should be g-2-2, got %+v", w, samples2)
+		}
+	}
+	if reps2["B2"] != 1 || reps2["B3"] != 2 || reps2["B4"] != 3 || reps2["B5"] != 1 || reps2["B6"] != 2 || reps2["B7"] != 3 {
+		t.Fatalf("Drug A reps should be 1..3 per unit, got %+v", reps2)
+	}
+}

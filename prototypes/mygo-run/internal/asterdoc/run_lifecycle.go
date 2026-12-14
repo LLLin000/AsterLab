@@ -16,9 +16,19 @@ import (
 type RunLifecycleStatus string
 
 const (
-	RunStatusRunning   RunLifecycleStatus = "running"
-	RunStatusPaused    RunLifecycleStatus = "paused"
-	RunStatusCompleted RunLifecycleStatus = "completed"
+	RunStatusRunning    RunLifecycleStatus = "running"
+	RunStatusPaused     RunLifecycleStatus = "paused"
+	RunStatusCompleted  RunLifecycleStatus = "completed"
+	RunStatusTerminated RunLifecycleStatus = "terminated"
+)
+
+// RunActualConfirmation records whether actuals were measured, confirmed as planned, or not recorded.
+type RunActualConfirmation string
+
+const (
+	ActualUnrecorded         RunActualConfirmation = "unrecorded"
+	ActualConfirmedAsPlanned RunActualConfirmation = "confirmed_as_planned"
+	ActualMeasured           RunActualConfirmation = "measured"
 )
 
 // RunOperationStatus tracks operation-level readiness and execution completion inside a Run.
@@ -74,6 +84,53 @@ type RunRatioDerived struct {
 	ErrorMsg          string  `json:"errorMsg,omitempty"`
 }
 
+// RunChecklistItem is one checkbox owned by a Run operation.
+type RunChecklistItem struct {
+	ID        string     `json:"id"`
+	Text      string     `json:"text"`
+	Checked   bool       `json:"checked"`
+	CheckedAt *time.Time `json:"checkedAt,omitempty"`
+}
+
+// RunTimerRecord holds planned and actual timer duration for one Run operation.
+type RunTimerRecord struct {
+	PlannedSec int        `json:"plannedSec"`
+	ActualSec  *int       `json:"actualSec,omitempty"`
+	StartedAt  *time.Time `json:"startedAt,omitempty"`
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+}
+
+// RunReadoutRecord holds data-table readout recording state for one Run operation.
+type RunReadoutRecord struct {
+	TableID      string     `json:"tableID"`
+	TableTitle   string     `json:"tableTitle,omitempty"`
+	RecordedRows int        `json:"recordedRows"`
+	Note         string     `json:"note,omitempty"`
+	RecordedAt   *time.Time `json:"recordedAt,omitempty"`
+}
+
+// RunAmendmentRecord is an audited correction to a Run operation.
+type RunAmendmentRecord struct {
+	ID            string    `json:"id"`
+	Field         string    `json:"field"`
+	Reason        string    `json:"reason"`
+	BeforeSummary string    `json:"beforeSummary"`
+	AfterSummary  string    `json:"afterSummary"`
+	AmendedAt     time.Time `json:"amendedAt"`
+}
+
+// RunWellStatusRecord is the decoupled per-well status inside one Run.
+type RunWellStatusRecord struct {
+	ContainerID         string    `json:"containerID"`
+	WellID              string    `json:"wellID"`
+	Flagged             bool      `json:"flagged,omitempty"`
+	FlagReason          string    `json:"flagReason,omitempty"`
+	ExcludeFromOps      []string  `json:"excludeFromOps,omitempty"`
+	ExcludeFromAnalysis bool      `json:"excludeFromAnalysis,omitempty"`
+	Removed             bool      `json:"removed,omitempty"`
+	UpdatedAt           time.Time `json:"updatedAt"`
+}
+
 // RunDeviationRecord captures well-level outliers and execution deviations inside a Run.
 type RunDeviationRecord struct {
 	ID          string    `json:"id"`
@@ -87,84 +144,107 @@ type RunDeviationRecord struct {
 
 // RunOperationRecord represents one operation node instantiated from the frozen Design.
 type RunOperationRecord struct {
-	OperationID       string                            `json:"operationID"`
-	ModuleID          string                            `json:"moduleID"`
-	Title             string                            `json:"title"`
-	Kind              string                            `json:"kind"` // "seeding" | "ratio_dilution" | "step"
-	ContainerID       string                            `json:"containerID,omitempty"`
-	ContainerTitle    string                            `json:"containerTitle,omitempty"`
-	Scope             coreasterdoc.OperationTargetScope `json:"scope,omitempty"`
-	GroupIDs          []string                          `json:"groupIDs,omitempty"`
-	ExplicitWells     []string                          `json:"explicitWells,omitempty"`
-	ManualTargetCount int                               `json:"manualTargetCount,omitempty"`
-	SourceMode        string                            `json:"sourceMode,omitempty"` // "bound" | "manual"
-	ResolvedWells     []string                          `json:"resolvedWells,omitempty"`
-	PlannedVolumeUL   float64                           `json:"plannedVolumeUL,omitempty"`
-	ActualVolumeUL    *float64                          `json:"actualVolumeUL,omitempty"`
-	ActualNote        string                            `json:"actualNote,omitempty"`
-	Status            RunOperationStatus                `json:"status"`
-	BlockReason       string                            `json:"blockReason,omitempty"`
-	CellCount         *RunCellCountRecord               `json:"cellCount,omitempty"`
-	SeedingDerived    *RunSeedingDerived                `json:"seedingDerived,omitempty"`
-	RatioDerived      *RunRatioDerived                  `json:"ratioDerived,omitempty"`
-	CompletedAt       *time.Time                        `json:"completedAt,omitempty"`
+	OperationID        string                            `json:"operationID"`
+	ModuleID           string                            `json:"moduleID"`
+	Title              string                            `json:"title"`
+	Kind               string                            `json:"kind"` // "seeding" | "ratio_dilution" | "step"
+	ContainerID        string                            `json:"containerID,omitempty"`
+	ContainerTitle     string                            `json:"containerTitle,omitempty"`
+	Scope              coreasterdoc.OperationTargetScope `json:"scope,omitempty"`
+	GroupIDs           []string                          `json:"groupIDs,omitempty"`
+	ExplicitWells      []string                          `json:"explicitWells,omitempty"`
+	ManualTargetCount  int                               `json:"manualTargetCount,omitempty"`
+	SourceMode         string                            `json:"sourceMode,omitempty"` // "bound" | "manual"
+	ResolvedWells      []string                          `json:"resolvedWells,omitempty"`
+	PlannedVolumeUL    float64                           `json:"plannedVolumeUL,omitempty"`
+	ActualVolumeUL     *float64                          `json:"actualVolumeUL,omitempty"`
+	ActualNote         string                            `json:"actualNote,omitempty"`
+	Status             RunOperationStatus                `json:"status"`
+	BlockReason        string                            `json:"blockReason,omitempty"`
+	CellCount          *RunCellCountRecord               `json:"cellCount,omitempty"`
+	SeedingDerived     *RunSeedingDerived                `json:"seedingDerived,omitempty"`
+	RatioDerived       *RunRatioDerived                  `json:"ratioDerived,omitempty"`
+	CompletedAt        *time.Time                        `json:"completedAt,omitempty"`
+	StepID             string                            `json:"stepId,omitempty"`
+	StepNumber         string                            `json:"stepNumber,omitempty"`
+	StepTitle          string                            `json:"stepTitle,omitempty"`
+	CheckItems         []RunChecklistItem                `json:"checkItems,omitempty"`
+	Timer              *RunTimerRecord                   `json:"timer,omitempty"`
+	Readout            *RunReadoutRecord                 `json:"readout,omitempty"`
+	ActualConfirmation RunActualConfirmation             `json:"actualConfirmation,omitempty"`
+	SkipReason         string                            `json:"skipReason,omitempty"`
+	Amendments         []RunAmendmentRecord              `json:"amendments,omitempty"`
 }
 
 // ScientificRun is an isolated, persisted execution instance frozen from one Design snapshot.
 // Run measurements, derived calculations, outlier wells, and actual notes belong strictly
 // to this Run and never mutate the source Design document or sibling Runs.
 type ScientificRun struct {
-	RunID                string               `json:"runID"`
-	RunNumber            int                  `json:"runNumber"`
-	DesignRelPath        string               `json:"designRelPath"`
-	DesignTitle          string               `json:"designTitle"`
-	DesignSnapshotSHA    string               `json:"designSnapshotSHA"`
-	FrozenDesignSource   string               `json:"frozenDesignSource"`
-	Status               RunLifecycleStatus   `json:"status"`
-	StartedAt            time.Time            `json:"startedAt"`
-	PausedAt             *time.Time           `json:"pausedAt,omitempty"`
-	ResumedAt            *time.Time           `json:"resumedAt,omitempty"`
-	CompletedAt          *time.Time           `json:"completedAt,omitempty"`
-	UpdatedAt            time.Time            `json:"updatedAt"`
-	ActiveOperationID    string               `json:"activeOperationID,omitempty"`
-	Operations           []RunOperationRecord `json:"operations,omitempty"`
-	ExcludedWellsByPlate map[string][]string  `json:"excludedWellsByPlate,omitempty"`
-	Deviations           []RunDeviationRecord `json:"deviations,omitempty"`
+	RunID                string                                    `json:"runID"`
+	RunNumber            int                                       `json:"runNumber"`
+	DesignRelPath        string                                    `json:"designRelPath"`
+	DesignTitle          string                                    `json:"designTitle"`
+	DesignSnapshotSHA    string                                    `json:"designSnapshotSHA"`
+	FrozenDesignSource   string                                    `json:"frozenDesignSource"`
+	Status               RunLifecycleStatus                        `json:"status"`
+	StartedAt            time.Time                                 `json:"startedAt"`
+	PausedAt             *time.Time                                `json:"pausedAt,omitempty"`
+	ResumedAt            *time.Time                                `json:"resumedAt,omitempty"`
+	CompletedAt          *time.Time                                `json:"completedAt,omitempty"`
+	UpdatedAt            time.Time                                 `json:"updatedAt"`
+	SchemaVersion        int                                       `json:"schemaVersion,omitempty"`
+	Revision             int                                       `json:"revision,omitempty"`
+	DesignDocID          string                                    `json:"designDocId,omitempty"`
+	TerminatedAt         *time.Time                                `json:"terminatedAt,omitempty"`
+	TerminationReason    string                                    `json:"terminationReason,omitempty"`
+	WellStatuses         map[string]map[string]RunWellStatusRecord `json:"wellStatuses,omitempty"`
+	ActiveOperationID    string                                    `json:"activeOperationID,omitempty"`
+	Operations           []RunOperationRecord                      `json:"operations,omitempty"`
+	ExcludedWellsByPlate map[string][]string                       `json:"excludedWellsByPlate,omitempty"`
+	Deviations           []RunDeviationRecord                      `json:"deviations,omitempty"`
 }
 
 // RunReviewOpComparison compares frozen planned metrics vs Run-recorded actuals for one operation.
 type RunReviewOpComparison struct {
-	OperationID     string             `json:"operationID"`
-	Title           string             `json:"title"`
-	Kind            string             `json:"kind"`
-	ContainerID     string             `json:"containerID,omitempty"`
-	ContainerTitle  string             `json:"containerTitle,omitempty"`
-	TargetWellCount int                `json:"targetWellCount"`
-	Status          RunOperationStatus `json:"status"`
-	BlockReason     string             `json:"blockReason,omitempty"`
-	PlannedSummary  string             `json:"plannedSummary"`
-	ActualSummary   string             `json:"actualSummary"`
-	PlannedVolumeUL float64            `json:"plannedVolumeUL,omitempty"`
-	ActualVolumeUL  *float64           `json:"actualVolumeUL,omitempty"`
-	DeltaVolumeUL   *float64           `json:"deltaVolumeUL,omitempty"`
-	DeltaVolumePct  *float64           `json:"deltaVolumePct,omitempty"`
-	Note            string             `json:"note,omitempty"`
-	CompletedAt     *time.Time         `json:"completedAt,omitempty"`
+	OperationID        string                `json:"operationID"`
+	Title              string                `json:"title"`
+	Kind               string                `json:"kind"`
+	ContainerID        string                `json:"containerID,omitempty"`
+	ContainerTitle     string                `json:"containerTitle,omitempty"`
+	TargetWellCount    int                   `json:"targetWellCount"`
+	Status             RunOperationStatus    `json:"status"`
+	BlockReason        string                `json:"blockReason,omitempty"`
+	PlannedSummary     string                `json:"plannedSummary"`
+	ActualSummary      string                `json:"actualSummary"`
+	PlannedVolumeUL    float64               `json:"plannedVolumeUL,omitempty"`
+	ActualVolumeUL     *float64              `json:"actualVolumeUL,omitempty"`
+	DeltaVolumeUL      *float64              `json:"deltaVolumeUL,omitempty"`
+	DeltaVolumePct     *float64              `json:"deltaVolumePct,omitempty"`
+	Note               string                `json:"note,omitempty"`
+	CompletedAt        *time.Time            `json:"completedAt,omitempty"`
+	ResolvedSummary    string                `json:"resolvedSummary,omitempty"`
+	ActualConfirmation RunActualConfirmation `json:"actualConfirmation,omitempty"`
+	SkipReason         string                `json:"skipReason,omitempty"`
+	AmendmentCount     int                   `json:"amendmentCount,omitempty"`
 }
 
 // RunReviewSummary provides isolated Plan-vs-Actual comparison for one ScientificRun.
 type RunReviewSummary struct {
-	RunID                string                  `json:"runID"`
-	RunNumber            int                     `json:"runNumber"`
-	Status               RunLifecycleStatus      `json:"status"`
-	DesignSnapshotSHA    string                  `json:"designSnapshotSHA"`
-	DesignDiverged       bool                    `json:"designDiverged"`
-	CompletedCount       int                     `json:"completedCount"`
-	BlockedCount         int                     `json:"blockedCount"`
-	PendingCount         int                     `json:"pendingCount"`
-	Operations           []RunReviewOpComparison `json:"operations,omitempty"`
-	ExcludedWellsByPlate map[string][]string     `json:"excludedWellsByPlate,omitempty"`
-	Deviations           []RunDeviationRecord    `json:"deviations,omitempty"`
+	RunID                        string                  `json:"runID"`
+	RunNumber                    int                     `json:"runNumber"`
+	Status                       RunLifecycleStatus      `json:"status"`
+	DesignSnapshotSHA            string                  `json:"designSnapshotSHA"`
+	DesignDiverged               bool                    `json:"designDiverged"`
+	CompletedCount               int                     `json:"completedCount"`
+	BlockedCount                 int                     `json:"blockedCount"`
+	PendingCount                 int                     `json:"pendingCount"`
+	Operations                   []RunReviewOpComparison `json:"operations,omitempty"`
+	ExcludedWellsByPlate         map[string][]string     `json:"excludedWellsByPlate,omitempty"`
+	Deviations                   []RunDeviationRecord    `json:"deviations,omitempty"`
+	TerminationReason            string                  `json:"terminationReason,omitempty"`
+	FlaggedWellsByPlate          map[string][]string     `json:"flaggedWellsByPlate,omitempty"`
+	OpExcludedWellsByOp          map[string][]string     `json:"opExcludedWellsByOp,omitempty"`
+	AnalysisExcludedWellsByPlate map[string][]string     `json:"analysisExcludedWellsByPlate,omitempty"`
 }
 
 // StartScientificRun freezes designSource into a new isolated ScientificRun, builds the
@@ -216,33 +296,77 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 	}
 
 	opCtx := BuildDocPlateOperationContext(frozenDoc)
-	var ops []RunOperationRecord
+	modulesByID := map[string]Module{}
 	for _, m := range flat {
-		if m.Kind != "calculator" {
-			continue
+		if m.ID != "" {
+			modulesByID[m.ID] = m
 		}
-		mode := strings.ToLower(strings.TrimSpace(textValue(m.Data, "mode")))
-		if mode != "seeding" && mode != "cell_seeding" && mode != "ratio_dilution" {
-			continue
-		}
-		normKind := mode
-		if normKind == "cell_seeding" {
-			normKind = "seeding"
-		}
-		op := buildRunOpFromCalcModule(frozenDoc, opCtx, platesByID, m, normKind, now)
-		ops = append(ops, op)
 	}
-
-	if len(ops) == 0 {
-		stepTree := CachedParseStepTree(designSource, frozenDoc, -1)
+	isExecutable := func(kind string) bool {
+		return kind == "calculator" || kind == "timer" || kind == "data_table"
+	}
+	consumedModules := map[string]bool{}
+	var ops []RunOperationRecord
+	stepTree := CachedParseStepTree(designSource, frozenDoc, -1)
+	if stepTree != nil {
 		for _, sn := range stepTree.Flat {
-			ops = append(ops, RunOperationRecord{
-				OperationID: sn.ID,
-				ModuleID:    sn.ID,
-				Title:       strings.TrimSpace(sn.Number + " " + sn.Title),
-				Kind:        "step",
-				Status:      RunOpPending,
-			})
+			var checks []RunChecklistItem
+			for idx, item := range sn.Items {
+				if item.HasCheckbox {
+					checks = append(checks, RunChecklistItem{ID: fmt.Sprintf("%s-chk-%d", sn.ID, idx), Text: item.Text, Checked: item.Checked})
+				}
+			}
+			var owned []Module
+			for _, mid := range sn.OwnedModuleIDs {
+				if consumedModules[mid] {
+					continue
+				}
+				m, ok := modulesByID[mid]
+				if !ok || !isExecutable(m.Kind) {
+					continue
+				}
+				owned = append(owned, m)
+			}
+			if len(owned) == 0 {
+				title := strings.TrimSpace(sn.Number + " " + sn.Title)
+				if title == "" {
+					title = strings.TrimSpace(sn.Title)
+				}
+				ops = append(ops, RunOperationRecord{
+					OperationID: sn.ID,
+					ModuleID:    sn.ID,
+					StepID:      sn.ID,
+					StepNumber:  sn.Number,
+					StepTitle:   sn.Title,
+					Title:       title,
+					Kind:        "step",
+					CheckItems:  checks,
+					Status:      RunOpPending,
+				})
+				continue
+			}
+			for i, m := range owned {
+				op := buildRunOpForModule(frozenDoc, opCtx, platesByID, m, now)
+				op.StepID = sn.ID
+				op.StepNumber = sn.Number
+				op.StepTitle = sn.Title
+				if i == 0 {
+					op.CheckItems = checks
+				}
+				ops = append(ops, op)
+				if m.ID != "" {
+					consumedModules[m.ID] = true
+				}
+			}
+		}
+	}
+	for _, m := range flat {
+		if consumedModules[m.ID] || !isExecutable(m.Kind) {
+			continue
+		}
+		ops = append(ops, buildRunOpForModule(frozenDoc, opCtx, platesByID, m, now))
+		if m.ID != "" {
+			consumedModules[m.ID] = true
 		}
 	}
 
@@ -266,6 +390,10 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 		UpdatedAt:            now,
 		ActiveOperationID:    activeOpID,
 		Operations:           ops,
+		SchemaVersion:        2,
+		Revision:             1,
+		DesignDocID:          fm.ID,
+		WellStatuses:         map[string]map[string]RunWellStatusRecord{},
 		ExcludedWellsByPlate: excludedByPlate,
 	}, nil
 }
@@ -274,14 +402,94 @@ func filepathToSlashTrim(rel string) string {
 	return strings.TrimSpace(strings.ReplaceAll(rel, "\\", "/"))
 }
 
-func buildRunOpFromCalcModule(
+func buildRunTimerOp(m Module) RunOperationRecord {
+	inMap := calcInputsMap(m.Data)
+	sec := 0
+	if v, ok := numericValue(firstPresentValue(m.Data, inMap, "duration_sec")); ok && v > 0 {
+		sec = int(v)
+	} else if v, ok := numericValue(firstPresentValue(m.Data, inMap, "duration_min")); ok && v > 0 {
+		sec = int(v * 60)
+	} else if dm, ok := m.Data["duration"].(map[string]any); ok {
+		if v, ok2 := numericValue(dm["value"]); ok2 && v > 0 {
+			switch strings.ToLower(strings.TrimSpace(textValue(dm, "unit"))) {
+			case "min", "m", "minute", "minutes":
+				sec = int(v * 60)
+			case "h", "hour", "hours":
+				sec = int(v * 3600)
+			default:
+				sec = int(v)
+			}
+		}
+	}
+	return RunOperationRecord{
+		OperationID: firstNonEmpty(textValue(m.Data, "operation_id"), textValue(inMap, "operation_id"), m.ID),
+		ModuleID:    m.ID,
+		Title:       firstNonEmpty(textValue(m.Data, "title"), textValue(inMap, "title"), "计时"),
+		Kind:        "timer",
+		Status:      RunOpPending,
+		Timer:       &RunTimerRecord{PlannedSec: sec},
+	}
+}
+
+func firstPresentValue(a, b map[string]any, key string) any {
+	if v, ok := a[key]; ok && v != nil {
+		return v
+	}
+	return b[key]
+}
+
+func buildRunDataTableOp(m Module) RunOperationRecord {
+	inMap := calcInputsMap(m.Data)
+	rows := 0
+	if arr, ok := m.Data["rows"].([]any); ok {
+		rows = len(arr)
+	} else if arr, ok := inMap["rows"].([]any); ok {
+		rows = len(arr)
+	}
+	title := firstNonEmpty(textValue(m.Data, "title"), textValue(inMap, "title"), "数据记录表")
+	return RunOperationRecord{
+		OperationID: firstNonEmpty(textValue(m.Data, "operation_id"), textValue(inMap, "operation_id"), m.ID),
+		ModuleID:    m.ID,
+		Title:       title,
+		Kind:        "data_table",
+		Status:      RunOpPending,
+		Readout:     &RunReadoutRecord{TableID: m.ID, TableTitle: title, RecordedRows: rows},
+	}
+}
+
+func buildRunGenericCalcOp(m Module) RunOperationRecord {
+	inMap := calcInputsMap(m.Data)
+	return RunOperationRecord{
+		OperationID: firstNonEmpty(textValue(m.Data, "operation_id"), textValue(inMap, "operation_id"), m.ID),
+		ModuleID:    m.ID,
+		Title:       firstNonEmpty(textValue(m.Data, "title"), textValue(inMap, "title"), "科学计算"),
+		Kind:        "calculator",
+		ContainerID: firstNonEmpty(textValue(m.Data, "plate_ref"), textValue(m.Data, "container_ref"), textValue(inMap, "plate_ref"), textValue(inMap, "container_ref")),
+		Status:      RunOpPending,
+	}
+}
+
+func buildRunOpForModule(
 	doc *Document,
 	opCtx coreasterdoc.PlateOperationContext,
 	platesByID map[string]*Plate,
 	m Module,
-	normKind string,
 	now time.Time,
 ) RunOperationRecord {
+	modeNow := strings.ToLower(strings.TrimSpace(textValue(m.Data, "mode")))
+	if m.Kind == "timer" {
+		return buildRunTimerOp(m)
+	}
+	if m.Kind == "data_table" {
+		return buildRunDataTableOp(m)
+	}
+	if m.Kind == "calculator" && modeNow != "seeding" && modeNow != "cell_seeding" && modeNow != "ratio_dilution" {
+		return buildRunGenericCalcOp(m)
+	}
+	normKind := modeNow
+	if normKind == "cell_seeding" {
+		normKind = "seeding"
+	}
 	inMap := calcInputsMap(m.Data)
 	plateID := firstNonEmpty(
 		textValue(m.Data, "plate_ref"),
@@ -350,73 +558,20 @@ func buildRunOpFromCalcModule(
 		Status:            RunOpPending,
 	}
 
-	var targetCount int
-	var targetErr error
-	if sourceMode == "manual" {
-		if manualCount <= 0 {
-			targetErr = fmt.Errorf("独立手动模式需要大于 0 的整数目标孔数")
-		} else {
-			targetCount = manualCount
-		}
-	} else if plateID == "" && textValue(m.Data, "operation_id") == "" && textValue(inMap, "operation_id") == "" {
-		targetErr = fmt.Errorf("未绑定目标容器：请在设计态关联孔板或切换为独立手动模式")
-	} else {
-		ref := coreasterdoc.OperationTargetRef{
-			ContainerID:   plateID,
-			OperationID:   firstNonEmpty(textValue(m.Data, "operation_id"), textValue(inMap, "operation_id"), m.ID),
-			Scope:         scope,
-			GroupIDs:      groupIDs,
-			ExplicitWells: explicitWells,
-		}
-		wells, err := coreasterdoc.ResolveOperationTargetInContext(opCtx, ref)
-		if err != nil {
-			targetErr = fmt.Errorf("操作目标解析失败：%w", err)
-		} else if len(wells) == 0 {
-			targetErr = fmt.Errorf("目标容器 %q 中无符合作用域 (%s) 的孔位", plateID, scope)
-		} else {
-			rec.ResolvedWells = wells
-			targetCount = len(wells)
-		}
-	}
-
 	if normKind == "seeding" {
-		seedingIn, sErr := buildWave1CellSeedingInputs(doc, m.Data, nil)
-		// Allow missing/empty square_counts pre-count without failing numeric params
-		targetCells, tcErr := optionalStrictFloat(inMap, "target_cells_per_well", 5000, true, 0, "每孔目标细胞数必须大于 0")
-		volPerWell, vwErr := optionalStrictFloat(inMap, "volume_per_well_ul", 100, true, 0, "单孔接种体积必须大于 0")
-		overagePct, ovErr := optionalStrictFloat(inMap, "overage_pct", 10, false, 0, "配制余量百分比不能为负")
-		if targetErr != nil {
+		seedingIn, resolvedWells, bErr := BuildWave1CellSeedingInputsForContext(doc, opCtx, m.Data, nil, nil)
+		if bErr != nil {
 			rec.Status = RunOpBlocked
-			rec.BlockReason = targetErr.Error()
+			rec.BlockReason = bErr.Error()
 			return rec
 		}
-		if tcErr != nil {
-			rec.Status = RunOpBlocked
-			rec.BlockReason = tcErr.Error()
-			return rec
+		targetCount := seedingIn.Seed.TargetWellCount
+		if sourceMode == "manual" {
+			rec.ManualTargetCount = targetCount
+		} else if resolvedWells != nil {
+			rec.ResolvedWells = resolvedWells
 		}
-		if vwErr != nil {
-			rec.Status = RunOpBlocked
-			rec.BlockReason = vwErr.Error()
-			return rec
-		}
-		if ovErr != nil {
-			rec.Status = RunOpBlocked
-			rec.BlockReason = ovErr.Error()
-			return rec
-		}
-		if sErr != nil && len(seedingIn.Count.SquareCounts) == 0 {
-			rec.Status = RunOpBlocked
-			rec.BlockReason = sErr.Error()
-			return rec
-		}
-
-		seedInput := corescimath.CellSeedingInput{
-			TargetCellsPerWell: targetCells,
-			VolumePerWellUL:    volPerWell,
-			TargetWellCount:    targetCount,
-			OveragePct:         overagePct,
-		}
+		seedInput := seedingIn.Seed
 		if len(seedingIn.Count.SquareCounts) > 0 {
 			cRes := corescimath.CountCells(seedingIn.Count)
 			rec.CellCount = &RunCellCountRecord{
@@ -430,7 +585,7 @@ func buildRunOpFromCalcModule(
 				LowViabilityWarn: cRes.LowViabilityWarn,
 				RecordedAt:       now,
 			}
-			if cRes.HasCount && cRes.ViableCellsPerML > 0 {
+			if cRes.HasCount && cRes.ViableCellsPerML > 0 && seedInput.ActualStockCellsPerML == nil {
 				v := cRes.ViableCellsPerML
 				seedInput.ActualStockCellsPerML = &v
 			}
@@ -439,9 +594,9 @@ func buildRunOpFromCalcModule(
 		rec.PlannedVolumeUL = seedRes.TotalSuspensionUL
 		rec.SeedingDerived = &RunSeedingDerived{
 			TargetWells:        targetCount,
-			TargetCellsPerWell: targetCells,
-			VolumePerWellUL:    volPerWell,
-			OveragePct:         overagePct,
+			TargetCellsPerWell: seedInput.TargetCellsPerWell,
+			VolumePerWellUL:    seedInput.VolumePerWellUL,
+			OveragePct:         seedInput.OveragePct,
 			TotalCellsNeeded:   seedRes.TotalCellsNeeded,
 			TotalSuspensionUL:  seedRes.TotalSuspensionUL,
 			StockSuspensionUL:  seedRes.StockSuspensionUL,
@@ -451,6 +606,7 @@ func buildRunOpFromCalcModule(
 		}
 		if seedRes.Readiness == corescimath.OpReadinessReady {
 			rec.Status = RunOpPending
+			rec.BlockReason = ""
 		} else if seedRes.Readiness == corescimath.OpReadinessDraftWaitingCount || len(seedingIn.Count.SquareCounts) == 0 {
 			rec.Status = RunOpBlocked
 			rec.BlockReason = "待录入实测细胞计数后可执行"
@@ -462,43 +618,25 @@ func buildRunOpFromCalcModule(
 	}
 
 	// ratio_dilution
-	if targetErr != nil {
+	ratioIn, resolvedWells, bErr := BuildWave1RatioInputForContext(doc, opCtx, m.Data)
+	if bErr != nil {
 		rec.Status = RunOpBlocked
-		rec.BlockReason = targetErr.Error()
+		rec.BlockReason = bErr.Error()
 		return rec
 	}
-	ratioDenom, err := optionalStrictFloat(inMap, "ratio_denom", 10, true, 1, "稀释比例分母必须大于 1")
-	if err != nil {
-		rec.Status = RunOpBlocked
-		rec.BlockReason = err.Error()
-		return rec
-	}
-	volPerTarget, err := optionalStrictFloat(inMap, "volume_per_target_ul", 100, true, 0, "单孔配液用量必须大于 0")
-	if err != nil {
-		rec.Status = RunOpBlocked
-		rec.BlockReason = err.Error()
-		return rec
-	}
-	overagePct, err := optionalStrictFloat(inMap, "overage_pct", 10, false, 0, "配制余量百分比不能为负")
-	if err != nil {
-		rec.Status = RunOpBlocked
-		rec.BlockReason = err.Error()
-		return rec
+	if sourceMode == "manual" {
+		rec.ManualTargetCount = ratioIn.TargetCount
+	} else if resolvedWells != nil {
+		rec.ResolvedWells = resolvedWells
 	}
 	stockLbl := firstNonEmpty(textValue(inMap, "stock_label"), "工作母液")
 	dilLbl := firstNonEmpty(textValue(inMap, "diluent_label"), "稀释液")
-	rRes := corescimath.ComputeRatioDilution(corescimath.RatioDilutionInput{
-		RatioDenom:        ratioDenom,
-		VolumePerTargetUL: volPerTarget,
-		TargetCount:       targetCount,
-		OveragePct:        overagePct,
-		Mode:              "simple_dilution",
-	})
+	rRes := corescimath.ComputeRatioDilution(ratioIn)
 	rec.RatioDerived = &RunRatioDerived{
-		RatioDenom:        ratioDenom,
-		VolumePerTargetUL: volPerTarget,
-		TargetWells:       targetCount,
-		OveragePct:        overagePct,
+		RatioDenom:        ratioIn.RatioDenom,
+		VolumePerTargetUL: ratioIn.VolumePerTargetUL,
+		TargetWells:       ratioIn.TargetCount,
+		OveragePct:        ratioIn.OveragePct,
 		StockVolumeUL:     rRes.StockVolumeUL,
 		DiluentVolumeUL:   rRes.DiluentVolumeUL,
 		TotalVolumeUL:     rRes.TotalVolumeUL,
@@ -518,6 +656,251 @@ func buildRunOpFromCalcModule(
 	return rec
 }
 
+func normalizeRunNow(now time.Time) time.Time {
+	if now.IsZero() {
+		return time.Now()
+	}
+	return now
+}
+
+func findRunOperation(run *ScientificRun, opID string) (*RunOperationRecord, error) {
+	if run == nil {
+		return nil, fmt.Errorf("Run 实例为空")
+	}
+	for i := range run.Operations {
+		if run.Operations[i].OperationID == opID || run.Operations[i].ModuleID == opID {
+			return &run.Operations[i], nil
+		}
+	}
+	return nil, fmt.Errorf("未找到操作 %q", opID)
+}
+
+func advanceActiveOperation(run *ScientificRun) {
+	for _, cand := range run.Operations {
+		if cand.Status != RunOpCompleted && cand.Status != RunOpSkipped {
+			run.ActiveOperationID = cand.OperationID
+			return
+		}
+	}
+}
+
+func recordRunDeviation(run *ScientificRun, opID, kind, content string, now time.Time) {
+	run.Deviations = append(run.Deviations, RunDeviationRecord{
+		ID:          fmt.Sprintf("dev-%d", len(run.Deviations)+1),
+		OperationID: firstNonEmpty(strings.TrimSpace(opID), run.ActiveOperationID),
+		Kind:        kind,
+		Content:     content,
+		RecordedAt:  now,
+	})
+}
+
+func validateRunWell(run *ScientificRun, containerID, wellID string) error {
+	frozenDoc, err := Parse(run.FrozenDesignSource)
+	if err != nil {
+		return nil
+	}
+	p, found := frozenDoc.PlateByID(containerID)
+	if !found || p == nil {
+		return fmt.Errorf("冻结设计中不存在容器 %q", containerID)
+	}
+	geom, ok := geometryForPlate(p.Format, p.Topology, p.Rows, p.Columns)
+	if ok {
+		row := int(wellID[0] - 'A')
+		col, _ := strconv.Atoi(wellID[1:])
+		if !(row >= 0) || row >= geom.Rows || col == 0 || col > geom.Columns {
+			return fmt.Errorf("孔位 %s 超出容器 %q 范围 (%dx%d)", wellID, containerID, geom.Rows, geom.Columns)
+		}
+	}
+	return nil
+}
+
+func syncRunExcludedWells(run *ScientificRun) {
+	merged := map[string]map[string]bool{}
+	add := func(cid, well string) {
+		w := strings.ToUpper(strings.TrimSpace(well))
+		if w == "" || strings.TrimSpace(cid) == "" {
+			return
+		}
+		if merged[cid] == nil {
+			merged[cid] = map[string]bool{}
+		}
+		merged[cid][w] = true
+	}
+	if frozenDoc, err := Parse(run.FrozenDesignSource); err == nil && frozenDoc != nil {
+		flat, _ := flattenModules(frozenDoc.Modules)
+		for _, m := range flat {
+			if m.Kind == "plate" && m.Plate != nil {
+				for _, w := range m.Plate.ExcludedWells {
+					add(m.ID, w)
+				}
+			}
+		}
+	}
+	for cid, wells := range run.WellStatuses {
+		for well, st := range wells {
+			if st.Removed || len(st.ExcludeFromOps) > 0 {
+				add(cid, well)
+			}
+		}
+	}
+	out := map[string][]string{}
+	for cid, set := range merged {
+		var list []string
+		for w := range set {
+			list = append(list, w)
+		}
+		sort.Strings(list)
+		if len(list) > 0 {
+			out[cid] = list
+		}
+	}
+	run.ExcludedWellsByPlate = out
+}
+
+func runOpActualSummary(op RunOperationRecord) string {
+	if op.Status == RunOpSkipped {
+		if strings.TrimSpace(op.SkipReason) != "" {
+			return "已跳过（" + op.SkipReason + "）"
+		}
+		return "已跳过"
+	}
+	if op.ActualConfirmation == ActualMeasured {
+		switch op.Kind {
+		case "timer":
+			if op.Timer != nil && op.Timer.ActualSec != nil {
+				return fmt.Sprintf("实测时长 %d 秒", *op.Timer.ActualSec)
+			}
+		case "data_table":
+			if op.Readout != nil {
+				return fmt.Sprintf("实测读数 %d 行", op.Readout.RecordedRows)
+			}
+		case "seeding":
+			s := ""
+			if op.CellCount != nil {
+				s = fmt.Sprintf("实测 %.2f×10⁶ cells/mL", op.CellCount.ViableCellsPerML/1e6)
+			}
+			if op.ActualVolumeUL != nil {
+				if s != "" {
+					s += " · "
+				}
+				s += fmt.Sprintf("实际配液 %s", formatVolSmart(*op.ActualVolumeUL))
+			}
+			if s != "" {
+				return s
+			}
+		default:
+			if op.ActualVolumeUL != nil {
+				return fmt.Sprintf("实际配液 %s", formatVolSmart(*op.ActualVolumeUL))
+			}
+			if op.Timer != nil && op.Timer.ActualSec != nil {
+				return fmt.Sprintf("实测时长 %d 秒", *op.Timer.ActualSec)
+			}
+			if op.Readout != nil {
+				return fmt.Sprintf("实测读数 %d 行", op.Readout.RecordedRows)
+			}
+		}
+		return "已记录实测"
+	}
+	if op.ActualConfirmation == ActualConfirmedAsPlanned {
+		return "已确认按计划执行"
+	}
+	if op.Status == RunOpCompleted {
+		return "已完成（未记录实际数值）"
+	}
+	return "未记录实测"
+}
+
+func runSeedingSummaryText(op *RunOperationRecord) string {
+	if op.SeedingDerived != nil && op.SeedingDerived.StockSuspensionUL != nil && op.SeedingDerived.MediaVolumeUL != nil {
+		return fmt.Sprintf("悬液 %s + 培养基 %s = %s", formatVolSmart(*op.SeedingDerived.StockSuspensionUL), formatVolSmart(*op.SeedingDerived.MediaVolumeUL), formatVolSmart(op.SeedingDerived.TotalSuspensionUL))
+	}
+	if op.CellCount != nil {
+		return fmt.Sprintf("实测 %.2f×10⁶ cells/mL", op.CellCount.ViableCellsPerML/1e6)
+	}
+	if op.BlockReason != "" {
+		return "阻塞：" + op.BlockReason
+	}
+	return string(op.Status)
+}
+
+func recomputeRunSeeding(run *ScientificRun, op *RunOperationRecord, override RunCellCountOverride, now time.Time) error {
+	frozenDoc, err := Parse(run.FrozenDesignSource)
+	if err != nil {
+		return fmt.Errorf("冻结设计解析失败：%w", err)
+	}
+	flat, _ := flattenModules(frozenDoc.Modules)
+	var mod *Module
+	for i := range flat {
+		if flat[i].ID == op.ModuleID {
+			mod = &flat[i]
+			break
+		}
+	}
+	if mod == nil {
+		return fmt.Errorf("冻结设计中未找到操作模块 %q", op.ModuleID)
+	}
+	opCtx := BuildRunPlateOperationContext(frozenDoc, run)
+	inputs, wells, bErr := BuildWave1CellSeedingInputsForContext(frozenDoc, opCtx, mod.Data, nil, &override)
+	if bErr != nil {
+		return bErr
+	}
+	targetCount := inputs.Seed.TargetWellCount
+	if targetCount == 0 && op.SourceMode == "manual" {
+		targetCount = op.ManualTargetCount
+	}
+	if !(targetCount > 0) {
+		return fmt.Errorf("目标孔数为 0，无法计算接种体积")
+	}
+	if op.SourceMode == "manual" {
+		op.ManualTargetCount = targetCount
+	} else if wells != nil {
+		op.ResolvedWells = wells
+	}
+	cRes := corescimath.CountCells(inputs.Count)
+	seedInput := inputs.Seed
+	seedInput.TargetWellCount = targetCount
+	if cRes.HasCount && cRes.ViableCellsPerML > 0 && seedInput.ActualStockCellsPerML == nil {
+		v := cRes.ViableCellsPerML
+		seedInput.ActualStockCellsPerML = &v
+	}
+	seedRes := corescimath.ComputeCellSeeding(seedInput)
+	op.CellCount = &RunCellCountRecord{
+		SquareCounts:     append([]int(nil), inputs.Count.SquareCounts...),
+		DeadCounts:       append([]int(nil), inputs.Count.DeadCounts...),
+		DilutionFactor:   inputs.Count.DilutionFactor,
+		ChamberVolumeML:  inputs.Count.ChamberVolumeML,
+		ViableCellsPerML: cRes.ViableCellsPerML,
+		TotalCellsPerML:  cRes.TotalCellsPerML,
+		ViabilityPct:     cRes.ViabilityPct,
+		LowViabilityWarn: cRes.LowViabilityWarn,
+		RecordedAt:       now,
+	}
+	op.PlannedVolumeUL = seedRes.TotalSuspensionUL
+	op.SeedingDerived = &RunSeedingDerived{
+		TargetWells:        targetCount,
+		TargetCellsPerWell: seedInput.TargetCellsPerWell,
+		VolumePerWellUL:    seedInput.VolumePerWellUL,
+		OveragePct:         seedInput.OveragePct,
+		TotalCellsNeeded:   seedRes.TotalCellsNeeded,
+		TotalSuspensionUL:  seedRes.TotalSuspensionUL,
+		StockSuspensionUL:  seedRes.StockSuspensionUL,
+		MediaVolumeUL:      seedRes.MediaVolumeUL,
+		MicroPipetteWarn:   seedRes.MicroPipetteWarn,
+		Warnings:           append([]string(nil), seedRes.Warnings...),
+	}
+	if seedRes.Readiness == corescimath.OpReadinessReady {
+		if op.Status != RunOpCompleted {
+			op.Status = RunOpPending
+		}
+		op.BlockReason = ""
+	} else {
+		op.Status = RunOpBlocked
+		op.BlockReason = firstNonEmpty(seedRes.ErrorMsg, "细胞接种前置条件未满足")
+		op.CompletedAt = nil
+	}
+	return nil
+}
+
 // BuildRunPlateOperationContext builds the authoritative container + operation context
 // from the frozen Design document and the Run's isolated operations & outlier exclusions.
 func BuildRunPlateOperationContext(frozenDoc *Document, run *ScientificRun) coreasterdoc.PlateOperationContext {
@@ -532,7 +915,36 @@ func BuildRunPlateOperationContext(frozenDoc *Document, run *ScientificRun) core
 		if op.OperationID == "" || op.SourceMode == "manual" {
 			continue
 		}
-		excluded := append([]string(nil), run.ExcludedWellsByPlate[op.ContainerID]...)
+		excludedSet := map[string]bool{}
+		for _, w := range run.ExcludedWellsByPlate[op.ContainerID] {
+			key := strings.ToUpper(strings.TrimSpace(w))
+			if key == "" {
+				continue
+			}
+			if _, okWS := run.WellStatuses[op.ContainerID][key]; okWS {
+				continue
+			}
+			excludedSet[key] = true
+		}
+		for wellID, ws := range run.WellStatuses[op.ContainerID] {
+			key := strings.ToUpper(strings.TrimSpace(wellID))
+			if key == "" {
+				continue
+			}
+			if ws.Removed {
+				excludedSet[key] = true
+				continue
+			}
+			for _, oid := range ws.ExcludeFromOps {
+				if oid == "*" || oid == op.OperationID || oid == op.ModuleID {
+					excludedSet[key] = true
+				}
+			}
+		}
+		var excluded []string
+		for w := range excludedSet {
+			excluded = append(excluded, w)
+		}
 		if existing, ok := ctx.Operations[op.OperationID]; ok {
 			merged := map[string]bool{}
 			for _, w := range existing.ExcludedWells {
@@ -566,198 +978,387 @@ func BuildRunPlateOperationContext(frozenDoc *Document, run *ScientificRun) core
 // RecordRunCellCount validates live bench counts, computes seeding volumes against the frozen
 // operation's target wells, and writes the result strictly into run (never modifying Design).
 func RecordRunCellCount(run *ScientificRun, opID string, squares, dead []int, dilution float64, now time.Time) error {
+	d := dilution
+	return RecordRunCellCountWithOverride(run, opID, RunCellCountOverride{
+		SquareCounts:   squares,
+		DeadCounts:     dead,
+		DilutionFactor: &d,
+	}, now)
+}
+
+// RecordRunCellCountWithOverride records bench counts through the shared context-aware builder,
+// inheriting Design chamber/viability/pipette/stock parameters unless explicitly overridden.
+func RecordRunCellCountWithOverride(run *ScientificRun, opID string, override RunCellCountOverride, now time.Time) error {
 	if run == nil {
 		return fmt.Errorf("Run 实例为空")
 	}
 	if run.Status != RunStatusRunning {
 		return fmt.Errorf("当前 Run 状态为 %s，恢复运行后才可录入实测计数", run.Status)
 	}
-	if len(squares) == 0 {
-		return fmt.Errorf("请至少录入 1 个各大格活细胞计数")
+	op, err := findRunOperation(run, opID)
+	if err != nil {
+		return err
 	}
-	for _, sq := range squares {
-		if sq < 0 {
-			return fmt.Errorf("活细胞计数必须为非负整数")
-		}
-	}
-	for _, d := range dead {
-		if d < 0 {
-			return fmt.Errorf("死细胞计数必须为非负整数")
-		}
-	}
-	if math.IsNaN(dilution) || math.IsInf(dilution, 0) || dilution <= 0 {
-		return fmt.Errorf("稀释倍数必须大于 0")
-	}
-	if now.IsZero() {
-		now = time.Now()
-	}
-
-	idx := -1
-	for i := range run.Operations {
-		if run.Operations[i].OperationID == opID || run.Operations[i].ModuleID == opID {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
-		return fmt.Errorf("未找到操作 %q", opID)
-	}
-	op := &run.Operations[idx]
 	if op.Kind != "seeding" {
 		return fmt.Errorf("操作 %q (%s) 不是细胞计数接种操作", op.Title, op.Kind)
 	}
-
-	targetCount := op.ManualTargetCount
-	if op.SourceMode != "manual" {
-		if len(op.ResolvedWells) == 0 && op.BlockReason != "" && op.SeedingDerived == nil {
-			return fmt.Errorf("%s", op.BlockReason)
-		}
-		targetCount = len(op.ResolvedWells)
+	if op.Status == RunOpCompleted {
+		return fmt.Errorf("操作已完成，请使用更正流程 (Amend) 并填写更正原因")
 	}
-	if targetCount <= 0 {
-		return fmt.Errorf("目标孔数为 0，无法计算接种体积")
+	if len(override.SquareCounts) == 0 {
+		return fmt.Errorf("请至少录入 1 个各大格活细胞计数")
 	}
-
-	frozenDoc, err := Parse(run.FrozenDesignSource)
-	if err != nil {
-		return fmt.Errorf("冻结设计解析失败：%w", err)
-	}
-	var targetCells, volPerWell, overage float64 = 5000, 100, 10
-	if op.SeedingDerived != nil {
-		if op.SeedingDerived.TargetCellsPerWell > 0 {
-			targetCells = op.SeedingDerived.TargetCellsPerWell
-		}
-		if op.SeedingDerived.VolumePerWellUL > 0 {
-			volPerWell = op.SeedingDerived.VolumePerWellUL
-		}
-		overage = op.SeedingDerived.OveragePct
-	} else {
-		flat, _ := flattenModules(frozenDoc.Modules)
-		for _, m := range flat {
-			if m.ID == op.ModuleID {
-				inMap := calcInputsMap(m.Data)
-				if v, ok := numericValue(inMap["target_cells_per_well"]); ok && v > 0 {
-					targetCells = v
-				}
-				if v, ok := numericValue(inMap["volume_per_well_ul"]); ok && v > 0 {
-					volPerWell = v
-				}
-				if v, ok := numericValue(inMap["overage_pct"]); ok && v >= 0 {
-					overage = v
-				}
-				break
-			}
+	for _, sq := range override.SquareCounts {
+		if 0 > sq {
+			return fmt.Errorf("活细胞计数必须为非负整数")
 		}
 	}
-
-	countIn := corescimath.CellCountInput{
-		SquareCounts:   append([]int(nil), squares...),
-		DeadCounts:     append([]int(nil), dead...),
-		DilutionFactor: dilution,
-	}
-	cRes := corescimath.CountCells(countIn)
-	var actualStock *float64
-	if cRes.HasCount && cRes.ViableCellsPerML > 0 {
-		v := cRes.ViableCellsPerML
-		actualStock = &v
-	}
-	seedRes := corescimath.ComputeCellSeeding(corescimath.CellSeedingInput{
-		TargetCellsPerWell:    targetCells,
-		VolumePerWellUL:       volPerWell,
-		TargetWellCount:       targetCount,
-		OveragePct:            overage,
-		ActualStockCellsPerML: actualStock,
-	})
-
-	op.CellCount = &RunCellCountRecord{
-		SquareCounts:     append([]int(nil), squares...),
-		DeadCounts:       append([]int(nil), dead...),
-		DilutionFactor:   dilution,
-		ViableCellsPerML: cRes.ViableCellsPerML,
-		TotalCellsPerML:  cRes.TotalCellsPerML,
-		ViabilityPct:     cRes.ViabilityPct,
-		LowViabilityWarn: cRes.LowViabilityWarn,
-		RecordedAt:       now,
-	}
-	op.PlannedVolumeUL = seedRes.TotalSuspensionUL
-	op.SeedingDerived = &RunSeedingDerived{
-		TargetWells:        targetCount,
-		TargetCellsPerWell: targetCells,
-		VolumePerWellUL:    volPerWell,
-		OveragePct:         overage,
-		TotalCellsNeeded:   seedRes.TotalCellsNeeded,
-		TotalSuspensionUL:  seedRes.TotalSuspensionUL,
-		StockSuspensionUL:  seedRes.StockSuspensionUL,
-		MediaVolumeUL:      seedRes.MediaVolumeUL,
-		MicroPipetteWarn:   seedRes.MicroPipetteWarn,
-		Warnings:           append([]string(nil), seedRes.Warnings...),
-	}
-	if seedRes.Readiness == corescimath.OpReadinessReady {
-		if op.Status != RunOpCompleted {
-			op.Status = RunOpPending
+	for _, dc := range override.DeadCounts {
+		if 0 > dc {
+			return fmt.Errorf("死细胞计数必须为非负整数")
 		}
-		op.BlockReason = ""
-	} else {
-		op.Status = RunOpBlocked
-		op.BlockReason = firstNonEmpty(seedRes.ErrorMsg, "实测计数不满足可执行条件")
+	}
+	if override.DilutionFactor != nil {
+		d := *override.DilutionFactor
+		if math.IsNaN(d) || math.IsInf(d, 0) || !(d > 0) {
+			return fmt.Errorf("稀释倍数必须大于 0")
+		}
+	}
+	if override.AvailableStockVolumeUL != nil {
+		v := *override.AvailableStockVolumeUL
+		if math.IsNaN(v) || math.IsInf(v, 0) || !(v >= 0) {
+			return fmt.Errorf("可用原液体积不能为负")
+		}
+	}
+	now = normalizeRunNow(now)
+	if err := recomputeRunSeeding(run, op, override, now); err != nil {
+		return err
 	}
 	run.UpdatedAt = now
 	return nil
 }
 
+// AmendRunCellCount audited-corrects a completed (or any) seeding operation's bench counts.
+func AmendRunCellCount(run *ScientificRun, opID string, override RunCellCountOverride, reason string, now time.Time) error {
+	if run == nil {
+		return fmt.Errorf("Run 实例为空")
+	}
+	if run.Status != RunStatusRunning {
+		return fmt.Errorf("当前 Run 状态为 %s，仅进行中状态可更正细胞计数", run.Status)
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return fmt.Errorf("更正原因不能为空")
+	}
+	op, err := findRunOperation(run, opID)
+	if err != nil {
+		return err
+	}
+	if op.Kind != "seeding" {
+		return fmt.Errorf("操作 %q (%s) 不是细胞计数接种操作", op.Title, op.Kind)
+	}
+	now = normalizeRunNow(now)
+	before := runSeedingSummaryText(op)
+	if err := recomputeRunSeeding(run, op, override, now); err != nil {
+		return err
+	}
+	after := runSeedingSummaryText(op)
+	op.Amendments = append(op.Amendments, RunAmendmentRecord{
+		ID:            fmt.Sprintf("%s-amend-%d", op.OperationID, len(op.Amendments)+1),
+		Field:         "cell_count",
+		Reason:        reason,
+		BeforeSummary: before,
+		AfterSummary:  after,
+		AmendedAt:     now,
+	})
+	recordRunDeviation(run, op.OperationID, "amendment", fmt.Sprintf("更正操作 %s（%s）：%s -> %s", op.Title, reason, before, after), now)
+	run.Revision++
+	run.UpdatedAt = now
+	return nil
+}
+
+func resolveRunConfirmMode(confirmMode RunActualConfirmation, actualVolUL *float64) (RunActualConfirmation, error) {
+	if actualVolUL != nil {
+		return ActualMeasured, nil
+	}
+	if confirmMode == "" {
+		return ActualUnrecorded, nil
+	}
+	switch confirmMode {
+	case ActualUnrecorded, ActualConfirmedAsPlanned, ActualMeasured:
+		return confirmMode, nil
+	}
+	return "", fmt.Errorf("无效的实际确认方式 %q", confirmMode)
+}
+
 // CompleteRunOperation records actual execution volume & note and completes an unblocked operation.
 func CompleteRunOperation(run *ScientificRun, opID string, actualVolUL *float64, note string, now time.Time) error {
+	return CompleteRunOperationWithConfirm(run, opID, "", actualVolUL, note, now)
+}
+
+// CompleteRunOperationWithConfirm completes an operation with an explicit actual-confirmation mode.
+// A measured actual volume always implies ActualMeasured; completion alone never implies confirmed-as-planned.
+func CompleteRunOperationWithConfirm(run *ScientificRun, opID string, confirmMode RunActualConfirmation, actualVolUL *float64, note string, now time.Time) error {
 	if run == nil {
 		return fmt.Errorf("Run 实例为空")
 	}
 	if run.Status != RunStatusRunning {
 		return fmt.Errorf("当前 Run 状态为 %s，仅进行中状态可完成操作", run.Status)
 	}
-	if actualVolUL != nil && (math.IsNaN(*actualVolUL) || math.IsInf(*actualVolUL, 0) || *actualVolUL < 0) {
+	if actualVolUL != nil && (math.IsNaN(*actualVolUL) || math.IsInf(*actualVolUL, 0) || !(*actualVolUL >= 0)) {
 		return fmt.Errorf("实测用量必须为非负数值")
 	}
-	if now.IsZero() {
-		now = time.Now()
+	mode, err := resolveRunConfirmMode(confirmMode, actualVolUL)
+	if err != nil {
+		return err
 	}
-	idx := -1
-	for i := range run.Operations {
-		if run.Operations[i].OperationID == opID || run.Operations[i].ModuleID == opID {
-			idx = i
-			break
-		}
+	op, err := findRunOperation(run, opID)
+	if err != nil {
+		return err
 	}
-	if idx < 0 {
-		return fmt.Errorf("未找到操作 %q", opID)
+	if op.Status == RunOpCompleted {
+		return fmt.Errorf("操作已完成，请使用更正记录 (Amend) 填写修改原因")
 	}
-	op := &run.Operations[idx]
 	if op.Status == RunOpBlocked {
 		return fmt.Errorf("当前操作前置条件未满足：%s", firstNonEmpty(op.BlockReason, "请先完成前置输入"))
 	}
+	now = normalizeRunNow(now)
 	if actualVolUL != nil {
 		v := *actualVolUL
 		op.ActualVolumeUL = &v
 	}
+	op.ActualConfirmation = mode
 	op.ActualNote = strings.TrimSpace(note)
 	op.Status = RunOpCompleted
+	op.SkipReason = ""
 	op.BlockReason = ""
 	ts := now
 	op.CompletedAt = &ts
 	run.UpdatedAt = now
-
-	nextActive := ""
-	for _, cand := range run.Operations {
-		if cand.Status != RunOpCompleted && cand.Status != RunOpSkipped {
-			nextActive = cand.OperationID
-			break
-		}
-	}
-	if nextActive != "" {
-		run.ActiveOperationID = nextActive
-	}
+	advanceActiveOperation(run)
 	return nil
 }
 
-// ToggleRunOutlierWell marks or unmarks wellID as an outlier strictly within this Run's ledger.
+// AmendRunOperationActual audited-corrects an operation actual record.
+func AmendRunOperationActual(run *ScientificRun, opID string, confirmMode RunActualConfirmation, actualVolUL *float64, note, reason string, now time.Time) error {
+	if run == nil {
+		return fmt.Errorf("Run 实例为空")
+	}
+	if run.Status != RunStatusRunning {
+		return fmt.Errorf("当前 Run 状态为 %s，仅进行中状态可更正操作记录", run.Status)
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return fmt.Errorf("更正原因不能为空")
+	}
+	if actualVolUL != nil && (math.IsNaN(*actualVolUL) || math.IsInf(*actualVolUL, 0) || !(*actualVolUL >= 0)) {
+		return fmt.Errorf("实测用量必须为非负数值")
+	}
+	mode, err := resolveRunConfirmMode(confirmMode, actualVolUL)
+	if err != nil {
+		return err
+	}
+	op, err := findRunOperation(run, opID)
+	if err != nil {
+		return err
+	}
+	if op.Status == RunOpBlocked {
+		return fmt.Errorf("当前操作前置条件未满足：%s", firstNonEmpty(op.BlockReason, "请先完成前置输入"))
+	}
+	now = normalizeRunNow(now)
+	before := runOpActualSummary(*op)
+	if actualVolUL != nil {
+		v := *actualVolUL
+		op.ActualVolumeUL = &v
+	} else {
+		op.ActualVolumeUL = nil
+	}
+	op.ActualConfirmation = mode
+	op.ActualNote = strings.TrimSpace(note)
+	op.Status = RunOpCompleted
+	op.SkipReason = ""
+	op.BlockReason = ""
+	if op.CompletedAt == nil {
+		ts := now
+		op.CompletedAt = &ts
+	}
+	after := runOpActualSummary(*op)
+	op.Amendments = append(op.Amendments, RunAmendmentRecord{
+		ID:            fmt.Sprintf("%s-amend-%d", op.OperationID, len(op.Amendments)+1),
+		Field:         "actual",
+		Reason:        reason,
+		BeforeSummary: before,
+		AfterSummary:  after,
+		AmendedAt:     now,
+	})
+	recordRunDeviation(run, op.OperationID, "amendment", fmt.Sprintf("更正操作 %s 实际记录（%s）：%s -> %s", op.Title, reason, before, after), now)
+	run.Revision++
+	run.UpdatedAt = now
+	return nil
+}
+
+// SkipRunOperation explicitly skips an operation with an audited reason.
+func SkipRunOperation(run *ScientificRun, opID, reason string, now time.Time) error {
+	if run == nil {
+		return fmt.Errorf("Run 实例为空")
+	}
+	if run.Status != RunStatusRunning {
+		return fmt.Errorf("当前 Run 状态为 %s，仅进行中状态可跳过操作", run.Status)
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return fmt.Errorf("跳过原因不能为空")
+	}
+	op, err := findRunOperation(run, opID)
+	if err != nil {
+		return err
+	}
+	if op.Status == RunOpCompleted {
+		return fmt.Errorf("操作已完成，请使用更正记录 (Amend) 填写修改原因")
+	}
+	now = normalizeRunNow(now)
+	op.Status = RunOpSkipped
+	op.SkipReason = reason
+	op.BlockReason = ""
+	recordRunDeviation(run, op.OperationID, "skipped", fmt.Sprintf("跳过操作 %s（%s）", op.Title, reason), now)
+	run.UpdatedAt = now
+	advanceActiveOperation(run)
+	return nil
+}
+
+// ToggleRunChecklistItem toggles one checklist item owned by a Run operation.
+func ToggleRunChecklistItem(run *ScientificRun, opID, itemID string, now time.Time) error {
+	if run == nil {
+		return fmt.Errorf("Run 实例为空")
+	}
+	if run.Status != RunStatusRunning {
+		return fmt.Errorf("当前 Run 状态为 %s，仅进行中状态可更新核对项", run.Status)
+	}
+	op, err := findRunOperation(run, opID)
+	if err != nil {
+		return err
+	}
+	now = normalizeRunNow(now)
+	for i := range op.CheckItems {
+		if op.CheckItems[i].ID == itemID {
+			op.CheckItems[i].Checked = !op.CheckItems[i].Checked
+			if op.CheckItems[i].Checked {
+				ts := now
+				op.CheckItems[i].CheckedAt = &ts
+			} else {
+				op.CheckItems[i].CheckedAt = nil
+			}
+			run.UpdatedAt = now
+			return nil
+		}
+	}
+	return fmt.Errorf("未找到核对项 %q", itemID)
+}
+
+// RecordRunTimerActual records the measured duration for a timer operation.
+func RecordRunTimerActual(run *ScientificRun, opID string, actualSec int, note string, now time.Time) error {
+	if run == nil {
+		return fmt.Errorf("Run 实例为空")
+	}
+	if run.Status != RunStatusRunning {
+		return fmt.Errorf("当前 Run 状态为 %s，仅进行中状态可记录计时实测", run.Status)
+	}
+	if !(actualSec >= 0) {
+		return fmt.Errorf("实际时长不能为负")
+	}
+	op, err := findRunOperation(run, opID)
+	if err != nil {
+		return err
+	}
+	now = normalizeRunNow(now)
+	if op.Timer == nil {
+		op.Timer = &RunTimerRecord{}
+	}
+	v := actualSec
+	op.Timer.ActualSec = &v
+	ts := now
+	op.Timer.FinishedAt = &ts
+	op.ActualConfirmation = ActualMeasured
+	if strings.TrimSpace(note) != "" {
+		op.ActualNote = strings.TrimSpace(note)
+	}
+	run.UpdatedAt = now
+	return nil
+}
+
+// RecordRunReadout records readout rows for a data-table operation.
+func RecordRunReadout(run *ScientificRun, opID string, recordedRows int, note string, now time.Time) error {
+	if run == nil {
+		return fmt.Errorf("Run 实例为空")
+	}
+	if run.Status != RunStatusRunning {
+		return fmt.Errorf("当前 Run 状态为 %s，仅进行中状态可记录读数", run.Status)
+	}
+	if !(recordedRows >= 0) {
+		return fmt.Errorf("录入行数不能为负")
+	}
+	op, err := findRunOperation(run, opID)
+	if err != nil {
+		return err
+	}
+	now = normalizeRunNow(now)
+	if op.Readout == nil {
+		op.Readout = &RunReadoutRecord{TableID: op.ModuleID, TableTitle: op.Title}
+	}
+	op.Readout.RecordedRows = recordedRows
+	op.Readout.Note = strings.TrimSpace(note)
+	ts := now
+	op.Readout.RecordedAt = &ts
+	op.ActualConfirmation = ActualMeasured
+	op.ActualNote = strings.TrimSpace(note)
+	run.UpdatedAt = now
+	return nil
+}
+
+// SetRunWellStatus stores one decoupled well status and syncs ExcludedWellsByPlate
+// strictly from removed/op-excluded wells (flagged wells never enter it).
+func SetRunWellStatus(run *ScientificRun, containerID, wellID string, st RunWellStatusRecord, now time.Time) error {
+	if run == nil {
+		return fmt.Errorf("Run 实例为空")
+	}
+	if run.Status != RunStatusRunning {
+		return fmt.Errorf("当前 Run 状态为 %s，恢复运行后才可更新孔位状态", run.Status)
+	}
+	containerID = strings.TrimSpace(containerID)
+	wellID = strings.ToUpper(strings.TrimSpace(wellID))
+	if containerID == "" || !isCanonicalWellCoord(wellID) {
+		return fmt.Errorf("请提供有效的容器与孔位坐标（例如 B4）")
+	}
+	if err := validateRunWell(run, containerID, wellID); err != nil {
+		return err
+	}
+	now = normalizeRunNow(now)
+	st.ContainerID = containerID
+	st.WellID = wellID
+	st.UpdatedAt = now
+	var opsList []string
+	seen := map[string]bool{}
+	for _, oid := range st.ExcludeFromOps {
+		oid = strings.TrimSpace(oid)
+		if oid != "" && !seen[oid] {
+			seen[oid] = true
+			opsList = append(opsList, oid)
+		}
+	}
+	st.ExcludeFromOps = opsList
+	if run.WellStatuses == nil {
+		run.WellStatuses = map[string]map[string]RunWellStatusRecord{}
+	}
+	if run.WellStatuses[containerID] == nil {
+		run.WellStatuses[containerID] = map[string]RunWellStatusRecord{}
+	}
+	run.WellStatuses[containerID][wellID] = st
+	syncRunExcludedWells(run)
+	run.UpdatedAt = now
+	return nil
+}
+
+// ToggleRunOutlierWell toggles only the flagged marker for wellID; it never excludes the well.
 func ToggleRunOutlierWell(run *ScientificRun, containerID, wellID, reason string, now time.Time) error {
 	if run == nil {
 		return fmt.Errorf("Run 实例为空")
@@ -770,60 +1371,28 @@ func ToggleRunOutlierWell(run *ScientificRun, containerID, wellID, reason string
 	if containerID == "" || !isCanonicalWellCoord(wellID) {
 		return fmt.Errorf("请提供有效的容器与孔位坐标（例如 B4）")
 	}
-	if now.IsZero() {
-		now = time.Now()
+	now = normalizeRunNow(now)
+	if err := validateRunWell(run, containerID, wellID); err != nil {
+		return err
 	}
-	// Verify container & well exist on frozen plate
-	if frozenDoc, err := Parse(run.FrozenDesignSource); err == nil {
-		if p, found := frozenDoc.PlateByID(containerID); !found || p == nil {
-			return fmt.Errorf("冻结设计中不存在容器 %q", containerID)
-		} else {
-			geom, ok := geometryForPlate(p.Format, p.Topology, p.Rows, p.Columns)
-			if ok {
-				row := int(wellID[0] - 'A')
-				col, _ := strconv.Atoi(wellID[1:])
-				if row < 0 || row >= geom.Rows || col < 1 || col > geom.Columns {
-					return fmt.Errorf("孔位 %s 超出容器 %q 范围 (%dx%d)", wellID, containerID, geom.Rows, geom.Columns)
-				}
-			}
-		}
+	var st RunWellStatusRecord
+	if run.WellStatuses != nil && run.WellStatuses[containerID] != nil {
+		st = run.WellStatuses[containerID][wellID]
 	}
-
-	if run.ExcludedWellsByPlate == nil {
-		run.ExcludedWellsByPlate = map[string][]string{}
-	}
-	cur := run.ExcludedWellsByPlate[containerID]
-	removed := false
-	next := make([]string, 0, len(cur)+1)
-	for _, w := range cur {
-		if strings.EqualFold(w, wellID) {
-			removed = true
-			continue
-		}
-		next = append(next, strings.ToUpper(strings.TrimSpace(w)))
-	}
+	st.Flagged = !st.Flagged
 	kind := "outlier_well_cleared"
-	msg := fmt.Sprintf("取消容器 %s 异常孔 %s", containerID, wellID)
-	if !removed {
-		next = append(next, wellID)
+	msg := fmt.Sprintf("取消容器 %s 异常孔标记 %s", containerID, wellID)
+	if st.Flagged {
+		st.FlagReason = firstNonEmpty(strings.TrimSpace(reason), "执行异常")
 		kind = "outlier_well"
-		msg = fmt.Sprintf("标记异常孔 %s（%s）", wellID, firstNonEmpty(strings.TrimSpace(reason), "执行异常"))
-	}
-	sort.Strings(next)
-	if len(next) == 0 {
-		delete(run.ExcludedWellsByPlate, containerID)
+		msg = fmt.Sprintf("标记异常孔 %s（%s）", wellID, st.FlagReason)
 	} else {
-		run.ExcludedWellsByPlate[containerID] = next
+		st.FlagReason = ""
 	}
-	run.Deviations = append(run.Deviations, RunDeviationRecord{
-		ID:          fmt.Sprintf("dev-%d", len(run.Deviations)+1),
-		OperationID: run.ActiveOperationID,
-		ContainerID: containerID,
-		WellID:      wellID,
-		Kind:        kind,
-		Content:     msg,
-		RecordedAt:  now,
-	})
+	if err := SetRunWellStatus(run, containerID, wellID, st, now); err != nil {
+		return err
+	}
+	recordRunDeviation(run, run.ActiveOperationID, kind, msg, now)
 	run.UpdatedAt = now
 	return nil
 }
@@ -893,39 +1462,78 @@ func ResumeRun(run *ScientificRun, now time.Time) error {
 	return nil
 }
 
-// CompleteRun marks run as completed if at least one operation ran or all unblocked ops completed.
+// CompleteRun completes a running Run only when no operation is pending or blocked and at least one completed.
 func CompleteRun(run *ScientificRun, now time.Time) error {
 	if run == nil {
 		return fmt.Errorf("Run 实例为空")
 	}
-	if run.Status == RunStatusCompleted {
-		return nil
+	if run.Status != RunStatusRunning {
+		return fmt.Errorf("当前 Run 状态为 %s，仅进行中状态可完成 Run", run.Status)
 	}
-	if now.IsZero() {
-		now = time.Now()
+	completed := 0
+	var incomplete []string
+	for _, op := range run.Operations {
+		switch op.Status {
+		case RunOpCompleted:
+			completed++
+		case RunOpBlocked, RunOpPending:
+			incomplete = append(incomplete, firstNonEmpty(op.Title, op.OperationID))
+		}
 	}
+	if len(incomplete) > 0 {
+		return fmt.Errorf("尚有未完成或阻塞操作（%s），请先完成、明确跳过并说明原因，或提前终止 Run", strings.Join(incomplete, "、"))
+	}
+	if len(run.Operations) > 0 && completed == 0 {
+		return fmt.Errorf("未完成任何有效操作；若全程跳过或中断，请使用「提前终止 Run」并记录原因")
+	}
+	now = normalizeRunNow(now)
 	ts := now
 	run.Status = RunStatusCompleted
 	run.CompletedAt = &ts
+	run.Revision++
 	run.UpdatedAt = now
 	return nil
 }
 
-// ReopenRun reopens a completed Run for further recording without changing DesignSnapshotSHA.
+// TerminateRun terminates a running or paused Run with an audited reason.
+func TerminateRun(run *ScientificRun, reason string, now time.Time) error {
+	if run == nil {
+		return fmt.Errorf("Run 实例为空")
+	}
+	if run.Status != RunStatusRunning && run.Status != RunStatusPaused {
+		return fmt.Errorf("当前 Run 状态为 %s，仅进行中或已暂停状态可终止 Run", run.Status)
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return fmt.Errorf("终止原因不能为空")
+	}
+	now = normalizeRunNow(now)
+	ts := now
+	run.Status = RunStatusTerminated
+	run.TerminatedAt = &ts
+	run.TerminationReason = reason
+	recordRunDeviation(run, "", "terminated", fmt.Sprintf("终止 Run（%s）", reason), now)
+	run.Revision++
+	run.UpdatedAt = now
+	return nil
+}
+
+// ReopenRun reopens a completed or terminated Run for further recording.
 func ReopenRun(run *ScientificRun, now time.Time) error {
 	if run == nil {
 		return fmt.Errorf("Run 实例为空")
 	}
-	if run.Status != RunStatusCompleted {
-		return nil
+	if run.Status != RunStatusCompleted && run.Status != RunStatusTerminated {
+		return fmt.Errorf("当前 Run 状态为 %s，仅已完成或已终止状态可重新打开", run.Status)
 	}
-	if now.IsZero() {
-		now = time.Now()
-	}
+	now = normalizeRunNow(now)
 	ts := now
 	run.Status = RunStatusRunning
 	run.ResumedAt = &ts
 	run.CompletedAt = nil
+	run.TerminatedAt = nil
+	recordRunDeviation(run, "", "reopened", "重新打开 Run", now)
+	run.Revision++
 	run.UpdatedAt = now
 	return nil
 }
@@ -935,14 +1543,73 @@ func BuildRunReviewSummary(run *ScientificRun, currentDesignSource string) RunRe
 	if run == nil {
 		return RunReviewSummary{}
 	}
+	flagged := map[string][]string{}
+	opExcluded := map[string][]string{}
+	analysisExcluded := map[string][]string{}
+	var cids []string
+	for cid := range run.WellStatuses {
+		cids = append(cids, cid)
+	}
+	sort.Strings(cids)
+	for _, cid := range cids {
+		var wellIDs []string
+		for wid := range run.WellStatuses[cid] {
+			wellIDs = append(wellIDs, wid)
+		}
+		sort.Strings(wellIDs)
+		for _, wid := range wellIDs {
+			st := run.WellStatuses[cid][wid]
+			well := strings.ToUpper(strings.TrimSpace(wid))
+			if st.Flagged {
+				flagged[cid] = append(flagged[cid], well)
+			}
+			if st.ExcludeFromAnalysis {
+				analysisExcluded[cid] = append(analysisExcluded[cid], well)
+			}
+			addToOps := func() {
+				for _, rop := range run.Operations {
+					if rop.ContainerID == cid {
+						opExcluded[rop.OperationID] = append(opExcluded[rop.OperationID], well)
+					}
+				}
+			}
+			if st.Removed {
+				addToOps()
+			}
+			for _, oid := range st.ExcludeFromOps {
+				if oid == "*" {
+					addToOps()
+				} else {
+					opExcluded[oid] = append(opExcluded[oid], well)
+				}
+			}
+		}
+	}
+	dedupeSorted := func(m map[string][]string) {
+		for k, list := range m {
+			sort.Strings(list)
+			var out []string
+			for i, w := range list {
+				if i == 0 || w != list[i-1] {
+					out = append(out, w)
+				}
+			}
+			m[k] = out
+		}
+	}
+	dedupeSorted(opExcluded)
 	summary := RunReviewSummary{
-		RunID:                run.RunID,
-		RunNumber:            run.RunNumber,
-		Status:               run.Status,
-		DesignSnapshotSHA:    run.DesignSnapshotSHA,
-		DesignDiverged:       strings.TrimSpace(currentDesignSource) != "" && SourceSHA256Hex(currentDesignSource) != run.DesignSnapshotSHA,
-		ExcludedWellsByPlate: run.ExcludedWellsByPlate,
-		Deviations:           append([]RunDeviationRecord(nil), run.Deviations...),
+		RunID:                        run.RunID,
+		RunNumber:                    run.RunNumber,
+		Status:                       run.Status,
+		DesignSnapshotSHA:            run.DesignSnapshotSHA,
+		DesignDiverged:               strings.TrimSpace(currentDesignSource) != "" && SourceSHA256Hex(currentDesignSource) != run.DesignSnapshotSHA,
+		ExcludedWellsByPlate:         run.ExcludedWellsByPlate,
+		Deviations:                   append([]RunDeviationRecord(nil), run.Deviations...),
+		TerminationReason:            run.TerminationReason,
+		FlaggedWellsByPlate:          flagged,
+		OpExcludedWellsByOp:          opExcluded,
+		AnalysisExcludedWellsByPlate: analysisExcluded,
 	}
 	for _, op := range run.Operations {
 		switch op.Status {
@@ -958,61 +1625,110 @@ func BuildRunReviewSummary(run *ScientificRun, currentDesignSource string) RunRe
 			wellN = op.ManualTargetCount
 		}
 		plannedSum := "—"
-		actualSum := "未记录实测"
+		resolvedSum := "—"
 		switch op.Kind {
 		case "seeding":
-			if op.SeedingDerived != nil {
-				plannedSum = fmt.Sprintf("总需求 %s 细胞 · 计划混悬液 %s",
-					formatCompactFloat(op.SeedingDerived.TotalCellsNeeded),
+			if sd := op.SeedingDerived; sd != nil {
+				pw := wellN
+				if sd.TargetWells > 0 {
+					pw = sd.TargetWells
+				}
+				plannedSum = fmt.Sprintf("%d 孔 · %s 细胞/孔 · %s/孔 · 余量 %s%% · 总需求 %s 细胞 · 计划混悬液 %s（原悬液浓度：待实测）",
+					pw,
+					formatCompactFloat(sd.TargetCellsPerWell),
+					formatVolSmart(sd.VolumePerWellUL),
+					formatCompactFloat(sd.OveragePct),
+					formatCompactFloat(sd.TotalCellsNeeded),
+					formatVolSmart(sd.TotalSuspensionUL),
+				)
+			}
+			if op.CellCount != nil && op.SeedingDerived != nil && op.SeedingDerived.StockSuspensionUL != nil && op.SeedingDerived.MediaVolumeUL != nil {
+				resolvedSum = fmt.Sprintf("实测 %.2f×10⁶ cells/mL → 悬液 %s + 培养基 %s = %s",
+					op.CellCount.ViableCellsPerML/1e6,
+					formatVolSmart(*op.SeedingDerived.StockSuspensionUL),
+					formatVolSmart(*op.SeedingDerived.MediaVolumeUL),
 					formatVolSmart(op.SeedingDerived.TotalSuspensionUL),
 				)
-				if op.SeedingDerived.StockSuspensionUL != nil && op.SeedingDerived.MediaVolumeUL != nil {
-					plannedSum = fmt.Sprintf("悬液 %s + 培养基 %s = %s",
-						formatVolSmart(*op.SeedingDerived.StockSuspensionUL),
-						formatVolSmart(*op.SeedingDerived.MediaVolumeUL),
-						formatVolSmart(op.SeedingDerived.TotalSuspensionUL),
+			} else if op.BlockReason != "" {
+				resolvedSum = "待解决阻塞：" + op.BlockReason
+			} else {
+				resolvedSum = "待录入实测计数后生成"
+			}
+		case "ratio_dilution":
+			if rd := op.RatioDerived; rd != nil {
+				tw := wellN
+				if rd.TargetWells > 0 {
+					tw = rd.TargetWells
+				}
+				plannedSum = fmt.Sprintf("1:%s · %s/孔 · %d 孔",
+					strconv.FormatFloat(rd.RatioDenom, 'f', -1, 64),
+					formatVolSmart(rd.VolumePerTargetUL),
+					tw,
+				)
+				if rd.Valid {
+					resolvedSum = fmt.Sprintf("%s + %s = %s",
+						formatVolSmart(rd.StockVolumeUL),
+						formatVolSmart(rd.DiluentVolumeUL),
+						formatVolSmart(rd.TotalVolumeUL),
 					)
 				}
 			}
-			if op.CellCount != nil {
-				actualSum = fmt.Sprintf("实测 %.2f×10⁶ cells/mL", op.CellCount.ViableCellsPerML/1e6)
-				if op.ActualVolumeUL != nil {
-					actualSum += fmt.Sprintf(" · 实际配液 %s", formatVolSmart(*op.ActualVolumeUL))
+			if resolvedSum == "—" {
+				if op.BlockReason != "" {
+					resolvedSum = "待解决阻塞：" + op.BlockReason
+				} else {
+					resolvedSum = "待生成配液方案"
 				}
-			} else if op.ActualVolumeUL != nil {
-				actualSum = fmt.Sprintf("实际配液 %s", formatVolSmart(*op.ActualVolumeUL))
 			}
-		case "ratio_dilution":
-			if op.RatioDerived != nil && op.RatioDerived.Valid {
-				plannedSum = fmt.Sprintf("1:%s · %s + %s = %s",
-					strconv.FormatFloat(op.RatioDerived.RatioDenom, 'f', -1, 64),
-					formatVolSmart(op.RatioDerived.StockVolumeUL),
-					formatVolSmart(op.RatioDerived.DiluentVolumeUL),
-					formatVolSmart(op.RatioDerived.TotalVolumeUL),
-				)
+		case "timer":
+			if op.Timer != nil {
+				plannedSum = fmt.Sprintf("计划时长 %d 分钟", op.Timer.PlannedSec/60)
+				if op.Timer.ActualSec != nil {
+					resolvedSum = fmt.Sprintf("实际时长 %d 分钟", *op.Timer.ActualSec/60)
+				} else {
+					resolvedSum = plannedSum
+				}
 			}
-			if op.ActualVolumeUL != nil {
-				actualSum = fmt.Sprintf("实际配液 %s", formatVolSmart(*op.ActualVolumeUL))
-			} else if op.Status == RunOpCompleted {
-				actualSum = "已按计划配制完成"
+		case "data_table":
+			plannedSum = "数据记录表 · " + op.Title
+			if op.Readout != nil && op.ActualConfirmation == ActualMeasured {
+				resolvedSum = fmt.Sprintf("已录入读数 %d 行", op.Readout.RecordedRows)
+			} else {
+				resolvedSum = "等待检测读数录入"
 			}
+		case "step":
+			done := 0
+			for _, ci := range op.CheckItems {
+				if ci.Checked {
+					done++
+				}
+			}
+			plannedSum = fmt.Sprintf("工作流步骤 · %d 项核对", len(op.CheckItems))
+			resolvedSum = fmt.Sprintf("完成核对 %d/%d", done, len(op.CheckItems))
 		}
-
+		confirm := op.ActualConfirmation
+		if confirm == "" {
+			confirm = ActualUnrecorded
+		}
 		comp := RunReviewOpComparison{
-			OperationID:     op.OperationID,
-			Title:           op.Title,
-			Kind:            op.Kind,
-			ContainerID:     op.ContainerID,
-			ContainerTitle:  op.ContainerTitle,
-			TargetWellCount: wellN,
-			Status:          op.Status,
-			BlockReason:     op.BlockReason,
-			PlannedSummary:  plannedSum,
-			ActualSummary:   actualSum,
-			PlannedVolumeUL: op.PlannedVolumeUL,
-			ActualVolumeUL:  op.ActualVolumeUL,
-			Note:            op.ActualNote,
-			CompletedAt:     op.CompletedAt,
+			OperationID:        op.OperationID,
+			Title:              op.Title,
+			Kind:               op.Kind,
+			ContainerID:        op.ContainerID,
+			ContainerTitle:     op.ContainerTitle,
+			TargetWellCount:    wellN,
+			Status:             op.Status,
+			BlockReason:        op.BlockReason,
+			PlannedSummary:     plannedSum,
+			ResolvedSummary:    resolvedSum,
+			ActualSummary:      runOpActualSummary(op),
+			ActualConfirmation: confirm,
+			SkipReason:         op.SkipReason,
+			AmendmentCount:     len(op.Amendments),
+			PlannedVolumeUL:    op.PlannedVolumeUL,
+			ActualVolumeUL:     op.ActualVolumeUL,
+			Note:               op.ActualNote,
+			CompletedAt:        op.CompletedAt,
 		}
 		if op.ActualVolumeUL != nil && op.PlannedVolumeUL > 0 {
 			delta := *op.ActualVolumeUL - op.PlannedVolumeUL

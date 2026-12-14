@@ -5496,7 +5496,43 @@ func (a *app) renderPlanVsActualReviewView(
 					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						repBtn := components.Button("导出报告 ▾", components.ButtonSecondary)
 						repBtn.PopoverMenuButton(func(m *ui.Menu) {
-							if ld.Parsed != nil {
+							if len(runs) > 0 {
+								selRun := a.selectedReviewRunForDesign(tab.FilePath)
+								if selRun != nil {
+									frozenDoc, fErr := asterdoc.Parse(selRun.FrozenDesignSource)
+									frozenErrText := func() string {
+										if fErr != nil {
+											return fErr.Error()
+										}
+										return "冻结文档为空"
+									}
+									m.Item(fmt.Sprintf("导出 Run #%d 冻结 Tidy CSV…", selRun.RunNumber)).OnClick(func() {
+										if fErr != nil || frozenDoc == nil {
+											addPageToast("冻结设计解析失败，无法导出："+frozenErrText(), "warning")
+											return
+										}
+										if err := a.exportDocumentTidyCSV(tab.FilePath, frozenDoc, ""); err != nil {
+											addPageToast("导出 Tidy CSV 失败："+err.Error(), "warning")
+										}
+									})
+									m.Item(fmt.Sprintf("导出 Run #%d 冻结 Word (.docx)…", selRun.RunNumber)).OnClick(func() {
+										if fErr != nil || frozenDoc == nil {
+											addPageToast("冻结设计解析失败，无法导出："+frozenErrText(), "warning")
+											return
+										}
+										if err := a.exportDocumentDocx(tab.FilePath, frozenDoc); err != nil {
+											addPageToast("导出 Word 失败："+err.Error(), "warning")
+										}
+									})
+									m.Item(fmt.Sprintf("导出 Run #%d 冻结 PDF 执行单…", selRun.RunNumber)).OnClick(func() {
+										if fErr != nil || frozenDoc == nil {
+											addPageToast("冻结设计解析失败，无法导出："+frozenErrText(), "warning")
+											return
+										}
+										a.startDocumentPDFExport(docTitle, "", "", a.vault.Root, frozenDoc)
+									})
+								}
+							} else if ld.Parsed != nil {
 								m.Item("导出 Tidy CSV（全部数据表）…").OnClick(func() {
 									if err := a.exportDocumentTidyCSV(tab.FilePath, ld.Parsed, ""); err != nil {
 										addPageToast("导出 Tidy CSV 失败："+err.Error(), "warning")
@@ -5504,7 +5540,7 @@ func (a *app) renderPlanVsActualReviewView(
 								})
 								m.Item("导出 Word 报告 (.docx)…").OnClick(func() {
 									if err := a.exportDocumentDocx(tab.FilePath, ld.Parsed); err != nil {
-										addPageToast("导出 Word 失败："+err.Error(), "warning")
+										addPageToast("导出 Word 报告失败："+err.Error(), "warning")
 									}
 								})
 								m.Item("导出 PDF 执行单…").OnClick(func() {

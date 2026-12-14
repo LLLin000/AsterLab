@@ -8,12 +8,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
-	"github.com/LLLin000/AsterUI/components"
-	"github.com/LLLin000/AsterUI/icons/lucide"
 	"gopkg.in/yaml.v3"
 
 	"asterlab-mygo-prototype/internal/theme"
@@ -196,6 +196,16 @@ func ApplyUnifiedPlateAnnotation(doc *Document, plate *Plate, wells []string, ra
 			qcRole = ""
 		}
 		gid := resolveGroupMatch(doc, plate, trimmed)
+		var matchedGroup *GroupInfo
+		if doc != nil && gid != "" {
+			for _, g := range doc.GroupList() {
+				if strings.EqualFold(g.ID, gid) {
+					gg := g
+					matchedGroup = &gg
+					break
+				}
+			}
+		}
 		if gid == "" {
 			gid = createGroupInResult(doc, trimmed, inferredGroupRoleForWellRole(qcRole), &res)
 		}
@@ -220,8 +230,87 @@ func ApplyUnifiedPlateAnnotation(doc *Document, plate *Plate, wells []string, ra
 			outGroups[g] = removeWellsFromList(ws, selected)
 		}
 		outGroups[gid] = appendSortedUnique(outGroups[gid], selected...)
+		if matchedGroup != nil {
+			tech := matchedGroup.TechnicalRepeats
+			if tech <= 0 {
+				tech = 3
+			}
+			factorSigs := factorSignatureMap(outFactors)
+			selectedSet := map[string]bool{}
+			for _, w := range selected {
+				selectedSet[w] = true
+			}
+			existingWells := []string{}
+			for _, rawW := range outGroups[gid] {
+				if nw := strings.ToUpper(strings.TrimSpace(rawW)); nw != "" && !selectedSet[nw] {
+					existingWells = append(existingWells, nw)
+				}
+			}
+			sort.Slice(existingWells, func(i, j int) bool { return wellLess(geometry, existingWells[i], existingWells[j]) })
+			validSID := func(sid string) bool {
+				return sid != "" && sid != gid && (matchedGroup.Name == "" || !strings.EqualFold(sid, matchedGroup.Name))
+			}
+			claimed := map[string]bool{}
+			for _, ew := range existingWells {
+				claimed[strings.TrimSpace(outSamples[ew])] = true
+			}
+			// Group selected wells by factor signature (uniform case is a single bucket).
+			var sigOrder []string
+			bySig := map[string][]string{}
+			for _, w := range selected {
+				sig := factorSigs[w]
+				if _, ok := bySig[sig]; !ok {
+					sigOrder = append(sigOrder, sig)
+				}
+				bySig[sig] = append(bySig[sig], w)
+			}
+			for _, sig := range sigOrder {
+				sigWells := bySig[sig]
+				idx := 0
+				// Complete incomplete existing non-selected units for this factor signature.
+				counts := map[string]int{}
+				var unitOrder []string
+				for _, ew := range existingWells {
+					sid := strings.TrimSpace(outSamples[ew])
+					if !validSID(sid) || factorSigs[ew] != sig {
+						continue
+					}
+					if counts[sid] == 0 {
+						unitOrder = append(unitOrder, sid)
+					}
+					counts[sid]++
+				}
+				for _, sid := range unitOrder {
+					for counts[sid] < tech && idx < len(sigWells) {
+						outSamples[sigWells[idx]] = sid
+						counts[sid]++
+						idx++
+					}
+				}
+				// Allocate new canonical units, tech wells each.
+				for idx < len(sigWells) {
+					n := 1
+					var cand string
+					for {
+						cand = fmt.Sprintf("%s-%d", gid, n)
+						if !claimed[cand] {
+							break
+						}
+						n++
+					}
+					claimed[cand] = true
+					for k := 0; k < tech && idx < len(sigWells); k++ {
+						outSamples[sigWells[idx]] = cand
+						idx++
+					}
+				}
+			}
+		} else {
+			for _, w := range selected {
+				outSamples[w] = trimmed
+			}
+		}
 		for _, w := range selected {
-			outSamples[w] = trimmed
 			if qcRole != "" {
 				outRoles[w] = qcRole
 			} else {
@@ -1192,7 +1281,7 @@ func (v *View) renderUnifiedPlateFloatingBar(
 						if mobileLayout {
 							chipAttrs = append(chipAttrs, style.MinHeight(float32(tok.Spacing48)), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)))
 						}
-						chip := ui.ButtonBase().Key("pl-grp-chip:"+plate.ID+":"+gid).Label("分配分组："+lbl).Style(chipAttrs...)
+						chip := ui.ButtonBase().Key("pl-grp-chip:" + plate.ID + ":" + gid).Label("分配分组：" + lbl).Style(chipAttrs...)
 						chip.Children(func() {
 							ui.Row().Style(style.Gap(float32(tok.Spacing4)), style.Align(style.Center)).Children(func() {
 								ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(plateui.GroupColorIndexed(gid, idxMap, dark)))

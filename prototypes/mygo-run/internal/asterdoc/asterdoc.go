@@ -28,20 +28,21 @@ type Module struct {
 
 // Plate is the container module payload; topology + format/rows/columns select its geometry.
 type Plate struct {
-	Kind       string              `yaml:"kind" json:"kind"`
-	ID         string              `yaml:"id" json:"id"`
-	Schema     int                 `yaml:"schema" json:"schema"`
-	Title      string              `yaml:"title,omitempty" json:"title,omitempty"`
-	Format     int                 `yaml:"format,omitempty" json:"format,omitempty"`
-	Topology   string              `yaml:"topology,omitempty" json:"topology,omitempty"`
-	Rows       int                 `yaml:"rows,omitempty" json:"rows,omitempty"`
-	Columns    int                 `yaml:"columns,omitempty" json:"columns,omitempty"`
-	Assay      string              `yaml:"assay,omitempty" json:"assay,omitempty"`
-	Timepoint  string              `yaml:"timepoint,omitempty" json:"timepoint,omitempty"`
-	Groups     map[string][]string            `yaml:"groups" json:"groups"`
-	Samples    map[string]string              `yaml:"samples,omitempty" json:"samples,omitempty"`
-	Replicates map[string]int                 `yaml:"replicates,omitempty" json:"replicates,omitempty"`
-	Roles         map[string]string              `yaml:"roles,omitempty" json:"roles,omitempty"`
+	Kind          string                       `yaml:"kind" json:"kind"`
+	ID            string                       `yaml:"id" json:"id"`
+	Schema        int                          `yaml:"schema" json:"schema"`
+	Title         string                       `yaml:"title,omitempty" json:"title,omitempty"`
+	Format        int                          `yaml:"format,omitempty" json:"format,omitempty"`
+	Topology      string                       `yaml:"topology,omitempty" json:"topology,omitempty"`
+	Rows          int                          `yaml:"rows,omitempty" json:"rows,omitempty"`
+	Columns       int                          `yaml:"columns,omitempty" json:"columns,omitempty"`
+	Assay         string                       `yaml:"assay,omitempty" json:"assay,omitempty"`
+	Timepoint     string                       `yaml:"timepoint,omitempty" json:"timepoint,omitempty"`
+	SampleLinkage string                       `yaml:"sample_linkage,omitempty" json:"sample_linkage,omitempty"`
+	Groups        map[string][]string          `yaml:"groups" json:"groups"`
+	Samples       map[string]string            `yaml:"samples,omitempty" json:"samples,omitempty"`
+	Replicates    map[string]int               `yaml:"replicates,omitempty" json:"replicates,omitempty"`
+	Roles         map[string]string            `yaml:"roles,omitempty" json:"roles,omitempty"`
 	Factors       map[string]map[string]string `yaml:"factors,omitempty" json:"factors,omitempty"`
 	Layers        map[string]map[string]string `yaml:"layers,omitempty" json:"layers,omitempty"`
 	ExcludedWells []string                     `yaml:"excluded_wells,omitempty" json:"excluded_wells,omitempty"`

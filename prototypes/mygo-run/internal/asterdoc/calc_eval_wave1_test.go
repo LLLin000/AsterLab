@@ -1,11 +1,94 @@
 package asterdoc
 
 import (
+	"math"
 	"strings"
 	"testing"
 
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
+	corescimath "github.com/LLLin000/AsterCore/scimath"
 )
+
+func TestWave1StrictOptionalParamsAndInsufficientStock(t *testing.T) {
+	doc, _ := Parse("---\ntitle: Strict\n---\n")
+	base := func() map[string]any {
+		return map[string]any{
+			"mode":      "seeding",
+			"plate_ref": "",
+			"inputs": map[string]any{
+				"source_mode":           "manual",
+				"target_well_count":     18,
+				"target_cells_per_well": 5000,
+				"volume_per_well_ul":    100,
+				"overage_pct":           10,
+				"dilution_factor":       2,
+				"square_counts":         []any{75, 76, 74, 75},
+			},
+		}
+	}
+	ctx := BuildDocPlateOperationContext(doc)
+	badCases := []struct {
+		key string
+		val any
+	}{
+		{"chamber_volume_ml", 0},
+		{"chamber_volume_ml", -1},
+		{"chamber_volume_ml", math.NaN()},
+		{"chamber_volume_ml", "bad"},
+		{"min_viability_warn_pct", 101},
+		{"min_viability_warn_pct", -1},
+		{"min_pipette_warn_ul", -1},
+		{"available_stock_volume_ul", -1},
+		{"actual_stock_cells_per_ml", 0},
+	}
+	for _, tc := range badCases {
+		data := base()
+		data["inputs"].(map[string]any)[tc.key] = tc.val
+		if _, _, err := BuildWave1CellSeedingInputsForContext(doc, ctx, data, nil, nil); err == nil {
+			t.Fatalf("expected strict rejection for %s=%v", tc.key, tc.val)
+		}
+	}
+	// Design available_stock_volume_ul inherits when override leaves it nil; override replaces it.
+	data := base()
+	data["inputs"].(map[string]any)["available_stock_volume_ul"] = 50.0
+	data["inputs"].(map[string]any)["chamber_volume_ml"] = 0.1
+	in, _, err := BuildWave1CellSeedingInputsForContext(doc, ctx, data, nil, nil)
+	if err != nil {
+		t.Fatalf("builder failed: %v", err)
+	}
+	if in.Seed.AvailableStockVolumeUL == nil || *in.Seed.AvailableStockVolumeUL != 50 {
+		t.Fatalf("expected inherited available stock 50, got %v", in.Seed.AvailableStockVolumeUL)
+	}
+	if in.Count.ChamberVolumeML != 0.1 {
+		t.Fatalf("expected inherited chamber volume 0.1, got %v", in.Count.ChamberVolumeML)
+	}
+	avail100 := 100.0
+	in2, _, err := BuildWave1CellSeedingInputsForContext(doc, ctx, data, nil, &RunCellCountOverride{AvailableStockVolumeUL: &avail100})
+	if err != nil || in2.Seed.AvailableStockVolumeUL == nil || *in2.Seed.AvailableStockVolumeUL != 100 {
+		t.Fatalf("expected override available stock 100, got %v err=%v", in2.Seed.AvailableStockVolumeUL, err)
+	}
+	// Insufficient stock blocks: 40x4 squares at dilution 2 needs 123.75 uL, only 100 available.
+	data2 := base()
+	inputs2 := data2["inputs"].(map[string]any)
+	inputs2["square_counts"] = []any{40, 40, 40, 40}
+	inputs2["available_stock_volume_ul"] = 100.0
+	in3, _, err := BuildWave1CellSeedingInputsForContext(doc, ctx, data2, nil, nil)
+	if err != nil {
+		t.Fatalf("builder failed: %v", err)
+	}
+	cnt := corescimath.CountCells(in3.Count)
+	if cnt.HasCount && in3.Seed.ActualStockCellsPerML == nil {
+		v := cnt.ViableCellsPerML
+		in3.Seed.ActualStockCellsPerML = &v
+	}
+	seedRes := corescimath.ComputeCellSeeding(in3.Seed)
+	if seedRes.Readiness != corescimath.OpReadinessInvalidInsufficientStock {
+		t.Fatalf("expected insufficient-stock readiness, got %s err=%q stock=%v", seedRes.Readiness, seedRes.ErrorMsg, seedRes.StockSuspensionUL)
+	}
+	if !strings.Contains(seedRes.ErrorMsg, "123") && !strings.Contains(seedRes.ErrorMsg, "100") {
+		t.Fatalf("expected stock shortage message mentioning volumes, got %q", seedRes.ErrorMsg)
+	}
+}
 
 func TestEvalCalculator_ExplicitMultiPlateBindingAndStrictValidation(t *testing.T) {
 	twoPlateSrc := `---

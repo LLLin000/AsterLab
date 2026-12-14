@@ -7,9 +7,9 @@ import (
 	"strings"
 	"unicode"
 
+	"asterlab-mygo-prototype/internal/scimath"
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 	corescimath "github.com/LLLin000/AsterCore/scimath"
-	"asterlab-mygo-prototype/internal/scimath"
 )
 
 // ValidateFormulaExpr validates arithmetic or LaTeX math syntax (+ - * /, \frac, \sqrt, powers, variables).
@@ -982,6 +982,11 @@ func BuildDocPlateOperationContext(doc *Document) coreasterdoc.PlateOperationCon
 }
 
 func resolveCalcTargetStrict(doc *Document, data map[string]any, defaultScope coreasterdoc.OperationTargetScope) (int, coreasterdoc.OperationTargetRef, string, error) {
+	n, _, ref, mode, err := resolveCalcTargetStrictInContext(doc, nil, data, defaultScope)
+	return n, ref, mode, err
+}
+
+func resolveCalcTargetStrictInContext(doc *Document, opCtx *coreasterdoc.PlateOperationContext, data map[string]any, defaultScope coreasterdoc.OperationTargetScope) (int, []string, coreasterdoc.OperationTargetRef, string, error) {
 	inMap := calcInputsMap(data)
 	plateID := firstNonEmpty(
 		textValue(data, "plate_ref"),
@@ -1030,29 +1035,33 @@ func resolveCalcTargetStrict(doc *Document, data map[string]any, defaultScope co
 	if sourceMode == "manual" {
 		n, ok := numericValue(manualRaw)
 		if !ok || math.Trunc(n) != n || int(n) <= 0 {
-			return 0, ref, sourceMode, fmt.Errorf("独立手动模式需要大于 0 的整数目标孔数")
+			return 0, nil, ref, sourceMode, fmt.Errorf("独立手动模式需要大于 0 的整数目标孔数")
 		}
-		return int(n), ref, sourceMode, nil
+		return int(n), nil, ref, sourceMode, nil
 	}
 
 	if plateID == "" && opID == "" {
-		return 0, ref, sourceMode, fmt.Errorf("未绑定目标容器：请选择关联孔板或切换为独立手动模式")
+		return 0, nil, ref, sourceMode, fmt.Errorf("未绑定目标容器：请选择关联孔板或切换为独立手动模式")
 	}
 	if doc == nil {
-		return 0, ref, sourceMode, fmt.Errorf("缺少文档上下文，无法解析关联孔板 %q", plateID)
+		return 0, nil, ref, sourceMode, fmt.Errorf("缺少文档上下文，无法解析关联孔板 %q", plateID)
 	}
 	if scope == "" {
-		return 0, ref, sourceMode, fmt.Errorf("未指定目标作用域 target_scope")
+		return 0, nil, ref, sourceMode, fmt.Errorf("未指定目标作用域 target_scope")
 	}
-	ctx := BuildDocPlateOperationContext(doc)
-	wells, err := coreasterdoc.ResolveOperationTargetInContext(ctx, ref)
+	ctx := opCtx
+	if ctx == nil {
+		built := BuildDocPlateOperationContext(doc)
+		ctx = &built
+	}
+	wells, err := coreasterdoc.ResolveOperationTargetInContext(*ctx, ref)
 	if err != nil {
-		return 0, ref, sourceMode, fmt.Errorf("目标容器解析失败：%w", err)
+		return 0, nil, ref, sourceMode, fmt.Errorf("目标容器解析失败：%w", err)
 	}
 	if len(wells) == 0 {
-		return 0, ref, sourceMode, fmt.Errorf("关联孔板 %q 中无符合目标作用域 (%s) 的孔位", plateID, scope)
+		return 0, nil, ref, sourceMode, fmt.Errorf("关联孔板 %q 中无符合目标作用域 (%s) 的孔位", plateID, scope)
 	}
-	return len(wells), ref, sourceMode, nil
+	return len(wells), wells, ref, sourceMode, nil
 }
 
 func strictIntSliceFromAny(raw any, fieldName string) ([]int, error) {
@@ -1109,54 +1118,153 @@ func optionalStrictFloat(m map[string]any, key string, def float64, minExclusive
 	return v, nil
 }
 
+func hasOptionalValue(m map[string]any, key string) bool {
+	raw, exists := m[key]
+	if !exists || raw == nil {
+		return false
+	}
+	if s, ok := raw.(string); ok && strings.TrimSpace(s) == "" {
+		return false
+	}
+	return true
+}
+
+func optionalStrictFloatPct(m map[string]any, key string, def float64, errMsg string) (float64, error) {
+	if !hasOptionalValue(m, key) {
+		return def, nil
+	}
+	v, ok := numericValue(m[key])
+	if !ok || math.IsNaN(v) || math.IsInf(v, 0) || !(v >= 0) || v > 100 {
+		return 0, fmt.Errorf("%s", errMsg)
+	}
+	return v, nil
+}
+
+func optionalStrictFloatPtr(m map[string]any, key string, errMsg string) (*float64, error) {
+	if !hasOptionalValue(m, key) {
+		return nil, nil
+	}
+	v, ok := numericValue(m[key])
+	if !ok || math.IsNaN(v) || math.IsInf(v, 0) || !(v >= 0) {
+		return nil, fmt.Errorf("%s", errMsg)
+	}
+	return &v, nil
+}
+
+// RunCellCountOverride carries Run-stage bench measurements that override Design defaults.
+type RunCellCountOverride struct {
+	SquareCounts           []int
+	DeadCounts             []int
+	DilutionFactor         *float64
+	AvailableStockVolumeUL *float64
+}
+
 func buildWave1CellSeedingInputs(doc *Document, data map[string]any, actuals *CalcActualContext) (wave1SeedingInputs, error) {
+	in, _, err := BuildWave1CellSeedingInputsForContext(doc, BuildDocPlateOperationContext(doc), data, actuals, nil)
+	return in, err
+}
+
+func BuildWave1CellSeedingInputsForContext(doc *Document, opCtx coreasterdoc.PlateOperationContext, data map[string]any, actuals *CalcActualContext, runOverride *RunCellCountOverride) (wave1SeedingInputs, []string, error) {
 	inMap := calcInputsMap(data)
 	sqCounts, err := strictIntSliceFromAny(inMap["square_counts"], "活细胞计数")
 	if err != nil {
-		return wave1SeedingInputs{}, err
+		return wave1SeedingInputs{}, nil, err
 	}
 	deadCounts, err := strictIntSliceFromAny(inMap["dead_counts"], "死细胞计数")
 	if err != nil {
-		return wave1SeedingInputs{}, err
+		return wave1SeedingInputs{}, nil, err
 	}
 	dil, err := optionalStrictFloat(inMap, "dilution_factor", 1.0, true, 0, "稀释倍数必须大于 0")
 	if err != nil {
-		return wave1SeedingInputs{}, err
+		return wave1SeedingInputs{}, nil, err
 	}
 	targetCells, err := optionalStrictFloat(inMap, "target_cells_per_well", 5000, true, 0, "每孔目标细胞数必须大于 0")
 	if err != nil {
-		return wave1SeedingInputs{}, err
+		return wave1SeedingInputs{}, nil, err
 	}
 	volPerWell, err := optionalStrictFloat(inMap, "volume_per_well_ul", 100, true, 0, "单孔接种体积必须大于 0")
 	if err != nil {
-		return wave1SeedingInputs{}, err
+		return wave1SeedingInputs{}, nil, err
 	}
 	overagePct, err := optionalStrictFloat(inMap, "overage_pct", 10, false, 0, "配制余量百分比不能为负")
 	if err != nil {
-		return wave1SeedingInputs{}, err
+		return wave1SeedingInputs{}, nil, err
+	}
+	chamberML, err := optionalStrictFloat(inMap, "chamber_volume_ml", 0, true, 0, "计数腔体积必须大于 0")
+	if err != nil {
+		return wave1SeedingInputs{}, nil, err
+	}
+	viabilityWarn, err := optionalStrictFloatPct(inMap, "min_viability_warn_pct", 0, "最低活率提示阈值必须在 0 到 100 之间")
+	if err != nil {
+		return wave1SeedingInputs{}, nil, err
+	}
+	minPipette, err := optionalStrictFloat(inMap, "min_pipette_warn_ul", 0, false, 0, "最小移液提示量不能为负")
+	if err != nil {
+		return wave1SeedingInputs{}, nil, err
+	}
+	availDesign, err := optionalStrictFloatPtr(inMap, "available_stock_volume_ul", "可用原液体积不能为负")
+	if err != nil {
+		return wave1SeedingInputs{}, nil, err
+	}
+	var availOverride *float64
+	if runOverride != nil {
+		if runOverride.SquareCounts != nil {
+			for _, c := range runOverride.SquareCounts {
+				if 0 > c {
+					return wave1SeedingInputs{}, nil, fmt.Errorf("活细胞计数必须为非负整数")
+				}
+			}
+			sqCounts = append([]int(nil), runOverride.SquareCounts...)
+		}
+		if runOverride.DeadCounts != nil {
+			for _, c := range runOverride.DeadCounts {
+				if 0 > c {
+					return wave1SeedingInputs{}, nil, fmt.Errorf("死细胞计数必须为非负整数")
+				}
+			}
+			deadCounts = append([]int(nil), runOverride.DeadCounts...)
+		}
+		if runOverride.DilutionFactor != nil {
+			d := *runOverride.DilutionFactor
+			if math.IsNaN(d) || math.IsInf(d, 0) || !(d > 0) {
+				return wave1SeedingInputs{}, nil, fmt.Errorf("稀释倍数必须大于 0")
+			}
+			dil = d
+		}
+		if runOverride.AvailableStockVolumeUL != nil {
+			v := *runOverride.AvailableStockVolumeUL
+			if math.IsNaN(v) || math.IsInf(v, 0) || !(v >= 0) {
+				return wave1SeedingInputs{}, nil, fmt.Errorf("可用原液体积不能为负")
+			}
+			availOverride = &v
+		}
 	}
 	countIn := corescimath.CellCountInput{
 		SquareCounts:        sqCounts,
 		DeadCounts:          deadCounts,
 		DilutionFactor:      dil,
-		ChamberVolumeML:     numOrDefault(inMap["chamber_volume_ml"], 0),
-		MinViabilityWarnPct: numOrDefault(inMap["min_viability_warn_pct"], 0),
+		ChamberVolumeML:     chamberML,
+		MinViabilityWarnPct: viabilityWarn,
 	}
 	var actualStock *float64
-	if v, ok := numericValue(inMap["actual_stock_cells_per_ml"]); ok && v > 0 {
+	if hasOptionalValue(inMap, "actual_stock_cells_per_ml") {
+		v, aErr := optionalStrictFloat(inMap, "actual_stock_cells_per_ml", 0, true, 0, "实测原液浓度必须大于 0")
+		if aErr != nil {
+			return wave1SeedingInputs{}, nil, aErr
+		}
 		actualStock = &v
 	} else if actuals != nil {
 		if av, ok := actuals.Params["stock_cells_per_ml"]; ok && av > 0 {
 			actualStock = &av
 		}
 	}
-	var availVol *float64
-	if v, ok := numericValue(inMap["available_stock_volume_ul"]); ok && v >= 0 {
-		availVol = &v
+	availVol := availDesign
+	if availOverride != nil {
+		availVol = availOverride
 	}
-	targetCount, _, _, targetErr := resolveCalcTargetStrict(doc, data, coreasterdoc.ScopeCellSeededWells)
+	targetCount, resolvedWells, _, _, targetErr := resolveCalcTargetStrictInContext(doc, &opCtx, data, coreasterdoc.ScopeCellSeededWells)
 	if targetErr != nil {
-		return wave1SeedingInputs{Count: countIn}, targetErr
+		return wave1SeedingInputs{Count: countIn}, nil, targetErr
 	}
 	seedIn := corescimath.CellSeedingInput{
 		TargetCellsPerWell:     targetCells,
@@ -1165,28 +1273,37 @@ func buildWave1CellSeedingInputs(doc *Document, data map[string]any, actuals *Ca
 		OveragePct:             overagePct,
 		ActualStockCellsPerML:  actualStock,
 		AvailableStockVolumeUL: availVol,
-		MinPipetteWarnUL:       numOrDefault(inMap["min_pipette_warn_ul"], 0),
+		MinPipetteWarnUL:       minPipette,
 	}
-	return wave1SeedingInputs{Count: countIn, Seed: seedIn}, nil
+	return wave1SeedingInputs{Count: countIn, Seed: seedIn}, resolvedWells, nil
 }
 
 func buildWave1RatioInput(doc *Document, data map[string]any) (corescimath.RatioDilutionInput, error) {
+	in, _, err := BuildWave1RatioInputForContext(doc, BuildDocPlateOperationContext(doc), data)
+	return in, err
+}
+
+func BuildWave1RatioInputForContext(doc *Document, opCtx coreasterdoc.PlateOperationContext, data map[string]any) (corescimath.RatioDilutionInput, []string, error) {
 	inMap := calcInputsMap(data)
 	ratioDenom, err := optionalStrictFloat(inMap, "ratio_denom", 10, true, 1, "稀释比例分母必须大于 1")
 	if err != nil {
-		return corescimath.RatioDilutionInput{}, err
+		return corescimath.RatioDilutionInput{}, nil, err
 	}
 	volPerTarget, err := optionalStrictFloat(inMap, "volume_per_target_ul", 100, true, 0, "单孔配液用量必须大于 0")
 	if err != nil {
-		return corescimath.RatioDilutionInput{}, err
+		return corescimath.RatioDilutionInput{}, nil, err
 	}
 	overagePct, err := optionalStrictFloat(inMap, "overage_pct", 10, false, 0, "配制余量百分比不能为负")
 	if err != nil {
-		return corescimath.RatioDilutionInput{}, err
+		return corescimath.RatioDilutionInput{}, nil, err
 	}
-	targetCount, _, _, targetErr := resolveCalcTargetStrict(doc, data, coreasterdoc.ScopeAllOccupiedWells)
+	minPipette, err := optionalStrictFloat(inMap, "min_pipette_warn_ul", 0, false, 0, "最小移液提示量不能为负")
+	if err != nil {
+		return corescimath.RatioDilutionInput{}, nil, err
+	}
+	targetCount, resolvedWells, _, _, targetErr := resolveCalcTargetStrictInContext(doc, &opCtx, data, coreasterdoc.ScopeAllOccupiedWells)
 	if targetErr != nil {
-		return corescimath.RatioDilutionInput{}, targetErr
+		return corescimath.RatioDilutionInput{}, nil, targetErr
 	}
 	return corescimath.RatioDilutionInput{
 		RatioDenom:        ratioDenom,
@@ -1194,8 +1311,8 @@ func buildWave1RatioInput(doc *Document, data map[string]any) (corescimath.Ratio
 		TargetCount:       targetCount,
 		OveragePct:        overagePct,
 		Mode:              "simple_dilution",
-		MinPipetteWarnUL:  numOrDefault(inMap["min_pipette_warn_ul"], 0),
-	}, nil
+		MinPipetteWarnUL:  minPipette,
+	}, resolvedWells, nil
 }
 
 func round4(v float64) float64 {

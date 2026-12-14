@@ -567,11 +567,12 @@ func preservePinnedAndAssignSampleIDs(p *Plate, docGroups []GroupInfo, resGroups
 		}
 		techByGroup[g.ID] = t
 	}
-	usedSlots := map[string]map[string]bool{}
+	pinnedCounts := map[string]map[string]int{}
+	usedReps := map[string]map[string]map[int]bool{}
+	pinnedUnitOrder := map[string][]string{}
 	for gid, ws := range resGroups {
-		if usedSlots[gid] == nil {
-			usedSlots[gid] = map[string]bool{}
-		}
+		pinnedCounts[gid] = map[string]int{}
+		usedReps[gid] = map[string]map[int]bool{}
 		for _, rawW := range ws {
 			w := strings.ToUpper(strings.TrimSpace(rawW))
 			if !pinnedSet[w] {
@@ -584,9 +585,25 @@ func preservePinnedAndAssignSampleIDs(p *Plate, docGroups []GroupInfo, resGroups
 			rep := p.Replicates[w]
 			if rep > 0 {
 				replicates[w] = rep
+				if sid != "" && sid != gid {
+					if usedReps[gid][sid] == nil {
+						usedReps[gid][sid] = map[int]bool{}
+					}
+					usedReps[gid][sid][rep] = true
+				}
 			}
-			if sid != "" {
-				usedSlots[gid][fmt.Sprintf("%s#%d", sid, rep)] = true
+			if sid != "" && sid != gid {
+				if pinnedCounts[gid][sid] == 0 {
+					pinnedUnitOrder[gid] = append(pinnedUnitOrder[gid], sid)
+				}
+				pinnedCounts[gid][sid]++
+			}
+		}
+	}
+	lowestUnusedRep := func(gid, sid string) int {
+		for r := 1; ; r++ {
+			if !usedReps[gid][sid][r] {
+				return r
 			}
 		}
 	}
@@ -595,27 +612,54 @@ func preservePinnedAndAssignSampleIDs(p *Plate, docGroups []GroupInfo, resGroups
 		if tech <= 0 {
 			tech = 3
 		}
-		if usedSlots[gid] == nil {
-			usedSlots[gid] = map[string]bool{}
-		}
-		seq := 0
+		var queue []string
 		for _, rawW := range ws {
 			w := strings.ToUpper(strings.TrimSpace(rawW))
-			if pinnedSet[w] {
+			if w == "" || pinnedSet[w] {
 				continue
 			}
+			queue = append(queue, w)
+		}
+		claimed := map[string]bool{}
+		for _, sid := range pinnedUnitOrder[gid] {
+			claimed[sid] = true
+		}
+		for _, sid := range pinnedUnitOrder[gid] {
+			for pinnedCounts[gid][sid] < tech && len(queue) > 0 {
+				w := queue[0]
+				queue = queue[1:]
+				rep := lowestUnusedRep(gid, sid)
+				if usedReps[gid][sid] == nil {
+					usedReps[gid][sid] = map[int]bool{}
+				}
+				usedReps[gid][sid][rep] = true
+				samples[w] = sid
+				replicates[w] = rep
+				pinnedCounts[gid][sid]++
+			}
+		}
+		for len(queue) > 0 {
+			bioIdx := 1
+			var cand string
 			for {
-				bioIdx := seq/tech + 1
-				repIdx := seq%tech + 1
-				candSid := fmt.Sprintf("%s-%d", gid, bioIdx)
-				slotKey := fmt.Sprintf("%s#%d", candSid, repIdx)
-				seq++
-				if !usedSlots[gid][slotKey] {
-					usedSlots[gid][slotKey] = true
-					samples[w] = candSid
-					replicates[w] = repIdx
+				cand = fmt.Sprintf("%s-%d", gid, bioIdx)
+				if !claimed[cand] {
 					break
 				}
+				bioIdx++
+			}
+			claimed[cand] = true
+			for k := 0; k < tech && len(queue) > 0; k++ {
+				w := queue[0]
+				queue = queue[1:]
+				rep := lowestUnusedRep(gid, cand)
+				if usedReps[gid][cand] == nil {
+					usedReps[gid][cand] = map[int]bool{}
+				}
+				usedReps[gid][cand][rep] = true
+				samples[w] = cand
+				replicates[w] = rep
+				pinnedCounts[gid][cand]++
 			}
 		}
 	}

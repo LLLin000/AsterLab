@@ -38,7 +38,14 @@ func (a *app) loadRunsForDesign(relPath string) []*asterdoc.ScientificRun {
 	if a.vault == nil || strings.TrimSpace(relPath) == "" {
 		return nil
 	}
-	runs, err := a.vault.ListRunsForDesign(relPath)
+	designDocID := ""
+	if a.docStore != nil {
+		if ld, err := a.docStore.Open(relPath); err == nil && ld != nil {
+			fm, _, _ := asterdoc.ScanFrontmatter(ld.Source)
+			designDocID = strings.TrimSpace(fm.ID)
+		}
+	}
+	runs, err := a.vault.ListRunsForDesignWithID(relPath, designDocID)
 	if err != nil {
 		return nil
 	}
@@ -62,6 +69,23 @@ func (a *app) activeRunForDesign(relPath string) *asterdoc.ScientificRun {
 		return nil
 	}
 	return run
+}
+
+func (a *app) selectedReviewRunForDesign(relPath string) *asterdoc.ScientificRun {
+	runs := a.loadRunsForDesign(relPath)
+	if len(runs) == 0 {
+		return nil
+	}
+	if a.reviewRunByDoc != nil {
+		if id := strings.TrimSpace(a.reviewRunByDoc[relPath]); id != "" {
+			for _, r := range runs {
+				if r != nil && r.RunID == id {
+					return r
+				}
+			}
+		}
+	}
+	return runs[0]
 }
 
 func (a *app) setRunError(relPath, msg string) {
@@ -153,6 +177,20 @@ func (a *app) renderModeLabRunStrip(relPath, curSource string, runs []*asterdoc.
 				a.startNewRunForDesign(relPath, curSource)
 			})
 		})
+		if activeRun != nil && activeRun.Status == asterdoc.RunStatusTerminated {
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Text("终止原因："+firstNonEmptyRun(activeRun.TerminationReason, "未记录")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Warning))
+				ui.Spacer()
+				components.Button("重新打开 Run", components.ButtonOutline).OnClick(func() {
+					if err := asterdoc.ReopenRun(activeRun, time.Now()); err != nil {
+						a.setRunError(relPath, err.Error())
+						a.invalidateUI()
+						return
+					}
+					a.saveUpdatedRun(relPath, activeRun)
+				})
+			})
+		}
 		if len(runs) > 0 {
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				for _, r := range runs {
@@ -252,7 +290,7 @@ func (a *app) renderScientificRunConsole(relPath, currentDesignSource string, ru
 						}
 						a.saveUpdatedRun(relPath, run)
 					})
-				case asterdoc.RunStatusCompleted:
+				case asterdoc.RunStatusCompleted, asterdoc.RunStatusTerminated:
 					components.Button("重新打开 Run", components.ButtonOutline).OnClick(func() {
 						if err := asterdoc.ReopenRun(run, time.Now()); err != nil {
 							a.setRunError(relPath, err.Error())
@@ -281,6 +319,29 @@ func (a *app) renderScientificRunConsole(relPath, currentDesignSource string, ru
 
 		if run.Status == asterdoc.RunStatusPaused {
 			kit.InlineBanner(tok, lucide.CirclePause(), kit.BannerWarning, "Run 已暂停：在点击「恢复 Run」前，操作完成与数值录入已锁定。", "", nil)
+		}
+
+		if run.Status == asterdoc.RunStatusTerminated {
+			kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerWarning, "终止原因："+firstNonEmptyRun(run.TerminationReason, "未记录"), "", nil)
+		}
+
+		if run.Status == asterdoc.RunStatusRunning || run.Status == asterdoc.RunStatusPaused {
+			termSig := a.runInputSig("terminate-reason:"+run.RunID, "")
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*4), style.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Text("终止原因").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					ti := ui.TextInputBase(termSig).Placeholder("提前终止须填写原因").Key("run-term-reason:" + run.RunID).Label("终止原因")
+					ti.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1), style.BorderColor(tok.Border))
+				})
+				components.Button("提前终止 Run", components.ButtonOutline).OnClick(func() {
+					if err := asterdoc.TerminateRun(run, strings.TrimSpace(termSig.Peek()), time.Now()); err != nil {
+						a.setRunError(relPath, err.Error())
+						a.invalidateUI()
+						return
+					}
+					a.saveUpdatedRun(relPath, run)
+				})
+			})
 		}
 
 		// 2. Operation Stepper
@@ -350,6 +411,96 @@ func (a *app) renderScientificRunConsole(relPath, currentDesignSource string, ru
 			kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerWarning, "操作前置阻塞："+activeOp.BlockReason, "", nil)
 		}
 
+		if len(activeOp.CheckItems) > 0 {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+				for idx := range activeOp.CheckItems {
+					chk := activeOp.CheckItems[idx]
+					mark := "☐"
+					if chk.Checked {
+						mark = "✓"
+					}
+					components.Button(mark+" "+chk.Text, components.ButtonGhost).OnClick(func() {
+						if err := asterdoc.ToggleRunChecklistItem(run, activeOp.OperationID, chk.ID, time.Now()); err != nil {
+							a.setRunError(relPath, err.Error())
+							a.invalidateUI()
+							return
+						}
+						a.saveUpdatedRun(relPath, run)
+					})
+				}
+			})
+		}
+
+		if activeOp.Kind == "timer" && activeOp.Timer != nil {
+			baseKey := run.RunID + ":" + activeOp.OperationID
+			timerSig := a.runInputSig("timer-min:"+baseKey, "")
+			noteSig := a.runInputSig("timer-note:"+baseKey, "")
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Textf("计划时长 %d 分钟", activeOp.Timer.PlannedSec/60).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+				ui.Column().Style(style.Width(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Text("实测耗时 (分钟)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					ti := ui.TextInputBase(timerSig).Placeholder("如 30").Key("run-timer-min:" + baseKey).Label("实测耗时 (分钟)")
+					ti.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1), style.BorderColor(tok.Border))
+				})
+				ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Text("计时备注").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					ti := ui.TextInputBase(noteSig).Placeholder("可选").Key("run-timer-note:" + baseKey).Label("计时备注")
+					ti.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1), style.BorderColor(tok.Border))
+				})
+				components.Button("记录耗时", components.ButtonOutline).OnClick(func() {
+					mins, err := strconv.Atoi(strings.TrimSpace(timerSig.Peek()))
+					if err != nil {
+						a.setRunError(relPath, "实测耗时 (分钟) 必须为整数")
+						a.invalidateUI()
+						return
+					}
+					if err := asterdoc.RecordRunTimerActual(run, activeOp.OperationID, mins*60, noteSig.Peek(), time.Now()); err != nil {
+						a.setRunError(relPath, err.Error())
+						a.invalidateUI()
+						return
+					}
+					a.saveUpdatedRun(relPath, run)
+				})
+			})
+		}
+
+		if activeOp.Kind == "data_table" {
+			baseKey := run.RunID + ":" + activeOp.OperationID
+			rowsSig := a.runInputSig("readout-rows:"+baseKey, "")
+			rNoteSig := a.runInputSig("readout-note:"+baseKey, "")
+			tableTitle := activeOp.Title
+			if activeOp.Readout != nil && strings.TrimSpace(activeOp.Readout.TableTitle) != "" {
+				tableTitle = activeOp.Readout.TableTitle
+			}
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Text(tableTitle).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+				ui.Column().Style(style.Width(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Text("实测读数行数").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					ti := ui.TextInputBase(rowsSig).Placeholder("如 24").Key("run-readout-rows:" + baseKey).Label("实测读数行数")
+					ti.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1), style.BorderColor(tok.Border))
+				})
+				ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Text("读数备注").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					ti := ui.TextInputBase(rNoteSig).Placeholder("可选").Key("run-readout-note:" + baseKey).Label("读数备注")
+					ti.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1), style.BorderColor(tok.Border))
+				})
+				components.Button("记录读数", components.ButtonOutline).OnClick(func() {
+					rows, err := strconv.Atoi(strings.TrimSpace(rowsSig.Peek()))
+					if err != nil {
+						a.setRunError(relPath, "实测读数行数必须为整数")
+						a.invalidateUI()
+						return
+					}
+					if err := asterdoc.RecordRunReadout(run, activeOp.OperationID, rows, rNoteSig.Peek(), time.Now()); err != nil {
+						a.setRunError(relPath, err.Error())
+						a.invalidateUI()
+						return
+					}
+					a.saveUpdatedRun(relPath, run)
+				})
+			})
+		}
+
 		// 3a. Seeding Run-local Count Entry & Deterministic Readout
 		if activeOp.Kind == "seeding" {
 			a.renderRunSeedingPanel(relPath, run, activeOp)
@@ -415,6 +566,34 @@ func (a *app) renderRunSeedingPanel(relPath string, run *asterdoc.ScientificRun,
 	sqSig := a.runInputSig("squares:"+baseKey, defaultSq)
 	deadSig := a.runInputSig("dead:"+baseKey, defaultDead)
 	dilSig := a.runInputSig("dilution:"+baseKey, defaultDil)
+	availSig := a.runInputSig("avail-stock:"+baseKey, "")
+	amendReasonSig := a.runInputSig("amend-reason:"+baseKey, "")
+	buildOverride := func() (asterdoc.RunCellCountOverride, error) {
+		sqs, err := parseIntCSV(sqSig.Peek())
+		if err != nil {
+			return asterdoc.RunCellCountOverride{}, fmt.Errorf("活细胞计数格式无效：%w", err)
+		}
+		var deads []int
+		if strings.TrimSpace(deadSig.Peek()) != "" {
+			deads, err = parseIntCSV(deadSig.Peek())
+			if err != nil {
+				return asterdoc.RunCellCountOverride{}, fmt.Errorf("死细胞计数格式无效：%w", err)
+			}
+		}
+		dil, err := strconv.ParseFloat(strings.TrimSpace(dilSig.Peek()), 64)
+		if err != nil || math.IsNaN(dil) || dil == 0 {
+			return asterdoc.RunCellCountOverride{}, fmt.Errorf("稀释倍数必须大于 0")
+		}
+		ov := asterdoc.RunCellCountOverride{SquareCounts: sqs, DeadCounts: deads, DilutionFactor: &dil}
+		if raw := strings.TrimSpace(availSig.Peek()); raw != "" {
+			v, err := strconv.ParseFloat(raw, 64)
+			if err != nil || math.IsNaN(v) {
+				return asterdoc.RunCellCountOverride{}, fmt.Errorf("可用原悬液体积 (µL) 必须为数值")
+			}
+			ov.AvailableStockVolumeUL = &v
+		}
+		return ov, nil
+	}
 
 	ui.Column().Key("run-seeding:"+baseKey).Style(
 		style.Width(style.Fill),
@@ -442,36 +621,55 @@ func (a *app) renderRunSeedingPanel(relPath string, run *asterdoc.ScientificRun,
 				ti := ui.TextInputBase(dilSig).Placeholder("2").Key("run-dil-in:" + baseKey).Label("稀释倍数")
 				ti.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1), style.BorderColor(tok.Border))
 			})
-			components.Button("录入并计算", components.ButtonPrimary).OnClick(func() {
-				sqs, err := parseIntCSV(sqSig.Peek())
-				if err != nil {
-					a.setRunError(relPath, "活细胞计数格式无效："+err.Error())
-					a.invalidateUI()
-					return
-				}
-				var deads []int
-				if strings.TrimSpace(deadSig.Peek()) != "" {
-					deads, err = parseIntCSV(deadSig.Peek())
+			ui.Column().Style(style.Width(float32(tok.Spacing48)*2), style.Gap(float32(tok.Spacing4))).Children(func() {
+				ui.Text("可用原悬液体积 (µL)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+				ti := ui.TextInputBase(availSig).Placeholder("可选").Key("run-avail-stock:" + baseKey).Label("可用原悬液体积 (µL)")
+				ti.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1), style.BorderColor(tok.Border))
+			})
+			if op.Status != asterdoc.RunOpCompleted {
+				components.Button("录入并计算", components.ButtonPrimary).OnClick(func() {
+					ov, err := buildOverride()
 					if err != nil {
-						a.setRunError(relPath, "死细胞计数格式无效："+err.Error())
+						a.setRunError(relPath, err.Error())
 						a.invalidateUI()
 						return
 					}
-				}
-				dil, err := strconv.ParseFloat(strings.TrimSpace(dilSig.Peek()), 64)
-				if err != nil || math.IsNaN(dil) || dil <= 0 {
-					a.setRunError(relPath, "稀释倍数必须大于 0")
-					a.invalidateUI()
-					return
-				}
-				if err := asterdoc.RecordRunCellCount(run, op.OperationID, sqs, deads, dil, time.Now()); err != nil {
-					a.setRunError(relPath, err.Error())
-					a.invalidateUI()
-					return
-				}
-				a.saveUpdatedRun(relPath, run)
-			})
+					if err := asterdoc.RecordRunCellCountWithOverride(run, op.OperationID, ov, time.Now()); err != nil {
+						a.setRunError(relPath, err.Error())
+						a.invalidateUI()
+						return
+					}
+					a.saveUpdatedRun(relPath, run)
+				})
+			} else {
+				ui.Column().Style(style.Width(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Text("更正原因").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					ti := ui.TextInputBase(amendReasonSig).Placeholder("必填").Key("run-amend-reason:" + baseKey).Label("更正原因")
+					ti.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1), style.BorderColor(tok.Border))
+				})
+				components.Button("更正计数", components.ButtonPrimary).OnClick(func() {
+					ov, err := buildOverride()
+					if err != nil {
+						a.setRunError(relPath, err.Error())
+						a.invalidateUI()
+						return
+					}
+					if err := asterdoc.AmendRunCellCount(run, op.OperationID, ov, strings.TrimSpace(amendReasonSig.Peek()), time.Now()); err != nil {
+						a.setRunError(relPath, err.Error())
+						a.invalidateUI()
+						return
+					}
+					a.saveUpdatedRun(relPath, run)
+				})
+			}
 		})
+
+		if len(op.Amendments) > 0 {
+			components.Badge(fmt.Sprintf("已更正 %d 次", len(op.Amendments)), components.BadgeWarning)
+			for _, am := range op.Amendments {
+				ui.Textf("%s：%s -> %s（%s）", am.Reason, am.BeforeSummary, am.AfterSummary, am.AmendedAt.Format("15:04:05")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+			}
+		}
 
 		if op.SeedingDerived != nil {
 			sd := op.SeedingDerived
@@ -598,6 +796,31 @@ func (a *app) renderRunPlatePanel(relPath string, run *asterdoc.ScientificRun, o
 		a.runPlateStates[stateKey] = st
 	}
 
+	opCtx := asterdoc.BuildRunPlateOperationContext(frozenDoc, run)
+	opExcludedSet := map[string]bool{}
+	for _, w := range opCtx.Operations[op.OperationID].ExcludedWells {
+		if nw := strings.ToUpper(strings.TrimSpace(w)); nw != "" {
+			opExcludedSet[nw] = true
+		}
+	}
+	highlightedWells := make([]string, 0, len(op.ResolvedWells))
+	for _, w := range op.ResolvedWells {
+		if !opExcludedSet[strings.ToUpper(strings.TrimSpace(w))] {
+			highlightedWells = append(highlightedWells, w)
+		}
+	}
+	var flaggedWells, opExcludedWells []string
+	for wid, ws := range run.WellStatuses[plate.ID] {
+		if ws.Flagged {
+			flaggedWells = append(flaggedWells, wid)
+		}
+		if opExcludedSet[strings.ToUpper(wid)] {
+			opExcludedWells = append(opExcludedWells, wid)
+		}
+	}
+	sort.Strings(flaggedWells)
+	sort.Strings(opExcludedWells)
+
 	wellSig := a.runInputSig("outlier-well:"+run.RunID, "")
 	reasonSig := a.runInputSig("outlier-reason:"+run.RunID, "")
 
@@ -615,10 +838,13 @@ func (a *app) renderRunPlatePanel(relPath string, run *asterdoc.ScientificRun, o
 			if title == "" {
 				title = plate.ID
 			}
-			ui.Textf("目标孔板：%s（高亮 %d 个操作目标孔）", title, len(op.ResolvedWells)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+			ui.Textf("目标孔板：%s（高亮 %d 个操作目标孔）", title, len(highlightedWells)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 			ui.Spacer()
-			if ex := run.ExcludedWellsByPlate[plate.ID]; len(ex) > 0 {
-				components.Badge(fmt.Sprintf("异常孔 %s", strings.Join(ex, ",")), components.BadgeWarning)
+			if len(flaggedWells) > 0 {
+				components.Badge(fmt.Sprintf("异常标记 %s", strings.Join(flaggedWells, ",")), components.BadgeWarning)
+			}
+			if len(opExcludedWells) > 0 {
+				components.Badge(fmt.Sprintf("操作排除 %s", strings.Join(opExcludedWells, ",")), components.BadgeNeutral)
 			}
 		})
 
@@ -629,7 +855,7 @@ func (a *app) renderRunPlatePanel(relPath string, run *asterdoc.ScientificRun, o
 			Topology:    plate.Topology,
 			Roles:       plate.Roles,
 			Interactive: true,
-			SelectedIDs: append([]string(nil), op.ResolvedWells...),
+			SelectedIDs: append([]string(nil), highlightedWells...),
 			OnSelect: func(ids []string) {
 				if len(ids) > 0 {
 					wellSig.Set(strings.Join(ids, ","))
@@ -679,6 +905,65 @@ func (a *app) renderRunPlatePanel(relPath string, run *asterdoc.ScientificRun, o
 				wellSig.Set("")
 				a.saveUpdatedRun(relPath, run)
 			})
+			components.Button("排除本操作", components.ButtonOutline).OnClick(func() {
+				changed := false
+				for _, rw := range strings.Split(wellSig.Peek(), ",") {
+					w := strings.ToUpper(strings.TrimSpace(rw))
+					if w == "" {
+						continue
+					}
+					st := run.WellStatuses[plate.ID][w]
+					found := false
+					var kept []string
+					for _, oid := range st.ExcludeFromOps {
+						if oid == op.OperationID {
+							found = true
+						} else {
+							kept = append(kept, oid)
+						}
+					}
+					if found {
+						st.ExcludeFromOps = kept
+					} else {
+						st.ExcludeFromOps = append(kept, op.OperationID)
+					}
+					if err := asterdoc.SetRunWellStatus(run, plate.ID, w, st, time.Now()); err != nil {
+						a.setRunError(relPath, err.Error())
+						a.invalidateUI()
+						return
+					}
+					changed = true
+				}
+				if !changed {
+					a.setRunError(relPath, "请先选择或输入孔位")
+					a.invalidateUI()
+					return
+				}
+				a.saveUpdatedRun(relPath, run)
+			})
+			components.Button("排除统计分析", components.ButtonOutline).OnClick(func() {
+				changed := false
+				for _, rw := range strings.Split(wellSig.Peek(), ",") {
+					w := strings.ToUpper(strings.TrimSpace(rw))
+					if w == "" {
+						continue
+					}
+					st := run.WellStatuses[plate.ID][w]
+					st.ExcludeFromAnalysis = !st.ExcludeFromAnalysis
+					if err := asterdoc.SetRunWellStatus(run, plate.ID, w, st, time.Now()); err != nil {
+						a.setRunError(relPath, err.Error())
+						a.invalidateUI()
+						return
+					}
+					changed = true
+				}
+				if !changed {
+					a.setRunError(relPath, "请先选择或输入孔位")
+					a.invalidateUI()
+					return
+				}
+				a.saveUpdatedRun(relPath, run)
+			})
 		})
 	})
 }
@@ -719,24 +1004,63 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 			}
 			a.saveUpdatedRun(relPath, run)
 		})
-		components.Button("完成当前操作", components.ButtonPrimary).OnClick(func() {
-			var actualPtr *float64
-			if raw := strings.TrimSpace(volSig.Peek()); raw != "" {
-				v, err := strconv.ParseFloat(raw, 64)
-				if err != nil || math.IsNaN(v) || v <= 0 {
-					a.setRunError(relPath, "实测用量 (µL) 必须大于 0")
+		if op.Status == asterdoc.RunOpCompleted {
+			components.Button("更正实测记录", components.ButtonPrimary).OnClick(func() {
+				var actualPtr *float64
+				var mode asterdoc.RunActualConfirmation
+				if raw := strings.TrimSpace(volSig.Peek()); raw != "" {
+					v, err := strconv.ParseFloat(raw, 64)
+					if err != nil || math.IsNaN(v) || v == 0 {
+						a.setRunError(relPath, "实测用量 (µL) 必须大于 0")
+						a.invalidateUI()
+						return
+					}
+					actualPtr = &v
+					mode = asterdoc.ActualMeasured
+				}
+				if err := asterdoc.AmendRunOperationActual(run, op.OperationID, mode, actualPtr, noteSig.Peek(), noteSig.Peek(), time.Now()); err != nil {
+					a.setRunError(relPath, err.Error())
 					a.invalidateUI()
 					return
 				}
-				actualPtr = &v
-			}
-			if err := asterdoc.CompleteRunOperation(run, op.OperationID, actualPtr, noteSig.Peek(), time.Now()); err != nil {
-				a.setRunError(relPath, err.Error())
-				a.invalidateUI()
-				return
-			}
-			a.saveUpdatedRun(relPath, run)
-		})
+				a.saveUpdatedRun(relPath, run)
+			})
+		} else {
+			components.Button("确认按计划执行", components.ButtonOutline).OnClick(func() {
+				if err := asterdoc.CompleteRunOperationWithConfirm(run, op.OperationID, asterdoc.ActualConfirmedAsPlanned, nil, noteSig.Peek(), time.Now()); err != nil {
+					a.setRunError(relPath, err.Error())
+					a.invalidateUI()
+					return
+				}
+				a.saveUpdatedRun(relPath, run)
+			})
+			components.Button("跳过此操作", components.ButtonGhost).OnClick(func() {
+				if err := asterdoc.SkipRunOperation(run, op.OperationID, noteSig.Peek(), time.Now()); err != nil {
+					a.setRunError(relPath, err.Error())
+					a.invalidateUI()
+					return
+				}
+				a.saveUpdatedRun(relPath, run)
+			})
+			components.Button("完成当前操作", components.ButtonPrimary).OnClick(func() {
+				var actualPtr *float64
+				if raw := strings.TrimSpace(volSig.Peek()); raw != "" {
+					v, err := strconv.ParseFloat(raw, 64)
+					if err != nil || math.IsNaN(v) || v == 0 {
+						a.setRunError(relPath, "实测用量 (µL) 必须大于 0")
+						a.invalidateUI()
+						return
+					}
+					actualPtr = &v
+				}
+				if err := asterdoc.CompleteRunOperationWithConfirm(run, op.OperationID, "", actualPtr, noteSig.Peek(), time.Now()); err != nil {
+					a.setRunError(relPath, err.Error())
+					a.invalidateUI()
+					return
+				}
+				a.saveUpdatedRun(relPath, run)
+			})
+		}
 	})
 }
 
@@ -787,17 +1111,23 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 				ui.Textf("已完成 %d · 待执行 %d · 阻塞 %d", rev.CompletedCount, rev.PendingCount, rev.BlockedCount).
 					Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
 			})
-			if rev.Status != asterdoc.RunStatusCompleted {
+			if rev.Status != asterdoc.RunStatusCompleted && rev.Status != asterdoc.RunStatusTerminated {
 				components.Button("完成 Run", components.ButtonPrimary).OnClick(func() {
-					if err := asterdoc.CompleteRun(selectedRun, time.Now()); err == nil {
-						a.saveUpdatedRun(relPath, selectedRun)
+					if err := asterdoc.CompleteRun(selectedRun, time.Now()); err != nil {
+						a.setRunError(relPath, err.Error())
+						a.invalidateUI()
+						return
 					}
+					a.saveUpdatedRun(relPath, selectedRun)
 				})
 			} else {
 				components.Button("重新打开 Run", components.ButtonGhost).OnClick(func() {
-					if err := asterdoc.ReopenRun(selectedRun, time.Now()); err == nil {
-						a.saveUpdatedRun(relPath, selectedRun)
+					if err := asterdoc.ReopenRun(selectedRun, time.Now()); err != nil {
+						a.setRunError(relPath, err.Error())
+						a.invalidateUI()
+						return
 					}
+					a.saveUpdatedRun(relPath, selectedRun)
 				})
 			}
 		})
@@ -819,6 +1149,9 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 			})
 		}
 
+		if rev.Status == asterdoc.RunStatusTerminated {
+			kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerWarning, "终止原因："+firstNonEmptyRun(rev.TerminationReason, "未记录"), "", nil)
+		}
 		if rev.DesignDiverged {
 			kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerWarning, "设计已更新，历史 Run 保持冻结快照不变", "", nil)
 		}
@@ -842,16 +1175,27 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 						if op.ContainerTitle != "" {
 							components.Badge(op.ContainerTitle, components.BadgeNeutral)
 						}
+						if op.AmendmentCount > 0 {
+							components.Badge(fmt.Sprintf("已更正 %d 次", op.AmendmentCount), components.BadgeWarning)
+						}
 						ui.Spacer()
 						ui.Textf("%d 孔", op.TargetWellCount).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
 					})
 					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing16))).Children(func() {
-						renderRunStatBlock(tok, "冻结计划 (Planned)", op.PlannedSummary)
-						renderRunStatBlock(tok, "台面实测 (Actual)", op.ActualSummary)
-						if op.ActualVolumeUL != nil && op.PlannedVolumeUL > 0 && op.DeltaVolumeUL != nil {
-							deltaTxt := fmt.Sprintf("%+.1f µL", *op.DeltaVolumeUL)
+						renderRunStatBlock(tok, "01 · 冻结计划 (Planned)", op.PlannedSummary)
+						resolvedTxt := op.ResolvedSummary
+						if strings.TrimSpace(resolvedTxt) == "" {
+							resolvedTxt = "—"
+						}
+						renderRunStatBlock(tok, "02 · 执行方案 (Resolved)", resolvedTxt)
+						renderRunStatBlock(tok, "03 · 实际执行记录 (Actual)", op.ActualSummary)
+						if op.ActualVolumeUL != nil && op.PlannedVolumeUL > 0 {
+							delta := *op.ActualVolumeUL - op.PlannedVolumeUL
+							deltaTxt := fmt.Sprintf("%+.1f µL", delta)
 							if op.DeltaVolumePct != nil {
 								deltaTxt += fmt.Sprintf(" (%+.1f%%)", *op.DeltaVolumePct)
+							} else if op.DeltaVolumeUL != nil {
+								deltaTxt = fmt.Sprintf("%+.1f µL", *op.DeltaVolumeUL)
 							}
 							renderRunStatBlock(tok, "用量差值 (Δ)", deltaTxt)
 						}
@@ -864,18 +1208,30 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 		})
 
 		// Outlier wells & deviations
-		if len(rev.ExcludedWellsByPlate) > 0 || len(rev.Deviations) > 0 {
+		if len(rev.FlaggedWellsByPlate) > 0 || len(rev.OpExcludedWellsByOp) > 0 || len(rev.AnalysisExcludedWellsByPlate) > 0 || len(rev.Deviations) > 0 {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 				ui.Text("异常孔与执行偏离").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-				plateIDs := make([]string, 0, len(rev.ExcludedWellsByPlate))
-				for pid := range rev.ExcludedWellsByPlate {
-					plateIDs = append(plateIDs, pid)
+				sortedKeys := func(m map[string][]string) []string {
+					keys := make([]string, 0, len(m))
+					for k := range m {
+						keys = append(keys, k)
+					}
+					sort.Strings(keys)
+					return keys
 				}
-				sort.Strings(plateIDs)
-				for _, pid := range plateIDs {
-					ws := rev.ExcludedWellsByPlate[pid]
-					if len(ws) > 0 {
-						ui.Textf("容器 %s 异常孔：%s", pid, strings.Join(ws, ", ")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Warning))
+				for _, pid := range sortedKeys(rev.FlaggedWellsByPlate) {
+					if ws := rev.FlaggedWellsByPlate[pid]; len(ws) > 0 {
+						ui.Textf("异常标记孔（待判）：%s · %s", pid, strings.Join(ws, ", ")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Warning))
+					}
+				}
+				for _, oid := range sortedKeys(rev.OpExcludedWellsByOp) {
+					if ws := rev.OpExcludedWellsByOp[oid]; len(ws) > 0 {
+						ui.Textf("操作已排除孔（%s）：%s", oid, strings.Join(ws, ", ")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					}
+				}
+				for _, pid := range sortedKeys(rev.AnalysisExcludedWellsByPlate) {
+					if ws := rev.AnalysisExcludedWellsByPlate[pid]; len(ws) > 0 {
+						ui.Textf("统计已排除孔：%s · %s", pid, strings.Join(ws, ", ")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 					}
 				}
 				for _, d := range rev.Deviations {
@@ -884,6 +1240,15 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 			})
 		}
 	})
+}
+
+func firstNonEmptyRun(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func renderRunStatBlock(tok theme.Tokens, label, val string) {
@@ -967,6 +1332,8 @@ func runStatusShortLabel(st asterdoc.RunLifecycleStatus) string {
 		return "已暂停"
 	case asterdoc.RunStatusCompleted:
 		return "已完成"
+	case asterdoc.RunStatusTerminated:
+		return "已终止"
 	default:
 		return string(st)
 	}
@@ -980,6 +1347,8 @@ func runStatusBadgeTone(st asterdoc.RunLifecycleStatus) components.BadgeVariant 
 		return components.BadgeWarning
 	case asterdoc.RunStatusCompleted:
 		return components.BadgeSuccess
+	case asterdoc.RunStatusTerminated:
+		return components.BadgeWarning
 	default:
 		return components.BadgeNeutral
 	}

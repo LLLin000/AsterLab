@@ -687,3 +687,70 @@ pinned_wells: [B2, B3, H10, H11, H12]
 		t.Fatalf("expected matching baseHash diff patch to succeed, got %v", err)
 	}
 }
+
+func TestPinnedUnitCompletionAndDiagnosticRegression(t *testing.T) {
+	p := &Plate{
+		Groups:      map[string][]string{"g-1": {"B2", "B3", "B4", "B5", "B6", "B7"}},
+		Samples:     map[string]string{"B2": "g-1-1", "B3": "g-1-1"},
+		Replicates:  map[string]int{"B2": 1, "B3": 2},
+		PinnedWells: []string{"B2", "B3"},
+	}
+	resGroups := map[string][]string{"g-1": {"B2", "B3", "B4", "B5", "B6", "B7"}}
+	samples, reps := preservePinnedAndAssignSampleIDs(p, []GroupInfo{{ID: "g-1", Name: "Control", IndependentN: 2, TechnicalRepeats: 3}}, resGroups)
+	if samples["B4"] != "g-1-1" || reps["B4"] != 3 {
+		t.Fatalf("B4 should complete g-1-1 rep3, got samples=%+v reps=%+v", samples, reps)
+	}
+	for i, w := range []string{"B5", "B6", "B7"} {
+		if samples[w] != "g-1-2" || reps[w] != i+1 {
+			t.Fatalf("%s should be g-1-2 rep%d, got samples=%+v reps=%+v", w, i+1, samples, reps)
+		}
+	}
+	counts := map[string]int{}
+	for _, sid := range samples {
+		counts[sid]++
+	}
+	if len(counts) != 2 || counts["g-1-1"] != 3 || counts["g-1-2"] != 3 {
+		t.Fatalf("expected exactly {g-1-1:3, g-1-2:3}, got %+v", counts)
+	}
+	// Custom pinned donor trace
+	pc := &Plate{
+		Groups:      map[string][]string{"ctrl": {"B2", "B3", "B4", "B5", "B6", "B7"}},
+		Samples:     map[string]string{"B2": "ctrl-custom-donor-A", "B3": "ctrl-custom-donor-A"},
+		Replicates:  map[string]int{"B2": 1, "B3": 2},
+		PinnedWells: []string{"B2", "B3"},
+	}
+	sc, rc := preservePinnedAndAssignSampleIDs(pc, []GroupInfo{{ID: "ctrl", Name: "Control", IndependentN: 2, TechnicalRepeats: 3}}, map[string][]string{"ctrl": {"B2", "B3", "B4", "B5", "B6", "B7"}})
+	if sc["B2"] != "ctrl-custom-donor-A" || rc["B2"] != 1 || sc["B4"] != "ctrl-custom-donor-A" || rc["B4"] != 3 || sc["B5"] != "ctrl-1" || repsB7(rc) != 3 {
+		t.Fatalf("custom pinned trace broken: samples=%+v reps=%+v", sc, rc)
+	}
+	// Diagnostics: clean fixture has zero SCI-UNIT-*, broken fixture triggers 01/02/03.
+	mkSrc := func(samplesYAML, repsYAML string) string {
+		return "```asterlab\nkind: group_table\nid: grp-1\nschema: 1\nrows:\n  - id: g-1\n    name: Control\n    role: control\n    independent_n: 2\n    technical_repeats: 3\n```\n\n```asterlab\nkind: plate\nid: plate-1\nschema: 1\nformat: 96\ngroups:\n  g-1: [B2, B3, B4, B5, B6, B7]\n" + samplesYAML + repsYAML + "```\n"
+	}
+	cleanSrc := mkSrc("samples:\n  B2: g-1-1\n  B3: g-1-1\n  B4: g-1-1\n  B5: g-1-2\n  B6: g-1-2\n  B7: g-1-2\n", "replicates:\n  B2: 1\n  B3: 2\n  B4: 3\n  B5: 1\n  B6: 2\n  B7: 3\n")
+	cleanDoc, err := Parse(cleanSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range DiagnoseDocument(cleanDoc, nil) {
+		if strings.HasPrefix(d.Code, "SCI-UNIT-") {
+			t.Fatalf("clean fixture should have zero SCI-UNIT diagnostics, got %+v (%s)", d, d.Summary)
+		}
+	}
+	brokenSrc := mkSrc("samples:\n  B2: g-1\n  B3: g-1\n  B4: g-1-1\n  B5: g-1-1\n  B6: g-1-1\n  B7: g-1-2\n", "replicates:\n  B2: 1\n  B3: 2\n  B4: 1\n  B5: 2\n  B6: 3\n  B7: 1\n")
+	brokenDoc, err := Parse(brokenSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes := map[string]bool{}
+	for _, d := range DiagnoseDocument(brokenDoc, nil) {
+		codes[d.Code] = true
+	}
+	for _, code := range []string{"SCI-UNIT-01", "SCI-UNIT-02", "SCI-UNIT-03"} {
+		if !codes[code] {
+			t.Fatalf("broken fixture should trigger %s, got codes=%+v", code, codes)
+		}
+	}
+}
+
+func repsB7(m map[string]int) int { return m["B7"] }

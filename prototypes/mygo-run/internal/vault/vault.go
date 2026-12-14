@@ -673,6 +673,7 @@ func (v *Vault) Rename(relPath, newName string) (string, error) {
 		_, _ = v.RewriteWikiAndRepeatLinks(relPath, newRel)
 	}
 	_, _ = v.rewriteHomePinsPrefix(relPath, newRel)
+	_, _ = v.RewriteRunDesignPaths(relPath, newRel)
 	if v.Events != nil {
 		v.Events.Emit(VaultEvent{Kind: EventRename, RelPath: newRel, OldPath: relPath})
 	}
@@ -710,6 +711,7 @@ func (v *Vault) Move(srcRel, destFolderRel string) (string, error) {
 		_, _ = v.RewriteWikiAndRepeatLinks(srcRel, newRel)
 	}
 	_, _ = v.rewriteHomePinsPrefix(srcRel, newRel)
+	_, _ = v.RewriteRunDesignPaths(srcRel, newRel)
 	if v.Events != nil {
 		v.Events.Emit(VaultEvent{Kind: EventRename, RelPath: newRel, OldPath: srcRel})
 	}
