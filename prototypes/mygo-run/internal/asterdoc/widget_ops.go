@@ -3795,12 +3795,33 @@ func (v *View) renderWave1SeedingCalculator(tok theme.Tokens, moduleID, title st
 	if v.vizSeedingStates == nil {
 		v.vizSeedingStates = map[string]*cachedSeedingState{}
 	}
+	plateID := firstNonEmpty(textValue(data, "plate_ref"), textValue(data, "container_ref"), textValue(inMap, "plate_ref"))
+	scopeStr := firstNonEmpty(textValue(inMap, "target_scope"), string(coreasterdoc.ScopeCellSeededWells))
+	srcMode := strings.ToLower(strings.TrimSpace(firstNonEmpty(textValue(inMap, "source_mode"), textValue(data, "source_mode"))))
+	if srcMode == "" {
+		if plateID == "" && inputs.Seed.TargetWellCount > 0 {
+			srcMode = "manual"
+		} else {
+			srcMode = "bound"
+		}
+	}
+	ref := coreasterdoc.OperationTargetRef{
+		ContainerID:   plateID,
+		OperationID:   firstNonEmpty(textValue(data, "operation_id"), textValue(inMap, "operation_id")),
+		Scope:         coreasterdoc.OperationTargetScope(scopeStr),
+		GroupIDs:      calcStringSlice(inMap["group_ids"]),
+		ExplicitWells: calcStringSlice(inMap["explicit_wells"]),
+	}
 	cached := v.vizSeedingStates[moduleID]
 	if cached == nil {
 		st := vizui.NewCellSeedingBlockState(title, inputs.Count, inputs.Seed)
+		st.SourceMode = srcMode
+		st.TargetRef = ref
 		cached = &cachedSeedingState{sig: sig, state: st}
 		v.vizSeedingStates[moduleID] = cached
 	} else if cached.sig != sig {
+		cached.state.SourceMode = srcMode
+		cached.state.TargetRef = ref
 		cached.state.SyncFromExternal(inputs.Count, inputs.Seed)
 		cached.sig = sig
 	}
@@ -3818,30 +3839,10 @@ func (v *View) renderWave1SeedingCalculator(tok theme.Tokens, moduleID, title st
 	st.OpContext = &opCtx
 	st.ResolveWells = v.docPlateWellResolver(data)
 
-	plateID := firstNonEmpty(textValue(data, "plate_ref"), textValue(data, "container_ref"), textValue(inMap, "plate_ref"))
-	scopeStr := firstNonEmpty(textValue(inMap, "target_scope"), string(coreasterdoc.ScopeCellSeededWells))
-	srcMode := strings.ToLower(strings.TrimSpace(firstNonEmpty(textValue(inMap, "source_mode"), textValue(data, "source_mode"))))
-	if srcMode == "" {
-		if plateID == "" && inputs.Seed.TargetWellCount > 0 {
-			srcMode = "manual"
-		} else {
-			srcMode = "bound"
-		}
-	}
-	if cached.sig == sig {
-		st.SourceMode = srcMode
-		st.TargetRef = coreasterdoc.OperationTargetRef{
-			ContainerID:   plateID,
-			OperationID:   firstNonEmpty(textValue(data, "operation_id"), textValue(inMap, "operation_id")),
-			Scope:         coreasterdoc.OperationTargetScope(scopeStr),
-			GroupIDs:      calcStringSlice(inMap["group_ids"]),
-			ExplicitWells: calcStringSlice(inMap["explicit_wells"]),
-		}
-	}
 	st.ValidationErr = ""
-	if buildErr != nil && srcMode != "manual" && plateID != "" {
+	if buildErr != nil && srcMode != "manual" && (plateID != "" || ref.OperationID != "") {
 		st.ValidationErr = buildErr.Error()
-	} else if buildErr != nil && (strings.Contains(buildErr.Error(), "稀释倍数") || strings.Contains(buildErr.Error(), "计数")) {
+	} else if buildErr != nil && (strings.Contains(buildErr.Error(), "稀释倍数") || strings.Contains(buildErr.Error(), "计数") || strings.Contains(buildErr.Error(), "每孔") || strings.Contains(buildErr.Error(), "余量")) {
 		st.ValidationErr = buildErr.Error()
 	}
 	st.ReadOnly = v.ReadOnly || (!editable && !v.LabMode)
@@ -3865,6 +3866,14 @@ func (v *View) renderWave1SeedingCalculator(tok theme.Tokens, moduleID, title st
 			nextInputs["group_ids"] = append([]string(nil), st.TargetRef.GroupIDs...)
 		} else {
 			delete(nextInputs, "group_ids")
+		}
+		if len(st.TargetRef.ExplicitWells) > 0 {
+			nextInputs["explicit_wells"] = append([]string(nil), st.TargetRef.ExplicitWells...)
+		} else {
+			delete(nextInputs, "explicit_wells")
+		}
+		if st.TargetRef.OperationID != "" {
+			nextInputs["operation_id"] = st.TargetRef.OperationID
 		}
 		patch := map[string]any{"inputs": nextInputs}
 		if modeOut == "manual" {
@@ -3909,12 +3918,33 @@ func (v *View) renderWave1RatioCalculator(tok theme.Tokens, moduleID, title stri
 	if v.vizRatioStates == nil {
 		v.vizRatioStates = map[string]*cachedRatioState{}
 	}
+	plateID := firstNonEmpty(textValue(data, "plate_ref"), textValue(data, "container_ref"), textValue(inMap, "plate_ref"))
+	scopeStr := firstNonEmpty(textValue(inMap, "target_scope"), string(coreasterdoc.ScopeAllOccupiedWells))
+	srcMode := strings.ToLower(strings.TrimSpace(firstNonEmpty(textValue(inMap, "source_mode"), textValue(data, "source_mode"))))
+	if srcMode == "" {
+		if plateID == "" && in.TargetCount > 0 {
+			srcMode = "manual"
+		} else {
+			srcMode = "bound"
+		}
+	}
+	ref := coreasterdoc.OperationTargetRef{
+		ContainerID:   plateID,
+		OperationID:   firstNonEmpty(textValue(data, "operation_id"), textValue(inMap, "operation_id")),
+		Scope:         coreasterdoc.OperationTargetScope(scopeStr),
+		GroupIDs:      calcStringSlice(inMap["group_ids"]),
+		ExplicitWells: calcStringSlice(inMap["explicit_wells"]),
+	}
 	cached := v.vizRatioStates[moduleID]
 	if cached == nil {
 		st := vizui.NewRatioPrepBlockState(title, stockLbl, dilLbl, in)
+		st.SourceMode = srcMode
+		st.TargetRef = ref
 		cached = &cachedRatioState{sig: sig, state: st}
 		v.vizRatioStates[moduleID] = cached
 	} else if cached.sig != sig {
+		cached.state.SourceMode = srcMode
+		cached.state.TargetRef = ref
 		cached.state.SyncFromExternal(in)
 		cached.sig = sig
 	}
@@ -3934,28 +3964,9 @@ func (v *View) renderWave1RatioCalculator(tok theme.Tokens, moduleID, title stri
 	st.OpContext = &opCtx
 	st.ResolveWells = v.docPlateWellResolver(data)
 
-	plateID := firstNonEmpty(textValue(data, "plate_ref"), textValue(data, "container_ref"), textValue(inMap, "plate_ref"))
-	scopeStr := firstNonEmpty(textValue(inMap, "target_scope"), string(coreasterdoc.ScopeAllOccupiedWells))
-	srcMode := strings.ToLower(strings.TrimSpace(firstNonEmpty(textValue(inMap, "source_mode"), textValue(data, "source_mode"))))
-	if srcMode == "" {
-		if plateID == "" && in.TargetCount > 0 {
-			srcMode = "manual"
-		} else {
-			srcMode = "bound"
-		}
-	}
-	if cached.sig == sig {
-		st.SourceMode = srcMode
-		st.TargetRef = coreasterdoc.OperationTargetRef{
-			ContainerID:   plateID,
-			OperationID:   firstNonEmpty(textValue(data, "operation_id"), textValue(inMap, "operation_id")),
-			Scope:         coreasterdoc.OperationTargetScope(scopeStr),
-			GroupIDs:      calcStringSlice(inMap["group_ids"]),
-			ExplicitWells: calcStringSlice(inMap["explicit_wells"]),
-		}
-	}
 	st.ValidationErr = ""
-	if buildErr != nil && srcMode != "manual" && plateID != "" {
+	if buildErr != nil && (srcMode != "manual" && (plateID != "" || ref.OperationID != "") ||
+		strings.Contains(buildErr.Error(), "稀释比例") || strings.Contains(buildErr.Error(), "单孔") || strings.Contains(buildErr.Error(), "余量")) {
 		st.ValidationErr = buildErr.Error()
 	}
 	st.ReadOnly = v.ReadOnly || (!editable && !v.LabMode)
@@ -3976,6 +3987,14 @@ func (v *View) renderWave1RatioCalculator(tok theme.Tokens, moduleID, title stri
 			nextInputs["group_ids"] = append([]string(nil), st.TargetRef.GroupIDs...)
 		} else {
 			delete(nextInputs, "group_ids")
+		}
+		if len(st.TargetRef.ExplicitWells) > 0 {
+			nextInputs["explicit_wells"] = append([]string(nil), st.TargetRef.ExplicitWells...)
+		} else {
+			delete(nextInputs, "explicit_wells")
+		}
+		if st.TargetRef.OperationID != "" {
+			nextInputs["operation_id"] = st.TargetRef.OperationID
 		}
 		patch := map[string]any{"inputs": nextInputs}
 		if modeOut == "manual" {

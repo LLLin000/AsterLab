@@ -23,6 +23,7 @@ import (
 	"asterlab-mygo-prototype/internal/tools"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/internal/uikit/labsticker"
+	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 	"asterlab-mygo-prototype/internal/updater"
 	"asterlab-mygo-prototype/internal/vault"
 	"asterlab-mygo-prototype/internal/workflow"
@@ -302,6 +303,13 @@ type app struct {
 	shareFileFn         func(string, string) error
 	saveExportFileFn    func(defaultName, title string, data []byte) (string, error)
 	openImportFileFn    func(title string) (string, error)
+
+	// Isolated Wave 1 Step 3 Scientific Run Lifecycle UI state (never writes back into Design)
+	activeRunByDoc   map[string]string
+	reviewRunByDoc   map[string]string
+	runInputSigs     map[string]*ui.Signal[string]
+	runErrByDoc      map[string]string
+	runPlateStates   map[string]*plateui.InteractionState
 }
 
 func (a *app) pool() *kit.SignalPool {

@@ -668,4 +668,22 @@ pinned_wells: [B2, B3, H10, H11, H12]
 	if rRoles["B2"] != "vehicle" || rRoles["H10"] != "blank" {
 		t.Fatalf("pinned roles clobbered by RelayoutExistingPlateWithDiff: %v", rRoles)
 	}
+
+	// Stale Diff guard: if document mutates after preview hash was captured, ApplyStagedPlateLayoutPatch MUST fail!
+	baseHash := SourceSHA256Hex(noSamplesSrc)
+	docFresh, _ := Parse(noSamplesSrc)
+	mutatedSrc, err := docNoS.UpdateModule("grp-1", map[string]any{"title": "Modified After Diff"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	docMutated, err := Parse(mutatedSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyStagedPlateLayoutPatch(docMutated, "plate-1", baseHash, relPatch); err == nil || !strings.Contains(err.Error(), "已过期") {
+		t.Fatalf("expected stale diff error when document changed after preview, got err=%v", err)
+	}
+	if _, err := ApplyStagedPlateLayoutPatch(docFresh, "plate-1", baseHash, relPatch); err != nil {
+		t.Fatalf("expected matching baseHash diff patch to succeed, got %v", err)
+	}
 }

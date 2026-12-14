@@ -25,8 +25,9 @@ import (
 )
 
 type pendingPlateLayoutTx struct {
-	Patch map[string]any
-	Diff  coreasterdoc.LayoutDiffPreview
+	BaseSourceHash string
+	Patch          map[string]any
+	Diff           coreasterdoc.LayoutDiffPreview
 }
 
 type cachedSeedingState struct {
@@ -2206,7 +2207,11 @@ func (v *View) plate(p *Plate) {
 		meta = fmt.Sprintf("%d 区培养皿 · 已排 %d 区", geometry.Rows*geometry.Columns, len(p.WellGroups()))
 	}
 	if v.UnifiedLive {
-		meta = fmt.Sprintf("%d/%d", len(wells), totalWells)
+		if v.MobileCompact {
+			meta = fmt.Sprintf("已排 %d / %d 孔", len(wells), totalWells)
+		} else {
+			meta = fmt.Sprintf("%d/%d", len(wells), totalWells)
+		}
 	}
 	if p.Timepoint != "" {
 		meta += " · " + p.Timepoint
@@ -2415,7 +2420,11 @@ func (v *View) plate(p *Plate) {
 						needsConfirm = true
 					}
 					if needsConfirm && diff != nil {
-						v.pendingPlateDiff[p.ID] = &pendingPlateLayoutTx{Patch: patch, Diff: *diff}
+						baseHash := ""
+						if v.Doc != nil {
+							baseHash = SourceSHA256Hex(v.Doc.Source)
+						}
+						v.pendingPlateDiff[p.ID] = &pendingPlateLayoutTx{BaseSourceHash: baseHash, Patch: patch, Diff: *diff}
 						v.plateSelections[p.ID] = nil
 						v.invalidate()
 						return
@@ -2481,7 +2490,7 @@ func (v *View) plate(p *Plate) {
 					v.plateSelections[p.ID] = ids
 					v.invalidate()
 				},
-				ColorBy: colorBy, FactorKey: factorKey, GroupIndex: idxMap, GroupLabels: lblMap, ExcludedIDs: excludedSet, PinnedIDs: pinnedSet, Zoom: effectiveZoom, State: st,
+				ColorBy: colorBy, FactorKey: factorKey, GroupIndex: idxMap, GroupLabels: lblMap, ExcludedIDs: excludedSet, PinnedIDs: pinnedSet, Zoom: effectiveZoom, CompactEmbedded: v.MobileCompact, State: st,
 				ContextMenu: buildPlateMenu,
 			})
 		})
@@ -2491,8 +2500,15 @@ func (v *View) plate(p *Plate) {
 			if tx := v.pendingPlateDiff[p.ID]; tx != nil {
 				vizui.RenderPlateDiffBanner(tok.Tokens, &tx.Diff, func() {
 					patch := tx.Patch
+					baseHash := tx.BaseSourceHash
 					delete(v.pendingPlateDiff, p.ID)
 					v.plateSelections[p.ID] = nil
+					if v.Doc != nil && baseHash != "" && SourceSHA256Hex(v.Doc.Source) != baseHash {
+						v.PlateSampleError = "文档已变更，原排布预览已过期，请重新预览后确认"
+						v.invalidate()
+						return
+					}
+					v.PlateSampleError = ""
 					v.emitAnyModuleEdit(p.ID, patch)
 				}, func() {
 					delete(v.pendingPlateDiff, p.ID)
@@ -2513,7 +2529,9 @@ func (v *View) plate(p *Plate) {
 						promptTxt = fmt.Sprintf("当前已排 %d 孔；可再次复用实验分组并预览差异：", len(p.WellGroups()))
 						btnLbl = "再次复用分组排布"
 					}
-					ui.Text(promptTxt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					if !v.MobileCompact {
+						ui.Text(promptTxt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					}
 					components.Button(btnLbl, components.ButtonGhost).OnClick(func() {
 						hadExisting := len(p.WellGroups()) > 0
 						patch, diff := distributeDocGroupsIntoPlate(v.Doc, p, geometry)
@@ -2528,7 +2546,11 @@ func (v *View) plate(p *Plate) {
 							if v.pendingPlateDiff == nil {
 								v.pendingPlateDiff = map[string]*pendingPlateLayoutTx{}
 							}
-							v.pendingPlateDiff[p.ID] = &pendingPlateLayoutTx{Patch: patch, Diff: *diff}
+							baseHash := ""
+							if v.Doc != nil {
+								baseHash = SourceSHA256Hex(v.Doc.Source)
+							}
+							v.pendingPlateDiff[p.ID] = &pendingPlateLayoutTx{BaseSourceHash: baseHash, Patch: patch, Diff: *diff}
 							v.plateSelections[p.ID] = nil
 							v.invalidate()
 							return
@@ -2560,7 +2582,7 @@ func (v *View) plate(p *Plate) {
 		_ = dark
 	}
 	renderUnifiedModuleShell(v, plateIcon, p.ID, title, meta, editable, func() {
-		if editable {
+		if editable && !v.MobileCompact {
 			normTopo := normalizePlateTopology(p.Topology)
 			topoSig := ui.NewSignal(normTopo)
 			ui.Watch(topoSig.Get, func(cur, _ string) {
@@ -2634,7 +2656,7 @@ func (v *View) plate(p *Plate) {
 				}
 			})
 		}
-		if editable && v.UnifiedLive && len(layerNames) == 0 && !*newLayerOpen {
+		if editable && !v.MobileCompact && v.UnifiedLive && len(layerNames) == 0 && !*newLayerOpen {
 			hdrLayerBtn := compactIconButton(lucide.Layers(), "新建孔板图层", components.ButtonGhost).OnClick(func() {
 				*newLayerOpen = true
 				newLayerOpenSig.Set(true)

@@ -1,6 +1,8 @@
 package asterdoc
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"sort"
 	"strings"
@@ -717,4 +719,22 @@ func RelayoutExistingPlateWithDiff(doc *Document, p *Plate, dir PlateLayoutDirec
 		"replicates":   replicates,
 	}
 	return patch, &diff, nil
+}
+
+// SourceSHA256Hex returns the canonical SHA-256 hex digest of an AsterML document source string.
+func SourceSHA256Hex(src string) string {
+	sum := sha256.Sum256([]byte(src))
+	return hex.EncodeToString(sum[:])
+}
+
+// ApplyStagedPlateLayoutPatch verifies that doc has not diverged since the LayoutDiffPreview
+// was computed and applies patch to plateID; returns an explicit error on stale previews.
+func ApplyStagedPlateLayoutPatch(doc *Document, plateID, expectedSourceHash string, patch map[string]any) (string, error) {
+	if doc == nil {
+		return "", fmt.Errorf("文档不可用，无法应用排布")
+	}
+	if strings.TrimSpace(expectedSourceHash) != "" && SourceSHA256Hex(doc.Source) != expectedSourceHash {
+		return "", fmt.Errorf("文档已变更，原排布预览已过期，请重新预览后确认")
+	}
+	return doc.UpdateModule(plateID, patch)
 }

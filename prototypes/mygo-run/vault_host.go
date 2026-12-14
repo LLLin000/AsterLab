@@ -1216,6 +1216,10 @@ func (a *app) syncActiveDocCompanionState(relPath, source string, doc *asterdoc.
 		a.shell.CurrentRelatedDocs = nil
 	}
 	a.shell.CurrentDocRelPath = relPath
+	if doc != nil {
+		stepTree := asterdoc.CachedParseStepTree(source, doc, -1)
+		a.shell.SetStatusMeta(fmt.Sprintf("%d 步骤 · %d 模块", len(stepTree.Flat), len(doc.Modules)))
+	}
 	a.shell.CurrentSnapshots = a.vault.ListSnapshots(relPath)
 	if a.vaultIndex != nil {
 		a.shell.CurrentBacklinks = a.vaultIndex.BacklinksFor(relPath)

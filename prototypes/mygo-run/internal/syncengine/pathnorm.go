@@ -22,6 +22,7 @@ const (
 	LocalSyncStateRelPath = ".asterlab/sync-state.json"
 	PreviewsDirRel        = ".asterlab/previews"
 	PlanSnapshotsDirRel   = ".asterlab/plan-snapshots"
+	RunsDirRel            = ".asterlab/runs"
 	OriginalsDirRel       = "assets/originals"
 	PantryLedgerRelPath   = ".asterlab/pantry.jsonl"
 )
@@ -167,6 +168,10 @@ func IsSyncIgnored(rel string) bool {
 	}
 	if strings.HasPrefix(lower, PlanSnapshotsDirRel+"/") || lower == PlanSnapshotsDirRel {
 		// ADR-0003 immutable frozen plan snapshots are intentionally sync-included across devices.
+		return false
+	}
+	if strings.HasPrefix(lower, RunsDirRel+"/") || lower == RunsDirRel {
+		// Isolated ScientificRun JSON ledgers sync alongside frozen plan snapshots.
 		return false
 	}
 	for _, prefix := range []string{

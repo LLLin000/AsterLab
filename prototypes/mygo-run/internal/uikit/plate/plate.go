@@ -125,6 +125,7 @@ type Props struct {
 	State            *InteractionState
 	DilutionFlow     *DilutionOverlay
 	MobileCompact    bool
+	CompactEmbedded  bool
 	FullscreenSheet  bool
 	OnOpenFullscreen func()
 	TouchMode        *TouchMode
@@ -1856,34 +1857,27 @@ func RenderCompactSummaryCard(
 	assignedWells := len(props.Wells)
 	geomLabel := plateGeometryLabel(rows, cols, props.Topology)
 
-	// TODO(mygo 1.0): .Padding(float32(t.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Radius(float32(t.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(t.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(t.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(float32(t.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Column().Style(style.Width(style.Fill), style.Padding(float32(t.Spacing12)), style.Radius(float32(t.PanelRadius)), style.Background(t.Elevated), style.BorderWidth(1), style.BorderColor(t.Border), style.Gap(float32(t.Spacing12))).Children(func() {
-		// TODO(mygo 1.0): .Gap(float32(t.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
-			components.Badge(geomLabel, components.BadgeAccent)
-			// TODO(mygo 1.0): .FontSize(float32(t.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Textf("已排 %d / %d 孔", assignedWells, totalWells).
-				Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted)).
-				ContentTransition(theme.NumericRoll(false))
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if len(selected) > 0 {
-				// TODO(mygo 1.0): .Padding(float32(t.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Radius(float32(t.PillRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Background(t.AccentSoftBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Border(t.BorderSelected) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Row().Style(style.Padding(float32(t.Spacing4)*0.5, float32(t.Spacing8)), style.Radius(float32(t.PillRadius)), style.Background(t.AccentSoftBg), style.BorderWidth(1), style.BorderColor(t.BorderSelected), style.Align(style.Center)).Children(func() {
-					// TODO(mygo 1.0): .FontSize(float32(t.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(t.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Textf("已选 %d 孔", len(selected)).
-						Style(style.FontSize(float32(t.TextMeta)), style.FontWeight(style.Bold), style.FontFeatures("tnum"), style.TextColor(t.Accent), style.SingleLine(true)).ContentTransition(theme.NumericRoll(false))
-				})
-			}
-		})
+	outerAttrs := []style.Attr{style.Width(style.Fill), style.Gap(float32(t.Spacing12))}
+	if !props.CompactEmbedded {
+		outerAttrs = append(outerAttrs, style.Padding(float32(t.Spacing12)), style.Radius(float32(t.PanelRadius)), style.Background(t.Elevated), style.BorderWidth(1), style.BorderColor(t.Border))
+	}
+	ui.Column().Style(outerAttrs...).Children(func() {
+		if !props.CompactEmbedded || len(selected) > 0 {
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
+				if !props.CompactEmbedded {
+					components.Badge(geomLabel, components.BadgeAccent)
+					ui.Textf("已排 %d / %d 孔", assignedWells, totalWells).
+						Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted)).
+						ContentTransition(theme.NumericRoll(false))
+				}
+				if len(selected) > 0 {
+					ui.Row().Style(style.Padding(float32(t.Spacing4)*0.5, float32(t.Spacing8)), style.Radius(float32(t.PillRadius)), style.Background(t.AccentSoftBg), style.BorderWidth(1), style.BorderColor(t.BorderSelected), style.Align(style.Center)).Children(func() {
+						ui.Textf("已选 %d 孔", len(selected)).
+							Style(style.FontSize(float32(t.TextMeta)), style.FontWeight(style.Bold), style.FontFeatures("tnum"), style.TextColor(t.Accent), style.SingleLine(true)).ContentTransition(theme.NumericRoll(false))
+					})
+				}
+			})
+		}
 
 		// Real compact 2D spatial plate preview shared with AsterCore/vizui
 		dark := c.Theme() != nil && c.Theme().Dark

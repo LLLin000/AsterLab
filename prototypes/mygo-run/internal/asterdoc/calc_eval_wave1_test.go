@@ -3,6 +3,8 @@ package asterdoc
 import (
 	"strings"
 	"testing"
+
+	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 )
 
 func TestEvalCalculator_ExplicitMultiPlateBindingAndStrictValidation(t *testing.T) {
@@ -231,5 +233,67 @@ groups: {}
 	})
 	if resFloatSq.Err == nil || !strings.Contains(resFloatSq.Err.Error(), "非负整数") {
 		t.Fatalf("expected explicit error for non-integer square_counts 75.4, got %v", resFloatSq.Err)
+	}
+
+	// 8. Operations registry, unknown OperationID rejection, invalid numeric inputs, and explicit_wells resolution
+	srcOps := twoPlateSrc + "\n```asterlab\nkind: calculator\nid: op-seed-1\nschema: 1\nmode: seeding\nplate_ref: plate-a\ninputs:\n  operation_id: seed-plate-a\n  source_mode: bound\n  target_scope: cell_seeded_wells\n```\n"
+	docOps, err := Parse(srcOps)
+	if err != nil {
+		t.Fatalf("Parse docOps: %v", err)
+	}
+	opCtx := BuildDocPlateOperationContext(docOps)
+	if _, ok := opCtx.Operations["seed-plate-a"]; !ok {
+		t.Fatalf("expected BuildDocPlateOperationContext to register seed-plate-a, got %+v", opCtx.Operations)
+	}
+	if _, err := coreasterdoc.ResolveOperationTargetInContext(opCtx, coreasterdoc.OperationTargetRef{
+		ContainerID: "plate-a",
+		OperationID: "missing-op-id",
+		Scope:       coreasterdoc.ScopeCellSeededWells,
+	}); err == nil {
+		t.Fatalf("expected unknown OperationID error")
+	}
+	resUnknownOp := EvalCalculator(docOps, map[string]any{
+		"kind":         "calculator",
+		"mode":         "ratio_dilution",
+		"plate_ref":    "plate-a",
+		"operation_id": "nonexistent-op",
+		"inputs": map[string]any{
+			"source_mode":  "bound",
+			"target_scope": "all_occupied_wells",
+			"ratio_denom":  10,
+		},
+	})
+	if resUnknownOp.Err == nil {
+		t.Fatalf("expected EvalCalculator to reject nonexistent operation_id")
+	}
+	resBadRatio := EvalCalculator(docOps, map[string]any{
+		"kind":      "calculator",
+		"mode":      "ratio_dilution",
+		"plate_ref": "plate-a",
+		"inputs": map[string]any{
+			"source_mode":          "bound",
+			"target_scope":         "all_occupied_wells",
+			"ratio_denom":          0.5,
+			"volume_per_target_ul": 100,
+		},
+	})
+	if resBadRatio.Err == nil || !strings.Contains(resBadRatio.Err.Error(), "稀释比例") {
+		t.Fatalf("expected ratio_denom<=1 error instead of silent fallback, got %v", resBadRatio.Err)
+	}
+	resExplicit := EvalCalculator(docOps, map[string]any{
+		"kind":      "calculator",
+		"mode":      "ratio_dilution",
+		"plate_ref": "plate-a",
+		"inputs": map[string]any{
+			"source_mode":          "bound",
+			"target_scope":         "explicit_selection",
+			"explicit_wells":       []any{"B2", "B3"},
+			"ratio_denom":          10,
+			"volume_per_target_ul": 100,
+			"overage_pct":          10,
+		},
+	})
+	if resExplicit.Err != nil || !strings.Contains(resExplicit.Summary, "2 孔") {
+		t.Fatalf("expected explicit_wells=[B2,B3] to resolve 2 wells, got err=%v summary=%q", resExplicit.Err, resExplicit.Summary)
 	}
 }

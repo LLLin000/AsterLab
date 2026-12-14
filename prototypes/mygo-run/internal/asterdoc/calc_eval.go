@@ -907,19 +907,75 @@ func calcInputsMap(data map[string]any) map[string]any {
 	return data
 }
 
-// BuildDocPlateOperationContext builds the authoritative container registry for
-// ResolveOperationTargetInContext across all plates in doc.
+// BuildDocPlateOperationContext builds the authoritative container and operation registries
+// for ResolveOperationTargetInContext across all plates and container-bound operations in doc.
 func BuildDocPlateOperationContext(doc *Document) coreasterdoc.PlateOperationContext {
 	ctx := coreasterdoc.PlateOperationContext{
 		Containers: map[string][]coreasterdoc.PlateWellState{},
+		Operations: map[string]coreasterdoc.PlateOperationDef{},
 	}
 	if doc == nil {
 		return ctx
 	}
+	platesByID := map[string]*Plate{}
 	flat, _ := flattenModules(doc.Modules)
 	for _, m := range flat {
 		if m.Kind == "plate" && m.Plate != nil {
+			platesByID[m.ID] = m.Plate
 			ctx.Containers[m.ID] = PlateToCoreWellStates(m.Plate)
+		}
+	}
+	for _, m := range flat {
+		if m.Kind == "plate" || m.Kind == "group_table" {
+			continue
+		}
+		inMap := calcInputsMap(m.Data)
+		plateID := firstNonEmpty(
+			textValue(m.Data, "plate_ref"),
+			textValue(m.Data, "container_ref"),
+			textValue(inMap, "plate_ref"),
+			textValue(inMap, "container_ref"),
+		)
+		opID := firstNonEmpty(textValue(m.Data, "operation_id"), textValue(inMap, "operation_id"))
+		mode := strings.ToLower(strings.TrimSpace(textValue(m.Data, "mode")))
+		isCalcOp := m.Kind == "calculator" && (mode == "seeding" || mode == "ratio_dilution" || mode == "group_mastermix" || mode == "dilution_ladder" || mode == "cell_seeding")
+		if plateID == "" && opID == "" && !isCalcOp {
+			continue
+		}
+		defScope := coreasterdoc.OperationTargetScope(firstNonEmpty(textValue(inMap, "target_scope"), textValue(m.Data, "target_scope")))
+		if defScope == "" {
+			if mode == "seeding" || mode == "cell_seeding" {
+				defScope = coreasterdoc.ScopeCellSeededWells
+			} else {
+				defScope = coreasterdoc.ScopeAllOccupiedWells
+			}
+		}
+		groupIDs := calcStringSlice(inMap["group_ids"])
+		if len(groupIDs) == 0 {
+			groupIDs = calcStringSlice(m.Data["group_ids"])
+		}
+		var excluded []string
+		if p := platesByID[plateID]; p != nil && len(p.ExcludedWells) > 0 {
+			excluded = append([]string(nil), p.ExcludedWells...)
+		}
+		regID := firstNonEmpty(opID, m.ID)
+		if regID == "" {
+			continue
+		}
+		def := coreasterdoc.PlateOperationDef{
+			OperationID:   regID,
+			ContainerID:   plateID,
+			DefaultScope:  defScope,
+			GroupIDs:      groupIDs,
+			ExcludedWells: excluded,
+		}
+		ctx.Operations[regID] = def
+		if m.ID != "" && m.ID != regID {
+			if _, exists := ctx.Operations[m.ID]; !exists {
+				modDef := def
+				modDef.OperationID = m.ID
+				ctx.Operations[m.ID] = modDef
+			}
 		}
 	}
 	return ctx
@@ -1035,6 +1091,24 @@ func numOrDefault(raw any, def float64) float64 {
 	return def
 }
 
+func optionalStrictFloat(m map[string]any, key string, def float64, minExclusive bool, minVal float64, errMsg string) (float64, error) {
+	raw, exists := m[key]
+	if !exists || raw == nil {
+		return def, nil
+	}
+	if s, ok := raw.(string); ok && strings.TrimSpace(s) == "" {
+		return def, nil
+	}
+	v, ok := numericValue(raw)
+	if !ok || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, fmt.Errorf("%s", errMsg)
+	}
+	if (minExclusive && v <= minVal) || (!minExclusive && v < minVal) {
+		return 0, fmt.Errorf("%s", errMsg)
+	}
+	return v, nil
+}
+
 func buildWave1CellSeedingInputs(doc *Document, data map[string]any, actuals *CalcActualContext) (wave1SeedingInputs, error) {
 	inMap := calcInputsMap(data)
 	sqCounts, err := strictIntSliceFromAny(inMap["square_counts"], "活细胞计数")
@@ -1045,13 +1119,21 @@ func buildWave1CellSeedingInputs(doc *Document, data map[string]any, actuals *Ca
 	if err != nil {
 		return wave1SeedingInputs{}, err
 	}
-	dil := 1.0
-	if rawDil, exists := inMap["dilution_factor"]; exists && rawDil != nil {
-		v, ok := numericValue(rawDil)
-		if !ok || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
-			return wave1SeedingInputs{}, fmt.Errorf("稀释倍数必须大于 0")
-		}
-		dil = v
+	dil, err := optionalStrictFloat(inMap, "dilution_factor", 1.0, true, 0, "稀释倍数必须大于 0")
+	if err != nil {
+		return wave1SeedingInputs{}, err
+	}
+	targetCells, err := optionalStrictFloat(inMap, "target_cells_per_well", 5000, true, 0, "每孔目标细胞数必须大于 0")
+	if err != nil {
+		return wave1SeedingInputs{}, err
+	}
+	volPerWell, err := optionalStrictFloat(inMap, "volume_per_well_ul", 100, true, 0, "单孔接种体积必须大于 0")
+	if err != nil {
+		return wave1SeedingInputs{}, err
+	}
+	overagePct, err := optionalStrictFloat(inMap, "overage_pct", 10, false, 0, "配制余量百分比不能为负")
+	if err != nil {
+		return wave1SeedingInputs{}, err
 	}
 	countIn := corescimath.CellCountInput{
 		SquareCounts:        sqCounts,
@@ -1077,10 +1159,10 @@ func buildWave1CellSeedingInputs(doc *Document, data map[string]any, actuals *Ca
 		return wave1SeedingInputs{Count: countIn}, targetErr
 	}
 	seedIn := corescimath.CellSeedingInput{
-		TargetCellsPerWell:     numOrDefault(inMap["target_cells_per_well"], 5000),
-		VolumePerWellUL:        numOrDefault(inMap["volume_per_well_ul"], 100),
+		TargetCellsPerWell:     targetCells,
+		VolumePerWellUL:        volPerWell,
 		TargetWellCount:        targetCount,
-		OveragePct:             numOrDefault(inMap["overage_pct"], 10),
+		OveragePct:             overagePct,
 		ActualStockCellsPerML:  actualStock,
 		AvailableStockVolumeUL: availVol,
 		MinPipetteWarnUL:       numOrDefault(inMap["min_pipette_warn_ul"], 0),
@@ -1090,15 +1172,27 @@ func buildWave1CellSeedingInputs(doc *Document, data map[string]any, actuals *Ca
 
 func buildWave1RatioInput(doc *Document, data map[string]any) (corescimath.RatioDilutionInput, error) {
 	inMap := calcInputsMap(data)
+	ratioDenom, err := optionalStrictFloat(inMap, "ratio_denom", 10, true, 1, "稀释比例分母必须大于 1")
+	if err != nil {
+		return corescimath.RatioDilutionInput{}, err
+	}
+	volPerTarget, err := optionalStrictFloat(inMap, "volume_per_target_ul", 100, true, 0, "单孔配液用量必须大于 0")
+	if err != nil {
+		return corescimath.RatioDilutionInput{}, err
+	}
+	overagePct, err := optionalStrictFloat(inMap, "overage_pct", 10, false, 0, "配制余量百分比不能为负")
+	if err != nil {
+		return corescimath.RatioDilutionInput{}, err
+	}
 	targetCount, _, _, targetErr := resolveCalcTargetStrict(doc, data, coreasterdoc.ScopeAllOccupiedWells)
 	if targetErr != nil {
 		return corescimath.RatioDilutionInput{}, targetErr
 	}
 	return corescimath.RatioDilutionInput{
-		RatioDenom:        numOrDefault(inMap["ratio_denom"], 10),
-		VolumePerTargetUL: numOrDefault(inMap["volume_per_target_ul"], 100),
+		RatioDenom:        ratioDenom,
+		VolumePerTargetUL: volPerTarget,
 		TargetCount:       targetCount,
-		OveragePct:        numOrDefault(inMap["overage_pct"], 10),
+		OveragePct:        overagePct,
 		Mode:              "simple_dilution",
 		MinPipetteWarnUL:  numOrDefault(inMap["min_pipette_warn_ul"], 0),
 	}, nil

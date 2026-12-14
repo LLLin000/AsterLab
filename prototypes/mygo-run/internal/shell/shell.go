@@ -398,6 +398,7 @@ type Shell struct {
 	// Status Bar & Companion Diagnostics / Search fed by host
 	StatusSaveLabel        string
 	StatusMetaLabel        string
+	statusMetaSig          *ui.Signal[string]
 	StatusWarnLabel        string
 	AppVersion             string
 	BuildCommit            string
@@ -1120,7 +1121,13 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 		if warnLbl != "" {
 			ui.Text("· "+warnLbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Warning), style.SingleLine(true))
 		}
-		if metaLbl != "" {
+		if isFileTab {
+			metaSig := s.StatusMetaSignal()
+			if metaSig.Peek() == "" && s.StatusMetaLabel != "" {
+				metaSig.Set(s.StatusMetaLabel)
+			}
+			ui.Text(func() string { return metaSig.Get() }).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+		} else if metaLbl != "" {
 			ui.Text(metaLbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 		}
 		if isFileTab && s.CurrentDocRelPath != "" {
@@ -2206,4 +2213,24 @@ func (s *Shell) shellMenuButton(button ui.Element, build func(m *shellMenu)) {
 			panel.Focus()
 		}
 	})
+}
+
+// StatusMetaSignal returns the reactive signal backing the desktop bottom status bar metadata label.
+func (s *Shell) StatusMetaSignal() *ui.Signal[string] {
+	if s.statusMetaSig == nil {
+		s.statusMetaSig = ui.NewSignal(s.StatusMetaLabel)
+	}
+	return s.statusMetaSig
+}
+
+// SetStatusMeta updates both StatusMetaLabel and its reactive desktop status bar signal.
+func (s *Shell) SetStatusMeta(label string) {
+	if s == nil {
+		return
+	}
+	s.StatusMetaLabel = label
+	sig := s.StatusMetaSignal()
+	if sig.Peek() != label {
+		sig.Set(label)
+	}
 }

@@ -402,7 +402,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		}
 		if ld.Parsed != nil {
 			stepTree := asterdoc.CachedParseStepTree(ld.Source, ld.Parsed, -1)
-			a.shell.StatusMetaLabel = fmt.Sprintf("%d 步骤 · %d 模块", len(stepTree.Flat), len(ld.Parsed.Modules))
+			a.shell.SetStatusMeta(fmt.Sprintf("%d 步骤 · %d 模块", len(stepTree.Flat), len(ld.Parsed.Modules)))
 		}
 	}
 
@@ -1663,8 +1663,19 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 						}
 						renderPropsFields()
 
-						// Render the single-source document body & step modules
-						v.Render()
+						if tab.Mode == shell.ModeLab {
+							runs := a.loadRunsForDesign(tab.FilePath)
+							activeRun := a.activeRunForDesign(tab.FilePath)
+							a.renderModeLabRunStrip(tab.FilePath, ld.Source, runs, activeRun)
+							if activeRun != nil {
+								a.renderScientificRunConsole(tab.FilePath, ld.Source, activeRun, setTabMode)
+							} else {
+								v.Render()
+							}
+						} else {
+							// Render the single-source document body & step modules
+							v.Render()
+						}
 
 						// Deterministic Pure-Go Scientific Analysis Projection (CCK-8 / RT-qPCR ΔΔCq / Descriptive)
 						if summaries := a.cachedDocumentAnalysis(tab.FilePath, ld.Source, doc); len(summaries) > 0 {
@@ -5458,6 +5469,7 @@ func (a *app) renderPlanVsActualReviewView(
 	}
 	rev := asterdoc.BuildPlanVsActualReview(ld.Parsed, pinnedPlanDoc, fm.PlanSnapshot, now)
 	actualProj := rev.ActualProj
+	runs := a.loadRunsForDesign(tab.FilePath)
 
 	ui.ScrollView().Key("review-scroll:"+tab.ID).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center)).Children(func() {
@@ -5467,13 +5479,17 @@ func (a *app) renderPlanVsActualReviewView(
 					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
 						ui.Text(docTitle).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 						meta := "计划 vs 实际回顾"
-						switch rev.SnapshotState {
-						case asterdoc.PlanSnapshotLocked:
-							meta += " · 原计划快照已锁定"
-						case asterdoc.PlanSnapshotMissing:
-							meta += " · 原计划快照缺失（无法对照初始计划）"
-						default:
-							meta += " · 尚未触发执行冻结（原计划不可用）"
+						if len(runs) > 0 {
+							meta += fmt.Sprintf(" · %d 次独立执行 Run", len(runs))
+						} else {
+							switch rev.SnapshotState {
+							case asterdoc.PlanSnapshotLocked:
+								meta += " · 原计划快照已锁定"
+							case asterdoc.PlanSnapshotMissing:
+								meta += " · 原计划快照缺失（无法对照初始计划）"
+							default:
+								meta += " · 尚未触发执行冻结（原计划不可用）"
+							}
 						}
 						ui.Text(meta).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 					})
@@ -5511,10 +5527,13 @@ func (a *app) renderPlanVsActualReviewView(
 					})
 				})
 
-				if rev.SnapshotState == asterdoc.PlanSnapshotMissing {
-					kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerWarning,
-						"原计划快照缺失或损坏，以下仅展示当前方案与实际执行记录，不能替代初始计划对照。", "", nil)
-				}
+				if len(runs) > 0 {
+					a.renderScientificRunReviewPanel(tab.FilePath, docTitle, ld.Source, runs)
+				} else {
+					if rev.SnapshotState == asterdoc.PlanSnapshotMissing {
+						kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerWarning,
+							"原计划快照缺失或损坏，以下仅展示当前方案与实际执行记录，不能替代初始计划对照。", "", nil)
+					}
 
 				// 2. Summary Strip (strictly separates Original Planned Start vs Current Planned Start vs Actual)
 				doneSteps := 0
@@ -5628,19 +5647,20 @@ func (a *app) renderPlanVsActualReviewView(
 					})
 				}
 
-				// 4. Recorded Data Table Readouts Summary (if present)
-				if ld.Parsed != nil {
-					for _, m := range ld.Parsed.Modules {
-						if m.Kind != "data_table" {
-							continue
+					// 4. Recorded Data Table Readouts Summary (if present)
+					if ld.Parsed != nil {
+						for _, m := range ld.Parsed.Modules {
+							if m.Kind != "data_table" {
+								continue
+							}
+							rows, _ := m.Data["rows"].([]any)
+							title := firstNonEmpty(fmt.Sprint(m.Data["title"]), m.ID)
+							ui.Row().Key("rev-dt:"+m.ID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center)).Children(func() {
+								ui.Text("实测数据表 · "+title).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+								ui.Spacer()
+								ui.Textf("%d 条读数", len(rows)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+							})
 						}
-						rows, _ := m.Data["rows"].([]any)
-						title := firstNonEmpty(fmt.Sprint(m.Data["title"]), m.ID)
-						ui.Row().Key("rev-dt:"+m.ID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center)).Children(func() {
-							ui.Text("实测数据表 · "+title).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-							ui.Spacer()
-							ui.Textf("%d 条读数", len(rows)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
-						})
 					}
 				}
 			})

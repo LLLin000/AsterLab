@@ -550,7 +550,7 @@ func (s *Shell) ResetWorkspaceForVault() {
 	s.drawerExpandAllSugs = false
 	s.CurrentSnapshots = nil
 	s.StatusSaveLabel = ""
-	s.StatusMetaLabel = ""
+	s.SetStatusMeta("")
 	s.StatusWarnLabel = ""
 	s.DayPopoverOpen = false
 	s.PaletteOpen = false
