@@ -1831,6 +1831,9 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 				return
 			}
 
+			stateFilterDraft := v.ensureWidgetDraft("dt:"+moduleID+":state_filter", "all")
+			v.renderDataTableStateFilterPills(tok, moduleID)
+
 			// Column headers (whisper hairline band + Popover for column config)
 			ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Text.Alpha(0.03)), style.Gap(float32(tok.Spacing8))).Children(func() {
 				for cIdx, cm := range cols {
@@ -1973,6 +1976,10 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 				if rIdx < len(authoredRows) {
 					pre = authoredRows[rIdx]
 				}
+				rowQual := v.dataTableRowQualifier(moduleID, rIdx, pre, cols)
+				if len(authoredRows) > 0 && !dtRowMatchesFilter(rowQual.Category, *stateFilterDraft) {
+					continue
+				}
 				rowVars := map[string]float64{}
 				for _, cm := range cols {
 					ck := textValue(cm, "key")
@@ -2081,6 +2088,13 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 								ui.Text(firstNonEmpty(*buf, "—")).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
 							}
 						rangeCheck:
+							if q, qOK := classifyDataTableToken(strings.TrimSpace(initStr)); qOK && q.Category != "ok" {
+								bv := components.BadgeNeutral
+								if q.Category == "abnormal" {
+									bv = components.BadgeWarning
+								}
+								components.Badge(q.Label, bv)
+							}
 							if vkind == "number" && strings.TrimSpace(*buf) != "" {
 								if numVal, err := strconv.ParseFloat(strings.TrimSpace(*buf), 64); err == nil {
 									if (hasMin && numVal < minV) || (hasMax && numVal > maxV) {
@@ -2089,6 +2103,25 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 								}
 							}
 						})
+					}
+					if rowQual.Category != "ok" {
+						hasCellToken := false
+						for _, cm := range cols {
+							ck := textValue(cm, "key")
+							if pre != nil && pre[ck] != nil {
+								if q, ok := classifyDataTableToken(formatAnyValue(pre[ck])); ok && q.Category != "ok" {
+									hasCellToken = true
+									break
+								}
+							}
+						}
+						if !hasCellToken {
+							bv := components.BadgeNeutral
+							if rowQual.Category == "abnormal" {
+								bv = components.BadgeWarning
+							}
+							components.Badge(rowQual.Label, bv)
+						}
 					}
 				})
 				if !v.ReadOnly {
@@ -2176,6 +2209,104 @@ func (v *View) flushTableCellsToSource(moduleID string, cols, authoredRows []map
 	v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
 }
 
+type dtQualifier struct {
+	Key      string
+	Label    string
+	Category string
+}
+
+func classifyDataTableToken(s string) (dtQualifier, bool) {
+	t := strings.ToLower(strings.TrimSpace(s))
+	switch t {
+	case "below_lod", "\u003clod":
+		return dtQualifier{Key: "below_lod", Label: "\u003cLOD", Category: "missing"}, true
+	case "no_amplification", "未扩增":
+		return dtQualifier{Key: "no_amplification", Label: "未扩增", Category: "missing"}, true
+	case "above_uloq", ">uloq":
+		return dtQualifier{Key: "above_uloq", Label: ">ULOQ", Category: "abnormal"}, true
+	case "overflow", "溢出":
+		return dtQualifier{Key: "overflow", Label: "溢出", Category: "abnormal"}, true
+	case "missing", "not_detected", "未检出", "缺失":
+		return dtQualifier{Key: "missing", Label: "缺失", Category: "missing"}, true
+	case "excluded", "invalid", "已排除", "排除", "qc剔除":
+		return dtQualifier{Key: "excluded", Label: "已排除", Category: "abnormal"}, true
+	case "ok", "normal", "正常":
+		return dtQualifier{Key: "ok", Label: "正常", Category: "ok"}, true
+	}
+	return dtQualifier{}, false
+}
+func dtCategoryRank(c string) int {
+	if c == "abnormal" {
+		return 3
+	}
+	if c == "missing" {
+		return 2
+	}
+	return 1
+}
+func (v *View) dataTableRowQualifier(moduleID string, rIdx int, pre map[string]any, cols []map[string]any) dtQualifier {
+	best := dtQualifier{Key: "ok", Label: "正常", Category: "ok"}
+	consider := func(s string) {
+		if q, ok := classifyDataTableToken(s); ok && dtCategoryRank(q.Category) > dtCategoryRank(best.Category) {
+			best = q
+		}
+	}
+	if pre == nil {
+		if v != nil && v.TableQualifiers != nil {
+			if m := v.TableQualifiers[moduleID]; m != nil {
+				consider(m[moduleID+":"+strconv.Itoa(rIdx)])
+			}
+		}
+		if best.Category == "ok" {
+			return dtQualifier{Key: "missing", Label: "缺失", Category: "missing"}
+		}
+		return best
+	}
+	for _, f := range []string{"status", "qualifier", "state", "missing_reason", "sample_status"} {
+		consider(textValue(pre, f))
+	}
+	for _, cm := range cols {
+		ckey := textValue(cm, "key")
+		if pre[ckey] != nil {
+			consider(formatAnyValue(pre[ckey]))
+		}
+	}
+	if v != nil {
+		sampleID := firstNonEmpty(v.dataTableCellVal(moduleID, rIdx, "sample_id", pre), fmt.Sprintf("row-%d", rIdx+1))
+		if v.SampleStatuses != nil {
+			consider(v.SampleStatuses[sampleID])
+		}
+		if v.TableQualifiers != nil {
+			if m := v.TableQualifiers[moduleID]; m != nil {
+				consider(m[moduleID+":"+strconv.Itoa(rIdx)])
+				consider(m["dt_qual:"+moduleID+":"+strconv.Itoa(rIdx)])
+			}
+		}
+	}
+	return best
+}
+func dtRowMatchesFilter(category, filter string) bool {
+	if filter == "" || filter == "all" {
+		return true
+	}
+	return category == filter
+}
+func (v *View) renderDataTableStateFilterPills(tok theme.Tokens, moduleID string) {
+	stateFilter := v.ensureWidgetDraft("dt:"+moduleID+":state_filter", "all")
+	ui.Row().Key("dt-state-filter:"+moduleID).Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+		for _, opt := range []struct{ Key, Label string }{{"all", "全部"}, {"ok", "正常"}, {"missing", "缺失·\u003cLOD"}, {"abnormal", "异常·排除"}} {
+			opt := opt
+			variant := components.ButtonGhost
+			if *stateFilter == opt.Key {
+				variant = components.ButtonSecondary
+			}
+			components.Button(opt.Label, variant).OnClick(func() {
+				*stateFilter = opt.Key
+				v.invalidate()
+			})
+		}
+	})
+}
 func (v *View) renderDataTable(data map[string]any) {
 	c := ui.Current()
 	t := c.Theme()
@@ -2371,6 +2502,9 @@ func (v *View) renderDataTable(data map[string]any) {
 				}
 			}
 
+			stateFilterDraft := v.ensureWidgetDraft("dt:"+moduleID+":state_filter", "all")
+			_ = stateFilterDraft
+			v.renderDataTableStateFilterPills(tok, moduleID)
 			if hasGeom && *layoutDraft == "matrix" && *valColDraft != "" {
 				v.renderDataTableMatrix(tok, dark, moduleID, pl, geom, cols, authoredRows, *valColDraft, interactiveRun)
 				if editableDesign {
@@ -2456,6 +2590,9 @@ func (v *View) renderDataTable(data map[string]any) {
 					}
 				}
 				sampleID := firstNonEmpty(v.dataTableCellVal(moduleID, rIdx, "sample_id", pre), fmt.Sprintf("row-%d", rIdx+1))
+				if !dtRowMatchesFilter(v.dataTableRowQualifier(moduleID, rIdx, pre, cols).Category, *stateFilterDraft) {
+					continue
+				}
 
 				ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					for _, cm := range cols {
@@ -2584,6 +2721,13 @@ func (v *View) renderDataTable(data map[string]any) {
 							} else {
 								ui.Text(firstNonEmpty(*buf, "—")).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
 							}
+							if qBadge, qOK := classifyDataTableToken(*buf); qOK && qBadge.Category != "ok" {
+								if qBadge.Key == "no_amplification" || qBadge.Key == "missing" {
+									components.Badge(qBadge.Label, components.BadgeNeutral)
+								} else {
+									components.Badge(qBadge.Label, components.BadgeWarning)
+								}
+							}
 							if vkind == "number" && strings.TrimSpace(*buf) != "" {
 								if numVal, err := strconv.ParseFloat(strings.TrimSpace(*buf), 64); err == nil {
 									if (hasMin && numVal < minV) || (hasMax && numVal > maxV) {
@@ -2682,6 +2826,8 @@ func (v *View) renderMobileDataTableCards(
 	interactiveRun bool,
 ) {
 	c := ui.Current()
+	stateFilterDraft := v.ensureWidgetDraft("dt:"+moduleID+":state_filter", "all")
+	_ = stateFilterDraft
 	t := c.Theme()
 	ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
 		for rIdx := 0; rIdx < rowCount; rIdx++ {
@@ -2702,6 +2848,9 @@ func (v *View) renderMobileDataTableCards(
 				}
 			}
 			sampleID := firstNonEmpty(v.dataTableCellVal(moduleID, rIdx, "sample_id", pre), fmt.Sprintf("row-%d", rIdx+1))
+			if !dtRowMatchesFilter(v.dataTableRowQualifier(moduleID, rIdx, pre, cols).Category, *stateFilterDraft) {
+				continue
+			}
 
 			ui.Column().Key(fmt.Sprintf("mb-dt-card:%s:%d", moduleID, rIdx)).Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(t.Space(2))).Children(func() {
 				focusedCellSig := freshFocusSignal(v)
@@ -2767,6 +2916,13 @@ func (v *View) renderMobileDataTableCards(
 								v.setTableCell(moduleID, cellKey, *buf)
 							} else {
 								ui.Text(firstNonEmpty(*buf, "—")).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
+							}
+							if qBadge, qOK := classifyDataTableToken(*buf); qOK && qBadge.Category != "ok" {
+								if qBadge.Key == "no_amplification" || qBadge.Key == "missing" {
+									components.Badge(qBadge.Label, components.BadgeNeutral)
+								} else {
+									components.Badge(qBadge.Label, components.BadgeWarning)
+								}
 							}
 							if vkind == "number" && strings.TrimSpace(*buf) != "" {
 								if numVal, err := strconv.ParseFloat(strings.TrimSpace(*buf), 64); err == nil {
@@ -3536,7 +3692,7 @@ func (v *View) buildDataTableSubmission(moduleID, schemaID, endpoint string, col
 		"value_kind":     "table",
 		"unit":           map[string]any{"required": false},
 		"missing": map[string]any{
-			"allowed":      []string{"not_detected", "below_lod", "above_uloq", "invalid", "other"},
+			"allowed":      []string{"not_detected", "below_lod", "above_uloq", "no_amplification", "invalid", "other"},
 			"null_allowed": true,
 		},
 		"source": map[string]any{"raw": true, "derived": false},

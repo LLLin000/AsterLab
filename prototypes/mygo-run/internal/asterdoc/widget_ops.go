@@ -7,17 +7,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo"
 	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
-	"github.com/LLLin000/AsterUI/components"
-	"github.com/LLLin000/AsterUI/icons/lucide"
 
+	"asterlab-mygo-prototype/internal/theme"
+	coreanalysis "github.com/LLLin000/AsterCore/analysis"
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 	corescimath "github.com/LLLin000/AsterCore/scimath"
 	"github.com/LLLin000/AsterCore/vizui"
-	"asterlab-mygo-prototype/internal/theme"
 )
 
 // TimerRuntimeState passes live timer execution status from RunWorkspace into asterdoc.View.
@@ -467,7 +468,19 @@ func (v *View) renderCalculator(data map[string]any) {
 	title := firstNonEmpty(textValue(data, "title"), "科学计算器")
 	mode := textValue(data, "mode")
 	editableDesign := v.Mode == ModeDesign && !v.ReadOnly && v.Can(PermDocumentEdit)
-
+	if mode == "standard_curve" || mode == "dose_response" || (mode == "serial_dilution" && wave2SerialHasTopConc(data)) {
+		moduleCardFrame(v, lucide.Calculator(), title, calcModeLabel(mode), nil, func() {
+			switch mode {
+			case "serial_dilution":
+				v.renderWave2SerialDilutionCalculator(tok, moduleID, title, data)
+			case "standard_curve":
+				v.renderWave2StandardCurveCalculator(tok, moduleID, title, data)
+			case "dose_response":
+				v.renderWave2DoseResponseCalculator(tok, moduleID, title, data)
+			}
+		})
+		return
+	}
 	if v.UnifiedLive {
 		v.renderUnifiedCalculator(tok, moduleID, title, mode, data, editableDesign)
 		return
@@ -1804,6 +1817,171 @@ func (v *View) renderCalcTextInput(moduleID, field, label, initVal string, width
 	})
 }
 
+func wave2SerialHasTopConc(data map[string]any) bool {
+	inMap, _ := data["inputs"].(map[string]any)
+	if inMap == nil {
+		return false
+	}
+	_, ok := inMap["top_conc"]
+	return ok
+}
+func wave2SerialSig(inMap map[string]any) string {
+	return fmt.Sprintf("%v|%v|%v|%v|%v|%v|%s", inMap["top_conc"], inMap["dilution_factor"], inMap["steps_count"], inMap["step_volume_ul"], inMap["dead_volume_ul"], inMap["include_zero"], textValue(inMap, "conc_unit"))
+}
+func (v *View) renderWave2SerialDilutionCalculator(tok theme.Tokens, moduleID, title string, data map[string]any) {
+	inMap := calcInputsMap(data)
+	topConc := numOrDefault(inMap["top_conc"], 100)
+	factor := numOrDefault(inMap["dilution_factor"], 2)
+	stepsVal := numOrDefault(inMap["steps_count"], 6)
+	if _, has := inMap["steps_count"]; !has {
+		stepsVal = numOrDefault(inMap["step_count"], stepsVal)
+	}
+	vol := numOrDefault(inMap["step_volume_ul"], 200)
+	dead := numOrDefault(inMap["dead_volume_ul"], 0)
+	unit := firstNonEmpty(textValue(inMap, "conc_unit"), "µM")
+	incZero := boolValue(inMap, "include_zero")
+	sdCheck := corescimath.ComputeSerialDilution(corescimath.SerialDilutionInput{TopConc: topConc, ConcUnit: unit, DilutionFactor: factor, Steps: int(stepsVal), IncludeZero: incZero, TargetStepVolumeUL: vol, DeadVolumeUL: dead, Replicates: 1})
+	if v.vizSerialStates == nil {
+		v.vizSerialStates = map[string]*vizui.SerialDilutionBlockState{}
+		v.vizSerialSigs = map[string]string{}
+	}
+	sig := wave2SerialSig(inMap)
+	st := v.vizSerialStates[moduleID]
+	if st == nil || v.vizSerialSigs[moduleID] != sig {
+		st = vizui.NewSerialDilutionBlockState(title, topConc, factor, int(stepsVal), vol)
+		st.ConcUnit = unit
+		st.DeadVolumeUL = dead
+		st.IncludeZero = incZero
+		st.Recompute()
+		v.vizSerialStates[moduleID] = st
+		v.vizSerialSigs[moduleID] = sig
+	}
+	if !sdCheck.Valid {
+		st.ValidationErr = sdCheck.ErrorMsg
+	}
+	st.Title = title
+	st.ReadOnly = v.ReadOnly
+	st.OnChange = func() {
+		nextInputs := cloneStringAnyMap(inMap)
+		nextInputs["top_conc"] = st.TopConc
+		nextInputs["conc_unit"] = st.ConcUnit
+		nextInputs["dilution_factor"] = st.DilutionFactor
+		nextInputs["steps_count"] = st.StepCount
+		nextInputs["step_volume_ul"] = st.StepVolumeUL
+		nextInputs["dead_volume_ul"] = st.DeadVolumeUL
+		nextInputs["include_zero"] = st.IncludeZero
+		v.vizSerialSigs[moduleID] = wave2SerialSig(nextInputs)
+		v.emitAnyModuleEdit(moduleID, map[string]any{"inputs": nextInputs})
+	}
+	vizui.RenderSerialDilutionBlock(tok.Tokens, st, isMobileAsterdocViewport(v))
+}
+func (v *View) renderWave2StandardCurveCalculator(tok theme.Tokens, moduleID, title string, data map[string]any) {
+	inMap := calcInputsMap(data)
+	model := normalizeStdModel(firstNonEmpty(textValue(inMap, "model"), "ols"))
+	canonModel := string(model)
+	fit := coreanalysis.FitStandardCurve(parseStandardPoints(inMap), model)
+	var specs []vizui.StandardPointSpec
+	var validIdx []int
+	for i, praw := range mapSlice(inMap["points"]) {
+		x, y, ok := pointXY(praw)
+		if !ok {
+			continue
+		}
+		excl := boolValue(praw, "excluded")
+		if _, hasInc := praw["included"]; hasInc && !boolValue(praw, "included") {
+			excl = true
+		}
+		lbl := firstNonEmpty(textValue(praw, "label"), fmt.Sprintf("P%d", i+1))
+		specs = append(specs, vizui.StandardPointSpec{Label: lbl, X: x, Y: y, Included: !excl, Excluded: excl})
+		validIdx = append(validIdx, i)
+	}
+	var unkSpecs []vizui.UnknownReadoutSpec
+	for _, u := range coreanalysis.BackCalculateUnknowns(fit, parseUnknownInputs(inMap)) {
+		unkSpecs = append(unkSpecs, vizui.UnknownReadoutSpec{Label: u.SampleID, Signal: u.Signal, Conc: u.UndilutedConc, Flag: u.RangeFlag})
+	}
+	eqText := ""
+	if fit.Converged && model != coreanalysis.StandardCurve4PL {
+		eqText = fmt.Sprintf("y = %s·x + %s", formatNumber(round4(fit.Slope)), formatNumber(round4(fit.Intercept)))
+	}
+	st := &vizui.StandardCurveBlockState{Title: title, Metric: textValue(inMap, "metric"), Unit: textValue(inMap, "x_unit"), Model: canonModel, Converged: fit.Converged, ConvergenceErr: fit.ErrorMsg, R2: fit.R2, RMSE: fit.RMSE, LLOQ: fit.LLOQ, ULOQ: fit.ULOQ, EquationText: eqText, Points: specs, Unknowns: unkSpecs, ReadOnly: v.ReadOnly}
+	st.OnModelChange = func(m string) {
+		nextInputs := cloneStringAnyMap(inMap)
+		nextInputs["model"] = string(normalizeStdModel(m))
+		v.emitAnyModuleEdit(moduleID, map[string]any{"inputs": nextInputs})
+	}
+	st.OnTogglePoint = func(idx int) {
+		if idx >= 0 && len(validIdx) > idx {
+			nextInputs := cloneStringAnyMap(inMap)
+			pts := mapSlice(nextInputs["points"])
+			rawIdx := validIdx[idx]
+			if rawIdx >= 0 && len(pts) > rawIdx {
+				pm := cloneStringAnyMap(pts[rawIdx])
+				pm["excluded"] = st.Points[idx].Excluded
+				pm["included"] = st.Points[idx].Included
+				pts[rawIdx] = pm
+				nextInputs["points"] = pts
+				v.emitAnyModuleEdit(moduleID, map[string]any{"inputs": nextInputs})
+			}
+		}
+	}
+	vizui.RenderStandardCurveBlock(tok.Tokens, st, isMobileAsterdocViewport(v))
+}
+func (v *View) renderWave2DoseResponseCalculator(tok theme.Tokens, moduleID, title string, data map[string]any) {
+	inMap := calcInputsMap(data)
+	curveMode := firstNonEmpty(textValue(inMap, "curve_mode"), "dose_response")
+	st := &vizui.DoseResponseBlockState{Title: title, Mode: curveMode, XLabel: firstNonEmpty(textValue(inMap, "x_label"), "浓度"), YLabel: firstNonEmpty(textValue(inMap, "y_label"), "响应"), Arms: nil}
+	st.OnToggleMode = func(m string) {
+		nextInputs := cloneStringAnyMap(inMap)
+		nextInputs["curve_mode"] = m
+		v.emitAnyModuleEdit(moduleID, map[string]any{"inputs": nextInputs})
+	}
+	if curveMode == "kinetic" {
+		var tsPts []coreanalysis.TimeSeriesPoint
+		var groupOrder []string
+		seenG := map[string]bool{}
+		for _, arm := range mapSlice(inMap["arms"]) {
+			gname := firstNonEmpty(textValue(arm, "group_name"), textValue(arm, "group"), "组")
+			if !seenG[gname] {
+				seenG[gname] = true
+				groupOrder = append(groupOrder, gname)
+			}
+			for _, praw := range mapSlice(arm["points"]) {
+				xv, yv, ok := pointXY(praw)
+				if ok {
+					tsPts = append(tsPts, coreanalysis.TimeSeriesPoint{Group: gname, Time: xv, TimeUnit: textValue(praw, "time_unit"), Value: yv, Excluded: boolValue(praw, "excluded")})
+				}
+			}
+		}
+		byGroup := map[string][]vizui.DoseSummarySpec{}
+		for _, sp := range coreanalysis.AggregateTimeSeries(tsPts) {
+			byGroup[sp.Group] = append(byGroup[sp.Group], vizui.DoseSummarySpec{XLabel: st.XLabel, XVal: sp.Time, N: sp.N, Mean: sp.Mean, SD: sp.SD, SEM: sp.SEM})
+		}
+		for gi, gname := range groupOrder {
+			st.Arms = append(st.Arms, vizui.DoseResponseArm{GroupName: gname, ColorIdx: gi, Converged: true, IC50Text: "动力学聚合", Points: byGroup[gname]})
+		}
+	} else {
+		for ai, arm := range mapSlice(inMap["arms"]) {
+			gname := firstNonEmpty(textValue(arm, "group_name"), textValue(arm, "group"), fmt.Sprintf("臂%d", ai+1))
+			var dpts []coreanalysis.DosePoint
+			for _, praw := range mapSlice(arm["points"]) {
+				xv, yv, ok := pointXY(praw)
+				if ok {
+					dpts = append(dpts, coreanalysis.DosePoint{Dose: xv, Response: yv, Group: gname, Excluded: boolValue(praw, "excluded")})
+				}
+			}
+			dr := coreanalysis.AnalyzeDoseResponse(dpts, gname)
+			wa := vizui.DoseResponseArm{GroupName: gname, ColorIdx: ai, Converged: dr.Converged, ConvergenceErr: dr.ConvergenceError, R2: dr.R2}
+			if dr.IC50 != nil {
+				wa.IC50Text = formatNumber(round4(*dr.IC50))
+			}
+			for _, sp := range dr.Summary {
+				wa.Points = append(wa.Points, vizui.DoseSummarySpec{XLabel: st.XLabel, XVal: sp.Dose, N: sp.N, Mean: sp.Mean, SD: sp.SD, SEM: sp.SEM, FittedY: sp.FittedResponse})
+			}
+			st.Arms = append(st.Arms, wa)
+		}
+	}
+	vizui.RenderDoseResponseBlock(tok.Tokens, st, isMobileAsterdocViewport(v))
+}
 func calcModeLabel(mode string) string {
 	switch mode {
 	case "dilution":
@@ -1816,6 +1994,14 @@ func calcModeLabel(mode string) string {
 		return "样本归一化"
 	case "formula":
 		return "自由公式"
+	case "seeding":
+		return "细胞计数与接种"
+	case "ratio_dilution":
+		return "比例工作液配制"
+	case "standard_curve":
+		return "标准曲线拟合与反算"
+	case "dose_response":
+		return "剂量响应 / IC50 曲线"
 	default:
 		return mode
 	}
@@ -2097,7 +2283,7 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 		if v.MobileCompact {
 			wrapAttrs = append(wrapAttrs, mygostyle.MinHeight(float32(tok.Spacing48)), mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing12)))
 		}
-		timerWrap := ui.Column().Key("live-tm:"+moduleID).Style(wrapAttrs...).OnHover(rowHover.Set)
+		timerWrap := ui.Column().Key("live-tm:" + moduleID).Style(wrapAttrs...).OnHover(rowHover.Set)
 		if v.MobileCompact {
 			timerWrap.Label("计时行：" + title)
 		}
@@ -4163,7 +4349,7 @@ func (v *View) renderMastermixVisualEditor(
 						})
 					})
 					vBuf := v.ensureWidgetDraft(fmt.Sprintf("calc_cvol:%s:%d:%s", moduleID, idx, valStr), valStr)
-					ui.Box().Style(mygostyle.Width(float32(tok.Spacing48)*1.4)).Children(func() {
+					ui.Box().Style(mygostyle.Width(float32(tok.Spacing48) * 1.4)).Children(func() {
 						vb := BorderlessTextInput(tok, vBuf, float32(tok.TextData), false, "单份量")
 						vb.Style(mygostyle.FontFeatures("tnum"))
 						v.bindDraftInput(vb, vBuf, valStr, func(nextTxt string) {

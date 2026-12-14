@@ -292,14 +292,14 @@ func buildDefaultRegistry() *Registry {
 			AllowInLab:  true,
 			Description: "为已有图片或附件链接写入/更新规范 `{@...}` 语义关联（实验模式可用）",
 			InputSchema: map[string]FieldSpec{
-				"asset":     {Type: "string", Description: "目标图片/附件路径（与 span_start/span_end 二选一）"},
-				"span_start":{Type: "int", Description: "目标链接起始字节偏移"},
-				"span_end":  {Type: "int", Description: "目标链接结束字节偏移"},
-				"targets":   {Type: "any", Required: true, Description: "目标引用列表，如 [\"plate-1:A1\"]"},
-				"timepoint": {Type: "string", Description: "可选时间点"},
-				"fov":       {Type: "int", Description: "可选视野号"},
-				"role":      {Type: "string", Description: "可选角色"},
-				"note":      {Type: "string", Description: "可选备注"},
+				"asset":      {Type: "string", Description: "目标图片/附件路径（与 span_start/span_end 二选一）"},
+				"span_start": {Type: "int", Description: "目标链接起始字节偏移"},
+				"span_end":   {Type: "int", Description: "目标链接结束字节偏移"},
+				"targets":    {Type: "any", Required: true, Description: "目标引用列表，如 [\"plate-1:A1\"]"},
+				"timepoint":  {Type: "string", Description: "可选时间点"},
+				"fov":        {Type: "int", Description: "可选视野号"},
+				"role":       {Type: "string", Description: "可选角色"},
+				"note":       {Type: "string", Description: "可选备注"},
 			},
 		},
 		{
@@ -407,6 +407,9 @@ func (r *Registry) SlashEntries(contextName string, mode ExecMode) []SlashEntry 
 	add(SlashEntry{CommandID: "plate.create", Label: "孔板布局", Detail: "可视化排板涂色，自动同步分组与计算器", Slash: "/plate", Kind: "plate", SearchTerms: "plate kongban 孔板 96 12 培养皿 dish"}, false)
 	add(SlashEntry{CommandID: "block.insert", Label: "细胞计数与接种", Detail: "血球计数板实测与孔板接种悬液换算", Slash: "/seeding", Kind: "calculator", Preset: "seeding", SearchTerms: "seeding cell count 细胞计数 接种"}, false)
 	add(SlashEntry{CommandID: "block.insert", Label: "工作液比例配制", Detail: "1:N 比例稀释条与关联孔数配制换算", Slash: "/ratio", Kind: "calculator", Preset: "ratio_dilution", SearchTerms: "ratio dilution 比例 配液 稀释"}, false)
+	add(SlashEntry{CommandID: "block.insert", Label: "连续梯度稀释", Detail: "系列稀释移液梯度与微体积警报", Slash: "/serial", Kind: "calculator", Preset: "serial_dilution", SearchTerms: "serial dilution xili 连续梯度 稀释"}, false)
+	add(SlashEntry{CommandID: "block.insert", Label: "标准曲线拟合与反算", Detail: "标准曲线拟合模型与未知样反算", Slash: "/stdcurve", Kind: "calculator", Preset: "standard_curve", SearchTerms: "stdcurve standard curve biaozhun 标准曲线 拟合"}, false)
+	add(SlashEntry{CommandID: "block.insert", Label: "剂量响应 / IC50 曲线", Detail: "多臂剂量响应与 IC50 收敛守卫", Slash: "/ic50", Kind: "calculator", Preset: "dose_response", SearchTerms: "ic50 dose response jiliang 剂量 IC50"}, false)
 	add(SlashEntry{CommandID: "block.insert", Label: "计算器", Detail: "LaTeX 公式实时配液、稀释与预混计算", Slash: "/calc", Kind: "calculator", SearchTerms: "calc jisuan 计算器 稀释 配液 公式"}, false)
 	add(SlashEntry{CommandID: "block.insert", Label: "计时器", Detail: "倒计时、秒表与多阶段循环提醒", Slash: "/timer", Kind: "timer", SearchTerms: "timer jishi 计时器 孵育 倒计时"}, false)
 	add(SlashEntry{CommandID: "block.insert", Label: "数据表", Detail: "实验读数录入、Excel 粘贴与分组统计", Slash: "/table", Kind: "data_table", SearchTerms: "table data shuju 数据表 读数"}, false)

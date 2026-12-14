@@ -500,13 +500,50 @@ func DefaultCalculatorPreset(doc *Document, stepID, preset string) map[string]an
 		return out
 	case "serial_dilution":
 		return map[string]any{
-			"kind": "calculator", "id": id, "schema": 1, "title": "连续倍比稀释", "mode": "formula",
-			"rows": []any{
-				map[string]any{"key": "D", "label": "单级稀释倍数 (如 2 或 10)", "kind": "input", "value": 2, "unit": "倍"},
-				map[string]any{"key": "V_step", "label": "每级终留存体积", "kind": "input", "value": 100, "unit": "uL"},
-				map[string]any{"key": "k", "label": "目标梯度级数", "kind": "input", "value": 6, "unit": "级"},
-				map[string]any{"key": "V_tr", "label": "逐级转移体积", "kind": "formula", "formula": `\frac{V_{step}}{D - 1}`, "unit": "uL"},
-				map[string]any{"key": "V_dil", "label": "每管预加稀释液", "kind": "formula", "formula": `V_{step}`, "unit": "uL"},
+			"kind": "calculator", "id": id, "schema": 1, "title": "连续梯度稀释", "mode": "serial_dilution",
+			"inputs": map[string]any{"top_conc": 100.0, "conc_unit": "µM", "dilution_factor": 2.0, "steps_count": 6, "step_volume_ul": 200.0, "dead_volume_ul": 20.0, "include_zero": true},
+		}
+	case "standard_curve":
+		return map[string]any{
+			"kind": "calculator", "id": id, "schema": 1, "title": "标准曲线拟合与反算", "mode": "standard_curve",
+			"inputs": map[string]any{
+				"model": "ols", "metric": "OD562", "x_unit": "µg/mL",
+				"points": []any{
+					map[string]any{"x": 0.0, "y": 0.05},
+					map[string]any{"x": 25.0, "y": 0.12},
+					map[string]any{"x": 125.0, "y": 0.45},
+					map[string]any{"x": 250.0, "y": 0.85},
+					map[string]any{"x": 500.0, "y": 1.65},
+					map[string]any{"x": 1000.0, "y": 3.20},
+				},
+				"unknowns": []any{
+					map[string]any{"sample_id": "U1", "signal": 0.80, "dilution_factor": 1.0},
+					map[string]any{"sample_id": "U2", "signal": 0.02, "dilution_factor": 1.0},
+					map[string]any{"sample_id": "U3", "signal": 5.0, "dilution_factor": 1.0},
+				},
+			},
+		}
+	case "dose_response":
+		return map[string]any{
+			"kind": "calculator", "id": id, "schema": 1, "title": "剂量响应 / IC50 曲线", "mode": "dose_response",
+			"inputs": map[string]any{
+				"curve_mode": "dose_response", "x_label": "浓度 (nM)", "y_label": "细胞活力 (%)",
+				"arms": []any{
+					map[string]any{"group_name": "Drug A", "points": []any{
+						map[string]any{"x": 0.1, "y": 98.0}, map[string]any{"x": 0.1, "y": 96.0},
+						map[string]any{"x": 1.0, "y": 88.0}, map[string]any{"x": 1.0, "y": 85.0},
+						map[string]any{"x": 10.0, "y": 55.0}, map[string]any{"x": 10.0, "y": 52.0},
+						map[string]any{"x": 100.0, "y": 18.0}, map[string]any{"x": 100.0, "y": 15.0},
+						map[string]any{"x": 1000.0, "y": 6.0}, map[string]any{"x": 1000.0, "y": 5.0},
+					}},
+					map[string]any{"group_name": "Drug B", "points": []any{
+						map[string]any{"x": 0.1, "y": 99.0}, map[string]any{"x": 0.1, "y": 97.0},
+						map[string]any{"x": 1.0, "y": 94.0}, map[string]any{"x": 1.0, "y": 92.0},
+						map[string]any{"x": 10.0, "y": 75.0}, map[string]any{"x": 10.0, "y": 72.0},
+						map[string]any{"x": 100.0, "y": 35.0}, map[string]any{"x": 100.0, "y": 33.0},
+						map[string]any{"x": 1000.0, "y": 10.0}, map[string]any{"x": 1000.0, "y": 9.0},
+					}},
+				},
 			},
 		}
 	case "weighing_wv":

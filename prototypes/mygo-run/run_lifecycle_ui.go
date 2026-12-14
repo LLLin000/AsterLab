@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LLLin000/AsterCore/vizui"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo/style"
@@ -877,6 +878,145 @@ func (a *app) renderRunRatioPanel(op *asterdoc.RunOperationRecord) {
 	})
 }
 
+func runHeatmapMobile() bool {
+	if c := ui.Current(); c != nil {
+		if w := c.Size().Peek().Width; w > 0 && w < 680 {
+			return true
+		}
+	}
+	return false
+}
+
+// runReadoutForPlate merges imported readout rows bound to plateID across Run operations.
+func runReadoutForPlate(run *asterdoc.ScientificRun, plateID string) *asterdoc.RunReadoutRecord {
+	if run == nil {
+		return nil
+	}
+	var merged *asterdoc.RunReadoutRecord
+	for i := range run.Operations {
+		ro := run.Operations[i].Readout
+		if ro == nil || ro.ManualSummaryOnly || len(ro.Rows) == 0 {
+			continue
+		}
+		if ro.PlateID != "" && ro.PlateID != plateID {
+			continue
+		}
+		if merged == nil {
+			merged = &asterdoc.RunReadoutRecord{PlateID: plateID, MetricUnits: map[string]string{}}
+		}
+		if len(merged.MetricColumns) == 0 {
+			merged.MetricColumns = append(merged.MetricColumns, ro.MetricColumns...)
+		}
+		for k, v := range ro.MetricUnits {
+			if _, ok := merged.MetricUnits[k]; !ok {
+				merged.MetricUnits[k] = v
+			}
+		}
+		for _, r := range ro.Rows {
+			if r.PlateID != "" && r.PlateID != plateID {
+				continue
+			}
+			merged.Rows = append(merged.Rows, r)
+		}
+	}
+	if merged == nil || len(merged.Rows) == 0 {
+		return nil
+	}
+	return merged
+}
+
+func buildRunPlateHeatmapState(doc *asterdoc.Document, run *asterdoc.ScientificRun, plate *asterdoc.Plate, ro *asterdoc.RunReadoutRecord, opID, selectedWell string, readOnly bool, onSelect func(string), onToggle func(string)) *vizui.PlateHeatmapState {
+	format := plate.Format
+	if format == 0 {
+		r, c := asterdoc.PlateFormatDimensions(plate)
+		format = r * c
+	}
+	metric := ""
+	if len(ro.MetricColumns) > 0 {
+		metric = ro.MetricColumns[0]
+	}
+	if metric == "" && len(ro.Rows) > 0 {
+		metric = ro.Rows[0].Metric
+	}
+	unit := ro.MetricUnits[metric]
+	lblMap := asterdoc.PlateGroupLabelMap(doc)
+	plateGroups := plate.WellGroups()
+	st := vizui.NewPlateHeatmapState(plate.ID, firstNonEmptyRun(plate.Title, plate.ID), format, metric, unit)
+	st.LayerMode = "heatmap"
+	st.SelectedWell = selectedWell
+	st.ReadOnly = readOnly
+	st.OnSelectWell = onSelect
+	st.OnToggleExclude = onToggle
+	for _, row := range ro.Rows {
+		if metric != "" && row.Metric != "" && row.Metric != metric {
+			continue
+		}
+		wellID := strings.ToUpper(strings.TrimSpace(row.Well))
+		if wellID == "" {
+			continue
+		}
+		if unit == "" && row.Unit != "" {
+			st.Unit = row.Unit
+			unit = row.Unit
+		}
+		gid := firstNonEmptyRun(row.GroupID, plateGroups[wellID])
+		gname := firstNonEmptyRun(row.GroupName, lblMap[gid])
+		ws, hasWS := run.WellStatuses[plate.ID][wellID]
+		opExcluded := false
+		if hasWS {
+			for _, oid := range ws.ExcludeFromOps {
+				if oid == opID && opID != "" {
+					opExcluded = true
+				}
+			}
+		}
+		hw := vizui.PlateHeatmapWell{
+			WellID: wellID, GroupID: gid, GroupName: gname,
+			SampleID: firstNonEmptyRun(row.SampleID, plate.Samples[wellID]),
+			RawValue: row.RawValue,
+		}
+		if row.Value != nil {
+			v := *row.Value
+			hw.Value = &v
+		}
+		switch {
+		case row.Excluded || (hasWS && (ws.ExcludeFromAnalysis || ws.Removed || opExcluded)):
+			hw.Status = "excluded"
+			hw.ExcludeReason = firstNonEmptyRun(row.ExcludeReason, ws.FlagReason, "已排除")
+		case row.ValueStatus == "above_uloq" || row.ValueStatus == "overflow":
+			hw.Status = "overflow"
+			if hw.RawValue == "" {
+				hw.RawValue = row.ValueStatus
+			}
+		case row.Value != nil && (row.ValueStatus == "" || row.ValueStatus == "ok" || row.ValueStatus == "normal" || row.ValueStatus == "detected"):
+			hw.Status = "ok"
+		default:
+			hw.Status = "missing"
+			if hw.RawValue == "" {
+				hw.RawValue = row.ValueStatus
+			}
+		}
+		st.Wells[wellID] = hw
+	}
+	return st
+}
+
+func (a *app) renderPlateLayerSwitcher(tok theme.Tokens, key string, layerSig *ui.Signal[string]) {
+	curLayer := layerSig.Get()
+	ui.Row().Key("plate-layer-switch:"+key).Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+		layoutVar := components.ButtonOutline
+		if curLayer == "layout" {
+			layoutVar = components.ButtonSecondary
+		}
+		components.Button("分组排布", layoutVar).OnClick(func() { layerSig.Set("layout"); a.invalidateUI() })
+		heatVar := components.ButtonOutline
+		if curLayer == "heatmap" {
+			heatVar = components.ButtonSecondary
+		}
+		components.Button("读数热图", heatVar).OnClick(func() { layerSig.Set("heatmap"); a.invalidateUI() })
+	})
+}
+
 func (a *app) renderRunPlatePanel(relPath string, run *asterdoc.ScientificRun, op *asterdoc.RunOperationRecord) {
 	frozenDoc, err := asterdoc.Parse(run.FrozenDesignSource)
 	if err != nil || frozenDoc == nil {
@@ -1001,27 +1141,81 @@ func (a *app) renderRunPlatePanel(relPath string, run *asterdoc.ScientificRun, o
 			}
 		})
 
-		plateui.View(plateui.Props{
-			Wells:       wells,
-			Rows:        rows,
-			Cols:        cols,
-			Topology:    plate.Topology,
-			Roles:       plate.Roles,
-			Interactive: true,
-			SelectedIDs: append([]string(nil), highlightedWells...),
-			OnSelect: func(ids []string) {
-				if len(ids) > 0 {
-					wellSig.Set(strings.Join(ids, ","))
+		if ro := runReadoutForPlate(run, plate.ID); ro != nil {
+			layerSig := a.runInputSig("plate-layer:"+run.RunID+":"+plate.ID, "layout")
+			revSig := a.runInputSig("plate-heatmap-rev:"+run.RunID+":"+plate.ID, "0")
+			ui.Dynamic(func() {
+				_ = revSig.Get()
+				a.renderPlateLayerSwitcher(tok, run.RunID+":"+plate.ID, layerSig)
+				if layerSig.Get() == "heatmap" {
+					selWell := wellSig.Get()
+					if strings.Contains(selWell, ",") {
+						selWell = ""
+					}
+					hmState := buildRunPlateHeatmapState(frozenDoc, run, plate, ro, op.OperationID, selWell, false,
+						func(wellID string) {
+							wellSig.Set(wellID)
+							a.invalidateUI()
+						},
+						func(wellID string) {
+							ws := run.WellStatuses[plate.ID][wellID]
+							ws.ExcludeFromAnalysis = !ws.ExcludeFromAnalysis
+							if err := asterdoc.SetRunWellStatus(run, plate.ID, wellID, ws, time.Now()); err != nil {
+								a.setRunError(relPath, err.Error())
+								a.invalidateUI()
+								return
+							}
+							revSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
+							a.saveUpdatedRun(relPath, run)
+						})
+					vizui.RenderPlateHeatmap(tok.Tokens, hmState, runHeatmapMobile())
+				} else {
+					plateui.View(plateui.Props{
+						Wells:       wells,
+						Rows:        rows,
+						Cols:        cols,
+						Topology:    plate.Topology,
+						Roles:       plate.Roles,
+						Interactive: true,
+						SelectedIDs: append([]string(nil), highlightedWells...),
+						OnSelect: func(ids []string) {
+							if len(ids) > 0 {
+								wellSig.Set(strings.Join(ids, ","))
+							}
+						},
+						ColorBy:     "group",
+						GroupIndex:  idxMap,
+						GroupLabels: lblMap,
+						ExcludedIDs: excludedSet,
+						PinnedIDs:   pinnedSet,
+						HideFooter:  true,
+						State:       st,
+					})
 				}
-			},
-			ColorBy:     "group",
-			GroupIndex:  idxMap,
-			GroupLabels: lblMap,
-			ExcludedIDs: excludedSet,
-			PinnedIDs:   pinnedSet,
-			HideFooter:  true,
-			State:       st,
-		})
+			})
+		} else {
+			plateui.View(plateui.Props{
+				Wells:       wells,
+				Rows:        rows,
+				Cols:        cols,
+				Topology:    plate.Topology,
+				Roles:       plate.Roles,
+				Interactive: true,
+				SelectedIDs: append([]string(nil), highlightedWells...),
+				OnSelect: func(ids []string) {
+					if len(ids) > 0 {
+						wellSig.Set(strings.Join(ids, ","))
+					}
+				},
+				ColorBy:     "group",
+				GroupIndex:  idxMap,
+				GroupLabels: lblMap,
+				ExcludedIDs: excludedSet,
+				PinnedIDs:   pinnedSet,
+				HideFooter:  true,
+				State:       st,
+			})
+		}
 
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Column().Style(style.Width(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
@@ -1429,6 +1623,52 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 				})
 			}
 		})
+
+		// Readout heatmap layer per frozen plate (reuses plate@1 identity)
+		if frozenDoc, ferr := asterdoc.Parse(selectedRun.FrozenDesignSource); ferr == nil && frozenDoc != nil {
+			reviewReadOnly := rev.Status == asterdoc.RunStatusCompleted || rev.Status == asterdoc.RunStatusTerminated
+			for _, m := range frozenDoc.Modules {
+				if m.Kind != "plate" || m.Plate == nil {
+					continue
+				}
+				plate := m.Plate
+				ro := runReadoutForPlate(selectedRun, plate.ID)
+				if ro == nil {
+					continue
+				}
+				layerSig := a.runInputSig("review-plate-layer:"+selectedRun.RunID+":"+plate.ID, "layout")
+				revWellSig := a.runInputSig("review-plate-well:"+selectedRun.RunID+":"+plate.ID, "")
+				revMutSig := a.runInputSig("review-heatmap-rev:"+selectedRun.RunID+":"+plate.ID, "0")
+				ui.Column().Key("review-plate-heatmap:"+selectedRun.RunID+":"+plate.ID).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Dynamic(func() {
+						_ = revMutSig.Get()
+						a.renderPlateLayerSwitcher(tok, "rev:"+selectedRun.RunID+":"+plate.ID, layerSig)
+						if layerSig.Get() == "heatmap" {
+							var onToggle func(string)
+							if !reviewReadOnly {
+								onToggle = func(wellID string) {
+									ws := selectedRun.WellStatuses[plate.ID][wellID]
+									ws.ExcludeFromAnalysis = !ws.ExcludeFromAnalysis
+									if err := asterdoc.SetRunWellStatus(selectedRun, plate.ID, wellID, ws, time.Now()); err != nil {
+										a.setRunError(relPath, err.Error())
+										a.invalidateUI()
+										return
+									}
+									revMutSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
+									a.saveUpdatedRun(relPath, selectedRun)
+								}
+							}
+							onSel := func(wellID string) {
+								revWellSig.Set(wellID)
+								a.invalidateUI()
+							}
+							hmState := buildRunPlateHeatmapState(frozenDoc, selectedRun, plate, ro, "", revWellSig.Get(), reviewReadOnly, onSel, onToggle)
+							vizui.RenderPlateHeatmap(tok.Tokens, hmState, runHeatmapMobile())
+						}
+					})
+				})
+			}
+		}
 
 		// Outlier wells & deviations
 		if len(rev.FlaggedWellsByPlate) > 0 || len(rev.OpExcludedWellsByOp) > 0 || len(rev.AnalysisExcludedWellsByPlate) > 0 || len(rev.Deviations) > 0 {

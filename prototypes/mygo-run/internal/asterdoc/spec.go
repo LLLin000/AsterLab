@@ -502,11 +502,62 @@ func specValidatorFor(kind string, schema int) func(map[string]any) error {
 				case "serial_dilution":
 					df, ok1 := numericValue(data["dilution_factor"])
 					steps, ok2 := numericValue(data["steps_count"])
+					inMap, _ := data["inputs"].(map[string]any)
+					if !ok1 {
+						df, ok1 = numericValue(inMap["dilution_factor"])
+					}
+					if !ok2 {
+						steps, ok2 = numericValue(inMap["steps_count"])
+					}
+					if topConc, hasTop := numericValue(inMap["top_conc"]); hasTop && (!isFiniteNum(topConc) || !(topConc > 0)) {
+						return fmt.Errorf("calculator serial_dilution top_conc must be > 0")
+					}
 					if !ok1 || !isFiniteNum(df) || df <= 1 {
 						return fmt.Errorf("calculator serial_dilution dilution_factor must be > 1")
 					}
 					if !ok2 || steps < 1 {
 						return fmt.Errorf("calculator serial_dilution steps_count must be >= 1")
+					}
+				case "standard_curve":
+					inMap2, _ := data["inputs"].(map[string]any)
+					model := firstNonEmpty(textValue(inMap2, "model"), textValue(data, "model"), "ols")
+					switch model {
+					case "ols", "wls_1_x", "wls_1_x2", "4pl", "wls_1x", "wls_1x2":
+					default:
+						return fmt.Errorf("calculator standard_curve model %q unsupported", model)
+					}
+					ptsRaw := inMap2["points"]
+					if ptsRaw == nil {
+						ptsRaw = data["points"]
+					}
+					if pts, ok := ptsRaw.([]any); ok && len(pts) > 0 {
+						if len(pts) == 1 {
+							return fmt.Errorf("calculator standard_curve needs at least 2 points")
+						}
+						for _, praw := range pts {
+							pm, _ := praw.(map[string]any)
+							xv, xok := numericValue(pm["x"])
+							if xok && !isFiniteNum(xv) {
+								return fmt.Errorf("calculator standard_curve point x must be finite")
+							}
+							yv, yok := numericValue(pm["y"])
+							if yok && !isFiniteNum(yv) {
+								return fmt.Errorf("calculator standard_curve point y must be finite")
+							}
+						}
+					}
+				case "dose_response":
+					inMap3, _ := data["inputs"].(map[string]any)
+					cmode := firstNonEmpty(textValue(inMap3, "curve_mode"), textValue(data, "curve_mode"), "dose_response")
+					if cmode != "dose_response" && cmode != "kinetic" {
+						return fmt.Errorf("calculator dose_response curve_mode %q unsupported", cmode)
+					}
+					armsRaw := inMap3["arms"]
+					if armsRaw == nil {
+						armsRaw = data["arms"]
+					}
+					if arms, ok := armsRaw.([]any); ok && len(arms) == 0 {
+						return fmt.Errorf("calculator dose_response needs at least one arm")
 					}
 				case "sample_normalize":
 					sc, _ := numericValue(data["sample_count"])

@@ -2454,8 +2454,57 @@ func SetRunWellStatus(run *ScientificRun, containerID, wellID string, st RunWell
 	}
 	run.WellStatuses[containerID][wellID] = st
 	syncRunExcludedWells(run)
+	syncRunReadoutExclusionsAndSummary(run)
 	run.UpdatedAt = now
 	return nil
+}
+
+func syncRunReadoutExclusionsAndSummary(run *ScientificRun) {
+	if run == nil {
+		return
+	}
+	frozenDoc, err := Parse(run.FrozenDesignSource)
+	if err != nil || frozenDoc == nil {
+		return
+	}
+	flat, _ := flattenModules(frozenDoc.Modules)
+	plates := map[string]*Plate{}
+	for _, m := range flat {
+		if m.Kind == "plate" && m.Plate != nil && m.ID != "" {
+			plates[m.ID] = m.Plate
+		}
+	}
+	for i := range run.Operations {
+		op := &run.Operations[i]
+		ro := op.Readout
+		if ro == nil || ro.ManualSummaryOnly || len(ro.Rows) == 0 {
+			continue
+		}
+		for j := range ro.Rows {
+			r := &ro.Rows[j]
+			pid := firstNonEmpty(r.PlateID, ro.PlateID)
+			wid := strings.ToUpper(strings.TrimSpace(r.Well))
+			if pid == "" || wid == "" {
+				continue
+			}
+			var ws RunWellStatusRecord
+			var hasWS bool
+			if run.WellStatuses != nil && run.WellStatuses[pid] != nil {
+				ws, hasWS = run.WellStatuses[pid][wid]
+			}
+			if hasWS && ws.Removed {
+				r.Excluded = true
+				r.ExcludeReason = firstNonEmpty(strings.TrimSpace(ws.FlagReason), "removed")
+			} else if hasWS && ws.ExcludeFromAnalysis {
+				r.Excluded = true
+				r.ExcludeReason = firstNonEmpty(strings.TrimSpace(ws.FlagReason), "exclude_from_analysis")
+			} else if r.ExcludeReason == "removed" || r.ExcludeReason == "exclude_from_analysis" {
+				r.Excluded = false
+				r.ExcludeReason = ""
+			}
+		}
+		ro.AnalysisSummary = computeCCK8Summary(run, frozenDoc, plates[ro.PlateID], ro.PlateID, ro.Rows, ro.SourceSHA256)
+	}
 }
 
 // ToggleRunOutlierWell toggles only the flagged marker for wellID; it never excludes the well.

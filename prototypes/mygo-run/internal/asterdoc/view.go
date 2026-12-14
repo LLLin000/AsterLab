@@ -7,14 +7,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/mobile"
-	"github.com/LLLin000/AsterUI/components"
-	"github.com/LLLin000/AsterUI/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/protocol"
 	"asterlab-mygo-prototype/internal/theme"
@@ -224,25 +224,27 @@ type View struct {
 	gridLast            ui.Point
 	gridBase            []string
 
-	ShowRightSidenotes    bool
+	ShowRightSidenotes           bool
 	SidenoteWidth                float32
 	docRootTopY                  float32
 	docBlurPark                  ui.Element
 	footnoteAnchorY              map[string]float32
 	pendingPlateDiff             map[string]*pendingPlateLayoutTx
 	vizSeedingStates             map[string]*cachedSeedingState
+	vizSerialStates              map[string]*vizui.SerialDilutionBlockState
+	vizSerialSigs                map[string]string
 	vizRatioStates               map[string]*cachedRatioState
 	componentBrowserInsertOffset int
-	footnoteNoteH         map[string]float32
-	footnoteCollapsed     map[string]bool
-	pillHoveredFNID       string
-	railHoveredFNID       string
-	editingFootnoteID     string
-	openFootnotePopoverID string
-	footnoteDrafts        map[string]*string
-	footnoteFocusPending  string
-	calloutFolded         map[string]bool
-	calloutFoldGen        uint64
+	footnoteNoteH                map[string]float32
+	footnoteCollapsed            map[string]bool
+	pillHoveredFNID              string
+	railHoveredFNID              string
+	editingFootnoteID            string
+	openFootnotePopoverID        string
+	footnoteDrafts               map[string]*string
+	footnoteFocusPending         string
+	calloutFolded                map[string]bool
+	calloutFoldGen               uint64
 
 	// Mobile-native bottom sheets, touch swipe ergonomics, and active-context tracking.
 	mobileFootnoteSheetOpen  bool
@@ -920,13 +922,13 @@ func (v *View) renderUnifiedLiveDocument() {
 					if v.inPairedRow {
 						modRowAttrs = append(modRowAttrs, style.Height(style.Fill))
 					}
-					modRow := ui.Box().Key("top-mod-row:"+m.ID).Style(modRowAttrs...).OnHover(modHover.Set)
+					modRow := ui.Box().Key("top-mod-row:" + m.ID).Style(modRowAttrs...).OnHover(modHover.Set)
 					modRow.Children(func() {
 						modWrapAttrs := []style.Attr{style.Width(style.Fill), style.Gap(float32(tok.Spacing4))}
 						if v.inPairedRow {
 							modWrapAttrs = append(modWrapAttrs, style.Height(style.Fill))
 						}
-						modWrap := ui.Column().Key("top-mod:"+m.ID).Style(modWrapAttrs...).
+						modWrap := ui.Column().Key("top-mod:" + m.ID).Style(modWrapAttrs...).
 							OnHover(func(in bool) {
 								if in {
 									v.activeModuleID = m.ID
@@ -1419,13 +1421,17 @@ func (v *View) renderUnifiedLiveDocument() {
 					if insertAt <= 0 || insertAt > len(src) {
 						insertAt = len(src)
 					}
-					cb := vizui.NewComponentBrowserState(func(kind string) {
+					cb := vizui.NewAllComponentBrowserState(func(kind string) {
 						switch kind {
 						case "plate":
 							v.OnExecuteSlash(SlashCommandItem{CommandID: "plate.create", Kind: "plate"}, "", insertAt)
 						case "group_table":
 							v.OnExecuteSlash(SlashCommandItem{CommandID: "group.create", Kind: "group_table"}, "", insertAt)
-						case "seeding", "ratio_dilution":
+						case "plate_heatmap":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "plate.create", Kind: "plate", Preset: "heatmap"}, "", insertAt)
+						case "data_table":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "data_table"}, "", insertAt)
+						case "seeding", "ratio_dilution", "serial_dilution", "standard_curve", "dose_response":
 							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "calculator", Preset: kind}, "", insertAt)
 						case "step_heading":
 							if v.OnChange != nil {
@@ -1601,7 +1607,7 @@ func (v *View) renderSidenoteRail(tok theme.Tokens, fnDoc *FootnoteDoc, editable
 				topY = cursorY
 			}
 			hoveredSig := ui.NewSignal(false)
-			noteBox := ui.Box().Key("sn:" + fn.ID).Style(style.Position(style.Absolute), style.Top(topY), style.Left(0), style.Right(0), style.Width(style.Fill)).
+			noteBox := ui.Box().Key("sn:"+fn.ID).Style(style.Position(style.Absolute), style.Top(topY), style.Left(0), style.Right(0), style.Width(style.Fill)).
 				OnHover(func(in bool) {
 					hoveredSig.Set(in)
 					if in {
@@ -1658,13 +1664,13 @@ func (v *View) renderSidenoteRail(tok theme.Tokens, fnDoc *FootnoteDoc, editable
 							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 								ui.Text(strconv.Itoa(fn.Number)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.NoShrink(true))
 								ui.Spacer()
-								compactIconButton(lucide.ChevronUp(), "折叠批注", components.ButtonGhost).Key("sn-col-ed:"+fn.ID).OnClick(func() {
+								compactIconButton(lucide.ChevronUp(), "折叠批注", components.ButtonGhost).Key("sn-col-ed:" + fn.ID).OnClick(func() {
 									v.commitFootnoteBody(fn.ID, draftSig.Peek())
 									v.editingFootnoteID = ""
 									v.footnoteCollapsed[fn.ID] = true
 									v.invalidate()
 								})
-								compactIconButton(lucide.Trash(), "删除批注", components.ButtonGhost).Key("sn-del-ed:"+fn.ID).OnClick(func() {
+								compactIconButton(lucide.Trash(), "删除批注", components.ButtonGhost).Key("sn-del-ed:" + fn.ID).OnClick(func() {
 									v.deleteFootnoteByID(fn.ID)
 									v.invalidate()
 								})
@@ -1767,12 +1773,12 @@ func (v *View) renderFootnotePopoverContent(tok theme.Tokens, fn FootnoteEntry, 
 			ui.Textf("批注 %d", fn.Number).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
 			ui.Spacer()
 			if editable {
-				compactIconButton(lucide.Trash(), "删除批注", components.ButtonGhost).Key("fnp-del:"+fn.ID).OnClick(func() {
+				compactIconButton(lucide.Trash(), "删除批注", components.ButtonGhost).Key("fnp-del:" + fn.ID).OnClick(func() {
 					v.deleteFootnoteByID(fn.ID)
 					v.invalidate()
 				})
 			}
-			compactIconButton(lucide.X(), "收起气泡", components.ButtonGhost).Key("fnp-cls:"+fn.ID).OnClick(func() {
+			compactIconButton(lucide.X(), "收起气泡", components.ButtonGhost).Key("fnp-cls:" + fn.ID).OnClick(func() {
 				if editable && v.footnoteDrafts != nil {
 					if d, ok := v.footnoteDrafts[fn.ID]; ok && d != nil {
 						v.commitFootnoteBody(fn.ID, *d)
@@ -2341,7 +2347,7 @@ func (v *View) plate(p *Plate) {
 								style.BorderColor(style.Transparent),
 							)
 						}
-						btn := ui.ButtonBase().Key("pl-lpill:"+p.ID+":"+key).Style(btnAttrs...).OnHover(hov.Set).Label(label)
+						btn := ui.ButtonBase().Key("pl-lpill:" + p.ID + ":" + key).Style(btnAttrs...).OnHover(hov.Set).Label(label)
 						theme.ApplyTactilePress(btn)
 						btn.Children(func() {
 							ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fgCol), style.SingleLine(true))
@@ -2651,7 +2657,7 @@ func (v *View) plate(p *Plate) {
 					opt := opt
 					optStr := strconv.Itoa(opt)
 					fSel.Item(optStr).Children(func() {
-						ui.Text(optStr + suffix).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+						ui.Text(optStr+suffix).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
 					})
 				}
 			})

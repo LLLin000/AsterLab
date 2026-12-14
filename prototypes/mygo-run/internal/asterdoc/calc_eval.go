@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"asterlab-mygo-prototype/internal/scimath"
+	coreanalysis "github.com/LLLin000/AsterCore/analysis"
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 	corescimath "github.com/LLLin000/AsterCore/scimath"
 )
@@ -625,6 +626,32 @@ func EvalCalculatorWithActuals(doc *Document, data map[string]any, actuals *Calc
 	case "serial_dilution":
 		df, ok1 := numericValue(data["dilution_factor"])
 		steps, ok2 := numericValue(data["steps_count"])
+		inMapSD := calcInputsMap(data)
+		if !ok1 {
+			df, ok1 = numericValue(inMapSD["dilution_factor"])
+		}
+		if !ok2 {
+			steps, ok2 = numericValue(inMapSD["steps_count"])
+			if !ok2 {
+				steps, ok2 = numericValue(inMapSD["step_count"])
+			}
+		}
+		if topConc, hasTop := numericValue(inMapSD["top_conc"]); hasTop {
+			sdRes := corescimath.ComputeSerialDilution(corescimath.SerialDilutionInput{TopConc: topConc, ConcUnit: textValue(inMapSD, "conc_unit"), DilutionFactor: df, Steps: int(steps), IncludeZero: boolValue(inMapSD, "include_zero"), TargetStepVolumeUL: numOrDefault(inMapSD["step_volume_ul"], 200), DeadVolumeUL: numOrDefault(inMapSD["dead_volume_ul"], 0), Replicates: 1})
+			if !sdRes.Valid {
+				res.Err = fmt.Errorf("%s", sdRes.ErrorMsg)
+				return res
+			}
+			for _, st := range sdRes.Steps {
+				note := fmt.Sprintf("转移 %s uL + 稀释液 %s uL", formatNumber(round4(st.TransferInUL)), formatNumber(round4(st.DiluentUL)))
+				if st.MicroPipetteWarn {
+					note += " · 微体积警报(小于2uL)"
+				}
+				res.Rows = append(res.Rows, CalcRow{Label: fmt.Sprintf("%s %s %s", st.Label, formatNumber(round4(st.Concentration)), st.Unit), Amount: round4(st.TransferInUL), Unit: "uL", Note: note})
+			}
+			res.Summary = fmt.Sprintf("%d 级系列稀释 · 顶浓度 %s %s", len(sdRes.Steps), formatNumber(topConc), textValue(inMapSD, "conc_unit"))
+			return res
+		}
 		if !ok1 || df <= 1 || !ok2 || steps < 1 {
 			res.Err = fmt.Errorf("serial_dilution needs dilution_factor > 1 and steps_count >= 1")
 			return res
@@ -647,6 +674,68 @@ func EvalCalculatorWithActuals(doc *Document, data map[string]any, actuals *Calc
 		res.Summary = fmt.Sprintf("%d 级 %s 倍梯度稀释（总稀释至 1:%s）", int(steps), formatNumber(df), formatSciCompactText(factor))
 		return res
 
+	case "standard_curve":
+		inMapSC := calcInputsMap(data)
+		modelSC := normalizeStdModel(firstNonEmpty(textValue(inMapSC, "model"), "ols"))
+		fitSC := coreanalysis.FitStandardCurve(parseStandardPoints(inMapSC), modelSC)
+		if !fitSC.Converged {
+			res.Err = fmt.Errorf("standard_curve 未收敛: %s", fitSC.ErrorMsg)
+			return res
+		}
+		res.Summary = fmt.Sprintf("标准曲线 %s · R² %s · LLOQ %s · ULOQ %s %s", string(modelSC), formatNumber(round4(fitSC.R2)), formatNumber(round4(fitSC.LLOQ)), formatNumber(round4(fitSC.ULOQ)), textValue(inMapSC, "x_unit"))
+		for _, u := range coreanalysis.BackCalculateUnknowns(fitSC, parseUnknownInputs(inMapSC)) {
+			conc := 0.0
+			if u.UndilutedConc != nil {
+				conc = *u.UndilutedConc
+			}
+			res.Rows = append(res.Rows, CalcRow{Label: firstNonEmpty(u.SampleID, "未知样"), Amount: round4(conc), Unit: textValue(inMapSC, "x_unit"), Note: "量程标志 " + u.RangeFlag})
+		}
+		return res
+	case "dose_response":
+		inMapDR := calcInputsMap(data)
+		curveMode := firstNonEmpty(textValue(inMapDR, "curve_mode"), "dose_response")
+		if curveMode == "kinetic" {
+			var tsPts []coreanalysis.TimeSeriesPoint
+			for _, arm := range mapSlice(inMapDR["arms"]) {
+				gname := firstNonEmpty(textValue(arm, "group_name"), textValue(arm, "group"), "组")
+				for _, praw := range mapSlice(arm["points"]) {
+					xv, yv, ok := pointXY(praw)
+					if ok {
+						tsPts = append(tsPts, coreanalysis.TimeSeriesPoint{Group: gname, Time: xv, TimeUnit: textValue(praw, "time_unit"), Value: yv, Excluded: boolValue(praw, "excluded")})
+					}
+				}
+			}
+			summaryTS := coreanalysis.AggregateTimeSeries(tsPts)
+			res.Summary = fmt.Sprintf("动力学聚合 %d 个时间点", len(summaryTS))
+			for _, sp := range summaryTS {
+				res.Rows = append(res.Rows, CalcRow{Label: fmt.Sprintf("%s @ %s", sp.Group, formatNumber(sp.Time)), Amount: round4(sp.Mean), Unit: textValue(inMapDR, "y_label"), Note: fmt.Sprintf("n=%d SEM %s", sp.N, formatNumber(round4(sp.SEM)))})
+			}
+			return res
+		}
+		for _, arm := range mapSlice(inMapDR["arms"]) {
+			gname := firstNonEmpty(textValue(arm, "group_name"), textValue(arm, "group"))
+			var dpts []coreanalysis.DosePoint
+			for _, praw := range mapSlice(arm["points"]) {
+				xv, yv, ok := pointXY(praw)
+				if ok {
+					dpts = append(dpts, coreanalysis.DosePoint{Dose: xv, Response: yv, Group: gname, Excluded: boolValue(praw, "excluded")})
+				}
+			}
+			drRes := coreanalysis.AnalyzeDoseResponse(dpts, gname)
+			if !drRes.Converged {
+				res.Rows = append(res.Rows, CalcRow{Label: gname, Amount: 0, Unit: "", Note: "未收敛: " + drRes.ConvergenceError})
+				continue
+			}
+			ic50 := 0.0
+			if drRes.IC50 != nil {
+				ic50 = *drRes.IC50
+			}
+			res.Rows = append(res.Rows, CalcRow{Label: gname + " IC50", Amount: round4(ic50), Unit: textValue(inMapDR, "x_label"), Note: fmt.Sprintf("R² %s", formatNumber(round4(drRes.R2)))})
+		}
+		if len(res.Rows) > 0 {
+			res.Summary = fmt.Sprintf("剂量响应 %d 臂", len(res.Rows))
+		}
+		return res
 	case "sample_normalize":
 		rxnVal, rxnUnit, rxnErr := quantityParts(data["volume_per_unit"])
 		if rxnErr != nil || rxnVal <= 0 {
@@ -900,6 +989,79 @@ type wave1SeedingInputs struct {
 	Seed  corescimath.CellSeedingInput
 }
 
+func boolValue(m map[string]any, key string) bool {
+	if m == nil {
+		return false
+	}
+	b, _ := m[key].(bool)
+	return b
+}
+func normalizeStdModel(s string) coreanalysis.StandardCurveModel {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "wls_1x":
+		return coreanalysis.StandardCurveWLS1X
+	case "wls_1x2":
+		return coreanalysis.StandardCurveWLS1X2
+	case "wls_1_x":
+		return coreanalysis.StandardCurveWLS1X
+	case "wls_1_x2":
+		return coreanalysis.StandardCurveWLS1X2
+	case "4pl":
+		return coreanalysis.StandardCurve4PL
+	default:
+		return coreanalysis.StandardCurveModel(strings.ToLower(strings.TrimSpace(s)))
+	}
+}
+func pointXY(pm map[string]any) (float64, float64, bool) {
+	x, xok := numericValue(pm["x"])
+	if !xok {
+		x, xok = numericValue(pm["concentration"])
+	}
+	if !xok {
+		x, xok = numericValue(pm["conc"])
+	}
+	if !xok {
+		x, xok = numericValue(pm["dose"])
+	}
+	y, yok := numericValue(pm["y"])
+	if !yok {
+		y, yok = numericValue(pm["signal"])
+	}
+	if !yok {
+		y, yok = numericValue(pm["response"])
+	}
+	if !yok {
+		y, yok = numericValue(pm["value"])
+	}
+	return x, y, xok && yok
+}
+func parseStandardPoints(inMap map[string]any) []coreanalysis.StandardPoint {
+	var out []coreanalysis.StandardPoint
+	for _, praw := range mapSlice(inMap["points"]) {
+		x, y, ok := pointXY(praw)
+		if !ok {
+			continue
+		}
+		excl := boolValue(praw, "excluded")
+		if boolValue(praw, "include") {
+			excl = false
+		}
+		if _, hasInc := praw["included"]; hasInc {
+			excl = !boolValue(praw, "included") || excl
+		}
+		out = append(out, coreanalysis.StandardPoint{Concentration: x, Signal: y, Excluded: excl})
+	}
+	return out
+}
+func parseUnknownInputs(inMap map[string]any) []coreanalysis.UnknownSampleInput {
+	var out []coreanalysis.UnknownSampleInput
+	for _, um := range mapSlice(inMap["unknowns"]) {
+		sig, _ := numericValue(um["signal"])
+		df, _ := numericValue(um["dilution_factor"])
+		out = append(out, coreanalysis.UnknownSampleInput{SampleID: firstNonEmpty(textValue(um, "sample_id"), textValue(um, "label"), textValue(um, "id")), Signal: sig, DilutionFactor: df})
+	}
+	return out
+}
 func calcInputsMap(data map[string]any) map[string]any {
 	if m, ok := data["inputs"].(map[string]any); ok && m != nil {
 		return m

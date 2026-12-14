@@ -980,14 +980,25 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				}
 				return
 			}
+			if item.CommandID == "plate.create" && item.Preset == "heatmap" && ld.Parsed != nil {
+				for _, m := range ld.Parsed.Modules {
+					if m.Kind == "plate" {
+						c.AddToast(ui.Toast{Title: "已存在孔板，读数热图为同一孔板的图层，无需新建孔板", Type: "info"})
+						v.Invalidate()
+						return
+					}
+				}
+			}
 			args := map[string]any{}
 			if stepID != "" {
 				args["step_id"] = stepID
 			} else if insertOffset >= 0 {
 				args["at_offset"] = insertOffset
 			}
-			if item.Kind != "" && item.CommandID == "block.insert" {
-				args["kind"] = item.Kind
+			if item.CommandID == "block.insert" {
+				if item.Kind != "" {
+					args["kind"] = item.Kind
+				}
 				if item.Preset != "" {
 					args["preset"] = item.Preset
 				}
