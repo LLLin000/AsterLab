@@ -15,6 +15,8 @@ import (
 	"asterlab-mygo-prototype/internal/theme"
 )
 
+// TestWave1_BlankNotebookProductionE2E is the Wave 1 Integration E2E (also see
+// TestWave1_UserJourney_BlankToMultiPlateUIOnlyE2E for the strict 100% UI-only journey).
 func TestWave1_BlankNotebookProductionE2E(t *testing.T) {
 	vaultRoot := filepath.Join(t.TempDir(), "Wave1ProdVault")
 	if err := os.MkdirAll(vaultRoot, 0o755); err != nil {
@@ -127,12 +129,21 @@ func TestWave1_BlankNotebookProductionE2E(t *testing.T) {
 		commitDoc(nextSrc)
 	}
 
-	// 3. Trigger protected Auto-Fill ("复用实验分组排布") -> MUST preserve pinned wells & add ONLY 4 more Control wells (total 6, NOT 8).
+	// 3. Trigger protected Auto-Fill ("复用实验分组排布") -> shows LayoutDiffPreview banner -> click "确认应用"
 	if !scrollUntilVisible(tt, tm, "复用实验分组排布", 1360, 900) {
 		t.Fatalf("复用实验分组排布 not visible with pinned wells: %v", tt.Texts())
 	}
 	if err := tm.click(tt, "复用实验分组排布"); err != nil {
 		t.Fatalf("click 复用实验分组排布: %v", err)
+	}
+	if !scrollUntilVisible(tt, tm, "确认应用", 1360, 900) {
+		t.Fatalf("expected LayoutDiffPreview confirmation button '确认应用', texts=%v", tt.Texts())
+	}
+	if !tt.HasText("保留锁定 5") {
+		t.Fatalf("expected LayoutDiffPreview to show '保留锁定 5', texts=%v", tt.Texts())
+	}
+	if err := tm.click(tt, "确认应用"); err != nil {
+		t.Fatalf("click 确认应用 on LayoutDiffPreview: %v", err)
 	}
 
 	ldFilled, err := a.docStore.Open(relPath)

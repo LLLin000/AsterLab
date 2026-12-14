@@ -568,3 +568,104 @@ groups: {}
 		t.Fatalf("unexpected 2D column-wise serial dilution values: %+v", p.Layers["浓度梯度"])
 	}
 }
+
+func TestPinnedWellSampleIdentitiesPreservedAcrossAutoFillAndRelayout(t *testing.T) {
+	src := `---
+title: Pinned Sample Identity Preservation
+---
+
+` + "```asterlab" + `
+kind: group_table
+id: grp-1
+schema: 1
+rows:
+  - id: ctrl
+    name: Control
+    role: control
+    independent_n: 2
+    technical_repeats: 3
+  - id: blank
+    name: Blank
+    role: blank
+    independent_n: 1
+    technical_repeats: 3
+` + "```" + `
+
+` + "```asterlab" + `
+kind: plate
+id: plate-1
+schema: 1
+format: 96
+groups:
+  ctrl: [B2, B3]
+  blank: [H10, H11, H12]
+samples:
+  B2: ctrl-custom-donor-A
+  B3: ctrl-custom-donor-A
+  H10: media-blank-1
+  H11: media-blank-1
+  H12: media-blank-1
+replicates:
+  B2: 1
+  B3: 2
+  H10: 1
+  H11: 2
+  H12: 3
+roles:
+  B2: vehicle
+  B3: vehicle
+  H10: blank
+  H11: blank
+  H12: blank
+pinned_wells: [B2, B3, H10, H11, H12]
+` + "```" + `
+`
+	doc, err := Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := doc.Modules[1].Plate
+	geom, _ := geometryForPlate(p.Format, p.Topology, p.Rows, p.Columns)
+	patch, diff := distributeDocGroupsIntoPlate(doc, p, geom)
+	if diff == nil || len(diff.PreservedPinned) != 5 {
+		t.Fatalf("expected 5 preserved pinned wells in diff, got %+v", diff)
+	}
+	samples := patch["samples"].(map[string]string)
+	reps := patch["replicates"].(map[string]int)
+	roles := patch["roles"].(map[string]string)
+	if samples["B2"] != "ctrl-custom-donor-A" || samples["B3"] != "ctrl-custom-donor-A" || reps["B2"] != 1 || reps["B3"] != 2 || roles["B2"] != "vehicle" {
+		t.Fatalf("pinned ctrl custom sample/replicate/role clobbered by distributeDocGroupsIntoPlate: samples=%v reps=%v roles=%v", samples, reps, roles)
+	}
+	if samples["H10"] != "media-blank-1" || reps["H12"] != 3 || roles["H10"] != "blank" {
+		t.Fatalf("pinned blank custom sample/replicate/role clobbered: samples=%v reps=%v roles=%v", samples, reps, roles)
+	}
+
+	updatedSrc, err := doc.UpdateModule("plate-1", patch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc2, _ := Parse(updatedSrc)
+	p2 := doc2.Modules[1].Plate
+	if _, _, err := RelayoutExistingPlateWithDiff(doc2, p2, LayoutColMajor, true); err == nil || !strings.Contains(err.Error(), "已锁定孔位") {
+		t.Fatalf("expected RelayoutExistingPlateWithDiff to protect plate with recorded samples, got err=%v", err)
+	}
+
+	// On a pinned plate without recorded sample IDs, RelayoutExistingPlateWithDiff preserves all 5 pins
+	noSamplesSrc := strings.Replace(src, "samples:\n  B2: ctrl-custom-donor-A\n  B3: ctrl-custom-donor-A\n  H10: media-blank-1\n  H11: media-blank-1\n  H12: media-blank-1\nreplicates:\n  B2: 1\n  B3: 2\n  H10: 1\n  H11: 2\n  H12: 3\n", "", 1)
+	docNoS, err := Parse(noSamplesSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pNoS := docNoS.Modules[1].Plate
+	relPatch, relDiff, err := RelayoutExistingPlateWithDiff(docNoS, pNoS, LayoutColMajor, true)
+	if err != nil {
+		t.Fatalf("RelayoutExistingPlateWithDiff failed: %v", err)
+	}
+	if relDiff == nil || len(relDiff.PreservedPinned) != 5 {
+		t.Fatalf("expected 5 preserved pinned wells after relayout, got %+v", relDiff)
+	}
+	rRoles := relPatch["roles"].(map[string]string)
+	if rRoles["B2"] != "vehicle" || rRoles["H10"] != "blank" {
+		t.Fatalf("pinned roles clobbered by RelayoutExistingPlateWithDiff: %v", rRoles)
+	}
+}

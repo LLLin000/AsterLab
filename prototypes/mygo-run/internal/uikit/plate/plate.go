@@ -17,6 +17,7 @@ import (
 	"github.com/LLLin000/AsterUI/craft"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 
+	"github.com/LLLin000/AsterCore/vizui"
 	"asterlab-mygo-prototype/internal/theme"
 )
 
@@ -1884,51 +1885,35 @@ func RenderCompactSummaryCard(
 			}
 		})
 
-		// Proportional group color bar
-		// TODO(mygo 1.0): .Height(float32(t.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Radius(float32(t.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Background(t.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Border(t.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		propBar := ui.Row().Style(style.Width(style.Fill), style.Height(float32(t.Spacing12)), style.Radius(float32(t.ControlRadius)), style.Overflow(style.Clip), style.Background(t.Surface), style.BorderWidth(1), style.BorderColor(t.Border), style.Gap(0))
-		theme.ApplyRecessedWell(propBar, t)
-		propBar.Children(func() {
-			sumCounts := 0
-			for _, item := range legend {
-				if item.Count > 0 {
-					sumCounts += item.Count
-					// TODO(mygo 1.0): .Grow(float32(item.Count)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Grow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Background(item.Color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Box().Style(style.Height(style.Fill), style.Grow(float32(item.Count)), style.Basis(0), style.Background(item.Color))
+		// Real compact 2D spatial plate preview shared with AsterCore/vizui
+		dark := c.Theme() != nil && c.Theme().Dark
+		wellGroups := map[string]string{}
+		grpColors := map[string]style.Color{}
+		seenGrp := map[string]bool{}
+		var grpOrder []string
+		for coord, ws := range props.Wells {
+			if ws.Group != "" {
+				wellGroups[strings.ToUpper(strings.TrimSpace(coord))] = ws.Group
+				if !seenGrp[ws.Group] {
+					seenGrp[ws.Group] = true
+					grpOrder = append(grpOrder, ws.Group)
+					grpColors[ws.Group] = GroupColorIndexed(ws.Group, props.GroupIndex, dark)
 				}
 			}
-			if rem := totalWells - sumCounts; rem > 0 {
-				// TODO(mygo 1.0): .Grow(float32(rem)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Grow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Background(t.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Box().Style(style.Height(style.Fill), style.Grow(float32(rem)), style.Basis(0), style.Background(t.Canvas))
-			}
+		}
+		sort.Strings(grpOrder)
+		vizui.RenderCompactPlateCanvas(t.Tokens, vizui.CompactPlateSpec{
+			Rows:        rows,
+			Cols:        cols,
+			WellGroup:   wellGroups,
+			WellRole:    props.Roles,
+			Pinned:      props.PinnedIDs,
+			Excluded:    props.ExcludedIDs,
+			GroupColors: grpColors,
+			GroupOrder:  grpOrder,
+			GroupLabels: props.GroupLabels,
 		})
-
-		if len(legend) > 0 {
-			// TODO(mygo 1.0): .Gap(float32(t.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
-				for _, item := range legend {
-					dispLbl := formatPlateSuperLabel(item.Label)
-					// TODO(mygo 1.0): .Gap(float32(t.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Row().Style(style.Gap(float32(t.Spacing4)), style.Align(style.Center)).Children(func() {
-						// TODO(mygo 1.0): .Radius(float32(t.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Background(item.Color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Box().Style(style.Width(float32(t.Spacing8)), style.Height(float32(t.Spacing8)), style.Radius(float32(t.ControlRadius)), style.Background(item.Color))
-						// TODO(mygo 1.0): .FontSize(float32(t.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Textf("%s (%d)", dispLbl, item.Count).
-							Style(style.FontSize(float32(t.TextMeta)), style.TextColor(t.TextMuted), style.FontFeatures("tnum")).
-							ContentTransition(theme.NumericRoll(false))
-					})
-				}
-			})
-		} else {
-			// TODO(mygo 1.0): .FontSize(float32(t.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		if len(legend) == 0 {
 			ui.Text("尚无孔位分组，打开全屏排板开始点选或涂抹标注").
 				Style(style.FontSize(float32(t.TextMeta)), style.TextColor(t.TextMuted))
 		}

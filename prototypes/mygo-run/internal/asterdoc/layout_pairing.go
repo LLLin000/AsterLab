@@ -106,6 +106,33 @@ func ToggleTopLevelModuleFullWidthInSource(source, moduleID string, full bool) (
 	return SetTopLevelModuleDirectiveInSource(source, moduleID, "layout", val)
 }
 
+// ReadModuleDensityDirective returns the persisted `# @density:` directive ("micro"|"small"|"medium"|"large"),
+// defaulting to "" when unset.
+func ReadModuleDensityDirective(body string) string {
+	val := strings.ToLower(strings.TrimSpace(moduleDirectiveValue(body, "density")))
+	switch val {
+	case "micro", "small", "medium", "large":
+		return val
+	default:
+		return ""
+	}
+}
+
+// SetTopLevelModuleDensityInSource persists `# @density: <tier>` (or clears it when empty/"medium")
+// on a top-level module fence, surviving save, Undo/Redo, and disk reload.
+func SetTopLevelModuleDensityInSource(source, moduleID, density string) (string, error) {
+	norm := strings.ToLower(strings.TrimSpace(density))
+	if norm == "medium" || norm == "auto" {
+		norm = ""
+	}
+	switch norm {
+	case "", "micro", "small", "large":
+	default:
+		return "", fmt.Errorf("unsupported density %q", density)
+	}
+	return SetTopLevelModuleDirectiveInSource(source, moduleID, "density", norm)
+}
+
 // isPairableModuleKind reports whether a top-level module kind can participate in
 // automatic rectangular twin pairing.
 func isPairableModuleKind(kind string) bool {
@@ -156,9 +183,10 @@ func figureDataHasGraphic(data map[string]any) bool {
 }
 
 type pairSegmentMetrics struct {
-	minW  float32
-	estH  float32
-	class string
+	minW        float32
+	estH        float32
+	class       string
+	plateFormat int
 }
 
 func estimatePairMetrics(vs visualFlowSeg) (pairSegmentMetrics, bool) {
@@ -200,11 +228,11 @@ func estimatePairMetrics(vs visualFlowSeg) (pairSegmentMetrics, bool) {
 			return pairSegmentMetrics{}, false
 		}
 		effRows := rows
-		if effRows < 1 {
-			effRows = 1
+		if effRows < 2 {
+			effRows = 2
 		}
 		return pairSegmentMetrics{
-			minW:  330,
+			minW:  280,
 			estH:  88 + float32(effRows)*36,
 			class: "group_table",
 		}, true
@@ -217,13 +245,15 @@ func estimatePairMetrics(vs visualFlowSeg) (pairSegmentMetrics, bool) {
 		if !ok {
 			return pairSegmentMetrics{}, false
 		}
-		if p.Topology == "rack_1d" || p.Format > 24 || geom.Columns > 6 || geom.Rows > 4 {
+		if p.Topology == "rack_1d" || p.Format > 96 || geom.Columns > 12 || geom.Rows > 8 {
 			return pairSegmentMetrics{}, false
 		}
 		var minW, rowPitch float32 = 340, 46
 		switch {
+		case p.Format >= 48 || geom.Columns >= 8:
+			minW, rowPitch = 360, 26
 		case p.Format >= 24 || geom.Columns >= 6:
-			minW, rowPitch = 380, 40
+			minW, rowPitch = 360, 40
 		case p.Format <= 6:
 			minW, rowPitch = 310, 52
 		}
@@ -234,7 +264,7 @@ func estimatePairMetrics(vs visualFlowSeg) (pairSegmentMetrics, bool) {
 		if len(p.Groups) > 0 {
 			estH += 24
 		}
-		return pairSegmentMetrics{minW: minW, estH: estH, class: "plate"}, true
+		return pairSegmentMetrics{minW: minW, estH: estH, class: "plate", plateFormat: p.Format}, true
 	case "figure":
 		if !figureDataHasGraphic(data) {
 			return pairSegmentMetrics{minW: 280, estH: 86, class: "media"}, true
@@ -277,23 +307,28 @@ func canPairVisualSegments(doc *Document, a, b visualFlowSeg, availW float32) bo
 		return false
 	}
 	pairAllowed := false
+	isPlateGroupPair := (ma.class == "group_table" && mb.class == "plate") || (ma.class == "plate" && mb.class == "group_table")
+	maxPlateFmt := ma.plateFormat
+	if mb.plateFormat > maxPlateFmt {
+		maxPlateFmt = mb.plateFormat
+	}
 	switch {
 	case ma.class == "timer" && mb.class == "timer":
 		pairAllowed = true
 	case ma.class == "calculator" && mb.class == "calculator":
 		pairAllowed = true
-	case (ma.class == "group_table" && mb.class == "plate") || (ma.class == "plate" && mb.class == "group_table"):
-		pairAllowed = true
+	case isPlateGroupPair:
+		pairAllowed = maxPlateFmt <= 24 || availW >= 720
 	case ma.class == "media" && mb.class == "media":
 		pairAllowed = true
 	case ma.class == "param_table" && mb.class == "param_table":
 		pairAllowed = true
 	case (ma.class == "param_table" && mb.class == "plate") || (ma.class == "plate" && mb.class == "param_table"):
-		pairAllowed = true
+		pairAllowed = maxPlateFmt <= 24
 	case (ma.class == "param_table" && mb.class == "attachment") || (ma.class == "attachment" && mb.class == "param_table"):
 		pairAllowed = true
 	case (ma.class == "plate" && mb.class == "attachment") || (ma.class == "attachment" && mb.class == "plate"):
-		pairAllowed = true
+		pairAllowed = maxPlateFmt <= 24
 	case ma.class == "attachment" && mb.class == "attachment":
 		pairAllowed = true
 	}
@@ -306,7 +341,11 @@ func canPairVisualSegments(doc *Document, a, b visualFlowSeg, availW float32) bo
 	}
 	maxH := float32(math.Max(float64(ma.estH), float64(mb.estH)))
 	minH := float32(math.Min(float64(ma.estH), float64(mb.estH)))
-	if minH <= 0 || maxH/minH > 1.50 {
+	maxRatio := float32(1.50)
+	if isPlateGroupPair {
+		maxRatio = 2.20
+	}
+	if minH <= 0 || maxH/minH > maxRatio {
 		return false
 	}
 	return true

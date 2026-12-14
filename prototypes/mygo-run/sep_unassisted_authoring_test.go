@@ -38,7 +38,18 @@ func (tm *sepAuthoringTelemetry) click(tt *ui.Tester, target string) error {
 	err := tt.Click(target)
 	tt.Frame()
 	if err != nil {
-		tm.clickLog = append(tm.clickLog, fmt.Sprintf("FAIL click(%q) found=%v err=%v", target, found, err))
+		var overlaps []string
+		cx, cy := r.X+r.W*0.5, r.Y+r.H*0.5
+		for _, ai := range tt.AccessAll() {
+			if ai.Offscreen || ai.Bounds.W <= 0 || ai.Bounds.H <= 0 {
+				continue
+			}
+			b := ai.Bounds
+			if cx >= b.X && cx <= b.X+b.W && cy >= b.Y && cy <= b.Y+b.H {
+				overlaps = append(overlaps, fmt.Sprintf("%s(%v,%.1f,%.1f,%.1fx%.1f)", ai.Name, ai.Role, b.X, b.Y, b.W, b.H))
+			}
+		}
+		tm.clickLog = append(tm.clickLog, fmt.Sprintf("FAIL click(%q) found=%v rect=(%.1f,%.1f %.1fx%.1f) overlaps=%v err=%v", target, found, r.X, r.Y, r.W, r.H, overlaps, err))
 		return err
 	}
 	tm.clicks++

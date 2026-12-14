@@ -826,6 +826,10 @@ func (d *Document) UpdateModuleWithDirective(id, dirKey, dirVal string, properti
 		data = map[string]any{}
 	}
 	for key, value := range properties {
+		if value == nil {
+			delete(data, key)
+			continue
+		}
 		data[key] = value
 	}
 	raw, err := yaml.Marshal(data)

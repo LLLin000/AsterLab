@@ -24,6 +24,21 @@ import (
 	"github.com/LLLin000/AsterCore/vizui"
 )
 
+type pendingPlateLayoutTx struct {
+	Patch map[string]any
+	Diff  coreasterdoc.LayoutDiffPreview
+}
+
+type cachedSeedingState struct {
+	sig   string
+	state *vizui.CellSeedingBlockState
+}
+
+type cachedRatioState struct {
+	sig   string
+	state *vizui.RatioPrepBlockState
+}
+
 // View renders an AsterML document with native modules. It never writes a
 // record: a change replaces the module's fence body and reports the new source
 // to OnChange, leaving validation and persistence to the caller.
@@ -209,10 +224,14 @@ type View struct {
 	gridBase            []string
 
 	ShowRightSidenotes    bool
-	SidenoteWidth         float32
-	docRootTopY           float32
-	docBlurPark           ui.Element
-	footnoteAnchorY       map[string]float32
+	SidenoteWidth                float32
+	docRootTopY                  float32
+	docBlurPark                  ui.Element
+	footnoteAnchorY              map[string]float32
+	pendingPlateDiff             map[string]*pendingPlateLayoutTx
+	vizSeedingStates             map[string]*cachedSeedingState
+	vizRatioStates               map[string]*cachedRatioState
+	componentBrowserInsertOffset int
 	footnoteNoteH         map[string]float32
 	footnoteCollapsed     map[string]bool
 	pillHoveredFNID       string
@@ -595,6 +614,12 @@ func (v *View) renderUnifiedLiveDocument() {
 						plusBtn := compactIconButton(lucide.Plus(), "在此块下方插入组件", components.ButtonGhost).Key("gh-add:" + handleKey)
 						components.Tooltip(plusBtn, "在下方插入组件")
 						plusBtn.PopoverMenuButton(func(m *ui.Menu) {
+							m.Item("打开可视化组件图库…").OnClick(func() {
+								v.componentBrowserInsertOffset = insertAfterOffset
+								v.ComponentBrowserOpen = true
+								v.invalidate()
+							})
+							m.Separator()
 							for _, si := range v.SlashItems {
 								si := si
 								m.Item(si.Label + "  (" + si.Slash + ")").OnClick(func() {
@@ -604,7 +629,13 @@ func (v *View) renderUnifiedLiveDocument() {
 						})
 					}
 					if moduleID != "" {
-						gripBtn := compactIconButton(lucide.GripVertical(), "块操作菜单", components.ButtonGhost).Key("gh-grip:" + handleKey)
+						gripLbl := "块操作菜单"
+						if mod := findModuleByID(v.Doc, moduleID); mod != nil {
+							if mt := textValue(mod.Data, "title"); mt != "" {
+								gripLbl = "块操作菜单 · " + mt
+							}
+						}
+						gripBtn := compactIconButton(lucide.GripVertical(), gripLbl, components.ButtonGhost).Key("gh-grip:" + handleKey)
 						components.Tooltip(gripBtn, "点击打开块操作菜单")
 						gripBtn.PopoverMenuButton(func(menu *ui.Menu) {
 							menu.Item("上移模块").OnClick(func() {
@@ -639,6 +670,31 @@ func (v *View) renderUnifiedLiveDocument() {
 										v.OnChange(next)
 									}
 								})
+							}
+							if mod := findModuleByID(v.Doc, moduleID); mod != nil && v.OnChange != nil &&
+								(mod.Kind == "plate" || mod.Kind == "group_table" ||
+									(mod.Kind == "calculator" && (textValue(mod.Data, "mode") == "seeding" || textValue(mod.Data, "mode") == "ratio_dilution"))) {
+								menu.Separator()
+								curDen := firstNonEmpty(ReadModuleDensityDirective(mod.Body), "medium")
+								for _, tier := range []struct {
+									val, lbl string
+								}{
+									{"micro", "密度：Micro 行内"},
+									{"small", "密度：Small 紧凑"},
+									{"medium", "密度：Medium 正文"},
+									{"large", "密度：Large 工作台"},
+								} {
+									tier := tier
+									lbl := tier.lbl
+									if curDen == tier.val {
+										lbl += " ✓"
+									}
+									menu.Item(lbl).OnClick(func() {
+										if next, err := SetTopLevelModuleDensityInSource(v.Doc.Source, moduleID, tier.val); err == nil {
+											v.OnChange(next)
+										}
+									})
+								}
 							}
 							menu.Separator()
 							menu.Item("删除模块").OnClick(func() {
@@ -1229,9 +1285,17 @@ func (v *View) renderUnifiedLiveDocument() {
 						if nextIdx := nextNonBlankVisualSegIndex(visualSegs, i, endIdx); nextIdx > i && canPairVisualSegments(v.Doc, vs, visualSegs[nextIdx], colW) {
 							leftSeg := vs
 							rightSeg := visualSegs[nextIdx]
+							leftGrow := float32(1)
+							rightGrow := float32(1)
+							lc, rc := pairClassForSegment(leftSeg), pairClassForSegment(rightSeg)
+							if lc == "plate" && rc == "group_table" {
+								leftGrow = 1.55
+							} else if lc == "group_table" && rc == "plate" {
+								rightGrow = 1.55
+							}
 							pairKey := fmt.Sprintf("%d-%d", leftSeg.seg.Start, rightSeg.seg.Start)
 							ui.Row().Key("pair-row:"+pairKey).Style(style.Width(style.Fill), style.Align(style.Stretch), style.Gap(float32(tok.Spacing12))).Children(func() {
-								ui.Box().Key("pair-l:"+pairKey).Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() {
+								ui.Box().Key("pair-l:"+pairKey).Style(style.Grow(leftGrow), style.Basis(0), style.MinWidth(0), style.Overflow(style.Clip)).Children(func() {
 									prevPaired := v.inPairedRow
 									prevSuppress := v.suppressLeftGutter
 									v.inPairedRow = true
@@ -1240,7 +1304,7 @@ func (v *View) renderUnifiedLiveDocument() {
 									v.inPairedRow = prevPaired
 									v.suppressLeftGutter = prevSuppress
 								})
-								ui.Box().Key("pair-r:"+pairKey).Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() {
+								ui.Box().Key("pair-r:"+pairKey).Style(style.Grow(rightGrow), style.Basis(0), style.MinWidth(0), style.Overflow(style.Clip)).Children(func() {
 									prevPaired := v.inPairedRow
 									prevSuppress := v.suppressLeftGutter
 									v.inPairedRow = true
@@ -1350,33 +1414,30 @@ func (v *View) renderUnifiedLiveDocument() {
 					})
 				})
 				if v.ComponentBrowserOpen {
+					insertAt := v.componentBrowserInsertOffset
+					if insertAt <= 0 || insertAt > len(src) {
+						insertAt = len(src)
+					}
 					cb := vizui.NewComponentBrowserState(func(kind string) {
 						switch kind {
 						case "plate":
-							v.OnExecuteSlash(SlashCommandItem{CommandID: "plate.create", Kind: "plate"}, "", len(src))
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "plate.create", Kind: "plate"}, "", insertAt)
 						case "group_table":
-							v.OnExecuteSlash(SlashCommandItem{CommandID: "group.create", Kind: "group_table"}, "", len(src))
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "group.create", Kind: "group_table"}, "", insertAt)
 						case "seeding", "ratio_dilution":
-							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "calculator", Preset: kind}, "", len(src))
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "calculator", Preset: kind}, "", insertAt)
 						case "step_heading":
 							if v.OnChange != nil {
-								sep := "\n\n"
-								if src == "" || strings.HasSuffix(src, "\n\n") {
-									sep = ""
-								} else if strings.HasSuffix(src, "\n") {
-									sep = "\n"
-								}
-								v.OnChange(src + sep + "#@ 1. 新实验步骤\n\n")
+								nextSrc := insertMarkdownSnippetAt(src, insertAt, "#@ 1. 新实验步骤")
+								v.OnChange(nextSrc)
 							}
 						case "checklist":
 							if v.OnChange != nil {
-								sep := "\n"
-								if src == "" || strings.HasSuffix(src, "\n") {
-									sep = ""
-								}
-								v.OnChange(src + sep + "- [ ] 待核对实验步骤\n")
+								nextSrc := insertMarkdownSnippetAt(src, insertAt, "- [ ] 待核对实验步骤")
+								v.OnChange(nextSrc)
 							}
 						}
+						v.componentBrowserInsertOffset = 0
 						v.ComponentBrowserOpen = false
 						v.invalidate()
 					})
@@ -2183,6 +2244,66 @@ func (v *View) plate(p *Plate) {
 		})
 	}
 
+	modDensity := ""
+	if mod := findModuleByID(v.Doc, p.ID); mod != nil {
+		modDensity = ReadModuleDensityDirective(mod.Body)
+	}
+	if modDensity == "micro" {
+		renderUnifiedModuleShell(v, plateIcon, p.ID, title, meta, editable, nil, func() {
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Textf("%d 孔规格 · 已排 %d 孔 · 已锁定 %d 孔", totalWells, len(wells), len(pinnedSet)).
+					Style(style.FontSize(float32(tok.TextData)), style.FontFeatures("tnum"), style.TextColor(tok.Text))
+				ui.Spacer()
+				for gid, ws := range p.Groups {
+					if len(ws) == 0 {
+						continue
+					}
+					lbl := lblMap[gid]
+					if lbl == "" {
+						lbl = gid
+					}
+					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(plateui.GroupColorIndexed(gid, idxMap, dark)))
+						ui.Textf("%s %d", lbl, len(ws)).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+					})
+				}
+			})
+		})
+		return
+	}
+
+	if modDensity == "small" {
+		renderUnifiedModuleShell(v, plateIcon, p.ID, title, meta, editable, nil, func() {
+			wellGrp := map[string]string{}
+			groupOrder := make([]string, 0, len(p.Groups))
+			for gid, ws := range p.Groups {
+				if len(ws) > 0 {
+					groupOrder = append(groupOrder, gid)
+				}
+				for _, w := range ws {
+					wellGrp[strings.ToUpper(strings.TrimSpace(w))] = gid
+				}
+			}
+			sort.Strings(groupOrder)
+			grpColors := map[string]style.Color{}
+			for _, gid := range groupOrder {
+				grpColors[gid] = plateui.GroupColorIndexed(gid, idxMap, dark)
+			}
+			vizui.RenderCompactPlateCanvas(tok.Tokens, vizui.CompactPlateSpec{
+				Rows:        geometry.Rows,
+				Cols:        geometry.Columns,
+				WellGroup:   wellGrp,
+				WellRole:    p.Roles,
+				Pinned:      pinnedSet,
+				Excluded:    excludedSet,
+				GroupColors: grpColors,
+				GroupOrder:  groupOrder,
+				GroupLabels: lblMap,
+			})
+		})
+		return
+	}
+
 	renderPlateBody := func() {
 		if v.UnifiedLive && (len(layerNames) > 0 || *newLayerOpen) {
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -2282,26 +2403,35 @@ func (v *View) plate(p *Plate) {
 						break
 					}
 				}
+				if v.pendingPlateDiff == nil {
+					v.pendingPlateDiff = map[string]*pendingPlateLayoutTx{}
+				}
+				stageOrApplyPlatePatch := func(patch map[string]any, diff *coreasterdoc.LayoutDiffPreview, hadExisting bool) {
+					if len(patch) == 0 {
+						return
+					}
+					needsConfirm := hadExisting || len(p.PinnedWells) > 0
+					if diff != nil && (diff.HasConflict || len(diff.Removed) > 0 || len(diff.Moved) > 0 || len(diff.OverPinnedByGroup) > 0 || len(diff.UnplacedByGroup) > 0) {
+						needsConfirm = true
+					}
+					if needsConfirm && diff != nil {
+						v.pendingPlateDiff[p.ID] = &pendingPlateLayoutTx{Patch: patch, Diff: *diff}
+						v.plateSelections[p.ID] = nil
+						v.invalidate()
+						return
+					}
+					delete(v.pendingPlateDiff, p.ID)
+					v.plateSelections[p.ID] = nil
+					v.emitAnyModuleEdit(p.ID, patch)
+				}
 				applyRelayout := func(dir PlateLayoutDirection, edgeBlank bool) {
-					nextGroups, nextRoles, _, relErr := RelayoutExistingPlate(v.Doc, p, dir, edgeBlank)
+					patch, diff, relErr := RelayoutExistingPlateWithDiff(v.Doc, p, dir, edgeBlank)
 					if relErr != nil {
 						v.PlateSampleError = relErr.Error()
 						return
 					}
 					v.PlateSampleError = ""
-					gMap := map[string]any{}
-					for gid, ws := range nextGroups {
-						arr := make([]any, len(ws))
-						for i, w := range ws {
-							arr[i] = w
-						}
-						gMap[gid] = arr
-					}
-					rMap := map[string]any{}
-					for w, rv := range nextRoles {
-						rMap[w] = rv
-					}
-					v.emitAnyModuleEdit(p.ID, map[string]any{"groups": gMap, "roles": rMap})
+					stageOrApplyPlatePatch(patch, diff, len(p.WellGroups()) > 0)
 				}
 				m.Item("自动顺排：按行横排").Disabled(len(p.Groups) == 0).OnClick(func() {
 					applyRelayout(LayoutRowMajor, hasEdgeBlank)
@@ -2334,9 +2464,13 @@ func (v *View) plate(p *Plate) {
 			v.buildComponentShareMenu(m, "plate", 1, map[string]any{"id": p.ID, "title": p.Title})
 		}
 
-		plateGridBox := ui.Column().Key("plate-grid:" + p.ID).Style(style.Width(style.Fill))
-		if v.ExpandedPlate != p.ID {
+		plateGridBox := ui.Column().Key("plate-grid:" + p.ID).Label("孔板网格").Style(style.Width(style.Fill))
+		if !v.inPairedRow && v.ExpandedPlate != p.ID {
 			plateGridBox.Style(theme.HeroFlyTransition(plateHeroMatch{PlateID: p.ID}))
+		}
+		effectiveZoom := v.PlateZoom
+		if v.inPairedRow && effectiveZoom <= 0 && geometry.Columns >= 8 {
+			effectiveZoom = 0.80
 		}
 		plateGridBox.Children(func() {
 			plateui.View(plateui.Props{
@@ -2347,30 +2481,60 @@ func (v *View) plate(p *Plate) {
 					v.plateSelections[p.ID] = ids
 					v.invalidate()
 				},
-				ColorBy: colorBy, FactorKey: factorKey, GroupIndex: idxMap, GroupLabels: lblMap, ExcludedIDs: excludedSet, PinnedIDs: pinnedSet, Zoom: v.PlateZoom, State: st,
+				ColorBy: colorBy, FactorKey: factorKey, GroupIndex: idxMap, GroupLabels: lblMap, ExcludedIDs: excludedSet, PinnedIDs: pinnedSet, Zoom: effectiveZoom, State: st,
 				ContextMenu: buildPlateMenu,
 			})
 		})
 		asterContextMenu(plateGridBox, buildPlateMenu)
 
 		if editable {
+			if tx := v.pendingPlateDiff[p.ID]; tx != nil {
+				vizui.RenderPlateDiffBanner(tok.Tokens, &tx.Diff, func() {
+					patch := tx.Patch
+					delete(v.pendingPlateDiff, p.ID)
+					v.plateSelections[p.ID] = nil
+					v.emitAnyModuleEdit(p.ID, patch)
+				}, func() {
+					delete(v.pendingPlateDiff, p.ID)
+					v.invalidate()
+				})
+			}
 			if len(selected) > 0 {
 				v.renderPlateFloatingBar(p, ownerStepID, selected, func(next []string) {
 					v.plateSelections[p.ID] = next
 				}, false, 1, nil)
-			} else if v.Doc != nil && len(v.Doc.GroupList()) > 0 && (len(p.Groups) == 0 || len(p.PinnedWells) > 0) {
+			} else if v.Doc != nil && len(v.Doc.GroupList()) > 0 && v.pendingPlateDiff[p.ID] == nil {
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					promptTxt := "框选孔位后分配分组，或直接复用当前实验分组："
+					btnLbl := "复用实验分组排布"
 					if len(p.PinnedWells) > 0 {
 						promptTxt = fmt.Sprintf("已锁定 %d 个孔位；自动排布仅填充剩余空闲孔位：", len(p.PinnedWells))
+					} else if len(p.WellGroups()) > 0 {
+						promptTxt = fmt.Sprintf("当前已排 %d 孔；可再次复用实验分组并预览差异：", len(p.WellGroups()))
+						btnLbl = "再次复用分组排布"
 					}
 					ui.Text(promptTxt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-					components.Button("复用实验分组排布", components.ButtonGhost).OnClick(func() {
-						patch := distributeDocGroupsIntoPlate(v.Doc, p, geometry)
-						if len(patch) > 0 {
-							v.plateSelections[p.ID] = nil
-							v.emitAnyModuleEdit(p.ID, patch)
+					components.Button(btnLbl, components.ButtonGhost).OnClick(func() {
+						hadExisting := len(p.WellGroups()) > 0
+						patch, diff := distributeDocGroupsIntoPlate(v.Doc, p, geometry)
+						if len(patch) == 0 {
+							return
 						}
+						needsConfirm := hadExisting || len(p.PinnedWells) > 0
+						if diff != nil && (diff.HasConflict || len(diff.Removed) > 0 || len(diff.Moved) > 0 || len(diff.OverPinnedByGroup) > 0 || len(diff.UnplacedByGroup) > 0) {
+							needsConfirm = true
+						}
+						if needsConfirm && diff != nil {
+							if v.pendingPlateDiff == nil {
+								v.pendingPlateDiff = map[string]*pendingPlateLayoutTx{}
+							}
+							v.pendingPlateDiff[p.ID] = &pendingPlateLayoutTx{Patch: patch, Diff: *diff}
+							v.plateSelections[p.ID] = nil
+							v.invalidate()
+							return
+						}
+						v.plateSelections[p.ID] = nil
+						v.emitAnyModuleEdit(p.ID, patch)
 					})
 				})
 			}
@@ -2658,15 +2822,39 @@ func prunePlateMapsForGeometry(p *Plate, topo string, rows, cols int) map[string
 	}
 }
 
-// distributeDocGroupsIntoPlate allocates declared experimental groups across an empty container
-// (supporting plate, dish, and rack_1d topologies) with unique sample/replicate mappings.
-func distributeDocGroupsIntoPlate(doc *Document, p *Plate, geom Geometry) map[string]any {
+// insertMarkdownSnippetAt inserts snippet cleanly at insertAt byte offset inside src.
+func insertMarkdownSnippetAt(src string, insertAt int, snippet string) string {
+	if insertAt < 0 {
+		insertAt = 0
+	}
+	if insertAt > len(src) {
+		insertAt = len(src)
+	}
+	before := src[:insertAt]
+	after := src[insertAt:]
+	lead := "\n\n"
+	if before == "" || strings.HasSuffix(before, "\n\n") {
+		lead = ""
+	} else if strings.HasSuffix(before, "\n") {
+		lead = "\n"
+	}
+	trail := "\n"
+	if strings.HasPrefix(after, "\n") {
+		trail = ""
+	}
+	return before + lead + snippet + trail + after
+}
+
+// distributeDocGroupsIntoPlate allocates declared experimental groups across a container
+// (supporting plate, dish, and rack_1d topologies) while strictly preserving pinned wells'
+// sample identities, replicates, and roles and returning a real LayoutDiffPreview.
+func distributeDocGroupsIntoPlate(doc *Document, p *Plate, geom Geometry) (map[string]any, *coreasterdoc.LayoutDiffPreview) {
 	if doc == nil || p == nil {
-		return nil
+		return nil, nil
 	}
 	docGroups := doc.GroupList()
 	if len(docGroups) == 0 {
-		return nil
+		return nil, nil
 	}
 	topo := normalizePlateTopology(p.Topology)
 	rows, cols := geom.Rows, geom.Columns
@@ -2691,6 +2879,11 @@ func distributeDocGroupsIntoPlate(doc *Document, p *Plate, geom Geometry) map[st
 			groups[g.ID] = []string{slot}
 			samples[slot] = g.ID + "-1"
 		}
+		return map[string]any{
+			"groups":     groups,
+			"samples":    samples,
+			"replicates": replicates,
+		}, nil
 	case "dish":
 		allSlots := make([]string, 0, rows*cols)
 		for r := 0; r < rows; r++ {
@@ -2715,82 +2908,14 @@ func distributeDocGroupsIntoPlate(doc *Document, p *Plate, geom Geometry) map[st
 				samples[w] = fmt.Sprintf("%s-dish-%d", g.ID, k+1)
 			}
 		}
+		return map[string]any{
+			"groups":     groups,
+			"samples":    samples,
+			"replicates": replicates,
+		}, nil
 	default:
-		if len(p.PinnedWells) > 0 {
-			coreGroups := make([]coreasterdoc.PlateLayoutGroupSpec, 0, len(docGroups))
-			for _, g := range docGroups {
-				indN := g.IndependentN
-				if indN <= 0 {
-					indN = 1
-				}
-				tech := g.TechnicalRepeats
-				if tech <= 0 {
-					tech = 3
-				}
-				role := strings.TrimSpace(g.Role)
-				if role == "" {
-					role = "treatment"
-				}
-				coreGroups = append(coreGroups, coreasterdoc.PlateLayoutGroupSpec{
-					ID:         g.ID,
-					Name:       g.Name,
-					Role:       role,
-					Replicates: indN * tech,
-				})
-			}
-			var pins []coreasterdoc.PlateWellState
-			for _, ws := range PlateToCoreWellStates(p) {
-				if ws.Pinned {
-					pins = append(pins, ws)
-				}
-			}
-			edgeBlank := rows >= 4 && cols >= 6
-			res, _ := coreasterdoc.ComputeProtectedPlateLayout(coreasterdoc.ProtectedPlateSpec{
-				Format:        rows * cols,
-				Groups:        coreGroups,
-				Direction:     coreasterdoc.LayoutRowMajor,
-				EdgeBlank:     edgeBlank,
-				PinnedWells:   pins,
-				PreviousWells: PlateToCoreWellStates(p),
-			})
-			groups = res.Groups
-			techByGroup := map[string]int{}
-			for _, g := range docGroups {
-				t := g.TechnicalRepeats
-				if t <= 0 {
-					t = 3
-				}
-				techByGroup[g.ID] = t
-			}
-			for gid, ws := range groups {
-				tech := techByGroup[gid]
-				if tech <= 0 {
-					tech = 1
-				}
-				for k, w := range ws {
-					samples[w] = fmt.Sprintf("%s-%d", gid, k/tech+1)
-					replicates[w] = k%tech + 1
-				}
-			}
-			return map[string]any{
-				"groups":       groups,
-				"roles":        coreRolesToLocalPlateRoles(res.Roles, p.Roles),
-				"pinned_wells": p.PinnedWells,
-				"samples":      samples,
-				"replicates":   replicates,
-			}
-		}
-		startRow := 1
-		if len(docGroups) > rows-1 {
-			startRow = 0
-		}
-		startCol := 2
-		if cols < 6 {
-			startCol = 1
-		}
-		for gi, g := range docGroups {
-			rIdx := (startRow + gi) % rows
-			rowChar := byte('A' + rIdx)
+		coreGroups := make([]coreasterdoc.PlateLayoutGroupSpec, 0, len(docGroups))
+		for _, g := range docGroups {
 			indN := g.IndependentN
 			if indN <= 0 {
 				indN = 1
@@ -2799,25 +2924,44 @@ func distributeDocGroupsIntoPlate(doc *Document, p *Plate, geom Geometry) map[st
 			if tech <= 0 {
 				tech = 3
 			}
-			need := indN * tech
-			avail := cols - startCol + 1
-			if need > avail {
-				need = avail
+			role := strings.TrimSpace(g.Role)
+			if role == "" {
+				role = "treatment"
 			}
-			for k := 0; k < need; k++ {
-				w := fmt.Sprintf("%c%d", rowChar, startCol+k)
-				groups[g.ID] = append(groups[g.ID], w)
-				bioIdx := k/tech + 1
-				repIdx := k%tech + 1
-				samples[w] = fmt.Sprintf("%s-%d", g.ID, bioIdx)
-				replicates[w] = repIdx
+			coreGroups = append(coreGroups, coreasterdoc.PlateLayoutGroupSpec{
+				ID:         g.ID,
+				Name:       g.Name,
+				Role:       role,
+				Replicates: indN * tech,
+			})
+		}
+		var pins []coreasterdoc.PlateWellState
+		for _, ws := range PlateToCoreWellStates(p) {
+			if ws.Pinned {
+				pins = append(pins, ws)
 			}
 		}
-	}
-	return map[string]any{
-		"groups":     groups,
-		"samples":    samples,
-		"replicates": replicates,
+		edgeBlank := rows >= 4 && cols >= 6
+		res, diff := coreasterdoc.ComputeProtectedPlateLayout(coreasterdoc.ProtectedPlateSpec{
+			Format:        rows * cols,
+			Groups:        coreGroups,
+			Direction:     coreasterdoc.LayoutRowMajor,
+			EdgeBlank:     edgeBlank,
+			PinnedWells:   pins,
+			PreviousWells: PlateToCoreWellStates(p),
+		})
+		groups = res.Groups
+		samples, replicates = preservePinnedAndAssignSampleIDs(p, docGroups, groups)
+		patch := map[string]any{
+			"groups":     groups,
+			"roles":      coreRolesToLocalPlateRoles(res.Roles, p.Roles),
+			"samples":    samples,
+			"replicates": replicates,
+		}
+		if len(p.PinnedWells) > 0 {
+			patch["pinned_wells"] = p.PinnedWells
+		}
+		return patch, &diff
 	}
 }
 

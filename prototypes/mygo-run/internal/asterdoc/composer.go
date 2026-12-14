@@ -426,6 +426,20 @@ func CalculatorFormulaPresets() []CalculatorFormulaPreset {
 	}
 }
 
+func latestPlateIDInDoc(doc *Document) string {
+	if doc == nil {
+		return ""
+	}
+	flat, _ := flattenModules(doc.Modules)
+	last := ""
+	for _, m := range flat {
+		if m.Kind == "plate" && m.ID != "" {
+			last = m.ID
+		}
+	}
+	return last
+}
+
 // DefaultCalculatorPreset constructs a formula-centered LaTeX calculator preset.
 func DefaultCalculatorPreset(doc *Document, stepID, preset string) map[string]any {
 	id := nextUniqueBlockID(doc, stepID+"-calc")
@@ -459,21 +473,31 @@ func DefaultCalculatorPreset(doc *Document, stepID, preset string) map[string]an
 			},
 		}
 	case "ratio_dilution":
-		return map[string]any{
+		plateRef := latestPlateIDInDoc(doc)
+		inputs := map[string]any{
+			"ratio_denom":          10,
+			"volume_per_target_ul": 100,
+			"overage_pct":          10,
+			"target_scope":         "all_occupied_wells",
+			"stock_label":          "工作母液",
+			"diluent_label":        "完全培养基",
+		}
+		out := map[string]any{
 			"kind":   "calculator",
 			"id":     id,
 			"schema": 1,
 			"title":  "工作液比例配制",
 			"mode":   "ratio_dilution",
-			"inputs": map[string]any{
-				"ratio_denom":          10,
-				"volume_per_target_ul": 100,
-				"overage_pct":          10,
-				"target_scope":         "all_occupied_wells",
-				"stock_label":          "工作母液",
-				"diluent_label":        "完全培养基",
-			},
+			"inputs": inputs,
 		}
+		if plateRef != "" {
+			inputs["source_mode"] = "bound"
+			out["plate_ref"] = plateRef
+		} else {
+			inputs["source_mode"] = "manual"
+			inputs["target_well_count"] = 12
+		}
+		return out
 	case "serial_dilution":
 		return map[string]any{
 			"kind": "calculator", "id": id, "schema": 1, "title": "连续倍比稀释", "mode": "formula",
@@ -505,20 +529,30 @@ func DefaultCalculatorPreset(doc *Document, stepID, preset string) map[string]an
 			},
 		}
 	case "seeding":
-		return map[string]any{
+		plateRef := latestPlateIDInDoc(doc)
+		inputs := map[string]any{
+			"target_cells_per_well": 5000,
+			"volume_per_well_ul":    100,
+			"overage_pct":           10,
+			"dilution_factor":       1,
+			"target_scope":          "cell_seeded_wells",
+		}
+		out := map[string]any{
 			"kind":   "calculator",
 			"id":     id,
 			"schema": 1,
 			"title":  "细胞计数与接种",
 			"mode":   "seeding",
-			"inputs": map[string]any{
-				"target_cells_per_well": 5000,
-				"volume_per_well_ul":    100,
-				"overage_pct":           10,
-				"dilution_factor":       1,
-				"target_scope":          "cell_seeded_wells",
-			},
+			"inputs": inputs,
 		}
+		if plateRef != "" {
+			inputs["source_mode"] = "bound"
+			out["plate_ref"] = plateRef
+		} else {
+			inputs["source_mode"] = "manual"
+			inputs["target_well_count"] = 12
+		}
+		return out
 	case "rcf_rpm":
 		return map[string]any{
 			"kind": "calculator", "id": id, "schema": 1, "title": "离心力换算 (RCF ↔ RPM)", "mode": "formula",

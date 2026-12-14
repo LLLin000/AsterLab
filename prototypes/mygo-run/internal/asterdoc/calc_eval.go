@@ -836,13 +836,23 @@ func EvalCalculatorWithActuals(doc *Document, data map[string]any, actuals *Calc
 		return res
 
 	case "seeding":
-		in := buildWave1CellSeedingInputs(doc, data, actuals)
+		in, err := buildWave1CellSeedingInputs(doc, data, actuals)
+		if err != nil {
+			res.Err = err
+			return res
+		}
 		cntRes := corescimath.CountCells(in.Count)
 		if cntRes.HasCount && in.Seed.ActualStockCellsPerML == nil {
 			v := cntRes.ViableCellsPerML
 			in.Seed.ActualStockCellsPerML = &v
 		}
 		seedRes := corescimath.ComputeCellSeeding(in.Seed)
+		if seedRes.Readiness == corescimath.OpReadinessInvalidTooDilute ||
+			seedRes.Readiness == corescimath.OpReadinessInvalidInsufficientStock ||
+			seedRes.Readiness == corescimath.OpReadinessInvalidInput {
+			res.Err = fmt.Errorf("%s", seedRes.ErrorMsg)
+			return res
+		}
 		res.Rows = []CalcRow{
 			{Label: "需总细胞数", Amount: round4(seedRes.TotalCellsNeeded), Unit: "cells"},
 			{Label: "总混悬液体积", Amount: round4(seedRes.TotalSuspensionUL), Unit: "uL"},
@@ -853,11 +863,7 @@ func EvalCalculatorWithActuals(doc *Document, data map[string]any, actuals *Calc
 				CalcRow{Label: "培养基", Amount: round4(*seedRes.MediaVolumeUL), Unit: "uL"},
 			)
 		}
-		if seedRes.Readiness == corescimath.OpReadinessInvalidTooDilute ||
-			seedRes.Readiness == corescimath.OpReadinessInvalidInsufficientStock ||
-			seedRes.Readiness == corescimath.OpReadinessInvalidInput {
-			res.Err = fmt.Errorf("%s", seedRes.ErrorMsg)
-		} else if seedRes.Readiness == corescimath.OpReadinessDraftWaitingCount {
+		if seedRes.Readiness == corescimath.OpReadinessDraftWaitingCount {
 			res.Summary = fmt.Sprintf("待实测计数 · %d 孔共需 %s 细胞", in.Seed.TargetWellCount, formatNumber(round4(seedRes.TotalCellsNeeded)))
 		} else {
 			res.Summary = fmt.Sprintf("%d 孔接种 · 取悬液 %s uL + 培养基 %s uL",
@@ -866,7 +872,11 @@ func EvalCalculatorWithActuals(doc *Document, data map[string]any, actuals *Calc
 		return res
 
 	case "ratio_dilution":
-		in := buildWave1RatioInput(doc, data)
+		in, err := buildWave1RatioInput(doc, data)
+		if err != nil {
+			res.Err = err
+			return res
+		}
 		ratRes := corescimath.ComputeRatioDilution(in)
 		if !ratRes.Valid {
 			res.Err = fmt.Errorf("%s", ratRes.ErrorMsg)
@@ -897,59 +907,125 @@ func calcInputsMap(data map[string]any) map[string]any {
 	return data
 }
 
-func resolvePlateTargetCountForCalc(doc *Document, data map[string]any, defaultScope coreasterdoc.OperationTargetScope) int {
-	inMap := calcInputsMap(data)
-	fallback := int(numOrDefault(inMap["target_well_count"], 1))
-	if doc == nil {
-		return fallback
+// BuildDocPlateOperationContext builds the authoritative container registry for
+// ResolveOperationTargetInContext across all plates in doc.
+func BuildDocPlateOperationContext(doc *Document) coreasterdoc.PlateOperationContext {
+	ctx := coreasterdoc.PlateOperationContext{
+		Containers: map[string][]coreasterdoc.PlateWellState{},
 	}
+	if doc == nil {
+		return ctx
+	}
+	flat, _ := flattenModules(doc.Modules)
+	for _, m := range flat {
+		if m.Kind == "plate" && m.Plate != nil {
+			ctx.Containers[m.ID] = PlateToCoreWellStates(m.Plate)
+		}
+	}
+	return ctx
+}
+
+func resolveCalcTargetStrict(doc *Document, data map[string]any, defaultScope coreasterdoc.OperationTargetScope) (int, coreasterdoc.OperationTargetRef, string, error) {
+	inMap := calcInputsMap(data)
+	plateID := firstNonEmpty(
+		textValue(data, "plate_ref"),
+		textValue(data, "container_ref"),
+		textValue(inMap, "plate_ref"),
+		textValue(inMap, "container_ref"),
+	)
+	opID := firstNonEmpty(textValue(data, "operation_id"), textValue(inMap, "operation_id"))
 	scopeStr := firstNonEmpty(textValue(inMap, "target_scope"), textValue(data, "target_scope"))
 	scope := defaultScope
 	if scopeStr != "" {
 		scope = coreasterdoc.OperationTargetScope(scopeStr)
 	}
-	if scope == "" {
-		return fallback
+	groupIDs := calcStringSlice(inMap["group_ids"])
+	if len(groupIDs) == 0 {
+		groupIDs = calcStringSlice(data["group_ids"])
 	}
-	plateID := firstNonEmpty(textValue(data, "plate_ref"), textValue(data, "container_ref"), textValue(inMap, "plate_ref"))
-	var targetPlate *Plate
-	flat, _ := flattenModules(doc.Modules)
-	for _, m := range flat {
-		if m.Kind == "plate" && m.Plate != nil {
-			if plateID == "" || m.ID == plateID {
-				targetPlate = m.Plate
-				break
-			}
+	explicitWells := calcStringSlice(inMap["explicit_wells"])
+	if len(explicitWells) == 0 {
+		explicitWells = calcStringSlice(data["explicit_wells"])
+	}
+	ref := coreasterdoc.OperationTargetRef{
+		ContainerID:   plateID,
+		OperationID:   opID,
+		Scope:         scope,
+		GroupIDs:      groupIDs,
+		ExplicitWells: explicitWells,
+	}
+
+	sourceMode := strings.ToLower(strings.TrimSpace(firstNonEmpty(textValue(inMap, "source_mode"), textValue(data, "source_mode"))))
+	manualRaw, hasManual := inMap["target_well_count"]
+	if !hasManual {
+		manualRaw, hasManual = inMap["target_count"]
+	}
+	if !hasManual {
+		manualRaw, hasManual = data["target_well_count"]
+	}
+	if sourceMode == "" {
+		if plateID == "" && hasManual {
+			sourceMode = "manual"
+		} else {
+			sourceMode = "bound"
 		}
 	}
-	if targetPlate == nil {
-		return fallback
+
+	if sourceMode == "manual" {
+		n, ok := numericValue(manualRaw)
+		if !ok || math.Trunc(n) != n || int(n) <= 0 {
+			return 0, ref, sourceMode, fmt.Errorf("独立手动模式需要大于 0 的整数目标孔数")
+		}
+		return int(n), ref, sourceMode, nil
 	}
-	wells, err := coreasterdoc.ResolveOperationTargetWells(PlateToCoreWellStates(targetPlate), coreasterdoc.OperationTargetRef{
-		ContainerID: targetPlate.ID,
-		Scope:       scope,
-	})
-	if err != nil || len(wells) == 0 {
-		return fallback
+
+	if plateID == "" && opID == "" {
+		return 0, ref, sourceMode, fmt.Errorf("未绑定目标容器：请选择关联孔板或切换为独立手动模式")
 	}
-	return len(wells)
+	if doc == nil {
+		return 0, ref, sourceMode, fmt.Errorf("缺少文档上下文，无法解析关联孔板 %q", plateID)
+	}
+	if scope == "" {
+		return 0, ref, sourceMode, fmt.Errorf("未指定目标作用域 target_scope")
+	}
+	ctx := BuildDocPlateOperationContext(doc)
+	wells, err := coreasterdoc.ResolveOperationTargetInContext(ctx, ref)
+	if err != nil {
+		return 0, ref, sourceMode, fmt.Errorf("目标容器解析失败：%w", err)
+	}
+	if len(wells) == 0 {
+		return 0, ref, sourceMode, fmt.Errorf("关联孔板 %q 中无符合目标作用域 (%s) 的孔位", plateID, scope)
+	}
+	return len(wells), ref, sourceMode, nil
 }
 
-func intSliceFromAny(raw any) []int {
-	items, ok := raw.([]any)
-	if !ok {
-		if ints, ok2 := raw.([]int); ok2 {
-			return append([]int(nil), ints...)
-		}
-		return nil
+func strictIntSliceFromAny(raw any, fieldName string) ([]int, error) {
+	if raw == nil {
+		return nil, nil
 	}
-	out := make([]int, 0, len(items))
-	for _, item := range items {
-		if n, ok := numericValue(item); ok {
-			out = append(out, int(math.Round(n)))
+	switch typed := raw.(type) {
+	case []int:
+		out := make([]int, 0, len(typed))
+		for _, v := range typed {
+			if v < 0 {
+				return nil, fmt.Errorf("%s 必须为非负整数", fieldName)
+			}
+			out = append(out, v)
 		}
+		return out, nil
+	case []any:
+		out := make([]int, 0, len(typed))
+		for _, item := range typed {
+			n, ok := numericValue(item)
+			if !ok || math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n || n < 0 {
+				return nil, fmt.Errorf("%s 必须为非负整数", fieldName)
+			}
+			out = append(out, int(n))
+		}
+		return out, nil
+	default:
+		return nil, fmt.Errorf("%s 格式无效，必须为整数数组", fieldName)
 	}
-	return out
 }
 
 func numOrDefault(raw any, def float64) float64 {
@@ -959,15 +1035,27 @@ func numOrDefault(raw any, def float64) float64 {
 	return def
 }
 
-func buildWave1CellSeedingInputs(doc *Document, data map[string]any, actuals *CalcActualContext) wave1SeedingInputs {
+func buildWave1CellSeedingInputs(doc *Document, data map[string]any, actuals *CalcActualContext) (wave1SeedingInputs, error) {
 	inMap := calcInputsMap(data)
-	dil := numOrDefault(inMap["dilution_factor"], 1)
-	if dil <= 0 {
-		dil = 1
+	sqCounts, err := strictIntSliceFromAny(inMap["square_counts"], "活细胞计数")
+	if err != nil {
+		return wave1SeedingInputs{}, err
+	}
+	deadCounts, err := strictIntSliceFromAny(inMap["dead_counts"], "死细胞计数")
+	if err != nil {
+		return wave1SeedingInputs{}, err
+	}
+	dil := 1.0
+	if rawDil, exists := inMap["dilution_factor"]; exists && rawDil != nil {
+		v, ok := numericValue(rawDil)
+		if !ok || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+			return wave1SeedingInputs{}, fmt.Errorf("稀释倍数必须大于 0")
+		}
+		dil = v
 	}
 	countIn := corescimath.CellCountInput{
-		SquareCounts:        intSliceFromAny(inMap["square_counts"]),
-		DeadCounts:          intSliceFromAny(inMap["dead_counts"]),
+		SquareCounts:        sqCounts,
+		DeadCounts:          deadCounts,
 		DilutionFactor:      dil,
 		ChamberVolumeML:     numOrDefault(inMap["chamber_volume_ml"], 0),
 		MinViabilityWarnPct: numOrDefault(inMap["min_viability_warn_pct"], 0),
@@ -984,28 +1072,36 @@ func buildWave1CellSeedingInputs(doc *Document, data map[string]any, actuals *Ca
 	if v, ok := numericValue(inMap["available_stock_volume_ul"]); ok && v >= 0 {
 		availVol = &v
 	}
+	targetCount, _, _, targetErr := resolveCalcTargetStrict(doc, data, coreasterdoc.ScopeCellSeededWells)
+	if targetErr != nil {
+		return wave1SeedingInputs{Count: countIn}, targetErr
+	}
 	seedIn := corescimath.CellSeedingInput{
 		TargetCellsPerWell:     numOrDefault(inMap["target_cells_per_well"], 5000),
 		VolumePerWellUL:        numOrDefault(inMap["volume_per_well_ul"], 100),
-		TargetWellCount:        resolvePlateTargetCountForCalc(doc, data, coreasterdoc.ScopeCellSeededWells),
+		TargetWellCount:        targetCount,
 		OveragePct:             numOrDefault(inMap["overage_pct"], 10),
 		ActualStockCellsPerML:  actualStock,
 		AvailableStockVolumeUL: availVol,
 		MinPipetteWarnUL:       numOrDefault(inMap["min_pipette_warn_ul"], 0),
 	}
-	return wave1SeedingInputs{Count: countIn, Seed: seedIn}
+	return wave1SeedingInputs{Count: countIn, Seed: seedIn}, nil
 }
 
-func buildWave1RatioInput(doc *Document, data map[string]any) corescimath.RatioDilutionInput {
+func buildWave1RatioInput(doc *Document, data map[string]any) (corescimath.RatioDilutionInput, error) {
 	inMap := calcInputsMap(data)
+	targetCount, _, _, targetErr := resolveCalcTargetStrict(doc, data, coreasterdoc.ScopeAllOccupiedWells)
+	if targetErr != nil {
+		return corescimath.RatioDilutionInput{}, targetErr
+	}
 	return corescimath.RatioDilutionInput{
 		RatioDenom:        numOrDefault(inMap["ratio_denom"], 10),
 		VolumePerTargetUL: numOrDefault(inMap["volume_per_target_ul"], 100),
-		TargetCount:       resolvePlateTargetCountForCalc(doc, data, coreasterdoc.ScopeAllOccupiedWells),
+		TargetCount:       targetCount,
 		OveragePct:        numOrDefault(inMap["overage_pct"], 10),
 		Mode:              "simple_dilution",
 		MinPipetteWarnUL:  numOrDefault(inMap["min_pipette_warn_ul"], 0),
-	}
+	}, nil
 }
 
 func round4(v float64) float64 {

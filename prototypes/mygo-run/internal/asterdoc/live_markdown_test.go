@@ -259,3 +259,45 @@ groups:
 		t.Fatalf("expected focusRelationTarget to set ScrollToModuleID=plate-1, got %q", v.ScrollToModuleID)
 	}
 }
+
+func TestLivePreview_PreservesStepPillAndCheckboxAcrossFrames(t *testing.T) {
+	src := `---
+title: Live Preview Multi-Frame Test
+---
+
+#@ 1. 细胞计数与接种
+
+- [ ] 完成血球计数
+
+#@ 2. 工作液配制
+
+- [ ] 按 1:50 比例配制工作液
+`
+	doc, err := Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := &View{
+		Doc:         doc,
+		Mode:        ModeDesign,
+		UnifiedLive: true,
+		Allowed:     map[string]bool{PermDocumentEdit: true},
+	}
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(theme.LightTheme())
+		v.Render()
+	}, 960, 720)
+
+	// Frame 1 & Frame 2+: rebuilding fresh editor.State MUST keep Step Pills & Checkboxes
+	for frame := 1; frame <= 3; frame++ {
+		tt.Frame()
+		if !tt.HasText("STEP 1") || !tt.HasText("STEP 2") {
+			t.Fatalf("frame %d: missing STEP pills, texts=%v", frame, tt.Texts())
+		}
+		joined := strings.Join(tt.Texts(), "\n")
+		if strings.Contains(joined, "#@ 1.") || strings.Contains(joined, "#@ 2.") || strings.Contains(joined, "- [ ]") {
+			t.Fatalf("frame %d: raw markdown leaked into rendered live preview:\n%s", frame, joined)
+		}
+	}
+}

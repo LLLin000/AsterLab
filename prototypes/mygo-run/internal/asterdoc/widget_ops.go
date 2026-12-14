@@ -885,7 +885,7 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 				return
 			}
 			if mode == "ratio_dilution" && len(rows) == 0 {
-				v.renderWave1RatioCalculator(tok, moduleID, title, data)
+				v.renderWave1RatioCalculator(tok, moduleID, title, data, editableDesign)
 				return
 			}
 
@@ -3723,50 +3723,281 @@ func sameIntSlice(a, b []int) bool {
 	return true
 }
 
+func (v *View) docCalcBindingOptions() ([]vizui.ContainerBindingOption, []vizui.GroupBindingOption) {
+	if v == nil || v.Doc == nil {
+		return nil, nil
+	}
+	flat, _ := flattenModules(v.Doc.Modules)
+	var containers []vizui.ContainerBindingOption
+	for _, m := range flat {
+		if m.Kind == "plate" && m.Plate != nil {
+			title := strings.TrimSpace(m.Plate.Title)
+			if title == "" {
+				title = firstNonEmpty(textValue(m.Data, "title"), m.ID)
+			}
+			containers = append(containers, vizui.ContainerBindingOption{
+				ID:        m.ID,
+				Title:     title,
+				WellCount: len(m.Plate.WellGroups()),
+			})
+		}
+	}
+	var groups []vizui.GroupBindingOption
+	for _, g := range v.Doc.GroupList() {
+		groups = append(groups, vizui.GroupBindingOption{
+			ID:   g.ID,
+			Name: g.Name,
+			Role: g.Role,
+		})
+	}
+	return containers, groups
+}
+
+func cloneStringAnyMap(src map[string]any) map[string]any {
+	out := make(map[string]any, len(src))
+	for k, val := range src {
+		out[k] = val
+	}
+	return out
+}
+
+func wave1SeedingDataSig(data map[string]any, inMap map[string]any) string {
+	return fmt.Sprintf("p=%s|c=%s|sm=%s|sc=%s|g=%v|w=%v|tc=%.4f|vw=%.4f|ov=%.4f|df=%.4f|sq=%v|dc=%v|mc=%.0f",
+		textValue(data, "plate_ref"), textValue(data, "container_ref"),
+		textValue(inMap, "source_mode"), textValue(inMap, "target_scope"),
+		inMap["group_ids"], inMap["explicit_wells"],
+		numOrDefault(inMap["target_cells_per_well"], 5000),
+		numOrDefault(inMap["volume_per_well_ul"], 100),
+		numOrDefault(inMap["overage_pct"], 10),
+		numOrDefault(inMap["dilution_factor"], 1),
+		inMap["square_counts"], inMap["dead_counts"],
+		numOrDefault(inMap["target_well_count"], 0),
+	)
+}
+
+func wave1RatioDataSig(data map[string]any, inMap map[string]any) string {
+	return fmt.Sprintf("p=%s|c=%s|sm=%s|sc=%s|g=%v|w=%v|rd=%.4f|vt=%.4f|ov=%.4f|mc=%.0f|sl=%s|dl=%s",
+		textValue(data, "plate_ref"), textValue(data, "container_ref"),
+		textValue(inMap, "source_mode"), textValue(inMap, "target_scope"),
+		inMap["group_ids"], inMap["explicit_wells"],
+		numOrDefault(inMap["ratio_denom"], 10),
+		numOrDefault(inMap["volume_per_target_ul"], 100),
+		numOrDefault(inMap["overage_pct"], 10),
+		numOrDefault(inMap["target_well_count"], 0),
+		textValue(inMap, "stock_label"), textValue(inMap, "diluent_label"),
+	)
+}
+
 func (v *View) renderWave1SeedingCalculator(tok theme.Tokens, moduleID, title string, data map[string]any, editable bool) {
 	inMap := calcInputsMap(data)
-	inputs := buildWave1CellSeedingInputs(v.Doc, data, v.CalcActuals)
-	st := vizui.NewCellSeedingBlockState(title, inputs.Count, inputs.Seed)
-	st.ID = moduleID
-	scopeStr := firstNonEmpty(textValue(inMap, "target_scope"), string(coreasterdoc.ScopeCellSeededWells))
-	st.TargetRef = coreasterdoc.OperationTargetRef{
-		ContainerID: firstNonEmpty(textValue(data, "plate_ref"), textValue(data, "container_ref")),
-		Scope:       coreasterdoc.OperationTargetScope(scopeStr),
+	inputs, buildErr := buildWave1CellSeedingInputs(v.Doc, data, v.CalcActuals)
+	sig := wave1SeedingDataSig(data, inMap)
+	if v.vizSeedingStates == nil {
+		v.vizSeedingStates = map[string]*cachedSeedingState{}
 	}
+	cached := v.vizSeedingStates[moduleID]
+	if cached == nil {
+		st := vizui.NewCellSeedingBlockState(title, inputs.Count, inputs.Seed)
+		cached = &cachedSeedingState{sig: sig, state: st}
+		v.vizSeedingStates[moduleID] = cached
+	} else if cached.sig != sig {
+		cached.state.SyncFromExternal(inputs.Count, inputs.Seed)
+		cached.sig = sig
+	}
+	st := cached.state
+	st.ID = moduleID
+	st.Title = title
+	st.Embedded = true
+	if mod := findModuleByID(v.Doc, moduleID); mod != nil {
+		st.Density = ReadModuleDensityDirective(mod.Body)
+	}
+	containerOpts, groupOpts := v.docCalcBindingOptions()
+	st.ContainerOptions = containerOpts
+	st.GroupOptions = groupOpts
+	opCtx := BuildDocPlateOperationContext(v.Doc)
+	st.OpContext = &opCtx
 	st.ResolveWells = v.docPlateWellResolver(data)
+
+	plateID := firstNonEmpty(textValue(data, "plate_ref"), textValue(data, "container_ref"), textValue(inMap, "plate_ref"))
+	scopeStr := firstNonEmpty(textValue(inMap, "target_scope"), string(coreasterdoc.ScopeCellSeededWells))
+	srcMode := strings.ToLower(strings.TrimSpace(firstNonEmpty(textValue(inMap, "source_mode"), textValue(data, "source_mode"))))
+	if srcMode == "" {
+		if plateID == "" && inputs.Seed.TargetWellCount > 0 {
+			srcMode = "manual"
+		} else {
+			srcMode = "bound"
+		}
+	}
+	if cached.sig == sig {
+		st.SourceMode = srcMode
+		st.TargetRef = coreasterdoc.OperationTargetRef{
+			ContainerID:   plateID,
+			OperationID:   firstNonEmpty(textValue(data, "operation_id"), textValue(inMap, "operation_id")),
+			Scope:         coreasterdoc.OperationTargetScope(scopeStr),
+			GroupIDs:      calcStringSlice(inMap["group_ids"]),
+			ExplicitWells: calcStringSlice(inMap["explicit_wells"]),
+		}
+	}
+	st.ValidationErr = ""
+	if buildErr != nil && srcMode != "manual" && plateID != "" {
+		st.ValidationErr = buildErr.Error()
+	} else if buildErr != nil && (strings.Contains(buildErr.Error(), "稀释倍数") || strings.Contains(buildErr.Error(), "计数")) {
+		st.ValidationErr = buildErr.Error()
+	}
 	st.ReadOnly = v.ReadOnly || (!editable && !v.LabMode)
 	st.OnChange = func() {
-		if sameIntSlice(st.CountInput.SquareCounts, inputs.Count.SquareCounts) &&
-			sameIntSlice(st.CountInput.DeadCounts, inputs.Count.DeadCounts) &&
-			st.CountInput.DilutionFactor == inputs.Count.DilutionFactor {
-			return
-		}
-		nextInputs := map[string]any{}
-		for k, val := range inMap {
-			nextInputs[k] = val
-		}
-		nextInputs["square_counts"] = st.CountInput.SquareCounts
-		nextInputs["dead_counts"] = st.CountInput.DeadCounts
+		nextInputs := cloneStringAnyMap(inMap)
+		nextInputs["square_counts"] = append([]int(nil), st.CountInput.SquareCounts...)
+		nextInputs["dead_counts"] = append([]int(nil), st.CountInput.DeadCounts...)
 		nextInputs["dilution_factor"] = st.CountInput.DilutionFactor
-		v.emitAnyModuleEdit(moduleID, map[string]any{"inputs": nextInputs})
+		nextInputs["target_cells_per_well"] = st.SeedingInput.TargetCellsPerWell
+		nextInputs["volume_per_well_ul"] = st.SeedingInput.VolumePerWellUL
+		nextInputs["overage_pct"] = st.SeedingInput.OveragePct
+		modeOut := st.SourceMode
+		if modeOut == "" {
+			modeOut = "bound"
+		}
+		nextInputs["source_mode"] = modeOut
+		if st.TargetRef.Scope != "" {
+			nextInputs["target_scope"] = string(st.TargetRef.Scope)
+		}
+		if len(st.TargetRef.GroupIDs) > 0 {
+			nextInputs["group_ids"] = append([]string(nil), st.TargetRef.GroupIDs...)
+		} else {
+			delete(nextInputs, "group_ids")
+		}
+		patch := map[string]any{"inputs": nextInputs}
+		if modeOut == "manual" {
+			if st.SeedingInput.TargetWellCount > 0 {
+				nextInputs["target_well_count"] = st.SeedingInput.TargetWellCount
+			}
+			patch["plate_ref"] = nil
+			patch["container_ref"] = nil
+		} else if st.TargetRef.ContainerID != "" {
+			patch["plate_ref"] = st.TargetRef.ContainerID
+		} else {
+			patch["plate_ref"] = nil
+		}
+		synth := cloneStringAnyMap(data)
+		if pr, ok := patch["plate_ref"].(string); ok {
+			synth["plate_ref"] = pr
+		} else {
+			delete(synth, "plate_ref")
+		}
+		cached.sig = wave1SeedingDataSig(synth, nextInputs)
+		v.emitAnyModuleEdit(moduleID, patch)
 	}
 	vizui.RenderCellSeedingContent(tok.Tokens, st, isMobileAsterdocViewport(v))
 }
 
-func (v *View) renderWave1RatioCalculator(tok theme.Tokens, moduleID, title string, data map[string]any) {
+func (v *View) renderWave1RatioCalculator(tok theme.Tokens, moduleID, title string, data map[string]any, editable bool) {
 	inMap := calcInputsMap(data)
-	in := buildWave1RatioInput(v.Doc, data)
+	in, buildErr := buildWave1RatioInput(v.Doc, data)
+	if buildErr != nil {
+		// Preserve editable numeric inputs from data even when target plate has 0 wells or is unbound
+		in = corescimath.RatioDilutionInput{
+			RatioDenom:        numOrDefault(inMap["ratio_denom"], 10),
+			VolumePerTargetUL: numOrDefault(inMap["volume_per_target_ul"], 100),
+			TargetCount:       int(numOrDefault(inMap["target_well_count"], 0)),
+			OveragePct:        numOrDefault(inMap["overage_pct"], 10),
+			Mode:              "simple_dilution",
+		}
+	}
 	stockLbl := firstNonEmpty(textValue(inMap, "stock_label"), "工作母液")
 	dilLbl := firstNonEmpty(textValue(inMap, "diluent_label"), "稀释液")
-	st := vizui.NewRatioPrepBlockState(title, stockLbl, dilLbl, in)
-	st.ID = moduleID
-	scopeStr := firstNonEmpty(textValue(inMap, "target_scope"), string(coreasterdoc.ScopeAllOccupiedWells))
-	st.TargetRef = coreasterdoc.OperationTargetRef{
-		ContainerID: firstNonEmpty(textValue(data, "plate_ref"), textValue(data, "container_ref")),
-		Scope:       coreasterdoc.OperationTargetScope(scopeStr),
+	sig := wave1RatioDataSig(data, inMap)
+	if v.vizRatioStates == nil {
+		v.vizRatioStates = map[string]*cachedRatioState{}
 	}
+	cached := v.vizRatioStates[moduleID]
+	if cached == nil {
+		st := vizui.NewRatioPrepBlockState(title, stockLbl, dilLbl, in)
+		cached = &cachedRatioState{sig: sig, state: st}
+		v.vizRatioStates[moduleID] = cached
+	} else if cached.sig != sig {
+		cached.state.SyncFromExternal(in)
+		cached.sig = sig
+	}
+	st := cached.state
+	st.ID = moduleID
+	st.Title = title
+	st.StockLabel = stockLbl
+	st.DiluentLabel = dilLbl
+	st.Embedded = true
+	if mod := findModuleByID(v.Doc, moduleID); mod != nil {
+		st.Density = ReadModuleDensityDirective(mod.Body)
+	}
+	containerOpts, groupOpts := v.docCalcBindingOptions()
+	st.ContainerOptions = containerOpts
+	st.GroupOptions = groupOpts
+	opCtx := BuildDocPlateOperationContext(v.Doc)
+	st.OpContext = &opCtx
 	st.ResolveWells = v.docPlateWellResolver(data)
-	_ = corescimath.OpReadinessReady
+
+	plateID := firstNonEmpty(textValue(data, "plate_ref"), textValue(data, "container_ref"), textValue(inMap, "plate_ref"))
+	scopeStr := firstNonEmpty(textValue(inMap, "target_scope"), string(coreasterdoc.ScopeAllOccupiedWells))
+	srcMode := strings.ToLower(strings.TrimSpace(firstNonEmpty(textValue(inMap, "source_mode"), textValue(data, "source_mode"))))
+	if srcMode == "" {
+		if plateID == "" && in.TargetCount > 0 {
+			srcMode = "manual"
+		} else {
+			srcMode = "bound"
+		}
+	}
+	if cached.sig == sig {
+		st.SourceMode = srcMode
+		st.TargetRef = coreasterdoc.OperationTargetRef{
+			ContainerID:   plateID,
+			OperationID:   firstNonEmpty(textValue(data, "operation_id"), textValue(inMap, "operation_id")),
+			Scope:         coreasterdoc.OperationTargetScope(scopeStr),
+			GroupIDs:      calcStringSlice(inMap["group_ids"]),
+			ExplicitWells: calcStringSlice(inMap["explicit_wells"]),
+		}
+	}
+	st.ValidationErr = ""
+	if buildErr != nil && srcMode != "manual" && plateID != "" {
+		st.ValidationErr = buildErr.Error()
+	}
+	st.ReadOnly = v.ReadOnly || (!editable && !v.LabMode)
+	st.OnChange = func() {
+		nextInputs := cloneStringAnyMap(inMap)
+		nextInputs["ratio_denom"] = st.Input.RatioDenom
+		nextInputs["volume_per_target_ul"] = st.Input.VolumePerTargetUL
+		nextInputs["overage_pct"] = st.Input.OveragePct
+		modeOut := st.SourceMode
+		if modeOut == "" {
+			modeOut = "bound"
+		}
+		nextInputs["source_mode"] = modeOut
+		if st.TargetRef.Scope != "" {
+			nextInputs["target_scope"] = string(st.TargetRef.Scope)
+		}
+		if len(st.TargetRef.GroupIDs) > 0 {
+			nextInputs["group_ids"] = append([]string(nil), st.TargetRef.GroupIDs...)
+		} else {
+			delete(nextInputs, "group_ids")
+		}
+		patch := map[string]any{"inputs": nextInputs}
+		if modeOut == "manual" {
+			if st.Input.TargetCount > 0 {
+				nextInputs["target_well_count"] = st.Input.TargetCount
+			}
+			patch["plate_ref"] = nil
+			patch["container_ref"] = nil
+		} else if st.TargetRef.ContainerID != "" {
+			patch["plate_ref"] = st.TargetRef.ContainerID
+		} else {
+			patch["plate_ref"] = nil
+		}
+		synth := cloneStringAnyMap(data)
+		if pr, ok := patch["plate_ref"].(string); ok {
+			synth["plate_ref"] = pr
+		} else {
+			delete(synth, "plate_ref")
+		}
+		cached.sig = wave1RatioDataSig(synth, nextInputs)
+		v.emitAnyModuleEdit(moduleID, patch)
+	}
 	vizui.RenderRatioPrepContent(tok.Tokens, st, isMobileAsterdocViewport(v))
 }
 

@@ -1648,7 +1648,8 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			fresh.SetSelections(sels...)
 		}
 		entry.state = fresh
-		entry.lastVersion = 0
+		entry.lastVersion = ^uint64(0)
+		entry.lastActiveLn = -1
 		entry.lastNLTextSig = ""
 	}
 	entry.docOffset = docOffset
@@ -1676,7 +1677,8 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			st.Buffer.SetLanguage(lang)
 		}
 		entry.syncedText = norm
-		entry.lastVersion = 0
+		entry.lastVersion = ^uint64(0)
+		entry.lastActiveLn = -1
 		entry.lastOwnedSource = ""
 		curBuf = norm
 	}
@@ -2019,7 +2021,8 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				st.Buffer.SetLanguage(lang)
 			}
 			entry.syncedText = nextClean
-			entry.lastVersion = 0
+			entry.lastVersion = ^uint64(0)
+			entry.lastActiveLn = -1
 			if onCommit != nil {
 				entry.lastOwnedSource = onCommit(nextClean)
 			}
@@ -2206,7 +2209,8 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				nextAll := raw[:start] + nextSeg + raw[end:]
 				st.Buffer.Edit(editor.Edit{Start: start, End: end, Text: nextSeg})
 				entry.syncedText = nextAll
-				entry.lastVersion = 0
+				entry.lastVersion = ^uint64(0)
+				entry.lastActiveLn = -1
 				if onCommit != nil {
 					entry.lastOwnedSource = onCommit(nextAll)
 				}

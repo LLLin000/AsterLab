@@ -542,3 +542,179 @@ func RelayoutExistingPlate(doc *Document, p *Plate, dir PlateLayoutDirection, ed
 	}
 	return plan.Plates[0].Groups, plan.Plates[0].Roles, 0, nil
 }
+
+// preservePinnedAndAssignSampleIDs preserves custom samples/replicates on pinned wells
+// untouched while assigning non-colliding sample & replicate numbers to remaining wells.
+func preservePinnedAndAssignSampleIDs(p *Plate, docGroups []GroupInfo, resGroups map[string][]string) (map[string]string, map[string]int) {
+	samples := map[string]string{}
+	replicates := map[string]int{}
+	if p == nil {
+		return samples, replicates
+	}
+	pinnedSet := map[string]bool{}
+	for _, pw := range p.PinnedWells {
+		if uw := strings.ToUpper(strings.TrimSpace(pw)); uw != "" {
+			pinnedSet[uw] = true
+		}
+	}
+	techByGroup := map[string]int{}
+	for _, g := range docGroups {
+		t := g.TechnicalRepeats
+		if t <= 0 {
+			t = 3
+		}
+		techByGroup[g.ID] = t
+	}
+	usedSlots := map[string]map[string]bool{}
+	for gid, ws := range resGroups {
+		if usedSlots[gid] == nil {
+			usedSlots[gid] = map[string]bool{}
+		}
+		for _, rawW := range ws {
+			w := strings.ToUpper(strings.TrimSpace(rawW))
+			if !pinnedSet[w] {
+				continue
+			}
+			sid := strings.TrimSpace(p.Samples[w])
+			if sid != "" {
+				samples[w] = sid
+			}
+			rep := p.Replicates[w]
+			if rep > 0 {
+				replicates[w] = rep
+			}
+			if sid != "" {
+				usedSlots[gid][fmt.Sprintf("%s#%d", sid, rep)] = true
+			}
+		}
+	}
+	for gid, ws := range resGroups {
+		tech := techByGroup[gid]
+		if tech <= 0 {
+			tech = 3
+		}
+		if usedSlots[gid] == nil {
+			usedSlots[gid] = map[string]bool{}
+		}
+		seq := 0
+		for _, rawW := range ws {
+			w := strings.ToUpper(strings.TrimSpace(rawW))
+			if pinnedSet[w] {
+				continue
+			}
+			for {
+				bioIdx := seq/tech + 1
+				repIdx := seq%tech + 1
+				candSid := fmt.Sprintf("%s-%d", gid, bioIdx)
+				slotKey := fmt.Sprintf("%s#%d", candSid, repIdx)
+				seq++
+				if !usedSlots[gid][slotKey] {
+					usedSlots[gid][slotKey] = true
+					samples[w] = candSid
+					replicates[w] = repIdx
+					break
+				}
+			}
+		}
+	}
+	return samples, replicates
+}
+
+// RelayoutExistingPlateWithDiff computes a protected relayout patch together with an
+// authoritative LayoutDiffPreview while strictly preserving pinned wells' samples, replicates, and roles.
+func RelayoutExistingPlateWithDiff(doc *Document, p *Plate, dir PlateLayoutDirection, edgeBlank bool) (map[string]any, *coreasterdoc.LayoutDiffPreview, error) {
+	if p == nil {
+		return nil, nil, fmt.Errorf("未找到孔板")
+	}
+	if hasRec, reason := PlateHasRecordedData(doc, p); hasRec {
+		return nil, nil, fmt.Errorf("无法自动重排：%s，为避免历史数据归组错乱已锁定孔位；请先清空记录或新建孔板", reason)
+	}
+	geom, ok := geometryForPlate(p.Format, p.Topology, p.Rows, p.Columns)
+	if !ok {
+		return nil, nil, fmt.Errorf("不支持的孔板规格 %d", p.Format)
+	}
+	var groupOrder []string
+	seen := map[string]bool{}
+	if doc != nil {
+		for _, g := range doc.GroupList() {
+			if len(p.Groups[g.ID]) > 0 && !seen[g.ID] {
+				groupOrder = append(groupOrder, g.ID)
+				seen[g.ID] = true
+			}
+		}
+	}
+	var rest []string
+	for gid := range p.Groups {
+		if !seen[gid] {
+			rest = append(rest, gid)
+		}
+	}
+	sort.Strings(rest)
+	groupOrder = append(groupOrder, rest...)
+
+	var coreGroups []coreasterdoc.PlateLayoutGroupSpec
+	totalSample := 0
+	for _, gid := range groupOrder {
+		ws := p.Groups[gid]
+		if len(ws) == 0 {
+			continue
+		}
+		allBlank := true
+		for _, w := range ws {
+			if !strings.EqualFold(p.Roles[strings.ToUpper(w)], "blank") {
+				allBlank = false
+				break
+			}
+		}
+		role := "treatment"
+		if allBlank {
+			role = "blank"
+		} else {
+			totalSample += len(ws)
+		}
+		coreGroups = append(coreGroups, coreasterdoc.PlateLayoutGroupSpec{
+			ID: gid, Name: gid, Role: role, Replicates: len(ws),
+		})
+	}
+	if edgeBlank {
+		edgeSet := edgeBlankWellSet(geom)
+		usable := geom.Rows*geom.Columns - len(edgeSet)
+		if len(edgeSet) == 0 {
+			return nil, nil, fmt.Errorf("%d 孔板规格不支持外周留空", p.Format)
+		}
+		if totalSample > usable {
+			return nil, nil, fmt.Errorf("外周留空后仅剩 %d 可用孔，当前实验组需 %d 孔（超出 %d 孔）", usable, totalSample, totalSample-usable)
+		}
+	}
+	var pins []coreasterdoc.PlateWellState
+	for _, ws := range PlateToCoreWellStates(p) {
+		if ws.Pinned {
+			pins = append(pins, ws)
+		}
+	}
+	cDir := coreasterdoc.LayoutRowMajor
+	if dir == LayoutColMajor {
+		cDir = coreasterdoc.LayoutColMajor
+	}
+	cRes, diff := coreasterdoc.ComputeProtectedPlateLayout(coreasterdoc.ProtectedPlateSpec{
+		Format:        p.Format,
+		Groups:        coreGroups,
+		Direction:     cDir,
+		EdgeBlank:     edgeBlank,
+		PinnedWells:   pins,
+		PreviousWells: PlateToCoreWellStates(p),
+	})
+	var docGroups []GroupInfo
+	if doc != nil {
+		docGroups = doc.GroupList()
+	}
+	samples, replicates := preservePinnedAndAssignSampleIDs(p, docGroups, cRes.Groups)
+	patch := map[string]any{
+		"groups":       cRes.Groups,
+		"roles":        coreRolesToLocalPlateRoles(cRes.Roles, p.Roles),
+		"pinned_wells": p.PinnedWells,
+		"samples":      samples,
+		"replicates":   replicates,
+	}
+	return patch, &diff, nil
+}

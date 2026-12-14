@@ -199,6 +199,23 @@ func ApplyUnifiedPlateAnnotation(doc *Document, plate *Plate, wells []string, ra
 		if gid == "" {
 			gid = createGroupInResult(doc, trimmed, inferredGroupRoleForWellRole(qcRole), &res)
 		}
+		if qcRole == "" && doc != nil {
+			for _, g := range doc.GroupList() {
+				if g.ID == gid {
+					switch strings.ToLower(strings.TrimSpace(g.Role)) {
+					case "blank":
+						qcRole = "blank"
+					case "control", "vehicle":
+						qcRole = "vehicle"
+					case "positive_control", "negative_control", "standard", "ntc":
+						qcRole = strings.ToLower(strings.TrimSpace(g.Role))
+					case "treatment":
+						qcRole = "sample"
+					}
+					break
+				}
+			}
+		}
 		for g, ws := range outGroups {
 			outGroups[g] = removeWellsFromList(ws, selected)
 		}
@@ -1175,7 +1192,7 @@ func (v *View) renderUnifiedPlateFloatingBar(
 						if mobileLayout {
 							chipAttrs = append(chipAttrs, style.MinHeight(float32(tok.Spacing48)), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)))
 						}
-						chip := ui.ButtonBase().Style(chipAttrs...)
+						chip := ui.ButtonBase().Key("pl-grp-chip:"+plate.ID+":"+gid).Label("分配分组："+lbl).Style(chipAttrs...)
 						chip.Children(func() {
 							ui.Row().Style(style.Gap(float32(tok.Spacing4)), style.Align(style.Center)).Children(func() {
 								ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(plateui.GroupColorIndexed(gid, idxMap, dark)))

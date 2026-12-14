@@ -12,6 +12,7 @@ import (
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 
+	"github.com/LLLin000/AsterCore/vizui"
 	"asterlab-mygo-prototype/internal/theme"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 )
@@ -351,6 +352,60 @@ func (v *View) renderUnifiedGroupTable(
 	rows []map[string]any, factorCols []string, idxMap map[string]int, editable bool,
 ) {
 	c := ui.Current()
+	modDensity := ""
+	if mod := findModuleByID(v.Doc, moduleID); mod != nil {
+		modDensity = ReadModuleDensityDirective(mod.Body)
+	}
+	if modDensity == "micro" {
+		renderUnifiedModuleShell(v, lucide.Table2(), moduleID, title, fmt.Sprintf("%d 组", len(rows)), editable, nil, func() {
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				for idx, rm := range rows {
+					gid := firstNonEmpty(textValue(rm, "id"), fmt.Sprintf("g-%d", idx+1))
+					gname := firstNonEmpty(textValue(rm, "name"), gid)
+					indN, _ := numericValue(rm["independent_n"])
+					techR, _ := numericValue(rm["technical_repeats"])
+					if techR == 0 {
+						techR, _ = numericValue(rm["replicate_count"])
+					}
+					dotColor := plateui.GroupColorIndexed(gid, idxMap, dark)
+					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(dotColor))
+						lbl := gname
+						if indN > 0 && techR > 0 {
+							lbl = fmt.Sprintf("%s (%d×%d)", gname, int(indN), int(techR))
+						}
+						ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.Text))
+					})
+				}
+			})
+		})
+		return
+	}
+	if modDensity == "small" {
+		renderUnifiedModuleShell(v, lucide.Table2(), moduleID, title, fmt.Sprintf("%d 组", len(rows)), editable, nil, func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+				for idx, rm := range rows {
+					gid := firstNonEmpty(textValue(rm, "id"), fmt.Sprintf("g-%d", idx+1))
+					gname := firstNonEmpty(textValue(rm, "name"), gid)
+					indN, _ := numericValue(rm["independent_n"])
+					techR, _ := numericValue(rm["technical_repeats"])
+					if techR == 0 {
+						techR, _ = numericValue(rm["replicate_count"])
+					}
+					dotColor := plateui.GroupColorIndexed(gid, idxMap, dark)
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+						ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(dotColor), style.NoShrink(true))
+						ui.Text(gname).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1))
+						if indN > 0 && techR > 0 {
+							vizui.RenderPairedReplicateDots(tok.Tokens, int(indN), int(techR), dotColor)
+							ui.Textf("%d 孔", int(indN)*int(techR)).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+						}
+					})
+				}
+			})
+		})
+		return
+	}
 	renderUnifiedModuleShell(v, lucide.Table2(), moduleID, title, fmt.Sprintf("%d 组", len(rows)), editable, nil, func() {
 		compact := v.MobileCompact || v.inPairedRow
 		if vw := c.Size().Peek().Width; vw > 0 && vw < 520 {
@@ -376,6 +431,8 @@ func (v *View) renderUnifiedGroupTable(
 					}
 				}
 				tb := BorderlessTextInput(tok, nBuf, float32(tok.TextBody), false, "组别名称")
+				tb.Key(fmt.Sprintf("gt-name:%s:%d", moduleID, idx))
+				tb.Label(fmt.Sprintf("组别 %d 名称", idx+1))
 				tb.Style(style.FontWeight(style.Bold))
 				tb.OnSubmit(commitName).
 					OnFocus(func(focused bool) {
@@ -404,6 +461,7 @@ func (v *View) renderUnifiedGroupTable(
 				})
 				sel := ui.SelectBase(rSig)
 				sel.Trigger.Key(fmt.Sprintf("gt-role:%s:%d:%s", moduleID, idx, gid))
+				sel.Trigger.Label(fmt.Sprintf("组别 %d 角色", idx+1))
 				StyleSelectQuiet(tok, sel)
 				sel.Trigger.Children(func() {
 					ui.Text(func() string { return groupRoleLabel(rSig.Get()) }).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
@@ -477,6 +535,8 @@ func (v *View) renderUnifiedGroupTable(
 				}
 				ui.Box().Style(style.Width(width), style.NoShrink(true)).Children(func() {
 					tb := BorderlessTextInput(tok, buf, float32(tok.TextMeta), false, dispPh)
+					tb.Key(fmt.Sprintf("gt-%s:%s:%d", draftSuffix, moduleID, idx))
+					tb.Label(fmt.Sprintf("组别 %d %s", idx+1, ph))
 					tb.Style(style.FontFeatures("tnum"))
 					tb.OnSubmit(commitInt).
 						OnFocus(func(focused bool) {
@@ -853,13 +913,19 @@ func (v *View) renderUnifiedGroupTable(
 							Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.NoShrink(true), style.Background(dotColor))
 						if compact {
 							ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 									ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 										renderNameField(idx, gid, gname)
 									})
 									ui.Box().Style(style.NoShrink(true)).Children(func() {
 										renderRoleField(idx, gid, role)
 									})
+								})
+								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+									if indN > 0 && techR > 0 {
+										vizui.RenderPairedReplicateDots(tok.Tokens, int(indN), int(techR), dotColor)
+									}
+									ui.Spacer()
 									nBadge := "—"
 									if indN > 0 && techR > 0 {
 										nBadge = fmt.Sprintf("n=%d×%d", int(indN), int(techR))
@@ -874,12 +940,14 @@ func (v *View) renderUnifiedGroupTable(
 												ui.Text("n=").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 											}
 											renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing24)+float32(tok.Spacing4), rowHover)
+											ui.Text("×").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+											renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing24)+float32(tok.Spacing8), rowHover)
 										})
 									} else {
 										ui.Text(nBadge).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true))
 									}
 								})
-								if cond != "" || (editable && touchMode) {
+								if cond != "" || (editable && v.MobileCompact) {
 									ui.Box().Style(style.Width(style.Fill)).Children(func() {
 										renderCondField(idx, gid, cond, rowHover)
 									})
@@ -896,21 +964,11 @@ func (v *View) renderUnifiedGroupTable(
 								renderCondField(idx, gid, cond, rowHover)
 							})
 							renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing48)*0.95, rowHover)
-							if hasTechRep {
+							if hasTechRep || editable {
 								renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing48)*1.05, rowHover)
 							}
 							if indN > 0 && techR > 0 {
-								showBio := min(int(indN), 5)
-								showTech := min(int(techR), 4)
-								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)), style.NoShrink(true)).Children(func() {
-									for b := 0; b < showBio; b++ {
-										ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-											for t := 0; t < showTech; t++ {
-												ui.Box().Style(style.Width(float32(tok.Spacing4)+1), style.Height(float32(tok.Spacing4)+1), style.Radius(float32(tok.PillRadius)), style.Background(dotColor))
-											}
-										})
-									}
-								})
+								vizui.RenderPairedReplicateDots(tok.Tokens, int(indN), int(techR), dotColor)
 							}
 						}
 						renderDeleteBtn(idx, gid, rowHover)
