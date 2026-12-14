@@ -1,113 +1,83 @@
-# 08 · 分阶段实施路线图、优先级评分与验收门禁（Phased Roadmap）
+# 08 · 纵向研发切片路线图与组件优先级重估（Wave 1–6 Roadmap）
 
-- **日期**：2026-12-13
-- **波次**：Wave 2C（AsterLab Scientific Component Atlas 工程实施规划）
+- **日期**：2026-12-13（依 Review Gate 审定意见修订）
+- **波次**：Wave 2C（AsterLab Scientific Component Atlas 工程实施路线）
 - **上游依据**：
   - [03 · 科学组件完整目录与七大共享引擎架构](file:///D:/L/AI/AsterLab/AsterLab/docs/research/component-atlas/03-scientific-component-catalog.md)
-  - [04 · 探索集实验 × 科学组件覆盖率矩阵与饱和度分析](file:///D:/L/AI/AsterLab/AsterLab/docs/research/component-atlas/04-experiment-component-coverage-matrix.md)
+  - [04 · 探索集实验 × 科学组件覆盖率矩阵与饱和度分析](file:///D:/L/AI/AsterLab/AsterLab/docs/research/component-atlas/04-experiment-component-coverage-matrix.md)（频次全量由 `scripts/audit_coverage.py` 重算）
   - [05 · 已有能力与缺口审计](file:///D:/L/AI/AsterLab/AsterLab/docs/research/component-atlas/05-existing-capability-gap-audit.md)
-  - [06 · 盲测留出集覆盖率与边界验证报告](file:///D:/L/AI/AsterLab/AsterLab/docs/research/component-atlas/06-holdout-coverage-validation.md)
+  - [09 · Scientific Component Visual Atlas 全组件视觉与交互设计图谱](file:///D:/L/AI/AsterLab/AsterLab/docs/research/component-atlas/09-scientific-component-visual-atlas.md)
+  - [10 · Wave 1 细胞实验设计纵切验收契约](file:///D:/L/AI/AsterLab/AsterLab/docs/research/component-atlas/10-wave1-acceptance-contract.md)
 
-> 说明：本路线图严格遵循 `05` 审计结论——**先完成底层收口与双轨清理，再补齐高频核心与高价值原生差异化组件，禁止继续在 `mygo-run/internal/` 扩张任何平行实现**。工作量按「单一职责 PR 人天」估算，对应 AsterLab `VPS Dev`（Core / CLI / Linux 单测）与 `Windows Gate`（MyGo GUI / 截图实测）双泳道分工。
-
----
-
-## 一、优先级评分矩阵（Engines & Components Scoring）
-
-评分公式参考四维权重：**科研频次（来自 `04` E01–E40 命中数，0–5 分）+ 竞品壁垒价值（0–5 分）+ 阻塞/双轨风险紧迫度（0–5 分）**；复杂度分档为 `S`（1–2 d）、`M`（3–5 d）、`L`（6–10 d）、`XL`（10+ d）。
-
-### 1.1 七大共享引擎实施定位
-
-| 引擎 ID | 引擎名称 | 代码现状定位（据 `05`） | 主要待办工作 | 复杂度 | 归属阶段 |
-|---|---|---|---|---|---|
-| **`ENG-07`** | Editorial & Manuscript | `astercmd` / `LiveDocument` / `HarnessGate` 已完备；旧壳双轨严重 | **全面淘汰 `mygo-run/internal/manuscript` 7 个旧渲染器与本地 `asterdoc` 镜像，统一 Undo 栈至 `astercmd`** | `L` | **Phase 0** |
-| **`ENG-03`** | SciMath & Formula | `scimath` 核心已成熟；`right_drawer.go` 有重复算法 | **清退 `right_drawer.go` 本地计算，补全细胞计数/接种、离心 RCF 互转、MW 与纯度配方公式** | `M` | **Phase 0 / 1** |
-| **`ENG-01`** | Spatial Grid | `PlateLayoutPlan` 与 `projection_plate.go` 已成熟 | 将 `mygo-run` 旧孔板切至 `AsterCore/vizui`；补强 `rack_1d`/`dish`/`cohort` 通用绑定 | `M` | **Phase 0 / 1** |
-| **`ENG-02`** | Sample & Relation Mapping | `SciGraph` 与 `allocation_matrix` 已就绪 | 强化 `n_basis_id` 防伪重复诊断；新增确定性区组随机化与双盲编码服务 | `M` | **Phase 1 / 2** |
-| **`ENG-04`** | Time & Schedule | 后端 `ScheduleProjection` 完备；缺独立 `vizui` 时间轴渲染 | 新增 `AsterCore/vizui/projection_timeline.go` 与热循环程序模型 | `M` | **Phase 1 / 2** |
-| **`ENG-05`** | Analysis & Curve | `AnalyzeCCK8`/`AnalyzeQPCR`/OLS 已有；缺 4PL 与检验 | 补齐 **4PL/5PL 非线性回归、IC50 收敛校验、超量程 `<LOD` 标记及 t-test / ANOVA 统计引擎** | `L` | **Phase 1 / 2** |
-| **`ENG-06`** | Geometry & LabSticker | `geometry_canvas` 与 26 枚 SVG 齐全 | 增强 `Quantitative` 等轴标尺校验、WB 对数迁移率轴模型与动态移液拓扑连线 | `M` | **Phase 2** |
-
-### 1.2 34 个科学组件优先级分级表（`SC-01..SC-34`）
-
-| 优先级/阶段 | 组件 ID & 名称 | 科研频次（E01–40） | 代码基础（据 `05`） | 关键增量范围 | 复杂度 |
-|---|---|---:|---|---|---|
-| **P0 · Phase 0/1** | `SC-34` 正文/公式/参数表/旁注/清单 | 40 | 核心完备，`checklist` 缺 L2 UI | 切至 `vizui` 单渲染树，补 `checklist` 投影与内联变量绑定 | `M` |
-| **P0 · Phase 1** | `SC-07` 实验分组与对照设计器 | 29 | 已成熟 | 统一 `astercmd` 写入、`n_basis_id` 伪重复硬告警与四密度切换 | `S` |
-| **P0 · Phase 1** | `SC-01` 微孔板布局器（6–384 孔） | 21 | 已成熟（`projection_plate`） | 替换旧壳渲染，补全框选/行列拖拽/`edge_guard` LLM-OFF 编辑 | `M` |
-| **P0 · Phase 1** | `SC-28` 通用实验数据记录表 | 34 | 已成熟（`data_table@1`） | 强制接入四态枚举（`Raw/Missing/Invalid/Undetected`）+ 衍生公式列 | `M` |
-| **P0 · Phase 1** | `SC-11` 单次稀释与比例配液 | 17 | 已成熟（`projection_ratio`） | 确保 `V_diluent<0` 红线报错不截断、补全手机端纵向算式对齐 | `S` |
-| **P0 · Phase 1** | `SC-12` 多组分工作液 / Master Mix | 16 | 已成熟（`projection_multicomp`） | 绑定 `SC-01`/`SC-07` 反应数、`Run` 态逐试剂打勾清单 | `S` |
-| **P0 · Phase 1** | `SC-13` 连续梯度稀释阶梯 | 7 | 已成熟（`projection_ladder`） | 死体积倒推与 `<0.5 µL` 移液量程警示 + 孔板联动映射 | `S` |
-| **P0 · Phase 1** | `SC-21` 比例区间时间线 | 28 | 有后端，缺 `projection_timeline.go` | 新建 `vizui` 比例区间条渲染文件 + `Run` 计划/实际偏差对比条 | `M` |
-| **P0 · Phase 1** | `SC-14` 细胞计数与接种密度计算器 | 9 | **完全缺失** | `scimath` 补细胞密度/活率/接种公式 + `vizui` 面板 + `Run` 沉淀 | `M` |
-| **P0 · Phase 1** | `SC-24` 孔板原始读数与热图 | 10 | 矩阵解析已有，缺四态热图 | `projection_plate.go` 增加读数色阶与坏孔 `Invalid` 右键剔除 | `M` |
-| **P0 · Phase 1** | `SC-25` 标准曲线与未知样反算 | 7 | OLS 已有，缺 4PL/外推标记 | 升级 OLS+4PL、`<LOD`/超量程红线标记、未知样反算导出 | `M` |
-| **P0 · Phase 1** | `SC-26` 剂量响应与生长/动力学曲线 | 9 | `AnalyzeCCK8` 纯函数，缺看板 | IC50 4PL 拟合 + 均值±SD/SEM 曲线看板 + 纵向生长/缓释切换 | `L` |
-| **P0 · Phase 1** | `SC-27` 相对定量与组间对比图 | 12 | `AnalyzeQPCR` 纯函数，缺看板 | 补 t-test/ANOVA/非参数引擎 + 误差棒散点柱状图 + `n<3` 保护 | `L` |
-| **P1 · Phase 2** | `SC-30` WB 裁膜与 Marker 规划器 | 3 | **完全缺失** | 分子量对数轴迁移模型 + 拖拽裁切线碰撞红线（高壁垒差异化） | `L` |
-| **P1 · Phase 2** | `SC-05` 电泳凝胶泳道规划器 | 5 | 缺条带对数标尺 | 共用 `SC-30` 对数标尺内核，支持核酸/蛋白泳道顺序规划与实拍对齐 | `M` |
-| **P1 · Phase 2** | `SC-10` 随机化与设盲分配器 | 3 | **完全缺失** | `AsterCore` 随机种子分组/分层算法 + 折叠盲码卡与授权揭盲流 | `M` |
-| **P1 · Phase 2** | `SC-09` 样本-检测映射矩阵 | 10 | 已成熟 | 支持更大矩阵滚动冻结与 `1→N` 拆分自动建项联动 | `S` |
-| **P1 · Phase 2** | `SC-08` 多因素正交矩阵 | 3+ | 数据模型已有，缺 UI | 多维笛卡尔矩阵网格编辑器（支撑药效协同/工艺矩阵） | `M` |
-| **P1 · Phase 2** | `SC-17` 试剂与耗材预算校验器 | 16 | 有 `pantry_store.go`，缺校验 UI | 全文档需求聚合对比 `pantry://` + 一键批号绑定出库预扣 | `M` |
-| **P1 · Phase 2** | `SC-23` 温控与热循环程序编辑器 | 5 | 缺交互折线编辑器 | 阶梯温控折线图 + `[×N]` 循环区块 + 荧光采光点标记 | `M` |
-| **P1 · Phase 2** | `SC-19` 液体转移与分装关系图 | 12 | `SciGraph` + `labsticker` 已有 | 专属 `1→N` / `N→1` 转移连线投影与源管守恒校验 | `M` |
-| **P1 · Phase 2** | `SC-31` 定量二维尺寸与标尺画布 | 5 | 已成熟（`geometry_canvas`） | 绑定实测值回写至 `SC-28`，强化 `Quantitative` 物理等轴锁 | `S` |
-| **P1 · Phase 2** | `SC-32` 实拍图 ROI 与多条件对照 | 12 | `SciCamera` + `overlay` 已有 | 标准 `Facet` 多条件排版模板 + 统一标尺同步缩放 | `M` |
-| **P2 · Phase 3** | `SC-22` 跨天/周期排程日历 | 8 | 已成熟（`calendar.go`） | 周期性规则编辑器 + 基于关键节点的整链动态顺延（对标 LaBook） | `M` |
-| **P2 · Phase 3** | `SC-18` 顺序与并行分支流程图 | 10 | 有 `catalog`，缺连线编排 UI | 高保真分支引导线 + `Join` 状态同步与子流程折叠 | `M` |
-| **P2 · Phase 3** | `SC-16` 摩尔与质量体积配液器 | 5 | 核心已有，壳层重复 | 淘汰 `right_drawer.go` 重复代码，接入纯度与 `Run` 实测反算 | `S` |
-| **P2 · Phase 3** | `SC-15` 离心换算器 | 6 | 缺转子库与 UI | 补内置常见转子半径表 + `instrument_profile@2` 绑定 | `S` |
-| **P2 · Phase 3** | `SC-02` 冻存盒与样本架 | 4 | 需视觉精修 | 9×9 网格可视化盘点 + 出入库扫码/点选日志 | `M` |
-| **P2 · Phase 3** | `SC-03` 培养皿与小室（Transwell/Dome） | 9 | 部分已有（`dish`） | 增强 ALI 上下双室双态校验与 Matrigel Dome 布局 | `M` |
-| **P2 · Phase 3** | `SC-04` 玻片与染色架布局 | 3 | 缺独立玻片视图 | 对照独立置底规范图 + 滴加体积总量估算联动 | `S` |
-| **P2 · Phase 3** | `SC-06` 动物笼位与采样分配器 | 3 | 已有动物 SVG，缺笼位视图 | 按 `Cage_ID` 卡片布局 + `1 Mouse → N Tissues` 取材分流 | `M` |
-| **P2 · Phase 3** | `SC-20` 条件排障分支卡 | 4 | 契约基础已有 | 强化 `Run` 态分支记录与 `abort_flag` 阻断状态流 | `S` |
-| **P2 · Phase 3** | `SC-29` 多层结构截面 | 2 | 有几何画布，缺约束卡 | 封装多层厚度累加约束滑块组件 | `S` |
-| **P2 · Phase 3** | `SC-33` 自由二维科学示意图 | 3 | 已成熟（`Schematic`） | 强化语义锚点关联与固定“示意声明”脚注样式 | `S` |
+> **路线图重要修订说明（Review Gate）**：
+> 1. **摒弃“先横向清理全库旧代码 + 再集中做 UI”的 Phase 0–3 排期**：改用**纵向科研产品切片（Wave 1 – Wave 6）**，每波围绕一个真实科研工作流闭环交付，**开发对应组件时同步收口其对应的旧代码与重复计算**，确保用户与团队在 Wave 1 就能用到真实可测的科学软件；
+> 2. **前置 Visual Atlas 设计门禁**：在写入 Wave 1 生产代码前，先完成 `09` 视觉交互全集与 `10` Wave 1 验收契约，再动手实现，不立即展开全量 34 个组件研发。
 
 ---
 
-## 二、分阶段研发路线图与工作量估算
+## 一、基于脚本重算频次的组件优先级矩阵（`SC-01..SC-34`）
 
-### Phase 0：底座收口与双轨清理（约 12–16 人天｜VPS Dev 为主）
-- **核心目标**：落实 `05` 第 3 节四项“禁止平行架构”合并工程，确保后续新增任何组件只在 `AsterCore` / `AsterUI` / `AsterLab` 唯一路径上生长。
-- **关键 PR 切片**：
-  1. 将 `mygo-run/design_page.go`, `run_page.go`, `notebook_page.go`, `experiment_page.go` 从本地 `internal/asterdoc` 切换至 `AsterCore` 单一权威包，冻结并清理冗余本地镜像；
-  2. 移除 `mygo-run/internal/manuscript/projection.go` 7 个旧渲染器与 `right_drawer.go` 重复计算函数，全量委托 `AsterCore/vizui` 与 `AsterCore/scimath`；
-  3. 统一 `aster_draft.go` Undo/Redo 至 `astercmd.ExecuteBatch` 文档命令栈；
-  4. 锁死 `AsterNous` 生产路由仅走 `pkg/host/astercore`（`standalone` 仅限单测）。
+全部频次引自 [`scripts/audit_coverage.py`](./scripts/audit_coverage.py) 对 `04` 原始矩阵的重算结果：**严格以“核心+辅助（`●+◐`）”决定日常科研刚需频次**，彻底纠正早先将大量 `可选（○）` 项混入高频排序的偏差（最典型为 `SC-17` 库存预算：`核心+辅助` 仅 `2` 次、`可选` `25` 次，不应占抢早期高优）。
 
-### Phase 1：高频湿实验核心闭环（约 24–32 人天｜Core + UI 协同）
-- **核心目标**：打通覆盖 E01–E40 **80% 以上频次**的主干工作流——无 AI 空白画布插入 → 分组/孔板/配液/计数 → 比例时间线 → 四态数据表/热图 → 标曲/IC50/对比图，完整贯穿 `Design → Reading → Run`。
-- **关键 PR 切片**：
-  1. **Core**：`scimath` 补细胞计数接种（`SC-14`）；`analysis` 补 4PL 拟合、IC50 收敛守卫、t-test / ANOVA（`SC-25..27`）；
-  2. **VizUI**：新建 `projection_timeline.go`（`SC-21`）、`checklist` 投影（`SC-34`）、四态板读热图（`SC-24`）、`SC-25/26/27` 科学图表看板；
-  3. **交互壳层（Windows Gate）**：实现 `/` 斜杠插入与全部 Phase 1 组件的 LLM-OFF 原位表单/鼠标编辑、`Run` 态冻结版本锁与实测录入、`SciGraph` 跨组件毫秒级反应式联动。
+| 研发波次 | 组件 ID & 名称 | 能力性质 | 核心+辅助（总提及） | 现状定位（据 `05`） | 同步清理/收口范围（随组件同步完成） | 复杂度预估* |
+|---|---|---|---:|---|---|---|
+| **Wave 1** | `SC-34` 正文/公式/参数表/清单 | 对象编辑器 | **40** (`40`) | 核心完备，`checklist` 缺 UI | 仅把 Wave 1 相关块切至 `vizui`，停用局部 `right_drawer`/旧表重复 | `M` |
+| **Wave 1** | `SC-07` 实验分组与对照设计器 | 对象编辑器 | **25** (`25`) | 已成熟 | 统一 `astercmd` 写入、`n_basis_id` 与空白草案保存容忍 | `S` |
+| **Wave 1** | `SC-01` 微孔板布局器（6–384 孔） | 对象编辑器 | **20** (`20`) | `projection_plate` 成熟 | 替换 `mygo-run` 旧孔板壳层；补顶层插入、手动锁孔保护与范围选区 | `M` |
+| **Wave 1** | `SC-11` 单次稀释与比例配液 | 计算工具 | **16** (`18`) | `projection_ratio` 成熟 | 严格限定简单稀释错误提示；补目标范围选择与手机端纵向算式 | `S` |
+| **Wave 1** | `SC-14` 细胞计数与接种密度计算 | 计算工具 | **9** (`12`) | **完全缺失** | `scimath` 补细胞计数/接种公式 + `vizui` 交互面板 + 绑定 `cell_seeded_wells` | `M` |
+| **Wave 2** | `SC-28` 通用结构化实验数据表 | 编辑器/视图 | **32** (`40`) | `data_table@1` 成熟 | 区分 `<LOD` vs `no_amplification` 细分原因；补公式衍生列与四态过滤 | `M` |
+| **Wave 2** | `SC-24` 孔板原始读数与热图 | 表达视图 | **11** (`12`) | 矩阵解析已有，缺四态热图 | **复用 `SC-01` 同一 `plate@1` 对象**，新增热图投影图层与异常标记 | `M` |
+| **Wave 2** | `SC-13` 连续梯度稀释阶梯 | 计算工具 | **6** (`6`) | `projection_ladder` 成熟 | 死体积倒推 + 微量提醒 + 孔板联动映射 + 手动保底提示 | `S` |
+| **Wave 2** | `SC-25` 标准曲线与未知样反算 | 表达视图 | **4** (`5`) | OLS 已有，缺拟合诊断 | 按检测方法支持 OLS/加权/4PL，呈现收敛态、残差与 `LLOQ–ULOQ` | `M` |
+| **Wave 2** | `SC-26` 剂量响应与生长/动力学 | 表达视图 | **6** (`6`) | `AnalyzeCCK8` 纯函数，缺看板 | IC50 拟合与收敛失败保护 + Mean±SD/SEM 折线图看板 | `L` |
+| **Wave 3** | `SC-21` 比例区间时间线 | 表达视图 | **28** (`31`) | 有后端，缺 `projection_timeline.go` | 补齐 `vizui` 比例区间条 + `Run` 实际偏差对照 | `M` |
+| **Wave 3** | `SC-32` 实拍图 ROI 与多条件对照 | 表达视图 | **17** (`21`) | `SciCamera` 已有，缺 `Facet` 排版 | 多条件并行 `Facet` 对照模板 + 标尺一致性守卫 | `M` |
+| **Wave 3** | `SC-09` 样本-检测映射矩阵 | 对象编辑器 | **8** (`9`) | 已成熟 | 对照独立置底规范 + `1→N` 自动统计样本消耗 | `S` |
+| **Wave 3** | `SC-04` 玻片与染色架布局 | 对象编辑器 | **2** (`3`) | 缺专用玻片切片视图 | 染色架槽位矩阵 + 独立阴性对照行 + 滴加液量计算 | `S` |
+| **Wave 4** | `SC-12` 多组分工作液 / Master Mix | 计算工具 | **18** (`18`) | `projection_multicomp` 成熟 | 可配置化学加样顺序 + 范围绑定（如含酶/含细胞目标区分） | `S` |
+| **Wave 4** | `SC-05` 电泳凝胶泳道规划器 | 对象编辑器 | **6** (`6`) | 缺 Marker 校准标尺 | 共用 Ladder 非线性迁移率校准模型，补齐泳道顺序与实拍对齐 | `M` |
+| **Wave 4** | `SC-23` 温控与热循环程序编辑器 | 独立工作台 | **5** (`5`) | 缺交互折线编辑器 | 阶梯温度折线 + `[×N]` 循环区块 + 荧光采光点标记 | `M` |
+| **Wave 4** | `SC-30` WB 裁膜与 Marker 规划 | 独立工作台 | **3** (`4`) | **完全缺失** | 独立 kDa Ladder 校准坐标 + 拖拽水平裁切线碰撞红线 | `L` |
+| **Wave 5** | `SC-19` 液体转移与分装关系图 | 表达视图 | **13** (`16`) | `SciGraph` + `labsticker` 已有 | `1→N`/`N→1` 转移连线投影 + 分装守恒核对 | `M` |
+| **Wave 5** | `SC-27` 相对定量与组间对比图 | 表达视图 | **13** (`16`) | `AnalyzeQPCR` 纯函数，缺看板 | 补方法感知统计检验诊断（t/ANOVA/非参数）+ 散点柱状图看板 | `L` |
+| **Wave 5** | `SC-18` 顺序与并行分支流程图 | 独立工作台 | **12** (`14`) | 有 `catalog`，缺连线编排 UI | 高保真分支连线 + `Parallel`/`Join` 手机端导轨 | `M` |
+| **Wave 5** | `SC-22` 跨天/周期排程日历 | 独立工作台 | **8** (`9`) | `calendar.go` 成熟 | 周期规则编辑器 + 基于关键节点的整链动态顺延 | `M` |
+| **Wave 5** | `SC-20` 条件排障分支卡 | 独立工作台 | **3** (`11`) | 契约基础已有 | 强化 `Run` 态分支判定轨迹与 `abort_flag` 状态 | `S` |
+| **Wave 5** | `SC-08` 多因素正交矩阵 | 对象编辑器 | **0** (`0`* | 数据模型已有，缺 UI | 支持 `H07`/`H09` 等高维正交组合与排除项勾选（*独立依据自 `02`/`05`/`H07`/`H09`） | `M` |
+| **Wave 6** | `SC-03` 培养皿与小室（Transwell/Dome） | 对象编辑器 | **11** (`12`) | 部分已有（`dish`） | 增强 ALI 上下双室双态与 Dome 布局 | `M` |
+| **Wave 6** | `SC-15` 离心换算器 | 计算工具 | **10** (`13`) | 缺转子库与 UI | 常见转子半径库 + RCF↔RPM 双向换算 | `S` |
+| **Wave 6** | `SC-16` 摩尔与质量体积配液器 | 计算工具 | **5** (`5`) | 核心已有，壳层重复 | 清退 `right_drawer.go` 本地代码，接入 `scimath` 与纯度修正 | `S` |
+| **Wave 6** | `SC-02` 冻存盒与样本架 | 对象编辑器 | **4** (`9`) | 需视觉精修 | 9×9 网格可视化盘点与出入库日志 | `M` |
+| **Wave 6** | `SC-31` 定量二维尺寸与物理标尺画布 | 表达视图 | **4** (`6`) | `geometry_canvas` 成熟 | `mm`/`µm` 等轴缩放校验 + 实测值回写 `SC-28` | `S` |
+| **Wave 6** | `SC-06` 动物笼位与采样分配器 | 对象编辑器 | **2** (`2`) | 已有动物 SVG，缺笼位视图 | 按 `Cage_ID` 卡片布局 + `1→N` 取材分流 + 伦理红线 | `M` |
+| **Wave 6** | `SC-17` 试剂与耗材预算校验器 | 独立工作台 | **2** (`27`) | 有 `pantryStore`，缺校验 UI | 汇总绑定范围内试剂用量对比库存 + 批号出库预扣 | `M` |
+| **Wave 6** | `SC-33` 自由二维几何与分子示意图 | 表达视图 | **2** (`3`) | `Schematic` 成熟 | 规范锚点与“非数据事实源”固定声明 | `S` |
+| **Wave 6** | `SC-10` 随机化与设盲分配器 | 独立工作台 | **1** (`2`) | **完全缺失** | 随机种子分层分组算法 + 盲码卡与授权揭盲流 | `M` |
+| **Wave 6** | `SC-29` 多层结构截面 | 表达视图 | **1** (`1`) | 有几何画布，缺约束卡 | 封装多层厚度累加约束滑块投影 | `S` |
 
-### Phase 2：差异化科学视觉壁垒与高级统计（约 20–26 人天｜Core + UI 协同）
-- **核心目标**：上线对标 LabRhytm / Benchling / NC3Rs EDA 的高壁垒原生交互组件，拉开与通用 AI 聊天软件及传统 ELN 的体验代差。
-- **关键 PR 切片**：
-  1. **`SC-30` WB 裁膜与 `SC-05` 电泳泳道规划器**：分子量对数迁移率计算、拖动裁切碰撞警示线与实拍条带对齐视图；
-  2. **`SC-10` 随机化设盲与 `SC-08` 多因素矩阵**：区组随机生成与盲码控制流；
-  3. **`SC-17` `pantry://` 库存预扣闭环** + **`SC-23` 热循环折线编辑器** + **`SC-19` 1→N 分装拓扑图** + **`SC-31/32` 定量标尺回写与多图 Facet 对照**。
-
-### Phase 3：长尾容器全覆盖与移动端深度适配（约 16–22 人天｜Core + UI + Mobile）
-- **核心目标**：完成全部 34 个组件的长尾抛光与 `<680dp` 移动实验台面体验对齐。
-- **关键 PR 切片**：
-  1. 补齐 `SC-02` 9×9 冻存盘点、`SC-03` Transwell ALI/Dome、`SC-04` 玻片架、`SC-06` 动物笼位、`SC-15` 转子库、`SC-18` 并行分支连线与 `SC-22` 动态周期顺延；
-  2. 完成 `<680dp`（`402×874`）全套响应式重排、`mobile.Sheet` 详情抽屉与台面单手录入体验验证。
+> \* **工作量预估口径声明**：上表及下节复杂度的“S（1–2 人天）/ M（3–5 人天）/ L（6–10 人天）”为**未经实际工程执行检验的规划期粗估**；每进入一个 Wave 前须根据上一 Wave 实耗工时动态校准，不再把理论人天当作固定承诺。
 
 ---
 
-## 三、阶段间 Go / No-Go 验收门禁（Hard Gates）
+## 二、纵向产品切片（Wave 1 – Wave 6）实施路线
 
-任意阶段声明完成并进入下一阶段前，必须通过以下四道确定性门禁（严禁仅靠单元测试或“视觉看一眼”放行）：
+每一 Wave 必须同时交付：**① 真实场景下的 LLM-OFF 完整闭环可用性；② 所涉旧代码的增量迁移与去重；③ 桌面宽屏 + `402×874` 移动端真实渲染验收**。
 
-| 门禁类型 | 验收方法与执行命令/要求 | 硬性通过标准（Go Criteria） |
-|---|---|---|
-| **G1 · 架构与 UI 规范门禁** | Linux CI + `python scripts/ci/check_ui_hygiene.py` + `go test ./...`（覆盖 `AsterCore` / `AsterNous` / `AsterLab`） | 1. 活跃 UI 包 **0 违规**（无 `ui.Hex`/字面量字号圆角）；<br>2. 零平行科学内核回潮（`mygo-run/internal/` 无新增计算/文档模型）；<br>3. `AsterCore`、`AsterNous` 与 `AsterLab` 全量单测 100% 通过。 |
-| **G2 · 双端真实渲染截图视觉验收** | `Windows Gate` 导出桌面宽屏（$\ge 1280\text{px}$）与移动端（`402×874`）真实渲染态截图逐帧核查（`UX-DESIGN`） | 1. 90/10 极简纸面无嵌套边框与堆叠废话；<br>2. 移动视口无算式撕裂（如等号跨行）、无文字截断或按钮遮挡；<br>3. 四级密度（`Micro/S/M/L`）切换真实切换视觉编码而非仅藏节点。 |
-| **G3 · LLM-OFF 端到端闭环验收** | 在断网且不配置任何 LLM API Key 的环境下完整跑通 Phase 1 代表场景（如 `E07 CCK-8`、`E28 WB`、`E33 IF`） | 用户通过 `/` 斜杠菜单自由创建实验→修改分组自动联动孔板与配液→冻结 Run 录入实测数据并产出拟合曲线与统计图，全链 0 报错且支持跨端 Undo/Redo。 |
-| **G4 · 多模型真实 `AsterNous` 科学评测** | 使用至少 2 类真实模型通过 `AsterNous` `viz`/`edit`/`calc` 对接 `AsterCore`（无预制 Demo 注入） | 1. 模型仅输出语义 Schema，由 `AsterCore` 确定性出图与算量；<br>2. 非法配液或超量程输入 100% 触发引擎拦截提示，不产生虚假合规结果；<br>3. 模型生成的组件可由人类在同一视图无损二次手动编辑。 |
+| 研发波次 | 代表实验场景 | 核心交付组件（Product Slice） | 同步顺带完成的技术收口（增量替换，不另开 Phase 0） | 阶段完成标志 |
+|---|---|---|---|---|
+| **Wave 1**<br>（首发核心） | **细胞实验设计**<br>（传代铺板 / 给药前准备，对应 `E01, E02, E06`） | `SC-01` 孔板、`SC-07` 分组、`SC-14` 细胞计数与接种、`SC-11` 配液、`SC-34` 顶层与步骤正文 + **可视化组件浏览器** | ① 落盘顶层 `doc.blocks[]` + `step@1.blocks[]` 统一编辑态；<br>② 收口 `Wave 1` 涉及的旧孔板壳层渲染与 `aster_draft.go` Undo 断层；<br>③ 锁死 `AsterNous` 生产路由仅走 `pkg/host/astercore`。 | **完整通过 [`10-wave1-acceptance-contract.md`](./10-wave1-acceptance-contract.md) 全部 LLM-OFF 实测条目**，再开 Wave 2 |
+| **Wave 2** | **生化定量与药敏读板**<br>（BCA / ELISA / CCK-8，对应 `E07, E27, E29`） | `SC-13` 梯度稀释、`SC-24` 孔板热图、`SC-28` 数据表、`SC-25` 标曲反算、`SC-26` IC50/动力学看板 | ① 打通 `SC-01 ↔ SC-24` 同一 `plate@1` 对象身份；<br>② 淘汰 `mygo-run/internal/manuscript` 旧表格与标曲残余；<br>③ 落地 `ELOQ/LLOQ` 与 `<LOD` 细分原因模型。 | 用户可无 AI 完成稀释→读板导入→标曲/IC50 拟合与超量程诊断 |
+| **Wave 3** | **组织切片与荧光成像**<br>（双标 IF / IHC，对应 `E33, E35`） | `SC-04` 玻片架、`SC-09` 样本-指标矩阵、`SC-21` 比例区间时间线、`SC-32` 多条件图像对照 | ① 新建 `AsterCore/vizui/projection_timeline.go`；<br>② 落地对照组独立置底规范与 `Facet` 多通道对照排版。 | 用户可无 AI 完成玻片规划→抗体配液→时序执行→荧光图并排归档 |
+| **Wave 4** | **蛋白印迹与分子 PCR**<br>（WB 含裁膜 / RT-qPCR，对应 `E21, E22, E28`） | `SC-05` 电泳泳道、`SC-30` WB 裁膜规划、`SC-23` 热循环程序、`SC-12` Master Mix | ① 实现独立 `kDa`/`bp` Ladder 校准模型（与 `mm` 隔离）；<br>② 彻底替换旧壳多组分计算并验证拖动裁切线碰撞警报。 | 用户可无 AI 完成上样规划→安全裁膜/热循环→Master Mix 与实拍条带对齐 |
+| **Wave 5** | **复杂分支与长期纵深**<br>（双支路生物膜 / 多因素分化，对应 `E14, E19, H07, H09`） | `SC-08` 多因素矩阵、`SC-18` 并行分支流程、`SC-19` 1→N 分装、`SC-20` 排障卡、`SC-22` 周期日历、`SC-27` 组间统计看板 | ① 全量收敛 `right_drawer.go` 重复逻辑与旧日历桥接；<br>② 实现方法感知统计学检验诊断引擎。 | 复杂多支路与跨天实验可稳定执行、动态顺延并输出规范组间对比 |
+| **Wave 6** | **长尾容器与全图谱收官**<br>（动物 / 材料 / 冻存，对应 `E03, E17, E37, E39, H08`） | `SC-02, SC-03, SC-06, SC-10, SC-15, SC-16, SC-17, SC-29, SC-31, SC-33` | 完成 `mygo-run/internal/` 最后残余旧页迁移至 `AsterCore` 单一内核。 | `SC-01..SC-34` 全目录在真实代表实验集下完成 LLM-OFF 与 AsterNous 对接验收 |
+
+---
+
+## 三、通用验收门禁（每个 Wave 结束均须通过）
+
+1. **G1 · LLM-OFF 真实工作流过关**：关闭所有 LLM Provider 与网络时，当前 Wave 全部组件均可从空白文档通过可视化组件浏览器插入、直接编辑、撤销重做、持久化恢复并冻结至 `Run` 记录真实数据。
+2. **G2 · 双端视觉与 Hygiene 门禁**：`python scripts/ci/check_ui_hygiene.py`（活跃包 0 违规）+ `Windows Gate` 导出桌面宽屏及 `402×874` 移动视口真实渲染截图核查（对照 `09` Visual Atlas 确认 8 态表现无折行/截断/边框堆叠）。
+3. **G3 · 科学防错与作用域实测**：验证“含异常草案仍可保存但被阻断进入正式计算”、“手动孔板不被自动重排覆盖”、“目标范围排除 Blank 孔”等红线用例均由 `go test ./...` 与人工实操双重通过。
+4. **G4 · AsterNous 语义调用合规**：仅在 LLM-OFF 全部可用后，验证至少 2 个不同模型仅提交高层精简语义 Schema（`component/format/groups` 等）即可驱动同源组件，模型参数出错时返回清晰诊断而不降回底层手画几何。

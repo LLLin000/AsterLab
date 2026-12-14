@@ -1,57 +1,46 @@
-# AsterLab Scientific Component Atlas（全量科学需求遍历与组件架构总纲）
+# AsterLab Scientific Component Atlas（Review Gate 审定修订版）
 
-- **日期**：2026-12-13
-- **分支 / 性质**：`feat/asternous-integration`（纯研究与产品架构设计交付，零生产代码改动）
-- **核心结论**：生物医学湿实验虽有数百种具体方案变体，但其底层需求严格收敛为 **7 大共享引擎（`ENG-01..ENG-07`）** 与 **34 个正交科学组件（`SC-01..SC-34`）**，通过 `AsterML v2` 通用层-1 模块与 `AsterCore/vizui` 多密度投影自由组合，即可在不增设“实验专用大模块”的前提下全量覆盖常规湿实验。
+- **日期**：2026-12-13（已按 Review & Implementation Gate §十完成全面整改）
+- **定位**：**Visual-first Scientific Notebook** 产品能力总纲（7 大共享引擎 `ENG-01..ENG-07` + 34 个正交产品能力 `SC-01..SC-34`）
+- **核心原则**：**AsterLab 首先是一个无 AI 也可独立高效使用的优秀科研软件，然后才是一个优秀的 AI 科研软件**。彻底结束以 LLM 自由绘图为主导的研发阶段，转为「专业科学组件编辑/计算/表达 × 自由实验设计 × 人机共享高层语义编辑」。
 
 ---
 
-## 一、交付文档导航索引（共 9 份）
+## 一、交付文档全览（共 12 份资产）
 
-| 序号 | 文档名称 | 核心内容摘要 |
+| 序号 | 文档 / 脚本 | 核心内容与 Review 审定状态 |
 |---|---|---|
-| **00** | **`README.md`（本文档）** | 总索引、核心执行摘要、关键实证数字与跨文档架构准则 |
-| **01** | [`01-competitive-and-standards-benchmark.md`](./01-competitive-and-standards-benchmark.md) | 对标 Cell Planner 1.4.0、LabRhytm、Gelly、LaBook、Benchling、protocols.io、LabOP、Autoprotocol、BioRender 共 9 大竞品/标准；提炼 5 项高价值原生交互组件与 6 大反模式 |
-| **02** | [`02-experimental-requirements-taxonomy.md`](./02-experimental-requirements-taxonomy.md) | 建立 7 大科研能力域（`D1–D7`），完成 `E01–E40` 共 40 组代表性湿实验的八维结构化拆解（溯源 `B01–B22` 与 `testdata/protocols/`） |
-| **03** | [`03-scientific-component-catalog.md`](./03-scientific-component-catalog.md) | 确立 7 大底层共享引擎（`ENG-01..ENG-07`）与 **34 个正交科学组件（`SC-01..SC-34`）** 完整契约（每项含 10 项输入/内核/红线/四密度/三态/联动/移动端规格） |
-| **04** | [`04-experiment-component-coverage-matrix.md`](./04-experiment-component-coverage-matrix.md) | `E01–E40` × `SC-01..SC-34` 全量覆盖映射、5 批次经验饱和度曲线、组件频次分层与 6 大跨模块组合配方 |
-| **05** | [`05-existing-capability-gap-audit.md`](./05-existing-capability-gap-audit.md) | 只读审计 `AsterCore`、`AsterLab/prototypes/mygo-run`、`AsterNous`；六档状态分级评估并指明 4 处禁止平行架构合并收口路径 |
-| **06** | [`06-holdout-coverage-validation.md`](./06-holdout-coverage-validation.md) | 盲测验证 `H01–H12` 共 12 项未见实验（含 2 项边界压力测试：`H06` 膜片钳、`H12` 10x 单细胞建库），界定原生工作台与外部仪器/生信软件的明确边界 |
-| **07** | [`07-component-interaction-design-spec.md`](./07-component-interaction-design-spec.md) | Visual-First 空白画布插入流、`UX-DESIGN` 合规底线、草稿容忍度与四态数据语义、LLM-ON/OFF 双向等价契约、跨组件联动与 `<680dp` 移动端重排规范 |
-| **08** | [`08-phased-roadmap-and-complexity.md`](./08-phased-roadmap-and-complexity.md) | 引擎与 34 组件优先级评分矩阵、Phase 0–3 分阶段研发路线、PR 工作量估算与 G1–G4 硬性 Go/No-Go 验收门禁 |
+| **00** | **`README.md`（本文档）** | 审定总索引、三大口径区分、修正后关键实证统计与工程门禁 |
+| **01** | [`01-competitive-and-standards-benchmark.md`](./01-competitive-and-standards-benchmark.md) | 9 大竞品/标准（Cell Planner / LabRhytm / Gelly / LaBook / Benchling / protocols.io / LabOP / Autoprotocol / BioRender）横向对标、5 项原生交互标杆与 6 大反模式 |
+| **02** | [`02-experimental-requirements-taxonomy.md`](./02-experimental-requirements-taxonomy.md) | 7 大科研能力域（`D1–D7`）与 `E01–E40` 共 40 组探索集湿实验八维拆解 |
+| **03** | [`03-scientific-component-catalog.md`](./03-scientific-component-catalog.md) | **已整改**：明确 `SC-01..SC-34` 为四类性质（对象编辑器/计算工具/表达视图/工作台）的产品能力目录；修正稀释模型适用边界、自由加样顺序、`kDa`/物理标尺分离、方法感知统计诊断、`<LOD` vs 无扩增原因留痕及“草案可保存、正式输出阻断”契约 |
+| **04** | [`04-experiment-component-coverage-matrix.md`](./04-experiment-component-coverage-matrix.md) | **已整改**：接入 [`scripts/audit_coverage.py`](./scripts/audit_coverage.py) 自动重算曲线（独立统计核心必需/核心+辅助/全部）、披露 `SC-08` 在 `E01–E40` 缺席核查，并严格分离架构可表达率与原型/实际完成率 |
+| **05** | [`05-existing-capability-gap-audit.md`](./05-existing-capability-gap-audit.md) | 只读审计 `AsterCore` / `mygo-run` / `AsterNous`，界定六档代码成熟度与 4 处禁止平行架构收口边界 |
+| **06** | [`06-holdout-coverage-validation.md`](./06-holdout-coverage-validation.md) | **已整改**：链接仓库内固化归档的 [`holdout-experiments-pool.md`](./holdout-experiments-pool.md)（脱离临时 `scratch`），明示仅验证架构组合自洽性而不宣称为外部实测完成率 |
+| **07** | [`07-component-interaction-design-spec.md`](./07-component-interaction-design-spec.md) | **已整改**：确立顶层（`doc.blocks[]`）+ 步骤内（`step@1.blocks[]`）双合法创作路径、「Insert scientific component」可视化浏览器主入口、目标范围选择器（区分 `cell_seeded_wells` vs `all_occupied_wells`）、手动锁孔保护与 Diff 预览、及模型按需索引语义调用铁律 |
+| **08** | [`08-phased-roadmap-and-complexity.md`](./08-phased-roadmap-and-complexity.md) | **已整改**：废止“大前置 Phase 0–3”，改为 **Wave 1 – Wave 6 纵向产品切片**（开发对应组件时顺带收口对应旧代码），并按 `核心+辅助` 真刚需频次重排优先级 |
+| **09** | [`09-scientific-component-visual-atlas.md`](./09-scientific-component-visual-atlas.md) | **新增（前置设计门禁）**：全量 `SC-01..SC-34` 八态（空白/编辑/阅读/执行/`Micro-S-M-L`/关联/异常/移动端 `<680dp`）视觉与交互设计图谱及浏览器线框 |
+| **10** | [`10-wave1-acceptance-contract.md`](./10-wave1-acceptance-contract.md) | **新增（Wave 1 刚性门禁）**：Wave 1 细胞实验设计（`SC-01`, `SC-07`, `SC-14`, `SC-11`, `SC-34`）7 项 LLM-OFF 端到端验收契约 |
+| **附 A** | [`holdout-experiments-pool.md`](./holdout-experiments-pool.md) | 归档 `H01–H12` 原始 8 维留出集拆解文本，确保 git 仓库内可复现核查 |
+| **附 B** | [`scripts/audit_coverage.py`](./scripts/audit_coverage.py) | 从 `04` 原始表确定性计算饱和度曲线与全组件频次的 Python 审计脚本 |
 
 ---
 
-## 二、核心执行摘要（Executive Summary）
+## 二、Review Gate 核心整改结论摘要
 
-### 1. 为什么放弃“完全自由绘图”，转向“受约束的生成式科学表达”？
-- 早期验证表明：若将自由 2D 几何原语与排版树直接交给 LLM 临时绘制，模型在 $C_1V_1$ 配液体积、96 孔板边缘孔规避、凝胶对数迁移率及标尺比例一致性上极易出错；另一方面，为每一种实验开发“专用界面模板”又会导致代码膨胀并锁死科研人员的非标设计。
-- **AsterLab 解法（三层分离）**：
-  1. **AI / 人类语义输入层**：只表达实验意图与结构参数（`ComponentDecl`），禁止手算体积或硬写几何坐标；
-  2. **确定性引擎层（`ENG-01..ENG-07`）**：由 `AsterCore` 统一承担坐标映射、$C_1V_1$ 与质量守恒计算、伪重复 `n_basis_id` 校验、排程投影及 4PL/OLS 拟合；
-  3. **多密度同源渲染层（`AsterCore/vizui` + `AsterUI`）**：同一份科学状态同时投影为 `Micro / S / M / L` 四档密度与 `Design / Reading / Run` 三态视图。
+### 1. 统计脚本重算结果与严谨结论（`04` & `06`）
+经 [`scripts/audit_coverage.py`](./scripts/audit_coverage.py) 解析 `04` 原始 `E01–E40` 矩阵行：
+- **核心必需累计组件数（`●`）**：`14 → 21 → 25 → 27 → 31`
+- **核心＋辅助累计组件数（`●+◐`）**：`19 → 25 → 27 → 29 → 33`
+- **含可选需求累计组件数（全部）**：`20 → 28 → 29 → 31 → 33`
+- **`SC-08` 缺席说明**：在 `E01–E40` 原表中出现 `0` 次（原矩阵将多因素实验简化归入了 `SC-07`），但其独立需求依据来自 `02 §1 D2`、`AsterCore` `factors[]` 数据模型（`05`）及留出集 `H07/H09`。
+- **审慎结论**：在选定的 40 个探索实验和 12 个留出实验中，初步建立了具有较高复用性的科学组件目录，未发现必须推翻现有科学对象架构的重大需求；**实际产品可用度与工作流覆盖率仍须通过后续 Wave 1–6 原型与真实无 AI 实验任务逐波验证**。
 
-### 2. 实证覆盖度与饱和度结论（来自 `04` 与 `06`）
-- **40 组探索集（`E01–E40`）覆盖验证**：
-  - **31 / 40（77.5%）** 可由当前模型与已设计组件**完全覆盖**；
-  - **9 / 40（22.5%）** 属于**组合覆盖**（`E04, E07, E21, E22, E23, E28, E29, E34, E39`），全部落入 `SC-01..SC-34` 既定增量范围内（如 `SC-05`、`SC-10`、`SC-23`、`SC-25/26 4PL`、`SC-27` 检验、`SC-30` WB 裁膜）；
-  - **40 / 40（100%）架构可承载**，经验饱和度曲线在 Batch 1 (`19/34`) → Batch 2 (`26/34`) → Batch 3 (`28/34`) → Batch 4 (`30/34`) → Batch 5 (`34/34`) 后完全收敛，无一项需要增设单实验大组件。
-- **12 组未见留出集（`H01–H12`）盲测验证**（严格禁用 `SC-35+`）：
-  - **10 项核心湿实验**（`H01–H05`, `H07–H11`）：**7 项完全覆盖**（`H01, H04, H05, H07, H08, H10, H11`）+ **3 项组合可用**（`H02, H03, H09`）= **10 / 10（100%）覆盖**；
-  - **2 项边界压力测试**：`H12`（10x scRNA-seq）湿实验建库与 Pooling nM 前段被组合覆盖，毛细管 `.xad` 波形解析与下游生信交还外部软件；`H06`（全细胞膜片钳）则划定高频硬件电生理（`.abf` 10–50 kHz Sweep）处于通用湿实验核心边界之外（总体统计：**7/12 完全覆盖 58.3%、4/12 组合可用 33.3%、1/12 超出核心边界 8.3%**）。
+### 2. Visual-First 与科学正确性基线（`03` & `07`）
+- **组件不是孤立表，Capability ≠ Data Type**：`SC-01..SC-34` 作为产品能力编号，共享底层唯一科学实体（如孔板布局、Run 孔位打卡与 `SC-24` 读数热图共用同一 `plate@1` 实体与关联数据）。
+- **真正 Visual-First**：科学组件支持在空白文档**顶层直接放置**（孔板优先 / 流程优先 / 笔记优先三种拓扑等效生成同一 AsterDoc），通过带真实缩略预览的组件浏览器插入，无强制模板/步骤前置。
+- **审慎联动**：下游计算必须绑定显式科学范围（例如 27 个占用孔中包含 3 个无细胞 Blank 时，共同液体按 `27` 孔算、细胞接种按 `24` 含细胞孔算）；涉及已手动固定的孔位时优先保留并给出变更预览，绝不静默重排覆盖人工设计。
 
-### 3. 代码现状收口与分阶段落地策略（来自 `05` 与 `08`）
-- **先收口，再扩张**：必须在 Phase 0（约 `12–16` 人天）清理 `mygo-run/internal/` 对 `AsterCore` 的本地包镜像、`manuscript/projection.go` 7 个旧渲染器、`right_drawer.go` 重复计算以及 `aster_draft.go` 脱离 `astercmd` 的撤销栈，并锁死 `AsterNous` 生产路由只走 `pkg/host/astercore`。
-- **分步建成核心与壁垒**：
-  - **Phase 1（约 `24–32` 人天）**：拉通覆盖 80%+ 频次的主干（`SC-01`, `SC-07`, `SC-11..14`, `SC-21`, `SC-24..28`, `SC-34`）与 LLM-OFF 无 AI 空白画布闭环；
-  - **Phase 2（约 `20–26` 人天）**：打造差异化原生交互壁垒（`SC-30` WB 裁膜、`SC-05` 电泳泳道、`SC-10` 随机设盲、`SC-17` 库存预扣、`SC-23` 热循环、`SC-08` 多因素矩阵）；
-  - **Phase 3（约 `16–22` 人天）**：补全长尾容器（`SC-02, 03, 04, 06, 15, 18..20, 29, 33`）与 `<680dp` 移动端实操全对齐。
-
----
-
-## 三、所有工程与设计红线备忘（Hard Guardrails）
-
-1. **AsterML v2 模块边界**：严禁绕开 Layer-1 通用模块新增实验专用结构或面板；`figure@1` 永远不可作为分组、配液、读数的结构化数据载体。
-2. **科学数据卫生**：遵循「**未知 ≠ 否 / 零 / 不适用**」，严禁把缺失孔填 `0`、严禁把负稀释体积截断为 `0`、严禁在生产路径残留示例测试数据。
-3. **LLM-ON / LLM-OFF 对等**：所有组件必须优先具备完整的无 AI 鼠标/键盘交互，并与 AI Co-author 消费同一套 `ComponentDecl` 与 `astercmd` + `HarnessGate` 事务通道。
-4. **双端可视化门禁**：每一阶段均须通过 `check_ui_hygiene.py`（活跃包 0 违规）、桌面宽屏 + `402×874` 移动端真实渲染截图核查及真实多模型 `AsterNous` 集成评测。
+### 3. 纵向产品切片排期（`08` & `10`）
+暂不执行全量生产代码或大规模先置清理，改按 **Wave 1 → Wave 6** 逐波推进并在组件落盘时同步消除对应的旧实现：
+- **Wave 1（首发细胞实验设计）**：`SC-01`, `SC-07`, `SC-14`, `SC-11`, `SC-34` + 组件浏览器 → 须先行全部通过 [`10-wave1-acceptance-contract.md`](./10-wave1-acceptance-contract.md)（7 项 LLM-OFF 端到端实测），再展开后续 Wave 2–6。

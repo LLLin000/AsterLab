@@ -15,12 +15,12 @@
 
 本目录定义 AsterLab 的 **7 大底层共享引擎（`ENG-01..ENG-07`）** 与 **34 个正交科学组件（`SC-01..SC-34`）**。
 
-1. **正交能力投影，而非 34 个孤立页面或实验专用模块**：依据 `AsterML v2` 架构铁律，所有能力必须归约到 10 个通用层-1 内容模块（`prose`、`group_table`、`param_table`、`figure`、`data_table`、`checklist`、`calculator`、`timer`、`attachment`、`subflow`）+ 标准容器（`plate@1`）+ 层-2 科学原语（`experiment`、`group`、`assay`、`material`、`sample`、`readout`、`reference`、`instrument_profile`）及 `AsterCore/asterviz` L1–L4 投影树中。本目录中的 `SC-01..SC-34` 是**面向科研语义的正交交互/投影契约**，共享 `ENG-01..ENG-07` 唯一权威实现，严禁在 `mygo-run/internal/*` 或 UI 壳层自造平行模型或计算器。
+1. **产品能力目录，而非 34 个独立底层数据类型**：`SC-01..SC-34` 是**面向科研用户与产品界面的能力编号（Product Capability IDs）**，不等同于 34 个独立 AsterML 数据类型。内部严格区分为四类性质——**科学对象编辑器**（创建与修改科学事实，如孔板 `SC-01`、分组 `SC-07`）、**科学计算工具**（据输入生成确定性配液/换算结果，如 `SC-11..16`）、**科学表达视图**（将同一底层对象投影为热图/标曲/时间轴，如 `SC-21`, `SC-24`, `SC-25..27`）与**独立业务工作台**（`SC-10`, `SC-17`, `SC-18`, `SC-20`, `SC-22`, `SC-23`, `SC-30`）。例如孔板布局（`SC-01`）、执行孔位打卡与孔板读数热图（`SC-24`）**必须共享同一底层 `plate@1` 对象身份与关联读数，绝不重复建表或由 Renderer 自持平行事实**；全部能力仍归约于 `AsterML v2` 通用层-1 模块 + 层-2 科学原语与 `ENG-01..ENG-07`。
 2. **三层分离（LLM-Friendly Contract）**：所有组件严格分离为：
-   - **语义输入层（LLM Intent/Semantic Schema）**：AI Co-author 只需输出极简科学意图与参数（如分组、目标浓度、时间窗、参考表），**严禁让 LLM 手算体积、手绘 SVG 孔板矩形或手排日历坐标**；
+   - **语义输入层（LLM Intent/Semantic Schema）**：AI Co-author 只需输出极简科学意图与参数（如 `component: plate`, `format: 96`, `groups`），**严禁让 LLM 手算体积、手绘 SVG 孔板矩形或手排日历坐标**；
    - **确定性引擎层（Engine Kernel）**：由 `AsterCore`（`scimath`、`plate_layout`、`scigraph`、`schedule`、`analysis`、`geometry`、`astercmd`）确定性计算坐标、量纲、守恒、容量与统计结果，并生成可审计校验诊断；
    - **视觉呈现层（VizUI Projection）**：由 `AsterCore/vizui` 按四档密度（`Micro / S / M / L`）与三态（`Design / Reading / Run`）同源渲染，保证 Desktop / Mobile / Nous Chat 一致。
-3. **自由优先与仅 100% 确定性阻断**：空白草案或纯文本 `.asterml` 随时可保存；仅当显式声明了结构化组件且出现物理/数学不可能（如目标浓度大于母液、加样总体积超出孔容量、重复定义冲突）或写事务冲突时触发阻断，并遵循「**未知 ≠ 否 / 零 / 不适用**」。
+3. **草案宽容与正式产出阻断分离**：空白草案、含待定项或存在计算异常的实验草稿**随时允许保存与恢复**（内联展示红/黄诊断标识）；**仅阻止错误或未收敛的结果进入正式计算输出与可执行 `Run` 计划**，同时严守「**未知 ≠ 否 / 零 / 不适用**」。
 
 ---
 
@@ -90,42 +90,42 @@
 
 ## 二、科学组件完整目录索引（`SC-01..SC-34`）
 
-| ID | 组件名称 | 所属领域 | 主绑定引擎 | AsterML / AsterViz 载体映射 | 现状定位（据 `05`） |
-|---|---|---|---|---|---|
-| `SC-01` | 微孔板布局器（6–384 孔） | D1 空间与容器 | `ENG-01`, `ENG-02` | `plate@1` (`4..384`) / `plate`, `plate_grid` | 已成熟实现（待替换旧壳渲染） |
-| `SC-02` | 冻存盒与样本架（9×9 / 管架） | D1 空间与容器 | `ENG-01`, `ENG-06` | `plate@1` + `pantry://` + `labsticker` (`13..17`) | 需要视觉精修与消耗联动 |
-| `SC-03` | 培养皿与小室布局（35/60/100 mm / Transwell / Dome） | D1 空间与容器 | `ENG-01`, `ENG-06` | `plate@1` (`dish`) / `dish`, `canvas` | 部分已有（`dish` 需增强双室/Dome 态） |
-| `SC-04` | 玻片与染色架布局 | D1 空间与容器 | `ENG-01`, `ENG-02` | `plate@1` (`rack_1d` / 玻片区) / `allocation_matrix` | 已有底层映射，缺专用玻片切片视图 |
-| `SC-05` | 电泳凝胶泳道规划器（琼脂糖/SDS-PAGE） | D1 空间与容器 | `ENG-01`, `ENG-06` | `plate@1` (`rack_1d`) + `ladder` + `canvas` | 缺专用条带分子量对数标尺投影 |
-| `SC-06` | 动物笼位与采样分配器 | D1 空间与容器 | `ENG-01`, `ENG-02` | `plate@1` (`cohort`) + `labsticker` (`20..27`) | 已有 `cohort` 与动物 SVG，缺笼位视图 |
-| `SC-07` | 实验分组与对照设计器 | D2 分组与关系 | `ENG-02` | `group_table@1`, `group@2` / `group_strip` | 已成熟实现（需强化 `n_basis_id` 警告） |
-| `SC-08` | 多因素正交矩阵（Factorial Design） | D2 分组与关系 | `ENG-02` | `group_table@1` (`factors`) / `allocation_matrix` | 数据模型已支持，缺多维正交矩阵 UI |
-| `SC-09` | 样本-检测映射矩阵（Sample × Assay / 玻片 / 泳道） | D2 分组与关系 | `ENG-02` | `SciGraph` + `sample@2` + `assay@2` / `allocation_matrix` | 已成熟实现 |
-| `SC-10` | 随机化与设盲分配器 | D2 分组与关系 | `ENG-02`, `ENG-01` | `group_table@1` + `plate@1` + `SciGraph` | **完全缺失（待新建算法与盲码卡）** |
-| `SC-11` | 单次稀释与比例配液（`ratio_bar` + $C_1V_1=C_2V_2$） | D3 计算与配制 | `ENG-03` | `calculator@1` / `ratio_bar` | 已成熟实现 |
-| `SC-12` | 多组分工作液 / Master Mix 配制 | D3 计算与配制 | `ENG-03`, `ENG-02` | `calculator@1` (`group_mastermix`) / `multi_component` | 已成熟实现 |
-| `SC-13` | 连续梯度稀释阶梯（倍比/十倍/对数） | D3 计算与配制 | `ENG-03`, `ENG-01` | `calculator@1` / `ladder` | 已成熟实现 |
-| `SC-14` | 细胞计数与接种密度计算器 | D3 计算与配制 | `ENG-03`, `ENG-01` | `calculator@1` 预设 + `param_table@1` | **完全缺失（待补 `scimath` 公式与 UI）** |
-| `SC-15` | 离心换算器（RPM ↔ RCF + 转子半径） | D3 计算与配制 | `ENG-03` | `calculator@1` 预设 + `instrument_profile@2` | 需补充转子半径库与标准换算 |
-| `SC-16` | 摩尔与质量体积配液计算器 | D3 计算与配制 | `ENG-03` | `calculator@1` + `scimath/units.go` | 核心已有，须淘汰 `right_drawer.go` 重复代码 |
-| `SC-17` | 试剂与耗材预算校验器（关联 `pantry://`） | D3 计算与配制 | `ENG-03`, `ENG-01` | `material@2` + `calculator@1` + `pantryStore` | 已有底层库存存储，缺消费预扣校验 UI |
-| `SC-18` | 顺序与并行分支流程图（Sequence/Parallel/Join） | D4 操作与流程 | `ENG-04`, `ENG-06` | `subflow@1`, `step@1` / `sequence`, `parallel`, `series` | 已有 `catalog` 注册，缺高保真连线编排 UI |
-| `SC-19` | 液体转移与分装关系图（Transfer / Aliquot / 1→N） | D4 操作与流程 | `ENG-02`, `ENG-06` | `SciGraph` (`EdgeSampleLineage`) + `vessel` / `pipette` | 已有图谱与动态贴纸，缺转移拓扑投影 |
-| `SC-20` | 条件排障分支卡（Troubleshooting If/Else） | D4 操作与流程 | `ENG-04`, `ENG-07` | `param_table@1` + `checklist@1` / `aside` | 需规范化分支判定契约与 Run 分支记录 |
-| `SC-21` | 比例区间时间线（Timeline Strip） | D5 时间与规划 | `ENG-04` | `timer@1` (`window`) / `timeline` | 已有后端投影，缺 `vizui/projection_timeline.go` |
-| `SC-22` | 跨天/周期排程日历（换液/给药/采样） | D5 时间与规划 | `ENG-04` | `ScheduleProjection` + `calendar.go` | 已成熟实现（待增强动态顺延联动） |
-| `SC-23` | 温控与热循环程序编辑器 | D5 时间与规划 | `ENG-04`, `ENG-05` | `timer@1` / `repeat` + `chart`（阶梯折线） | 缺交互式温控阶段折叠/循环曲线 UI |
-| `SC-24` | 孔板原始读数与热图（OD/荧光/发光） | D6 读数与分析 | `ENG-05`, `ENG-01` | `data_table@1` (`matrix`) + `readout@2` / `plate` | 矩阵解析已有，缺四态热图渲染面板 |
-| `SC-25` | 标准曲线与未知样反算（OLS / 4PL） | D6 读数与分析 | `ENG-05`, `ENG-03` | `readout@2` / `standard_curve` | 已有 OLS 标曲；**缺 4PL/外推红线科学模型** |
-| `SC-26` | 剂量响应与生长/动力学曲线（IC50 / 生长 / 缓释） | D6 读数与分析 | `ENG-05` | `analysis.AnalyzeCCK8` + `readout@2` / `chart` | **缺 4PL IC50/动力学拟合模型与结果看板** |
-| `SC-27` | 相对定量与组间对比图（$\Delta\Delta C_t$ / 柱状 / 箱线 / 散点） | D6 读数与分析 | `ENG-05`, `ENG-02` | `analysis.AnalyzeQPCR` + `chart` | **缺统计检验（t/ANOVA）与误差棒结果看板** |
-| `SC-28` | 通用结构化实验数据记录表（`data_table`） | D6 读数与分析 | `ENG-05`, `ENG-07` | `data_table@1` + `readout@2` | 已成熟实现（需绑定四态枚举与矩阵对齐） |
-| `SC-29` | 多层结构截面（材料涂层 / 组织 / 液相分层） | D7 结构与示意 | `ENG-06`, `ENG-03` | `param_table@1` + `canvas` (`Quantitative`) | 已有几何画布，缺层叠厚度约束专项投影 |
-| `SC-30` | WB 裁膜与 Marker 抗体规划器 | D7 结构与示意 | `ENG-06`, `ENG-02` | `plate@1` (`rack_1d`) + `canvas` + `group_table@1` | **完全缺失（高价值原生交互优先补齐）** |
-| `SC-31` | 定量二维尺寸与物理标尺画布（`Quantitative`） | D7 结构与示意 | `ENG-06`, `ENG-03` | `canvas` + `overlay` + `scale_bar` | 已成熟实现（待绑定实测直径/面积回写） |
-| `SC-32` | 实拍图 ROI 标注与多条件对照卡 | Base 基础表达 | `ENG-06`, `ENG-07` | `figure@1` + `attachment@1` + `overlay` / `facet` | 已有画布与拍照，缺对齐标尺对照面板 |
-| `SC-33` | 自由二维几何与分子/通路示意图（`Schematic`） | Base 基础表达 | `ENG-06`, `ENG-07` | `figure@1` + `canvas` + `labsticker` | 已成熟实现（受 `figure@1` 非数据载体铁律约束） |
-| `SC-34` | 科学正文、公式、参数表、旁注与检查清单 | Base 基础表达 | `ENG-07` | `prose@1`, `param_table@1`, `checklist@1`, `formula`, `margin_note` | 核心完备，`checklist` 缺 `vizui` 独立 L2 投影 |
+| ID | 组件名称 | 能力性质 | 所属领域 | 主绑定引擎 | AsterML / AsterViz 载体映射 | 现状定位（据 `05`） |
+|---|---|---|---|---|---|---|
+| `SC-01` | 微孔板布局器（6–384 孔） | 对象编辑器 | D1 空间与容器 | `ENG-01`, `ENG-02` | `plate@1` (`4..384`) / `plate`, `plate_grid` | 已成熟实现（待替换旧壳渲染） |
+| `SC-02` | 冻存盒与样本架（9×9 / 管架） | 对象编辑器 | D1 空间与容器 | `ENG-01`, `ENG-06` | `plate@1` + `pantry://` + `labsticker` (`13..17`) | 需要视觉精修与消耗联动 |
+| `SC-03` | 培养皿与小室布局（35/60/100 mm / Transwell / Dome） | 对象编辑器 | D1 空间与容器 | `ENG-01`, `ENG-06` | `plate@1` (`dish`) / `dish`, `canvas` | 部分已有（`dish` 需增强双室/Dome 态） |
+| `SC-04` | 玻片与染色架布局 | 对象编辑器 | D1 空间与容器 | `ENG-01`, `ENG-02` | `plate@1` (`rack_1d` / 玻片区) / `allocation_matrix` | 已有底层映射，缺专用玻片切片视图 |
+| `SC-05` | 电泳凝胶泳道规划器（琼脂糖/SDS-PAGE） | 对象编辑器 | D1 空间与容器 | `ENG-01`, `ENG-06` | `plate@1` (`rack_1d`) + `ladder` + `canvas` | 缺专用 Marker 对数校准投影 |
+| `SC-06` | 动物笼位与采样分配器 | 对象编辑器 | D1 空间与容器 | `ENG-01`, `ENG-02` | `plate@1` (`cohort`) + `labsticker` (`20..27`) | 已有 `cohort` 与动物 SVG，缺笼位视图 |
+| `SC-07` | 实验分组与对照设计器 | 对象编辑器 | D2 分组与关系 | `ENG-02` | `group_table@1`, `group@2` / `group_strip` | 已成熟实现（需强化 `n_basis_id` 警告） |
+| `SC-08` | 多因素正交矩阵（Factorial Design） | 对象编辑器 | D2 分组与关系 | `ENG-02` | `group_table@1` (`factors`) / `allocation_matrix` | 数据模型已支持，缺多维正交矩阵 UI |
+| `SC-09` | 样本-检测映射矩阵（Sample × Assay / 玻片 / 泳道） | 对象编辑器 | D2 分组与关系 | `ENG-02` | `SciGraph` + `sample@2` + `assay@2` / `allocation_matrix` | 已成熟实现 |
+| `SC-10` | 随机化与设盲分配器 | 独立工作台 | D2 分组与关系 | `ENG-02`, `ENG-01` | `group_table@1` + `plate@1` + `SciGraph` | **完全缺失（待新建算法与盲码卡）** |
+| `SC-11` | 单次稀释与比例配液（`ratio_bar` + $C_1V_1=C_2V_2$） | 计算工具 | D3 计算与配制 | `ENG-03` | `calculator@1` / `ratio_bar` | 已成熟实现 |
+| `SC-12` | 多组分工作液 / Master Mix 配制 | 计算工具 | D3 计算与配制 | `ENG-03`, `ENG-02` | `calculator@1` (`group_mastermix`) / `multi_component` | 已成熟实现 |
+| `SC-13` | 连续梯度稀释阶梯（倍比/十倍/对数） | 计算工具 | D3 计算与配制 | `ENG-03`, `ENG-01` | `calculator@1` / `ladder` | 已成熟实现 |
+| `SC-14` | 细胞计数与接种密度计算器 | 计算工具 | D3 计算与配制 | `ENG-03`, `ENG-01` | `calculator@1` 预设 + `param_table@1` | **完全缺失（待补 `scimath` 公式与 UI）** |
+| `SC-15` | 离心换算器（RPM ↔ RCF + 转子半径） | 计算工具 | D3 计算与配制 | `ENG-03` | `calculator@1` 预设 + `instrument_profile@2` | 需补充转子半径库与标准换算 |
+| `SC-16` | 摩尔与质量体积配液计算器 | 计算工具 | D3 计算与配制 | `ENG-03` | `calculator@1` + `scimath/units.go` | 核心已有，须淘汰 `right_drawer.go` 重复代码 |
+| `SC-17` | 试剂与耗材预算校验器（关联 `pantry://`） | 独立工作台 | D3 计算与配制 | `ENG-03`, `ENG-01` | `material@2` + `calculator@1` + `pantryStore` | 已有底层库存存储，缺消费预扣校验 UI |
+| `SC-18` | 顺序与并行分支流程图（Sequence/Parallel/Join） | 独立工作台 | D4 操作与流程 | `ENG-04`, `ENG-06` | `subflow@1`, `step@1` / `sequence`, `parallel`, `series` | 已有 `catalog` 注册，缺高保真连线编排 UI |
+| `SC-19` | 液体转移与分装关系图（Transfer / Aliquot / 1→N） | 表达视图 | D4 操作与流程 | `ENG-02`, `ENG-06` | `SciGraph` (`EdgeSampleLineage`) + `vessel` / `pipette` | 已有图谱与动态贴纸，缺转移拓扑投影 |
+| `SC-20` | 条件排障分支卡（Troubleshooting If/Else） | 独立工作台 | D4 操作与流程 | `ENG-04`, `ENG-07` | `param_table@1` + `checklist@1` / `aside` | 需规范化分支判定契约与 Run 分支记录 |
+| `SC-21` | 比例区间时间线（Timeline Strip） | 表达视图 | D5 时间与规划 | `ENG-04` | `timer@1` (`window`) / `timeline` | 已有后端投影，缺 `vizui/projection_timeline.go` |
+| `SC-22` | 跨天/周期排程日历（换液/给药/采样） | 独立工作台 | D5 时间与规划 | `ENG-04` | `ScheduleProjection` + `calendar.go` | 已成熟实现（待增强动态顺延联动） |
+| `SC-23` | 温控与热循环程序编辑器 | 独立工作台 | D5 时间与规划 | `ENG-04`, `ENG-05` | `timer@1` / `repeat` + `chart`（阶梯折线） | 缺交互式温控阶段折叠/循环曲线 UI |
+| `SC-24` | 孔板原始读数与热图（OD/荧光/发光） | 表达视图（复用 `plate@1`） | D6 读数与分析 | `ENG-05`, `ENG-01` | `data_table@1` (`matrix`) + `readout@2` / `plate` | 矩阵解析已有，缺四态热图渲染面板 |
+| `SC-25` | 标准曲线与未知样反算（OLS / 加权 / 4PL） | 表达视图 | D6 读数与分析 | `ENG-05`, `ENG-03` | `readout@2` / `standard_curve` | 已有 OLS 标曲；需按检测方法扩展拟合与定量范围诊断 |
+| `SC-26` | 剂量响应与生长/动力学曲线（IC50 / 生长 / 缓释） | 表达视图 | D6 读数与分析 | `ENG-05` | `analysis.AnalyzeCCK8` + `readout@2` / `chart` | **缺 IC50/动力学拟合模型与结果看板** |
+| `SC-27` | 相对定量与组间对比图（$\Delta\Delta C_t$ / 柱状 / 箱线 / 散点） | 表达视图 | D6 读数与分析 | `ENG-05`, `ENG-02` | `analysis.AnalyzeQPCR` + `chart` | **缺方法感知统计诊断（t/ANOVA）与误差棒结果看板** |
+| `SC-28` | 通用结构化实验数据记录表（`data_table`） | 对象编辑器 / 视图 | D6 读数与分析 | `ENG-05`, `ENG-07` | `data_table@1` + `readout@2` | 已成熟实现（需绑定细分未检出原因与矩阵对齐） |
+| `SC-29` | 多层结构截面（材料涂层 / 组织 / 液相分层） | 表达视图 | D7 结构与示意 | `ENG-06`, `ENG-03` | `param_table@1` + `canvas` (`Quantitative`) | 已有几何画布，缺层叠厚度约束专项投影 |
+| `SC-30` | WB 裁膜与 Marker 抗体规划器 | 独立工作台 | D7 结构与示意 | `ENG-06`, `ENG-02` | `plate@1` (`rack_1d`) + `canvas` + `group_table@1` | **完全缺失（高价值原生交互优先补齐）** |
+| `SC-31` | 定量二维尺寸与物理标尺画布（`Quantitative`） | 表达视图 | D7 结构与示意 | `ENG-06`, `ENG-03` | `canvas` + `overlay` + `scale_bar` | 已成熟实现（待绑定实测直径/面积回写） |
+| `SC-32` | 实拍图 ROI 标注与多条件对照卡 | 表达视图 | Base 基础表达 | `ENG-06`, `ENG-07` | `figure@1` + `attachment@1` + `overlay` / `facet` | 已有画布与拍照，缺对齐标尺对照面板 |
+| `SC-33` | 自由二维几何与分子/通路示意图（`Schematic`） | 表达视图 | Base 基础表达 | `ENG-06`, `ENG-07` | `figure@1` + `canvas` + `labsticker` | 已成熟实现（受 `figure@1` 非数据载体铁律约束） |
+| `SC-34` | 科学正文、公式、参数表、旁注与检查清单 | 对象编辑器 | Base 基础表达 | `ENG-07` | `prose@1`, `param_table@1`, `checklist@1`, `formula`, `margin_note` | 核心完备，`checklist` 缺 `vizui` 独立 L2 投影 |
 
 ---
 
@@ -189,10 +189,10 @@
 #### `SC-05` 电泳凝胶泳道规划器（琼脂糖/SDS-PAGE）
 1. **科学语义定位**：规划核酸琼脂糖凝胶或蛋白 SDS-PAGE 凝胶的上样泳道顺序、Marker 参照带、空白/阴性泳道及预期条带分子量/bp 位置。
 2. **所属领域与绑定引擎**：D1 空间与容器 ｜ `ENG-01` Spatial Grid, `ENG-06` Geometry & Anchoring。
-3. **AsterML / AsterViz 载体映射**：`plate@1` (`rack_1d`) + `ladder` + `canvas` (`Quantitative` 对数标尺) → `vizui`。
+3. **AsterML / AsterViz 载体映射**：`plate@1` (`rack_1d`) + `ladder` + `canvas`（独立 `bp`/`kDa` Marker 非线性校准坐标，**不共用 `mm`/`µm` 物理长度标尺语义**）→ `vizui`。
 4. **语义输入契约（LLM Intent Schema）**：`{gel_type, gel_percent, well_count, marker_id, lanes[{lane_no, sample_ref, load_ug_or_ng, expected_bands[]}]}`。
-5. **确定性引擎计算与输出**：根据胶浓度与对数迁移率模型计算预期条带相对迁移位置（$R_f$）、每孔总蛋白/DNA 上样体积归一化校验（不超梳孔最大容积）。
-6. **物理/数学不变量与红线守卫**：单泳道上样总体积超过梳孔额定容量（如 $10$-well vs $15$-well）触发阻断；未分配 Marker 泳道触发设计警告。
+5. **确定性引擎计算与输出**：基于选定凝胶浓度与具体 Marker Ladder 的非线性迁移率曲线校准计算条带相对迁移位置（$R_f$）、每孔总蛋白/DNA 上样体积归一化校验（不超梳孔最大容积）。
+6. **物理/数学不变量与红线守卫**：草案编辑期允许存在超载或待补参数；转入正式计算输出或 `Run` 计划时，单泳道上样总体积超过梳孔额定容量（如 $10$-well vs $15$-well）触发阻断；未分配 Marker 泳道触发设计警告。
 7. **四级投影密度差异（`Micro / S / M / L`）**：`Micro` 显示 `10 孔 · 12% SDS-PAGE`；`S` 为横向泳道编号条；`M` 为带 Marker 刻度与预期条带模拟位置的标准泳道图；`L` 支持拖拽交换泳道顺序、调整胶浓度实时重绘迁移位置。
 8. **三态交互契约（`Design / Reading / Run`）**：`Design` 拖拽调整泳道、选定 Marker；`Reading` 对齐展示泳道编号、样本名与预期条带；`Run` 锁定泳道规划（严禁悄然改顺序），支持并排挂载实际曝光/UV 胶图做“规划 vs 实拍”对齐。
 9. **上游/下游联动接口**：订阅 `SC-25`（BCA 蛋白定量结果）自动计算等质量上样体积；为 `SC-30`（WB 裁膜规划）提供泳道与蛋白分布输入。
@@ -272,7 +272,7 @@
 3. **AsterML / AsterViz 载体映射**：`calculator@1` → `vizui/projection_ratio.go` (`ratio_bar`)。
 4. **语义输入契约（LLM Intent Schema）**：`{stock_name, stock_conc_or_ratio, target_conc, target_vol, diluent_name}`；严禁 LLM 手算 `9.6 µL + 1910.4 µL`。
 5. **确定性引擎计算与输出**：`DilutionC1V1` 精确计算 `V_stock`、`V_diluent`、占比百分比与最适单位自动缩放（`µL`/`mL`）。
-6. **物理/数学不变量与红线守卫**：目标浓度 $>$ 母液浓度或算出 `V_stock > V_total`（即 `V_diluent < 0`）时**严禁截断为 0**，必须触发阻断级错误提示；`V_stock < 0.5 µL` 时触发微量移液精度告警（建议二步稀释）。
+6. **物理/数学不变量与红线守卫**：**仅在显式声明为“简单稀释模型（`simple_dilution`）”时**，若目标浓度 $>$ 母液浓度或算出 `V_stock > V_total`（即 `V_diluent < 0`）则**严禁截断为 `0`**，必须在草案上触发显眼错误诊断（允许保存草案，但阻断其进入正式配液清单与可执行 `Run` 计划）；浓缩、重悬或蒸干等操作模型不适用该单向约束；`V_stock < 0.5 µL` 时触发微量移液精度告警（建议二步稀释）。
 7. **四级投影密度差异（`Micro / S / M / L`）**：`Micro` 为 `1:200 · 9.6 µL → 1.92 mL` 内联比例条；`S` 为紧凑比例条 + 两组分数值；`M` 为比例条 + 融合公式 $V_s = V_t/200$ 的手稿主图；`L` 开放目标体积/浓度滑块与输入框实时重算。
 8. **三态交互契约（`Design / Reading / Run`）**：`Design` 直接修改目标体积、稀释比或母液浓度；`Reading` 只读展示比例关系与公式溯源；`Run` 锁定目标配方，支持录入实际配制体积与偏差备注。
 9. **上游/下游联动接口**：订阅 `SC-01`/`SC-04` 孔数/片数自动放大目标总体积；向 `SC-17` 报告母液消耗量。
@@ -285,7 +285,7 @@
 4. **语义输入契约（LLM Intent Schema）**：`{mix_name, components[{name, stock_conc, final_conc_or_frac, per_rxn_vol}], rxn_count_ref, overage_pct}`。
 5. **确定性引擎计算与输出**：逐组分输出单份用量、总配制体积、补水/溶剂差额及质量/体积守恒校验（$\sum f_i = 1$）。
 6. **物理/数学不变量与红线守卫**：各组分体积之和超过总目标体积（或分数之和 $>1$）触发确定性阻断，拒绝静默截断；缺失组分比例保持 `[待填]`。
-7. **四级投影密度差异（`Micro / S / M / L`）**：`Micro` 显示组分数量与总配制体积；`S` 为多色分段比例条；`M` 为分段比例条 + 清晰加样顺序列（从大体积溶剂到小体积酶）；`L` 支持动态增删组分、调节余量%与切换上游孔数绑定。
+7. **四级投影密度差异（`Micro / S / M / L`）**：`Micro` 显示组分数量与总配制体积；`S` 为多色分段比例条；`M` 为分段比例条 + 可配置加样顺序组列表（由用户/Protocol 指定并按试剂化学性质排序，如酸入水、酶最后加、避光成分说明，**禁止引擎写死“永远大体积到小体积”**）；`L` 支持动态增删组分、调整加样顺序与余量%、切换目标范围绑定。
 8. **三态交互契约（`Design / Reading / Run`）**：`Design` 编辑单份配比、损耗%及加样顺序；`Reading` 展示完整配方与总消耗；`Run` 转为逐试剂勾选项（加完一种勾选一种，防漏加酶或引物）。
 9. **上游/下游联动接口**：动态订阅 `SC-01`/`SC-07`/`SC-09` 的有效反应数 `rxn_count`；向 `SC-17` 汇总总试剂用量。
 10. **移动端（`<680dp`）降级策略**：每个组分占独立紧凑行，右侧大号显示本次实加体积并支持单手点击打勾。
@@ -332,7 +332,7 @@
 3. **AsterML / AsterViz 载体映射**：`calculator@1` (`molar_mass`) + `material@2` → `vizui`（淘汰 `right_drawer.go` 本地重复逻辑）。
 4. **语义输入契约（LLM Intent Schema）**：`{solute_name, mw_g_mol, target_conc_with_unit, target_vol_with_unit, purity_pct}`。
 5. **确定性引擎计算与输出**：`ConvertConcWithMW` 统一 UCUM 量纲换算，输出理论称量质量（`g/mg/µg`）及按纯度校正后的实际称量值。
-6. **物理/数学不变量与红线守卫**：未提供有效 MW 且需摩尔↔质量转换时阻断计算并提示补充 MW；称量值低于万分之一天平最小可靠称量（如 `<1 mg`）时提示先配高倍母液。
+6. **物理/数学不变量与红线守卫**：草案阶段缺失 MW 允许标为 `[待定]` 并保存；进入正式摩尔↔质量计算或转 `Run` 时未提供有效 MW 则阻断产出正式结果；称量值低于万分之一天平最小可靠称量（如 `<1 mg`）时提示先配高倍母液。
 7. **四级投影密度差异（`Micro / S / M / L`）**：`Micro` 为 `10 mM · 25.4 mg / 10 mL`；`S` 为紧凑公式摘要；`M` 为带单位换算推导与纯度校正卡片；`L` 联动化合物库查 MW 与快捷调配母液。
 8. **三态交互契约（`Design / Reading / Run`）**：`Design` 修改目标浓度/体积；`Reading` 只读展示 MW 与理论质量；`Run` 录入天平实测称量值（如 `25.6 mg`），引擎自动反算实际终浓度或建议调整定容体积。
 9. **上游/下游联动接口**：为 `SC-11`/`SC-12`/`SC-13` 提供母液配置依据，联动 `SC-17` 消耗扣减。
@@ -447,13 +447,13 @@
 9. **上游/下游联动接口**：订阅 `SC-01` 孔位分组映射；清洗后的有效孔均值即时流向 `SC-25`（标曲）、`SC-26`（IC50）与 `SC-27`（组间对比）。
 10. **移动端（`<680dp`）降级策略**：展示按分组汇总统计结果与热图缩略图，点选“核对异常孔”打开可缩放板矩阵抽屉。
 
-#### `SC-25` 标准曲线与未知样反算（OLS / 4PL）
-1. **科学语义定位**：利用已知梯度标准品读数拟合标准曲线（支持线性 OLS 与四参数逻辑回归 4PL/5PL），精确反算未知样本浓度及乘以稀释倍数后的原液浓度，并严格标红超量程外推样本。
+#### `SC-25` 标准曲线与未知样反算（OLS / 加权 / 4PL）
+1. **科学语义定位**：利用已知梯度标准品读数，依据具体检测方法（Assay）与数据分布选择合适的回归模型（线性 OLS、加权回归、对数线性或 4PL/5PL）拟合标准曲线，反算未知样本及原液浓度并标定有效定量范围。
 2. **所属领域与绑定引擎**：D6 读数与分析 ｜ `ENG-05` Analysis & Curve, `ENG-03` SciMath。
 3. **AsterML / AsterViz 载体映射**：`readout@2` → `vizui/projection_curve.go` (`standard_curve`)。
-4. **语义输入契约（LLM Intent Schema）**：`{fit_model, x_unit, y_signal_label, standards_ref, unknowns_ref, dilution_factors_ref}`。
-5. **确定性引擎计算与输出**：基于 `DataRef` 真实实验点计算拟合参数（斜率/截距或 4PL A/B/C/D）、$R^2$、残差、每个未知样的插值浓度（`conc_diluted`）与回推原液浓度（`conc_original`）、置信边界。
-6. **物理/数学不变量与红线守卫**：**彻底禁止在模型反算低于截距或超上限时静默截断为 `0` 充当正常浓度**——低于最低标准品/检出限须显式标记 `<LOD` 或 `Out-of-Range (Extrapolated)`；标准点少于模型自由度（如 OLS $<2$ 点、4PL $<4$ 点）阻断拟合；严禁使用任何测试 Fixture 硬编码点。
+4. **语义输入契约（LLM Intent Schema）**：`{fit_model, weighting_mode, x_unit, y_signal_label, standards_ref, unknowns_ref, dilution_factors_ref}`。
+5. **确定性引擎计算与输出**：基于 `DataRef` 真实实验点计算拟合参数、收敛状态（Converged / Failed）、$R^2$、加权残差、经过验证的有效定量范围（`LLOQ–ULOQ`）、未知样插值浓度（`conc_diluted`）与回推原液浓度（`conc_original`）。
+6. **物理/数学不变量与红线守卫**：**彻底禁止在低于截距或超上限时静默截断为 `0` 充当正常浓度**——拟合模型的选用必须结合检测方法（如 BCA 常规线性 vs ELISA 典型 4PL）并显式呈现收敛状态与残差诊断；低于/高于验证定量限的样本须标为 `<LLOQ` / `<LOD` 或 `>ULOQ (Extrapolated)`；拟合算法不收敛或点数不足自由度时阻止产出正式反算浓度（允许保留草案数据）；严禁任何测试 Fixture 硬编码点。
 7. **四级投影密度差异（`Micro / S / M / L`）**：`Micro` 为 `BCA OLS · R²=0.996`；`S` 为迷你回归线+外推警告数；`M` 为带标准点散点、95% 置信区间带、量化下/上限虚线框与未知样投影点的完整标曲；`L` 支持切换 OLS vs 4PL 模型、剔除个别偏离标准点并查看完整未知样反算表。
 8. **三态交互契约（`Design / Reading / Run`）**：`Design` 选择拟合模型（OLS/4PL）并绑定 `SC-13` 标准品梯度；`Reading` 展示方程、$R^2$ 与超量程警示计数；`Run` 自动消费 `SC-24` 读数实时反算并向蛋白上样表/分析表写回结果。
 9. **上游/下游联动接口**：订阅 `SC-13`（标准品浓度）与 `SC-24`（OD 信号）；向 `SC-05`（WB 等量上样体积）或 `SC-27` 输出样本真实浓度。
@@ -477,7 +477,7 @@
 3. **AsterML / AsterViz 载体映射**：`analysis.AnalyzeQPCR` + `chart` → `vizui`（新增组间统计检验引擎与柱状/散点+误差棒看板）。
 4. **语义输入契约（LLM Intent Schema）**：`{metric_name, chart_style, group_order[], reference_group_id, stat_test_method, error_bar_type}`。
 5. **确定性引擎计算与输出**：依据 `SC-07` 的 `n_basis_id` 严格按独立生物重复汇总均值、SD/SEM/中位数四分位，执行 t 检验 / 单·双因素 ANOVA / 非参数检验并输出精确 $p$ 值与 `* / ** / *** / ns` 标注桥线。
-6. **物理/数学不变量与红线守卫**：当独立生物重复数 $n < 3$ 时允许绘制单样本散点图但**显式禁止输出声称显著性的 $p$ 值检验**（或强提示样本量不足）；若检测出仅以技术复孔替代独立 $n$，拒绝静默出显著性星号。
+6. **物理/数学不变量与红线守卫**：**执行基于具体统计检验方法、独立实验单位（`n_basis_id`）及模型前提的方法学诊断，不作一刀切的盲目硬封锁**——明确核查技术复孔是否被误作生物独立重复（伪重复强告警），针对样本量与配对/正态前提不足以支撑所选参数检验的情况输出具体诊断提示与备选非参数/描述性展示建议（而非统一对“$n<3$”粗暴禁用统计接口）。
 7. **四级投影密度差异（`Micro / S / M / L`）**：`Micro` 为 `4 组对比 · p=0.003**`；`S` 为紧凑组间水平条形对比；`M` 为散点叠加柱状/箱线图 + 误差棒 + 显著性括号；`L` 解锁切换检验方法（Parametric vs Non-parametric）、多重比较校正与 $p$ 值全矩阵。
 8. **三态交互契约（`Design / Reading / Run`）**：`Design` 指定基准对照组与统计方法假设；`Reading` 展示统计结果与独立 $n$ 标注；`Run` 随真实数据录入或揭盲实时更新统计图表。
 9. **上游/下游联动接口**：消费 `SC-07` 分组（严格受 `SC-10` 盲态约束，未揭盲前展示盲码）、`SC-25`/`SC-28` 实测值。
@@ -489,7 +489,7 @@
 3. **AsterML / AsterViz 载体映射**：`data_table@1` + `readout@2` → `vizui` / `AsterCore`。
 4. **语义输入契约（LLM Intent Schema）**：`{table_title, row_entity_type, columns[{key, label, unit, kind, formula_expr, validation_rule}]}`。
 5. **确定性引擎计算与输出**：基于 `ENG-03` 实时计算衍生公式列（如瘤体积 $LW^2/2$、$\text{TEER}$、$\text{SFU}/10^6$、累积药物释放量）、汇总行均值/SD 并触发逐行阈限校验。
-6. **物理/数学不变量与红线守卫**：每个数据单元格必须携四态标记（`Raw / Missing / Invalid / Undetected`），缺失空单元格**绝不隐式当 `0` 参加衍生公式**；触及预设安全/伦理红线（如瘤体积 $>2000\ \text{mm}^3$）该行立刻高亮警示。
+6. **物理/数学不变量与红线守卫**：数据单元格共享顶级状态簇（`Raw / Missing / Invalid / Undetected`），其中 **`Undetected` 必须强制保留检测方法、具体阈值（如 LOD 浓度或 qPCR Ct cutoff）与细分未检出原因**（如 `below_lod` vs `no_amplification` vs `tntc`/`tftc`），禁止把低于检出限与无扩增混为一谈；缺失空单元格**绝不隐式当 `0` 参加衍生公式**；允许保存未填完或标红异常的草案，但存在错误单元格时阻止导出正式汇总结论；触及预设安全/伦理红线（如瘤体积 $>2000\ \text{mm}^3$）该行立刻高亮警示。
 7. **四级投影密度差异（`Micro / S / M / L`）**：`Micro` 为 `数据表 · 24/24 已录 (2 异常)`；`S` 为表头 + 汇总行摘要；`M` 为带单位标签、计算列区分色与异常高亮的标准科学表格；`L` 支持批量粘贴 CSV/Excel、筛选行状态、公式编辑与导出。
 8. **三态交互契约（`Design / Reading / Run`）**：`Design` 设计列名、单位与衍生公式；`Reading` 清晰区分人工实测列与引擎计算列（防篡改公式结果）；`Run` 开放实测格录入、快捷键下移及标记 `Invalid`（填剔除原因）。
 9. **上游/下游联动接口**：接收 `SC-06`/`SC-09`/`SC-14`/`SC-25` 的实体行或反算值；向 `SC-26`/`SC-27` 提供干净的绘图数据源。
@@ -514,9 +514,9 @@
 #### `SC-30` WB 裁膜与 Marker 抗体规划器
 1. **科学语义定位**：解决 Western Blot 最易出错的核心环节——依据胶浓度、预染蛋白 Marker 分子量分布与一抗种属/目标蛋白预期 kDa，科学规划 PVDF 膜横向水平裁切线与多抗体共孵/分别孵育方案。
 2. **所属领域与绑定引擎**：D7 结构与示意 ｜ `ENG-06` Geometry & Anchoring (`Quantitative` 对数轴), `ENG-02` Sample Mapping。
-3. **AsterML / AsterViz 载体映射**：`plate@1` (`rack_1d`) + `canvas` + `group_table@1` → `vizui`（对标 LabRhytm 的**高价值新建原生交互组件**）。
+3. **AsterML / AsterViz 载体映射**：`plate@1` (`rack_1d`) + `canvas`（独立 Ladder 校准坐标系）+ `group_table@1` → `vizui`（对标 LabRhytm 的**高价值新建原生交互组件**）。
 4. **语义输入契约（LLM Intent Schema）**：`{gel_percent, marker_ladder_id, targets[{name, mw_kda, host_species, role}], lanes_ref, safe_margin_kda}`。
-5. **确定性引擎计算与输出**：按真实 SDS-PAGE 胶浓度迁移率对数曲线精准计算每个 Marker 条带与目标蛋白在膜上的物理纵向相对位置，自动推算并建议不伤及条带的安全水平裁膜线与各膜条分配抗体清单。
+5. **确定性引擎计算与输出**：**明确区分分子质量单位（`kDa`）与 `SC-31` 的物理长度单位（`mm`/`µm`）**——依据选定 SDS-PAGE 胶浓度与预染 Marker Ladder 参考校准表独立计算条带非线性相对迁移位置，推算安全水平裁膜线与各膜条分配抗体清单，不共用欧氏几何长度坐标语义。
 6. **物理/数学不变量与红线守卫**：**裁膜切线与任一目标/内参条带间距小于安全裕度（如 `< 5–10 kDa` 或像素距离不足）时触发红线碰撞警告**；同一膜片上同时孵育两株不同目标蛋白抗体且条带重叠时警告需分次洗膜/剥离（Stripping）。
 7. **四级投影密度差异（`Micro / S / M / L`）**：`Micro` 为 `WB 裁膜 · 2 刀 / 3 膜条 (安全)`；`S` 为紧凑 Marker 刻度与裁切虚线缩略图；`M` 为带对数分子量轴、条带位置点、虚线裁切口与各片分配一抗标签的标准规划图；`L` 支持鼠标直接上下拖动水平裁切线，实时重算“安全距离告警”并联动左侧 `SC-05` 泳道列表。
 8. **三态交互契约（`Design / Reading / Run`）**：`Design` 选择胶浓度与 Ladder、添加目标蛋白及内参、拖动微调裁切位置；`Reading` 展示带 kDa 坐标与抗体种属的安全裁膜蓝图；`Run` 在物理裁膜完成后打卡确认，并允许分片上传多张 ECL 曝光图分别与规划条带对齐比对。
@@ -579,7 +579,7 @@
 
 ## 四、组合边界与反模式守卫
 
-1. **为什么 7 大引擎 + 34 个正交组件已足够**：经 `04` 覆盖 40 组跨学科湿实验与 `06` 盲测 12 组未见实验证明，湿实验真正变化的是「科学对象的组合关系」，而非无限新增“专用界面组件”。只要 `SC-01..SC-34` 能够通过 `ENG-01..ENG-07` 在任意 `step@1.blocks[]` 中自由嵌套与数据绑定，即可零代码扩写应对数百种具体实验变体。
+1. **阶段性收敛与验证边界**：在选定的 40 组探索实验（`E01–E40`）和 12 组留出实验（`H01–H12`）中，本目录初步建立了具有较高复用性的科学能力集，未发现必须推翻现有 `AsterCore` 科学对象架构的重大需求；**但实际产品可用度与工作流覆盖率仍须通过后续纵向产品切片（Wave 1–6）原型与真实实验任务逐项实证验收**。
 2. **禁止实验室专用巨型模块回潮**：严格禁止新增诸如 `ImmunofluorescenceCard`、`CCK8Module`、`XenograftWorkbench` 等写死特定实验流程的专用模块或专属字段。
 3. **禁止 `figure@1` 篡夺数据事实源**：任何时候不允许把分组表、孔板映射、稀释比例或显著性数值仅画成图片或 SVG 文本；所有图像和示意图只能消费或补充结构化组件状态。
-4. **物理与边界守卫优先于界面华丽**：没有真实实验点就不能画出假的标准曲线；不知道转子半径就不能硬猜 RPM；`V_stock > V_total` 必须显式报错而绝不截断为 `0`。
+4. **科学方法学诊断优先于“全自动静默处理”**：保留未完成或错误草案的保存权利，阻断错误结果进入正式计算与可执行计划；不在未经依据校验时把复杂科学判断写死为单一布尔规则（如固定加样顺序或统一丢弃小样本检验）。
