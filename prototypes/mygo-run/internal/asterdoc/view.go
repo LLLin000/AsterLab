@@ -20,6 +20,8 @@ import (
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
+	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
+	"github.com/LLLin000/AsterCore/vizui"
 )
 
 // View renders an AsterML document with native modules. It never writes a
@@ -57,6 +59,7 @@ type View struct {
 	OnPickFigureFile     func(stepID, blockID string)
 	StepID               string
 	BaseDir              string
+	ComponentBrowserOpen bool
 	currentModuleID      string
 	currentModuleKind    string
 	currentModuleSchema  int
@@ -1334,6 +1337,53 @@ func (v *View) renderUnifiedLiveDocument() {
 				)
 			}
 
+			// Visual Component Browser (SC-34): real graphic thumbnails + live insertion (zero step@1)
+			if editableDesign && v.OnExecuteSlash != nil {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+					lbl := "组件图库浏览"
+					if v.ComponentBrowserOpen {
+						lbl = "收起组件图库"
+					}
+					components.Button(lbl, components.ButtonGhost).OnClick(func() {
+						v.ComponentBrowserOpen = !v.ComponentBrowserOpen
+						v.invalidate()
+					})
+				})
+				if v.ComponentBrowserOpen {
+					cb := vizui.NewComponentBrowserState(func(kind string) {
+						switch kind {
+						case "plate":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "plate.create", Kind: "plate"}, "", len(src))
+						case "group_table":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "group.create", Kind: "group_table"}, "", len(src))
+						case "seeding", "ratio_dilution":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "calculator", Preset: kind}, "", len(src))
+						case "step_heading":
+							if v.OnChange != nil {
+								sep := "\n\n"
+								if src == "" || strings.HasSuffix(src, "\n\n") {
+									sep = ""
+								} else if strings.HasSuffix(src, "\n") {
+									sep = "\n"
+								}
+								v.OnChange(src + sep + "#@ 1. 新实验步骤\n\n")
+							}
+						case "checklist":
+							if v.OnChange != nil {
+								sep := "\n"
+								if src == "" || strings.HasSuffix(src, "\n") {
+									sep = ""
+								}
+								v.OnChange(src + sep + "- [ ] 待核对实验步骤\n")
+							}
+						}
+						v.ComponentBrowserOpen = false
+						v.invalidate()
+					})
+					vizui.RenderComponentBrowser(tok.Tokens, cb, v.MobileCompact)
+				}
+			}
+
 			// Always-ready Lab Mode blank writing slot at the end of the document
 			if labWritable {
 				lastSeg := segs[len(segs)-1]
@@ -1997,6 +2047,10 @@ func (v *View) plate(p *Plate) {
 	for _, ew := range p.ExcludedWells {
 		excludedSet[strings.ToUpper(strings.TrimSpace(ew))] = true
 	}
+	pinnedSet := map[string]bool{}
+	for _, pw := range p.PinnedWells {
+		pinnedSet[strings.ToUpper(strings.TrimSpace(pw))] = true
+	}
 
 	geometry, _ := geometryForPlate(p.Format, p.Topology, p.Rows, p.Columns)
 	wells := map[string]plateui.WellState{}
@@ -2216,6 +2270,9 @@ func (v *View) plate(p *Plate) {
 				m.Item("标记 / 取消异常孔").Disabled(len(selected) == 0).OnClick(func() {
 					v.togglePlateExcludedWells(p, selected)
 				})
+				m.Item("锁定 / 解锁孔位").Disabled(len(selected) == 0).OnClick(func() {
+					v.togglePlatePinnedWells(p, selected)
+				})
 				m.Separator()
 				// Deterministic sequential plate layout actions (row-major / col-major / optional edge-blank)
 				hasEdgeBlank := false
@@ -2264,6 +2321,9 @@ func (v *View) plate(p *Plate) {
 				m.Item("标记 / 取消异常孔").Disabled(len(selected) == 0).OnClick(func() {
 					v.togglePlateExcludedWells(p, selected)
 				})
+				m.Item("锁定 / 解锁孔位").Disabled(len(selected) == 0).OnClick(func() {
+					v.togglePlatePinnedWells(p, selected)
+				})
 				if v.OnAttachPhotoToWell != nil {
 					m.Item("为所选孔关联照片…").Disabled(len(selected) == 0).OnClick(func() {
 						v.OnAttachPhotoToWell(p.ID, append([]string(nil), selected...))
@@ -2287,7 +2347,7 @@ func (v *View) plate(p *Plate) {
 					v.plateSelections[p.ID] = ids
 					v.invalidate()
 				},
-				ColorBy: colorBy, FactorKey: factorKey, GroupIndex: idxMap, GroupLabels: lblMap, ExcludedIDs: excludedSet, Zoom: v.PlateZoom, State: st,
+				ColorBy: colorBy, FactorKey: factorKey, GroupIndex: idxMap, GroupLabels: lblMap, ExcludedIDs: excludedSet, PinnedIDs: pinnedSet, Zoom: v.PlateZoom, State: st,
 				ContextMenu: buildPlateMenu,
 			})
 		})
@@ -2298,9 +2358,13 @@ func (v *View) plate(p *Plate) {
 				v.renderPlateFloatingBar(p, ownerStepID, selected, func(next []string) {
 					v.plateSelections[p.ID] = next
 				}, false, 1, nil)
-			} else if len(p.Groups) == 0 && v.Doc != nil && len(v.Doc.GroupList()) > 0 {
+			} else if v.Doc != nil && len(v.Doc.GroupList()) > 0 && (len(p.Groups) == 0 || len(p.PinnedWells) > 0) {
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Text("框选孔位后分配分组，或直接复用当前实验分组：").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					promptTxt := "框选孔位后分配分组，或直接复用当前实验分组："
+					if len(p.PinnedWells) > 0 {
+						promptTxt = fmt.Sprintf("已锁定 %d 个孔位；自动排布仅填充剩余空闲孔位：", len(p.PinnedWells))
+					}
+					ui.Text(promptTxt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 					components.Button("复用实验分组排布", components.ButtonGhost).OnClick(func() {
 						patch := distributeDocGroupsIntoPlate(v.Doc, p, geometry)
 						if len(patch) > 0 {
@@ -2652,6 +2716,70 @@ func distributeDocGroupsIntoPlate(doc *Document, p *Plate, geom Geometry) map[st
 			}
 		}
 	default:
+		if len(p.PinnedWells) > 0 {
+			coreGroups := make([]coreasterdoc.PlateLayoutGroupSpec, 0, len(docGroups))
+			for _, g := range docGroups {
+				indN := g.IndependentN
+				if indN <= 0 {
+					indN = 1
+				}
+				tech := g.TechnicalRepeats
+				if tech <= 0 {
+					tech = 3
+				}
+				role := strings.TrimSpace(g.Role)
+				if role == "" {
+					role = "treatment"
+				}
+				coreGroups = append(coreGroups, coreasterdoc.PlateLayoutGroupSpec{
+					ID:         g.ID,
+					Name:       g.Name,
+					Role:       role,
+					Replicates: indN * tech,
+				})
+			}
+			var pins []coreasterdoc.PlateWellState
+			for _, ws := range PlateToCoreWellStates(p) {
+				if ws.Pinned {
+					pins = append(pins, ws)
+				}
+			}
+			edgeBlank := rows >= 4 && cols >= 6
+			res, _ := coreasterdoc.ComputeProtectedPlateLayout(coreasterdoc.ProtectedPlateSpec{
+				Format:        rows * cols,
+				Groups:        coreGroups,
+				Direction:     coreasterdoc.LayoutRowMajor,
+				EdgeBlank:     edgeBlank,
+				PinnedWells:   pins,
+				PreviousWells: PlateToCoreWellStates(p),
+			})
+			groups = res.Groups
+			techByGroup := map[string]int{}
+			for _, g := range docGroups {
+				t := g.TechnicalRepeats
+				if t <= 0 {
+					t = 3
+				}
+				techByGroup[g.ID] = t
+			}
+			for gid, ws := range groups {
+				tech := techByGroup[gid]
+				if tech <= 0 {
+					tech = 1
+				}
+				for k, w := range ws {
+					samples[w] = fmt.Sprintf("%s-%d", gid, k/tech+1)
+					replicates[w] = k%tech + 1
+				}
+			}
+			return map[string]any{
+				"groups":       groups,
+				"roles":        coreRolesToLocalPlateRoles(res.Roles, p.Roles),
+				"pinned_wells": p.PinnedWells,
+				"samples":      samples,
+				"replicates":   replicates,
+			}
+		}
 		startRow := 1
 		if len(docGroups) > rows-1 {
 			startRow = 0

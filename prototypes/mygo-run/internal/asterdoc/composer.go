@@ -460,12 +460,18 @@ func DefaultCalculatorPreset(doc *Document, stepID, preset string) map[string]an
 		}
 	case "ratio_dilution":
 		return map[string]any{
-			"kind": "calculator", "id": id, "schema": 1, "title": "比例稀释配制 (1:N)", "mode": "formula",
-			"rows": []any{
-				map[string]any{"key": "N", "label": "稀释倍数 (1:N)", "kind": "input", "value": 1000, "unit": "倍"},
-				map[string]any{"key": "V_2", "label": "配制终体积", "kind": "input", "value": 5000, "unit": "uL"},
-				map[string]any{"key": "V_1", "label": "取母液体积", "kind": "formula", "formula": `\frac{V_{2}}{N}`, "unit": "uL"},
-				map[string]any{"key": "V_dil", "label": "补加稀释液", "kind": "formula", "formula": `V_{2} - \frac{V_{2}}{N}`, "unit": "uL"},
+			"kind":   "calculator",
+			"id":     id,
+			"schema": 1,
+			"title":  "工作液比例配制",
+			"mode":   "ratio_dilution",
+			"inputs": map[string]any{
+				"ratio_denom":          10,
+				"volume_per_target_ul": 100,
+				"overage_pct":          10,
+				"target_scope":         "all_occupied_wells",
+				"stock_label":          "工作母液",
+				"diluent_label":        "完全培养基",
 			},
 		}
 	case "serial_dilution":
@@ -500,14 +506,17 @@ func DefaultCalculatorPreset(doc *Document, stepID, preset string) map[string]an
 		}
 	case "seeding":
 		return map[string]any{
-			"kind": "calculator", "id": id, "schema": 1, "title": "细胞接种稀释计算", "mode": "formula",
-			"rows": []any{
-				map[string]any{"key": "rho", "label": "实测悬液密度", "kind": "input", "value": 500000, "unit": "cells/mL"},
-				map[string]any{"key": "n_w", "label": "每孔目标细胞数", "kind": "input", "value": 50000, "unit": "cells"},
-				map[string]any{"key": "N", "label": "接种总孔数 (含余量)", "kind": "input", "value": plateWellsRef(), "unit": "孔"},
-				map[string]any{"key": "V_w", "label": "每孔接种体积", "kind": "input", "value": 500, "unit": "uL"},
-				map[string]any{"key": "V_cell", "label": "取细胞悬液", "kind": "formula", "formula": `\frac{n_{w} \times N}{\rho}`, "unit": "mL"},
-				map[string]any{"key": "V_med", "label": "补加培养基", "kind": "formula", "formula": `\frac{V_{w} \times N}{1000} - \frac{n_{w} \times N}{\rho}`, "unit": "mL"},
+			"kind":   "calculator",
+			"id":     id,
+			"schema": 1,
+			"title":  "细胞计数与接种",
+			"mode":   "seeding",
+			"inputs": map[string]any{
+				"target_cells_per_well": 5000,
+				"volume_per_well_ul":    100,
+				"overage_pct":           10,
+				"dilution_factor":       1,
+				"target_scope":          "cell_seeded_wells",
 			},
 		}
 	case "rcf_rpm":

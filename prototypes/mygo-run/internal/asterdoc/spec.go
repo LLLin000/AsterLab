@@ -515,6 +515,34 @@ func specValidatorFor(kind string, schema int) func(map[string]any) error {
 					if sc < 1 && (verr != nil || !uok || spec.Dimension != "volume" || vpuVal <= 0) {
 						return fmt.Errorf("calculator sample_normalize needs positive sample_count or volume_per_unit")
 					}
+				case "seeding":
+					inMap, _ := data["inputs"].(map[string]any)
+					if inMap == nil {
+						inMap = data
+					}
+					if v, ok := numericValue(inMap["target_cells_per_well"]); ok && (!isFiniteNum(v) || v <= 0) {
+						return fmt.Errorf("calculator seeding target_cells_per_well must be > 0")
+					}
+					if v, ok := numericValue(inMap["volume_per_well_ul"]); ok && (!isFiniteNum(v) || v <= 0) {
+						return fmt.Errorf("calculator seeding volume_per_well_ul must be > 0")
+					}
+					if v, ok := numericValue(inMap["overage_pct"]); ok && (!isFiniteNum(v) || v < 0) {
+						return fmt.Errorf("calculator seeding overage_pct must be >= 0")
+					}
+				case "ratio_dilution":
+					inMap, _ := data["inputs"].(map[string]any)
+					if inMap == nil {
+						inMap = data
+					}
+					if v, ok := numericValue(inMap["ratio_denom"]); ok && (!isFiniteNum(v) || v <= 0) {
+						return fmt.Errorf("calculator ratio_dilution ratio_denom must be > 0")
+					}
+					if v, ok := numericValue(inMap["volume_per_target_ul"]); ok && (!isFiniteNum(v) || v <= 0) {
+						return fmt.Errorf("calculator ratio_dilution volume_per_target_ul must be > 0")
+					}
+					if v, ok := numericValue(inMap["overage_pct"]); ok && (!isFiniteNum(v) || v < 0) {
+						return fmt.Errorf("calculator ratio_dilution overage_pct must be >= 0")
+					}
 				case "formula":
 					if rows, hasRows := data["rows"].([]any); hasRows && len(rows) > 0 {
 						for _, raw := range rows {

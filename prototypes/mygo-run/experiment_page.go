@@ -988,6 +988,9 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			}
 			if item.Kind != "" && item.CommandID == "block.insert" {
 				args["kind"] = item.Kind
+				if item.Preset != "" {
+					args["preset"] = item.Preset
+				}
 			}
 			if item.Preset != "" && item.CommandID == "step.create" {
 				args["preset"] = item.Preset

@@ -117,6 +117,7 @@ type Props struct {
 	GroupIndex       map[string]int
 	GroupLabels      map[string]string
 	ExcludedIDs      map[string]bool
+	PinnedIDs        map[string]bool
 	HideFooter       bool
 	HideLegend       bool
 	Zoom             float32
@@ -987,6 +988,12 @@ func View(props Props) {
 										cross.MoveTo(r.X+r.W-pad, r.Y+pad)
 										cross.LineTo(r.X+pad, r.Y+r.H-pad)
 										p.StrokePath(cross, 2.2, t.Danger)
+									})
+								} else if props.PinnedIDs[id] {
+									btn.DrawOver(func(p *ui.Painter, r ui.Rect) {
+										p.Border(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, t.Text.Alpha(0.75), 1.5, r.W*0.5)
+										dotR := float32(2.5)
+										p.Fill(ui.Rect{X: r.X + r.W - dotR*2 - 1, Y: r.Y + 1, W: dotR * 2, H: dotR * 2}, t.Text, dotR)
 									})
 								}
 								btn.OnHover(func(in bool) {

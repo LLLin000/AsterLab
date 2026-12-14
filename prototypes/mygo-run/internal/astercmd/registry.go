@@ -405,6 +405,8 @@ func (r *Registry) SlashEntries(contextName string, mode ExecMode) []SlashEntry 
 
 	add(SlashEntry{CommandID: "group.create", Label: "实验分组", Detail: "对照组与处理组定义，联动孔板与数据表", Slash: "/group", Kind: "group_table", SearchTerms: "group fenzu 分组表 对照 处理"}, false)
 	add(SlashEntry{CommandID: "plate.create", Label: "孔板布局", Detail: "可视化排板涂色，自动同步分组与计算器", Slash: "/plate", Kind: "plate", SearchTerms: "plate kongban 孔板 96 12 培养皿 dish"}, false)
+	add(SlashEntry{CommandID: "block.insert", Label: "细胞计数与接种", Detail: "血球计数板实测与孔板接种悬液换算", Slash: "/seeding", Kind: "calculator", Preset: "seeding", SearchTerms: "seeding cell count 细胞计数 接种"}, false)
+	add(SlashEntry{CommandID: "block.insert", Label: "工作液比例配制", Detail: "1:N 比例稀释条与关联孔数配制换算", Slash: "/ratio", Kind: "calculator", Preset: "ratio_dilution", SearchTerms: "ratio dilution 比例 配液 稀释"}, false)
 	add(SlashEntry{CommandID: "block.insert", Label: "计算器", Detail: "LaTeX 公式实时配液、稀释与预混计算", Slash: "/calc", Kind: "calculator", SearchTerms: "calc jisuan 计算器 稀释 配液 公式"}, false)
 	add(SlashEntry{CommandID: "block.insert", Label: "计时器", Detail: "倒计时、秒表与多阶段循环提醒", Slash: "/timer", Kind: "timer", SearchTerms: "timer jishi 计时器 孵育 倒计时"}, false)
 	add(SlashEntry{CommandID: "block.insert", Label: "数据表", Detail: "实验读数录入、Excel 粘贴与分组统计", Slash: "/table", Kind: "data_table", SearchTerms: "table data shuju 数据表 读数"}, false)

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 )
 
 // PlateLayoutDirection controls sequential well filling order matching wet-lab pipetting ergonomics.
@@ -329,9 +331,100 @@ func PlateHasRecordedData(doc *Document, p *Plate) (bool, string) {
 	return false, ""
 }
 
+// PlateToCoreWellStates converts a local Plate into AsterCore PlateWellState slices
+// preserving each well's group, role, and pinned lock state orthogonally.
+func PlateToCoreWellStates(p *Plate) []coreasterdoc.PlateWellState {
+	if p == nil {
+		return nil
+	}
+	pinned := map[string]bool{}
+	for _, pw := range p.PinnedWells {
+		if uw := strings.ToUpper(strings.TrimSpace(pw)); uw != "" {
+			pinned[uw] = true
+		}
+	}
+	byWell := map[string]coreasterdoc.PlateWellState{}
+	for w, gid := range p.WellGroups() {
+		uw := strings.ToUpper(strings.TrimSpace(w))
+		if uw == "" {
+			continue
+		}
+		roleVal := strings.ToLower(strings.TrimSpace(p.Roles[uw]))
+		switch roleVal {
+		case "", "sample":
+			roleVal = "treatment"
+		case "vehicle":
+			roleVal = "control"
+		}
+		byWell[uw] = coreasterdoc.PlateWellState{
+			Well:    uw,
+			GroupID: gid,
+			Role:    roleVal,
+			Pinned:  pinned[uw],
+		}
+	}
+	for w, rv := range p.Roles {
+		uw := strings.ToUpper(strings.TrimSpace(w))
+		if uw == "" {
+			continue
+		}
+		cur := byWell[uw]
+		cur.Well = uw
+		if cur.Role == "" {
+			cur.Role = rv
+		}
+		cur.Pinned = cur.Pinned || pinned[uw]
+		byWell[uw] = cur
+	}
+	for uw := range pinned {
+		cur, ok := byWell[uw]
+		if !ok {
+			cur = coreasterdoc.PlateWellState{Well: uw, Pinned: true}
+		} else {
+			cur.Pinned = true
+		}
+		byWell[uw] = cur
+	}
+	keys := make([]string, 0, len(byWell))
+	for k := range byWell {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]coreasterdoc.PlateWellState, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, byWell[k])
+	}
+	return out
+}
+
+func coreRolesToLocalPlateRoles(coreRoles, prevRoles map[string]string) map[string]string {
+	out := map[string]string{}
+	for w, r := range coreRoles {
+		uw := strings.ToUpper(strings.TrimSpace(w))
+		if uw == "" {
+			continue
+		}
+		if prev := strings.TrimSpace(prevRoles[uw]); prev != "" {
+			out[uw] = prev
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(r)) {
+		case "blank", "edge_pbs":
+			out[uw] = "blank"
+		case "control", "vehicle":
+			out[uw] = "vehicle"
+		case "positive_control", "negative_control", "standard", "ntc", "sample":
+			out[uw] = strings.ToLower(strings.TrimSpace(r))
+		case "treatment":
+			out[uw] = "sample"
+		}
+	}
+	return out
+}
+
 // RelayoutExistingPlate deterministically re-arranges an existing plate@1's groups in row-major
-// or col-major order with optional edge-blank protection. It NEVER silently drops wells or
-// mutates a plate that already holds recorded experimental observations/photos.
+// or col-major order with optional edge-blank protection while strictly keeping pinned wells untouched
+// and avoiding double-allocation of already pinned group wells.
 func RelayoutExistingPlate(doc *Document, p *Plate, dir PlateLayoutDirection, edgeBlank bool) (groups map[string][]string, roles map[string]string, overflow int, err error) {
 	if p == nil {
 		return nil, nil, 0, fmt.Errorf("未找到孔板")
@@ -397,6 +490,44 @@ func RelayoutExistingPlate(doc *Document, p *Plate, dir PlateLayoutDirection, ed
 		if totalSample > usable {
 			return nil, nil, totalSample - usable, fmt.Errorf("外周留空后仅剩 %d 可用孔，当前实验组需 %d 孔（超出 %d 孔）", usable, totalSample, totalSample-usable)
 		}
+	}
+
+	if len(p.PinnedWells) > 0 {
+		coreGroups := make([]coreasterdoc.PlateLayoutGroupSpec, 0, len(specs))
+		for _, s := range specs {
+			coreGroups = append(coreGroups, coreasterdoc.PlateLayoutGroupSpec{
+				ID:         s.ID,
+				Name:       s.Name,
+				Role:       s.Role,
+				Replicates: s.Replicates,
+			})
+		}
+		var pins []coreasterdoc.PlateWellState
+		for _, ws := range PlateToCoreWellStates(p) {
+			if ws.Pinned {
+				pins = append(pins, ws)
+			}
+		}
+		cDir := coreasterdoc.LayoutRowMajor
+		if dir == LayoutColMajor {
+			cDir = coreasterdoc.LayoutColMajor
+		}
+		cRes, diff := coreasterdoc.ComputeProtectedPlateLayout(coreasterdoc.ProtectedPlateSpec{
+			Format:        p.Format,
+			Groups:        coreGroups,
+			Direction:     cDir,
+			EdgeBlank:     edgeBlank,
+			PinnedWells:   pins,
+			PreviousWells: PlateToCoreWellStates(p),
+		})
+		if diff.HasConflict && len(diff.UnplacedByGroup) > 0 {
+			unplaced := 0
+			for _, n := range diff.UnplacedByGroup {
+				unplaced += n
+			}
+			return nil, nil, unplaced, fmt.Errorf("锁定孔位保护排版冲突：%s", diff.Summary)
+		}
+		return cRes.Groups, coreRolesToLocalPlateRoles(cRes.Roles, p.Roles), 0, nil
 	}
 
 	plan := ComputePlateLayout(PlateLayoutSpec{

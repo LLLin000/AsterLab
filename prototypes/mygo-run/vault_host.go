@@ -1463,7 +1463,14 @@ func (a *app) undoActiveLiveDoc() {
 	if ld, err := a.docStore.Open(tab.FilePath); err == nil {
 		if ld.Undo() {
 			a.resetLiveDraftCachesForFile(tab.FilePath)
+			for key, v := range a.liveViews {
+				if strings.HasSuffix(key, "|"+tab.FilePath) && v != nil {
+					v.Doc = ld.Parsed
+					v.Invalidate()
+				}
+			}
 			a.refreshVaultTreeAndCalendar()
+			a.invalidateUI()
 		}
 	}
 }
@@ -1480,7 +1487,14 @@ func (a *app) redoActiveLiveDoc() {
 	if ld, err := a.docStore.Open(tab.FilePath); err == nil {
 		if ld.Redo() {
 			a.resetLiveDraftCachesForFile(tab.FilePath)
+			for key, v := range a.liveViews {
+				if strings.HasSuffix(key, "|"+tab.FilePath) && v != nil {
+					v.Doc = ld.Parsed
+					v.Invalidate()
+				}
+			}
 			a.refreshVaultTreeAndCalendar()
+			a.invalidateUI()
 		}
 	}
 }

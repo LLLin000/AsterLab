@@ -31,6 +31,7 @@ func plateFromData(data map[string]any) (Plate, error) {
 	plate.Factors = normalizeFactors(plate.Factors)
 	plate.Layers = normalizeFactors(plate.Layers)
 	plate.ExcludedWells = normalizeWellList(plate.ExcludedWells)
+	plate.PinnedWells = normalizeWellList(plate.PinnedWells)
 	if err := validatePlate(plate); err != nil {
 		return Plate{}, err
 	}

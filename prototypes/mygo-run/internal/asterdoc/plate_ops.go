@@ -1198,6 +1198,11 @@ func (v *View) renderUnifiedPlateFloatingBar(
 					setSelected(nil)
 					v.invalidate()
 				})
+				components.Button("锁定/解锁", components.ButtonGhost).OnClick(func() {
+					v.togglePlatePinnedWells(plate, selected)
+					setSelected(nil)
+					v.invalidate()
+				})
 				components.Button("异常孔", components.ButtonGhost).OnClick(func() {
 					v.togglePlateExcludedWells(plate, selected)
 					setSelected(nil)
@@ -1410,6 +1415,42 @@ func (v *View) pastePlateWellAnnotations(p *Plate, ownerStepID string, target []
 			_ = v.applyUnifiedPlateInput(p, ownerStepID, []string{w}, cell.sample)
 		}
 	}
+}
+
+func (v *View) togglePlatePinnedWells(p *Plate, selected []string) {
+	if p == nil || len(selected) == 0 {
+		return
+	}
+	cur := map[string]bool{}
+	for _, pw := range p.PinnedWells {
+		if uw := strings.ToUpper(strings.TrimSpace(pw)); uw != "" {
+			cur[uw] = true
+		}
+	}
+	allPinned := true
+	for _, w := range selected {
+		if !cur[strings.ToUpper(strings.TrimSpace(w))] {
+			allPinned = false
+			break
+		}
+	}
+	for _, w := range selected {
+		uw := strings.ToUpper(strings.TrimSpace(w))
+		if uw == "" {
+			continue
+		}
+		if allPinned {
+			delete(cur, uw)
+		} else {
+			cur[uw] = true
+		}
+	}
+	var out []string
+	for w := range cur {
+		out = append(out, w)
+	}
+	sort.Strings(out)
+	v.emitAnyModuleEdit(p.ID, map[string]any{"pinned_wells": out})
 }
 
 func (v *View) togglePlateExcludedWells(p *Plate, selected []string) {

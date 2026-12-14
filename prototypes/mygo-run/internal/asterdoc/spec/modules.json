@@ -65,6 +65,7 @@
         {"name": "factors", "type": "object", "description": "正交实验因子标注映射（因子维度名 -> 孔位 -> 因子水平，如 靶点基因、加药浓度）"},
         {"name": "layers", "type": "object", "description": "统一多维属性图层映射（图层名 -> 孔位 -> 标注值），与 groups/factors 兼容共生"},
         {"name": "excluded_wells", "type": "string[]", "description": "可选异常或排空孔位坐标列表"},
+        {"name": "pinned_wells", "type": "string[]", "description": "可选手工锁定保护孔位坐标列表"},
         {"name": "exclude_reasons", "type": "object", "description": "可选异常孔位排除原因映射（孔位 -> 原因）"}
       ],
       "outputs": [
@@ -321,7 +322,7 @@
         {
           "name": "mode",
           "type": "enum",
-          "values": ["dilution", "group_mastermix", "serial_dilution", "sample_normalize", "formula"],
+          "values": ["dilution", "group_mastermix", "serial_dilution", "sample_normalize", "formula", "seeding", "ratio_dilution"],
           "required": true
         },
         {"name": "stock", "type": "quantity", "description": "母液浓度或用量对象：{value: 数值, unit: UCUM单位}"},

@@ -14,6 +14,9 @@ import (
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 
+	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
+	corescimath "github.com/LLLin000/AsterCore/scimath"
+	"github.com/LLLin000/AsterCore/vizui"
 	"asterlab-mygo-prototype/internal/theme"
 )
 
@@ -754,6 +757,16 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 	applyCalcPreset := func(presetID string) {
 		*customOpen = presetID == "custom"
 		tpl := DefaultCalculatorPreset(v.Doc, v.StepID, presetID)
+		if presetID == "seeding" || presetID == "ratio_dilution" {
+			patch := map[string]any{"rows": []any{}}
+			for k, val := range tpl {
+				if k != "kind" && k != "id" && k != "schema" {
+					patch[k] = val
+				}
+			}
+			v.emitAnyModuleEdit(moduleID, patch)
+			return
+		}
 		v.emitAnyModuleEdit(moduleID, map[string]any{
 			"title": tpl["title"],
 			"mode":  tpl["mode"],
@@ -796,6 +809,8 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 					id    string
 					label string
 				}{
+					{"seeding", "细胞计数与接种（关联孔板）"},
+					{"ratio_dilution", "比例工作液配制 (1:N)"},
 					{"dilution", "溶液稀释（C₁V₁ = C₂V₂）"},
 					{"weighing", "固体称量配母液（m = C·V·MW）"},
 					{"serial_dilution", "倍比梯度稀释（离心管 / 96 孔板）"},
@@ -864,6 +879,16 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 		}
 	}, func() {
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(float32(tok.Spacing12))).Children(func() {
+			// Wave 1 Production Scientific Blocks: seeding (SC-14) & ratio_dilution (SC-11)
+			if mode == "seeding" && len(rows) == 0 {
+				v.renderWave1SeedingCalculator(tok, moduleID, title, data, editableDesign)
+				return
+			}
+			if mode == "ratio_dilution" && len(rows) == 0 {
+				v.renderWave1RatioCalculator(tok, moduleID, title, data)
+				return
+			}
+
 			// UI-04 & UI-05: Horizontal 1.5 mL microcentrifuge tube schematic with transfer arrows
 			// and native scientific notation for serial_dilution mode!
 			if mode == "serial_dilution" && len(rows) == 0 {
@@ -3660,6 +3685,89 @@ func (v *View) ToggleStepTimerForStep(stepID string) (moduleID, nextStatus strin
 		mygo.Haptics.Medium()
 	}
 	return tmID, "running", true
+}
+
+func (v *View) docPlateWellResolver(data map[string]any) func() []coreasterdoc.PlateWellState {
+	if v == nil || v.Doc == nil {
+		return nil
+	}
+	plateID := firstNonEmpty(textValue(data, "plate_ref"), textValue(data, "container_ref"))
+	var target *Plate
+	flat, _ := flattenModules(v.Doc.Modules)
+	for _, m := range flat {
+		if m.Kind == "plate" && m.Plate != nil {
+			if plateID == "" || m.ID == plateID {
+				target = m.Plate
+				break
+			}
+		}
+	}
+	if target == nil {
+		return nil
+	}
+	wells := PlateToCoreWellStates(target)
+	return func() []coreasterdoc.PlateWellState {
+		return wells
+	}
+}
+
+func sameIntSlice(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (v *View) renderWave1SeedingCalculator(tok theme.Tokens, moduleID, title string, data map[string]any, editable bool) {
+	inMap := calcInputsMap(data)
+	inputs := buildWave1CellSeedingInputs(v.Doc, data, v.CalcActuals)
+	st := vizui.NewCellSeedingBlockState(title, inputs.Count, inputs.Seed)
+	st.ID = moduleID
+	scopeStr := firstNonEmpty(textValue(inMap, "target_scope"), string(coreasterdoc.ScopeCellSeededWells))
+	st.TargetRef = coreasterdoc.OperationTargetRef{
+		ContainerID: firstNonEmpty(textValue(data, "plate_ref"), textValue(data, "container_ref")),
+		Scope:       coreasterdoc.OperationTargetScope(scopeStr),
+	}
+	st.ResolveWells = v.docPlateWellResolver(data)
+	st.ReadOnly = v.ReadOnly || (!editable && !v.LabMode)
+	st.OnChange = func() {
+		if sameIntSlice(st.CountInput.SquareCounts, inputs.Count.SquareCounts) &&
+			sameIntSlice(st.CountInput.DeadCounts, inputs.Count.DeadCounts) &&
+			st.CountInput.DilutionFactor == inputs.Count.DilutionFactor {
+			return
+		}
+		nextInputs := map[string]any{}
+		for k, val := range inMap {
+			nextInputs[k] = val
+		}
+		nextInputs["square_counts"] = st.CountInput.SquareCounts
+		nextInputs["dead_counts"] = st.CountInput.DeadCounts
+		nextInputs["dilution_factor"] = st.CountInput.DilutionFactor
+		v.emitAnyModuleEdit(moduleID, map[string]any{"inputs": nextInputs})
+	}
+	vizui.RenderCellSeedingContent(tok.Tokens, st, isMobileAsterdocViewport(v))
+}
+
+func (v *View) renderWave1RatioCalculator(tok theme.Tokens, moduleID, title string, data map[string]any) {
+	inMap := calcInputsMap(data)
+	in := buildWave1RatioInput(v.Doc, data)
+	stockLbl := firstNonEmpty(textValue(inMap, "stock_label"), "工作母液")
+	dilLbl := firstNonEmpty(textValue(inMap, "diluent_label"), "稀释液")
+	st := vizui.NewRatioPrepBlockState(title, stockLbl, dilLbl, in)
+	st.ID = moduleID
+	scopeStr := firstNonEmpty(textValue(inMap, "target_scope"), string(coreasterdoc.ScopeAllOccupiedWells))
+	st.TargetRef = coreasterdoc.OperationTargetRef{
+		ContainerID: firstNonEmpty(textValue(data, "plate_ref"), textValue(data, "container_ref")),
+		Scope:       coreasterdoc.OperationTargetScope(scopeStr),
+	}
+	st.ResolveWells = v.docPlateWellResolver(data)
+	_ = corescimath.OpReadinessReady
+	vizui.RenderRatioPrepContent(tok.Tokens, st, isMobileAsterdocViewport(v))
 }
 
 // renderMastermixVisualEditor renders visual container binding (plate_ref), excess ratio selector,

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 
+	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
+	corescimath "github.com/LLLin000/AsterCore/scimath"
 	"asterlab-mygo-prototype/internal/scimath"
 )
 
@@ -832,9 +834,178 @@ func EvalCalculatorWithActuals(doc *Document, data map[string]any, actuals *Calc
 		}
 		res.Rows = []CalcRow{{Label: "计算结果", Amount: round4(val), Unit: resUnit, Note: expr}}
 		return res
+
+	case "seeding":
+		in := buildWave1CellSeedingInputs(doc, data, actuals)
+		cntRes := corescimath.CountCells(in.Count)
+		if cntRes.HasCount && in.Seed.ActualStockCellsPerML == nil {
+			v := cntRes.ViableCellsPerML
+			in.Seed.ActualStockCellsPerML = &v
+		}
+		seedRes := corescimath.ComputeCellSeeding(in.Seed)
+		res.Rows = []CalcRow{
+			{Label: "需总细胞数", Amount: round4(seedRes.TotalCellsNeeded), Unit: "cells"},
+			{Label: "总混悬液体积", Amount: round4(seedRes.TotalSuspensionUL), Unit: "uL"},
+		}
+		if seedRes.StockSuspensionUL != nil && seedRes.MediaVolumeUL != nil {
+			res.Rows = append(res.Rows,
+				CalcRow{Label: "细胞悬液", Amount: round4(*seedRes.StockSuspensionUL), Unit: "uL"},
+				CalcRow{Label: "培养基", Amount: round4(*seedRes.MediaVolumeUL), Unit: "uL"},
+			)
+		}
+		if seedRes.Readiness == corescimath.OpReadinessInvalidTooDilute ||
+			seedRes.Readiness == corescimath.OpReadinessInvalidInsufficientStock ||
+			seedRes.Readiness == corescimath.OpReadinessInvalidInput {
+			res.Err = fmt.Errorf("%s", seedRes.ErrorMsg)
+		} else if seedRes.Readiness == corescimath.OpReadinessDraftWaitingCount {
+			res.Summary = fmt.Sprintf("待实测计数 · %d 孔共需 %s 细胞", in.Seed.TargetWellCount, formatNumber(round4(seedRes.TotalCellsNeeded)))
+		} else {
+			res.Summary = fmt.Sprintf("%d 孔接种 · 取悬液 %s uL + 培养基 %s uL",
+				in.Seed.TargetWellCount, formatNumber(round4(*seedRes.StockSuspensionUL)), formatNumber(round4(*seedRes.MediaVolumeUL)))
+		}
+		return res
+
+	case "ratio_dilution":
+		in := buildWave1RatioInput(doc, data)
+		ratRes := corescimath.ComputeRatioDilution(in)
+		if !ratRes.Valid {
+			res.Err = fmt.Errorf("%s", ratRes.ErrorMsg)
+			return res
+		}
+		res.Rows = []CalcRow{
+			{Label: "取母液体积", Amount: round4(ratRes.StockVolumeUL), Unit: "uL"},
+			{Label: "稀释液体积", Amount: round4(ratRes.DiluentVolumeUL), Unit: "uL"},
+			{Label: "工作液总体积", Amount: round4(ratRes.TotalVolumeUL), Unit: "uL"},
+		}
+		res.Summary = fmt.Sprintf("1:%s · %d 孔 · 母液 %s uL + 稀释液 %s uL",
+			formatNumber(in.RatioDenom), in.TargetCount, formatNumber(round4(ratRes.StockVolumeUL)), formatNumber(round4(ratRes.DiluentVolumeUL)))
+		return res
 	}
 	res.Err = fmt.Errorf("unsupported calculator mode %q", mode)
 	return res
+}
+
+type wave1SeedingInputs struct {
+	Count corescimath.CellCountInput
+	Seed  corescimath.CellSeedingInput
+}
+
+func calcInputsMap(data map[string]any) map[string]any {
+	if m, ok := data["inputs"].(map[string]any); ok && m != nil {
+		return m
+	}
+	return data
+}
+
+func resolvePlateTargetCountForCalc(doc *Document, data map[string]any, defaultScope coreasterdoc.OperationTargetScope) int {
+	inMap := calcInputsMap(data)
+	fallback := int(numOrDefault(inMap["target_well_count"], 1))
+	if doc == nil {
+		return fallback
+	}
+	scopeStr := firstNonEmpty(textValue(inMap, "target_scope"), textValue(data, "target_scope"))
+	scope := defaultScope
+	if scopeStr != "" {
+		scope = coreasterdoc.OperationTargetScope(scopeStr)
+	}
+	if scope == "" {
+		return fallback
+	}
+	plateID := firstNonEmpty(textValue(data, "plate_ref"), textValue(data, "container_ref"), textValue(inMap, "plate_ref"))
+	var targetPlate *Plate
+	flat, _ := flattenModules(doc.Modules)
+	for _, m := range flat {
+		if m.Kind == "plate" && m.Plate != nil {
+			if plateID == "" || m.ID == plateID {
+				targetPlate = m.Plate
+				break
+			}
+		}
+	}
+	if targetPlate == nil {
+		return fallback
+	}
+	wells, err := coreasterdoc.ResolveOperationTargetWells(PlateToCoreWellStates(targetPlate), coreasterdoc.OperationTargetRef{
+		ContainerID: targetPlate.ID,
+		Scope:       scope,
+	})
+	if err != nil || len(wells) == 0 {
+		return fallback
+	}
+	return len(wells)
+}
+
+func intSliceFromAny(raw any) []int {
+	items, ok := raw.([]any)
+	if !ok {
+		if ints, ok2 := raw.([]int); ok2 {
+			return append([]int(nil), ints...)
+		}
+		return nil
+	}
+	out := make([]int, 0, len(items))
+	for _, item := range items {
+		if n, ok := numericValue(item); ok {
+			out = append(out, int(math.Round(n)))
+		}
+	}
+	return out
+}
+
+func numOrDefault(raw any, def float64) float64 {
+	if v, ok := numericValue(raw); ok {
+		return v
+	}
+	return def
+}
+
+func buildWave1CellSeedingInputs(doc *Document, data map[string]any, actuals *CalcActualContext) wave1SeedingInputs {
+	inMap := calcInputsMap(data)
+	dil := numOrDefault(inMap["dilution_factor"], 1)
+	if dil <= 0 {
+		dil = 1
+	}
+	countIn := corescimath.CellCountInput{
+		SquareCounts:        intSliceFromAny(inMap["square_counts"]),
+		DeadCounts:          intSliceFromAny(inMap["dead_counts"]),
+		DilutionFactor:      dil,
+		ChamberVolumeML:     numOrDefault(inMap["chamber_volume_ml"], 0),
+		MinViabilityWarnPct: numOrDefault(inMap["min_viability_warn_pct"], 0),
+	}
+	var actualStock *float64
+	if v, ok := numericValue(inMap["actual_stock_cells_per_ml"]); ok && v > 0 {
+		actualStock = &v
+	} else if actuals != nil {
+		if av, ok := actuals.Params["stock_cells_per_ml"]; ok && av > 0 {
+			actualStock = &av
+		}
+	}
+	var availVol *float64
+	if v, ok := numericValue(inMap["available_stock_volume_ul"]); ok && v >= 0 {
+		availVol = &v
+	}
+	seedIn := corescimath.CellSeedingInput{
+		TargetCellsPerWell:     numOrDefault(inMap["target_cells_per_well"], 5000),
+		VolumePerWellUL:        numOrDefault(inMap["volume_per_well_ul"], 100),
+		TargetWellCount:        resolvePlateTargetCountForCalc(doc, data, coreasterdoc.ScopeCellSeededWells),
+		OveragePct:             numOrDefault(inMap["overage_pct"], 10),
+		ActualStockCellsPerML:  actualStock,
+		AvailableStockVolumeUL: availVol,
+		MinPipetteWarnUL:       numOrDefault(inMap["min_pipette_warn_ul"], 0),
+	}
+	return wave1SeedingInputs{Count: countIn, Seed: seedIn}
+}
+
+func buildWave1RatioInput(doc *Document, data map[string]any) corescimath.RatioDilutionInput {
+	inMap := calcInputsMap(data)
+	return corescimath.RatioDilutionInput{
+		RatioDenom:        numOrDefault(inMap["ratio_denom"], 10),
+		VolumePerTargetUL: numOrDefault(inMap["volume_per_target_ul"], 100),
+		TargetCount:       resolvePlateTargetCountForCalc(doc, data, coreasterdoc.ScopeAllOccupiedWells),
+		OveragePct:        numOrDefault(inMap["overage_pct"], 10),
+		Mode:              "simple_dilution",
+		MinPipetteWarnUL:  numOrDefault(inMap["min_pipette_warn_ul"], 0),
+	}
 }
 
 func round4(v float64) float64 {

@@ -522,7 +522,14 @@ func executeSingleOp(source, cmdID string, args map[string]any, plateFormat, exc
 			return "", "", "", "", &CommandError{Code: "INVALID_ARGS", Message: "kind 为必填"}
 		}
 		stepID := strings.TrimSpace(strArg(args, "step_id"))
-		blk := CleanStarterBlock(doc, firstNonEmptyStr(stepID, kind), kind, plateFormat, excessPct)
+		preset := strings.TrimSpace(strArg(args, "preset"))
+		var blk map[string]any
+		if kind == "calculator" && preset != "" {
+			blk = asterdoc.DefaultCalculatorPreset(doc, firstNonEmptyStr(stepID, kind), preset)
+			blk["id"] = asterdoc.EnsureUniqueBlockID(doc, firstNonEmptyStr(stepID, kind)+"-calc")
+		} else {
+			blk = CleanStarterBlock(doc, firstNonEmptyStr(stepID, kind), kind, plateFormat, excessPct)
+		}
 		if title := strings.TrimSpace(strArg(args, "title")); title != "" {
 			blk["title"] = title
 		}

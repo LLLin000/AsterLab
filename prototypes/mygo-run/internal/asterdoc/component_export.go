@@ -27,6 +27,10 @@ func (v *View) buildPlateUIProps(p *Plate, colorByOverride, factorKeyOverride st
 	for _, ew := range p.ExcludedWells {
 		excludedSet[strings.ToUpper(strings.TrimSpace(ew))] = true
 	}
+	pinnedSet := map[string]bool{}
+	for _, pw := range p.PinnedWells {
+		pinnedSet[strings.ToUpper(strings.TrimSpace(pw))] = true
+	}
 
 	wells := map[string]plateui.WellState{}
 	for well, group := range p.WellGroups() {
@@ -111,6 +115,7 @@ func (v *View) buildPlateUIProps(p *Plate, colorByOverride, factorKeyOverride st
 		GroupIndex:  idxMap,
 		GroupLabels: lblMap,
 		ExcludedIDs: excludedSet,
+		PinnedIDs:   pinnedSet,
 	}, title
 }
 

@@ -899,6 +899,19 @@ func (v *View) renderUnifiedGroupTable(
 							if hasTechRep {
 								renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing48)*1.05, rowHover)
 							}
+							if indN > 0 && techR > 0 {
+								showBio := min(int(indN), 5)
+								showTech := min(int(techR), 4)
+								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)), style.NoShrink(true)).Children(func() {
+									for b := 0; b < showBio; b++ {
+										ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+											for t := 0; t < showTech; t++ {
+												ui.Box().Style(style.Width(float32(tok.Spacing4)+1), style.Height(float32(tok.Spacing4)+1), style.Radius(float32(tok.PillRadius)), style.Background(dotColor))
+											}
+										})
+									}
+								})
+							}
 						}
 						renderDeleteBtn(idx, gid, rowHover)
 					})
