@@ -17,10 +17,10 @@
 | **04** | [`04-experiment-component-coverage-matrix.md`](./04-experiment-component-coverage-matrix.md) | **已整改**：接入 [`scripts/audit_coverage.py`](./scripts/audit_coverage.py) 自动重算曲线（独立统计核心必需/核心+辅助/全部）、披露 `SC-08` 在 `E01–E40` 缺席核查，并严格分离架构可表达率与原型/实际完成率 |
 | **05** | [`05-existing-capability-gap-audit.md`](./05-existing-capability-gap-audit.md) | 只读审计 `AsterCore` / `mygo-run` / `AsterNous`，界定六档代码成熟度与 4 处禁止平行架构收口边界 |
 | **06** | [`06-holdout-coverage-validation.md`](./06-holdout-coverage-validation.md) | **已整改**：链接仓库内固化归档的 [`holdout-experiments-pool.md`](./holdout-experiments-pool.md)（脱离临时 `scratch`），明示仅验证架构组合自洽性而不宣称为外部实测完成率 |
-| **07** | [`07-component-interaction-design-spec.md`](./07-component-interaction-design-spec.md) | **已整改**：确立顶层（`doc.blocks[]`）+ 步骤内（`step@1.blocks[]`）双合法创作路径、「Insert scientific component」可视化浏览器主入口、目标范围选择器（区分 `cell_seeded_wells` vs `all_occupied_wells`）、手动锁孔保护与 Diff 预览、及模型按需索引语义调用铁律 |
+| **07** | [`07-component-interaction-design-spec.md`](./07-component-interaction-design-spec.md) | **已整改**：严格对齐 `docs/asterdoc-contract.md` 的 Markdown-First `#@`/`##@` 语法（禁旧 `step@1` 创作）、操作级 `target{container, operation, scope}` 作用域、手动锁孔保护、Draft/Ready/Run 分离及模型高层语义调用 |
 | **08** | [`08-phased-roadmap-and-complexity.md`](./08-phased-roadmap-and-complexity.md) | **已整改**：废止“大前置 Phase 0–3”，改为 **Wave 1 – Wave 6 纵向产品切片**（开发对应组件时顺带收口对应旧代码），并按 `核心+辅助` 真刚需频次重排优先级 |
-| **09** | [`09-scientific-component-visual-atlas.md`](./09-scientific-component-visual-atlas.md) | **新增（前置设计门禁）**：全量 `SC-01..SC-34` 八态（空白/编辑/阅读/执行/`Micro-S-M-L`/关联/异常/移动端 `<680dp`）视觉与交互设计图谱及浏览器线框 |
-| **10** | [`10-wave1-acceptance-contract.md`](./10-wave1-acceptance-contract.md) | **新增（Wave 1 刚性门禁）**：Wave 1 细胞实验设计（`SC-01`, `SC-07`, `SC-14`, `SC-11`, `SC-34`）7 项 LLM-OFF 端到端验收契约 |
+| **09** | [`09-scientific-component-visual-atlas.md`](./09-scientific-component-visual-atlas.md) | **新增（前置设计门禁）**：全量 `SC-01..SC-34` 八态（空白/编辑/阅读/执行/`Micro-S-M-L`/关联/异常/移动端 `<680dp`）视觉与交互设计图谱（Wave 1 先进真实 MyGo Storybook 精修 5 组件） |
+| **10** | [`10-wave1-acceptance-contract.md`](./10-wave1-acceptance-contract.md) | **已补强**：锁定统一 `W1-Golden` 数据集（11 项精确数值）、9 项孔板基础操作、`Draft/Ready/Run` 分离及 `W1-A..W1-F` 实机验收证据门禁 |
 | **附 A** | [`holdout-experiments-pool.md`](./holdout-experiments-pool.md) | 归档 `H01–H12` 原始 8 维留出集拆解文本，确保 git 仓库内可复现核查 |
 | **附 B** | [`scripts/audit_coverage.py`](./scripts/audit_coverage.py) | 从 `04` 原始表确定性计算饱和度曲线与全组件频次的 Python 审计脚本 |
 

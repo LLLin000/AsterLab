@@ -109,7 +109,7 @@
 | `SC-15` | 离心换算器（RPM ↔ RCF + 转子半径） | 计算工具 | D3 计算与配制 | `ENG-03` | `calculator@1` 预设 + `instrument_profile@2` | 需补充转子半径库与标准换算 |
 | `SC-16` | 摩尔与质量体积配液计算器 | 计算工具 | D3 计算与配制 | `ENG-03` | `calculator@1` + `scimath/units.go` | 核心已有，须淘汰 `right_drawer.go` 重复代码 |
 | `SC-17` | 试剂与耗材预算校验器（关联 `pantry://`） | 独立工作台 | D3 计算与配制 | `ENG-03`, `ENG-01` | `material@2` + `calculator@1` + `pantryStore` | 已有底层库存存储，缺消费预扣校验 UI |
-| `SC-18` | 顺序与并行分支流程图（Sequence/Parallel/Join） | 独立工作台 | D4 操作与流程 | `ENG-04`, `ENG-06` | `subflow@1`, `step@1` / `sequence`, `parallel`, `series` | 已有 `catalog` 注册，缺高保真连线编排 UI |
+| `SC-18` | 顺序与并行分支流程图（Sequence/Parallel/Join） | 独立工作台 | D4 操作与流程 | `ENG-04`, `ENG-06` | Markdown `#@`/`##@` 步骤头（兼容旧 `subflow@1`/`step@1`） / `sequence`, `parallel`, `series` | 已有 `catalog` 注册，缺高保真连线编排 UI |
 | `SC-19` | 液体转移与分装关系图（Transfer / Aliquot / 1→N） | 表达视图 | D4 操作与流程 | `ENG-02`, `ENG-06` | `SciGraph` (`EdgeSampleLineage`) + `vessel` / `pipette` | 已有图谱与动态贴纸，缺转移拓扑投影 |
 | `SC-20` | 条件排障分支卡（Troubleshooting If/Else） | 独立工作台 | D4 操作与流程 | `ENG-04`, `ENG-07` | `param_table@1` + `checklist@1` / `aside` | 需规范化分支判定契约与 Run 分支记录 |
 | `SC-21` | 比例区间时间线（Timeline Strip） | 表达视图 | D5 时间与规划 | `ENG-04` | `timer@1` (`window`) / `timeline` | 已有后端投影，缺 `vizui/projection_timeline.go` |
@@ -358,7 +358,7 @@
 #### `SC-18` 顺序与并行分支流程图（Sequence/Parallel/Join）
 1. **科学语义定位**：编排实验步骤间的串行先后、并行分支（`Parallel`，如生物膜同一组同时走 CLSM 与 CV 两条检测支路）与汇合点（Join），替代线性纯文本流水账。
 2. **所属领域与绑定引擎**：D4 操作与流程 ｜ `ENG-04` Time & Schedule, `ENG-06` Geometry & Anchoring。
-3. **AsterML / AsterViz 载体映射**：`subflow@1`, `step@1` → `vizui/component_tree.go` (`sequence`, `parallel`, `series`)。
+3. **AsterML / AsterViz 载体映射**：Canonical Markdown `#@` / `##@` 步骤头（旧 `subflow@1`/`step@1` 仅作历史回放兼容）→ `vizui/component_tree.go` (`sequence`, `parallel`, `series`)。
 4. **语义输入契约（LLM Intent Schema）**：`{nodes[{id, title, kind, step_ref}], edges[{from, to, relation_type}]}`。
 5. **确定性引擎计算与输出**：自动拓扑排序、识别关键路径（Critical Path）总耗时、检测并行分支间共享样本是否已由 `SC-19` 明确分装比例。
 6. **物理/数学不变量与红线守卫**：存在循环有向边（Cycle）时触发确定性阻断；分支未说明分装去向时在 `Design` 提醒。
