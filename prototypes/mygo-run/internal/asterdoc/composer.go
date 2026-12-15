@@ -833,6 +833,152 @@ func ExampleWave5LinkedWorkflowBlocks(prefix string) []map[string]any {
 	}
 }
 
+// DefaultWave6Preset constructs a clean blank spec-valid AsterML v2 starter block for all 10
+// Wave 6 long-tail capabilities without fabricating experimental results or uncalibrated measurements.
+func DefaultWave6Preset(doc *Document, stepID, preset string) map[string]any {
+	prefix := firstNonEmpty(strings.TrimSpace(stepID), "w6")
+	switch strings.ToLower(strings.TrimSpace(preset)) {
+	case "cryo_box":
+		id := nextUniqueBlockID(doc, prefix+"-cryo")
+		p := coreasterdoc.BuildPlateFromCryoBox(id, coreasterdoc.BlankCryoBoxModel())
+		if m := corePlateToLocalMap(p); m != nil {
+			return m
+		}
+		return defaultStarterBlock(doc, stepID, "plate")
+	case "culture_dish":
+		id := nextUniqueBlockID(doc, prefix+"-dish")
+		p := coreasterdoc.BuildPlateFromCultureDish(id, coreasterdoc.BlankCultureDishModel())
+		if m := corePlateToLocalMap(p); m != nil {
+			return m
+		}
+		return defaultStarterBlock(doc, stepID, "plate")
+	case "animal_cage":
+		id := nextUniqueBlockID(doc, prefix+"-cage")
+		p := coreasterdoc.BuildPlateFromAnimalCage(id, coreasterdoc.BlankAnimalCageModel())
+		if m := corePlateToLocalMap(p); m != nil {
+			return m
+		}
+		return defaultStarterBlock(doc, stepID, "plate")
+	case "randomization_blinding":
+		id := nextUniqueBlockID(doc, prefix+"-rnd")
+		m := coreasterdoc.BlankRandomizationModel()
+		m.ID = id
+		return m.ToBlockMap(id)
+	case "centrifuge_calc":
+		id := nextUniqueBlockID(doc, prefix+"-cent")
+		m := coreasterdoc.BlankCentrifugeModel()
+		m.ID = id
+		return m.ToBlockMap(id)
+	case "molarity_calc":
+		id := nextUniqueBlockID(doc, prefix+"-mol")
+		m := coreasterdoc.BlankMolarityModel()
+		m.ID = id
+		return m.ToBlockMap(id)
+	case "reagent_budget":
+		id := nextUniqueBlockID(doc, prefix+"-budget")
+		m := coreasterdoc.BlankReagentBudgetModel()
+		m.ID = id
+		return m.ToBlockMap(id)
+	case "multilayer_stack":
+		id := nextUniqueBlockID(doc, prefix+"-stack")
+		m := coreasterdoc.BlankMultilayerStackModel()
+		m.ID = id
+		return m.ToBlockMap(id)
+	case "quantitative_canvas":
+		id := nextUniqueBlockID(doc, prefix+"-quant")
+		m := coreasterdoc.BlankQuantCanvasModel()
+		m.ID = id
+		return m.ToBlockMap(id)
+	case "conceptual_schematic":
+		id := nextUniqueBlockID(doc, prefix+"-schematic")
+		m := coreasterdoc.BlankSchematicFigureModel()
+		m.ID = id
+		return m.ToBlockMap(id)
+	}
+	return defaultStarterBlock(doc, stepID, "prose")
+}
+
+// ExampleWave6LongtailWorkflowBlocks builds an explicitly linked Wave 6 workflow fixture
+// covering all 10 long-tail capabilities with consistent identities and calibrated constraints.
+func ExampleWave6LongtailWorkflowBlocks(prefix string) []map[string]any {
+	p := firstNonEmpty(strings.TrimSpace(prefix), "w6")
+
+	cryo := coreasterdoc.BlankCryoBoxModel()
+	cryo.Title = "细胞冻存盒存储索引 (SC-02)"
+	cryo.Slots = []coreasterdoc.CryoSlot{
+		{Slot: "A1", SampleID: "CRYO-01", ParentSampleID: "U1", CellLine: "Ctrl", Passage: "P12", Occupied: true},
+		{Slot: "A2", SampleID: "CRYO-02", ParentSampleID: "U2", CellLine: "Drug", Passage: "P12", Occupied: true},
+	}
+	cryoMap := corePlateToLocalMap(coreasterdoc.BuildPlateFromCryoBox(p+"-cryo", cryo))
+
+	dish := coreasterdoc.BlankCultureDishModel()
+	dish.Title = "Transwell 小室与 TEER 记录 (SC-03)"
+	dish.Slots = []coreasterdoc.CultureVesselSlot{
+		{Slot: "A1", Group: "Ctrl", SampleID: "TW-01", VesselKind: "transwell_12mm", GrowthAreaCM2: 1.12, InsertID: "INS-01", TEEROhmsCM2: 245},
+		{Slot: "A2", Group: "Drug", SampleID: "TW-02", VesselKind: "transwell_12mm", GrowthAreaCM2: 1.12, InsertID: "INS-02", TEEROhmsCM2: 310},
+	}
+	dishMap := corePlateToLocalMap(coreasterdoc.BuildPlateFromCultureDish(p+"-dish", dish))
+
+	cage := coreasterdoc.BlankAnimalCageModel()
+	cage.Title = "动物房笼位分配与个体编码 (SC-06)"
+	cage.MaxPerCage = 3
+	cage.Animals = []coreasterdoc.AnimalUnit{
+		{Slot: "A1", AnimalID: "M01", CageID: "C1", Group: "Ctrl"},
+		{Slot: "A2", AnimalID: "M02", CageID: "C1", Group: "Drug"},
+	}
+	cageMap := corePlateToLocalMap(coreasterdoc.BuildPlateFromAnimalCage(p+"-cage", cage))
+
+	rnd := coreasterdoc.BlankRandomizationModel()
+	rnd.ID = p + "-rnd"
+	rnd.BlockSize = 4
+	_ = coreasterdoc.PermutedBlockRandomize(&rnd, []string{"U1", "U2", "U3", "U4"}, []string{"Male", "Male", "Female", "Female"})
+
+	cent := coreasterdoc.BlankCentrifugeModel()
+	cent.ID = p + "-cent"
+
+	mol := coreasterdoc.BlankMolarityModel()
+	mol.ID = p + "-mol"
+
+	bud := coreasterdoc.BlankReagentBudgetModel()
+	bud.ID = p + "-budget"
+	bud.Items = []coreasterdoc.ReagentBudgetItem{
+		{ID: "b1", Name: "DMEM 完全培养基", PantryURI: "pantry://dmem", RequiredQty: 50, AvailableStock: 250, Unit: "mL", Critical: true},
+		{ID: "b2", Name: "Matrigel 基质胶", PantryURI: "pantry://matrigel", RequiredQty: 2, AvailableStock: 5, Unit: "mL", Critical: false},
+	}
+
+	stack := coreasterdoc.BlankMultilayerStackModel()
+	stack.ID = p + "-stack"
+	stack.MaxFunctionalSumUM = 600
+	stack.Layers = []coreasterdoc.StackLayer{
+		{ID: "l1", Name: "PDMS 微流控基底", IsSubstrate: true, PlannedThicknessUM: 180},
+		{ID: "l2", Name: "GelMA 水凝胶层", PlannedThicknessUM: 240},
+	}
+
+	qc := coreasterdoc.BlankQuantCanvasModel()
+	qc.ID = p + "-quant"
+	qc.PixelCalibrated = true
+	qc.PxPerMM = 10.0
+	qc.Shapes = []coreasterdoc.QuantShape{
+		{ID: "s1", Label: "抑菌环 #1", ShapeKind: "circle", XMM: 22, YMM: 20, DiameterMM: 18, MeasuredMM: 18.2},
+	}
+
+	fig := coreasterdoc.BlankSchematicFigureModel()
+	fig.ID = p + "-schematic"
+
+	return []map[string]any{
+		cryoMap,
+		dishMap,
+		cageMap,
+		rnd.ToBlockMap(rnd.ID),
+		cent.ToBlockMap(cent.ID),
+		mol.ToBlockMap(mol.ID),
+		bud.ToBlockMap(bud.ID),
+		stack.ToBlockMap(stack.ID),
+		qc.ToBlockMap(qc.ID),
+		fig.ToBlockMap(fig.ID),
+	}
+}
+
 func renderLiveStepComposer(v *View, step *Module) {
 	c := ui.Current()
 	tok := theme.GetTokens(c.Theme())

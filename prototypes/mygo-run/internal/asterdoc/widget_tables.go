@@ -2339,6 +2339,18 @@ func (v *View) renderDataTable(data map[string]any) {
 		v.renderGroupCompare(tok, data, editableDesign)
 		return
 	}
+	if coreasterdoc.IsRandomizationModule(data) {
+		v.renderRandomization(tok, data, editableDesign)
+		return
+	}
+	if coreasterdoc.IsReagentBudgetModule(data) {
+		v.renderReagentBudget(tok, data, editableDesign)
+		return
+	}
+	if coreasterdoc.IsMultilayerStackModule(data) {
+		v.renderMultilayerStack(tok, data, editableDesign)
+		return
+	}
 	if v.UnifiedLive {
 		v.renderUnifiedDataTable(tok, dark, data, editableDesign)
 		return

@@ -29,6 +29,9 @@ func ProjectRunOperation(op RunOperationRecord) RunOperationProjection {
 	if op.Wave5 != nil {
 		return projectWave5RunOperation(op)
 	}
+	if op.Wave6 != nil {
+		return projectWave6RunOperation(op)
+	}
 	wellN := len(op.ResolvedWells)
 	if op.SourceMode == "manual" {
 		wellN = op.ManualTargetCount
@@ -482,6 +485,183 @@ func projectWave5RunOperation(op RunOperationRecord) RunOperationProjection {
 			}
 			proj.ActualSummary = formatWave4CompletionActual(op.Status, proj.ResolvedSummary, !w5.GroupCompare.Blinded || len(w5.GroupCompare.Rows) > 0)
 		}
+	}
+	return proj
+}
+
+func projectWave6RunOperation(op RunOperationRecord) RunOperationProjection {
+	w6 := op.Wave6
+	proj := RunOperationProjection{
+		TargetBadge:     "—",
+		PlannedSummary:  "—",
+		ResolvedSummary: "—",
+		ActualSummary:   runOpActualSummary(op),
+	}
+	switch w6.SubKind {
+	case Wave6CryoBox:
+		total, done := 0, 0
+		if w6.CryoBox != nil {
+			for _, sl := range w6.CryoBox.Slots {
+				if sl.Occupied {
+					total++
+					if w6.ConfirmedSlots != nil && w6.ConfirmedSlots[sl.Slot] {
+						done++
+					}
+				}
+			}
+			proj.PlannedSummary = fmt.Sprintf("冻存盒 %s (%d×%d) · 计划冻存管 %d 支", firstNonEmpty(w6.CryoBox.BoxID, "9×9"), w6.CryoBox.Rows, w6.CryoBox.Cols, total)
+		}
+		proj.UnitLabel = "冻存管"
+		proj.TotalUnits = total
+		proj.RecordedUnits = done
+		proj.TargetBadge = fmt.Sprintf("%d/%d 冻存管", done, total)
+		proj.ResolvedSummary = fmt.Sprintf("已确认入库 %d/%d 支 (%s)", done, total, firstNonEmpty(w6.LastActionNote, "待核对位置"))
+		proj.ActualSummary = formatWave4CompletionActual(op.Status, proj.ResolvedSummary, done > 0)
+
+	case Wave6CultureDish:
+		total, done := 0, 0
+		if w6.CultureDish != nil {
+			total = len(w6.CultureDish.Slots)
+			for _, sl := range w6.CultureDish.Slots {
+				if w6.ConfirmedSlots != nil && w6.ConfirmedSlots[sl.Slot] {
+					done++
+				}
+			}
+			proj.PlannedSummary = fmt.Sprintf("培养器皿 %d 个 · 有效生长面积 %.2f cm²", total, w6.CultureDish.TotalGrowthAreaCM2())
+		}
+		proj.UnitLabel = "培养器皿"
+		proj.TotalUnits = total
+		proj.RecordedUnits = done
+		proj.TargetBadge = fmt.Sprintf("%d/%d 培养器皿", done, total)
+		proj.ResolvedSummary = fmt.Sprintf("已确认接种/TEER 实测 %d/%d", done, total)
+		proj.ActualSummary = formatWave4CompletionActual(op.Status, proj.ResolvedSummary, done > 0)
+
+	case Wave6AnimalCage:
+		total, done := 0, 0
+		if w6.AnimalCage != nil {
+			n, _ := coreasterdoc.EvaluateAnimalCage(*w6.AnimalCage)
+			total = n
+			for _, an := range w6.AnimalCage.Animals {
+				if w6.ConfirmedSlots != nil && w6.ConfirmedSlots[an.Slot] {
+					done++
+				}
+			}
+			proj.PlannedSummary = fmt.Sprintf("实验动物 %d 只 (单笼上限 %d 只)", n, w6.AnimalCage.MaxPerCage)
+		}
+		proj.UnitLabel = "实验动物"
+		proj.TotalUnits = total
+		proj.RecordedUnits = done
+		proj.TargetBadge = fmt.Sprintf("%d/%d 实验动物", done, total)
+		proj.ResolvedSummary = fmt.Sprintf("已按笼位核对采样 %d/%d 只", done, total)
+		proj.ActualSummary = formatWave4CompletionActual(op.Status, proj.ResolvedSummary, done > 0)
+
+	case Wave6Randomization:
+		total, done := 0, 0
+		if w6.Randomization != nil {
+			total = len(w6.Randomization.Assignments)
+			for _, a := range w6.Randomization.Assignments {
+				if a.Confirmed {
+					done++
+				}
+			}
+			state := "盲态执行中"
+			if !w6.Randomization.Blinded {
+				state = "已审计解盲"
+			}
+			proj.PlannedSummary = fmt.Sprintf("分层置换区组 (区组=%d · 共 %d 例)", w6.Randomization.BlockSize, total)
+			proj.ResolvedSummary = fmt.Sprintf("%s · 已确认 %d/%d 例", state, done, total)
+		}
+		proj.UnitLabel = "随机盲码"
+		proj.TotalUnits = total
+		proj.RecordedUnits = done
+		proj.TargetBadge = fmt.Sprintf("%d/%d 随机盲码", done, total)
+		proj.ActualSummary = formatWave4CompletionActual(op.Status, proj.ResolvedSummary, done > 0)
+
+	case Wave6Centrifuge:
+		done := 0
+		if w6.CentrifugeDone {
+			done = 1
+		}
+		if w6.Centrifuge != nil {
+			proj.PlannedSummary = fmt.Sprintf("模式 %s · 半径 %.0f mm · 转速 %.0f RPM · RCF %.0f ×g", w6.Centrifuge.Mode, w6.Centrifuge.RadiusMM, w6.Centrifuge.RPM, w6.Centrifuge.RCF)
+		}
+		proj.UnitLabel = "离心程序"
+		proj.TotalUnits = 1
+		proj.RecordedUnits = done
+		proj.TargetBadge = fmt.Sprintf("%d/1 离心程序", done)
+		proj.ResolvedSummary = firstNonEmpty(w6.LastActionNote, "待上机确认离心参数")
+		proj.ActualSummary = formatWave4CompletionActual(op.Status, proj.ResolvedSummary, w6.CentrifugeDone)
+
+	case Wave6Molarity:
+		done := 0
+		if w6.MolarityDone {
+			done = 1
+		}
+		if w6.Molarity != nil {
+			proj.PlannedSummary = fmt.Sprintf("MW %.2f g/mol · 目标 %.2f mM · 定容 %.2f mL (理论称量 %.3f mg)", w6.Molarity.MWGPerMol, w6.Molarity.MolarityMM, w6.Molarity.VolumeML, w6.Molarity.MassMG)
+		}
+		proj.UnitLabel = "摩尔配液"
+		proj.TotalUnits = 1
+		proj.RecordedUnits = done
+		proj.TargetBadge = fmt.Sprintf("%d/1 摩尔配液", done)
+		proj.ResolvedSummary = firstNonEmpty(w6.LastActionNote, "待称量并定容确认")
+		proj.ActualSummary = formatWave4CompletionActual(op.Status, proj.ResolvedSummary, w6.MolarityDone)
+
+	case Wave6ReagentBudget:
+		total, done := 0, 0
+		if w6.ReagentBudget != nil {
+			total = len(w6.ReagentBudget.Items)
+			for _, it := range w6.ReagentBudget.Items {
+				if it.Confirmed {
+					done++
+				}
+			}
+			ev := coreasterdoc.EvaluateReagentBudget(*w6.ReagentBudget)
+			proj.PlannedSummary = fmt.Sprintf("物料清单 %d 项 (告警 %d · 阻断 %d)", total, len(ev.Warnings), len(ev.Blocks))
+		}
+		proj.UnitLabel = "物料预算"
+		proj.TotalUnits = total
+		proj.RecordedUnits = done
+		proj.TargetBadge = fmt.Sprintf("%d/%d 物料预算", done, total)
+		proj.ResolvedSummary = fmt.Sprintf("已核对批号与库存 %d/%d 项", done, total)
+		proj.ActualSummary = formatWave4CompletionActual(op.Status, proj.ResolvedSummary, done > 0)
+
+	case Wave6MultilayerStack:
+		total, done := 0, 0
+		if w6.MultilayerStack != nil {
+			total = len(w6.MultilayerStack.Layers)
+			for _, l := range w6.MultilayerStack.Layers {
+				if l.Confirmed {
+					done++
+				}
+			}
+			ev := coreasterdoc.EvaluateMultilayerStack(*w6.MultilayerStack)
+			proj.PlannedSummary = fmt.Sprintf("叠层 %d 层 · 功能厚 %.1f/%.1f μm", total, ev.FunctionalThicknessUM, w6.MultilayerStack.MaxFunctionalSumUM)
+		}
+		proj.UnitLabel = "材料叠层"
+		proj.TotalUnits = total
+		proj.RecordedUnits = done
+		proj.TargetBadge = fmt.Sprintf("%d/%d 材料叠层", done, total)
+		proj.ResolvedSummary = fmt.Sprintf("已实测校准层厚 %d/%d 层", done, total)
+		proj.ActualSummary = formatWave4CompletionActual(op.Status, proj.ResolvedSummary, done > 0)
+
+	case Wave6QuantCanvas:
+		total, done := 0, 0
+		if w6.QuantCanvas != nil {
+			total = len(w6.QuantCanvas.Shapes)
+			for _, sh := range w6.QuantCanvas.Shapes {
+				if sh.Confirmed {
+					done++
+				}
+			}
+			proj.PlannedSummary = fmt.Sprintf("二维物理标尺 %.2f px/mm · 待测几何 %d 项", w6.QuantCanvas.PxPerMM, total)
+		}
+		proj.UnitLabel = "物理测距"
+		proj.TotalUnits = total
+		proj.RecordedUnits = done
+		proj.TargetBadge = fmt.Sprintf("%d/%d 物理测距", done, total)
+		proj.ResolvedSummary = fmt.Sprintf("已标定确认 %d/%d 项", done, total)
+		proj.ActualSummary = formatWave4CompletionActual(op.Status, proj.ResolvedSummary, done > 0)
 	}
 	return proj
 }

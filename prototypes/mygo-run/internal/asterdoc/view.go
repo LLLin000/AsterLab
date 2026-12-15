@@ -1474,6 +1474,26 @@ func (v *View) renderUnifiedLiveDocument() {
 							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "timer", Preset: "schedule_calendar"}, "", insertAt)
 						case "group_compare":
 							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "data_table", Preset: "group_compare"}, "", insertAt)
+						case "cryo_box":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "plate.create", Kind: "plate", Preset: "cryo_box"}, "", insertAt)
+						case "culture_dish":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "plate.create", Kind: "plate", Preset: "culture_dish"}, "", insertAt)
+						case "animal_cage":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "plate.create", Kind: "plate", Preset: "animal_cage"}, "", insertAt)
+						case "randomization_blinding":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "data_table", Preset: "randomization_blinding"}, "", insertAt)
+						case "centrifuge_calc":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "calculator", Preset: "centrifuge_calc"}, "", insertAt)
+						case "molarity_calc":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "calculator", Preset: "molarity_calc"}, "", insertAt)
+						case "reagent_budget":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "data_table", Preset: "reagent_budget"}, "", insertAt)
+						case "multilayer_stack":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "data_table", Preset: "multilayer_stack"}, "", insertAt)
+						case "quantitative_canvas":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "attachment", Preset: "quantitative_canvas"}, "", insertAt)
+						case "conceptual_schematic":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "figure", Preset: "conceptual_schematic"}, "", insertAt)
 						case "data_table":
 							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "data_table"}, "", insertAt)
 						case "seeding", "ratio_dilution", "serial_dilution", "standard_curve", "dose_response":
@@ -2141,6 +2161,21 @@ func (v *View) plate(p *Plate) {
 	if p != nil && coreasterdoc.IsGelLanesPlate(localPlateToCorePlate(p)) {
 		v.renderGelLanes(p)
 		return
+	}
+	if p != nil {
+		cp := localPlateToCorePlate(p)
+		if coreasterdoc.IsCryoBoxPlate(cp) {
+			v.renderCryoBox(p)
+			return
+		}
+		if coreasterdoc.IsCultureDishPlate(cp) {
+			v.renderCultureDish(p)
+			return
+		}
+		if coreasterdoc.IsAnimalCagePlate(cp) {
+			v.renderAnimalCage(p)
+			return
+		}
 	}
 	c := ui.Current()
 	t := c.Theme()

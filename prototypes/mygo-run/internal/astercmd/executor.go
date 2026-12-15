@@ -282,11 +282,14 @@ func executeSingleOp(source, cmdID string, args map[string]any, plateFormat, exc
 		fmtVal := intArg(args, "format", plateFormat)
 		preset := strings.TrimSpace(strArg(args, "preset"))
 		var blk map[string]any
-		if preset == "slide_rack" || preset == "gel_lanes" {
-			if preset == "slide_rack" {
+		if preset == "slide_rack" || preset == "gel_lanes" || preset == "cryo_box" || preset == "culture_dish" || preset == "animal_cage" {
+			switch preset {
+			case "slide_rack":
 				blk = asterdoc.DefaultWave3Preset(doc, firstNonEmptyStr(stepID, "plate"), "slide_rack")
-			} else {
+			case "gel_lanes":
 				blk = asterdoc.DefaultWave4Preset(doc, firstNonEmptyStr(stepID, "plate"), "gel_lanes")
+			default:
+				blk = asterdoc.DefaultWave6Preset(doc, firstNonEmptyStr(stepID, "plate"), preset)
 			}
 			if nextSrc, ensureErr := ensurePlateGroupsDeclared(source, doc, blk); ensureErr == nil && nextSrc != "" && nextSrc != source {
 				source = nextSrc
@@ -544,11 +547,20 @@ func executeSingleOp(source, cmdID string, args map[string]any, plateFormat, exc
 			(kind == "attachment" && preset == "wb_membrane_cut") ||
 			(kind == "timer" && preset == "thermocycler") {
 			blk = asterdoc.DefaultWave4Preset(doc, firstNonEmptyStr(stepID, kind), preset)
-		} else if (kind == "data_table" && (preset == "factorial_matrix" || preset == "aliquot_transfer" || preset == "group_compare")) ||
+		} else if (kind == "data_table" && (preset == "allocation_matrix" || preset == "factorial_matrix" || preset == "aliquot_transfer" || preset == "group_compare")) ||
 			(kind == "subflow" && preset == "workflow_dag") ||
 			(kind == "checklist" && preset == "qc_gate") ||
 			(kind == "timer" && preset == "schedule_calendar") {
-			blk = asterdoc.DefaultWave5Preset(doc, firstNonEmptyStr(stepID, kind), preset)
+			if preset == "allocation_matrix" {
+				blk = asterdoc.DefaultWave3Preset(doc, firstNonEmptyStr(stepID, kind), preset)
+			} else {
+				blk = asterdoc.DefaultWave5Preset(doc, firstNonEmptyStr(stepID, kind), preset)
+			}
+		} else if (kind == "data_table" && (preset == "randomization_blinding" || preset == "reagent_budget" || preset == "multilayer_stack")) ||
+			(kind == "calculator" && (preset == "centrifuge_calc" || preset == "molarity_calc")) ||
+			(kind == "attachment" && preset == "quantitative_canvas") ||
+			(kind == "figure" && preset == "conceptual_schematic") {
+			blk = asterdoc.DefaultWave6Preset(doc, firstNonEmptyStr(stepID, kind), preset)
 		} else if kind == "calculator" && preset != "" {
 			blk = asterdoc.DefaultCalculatorPreset(doc, firstNonEmptyStr(stepID, kind), preset)
 			blk["id"] = asterdoc.EnsureUniqueBlockID(doc, firstNonEmptyStr(stepID, kind)+"-calc")

@@ -473,6 +473,14 @@ func (v *View) renderCalculator(data map[string]any) {
 	title := firstNonEmpty(textValue(data, "title"), "科学计算器")
 	mode := textValue(data, "mode")
 	editableDesign := v.Mode == ModeDesign && !v.ReadOnly && v.Can(PermDocumentEdit)
+	if coreasterdoc.IsCentrifugeCalculator(data) {
+		v.renderCentrifuge(tok, data, editableDesign)
+		return
+	}
+	if coreasterdoc.IsMolarityCalculator(data) {
+		v.renderMolarity(tok, data, editableDesign)
+		return
+	}
 	if mode == "standard_curve" || mode == "dose_response" || (mode == "serial_dilution" && wave2SerialHasTopConc(data)) {
 		moduleCardFrame(v, lucide.Calculator(), title, calcModeLabel(mode), nil, func() {
 			switch mode {
@@ -3040,6 +3048,14 @@ func (v *View) renderAttachment(data map[string]any) {
 	}
 	if coreasterdoc.IsWBMembraneAttachment(data) {
 		v.renderWBMembrane(tok, data, editableDesign)
+		return
+	}
+	if coreasterdoc.IsQuantCanvasAttachment(data) {
+		v.renderQuantCanvas(tok, data, editableDesign)
+		return
+	}
+	if coreasterdoc.IsQuantCanvasAttachment(data) {
+		v.renderQuantCanvas(tok, data, editableDesign)
 		return
 	}
 	thumbs := v.LinkedAssets[moduleID]

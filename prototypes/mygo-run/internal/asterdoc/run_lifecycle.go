@@ -365,6 +365,7 @@ type RunOperationRecord struct {
 	Thermocycler       *RunThermocyclerRecord            `json:"thermocycler,omitempty"`
 	MasterMix          *RunMasterMixRecord               `json:"masterMix,omitempty"`
 	Wave5              *RunWave5Record                   `json:"wave5,omitempty"`
+	Wave6              *RunWave6Record                   `json:"wave6,omitempty"`
 	ActualConfirmation RunActualConfirmation             `json:"actualConfirmation,omitempty"`
 	ActualInputs       map[string]any                    `json:"actualInputs,omitempty"`
 	SkipReason         string                            `json:"skipReason,omitempty"`
@@ -468,6 +469,9 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 	if preErr := validateWave5RunPreflight(frozenDoc); preErr != nil {
 		return nil, preErr
 	}
+	if preErr := validateWave6RunPreflight(frozenDoc); preErr != nil {
+		return nil, preErr
+	}
 	snapSHA := SourceSHA256Hex(designSource)
 	runSalt := SourceSHA256Hex(fmt.Sprintf("%s|%s|%d|%d", filepathToSlashTrim(designRelPath), snapSHA, runNumber, now.UnixNano()))
 	shortSalt := runSalt
@@ -524,11 +528,14 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 		if mod.Kind == "checklist" && coreasterdoc.IsQCGateChecklist(mod.Data) {
 			return true
 		}
-		if mod.Kind == "attachment" && (coreasterdoc.IsImageCompareAttachment(mod.Data) || coreasterdoc.IsWBMembraneAttachment(mod.Data)) {
+		if mod.Kind == "attachment" && (coreasterdoc.IsImageCompareAttachment(mod.Data) || coreasterdoc.IsWBMembraneAttachment(mod.Data) || coreasterdoc.IsQuantCanvasAttachment(mod.Data)) {
 			return true
 		}
-		if mod.Kind == "plate" && mod.Plate != nil && coreasterdoc.IsGelLanesPlate(localPlateToCorePlate(mod.Plate)) {
-			return true
+		if mod.Kind == "plate" && mod.Plate != nil {
+			cp := localPlateToCorePlate(mod.Plate)
+			if coreasterdoc.IsGelLanesPlate(cp) || coreasterdoc.IsCryoBoxPlate(cp) || coreasterdoc.IsCultureDishPlate(cp) || coreasterdoc.IsAnimalCagePlate(cp) {
+				return true
+			}
 		}
 		return false
 	}
@@ -943,8 +950,13 @@ func buildRunOpForModule(
 	if m.Kind == "checklist" && coreasterdoc.IsQCGateChecklist(m.Data) {
 		return buildWave5QCGateOp(m)
 	}
-	if m.Kind == "plate" && m.Plate != nil && coreasterdoc.IsGelLanesPlate(localPlateToCorePlate(m.Plate)) {
-		return buildWave4GelLanesOp(m)
+	if m.Kind == "plate" && m.Plate != nil {
+		if coreasterdoc.IsGelLanesPlate(localPlateToCorePlate(m.Plate)) {
+			return buildWave4GelLanesOp(m)
+		}
+		if op, ok := buildWave6PlateOp(m); ok {
+			return op
+		}
 	}
 	if m.Kind == "data_table" {
 		if coreasterdoc.IsFactorialMatrixModule(m.Data) {
@@ -956,6 +968,9 @@ func buildRunOpForModule(
 		if coreasterdoc.IsGroupCompareModule(m.Data) {
 			return buildWave5GroupCompareOp(m)
 		}
+		if op, ok := buildWave6DataTableOp(m); ok {
+			return op
+		}
 		op := buildRunDataTableOp(m)
 		populateAllocationAuditOnOp(m, &op, now)
 		return op
@@ -966,8 +981,18 @@ func buildRunOpForModule(
 	if m.Kind == "attachment" && coreasterdoc.IsImageCompareAttachment(m.Data) {
 		return buildRunImageCompareOp(m, platesByID)
 	}
+	if m.Kind == "attachment" {
+		if op, ok := buildWave6AttachmentOp(m); ok {
+			return op
+		}
+	}
 	if m.Kind == "calculator" && coreasterdoc.IsWave4MasterMixCalculator(m.Data) {
 		return buildWave4MasterMixOp(doc, m, platesByID)
+	}
+	if m.Kind == "calculator" {
+		if op, ok := buildWave6CalculatorOp(m); ok {
+			return op
+		}
 	}
 	if m.Kind == "calculator" && modeNow != "seeding" && modeNow != "cell_seeding" && modeNow != "ratio_dilution" {
 		return buildRunGenericCalcOp(m)
@@ -1656,6 +1681,11 @@ func CompleteRunOperationWithConfirm(run *ScientificRun, opID string, confirmMod
 	}
 	if op.Wave5 != nil {
 		if err := ValidateWave5OpCompletion(op); err != nil {
+			return err
+		}
+	}
+	if op.Wave6 != nil {
+		if err := ValidateWave6OpCompletion(op); err != nil {
 			return err
 		}
 	}
@@ -3611,6 +3641,11 @@ func CompleteRun(run *ScientificRun, now time.Time) error {
 		case RunOpCompleted:
 			if op.Wave5 != nil {
 				if err := ValidateWave5OpCompletion(&op); err != nil {
+					return fmt.Errorf("操作 %q 尚未满足内部科学完成门禁：%w", firstNonEmpty(op.Title, op.OperationID), err)
+				}
+			}
+			if op.Wave6 != nil {
+				if err := ValidateWave6OpCompletion(&op); err != nil {
 					return fmt.Errorf("操作 %q 尚未满足内部科学完成门禁：%w", firstNonEmpty(op.Title, op.OperationID), err)
 				}
 			}

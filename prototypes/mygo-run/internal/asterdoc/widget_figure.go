@@ -20,6 +20,7 @@ import (
 
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
+	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 )
 
 type svgTextLabel struct {
@@ -166,6 +167,10 @@ func (v *View) renderFigure(data map[string]any) {
 		maxH = float32(mh)
 	}
 	editableDesign := v.Mode == ModeDesign && !v.ReadOnly && v.Can(PermDocumentEdit)
+	if coreasterdoc.IsSchematicFigure(data) {
+		v.renderSchematicFigure(tok, data)
+		return
+	}
 
 	var annotations []svgTextLabel
 	for _, am := range mapSlice(data["annotations"]) {
