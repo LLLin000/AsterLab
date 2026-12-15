@@ -26,12 +26,13 @@ foreach ($repo in $repos) {
         Write-Error "Missing git checkout/worktree at $repoPath"
         exit 1
     }
-    $branch = (git -C $repoPath branch --show-current).Trim()
+    $branchRaw = git -C $repoPath branch --show-current 2>$null
+    $branch = if ($branchRaw) { ($branchRaw -join "").Trim() } else { "" }
     if ([string]::IsNullOrWhiteSpace($branch)) {
         $branch = "(detached)"
     }
-    $sha = (git -C $repoPath rev-parse HEAD).Trim()
-    $dirty = (git -C $repoPath status --short)
+    $sha = ([string](git -C $repoPath rev-parse HEAD)).Trim()
+    $dirty = git -C $repoPath status --short
     $dirtyCount = if ($dirty) { ($dirty | Measure-Object -Line).Lines } else { 0 }
     Write-Host ("{0,-12} branch={1,-26} sha={2} dirty={3}" -f $repo, $branch, $sha, $dirtyCount)
     $summaryRows += [PSCustomObject]@{
