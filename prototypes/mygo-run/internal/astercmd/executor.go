@@ -282,8 +282,12 @@ func executeSingleOp(source, cmdID string, args map[string]any, plateFormat, exc
 		fmtVal := intArg(args, "format", plateFormat)
 		preset := strings.TrimSpace(strArg(args, "preset"))
 		var blk map[string]any
-		if preset == "slide_rack" {
-			blk = asterdoc.DefaultWave3Preset(doc, firstNonEmptyStr(stepID, "plate"), "slide_rack")
+		if preset == "slide_rack" || preset == "gel_lanes" {
+			if preset == "slide_rack" {
+				blk = asterdoc.DefaultWave3Preset(doc, firstNonEmptyStr(stepID, "plate"), "slide_rack")
+			} else {
+				blk = asterdoc.DefaultWave4Preset(doc, firstNonEmptyStr(stepID, "plate"), "gel_lanes")
+			}
 			if nextSrc, ensureErr := ensurePlateGroupsDeclared(source, doc, blk); ensureErr == nil && nextSrc != "" && nextSrc != source {
 				source = nextSrc
 				if reparsed, pErr := asterdoc.Parse(source); pErr == nil {
@@ -536,7 +540,11 @@ func executeSingleOp(source, cmdID string, args map[string]any, plateFormat, exc
 		stepID := strings.TrimSpace(strArg(args, "step_id"))
 		preset := strings.TrimSpace(strArg(args, "preset"))
 		var blk map[string]any
-		if kind == "calculator" && preset != "" {
+		if (kind == "calculator" && preset == "group_mastermix") ||
+			(kind == "attachment" && preset == "wb_membrane_cut") ||
+			(kind == "timer" && preset == "thermocycler") {
+			blk = asterdoc.DefaultWave4Preset(doc, firstNonEmptyStr(stepID, kind), preset)
+		} else if kind == "calculator" && preset != "" {
 			blk = asterdoc.DefaultCalculatorPreset(doc, firstNonEmptyStr(stepID, kind), preset)
 			blk["id"] = asterdoc.EnsureUniqueBlockID(doc, firstNonEmptyStr(stepID, kind)+"-calc")
 		} else if (kind == "data_table" && preset == "allocation_matrix") ||
@@ -1215,8 +1223,18 @@ func ensurePlateGroupsDeclared(source string, doc *asterdoc.Document, plateBlk m
 	if doc == nil || plateBlk == nil {
 		return source, nil
 	}
-	rawGroups, _ := plateBlk["groups"].(map[string]any)
-	if len(rawGroups) == 0 {
+	groupIDs := []string{}
+	switch rg := plateBlk["groups"].(type) {
+	case map[string]any:
+		for gid := range rg {
+			groupIDs = append(groupIDs, gid)
+		}
+	case map[string][]string:
+		for gid := range rg {
+			groupIDs = append(groupIDs, gid)
+		}
+	}
+	if len(groupIDs) == 0 {
 		return source, nil
 	}
 	declared := map[string]bool{}
@@ -1226,15 +1244,23 @@ func ensurePlateGroupsDeclared(source string, doc *asterdoc.Document, plateBlk m
 		}
 	}
 	var missing []map[string]any
-	for gid := range rawGroups {
+	for _, gid := range groupIDs {
 		if strings.TrimSpace(gid) == "" || declared[gid] {
 			continue
 		}
 		role := "treatment"
 		name := gid
-		if strings.Contains(strings.ToLower(gid), "ctrl") || strings.Contains(strings.ToLower(gid), "neg") {
+		lower := strings.ToLower(gid)
+		if strings.Contains(lower, "ctrl") || strings.Contains(lower, "neg") || lower == "ntc" {
 			role = "negative_control"
-			name = "No-Primary Control"
+			if lower == "ntc" {
+				name = "NTC"
+			} else {
+				name = "No-Primary Control"
+			}
+		} else if strings.EqualFold(gid, "marker") {
+			role = "standard"
+			name = "Marker"
 		} else if strings.EqualFold(gid, "control") {
 			role = "control"
 			name = "Control"

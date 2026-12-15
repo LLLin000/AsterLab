@@ -910,6 +910,10 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 			}
 
 			if mode == "group_mastermix" && len(rows) == 0 {
+				if coreasterdoc.IsWave4MasterMixCalculator(data) {
+					v.renderWave4MasterMix(tok, moduleID, data, editableDesign)
+					return
+				}
 				v.renderMastermixVisualEditor(tok, moduleID, data, res, docGraph, editableDesign)
 				return
 			}
@@ -2021,6 +2025,10 @@ func (v *View) renderTimer(data map[string]any) {
 		v.renderProportionalTimeline(tok, data, editableDesign)
 		return
 	}
+	if coreasterdoc.IsThermocyclerTimer(data) {
+		v.renderThermocycler(tok, data, editableDesign)
+		return
+	}
 	if v.UnifiedLive {
 		v.renderUnifiedTimer(tok, moduleID, title, mode, data, editableDesign)
 		return
@@ -3019,6 +3027,10 @@ func (v *View) renderAttachment(data map[string]any) {
 	editableDesign := v.Mode == ModeDesign && !v.ReadOnly && v.Can(PermDocumentEdit)
 	if coreasterdoc.IsImageCompareAttachment(data) {
 		v.renderImageCompare(tok, data, editableDesign)
+		return
+	}
+	if coreasterdoc.IsWBMembraneAttachment(data) {
+		v.renderWBMembrane(tok, data, editableDesign)
 		return
 	}
 	thumbs := v.LinkedAssets[moduleID]

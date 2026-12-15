@@ -795,6 +795,17 @@ func (a *app) renderScientificRunConsole(relPath, currentDesignSource string, ru
 			a.renderWave3RunImageComparePanel(relPath, run, activeOp)
 		}
 
+		// 3b3. Wave 4 Molecular Panels (WB Membrane Cut, Thermocycler, Ordered Master Mix)
+		if activeOp.WBMembrane != nil {
+			a.renderWave4RunWBMembranePanel(relPath, run, activeOp)
+		}
+		if activeOp.Thermocycler != nil {
+			a.renderWave4RunThermocyclerPanel(relPath, run, activeOp)
+		}
+		if activeOp.MasterMix != nil {
+			a.renderWave4RunMasterMixPanel(relPath, run, activeOp)
+		}
+
 		// 3c. Linked Container Plate Highlight & Run-local Outlier Controls
 		if activeOp.ContainerID != "" {
 			a.renderRunPlatePanel(relPath, run, activeOp)
@@ -1167,6 +1178,9 @@ func (a *app) renderRunPlatePanel(relPath string, run *asterdoc.ScientificRun, o
 		return
 	}
 	if a.renderWave3RunSlideRackPanel(relPath, run, op, plate) {
+		return
+	}
+	if a.renderWave4RunGelLanesPanel(relPath, run, op, plate) {
 		return
 	}
 	tok := theme.GetTokens(ui.Current().Theme())
@@ -1709,6 +1723,7 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 						}
 					}
 					renderWave3ReviewDetails(tok, rawOp)
+					renderWave4ReviewDetails(tok, rawOp)
 					if op.Kind == "data_table" && rawOp != nil && rawOp.Readout != nil && len(rawOp.Readout.Rows) > 0 && !rawOp.Readout.ManualSummaryOnly {
 						ro := rawOp.Readout
 						ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {

@@ -241,6 +241,10 @@ type View struct {
 	vizSlideRackStates           map[string]*cachedSlideRackState
 	vizTimelineStates            map[string]*cachedTimelineState
 	vizImageCompareStates        map[string]*cachedImageCompareState
+	vizGelLanesStates            map[string]*cachedGelLanesState
+	vizWBMembraneStates          map[string]*cachedWBMembraneState
+	vizThermocyclerStates        map[string]*cachedThermocyclerState
+	vizWave4MasterMixStates      map[string]*cachedWave4MasterMixState
 	componentBrowserInsertOffset int
 	footnoteNoteH                map[string]float32
 	footnoteCollapsed            map[string]bool
@@ -1444,6 +1448,14 @@ func (v *View) renderUnifiedLiveDocument() {
 							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "timer", Preset: "proportional_timeline"}, "", insertAt)
 						case "image_compare":
 							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "attachment", Preset: "image_compare"}, "", insertAt)
+						case "gel_lanes":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "plate.create", Kind: "plate", Preset: "gel_lanes"}, "", insertAt)
+						case "wb_membrane_cut":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "attachment", Preset: "wb_membrane_cut"}, "", insertAt)
+						case "thermocycler":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "timer", Preset: "thermocycler"}, "", insertAt)
+						case "group_mastermix":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "calculator", Preset: "group_mastermix"}, "", insertAt)
 						case "data_table":
 							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "data_table"}, "", insertAt)
 						case "seeding", "ratio_dilution", "serial_dilution", "standard_curve", "dose_response":
@@ -2106,6 +2118,10 @@ func (v *View) RenderModule(kind string, schema int, data map[string]any) {
 func (v *View) plate(p *Plate) {
 	if p != nil && coreasterdoc.IsSlideRackPlate(localPlateToCorePlate(p)) {
 		v.renderSlideRack(p)
+		return
+	}
+	if p != nil && coreasterdoc.IsGelLanesPlate(localPlateToCorePlate(p)) {
+		v.renderGelLanes(p)
 		return
 	}
 	c := ui.Current()

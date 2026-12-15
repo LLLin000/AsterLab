@@ -676,6 +676,36 @@ func DefaultWave3Preset(doc *Document, stepID, preset string) map[string]any {
 	return defaultStarterBlock(doc, stepID, "prose")
 }
 
+// DefaultWave4Preset constructs a spec-valid AsterML v2 starter block for Wave 4 molecular biology
+// components: "gel_lanes" (SC-05), "wb_membrane_cut" (SC-30), "thermocycler" (SC-23), "group_mastermix" (SC-12).
+func DefaultWave4Preset(doc *Document, stepID, preset string) map[string]any {
+	prefix := firstNonEmpty(strings.TrimSpace(stepID), "w4")
+	switch strings.ToLower(strings.TrimSpace(preset)) {
+	case "gel_lanes":
+		id := nextUniqueBlockID(doc, prefix+"-gel")
+		gel := coreasterdoc.DefaultGelLanesModel("sds_page")
+		p := coreasterdoc.BuildPlateFromGelLanes(id, "SDS-PAGE 凝胶泳道规划", gel)
+		if m := corePlateToLocalMap(p); m != nil {
+			return m
+		}
+		return defaultStarterBlock(doc, stepID, "plate")
+	case "wb_membrane_cut":
+		id := nextUniqueBlockID(doc, prefix+"-wb")
+		wb := coreasterdoc.DefaultWBMembraneModel()
+		return coreasterdoc.SerializeWBMembraneToAttachment(id, "Western Blot 裁膜与条带校准", wb)
+	case "thermocycler":
+		id := nextUniqueBlockID(doc, prefix+"-thermocycler")
+		tc := coreasterdoc.DefaultThermocyclerModel("rt_qpcr_sybr")
+		tc.ID = id
+		return coreasterdoc.SerializeThermocyclerToTimer(id, "SYBR Green qPCR 热循环程序", tc)
+	case "group_mastermix":
+		id := nextUniqueBlockID(doc, prefix+"-mastermix")
+		mm := coreasterdoc.DefaultMasterMixBlockModel()
+		return coreasterdoc.SerializeMasterMixToCalculator(id, "qPCR Master Mix 配制清单", mm)
+	}
+	return defaultStarterBlock(doc, stepID, "prose")
+}
+
 func renderLiveStepComposer(v *View, step *Module) {
 	c := ui.Current()
 	tok := theme.GetTokens(c.Theme())

@@ -359,6 +359,10 @@ type RunOperationRecord struct {
 	ImageCapture       *RunImageCaptureRecord            `json:"imageCapture,omitempty"`
 	AllocationAudit    *coreasterdoc.AllocationAuditSummary `json:"allocationAudit,omitempty"`
 	SampleIdentities   map[string]RunSampleIdentityRecord `json:"sampleIdentities,omitempty"`
+	GelLanes           *RunGelLanesRecord                `json:"gelLanes,omitempty"`
+	WBMembrane         *RunWBMembraneRecord              `json:"wbMembrane,omitempty"`
+	Thermocycler       *RunThermocyclerRecord            `json:"thermocycler,omitempty"`
+	MasterMix          *RunMasterMixRecord               `json:"masterMix,omitempty"`
 	ActualConfirmation RunActualConfirmation             `json:"actualConfirmation,omitempty"`
 	ActualInputs       map[string]any                    `json:"actualInputs,omitempty"`
 	SkipReason         string                            `json:"skipReason,omitempty"`
@@ -454,6 +458,9 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 	if err != nil {
 		return nil, fmt.Errorf("实验设计存在语法错误，无法冻结启动 Run：%w", err)
 	}
+	if preErr := validateWave4RunPreflight(frozenDoc); preErr != nil {
+		return nil, preErr
+	}
 	snapSHA := SourceSHA256Hex(designSource)
 	runSalt := SourceSHA256Hex(fmt.Sprintf("%s|%s|%d|%d", filepathToSlashTrim(designRelPath), snapSHA, runNumber, now.UnixNano()))
 	shortSalt := runSalt
@@ -496,7 +503,13 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 		if mod.Kind == "calculator" || mod.Kind == "timer" || mod.Kind == "data_table" {
 			return true
 		}
-		return mod.Kind == "attachment" && coreasterdoc.IsImageCompareAttachment(mod.Data)
+		if mod.Kind == "attachment" && (coreasterdoc.IsImageCompareAttachment(mod.Data) || coreasterdoc.IsWBMembraneAttachment(mod.Data)) {
+			return true
+		}
+		if mod.Kind == "plate" && mod.Plate != nil && coreasterdoc.IsGelLanesPlate(localPlateToCorePlate(mod.Plate)) {
+			return true
+		}
+		return false
 	}
 	consumedModules := map[string]bool{}
 	var ops []RunOperationRecord
@@ -892,18 +905,30 @@ func buildRunOpForModule(
 ) RunOperationRecord {
 	modeNow := strings.ToLower(strings.TrimSpace(textValue(m.Data, "mode")))
 	if m.Kind == "timer" {
+		if coreasterdoc.IsThermocyclerTimer(m.Data) {
+			return buildWave4ThermocyclerOp(m)
+		}
 		if coreasterdoc.IsProportionalTimelineTimer(m.Data) {
 			return buildWave3TimerOp(m, now)
 		}
 		return buildRunTimerOp(m)
+	}
+	if m.Kind == "plate" && m.Plate != nil && coreasterdoc.IsGelLanesPlate(localPlateToCorePlate(m.Plate)) {
+		return buildWave4GelLanesOp(m)
 	}
 	if m.Kind == "data_table" {
 		op := buildRunDataTableOp(m)
 		populateAllocationAuditOnOp(m, &op, now)
 		return op
 	}
+	if m.Kind == "attachment" && coreasterdoc.IsWBMembraneAttachment(m.Data) {
+		return buildWave4WBMembraneOp(m, platesByID)
+	}
 	if m.Kind == "attachment" && coreasterdoc.IsImageCompareAttachment(m.Data) {
 		return buildRunImageCompareOp(m, platesByID)
+	}
+	if m.Kind == "calculator" && coreasterdoc.IsWave4MasterMixCalculator(m.Data) {
+		return buildWave4MasterMixOp(doc, m, platesByID)
 	}
 	if m.Kind == "calculator" && modeNow != "seeding" && modeNow != "cell_seeding" && modeNow != "ratio_dilution" {
 		return buildRunGenericCalcOp(m)
