@@ -66,7 +66,7 @@
 
 | 研发波次 | 代表实验场景 | 核心交付组件（Product Slice） | 同步顺带完成的技术收口（增量替换，不另开 Phase 0） | 阶段完成标志 |
 |---|---|---|---|---|
-| **Wave 1**<br>（首发核心） | **细胞实验设计**<br>（传代铺板 / 给药前准备，对应 `E01, E02, E06`） | `SC-01` 孔板、`SC-07` 分组、`SC-14` 细胞计数与接种、`SC-11` 配液、`SC-34` 顶层与步骤正文 + **可视化组件浏览器** | ① 落盘顶层 `doc.blocks[]` + `step@1.blocks[]` 统一编辑态；<br>② 收口 `Wave 1` 涉及的旧孔板壳层渲染与 `aster_draft.go` Undo 断层；<br>③ 锁死 `AsterNous` 生产路由仅走 `pkg/host/astercore`。 | **完整通过 [`10-wave1-acceptance-contract.md`](./10-wave1-acceptance-contract.md) 全部 LLM-OFF 实测条目**，再开 Wave 2 |
+| **Wave 1**<br>（首发核心） | **细胞实验设计**<br>（传代铺板 / 给药前准备，对应 `E01, E02, E06`） | `SC-01` 孔板、`SC-07` 分组、`SC-14` 细胞计数与接种、`SC-11` 配液、`SC-34` 顶层与步骤正文 + **可视化组件浏览器** | ① 落盘 Markdown-first AsterML v2.1 顶层科学对象 + `#@` 步骤标题与步骤内模块（禁止恢复旧 `step@1` 创作路径）；<br>② 收口 `Wave 1` 涉及的旧孔板壳层渲染与 `aster_draft.go` Undo 断层；<br>③ 锁死 `AsterNous` 生产路由仅走 `pkg/host/astercore`。 | **完整通过 [`10-wave1-acceptance-contract.md`](./10-wave1-acceptance-contract.md) 全部 LLM-OFF 实测条目**，再开 Wave 2 |
 | **Wave 2** | **生化定量与药敏读板**<br>（BCA / ELISA / CCK-8，对应 `E07, E27, E29`） | `SC-13` 梯度稀释、`SC-24` 孔板热图、`SC-28` 数据表、`SC-25` 标曲反算、`SC-26` IC50/动力学看板 | ① 打通 `SC-01 ↔ SC-24` 同一 `plate@1` 对象身份；<br>② 淘汰 `mygo-run/internal/manuscript` 旧表格与标曲残余；<br>③ 落地 `ELOQ/LLOQ` 与 `<LOD` 细分原因模型。 | 用户可无 AI 完成稀释→读板导入→标曲/IC50 拟合与超量程诊断 |
 | **Wave 3** | **组织切片与荧光成像**<br>（双标 IF / IHC，对应 `E33, E35`） | `SC-04` 玻片架、`SC-09` 样本-指标矩阵、`SC-21` 比例区间时间线、`SC-32` 多条件图像对照 | ① 新建 `AsterCore/vizui/projection_timeline.go`；<br>② 落地对照组独立置底规范与 `Facet` 多通道对照排版。 | 用户可无 AI 完成玻片规划→抗体配液→时序执行→荧光图并排归档 |
 | **Wave 4** | **蛋白印迹与分子 PCR**<br>（WB 含裁膜 / RT-qPCR，对应 `E21, E22, E28`） | `SC-05` 电泳泳道、`SC-30` WB 裁膜规划、`SC-23` 热循环程序、`SC-12` Master Mix | ① 实现独立 `kDa`/`bp` Ladder 校准模型（与 `mm` 隔离）；<br>② 彻底替换旧壳多组分计算并验证拖动裁切线碰撞警报。 | 用户可无 AI 完成上样规划→安全裁膜/热循环→Master Mix 与实拍条带对齐 |
@@ -75,12 +75,19 @@
 
 ---
 
-## 三、通用验收门禁（每个 Wave 结束均须通过）
+## 三、通用验收门禁与双轨状态（Product Ready vs AI Ready）
 
-1. **G1 · LLM-OFF 真实工作流过关**：关闭所有 LLM Provider 与网络时，当前 Wave 全部组件均可从空白文档通过可视化组件浏览器插入、直接编辑、撤销重做、持久化恢复并冻结至 `Run` 记录真实数据。
-2. **G2 · 双端视觉与 Hygiene 门禁**：`python scripts/ci/check_ui_hygiene.py`（活跃包 0 违规）+ `Windows Gate` 导出桌面宽屏及 `402×874` 移动视口真实渲染截图核查（对照 `09` Visual Atlas 确认 8 态表现无折行/截断/边框堆叠）。
-3. **G3 · 科学防错与作用域实测**：验证“含异常草案仍可保存但被阻断进入正式计算”、“手动孔板不被自动重排覆盖”、“目标范围排除 Blank 孔”等红线用例均由 `go test ./...` 与人工实操双重通过。
-4. **G4 · AsterNous 语义调用合规**：仅在 LLM-OFF 全部可用后，验证至少 2 个不同模型仅提交高层精简语义 Schema（`component/format/groups` 等）即可驱动同源组件，模型参数出错时返回清晰诊断而不降回底层手画几何。
+从 Wave 3 起，研发采用**科学产品主线（Track A）**与**Scientific ACI 主线（Track B）**并行推进，每个科学组件独立维护两项完成状态（完整协作与隔离规范见 [`parallel-tracks-guide.md`](../../engineering/parallel-tracks-guide.md)）：
+
+- **Product Ready（G1–G3，Track A 负责）**：人类研究者无需 AI 即可独立完成全工作流创作、持久化、科学计算与 `Run` 执行回顾；
+- **AI Ready（G4，Track B + Integration Gate 负责）**：模型可通过 ACI 稳定发现、调用并观测同一科学组件，且不绕过人类编辑护栏。
+
+> 为避免 ACI 迭代阻塞科学产品功能，**G4 · AsterNous 语义调用合规**由 Wave 级阻塞门槛调整为 **Integration Gate 验收项**。
+
+1. **G1 · LLM-OFF 真实工作流过关（Product Ready）**：关闭所有 LLM Provider 与网络时，当前 Wave 全部组件均可从空白文档通过可视化组件浏览器插入、直接编辑、撤销重做、持久化恢复并冻结至 `Run` 记录真实数据。
+2. **G2 · 双端视觉与 Hygiene 门禁（Product Ready）**：`python scripts/ci/check_ui_hygiene.py`（活跃包 0 违规）+ 桌面宽屏及 `402×874` 移动视口真实渲染截图核查（对照 `09` Visual Atlas 确认 8 态表现无折行/截断/边框堆叠）。
+3. **G3 · 科学防错与作用域实测（Product Ready）**：验证“含异常草案仍可保存但被阻断进入正式计算”、“手动孔板不被自动重排覆盖”、“目标范围排除 Blank 孔”等红线用例均由 `go test ./...` 与人工实操双重通过。
+4. **G4 · AsterNous 语义调用与 ACI 合规（Integration Gate / AI Ready）**：在集成分支验证至少 2 个不同模型（含 Qwen 35B 候选模型与强参考模型）可通过高层科学 ACI 驱动共享组件（不回退为底层手画几何），且人类护栏（锁孔、样本身份、诊断校验）在 AI 路径下严格生效。
 
 ---
 
