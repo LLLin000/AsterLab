@@ -113,6 +113,23 @@ func (v *View) renderAllocationMatrix(tok theme.Tokens, data map[string]any, edi
 	if mod := findModuleByID(v.Doc, moduleID); mod != nil {
 		st.Density = ReadModuleDensityDirective(mod.Body)
 	}
+	st.SyncDiffNotice = ""
+	if v.Doc != nil {
+		flat, _ := flattenModules(v.Doc.Modules)
+		for _, m := range flat {
+			if m.Kind == "plate" && m.Plate != nil && coreasterdoc.IsSlideRackPlate(localPlateToCorePlate(m.Plate)) {
+				if m.Plate.Layers != nil && m.Plate.Layers["allocation_ref"]["1"] == moduleID {
+					if existingRack, ok := coreasterdoc.ParseSlideRackFromPlate(localPlateToCorePlate(m.Plate)); ok {
+						diff := coreasterdoc.DiffSlideRackAgainstAllocation(st.Model, existingRack, 1, "independent")
+						if diff.Changed {
+							st.SyncDiffNotice = diff.Summary
+						}
+					}
+					break
+				}
+			}
+		}
+	}
 	st.OnChange = func() {
 		serialized := coreasterdoc.SerializeAllocationMatrix(moduleID, st.Model.Title, st.Model)
 		patch := stripModuleMetaKeys(serialized)

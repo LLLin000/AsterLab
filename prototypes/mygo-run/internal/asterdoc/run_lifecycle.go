@@ -3500,6 +3500,7 @@ func PauseRun(run *ScientificRun, now time.Time) error {
 	if now.IsZero() {
 		now = time.Now()
 	}
+	pauseRunWave3TimerPhases(run, now)
 	ts := now
 	run.Status = RunStatusPaused
 	run.PausedAt = &ts
@@ -3521,6 +3522,7 @@ func ResumeRun(run *ScientificRun, now time.Time) error {
 	ts := now
 	run.Status = RunStatusRunning
 	run.ResumedAt = &ts
+	resumeRunWave3TimerPhases(run, now)
 	run.UpdatedAt = now
 	return nil
 }

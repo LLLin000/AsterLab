@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,9 @@ import (
 	"time"
 
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
+	corescimath "github.com/LLLin000/AsterCore/scimath"
+
+	"asterlab-mygo-prototype/internal/labio"
 )
 
 type testDiskBlobStore struct {
@@ -137,8 +141,37 @@ func TestWave3_Invariant1And2_MultiLevelUnitsAndNoPrimaryIsolation(t *testing.T)
 		t.Fatalf("round-trip counts got primary=%d secondary=%d, want 34 / 36", reCounts.TotalPrimaryRegions, reCounts.TotalSecondaryRegions)
 	}
 
-	// Shared staining region carrying 2 sections on 1 region still counts as 1 droplet/region (sections=2, region=1),
-	// and SC-32 tracks 6 FOVs per region distinctly without changing sample n=17.
+	// 2 sections per physical slide: strict separation of 6 levels
+	rackTwoPerSlide := coreasterdoc.GenerateSlideRackFromAllocation(alloc, 2, "independent")
+	counts2 := coreasterdoc.ComputeSlideRackCounts(rackTwoPerSlide)
+	if counts2.OriginalSampleCount != 17 || counts2.SectionCount != 36 || counts2.PhysicalSlideCount != 20 || counts2.StainingRegionCount != 36 || counts2.RackSlotCount != 20 {
+		t.Fatalf("2-sec/slide 6-level separation mismatch: %+v", counts2)
+	}
+	// Shared staining region carrying 2 sections on 1 region (sections > regions)
+	sharedRack := coreasterdoc.SlideRackModel{
+		Title:  "共享染区测试",
+		Panels: rack.Panels,
+		Regions: []coreasterdoc.StainingRegionSpec{
+			{SlotID: "1", SlideID: "Slide-Shared-01", RackSlot: "R1-01", RegionMode: "shared", SampleID: "S01,S02", GroupID: "Control", SectionIDs: []string{"S01-sec1", "S02-sec1"}, PanelIDs: []string{"COL1"}, Role: "sample"},
+			{SlotID: "2", SlideID: "Slide-Ctrl-COL1", RackSlot: "R1-02", RegionMode: "independent", SampleID: "Ctrl-COL1", GroupID: "g-ctrl-no-primary", SectionIDs: []string{"Ctrl-sec1"}, PanelIDs: []string{"COL1"}, Role: "negative_control", ControlKind: "no_primary"},
+		},
+	}
+	sc := coreasterdoc.ComputeSlideRackCounts(sharedRack)
+	if sc.SectionCount != 3 || sc.StainingRegionCount != 2 || sc.PhysicalSlideCount != 2 || sc.TotalPrimaryRegions != 1 || sc.TotalSecondaryRegions != 2 {
+		t.Fatalf("shared region hierarchy mismatch: %+v", sc)
+	}
+
+	// SC-09 -> SC-04 Diff preview when adding S18 to allocation matrix
+	allocPlus := buildHistology17SampleAllocation()
+	allocPlus.Samples = append(allocPlus.Samples, coreasterdoc.AllocationSampleRow{
+		SampleID: "S18", Group: "Model", Role: "sample", Assignments: map[string]bool{"assay_col1": true, "assay_ocn": true},
+	})
+	diff := coreasterdoc.DiffSlideRackAgainstAllocation(allocPlus, rack, 1, "independent")
+	if !diff.Changed || diff.AddedRegions != 2 || diff.PrimaryDelta != 2 || diff.SecondaryDelta != 2 {
+		t.Fatalf("DiffSlideRackAgainstAllocation got %+v, want Changed=true Added=2 PrimaryDelta=2 SecondaryDelta=2", diff)
+	}
+
+	// SC-32 tracks 6 FOVs per region distinctly without changing sample n=17.
 	imgModel := coreasterdoc.ImageCompareModel{
 		Title:      "6-FOV 采样检查",
 		Conditions: []string{"Control", "Model"},
@@ -234,6 +267,23 @@ inputs:
 
 `+"```asterlab"+`
 kind: calculator
+id: calc-primary-all
+schema: 1
+mode: ratio_dilution
+title: 全指标一抗工作液 (排除 No-1°)
+plate_ref: slide-rack-1
+inputs:
+  source_mode: bound
+  target_scope: exclude_negative_controls
+  ratio_denom: 200
+  volume_per_target_ul: 100
+  overage_pct: 10
+  stock_label: Primary Mix
+  diluent_label: Antibody Diluent
+`+"```"+`
+
+`+"```asterlab"+`
+kind: calculator
 id: calc-secondary-all
 schema: 1
 mode: ratio_dilution
@@ -247,6 +297,23 @@ inputs:
   overage_pct: 10
   stock_label: Alexa Fluor 二抗
   diluent_label: PBS-T
+`+"```"+`
+
+`+"```asterlab"+`
+kind: calculator
+id: calc-blocking-buffer
+schema: 1
+mode: ratio_dilution
+title: 血清封闭液 (含 No-1° 对照)
+plate_ref: slide-rack-1
+inputs:
+  source_mode: bound
+  target_scope: all_active_regions
+  ratio_denom: 10
+  volume_per_target_ul: 100
+  overage_pct: 10
+  stock_label: Normal Goat Serum
+  diluent_label: PBS
 `+"```"+`
 `,
 		corePlate.Format,
@@ -287,24 +354,39 @@ inputs:
 		t.Fatalf("Secondary target count = %d (wells=%d), want 36 (34 primary + 2 No-1° controls)", inSec.TargetCount, len(wellsSec))
 	}
 
-	// Also verify primary total across all panels = 34
+	assertVol := func(opID string, wantTargets int, wantTotal, wantStock, wantDiluent float64, run *ScientificRun) {
+		t.Helper()
+		var found *RunOperationRecord
+		for i := range run.Operations {
+			if run.Operations[i].OperationID == opID {
+				found = &run.Operations[i]
+				break
+			}
+		}
+		if found == nil || found.RatioDerived == nil {
+			t.Fatalf("missing ratio op %q", opID)
+		}
+		rd := found.RatioDerived
+		if rd.TargetWells != wantTargets || !rd.Valid {
+			t.Fatalf("%s TargetWells=%d Valid=%v, want %d", opID, rd.TargetWells, rd.Valid, wantTargets)
+		}
+		if math.Abs(rd.TotalVolumeUL-wantTotal) > 0.05 || math.Abs(rd.StockVolumeUL-wantStock) > 0.05 || math.Abs(rd.DiluentVolumeUL-wantDiluent) > 0.05 {
+			t.Fatalf("%s μL mismatch: total=%.2f stock=%.2f diluent=%.2f, want %.2f / %.2f / %.2f",
+				opID, rd.TotalVolumeUL, rd.StockVolumeUL, rd.DiluentVolumeUL, wantTotal, wantStock, wantDiluent)
+		}
+	}
+
 	run, err := StartScientificRun("histology.md", src, 1, time.Now())
 	if err != nil {
 		t.Fatalf("StartScientificRun failed: %v", err)
 	}
-	var secOp *RunOperationRecord
-	for i := range run.Operations {
-		if run.Operations[i].OperationID == "calc-secondary-all" {
-			secOp = &run.Operations[i]
-		}
-	}
-	if secOp == nil || secOp.RatioDerived == nil || secOp.RatioDerived.TargetWells != 36 {
-		t.Fatalf("Run secondary op target wells mismatch: %+v", secOp)
-	}
-	// 36 * 100 uL * 1.10 = 3960 uL
-	if secOp.PlannedVolumeUL < 3959.9 || secOp.PlannedVolumeUL > 3960.1 {
-		t.Fatalf("Secondary PlannedVolumeUL = %.2f, want 3960.00", secOp.PlannedVolumeUL)
-	}
+	// Exact uL verification across all 5 SC-11 operation scopes:
+	assertVol("calc-col1-primary", 17, 1870.00, 9.35, 1860.65, run)
+	assertVol("calc-ocn-primary", 17, 1870.00, 18.70, 1851.30, run)
+	assertVol("calc-primary-all", 34, 3740.00, 18.70, 3721.30, run)
+	assertVol("calc-secondary-all", 36, 3960.00, 7.92, 3952.08, run)
+	assertVol("calc-blocking-buffer", 36, 3960.00, 396.00, 3564.00, run)
+	_ = corescimath.RatioDilutionInput{}
 }
 
 func TestWave3_Invariant4And5_LargeBlobsLocksROIAndFourWayIsolation(t *testing.T) {
@@ -335,6 +417,7 @@ rounds: 1
 schedule_window: proportional_timeline
 phases:
   - {id: iv-1, name: 一抗 4C 过夜, lane: 主流程, action: wait, offset_min: 0, window_min_min: 600, window_max_min: 840, duration: {value: 720, unit: min}}
+  - {id: iv-2, name: 并行缓冲液配制, lane: 并行台面, action: hands_on, offset_min: 30, window_min_min: 15, window_max_min: 45, duration: {value: 30, unit: min}}
 ` + "```\n\n```asterlab\n" + `kind: attachment
 id: img-cmp-1
 schema: 1
@@ -426,9 +509,34 @@ files:
 		t.Fatalf("expected IMG-EXPOSURE-MISMATCH diagnostic, got %+v", diags)
 	}
 
-	// 3. Cross-day 12h + 14.5h overtime timer recovery
+	// 3. Parallel lanes + PauseRun vs physical incubation + Cross-day 12h + 14.5h overtime timer recovery
 	if err := StartRunTimerPhase(run1, "timer-overnight", "iv-1", now); err != nil {
-		t.Fatalf("StartRunTimerPhase failed: %v", err)
+		t.Fatalf("StartRunTimerPhase iv-1 failed: %v", err)
+	}
+	if err := StartRunTimerPhase(run1, "timer-overnight", "iv-2", now); err != nil {
+		t.Fatalf("StartRunTimerPhase iv-2 failed: %v", err)
+	}
+	// Pause Run for 45 min after 10 min: hands_on (iv-2) must pause at 600s, while physical incubation (iv-1) keeps running!
+	if err := PauseRun(run1, now.Add(10*time.Minute)); err != nil {
+		t.Fatalf("PauseRun failed: %v", err)
+	}
+	if err := ResumeRun(run1, now.Add(55*time.Minute)); err != nil {
+		t.Fatalf("ResumeRun failed: %v", err)
+	}
+	var tmPauseOp *RunOperationRecord
+	for i := range run1.Operations {
+		if run1.Operations[i].OperationID == "timer-overnight" {
+			tmPauseOp = &run1.Operations[i]
+		}
+	}
+	if tmPauseOp.Timer.Phases[0].Status != "running" {
+		t.Fatalf("physical wait incubation iv-1 must remain running across Run pause, got %s", tmPauseOp.Timer.Phases[0].Status)
+	}
+	if tmPauseOp.Timer.Phases[1].AccumulatedSec != 600 {
+		t.Fatalf("hands_on iv-2 must freeze at 600s during 45m Run pause, got %ds", tmPauseOp.Timer.Phases[1].AccumulatedSec)
+	}
+	if err := CompleteRunTimerPhase(run1, "timer-overnight", "iv-2", nil, "配液完成", now.Add(75*time.Minute)); err != nil {
+		t.Fatalf("CompleteRunTimerPhase iv-2 failed: %v", err)
 	}
 	after12h := now.Add(12 * time.Hour)
 	if err := RecoverRunTimerState(run1, "timer-overnight", after12h); err != nil {
@@ -438,17 +546,11 @@ files:
 	if err := CompleteRunTimerPhase(run1, "timer-overnight", "iv-1", nil, "次日晨取片", after14_5h); err != nil {
 		t.Fatalf("CompleteRunTimerPhase 14.5h failed: %v", err)
 	}
-	var tmOp *RunOperationRecord
-	for i := range run1.Operations {
-		if run1.Operations[i].OperationID == "timer-overnight" {
-			tmOp = &run1.Operations[i]
-		}
-	}
-	if tmOp.Timer.OvertimeSec != 1800 {
-		t.Fatalf("Timer OvertimeSec = %d, want 1800 (30 min past 840 min max window)", tmOp.Timer.OvertimeSec)
+	if tmPauseOp.Timer.OvertimeSec != 1800 {
+		t.Fatalf("Timer OvertimeSec = %d, want 1800 (30 min past 840 min max window)", tmPauseOp.Timer.OvertimeSec)
 	}
 
-	// 4. Four-way isolation: editing Design or starting Run #2 leaves Run #1 completely frozen
+	// 4. Four-way isolation + missing/tampered external blob SHA-256 verification
 	editedSrc := strings.Replace(src, "S01, group: Control", "S01-Edited, group: Control", 1)
 	run2, err := StartScientificRun("if_test.md", editedSrc, 2, after14_5h.Add(time.Hour))
 	if err != nil {
@@ -463,6 +565,96 @@ files:
 	}
 	if !strings.Contains(run1.FrozenDesignSource, "S01, group: Control") {
 		t.Fatalf("Run #1 FrozenDesignSource mutated!")
+	}
+	// Run #2 capturing a different slot/hash never mutates Run #1's frozen image provenance
+	if err := CaptureRunImageSlot(run2, "img-cmp-1", "slot-1", "run2_new.png", []byte("run2-bytes"), store, 1024, 1024, 0.25, 50, 120, "20x", true, after14_5h); err != nil {
+		t.Fatalf("CaptureRunImageSlot run2 failed: %v", err)
+	}
+	if imgOp.ImageCapture.Model.Slots[0].SHA256 != origSHA {
+		t.Fatalf("Run #2 mutated Run #1 image SHA256!")
+	}
+	// Corrupt 1 byte of stored blob on disk -> ReadAndVerifyExternalAttachment MUST fail SHA-256
+	blobAbs := filepath.Join(store.root, filepath.FromSlash(strings.TrimPrefix(imgOp.ImageCapture.Model.Slots[0].AssetPath, "./")))
+	origFileBytes, _ := os.ReadFile(blobAbs)
+	origFileBytes[0] ^= 0xFF
+	_ = os.WriteFile(blobAbs, origFileBytes, 0o644)
+	if _, err := store.ReadAndVerifyExternalAttachment(ExternalAttachmentRef{AssetPath: imgOp.ImageCapture.Model.Slots[0].AssetPath, SHA256: origSHA}); err == nil {
+		t.Fatalf("expected ReadAndVerifyExternalAttachment to reject 1-byte tampered blob")
+	}
+	// Deleting blob on disk -> explicit missing attachment error
+	_ = os.Remove(blobAbs)
+	if _, err := store.ReadAndVerifyExternalAttachment(ExternalAttachmentRef{AssetPath: imgOp.ImageCapture.Model.Slots[0].AssetPath, SHA256: origSHA}); err == nil {
+		t.Fatalf("expected ReadAndVerifyExternalAttachment to error on deleted blob file")
+	}
+}
+
+func TestWave3_Wave2LargeReadoutExternalBlobReuse(t *testing.T) {
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	src := `---
+title: Wave 2 大文件读数外置验证
+---
+
+` + "```asterlab\n" + `kind: group_table
+id: grp-1
+schema: 1
+rows:
+  - {id: g-ctrl, name: Control, role: control, independent_n: 3, technical_repeats: 1}
+` + "```\n\n```asterlab\n" + `kind: plate
+id: plate-1
+schema: 1
+format: 96
+groups:
+  g-ctrl: [A1, A2, A3]
+samples:
+  A1: S1
+  A2: S2
+  A3: S3
+` + "```\n\n```asterlab\n" + `kind: data_table
+id: dt-1
+schema: 1
+title: 酶标仪读数
+container_ref: plate-1
+columns:
+  - {key: well, label: 孔位, value_kind: text}
+  - {key: OD450, label: OD450, value_kind: number}
+rows: []
+` + "```\n"
+	run, err := StartScientificRun("w2_large_csv.md", src, 1, now)
+	if err != nil {
+		t.Fatalf("StartScientificRun: %v", err)
+	}
+	// Build a valid > 2 MiB CSV readout by padding extra instrument metadata comment/trailing columns cleanly
+	var csvB strings.Builder
+	csvB.WriteString("Well,OD450,RawTraceMeta\n")
+	pad := strings.Repeat("X", 800000)
+	csvB.WriteString("A1,0.812," + pad + "\n")
+	csvB.WriteString("A2,0.798," + pad + "\n")
+	csvB.WriteString("A3,0.805," + pad + "\n")
+	rawCSV := []byte(csvB.String())
+	if len(rawCSV) <= 2<<20 {
+		t.Fatalf("expected > 2 MiB CSV, got %d bytes", len(rawCSV))
+	}
+
+	store := &testDiskBlobStore{root: t.TempDir()}
+	if err := ImportRunPlateReadoutWithStore(run, "dt-1", "plate-1", "large_plate_raw.csv", rawCSV, labio.PlateImportOptions{}, store, now); err != nil {
+		t.Fatalf("ImportRunPlateReadoutWithStore: %v", err)
+	}
+	var dtOp *RunOperationRecord
+	for i := range run.Operations {
+		if run.Operations[i].OperationID == "dt-1" {
+			dtOp = &run.Operations[i]
+		}
+	}
+	if dtOp == nil || dtOp.Readout == nil {
+		t.Fatalf("missing dt-1 readout")
+	}
+	if dtOp.Readout.RawSourceBase64 != "" || !strings.HasPrefix(dtOp.Readout.RawSourceAssetPath, "./assets/blobs/") {
+		t.Fatalf("expected > 2 MiB Wave 2 readout stored externally without inline base64, got base64len=%d assetPath=%q",
+			len(dtOp.Readout.RawSourceBase64), dtOp.Readout.RawSourceAssetPath)
+	}
+	recovered, err := RecoverRunReadoutSourceBytesWithStore(dtOp.Readout, store)
+	if err != nil || len(recovered) != len(rawCSV) {
+		t.Fatalf("RecoverRunReadoutSourceBytesWithStore failed: len=%d want=%d err=%v", len(recovered), len(rawCSV), err)
 	}
 }
 

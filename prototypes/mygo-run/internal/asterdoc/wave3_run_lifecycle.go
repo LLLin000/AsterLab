@@ -28,6 +28,7 @@ type RunTimerPhaseRecord struct {
 	OvertimeMin    float64  `json:"overtimeMin,omitempty"`
 	WindowStatus   string   `json:"windowStatus,omitempty"` // "within_window" | "under_min" | "overtime"
 	Note           string   `json:"note,omitempty"`
+	PausedByRun    bool     `json:"pausedByRun,omitempty"`
 }
 
 // RunSampleIdentityRecord locks sample identity inside one Run so confirmed sample identities
@@ -721,6 +722,61 @@ func AmendRunSampleIdentity(run *ScientificRun, opID, sampleID, newGroup, newRol
 	run.Revision++
 	run.UpdatedAt = now
 	return nil
+}
+
+func pauseRunWave3TimerPhases(run *ScientificRun, now time.Time) {
+	if run == nil {
+		return
+	}
+	now = normalizeRunNow(now)
+	for i := range run.Operations {
+		op := &run.Operations[i]
+		if op.Timer == nil || len(op.Timer.Phases) == 0 {
+			continue
+		}
+		changed := false
+		for j := range op.Timer.Phases {
+			ph := &op.Timer.Phases[j]
+			if ph.Status != "running" {
+				continue
+			}
+			// Physical biochemical incubation ("wait") continues on physical wall-clock
+			// even when the software Run is paused; only hands-on phases pause with the Run.
+			if strings.EqualFold(strings.TrimSpace(ph.ActionKind), "wait") {
+				continue
+			}
+			ph.AccumulatedSec = coreasterdoc.RecoverLiveElapsedSec(ph.Status, ph.StartedAt, ph.AccumulatedSec, now)
+			ph.StartedAt = ""
+			ph.Status = "paused"
+			ph.PausedByRun = true
+			changed = true
+		}
+		if changed {
+			syncAggregateTimerFromPhases(run, op, now)
+		}
+	}
+}
+
+func resumeRunWave3TimerPhases(run *ScientificRun, now time.Time) {
+	if run == nil {
+		return
+	}
+	now = normalizeRunNow(now)
+	for i := range run.Operations {
+		op := &run.Operations[i]
+		if op.Timer == nil || len(op.Timer.Phases) == 0 {
+			continue
+		}
+		for j := range op.Timer.Phases {
+			ph := &op.Timer.Phases[j]
+			if ph.PausedByRun && ph.Status == "paused" {
+				ph.Status = "running"
+				ph.StartedAt = now.UTC().Format(time.RFC3339)
+				ph.PausedByRun = false
+			}
+		}
+		syncAggregateTimerFromPhases(run, op, now)
+	}
 }
 
 func countCapturedImageSlots(m coreasterdoc.ImageCompareModel) int {
