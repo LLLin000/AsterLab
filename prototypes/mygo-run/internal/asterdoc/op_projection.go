@@ -438,8 +438,13 @@ func projectWave5RunOperation(op RunOperationRecord) RunOperationProjection {
 			proj.TotalUnits = totalEv
 			proj.RecordedUnits = ev.DoneCount
 			proj.TargetBadge = fmt.Sprintf("%d/%d 日程事件", ev.DoneCount, totalEv)
-			proj.PlannedSummary = fmt.Sprintf("锚点 %s · 跨度 D%d–D%d (%d 项)", w5.Schedule.Anchor, ev.MinDay, ev.MaxDay, totalEv)
-			proj.ResolvedSummary = fmt.Sprintf("已完成 %d/%d 项 (联动顺延 %d 项)", ev.DoneCount, totalEv, ev.ShiftedCount)
+			plannedCal := w5.PlannedSchedule
+			if plannedCal == nil {
+				plannedCal = w5.Schedule
+			}
+			pev := coreasterdoc.EvaluateScheduleCalendar(*plannedCal)
+			proj.PlannedSummary = fmt.Sprintf("冻结计划 锚点 %s · 跨度 D%d–D%d (%d 项)", plannedCal.Anchor, pev.MinDay, pev.MaxDay, len(plannedCal.Events))
+			proj.ResolvedSummary = fmt.Sprintf("执行日程 D%d–D%d · 已完成 %d/%d 项 (联动顺延 %d 项)", ev.MinDay, ev.MaxDay, ev.DoneCount, totalEv, ev.ShiftedCount)
 			if len(w5.Schedule.ShiftLog) > 0 {
 				proj.DeviationSummary = strings.Join(w5.Schedule.ShiftLog, "；")
 			}
@@ -448,7 +453,7 @@ func projectWave5RunOperation(op RunOperationRecord) RunOperationProjection {
 	case Wave5GroupCompare:
 		if w5.GroupCompare != nil {
 			ev := coreasterdoc.EvaluateGroupCompare(*w5.GroupCompare)
-			blindLabel := "盲态保护中"
+			blindLabel := "盲态显示遮罩中"
 			rec := 0
 			if !w5.GroupCompare.Blinded {
 				blindLabel = "已审计解盲"
@@ -458,9 +463,16 @@ func projectWave5RunOperation(op RunOperationRecord) RunOperationProjection {
 			proj.TotalUnits = 1
 			proj.RecordedUnits = rec
 			proj.TargetBadge = fmt.Sprintf("%d/1 统计对照", rec)
-			proj.PlannedSummary = fmt.Sprintf("%s · %s (对照 %s)", w5.GroupCompare.CompareMode, w5.GroupCompare.TestKind, w5.GroupCompare.ControlGroup)
+			scale := firstNonEmpty(w5.GroupCompare.TestScale, "delta_ct")
+			proj.PlannedSummary = fmt.Sprintf("%s · %s (检验尺度 %s · 对照 %s)", w5.GroupCompare.CompareMode, w5.GroupCompare.TestKind, scale, w5.GroupCompare.ControlGroup)
 			if ev.Comparison != nil {
-				proj.ResolvedSummary = fmt.Sprintf("%s · n=%d · %s=%.2f p=%.4f (%s)", blindLabel, ev.Comparison.TotalBiologicalUnits, ev.Comparison.StatisticName, ev.Comparison.Statistic, ev.Comparison.PValue, ev.Comparison.TestLabel)
+				if !ev.Comparison.Estimable {
+					proj.ResolvedSummary = fmt.Sprintf("%s · n=%d · 不可估计 (%s)", blindLabel, ev.Comparison.TotalBiologicalUnits, ev.Comparison.InestimableReason)
+				} else {
+					proj.ResolvedSummary = fmt.Sprintf("%s · n=%d · %s=%.2f p=%.4f (%s)", blindLabel, ev.Comparison.TotalBiologicalUnits, ev.Comparison.StatisticName, ev.Comparison.Statistic, ev.Comparison.PValue, ev.Comparison.TestLabel)
+				}
+			} else if ev.Error != "" {
+				proj.ResolvedSummary = fmt.Sprintf("%s · %s", blindLabel, ev.Error)
 			} else {
 				proj.ResolvedSummary = blindLabel
 			}

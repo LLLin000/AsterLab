@@ -27,10 +27,13 @@ func buildWave5TestAsterML(t *testing.T, blocks ...map[string]any) string {
 	return sb.String()
 }
 
-func TestWave5PreflightBlocks_DAGCycleAndVolumeConservation(t *testing.T) {
+func TestWave5PreflightBlocks_DAGCycleVolumeConservationAndDanglingRefs(t *testing.T) {
 	// 1. DAG cycle must hard-block StartScientificRun
 	dag := coreasterdoc.DefaultWorkflowDAGModel()
 	dag.Nodes[0].ParentIDs = []string{"n-join"}
+	for i := range dag.Nodes {
+		dag.Nodes[i].TransferRef = ""
+	}
 	srcCycle := buildWave5TestAsterML(t, dag.ToBlockMap("subflow-cycle"))
 	if _, err := StartScientificRun("w5_cycle.asterml", srcCycle, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "环路") {
 		t.Fatalf("expected DAG cycle hard-block error, got %v", err)
@@ -38,99 +41,164 @@ func TestWave5PreflightBlocks_DAGCycleAndVolumeConservation(t *testing.T) {
 
 	// 2. 1->N aliquot volume overflow must hard-block StartScientificRun
 	aliq := coreasterdoc.DefaultAliquotTransferModel()
+	aliq.SourceRef = ""
 	aliq.Rows[0].AliquotVolUL = 110 // 3*110 + 15 = 345 > 300 uL stock
 	srcOverflow := buildWave5TestAsterML(t, aliq.ToBlockMap("table-overflow"))
 	if _, err := StartScientificRun("w5_overflow.asterml", srcOverflow, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "体积守恒硬阻断") {
 		t.Fatalf("expected aliquot volume conservation hard-block error, got %v", err)
 	}
+
+	// 3. Dangling source_ref or transfer_ref must fail preflight
+	dangling := coreasterdoc.DefaultAliquotTransferModel()
+	dangling.SourceRef = "nonexistent-module-id"
+	srcDangle := buildWave5TestAsterML(t, dangling.ToBlockMap("table-dangle"))
+	if _, err := StartScientificRun("w5_dangle.asterml", srcDangle, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "不存在的上游模块") {
+		t.Fatalf("expected dangling source_ref error, got %v", err)
+	}
 }
 
-func TestWave5ConvergedRunLifecycle_QCGateAbortScheduleShiftUnblindAndProjection(t *testing.T) {
-	doc := &Document{}
-	b1 := DefaultWave5Preset(doc, "s1", "factorial_matrix")
-	b2 := DefaultWave5Preset(doc, "s1", "workflow_dag")
-	b3 := DefaultWave5Preset(doc, "s1", "aliquot_transfer")
-	b4 := DefaultWave5Preset(doc, "s1", "qc_gate")
-	b5 := DefaultWave5Preset(doc, "s1", "schedule_calendar")
-	b6 := DefaultWave5Preset(doc, "s1", "group_compare")
-
-	src := buildWave5TestAsterML(t, b1, b2, b3, b4, b5, b6)
+func TestWave5NegativeCompletionGatesAndGuards(t *testing.T) {
+	blocks := ExampleWave5LinkedWorkflowBlocks("s1")
+	src := buildWave5TestAsterML(t, blocks...)
 	t0 := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
-	run, err := StartScientificRun("w5_full.asterml", src, 1, t0)
+	run, err := StartScientificRun("w5_gates.asterml", src, 1, t0)
 	if err != nil {
 		t.Fatalf("StartScientificRun: %v", err)
 	}
-	if len(run.Operations) != 6 {
-		t.Fatalf("expected 6 Wave 5 operations, got %d", len(run.Operations))
-	}
-
-	// 1. Factorial confirmation & projection (no 0 孔)
+	// Indices in ExampleWave5LinkedWorkflowBlocks:
+	// 0: s1-factorial, 1: s1-aliquot, 2: s1-dag, 3: s1-qcgate, 4: s1-schedule, 5: s1-compare
 	opFac := run.Operations[0].OperationID
-	if err := ConfirmRunFactorialCell(run, opFac, "cell-1", t0.Add(time.Minute)); err != nil {
-		t.Fatalf("ConfirmRunFactorialCell: %v", err)
-	}
-
-	// 2. DAG topological progression guard (cannot jump to join before branches)
-	opDAG := run.Operations[1].OperationID
-	if err := ToggleRunDAGNode(run, opDAG, "n-join", t0.Add(2*time.Minute)); err == nil {
-		t.Fatalf("expected error completing join node before branch parents")
-	}
-	if err := ToggleRunDAGNode(run, opDAG, "n-split", t0.Add(2*time.Minute)); err != nil {
-		t.Fatalf("ToggleRunDAGNode(n-split): %v", err)
-	}
-
-	// 3. Aliquot 1->N confirm
-	opAliq := run.Operations[2].OperationID
-	if err := ConfirmRunAliquotRow(run, opAliq, "tx-1", 255, t0.Add(3*time.Minute)); err != nil {
-		t.Fatalf("ConfirmRunAliquotRow: %v", err)
-	}
-
-	// 4. QC Gate abort propagation & recovery
+	opAliq := run.Operations[1].OperationID
+	opDAG := run.Operations[2].OperationID
 	opQC := run.Operations[3].OperationID
-	if err := RecordRunQCGateOutcome(run, opQC, "qc-rna-purity", "fail", "RIN=5.2", t0.Add(4*time.Minute)); err != nil {
+	opCal := run.Operations[4].OperationID
+	opGC := run.Operations[5].OperationID
+
+	// 1. Unknown CellID must fail
+	if err := ConfirmRunFactorialCell(run, opFac, "cell-999", t0.Add(time.Minute)); err == nil || !strings.Contains(err.Error(), "不存在") {
+		t.Fatalf("expected error for unknown CellID, got %v", err)
+	}
+
+	// 2. Partially executed ops CANNOT be marked completed via CompleteRunOperationWithConfirm (even with note)
+	_ = ConfirmRunFactorialCell(run, opFac, "cell-1", t0.Add(time.Minute))
+	if err := CompleteRunOperationWithConfirm(run, opFac, ActualConfirmedAsPlanned, nil, "强行确认", t0.Add(2*time.Minute)); err == nil || !strings.Contains(err.Error(), "尚未确认") {
+		t.Fatalf("expected partial factorial completion rejection, got %v", err)
+	}
+	_ = ToggleRunDAGNode(run, opDAG, "n-split", t0.Add(2*time.Minute))
+	if err := CompleteRunOperationWithConfirm(run, opDAG, ActualConfirmedAsPlanned, nil, "强行确认", t0.Add(3*time.Minute)); err == nil || !strings.Contains(err.Error(), "DAG 尚未完成") {
+		t.Fatalf("expected partial DAG completion rejection, got %v", err)
+	}
+	_ = ConfirmRunAliquotRow(run, opAliq, "tx-1", 255, t0.Add(3*time.Minute))
+	if err := CompleteRunOperationWithConfirm(run, opAliq, ActualConfirmedAsPlanned, nil, "强行确认", t0.Add(4*time.Minute)); err == nil || !strings.Contains(err.Error(), "分装尚未完成") {
+		t.Fatalf("expected partial aliquot completion rejection, got %v", err)
+	}
+	if err := CompleteRunOperationWithConfirm(run, opQC, ActualConfirmedAsPlanned, nil, "强行确认", t0.Add(4*time.Minute)); err == nil || !strings.Contains(err.Error(), "pending") {
+		t.Fatalf("expected undecided QC gate completion rejection, got %v", err)
+	}
+	_ = MarkRunScheduleEventDone(run, opCal, "ev-d0", t0.Add(4*time.Minute))
+	if err := CompleteRunOperationWithConfirm(run, opCal, ActualConfirmedAsPlanned, nil, "强行确认", t0.Add(5*time.Minute)); err == nil || !strings.Contains(err.Error(), "跨天日程尚未完成") {
+		t.Fatalf("expected partial schedule completion rejection, got %v", err)
+	}
+
+	// 3. Actual drawn volume > StockVolUL must be rejected even if planned was valid
+	if err := ConfirmRunAliquotRow(run, opAliq, "tx-2", 350, t0.Add(5*time.Minute)); err == nil || !strings.Contains(err.Error(), "实际抽取体积") {
+		t.Fatalf("expected actualDrawnUL=350 rejection, got %v", err)
+	}
+
+	// 4. DAG parent rollback must be rejected when downstream child is already done
+	if err := ToggleRunDAGNode(run, opDAG, "n-branch-wb", t0.Add(6*time.Minute)); err != nil {
+		t.Fatalf("ToggleRunDAGNode(n-branch-wb): %v", err)
+	}
+	if err := ToggleRunDAGNode(run, opDAG, "n-split", t0.Add(6*time.Minute)); err == nil || !strings.Contains(err.Error(), "下游子节点") {
+		t.Fatalf("expected DAG parent undo protection error, got %v", err)
+	}
+
+	// 5. QC Gate explicit dependency isolation: qc-rna-purity fail blocks s1-compare (opGC), NOT s1-schedule (opCal)!
+	if err := RecordRunQCGateOutcome(run, opQC, "qc-rna-purity", "fail", "RIN=5.1", t0.Add(7*time.Minute)); err != nil {
 		t.Fatalf("RecordRunQCGateOutcome(fail): %v", err)
 	}
-	if !run.Operations[3].Wave5.AbortTriggered || run.Operations[4].Status != RunOpBlocked || run.Operations[5].Status != RunOpBlocked {
-		t.Fatalf("expected downstream RunOpBlocked after abort_on_fail gate failed; op4=%s op5=%s", run.Operations[4].Status, run.Operations[5].Status)
+	if run.Operations[4].Status == RunOpBlocked {
+		t.Fatalf("unrelated operation s1-schedule must NOT be blocked by array order")
 	}
-	// Resolve gate after re-extraction -> downstream unblocks
-	if err := RecordRunQCGateOutcome(run, opQC, "qc-rna-purity", "pass", "重提 RIN=8.4 通过", t0.Add(5*time.Minute)); err != nil {
-		t.Fatalf("RecordRunQCGateOutcome(pass): %v", err)
+	if run.Operations[5].Status != RunOpBlocked {
+		t.Fatalf("explicitly dependent s1-compare must be blocked, got %s", run.Operations[5].Status)
 	}
-	if run.Operations[3].Wave5.AbortTriggered || run.Operations[4].Status != RunOpPending {
-		t.Fatalf("expected downstream unblock after QC gate resolved pass; op4=%s", run.Operations[4].Status)
+	// Blocked operation must reject direct mutations via ensureWave5MutableOp
+	if err := UnblindRunGroupCompare(run, opGC, "Dr.Lin", "attempt while blocked", t0.Add(8*time.Minute)); err == nil || !strings.Contains(err.Error(), "阻塞") {
+		t.Fatalf("expected blocked operation mutation rejection, got %v", err)
 	}
-
-	// 5. Schedule +1d cascade shift + deviation record
-	opCal := run.Operations[4].OperationID
-	shifted, err := ShiftRunScheduleEvent(run, opCal, "ev-d3", 1, "实验员日程调整 +1d", t0.Add(6*time.Minute))
-	if err != nil || len(shifted) != 3 {
-		t.Fatalf("ShiftRunScheduleEvent(+1): err=%v shifted=%v", err, shifted)
+	// Recover QC gate -> unblocks s1-compare
+	if err := RecordRunQCGateOutcome(run, opQC, "qc-rna-purity", "pass", "RIN=8.4 通过", t0.Add(9*time.Minute)); err != nil {
+		t.Fatal(err)
 	}
-	if run.Operations[4].Wave5.Schedule.Events[3].DayOffset != 15 {
-		t.Fatalf("expected endpoint shifted D14->D15, got D%d", run.Operations[4].Wave5.Schedule.Events[3].DayOffset)
+	if run.Operations[5].Status != RunOpPending {
+		t.Fatalf("expected s1-compare unblocked after QC recovery, got %s", run.Operations[5].Status)
 	}
 
-	// 6. Group compare audited unblinding
-	opGC := run.Operations[5].OperationID
-	if err := UnblindRunGroupCompare(run, opGC, "Dr.Lin", "主指标已完成核查", t0.Add(7*time.Minute)); err != nil {
-		t.Fatalf("UnblindRunGroupCompare: %v", err)
+	// 6. Complete all internal execution items across all 6 ops & prove Completed op rejects direct mutation
+	for _, cid := range []string{"cell-2", "cell-3", "cell-4"} {
+		if err := ConfirmRunFactorialCell(run, opFac, cid, t0.Add(10*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := CompleteRunOperationWithConfirm(run, opFac, ActualConfirmedAsPlanned, nil, "4/4 条件格全部确认", t0.Add(11*time.Minute)); err != nil {
+		t.Fatalf("complete factorial: %v", err)
+	}
+	if err := ConfirmRunFactorialCell(run, opFac, "cell-1", t0.Add(12*time.Minute)); err == nil || !strings.Contains(err.Error(), "已完成") {
+		t.Fatalf("expected completed operation direct mutation rejection, got %v", err)
 	}
 
-	// Verify converged ProjectRunOperation + BuildRunReviewSummary never emit "0 孔"
+	if err := ConfirmRunAliquotRow(run, opAliq, "tx-2", 255, t0.Add(12*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := CompleteRunOperationWithConfirm(run, opAliq, ActualConfirmedAsPlanned, nil, "2/2 分装完成", t0.Add(13*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ToggleRunDAGNode(run, opDAG, "n-branch-qpcr", t0.Add(14*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ToggleRunDAGNode(run, opDAG, "n-join", t0.Add(15*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := CompleteRunOperationWithConfirm(run, opDAG, ActualConfirmedAsPlanned, nil, "4/4 节点完成", t0.Add(16*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordRunQCGateOutcome(run, opQC, "qc-ponceau-transfer", "pass", "转膜均一", t0.Add(17*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := CompleteRunOperationWithConfirm(run, opQC, ActualConfirmedAsPlanned, nil, "2/2 QC 放行", t0.Add(18*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	for _, eid := range []string{"ev-d3", "ev-d7", "ev-d14"} {
+		if err := MarkRunScheduleEventDone(run, opCal, eid, t0.Add(19*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := ShiftRunScheduleEvent(run, opCal, "ev-d7", 1, "档期微调", t0.Add(20*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := CompleteRunOperationWithConfirm(run, opCal, ActualConfirmedAsPlanned, nil, "4/4 日程完成", t0.Add(21*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := UnblindRunGroupCompare(run, opGC, "Dr.Lin", "完成终期核查解盲", t0.Add(22*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := CompleteRunOperationWithConfirm(run, opGC, ActualConfirmedAsPlanned, nil, "ΔCt 统计分析确认", t0.Add(23*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := CompleteRun(run, t0.Add(24*time.Minute)); err != nil {
+		t.Fatalf("CompleteRun: %v", err)
+	}
+
+	// Verify frozen Schedule Planned vs adjusted Resolved & ΔCt SciPy p-value (0.0003)
 	rev := BuildRunReviewSummary(run, src)
-	for _, comp := range rev.Operations {
-		if strings.Contains(comp.TargetBadge, "0 孔") {
-			t.Fatalf("Wave 5 Review op %s leaked 0 孔 badge: %q", comp.OperationID, comp.TargetBadge)
-		}
-		if comp.PlannedSummary == "—" || comp.ResolvedSummary == "—" {
-			t.Fatalf("Wave 5 op %s missing Planned/Resolved projection: %+v", comp.OperationID, comp)
-		}
+	calComp := rev.Operations[4]
+	if !strings.Contains(calComp.PlannedSummary, "D0–D14") || !strings.Contains(calComp.ResolvedSummary, "D0–D15") {
+		t.Fatalf("expected frozen D0–D14 vs shifted D0–D15, got planned=%q resolved=%q", calComp.PlannedSummary, calComp.ResolvedSummary)
 	}
-	if rev.Operations[4].DeviationSummary == "" || !strings.Contains(rev.Operations[5].DeviationSummary, "解盲审计") {
-		t.Fatalf("expected DeviationSummary on shifted schedule and unblinded compare, got cal=%q gc=%q", rev.Operations[4].DeviationSummary, rev.Operations[5].DeviationSummary)
+	gcComp := rev.Operations[5]
+	if !strings.Contains(gcComp.ResolvedSummary, "p=0.0003") || !strings.Contains(gcComp.PlannedSummary, "delta_ct") {
+		t.Fatalf("expected delta_ct Welch p=0.0003 in Review, got planned=%q resolved=%q", gcComp.PlannedSummary, gcComp.ResolvedSummary)
 	}
-
-	// Verify pseudo-replication & direct ANOVA/Welch via analysis.CompareGroups
 	_ = fmt.Sprintf("verified %v", analysis.Raw)
 }

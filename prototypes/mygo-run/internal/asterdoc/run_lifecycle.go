@@ -344,8 +344,9 @@ type RunOperationRecord struct {
 	PlannedVolumeUL    float64                           `json:"plannedVolumeUL,omitempty"`
 	ActualVolumeUL     *float64                          `json:"actualVolumeUL,omitempty"`
 	ActualNote         string                            `json:"actualNote,omitempty"`
-	Status             RunOperationStatus                `json:"status"`
-	BlockReason        string                            `json:"blockReason,omitempty"`
+	Status              RunOperationStatus                `json:"status"`
+	BlockReason         string                            `json:"blockReason,omitempty"`
+	BlockingGateReasons map[string]string                 `json:"blockingGateReasons,omitempty"`
 	CellCount          *RunCellCountRecord               `json:"cellCount,omitempty"`
 	SeedingDerived     *RunSeedingDerived                `json:"seedingDerived,omitempty"`
 	RatioDerived       *RunRatioDerived                  `json:"ratioDerived,omitempty"`
@@ -506,7 +507,15 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 		}
 	}
 	isExecutableModule := func(mod Module) bool {
-		if mod.Kind == "calculator" || mod.Kind == "timer" || mod.Kind == "data_table" {
+		if mod.Kind == "calculator" || mod.Kind == "timer" {
+			return true
+		}
+		if mod.Kind == "data_table" {
+			if coreasterdoc.IsFactorialMatrixModule(mod.Data) {
+				if fac, ok := coreasterdoc.ParseFactorialMatrix(mod.Data); ok && fac.DesignOnly {
+					return false
+				}
+			}
 			return true
 		}
 		if mod.Kind == "subflow" && coreasterdoc.IsWorkflowDAGSubflow(mod.Data) {
@@ -1644,6 +1653,11 @@ func CompleteRunOperationWithConfirm(run *ScientificRun, opID string, confirmMod
 	}
 	if hasUncheckedRequired && strings.TrimSpace(note) == "" {
 		return fmt.Errorf("存在未核对的必需检查项，请勾选或填写偏离/跳过原因后再完成")
+	}
+	if op.Wave5 != nil {
+		if err := ValidateWave5OpCompletion(op); err != nil {
+			return err
+		}
 	}
 	if actualVolUL != nil {
 		v := *actualVolUL
@@ -3595,6 +3609,11 @@ func CompleteRun(run *ScientificRun, now time.Time) error {
 	for _, op := range run.Operations {
 		switch op.Status {
 		case RunOpCompleted:
+			if op.Wave5 != nil {
+				if err := ValidateWave5OpCompletion(&op); err != nil {
+					return fmt.Errorf("操作 %q 尚未满足内部科学完成门禁：%w", firstNonEmpty(op.Title, op.OperationID), err)
+				}
+			}
 			completed++
 		case RunOpBlocked, RunOpPending:
 			incomplete = append(incomplete, firstNonEmpty(op.Title, op.OperationID))

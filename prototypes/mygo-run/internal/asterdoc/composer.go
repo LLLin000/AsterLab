@@ -725,30 +725,112 @@ func DefaultWave4Preset(doc *Document, stepID, preset string) map[string]any {
 	return defaultStarterBlock(doc, stepID, "prose")
 }
 
-// DefaultWave5Preset constructs a spec-valid AsterML v2 starter block for Wave 5 complex/longitudinal components.
+// DefaultWave5Preset constructs a spec-valid blank/linked AsterML v2 starter block for Wave 5 components.
+// Component Browser insertions never fabricate Ct measurements, confounded BlockIDs, or dangling hardcoded IDs.
 func DefaultWave5Preset(doc *Document, stepID, preset string) map[string]any {
 	prefix := firstNonEmpty(strings.TrimSpace(stepID), "w5")
+	findFirstModuleID := func(match func(Module) bool) string {
+		if doc == nil {
+			return ""
+		}
+		flat, _ := flattenModules(doc.Modules)
+		for _, m := range flat {
+			if match(m) && m.ID != "" {
+				return m.ID
+			}
+		}
+		return ""
+	}
+
 	switch strings.ToLower(strings.TrimSpace(preset)) {
 	case "factorial_matrix":
 		id := nextUniqueBlockID(doc, prefix+"-factorial")
-		return coreasterdoc.DefaultFactorialMatrixModel().ToBlockMap(id)
+		m := coreasterdoc.BlankFactorialMatrixModel()
+		m.ID = id
+		return m.ToBlockMap(id)
 	case "workflow_dag":
 		id := nextUniqueBlockID(doc, prefix+"-dag")
-		return coreasterdoc.DefaultWorkflowDAGModel().ToBlockMap(id)
+		aliqID := findFirstModuleID(func(mod Module) bool { return mod.Kind == "data_table" && coreasterdoc.IsAliquotTransferModule(mod.Data) })
+		m := coreasterdoc.BlankWorkflowDAGModel(aliqID)
+		m.ID = id
+		return m.ToBlockMap(id)
 	case "aliquot_transfer":
 		id := nextUniqueBlockID(doc, prefix+"-aliquot")
-		return coreasterdoc.DefaultAliquotTransferModel().ToBlockMap(id)
+		facID := findFirstModuleID(func(mod Module) bool { return mod.Kind == "data_table" && coreasterdoc.IsFactorialMatrixModule(mod.Data) })
+		m := coreasterdoc.BlankAliquotTransferModel(facID)
+		m.ID = id
+		return m.ToBlockMap(id)
 	case "qc_gate":
 		id := nextUniqueBlockID(doc, prefix+"-qcgate")
-		return coreasterdoc.DefaultQCGateModel().ToBlockMap(id)
+		cmpID := findFirstModuleID(func(mod Module) bool { return mod.Kind == "data_table" && coreasterdoc.IsGroupCompareModule(mod.Data) })
+		deps := map[string][]string{}
+		if cmpID != "" {
+			deps["qc-rna-purity"] = []string{cmpID}
+		}
+		m := coreasterdoc.BlankQCGateModel(deps)
+		m.ID = id
+		return m.ToBlockMap(id)
 	case "schedule_calendar":
 		id := nextUniqueBlockID(doc, prefix+"-schedule")
-		return coreasterdoc.DefaultScheduleCalendarModel().ToBlockMap(id)
+		m := coreasterdoc.BlankScheduleCalendarModel()
+		m.ID = id
+		return m.ToBlockMap(id)
 	case "group_compare":
 		id := nextUniqueBlockID(doc, prefix+"-compare")
-		return coreasterdoc.DefaultGroupCompareModel().ToBlockMap(id)
+		facID := findFirstModuleID(func(mod Module) bool { return mod.Kind == "data_table" && coreasterdoc.IsFactorialMatrixModule(mod.Data) })
+		m := coreasterdoc.BlankGroupCompareModel(facID)
+		m.ID = id
+		return m.ToBlockMap(id)
 	}
 	return defaultStarterBlock(doc, stepID, "prose")
+}
+
+// ExampleWave5LinkedWorkflowBlocks builds an explicitly linked Wave 5 workflow fixture with matching
+// module IDs, shared ParentSampleID identities (S01..S06), and explicit QC DependentOperationIDs.
+func ExampleWave5LinkedWorkflowBlocks(prefix string) []map[string]any {
+	p := firstNonEmpty(strings.TrimSpace(prefix), "w5")
+	facID := p + "-factorial"
+	aliqID := p + "-aliquot"
+	dagID := p + "-dag"
+	qcID := p + "-qcgate"
+	calID := p + "-schedule"
+	cmpID := p + "-compare"
+
+	fac := coreasterdoc.DefaultFactorialMatrixModel()
+	fac.ID = facID
+	// 2x2 factorial where Treatment (Vehicle vs DrugX) shares balanced n=3 units
+	aliq := coreasterdoc.DefaultAliquotTransferModel()
+	aliq.ID = aliqID
+	aliq.SourceRef = facID
+
+	dag := coreasterdoc.DefaultWorkflowDAGModel()
+	dag.ID = dagID
+	for i := range dag.Nodes {
+		if dag.Nodes[i].TransferRef != "" {
+			dag.Nodes[i].TransferRef = aliqID
+		}
+	}
+
+	qc := coreasterdoc.BlankQCGateModel(map[string][]string{
+		"qc-rna-purity": {cmpID},
+	})
+	qc.ID = qcID
+
+	cal := coreasterdoc.BlankScheduleCalendarModel()
+	cal.ID = calID
+
+	cmp := coreasterdoc.DefaultGroupCompareModel()
+	cmp.ID = cmpID
+	cmp.SourceRef = facID
+
+	return []map[string]any{
+		fac.ToBlockMap(facID),
+		aliq.ToBlockMap(aliqID),
+		dag.ToBlockMap(dagID),
+		qc.ToBlockMap(qcID),
+		cal.ToBlockMap(calID),
+		cmp.ToBlockMap(cmpID),
+	}
 }
 
 func renderLiveStepComposer(v *View, step *Module) {
