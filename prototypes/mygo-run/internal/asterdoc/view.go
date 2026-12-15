@@ -245,6 +245,12 @@ type View struct {
 	vizWBMembraneStates          map[string]*cachedWBMembraneState
 	vizThermocyclerStates        map[string]*cachedThermocyclerState
 	vizWave4MasterMixStates      map[string]*cachedWave4MasterMixState
+	vizFactorialStates           map[string]*cachedFactorialState
+	vizWorkflowDAGStates         map[string]*cachedWorkflowDAGState
+	vizAliquotStates             map[string]*cachedAliquotTransferState
+	vizQCGateStates              map[string]*cachedQCGateState
+	vizScheduleCalendarStates    map[string]*cachedScheduleCalendarState
+	vizGroupCompareStates        map[string]*cachedGroupCompareState
 	componentBrowserInsertOffset int
 	footnoteNoteH                map[string]float32
 	footnoteCollapsed            map[string]bool
@@ -1456,6 +1462,18 @@ func (v *View) renderUnifiedLiveDocument() {
 							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "timer", Preset: "thermocycler"}, "", insertAt)
 						case "group_mastermix":
 							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "calculator", Preset: "group_mastermix"}, "", insertAt)
+						case "factorial_matrix":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "data_table", Preset: "factorial_matrix"}, "", insertAt)
+						case "workflow_dag":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "subflow", Preset: "workflow_dag"}, "", insertAt)
+						case "aliquot_transfer":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "data_table", Preset: "aliquot_transfer"}, "", insertAt)
+						case "qc_gate":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "checklist", Preset: "qc_gate"}, "", insertAt)
+						case "schedule_calendar":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "timer", Preset: "schedule_calendar"}, "", insertAt)
+						case "group_compare":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "data_table", Preset: "group_compare"}, "", insertAt)
 						case "data_table":
 							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "data_table"}, "", insertAt)
 						case "seeding", "ratio_dilution", "serial_dilution", "standard_curve", "dose_response":

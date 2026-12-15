@@ -363,6 +363,7 @@ type RunOperationRecord struct {
 	WBMembrane         *RunWBMembraneRecord              `json:"wbMembrane,omitempty"`
 	Thermocycler       *RunThermocyclerRecord            `json:"thermocycler,omitempty"`
 	MasterMix          *RunMasterMixRecord               `json:"masterMix,omitempty"`
+	Wave5              *RunWave5Record                   `json:"wave5,omitempty"`
 	ActualConfirmation RunActualConfirmation             `json:"actualConfirmation,omitempty"`
 	ActualInputs       map[string]any                    `json:"actualInputs,omitempty"`
 	SkipReason         string                            `json:"skipReason,omitempty"`
@@ -463,6 +464,9 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 	if preErr := validateWave4RunPreflight(frozenDoc); preErr != nil {
 		return nil, preErr
 	}
+	if preErr := validateWave5RunPreflight(frozenDoc); preErr != nil {
+		return nil, preErr
+	}
 	snapSHA := SourceSHA256Hex(designSource)
 	runSalt := SourceSHA256Hex(fmt.Sprintf("%s|%s|%d|%d", filepathToSlashTrim(designRelPath), snapSHA, runNumber, now.UnixNano()))
 	shortSalt := runSalt
@@ -505,6 +509,12 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 		if mod.Kind == "calculator" || mod.Kind == "timer" || mod.Kind == "data_table" {
 			return true
 		}
+		if mod.Kind == "subflow" && coreasterdoc.IsWorkflowDAGSubflow(mod.Data) {
+			return true
+		}
+		if mod.Kind == "checklist" && coreasterdoc.IsQCGateChecklist(mod.Data) {
+			return true
+		}
 		if mod.Kind == "attachment" && (coreasterdoc.IsImageCompareAttachment(mod.Data) || coreasterdoc.IsWBMembraneAttachment(mod.Data)) {
 			return true
 		}
@@ -526,7 +536,7 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 				}
 			}
 			for _, mid := range sn.OwnedModuleIDs {
-				if cm, ok := modulesByID[mid]; ok && cm.Kind == "checklist" {
+				if cm, ok := modulesByID[mid]; ok && cm.Kind == "checklist" && !coreasterdoc.IsQCGateChecklist(cm.Data) {
 					checks = append(checks, checklistModuleItems(cm, mid)...)
 				}
 			}
@@ -587,7 +597,7 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 	{
 		var extra []RunChecklistItem
 		for _, m := range flat {
-			if m.Kind == "checklist" {
+			if m.Kind == "checklist" && !coreasterdoc.IsQCGateChecklist(m.Data) {
 				extra = append(extra, checklistModuleItems(m, m.ID)...)
 			}
 		}
@@ -910,15 +920,33 @@ func buildRunOpForModule(
 		if coreasterdoc.IsThermocyclerTimer(m.Data) {
 			return buildWave4ThermocyclerOp(m)
 		}
+		if coreasterdoc.IsScheduleCalendarTimer(m.Data) {
+			return buildWave5ScheduleOp(m)
+		}
 		if coreasterdoc.IsProportionalTimelineTimer(m.Data) {
 			return buildWave3TimerOp(m, now)
 		}
 		return buildRunTimerOp(m)
 	}
+	if m.Kind == "subflow" && coreasterdoc.IsWorkflowDAGSubflow(m.Data) {
+		return buildWave5WorkflowDAGOp(m)
+	}
+	if m.Kind == "checklist" && coreasterdoc.IsQCGateChecklist(m.Data) {
+		return buildWave5QCGateOp(m)
+	}
 	if m.Kind == "plate" && m.Plate != nil && coreasterdoc.IsGelLanesPlate(localPlateToCorePlate(m.Plate)) {
 		return buildWave4GelLanesOp(m)
 	}
 	if m.Kind == "data_table" {
+		if coreasterdoc.IsFactorialMatrixModule(m.Data) {
+			return buildWave5FactorialOp(m)
+		}
+		if coreasterdoc.IsAliquotTransferModule(m.Data) {
+			return buildWave5AliquotOp(m)
+		}
+		if coreasterdoc.IsGroupCompareModule(m.Data) {
+			return buildWave5GroupCompareOp(m)
+		}
 		op := buildRunDataTableOp(m)
 		populateAllocationAuditOnOp(m, &op, now)
 		return op

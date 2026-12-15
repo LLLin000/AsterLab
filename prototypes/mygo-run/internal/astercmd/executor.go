@@ -544,6 +544,11 @@ func executeSingleOp(source, cmdID string, args map[string]any, plateFormat, exc
 			(kind == "attachment" && preset == "wb_membrane_cut") ||
 			(kind == "timer" && preset == "thermocycler") {
 			blk = asterdoc.DefaultWave4Preset(doc, firstNonEmptyStr(stepID, kind), preset)
+		} else if (kind == "data_table" && (preset == "factorial_matrix" || preset == "aliquot_transfer" || preset == "group_compare")) ||
+			(kind == "subflow" && preset == "workflow_dag") ||
+			(kind == "checklist" && preset == "qc_gate") ||
+			(kind == "timer" && preset == "schedule_calendar") {
+			blk = asterdoc.DefaultWave5Preset(doc, firstNonEmptyStr(stepID, kind), preset)
 		} else if kind == "calculator" && preset != "" {
 			blk = asterdoc.DefaultCalculatorPreset(doc, firstNonEmptyStr(stepID, kind), preset)
 			blk["id"] = asterdoc.EnsureUniqueBlockID(doc, firstNonEmptyStr(stepID, kind)+"-calc")

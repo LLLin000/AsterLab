@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 )
 
 // RunOperationProjection is the converged Run & Review observation contract shared across
@@ -24,6 +26,9 @@ type RunOperationProjection struct {
 
 // ProjectRunOperation produces unified progress badges and 3-layer Planned/Resolved/Actual/Deviation summaries.
 func ProjectRunOperation(op RunOperationRecord) RunOperationProjection {
+	if op.Wave5 != nil {
+		return projectWave5RunOperation(op)
+	}
 	wellN := len(op.ResolvedWells)
 	if op.SourceMode == "manual" {
 		wellN = op.ManualTargetCount
@@ -361,4 +366,110 @@ func formatSignedSec(delta int) string {
 		return fmt.Sprintf("%s%d 分钟", sign, m)
 	}
 	return fmt.Sprintf("%s%d 分 %d 秒", sign, m, s)
+}
+
+func projectWave5RunOperation(op RunOperationRecord) RunOperationProjection {
+	w5 := op.Wave5
+	proj := RunOperationProjection{
+		PlannedSummary:  "—",
+		ResolvedSummary: "—",
+		ActualSummary:   runOpActualSummary(op),
+	}
+	if w5 == nil {
+		return proj
+	}
+	switch w5.SubKind {
+	case Wave5Factorial:
+		if w5.Factorial != nil {
+			sum := coreasterdoc.EvaluateFactorialMatrix(*w5.Factorial)
+			conf := len(w5.ConfirmedCells)
+			proj.UnitLabel = "条件格"
+			proj.TotalUnits = sum.CellCount
+			proj.RecordedUnits = conf
+			proj.TargetBadge = fmt.Sprintf("%d/%d 条件格", conf, sum.CellCount)
+			proj.PlannedSummary = fmt.Sprintf("%d 因素 × %d 条件格 · 独立生物学 n=%d (复孔 %d)", sum.FactorCount, sum.CellCount, sum.TotalBiologicalUnits, sum.TotalTechnicalWells)
+			proj.ResolvedSummary = fmt.Sprintf("已确认执行 %d/%d 条件格 (Seed %d)", conf, sum.CellCount, w5.Factorial.Seed)
+			proj.ActualSummary = formatWave4CompletionActual(op.Status, proj.ResolvedSummary, conf > 0)
+		}
+	case Wave5WorkflowDAG:
+		if w5.WorkflowDAG != nil {
+			ev := coreasterdoc.EvaluateWorkflowDAG(*w5.WorkflowDAG)
+			total := len(w5.WorkflowDAG.Nodes)
+			proj.UnitLabel = "节点"
+			proj.TotalUnits = total
+			proj.RecordedUnits = ev.DoneCount
+			proj.TargetBadge = fmt.Sprintf("%d/%d 节点", ev.DoneCount, total)
+			proj.PlannedSummary = fmt.Sprintf("%d 并行分支 · 关键路径 %.0f min", ev.BranchCount, ev.CriticalPathMin)
+			proj.ResolvedSummary = fmt.Sprintf("已推进 %d/%d DAG 节点 (拓扑无环)", ev.DoneCount, total)
+			proj.ActualSummary = formatWave4CompletionActual(op.Status, proj.ResolvedSummary, ev.DoneCount > 0)
+		}
+	case Wave5AliquotTransfer:
+		if w5.Aliquot != nil {
+			ev := coreasterdoc.EvaluateAliquotTransfer(*w5.Aliquot)
+			totalRows := len(w5.Aliquot.Rows)
+			proj.UnitLabel = "分装管"
+			proj.TotalUnits = ev.TotalAliquots
+			proj.RecordedUnits = ev.ConfirmedRows
+			proj.TargetBadge = fmt.Sprintf("%d/%d 组 · %d 分装管", ev.ConfirmedRows, totalRows, ev.TotalAliquots)
+			proj.PlannedSummary = fmt.Sprintf("%d 来源 → %d 分装管 · 净分装 %.0f + 死体积 %.0f µL (总余 %.0f µL)", totalRows, ev.TotalAliquots, ev.TotalDispensedUL, ev.TotalDeadUL, ev.TotalRemainingUL)
+			proj.ResolvedSummary = fmt.Sprintf("已完成分装 %d/%d 组（体积守恒通过）", ev.ConfirmedRows, totalRows)
+			proj.ActualSummary = formatWave4CompletionActual(op.Status, proj.ResolvedSummary, ev.ConfirmedRows > 0)
+		}
+	case Wave5QCGate:
+		if w5.QCGate != nil {
+			ev := coreasterdoc.EvaluateQCGates(*w5.QCGate)
+			decided := ev.PassedCount + ev.FailedCount
+			proj.UnitLabel = "QC 门控"
+			proj.TotalUnits = ev.TotalGates
+			proj.RecordedUnits = decided
+			proj.TargetBadge = fmt.Sprintf("%d/%d QC 门控", decided, ev.TotalGates)
+			proj.PlannedSummary = fmt.Sprintf("%d 项 If/Else 质控门控", ev.TotalGates)
+			proj.ResolvedSummary = fmt.Sprintf("通过 %d · 未通过 %d · 待判 %d", ev.PassedCount, ev.FailedCount, ev.PendingCount)
+			if ev.HasAbortTriggered {
+				proj.DeviationSummary = "触发止损终止：" + ev.AbortedSummary
+			}
+			proj.ActualSummary = formatWave4CompletionActual(op.Status, proj.ResolvedSummary, decided > 0)
+		}
+	case Wave5ScheduleCalendar:
+		if w5.Schedule != nil {
+			ev := coreasterdoc.EvaluateScheduleCalendar(*w5.Schedule)
+			totalEv := len(w5.Schedule.Events)
+			proj.UnitLabel = "日程事件"
+			proj.TotalUnits = totalEv
+			proj.RecordedUnits = ev.DoneCount
+			proj.TargetBadge = fmt.Sprintf("%d/%d 日程事件", ev.DoneCount, totalEv)
+			proj.PlannedSummary = fmt.Sprintf("锚点 %s · 跨度 D%d–D%d (%d 项)", w5.Schedule.Anchor, ev.MinDay, ev.MaxDay, totalEv)
+			proj.ResolvedSummary = fmt.Sprintf("已完成 %d/%d 项 (联动顺延 %d 项)", ev.DoneCount, totalEv, ev.ShiftedCount)
+			if len(w5.Schedule.ShiftLog) > 0 {
+				proj.DeviationSummary = strings.Join(w5.Schedule.ShiftLog, "；")
+			}
+			proj.ActualSummary = formatWave4CompletionActual(op.Status, proj.ResolvedSummary, ev.DoneCount > 0 || ev.ShiftedCount > 0)
+		}
+	case Wave5GroupCompare:
+		if w5.GroupCompare != nil {
+			ev := coreasterdoc.EvaluateGroupCompare(*w5.GroupCompare)
+			blindLabel := "盲态保护中"
+			rec := 0
+			if !w5.GroupCompare.Blinded {
+				blindLabel = "已审计解盲"
+				rec = 1
+			}
+			proj.UnitLabel = "统计对照"
+			proj.TotalUnits = 1
+			proj.RecordedUnits = rec
+			proj.TargetBadge = fmt.Sprintf("%d/1 统计对照", rec)
+			proj.PlannedSummary = fmt.Sprintf("%s · %s (对照 %s)", w5.GroupCompare.CompareMode, w5.GroupCompare.TestKind, w5.GroupCompare.ControlGroup)
+			if ev.Comparison != nil {
+				proj.ResolvedSummary = fmt.Sprintf("%s · n=%d · %s=%.2f p=%.4f (%s)", blindLabel, ev.Comparison.TotalBiologicalUnits, ev.Comparison.StatisticName, ev.Comparison.Statistic, ev.Comparison.PValue, ev.Comparison.TestLabel)
+			} else {
+				proj.ResolvedSummary = blindLabel
+			}
+			if len(w5.GroupCompare.UnblindAudit) > 0 {
+				last := w5.GroupCompare.UnblindAudit[len(w5.GroupCompare.UnblindAudit)-1]
+				proj.DeviationSummary = fmt.Sprintf("解盲审计：%s (%s)", last.Reason, last.Operator)
+			}
+			proj.ActualSummary = formatWave4CompletionActual(op.Status, proj.ResolvedSummary, !w5.GroupCompare.Blinded || len(w5.GroupCompare.Rows) > 0)
+		}
+	}
+	return proj
 }

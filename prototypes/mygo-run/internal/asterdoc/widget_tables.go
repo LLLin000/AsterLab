@@ -2327,6 +2327,18 @@ func (v *View) renderDataTable(data map[string]any) {
 		v.renderAllocationMatrix(tok, data, editableDesign)
 		return
 	}
+	if coreasterdoc.IsFactorialMatrixModule(data) {
+		v.renderFactorialMatrix(tok, data, editableDesign)
+		return
+	}
+	if coreasterdoc.IsAliquotTransferModule(data) {
+		v.renderAliquotTransfer(tok, data, editableDesign)
+		return
+	}
+	if coreasterdoc.IsGroupCompareModule(data) {
+		v.renderGroupCompare(tok, data, editableDesign)
+		return
+	}
 	if v.UnifiedLive {
 		v.renderUnifiedDataTable(tok, dark, data, editableDesign)
 		return

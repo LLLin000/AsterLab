@@ -51,6 +51,11 @@ func (v *View) renderChecklist(data map[string]any) {
 	editableDesign := v.Mode == ModeDesign && !v.ReadOnly && v.Can(PermDocumentEdit)
 	interactiveRun := v.Mode == ModeRun && !v.ReadOnly
 
+	if coreasterdoc.IsQCGateChecklist(data) {
+		v.renderQCGate(tok, data, editableDesign)
+		return
+	}
+
 	if v.UnifiedLive {
 		interactiveLive := !v.ReadOnly && (v.Mode == ModeDesign || v.Mode == ModeProtocol || v.Mode == ModeRun)
 		hasRequired := false
@@ -2029,6 +2034,10 @@ func (v *View) renderTimer(data map[string]any) {
 		v.renderThermocycler(tok, data, editableDesign)
 		return
 	}
+	if coreasterdoc.IsScheduleCalendarTimer(data) {
+		v.renderScheduleCalendar(tok, data, editableDesign)
+		return
+	}
 	if v.UnifiedLive {
 		v.renderUnifiedTimer(tok, moduleID, title, mode, data, editableDesign)
 		return
@@ -3509,6 +3518,11 @@ func (v *View) renderSubflow(data map[string]any) {
 	collapsedDefault, _ := data["collapsed"].(bool)
 	openPtr := v.ensureWidgetBoolInit("sf:"+moduleID, !collapsedDefault)
 	editableDesign := v.Mode == ModeDesign && !v.ReadOnly && v.Can(PermDocumentEdit)
+
+	if coreasterdoc.IsWorkflowDAGSubflow(data) {
+		v.renderWorkflowDAG(tok, data, editableDesign)
+		return
+	}
 
 	openSig := boolSignalFromPtr(v, "sf:"+moduleID, openPtr)
 	moduleCardFrame(v, lucide.GitBranch(), title, fmt.Sprintf("%d 项", len(items)), nil, func() {

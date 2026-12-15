@@ -613,7 +613,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 			})
 		}
 
-		if activeOp.Kind == "timer" && activeOp.Timer != nil {
+		if activeOp.Kind == "timer" && activeOp.Timer != nil && activeOp.Wave5 == nil {
 			a.renderWave3RunTimerTimeline(relPath, run, activeOp)
 			baseKey := run.RunID + ":" + activeOp.OperationID
 			defaultMin := ""
@@ -674,7 +674,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 			})
 		}
 
-		if activeOp.Kind == "data_table" {
+		if activeOp.Kind == "data_table" && activeOp.Wave5 == nil {
 			a.renderWave3RunAllocationAudit(relPath, run, activeOp)
 			baseKey := run.RunID + ":" + activeOp.OperationID
 			rowsSig := a.runInputSig("readout-rows:"+baseKey, "")
@@ -832,6 +832,11 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 		}
 		if activeOp.MasterMix != nil {
 			a.renderWave4RunMasterMixPanel(relPath, run, activeOp)
+		}
+
+		// 3b4. Wave 5 Complex / Longitudinal Panels
+		if activeOp.Wave5 != nil {
+			a.renderWave5RunPanel(relPath, run, activeOp)
 		}
 
 		// 3c. Linked Container Plate Highlight & Run-local Outlier Controls

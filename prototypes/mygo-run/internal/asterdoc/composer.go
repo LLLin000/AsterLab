@@ -725,6 +725,32 @@ func DefaultWave4Preset(doc *Document, stepID, preset string) map[string]any {
 	return defaultStarterBlock(doc, stepID, "prose")
 }
 
+// DefaultWave5Preset constructs a spec-valid AsterML v2 starter block for Wave 5 complex/longitudinal components.
+func DefaultWave5Preset(doc *Document, stepID, preset string) map[string]any {
+	prefix := firstNonEmpty(strings.TrimSpace(stepID), "w5")
+	switch strings.ToLower(strings.TrimSpace(preset)) {
+	case "factorial_matrix":
+		id := nextUniqueBlockID(doc, prefix+"-factorial")
+		return coreasterdoc.DefaultFactorialMatrixModel().ToBlockMap(id)
+	case "workflow_dag":
+		id := nextUniqueBlockID(doc, prefix+"-dag")
+		return coreasterdoc.DefaultWorkflowDAGModel().ToBlockMap(id)
+	case "aliquot_transfer":
+		id := nextUniqueBlockID(doc, prefix+"-aliquot")
+		return coreasterdoc.DefaultAliquotTransferModel().ToBlockMap(id)
+	case "qc_gate":
+		id := nextUniqueBlockID(doc, prefix+"-qcgate")
+		return coreasterdoc.DefaultQCGateModel().ToBlockMap(id)
+	case "schedule_calendar":
+		id := nextUniqueBlockID(doc, prefix+"-schedule")
+		return coreasterdoc.DefaultScheduleCalendarModel().ToBlockMap(id)
+	case "group_compare":
+		id := nextUniqueBlockID(doc, prefix+"-compare")
+		return coreasterdoc.DefaultGroupCompareModel().ToBlockMap(id)
+	}
+	return defaultStarterBlock(doc, stepID, "prose")
+}
+
 func renderLiveStepComposer(v *View, step *Module) {
 	c := ui.Current()
 	tok := theme.GetTokens(c.Theme())
