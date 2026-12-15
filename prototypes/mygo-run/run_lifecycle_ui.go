@@ -41,6 +41,7 @@ func renderRunCCK8SummaryPills(tok theme.Tokens, sum *asterdoc.RunCCK8Summary) {
 		blankBadge = "已扣背景"
 		blankTone = components.BadgeNeutral
 	}
+	isWellOnly := strings.EqualFold(strings.TrimSpace(sum.AggregationLevel), "well_only_qc")
 	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 		components.Badge("CCK-8 分组汇总", components.BadgeNeutral)
 		components.Badge(blankBadge, blankTone)
@@ -50,14 +51,23 @@ func renderRunCCK8SummaryPills(tok theme.Tokens, sum *asterdoc.RunCCK8Summary) {
 				prefix = "对照组 "
 			}
 			unitN := g.UnitN
-			if unitN == 0 && g.N > 0 {
+			if !isWellOnly && unitN == 0 && g.N > 0 {
 				unitN = g.N
 			}
 			wellN := g.WellN
 			if wellN == 0 && g.N > 0 {
 				wellN = g.N
 			}
-			components.Badge(fmt.Sprintf("%s%s 独立单位 n=%d (有效孔 %d) · 均值 %.4f ± SD %.4f · 活力 %.1f%%", prefix, g.Group, unitN, wellN, g.Mean, g.SD, g.RelativeActivity*100), components.BadgeNeutral)
+			sdEst := g.SDEstimable || (isWellOnly && wellN >= 2) || (!isWellOnly && unitN >= 2)
+			sdTxt := "SD —"
+			if sdEst {
+				sdTxt = fmt.Sprintf("SD %.4f", g.SD)
+			}
+			if isWellOnly {
+				components.Badge(fmt.Sprintf("%s%s 孔级 QC (有效孔 %d) · 均值 %.4f · %s · 活力 %.1f%%", prefix, g.Group, wellN, g.Mean, sdTxt, g.RelativeActivity*100), components.BadgeNeutral)
+			} else {
+				components.Badge(fmt.Sprintf("%s%s 独立单位 n=%d (有效孔 %d) · 均值 %.4f ± %s · 活力 %.1f%%", prefix, g.Group, unitN, wellN, g.Mean, sdTxt, g.RelativeActivity*100), components.BadgeNeutral)
+			}
 		}
 	})
 }
@@ -66,6 +76,8 @@ func renderRunStdCurveResultPanel(tok theme.Tokens, sc *asterdoc.RunStdCurveResu
 	if sc == nil {
 		return
 	}
+	unit := firstNonEmptyRun(sc.ConcUnit, "µg/mL")
+	accepted := sc.HasAcceptedRange || (sc.CalibrationMax == 0 && (sc.LLOQ > 0 || sc.ULOQ > 0))
 	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			components.Badge("BCA 标准曲线 · "+strings.ToUpper(sc.Model), components.BadgeNeutral)
@@ -73,7 +85,18 @@ func renderRunStdCurveResultPanel(tok theme.Tokens, sc *asterdoc.RunStdCurveResu
 				components.Badge("拟合未收敛："+firstNonEmptyRun(sc.ErrorMsg, "检查标准点"), components.BadgeWarning)
 			} else {
 				components.Badge(fmt.Sprintf("R² = %.4f", sc.R2), components.BadgeSuccess)
-				components.Badge(fmt.Sprintf("定量范围 %.1f–%.1f %s", sc.LLOQ, sc.ULOQ, firstNonEmptyRun(sc.ConcUnit, "µg/mL")), components.BadgeNeutral)
+				if sc.CalibrationMax > 0 {
+					components.Badge(fmt.Sprintf("校准覆盖 %.1f–%.1f %s", sc.CalibrationMin, sc.CalibrationMax, unit), components.BadgeNeutral)
+				}
+				if accepted {
+					lo, hi := sc.AcceptedMin, sc.AcceptedMax
+					if lo == 0 && hi == 0 {
+						lo, hi = sc.LLOQ, sc.ULOQ
+					}
+					components.Badge(fmt.Sprintf("校准接受范围 %.1f–%.1f %s", lo, hi, unit), components.BadgeNeutral)
+				} else {
+					components.Badge("无合格校准接受范围", components.BadgeWarning)
+				}
 			}
 			components.Badge(fmt.Sprintf("有效标准点 %d", sc.StandardPointN), components.BadgeNeutral)
 			if sc.ExcludedStdN > 0 {
@@ -81,13 +104,33 @@ func renderRunStdCurveResultPanel(tok theme.Tokens, sc *asterdoc.RunStdCurveResu
 			}
 		})
 		for _, u := range sc.Unknowns {
+			if len(u.Dilutions) > 1 {
+				rollupTxt := "无量程内稀释度"
+				if u.UndilutedConc != nil {
+					sdTxt := ""
+					if u.UndilutedSD != nil {
+						sdTxt = fmt.Sprintf(" ± %.2f", *u.UndilutedSD)
+					}
+					rollupTxt = fmt.Sprintf("原液汇总 %.2f%s %s（%d/%d 稀释度在量程内）", *u.UndilutedConc, sdTxt, unit, u.InRangeDilutionN, len(u.Dilutions))
+				}
+				var dilParts []string
+				for _, d := range u.Dilutions {
+					if d.UndilutedConc != nil && d.DilutedConc != nil {
+						dilParts = append(dilParts, fmt.Sprintf("%g×(%s):实测%.2f→原液%.2f[%s]", d.DilutionFactor, firstNonEmptyRun(d.Well, "—"), *d.DilutedConc, *d.UndilutedConc, d.RangeFlag))
+					} else {
+						dilParts = append(dilParts, fmt.Sprintf("%g×(%s):%s", d.DilutionFactor, firstNonEmptyRun(d.Well, "—"), firstNonEmptyRun(d.RangeFlag, "missing")))
+					}
+				}
+				ui.Textf("未知样本 %s（%d 孔）· %s · 状态 %s · 明细：%s", u.SampleID, u.WellCount, rollupTxt, firstNonEmptyRun(u.RangeFlag, "ok"), strings.Join(dilParts, "; ")).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.Text))
+				continue
+			}
 			concTxt := "—"
 			if u.UndilutedConc != nil {
 				dilTxt := ""
 				if u.DilutedConc != nil {
 					dilTxt = fmt.Sprintf("实测 %.2f -> ", *u.DilutedConc)
 				}
-				concTxt = fmt.Sprintf("%s稀释 %g× 原液 %.2f %s", dilTxt, u.DilutionFactor, *u.UndilutedConc, firstNonEmptyRun(sc.ConcUnit, "µg/mL"))
+				concTxt = fmt.Sprintf("%s稀释 %g× 原液 %.2f %s", dilTxt, u.DilutionFactor, *u.UndilutedConc, unit)
 			}
 			ui.Textf("未知样本 %s（孔 %s · %d 孔）· %s · 状态 %s", u.SampleID, firstNonEmptyRun(u.Well, "—"), u.WellCount, concTxt, firstNonEmptyRun(u.RangeFlag, "ok")).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.Text))
 		}

@@ -1903,7 +1903,8 @@ func (v *View) renderWave2StandardCurveCalculator(tok theme.Tokens, moduleID, ti
 	if fit.Converged && model != coreanalysis.StandardCurve4PL {
 		eqText = fmt.Sprintf("y = %s·x + %s", formatNumber(round4(fit.Slope)), formatNumber(round4(fit.Intercept)))
 	}
-	st := &vizui.StandardCurveBlockState{Title: title, Metric: textValue(inMap, "metric"), Unit: textValue(inMap, "x_unit"), Model: canonModel, Converged: fit.Converged, ConvergenceErr: fit.ErrorMsg, R2: fit.R2, RMSE: fit.RMSE, LLOQ: fit.LLOQ, ULOQ: fit.ULOQ, EquationText: eqText, Points: specs, Unknowns: unkSpecs, ReadOnly: v.ReadOnly}
+	hasAccepted := fit.HasAcceptedRange
+	st := &vizui.StandardCurveBlockState{Title: title, Metric: textValue(inMap, "metric"), Unit: textValue(inMap, "x_unit"), Model: canonModel, Converged: fit.Converged, ConvergenceErr: fit.ErrorMsg, R2: fit.R2, RMSE: fit.RMSE, CalibrationMin: fit.CalibrationMin, CalibrationMax: fit.CalibrationMax, HasAcceptedRange: &hasAccepted, LLOQ: fit.LLOQ, ULOQ: fit.ULOQ, EquationText: eqText, Points: specs, Unknowns: unkSpecs, ReadOnly: v.ReadOnly}
 	st.OnModelChange = func(m string) {
 		nextInputs := cloneStringAnyMap(inMap)
 		nextInputs["model"] = string(normalizeStdModel(m))

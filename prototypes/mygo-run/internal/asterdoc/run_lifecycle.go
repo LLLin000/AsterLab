@@ -138,6 +138,8 @@ type RunExperimentalUnitStat struct {
 	Mean           float64   `json:"mean"`
 	SD             float64   `json:"sd"`
 	CV             float64   `json:"cv"`
+	SDEstimable    bool      `json:"sdEstimable"`
+	CVEstimable    bool      `json:"cvEstimable"`
 	Values         []float64 `json:"values,omitempty"`
 }
 
@@ -153,8 +155,10 @@ type RunCCK8Group struct {
 	Excluded         int                       `json:"excluded"`
 	Mean             float64                   `json:"mean"`
 	SD               float64                   `json:"sd"`
+	SDEstimable      bool                      `json:"sdEstimable"`
 	WellMean         float64                   `json:"wellMean"`
 	WellSD           float64                   `json:"wellSD"`
+	WellSDEstimable  bool                      `json:"wellSDEstimable"`
 	CorrectedMean    *float64                  `json:"correctedMean,omitempty"`
 	RelativeActivity float64                   `json:"relativeActivity"`
 	Units            []RunExperimentalUnitStat `json:"units,omitempty"`
@@ -216,34 +220,54 @@ type RunAnalysisBinding struct {
 	UnknownDilutionBySample map[string]float64 `json:"unknownDilutionBySample,omitempty"`
 }
 
-// RunStdCurveUnknownResult holds back-calculated concentration (diluted and dilution-corrected)
-// for an unknown well or experimental unit.
-type RunStdCurveUnknownResult struct {
-	SampleID       string   `json:"sampleID"`
+// RunStdCurveDilutionResult holds back-calculated concentration for one (sample, dilution) condition.
+type RunStdCurveDilutionResult struct {
+	DilutionFactor float64  `json:"dilutionFactor"`
 	Well           string   `json:"well,omitempty"`
 	WellCount      int      `json:"wellCount,omitempty"`
 	Signal         float64  `json:"signal"`
-	DilutionFactor float64  `json:"dilutionFactor"`
 	DilutedConc    *float64 `json:"dilutedConc,omitempty"`
 	UndilutedConc  *float64 `json:"undilutedConc,omitempty"`
 	RangeFlag      string   `json:"rangeFlag"`
 }
 
+// RunStdCurveUnknownResult holds back-calculated concentration (diluted and dilution-corrected)
+// for an unknown well or experimental unit, rolling up across distinct dilutions when present.
+type RunStdCurveUnknownResult struct {
+	SampleID         string                      `json:"sampleID"`
+	Well             string                      `json:"well,omitempty"`
+	WellCount        int                         `json:"wellCount,omitempty"`
+	Signal           float64                     `json:"signal"`
+	DilutionFactor   float64                     `json:"dilutionFactor"`
+	DilutedConc      *float64                    `json:"dilutedConc,omitempty"`
+	UndilutedConc    *float64                    `json:"undilutedConc,omitempty"`
+	UndilutedSD      *float64                    `json:"undilutedSD,omitempty"`
+	InRangeDilutionN int                         `json:"inRangeDilutionN,omitempty"`
+	RangeFlag        string                      `json:"rangeFlag"`
+	Dilutions        []RunStdCurveDilutionResult `json:"dilutions,omitempty"`
+}
+
 // RunStdCurveResult holds the fitted standard curve and back-calculated unknowns for a Run readout.
 type RunStdCurveResult struct {
-	Model          string                     `json:"model"`
-	Converged      bool                       `json:"converged"`
-	ErrorMsg       string                     `json:"errorMsg,omitempty"`
-	R2             float64                    `json:"r2"`
-	RMSE           float64                    `json:"rmse"`
-	Slope          float64                    `json:"slope,omitempty"`
-	Intercept      float64                    `json:"intercept,omitempty"`
-	LLOQ           float64                    `json:"lloq"`
-	ULOQ           float64                    `json:"uloq"`
-	ConcUnit       string                     `json:"concUnit,omitempty"`
-	StandardPointN int                        `json:"standardPointN"`
-	ExcludedStdN   int                        `json:"excludedStdN,omitempty"`
-	Unknowns       []RunStdCurveUnknownResult `json:"unknowns,omitempty"`
+	Model              string                     `json:"model"`
+	Converged          bool                       `json:"converged"`
+	ErrorMsg           string                     `json:"errorMsg,omitempty"`
+	R2                 float64                    `json:"r2"`
+	RMSE               float64                    `json:"rmse"`
+	Slope              float64                    `json:"slope,omitempty"`
+	Intercept          float64                    `json:"intercept,omitempty"`
+	CalibrationMin     float64                    `json:"calibrationMin,omitempty"`
+	CalibrationMax     float64                    `json:"calibrationMax,omitempty"`
+	HasAcceptedRange   bool                       `json:"hasAcceptedRange"`
+	AcceptedMin        float64                    `json:"acceptedMin,omitempty"`
+	AcceptedMax        float64                    `json:"acceptedMax,omitempty"`
+	AcceptedPointCount int                        `json:"acceptedPointCount,omitempty"`
+	LLOQ               float64                    `json:"lloq"`
+	ULOQ               float64                    `json:"uloq"`
+	ConcUnit           string                     `json:"concUnit,omitempty"`
+	StandardPointN     int                        `json:"standardPointN"`
+	ExcludedStdN       int                        `json:"excludedStdN,omitempty"`
+	Unknowns           []RunStdCurveUnknownResult `json:"unknowns,omitempty"`
 }
 
 // RunAnalysisRecord stores a version-pinned analytical projection bound to one Run readout dataset.
@@ -2315,13 +2339,15 @@ func RunCCK8Analysis(run *ScientificRun, binding RunAnalysisBinding, now time.Ti
 		for _, u := range g.Units {
 			units = append(units, RunExperimentalUnitStat{
 				SampleID: u.SampleID, PlateID: u.PlateID, ReplicateCount: u.ReplicateCount,
-				Mean: u.Mean, SD: u.SD, CV: u.CV, Values: append([]float64(nil), u.Values...),
+				Mean: u.Mean, SD: u.SD, CV: u.CV, SDEstimable: u.SDEstimable, CVEstimable: u.CVEstimable,
+				Values: append([]float64(nil), u.Values...),
 			})
 		}
 		sum.Groups = append(sum.Groups, RunCCK8Group{
 			Group: g.Group, N: g.N, UnitN: g.UnitN, WellN: g.WellN,
 			Missing: g.Missing, Invalid: g.Invalid, Undetected: g.Undetected, Excluded: g.Excluded,
-			Mean: g.Mean, SD: g.SD, WellMean: g.WellMean, WellSD: g.WellSD,
+			Mean: g.Mean, SD: g.SD, SDEstimable: g.SDEstimable,
+			WellMean: g.WellMean, WellSD: g.WellSD, WellSDEstimable: g.WellSDEstimable,
 			CorrectedMean: g.CorrectedMean, RelativeActivity: g.RelativeActivity, Units: units,
 		})
 	}
@@ -2397,49 +2423,113 @@ func RunStandardCurveAnalysis(run *ScientificRun, binding RunAnalysisBinding, no
 		}
 	}
 
-	resolveWellConc := func(well string) (float64, bool) {
+	concUnit := firstNonEmpty(strings.TrimSpace(binding.ConcUnit), "µg/mL")
+
+	parseConcToTargetUnit := func(raw string) (float64, bool, error) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return 0, false, nil
+		}
+		if v, err := strconv.ParseFloat(trimmed, 64); err == nil {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return 0, false, fmt.Errorf("标准品浓度 %q 不是有效有限数值", raw)
+			}
+			return v, true, nil
+		}
+		q, err := corescimath.ParseQuantity(trimmed)
+		if err != nil {
+			return 0, false, fmt.Errorf("标准品浓度 %q 解析失败：%w", raw, err)
+		}
+		if math.IsNaN(q.Base) || math.IsInf(q.Base, 0) {
+			return 0, false, fmt.Errorf("标准品浓度 %q 不是有效有限数值", raw)
+		}
+		qTarget, tErr := corescimath.NewQuantity(1, concUnit)
+		if tErr != nil || qTarget.Base == 0 {
+			if strings.EqualFold(q.DisplayUnit, corescimath.NormalizeUnit(concUnit)) {
+				return q.Base, true, nil
+			}
+			return 0, false, fmt.Errorf("无法将浓度 %q 换算到目标单位 %q", raw, concUnit)
+		}
+		if !q.Dim.Equal(qTarget.Dim) {
+			return 0, false, fmt.Errorf("标准品浓度 %q 与目标单位 %q 物理量纲不匹配", raw, concUnit)
+		}
+		return q.Base / qTarget.Base, true, nil
+	}
+
+	parseDilutionValue := func(raw string) (float64, bool, error) {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			return 0, false, nil
+		}
+		s = strings.TrimSpace(strings.TrimRight(s, "×xX"))
+		if s == "" {
+			return 0, false, fmt.Errorf("稀释倍数 %q 无效", raw)
+		}
+		v, err := strconv.ParseFloat(s, 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+			return 0, false, fmt.Errorf("稀释倍数 %q 必须为正数", raw)
+		}
+		return v, true, nil
+	}
+
+	resolveStandardConc := func(well string) (float64, bool, error) {
 		if binding.StandardConcByWell != nil {
 			if c, ok := binding.StandardConcByWell[well]; ok {
-				return c, true
+				if math.IsNaN(c) || math.IsInf(c, 0) || c < 0 {
+					return 0, false, fmt.Errorf("标准品孔位 %s 浓度 %v 无效", well, c)
+				}
+				return c, true, nil
 			}
 		}
 		if plate != nil {
 			if layer, ok := plate.Layers["concentration"]; ok {
 				if raw, ok2 := layer[well]; ok2 {
-					if v, perr := strconv.ParseFloat(strings.Fields(strings.TrimSpace(raw))[0], 64); perr == nil {
-						return v, true
+					v, ok3, perr := parseConcToTargetUnit(raw)
+					if perr != nil {
+						return 0, false, fmt.Errorf("标准品孔位 %s：%w", well, perr)
+					}
+					if ok3 {
+						return v, true, nil
 					}
 				}
 			}
 			for key, vals := range plate.Factors {
 				if strings.Contains(strings.ToLower(key), "conc") {
 					if raw, ok2 := vals[well]; ok2 {
-						if v, perr := strconv.ParseFloat(strings.Fields(strings.TrimSpace(raw))[0], 64); perr == nil {
-							return v, true
+						v, ok3, perr := parseConcToTargetUnit(raw)
+						if perr != nil {
+							return 0, false, fmt.Errorf("标准品孔位 %s：%w", well, perr)
+						}
+						if ok3 {
+							return v, true, nil
 						}
 					}
 				}
 			}
 		}
-		return 0, false
+		return 0, false, nil
 	}
 
-	resolveDilution := func(sampleID, well string) float64 {
+	resolveDilution := func(sampleID, well string) (float64, error) {
 		if binding.UnknownDilutionBySample != nil {
 			if d, ok := binding.UnknownDilutionBySample[sampleID]; ok && d > 0 {
-				return d
+				return d, nil
 			}
 		}
 		if plate != nil {
 			if layer, ok := plate.Layers["dilution_factor"]; ok {
 				if raw, ok2 := layer[well]; ok2 {
-					if v, perr := strconv.ParseFloat(strings.Fields(strings.TrimSpace(raw))[0], 64); perr == nil && v > 0 {
-						return v
+					v, ok3, perr := parseDilutionValue(raw)
+					if perr != nil {
+						return 0, fmt.Errorf("孔位 %s：%w", well, perr)
+					}
+					if ok3 {
+						return v, nil
 					}
 				}
 			}
 		}
-		return 1.0
+		return 1.0, nil
 	}
 
 	var stdPts []coreanalysis.StandardPoint
@@ -2451,8 +2541,9 @@ func RunStandardCurveAnalysis(run *ScientificRun, binding RunAnalysisBinding, no
 		dilution float64
 		flags    []string
 	}
-	unitBuckets := map[string]*unitBucket{}
-	var unitOrder []string
+	sampleDilBuckets := map[string]map[string]*unitBucket{}
+	var sampleOrder []string
+	seenSamples := map[string]bool{}
 
 	for _, r := range ro.Rows {
 		if r.Metric != metric {
@@ -2463,13 +2554,17 @@ func RunStandardCurveAnalysis(run *ScientificRun, binding RunAnalysisBinding, no
 		if role == "blank" {
 			continue
 		}
-		conc, hasConc := resolveWellConc(well)
-		isStd := role == "standard" || hasConc
+		_, explicitStdBinding := binding.StandardConcByWell[well]
+		isStd := role == "standard" || explicitStdBinding
 		vs := strings.ToLower(strings.TrimSpace(r.ValueStatus))
 		badState := r.Excluded || vs == "overflow" || vs == "above_uloq" || vs == "invalid" || vs == "missing" || vs == "below_lod" || vs == "no_amplification" || vs == "not_detected" || r.Value == nil
 		if isStd {
+			conc, hasConc, cErr := resolveStandardConc(well)
+			if cErr != nil {
+				return nil, cErr
+			}
 			if !hasConc {
-				continue
+				return nil, fmt.Errorf("标准品孔位 %s 缺少有效的已知浓度声明（StandardConcByWell 或 concentration 图层）", well)
 			}
 			sigVal := 0.0
 			if r.Value != nil {
@@ -2486,11 +2581,20 @@ func RunStandardCurveAnalysis(run *ScientificRun, binding RunAnalysisBinding, no
 			continue
 		}
 		sid := firstNonEmpty(strings.TrimSpace(r.SampleID), well)
-		ub := unitBuckets[sid]
+		df, dErr := resolveDilution(sid, well)
+		if dErr != nil {
+			return nil, dErr
+		}
+		if !seenSamples[sid] {
+			seenSamples[sid] = true
+			sampleOrder = append(sampleOrder, sid)
+			sampleDilBuckets[sid] = map[string]*unitBucket{}
+		}
+		dkey := fmt.Sprintf("%.8g", df)
+		ub := sampleDilBuckets[sid][dkey]
 		if ub == nil {
-			ub = &unitBucket{sampleID: sid, dilution: resolveDilution(sid, well)}
-			unitBuckets[sid] = ub
-			unitOrder = append(unitOrder, sid)
+			ub = &unitBucket{sampleID: sid, dilution: df}
+			sampleDilBuckets[sid][dkey] = ub
 		}
 		ub.wells = append(ub.wells, well)
 		if !badState && r.Value != nil {
@@ -2505,62 +2609,172 @@ func RunStandardCurveAnalysis(run *ScientificRun, binding RunAnalysisBinding, no
 	}
 	fit := coreanalysis.FitStandardCurve(stdPts, model)
 
-	var unksIn []coreanalysis.UnknownSampleInput
-	var unksMeta []*unitBucket
 	var outUnks []RunStdCurveUnknownResult
-	for _, sid := range unitOrder {
-		ub := unitBuckets[sid]
-		if len(ub.signals) == 0 {
-			flag := "missing"
-			if len(ub.flags) > 0 {
-				flag = ub.flags[0]
+	for _, sid := range sampleOrder {
+		bmap := sampleDilBuckets[sid]
+		buckets := make([]*unitBucket, 0, len(bmap))
+		for _, ub := range bmap {
+			buckets = append(buckets, ub)
+		}
+		sort.Slice(buckets, func(i, j int) bool { return buckets[i].dilution < buckets[j].dilution })
+
+		var unksIn []coreanalysis.UnknownSampleInput
+		var unksMeta []*unitBucket
+		dilResultsByDf := make([]RunStdCurveDilutionResult, len(buckets))
+		validIdx := make([]int, 0, len(buckets))
+
+		for idx, ub := range buckets {
+			if len(ub.signals) == 0 {
+				flag := "missing"
+				if len(ub.flags) > 0 {
+					flag = ub.flags[0]
+				}
+				dilResultsByDf[idx] = RunStdCurveDilutionResult{
+					DilutionFactor: ub.dilution,
+					Well:           strings.Join(ub.wells, ","),
+					WellCount:      len(ub.wells),
+					RangeFlag:      flag,
+				}
+				continue
+			}
+			sumSig := 0.0
+			for _, v := range ub.signals {
+				sumSig += v
+			}
+			meanSig := sumSig / float64(len(ub.signals))
+			unksIn = append(unksIn, coreanalysis.UnknownSampleInput{
+				SampleID:       sid,
+				Signal:         meanSig,
+				DilutionFactor: ub.dilution,
+			})
+			unksMeta = append(unksMeta, ub)
+			validIdx = append(validIdx, idx)
+		}
+		if len(unksIn) > 0 {
+			back := coreanalysis.BackCalculateUnknowns(fit, unksIn)
+			for i, b := range back {
+				ub := unksMeta[i]
+				dilResultsByDf[validIdx[i]] = RunStdCurveDilutionResult{
+					DilutionFactor: b.DilutionFactor,
+					Well:           strings.Join(ub.wells, ","),
+					WellCount:      len(ub.wells),
+					Signal:         b.Signal,
+					DilutedConc:    b.UndilutedConc,
+					UndilutedConc:  b.StockConc,
+					RangeFlag:      b.RangeFlag,
+				}
+			}
+		}
+
+		if len(dilResultsByDf) == 1 {
+			d0 := dilResultsByDf[0]
+			inRangeN := 0
+			if d0.RangeFlag == "ok" && d0.UndilutedConc != nil {
+				inRangeN = 1
 			}
 			outUnks = append(outUnks, RunStdCurveUnknownResult{
-				SampleID: sid, Well: strings.Join(ub.wells, ","), WellCount: len(ub.wells),
-				DilutionFactor: ub.dilution, RangeFlag: flag,
+				SampleID:         sid,
+				Well:             d0.Well,
+				WellCount:        d0.WellCount,
+				Signal:           d0.Signal,
+				DilutionFactor:   d0.DilutionFactor,
+				DilutedConc:      d0.DilutedConc,
+				UndilutedConc:    d0.UndilutedConc,
+				InRangeDilutionN: inRangeN,
+				RangeFlag:        d0.RangeFlag,
+				Dilutions:        dilResultsByDf,
 			})
 			continue
 		}
-		sumSig := 0.0
-		for _, v := range ub.signals {
-			sumSig += v
+
+		// Multi-dilution rollup: back-calculate each (sample, dilution) separately first,
+		// then roll up ONLY dilutions within the accepted calibration range.
+		var allWells []string
+		totalWells := 0
+		var okDilutions []RunStdCurveDilutionResult
+		var okStocks []float64
+		for _, d := range dilResultsByDf {
+			if d.Well != "" {
+				allWells = append(allWells, d.Well)
+			}
+			totalWells += d.WellCount
+			if d.RangeFlag == "ok" && d.UndilutedConc != nil {
+				okDilutions = append(okDilutions, d)
+				okStocks = append(okStocks, *d.UndilutedConc)
+			}
 		}
-		meanSig := sumSig / float64(len(ub.signals))
-		unksIn = append(unksIn, coreanalysis.UnknownSampleInput{
-			SampleID:       sid,
-			Signal:         meanSig,
-			DilutionFactor: ub.dilution,
-		})
-		unksMeta = append(unksMeta, ub)
-	}
-	if len(unksIn) > 0 {
-		back := coreanalysis.BackCalculateUnknowns(fit, unksIn)
-		for i, b := range back {
-			ub := unksMeta[i]
+		if len(okStocks) > 0 {
+			sumStock := 0.0
+			for _, v := range okStocks {
+				sumStock += v
+			}
+			meanStock := sumStock / float64(len(okStocks))
+			var sdPtr *float64
+			if len(okStocks) >= 2 {
+				sq := 0.0
+				for _, v := range okStocks {
+					diff := v - meanStock
+					sq += diff * diff
+				}
+				sd := math.Sqrt(sq / float64(len(okStocks)-1))
+				sdPtr = &sd
+			}
+			resUnk := RunStdCurveUnknownResult{
+				SampleID:         sid,
+				Well:             strings.Join(allWells, ","),
+				WellCount:        totalWells,
+				UndilutedConc:    &meanStock,
+				UndilutedSD:      sdPtr,
+				InRangeDilutionN: len(okStocks),
+				RangeFlag:        "ok",
+				Dilutions:        dilResultsByDf,
+			}
+			if len(okDilutions) == 1 {
+				resUnk.DilutionFactor = okDilutions[0].DilutionFactor
+				resUnk.Signal = okDilutions[0].Signal
+				resUnk.DilutedConc = okDilutions[0].DilutedConc
+			}
+			outUnks = append(outUnks, resUnk)
+		} else {
+			failFlag := dilResultsByDf[0].RangeFlag
+			for _, d := range dilResultsByDf[1:] {
+				if d.RangeFlag != failFlag {
+					failFlag = "all_out_of_range"
+					break
+				}
+			}
 			outUnks = append(outUnks, RunStdCurveUnknownResult{
-				SampleID: b.SampleID, Well: strings.Join(ub.wells, ","), WellCount: len(ub.wells),
-				Signal: b.Signal, DilutionFactor: b.DilutionFactor,
-				DilutedConc: b.UndilutedConc, UndilutedConc: b.StockConc, RangeFlag: b.RangeFlag,
+				SampleID:         sid,
+				Well:             strings.Join(allWells, ","),
+				WellCount:        totalWells,
+				InRangeDilutionN: 0,
+				RangeFlag:        failFlag,
+				Dilutions:        dilResultsByDf,
 			})
 		}
 	}
 	sort.Slice(outUnks, func(i, j int) bool { return outUnks[i].SampleID < outUnks[j].SampleID })
 
-	concUnit := firstNonEmpty(strings.TrimSpace(binding.ConcUnit), "µg/mL")
 	scRes := &RunStdCurveResult{
-		Model:          string(model),
-		Converged:      fit.Converged,
-		ErrorMsg:       fit.ErrorMsg,
-		R2:             fit.R2,
-		RMSE:           fit.RMSE,
-		Slope:          fit.Slope,
-		Intercept:      fit.Intercept,
-		LLOQ:           fit.LLOQ,
-		ULOQ:           fit.ULOQ,
-		ConcUnit:       concUnit,
-		StandardPointN: len(stdPts) - excludedStdN,
-		ExcludedStdN:   excludedStdN,
-		Unknowns:       outUnks,
+		Model:              string(model),
+		Converged:          fit.Converged,
+		ErrorMsg:           fit.ErrorMsg,
+		R2:                 fit.R2,
+		RMSE:               fit.RMSE,
+		Slope:              fit.Slope,
+		Intercept:          fit.Intercept,
+		CalibrationMin:     fit.CalibrationMin,
+		CalibrationMax:     fit.CalibrationMax,
+		HasAcceptedRange:   fit.HasAcceptedRange,
+		AcceptedMin:        fit.AcceptedMin,
+		AcceptedMax:        fit.AcceptedMax,
+		AcceptedPointCount: fit.AcceptedPointCount,
+		LLOQ:               fit.LLOQ,
+		ULOQ:               fit.ULOQ,
+		ConcUnit:           concUnit,
+		StandardPointN:     len(stdPts) - excludedStdN,
+		ExcludedStdN:       excludedStdN,
+		Unknowns:           outUnks,
 	}
 	now = normalizeRunNow(now)
 	binding.Method = "standard_curve_bca"

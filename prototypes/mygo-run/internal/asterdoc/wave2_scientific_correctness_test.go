@@ -506,3 +506,235 @@ func TestWave2_LinkedBCAWorkflow_SerialDilutionToPlateToRunStdCurve(t *testing.T
 		t.Fatalf("expected restored 7-point standard curve, got %+v", recRestored.StandardCurve)
 	}
 }
+
+func TestWave2_BCA_MultiDilutionUnknownRollup(t *testing.T) {
+	// Standards follow exact line OD = 0.08 + 0.0018 * C (0..1000 µg/mL)
+	// Sample-X has 10× well (OD=0.800 -> diluted 400 -> stock 4000) and 20× well (OD=0.440 -> diluted 200 -> stock 4000).
+	// Averaging signal directly with first-well dilution would wrongly yield 3000; per-(sample,dilution) back-calc yields 4000!
+	designSrc := "---\ntitle: BCA Multi-Dilution\n---\n\n" +
+		"```asterlab\nkind: group_table\nid: grp-md\nschema: 1\nrows:\n" +
+		"  - {id: g-std, name: Std, role: standard, independent_n: 5, technical_repeats: 1}\n" +
+		"  - {id: g-unk, name: Unknown, role: treatment, independent_n: 3, technical_repeats: 1}\n" +
+		"```\n\n" +
+		"```asterlab\nkind: plate\nid: plate-md\nschema: 1\nformat: 96\ntitle: BCA Plate\ngroups:\n" +
+		"  g-std: [A1, A2, A3, A4, A5]\n" +
+		"  g-unk: [B1, B2, C1, C2, D1, D2]\n" +
+		"roles:\n  A1: standard\n  A2: standard\n  A3: standard\n  A4: standard\n  A5: standard\n  B1: sample\n  B2: sample\n  C1: sample\n  C2: sample\n  D1: sample\n  D2: sample\n" +
+		"samples:\n  A1: S0\n  A2: S1\n  A3: S2\n  A4: S3\n  A5: S4\n  B1: Sample-X\n  B2: Sample-X\n  C1: Sample-Partial\n  C2: Sample-Partial\n  D1: Sample-Out\n  D2: Sample-Out\n" +
+		"layers:\n  concentration:\n    A1: \"0\"\n    A2: \"50\"\n    A3: \"250\"\n    A4: \"500\"\n    A5: \"1000\"\n  dilution_factor:\n    B1: \"10\"\n    B2: \"20\"\n    C1: \"2\"\n    C2: \"20\"\n    D1: \"2\"\n    D2: \"10\"\n```\n\n" +
+		"```asterlab\nkind: data_table\nid: dt-md\nschema: 1\ntitle: Readout\ncontainer_ref: plate-md\n" +
+		"columns:\n  - {key: well, label: 孔位, value_kind: text}\n  - {key: OD562, label: OD562, value_kind: number}\nrows:\n  - {well: A1, OD562: 0.08}\n```\n"
+
+	t0 := time.Date(2026, 12, 15, 6, 0, 0, 0, time.UTC)
+	run, err := StartScientificRun("md.asterml", designSrc, 1, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opID := run.Operations[0].OperationID
+	csvData := strings.Join([]string{
+		"Well,OD562",
+		"A1,0.080", "A2,0.170", "A3,0.530", "A4,0.980", "A5,1.880",
+		"B1,0.800", "B2,0.440",
+		"C1,2.500", "C2,0.440",
+		"D1,2.500", "D2,2.200",
+	}, "\n")
+	if err := ImportRunPlateReadout(run, opID, "plate-md", "md.csv", []byte(csvData), labio.PlateImportOptions{}, t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := RunStandardCurveAnalysis(run, RunAnalysisBinding{
+		AnalysisID:  "md-ols",
+		OperationID: opID,
+		Metric:      "OD562",
+		CurveModel:  "ols",
+		ConcUnit:    "µg/mL",
+	}, t0.Add(2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]RunStdCurveUnknownResult{}
+	for _, u := range rec.StandardCurve.Unknowns {
+		got[u.SampleID] = u
+	}
+
+	sx := got["Sample-X"]
+	if sx.UndilutedConc == nil || math.Abs(*sx.UndilutedConc-4000.0) > 1.0 || sx.InRangeDilutionN != 2 || len(sx.Dilutions) != 2 || sx.RangeFlag != "ok" {
+		t.Fatalf("expected Sample-X rollup=4000 (2/2 dilutions in range), NOT 3000; got %+v", sx)
+	}
+	sp := got["Sample-Partial"]
+	if sp.UndilutedConc == nil || math.Abs(*sp.UndilutedConc-4000.0) > 1.0 || sp.InRangeDilutionN != 1 || sp.RangeFlag != "ok" {
+		t.Fatalf("expected Sample-Partial rollup=4000 using only in-range 20x dilution, got %+v", sp)
+	}
+	so := got["Sample-Out"]
+	if so.UndilutedConc != nil || so.InRangeDilutionN != 0 || so.RangeFlag != ">ULOQ" {
+		t.Fatalf("expected Sample-Out with 0 in-range dilutions to have nil UndilutedConc and >ULOQ, got %+v", so)
+	}
+}
+
+func TestWave2_BCA_ExplicitStandardIdentityAndScimathUnits(t *testing.T) {
+	// Standard wells mix "1 mg/mL" (=1000 µg/mL), "500 µg/mL", bare "250", "125 µg/mL", "0".
+	// Unknown well B1 has drug-treatment concentration layer "50 µM": must NOT be treated as calibration standard!
+	// Unknown well B2 has whitespace concentration layer "": must NOT panic!
+	designSrc := "---\ntitle: Unit & Std Identity\n---\n\n" +
+		"```asterlab\nkind: group_table\nid: grp-u\nschema: 1\nrows:\n" +
+		"  - {id: g-std, name: Std, role: standard, independent_n: 5, technical_repeats: 1}\n" +
+		"  - {id: g-unk, name: Unknown, role: treatment, independent_n: 2, technical_repeats: 1}\n" +
+		"```\n\n" +
+		"```asterlab\nkind: plate\nid: plate-u\nschema: 1\nformat: 96\ntitle: BCA Plate\ngroups:\n" +
+		"  g-std: [A1, A2, A3, A4, A5]\n" +
+		"  g-unk: [B1, B2]\n" +
+		"roles:\n  A1: standard\n  A2: standard\n  A3: standard\n  A4: standard\n  A5: standard\n  B1: sample\n  B2: sample\n" +
+		"samples:\n  A1: S0\n  A2: S1\n  A3: S2\n  A4: S3\n  A5: S4\n  B1: DrugTreated-50uM\n  B2: Untreated\n" +
+		"layers:\n  concentration:\n    A1: \"0\"\n    A2: \"125 µg/mL\"\n    A3: \"250\"\n    A4: \"500 µg/mL\"\n    A5: \"1 mg/mL\"\n    B1: \"50 µM\"\n    B2: \"   \"\n```\n\n" +
+		"```asterlab\nkind: data_table\nid: dt-u\nschema: 1\ntitle: Readout\ncontainer_ref: plate-u\n" +
+		"columns:\n  - {key: well, label: 孔位, value_kind: text}\n  - {key: OD562, label: OD562, value_kind: number}\nrows:\n  - {well: A1, OD562: 0.08}\n```\n"
+
+	t0 := time.Date(2026, 12, 15, 6, 10, 0, 0, time.UTC)
+	run, err := StartScientificRun("units.asterml", designSrc, 1, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opID := run.Operations[0].OperationID
+	csvData := "Well,OD562\nA1,0.080\nA2,0.305\nA3,0.530\nA4,0.980\nA5,1.880\nB1,0.980\nB2,0.530\n"
+	if err := ImportRunPlateReadout(run, opID, "plate-u", "u.csv", []byte(csvData), labio.PlateImportOptions{}, t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := RunStandardCurveAnalysis(run, RunAnalysisBinding{
+		AnalysisID:  "u-ols",
+		OperationID: opID,
+		Metric:      "OD562",
+		CurveModel:  "ols",
+		ConcUnit:    "µg/mL",
+	}, t0.Add(2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.StandardCurve.StandardPointN != 5 || rec.StandardCurve.R2 < 0.9999 {
+		t.Fatalf("expected 5 converted standards with R2>=0.9999, got %+v", rec.StandardCurve)
+	}
+	if len(rec.StandardCurve.Unknowns) != 2 {
+		t.Fatalf("expected B1 (50 µM sample) and B2 both reported as unknowns, got %+v", rec.StandardCurve.Unknowns)
+	}
+	for _, u := range rec.StandardCurve.Unknowns {
+		if u.SampleID == "DrugTreated-50uM" && (u.UndilutedConc == nil || math.Abs(*u.UndilutedConc-500.0) > 1.0) {
+			t.Fatalf("expected DrugTreated-50uM sample back-calculated ~500 µg/mL, got %+v", u)
+		}
+	}
+
+	// Incompatible standard unit (10 mM into µg/mL) must fail loudly with dimensional diagnostic
+	badUnitSrc := strings.ReplaceAll(designSrc, `A5: "1 mg/mL"`, `A5: "10 mM"`)
+	runBad, err := StartScientificRun("badunit.asterml", badUnitSrc, 1, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ImportRunPlateReadout(runBad, runBad.Operations[0].OperationID, "plate-u", "u.csv", []byte(csvData), labio.PlateImportOptions{}, t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RunStandardCurveAnalysis(runBad, RunAnalysisBinding{
+		OperationID: runBad.Operations[0].OperationID,
+		Metric:      "OD562",
+		CurveModel:  "ols",
+		ConcUnit:    "µg/mL",
+	}, t0.Add(2*time.Minute)); err == nil || !strings.Contains(err.Error(), "量纲") {
+		t.Fatalf("expected dimensional mismatch error on 10 mM standard, got %v", err)
+	}
+}
+
+func TestWave2_CCK8_MixedSampleIDAndNonEstimableSD(t *testing.T) {
+	// 1. Mixed SampleID + anonymous well in g-ctrl must be rejected cleanly
+	mixedSrc := strings.ReplaceAll(wave2DrugBDesignSource(), "  B7: Ctrl-02\n", "")
+	mixedSrc = strings.ReplaceAll(mixedSrc, "  D5: 1\n", "  D5: 1\n")
+	mixedSrc = strings.Replace(mixedSrc, "replicates:\n  B2: 1\n  B3: 2\n  B4: 3\n  B5: 1\n  B6: 2\n  B7: 3\n", "replicates:\n  B2: 1\n  B3: 2\n  B4: 3\n  B5: 1\n  B6: 2\n", 1)
+	t0 := time.Date(2026, 12, 15, 6, 20, 0, 0, time.UTC)
+	runMixed, err := StartScientificRun("mixed.asterml", mixedSrc, 1, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opID := runMixed.Operations[0].OperationID
+	if err := ImportRunPlateReadout(runMixed, opID, "plate-w2", "cck8.csv", wave2DrugBCSV(), labio.PlateImportOptions{}, t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RunCCK8Analysis(runMixed, RunAnalysisBinding{
+		OperationID:  opID,
+		Metric:       "value",
+		ControlGroup: "g-ctrl",
+		BlankMode:    "group",
+	}, t0.Add(2*time.Minute)); err == nil || !strings.Contains(err.Error(), "SampleID") {
+		t.Fatalf("expected mixed SampleID error, got %v", err)
+	}
+
+	// 2. Group with UnitN=1 must report SDEstimable=false
+	singleUnitSrc := "---\ntitle: Single Unit\n---\n\n" +
+		"```asterlab\nkind: group_table\nid: grp-1\nschema: 1\nrows:\n" +
+		"  - {id: g-ctrl, name: Ctrl, role: control, independent_n: 2, technical_repeats: 1}\n" +
+		"  - {id: g-one, name: One, role: treatment, independent_n: 1, technical_repeats: 1}\n" +
+		"```\n\n" +
+		"```asterlab\nkind: plate\nid: plate-1\nschema: 1\nformat: 96\ntitle: P1\ngroups:\n  g-ctrl: [B2, B3]\n  g-one: [C2]\n" +
+		"roles:\n  B2: vehicle\n  B3: vehicle\n  C2: sample\n" +
+		"samples:\n  B2: C1\n  B3: C2\n  C2: U1\n```\n\n" +
+		"```asterlab\nkind: data_table\nid: dt-1\nschema: 1\ntitle: T1\ncontainer_ref: plate-1\n" +
+		"columns:\n  - {key: well, label: W, value_kind: text}\n  - {key: value, label: V, value_kind: number}\nrows:\n  - {well: B2, value: 1.0}\n```\n"
+	runOne, err := StartScientificRun("one.asterml", singleUnitSrc, 1, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ImportRunPlateReadout(runOne, runOne.Operations[0].OperationID, "plate-1", "one.csv", []byte("Well,value\nB2,1.0\nB3,1.1\nC2,0.5\n"), labio.PlateImportOptions{}, t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := RunCCK8Analysis(runOne, RunAnalysisBinding{
+		OperationID:  runOne.Operations[0].OperationID,
+		Metric:       "value",
+		ControlGroup: "g-ctrl",
+		BlankMode:    "none",
+	}, t0.Add(2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range rec.CCK8.Groups {
+		if g.Group == "g-one" && g.SDEstimable {
+			t.Fatalf("expected UnitN=1 group to have SDEstimable=false, got %+v", g)
+		}
+	}
+}
+
+func TestWave2_StandardCurve_NoAcceptedRangeGuard(t *testing.T) {
+	designSrc := "---\ntitle: Distorted Curve\n---\n\n" +
+		"```asterlab\nkind: group_table\nid: grp-d\nschema: 1\nrows:\n" +
+		"  - {id: g-std, name: Std, role: standard, independent_n: 4, technical_repeats: 1}\n" +
+		"  - {id: g-unk, name: Unk, role: treatment, independent_n: 1, technical_repeats: 1}\n" +
+		"```\n\n" +
+		"```asterlab\nkind: plate\nid: plate-d\nschema: 1\nformat: 96\ntitle: P\ngroups:\n  g-std: [A1, A2, A3, A4]\n  g-unk: [B1]\n" +
+		"roles:\n  A1: standard\n  A2: standard\n  A3: standard\n  A4: standard\n  B1: sample\n" +
+		"samples:\n  A1: S1\n  A2: S2\n  A3: S3\n  A4: S4\n  B1: U1\n" +
+		"layers:\n  concentration:\n    A1: \"1\"\n    A2: \"2\"\n    A3: \"10\"\n    A4: \"11\"\n```\n\n" +
+		"```asterlab\nkind: data_table\nid: dt-d\nschema: 1\ntitle: T\ncontainer_ref: plate-d\n" +
+		"columns:\n  - {key: well, label: W, value_kind: text}\n  - {key: OD, label: OD, value_kind: number}\nrows:\n  - {well: A1, OD: 100}\n```\n"
+
+	t0 := time.Date(2026, 12, 15, 6, 30, 0, 0, time.UTC)
+	run, err := StartScientificRun("distorted.asterml", designSrc, 1, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csvData := "Well,OD\nA1,100\nA2,10\nA3,10\nA4,101\nB1,60\n"
+	if err := ImportRunPlateReadout(run, run.Operations[0].OperationID, "plate-d", "d.csv", []byte(csvData), labio.PlateImportOptions{}, t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := RunStandardCurveAnalysis(run, RunAnalysisBinding{
+		OperationID: run.Operations[0].OperationID,
+		Metric:      "OD",
+		CurveModel:  "ols",
+		ConcUnit:    "µg/mL",
+	}, t0.Add(2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := rec.StandardCurve
+	if sc == nil || !sc.Converged || sc.HasAcceptedRange || sc.AcceptedPointCount != 0 || sc.LLOQ != 0 || sc.ULOQ != 0 {
+		t.Fatalf("expected distorted curve to have HasAcceptedRange=false and LLOQ=ULOQ=0, got %+v", sc)
+	}
+	if sc.CalibrationMin != 1 || sc.CalibrationMax != 11 {
+		t.Fatalf("expected CalibrationMin=1 CalibrationMax=11, got [%.1f, %.1f]", sc.CalibrationMin, sc.CalibrationMax)
+	}
+	if len(sc.Unknowns) != 1 || sc.Unknowns[0].RangeFlag != "no_accepted_range" || sc.Unknowns[0].UndilutedConc != nil {
+		t.Fatalf("expected U1 to be blocked with no_accepted_range & nil conc, got %+v", sc.Unknowns)
+	}
+}

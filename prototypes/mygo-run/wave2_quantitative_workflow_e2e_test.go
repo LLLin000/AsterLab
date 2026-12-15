@@ -812,7 +812,7 @@ func TestWave2_LinkedBCAWorkflow_UIE2E(t *testing.T) {
 		ttRev.Frame()
 	}
 	bcaTxt := strings.Join(ttRev.Texts(), "\n")
-	for _, want := range []string{"R² = 1.0000", "4430.00 µg/mL", "<LLOQ", ">ULOQ"} {
+	for _, want := range []string{"R² = 1.0000", "校准接受范围", "4430.00 µg/mL", "<LLOQ", ">ULOQ"} {
 		if !strings.Contains(bcaTxt, want) {
 			t.Fatalf("BCA Review UI missing %q, got:\n%s", want, bcaTxt)
 		}
