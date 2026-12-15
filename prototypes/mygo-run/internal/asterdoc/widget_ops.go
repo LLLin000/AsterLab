@@ -2017,6 +2017,10 @@ func (v *View) renderTimer(data map[string]any) {
 	editableDesign := v.Mode == ModeDesign && !v.ReadOnly && v.Can(PermDocumentEdit)
 	interactiveRun := v.Mode == ModeRun && !v.ReadOnly && v.OnTimerAction != nil
 
+	if coreasterdoc.IsProportionalTimelineTimer(data) {
+		v.renderProportionalTimeline(tok, data, editableDesign)
+		return
+	}
 	if v.UnifiedLive {
 		v.renderUnifiedTimer(tok, moduleID, title, mode, data, editableDesign)
 		return
@@ -3012,6 +3016,11 @@ func (v *View) renderAttachment(data map[string]any) {
 		slots = 1
 	}
 	mediaHint := textValue(data, "media_hint")
+	editableDesign := v.Mode == ModeDesign && !v.ReadOnly && v.Can(PermDocumentEdit)
+	if coreasterdoc.IsImageCompareAttachment(data) {
+		v.renderImageCompare(tok, data, editableDesign)
+		return
+	}
 	thumbs := v.LinkedAssets[moduleID]
 	if len(thumbs) == 0 && v.StepID != "" {
 		thumbs = v.LinkedAssets[v.StepID]
@@ -3036,7 +3045,6 @@ func (v *View) renderAttachment(data map[string]any) {
 		}
 	}
 
-	editableDesign := v.Mode == ModeDesign && !v.ReadOnly && v.Can(PermDocumentEdit)
 	scopeBadge := "步骤证据"
 	var containerSubtitle string
 	switch scope {
@@ -3922,10 +3930,20 @@ func (v *View) docCalcBindingOptions() ([]vizui.ContainerBindingOption, []vizui.
 			if title == "" {
 				title = firstNonEmpty(textValue(m.Data, "title"), m.ID)
 			}
+			var layerVals map[string][]string
+			if sp := uniqueSortedLayerValues(m.Plate, "stain_panel"); len(sp) > 0 {
+				layerVals = map[string][]string{"stain_panel": sp}
+			}
+			wellN := len(m.Plate.WellGroups())
+			if wellN == 0 && len(m.Plate.Roles) > 0 {
+				wellN = len(m.Plate.Roles)
+			}
 			containers = append(containers, vizui.ContainerBindingOption{
-				ID:        m.ID,
-				Title:     title,
-				WellCount: len(m.Plate.WellGroups()),
+				ID:          m.ID,
+				Title:       title,
+				WellCount:   wellN,
+				Topology:    m.Plate.Topology,
+				LayerValues: layerVals,
 			})
 		}
 	}
@@ -3963,10 +3981,11 @@ func wave1SeedingDataSig(data map[string]any, inMap map[string]any) string {
 }
 
 func wave1RatioDataSig(data map[string]any, inMap map[string]any) string {
-	return fmt.Sprintf("p=%s|c=%s|sm=%s|sc=%s|g=%v|w=%v|rd=%.4f|vt=%.4f|ov=%.4f|mc=%.0f|sl=%s|dl=%s",
+	return fmt.Sprintf("p=%s|c=%s|sm=%s|sc=%s|g=%v|w=%v|lf=%v|er=%v|rd=%.4f|vt=%.4f|ov=%.4f|mc=%.0f|sl=%s|dl=%s",
 		textValue(data, "plate_ref"), textValue(data, "container_ref"),
 		textValue(inMap, "source_mode"), textValue(inMap, "target_scope"),
 		inMap["group_ids"], inMap["explicit_wells"],
+		inMap["layer_filter"], inMap["exclude_roles"],
 		numOrDefault(inMap["ratio_denom"], 10),
 		numOrDefault(inMap["volume_per_target_ul"], 100),
 		numOrDefault(inMap["overage_pct"], 10),
@@ -3992,12 +4011,27 @@ func (v *View) renderWave1SeedingCalculator(tok theme.Tokens, moduleID, title st
 			srcMode = "bound"
 		}
 	}
+	layerFilter := map[string]string{}
+	if rawLF, ok := inMap["layer_filter"].(map[string]any); ok {
+		for k, lv := range rawLF {
+			ks := strings.TrimSpace(k)
+			vs := strings.TrimSpace(fmt.Sprint(lv))
+			if ks != "" && vs != "" && vs != "<nil>" {
+				layerFilter[ks] = vs
+			}
+		}
+	}
+	if len(layerFilter) == 0 {
+		layerFilter = nil
+	}
 	ref := coreasterdoc.OperationTargetRef{
 		ContainerID:   plateID,
 		OperationID:   firstNonEmpty(textValue(data, "operation_id"), textValue(inMap, "operation_id")),
 		Scope:         coreasterdoc.OperationTargetScope(scopeStr),
 		GroupIDs:      calcStringSlice(inMap["group_ids"]),
 		ExplicitWells: calcStringSlice(inMap["explicit_wells"]),
+		LayerFilter:   layerFilter,
+		ExcludeRoles:  calcStringSlice(inMap["exclude_roles"]),
 	}
 	cached := v.vizSeedingStates[moduleID]
 	if cached == nil {
@@ -4062,6 +4096,26 @@ func (v *View) renderWave1SeedingCalculator(tok theme.Tokens, moduleID, title st
 		if st.TargetRef.OperationID != "" {
 			nextInputs["operation_id"] = st.TargetRef.OperationID
 		}
+		if len(st.TargetRef.LayerFilter) > 0 {
+			lfOut := map[string]any{}
+			for k, lv := range st.TargetRef.LayerFilter {
+				if strings.TrimSpace(k) != "" && strings.TrimSpace(lv) != "" {
+					lfOut[k] = lv
+				}
+			}
+			if len(lfOut) > 0 {
+				nextInputs["layer_filter"] = lfOut
+			} else {
+				delete(nextInputs, "layer_filter")
+			}
+		} else {
+			delete(nextInputs, "layer_filter")
+		}
+		if len(st.TargetRef.ExcludeRoles) > 0 {
+			nextInputs["exclude_roles"] = append([]string(nil), st.TargetRef.ExcludeRoles...)
+		} else {
+			delete(nextInputs, "exclude_roles")
+		}
 		patch := map[string]any{"inputs": nextInputs}
 		if modeOut == "manual" {
 			if st.SeedingInput.TargetWellCount > 0 {
@@ -4115,12 +4169,27 @@ func (v *View) renderWave1RatioCalculator(tok theme.Tokens, moduleID, title stri
 			srcMode = "bound"
 		}
 	}
+	layerFilter := map[string]string{}
+	if rawLF, ok := inMap["layer_filter"].(map[string]any); ok {
+		for k, lv := range rawLF {
+			ks := strings.TrimSpace(k)
+			vs := strings.TrimSpace(fmt.Sprint(lv))
+			if ks != "" && vs != "" && vs != "<nil>" {
+				layerFilter[ks] = vs
+			}
+		}
+	}
+	if len(layerFilter) == 0 {
+		layerFilter = nil
+	}
 	ref := coreasterdoc.OperationTargetRef{
 		ContainerID:   plateID,
 		OperationID:   firstNonEmpty(textValue(data, "operation_id"), textValue(inMap, "operation_id")),
 		Scope:         coreasterdoc.OperationTargetScope(scopeStr),
 		GroupIDs:      calcStringSlice(inMap["group_ids"]),
 		ExplicitWells: calcStringSlice(inMap["explicit_wells"]),
+		LayerFilter:   layerFilter,
+		ExcludeRoles:  calcStringSlice(inMap["exclude_roles"]),
 	}
 	cached := v.vizRatioStates[moduleID]
 	if cached == nil {
@@ -4182,6 +4251,26 @@ func (v *View) renderWave1RatioCalculator(tok theme.Tokens, moduleID, title stri
 		}
 		if st.TargetRef.OperationID != "" {
 			nextInputs["operation_id"] = st.TargetRef.OperationID
+		}
+		if len(st.TargetRef.LayerFilter) > 0 {
+			lfOut := map[string]any{}
+			for k, lv := range st.TargetRef.LayerFilter {
+				if strings.TrimSpace(k) != "" && strings.TrimSpace(lv) != "" {
+					lfOut[k] = lv
+				}
+			}
+			if len(lfOut) > 0 {
+				nextInputs["layer_filter"] = lfOut
+			} else {
+				delete(nextInputs, "layer_filter")
+			}
+		} else {
+			delete(nextInputs, "layer_filter")
+		}
+		if len(st.TargetRef.ExcludeRoles) > 0 {
+			nextInputs["exclude_roles"] = append([]string(nil), st.TargetRef.ExcludeRoles...)
+		} else {
+			delete(nextInputs, "exclude_roles")
 		}
 		patch := map[string]any{"inputs": nextInputs}
 		if modeOut == "manual" {

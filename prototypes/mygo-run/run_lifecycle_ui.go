@@ -586,6 +586,7 @@ func (a *app) renderScientificRunConsole(relPath, currentDesignSource string, ru
 		}
 
 		if activeOp.Kind == "timer" && activeOp.Timer != nil {
+			a.renderWave3RunTimerTimeline(relPath, run, activeOp)
 			baseKey := run.RunID + ":" + activeOp.OperationID
 			defaultMin := ""
 			if activeOp.Timer.ActualSec != nil {
@@ -646,6 +647,7 @@ func (a *app) renderScientificRunConsole(relPath, currentDesignSource string, ru
 		}
 
 		if activeOp.Kind == "data_table" {
+			a.renderWave3RunAllocationAudit(relPath, run, activeOp)
 			baseKey := run.RunID + ":" + activeOp.OperationID
 			rowsSig := a.runInputSig("readout-rows:"+baseKey, "")
 			rawCSVSig := a.runInputSig("readout-csv:"+baseKey, "")
@@ -786,6 +788,11 @@ func (a *app) renderScientificRunConsole(relPath, currentDesignSource string, ru
 		// 3b. Frozen Ratio Prep Readout
 		if activeOp.Kind == "ratio_dilution" {
 			a.renderRunRatioPanel(activeOp)
+		}
+
+		// 3b2. Wave 3 Multi-Condition Image Capture & ROI Overlay
+		if activeOp.Kind == "image_compare" || activeOp.ImageCapture != nil {
+			a.renderWave3RunImageComparePanel(relPath, run, activeOp)
 		}
 
 		// 3c. Linked Container Plate Highlight & Run-local Outlier Controls
@@ -1150,13 +1157,16 @@ func (a *app) renderRunPlatePanel(relPath string, run *asterdoc.ScientificRun, o
 		return
 	}
 	var plate *asterdoc.Plate
-	for _, m := range frozenDoc.Modules {
+	for _, m := range asterdoc.FlattenModules(frozenDoc) {
 		if m.Kind == "plate" && m.ID == op.ContainerID && m.Plate != nil {
 			plate = m.Plate
 			break
 		}
 	}
 	if plate == nil {
+		return
+	}
+	if a.renderWave3RunSlideRackPanel(relPath, run, op, plate) {
 		return
 	}
 	tok := theme.GetTokens(ui.Current().Theme())
@@ -1698,6 +1708,7 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 							break
 						}
 					}
+					renderWave3ReviewDetails(tok, rawOp)
 					if op.Kind == "data_table" && rawOp != nil && rawOp.Readout != nil && len(rawOp.Readout.Rows) > 0 && !rawOp.Readout.ManualSummaryOnly {
 						ro := rawOp.Readout
 						ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {

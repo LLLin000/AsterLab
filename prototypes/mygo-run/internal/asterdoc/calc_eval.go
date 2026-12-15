@@ -1177,12 +1177,33 @@ func resolveCalcTargetStrictInContext(doc *Document, opCtx *coreasterdoc.PlateOp
 	if len(explicitWells) == 0 {
 		explicitWells = calcStringSlice(data["explicit_wells"])
 	}
+	excludeRoles := calcStringSlice(inMap["exclude_roles"])
+	if len(excludeRoles) == 0 {
+		excludeRoles = calcStringSlice(data["exclude_roles"])
+	}
+	layerFilter := map[string]string{}
+	for _, srcMap := range []map[string]any{data, inMap} {
+		if rawLF, ok := srcMap["layer_filter"].(map[string]any); ok {
+			for k, v := range rawLF {
+				ks := strings.TrimSpace(k)
+				vs := strings.TrimSpace(fmt.Sprint(v))
+				if ks != "" && vs != "" && vs != "<nil>" {
+					layerFilter[ks] = vs
+				}
+			}
+		}
+	}
+	if len(layerFilter) == 0 {
+		layerFilter = nil
+	}
 	ref := coreasterdoc.OperationTargetRef{
 		ContainerID:   plateID,
 		OperationID:   opID,
 		Scope:         scope,
 		GroupIDs:      groupIDs,
 		ExplicitWells: explicitWells,
+		LayerFilter:   layerFilter,
+		ExcludeRoles:  excludeRoles,
 	}
 
 	sourceMode := strings.ToLower(strings.TrimSpace(firstNonEmpty(textValue(inMap, "source_mode"), textValue(data, "source_mode"))))

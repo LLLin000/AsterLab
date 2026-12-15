@@ -387,6 +387,29 @@ func PlateToCoreWellStates(p *Plate) []coreasterdoc.PlateWellState {
 		}
 		byWell[uw] = cur
 	}
+	attachLayerMap := func(src map[string]map[string]string) {
+		for layerName, lm := range src {
+			for w, val := range lm {
+				uw := strings.ToUpper(strings.TrimSpace(w))
+				if uw == "" {
+					continue
+				}
+				cur, exists := byWell[uw]
+				if !exists {
+					continue
+				}
+				if cur.Layers == nil {
+					cur.Layers = map[string]string{}
+				}
+				if _, has := cur.Layers[layerName]; !has {
+					cur.Layers[layerName] = val
+				}
+				byWell[uw] = cur
+			}
+		}
+	}
+	attachLayerMap(p.Layers)
+	attachLayerMap(p.Factors)
 	keys := make([]string, 0, len(byWell))
 	for k := range byWell {
 		keys = append(keys, k)

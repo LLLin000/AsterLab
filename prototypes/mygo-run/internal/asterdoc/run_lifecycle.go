@@ -104,10 +104,16 @@ type RunChecklistItem struct {
 
 // RunTimerRecord holds planned and actual timer duration for one Run operation.
 type RunTimerRecord struct {
-	PlannedSec int        `json:"plannedSec"`
-	ActualSec  *int       `json:"actualSec,omitempty"`
-	StartedAt  *time.Time `json:"startedAt,omitempty"`
-	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+	PlannedSec     int                   `json:"plannedSec"`
+	ActualSec      *int                  `json:"actualSec,omitempty"`
+	StartedAt      *time.Time            `json:"startedAt,omitempty"`
+	FinishedAt     *time.Time            `json:"finishedAt,omitempty"`
+	Status         string                `json:"status,omitempty"`
+	AccumulatedSec int                   `json:"accumulatedSec,omitempty"`
+	WindowMinSec   int                   `json:"windowMinSec,omitempty"`
+	WindowMaxSec   int                   `json:"windowMaxSec,omitempty"`
+	OvertimeSec    int                   `json:"overtimeSec,omitempty"`
+	Phases         []RunTimerPhaseRecord `json:"phases,omitempty"`
 }
 
 // RunReadoutWellRow is one bound well reading imported into a Run.
@@ -187,11 +193,13 @@ type RunReadoutRecord struct {
 	RecordedRows      int                 `json:"recordedRows"`
 	Note              string              `json:"note,omitempty"`
 	RecordedAt        *time.Time          `json:"recordedAt,omitempty"`
-	SourceFileName    string              `json:"sourceFileName,omitempty"`
-	SourceFormat      string              `json:"sourceFormat,omitempty"`
-	SourceSHA256      string              `json:"sourceSHA256,omitempty"`
-	RawSourceBase64   string              `json:"rawSourceBase64,omitempty"`
-	DatasetRevision   int                 `json:"datasetRevision,omitempty"`
+	SourceFileName     string              `json:"sourceFileName,omitempty"`
+	SourceFormat       string              `json:"sourceFormat,omitempty"`
+	SourceSHA256       string              `json:"sourceSHA256,omitempty"`
+	RawSourceBase64    string              `json:"rawSourceBase64,omitempty"`
+	RawSourceAssetPath string              `json:"rawSourceAssetPath,omitempty"`
+	RawSourceSizeBytes int64               `json:"rawSourceSizeBytes,omitempty"`
+	DatasetRevision    int                 `json:"datasetRevision,omitempty"`
 	PlateID           string              `json:"plateID,omitempty"`
 	MetricColumns     []string            `json:"metricColumns,omitempty"`
 	MetricUnits       map[string]string   `json:"metricUnits,omitempty"`
@@ -348,6 +356,9 @@ type RunOperationRecord struct {
 	CheckItems         []RunChecklistItem                `json:"checkItems,omitempty"`
 	Timer              *RunTimerRecord                   `json:"timer,omitempty"`
 	Readout            *RunReadoutRecord                 `json:"readout,omitempty"`
+	ImageCapture       *RunImageCaptureRecord            `json:"imageCapture,omitempty"`
+	AllocationAudit    *coreasterdoc.AllocationAuditSummary `json:"allocationAudit,omitempty"`
+	SampleIdentities   map[string]RunSampleIdentityRecord `json:"sampleIdentities,omitempty"`
 	ActualConfirmation RunActualConfirmation             `json:"actualConfirmation,omitempty"`
 	ActualInputs       map[string]any                    `json:"actualInputs,omitempty"`
 	SkipReason         string                            `json:"skipReason,omitempty"`
@@ -481,8 +492,11 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 			modulesByID[m.ID] = m
 		}
 	}
-	isExecutable := func(kind string) bool {
-		return kind == "calculator" || kind == "timer" || kind == "data_table"
+	isExecutableModule := func(mod Module) bool {
+		if mod.Kind == "calculator" || mod.Kind == "timer" || mod.Kind == "data_table" {
+			return true
+		}
+		return mod.Kind == "attachment" && coreasterdoc.IsImageCompareAttachment(mod.Data)
 	}
 	consumedModules := map[string]bool{}
 	var ops []RunOperationRecord
@@ -507,7 +521,7 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 					continue
 				}
 				m, ok := modulesByID[mid]
-				if !ok || !isExecutable(m.Kind) {
+				if !ok || !isExecutableModule(m) {
 					continue
 				}
 				owned = append(owned, m)
@@ -546,7 +560,7 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 		}
 	}
 	for _, m := range flat {
-		if consumedModules[m.ID] || !isExecutable(m.Kind) {
+		if consumedModules[m.ID] || !isExecutableModule(m) {
 			continue
 		}
 		ops = append(ops, buildRunOpForModule(frozenDoc, opCtx, platesByID, m, now))
@@ -878,10 +892,18 @@ func buildRunOpForModule(
 ) RunOperationRecord {
 	modeNow := strings.ToLower(strings.TrimSpace(textValue(m.Data, "mode")))
 	if m.Kind == "timer" {
+		if coreasterdoc.IsProportionalTimelineTimer(m.Data) {
+			return buildWave3TimerOp(m, now)
+		}
 		return buildRunTimerOp(m)
 	}
 	if m.Kind == "data_table" {
-		return buildRunDataTableOp(m)
+		op := buildRunDataTableOp(m)
+		populateAllocationAuditOnOp(m, &op, now)
+		return op
+	}
+	if m.Kind == "attachment" && coreasterdoc.IsImageCompareAttachment(m.Data) {
+		return buildRunImageCompareOp(m, platesByID)
 	}
 	if m.Kind == "calculator" && modeNow != "seeding" && modeNow != "cell_seeding" && modeNow != "ratio_dilution" {
 		return buildRunGenericCalcOp(m)
@@ -1171,7 +1193,15 @@ func runOpActualSummary(op RunOperationRecord) string {
 		switch op.Kind {
 		case "timer":
 			if op.Timer != nil && op.Timer.ActualSec != nil {
-				return fmt.Sprintf("实测时长 %d 秒", *op.Timer.ActualSec)
+				s := fmt.Sprintf("实测时长 %d 秒", *op.Timer.ActualSec)
+				if op.Timer.OvertimeSec > 0 {
+					s += fmt.Sprintf("（超时 +%d 分钟）", op.Timer.OvertimeSec/60)
+				}
+				return s
+			}
+		case "image_compare":
+			if op.ImageCapture != nil {
+				return fmt.Sprintf("已采集 %d/%d 图像槽", countCapturedImageSlots(op.ImageCapture.Model), len(op.ImageCapture.Model.Slots))
 			}
 		case "data_table":
 			if op.Readout != nil {
@@ -2076,7 +2106,27 @@ func readoutPreviewCounts(rows []RunReadoutWellRow) (matched, unmatched, sampleB
 
 // RecoverRunReadoutSourceBytes decodes the persisted raw source bytes and verifies SHA-256 integrity.
 func RecoverRunReadoutSourceBytes(ro *RunReadoutRecord) ([]byte, error) {
-	if ro == nil || strings.TrimSpace(ro.RawSourceBase64) == "" {
+	return RecoverRunReadoutSourceBytesWithStore(ro, nil)
+}
+
+// RecoverRunReadoutSourceBytesWithStore recovers raw readout bytes from the external blob store
+// (when RawSourceAssetPath is present) or inline Base64 fallback, verifying SHA-256 integrity.
+func RecoverRunReadoutSourceBytesWithStore(ro *RunReadoutRecord, store ExternalAttachmentStore) ([]byte, error) {
+	if ro == nil {
+		return nil, fmt.Errorf("未保存原始读数文件字节快照")
+	}
+	if strings.TrimSpace(ro.RawSourceAssetPath) != "" && store != nil {
+		return store.ReadAndVerifyExternalAttachment(ExternalAttachmentRef{
+			AssetPath: ro.RawSourceAssetPath,
+			SHA256:    ro.SourceSHA256,
+			OrigName:  ro.SourceFileName,
+			SizeBytes: ro.RawSourceSizeBytes,
+		})
+	}
+	if strings.TrimSpace(ro.RawSourceBase64) == "" {
+		if strings.TrimSpace(ro.RawSourceAssetPath) != "" {
+			return nil, fmt.Errorf("原始读数存储于外部附件 %s，需要 Vault 附件存储上下文读取", ro.RawSourceAssetPath)
+		}
 		return nil, fmt.Errorf("未保存原始读数文件字节快照")
 	}
 	raw, err := base64.StdEncoding.DecodeString(ro.RawSourceBase64)
@@ -2846,7 +2896,7 @@ func PreviewRunPlateReadout(run *ScientificRun, opID, plateID, sourceName string
 	}, nil
 }
 
-func applyRunPlateReadout(run *ScientificRun, op *RunOperationRecord, plateID, sourceName string, rawBytes []byte, opts labio.PlateImportOptions, now time.Time, note string) error {
+func applyRunPlateReadout(run *ScientificRun, op *RunOperationRecord, plateID, sourceName string, rawBytes []byte, opts labio.PlateImportOptions, store ExternalAttachmentStore, now time.Time, note string) error {
 	res, err := labio.ImportPlateMatrix(rawBytes, opts)
 	if err != nil {
 		return err
@@ -2879,10 +2929,20 @@ func applyRunPlateReadout(run *ScientificRun, op *RunOperationRecord, plateID, s
 	op.Readout.SourceFileName = sourceName
 	op.Readout.SourceFormat = readoutFormatOf(res, sourceName, opts)
 	op.Readout.SourceSHA256 = sha
-	if len(rawBytes) <= 2<<20 {
+	op.Readout.RawSourceSizeBytes = int64(len(rawBytes))
+	if store != nil && len(rawBytes) > 2<<20 {
+		ref, sErr := store.StoreExternalAttachment(rawBytes, sourceName, "text/csv")
+		if sErr != nil {
+			return fmt.Errorf("归档大文件原始读数失败: %w", sErr)
+		}
+		op.Readout.RawSourceAssetPath = ref.AssetPath
+		op.Readout.RawSourceBase64 = ""
+	} else if len(rawBytes) <= 2<<20 {
 		op.Readout.RawSourceBase64 = base64.StdEncoding.EncodeToString(rawBytes)
+		op.Readout.RawSourceAssetPath = ""
 	} else {
 		op.Readout.RawSourceBase64 = ""
+		op.Readout.RawSourceAssetPath = ""
 	}
 	op.Readout.DatasetRevision++
 	op.Readout.PlateID = resolvedPlateID
@@ -2930,6 +2990,11 @@ func applyRunPlateReadout(run *ScientificRun, op *RunOperationRecord, plateID, s
 
 // ImportRunPlateReadout imports a real plate-reader file into a running Run operation.
 func ImportRunPlateReadout(run *ScientificRun, opID, plateID, sourceName string, rawBytes []byte, opts labio.PlateImportOptions, now time.Time) error {
+	return ImportRunPlateReadoutWithStore(run, opID, plateID, sourceName, rawBytes, opts, nil, now)
+}
+
+// ImportRunPlateReadoutWithStore imports a plate-reader file, storing > 2 MiB payloads externally via store.
+func ImportRunPlateReadoutWithStore(run *ScientificRun, opID, plateID, sourceName string, rawBytes []byte, opts labio.PlateImportOptions, store ExternalAttachmentStore, now time.Time) error {
 	if run == nil {
 		return fmt.Errorf("Run 实例为空")
 	}
@@ -2944,11 +3009,16 @@ func ImportRunPlateReadout(run *ScientificRun, opID, plateID, sourceName string,
 		return fmt.Errorf("请使用更正读数 (AmendRunReadout) 填写修改原因")
 	}
 	now = normalizeRunNow(now)
-	return applyRunPlateReadout(run, op, plateID, sourceName, rawBytes, opts, now, op.ActualNote)
+	return applyRunPlateReadout(run, op, plateID, sourceName, rawBytes, opts, store, now, op.ActualNote)
 }
 
 // AmendRunReadout audited-corrects a readout operation with a newly imported file.
 func AmendRunReadout(run *ScientificRun, opID, plateID, sourceName string, rawBytes []byte, opts labio.PlateImportOptions, note, reason string, now time.Time) error {
+	return AmendRunReadoutWithStore(run, opID, plateID, sourceName, rawBytes, opts, nil, note, reason, now)
+}
+
+// AmendRunReadoutWithStore audited-corrects a readout operation using an optional external attachment store.
+func AmendRunReadoutWithStore(run *ScientificRun, opID, plateID, sourceName string, rawBytes []byte, opts labio.PlateImportOptions, store ExternalAttachmentStore, note, reason string, now time.Time) error {
 	if run == nil {
 		return fmt.Errorf("Run 实例为空")
 	}
@@ -2966,7 +3036,7 @@ func AmendRunReadout(run *ScientificRun, opID, plateID, sourceName string, rawBy
 	now = normalizeRunNow(now)
 	beforeData := readoutDataMap(op.Readout)
 	before := runOpActualSummary(*op)
-	if err := applyRunPlateReadout(run, op, plateID, sourceName, rawBytes, opts, now, note); err != nil {
+	if err := applyRunPlateReadout(run, op, plateID, sourceName, rawBytes, opts, store, now, note); err != nil {
 		return err
 	}
 	after := runOpActualSummary(*op)
@@ -3678,16 +3748,36 @@ func BuildRunReviewSummary(run *ScientificRun, currentDesignSource string) RunRe
 				plannedSum = fmt.Sprintf("计划时长 %d 分钟", op.Timer.PlannedSec/60)
 				if op.Timer.ActualSec != nil {
 					resolvedSum = fmt.Sprintf("实际时长 %d 分钟", *op.Timer.ActualSec/60)
+					if op.Timer.OvertimeSec > 0 {
+						resolvedSum += fmt.Sprintf("（超时 +%d 分钟）", op.Timer.OvertimeSec/60)
+					}
 				} else {
 					resolvedSum = plannedSum
 				}
 			}
 		case "data_table":
 			plannedSum = "数据记录表 · " + op.Title
+			if op.AllocationAudit != nil {
+				plannedSum = fmt.Sprintf("样本 %d · 独立对照 %d · 检测单元 %d",
+					op.AllocationAudit.IndependentSampleCount, op.AllocationAudit.ControlCount, op.AllocationAudit.TotalUnitCount)
+			}
 			if op.Readout != nil && op.ActualConfirmation == ActualMeasured {
 				resolvedSum = fmt.Sprintf("已录入读数 %d 行", op.Readout.RecordedRows)
+			} else if op.AllocationAudit != nil {
+				resolvedSum = fmt.Sprintf("已锁定 %d 个样本身份", len(op.SampleIdentities))
 			} else {
 				resolvedSum = "等待检测读数录入"
+			}
+		case "image_compare":
+			if op.ImageCapture != nil {
+				m := op.ImageCapture.Model
+				plannedSum = fmt.Sprintf("%d 条件 × %d 通道 · %d 图像槽", len(m.Conditions), len(m.Channels), len(m.Slots))
+				capN := countCapturedImageSlots(m)
+				if op.ImageCapture.RawSourceAssetPath != "" && op.ImageCapture.RawSourceSizeBytes > ExternalAttachmentThresholdBytes {
+					resolvedSum = fmt.Sprintf("已归档 %d/%d 槽（外置大图 %.2f MiB）", capN, len(m.Slots), float64(op.ImageCapture.RawSourceSizeBytes)/(1024*1024))
+				} else {
+					resolvedSum = fmt.Sprintf("已归档 %d/%d 图像槽", capN, len(m.Slots))
+				}
 			}
 		case "step":
 			done := 0

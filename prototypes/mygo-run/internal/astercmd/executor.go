@@ -280,7 +280,19 @@ func executeSingleOp(source, cmdID string, args map[string]any, plateFormat, exc
 		}
 		stepID := strings.TrimSpace(strArg(args, "step_id"))
 		fmtVal := intArg(args, "format", plateFormat)
-		blk := CleanStarterBlock(doc, firstNonEmptyStr(stepID, "plate"), "plate", fmtVal, excessPct)
+		preset := strings.TrimSpace(strArg(args, "preset"))
+		var blk map[string]any
+		if preset == "slide_rack" {
+			blk = asterdoc.DefaultWave3Preset(doc, firstNonEmptyStr(stepID, "plate"), "slide_rack")
+			if nextSrc, ensureErr := ensurePlateGroupsDeclared(source, doc, blk); ensureErr == nil && nextSrc != "" && nextSrc != source {
+				source = nextSrc
+				if reparsed, pErr := asterdoc.Parse(source); pErr == nil {
+					doc = reparsed
+				}
+			}
+		} else {
+			blk = CleanStarterBlock(doc, firstNonEmptyStr(stepID, "plate"), "plate", fmtVal, excessPct)
+		}
 		if title := strings.TrimSpace(strArg(args, "title")); title != "" {
 			blk["title"] = title
 		}
@@ -527,6 +539,10 @@ func executeSingleOp(source, cmdID string, args map[string]any, plateFormat, exc
 		if kind == "calculator" && preset != "" {
 			blk = asterdoc.DefaultCalculatorPreset(doc, firstNonEmptyStr(stepID, kind), preset)
 			blk["id"] = asterdoc.EnsureUniqueBlockID(doc, firstNonEmptyStr(stepID, kind)+"-calc")
+		} else if (kind == "data_table" && preset == "allocation_matrix") ||
+			(kind == "timer" && preset == "proportional_timeline") ||
+			(kind == "attachment" && preset == "image_compare") {
+			blk = asterdoc.DefaultWave3Preset(doc, firstNonEmptyStr(stepID, kind), preset)
 		} else {
 			blk = CleanStarterBlock(doc, firstNonEmptyStr(stepID, kind), kind, plateFormat, excessPct)
 		}
@@ -1193,4 +1209,69 @@ func firstNonEmptyStr(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func ensurePlateGroupsDeclared(source string, doc *asterdoc.Document, plateBlk map[string]any) (string, error) {
+	if doc == nil || plateBlk == nil {
+		return source, nil
+	}
+	rawGroups, _ := plateBlk["groups"].(map[string]any)
+	if len(rawGroups) == 0 {
+		return source, nil
+	}
+	declared := map[string]bool{}
+	for _, g := range doc.GroupList() {
+		if g.ID != "" {
+			declared[g.ID] = true
+		}
+	}
+	var missing []map[string]any
+	for gid := range rawGroups {
+		if strings.TrimSpace(gid) == "" || declared[gid] {
+			continue
+		}
+		role := "treatment"
+		name := gid
+		if strings.Contains(strings.ToLower(gid), "ctrl") || strings.Contains(strings.ToLower(gid), "neg") {
+			role = "negative_control"
+			name = "No-Primary Control"
+		} else if strings.EqualFold(gid, "control") {
+			role = "control"
+			name = "Control"
+		}
+		missing = append(missing, map[string]any{
+			"id":                gid,
+			"name":              name,
+			"role":              role,
+			"independent_n":     1,
+			"technical_repeats": 1,
+		})
+	}
+	if len(missing) == 0 {
+		return source, nil
+	}
+	if gtMod, owner := findGroupTable(doc, ""); gtMod != nil {
+		rows := anySliceCopy(gtMod.Data["rows"])
+		for _, r := range missing {
+			rows = append(rows, r)
+		}
+		props := map[string]any{"rows": rows}
+		if owner != "" {
+			return asterdoc.UpdateStepBlockInSource(source, owner, gtMod.ID, props)
+		}
+		return doc.UpdateModule(gtMod.ID, props)
+	}
+	rowsAny := make([]any, 0, len(missing))
+	for _, r := range missing {
+		rowsAny = append(rowsAny, r)
+	}
+	gtBlk := map[string]any{
+		"kind":   "group_table",
+		"id":     asterdoc.EnsureUniqueBlockID(doc, "grp-rack"),
+		"schema": 1,
+		"title":  "实验分组",
+		"rows":   rowsAny,
+	}
+	next, _, err := asterdoc.InsertTopLevelModuleInSource(source, -1, gtBlk)
+	return next, err
 }

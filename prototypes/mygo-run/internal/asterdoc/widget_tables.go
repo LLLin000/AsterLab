@@ -14,6 +14,7 @@ import (
 
 	"asterlab-mygo-prototype/internal/theme"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
+	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 	"github.com/LLLin000/AsterCore/vizui"
 )
 
@@ -2322,6 +2323,10 @@ func (v *View) renderDataTable(data map[string]any) {
 	editableDesign := v.Mode == ModeDesign && !v.ReadOnly && v.Can(PermDocumentEdit)
 	interactiveRun := v.Mode == ModeRun && !v.ReadOnly
 
+	if coreasterdoc.IsAllocationMatrixModule(data) {
+		v.renderAllocationMatrix(tok, data, editableDesign)
+		return
+	}
 	if v.UnifiedLive {
 		v.renderUnifiedDataTable(tok, dark, data, editableDesign)
 		return

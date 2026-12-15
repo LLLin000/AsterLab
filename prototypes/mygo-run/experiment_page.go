@@ -1003,7 +1003,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 					args["preset"] = item.Preset
 				}
 			}
-			if item.Preset != "" && item.CommandID == "step.create" {
+			if item.Preset != "" && (item.CommandID == "step.create" || item.CommandID == "plate.create") {
 				args["preset"] = item.Preset
 			}
 			if item.CommandID == "doc.append_note" {
@@ -1132,6 +1132,13 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		}
 		v.OnImportAssetBytes = func(data []byte, origName string) (string, error) {
 			return a.vault.ImportAssetBytes(data, origName)
+		}
+		v.ExternalAttachmentStore = a.vault
+		v.OnStoreExternalAttachment = func(filename string, data []byte) (asterdoc.ExternalAttachmentRef, error) {
+			return a.vault.StoreExternalAttachment(data, filename, "application/octet-stream")
+		}
+		v.OnReadExternalAttachment = func(ref asterdoc.ExternalAttachmentRef) ([]byte, error) {
+			return a.vault.ReadAndVerifyExternalAttachment(ref)
 		}
 		v.OnImportPlateMatrixFile = func(targetTableID string) {
 			if err := a.importPlateDataIntoDoc(tab.FilePath, targetTableID); err != nil {

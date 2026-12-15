@@ -84,14 +84,17 @@ type View struct {
 	titleEditID          string
 	titleEditBuf         string
 	// Run-mode interactive execution callbacks & state (nil-safe in read-only views).
-	OnRecordActualParam  func(stepID, blockID, key, value, unit string)
-	OnToggleCheck        func(stepID, checkID string, checked bool)
-	OnRuleSkip           func(stepID, checkID, rule string)
-	OnTimerAction        func(stepID, blockID, action string)
-	OnSubmitTableReadout func(stepID, blockID string, payload map[string]any) error
-	OnExcludeSample      func(sampleID, status string)
-	OnLinkAsset          func(stepID, blockID, wellID string)
-	OnOpenExternalAsset  func(asset AssetThumb)
+	OnRecordActualParam       func(stepID, blockID, key, value, unit string)
+	OnToggleCheck             func(stepID, checkID string, checked bool)
+	OnRuleSkip                func(stepID, checkID, rule string)
+	OnTimerAction             func(stepID, blockID, action string)
+	OnSubmitTableReadout      func(stepID, blockID string, payload map[string]any) error
+	OnExcludeSample           func(sampleID, status string)
+	OnLinkAsset               func(stepID, blockID, wellID string)
+	OnOpenExternalAsset       func(asset AssetThumb)
+	ExternalAttachmentStore   ExternalAttachmentStore
+	OnStoreExternalAttachment func(filename string, data []byte) (ExternalAttachmentRef, error)
+	OnReadExternalAttachment  func(ref ExternalAttachmentRef) ([]byte, error)
 	AsyncDecode          bool
 	OnAsyncInvalidate    func()
 	ActualParams         map[string]string
@@ -234,6 +237,10 @@ type View struct {
 	vizSerialStates              map[string]*vizui.SerialDilutionBlockState
 	vizSerialSigs                map[string]string
 	vizRatioStates               map[string]*cachedRatioState
+	vizAllocStates               map[string]*cachedAllocState
+	vizSlideRackStates           map[string]*cachedSlideRackState
+	vizTimelineStates            map[string]*cachedTimelineState
+	vizImageCompareStates        map[string]*cachedImageCompareState
 	componentBrowserInsertOffset int
 	footnoteNoteH                map[string]float32
 	footnoteCollapsed            map[string]bool
@@ -1429,6 +1436,14 @@ func (v *View) renderUnifiedLiveDocument() {
 							v.OnExecuteSlash(SlashCommandItem{CommandID: "group.create", Kind: "group_table"}, "", insertAt)
 						case "plate_heatmap":
 							v.OnExecuteSlash(SlashCommandItem{CommandID: "plate.create", Kind: "plate", Preset: "heatmap"}, "", insertAt)
+						case "allocation_matrix":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "data_table", Preset: "allocation_matrix"}, "", insertAt)
+						case "slide_rack":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "plate.create", Kind: "plate", Preset: "slide_rack"}, "", insertAt)
+						case "proportional_timeline":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "timer", Preset: "proportional_timeline"}, "", insertAt)
+						case "image_compare":
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "attachment", Preset: "image_compare"}, "", insertAt)
 						case "data_table":
 							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: "data_table"}, "", insertAt)
 						case "seeding", "ratio_dilution", "serial_dilution", "standard_curve", "dose_response":
@@ -2089,6 +2104,10 @@ func (v *View) RenderModule(kind string, schema int, data map[string]any) {
 }
 
 func (v *View) plate(p *Plate) {
+	if p != nil && coreasterdoc.IsSlideRackPlate(localPlateToCorePlate(p)) {
+		v.renderSlideRack(p)
+		return
+	}
 	c := ui.Current()
 	t := c.Theme()
 	tok := theme.GetTokens(t)

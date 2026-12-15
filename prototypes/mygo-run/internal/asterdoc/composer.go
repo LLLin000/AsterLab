@@ -3,7 +3,9 @@ package asterdoc
 import (
 	"fmt"
 	"strings"
+	"time"
 
+	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	s "github.com/egoist/mygo/style"
@@ -599,6 +601,79 @@ func DefaultCalculatorPreset(doc *Document, stepID, preset string) map[string]an
 			},
 		}
 	}
+}
+
+// DefaultWave3Preset constructs a spec-valid AsterML v2 starter block for Wave 3 scientific components:
+// "allocation_matrix" (SC-09), "slide_rack" (SC-04), "proportional_timeline" (SC-21), "image_compare" (SC-32).
+func DefaultWave3Preset(doc *Document, stepID, preset string) map[string]any {
+	prefix := firstNonEmpty(strings.TrimSpace(stepID), "w3")
+	switch strings.ToLower(strings.TrimSpace(preset)) {
+	case "allocation_matrix":
+		id := nextUniqueBlockID(doc, prefix+"-alloc")
+		return coreasterdoc.SerializeAllocationMatrix(id, "样本–检测分配矩阵", coreasterdoc.AllocationMatrixModel{
+			Title: "样本–检测分配矩阵",
+			Assays: []coreasterdoc.AllocationAssayTarget{
+				{Key: "assay_col1", Label: "COL1", ControlEnabled: true, ControlLabel: "Ctrl-COL1 (No-1°)"},
+				{Key: "assay_ocn", Label: "OCN", ControlEnabled: true, ControlLabel: "Ctrl-OCN (No-1°)"},
+			},
+			Samples: []coreasterdoc.AllocationSampleRow{
+				{SampleID: "S01", Group: "Control", Role: "sample", Assignments: map[string]bool{"assay_col1": true, "assay_ocn": true}},
+				{SampleID: "S02", Group: "Control", Role: "sample", Assignments: map[string]bool{"assay_col1": true, "assay_ocn": true}},
+				{SampleID: "S03", Group: "Model", Role: "sample", Assignments: map[string]bool{"assay_col1": true, "assay_ocn": true}},
+			},
+		})
+	case "slide_rack":
+		id := nextUniqueBlockID(doc, prefix+"-rack")
+		alloc := coreasterdoc.AllocationMatrixModel{
+			Title: "样本–检测分配矩阵",
+			Assays: []coreasterdoc.AllocationAssayTarget{
+				{Key: "assay_col1", Label: "COL1", ControlEnabled: true, ControlLabel: "Ctrl-COL1 (No-1°)"},
+				{Key: "assay_ocn", Label: "OCN", ControlEnabled: true, ControlLabel: "Ctrl-OCN (No-1°)"},
+			},
+			Samples: []coreasterdoc.AllocationSampleRow{
+				{SampleID: "S01", Group: "Control", Role: "sample", Assignments: map[string]bool{"assay_col1": true, "assay_ocn": true}},
+				{SampleID: "S02", Group: "Model", Role: "sample", Assignments: map[string]bool{"assay_col1": true, "assay_ocn": true}},
+			},
+		}
+		rack := coreasterdoc.GenerateSlideRackFromAllocation(alloc, 1, "independent")
+		rack.DefaultVolumePerRegionUL = 100
+		p := coreasterdoc.BuildPlateFromSlideRack(id, "玻片与染色架布局", rack)
+		if m := corePlateToLocalMap(p); m != nil {
+			return m
+		}
+		return defaultStarterBlock(doc, stepID, "plate")
+	case "proportional_timeline":
+		id := nextUniqueBlockID(doc, prefix+"-timeline")
+		return coreasterdoc.SerializeProportionalTimelineToTimer(id, "染色与孵育时间分布", coreasterdoc.ProportionalTimelineModel{
+			Title:           "染色与孵育时间分布",
+			BaseStartRFC333: time.Date(2026, 12, 15, 9, 0, 0, 0, time.Local).Format(time.RFC3339),
+			Intervals: []coreasterdoc.TimelineInterval{
+				{ID: "iv-1", Label: "脱蜡复水与抗原修复", Lane: "主流程", ActionKind: "hands_on", OffsetMin: 0, DurationMin: 30, WindowMinMin: 20, WindowMaxMin: 40},
+				{ID: "iv-2", Label: "血清封闭", Lane: "主流程", ActionKind: "wait", OffsetMin: 30, DurationMin: 60, WindowMinMin: 45, WindowMaxMin: 75},
+				{ID: "iv-3", Label: "一抗 4℃ 过夜孵育", Lane: "主流程", ActionKind: "wait", OffsetMin: 90, DurationMin: 720, WindowMinMin: 600, WindowMaxMin: 840},
+				{ID: "iv-4", Label: "二抗避光孵育与封片", Lane: "主流程", ActionKind: "wait", OffsetMin: 810, DurationMin: 60, WindowMinMin: 50, WindowMaxMin: 75},
+			},
+		})
+	case "image_compare":
+		id := nextUniqueBlockID(doc, prefix+"-imgcmp")
+		return coreasterdoc.SerializeImageCompareToAttachment(id, "多条件显微图像对照", coreasterdoc.ImageCompareModel{
+			Title:             "多条件显微图像对照",
+			RowDimension:      "condition",
+			ColDimension:      "channel",
+			Conditions:        []string{"Control", "Model", "No-1° Ctrl"},
+			Channels:          []string{"DAPI", "COL1", "OCN"},
+			DefaultScaleBarUm: 50,
+			Slots: []coreasterdoc.ImagePanelSlot{
+				{SlotID: "slot-1", Condition: "Control", Channel: "DAPI", FOVIndex: 1, Status: "empty", ScaleBarUm: 50},
+				{SlotID: "slot-2", Condition: "Control", Channel: "COL1", FOVIndex: 1, Status: "empty", ScaleBarUm: 50},
+				{SlotID: "slot-3", Condition: "Control", Channel: "OCN", FOVIndex: 1, Status: "empty", ScaleBarUm: 50},
+				{SlotID: "slot-4", Condition: "Model", Channel: "DAPI", FOVIndex: 1, Status: "empty", ScaleBarUm: 50},
+				{SlotID: "slot-5", Condition: "Model", Channel: "COL1", FOVIndex: 1, Status: "empty", ScaleBarUm: 50},
+				{SlotID: "slot-6", Condition: "Model", Channel: "OCN", FOVIndex: 1, Status: "empty", ScaleBarUm: 50},
+			},
+		})
+	}
+	return defaultStarterBlock(doc, stepID, "prose")
 }
 
 func renderLiveStepComposer(v *View, step *Module) {
