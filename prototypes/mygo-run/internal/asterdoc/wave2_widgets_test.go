@@ -31,8 +31,18 @@ func TestWave2PresetsValidateAndRoundTrip(t *testing.T) {
 		if res.Err != nil {
 			t.Fatalf("preset %s eval: %v", preset, res.Err)
 		}
-		if len(res.Rows) == 0 {
-			t.Fatalf("preset %s produced no rows", preset)
+		if preset == "serial_dilution" {
+			if len(res.Rows) == 0 {
+				t.Fatalf("preset %s produced no rows", preset)
+			}
+		} else {
+			inM, _ := blk["inputs"].(map[string]any)
+			if pts, _ := inM["points"].([]any); len(pts) != 0 {
+				t.Fatalf("preset %s must start empty without fabricated points, got %d", preset, len(pts))
+			}
+			if arms, _ := inM["arms"].([]any); len(arms) != 0 {
+				t.Fatalf("preset %s must start empty without fabricated arms, got %d", preset, len(arms))
+			}
 		}
 		next, _, ierr := InsertTopLevelModuleInSource(blank, -1, blk)
 		if ierr != nil {
@@ -292,7 +302,34 @@ func TestWave2CalculatorUIRenders(t *testing.T) {
 		t.Fatalf("serial block missing micro warning: %v", tt1.Texts())
 	}
 
+	emptyStd := DefaultCalculatorPreset(doc, "s1", "standard_curve")
+	vEmptyStd := newView()
+	ttEmptyStd := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(theme.LightTheme())
+		tok := theme.GetTokens(c.Theme())
+		vEmptyStd.renderWave2StandardCurveCalculator(tok, "m-std-empty", "标准曲线拟合与反算", emptyStd)
+	}, 1100, 900)
+	ttEmptyStd.Frame()
+	if !strings.Contains(strings.Join(ttEmptyStd.Texts(), "\n"), "尚未录入标准点或绑定 Run 读数") {
+		t.Fatalf("empty standard_curve must render honest empty-state notice, got:\n%s", strings.Join(ttEmptyStd.Texts(), "\n"))
+	}
+
 	stdData := DefaultCalculatorPreset(doc, "s1", "standard_curve")
+	stdIn := stdData["inputs"].(map[string]any)
+	stdIn["points"] = []any{
+		map[string]any{"x": 0.0, "y": 0.05},
+		map[string]any{"x": 25.0, "y": 0.12},
+		map[string]any{"x": 125.0, "y": 0.35},
+		map[string]any{"x": 250.0, "y": 0.62},
+		map[string]any{"x": 500.0, "y": 1.10},
+		map[string]any{"x": 1000.0, "y": 1.98},
+	}
+	stdIn["unknowns"] = []any{
+		map[string]any{"sample_id": "Lysate-A", "signal": 0.85, "dilution_factor": 10.0},
+		map[string]any{"sample_id": "Lysate-Low", "signal": 0.06, "dilution_factor": 1.0},
+		map[string]any{"sample_id": "Lysate-High", "signal": 2.40, "dilution_factor": 2.0},
+	}
 	v2 := newView()
 	tt2 := ui.NewTester(func() {
 		c := ui.Current()
@@ -306,7 +343,32 @@ func TestWave2CalculatorUIRenders(t *testing.T) {
 		t.Fatalf("standard curve missing LLOQ/ULOQ flags:\n%s", joined2)
 	}
 
+	emptyDose := DefaultCalculatorPreset(doc, "s1", "dose_response")
+	vEmptyDose := newView()
+	ttEmptyDose := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(theme.LightTheme())
+		tok := theme.GetTokens(c.Theme())
+		vEmptyDose.renderWave2DoseResponseCalculator(tok, "m-dose-empty", "剂量响应 / IC50 曲线", emptyDose)
+	}, 1100, 900)
+	ttEmptyDose.Frame()
+	if !strings.Contains(strings.Join(ttEmptyDose.Texts(), "\n"), "尚未录入剂量数据或绑定 Run 读数") {
+		t.Fatalf("empty dose_response must render honest empty-state notice, got:\n%s", strings.Join(ttEmptyDose.Texts(), "\n"))
+	}
+
 	doseData := DefaultCalculatorPreset(doc, "s1", "dose_response")
+	doseIn := doseData["inputs"].(map[string]any)
+	doseIn["arms"] = []any{
+		map[string]any{
+			"group_name": "Drug A",
+			"points": []any{
+				map[string]any{"x": 0.1, "y": 96.0},
+				map[string]any{"x": 1.0, "y": 82.0},
+				map[string]any{"x": 10.0, "y": 51.0},
+				map[string]any{"x": 100.0, "y": 14.0},
+			},
+		},
+	}
 	v3 := newView()
 	tt3 := ui.NewTester(func() {
 		c := ui.Current()

@@ -2,6 +2,7 @@ package asterdoc
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"math"
@@ -10,10 +11,10 @@ import (
 	"strings"
 	"time"
 
+	coreanalysis "github.com/LLLin000/AsterCore/analysis"
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 	corescimath "github.com/LLLin000/AsterCore/scimath"
 
-	"asterlab-mygo-prototype/internal/analysis"
 	"asterlab-mygo-prototype/internal/labio"
 )
 
@@ -129,26 +130,53 @@ type RunReadoutWellRow struct {
 	ExcludeReason string   `json:"excludeReason,omitempty"`
 }
 
-// RunCCK8Group mirrors analysis.CCK8Group with camelCase JSON tags.
+// RunExperimentalUnitStat tracks unit-level biological summary inside a CCK-8 group.
+type RunExperimentalUnitStat struct {
+	SampleID       string    `json:"sampleID"`
+	PlateID        string    `json:"plateID,omitempty"`
+	ReplicateCount int       `json:"replicateCount"`
+	Mean           float64   `json:"mean"`
+	SD             float64   `json:"sd"`
+	CV             float64   `json:"cv"`
+	Values         []float64 `json:"values,omitempty"`
+}
+
+// RunCCK8Group mirrors coreanalysis.CCK8Group with camelCase JSON tags.
 type RunCCK8Group struct {
-	Group            string  `json:"group"`
-	N                int     `json:"n"`
-	Missing          int     `json:"missing"`
-	Invalid          int     `json:"invalid"`
-	Undetected       int     `json:"undetected"`
-	Mean             float64 `json:"mean"`
-	SD               float64 `json:"sd"`
-	RelativeActivity float64 `json:"relativeActivity"`
+	Group            string                    `json:"group"`
+	N                int                       `json:"n"`
+	UnitN            int                       `json:"unitN"`
+	WellN            int                       `json:"wellN"`
+	Missing          int                       `json:"missing"`
+	Invalid          int                       `json:"invalid"`
+	Undetected       int                       `json:"undetected"`
+	Excluded         int                       `json:"excluded"`
+	Mean             float64                   `json:"mean"`
+	SD               float64                   `json:"sd"`
+	WellMean         float64                   `json:"wellMean"`
+	WellSD           float64                   `json:"wellSD"`
+	CorrectedMean    *float64                  `json:"correctedMean,omitempty"`
+	RelativeActivity float64                   `json:"relativeActivity"`
+	Units            []RunExperimentalUnitStat `json:"units,omitempty"`
 }
 
-// RunCCK8Summary is the persisted CCK-8 analysis for one imported readout.
+// RunCCK8Summary is the persisted CCK-8 analysis for one bound readout dataset.
 type RunCCK8Summary struct {
-	ControlGroup string         `json:"controlGroup,omitempty"`
-	PlateIDs     []string       `json:"plateIDs,omitempty"`
-	Groups       []RunCCK8Group `json:"groups,omitempty"`
+	Metric            string         `json:"metric,omitempty"`
+	Unit              string         `json:"unit,omitempty"`
+	ControlGroup      string         `json:"controlGroup,omitempty"`
+	PlateIDs          []string       `json:"plateIDs,omitempty"`
+	AggregationLevel  string         `json:"aggregationLevel,omitempty"`
+	BlankMode         string         `json:"blankMode,omitempty"`
+	BlankGroup        string         `json:"blankGroup,omitempty"`
+	BlankMean         *float64       `json:"blankMean,omitempty"`
+	NormalizationMode string         `json:"normalizationMode,omitempty"`
+	DatasetSHA256     string         `json:"datasetSHA256,omitempty"`
+	DatasetRevision   int            `json:"datasetRevision,omitempty"`
+	Groups            []RunCCK8Group `json:"groups,omitempty"`
 }
 
-// RunReadoutRecord holds data-table readout recording state for one Run operation.
+// RunReadoutRecord holds raw data-table readout recording state for one Run operation.
 type RunReadoutRecord struct {
 	TableID           string              `json:"tableID"`
 	TableTitle        string              `json:"tableTitle,omitempty"`
@@ -158,12 +186,77 @@ type RunReadoutRecord struct {
 	SourceFileName    string              `json:"sourceFileName,omitempty"`
 	SourceFormat      string              `json:"sourceFormat,omitempty"`
 	SourceSHA256      string              `json:"sourceSHA256,omitempty"`
+	RawSourceBase64   string              `json:"rawSourceBase64,omitempty"`
+	DatasetRevision   int                 `json:"datasetRevision,omitempty"`
 	PlateID           string              `json:"plateID,omitempty"`
 	MetricColumns     []string            `json:"metricColumns,omitempty"`
 	MetricUnits       map[string]string   `json:"metricUnits,omitempty"`
 	Rows              []RunReadoutWellRow `json:"rows,omitempty"`
 	AnalysisSummary   *RunCCK8Summary     `json:"analysisSummary,omitempty"`
 	ManualSummaryOnly bool                `json:"manualSummaryOnly,omitempty"`
+}
+
+// RunAnalysisBinding explicitly binds an analysis method to a Run readout dataset and parameters.
+type RunAnalysisBinding struct {
+	AnalysisID              string             `json:"analysisID,omitempty"`
+	OperationID             string             `json:"operationID,omitempty"`
+	TableID                 string             `json:"tableID,omitempty"`
+	PlateID                 string             `json:"plateID,omitempty"`
+	Method                  string             `json:"method"` // "cck8_viability" | "standard_curve_bca"
+	Metric                  string             `json:"metric"`
+	Unit                    string             `json:"unit,omitempty"`
+	ControlGroup            string             `json:"controlGroup,omitempty"`
+	BlankMode               string             `json:"blankMode,omitempty"` // "none" | "already_subtracted" | "group" | "fixed_value"
+	BlankGroup              string             `json:"blankGroup,omitempty"`
+	BlankValue              *float64           `json:"blankValue,omitempty"`
+	NormalizationMode       string             `json:"normalizationMode,omitempty"`
+	CurveModel              string             `json:"curveModel,omitempty"` // "ols" | "wls_1_x" | "wls_1_x2" | "4pl"
+	ConcUnit                string             `json:"concUnit,omitempty"`
+	StandardConcByWell      map[string]float64 `json:"standardConcByWell,omitempty"`
+	UnknownDilutionBySample map[string]float64 `json:"unknownDilutionBySample,omitempty"`
+}
+
+// RunStdCurveUnknownResult holds back-calculated concentration (diluted and dilution-corrected)
+// for an unknown well or experimental unit.
+type RunStdCurveUnknownResult struct {
+	SampleID       string   `json:"sampleID"`
+	Well           string   `json:"well,omitempty"`
+	WellCount      int      `json:"wellCount,omitempty"`
+	Signal         float64  `json:"signal"`
+	DilutionFactor float64  `json:"dilutionFactor"`
+	DilutedConc    *float64 `json:"dilutedConc,omitempty"`
+	UndilutedConc  *float64 `json:"undilutedConc,omitempty"`
+	RangeFlag      string   `json:"rangeFlag"`
+}
+
+// RunStdCurveResult holds the fitted standard curve and back-calculated unknowns for a Run readout.
+type RunStdCurveResult struct {
+	Model          string                     `json:"model"`
+	Converged      bool                       `json:"converged"`
+	ErrorMsg       string                     `json:"errorMsg,omitempty"`
+	R2             float64                    `json:"r2"`
+	RMSE           float64                    `json:"rmse"`
+	Slope          float64                    `json:"slope,omitempty"`
+	Intercept      float64                    `json:"intercept,omitempty"`
+	LLOQ           float64                    `json:"lloq"`
+	ULOQ           float64                    `json:"uloq"`
+	ConcUnit       string                     `json:"concUnit,omitempty"`
+	StandardPointN int                        `json:"standardPointN"`
+	ExcludedStdN   int                        `json:"excludedStdN,omitempty"`
+	Unknowns       []RunStdCurveUnknownResult `json:"unknowns,omitempty"`
+}
+
+// RunAnalysisRecord stores a version-pinned analytical projection bound to one Run readout dataset.
+type RunAnalysisRecord struct {
+	AnalysisID      string             `json:"analysisID"`
+	Binding         RunAnalysisBinding `json:"binding"`
+	DatasetSHA256   string             `json:"datasetSHA256,omitempty"`
+	DatasetRevision int                `json:"datasetRevision,omitempty"`
+	Stale           bool               `json:"stale,omitempty"`
+	StaleReason     string             `json:"staleReason,omitempty"`
+	CCK8            *RunCCK8Summary    `json:"cck8,omitempty"`
+	StandardCurve   *RunStdCurveResult `json:"standardCurve,omitempty"`
+	ComputedAt      time.Time          `json:"computedAt"`
 }
 
 // RunAmendmentRecord is an audited correction to a Run operation.
@@ -180,14 +273,15 @@ type RunAmendmentRecord struct {
 
 // RunWellStatusRecord is the decoupled per-well status inside one Run.
 type RunWellStatusRecord struct {
-	ContainerID         string    `json:"containerID"`
-	WellID              string    `json:"wellID"`
-	Flagged             bool      `json:"flagged,omitempty"`
-	FlagReason          string    `json:"flagReason,omitempty"`
-	ExcludeFromOps      []string  `json:"excludeFromOps,omitempty"`
-	ExcludeFromAnalysis bool      `json:"excludeFromAnalysis,omitempty"`
-	Removed             bool      `json:"removed,omitempty"`
-	UpdatedAt           time.Time `json:"updatedAt"`
+	ContainerID           string    `json:"containerID"`
+	WellID                string    `json:"wellID"`
+	Flagged               bool      `json:"flagged,omitempty"`
+	FlagReason            string    `json:"flagReason,omitempty"`
+	ExcludeFromOps        []string  `json:"excludeFromOps,omitempty"`
+	ExcludeFromAnalysis   bool      `json:"excludeFromAnalysis,omitempty"`
+	AnalysisExcludeReason string    `json:"analysisExcludeReason,omitempty"`
+	Removed               bool      `json:"removed,omitempty"`
+	UpdatedAt             time.Time `json:"updatedAt"`
 }
 
 // RunDeviationRecord captures well-level outliers and execution deviations inside a Run.
@@ -260,6 +354,7 @@ type ScientificRun struct {
 	WellStatuses         map[string]map[string]RunWellStatusRecord `json:"wellStatuses,omitempty"`
 	ActiveOperationID    string                                    `json:"activeOperationID,omitempty"`
 	Operations           []RunOperationRecord                      `json:"operations,omitempty"`
+	Analyses             []RunAnalysisRecord                       `json:"analyses,omitempty"`
 	ExcludedWellsByPlate map[string][]string                       `json:"excludedWellsByPlate,omitempty"`
 	Deviations           []RunDeviationRecord                      `json:"deviations,omitempty"`
 }
@@ -1880,15 +1975,18 @@ func buildReadoutRows(run *ScientificRun, frozenDoc *Document, plate *Plate, pla
 			if st, ok := run.WellStatuses[plateID][well]; ok {
 				if st.Removed {
 					excluded = true
-					excludeReason = "removed"
+					excludeReason = firstNonEmpty(strings.TrimSpace(st.FlagReason), "removed")
 				} else if st.ExcludeFromAnalysis {
 					excluded = true
-					excludeReason = "exclude_from_analysis"
+					excludeReason = firstNonEmpty(strings.TrimSpace(st.AnalysisExcludeReason), strings.TrimSpace(st.FlagReason), "exclude_from_analysis")
 				}
 			}
 		}
 		makeRow := func(metric string, val *float64, raw, unit string) RunReadoutWellRow {
 			status := labio.ClassifyValueStatus(raw, val)
+			if ws := strings.ToLower(strings.TrimSpace(rd.ValueStatus)); ws != "" && ws != "ok" {
+				status = ws
+			}
 			var vcopy *float64
 			if val != nil {
 				vv := *val
@@ -1952,10 +2050,123 @@ func readoutPreviewCounts(rows []RunReadoutWellRow) (matched, unmatched, sampleB
 	return matched, unmatched, sampleBound, excluded, wells
 }
 
-func computeCCK8Summary(run *ScientificRun, frozenDoc *Document, plate *Plate, plateID string, rows []RunReadoutWellRow, sha string) *RunCCK8Summary {
-	// Cross-plate ambiguity guard: multiple plates without explicit linkage.
+// RecoverRunReadoutSourceBytes decodes the persisted raw source bytes and verifies SHA-256 integrity.
+func RecoverRunReadoutSourceBytes(ro *RunReadoutRecord) ([]byte, error) {
+	if ro == nil || strings.TrimSpace(ro.RawSourceBase64) == "" {
+		return nil, fmt.Errorf("未保存原始读数文件字节快照")
+	}
+	raw, err := base64.StdEncoding.DecodeString(ro.RawSourceBase64)
+	if err != nil {
+		return nil, fmt.Errorf("原始读数解码失败：%w", err)
+	}
+	if ro.SourceSHA256 != "" {
+		sum := sha256.Sum256(raw)
+		if hex.EncodeToString(sum[:]) != ro.SourceSHA256 {
+			return nil, fmt.Errorf("原始读数 SHA-256 校验失败")
+		}
+	}
+	return raw, nil
+}
+
+func resolveReadoutOpAndPlate(run *ScientificRun, frozenDoc *Document, opID, tableID string) (*RunOperationRecord, *Plate, error) {
+	if run == nil {
+		return nil, nil, fmt.Errorf("Run 实例为空")
+	}
+	var op *RunOperationRecord
+	for i := range run.Operations {
+		cur := &run.Operations[i]
+		if cur.Readout == nil || cur.Readout.ManualSummaryOnly || len(cur.Readout.Rows) == 0 {
+			continue
+		}
+		if strings.TrimSpace(opID) != "" && cur.OperationID == strings.TrimSpace(opID) {
+			op = cur
+			break
+		}
+		if strings.TrimSpace(tableID) != "" && (cur.ModuleID == strings.TrimSpace(tableID) || cur.Readout.TableID == strings.TrimSpace(tableID)) {
+			op = cur
+			break
+		}
+		if strings.TrimSpace(opID) == "" && strings.TrimSpace(tableID) == "" {
+			op = cur
+			break
+		}
+	}
+	if op == nil || op.Readout == nil {
+		return nil, nil, fmt.Errorf("未找到绑定分析的已导入读数数据集")
+	}
+	var pl *Plate
+	if frozenDoc != nil {
+		flat, _ := flattenModules(frozenDoc.Modules)
+		for _, m := range flat {
+			if m.Kind == "plate" && m.Plate != nil && (op.Readout.PlateID == "" || m.ID == op.Readout.PlateID) {
+				pl = m.Plate
+				break
+			}
+		}
+	}
+	return op, pl, nil
+}
+
+func resolveExplicitMetric(ro *RunReadoutRecord, metric string) (string, string, error) {
+	m := strings.TrimSpace(metric)
+	cols := ro.MetricColumns
+	if len(cols) == 0 {
+		seen := map[string]bool{}
+		for _, r := range ro.Rows {
+			if r.Metric != "" && !seen[r.Metric] {
+				seen[r.Metric] = true
+				cols = append(cols, r.Metric)
+			}
+		}
+	}
+	if m == "" {
+		if len(cols) > 1 {
+			return "", "", fmt.Errorf("检测到多指标读数 (%s)，请显式指定分析指标 Metric", strings.Join(cols, ", "))
+		}
+		if len(cols) == 1 {
+			m = cols[0]
+		} else {
+			m = "value"
+		}
+	} else if len(cols) > 0 {
+		found := false
+		for _, c := range cols {
+			if c == m {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return "", "", fmt.Errorf("读数数据集中不存在指定指标 %q（可用：%s）", m, strings.Join(cols, ", "))
+		}
+	}
+	unit := ""
+	if ro.MetricUnits != nil {
+		unit = ro.MetricUnits[m]
+	}
+	if unit == "" {
+		for _, r := range ro.Rows {
+			if r.Metric == m && r.Unit != "" {
+				unit = r.Unit
+				break
+			}
+		}
+	}
+	return m, unit, nil
+}
+
+func buildCoreAnalysisCellsForMetric(frozenDoc *Document, plate *Plate, ro *RunReadoutRecord, metric string) ([]coreanalysis.Cell, map[string]string, error) {
+	groupRole := map[string]string{}
+	if frozenDoc != nil {
+		for _, gi := range frozenDoc.GroupList() {
+			groupRole[gi.ID] = strings.TrimSpace(gi.Role)
+			if gi.Name != "" {
+				groupRole[gi.Name] = strings.TrimSpace(gi.Role)
+			}
+		}
+	}
 	plateSet := map[string]bool{}
-	for _, r := range rows {
+	for _, r := range ro.Rows {
 		if r.PlateID != "" {
 			plateSet[r.PlateID] = true
 		}
@@ -1966,13 +2177,218 @@ func computeCCK8Summary(run *ScientificRun, frozenDoc *Document, plate *Plate, p
 			linkage = strings.TrimSpace(plate.SampleLinkage)
 		}
 		if linkage != "shared_units" && linkage != "independent_units" {
-			return nil
+			return nil, nil, fmt.Errorf("跨多块孔板读数未确认样本关联 (sample_linkage)，拒绝未确认的跨板合并")
 		}
 	}
-	if len(rows) == 0 {
-		return nil
+	var cells []coreanalysis.Cell
+	linkage := ""
+	if plate != nil {
+		linkage = strings.TrimSpace(plate.SampleLinkage)
 	}
-	primary := rows[0].Metric
+	for _, r := range ro.Rows {
+		if r.Metric != metric {
+			continue
+		}
+		gid := firstNonEmpty(r.GroupID, r.GroupName)
+		if gid == "" {
+			continue
+		}
+		var st coreanalysis.CellStatus
+		var valPtr *float64
+		if r.Excluded {
+			st = coreanalysis.Excluded
+		} else {
+			vs := strings.ToLower(strings.TrimSpace(r.ValueStatus))
+			switch vs {
+			case "above_uloq", "overflow", "invalid":
+				st = coreanalysis.Invalid
+			case "below_lod", "no_amplification", "not_detected", "undetected":
+				st = coreanalysis.Undetected
+			case "missing":
+				st = coreanalysis.Missing
+			default:
+				if r.Value == nil || math.IsNaN(*r.Value) || math.IsInf(*r.Value, 0) {
+					st = coreanalysis.Missing
+				} else {
+					v := *r.Value
+					valPtr = &v
+					st = coreanalysis.Raw
+				}
+			}
+		}
+		cells = append(cells, coreanalysis.Cell{
+			PlateID:       firstNonEmpty(r.PlateID, ro.PlateID),
+			SampleLinkage: linkage,
+			Group:         gid,
+			SampleID:      r.SampleID,
+			Replicate:     r.Replicate,
+			Value:         valPtr,
+			Status:        st,
+		})
+	}
+	return cells, groupRole, nil
+}
+
+// RunCCK8Analysis executes an explicitly bound CCK-8 viability analysis over a Run's imported readout dataset.
+func RunCCK8Analysis(run *ScientificRun, binding RunAnalysisBinding, now time.Time) (*RunAnalysisRecord, error) {
+	if run == nil {
+		return nil, fmt.Errorf("Run 实例为空")
+	}
+	frozenDoc, err := Parse(run.FrozenDesignSource)
+	if err != nil {
+		return nil, fmt.Errorf("冻结设计解析失败：%w", err)
+	}
+	op, plate, err := resolveReadoutOpAndPlate(run, frozenDoc, binding.OperationID, binding.TableID)
+	if err != nil {
+		return nil, err
+	}
+	ro := op.Readout
+	metric, unit, err := resolveExplicitMetric(ro, binding.Metric)
+	if err != nil {
+		return nil, err
+	}
+	cells, groupRole, err := buildCoreAnalysisCellsForMetric(frozenDoc, plate, ro, metric)
+	if err != nil {
+		return nil, err
+	}
+	if len(cells) == 0 {
+		return nil, fmt.Errorf("指标 %q 下没有可分析的分组读数", metric)
+	}
+	controlGroup := strings.TrimSpace(binding.ControlGroup)
+	if controlGroup == "" {
+		return nil, fmt.Errorf("CCK-8 分析必须显式指定对照组 (controlGroup)")
+	}
+	if strings.EqualFold(groupRole[controlGroup], "blank") || strings.EqualFold(controlGroup, "blank") {
+		return nil, fmt.Errorf("Blank 对照组 %q 不能作为 CCK-8 处理对照组", controlGroup)
+	}
+	blankMode := strings.TrimSpace(binding.BlankMode)
+	if blankMode == "" {
+		blankMode = "none"
+	}
+	blankGroup := strings.TrimSpace(binding.BlankGroup)
+	if blankMode == "group" && blankGroup == "" {
+		// Resolve explicitly tagged blank group from frozen design only when user chose BlankMode="group"
+		for _, c := range cells {
+			if strings.EqualFold(groupRole[c.Group], "blank") || strings.EqualFold(c.Group, "blank") {
+				blankGroup = c.Group
+				break
+			}
+		}
+		if blankGroup == "" {
+			return nil, fmt.Errorf("BlankMode=group 需要孔板中存在 Blank 组或显式指定 blankGroup")
+		}
+	}
+	linkage := ""
+	if plate != nil {
+		linkage = strings.TrimSpace(plate.SampleLinkage)
+	}
+	res, err := coreanalysis.AnalyzeCCK8WithOptions(
+		cells,
+		controlGroup,
+		coreanalysis.Provenance{BatchID: firstNonEmpty(ro.SourceSHA256, run.RunID), EventID: fmt.Sprintf("cck8:%s:rev%d", op.OperationID, ro.DatasetRevision)},
+		coreanalysis.CCK8Options{
+			SampleLinkage:     linkage,
+			BlankMode:         blankMode,
+			BlankGroup:        blankGroup,
+			BlankValue:        binding.BlankValue,
+			NormalizationMode: binding.NormalizationMode,
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	sum := &RunCCK8Summary{
+		Metric:            metric,
+		Unit:              unit,
+		ControlGroup:      res.ControlGroup,
+		PlateIDs:          append([]string(nil), res.PlateIDs...),
+		AggregationLevel:  res.AggregationLevel,
+		BlankMode:         res.BlankMode,
+		BlankGroup:        res.BlankGroup,
+		BlankMean:         res.BlankMean,
+		NormalizationMode: res.NormalizationMode,
+		DatasetSHA256:     ro.SourceSHA256,
+		DatasetRevision:   ro.DatasetRevision,
+	}
+	for _, g := range res.Groups {
+		var units []RunExperimentalUnitStat
+		for _, u := range g.Units {
+			units = append(units, RunExperimentalUnitStat{
+				SampleID: u.SampleID, PlateID: u.PlateID, ReplicateCount: u.ReplicateCount,
+				Mean: u.Mean, SD: u.SD, CV: u.CV, Values: append([]float64(nil), u.Values...),
+			})
+		}
+		sum.Groups = append(sum.Groups, RunCCK8Group{
+			Group: g.Group, N: g.N, UnitN: g.UnitN, WellN: g.WellN,
+			Missing: g.Missing, Invalid: g.Invalid, Undetected: g.Undetected, Excluded: g.Excluded,
+			Mean: g.Mean, SD: g.SD, WellMean: g.WellMean, WellSD: g.WellSD,
+			CorrectedMean: g.CorrectedMean, RelativeActivity: g.RelativeActivity, Units: units,
+		})
+	}
+	now = normalizeRunNow(now)
+	binding.Method = "cck8_viability"
+	binding.OperationID = op.OperationID
+	binding.TableID = ro.TableID
+	binding.PlateID = ro.PlateID
+	binding.Metric = metric
+	binding.Unit = unit
+	binding.ControlGroup = res.ControlGroup
+	binding.BlankMode = res.BlankMode
+	binding.BlankGroup = res.BlankGroup
+	binding.NormalizationMode = res.NormalizationMode
+	aid := firstNonEmpty(strings.TrimSpace(binding.AnalysisID), fmt.Sprintf("cck8-%s-%s", op.OperationID, metric))
+	binding.AnalysisID = aid
+	rec := RunAnalysisRecord{
+		AnalysisID:      aid,
+		Binding:         binding,
+		DatasetSHA256:   ro.SourceSHA256,
+		DatasetRevision: ro.DatasetRevision,
+		CCK8:            sum,
+		ComputedAt:      now,
+	}
+	upsertRunAnalysis(run, rec)
+	ro.AnalysisSummary = sum
+	run.UpdatedAt = now
+	return &rec, nil
+}
+
+// RunStandardCurveAnalysis executes an explicitly bound BCA/ELISA standard-curve fit and unknown back-calculation
+// directly over a Run's imported readout dataset and frozen plate concentration/dilution metadata.
+func RunStandardCurveAnalysis(run *ScientificRun, binding RunAnalysisBinding, now time.Time) (*RunAnalysisRecord, error) {
+	if run == nil {
+		return nil, fmt.Errorf("Run 实例为空")
+	}
+	frozenDoc, err := Parse(run.FrozenDesignSource)
+	if err != nil {
+		return nil, fmt.Errorf("冻结设计解析失败：%w", err)
+	}
+	op, plate, err := resolveReadoutOpAndPlate(run, frozenDoc, binding.OperationID, binding.TableID)
+	if err != nil {
+		return nil, err
+	}
+	ro := op.Readout
+	metric, unit, err := resolveExplicitMetric(ro, binding.Metric)
+	if err != nil {
+		return nil, err
+	}
+	modelName := strings.TrimSpace(binding.CurveModel)
+	if modelName == "" {
+		modelName = "ols"
+	}
+	var model coreanalysis.StandardCurveModel
+	switch strings.ToLower(modelName) {
+	case "ols":
+		model = coreanalysis.StandardCurveOLS
+	case "wls_1_x", "wls_1x":
+		model = coreanalysis.StandardCurveWLS1X
+	case "wls_1_x2", "wls_1x2":
+		model = coreanalysis.StandardCurveWLS1X2
+	case "4pl":
+		model = coreanalysis.StandardCurve4PL
+	default:
+		return nil, fmt.Errorf("不支持的标准曲线拟合模型 %q", modelName)
+	}
+
 	groupRole := map[string]string{}
 	for _, gi := range frozenDoc.GroupList() {
 		groupRole[gi.ID] = strings.TrimSpace(gi.Role)
@@ -1980,72 +2396,207 @@ func computeCCK8Summary(run *ScientificRun, frozenDoc *Document, plate *Plate, p
 			groupRole[gi.Name] = strings.TrimSpace(gi.Role)
 		}
 	}
-	control := ""
-	for _, r := range rows {
-		gid := firstNonEmpty(r.GroupID, r.GroupName)
-		role := firstNonEmpty(r.Role, groupRole[gid], groupRole[r.GroupName])
-		if strings.EqualFold(role, "control") || strings.EqualFold(role, "negative_control") || strings.EqualFold(groupRole[gid], "control") || strings.EqualFold(groupRole[r.GroupName], "control") {
-			control = gid
-			break
-		}
-	}
-	if control == "" {
-		for _, r := range rows {
-			gid := firstNonEmpty(r.GroupID, r.GroupName)
-			role := firstNonEmpty(r.Role, groupRole[gid], groupRole[r.GroupName])
-			if strings.EqualFold(role, "vehicle") {
-				control = gid
-				break
+
+	resolveWellConc := func(well string) (float64, bool) {
+		if binding.StandardConcByWell != nil {
+			if c, ok := binding.StandardConcByWell[well]; ok {
+				return c, true
 			}
 		}
+		if plate != nil {
+			if layer, ok := plate.Layers["concentration"]; ok {
+				if raw, ok2 := layer[well]; ok2 {
+					if v, perr := strconv.ParseFloat(strings.Fields(strings.TrimSpace(raw))[0], 64); perr == nil {
+						return v, true
+					}
+				}
+			}
+			for key, vals := range plate.Factors {
+				if strings.Contains(strings.ToLower(key), "conc") {
+					if raw, ok2 := vals[well]; ok2 {
+						if v, perr := strconv.ParseFloat(strings.Fields(strings.TrimSpace(raw))[0], 64); perr == nil {
+							return v, true
+						}
+					}
+				}
+			}
+		}
+		return 0, false
 	}
-	if control == "" {
-		return nil
+
+	resolveDilution := func(sampleID, well string) float64 {
+		if binding.UnknownDilutionBySample != nil {
+			if d, ok := binding.UnknownDilutionBySample[sampleID]; ok && d > 0 {
+				return d
+			}
+		}
+		if plate != nil {
+			if layer, ok := plate.Layers["dilution_factor"]; ok {
+				if raw, ok2 := layer[well]; ok2 {
+					if v, perr := strconv.ParseFloat(strings.Fields(strings.TrimSpace(raw))[0], 64); perr == nil && v > 0 {
+						return v
+					}
+				}
+			}
+		}
+		return 1.0
 	}
-	if strings.EqualFold(groupRole[control], "blank") || strings.EqualFold(control, "blank") {
-		return nil
+
+	var stdPts []coreanalysis.StandardPoint
+	excludedStdN := 0
+	type unitBucket struct {
+		sampleID string
+		wells    []string
+		signals  []float64
+		dilution float64
+		flags    []string
 	}
-	var cells []analysis.Cell
-	for _, r := range rows {
-		if r.Metric != primary || r.Excluded || r.Value == nil {
+	unitBuckets := map[string]*unitBucket{}
+	var unitOrder []string
+
+	for _, r := range ro.Rows {
+		if r.Metric != metric {
 			continue
 		}
-		gid := firstNonEmpty(r.GroupID, r.GroupName)
-		if gid == "" {
+		well := strings.ToUpper(strings.TrimSpace(r.Well))
+		role := strings.ToLower(strings.TrimSpace(firstNonEmpty(r.Role, groupRole[r.GroupID], groupRole[r.GroupName])))
+		if role == "blank" {
 			continue
 		}
-		role := firstNonEmpty(r.Role, groupRole[gid], groupRole[r.GroupName])
-		if strings.EqualFold(role, "blank") {
+		conc, hasConc := resolveWellConc(well)
+		isStd := role == "standard" || hasConc
+		vs := strings.ToLower(strings.TrimSpace(r.ValueStatus))
+		badState := r.Excluded || vs == "overflow" || vs == "above_uloq" || vs == "invalid" || vs == "missing" || vs == "below_lod" || vs == "no_amplification" || vs == "not_detected" || r.Value == nil
+		if isStd {
+			if !hasConc {
+				continue
+			}
+			sigVal := 0.0
+			if r.Value != nil {
+				sigVal = *r.Value
+			}
+			if badState {
+				excludedStdN++
+			}
+			stdPts = append(stdPts, coreanalysis.StandardPoint{
+				Concentration: conc,
+				Signal:        sigVal,
+				Excluded:      badState,
+			})
 			continue
 		}
-		st := analysis.Raw
-		switch strings.ToLower(r.ValueStatus) {
-		case "missing":
-			st = analysis.Missing
-		case "overflow", "invalid":
-			st = analysis.Invalid
-		case "undetected":
-			st = analysis.Undetected
+		sid := firstNonEmpty(strings.TrimSpace(r.SampleID), well)
+		ub := unitBuckets[sid]
+		if ub == nil {
+			ub = &unitBucket{sampleID: sid, dilution: resolveDilution(sid, well)}
+			unitBuckets[sid] = ub
+			unitOrder = append(unitOrder, sid)
 		}
-		cells = append(cells, analysis.Cell{Group: gid, SampleID: r.SampleID, Replicate: r.Replicate, Value: r.Value, Status: st})
+		ub.wells = append(ub.wells, well)
+		if !badState && r.Value != nil {
+			ub.signals = append(ub.signals, *r.Value)
+		} else if !r.Excluded && vs != "" && vs != "ok" && vs != "zero" {
+			ub.flags = append(ub.flags, vs)
+		}
 	}
-	if len(cells) == 0 {
-		return nil
+
+	if len(stdPts) == 0 {
+		return nil, fmt.Errorf("未找到标准曲线校准点（请指定 StandardConcByWell 或在孔板中设置 standard 角色与 concentration 层）")
 	}
-	res, err := analysis.AnalyzeCCK8(cells, control, analysis.Provenance{BatchID: sha, EventID: "run-readout:" + sha})
-	if err != nil {
-		return nil
+	fit := coreanalysis.FitStandardCurve(stdPts, model)
+
+	var unksIn []coreanalysis.UnknownSampleInput
+	var unksMeta []*unitBucket
+	var outUnks []RunStdCurveUnknownResult
+	for _, sid := range unitOrder {
+		ub := unitBuckets[sid]
+		if len(ub.signals) == 0 {
+			flag := "missing"
+			if len(ub.flags) > 0 {
+				flag = ub.flags[0]
+			}
+			outUnks = append(outUnks, RunStdCurveUnknownResult{
+				SampleID: sid, Well: strings.Join(ub.wells, ","), WellCount: len(ub.wells),
+				DilutionFactor: ub.dilution, RangeFlag: flag,
+			})
+			continue
+		}
+		sumSig := 0.0
+		for _, v := range ub.signals {
+			sumSig += v
+		}
+		meanSig := sumSig / float64(len(ub.signals))
+		unksIn = append(unksIn, coreanalysis.UnknownSampleInput{
+			SampleID:       sid,
+			Signal:         meanSig,
+			DilutionFactor: ub.dilution,
+		})
+		unksMeta = append(unksMeta, ub)
 	}
-	sum := &RunCCK8Summary{ControlGroup: res.ControlGroup}
-	for pid := range plateSet {
-		sum.PlateIDs = append(sum.PlateIDs, pid)
+	if len(unksIn) > 0 {
+		back := coreanalysis.BackCalculateUnknowns(fit, unksIn)
+		for i, b := range back {
+			ub := unksMeta[i]
+			outUnks = append(outUnks, RunStdCurveUnknownResult{
+				SampleID: b.SampleID, Well: strings.Join(ub.wells, ","), WellCount: len(ub.wells),
+				Signal: b.Signal, DilutionFactor: b.DilutionFactor,
+				DilutedConc: b.UndilutedConc, UndilutedConc: b.StockConc, RangeFlag: b.RangeFlag,
+			})
+		}
 	}
-	sort.Strings(sum.PlateIDs)
-	for _, g := range res.Groups {
-		sum.Groups = append(sum.Groups, RunCCK8Group{Group: g.Group, N: g.N, Missing: g.Missing, Invalid: g.Invalid, Undetected: g.Undetected, Mean: g.Mean, SD: g.SD, RelativeActivity: g.RelativeActivity})
+	sort.Slice(outUnks, func(i, j int) bool { return outUnks[i].SampleID < outUnks[j].SampleID })
+
+	concUnit := firstNonEmpty(strings.TrimSpace(binding.ConcUnit), "µg/mL")
+	scRes := &RunStdCurveResult{
+		Model:          string(model),
+		Converged:      fit.Converged,
+		ErrorMsg:       fit.ErrorMsg,
+		R2:             fit.R2,
+		RMSE:           fit.RMSE,
+		Slope:          fit.Slope,
+		Intercept:      fit.Intercept,
+		LLOQ:           fit.LLOQ,
+		ULOQ:           fit.ULOQ,
+		ConcUnit:       concUnit,
+		StandardPointN: len(stdPts) - excludedStdN,
+		ExcludedStdN:   excludedStdN,
+		Unknowns:       outUnks,
 	}
-	_ = plateID
-	return sum
+	now = normalizeRunNow(now)
+	binding.Method = "standard_curve_bca"
+	binding.OperationID = op.OperationID
+	binding.TableID = ro.TableID
+	binding.PlateID = ro.PlateID
+	binding.Metric = metric
+	binding.Unit = unit
+	binding.CurveModel = string(model)
+	binding.ConcUnit = concUnit
+	aid := firstNonEmpty(strings.TrimSpace(binding.AnalysisID), fmt.Sprintf("stdcurve-%s-%s", op.OperationID, metric))
+	binding.AnalysisID = aid
+	rec := RunAnalysisRecord{
+		AnalysisID:      aid,
+		Binding:         binding,
+		DatasetSHA256:   ro.SourceSHA256,
+		DatasetRevision: ro.DatasetRevision,
+		StandardCurve:   scRes,
+		ComputedAt:      now,
+	}
+	upsertRunAnalysis(run, rec)
+	run.UpdatedAt = now
+	return &rec, nil
+}
+
+func upsertRunAnalysis(run *ScientificRun, rec RunAnalysisRecord) {
+	if run == nil {
+		return
+	}
+	for i := range run.Analyses {
+		if run.Analyses[i].AnalysisID == rec.AnalysisID {
+			run.Analyses[i] = rec
+			return
+		}
+	}
+	run.Analyses = append(run.Analyses, rec)
 }
 
 // PreviewRunPlateReadout parses rawBytes and builds bound preview rows without mutating run.
@@ -2108,13 +2659,18 @@ func applyRunPlateReadout(run *ScientificRun, op *RunOperationRecord, plateID, s
 	if len(metrics) == 0 {
 		metrics = []string{"value"}
 	}
-	summary := computeCCK8Summary(run, frozenDoc, plate, resolvedPlateID, rows, sha)
 	if op.Readout == nil {
 		op.Readout = &RunReadoutRecord{TableID: op.ModuleID, TableTitle: op.Title}
 	}
 	op.Readout.SourceFileName = sourceName
 	op.Readout.SourceFormat = readoutFormatOf(res, sourceName, opts)
 	op.Readout.SourceSHA256 = sha
+	if len(rawBytes) <= 2<<20 {
+		op.Readout.RawSourceBase64 = base64.StdEncoding.EncodeToString(rawBytes)
+	} else {
+		op.Readout.RawSourceBase64 = ""
+	}
+	op.Readout.DatasetRevision++
 	op.Readout.PlateID = resolvedPlateID
 	op.Readout.MetricColumns = append([]string(nil), metrics...)
 	if len(res.MetricUnits) > 0 {
@@ -2126,7 +2682,7 @@ func applyRunPlateReadout(run *ScientificRun, op *RunOperationRecord, plateID, s
 		op.Readout.MetricUnits = nil
 	}
 	op.Readout.Rows = rows
-	op.Readout.AnalysisSummary = summary
+	op.Readout.AnalysisSummary = nil
 	op.Readout.ManualSummaryOnly = false
 	op.Readout.RecordedRows = len(rows)
 	op.Readout.Note = strings.TrimSpace(note)
@@ -2153,6 +2709,7 @@ func applyRunPlateReadout(run *ScientificRun, op *RunOperationRecord, plateID, s
 	setActualInput(op, "manualSummaryOnly", false)
 	setActualInput(op, "actualConfirmation", string(ActualMeasured))
 	advanceActiveOperation(run)
+	syncRunReadoutExclusionsAndSummary(run)
 	run.UpdatedAt = now
 	return nil
 }
@@ -2459,20 +3016,56 @@ func SetRunWellStatus(run *ScientificRun, containerID, wellID string, st RunWell
 	return nil
 }
 
+// SetRunWellAnalysisExclusion toggles/sets decoupled statistical analysis exclusion with an audited reason.
+// Excluding requires a non-empty reason; restoring clears ExcludeFromAnalysis and AnalysisExcludeReason cleanly
+// without touching ExcludeFromOps, Removed, or sibling Runs.
+func SetRunWellAnalysisExclusion(run *ScientificRun, containerID, wellID string, excluded bool, reason string, now time.Time) error {
+	if run == nil {
+		return fmt.Errorf("Run 实例为空")
+	}
+	if run.Status != RunStatusRunning {
+		return fmt.Errorf("当前 Run 状态为 %s，恢复运行后才可更新分析排除状态", run.Status)
+	}
+	containerID = strings.TrimSpace(containerID)
+	wellID = strings.ToUpper(strings.TrimSpace(wellID))
+	if containerID == "" || !isCanonicalWellCoord(wellID) {
+		return fmt.Errorf("请提供有效的容器与孔位坐标（例如 D7）")
+	}
+	if err := validateRunWell(run, containerID, wellID); err != nil {
+		return err
+	}
+	trimmedReason := strings.TrimSpace(reason)
+	if excluded && trimmedReason == "" {
+		return fmt.Errorf("排除孔位 %s 进行统计分析时必须填写原因（例如 气泡 / 污染）", wellID)
+	}
+	now = normalizeRunNow(now)
+	var st RunWellStatusRecord
+	if run.WellStatuses != nil && run.WellStatuses[containerID] != nil {
+		st = run.WellStatuses[containerID][wellID]
+	}
+	st.ExcludeFromAnalysis = excluded
+	if excluded {
+		st.AnalysisExcludeReason = trimmedReason
+	} else {
+		st.AnalysisExcludeReason = ""
+	}
+	if err := SetRunWellStatus(run, containerID, wellID, st, now); err != nil {
+		return err
+	}
+	kind := "analysis_well_restored"
+	msg := fmt.Sprintf("恢复孔位 %s 纳入统计分析", wellID)
+	if excluded {
+		kind = "analysis_well_excluded"
+		msg = fmt.Sprintf("排除孔位 %s 统计分析（%s）", wellID, trimmedReason)
+	}
+	recordRunDeviation(run, run.ActiveOperationID, kind, msg, now)
+	run.UpdatedAt = now
+	return nil
+}
+
 func syncRunReadoutExclusionsAndSummary(run *ScientificRun) {
 	if run == nil {
 		return
-	}
-	frozenDoc, err := Parse(run.FrozenDesignSource)
-	if err != nil || frozenDoc == nil {
-		return
-	}
-	flat, _ := flattenModules(frozenDoc.Modules)
-	plates := map[string]*Plate{}
-	for _, m := range flat {
-		if m.Kind == "plate" && m.Plate != nil && m.ID != "" {
-			plates[m.ID] = m.Plate
-		}
 	}
 	for i := range run.Operations {
 		op := &run.Operations[i]
@@ -2480,6 +3073,7 @@ func syncRunReadoutExclusionsAndSummary(run *ScientificRun) {
 		if ro == nil || ro.ManualSummaryOnly || len(ro.Rows) == 0 {
 			continue
 		}
+		changed := false
 		for j := range ro.Rows {
 			r := &ro.Rows[j]
 			pid := firstNonEmpty(r.PlateID, ro.PlateID)
@@ -2492,18 +3086,54 @@ func syncRunReadoutExclusionsAndSummary(run *ScientificRun) {
 			if run.WellStatuses != nil && run.WellStatuses[pid] != nil {
 				ws, hasWS = run.WellStatuses[pid][wid]
 			}
+			nextExcl := false
+			nextReason := ""
 			if hasWS && ws.Removed {
-				r.Excluded = true
-				r.ExcludeReason = firstNonEmpty(strings.TrimSpace(ws.FlagReason), "removed")
+				nextExcl = true
+				nextReason = firstNonEmpty(strings.TrimSpace(ws.FlagReason), "removed")
 			} else if hasWS && ws.ExcludeFromAnalysis {
-				r.Excluded = true
-				r.ExcludeReason = firstNonEmpty(strings.TrimSpace(ws.FlagReason), "exclude_from_analysis")
-			} else if r.ExcludeReason == "removed" || r.ExcludeReason == "exclude_from_analysis" {
-				r.Excluded = false
-				r.ExcludeReason = ""
+				nextExcl = true
+				nextReason = firstNonEmpty(strings.TrimSpace(ws.AnalysisExcludeReason), strings.TrimSpace(ws.FlagReason), "exclude_from_analysis")
+			}
+			if r.Excluded != nextExcl || r.ExcludeReason != nextReason {
+				r.Excluded = nextExcl
+				r.ExcludeReason = nextReason
+				changed = true
 			}
 		}
-		ro.AnalysisSummary = computeCCK8Summary(run, frozenDoc, plates[ro.PlateID], ro.PlateID, ro.Rows, ro.SourceSHA256)
+		if changed {
+			ro.DatasetRevision++
+		}
+		if ro.AnalysisSummary != nil {
+			ro.AnalysisSummary.DatasetRevision = ro.DatasetRevision
+		}
+	}
+	// Recompute explicitly bound analyses for this Run (decoupled from generic plate import)
+	for i := 0; i < len(run.Analyses); i++ {
+		rec := run.Analyses[i]
+		switch rec.Binding.Method {
+		case "cck8_viability":
+			updated, uErr := RunCCK8Analysis(run, rec.Binding, time.Now())
+			if uErr != nil {
+				run.Analyses[i].Stale = true
+				run.Analyses[i].StaleReason = uErr.Error()
+				if op, _, oErr := resolveReadoutOpAndPlate(run, nil, rec.Binding.OperationID, rec.Binding.TableID); oErr == nil && op.Readout != nil {
+					op.Readout.AnalysisSummary = nil
+				}
+			} else if updated != nil {
+				run.Analyses[i].Stale = false
+				run.Analyses[i].StaleReason = ""
+			}
+		case "standard_curve_bca":
+			updated, uErr := RunStandardCurveAnalysis(run, rec.Binding, time.Now())
+			if uErr != nil {
+				run.Analyses[i].Stale = true
+				run.Analyses[i].StaleReason = uErr.Error()
+			} else if updated != nil {
+				run.Analyses[i].Stale = false
+				run.Analyses[i].StaleReason = ""
+			}
+		}
 	}
 }
 

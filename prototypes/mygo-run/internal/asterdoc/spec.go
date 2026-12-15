@@ -552,13 +552,7 @@ func specValidatorFor(kind string, schema int) func(map[string]any) error {
 					if cmode != "dose_response" && cmode != "kinetic" {
 						return fmt.Errorf("calculator dose_response curve_mode %q unsupported", cmode)
 					}
-					armsRaw := inMap3["arms"]
-					if armsRaw == nil {
-						armsRaw = data["arms"]
-					}
-					if arms, ok := armsRaw.([]any); ok && len(arms) == 0 {
-						return fmt.Errorf("calculator dose_response needs at least one arm")
-					}
+					// Empty arms are permitted on newly inserted blocks before Run binding or manual entry.
 				case "sample_normalize":
 					sc, _ := numericValue(data["sample_count"])
 					vpuVal, vpuUnit, verr := quantityParts(data["volume_per_unit"])

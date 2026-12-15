@@ -988,8 +988,26 @@ rows: []
 		t.Fatalf("expected completed readout op to reject direct RecordRunReadout overwrite")
 	}
 	ro := run.Operations[5].Readout
-	if ro == nil || ro.ManualSummaryOnly || len(ro.Rows) != 15 || ro.AnalysisSummary == nil || len(ro.AnalysisSummary.Groups) != 2 {
-		t.Fatalf("expected full Run readout dataset + CCK-8 summary (Control + Treated, Blank excluded), got %+v", ro)
+	if ro == nil || ro.ManualSummaryOnly || len(ro.Rows) != 15 || ro.AnalysisSummary != nil {
+		t.Fatalf("expected raw Run readout dataset without auto CCK-8 summary, got %+v", ro)
+	}
+	cckRec, err := asterdoc.RunCCK8Analysis(run, asterdoc.RunAnalysisBinding{
+		OperationID:  run.Operations[5].OperationID,
+		Metric:       "value",
+		ControlGroup: "g-1",
+		BlankMode:    "group",
+		BlankGroup:   "g-3",
+	}, t0.Add(14*time.Minute+30*time.Second))
+	if err != nil {
+		t.Fatalf("explicit RunCCK8Analysis failed: %v", err)
+	}
+	if cckRec.CCK8 == nil || len(cckRec.CCK8.Groups) != 2 {
+		t.Fatalf("expected 2 non-blank CCK-8 groups (Control + Treated, Blank excluded), got %+v", cckRec.CCK8)
+	}
+	for _, g := range cckRec.CCK8.Groups {
+		if g.UnitN != 2 || g.WellN != 6 {
+			t.Fatalf("group %s expected UnitN=2 WellN=6, got UnitN=%d WellN=%d", g.Group, g.UnitN, g.WellN)
+		}
 	}
 	tidyCSV, err := asterdoc.ExportRunTidyCSV(run, "")
 	if err != nil {

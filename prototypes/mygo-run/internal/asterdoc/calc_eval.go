@@ -676,8 +676,13 @@ func EvalCalculatorWithActuals(doc *Document, data map[string]any, actuals *Calc
 
 	case "standard_curve":
 		inMapSC := calcInputsMap(data)
+		ptsSC := parseStandardPoints(inMapSC)
+		if len(ptsSC) == 0 {
+			res.Summary = "尚未录入标准点或绑定 Run 读数"
+			return res
+		}
 		modelSC := normalizeStdModel(firstNonEmpty(textValue(inMapSC, "model"), "ols"))
-		fitSC := coreanalysis.FitStandardCurve(parseStandardPoints(inMapSC), modelSC)
+		fitSC := coreanalysis.FitStandardCurve(ptsSC, modelSC)
 		if !fitSC.Converged {
 			res.Err = fmt.Errorf("standard_curve 未收敛: %s", fitSC.ErrorMsg)
 			return res
@@ -734,6 +739,8 @@ func EvalCalculatorWithActuals(doc *Document, data map[string]any, actuals *Calc
 		}
 		if len(res.Rows) > 0 {
 			res.Summary = fmt.Sprintf("剂量响应 %d 臂", len(res.Rows))
+		} else {
+			res.Summary = "尚未录入剂量数据或绑定 Run 读数"
 		}
 		return res
 	case "sample_normalize":

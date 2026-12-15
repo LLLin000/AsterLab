@@ -507,43 +507,22 @@ func DefaultCalculatorPreset(doc *Document, stepID, preset string) map[string]an
 		return map[string]any{
 			"kind": "calculator", "id": id, "schema": 1, "title": "标准曲线拟合与反算", "mode": "standard_curve",
 			"inputs": map[string]any{
-				"model": "ols", "metric": "OD562", "x_unit": "µg/mL",
-				"points": []any{
-					map[string]any{"x": 0.0, "y": 0.05},
-					map[string]any{"x": 25.0, "y": 0.12},
-					map[string]any{"x": 125.0, "y": 0.45},
-					map[string]any{"x": 250.0, "y": 0.85},
-					map[string]any{"x": 500.0, "y": 1.65},
-					map[string]any{"x": 1000.0, "y": 3.20},
-				},
-				"unknowns": []any{
-					map[string]any{"sample_id": "U1", "signal": 0.80, "dilution_factor": 1.0},
-					map[string]any{"sample_id": "U2", "signal": 0.02, "dilution_factor": 1.0},
-					map[string]any{"sample_id": "U3", "signal": 5.0, "dilution_factor": 1.0},
-				},
+				"model":       "ols",
+				"metric":      "",
+				"x_unit":      "µg/mL",
+				"source_mode": "manual",
+				"points":      []any{},
+				"unknowns":    []any{},
 			},
 		}
 	case "dose_response":
 		return map[string]any{
 			"kind": "calculator", "id": id, "schema": 1, "title": "剂量响应 / IC50 曲线", "mode": "dose_response",
 			"inputs": map[string]any{
-				"curve_mode": "dose_response", "x_label": "浓度 (nM)", "y_label": "细胞活力 (%)",
-				"arms": []any{
-					map[string]any{"group_name": "Drug A", "points": []any{
-						map[string]any{"x": 0.1, "y": 98.0}, map[string]any{"x": 0.1, "y": 96.0},
-						map[string]any{"x": 1.0, "y": 88.0}, map[string]any{"x": 1.0, "y": 85.0},
-						map[string]any{"x": 10.0, "y": 55.0}, map[string]any{"x": 10.0, "y": 52.0},
-						map[string]any{"x": 100.0, "y": 18.0}, map[string]any{"x": 100.0, "y": 15.0},
-						map[string]any{"x": 1000.0, "y": 6.0}, map[string]any{"x": 1000.0, "y": 5.0},
-					}},
-					map[string]any{"group_name": "Drug B", "points": []any{
-						map[string]any{"x": 0.1, "y": 99.0}, map[string]any{"x": 0.1, "y": 97.0},
-						map[string]any{"x": 1.0, "y": 94.0}, map[string]any{"x": 1.0, "y": 92.0},
-						map[string]any{"x": 10.0, "y": 75.0}, map[string]any{"x": 10.0, "y": 72.0},
-						map[string]any{"x": 100.0, "y": 35.0}, map[string]any{"x": 100.0, "y": 33.0},
-						map[string]any{"x": 1000.0, "y": 10.0}, map[string]any{"x": 1000.0, "y": 9.0},
-					}},
-				},
+				"curve_mode": "dose_response",
+				"x_label":    "浓度",
+				"y_label":    "响应",
+				"arms":       []any{},
 			},
 		}
 	case "weighing_wv":

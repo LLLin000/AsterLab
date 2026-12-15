@@ -41,6 +41,7 @@ type PlateWellReading struct {
 	Col           int                 `json:"col"` // 0-based
 	Value         *float64            `json:"value,omitempty"`
 	Raw           string              `json:"raw"`
+	ValueStatus   string              `json:"valueStatus,omitempty"`
 	PlateID       string              `json:"plateId,omitempty"`
 	SampleID      string              `json:"sampleId,omitempty"`
 	Group         string              `json:"group,omitempty"`
@@ -526,7 +527,7 @@ func tryParseLongWellTable(tbl *TabularData, expectedFmt int) (*PlateImportResul
 		return nil, false
 	}
 	hdr := tbl.Rows[0]
-	wellCol, plateCol, sampleCol, grpCol, roleCol, tpCol, repCol, bioRepCol, techRepCol := -1, -1, -1, -1, -1, -1, -1, -1, -1
+	wellCol, plateCol, sampleCol, grpCol, roleCol, tpCol, repCol, bioRepCol, techRepCol, statusCol := -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
 	for i, h := range hdr {
 		lh := strings.ToLower(strings.TrimSpace(h))
 		switch lh {
@@ -570,6 +571,10 @@ func tryParseLongWellTable(tbl *TabularData, expectedFmt int) (*PlateImportResul
 			if techRepCol == -1 {
 				techRepCol = i
 			}
+		case "status", "value_status", "valuestatus", "qc_status", "状态":
+			if statusCol == -1 {
+				statusCol = i
+			}
 		}
 	}
 	if wellCol < 0 {
@@ -583,7 +588,7 @@ func tryParseLongWellTable(tbl *TabularData, expectedFmt int) (*PlateImportResul
 
 	var metricCols []int
 	for c, h := range hdr {
-		if c == wellCol || c == plateCol || c == sampleCol || c == grpCol || c == roleCol || c == tpCol || c == repCol || c == bioRepCol || c == techRepCol {
+		if c == wellCol || c == plateCol || c == sampleCol || c == grpCol || c == roleCol || c == tpCol || c == repCol || c == bioRepCol || c == techRepCol || c == statusCol {
 			continue
 		}
 		lh := strings.ToLower(strings.TrimSpace(h))
@@ -638,10 +643,13 @@ func tryParseLongWellTable(tbl *TabularData, expectedFmt int) (*PlateImportResul
 		if valCol < len(row) {
 			rawVal = strings.TrimSpace(row[valCol])
 		}
-		var pid, sid, grp, role, tp string
+		var pid, sid, grp, role, tp, vstatus string
 		var rep, bioRep, techRep int
 		if plateCol >= 0 && plateCol < len(row) {
 			pid = strings.TrimSpace(row[plateCol])
+		}
+		if statusCol >= 0 && statusCol < len(row) {
+			vstatus = strings.ToLower(strings.TrimSpace(row[statusCol]))
 		}
 		if sampleCol >= 0 && sampleCol < len(row) {
 			sid = strings.TrimSpace(row[sampleCol])
@@ -669,6 +677,7 @@ func tryParseLongWellTable(tbl *TabularData, expectedFmt int) (*PlateImportResul
 			Row:           r,
 			Col:           c,
 			Raw:           rawVal,
+			ValueStatus:   vstatus,
 			PlateID:       pid,
 			SampleID:      sid,
 			Group:         grp,
@@ -883,14 +892,15 @@ func IsOverflowValue(raw string) bool {
 func IsMissingValue(raw string) bool {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	switch s {
-	case "", "na", "n/a", "nan", "null", "none", "-", "—", "nd", "not_detected", "未检出", "<lod", "below_lod":
+	case "", "na", "n/a", "nan", "null", "none", "-", "—", "nd", "not_detected", "未检出", "<lod", "below_lod", "no_amplification", "undetermined", "未扩增":
 		return true
 	}
 	return strings.HasPrefix(s, "<lod")
 }
 
-// ClassifyValueStatus distinguishes ok, missing, zero, and overflow cell states.
+// ClassifyValueStatus distinguishes ok, zero, overflow, above_uloq, below_lod, no_amplification, not_detected, and missing states.
 func ClassifyValueStatus(raw string, val *float64) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
 	if val != nil {
 		if math.IsInf(*val, 0) {
 			return "overflow"
@@ -898,15 +908,28 @@ func ClassifyValueStatus(raw string, val *float64) string {
 		if math.IsNaN(*val) {
 			return "missing"
 		}
+		if s == ">uloq" || s == "above_uloq" || strings.HasPrefix(s, ">uloq") {
+			return "above_uloq"
+		}
 		if *val == 0 {
 			return "zero"
 		}
 		return "ok"
 	}
-	if IsOverflowValue(raw) {
+	switch {
+	case s == "<lod" || s == "below_lod" || strings.HasPrefix(s, "<lod"):
+		return "below_lod"
+	case s == "no_amplification" || s == "undetermined" || s == "未扩增":
+		return "no_amplification"
+	case s == ">uloq" || s == "above_uloq" || strings.HasPrefix(s, ">uloq"):
+		return "above_uloq"
+	case s == "not_detected" || s == "nd" || s == "未检出":
+		return "not_detected"
+	case IsOverflowValue(raw):
 		return "overflow"
+	default:
+		return "missing"
 	}
-	return "missing"
 }
 
 // SummarizePlateImport computes a preview summary for the 7-step import dialog.
@@ -965,10 +988,13 @@ func SummarizePlateImport(res *PlateImportResult) PlateImportPreview {
 		if len(res.MetricColumns) > 0 && len(w.MetricRaws) > 0 {
 			for _, mc := range res.MetricColumns {
 				st := ClassifyValueStatus(w.MetricRaws[mc], w.MetricValues[mc])
+				if ws := strings.ToLower(strings.TrimSpace(w.ValueStatus)); ws != "" && ws != "ok" {
+					st = ws
+				}
 				switch st {
-				case "overflow":
+				case "overflow", "above_uloq":
 					p.OverflowCount++
-				case "missing":
+				case "missing", "below_lod", "no_amplification", "not_detected":
 					p.MissingCount++
 				case "zero":
 					p.ZeroCount++
@@ -976,10 +1002,13 @@ func SummarizePlateImport(res *PlateImportResult) PlateImportPreview {
 			}
 		} else {
 			st := ClassifyValueStatus(w.Raw, w.Value)
+			if ws := strings.ToLower(strings.TrimSpace(w.ValueStatus)); ws != "" && ws != "ok" {
+				st = ws
+			}
 			switch st {
-			case "overflow":
+			case "overflow", "above_uloq":
 				p.OverflowCount++
-			case "missing":
+			case "missing", "below_lod", "no_amplification", "not_detected":
 				p.MissingCount++
 			case "zero":
 				p.ZeroCount++

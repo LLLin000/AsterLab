@@ -31,14 +31,90 @@ func renderRunCCK8SummaryPills(tok theme.Tokens, sum *asterdoc.RunCCK8Summary) {
 	if sum == nil || len(sum.Groups) == 0 {
 		return
 	}
+	blankBadge := "未扣Blank"
+	blankTone := components.BadgeNeutral
+	switch strings.ToLower(strings.TrimSpace(sum.BlankMode)) {
+	case "group", "fixed_value":
+		blankBadge = "Blank校正"
+		blankTone = components.BadgeSuccess
+	case "already_subtracted":
+		blankBadge = "已扣背景"
+		blankTone = components.BadgeNeutral
+	}
 	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 		components.Badge("CCK-8 分组汇总", components.BadgeNeutral)
+		components.Badge(blankBadge, blankTone)
 		for _, g := range sum.Groups {
 			prefix := ""
 			if g.Group == sum.ControlGroup {
 				prefix = "对照组 "
 			}
-			components.Badge(fmt.Sprintf("%s%s 均值 %.3f ± SD %.3f · 相对活性 %.1f%% (n=%d)", prefix, g.Group, g.Mean, g.SD, g.RelativeActivity*100, g.N), components.BadgeNeutral)
+			unitN := g.UnitN
+			if unitN == 0 && g.N > 0 {
+				unitN = g.N
+			}
+			wellN := g.WellN
+			if wellN == 0 && g.N > 0 {
+				wellN = g.N
+			}
+			components.Badge(fmt.Sprintf("%s%s 独立单位 n=%d (有效孔 %d) · 均值 %.4f ± SD %.4f · 活力 %.1f%%", prefix, g.Group, unitN, wellN, g.Mean, g.SD, g.RelativeActivity*100), components.BadgeNeutral)
+		}
+	})
+}
+
+func renderRunStdCurveResultPanel(tok theme.Tokens, sc *asterdoc.RunStdCurveResult) {
+	if sc == nil {
+		return
+	}
+	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			components.Badge("BCA 标准曲线 · "+strings.ToUpper(sc.Model), components.BadgeNeutral)
+			if !sc.Converged {
+				components.Badge("拟合未收敛："+firstNonEmptyRun(sc.ErrorMsg, "检查标准点"), components.BadgeWarning)
+			} else {
+				components.Badge(fmt.Sprintf("R² = %.4f", sc.R2), components.BadgeSuccess)
+				components.Badge(fmt.Sprintf("定量范围 %.1f–%.1f %s", sc.LLOQ, sc.ULOQ, firstNonEmptyRun(sc.ConcUnit, "µg/mL")), components.BadgeNeutral)
+			}
+			components.Badge(fmt.Sprintf("有效标准点 %d", sc.StandardPointN), components.BadgeNeutral)
+			if sc.ExcludedStdN > 0 {
+				components.Badge(fmt.Sprintf("排除标准点 %d", sc.ExcludedStdN), components.BadgeWarning)
+			}
+		})
+		for _, u := range sc.Unknowns {
+			concTxt := "—"
+			if u.UndilutedConc != nil {
+				dilTxt := ""
+				if u.DilutedConc != nil {
+					dilTxt = fmt.Sprintf("实测 %.2f -> ", *u.DilutedConc)
+				}
+				concTxt = fmt.Sprintf("%s稀释 %g× 原液 %.2f %s", dilTxt, u.DilutionFactor, *u.UndilutedConc, firstNonEmptyRun(sc.ConcUnit, "µg/mL"))
+			}
+			ui.Textf("未知样本 %s（孔 %s · %d 孔）· %s · 状态 %s", u.SampleID, firstNonEmptyRun(u.Well, "—"), u.WellCount, concTxt, firstNonEmptyRun(u.RangeFlag, "ok")).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.Text))
+		}
+	})
+}
+
+func renderRunAnalysisRecordSummary(tok theme.Tokens, rec asterdoc.RunAnalysisRecord) {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+		if rec.Stale {
+			kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerWarning, "分析结果已过期："+firstNonEmptyRun(rec.StaleReason, "数据集或排除孔已变更，请重新运行分析"), "", nil)
+		}
+		if rec.CCK8 != nil {
+			var parts []string
+			for _, g := range rec.CCK8.Groups {
+				if g.Group == rec.CCK8.ControlGroup {
+					parts = append(parts, fmt.Sprintf("对照组 %s 相对活性 %.1f%%", g.Group, g.RelativeActivity*100))
+				} else {
+					parts = append(parts, fmt.Sprintf("处理组 %s %.1f%%", g.Group, g.RelativeActivity*100))
+				}
+			}
+			if len(parts) > 0 {
+				ui.Text("CCK-8 相对活力："+strings.Join(parts, " / ")).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+			}
+			renderRunCCK8SummaryPills(tok, rec.CCK8)
+		}
+		if rec.StandardCurve != nil {
+			renderRunStdCurveResultPanel(tok, rec.StandardCurve)
 		}
 	})
 }
@@ -621,6 +697,14 @@ func (a *app) renderScientificRunConsole(relPath, currentDesignSource string, ru
 							if ro.AnalysisSummary != nil {
 								renderRunCCK8SummaryPills(tok, ro.AnalysisSummary)
 							}
+							for _, rec := range run.Analyses {
+								if rec.Binding.OperationID == activeOp.OperationID {
+									if rec.CCK8 != nil && ro.AnalysisSummary != nil && len(run.Analyses) == 1 {
+										continue
+									}
+									renderRunAnalysisRecordSummary(tok, rec)
+								}
+							}
 						})
 					} else if ro.ManualSummaryOnly || (len(ro.Rows) == 0 && ro.RecordedRows > 0) {
 						components.Badge("仅手工记录行数（未导入原始读数）", components.BadgeWarning)
@@ -982,7 +1066,7 @@ func buildRunPlateHeatmapState(doc *asterdoc.Document, run *asterdoc.ScientificR
 		switch {
 		case row.Excluded || (hasWS && (ws.ExcludeFromAnalysis || ws.Removed || opExcluded)):
 			hw.Status = "excluded"
-			hw.ExcludeReason = firstNonEmptyRun(row.ExcludeReason, ws.FlagReason, "已排除")
+			hw.ExcludeReason = firstNonEmptyRun(row.ExcludeReason, ws.AnalysisExcludeReason, ws.FlagReason, "已排除")
 		case row.ValueStatus == "above_uloq" || row.ValueStatus == "overflow":
 			hw.Status = "overflow"
 			if hw.RawValue == "" {
@@ -1159,12 +1243,18 @@ func (a *app) renderRunPlatePanel(relPath string, run *asterdoc.ScientificRun, o
 						},
 						func(wellID string) {
 							ws := run.WellStatuses[plate.ID][wellID]
-							ws.ExcludeFromAnalysis = !ws.ExcludeFromAnalysis
-							if err := asterdoc.SetRunWellStatus(run, plate.ID, wellID, ws, time.Now()); err != nil {
+							nextExcluded := !ws.ExcludeFromAnalysis
+							reason := ""
+							if nextExcluded {
+								reason = reasonSig.Peek()
+							}
+							if err := asterdoc.SetRunWellAnalysisExclusion(run, plate.ID, wellID, nextExcluded, reason, time.Now()); err != nil {
 								a.setRunError(relPath, err.Error())
+								revSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
 								a.invalidateUI()
 								return
 							}
+							a.setRunError(relPath, "")
 							revSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
 							a.saveUpdatedRun(relPath, run)
 						})
@@ -1296,8 +1386,12 @@ func (a *app) renderRunPlatePanel(relPath string, run *asterdoc.ScientificRun, o
 						continue
 					}
 					st := run.WellStatuses[plate.ID][w]
-					st.ExcludeFromAnalysis = !st.ExcludeFromAnalysis
-					if err := asterdoc.SetRunWellStatus(run, plate.ID, w, st, time.Now()); err != nil {
+					nextExcluded := !st.ExcludeFromAnalysis
+					reason := ""
+					if nextExcluded {
+						reason = reasonSig.Peek()
+					}
+					if err := asterdoc.SetRunWellAnalysisExclusion(run, plate.ID, w, nextExcluded, reason, time.Now()); err != nil {
 						a.setRunError(relPath, err.Error())
 						a.invalidateUI()
 						return
@@ -1309,6 +1403,8 @@ func (a *app) renderRunPlatePanel(relPath string, run *asterdoc.ScientificRun, o
 					a.invalidateUI()
 					return
 				}
+				a.setRunError(relPath, "")
+				a.runInputSig("plate-heatmap-rev:"+run.RunID+":"+plate.ID, "0").Set(fmt.Sprintf("%d", time.Now().UnixNano()))
 				a.saveUpdatedRun(relPath, run)
 			})
 		})
@@ -1433,6 +1529,8 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 
 	rev := asterdoc.BuildRunReviewSummary(selectedRun, currentDesignSource)
 	tok := theme.GetTokens(ui.Current().Theme())
+	frozenDoc, _ := asterdoc.Parse(selectedRun.FrozenDesignSource)
+	reviewReadOnly := rev.Status == asterdoc.RunStatusCompleted || rev.Status == asterdoc.RunStatusTerminated
 
 	shortSHA := rev.DesignSnapshotSHA
 	if len(shortSHA) > 8 {
@@ -1568,20 +1666,7 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 								components.Badge("指标 "+strings.Join(ro.MetricColumns, ", "), components.BadgeNeutral)
 								ui.Textf("已绑定 %d 条孔位读数（%d 孔）", len(ro.Rows), distinctRunWells(ro.Rows)).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
 							})
-							if ro.AnalysisSummary != nil {
-								var parts []string
-								for _, g := range ro.AnalysisSummary.Groups {
-									if g.Group == ro.AnalysisSummary.ControlGroup {
-										parts = append(parts, fmt.Sprintf("对照组 %s 相对活性 %.1f%%", g.Group, g.RelativeActivity*100))
-									} else {
-										parts = append(parts, fmt.Sprintf("处理组 %s %.1f%%", g.Group, g.RelativeActivity*100))
-									}
-								}
-								if len(parts) > 0 {
-									ui.Text("CCK-8 相对活力："+strings.Join(parts, " / ")).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
-								}
-								renderRunCCK8SummaryPills(tok, ro.AnalysisSummary)
-							}
+							a.renderRunExplicitAnalysisPanel(tok, relPath, selectedRun, rawOp, frozenDoc, rev.Status == asterdoc.RunStatusTerminated)
 						})
 					}
 					if op.AmendmentCount > 0 && rawOp != nil && len(rawOp.Amendments) > 0 {
@@ -1625,8 +1710,7 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 		})
 
 		// Readout heatmap layer per frozen plate (reuses plate@1 identity)
-		if frozenDoc, ferr := asterdoc.Parse(selectedRun.FrozenDesignSource); ferr == nil && frozenDoc != nil {
-			reviewReadOnly := rev.Status == asterdoc.RunStatusCompleted || rev.Status == asterdoc.RunStatusTerminated
+		if frozenDoc != nil {
 			for _, m := range frozenDoc.Modules {
 				if m.Kind != "plate" || m.Plate == nil {
 					continue
@@ -1638,22 +1722,36 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 				}
 				layerSig := a.runInputSig("review-plate-layer:"+selectedRun.RunID+":"+plate.ID, "layout")
 				revWellSig := a.runInputSig("review-plate-well:"+selectedRun.RunID+":"+plate.ID, "")
+				revReasonSig := a.runInputSig("review-out-reason:"+selectedRun.RunID+":"+plate.ID, "")
 				revMutSig := a.runInputSig("review-heatmap-rev:"+selectedRun.RunID+":"+plate.ID, "0")
 				ui.Column().Key("review-plate-heatmap:"+selectedRun.RunID+":"+plate.ID).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 					ui.Dynamic(func() {
 						_ = revMutSig.Get()
 						a.renderPlateLayerSwitcher(tok, "rev:"+selectedRun.RunID+":"+plate.ID, layerSig)
 						if layerSig.Get() == "heatmap" {
+							if !reviewReadOnly {
+								ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+									ui.Text("排除原因").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+									ti := ui.TextInputBase(revReasonSig).Placeholder("点击排除孔前填写原因（如 气泡/离群）").Key("rev-out-reason:" + selectedRun.RunID + ":" + plate.ID).Label("Review 排除原因")
+									ti.Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*4), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1), style.BorderColor(tok.Border))
+								})
+							}
 							var onToggle func(string)
 							if !reviewReadOnly {
 								onToggle = func(wellID string) {
 									ws := selectedRun.WellStatuses[plate.ID][wellID]
-									ws.ExcludeFromAnalysis = !ws.ExcludeFromAnalysis
-									if err := asterdoc.SetRunWellStatus(selectedRun, plate.ID, wellID, ws, time.Now()); err != nil {
+									nextExcluded := !ws.ExcludeFromAnalysis
+									reason := ""
+									if nextExcluded {
+										reason = revReasonSig.Peek()
+									}
+									if err := asterdoc.SetRunWellAnalysisExclusion(selectedRun, plate.ID, wellID, nextExcluded, reason, time.Now()); err != nil {
 										a.setRunError(relPath, err.Error())
+										revMutSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
 										a.invalidateUI()
 										return
 									}
+									a.setRunError(relPath, "")
 									revMutSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
 									a.saveUpdatedRun(relPath, selectedRun)
 								}
@@ -1702,6 +1800,281 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 				}
 			})
 		}
+	})
+}
+
+func (a *app) renderRunExplicitAnalysisPanel(tok theme.Tokens, relPath string, selectedRun *asterdoc.ScientificRun, rawOp *asterdoc.RunOperationRecord, frozenDoc *asterdoc.Document, terminated bool) {
+	if selectedRun == nil || rawOp == nil || rawOp.Readout == nil {
+		return
+	}
+	ro := rawOp.Readout
+	akey := selectedRun.RunID + ":" + rawOp.OperationID
+
+	metrics := append([]string(nil), ro.MetricColumns...)
+	if len(metrics) == 0 {
+		seenM := map[string]bool{}
+		for _, r := range ro.Rows {
+			if r.Metric != "" && !seenM[r.Metric] {
+				seenM[r.Metric] = true
+				metrics = append(metrics, r.Metric)
+			}
+		}
+	}
+	defaultMetric := ""
+	if len(metrics) > 0 {
+		defaultMetric = metrics[0]
+	}
+
+	type ctrlOption struct {
+		id    string
+		label string
+		role  string
+	}
+	var ctrlOpts []ctrlOption
+	seenG := map[string]bool{}
+	hasBlankGroup := false
+	hasStdData := false
+	if frozenDoc != nil {
+		for _, gi := range frozenDoc.GroupList() {
+			role := strings.ToLower(strings.TrimSpace(gi.Role))
+			if role == "blank" || strings.EqualFold(gi.ID, "blank") {
+				hasBlankGroup = true
+				continue
+			}
+			if role == "standard" {
+				hasStdData = true
+				continue
+			}
+			if gi.ID == "" || seenG[gi.ID] {
+				continue
+			}
+			seenG[gi.ID] = true
+			ctrlOpts = append(ctrlOpts, ctrlOption{id: gi.ID, label: firstNonEmptyRun(gi.Name, gi.ID), role: role})
+		}
+		for _, m := range frozenDoc.Modules {
+			if m.Kind == "plate" && m.Plate != nil && (m.Plate.ID == ro.PlateID || ro.PlateID == "") {
+				if len(m.Plate.Layers["concentration"]) > 0 {
+					hasStdData = true
+				}
+			}
+		}
+	}
+	if len(ctrlOpts) == 0 {
+		for _, r := range ro.Rows {
+			gid := firstNonEmptyRun(r.GroupID, r.GroupName)
+			if gid == "" || seenG[gid] {
+				continue
+			}
+			role := strings.ToLower(strings.TrimSpace(r.Role))
+			if role == "blank" || strings.EqualFold(gid, "blank") {
+				hasBlankGroup = true
+				continue
+			}
+			if role == "standard" {
+				hasStdData = true
+				continue
+			}
+			seenG[gid] = true
+			ctrlOpts = append(ctrlOpts, ctrlOption{id: gid, label: firstNonEmptyRun(r.GroupName, gid), role: role})
+		}
+	}
+
+	defaultCtrl := ""
+	for _, opt := range ctrlOpts {
+		if opt.role == "vehicle" || opt.role == "control" {
+			defaultCtrl = opt.id
+			break
+		}
+	}
+	if defaultCtrl == "" && len(ctrlOpts) > 0 {
+		defaultCtrl = ctrlOpts[0].id
+	}
+	defaultMethod := "cck8_viability"
+	if hasStdData {
+		defaultMethod = "standard_curve_bca"
+	}
+	defaultBlank := "none"
+	if hasBlankGroup {
+		defaultBlank = "group"
+	}
+
+	metricSig := a.runInputSig("analysis-metric:"+akey, defaultMetric)
+	methodSig := a.runInputSig("analysis-method:"+akey, defaultMethod)
+	blankSig := a.runInputSig("analysis-blank:"+akey, defaultBlank)
+	ctrlSig := a.runInputSig("analysis-ctrl:"+akey, defaultCtrl)
+	modelSig := a.runInputSig("analysis-model:"+akey, "ols")
+	revSig := a.runInputSig("analysis-rev:"+akey, "0")
+
+	ui.Column().Key("run-analysis-panel:"+akey).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+		ui.Dynamic(func() {
+			_ = revSig.Get()
+			curMetric := metricSig.Get()
+			curMethod := methodSig.Get()
+			curBlank := blankSig.Get()
+			curCtrl := ctrlSig.Get()
+			curModel := modelSig.Get()
+
+			if !terminated {
+				ui.Column().Style(
+					style.Width(style.Fill),
+					style.Padding(float32(tok.Spacing8)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Background(tok.Surface),
+					style.BorderWidth(1),
+					style.BorderColor(tok.BorderSubtle),
+					style.Gap(float32(tok.Spacing8)),
+				).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+						ui.Text("分析方法绑定").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+						if len(metrics) > 0 {
+							ui.Text("指标：").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+							for _, m := range metrics {
+								m := m
+								vt := components.ButtonOutline
+								if m == curMetric {
+									vt = components.ButtonSecondary
+								}
+								components.Button(m, vt).OnClick(func() {
+									metricSig.Set(m)
+									revSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
+									a.invalidateUI()
+								})
+							}
+						}
+						ui.Text("方法：").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						for _, mopt := range []struct {
+							id    string
+							label string
+						}{
+							{id: "cck8_viability", label: "CCK-8 细胞活力"},
+							{id: "standard_curve_bca", label: "BCA 标准曲线反算"},
+						} {
+							mopt := mopt
+							vt := components.ButtonOutline
+							if mopt.id == curMethod {
+								vt = components.ButtonSecondary
+							}
+							components.Button(mopt.label, vt).OnClick(func() {
+								methodSig.Set(mopt.id)
+								revSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
+								a.invalidateUI()
+							})
+						}
+					})
+
+					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+						if curMethod == "cck8_viability" {
+							ui.Text("Blank 校正：").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+							for _, bopt := range []struct {
+								id    string
+								label string
+							}{
+								{id: "group", label: "按 Blank 组扣除"},
+								{id: "already_subtracted", label: "仪器已扣除"},
+								{id: "none", label: "不扣除"},
+							} {
+								bopt := bopt
+								vt := components.ButtonOutline
+								if bopt.id == curBlank {
+									vt = components.ButtonSecondary
+								}
+								components.Button(bopt.label, vt).OnClick(func() {
+									blankSig.Set(bopt.id)
+									revSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
+									a.invalidateUI()
+								})
+							}
+							if len(ctrlOpts) > 0 {
+								ui.Text("对照组：").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+								for _, opt := range ctrlOpts {
+									opt := opt
+									vt := components.ButtonOutline
+									if opt.id == curCtrl {
+										vt = components.ButtonSecondary
+									}
+									components.Button(opt.label, vt).OnClick(func() {
+										ctrlSig.Set(opt.id)
+										revSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
+										a.invalidateUI()
+									})
+								}
+							}
+						} else {
+							ui.Text("曲线模型：").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+							for _, copt := range []struct {
+								id    string
+								label string
+							}{
+								{id: "ols", label: "OLS"},
+								{id: "4pl", label: "4PL"},
+							} {
+								copt := copt
+								vt := components.ButtonOutline
+								if copt.id == curModel {
+									vt = components.ButtonSecondary
+								}
+								components.Button(copt.label, vt).OnClick(func() {
+									modelSig.Set(copt.id)
+									revSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
+									a.invalidateUI()
+								})
+							}
+						}
+						ui.Spacer()
+						components.Button("运行分析", components.ButtonPrimary).OnClick(func() {
+							binding := asterdoc.RunAnalysisBinding{
+								OperationID: rawOp.OperationID,
+								TableID:     ro.TableID,
+								PlateID:     ro.PlateID,
+								Metric:      metricSig.Peek(),
+							}
+							var err error
+							if methodSig.Peek() == "standard_curve_bca" {
+								binding.Method = "standard_curve_bca"
+								binding.CurveModel = modelSig.Peek()
+								binding.ConcUnit = "µg/mL"
+								_, err = asterdoc.RunStandardCurveAnalysis(selectedRun, binding, time.Now())
+							} else {
+								binding.Method = "cck8_viability"
+								binding.BlankMode = blankSig.Peek()
+								binding.ControlGroup = ctrlSig.Peek()
+								_, err = asterdoc.RunCCK8Analysis(selectedRun, binding, time.Now())
+							}
+							if err != nil {
+								a.setRunError(relPath, err.Error())
+								a.invalidateUI()
+								return
+							}
+							a.setRunError(relPath, "")
+							revSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
+							a.saveUpdatedRun(relPath, selectedRun)
+						})
+					})
+				})
+			}
+
+			shown := 0
+			for _, rec := range selectedRun.Analyses {
+				if rec.Binding.OperationID == rawOp.OperationID {
+					renderRunAnalysisRecordSummary(tok, rec)
+					shown++
+				}
+			}
+			if shown == 0 && ro.AnalysisSummary != nil {
+				var parts []string
+				for _, g := range ro.AnalysisSummary.Groups {
+					if g.Group == ro.AnalysisSummary.ControlGroup {
+						parts = append(parts, fmt.Sprintf("对照组 %s 相对活性 %.1f%%", g.Group, g.RelativeActivity*100))
+					} else {
+						parts = append(parts, fmt.Sprintf("处理组 %s %.1f%%", g.Group, g.RelativeActivity*100))
+					}
+				}
+				if len(parts) > 0 {
+					ui.Text("CCK-8 相对活力："+strings.Join(parts, " / ")).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+				}
+				renderRunCCK8SummaryPills(tok, ro.AnalysisSummary)
+			}
+		})
 	})
 }
 

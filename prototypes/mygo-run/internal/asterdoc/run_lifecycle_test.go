@@ -560,16 +560,29 @@ func TestWave1Closure_ReadoutImportExportAmendAndStructuredAmendments(t *testing
 	if boundCtrl == 0 || !excludedB3 {
 		t.Fatalf("well binding/exclusion wrong rows=%+v", op.Readout.Rows)
 	}
-	if op.Readout.AnalysisSummary == nil || op.Readout.AnalysisSummary.ControlGroup != "ctrl" {
-		t.Fatalf("CCK8 summary missing or wrong control: %+v", op.Readout.AnalysisSummary)
+	if op.Readout.AnalysisSummary != nil {
+		t.Fatalf("generic plate import must not auto-run CCK8 summary, got %+v", op.Readout.AnalysisSummary)
+	}
+	rec, err := RunCCK8Analysis(run, RunAnalysisBinding{
+		OperationID:  "dt-1",
+		Metric:       "value",
+		ControlGroup: "ctrl",
+		BlankMode:    "group",
+		BlankGroup:   "blank",
+	}, t0.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("explicit RunCCK8Analysis failed: %v", err)
+	}
+	if rec.CCK8 == nil || rec.CCK8.ControlGroup != "ctrl" || rec.CCK8.BlankMode != "group" {
+		t.Fatalf("CCK8 summary missing or wrong control/blank: %+v", rec.CCK8)
 	}
 	hasCtrl := false
-	for _, g := range op.Readout.AnalysisSummary.Groups {
+	for _, g := range rec.CCK8.Groups {
 		if g.Group == "ctrl" {
 			hasCtrl = true
-			// B3 excluded: ctrl n = 5 valid wells
-			if g.N != 5 {
-				t.Fatalf("ctrl n expected 5 (B3 excluded), got %d", g.N)
+			// B3 excluded: ctrl WellN = 5 valid wells
+			if g.WellN != 5 || g.UnitN == 0 {
+				t.Fatalf("ctrl expected WellN=5 (B3 excluded) and UnitN>0, got UnitN=%d WellN=%d", g.UnitN, g.WellN)
 			}
 		}
 		if g.Group == "blank" {
@@ -577,7 +590,7 @@ func TestWave1Closure_ReadoutImportExportAmendAndStructuredAmendments(t *testing
 		}
 	}
 	if !hasCtrl {
-		t.Fatalf("ctrl group missing in summary: %+v", op.Readout.AnalysisSummary.Groups)
+		t.Fatalf("ctrl group missing in summary: %+v", rec.CCK8.Groups)
 	}
 	csvOut, err := ExportRunTidyCSV(run, "dt-1")
 	if err != nil {
