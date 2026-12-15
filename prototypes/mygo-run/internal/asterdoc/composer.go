@@ -691,7 +691,26 @@ func DefaultWave4Preset(doc *Document, stepID, preset string) map[string]any {
 		return defaultStarterBlock(doc, stepID, "plate")
 	case "wb_membrane_cut":
 		id := nextUniqueBlockID(doc, prefix+"-wb")
-		wb := coreasterdoc.DefaultWBMembraneModel()
+		var wb coreasterdoc.WBMembraneModel
+		linked := false
+		if doc != nil {
+			flat, _ := flattenModules(doc.Modules)
+			for _, m := range flat {
+				if m.Kind == "plate" && m.Plate != nil {
+					cp := localPlateToCorePlate(m.Plate)
+					if coreasterdoc.IsGelLanesPlate(cp) {
+						if gel, ok := coreasterdoc.ParseGelLanesFromPlate(cp); ok {
+							wb = coreasterdoc.NewWBMembraneFromGel(m.ID, gel)
+							linked = true
+							break
+						}
+					}
+				}
+			}
+		}
+		if !linked {
+			wb = coreasterdoc.DefaultWBMembraneModel()
+		}
 		return coreasterdoc.SerializeWBMembraneToAttachment(id, "Western Blot 裁膜与条带校准", wb)
 	case "thermocycler":
 		id := nextUniqueBlockID(doc, prefix+"-thermocycler")

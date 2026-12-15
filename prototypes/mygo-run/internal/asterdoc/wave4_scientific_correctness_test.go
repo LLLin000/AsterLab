@@ -126,14 +126,30 @@ func TestWave4_StrictUnitIsolation_KDaVsBpVsMMAndGelPreflight(t *testing.T) {
 }
 
 func TestWave4_WBMembrane_CutCollisionHostConflictAndLargeECLBlob(t *testing.T) {
-	// 1. Cut collision <5 kDa blocks Freeze/Run
-	wbBad := coreasterdoc.DefaultWBMembraneModel()
-	wbBad.CutLines = append(wbBad.CutLines, coreasterdoc.WBCutLine{ID: "cut-coll", CutKDa: 38.0, Label: "38 kDa"})
-	coreasterdoc.AssignTargetsToStrips(&wbBad)
-	badData := coreasterdoc.SerializeWBMembraneToAttachment("att-wb-bad", "WB Bad", wbBad)
-	badSrc := "---\nasterml: \"2.1\"\nid: exp-wb-bad\ntitle: WB Bad\nstage: planned\n---\n\n```asterlab\n" + mustYAMLTest(t, badData) + "```\n"
-	if _, err := StartScientificRun("wb_bad.asterml", badSrc, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "安全边界") {
-		t.Fatalf("expected <5 kDa cut collision to block StartScientificRun, got err=%v", err)
+	// 1. Cut proximity <5 kDa emits risk warning with log dRf margin (not hard-blocking), while bp/mm hard-blocks StartScientificRun
+	wbBadUnit := coreasterdoc.DefaultWBMembraneModel()
+	wbBadUnit.AxisUnit = "bp"
+	badUnitData := coreasterdoc.SerializeWBMembraneToAttachment("att-wb-bad", "WB Bad Unit", wbBadUnit)
+	badUnitSrc := "---\nasterml: \"2.1\"\nid: exp-wb-bad\ntitle: WB Bad\nstage: planned\n---\n\n```asterlab\n" + mustYAMLTest(t, badUnitData) + "```\n"
+	if _, err := StartScientificRun("wb_bad.asterml", badUnitSrc, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "仅允许 kDa") {
+		t.Fatalf("expected invalid non-kDa WB unit to block StartScientificRun, got err=%v", err)
+	}
+
+	wbWarn := coreasterdoc.NewWBMembraneFromGel("plate-gel", coreasterdoc.DefaultGelLanesModel("sds_page"))
+	wbWarn.CutLines = append(wbWarn.CutLines, coreasterdoc.WBCutLine{ID: "cut-coll", CutKDa: 38.0, Label: "38 kDa"})
+	coreasterdoc.AssignTargetsToStrips(&wbWarn)
+	issuesWarn := coreasterdoc.ValidateWBMembrane(wbWarn)
+	foundProx := false
+	for _, it := range issuesWarn {
+		if it.Code == "cut_band_collision" && it.Severity == "warning" && !it.Blocking && strings.Contains(it.Message, "ΔRf") {
+			foundProx = true
+		}
+	}
+	if !foundProx {
+		t.Fatalf("expected non-blocking cut proximity warning with ΔRf margin, got %+v", issuesWarn)
+	}
+	if wbWarn.GelRef != "plate-gel" || wbWarn.CalibrationSource != "planned_from_gel" || !wbWarn.Strips[0].Extrapolated {
+		t.Fatalf("expected Gel -> Membrane provenance & extrapolation flag, got %+v", wbWarn)
 	}
 
 	// 2. Clean WB plan freezes & captures >2 MiB ECL PNG externally + preserves SHA-256 on ROI
@@ -187,13 +203,19 @@ func TestWave4_WBMembrane_CutCollisionHostConflictAndLargeECLBlob(t *testing.T) 
 }
 
 func TestWave4_Thermocycler_LidBlockRampTimeAndSC21Bridge(t *testing.T) {
-	// 1. Heated lid <= max temp blocks StartScientificRun
-	tcBad := coreasterdoc.DefaultThermocyclerModel("standard_pcr")
-	tcBad.LidTempC = 90
+	// 1. Low lid temp 90C warns rather than hard-blocking, while out-of-range lid temp 140C blocks StartScientificRun
+	tcWarn := coreasterdoc.DefaultThermocyclerModel("standard_pcr")
+	tcWarn.LidTempC = 90
+	evWarn := coreasterdoc.EvaluateThermocycler(tcWarn)
+	if _, blk := coreasterdoc.HasBlockingThermocyclerIssue(evWarn); blk {
+		t.Fatalf("90C lid temp should warn rather than hard-block")
+	}
+	tcOutOfRange := coreasterdoc.DefaultThermocyclerModel("standard_pcr")
+	tcOutOfRange.LidTempC = 140
 	badSrc := "---\nasterml: \"2.1\"\nid: exp-tc-bad\ntitle: TC Bad\nstage: planned\n---\n\n```asterlab\n" +
-		mustYAMLTest(t, coreasterdoc.SerializeThermocyclerToTimer("tc-1", "PCR", tcBad)) + "```\n"
+		mustYAMLTest(t, coreasterdoc.SerializeThermocyclerToTimer("tc-1", "PCR", tcOutOfRange)) + "```\n"
 	if _, err := StartScientificRun("tc_bad.asterml", badSrc, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "热盖温度") {
-		t.Fatalf("expected lid_temp_too_low to block StartScientificRun, got err=%v", err)
+		t.Fatalf("expected out-of-range lid_temp 140C to block StartScientificRun, got err=%v", err)
 	}
 
 	// 2. Valid qPCR bridges to SC-21 interval & records Run confirmation
@@ -249,5 +271,9 @@ func TestWave4_MasterMix_OrderConservationAndOverVolumeBlock(t *testing.T) {
 	}
 	if !run.Operations[0].MasterMix.Steps[0].Checked {
 		t.Fatalf("expected step mm-1 to be checked")
+	}
+	proj := ProjectRunOperation(run.Operations[0])
+	if proj.TargetBadge != "1/5 加样步序" || strings.Contains(proj.TargetBadge, "0 孔") || proj.PlannedSummary == "—" || proj.ResolvedSummary == "—" {
+		t.Fatalf("unexpected RunOperationProjection for MasterMix: %+v", proj)
 	}
 }

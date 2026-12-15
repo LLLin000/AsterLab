@@ -27,6 +27,25 @@ const runPreviewSentinel = "__preview__"
 // runReadoutPreviewByOp caches the last plate-readout preview per Run operation (key: baseKey).
 var runReadoutPreviewByOp = map[string]asterdoc.RunPlateReadoutPreview{}
 
+var runConsoleRevByRun = map[string]*ui.Signal[uint64]{}
+
+func getRunConsoleRev(runID string) *ui.Signal[uint64] {
+	if s, ok := runConsoleRevByRun[runID]; ok && s != nil {
+		return s
+	}
+	s := ui.NewSignal(uint64(1))
+	runConsoleRevByRun[runID] = s
+	return s
+}
+
+func bumpRunConsoleRev(runID string) {
+	if runID == "" {
+		return
+	}
+	s := getRunConsoleRev(runID)
+	s.Set(s.Peek() + 1)
+}
+
 func renderRunCCK8SummaryPills(tok theme.Tokens, sum *asterdoc.RunCCK8Summary) {
 	if sum == nil || len(sum.Groups) == 0 {
 		return
@@ -286,6 +305,7 @@ func (a *app) saveUpdatedRun(relPath string, run *asterdoc.ScientificRun) bool {
 		return false
 	}
 	a.setRunError(relPath, "")
+	bumpRunConsoleRev(run.RunID)
 	a.invalidateUI()
 	return true
 }
@@ -369,6 +389,13 @@ func (a *app) renderScientificRunConsole(relPath, currentDesignSource string, ru
 	if run == nil {
 		return
 	}
+	revSig := getRunConsoleRev(run.RunID)
+	ui.DynamicOn(revSig.Get, func(rev uint64) {
+		a.renderScientificRunConsoleInner(relPath, currentDesignSource, run, rev, setTabMode)
+	})
+}
+
+func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource string, run *asterdoc.ScientificRun, rev uint64, setTabMode func(shell.ViewMode)) {
 	tok := theme.GetTokens(ui.Current().Theme())
 	errMsg := ""
 	if a.runErrByDoc != nil {
@@ -380,7 +407,7 @@ func (a *app) renderScientificRunConsole(relPath, currentDesignSource string, ru
 		shortSHA = shortSHA[:8]
 	}
 
-	ui.Column().Key("run-console:"+run.RunID).Style(
+	ui.Column().Key(fmt.Sprintf("run-console:%s:%d:%s", run.RunID, rev, run.ActiveOperationID)).Style(
 		style.Width(style.Fill),
 		style.Padding(float32(tok.Spacing16)),
 		style.Radius(float32(tok.PanelRadius)),
@@ -522,18 +549,18 @@ func (a *app) renderScientificRunConsole(relPath, currentDesignSource string, ru
 				case asterdoc.RunOpBlocked:
 					prefix = "!"
 				}
-				wellCount := len(op.ResolvedWells)
-				if op.SourceMode == "manual" {
-					wellCount = op.ManualTargetCount
-				}
-				lbl := fmt.Sprintf("%s %s (%d 孔)", prefix, op.Title, wellCount)
+				proj := asterdoc.ProjectRunOperation(op)
+				lbl := fmt.Sprintf("%s %s (%s)", prefix, op.Title, proj.TargetBadge)
 				varType := components.ButtonOutline
 				if op.OperationID == activeOp.OperationID {
 					varType = components.ButtonSecondary
 				}
 				components.Button(lbl, varType).OnClick(func() {
 					run.ActiveOperationID = op.OperationID
-					a.saveUpdatedRun(relPath, run)
+					bumpRunConsoleRev(run.RunID)
+					if !a.saveUpdatedRun(relPath, run) {
+						a.invalidateUI()
+					}
 				})
 			}
 		})
@@ -541,7 +568,8 @@ func (a *app) renderScientificRunConsole(relPath, currentDesignSource string, ru
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 
 		// 3. Active Operation Detail Card
-		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+		activeProj := asterdoc.ProjectRunOperation(*activeOp)
+		ui.Row().Key("run-op-detail:"+activeOp.OperationID).Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Text(activeOp.Title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 			components.Badge(runOpStatusLabel(activeOp.Status), runOpStatusTone(activeOp.Status))
 			if activeOp.ContainerTitle != "" {
@@ -550,11 +578,11 @@ func (a *app) renderScientificRunConsole(relPath, currentDesignSource string, ru
 				components.Badge("容器 "+activeOp.ContainerID, components.BadgeNeutral)
 			}
 			ui.Spacer()
-			wellCount := len(activeOp.ResolvedWells)
-			if activeOp.SourceMode == "manual" {
-				wellCount = activeOp.ManualTargetCount
+			headerBadge := activeProj.TargetBadge
+			if activeProj.UnitLabel == "孔" {
+				headerBadge = "目标 " + headerBadge
 			}
-			ui.Textf("目标 %d 孔", wellCount).Style(style.FontSize(float32(tok.TextData)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+			ui.Text(headerBadge).Style(style.FontSize(float32(tok.TextData)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
 		})
 
 		if activeOp.Status == asterdoc.RunOpBlocked && strings.TrimSpace(activeOp.BlockReason) != "" {
@@ -1691,7 +1719,11 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 							components.Badge(fmt.Sprintf("已更正 %d 次", op.AmendmentCount), components.BadgeWarning)
 						}
 						ui.Spacer()
-						ui.Textf("%d 孔", op.TargetWellCount).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+						badgeTxt := op.TargetBadge
+						if badgeTxt == "" {
+							badgeTxt = fmt.Sprintf("%d 孔", op.TargetWellCount)
+						}
+						ui.Text(badgeTxt).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
 					})
 					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing16))).Children(func() {
 						renderRunStatBlock(tok, "01 · 冻结计划 (Planned)", op.PlannedSummary)
@@ -1701,6 +1733,9 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 						}
 						renderRunStatBlock(tok, "02 · 执行方案 (Resolved)", resolvedTxt)
 						renderRunStatBlock(tok, "03 · 实际执行记录 (Actual)", op.ActualSummary)
+						if op.DeviationSummary != "" {
+							renderRunStatBlock(tok, "04 · 偏差 (Delta)", op.DeviationSummary)
+						}
 						if op.ActualVolumeUL != nil && op.PlannedVolumeUL > 0 {
 							delta := *op.ActualVolumeUL - op.PlannedVolumeUL
 							deltaTxt := fmt.Sprintf("%+.1f µL", delta)

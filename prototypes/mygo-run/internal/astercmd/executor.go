@@ -1243,6 +1243,52 @@ func ensurePlateGroupsDeclared(source string, doc *asterdoc.Document, plateBlk m
 			declared[g.ID] = true
 		}
 	}
+	// Derive biological n per group from distinct sample IDs bound to wells/lanes (never count Marker or blanks as biological n).
+	groupSampleSets := map[string]map[string]bool{}
+	rawSamplesAny, _ := plateBlk["samples"].(map[string]any)
+	rawSamplesStr, _ := plateBlk["samples"].(map[string]string)
+	sampleForSlot := func(slot string) string {
+		if rawSamplesStr != nil {
+			if v := strings.TrimSpace(rawSamplesStr[slot]); v != "" {
+				return v
+			}
+		}
+		if rawSamplesAny != nil {
+			if v, ok := rawSamplesAny[slot].(string); ok {
+				return strings.TrimSpace(v)
+			}
+		}
+		return ""
+	}
+	collectGroupSamples := func(gid string, slots []string) {
+		if groupSampleSets[gid] == nil {
+			groupSampleSets[gid] = map[string]bool{}
+		}
+		for _, sl := range slots {
+			if sid := sampleForSlot(sl); sid != "" {
+				groupSampleSets[gid][sid] = true
+			}
+		}
+	}
+	switch rg := plateBlk["groups"].(type) {
+	case map[string]any:
+		for gid, v := range rg {
+			var slots []string
+			switch arr := v.(type) {
+			case []any:
+				for _, x := range arr {
+					slots = append(slots, fmt.Sprint(x))
+				}
+			case []string:
+				slots = arr
+			}
+			collectGroupSamples(gid, slots)
+		}
+	case map[string][]string:
+		for gid, slots := range rg {
+			collectGroupSamples(gid, slots)
+		}
+	}
 	var missing []map[string]any
 	for _, gid := range groupIDs {
 		if strings.TrimSpace(gid) == "" || declared[gid] {
@@ -1265,11 +1311,17 @@ func ensurePlateGroupsDeclared(source string, doc *asterdoc.Document, plateBlk m
 			role = "control"
 			name = "Control"
 		}
+		indN := len(groupSampleSets[gid])
+		if role == "standard" {
+			indN = 0
+		} else if indN == 0 {
+			indN = 1
+		}
 		missing = append(missing, map[string]any{
 			"id":                gid,
 			"name":              name,
 			"role":              role,
-			"independent_n":     1,
+			"independent_n":     indN,
 			"technical_repeats": 1,
 		})
 	}

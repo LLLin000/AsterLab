@@ -406,10 +406,12 @@ type RunReviewOpComparison struct {
 	ContainerID        string                `json:"containerID,omitempty"`
 	ContainerTitle     string                `json:"containerTitle,omitempty"`
 	TargetWellCount    int                   `json:"targetWellCount"`
+	TargetBadge        string                `json:"targetBadge,omitempty"`
 	Status             RunOperationStatus    `json:"status"`
 	BlockReason        string                `json:"blockReason,omitempty"`
 	PlannedSummary     string                `json:"plannedSummary"`
 	ActualSummary      string                `json:"actualSummary"`
+	DeviationSummary   string                `json:"deviationSummary,omitempty"`
 	PlannedVolumeUL    float64               `json:"plannedVolumeUL,omitempty"`
 	ActualVolumeUL     *float64              `json:"actualVolumeUL,omitempty"`
 	DeltaVolumeUL      *float64              `json:"deltaVolumeUL,omitempty"`
@@ -3714,108 +3716,7 @@ func BuildRunReviewSummary(run *ScientificRun, currentDesignSource string) RunRe
 		if op.SourceMode == "manual" {
 			wellN = op.ManualTargetCount
 		}
-		plannedSum := "—"
-		resolvedSum := "—"
-		switch op.Kind {
-		case "seeding":
-			if sd := op.SeedingDerived; sd != nil {
-				pw := wellN
-				if sd.TargetWells > 0 {
-					pw = sd.TargetWells
-				}
-				plannedSum = fmt.Sprintf("%d 孔 · %s 细胞/孔 · %s/孔 · 余量 %s%% · 总需求 %s 细胞 · 计划混悬液 %s（原悬液浓度：待实测）",
-					pw,
-					formatCompactFloat(sd.TargetCellsPerWell),
-					formatVolSmart(sd.VolumePerWellUL),
-					formatCompactFloat(sd.OveragePct),
-					formatCompactFloat(sd.TotalCellsNeeded),
-					formatVolSmart(sd.TotalSuspensionUL),
-				)
-			}
-			if op.CellCount != nil && op.SeedingDerived != nil && op.SeedingDerived.StockSuspensionUL != nil && op.SeedingDerived.MediaVolumeUL != nil {
-				resolvedSum = fmt.Sprintf("实测 %.2f×10⁶ cells/mL → 悬液 %s + 培养基 %s = %s",
-					op.CellCount.ViableCellsPerML/1e6,
-					formatVolSmart(*op.SeedingDerived.StockSuspensionUL),
-					formatVolSmart(*op.SeedingDerived.MediaVolumeUL),
-					formatVolSmart(op.SeedingDerived.TotalSuspensionUL),
-				)
-			} else if op.BlockReason != "" {
-				resolvedSum = "待解决阻塞：" + op.BlockReason
-			} else {
-				resolvedSum = "待录入实测计数后生成"
-			}
-		case "ratio_dilution":
-			if rd := op.RatioDerived; rd != nil {
-				tw := wellN
-				if rd.TargetWells > 0 {
-					tw = rd.TargetWells
-				}
-				plannedSum = fmt.Sprintf("1:%s · %s/孔 · %d 孔",
-					strconv.FormatFloat(rd.RatioDenom, 'f', -1, 64),
-					formatVolSmart(rd.VolumePerTargetUL),
-					tw,
-				)
-				if rd.Valid {
-					resolvedSum = fmt.Sprintf("%s + %s = %s",
-						formatVolSmart(rd.StockVolumeUL),
-						formatVolSmart(rd.DiluentVolumeUL),
-						formatVolSmart(rd.TotalVolumeUL),
-					)
-				}
-			}
-			if resolvedSum == "—" {
-				if op.BlockReason != "" {
-					resolvedSum = "待解决阻塞：" + op.BlockReason
-				} else {
-					resolvedSum = "待生成配液方案"
-				}
-			}
-		case "timer":
-			if op.Timer != nil {
-				plannedSum = fmt.Sprintf("计划时长 %d 分钟", op.Timer.PlannedSec/60)
-				if op.Timer.ActualSec != nil {
-					resolvedSum = fmt.Sprintf("实际时长 %d 分钟", *op.Timer.ActualSec/60)
-					if op.Timer.OvertimeSec > 0 {
-						resolvedSum += fmt.Sprintf("（超时 +%d 分钟）", op.Timer.OvertimeSec/60)
-					}
-				} else {
-					resolvedSum = plannedSum
-				}
-			}
-		case "data_table":
-			plannedSum = "数据记录表 · " + op.Title
-			if op.AllocationAudit != nil {
-				plannedSum = fmt.Sprintf("样本 %d · 独立对照 %d · 检测单元 %d",
-					op.AllocationAudit.IndependentSampleCount, op.AllocationAudit.ControlCount, op.AllocationAudit.TotalUnitCount)
-			}
-			if op.Readout != nil && op.ActualConfirmation == ActualMeasured {
-				resolvedSum = fmt.Sprintf("已录入读数 %d 行", op.Readout.RecordedRows)
-			} else if op.AllocationAudit != nil {
-				resolvedSum = fmt.Sprintf("已锁定 %d 个样本身份", len(op.SampleIdentities))
-			} else {
-				resolvedSum = "等待检测读数录入"
-			}
-		case "image_compare":
-			if op.ImageCapture != nil {
-				m := op.ImageCapture.Model
-				plannedSum = fmt.Sprintf("%d 条件 × %d 通道 · %d 图像槽", len(m.Conditions), len(m.Channels), len(m.Slots))
-				capN := countCapturedImageSlots(m)
-				if op.ImageCapture.RawSourceAssetPath != "" && op.ImageCapture.RawSourceSizeBytes > ExternalAttachmentThresholdBytes {
-					resolvedSum = fmt.Sprintf("已归档 %d/%d 槽（外置大图 %.2f MiB）", capN, len(m.Slots), float64(op.ImageCapture.RawSourceSizeBytes)/(1024*1024))
-				} else {
-					resolvedSum = fmt.Sprintf("已归档 %d/%d 图像槽", capN, len(m.Slots))
-				}
-			}
-		case "step":
-			done := 0
-			for _, ci := range op.CheckItems {
-				if ci.Checked {
-					done++
-				}
-			}
-			plannedSum = fmt.Sprintf("工作流步骤 · %d 项核对", len(op.CheckItems))
-			resolvedSum = fmt.Sprintf("完成核对 %d/%d", done, len(op.CheckItems))
-		}
+		proj := ProjectRunOperation(op)
 		confirm := op.ActualConfirmation
 		if confirm == "" {
 			confirm = ActualUnrecorded
@@ -3827,11 +3728,13 @@ func BuildRunReviewSummary(run *ScientificRun, currentDesignSource string) RunRe
 			ContainerID:        op.ContainerID,
 			ContainerTitle:     op.ContainerTitle,
 			TargetWellCount:    wellN,
+			TargetBadge:        proj.TargetBadge,
 			Status:             op.Status,
 			BlockReason:        op.BlockReason,
-			PlannedSummary:     plannedSum,
-			ResolvedSummary:    resolvedSum,
-			ActualSummary:      runOpActualSummary(op),
+			PlannedSummary:     proj.PlannedSummary,
+			ResolvedSummary:    proj.ResolvedSummary,
+			ActualSummary:      proj.ActualSummary,
+			DeviationSummary:   proj.DeviationSummary,
 			ActualConfirmation: confirm,
 			SkipReason:         op.SkipReason,
 			AmendmentCount:     len(op.Amendments),
