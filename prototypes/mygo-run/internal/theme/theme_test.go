@@ -12,14 +12,14 @@ func TestDesignTokens(t *testing.T) {
 	}
 	SetActiveLook(PresetPaper, true)
 	light, dark := LightTokens(), DarkTokens()
-	if light.Canvas != s.Hex("#ffffff") || light.Elevated != s.Hex("#f4f4f5") {
-		t.Fatalf("paper C1 light surfaces unexpected: canvas=%v elevated=%v", light.Canvas, light.Elevated)
+	if light.Canvas != s.Hex("#F9FAFC") || light.Elevated != s.Hex("#F1F4F8") {
+		t.Fatalf("paper v3 light surfaces unexpected: canvas=%v elevated=%v", light.Canvas, light.Elevated)
 	}
-	if light.Accent != s.Hex("#18181b") || light.AccentText != s.Hex("#ffffff") || light.Text != s.Hex("#18181b") || light.Warning != s.Hex("#c87010") {
-		t.Fatalf("paper C1 light ink/accent unexpected: accent=%v text=%v warn=%v", light.Accent, light.Text, light.Warning)
+	if light.Accent != s.Hex("#141821") || light.AccentText != s.Hex("#FFFFFF") || light.Text != s.Hex("#11141B") || light.Warning != s.Hex("#B45309") || light.InfoText != s.Hex("#2563EB") {
+		t.Fatalf("paper v3 light ink/accent unexpected: accent=%v text=%v warn=%v info=%v", light.Accent, light.Text, light.Warning, light.InfoText)
 	}
-	if dark.Canvas != s.Hex("#111214") || dark.Accent != s.Hex("#f4f4f5") || dark.AccentText != s.Hex("#111214") || dark.Text != s.Hex("#f4f4f5") || dark.Warning != s.Hex("#f0a52b") {
-		t.Fatalf("paper C1 dark palette unexpected: %+v", dark)
+	if dark.Canvas != s.Hex("#11151D") || dark.Accent != s.Hex("#F1F4F9") || dark.AccentText != s.Hex("#10131A") || dark.Text != s.Hex("#F1F4F9") || dark.Warning != s.Hex("#f0a52b") || dark.InfoText != s.Hex("#60A5FA") {
+		t.Fatalf("paper v3 dark palette unexpected: %+v", dark)
 	}
 	if light.AccentSoftBg != light.SelectedRow || dark.AccentSoftBg != dark.SelectedRow {
 		t.Fatal("accent soft bg must match neutral SelectedRow in C1 monochrome theme")
@@ -134,17 +134,17 @@ func TestConcentricRadius(t *testing.T) {
 	}
 
 	tok := LightTokens()
-	if got := tok.InnerRadius(tok.PanelRadius, tok.Spacing4); got != 8 {
-		t.Fatalf("InnerRadius(12, 4) = %v, want 8", got)
+	if got := tok.InnerRadius(tok.PanelRadius, tok.Spacing4); got != 10 {
+		t.Fatalf("InnerRadius(14, 4) = %v, want 10", got)
 	}
-	if got := tok.InnerControlRadius(tok.Spacing4); got != 2 {
-		t.Fatalf("InnerControlRadius(4) = %v, want 2", got)
+	if got := tok.InnerControlRadius(tok.Spacing4); got != 4 {
+		t.Fatalf("InnerControlRadius(4) = %v, want 4", got)
 	}
-	if got := tok.InnerPanelRadius(tok.Spacing4); got != 8 {
-		t.Fatalf("InnerPanelRadius(4) = %v, want 8", got)
+	if got := tok.InnerPanelRadius(tok.Spacing4); got != 10 {
+		t.Fatalf("InnerPanelRadius(4) = %v, want 10", got)
 	}
-	if got := tok.InnerDialogRadius(tok.Spacing8); got != 6 {
-		t.Fatalf("InnerDialogRadius(8) = %v, want 6", got)
+	if got := tok.InnerDialogRadius(tok.Spacing8); got != 10 {
+		t.Fatalf("InnerDialogRadius(8) = %v, want 10", got)
 	}
 }
 

@@ -438,7 +438,7 @@ func (v *View) renderUnifiedGroupTable(
 				tb := BorderlessTextInput(tok, nBuf, float32(tok.TextBody), false, "组别名称")
 				tb.Key(fmt.Sprintf("gt-name:%s:%d", moduleID, idx))
 				tb.Label(fmt.Sprintf("组别 %d 名称", idx+1))
-				tb.Style(style.FontWeight(style.Bold))
+				tb.Style(style.FontWeight(style.Semibold))
 				tb.OnSubmit(commitName).
 					OnFocus(func(focused bool) {
 						if !focused {
@@ -446,7 +446,7 @@ func (v *View) renderUnifiedGroupTable(
 						}
 					})
 			} else {
-				ui.Text(gname).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+				ui.Text(gname).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
 			}
 		}
 
@@ -614,20 +614,20 @@ func (v *View) renderUnifiedGroupTable(
 
 				if matrixMode && len(coreIndices) > 0 {
 					// Desktop Factor Matrix Header
-					ui.Row().Style(style.Width(style.Fill), style.Padding(0, float32(tok.Spacing4), float32(tok.Spacing4)*0.5, float32(tok.Spacing4)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						ui.Box().Style(style.Width(float32(tok.Spacing8)), style.NoShrink(true))
-						ui.Text("组别").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Grow(2), style.MinWidth(float32(tok.Spacing48)*1.8))
+						ui.Text("组别").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.Grow(2), style.MinWidth(float32(tok.Spacing48)*1.8))
 						for _, f := range factorCols {
 							ui.Row().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
-								ui.Text(f).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+								ui.Text(f).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 							})
 						}
 						ui.Box().Style(style.Width(float32(tok.Spacing48)), style.NoShrink(true)).Children(func() {
-							ui.Text("n").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+							ui.Text("n").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.SingleLine(true))
 						})
 						if hasTechRep {
 							ui.Box().Style(style.Width(float32(tok.Spacing48)*1.05), style.NoShrink(true)).Children(func() {
-								ui.Text("复孔").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+								ui.Text("复孔").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.SingleLine(true))
 							})
 						}
 						if editable {
@@ -635,19 +635,31 @@ func (v *View) renderUnifiedGroupTable(
 						}
 					})
 
-					for _, idx := range coreIndices {
+					ui.Column().Style(
+						style.Width(style.Fill),
+						style.Radius(float32(tok.ControlRadius)),
+						style.BorderWidth(1),
+						style.BorderColor(tok.HairlineDivider),
+						style.Overflow(style.Clip),
+					).Dividers(style.Rule{Width: 1, Color: tok.HairlineDivider}).Children(func() {
+					for rowPos, idx := range coreIndices {
 						idx := idx
 						rm := rows[idx]
 						gid, gname, role, _, indStr, repStr, indN, techR := rowMeta(idx, rm)
 						fm, _ := rm["factors"].(map[string]any)
 						rowHover := ui.NewSignal(false)
+						rowBg := style.Transparent
+						if rowPos%2 == 1 {
+							rowBg = tok.TableStripe
+						}
 						rowAttrs := []style.Attr{
 							style.Width(style.Fill),
-							style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)),
-							style.Radius(float32(tok.ControlRadius)),
+							style.Padding(float32(tok.Spacing4)+2, float32(tok.Spacing8)),
+							style.Background(rowBg),
 							style.Align(style.Center),
 							style.Gap(float32(tok.Spacing8)),
 							style.Hover(style.Background(tok.SelectedRow)),
+							ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 						}
 						if touchMode {
 							rowAttrs = append(rowAttrs, style.MinHeight(float32(tok.Spacing32)+float32(tok.Spacing8)))
@@ -681,6 +693,7 @@ func (v *View) renderUnifiedGroupTable(
 												style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
 												style.Radius(float32(tok.ControlRadius)),
 												style.Hover(style.Background(tok.Elevated)),
+												ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 											).
 											Label(fmt.Sprintf("%s %s", gname, f))
 										btn.Children(func() {
@@ -707,7 +720,7 @@ func (v *View) renderUnifiedGroupTable(
 											ui.Box().
 												Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Accent))
 										case "value":
-											ui.Row().Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.75)), style.Align(style.Center)).Children(func() {
+											ui.Row().Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Elevated), style.BorderWidth(0), style.Align(style.Center)).Children(func() {
 												ui.Text(disp).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
 											})
 										default:
@@ -727,6 +740,7 @@ func (v *View) renderUnifiedGroupTable(
 							renderDeleteBtn(idx, gid, rowHover)
 						})
 					}
+					})
 				} else if len(coreIndices) > 0 {
 					// Compact or >5 factors: clean 2-line factor chip rows
 					for _, idx := range coreIndices {
@@ -742,6 +756,7 @@ func (v *View) renderUnifiedGroupTable(
 							style.Align(style.Center),
 							style.Gap(float32(tok.Spacing8)),
 							style.Hover(style.Background(tok.SelectedRow)),
+							ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 						}
 						if touchMode {
 							rowAttrs = append(rowAttrs, style.MinHeight(float32(tok.Spacing32)+float32(tok.Spacing8)))
@@ -808,7 +823,7 @@ func (v *View) renderUnifiedGroupTable(
 										ui.Text(fallback).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 									} else {
 										for _, chip := range activeChips {
-											ui.Row().Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.7))).Children(func() {
+											ui.Row().Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Elevated), style.BorderWidth(0)).Children(func() {
 												ui.Text(chip).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
 											})
 										}
@@ -824,11 +839,11 @@ func (v *View) renderUnifiedGroupTable(
 				// Hairline-separated QC & Calibration Footer
 				if len(qcIndices) > 0 {
 					ui.Box().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), 0)).Children(func() {
-						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border.Alpha(0.55)))
+						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 					})
 					ui.Row().Style(style.Width(style.Fill), style.Padding(0, float32(tok.Spacing4)), style.Align(style.Center)).Children(func() {
 						ui.Textf("质控与校准（%d）", len(qcIndices)).
-							Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
+							Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted))
 					})
 					for _, idx := range qcIndices {
 						idx := idx
@@ -842,6 +857,7 @@ func (v *View) renderUnifiedGroupTable(
 							style.Align(style.Center),
 							style.Gap(float32(tok.Spacing8)),
 							style.Hover(style.Background(tok.SelectedRow)),
+							ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 						}
 						if touchMode {
 							rowAttrs = append(rowAttrs, style.MinHeight(float32(tok.Spacing32)+float32(tok.Spacing8)))
@@ -911,17 +927,17 @@ func (v *View) renderUnifiedGroupTable(
 					}
 				}
 				if !compact {
-					ui.Row().Style(style.Width(style.Fill), style.Padding(0, float32(tok.Spacing4), float32(tok.Spacing4)*0.5, float32(tok.Spacing4)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						ui.Box().Style(style.Width(float32(tok.Spacing8)), style.NoShrink(true))
-						ui.Text("组别").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Grow(2), style.MinWidth(float32(tok.Spacing48)*1.6))
-						ui.Text("角色").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Width(float32(tok.Spacing48)*1.8), style.NoShrink(true))
-						ui.Text("处理条件").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Grow(2), style.MinWidth(float32(tok.Spacing48)*1.6))
-						ui.Text("n").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Width(nColW), style.NoShrink(true))
+						ui.Text("组别").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.Grow(2), style.MinWidth(float32(tok.Spacing48)*1.6))
+						ui.Text("角色").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.Width(float32(tok.Spacing48)*1.8), style.NoShrink(true))
+						ui.Text("处理条件").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.Grow(2), style.MinWidth(float32(tok.Spacing48)*1.6))
+						ui.Text("n").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.Width(nColW), style.NoShrink(true))
 						if showTechRepCol {
-							ui.Text("复孔").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Width(repColW), style.NoShrink(true))
+							ui.Text("复孔").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.Width(repColW), style.NoShrink(true))
 						}
 						if hasAnyDots {
-							ui.Text("排布").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Width(dotsColW), style.NoShrink(true))
+							ui.Text("排布").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.Width(dotsColW), style.NoShrink(true))
 						}
 						if editable {
 							ui.Box().Style(style.Width(float32(tok.Spacing24)), style.NoShrink(true))
@@ -929,17 +945,29 @@ func (v *View) renderUnifiedGroupTable(
 					})
 				}
 
+				ui.Column().Style(
+					style.Width(style.Fill),
+					style.Radius(float32(tok.ControlRadius)),
+					style.BorderWidth(1),
+					style.BorderColor(tok.HairlineDivider),
+					style.Overflow(style.Clip),
+				).Dividers(style.Rule{Width: 1, Color: tok.HairlineDivider}).Children(func() {
 				for idx, rm := range rows {
 					idx, rm := idx, rm
 					gid, gname, role, cond, indStr, repStr, indN, techR := rowMeta(idx, rm)
 					rowHover := ui.NewSignal(false)
+					rowBg := style.Transparent
+					if idx%2 == 1 {
+						rowBg = tok.TableStripe
+					}
 					rowAttrs := []style.Attr{
 						style.Width(style.Fill),
-						style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)),
-						style.Radius(float32(tok.ControlRadius)),
+						style.Padding(float32(tok.Spacing4)+2, float32(tok.Spacing8)),
+						style.Background(rowBg),
 						style.Align(style.Center),
 						style.Gap(float32(tok.Spacing8)),
 						style.Hover(style.Background(tok.SelectedRow)),
+						ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 					}
 					if touchMode {
 						rowAttrs = append(rowAttrs, style.MinHeight(float32(tok.Spacing32)+float32(tok.Spacing8)))
@@ -1047,6 +1075,7 @@ func (v *View) renderUnifiedGroupTable(
 						renderDeleteBtn(idx, gid, rowHover)
 					})
 				}
+				})
 			}
 
 			if editable {
@@ -1410,14 +1439,14 @@ func (v *View) renderUnifiedParamTable(tok theme.Tokens, moduleID, title string,
 				style.Gap(float32(tok.Spacing4)),
 			}
 			if isEditingTile {
-				tileAttrs = append(tileAttrs,
-					style.Background(tok.Surface),
-					style.BorderWidth(1),
-					style.BorderColor(tok.Accent.Alpha(0.45)),
-					style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
-				)
+					tileAttrs = append(tileAttrs,
+						style.Background(tok.Surface),
+						style.BorderWidth(1),
+						style.BorderColor(tok.BorderFocused),
+						style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
+					)
 			} else {
-				tileAttrs = append(tileAttrs, style.Hover(style.Background(tok.GhostHover)))
+				tileAttrs = append(tileAttrs, style.Hover(style.Background(tok.GhostHover)), ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}))
 			}
 			tile := ui.Column().Key(fmt.Sprintf("live-pt:%s:%d:%s", moduleID, idx, key)).
 				Style(tileAttrs...).
@@ -1778,18 +1807,16 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 	}
 	renderUnifiedModuleShell(v, lucide.TableProperties(), moduleID, title, dtMeta, editableDesign, func() {
 		if hasGeom && *layoutDraft == "matrix" && len(numericCols) > 1 {
+			var colOpts []asterdocSegOpt
 			for _, ncm := range numericCols {
 				nKey := textValue(ncm, "key")
 				nLbl := firstNonEmpty(textValue(ncm, "label"), nKey)
-				vBtn := components.ButtonOutline
-				if *valColDraft == nKey {
-					vBtn = components.ButtonSecondary
-				}
-				components.Button(nLbl, vBtn).OnClick(func() {
-					*valColDraft = nKey
-					v.invalidate()
-				})
+				colOpts = append(colOpts, asterdocSegOpt{ID: nKey, Label: nLbl})
 			}
+			renderAsterdocSegmentedTrack(tok, "udt-mcol:"+moduleID, colOpts, *valColDraft, func(id string) {
+				*valColDraft = id
+				v.invalidate()
+			})
 		}
 		if !v.ReadOnly || v.OnExportTidyCSV != nil {
 			compactIconButton(lucide.Ellipsis(), "表格选项与数据源绑定").PopoverMenuButton(func(m *ui.Menu) {
@@ -1893,7 +1920,7 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 						Style(style.Grow(1), style.MinWidth(0), style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)))
 					colAnchor.Children(func() {
 						ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-							ui.Text(hdrText).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+							ui.Text(hdrText).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 						})
 					})
 					popKey := moduleID + ":" + ckey
@@ -2003,11 +2030,19 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 
 			focusedCellSig := freshFocusSignal(v)
 
-			// Rows
+			// Rows (alternating TableStripe + crisp HairlineDivider rows, subtle hover tint)
 			rowCnt := len(authoredRows)
 			if rowCnt == 0 {
 				rowCnt = 1
 			}
+			visRowIdx := 0
+			ui.Column().Style(
+				style.Width(style.Fill),
+				style.Radius(float32(tok.ControlRadius)),
+				style.BorderWidth(1),
+				style.BorderColor(tok.HairlineDivider),
+				style.Overflow(style.Clip),
+			).Dividers(style.Rule{Width: 1, Color: tok.HairlineDivider}).Children(func() {
 			for rIdx := 0; rIdx < rowCnt; rIdx++ {
 				rIdx := rIdx
 				var pre map[string]any
@@ -2028,13 +2063,19 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 						rowVars[ck] = f
 					}
 				}
+				rowBg := style.Transparent
+				if visRowIdx%2 == 1 {
+					rowBg = tok.TableStripe
+				}
+				visRowIdx++
 				rowAttrs := []style.Attr{
 					style.Width(style.Fill),
 					style.Padding(float32(tok.Spacing4)*1.2, float32(tok.Spacing8)),
-					style.Radius(float32(tok.ControlRadius)),
+					style.Background(rowBg),
 					style.Align(style.Center),
 					style.Gap(float32(tok.Spacing8)),
 					style.Hover(style.Background(tok.SelectedRow)),
+					ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 					theme.AccordionTransition(),
 				}
 				if isMobileAsterdocViewport(v) {
@@ -2079,6 +2120,7 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 												style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)),
 												style.Radius(float32(tok.ControlRadius)),
 												style.Hover(style.Background(tok.SelectedRow)),
+												ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 											).Label("编辑数值 " + *buf)
 											sciBtn.Children(func() {
 												renderSciNumber(tok, numVal, "", float32(tok.TextData), tok.Text, false)
@@ -2189,6 +2231,7 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 					})
 				}
 			}
+			})
 
 			if !v.ReadOnly && editableDesign {
 				ui.Row().Style(style.Width(style.Fill), style.Justify(style.Start)).Children(func() {
@@ -2329,20 +2372,101 @@ func dtRowMatchesFilter(category, filter string) bool {
 	}
 	return category == filter
 }
-func (v *View) renderDataTableStateFilterPills(tok theme.Tokens, moduleID string) {
-	stateFilter := v.ensureWidgetDraft("dt:"+moduleID+":state_filter", "all")
-	ui.Row().Key("dt-state-filter:"+moduleID).Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-		for _, opt := range []struct{ Key, Label string }{{"all", "全部"}, {"ok", "正常"}, {"missing", "缺失·\u003cLOD"}, {"abnormal", "异常·排除"}} {
+type asterdocSegOpt struct {
+	ID    string
+	Label string
+}
+
+func renderAsterdocSegmentedTrack(tok theme.Tokens, key string, opts []asterdocSegOpt, activeID string, onSelect func(string)) {
+	if len(opts) == 0 {
+		return
+	}
+	track := ui.Row().Key(key).Style(
+		style.Wrap(true),
+		style.Align(style.Center),
+		style.Padding(float32(tok.Spacing4)),
+		style.Gap(float32(tok.Spacing4)),
+		style.Radius(float32(tok.PanelRadius)),
+		style.BorderWidth(0),
+	)
+	theme.ApplyRecessedWell(track, tok)
+	track.Children(func() {
+		innerR := tok.InnerPanelRadius(tok.Spacing4)
+		pillShadow := style.Shadow(style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient})
+		if tok.Dark {
+			pillShadow = style.Shadow(
+				style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
+				style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient},
+			)
+		}
+		pillMatchKey := key + "-pill"
+		for _, opt := range opts {
 			opt := opt
-			variant := components.ButtonGhost
-			if *stateFilter == opt.Key {
-				variant = components.ButtonSecondary
+			isActive := opt.ID == activeID
+			attrs := []style.Attr{
+				style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+				style.Radius(innerR),
+				style.BorderWidth(0),
+				style.Background(style.Transparent),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+				style.Cursor(style.CursorPointer),
+				ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 			}
-			components.Button(opt.Label, variant).OnClick(func() {
-				*stateFilter = opt.Key
-				v.invalidate()
+			if !isActive {
+				attrs = append(attrs, style.Hover(style.Background(tok.GhostHover)))
+			}
+			btn := ui.ButtonBase().Key(key + ":" + opt.ID).Label(opt.Label).Style(attrs...)
+			theme.ApplyTactilePress(btn)
+			btn.Children(func() {
+				ui.Box().IgnoreInput(true).Style(
+					style.Position(style.Absolute),
+					style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+				).Children(func() {
+					if isActive {
+						ui.Box().IgnoreInput(true).Style(
+							style.Position(style.Absolute),
+							style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+							style.Radius(innerR),
+							style.Background(tok.Surface),
+							style.BorderWidth(0),
+							pillShadow,
+							theme.SharedPillTransition(pillMatchKey),
+						)
+					}
+				})
+				fw := style.Medium
+				fg := tok.TextMuted
+				if isActive {
+					fw = style.Semibold
+					fg = tok.Text
+				}
+				ui.Text(opt.Label).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.FontWeight(fw),
+					style.TextColor(fg),
+					style.SingleLine(true),
+				)
+			})
+			btn.OnClick(func() {
+				if onSelect != nil {
+					onSelect(opt.ID)
+				}
 			})
 		}
+	})
+}
+
+func (v *View) renderDataTableStateFilterPills(tok theme.Tokens, moduleID string) {
+	stateFilter := v.ensureWidgetDraft("dt:"+moduleID+":state_filter", "all")
+	renderAsterdocSegmentedTrack(tok, "dt-state-filter:"+moduleID, []asterdocSegOpt{
+		{ID: "all", Label: "全部"},
+		{ID: "ok", Label: "正常"},
+		{ID: "missing", Label: "缺失·\u003cLOD"},
+		{ID: "abnormal", Label: "异常·排除"},
+	}, *stateFilter, func(id string) {
+		*stateFilter = id
+		v.invalidate()
 	})
 }
 func (v *View) renderDataTable(data map[string]any) {
@@ -2465,38 +2589,34 @@ func (v *View) renderDataTable(data map[string]any) {
 			if interactiveRun || hasGeom || (!v.ReadOnly && v.OnImportPlateMatrixFile != nil) || v.OnExportTidyCSV != nil {
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					if hasGeom {
-						rowVar := map[bool]components.ButtonVariant{true: components.ButtonSecondary, false: components.ButtonOutline}[*layoutDraft != "matrix"]
-						matVar := map[bool]components.ButtonVariant{true: components.ButtonSecondary, false: components.ButtonOutline}[*layoutDraft == "matrix"]
-						components.Button("列表", rowVar).OnClick(func() {
-							if *layoutDraft == "rows" {
+						curLay := "rows"
+						if *layoutDraft == "matrix" {
+							curLay = "matrix"
+						}
+						renderAsterdocSegmentedTrack(tok, "dt-layout-seg:"+moduleID, []asterdocSegOpt{
+							{ID: "rows", Label: "列表"},
+							{ID: "matrix", Label: "孔板矩阵"},
+						}, curLay, func(id string) {
+							if *layoutDraft == id {
 								return
 							}
-							*layoutDraft = "rows"
+							*layoutDraft = id
 							if editableDesign {
-								v.emitAnyModuleEdit(moduleID, map[string]any{"layout": "rows"})
-							}
-							v.invalidate()
-						})
-						components.Button("孔板矩阵", matVar).OnClick(func() {
-							if *layoutDraft == "matrix" {
-								return
-							}
-							*layoutDraft = "matrix"
-							if editableDesign {
-								v.emitAnyModuleEdit(moduleID, map[string]any{"layout": "matrix"})
+								v.emitAnyModuleEdit(moduleID, map[string]any{"layout": id})
 							}
 							v.invalidate()
 						})
 						if *layoutDraft == "matrix" && len(numericCols) > 1 {
+							var cOpts []asterdocSegOpt
 							for _, ncm := range numericCols {
 								nKey := textValue(ncm, "key")
 								nLbl := firstNonEmpty(textValue(ncm, "label"), nKey)
-								cv := map[bool]components.ButtonVariant{true: components.ButtonSecondary, false: components.ButtonGhost}[*valColDraft == nKey]
-								components.Button(nLbl, cv).OnClick(func() {
-									*valColDraft = nKey
-									v.invalidate()
-								})
+								cOpts = append(cOpts, asterdocSegOpt{ID: nKey, Label: nLbl})
 							}
+							renderAsterdocSegmentedTrack(tok, "dt-mcol-seg:"+moduleID, cOpts, *valColDraft, func(id string) {
+								*valColDraft = id
+								v.invalidate()
+							})
 						}
 					}
 					if interactiveRun {
@@ -2632,11 +2752,19 @@ func (v *View) renderDataTable(data map[string]any) {
 				}
 				if v.Mode == ModeRun {
 					ui.Box().Style(style.Width(float32(tok.Spacing48) * 2.9)).Children(func() {
-						ui.Text("修饰 / 样本状态").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
+						ui.Text("修饰 / 样本状态").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted))
 					})
 				}
 			})
 
+			visLegacyRow := 0
+			ui.Column().Style(
+				style.Width(style.Fill),
+				style.Radius(float32(tok.ControlRadius)),
+				style.BorderWidth(1),
+				style.BorderColor(tok.HairlineDivider),
+				style.Overflow(style.Clip),
+			).Dividers(style.Rule{Width: 1, Color: tok.HairlineDivider}).Children(func() {
 			for rIdx := 0; rIdx < rowCount; rIdx++ {
 				rIdx := rIdx
 				var pre map[string]any
@@ -2660,7 +2788,12 @@ func (v *View) renderDataTable(data map[string]any) {
 					continue
 				}
 
-				ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				rowBg := style.Transparent
+				if visLegacyRow%2 == 1 {
+					rowBg = tok.TableStripe
+				}
+				visLegacyRow++
+				ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)), style.Background(rowBg), style.Hover(style.Background(tok.SelectedRow)), ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					for _, cm := range cols {
 						ckey := textValue(cm, "key")
 						vkind := textValue(cm, "value_kind")
@@ -2855,6 +2988,7 @@ func (v *View) renderDataTable(data map[string]any) {
 					}
 				})
 			}
+			})
 
 			if editableDesign {
 				v.renderDataTableAddColBar(tok, moduleID, cols)
@@ -3254,7 +3388,7 @@ func (v *View) renderDataTableMatrix(
 				ui.Box().Style(style.Width(rowHdrW))
 				for col := 0; col < geom.Columns; col++ {
 					ui.Box().Style(style.Width(cellW), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-						ui.Textf("%d", col+1).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+						ui.Textf("%d", col+1).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 					})
 				}
 			})
@@ -3301,7 +3435,7 @@ func (v *View) renderDataTableMatrix(
 						if gid == "" {
 							dotCol = tok.Border
 						}
-						borderCol := tok.Border
+						borderCol := tok.HairlineDivider
 						cellBg := tok.Elevated
 						if strings.TrimSpace(*buf) != "" {
 							cellBg = tok.Surface

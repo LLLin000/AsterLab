@@ -109,6 +109,7 @@ func (v *View) renderWBMembrane(tok theme.Tokens, data map[string]any, editableD
 	}
 	st := cached.state
 	st.ID = moduleID
+	st.GelLabel = ResolvePlateDisplayTitle(v.Doc, st.Model.GelRef)
 	st.ReadOnly = v.ReadOnly || !editableDesign
 	st.OnChange = func() {
 		raw := coreasterdoc.SerializeWBMembraneToAttachment(moduleID, st.Model.Title, st.Model)

@@ -522,11 +522,18 @@ func (v *View) renderUnifiedLiveDocument() {
 	v.pillHoveredFNID = ""
 
 	buildDocCol := func() {
-		colAttrs := []style.Attr{style.Gap(float32(tok.Spacing8))}
+		docGap := float32(tok.Spacing20)
+		if v.MobileCompact {
+			docGap = float32(tok.Spacing12)
+		}
+		colAttrs := []style.Attr{style.Gap(docGap)}
 		if showSidenotes {
-			colAttrs = append(colAttrs, style.Grow(1), style.MinWidth(0))
+			colAttrs = append(colAttrs, style.Grow(1), style.MinWidth(0), style.MaxWidth(860))
 		} else {
 			colAttrs = append(colAttrs, style.Width(style.Fill))
+			if !v.MobileCompact {
+				colAttrs = append(colAttrs, style.MaxWidth(860), style.AlignSelf(style.Center))
+			}
 		}
 		docCol := ui.Column().Key("unified-doc-root").Style(colAttrs...)
 		availW := docCol.Bounds().W
@@ -550,7 +557,7 @@ func (v *View) renderUnifiedLiveDocument() {
 				if v.MobileCompact {
 					ovLine = ov.MobileLine()
 				}
-				ui.Row().Key("doc-overview-strip").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated.Alpha(0.55)), style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.55)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Row().Key("doc-overview-strip").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 						ui.Text(ovLine).
 							Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
@@ -565,26 +572,22 @@ func (v *View) renderUnifiedLiveDocument() {
 							Style(
 								style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
 								style.Radius(float32(tok.ControlRadius)),
-								style.BorderWidth(1),
-								style.BorderColor(func() style.Color {
-									if v.timelineOpen {
-										return tok.Accent.Alpha(0.35)
-									}
-									return tok.Border.Alpha(0.7)
-								}),
+								style.BorderWidth(0),
 								style.Background(func() style.Color {
 									if v.timelineOpen {
-										return tok.AccentSoftBg
+										return tok.InfoBg
 									}
 									if tlHov.Get() {
-										return tok.Elevated
+										return tok.GhostHover
 									}
 									return style.Transparent
 								}),
+								ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 								style.NoShrink(true),
 							).
 							OnHover(tlHov.Set).
 							Label("时间轴")
+						theme.ApplyTactilePress(tlBtn)
 						tlBtn.Children(func() {
 							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 								ui.Icon(lucide.Clock()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tlCol))
@@ -632,6 +635,8 @@ func (v *View) renderUnifiedLiveDocument() {
 				ui.Row().Key("gutter-h:"+handleKey).Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.25), style.NoShrink(true)).Children(func() {
 					if len(v.SlashItems) > 0 && v.OnExecuteSlash != nil {
 						plusBtn := compactIconButton(lucide.Plus(), "在此块下方插入组件", components.ButtonGhost).Key("gh-add:" + handleKey)
+						plusBtn.Style(ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}))
+						theme.ApplyTactilePress(plusBtn)
 						components.Tooltip(plusBtn, "在下方插入组件")
 						plusBtn.PopoverMenuButton(func(m *ui.Menu) {
 							m.Item("打开可视化组件图库…").OnClick(func() {
@@ -656,6 +661,8 @@ func (v *View) renderUnifiedLiveDocument() {
 							}
 						}
 						gripBtn := compactIconButton(lucide.GripVertical(), gripLbl, components.ButtonGhost).Key("gh-grip:" + handleKey)
+						gripBtn.Style(ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}))
+						theme.ApplyTactilePress(gripBtn)
 						components.Tooltip(gripBtn, "点击打开块操作菜单")
 						gripBtn.PopoverMenuButton(func(menu *ui.Menu) {
 							menu.Item("上移模块").OnClick(func() {
@@ -1093,8 +1100,10 @@ func (v *View) renderUnifiedLiveDocument() {
 											style.Justify(style.Center),
 											style.NoShrink(true),
 											style.Hover(style.Background(tok.Elevated)),
+											ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 										).
 										Label("折叠步骤 " + sn.Title)
+									theme.ApplyTactilePress(foldBtn)
 									foldBtn.Children(func() {
 										ui.Icon(chev).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
 									})
@@ -1116,13 +1125,14 @@ func (v *View) renderUnifiedLiveDocument() {
 												chipBtn := ui.ButtonBase().Key(fmt.Sprintf("step-sum-chip:%s:%d", sn.ID, bi)).
 													Style(
 														style.Padding(0, float32(tok.Spacing8)),
-														style.Radius(float32(tok.ControlRadius)),
+														style.Radius(float32(tok.PillRadius)),
 														style.Background(tok.Elevated),
-														style.BorderWidth(1),
-														style.BorderColor(tok.Border.Alpha(0.65)),
+														style.BorderWidth(0),
 														style.Hover(style.Background(tok.SelectedRow)),
+														ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 													).
 													Label(b)
+												theme.ApplyTactilePress(chipBtn)
 												chipBtn.Children(func() {
 													ui.Text(b).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 												})
@@ -1142,7 +1152,7 @@ func (v *View) renderUnifiedLiveDocument() {
 												Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(pCol), style.FontFeatures("tnum"), style.SingleLine(true))
 										}
 										if sn.RunningTimers > 0 {
-											ui.Box().Style(style.Width(float32(tok.Spacing8)*0.75), style.Height(float32(tok.Spacing8)*0.75), style.Radius(float32(tok.PillRadius)), style.Background(tok.Warning))
+											ui.Box().Style(style.Width(float32(tok.Spacing8)*0.75), style.Height(float32(tok.Spacing8)*0.75), style.Radius(float32(tok.PillRadius)), style.Background(tok.InfoText))
 										}
 									})
 								}
@@ -1159,9 +1169,10 @@ func (v *View) renderUnifiedLiveDocument() {
 												bg = tok.SuccessBg
 											}
 											stBtn := ui.ButtonBase().Key("step-done-btn:"+sn.ID).
-												Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(bg), style.BorderWidth(1), style.BorderColor(tok.Border)).Label(lbl)
+												Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(bg), style.BorderWidth(0), style.Hover(style.Background(tok.GhostHover)), ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true})).Label(lbl)
+											theme.ApplyTactilePress(stBtn)
 											stBtn.Children(func() {
-												ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(col), style.SingleLine(true))
+												ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(col), style.SingleLine(true))
 											})
 											stBtn.OnClick(func() {
 												next := StepCompleted
@@ -1180,7 +1191,8 @@ func (v *View) renderUnifiedLiveDocument() {
 												obsCol = tok.Accent
 											}
 											obsBtn := ui.ButtonBase().Key("step-obs-btn:"+sn.ID).
-												Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(obsBg), style.BorderWidth(1), style.BorderColor(tok.Border)).Label("+ 观察")
+												Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(obsBg), style.BorderWidth(0), style.Hover(style.Background(tok.GhostHover)), ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true})).Label("+ 观察")
+											theme.ApplyTactilePress(obsBtn)
 											obsBtn.Children(func() {
 												ui.Text("+ 观察").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(obsCol), style.SingleLine(true))
 											})
@@ -1206,7 +1218,7 @@ func (v *View) renderUnifiedLiveDocument() {
 										for bi, b := range badges {
 											b := b
 											chipBtn := ui.ButtonBase().Key(fmt.Sprintf("step-msum-chip:%s:%d", sn.ID, bi)).
-												Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.65))).
+												Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Elevated), style.BorderWidth(0)).
 												Label(b)
 											chipBtn.Children(func() {
 												ui.Text(b).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
@@ -1588,7 +1600,7 @@ func (v *View) renderUnifiedLiveDocument() {
 	}
 
 	if showSidenotes {
-		ui.Row().Key("unified-doc-split").Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(float32(tok.Spacing24))).Children(func() {
+		ui.Row().Key("unified-doc-split").Style(style.Width(style.Fill), style.Justify(style.Center), style.Align(style.Start), style.Gap(float32(tok.Spacing24))).Children(func() {
 			buildDocCol()
 			v.renderSidenoteRail(tok, fnDoc, editableDesign || labWritable, sideW)
 		})
@@ -1706,8 +1718,9 @@ func (v *View) renderSidenoteRail(tok theme.Tokens, fnDoc *FootnoteDoc, editable
 					ui.Box().Style(style.Width(2), style.Radius(float32(tok.PillRadius)), style.Background(hairCol), style.NoShrink(true))
 					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
 						if collapsed && !isEditing {
-							cBtn := ui.ButtonBase().Key("sn-expand:"+fn.ID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)*0.4, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Hover(style.Background(tok.Text.Alpha(0.04)))).
+							cBtn := ui.ButtonBase().Key("sn-expand:"+fn.ID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)*0.4, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Hover(style.Background(tok.GhostHover)), ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true})).
 								Label(fmt.Sprintf("展开批注 %d", fn.Number))
+							theme.ApplyTactilePress(cBtn)
 							cBtn.Children(func() {
 								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 									ui.Text(strconv.Itoa(fn.Number)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(numCol), style.FontFeatures("tnum"), style.NoShrink(true))
@@ -1774,8 +1787,9 @@ func (v *View) renderSidenoteRail(tok theme.Tokens, fnDoc *FootnoteDoc, editable
 							ui.Text(strconv.Itoa(fn.Number)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(numCol), style.FontFeatures("tnum"), style.NoShrink(true))
 							bodyTxt := firstNonEmpty(strings.TrimSpace(fn.Body), "点击补充注意事项…")
 							if editable {
-								edBtn := ui.ButtonBase().Key("sn-body:"+fn.ID).Style(style.Grow(1), style.MinWidth(0), style.Padding(0, float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Hover(style.Background(tok.Text.Alpha(0.035)))).
+								edBtn := ui.ButtonBase().Key("sn-body:"+fn.ID).Style(style.Grow(1), style.MinWidth(0), style.Padding(0, float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Hover(style.Background(tok.GhostHover)), ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true})).
 									Label(fmt.Sprintf("编辑批注 %d", fn.Number))
+								theme.ApplyTactilePress(edBtn)
 								edBtn.Children(func() {
 									ui.Text(bodyTxt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(txtCol))
 								})
@@ -2127,9 +2141,9 @@ func (v *View) rendererGap(kind string, schema int, key string) {
 	if key != "" {
 		reason = fmt.Sprintf("渲染能力 %q 未被实现", key)
 	}
-	ui.Row().Style(style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Warning.Alpha(.08)), style.BorderWidth(1), style.BorderColor(tok.Warning)).Children(func() {
+	ui.Row().Style(style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.InfoBg), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle)).Children(func() {
 		ui.Textf("%s@%d · %s", kind, schema, reason).
-			Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Warning))
+			Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.InfoText))
 	})
 }
 
@@ -2407,54 +2421,22 @@ func (v *View) plate(p *Plate) {
 		if v.UnifiedLive && (len(layerNames) > 0 || *newLayerOpen) {
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Text("图层").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				layerTrack := ui.Row().Style(style.Wrap(true), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Canvas), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5))
-				theme.ApplyRecessedWell(layerTrack, tok)
-				layerTrack.Children(func() {
-					renderLayerPill := func(key, label string, active bool, onClick func()) {
-						fgCol := tok.TextMuted
-						if active {
-							fgCol = tok.Accent
-						}
-						hov := ui.NewSignal(false)
-						btnAttrs := []style.Attr{
-							style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
-							style.Radius(tok.InnerControlRadius(tok.Spacing4 / 2)),
-							style.BorderWidth(1),
-							ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Colors: true}),
-						}
-						if active {
-							btnAttrs = append(btnAttrs, style.Background(tok.AccentSoftBg), style.BorderColor(tok.Accent))
-						} else {
-							btnAttrs = append(btnAttrs,
-								style.Background(func() style.Color {
-									if hov.Get() {
-										return tok.Text.Alpha(0.04)
-									}
-									return style.Transparent
-								}),
-								style.BorderColor(style.Transparent),
-							)
-						}
-						btn := ui.ButtonBase().Key("pl-lpill:" + p.ID + ":" + key).Style(btnAttrs...).OnHover(hov.Set).Label(label)
-						theme.ApplyTactilePress(btn)
-						btn.Children(func() {
-							ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fgCol), style.SingleLine(true))
-						})
-						btn.OnClick(func() {
-							onClick()
-							v.invalidate()
-						})
-					}
-					renderLayerPill("__group__", "分组", colorBy == "group", func() {
+				layerOpts := []asterdocSegOpt{{ID: "__group__", Label: "分组"}}
+				for _, lName := range layerNames {
+					layerOpts = append(layerOpts, asterdocSegOpt{ID: "factor:" + lName, Label: lName})
+				}
+				curLayerID := "__group__"
+				if colorBy == "factor" && factorKey != "" {
+					curLayerID = "factor:" + factorKey
+				}
+				renderAsterdocSegmentedTrack(tok, "pl-layer-seg:"+p.ID, layerOpts, curLayerID, func(id string) {
+					if id == "__group__" {
 						v.plateColorBy[p.ID] = "group"
-					})
-					for _, lName := range layerNames {
-						lName := lName
-						renderLayerPill(lName, lName, colorBy == "factor" && factorKey == lName, func() {
-							v.plateColorBy[p.ID] = "factor"
-							v.plateFactorKey[p.ID] = lName
-						})
+					} else if strings.HasPrefix(id, "factor:") {
+						v.plateColorBy[p.ID] = "factor"
+						v.plateFactorKey[p.ID] = strings.TrimPrefix(id, "factor:")
 					}
+					v.invalidate()
 				})
 				if editable {
 					addLayerBtn := compactIconButton(lucide.Plus(), "新建孔板图层", components.ButtonGhost).OnClick(func() {
@@ -2659,7 +2641,7 @@ func (v *View) plate(p *Plate) {
 				ui.Textf("实验模式已选 %d 孔（设计布局已锁）", len(selected)).
 					Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum")).
 					ContentTransition(theme.NumericRoll(false))
-				components.Button("标记 / 取消异常孔", components.ButtonOutline).OnClick(func() {
+				components.Button("标记 / 取消异常孔", components.ButtonSecondary).OnClick(func() {
 					v.togglePlateExcludedWells(p, selected)
 				})
 				ui.Spacer()
@@ -3259,7 +3241,7 @@ func (v *View) plateOverlay() {
 						}
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
 							ui.Column().Style(style.Gap(float32(tok.Spacing4) * 0.5)).Children(func() {
-								ui.Text(plateTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+								ui.Text(plateTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 								meta := fmt.Sprintf("%d 孔板 · 已排 %d 孔", plate.Format, len(plate.WellGroups()))
 								if plate.Topology == "rack_1d" {
 									meta = fmt.Sprintf("%d 联管 / 泳道 · 已排 %d 位", geometry.Rows*geometry.Columns, len(plate.WellGroups()))

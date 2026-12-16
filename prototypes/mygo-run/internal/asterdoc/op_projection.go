@@ -24,6 +24,28 @@ type RunOperationProjection struct {
 	DeviationSummary string
 }
 
+// ResolvePlateDisplayTitle resolves a plate or module ID to its human-readable title, returning "" if unavailable.
+func ResolvePlateDisplayTitle(doc *Document, moduleID string) string {
+	pid := strings.TrimSpace(moduleID)
+	if doc == nil || pid == "" {
+		return ""
+	}
+	for _, m := range FlattenModules(doc) {
+		if m.ID != pid && (m.Plate == nil || m.Plate.ID != pid) {
+			continue
+		}
+		if m.Plate != nil && strings.TrimSpace(m.Plate.Title) != "" {
+			return strings.TrimSpace(m.Plate.Title)
+		}
+		if m.Data != nil {
+			if title, ok := m.Data["title"].(string); ok && strings.TrimSpace(title) != "" {
+				return strings.TrimSpace(title)
+			}
+		}
+	}
+	return ""
+}
+
 // ProjectRunOperation produces unified progress badges and 3-layer Planned/Resolved/Actual/Deviation summaries.
 func ProjectRunOperation(op RunOperationRecord) RunOperationProjection {
 	if op.Wave5 != nil {
@@ -245,10 +267,20 @@ func ProjectRunOperation(op RunOperationRecord) RunOperationProjection {
 			proj.TargetBadge = fmt.Sprintf("%d/%d 膜片", capN, len(m.Strips))
 			srcHint := "独立标尺"
 			if m.GelRef != "" {
-				srcHint = "来源凝胶 " + m.GelRef
+				gelTitle := strings.TrimSpace(op.ContainerTitle)
+				if gelTitle != "" && gelTitle != strings.TrimSpace(m.GelRef) && (op.ContainerID == "" || op.ContainerID == m.GelRef) {
+					srcHint = "来源凝胶 " + gelTitle
+				} else {
+					srcHint = ""
+				}
 			}
-			proj.PlannedSummary = fmt.Sprintf("%d 膜片 · %d 靶标 · %d 刀裁切 (%s)",
-				len(m.Strips), len(m.Targets), len(m.CutLines), srcHint)
+			if srcHint != "" {
+				proj.PlannedSummary = fmt.Sprintf("%d 膜片 · %d 靶标 · %d 刀裁切 (%s)",
+					len(m.Strips), len(m.Targets), len(m.CutLines), srcHint)
+			} else {
+				proj.PlannedSummary = fmt.Sprintf("%d 膜片 · %d 靶标 · %d 刀裁切",
+					len(m.Strips), len(m.Targets), len(m.CutLines))
+			}
 			if op.WBMembrane.RawSourceSizeBytes > ExternalAttachmentThresholdBytes {
 				proj.ResolvedSummary = fmt.Sprintf("已归档 %d/%d 膜片 ECL (外置 %.2f MiB · ROI %d)",
 					capN, len(m.Strips), float64(op.WBMembrane.RawSourceSizeBytes)/(1024*1024), roiN)

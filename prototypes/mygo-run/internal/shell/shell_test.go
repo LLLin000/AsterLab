@@ -553,8 +553,8 @@ func TestThemePresetAndLiquidGlassSwitching(t *testing.T) {
 		s.RenderSplitView()
 	}, 1100, 720)
 	tt.Frame()
-	if gotTok.Preset != theme.PresetObsidian || !gotTok.LiquidGlass || gotTok.Canvas != style.Hex("#ffffff") {
-		t.Fatalf("expected obsidian liquid glass default, got %+v", gotTok)
+	if gotTok.Preset != theme.PresetObsidian || !gotTok.LiquidGlass || gotTok.Canvas != style.Hex("#F9FAFC") {
+		t.Fatalf("expected paper liquid glass default, got %+v", gotTok)
 	}
 
 	s.ThemePreset = theme.PresetZinc

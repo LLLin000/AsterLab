@@ -32,6 +32,7 @@ type paletteEntry struct {
 	title    string
 	subtitle string
 	shortcut string
+	icon     *ui.SVG
 	pantryID string
 	exp      *ExperimentItem
 	runAct   func()
@@ -167,7 +168,7 @@ func (s *Shell) renderCommandPalette() {
 	ui.Box().Key("command-palette-dlg").Children(func() {
 		components.Dialog(openSig, func(panel ui.Element) {
 			panel.Label("命令面板").Style(
-				style.Width(float32(tok.Spacing48)*11.5),
+				style.Width(float32(tok.Spacing48)*13),
 				style.Padding(float32(tok.Spacing16)),
 				style.Gap(float32(tok.Spacing8)),
 				style.MaxHeight(float32(tok.Spacing48)*11.5),
@@ -199,18 +200,27 @@ func (s *Shell) renderCommandPalette() {
 
 			var inp *ui.TextInputElement
 			panel.Children(func() {
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Icon(lucide.Search()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
+				searchWell := ui.Row().Style(
+					style.Width(style.Fill),
+					style.MinHeight(float32(tok.InputHeight)+float32(tok.Spacing4)),
+					style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Align(style.Center),
+					style.Gap(float32(tok.Spacing8)),
+				)
+				theme.ApplyRecessedWell(searchWell, tok)
+				searchWell.Children(func() {
+					ui.Icon(lucide.Search()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 					ph := "搜索实验 (.asterml)、试剂/样本或快捷命令…"
 					if s.PaletteMode == "files" {
 						ph = "快速切换：搜索实验文档 (.asterml) 或储藏室试剂 / 样本…"
 					} else if s.PaletteMode == "commands" {
-						ph = "命令面板：输入操作名称（如 新建、模板、冻存盒、导出、切库）…"
+						ph = "输入操作名称（如 新建、模板、冻存盒、导出、切库）…"
 					}
 					inp = ui.TextInputBase(qSig)
 					inp.Label("命令面板").Role(ui.RoleComboBox)
 					inp.AutoComplete(ui.AutoCompleteList).HasPopup(ui.PopupListBox)
-					inp.Placeholder(ph).Style(style.Width(style.Fill), style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)), style.Grow(1), style.MinWidth(0))
+					inp.Placeholder(ph).Style(style.Width(style.Fill), style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.PlaceholderColor(tok.TextPlaceholder), style.Padding(float32(tok.Spacing4)*0.5, 0), style.Grow(1), style.MinWidth(0))
 					// UI-15: Handle Enter / Up / Down / PageUp / PageDown directly on the focused TextInput
 					inp.OnTextKey(func(k ui.TextKey) bool {
 						entries := s.buildPaletteEntries()
@@ -239,28 +249,35 @@ func (s *Shell) renderCommandPalette() {
 						return false
 					})
 					inp.AutoFocus()
+				})
 
-					// Compact mode switcher track (Obsidian Ctrl+O vs Ctrl+P separation — UI-14)
-					modeTrack := ui.Row().Style(style.Align(style.Center), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Gap(2), style.NoShrink(true))
+				// Compact borderless mode switcher track (Obsidian Ctrl+O vs Ctrl+P separation — UI-14)
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+					modeTrack := ui.Row().Style(style.Align(style.Center), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(0), style.Gap(2), style.NoShrink(true))
 					theme.ApplyRecessedWell(modeTrack, tok)
 					modeTrack.Children(func() {
+						pillShadow := style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient})
+						if tok.Dark {
+							pillShadow = style.Shadow(
+								style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
+								style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient},
+							)
+						}
 						for _, m := range []struct{ key, lbl string }{
 							{"", "全部"},
 							{"files", "文件/储藏室"},
 							{"commands", "命令"},
 						} {
 							m := m
+							isSel := func() bool { return modeSig.Get() == m.key }
 							chip := ui.ButtonBase().Key("pal-mode-"+m.key).Label(m.lbl).
 								Style(
 									style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
 									style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
-									style.Background(func() style.Color {
-										if modeSig.Get() == m.key {
-											return tok.Surface
-										}
-										return style.Transparent
-									}),
-									style.When(func() bool { return modeSig.Get() == m.key }, style.BorderWidth(1), style.BorderColor(tok.BorderSubtle)),
+									style.BorderWidth(0),
+									style.Background(style.Transparent),
+									style.When(func() bool { return !isSel() }, style.Hover(style.Background(tok.GhostHover))),
+									ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 									style.NoShrink(true),
 								).OnClick(func() {
 								s.PaletteMode = m.key
@@ -268,16 +285,33 @@ func (s *Shell) renderCommandPalette() {
 								s.PaletteCursor = 0
 								cursorSig.Set(0)
 							})
+							theme.ApplyTactilePress(chip)
 							chip.Children(func() {
+								ui.Box().IgnoreInput(true).Style(
+									style.Position(style.Absolute),
+									style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+								).Children(func() {
+									ui.Show(isSel, func() {
+										ui.Box().IgnoreInput(true).Style(
+											style.Position(style.Absolute),
+											style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+											style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
+											style.Background(tok.Surface),
+											style.BorderWidth(0),
+											pillShadow,
+											theme.SharedPillTransition("pal-mode-pill"),
+										)
+									})
+								})
 								ui.Text(m.lbl).Style(
 									style.FontSize(float32(tok.TextMeta)),
 									style.TextColor(func() style.Color {
-										if modeSig.Get() == m.key {
+										if isSel() {
 											return tok.Text
 										}
 										return tok.TextMuted
 									}),
-									style.When(func() bool { return modeSig.Get() == m.key }, style.FontWeight(style.Bold)),
+									style.When(isSel, style.FontWeight(style.Medium)),
 									style.SingleLine(true),
 								)
 							})
@@ -322,12 +356,13 @@ func (s *Shell) renderCommandPalette() {
 						if r.isHeader {
 							row.Element().Disabled(true).Style(
 								style.Width(style.Fill),
-								style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-								style.Align(style.Center),
+								style.Padding(float32(tok.Spacing8), float32(tok.Spacing8), float32(tok.Spacing4), float32(tok.Spacing8)),
+								style.Align(style.Start),
+								style.Justify(style.Center),
 							)
 							ui.Text(r.header).Style(
 								style.FontSize(float32(tok.TextMeta)),
-								style.FontWeight(style.Bold),
+								style.FontWeight(style.Medium),
 								style.TextColor(tok.TextMuted),
 								style.SingleLine(true),
 							)
@@ -362,12 +397,43 @@ func (s *Shell) renderCommandPalette() {
 							}),
 							style.When(func() bool { return !row.Selected() }, style.Hover(style.Background(tok.GhostHover))),
 							style.Checked(style.Background(tok.SelectedRow), style.TextColor(tok.Text)),
-							ui.Animate(&ui.Transition{Animation: theme.MotionSnappy, Colors: true}),
+							ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 						)
 
-						ui.Icon(paletteEntryIcon(entry)).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent), style.NoShrink(true))
+						ui.Box().Style(
+							style.Width(float32(tok.IconBoxSize)),
+							style.Height(float32(tok.IconBoxSize)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Background(func() style.Color {
+								if row.Selected() {
+									return tok.InfoBg
+								}
+								return tok.Elevated
+							}),
+							style.BorderWidth(1),
+							style.BorderColor(func() style.Color {
+								if row.Selected() {
+									return tok.InfoText.Alpha(0.28)
+								}
+								return tok.BorderSubtle
+							}),
+							style.Align(style.Center),
+							style.Justify(style.Center),
+							style.NoShrink(true),
+						).Children(func() {
+							ui.Icon(paletteEntryIcon(entry)).Style(
+								style.Width(float32(tok.IconSm)),
+								style.Height(float32(tok.IconSm)),
+								style.TextColor(func() style.Color {
+									if row.Selected() {
+										return tok.InfoText
+									}
+									return tok.TextMuted
+								}),
+							)
+						})
 						ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-							ui.Text(entry.title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+							ui.Text(entry.title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
 							if entry.subtitle != "" {
 								ui.Text(entry.subtitle).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 							}
@@ -448,10 +514,12 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Sig
 		// Sticky Full-Screen Header: Search box + Cancel + Scope selector row
 		ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(3), t.Space(4)+leftSafe), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-				ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Padding(t.Space(2), t.Space(3)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-					ui.Icon(lucide.Search()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.Accent))
+				searchWell := ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Padding(t.Space(2), t.Space(3)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(0), style.Align(style.Center), style.Gap(t.Space(2)))
+				theme.ApplyRecessedWell(searchWell, tok)
+				searchWell.Children(func() {
+					ui.Icon(lucide.Search()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.TextMuted))
 					inp := ui.TextInputBase(qSig)
-					inp.Placeholder("搜索实验、试剂或快捷命令…").Style(style.Grow(1), style.MinWidth(0), style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text))
+					inp.Placeholder("搜索实验、试剂或快捷命令…").Style(style.Grow(1), style.MinWidth(0), style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.PlaceholderColor(tok.TextPlaceholder))
 					inp.AutoFocus()
 				})
 				components.Button("取消", components.ButtonGhost).Style(style.Shrink(0)).OnClick(func() {
@@ -461,34 +529,33 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Sig
 				})
 			})
 
-			modeTrack := ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(t.Space(1)/2), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Gap(t.Space(1)))
+			modeTrack := ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(t.Space(1)/2), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(0), style.Gap(t.Space(1)))
 			theme.ApplyRecessedWell(modeTrack, tok)
 			modeTrack.Children(func() {
+				pillShadow := style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient})
+				if tok.Dark {
+					pillShadow = style.Shadow(
+						style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
+						style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient},
+					)
+				}
 				for _, m := range []struct{ key, lbl string }{
 					{"", "全部"},
 					{"files", "文件与储藏室"},
 					{"commands", "命令"},
 				} {
 					m := m
+					isSel := func() bool { return modeSig.Get() == m.key }
 					chip := ui.ButtonBase().Key("mb-pal-mode-"+m.key).Label(m.lbl).
 						Style(
 							style.Grow(1),
 							style.Basis(0),
 							style.Padding(t.Space(1), t.Space(2)),
 							style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
-							style.BorderWidth(1),
-							style.Background(func() style.Color {
-								if modeSig.Get() == m.key {
-									return tok.Surface
-								}
-								return style.Transparent
-							}),
-							style.BorderColor(func() style.Color {
-								if modeSig.Get() == m.key {
-									return tok.BorderSubtle
-								}
-								return style.Transparent
-							}),
+							style.BorderWidth(0),
+							style.Background(style.Transparent),
+							style.When(func() bool { return !isSel() }, style.Hover(style.Background(tok.GhostHover))),
+							ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 							style.Align(style.Center),
 							style.Justify(style.Center),
 						).
@@ -497,16 +564,33 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Sig
 							modeSig.Set(m.key)
 							s.PaletteCursor = 0
 						})
+					theme.ApplyTactilePress(chip)
 					chip.Children(func() {
+						ui.Box().IgnoreInput(true).Style(
+							style.Position(style.Absolute),
+							style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+						).Children(func() {
+							ui.Show(isSel, func() {
+								ui.Box().IgnoreInput(true).Style(
+									style.Position(style.Absolute),
+									style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+									style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
+									style.Background(tok.Surface),
+									style.BorderWidth(0),
+									pillShadow,
+									theme.SharedPillTransition("mb-pal-mode-pill"),
+								)
+							})
+						})
 						ui.Text(m.lbl).Style(
 							style.FontSize(float32(tok.TextMeta)),
 							style.TextColor(func() style.Color {
-								if modeSig.Get() == m.key {
-									return tok.Accent
+								if isSel() {
+									return tok.Text
 								}
 								return tok.TextMuted
 							}),
-							style.When(func() bool { return modeSig.Get() == m.key }, style.FontWeight(style.Bold)),
+							style.When(isSel, style.FontWeight(style.Medium)),
 							style.SingleLine(true),
 						)
 					})
@@ -539,16 +623,16 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Sig
 			}
 
 			ui.ScrollView().Key("mb-pal-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
-				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(2), t.Space(4)+rightSafe, t.Space(8)+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(1))).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(2), t.Space(4)+rightSafe, max(float32(112), s.MobileBottomReserve()+float32(tok.Spacing48))+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(1))).Children(func() {
 					var lastKind paletteEntryKind = 255
 					for _, entry := range entries {
 						entry := entry
 						if entry.kind != lastKind {
 							lastKind = entry.kind
 							ui.Text(paletteGroupLabel(entry.kind)).
-								Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.Padding(t.Space(2), t.Space(1), t.Space(1), t.Space(1)))
+								Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.Padding(t.Space(2), t.Space(1), t.Space(1), t.Space(1)))
 						}
-						rowBtn := ui.ButtonBase().Key("mb-pal-"+entry.key).Style(style.Width(style.Fill), style.MinHeight(float32(tok.Spacing48)), style.Padding(t.Space(2), t.Space(3)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Justify(style.Start)).Label(entry.title).
+						rowBtn := ui.ButtonBase().Key("mb-pal-"+entry.key).Style(style.Width(style.Fill), style.MinHeight(float32(tok.Spacing48)), style.Padding(t.Space(2), t.Space(3)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(0), style.Hover(style.Background(tok.GhostHover)), ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}), style.Justify(style.Start)).Label(entry.title).
 							OnClick(func() {
 								s.executePaletteEntry(entry, false)
 								openSig.Set(false)
@@ -556,9 +640,21 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Sig
 						theme.ApplyTactilePress(rowBtn)
 						rowBtn.Children(func() {
 							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(3))).Children(func() {
-								kit.IconBox(tok, paletteEntryIcon(entry), tok.Accent)
+								ui.Box().Style(
+									style.Width(float32(tok.IconBoxSize)),
+									style.Height(float32(tok.IconBoxSize)),
+									style.Radius(float32(tok.ControlRadius)),
+									style.Background(tok.Elevated),
+									style.BorderWidth(1),
+									style.BorderColor(tok.BorderSubtle),
+									style.Align(style.Center),
+									style.Justify(style.Center),
+									style.NoShrink(true),
+								).Children(func() {
+									ui.Icon(paletteEntryIcon(entry)).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
+								})
 								ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-									ui.Text(entry.title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+									ui.Text(entry.title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
 									if entry.subtitle != "" {
 										ui.Text(entry.subtitle).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 									}
@@ -599,6 +695,9 @@ func paletteGroupLabel(k paletteEntryKind) string {
 }
 
 func paletteEntryIcon(e paletteEntry) *ui.SVG {
+	if e.icon != nil {
+		return e.icon
+	}
 	switch e.kind {
 	case paletteExperiment:
 		if e.exp != nil {
@@ -608,7 +707,33 @@ func paletteEntryIcon(e paletteEntry) *ui.SVG {
 	case palettePantry:
 		return lucide.Package()
 	default:
-		return lucide.Command()
+		return lucide.Terminal()
+	}
+}
+
+func hostCommandIcon(cmd PaletteCommand) *ui.SVG {
+	hay := strings.ToLower(cmd.ID + " " + cmd.Title)
+	switch {
+	case strings.Contains(hay, "pdf") || strings.Contains(hay, "导出"):
+		return lucide.FileCode()
+	case strings.Contains(hay, "new") || strings.Contains(hay, "新建"):
+		return lucide.FilePlus()
+	case strings.Contains(hay, "search") || strings.Contains(hay, "搜"):
+		return lucide.Search()
+	case strings.Contains(hay, "timer") || strings.Contains(hay, "计时"):
+		return lucide.Timer()
+	case strings.Contains(hay, "plate") || strings.Contains(hay, "孔板"):
+		return lucide.Grid2x2()
+	case strings.Contains(hay, "calc") || strings.Contains(hay, "配液"):
+		return lucide.Calculator()
+	case strings.Contains(hay, "split") || strings.Contains(hay, "分屏"):
+		return lucide.Columns2()
+	case strings.Contains(hay, "cal") || strings.Contains(hay, "日程"):
+		return lucide.Calendar()
+	case strings.Contains(hay, "set") || strings.Contains(hay, "设置"):
+		return lucide.Settings()
+	default:
+		return lucide.Terminal()
 	}
 }
 
@@ -840,6 +965,7 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 			title:    cmd.Title,
 			subtitle: cmd.Subtitle,
 			shortcut: cmd.Shortcut,
+			icon:     hostCommandIcon(cmd),
 			runAct:   cmd.OnRun,
 		})
 	}
@@ -847,11 +973,13 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 		paletteEntry{
 			kind: paletteAction, key: "cmd-new", title: "新建实验",
 			subtitle: "在当前项目与日期新建 .asterml 实验文档", shortcut: s.HotkeyDisplay("vault.new_exp"),
+			icon:   lucide.FilePlus(),
 			runAct: func() { s.triggerCreateForDate(s.ensureSelectedDate()) },
 		},
 		paletteEntry{
 			kind: paletteAction, key: "cmd-apply-template", title: "从模板新建 / 套用模板…",
 			subtitle: "选择 templates/ 文件夹中的任意实验模板新建文档",
+			icon:     lucide.FileCode(),
 			runAct: func() {
 				if s.OnOpenTemplatePicker != nil {
 					s.OnOpenTemplatePicker(s.ensureSelectedDate())
@@ -861,11 +989,13 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 		paletteEntry{
 			kind: paletteAction, key: "cmd-vault-launcher", title: "切换 / 管理本地实验库 (Vault)…",
 			subtitle: "新建实验库、切换已有文件夹或管理最近打开的实验库",
+			icon:     lucide.FolderOpen(),
 			runAct:   func() { s.openVaultLauncher() },
 		},
 		paletteEntry{
 			kind: paletteAction, key: "cmd-global-search", title: "Vault 全局全文搜索",
 			subtitle: "跨所有 .asterml 实验步骤、配方、试剂编号与笔记全文检索", shortcut: s.HotkeyDisplay("nav.global_search"),
+			icon: lucide.Search(),
 			runAct: func() {
 				s.GlobalSearchOpen = true
 				s.refreshGlobalSearch()
@@ -874,46 +1004,55 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 		paletteEntry{
 			kind: paletteAction, key: "cmd-drawer-outline", title: "打开 / 收起右侧步骤大纲与速算抽屉",
 			subtitle: "查看当前实验步骤大纲或使用稀释/摩尔速算器", shortcut: s.HotkeyDisplay("nav.right_drawer"),
+			icon:   lucide.PanelRight(),
 			runAct: func() { s.ToggleRightDrawer() },
 		},
 		paletteEntry{
 			kind: paletteAction, key: "cmd-split", title: "向右分屏打开当前标签页",
 			subtitle: "并排对照两份实验、同一实验的不同区域或储藏室", shortcut: s.HotkeyDisplay("pane.split_right"),
+			icon:   lucide.Columns2(),
 			runAct: func() { s.ToggleSplit() },
 		},
 		paletteEntry{
 			kind: paletteAction, key: "cmd-cal", title: "切换到实验日程",
 			subtitle: "查看月/周实验安排与排期", shortcut: s.HotkeyDisplay("nav.calendar"),
+			icon:   lucide.Calendar(),
 			runAct: func() { s.OpenCalendarTab() },
 		},
 		paletteEntry{
 			kind: paletteAction, key: "cmd-pantry", title: "打开储藏室",
 			subtitle: "管理冰箱货架、冻存盒孔位与试剂库存",
+			icon:     lucide.Box(),
 			runAct:   func() { s.OpenPantryTab() },
 		},
 		paletteEntry{
 			kind: paletteAction, key: "cmd-preset-paper", title: "切换配色：纯净白纸 (默认)",
 			subtitle: "100% 纯净白纸底搭配无边框冷灰层次与克制主色",
+			icon:     lucide.Palette(),
 			runAct:   func() { s.ThemePreset = theme.PresetPaper; s.notifySettingsChanged(); s.Invalidate() },
 		},
 		paletteEntry{
 			kind: paletteAction, key: "cmd-preset-zinc", title: "切换配色：冷银极简 (Cool Zinc)",
 			subtitle: "无彩色中性冷灰底配纯白卡片，干净克制",
+			icon:     lucide.Palette(),
 			runAct:   func() { s.ThemePreset = theme.PresetZinc; s.notifySettingsChanged(); s.Invalidate() },
 		},
 		paletteEntry{
 			kind: paletteAction, key: "cmd-preset-warm", title: "切换配色：经典暖润实验纸 (Warm Paper)",
 			subtitle: "保留原始温润米白护眼纸面 (#f7f6f3)",
+			icon:     lucide.Palette(),
 			runAct:   func() { s.ThemePreset = theme.PresetWarm; s.notifySettingsChanged(); s.Invalidate() },
 		},
 		paletteEntry{
 			kind: paletteAction, key: "cmd-toggle-glass", title: "切换 Liquid Glass 液态玻璃材质",
 			subtitle: "在 MyGo 折射液态玻璃与经典平铺磨砂之间实时切换",
+			icon:     lucide.Layers(),
 			runAct:   func() { s.LiquidGlass = !s.LiquidGlass; s.notifySettingsChanged(); s.Invalidate() },
 		},
 		paletteEntry{
 			kind: paletteAction, key: "cmd-check-update", title: "检查软件更新",
 			subtitle: "查询 AsterLab 最新发布版本并下载更新",
+			icon:     lucide.RefreshCw(),
 			runAct: func() {
 				s.SettingsView.Category = "about"
 				s.VaultSettingsOpen = true
@@ -925,6 +1064,7 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 		paletteEntry{
 			kind: paletteAction, key: "cmd-feedback-diag", title: "反馈问题 / 导出脱敏诊断包",
 			subtitle: "收集脱敏运行日志、异常快照并在 GitHub 快速提交反馈",
+			icon:     lucide.LifeBuoy(),
 			runAct: func() {
 				s.FeedbackOpen = true
 			},
@@ -932,6 +1072,7 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 		paletteEntry{
 			kind: paletteAction, key: "cmd-welcome-guide", title: "打开首次使用引导 / 示范实验库",
 			subtitle: "创建 CCK-8 示范实验与预置试剂，快速熟悉 AsterLab 结构",
+			icon:     lucide.BookOpen(),
 			runAct: func() {
 				s.WelcomeOpen = true
 			},

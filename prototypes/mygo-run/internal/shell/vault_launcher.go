@@ -29,7 +29,7 @@ type RecentVaultEntry struct {
 // at the foot of the file tree pane so users always know where their .asterml files
 // and .asterlab/pantry.jsonl live and can switch or create Vaults in one click.
 func (s *Shell) renderVaultSwitcherFooter(tok theme.Tokens) {
-	ui.Divider()
+	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 	curPath := strings.TrimSpace(s.VaultPathInput)
 	curName := filepath.Base(curPath)
 	if curName == "" || curName == "." || curName == string(filepath.Separator) {
@@ -61,7 +61,7 @@ func (s *Shell) renderVaultSwitcherFooter(tok theme.Tokens) {
 			ui.Icon(lucide.Database()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(iconCol), style.NoShrink(true))
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Text(curName).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text),
+					ui.Text(curName).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text),
 						style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 					if s.IsTempSandboxVault {
 						components.Badge("临时", components.BadgeWarning)
@@ -209,7 +209,7 @@ func (s *Shell) renderVaultLauncherDialog() {
 								})
 							})
 
-							ui.Divider()
+							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 							ui.Text("最近打开的实验库").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
 
 							if len(s.RecentVaults) == 0 {
@@ -277,7 +277,7 @@ func (s *Shell) renderVaultLauncherDialog() {
 						// Right Pane: 3 Clear Actions (Create New / Open Existing / Quick Sandbox)
 						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(float32(tok.Spacing16)), style.Gap(float32(tok.Spacing12))).Children(func() {
 							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-								ui.Text("选择你的实验库目录").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+								ui.Text("选择你的实验库目录").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 								ui.Spacer()
 								components.IconButton(lucide.X(), "关闭", components.ButtonGhost).Key("vault-launcher-x").OnClick(func() {
 									s.VaultLauncherOpen = false
@@ -293,7 +293,7 @@ func (s *Shell) renderVaultLauncherDialog() {
 							ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(tok.InnerPanelRadius(tok.Spacing4)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8))).Children(func() {
 								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 									ui.Icon(lucide.FolderPlus()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
-									ui.Text("新建本地实验库").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+									ui.Text("新建本地实验库").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 									kit.Badge("推荐", components.BadgeAccent)
 								})
 								ui.Text("在你指定的磁盘目录创建一个全新的独立实验库文件夹，自动初始化模板、试剂储藏室与 AI 协作规则。").
@@ -429,7 +429,7 @@ func (s *Shell) renderMobileVaultLauncherPage(tok theme.Tokens, openSig *ui.Sign
 				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.45)), style.Gap(t.Space(2))).Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 						kit.IconBox(tok, lucide.FolderPlus(), tok.Accent)
-						ui.Text("新建本地实验库").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+						ui.Text("新建本地实验库").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 						kit.Badge("推荐", components.BadgeAccent)
 					})
 
@@ -501,15 +501,17 @@ func (s *Shell) renderMobileVaultLauncherPage(tok theme.Tokens, openSig *ui.Sign
 
 				// 2. Recent Vaults Grouped List (single container + hairline dividers, zero box-in-box)
 				ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
-					ui.Text("最近打开的实验库").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.Padding(0, t.Space(1)))
+					ui.Text("最近打开的实验库").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.Padding(0, t.Space(1)))
 					if len(s.RecentVaults) == 0 {
 						ui.Text("暂无其他实验库").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Padding(0, t.Space(1)))
 					} else {
-						ui.Column().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Overflow(style.Clip)).Children(func() {
+						rvCard := ui.Column().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(0), style.Overflow(style.Clip))
+						kit.ApplyElevation(rvCard, tok, kit.ElevationCard)
+						rvCard.Children(func() {
 							for i, rv := range s.RecentVaults {
 								rv := rv
 								if i > 0 {
-									ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
+									ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 								}
 								bg := tok.Surface
 								if rv.Active {
@@ -527,7 +529,7 @@ func (s *Shell) renderMobileVaultLauncherPage(tok theme.Tokens, openSig *ui.Sign
 									pick.Children(func() {
 										ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
 											ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
-												ui.Text(rv.Name).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text),
+												ui.Text(rv.Name).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Medium), style.TextColor(tok.Text),
 													style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 												if rv.Active {
 													kit.Badge("当前", components.BadgeAccent)
@@ -552,8 +554,10 @@ func (s *Shell) renderMobileVaultLauncherPage(tok theme.Tokens, openSig *ui.Sign
 				})
 
 				// 3. Existing directory, Cloud Sync & Sandbox fallback
-				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(t.Space(2))).Children(func() {
-					ui.Text("其他入口").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+				otherCard := ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(0), style.Gap(t.Space(2)))
+				kit.ApplyElevation(otherCard, tok, kit.ElevationCard)
+				otherCard.Children(func() {
+					ui.Text("其他入口").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 					if s.OnPickVaultPath != nil {
 						components.Button("打开已有文件夹…", components.ButtonSecondary).Key("mb-vl-open-existing").Style(style.Width(style.Fill)).OnClick(func() {
 							if picked := strings.TrimSpace(s.OnPickVaultPath()); picked != "" {

@@ -569,8 +569,8 @@ func (s *Shell) NewWindow() *kit.SidebarShell {
 				tok := s.SyncThemeLook()
 				ui.Column().Style(
 					style.Width(style.Fill), style.Height(style.Fill),
-					style.Background(tok.RailBackground),
-					style.BorderWidth(0, 1, 0, 0), style.BorderColor(tok.Border.Alpha(0.75)),
+					style.Background(tok.SidebarBackground),
+					style.BorderWidth(0, 1, 0, 0), style.BorderColor(tok.HairlineDivider),
 				).Children(func() {
 					ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
 						s.navigation()
@@ -1043,7 +1043,7 @@ func (s *Shell) renderPage() {
 
 	rootCol := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill))
 	if !c.Vibrancy().Get() {
-		theme.PaintCanvasBackground(rootCol, tok)
+		rootCol.Style(style.Background(tok.SidebarBackground))
 	}
 	rootCol.Children(func() {
 		s.renderCrashOrWatchdogBanner(tok)
@@ -1113,10 +1113,10 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 			}
 		}
 	}
-	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border.Alpha(0.55)))
+	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 	ui.Row().Key("desktop-status-bar").Style(
-		style.Width(style.Fill), style.Height(28),
-		style.Padding(0, float32(tok.Spacing12)),
+		style.Width(style.Fill), style.MinHeight(26),
+		style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing12)),
 		style.Background(tok.SidebarBackground),
 		style.Align(style.Center), style.Gap(float32(tok.Spacing12)),
 	).Children(func() {
@@ -1156,8 +1156,10 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 					style.Padding(0, float32(tok.Spacing8)),
 					style.Radius(float32(tok.ControlRadius)),
 					style.Hover(style.Background(tok.GhostHover)),
+					ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 				).
 				Label("方案体检与关联建议")
+			theme.ApplyTactilePress(pill)
 			pill.Children(func() {
 				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 					switch {
@@ -1276,18 +1278,31 @@ func (s *Shell) renderLeafPane(tok theme.Tokens, pane *PaneNode) {
 		return
 	}
 	isFocusedPane := pane.ID == s.ActivePaneID
+	multiPane := s.leafCount() > 1
 
-	container := ui.Column().Key("leaf-"+pane.ID).Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0), style.MinHeight(0), style.Overflow(style.Clip))
-	theme.PaintCanvasBackground(container, tok)
+	container := ui.Column().Key("leaf-"+pane.ID).Style(
+		style.Width(style.Fill), style.Height(style.Fill),
+		style.MinWidth(0), style.MinHeight(0),
+		style.Padding(0, float32(tok.Spacing8), float32(tok.Spacing4), float32(tok.Spacing8)),
+		style.Background(tok.SidebarBackground),
+		style.Overflow(style.Clip),
+	)
 	container.Children(func() {
-		if isFocusedPane && s.leafCount() > 1 {
-			ui.Box().Style(style.Width(style.Fill), style.Height(2), style.Background(tok.Accent.Alpha(.75)))
-		}
-		// 1. Per-Pane Obsidian Tab Bar
+		// 1. Per-Pane Borderless Tab Strip resting quietly in tok.SidebarBackground
 		s.renderPaneTabBar(tok, pane)
-		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border.Alpha(.55)))
 
-		// 2. Active Tab Content Surface + Edge Drag-to-Split Drop Zones
+		// 2. Floating Paper Workspace Sheet (PanelRadius 14 + tok.Canvas + LevelSurface shadow/rim)
+		sheet := ui.Column().Key("leaf-sheet-"+pane.ID).Style(
+			style.Width(style.Fill), style.Grow(1), style.MinHeight(0),
+			style.Overflow(style.Clip),
+		)
+		kit.ApplyElevation(sheet, tok, kit.ElevationSurface)
+		sheet.Style(style.Background(tok.Canvas))
+		if multiPane && isFocusedPane && !tok.Dark {
+			sheet.Style(style.BorderColor(tok.Border))
+		}
+
+		// 3. Active Tab Content Surface + Edge Drag-to-Split Drop Zones
 		var activeTab *WorkspaceTab
 		for i := range pane.Tabs {
 			if pane.Tabs[i].ID == pane.ActiveTabID {
@@ -1301,72 +1316,74 @@ func (s *Shell) renderLeafPane(tok theme.Tokens, pane *PaneNode) {
 		}
 
 		hoverZone := ui.NewSignal("")
-		bodyBox := ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
-		bodyBox.Children(func() {
-			if activeTab != nil {
-				switch activeTab.Kind {
-				case TabHome:
-					s.homeView()
-				case TabCalendar:
-					s.calendarHomeView()
-				case TabPantry, TabWorkbench:
-					if s.RenderPantryContent != nil {
-						s.RenderPantryContent()
-					} else if s.Content != nil {
-						s.Content()
-					}
-				default:
-					if s.RenderTabContent != nil {
-						s.RenderTabContent(pane, *activeTab)
-					} else if s.Content != nil {
-						s.Content()
+		sheet.Children(func() {
+			bodyBox := ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
+			bodyBox.Children(func() {
+				if activeTab != nil {
+					switch activeTab.Kind {
+					case TabHome:
+						s.homeView()
+					case TabCalendar:
+						s.calendarHomeView()
+					case TabPantry, TabWorkbench:
+						if s.RenderPantryContent != nil {
+							s.RenderPantryContent()
+						} else if s.Content != nil {
+							s.Content()
+						}
+					default:
+						if s.RenderTabContent != nil {
+							s.RenderTabContent(pane, *activeTab)
+						} else if s.Content != nil {
+							s.Content()
+						}
 					}
 				}
-			}
-			// Render split drop-zone preview highlight when hovering drag
-			ui.DynamicOn(hoverZone.Get, func(zone string) {
-				if zone != "" {
-					s.renderDropZoneOverlay(tok, pane.ID, zone)
+				// Render split drop-zone preview highlight when hovering drag
+				ui.DynamicOn(hoverZone.Get, func(zone string) {
+					if zone != "" {
+						s.renderDropZoneOverlay(tok, pane.ID, zone)
+					}
+				})
+			})
+			bodyBox.OnDragMove(func(_ tabDragPayload, at ui.Point) {
+				hoverZone.Set(detectDropZoneAt(bodyBox, at))
+			})
+			bodyBox.OnDragOver(func(_ tabDragPayload, over bool) {
+				if !over {
+					hoverZone.Set("")
 				}
 			})
-		})
-		bodyBox.OnDragMove(func(_ tabDragPayload, at ui.Point) {
-			hoverZone.Set(detectDropZoneAt(bodyBox, at))
-		})
-		bodyBox.OnDragOver(func(_ tabDragPayload, over bool) {
-			if !over {
+			bodyBox.OnDrop(func(dragged tabDragPayload, at ui.Point) {
+				zone := detectDropZoneAt(bodyBox, at)
 				hoverZone.Set("")
-			}
-		})
-		bodyBox.OnDrop(func(dragged tabDragPayload, at ui.Point) {
-			zone := detectDropZoneAt(bodyBox, at)
-			hoverZone.Set("")
-			s.MoveOrSplitTab(dragged.PaneID, dragged.TabID, pane.ID, zone)
-			s.Invalidate()
-		})
-		bodyBox.OnDragMove(func(dragged fileDragPayload, at ui.Point) {
-			if !dragged.IsDir && dragged.RelPath != "" {
-				hoverZone.Set(detectDropZoneAt(bodyBox, at))
-			}
-		})
-		bodyBox.OnDragOver(func(_ fileDragPayload, over bool) {
-			if !over {
-				hoverZone.Set("")
-			}
-		})
-		bodyBox.OnDrop(func(dragged fileDragPayload, at ui.Point) {
-			zone := detectDropZoneAt(bodyBox, at)
-			hoverZone.Set("")
-			if !dragged.IsDir && dragged.RelPath != "" {
-				if zone == "" || zone == "center" {
-					s.OpenFileInPane(pane.ID, dragged.RelPath, dragged.Title, s.DefaultFileOpenMode(), false)
-				} else {
-					s.SplitPaneWithTab(pane.ID, WorkspaceTab{
-						Kind: TabFile, Title: dragged.Title, FilePath: dragged.RelPath, Mode: s.DefaultFileOpenMode(),
-					}, zone)
-				}
+				s.MoveOrSplitTab(dragged.PaneID, dragged.TabID, pane.ID, zone)
 				s.Invalidate()
-			}
+			})
+			bodyBox.OnDragMove(func(dragged fileDragPayload, at ui.Point) {
+				if !dragged.IsDir && dragged.RelPath != "" {
+					hoverZone.Set(detectDropZoneAt(bodyBox, at))
+				}
+			})
+			bodyBox.OnDragOver(func(_ fileDragPayload, over bool) {
+				if !over {
+					hoverZone.Set("")
+				}
+			})
+			bodyBox.OnDrop(func(dragged fileDragPayload, at ui.Point) {
+				zone := detectDropZoneAt(bodyBox, at)
+				hoverZone.Set("")
+				if !dragged.IsDir && dragged.RelPath != "" {
+					if zone == "" || zone == "center" {
+						s.OpenFileInPane(pane.ID, dragged.RelPath, dragged.Title, s.DefaultFileOpenMode(), false)
+					} else {
+						s.SplitPaneWithTab(pane.ID, WorkspaceTab{
+							Kind: TabFile, Title: dragged.Title, FilePath: dragged.RelPath, Mode: s.DefaultFileOpenMode(),
+						}, zone)
+					}
+					s.Invalidate()
+				}
+			})
 		})
 	})
 	// Clicking or pressing inside an unfocused split pane activates it so shortcuts,
@@ -1393,19 +1410,14 @@ func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
 	wrapCol := ui.Column().Style(style.Width(style.Fill))
 	wrapCol.Children(func() {
 		if multiPane {
-			accentBarCol := tok.BorderSubtle
+			accentBarCol := tok.HairlineDivider
 			if isFocusedPane {
 				accentBarCol = tok.Accent
 			}
-			ui.Box().Style(style.Width(style.Fill), style.Height(2), style.Background(accentBarCol))
+			ui.Box().Style(style.Width(style.Fill), style.Height(2), style.Radius(float32(tok.PillRadius)), style.Background(accentBarCol))
 		}
 
-		bar := ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Align(style.Center), style.Gap(float32(tok.Spacing4)))
-		if multiPane && !isFocusedPane {
-			bar.Style(style.Background(tok.Canvas))
-		} else {
-			theme.ApplyChromeGlass(bar, tok, false)
-		}
+		bar := ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), 0), style.Align(style.Center), style.Gap(float32(tok.Spacing4)))
 		bar.Children(func() {
 			// Unified Obsidian Top Bar: compact Back/Forward history controls inline on the left of the tab strip
 			if isFirstPane {
@@ -1434,36 +1446,52 @@ func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
 					for idx, tab := range pane.Tabs {
 						idx, tab := idx, tab
 						active := tab.ID == pane.ActiveTabID
-						targetBg := style.Transparent
 						targetFg := tok.TextMuted
 						if active {
-							if tok.LiquidGlass {
-								targetBg = tok.Surface.Alpha(0.72)
-							} else {
-								targetBg = tok.Canvas
-							}
 							targetFg = tok.Text
 						}
 						pillAttrs := []style.Attr{
 							style.Align(style.Center),
-							style.Padding(float32(tok.Spacing4)*0.75, float32(tok.Spacing8)),
+							style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
 							style.Radius(float32(tok.ControlRadius)),
+							style.BorderWidth(0),
 							style.Gap(float32(tok.Spacing4)),
 							style.NoShrink(true),
 							style.SnapAlign(style.Start),
-							style.Background(targetBg),
+							style.Background(style.Transparent),
 							style.When(!active, style.Hover(style.Background(tok.GhostHover))),
-							ui.Animate(&ui.Transition{Animation: theme.MotionInstant}),
-						}
-						if active && tok.LiquidGlass {
-							pillAttrs = append(pillAttrs,
-								style.BorderWidth(1),
-								style.BorderColor(tok.Border.Alpha(0.65)),
-								style.Shadow(style.BoxShadow{Y: 1, Blur: 6, Color: tok.ShadowAmbient}),
-							)
+							ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 						}
 						pill := ui.Row().Key("ptab-" + pane.ID + "-" + tab.ID).Style(pillAttrs...)
 						pill.Children(func() {
+							ui.Box().IgnoreInput(true).Style(
+								style.Position(style.Absolute),
+								style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+							).Children(func() {
+								if active {
+									activeAttrs := []style.Attr{
+										style.Position(style.Absolute),
+										style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+										style.Radius(float32(tok.ControlRadius)),
+										style.Background(tok.Surface),
+										style.BorderWidth(0),
+										theme.SharedPillTransition("pane-tab-pill:" + pane.ID),
+									}
+									if tok.Dark {
+										activeAttrs = append(activeAttrs,
+											style.Shadow(
+												style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
+												style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient},
+											),
+										)
+									} else {
+										activeAttrs = append(activeAttrs,
+											style.Shadow(style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient}),
+										)
+									}
+									ui.Box().IgnoreInput(true).Style(activeAttrs...)
+								}
+							})
 							selBtn := ui.ButtonBase().Style(style.Justify(style.Start), style.Align(style.Center)).Label("标签:" + tab.Title)
 							theme.ApplyTactilePress(selBtn)
 							components.Tooltip(selBtn, fmtTabTooltip(tab))
@@ -1484,7 +1512,7 @@ func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
 									}
 									icoCol := tok.TextMuted
 									if active {
-										icoCol = tok.Accent
+										icoCol = tok.InfoText
 									}
 									ui.Icon(icon).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(icoCol))
 									// Pinned calendar tab renders compactly when space is tight
@@ -1494,8 +1522,12 @@ func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
 											tabMaxW = float32(tok.Spacing48) * 2.8
 										}
 										dispTitle := kit.MiddleTruncate(tab.Title, 24)
+										tabWeight := style.Medium
+										if active {
+											tabWeight = style.Semibold
+										}
 										ui.Text(dispTitle).Style(
-											style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold),
+											style.FontSize(float32(tok.TextData)), style.FontWeight(tabWeight),
 											style.TextColor(targetFg), style.SingleLine(true), style.Ellipsis("…"),
 											style.MaxWidth(tabMaxW),
 										)
@@ -1739,9 +1771,9 @@ func (s *Shell) renderDropZoneOverlay(tok theme.Tokens, paneID, zone string) {
 	attrs := []style.Attr{
 		style.Position(style.Absolute),
 		style.Radius(float32(tok.PanelRadius)),
-		style.Background(tok.AccentSoftBg),
-		style.BorderWidth(2),
-		style.BorderColor(tok.Accent),
+		style.Background(tok.InfoBg),
+		style.BorderWidth(1),
+		style.BorderColor(tok.InfoText),
 		theme.LiquidSplitTransition(splitPreviewMatch{PaneID: paneID}),
 	}
 	switch zone {
@@ -1777,19 +1809,24 @@ func (s *Shell) renderDesktopRightDrawer(tok theme.Tokens, rightW float32) {
 	rightCol := ui.Column().Style(
 		style.Width(rightW), style.Height(style.Fill),
 		style.Background(tok.SidebarBackground),
-		style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.75)),
+		style.BorderWidth(0, 0, 0, 1), style.BorderColor(tok.HairlineDivider),
 	)
 	rightCol.Children(func() {
 		hdrRow := ui.Row().Style(
 			style.Width(style.Fill),
-			style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
-			style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.65)),
+			style.Height(40),
+			style.Padding(0, float32(tok.Spacing12)),
+			style.BorderWidth(0, 0, 1, 0), style.BorderColor(tok.HairlineDivider),
+			style.Background(tok.Surface),
 			style.Align(style.Center),
+			style.Gap(float32(tok.Spacing4)),
 		)
-		theme.ApplyChromeGlass(hdrRow, tok, false)
 		hdrRow.Children(func() {
 			s.rightDrawerHeader()
 			ui.Spacer()
+			if s.RightTab == 3 {
+				s.renderNousSettingsToggleBtn(tok)
+			}
 			components.IconButton(lucide.X(), "收起抽屉", components.ButtonGhost).OnClick(func() {
 				s.ToggleRightDrawer()
 			})
@@ -1821,8 +1858,7 @@ func (s *Shell) renderSplitView() {
 	s.inSplitViewRoot = true
 	defer func() { s.inSplitViewRoot = false }()
 	s.syncTourRightDrawer()
-	root := ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill))
-	theme.PaintCanvasBackground(root, tok)
+	root := ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.SidebarBackground))
 	root.Children(func() {
 		// Responsive sidebar clamping on narrow viewports (< 1100 DIP) so the center
 		// document editor always retains >= 460 DIP instead of clipping title/tables.
@@ -1836,8 +1872,8 @@ func (s *Shell) renderSplitView() {
 			// Content/Sidebar panels stay crisp solid structural surfaces (no stacked glass-on-glass washout)
 			leftCol := ui.Column().Style(
 				style.Width(leftW), style.Height(style.Fill),
-				style.Background(tok.RailBackground),
-				style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.75)),
+				style.Background(tok.SidebarBackground),
+				style.BorderWidth(0, 1, 0, 0), style.BorderColor(tok.HairlineDivider),
 			)
 			leftCol.Children(func() {
 				ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
@@ -2071,7 +2107,7 @@ func (m *shellMenu) buildItem(it *shellMenuItem) {
 			style.Background(style.Transparent),
 			style.When(!it.disabled, style.Hover(style.Background(tok.GhostHover))),
 			style.Focused(style.Background(tok.GhostHover)),
-			ui.Animate(&ui.Transition{Animation: theme.MotionInstant}),
+			ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 		).
 		Role(ui.RoleMenuItem)
 	m.items = append(m.items, shellMenuRow{e: b, enabled: !it.disabled})
@@ -2187,7 +2223,7 @@ func (s *Shell) shellMenuButton(button ui.Element, build func(m *shellMenu)) {
 					style.Pressed(style.Background(tok.GhostActive)),
 				).Label("取消")
 				cancelBtn.Children(func() {
-					ui.Text("取消").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent))
+					ui.Text("取消").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent))
 				})
 				cancelBtn.OnClick(func() {
 					mygo.Haptics.Selection()

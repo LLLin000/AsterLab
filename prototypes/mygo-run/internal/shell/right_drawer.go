@@ -133,13 +133,18 @@ func (s *Shell) rightDrawerHeader() {
 	tok := theme.GetTokens(c.Theme())
 	s.ensureRightDrawerDefaults()
 	if s.RightTab == 3 {
+		inSettings := s.ensureNousDockedSettings()
+		title := "AsterNous"
+		if inSettings.Get() {
+			title = "科研助手设置"
+		}
 		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			agent.AsterOrb(tok.Tokens, agent.OrbOptions{
 				Size:   float32(tok.Spacing20),
 				State:  s.nousOrbState(),
 				Static: s.nousStaticOrb,
 			})
-			ui.Text("AsterNous").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+			ui.Text(title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 		})
 		return
 	}
@@ -149,7 +154,7 @@ func (s *Shell) rightDrawerHeader() {
 	if idx < 0 || idx >= len(titles) {
 		idx = 0
 	}
-	ui.Text(titles[idx]).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+	ui.Text(titles[idx]).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 }
 
 func (s *Shell) rightDrawer() {
@@ -171,7 +176,7 @@ func (s *Shell) rightDrawer() {
 			ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12))).Children(func() {
 				tabTrack := ui.Row().Style(
 					style.Width(style.Fill), style.Padding(float32(tok.Spacing4)),
-					style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated),
+					style.Radius(float32(tok.ControlRadius)), style.Background(tok.RecessedWell),
 					style.Gap(float32(tok.Spacing4)), style.Align(style.Center),
 				)
 				theme.ApplyRecessedWell(tabTrack, tok)
@@ -181,13 +186,11 @@ func (s *Shell) rightDrawer() {
 						active := s.RightTab == idx
 						bg := style.Transparent
 						fg := tok.TextMuted
-						var borderW float32
-						borderCol := style.Transparent
+						wt := style.Medium
 						if active {
 							bg = tok.Surface
-							borderW = 1
-							borderCol = tok.BorderSubtle
 							fg = tok.Text
+							wt = style.Semibold
 						}
 						btn := ui.ButtonBase().Key(fmt.Sprintf("rd-tab-%d-%d", ctx, idx)).
 							Style(
@@ -196,12 +199,15 @@ func (s *Shell) rightDrawer() {
 								style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)),
 								style.Radius(tok.InnerControlRadius(tok.Spacing4)),
 								style.Background(bg),
-								style.BorderWidth(borderW), style.BorderColor(borderCol),
+								style.BorderWidth(0),
 								style.When(!active, style.Hover(style.Background(tok.GhostHover))),
 							).Label(ariaLabels[idx])
+						if active {
+							kit.ApplyElevation(btn, tok, kit.ElevationSurface)
+						}
 						btn.Children(func() {
 							ui.Text(lbl).Style(
-								style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold),
+								style.FontSize(float32(tok.TextData)), style.FontWeight(wt),
 								style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"),
 							)
 						})
@@ -221,8 +227,8 @@ func (s *Shell) rightDrawer() {
 func (s *Shell) rightDrawerBodyOnly(tok theme.Tokens) {
 	s.ensureRightDrawerDefaults()
 	if s.RightTab == 3 {
-		ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
-			s.renderDockedAsterNous()
+		ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+			s.renderDockedAsterNousBody()
 		})
 		return
 	}
@@ -423,7 +429,7 @@ func (s *Shell) renderDrawerCalendarSummary(tok theme.Tokens) {
 	theme.ApplyTopLitBorder(healthCard, tok, 1)
 	healthCard.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-			ui.Text("实验排期统计").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+			ui.Text("实验排期统计").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 			ui.Spacer()
 			components.Badge(fmt.Sprintf("共 %d 项", len(s.Experiments))).ContentTransition(theme.NumericRoll(false))
 		})
@@ -439,7 +445,7 @@ func (s *Shell) renderDrawerCalendarSummary(tok theme.Tokens) {
 	theme.ApplyTopLitBorder(agendaCard, tok, 1)
 	agendaCard.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			ui.Text("选中日期 · "+selDate).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+			ui.Text("选中日期 · "+selDate).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.FontFeatures("tnum"))
 			ui.Spacer()
 			if s.OnCreateForDate != nil || s.OnCreate != nil {
 				components.Button("+ 新建", components.ButtonGhost).OnClick(func() {
@@ -475,7 +481,7 @@ func (s *Shell) renderDrawerCalendarSummary(tok theme.Tokens) {
 	// Upcoming schedule list
 	if len(upcoming) > 0 {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-			ui.Text("近期排期").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
+			ui.Text("近期排期").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted))
 			limit := len(upcoming)
 			if limit > 6 {
 				limit = 6
@@ -663,7 +669,7 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 	}
 	ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, float32(tok.Spacing8), 0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 		if hasSteps && hasHeadings {
-			fltTrack := ui.Row().Style(style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Align(style.Center), style.Gap(2))
+			fltTrack := ui.Row().Style(style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.RecessedWell), style.BorderWidth(0), style.Align(style.Center), style.Gap(2))
 			theme.ApplyRecessedWell(fltTrack, tok)
 			fltTrack.Children(func() {
 				for idx, lbl := range []string{"全部", "仅步骤"} {
@@ -671,13 +677,11 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 					active := (idx == 1) == s.OutlineOnlySteps
 					bg := style.Transparent
 					fg := tok.TextMuted
-					var borderW float32
-					borderCol := style.Transparent
+					wt := style.Medium
 					if active {
 						bg = tok.Surface
-						borderW = 1
-						borderCol = tok.BorderSubtle
 						fg = tok.Text
+						wt = style.Semibold
 					}
 					pill := ui.ButtonBase().Key(fmt.Sprintf("rd-ol-flt-%d", idx)).
 						Style(
@@ -686,11 +690,14 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 							style.Align(style.Center),
 							style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
 							style.Background(bg),
-							style.BorderWidth(borderW), style.BorderColor(borderCol),
+							style.BorderWidth(0),
 							style.When(!active, style.Hover(style.Background(tok.GhostHover))),
 						).Label("大纲筛选：" + lbl)
+					if active {
+						kit.ApplyElevation(pill, tok, kit.ElevationSurface)
+					}
 					pill.Children(func() {
-						ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fg), style.SingleLine(true))
+						ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(wt), style.TextColor(fg), style.SingleLine(true))
 					})
 					pill.OnClick(func() {
 						s.OutlineOnlySteps = idx == 1
@@ -886,7 +893,7 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 	timerCard.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 			ui.Icon(lucide.Timer()).Style(style.Width(float32(tok.Spacing12)+2), style.Height(float32(tok.Spacing12)+2), style.TextColor(tok.Accent))
-			ui.Text("快捷倒计时").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true))
+			ui.Text("快捷倒计时").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true))
 			ui.Spacer()
 			statusLbl := "就绪"
 			statusColor := tok.TextMuted
@@ -897,11 +904,11 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 				statusLbl = "时间到"
 				statusColor = tok.Warning
 			}
-			ui.Text(statusLbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(statusColor), style.SingleLine(true))
+			ui.Text(statusLbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(statusColor), style.SingleLine(true))
 		})
 
 		// Presets row: 5m / 15m / 30m / 60m
-		presetTrack := ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Gap(float32(tok.Spacing4)), style.Align(style.Center))
+		presetTrack := ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.RecessedWell), style.BorderWidth(0), style.Gap(float32(tok.Spacing4)), style.Align(style.Center))
 		theme.ApplyRecessedWell(presetTrack, tok)
 		presetTrack.Children(func() {
 			for _, m := range []int{5, 15, 30, 60} {
@@ -910,13 +917,11 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 				lbl := fmt.Sprintf("%d分", m)
 				bg := style.Transparent
 				fg := tok.TextMuted
-				var borderW float32
-				borderCol := style.Transparent
+				wt := style.Medium
 				if active {
 					bg = tok.Surface
-					borderW = 1
-					borderCol = tok.BorderSubtle
 					fg = tok.Text
+					wt = style.Semibold
 				}
 				btn := ui.ButtonBase().Key(fmt.Sprintf("rd-bt-preset-%d", m)).
 					Style(
@@ -925,11 +930,14 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 						style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)),
 						style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
 						style.Background(bg),
-						style.BorderWidth(borderW), style.BorderColor(borderCol),
+						style.BorderWidth(0),
 						style.When(!active, style.Hover(style.Background(tok.GhostHover))),
 					).Label(lbl)
+				if active {
+					kit.ApplyElevation(btn, tok, kit.ElevationSurface)
+				}
 				btn.Children(func() {
-					ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fg), style.SingleLine(true))
+					ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(wt), style.TextColor(fg), style.SingleLine(true))
 				})
 				btn.OnClick(func() {
 					bt.CustomMin = strconv.Itoa(m)
@@ -1041,7 +1049,7 @@ func (s *Shell) renderDrawerLinksAndDiagnostics(tok theme.Tokens) {
 	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 		// 1. 方案体检（始终紧凑：无异常仅一行绿标，不堆砌废话）
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-			ui.Text("方案体检").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+			ui.Text("方案体检").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 			ui.Spacer()
 			if len(s.CurrentDiagnostics) > 0 {
 				components.Badge(fmt.Sprintf("%d", len(s.CurrentDiagnostics)))
@@ -1350,7 +1358,7 @@ func defaultCompatibleTargetUnit(stockUnit string) string {
 func (s *Shell) renderDrawerQuickCalc(tok theme.Tokens) {
 	pool := s.signalPool()
 	// Segmented mode switch: top calculator toggles between C1V1 dilution and Molar weighing.
-	calcSeg := ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.Gap(float32(tok.Spacing4)), style.Align(style.Center))
+	calcSeg := ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.RecessedWell), style.BorderWidth(0), style.Gap(float32(tok.Spacing4)), style.Align(style.Center))
 	theme.ApplyRecessedWell(calcSeg, tok)
 	calcSeg.Children(func() {
 		for idx, lbl := range []string{"C₁V₁ 稀释", "摩尔称量"} {
@@ -1358,13 +1366,11 @@ func (s *Shell) renderDrawerQuickCalc(tok theme.Tokens) {
 			active := s.RightCalc.Mode == idx
 			bg := style.Transparent
 			fg := tok.TextMuted
-			var borderW float32
-			borderCol := style.Transparent
+			wt := style.Medium
 			if active {
 				bg = tok.Surface
-				borderW = 1
-				borderCol = tok.BorderSubtle
 				fg = tok.Text
+				wt = style.Semibold
 			}
 			btn := ui.ButtonBase().Key(fmt.Sprintf("rd-calc-%d", idx)).
 				Style(
@@ -1373,11 +1379,14 @@ func (s *Shell) renderDrawerQuickCalc(tok theme.Tokens) {
 					style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)),
 					style.Radius(tok.InnerControlRadius(tok.Spacing4)),
 					style.Background(bg),
-					style.BorderWidth(borderW), style.BorderColor(borderCol),
+					style.BorderWidth(0),
 					style.When(!active, style.Hover(style.Background(tok.GhostHover))),
 				).Label(lbl)
+			if active {
+				kit.ApplyElevation(btn, tok, kit.ElevationSurface)
+			}
 			btn.Children(func() {
-				ui.Text(lbl).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"))
+				ui.Text(lbl).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(wt), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"))
 			})
 			btn.OnClick(func() {
 				s.RightCalc.Mode = idx

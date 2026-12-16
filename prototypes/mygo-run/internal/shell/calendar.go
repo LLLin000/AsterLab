@@ -311,7 +311,7 @@ func (s *Shell) calendarHomeBody(
 	if mobileMode {
 		padTop = s.MobileTopReserve() + float32(tok.Spacing4)
 		padH = float32(tok.Spacing8)
-		padB = s.MobileBottomReserve() + float32(tok.Spacing8)
+		padB = max(float32(tok.Spacing48)*2+float32(tok.Spacing16), s.MobileBottomReserve()+float32(tok.Spacing48))
 	}
 	col := ui.Column().Style(style.Width(style.Fill), style.Padding(padTop, padH, padB, padH), style.Gap(float32(tok.Spacing16)))
 	if !mobileMode {

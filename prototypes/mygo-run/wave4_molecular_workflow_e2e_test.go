@@ -337,7 +337,7 @@ func TestWave4_MolecularWBAndQPCR_LLMOffE2E(t *testing.T) {
 		file      string
 	}{
 		{gelID, "SDS-PAGE", "确认上样 L1", "w4_desktop_run_1360x900.png"},
-		{wbID, "Western Blot", "来源凝胶 " + gelID, "w4_desktop_run_wb_1360x900.png"},
+		{wbID, "Western Blot", "来源凝胶", "w4_desktop_run_wb_1360x900.png"},
 		{mmID, "Master Mix", "1. RNase-free Water", "w4_desktop_run_mastermix_1360x900.png"},
 		{tcID, "热循环程序", "已确认热循环实测 64 min", "w4_desktop_run_thermocycler_1360x900.png"},
 	}

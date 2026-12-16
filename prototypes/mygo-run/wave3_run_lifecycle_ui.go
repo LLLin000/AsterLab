@@ -87,19 +87,40 @@ func (a *app) renderWave3RunTimerTimeline(relPath string, run *asterdoc.Scientif
 		a.saveUpdatedRun(relPath, run)
 	}
 
-	ui.Column().Key("run-w3-timeline:"+op.OperationID).Style(
+	tlCard := ui.Column().Key("run-w3-timeline:"+op.OperationID).Style(
 		style.Width(style.Fill),
 		style.Padding(float32(tok.Spacing12)),
-		style.Radius(float32(tok.ControlRadius)),
-		style.Background(tok.Elevated),
-		style.BorderWidth(1),
-		style.BorderColor(tok.BorderSubtle),
 		style.Gap(float32(tok.Spacing8)),
-	).Children(func() {
+	)
+	kit.ApplyElevation(tlCard, tok, kit.ElevationCard)
+	tlCard.Children(func() {
 		vizui.RenderProportionalTimelineContent(tok.Tokens, st, runHeatmapMobile())
-		if op.Timer.OvertimeSec > 0 {
-			kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerWarning,
-				fmt.Sprintf("孵育超时提醒：已超出时间窗 +%.1f 分钟", float64(op.Timer.OvertimeSec)/60.0), "", nil)
+		// Deduplicate overtime notice: RenderProportionalTimelineContent already renders st.Model.Diagnostics;
+		// only emit a single calm borderless soft-tinted fallback notice when Diagnostics is empty.
+		if op.Timer.OvertimeSec > 0 && len(st.Model.Diagnostics) == 0 {
+			overtimeLabel := ""
+			for _, ph := range op.Timer.Phases {
+				if ph.OvertimeMin > 0 {
+					overtimeLabel = ph.Label
+					break
+				}
+			}
+			msg := fmt.Sprintf("孵育超时提醒：已超出时间窗 +%.1f 分钟", float64(op.Timer.OvertimeSec)/60.0)
+			if overtimeLabel != "" {
+				msg = fmt.Sprintf("步骤 %s 已超出时间窗 +%.1f 分钟", overtimeLabel, float64(op.Timer.OvertimeSec)/60.0)
+			}
+			ui.Row().Style(
+				style.Width(style.Fill),
+				style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Background(tok.Warning.Alpha(0.08)),
+				style.BorderWidth(0),
+				style.Align(style.Center),
+				style.Gap(float32(tok.Spacing8)),
+			).Children(func() {
+				ui.Icon(lucide.TriangleAlert()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.WarningText), style.NoShrink(true))
+				ui.Text(msg).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.WarningText), style.Grow(1), style.MinWidth(0))
+			})
 		}
 	})
 }
@@ -122,20 +143,17 @@ func (a *app) renderWave3RunAllocationAudit(relPath string, run *asterdoc.Scient
 	}
 	sort.Strings(sampleIDs)
 
-	ui.Column().Key("run-w3-alloc:"+op.OperationID).Style(
+	allocCard := ui.Column().Key("run-w3-alloc:"+op.OperationID).Style(
 		style.Width(style.Fill),
 		style.Padding(float32(tok.Spacing12)),
-		style.Radius(float32(tok.ControlRadius)),
-		style.Background(tok.Elevated),
-		style.BorderWidth(1),
-		style.BorderColor(tok.BorderSubtle),
 		style.Gap(float32(tok.Spacing8)),
-	).Children(func() {
+	)
+	kit.ApplyElevation(allocCard, tok, kit.ElevationCard)
+	allocCard.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			ui.Text("样本–检测分配冻结审计 (SC-09)").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+			ui.Text("样本–检测分配冻结审计 (SC-09)").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 			kit.Badge(fmt.Sprintf("独立样本 %d", au.IndependentSampleCount), components.BadgeNeutral)
-			kit.Badge(fmt.Sprintf("检测单元 %d", au.AssayUnitCount), components.BadgeNeutral)
-			kit.Badge(fmt.Sprintf("独立阴性对照 %d", au.ControlCount), components.BadgeWarning)
+			ui.Textf("检测单元 %d · 独立阴性对照 %d", au.AssayUnitCount, au.ControlCount).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
 			if confirmedCount > 0 {
 				kit.Badge(fmt.Sprintf("已确认锁定样本 %d", confirmedCount), components.BadgeSuccess)
 			}
@@ -181,7 +199,7 @@ func (a *app) renderWave3RunAllocationAudit(relPath string, run *asterdoc.Scient
 			}
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				if firstPending != "" {
-					components.Button("确认锁定样本 "+firstPending, components.ButtonOutline).OnClick(func() {
+					components.Button("确认锁定样本 "+firstPending, components.ButtonSecondary).OnClick(func() {
 						if err := asterdoc.ConfirmRunSampleIdentity(run, op.OperationID, firstPending, time.Now()); err != nil {
 							a.setRunError(relPath, err.Error())
 							a.invalidateUI()
@@ -191,7 +209,7 @@ func (a *app) renderWave3RunAllocationAudit(relPath string, run *asterdoc.Scient
 					})
 				}
 				if confirmedCount < len(sampleIDs) {
-					components.Button("全部样本身份确认锁定", components.ButtonOutline).OnClick(func() {
+					components.Button("全部样本身份确认锁定", components.ButtonSecondary).OnClick(func() {
 						now := time.Now()
 						for _, sid := range sampleIDs {
 							_ = asterdoc.ConfirmRunSampleIdentity(run, op.OperationID, sid, now)
@@ -256,18 +274,16 @@ func (a *app) renderWave3RunSlideRackPanel(relPath string, run *asterdoc.Scienti
 		}
 		a.saveUpdatedRun(relPath, run)
 	}
-	ui.Column().Key("run-w3-rack:"+run.RunID+":"+plate.ID).Style(
+	rackCard := ui.Column().Key("run-w3-rack:"+run.RunID+":"+plate.ID).Style(
 		style.Width(style.Fill),
 		style.Padding(float32(tok.Spacing12)),
-		style.Radius(float32(tok.ControlRadius)),
-		style.Background(tok.Elevated),
-		style.BorderWidth(1),
-		style.BorderColor(tok.BorderSubtle),
 		style.Gap(float32(tok.Spacing8)),
-	).Children(func() {
+	)
+	kit.ApplyElevation(rackCard, tok, kit.ElevationCard)
+	rackCard.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Textf("目标染色架：%s（本次操作目标 %d 个区域）", firstNonEmptyRun(plate.Title, plate.ID), len(op.ResolvedWells)).
-				Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+				Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 		})
 		vizui.RenderSlideRackContent(tok.Tokens, st, runHeatmapMobile())
 	})
@@ -350,15 +366,13 @@ func (a *app) renderWave3RunImageComparePanel(relPath string, run *asterdoc.Scie
 		return img
 	}
 
-	ui.Column().Key("run-w3-imgcmp:"+op.OperationID).Style(
+	imgCard := ui.Column().Key("run-w3-imgcmp:"+op.OperationID).Style(
 		style.Width(style.Fill),
 		style.Padding(float32(tok.Spacing12)),
-		style.Radius(float32(tok.ControlRadius)),
-		style.Background(tok.Elevated),
-		style.BorderWidth(1),
-		style.BorderColor(tok.BorderSubtle),
 		style.Gap(float32(tok.Spacing8)),
-	).Children(func() {
+	)
+	kit.ApplyElevation(imgCard, tok, kit.ElevationCard)
+	imgCard.Children(func() {
 		vizui.RenderImageCompareContent(tok.Tokens, st, runHeatmapMobile())
 		if op.ImageCapture.RawSourceAssetPath != "" && op.ImageCapture.RawSourceSizeBytes > asterdoc.ExternalAttachmentThresholdBytes {
 			ui.Textf("外置大图索引：%s（%.2f MiB）",

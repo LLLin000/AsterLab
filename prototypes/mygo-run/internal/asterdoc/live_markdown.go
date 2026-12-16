@@ -297,7 +297,7 @@ func computeLivePreviewDecorationsFull(
 			if isMainStep {
 				fSize = float32(tok.TextSection) + 2
 				lh = 1.56
-				weight = 700
+				weight = 600
 			}
 			styles = append(styles, editor.LineStyle{
 				Line:       lineIdx,
@@ -330,10 +330,10 @@ func computeLivePreviewDecorationsFull(
 						Content: func(e ui.Element, r editor.Replacement) {
 							e.Children(func() {
 								ui.Row().Style(style.Align(style.Center), style.Justify(style.Start), style.Padding(0, float32(tok.Spacing8), 0, 0)).Children(func() {
-									ui.Row().Style(style.Height(float32(tok.Spacing24)), style.Align(style.Center), style.AlignSelf(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.32)), style.Overflow(style.Clip)).Children(func() {
+									ui.Row().Style(style.Height(float32(tok.Spacing24)), style.Align(style.Center), style.AlignSelf(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(0), style.Overflow(style.Clip)).Children(func() {
 										ui.Box().Style(style.Width(3), style.Height(style.Fill), style.Background(tok.Accent))
 										ui.Row().Style(style.Padding(0, float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
-											ui.Text(pillLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
+											ui.Text(pillLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
 										})
 									})
 								})
@@ -351,8 +351,8 @@ func computeLivePreviewDecorationsFull(
 						Content: func(e ui.Element, r editor.Replacement) {
 							e.Children(func() {
 								ui.Row().Style(style.Align(style.Center), style.Justify(style.Start), style.Padding(0, float32(tok.Spacing8), 0, 0)).Children(func() {
-									ui.Row().Style(style.Height(float32(tok.Spacing24)-4), style.Padding(0, float32(tok.Spacing8)*0.85), style.Align(style.Center), style.AlignSelf(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderStrong.Alpha(0.7))).Children(func() {
-										ui.Text(pillLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+									ui.Row().Style(style.Height(float32(tok.Spacing24)-4), style.Padding(0, float32(tok.Spacing8)*0.85), style.Align(style.Center), style.AlignSelf(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(0)).Children(func() {
+										ui.Text(pillLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 									})
 								})
 							})
@@ -376,8 +376,8 @@ func computeLivePreviewDecorationsFull(
 							Content: func(e ui.Element, r editor.Replacement) {
 								e.Children(func() {
 									ui.Row().Style(style.Align(style.Center), style.Padding(0, 0, 0, float32(tok.Spacing4))).Children(func() {
-										ui.Row().Style(style.Height(float32(tok.Spacing24)-4), style.Padding(0, float32(tok.Spacing8)*0.75), style.Align(style.Center), style.AlignSelf(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.28))).Children(func() {
-											ui.Text(attrChip).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
+										ui.Row().Style(style.Height(float32(tok.Spacing24)-4), style.Padding(0, float32(tok.Spacing8)*0.75), style.Align(style.Center), style.AlignSelf(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(0)).Children(func() {
+											ui.Text(attrChip).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Accent), style.SingleLine(true))
 										})
 									})
 								})
@@ -394,7 +394,7 @@ func computeLivePreviewDecorationsFull(
 							Content: func(e ui.Element, r editor.Replacement) {
 								e.Children(func() {
 									ui.Row().Style(style.Align(style.Center), style.Padding(0, 0, 0, float32(tok.Spacing4))).Children(func() {
-										ui.Row().Style(style.Height(float32(tok.Spacing24)-4), style.Padding(0, float32(tok.Spacing8)*0.75), style.Align(style.Center), style.AlignSelf(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border)).Children(func() {
+										ui.Row().Style(style.Height(float32(tok.Spacing24)-4), style.Padding(0, float32(tok.Spacing8)*0.75), style.Align(style.Center), style.AlignSelf(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(0)).Children(func() {
 											ui.Text(attrChip).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 										})
 									})
@@ -531,7 +531,7 @@ func computeLivePreviewDecorationsFull(
 			}
 			styles = append(styles, editor.LineStyle{
 				Line:       lineIdx,
-				Font:       editor.Font{Family: fontFamily, Size: fSize, Weight: 700},
+				Font:       editor.Font{Family: fontFamily, Size: fSize, Weight: 600},
 				LineHeight: lh,
 			})
 			if !isActive {
@@ -838,12 +838,12 @@ func computeLivePreviewDecorationsFull(
 							e.Children(func() {
 								ui.Row().Style(style.Align(style.Center)).Children(func() {
 									pill := ui.ButtonBase().
-										Style(style.Padding(0, float32(tok.Spacing8)*0.75), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg.Alpha(0.55)), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.28))).
+										Style(style.Padding(0, float32(tok.Spacing8)*0.75), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(0)).
 										KeepFocus().Label(pillLabel)
 									pill.Children(func() {
 										ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 											ui.Icon(lucide.FileText()).Style(style.Width(float32(tok.TextMeta)), style.Height(float32(tok.TextMeta)), style.TextColor(tok.Accent))
-											ui.Text(pillLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
+											ui.Text(pillLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Accent), style.SingleLine(true))
 										})
 									})
 									components.Tooltip(pill, "打开实验文档："+docRel)
@@ -889,7 +889,6 @@ func computeLivePreviewDecorationsFull(
 					}
 					bgCol := tok.AccentSoftBg.Alpha(0.62)
 					fgCol := tok.Accent
-					bdCol := tok.Accent.Alpha(0.30)
 					icon := lucide.FlaskConical()
 					tip := "点击在储藏室中定位"
 					if hasInfo {
@@ -900,12 +899,10 @@ func computeLivePreviewDecorationsFull(
 						case "expired":
 							bgCol = tok.DangerBg
 							fgCol = tok.DangerText
-							bdCol = tok.Danger.Alpha(0.45)
 							tip = "已过期 · "
 						case "near_expiry", "exhausted":
 							bgCol = tok.WarningBg
 							fgCol = tok.WarningText
-							bdCol = tok.Warning.Alpha(0.45)
 							tip = "临期/余量不足 · "
 						default:
 							tip = ""
@@ -929,12 +926,12 @@ func computeLivePreviewDecorationsFull(
 							e.Children(func() {
 								ui.Row().Style(style.Align(style.Center)).Children(func() {
 									pill := ui.ButtonBase().
-										Style(style.Padding(0, float32(tok.Spacing8)*0.75), style.Radius(float32(tok.ControlRadius)), style.Background(bgCol), style.BorderWidth(1), style.BorderColor(bdCol)).
+										Style(style.Padding(0, float32(tok.Spacing8)*0.75), style.Radius(float32(tok.ControlRadius)), style.Background(bgCol), style.BorderWidth(0)).
 										KeepFocus().Label(chipLabel)
 									pill.Children(func() {
 										ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 											ui.Icon(icon).Style(style.Width(float32(tok.TextMeta)), style.Height(float32(tok.TextMeta)), style.TextColor(fgCol))
-											ui.Text(rawLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fgCol), style.SingleLine(true))
+											ui.Text(rawLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(fgCol), style.SingleLine(true))
 										})
 									})
 									components.Tooltip(pill, tip)
@@ -961,12 +958,12 @@ func computeLivePreviewDecorationsFull(
 							e.Children(func() {
 								ui.Row().Style(style.Align(style.Center)).Children(func() {
 									pill := ui.ButtonBase().
-										Style(style.Padding(0, float32(tok.Spacing8)*0.75), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg.Alpha(0.55)), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.28))).
+										Style(style.Padding(0, float32(tok.Spacing8)*0.75), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(0)).
 										KeepFocus().Label(chipLabel)
 									pill.Children(func() {
 										ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 											ui.Icon(lucide.Link2()).Style(style.Width(float32(tok.TextMeta)), style.Height(float32(tok.TextMeta)), style.TextColor(tok.Accent))
-											ui.Text(rawLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
+											ui.Text(rawLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Accent), style.SingleLine(true))
 										})
 									})
 									pill.OnClick(func() {
@@ -1011,11 +1008,11 @@ func computeLivePreviewDecorationsFull(
 									key := fmt.Sprintf("sci-ref:%s:%d", resCap.Kind, matchOff)
 									if isWarnPill {
 										pill := ui.ButtonBase().Key(key).
-											Style(style.Padding(0, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.WarningBg), style.BorderWidth(1), style.BorderColor(tok.Warning.Alpha(0.45))).
+											Style(style.Padding(0, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.WarningBg), style.BorderWidth(0)).
 											KeepFocus().Label(resCap.Text)
 										pill.Children(func() {
 											ui.Text(resCap.Text).
-												Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.WarningText), style.FontFeatures("tnum"), style.SingleLine(true))
+												Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.WarningText), style.FontFeatures("tnum"), style.SingleLine(true))
 										})
 										if resCap.Tooltip != "" {
 											components.Tooltip(pill, resCap.Tooltip)
@@ -1030,16 +1027,13 @@ func computeLivePreviewDecorationsFull(
 
 									if isTimerControl {
 										bgCol := tok.Elevated
-										bdCol := tok.Border.Alpha(0.75)
 										fgCol := tok.Text
 										switch resCap.TimerStatus {
 										case "running":
 											bgCol = tok.WarningBg
-											bdCol = tok.Warning.Alpha(0.50)
 											fgCol = tok.WarningText
 										case "completed":
 											bgCol = tok.Elevated
-											bdCol = tok.Success.Alpha(0.45)
 											fgCol = tok.Success
 										}
 										pill := ui.ButtonBase().Key(key).
@@ -1047,8 +1041,7 @@ func computeLivePreviewDecorationsFull(
 												style.Padding(0, float32(tok.Spacing8)*0.75),
 												style.Radius(float32(tok.ControlRadius)),
 												style.Background(bgCol),
-												style.BorderWidth(1),
-												style.BorderColor(bdCol),
+												style.BorderWidth(0),
 												style.Hover(style.Background(tok.SelectedRow)),
 											).
 											KeepFocus().Label(resCap.Text)
@@ -1062,7 +1055,7 @@ func computeLivePreviewDecorationsFull(
 												}
 												ui.Icon(tmIcon).Style(style.Width(float32(tok.TextMeta)), style.Height(float32(tok.TextMeta)), style.TextColor(fgCol))
 												ui.Text(resCap.Text).
-													Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fgCol), style.FontFeatures("tnum"), style.SingleLine(true))
+													Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(fgCol), style.FontFeatures("tnum"), style.SingleLine(true))
 											})
 										})
 										if resCap.Tooltip != "" {
@@ -2493,16 +2486,15 @@ func (v *View) renderLiveMarkdownSegmentFull(
 								style.Align(style.Center),
 								style.Justify(style.Center),
 								style.Radius(float32(tok.ControlRadius)),
-								style.Background(tok.AccentSoftBg.Alpha(0.72)),
-								style.BorderWidth(1),
-								style.BorderColor(tok.Accent.Alpha(0.28)),
-								style.Hover(style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.55))),
+								style.Background(tok.AccentSoftBg),
+								style.BorderWidth(0),
+								style.Hover(style.Background(tok.SelectedRow)),
 							).
 							Label("转为" + chipLbl + "组件")
 						sparkBtn.Children(func() {
 							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 								ui.Icon(chipIcon).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Accent))
-								ui.Text(chipLbl).Style(style.FontSize(float32(tok.TextMeta)-1), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
+								ui.Text(chipLbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Accent), style.SingleLine(true))
 							})
 						})
 						components.Tooltip(sparkBtn, "转为交互组件（点击或 Alt+Enter）")

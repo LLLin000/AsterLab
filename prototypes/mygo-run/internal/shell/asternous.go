@@ -277,9 +277,39 @@ func (s *Shell) nousChatCallbacks(ctrl *nousadapter.LiveController) nousui.ChatC
 	}
 }
 
-func (s *Shell) renderDockedAsterNous() {
+func (s *Shell) renderNousSettingsToggleBtn(tok theme.Tokens) {
+	inSettings := s.ensureNousDockedSettings()
+	icon := lucide.Settings()
+	label := "科研助手设置"
+	if inSettings.Get() {
+		icon = lucide.MessageSquare()
+		label = "返回对话"
+	}
+	btn := components.IconButton(icon, label, components.ButtonGhost).OnClick(func() {
+		inSettings.Set(!inSettings.Peek())
+	})
+	theme.ApplyTactilePress(btn)
+}
+
+func (s *Shell) renderDockedAsterNousBody() {
 	ctrl := s.ensureNous()
 	store := s.ensureNousStore()
+	inSettings := s.ensureNousDockedSettings()
+
+	ui.Box().Style(
+		style.Width(style.Fill),
+		style.Grow(1),
+		style.MinHeight(0),
+	).Children(func() {
+		ui.Show(inSettings, func() {
+			nousui.RenderSettings(store, true, s.nousSaveSettings(ctrl))
+		}, func() {
+			nousui.RenderChat(store, s.nousChatCallbacks(ctrl))
+		})
+	})
+}
+
+func (s *Shell) renderDockedAsterNous() {
 	inSettings := s.ensureNousDockedSettings()
 	tok := theme.GetTokens(ui.Current().Theme())
 
@@ -289,9 +319,10 @@ func (s *Shell) renderDockedAsterNous() {
 	).Children(func() {
 		ui.Row().Style(
 			style.Width(style.Fill),
+			style.Height(40),
 			style.Align(style.Center),
 			style.Justify(style.SpaceBetween),
-			style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+			style.Padding(0, float32(tok.Spacing12)),
 			style.Background(tok.Surface),
 		).Children(func() {
 			title := "AsterNous"
@@ -299,33 +330,14 @@ func (s *Shell) renderDockedAsterNous() {
 				title = "科研助手设置"
 			}
 			ui.Text(title).Style(
-				style.FontSize(float32(tok.TextMeta)),
+				style.FontSize(float32(tok.TextBody)),
 				style.FontWeight(style.Semibold),
-				style.TextColor(tok.TextMuted),
+				style.TextColor(tok.Text),
 			)
-			icon := lucide.Settings()
-			label := "科研助手设置"
-			if inSettings.Get() {
-				icon = lucide.MessageSquare()
-				label = "返回对话"
-			}
-			btn := components.IconButton(icon, label, components.ButtonGhost).OnClick(func() {
-				inSettings.Set(!inSettings.Peek())
-			})
-			theme.ApplyTactilePress(btn)
+			s.renderNousSettingsToggleBtn(tok)
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
-		ui.Box().Style(
-			style.Width(style.Fill),
-			style.Grow(1),
-			style.MinHeight(0),
-		).Children(func() {
-			ui.Show(inSettings, func() {
-				nousui.RenderSettings(store, true, s.nousSaveSettings(ctrl))
-			}, func() {
-				nousui.RenderChat(store, s.nousChatCallbacks(ctrl))
-			})
-		})
+		s.renderDockedAsterNousBody()
 	})
 }
 

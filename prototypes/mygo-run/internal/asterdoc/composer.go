@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/internal/uikit/kit"
 )
 
 type paletteEntry struct {
@@ -82,7 +83,7 @@ func stepBlockComposerBody(v *View, step *Module) {
 							})
 						})
 					} else {
-						ui.Text(stepTitle).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+						ui.Text(stepTitle).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Semibold), s.TextColor(tok.Text))
 						ui.Spacer()
 					}
 					if execMode == "organizational" {
@@ -106,7 +107,7 @@ func stepBlockComposerBody(v *View, step *Module) {
 							nextExec = "executable"
 						}
 						if len(mapSlice(step.Data["blocks"])) == 0 && v.OnUpdateModule != nil {
-							components.Button(toggleLabel, components.ButtonOutline).OnClick(func() {
+							components.Button(toggleLabel, components.ButtonGhost).OnClick(func() {
 								props := map[string]any{"execution": nextExec}
 								if nextExec == "organizational" {
 									props["path"] = ""
@@ -124,7 +125,7 @@ func stepBlockComposerBody(v *View, step *Module) {
 		blocks := mapSlice(step.Data["blocks"])
 		if len(blocks) == 0 && len(stringList(step.Data, "block_refs")) == 0 {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing24)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Text("该步骤暂无内容模块").Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+				ui.Text("该步骤暂无内容模块").Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Semibold), s.TextColor(tok.Text))
 				ui.Text("从下方模块栏选择参数表、示意图/SVG、检查清单、计算器或数据表自由组合。").
 					Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 			})
@@ -143,16 +144,18 @@ func stepBlockComposerBody(v *View, step *Module) {
 				s.Width(s.Fill),
 				s.Gap(float32(tok.Spacing4)),
 				s.Radius(float32(tok.PanelRadius)),
-				s.When(dragOver, s.BorderWidth(2), s.BorderColor(tok.Accent)),
+				s.When(dragOver, s.BorderWidth(1), s.BorderColor(tok.InfoText), s.Background(tok.InfoBg)),
 			).Children(func() {
 				if editable {
-					hdr := ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Elevated), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+					hdr := ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Elevated), s.Hover(s.Background(tok.GhostHover)), ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 						ui.Icon(lucide.GripVertical()).Style(s.Width(float32(tok.Spacing16)), s.Height(float32(tok.Spacing16)), s.TextColor(tok.TextMuted))
 						ui.Textf("#%d · %s", idx+1, blockKindLabel(bk)).
 							Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.TextMuted), s.FontFeatures("tnum"))
 						ui.Spacer()
 						if idx > 0 && (v.OnMoveStepBlock != nil || v.OnMoveStepBlockIndex != nil) {
 							upBtn := compactIconButton(lucide.ArrowUp(), "上移模块", components.ButtonGhost)
+							upBtn.Style(ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}))
+							theme.ApplyTactilePress(upBtn)
 							components.Tooltip(upBtn, "上移此模块")
 							upBtn.OnClick(func() {
 								if v.OnMoveStepBlock != nil {
@@ -164,6 +167,8 @@ func stepBlockComposerBody(v *View, step *Module) {
 						}
 						if idx < len(blocks)-1 && (v.OnMoveStepBlock != nil || v.OnMoveStepBlockIndex != nil) {
 							dnBtn := compactIconButton(lucide.ArrowDown(), "下移模块", components.ButtonGhost)
+							dnBtn.Style(ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}))
+							theme.ApplyTactilePress(dnBtn)
 							components.Tooltip(dnBtn, "下移此模块")
 							dnBtn.OnClick(func() {
 								if v.OnMoveStepBlock != nil {
@@ -175,6 +180,8 @@ func stepBlockComposerBody(v *View, step *Module) {
 						}
 						if v.OnRemoveStepBlock != nil {
 							rmBtn := compactIconButton(lucide.Trash(), "移除模块", components.ButtonGhost)
+							rmBtn.Style(ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}))
+							theme.ApplyTactilePress(rmBtn)
 							components.Tooltip(rmBtn, "从步骤中移除此模块")
 							rmBtn.OnClick(func() {
 								v.OnRemoveStepBlock(step.ID, bid)
@@ -257,7 +264,7 @@ func stepBlockComposerBody(v *View, step *Module) {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 					ui.Icon(lucide.Plus()).Style(s.Width(float32(tok.Spacing16)), s.Height(float32(tok.Spacing16)), s.TextColor(tok.Accent))
-					ui.Text("向本步骤插入通用模块").Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+					ui.Text("向本步骤插入通用模块").Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Semibold), s.TextColor(tok.Text))
 					ui.Spacer()
 					menuBtn := iconButton(lucide.Plus(), "模块菜单", components.ButtonSecondary)
 					menuBtn.PopoverMenuButton(func(m *ui.Menu) {
@@ -275,7 +282,7 @@ func stepBlockComposerBody(v *View, step *Module) {
 				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(float32(tok.Spacing8))).Children(func() {
 					for _, ent := range entries {
 						ent := ent
-						iconButton(ent.Icon, ent.Label, components.ButtonOutline).OnClick(func() {
+						iconButton(ent.Icon, ent.Label, components.ButtonSecondary).OnClick(func() {
 							blk := defaultStarterBlock(v.Doc, step.ID, ent.Kind)
 							v.OnInsertStepBlock(step.ID, -1, blk)
 						})
@@ -1069,6 +1076,8 @@ func renderLiveStepComposer(v *View, step *Module) {
 		gapBox.Children(func() {
 			ui.Box().Style(s.Grow(1), s.Height(1), s.Background(tok.Accent.Alpha(.35)))
 			plusBtn := compactIconButton(lucide.Plus(), "在此处插入组件", components.ButtonGhost)
+			plusBtn.Style(ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}))
+			theme.ApplyTactilePress(plusBtn)
 			plusBtn.PopoverMenuButton(func(m *ui.Menu) {
 				buildInsertMenu(m, insertIdx)
 			})
@@ -1123,13 +1132,14 @@ func renderLiveStepComposer(v *View, step *Module) {
 		}
 	}
 
-	stepBox := ui.Column().Style(s.Width(s.Fill), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border), s.Overflow(s.Clip))
+	stepBox := ui.Column().Style(s.Width(s.Fill), s.Overflow(s.Clip))
+	kit.ApplyElevation(stepBox, tok, kit.ElevationCard)
 	if stepMatchesSearch {
-		stepBox.Style(s.BorderWidth(1.5), s.BorderColor(tok.Accent))
+		stepBox.Style(s.BorderWidth(1), s.BorderColor(tok.Accent.Alpha(0.55)))
 	}
 	stepBox.Children(func() {
 		// Distinct native Step Card header band so steps are unmistakably separated from inner components.
-		hdrRow := ui.Row().Key("live-step-hdr:"+step.ID).Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8)+2, float32(tok.Spacing16)), s.Background(tok.Elevated.Alpha(0.65)), s.Align(s.Center), s.Gap(float32(tok.Spacing8)))
+		hdrRow := ui.Row().Key("live-step-hdr:"+step.ID).Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8)+2, float32(tok.Spacing16)), s.Background(tok.Elevated.Alpha(0.5)), s.Align(s.Center), s.Gap(float32(tok.Spacing8)))
 		if v.ScrollToStepID != "" && v.ScrollToStepID == step.ID {
 			hdrRow.ScrollIntoView(ui.ScrollIntoViewOptions{})
 			v.ScrollToStepID = ""
@@ -1142,6 +1152,8 @@ func renderLiveStepComposer(v *View, step *Module) {
 				chevTip = "展开本步骤"
 			}
 			foldBtn := compactIconButton(chev, chevTip, components.ButtonGhost)
+			foldBtn.Style(ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}))
+			theme.ApplyTactilePress(foldBtn)
 			foldBtn.OnClick(func() {
 				v.stepCollapsed[step.ID] = !collapsed
 				v.invalidate()
@@ -1149,7 +1161,7 @@ func renderLiveStepComposer(v *View, step *Module) {
 			if stepOrdinal > 0 {
 				ui.Box().Style(s.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.AccentSoftBg), s.NoShrink(true)).Children(func() {
 					ui.Textf("步骤 %d", stepOrdinal).
-						Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.Accent), s.FontFeatures("tnum"), s.SingleLine(true))
+						Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Semibold), s.TextColor(tok.Accent), s.FontFeatures("tnum"), s.SingleLine(true))
 				})
 			}
 			if editable {
@@ -1168,7 +1180,8 @@ func renderLiveStepComposer(v *View, step *Module) {
 							}
 						}
 					}
-					ti := BorderlessTextInput(tok, stBuf, float32(tok.TextSection), true, "输入步骤名称…")
+					ti := BorderlessTextInput(tok, stBuf, float32(tok.TextSection), false, "输入步骤名称…")
+					ti.Style(s.FontWeight(s.Semibold))
 					ti.OnSubmit(commitStepTitle)
 					ti.OnFocus(func(foc bool) {
 						if !foc {
@@ -1177,7 +1190,7 @@ func renderLiveStepComposer(v *View, step *Module) {
 					})
 				})
 			} else {
-				ui.Text(stepTitle).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0))
+				ui.Text(stepTitle).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Semibold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0))
 			}
 			if collapsed && len(blocks) > 0 {
 				components.Badge(fmt.Sprintf("%d 个组件", len(blocks)))
@@ -1221,10 +1234,10 @@ func renderLiveStepComposer(v *View, step *Module) {
 		if collapsed {
 			return
 		}
-		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.Border.Alpha(0.75)))
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.HairlineDivider))
 
 		// Step Card body containing all nested components clearly scoped to this step.
-		ui.Column().Key("live-step-body:"+step.ID).Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing16)), s.Gap(float32(tok.Spacing12))).Children(func() {
+		ui.Column().Key("live-step-body:"+step.ID).Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing16)), s.Gap(float32(tok.Spacing16))).Children(func() {
 			if len(blocks) == 0 && len(stringList(step.Data, "block_refs")) == 0 {
 				if editable && v.OnInsertStepBlock != nil {
 					slotBtn := ui.ButtonBase().Key("empty-step-slot:"+step.ID).Style(
@@ -1232,16 +1245,18 @@ func renderLiveStepComposer(v *View, step *Module) {
 						s.Padding(float32(tok.Spacing24), float32(tok.Spacing16)),
 						s.Radius(float32(tok.ControlRadius)),
 						s.Background(tok.Elevated.Alpha(0.45)),
-						s.BorderWidth(1.5),
-						s.BorderColor(tok.BorderStrong),
+						s.BorderWidth(1),
+						s.BorderColor(tok.Border),
 						s.BorderStyle(s.Dashed),
-						s.Hover(s.Background(tok.AccentSoftBg.Alpha(0.45)), s.BorderColor(tok.Accent)),
+						s.Hover(s.Background(tok.InfoBg), s.BorderColor(tok.InfoText)),
+						ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 					).Label("点击此处添加组件")
+					theme.ApplyTactilePress(slotBtn)
 					slotBtn.Children(func() {
 						ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
 							ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 								ui.Icon(lucide.Plus()).Style(s.Width(float32(tok.Spacing16)), s.Height(float32(tok.Spacing16)), s.TextColor(tok.Accent))
-								ui.Text("点击此处添加组件").Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+								ui.Text("点击此处添加组件").Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Medium), s.TextColor(tok.Text))
 							})
 							ui.Text("文本说明 · 检查清单 · 计时器 · 参数表 · 孔板 · 数据表 · 计算器").
 								Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
@@ -1274,7 +1289,7 @@ func renderLiveStepComposer(v *View, step *Module) {
 					s.Gap(float32(tok.Spacing4)),
 					theme.AccordionTransition(),
 					s.When(rowDragging, s.Opacity(0.45)),
-					s.When(dragOver, s.BorderWidth(2), s.BorderColor(tok.Accent)),
+					s.When(dragOver, s.BorderWidth(1), s.BorderColor(tok.InfoText), s.Background(tok.InfoBg)),
 				).OnHover(rowHovered.Set)
 				if v.ScrollToModuleID != "" && v.ScrollToModuleID == bid {
 					blockRow.ScrollIntoView(ui.ScrollIntoViewOptions{})
@@ -1285,9 +1300,12 @@ func renderLiveStepComposer(v *View, step *Module) {
 						grip := ui.Box().Key("grip-"+bid).Style(
 							s.Width(float32(tok.Spacing16)),
 							s.Height(float32(tok.Spacing24)),
+							s.Radius(float32(tok.ControlRadius)),
 							s.Align(s.Center),
 							s.Justify(s.Center),
 							s.Cursor(s.CursorGrab),
+							s.Hover(s.Background(tok.GhostHover)),
+							ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 							ui.LiveOpacity(ui.AnimateTo(func() float32 {
 								if rowHovered.Get() {
 									return 1
@@ -1295,6 +1313,7 @@ func renderLiveStepComposer(v *View, step *Module) {
 								return 0
 							}, theme.MotionMicroFade)),
 						).Label("操作块 " + bid)
+						theme.ApplyTactilePress(grip)
 						grip.Children(func() {
 							ui.Icon(lucide.GripVertical()).Style(s.Width(float32(tok.Spacing12)), s.Height(float32(tok.Spacing12)), s.TextColor(tok.TextMuted))
 						})

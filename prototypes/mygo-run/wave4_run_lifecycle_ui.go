@@ -48,7 +48,12 @@ func (a *app) renderWave4RunGelLanesPanel(relPath string, run *asterdoc.Scientif
 					if done {
 						variant = components.ButtonPrimary
 					}
-					components.Button(lbl, variant).OnClick(func() {
+					btn := components.Button(lbl, variant).Style(
+						style.AlignSelf(style.Start),
+						style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+					)
+					theme.ApplyTactilePress(btn)
+					btn.OnClick(func() {
 						if err := asterdoc.ConfirmRunGelLane(run, op.OperationID, ln.LaneNo, ln.LoadVolUL, "", time.Now()); err != nil {
 							a.setRunError(relPath, err.Error())
 							a.invalidateUI()
@@ -68,9 +73,21 @@ func (a *app) renderWave4RunWBMembranePanel(relPath string, run *asterdoc.Scient
 		return
 	}
 	tok := theme.GetTokens(ui.Current().Theme())
+	gelLabel := ""
+	if gelRef := strings.TrimSpace(op.WBMembrane.Model.GelRef); gelRef != "" {
+		if run != nil && strings.TrimSpace(run.FrozenDesignSource) != "" {
+			if frozenDoc, err := asterdoc.Parse(run.FrozenDesignSource); err == nil && frozenDoc != nil {
+				gelLabel = asterdoc.ResolvePlateDisplayTitle(frozenDoc, gelRef)
+			}
+		}
+		if gelLabel == "" && strings.TrimSpace(op.ContainerTitle) != "" && (op.ContainerID == "" || op.ContainerID == gelRef) && strings.TrimSpace(op.ContainerTitle) != gelRef {
+			gelLabel = strings.TrimSpace(op.ContainerTitle)
+		}
+	}
 	st := &vizui.WBMembraneState{
 		ID:       op.OperationID + "-run",
 		Model:    op.WBMembrane.Model,
+		GelLabel: gelLabel,
 		ReadOnly: true,
 		Rev:      ui.NewSignal(uint64(1)),
 	}
@@ -110,16 +127,25 @@ func (a *app) renderWave4RunThermocyclerPanel(relPath string, run *asterdoc.Scie
 		vizui.RenderThermocyclerContent(tok.Tokens, st, runHeatmapMobile())
 		if run.Status == asterdoc.RunStatusRunning {
 			lbl := fmt.Sprintf("确认上机完成 (%s · 热盖 %.0f°C)", coreasterdoc.FormatCompactMin(op.Thermocycler.Eval.TotalSec/60.0), op.Thermocycler.Model.LidTempC)
+			variant := components.ButtonPrimary
 			if op.Thermocycler.ConfirmedAt != nil {
 				lbl = fmt.Sprintf("已确认热循环实测 %s ✓", coreasterdoc.FormatCompactMin(float64(*op.Thermocycler.ActualSec)/60.0))
+				variant = components.ButtonSecondary
 			}
-			components.Button(lbl, components.ButtonPrimary).OnClick(func() {
-				if err := asterdoc.ConfirmRunThermocyclerActual(run, op.OperationID, int(op.Thermocycler.Eval.TotalSec), op.Thermocycler.Model.LidTempC, "热循环上机完成", time.Now()); err != nil {
-					a.setRunError(relPath, err.Error())
-					a.invalidateUI()
-					return
-				}
-				a.saveUpdatedRun(relPath, run)
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Justify(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
+				btn := components.Button(lbl, variant).Style(
+					style.AlignSelf(style.Start),
+					style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)),
+				)
+				theme.ApplyTactilePress(btn)
+				btn.OnClick(func() {
+					if err := asterdoc.ConfirmRunThermocyclerActual(run, op.OperationID, int(op.Thermocycler.Eval.TotalSec), op.Thermocycler.Model.LidTempC, "热循环上机完成", time.Now()); err != nil {
+						a.setRunError(relPath, err.Error())
+						a.invalidateUI()
+						return
+					}
+					a.saveUpdatedRun(relPath, run)
+				})
 			})
 		}
 	})
@@ -161,7 +187,12 @@ func (a *app) renderWave4RunMasterMixPanel(relPath string, run *asterdoc.Scienti
 					if sp.Checked {
 						variant = components.ButtonPrimary
 					}
-					components.Button(lbl, variant).OnClick(func() {
+					btn := components.Button(lbl, variant).Style(
+						style.AlignSelf(style.Start),
+						style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+					)
+					theme.ApplyTactilePress(btn)
+					btn.OnClick(func() {
 						v := sp.PlannedUL
 						if sp.ExcludeFromMasterMix {
 							v = sp.PerRxnUL

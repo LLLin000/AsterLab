@@ -215,7 +215,7 @@ func (s *Shell) renderGlobalSearchModal() {
 										ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
 											ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 												hitTitle := kit.MiddleTruncate(firstNonEmptyStr(hit.Title, hit.RelPath), 32)
-												ui.Text(hitTitle).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+												ui.Text(hitTitle).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
 												if hit.Date != "" {
 													ui.Text(hit.Date).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 												}
@@ -269,7 +269,9 @@ func (s *Shell) renderMobileGlobalSearchPage(tok theme.Tokens, _ []vault.SearchH
 		}, func() {
 			// Top Obsidian Search Nav Bar: Search Field + Cancel
 			ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe), style.MinHeight(t.Space(12)+topSafe), style.Align(style.Center), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
-				ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Padding(t.Space(1), t.Space(3)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+				searchBox := ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Padding(t.Space(1), t.Space(3)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.RecessedWell), style.BorderWidth(0), style.Align(style.Center), style.Gap(t.Space(2)))
+				theme.ApplyRecessedWell(searchBox, tok)
+				searchBox.Children(func() {
 					ui.Icon(lucide.FileSearch()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.Accent), style.NoShrink(true))
 					inp := ui.TextInputBase(qSig)
 					inp.Placeholder("搜索全部实验步骤、配方或笔记…")
@@ -330,12 +332,14 @@ func (s *Shell) renderMobileGlobalSearchPage(tok theme.Tokens, _ []vault.SearchH
 							return
 						}
 						ui.Textf("共 %d 条命中", len(hits)).
-							Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
-						ui.Column().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Overflow(style.Clip)).Children(func() {
+							Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+						hitCard := ui.Column().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(0), style.Overflow(style.Clip))
+						kit.ApplyElevation(hitCard, tok, kit.ElevationCard)
+						hitCard.Children(func() {
 							for i, hit := range hits {
 								hit := hit
 								if i > 0 {
-									ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
+									ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 								}
 								row := ui.ButtonBase().Key(fmt.Sprintf("mb-gs-%d-%d-%s", i, hit.LineNum, hit.RelPath)).
 									Label(firstNonEmptyStr(hit.Title, hit.RelPath)).
@@ -353,7 +357,7 @@ func (s *Shell) renderMobileGlobalSearchPage(tok theme.Tokens, _ []vault.SearchH
 										ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 											ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 												ui.Text(kit.MiddleTruncate(firstNonEmptyStr(hit.Title, hit.RelPath), 28)).
-													Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+													Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 												if hit.Date != "" {
 													ui.Text(hit.Date).
 														Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Shrink(0))

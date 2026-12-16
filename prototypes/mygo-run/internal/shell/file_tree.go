@@ -38,9 +38,9 @@ func (s *Shell) navigation() {
 		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(inset, 0, 0, 0), style.Gap(0)).Children(func() {
 			// 1. 40px Compact Ribbon Bar
 			s.renderRibbon(tok)
-			ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(tok.Border.Alpha(0.45)))
+			ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(tok.HairlineDivider))
 			// 2. Vault Project File Tree
-			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.Background(tok.SidebarBackground)).Children(func() {
 				s.renderFileTreePane(tok)
 			})
 		})
@@ -48,17 +48,12 @@ func (s *Shell) navigation() {
 }
 
 func (s *Shell) renderRibbon(tok theme.Tokens) {
-	c := ui.Current()
 	activeTab := s.ActiveTab()
 	homeActive := activeTab != nil && activeTab.Kind == TabHome
 	calActive := activeTab != nil && activeTab.Kind == TabCalendar
 	pantryActive := activeTab != nil && isWorkbenchTabKind(activeTab.Kind)
 
-	ribbonBg := tok.Elevated.Alpha(0.75)
-	if c.Vibrancy().Peek() {
-		ribbonBg = tok.RailBackground
-	}
-	ui.Column().Style(style.Width(float32(tok.Spacing48)), style.Height(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing4)), style.Gap(float32(tok.Spacing8)), style.Align(style.Center), style.Background(ribbonBg)).Children(func() {
+	ui.Column().Style(style.Width(float32(tok.Spacing48)), style.Height(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing4)), style.Gap(float32(tok.Spacing8)), style.Align(style.Center), style.Background(tok.RailBackground)).Children(func() {
 		// AsterLab Brand Mark (optical small variant) -> opens About card
 		brandBtn := components.IconButton(theme.LogoParsedSmall(), "关于 AsterLab", components.ButtonGhost)
 		brandBtn.Style(style.TextColor(tok.Accent))
@@ -135,7 +130,7 @@ func (s *Shell) renderRibbon(tok theme.Tokens) {
 func (s *Shell) renderFileTreePane(tok theme.Tokens) {
 	// Clean desktop header toolbar with proportional standard icons
 	ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-		ui.Text("实验库").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted),
+		ui.Text("实验库").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted),
 			style.Grow(1), style.MinWidth(0))
 		components.IconButton(lucide.FilePlus(), "新建实验 (Ctrl+N)", components.ButtonGhost).OnClick(func() {
 			s.triggerVaultNewFile("")
@@ -149,7 +144,7 @@ func (s *Shell) renderFileTreePane(tok theme.Tokens) {
 			s.Invalidate()
 		})
 	})
-	ui.Divider()
+	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 	s.renderFileTreeScrollBody(tok)
 	s.renderVaultSwitcherFooter(tok)
 }
@@ -245,9 +240,29 @@ func (s *Shell) renderFileTreeScrollBody(tok theme.Tokens) {
 	scrollArea.Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)), style.Gap(float32(tok.Spacing4))).Children(func() {
 			if s.VaultTree == nil || len(s.VaultTree.Children) == 0 {
-				ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Gap(float32(tok.Spacing4))).Children(func() {
+				ui.Column().Style(
+					style.Width(style.Fill),
+					style.Padding(float32(tok.Spacing12), float32(tok.Spacing8)),
+					style.Align(style.Start),
+					style.Gap(float32(tok.Spacing8)),
+				).Children(func() {
 					ui.Text("暂无实验文件").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-					components.Button("新建实验", components.ButtonGhost).OnClick(func() {
+					btn := ui.ButtonBase().Key("tree-empty-new-exp").Label("新建实验").Style(
+						style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+						style.Radius(float32(tok.ControlRadius)),
+						style.Background(tok.Elevated),
+						style.BorderWidth(1),
+						style.BorderColor(tok.BorderSubtle),
+						style.Hover(style.Background(tok.GhostHover)),
+					)
+					theme.ApplyTactilePress(btn)
+					btn.Children(func() {
+						ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Icon(lucide.Plus()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
+							ui.Text("新建实验").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+						})
+					})
+					btn.OnClick(func() {
 						s.triggerVaultNewFile("")
 						s.Invalidate()
 					})
@@ -303,7 +318,7 @@ func renderTreeIndentGuides(tok theme.Tokens, depth int) {
 	for d := 0; d < depth; d++ {
 		ui.Row().Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.RowHeight)), style.Align(style.Center)).Children(func() {
 			ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(1))
-			ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(tok.Border.Alpha(0.55)))
+			ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(tok.HairlineDivider))
 		})
 	}
 }
@@ -388,8 +403,12 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 				if dispTrunc != dispName {
 					components.Tooltip(row, node.RelPath)
 				}
+				folderWeight := style.Medium
+				if selected {
+					folderWeight = style.Semibold
+				}
 				ui.Text(dispTrunc).Style(
-					style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text),
+					style.FontSize(float32(tok.TextData)), style.FontWeight(folderWeight), style.TextColor(tok.Text),
 					style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0),
 				)
 			})

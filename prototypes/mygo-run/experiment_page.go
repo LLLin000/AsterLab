@@ -449,139 +449,116 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								style.Height(float32(tok.Spacing24)),
 								style.MaxWidth(float32(tok.Spacing48)*4),
 								style.Padding(0, float32(tok.Spacing8)),
-								style.Radius(float32(tok.ControlRadius)),
-								style.Background(tok.AccentSoftBg),
-								style.BorderWidth(1),
-								style.BorderColor(tok.BorderSubtle),
+								style.Radius(float32(tok.PillRadius)),
+								style.Background(tok.InfoBg),
+								style.BorderWidth(0),
 								style.Align(style.Center),
 								style.Gap(float32(tok.Spacing4)),
 								style.Hover(style.Background(tok.Elevated)),
+								ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 							).
 							Label("AsterNous 当前作用域：" + selLabel + "（点击清除）").
 							OnClick(func() {
 								a.setDocActiveSelection(tab.FilePath, "")
 								a.invalidateUI()
 							})
+						theme.ApplyTactilePress(scopePill)
 						scopePill.Children(func() {
-							ui.Icon(lucide.Crosshair()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Accent), style.NoShrink(true))
-							ui.Text("AI 范围："+selLabel).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
+							ui.Icon(lucide.Crosshair()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.InfoText), style.NoShrink(true))
+							ui.Text("AI 范围："+selLabel).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.InfoText), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
 							ui.Icon(lucide.X()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 						})
 					}
 				}
 
 				if tab.Mode == shell.ModeSource {
-					components.Badge("高级源码视图", components.BadgeWarning).Style(style.AlignSelf(style.Center))
+					components.Badge("高级源码视图", components.BadgeNeutral).Style(style.AlignSelf(style.Center))
 					components.Button("返回编辑", components.ButtonSecondary).OnClick(func() {
 						setTabMode(shell.ModeEdit)
 						tab.Mode = shell.ModeEdit
 					})
 				} else {
-					// Calm compact 2-segment mode switch: [ 编辑 | 实验 ]
-					ui.Row().Key("doc-mode-seg:"+tab.ID).Style(style.AlignSelf(style.Center), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(2)).Children(func() {
-						edAct := tab.Mode == shell.ModeEdit
-						edBg := style.Transparent
-						if edAct {
-							edBg = tok.Surface
+					// Calm compact borderless RecessedWell mode switch: [ 编辑 | 实验 | 回顾 | 手稿 ]
+					modeSegTrack := ui.Row().Key("doc-mode-seg:"+tab.ID).Style(style.AlignSelf(style.Center), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(0), style.Gap(float32(tok.Spacing4)*0.5))
+					theme.ApplyRecessedWell(modeSegTrack, tok)
+					modeSegTrack.Children(func() {
+						segPillShadow := style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient})
+						if tok.Dark {
+							segPillShadow = style.Shadow(
+								style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
+								style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient},
+							)
 						}
-						edSeg := ui.ButtonBase().Key("doc-mode-ed:"+tab.ID).
-							Style(style.Height(float32(tok.Spacing24)-2), style.Padding(0, float32(tok.Spacing8)), style.Align(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(edBg), ui.Animate(&ui.Transition{Animation: theme.MotionInstant, Colors: true})).
-							Label("编辑设计模式 (Ctrl+E)").
-							OnClick(func() {
-								if !edAct {
-									setTabMode(shell.ModeEdit)
-									tab.Mode = shell.ModeEdit
-								}
-							})
-						theme.ApplyTactilePress(edSeg)
-						edSeg.Children(func() {
-							col := tok.TextMuted
-							if edAct {
-								col = tok.Text
+						pillMatchKey := "doc-mode-pill:" + tab.ID
+						for _, seg := range []struct {
+							mode  shell.ViewMode
+							key   string
+							aria  string
+							label string
+							icon  *ui.SVG
+							info  bool
+						}{
+							{shell.ModeEdit, "doc-mode-ed:", "编辑设计模式 (Ctrl+E)", "编辑", lucide.Pencil(), false},
+							{shell.ModeLab, "doc-mode-lab:", "实验执行模式 · 防误触 (Ctrl+E)", "实验", lucide.FlaskConical(), true},
+							{shell.ModeReview, "doc-mode-rev:", "计划 vs 实际回顾", "回顾", lucide.Clock(), false},
+							{shell.ModeManuscript, "doc-mode-ms:", "科学手稿视图", "手稿", lucide.BookOpen(), false},
+						} {
+							seg := seg
+							act := tab.Mode == seg.mode
+							segAttrs := []style.Attr{
+								style.Height(float32(tok.Spacing24)-2),
+								style.Padding(0, float32(tok.Spacing8)),
+								style.Align(style.Center),
+								style.Radius(tok.InnerControlRadius(tok.Spacing4 / 2)),
+								style.BorderWidth(0),
+								style.Background(style.Transparent),
+								ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 							}
-							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-								ui.Icon(lucide.Pencil()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(col))
-								ui.Text("编辑").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(col), style.SingleLine(true))
+							if !act {
+								segAttrs = append(segAttrs, style.Hover(style.Background(tok.GhostHover)))
+							}
+							segBtn := ui.ButtonBase().Key(seg.key + tab.ID).
+								Style(segAttrs...).
+								Label(seg.aria).
+								OnClick(func() {
+									if !act {
+										setTabMode(seg.mode)
+										tab.Mode = seg.mode
+									}
+								})
+							theme.ApplyTactilePress(segBtn)
+							segBtn.Children(func() {
+								ui.Box().IgnoreInput(true).Style(
+									style.Position(style.Absolute),
+									style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+								).Children(func() {
+									if act {
+										ui.Box().IgnoreInput(true).Style(
+											style.Position(style.Absolute),
+											style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+											style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
+											style.Background(tok.Surface),
+											style.BorderWidth(0),
+											segPillShadow,
+											theme.SharedPillTransition(pillMatchKey),
+										)
+									}
+								})
+								col := tok.TextMuted
+								fw := style.Medium
+								if act {
+									col = tok.Text
+									if seg.info {
+										col = tok.InfoText
+									}
+									fw = style.Semibold
+								}
+								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+									ui.Icon(seg.icon).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(col))
+									ui.Text(seg.label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(fw), style.TextColor(col), style.SingleLine(true))
+								})
 							})
-						})
-
-						labAct := tab.Mode == shell.ModeLab
-						labBg := style.Transparent
-						if labAct {
-							labBg = tok.AccentSoftBg
 						}
-						labSeg := ui.ButtonBase().Key("doc-mode-lab:"+tab.ID).
-							Style(style.Height(float32(tok.Spacing24)-2), style.Padding(0, float32(tok.Spacing8)), style.Align(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(labBg), ui.Animate(&ui.Transition{Animation: theme.MotionInstant, Colors: true})).
-							Label("实验执行模式 · 防误触 (Ctrl+E)").
-							OnClick(func() {
-								if !labAct {
-									setTabMode(shell.ModeLab)
-									tab.Mode = shell.ModeLab
-								}
-							})
-						theme.ApplyTactilePress(labSeg)
-						labSeg.Children(func() {
-							col := tok.TextMuted
-							if labAct {
-								col = tok.Accent
-							}
-							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-								ui.Icon(lucide.FlaskConical()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(col))
-								ui.Text("实验").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(col), style.SingleLine(true))
-							})
-						})
-
-						revAct := tab.Mode == shell.ModeReview
-						revBg := style.Transparent
-						if revAct {
-							revBg = tok.Surface
-						}
-						revSeg := ui.ButtonBase().Key("doc-mode-rev:"+tab.ID).
-							Style(style.Height(float32(tok.Spacing24)-2), style.Padding(0, float32(tok.Spacing8)), style.Align(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(revBg), ui.Animate(&ui.Transition{Animation: theme.MotionInstant, Colors: true})).
-							Label("计划 vs 实际回顾").
-							OnClick(func() {
-								if !revAct {
-									setTabMode(shell.ModeReview)
-									tab.Mode = shell.ModeReview
-								}
-							})
-						theme.ApplyTactilePress(revSeg)
-						revSeg.Children(func() {
-							col := tok.TextMuted
-							if revAct {
-								col = tok.Text
-							}
-							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-								ui.Icon(lucide.Clock()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(col))
-								ui.Text("回顾").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(col), style.SingleLine(true))
-							})
-						})
-
-						msAct := tab.Mode == shell.ModeManuscript
-						msBg := style.Transparent
-						if msAct {
-							msBg = tok.Surface
-						}
-						msSeg := ui.ButtonBase().Key("doc-mode-ms:"+tab.ID).
-							Style(style.Height(float32(tok.Spacing24)-2), style.Padding(0, float32(tok.Spacing8)), style.Align(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(msBg), ui.Animate(&ui.Transition{Animation: theme.MotionInstant, Colors: true})).
-							Label("科学手稿视图").
-							OnClick(func() {
-								if !msAct {
-									setTabMode(shell.ModeManuscript)
-									tab.Mode = shell.ModeManuscript
-								}
-							})
-						theme.ApplyTactilePress(msSeg)
-						msSeg.Children(func() {
-							col := tok.TextMuted
-							if msAct {
-								col = tok.Text
-							}
-							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-								ui.Icon(lucide.BookOpen()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(col))
-								ui.Text("手稿").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(col), style.SingleLine(true))
-							})
-						})
 					})
 				}
 
@@ -1562,11 +1539,14 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				a.shell.HandleMobilePullRefresh(docScroll)
 			}
 			padTop := float32(tok.Spacing16)
-			if !mobileLayout {
-				padTop = float32(tok.Spacing24)
-			}
-			padH := float32(tok.Spacing24)
+			padH := float32(tok.Spacing32)
 			padBot := float32(tok.Spacing48)
+			docGap := float32(tok.Spacing20)
+			if !mobileLayout {
+				padTop = float32(tok.Spacing32)
+			} else {
+				docGap = float32(tok.Spacing16)
+			}
 			if mobileLayout && a.shell != nil {
 				padTop = a.shell.MobileTopReserve() + float32(tok.Spacing4)
 				padH = float32(tok.Spacing12) + 2
@@ -1580,10 +1560,9 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 					paneW = winW - float32(tok.Spacing48)*5
 				}
 				maxColW := float32(780)
-				wideColW := float32(960)
+				wideColW := float32(860)
 				if winW >= 1800 {
 					maxColW = 860
-					wideColW = 1060
 				}
 				if doc != nil {
 					for _, m := range doc.Modules {
@@ -1619,8 +1598,12 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 					}
 				}
 				ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center)).Children(func() {
-					ui.Column().Style(style.Width(style.Fill), style.MaxWidth(outerMaxW), style.Padding(padTop, padH, padBot, padH), style.Gap(float32(tok.Spacing16))).Children(func() {
-						// Clean unframed `# Title` (Obsidian/Notion borderless display heading)
+					colStyle := []style.Attr{style.Width(style.Fill), style.Padding(padTop, padH, padBot, padH), style.Gap(docGap)}
+					if !mobileLayout {
+						colStyle = append(colStyle, style.MaxWidth(outerMaxW))
+					}
+					ui.Column().Style(colStyle...).Children(func() {
+						// Clean unframed `# Title` (Craft/Obsidian borderless display heading, Semibold weight)
 						if tab.Mode == shell.ModeEdit && !isSealed {
 							if a.liveTitleDrafts == nil {
 								a.liveTitleDrafts = map[string]*string{}
@@ -1631,7 +1614,8 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								tBuf = &s
 								a.liveTitleDrafts[tab.FilePath] = tBuf
 							}
-							ti := asterdoc.BorderlessTextInput(tok, tBuf, float32(tok.TextPage), true, "输入实验名称…")
+							ti := asterdoc.BorderlessTextInput(tok, tBuf, float32(tok.TextPage), false, "输入实验名称…")
+							ti.Style(style.FontWeight(style.Semibold))
 							ti.OnSubmit(func() {
 								if strings.TrimSpace(*tBuf) != "" && strings.TrimSpace(*tBuf) != docTitle {
 									next := asterdoc.SetFrontmatterMetadata(ld.Source, strings.TrimSpace(*tBuf), docDate, docStatus)
@@ -1644,7 +1628,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								}
 							})
 						} else {
-							ui.Text(docTitle).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+							ui.Text(docTitle).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 						}
 
 						// Obsidian Properties: borderless soft gray card on Mobile (matching iOS Obsidian), quiet single-line strip on Desktop
@@ -1685,9 +1669,9 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 
 							if mobileLayout {
 								ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-									ui.Text("实验属性").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-									propCard := ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8)))
-									theme.ApplyTopLitBorder(propCard, tok, 1)
+									ui.Text("实验属性").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted))
+									propCard := ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Gap(float32(tok.Spacing8)))
+									kit.ApplyElevation(propCard, tok, kit.ElevationCard)
 									propCard.Children(func() {
 										propRow(lucide.Calendar(), "日期", func() {
 											if tab.Mode == shell.ModeEdit && !isSealed {
@@ -1894,8 +1878,8 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 						// Deterministic Pure-Go Scientific Analysis Projection (CCK-8 / RT-qPCR ΔΔCq / Descriptive)
 						if summaries := a.cachedDocumentAnalysis(tab.FilePath, ld.Source, doc); len(summaries) > 0 {
 							analOpen := a.pool().Bool("doc-analysis-open:"+pane.ID+":"+tab.ID, a.ensureDocFlag("doc-analysis-open:"+pane.ID+":"+tab.ID, true))
-							analCard := ui.Column().Key("doc-analysis-card:"+tab.FilePath).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8)))
-							theme.ApplyTopLitBorder(analCard, tok, 1)
+							analCard := ui.Column().Key("doc-analysis-card:"+tab.FilePath).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing16)), style.Gap(float32(tok.Spacing12)))
+							kit.ApplyElevation(analCard, tok, kit.ElevationCard)
 							analCard.Children(func() {
 								hdrBtn := ui.Row().Key("doc-analysis-hdr").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8)))
 								hdrBtn.Children(func() {
@@ -1905,7 +1889,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									ui.Show(func() bool { return !analOpen.Get() }, func() {
 										ui.Icon(lucide.ChevronRight()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
 									})
-									ui.Text("读数自动汇总").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+									ui.Text("读数自动汇总").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 									ui.Spacer()
 									components.Badge(fmt.Sprintf("%d 项统计", len(summaries)))
 								})
@@ -1913,68 +1897,99 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									analOpen.Set(!analOpen.Peek())
 								})
 								ui.Show(analOpen.Get, func() {
+									ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 									for sIdx, sum := range summaries {
 										sum := sum
-										ui.Column().Key(fmt.Sprintf("sum-%d-%s", sIdx, sum.Kind)).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(theme.ConcentricRadius(float32(tok.PanelRadius), float32(tok.Spacing12))), style.Background(tok.Elevated), style.Gap(float32(tok.Spacing8))).Children(func() {
+										if sIdx > 0 {
+											ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+										}
+										ui.Column().Key(fmt.Sprintf("sum-%d-%s", sIdx, sum.Kind)).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 											ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-												ui.Text(asterdoc.FormatDisplayText(sum.Title)).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+												ui.Text(asterdoc.FormatDisplayText(sum.Title)).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+												var metaParts []string
 												if sum.Control != "" {
-													ui.Text("对照："+asterdoc.FormatDisplayText(sum.Control)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+													metaParts = append(metaParts, "对照："+asterdoc.FormatDisplayText(sum.Control))
 												}
 												if sum.BlankN > 0 && sum.BlankMean != nil {
-													ui.Textf("空白本底 %s（%d 孔）", asterdoc.FormatSciStat(*sum.BlankMean), sum.BlankN).
-														Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+													metaParts = append(metaParts, fmt.Sprintf("空白本底 %s（%d 孔）", asterdoc.FormatSciStat(*sum.BlankMean), sum.BlankN))
 												}
 												if sum.ExcludedN > 0 {
-													ui.Textf("已剔除 %d 异常孔", sum.ExcludedN).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Warning), style.FontFeatures("tnum"))
+													metaParts = append(metaParts, fmt.Sprintf("已剔除 %d 异常孔", sum.ExcludedN))
+												}
+												if len(metaParts) > 0 {
+													ui.Text(strings.Join(metaParts, " · ")).
+														Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 												}
 											})
-											switch sum.Kind {
-											case "cck8":
-												if sum.CCK8 != nil {
-													for _, g := range sum.CCK8.Groups {
-														ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
-															lblEl := ui.Text(asterdoc.FormatDisplayText(g.Group)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-															if !mobileLayout {
-																lblEl.Style(style.MinWidth(160))
+											tblBox := ui.Column().Style(
+												style.Width(style.Fill),
+												style.Radius(tok.InnerPanelRadius(tok.Spacing4)),
+												style.Background(tok.Elevated),
+												style.BorderWidth(0),
+												style.Overflow(style.Clip),
+											).Dividers(style.Rule{Width: 1, Color: tok.HairlineDivider})
+											tblBox.Children(func() {
+												rowPadV := float32(tok.Spacing8)
+												rowPadH := float32(tok.Spacing12)
+												switch sum.Kind {
+												case "cck8":
+													if sum.CCK8 != nil {
+														for rIdx, g := range sum.CCK8.Groups {
+															rowBg := style.Transparent
+															if rIdx%2 == 1 {
+																rowBg = tok.TableStripe
 															}
-															ui.Textf("均值 %s ± %s（%d 复孔）", asterdoc.FormatSciStat(g.Mean), asterdoc.FormatSciStat(g.SD), g.N).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1))
-															ui.Textf("相对活力 %.1f%%", g.RelativeActivity*100).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
+															ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Padding(rowPadV, rowPadH), style.Background(rowBg), style.Gap(float32(tok.Spacing12))).Children(func() {
+																lblEl := ui.Text(asterdoc.FormatDisplayText(g.Group)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+																if !mobileLayout {
+																	lblEl.Style(style.MinWidth(float32(tok.Spacing48)*3 + float32(tok.Spacing16)))
+																}
+																ui.Textf("均值 %s ± %s（%d 复孔）", asterdoc.FormatSciStat(g.Mean), asterdoc.FormatSciStat(g.SD), g.N).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1))
+																ui.Textf("相对活力 %.1f%%", g.RelativeActivity*100).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
+															})
+														}
+													}
+												case "qpcr":
+													if sum.QPCR != nil {
+														for rIdx, g := range sum.QPCR.Groups {
+															rowBg := style.Transparent
+															if rIdx%2 == 1 {
+																rowBg = tok.TableStripe
+															}
+															ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Padding(rowPadV, rowPadH), style.Background(rowBg), style.Gap(float32(tok.Spacing12))).Children(func() {
+																lblEl := ui.Text(asterdoc.FormatDisplayText(g.SampleID)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+																if !mobileLayout {
+																	lblEl.Style(style.MinWidth(float32(tok.Spacing48)*3 + float32(tok.Spacing16)))
+																}
+																ui.Textf("ΔΔCq %.2f", g.DeltaDeltaCq).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1))
+																ui.Textf("相对表达 %.2f×", g.FoldChange).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
+															})
+														}
+													}
+												default:
+													for rIdx, g := range sum.Groups {
+														rowBg := style.Transparent
+														if rIdx%2 == 1 {
+															rowBg = tok.TableStripe
+														}
+														ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Padding(rowPadV, rowPadH), style.Background(rowBg), style.Gap(float32(tok.Spacing12))).Children(func() {
+															lblEl := ui.Text(asterdoc.FormatDisplayText(g.Group)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+															if !mobileLayout {
+																lblEl.Style(style.MinWidth(float32(tok.Spacing48)*3 + float32(tok.Spacing16)))
+															}
+															repTxt := fmt.Sprintf("%d 复孔", g.TechReplicates)
+															if g.BioSamples > 0 {
+																repTxt = fmt.Sprintf("%d 复孔 · 独立 n=%d", g.TechReplicates, g.BioSamples)
+															}
+															statTxt := fmt.Sprintf("均值 %s ± %s（%s）", asterdoc.FormatSciStat(g.Mean), asterdoc.FormatSciStat(g.SD), repTxt)
+															ui.Text(statTxt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1))
+															if g.BlankCorrMean != nil {
+																ui.Textf("扣空白 %s", asterdoc.FormatSciStat(*g.BlankCorrMean)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
+															}
 														})
 													}
 												}
-											case "qpcr":
-												if sum.QPCR != nil {
-													for _, g := range sum.QPCR.Groups {
-														ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
-															lblEl := ui.Text(asterdoc.FormatDisplayText(g.SampleID)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-															if !mobileLayout {
-																lblEl.Style(style.MinWidth(160))
-															}
-															ui.Textf("ΔΔCq %.2f", g.DeltaDeltaCq).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1))
-															ui.Textf("相对表达 %.2f×", g.FoldChange).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
-														})
-													}
-												}
-											default:
-												for _, g := range sum.Groups {
-													ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
-														lblEl := ui.Text(asterdoc.FormatDisplayText(g.Group)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-														if !mobileLayout {
-															lblEl.Style(style.MinWidth(160))
-														}
-														repTxt := fmt.Sprintf("%d 复孔", g.TechReplicates)
-														if g.BioSamples > 0 {
-															repTxt = fmt.Sprintf("%d 复孔 · 独立 n=%d", g.TechReplicates, g.BioSamples)
-														}
-														statTxt := fmt.Sprintf("均值 %s ± %s（%s）", asterdoc.FormatSciStat(g.Mean), asterdoc.FormatSciStat(g.SD), repTxt)
-														ui.Text(statTxt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1))
-														if g.BlankCorrMean != nil {
-															ui.Textf("扣空白 %s", asterdoc.FormatSciStat(*g.BlankCorrMean)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
-														}
-													})
-												}
-											}
+											})
 										})
 									}
 								})
@@ -5689,7 +5704,7 @@ func (a *app) renderPlanVsActualReviewView(
 
 	ui.ScrollView().Key("review-scroll:"+tab.ID).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center)).Children(func() {
-			ui.Column().Style(style.Width(style.Fill), style.MaxWidth(float32(tok.Spacing48)*18), style.Padding(float32(tok.Spacing24)), style.Gap(float32(tok.Spacing16))).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.MaxWidth(860), style.Padding(float32(tok.Spacing24)), style.Gap(float32(tok.Spacing16))).Children(func() {
 				// 1. Header + Explicit Experiment Completion Action
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
@@ -5829,13 +5844,13 @@ func (a *app) renderPlanVsActualReviewView(
 				if !rev.ActualStart.IsZero() {
 					actualStartStr = rev.ActualStart.Format("2006-01-02 15:04")
 				}
-				sumStrip := ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing24)))
-				theme.ApplyTopLitBorder(sumStrip, tok, 1)
+				sumStrip := ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Gap(float32(tok.Spacing24)))
+				kit.ApplyElevation(sumStrip, tok, kit.ElevationCard)
 				sumStrip.Children(func() {
 					renderMetric := func(lbl, val string) {
 						ui.Column().Style(style.Gap(float32(tok.Spacing4))).Children(func() {
 							ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-							ui.Text(val).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+							ui.Text(val).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.FontFeatures("tnum"))
 						})
 					}
 					renderMetric("原计划开始", origStartStr)
@@ -5850,15 +5865,15 @@ func (a *app) renderPlanVsActualReviewView(
 				// 3. Step-by-Step Plan vs Actual Comparison (including renamed, added, deleted steps)
 				for _, st := range rev.Steps {
 					st := st
-					revStepCard := ui.Column().Key("rev-step:"+st.StepID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8)))
-					theme.ApplyTopLitBorder(revStepCard, tok, 1)
+					revStepCard := ui.Column().Key("rev-step:"+st.StepID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Gap(float32(tok.Spacing8)))
+					kit.ApplyElevation(revStepCard, tok, kit.ElevationCard)
 					revStepCard.Children(func() {
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 							titleTxt := st.Number + " " + st.Title
 							if st.Renamed && st.OriginalTitle != "" {
 								titleTxt += fmt.Sprintf("（原名：%s）", st.OriginalTitle)
 							}
-							ui.Text(titleTxt).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+							ui.Text(titleTxt).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 							if st.DeletedFromCurrent {
 								components.Badge("原计划已删除", components.BadgeWarning)
 							} else {

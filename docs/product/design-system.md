@@ -1,6 +1,6 @@
 # AsterLab 设计系统
 
-本文是 AsterLab UI 的唯一视觉与语义规范。任何 UI 改动开工前必读，验收时必须能引用本文条目。
+本文是 AsterLab UI 的视觉与语义基线，**v2 像素级精修规范详见 [`design-system-v2.md`](design-system-v2.md)**（`feat/megaswarm-unified-v1` 优先执行 v2 表面阶梯、无边框软胶囊与柔和圆角）。任何 UI 改动开工前必读，验收时必须能引用本文或 v2 规范条目。
 
 权威关系：通用颜色/间距/圆角/字号由 `Tokens` 定义；具备科学语义的颜色由本文登记的具名调色板提供。本文规定使用方式与允许的例外；实现与本文冲突时，以对应的 `Tokens` 或具名调色板函数为准，并修本文。
 
@@ -14,7 +14,7 @@
 | 字号 | `TextPage/TextSection/TextBody/TextMeta/TextData`，或 `t.Rem(x)`（随主题缩放） | `FontSize(12)`、`FontSize(11)` | `FontSize(float32(tokens.TextMeta))`、`.FontSize(t.Rem(.85))` |
 | 间距 | `Spacing4/8/12/16/24/32/48`（紧凑/默认/舒展三档与缩放后一律按 `scaleGridToken` 对齐 4px 栅格），或 `t.Space(n)` | `Padding(2)`、`Padding(3, 8)`、`Padding(6, 12)`、`Gap(5)` | `Padding(t.Space(2), t.Space(4))`、`Gap(t.Space(1))` |
 | 图标 | `IconSm=16 / IconMd=18 / IconLg=20` 与 `IconBoxSize=24`（偶数光学尺度 + 24×24 透明光学外框）；行内/列表/卡片图标优先走 `kit.IconBox` | 写死 `Size(18, 18)` 或宽窄图标裸排错位 | `kit.IconBox(c, tok, icon, tok.Text)`、`.Size(float32(tok.IconMd), float32(tok.IconMd))` |
-| 圆角 | 四档外半径：`ControlRadius(6)` / `PanelRadius(12)` / `DialogRadius(14)` / `PillRadius(999)`；嵌套内半径统一用 `ConcentricRadius` / `tok.Inner*Radius` | `Radius(3)`、`Radius(5)`、`Radius(18)`、`Radius(20)` 或嵌套内外同值 | `.Radius(float32(tok.ControlRadius))`、`.Radius(tok.InnerPanelRadius(tok.Spacing4))` |
+| 圆角 | 四档外半径：`ControlRadius(8)` / `PanelRadius(14)` / `DialogRadius(18)` / `PillRadius(999)`；嵌套内半径统一用 `ConcentricRadius` / `tok.Inner*Radius` | `Radius(3)`、`Radius(5)`、`Radius(20)` 或嵌套内外同值 | `.Radius(float32(tok.ControlRadius))`、`.Radius(tok.InnerPanelRadius(tok.Spacing4))` |
 | 控件高度 | `ButtonHeight/InputHeight/RowHeight` | `Height(28)`、`MinHeight(33)` | `.Height(float32(tokens.ButtonHeight))` |
 
 ### C1 Monochrome + Instrument Amber Signal 色盘、表面阶梯与暗房 Token（`PresetPaper = "paper"`）
@@ -23,10 +23,10 @@
 
 | 语义层 | Token | Light (`paper`) | Dark (`paper`) | 用途 |
 |---|---|---|---|---|
-| 表面阶梯（Surface Ladder） | `Canvas` / `Surface` / `Elevated` / `SelectedRow` | `#ffffff` / `#ffffff` / `#f4f4f5` / `#eaeaef` | `#111214` / `#17181b` / `#202226` / `#282b31` | 四级平面纵深；`AccentSoftBg` 复用 `SelectedRow` |
-| 主文字 / 辅文字 | `Text` / `TextMuted` | `#18181b` / `#6b6b73` | `#f4f4f5` / `#9a9ca6` | 90% 中性纸面阅读层级 |
-| 单色 Accent | `Accent` / `AccentHover` / `AccentText` | `#18181b` / `#27272a` / `#ffffff` | `#f4f4f5` / `#e4e4e7` / `#111214` | 唯一 Primary CTA 与焦点态 |
-| 仪器信号色 | `Success` / `Warning`（Amber）/ `Danger` | `#16794b` / `#c87010` / `#c23643` | `#65c996` / `#f0a52b` / `#f08e96` | 仅用于语义状态，不作普通高亮 |
+| 表面阶梯（Surface Ladder） | `Canvas` / `Surface` / `Elevated` / `SelectedRow` | `#f9fafc` / `#ffffff` / `#f1f4f8` / `#e5ebf3` | `#11151d` / `#171c27` / `#1f2634` / `#263042` | Luminous Porcelain / Obsidian Quartz；`AccentSoftBg` 复用 `SelectedRow` |
+| 主文字 / 辅文字 | `Text` / `TextMuted` | `#11141b` / `#636b7a` | `#f1f4f9` / `#8b95a8` | 90% 冷静净瓷与曜石阅读层级 |
+| 单色 Accent & 精密钴蓝信号 | `Accent` / `AccentHover` / `InfoText` | `#141821` / `#252b3b` / `#2563eb` | `#f1f4f9` / `#ffffff` / `#60a5fa` | 唯一 Primary CTA + 唯一精密仪器蓝（`InfoBg` `0.09`/`0.13`） |
+| 仪器信号色 | `Success` / `Warning`（Amber）/ `Danger` | `#0f8a5f` / `#b45309` / `#dc2626` | `#65c996` / `#f0a52b` / `#f08e96` | 仅用于语义状态，胶囊无框软底 |
 | 精密边线与高光 | `SpecularRim` / `SpecularRimTop` / `SpecularRimBottom` / `HairlineDivider` | `rgba(255,255,255,0.65)` / `rgba(255,255,255,0.85)` / `Border.Alpha(0.75)` / `Border.Alpha(0.55)` | `rgba(255,255,255,0.08)` / `rgba(255,253,248,0.15)` / `rgba(255,255,255,0.03)` / `rgba(255,255,255,0.08)` | 1px 阳极氧化石墨顶光渐变边线（`ApplyTopLitBorder`）与发丝分割线 |
 | 凹槽内阴影与遮罩 | `InsetShadow` / `MaskSolid` | `rgba(15,23,42,0.09)` / `rgb(0,0,0)` | `rgba(0,0,0,0.48)` / `rgb(0,0,0)` | 分段槽/键帽/空槽凹陷内影（`ApplyRecessedWell`）与边缘羽化纯色遮罩（`ApplyEdgeFadeX`/`Y`） |
 | 暗房灯箱 / 印样画廊（固定暗室标定） | `DarkroomCanvas` / `DarkroomSurface` / `DarkroomElevated` | `#0b0c0e` / `#141518` / `#1d1f24` | `#0b0c0e` / `#141518` / `#1d1f24` | Lightbox 与 Contact-Sheet 图库专用深色暗室表面（不随浅色文档漂移） |
@@ -80,11 +80,11 @@
 
 ## 3. 圆角与同心圆角几何（Concentric Border Radius）
 
-四档外半径统一取值（与 `internal/theme/theme.go` 单一来源保持一致），不做第五种：控件 `ControlRadius`(6)、面板 `PanelRadius`(12)、对话框 `DialogRadius`(14)、胶囊/圆形/细指示条 `PillRadius`(999)。同类容器全项目一致。
+四档外半径统一取值（与 `AsterUI/tokens/tokens.go` 单一来源保持一致），不做第五种：控件 `ControlRadius`(8)、面板 `PanelRadius`(14)、对话框 `DialogRadius`(18)、胶囊/圆形/细指示条 `PillRadius`(999)。同类容器全项目一致。
 
 **同心圆角公式**：嵌套内圆角必须遵循光学同心几何 `R_inner = max(2, R_outer - pad)`（当 `R_outer <= 0` 时返回 `0`），禁止内外同值、内大外小或手写魔术数字：
 - 通用计算：`theme.ConcentricRadius(outer, pad)` 或 `tok.InnerRadius(outer, pad)`；
-- 语义快捷方法：`tok.InnerControlRadius(pad)`、`tok.InnerPanelRadius(pad)`、`tok.InnerDialogRadius(pad)`（例如 `PanelRadius(12)` 内缩 `Spacing4(4)` 得 `8`，`DialogRadius(14)` 内缩 `Spacing8(8)` 得 `6`，`ControlRadius(6)` 内缩 `Spacing4(4)` 钳位至 `2`）。
+- 语义快捷方法：`tok.InnerControlRadius(pad)`、`tok.InnerPanelRadius(pad)`、`tok.InnerDialogRadius(pad)`（例如 `PanelRadius(14)` 内缩 `Spacing4(4)` 得 `10`，`DialogRadius(18)` 内缩 `Spacing8(8)` 得 `10`，`ControlRadius(8)` 内缩 `Spacing4(4)` 得 `4`）。
 
 连续圆角在性能允许时优先；性能不允许时在本文记录例外，不在代码里各写各的。
 
