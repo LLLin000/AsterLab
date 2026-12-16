@@ -12,38 +12,54 @@ import (
 
 // SemanticAdvisor bridges AsterLab's offline INT8 ONNX NL-Router encoder
 // to AsterNous's strictly non-binding aci.SemanticAdvisor interface (B3).
-// When the ONNX bundle or onnxruntime.dll is unavailable, it degrades
-// transparently to lexical/keyword ranking with zero errors and zero hidden tools.
+// When the ONNX bundle or ORT runtime is unavailable, Available() returns false
+// so the Harness cleanly falls back to ACIFull without silently substituting
+// KeywordAdvisor (explicit keyword mode remains opt-in).
 type SemanticAdvisor struct {
-	mu       sync.RWMutex
-	engine   *Engine
-	loadErr  error
-	toolVecs map[string][]float32
-	fallback aci.KeywordAdvisor
+	mu           sync.RWMutex
+	engine       *Engine
+	loadErr      error
+	toolVecs     map[string][]float32
+	fallback     aci.KeywordAdvisor
+	keywordOptIn bool
 }
 
 var _ aci.SemanticAdvisor = (*SemanticAdvisor)(nil)
 
 // OpenDefaultSemanticAdvisor discovers the default NL-Router bundle on disk
 // (respecting ASTERLAB_NL_ROUTER_DIR) and initializes an INT8 ONNX advisor.
-// Always returns a non-nil SemanticAdvisor (graceful lexical fallback if missing).
+// If the ONNX bundle or ORT library is unavailable, Available() returns false.
 func OpenDefaultSemanticAdvisor() *SemanticAdvisor {
 	eng, err := OpenDefault()
-	return newSemanticAdvisor(eng, err)
+	return newSemanticAdvisor(eng, err, false)
 }
 
 // OpenSemanticAdvisor loads the NL-Router bundle from bundleDir.
-// Always returns a non-nil SemanticAdvisor (graceful lexical fallback if missing).
+// If the ONNX bundle or ORT library is unavailable, Available() returns false.
 func OpenSemanticAdvisor(bundleDir string) *SemanticAdvisor {
 	eng, err := OpenBundle(bundleDir)
-	return newSemanticAdvisor(eng, err)
+	return newSemanticAdvisor(eng, err, false)
 }
 
-func newSemanticAdvisor(eng *Engine, err error) *SemanticAdvisor {
+// OpenKeywordSemanticAdvisor loads the NL-Router bundle if available and explicitly
+// opts in to KeywordAdvisor fallback when ONNX/ORT cannot be loaded.
+func OpenKeywordSemanticAdvisor(bundleDir string) *SemanticAdvisor {
+	var eng *Engine
+	var err error
+	if strings.TrimSpace(bundleDir) != "" {
+		eng, err = OpenBundle(bundleDir)
+	} else {
+		eng, err = OpenDefault()
+	}
+	return newSemanticAdvisor(eng, err, true)
+}
+
+func newSemanticAdvisor(eng *Engine, err error, keywordOptIn bool) *SemanticAdvisor {
 	sa := &SemanticAdvisor{
-		engine:   eng,
-		loadErr:  err,
-		toolVecs: map[string][]float32{},
+		engine:       eng,
+		loadErr:      err,
+		toolVecs:     map[string][]float32{},
+		keywordOptIn: keywordOptIn,
 	}
 	if eng != nil {
 		for _, entry := range aci.ToolCatalog() {
@@ -54,6 +70,16 @@ func newSemanticAdvisor(eng *Engine, err error) *SemanticAdvisor {
 		}
 	}
 	return sa
+}
+
+// SetKeywordFallback explicitly enables or disables KeywordAdvisor fallback when ONNX is absent.
+func (s *SemanticAdvisor) SetKeywordFallback(enabled bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.keywordOptIn = enabled
+	s.mu.Unlock()
 }
 
 func (s *SemanticAdvisor) Close() error {
@@ -68,38 +94,66 @@ func (s *SemanticAdvisor) Close() error {
 }
 
 func (s *SemanticAdvisor) ONNXLoaded() bool {
+	if s == nil {
+		return false
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.engine != nil
 }
 
 func (s *SemanticAdvisor) LoadError() error {
+	if s == nil {
+		return nil
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.loadErr
 }
 
 func (s *SemanticAdvisor) Name() string {
+	if s == nil {
+		return "nl-router-unavailable"
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.engine != nil {
 		return "nl-router-onnx:" + s.engine.Manifest().ModelVersion
 	}
-	return "nl-router-fallback-keyword"
+	if s.keywordOptIn {
+		return "nl-router-keyword"
+	}
+	return "nl-router-unavailable"
 }
 
 func (s *SemanticAdvisor) Available() bool {
-	return s != nil
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.engine != nil || s.keywordOptIn
 }
 
 func (s *SemanticAdvisor) RankTools(ctx context.Context, query string, candidates []aci.ToolRankItem, topK int) []aci.ToolRankItem {
-	lex := s.fallback.RankTools(ctx, query, candidates, 0)
+	if s == nil {
+		return nil
+	}
 	s.mu.RLock()
 	eng := s.engine
 	tVecs := s.toolVecs
+	kwOptIn := s.keywordOptIn
 	s.mu.RUnlock()
 
-	if eng == nil || strings.TrimSpace(query) == "" {
+	if eng == nil {
+		if !kwOptIn {
+			return nil
+		}
+		return s.fallback.RankTools(ctx, query, candidates, topK)
+	}
+
+	lex := s.fallback.RankTools(ctx, query, candidates, 0)
+	if strings.TrimSpace(query) == "" {
 		if topK > 0 && topK < len(lex) {
 			return lex[:topK]
 		}
@@ -145,12 +199,23 @@ func (s *SemanticAdvisor) RankTools(ctx context.Context, query string, candidate
 }
 
 func (s *SemanticAdvisor) LocateObjects(ctx context.Context, query string, activeSelection string, objects []aci.ObjectLocateHint, topK int) []aci.ObjectLocateHint {
-	lex := s.fallback.LocateObjects(ctx, query, activeSelection, objects, 0)
+	if s == nil {
+		return nil
+	}
 	s.mu.RLock()
 	eng := s.engine
+	kwOptIn := s.keywordOptIn
 	s.mu.RUnlock()
 
-	if eng == nil || strings.TrimSpace(query) == "" {
+	if eng == nil {
+		if !kwOptIn {
+			return nil
+		}
+		return s.fallback.LocateObjects(ctx, query, activeSelection, objects, topK)
+	}
+
+	lex := s.fallback.LocateObjects(ctx, query, activeSelection, objects, 0)
+	if strings.TrimSpace(query) == "" {
 		if topK > 0 && topK < len(lex) {
 			return lex[:topK]
 		}
@@ -189,5 +254,14 @@ func (s *SemanticAdvisor) LocateObjects(ctx context.Context, query string, activ
 }
 
 func (s *SemanticAdvisor) RecommendExamples(ctx context.Context, toolName string, query string, maxExamples int) []string {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	available := s.engine != nil || s.keywordOptIn
+	s.mu.RUnlock()
+	if !available {
+		return nil
+	}
 	return s.fallback.RecommendExamples(ctx, toolName, query, maxExamples)
 }

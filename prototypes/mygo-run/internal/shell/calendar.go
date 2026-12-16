@@ -675,7 +675,7 @@ func (s *Shell) renderMobileAgendaView(
 					theme.ApplyTactilePress(cell)
 					cell.Children(func() {
 						ui.Column().Style(style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-							ui.Text("周"+weekdayCNShort(day.Weekday())).Style(style.FontSize(float32(tok.TextMeta)*0.85), style.TextColor(wdCol), style.SingleLine(true))
+							ui.Text("周"+weekdayCNShort(day.Weekday())).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(wdCol), style.SingleLine(true))
 							ui.Text(fmt.Sprintf("%d", day.Day())).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(numCol), style.FontFeatures("tnum"), style.SingleLine(true))
 							dotCol := style.Transparent
 							if hasItems {
@@ -902,7 +902,8 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 	if tok.LiquidGlass {
 		gridBg = tok.Surface.Alpha(0.84)
 	}
-	gridBox := ui.Column().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Background(gridBg), style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.8)), style.Overflow(style.Clip))
+	gridBox := ui.Column().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Background(gridBg), style.Overflow(style.Clip))
+	theme.ApplyTopLitBorder(gridBox, tok, 1)
 	if !s.IsMobileLayout() {
 		gridBox.Style(style.Grow(1), style.MinHeight(0))
 	}

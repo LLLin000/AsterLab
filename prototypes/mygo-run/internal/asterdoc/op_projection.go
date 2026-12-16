@@ -36,13 +36,17 @@ func ProjectRunOperation(op RunOperationRecord) RunOperationProjection {
 	if op.SourceMode == "manual" {
 		wellN = op.ManualTargetCount
 	}
+	targetBadge := ""
+	if wellN > 0 {
+		targetBadge = fmt.Sprintf("%d 孔", wellN)
+	}
 	proj := RunOperationProjection{
-		TargetBadge:      fmt.Sprintf("%d 孔", wellN),
-		UnitLabel:        "孔",
-		TotalUnits:       wellN,
-		PlannedSummary:   "—",
-		ResolvedSummary:  "—",
-		ActualSummary:    runOpActualSummary(op),
+		TargetBadge:     targetBadge,
+		UnitLabel:       "孔",
+		TotalUnits:      wellN,
+		PlannedSummary:  "—",
+		ResolvedSummary: "—",
+		ActualSummary:   runOpActualSummary(op),
 	}
 
 	switch op.Kind {
@@ -53,7 +57,11 @@ func ProjectRunOperation(op RunOperationRecord) RunOperationProjection {
 				pw = sd.TargetWells
 			}
 			proj.TotalUnits = pw
-			proj.TargetBadge = fmt.Sprintf("%d 孔", pw)
+			if pw > 0 {
+				proj.TargetBadge = fmt.Sprintf("%d 孔", pw)
+			} else {
+				proj.TargetBadge = ""
+			}
 			proj.PlannedSummary = fmt.Sprintf("%d 孔 · %s 细胞/孔 · %s/孔 · 余量 %s%% · 总需求 %s 细胞 · 计划混悬液 %s（原悬液浓度：待实测）",
 				pw,
 				formatCompactFloat(sd.TargetCellsPerWell),
@@ -83,7 +91,11 @@ func ProjectRunOperation(op RunOperationRecord) RunOperationProjection {
 				tw = rd.TargetWells
 			}
 			proj.TotalUnits = tw
-			proj.TargetBadge = fmt.Sprintf("%d 孔", tw)
+			if tw > 0 {
+				proj.TargetBadge = fmt.Sprintf("%d 孔", tw)
+			} else {
+				proj.TargetBadge = ""
+			}
 			proj.PlannedSummary = fmt.Sprintf("1:%s · %s/孔 · %d 孔",
 				strconv.FormatFloat(rd.RatioDenom, 'f', -1, 64),
 				formatVolSmart(rd.VolumePerTargetUL),

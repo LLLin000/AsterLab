@@ -118,32 +118,103 @@ jobs:
           Expand-Archive -LiteralPath $nlZip -DestinationPath $nlDst -Force
           Remove-Item -LiteralPath $nlTmp -Recurse -Force
           python -m pip install --quiet onnxruntime
+      - name: Configure optional OAuth Client ID ldflags (Windows)
+        env:
+          ONEDRIVE_OAUTH_CLIENT_ID: ${{ secrets.ONEDRIVE_OAUTH_CLIENT_ID }}
+          GDRIVE_OAUTH_CLIENT_ID: ${{ secrets.GDRIVE_OAUTH_CLIENT_ID }}
+        run: |
+          $extra = ""
+          if ($env:ONEDRIVE_OAUTH_CLIENT_ID) { $extra += " -X 'asterlab-mygo-prototype/internal/syncengine.DefaultOneDriveClientID=$($env:ONEDRIVE_OAUTH_CLIENT_ID)'" }
+          if ($env:GDRIVE_OAUTH_CLIENT_ID) { $extra += " -X 'asterlab-mygo-prototype/internal/syncengine.DefaultGoogleDriveClientID=$($env:GDRIVE_OAUTH_CLIENT_ID)'" }
+          if (-not $extra) {
+            Write-Host "::notice::OAuth Client ID secrets not configured; skipping ldflags injection."
+            exit 0
+          }
+          $p = "scripts/mygo-build.ps1"
+          $c = Get-Content -LiteralPath $p -Raw
+          $c = $c.Replace("DefaultUploadKey=`$fbKey'", "DefaultUploadKey=`$fbKey'$extra")
+          Set-Content -LiteralPath $p -Value $c -Encoding utf8
       - name: Build & Package Windows Artifacts
         env:
           BETA_FEEDBACK_ENDPOINT: ${{ vars.BETA_FEEDBACK_ENDPOINT }}
           BETA_FEEDBACK_KEY: ${{ secrets.BETA_FEEDBACK_KEY }}
         run: ./scripts/mygo-release.ps1 -Version '${{ needs.verify.outputs.version }}' -IncludeNLModel
-      - name: Sign binaries with Azure Trusted Signing (optional)
-        if: vars.ENABLE_AZURE_SIGN == 'true'
+      - name: Sign Windows binaries (Azure Trusted Signing or Authenticode PFX, secret-gated)
         env:
+          ENABLE_AZURE_SIGN: ${{ vars.ENABLE_AZURE_SIGN }}
+          AZURE_SIGN_URI: ${{ vars.AZURE_SIGN_URI }}
+          AZURE_SIGN_PROFILE: ${{ vars.AZURE_SIGN_PROFILE }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          WINDOWS_SIGN_PFX_B64: ${{ secrets.WINDOWS_SIGN_PFX_B64 }}
+          WINDOWS_SIGN_PASSWORD: ${{ secrets.WINDOWS_SIGN_PASSWORD }}
+          WINDOWS_SIGN_TIMESTAMP_URL: ${{ vars.WINDOWS_SIGN_TIMESTAMP_URL || 'http://timestamp.digicert.com' }}
         run: |
-          dotnet tool install --global dotnet-sign
+          $ver = '${{ needs.verify.outputs.version }}'
+          $setupExe = "release/AsterLab-MyGo-$ver-win-x64-setup.exe"
+          $zipPkg = "release/AsterLab-MyGo-$ver-win-x64.zip"
           $targets = @(
             'prototypes/mygo-run/dist/mygo-run.exe',
             'prototypes/mygo-run/dist/asterlab.exe',
-            "release/AsterLab-MyGo-${{ needs.verify.outputs.version }}-win-x64-setup.exe"
+            $setupExe
           )
-          foreach ($f in $targets) {
-            dotnet sign code azure-key-vault `
-              --file $f `
-              --kvUri "${{ vars.AZURE_SIGN_URI }}" `
-              --certProfileName "${{ vars.AZURE_SIGN_PROFILE }}" `
-              --client-id "$env:AZURE_CLIENT_ID" `
-              --client-secret "$env:AZURE_CLIENT_SECRET" `
-              --tenant-id "$env:AZURE_TENANT_ID"
+          $signed = $false
+          if ($env:ENABLE_AZURE_SIGN -eq 'true' -and $env:AZURE_CLIENT_ID -and $env:AZURE_CLIENT_SECRET -and $env:AZURE_TENANT_ID -and $env:AZURE_SIGN_URI -and $env:AZURE_SIGN_PROFILE) {
+            dotnet tool install --global dotnet-sign
+            foreach ($f in $targets) {
+              dotnet sign code azure-key-vault `
+                --file $f `
+                --kvUri "$env:AZURE_SIGN_URI" `
+                --certProfileName "$env:AZURE_SIGN_PROFILE" `
+                --client-id "$env:AZURE_CLIENT_ID" `
+                --client-secret "$env:AZURE_CLIENT_SECRET" `
+                --tenant-id "$env:AZURE_TENANT_ID"
+              if ($LASTEXITCODE -ne 0) { throw "Azure Trusted Signing failed for $f" }
+            }
+            $signed = $true
+          } elseif ($env:WINDOWS_SIGN_PFX_B64 -and $env:WINDOWS_SIGN_PASSWORD) {
+            $signtool = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter "signtool.exe" -Recurse -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1 -ExpandProperty FullName
+            if (-not $signtool) { throw "signtool.exe not found on Windows runner" }
+            $pfxPath = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+            try {
+              [System.IO.File]::WriteAllBytes($pfxPath, [System.Convert]::FromBase64String($env:WINDOWS_SIGN_PFX_B64))
+              foreach ($f in $targets) {
+                & $signtool sign /fd SHA256 /f $pfxPath /p $env:WINDOWS_SIGN_PASSWORD /tr $env:WINDOWS_SIGN_TIMESTAMP_URL /td SHA256 $f
+                if ($LASTEXITCODE -ne 0) { throw "signtool failed for $f" }
+              }
+              $signed = $true
+            } finally {
+              Remove-Item -LiteralPath $pfxPath -Force -ErrorAction SilentlyContinue
+            }
+          } else {
+            Write-Host "::notice::Windows Authenticode signing secrets not configured; skipping signing."
+          }
+          if ($signed) {
+            if (Test-Path -LiteralPath $zipPkg) {
+              $rezipTmp = Join-Path $env:RUNNER_TEMP 'rezip-win'
+              if (Test-Path -LiteralPath $rezipTmp) { Remove-Item -LiteralPath $rezipTmp -Recurse -Force }
+              Expand-Archive -LiteralPath $zipPkg -DestinationPath $rezipTmp -Force
+              $innerDir = Get-ChildItem -LiteralPath $rezipTmp -Directory | Select-Object -First 1
+              if ($innerDir) {
+                Copy-Item -LiteralPath 'prototypes/mygo-run/dist/mygo-run.exe' -Destination (Join-Path $innerDir.FullName 'mygo-run.exe') -Force
+                Copy-Item -LiteralPath 'prototypes/mygo-run/dist/asterlab.exe' -Destination (Join-Path $innerDir.FullName 'asterlab.exe') -Force
+                Remove-Item -LiteralPath $zipPkg -Force
+                Compress-Archive -Path $innerDir.FullName -DestinationPath $zipPkg -CompressionLevel Optimal
+              }
+              Remove-Item -LiteralPath $rezipTmp -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            $sumsPath = 'release/SHA256SUMS.txt'
+            Remove-Item -LiteralPath $sumsPath -ErrorAction SilentlyContinue
+            foreach ($f in @($setupExe, $zipPkg, 'prototypes/mygo-run/dist/mygo-run.exe', 'prototypes/mygo-run/dist/asterlab.exe')) {
+              if (Test-Path -LiteralPath $f) {
+                $h = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash
+                $len = (Get-Item -LiteralPath $f).Length
+                $name = [System.IO.Path]::GetFileName($f)
+                "$h  $name ($len bytes)" | Out-File -FilePath $sumsPath -Append -Encoding utf8
+              }
+            }
           }
       - name: Smoke-test packaged CLI
         run: |
@@ -176,11 +247,104 @@ jobs:
         with:
           go-version-file: prototypes/mygo-run/go.mod
           cache-dependency-path: prototypes/mygo-run/go.sum
+      - name: Configure optional OAuth Client ID ldflags (macOS)
+        env:
+          ONEDRIVE_OAUTH_CLIENT_ID: ${{ secrets.ONEDRIVE_OAUTH_CLIENT_ID }}
+          GDRIVE_OAUTH_CLIENT_ID: ${{ secrets.GDRIVE_OAUTH_CLIENT_ID }}
+        run: |
+          EXTRA=""
+          if [[ -n "${ONEDRIVE_OAUTH_CLIENT_ID}" ]]; then
+            EXTRA="${EXTRA} -X 'asterlab-mygo-prototype/internal/syncengine.DefaultOneDriveClientID=${ONEDRIVE_OAUTH_CLIENT_ID}'"
+          fi
+          if [[ -n "${GDRIVE_OAUTH_CLIENT_ID}" ]]; then
+            EXTRA="${EXTRA} -X 'asterlab-mygo-prototype/internal/syncengine.DefaultGoogleDriveClientID=${GDRIVE_OAUTH_CLIENT_ID}'"
+          fi
+          if [[ -n "${EXTRA}" ]]; then
+            export EXTRA
+            python3 -c 'import os, pathlib; p=pathlib.Path("scripts/mygo-package-macos.sh"); s=p.read_text(); s=s.replace("DefaultUploadKey=${UPLOAD_KEY}\x27\"", "DefaultUploadKey=${UPLOAD_KEY}\x27" + os.environ["EXTRA"] + "\"", 1); p.write_text(s)'
+          fi
       - name: Build & Package macOS Universal (.dmg + .zip)
         env:
           BETA_FEEDBACK_ENDPOINT: ${{ vars.BETA_FEEDBACK_ENDPOINT }}
           BETA_FEEDBACK_KEY: ${{ secrets.BETA_FEEDBACK_KEY }}
         run: bash scripts/mygo-package-macos.sh "${{ needs.verify.outputs.version }}"
+      - name: Developer ID Sign & Notarize macOS Artifacts (secret-gated)
+        env:
+          APPLE_DEVELOPER_ID_CERT_B64: ${{ secrets.APPLE_DEVELOPER_ID_CERT_B64 }}
+          APPLE_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          APPLE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${APPLE_DEVELOPER_ID_CERT_B64}" ]] || [[ -z "${APPLE_DEVELOPER_ID_CERT_PASSWORD}" ]]; then
+            echo "::notice::macOS Developer ID signing secrets not configured; keeping ad-hoc signed build."
+            exit 0
+          fi
+          KEYCHAIN_PATH="${RUNNER_TEMP}/asterlab-sign.keychain-db"
+          KEYCHAIN_PASS="$(openssl rand -hex 24)"
+          CERT_P12="${RUNNER_TEMP}/devid.p12"
+          STAGE_SIGN="${RUNNER_TEMP}/macos-sign"
+          rm -rf "${STAGE_SIGN}"
+          mkdir -p "${STAGE_SIGN}"
+          trap 'rm -f "${CERT_P12}"; rm -rf "${STAGE_SIGN}"; security delete-keychain "${KEYCHAIN_PATH}" >/dev/null 2>&1 || true' EXIT
+
+          printf '%s' "${APPLE_DEVELOPER_ID_CERT_B64}" | base64 --decode > "${CERT_P12}"
+          security create-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+          security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+          security unlock-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+          security import "${CERT_P12}" -k "${KEYCHAIN_PATH}" -P "${APPLE_DEVELOPER_ID_CERT_PASSWORD}" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+          security list-keychains -d user -s "${KEYCHAIN_PATH}" login.keychain-db
+
+          IDENTITY="${APPLE_SIGNING_IDENTITY}"
+          if [[ -z "${IDENTITY}" ]]; then
+            IDENTITY="$(security find-identity -v -p codesigning "${KEYCHAIN_PATH}" | awk -F'"' '/Developer ID Application/{print $2; exit}')"
+          fi
+          if [[ -z "${IDENTITY}" ]]; then
+            echo "::error::No Developer ID Application identity found in imported certificate."
+            exit 1
+          fi
+
+          ZIP_PATH="release/AsterLab-MyGo-${VERSION}-macOS-universal.zip"
+          DMG_PATH="release/AsterLab-MyGo-${VERSION}-macOS-universal.dmg"
+          ditto -x -k "${ZIP_PATH}" "${STAGE_SIGN}"
+          APP_DIR="${STAGE_SIGN}/AsterLab.app"
+          codesign --force --options runtime --timestamp --sign "${IDENTITY}" "${APP_DIR}/Contents/MacOS/asterlab"
+          codesign --force --options runtime --timestamp --sign "${IDENTITY}" "${APP_DIR}/Contents/MacOS/mygo-run"
+          codesign --force --deep --options runtime --timestamp --sign "${IDENTITY}" "${APP_DIR}"
+          codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
+
+          DMG_ROOT="${STAGE_SIGN}/dmg-root"
+          mkdir -p "${DMG_ROOT}"
+          cp -R "${APP_DIR}" "${DMG_ROOT}/AsterLab.app"
+          ln -s /Applications "${DMG_ROOT}/Applications"
+          rm -f "${DMG_PATH}" "${ZIP_PATH}"
+          hdiutil create -volname "AsterLab ${VERSION}" -srcfolder "${DMG_ROOT}" -ov -format UDZO "${DMG_PATH}"
+          codesign --force --timestamp --sign "${IDENTITY}" "${DMG_PATH}"
+
+          if [[ -n "${APPLE_NOTARY_APPLE_ID}" ]] && [[ -n "${APPLE_NOTARY_PASSWORD}" ]] && [[ -n "${APPLE_NOTARY_TEAM_ID}" ]]; then
+            xcrun notarytool submit "${DMG_PATH}" \
+              --apple-id "${APPLE_NOTARY_APPLE_ID}" \
+              --password "${APPLE_NOTARY_PASSWORD}" \
+              --team-id "${APPLE_NOTARY_TEAM_ID}" \
+              --wait
+            xcrun stapler staple "${DMG_PATH}"
+            xcrun stapler staple "${APP_DIR}" || true
+          else
+            echo "::notice::macOS notarization credentials not configured; skipping notarytool."
+          fi
+
+          ditto -c -k --sequesterRsrc --keepParent "${APP_DIR}" "${ZIP_PATH}"
+          SUMS_FILE="release/sums-macos.txt"
+          rm -f "${SUMS_FILE}"
+          for f in "${DMG_PATH}" "${ZIP_PATH}"; do
+            h="$(shasum -a 256 "${f}" | awk '{print toupper($1)}')"
+            sz="$(stat -f%z "${f}")"
+            echo "${h}  $(basename "${f}") (${sz} bytes)" >> "${SUMS_FILE}"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: asterlab-macos-release
@@ -201,6 +365,22 @@ jobs:
         with:
           go-version-file: prototypes/mygo-run/go.mod
           cache-dependency-path: prototypes/mygo-run/go.sum
+      - name: Configure optional OAuth Client ID ldflags (Linux)
+        env:
+          ONEDRIVE_OAUTH_CLIENT_ID: ${{ secrets.ONEDRIVE_OAUTH_CLIENT_ID }}
+          GDRIVE_OAUTH_CLIENT_ID: ${{ secrets.GDRIVE_OAUTH_CLIENT_ID }}
+        run: |
+          EXTRA=""
+          if [[ -n "${ONEDRIVE_OAUTH_CLIENT_ID}" ]]; then
+            EXTRA="${EXTRA} -X 'asterlab-mygo-prototype/internal/syncengine.DefaultOneDriveClientID=${ONEDRIVE_OAUTH_CLIENT_ID}'"
+          fi
+          if [[ -n "${GDRIVE_OAUTH_CLIENT_ID}" ]]; then
+            EXTRA="${EXTRA} -X 'asterlab-mygo-prototype/internal/syncengine.DefaultGoogleDriveClientID=${GDRIVE_OAUTH_CLIENT_ID}'"
+          fi
+          if [[ -n "${EXTRA}" ]]; then
+            export EXTRA
+            python3 -c 'import os, pathlib; p=pathlib.Path("scripts/mygo-package-linux.sh"); s=p.read_text(); s=s.replace("DefaultUploadKey=${UPLOAD_KEY}\x27\"", "DefaultUploadKey=${UPLOAD_KEY}\x27" + os.environ["EXTRA"] + "\"", 1); p.write_text(s)'
+          fi
       - name: Build & Package Linux (.deb + x64/arm64 tar.gz)
         env:
           BETA_FEEDBACK_ENDPOINT: ${{ vars.BETA_FEEDBACK_ENDPOINT }}

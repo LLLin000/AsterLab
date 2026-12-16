@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -18,6 +20,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/LLLin000/AsterNous/pkg/tx"
+	nousui "github.com/LLLin000/AsterNous/ui"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 
@@ -223,6 +227,7 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 		strings.EqualFold(filepath.Clean(v.Root), filepath.Clean(vault.DefaultVaultDir())) {
 		_, _ = v.MigrateLegacyExperiments(dataDir)
 	}
+	a.stopInstrumentWatcher()
 	a.vault = v
 	a.resetDevFeedbackDirCache()
 	a.vaultIndex = vault.NewVaultIndex(v)
@@ -235,6 +240,11 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 	a.lastWorkbenchSourceFile = ""
 	a.designSelected = ""
 	a.scrollToStepID = ""
+	a.docActiveSelection = nil
+	a.sealedDocCache = nil
+	a.pendingNousInsert = nil
+	a.watchIngestPending = nil
+	a.watchIngestPendingDismissed = ""
 	a.clearDocSelectedSteps()
 	if a.tools != nil {
 		a.tools.ClearWritebackTarget()
@@ -317,6 +327,7 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 		}
 	}
 	a.syncRecentVaultsToShell()
+	a.loadAndWireWatchIngest()
 	a.lastVaultSig, a.lastPantrySig = computeVaultDiskSignatures(v.Root)
 	return nil
 }
@@ -626,6 +637,13 @@ func (a *app) previewExperimentReschedule(relPath, newDateYMD, newStartHHMM stri
 func (a *app) commitDocumentEdit(relPath, nextSource string, takeEditSnapshot bool) error {
 	if a.vault == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" {
 		return nil
+	}
+	if a.isDocumentSealed(relPath) {
+		err := errors.New("当前实验记录已电子签章锁定（记录已锁定），只读状态下不可修改")
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+		}
+		return err
 	}
 	ld, err := a.docStore.Open(relPath)
 	if err != nil {
@@ -2803,4 +2821,697 @@ func (a *app) writebackToTarget(target tools.ToolWritebackTarget, preview tools.
 		return fmt.Errorf("回写实验文档失败")
 	}
 	return a.commitDocumentEdit(docPath, res.NextSource, true)
+}
+
+func (a *app) activeDocRelPath() string {
+	if a == nil || a.shell == nil {
+		return ""
+	}
+	if tab := a.shell.ActiveTab(); tab != nil && tab.Kind == shell.TabFile && strings.TrimSpace(tab.FilePath) != "" {
+		return filepath.ToSlash(strings.TrimSpace(tab.FilePath))
+	}
+	return filepath.ToSlash(strings.TrimSpace(a.shell.CurrentDocRelPath))
+}
+
+func (a *app) setDocActiveSelection(relPath, targetID string) {
+	if a == nil {
+		return
+	}
+	norm := filepath.ToSlash(strings.TrimSpace(relPath))
+	if norm == "" {
+		return
+	}
+	if a.docActiveSelection == nil {
+		a.docActiveSelection = map[string]string{}
+	}
+	tid := strings.TrimSpace(targetID)
+	if tid == "" {
+		delete(a.docActiveSelection, norm)
+		return
+	}
+	a.docActiveSelection[norm] = tid
+}
+
+func (a *app) activeSelectionForDoc(relPath string) string {
+	if a == nil {
+		return ""
+	}
+	norm := filepath.ToSlash(strings.TrimSpace(relPath))
+	if norm == "" || a.docActiveSelection == nil {
+		return ""
+	}
+	return strings.TrimSpace(a.docActiveSelection[norm])
+}
+
+func (a *app) activeSelectionForCurrentDoc() string {
+	rel := a.activeDocRelPath()
+	if rel == "" {
+		return ""
+	}
+	return a.activeSelectionForDoc(rel)
+}
+
+func (a *app) isDocumentSealed(relPath string) bool {
+	if a == nil || a.vault == nil || strings.TrimSpace(relPath) == "" {
+		return false
+	}
+	norm := filepath.ToSlash(strings.TrimSpace(relPath))
+	if a.sealedDocCache != nil {
+		if sealed, ok := a.sealedDocCache[norm]; ok {
+			return sealed
+		}
+	}
+	res, err := a.vault.VerifyExperimentSeal(norm)
+	sealed := err == nil || (res != nil && !errors.Is(err, os.ErrNotExist))
+	if a.sealedDocCache == nil {
+		a.sealedDocCache = map[string]bool{}
+	}
+	a.sealedDocCache[norm] = sealed
+	return sealed
+}
+
+func (a *app) invalidateDocumentSealCache(relPath string) {
+	if a == nil || a.sealedDocCache == nil {
+		return
+	}
+	norm := filepath.ToSlash(strings.TrimSpace(relPath))
+	delete(a.sealedDocCache, norm)
+}
+
+func (a *app) sealActiveDocument(relPath string) (*vault.ExperimentSealRecord, error) {
+	if a == nil || a.vault == nil {
+		return nil, errors.New("本地实验库尚未初始化")
+	}
+	norm := filepath.ToSlash(strings.TrimSpace(relPath))
+	if norm == "" {
+		return nil, errors.New("请先打开一份 .asterml 实验文档")
+	}
+	if a.docStore != nil {
+		if ld, err := a.docStore.Open(norm); err == nil && ld != nil {
+			_ = ld.Flush()
+		}
+	}
+	rec, err := a.vault.SealExperiment(norm, vault.SealOptions{
+		SealedBy: "AsterLab Researcher",
+		Meaning:  "approval",
+	})
+	if err != nil {
+		return nil, err
+	}
+	a.invalidateDocumentSealCache(norm)
+	if a.shell != nil {
+		var exitSourceFromPane func(n *shell.PaneNode)
+		exitSourceFromPane = func(n *shell.PaneNode) {
+			if n == nil {
+				return
+			}
+			for ti := range n.Tabs {
+				if filepath.ToSlash(n.Tabs[ti].FilePath) == norm && n.Tabs[ti].Mode == shell.ModeSource {
+					n.Tabs[ti].Mode = shell.ModeEdit
+				}
+			}
+			exitSourceFromPane(n.First)
+			exitSourceFromPane(n.Second)
+		}
+		exitSourceFromPane(a.shell.RootPane)
+		for ti := range a.shell.Tabs {
+			if filepath.ToSlash(a.shell.Tabs[ti].FilePath) == norm && a.shell.Tabs[ti].Mode == shell.ModeSource {
+				a.shell.Tabs[ti].Mode = shell.ModeEdit
+			}
+		}
+		a.shell.PushToast(kit.Toast{
+			Tone:    kit.ToastSuccess,
+			Message: fmt.Sprintf("记录已锁定并电子签章 (%s)", rec.Payload.KeyID),
+		})
+	}
+	a.invalidateUI()
+	return rec, nil
+}
+
+func (a *app) verifyActiveDocumentSeal(relPath string) (*vault.SealVerificationResult, error) {
+	if a == nil || a.vault == nil {
+		return nil, errors.New("本地实验库尚未初始化")
+	}
+	norm := filepath.ToSlash(strings.TrimSpace(relPath))
+	if norm == "" {
+		return nil, errors.New("请先打开一份 .asterml 实验文档")
+	}
+	res, err := a.vault.VerifyExperimentSeal(norm)
+	a.invalidateDocumentSealCache(norm)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return res, errors.New("该实验尚未签章锁定")
+		}
+		if a.shell != nil && res != nil && !res.Valid {
+			a.shell.PushToast(kit.Toast{
+				Tone:    kit.ToastDanger,
+				Message: "签章校验异常：" + res.Reason,
+			})
+		}
+		return res, err
+	}
+	if res != nil && res.Valid && res.Record != nil && a.shell != nil {
+		a.shell.PushToast(kit.Toast{
+			Tone:    kit.ToastSuccess,
+			Message: fmt.Sprintf("签章完整有效 · 签署人 %s (%s)", res.Record.Payload.SealedBy, res.Record.Payload.KeyID),
+		})
+	}
+	return res, nil
+}
+
+func (a *app) sealActiveDocumentAction() error {
+	rel := a.activeDocRelPath()
+	_, err := a.sealActiveDocument(rel)
+	return err
+}
+
+func (a *app) verifyActiveDocumentSealAction() error {
+	rel := a.activeDocRelPath()
+	_, err := a.verifyActiveDocumentSeal(rel)
+	return err
+}
+
+func (a *app) runPaletteActionErrorToast(label string, err error) {
+	if err == nil || a == nil || a.shell == nil {
+		return
+	}
+	a.shell.PushToast(kit.Toast{
+		Tone:    kit.ToastWarning,
+		Message: label + "：" + err.Error(),
+	})
+}
+
+type pendingNousInsertState struct {
+	Open        bool
+	RelPath     string
+	AsterML     string
+	NextSource  string
+	DiffPreview string
+}
+
+func (a *app) isPathInModeLabOrLocked(relPath string) (modeLab bool, sealed bool) {
+	norm := filepath.ToSlash(strings.TrimSpace(relPath))
+	if norm == "" {
+		return false, false
+	}
+	if a.shell != nil {
+		if tab := a.shell.ActiveTab(); tab != nil && tab.Kind == shell.TabFile && filepath.ToSlash(tab.FilePath) == norm {
+			if tab.Mode == shell.ModeLab {
+				modeLab = true
+			}
+		}
+		if a.isFileOpenInLabMode(norm) {
+			modeLab = true
+		}
+	}
+	sealed = a.isDocumentSealed(norm)
+	return modeLab, sealed
+}
+
+func (a *app) nousAlwaysAskEdit() bool {
+	if a == nil || a.vault == nil || strings.TrimSpace(a.vault.Root) == "" {
+		return nousui.DefaultSettings().AlwaysAskEdit
+	}
+	st, err := nousui.LoadSettingsFile(a.vault.Root)
+	if err != nil {
+		return nousui.DefaultSettings().AlwaysAskEdit
+	}
+	return st.AlwaysAskEdit
+}
+
+func appendAsterMLBlockToSource(existing, block string) string {
+	trimmed := strings.TrimSpace(block)
+	if trimmed == "" {
+		return existing
+	}
+	base := strings.TrimRight(existing, "\r\n")
+	if base == "" {
+		return trimmed + "\n"
+	}
+	return base + "\n\n" + trimmed + "\n"
+}
+
+func (a *app) commitNousInsertSource(rel, next string) error {
+	if a == nil || a.docStore == nil || strings.TrimSpace(rel) == "" {
+		return fmt.Errorf("请先打开一个实验文档再插入内容")
+	}
+	modeLab, sealed := a.isPathInModeLabOrLocked(rel)
+	if sealed {
+		return errors.New("当前实验记录已电子签章锁定（记录已锁定），只读状态下禁止 AI 插入")
+	}
+	if modeLab {
+		return fmt.Errorf("%w: 实验模式下禁止直接插入结构化 AsterML", tx.ErrModeLabShield)
+	}
+	ld, err := a.docStore.Open(rel)
+	if err != nil {
+		return err
+	}
+	_, _ = ld.ReloadIfExternalChanged()
+	if _, pErr := asterdoc.Parse(next); pErr != nil {
+		return fmt.Errorf("AsterML 语法校验未通过：%w", pErr)
+	}
+	if a.vault != nil {
+		_ = a.vault.RecordSnapshot(rel, ld.Source, false)
+	}
+	if err := ld.ApplyEdit(next); err != nil {
+		a.syncErr = fmt.Sprintf("插入 AsterML 失败：%v", err)
+		return err
+	}
+	if err := ld.Flush(); err != nil {
+		return err
+	}
+	if a.vault != nil {
+		ld.NotifySaved(a.vault, false)
+	}
+	if a.vaultIndex != nil {
+		a.vaultIndex.UpsertSource(rel, ld.Source)
+	}
+	a.lastCompanionKey = ""
+	a.refreshVaultTreeAndCalendar()
+	a.syncActiveDocCompanionState(rel, ld.Source, ld.Parsed)
+	if a.shell != nil {
+		a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "已插入到文档（可 Ctrl+Z 撤销）"})
+		a.shell.Invalidate()
+	}
+	return nil
+}
+
+func (a *app) insertNousAsterML(asterml string) error {
+	if a == nil || a.shell == nil || a.docStore == nil {
+		return fmt.Errorf("请先打开一个实验文档再插入内容")
+	}
+	rel := a.activeDocRelPath()
+	if rel == "" {
+		return fmt.Errorf("请先打开一个实验文档再插入内容")
+	}
+	block := strings.TrimSpace(asterml)
+	if block == "" {
+		return nil
+	}
+	modeLab, sealed := a.isPathInModeLabOrLocked(rel)
+	if sealed {
+		return errors.New("当前实验记录已电子签章锁定（记录已锁定），只读状态下禁止 AI 插入")
+	}
+	if modeLab {
+		return fmt.Errorf("%w: 实验模式下禁止直接插入结构化 AsterML", tx.ErrModeLabShield)
+	}
+	ld, err := a.docStore.Open(rel)
+	if err != nil {
+		return err
+	}
+	_, _ = ld.ReloadIfExternalChanged()
+	next := appendAsterMLBlockToSource(ld.Source, block)
+	if _, pErr := asterdoc.Parse(next); pErr != nil {
+		return fmt.Errorf("AsterML 语法校验未通过：%w", pErr)
+	}
+	diffPreview := tx.UnifiedDiff(ld.Source, next, rel)
+	if a.nousAlwaysAskEdit() {
+		if a.nousApproveInsertFn != nil {
+			if !a.nousApproveInsertFn(diffPreview) {
+				return fmt.Errorf("%w: 用户取消了 AI 文档写入", tx.ErrDeclined)
+			}
+			return a.commitNousInsertSource(rel, next)
+		}
+		a.pendingNousInsert = &pendingNousInsertState{
+			Open:        true,
+			RelPath:     rel,
+			AsterML:     block,
+			NextSource:  next,
+			DiffPreview: diffPreview,
+		}
+		a.shell.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已生成写入预览，请在确认弹窗中批准"})
+		a.invalidateUI()
+		return nil
+	}
+	return a.commitNousInsertSource(rel, next)
+}
+
+func (a *app) confirmPendingNousInsert() error {
+	if a == nil || a.pendingNousInsert == nil {
+		return nil
+	}
+	req := a.pendingNousInsert
+	a.pendingNousInsert = nil
+	ld, err := a.docStore.Open(req.RelPath)
+	if err != nil {
+		a.invalidateUI()
+		return err
+	}
+	_, _ = ld.ReloadIfExternalChanged()
+	next := appendAsterMLBlockToSource(ld.Source, req.AsterML)
+	err = a.commitNousInsertSource(req.RelPath, next)
+	if err != nil && a.shell != nil {
+		a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+	}
+	a.invalidateUI()
+	return err
+}
+
+func (a *app) cancelPendingNousInsert() {
+	if a == nil {
+		return
+	}
+	if a.pendingNousInsert != nil {
+		a.pendingNousInsert = nil
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已取消 AI 文档写入"})
+		}
+		a.invalidateUI()
+	}
+}
+
+func (a *app) handleNousCommitted(newSource string) {
+	if a == nil || a.shell == nil || a.docStore == nil {
+		return
+	}
+	rel := a.activeDocRelPath()
+	if rel == "" {
+		return
+	}
+	modeLab, sealed := a.isPathInModeLabOrLocked(rel)
+	if sealed || modeLab {
+		return
+	}
+	ld, err := a.docStore.Open(rel)
+	if err != nil {
+		return
+	}
+	reloaded, _ := ld.ReloadIfExternalChanged()
+	if !reloaded && ld.Source != newSource {
+		if a.vault != nil {
+			_ = a.vault.RecordSnapshot(rel, ld.Source, false)
+		}
+		if err := ld.ApplyEdit(newSource); err != nil {
+			a.syncErr = fmt.Sprintf("AI 编辑同步失败：%v", err)
+			return
+		}
+		_ = ld.Flush()
+	}
+	if a.vault != nil {
+		ld.NotifySaved(a.vault, false)
+	}
+	if a.vaultIndex != nil {
+		a.vaultIndex.UpsertSource(rel, ld.Source)
+	}
+	a.lastCompanionKey = ""
+	a.refreshVaultTreeAndCalendar()
+	a.syncActiveDocCompanionState(rel, ld.Source, ld.Parsed)
+	a.invalidateUI()
+}
+
+func (a *app) renderNousInsertApprovalDialog() {
+	if a == nil || a.pendingNousInsert == nil {
+		return
+	}
+	req := a.pendingNousInsert
+	if !req.Open {
+		a.cancelPendingNousInsert()
+		return
+	}
+	c := ui.Current()
+	tok := theme.GetTokens(c.Theme())
+	openSig := a.pool().Bool("nous-insert-approve-open", &req.Open)
+	ui.Box().Key("nous-insert-approve-dlg").Children(func() {
+		components.Dialog(openSig, func(panel ui.Element) {
+			panel.Label("确认写入 AI 生成内容").Style(style.Width(float32(tok.Spacing48)*11), style.Gap(float32(tok.Spacing12)))
+			panel.Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+					kit.IconBox(tok, lucide.ShieldCheck(), tok.Accent)
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Text("确认将 AI 生成的实验内容写入文档？").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+						ui.Text("目标记录："+filepath.Base(req.RelPath)+"（写入后可随时 Ctrl+Z 撤销）").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					})
+				})
+				previewBox := ui.ScrollView().Style(
+					style.Width(style.Fill),
+					style.MaxHeight(float32(tok.Spacing48)*5),
+					style.Padding(float32(tok.Spacing12)),
+					style.Radius(tok.InnerPanelRadius(tok.Spacing8)),
+					style.Background(tok.CodeBg),
+					style.BorderWidth(1),
+					style.BorderColor(tok.BorderSubtle),
+				)
+				previewBox.Children(func() {
+					preview := strings.TrimSpace(req.DiffPreview)
+					if preview == "" {
+						preview = req.AsterML
+					}
+					ui.Text(preview).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
+				})
+				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
+					components.Button("取消", components.ButtonGhost).OnClick(func() {
+						req.Open = false
+						openSig.Set(false)
+						a.cancelPendingNousInsert()
+					})
+					components.Button("确认写入", components.ButtonPrimary).OnClick(func() {
+						req.Open = false
+						openSig.Set(false)
+						_ = a.confirmPendingNousInsert()
+					})
+				})
+			})
+		})
+	})
+}
+
+type watchIngestPersistedConfig struct {
+	Enabled bool   `json:"enabled"`
+	Dir     string `json:"dir"`
+}
+
+func (a *app) watchIngestConfigPath() string {
+	if a == nil || a.vault == nil || strings.TrimSpace(a.vault.Root) == "" {
+		return ""
+	}
+	return filepath.Join(a.vault.Root, ".asterlab", "watch_ingest_config.json")
+}
+
+func (a *app) loadWatchIngestConfig() watchIngestPersistedConfig {
+	p := a.watchIngestConfigPath()
+	if p == "" {
+		return watchIngestPersistedConfig{}
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return watchIngestPersistedConfig{}
+	}
+	var cfg watchIngestPersistedConfig
+	if json.Unmarshal(raw, &cfg) != nil {
+		return watchIngestPersistedConfig{}
+	}
+	return cfg
+}
+
+func (a *app) saveWatchIngestConfig(enabled bool, dir string) {
+	p := a.watchIngestConfigPath()
+	if p == "" {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(p), 0o755)
+	cfg := watchIngestPersistedConfig{
+		Enabled: enabled,
+		Dir:     strings.TrimSpace(dir),
+	}
+	if raw, err := json.MarshalIndent(cfg, "", "  "); err == nil {
+		_ = asterdoc.WriteFileAtomic(p, raw)
+	}
+}
+
+func (a *app) stopInstrumentWatcher() {
+	if a == nil || a.instrumentWatcher == nil {
+		return
+	}
+	a.instrumentWatcher.Stop()
+	a.instrumentWatcher = nil
+}
+
+func (a *app) buildInstrumentWatcherForDir(dir string) (*vault.InstrumentWatcher, error) {
+	if a == nil || a.vault == nil {
+		return nil, errors.New("本地实验库未初始化")
+	}
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return nil, errors.New("请先设置仪器导出监听目录")
+	}
+	return vault.NewInstrumentWatcher(a.vault, vault.WatchIngestConfig{
+		WatchDirs:    []string{dir},
+		Extensions:   []string{".csv", ".tsv", ".xlsx"},
+		PollInterval: 1500 * time.Millisecond,
+		OnIngest: func(file vault.IngestedInstrumentFile) {
+			a.handleInstrumentFileIngested(file)
+		},
+		OnError: func(path string, err error) {
+			if a.shell != nil && a.windowReady {
+				mygo.RunOnMain(func() {
+					a.shell.WatchIngestStatus = fmt.Sprintf("读取失败 (%s)：%v", filepath.Base(path), err)
+					a.invalidateUI()
+				})
+			}
+		},
+	})
+}
+
+func (a *app) handleInstrumentFileIngested(file vault.IngestedInstrumentFile) {
+	apply := func() {
+		if a.shell != nil {
+			a.shell.WatchIngestStatus = fmt.Sprintf("最近归档：%s -> %s", file.FileName, file.AssetPath)
+		}
+		if a.watchIngestPendingDismissed != "" && a.watchIngestPendingDismissed == file.SHA256 {
+			a.invalidateUI()
+			return
+		}
+		fc := file
+		a.watchIngestPending = &fc
+		a.watchIngestPendingDismissed = ""
+		a.refreshVaultTreeAndCalendar()
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{
+				Tone:      kit.ToastInfo,
+				Message:   fmt.Sprintf("发现新酶标仪数据：%s", file.FileName),
+				UndoLabel: "一键导入绑定孔板",
+				Duration:  8 * time.Second,
+				OnUndo: func() {
+					a.openWatchIngestIntoPlate(fc)
+				},
+			})
+		}
+		a.invalidateUI()
+	}
+	if a.windowReady {
+		mygo.RunOnMain(apply)
+		return
+	}
+	apply()
+}
+
+func (a *app) restartInstrumentWatcher(enabled bool, dir string) {
+	a.stopInstrumentWatcher()
+	dir = strings.TrimSpace(dir)
+	if !enabled || dir == "" {
+		if a.shell != nil {
+			a.shell.WatchIngestStatus = ""
+		}
+		return
+	}
+	if testing.Testing() {
+		if a.shell != nil {
+			a.shell.WatchIngestStatus = "已配置监听目录：" + dir
+		}
+		return
+	}
+	w, err := a.buildInstrumentWatcherForDir(dir)
+	if err != nil {
+		if a.shell != nil {
+			a.shell.WatchIngestStatus = "监听初始化失败：" + err.Error()
+		}
+		return
+	}
+	a.instrumentWatcher = w
+	_ = w.Start(context.Background())
+	if a.shell != nil {
+		a.shell.WatchIngestStatus = "正在监听：" + dir
+	}
+}
+
+func (a *app) scanWatchDirNow() ([]vault.IngestedInstrumentFile, error) {
+	if a == nil || a.shell == nil {
+		return nil, errors.New("应用尚未就绪")
+	}
+	dir := strings.TrimSpace(a.shell.WatchIngestDir)
+	w := a.instrumentWatcher
+	if w == nil {
+		var err error
+		w, err = a.buildInstrumentWatcherForDir(dir)
+		if err != nil {
+			a.shell.WatchIngestStatus = err.Error()
+			return nil, err
+		}
+	}
+	files, err := w.ScanOnce(context.Background())
+	if err != nil {
+		a.shell.WatchIngestStatus = "扫描失败：" + err.Error()
+		return nil, err
+	}
+	if len(files) == 0 {
+		a.shell.WatchIngestStatus = fmt.Sprintf("已扫描 %s，未发现新文件", filepath.Base(dir))
+	} else {
+		a.shell.WatchIngestStatus = fmt.Sprintf("已扫描并归档 %d 个新文件", len(files))
+	}
+	a.invalidateUI()
+	return files, nil
+}
+
+func (a *app) loadAndWireWatchIngest() {
+	if a == nil || a.shell == nil {
+		return
+	}
+	cfg := a.loadWatchIngestConfig()
+	a.shell.WatchIngestEnabled = cfg.Enabled
+	a.shell.WatchIngestDir = cfg.Dir
+	a.shell.OnPickWatchDir = func() string {
+		startDir := strings.TrimSpace(a.shell.WatchIngestDir)
+		if startDir == "" && a.vault != nil {
+			startDir = a.vault.Root
+		}
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:      mygo.FocusedWindow(),
+			Title:       "选择仪器导出监听目录",
+			DefaultPath: startDir,
+			Directory:   true,
+		})
+		if err != nil || len(paths) == 0 {
+			return ""
+		}
+		return paths[0]
+	}
+	a.shell.OnSaveWatchIngest = func(enabled bool, dir string) {
+		a.saveWatchIngestConfig(enabled, dir)
+		a.restartInstrumentWatcher(enabled, dir)
+	}
+	a.shell.OnScanWatchDirNow = func() {
+		_, _ = a.scanWatchDirNow()
+	}
+	a.restartInstrumentWatcher(cfg.Enabled, cfg.Dir)
+}
+
+func (a *app) openWatchIngestIntoPlate(file vault.IngestedInstrumentFile) {
+	if a == nil {
+		return
+	}
+	rel := a.activeDocRelPath()
+	if rel == "" {
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "请先打开一个实验文档，再绑定导入酶标仪数据"})
+		}
+		return
+	}
+	var raw []byte
+	if a.vault != nil && strings.TrimSpace(file.AssetPath) != "" {
+		raw, _ = os.ReadFile(a.vault.AbsPath(file.AssetPath))
+	}
+	if len(raw) == 0 && strings.TrimSpace(file.SourcePath) != "" {
+		raw, _ = os.ReadFile(file.SourcePath)
+	}
+	if len(raw) == 0 {
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "未能读取归档仪器文件内容：" + file.FileName})
+		}
+		return
+	}
+	draft, err := a.preparePlateImportDraft(rel, raw, file.FileName, "", a.isPathInLabMode(rel))
+	if err != nil {
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "解析酶标仪数据失败：" + err.Error()})
+		}
+		return
+	}
+	if strings.TrimSpace(file.AssetPath) != "" {
+		draft.ArchivedAssetRel = file.AssetPath
+	}
+	draft.Open = true
+	a.setPlateImportDraft(draft)
+	a.watchIngestPending = nil
+	a.watchIngestPendingDismissed = file.SHA256
+	a.invalidateUI()
 }

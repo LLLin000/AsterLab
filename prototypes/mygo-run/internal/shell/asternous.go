@@ -5,10 +5,12 @@ import (
 	"os"
 	"path/filepath"
 
+	"asterlab-mygo-prototype/internal/nlengine"
 	"asterlab-mygo-prototype/internal/nousadapter"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 
+	asternous "github.com/LLLin000/AsterNous"
 	nousui "github.com/LLLin000/AsterNous/ui"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
@@ -65,6 +67,12 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 			s.Invalidate()
 		},
 		OnInsertAsterML: s.OnNousInsertAsterML,
+		ActiveSelection: func() string {
+			if s.NousActiveSelection != nil {
+				return s.NousActiveSelection()
+			}
+			return ""
+		},
 		CalendarEvents: func() []nousadapter.CalendarEntry {
 			out := make([]nousadapter.CalendarEntry, 0, len(s.CalendarEvents))
 			for _, ev := range s.CalendarEvents {
@@ -206,7 +214,18 @@ func (s *Shell) ensureNous() *nousadapter.LiveController {
 			}
 			fn()
 		}
-		s.nousCtrl = nousadapter.NewLiveControllerWithPost(s.nousDocProvider(), s.nousStore, postFn)
+		if s.nousAdvisor == nil {
+			s.nousAdvisor = nlengine.OpenDefaultSemanticAdvisor()
+		}
+		s.nousCtrl = nousadapter.NewLiveControllerWithOptions(
+			s.nousDocProvider(),
+			s.nousStore,
+			postFn,
+			nousadapter.LiveControllerOptions{
+				ACIMode: asternous.ACINLRouter,
+				Advisor: s.nousAdvisor,
+			},
+		)
 	}
 	return s.nousCtrl
 }
@@ -231,7 +250,7 @@ func (s *Shell) nousSaveSettings(ctrl *nousadapter.LiveController) func(nousui.S
 			s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
 			return
 		}
-		s.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "AsterNous settings saved"})
+		s.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "AsterNous 助手配置已保存"})
 	}
 }
 
@@ -277,7 +296,7 @@ func (s *Shell) renderDockedAsterNous() {
 		).Children(func() {
 			title := "AsterNous"
 			if inSettings.Get() {
-				title = "Assistant Settings"
+				title = "科研助手设置"
 			}
 			ui.Text(title).Style(
 				style.FontSize(float32(tok.TextMeta)),
@@ -285,16 +304,17 @@ func (s *Shell) renderDockedAsterNous() {
 				style.TextColor(tok.TextMuted),
 			)
 			icon := lucide.Settings()
-			label := "Assistant Settings"
+			label := "科研助手设置"
 			if inSettings.Get() {
 				icon = lucide.MessageSquare()
-				label = "Back to Chat"
+				label = "返回对话"
 			}
-			components.IconButton(icon, label, components.ButtonGhost).OnClick(func() {
+			btn := components.IconButton(icon, label, components.ButtonGhost).OnClick(func() {
 				inSettings.Set(!inSettings.Peek())
 			})
+			theme.ApplyTactilePress(btn)
 		})
-		components.HairlineDivider()
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 		ui.Box().Style(
 			style.Width(style.Fill),
 			style.Grow(1),
@@ -312,6 +332,12 @@ func (s *Shell) renderDockedAsterNous() {
 func (s *Shell) renderFloatingAsterNous() {
 	if s.RightOpen && s.RightTab == 3 {
 		return
+	}
+	if c := ui.Current(); c != nil && !s.ensureNousOpen().Get() {
+		sz := c.Size().Peek()
+		if (sz.Width > 0 && sz.Width < 1100) || (sz.Height > 0 && sz.Height < 680) {
+			return
+		}
 	}
 	ctrl := s.ensureNous()
 	docLabel := ""

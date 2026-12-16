@@ -647,7 +647,7 @@ func (v *View) renderUnifiedGroupTable(
 							style.Radius(float32(tok.ControlRadius)),
 							style.Align(style.Center),
 							style.Gap(float32(tok.Spacing8)),
-							style.Hover(style.Background(tok.Text.Alpha(0.03))),
+							style.Hover(style.Background(tok.SelectedRow)),
 						}
 						if touchMode {
 							rowAttrs = append(rowAttrs, style.MinHeight(float32(tok.Spacing32)+float32(tok.Spacing8)))
@@ -741,7 +741,7 @@ func (v *View) renderUnifiedGroupTable(
 							style.Radius(float32(tok.ControlRadius)),
 							style.Align(style.Center),
 							style.Gap(float32(tok.Spacing8)),
-							style.Hover(style.Background(tok.Text.Alpha(0.03))),
+							style.Hover(style.Background(tok.SelectedRow)),
 						}
 						if touchMode {
 							rowAttrs = append(rowAttrs, style.MinHeight(float32(tok.Spacing32)+float32(tok.Spacing8)))
@@ -777,7 +777,7 @@ func (v *View) renderUnifiedGroupTable(
 											})
 										} else {
 											ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-												if indStr != "" || touchMode {
+												if indStr != "" {
 													ui.Text("n=").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 												}
 												renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing24)+float32(tok.Spacing4), rowHover)
@@ -841,7 +841,7 @@ func (v *View) renderUnifiedGroupTable(
 							style.Radius(float32(tok.ControlRadius)),
 							style.Align(style.Center),
 							style.Gap(float32(tok.Spacing8)),
-							style.Hover(style.Background(tok.Text.Alpha(0.03))),
+							style.Hover(style.Background(tok.SelectedRow)),
 						}
 						if touchMode {
 							rowAttrs = append(rowAttrs, style.MinHeight(float32(tok.Spacing32)+float32(tok.Spacing8)))
@@ -898,15 +898,30 @@ func (v *View) renderUnifiedGroupTable(
 				}
 			} else {
 				// Legacy condition-only group_table (auto-hides empty 复孔 column)
+				nColW := float32(tok.Spacing48) * 0.95
+				repColW := float32(tok.Spacing48) * 1.05
+				dotsColW := float32(tok.Spacing48) * 1.6
+				showTechRepCol := hasTechRep || editable
+				hasAnyDots := false
+				for idx, rm := range rows {
+					_, _, _, _, _, _, rIndN, rTechR := rowMeta(idx, rm)
+					if rIndN > 0 && rTechR > 0 {
+						hasAnyDots = true
+						break
+					}
+				}
 				if !compact {
 					ui.Row().Style(style.Width(style.Fill), style.Padding(0, float32(tok.Spacing4), float32(tok.Spacing4)*0.5, float32(tok.Spacing4)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						ui.Box().Style(style.Width(float32(tok.Spacing8)), style.NoShrink(true))
 						ui.Text("组别").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Grow(2), style.MinWidth(float32(tok.Spacing48)*1.6))
 						ui.Text("角色").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Width(float32(tok.Spacing48)*1.8), style.NoShrink(true))
 						ui.Text("处理条件").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Grow(2), style.MinWidth(float32(tok.Spacing48)*1.6))
-						ui.Text("n").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Width(float32(tok.Spacing48)*0.95), style.NoShrink(true))
-						if hasTechRep {
-							ui.Text("复孔").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Width(float32(tok.Spacing48)*1.05), style.NoShrink(true))
+						ui.Text("n").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Width(nColW), style.NoShrink(true))
+						if showTechRepCol {
+							ui.Text("复孔").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Width(repColW), style.NoShrink(true))
+						}
+						if hasAnyDots {
+							ui.Text("排布").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Width(dotsColW), style.NoShrink(true))
 						}
 						if editable {
 							ui.Box().Style(style.Width(float32(tok.Spacing24)), style.NoShrink(true))
@@ -924,7 +939,7 @@ func (v *View) renderUnifiedGroupTable(
 						style.Radius(float32(tok.ControlRadius)),
 						style.Align(style.Center),
 						style.Gap(float32(tok.Spacing8)),
-						style.Hover(style.Background(tok.Text.Alpha(0.03))),
+						style.Hover(style.Background(tok.SelectedRow)),
 					}
 					if touchMode {
 						rowAttrs = append(rowAttrs, style.MinHeight(float32(tok.Spacing32)+float32(tok.Spacing8)))
@@ -967,7 +982,7 @@ func (v *View) renderUnifiedGroupTable(
 											})
 										} else {
 											ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-												if indStr != "" || touchMode {
+												if indStr != "" {
 													ui.Text("n=").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 												}
 												renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing24)+float32(tok.Spacing4), rowHover)
@@ -996,15 +1011,37 @@ func (v *View) renderUnifiedGroupTable(
 								renderCondField(idx, gid, cond, rowHover)
 							})
 							if strings.EqualFold(role, "blank") {
-								ui.Text(fmt.Sprintf("%d 个空白孔", v.blankWellCountForGroup(gid, role, indN, techR))).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true))
+								blankCnt := v.blankWellCountForGroup(gid, role, indN, techR)
+								if showTechRepCol {
+									ui.Box().Style(style.Width(nColW), style.NoShrink(true)).Children(func() {
+										ui.Text("—").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+									})
+									if editable {
+										renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", repColW, rowHover)
+									} else {
+										ui.Box().Style(style.Width(repColW), style.NoShrink(true)).Children(func() {
+											ui.Text(fmt.Sprintf("%d 孔", blankCnt)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+										})
+									}
+								} else {
+									ui.Box().Style(style.Width(nColW), style.NoShrink(true)).Children(func() {
+										ui.Text(fmt.Sprintf("%d 孔", blankCnt)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+									})
+								}
 							} else {
-								renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing48)*0.95, rowHover)
+								renderIntField(idx, gid, "n", "independent_n", indStr, "n", nColW, rowHover)
+								if showTechRepCol {
+									renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", repColW, rowHover)
+								}
 							}
-							if hasTechRep || editable {
-								renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing48)*1.05, rowHover)
-							}
-							if indN > 0 && techR > 0 {
-								vizui.RenderPairedReplicateDots(tok.Tokens, int(indN), int(techR), dotColor)
+							if hasAnyDots {
+								ui.Row().Style(style.Width(dotsColW), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+									if strings.EqualFold(role, "blank") {
+										ui.Text(fmt.Sprintf("%d 个空白孔", v.blankWellCountForGroup(gid, role, indN, techR))).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+									} else if indN > 0 && techR > 0 {
+										vizui.RenderPairedReplicateDots(tok.Tokens, int(indN), int(techR), dotColor)
+									}
+								})
 							}
 						}
 						renderDeleteBtn(idx, gid, rowHover)
@@ -1836,7 +1873,7 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 			v.renderDataTableStateFilterPills(tok, moduleID)
 
 			// Column headers (whisper hairline band + Popover for column config)
-			ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Text.Alpha(0.03)), style.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.Gap(float32(tok.Spacing8))).Children(func() {
 				for cIdx, cm := range cols {
 					cIdx, cm := cIdx, cm
 					ckey := textValue(cm, "key")
@@ -1997,7 +2034,7 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 					style.Radius(float32(tok.ControlRadius)),
 					style.Align(style.Center),
 					style.Gap(float32(tok.Spacing8)),
-					style.Hover(style.Background(tok.Text.Alpha(0.025))),
+					style.Hover(style.Background(tok.SelectedRow)),
 					theme.AccordionTransition(),
 				}
 				if isMobileAsterdocViewport(v) {
@@ -2041,7 +2078,7 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 												style.Justify(style.Start),
 												style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)),
 												style.Radius(float32(tok.ControlRadius)),
-												style.Hover(style.Background(tok.Text.Alpha(0.04))),
+												style.Hover(style.Background(tok.SelectedRow)),
 											).Label("编辑数值 " + *buf)
 											sciBtn.Children(func() {
 												renderSciNumber(tok, numVal, "", float32(tok.TextData), tok.Text, false)

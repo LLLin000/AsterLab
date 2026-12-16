@@ -148,6 +148,10 @@ func (v *View) renderAllocationMatrix(tok theme.Tokens, data map[string]any, edi
 }
 
 func (v *View) syncSlideRackFromAllocation(allocID string, model coreasterdoc.AllocationMatrixModel) {
+	v.syncSlideRackToPlate(allocID, model, "")
+}
+
+func (v *View) syncSlideRackToPlate(allocID string, model coreasterdoc.AllocationMatrixModel, targetPlateID string) {
 	if v == nil || v.Doc == nil {
 		return
 	}
@@ -157,10 +161,14 @@ func (v *View) syncSlideRackFromAllocation(allocID string, model coreasterdoc.Al
 	var existing *Plate
 	for _, m := range flat {
 		if m.Kind == "plate" && m.Plate != nil && coreasterdoc.IsSlideRackPlate(localPlateToCorePlate(m.Plate)) {
+			if targetPlateID != "" && m.Plate.ID == targetPlateID {
+				existing = m.Plate
+				break
+			}
 			if existing == nil {
 				existing = m.Plate
 			}
-			if m.Plate.Layers != nil && m.Plate.Layers["allocation_ref"]["1"] == allocID {
+			if targetPlateID == "" && m.Plate.Layers != nil && m.Plate.Layers["allocation_ref"]["1"] == allocID {
 				existing = m.Plate
 				break
 			}
@@ -251,6 +259,36 @@ func (v *View) renderSlideRack(p *Plate) {
 		cached.sig = fmt.Sprintf("t=%s|p=%d|r=%d|vol=%.2f|%v|%v", st.Model.Title, len(st.Model.Panels), len(st.Model.Regions), st.Model.DefaultVolumePerRegionUL, patch["groups"], patch["layers"])
 		v.emitAnyModuleEdit(p.ID, patch)
 	}
+	st.OnSyncAlloc = nil
+	if v.Doc != nil {
+		refAllocID := ""
+		if p.Layers != nil && p.Layers["allocation_ref"] != nil {
+			refAllocID = strings.TrimSpace(p.Layers["allocation_ref"]["1"])
+		}
+		var matchedAlloc *Module
+		flat, _ := flattenModules(v.Doc.Modules)
+		for i := range flat {
+			m := &flat[i]
+			if m.Kind == "data_table" && coreasterdoc.IsAllocationMatrixModule(m.Data) {
+				if refAllocID != "" && m.ID == refAllocID {
+					matchedAlloc = m
+					break
+				}
+				if matchedAlloc == nil {
+					matchedAlloc = m
+				}
+			}
+		}
+		if matchedAlloc != nil {
+			allocID := matchedAlloc.ID
+			allocData := matchedAlloc.Data
+			st.OnSyncAlloc = func() {
+				if allocModel, pErr := coreasterdoc.ParseAllocationMatrix(allocData); pErr == nil {
+					v.syncSlideRackToPlate(allocID, allocModel, p.ID)
+				}
+			}
+		}
+	}
 	mobile := isMobileAsterdocViewport(v)
 	if st.Embedded {
 		vizui.RenderSlideRackContent(tok.Tokens, st, mobile)
@@ -287,16 +325,26 @@ func (v *View) renderProportionalTimeline(tok theme.Tokens, data map[string]any,
 	if mod := findModuleByID(v.Doc, moduleID); mod != nil {
 		st.Density = ReadModuleDensityDirective(mod.Body)
 	}
-	st.OnChange = func() {
-		serialized := coreasterdoc.SerializeProportionalTimelineToTimer(moduleID, st.Model.Title, st.Model)
-		patch := stripModuleMetaKeys(serialized)
-		cached.sig = fmt.Sprintf("t=%s|n=%d|%v", st.Model.Title, len(st.Model.Intervals), patch["phases"])
-		v.emitAnyModuleEdit(moduleID, patch)
+	if v.Mode == ModeRun && v.OnTimerAction != nil {
+		st.OnChange = nil
+	} else {
+		st.OnChange = func() {
+			serialized := coreasterdoc.SerializeProportionalTimelineToTimer(moduleID, st.Model.Title, st.Model)
+			patch := stripModuleMetaKeys(serialized)
+			cached.sig = fmt.Sprintf("t=%s|n=%d|%v", st.Model.Title, len(st.Model.Intervals), patch["phases"])
+			v.emitAnyModuleEdit(moduleID, patch)
+		}
 	}
 	if v.OnTimerAction != nil {
-		st.OnRunAction = func(intervalID, action string, _ *float64) {
-			v.OnTimerAction(v.StepID, moduleID, action+":"+intervalID)
+		st.OnRunAction = func(intervalID, action string, manualActualMin *float64) {
+			cmd := action + ":" + intervalID
+			if manualActualMin != nil {
+				cmd = fmt.Sprintf("%s:%s:%g", action, intervalID, *manualActualMin)
+			}
+			v.OnTimerAction(v.StepID, moduleID, cmd)
 		}
+	} else {
+		st.OnRunAction = nil
 	}
 	mobile := isMobileAsterdocViewport(v)
 	if st.Embedded {

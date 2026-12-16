@@ -20,17 +20,23 @@ func TestB3RealONNXNLRouterAndMissingFallback(t *testing.T) {
 		cands = append(cands, aci.ToolRankItem{ToolName: e.ToolName, Component: e.Components[0], Examples: e.Examples})
 	}
 
-	// 1. Missing model dir -> graceful fallback to lexical KeywordAdvisor, zero error.
-	missingAdv := nlengine.OpenSemanticAdvisor(filepath.Join(t.TempDir(), "does-not-exist"))
+	// 1. Missing model dir -> Available() MUST be false (Harness degrades cleanly to ACIFull).
+	// Explicit opt-in via OpenKeywordSemanticAdvisor still provides lexical ranking.
+	missingDir := filepath.Join(t.TempDir(), "does-not-exist")
+	missingAdv := nlengine.OpenSemanticAdvisor(missingDir)
 	if missingAdv.ONNXLoaded() {
 		t.Fatal("expected ONNXLoaded=false for missing directory")
 	}
-	if !missingAdv.Available() {
-		t.Fatal("expected Available=true fallback even when ONNX files are missing")
+	if missingAdv.Available() {
+		t.Fatal("expected Available=false when ONNX files are missing so Harness falls back to ACIFull")
 	}
-	fbRank := missingAdv.RankTools(ctx, "standard curve BCA unknown", cands, 3)
+	kwAdv := nlengine.OpenKeywordSemanticAdvisor(missingDir)
+	if !kwAdv.Available() {
+		t.Fatal("expected Available=true when explicit keyword fallback is opted in")
+	}
+	fbRank := kwAdv.RankTools(ctx, "standard curve BCA unknown", cands, 3)
 	if len(fbRank) != 3 || fbRank[0].ToolName != "fit_standard_curve" {
-		t.Fatalf("expected fit_standard_curve top-1 in keyword fallback, got %+v", fbRank)
+		t.Fatalf("expected fit_standard_curve top-1 in explicit keyword fallback, got %+v", fbRank)
 	}
 
 	// 2. Real INT8 ONNX model bundle verification (if present on machine).

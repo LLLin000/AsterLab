@@ -460,7 +460,7 @@ func TestM3_MobileAndHighDPIVisualMatrix(t *testing.T) {
 			})
 			settleM3Frames(tt, 200*time.Millisecond)
 			assertM3VisualFrame(t, tt, outDir, "04a_mobile_plate_summary_"+themeName, 390, 844, 1.0,
-				[]string{"96 孔板 · 8×12", "全屏排板 / 读数"})
+				[]string{"96 孔药敏排板", "已排 6 / 96 孔", "全屏排板 / 读数"})
 
 			if err := tt.Click("全屏排板 / 读数"); err != nil {
 				t.Fatalf("open mobile plate sheet: %v", err)

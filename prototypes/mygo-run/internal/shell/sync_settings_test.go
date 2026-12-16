@@ -402,3 +402,54 @@ func TestMobileDrawerSyncIndicatorLightAndDark390x844(t *testing.T) {
 		})
 	}
 }
+
+func TestSettingsWatchIngestAndOAuthBuildHint(t *testing.T) {
+	savedEnabled := false
+	savedDir := ""
+	scanned := 0
+	s := &Shell{
+		TodayDate:         "2026-12-16",
+		VaultPathInput:    t.TempDir(),
+		VaultSettingsOpen: true,
+		SettingsView:      SettingsState{Category: "vault"},
+		WatchIngestDir:    `D:\InstrumentExports\BioTek`,
+		WatchIngestStatus: "已扫描 2 个文件",
+		OnSaveWatchIngest: func(enabled bool, dir string) {
+			savedEnabled = enabled
+			savedDir = dir
+		},
+		OnScanWatchDirNow: func() {
+			scanned++
+		},
+	}
+
+	tt := renderThemeViewport(s.RenderSplitView, false, 1180, 780)
+	tt.Frame()
+	if !tt.HasText("仪器自动导入目录 (Watch Folder)") || !tt.HasText("立即扫描") || !tt.HasText("已扫描 2 个文件") {
+		t.Fatalf("expected watch-folder settings section, texts=%v", tt.Texts())
+	}
+	if err := tt.Click("立即扫描"); err != nil {
+		t.Fatalf("click 立即扫描: %v", err)
+	}
+	tt.Frame()
+	if scanned != 1 || savedDir != `D:\InstrumentExports\BioTek` {
+		t.Fatalf("expected OnScanWatchDirNow=1 and savedDir preserved, scanned=%d enabled=%v dir=%q", scanned, savedEnabled, savedDir)
+	}
+
+	// Switch to Sync -> OneDrive without ClientID shows clear build-status guidance + WebDAV fallback CTA.
+	s.SettingsView.Category = "sync"
+	s.SyncSettings.Provider = SyncProviderOneDrive
+	s.SyncSettings.OAuthClientID = ""
+	s.Invalidate()
+	tt.Frame()
+	if !tt.HasText("当前构建未内置默认 OAuth 凭据") || !tt.HasText("改用 WebDAV") {
+		t.Fatalf("expected clear OAuth build-status hint and WebDAV fallback CTA, texts=%v", tt.Texts())
+	}
+	if err := tt.Click("改用 WebDAV"); err != nil {
+		t.Fatalf("click 改用 WebDAV: %v", err)
+	}
+	tt.Frame()
+	if NormalizeSyncProvider(s.SyncSettings.Provider) != SyncProviderWebDAV {
+		t.Fatalf("expected Provider switched to webdav, got %q", s.SyncSettings.Provider)
+	}
+}

@@ -667,8 +667,11 @@ func AnalyzeLabSentenceWithContext(doc *Document, rawLine string, globalOffset i
 
 	// Deterministic multi-parameter extraction (PCR cycling, refrigerated centrifugation, CO2 incubator, optical settings)
 	// before v1.3.0 4-class gating so rich parameter rows are captured regardless of ONNX schema version.
+	clauses := splitNaturalClauses(text)
 	isPCRProgram := reParamCyc.MatchString(text) && (strings.Contains(strings.ToUpper(text), "PCR") || strings.Contains(text, "变性") || strings.Contains(text, "退火") || strings.Contains(text, "延伸"))
-	if jev == nil && !strings.Contains(text, "交替") && (isPCRProgram || !reNLRounds.MatchString(text)) && isMultiParamConditionSentence(text) {
+	isMultiTempProgram := !reParamRPM.MatchString(text) && !reParamRCF.MatchString(text) && len(reParamTemp.FindAllString(text, -1)) >= 2 && len(reNLDuration.FindAllString(text, -1)) >= 2
+	multiParamEligible := jev == nil && !strings.Contains(text, "交替") && (isPCRProgram || !reNLRounds.MatchString(text)) && isMultiParamConditionSentence(text)
+	if multiParamEligible && (isPCRProgram || isMultiTempProgram || len(clauses) < 2) {
 		if !hasCtx || ctx.AllowsKind("param_table") {
 			if pSug := buildValidatedSuggestion(doc, ctx, hasCtx, text, "param_table", "", 0.90, 0.78, "参数解析"); pSug != nil {
 				return []*NLSuggestion{pSug}
@@ -678,7 +681,7 @@ func AnalyzeLabSentenceWithContext(doc *Document, rawLine string, globalOffset i
 
 	kind, mode, conf, noul, isMulti, source, hasMultiProbe := routeOne(text, true, jev)
 	// Model-driven whole-sentence p_pos gate (never split negative/past-tense/discussion sentences!)
-	if noul < 0.25 && (kind == "" || kind == "none") {
+	if noul < 0.25 && (kind == "" || kind == "none") && !multiParamEligible {
 		return nil
 	}
 
@@ -686,10 +689,11 @@ func AnalyzeLabSentenceWithContext(doc *Document, rawLine string, globalOffset i
 	// - When v1.3.0+ semantic multi-action probe is present, trust `isMulti` directly.
 	// - Before v1.3.0 loads, gracefully probe natural delimiters only if whole-sentence p_pos >= 0.40
 	//   and >= 2 clauses independently route cleanly to distinct actionable widgets.
-	clauses := splitNaturalClauses(text)
 	shouldFanOut := false
 	if len(clauses) >= 2 && jev == nil {
-		if hasMultiProbe {
+		if multiParamEligible && reNLClauseSplit.MatchString(text) {
+			shouldFanOut = true
+		} else if hasMultiProbe {
 			shouldFanOut = isMulti && noul >= 0.30
 		} else if noul >= 0.40 && reNLClauseSplit.MatchString(text) {
 			shouldFanOut = true
@@ -699,14 +703,22 @@ func AnalyzeLabSentenceWithContext(doc *Document, rawLine string, globalOffset i
 		var multiSugs []*NLSuggestion
 		seen := map[string]bool{}
 		for _, cl := range clauses {
-			ck, cm, cc, cn, _, cs, _ := routeOne(cl, false, nil)
-			if ck == "" || ck == "none" || cn < 0.50 {
-				continue
+			var s *NLSuggestion
+			if !strings.Contains(cl, "交替") && !reNLRounds.MatchString(cl) && isMultiParamConditionSentence(cl) {
+				if !hasCtx || ctx.AllowsKind("param_table") {
+					s = buildValidatedSuggestion(doc, ctx, hasCtx, cl, "param_table", "", 0.90, 0.78, "参数解析")
+				}
 			}
-			if hasCtx && !ctx.AllowsKind(ck) {
-				continue
+			if s == nil {
+				ck, cm, cc, cn, _, cs, _ := routeOne(cl, false, nil)
+				if ck == "" || ck == "none" || cn < 0.50 {
+					continue
+				}
+				if hasCtx && !ctx.AllowsKind(ck) {
+					continue
+				}
+				s = buildValidatedSuggestion(doc, ctx, hasCtx, cl, ck, cm, cc, cn, cs)
 			}
-			s := buildValidatedSuggestion(doc, ctx, hasCtx, cl, ck, cm, cc, cn, cs)
 			if s == nil {
 				continue
 			}
@@ -718,6 +730,14 @@ func AnalyzeLabSentenceWithContext(doc *Document, rawLine string, globalOffset i
 		}
 		if len(multiSugs) >= 2 {
 			return multiSugs
+		}
+	}
+
+	if multiParamEligible {
+		if !hasCtx || ctx.AllowsKind("param_table") {
+			if pSug := buildValidatedSuggestion(doc, ctx, hasCtx, text, "param_table", "", 0.90, 0.78, "参数解析"); pSug != nil {
+				return []*NLSuggestion{pSug}
+			}
 		}
 	}
 

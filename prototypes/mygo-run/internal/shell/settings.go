@@ -1019,6 +1019,75 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 				},
 			},
 			{
+				ID:    "vault-watch-ingest",
+				Title: "仪器自动导入目录 (Watch Folder)",
+				Items: []settingsItem{
+					{
+						ID:          "watch-ingest-enabled",
+						Title:       "启用仪器目录监听",
+						Description: "自动扫描 .csv / .tsv / .xlsx 导出文件并按 SHA-256 去重归档至 ./assets/",
+						Keywords:    []string{"watch", "ingest", "instrument", "csv", "xlsx", "仪器", "监听", "自动导入"},
+						Build: func() {
+							settingsSwitch(s.signalPool(), "watch-ingest-enabled", &s.WatchIngestEnabled, "启用仪器目录监听", func() {
+								if s.OnSaveWatchIngest != nil {
+									s.OnSaveWatchIngest(s.WatchIngestEnabled, strings.TrimSpace(s.WatchIngestDir))
+								}
+								s.notifySettingsChanged()
+								s.Invalidate()
+							})
+						},
+					},
+					{
+						ID:          "watch-ingest-dir",
+						Title:       "仪器导出监听目录",
+						Description: "酶标仪 / 流式细胞仪 / 读板机导出的本地目录路径",
+						Keywords:    []string{"watch", "folder", "dir", "path", "仪器目录", "导出目录"},
+						Stacked:     true,
+						Build: func() {
+							wdSig := s.signalPool().String("watch-ingest-dir", &s.WatchIngestDir)
+							ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+								ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+									ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+										components.TextBox(wdSig, components.TextBoxOptions{
+											Placeholder: "例如：D:\\InstrumentExports\\BioTek",
+										}).Style(style.Width(style.Fill)).OnChange(func() {
+											s.WatchIngestDir = wdSig.Peek()
+											if s.OnSaveWatchIngest != nil {
+												s.OnSaveWatchIngest(s.WatchIngestEnabled, strings.TrimSpace(s.WatchIngestDir))
+											}
+										})
+									})
+									if !isMobile && s.OnPickWatchDir != nil {
+										components.Button("浏览…", components.ButtonOutline).OnClick(func() {
+											if picked := strings.TrimSpace(s.OnPickWatchDir()); picked != "" {
+												s.WatchIngestDir = picked
+												wdSig.Set(picked)
+												if s.OnSaveWatchIngest != nil {
+													s.OnSaveWatchIngest(s.WatchIngestEnabled, picked)
+												}
+												s.Invalidate()
+											}
+										})
+									}
+									if s.OnScanWatchDirNow != nil {
+										components.Button("立即扫描", components.ButtonSecondary).OnClick(func() {
+											if s.OnSaveWatchIngest != nil {
+												s.OnSaveWatchIngest(s.WatchIngestEnabled, strings.TrimSpace(s.WatchIngestDir))
+											}
+											s.OnScanWatchDirNow()
+											s.Invalidate()
+										})
+									}
+								})
+								if strings.TrimSpace(s.WatchIngestStatus) != "" {
+									ui.Text(s.WatchIngestStatus).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+								}
+							})
+						},
+					},
+				},
+			},
+			{
 				ID:    "vault-trash",
 				Title: "文件恢复",
 				Items: []settingsItem{
@@ -1993,35 +2062,17 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 		)
 	} else {
 		cloudLabel := "OneDrive"
-		clientIDPlaceholder := "输入 Azure 应用 Client ID (Device Code 授权)"
+		clientIDPlaceholder := "可选：填写自建 Azure 应用 Client ID"
 		if provider == SyncProviderGDrive {
 			cloudLabel = "Google Drive"
-			clientIDPlaceholder = "输入 Google OAuth Desktop Client ID"
+			clientIDPlaceholder = "可选：填写自建 Google OAuth Desktop Client ID"
 		}
+		hasClientID := strings.TrimSpace(s.SyncSettings.OAuthClientID) != ""
 		syncBackendItems = append(syncBackendItems,
-			settingsItem{
-				ID:          "sync-oauth-client-id",
-				Title:       cloudLabel + " OAuth Client ID",
-				Description: "使用 RFC 8628 设备码免回调授权，仅访问应用隔离目录；Token 仅存本机系统钥匙串",
-				Keywords:    []string{"oauth", "client", "onedrive", "google drive", "授权"},
-				Stacked:     true,
-				Build: func() {
-					cidSig := s.signalPool().String("sync-oauth-cid", &s.SyncSettings.OAuthClientID)
-					ui.Box().Key("sync-oauth-cid-box").Style(style.Width(style.Fill)).Children(func() {
-						components.TextBox(cidSig, components.TextBoxOptions{
-							Label:       cloudLabel + " Client ID",
-							Placeholder: clientIDPlaceholder,
-						}).Style(style.Width(style.Fill)).OnChange(func() {
-							s.SyncSettings.OAuthClientID = cidSig.Peek()
-							s.saveSyncSettings()
-						})
-					})
-				},
-			},
 			settingsItem{
 				ID:       "sync-oauth-auth",
 				Title:    cloudLabel + " 账号授权",
-				Keywords: []string{"auth", "login", "onedrive", "google drive", "登录", "授权"},
+				Keywords: []string{"auth", "login", "onedrive", "google drive", "oauth", "登录", "授权"},
 				Stacked:  true,
 				Build: func() {
 					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -2035,10 +2086,26 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 								kit.Badge(lbl, components.BadgeSuccess)
 							} else if s.SyncSettings.OAuthPending {
 								kit.Badge("等待浏览器授权确认…", components.BadgeAccent)
+							} else if hasClientID {
+								kit.Badge("应用凭据已配置 · 可开始授权", components.BadgeNeutral)
 							} else {
-								kit.Badge("尚未授权", components.BadgeNeutral)
+								kit.Badge("当前构建未内置默认 OAuth 凭据", components.BadgeWarning)
 							}
 						})
+						if !hasClientID && !s.SyncSettings.OAuthAuthorized {
+							kit.InlineBanner(
+								tok,
+								lucide.Info(),
+								kit.BannerInfo,
+								"当前开发/便携构建未内置 "+cloudLabel+" 默认 OAuth Client ID。推荐使用「WebDAV」（坚果云 / Nextcloud / NAS）立即开启同步，或在下方填写自建应用 Client ID。",
+								"改用 WebDAV",
+								func() {
+									s.SyncSettings.Provider = SyncProviderWebDAV
+									s.saveSyncSettings()
+									s.Invalidate()
+								},
+							)
+						}
 						if s.SyncSettings.OAuthPending && strings.TrimSpace(s.SyncSettings.OAuthUserCode) != "" {
 							msg := fmt.Sprintf("请在浏览器打开 %s 并输入授权码：%s",
 								firstNonEmptyStr(s.SyncSettings.OAuthVerifyURL, "验证页面"), s.SyncSettings.OAuthUserCode)
@@ -2047,7 +2114,7 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 						ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 							if !s.SyncSettings.OAuthAuthorized {
 								authBtn := components.Button("开始授权登录", components.ButtonPrimary)
-								if s.SyncSettings.OAuthPending {
+								if s.SyncSettings.OAuthPending || !hasClientID {
 									authBtn.Disabled(true)
 								}
 								authBtn.OnClick(func() {
@@ -2072,6 +2139,25 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 									s.Invalidate()
 								})
 							}
+						})
+					})
+				},
+			},
+			settingsItem{
+				ID:          "sync-oauth-client-id",
+				Title:       "自定义 " + cloudLabel + " OAuth Client ID（高级）",
+				Description: "使用 RFC 8628 设备码免回调授权，仅访问应用隔离目录；Token 仅存本机系统钥匙串",
+				Keywords:    []string{"oauth", "client", "onedrive", "google drive", "授权"},
+				Stacked:     true,
+				Build: func() {
+					cidSig := s.signalPool().String("sync-oauth-cid", &s.SyncSettings.OAuthClientID)
+					ui.Box().Key("sync-oauth-cid-box").Style(style.Width(style.Fill)).Children(func() {
+						components.TextBox(cidSig, components.TextBoxOptions{
+							Label:       cloudLabel + " Client ID",
+							Placeholder: clientIDPlaceholder,
+						}).Style(style.Width(style.Fill)).OnChange(func() {
+							s.SyncSettings.OAuthClientID = cidSig.Peek()
+							s.saveSyncSettings()
 						})
 					})
 				},

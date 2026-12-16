@@ -97,6 +97,21 @@ func ApplyTactilePress(el ui.Element) ui.Element {
 	return el
 }
 
+// ApplyMobileTouchPress applies 90ms EaseOut :active 0.97 press feedback for mobile touch controls.
+func ApplyMobileTouchPress(el ui.Element) ui.Element {
+	if ReducedMotionEnabled() {
+		return el
+	}
+	el.Style(
+		ui.Animate(&ui.Transition{
+			Animation: MotionTouchPress,
+			Pose:      true,
+		}),
+		s.Pressed(s.Scale(0.97)),
+	)
+	return el
+}
+
 // ApplySheetBackdropDepth applies depth-recede scale when a bottom sheet is open.
 func ApplySheetBackdropDepth(el ui.Element, open bool) ui.Element {
 	el.Style(motion.SheetBackdropDepth(open))

@@ -7,25 +7,30 @@ import (
 	"path/filepath"
 	"strings"
 
+	"asterlab-mygo-prototype/internal/nlengine"
 	asternous "github.com/LLLin000/AsterNous"
 	"github.com/LLLin000/AsterNous/pkg/host"
+	"github.com/LLLin000/AsterNous/pkg/tx"
 	nousui "github.com/LLLin000/AsterNous/ui"
 )
 
 // LiveController binds a nousui.ChatStore to a real *nousui.LiveController
 // backed by the AsterLab live-document host.
 type LiveController struct {
-	Host  *host.Host
-	Store *nousui.ChatStore
-	p     DocProvider
-	inner *nousui.LiveController
+	Host            *host.Host
+	Store           *nousui.ChatStore
+	p               DocProvider
+	inner           *nousui.LiveController
+	ownedAdvisor    *nlengine.SemanticAdvisor
+	activeSelection string
 }
 
 // LiveControllerOptions configures optional Scientific ACI & semantic assist
 // settings on LiveController without breaking existing NewLiveController callers.
 type LiveControllerOptions struct {
-	ACIMode asternous.ACIMode
-	Advisor asternous.SemanticAdvisor
+	ACIMode       asternous.ACIMode
+	Advisor       asternous.SemanticAdvisor
+	AlwaysAskEdit *bool
 }
 
 func NewLiveController(p DocProvider, store *nousui.ChatStore) *LiveController {
@@ -46,9 +51,28 @@ func NewLiveControllerWithOptions(p DocProvider, store *nousui.ChatStore, postFn
 		store.Settings.Set(st)
 		store.SelectedModel.Set(st.ModelID)
 	}
+	if opts.AlwaysAskEdit != nil {
+		st := store.Settings.Peek()
+		st.AlwaysAskEdit = *opts.AlwaysAskEdit
+		store.Settings.Set(st)
+	} else if p.AlwaysAskEdit != nil {
+		st := store.Settings.Peek()
+		st.AlwaysAskEdit = p.AlwaysAskEdit()
+		store.Settings.Set(st)
+	}
+	aciMode := opts.ACIMode
+	if aciMode == "" {
+		aciMode = asternous.ACINLRouter
+	}
+	advisor := opts.Advisor
+	var ownedAdv *nlengine.SemanticAdvisor
+	if aciMode == asternous.ACINLRouter && advisor == nil {
+		ownedAdv = nlengine.OpenDefaultSemanticAdvisor()
+		advisor = ownedAdv
+	}
 	activeSel := ""
 	if p.ActiveSelection != nil {
-		activeSel = p.ActiveSelection()
+		activeSel = strings.TrimSpace(p.ActiveSelection())
 	}
 	inner := nousui.NewLiveController(store, nousui.ControllerConfig{
 		VaultRoot:       vaultRoot,
@@ -56,15 +80,17 @@ func NewLiveControllerWithOptions(p DocProvider, store *nousui.ChatStore, postFn
 		DocPath:         p.path(),
 		Host:            h,
 		PostFn:          postFn,
-		ACIMode:         opts.ACIMode,
-		Advisor:         opts.Advisor,
+		ACIMode:         aciMode,
+		Advisor:         advisor,
 		ActiveSelection: activeSel,
 	})
 	ctrl := &LiveController{
-		Host:  h,
-		Store: store,
-		p:     p,
-		inner: inner,
+		Host:            h,
+		Store:           store,
+		p:               p,
+		inner:           inner,
+		ownedAdvisor:    ownedAdv,
+		activeSelection: activeSel,
 	}
 	store.OnInsertAsterML = func(aml string) {
 		_ = ctrl.InsertAsterML(aml)
@@ -95,9 +121,38 @@ func (c *LiveController) Wait() {
 	c.inner.Wait()
 }
 
+// SetActiveSelection updates the focused scientific object ID tracked for ACI disambiguation.
+func (c *LiveController) SetActiveSelection(id string) {
+	if c == nil {
+		return
+	}
+	c.activeSelection = strings.TrimSpace(id)
+}
+
+// ActiveSelection returns the current active scientific object ID from DocProvider or cached state.
+func (c *LiveController) ActiveSelection() string {
+	if c == nil {
+		return ""
+	}
+	if c.p.ActiveSelection != nil {
+		if sel := strings.TrimSpace(c.p.ActiveSelection()); sel != "" {
+			return sel
+		}
+	}
+	return c.activeSelection
+}
+
 func (c *LiveController) Send(prompt string) {
 	if c == nil || c.inner == nil {
 		return
+	}
+	if c.p.AlwaysAskEdit != nil && c.Store != nil {
+		st := c.Store.Settings.Peek()
+		want := c.p.AlwaysAskEdit()
+		if st.AlwaysAskEdit != want {
+			st.AlwaysAskEdit = want
+			c.Store.Settings.Set(st)
+		}
 	}
 	c.inner.Send(prompt, nil)
 }
@@ -175,8 +230,21 @@ func (c *LiveController) InsertAsterML(aml string) error {
 	if strings.TrimSpace(aml) == "" {
 		return nil
 	}
+	if c.p.modeLab() {
+		return fmt.Errorf("%w: 实验模式下禁止直接插入结构化 AsterML", tx.ErrModeLabShield)
+	}
 	if c.p.OnInsertAsterML != nil {
 		return c.p.OnInsertAsterML(aml)
+	}
+	if ld := c.p.liveDoc(); ld != nil {
+		next := appendAsterMLBlock(ld.Source, aml)
+		if err := ld.ApplyEdit(next); err != nil {
+			return err
+		}
+		if c.p.OnCommitted != nil {
+			c.p.OnCommitted(next)
+		}
+		return nil
 	}
 	path := c.p.path()
 	if path == "" {
@@ -211,8 +279,16 @@ func appendAsterMLBlock(existing, aml string) string {
 }
 
 func (c *LiveController) Close() error {
-	if c == nil || c.inner == nil {
+	if c == nil {
 		return nil
 	}
-	return c.inner.Close()
+	var err error
+	if c.inner != nil {
+		err = c.inner.Close()
+	}
+	if c.ownedAdvisor != nil {
+		_ = c.ownedAdvisor.Close()
+		c.ownedAdvisor = nil
+	}
+	return err
 }

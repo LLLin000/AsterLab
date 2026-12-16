@@ -479,6 +479,9 @@ func (s *Shell) HandleMobileBack() bool {
 	case s.GlobalSearchOpen:
 		s.GlobalSearchOpen = false
 		return true
+	case s.MobileNousSheetOpen:
+		s.MobileNousSheetOpen = false
+		return true
 	case s.MobileMenuSheetOpen:
 		s.MobileMenuSheetOpen = false
 		return true
@@ -913,37 +916,46 @@ func (s *Shell) renderMobileWorkbench(tok theme.Tokens) {
 			}
 
 			stageWrap.Children(func() {
+				isReviewMode := activeTab != nil && activeTab.Kind == TabFile && activeTab.Mode == ModeReview
 				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-					if !tok.LiquidGlass {
+					if !tok.LiquidGlass && !isReviewMode {
 						s.renderMobileDockedTopChrome(tok, activeTab)
 					}
 
 					stageBody := ui.Box().Key("mb-body-stage").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
 					stageBody.Children(func() {
-						// 1A. Primary Tab Content
-						if activeTab != nil {
-							switch activeTab.Kind {
-							case TabHome:
-								s.homeView()
-							case TabCalendar:
-								s.calendarHomeView()
-							case TabPantry, TabWorkbench:
-								if s.RenderPantryContent != nil {
-									s.RenderPantryContent()
-								} else if s.Content != nil {
-									s.Content()
-								}
-							default:
-								if s.RenderTabContent != nil && activePane != nil {
-									s.RenderTabContent(activePane, *activeTab)
-								} else if s.Content != nil {
-									s.Content()
+						// 1A. Primary Tab Content (extendUnderBottom preserved: NO hard .Clip() on bottom edge)
+						contentLayer := ui.Box().Key("mb-content-layer").Style(style.Width(style.Fill), style.Height(style.Fill))
+						if tok.LiquidGlass && !s.MobileDockHidden && !isReviewMode {
+							theme.ApplyEdgeFadeY(contentLayer, tok, false, true)
+						}
+						contentLayer.Children(func() {
+							if activeTab != nil {
+								switch activeTab.Kind {
+								case TabHome:
+									s.homeView()
+								case TabCalendar:
+									s.calendarHomeView()
+								case TabPantry, TabWorkbench:
+									if s.RenderPantryContent != nil {
+										s.RenderPantryContent()
+									} else if s.Content != nil {
+										s.Content()
+									}
+								default:
+									if isReviewMode {
+										s.renderMobileReviewShell(tok, activePane, activeTab)
+									} else if s.RenderTabContent != nil && activePane != nil {
+										s.RenderTabContent(activePane, *activeTab)
+									} else if s.Content != nil {
+										s.Content()
+									}
 								}
 							}
-						}
+						})
 
 						// 1B. Floating Obsidian iOS 26 Top Bar (Open center, left circular orb + right twin-icon pill)
-						if tok.LiquidGlass {
+						if tok.LiquidGlass && !isReviewMode {
 							topBar := ui.Box().Key("mb-top-bar-static").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0)).PassThrough(true)
 							topBar.Children(func() {
 								s.renderMobileGlassTopBar(tok, activeTab)
@@ -991,8 +1003,9 @@ func (s *Shell) renderMobileWorkbench(tok theme.Tokens) {
 			s.renderMobileTabSwitcherOverlay(tok, activePane, activeTab)
 		}
 
-		// 4. Obsidian iOS Ribbon Quick Options Bottom Sheet (≡ button)
+		// 4. Obsidian iOS Ribbon Quick Options Bottom Sheet (≡ button) & AsterNous Mobile Sheet
 		s.renderMobileRibbonMenuSheet(tok)
+		s.renderMobileNousSheet(tok)
 	})
 
 	s.renderCommandPalette()
@@ -1038,7 +1051,7 @@ func (s *Shell) renderMobileGlassTopBar(tok theme.Tokens, activeTab *WorkspaceTa
 		style.Justify(style.Center),
 	).Label("打开实验库抽屉")
 	theme.ApplyCapsuleGlass(leftOrb, tok, true)
-	theme.ApplyTactilePress(leftOrb)
+	theme.ApplyMobileTouchPress(leftOrb)
 	leftOrb.Children(func() {
 		ui.Icon(lucide.PanelLeft()).Style(style.Width(18), style.Height(18), style.TextColor(tok.Text))
 	})
@@ -1062,9 +1075,9 @@ func (s *Shell) renderMobileGlassTopBar(tok theme.Tokens, activeTab *WorkspaceTa
 				style.Radius(float32(tok.PillRadius)),
 				style.Align(style.Center),
 				style.Justify(style.Center),
-				style.Hover(style.Background(tok.Text.Alpha(0.05))),
+				style.Hover(style.Background(tok.GhostHover)),
 			).Label(label)
-			theme.ApplyTactilePress(btn)
+			theme.ApplyMobileTouchPress(btn)
 			fg := tok.Text
 			if active {
 				fg = tok.Accent
@@ -1097,9 +1110,9 @@ func (s *Shell) renderMobileGlassTopBar(tok theme.Tokens, activeTab *WorkspaceTa
 				style.Radius(float32(tok.PillRadius)),
 				style.Align(style.Center),
 				style.Justify(style.Center),
-				style.Hover(style.Background(tok.Text.Alpha(0.05))),
+				style.Hover(style.Background(tok.GhostHover)),
 			).Label("文档与更多操作")
-			theme.ApplyTactilePress(moreB)
+			theme.ApplyMobileTouchPress(moreB)
 			moreB.Children(func() {
 				ui.Icon(lucide.Ellipsis()).Style(style.Width(18), style.Height(18), style.TextColor(tok.Text))
 			})
@@ -1279,6 +1292,10 @@ func (s *Shell) renderMobileRibbonMenuSheet(tok theme.Tokens) {
 				run: func() { s.RightTab = 1; s.MobileDrawer = "outline" },
 			},
 			{
+				key: "asternous", icon: lucide.Sparkles(), label: "AsterNous 科研助手",
+				run: func() { s.MobileNousSheetOpen = true },
+			},
+			{
 				key: "palette", icon: lucide.Terminal(), label: "打开命令面板",
 				run: func() { s.PaletteMode = "commands"; s.PaletteOpen = true; s.PaletteCursor = 0 },
 			},
@@ -1372,8 +1389,9 @@ func (s *Shell) renderMobileFloatingBottomBar(
 	bottomMargin := mobileDockBottomMargin()
 	if hideT > 0.85 {
 		pill := ui.ButtonBase().Key("mb-dock-reveal").Style(style.Position(style.Absolute), style.Left(120), style.Right(120), style.Bottom(4), style.Height(18), style.Align(style.Center), style.Justify(style.Center)).Label("显示导航栏")
+		theme.ApplyMobileTouchPress(pill)
 		pill.Children(func() {
-			ui.Box().Style(style.Width(42), style.Height(4), style.Radius(float32(tok.PillRadius)), style.Background(tok.TextMuted.Alpha(0.45)))
+			ui.Box().Style(style.Width(42), style.Height(4), style.Radius(float32(tok.PillRadius)), style.Background(tok.TextDisabled))
 		})
 		pill.OnClick(func() {
 			s.MobileDockHidden = false
@@ -1428,7 +1446,7 @@ func (s *Shell) renderMobileNavDockItems(tok theme.Tokens, activeTab *WorkspaceT
 	navBtn := func(key, label string, enabled, active bool, custom func(fg style.Color), onClick func()) {
 		bg := style.Transparent
 		if active {
-			bg = tok.Text.Alpha(0.07)
+			bg = tok.SelectedRow
 		}
 		b := ui.ButtonBase().Key("mb-nav-"+key).Style(
 			style.Width(40),
@@ -1437,16 +1455,12 @@ func (s *Shell) renderMobileNavDockItems(tok theme.Tokens, activeTab *WorkspaceT
 			style.Align(style.Center),
 			style.Justify(style.Center),
 			style.Background(bg),
-			style.When(enabled, style.Hover(style.Background(tok.Text.Alpha(0.06)))),
+			style.When(enabled, style.Hover(style.Background(tok.GhostHover))),
 		).Disabled(!enabled).Label(label)
-		theme.ApplyTactilePress(b)
+		theme.ApplyMobileTouchPress(b)
 		fg := tok.Text
 		if !enabled {
-			if tok.Dark {
-				fg = tok.TextMuted.Alpha(0.45)
-			} else {
-				fg = tok.TextMuted.Alpha(0.35)
-			}
+			fg = tok.TextDisabled
 		} else if active {
 			fg = tok.Accent
 		}
@@ -1537,7 +1551,7 @@ func (s *Shell) renderMobileEditToolbarCapsule(tok theme.Tokens, innerW float32,
 		})
 	})
 	if showSwitchNav {
-		ui.Box().Style(style.Width(1), style.Height(float32(tok.Spacing16)), style.Background(tok.BorderStrong.Alpha(0.55)))
+		ui.Box().Style(style.Width(1), style.Height(float32(tok.Spacing16)), style.Background(tok.HairlineDivider))
 		s.renderMobileToolbarButton(tok, activeTab, MobileToolbarActionSpec{
 			ID: "switch_nav", Label: "切换底部导航栏", Icon: lucide.LayoutGrid(),
 		})
@@ -1552,9 +1566,9 @@ func (s *Shell) renderMobileToolbarButton(tok theme.Tokens, activeTab *Workspace
 		style.Align(style.Center),
 		style.Justify(style.Center),
 		style.SnapAlign(style.Start),
-		style.Hover(style.Background(tok.Text.Alpha(0.06))),
+		style.Hover(style.Background(tok.GhostHover)),
 	).Label(spec.Label)
-	theme.ApplyTactilePress(b)
+	theme.ApplyMobileTouchPress(b)
 	fg := tok.Text
 	if spec.Accent {
 		fg = tok.Accent
@@ -1628,7 +1642,7 @@ func (s *Shell) renderMobileEditToolbarItems(tok theme.Tokens, activeTab *Worksp
 			continue
 		}
 		if renderedAny && prevGroup != "" && spec.Group != prevGroup {
-			ui.Box().Style(style.Width(1), style.Height(float32(tok.Spacing16)), style.Background(tok.BorderStrong.Alpha(0.55)))
+			ui.Box().Style(style.Width(1), style.Height(float32(tok.Spacing16)), style.Background(tok.HairlineDivider))
 		}
 		s.renderMobileToolbarButton(tok, activeTab, spec)
 		prevGroup = spec.Group
@@ -2562,7 +2576,7 @@ func (s *Shell) renderMobileTabSwitcherOverlay(tok theme.Tokens, activePane *Pan
 											sub = fmt.Sprintf("%s · %s", dir, modeLbl)
 										}
 										ui.Text(sub).Style(
-											style.FontSize(float32(tok.TextMeta)*0.88),
+											style.FontSize(float32(tok.TextMeta)),
 											style.TextColor(tok.TextMuted),
 											style.SingleLine(true),
 											style.Ellipsis("…"),
@@ -2581,6 +2595,239 @@ func (s *Shell) renderMobileTabSwitcherOverlay(tok theme.Tokens, activePane *Pan
 					}
 				})
 			})
+		})
+	})
+}
+
+func (s *Shell) renderMobileReviewShell(tok theme.Tokens, activePane *PaneNode, activeTab *WorkspaceTab) {
+	c := ui.Current()
+	t := c.Theme()
+
+	ui.Column().Key("mb-review-shell").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas)).Children(func() {
+		// Crisp mobile top header bar: 返回 | 实验回顾 | 更多
+		ui.Row().Key("mb-review-header").Style(
+			style.Width(style.Fill),
+			style.Height(float32(tok.Spacing48)),
+			style.Padding(0, float32(tok.Spacing8)),
+			style.Background(tok.Surface),
+			style.Align(style.Center),
+			style.Gap(float32(tok.Spacing8)),
+		).Children(func() {
+			backBtn := ui.ButtonBase().Key("mb-review-back").Style(
+				style.Height(float32(tok.Spacing32)+float32(tok.Spacing4)),
+				style.Padding(0, float32(tok.Spacing8)),
+				style.Radius(float32(tok.PillRadius)),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+				style.Hover(style.Background(tok.GhostHover)),
+			).Label("返回")
+			theme.ApplyMobileTouchPress(backBtn)
+			backBtn.Children(func() {
+				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Icon(lucide.ChevronLeft()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.Text))
+					ui.Text("返回").Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.SingleLine(true))
+				})
+			})
+			backBtn.OnClick(func() {
+				mygo.Haptics.Selection()
+				s.MobileDockForceNav = false
+				s.SetActiveTabMode(ModeLab)
+				s.Invalidate()
+			})
+
+			ui.Box().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center)).Children(func() {
+				ui.Text("实验回顾").Style(
+					style.FontSize(float32(tok.TextSection)),
+					style.FontWeight(style.Bold),
+					style.TextColor(tok.Text),
+					style.SingleLine(true),
+					style.Ellipsis("…"),
+				)
+			})
+
+			moreBtn := ui.ButtonBase().Key("mb-review-more").Style(
+				style.Width(float32(tok.Spacing32)+float32(tok.Spacing4)),
+				style.Height(float32(tok.Spacing32)+float32(tok.Spacing4)),
+				style.Radius(float32(tok.PillRadius)),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+				style.Hover(style.Background(tok.GhostHover)),
+			).Label("回顾操作")
+			theme.ApplyMobileTouchPress(moreBtn)
+			moreBtn.Children(func() {
+				ui.Icon(lucide.Ellipsis()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.TextMuted))
+			})
+			if activeTab != nil {
+				s.attachMobileDocMenu(moreBtn, activeTab)
+			}
+		})
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+
+		reviewBody := ui.Box().Key("mb-review-body").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
+		if tok.LiquidGlass && !s.MobileDockHidden {
+			theme.ApplyEdgeFadeY(reviewBody, tok, false, true)
+		}
+		reviewBody.Children(func() {
+			if s.RenderTabContent != nil && activePane != nil && activeTab != nil {
+				ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(0, 0, s.MobileBottomReserve(), 0)).Children(func() {
+					s.RenderTabContent(activePane, *activeTab)
+				})
+				return
+			}
+			if s.Content != nil {
+				ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(0, 0, s.MobileBottomReserve(), 0)).Children(func() {
+					s.Content()
+				})
+				return
+			}
+
+			// Calm 3-layer review cards fallback when hosted standalone without RenderTabContent.
+			docTitle := "实验记录"
+			if activeTab != nil && strings.TrimSpace(activeTab.Title) != "" {
+				docTitle = activeTab.Title
+			}
+			scrollSt := s.MobileContentScrollState()
+			sc := ui.ScrollView().Key("mb-review-scroll").
+				Style(style.Width(style.Fill), style.Height(style.Fill)).
+				TrackScroll(scrollSt).
+				ScrollbarInsets(style.Pad(0, 0, s.MobileBottomReserve(), 0))
+			sc.Children(func() {
+				ui.Column().Style(
+					style.Width(style.Fill),
+					style.Padding(t.Space(3), t.Space(3), s.MobileBottomReserve()+t.Space(4), t.Space(3)),
+					style.Gap(t.Space(3)),
+				).Children(func() {
+					// Layer 1: Plan vs Actual snapshot status summary (no raw SHA or internal IDs).
+					summaryCard := ui.Column().Key("mb-rev-layer-summary").Style(
+						style.Width(style.Fill),
+						style.Padding(t.Space(3), t.Space(4)),
+						style.Radius(float32(tok.PanelRadius)),
+						style.Background(tok.Surface),
+						style.Gap(t.Space(2)),
+					)
+					theme.ApplyTopLitBorder(summaryCard, tok, 1)
+					summaryCard.Children(func() {
+						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+							kit.IconBox(tok, lucide.ClipboardCheck(), tok.Accent)
+							ui.Text(kit.MiddleTruncate(docTitle, 26)).Style(
+								style.FontSize(float32(tok.TextSection)),
+								style.FontWeight(style.Bold),
+								style.TextColor(tok.Text),
+								style.Grow(1),
+								style.MinWidth(0),
+								style.SingleLine(true),
+								style.Ellipsis("…"),
+							)
+							kit.Badge("计划 vs 实际", components.BadgeNeutral)
+						})
+						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+						ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(t.Space(4))).Children(func() {
+							ui.Column().Style(style.Gap(t.Space(1))).Children(func() {
+								ui.Text("步骤总数").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+								ui.Text(fmt.Sprintf("%d 步", len(s.OutlineSteps))).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+							})
+							ui.Column().Style(style.Gap(t.Space(1))).Children(func() {
+								ui.Text("关联记录").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+								ui.Text(fmt.Sprintf("%d 项", len(s.CurrentRelatedDocs)+len(s.CurrentBacklinks))).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+							})
+							ui.Column().Style(style.Gap(t.Space(1))).Children(func() {
+								ui.Text("核对提示").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+								ui.Text(fmt.Sprintf("%d 条", len(s.CurrentDiagnostics))).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+							})
+						})
+					})
+
+					// Layer 2: Step-by-step execution alignment.
+					stepsCard := ui.Column().Key("mb-rev-layer-steps").Style(
+						style.Width(style.Fill),
+						style.Padding(t.Space(3), t.Space(4)),
+						style.Radius(float32(tok.PanelRadius)),
+						style.Background(tok.Surface),
+						style.Gap(t.Space(2)),
+					)
+					theme.ApplyTopLitBorder(stepsCard, tok, 1)
+					stepsCard.Children(func() {
+						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+							kit.IconBox(tok, lucide.ListChecks(), tok.TextMuted)
+							ui.Text("步骤执行对照").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+						})
+						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+						if len(s.OutlineSteps) == 0 {
+							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+								ui.Text("暂无可对照的实验步骤").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0))
+								components.Button("返回实验模式", components.ButtonGhost).OnClick(func() {
+									s.SetActiveTabMode(ModeLab)
+									s.Invalidate()
+								})
+							})
+						} else {
+							for i, st := range s.OutlineSteps {
+								if i > 0 {
+									ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+								}
+								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2)), style.Padding(t.Space(1), 0)).Children(func() {
+									ui.Text(st.Title).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+									if st.Meta != "" {
+										ui.Text(st.Meta).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true))
+									}
+								})
+							}
+						}
+					})
+
+					// Layer 3: Quality & cross-reference verification.
+					diagCard := ui.Column().Key("mb-rev-layer-diag").Style(
+						style.Width(style.Fill),
+						style.Padding(t.Space(3), t.Space(4)),
+						style.Radius(float32(tok.PanelRadius)),
+						style.Background(tok.Surface),
+						style.Gap(t.Space(2)),
+					)
+					theme.ApplyTopLitBorder(diagCard, tok, 1)
+					diagCard.Children(func() {
+						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+							kit.IconBox(tok, lucide.ShieldCheck(), tok.TextMuted)
+							ui.Text("质量与关联核对").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+						})
+						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+						if len(s.CurrentDiagnostics) == 0 {
+							ui.Text("所有核对项与参数约束均正常").Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
+						} else {
+							for i, d := range s.CurrentDiagnostics {
+								if i > 0 {
+									ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+								}
+								tone := components.BadgeNeutral
+								lbl := "提示"
+								if d.Severity == "blocking" {
+									tone = components.BadgeDanger
+									lbl = "需修正"
+								} else if d.Severity == "needs_confirmation" {
+									tone = components.BadgeWarning
+									lbl = "待确认"
+								}
+								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2)), style.Padding(t.Space(1), 0)).Children(func() {
+									kit.Badge(lbl, tone)
+									ui.Text(d.Message).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+								})
+							}
+						}
+					})
+				})
+			})
+		})
+	})
+}
+
+func (s *Shell) renderMobileNousSheet(tok theme.Tokens) {
+	openSig := s.signalPool().Bool("mb-nous-sheet-open", &s.MobileNousSheetOpen)
+	mobile.Sheet(openSig, mobile.SheetOptions{
+		Detents:    []float32{0.78, 0.94},
+		Background: tok.Surface,
+		Label:      "AsterNous 科研助手",
+	}, func() {
+		ui.Box().Key("mb-nous-sheet-body").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+			s.renderDockedAsterNous()
 		})
 	})
 }

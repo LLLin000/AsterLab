@@ -1298,7 +1298,7 @@ func (w *Workspace) renderPantryDetailDialog() {
 								Angle: 180, Oklab: true,
 								From: tok.Canvas.Mix(tok.BorderStrong, 0.22),
 								To:   tok.Surface,
-							}), s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 4, Spread: 0, Color: tok.Text.Alpha(0.06), Inset: true}), s.Align(s.Center), s.Gap(t.Space(2)))
+							}), s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 4, Spread: 0, Color: tok.InsetShadow, Inset: true}), s.Align(s.Center), s.Gap(t.Space(2)))
 							pedestal.Children(func() {
 								customImg := w.loadCustomStickerImage(w.pantryDraftMeta.CustomStickerRel)
 								labsticker.RenderSticker(w.pantryDraftMeta.VesselID, customImg, labsticker.StickerOptions{

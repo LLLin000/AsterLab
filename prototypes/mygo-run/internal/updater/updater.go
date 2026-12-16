@@ -1,9 +1,12 @@
 package updater
 
 import (
+	"archive/tar"
 	"archive/zip"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -60,19 +63,25 @@ type ReleaseInfo struct {
 	PublishedAt string         `json:"published_at"`
 	Assets      []ReleaseAsset `json:"assets"`
 
-	ZipURL      string           `json:"-"`
-	ZipName     string           `json:"-"`
-	SetupURL    string           `json:"-"`
-	SetupName   string           `json:"-"`
-	MacDmgURL   string           `json:"-"`
-	MacDmgName  string           `json:"-"`
-	MacZipURL   string           `json:"-"`
-	MacZipName  string           `json:"-"`
-	LinuxDebURL string           `json:"-"`
-	LinuxTarURL string           `json:"-"`
-	SumsURL     string           `json:"-"`
-	ManifestURL string           `json:"-"`
-	Manifest    *ReleaseManifest `json:"-"`
+	ZipURL           string           `json:"-"`
+	ZipName          string           `json:"-"`
+	SetupURL         string           `json:"-"`
+	SetupName        string           `json:"-"`
+	MacDmgURL        string           `json:"-"`
+	MacDmgName       string           `json:"-"`
+	MacZipURL        string           `json:"-"`
+	MacZipName       string           `json:"-"`
+	LinuxDebURL      string           `json:"-"`
+	LinuxDebName     string           `json:"-"`
+	LinuxTarURL      string           `json:"-"`
+	LinuxTarName     string           `json:"-"`
+	LinuxTarX64URL   string           `json:"-"`
+	LinuxTarX64Name  string           `json:"-"`
+	LinuxTarArm64URL string           `json:"-"`
+	LinuxTarArm64Name string          `json:"-"`
+	SumsURL          string           `json:"-"`
+	ManifestURL      string           `json:"-"`
+	Manifest         *ReleaseManifest `json:"-"`
 }
 
 // CheckResult is returned by CheckForUpdate.
@@ -244,13 +253,23 @@ func populateMatchedAssets(rel *ReleaseInfo) {
 			rel.MacZipName = a.Name
 		case strings.Contains(lower, "linux-amd64") && strings.HasSuffix(lower, ".deb"):
 			rel.LinuxDebURL = a.BrowserDownloadURL
+			rel.LinuxDebName = a.Name
 		case strings.Contains(lower, "linux-") && strings.HasSuffix(lower, ".tar.gz"):
+			if strings.Contains(lower, "linux-x64") || strings.Contains(lower, "linux-amd64") {
+				rel.LinuxTarX64URL = a.BrowserDownloadURL
+				rel.LinuxTarX64Name = a.Name
+			}
+			if strings.Contains(lower, "linux-arm64") {
+				rel.LinuxTarArm64URL = a.BrowserDownloadURL
+				rel.LinuxTarArm64Name = a.Name
+			}
 			archTag := "linux-x64"
 			if runtime.GOARCH == "arm64" {
 				archTag = "linux-arm64"
 			}
 			if strings.Contains(lower, archTag) || rel.LinuxTarURL == "" {
 				rel.LinuxTarURL = a.BrowserDownloadURL
+				rel.LinuxTarName = a.Name
 			}
 		}
 	}
@@ -597,19 +616,301 @@ func DownloadAndVerifyAsset(ctx context.Context, assetURL, sumsURL, fileName, st
 	if sumsURL != "" {
 		sumsPath := filepath.Join(stageDir, "SHA256SUMS.txt")
 		if _, err := downloadToFile(ctx, sumsURL, sumsPath); err != nil {
+			_ = os.Remove(targetPath)
 			return "", fmt.Errorf("下载校验文件 SHA256SUMS.txt 失败：%w", err)
 		}
 		rawSums, err := os.ReadFile(sumsPath)
 		if err != nil {
+			_ = os.Remove(targetPath)
 			return "", err
 		}
 		sums := ParseSHA256Sums(string(rawSums))
-		if expected, ok := sums[filepath.Base(fileName)]; ok && !strings.EqualFold(expected, gotHash) {
+		expected, ok := sums[filepath.Base(fileName)]
+		if !ok {
+			_ = os.Remove(targetPath)
+			return "", fmt.Errorf("校验文件 SHA256SUMS.txt 未包含 %s 的摘要", filepath.Base(fileName))
+		}
+		if !strings.EqualFold(expected, gotHash) {
 			_ = os.Remove(targetPath)
 			return "", fmt.Errorf("安装包 SHA256 校验失败：期望 %s，实际 %s", expected, gotHash)
 		}
 	}
 	return targetPath, nil
+}
+
+// VerifyFileSHA256 computes the SHA-256 hex digest of filePath and optionally verifies it against expectedHex.
+func VerifyFileSHA256(filePath, expectedHex string) (string, error) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	got := hex.EncodeToString(h.Sum(nil))
+	if exp := strings.TrimSpace(expectedHex); exp != "" && !strings.EqualFold(got, exp) {
+		return got, fmt.Errorf("SHA256 mismatch for %s: got %s want %s", filepath.Base(filePath), got, exp)
+	}
+	return got, nil
+}
+
+// StagedRelease describes a verified, staged cross-platform release artifact.
+type StagedRelease struct {
+	Platform       string `json:"platform"`
+	Arch           string `json:"arch"`
+	AssetName      string `json:"assetName"`
+	DownloadedPath string `json:"downloadedPath"`
+	UnpackedDir    string `json:"unpackedDir,omitempty"`
+	SHA256         string `json:"sha256"`
+}
+
+func selectAssetForPlatform(rel *ReleaseInfo, goos, goarch string) (assetURL, assetName string, err error) {
+	if rel == nil {
+		return "", "", fmt.Errorf("未选择可更新版本")
+	}
+	switch strings.ToLower(strings.TrimSpace(goos)) {
+	case "windows":
+		if rel.ZipURL != "" && rel.ZipName != "" {
+			return rel.ZipURL, rel.ZipName, nil
+		}
+		if rel.SetupURL != "" && rel.SetupName != "" {
+			return rel.SetupURL, rel.SetupName, nil
+		}
+		return "", "", fmt.Errorf("当前版本未附带 Windows 更新包")
+	case "darwin":
+		if rel.MacZipURL != "" && rel.MacZipName != "" {
+			return rel.MacZipURL, rel.MacZipName, nil
+		}
+		if rel.MacDmgURL != "" && rel.MacDmgName != "" {
+			return rel.MacDmgURL, rel.MacDmgName, nil
+		}
+		return "", "", fmt.Errorf("当前版本未附带 macOS 更新包")
+	case "linux":
+		if strings.EqualFold(goarch, "arm64") && rel.LinuxTarArm64URL != "" && rel.LinuxTarArm64Name != "" {
+			return rel.LinuxTarArm64URL, rel.LinuxTarArm64Name, nil
+		}
+		if strings.EqualFold(goarch, "amd64") && rel.LinuxTarX64URL != "" && rel.LinuxTarX64Name != "" {
+			return rel.LinuxTarX64URL, rel.LinuxTarX64Name, nil
+		}
+		if rel.LinuxTarURL != "" && rel.LinuxTarName != "" {
+			return rel.LinuxTarURL, rel.LinuxTarName, nil
+		}
+		if rel.LinuxDebURL != "" && rel.LinuxDebName != "" {
+			return rel.LinuxDebURL, rel.LinuxDebName, nil
+		}
+		return "", "", fmt.Errorf("当前版本未附带 Linux (%s) 更新包", goarch)
+	default:
+		return "", "", fmt.Errorf("当前平台 %s 暂不支持自动暂存更新", goos)
+	}
+}
+
+// StageReleaseUpdate downloads, SHA-256 verifies, and stages the current platform's release artifact.
+func StageReleaseUpdate(ctx context.Context, rel *ReleaseInfo, stageDir string) (*StagedRelease, error) {
+	return StageReleaseForPlatform(ctx, rel, runtime.GOOS, runtime.GOARCH, stageDir)
+}
+
+// StageReleaseForPlatform downloads, SHA-256 verifies against SHA256SUMS.txt, and safely
+// extracts (.zip or .tar.gz) the release artifact for (goos, goarch) into stageDir.
+func StageReleaseForPlatform(ctx context.Context, rel *ReleaseInfo, goos, goarch, stageDir string) (*StagedRelease, error) {
+	assetURL, assetName, err := selectAssetForPlatform(rel, goos, goarch)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(stageDir) == "" {
+		stageDir, err = os.MkdirTemp("", "asterlab-stage-*")
+		if err != nil {
+			return nil, err
+		}
+	}
+	dlPath, err := DownloadAndVerifyAsset(ctx, assetURL, rel.SumsURL, assetName, stageDir)
+	if err != nil {
+		return nil, err
+	}
+	gotSHA, err := VerifyFileSHA256(dlPath, "")
+	if err != nil {
+		return nil, err
+	}
+
+	staged := &StagedRelease{
+		Platform:       goos,
+		Arch:           goarch,
+		AssetName:      assetName,
+		DownloadedPath: dlPath,
+		SHA256:         gotSHA,
+	}
+
+	lower := strings.ToLower(assetName)
+	unpackedDir := filepath.Join(stageDir, "unpacked")
+	switch {
+	case strings.HasSuffix(lower, ".zip"):
+		if err := extractZipSafely(dlPath, unpackedDir); err != nil {
+			return nil, fmt.Errorf("解压更新包失败：%w", err)
+		}
+		staged.UnpackedDir = unpackedDir
+	case strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz"):
+		if err := extractTarGzSafely(dlPath, unpackedDir); err != nil {
+			return nil, fmt.Errorf("解压更新包失败：%w", err)
+		}
+		staged.UnpackedDir = unpackedDir
+	}
+
+	if staged.UnpackedDir != "" {
+		if err := validateStagedPlatformBinaries(goos, staged.UnpackedDir); err != nil {
+			return nil, err
+		}
+	}
+	return staged, nil
+}
+
+func validateStagedPlatformBinaries(goos, unpackedDir string) error {
+	switch goos {
+	case "windows":
+		p := filepath.Join(unpackedDir, "mygo-run.exe")
+		if _, err := os.Stat(p); err == nil {
+			return validatePEBinary(p)
+		}
+	case "linux":
+		p := filepath.Join(unpackedDir, "mygo-run")
+		if _, err := os.Stat(p); err == nil {
+			return validateELFBinary(p)
+		}
+	case "darwin":
+		for _, cand := range []string{
+			filepath.Join(unpackedDir, "AsterLab.app", "Contents", "MacOS", "mygo-run"),
+			filepath.Join(unpackedDir, "Contents", "MacOS", "mygo-run"),
+			filepath.Join(unpackedDir, "mygo-run"),
+		} {
+			if _, err := os.Stat(cand); err == nil {
+				return validateMachOBinary(cand)
+			}
+		}
+	}
+	return nil
+}
+
+func validateELFBinary(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	var hdr [4]byte
+	if _, err := io.ReadFull(f, hdr[:]); err != nil {
+		return err
+	}
+	if hdr[0] != 0x7f || hdr[1] != 'E' || hdr[2] != 'L' || hdr[3] != 'F' {
+		return fmt.Errorf("更新文件 %s 不是有效的 Linux ELF 可执行程序", filepath.Base(path))
+	}
+	return nil
+}
+
+func validateMachOBinary(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	var hdr [4]byte
+	if _, err := io.ReadFull(f, hdr[:]); err != nil {
+		return err
+	}
+	be := binary.BigEndian.Uint32(hdr[:])
+	le := binary.LittleEndian.Uint32(hdr[:])
+	switch be {
+	case 0xCAFEBABE, 0xCAFEBABF, 0xFEEDFACE, 0xFEEDFACF:
+		return nil
+	}
+	switch le {
+	case 0xFEEDFACE, 0xFEEDFACF:
+		return nil
+	}
+	return fmt.Errorf("更新文件 %s 不是有效的 macOS Mach-O 可执行程序", filepath.Base(path))
+}
+
+func stripTopReleasePrefix(rel string) string {
+	parts := strings.Split(rel, string(os.PathSeparator))
+	if len(parts) > 1 && strings.HasPrefix(strings.ToLower(parts[0]), "asterlab-mygo-") {
+		return filepath.Join(parts[1:]...)
+	}
+	return rel
+}
+
+func extractTarGzSafely(tarGzPath, destDir string) error {
+	f, err := os.Open(tarGzPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gzr, err := gzip.NewReader(f)
+	if err != nil {
+		return err
+	}
+	defer gzr.Close()
+	tr := tar.NewReader(gzr)
+
+	cleanDest := filepath.Clean(destDir)
+	if err := os.MkdirAll(cleanDest, 0o755); err != nil {
+		return err
+	}
+
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		rawName := strings.TrimSpace(hdr.Name)
+		if rawName == "" || rawName == "." || rawName == "./" {
+			continue
+		}
+		if strings.HasPrefix(rawName, "/") || strings.HasPrefix(rawName, "\\") {
+			return fmt.Errorf("压缩包包含非法绝对路径：%s", hdr.Name)
+		}
+		rel := strings.TrimLeft(filepath.FromSlash(strings.TrimPrefix(rawName, "./")), string(os.PathSeparator))
+		rel = stripTopReleasePrefix(rel)
+		if rel == "" || rel == "." {
+			continue
+		}
+		outPath := filepath.Join(cleanDest, rel)
+		relCheck, relErr := filepath.Rel(cleanDest, outPath)
+		if relErr != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(os.PathSeparator)) {
+			return fmt.Errorf("压缩包包含非法路径：%s", hdr.Name)
+		}
+
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(outPath, 0o755); err != nil {
+				return err
+			}
+		case tar.TypeSymlink, tar.TypeLink:
+			return fmt.Errorf("压缩包包含不允许的链接条目：%s", hdr.Name)
+		case tar.TypeReg, tar.TypeRegA:
+			if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+				return err
+			}
+			mode := os.FileMode(hdr.Mode) & 0o777
+			if mode == 0 {
+				mode = 0o644
+			}
+			outFile, err := os.OpenFile(outPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+			if err != nil {
+				return err
+			}
+			_, copyErr := io.Copy(outFile, io.LimitReader(tr, 256<<20))
+			closeErr := outFile.Close()
+			if copyErr != nil {
+				return copyErr
+			}
+			if closeErr != nil {
+				return closeErr
+			}
+		}
+	}
+	return nil
 }
 
 func extractZipSafely(zipPath, destDir string) error {
@@ -846,15 +1147,49 @@ func InstallAndScheduleRestart(ctx context.Context, rel *ReleaseInfo, exePath st
 	return InstallAndScheduleRestartWithState(ctx, rel, exePath, "", pid)
 }
 
-// InstallAndScheduleRestartWithState downloads and verifies the release archive on Windows,
-// backs up local data, atomically swaps binaries in-place (preserving .old.<stamp> for
-// boot-watchdog rollback), and schedules a detached relaunch.
+// InstallAndScheduleRestartWithState downloads and verifies the release archive across platforms,
+// backs up local data, atomically swaps binaries in-place when writable (preserving .old.<stamp>
+// for boot-watchdog rollback), and schedules a detached relaunch.
 func InstallAndScheduleRestartWithState(ctx context.Context, rel *ReleaseInfo, exePath, dataDir string, pid int) (string, error) {
-	if runtime.GOOS != "windows" {
-		return "", fmt.Errorf("当前系统请前往 GitHub Release 页面下载更新包")
-	}
 	if rel == nil {
 		return "", fmt.Errorf("未选择可更新版本")
+	}
+	if runtime.GOOS != "windows" {
+		stageDir, err := os.MkdirTemp("", "asterlab-update-*")
+		if err != nil {
+			return "", err
+		}
+		staged, err := StageReleaseUpdate(ctx, rel, stageDir)
+		if err != nil {
+			_ = os.RemoveAll(stageDir)
+			return "", err
+		}
+		installDir := filepath.Dir(exePath)
+		if runtime.GOOS == "linux" && staged.UnpackedDir != "" && exePath != "" && canWriteDir(installDir) {
+			if _, statErr := os.Stat(filepath.Join(staged.UnpackedDir, "mygo-run")); statErr == nil {
+				BackupLocalData(dataDir, rel.TagName)
+				stamp, swapErr := applyDirectorySwap(staged.UnpackedDir, installDir)
+				if swapErr != nil {
+					return "", swapErr
+				}
+				SaveUpdateState(dataDir, UpdateState{
+					PendingVersion:  rel.TagName,
+					PreviousVersion: Version,
+					BackupStamp:     stamp,
+					BootAttempts:    0,
+					SwappedAt:       time.Now().UTC().Format(time.RFC3339),
+				})
+				_ = os.RemoveAll(stageDir)
+				relaunchSH := fmt.Sprintf("while kill -0 %d 2>/dev/null; do sleep 0.15; done; exec '%s'",
+					pid, strings.ReplaceAll(exePath, "'", "'\"'\"'"))
+				cmd := exec.Command("sh", "-c", relaunchSH)
+				if err := cmd.Start(); err != nil {
+					return "", fmt.Errorf("更新文件已就绪，请手动重启应用：%w", err)
+				}
+				return "tar.gz", nil
+			}
+		}
+		return "", fmt.Errorf("已完成校验并暂存更新包至 %s（SHA256: %s），请手动安装或替换应用", staged.DownloadedPath, staged.SHA256)
 	}
 	stageDir, err := os.MkdirTemp("", "asterlab-update-*")
 	if err != nil {

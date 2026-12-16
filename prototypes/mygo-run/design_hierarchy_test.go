@@ -15,9 +15,7 @@ func TestDesignHierarchyWithoutRunFixture(t *testing.T) {
 	dir := rnaFixtureDataDir(t)
 	t.Setenv("LABWORKBENCH_DATA_DIR", dir)
 	svc, err := runs.NewDesignService()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireLegacyRunsService(t, err)
 	defer svc.Close()
 	doc, err := svc.LoadAsterDoc(context.Background(), "d5525203-56bb-4b52-82c4-0e05f0ed2ff8")
 	if err != nil {
@@ -49,9 +47,7 @@ func TestDesignHierarchyUsesNativeCore(t *testing.T) {
 	dir := rnaFixtureDataDir(t)
 	t.Setenv("LABWORKBENCH_DATA_DIR", dir)
 	svc, err := runs.NewDesignService()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireLegacyRunsService(t, err)
 	defer svc.Close()
 	doc, err := svc.LoadAsterDoc(context.Background(), "d5525203-56bb-4b52-82c4-0e05f0ed2ff8")
 	if err != nil {

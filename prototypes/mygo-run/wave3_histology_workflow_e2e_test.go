@@ -360,22 +360,44 @@ func TestWave3_HistologyIF_LLMOffE2E(t *testing.T) {
 	}, 1360, 900, ui.TesterOptions{Dark: false})
 	ttRunDesk.Frame()
 	saveShot("w3_desktop_run_1360x900.png", ttRunDesk)
-	for _, ai := range ttRunDesk.AccessAll() {
-		if strings.Contains(ai.Name, "染色与孵育时间分布") {
-			_ = ttRunDesk.Click(ai.Name)
-			ttRunDesk.Frame()
-			saveShot("w3_desktop_run_timeline_1360x900.png", ttRunDesk)
-			break
+	clickRunOpTab := func(titleSub string) {
+		t.Helper()
+		var targetName string
+		for _, ai := range ttRunDesk.AccessAll() {
+			if ai.Role == ui.RoleButton && strings.Contains(ai.Name, titleSub) {
+				targetName = ai.Name
+				break
+			}
 		}
-	}
-	for _, ai := range ttRunDesk.AccessAll() {
-		if strings.Contains(ai.Name, "多条件显微图像对照") {
-			_ = ttRunDesk.Click(ai.Name)
-			ttRunDesk.Frame()
-			saveShot("w3_desktop_run_imgcmp_1360x900.png", ttRunDesk)
-			break
+		if targetName == "" {
+			for _, ai := range ttRunDesk.AccessAll() {
+				if strings.Contains(ai.Name, titleSub) {
+					targetName = ai.Name
+					break
+				}
+			}
 		}
+		if targetName == "" {
+			t.Fatalf("Run Console op tab containing %q not found; texts=%v", titleSub, ttRunDesk.Texts())
+		}
+		if err := ttRunDesk.Click(targetName); err != nil {
+			t.Fatalf("click Run Console op tab %q failed: %v", targetName, err)
+		}
+		ttRunDesk.Frame()
+		ttRunDesk.Frame()
 	}
+
+	clickRunOpTab("染色与孵育时间分布")
+	if !ttRunDesk.HasText("脱蜡复水与抗原修复") || !ttRunDesk.HasText("存在超时") {
+		t.Fatalf("expected timeline panel details after clicking 染色与孵育时间分布; texts=%v", ttRunDesk.Texts())
+	}
+	saveShot("w3_desktop_run_timeline_1360x900.png", ttRunDesk)
+
+	clickRunOpTab("多条件显微图像对照")
+	if !ttRunDesk.HasText("Control") || !ttRunDesk.HasText("DAPI") {
+		t.Fatalf("expected image compare panel details after clicking 多条件显微图像对照; texts=%v", ttRunDesk.Texts())
+	}
+	saveShot("w3_desktop_run_imgcmp_1360x900.png", ttRunDesk)
 
 	ttRevDesk := ui.NewTesterWith(func() {
 		c := ui.Current()

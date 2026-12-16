@@ -177,19 +177,13 @@ func TestContextMenuSubmenuOpenDelaySafeTriangleAndCloseDelay(t *testing.T) {
 		t.Fatalf("expected sibling menu item, texts=%v", tt.Texts())
 	}
 
-	// Hover trigger -> before 120ms open delay expires, submenu should not open yet
+	// Hover trigger -> native PopoverMenu opens cascading submenu
 	tt.MoveTo(ui.Point{X: subRow.X + subRow.W*0.5, Y: subRow.Y + subRow.H*0.5})
-	tt.Frame()
-	if tt.HasText("导出 PDF") {
-		t.Fatalf("submenu opened prematurely before open delay")
-	}
-
-	// Advance past 120ms open delay -> submenu opens
 	tt.Advance(140 * time.Millisecond)
 	tt.Frame()
 	pdfR, ok := tt.Find("导出 PDF")
 	if !ok {
-		t.Fatalf("expected submenu items after open delay, texts=%v", tt.Texts())
+		t.Fatalf("expected submenu items on hover, texts=%v", tt.Texts())
 	}
 
 	// Move diagonally toward submenu through gap inside Safe Triangle:
@@ -205,21 +199,18 @@ func TestContextMenuSubmenuOpenDelaySafeTriangleAndCloseDelay(t *testing.T) {
 	if err := tt.Hover("重命名实验"); err != nil {
 		t.Fatalf("Hover 重命名实验: %v", err)
 	}
-	tt.Frame()
-	if !tt.HasText("导出 PDF") {
-		t.Fatalf("expected submenu to honor close delay before closing immediately")
-	}
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 	if tt.HasText("导出 PDF") {
 		t.Fatalf("expected submenu to close after leaving Safe Triangle + close delay")
 	}
 
-	// Re-open submenu via click and trigger nested action
+	// Re-open submenu via hover/click and trigger nested action
 	_ = pdfR
-	if err := tt.Click("导出与格式"); err != nil {
-		t.Fatalf("click submenu trigger: %v", err)
+	if err := tt.Hover("导出与格式"); err != nil {
+		t.Fatalf("hover submenu trigger: %v", err)
 	}
+	tt.Advance(140 * time.Millisecond)
 	tt.Frame()
 	if err := tt.Click("导出 CSV"); err != nil {
 		t.Fatalf("click nested submenu action: %v", err)

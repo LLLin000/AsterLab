@@ -43,14 +43,10 @@ func TestNativeWorkflowTreeDesignAndRunContract(t *testing.T) {
 	t.Setenv("LABWORKBENCH_DATA_DIR", dir)
 	ctx := context.Background()
 	designSvc, err := runs.NewDesignService()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireLegacyRunsService(t, err)
 	defer designSvc.Close()
 	runSvc, err := runs.NewRunService()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireLegacyRunsService(t, err)
 	defer runSvc.Close()
 
 	const designID = "d2d393a8-9af4-452c-beba-c3687503ffee"
@@ -97,14 +93,10 @@ func TestNativeWorkflowTreeHiddenModeRejectsMismatch(t *testing.T) {
 	t.Setenv("LABWORKBENCH_DATA_DIR", dir)
 	ctx := context.Background()
 	designSvc, err := runs.NewDesignService()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireLegacyRunsService(t, err)
 	defer designSvc.Close()
 	runSvc, err := runs.NewRunService()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireLegacyRunsService(t, err)
 	defer runSvc.Close()
 	const runID = "357c2f94-d5bf-4002-951e-f84c73e2d0b7"
 	if _, err := nativeWorkflowTreeJSON(ctx, designSvc, runSvc, "00000000-0000-0000-0000-000000000000", 0, runID); err == nil {
@@ -182,14 +174,10 @@ func TestInspectTreeRejectsRunDesignMismatch(t *testing.T) {
 	t.Setenv("LABWORKBENCH_DATA_DIR", dir)
 	ctx := context.Background()
 	ds, err := runs.NewDesignService()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireLegacyRunsService(t, err)
 	defer ds.Close()
 	rs, err := runs.NewRunService()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireLegacyRunsService(t, err)
 	defer rs.Close()
 	// Run ad9b belongs to d552; query with the RNA extraction design d2d3.
 	_, err = inspectTreeFor(ctx, ds, rs, "d2d393a8-9af4-452c-beba-c3687503ffee", 0, "ad9b452e-f8ea-404b-9a2a-7124f9403b02")
@@ -206,14 +194,10 @@ func TestInspectTreeRunUsesFrozenRevisionNotLatest(t *testing.T) {
 	t.Setenv("LABWORKBENCH_DATA_DIR", dir)
 	ctx := context.Background()
 	ds, err := runs.NewDesignService()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireLegacyRunsService(t, err)
 	defer ds.Close()
 	rs, err := runs.NewRunService()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireLegacyRunsService(t, err)
 	defer rs.Close()
 	result, err := inspectTreeFor(ctx, ds, rs, "d2d393a8-9af4-452c-beba-c3687503ffee", 0, "357c2f94-d5bf-4002-951e-f84c73e2d0b7")
 	if err != nil {
@@ -232,14 +216,10 @@ func TestInspectTreeRejectsWrongRevisionForRun(t *testing.T) {
 	t.Setenv("LABWORKBENCH_DATA_DIR", dir)
 	ctx := context.Background()
 	ds, err := runs.NewDesignService()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireLegacyRunsService(t, err)
 	defer ds.Close()
 	rs, err := runs.NewRunService()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireLegacyRunsService(t, err)
 	defer rs.Close()
 	_, err = inspectTreeFor(ctx, ds, rs, "d5525203-56bb-4b52-82c4-0e05f0ed2ff8", 2, "ad9b452e-f8ea-404b-9a2a-7124f9403b02")
 	if err == nil || !strings.Contains(err.Error(), "does not match requested revision") {
@@ -252,14 +232,10 @@ func TestInspectTreeRunUsesFrozenRevision(t *testing.T) {
 	t.Setenv("LABWORKBENCH_DATA_DIR", dir)
 	ctx := context.Background()
 	ds, err := runs.NewDesignService()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireLegacyRunsService(t, err)
 	defer ds.Close()
 	rs, err := runs.NewRunService()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireLegacyRunsService(t, err)
 	defer rs.Close()
 	result, err := inspectTreeFor(ctx, ds, rs, "d5525203-56bb-4b52-82c4-0e05f0ed2ff8", 0, "ad9b452e-f8ea-404b-9a2a-7124f9403b02")
 	if err != nil {

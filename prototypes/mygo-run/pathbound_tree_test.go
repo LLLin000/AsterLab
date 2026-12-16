@@ -30,19 +30,27 @@ func rnaFixtureDataDir(t *testing.T) string {
 	return dir
 }
 
+func requireLegacyRunsService(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		return
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "no build for") || strings.Contains(msg, "ffi: Runs") {
+		t.Skipf("legacy Rust runs.dll FFI unavailable (superseded by ADR-0002/0003 pure-Go Vault): %v", err)
+	}
+	t.Fatal(err)
+}
+
 func TestPathBoundRunTreeProjection(t *testing.T) {
 	dir := rnaFixtureDataDir(t)
 	t.Setenv("LABWORKBENCH_DATA_DIR", dir)
 	ctx := context.Background()
 	runSvc, err := runs.NewRunService()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireLegacyRunsService(t, err)
 	defer runSvc.Close()
 	designSvc, err := runs.NewDesignService()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireLegacyRunsService(t, err)
 	defer designSvc.Close()
 
 	snap, err := runSvc.LoadRun(ctx, "ad9b452e-f8ea-404b-9a2a-7124f9403b02")
@@ -105,9 +113,7 @@ func TestPathBoundRunWorkspaceUsesNativeCore(t *testing.T) {
 	t.Setenv("LABWORKBENCH_DATA_DIR", dir)
 	ctx := context.Background()
 	runSvc, err := runs.NewRunService()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireLegacyRunsService(t, err)
 	defer runSvc.Close()
 	snap, err := runSvc.LoadRun(ctx, "ad9b452e-f8ea-404b-9a2a-7124f9403b02")
 	if err != nil {

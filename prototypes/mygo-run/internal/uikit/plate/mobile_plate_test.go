@@ -34,7 +34,7 @@ func TestMobileInlinePlateCompactSummaryCard(t *testing.T) {
 	}, 390, 844)
 	tt96.Frame()
 
-	for _, want := range []string{"96 孔板 · 8×12", "已排 4 / 96 孔", "对照组 (2)", "给药组 (2)", "全屏排板 / 读数"} {
+	for _, want := range []string{"96 孔板 · 8×12", "已排 4 / 96 孔", "对照组 2", "给药组 2", "全屏排板 / 读数"} {
 		if !tt96.HasText(want) {
 			t.Fatalf("mobile 96-well summary card missing %q in %v", want, tt96.Texts())
 		}

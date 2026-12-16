@@ -7,8 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"asterlab-mygo-prototype/internal/vault"
 	"github.com/LLLin000/AsterNous/pkg/host"
 	"github.com/LLLin000/AsterNous/pkg/tx"
+	nousui "github.com/LLLin000/AsterNous/ui"
 )
 
 const testDocSource = "---\nasterml: \"2.1\"\nkind: experiment\nid: exp-test\ntitle: Test\n---\n\n```step\nid: s1\ntitle: Incubation\n```\n"
@@ -202,3 +204,114 @@ func TestAdapterWorkspaceReadsAndInProcessAsterCmd(t *testing.T) {
 
 var _ host.DocumentHost = (*adapter)(nil)
 var _ host.WorkspaceHost = (*adapter)(nil)
+
+func TestAdapterLiveDocDiskHashUndoAndModeLabInsertShield(t *testing.T) {
+	dir := t.TempDir()
+	v, err := vault.Open(dir)
+	if err != nil {
+		t.Fatalf("vault.Open: %v", err)
+	}
+	path := filepath.Join(dir, "exp.asterml")
+	if err := os.WriteFile(path, []byte(testDocSource), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ds := vault.NewDocStore(v)
+	ld, err := ds.Open("exp.asterml")
+	if err != nil {
+		t.Fatalf("DocStore.Open: %v", err)
+	}
+
+	// Simulate an unpersisted syntax-broken buffer draft: DiskHash must still match on-disk bytes!
+	ld.ApplySourceDraft(testDocSource + "\n```asterlab\nkind: [broken\n")
+	if !ld.Dirty {
+		t.Fatal("expected ld.Dirty=true when draft has ParseErr")
+	}
+	modeLab := false
+	committedCalls := 0
+	alwaysAsk := false
+	activeSel := "plate-main"
+	p := DocProvider{
+		Path:            func() string { return ld.AbsPath },
+		Source:          func() string { return ld.Source },
+		Dirty:           func() bool { return ld.Dirty },
+		ModeLab:         func() bool { return modeLab },
+		VaultRoot:       func() string { return dir },
+		LiveDoc:         func() *vault.LiveDocument { return ld },
+		AlwaysAskEdit:   func() bool { return alwaysAsk },
+		ActiveSelection: func() string { return activeSel },
+		OnCommitted: func(newSource string) {
+			committedCalls++
+			// Real main.go calls ld.ApplyEdit(newSource): since ReloadIfExternalChanged already
+			// updated ld.Source to newSource, ld.ApplyEdit(newSource) is a zero-write no-op!
+			_ = ld.ApplyEdit(newSource)
+		},
+	}
+	h := NewHost(p)
+	if got, want := h.Docs.DiskHash(), tx.SHA256Hex([]byte(testDocSource)); got != want {
+		t.Fatalf("DiskHash must hash on-disk bytes even with dirty buffer: got=%s want=%s", got, want)
+	}
+	if _, err := h.Docs.CommitEdit(h.Docs.DiskHash(), "k-real-dirty", []tx.EditOp{{CommandID: "doc.append_note", Args: map[string]any{"text": "x"}}}); err == nil || !strings.Contains(err.Error(), tx.ErrUnsavedDraft.Error()) {
+		t.Fatalf("expected ErrUnsavedDraft when buffer truly diverges from disk, got %v", err)
+	}
+
+	// Restore valid buffer == disk while forcing ld.Dirty=true: no spurious ErrUnsavedDraft!
+	if err := ld.ApplyEdit(testDocSource); err != nil {
+		t.Fatal(err)
+	}
+	ld.Dirty = true
+	if h.Docs.Dirty() {
+		t.Fatal("expected Dirty()=false when buffer matches disk bytes")
+	}
+
+	ops := []tx.EditOp{{CommandID: "group.create", Args: map[string]any{"name": "AI Group", "role": "treatment"}}}
+	commitRes, err := h.Docs.CommitEdit(h.Docs.DiskHash(), "k-clean-undo", ops)
+	if err != nil {
+		t.Fatalf("CommitEdit failed: %v", err)
+	}
+	if commitRes.WritesCount != 1 || committedCalls != 1 {
+		t.Fatalf("expected WritesCount=1 and committedCalls=1, got writes=%d calls=%d", commitRes.WritesCount, committedCalls)
+	}
+	if ld.Dirty || !ld.CanUndo() || !strings.Contains(ld.Source, "AI Group") {
+		t.Fatalf("expected LiveDocument synced cleanly with Undo snapshot (dirty=%v canUndo=%v)", ld.Dirty, ld.CanUndo())
+	}
+
+	// Deduplicated replay must NOT trigger OnCommitted again.
+	if _, err := h.Docs.CommitEdit(h.Docs.DiskHash(), "k-clean-undo", ops); err != nil {
+		t.Fatalf("CommitEdit dedup failed: %v", err)
+	}
+	if committedCalls != 1 {
+		t.Fatalf("expected OnCommitted not to fire on dedup, got %d", committedCalls)
+	}
+
+	// Undo restores pre-AI source and RefreshContext detects UserUndidAI.
+	if !ld.Undo() {
+		t.Fatal("expected ld.Undo() to succeed after AI commit")
+	}
+	if strings.Contains(ld.Source, "AI Group") {
+		t.Fatalf("expected Undo to revert AI Group:\n%s", ld.Source)
+	}
+	notice, err := h.Docs.RefreshContext()
+	if err != nil || !notice.UserUndidAI {
+		t.Fatalf("expected UserUndidAI notice after Undo, got notice=%+v err=%v", notice, err)
+	}
+
+	// Controller initialization: ACINLRouter + AlwaysAskEdit + ActiveSelection + ModeLab InsertAsterML shield.
+	store := nousui.NewChatStore()
+	ctrl := NewLiveControllerWithOptions(p, store, nil, LiveControllerOptions{AlwaysAskEdit: &alwaysAsk})
+	defer ctrl.Close()
+	if store.Settings.Peek().AlwaysAskEdit {
+		t.Fatal("expected AlwaysAskEdit=false from LiveControllerOptions")
+	}
+	if ctrl.ActiveSelection() != "plate-main" {
+		t.Fatalf("ActiveSelection = %q, want plate-main", ctrl.ActiveSelection())
+	}
+	ctrl.SetActiveSelection("plate-2")
+	activeSel = ""
+	if ctrl.ActiveSelection() != "plate-2" {
+		t.Fatalf("SetActiveSelection failed, got %q", ctrl.ActiveSelection())
+	}
+	modeLab = true
+	if err := ctrl.InsertAsterML("```asterlab\nkind: plate\n```"); err == nil || !strings.Contains(err.Error(), tx.ErrModeLabShield.Error()) {
+		t.Fatalf("expected ModeLab InsertAsterML to reject with ErrModeLabShield, got %v", err)
+	}
+}

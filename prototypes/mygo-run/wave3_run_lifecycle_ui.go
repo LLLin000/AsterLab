@@ -1,7 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -11,6 +17,7 @@ import (
 	"github.com/LLLin000/AsterCore/vizui"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -126,13 +133,44 @@ func (a *app) renderWave3RunAllocationAudit(relPath string, run *asterdoc.Scient
 	).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Text("样本–检测分配冻结审计 (SC-09)").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-			components.Badge(fmt.Sprintf("独立样本 %d", au.IndependentSampleCount), components.BadgeNeutral)
-			components.Badge(fmt.Sprintf("检测单元 %d", au.AssayUnitCount), components.BadgeNeutral)
-			components.Badge(fmt.Sprintf("独立阴性对照 %d", au.ControlCount), components.BadgeWarning)
+			kit.Badge(fmt.Sprintf("独立样本 %d", au.IndependentSampleCount), components.BadgeNeutral)
+			kit.Badge(fmt.Sprintf("检测单元 %d", au.AssayUnitCount), components.BadgeNeutral)
+			kit.Badge(fmt.Sprintf("独立阴性对照 %d", au.ControlCount), components.BadgeWarning)
 			if confirmedCount > 0 {
-				components.Badge(fmt.Sprintf("已确认锁定样本 %d", confirmedCount), components.BadgeSuccess)
+				kit.Badge(fmt.Sprintf("已确认锁定样本 %d", confirmedCount), components.BadgeSuccess)
 			}
 		})
+		allocModel := op.AllocationModel
+		if allocModel == nil && strings.TrimSpace(run.FrozenDesignSource) != "" {
+			if frozenDoc, pErr := asterdoc.Parse(run.FrozenDesignSource); pErr == nil && frozenDoc != nil {
+				for _, m := range asterdoc.FlattenModules(frozenDoc) {
+					if m.ID == op.ModuleID && m.Kind == "data_table" && coreasterdoc.IsAllocationMatrixModule(m.Data) {
+						if parsedAlloc, aErr := coreasterdoc.ParseAllocationMatrix(m.Data); aErr == nil {
+							allocModel = &parsedAlloc
+						}
+						break
+					}
+				}
+			}
+		}
+		if allocModel != nil {
+			st := vizui.NewAllocationMatrixBlockState(run.RunID+":"+op.OperationID, *allocModel)
+			st.Mode = "run"
+			st.Embedded = true
+			st.ReadOnly = run.Status != asterdoc.RunStatusRunning
+			for k, v := range op.AllocationProgress {
+				st.RunProgress[k] = v
+			}
+			st.OnChange = func() {
+				if err := asterdoc.SyncRunAllocationProgress(run, op.OperationID, st.RunProgress, time.Now()); err != nil {
+					a.setRunError(relPath, err.Error())
+					a.invalidateUI()
+					return
+				}
+				a.saveUpdatedRun(relPath, run)
+			}
+			vizui.RenderAllocationMatrixContent(tok.Tokens, st, runHeatmapMobile())
+		}
 		if len(sampleIDs) > 0 && run.Status == asterdoc.RunStatusRunning {
 			firstPending := ""
 			for _, sid := range sampleIDs {
@@ -198,11 +236,25 @@ func (a *app) renderWave3RunSlideRackPanel(relPath string, run *asterdoc.Scienti
 	st.Embedded = true
 	st.ReadOnly = run.Status != asterdoc.RunStatusRunning
 	for idx, reg := range model.Regions {
-		if ws, hasWS := run.WellStatuses[plate.ID][reg.SlotID]; hasWS && ws.Flagged {
-			st.RunStages[reg.SlotID] = "脱片异常"
-		} else if idx < len(op.ResolvedWells) {
-			st.RunStages[reg.SlotID] = "已染色"
+		if ws, hasWS := run.WellStatuses[plate.ID][reg.SlotID]; hasWS {
+			if ws.Flagged || ws.ExcludeFromAnalysis || ws.Removed {
+				st.Model.Regions[idx].Excluded = true
+				st.Model.Regions[idx].ExcludeReason = firstNonEmptyRun(ws.FlagReason, ws.AnalysisExcludeReason, "脱片/干片")
+				st.RunStages[reg.SlotID] = "脱片异常"
+			} else if strings.TrimSpace(ws.Stage) != "" {
+				st.RunStages[reg.SlotID] = ws.Stage
+			}
+		} else if op.Status == asterdoc.RunOpCompleted && idx < len(op.ResolvedWells) {
+			st.RunStages[reg.SlotID] = "已封片"
 		}
+	}
+	st.OnChange = func() {
+		if err := asterdoc.SyncRunSlideRackState(run, plate.ID, st.Model, st.RunStages, time.Now()); err != nil {
+			a.setRunError(relPath, err.Error())
+			a.invalidateUI()
+			return
+		}
+		a.saveUpdatedRun(relPath, run)
 	}
 	ui.Column().Key("run-w3-rack:"+run.RunID+":"+plate.ID).Style(
 		style.Width(style.Fill),
@@ -216,11 +268,28 @@ func (a *app) renderWave3RunSlideRackPanel(relPath string, run *asterdoc.Scienti
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Textf("目标染色架：%s（本次操作目标 %d 个区域）", firstNonEmptyRun(plate.Title, plate.ID), len(op.ResolvedWells)).
 				Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-			_ = relPath
 		})
 		vizui.RenderSlideRackContent(tok.Tokens, st, runHeatmapMobile())
 	})
 	return true
+}
+
+func (a *app) importWave3RunImageSlotBytes(relPath string, run *asterdoc.ScientificRun, opID, slotID, filename string, raw []byte) error {
+	var w, h int
+	if cfg, _, err := image.DecodeConfig(bytes.NewReader(raw)); err == nil {
+		w, h = cfg.Width, cfg.Height
+	}
+	var store asterdoc.ExternalAttachmentStore
+	if a.vault != nil {
+		store = a.vault
+	}
+	if err := asterdoc.CaptureRunImageSlot(run, opID, slotID, filename, raw, store, w, h, 0, 0, 0, "", false, time.Now()); err != nil {
+		a.setRunError(relPath, err.Error())
+		a.invalidateUI()
+		return err
+	}
+	a.saveUpdatedRun(relPath, run)
+	return nil
 }
 
 func (a *app) renderWave3RunImageComparePanel(relPath string, run *asterdoc.ScientificRun, op *asterdoc.RunOperationRecord) {
@@ -232,6 +301,30 @@ func (a *app) renderWave3RunImageComparePanel(relPath string, run *asterdoc.Scie
 	st.Mode = "run"
 	st.Embedded = true
 	st.ReadOnly = run.Status != asterdoc.RunStatusRunning
+	st.OnPickImport = func(slotID string) {
+		paths, pErr := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent: mygo.FocusedWindow(),
+			Title:  fmt.Sprintf("为 %s 选择显微图像", slotID),
+		})
+		if pErr != nil || len(paths) == 0 || strings.TrimSpace(paths[0]) == "" {
+			return
+		}
+		raw, rErr := os.ReadFile(paths[0])
+		if rErr != nil {
+			a.setRunError(relPath, fmt.Sprintf("读取图像文件失败：%v", rErr))
+			a.invalidateUI()
+			return
+		}
+		_ = a.importWave3RunImageSlotBytes(relPath, run, op.OperationID, slotID, filepath.Base(paths[0]), raw)
+	}
+	st.OnChange = func() {
+		if err := asterdoc.SyncRunImageCompareModel(run, op.OperationID, st.Model, time.Now()); err != nil {
+			a.setRunError(relPath, err.Error())
+			a.invalidateUI()
+			return
+		}
+		a.saveUpdatedRun(relPath, run)
+	}
 	st.LoadImage = func(assetPath string) ui.ImageSource {
 		if a.vault == nil || strings.TrimSpace(assetPath) == "" {
 			return nil

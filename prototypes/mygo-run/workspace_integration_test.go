@@ -336,11 +336,13 @@ stage: "planned"
 		t.Fatal(err)
 	}
 
-	// Sabotage .asterlab/history with a regular file so snapshotDocFile fails
-	histPath := filepath.Join(vRoot, ".asterlab", "history")
-	_ = os.RemoveAll(histPath)
-	if err := os.WriteFile(histPath, []byte("not-a-dir"), 0o644); err != nil {
-		t.Fatal(err)
+	// Sabotage .asterlab/history and .asterlab/plan-snapshots so plan freeze fails
+	for _, dirName := range []string{"history", "plan-snapshots"} {
+		p := filepath.Join(vRoot, ".asterlab", dirName)
+		_ = os.RemoveAll(p)
+		if err := os.WriteFile(p, []byte("not-a-dir"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	if err := a.appendStepObservation(entry.RelPath, "s1", "observation", "冻结失败不应写入"); err == nil {

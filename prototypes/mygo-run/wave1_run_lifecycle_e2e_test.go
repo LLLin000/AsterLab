@@ -229,13 +229,18 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 				if info.Offscreen || info.Bounds.W <= 0 || info.Bounds.H <= 0 {
 					continue
 				}
-				if info.Name == targetLabel && info.Bounds.X >= anc.X-24 && info.Bounds.Y >= anc.Y-12 && info.Bounds.Y >= 40 && info.Bounds.Y+info.Bounds.H <= 850 {
+				if info.Name == targetLabel && info.Bounds.X >= anc.X-24 && info.Bounds.Y >= anc.Y-12 && info.Bounds.Y >= 40 && info.Bounds.Y+info.Bounds.H <= 885 {
 					return info.Bounds, true
 				}
 			}
 			return ui.Rect{}, false
 		}
 		r, ok := findBelow()
+		for i := 0; !ok && i < 12; i++ {
+			tt.Scroll(pt, 0, 180)
+			tt.Frame()
+			r, ok = findBelow()
+		}
 		for i := 0; !ok && i < 12; i++ {
 			tt.Scroll(pt, 0, -180)
 			tt.Frame()

@@ -118,10 +118,11 @@ func (s *Shell) renderSpotlightTour(tok theme.Tokens) {
 			t := c.Theme()
 			insets := c.SafeArea().Peek()
 			topSafe, rightSafe, bottomSafe, leftSafe := insets.Top, insets.Right, insets.Bottom, insets.Left
-			ui.Box().Key("mb-spotlight-tour-scrim").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Text.Alpha(0.36)), style.Padding(t.Space(4)+topSafe, t.Space(4)+rightSafe, t.Space(4)+bottomSafe, t.Space(4)+leftSafe), style.Align(style.Center), style.Justify(style.Center)).Modal().
+			ui.Box().Key("mb-spotlight-tour-scrim").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Scrim), style.Padding(t.Space(4)+topSafe, t.Space(4)+rightSafe, t.Space(4)+bottomSafe, t.Space(4)+leftSafe), style.Align(style.Center), style.Justify(style.Center)).Modal().
 				Children(func() {
 					card := ui.Column().Key(fmt.Sprintf("mb-tour-card-%d", s.TourStep)).
-						Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing16)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.BorderStrong), style.Gap(float32(tok.Spacing12)))
+						Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing16)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.Gap(float32(tok.Spacing12)), theme.ModalDialogTransition())
+					theme.ApplyTopLitBorder(card, tok, 1)
 					card.Children(func() {
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 							kit.Badge(step.Badge, components.BadgeAccent)
@@ -185,9 +186,9 @@ func (s *Shell) renderSpotlightTour(tok theme.Tokens) {
 	}
 
 	// Full-window calm scrim overlay
-	ui.Box().Key("spotlight-tour-scrim").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Text.Alpha(0.32))).Children(func() {
+	ui.Box().Key("spotlight-tour-scrim").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Scrim)).Children(func() {
 		// Visual spotlight frame highlighting the target region of the current step
-		hl := ui.Box().Key("tour-hl-"+step.Region).Style(style.Position(style.Absolute), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Accent.Alpha(0.08)), style.BorderWidth(2), style.BorderColor(tok.Accent))
+		hl := ui.Box().Key("tour-hl-"+step.Region).Style(style.Position(style.Absolute), style.Radius(float32(tok.PanelRadius)), style.Background(tok.SelectedRow.Alpha(0.45)), style.BorderWidth(2), style.BorderColor(tok.Accent))
 		switch step.Region {
 		case "left":
 			hl.Style(style.Top(8), style.Bottom(34), style.Left(8), style.Width(252))
@@ -205,7 +206,8 @@ func (s *Shell) renderSpotlightTour(tok theme.Tokens) {
 		cardWrap := ui.Box().Key("tour-card-wrap").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center))
 		cardWrap.Children(func() {
 			card := ui.Column().Key(fmt.Sprintf("tour-card-%d", s.TourStep)).
-				Style(style.Width(float32(tok.Spacing48)*10.5), style.Padding(float32(tok.Spacing24)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.BorderStrong), style.Gap(float32(tok.Spacing12)))
+				Style(style.Width(float32(tok.Spacing48)*10.5), style.Padding(float32(tok.Spacing24)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.Gap(float32(tok.Spacing12)), theme.ModalDialogTransition())
+			theme.ApplyTopLitBorder(card, tok, 1)
 			card.Children(func() {
 				// Top header: step badge + close
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {

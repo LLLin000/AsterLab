@@ -11,9 +11,7 @@ func TestProtocolBlockPreviewFixture(t *testing.T) {
 	dir := rnaFixtureDataDir(t)
 	t.Setenv("LABWORKBENCH_DATA_DIR", dir)
 	svc, err := runs.NewDesignService()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireLegacyRunsService(t, err)
 	defer svc.Close()
 	preview, err := svc.PreviewProtocolBlock(context.Background(), "c23df8e1-3f2a-4449-8ac9-a4bb7256a113")
 	if err != nil {

@@ -8,6 +8,7 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+WORKSPACE_ROOT = ROOT.parent
 PROTO = ROOT / "prototypes" / "mygo-run"
 
 TARGET_DIRS = [
@@ -17,6 +18,17 @@ TARGET_DIRS = [
     PROTO / "internal" / "uikit" / "kit",
     PROTO / "internal" / "storybook",
     PROTO / "cmd" / "storybook",
+    # Sibling clean UI packages (present in multi-repo integration workspace)
+    WORKSPACE_ROOT / "AsterUI" / "agent",
+    WORKSPACE_ROOT / "AsterUI" / "components",
+    WORKSPACE_ROOT / "AsterUI" / "craft",
+    WORKSPACE_ROOT / "AsterUI" / "gallery",
+    WORKSPACE_ROOT / "AsterUI" / "motion",
+    WORKSPACE_ROOT / "AsterUI" / "cmd",
+    WORKSPACE_ROOT / "AsterCore" / "vizui",
+    WORKSPACE_ROOT / "AsterCore" / "vizui" / "labsticker",
+    WORKSPACE_ROOT / "AsterNous" / "ui",
+    WORKSPACE_ROOT / "AsterNous" / "ui" / "cmd",
 ]
 TARGET_FILES = [
     PROTO / "experiment_page.go",
@@ -52,8 +64,8 @@ LITERAL_COLOR_RE = re.compile(r"\b(?:ui|s|style)\.(Hex|RGBA)\(")
 TINY_REM_RE = re.compile(r"\bt\.Rem\(\s*0?\.(?:[0-7]\d*|8[0-4])\s*\)")
 RAW_CTX_MENU_RE = re.compile(r"\bcomponents\.ContextMenu\(")
 LITERAL_FONT_RE = re.compile(r"\bFontSize\(\s*[0-9]")
-LITERAL_RADIUS_RE = re.compile(r"\bRadius\(\s*[0-9]")
-PADDING_CALL_RE = re.compile(r"\bPadding\(([^)]+)\)")
+LITERAL_RADIUS_RE = re.compile(r"\bRadius\(\s*(?!0(?:\.0+)?\s*\))[0-9]")
+PADDING_CALL_RE = re.compile(r"\b(?:ui|s|style)\.Padding\(([^)]+)\)")
 NUMERIC_ARG_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?$")
 
 
@@ -79,7 +91,10 @@ def has_nonzero_literal_padding(line: str) -> str | None:
 def main() -> int:
     violations: list[str] = []
     for path in iter_go_files(TARGET_DIRS, TARGET_FILES):
-        rel = path.relative_to(ROOT).as_posix()
+        try:
+            rel = path.relative_to(ROOT).as_posix()
+        except ValueError:
+            rel = path.relative_to(WORKSPACE_ROOT).as_posix()
         for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             stripped = line.strip()
             if stripped.startswith("//"):

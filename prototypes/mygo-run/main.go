@@ -304,6 +304,17 @@ type app struct {
 	saveExportFileFn    func(defaultName, title string, data []byte) (string, error)
 	openImportFileFn    func(title string) (string, error)
 
+	docActiveSelection          map[string]string
+	sealedDocCache              map[string]bool
+	pendingNousInsert           *pendingNousInsertState
+	nousApproveInsertFn         func(diffPreview string) bool
+	instrumentWatcher           *vault.InstrumentWatcher
+	watchIngestPending          *vault.IngestedInstrumentFile
+	watchIngestPendingDismissed string
+	prevViewFocusedCell         map[string]string
+	prevViewSelectedGroup       map[string]string
+	prevViewSelectedGroupSet    map[string]bool
+
 	// Isolated Wave 1 Step 3 Scientific Run Lifecycle UI state (never writes back into Design)
 	activeRunByDoc   map[string]string
 	reviewRunByDoc   map[string]string
@@ -5050,72 +5061,14 @@ func main() {
 			ld, err := a.docStore.Open(a.shell.CurrentDocRelPath)
 			return err == nil && ld != nil && ld.Dirty
 		},
+		NousActiveSelection: func() string {
+			return a.activeSelectionForCurrentDoc()
+		},
 		OnNousCommitted: func(newSource string) {
-			if a.shell == nil || a.docStore == nil || a.shell.CurrentDocRelPath == "" {
-				return
-			}
-			rel := a.shell.CurrentDocRelPath
-			ld, err := a.docStore.Open(rel)
-			if err != nil {
-				return
-			}
-			if a.vault != nil {
-				_ = a.vault.RecordSnapshot(rel, ld.Source, false)
-			}
-			if err := ld.ApplyEdit(newSource); err != nil {
-				a.syncErr = fmt.Sprintf("AI 编辑同步失败：%v", err)
-				return
-			}
-			if a.vault != nil {
-				ld.NotifySaved(a.vault, false)
-			}
-			if a.vaultIndex != nil {
-				a.vaultIndex.UpsertSource(rel, ld.Source)
-			}
-			a.lastCompanionKey = ""
-			a.refreshVaultTreeAndCalendar()
-			a.syncActiveDocCompanionState(rel, ld.Source, ld.Parsed)
+			a.handleNousCommitted(newSource)
 		},
 		OnNousInsertAsterML: func(asterml string) error {
-			if a.shell == nil || a.docStore == nil || a.shell.CurrentDocRelPath == "" {
-				return fmt.Errorf("请先打开一个实验文档再插入内容")
-			}
-			block := strings.TrimSpace(asterml)
-			if block == "" {
-				return nil
-			}
-			rel := a.shell.CurrentDocRelPath
-			ld, err := a.docStore.Open(rel)
-			if err != nil {
-				return err
-			}
-			if a.vault != nil {
-				_ = a.vault.RecordSnapshot(rel, ld.Source, false)
-			}
-			base := strings.TrimRight(ld.Source, "\r\n")
-			next := block + "\n"
-			if base != "" {
-				next = base + "\n\n" + block + "\n"
-			}
-			if err := ld.ApplyEdit(next); err != nil {
-				a.syncErr = fmt.Sprintf("插入 AsterML 失败：%v", err)
-				return err
-			}
-			if err := ld.Flush(); err != nil {
-				return err
-			}
-			if a.vault != nil {
-				ld.NotifySaved(a.vault, false)
-			}
-			if a.vaultIndex != nil {
-				a.vaultIndex.UpsertSource(rel, ld.Source)
-			}
-			a.lastCompanionKey = ""
-			a.refreshVaultTreeAndCalendar()
-			a.syncActiveDocCompanionState(rel, ld.Source, ld.Parsed)
-			a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "已插入到文档"})
-			a.shell.Invalidate()
-			return nil
+			return a.insertNousAsterML(asterml)
 		},
 		OnApplyDocSuggestion: func(item shell.DocSuggestionItem) {
 			if a.shell == nil || a.docStore == nil || a.shell.CurrentDocRelPath == "" {
@@ -5247,6 +5200,7 @@ func main() {
 			if a.shell != nil {
 				if tab := a.shell.ActiveTab(); tab != nil && tab.Kind == shell.TabFile && tab.FilePath != "" {
 					a.setDocSelectedStep(tab.FilePath, stepID)
+					a.setDocActiveSelection(tab.FilePath, stepID)
 				}
 			}
 		},
@@ -5326,6 +5280,7 @@ func main() {
 			a.pollTimers()
 			a.renderSyncErrorBanner()
 			a.renderVaultNewExperimentDialog()
+			a.renderNousInsertApprovalDialog()
 			a.renderImportDialog()
 			a.renderPhotoRouteSheet()
 			a.renderSciCameraOverlay()
@@ -5334,6 +5289,7 @@ func main() {
 		},
 		IsExternalModalOpen: func() bool {
 			return a.newExpOpen || a.importOpen || a.linkDialogOpen || a.confirmDesignSwitch ||
+				a.pendingNousInsert != nil ||
 				(a.pendingPhotoRoute != nil && a.pendingPhotoRoute.open) ||
 				a.isExternalModalOrGalleryOpen() ||
 				(a.tools != nil && (a.tools.PantryDialogOpen || a.tools.PantryBoxDialogOpen || a.tools.VivariumDialogOpen || a.tools.VivariumPeekOpen))
@@ -5360,6 +5316,60 @@ func main() {
 						a.syncErr = "当前文档语法尚未闭合，请先修复后再导出 PDF"
 					}
 				},
+			},
+			{
+				ID:       "export-xlsx",
+				Title:    "导出 Excel (.xlsx)",
+				Subtitle: "导出包含元数据、实验分组、孔板布局、配方与统计汇总的多工作表 Excel",
+				OnRun:    func() { a.runPaletteActionErrorToast("导出 Excel", a.exportActiveDocXLSX()) },
+			},
+			{
+				ID:       "export-pzfx",
+				Title:    "导出 GraphPad Prism (.pzfx)",
+				Subtitle: "导出兼容 GraphPad Prism 5+ 的 XML 表格文件（保留剔除异常值标记）",
+				OnRun:    func() { a.runPaletteActionErrorToast("导出 Prism", a.exportActiveDocPZFX()) },
+			},
+			{
+				ID:       "import-pzfx",
+				Title:    "导入 Prism (.pzfx)",
+				Subtitle: "导入 GraphPad Prism .pzfx 数据表到当前实验文档或新建实验",
+				OnRun:    func() { a.runPaletteActionErrorToast("导入 Prism", a.importPZFXAction()) },
+			},
+			{
+				ID:       "export-asterbundle",
+				Title:    "导出完整项目包 (.asterbundle)",
+				Subtitle: "打包当前实验、关联附件及计划快照为含 SHA-256 清单的可迁移归档",
+				OnRun:    func() { a.runPaletteActionErrorToast("导出项目包", a.exportActiveDocBundle()) },
+			},
+			{
+				ID:       "import-asterbundle",
+				Title:    "导入项目包 (.asterbundle)",
+				Subtitle: "校验 SHA-256 清单并将完整实验及附件导入当前实验库",
+				OnRun:    func() { a.runPaletteActionErrorToast("导入项目包", a.importAsterBundleAction()) },
+			},
+			{
+				ID:       "export-eln",
+				Title:    "导出 RO-Crate 归档 (.eln)",
+				Subtitle: "按 ELN Consortium RO-Crate v1.1 标准归档实验记录、附件与原始数据",
+				OnRun:    func() { a.runPaletteActionErrorToast("导出 RO-Crate 归档", a.exportActiveDocELN()) },
+			},
+			{
+				ID:       "import-sop",
+				Title:    "导入 SOP 文档 (.docx / .md / .txt)",
+				Subtitle: "自动解析 SOP 步骤、参数、计时与核对项生成新实验记录",
+				OnRun:    func() { a.runPaletteActionErrorToast("导入 SOP 文档", a.importSOPAction()) },
+			},
+			{
+				ID:       "seal-doc",
+				Title:    "电子签章锁定记录",
+				Subtitle: "使用 Ed25519 私钥签名归档并设为只读锁定状态 (21 CFR Part 11)",
+				OnRun:    func() { a.runPaletteActionErrorToast("电子签章锁定", a.sealActiveDocumentAction()) },
+			},
+			{
+				ID:       "verify-seal",
+				Title:    "校验签名完整性",
+				Subtitle: "验证当前实验文档及其关联附件的 Ed25519 签章与 SHA-256 摘要",
+				OnRun:    func() { a.runPaletteActionErrorToast("签名校验", a.verifyActiveDocumentSealAction()) },
 			},
 			{
 				ID:       "open-calc",

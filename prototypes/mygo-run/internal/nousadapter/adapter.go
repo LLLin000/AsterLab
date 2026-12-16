@@ -16,10 +16,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/LLLin000/AsterNous/pkg/host"
-	"github.com/LLLin000/AsterNous/pkg/tx"
+	"asterlab-mygo-prototype/internal/vault"
 	"github.com/LLLin000/AsterNous/pkg/aci"
+	"github.com/LLLin000/AsterNous/pkg/host"
 	astercorehost "github.com/LLLin000/AsterNous/pkg/host/astercore"
+	"github.com/LLLin000/AsterNous/pkg/tx"
 )
 
 // CalendarEntry is a lightweight projection of a scheduled event from AsterLab Shell.
@@ -77,6 +78,8 @@ type DocProvider struct {
 	Dirty           func() bool
 	ModeLab         func() bool
 	VaultRoot       func() string
+	LiveDoc         func() *vault.LiveDocument
+	AlwaysAskEdit   func() bool
 	OnCommitted     func(newSource string)
 	OnInsertAsterML func(asterml string) error
 	CalendarEvents  func() []CalendarEntry
@@ -104,6 +107,13 @@ func (p DocProvider) source() string {
 func (p DocProvider) dirty() bool { return p.Dirty != nil && p.Dirty() }
 
 func (p DocProvider) modeLab() bool { return p.ModeLab != nil && p.ModeLab() }
+
+func (p DocProvider) liveDoc() *vault.LiveDocument {
+	if p.LiveDoc == nil {
+		return nil
+	}
+	return p.LiveDoc()
+}
 
 func (p DocProvider) vaultRoot() string {
 	if p.VaultRoot != nil {
@@ -175,21 +185,57 @@ func NewACIService(p DocProvider, sessionID string, advisor aci.SemanticAdvisor)
 	})
 }
 
+func (a *adapter) diskBytesAndHash() ([]byte, string, bool) {
+	if path := strings.TrimSpace(a.p.path()); path != "" {
+		if b, err := os.ReadFile(path); err == nil {
+			return b, tx.SHA256Hex(b), true
+		}
+	}
+	b := []byte(a.p.source())
+	return b, tx.SHA256Hex(b), false
+}
+
+func (a *adapter) hasUnsavedDraft() bool {
+	if ld := a.p.liveDoc(); ld != nil {
+		if !ld.Dirty {
+			return false
+		}
+		if diskBytes, _, ok := a.diskBytesAndHash(); ok {
+			normDisk := strings.ReplaceAll(string(diskBytes), "\r\n", "\n")
+			normBuf := strings.ReplaceAll(ld.Source, "\r\n", "\n")
+			return normDisk != normBuf
+		}
+		return true
+	}
+	if a.p.Dirty != nil {
+		return a.p.Dirty()
+	}
+	return false
+}
+
 func (a *adapter) refresh() {
 	src := a.p.source()
+	diskBytes, diskHash, hasDisk := a.diskBytesAndHash()
+	dirty := a.hasUnsavedDraft()
+	if hasDisk && !dirty {
+		src = string(diskBytes)
+	}
 	a.doc.Path = a.p.path()
 	a.doc.Buffer = src
-	a.doc.Dirty = a.p.dirty()
-	a.doc.DiskHash = tx.SHA256Hex([]byte(src))
+	a.doc.Dirty = dirty
+	a.doc.DiskHash = diskHash
 	a.gate.ModeLab = a.p.modeLab()
 	a.gate.WALPath = filepath.Join(a.p.vaultRoot(), ".asterlab", "tx", "wal.jsonl")
 }
 
 func (a *adapter) Path() string { return a.p.path() }
 
-func (a *adapter) DiskHash() string { return tx.SHA256Hex([]byte(a.p.source())) }
+func (a *adapter) DiskHash() string {
+	_, hash, _ := a.diskBytesAndHash()
+	return hash
+}
 
-func (a *adapter) Dirty() bool { return a.p.dirty() }
+func (a *adapter) Dirty() bool { return a.hasUnsavedDraft() }
 
 func (a *adapter) ModeLab() bool { return a.p.modeLab() }
 
@@ -197,8 +243,14 @@ func (a *adapter) RefreshContext() (tx.ContextNotice, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.refresh()
-	if a.p.dirty() {
+	if a.doc.Dirty {
 		return tx.ContextNotice{UnsavedDraft: true, Message: "editor buffer has unsaved changes"}, nil
+	}
+	if a.doc.LastCommittedHash != "" && tx.NormalizeHash(a.doc.DiskHash) != tx.NormalizeHash(a.doc.LastCommittedHash) {
+		return tx.ContextNotice{
+			UserUndidAI: true,
+			Message:     fmt.Sprintf("document changed after AI commit (%s -> %s)", shortHashLen(a.doc.LastCommittedHash, 8), shortHashLen(a.doc.DiskHash, 8)),
+		}, nil
 	}
 	return tx.ContextNotice{}, nil
 }
@@ -211,11 +263,15 @@ func (a *adapter) Inspect(uri string) (string, error) {
 }
 
 func (a *adapter) PreviewEdit(expectedHash string, ops []tx.EditOp) (string, error) {
-	src := a.p.source()
+	diskBytes, curHash, hasDisk := a.diskBytesAndHash()
 	if expectedHash != "" {
-		if cur := tx.SHA256Hex([]byte(src)); tx.NormalizeHash(cur) != tx.NormalizeHash(expectedHash) {
-			return "", fmt.Errorf("%w: disk=%s expected=%s", tx.ErrConflict, cur[:8], expectedHash[:min(8, len(expectedHash))])
+		if tx.NormalizeHash(curHash) != tx.NormalizeHash(expectedHash) {
+			return "", fmt.Errorf("%w: disk=%s expected=%s", tx.ErrConflict, shortHashLen(curHash, 8), shortHashLen(expectedHash, 8))
 		}
+	}
+	src := a.p.source()
+	if hasDisk && !a.hasUnsavedDraft() {
+		src = string(diskBytes)
 	}
 	next, err := astercorehost.ApplyOps(src, ops, a.p.modeLab())
 	if err != nil {
@@ -224,39 +280,58 @@ func (a *adapter) PreviewEdit(expectedHash string, ops []tx.EditOp) (string, err
 	return tx.UnifiedDiff(src, next, a.p.path()), nil
 }
 
-// CommitEdit applies ops through tx.HarnessGate against the on-disk file
-// (opened fresh via tx.OpenLiveDocument). Approval is forced for this call
-// only: EditTool already obtained user approval before invoking the host.
-// On success (including idempotent dedup) OnCommitted receives the new
-// source so the AsterLab editor reloads from disk.
+// CommitEdit applies ops through tx.HarnessGate against the on-disk file,
+// preserving LastCommittedHash, syncing *vault.LiveDocument's undo stack
+// without redundant disk writes, and firing OnCommitted only when writes occur.
 func (a *adapter) CommitEdit(expectedHash, idempotencyKey string, ops []tx.EditOp) (tx.CommitResult, error) {
 	path := a.p.path()
 	if path == "" {
 		return tx.CommitResult{}, fmt.Errorf("nousadapter: no document path")
 	}
-	if a.p.dirty() {
+	if a.hasUnsavedDraft() {
 		return tx.CommitResult{}, fmt.Errorf("%w: save editor buffer before AI commit", tx.ErrUnsavedDraft)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.refresh()
-	doc, err := tx.OpenLiveDocument(path)
+	diskDoc, err := tx.OpenLiveDocument(path)
 	if err != nil {
 		return tx.CommitResult{}, err
 	}
+	a.doc.Path = diskDoc.Path
+	a.doc.DiskHash = diskDoc.DiskHash
+	a.doc.Buffer = diskDoc.Buffer
+	a.doc.Dirty = false
+
 	prev := a.gate.ApproveFn
 	a.gate.ApproveFn = func(string) bool { return true }
 	defer func() { a.gate.ApproveFn = prev }()
-	res, err := a.gate.ExecuteEdit(doc, expectedHash, idempotencyKey, ops)
+	res, err := a.gate.ExecuteEdit(a.doc, expectedHash, idempotencyKey, ops)
 	if err != nil {
 		return tx.CommitResult{}, err
 	}
-	nextSource, err := os.ReadFile(path)
-	if err != nil {
-		return tx.CommitResult{}, err
+	if res.WritesCount == 0 {
+		return res, nil
+	}
+	nextSource := a.doc.Buffer
+	if nextSource == "" {
+		raw, rErr := os.ReadFile(path)
+		if rErr != nil {
+			return tx.CommitResult{}, rErr
+		}
+		nextSource = string(raw)
+	}
+	if ld := a.p.liveDoc(); ld != nil {
+		// Ensure mtime advances past ld.DiskMtime even within the same filesystem clock tick
+		// so ReloadIfExternalChanged pushes onto ld's Undo stack with zero extra disk writes.
+		if info, sErr := os.Stat(path); sErr == nil && !info.ModTime().After(ld.DiskMtime) {
+			nextMod := ld.DiskMtime.Add(time.Millisecond)
+			_ = os.Chtimes(path, nextMod, nextMod)
+		}
+		_, _ = ld.ReloadIfExternalChanged()
 	}
 	if a.p.OnCommitted != nil {
-		a.p.OnCommitted(string(nextSource))
+		a.p.OnCommitted(nextSource)
 	}
 	return res, nil
 }

@@ -2121,9 +2121,7 @@ func TestClose04RecordFetchDecodesRNAFixture(t *testing.T) {
 	t.Setenv("LABWORKBENCH_DATA_DIR", dir)
 	ctx := context.Background()
 	rs, err := runs.NewRunService()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireLegacyRunsService(t, err)
 	defer rs.Close()
 
 	proj, err := record.Fetch(ctx, rs, record.FetchInput{
@@ -2159,9 +2157,7 @@ func TestClose04LegacyDeriveEvidenceAndAsterDocRefusal(t *testing.T) {
 	t.Setenv("LABWORKBENCH_DATA_DIR", dir)
 	ctx := context.Background()
 	ds, err := runs.NewDesignService()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireLegacyRunsService(t, err)
 	defer ds.Close()
 
 	derived, err := ds.DeriveDesignFromRun(ctx, runs.DeriveDesignInput{

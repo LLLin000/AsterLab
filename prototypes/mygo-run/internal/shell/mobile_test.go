@@ -479,3 +479,57 @@ func TestMobileDefaultFileOpenModeLab(t *testing.T) {
 		t.Fatal("expected MobileMenuSheetOpen to be false after HandleMobileBack")
 	}
 }
+
+func TestMobileModeReviewHeaderAndThreeLayerCards402x874(t *testing.T) {
+	s := &Shell{
+		TodayDate:          "2026-12-16",
+		ForceMobilePreview: true,
+		ThemeSource:        "dark",
+		OutlineSteps: []OutlineItem{
+			{ID: "step-1", Title: "1. 接种细胞", IsStep: true, Number: "1", Meta: "2 模块"},
+		},
+		CurrentDiagnostics: []DiagnosticItem{
+			{Code: "SCI-01", Severity: "needs_confirmation", Message: "请确认对照组孔位"},
+		},
+	}
+	s.OpenFileInPane(defaultPaneID, "proj/exp.asterml", "CCK-8 实验回顾", ModeReview, false)
+
+	tt := ui.NewTesterWith(func() {
+		s.RenderSplitView()
+	}, 402, 874, ui.TesterOptions{Dark: true})
+	tt.SetInsets(44, 0, 34, 0)
+	tt.Frame()
+	advanceMobileFrames(tt, 220*time.Millisecond)
+	maybeExportVerifyPNG(t, "09_mobile_mode_review_402x874.png", tt.Image())
+
+	for _, want := range []string{"返回", "实验回顾", "CCK-8 实验回顾", "步骤执行对照", "质量与关联核对", "1. 接种细胞", "请确认对照组孔位"} {
+		if !tt.HasText(want) {
+			t.Fatalf("mobile ModeReview shell missing %q in %v", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("返回"); err != nil {
+		t.Fatalf("tap mobile ModeReview 返回: %v", err)
+	}
+	tt.Frame()
+	if s.ActiveTab().Mode != ModeLab {
+		t.Fatalf("expected 返回 in mobile ModeReview to return to ModeLab, got %q", s.ActiveTab().Mode)
+	}
+}
+
+func TestAsterNousProviderActiveSelectionAndACINLRouterWiring(t *testing.T) {
+	selection := "plate:plate-1:B2-B4"
+	s := &Shell{
+		VaultPathInput: t.TempDir(),
+		NousActiveSelection: func() string {
+			return selection
+		},
+	}
+	prov := s.nousDocProvider()
+	if prov.ActiveSelection == nil || prov.ActiveSelection() != selection {
+		t.Fatalf("expected ActiveSelection hook to return %q", selection)
+	}
+	ctrl := s.ensureNous()
+	if ctrl == nil || ctrl.Inner() == nil {
+		t.Fatalf("expected ensureNous to initialize LiveController cleanly with ACINLRouter + OpenDefaultSemanticAdvisor")
+	}
+}

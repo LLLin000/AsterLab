@@ -1211,7 +1211,7 @@ func computeLivePreviewDecorationsFull(
 												style.BorderWidth(1),
 												style.BorderColor(tok.Border),
 												style.Radius(float32(tok.PanelRadius)),
-												style.Shadow(style.BoxShadow{X: 0, Y: float32(tok.Spacing8), Blur: float32(tok.Spacing24), Spread: 0, Color: tok.Text.Alpha(0.14)}),
+												style.Shadow(style.BoxShadow{X: 0, Y: float32(tok.Spacing8), Blur: float32(tok.Spacing24), Spread: 0, Color: tok.ShadowColor}),
 											)
 											fnHooks.renderPop(ui.Current(), tok, entry, fnHooks.editable)
 										})
@@ -2810,7 +2810,7 @@ func (v *View) renderStyledCompletionMenu(panel ui.Element, m *editor.Completion
 		style.BorderWidth(1),
 		style.BorderColor(borderCol),
 		style.Radius(float32(tok.PanelRadius)),
-		style.Shadow(style.BoxShadow{X: 0, Y: float32(tok.Spacing8), Blur: float32(tok.Spacing24), Spread: 0, Color: tok.Text.Alpha(0.16)}),
+		style.Shadow(style.BoxShadow{X: 0, Y: float32(tok.Spacing8), Blur: float32(tok.Spacing24), Spread: 0, Color: tok.ShadowColor}),
 		style.Padding(float32(tok.Spacing4)),
 		style.Width(panelW),
 		style.MaxHeight(float32(tok.Spacing48)*7.2),
@@ -2840,7 +2840,7 @@ func (v *View) renderStyledCompletionMenu(panel ui.Element, m *editor.Completion
 							style.Padding(float32(tok.Spacing4)*1.25, float32(tok.Spacing8)),
 							style.Radius(float32(tok.ControlRadius)),
 							style.When(isSel, style.Background(tok.AccentSoftBg)),
-							style.When(func() bool { return !isSel() }, style.Hover(style.Background(tok.Text.Alpha(0.04)))),
+							style.When(func() bool { return !isSel() }, style.Hover(style.Background(tok.SelectedRow))),
 						}
 						if v.MobileCompact {
 							rowAttrs = append(rowAttrs, style.MinHeight(float32(tok.Spacing48)))

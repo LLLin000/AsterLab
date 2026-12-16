@@ -225,7 +225,7 @@ func (v *View) renderNLHoverOverlay(
 				style.BorderWidth(1),
 				style.BorderColor(tok.Accent.Alpha(0.26)),
 				style.Radius(float32(tok.PanelRadius)),
-				style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 28, Spread: 0, Color: tok.Text.Alpha(0.14)}),
+				style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 28, Spread: 0, Color: tok.ShadowColor}),
 				style.Overflow(style.Clip),
 				style.Cursor(style.CursorDefault),
 				theme.DialogSurfaceTransition(),

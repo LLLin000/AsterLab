@@ -419,7 +419,9 @@ func (s *Shell) renderDrawerCalendarSummary(tok theme.Tokens) {
 	})
 
 	// Stage overview card
-	ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8))).Children(func() {
+	healthCard := ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.Gap(float32(tok.Spacing8)))
+	theme.ApplyTopLitBorder(healthCard, tok, 1)
+	healthCard.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 			ui.Text("实验排期统计").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 			ui.Spacer()
@@ -433,7 +435,9 @@ func (s *Shell) renderDrawerCalendarSummary(tok theme.Tokens) {
 	})
 
 	// Selected date agenda card
-	ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8))).Children(func() {
+	agendaCard := ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.Gap(float32(tok.Spacing8)))
+	theme.ApplyTopLitBorder(agendaCard, tok, 1)
+	agendaCard.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Text("选中日期 · "+selDate).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"))
 			ui.Spacer()
@@ -483,7 +487,7 @@ func (s *Shell) renderDrawerCalendarSummary(tok theme.Tokens) {
 					style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
 					style.Radius(float32(tok.ControlRadius)),
 					style.Background(style.Transparent),
-					style.Hover(style.Background(tok.Text.Alpha(0.04))),
+					style.Hover(style.Background(tok.GhostHover)),
 				).Label(exp.Title)
 				row.Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -509,7 +513,9 @@ func (s *Shell) renderDrawerCalendarSummary(tok theme.Tokens) {
 	// Upcoming 7-day Reagent & Vivarium schedule alerts & harvests
 	upSum := schedule.SummarizeUpcoming(s.CalendarEvents, todayYMD, 7)
 	if len(upSum.NextEvents) > 0 {
-		ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing4))).Children(func() {
+		upCard := ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.Gap(float32(tok.Spacing4)))
+		theme.ApplyTopLitBorder(upCard, tok, 1)
+		upCard.Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 				ui.Icon(lucide.FlaskConical()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Accent))
 				ui.Text("未来 7 天试剂与动物节点").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
@@ -563,7 +569,9 @@ func (s *Shell) renderDrawerPantrySummary(tok theme.Tokens) {
 		}
 	}
 
-	ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8))).Children(func() {
+	healthCard := ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.Gap(float32(tok.Spacing8)))
+	theme.ApplyTopLitBorder(healthCard, tok, 1)
+	healthCard.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 			ui.Text("试剂耗材健康度").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 			ui.Spacer()
@@ -723,7 +731,7 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 			style.Padding(float32(tok.Spacing4)*1.25, float32(tok.Spacing8), float32(tok.Spacing4)*1.25, leftPad),
 			style.Radius(float32(tok.ControlRadius)),
 			style.Background(bg),
-			style.When(!item.Active, style.Hover(style.Background(tok.Text.Alpha(0.045)))),
+			style.When(!item.Active, style.Hover(style.Background(tok.GhostHover))),
 			ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade}),
 		).Label("跳至 " + item.Title)
 		theme.ApplyTactilePress(btn)
@@ -731,8 +739,8 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				if item.IsStep {
 					if item.StepDepth == 0 {
-						ui.Row().Style(style.Height(float32(tok.Spacing16)+2), style.Padding(0, float32(tok.Spacing4)*1.2), style.Align(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.28)), style.NoShrink(true)).Children(func() {
-							ui.Text(item.Number).Style(style.FontSize(float32(tok.TextMeta)-1), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
+						ui.Row().Style(style.Height(float32(tok.Spacing16)+2), style.Padding(0, float32(tok.Spacing4)), style.Align(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.28)), style.NoShrink(true)).Children(func() {
+							ui.Text(item.Number).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
 						})
 					} else {
 						ui.Text(item.Number).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true))
@@ -873,7 +881,9 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 	pool := s.signalPool()
 	customMinSig := pool.String("rd-bt-custom-min", &bt.CustomMin)
 
-	ui.Column().Key("rd-bench-timer").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8))).Children(func() {
+	timerCard := ui.Column().Key("rd-bench-timer").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.Gap(float32(tok.Spacing8)))
+	theme.ApplyTopLitBorder(timerCard, tok, 1)
+	timerCard.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 			ui.Icon(lucide.Timer()).Style(style.Width(float32(tok.Spacing12)+2), style.Height(float32(tok.Spacing12)+2), style.TextColor(tok.Accent))
 			ui.Text("快捷倒计时").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true))

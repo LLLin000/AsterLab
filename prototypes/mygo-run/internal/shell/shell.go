@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 
+	"asterlab-mygo-prototype/internal/nlengine"
 	"asterlab-mygo-prototype/internal/nousadapter"
 	"asterlab-mygo-prototype/internal/schedule"
 	"asterlab-mygo-prototype/internal/syncengine"
@@ -368,6 +369,7 @@ type Shell struct {
 	MobileEditToolbar     bool
 	MobileTabSwitcherOpen bool
 	MobileMenuSheetOpen   bool
+	MobileNousSheetOpen   bool
 	MobileKeyboardOpen    bool
 	MobileDockForceNav    bool
 	MobileDockHidden      bool
@@ -472,6 +474,12 @@ type Shell struct {
 	OnDismissVaultLauncher   func()
 	OnRemoveRecentVault      func(vaultPath string)
 	OnToggleHideAssets       func(hide bool)
+	WatchIngestEnabled       bool
+	WatchIngestDir           string
+	WatchIngestStatus        string
+	OnPickWatchDir           func() string
+	OnSaveWatchIngest        func(enabled bool, dir string)
+	OnScanWatchDirNow        func()
 	SyncSettings             SyncSettings
 	SyncState                SyncStateSummary
 	SyncConflicts            []SyncConflictItem
@@ -494,10 +502,12 @@ type Shell struct {
 	// active tab's file from VaultPathInput, not dirty, no reload callback).
 	NousDocSource          func() string
 	NousDocDirty           func() bool
+	NousActiveSelection    func() string
 	OnNousCommitted        func(newSource string)
 	OnNousInsertAsterML    func(asterml string) error
 	nousStore              *nousui.ChatStore
 	nousCtrl               *nousadapter.LiveController
+	nousAdvisor            *nlengine.SemanticAdvisor
 	nousOpen               *ui.Signal[bool]
 	nousDockedSettings     *ui.Signal[bool]
 	nousStaticOrb          bool
@@ -530,7 +540,7 @@ func (s *Shell) AnyModalOpen() bool {
 		return true
 	}
 	return s.VaultSettingsOpen || s.PaletteOpen || s.MobileMenuSheetOpen ||
-		s.DayPopoverOpen || s.VaultLauncherOpen ||
+		s.MobileNousSheetOpen || s.DayPopoverOpen || s.VaultLauncherOpen ||
 		s.newFolderDialogOpen || s.FeedbackOpen || s.WelcomeOpen || s.GlobalSearchOpen
 }
 
@@ -1145,7 +1155,7 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 				Style(
 					style.Padding(0, float32(tok.Spacing8)),
 					style.Radius(float32(tok.ControlRadius)),
-					style.Hover(style.Background(tok.Text.Alpha(0.05))),
+					style.Hover(style.Background(tok.GhostHover)),
 				).
 				Label("方案体检与关联建议")
 			pill.Children(func() {
@@ -1156,13 +1166,13 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 						if blockingCnt > 0 {
 							dotCol = tok.Danger
 						}
-						ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(dotCol))
+						ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(dotCol))
 						ui.Textf("%d 项提醒", alertCnt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(dotCol), style.FontFeatures("tnum"), style.SingleLine(true))
 					case sugCnt > 0:
 						ui.Icon(lucide.Sparkles()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Accent))
 						ui.Textf("%d 处可结构化", sugCnt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
 					default:
-						ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(tok.Success))
+						ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Success))
 						ui.Text("方案就绪").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 					}
 				})
@@ -1442,14 +1452,14 @@ func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
 							style.NoShrink(true),
 							style.SnapAlign(style.Start),
 							style.Background(targetBg),
-							style.When(!active, style.Hover(style.Background(tok.Text.Alpha(0.05)))),
+							style.When(!active, style.Hover(style.Background(tok.GhostHover))),
 							ui.Animate(&ui.Transition{Animation: theme.MotionInstant}),
 						}
 						if active && tok.LiquidGlass {
 							pillAttrs = append(pillAttrs,
 								style.BorderWidth(1),
 								style.BorderColor(tok.Border.Alpha(0.65)),
-								style.Shadow(style.BoxShadow{Y: 1, Blur: 6, Color: tok.Text.Alpha(0.06)}),
+								style.Shadow(style.BoxShadow{Y: 1, Blur: 6, Color: tok.ShadowAmbient}),
 							)
 						}
 						pill := ui.Row().Key("ptab-" + pane.ID + "-" + tab.ID).Style(pillAttrs...)

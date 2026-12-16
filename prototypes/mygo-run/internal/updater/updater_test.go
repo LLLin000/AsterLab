@@ -1,7 +1,10 @@
 package updater
 
 import (
+	"archive/tar"
 	"archive/zip"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -393,5 +396,109 @@ func TestApplyDirectorySwapWithLockedExeAndCleanup(t *testing.T) {
 	stillGood, _ := os.ReadFile(exeDst)
 	if string(stillGood) != "MZ-new-v0.1.3" {
 		t.Fatalf("installDir mutated after failed PE validation: %q", string(stillGood))
+	}
+}
+
+func TestCrossPlatformStageMacOSAndLinuxWithSHA256Verification(t *testing.T) {
+	// 1. Build macOS universal .zip containing Mach-O fat binary
+	var macBuf bytes.Buffer
+	zw := zip.NewWriter(&macBuf)
+	mw, _ := zw.Create("AsterLab.app/Contents/MacOS/mygo-run")
+	_, _ = mw.Write([]byte{0xCA, 0xFE, 0xBA, 0xBE, 0x00, 0x00, 0x00, 0x02})
+	_ = zw.Close()
+	macBytes := macBuf.Bytes()
+	macSum := sha256.Sum256(macBytes)
+	macHex := hex.EncodeToString(macSum[:])
+
+	// 2. Build Linux x64 .tar.gz containing ELF binary with top-level release folder prefix
+	var linBuf bytes.Buffer
+	gzw := gzip.NewWriter(&linBuf)
+	tw := tar.NewWriter(gzw)
+	elfData := []byte{0x7F, 'E', 'L', 'F', 0x02, 0x01, 0x01, 0x00}
+	_ = tw.WriteHeader(&tar.Header{
+		Name: "AsterLab-MyGo-0.2.0-linux-x64/mygo-run",
+		Mode: 0o755,
+		Size: int64(len(elfData)),
+	})
+	_, _ = tw.Write(elfData)
+	_ = tw.Close()
+	_ = gzw.Close()
+	linBytes := linBuf.Bytes()
+	linSum := sha256.Sum256(linBytes)
+	linHex := hex.EncodeToString(linSum[:])
+
+	// 3. Build malicious tar-slip archive to verify traversal defense
+	var slipBuf bytes.Buffer
+	sgzw := gzip.NewWriter(&slipBuf)
+	stw := tar.NewWriter(sgzw)
+	_ = stw.WriteHeader(&tar.Header{Name: "../../evil", Mode: 0o644, Size: 4})
+	_, _ = stw.Write([]byte("evil"))
+	_ = stw.Close()
+	_ = sgzw.Close()
+	slipBytes := slipBuf.Bytes()
+	slipSum := sha256.Sum256(slipBytes)
+	slipHex := hex.EncodeToString(slipSum[:])
+
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/mac.zip":
+			_, _ = w.Write(macBytes)
+		case "/linux.tar.gz":
+			_, _ = w.Write(linBytes)
+		case "/slip.tar.gz":
+			_, _ = w.Write(slipBytes)
+		case "/SHA256SUMS.txt":
+			_, _ = w.Write([]byte(
+				macHex + "  AsterLab-MyGo-0.2.0-macOS-universal.zip\n" +
+					linHex + "  AsterLab-MyGo-0.2.0-linux-x64.tar.gz\n" +
+					slipHex + "  AsterLab-MyGo-0.2.0-linux-arm64.tar.gz\n",
+			))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+
+	rel := &ReleaseInfo{
+		TagName: "v0.2.0",
+		Assets: []ReleaseAsset{
+			{Name: "AsterLab-MyGo-0.2.0-macOS-universal.zip", BrowserDownloadURL: srvURL + "/mac.zip"},
+			{Name: "AsterLab-MyGo-0.2.0-linux-x64.tar.gz", BrowserDownloadURL: srvURL + "/linux.tar.gz"},
+			{Name: "AsterLab-MyGo-0.2.0-linux-arm64.tar.gz", BrowserDownloadURL: srvURL + "/slip.tar.gz"},
+			{Name: "SHA256SUMS.txt", BrowserDownloadURL: srvURL + "/SHA256SUMS.txt"},
+		},
+	}
+	populateMatchedAssets(rel)
+
+	// Stage macOS
+	macStage, err := StageReleaseForPlatform(context.Background(), rel, "darwin", "arm64", filepath.Join(t.TempDir(), "mac"))
+	if err != nil {
+		t.Fatalf("StageReleaseForPlatform darwin failed: %v", err)
+	}
+	if macStage.SHA256 != macHex || macStage.AssetName != "AsterLab-MyGo-0.2.0-macOS-universal.zip" {
+		t.Fatalf("unexpected mac stage: %+v", macStage)
+	}
+	if _, err := os.Stat(filepath.Join(macStage.UnpackedDir, "AsterLab.app", "Contents", "MacOS", "mygo-run")); err != nil {
+		t.Fatalf("missing unpacked macOS binary: %v", err)
+	}
+
+	// Stage Linux amd64
+	linStage, err := StageReleaseForPlatform(context.Background(), rel, "linux", "amd64", filepath.Join(t.TempDir(), "lin"))
+	if err != nil {
+		t.Fatalf("StageReleaseForPlatform linux failed: %v", err)
+	}
+	if linStage.SHA256 != linHex || linStage.AssetName != "AsterLab-MyGo-0.2.0-linux-x64.tar.gz" {
+		t.Fatalf("unexpected linux stage: %+v", linStage)
+	}
+	gotElf, err := os.ReadFile(filepath.Join(linStage.UnpackedDir, "mygo-run"))
+	if err != nil || !bytes.Equal(gotElf, elfData) {
+		t.Fatalf("expected stripped linux binary, err=%v", err)
+	}
+
+	// Tar-slip archive rejected
+	if _, err := StageReleaseForPlatform(context.Background(), rel, "linux", "arm64", filepath.Join(t.TempDir(), "slip")); err == nil || !strings.Contains(err.Error(), "非法路径") {
+		t.Fatalf("expected tar-slip rejection, got: %v", err)
 	}
 }

@@ -384,11 +384,11 @@ func (s *Shell) homeView() {
 
 	padTop := float32(tok.Spacing24)
 	padH := float32(tok.Spacing32)
-	padB := float32(tok.Spacing24)
+	padB := float32(tok.Spacing48) * 2
 	if !wideTwoCol && !isMobile {
 		padTop = float32(tok.Spacing16)
 		padH = float32(tok.Spacing24)
-		padB = float32(tok.Spacing16)
+		padB = float32(tok.Spacing32)
 	} else if isMobile {
 		padTop = s.MobileTopReserve() + float32(tok.Spacing8)
 		padH = float32(tok.Spacing12)

@@ -32,6 +32,7 @@ import (
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/internal/vault"
+	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 )
 
 type cachedAssayResult struct {
@@ -330,6 +331,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 	if docStatus != "planned" && docStatus != "in_progress" && docStatus != "completed" {
 		docStatus = "planned"
 	}
+	isSealed := a.isDocumentSealed(tab.FilePath)
 	folderRel := filepath.ToSlash(filepath.Dir(tab.FilePath))
 	if folderRel == "." {
 		folderRel = ""
@@ -341,6 +343,12 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 
 	var modeBlurPark ui.Element
 	setTabMode := func(m shell.ViewMode) {
+		if isSealed && (m == shell.ModeEdit || m == shell.ModeLab) {
+			if a.shell != nil {
+				a.shell.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "记录已电子签章锁定，处于只读归档状态"})
+			}
+			return
+		}
 		if modeBlurPark.Valid() {
 			modeBlurPark.Focus(ui.FocusOptions{PreventScroll: true})
 		}
@@ -358,6 +366,12 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 	}
 
 	applyLiveSource := func(next string) {
+		if isSealed {
+			if a.shell != nil {
+				a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "记录已锁定，只读状态下不可修改"})
+			}
+			return
+		}
 		if next == ld.Source {
 			return
 		}
@@ -420,8 +434,40 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 					})
 				})
 
+				if isSealed {
+					components.Badge("记录已锁定", components.BadgeNeutral).Style(style.AlignSelf(style.Center))
+				}
 				if ld.ParseErr != nil {
 					components.Badge("待语法闭合", components.BadgeWarning).Style(style.AlignSelf(style.Center))
+				}
+
+				if selID := a.activeSelectionForDoc(tab.FilePath); selID != "" && !isSealed {
+					if selLabel := activeSelectionLabelForDoc(ld.Parsed, selID); selLabel != "" {
+						scopePill := ui.ButtonBase().Key("doc-ai-scope:"+tab.ID).
+							Style(
+								style.AlignSelf(style.Center),
+								style.Height(float32(tok.Spacing24)),
+								style.MaxWidth(float32(tok.Spacing48)*4),
+								style.Padding(0, float32(tok.Spacing8)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Background(tok.AccentSoftBg),
+								style.BorderWidth(1),
+								style.BorderColor(tok.BorderSubtle),
+								style.Align(style.Center),
+								style.Gap(float32(tok.Spacing4)),
+								style.Hover(style.Background(tok.Elevated)),
+							).
+							Label("AsterNous 当前作用域：" + selLabel + "（点击清除）").
+							OnClick(func() {
+								a.setDocActiveSelection(tab.FilePath, "")
+								a.invalidateUI()
+							})
+						scopePill.Children(func() {
+							ui.Icon(lucide.Crosshair()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Accent), style.NoShrink(true))
+							ui.Text("AI 范围："+selLabel).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
+							ui.Icon(lucide.X()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+						})
+					}
 				}
 
 				if tab.Mode == shell.ModeSource {
@@ -560,22 +606,55 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 						m.Item("导出 Word 报告 (.docx)…").OnClick(func() {
 							_ = a.exportDocumentDocx(tab.FilePath, ld.Parsed)
 						})
+						m.Item("导出 Excel (.xlsx)…").OnClick(func() {
+							a.runPaletteActionErrorToast("导出 Excel", a.exportActiveDocXLSX())
+						})
+						m.Item("导出 GraphPad Prism (.pzfx)…").OnClick(func() {
+							a.runPaletteActionErrorToast("导出 Prism", a.exportActiveDocPZFX())
+						})
 						m.Item("导出 Tidy CSV (Prism / R)…").OnClick(func() {
 							if err := a.exportDocumentTidyCSV(tab.FilePath, ld.Parsed, ""); err != nil {
 								addPageToast("导出 Tidy CSV 失败："+err.Error(), "warning")
 							}
 						})
+						m.Item("导出完整项目包 (.asterbundle)…").OnClick(func() {
+							a.runPaletteActionErrorToast("导出项目包", a.exportActiveDocBundle())
+						})
+						m.Item("导出 RO-Crate 归档 (.eln)…").OnClick(func() {
+							a.runPaletteActionErrorToast("导出 RO-Crate 归档", a.exportActiveDocELN())
+						})
 					}
-					m.Item("导入酶标仪矩阵 (CSV / XLSX)…").OnClick(func() {
-						if err := a.importPlateDataIntoDoc(tab.FilePath, ""); err != nil {
-							addPageToast("导入仪器数据失败："+err.Error(), "warning")
-						}
+					m.Separator()
+					if !isSealed {
+						m.Item("导入酶标仪矩阵 (CSV / XLSX)…").OnClick(func() {
+							if err := a.importPlateDataIntoDoc(tab.FilePath, ""); err != nil {
+								addPageToast("导入仪器数据失败："+err.Error(), "warning")
+							}
+						})
+						m.Item("导入 Prism (.pzfx)…").OnClick(func() {
+							a.runPaletteActionErrorToast("导入 Prism", a.importPZFXAction())
+						})
+					}
+					m.Item("导入 SOP 文档 (.docx / .md / .txt)…").OnClick(func() {
+						a.runPaletteActionErrorToast("导入 SOP 文档", a.importSOPAction())
+					})
+					m.Item("导入项目包 (.asterbundle)…").OnClick(func() {
+						a.runPaletteActionErrorToast("导入项目包", a.importAsterBundleAction())
 					})
 					if ld.Parsed != nil {
 						m.Item("分享实验文档…").OnClick(func() {
 							_ = a.shareDocument(tab.FilePath, ld.Parsed)
 						})
 					}
+					m.Separator()
+					if !isSealed {
+						m.Item("电子签章锁定记录").OnClick(func() {
+							a.runPaletteActionErrorToast("电子签章锁定", a.sealActiveDocumentAction())
+						})
+					}
+					m.Item("校验签名完整性").OnClick(func() {
+						a.runPaletteActionErrorToast("签名校验", a.verifyActiveDocumentSealAction())
+					})
 					m.Separator()
 					m.Item("另存为模板").OnClick(func() {
 						if tpl, err := a.vault.SaveAsTemplate(tab.FilePath, docTitle); err == nil {
@@ -594,26 +673,30 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 						c.WriteClipboard(ld.Source)
 						c.AddToast(ui.Toast{Title: "已复制文档原文", Type: "success"})
 					})
-					srcLbl := "查看源码（高级）"
-					if tab.Mode == shell.ModeSource {
-						srcLbl = "返回可视化编辑"
-					}
-					m.Item(srcLbl).OnClick(func() {
+					if !isSealed {
+						srcLbl := "查看源码（高级）"
 						if tab.Mode == shell.ModeSource {
-							setTabMode(shell.ModeEdit)
-							tab.Mode = shell.ModeEdit
-						} else {
-							setTabMode(shell.ModeSource)
-							tab.Mode = shell.ModeSource
+							srcLbl = "返回可视化编辑"
 						}
-					})
+						m.Item(srcLbl).OnClick(func() {
+							if tab.Mode == shell.ModeSource {
+								setTabMode(shell.ModeEdit)
+								tab.Mode = shell.ModeEdit
+							} else {
+								setTabMode(shell.ModeSource)
+								tab.Mode = shell.ModeSource
+							}
+						})
+					}
 					m.Separator()
 					m.Item("在文件管理器中显示").OnClick(func() {
 						a.revealPathInOS(tab.FilePath)
 					})
-					m.Item("移入回收站").OnClick(func() {
-						a.deleteVaultFile(tab.FilePath)
-					})
+					if !isSealed {
+						m.Item("移入回收站").OnClick(func() {
+							a.deleteVaultFile(tab.FilePath)
+						})
+					}
 				})
 			})
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
@@ -653,9 +736,10 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				a.liveEditorSynced = map[string]string{}
 			}
 			srcEd := a.ensureLiveSourceEditor(tab.FilePath, ld.Source)
+			srcEd.ReadOnly = isSealed
 			bufText := strings.ReplaceAll(srcEd.Buffer.String(), "\r\n", "\n")
 			curSource := strings.ReplaceAll(ld.Source, "\r\n", "\n")
-			if bufText != curSource {
+			if !isSealed && bufText != curSource {
 				a.liveEditorSynced[tab.FilePath] = bufText
 				a.stageEmergencyDraft(tab.FilePath, bufText, srcEd.Cursor())
 				ld.ApplySourceDraft(bufText)
@@ -916,15 +1000,23 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		if v.LabMode != nextLabMode {
 			v.ClearLiveFocus()
 		}
-		if nextLabMode {
+		if isSealed {
+			v.Mode = asterdoc.ModeProtocol
+			v.LabMode = false
+			v.ReadOnly = true
+			v.Allowed = map[string]bool{}
+		} else if nextLabMode {
 			v.Mode = asterdoc.ModeProtocol
 			v.LabMode = true
 			v.ReadOnly = false // Reserved execution slots & blank note areas stay interactive in Lab Mode!
+			v.Allowed = map[string]bool{asterdoc.PermDocumentEdit: true}
 		} else {
 			v.Mode = asterdoc.ModeDesign
 			v.LabMode = false
 			v.ReadOnly = false
+			v.Allowed = map[string]bool{asterdoc.PermDocumentEdit: true}
 		}
+		a.syncViewActiveSelection(viewKey, tab.FilePath, v, doc)
 		// Wire unified Semantic Command Bus (astercmd) for Slash menus, `+` buttons, and well photo linking
 		cmdMode := astercmd.ModeEdit
 		if v.LabMode {
@@ -952,6 +1044,12 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			v.VaultCompletionTargets = targets
 		}
 		runSlashCmd := func(item asterdoc.SlashCommandItem, stepID string, insertOffset int) {
+			if isSealed {
+				return
+			}
+			if stepID != "" {
+				a.setDocActiveSelection(tab.FilePath, stepID)
+			}
 			if item.CommandID == "asset.embed" {
 				paths, pErr := mygo.Dialog.Open(mygo.OpenDialogOptions{
 					Parent: mygo.FocusedWindow(),
@@ -1036,6 +1134,12 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			return true
 		}
 		v.OnAttachPhotoToWell = func(plateID string, wells []string) {
+			if isSealed {
+				return
+			}
+			if plateID != "" {
+				a.setDocActiveSelection(tab.FilePath, plateID)
+			}
 			paths, pErr := mygo.Dialog.Open(mygo.OpenDialogOptions{
 				Parent: mygo.FocusedWindow(),
 				Title:  fmt.Sprintf("为 %s (%s) 选择实验照片", plateID, strings.Join(wells, ",")),
@@ -1091,96 +1195,130 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			v.Doc = ld.Parsed
 		}
 		v.OnAppendStepObservation = func(stepID, kind, content string) {
+			if isSealed {
+				return
+			}
+			if stepID != "" {
+				a.setDocActiveSelection(tab.FilePath, stepID)
+			}
 			if err := a.appendStepObservation(tab.FilePath, stepID, kind, content); err != nil && a.shell != nil {
 				a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "记录观察失败：" + err.Error()})
 			}
 		}
 		v.OnSetStepStatus = func(stepID string, status asterdoc.StepStatus) {
+			if isSealed {
+				return
+			}
+			if stepID != "" {
+				a.setDocActiveSelection(tab.FilePath, stepID)
+			}
 			if err := a.setStepStatus(tab.FilePath, stepID, status); err != nil && a.shell != nil {
 				a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "更新步骤状态失败：" + err.Error()})
 			}
 		}
 		v.OnInsertStepBlock = func(stepID string, afterIdx int, block map[string]any) {
+			if isSealed {
+				return
+			}
+			if bid := strings.TrimSpace(fmt.Sprint(block["id"])); bid != "" && bid != "<nil>" {
+				a.setDocActiveSelection(tab.FilePath, bid)
+			} else if stepID != "" {
+				a.setDocActiveSelection(tab.FilePath, stepID)
+			}
 			if next, err := asterdoc.InsertStepBlockInSource(ld.Source, stepID, afterIdx, block); err == nil {
 				applyLiveSource(next)
 			}
 		}
 		v.OnUpdateStepBlock = func(stepID, blockID string, props map[string]any) {
+			if isSealed {
+				return
+			}
+			if blockID != "" {
+				a.setDocActiveSelection(tab.FilePath, blockID)
+			} else if stepID != "" {
+				a.setDocActiveSelection(tab.FilePath, stepID)
+			}
 			if next, err := asterdoc.UpdateStepBlockInSource(ld.Source, stepID, blockID, props); err == nil {
 				applyLiveSource(next)
 			}
 		}
 		v.OnRemoveStepBlock = func(stepID, blockID string) {
+			if isSealed {
+				return
+			}
 			if next, err := asterdoc.RemoveStepBlockInSource(ld.Source, stepID, blockID); err == nil {
 				applyLiveSource(next)
 			}
 		}
 		v.OnDuplicateBlock = func(stepID, blockID string) {
+			if isSealed {
+				return
+			}
 			if next, err := asterdoc.DuplicateStepBlockInSource(ld.Source, stepID, blockID); err == nil {
 				applyLiveSource(next)
 			}
 		}
 		v.OnMoveStepBlock = func(stepID, blockID, dir string) {
+			if isSealed {
+				return
+			}
 			if next, err := asterdoc.MoveStepBlockInSource(ld.Source, stepID, blockID, dir); err == nil {
 				applyLiveSource(next)
 			}
 		}
 		v.OnMoveStepBlockIndex = func(stepID, blockID string, toIndex int) {
+			if isSealed {
+				return
+			}
 			if next, err := asterdoc.MoveStepBlockToIndex(ld.Source, stepID, blockID, toIndex); err == nil {
 				applyLiveSource(next)
 			}
 		}
 		v.OnImportAssetBytes = func(data []byte, origName string) (string, error) {
+			if isSealed {
+				return "", errors.New("记录已锁定，只读状态下不可导入附件")
+			}
 			return a.vault.ImportAssetBytes(data, origName)
 		}
 		v.ExternalAttachmentStore = a.vault
 		v.OnStoreExternalAttachment = func(filename string, data []byte) (asterdoc.ExternalAttachmentRef, error) {
+			if isSealed {
+				return asterdoc.ExternalAttachmentRef{}, errors.New("记录已锁定，只读状态下不可写入外部附件")
+			}
 			return a.vault.StoreExternalAttachment(data, filename, "application/octet-stream")
 		}
 		v.OnReadExternalAttachment = func(ref asterdoc.ExternalAttachmentRef) ([]byte, error) {
 			return a.vault.ReadAndVerifyExternalAttachment(ref)
 		}
 		v.OnImportPlateMatrixFile = func(targetTableID string) {
+			if isSealed {
+				return
+			}
+			if targetTableID != "" {
+				a.setDocActiveSelection(tab.FilePath, targetTableID)
+			}
 			if err := a.importPlateDataIntoDoc(tab.FilePath, targetTableID); err != nil {
 				addPageToast("导入仪器数据失败："+err.Error(), "warning")
 			}
 		}
 		v.OnExportTidyCSV = func(onlyTableID string) {
+			if onlyTableID != "" {
+				a.setDocActiveSelection(tab.FilePath, onlyTableID)
+			}
 			if err := a.exportDocumentTidyCSV(tab.FilePath, ld.Parsed, onlyTableID); err != nil {
 				addPageToast("导出 Tidy CSV 失败："+err.Error(), "warning")
 			}
 		}
 		attachFilesToBlock := func(stepID, blockID, wellID string, paths []string) {
-			if len(paths) == 0 {
+			if isSealed || len(paths) == 0 {
 				return
 			}
-			var existing []any
-			if ld.Parsed != nil {
-				for _, m := range ld.Parsed.Modules {
-					if m.ID == blockID {
-						if arr, ok := m.Data["items"].([]any); ok {
-							existing = append(existing, arr...)
-						}
-					}
-					if m.Kind == "step" && m.ID == stepID {
-						if blks, ok := m.Data["blocks"].([]any); ok {
-							for _, raw := range blks {
-								if bm, ok := raw.(map[string]any); ok && fmt.Sprint(bm["id"]) == blockID {
-									if arr, ok := bm["items"].([]any); ok {
-										existing = append(existing, arr...)
-									}
-								}
-							}
-						}
-					}
-				}
+			if blockID != "" {
+				a.setDocActiveSelection(tab.FilePath, blockID)
+			} else if stepID != "" {
+				a.setDocActiveSelection(tab.FilePath, stepID)
 			}
-			wellCount := 0
-			for _, raw := range existing {
-				if wm, ok := raw.(map[string]any); ok && wellID != "" && strings.EqualFold(fmt.Sprint(wm["well_id"]), wellID) {
-					wellCount++
-				}
-			}
+			entries := make([]attachedFileEntry, 0, len(paths))
 			for _, picked := range paths {
 				if strings.TrimSpace(picked) == "" {
 					continue
@@ -1191,24 +1329,33 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 						refPath = rel
 					}
 				}
-				entry := map[string]any{
-					"id":    fmt.Sprintf("att-%d", len(existing)+1),
-					"label": filepath.Base(picked),
-					"src":   refPath,
+				var sumHex string
+				var sizeBytes int64
+				if rawBytes, rErr := os.ReadFile(picked); rErr == nil {
+					h := sha256.Sum256(rawBytes)
+					sumHex = hex.EncodeToString(h[:])
+					sizeBytes = int64(len(rawBytes))
 				}
-				if wellID != "" {
-					wellCount++
-					entry["well_id"] = strings.ToUpper(strings.TrimSpace(wellID))
-					entry["fov_index"] = wellCount
-				}
-				existing = append(existing, entry)
+				entries = append(entries, attachedFileEntry{
+					OrigName:  filepath.Base(picked),
+					RefPath:   refPath,
+					SHA256:    sumHex,
+					SizeBytes: sizeBytes,
+				})
+			}
+			if len(entries) == 0 {
+				return
+			}
+			patch, ok := applyAttachmentFilesToBlock(ld.Parsed, stepID, blockID, wellID, entries)
+			if !ok {
+				return
 			}
 			if stepID != "" {
-				if next, uErr := asterdoc.UpdateStepBlockInSource(ld.Source, stepID, blockID, map[string]any{"items": existing}); uErr == nil {
+				if next, uErr := asterdoc.UpdateStepBlockInSource(ld.Source, stepID, blockID, patch); uErr == nil {
 					applyLiveSource(next)
 				}
 			} else if ld.Parsed != nil {
-				if next, uErr := ld.Parsed.UpdateModule(blockID, map[string]any{"items": existing}); uErr == nil {
+				if next, uErr := ld.Parsed.UpdateModule(blockID, patch); uErr == nil {
 					applyLiveSource(next)
 				}
 			}
@@ -1239,6 +1386,14 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			attachFilesToBlock(stepID, blockID, wellID, paths)
 		}
 		v.OnPickFigureFile = func(stepID, blockID string) {
+			if isSealed {
+				return
+			}
+			if blockID != "" {
+				a.setDocActiveSelection(tab.FilePath, blockID)
+			} else if stepID != "" {
+				a.setDocActiveSelection(tab.FilePath, stepID)
+			}
 			paths, pErr := mygo.Dialog.Open(mygo.OpenDialogOptions{
 				Parent: mygo.FocusedWindow(),
 				Title:  "选择示意图或照片（PNG / JPG / SVG）",
@@ -1311,6 +1466,14 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			}
 		}
 		v.OnTimerAction = func(stepID, blockID, action string) {
+			if isSealed {
+				return
+			}
+			if blockID != "" {
+				a.setDocActiveSelection(tab.FilePath, blockID)
+			} else if stepID != "" {
+				a.setDocActiveSelection(tab.FilePath, stepID)
+			}
 			base, err := a.ensureExecutionStartedAndPinned(tab.FilePath, ld.Source)
 			if err != nil {
 				if a.shell != nil {
@@ -1365,6 +1528,30 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				v.RenderFloatingToolbar(tab.Mode == shell.ModeLab)
 			})
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
+		}
+
+		// Calm non-blocking inline banner when InstrumentWatcher lands a new instrument export
+		if a.watchIngestPending != nil && !isSealed {
+			pending := *a.watchIngestPending
+			ui.Row().Key("watch-ingest-banner").Style(
+				style.Width(style.Fill),
+				style.Padding(float32(tok.Spacing8), float32(tok.Spacing16)),
+				style.Background(tok.AccentSoftBg),
+				style.Align(style.Center),
+				style.Gap(float32(tok.Spacing8)),
+			).Children(func() {
+				kit.IconBox(tok, lucide.Activity(), tok.Accent)
+				ui.Text("发现新酶标仪数据 · "+pending.FileName).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+				components.Button("一键导入绑定孔板", components.ButtonPrimary).OnClick(func() {
+					a.openWatchIngestIntoPlate(pending)
+				})
+				components.IconButton(lucide.X(), "稍后处理", components.ButtonGhost).OnClick(func() {
+					a.watchIngestPendingDismissed = pending.SHA256
+					a.watchIngestPending = nil
+					a.invalidateUI()
+				})
+			})
+			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 		}
 
 		ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
@@ -1434,7 +1621,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center)).Children(func() {
 					ui.Column().Style(style.Width(style.Fill), style.MaxWidth(outerMaxW), style.Padding(padTop, padH, padBot, padH), style.Gap(float32(tok.Spacing16))).Children(func() {
 						// Clean unframed `# Title` (Obsidian/Notion borderless display heading)
-						if tab.Mode == shell.ModeEdit {
+						if tab.Mode == shell.ModeEdit && !isSealed {
 							if a.liveTitleDrafts == nil {
 								a.liveTitleDrafts = map[string]*string{}
 							}
@@ -1499,9 +1686,11 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							if mobileLayout {
 								ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 									ui.Text("实验属性").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-									ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.Gap(float32(tok.Spacing8))).Children(func() {
+									propCard := ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8)))
+									theme.ApplyTopLitBorder(propCard, tok, 1)
+									propCard.Children(func() {
 										propRow(lucide.Calendar(), "日期", func() {
-											if tab.Mode == shell.ModeEdit {
+											if tab.Mode == shell.ModeEdit && !isSealed {
 												dt := asterdoc.BorderlessTextInput(tok, dBuf, float32(tok.TextBody), false, "YYYY-MM-DD")
 												dt.Style(style.FontFeatures("tnum"))
 												commitDate := func() {
@@ -1533,7 +1722,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 											}
 										})
 										propRow(lucide.Folder(), "项目", func() {
-											if tab.Mode == shell.ModeEdit {
+											if tab.Mode == shell.ModeEdit && !isSealed {
 												pSig := ui.NewSignal(folderVal)
 												ui.Watch(pSig.Get, func(next, prev string) {
 													if next != prev && next != folderRel {
@@ -1588,7 +1777,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
 								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 									ui.Icon(lucide.Calendar()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
-									if tab.Mode == shell.ModeEdit {
+									if tab.Mode == shell.ModeEdit && !isSealed {
 										ui.Box().Style(style.Width(float32(tok.Spacing48) * 1.9)).Children(func() {
 											dt := asterdoc.BorderlessTextInput(tok, dBuf, float32(tok.TextMeta), false, "YYYY-MM-DD")
 											dt.Style(style.FontFeatures("tnum"))
@@ -1622,7 +1811,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									}
 								})
 
-								if tab.Mode == shell.ModeEdit {
+								if tab.Mode == shell.ModeEdit && !isSealed {
 									pSig := ui.NewSignal(folderVal)
 									ui.Watch(pSig.Get, func(next, prev string) {
 										if next != prev && next != folderRel {
@@ -1653,31 +1842,38 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									})
 								}
 
-								sSig := ui.NewSignal(sVal)
-								ui.Watch(sSig.Get, func(nextVal, prev string) {
-									if nextVal != prev && nextVal != docStatus {
-										next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, nextVal)
-										applyLiveSource(next)
-									}
-								})
-								sSel := ui.SelectBase(sSig)
-								asterdoc.StyleSelectQuiet(tok, sSel)
-								sSel.Trigger.Children(func() {
+								if isSealed {
 									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 										ui.Box().Style(style.Width(float32(tok.Spacing4)*1.5), style.Height(float32(tok.Spacing4)*1.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Accent))
 										ui.Text(statusLabels[sVal]).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Accent))
 									})
-								})
-								sSel.Popup(func(panel ui.Element) {
-									for _, opt := range []string{"planned", "in_progress", "completed"} {
-										opt := opt
-										sSel.Item(opt).Children(func() {
-											ui.Text(statusLabels[opt]).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
+								} else {
+									sSig := ui.NewSignal(sVal)
+									ui.Watch(sSig.Get, func(nextVal, prev string) {
+										if nextVal != prev && nextVal != docStatus {
+											next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, nextVal)
+											applyLiveSource(next)
+										}
+									})
+									sSel := ui.SelectBase(sSig)
+									asterdoc.StyleSelectQuiet(tok, sSel)
+									sSel.Trigger.Children(func() {
+										ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+											ui.Box().Style(style.Width(float32(tok.Spacing4)*1.5), style.Height(float32(tok.Spacing4)*1.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Accent))
+											ui.Text(statusLabels[sVal]).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Accent))
 										})
-									}
-								})
+									})
+									sSel.Popup(func(panel ui.Element) {
+										for _, opt := range []string{"planned", "in_progress", "completed"} {
+											opt := opt
+											sSel.Item(opt).Children(func() {
+												ui.Text(statusLabels[opt]).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
+											})
+										}
+									})
+								}
 							})
-							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border.Alpha(0.45)))
+							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 						}
 						renderPropsFields()
 
@@ -1698,7 +1894,9 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 						// Deterministic Pure-Go Scientific Analysis Projection (CCK-8 / RT-qPCR ΔΔCq / Descriptive)
 						if summaries := a.cachedDocumentAnalysis(tab.FilePath, ld.Source, doc); len(summaries) > 0 {
 							analOpen := a.pool().Bool("doc-analysis-open:"+pane.ID+":"+tab.ID, a.ensureDocFlag("doc-analysis-open:"+pane.ID+":"+tab.ID, true))
-							ui.Column().Key("doc-analysis-card:"+tab.FilePath).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8))).Children(func() {
+							analCard := ui.Column().Key("doc-analysis-card:"+tab.FilePath).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8)))
+							theme.ApplyTopLitBorder(analCard, tok, 1)
+							analCard.Children(func() {
 								hdrBtn := ui.Row().Key("doc-analysis-hdr").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8)))
 								hdrBtn.Children(func() {
 									ui.Show(analOpen.Get, func() {
@@ -1717,7 +1915,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								ui.Show(analOpen.Get, func() {
 									for sIdx, sum := range summaries {
 										sum := sum
-										ui.Column().Key(fmt.Sprintf("sum-%d-%s", sIdx, sum.Kind)).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.Gap(float32(tok.Spacing8))).Children(func() {
+										ui.Column().Key(fmt.Sprintf("sum-%d-%s", sIdx, sum.Kind)).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(theme.ConcentricRadius(float32(tok.PanelRadius), float32(tok.Spacing12))), style.Background(tok.Elevated), style.Gap(float32(tok.Spacing8))).Children(func() {
 											ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 												ui.Text(asterdoc.FormatDisplayText(sum.Title)).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 												if sum.Control != "" {
@@ -5586,16 +5784,20 @@ func (a *app) renderPlanVsActualReviewView(
 							}
 						})
 						if docStatus != "completed" {
-							components.Button("✓ 标记实验完成", components.ButtonPrimary).OnClick(func() {
-								next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, "completed")
-								applyLiveSource(next)
-							})
+							if !a.isDocumentSealed(tab.FilePath) {
+								components.Button("✓ 标记实验完成", components.ButtonPrimary).OnClick(func() {
+									next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, "completed")
+									applyLiveSource(next)
+								})
+							}
 						} else {
 							components.Badge("已完成", components.BadgeSuccess)
-							components.Button("重新打开执行", components.ButtonGhost).OnClick(func() {
-								next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, "in_progress")
-								applyLiveSource(next)
-							})
+							if !a.isDocumentSealed(tab.FilePath) {
+								components.Button("重新打开执行", components.ButtonGhost).OnClick(func() {
+									next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, "in_progress")
+									applyLiveSource(next)
+								})
+							}
 						}
 					})
 				})
@@ -5627,7 +5829,9 @@ func (a *app) renderPlanVsActualReviewView(
 				if !rev.ActualStart.IsZero() {
 					actualStartStr = rev.ActualStart.Format("2006-01-02 15:04")
 				}
-				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing24))).Children(func() {
+				sumStrip := ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing24)))
+				theme.ApplyTopLitBorder(sumStrip, tok, 1)
+				sumStrip.Children(func() {
 					renderMetric := func(lbl, val string) {
 						ui.Column().Style(style.Gap(float32(tok.Spacing4))).Children(func() {
 							ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
@@ -5646,7 +5850,9 @@ func (a *app) renderPlanVsActualReviewView(
 				// 3. Step-by-Step Plan vs Actual Comparison (including renamed, added, deleted steps)
 				for _, st := range rev.Steps {
 					st := st
-					ui.Column().Key("rev-step:"+st.StepID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8))).Children(func() {
+					revStepCard := ui.Column().Key("rev-step:"+st.StepID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8)))
+					theme.ApplyTopLitBorder(revStepCard, tok, 1)
+					revStepCard.Children(func() {
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 							titleTxt := st.Number + " " + st.Title
 							if st.Renamed && st.OriginalTitle != "" {
@@ -5739,4 +5945,928 @@ func (a *app) renderPlanVsActualReviewView(
 			})
 		})
 	})
+}
+
+type attachedFileEntry struct {
+	OrigName  string
+	RefPath   string
+	SHA256    string
+	SizeBytes int64
+}
+
+func cloneAnyMap(src map[string]any) map[string]any {
+	out := make(map[string]any, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
+}
+
+func findBlockDataInDoc(doc *asterdoc.Document, stepID, blockID string) map[string]any {
+	if doc == nil || strings.TrimSpace(blockID) == "" {
+		return nil
+	}
+	for _, m := range doc.Modules {
+		if m.ID == blockID {
+			return cloneAnyMap(m.Data)
+		}
+		if m.Kind == "step" && (stepID == "" || m.ID == stepID) {
+			if blks, ok := m.Data["blocks"].([]any); ok {
+				for _, raw := range blks {
+					if bm, ok := raw.(map[string]any); ok && fmt.Sprint(bm["id"]) == blockID {
+						return cloneAnyMap(bm)
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func firstMapStr(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if m == nil {
+			continue
+		}
+		v, exists := m[k]
+		if !exists || v == nil {
+			continue
+		}
+		if s := strings.TrimSpace(fmt.Sprint(v)); s != "" && s != "<nil>" {
+			return s
+		}
+	}
+	return ""
+}
+
+func migrateLegacyItemsToImageCompareFiles(rawItems any) []any {
+	arr, ok := rawItems.([]any)
+	if !ok || len(arr) == 0 {
+		return nil
+	}
+	out := make([]any, 0, len(arr))
+	for i, raw := range arr {
+		im, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		path := firstMapStr(im, "path", "asset_path", "src", "file_path")
+		name := firstNonEmpty(firstMapStr(im, "name", "orig_name", "label"), func() string {
+			if path != "" {
+				return filepath.Base(path)
+			}
+			return ""
+		}())
+		slotID := firstNonEmpty(firstMapStr(im, "slot_id", "well_id"), fmt.Sprintf("slot-%d", i+1))
+		cond := firstNonEmpty(firstMapStr(im, "condition", "group"), "Control")
+		ch := firstNonEmpty(firstMapStr(im, "channel"), "Merge")
+		status := firstMapStr(im, "status")
+		if status == "" {
+			if path != "" {
+				status = "captured"
+			} else {
+				status = "empty"
+			}
+		}
+		entry := map[string]any{
+			"slot_id":   slotID,
+			"condition": cond,
+			"channel":   ch,
+			"fov_index": 1,
+			"status":    status,
+		}
+		if path != "" {
+			entry["path"] = path
+		}
+		if name != "" {
+			entry["name"] = name
+		}
+		if sha := firstMapStr(im, "sha256"); sha != "" {
+			entry["sha256"] = sha
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+func applyAttachmentFilesToBlock(doc *asterdoc.Document, stepID, blockID, wellID string, entries []attachedFileEntry) (map[string]any, bool) {
+	if len(entries) == 0 {
+		return nil, false
+	}
+	blockData := findBlockDataInDoc(doc, stepID, blockID)
+	if blockData != nil && coreasterdoc.IsImageCompareAttachment(blockData) {
+		if _, hasFiles := blockData["files"]; !hasFiles {
+			if migrated := migrateLegacyItemsToImageCompareFiles(blockData["items"]); len(migrated) > 0 {
+				blockData["files"] = migrated
+			}
+		}
+		model, ok := coreasterdoc.ParseImageCompareFromAttachment(blockData)
+		if !ok {
+			return nil, false
+		}
+		targetSlot := strings.TrimSpace(wellID)
+		for idx, ent := range entries {
+			assigned := false
+			if idx == 0 && targetSlot != "" {
+				for si := range model.Slots {
+					if strings.EqualFold(strings.TrimSpace(model.Slots[si].SlotID), targetSlot) {
+						model.Slots[si].AssetPath = ent.RefPath
+						model.Slots[si].OrigName = ent.OrigName
+						model.Slots[si].SHA256 = ent.SHA256
+						model.Slots[si].SizeBytes = ent.SizeBytes
+						model.Slots[si].Status = "captured"
+						if model.Slots[si].ScaleBarUm <= 0 {
+							model.Slots[si].ScaleBarUm = model.DefaultScaleBarUm
+						}
+						assigned = true
+						break
+					}
+				}
+			}
+			if !assigned {
+				for si := range model.Slots {
+					if strings.TrimSpace(model.Slots[si].AssetPath) == "" || model.Slots[si].Status == "empty" {
+						model.Slots[si].AssetPath = ent.RefPath
+						model.Slots[si].OrigName = ent.OrigName
+						model.Slots[si].SHA256 = ent.SHA256
+						model.Slots[si].SizeBytes = ent.SizeBytes
+						model.Slots[si].Status = "captured"
+						if model.Slots[si].ScaleBarUm <= 0 {
+							model.Slots[si].ScaleBarUm = model.DefaultScaleBarUm
+						}
+						assigned = true
+						break
+					}
+				}
+			}
+			if !assigned {
+				cond := "Control"
+				if len(model.Conditions) > 0 {
+					cond = model.Conditions[0]
+				}
+				ch := "Merge"
+				if len(model.Channels) > 0 {
+					ch = model.Channels[0]
+				}
+				newSlotID := fmt.Sprintf("slot-%d", len(model.Slots)+1)
+				if idx == 0 && targetSlot != "" {
+					newSlotID = targetSlot
+				}
+				model.Slots = append(model.Slots, coreasterdoc.ImagePanelSlot{
+					SlotID:     newSlotID,
+					Condition:  cond,
+					Channel:    ch,
+					FOVIndex:   1,
+					OrigName:   ent.OrigName,
+					AssetPath:  ent.RefPath,
+					SHA256:     ent.SHA256,
+					SizeBytes:  ent.SizeBytes,
+					ScaleBarUm: model.DefaultScaleBarUm,
+					Status:     "captured",
+				})
+			}
+		}
+		serialized := coreasterdoc.SerializeImageCompareToAttachment(blockID, model.Title, model)
+		return map[string]any{
+			"files": serialized["files"],
+			"items": nil,
+		}, true
+	}
+
+	var existing []any
+	if blockData != nil {
+		if arr, ok := blockData["items"].([]any); ok {
+			existing = append(existing, arr...)
+		}
+	}
+	wellCount := 0
+	for _, raw := range existing {
+		if wm, ok := raw.(map[string]any); ok && wellID != "" && strings.EqualFold(fmt.Sprint(wm["well_id"]), wellID) {
+			wellCount++
+		}
+	}
+	for _, ent := range entries {
+		entry := map[string]any{
+			"id":    fmt.Sprintf("att-%d", len(existing)+1),
+			"label": ent.OrigName,
+			"src":   ent.RefPath,
+		}
+		if wellID != "" {
+			wellCount++
+			entry["well_id"] = strings.ToUpper(strings.TrimSpace(wellID))
+			entry["fov_index"] = wellCount
+		}
+		existing = append(existing, entry)
+	}
+	return map[string]any{"items": existing}, true
+}
+
+func (a *app) syncViewActiveSelection(viewKey, relPath string, v *asterdoc.View, doc *asterdoc.Document) {
+	if a == nil || v == nil || strings.TrimSpace(relPath) == "" {
+		return
+	}
+	if a.prevViewFocusedCell == nil {
+		a.prevViewFocusedCell = map[string]string{}
+	}
+	if a.prevViewSelectedGroup == nil {
+		a.prevViewSelectedGroup = map[string]string{}
+	}
+	if a.prevViewSelectedGroupSet == nil {
+		a.prevViewSelectedGroupSet = map[string]bool{}
+	}
+	if v.FocusedTableCell != a.prevViewFocusedCell[viewKey] {
+		a.prevViewFocusedCell[viewKey] = v.FocusedTableCell
+		if modID := resolveSelectionModuleIDFromFocusKey(doc, v.FocusedTableCell); modID != "" {
+			a.setDocActiveSelection(relPath, modID)
+		}
+	}
+	if !a.prevViewSelectedGroupSet[viewKey] {
+		a.prevViewSelectedGroupSet[viewKey] = true
+		a.prevViewSelectedGroup[viewKey] = v.SelectedGroup
+	} else if v.SelectedGroup != a.prevViewSelectedGroup[viewKey] {
+		a.prevViewSelectedGroup[viewKey] = v.SelectedGroup
+		if strings.TrimSpace(v.SelectedGroup) != "" {
+			a.setDocActiveSelection(relPath, strings.TrimSpace(v.SelectedGroup))
+		}
+	}
+	if curSel := a.activeSelectionForDoc(relPath); curSel != "" && doc != nil {
+		if !docContainsSelectionID(doc, curSel) {
+			a.setDocActiveSelection(relPath, "")
+		}
+	}
+}
+
+func resolveSelectionModuleIDFromFocusKey(doc *asterdoc.Document, focusKey string) string {
+	if doc == nil || strings.TrimSpace(focusKey) == "" {
+		return ""
+	}
+	parts := strings.Split(focusKey, ":")
+	for _, part := range parts {
+		p := strings.TrimSpace(part)
+		if p != "" && docContainsSelectionID(doc, p) {
+			return p
+		}
+	}
+	return ""
+}
+
+func docContainsSelectionID(doc *asterdoc.Document, id string) bool {
+	if doc == nil || strings.TrimSpace(id) == "" {
+		return false
+	}
+	for _, g := range doc.GroupList() {
+		if strings.EqualFold(g.ID, id) {
+			return true
+		}
+	}
+	for _, m := range doc.Modules {
+		if strings.EqualFold(m.ID, id) {
+			return true
+		}
+		if m.Kind == "step" {
+			if blks, ok := m.Data["blocks"].([]any); ok {
+				for _, raw := range blks {
+					if bm, ok := raw.(map[string]any); ok && strings.EqualFold(fmt.Sprint(bm["id"]), id) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func activeSelectionLabelForDoc(doc *asterdoc.Document, selID string) string {
+	id := strings.TrimSpace(selID)
+	if id == "" || doc == nil {
+		return ""
+	}
+	for _, g := range doc.GroupList() {
+		if strings.EqualFold(g.ID, id) {
+			return "实验组 · " + firstNonEmpty(strings.TrimSpace(g.Name), id)
+		}
+	}
+	for _, st := range asterdoc.CachedParseStepTree(doc.Source, doc, -1).Flat {
+		if strings.EqualFold(st.ID, id) {
+			return "步骤 · " + firstNonEmpty(strings.TrimSpace(st.Title), "当前步骤")
+		}
+	}
+	kindLabel := func(kind string, data map[string]any, plate *asterdoc.Plate) string {
+		title := ""
+		if data != nil {
+			title = strings.TrimSpace(fmt.Sprint(data["title"]))
+			if title == "<nil>" {
+				title = ""
+			}
+		}
+		if title == "" && plate != nil {
+			title = strings.TrimSpace(plate.Title)
+		}
+		switch kind {
+		case "step":
+			return "步骤 · " + firstNonEmpty(title, "当前步骤")
+		case "plate":
+			return "孔板 · " + firstNonEmpty(title, "微孔板")
+		case "group_table":
+			return "分组 · " + firstNonEmpty(title, "实验分组")
+		case "calculator":
+			return "计算 · " + firstNonEmpty(title, "实验计算")
+		case "data_table":
+			return "数据 · " + firstNonEmpty(title, "实验读数表")
+		case "param_table":
+			return "参数 · " + firstNonEmpty(title, "条件参数")
+		case "attachment":
+			return "附件 · " + firstNonEmpty(title, "图片与附件")
+		case "figure":
+			return "图示 · " + firstNonEmpty(title, "实验插图")
+		default:
+			return firstNonEmpty(title, "当前模块")
+		}
+	}
+	for _, m := range doc.Modules {
+		if strings.EqualFold(m.ID, id) {
+			return kindLabel(m.Kind, m.Data, m.Plate)
+		}
+		if m.Kind == "step" && m.Data != nil {
+			if blks, ok := m.Data["blocks"].([]any); ok {
+				for _, raw := range blks {
+					if bm, ok := raw.(map[string]any); ok && strings.EqualFold(fmt.Sprint(bm["id"]), id) {
+						return kindLabel(fmt.Sprint(bm["kind"]), bm, nil)
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func (a *app) openImportFilePath(title string, filters []mygo.FileFilter) (string, error) {
+	if a != nil && a.openImportFileFn != nil {
+		return a.openImportFileFn(title)
+	}
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent:  mygo.FocusedWindow(),
+		Title:   title,
+		Filters: filters,
+	})
+	if err != nil {
+		return "", err
+	}
+	if len(paths) == 0 {
+		return "", nil
+	}
+	return paths[0], nil
+}
+
+func (a *app) buildExperimentXLSXData(relPath string, doc *asterdoc.Document) labio.ExperimentXLSXData {
+	title := docDisplayTitle(doc, relPath)
+	out := labio.ExperimentXLSXData{Title: title}
+	if doc == nil {
+		return out
+	}
+	if fm, _, ok := asterdoc.ScanFrontmatter(doc.Source); ok {
+		if fm.ScheduledDate != "" {
+			out.Metadata = append(out.Metadata, labio.XLSXMetaRow{Key: "Scheduled Date", Value: fm.ScheduledDate})
+		}
+		if fm.Stage != "" {
+			out.Metadata = append(out.Metadata, labio.XLSXMetaRow{Key: "Stage", Value: fm.Stage})
+		}
+		if fm.PlanSnapshot != "" {
+			out.Metadata = append(out.Metadata, labio.XLSXMetaRow{Key: "Plan Snapshot", Value: fm.PlanSnapshot})
+		}
+	}
+	for _, g := range doc.GroupList() {
+		out.Groups = append(out.Groups, labio.XLSXGroupRow{
+			ID:           g.ID,
+			Name:         firstNonEmpty(g.Name, g.ID),
+			Role:         g.Role,
+			Condition:    g.Condition,
+			IndependentN: g.IndependentN,
+			TechRepeats:  g.TechnicalRepeats,
+		})
+	}
+	for _, m := range doc.Modules {
+		switch m.Kind {
+		case "plate":
+			if m.Plate != nil {
+				pl := labio.XLSXPlateLayout{
+					Title:  firstNonEmpty(m.Plate.Title, m.ID),
+					Format: m.Plate.Format,
+					Rows:   m.Plate.Rows,
+					Cols:   m.Plate.Columns,
+				}
+				for groupID, coords := range m.Plate.Groups {
+					for _, coord := range coords {
+						pl.Cells = append(pl.Cells, labio.XLSXPlateCell{
+							Coord: coord,
+							Group: groupID,
+						})
+					}
+				}
+				sort.Slice(pl.Cells, func(i, j int) bool { return pl.Cells[i].Coord < pl.Cells[j].Coord })
+				out.Plates = append(out.Plates, pl)
+			}
+		case "data_table":
+			headers, rows := extractTableHeadersAndRows(m.Data)
+			if len(headers) > 0 && len(rows) > 0 {
+				out.RawTables = append(out.RawTables, labio.XLSXDataTable{
+					Title:   firstNonEmpty(fmt.Sprint(m.Data["title"]), m.ID),
+					Headers: headers,
+					Rows:    rows,
+				})
+			}
+		case "calculator":
+			out.Recipes = append(out.Recipes, labio.XLSXRecipe{
+				Title: firstNonEmpty(fmt.Sprint(m.Data["title"]), m.ID),
+				Mode:  firstNonEmpty(fmt.Sprint(m.Data["mode"]), "formula"),
+			})
+		}
+	}
+	for _, sum := range a.cachedDocumentAnalysis(relPath, doc.Source, doc) {
+		switch sum.Kind {
+		case "cck8":
+			if sum.CCK8 != nil {
+				rows := make([][]string, 0, len(sum.CCK8.Groups))
+				for _, g := range sum.CCK8.Groups {
+					rows = append(rows, []string{
+						g.Group,
+						fmt.Sprintf("%d", g.N),
+						asterdoc.FormatSciStat(g.Mean),
+						asterdoc.FormatSciStat(g.SD),
+						fmt.Sprintf("%.1f%%", g.RelativeActivity*100),
+					})
+				}
+				out.AnalyzedTables = append(out.AnalyzedTables, labio.XLSXDataTable{
+					Title:   sum.Title,
+					Headers: []string{"Group", "Replicates", "Mean", "SD", "RelativeActivity"},
+					Rows:    rows,
+				})
+			}
+		case "qpcr":
+			if sum.QPCR != nil {
+				rows := make([][]string, 0, len(sum.QPCR.Groups))
+				for _, g := range sum.QPCR.Groups {
+					rows = append(rows, []string{
+						g.SampleID,
+						fmt.Sprintf("%.2f", g.DeltaDeltaCq),
+						fmt.Sprintf("%.3f", g.FoldChange),
+					})
+				}
+				out.AnalyzedTables = append(out.AnalyzedTables, labio.XLSXDataTable{
+					Title:   sum.Title,
+					Headers: []string{"Sample", "ddCq", "FoldChange"},
+					Rows:    rows,
+				})
+			}
+		default:
+			if len(sum.Groups) > 0 {
+				rows := make([][]string, 0, len(sum.Groups))
+				for _, g := range sum.Groups {
+					rows = append(rows, []string{
+						g.Group,
+						fmt.Sprintf("%d", g.TechReplicates),
+						asterdoc.FormatSciStat(g.Mean),
+						asterdoc.FormatSciStat(g.SD),
+					})
+				}
+				out.AnalyzedTables = append(out.AnalyzedTables, labio.XLSXDataTable{
+					Title:   sum.Title,
+					Headers: []string{"Group", "Replicates", "Mean", "SD"},
+					Rows:    rows,
+				})
+			}
+		}
+	}
+	if obs := buildTidyObservationsFromDoc(doc, title, ""); len(obs) > 0 && len(out.RawTables) == 0 {
+		rows := make([][]string, 0, len(obs))
+		for _, o := range obs {
+			rows = append(rows, []string{o.TableID, o.Group, o.Well, o.SampleID, o.Metric, strconv.FormatFloat(o.Value, 'g', -1, 64), o.Unit})
+		}
+		out.RawTables = append(out.RawTables, labio.XLSXDataTable{
+			Title:   "Tidy Observations",
+			Headers: []string{"Table", "Group", "Well", "Sample", "Metric", "Value", "Unit"},
+			Rows:    rows,
+		})
+	}
+	return out
+}
+
+func extractTableHeadersAndRows(data map[string]any) ([]string, [][]string) {
+	if data == nil {
+		return nil, nil
+	}
+	colsRaw, _ := data["columns"].([]any)
+	rowsRaw, _ := data["rows"].([]any)
+	if len(colsRaw) == 0 || len(rowsRaw) == 0 {
+		return nil, nil
+	}
+	var keys, headers []string
+	for _, c := range colsRaw {
+		cm, ok := c.(map[string]any)
+		if !ok {
+			continue
+		}
+		k := strings.TrimSpace(fmt.Sprint(cm["key"]))
+		lbl := strings.TrimSpace(fmt.Sprint(cm["label"]))
+		if lbl == "<nil>" || lbl == "" {
+			lbl = k
+		}
+		if k != "" {
+			keys = append(keys, k)
+			headers = append(headers, lbl)
+		}
+	}
+	var outRows [][]string
+	for _, r := range rowsRaw {
+		rm, ok := r.(map[string]any)
+		if !ok {
+			continue
+		}
+		line := make([]string, len(keys))
+		for i, k := range keys {
+			if val, exists := rm[k]; exists && val != nil {
+				line[i] = fmt.Sprint(val)
+			}
+		}
+		outRows = append(outRows, line)
+	}
+	return headers, outRows
+}
+
+func (a *app) exportActiveDocXLSX() error {
+	if a == nil || a.docStore == nil {
+		return errors.New("本地实验库未就绪")
+	}
+	rel := a.activeDocRelPath()
+	if rel == "" {
+		return errors.New("请先打开一份 .asterml 实验文档")
+	}
+	ld, err := a.docStore.Open(rel)
+	if err != nil || ld.Parsed == nil {
+		return errors.New("当前文档尚未解析，无法导出 Excel")
+	}
+	expData := a.buildExperimentXLSXData(rel, ld.Parsed)
+	xlsxBytes, err := labio.ExportExperimentXLSX(expData)
+	if err != nil {
+		return err
+	}
+	stem := sanitizeExportStem(docDisplayTitle(ld.Parsed, rel))
+	_, err = a.saveExportBytes(stem+".xlsx", "导出 Excel (.xlsx)", mygo.FileFilter{Name: "Excel 工作簿", Extensions: []string{"xlsx"}}, xlsxBytes)
+	return err
+}
+
+func buildPZFXDocumentFromAsterDoc(relPath string, doc *asterdoc.Document) (labio.PZFXDocument, error) {
+	if doc == nil {
+		return labio.PZFXDocument{}, errors.New("文档尚未解析")
+	}
+	title := docDisplayTitle(doc, relPath)
+	obs := buildTidyObservationsFromDoc(doc, title, "")
+	if len(obs) == 0 {
+		return labio.PZFXDocument{}, errors.New("当前文档没有可导出的分组数值读数")
+	}
+	byTableMetric := map[string][]labio.TidyObservation{}
+	var tableKeys []string
+	for _, o := range obs {
+		k := firstNonEmpty(o.TableID, "Data") + " | " + firstNonEmpty(o.Metric, "Value")
+		if _, seen := byTableMetric[k]; !seen {
+			tableKeys = append(tableKeys, k)
+		}
+		byTableMetric[k] = append(byTableMetric[k], o)
+	}
+	tables := make([]labio.PZFXTable, 0, len(tableKeys))
+	for tIdx, tk := range tableKeys {
+		items := byTableMetric[tk]
+		groupMap := map[string][]labio.PZFXDatum{}
+		var groupOrder []string
+		for _, it := range items {
+			g := firstNonEmpty(strings.TrimSpace(it.Group), "Default")
+			if _, ok := groupMap[g]; !ok {
+				groupOrder = append(groupOrder, g)
+			}
+			v := it.Value
+			groupMap[g] = append(groupMap[g], labio.PZFXDatum{
+				Value:    &v,
+				Excluded: it.Excluded,
+			})
+		}
+		maxRep := 1
+		for _, g := range groupOrder {
+			if len(groupMap[g]) > maxRep {
+				maxRep = len(groupMap[g])
+			}
+		}
+		yCols := make([]labio.PZFXColumn, 0, len(groupOrder))
+		for _, g := range groupOrder {
+			vals := groupMap[g]
+			subs := make([][]labio.PZFXDatum, maxRep)
+			for i := 0; i < maxRep; i++ {
+				if i < len(vals) {
+					subs[i] = []labio.PZFXDatum{vals[i]}
+				} else {
+					subs[i] = []labio.PZFXDatum{{}}
+				}
+			}
+			yCols = append(yCols, labio.PZFXColumn{
+				Title:      g,
+				Subcolumns: subs,
+			})
+		}
+		tables = append(tables, labio.PZFXTable{
+			ID:         fmt.Sprintf("Table%d", tIdx+1),
+			Title:      tk,
+			TableType:  labio.PZFXTableGrouped,
+			Replicates: maxRep,
+			YColumns:   yCols,
+		})
+	}
+	return labio.PZFXDocument{
+		Infos: []labio.PZFXInfo{{
+			Title: title,
+			Notes: "Exported from AsterLab (" + relPath + ")",
+		}},
+		Tables: tables,
+	}, nil
+}
+
+func (a *app) exportActiveDocPZFX() error {
+	if a == nil || a.docStore == nil {
+		return errors.New("本地实验库未就绪")
+	}
+	rel := a.activeDocRelPath()
+	if rel == "" {
+		return errors.New("请先打开一份 .asterml 实验文档")
+	}
+	ld, err := a.docStore.Open(rel)
+	if err != nil || ld.Parsed == nil {
+		return errors.New("当前文档尚未解析，无法导出 Prism")
+	}
+	pzfxDoc, err := buildPZFXDocumentFromAsterDoc(rel, ld.Parsed)
+	if err != nil {
+		return err
+	}
+	raw, err := labio.ExportPZFX(pzfxDoc)
+	if err != nil {
+		return err
+	}
+	stem := sanitizeExportStem(docDisplayTitle(ld.Parsed, rel))
+	_, err = a.saveExportBytes(stem+".pzfx", "导出 GraphPad Prism (.pzfx)", mygo.FileFilter{Name: "GraphPad Prism", Extensions: []string{"pzfx"}}, raw)
+	return err
+}
+
+func pzfxToAsterMLDataTableProps(tbl labio.PZFXTable) map[string]any {
+	cols := []any{
+		map[string]any{"key": "group", "label": "分组", "value_kind": "text"},
+		map[string]any{"key": "row_label", "label": "样本/行", "value_kind": "text"},
+		map[string]any{"key": "replicate", "label": "复孔", "value_kind": "number"},
+		map[string]any{"key": "value", "label": "读数", "value_kind": "number"},
+		map[string]any{"key": "excluded", "label": "剔除", "value_kind": "text"},
+	}
+	var rows []any
+	for _, yc := range tbl.YColumns {
+		gTitle := firstNonEmpty(strings.TrimSpace(yc.Title), "Default")
+		for subIdx, sub := range yc.Subcolumns {
+			for rIdx, d := range sub {
+				if d.Value == nil && strings.TrimSpace(d.Raw) == "" {
+					continue
+				}
+				rowLbl := fmt.Sprintf("Row %d", rIdx+1)
+				if rIdx < len(tbl.RowTitles) && strings.TrimSpace(tbl.RowTitles[rIdx]) != "" {
+					rowLbl = tbl.RowTitles[rIdx]
+				}
+				var val any = d.Raw
+				if d.Value != nil {
+					val = *d.Value
+				}
+				excl := ""
+				if d.Excluded {
+					excl = "excluded"
+				}
+				rows = append(rows, map[string]any{
+					"group":     gTitle,
+					"row_label": rowLbl,
+					"replicate": subIdx + 1,
+					"value":     val,
+					"excluded":  excl,
+				})
+			}
+		}
+	}
+	return map[string]any{
+		"title":   firstNonEmpty(strings.TrimSpace(tbl.Title), "Prism 导入数据"),
+		"columns": cols,
+		"rows":    rows,
+	}
+}
+
+func (a *app) importPZFXAction() error {
+	if a == nil || a.vault == nil {
+		return errors.New("本地实验库尚未初始化")
+	}
+	picked, err := a.openImportFilePath("导入 GraphPad Prism (.pzfx)", []mygo.FileFilter{{Name: "GraphPad Prism", Extensions: []string{"pzfx"}}})
+	if err != nil || strings.TrimSpace(picked) == "" {
+		return err
+	}
+	raw, err := os.ReadFile(picked)
+	if err != nil {
+		return err
+	}
+	parsed, err := labio.ImportPZFX(raw)
+	if err != nil {
+		return err
+	}
+	if len(parsed.Tables) == 0 {
+		return errors.New("Prism 文件中未包含数据表")
+	}
+	insertTables := func(base string) (string, error) {
+		working := base
+		for _, tbl := range parsed.Tables {
+			props := pzfxToAsterMLDataTableProps(tbl)
+			res := astercmd.ExecuteBatch(working, astercmd.BatchRequest{
+				Mode: astercmd.ModeEdit,
+				Operations: []astercmd.Operation{{
+					CommandID: "block.insert",
+					Args: map[string]any{
+						"kind":  "data_table",
+						"title": props["title"],
+						"props": props,
+					},
+				}},
+			})
+			if !res.OK {
+				if res.Error != nil {
+					return "", errors.New(res.Error.Message)
+				}
+				return "", errors.New("插入 Prism 数据表失败")
+			}
+			working = res.NextSource
+		}
+		return working, nil
+	}
+	rel := a.activeDocRelPath()
+	modeLab, sealed := a.isPathInModeLabOrLocked(rel)
+	if rel != "" && !sealed && !modeLab && a.docStore != nil {
+		if ld, dErr := a.docStore.Open(rel); dErr == nil && ld.Parsed != nil {
+			working, iErr := insertTables(ld.Source)
+			if iErr != nil {
+				return iErr
+			}
+			if working != ld.Source {
+				if cErr := a.commitDocumentEdit(rel, working, true); cErr != nil {
+					return cErr
+				}
+				if a.shell != nil {
+					a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: fmt.Sprintf("已从 Prism 导入 %d 张数据表", len(parsed.Tables))})
+				}
+				a.invalidateUI()
+				return nil
+			}
+		}
+	}
+	stem := strings.TrimSuffix(filepath.Base(picked), filepath.Ext(picked))
+	today := time.Now().Format("2006-01-02")
+	src := fmt.Sprintf("---\nasterml: \"2.1\"\ntitle: %s\nscheduled_date: \"%s\"\nstage: \"planned\"\n---\n\n# %s\n", stem, today, stem)
+	src, err = insertTables(src)
+	if err != nil {
+		return err
+	}
+	proj := ""
+	if a.shell != nil {
+		proj = a.shell.DefaultProjectDir
+	}
+	entry, err := a.vault.CreateExperiment(proj, stem, today, src)
+	if err != nil {
+		return err
+	}
+	a.refreshVaultTreeAndCalendar()
+	a.openVaultFileInActivePane(entry.RelPath, entry.Title)
+	if a.shell != nil {
+		a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: fmt.Sprintf("已新建实验并导入 Prism (%d 张表)", len(parsed.Tables))})
+	}
+	return nil
+}
+
+func (a *app) exportActiveDocBundle() error {
+	if a == nil || a.vault == nil || a.docStore == nil {
+		return errors.New("本地实验库未就绪")
+	}
+	rel := a.activeDocRelPath()
+	if rel == "" {
+		return errors.New("请先打开一份 .asterml 实验文档")
+	}
+	ld, err := a.docStore.Open(rel)
+	if err != nil {
+		return err
+	}
+	_ = ld.Flush()
+	title := docDisplayTitle(ld.Parsed, rel)
+	zipBytes, err := labio.ExportAsterBundle(a.vault.Root, rel, labio.AsterBundleOptions{Title: title})
+	if err != nil {
+		return err
+	}
+	stem := sanitizeExportStem(title)
+	_, err = a.saveExportBytes(stem+".asterbundle", "导出完整项目包 (.asterbundle)", mygo.FileFilter{Name: "AsterLab 项目包", Extensions: []string{"asterbundle"}}, zipBytes)
+	return err
+}
+
+func (a *app) importAsterBundleAction() error {
+	if a == nil || a.vault == nil {
+		return errors.New("本地实验库尚未初始化")
+	}
+	picked, err := a.openImportFilePath("导入 AsterLab 项目包 (.asterbundle)", []mygo.FileFilter{{Name: "AsterLab 项目包", Extensions: []string{"asterbundle", "zip"}}})
+	if err != nil || strings.TrimSpace(picked) == "" {
+		return err
+	}
+	raw, err := os.ReadFile(picked)
+	if err != nil {
+		return err
+	}
+	res, err := labio.ImportAsterBundle(raw, a.vault.Root, labio.AsterBundleImportOptions{OverwriteExisting: false})
+	if err != nil {
+		return err
+	}
+	a.refreshVaultTreeAndCalendar()
+	if strings.TrimSpace(res.ExperimentRelPath) != "" {
+		a.openVaultFileInActivePane(res.ExperimentRelPath, res.Manifest.Title)
+	}
+	if a.shell != nil {
+		a.shell.PushToast(kit.Toast{
+			Tone:    kit.ToastSuccess,
+			Message: fmt.Sprintf("已校验并导入项目包（%d 个文件）", len(res.ImportedFiles)),
+		})
+	}
+	return nil
+}
+
+func (a *app) exportActiveDocELN() error {
+	if a == nil || a.vault == nil || a.docStore == nil {
+		return errors.New("本地实验库未就绪")
+	}
+	rel := a.activeDocRelPath()
+	if rel == "" {
+		return errors.New("请先打开一份 .asterml 实验文档")
+	}
+	ld, err := a.docStore.Open(rel)
+	if err != nil {
+		return err
+	}
+	_ = ld.Flush()
+	title := docDisplayTitle(ld.Parsed, rel)
+	in := labio.ELNExportInput{
+		Title:          title,
+		ExperimentName: filepath.Base(rel),
+		AsterML:        []byte(ld.Source),
+	}
+	if ld.Parsed != nil {
+		if xlsxBytes, xErr := labio.ExportExperimentXLSX(a.buildExperimentXLSXData(rel, ld.Parsed)); xErr == nil && len(xlsxBytes) > 0 {
+			in.ArchiveFiles = append(in.ArchiveFiles, labio.ELNArtifact{
+				CratePath: "archive/" + sanitizeExportStem(title) + ".xlsx",
+				Name:      sanitizeExportStem(title) + ".xlsx",
+				MediaType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+				Data:      xlsxBytes,
+			})
+		}
+	}
+	elnBytes, err := labio.ExportELN(in)
+	if err != nil {
+		return err
+	}
+	stem := sanitizeExportStem(title)
+	_, err = a.saveExportBytes(stem+".eln", "导出 RO-Crate 归档 (.eln)", mygo.FileFilter{Name: "ELN RO-Crate 归档", Extensions: []string{"eln"}}, elnBytes)
+	return err
+}
+
+func (a *app) importSOPAction() error {
+	if a == nil || a.vault == nil {
+		return errors.New("本地实验库尚未初始化")
+	}
+	picked, err := a.openImportFilePath("导入 SOP 文档 (.docx / .md / .txt)", []mygo.FileFilter{{Name: "SOP 文档", Extensions: []string{"docx", "md", "txt"}}})
+	if err != nil || strings.TrimSpace(picked) == "" {
+		return err
+	}
+	raw, err := os.ReadFile(picked)
+	if err != nil {
+		return err
+	}
+	res, err := labio.ImportSOP(raw, filepath.Base(picked))
+	if err != nil {
+		return err
+	}
+	today := time.Now().Format("2006-01-02")
+	proj := ""
+	if a.shell != nil {
+		proj = a.shell.DefaultProjectDir
+	}
+	entry, err := a.vault.CreateExperiment(proj, res.Title, today, res.AsterML)
+	if err != nil {
+		return err
+	}
+	a.refreshVaultTreeAndCalendar()
+	a.openVaultFileInActivePane(entry.RelPath, entry.Title)
+	if a.shell != nil {
+		a.shell.PushToast(kit.Toast{
+			Tone:    kit.ToastSuccess,
+			Message: fmt.Sprintf("已导入 SOP：《%s》（%d 步骤 · %d 参数 · %d 核对项）", res.Title, res.StepsCount, res.ParamsCount, res.ChecksCount),
+		})
+	}
+	return nil
 }

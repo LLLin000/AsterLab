@@ -406,8 +406,8 @@ schedule_window: "t0 + 6 h 明场采图"
 		if !st.HasText("5400") || !st.HasText("270") {
 			t.Fatalf("expected chained calculator outputs 5400 uL -> 270 mg visible")
 		}
-		if !st.HasText("+ 引用上游计算") {
-			t.Fatalf("expected + 引用上游计算 button visible on downstream calculator")
+		if !st.HasText("添加变量") {
+			t.Fatalf("expected 添加变量 menu trigger visible on downstream calculator")
 		}
 		if !st.HasText("已锚定 t0") {
 			t.Fatalf("expected live {#t0} wake-up banner 已锚定 t0 visible on downstream window timer")

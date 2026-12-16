@@ -307,6 +307,7 @@ type RunAmendmentRecord struct {
 type RunWellStatusRecord struct {
 	ContainerID           string    `json:"containerID"`
 	WellID                string    `json:"wellID"`
+	Stage                 string    `json:"stage,omitempty"`
 	Flagged               bool      `json:"flagged,omitempty"`
 	FlagReason            string    `json:"flagReason,omitempty"`
 	ExcludeFromOps        []string  `json:"excludeFromOps,omitempty"`
@@ -359,7 +360,9 @@ type RunOperationRecord struct {
 	Readout            *RunReadoutRecord                 `json:"readout,omitempty"`
 	ImageCapture       *RunImageCaptureRecord            `json:"imageCapture,omitempty"`
 	AllocationAudit    *coreasterdoc.AllocationAuditSummary `json:"allocationAudit,omitempty"`
-	SampleIdentities   map[string]RunSampleIdentityRecord `json:"sampleIdentities,omitempty"`
+	AllocationModel    *coreasterdoc.AllocationMatrixModel  `json:"allocationModel,omitempty"`
+	AllocationProgress map[string]string                    `json:"allocationProgress,omitempty"`
+	SampleIdentities   map[string]RunSampleIdentityRecord   `json:"sampleIdentities,omitempty"`
 	GelLanes           *RunGelLanesRecord                `json:"gelLanes,omitempty"`
 	WBMembrane         *RunWBMembraneRecord              `json:"wbMembrane,omitempty"`
 	Thermocycler       *RunThermocyclerRecord            `json:"thermocycler,omitempty"`
@@ -533,7 +536,7 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 		}
 		if mod.Kind == "plate" && mod.Plate != nil {
 			cp := localPlateToCorePlate(mod.Plate)
-			if coreasterdoc.IsGelLanesPlate(cp) || coreasterdoc.IsCryoBoxPlate(cp) || coreasterdoc.IsCultureDishPlate(cp) || coreasterdoc.IsAnimalCagePlate(cp) {
+			if coreasterdoc.IsSlideRackPlate(cp) || coreasterdoc.IsGelLanesPlate(cp) || coreasterdoc.IsCryoBoxPlate(cp) || coreasterdoc.IsCultureDishPlate(cp) || coreasterdoc.IsAnimalCagePlate(cp) {
 				return true
 			}
 		}
@@ -951,7 +954,11 @@ func buildRunOpForModule(
 		return buildWave5QCGateOp(m)
 	}
 	if m.Kind == "plate" && m.Plate != nil {
-		if coreasterdoc.IsGelLanesPlate(localPlateToCorePlate(m.Plate)) {
+		cp := localPlateToCorePlate(m.Plate)
+		if coreasterdoc.IsSlideRackPlate(cp) {
+			return buildWave3SlideRackOp(m)
+		}
+		if coreasterdoc.IsGelLanesPlate(cp) {
 			return buildWave4GelLanesOp(m)
 		}
 		if op, ok := buildWave6PlateOp(m); ok {
@@ -973,6 +980,7 @@ func buildRunOpForModule(
 		}
 		op := buildRunDataTableOp(m)
 		populateAllocationAuditOnOp(m, &op, now)
+		populateAllocationRunStateOnOp(m, &op)
 		return op
 	}
 	if m.Kind == "attachment" && coreasterdoc.IsWBMembraneAttachment(m.Data) {
@@ -3022,6 +3030,17 @@ func applyRunPlateReadout(run *ScientificRun, op *RunOperationRecord, plateID, s
 	if len(metrics) == 0 {
 		metrics = []string{"value"}
 	}
+	var extRef ExternalAttachmentRef
+	if len(rawBytes) > ExternalAttachmentThresholdBytes {
+		if store == nil {
+			return fmt.Errorf("读数文件大小 %d 字节超过 2 MiB，必须配置 ExternalAttachmentStore 落盘，禁止静默丢弃或内联写入", len(rawBytes))
+		}
+		ref, sErr := store.StoreExternalAttachment(rawBytes, sourceName, "text/csv")
+		if sErr != nil {
+			return fmt.Errorf("归档大文件原始读数失败: %w", sErr)
+		}
+		extRef = ref
+	}
 	if op.Readout == nil {
 		op.Readout = &RunReadoutRecord{TableID: op.ModuleID, TableTitle: op.Title}
 	}
@@ -3029,18 +3048,11 @@ func applyRunPlateReadout(run *ScientificRun, op *RunOperationRecord, plateID, s
 	op.Readout.SourceFormat = readoutFormatOf(res, sourceName, opts)
 	op.Readout.SourceSHA256 = sha
 	op.Readout.RawSourceSizeBytes = int64(len(rawBytes))
-	if store != nil && len(rawBytes) > 2<<20 {
-		ref, sErr := store.StoreExternalAttachment(rawBytes, sourceName, "text/csv")
-		if sErr != nil {
-			return fmt.Errorf("归档大文件原始读数失败: %w", sErr)
-		}
-		op.Readout.RawSourceAssetPath = ref.AssetPath
+	if len(rawBytes) > ExternalAttachmentThresholdBytes {
+		op.Readout.RawSourceAssetPath = extRef.AssetPath
 		op.Readout.RawSourceBase64 = ""
-	} else if len(rawBytes) <= 2<<20 {
-		op.Readout.RawSourceBase64 = base64.StdEncoding.EncodeToString(rawBytes)
-		op.Readout.RawSourceAssetPath = ""
 	} else {
-		op.Readout.RawSourceBase64 = ""
+		op.Readout.RawSourceBase64 = base64.StdEncoding.EncodeToString(rawBytes)
 		op.Readout.RawSourceAssetPath = ""
 	}
 	op.Readout.DatasetRevision++
@@ -3868,4 +3880,172 @@ func PlateFormatDimensions(p *Plate) (int, int) {
 		return 8, 12
 	}
 	return geom.Rows, geom.Columns
+}
+
+func buildWave3SlideRackOp(m Module) RunOperationRecord {
+	cp := localPlateToCorePlate(m.Plate)
+	rack, _ := coreasterdoc.ParseSlideRackFromPlate(cp)
+	var resolved []string
+	for _, reg := range rack.Regions {
+		if !reg.Excluded && strings.TrimSpace(reg.SlotID) != "" {
+			resolved = append(resolved, reg.SlotID)
+		}
+	}
+	return RunOperationRecord{
+		OperationID:    m.ID,
+		ModuleID:       m.ID,
+		Title:          firstNonEmpty(rack.Title, m.Plate.Title, "玻片与染色架布局"),
+		Kind:           "slide_rack",
+		ContainerID:    m.ID,
+		ContainerTitle: firstNonEmpty(rack.Title, m.Plate.Title),
+		ResolvedWells:  resolved,
+		Status:         RunOpPending,
+	}
+}
+
+func populateAllocationRunStateOnOp(m Module, op *RunOperationRecord) {
+	if op == nil || op.AllocationAudit == nil {
+		return
+	}
+	if alloc, err := coreasterdoc.ParseAllocationMatrix(m.Data); err == nil {
+		cp := alloc
+		op.AllocationModel = &cp
+	}
+	if op.AllocationProgress == nil {
+		op.AllocationProgress = map[string]string{}
+	}
+}
+
+// SyncRunSlideRackState persists SC-04 slide-rack run staining stages and region exclusions into run.WellStatuses.
+func SyncRunSlideRackState(run *ScientificRun, containerID string, model coreasterdoc.SlideRackModel, stages map[string]string, now time.Time) error {
+	if run == nil {
+		return fmt.Errorf("Run 实例为空")
+	}
+	if run.Status != RunStatusRunning {
+		return fmt.Errorf("当前 Run 状态为 %s，仅进行中状态可更新玻片染色状态", run.Status)
+	}
+	containerID = strings.TrimSpace(containerID)
+	if containerID == "" {
+		return fmt.Errorf("容器 ID 不能为空")
+	}
+	now = normalizeRunNow(now)
+	if run.WellStatuses == nil {
+		run.WellStatuses = map[string]map[string]RunWellStatusRecord{}
+	}
+	if run.WellStatuses[containerID] == nil {
+		run.WellStatuses[containerID] = map[string]RunWellStatusRecord{}
+	}
+	for _, reg := range model.Regions {
+		slotID := strings.TrimSpace(reg.SlotID)
+		if slotID == "" {
+			continue
+		}
+		ws := run.WellStatuses[containerID][slotID]
+		ws.ContainerID = containerID
+		ws.WellID = slotID
+		ws.UpdatedAt = now
+		stage := strings.TrimSpace(stages[slotID])
+		if reg.Excluded {
+			stage = "脱片异常"
+		}
+		ws.Stage = stage
+		if reg.Excluded && !ws.Flagged {
+			recordRunDeviation(run, containerID, "outlier_well",
+				fmt.Sprintf("玻片槽 %s (%s) 标记异常：%s", slotID, reg.SampleID, firstNonEmpty(strings.TrimSpace(reg.ExcludeReason), "脱片/干片")), now)
+		} else if !reg.Excluded && ws.Flagged {
+			recordRunDeviation(run, containerID, "outlier_well_cleared",
+				fmt.Sprintf("玻片槽 %s (%s) 恢复正常", slotID, reg.SampleID), now)
+		}
+		ws.Flagged = reg.Excluded
+		ws.FlagReason = strings.TrimSpace(reg.ExcludeReason)
+		ws.ExcludeFromAnalysis = reg.Excluded
+		ws.AnalysisExcludeReason = strings.TrimSpace(reg.ExcludeReason)
+		run.WellStatuses[containerID][slotID] = ws
+	}
+	syncRunExcludedWells(run)
+	syncRunReadoutExclusionsAndSummary(run)
+	run.UpdatedAt = now
+	return nil
+}
+
+// SyncRunAllocationProgress persists SC-09 sample-by-assay execution checkpoints into RunOperationRecord.
+func SyncRunAllocationProgress(run *ScientificRun, opID string, progress map[string]string, now time.Time) error {
+	if run == nil {
+		return fmt.Errorf("Run 实例为空")
+	}
+	if run.Status != RunStatusRunning {
+		return fmt.Errorf("当前 Run 状态为 %s，仅进行中状态可更新分配进度", run.Status)
+	}
+	op, err := findRunOperation(run, opID)
+	if err != nil {
+		return err
+	}
+	now = normalizeRunNow(now)
+	cp := make(map[string]string, len(progress))
+	sampledN, completedN := 0, 0
+	for k, v := range progress {
+		key := strings.TrimSpace(k)
+		val := strings.TrimSpace(v)
+		if key == "" || val == "" {
+			continue
+		}
+		cp[key] = val
+		switch val {
+		case "sampled":
+			sampledN++
+		case "completed":
+			completedN++
+		}
+	}
+	op.AllocationProgress = cp
+	setActualInput(op, "allocationSampledCells", sampledN)
+	setActualInput(op, "allocationCompletedCells", completedN)
+	if sampledN+completedN > 0 && op.ActualConfirmation == "" {
+		op.ActualConfirmation = ActualMeasured
+	}
+	run.UpdatedAt = now
+	return nil
+}
+
+// SyncRunImageCompareModel persists non-destructive ROI overlays and unconfirmed slot statuses from SC-32 Run UI.
+func SyncRunImageCompareModel(run *ScientificRun, opID string, model coreasterdoc.ImageCompareModel, now time.Time) error {
+	if run == nil {
+		return fmt.Errorf("Run 实例为空")
+	}
+	if run.Status != RunStatusRunning {
+		return fmt.Errorf("当前 Run 状态为 %s，仅进行中状态可更新图像对照状态", run.Status)
+	}
+	op, err := findRunOperation(run, opID)
+	if err != nil {
+		return err
+	}
+	if op.ImageCapture == nil {
+		return fmt.Errorf("操作 %q 不是图像采集操作", opID)
+	}
+	now = normalizeRunNow(now)
+	prevByID := make(map[string]coreasterdoc.ImagePanelSlot, len(op.ImageCapture.Model.Slots))
+	for _, sl := range op.ImageCapture.Model.Slots {
+		prevByID[sl.SlotID] = sl
+	}
+	nextSlots := make([]coreasterdoc.ImagePanelSlot, len(model.Slots))
+	for i, sl := range model.Slots {
+		if prev, ok := prevByID[sl.SlotID]; ok && prev.Confirmed && prev.Status == "captured" {
+			// Preserve confirmed image provenance bytes/SHA-256 while permitting non-destructive ROI overlays.
+			preserved := prev
+			preserved.ROIs = append([]coreasterdoc.ImageROIBox(nil), sl.ROIs...)
+			nextSlots[i] = preserved
+			continue
+		}
+		if prev, ok := prevByID[sl.SlotID]; ok && prev.Status != sl.Status && (sl.Status == "missing" || sl.Status == "abnormal") {
+			recordRunDeviation(run, op.OperationID, "image_"+sl.Status,
+				fmt.Sprintf("图像槽 %s 标记为 %s：%s", sl.SlotID, sl.Status, firstNonEmpty(strings.TrimSpace(sl.MissingReason), "视野缺失/对焦异常")), now)
+		}
+		sl.ROIs = append([]coreasterdoc.ImageROIBox(nil), sl.ROIs...)
+		nextSlots[i] = sl
+	}
+	model.Slots = nextSlots
+	op.ImageCapture.Model = model
+	setActualInput(op, "capturedSlots", countCapturedImageSlots(model))
+	run.UpdatedAt = now
+	return nil
 }

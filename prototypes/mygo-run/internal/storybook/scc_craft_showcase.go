@@ -293,6 +293,7 @@ schema: 1
 title: CLSM 共聚焦玻底皿（每组 3 皿）
 format: 12
 topology: dish
+sample_linkage: independent_units
 rows: 3
 columns: 4
 groups:
@@ -300,19 +301,6 @@ groups:
   van: [B1, B2, B3]
   lys: [C1, C2, C3]
   vl: [A4, B4, C4]
-samples:
-  A1: CLSM-H1
-  A2: CLSM-H2
-  A3: CLSM-H3
-  B1: CLSM-V1
-  B2: CLSM-V2
-  B3: CLSM-V3
-  C1: CLSM-L1
-  C2: CLSM-L2
-  C3: CLSM-L3
-  A4: CLSM-VL1
-  B4: CLSM-VL2
-  C4: CLSM-VL3
 ` + "```" + `
 
 #@ 配液与定容计算 {#treat}

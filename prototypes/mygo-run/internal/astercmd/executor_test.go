@@ -161,3 +161,28 @@ func TestAllSlashInsertCommandsValidateCleanlyOnBlankDoc(t *testing.T) {
 		}
 	}
 }
+
+func TestWave3To6CanonicalDelegationParity(t *testing.T) {
+	blank := "---\nasterml: \"2.1\"\ntitle: Wave 3-6 Parity\n---\n\n"
+	res := ExecuteBatch(blank, BatchRequest{
+		Mode: ModeEdit,
+		Operations: []Operation{
+			{CommandID: "plate.create", Args: map[string]any{"preset": "slide_rack"}},
+			{CommandID: "block.insert", Args: map[string]any{"kind": "data_table", "preset": "allocation_matrix"}},
+			{CommandID: "block.insert", Args: map[string]any{"kind": "timer", "preset": "proportional_timeline"}},
+			{CommandID: "block.insert", Args: map[string]any{"kind": "attachment", "preset": "image_compare"}},
+			{CommandID: "block.insert", Args: map[string]any{"kind": "calculator", "preset": "seeding"}},
+			{CommandID: "block.insert", Args: map[string]any{"kind": "timer", "preset": "thermocycler"}},
+			{CommandID: "block.insert", Args: map[string]any{"kind": "data_table", "preset": "factorial_matrix"}},
+			{CommandID: "plate.create", Args: map[string]any{"preset": "cryo_box"}},
+		},
+	})
+	if !res.OK {
+		t.Fatalf("Wave 3-6 canonical ExecuteBatch failed: %+v", res.Error)
+	}
+	for _, want := range []string{"rack_1d", "allocation_matrix", "proportional_timeline", "image_compare", "mode: seeding", "thermocycler", "factorial_matrix", "cryo_box"} {
+		if !strings.Contains(res.NextSource, want) {
+			t.Fatalf("delegated AsterCore/astercmd output missing %q:\n%s", want, res.NextSource)
+		}
+	}
+}

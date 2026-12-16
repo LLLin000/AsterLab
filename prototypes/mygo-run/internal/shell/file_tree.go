@@ -56,7 +56,7 @@ func (s *Shell) renderRibbon(tok theme.Tokens) {
 
 	ribbonBg := tok.Elevated.Alpha(0.75)
 	if c.Vibrancy().Peek() {
-		ribbonBg = tok.Text.Alpha(0.025)
+		ribbonBg = tok.RailBackground
 	}
 	ui.Column().Style(style.Width(float32(tok.Spacing48)), style.Height(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing4)), style.Gap(float32(tok.Spacing8)), style.Align(style.Center), style.Background(ribbonBg)).Children(func() {
 		// AsterLab Brand Mark (optical small variant) -> opens About card
@@ -344,11 +344,11 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 		row := ui.ButtonBase().Key("tree-dir:"+node.RelPath).Label(node.Name).
 			Style(
 				style.Width(style.Fill), style.MinWidth(0), style.Height(float32(tok.RowHeight)),
-				style.Justify(style.Start), style.Radius(float32(tok.ControlRadius)+2),
+				style.Justify(style.Start), style.Radius(float32(tok.ControlRadius)),
 				style.Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing4)),
 				style.TextColor(tok.Text),
 				style.Background(targetBg),
-				style.When(!selected, style.Hover(style.Background(tok.Text.Alpha(0.04)))),
+				style.When(!selected, style.Hover(style.Background(tok.GhostHover))),
 				style.BorderWidth(func() float32 {
 					if dragOver.Get() {
 						return 1
@@ -561,11 +561,11 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 	row := ui.ButtonBase().Key("tree-file:"+node.RelPath).Label(node.Name).
 		Style(
 			style.Width(style.Fill), style.MinWidth(0), style.Height(float32(tok.RowHeight)),
-			style.Justify(style.Start), style.Radius(float32(tok.ControlRadius)+2),
+			style.Justify(style.Start), style.Radius(float32(tok.ControlRadius)),
 			style.Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing4)),
 			style.TextColor(tok.Text),
 			style.Background(targetBg),
-			style.When(!selected, style.Hover(style.Background(tok.Text.Alpha(0.04)))),
+			style.When(!selected, style.Hover(style.Background(tok.GhostHover))),
 			ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade}),
 			theme.AccordionTransition(),
 		).
