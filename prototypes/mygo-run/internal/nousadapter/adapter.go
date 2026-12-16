@@ -17,8 +17,9 @@ import (
 	"time"
 
 	"github.com/LLLin000/AsterNous/pkg/host"
-	astercorehost "github.com/LLLin000/AsterNous/pkg/host/astercore"
 	"github.com/LLLin000/AsterNous/pkg/tx"
+	"github.com/LLLin000/AsterNous/pkg/aci"
+	astercorehost "github.com/LLLin000/AsterNous/pkg/host/astercore"
 )
 
 // CalendarEntry is a lightweight projection of a scheduled event from AsterLab Shell.
@@ -83,6 +84,7 @@ type DocProvider struct {
 	MatchedReagents func() []PantryEntry
 	ActiveTimers    func() []TimerEntry
 	VaultFiles      func() []VaultFileEntry
+	ActiveSelection func() string
 }
 
 func (p DocProvider) path() string {
@@ -148,6 +150,31 @@ func NewHost(p DocProvider) *host.Host {
 // refresh points the inner astercore host's LiveDocument at the provider's
 // current path/source. Caller must hold a.mu (Viz scene state lives in the
 // inner host, so the same inner host is reused for the adapter's lifetime).
+func shortHashLen(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}
+
+// NewACIService constructs an in-process Scientific ACI Service backed by this
+// live AsterLab Host and isolated DraftStore for direct human/AI equivalence testing.
+func NewACIService(p DocProvider, sessionID string, advisor aci.SemanticAdvisor) *aci.Service {
+	h := NewHost(p)
+	drafts, _ := aci.OpenDraftStore(p.vaultRoot(), sessionID)
+	sel := ""
+	if p.ActiveSelection != nil {
+		sel = p.ActiveSelection()
+	}
+	return aci.NewService(aci.Config{
+		Host:            h,
+		Drafts:          drafts,
+		Advisor:         advisor,
+		ActiveSelection: sel,
+		SessionID:       sessionID,
+	})
+}
+
 func (a *adapter) refresh() {
 	src := a.p.source()
 	a.doc.Path = a.p.path()

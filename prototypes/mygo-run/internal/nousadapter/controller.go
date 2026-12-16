@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	asternous "github.com/LLLin000/AsterNous"
 	"github.com/LLLin000/AsterNous/pkg/host"
 	nousui "github.com/LLLin000/AsterNous/ui"
 )
@@ -20,11 +21,22 @@ type LiveController struct {
 	inner *nousui.LiveController
 }
 
+// LiveControllerOptions configures optional Scientific ACI & semantic assist
+// settings on LiveController without breaking existing NewLiveController callers.
+type LiveControllerOptions struct {
+	ACIMode asternous.ACIMode
+	Advisor asternous.SemanticAdvisor
+}
+
 func NewLiveController(p DocProvider, store *nousui.ChatStore) *LiveController {
 	return NewLiveControllerWithPost(p, store, nil)
 }
 
 func NewLiveControllerWithPost(p DocProvider, store *nousui.ChatStore, postFn func(func())) *LiveController {
+	return NewLiveControllerWithOptions(p, store, postFn, LiveControllerOptions{})
+}
+
+func NewLiveControllerWithOptions(p DocProvider, store *nousui.ChatStore, postFn func(func()), opts LiveControllerOptions) *LiveController {
 	if store == nil {
 		store = nousui.NewChatStore()
 	}
@@ -34,12 +46,19 @@ func NewLiveControllerWithPost(p DocProvider, store *nousui.ChatStore, postFn fu
 		store.Settings.Set(st)
 		store.SelectedModel.Set(st.ModelID)
 	}
+	activeSel := ""
+	if p.ActiveSelection != nil {
+		activeSel = p.ActiveSelection()
+	}
 	inner := nousui.NewLiveController(store, nousui.ControllerConfig{
-		VaultRoot: vaultRoot,
-		DocID:     docIDFromProvider(p),
-		DocPath:   p.path(),
-		Host:      h,
-		PostFn:    postFn,
+		VaultRoot:       vaultRoot,
+		DocID:           docIDFromProvider(p),
+		DocPath:         p.path(),
+		Host:            h,
+		PostFn:          postFn,
+		ACIMode:         opts.ACIMode,
+		Advisor:         opts.Advisor,
+		ActiveSelection: activeSel,
 	})
 	ctrl := &LiveController{
 		Host:  h,
@@ -102,6 +121,23 @@ func (c *LiveController) Cancel() {
 		return
 	}
 	c.inner.Cancel()
+}
+
+// PatchDraftWidget updates a session-scoped Chat trial widget (0 LLM calls).
+func (c *LiveController) PatchDraftWidget(draftID string, patch map[string]any) (*asternous.DraftWidget, error) {
+	if c == nil || c.inner == nil {
+		return nil, fmt.Errorf("nousadapter: nil controller")
+	}
+	return c.inner.PatchDraftWidget(draftID, patch)
+}
+
+// ConfirmDraftWidget explicitly commits a Chat trial widget to the formal
+// .asterml document via HarnessGate.
+func (c *LiveController) ConfirmDraftWidget(ctx context.Context, draftID string) (asternous.ACIResponse, error) {
+	if c == nil || c.inner == nil {
+		return asternous.ACIResponse{}, fmt.Errorf("nousadapter: nil controller")
+	}
+	return c.inner.CommitDraftWidget(ctx, draftID)
 }
 
 func (c *LiveController) SaveSettings(st nousui.SettingsState) error {
