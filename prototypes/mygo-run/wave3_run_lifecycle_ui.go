@@ -151,7 +151,7 @@ func (a *app) renderWave3RunAllocationAudit(relPath string, run *asterdoc.Scient
 	kit.ApplyElevation(allocCard, tok, kit.ElevationCard)
 	allocCard.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			ui.Text("样本–检测分配冻结审计 (SC-09)").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+			ui.Text("样本分配核对").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 			kit.Badge(fmt.Sprintf("独立样本 %d", au.IndependentSampleCount), components.BadgeNeutral)
 			ui.Textf("检测单元 %d · 独立阴性对照 %d", au.AssayUnitCount, au.ControlCount).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
 			if confirmedCount > 0 {
@@ -396,7 +396,7 @@ func renderWave3ReviewDetails(tok theme.Tokens, rawOp *asterdoc.RunOperationReco
 			}
 		}
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			components.Badge(fmt.Sprintf("SC-09 独立样本 %d · 对照 %d", au.IndependentSampleCount, au.ControlCount), components.BadgeNeutral)
+			components.Badge(fmt.Sprintf("独立样本 %d · 对照 %d", au.IndependentSampleCount, au.ControlCount), components.BadgeNeutral)
 			if confirmed > 0 {
 				components.Badge(fmt.Sprintf("已锁定样本 %d", confirmed), components.BadgeSuccess)
 			}
@@ -410,7 +410,7 @@ func renderWave3ReviewDetails(tok theme.Tokens, rawOp *asterdoc.RunOperationReco
 			}
 		}
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			components.Badge(fmt.Sprintf("SC-21 阶段 %d/%d", doneN, len(rawOp.Timer.Phases)), components.BadgeNeutral)
+			components.Badge(fmt.Sprintf("计时阶段 %d/%d", doneN, len(rawOp.Timer.Phases)), components.BadgeNeutral)
 			if rawOp.Timer.OvertimeSec > 0 {
 				components.Badge(fmt.Sprintf("超时 +%s 分钟", strconv.Itoa(rawOp.Timer.OvertimeSec/60)), components.BadgeWarning)
 			}
@@ -427,7 +427,7 @@ func renderWave3ReviewDetails(tok theme.Tokens, rawOp *asterdoc.RunOperationReco
 			}
 		}
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			components.Badge(fmt.Sprintf("SC-32 ROI 标注 %d", roiCount), components.BadgeNeutral)
+			components.Badge(fmt.Sprintf("ROI 标注 %d 处", roiCount), components.BadgeNeutral)
 			if largeExternal > 0 {
 				components.Badge(fmt.Sprintf(">2 MiB SHA-256 已落盘 %d", largeExternal), components.BadgeSuccess)
 			}

@@ -22,53 +22,106 @@ type tourStepSpec struct {
 
 var workbenchTourSteps = []tourStepSpec{
 	{
-		Badge:   "1 / 5 · 实验库与目录",
-		Title:   "左侧：你的全部实验文档、模板与储藏室",
-		Summary: "所有实验都保存在本机文件夹里，互不干扰。上方标签可切换文件目录、实验日程和试剂储藏室。",
+		Badge:   "1 / 5 · 目录与库",
+		Title:   "左侧管理实验、模板与试剂",
+		Summary: "实验记录保存在本地目录，顶部切文件、日程与储藏室。",
 		Tips: []string{
-			"右键文件夹：新建实验、新建分组目录、重命名或移入回收站",
-			"把常用流程「另存为模板」，下次开新实验一键复用",
+			"右键文件夹：新建实验、建目录、重命名或移入回收站",
+			"常用流程可「另存为模板」，开新实验时一键复用",
 		},
 		Region: "left",
 	},
 	{
-		Badge:   "2 / 5 · 编辑与实验模式",
-		Title:   "顶栏：写方案用「编辑」，进实验室切「实验」",
-		Summary: "「编辑」模式自由排版与设计分组；做实验时点「实验」（或按 Ctrl+E）开启防误触保护。",
+		Badge:   "2 / 5 · 编辑与实验",
+		Title:   "写方案用编辑，进台面切实验",
+		Summary: "「编辑」自由排版；点「实验」或按 Ctrl+E 开启防误触。",
 		Tips: []string{
-			"实验模式下会锁住步骤原文与孔板布局，避免手套误碰改乱方案",
-			"依然可以直接启动计时、勾待办、录入读数、标记异常孔和关联照片",
+			"实验模式锁定步骤与孔板布局，避免操作时误改方案",
+			"锁定后仍可直接计时、勾待办、录读数与关联照片",
 		},
 		Region: "top",
 	},
 	{
-		Badge:   "3 / 5 · 交互组件与右键菜单",
-		Title:   "画布：孔板、计算器、数据表自动联动",
-		Summary: "点选或右键即可完成绝大多数操作，不需要记任何代码语法。",
+		Badge:   "3 / 5 · 交互组件",
+		Title:   "孔板、计算器与数据表自动联动",
+		Summary: "通过点击或右键菜单完成编排，无需记忆任何代码语法。",
 		Tips: []string{
-			"孔板：拖选孔位直接点分组涂色；右键孔板可「横排 / 8道排枪竖排 / 外周留空」",
-			"数据表：点进任意单元格直接 Ctrl+V 粘贴 Excel 或酶标仪读数；右上角 ··· 可切孔板矩阵",
-			"计算器：点「+ 引入孔板有效孔」或「+ 引用上游计算」，修改上游自动重算",
+			"孔板：拖选孔位涂色；右键支持排枪竖排与外周留空",
+			"数据表：单元格直接 Ctrl+V 粘贴 Excel 或酶标仪读数",
+			"计算器：可引用孔板有效孔或上游计算结果并自动重算",
 		},
 		Region: "center",
 	},
 	{
-		Badge:   "4 / 5 · 文字自动变工具",
-		Title:   "像平时一样写步骤，一键生成计算器或计时器",
-		Summary: "写下“将 VEGF 稀释至 50 ng/mL，终体积 5 mL”或“37°C 孵育 30 min”后，无需手动配表。",
+		Badge:   "4 / 5 · 文字转工具",
+		Title:   "自然写法一键生成计算或计时",
+		Summary: "写出稀释体积或孵育时长后，行尾自动提示可转化组件。",
 		Tips: []string{
-			"光标停在操作句时，点击行尾微亮的 ✦ 图标即可预览并一键插入组件",
-			"或者按住 Alt 键将鼠标悬停在句子上（快捷键 Alt+Enter 也可锁定弹窗）",
+			"光标停在操作句时，点击行尾 ✦ 图标即可预览并插入",
+			"也可按住 Alt 悬停句子，或按 Alt+Enter 锁定预览弹窗",
 		},
 		Region: "ai",
 	},
 	{
-		Badge:   "5 / 5 · 大纲、计时与质检",
-		Title:   "右侧抽屉：步骤目录、全局计时与对照检查",
-		Summary: "长方案随时点步骤跳转，同时自动检查对照组、样本量 n 和照片关联关系。",
+		Badge:   "5 / 5 · 右侧抽屉",
+		Title:   "步骤大纲、计时与质检随手看",
+		Summary: "长方案按步骤跳转，同时自动核对对照组、样本量与照片。",
 		Tips: []string{
-			"随时从左下角/状态栏「指南」重新打开本导览或「新手入门指南」互动文档",
-			"按 Ctrl+K 快速切文档，按 Ctrl+Shift+F 搜索全部实验记录",
+			"可随时从左下角或命令面板重新打开导览与新手文档",
+			"按 Ctrl+K 快速切文档，Ctrl+Shift+F 搜索全部实验记录",
+		},
+		Region: "right",
+	},
+}
+
+var mobileWorkbenchTourSteps = []tourStepSpec{
+	{
+		Badge:   "1 / 5 · 目录与库",
+		Title:   "左滑呼出实验目录与切换库",
+		Summary: "从左边缘右滑打开目录抽屉，顶部可切文件与模板。",
+		Tips: []string{
+			"点击右上角筛选图标，可在全部实验与模板间切换",
+			"长按或点行尾菜单可新建、收藏或管理实验档案",
+		},
+		Region: "left",
+	},
+	{
+		Badge:   "2 / 5 · 编辑与实验",
+		Title:   "底部胶囊一键切换编辑与实验",
+		Summary: "在台面做实验时切到「实验」模式，防误触且更护手。",
+		Tips: []string{
+			"实验模式下锁定步骤正文与孔板结构，只保留执行控件",
+			"轻点底栏菜单可展开快捷操作、搜索与 AsterNous",
+		},
+		Region: "top",
+	},
+	{
+		Badge:   "3 / 5 · 交互组件",
+		Title:   "触控点选孔板、算液与录读数",
+		Summary: "直接点选孔位分组、勾选待办步骤并录入测量数值。",
+		Tips: []string{
+			"孔板支持直接点选分组涂色并同步计算所需体积",
+			"步骤内支持直接调用相机或相册关联实验原图",
+		},
+		Region: "center",
+	},
+	{
+		Badge:   "4 / 5 · AI 助手",
+		Title:   "随时呼出 AsterNous 辅助",
+		Summary: "在底栏点击 AsterNous，协助整理实验设计或排查记录。",
+		Tips: []string{
+			"AI 助手可直接读取当前实验上下文并给出修改建议",
+			"所有写入操作均先预览确认，不会静默覆盖你的数据",
+		},
+		Region: "ai",
+	},
+	{
+		Badge:   "5 / 5 · 大纲与速算",
+		Title:   "右滑打开大纲、速算与计时器",
+		Summary: "从右边缘左滑即可查看步骤大纲、配液速算与多端计时。",
+		Tips: []string{
+			"随时从「更多菜单 → 同步与设置」管理云盘同步策略",
+			"下拉工作区顶部可快速呼出常用动作或切换标签页",
 		},
 		Region: "right",
 	},
@@ -105,176 +158,252 @@ func (s *Shell) renderSpotlightTour(tok theme.Tokens) {
 	if !s.TourOpen {
 		return
 	}
+	steps := workbenchTourSteps
+	if s.IsMobileLayout() {
+		steps = mobileWorkbenchTourSteps
+	}
 	if s.TourStep < 0 {
 		s.TourStep = 0
 	}
-	if s.TourStep >= len(workbenchTourSteps) {
-		s.TourStep = len(workbenchTourSteps) - 1
+	if s.TourStep >= len(steps) {
+		s.TourStep = len(steps) - 1
 	}
-	step := workbenchTourSteps[s.TourStep]
+	step := steps[s.TourStep]
+
+	closeTour := func() {
+		s.TourOpen = false
+		s.syncTourRightDrawer()
+		s.Invalidate()
+	}
+	prevStep := func() {
+		if s.TourStep > 0 {
+			s.TourStep--
+			s.syncTourRightDrawer()
+			s.Invalidate()
+		}
+	}
+	nextStep := func() {
+		if s.TourStep < len(steps)-1 {
+			s.TourStep++
+			s.syncTourRightDrawer()
+			s.Invalidate()
+		} else {
+			closeTour()
+		}
+	}
 
 	if s.IsMobileLayout() {
 		ui.Overlay(func() {
 			t := c.Theme()
 			insets := c.SafeArea().Peek()
 			topSafe, rightSafe, bottomSafe, leftSafe := insets.Top, insets.Right, insets.Bottom, insets.Left
-			ui.Box().Key("mb-spotlight-tour-scrim").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Scrim), style.Padding(t.Space(4)+topSafe, t.Space(4)+rightSafe, t.Space(4)+bottomSafe, t.Space(4)+leftSafe), style.Align(style.Center), style.Justify(style.Center)).Modal().
-				Children(func() {
-					card := ui.Column().Key(fmt.Sprintf("mb-tour-card-%d", s.TourStep)).
-						Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing16)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.Gap(float32(tok.Spacing12)), theme.ModalDialogTransition())
-					theme.ApplyTopLitBorder(card, tok, 1)
-					card.Children(func() {
-						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-							kit.Badge(step.Badge, components.BadgeAccent)
-							ui.Spacer()
-							components.IconButton(lucide.X(), "关闭导览", components.ButtonGhost).OnClick(func() {
-								s.TourOpen = false
-								s.syncTourRightDrawer()
-								s.Invalidate()
-							})
+			scrim := ui.Box().Key("mb-spotlight-tour-scrim").Style(
+				style.Position(style.Absolute),
+				style.Width(style.Fill),
+				style.Height(style.Fill),
+				style.Background(tok.Scrim),
+				style.Padding(t.Space(4)+topSafe, t.Space(4)+rightSafe, t.Space(4)+bottomSafe, t.Space(4)+leftSafe),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+			).Modal()
+			scrim.OnShortcut(0, ui.KeyEscape, closeTour)
+			scrim.OnShortcut(0, ui.KeyLeft, prevStep)
+			scrim.OnShortcut(0, ui.KeyRight, nextStep)
+			scrim.Children(func() {
+				card := ui.Column().Key(fmt.Sprintf("mb-tour-card-%d", s.TourStep)).
+					Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing16)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.Gap(float32(tok.Spacing12)), theme.ModalDialogTransition())
+				theme.ApplyTopLitBorder(card, tok, 1)
+				card.Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+						kit.Badge(step.Badge, components.BadgeAccent)
+						ui.Spacer()
+						components.IconButton(lucide.X(), "关闭导览", components.ButtonGhost).OnClick(closeTour)
+					})
+					ui.Text(step.Title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+					ui.Text(step.Summary).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
+					if len(step.Tips) > 0 {
+						ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.Gap(float32(tok.Spacing8))).Children(func() {
+							for idx, tip := range step.Tips {
+								ui.Row().Key(fmt.Sprintf("mb-tour-tip-%d-%d", s.TourStep, idx)).Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(float32(tok.Spacing8))).Children(func() {
+									ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Accent), style.Margin(float32(tok.Spacing4), 0, 0, 0), style.NoShrink(true))
+									ui.Text(tip).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+								})
+							}
 						})
-						ui.Text(step.Title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-						ui.Text(step.Summary).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
-						if len(step.Tips) > 0 {
-							ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.Gap(float32(tok.Spacing8))).Children(func() {
-								for idx, tip := range step.Tips {
-									ui.Row().Key(fmt.Sprintf("mb-tour-tip-%d-%d", s.TourStep, idx)).Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(float32(tok.Spacing8))).Children(func() {
-										ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Accent), style.Margin(float32(tok.Spacing4), 0, 0, 0), style.NoShrink(true))
-										ui.Text(tip).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
-									})
+					}
+					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+						ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+							for i := range steps {
+								dotCol := tok.BorderStrong
+								dotW := float32(tok.Spacing8)
+								if i == s.TourStep {
+									dotCol = tok.Accent
+									dotW = float32(tok.Spacing16)
 								}
-							})
+								ui.Box().Style(style.Width(dotW), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(dotCol))
+							}
+						})
+						ui.Spacer()
+						if s.TourStep > 0 {
+							components.Button("上一步", components.ButtonOutline).OnClick(prevStep)
 						}
-						ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-								for i := range workbenchTourSteps {
-									dotCol := tok.BorderStrong
-									dotW := float32(tok.Spacing8)
-									if i == s.TourStep {
-										dotCol = tok.Accent
-										dotW = float32(tok.Spacing16)
-									}
-									ui.Box().Style(style.Width(dotW), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(dotCol))
-								}
-							})
-							ui.Spacer()
-							if s.TourStep > 0 {
-								components.Button("上一步", components.ButtonOutline).OnClick(func() {
-									s.TourStep--
-									s.syncTourRightDrawer()
-									s.Invalidate()
-								})
-							}
-							if s.TourStep < len(workbenchTourSteps)-1 {
-								components.Button("下一步", components.ButtonPrimary).OnClick(func() {
-									s.TourStep++
-									s.syncTourRightDrawer()
-									s.Invalidate()
-								})
-							} else {
-								components.Button("开始使用", components.ButtonPrimary).OnClick(func() {
-									s.TourOpen = false
-									s.syncTourRightDrawer()
-									s.Invalidate()
-								})
-							}
-						})
+						if s.TourStep < len(steps)-1 {
+							components.Button("下一步", components.ButtonPrimary).OnClick(nextStep)
+						} else {
+							components.Button("开始使用", components.ButtonPrimary).OnClick(closeTour)
+						}
 					})
 				})
+			})
 		})
 		return
 	}
 
-	// Full-window calm scrim overlay
-	ui.Box().Key("spotlight-tour-scrim").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Scrim)).Children(func() {
+	// Compute dynamic desktop highlight rects from real chrome geometry
+	winW := c.Size().Peek().Width
+	if winW <= 0 {
+		winW = 1280
+	}
+	leftW := float32(0)
+	if s.LeftExpanded() {
+		leftW = 284
+		if winW < 1100 {
+			leftW = 220
+		}
+	}
+	railW := float32(40)
+	rightW := float32(0)
+	if s.RightOpen {
+		rightW = s.desktopRightDrawerWidth(tok, winW)
+	}
+	statusH := float32(28)
+
+	// Full-window calm scrim overlay (modal + Esc/←/→ keyboard navigation)
+	scrim := ui.Box().Key("spotlight-tour-scrim").Style(
+		style.Position(style.Absolute),
+		style.Width(style.Fill),
+		style.Height(style.Fill),
+		style.Background(tok.Scrim),
+	).Modal()
+	scrim.OnShortcut(0, ui.KeyEscape, closeTour)
+	scrim.OnShortcut(0, ui.KeyLeft, prevStep)
+	scrim.OnShortcut(0, ui.KeyRight, nextStep)
+
+	scrim.Children(func() {
 		// Visual spotlight frame highlighting the target region of the current step
-		hl := ui.Box().Key("tour-hl-"+step.Region).Style(style.Position(style.Absolute), style.Radius(float32(tok.PanelRadius)), style.Background(tok.SelectedRow.Alpha(0.45)), style.BorderWidth(2), style.BorderColor(tok.Accent))
+		hl := ui.Box().Key("tour-hl-"+step.Region).Style(
+			style.Position(style.Absolute),
+			style.Radius(float32(tok.PanelRadius)),
+			style.Background(tok.SelectedRow.Alpha(0.45)),
+			style.BorderWidth(2),
+			style.BorderColor(tok.Accent),
+		)
 		switch step.Region {
 		case "left":
-			hl.Style(style.Top(8), style.Bottom(34), style.Left(8), style.Width(252))
+			w := max(float32(tok.Spacing48), leftW-float32(tok.Spacing16))
+			hl.Style(style.Top(float32(tok.Spacing8)), style.Bottom(statusH+float32(tok.Spacing8)), style.Left(float32(tok.Spacing8)), style.Width(w))
 		case "top":
-			hl.Style(style.Top(4), style.Left(272), style.Right(14), style.Height(88))
+			hl.Style(style.Top(float32(tok.Spacing4)), style.Left(leftW+float32(tok.Spacing8)), style.Right(railW+rightW+float32(tok.Spacing8)), style.Height(80))
 		case "center":
-			hl.Style(style.Top(62), style.Bottom(44), style.Left(292), style.Right(48))
+			hl.Style(style.Top(56), style.Bottom(statusH+float32(tok.Spacing12)), style.Left(leftW+float32(tok.Spacing12)), style.Right(railW+rightW+float32(tok.Spacing12)))
 		case "ai":
-			hl.Style(style.Top(160), style.Left(320), style.Right(80), style.Height(110))
+			hl.Style(style.Top(144), style.Left(leftW+float32(tok.Spacing24)), style.Right(railW+rightW+float32(tok.Spacing24)), style.Height(112))
 		case "right":
-			hl.Style(style.Top(4), style.Bottom(4), style.Right(4), style.Width(float32(tok.Spacing48)*6.2+2))
+			w := max(float32(220), rightW)
+			hl.Style(style.Top(float32(tok.Spacing4)), style.Bottom(statusH+float32(tok.Spacing4)), style.Right(railW+float32(tok.Spacing4)), style.Width(w))
 		}
 
-		// Centered floating guide card with crisp step navigation
-		cardWrap := ui.Box().Key("tour-card-wrap").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center))
+		// Anchor guide card opposite target zone so it never covers its own highlight
+		justify := style.Center
+		align := style.Center
+		switch step.Region {
+		case "left":
+			justify = style.End
+			align = style.Center
+		case "top":
+			justify = style.Center
+			align = style.End
+		case "center":
+			justify = style.End
+			align = style.End
+		case "ai":
+			justify = style.Center
+			align = style.End
+		case "right":
+			justify = style.Start
+			align = style.Center
+		}
+
+		cardWrap := ui.Box().Key("tour-card-wrap").Style(
+			style.Position(style.Absolute),
+			style.Width(style.Fill),
+			style.Height(style.Fill),
+			style.Padding(float32(tok.Spacing32)),
+			style.Justify(justify),
+			style.Align(align),
+		)
 		cardWrap.Children(func() {
+			cardW := min(float32(tok.Spacing48)*10, max(float32(320), winW-float32(tok.Spacing48)*2))
 			card := ui.Column().Key(fmt.Sprintf("tour-card-%d", s.TourStep)).
-				Style(style.Width(float32(tok.Spacing48)*10.5), style.Padding(float32(tok.Spacing24)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.Gap(float32(tok.Spacing12)), theme.ModalDialogTransition())
+				Style(
+					style.Width(cardW),
+					style.MaxWidth(cardW),
+					style.Padding(float32(tok.Spacing24)),
+					style.Radius(float32(tok.PanelRadius)),
+					style.Background(tok.Surface),
+					style.Gap(float32(tok.Spacing12)),
+					theme.ModalDialogTransition(),
+				)
 			theme.ApplyTopLitBorder(card, tok, 1)
 			card.Children(func() {
 				// Top header: step badge + close
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					kit.Badge(step.Badge, components.BadgeAccent)
 					ui.Spacer()
-					components.IconButton(lucide.X(), "关闭导览", components.ButtonGhost).OnClick(func() {
-						s.TourOpen = false
-						s.syncTourRightDrawer()
-						s.Invalidate()
-					})
+					components.IconButton(lucide.X(), "关闭导览", components.ButtonGhost).OnClick(closeTour)
 				})
 
-				ui.Text(step.Title).Style(style.FontSize(float32(tok.TextSection)+1), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+				ui.Text(step.Title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 				ui.Text(step.Summary).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
 
 				if len(step.Tips) > 0 {
 					ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.Gap(float32(tok.Spacing8))).Children(func() {
 						for idx, tip := range step.Tips {
 							ui.Row().Key(fmt.Sprintf("tour-tip-%d-%d", s.TourStep, idx)).Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(float32(tok.Spacing8))).Children(func() {
-								ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(tok.Accent), style.Margin(6, 0, 0, 0), style.NoShrink(true))
+								ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Accent), style.Margin(float32(tok.Spacing4), 0, 0, 0), style.NoShrink(true))
 								ui.Text(tip).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 							})
 						}
 					})
 				}
 
-				// Progress dots + actions
+				// Progress dots + actions (strict 4px grid)
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-						for i := range workbenchTourSteps {
+						for i := range steps {
 							dotCol := tok.BorderStrong
-							dotW := float32(6)
+							dotW := float32(tok.Spacing8)
 							if i == s.TourStep {
 								dotCol = tok.Accent
-								dotW = 18
+								dotW = float32(tok.Spacing16)
 							}
-							ui.Box().Style(style.Width(dotW), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(dotCol))
+							ui.Box().Style(style.Width(dotW), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(dotCol))
 						}
 					})
 					ui.Spacer()
 					if s.OnOpenUserGuide != nil {
-						components.Button("打开新手指南文档", components.ButtonGhost).OnClick(func() {
-							s.TourOpen = false
-							s.syncTourRightDrawer()
+						components.Button("新手指南", components.ButtonGhost).OnClick(func() {
+							closeTour()
 							s.OnOpenUserGuide()
-							s.Invalidate()
 						})
 					}
 					if s.TourStep > 0 {
-						components.Button("上一步", components.ButtonOutline).OnClick(func() {
-							s.TourStep--
-							s.syncTourRightDrawer()
-							s.Invalidate()
-						})
+						components.Button("上一步", components.ButtonOutline).OnClick(prevStep)
 					}
-					if s.TourStep < len(workbenchTourSteps)-1 {
-						components.Button("下一步", components.ButtonPrimary).OnClick(func() {
-							s.TourStep++
-							s.syncTourRightDrawer()
-							s.Invalidate()
-						})
+					if s.TourStep < len(steps)-1 {
+						components.Button("下一步", components.ButtonPrimary).OnClick(nextStep)
 					} else {
-						components.Button("开始使用", components.ButtonPrimary).OnClick(func() {
-							s.TourOpen = false
-							s.syncTourRightDrawer()
-							s.Invalidate()
-						})
+						components.Button("开始使用", components.ButtonPrimary).OnClick(closeTour)
 					}
 				})
 			})

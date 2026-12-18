@@ -165,13 +165,24 @@ func (s *Shell) renderCommandPalette() {
 		return
 	}
 
+	sz := c.Size().Peek()
+	panelW := float32(tok.Spacing48) * 13
+	if sz.Width > 0 && sz.Width-48 < panelW {
+		panelW = max(float32(320), sz.Width-48)
+	}
+	panelH := float32(tok.Spacing48) * 11.5
+	if sz.Height > 0 && sz.Height-48 < panelH {
+		panelH = max(float32(320), sz.Height-48)
+	}
+
 	ui.Box().Key("command-palette-dlg").Children(func() {
 		components.Dialog(openSig, func(panel ui.Element) {
 			panel.Label("命令面板").Style(
-				style.Width(float32(tok.Spacing48)*13),
+				style.Width(panelW),
+				style.MaxWidth(panelW),
 				style.Padding(float32(tok.Spacing16)),
 				style.Gap(float32(tok.Spacing8)),
-				style.MaxHeight(float32(tok.Spacing48)*11.5),
+				style.MaxHeight(panelH),
 				theme.QuickPaletteTransition(),
 			)
 			kit.ApplyElevation(panel, tok, kit.ElevationModal)
@@ -211,9 +222,9 @@ func (s *Shell) renderCommandPalette() {
 				theme.ApplyRecessedWell(searchWell, tok)
 				searchWell.Children(func() {
 					ui.Icon(lucide.Search()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.TextMuted), style.NoShrink(true))
-					ph := "搜索实验 (.asterml)、试剂/样本或快捷命令…"
+					ph := "搜索实验、试剂或命令…"
 					if s.PaletteMode == "files" {
-						ph = "快速切换：搜索实验文档 (.asterml) 或储藏室试剂 / 样本…"
+						ph = "快速切换：搜索实验文档或储藏室试剂…"
 					} else if s.PaletteMode == "commands" {
 						ph = "输入操作名称（如 新建、模板、冻存盒、导出、切库）…"
 					}
@@ -972,13 +983,13 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 	actions = append(actions,
 		paletteEntry{
 			kind: paletteAction, key: "cmd-new", title: "新建实验",
-			subtitle: "在当前项目与日期新建 .asterml 实验文档", shortcut: s.HotkeyDisplay("vault.new_exp"),
+			subtitle: "在当前项目与日期新建实验文档", shortcut: s.HotkeyDisplay("vault.new_exp"),
 			icon:   lucide.FilePlus(),
 			runAct: func() { s.triggerCreateForDate(s.ensureSelectedDate()) },
 		},
 		paletteEntry{
 			kind: paletteAction, key: "cmd-apply-template", title: "从模板新建 / 套用模板…",
-			subtitle: "选择 templates/ 文件夹中的任意实验模板新建文档",
+			subtitle: "选择实验模板库中的任意模板新建文档",
 			icon:     lucide.FileCode(),
 			runAct: func() {
 				if s.OnOpenTemplatePicker != nil {
@@ -987,14 +998,14 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 			},
 		},
 		paletteEntry{
-			kind: paletteAction, key: "cmd-vault-launcher", title: "切换 / 管理本地实验库 (Vault)…",
+			kind: paletteAction, key: "cmd-vault-launcher", title: "切换实验库…",
 			subtitle: "新建实验库、切换已有文件夹或管理最近打开的实验库",
 			icon:     lucide.FolderOpen(),
 			runAct:   func() { s.openVaultLauncher() },
 		},
 		paletteEntry{
-			kind: paletteAction, key: "cmd-global-search", title: "Vault 全局全文搜索",
-			subtitle: "跨所有 .asterml 实验步骤、配方、试剂编号与笔记全文检索", shortcut: s.HotkeyDisplay("nav.global_search"),
+			kind: paletteAction, key: "cmd-global-search", title: "全库搜索",
+			subtitle: "搜索全部实验步骤、配方、试剂编号与笔记", shortcut: s.HotkeyDisplay("nav.global_search"),
 			icon: lucide.Search(),
 			runAct: func() {
 				s.GlobalSearchOpen = true
@@ -1032,20 +1043,20 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 			runAct:   func() { s.ThemePreset = theme.PresetPaper; s.notifySettingsChanged(); s.Invalidate() },
 		},
 		paletteEntry{
-			kind: paletteAction, key: "cmd-preset-zinc", title: "切换配色：冷银极简 (Cool Zinc)",
+			kind: paletteAction, key: "cmd-preset-zinc", title: "配色：冷银灰",
 			subtitle: "无彩色中性冷灰底配纯白卡片，干净克制",
 			icon:     lucide.Palette(),
 			runAct:   func() { s.ThemePreset = theme.PresetZinc; s.notifySettingsChanged(); s.Invalidate() },
 		},
 		paletteEntry{
-			kind: paletteAction, key: "cmd-preset-warm", title: "切换配色：经典暖润实验纸 (Warm Paper)",
-			subtitle: "保留原始温润米白护眼纸面 (#f7f6f3)",
+			kind: paletteAction, key: "cmd-preset-warm", title: "配色：暖润纸面",
+			subtitle: "温润米白护眼纸面，适合长时间实验记录",
 			icon:     lucide.Palette(),
 			runAct:   func() { s.ThemePreset = theme.PresetWarm; s.notifySettingsChanged(); s.Invalidate() },
 		},
 		paletteEntry{
-			kind: paletteAction, key: "cmd-toggle-glass", title: "切换 Liquid Glass 液态玻璃材质",
-			subtitle: "在 MyGo 折射液态玻璃与经典平铺磨砂之间实时切换",
+			kind: paletteAction, key: "cmd-toggle-glass", title: "切换液态玻璃效果",
+			subtitle: "在折射液态玻璃与经典平铺表面之间实时切换",
 			icon:     lucide.Layers(),
 			runAct:   func() { s.LiquidGlass = !s.LiquidGlass; s.notifySettingsChanged(); s.Invalidate() },
 		},

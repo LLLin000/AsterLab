@@ -5,6 +5,7 @@ import (
 
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -78,9 +79,15 @@ func (s *Shell) renderRibbon(tok theme.Tokens) {
 
 		// Focus / open file tree (UI-19: never collapse sidebar when already showing file tree;
 		// hiding the sidebar belongs strictly to the top-left collapse button / Ctrl+B).
+		// Keep active view pill exclusive to the active tab destination (Home/Calendar/Pantry);
+		// FolderTree shows a subtle icon tint when expanded instead of competing for the active pill.
 		treeBtn := components.IconButton(lucide.FolderTree(), "实验文件树", components.ButtonGhost)
-		if s.LeftExpanded() {
+		if s.LeftExpanded() && !homeActive && !calActive && !pantryActive {
 			treeBtn.Style(style.Background(tok.AccentSoftBg))
+		} else if s.LeftExpanded() {
+			treeBtn.Style(style.TextColor(tok.Text))
+		} else {
+			treeBtn.Style(style.TextColor(tok.TextMuted))
 		}
 		treeBtn.OnClick(func() {
 			if !s.LeftExpanded() {
@@ -461,7 +468,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			})
 			// UI-10: Obsidian-style per-folder default template binding
 			if !node.IsSystem && s.OnSetFolderTemplate != nil {
-				m.Group("绑定文件夹默认模板", func(sub *kit.Menu) {
+				m.Submenu("绑定文件夹默认模板", func(sub *kit.Menu) {
 					bound := ""
 					if s.FolderTemplates != nil {
 						bound = s.FolderTemplates[node.RelPath]
@@ -586,7 +593,6 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			style.Background(targetBg),
 			style.When(!selected, style.Hover(style.Background(tok.GhostHover))),
 			ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade}),
-			theme.AccordionTransition(),
 		).
 		AccessSelected(selected)
 	theme.ApplyTactilePress(row)
@@ -711,7 +717,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 				})
 			}
 			if len(s.VaultFolders) > 0 && s.OnVaultMove != nil {
-				m.Group("移动至", func(sub *kit.Menu) {
+				m.Submenu("移动至", func(sub *kit.Menu) {
 					sub.Item("根目录 /").OnClick(func() {
 						s.OnVaultMove(entry.RelPath, "")
 						s.Invalidate()
@@ -841,9 +847,16 @@ func (s *Shell) renderVaultDialogs() {
 	newFolderOpenSig := pool.Bool("vault-new-folder-open", &s.newFolderDialogOpen)
 	newFolderNameSig := pool.String("vault-new-folder-name", &s.newFolderName)
 
+	nfNudge := s.nudgeAnim("vault-new-folder")
 	submit := func() {
 		name := strings.TrimSpace(s.newFolderName)
-		if name != "" && s.OnVaultCreateFolder != nil {
+		if name == "" {
+			theme.TriggerNudge(nfNudge)
+			mygo.Haptics.Error()
+			s.Invalidate()
+			return
+		}
+		if s.OnVaultCreateFolder != nil {
 			s.OnVaultCreateFolder(s.newFolderParent, name)
 			s.newFolderDialogOpen = false
 			newFolderOpenSig.Set(false)
@@ -905,7 +918,7 @@ func (s *Shell) renderVaultDialogs() {
 			}
 		})
 		components.Dialog(newFolderOpenSig, func(panel ui.Element) {
-			panel.Style(style.Width(float32(tok.Spacing48)*7.5), style.Gap(float32(tok.Spacing12))).Children(func() {
+			panel.Style(style.Width(float32(tok.Spacing48)*7.5), style.Gap(float32(tok.Spacing12)), theme.NudgePose(nfNudge)).Children(func() {
 				ui.Text("新建项目文件夹").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 				tb := components.TextBox(newFolderNameSig, components.TextBoxOptions{Placeholder: "输入项目或课题名称"})
 				tb.AutoFocus()

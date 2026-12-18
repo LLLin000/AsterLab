@@ -216,7 +216,7 @@ func renderWave4ReviewDetails(tok theme.Tokens, rawOp *asterdoc.RunOperationReco
 	}
 	if rawOp.GelLanes != nil {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			components.Badge(fmt.Sprintf("SC-05 泳道 %d (%s)", len(rawOp.GelLanes.Model.Lanes), rawOp.GelLanes.Model.AxisUnit), components.BadgeNeutral)
+			components.Badge(fmt.Sprintf("泳道 %d 条 (%s)", len(rawOp.GelLanes.Model.Lanes), rawOp.GelLanes.Model.AxisUnit), components.BadgeNeutral)
 			if len(rawOp.GelLanes.ConfirmedLanes) > 0 {
 				components.Badge(fmt.Sprintf("已确认上样 %d 孔", len(rawOp.GelLanes.ConfirmedLanes)), components.BadgeSuccess)
 			}
@@ -232,7 +232,7 @@ func renderWave4ReviewDetails(tok theme.Tokens, rawOp *asterdoc.RunOperationReco
 			}
 		}
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			components.Badge(fmt.Sprintf("SC-30 裁膜 %d 条带", len(rawOp.WBMembrane.Model.Strips)), components.BadgeNeutral)
+			components.Badge(fmt.Sprintf("裁膜 %d 条", len(rawOp.WBMembrane.Model.Strips)), components.BadgeNeutral)
 			if capturedECL > 0 {
 				components.Badge(fmt.Sprintf("ECL 原图归档 %d · ROI %d", capturedECL, roiN), components.BadgeSuccess)
 			}
@@ -240,7 +240,7 @@ func renderWave4ReviewDetails(tok theme.Tokens, rawOp *asterdoc.RunOperationReco
 	}
 	if rawOp.Thermocycler != nil {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			components.Badge(fmt.Sprintf("SC-23 热循环 ×%d · %.0f°C 热盖", rawOp.Thermocycler.Eval.TotalCycles, rawOp.Thermocycler.Model.LidTempC), components.BadgeNeutral)
+			components.Badge(fmt.Sprintf("热循环 ×%d · 热盖 %.0f°C", rawOp.Thermocycler.Eval.TotalCycles, rawOp.Thermocycler.Model.LidTempC), components.BadgeNeutral)
 			if rawOp.Thermocycler.ConfirmedAt != nil {
 				components.Badge("上机完成 ✓", components.BadgeSuccess)
 			}
@@ -259,7 +259,7 @@ func renderWave4ReviewDetails(tok theme.Tokens, rawOp *asterdoc.RunOperationReco
 		}
 		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				components.Badge(fmt.Sprintf("SC-12 Master Mix · 步序 %d/%d", done, len(rawOp.MasterMix.Steps)), components.BadgeNeutral)
+				components.Badge(fmt.Sprintf("Master Mix · 已加 %d/%d 项", done, len(rawOp.MasterMix.Steps)), components.BadgeNeutral)
 			})
 			if len(names) > 0 {
 				ui.Text("加样顺序：" + strings.Join(names, " → ")).Style(

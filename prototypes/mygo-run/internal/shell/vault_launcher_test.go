@@ -32,7 +32,7 @@ func TestVaultLauncherDialogOpenAndCloseWithoutPanic(t *testing.T) {
 		tt.Frame()
 		tt.Advance(40 * time.Millisecond)
 	}
-	if !tt.HasText("新建本地实验库") || !tt.HasText("打开电脑已有文件夹作为实验库") {
+	if !tt.HasText("新建本地实验库") || !tt.HasText("打开已有文件夹…") {
 		t.Fatalf("expected Vault Launcher cards, got texts: %q", tt.Texts())
 	}
 

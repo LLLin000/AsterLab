@@ -1243,7 +1243,9 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 			s.FeedbackOpen = true
 			s.Invalidate()
 		})
-		ui.Text(s.HotkeyDisplay("cmd.palette")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+		if w := ui.Current().Size().Peek().Width; w == 0 || w >= 1000 {
+			ui.Text(s.HotkeyDisplay("cmd.palette")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+		}
 	})
 }
 
@@ -1336,8 +1338,12 @@ func (s *Shell) renderLeafPane(tok theme.Tokens, pane *PaneNode) {
 							s.RenderTabContent(pane, *activeTab)
 						} else if s.Content != nil {
 							s.Content()
+						} else {
+							s.renderEmptyTabFallback(tok, false)
 						}
 					}
+				} else {
+					s.renderEmptyTabFallback(tok, false)
 				}
 				// Render split drop-zone preview highlight when hovering drag
 				ui.DynamicOn(hoverZone.Get, func(zone string) {
@@ -1799,7 +1805,7 @@ func (s *Shell) desktopRightDrawerWidth(tok theme.Tokens, winW float32) float32 
 		return 400
 	}
 	if winW > 0 && winW < 1100 {
-		return 220
+		return 256
 	}
 	return float32(tok.Spacing48) * 6.2
 }
@@ -1833,7 +1839,7 @@ func (s *Shell) renderDesktopRightDrawer(tok theme.Tokens, rightW float32) {
 		})
 		bodyBox := ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
 		if !c.Vibrancy().Get() {
-			bodyBox.Style(style.Background(tok.Surface.Alpha(0.92)))
+			bodyBox.Style(style.Background(tok.SidebarBackground))
 		}
 		bodyBox.Children(func() {
 			s.rightDrawerBodyOnly(tok)
@@ -1867,6 +1873,9 @@ func (s *Shell) renderSplitView() {
 		rightW := s.desktopRightDrawerWidth(tok, winW)
 		if winW > 0 && winW < 1100 {
 			leftW = 220
+			if winW <= 960 && s.RightOpen {
+				leftW = 200
+			}
 		}
 		if !s.leftCollapsed {
 			// Content/Sidebar panels stay crisp solid structural surfaces (no stacked glass-on-glass washout)

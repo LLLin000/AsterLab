@@ -46,11 +46,11 @@ func InlineBanner(tok theme.Tokens, icon *ui.SVG, tone BannerTone, message, acti
 	bg, fg, bd := tok.InfoBg, tok.InfoText, tok.Border
 	switch tone {
 	case BannerSuccess:
-		bg, fg, bd = tok.SuccessBg, tok.SuccessText, tok.Success
+		bg, fg, bd = tok.SuccessBg, tok.SuccessText, tok.Success.Alpha(0.28)
 	case BannerWarning:
-		bg, fg, bd = tok.WarningBg, tok.WarningText, tok.Warning
+		bg, fg, bd = tok.WarningBg, tok.WarningText, tok.Warning.Alpha(0.28)
 	case BannerDanger:
-		bg, fg, bd = tok.DangerBg, tok.DangerText, tok.Danger
+		bg, fg, bd = tok.Danger.Alpha(0.10), tok.DangerText, tok.Danger.Alpha(0.28)
 	}
 	// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})

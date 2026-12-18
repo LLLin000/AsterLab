@@ -218,10 +218,10 @@ func TestSyncImageThresholdPolicyAndCacheClear(t *testing.T) {
 	}
 
 	// Switch back to threshold and pick 5 MB.
-	if !scrollSettingsUntilFound(tt, "阈值内拉原图 (1/2/5/10 MB)", 1280, 800) {
-		t.Fatalf("expected 阈值内拉原图 (1/2/5/10 MB) pill")
+	if !scrollSettingsUntilFound(tt, "按大小拉取原图", 1280, 800) {
+		t.Fatalf("expected 按大小拉取原图 pill")
 	}
-	if err := tt.Click("阈值内拉原图 (1/2/5/10 MB)"); err != nil {
+	if err := tt.Click("按大小拉取原图"); err != nil {
 		t.Fatalf("click threshold mode: %v", err)
 	}
 	tt.Frame()
@@ -425,7 +425,7 @@ func TestSettingsWatchIngestAndOAuthBuildHint(t *testing.T) {
 
 	tt := renderThemeViewport(s.RenderSplitView, false, 1180, 780)
 	tt.Frame()
-	if !tt.HasText("仪器自动导入目录 (Watch Folder)") || !tt.HasText("立即扫描") || !tt.HasText("已扫描 2 个文件") {
+	if !tt.HasText("仪器数据自动导入") || !tt.HasText("立即扫描") || !tt.HasText("已扫描 2 个文件") {
 		t.Fatalf("expected watch-folder settings section, texts=%v", tt.Texts())
 	}
 	if err := tt.Click("立即扫描"); err != nil {
@@ -442,7 +442,7 @@ func TestSettingsWatchIngestAndOAuthBuildHint(t *testing.T) {
 	s.SyncSettings.OAuthClientID = ""
 	s.Invalidate()
 	tt.Frame()
-	if !tt.HasText("当前构建未内置默认 OAuth 凭据") || !tt.HasText("改用 WebDAV") {
+	if !tt.HasText("当前版本暂未内置此云盘授权") || !tt.HasText("改用 WebDAV") {
 		t.Fatalf("expected clear OAuth build-status hint and WebDAV fallback CTA, texts=%v", tt.Texts())
 	}
 	if err := tt.Click("改用 WebDAV"); err != nil {

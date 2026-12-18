@@ -1,11 +1,97 @@
 package asterdoc
 
 import (
+	"fmt"
+	"sync"
+
 	"asterlab-mygo-prototype/internal/theme"
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 	"github.com/LLLin000/AsterCore/vizui"
 	"github.com/egoist/mygo/ui"
 )
+
+type cachedCryoBoxState struct {
+	sig   string
+	state *vizui.CryoBoxState
+}
+
+type cachedCultureDishState struct {
+	sig   string
+	state *vizui.CultureDishState
+}
+
+type cachedAnimalCageState struct {
+	sig   string
+	state *vizui.AnimalCageState
+}
+
+type cachedRandomizationState struct {
+	sig   string
+	state *vizui.RandomizationState
+}
+
+type cachedCentrifugeState struct {
+	sig   string
+	state *vizui.CentrifugeState
+}
+
+type cachedMolarityState struct {
+	sig   string
+	state *vizui.MolarityState
+}
+
+type cachedReagentBudgetState struct {
+	sig   string
+	state *vizui.ReagentBudgetState
+}
+
+type cachedMultilayerStackState struct {
+	sig   string
+	state *vizui.MultilayerStackState
+}
+
+type cachedQuantCanvasState struct {
+	sig   string
+	state *vizui.QuantCanvasState
+}
+
+type wave6ViewCache struct {
+	cryoBox         map[string]*cachedCryoBoxState
+	cultureDish     map[string]*cachedCultureDishState
+	animalCage      map[string]*cachedAnimalCageState
+	randomization   map[string]*cachedRandomizationState
+	centrifuge      map[string]*cachedCentrifugeState
+	molarity        map[string]*cachedMolarityState
+	reagentBudget   map[string]*cachedReagentBudgetState
+	multilayerStack map[string]*cachedMultilayerStackState
+	quantCanvas     map[string]*cachedQuantCanvasState
+}
+
+var (
+	wave6CacheMu sync.Mutex
+	wave6Caches  = map[*View]*wave6ViewCache{}
+)
+
+func getWave6Cache(v *View) *wave6ViewCache {
+	wave6CacheMu.Lock()
+	defer wave6CacheMu.Unlock()
+	c := wave6Caches[v]
+	if c == nil {
+		c = &wave6ViewCache{
+			cryoBox:         map[string]*cachedCryoBoxState{},
+			cultureDish:     map[string]*cachedCultureDishState{},
+			animalCage:      map[string]*cachedAnimalCageState{},
+			randomization:   map[string]*cachedRandomizationState{},
+			centrifuge:      map[string]*cachedCentrifugeState{},
+			molarity:        map[string]*cachedMolarityState{},
+			reagentBudget:   map[string]*cachedReagentBudgetState{},
+			multilayerStack: map[string]*cachedMultilayerStackState{},
+			quantCanvas:     map[string]*cachedQuantCanvasState{},
+		}
+		wave6Caches[v] = c
+	}
+	return c
+}
 
 func (v *View) renderCryoBox(p *Plate) {
 	if v == nil || p == nil {
@@ -16,7 +102,28 @@ func (v *View) renderCryoBox(p *Plate) {
 		return
 	}
 	tok := theme.GetTokens(ui.Current().Theme())
-	st := &vizui.CryoBoxState{ID: p.ID, Model: model, ReadOnly: v.ReadOnly || v.Mode != ModeDesign, Rev: ui.NewSignal(uint64(1))}
+	cache := getWave6Cache(v)
+	sig := fmt.Sprintf("t=%s|b=%s|r=%d|c=%d|s=%d", model.Title, model.BoxID, model.Rows, model.Cols, len(model.Slots))
+	cached := cache.cryoBox[p.ID]
+	if cached == nil {
+		st := &vizui.CryoBoxState{ID: p.ID, Model: model, Rev: ui.NewSignal(uint64(1))}
+		cached = &cachedCryoBoxState{sig: sig, state: st}
+		cache.cryoBox[p.ID] = cached
+	} else if cached.sig != sig {
+		cached.state.Model = model
+		cached.sig = sig
+	}
+	st := cached.state
+	st.ID = p.ID
+	st.ReadOnly = v.ReadOnly || v.Mode != ModeDesign
+	st.OnChange = func() {
+		built := coreasterdoc.BuildPlateFromCryoBox(p.ID, st.Model)
+		filterCorePlateGroupsToDoc(v.Doc, built)
+		raw := corePlateToLocalMap(built)
+		patch := stripModuleMetaKeys(raw)
+		cached.sig = fmt.Sprintf("t=%s|b=%s|r=%d|c=%d|s=%d", st.Model.Title, st.Model.BoxID, st.Model.Rows, st.Model.Cols, len(st.Model.Slots))
+		v.emitAnyModuleEdit(p.ID, patch)
+	}
 	if v.StepID != "" {
 		vizui.RenderCryoBoxContent(tok.Tokens, st, isMobileAsterdocViewport(v))
 	} else {
@@ -33,7 +140,28 @@ func (v *View) renderCultureDish(p *Plate) {
 		return
 	}
 	tok := theme.GetTokens(ui.Current().Theme())
-	st := &vizui.CultureDishState{ID: p.ID, Model: model, ReadOnly: v.ReadOnly || v.Mode != ModeDesign, Rev: ui.NewSignal(uint64(1))}
+	cache := getWave6Cache(v)
+	sig := fmt.Sprintf("t=%s|r=%d|c=%d|s=%d", model.Title, model.Rows, model.Cols, len(model.Slots))
+	cached := cache.cultureDish[p.ID]
+	if cached == nil {
+		st := &vizui.CultureDishState{ID: p.ID, Model: model, Rev: ui.NewSignal(uint64(1))}
+		cached = &cachedCultureDishState{sig: sig, state: st}
+		cache.cultureDish[p.ID] = cached
+	} else if cached.sig != sig {
+		cached.state.Model = model
+		cached.sig = sig
+	}
+	st := cached.state
+	st.ID = p.ID
+	st.ReadOnly = v.ReadOnly || v.Mode != ModeDesign
+	st.OnChange = func() {
+		built := coreasterdoc.BuildPlateFromCultureDish(p.ID, st.Model)
+		filterCorePlateGroupsToDoc(v.Doc, built)
+		raw := corePlateToLocalMap(built)
+		patch := stripModuleMetaKeys(raw)
+		cached.sig = fmt.Sprintf("t=%s|r=%d|c=%d|s=%d", st.Model.Title, st.Model.Rows, st.Model.Cols, len(st.Model.Slots))
+		v.emitAnyModuleEdit(p.ID, patch)
+	}
 	if v.StepID != "" {
 		vizui.RenderCultureDishContent(tok.Tokens, st, isMobileAsterdocViewport(v))
 	} else {
@@ -50,7 +178,28 @@ func (v *View) renderAnimalCage(p *Plate) {
 		return
 	}
 	tok := theme.GetTokens(ui.Current().Theme())
-	st := &vizui.AnimalCageState{ID: p.ID, Model: model, ReadOnly: v.ReadOnly || v.Mode != ModeDesign, Rev: ui.NewSignal(uint64(1))}
+	cache := getWave6Cache(v)
+	sig := fmt.Sprintf("t=%s|m=%d|r=%d|c=%d|a=%d", model.Title, model.MaxPerCage, model.Rows, model.Cols, len(model.Animals))
+	cached := cache.animalCage[p.ID]
+	if cached == nil {
+		st := &vizui.AnimalCageState{ID: p.ID, Model: model, Rev: ui.NewSignal(uint64(1))}
+		cached = &cachedAnimalCageState{sig: sig, state: st}
+		cache.animalCage[p.ID] = cached
+	} else if cached.sig != sig {
+		cached.state.Model = model
+		cached.sig = sig
+	}
+	st := cached.state
+	st.ID = p.ID
+	st.ReadOnly = v.ReadOnly || v.Mode != ModeDesign
+	st.OnChange = func() {
+		built := coreasterdoc.BuildPlateFromAnimalCage(p.ID, st.Model)
+		filterCorePlateGroupsToDoc(v.Doc, built)
+		raw := corePlateToLocalMap(built)
+		patch := stripModuleMetaKeys(raw)
+		cached.sig = fmt.Sprintf("t=%s|m=%d|r=%d|c=%d|a=%d", st.Model.Title, st.Model.MaxPerCage, st.Model.Rows, st.Model.Cols, len(st.Model.Animals))
+		v.emitAnyModuleEdit(p.ID, patch)
+	}
 	if v.StepID != "" {
 		vizui.RenderAnimalCageContent(tok.Tokens, st, isMobileAsterdocViewport(v))
 	} else {
@@ -63,7 +212,27 @@ func (v *View) renderRandomization(tok theme.Tokens, data map[string]any, editab
 	if !ok {
 		return
 	}
-	st := &vizui.RandomizationState{ID: textValue(data, "id"), Model: model, ReadOnly: v.ReadOnly || !editableDesign, Rev: ui.NewSignal(uint64(1))}
+	moduleID := textValue(data, "id")
+	cache := getWave6Cache(v)
+	sig := fmt.Sprintf("t=%s|s=%d|r=%d|%v", model.Title, model.Seed, len(model.Assignments), data["rows"])
+	cached := cache.randomization[moduleID]
+	if cached == nil {
+		st := &vizui.RandomizationState{ID: moduleID, Model: model, Rev: ui.NewSignal(uint64(1))}
+		cached = &cachedRandomizationState{sig: sig, state: st}
+		cache.randomization[moduleID] = cached
+	} else if cached.sig != sig {
+		cached.state.Model = model
+		cached.sig = sig
+	}
+	st := cached.state
+	st.ID = moduleID
+	st.ReadOnly = v.ReadOnly || !editableDesign
+	st.OnChange = func() {
+		raw := st.Model.ToBlockMap(moduleID)
+		patch := stripModuleMetaKeys(raw)
+		cached.sig = fmt.Sprintf("t=%s|s=%d|r=%d|%v", st.Model.Title, st.Model.Seed, len(st.Model.Assignments), patch["rows"])
+		v.emitAnyModuleEdit(moduleID, patch)
+	}
 	if v.StepID != "" {
 		vizui.RenderRandomizationContent(tok.Tokens, st, isMobileAsterdocViewport(v))
 	} else {
@@ -77,13 +246,24 @@ func (v *View) renderCentrifuge(tok theme.Tokens, data map[string]any, editableD
 		return
 	}
 	moduleID := textValue(data, "id")
-	var st *vizui.CentrifugeState
-	st = &vizui.CentrifugeState{
-		ID: moduleID, Model: model, ReadOnly: v.ReadOnly || !editableDesign, Rev: ui.NewSignal(uint64(1)),
-		OnChange: func() {
-			patch := stripModuleMetaKeys(st.Model.ToBlockMap(moduleID))
-			v.emitAnyModuleEdit(moduleID, patch)
-		},
+	cache := getWave6Cache(v)
+	sig := fmt.Sprintf("t=%s|v=%v", model.Title, data["inputs"])
+	cached := cache.centrifuge[moduleID]
+	if cached == nil {
+		st := &vizui.CentrifugeState{ID: moduleID, Model: model, Rev: ui.NewSignal(uint64(1))}
+		cached = &cachedCentrifugeState{sig: sig, state: st}
+		cache.centrifuge[moduleID] = cached
+	} else if cached.sig != sig {
+		cached.state.Model = model
+		cached.sig = sig
+	}
+	st := cached.state
+	st.ID = moduleID
+	st.ReadOnly = v.ReadOnly || !editableDesign
+	st.OnChange = func() {
+		patch := stripModuleMetaKeys(st.Model.ToBlockMap(moduleID))
+		cached.sig = fmt.Sprintf("t=%s|v=%v", st.Model.Title, patch["inputs"])
+		v.emitAnyModuleEdit(moduleID, patch)
 	}
 	if v.StepID != "" {
 		vizui.RenderCentrifugeContent(tok.Tokens, st, isMobileAsterdocViewport(v))
@@ -98,13 +278,24 @@ func (v *View) renderMolarity(tok theme.Tokens, data map[string]any, editableDes
 		return
 	}
 	moduleID := textValue(data, "id")
-	var st *vizui.MolarityState
-	st = &vizui.MolarityState{
-		ID: moduleID, Model: model, ReadOnly: v.ReadOnly || !editableDesign, Rev: ui.NewSignal(uint64(1)),
-		OnChange: func() {
-			patch := stripModuleMetaKeys(st.Model.ToBlockMap(moduleID))
-			v.emitAnyModuleEdit(moduleID, patch)
-		},
+	cache := getWave6Cache(v)
+	sig := fmt.Sprintf("t=%s|v=%v", model.Title, data["inputs"])
+	cached := cache.molarity[moduleID]
+	if cached == nil {
+		st := &vizui.MolarityState{ID: moduleID, Model: model, Rev: ui.NewSignal(uint64(1))}
+		cached = &cachedMolarityState{sig: sig, state: st}
+		cache.molarity[moduleID] = cached
+	} else if cached.sig != sig {
+		cached.state.Model = model
+		cached.sig = sig
+	}
+	st := cached.state
+	st.ID = moduleID
+	st.ReadOnly = v.ReadOnly || !editableDesign
+	st.OnChange = func() {
+		patch := stripModuleMetaKeys(st.Model.ToBlockMap(moduleID))
+		cached.sig = fmt.Sprintf("t=%s|v=%v", st.Model.Title, patch["inputs"])
+		v.emitAnyModuleEdit(moduleID, patch)
 	}
 	if v.StepID != "" {
 		vizui.RenderMolarityContent(tok.Tokens, st, isMobileAsterdocViewport(v))
@@ -118,7 +309,26 @@ func (v *View) renderReagentBudget(tok theme.Tokens, data map[string]any, editab
 	if !ok {
 		return
 	}
-	st := &vizui.ReagentBudgetState{ID: textValue(data, "id"), Model: model, ReadOnly: v.ReadOnly || !editableDesign, Rev: ui.NewSignal(uint64(1))}
+	moduleID := textValue(data, "id")
+	cache := getWave6Cache(v)
+	sig := fmt.Sprintf("t=%s|r=%d|%v", model.Title, len(model.Items), data["rows"])
+	cached := cache.reagentBudget[moduleID]
+	if cached == nil {
+		st := &vizui.ReagentBudgetState{ID: moduleID, Model: model, Rev: ui.NewSignal(uint64(1))}
+		cached = &cachedReagentBudgetState{sig: sig, state: st}
+		cache.reagentBudget[moduleID] = cached
+	} else if cached.sig != sig {
+		cached.state.Model = model
+		cached.sig = sig
+	}
+	st := cached.state
+	st.ID = moduleID
+	st.ReadOnly = v.ReadOnly || !editableDesign
+	st.OnChange = func() {
+		patch := stripModuleMetaKeys(st.Model.ToBlockMap(moduleID))
+		cached.sig = fmt.Sprintf("t=%s|r=%d|%v", st.Model.Title, len(st.Model.Items), patch["rows"])
+		v.emitAnyModuleEdit(moduleID, patch)
+	}
 	if v.StepID != "" {
 		vizui.RenderReagentBudgetContent(tok.Tokens, st, isMobileAsterdocViewport(v))
 	} else {
@@ -131,7 +341,26 @@ func (v *View) renderMultilayerStack(tok theme.Tokens, data map[string]any, edit
 	if !ok {
 		return
 	}
-	st := &vizui.MultilayerStackState{ID: textValue(data, "id"), Model: model, ReadOnly: v.ReadOnly || !editableDesign, Rev: ui.NewSignal(uint64(1))}
+	moduleID := textValue(data, "id")
+	cache := getWave6Cache(v)
+	sig := fmt.Sprintf("t=%s|l=%d|%v", model.Title, len(model.Layers), data["rows"])
+	cached := cache.multilayerStack[moduleID]
+	if cached == nil {
+		st := &vizui.MultilayerStackState{ID: moduleID, Model: model, Rev: ui.NewSignal(uint64(1))}
+		cached = &cachedMultilayerStackState{sig: sig, state: st}
+		cache.multilayerStack[moduleID] = cached
+	} else if cached.sig != sig {
+		cached.state.Model = model
+		cached.sig = sig
+	}
+	st := cached.state
+	st.ID = moduleID
+	st.ReadOnly = v.ReadOnly || !editableDesign
+	st.OnChange = func() {
+		patch := stripModuleMetaKeys(st.Model.ToBlockMap(moduleID))
+		cached.sig = fmt.Sprintf("t=%s|l=%d|%v", st.Model.Title, len(st.Model.Layers), patch["rows"])
+		v.emitAnyModuleEdit(moduleID, patch)
+	}
 	if v.StepID != "" {
 		vizui.RenderMultilayerStackContent(tok.Tokens, st, isMobileAsterdocViewport(v))
 	} else {
@@ -144,7 +373,26 @@ func (v *View) renderQuantCanvas(tok theme.Tokens, data map[string]any, editable
 	if !ok {
 		return
 	}
-	st := &vizui.QuantCanvasState{ID: textValue(data, "id"), Model: model, ReadOnly: v.ReadOnly || !editableDesign, Rev: ui.NewSignal(uint64(1))}
+	moduleID := textValue(data, "id")
+	cache := getWave6Cache(v)
+	sig := fmt.Sprintf("t=%s|m=%d|%v", model.Title, len(model.Shapes), data["measurements"])
+	cached := cache.quantCanvas[moduleID]
+	if cached == nil {
+		st := &vizui.QuantCanvasState{ID: moduleID, Model: model, Rev: ui.NewSignal(uint64(1))}
+		cached = &cachedQuantCanvasState{sig: sig, state: st}
+		cache.quantCanvas[moduleID] = cached
+	} else if cached.sig != sig {
+		cached.state.Model = model
+		cached.sig = sig
+	}
+	st := cached.state
+	st.ID = moduleID
+	st.ReadOnly = v.ReadOnly || !editableDesign
+	st.OnChange = func() {
+		patch := stripModuleMetaKeys(st.Model.ToBlockMap(moduleID))
+		cached.sig = fmt.Sprintf("t=%s|m=%d|%v", st.Model.Title, len(st.Model.Shapes), patch["measurements"])
+		v.emitAnyModuleEdit(moduleID, patch)
+	}
 	if v.StepID != "" {
 		vizui.RenderQuantCanvasContent(tok.Tokens, st, isMobileAsterdocViewport(v))
 	} else {

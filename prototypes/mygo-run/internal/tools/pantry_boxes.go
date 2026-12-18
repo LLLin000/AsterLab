@@ -1035,8 +1035,8 @@ func renderPantryBoxInteriorView(w *Workspace, tok theme.Tokens, box PantryBox) 
 		}
 	})
 
-	// 4. Two-Column Spatial Grid (Left) + Inspector & Sorted Manifest (Right) — stacked vertically on narrow screens
-	if isMobileToolsLayout() {
+	// 4. Two-Column Spatial Grid (Left) + Inspector & Sorted Manifest (Right) — stacked vertically on narrow screens (<820px)
+	if isMobileToolsLayout() || (c.Size().Peek().Width > 0 && c.Size().Peek().Width < 820) {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(3))).Children(func() {
 			renderBoxSlotGrid(w, tok, box, spec, slotMap)
 			renderBoxInspectorPanel(w, tok, box, spec, slotMap)
@@ -1066,7 +1066,10 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 	if w.mobileBoxZoom == nil {
 		w.mobileBoxZoom = ui.NewSignal(mobile.Zoom{Scale: 1})
 	}
-	boxSheetOpen := ui.NewSignal(w.mobileBoxSheetOpen)
+	boxSheetOpen := w.pool().Bool("mobile-pantry-box-sheet-open", &w.mobileBoxSheetOpen)
+	if boxSheetOpen.Peek() != w.mobileBoxSheetOpen {
+		boxSheetOpen.Set(w.mobileBoxSheetOpen)
+	}
 	boxZoom := w.mobileBoxZoom
 	ui.Watch(boxSheetOpen.Get, func(open, prev bool) {
 		if prev && !open && w.activeBoxID != "" {
@@ -1100,7 +1103,7 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 		}
 		spec := LookupPantryBoxSpec(box.Kind)
 		slotMap := w.BoxSlotMap(box)
-		occupied, uniqueCnt, alertCnt, _ := w.BoxStats(box, "")
+		occupied, _, alertCnt, _ := w.BoxStats(box, "")
 		totalSlots := box.Rows * box.Cols
 		if w.selectedBoxSlot == "" {
 			w.selectedBoxSlot = "A1"
@@ -1114,44 +1117,9 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 		}
 
 		ui.Column().Style(style.Width(style.Fill), style.Height(sheetBodyH), style.Padding(t.Space(3)), style.Gap(t.Space(2))).Children(func() {
-			// Sheet Header
+			// iOS Sheet Navigation Bar: [关闭 | Box Name + Occupancy | 编辑]
 			ui.Row().Style(style.Width(style.Fill), style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space(0))).Children(func() {
-					ui.Text(box.Name).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
-					ui.Textf("%s · %d×%d · 已放 %d 管 (%d/%d 孔)", ZoneDisplayPrefix(box.ZoneKey), box.Rows, box.Cols, uniqueCnt, occupied, totalSlots).
-						Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
-				})
-				if alertCnt > 0 {
-					components.Badge(fmt.Sprintf("含 %d 临期", alertCnt), components.BadgeWarning)
-				}
-				components.IconButton(lucide.ZoomOut(), "缩小冻存盒", components.ButtonGhost).OnClick(func() {
-					z := boxZoom.Peek()
-					if z.Scale == 0 {
-						z.Scale = 1
-					}
-					z.Scale = max(1, z.Scale-0.5)
-					boxZoom.Set(z)
-				})
-				ui.Text(func() string {
-					sc := boxZoom.Get().Scale
-					if sc == 0 {
-						sc = 1
-					}
-					return fmt.Sprintf("%.0f%%", sc*100)
-				}).
-					Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
-				components.IconButton(lucide.ZoomIn(), "放大冻存盒", components.ButtonGhost).OnClick(func() {
-					z := boxZoom.Peek()
-					if z.Scale == 0 {
-						z.Scale = 1
-					}
-					z.Scale = min(4, z.Scale+0.5)
-					boxZoom.Set(z)
-				})
-				components.Button("重置", components.ButtonGhost).OnClick(func() {
-					boxZoom.Set(mobile.Zoom{Scale: 1})
-				})
-				components.Button("关闭", components.ButtonPrimary).Style(style.MinHeight(float32(tok.ButtonHeight))).OnClick(func() {
+				closeBtn := components.Button("关闭", components.ButtonGhost).Style(style.NoShrink(true)).OnClick(func() {
 					mygo.Haptics.Light()
 					w.mobileBoxSheetOpen = false
 					boxSheetOpen.Set(false)
@@ -1159,6 +1127,21 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 					w.mobileLastBoxID = ""
 					w.Invalidate()
 				})
+				theme.ApplyTactilePress(closeBtn)
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space(0))).Children(func() {
+					ui.Text(box.Name).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.TextAlign(style.Center), style.SingleLine(true), style.Ellipsis("…"))
+					subLine := fmt.Sprintf("%d 孔 · 已放 %d", totalSlots, occupied)
+					if alertCnt > 0 {
+						subLine += fmt.Sprintf(" · %d 临期", alertCnt)
+					}
+					ui.Text(subLine).
+						Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.TextAlign(style.Center), style.SingleLine(true), style.Ellipsis("…"))
+				})
+				editBtn := components.Button("编辑", components.ButtonGhost).Style(style.NoShrink(true), style.TextColor(tok.InfoText), style.FontWeight(style.Semibold)).OnClick(func() {
+					w.OpenEditBoxDialog(box)
+					w.Invalidate()
+				})
+				theme.ApplyTactilePress(editBtn)
 			})
 
 			// Quick search + move mode status inside box
@@ -1178,7 +1161,7 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 				}
 			})
 
-			// Pinch-zoomable 9x9 (or custom) box slot grid
+			// Pinch-zoomable 9x9 (or custom) box slot grid with tucked floating zoom pill
 			zoomFrame := ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Canvas), style.BorderWidth(1), style.BorderColor(tok.Border), style.Overflow(style.Clip))
 			zoomFrame.Children(func() {
 				mobile.Zoomable(boxZoom, mobile.ZoomOptions{
@@ -1190,6 +1173,54 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 						renderBoxSlotGrid(w, tok, box, spec, slotMap)
 					})
 				}).Style(style.Width(style.Fill), style.Height(style.Fill))
+
+				// Compact floating zoom pill tucked inside bottom-right of zoomFrame
+				ui.Row().Key("mb-box-zoom-pill").Style(
+					style.Position(style.Absolute),
+					style.Bottom(float32(tok.Spacing8)),
+					style.Right(float32(tok.Spacing8)),
+					style.Align(style.Center),
+					style.Gap(float32(tok.Spacing4)),
+					style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+					style.Radius(float32(tok.PillRadius)),
+					style.Background(tok.Surface),
+					style.BorderWidth(0),
+					style.Shadow(style.BoxShadow{X: 0, Y: 2, Blur: float32(tok.Spacing8), Spread: 0, Color: tok.ShadowAmbient}),
+				).Children(func() {
+					zOut := components.IconButton(lucide.Minus(), "缩小冻存盒", components.ButtonGhost).OnClick(func() {
+						z := boxZoom.Peek()
+						if z.Scale == 0 {
+							z.Scale = 1
+						}
+						z.Scale = max(1, z.Scale-0.5)
+						boxZoom.Set(z)
+					})
+					theme.ApplyTactilePress(zOut)
+					resetBtn := ui.ButtonBase().Key("mb-box-zoom-reset").Label("重置").
+						Style(style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius))).
+						OnClick(func() {
+							boxZoom.Set(mobile.Zoom{Scale: 1})
+						})
+					resetBtn.Children(func() {
+						ui.Text(func() string {
+							sc := boxZoom.Get().Scale
+							if sc == 0 {
+								sc = 1
+							}
+							return fmt.Sprintf("%.0f%%", sc*100)
+						}).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.Text))
+					})
+					theme.ApplyTactilePress(resetBtn)
+					zIn := components.IconButton(lucide.Plus(), "放大冻存盒", components.ButtonGhost).OnClick(func() {
+						z := boxZoom.Peek()
+						if z.Scale == 0 {
+							z.Scale = 1
+						}
+						z.Scale = min(4, z.Scale+0.5)
+						boxZoom.Set(z)
+					})
+					theme.ApplyTactilePress(zIn)
+				})
 			})
 
 			// Selected slot inspector card (thumb-friendly actions >= 48dp)

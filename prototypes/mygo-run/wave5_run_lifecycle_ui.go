@@ -45,11 +45,13 @@ func (a *app) renderWave5RunPanel(relPath string, run *asterdoc.ScientificRun, o
 						if done {
 							lbl = fmt.Sprintf("已执行 %s (%s) ✓", c.ID, c.GroupLabel)
 						}
-						vt := components.ButtonOutline
+						vt := components.ButtonPrimary
 						if done {
-							vt = components.ButtonPrimary
+							vt = components.ButtonSecondary
 						}
-						components.Button(lbl, vt).OnClick(func() {
+						btn := components.Button(lbl, vt).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
+						theme.ApplyTactilePress(btn)
+						btn.OnClick(func() {
 							if err := asterdoc.ConfirmRunFactorialCell(run, op.OperationID, c.ID, time.Now()); err != nil {
 								a.setRunError(relPath, err.Error())
 								a.invalidateUI()
@@ -72,15 +74,17 @@ func (a *app) renderWave5RunPanel(relPath string, run *asterdoc.ScientificRun, o
 					for _, n := range w5.WorkflowDAG.Nodes {
 						node := n
 						done := node.Status == "done"
-						lbl := fmt.Sprintf("推进 DAG 节点 %s", node.Title)
+						lbl := fmt.Sprintf("完成步骤 %s", node.Title)
 						if done {
 							lbl = fmt.Sprintf("节点 %s 已完 ✓", node.ID)
 						}
-						vt := components.ButtonOutline
+						vt := components.ButtonPrimary
 						if done {
-							vt = components.ButtonPrimary
+							vt = components.ButtonSecondary
 						}
-						components.Button(lbl, vt).OnClick(func() {
+						btn := components.Button(lbl, vt).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
+						theme.ApplyTactilePress(btn)
+						btn.OnClick(func() {
 							if err := asterdoc.ToggleRunDAGNode(run, op.OperationID, node.ID, time.Now()); err != nil {
 								a.setRunError(relPath, err.Error())
 								a.invalidateUI()
@@ -106,11 +110,13 @@ func (a *app) renderWave5RunPanel(relPath string, run *asterdoc.ScientificRun, o
 						if row.Confirmed {
 							lbl = fmt.Sprintf("已分装 %s ✓", row.SourceID)
 						}
-						vt := components.ButtonOutline
+						vt := components.ButtonPrimary
 						if row.Confirmed {
-							vt = components.ButtonPrimary
+							vt = components.ButtonSecondary
 						}
-						components.Button(lbl, vt).OnClick(func() {
+						btn := components.Button(lbl, vt).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
+						theme.ApplyTactilePress(btn)
+						btn.OnClick(func() {
 							planned := float64(len(row.DestIDs))*row.AliquotVolUL + row.DeadVolUL
 							if err := asterdoc.ConfirmRunAliquotRow(run, op.OperationID, row.ID, planned, time.Now()); err != nil {
 								a.setRunError(relPath, err.Error())
@@ -130,36 +136,53 @@ func (a *app) renderWave5RunPanel(relPath string, run *asterdoc.ScientificRun, o
 			st := &vizui.QCGateState{ID: op.OperationID + "-run", Model: *w5.QCGate, ReadOnly: true, Rev: ui.NewSignal(uint64(1))}
 			vizui.RenderQCGateContent(tok.Tokens, st, runHeatmapMobile())
 			if run.Status == asterdoc.RunStatusRunning {
-				for _, g := range w5.QCGate.Gates {
-					gate := g
-					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-						ui.Text(gate.Label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-						pVar := components.ButtonOutline
-						if gate.Outcome == "pass" {
-							pVar = components.ButtonPrimary
+				ui.Column().Style(
+					style.Width(style.Fill),
+					style.Radius(float32(tok.PanelRadius)),
+					style.Background(tok.Elevated),
+					style.BorderWidth(1),
+					style.BorderColor(tok.BorderSubtle),
+				).Children(func() {
+					for idx, g := range w5.QCGate.Gates {
+						gate := g
+						if idx > 0 {
+							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 						}
-						fVar := components.ButtonOutline
-						if gate.Outcome == "fail" {
-							fVar = components.ButtonSecondary
-						}
-						components.Button("放行通过 "+gate.ID, pVar).OnClick(func() {
-							if err := asterdoc.RecordRunQCGateOutcome(run, op.OperationID, gate.ID, "pass", "质控放行", time.Now()); err != nil {
-								a.setRunError(relPath, err.Error())
-								a.invalidateUI()
-								return
-							}
-							a.saveUpdatedRun(relPath, run)
+						ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Gap(float32(tok.Spacing8))).Children(func() {
+							ui.Text(gate.Label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+								pVar := components.ButtonPrimary
+								if gate.Outcome == "pass" {
+									pVar = components.ButtonSecondary
+								}
+								fVar := components.ButtonOutline
+								if gate.Outcome == "fail" {
+									fVar = components.ButtonSecondary
+								}
+								passBtn := components.Button("放行通过", pVar).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
+								theme.ApplyTactilePress(passBtn)
+								passBtn.OnClick(func() {
+									if err := asterdoc.RecordRunQCGateOutcome(run, op.OperationID, gate.ID, "pass", "质控放行", time.Now()); err != nil {
+										a.setRunError(relPath, err.Error())
+										a.invalidateUI()
+										return
+									}
+									a.saveUpdatedRun(relPath, run)
+								})
+								failBtn := components.Button("判定失败", fVar).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
+								theme.ApplyTactilePress(failBtn)
+								failBtn.OnClick(func() {
+									if err := asterdoc.RecordRunQCGateOutcome(run, op.OperationID, gate.ID, "fail", "未达 QC 阈值", time.Now()); err != nil {
+										a.setRunError(relPath, err.Error())
+										a.invalidateUI()
+										return
+									}
+									a.saveUpdatedRun(relPath, run)
+								})
+							})
 						})
-						components.Button("判定失败 "+gate.ID, fVar).OnClick(func() {
-							if err := asterdoc.RecordRunQCGateOutcome(run, op.OperationID, gate.ID, "fail", "未达 QC 阈值", time.Now()); err != nil {
-								a.setRunError(relPath, err.Error())
-								a.invalidateUI()
-								return
-							}
-							a.saveUpdatedRun(relPath, run)
-						})
-					})
-				}
+					}
+				})
 			}
 
 		case asterdoc.Wave5ScheduleCalendar:
@@ -176,11 +199,13 @@ func (a *app) renderWave5RunPanel(relPath string, run *asterdoc.ScientificRun, o
 						if event.Status == "done" {
 							doneLbl = fmt.Sprintf("已完成 %s (D%d) ✓", event.ID, event.DayOffset)
 						}
-						vt := components.ButtonOutline
+						vt := components.ButtonPrimary
 						if event.Status == "done" {
-							vt = components.ButtonPrimary
+							vt = components.ButtonSecondary
 						}
-						components.Button(doneLbl, vt).OnClick(func() {
+						doneBtn := components.Button(doneLbl, vt).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
+						theme.ApplyTactilePress(doneBtn)
+						doneBtn.OnClick(func() {
 							if err := asterdoc.MarkRunScheduleEventDone(run, op.OperationID, event.ID, time.Now()); err != nil {
 								a.setRunError(relPath, err.Error())
 								a.invalidateUI()

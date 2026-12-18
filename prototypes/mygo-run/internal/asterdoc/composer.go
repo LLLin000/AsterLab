@@ -911,7 +911,7 @@ func ExampleWave6LongtailWorkflowBlocks(prefix string) []map[string]any {
 	p := firstNonEmpty(strings.TrimSpace(prefix), "w6")
 
 	cryo := coreasterdoc.BlankCryoBoxModel()
-	cryo.Title = "细胞冻存盒存储索引 (SC-02)"
+	cryo.Title = "细胞冻存盒存储索引"
 	cryo.Slots = []coreasterdoc.CryoSlot{
 		{Slot: "A1", SampleID: "CRYO-01", ParentSampleID: "U1", CellLine: "Ctrl", Passage: "P12", Occupied: true},
 		{Slot: "A2", SampleID: "CRYO-02", ParentSampleID: "U2", CellLine: "Drug", Passage: "P12", Occupied: true},
@@ -919,7 +919,7 @@ func ExampleWave6LongtailWorkflowBlocks(prefix string) []map[string]any {
 	cryoMap := corePlateToLocalMap(coreasterdoc.BuildPlateFromCryoBox(p+"-cryo", cryo))
 
 	dish := coreasterdoc.BlankCultureDishModel()
-	dish.Title = "Transwell 小室与 TEER 记录 (SC-03)"
+	dish.Title = "Transwell 小室与 TEER 记录"
 	dish.Slots = []coreasterdoc.CultureVesselSlot{
 		{Slot: "A1", Group: "Ctrl", SampleID: "TW-01", VesselKind: "transwell_12mm", GrowthAreaCM2: 1.12, InsertID: "INS-01", TEEROhmsCM2: 245},
 		{Slot: "A2", Group: "Drug", SampleID: "TW-02", VesselKind: "transwell_12mm", GrowthAreaCM2: 1.12, InsertID: "INS-02", TEEROhmsCM2: 310},
@@ -927,7 +927,7 @@ func ExampleWave6LongtailWorkflowBlocks(prefix string) []map[string]any {
 	dishMap := corePlateToLocalMap(coreasterdoc.BuildPlateFromCultureDish(p+"-dish", dish))
 
 	cage := coreasterdoc.BlankAnimalCageModel()
-	cage.Title = "动物房笼位分配与个体编码 (SC-06)"
+	cage.Title = "动物房笼位分配与个体编码"
 	cage.MaxPerCage = 3
 	cage.Animals = []coreasterdoc.AnimalUnit{
 		{Slot: "A1", AnimalID: "M01", CageID: "C1", Group: "Ctrl"},

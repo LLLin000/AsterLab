@@ -17,7 +17,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/craft"
 	"github.com/LLLin000/AsterUI/icons/lucide"
+	"github.com/LLLin000/AsterUI/motion"
 
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
@@ -86,6 +88,12 @@ type mobileExtraState struct {
 	swipeBackDragging           map[string]*ui.Signal[bool]
 	editToolbarScroll           *ui.ScrollState
 	dockHideAnim                *ui.Animated
+	dockHideTarget              float32
+	nudges                      map[string]*ui.Animated
+	intSigs                     map[string]*ui.Signal[int]
+	strChoiceSigs               map[string]*ui.Signal[string]
+	boolSigs                    map[string]*ui.Signal[bool]
+	selectSigs                  map[string]any
 	swipeStates                 map[string]*mobile.SwipeState
 }
 
@@ -114,11 +122,233 @@ func (s *Shell) mobileExtra() *mobileExtraState {
 			swipeBackShown:    map[string]*ui.Signal[ui.Point]{},
 			swipeBackDragging: map[string]*ui.Signal[bool]{},
 			editToolbarScroll: ui.NewScrollState(),
+			nudges:            map[string]*ui.Animated{},
+			intSigs:           map[string]*ui.Signal[int]{},
+			strChoiceSigs:     map[string]*ui.Signal[string]{},
+			boolSigs:          map[string]*ui.Signal[bool]{},
+			selectSigs:        map[string]any{},
 			swipeStates:       map[string]*mobile.SwipeState{},
 		}
 		mobileExtraMap[s] = st
 	}
 	return st
+}
+
+func (s *Shell) intSignal(key string, val int, onChange func(int)) *ui.Signal[int] {
+	st := s.mobileExtra()
+	mobileExtraMu.Lock()
+	if st.intSigs == nil {
+		st.intSigs = map[string]*ui.Signal[int]{}
+	}
+	sig, ok := st.intSigs[key]
+	if !ok {
+		sig = ui.NewSignal(val)
+		st.intSigs[key] = sig
+		mobileExtraMu.Unlock()
+		if onChange != nil {
+			ui.Watch(sig.Get, func(cur, _ int) {
+				onChange(cur)
+			})
+		}
+		return sig
+	}
+	mobileExtraMu.Unlock()
+	if sig.Peek() != val {
+		sig.Set(val)
+	}
+	return sig
+}
+
+func (s *Shell) strChoiceSignal(key string, val string, onChange func(string)) *ui.Signal[string] {
+	st := s.mobileExtra()
+	mobileExtraMu.Lock()
+	if st.strChoiceSigs == nil {
+		st.strChoiceSigs = map[string]*ui.Signal[string]{}
+	}
+	sig, ok := st.strChoiceSigs[key]
+	if !ok {
+		sig = ui.NewSignal(val)
+		st.strChoiceSigs[key] = sig
+		mobileExtraMu.Unlock()
+		if onChange != nil {
+			ui.Watch(sig.Get, func(cur, _ string) {
+				onChange(cur)
+			})
+		}
+		return sig
+	}
+	mobileExtraMu.Unlock()
+	if sig.Peek() != val {
+		sig.Set(val)
+	}
+	return sig
+}
+
+func (s *Shell) boolSignal(key string, val bool, onChange func(bool)) *ui.Signal[bool] {
+	st := s.mobileExtra()
+	mobileExtraMu.Lock()
+	if st.boolSigs == nil {
+		st.boolSigs = map[string]*ui.Signal[bool]{}
+	}
+	sig, ok := st.boolSigs[key]
+	if !ok {
+		sig = ui.NewSignal(val)
+		st.boolSigs[key] = sig
+		mobileExtraMu.Unlock()
+		if onChange != nil {
+			ui.Watch(sig.Get, func(cur, _ bool) {
+				onChange(cur)
+			})
+		}
+		return sig
+	}
+	mobileExtraMu.Unlock()
+	if sig.Peek() != val {
+		sig.Set(val)
+	}
+	return sig
+}
+
+// shellSharedPill mirrors craft.SharedPill with synchronous OnChange invocation in OnClick
+// so ViewHost state updates happen deterministically within the same click frame.
+func shellSharedPill[T comparable](
+	tok theme.Tokens,
+	selected *ui.Signal[T],
+	options []craft.SharedPillOption[T],
+	opts craft.SharedPillOptions,
+	onChange func(T),
+) ui.Element {
+	pad := float32(tok.Spacing4)
+	itemPadY := float32(tok.Spacing4)
+	itemPadX := float32(tok.Spacing12)
+	if opts.Compact {
+		itemPadY = float32(tok.Spacing4) * 0.5
+		itemPadX = float32(tok.Spacing8)
+	}
+	trackAttrs := []style.Attr{
+		style.Direction(style.Horizontal),
+		craft.RecessedWellStyle(tok.Tokens),
+		style.Padding(pad),
+		style.Radius(float32(tok.PillRadius)),
+		style.Align(style.Center),
+		style.Gap(float32(tok.Spacing4)),
+	}
+	if opts.FillWidth {
+		trackAttrs = append(trackAttrs, style.Width(style.Fill))
+	}
+	track := ui.Row().Role(ui.RoleRadioGroup).BaseStyle(trackAttrs...)
+	if opts.Label != "" {
+		track.Label(opts.Label)
+	}
+	track.Children(func() {
+		for _, opt := range options {
+			opt := opt
+			isSelected := func() bool {
+				return selected != nil && selected.Get() == opt.Value
+			}
+			btnAttrs := []style.Attr{
+				motion.TactilePress(),
+				style.Padding(itemPadY, itemPadX),
+				style.Radius(float32(tok.PillRadius)),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+				style.Disabled(style.Opacity(0.45)),
+			}
+			if !opt.Disabled {
+				btnAttrs = append(btnAttrs, style.Hover(style.Background(tok.GhostHover)))
+			}
+			if opts.FillWidth {
+				btnAttrs = append(btnAttrs, style.Grow(1), style.MinWidth(0))
+			}
+			btn := ui.ButtonBase().
+				Role(ui.RoleRadio).
+				Label(opt.Label).
+				Checked(isSelected).
+				Disabled(opt.Disabled).
+				BaseStyle(btnAttrs...)
+			btn.OnClick(func() {
+				if opt.Disabled {
+					return
+				}
+				if selected != nil {
+					selected.Set(opt.Value)
+				}
+				if onChange != nil {
+					onChange(opt.Value)
+				}
+			})
+			btn.Children(func() {
+				ui.Box().IgnoreInput(true).Style(
+					style.Position(style.Absolute),
+					style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+				).Children(func() {
+					ui.Show(isSelected, func() {
+						ui.Box().IgnoreInput(true).Style(
+							style.Position(style.Absolute),
+							style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+							style.Radius(float32(tok.PillRadius)),
+							style.Background(tok.Surface),
+							style.BorderWidth(1),
+							style.BorderColor(tok.Border),
+							style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient}),
+							motion.SharedPillTransition(opts.MatchKey),
+						)
+					})
+				})
+				fgColor := func() style.Color {
+					if opt.Disabled {
+						return tok.TextDisabled
+					}
+					if isSelected() {
+						return tok.Text
+					}
+					return tok.TextMuted
+				}
+				fgWeight := func() style.Weight {
+					if isSelected() {
+						return style.Semibold
+					}
+					return style.Regular
+				}
+				ui.Row().Style(
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.Gap(float32(tok.Spacing4)),
+				).Children(func() {
+					if opt.Icon != nil {
+						ui.Icon(opt.Icon).Style(
+							style.Width(float32(tok.IconSm)),
+							style.Height(float32(tok.IconSm)),
+							style.TextColor(fgColor),
+							style.NoShrink(true),
+						)
+					}
+					ui.Text(opt.Label).Style(
+						style.FontSize(float32(tok.TextData)),
+						style.FontWeight(fgWeight),
+						style.TextColor(fgColor),
+						style.SingleLine(true),
+					)
+				})
+			})
+		}
+	})
+	return track
+}
+
+func (s *Shell) nudgeAnim(key string) *ui.Animated {
+	st := s.mobileExtra()
+	mobileExtraMu.Lock()
+	defer mobileExtraMu.Unlock()
+	if st.nudges == nil {
+		st.nudges = map[string]*ui.Animated{}
+	}
+	anim, ok := st.nudges[key]
+	if !ok || anim == nil {
+		anim = theme.NewNudge()
+		st.nudges[key] = anim
+	}
+	return anim
 }
 
 func (st *mobileExtraState) swipeBackSigs(key string) (*ui.Signal[ui.Point], *ui.Signal[ui.Point], *ui.Signal[bool]) {
@@ -949,8 +1179,12 @@ func (s *Shell) renderMobileWorkbench(tok theme.Tokens) {
 										s.RenderTabContent(activePane, *activeTab)
 									} else if s.Content != nil {
 										s.Content()
+									} else {
+										s.renderEmptyTabFallback(tok, true)
 									}
 								}
+							} else {
+								s.renderEmptyTabFallback(tok, true)
 							}
 						})
 
@@ -1093,7 +1327,8 @@ func (s *Shell) renderMobileGlassTopBar(tok theme.Tokens, activeTab *WorkspaceTa
 			return btn
 		}
 
-		if activeTab != nil && activeTab.Kind == TabFile {
+		hasMountedDoc := activeTab != nil && activeTab.Kind == TabFile && (activeTab.Mode == ModeReview || s.RenderTabContent != nil || s.Content != nil)
+		if hasMountedDoc {
 			if activeTab.Mode == ModeEdit {
 				pillIcon("mode-lab", lucide.FlaskConical(), "切换到实验模式（防误触）", false, func() {
 					s.MobileDockForceNav = false
@@ -1215,7 +1450,8 @@ func (s *Shell) renderMobileDockedTopChrome(tok theme.Tokens, activeTab *Workspa
 			style.MinWidth(0),
 		)
 
-		if activeTab != nil && activeTab.Kind == TabFile {
+		hasMountedDoc := activeTab != nil && activeTab.Kind == TabFile && (activeTab.Mode == ModeReview || s.RenderTabContent != nil || s.Content != nil)
+		if hasMountedDoc {
 			if activeTab.Mode == ModeEdit {
 				components.IconButton(lucide.FlaskConical(), "切换到实验模式（防误触）", components.ButtonGhost).OnClick(func() {
 					s.MobileDockForceNav = false
@@ -1243,10 +1479,12 @@ func (s *Shell) renderMobileDockedTopChrome(tok theme.Tokens, activeTab *Workspa
 }
 
 func (s *Shell) renderMobileRibbonMenuSheet(tok theme.Tokens) {
+	c := ui.Current()
+	bottomSafe := c.SafeArea().Peek().Bottom
 	openSig := s.signalPool().Bool("mb-menu-sheet-open", &s.MobileMenuSheetOpen)
 	mobile.Sheet(openSig, mobile.SheetOptions{
-		Detents:    []float32{0.68, 0.90},
-		Background: tok.Surface,
+		Detents:    []float32{0.78, 0.92},
+		Background: tok.Canvas,
 		Label:      "功能菜单",
 	}, func() {
 		type ribbonAction struct {
@@ -1255,104 +1493,169 @@ func (s *Shell) renderMobileRibbonMenuSheet(tok theme.Tokens) {
 			label string
 			run   func()
 		}
-		items := []ribbonAction{
-			{
-				key: "home", icon: lucide.House(), label: "回到主页",
-				run: func() { s.OpenHomeTab() },
-			},
-			{
-				key: "quick-switcher", icon: lucide.FileSearch(), label: "打开快速切换",
-				run: func() { s.PaletteMode = "files"; s.PaletteOpen = true; s.PaletteCursor = 0 },
-			},
-			{
-				key: "global-search", icon: lucide.Search(), label: "全局全文检索",
-				run: func() { s.GlobalSearchOpen = true },
-			},
-			{
-				key: "calendar", icon: lucide.Calendar(), label: "实验日程与日历",
-				run: func() { s.OpenCalendarTab() },
-			},
-			{
-				key: "new-exp", icon: lucide.FilePlus(), label: "新建今日实验",
-				run: func() { s.triggerVaultNewFile("") },
-			},
-			{
-				key: "pantry", icon: lucide.Package(), label: "储藏室与动物房",
-				run: func() { s.OpenPantryTab() },
-			},
-			{
-				key: "lab-gallery", icon: lucide.Images(), label: "科研图库 (DNG 原片)",
-				run: func() {
-					if s.OnOpenLabGallery != nil {
-						s.OnOpenLabGallery()
-					}
-				},
-			},
-			{
-				key: "outline-calc", icon: lucide.Calculator(), label: "步骤大纲与速算计时",
-				run: func() { s.RightTab = 1; s.MobileDrawer = "outline" },
-			},
-			{
-				key: "asternous", icon: lucide.Sparkles(), label: "AsterNous 科研助手",
-				run: func() { s.MobileNousSheetOpen = true },
-			},
-			{
-				key: "palette", icon: lucide.Terminal(), label: "打开命令面板",
-				run: func() { s.PaletteMode = "commands"; s.PaletteOpen = true; s.PaletteCursor = 0 },
-			},
-			{
-				key: "vault-switcher", icon: lucide.FolderKanban(), label: "切换实验库",
-				run: func() { s.VaultLauncherOpen = true },
-			},
-			{
-				key: "settings", icon: lucide.Settings(), label: "云同步与设置",
-				run: func() { s.VaultSettingsOpen = true },
-			},
-			{
-				key: "feedback", icon: lucide.LifeBuoy(), label: "反馈与问题诊断",
-				run: func() { s.FeedbackOpen = true },
-			},
+		quickTiles := []ribbonAction{
+			{key: "new-exp", icon: lucide.FilePlus(), label: "新建实验", run: func() { s.triggerVaultNewFile("") }},
+			{key: "quick-switcher", icon: lucide.FileSearch(), label: "快速切换", run: func() { s.PaletteMode = "files"; s.PaletteOpen = true; s.PaletteCursor = 0 }},
+			{key: "global-search", icon: lucide.Search(), label: "全局搜索", run: func() { s.GlobalSearchOpen = true; s.refreshGlobalSearch() }},
+			{key: "asternous", icon: lucide.Sparkles(), label: "AsterNous", run: func() { s.MobileNousSheetOpen = true }},
+		}
+		workspaceItems := []ribbonAction{
+			{key: "home", icon: lucide.House(), label: "回到主页", run: func() { s.OpenHomeTab() }},
+			{key: "calendar", icon: lucide.Calendar(), label: "实验日程", run: func() { s.OpenCalendarTab() }},
+			{key: "pantry", icon: lucide.Package(), label: "储藏室与动物房", run: func() { s.OpenPantryTab() }},
+			{key: "lab-gallery", icon: lucide.Images(), label: "科研图库", run: func() {
+				if s.OnOpenLabGallery != nil {
+					s.OnOpenLabGallery()
+				}
+			}},
+			{key: "outline-calc", icon: lucide.Calculator(), label: "大纲与速算", run: func() { s.RightTab = 1; s.MobileDrawer = "outline" }},
+		}
+		systemItems := []ribbonAction{
+			{key: "vault-switcher", icon: lucide.FolderKanban(), label: "切换实验库", run: func() { s.VaultLauncherOpen = true }},
+			{key: "palette", icon: lucide.Terminal(), label: "命令面板", run: func() { s.PaletteMode = "commands"; s.PaletteOpen = true; s.PaletteCursor = 0 }},
+			{key: "settings", icon: lucide.Settings(), label: "同步与设置", run: func() { s.VaultSettingsOpen = true }},
+			{key: "feedback", icon: lucide.LifeBuoy(), label: "反馈与诊断", run: func() { s.FeedbackOpen = true }},
 		}
 
-		ui.ScrollView().Key("mb-ribbon-sheet-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
-			ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing16), float32(tok.Spacing24), float32(tok.Spacing16))).
-				Children(func() {
-					menuCard := ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(0), style.Overflow(style.Clip))
-					kit.ApplyElevation(menuCard, tok, kit.ElevationCard)
-					menuCard.Children(func() {
-						for i, item := range items {
-							item := item
-							if i > 0 {
+		runAction := func(item ribbonAction) {
+			mygo.Haptics.Selection()
+			s.MobileMenuSheetOpen = false
+			openSig.Set(false)
+			item.run()
+			s.Invalidate()
+		}
+
+		renderGroup := func(header string, items []ribbonAction) {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Text(header).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.FontWeight(style.Semibold),
+					style.TextColor(tok.TextMuted),
+					style.Padding(0, float32(tok.Spacing4)),
+				)
+				grpCard := ui.Column().Style(
+					style.Width(style.Fill),
+					style.Radius(float32(tok.PanelRadius)),
+					style.Background(tok.Surface),
+					style.Shadow(style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient}),
+					style.Overflow(style.Clip),
+				)
+				if tok.Dark {
+					theme.ApplyTopLitBorder(grpCard, tok, 1)
+				}
+				grpCard.Children(func() {
+					for i, item := range items {
+						item := item
+						if i > 0 {
+							ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, 0, float32(tok.Spacing48))).Children(func() {
 								ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
-							}
-							row := ui.ButtonBase().Key("mb-ribbon-"+item.key).Style(
-								style.Width(style.Fill),
-								style.MinHeight(float32(tok.Spacing48)),
-								style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
-								style.Radius(tok.InnerPanelRadius(tok.Spacing4)),
-								style.Justify(style.Start),
-								style.Background(style.Transparent),
-								style.Hover(style.Background(tok.GhostHover)),
-								style.Pressed(style.Background(tok.GhostActive)),
-								ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
-							).Label(item.label).
-								OnClick(func() {
-									mygo.Haptics.Selection()
-									s.MobileMenuSheetOpen = false
-									openSig.Set(false)
-									item.run()
-									s.Invalidate()
-								})
-							theme.ApplyTactilePress(row)
-							row.Children(func() {
-								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
-									kit.IconBox(tok, item.icon, tok.TextMuted)
-									ui.Text(item.label).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
-								})
 							})
 						}
-					})
+						row := ui.ButtonBase().Key("mb-ribbon-"+item.key).Style(
+							motion.TactileRowPress(),
+							style.Width(style.Fill),
+							style.MinHeight(float32(tok.Spacing48)),
+							style.Padding(float32(tok.Spacing8), float32(tok.Spacing16)),
+							style.Justify(style.Start),
+							style.Background(tok.Surface),
+							style.Hover(style.Background(tok.GhostHover)),
+							style.Pressed(style.Background(tok.GhostActive)),
+						).Label(item.label).OnClick(func() { runAction(item) })
+						row.Children(func() {
+							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
+								kit.IconBox(tok, item.icon, tok.TextMuted)
+								ui.Text(item.label).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+								ui.Icon(lucide.ChevronRight()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+							})
+						})
+					}
 				})
+			})
+		}
+
+		scroll := ui.ScrollView().Key("mb-ribbon-sheet-scroll").Scrollbars(false).Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
+		theme.ApplyEdgeFadeY(scroll, tok, false, true)
+		scroll.Children(func() {
+			ui.Column().Style(
+				style.Width(style.Fill),
+				style.Padding(float32(tok.Spacing8), float32(tok.Spacing16), float32(tok.Spacing24)+bottomSafe, float32(tok.Spacing16)),
+				style.Gap(float32(tok.Spacing16)),
+			).Children(func() {
+				// Top 4-Tile Quick Strip
+				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+					for _, tile := range quickTiles {
+						tile := tile
+						btn := ui.ButtonBase().Key("mb-ribbon-"+tile.key).Label(tile.label).Style(
+							motion.TactilePress(),
+							style.Grow(1),
+							style.MinWidth(0),
+							style.Height(float32(tok.Spacing48)+float32(tok.Spacing16)),
+							style.Padding(float32(tok.Spacing8), float32(tok.Spacing4)),
+							style.Radius(float32(tok.PanelRadius)),
+							style.Background(tok.Surface),
+							style.Shadow(style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient}),
+							style.Hover(style.Background(tok.GhostHover)),
+							style.Pressed(style.Background(tok.GhostActive)),
+							style.Align(style.Center),
+							style.Justify(style.Center),
+						).OnClick(func() { runAction(tile) })
+						if tok.Dark {
+							theme.ApplyTopLitBorder(btn, tok, 1)
+						}
+						btn.Children(func() {
+							ui.Column().Style(style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+								kit.IconBox(tok, tile.icon, tok.Accent)
+								ui.Text(tile.label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+							})
+						})
+					}
+				})
+
+				renderGroup("工作区", workspaceItems)
+				renderGroup("库与系统", systemItems)
+			})
+		})
+	})
+}
+
+func (s *Shell) renderEmptyTabFallback(tok theme.Tokens, isMobile bool) {
+	ui.Column().Key("empty-tab-fallback").Style(
+		style.Width(style.Fill),
+		style.Height(style.Fill),
+		style.Padding(float32(tok.Spacing24)),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.Gap(float32(tok.Spacing16)),
+	).Children(func() {
+		wellSz := float32(tok.Spacing48) + float32(tok.Spacing8)
+		well := ui.Box().Style(
+			style.Width(wellSz),
+			style.Height(wellSz),
+			style.Radius(float32(tok.PillRadius)),
+			style.Align(style.Center),
+			style.Justify(style.Center),
+		)
+		theme.ApplyRecessedWell(well, tok)
+		well.Children(func() {
+			ui.Icon(lucide.FlaskConical()).Style(style.Width(float32(tok.IconLg)), style.Height(float32(tok.IconLg)), style.TextColor(tok.TextMuted))
+		})
+		ui.Column().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+			ui.Text("尚未打开实验").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+			ui.Text("新建一份实验，或从实验库选择已有记录").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.TextAlign(style.Center))
+		})
+		ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			components.Button("新建实验", components.ButtonPrimary).Key("empty-tab-new").OnClick(func() {
+				s.triggerVaultNewFile("")
+				s.Invalidate()
+			})
+			components.Button("打开实验库", components.ButtonGhost).Key("empty-tab-vault").OnClick(func() {
+				if isMobile {
+					s.MobileDrawer = "tree"
+				} else {
+					s.openVaultLauncher()
+				}
+				s.Invalidate()
+			})
 		})
 	})
 }
@@ -1377,8 +1680,12 @@ func (s *Shell) renderMobileFloatingBottomBar(
 	if s.MobileDockHidden && !editingBar {
 		targetHide = 1
 	}
-	if extra.dockHideAnim == nil || extra.dockHideAnim.Peek() != targetHide {
+	if extra.dockHideAnim == nil {
 		extra.dockHideAnim = ui.NewAnimated(targetHide, theme.MotionInline)
+		extra.dockHideTarget = targetHide
+	} else if extra.dockHideTarget != targetHide {
+		extra.dockHideTarget = targetHide
+		extra.dockHideAnim.Animate(targetHide, theme.MotionInline)
 	}
 	hideT := extra.dockHideAnim.Peek()
 
@@ -1419,8 +1726,8 @@ func (s *Shell) renderMobileFloatingBottomBar(
 			style.Align(style.Center),
 			style.Gap(4),
 			style.Overflow(style.Clip),
-			style.Opacity(1-hideT*0.92),
-			style.Y(hideT*78),
+			style.Opacity(func() float32 { return 1 - extra.dockHideAnim.Get()*0.92 }),
+			style.Y(func() float32 { return extra.dockHideAnim.Get() * 78 }),
 		)
 
 		if hideT > 0.85 {
@@ -1748,40 +2055,6 @@ func (s *Shell) renderMobileRightUnderlay(
 	activeSpec := specs[s.RightTab]
 
 	underlay := ui.Column().Key("mb-underlay-right").Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Right(0), style.Width(sheetMaxW), style.Background(tok.Surface), style.BorderWidth(0, 0, 0, 1), style.BorderColor(tok.BorderSubtle), style.Overflow(style.Clip))
-	if s.MobileDrawer == "outline" && !modalBlocking {
-		var downX float32
-		var tracking bool
-		underlay.OnPointer(func(ev ui.PointerEvent) {
-			switch ev.Kind {
-			case ui.PointerPress:
-				downX = ev.Window.X
-				tracking = true
-			case ui.PointerMove:
-				if tracking && s.MobileDrawer == "outline" {
-					dx := ev.Window.X - downX
-					if dx > 12 {
-						nextX := -sheetMaxW + dx
-						if nextX > 0 {
-							nextX = 0
-						}
-						extra.drawerX.Set(ui.Point{X: nextX})
-					}
-				}
-			case ui.PointerRelease, ui.PointerCancel:
-				if tracking && s.MobileDrawer == "outline" {
-					dx := ev.Window.X - downX
-					if dx > sheetMaxW*0.25 {
-						s.closeMobileDrawer(extra)
-						mygo.Haptics.Light()
-						s.Invalidate()
-					} else if dx > 12 {
-						extra.drawerX.Set(ui.Point{X: -sheetMaxW})
-					}
-				}
-				tracking = false
-			}
-		})
-	}
 
 	underlay.Children(func() {
 		inner := ui.Column().Key("mb-underlay-right-inner").Style(
@@ -1910,7 +2183,8 @@ func (s *Shell) renderMobileRightDrawerBottomIsland(
 		}
 	}
 
-	ui.Column().Key("mb-right-drawer-island").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing16), float32(tok.Spacing16), float32(tok.Spacing16)), style.Gap(float32(tok.Spacing12))).Children(func() {
+	bottomSafe := ui.Current().SafeArea().Peek().Bottom
+	ui.Column().Key("mb-right-drawer-island").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing16), float32(tok.Spacing16)+bottomSafe, float32(tok.Spacing16)), style.Gap(float32(tok.Spacing12))).Children(func() {
 		pillBtn := ui.ButtonBase().Key("mb-right-mode-pill").Style(style.Width(style.Fill), style.Height(float32(tok.Spacing32)+float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Padding(0, float32(tok.Spacing16)), style.Background(tok.Elevated)).
 			Label("切换右侧面板 " + activeSpec.title)
 		theme.ApplyTactilePress(pillBtn)
@@ -1950,7 +2224,8 @@ func (s *Shell) renderMobileDrawerBottomIsland(tok theme.Tokens, activeMode stri
 		expCnt = len(s.Experiments)
 	}
 
-	ui.Column().Key("mb-drawer-island").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing16), float32(tok.Spacing16), float32(tok.Spacing16)), style.Gap(float32(tok.Spacing12))).Children(func() {
+	bottomSafe := ui.Current().SafeArea().Peek().Bottom
+	ui.Column().Key("mb-drawer-island").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing16), float32(tok.Spacing16)+bottomSafe, float32(tok.Spacing16)), style.Gap(float32(tok.Spacing12))).Children(func() {
 		// Tier 1: Quiet centered icon-only action toolbar (New, Folder, Calendar, Pantry, Collapse)
 		ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceEvenly), style.Align(style.Center)).Children(func() {
 			miniAction := func(icon *ui.SVG, label string, onClick func()) {
@@ -2231,7 +2506,7 @@ func (s *Shell) renderMobileTreeNode(tok theme.Tokens, node *vault.TreeNode, dep
 			icon = lucide.Paperclip()
 		}
 		row := ui.ButtonBase().Key("mb-tree-dir:"+node.RelPath).Label(node.Name).
-			Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(float32(tok.Spacing48)*0.85), style.Justify(style.Start), style.Radius(float32(tok.ControlRadius)), style.Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing4)), style.TextColor(tok.Text))
+			Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(float32(tok.Spacing48)), style.Justify(style.Start), style.Radius(float32(tok.ControlRadius)), style.Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing4)), style.TextColor(tok.Text))
 		if selected {
 			row.Style(style.Background(tok.SelectedRow))
 		}
@@ -2376,7 +2651,7 @@ func (s *Shell) renderMobileTreeNode(tok theme.Tokens, node *vault.TreeNode, dep
 			rowBg = tok.SelectedRow
 		}
 		row := ui.ButtonBase().Key("mb-tree-file:"+node.RelPath).Label(node.Name).
-			Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(float32(tok.Spacing48)*0.85), style.Justify(style.Start), style.Radius(float32(tok.ControlRadius)), style.Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing4)), style.Background(rowBg), style.TextColor(tok.Text))
+			Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(float32(tok.Spacing48)), style.Justify(style.Start), style.Radius(float32(tok.ControlRadius)), style.Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing4)), style.Background(rowBg), style.TextColor(tok.Text))
 		theme.ApplyTactilePress(row)
 		row.Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {

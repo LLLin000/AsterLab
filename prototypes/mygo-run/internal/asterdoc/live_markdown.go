@@ -2810,11 +2810,13 @@ func (v *View) renderStyledCompletionMenu(panel ui.Element, m *editor.Completion
 
 	selSig := m.Selected()
 	ui.Column().Style(style.Width(style.Fill)).Children(func() {
-		// Micro-header with keyboard affordance hints
+		// Micro-header with keyboard affordance hints (desktop only)
 		ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
 			ui.Text(headerTitle).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
-			ui.Spacer()
-			ui.Text("↑↓ · Enter").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+			if !v.MobileCompact {
+				ui.Spacer()
+				ui.Text("↑↓ · Enter").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+			}
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border.Alpha(0.55)), style.Margin(0, 0, float32(tok.Spacing4), 0))
 
@@ -2913,7 +2915,7 @@ func (v *View) renderStyledCompletionMenu(panel ui.Element, m *editor.Completion
 			})
 		}
 
-		if !isSlashMenu {
+		if !isSlashMenu || v.MobileCompact {
 			renderList()
 			return
 		}

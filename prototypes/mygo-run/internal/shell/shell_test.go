@@ -510,7 +510,7 @@ func TestObsidianMobileV2FloatingDockTabSwitcherAndEditToolbar(t *testing.T) {
 	tt.Frame()
 	tt.Advance(240 * time.Millisecond)
 	tt.Frame()
-	if !s.MobileMenuSheetOpen || !tt.HasText("打开快速切换") || !tt.HasText("储藏室与动物房") || !tt.HasText("云同步与设置") {
+	if !s.MobileMenuSheetOpen || !tt.HasText("快速切换") || !tt.HasText("储藏室与动物房") || !tt.HasText("同步与设置") {
 		t.Fatalf("expected Obsidian Ribbon Quick Options Sheet, open=%v texts=%q", s.MobileMenuSheetOpen, tt.Texts())
 	}
 	s.MobileMenuSheetOpen = false
@@ -519,7 +519,7 @@ func TestObsidianMobileV2FloatingDockTabSwitcherAndEditToolbar(t *testing.T) {
 	for range 120 {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
-		if !tt.HasText("打开快速切换") {
+		if !tt.HasText("快速切换") {
 			break
 		}
 	}

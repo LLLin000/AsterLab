@@ -1501,10 +1501,10 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 
 		// Docked centered pure-icon toolbar rail on desktop/tablet so scrolled STEP headings never clip under it
 		if !mobileLayout {
-			ui.Row().Key("doc-ftb-rail").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing16)), style.Justify(style.Center), style.Background(tok.Canvas)).Children(func() {
+			ui.Row().Key("doc-ftb-rail").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)), style.Justify(style.Center), style.Background(tok.Canvas)).Children(func() {
 				v.RenderFloatingToolbar(tab.Mode == shell.ModeLab)
 			})
-			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
+			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 		}
 
 		// Calm non-blocking inline banner when InstrumentWatcher lands a new instrument export
@@ -1537,6 +1537,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				docScroll.TrackScroll(a.shell.MobileContentScrollState()).
 					ScrollbarInsets(style.Pad(a.shell.MobileTopReserve(), 0, a.shell.MobileBottomReserve(), 0))
 				a.shell.HandleMobilePullRefresh(docScroll)
+				theme.ApplyEdgeFadeY(docScroll, tok, false, true)
 			}
 			padTop := float32(tok.Spacing16)
 			padH := float32(tok.Spacing32)
@@ -1549,8 +1550,8 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			}
 			if mobileLayout && a.shell != nil {
 				padTop = a.shell.MobileTopReserve() + float32(tok.Spacing4)
-				padH = float32(tok.Spacing12) + 2
-				padBot = a.shell.MobileBottomReserve() + float32(tok.Spacing8)
+				padH = float32(tok.Spacing12)
+				padBot = a.shell.MobileBottomReserve() + float32(tok.Spacing24)
 			}
 			docScroll.Children(func() {
 				// Readable line length adapts smoothly to viewport width (widens gently on 27"+ monitors)
@@ -1654,29 +1655,38 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							sVal := docStatus
 
 							propRow := func(icon *ui.SVG, label string, valueFn func()) {
-								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing4)*0.5, 0)).Children(func() {
-									labelW := float32(tok.Spacing48) * 1.8
-									if mobileLayout {
-										labelW = float32(tok.Spacing48) * 1.35
-									}
-									ui.Row().Style(style.Width(labelW), style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-										ui.Icon(icon).Style(style.Width(float32(tok.Spacing16)*0.9), style.Height(float32(tok.Spacing16)*0.9), style.TextColor(tok.TextMuted))
-										ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing8), 0)).Children(func() {
+									ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+										kit.IconBox(tok, icon, tok.TextMuted)
+										ui.Text(label).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.SingleLine(true))
 									})
-									ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(valueFn)
+									ui.Spacer()
+									ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.End), style.Align(style.Center)).Children(valueFn)
 								})
+							}
+							propDivider := func() {
+								ui.Box().Style(
+									style.Width(style.Fill),
+									style.Height(1),
+									style.Margin(0, 0, 0, float32(tok.Spacing32)),
+									style.Background(tok.HairlineDivider),
+								)
 							}
 
 							if mobileLayout {
-								ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-									ui.Text("实验属性").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted))
-									propCard := ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Gap(float32(tok.Spacing8)))
+								ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+									ui.Text("实验属性").Style(
+										style.FontSize(float32(tok.TextMeta)),
+										style.TextColor(tok.TextMuted),
+										style.Padding(0, float32(tok.Spacing16), float32(tok.Spacing4), float32(tok.Spacing16)),
+									)
+									propCard := ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)), style.Gap(0))
 									kit.ApplyElevation(propCard, tok, kit.ElevationCard)
 									propCard.Children(func() {
 										propRow(lucide.Calendar(), "日期", func() {
 											if tab.Mode == shell.ModeEdit && !isSealed {
-												dt := asterdoc.BorderlessTextInput(tok, dBuf, float32(tok.TextBody), false, "YYYY-MM-DD")
-												dt.Style(style.FontFeatures("tnum"))
+												dt := asterdoc.BorderlessTextInput(tok, dBuf, float32(tok.TextBody), false, "选择日期")
+												dt.Style(style.FontFeatures("tnum"), style.TextAlign(style.End), style.Padding(float32(tok.Spacing4)*0.5, 0))
 												commitDate := func() {
 													rawDate := strings.TrimSpace(*dBuf)
 													if rawDate == "" {
@@ -1702,9 +1712,10 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 													*dBuf = docDate
 												}
 											} else {
-												ui.Text(dateBadge).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+												ui.Text(dateBadge).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 											}
 										})
+										propDivider()
 										propRow(lucide.Folder(), "项目", func() {
 											if tab.Mode == shell.ModeEdit && !isSealed {
 												pSig := ui.NewSignal(folderVal)
@@ -1715,8 +1726,12 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 												})
 												pSel := ui.SelectBase(pSig)
 												asterdoc.StyleSelectQuiet(tok, pSel)
+												pSel.Trigger.Style(style.Justify(style.End), style.AlignSelf(style.End), style.Padding(float32(tok.Spacing4), 0))
 												pSel.Trigger.Children(func() {
-													ui.Text(folderLabel).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text))
+													ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+														ui.Text(folderLabel).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
+														ui.Icon(lucide.ChevronRight()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextPlaceholder))
+													})
 												})
 												pSel.Popup(func(panel ui.Element) {
 													for _, pf := range projFolders {
@@ -1728,9 +1743,10 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 													}
 												})
 											} else {
-												ui.Text(folderLabel).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text))
+												ui.Text(folderLabel).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
 											}
 										})
+										propDivider()
 										propRow(lucide.Tag(), "状态", func() {
 											sSig := ui.NewSignal(sVal)
 											ui.Watch(sSig.Get, func(nextVal, prev string) {
@@ -1741,8 +1757,12 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 											})
 											sSel := ui.SelectBase(sSig)
 											asterdoc.StyleSelectQuiet(tok, sSel)
+											sSel.Trigger.Style(style.Justify(style.End), style.AlignSelf(style.End), style.Padding(float32(tok.Spacing4), 0))
 											sSel.Trigger.Children(func() {
-												components.Badge(statusLabels[sVal], components.BadgeAccent)
+												ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+													kit.Badge(statusLabels[sVal], components.BadgeAccent)
+													ui.Icon(lucide.ChevronRight()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextPlaceholder))
+												})
 											})
 											sSel.Popup(func(panel ui.Element) {
 												for _, opt := range []string{"planned", "in_progress", "completed"} {
@@ -1763,7 +1783,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									ui.Icon(lucide.Calendar()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
 									if tab.Mode == shell.ModeEdit && !isSealed {
 										ui.Box().Style(style.Width(float32(tok.Spacing48) * 1.9)).Children(func() {
-											dt := asterdoc.BorderlessTextInput(tok, dBuf, float32(tok.TextMeta), false, "YYYY-MM-DD")
+											dt := asterdoc.BorderlessTextInput(tok, dBuf, float32(tok.TextMeta), false, "选择日期")
 											dt.Style(style.FontFeatures("tnum"))
 											commitDate := func() {
 												rawDate := strings.TrimSpace(*dBuf)
@@ -5702,9 +5722,25 @@ func (a *app) renderPlanVsActualReviewView(
 	actualProj := rev.ActualProj
 	runs := a.loadRunsForDesign(tab.FilePath)
 
-	ui.ScrollView().Key("review-scroll:"+tab.ID).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+	mobileLayout := a.shell != nil && a.shell.IsMobileLayout()
+	revScroll := ui.ScrollView().Key("review-scroll:" + tab.ID).Style(style.Width(style.Fill), style.Height(style.Fill))
+	if mobileLayout && a.shell != nil {
+		revScroll.TrackScroll(a.shell.MobileContentScrollState()).
+			ScrollbarInsets(style.Pad(a.shell.MobileTopReserve(), 0, a.shell.MobileBottomReserve(), 0))
+		theme.ApplyEdgeFadeY(revScroll, tok, false, true)
+	}
+	revScroll.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center)).Children(func() {
-			ui.Column().Style(style.Width(style.Fill), style.MaxWidth(860), style.Padding(float32(tok.Spacing24)), style.Gap(float32(tok.Spacing16))).Children(func() {
+			revPad := style.Padding(float32(tok.Spacing24))
+			if mobileLayout && a.shell != nil {
+				revPad = style.Padding(
+					a.shell.MobileTopReserve()+float32(tok.Spacing8),
+					float32(tok.Spacing12),
+					a.shell.MobileBottomReserve()+float32(tok.Spacing24),
+					float32(tok.Spacing12),
+				)
+			}
+			ui.Column().Style(style.Width(style.Fill), style.MaxWidth(860), revPad, style.Gap(float32(tok.Spacing16))).Children(func() {
 				// 1. Header + Explicit Experiment Completion Action
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {

@@ -57,6 +57,76 @@ func (s *Shell) openGlobalSearchHit(hit vault.SearchHit) {
 	}
 }
 
+type searchResultRow struct {
+	key      string
+	isHeader bool
+	title    string
+	date     string
+	hitIdx   int
+	hit      vault.SearchHit
+}
+
+func buildSearchResultRows(hits []vault.SearchHit) []searchResultRow {
+	if len(hits) == 0 {
+		return nil
+	}
+	type docGroup struct {
+		relPath string
+		title   string
+		date    string
+		indices []int
+	}
+	var order []string
+	groups := map[string]*docGroup{}
+	for i, h := range hits {
+		k := h.RelPath
+		if k == "" {
+			k = firstNonEmptyStr(h.Title, fmt.Sprintf("hit-%d", i))
+		}
+		g, ok := groups[k]
+		if !ok {
+			g = &docGroup{
+				relPath: k,
+				title:   firstNonEmptyStr(h.Title, h.RelPath),
+				date:    h.Date,
+			}
+			groups[k] = g
+			order = append(order, k)
+		}
+		g.indices = append(g.indices, i)
+	}
+	var rows []searchResultRow
+	for _, k := range order {
+		g := groups[k]
+		rows = append(rows, searchResultRow{
+			key:      "hdr:" + k,
+			isHeader: true,
+			title:    g.title,
+			date:     g.date,
+			hitIdx:   g.indices[0],
+			hit:      hits[g.indices[0]],
+		})
+		for _, idx := range g.indices {
+			h := hits[idx]
+			rows = append(rows, searchResultRow{
+				key:    fmt.Sprintf("hit:%d:%d:%s", idx, h.LineNum, h.RelPath),
+				hitIdx: idx,
+				hit:    h,
+			})
+		}
+	}
+	return rows
+}
+
+func searchRowIndexForCursor(rows []searchResultRow, cursor int) int {
+	for i, r := range rows {
+		if !r.isHeader && r.hitIdx == cursor {
+			return i
+		}
+	}
+	return -1
+}
+
 func (s *Shell) renderGlobalSearchModal() {
 	c := ui.Current()
 	tok := theme.GetTokens(c.Theme())
@@ -75,33 +145,75 @@ func (s *Shell) renderGlobalSearchModal() {
 		return
 	}
 
-	cursorSig := ui.NewSignal(s.GlobalSearchCursor)
+	chosenKeySig := ui.NewSignal("")
+	shownRowsMemo := ui.NewMemoFunc(func() []searchResultRow {
+		q := qSig.Get()
+		s.GlobalSearchQuery = q
+		if q != s.GlobalSearchLastQuery {
+			s.refreshGlobalSearch()
+		}
+		return buildSearchResultRows(s.GlobalSearchHits)
+	}, nil)
+	var searchList *ui.ListElement[searchResultRow, string]
+
+	syncCursor := func(rows []searchResultRow, scroll bool) {
+		hits := s.GlobalSearchHits
+		if len(hits) == 0 {
+			s.GlobalSearchCursor = 0
+			chosenKeySig.Set("")
+			return
+		}
+		if s.GlobalSearchCursor < 0 {
+			s.GlobalSearchCursor = 0
+		}
+		if s.GlobalSearchCursor >= len(hits) {
+			s.GlobalSearchCursor = len(hits) - 1
+		}
+		if rIdx := searchRowIndexForCursor(rows, s.GlobalSearchCursor); rIdx >= 0 {
+			chosenKeySig.Set(rows[rIdx].key)
+			if scroll && searchList != nil {
+				searchList.ScrollTo(rIdx, 0)
+			}
+		}
+	}
+
+	stepCursor := func(delta int) {
+		hits := s.GlobalSearchHits
+		if len(hits) == 0 {
+			return
+		}
+		n := len(hits)
+		next := (s.GlobalSearchCursor + delta) % n
+		if next < 0 {
+			next += n
+		}
+		s.GlobalSearchCursor = next
+		syncCursor(shownRowsMemo.Get(), true)
+	}
+
+	sz := c.Size().Peek()
+	panelW := float32(640)
+	if sz.Width > 0 && sz.Width-48 < panelW {
+		panelW = max(float32(320), sz.Width-48)
+	}
+	panelH := float32(560)
+	if sz.Height > 0 && sz.Height-48 < panelH {
+		panelH = max(float32(320), sz.Height-48)
+	}
+
 	ui.Box().Key("global-search-dlg").Children(func() {
 		components.Dialog(openSig, func(panel ui.Element) {
-			panel.Label("Vault 全局全文搜索").Style(
-				style.Width(float32(tok.Spacing48)*12.5),
+			panel.Label("全库搜索").Style(
+				style.Width(panelW),
+				style.MaxWidth(panelW),
+				style.MaxHeight(panelH),
 				style.Padding(float32(tok.Spacing16)),
 				style.Gap(float32(tok.Spacing8)),
-				style.MaxHeight(float32(tok.Spacing48)*12.0),
 				theme.QuickPaletteTransition(),
 			)
 			kit.ApplyElevation(panel, tok, kit.ElevationModal)
-			panel.OnShortcut(0, ui.KeyDown, func() {
-				hits := s.GlobalSearchHits
-				if len(hits) == 0 {
-					return
-				}
-				s.GlobalSearchCursor = (s.GlobalSearchCursor + 1) % len(hits)
-				cursorSig.Set(s.GlobalSearchCursor)
-			})
-			panel.OnShortcut(0, ui.KeyUp, func() {
-				hits := s.GlobalSearchHits
-				if len(hits) == 0 {
-					return
-				}
-				s.GlobalSearchCursor = (s.GlobalSearchCursor - 1 + len(hits)) % len(hits)
-				cursorSig.Set(s.GlobalSearchCursor)
-			})
+			panel.OnShortcut(0, ui.KeyDown, func() { stepCursor(1) })
+			panel.OnShortcut(0, ui.KeyUp, func() { stepCursor(-1) })
 			panel.OnShortcut(0, ui.KeyEnter, func() {
 				hits := s.GlobalSearchHits
 				if len(hits) == 0 {
@@ -122,121 +234,189 @@ func (s *Shell) renderGlobalSearchModal() {
 				s.Invalidate()
 			})
 
+			var inp *ui.TextInputElement
 			panel.Children(func() {
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Icon(lucide.FileSearch()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
-					inp := ui.TextInputBase(qSig)
-					inp.Placeholder("全文检索所有 .asterml 实验步骤、分组、试剂编号或笔记片段…")
+				searchWell := ui.Row().Style(
+					style.Width(style.Fill),
+					style.MinHeight(float32(tok.InputHeight)+float32(tok.Spacing4)),
+					style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Align(style.Center),
+					style.Gap(float32(tok.Spacing8)),
+				)
+				theme.ApplyRecessedWell(searchWell, tok)
+				searchWell.Children(func() {
+					ui.Icon(lucide.FileSearch()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+					inp = ui.TextInputBase(qSig)
+					inp.Label("全库搜索").Role(ui.RoleComboBox)
+					inp.Placeholder("搜索实验步骤、配方、试剂或笔记…")
 					inp.OnChange(func() {
 						s.GlobalSearchQuery = qSig.Peek()
 						s.refreshGlobalSearch()
+						syncCursor(shownRowsMemo.Get(), false)
 					})
-					inp.Style(style.Width(style.Fill), style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)), style.Grow(1), style.MinWidth(0))
+					inp.OnTextKey(func(k ui.TextKey) bool {
+						hits := s.GlobalSearchHits
+						if len(hits) == 0 {
+							return false
+						}
+						switch k.Key {
+						case ui.KeyDown:
+							stepCursor(1)
+							return true
+						case ui.KeyUp:
+							stepCursor(-1)
+							return true
+						case ui.KeyEnter:
+							idx := s.GlobalSearchCursor
+							if idx < 0 || idx >= len(hits) {
+								idx = 0
+							}
+							s.openGlobalSearchHit(hits[idx])
+							s.GlobalSearchOpen = false
+							openSig.Set(false)
+							s.Invalidate()
+							return true
+						}
+						return false
+					})
+					inp.Style(style.Width(style.Fill), style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.PlaceholderColor(tok.TextPlaceholder), style.Padding(float32(tok.Spacing4)*0.5, 0), style.Grow(1), style.MinWidth(0))
 					inp.AutoFocus()
 					ui.Show(func() bool { return strings.TrimSpace(qSig.Get()) != "" }, func() {
 						ui.Text(func() string {
 							_ = qSig.Get()
 							return fmt.Sprintf("%d 条命中", len(s.GlobalSearchHits))
-						}).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+						}).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true))
+						components.IconButton(lucide.X(), "清空搜索", components.ButtonGhost).Key("global-search-clear").OnClick(func() {
+							s.GlobalSearchQuery = ""
+							qSig.Set("")
+							s.refreshGlobalSearch()
+							syncCursor(nil, false)
+						})
 					})
 				})
 
 				ui.Divider()
 
-				ui.Dynamic(func() {
-					q := qSig.Get()
-					s.GlobalSearchQuery = q
-					if q != s.GlobalSearchLastQuery {
-						s.refreshGlobalSearch()
-					}
-					hits := s.GlobalSearchHits
-					if len(hits) == 0 {
-						s.GlobalSearchCursor = 0
-					} else {
-						if s.GlobalSearchCursor < 0 {
-							s.GlobalSearchCursor = 0
-						}
-						if s.GlobalSearchCursor >= len(hits) {
-							s.GlobalSearchCursor = len(hits) - 1
-						}
-					}
+				ui.Watch(qSig.Get, func(_, _ string) {
+					syncCursor(shownRowsMemo.Get(), false)
+				})
 
-					if strings.TrimSpace(q) == "" {
-						kit.EmptyStateCard(tok, kit.EmptyStateProps{
-							Icon:      lucide.FileSearch(),
-							Title:     "输入关键词跨 Vault 全文检索",
-							Hint:      "支持搜索步骤标题、孔板配方、Pantry 编号与实验笔记；选中后直接打开并高亮匹配行。",
-							Shortcuts: []string{"Ctrl", "Shift", "F"},
-						})
-						return
-					}
-
-					if len(hits) == 0 {
-						kit.EmptyStateCard(tok, kit.EmptyStateProps{
-							Icon:        lucide.FileSearch(),
-							Title:       "未找到包含该关键词的实验文档",
-							Hint:        "尝试更换试剂名、细胞系名称或实验日期。",
-							ActionLabel: "清空搜索",
-							Shortcuts:   []string{"Esc"},
-							OnAction: func() {
-								s.GlobalSearchQuery = ""
-								qSig.Set("")
-								s.refreshGlobalSearch()
-							},
-						})
-						return
-					}
-
-					ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(float32(tok.Spacing48)*9.0)).Children(func() {
-						ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-							for i, hit := range hits {
-								i := i
-								hit := hit
-								row := ui.ButtonBase().Key(fmt.Sprintf("gsearch-%d-%d-%s", i, hit.LineNum, hit.RelPath)).
-									Label(firstNonEmptyStr(hit.Title, hit.RelPath)).
-									Style(
-										style.Width(style.Fill),
-										style.Justify(style.Start),
-										style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
-										style.Radius(tok.InnerDialogRadius(tok.Spacing8)),
-										style.Background(func() style.Color {
-											if i == cursorSig.Get() {
-												return tok.SelectedRow
-											}
-											return style.Transparent
-										}),
-										style.When(func() bool { return i != cursorSig.Get() }, style.Hover(style.Background(tok.GhostHover))),
-										ui.Animate(&ui.Transition{Animation: theme.MotionSnappy, Colors: true}),
-									)
-								theme.ApplyTactilePress(row)
-								row.Children(func() {
-									ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
-										ui.Icon(lucide.FileText()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
-										ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-											ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-												hitTitle := kit.MiddleTruncate(firstNonEmptyStr(hit.Title, hit.RelPath), 32)
-												ui.Text(hitTitle).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
-												if hit.Date != "" {
-													ui.Text(hit.Date).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
-												}
-											})
-											snip := hit.Snippet
-											if hit.LineNum > 0 {
-												snip = fmt.Sprintf("L%d: %s", hit.LineNum, snip)
-											}
-											ui.Text(snip).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
-										})
-									})
-								})
-								row.OnClick(func() {
-									s.openGlobalSearchHit(hit)
-									s.GlobalSearchOpen = false
-									openSig.Set(false)
-									s.Invalidate()
-								})
-							}
-						})
+				ui.Show(func() bool { return strings.TrimSpace(qSig.Get()) == "" }, func() {
+					kit.EmptyStateCard(tok, kit.EmptyStateProps{
+						Icon:      lucide.FileSearch(),
+						Title:     "搜索全部实验",
+						Hint:      "支持搜索步骤标题、孔板配方、试剂编号与实验笔记；选中后直接打开并定位。",
+						Shortcuts: []string{"Ctrl", "Shift", "F"},
 					})
+				})
+
+				ui.Show(func() bool { return strings.TrimSpace(qSig.Get()) != "" && len(shownRowsMemo.Get()) == 0 }, func() {
+					kit.EmptyStateCard(tok, kit.EmptyStateProps{
+						Icon:        lucide.FileSearch(),
+						Title:       "未找到包含该关键词的实验文档",
+						Hint:        "尝试更换试剂名、细胞系名称或实验日期。",
+						ActionLabel: "清空搜索",
+						Shortcuts:   []string{"Esc"},
+						OnAction: func() {
+							s.GlobalSearchQuery = ""
+							qSig.Set("")
+							s.refreshGlobalSearch()
+							syncCursor(nil, false)
+						},
+					})
+				})
+
+				rowH := float32(tok.Spacing48)
+				listMaxH := min(float32(tok.Spacing48)*8.5, max(float32(180), panelH-156))
+				ui.Show(func() bool { return strings.TrimSpace(qSig.Get()) != "" && len(shownRowsMemo.Get()) > 0 }, func() {
+					searchList = ui.List(shownRowsMemo, func(r searchResultRow) string { return r.key }, func(r searchResultRow, row ui.ListRow) {
+						if r.isHeader {
+							firstHit := r.hit
+							row.Element().OnClick(func() {
+								s.openGlobalSearchHit(firstHit)
+								s.GlobalSearchOpen = false
+								openSig.Set(false)
+								s.Invalidate()
+							})
+							row.Element().Style(
+								style.Width(style.Fill),
+								style.Direction(style.Horizontal),
+								style.Padding(float32(tok.Spacing8), float32(tok.Spacing8), float32(tok.Spacing4), float32(tok.Spacing8)),
+								style.Radius(tok.InnerDialogRadius(tok.Spacing8)),
+								style.Hover(style.Background(tok.GhostHover)),
+								style.Align(style.Center),
+								style.Gap(float32(tok.Spacing8)),
+							)
+							ui.Icon(lucide.FileText()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.Accent), style.NoShrink(true))
+							ui.Text(kit.MiddleTruncate(r.title, 40)).Style(
+								style.FontSize(float32(tok.TextData)),
+								style.FontWeight(style.Semibold),
+								style.TextColor(tok.Text),
+								style.SingleLine(true),
+								style.Ellipsis("…"),
+								style.Grow(1),
+								style.MinWidth(0),
+							)
+							if r.date != "" {
+								ui.Text(r.date).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true))
+							}
+							return
+						}
+
+						hit := r.hit
+						row.Element().OnClick(func() {
+							s.openGlobalSearchHit(hit)
+							s.GlobalSearchOpen = false
+							openSig.Set(false)
+							s.Invalidate()
+						})
+						row.Element().Style(
+							style.Width(style.Fill),
+							style.Direction(style.Horizontal),
+							style.Align(style.Center),
+							style.Gap(float32(tok.Spacing8)),
+							style.Padding(float32(tok.Spacing4), float32(tok.Spacing12), float32(tok.Spacing4), float32(tok.Spacing32)),
+							style.Radius(tok.InnerDialogRadius(tok.Spacing8)),
+							style.Background(func() style.Color {
+								if row.Selected() {
+									return tok.SelectedRow
+								}
+								return style.Transparent
+							}),
+							style.When(func() bool { return !row.Selected() }, style.Hover(style.Background(tok.GhostHover))),
+							ui.Animate(&ui.Transition{Animation: theme.MotionSnappy, Colors: true}),
+						)
+						snip := hit.Snippet
+						if snip == "" {
+							snip = firstNonEmptyStr(hit.Title, hit.RelPath)
+						}
+						ui.Text(snip).Style(
+							style.FontSize(float32(tok.TextData)),
+							style.TextColor(tok.Text),
+							style.SingleLine(true),
+							style.Ellipsis("…"),
+							style.Grow(1),
+							style.MinWidth(0),
+						)
+						if hit.LineNum > 0 {
+							ui.Textf("第 %d 行", hit.LineNum).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true))
+						}
+					}).
+						Select(chosenKeySig).
+						RowHeight(rowH).
+						RowLabel(func(r searchResultRow) string {
+							if r.isHeader {
+								return r.title
+							}
+							return firstNonEmptyStr(r.hit.Snippet, r.hit.Title)
+						})
+					searchList.KeepFocus()
+					searchList.Label("全库搜索结果").Style(style.Width(style.Fill), style.Height(listMaxH), style.MinHeight(0), style.Padding(0))
+					if inp != nil {
+						inp.Controls(searchList.Element)
+					}
+					syncCursor(shownRowsMemo.Get(), false)
 				})
 
 				ui.Divider()
@@ -291,6 +471,13 @@ func (s *Shell) renderMobileGlobalSearchPage(tok theme.Tokens, _ []vault.SearchH
 						openSig.Set(false)
 						s.Invalidate()
 					})
+					ui.Show(func() bool { return strings.TrimSpace(qSig.Get()) != "" }, func() {
+						components.IconButton(lucide.X(), "清空搜索", components.ButtonGhost).Key("mb-gsearch-clear").OnClick(func() {
+							s.GlobalSearchQuery = ""
+							qSig.Set("")
+							s.refreshGlobalSearch()
+						})
+					})
 				})
 				components.Button("取消", components.ButtonGhost).Key("mb-gsearch-cancel").Style(style.Shrink(0)).OnClick(func() {
 					s.GlobalSearchOpen = false
@@ -298,9 +485,9 @@ func (s *Shell) renderMobileGlobalSearchPage(tok theme.Tokens, _ []vault.SearchH
 					s.Invalidate()
 				})
 			})
-			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
+			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 
-			ui.ScrollView().Key("mb-gsearch-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
+			ui.ScrollView().Key("mb-gsearch-scroll").Scrollbars(false).Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
 				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3), t.Space(4)+rightSafe, t.Space(8)+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(3))).Children(func() {
 					ui.Dynamic(func() {
 						q := qSig.Get()
@@ -365,7 +552,7 @@ func (s *Shell) renderMobileGlobalSearchPage(tok theme.Tokens, _ []vault.SearchH
 											})
 											snip := hit.Snippet
 											if hit.LineNum > 0 {
-												snip = fmt.Sprintf("L%d: %s", hit.LineNum, snip)
+												snip = fmt.Sprintf("第 %d 行 · %s", hit.LineNum, snip)
 											}
 											ui.Text(snip).
 												Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))

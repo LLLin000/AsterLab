@@ -60,6 +60,8 @@ func StyleSelectQuiet[T comparable](tok theme.Tokens, sel *ui.SelectParts[T]) {
 	sel.Trigger.Style(
 		s.Background(s.Transparent),
 		s.BorderWidth(0),
+		s.Justify(s.Start),
+		s.AlignSelf(s.Start),
 		s.Radius(float32(tok.ControlRadius)),
 		s.Padding(float32(tok.Spacing4), float32(tok.Spacing20)+float32(tok.Spacing4)*0.5, float32(tok.Spacing4), float32(tok.Spacing4)*1.5),
 		s.Hover(s.Background(tok.Text.Alpha(0.045))),

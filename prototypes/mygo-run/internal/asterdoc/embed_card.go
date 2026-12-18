@@ -11,6 +11,7 @@ import (
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/mobile"
 
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
@@ -138,18 +139,18 @@ func (v *View) renderEmbedCard(seg DocSegment, resolvedBySpan map[int]ResolvedRe
 							}
 							bg := tok.AccentSoftBg
 							fg := tok.Accent
-							bd := tok.Accent.Alpha(0.35)
 							if !tc.Valid {
-								bg = tok.Warning.Alpha(0.14)
+								bg = tok.Warning.Alpha(0.12)
 								fg = tok.Warning
-								bd = tok.Warning.Alpha(0.55)
-								lbl = "⚠ " + lbl
 							}
 							chip := ui.ButtonBase().Key(chipKey).
-								Style(s.Height(float32(tok.Spacing24)), s.Padding(0, float32(tok.Spacing8)), s.Align(s.Center), s.AlignSelf(s.Center), s.Radius(float32(tok.ControlRadius)), s.Background(bg), s.BorderWidth(1), s.BorderColor(bd)).Label(lbl)
+								Style(s.Height(float32(tok.Spacing24)), s.Padding(0, float32(tok.Spacing8)), s.Align(s.Center), s.AlignSelf(s.Center), s.Radius(float32(tok.ControlRadius)), s.Background(bg), s.BorderWidth(0)).Label(lbl)
+							theme.ApplyTactilePress(chip)
 							chip.Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
-									if tc.GroupID != "" && tc.Valid {
+									if !tc.Valid {
+										ui.Icon(lucide.CircleAlert()).Style(s.Width(float32(tok.Spacing12)), s.Height(float32(tok.Spacing12)), s.TextColor(fg), s.NoShrink(true))
+									} else if tc.GroupID != "" {
 										ui.Box().
 											Style(s.Width(float32(tok.Spacing8)), s.Height(float32(tok.Spacing8)), s.Radius(float32(tok.PillRadius)), s.Background(plateui.GroupColorIndexed(tc.GroupID, idxMap, dark)))
 									}
@@ -290,147 +291,159 @@ func relationRoleLabel(role string) string {
 }
 
 func (v *View) renderRelationEditorPopover(tok theme.Tokens, key string, anchor ui.Element, open *ui.Signal[bool], emb InlineRelation) {
-	components.Popover(anchor, open, func(panel ui.Element) {
-		panel.Key("rel-ed-pop:"+key).Style(s.Width(float32(tok.Spacing48)*6.5), s.Padding(float32(tok.Spacing12)), s.Gap(float32(tok.Spacing8))).Children(func() {
-			ui.Text("关联到科学对象").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+	renderBody := func() {
+		ui.Text("关联到科学对象").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
 
-			// Gather candidate plates / steps / groups in current doc
-			var objOptions []string
-			var objLabels = map[string]string{}
-			if v.Doc != nil {
-				flat, _ := flattenModules(v.Doc.Modules)
-				for _, m := range flat {
-					if m.Kind == "plate" || m.Kind == "step" {
-						objOptions = append(objOptions, m.ID)
-						objLabels[m.ID] = firstNonEmpty(textValue(m.Data, "title"), m.ID)
-					}
-				}
-				for _, g := range v.Doc.GroupList() {
-					objOptions = append(objOptions, g.ID)
-					objLabels[g.ID] = "组别: " + firstNonEmpty(g.Name, g.ID)
+		// Gather candidate plates / steps / groups in current doc
+		var objOptions []string
+		var objLabels = map[string]string{}
+		if v.Doc != nil {
+			flat, _ := flattenModules(v.Doc.Modules)
+			for _, m := range flat {
+				if m.Kind == "plate" || m.Kind == "step" {
+					objOptions = append(objOptions, m.ID)
+					objLabels[m.ID] = firstNonEmpty(textValue(m.Data, "title"), m.ID)
 				}
 			}
-			initObj := ""
-			initWells := ""
-			if len(emb.Targets) > 0 {
-				initObj = emb.Targets[0].ObjectID
-				initWells = strings.Join(emb.Targets[0].SubTargets, ",")
-			} else if len(objOptions) > 0 {
-				initObj = objOptions[0]
+			for _, g := range v.Doc.GroupList() {
+				objOptions = append(objOptions, g.ID)
+				objLabels[g.ID] = "组别: " + firstNonEmpty(g.Name, g.ID)
 			}
-			objBuf := v.ensureWidgetDraft("rel_obj:"+key, initObj)
-			wellBuf := v.ensureWidgetDraft("rel_well:"+key, initWells)
-			tpBuf := v.ensureWidgetDraft("rel_tp:"+key, emb.Timepoint)
-			fovStr := ""
-			if emb.FOV > 0 {
-				fovStr = strconv.Itoa(emb.FOV)
-			}
-			fovBuf := v.ensureWidgetDraft("rel_fov:"+key, fovStr)
-			roleBuf := v.ensureWidgetDraft("rel_role:"+key, firstNonEmpty(emb.Role, "obs"))
+		}
+		initObj := ""
+		initWells := ""
+		if len(emb.Targets) > 0 {
+			initObj = emb.Targets[0].ObjectID
+			initWells = strings.Join(emb.Targets[0].SubTargets, ",")
+		} else if len(objOptions) > 0 {
+			initObj = objOptions[0]
+		}
+		objBuf := v.ensureWidgetDraft("rel_obj:"+key, initObj)
+		wellBuf := v.ensureWidgetDraft("rel_well:"+key, initWells)
+		tpBuf := v.ensureWidgetDraft("rel_tp:"+key, emb.Timepoint)
+		fovStr := ""
+		if emb.FOV > 0 {
+			fovStr = strconv.Itoa(emb.FOV)
+		}
+		fovBuf := v.ensureWidgetDraft("rel_fov:"+key, fovStr)
+		roleBuf := v.ensureWidgetDraft("rel_role:"+key, firstNonEmpty(emb.Role, "obs"))
 
-			objSig := stringSignalFromPtr(v, "rel_obj:"+key, objBuf)
-			wellSig := stringSignalFromPtr(v, "rel_well:"+key, wellBuf)
-			tpSig := stringSignalFromPtr(v, "rel_tp:"+key, tpBuf)
-			fovSig := stringSignalFromPtr(v, "rel_fov:"+key, fovBuf)
-			roleSig := stringSignalFromPtr(v, "rel_role:"+key, roleBuf)
+		objSig := stringSignalFromPtr(v, "rel_obj:"+key, objBuf)
+		wellSig := stringSignalFromPtr(v, "rel_well:"+key, wellBuf)
+		tpSig := stringSignalFromPtr(v, "rel_tp:"+key, tpBuf)
+		fovSig := stringSignalFromPtr(v, "rel_fov:"+key, fovBuf)
+		roleSig := stringSignalFromPtr(v, "rel_role:"+key, roleBuf)
 
-			if len(objOptions) > 0 {
-				sel := ui.SelectBase(objSig)
-				StyleSelectQuiet(tok, sel)
-				sel.Trigger.Children(func() {
+		if len(objOptions) > 0 {
+			sel := ui.SelectBase(objSig)
+			StyleSelectQuiet(tok, sel)
+			sel.Trigger.Children(func() {
+				ui.Text(func() string {
+					cur := objSig.Get()
+					return firstNonEmpty(objLabels[cur], cur, "选择孔板 / 步骤 / 组别")
+				}).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Text))
+			})
+			sel.Popup(func(p ui.Element) {
+				for _, oid := range objOptions {
+					oid := oid
+					sel.Item(oid).Children(func() {
+						ui.Text(objLabels[oid]).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Text))
+					})
+				}
+			})
+		} else {
+			components.TextBox(objSig, components.TextBoxOptions{Placeholder: "目标对象 ID（如 plate-1）"})
+		}
+
+		ui.Row().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				components.TextBox(wellSig, components.TextBoxOptions{Placeholder: "孔位（如 A1 或 A1,A2）"})
+			})
+			ui.Box().Style(s.Width(float32(tok.Spacing48)*1.6)).Children(func() {
+				components.TextBox(tpSig, components.TextBoxOptions{Placeholder: "时间点 6h"})
+			})
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				components.TextBox(fovSig, components.TextBoxOptions{Placeholder: "视野 FOV（如 1）"})
+			})
+			ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				roleSel := ui.SelectBase(roleSig)
+				StyleSelectQuiet(tok, roleSel)
+				roleSel.Trigger.Children(func() {
 					ui.Text(func() string {
-						cur := objSig.Get()
-						return firstNonEmpty(objLabels[cur], cur, "选择孔板 / 步骤 / 组别")
+						return firstNonEmpty(relationRoleLabel(roleSig.Get()), "选择角色")
 					}).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Text))
 				})
-				sel.Popup(func(p ui.Element) {
-					for _, oid := range objOptions {
-						oid := oid
-						sel.Item(oid).Children(func() {
-							ui.Text(objLabels[oid]).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Text))
+				roleSel.Popup(func(p ui.Element) {
+					for _, opt := range []struct{ key, lbl string }{
+						{"obs", "观察图"},
+						{"raw", "原始数据"},
+						{"ref", "参考图"},
+					} {
+						opt := opt
+						roleSel.Item(opt.key).Children(func() {
+							ui.Text(opt.lbl).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Text))
 						})
 					}
 				})
-			} else {
-				components.TextBox(objSig, components.TextBoxOptions{Placeholder: "目标对象 ID（如 plate-1）"})
-			}
-
-			ui.Row().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-					components.TextBox(wellSig, components.TextBoxOptions{Placeholder: "孔位（如 A1 或 A1,A2）"})
-				})
-				ui.Box().Style(s.Width(float32(tok.Spacing48)*1.6)).Children(func() {
-					components.TextBox(tpSig, components.TextBoxOptions{Placeholder: "时间点 6h"})
-				})
 			})
-			ui.Row().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-					components.TextBox(fovSig, components.TextBoxOptions{Placeholder: "视野 FOV（如 1）"})
-				})
-				ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-					roleSel := ui.SelectBase(roleSig)
-					StyleSelectQuiet(tok, roleSel)
-					roleSel.Trigger.Children(func() {
-						ui.Text(func() string {
-							return firstNonEmpty(relationRoleLabel(roleSig.Get()), "选择角色")
-						}).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Text))
-					})
-					roleSel.Popup(func(p ui.Element) {
-						for _, opt := range []struct{ key, lbl string }{
-							{"obs", "观察图"},
-							{"raw", "原始数据"},
-							{"ref", "参考图"},
-						} {
-							opt := opt
-							roleSel.Item(opt.key).Children(func() {
-								ui.Text(opt.lbl).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Text))
-							})
-						}
-					})
-				})
-			})
+		})
 
-			ui.Row().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8)), s.Align(s.Center)).Children(func() {
-				if emb.HasRelation() {
-					components.Button("移除关联", components.ButtonGhost).OnClick(func() {
-						if v.Doc != nil && v.OnChange != nil {
-							if next, err := SetInlineRelationAtSpan(v.Doc.Source, emb.SpanStart, emb.SpanEnd, InlineRelation{}); err == nil {
-								v.OnChange(next)
-							}
-						}
-						open.Set(false)
-						v.invalidate()
-					})
-				}
-				ui.Spacer()
-				components.Button("保存关联", components.ButtonPrimary).OnClick(func() {
-					nextRel := InlineRelation{
-						Timepoint: strings.TrimSpace(tpSig.Peek()),
-						Role:      strings.TrimSpace(roleSig.Peek()),
-					}
-					if f, err := strconv.Atoi(strings.TrimSpace(fovSig.Peek())); err == nil && f > 0 {
-						nextRel.FOV = f
-					}
-					if oid := strings.TrimSpace(objSig.Peek()); oid != "" {
-						var subs []string
-						for _, w := range strings.Split(wellSig.Peek(), ",") {
-							w = strings.TrimSpace(w)
-							if w != "" {
-								subs = append(subs, strings.ToUpper(w))
-							}
-						}
-						nextRel.Targets = []RelationTarget{{ObjectID: oid, SubTargets: subs}}
-					}
+		ui.Row().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8)), s.Align(s.Center)).Children(func() {
+			if emb.HasRelation() {
+				components.Button("移除关联", components.ButtonGhost).OnClick(func() {
 					if v.Doc != nil && v.OnChange != nil {
-						if next, err := SetInlineRelationAtSpan(v.Doc.Source, emb.SpanStart, emb.SpanEnd, nextRel); err == nil {
+						if next, err := SetInlineRelationAtSpan(v.Doc.Source, emb.SpanStart, emb.SpanEnd, InlineRelation{}); err == nil {
 							v.OnChange(next)
 						}
 					}
 					open.Set(false)
 					v.invalidate()
 				})
+			}
+			ui.Spacer()
+			saveBtn := components.Button("保存关联", components.ButtonPrimary).OnClick(func() {
+				nextRel := InlineRelation{
+					Timepoint: strings.TrimSpace(tpSig.Peek()),
+					Role:      strings.TrimSpace(roleSig.Peek()),
+				}
+				if f, err := strconv.Atoi(strings.TrimSpace(fovSig.Peek())); err == nil && f > 0 {
+					nextRel.FOV = f
+				}
+				if oid := strings.TrimSpace(objSig.Peek()); oid != "" {
+					var subs []string
+					for _, w := range strings.Split(wellSig.Peek(), ",") {
+						w = strings.TrimSpace(w)
+						if w != "" {
+							subs = append(subs, strings.ToUpper(w))
+						}
+					}
+					nextRel.Targets = []RelationTarget{{ObjectID: oid, SubTargets: subs}}
+				}
+				if v.Doc != nil && v.OnChange != nil {
+					if next, err := SetInlineRelationAtSpan(v.Doc.Source, emb.SpanStart, emb.SpanEnd, nextRel); err == nil {
+						v.OnChange(next)
+					}
+				}
+				open.Set(false)
+				v.invalidate()
 			})
+			theme.ApplyTactilePress(saveBtn)
 		})
+	}
+	if isMobileAsterdocViewport(v) {
+		mobile.Sheet(open, mobile.SheetOptions{
+			Detents:    []float32{0.58, 0.85},
+			Background: tok.Surface,
+			Label:      "关联到科学对象",
+		}, func() {
+			ui.Column().Key("rel-ed-sheet:"+key).Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12), float32(tok.Spacing16), float32(tok.Spacing24), float32(tok.Spacing16)), s.Gap(float32(tok.Spacing12))).Children(renderBody)
+		})
+		return
+	}
+	components.Popover(anchor, open, func(panel ui.Element) {
+		panel.Key("rel-ed-pop:"+key).Style(s.Width(float32(tok.Spacing48)*6.5), s.Padding(float32(tok.Spacing12)), s.Gap(float32(tok.Spacing8))).Children(renderBody)
 	})
 }
 
@@ -472,8 +485,7 @@ func (v *View) renderPlateWellRelationsStrip(tok theme.Tokens, p *Plate, selecte
 	}
 
 	stripRad := tok.InnerPanelRadius(tok.Spacing8)
-	strip := ui.Column().Key("pl-well-rels:"+p.ID).Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(stripRad), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle), s.Gap(float32(tok.Spacing8)))
-	applyDarkSpecularRim(strip, tok, stripRad)
+	strip := ui.Column().Key("pl-well-rels:"+p.ID).Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(stripRad), s.Background(tok.RecessedWell), s.BorderWidth(0), s.Gap(float32(tok.Spacing8)))
 	strip.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Icon(lucide.Images()).Style(s.Width(float32(tok.Spacing16)), s.Height(float32(tok.Spacing16)), s.TextColor(tok.Accent))
@@ -511,7 +523,17 @@ func (v *View) renderPlateWellRelationsStrip(tok theme.Tokens, p *Plate, selecte
 							lbl = strings.Join(metaParts, " · ") + " · " + baseName
 						}
 						btn := ui.ButtonBase().Key(itemKey).
-							Style(s.Height(float32(tok.Spacing24)), s.Padding(0, float32(tok.Spacing8)), s.Align(s.Center), s.AlignSelf(s.Center), s.Radius(chipRad), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle)).Label(lbl)
+							Style(
+								s.Height(float32(tok.Spacing24)),
+								s.Padding(0, float32(tok.Spacing8)),
+								s.Align(s.Center),
+								s.AlignSelf(s.Center),
+								s.Radius(chipRad),
+								s.Background(tok.Surface),
+								s.BorderWidth(0),
+								s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: tok.ShadowAmbient}),
+							).Label(lbl)
+						theme.ApplyTactilePress(btn)
 						btn.Children(func() {
 							ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
 								ui.Icon(lucide.Image()).Style(s.Width(float32(tok.Spacing12)), s.Height(float32(tok.Spacing12)), s.TextColor(tok.Accent))

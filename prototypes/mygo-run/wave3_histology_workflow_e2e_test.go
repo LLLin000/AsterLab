@@ -87,21 +87,21 @@ func TestWave3_HistologyIF_LLMOffE2E(t *testing.T) {
 
 	scrollToTarget := func(target string) bool {
 		t.Helper()
-		if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 50 && r.Y+r.H <= 845 {
+		if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 165 && r.Y+r.H <= 820 {
 			return true
 		}
 		pt := ui.Point{X: 680, Y: 450}
 		for i := 0; i < 42; i++ {
 			tt.Scroll(pt, 0, -240)
 			tt.Frame()
-			if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 50 && r.Y+r.H <= 845 {
+			if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 165 && r.Y+r.H <= 820 {
 				return true
 			}
 		}
 		for i := 0; i < 72; i++ {
 			tt.Scroll(pt, 0, 240)
 			tt.Frame()
-			if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 50 && r.Y+r.H <= 845 {
+			if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 165 && r.Y+r.H <= 820 {
 				return true
 			}
 		}
@@ -407,7 +407,7 @@ func TestWave3_HistologyIF_LLMOffE2E(t *testing.T) {
 	ttRevDesk.Frame()
 
 	revTxt := strings.Join(ttRevDesk.Texts(), "\n")
-	for _, want := range []string{"SC-09 独立样本", "SC-21 阶段", "SC-32 ROI 标注 1", ">2 MiB SHA-256 已落盘 1", "外置大图"} {
+	for _, want := range []string{"独立样本", "计时阶段", "ROI 标注 1 处", ">2 MiB SHA-256 已落盘 1", "外置大图"} {
 		if !strings.Contains(revTxt, want) {
 			t.Fatalf("Desktop Review UI missing %q\ngot:\n%s", want, revTxt)
 		}

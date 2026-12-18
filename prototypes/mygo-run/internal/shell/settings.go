@@ -7,7 +7,9 @@ import (
 
 	nousui "github.com/LLLin000/AsterNous/ui"
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/craft"
 	"github.com/LLLin000/AsterUI/icons/lucide"
+	"github.com/LLLin000/AsterUI/motion"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -92,19 +94,43 @@ func searchSettings(categories []settingsCategory, query string) []settingsResul
 	return results
 }
 
-func settingsSelect[T comparable](cur T, opts []components.SelectOption[T], width float32, onChange func(T)) {
-	sig := ui.NewSignal(cur)
-	ui.Effect(func() {
-		v := sig.Get()
-		if v != cur && onChange != nil {
-			onChange(v)
+func settingsSelect[T comparable](sh *Shell, key string, cur T, opts []components.SelectOption[T], width float32, onChange func(T)) {
+	var sig *ui.Signal[T]
+	if sh != nil {
+		st := sh.mobileExtra()
+		mobileExtraMu.Lock()
+		if st.selectSigs == nil {
+			st.selectSigs = map[string]any{}
 		}
-	})
+		if existing, ok := st.selectSigs[key].(*ui.Signal[T]); ok && existing != nil {
+			sig = existing
+			mobileExtraMu.Unlock()
+			if sig.Peek() != cur {
+				sig.Set(cur)
+			}
+		} else {
+			sig = ui.NewSignal(cur)
+			st.selectSigs[key] = sig
+			mobileExtraMu.Unlock()
+			ui.Watch(sig.Get, func(v, _ T) {
+				if onChange != nil {
+					onChange(v)
+				}
+			})
+		}
+	} else {
+		sig = ui.NewSignal(cur)
+		ui.Watch(sig.Get, func(v, _ T) {
+			if onChange != nil {
+				onChange(v)
+			}
+		})
+	}
 	sel := components.Select(sig, opts)
 	if width > 0 {
 		sel.Style(style.MinWidth(width), style.NoShrink(true))
 	} else {
-		sel.Style(style.Width(style.Fill))
+		sel.Style(style.NoShrink(true))
 	}
 }
 
@@ -152,12 +178,12 @@ func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, cate
 	ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0), style.Gap(0)).Children(func() {
 		if !opts.Narrow {
 			ui.Column().Style(
-				style.Width(t.Space(54)),
+				style.Width(t.Space(55)),
 				style.Height(style.Fill),
 				style.NoShrink(true),
-				style.Background(tok.RailBackground),
+				style.Background(tok.SidebarBackground),
 				style.BorderWidth(0, 1, 0, 0),
-				style.BorderColor(tok.BorderSubtle),
+				style.BorderColor(tok.HairlineDivider),
 			).Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.MinHeight(t.Space(14)), style.NoShrink(true), style.Align(style.Center), style.Padding(t.Space(3), t.Space(4))).Children(func() {
 					ui.Text(opts.Title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
@@ -196,7 +222,7 @@ func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, cate
 								Style(
 									style.Width(style.Fill),
 									style.MinHeight(float32(tok.RowHeight)),
-									style.Padding(t.Space(1.5), t.Space(2.5)),
+									style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
 									style.Radius(float32(tok.ControlRadius)),
 									style.Background(bg),
 									style.When(!active, style.Hover(style.Background(tok.GhostHover))),
@@ -225,9 +251,9 @@ func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, cate
 			})
 		}
 
-		ui.Column().Style(style.Grow(1), style.Height(style.Fill), style.MinWidth(0), style.Background(tok.Surface)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Height(style.Fill), style.MinWidth(0), style.Background(tok.Canvas)).Children(func() {
 			if opts.Narrow {
-				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3), t.Space(4)), style.Gap(float32(tok.Spacing8)), style.BorderWidth(0, 0, 1, 0), style.BorderColor(tok.BorderSubtle)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3), t.Space(4)), style.Gap(float32(tok.Spacing8)), style.Background(tok.Surface), style.BorderWidth(0, 0, 1, 0), style.BorderColor(tok.HairlineDivider)).Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						var catOpts []components.SelectOption[string]
 						for _, cat := range categories {
@@ -257,7 +283,7 @@ func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, cate
 					headingTitle = categories[selIdx].Title
 				}
 				if !opts.Narrow {
-					ui.Row().Style(style.Width(style.Fill), style.MinHeight(t.Space(14)), style.NoShrink(true), style.Align(style.Center), style.Padding(t.Space(3), t.Space(5)), style.BorderWidth(0, 0, 1, 0), style.BorderColor(tok.HairlineDivider)).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.MinHeight(t.Space(14)), style.NoShrink(true), style.Align(style.Center), style.Padding(t.Space(3), t.Space(5)), style.Background(tok.Canvas), style.BorderWidth(0, 0, 1, 0), style.BorderColor(tok.HairlineDivider)).Children(func() {
 						ui.Text(headingTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 						if opts.Close != nil {
 							components.IconButton(lucide.X(), "关闭设置", components.ButtonGhost).OnClick(opts.Close)
@@ -266,76 +292,97 @@ func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, cate
 				}
 
 				results := searchSettings(categories, q)
+				type groupedSet struct {
+					catIdx int
+					grpIdx int
+					items  []int
+				}
+				var grouped []groupedSet
+				for _, res := range results {
+					if !searching && res.Category != selIdx {
+						continue
+					}
+					if n := len(grouped); n > 0 && grouped[n-1].catIdx == res.Category && grouped[n-1].grpIdx == res.Group {
+						grouped[n-1].items = append(grouped[n-1].items, res.Item)
+					} else {
+						grouped = append(grouped, groupedSet{catIdx: res.Category, grpIdx: res.Group, items: []int{res.Item}})
+					}
+				}
+
 				ui.ScrollView().Key("settings-body-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
 					ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(4), t.Space(5), t.Space(8), t.Space(5)), style.Gap(float32(tok.Spacing16))).Children(func() {
-						count, lastCat, lastGroup := 0, -1, -1
-						for _, res := range results {
-							if !searching && res.Category != selIdx {
-								continue
-							}
-							cat := categories[res.Category]
-							grp := cat.Groups[res.Group]
-							it := grp.Items[res.Item]
-							if searching && lastCat != res.Category {
+						lastCat := -1
+						for _, g := range grouped {
+							cat := categories[g.catIdx]
+							grp := cat.Groups[g.grpIdx]
+							if searching && lastCat != g.catIdx {
 								ui.Text(cat.Title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 							}
-							if (lastCat != res.Category || lastGroup != res.Group) && (grp.Title != "" || grp.Actions != nil) {
-								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Padding(t.Space(1), 0, 0, 0)).Children(func() {
-									ui.Text(grp.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0))
-									if grp.Actions != nil {
-										grp.Actions()
-									}
+							lastCat = g.catIdx
+
+							groupHeaderTitle := grp.Title
+							if grp.Actions != nil {
+								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Padding(t.Space(1), float32(tok.Spacing4), 0, float32(tok.Spacing4))).Children(func() {
+									ui.Text(grp.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0))
+									grp.Actions()
 								})
+								groupHeaderTitle = ""
 							}
-							lastCat, lastGroup = res.Category, res.Group
-							count++
-							ui.Column().Key("set-it-"+cat.ID+"-"+grp.ID+"-"+it.ID).Style(
-								style.Width(style.Fill),
-								style.Padding(float32(tok.Spacing12), 0),
-								style.BorderWidth(0, 0, 1, 0),
-								style.BorderColor(tok.HairlineDivider),
-								style.Gap(float32(tok.Spacing8)),
-							).Children(func() {
-								if it.Content != nil {
-									it.Content()
-									return
-								}
-								if it.Stacked || opts.Narrow {
-									if it.Title != "" || it.Description != "" || it.DescriptionContent != nil {
-										ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-											if it.Title != "" {
-												ui.Text(it.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+
+							itemsCopy := g.items
+							components.SettingsGroup(groupHeaderTitle, func() {
+								for _, itemIdx := range itemsCopy {
+									it := grp.Items[itemIdx]
+									rowBox := ui.Column().Key("set-it-"+cat.ID+"-"+grp.ID+"-"+it.ID).Style(
+										style.Width(style.Fill),
+										style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)),
+										style.Gap(float32(tok.Spacing8)),
+									)
+									rowBox.Children(func() {
+										if it.Content != nil {
+											it.Content()
+											return
+										}
+										if it.Stacked || opts.Narrow {
+											if it.Title != "" || it.Description != "" || it.DescriptionContent != nil {
+												ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+													if it.Title != "" {
+														ui.Text(it.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+													}
+													if it.DescriptionContent != nil {
+														ui.RichText(it.DescriptionContent).Style(style.Width(style.Fill), style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)), style.Wrap(true))
+													} else if it.Description != "" {
+														ui.Text(it.Description).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+													}
+												})
 											}
-											if it.DescriptionContent != nil {
-												ui.RichText(it.DescriptionContent).Style(style.Width(style.Fill), style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)), style.Wrap(true))
-											} else if it.Description != "" {
-												ui.Text(it.Description).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+											if it.Build != nil {
+												it.Build()
+											}
+											return
+										}
+										ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing16))).Children(func() {
+											ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+												if it.Title != "" {
+													ui.Text(it.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+												}
+												if it.DescriptionContent != nil {
+													ui.RichText(it.DescriptionContent).Style(style.Width(style.Fill), style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)), style.Wrap(true))
+												} else if it.Description != "" {
+													ui.Text(it.Description).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+												}
+											})
+											if it.Build != nil {
+												ui.Box().Style(style.NoShrink(true)).Children(func() {
+													it.Build()
+												})
 											}
 										})
-									}
-									if it.Build != nil {
-										it.Build()
-									}
-									return
-								}
-								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing16))).Children(func() {
-									ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
-										if it.Title != "" {
-											ui.Text(it.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
-										}
-										if it.DescriptionContent != nil {
-											ui.RichText(it.DescriptionContent).Style(style.Width(style.Fill), style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)), style.Wrap(true))
-										} else if it.Description != "" {
-											ui.Text(it.Description).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-										}
 									})
-									if it.Build != nil {
-										it.Build()
-									}
-								})
+								}
 							})
 						}
-						if count == 0 {
+						if len(grouped) == 0 {
 							kit.EmptyStateCard(tok, kit.EmptyStateProps{
 								Icon:        lucide.Search(),
 								Title:       opts.EmptyText,
@@ -364,7 +411,7 @@ type hotkeySpec struct {
 
 var defaultHotkeySpecs = []hotkeySpec{
 	{ID: "cmd.palette", Action: "打开命令面板 / 快速切换实验", Group: "导航", Default: "Ctrl+K / Ctrl+O"},
-	{ID: "nav.global_search", Action: "全局全文搜索 Vault", Group: "导航", Default: "Ctrl+Shift+F"},
+	{ID: "nav.global_search", Action: "全库搜索", Group: "导航", Default: "Ctrl+Shift+F"},
 	{ID: "vault.new_exp", Action: "新建实验", Group: "导航", Default: "Ctrl+N"},
 	{ID: "nav.calendar", Action: "实验日程主页", Group: "导航", Default: "Ctrl+1"},
 	{ID: "nav.back", Action: "后退", Group: "导航", Default: "Alt+←"},
@@ -475,9 +522,7 @@ func (s *Shell) renderObsidianSettingsDialog() {
 			extra.mobileSettingsDetail = strings.TrimSpace(s.SettingsView.Category) != ""
 		}
 		tok := theme.GetTokens(c.Theme())
-		ui.Overlay(func() {
-			s.renderMobileSettingsPage(tok, extra)
-		})
+		s.renderMobileSettingsPage(tok, extra)
 		return
 	}
 	if !s.VaultSettingsOpen {
@@ -497,8 +542,8 @@ func (s *Shell) renderObsidianSettingsDialog() {
 	if s.window != nil {
 		inset = kit.SidebarHeaderHeight()
 	}
-	width := min(t.Space(205), w*0.9, max(0, w-2*inset))
-	height := min(t.Space(175), h*0.86)
+	width := min(t.Space(215), w*0.9, max(0, w-2*inset))
+	height := min(t.Space(170), h*0.86)
 	narrow := width < t.Space(170) || s.IsMobileLayout()
 
 	openSig := s.signalPool().Bool("vault-settings-open", &s.VaultSettingsOpen)
@@ -507,7 +552,9 @@ func (s *Shell) renderObsidianSettingsDialog() {
 		components.Dialog(openSig, func(panel ui.Element) {
 			panel.Label("设置").Style(
 				style.Width(width),
+				style.MaxWidth(width),
 				style.Height(height),
+				style.MaxHeight(height),
 				style.Padding(0),
 				style.Gap(0),
 				style.Overflow(style.Clip),
@@ -596,11 +643,46 @@ func (s *Shell) renderMobileSettingsPage(tok theme.Tokens, extra *mobileExtraSta
 					parentBox.IgnoreInput(true).AccessHidden(true)
 				}
 				parentBox.Children(func() {
-					ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe), style.MinHeight(t.Space(12)+topSafe), style.Align(style.Center), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
-						ui.Text("设置").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-						components.Button("完成", components.ButtonGhost).Key("mb-set-close").Label("关闭设置").Style(style.NoShrink(true)).OnClick(func() {
-							onRootBack()
-							s.Invalidate()
+					ui.Row().Style(
+						style.Width(style.Fill),
+						style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe),
+						style.MinHeight(t.Space(12)+topSafe),
+						style.Align(style.Center),
+						style.Gap(t.Space(2)),
+						style.Background(tok.Surface),
+					).Children(func() {
+						ui.Box().Style(style.Width(float32(tok.Spacing48)+float32(tok.Spacing16)), style.NoShrink(true))
+						ui.Text("设置").Style(
+							style.Grow(1),
+							style.MinWidth(0),
+							style.TextAlign(style.Center),
+							style.FontSize(float32(tok.TextSection)),
+							style.FontWeight(style.Semibold),
+							style.TextColor(tok.Text),
+							style.SingleLine(true),
+							style.Ellipsis("…"),
+						)
+						ui.Row().Style(style.Width(float32(tok.Spacing48)+float32(tok.Spacing16)), style.Justify(style.End), style.NoShrink(true)).Children(func() {
+							ui.ButtonBase().Key("mb-set-close").Label("关闭设置").Style(
+								motion.TactilePress(),
+								style.MinHeight(44),
+								style.Padding(0, float32(tok.Spacing8)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Align(style.Center),
+								style.Justify(style.End),
+								style.Hover(style.Background(tok.GhostHover)),
+								style.Pressed(style.Background(tok.GhostActive)),
+							).OnClick(func() {
+								onRootBack()
+								s.Invalidate()
+							}).Children(func() {
+								ui.Text("完成").Style(
+									style.FontSize(float32(tok.TextBody)),
+									style.FontWeight(style.Semibold),
+									style.TextColor(tok.InfoText),
+									style.SingleLine(true),
+								)
+							})
 						})
 					})
 
@@ -616,11 +698,18 @@ func (s *Shell) renderMobileSettingsPage(tok theme.Tokens, extra *mobileExtraSta
 								s.Invalidate()
 							})
 							inp.Key("mb-set-search").Style(style.Grow(1), style.MinWidth(0), style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.PlaceholderColor(tok.TextPlaceholder))
+							ui.Show(func() bool { return strings.TrimSpace(qSig.Get()) != "" }, func() {
+								components.IconButton(lucide.X(), "清空搜索", components.ButtonGhost).Key("mb-set-search-clear").OnClick(func() {
+									s.SettingsView.Query = ""
+									qSig.Set("")
+									s.Invalidate()
+								})
+							})
 						})
 					})
 					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 
-					ui.ScrollView().Key("mb-set-home-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
+					ui.ScrollView().Key("mb-set-home-scroll").Scrollbars(false).Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
 						ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(4), t.Space(4)+rightSafe, max(float32(112), s.MobileBottomReserve()+float32(tok.Spacing48))+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(5))).Children(func() {
 							var workspaceCats, systemCats []settingsCategory
 							for _, cat := range cats {
@@ -639,17 +728,36 @@ func (s *Shell) renderMobileSettingsPage(tok theme.Tokens, extra *mobileExtraSta
 									return
 								}
 								ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
-									ui.Text(groupTitle).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.Padding(0, t.Space(1)))
-									grpCard := ui.Column().Style(style.Width(style.Fill), style.Overflow(style.Clip))
-									kit.ApplyElevation(grpCard, tok, kit.ElevationCard)
+									ui.Text(groupTitle).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted), style.Padding(0, t.Space(1)))
+									grpCard := ui.Column().Style(
+										style.Width(style.Fill),
+										style.Radius(float32(tok.PanelRadius)),
+										style.Background(tok.Surface),
+										style.Shadow(style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient}),
+										style.Overflow(style.Clip),
+									)
+									if tok.Dark {
+										theme.ApplyTopLitBorder(grpCard, tok, 1)
+									}
 									grpCard.Children(func() {
 										for i, cat := range list {
 											cat := cat
 											if i > 0 {
-												ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+												ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, 0, float32(tok.Spacing48)+float32(tok.Spacing8))).Children(func() {
+													ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+												})
 											}
 											row := ui.ButtonBase().Key("mb-set-cat-"+cat.ID).Label(cat.Title).
-												Style(style.Width(style.Fill), style.MinHeight(float32(tok.Spacing48)+t.Space(1)), style.Padding(t.Space(3), t.Space(4)), style.Background(tok.Surface), style.Hover(style.Background(tok.GhostHover)), ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}), style.Justify(style.Start)).
+												Style(
+													motion.TactileRowPress(),
+													style.Width(style.Fill),
+													style.MinHeight(float32(tok.Spacing48)+t.Space(1)),
+													style.Padding(t.Space(3), t.Space(4)),
+													style.Background(tok.Surface),
+													style.Hover(style.Background(tok.GhostHover)),
+													style.Pressed(style.Background(tok.GhostActive)),
+													style.Justify(style.Start),
+												).
 												OnClick(func() {
 													mygo.Haptics.Selection()
 													s.SettingsView.Category = cat.ID
@@ -657,7 +765,6 @@ func (s *Shell) renderMobileSettingsPage(tok theme.Tokens, extra *mobileExtraSta
 													extra.mobileSettingsDetail = true
 													s.Invalidate()
 												})
-											theme.ApplyTactilePress(row)
 											row.Children(func() {
 												ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(3))).Children(func() {
 													if cat.Icon != nil {
@@ -684,26 +791,71 @@ func (s *Shell) renderMobileSettingsPage(tok theme.Tokens, extra *mobileExtraSta
 				// Level 2: Pushed Sub-Page / Search Results (slides in from right over receding parent).
 				if subPageOpen {
 					s.renderMobileSwipeBackContainer("mb-settings-detail", tok, onDetailBack, func() {
-						ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe), style.MinHeight(t.Space(12)+topSafe), style.Align(style.Center), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
-							backBtn := ui.ButtonBase().Key("mb-set-back").Label("返回设置").
-								Style(style.Padding(t.Space(1), t.Space(2)), style.Radius(float32(tok.ControlRadius)), style.Background(style.Transparent), style.MinHeight(t.Space(9)), style.Align(style.Center), style.Justify(style.Center)).
-								OnClick(func() {
-									mygo.Haptics.Selection()
-									onDetailBack()
-									s.Invalidate()
-								})
-							backBtn.Children(func() {
-								ui.Row().Style(style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
-									ui.Icon(lucide.ChevronLeft()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.Accent))
-									ui.Text("设置").Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Accent), style.SingleLine(true))
+						ui.Row().Style(
+							style.Width(style.Fill),
+							style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(2), t.Space(3)+leftSafe),
+							style.MinHeight(t.Space(12)+topSafe),
+							style.Align(style.Center),
+							style.Gap(t.Space(2)),
+							style.Background(tok.Surface),
+						).Children(func() {
+							ui.Row().Style(style.Width(float32(tok.Spacing48)+float32(tok.Spacing32)), style.Justify(style.Start), style.NoShrink(true)).Children(func() {
+								backBtn := ui.ButtonBase().Key("mb-set-back").Label("返回设置").
+									Style(
+										motion.TactilePress(),
+										style.Padding(t.Space(1), t.Space(1)),
+										style.Radius(float32(tok.ControlRadius)),
+										style.Background(style.Transparent),
+										style.MinHeight(44),
+										style.Align(style.Center),
+										style.Justify(style.Start),
+										style.Hover(style.Background(tok.GhostHover)),
+									).
+									OnClick(func() {
+										mygo.Haptics.Selection()
+										onDetailBack()
+										s.Invalidate()
+									})
+								backBtn.Children(func() {
+									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+										ui.Icon(lucide.ChevronLeft()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.InfoText))
+										ui.Text("设置").Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.InfoText), style.SingleLine(true))
+									})
 								})
 							})
 
-							ui.Text(pageTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+							ui.Text(pageTitle).Style(
+								style.Grow(1),
+								style.MinWidth(0),
+								style.TextAlign(style.Center),
+								style.FontSize(float32(tok.TextSection)),
+								style.FontWeight(style.Semibold),
+								style.TextColor(tok.Text),
+								style.SingleLine(true),
+								style.Ellipsis("…"),
+							)
 
-							components.Button("完成", components.ButtonGhost).Key("mb-set-detail-close").Label("关闭设置").Style(style.NoShrink(true)).OnClick(func() {
-								onRootBack()
-								s.Invalidate()
+							ui.Row().Style(style.Width(float32(tok.Spacing48)+float32(tok.Spacing32)), style.Justify(style.End), style.NoShrink(true)).Children(func() {
+								ui.ButtonBase().Key("mb-set-detail-close").Label("关闭设置").Style(
+									motion.TactilePress(),
+									style.MinHeight(44),
+									style.Padding(0, float32(tok.Spacing8)),
+									style.Radius(float32(tok.ControlRadius)),
+									style.Align(style.Center),
+									style.Justify(style.End),
+									style.Hover(style.Background(tok.GhostHover)),
+									style.Pressed(style.Background(tok.GhostActive)),
+								).OnClick(func() {
+									onRootBack()
+									s.Invalidate()
+								}).Children(func() {
+									ui.Text("完成").Style(
+										style.FontSize(float32(tok.TextBody)),
+										style.FontWeight(style.Semibold),
+										style.TextColor(tok.InfoText),
+										style.SingleLine(true),
+									)
+								})
 							})
 						})
 
@@ -720,6 +872,13 @@ func (s *Shell) renderMobileSettingsPage(tok theme.Tokens, extra *mobileExtraSta
 										s.Invalidate()
 									})
 									inp.Key("mb-set-search-detail").Style(style.Grow(1), style.MinWidth(0), style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.PlaceholderColor(tok.TextPlaceholder))
+									ui.Show(func() bool { return strings.TrimSpace(qSig.Get()) != "" }, func() {
+										components.IconButton(lucide.X(), "清空搜索", components.ButtonGhost).Key("mb-set-search-detail-clear").OnClick(func() {
+											s.SettingsView.Query = ""
+											qSig.Set("")
+											s.Invalidate()
+										})
+									})
 								})
 							})
 						}
@@ -781,7 +940,6 @@ func (s *Shell) mobileSettingsCategoryHint(catID string) string {
 }
 
 func (s *Shell) renderMobileSettingsResultsList(
-
 	tok theme.Tokens,
 	cats []settingsCategory,
 	selected int,
@@ -796,60 +954,136 @@ func (s *Shell) renderMobileSettingsResultsList(
 	if !searching && selected >= 0 && selected < len(cats) {
 		scrollKey = "mb-set-scroll-" + cats[selected].ID
 	}
-	ui.ScrollView().Key(scrollKey).Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
-		ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3), t.Space(4)+rightSafe, max(float32(112), s.MobileBottomReserve()+float32(tok.Spacing48))+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(3))).Children(func() {
-			count, lastCat, lastGroup := 0, -1, -1
-			for _, res := range results {
-				if !searching && res.Category != selected {
-					continue
-				}
-				cat := cats[res.Category]
-				grp := cat.Groups[res.Group]
-				it := grp.Items[res.Item]
-				if lastCat != res.Category && searching {
+
+	type groupedSet struct {
+		catIdx int
+		grpIdx int
+		items  []int
+	}
+	var grouped []groupedSet
+	for _, res := range results {
+		if !searching && res.Category != selected {
+			continue
+		}
+		if n := len(grouped); n > 0 && grouped[n-1].catIdx == res.Category && grouped[n-1].grpIdx == res.Group {
+			grouped[n-1].items = append(grouped[n-1].items, res.Item)
+		} else {
+			grouped = append(grouped, groupedSet{catIdx: res.Category, grpIdx: res.Group, items: []int{res.Item}})
+		}
+	}
+
+	ui.ScrollView().Key(scrollKey).Scrollbars(false).Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(4), t.Space(4)+rightSafe, max(float32(112), s.MobileBottomReserve()+float32(tok.Spacing48))+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(4))).Children(func() {
+			lastCat := -1
+			for _, g := range grouped {
+				cat := cats[g.catIdx]
+				grp := cat.Groups[g.grpIdx]
+				if searching && lastCat != g.catIdx {
 					ui.Text(cat.Title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 				}
-				if (lastCat != res.Category || lastGroup != res.Group) && (grp.Title != "" || grp.Actions != nil) {
-					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2)), style.Padding(t.Space(1), 0, 0, 0)).Children(func() {
-						ui.Text(grp.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0))
+				lastCat = g.catIdx
+
+				if grp.Title != "" || grp.Actions != nil {
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2)), style.Padding(0, float32(tok.Spacing4))).Children(func() {
+						ui.Text(grp.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0))
 						if grp.Actions != nil {
 							grp.Actions()
 						}
 					})
 				}
-				lastCat, lastGroup = res.Category, res.Group
-				count++
-				itemCard := ui.Column().Key("mb-set-it-"+cat.ID+"-"+grp.ID+"-"+it.ID).Style(style.Width(style.Fill), style.Gap(t.Space(2)))
-				if it.ID != "mobile-toolbar-customize" {
-					kit.ApplyElevation(itemCard, tok, kit.ElevationCard)
-					itemCard.Style(style.Padding(t.Space(3)))
+
+				if len(g.items) == 1 && grp.Items[g.items[0]].ID == "mobile-toolbar-customize" {
+					it := grp.Items[g.items[0]]
+					ui.Column().Key("mb-set-it-"+cat.ID+"-"+grp.ID+"-"+it.ID).Style(style.Width(style.Fill)).Children(func() {
+						if it.Content != nil {
+							it.Content()
+						}
+					})
+					continue
 				}
-				itemCard.Children(func() {
-					if it.Content != nil {
-						it.Content()
-						return
-					}
-					if it.Title != "" || it.Description != "" || it.DescriptionContent != nil {
-						ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1))).Children(func() {
-							if it.Title != "" {
-								ui.Text(it.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+
+				// One inset-grouped Surface card per settingsGroup with 16px-inset hairline dividers
+				grpCard := ui.Column().Key("mb-set-grp-"+cat.ID+"-"+grp.ID).Style(
+					style.Width(style.Fill),
+					style.Radius(float32(tok.PanelRadius)),
+					style.Background(tok.Surface),
+					style.Shadow(style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient}),
+					style.Overflow(style.Clip),
+				)
+				if tok.Dark {
+					theme.ApplyTopLitBorder(grpCard, tok, 1)
+				}
+				itemsCopy := g.items
+				grpCard.Children(func() {
+					for i, itemIdx := range itemsCopy {
+						it := grp.Items[itemIdx]
+						if i > 0 {
+							ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, 0, float32(tok.Spacing16))).Children(func() {
+								ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+							})
+						}
+						rowBox := ui.Column().Key("mb-set-it-" + cat.ID + "-" + grp.ID + "-" + it.ID).Style(style.Width(style.Fill))
+						rowBox.Children(func() {
+							if it.Content != nil {
+								ui.Box().Style(style.Width(style.Fill), style.Padding(t.Space(3), t.Space(4))).Children(it.Content)
+								return
 							}
-							switch {
-							case it.DescriptionContent != nil:
-								ui.RichText(func() {
-									it.DescriptionContent()
-								}).Style(style.Width(style.Fill), style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)), style.Wrap(true))
-							case it.Description != "":
-								ui.Text(it.Description).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+							if it.Stacked {
+								ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3), t.Space(4)), style.Gap(t.Space(2))).Children(func() {
+									if it.Title != "" || it.Description != "" || it.DescriptionContent != nil {
+										ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1))).Children(func() {
+											if it.Title != "" {
+												ui.Text(it.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+											}
+											switch {
+											case it.DescriptionContent != nil:
+												ui.RichText(func() {
+													it.DescriptionContent()
+												}).Style(style.Width(style.Fill), style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)), style.Wrap(true))
+											case it.Description != "":
+												ui.Text(it.Description).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+											}
+										})
+									}
+									if it.Build != nil {
+										it.Build()
+									}
+								})
+								return
 							}
+							// Horizontal iOS row: [ Title + Description (Grow 1) | Trailing Control ]
+							ui.Row().Style(
+								style.Width(style.Fill),
+								style.MinHeight(float32(tok.Spacing48)),
+								style.Padding(t.Space(3), t.Space(4)),
+								style.Align(style.Center),
+								style.Justify(style.SpaceBetween),
+								style.Gap(t.Space(3)),
+							).Children(func() {
+								ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
+									if it.Title != "" {
+										ui.Text(it.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+									}
+									switch {
+									case it.DescriptionContent != nil:
+										ui.RichText(func() {
+											it.DescriptionContent()
+										}).Style(style.Width(style.Fill), style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)), style.Wrap(true))
+									case it.Description != "":
+										ui.Text(it.Description).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+									}
+								})
+								if it.Build != nil {
+									ui.Box().Style(style.NoShrink(true)).Children(func() {
+										it.Build()
+									})
+								}
+							})
 						})
-					}
-					if it.Build != nil {
-						it.Build()
 					}
 				})
 			}
-			if count == 0 {
+			if len(grouped) == 0 {
 				kit.EmptyStateCard(tok, kit.EmptyStateProps{
 					Icon:        lucide.Search(),
 					Title:       "无匹配设置项",
@@ -1020,11 +1254,8 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 							for i, ch := range choices {
 								opts[i] = components.SelectOption[string]{Value: ch, Label: labelFor(ch)}
 							}
-							w := c.Theme().Space(36)
-							if s.IsMobileLayout() {
-								w = 0
-							}
-							settingsSelect(s.DefaultProjectDir, opts, w, func(v string) {
+							w := c.Theme().Space(32)
+							settingsSelect(s, "default-project-dir", s.DefaultProjectDir, opts, w, func(v string) {
 								s.DefaultProjectDir = v
 								s.notifySettingsChanged()
 								s.Invalidate()
@@ -1035,12 +1266,12 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 			},
 			{
 				ID:    "vault-watch-ingest",
-				Title: "仪器自动导入目录 (Watch Folder)",
+				Title: "仪器数据自动导入",
 				Items: []settingsItem{
 					{
 						ID:          "watch-ingest-enabled",
 						Title:       "启用仪器目录监听",
-						Description: "自动扫描 .csv / .tsv / .xlsx 导出文件并按 SHA-256 去重归档至 ./assets/",
+						Description: "自动识别 CSV 与 Excel 导出文件并去重归档",
 						Keywords:    []string{"watch", "ingest", "instrument", "csv", "xlsx", "仪器", "监听", "自动导入"},
 						Build: func() {
 							settingsSwitch(s.signalPool(), "watch-ingest-enabled", &s.WatchIngestEnabled, "启用仪器目录监听", func() {
@@ -1243,7 +1474,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 						{Value: "calc", Label: "速算与计时"},
 						{Value: "tree", Label: "实验库"},
 					}
-					settingsSelect(s.MobilePullAction, opts, 0, func(v string) {
+					settingsSelect(s, "mobile-pull-action", s.MobilePullAction, opts, c.Theme().Space(32), func(v string) {
 						s.MobilePullAction = v
 						mygo.Haptics.Selection()
 						s.notifySettingsChanged()
@@ -1329,7 +1560,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 											s.MoveMobileToolbarAction(spec.ID, 1)
 											s.Invalidate()
 										})
-									visSig := ui.NewSignal(vis)
+									visSig := s.boolSignal("mb-tb-vis-"+spec.ID, vis, nil)
 									components.Switch(visSig, "").Key("mb-tb-vis-" + spec.ID).Label("显示 " + spec.Label).OnChange(func() {
 										mygo.Haptics.Selection()
 										s.SetMobileToolbarActionVisible(spec.ID, visSig.Peek())
@@ -1365,7 +1596,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 								{Value: "light", Label: "浅色"},
 								{Value: "dark", Label: "深色"},
 							}
-							settingsSelect(s.ThemeSource, opts, c.Theme().Space(32), func(v string) {
+							settingsSelect(s, "theme-mode", s.ThemeSource, opts, c.Theme().Space(32), func(v string) {
 								applyThemeChoice(v)
 							})
 						},
@@ -1384,7 +1615,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 								{Value: theme.PresetZinc, Label: "冷银灰"},
 								{Value: theme.PresetWarm, Label: "暖润纸面"},
 							}
-							settingsSelect(s.ThemePreset, opts, c.Theme().Space(32), func(v string) {
+							settingsSelect(s, "theme-preset", s.ThemePreset, opts, c.Theme().Space(32), func(v string) {
 								s.ThemePreset = v
 								s.SyncThemeLook()
 								s.notifySettingsChanged()
@@ -1430,7 +1661,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 								{Value: "1.35", Label: "135%"},
 								{Value: "1.50", Label: "150%"},
 							}
-							settingsSelect(scaleStr, opts, c.Theme().Space(32), func(v string) {
+							settingsSelect(s, "text-scale", scaleStr, opts, c.Theme().Space(32), func(v string) {
 								switch v {
 								case "0.90":
 									s.TextScale = 0.90
@@ -1467,7 +1698,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 								{Value: theme.DensityDefault, Label: "标准"},
 								{Value: theme.DensityComfortable, Label: "舒展"},
 							}
-							settingsSelect(s.Density, opts, c.Theme().Space(32), func(v string) {
+							settingsSelect(s, "ui-density", s.Density, opts, c.Theme().Space(32), func(v string) {
 								s.Density = v
 								s.SyncThemeLook()
 								s.notifySettingsChanged()
@@ -1589,7 +1820,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 							for i, opt := range raw {
 								opts[i] = components.SelectOption[int]{Value: opt, Label: fmt.Sprintf("%d 孔板", opt)}
 							}
-							settingsSelect(s.DefaultPlateFormat, opts, c.Theme().Space(28), func(v int) {
+							settingsSelect(s, "default-plate-format", s.DefaultPlateFormat, opts, c.Theme().Space(28), func(v int) {
 								s.DefaultPlateFormat = v
 								s.notifySettingsChanged()
 								s.Invalidate()
@@ -1607,7 +1838,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 							for i, opt := range raw {
 								opts[i] = components.SelectOption[int]{Value: opt, Label: fmt.Sprintf("+%d%%", opt)}
 							}
-							settingsSelect(s.DefaultExcessPct, opts, c.Theme().Space(28), func(v int) {
+							settingsSelect(s, "default-excess", s.DefaultExcessPct, opts, c.Theme().Space(28), func(v int) {
 								s.DefaultExcessPct = v
 								s.notifySettingsChanged()
 								s.Invalidate()
@@ -1644,7 +1875,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 						Build: func() {
 							c := ui.Current()
 							cur := s.HotkeyDisplay(spec.ID)
-							hkSig := ui.NewSignal(cur)
+							hkSig := s.strChoiceSignal("hk-"+spec.ID, cur, nil)
 							if s.IsMobileLayout() {
 								ui.Box().Style(style.Width(style.Fill)).Children(func() {
 									components.TextBox(hkSig, components.TextBoxOptions{Placeholder: spec.Default}).Style(style.Width(style.Fill)).OnChange(func() {
@@ -1786,12 +2017,12 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 				Items: []settingsItem{
 					{
 						ID:    "feedback-mode",
-						Title: "可视化截图标注反馈模式",
+						Title: "截图批注反馈",
 						Description: func() string {
 							if isMobile {
-								return "开启悬浮反馈条，随时框选截图批注并一键直传开发者"
+								return "开启悬浮反馈条，框选界面批注并提交"
 							}
-							return "开启右下角悬浮反馈条，随时红框截图批注并一键直传开发者（Ctrl+Shift+D）"
+							return "开启悬浮反馈条，框选界面批注并提交（Ctrl+Shift+D）"
 						}(),
 						Keywords: []string{"feedback", "beta", "反馈模式", "截图标注", "红框"},
 						Build: func() {
@@ -1863,8 +2094,13 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 						Keywords:    []string{"asternous", "ai", "assistant", "model", "模型", "助手"},
 						Stacked:     true,
 						Content: func() {
-							t := ui.Current().Theme()
-							ui.Box().Style(style.Width(style.Fill), style.Height(t.Space(110))).Children(func() {
+							curC := ui.Current()
+							t := curC.Theme()
+							panelH := t.Space(95)
+							if szH := curC.Size().Peek().Height; szH > 0 {
+								panelH = min(t.Space(100), max(t.Space(64), szH*0.56))
+							}
+							ui.Box().Style(style.Width(style.Fill), style.Height(panelH)).Children(func() {
 								// Embedded dialog pane is too narrow for upstream's 240px desktop nav; compact 2-level list fits.
 								nousui.RenderSettings(s.ensureNousStore(), true, func(nousui.SettingsState) {
 									s.notifySettingsChanged()
@@ -1907,48 +2143,12 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 	}
 
 	policyMode := NormalizeImagePolicy(s.SyncSettings.ImagePolicy)
-	renderPillChoice := func(keyID, label string, active bool, onClick func()) {
-		bg := style.Transparent
-		fg := tok.TextMuted
-		btnAttrs := []style.Attr{
-			style.NoShrink(true),
-			style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
-			style.Radius(tok.InnerControlRadius(tok.Spacing4 / 2)),
-			style.BorderWidth(0),
-			ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
-		}
-		if active {
-			bg = tok.Surface
-			fg = tok.Text
-			if tok.Dark {
-				btnAttrs = append(btnAttrs, style.Shadow(
-					style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
-					style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient},
-				))
-			} else {
-				btnAttrs = append(btnAttrs, style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient}))
-			}
-		} else {
-			btnAttrs = append(btnAttrs, style.Hover(style.Background(tok.GhostHover)))
-		}
-		btnAttrs = append(btnAttrs, style.Background(bg))
-		btn := ui.ButtonBase().Key(keyID).
-			Label(label).
-			Style(btnAttrs...)
-		theme.ApplyTactilePress(btn)
-		btn.Children(func() {
-			fw := style.Medium
-			if active {
-				fw = style.Semibold
-			}
-			ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(fw), style.TextColor(fg), style.SingleLine(true))
-		})
-		btn.OnClick(func() {
-			onClick()
-		})
-	}
-
+	isMobile := s.IsMobileLayout()
 	provider := NormalizeSyncProvider(s.SyncSettings.Provider)
+	provSig := s.strChoiceSignal("sync-provider-pill", provider, nil)
+	polSig := s.strChoiceSignal("sync-policy-pill", policyMode, nil)
+	threshSig := s.intSignal("sync-thresh-pill", s.SyncSettings.ImageThresholdMB, nil)
+
 	groupTitle := "WebDAV 多端同步"
 	if provider == SyncProviderOneDrive {
 		groupTitle = "OneDrive 云端同步"
@@ -1956,31 +2156,31 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 		groupTitle = "Google Drive 云端同步"
 	}
 
+	hasStatusDetail := strings.TrimSpace(s.SyncState.LastSyncText) != "" || s.SyncState.PendingCount > 0 || strings.TrimSpace(s.SyncState.ErrorText) != ""
+
 	syncBackendItems := []settingsItem{
 		{
 			ID:          "sync-provider",
 			Title:       "同步后端",
-			Description: "同一份清单增量协议支持 WebDAV（坚果云 / NAS）与 OneDrive / Google Drive 云盘",
+			Description: "选择多端同步使用的云盘服务",
 			Keywords:    []string{"provider", "webdav", "onedrive", "google drive", "后端", "云盘", "网盘"},
 			Stacked:     true,
 			Build: func() {
-				provTrack := ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(0), style.Gap(float32(tok.Spacing4)))
-				theme.ApplyRecessedWell(provTrack, tok)
-				provTrack.Children(func() {
-					for _, opt := range []struct {
-						key, lbl string
-					}{
-						{SyncProviderWebDAV, "WebDAV"},
-						{SyncProviderOneDrive, "OneDrive"},
-						{SyncProviderGDrive, "Google Drive"},
-					} {
-						opt := opt
-						renderPillChoice("sync-prov-"+opt.key, opt.lbl, provider == opt.key, func() {
-							s.SyncSettings.Provider = opt.key
-							s.SyncSettings.OAuthPending = false
-							s.SyncSettings.OAuthUserCode = ""
-							s.saveSyncSettings()
-						})
+				shellSharedPill(tok, provSig, []craft.SharedPillOption[string]{
+					{Value: SyncProviderWebDAV, Label: "WebDAV"},
+					{Value: SyncProviderOneDrive, Label: "OneDrive"},
+					{Value: SyncProviderGDrive, Label: "Google Drive"},
+				}, craft.SharedPillOptions{
+					MatchKey:  "sync-provider-pill",
+					FillWidth: isMobile,
+					Label:     "同步后端",
+				}, func(v string) {
+					if v != s.SyncSettings.Provider {
+						s.SyncSettings.Provider = v
+						s.SyncSettings.OAuthPending = false
+						s.SyncSettings.OAuthUserCode = ""
+						s.saveSyncSettings()
+						s.Invalidate()
 					}
 				})
 			},
@@ -1988,7 +2188,7 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 		{
 			ID:          "sync-enabled",
 			Title:       "启用多端同步",
-			Description: "基于单文件清单索引增量同步，避免目录遍历触发限流",
+			Description: "仅同步变更文件，省流量且防限流",
 			Keywords:    []string{"sync", "webdav", "同步", "启用", "多端"},
 			Build: func() {
 				settingsSwitch(s.signalPool(), "sync-enabled", &s.SyncSettings.Enabled, "启用多端同步", func() {
@@ -2001,29 +2201,33 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 			ID:       "sync-status-summary",
 			Title:    "同步状态",
 			Keywords: []string{"sync", "status", "状态", "同步", "待同步"},
-			Stacked:  true,
+			Stacked:  hasStatusDetail,
 			Build: func() {
+				badgeText := "未启用"
+				tone := components.BadgeNeutral
+				switch {
+				case len(s.SyncConflicts) > 0:
+					badgeText = fmt.Sprintf("存在 %d 项冲突", len(s.SyncConflicts))
+					tone = components.BadgeWarning
+				case s.SyncState.Status == "error":
+					badgeText = "同步异常"
+					tone = components.BadgeDanger
+				case s.SyncState.Status == "syncing":
+					badgeText = "同步中…"
+					tone = components.BadgeAccent
+				case s.SyncState.Status == "synced":
+					badgeText = "已同步"
+					tone = components.BadgeSuccess
+				case s.SyncSettings.Enabled:
+					badgeText = "已就绪"
+					tone = components.BadgeSuccess
+				}
+				if !hasStatusDetail {
+					kit.Badge(badgeText, tone)
+					return
+				}
 				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 					ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-						badgeText := "未启用"
-						tone := components.BadgeNeutral
-						switch {
-						case len(s.SyncConflicts) > 0:
-							badgeText = fmt.Sprintf("存在 %d 项冲突", len(s.SyncConflicts))
-							tone = components.BadgeWarning
-						case s.SyncState.Status == "error":
-							badgeText = "同步异常"
-							tone = components.BadgeDanger
-						case s.SyncState.Status == "syncing":
-							badgeText = "同步中…"
-							tone = components.BadgeAccent
-						case s.SyncState.Status == "synced":
-							badgeText = "已同步"
-							tone = components.BadgeSuccess
-						case s.SyncSettings.Enabled:
-							badgeText = "已就绪"
-							tone = components.BadgeSuccess
-						}
 						kit.Badge(badgeText, tone)
 						if strings.TrimSpace(s.SyncState.LastSyncText) != "" {
 							ui.Text("上次同步: "+s.SyncState.LastSyncText).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
@@ -2050,7 +2254,7 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 			settingsItem{
 				ID:          "sync-endpoint",
 				Title:       "服务器地址 (WebDAV)",
-				Description: "支持坚果云、群晖 NAS、Nextcloud 与 Alist；识别坚果云后自动启用防限流保护",
+				Description: "支持坚果云、NAS、Nextcloud 与 Alist（坚果云自动限流）",
 				Keywords:    []string{"webdav", "url", "endpoint", "nutstore", "坚果云", "群晖", "nextcloud"},
 				Stacked:     true,
 				Build: func() {
@@ -2099,26 +2303,36 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 				Stacked:  true,
 				Build: func() {
 					pwSig := s.signalPool().String("sync-password", &s.SyncSettings.Password)
-					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-						ui.Box().Key("sync-password-box").Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-							components.TextBox(pwSig, components.TextBoxOptions{
-								Label:       "WebDAV 应用密码",
-								Placeholder: "输入 WebDAV 专用应用密码",
-								Password:    !s.syncPasswordVisible,
-							}).Style(style.Width(style.Fill)).OnChange(func() {
-								s.SyncSettings.Password = pwSig.Peek()
-								s.saveSyncSettings()
-							})
+					eyeIcon := lucide.Eye()
+					eyeLabel := "显示密码"
+					if s.syncPasswordVisible {
+						eyeIcon = lucide.EyeOff()
+						eyeLabel = "隐藏密码"
+					}
+					ui.Box().Key("sync-password-box").Style(style.Width(style.Fill)).Children(func() {
+						components.TextBox(pwSig, components.TextBoxOptions{
+							Label:       "WebDAV 应用密码",
+							Placeholder: "输入 WebDAV 专用应用密码",
+							Password:    !s.syncPasswordVisible,
+						}).Style(
+							style.Width(style.Fill),
+							style.Padding(float32(tok.Spacing4), float32(tok.Spacing32)+float32(tok.Spacing8), float32(tok.Spacing4), float32(tok.Spacing12)),
+						).OnChange(func() {
+							s.SyncSettings.Password = pwSig.Peek()
+							s.saveSyncSettings()
 						})
-						eyeIcon := lucide.Eye()
-						eyeLabel := "显示密码"
-						if s.syncPasswordVisible {
-							eyeIcon = lucide.EyeOff()
-							eyeLabel = "隐藏密码"
-						}
-						components.IconButton(eyeIcon, eyeLabel, components.ButtonGhost).Key("sync-password-eye").OnClick(func() {
-							s.syncPasswordVisible = !s.syncPasswordVisible
-							s.Invalidate()
+						ui.Row().Style(
+							style.Position(style.Absolute),
+							style.Top(0),
+							style.Bottom(0),
+							style.Right(float32(tok.Spacing4)),
+							style.Align(style.Center),
+							style.Justify(style.Center),
+						).Children(func() {
+							components.IconButton(eyeIcon, eyeLabel, components.ButtonGhost).Key("sync-password-eye").OnClick(func() {
+								s.syncPasswordVisible = !s.syncPasswordVisible
+								s.Invalidate()
+							})
 						})
 					})
 				},
@@ -2153,7 +2367,7 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 							} else if hasClientID {
 								kit.Badge("应用凭据已配置 · 可开始授权", components.BadgeNeutral)
 							} else {
-								kit.Badge("当前构建未内置默认 OAuth 凭据", components.BadgeWarning)
+								kit.Badge("当前版本暂未内置此云盘授权", components.BadgeWarning)
 							}
 						})
 						if !hasClientID && !s.SyncSettings.OAuthAuthorized {
@@ -2161,7 +2375,7 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 								tok,
 								lucide.Info(),
 								kit.BannerInfo,
-								"当前开发/便携构建未内置 "+cloudLabel+" 默认 OAuth Client ID。推荐使用「WebDAV」（坚果云 / Nextcloud / NAS）立即开启同步，或在下方填写自建应用 Client ID。",
+								"当前版本暂未内置此云盘授权，建议改用 WebDAV，或在下方填写自定义 Client ID。",
 								"改用 WebDAV",
 								func() {
 									s.SyncSettings.Provider = SyncProviderWebDAV
@@ -2209,8 +2423,8 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 			},
 			settingsItem{
 				ID:          "sync-oauth-client-id",
-				Title:       "自定义 " + cloudLabel + " OAuth Client ID（高级）",
-				Description: "使用 RFC 8628 设备码免回调授权，仅访问应用隔离目录；Token 仅存本机系统钥匙串",
+				Title:       "自定义 " + cloudLabel + " Client ID（高级）",
+				Description: "仅访问应用独立目录，授权凭据保存在本机钥匙串",
 				Keywords:    []string{"oauth", "client", "onedrive", "google drive", "授权"},
 				Stacked:     true,
 				Build: func() {
@@ -2260,7 +2474,7 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 					{Value: 15, Label: intervalLabels[15]},
 					{Value: 30, Label: intervalLabels[30]},
 				}
-				settingsSelect(s.SyncSettings.AutoIntervalMin, opts, c.Theme().Space(32), func(v int) {
+				settingsSelect(s, "sync-interval", s.SyncSettings.AutoIntervalMin, opts, c.Theme().Space(32), func(v int) {
 					s.SyncSettings.AutoIntervalMin = v
 					s.saveSyncSettings()
 					s.Invalidate()
@@ -2320,39 +2534,46 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 					ID:          "sync-image-policy-mode",
 					Title:       "手机端图像拉取策略",
 					Description: "控制远端高清显微/电泳原图同步到移动端时的本地拉取方式",
-					Keywords:    []string{"preview_only", "threshold", "always_original", "仅同步预览图", "阈值内拉原图", "始终拉原图"},
+					Keywords:    []string{"preview_only", "threshold", "always_original", "仅同步预览图", "阈值内拉原图", "按大小拉取原图", "始终拉原图"},
 					Stacked:     true,
 					Build: func() {
 						ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-							ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-								for _, opt := range []struct {
-									key   string
-									label string
-								}{
-									{SyncImagePolicyPreviewOnly, "仅同步预览图"},
-									{SyncImagePolicyThreshold, "阈值内拉原图 (1/2/5/10 MB)"},
-									{SyncImagePolicyAlwaysOriginal, "始终拉原图"},
-								} {
-									opt := opt
-									renderPillChoice("sync-pol-"+opt.key, opt.label, policyMode == opt.key, func() {
-										s.SyncSettings.ImagePolicy = opt.key
-										s.saveSyncSettings()
-										s.Invalidate()
-									})
+							shellSharedPill(tok, polSig, []craft.SharedPillOption[string]{
+								{Value: SyncImagePolicyPreviewOnly, Label: "仅同步预览图"},
+								{Value: SyncImagePolicyThreshold, Label: "按大小拉取原图"},
+								{Value: SyncImagePolicyAlwaysOriginal, Label: "始终拉原图"},
+							}, craft.SharedPillOptions{
+								MatchKey:  "sync-policy-pill",
+								FillWidth: isMobile,
+								Compact:   true,
+								Label:     "手机端图像拉取策略",
+							}, func(v string) {
+								if v != NormalizeImagePolicy(s.SyncSettings.ImagePolicy) {
+									s.SyncSettings.ImagePolicy = v
+									s.saveSyncSettings()
+									s.Invalidate()
 								}
 							})
 							if policyMode == SyncImagePolicyThreshold {
-								ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-									ui.Text("自动拉取原图阈值:").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
-									for _, mb := range []int{1, 2, 5, 10} {
-										mb := mb
-										lbl := fmt.Sprintf("%d MB", mb)
-										renderPillChoice(fmt.Sprintf("sync-thresh-%d", mb), lbl, s.SyncSettings.ImageThresholdMB == mb, func() {
-											s.SyncSettings.ImageThresholdMB = mb
+								ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+									ui.Text("自动拉取原图阈值").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+									shellSharedPill(tok, threshSig, []craft.SharedPillOption[int]{
+										{Value: 1, Label: "1 MB"},
+										{Value: 2, Label: "2 MB"},
+										{Value: 5, Label: "5 MB"},
+										{Value: 10, Label: "10 MB"},
+									}, craft.SharedPillOptions{
+										MatchKey:  "sync-thresh-pill",
+										FillWidth: isMobile,
+										Compact:   true,
+										Label:     "自动拉取原图阈值",
+									}, func(v int) {
+										if v != s.SyncSettings.ImageThresholdMB {
+											s.SyncSettings.ImageThresholdMB = v
 											s.saveSyncSettings()
 											s.Invalidate()
-										})
-									}
+										}
+									})
 								})
 							}
 						})

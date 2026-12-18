@@ -116,14 +116,14 @@ func TestRightDrawerVaultTimersDispatchOpenIntent(t *testing.T) {
 
 	tt := render(s.RenderSplitView, 1400, 880)
 	tt.Frame()
-	if !tt.HasText("Vault 全局计时器") {
+	if !tt.HasText("全部计时器") {
 		if err := tt.Click("查看计时器"); err != nil {
 			t.Fatalf("open timers drawer failed: %v", err)
 		}
 		tt.Frame()
 	}
-	if !tt.HasText("Vault 全局计时器") {
-		t.Fatalf("expected Vault 全局计时器 in right drawer, got %q", tt.Texts())
+	if !tt.HasText("全部计时器") {
+		t.Fatalf("expected 全部计时器 in right drawer, got %q", tt.Texts())
 	}
 	if err := tt.Click("打开"); err != nil {
 		t.Fatal(err)

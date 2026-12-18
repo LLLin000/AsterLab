@@ -794,11 +794,19 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 				components.Tabs(domainSig, []string{"试剂耗材", "动物房"}, components.TabsSegmented)
 			})
 			if w.pantryDomainTab == 0 {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
-					newBoxBtn := components.Button("+ 收纳盒", components.ButtonSecondary).
-						Style(s.Grow(1), s.Basis(0), s.MinHeight(float32(tok.Spacing48)))
-					newReagentBtn := components.Button("+ 新试剂", components.ButtonPrimary).
-						Style(s.Grow(1), s.Basis(0), s.MinHeight(float32(tok.Spacing48)))
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.End), s.Gap(float32(tok.Spacing8))).Children(func() {
+					newBoxBtn := components.ButtonWith("+ 收纳盒", components.ButtonOptions{
+						Variant: components.ButtonGhost,
+					}).Style(
+						s.MinHeight(float32(tok.Spacing32)),
+						s.Padding(0, float32(tok.Spacing8)),
+					)
+					newReagentBtn := components.ButtonWith("+ 新试剂", components.ButtonOptions{
+						Variant: components.ButtonPrimary,
+					}).Style(
+						s.MinHeight(float32(tok.Spacing32)),
+						s.Padding(0, float32(tok.Spacing12)),
+					)
 					newBoxBtn.OnClick(func() {
 						zone := w.pantryZoneFilter
 						if zone == "" || zone == "all" || zone == "near_expiry" {
@@ -902,12 +910,12 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 					for _, f := range filters {
 						f := f
 						active := w.pantryZoneFilter == f.key || (w.pantryZoneFilter == "" && f.key == "all")
-						bg, fg, bd := tok.Surface, tok.Text, tok.Border
+						bg, fg := tok.RecessedWell, tok.TextMuted
 						if active {
-							bg, fg, bd = tok.AccentSoftBg, tok.Accent, tok.Accent
+							bg, fg = tok.InfoBg, tok.InfoText
 						}
 						chip := ui.ButtonBase().Key("m-pantry-zone-"+f.key).Label(f.label).
-							Style(s.MinHeight(float32(tok.Spacing48)), s.Padding(t.Space(2), t.Space(3)), s.Radius(float32(tok.ControlRadius)), s.Background(bg), s.BorderWidth(1), s.BorderColor(bd), s.NoShrink(true)).
+							Style(s.MinHeight(float32(tok.Spacing32)), s.Padding(float32(tok.Spacing4), float32(tok.Spacing12)), s.Radius(float32(tok.PillRadius)), s.Background(bg), s.BorderWidth(0), s.NoShrink(true), s.Cursor(s.CursorPointer)).
 							OnClick(func() {
 								mygo.Haptics.Selection()
 								w.pantryZoneFilter = f.key
@@ -916,7 +924,7 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 						chip.Children(func() {
 							txt := ui.Text(f.label).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(fg), s.SingleLine(true))
 							if active {
-								txt.Style(s.FontWeight(s.Bold))
+								txt.Style(s.FontWeight(s.Semibold))
 							}
 						})
 					}
@@ -925,7 +933,7 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 		})
 	} else {
 		// Top Search & Zone Filter Capsule Toolbar (tight width/gap keeps all controls cleanly in one bar)
-		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Padding(t.Space(2), t.Space(2.5)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Align(s.Center), s.Gap(float32(tok.Spacing4)+2)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Box().Style(s.Width(float32(tok.Spacing48)*3.8), s.NoShrink(true)).Children(func() {
 				components.TextBox(w.pool().String("pantry-search", &w.pantrySearch), components.TextBoxOptions{
 					Placeholder: "搜试剂、货号、盒子或孔位…",
@@ -1051,9 +1059,28 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 	}
 
 	if w.PantryExportJSON != "" {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1))).Children(func() {
-			ui.Text("贴标清单明细").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
-			components.TextArea(w.pool().String("pantry-export-json", &w.PantryExportJSON)).ReadOnly(true)
+		ui.Row().Style(
+			s.Width(s.Fill),
+			s.Align(s.Center),
+			s.Justify(s.SpaceBetween),
+			s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+			s.Radius(float32(tok.PanelRadius)),
+			s.Background(tok.InfoBg),
+			s.BorderWidth(0),
+			s.Gap(float32(tok.Spacing8)),
+		).Children(func() {
+			ui.Text("贴标清单明细已就绪").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Medium), s.TextColor(tok.InfoText))
+			ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+				components.Button("复制 JSON", components.ButtonSecondary).OnClick(func() {
+					c.WriteClipboard(w.PantryExportJSON)
+					w.Status = "已复制贴标清单 JSON"
+					w.Invalidate()
+				})
+				components.Button("关闭", components.ButtonGhost).OnClick(func() {
+					w.PantryExportJSON = ""
+					w.Invalidate()
+				})
+			})
 		})
 	}
 }
@@ -1075,67 +1102,79 @@ func renderMobilePantryCardList(
 					ui.Text(tier.Title).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
 					components.Badge(fmt.Sprintf("%d 件", len(tier.Items)), components.BadgeNeutral)
 				})
-				for _, si := range tier.Items {
-					si := si
-					cardLabel := si.Name
-					if si.IsBox {
-						cardLabel = "打开盒子 " + si.Name
-					}
-					borderCol := tok.Border
-					if si.MatchHighlight {
-						borderCol = tok.Accent
-					}
-					card := ui.ButtonBase().Key("m-pantry-card-"+si.ID).Label(cardLabel).
-						Style(s.Width(s.Fill), s.MinHeight(float32(tok.Spacing48)), s.Padding(t.Space(2), t.Space(3)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(borderCol)).
-						OnClick(func() {
-							mygo.Haptics.Selection()
-							if si.IsBox && strings.HasPrefix(si.ID, "box:") {
-								boxID := strings.TrimPrefix(si.ID, "box:")
-								w.OpenPantryBox(boxID, boxMatchSlot[boxID])
-								w.Invalidate()
-								return
-							}
-							if item, ok := findPantryItemByID(w.Pantry.Items, si.ID); ok {
-								w.OpenPantryDetail(item)
-								w.Invalidate()
-							}
-						})
-					card.Children(func() {
-						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(3))).Children(func() {
-							labsticker.RenderSticker(si.Vessel, si.CustomImage, labsticker.StickerOptions{
-								TargetHeightDIP: float32(tok.Spacing32) + float32(tok.Spacing4),
-								BorderDIP:       2,
-								Exhausted:       si.Status == labsticker.StatusExhausted,
+				ui.Column().Style(
+					s.Width(s.Fill),
+					s.Radius(float32(tok.PanelRadius)),
+					s.Background(tok.Surface),
+					s.BorderWidth(1),
+					s.BorderColor(tok.BorderSubtle),
+					s.Overflow(s.Clip),
+				).Children(func() {
+					for idx, si := range tier.Items {
+						si := si
+						if idx > 0 {
+							ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.HairlineDivider))
+						}
+						cardLabel := si.Name
+						if si.IsBox {
+							cardLabel = "打开盒子 " + si.Name
+						}
+						rowBg := s.Transparent
+						if si.MatchHighlight {
+							rowBg = tok.InfoBg.Alpha(0.35)
+						}
+						card := ui.ButtonBase().Key("m-pantry-card-"+si.ID).Label(cardLabel).
+							Style(s.Width(s.Fill), s.MinHeight(float32(tok.Spacing48)), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Background(rowBg), s.BorderWidth(0), s.Hover(s.Background(tok.GhostHover)), s.Cursor(s.CursorPointer)).
+							OnClick(func() {
+								mygo.Haptics.Selection()
+								if si.IsBox && strings.HasPrefix(si.ID, "box:") {
+									boxID := strings.TrimPrefix(si.ID, "box:")
+									w.OpenPantryBox(boxID, boxMatchSlot[boxID])
+									w.Invalidate()
+									return
+								}
+								if item, ok := findPantryItemByID(w.Pantry.Items, si.ID); ok {
+									w.OpenPantryDetail(item)
+									w.Invalidate()
+								}
 							})
-							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(0))).Children(func() {
-								ui.Text(si.Name).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.SingleLine(true), s.Ellipsis("…"))
-								sub := firstNonEmptyStr(si.MetaLine, si.Location)
-								if si.IsBox && si.OccupancyText != "" && !strings.Contains(sub, si.OccupancyText) {
-									if sub != "" {
-										sub += " · " + si.OccupancyText
-									} else {
-										sub = si.OccupancyText
+						card.Children(func() {
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(3))).Children(func() {
+								labsticker.RenderSticker(si.Vessel, si.CustomImage, labsticker.StickerOptions{
+									TargetHeightDIP: float32(tok.Spacing32) + float32(tok.Spacing4),
+									BorderDIP:       2,
+									Exhausted:       si.Status == labsticker.StatusExhausted,
+								})
+								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(0))).Children(func() {
+									ui.Text(si.Name).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.SingleLine(true), s.Ellipsis("…"))
+									sub := firstNonEmptyStr(si.MetaLine, si.Location)
+									if si.IsBox && si.OccupancyText != "" && !strings.Contains(sub, si.OccupancyText) {
+										if sub != "" {
+											sub += " · " + si.OccupancyText
+										} else {
+											sub = si.OccupancyText
+										}
 									}
+									if sub != "" {
+										ui.Text(sub).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
+									}
+								})
+								if si.BadgeText != "" {
+									tone := components.BadgeNeutral
+									if si.Status == labsticker.StatusNearExpiry {
+										tone = components.BadgeWarning
+									} else if si.Status == labsticker.StatusExpired || si.Status == labsticker.StatusExhausted {
+										tone = components.BadgeDanger
+									} else if si.IsBox {
+										tone = components.BadgeAccent
+									}
+									components.Badge(si.BadgeText, tone)
 								}
-								if sub != "" {
-									ui.Text(sub).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
-								}
+								ui.Icon(lucide.ChevronRight()).Style(s.Width(float32(tok.IconMd)), s.Height(float32(tok.IconMd)), s.TextColor(tok.TextMuted))
 							})
-							if si.BadgeText != "" {
-								tone := components.BadgeNeutral
-								if si.Status == labsticker.StatusNearExpiry {
-									tone = components.BadgeWarning
-								} else if si.Status == labsticker.StatusExpired || si.Status == labsticker.StatusExhausted {
-									tone = components.BadgeDanger
-								} else if si.IsBox {
-									tone = components.BadgeAccent
-								}
-								components.Badge(si.BadgeText, tone)
-							}
-							ui.Icon(lucide.ChevronRight()).Style(s.Width(float32(tok.IconMd)), s.Height(float32(tok.IconMd)), s.TextColor(tok.TextMuted))
 						})
-					})
-				}
+					}
+				})
 			})
 		}
 	})
@@ -1155,13 +1194,13 @@ func renderPantryTableView(w *Workspace, tok theme.Tokens) {
 	})
 
 	cols := []ui.TableColumn{
-		{ID: "name", Title: "试剂 / 耗材名称", MinWidth: 168},
-		{ID: "cat", Title: "货号 / 批号", Width: 136},
-		{ID: "loc", Title: "存放位置", Width: 136},
-		{ID: "status", Title: "状态", Width: 88},
-		{ID: "exp", Title: "到期日", Width: 104, Align: s.End},
-		{ID: "docs", Title: "资料与链接", Width: 112},
-		{ID: "act", Title: "操作", Width: 88, Fixed: true},
+		{ID: "name", Title: "试剂 / 耗材名称", MinWidth: 120},
+		{ID: "cat", Title: "货号 / 批号", MinWidth: 96},
+		{ID: "loc", Title: "存放位置", MinWidth: 96},
+		{ID: "status", Title: "状态", Width: 76},
+		{ID: "exp", Title: "到期日", Width: 92, Align: s.End},
+		{ID: "docs", Title: "资料与链接", MinWidth: 88},
+		{ID: "act", Title: "操作", Width: 80, Fixed: true},
 	}
 	components.Table(filtered, func(item runs.PantryItem) string { return item.ID }, cols, func(item runs.PantryItem, col int) {
 		meta := w.MetaForPantryItem(item)

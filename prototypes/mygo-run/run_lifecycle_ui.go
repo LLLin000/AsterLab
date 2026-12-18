@@ -2156,32 +2156,49 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 	reviewReadOnly := rev.Status == asterdoc.RunStatusCompleted || rev.Status == asterdoc.RunStatusTerminated
 	revProvOpenSig := a.runInputSig("rev-prov-open:"+selectedRun.RunID, "0")
 
+	mobileReview := runHeatmapMobile()
 	ui.Column().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.MaxWidth(980)).Children(func() {
 			reviewRoot := ui.Column().Key("run-review-panel:"+selectedRun.RunID).Style(
 				style.Width(style.Fill),
-				style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)),
-				style.Radius(float32(tok.PanelRadius)),
-				style.Background(tok.Canvas),
-				style.BorderWidth(1),
-				style.BorderColor(tok.BorderSubtle),
-				style.Gap(float32(tok.Spacing8)),
+				style.Padding(0),
+				style.Background(style.Transparent),
+				style.BorderWidth(0),
+				style.Gap(float32(tok.Spacing12)),
 			)
-			if tok.Dark {
-				theme.ApplyTopLitBorder(reviewRoot, tok, 1)
-			}
 			reviewRoot.Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
-				ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Textf("%s · Run #%d 计划与实际回顾", docTitle, rev.RunNumber).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
-					kit.Badge(runStatusShortLabel(rev.Status), runStatusBadgeTone(rev.Status))
-					kit.Badge("快照已锁定", components.BadgeNeutral)
-					provLbl := "溯源详情"
-					if revProvOpenSig.Get() == "1" {
-						provLbl = "收起溯源"
+				renderCompleteBtn := func() {
+					if rev.Status != asterdoc.RunStatusCompleted && rev.Status != asterdoc.RunStatusTerminated {
+						btn := components.Button("完成本次执行", components.ButtonPrimary).OnClick(func() {
+							if err := asterdoc.CompleteRun(selectedRun, time.Now()); err != nil {
+								a.setRunError(relPath, err.Error())
+								a.invalidateUI()
+								return
+							}
+							a.saveUpdatedRun(relPath, selectedRun)
+						})
+						theme.ApplyTactilePress(btn)
+					} else {
+						btn := components.Button("重新开启", components.ButtonGhost).OnClick(func() {
+							if err := asterdoc.ReopenRun(selectedRun, time.Now()); err != nil {
+								a.setRunError(relPath, err.Error())
+								a.invalidateUI()
+								return
+							}
+							a.saveUpdatedRun(relPath, selectedRun)
+						})
+						theme.ApplyTactilePress(btn)
 					}
-					components.Button(provLbl, components.ButtonGhost).Tooltip(fmt.Sprintf("快照 %s · 实例 %s", rev.DesignSnapshotSHA, selectedRun.RunID)).OnClick(func() {
+				}
+				provLbl := "溯源"
+				if !mobileReview {
+					provLbl = "溯源详情"
+				}
+				if revProvOpenSig.Get() == "1" {
+					provLbl = "收起溯源"
+				}
+				renderProvBtn := func() {
+					btn := components.Button(provLbl, components.ButtonGhost).Tooltip(fmt.Sprintf("快照 %s · 实例 %s", rev.DesignSnapshotSHA, selectedRun.RunID)).OnClick(func() {
 						if revProvOpenSig.Peek() == "1" {
 							revProvOpenSig.Set("0")
 						} else {
@@ -2189,30 +2206,43 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 						}
 						a.invalidateUI()
 					})
-				})
-				ui.Textf("已完成 %d · 待执行 %d · 阻塞 %d", rev.CompletedCount, rev.PendingCount, rev.BlockedCount).
-					Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
-			})
-			if rev.Status != asterdoc.RunStatusCompleted && rev.Status != asterdoc.RunStatusTerminated {
-				components.Button("完成 Run", components.ButtonPrimary).OnClick(func() {
-					if err := asterdoc.CompleteRun(selectedRun, time.Now()); err != nil {
-						a.setRunError(relPath, err.Error())
-						a.invalidateUI()
-						return
-					}
-					a.saveUpdatedRun(relPath, selectedRun)
-				})
-			} else {
-				components.Button("重新打开 Run", components.ButtonGhost).OnClick(func() {
-					if err := asterdoc.ReopenRun(selectedRun, time.Now()); err != nil {
-						a.setRunError(relPath, err.Error())
-						a.invalidateUI()
-						return
-					}
-					a.saveUpdatedRun(relPath, selectedRun)
-				})
-			}
-		})
+					theme.ApplyTactilePress(btn)
+				}
+				if mobileReview {
+					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+							ui.Textf("%s · 第 %d 次执行回顾", docTitle, rev.RunNumber).Style(
+								style.FontSize(float32(tok.TextSection)),
+								style.FontWeight(style.Semibold),
+								style.TextColor(tok.Text),
+								style.Grow(1),
+								style.MinWidth(0),
+							)
+							kit.Badge(runStatusShortLabel(rev.Status), runStatusBadgeTone(rev.Status))
+						})
+						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+							ui.Textf("已完成 %d · 待执行 %d · 阻塞 %d", rev.CompletedCount, rev.PendingCount, rev.BlockedCount).
+								Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+							renderProvBtn()
+							ui.Spacer()
+							renderCompleteBtn()
+						})
+					})
+				} else {
+					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+								ui.Textf("%s · 第 %d 次执行回顾", docTitle, rev.RunNumber).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+								kit.Badge(runStatusShortLabel(rev.Status), runStatusBadgeTone(rev.Status))
+								kit.Badge("快照已锁定", components.BadgeNeutral)
+								renderProvBtn()
+							})
+							ui.Textf("已完成 %d · 待执行 %d · 阻塞 %d", rev.CompletedCount, rev.PendingCount, rev.BlockedCount).
+								Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+						})
+						renderCompleteBtn()
+					})
+				}
 
 		if revProvOpenSig.Get() == "1" {
 			ui.Row().Key("rev-prov:"+selectedRun.RunID).Style(
@@ -2265,8 +2295,8 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						ui.Text(op.Title).Style(style.FontSize(float32(tok.TextData)+1), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 						components.Badge(runOpStatusLabel(op.Status), runOpStatusTone(op.Status))
-						if op.ContainerTitle != "" {
-							components.Badge(op.ContainerTitle, components.BadgeNeutral)
+						if cTitle := strings.TrimSpace(op.ContainerTitle); cTitle != "" && cTitle != strings.TrimSpace(op.Title) {
+							components.Badge(cTitle, components.BadgeNeutral)
 						}
 						if op.AmendmentCount > 0 {
 							components.Badge(fmt.Sprintf("已更正 %d 次", op.AmendmentCount), components.BadgeWarning)
@@ -2283,43 +2313,73 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 							ui.Text(badgeTxt).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
 						}
 					})
-					layerStrip := ui.Row().Style(
-						style.Width(style.Fill),
-						style.Wrap(true),
-						style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
-						style.Radius(tok.InnerPanelRadius(tok.Spacing4)),
-						style.BorderWidth(0),
-						style.Gap(float32(tok.Spacing12)),
-					)
-					theme.ApplyRecessedWell(layerStrip, tok)
-					layerStrip.Children(func() {
-						resolvedTxt := op.ResolvedSummary
-						if strings.TrimSpace(resolvedTxt) == "" {
-							resolvedTxt = "—"
+					resolvedTxt := op.ResolvedSummary
+					if strings.TrimSpace(resolvedTxt) == "" {
+						resolvedTxt = "—"
+					}
+					var deltaTxt string
+					if op.ActualVolumeUL != nil && op.PlannedVolumeUL > 0 {
+						delta := *op.ActualVolumeUL - op.PlannedVolumeUL
+						deltaTxt = fmt.Sprintf("%+.1f µL", delta)
+						if op.DeltaVolumePct != nil {
+							deltaTxt += fmt.Sprintf(" (%+.1f%%)", *op.DeltaVolumePct)
+						} else if op.DeltaVolumeUL != nil {
+							deltaTxt = fmt.Sprintf("%+.1f µL", *op.DeltaVolumeUL)
 						}
-						renderLayerCol := func(label, val string) {
-							ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3.2), style.Gap(float32(tok.Spacing4))).Children(func() {
-								ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-								ui.Text(val).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.FontFeatures("tnum"), style.TextColor(tok.Text))
-							})
-						}
-						renderLayerCol("01 · 冻结计划 (Planned)", op.PlannedSummary)
-						renderLayerCol("02 · 执行方案 (Resolved)", resolvedTxt)
-						renderLayerCol("03 · 实际执行记录 (Actual)", op.ActualSummary)
-						if op.DeviationSummary != "" {
-							renderLayerCol("04 · 偏差 (Delta)", op.DeviationSummary)
-						}
-						if op.ActualVolumeUL != nil && op.PlannedVolumeUL > 0 {
-							delta := *op.ActualVolumeUL - op.PlannedVolumeUL
-							deltaTxt := fmt.Sprintf("%+.1f µL", delta)
-							if op.DeltaVolumePct != nil {
-								deltaTxt += fmt.Sprintf(" (%+.1f%%)", *op.DeltaVolumePct)
-							} else if op.DeltaVolumeUL != nil {
-								deltaTxt = fmt.Sprintf("%+.1f µL", *op.DeltaVolumeUL)
+					}
+					if mobileReview {
+						layerList := ui.Column().Style(
+							style.Width(style.Fill),
+							style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+							style.Radius(tok.InnerPanelRadius(tok.Spacing4)),
+							style.BorderWidth(0),
+						).Dividers(style.Rule{Width: 1, Color: tok.HairlineDivider})
+						theme.ApplyRecessedWell(layerList, tok)
+						layerList.Children(func() {
+							renderMobLayer := func(label, val string) {
+								ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), 0), style.Gap(float32(tok.Spacing4))).Children(func() {
+									ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+									ui.Text(val).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.FontFeatures("tnum"), style.TextColor(tok.Text))
+								})
 							}
-							renderLayerCol("用量差值 (Δ)", deltaTxt)
-						}
-					})
+							renderMobLayer("原计划", op.PlannedSummary)
+							renderMobLayer("执行方案", resolvedTxt)
+							renderMobLayer("实际记录", op.ActualSummary)
+							if op.DeviationSummary != "" {
+								renderMobLayer("偏差", op.DeviationSummary)
+							}
+							if deltaTxt != "" {
+								renderMobLayer("用量差值", deltaTxt)
+							}
+						})
+					} else {
+						layerStrip := ui.Row().Style(
+							style.Width(style.Fill),
+							style.Wrap(true),
+							style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+							style.Radius(tok.InnerPanelRadius(tok.Spacing4)),
+							style.BorderWidth(0),
+							style.Gap(float32(tok.Spacing12)),
+						)
+						theme.ApplyRecessedWell(layerStrip, tok)
+						layerStrip.Children(func() {
+							renderLayerCol := func(label, val string) {
+								ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3.2), style.Gap(float32(tok.Spacing4))).Children(func() {
+									ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+									ui.Text(val).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.FontFeatures("tnum"), style.TextColor(tok.Text))
+								})
+							}
+							renderLayerCol("01 · 冻结计划 (Planned)", op.PlannedSummary)
+							renderLayerCol("02 · 执行方案 (Resolved)", resolvedTxt)
+							renderLayerCol("03 · 实际执行记录 (Actual)", op.ActualSummary)
+							if op.DeviationSummary != "" {
+								renderLayerCol("04 · 偏差 (Delta)", op.DeviationSummary)
+							}
+							if deltaTxt != "" {
+								renderLayerCol("用量差值 (Δ)", deltaTxt)
+							}
+						})
+					}
 					if strings.TrimSpace(op.Note) != "" {
 						ui.Text("备注："+op.Note).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 					}

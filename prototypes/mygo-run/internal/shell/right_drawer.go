@@ -10,8 +10,10 @@ import (
 
 	"github.com/LLLin000/AsterUI/agent"
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/craft"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	nousui "github.com/LLLin000/AsterNous/ui"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -163,62 +165,35 @@ func (s *Shell) rightDrawer() {
 		tok := theme.GetTokens(c.Theme())
 		s.ensureRightDrawerDefaults()
 		ctx := s.activeDrawerContext()
-		shortLabels, ariaLabels := s.drawerTabsForContext(ctx)
+		shortLabels, _ := s.drawerTabsForContext(ctx)
 		if s.RightTab >= len(shortLabels) {
 			s.RightTab = 0
 		}
 
 		drawerCol := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill))
 		if !c.Vibrancy().Get() {
-			drawerCol.Style(style.Background(tok.Surface.Alpha(0.92)))
+			drawerCol.Style(style.Background(tok.SidebarBackground))
 		}
 		drawerCol.Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12))).Children(func() {
-				tabTrack := ui.Row().Style(
-					style.Width(style.Fill), style.Padding(float32(tok.Spacing4)),
-					style.Radius(float32(tok.ControlRadius)), style.Background(tok.RecessedWell),
-					style.Gap(float32(tok.Spacing4)), style.Align(style.Center),
-				)
-				theme.ApplyRecessedWell(tabTrack, tok)
-				tabTrack.Children(func() {
-					for idx, lbl := range shortLabels {
-						idx, lbl := idx, lbl
-						active := s.RightTab == idx
-						bg := style.Transparent
-						fg := tok.TextMuted
-						wt := style.Medium
-						if active {
-							bg = tok.Surface
-							fg = tok.Text
-							wt = style.Semibold
-						}
-						btn := ui.ButtonBase().Key(fmt.Sprintf("rd-tab-%d-%d", ctx, idx)).
-							Style(
-								style.Grow(1), style.MinWidth(0),
-								style.Align(style.Center), style.Justify(style.Center),
-								style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)),
-								style.Radius(tok.InnerControlRadius(tok.Spacing4)),
-								style.Background(bg),
-								style.BorderWidth(0),
-								style.When(!active, style.Hover(style.Background(tok.GhostHover))),
-							).Label(ariaLabels[idx])
-						if active {
-							kit.ApplyElevation(btn, tok, kit.ElevationSurface)
-						}
-						btn.Children(func() {
-							ui.Text(lbl).Style(
-								style.FontSize(float32(tok.TextData)), style.FontWeight(wt),
-								style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"),
-							)
-						})
-						btn.OnClick(func() {
-							s.RightTab = idx
-							s.Invalidate()
-						})
+				tabSig := s.intSignal(fmt.Sprintf("rd-tab-ctx-%d", ctx), s.RightTab, nil)
+				opts := make([]craft.SharedPillOption[int], len(shortLabels))
+				for idx, lbl := range shortLabels {
+					opts[idx] = craft.SharedPillOption[int]{Value: idx, Label: lbl}
+				}
+				shellSharedPill(tok, tabSig, opts, craft.SharedPillOptions{
+					MatchKey:  fmt.Sprintf("rd-tab-pill-%d", ctx),
+					FillWidth: true,
+					Compact:   true,
+					Label:     "右侧面板",
+				}, func(v int) {
+					if v != s.RightTab {
+						s.RightTab = v
+						s.Invalidate()
 					}
 				})
 			})
-			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
+			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 			s.rightDrawerBodyOnly(tok)
 		})
 	})
@@ -331,6 +306,7 @@ func (s *Shell) renderDesktopRightRail(tok theme.Tokens) {
 						style.Cursor(style.CursorPointer),
 						style.When(!active, style.Hover(style.Background(tok.GhostHover))),
 					).Label(sp.title)
+				components.Tooltip(btn, sp.title)
 				btn.Children(func() {
 					kit.IconBox(tok, sp.icon, fg)
 				})
@@ -369,6 +345,7 @@ func (s *Shell) renderDesktopRightRail(tok theme.Tokens) {
 					style.Cursor(style.CursorPointer),
 					style.When(!nousActive, style.Hover(style.Background(tok.GhostHover))),
 				).Label("AsterNous AI")
+			components.Tooltip(nousBtn, "AsterNous AI")
 			nousBtn.Children(func() {
 				agent.AsterOrb(tok.Tokens, agent.OrbOptions{
 					Size:   float32(tok.Spacing24),
@@ -649,8 +626,33 @@ func renderDrawerPantryAlertRow(tok theme.Tokens, key string, it QuickPantryItem
 
 func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 	if len(s.OutlineSteps) == 0 {
-		ui.Text("打开实验文件后，此处显示文档大纲与步骤以便点击跳转。").
-			Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+		emptyCard := ui.Column().Key("rd-outline-empty").Style(
+			style.Width(style.Fill),
+			style.Padding(float32(tok.Spacing16)),
+			style.Radius(float32(tok.PanelRadius)),
+			style.Background(tok.Surface),
+			style.Align(style.Center),
+			style.Gap(float32(tok.Spacing8)),
+		)
+		if tok.Dark {
+			theme.ApplyTopLitBorder(emptyCard, tok, 1)
+		}
+		emptyCard.Children(func() {
+			well := ui.Box().Style(
+				style.Width(float32(tok.Spacing32)+float32(tok.Spacing8)),
+				style.Height(float32(tok.Spacing32)+float32(tok.Spacing8)),
+				style.Radius(float32(tok.PillRadius)),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+			)
+			theme.ApplyRecessedWell(well, tok)
+			well.Children(func() {
+				ui.Icon(lucide.ListTree()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.TextMuted))
+			})
+			ui.Text("暂无步骤大纲").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+			ui.Text("打开实验文档后，此处自动显示步骤目录以便跳转。").
+				Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.TextAlign(style.Center))
+		})
 		return
 	}
 	// Compact segmented filter: [ 全部 | 仅步骤 ] + visible step count
@@ -669,40 +671,23 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 	}
 	ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, float32(tok.Spacing8), 0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 		if hasSteps && hasHeadings {
-			fltTrack := ui.Row().Style(style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.RecessedWell), style.BorderWidth(0), style.Align(style.Center), style.Gap(2))
-			theme.ApplyRecessedWell(fltTrack, tok)
-			fltTrack.Children(func() {
-				for idx, lbl := range []string{"全部", "仅步骤"} {
-					idx, lbl := idx, lbl
-					active := (idx == 1) == s.OutlineOnlySteps
-					bg := style.Transparent
-					fg := tok.TextMuted
-					wt := style.Medium
-					if active {
-						bg = tok.Surface
-						fg = tok.Text
-						wt = style.Semibold
-					}
-					pill := ui.ButtonBase().Key(fmt.Sprintf("rd-ol-flt-%d", idx)).
-						Style(
-							style.Height(float32(tok.Spacing24)),
-							style.Padding(0, float32(tok.Spacing8)),
-							style.Align(style.Center),
-							style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
-							style.Background(bg),
-							style.BorderWidth(0),
-							style.When(!active, style.Hover(style.Background(tok.GhostHover))),
-						).Label("大纲筛选：" + lbl)
-					if active {
-						kit.ApplyElevation(pill, tok, kit.ElevationSurface)
-					}
-					pill.Children(func() {
-						ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(wt), style.TextColor(fg), style.SingleLine(true))
-					})
-					pill.OnClick(func() {
-						s.OutlineOnlySteps = idx == 1
-						s.Invalidate()
-					})
+			olMode := 0
+			if s.OutlineOnlySteps {
+				olMode = 1
+			}
+			olSig := s.intSignal("rd-outline-filter", olMode, nil)
+			shellSharedPill(tok, olSig, []craft.SharedPillOption[int]{
+				{Value: 0, Label: "全部"},
+				{Value: 1, Label: "仅步骤"},
+			}, craft.SharedPillOptions{
+				MatchKey: "rd-ol-filter-pill",
+				Compact:  true,
+				Label:    "大纲筛选",
+			}, func(v int) {
+				next := v == 1
+				if next != s.OutlineOnlySteps {
+					s.OutlineOnlySteps = next
+					s.Invalidate()
 				}
 			})
 		}
@@ -787,7 +772,7 @@ func (s *Shell) renderDrawerTimerAndCalc(tok theme.Tokens) {
 
 	if len(s.VaultTimers) > 0 {
 		ui.Divider()
-		ui.Text("Vault 全局计时器").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+		ui.Text("全部计时器").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 		now := time.Now()
 		for _, vt := range s.VaultTimers {
 			vt := vt
@@ -888,11 +873,12 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 	pool := s.signalPool()
 	customMinSig := pool.String("rd-bt-custom-min", &bt.CustomMin)
 
-	timerCard := ui.Column().Key("rd-bench-timer").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.Gap(float32(tok.Spacing8)))
+	timerNudge := s.nudgeAnim("rd-bench-timer")
+	timerCard := ui.Column().Key("rd-bench-timer").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.Gap(float32(tok.Spacing8)), theme.NudgePose(timerNudge))
 	theme.ApplyTopLitBorder(timerCard, tok, 1)
 	timerCard.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-			ui.Icon(lucide.Timer()).Style(style.Width(float32(tok.Spacing12)+2), style.Height(float32(tok.Spacing12)+2), style.TextColor(tok.Accent))
+			ui.Icon(lucide.Timer()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.Accent))
 			ui.Text("快捷倒计时").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true))
 			ui.Spacer()
 			statusLbl := "就绪"
@@ -907,43 +893,23 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 			ui.Text(statusLbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(statusColor), style.SingleLine(true))
 		})
 
-		// Presets row: 5m / 15m / 30m / 60m
-		presetTrack := ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.RecessedWell), style.BorderWidth(0), style.Gap(float32(tok.Spacing4)), style.Align(style.Center))
-		theme.ApplyRecessedWell(presetTrack, tok)
-		presetTrack.Children(func() {
-			for _, m := range []int{5, 15, 30, 60} {
-				m := m
-				active := bt.PresetMin == m
-				lbl := fmt.Sprintf("%d分", m)
-				bg := style.Transparent
-				fg := tok.TextMuted
-				wt := style.Medium
-				if active {
-					bg = tok.Surface
-					fg = tok.Text
-					wt = style.Semibold
-				}
-				btn := ui.ButtonBase().Key(fmt.Sprintf("rd-bt-preset-%d", m)).
-					Style(
-						style.Grow(1), style.MinWidth(0),
-						style.Align(style.Center), style.Justify(style.Center),
-						style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)),
-						style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
-						style.Background(bg),
-						style.BorderWidth(0),
-						style.When(!active, style.Hover(style.Background(tok.GhostHover))),
-					).Label(lbl)
-				if active {
-					kit.ApplyElevation(btn, tok, kit.ElevationSurface)
-				}
-				btn.Children(func() {
-					ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(wt), style.TextColor(fg), style.SingleLine(true))
-				})
-				btn.OnClick(func() {
-					bt.CustomMin = strconv.Itoa(m)
-					customMinSig.Set(bt.CustomMin)
-					applyMinutes(float64(m), m)
-				})
+		// Presets row: 5m / 15m / 30m / 60m via SharedPill
+		presetSig := s.intSignal("rd-bt-preset-pill", bt.PresetMin, nil)
+		shellSharedPill(tok, presetSig, []craft.SharedPillOption[int]{
+			{Value: 5, Label: "5分"},
+			{Value: 15, Label: "15分"},
+			{Value: 30, Label: "30分"},
+			{Value: 60, Label: "60分"},
+		}, craft.SharedPillOptions{
+			MatchKey:  "rd-bt-preset-pill",
+			FillWidth: true,
+			Compact:   true,
+			Label:     "倒计时预设",
+		}, func(m int) {
+			if m > 0 {
+				bt.CustomMin = strconv.Itoa(m)
+				customMinSig.Set(bt.CustomMin)
+				applyMinutes(float64(m), m)
 			}
 		})
 
@@ -955,6 +921,9 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 				tb.OnSubmit(func() {
 					if v, err := strconv.ParseFloat(strings.TrimSpace(bt.CustomMin), 64); err == nil && v > 0 {
 						applyMinutes(v, 0)
+					} else {
+						theme.TriggerNudge(timerNudge)
+						mygo.Haptics.Error()
 					}
 				})
 				tb.Style(style.FontFeatures("tnum"))
@@ -962,6 +931,9 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 			components.Button("设定", components.ButtonSecondary).OnClick(func() {
 				if v, err := strconv.ParseFloat(strings.TrimSpace(bt.CustomMin), 64); err == nil && v > 0 {
 					applyMinutes(v, 0)
+				} else {
+					theme.TriggerNudge(timerNudge)
+					mygo.Haptics.Error()
 				}
 			})
 		})
@@ -1358,40 +1330,19 @@ func defaultCompatibleTargetUnit(stockUnit string) string {
 func (s *Shell) renderDrawerQuickCalc(tok theme.Tokens) {
 	pool := s.signalPool()
 	// Segmented mode switch: top calculator toggles between C1V1 dilution and Molar weighing.
-	calcSeg := ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.RecessedWell), style.BorderWidth(0), style.Gap(float32(tok.Spacing4)), style.Align(style.Center))
-	theme.ApplyRecessedWell(calcSeg, tok)
-	calcSeg.Children(func() {
-		for idx, lbl := range []string{"C₁V₁ 稀释", "摩尔称量"} {
-			idx, lbl := idx, lbl
-			active := s.RightCalc.Mode == idx
-			bg := style.Transparent
-			fg := tok.TextMuted
-			wt := style.Medium
-			if active {
-				bg = tok.Surface
-				fg = tok.Text
-				wt = style.Semibold
-			}
-			btn := ui.ButtonBase().Key(fmt.Sprintf("rd-calc-%d", idx)).
-				Style(
-					style.Grow(1), style.MinWidth(0),
-					style.Align(style.Center), style.Justify(style.Center),
-					style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)),
-					style.Radius(tok.InnerControlRadius(tok.Spacing4)),
-					style.Background(bg),
-					style.BorderWidth(0),
-					style.When(!active, style.Hover(style.Background(tok.GhostHover))),
-				).Label(lbl)
-			if active {
-				kit.ApplyElevation(btn, tok, kit.ElevationSurface)
-			}
-			btn.Children(func() {
-				ui.Text(lbl).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(wt), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"))
-			})
-			btn.OnClick(func() {
-				s.RightCalc.Mode = idx
-				s.Invalidate()
-			})
+	calcSig := s.intSignal("rd-calc-mode-pill", s.RightCalc.Mode, nil)
+	shellSharedPill(tok, calcSig, []craft.SharedPillOption[int]{
+		{Value: 0, Label: "C₁V₁ 稀释"},
+		{Value: 1, Label: "摩尔称量"},
+	}, craft.SharedPillOptions{
+		MatchKey:  "rd-calc-mode-pill",
+		FillWidth: true,
+		Compact:   true,
+		Label:     "速算模式",
+	}, func(idx int) {
+		if idx != s.RightCalc.Mode {
+			s.RightCalc.Mode = idx
+			s.Invalidate()
 		}
 	})
 

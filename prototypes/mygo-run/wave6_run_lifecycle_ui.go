@@ -47,11 +47,13 @@ func (a *app) renderWave6RunPanel(relPath string, run *asterdoc.ScientificRun, o
 						if done {
 							lbl = fmt.Sprintf("已入库 %s ✓", slot)
 						}
-						vt := components.ButtonOutline
+						vt := components.ButtonPrimary
 						if done {
-							vt = components.ButtonPrimary
+							vt = components.ButtonSecondary
 						}
-						components.Button(lbl, vt).OnClick(func() {
+						btn := components.Button(lbl, vt).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
+						theme.ApplyTactilePress(btn)
+						btn.OnClick(func() {
 							if err := asterdoc.ConfirmRunWave6Slot(run, op.OperationID, slot, time.Now()); err != nil {
 								a.setRunError(relPath, err.Error())
 								a.invalidateUI()
@@ -77,11 +79,13 @@ func (a *app) renderWave6RunPanel(relPath string, run *asterdoc.ScientificRun, o
 						if done {
 							lbl = fmt.Sprintf("已确认 %s ✓", slot)
 						}
-						vt := components.ButtonOutline
+						vt := components.ButtonPrimary
 						if done {
-							vt = components.ButtonPrimary
+							vt = components.ButtonSecondary
 						}
-						components.Button(lbl, vt).OnClick(func() {
+						btn := components.Button(lbl, vt).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
+						theme.ApplyTactilePress(btn)
+						btn.OnClick(func() {
 							if err := asterdoc.ConfirmRunWave6Slot(run, op.OperationID, slot, time.Now()); err != nil {
 								a.setRunError(relPath, err.Error())
 								a.invalidateUI()
@@ -107,11 +111,13 @@ func (a *app) renderWave6RunPanel(relPath string, run *asterdoc.ScientificRun, o
 						if done {
 							lbl = fmt.Sprintf("已采样 %s ✓", an.AnimalID)
 						}
-						vt := components.ButtonOutline
+						vt := components.ButtonPrimary
 						if done {
-							vt = components.ButtonPrimary
+							vt = components.ButtonSecondary
 						}
-						components.Button(lbl, vt).OnClick(func() {
+						btn := components.Button(lbl, vt).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
+						theme.ApplyTactilePress(btn)
+						btn.OnClick(func() {
 							if err := asterdoc.ConfirmRunWave6Slot(run, op.OperationID, slot, time.Now()); err != nil {
 								a.setRunError(relPath, err.Error())
 								a.invalidateUI()
@@ -129,13 +135,24 @@ func (a *app) renderWave6RunPanel(relPath string, run *asterdoc.ScientificRun, o
 			}
 			vizui.RenderRandomizationContent(tok.Tokens, &vizui.RandomizationState{ID: op.OperationID + "-run", Model: *w6.Randomization, ReadOnly: true, Rev: ui.NewSignal(uint64(1))}, runHeatmapMobile())
 			if run.Status == asterdoc.RunStatusRunning {
-				components.Button("确认按盲码执行全部随机分组", components.ButtonPrimary).OnClick(func() {
-					if err := asterdoc.ConfirmRunRandomizationAll(run, op.OperationID, time.Now()); err != nil {
-						a.setRunError(relPath, err.Error())
-						a.invalidateUI()
-						return
+				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
+					done := op.Status == asterdoc.RunOpCompleted
+					lbl := "确认按盲码执行全部随机分组"
+					vt := components.ButtonPrimary
+					if done {
+						lbl = "已完成 ✓"
+						vt = components.ButtonSecondary
 					}
-					a.saveUpdatedRun(relPath, run)
+					btn := components.Button(lbl, vt).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
+					theme.ApplyTactilePress(btn)
+					btn.OnClick(func() {
+						if err := asterdoc.ConfirmRunRandomizationAll(run, op.OperationID, time.Now()); err != nil {
+							a.setRunError(relPath, err.Error())
+							a.invalidateUI()
+							return
+						}
+						a.saveUpdatedRun(relPath, run)
+					})
 				})
 			}
 
@@ -145,17 +162,23 @@ func (a *app) renderWave6RunPanel(relPath string, run *asterdoc.ScientificRun, o
 			}
 			vizui.RenderCentrifugeContent(tok.Tokens, &vizui.CentrifugeState{ID: op.OperationID + "-run", Model: *w6.Centrifuge, ReadOnly: true, Rev: ui.NewSignal(uint64(1))}, runHeatmapMobile())
 			if run.Status == asterdoc.RunStatusRunning {
-				lbl := "确认离心上机完成"
-				if w6.CentrifugeDone {
-					lbl = "已确认离心完成 ✓"
-				}
-				components.Button(lbl, components.ButtonPrimary).OnClick(func() {
-					if err := asterdoc.ConfirmRunWave6ExecutionFlag(run, op.OperationID, "离心参数按计划执行", time.Now()); err != nil {
-						a.setRunError(relPath, err.Error())
-						a.invalidateUI()
-						return
+				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
+					lbl := "确认离心上机完成"
+					vt := components.ButtonPrimary
+					if w6.CentrifugeDone {
+						lbl = "已确认离心完成 ✓"
+						vt = components.ButtonSecondary
 					}
-					a.saveUpdatedRun(relPath, run)
+					btn := components.Button(lbl, vt).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
+					theme.ApplyTactilePress(btn)
+					btn.OnClick(func() {
+						if err := asterdoc.ConfirmRunWave6ExecutionFlag(run, op.OperationID, "离心参数按计划执行", time.Now()); err != nil {
+							a.setRunError(relPath, err.Error())
+							a.invalidateUI()
+							return
+						}
+						a.saveUpdatedRun(relPath, run)
+					})
 				})
 			}
 
@@ -165,17 +188,23 @@ func (a *app) renderWave6RunPanel(relPath string, run *asterdoc.ScientificRun, o
 			}
 			vizui.RenderMolarityContent(tok.Tokens, &vizui.MolarityState{ID: op.OperationID + "-run", Model: *w6.Molarity, ReadOnly: true, Rev: ui.NewSignal(uint64(1))}, runHeatmapMobile())
 			if run.Status == asterdoc.RunStatusRunning {
-				lbl := "确认称量并定容完成"
-				if w6.MolarityDone {
-					lbl = "已确认摩尔配液 ✓"
-				}
-				components.Button(lbl, components.ButtonPrimary).OnClick(func() {
-					if err := asterdoc.ConfirmRunWave6ExecutionFlag(run, op.OperationID, "称量定容确认完成", time.Now()); err != nil {
-						a.setRunError(relPath, err.Error())
-						a.invalidateUI()
-						return
+				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
+					lbl := "确认称量并定容完成"
+					vt := components.ButtonPrimary
+					if w6.MolarityDone {
+						lbl = "已确认摩尔配液 ✓"
+						vt = components.ButtonSecondary
 					}
-					a.saveUpdatedRun(relPath, run)
+					btn := components.Button(lbl, vt).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
+					theme.ApplyTactilePress(btn)
+					btn.OnClick(func() {
+						if err := asterdoc.ConfirmRunWave6ExecutionFlag(run, op.OperationID, "称量定容确认完成", time.Now()); err != nil {
+							a.setRunError(relPath, err.Error())
+							a.invalidateUI()
+							return
+						}
+						a.saveUpdatedRun(relPath, run)
+					})
 				})
 			}
 
@@ -185,13 +214,24 @@ func (a *app) renderWave6RunPanel(relPath string, run *asterdoc.ScientificRun, o
 			}
 			vizui.RenderReagentBudgetContent(tok.Tokens, &vizui.ReagentBudgetState{ID: op.OperationID + "-run", Model: *w6.ReagentBudget, ReadOnly: true, Rev: ui.NewSignal(uint64(1))}, runHeatmapMobile())
 			if run.Status == asterdoc.RunStatusRunning {
-				components.Button("确认库存与批号核对完成", components.ButtonPrimary).OnClick(func() {
-					if err := asterdoc.ConfirmRunWave6ExecutionFlag(run, op.OperationID, "批号与余量核对通过", time.Now()); err != nil {
-						a.setRunError(relPath, err.Error())
-						a.invalidateUI()
-						return
+				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
+					done := op.Status == asterdoc.RunOpCompleted
+					lbl := "确认库存与批号核对完成"
+					vt := components.ButtonPrimary
+					if done {
+						lbl = "已完成 ✓"
+						vt = components.ButtonSecondary
 					}
-					a.saveUpdatedRun(relPath, run)
+					btn := components.Button(lbl, vt).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
+					theme.ApplyTactilePress(btn)
+					btn.OnClick(func() {
+						if err := asterdoc.ConfirmRunWave6ExecutionFlag(run, op.OperationID, "批号与余量核对通过", time.Now()); err != nil {
+							a.setRunError(relPath, err.Error())
+							a.invalidateUI()
+							return
+						}
+						a.saveUpdatedRun(relPath, run)
+					})
 				})
 			}
 
@@ -201,13 +241,24 @@ func (a *app) renderWave6RunPanel(relPath string, run *asterdoc.ScientificRun, o
 			}
 			vizui.RenderMultilayerStackContent(tok.Tokens, &vizui.MultilayerStackState{ID: op.OperationID + "-run", Model: *w6.MultilayerStack, ReadOnly: true, Rev: ui.NewSignal(uint64(1))}, runHeatmapMobile())
 			if run.Status == asterdoc.RunStatusRunning {
-				components.Button("确认多层实测厚度", components.ButtonPrimary).OnClick(func() {
-					if err := asterdoc.ConfirmRunWave6ExecutionFlag(run, op.OperationID, "台阶仪实测确认", time.Now()); err != nil {
-						a.setRunError(relPath, err.Error())
-						a.invalidateUI()
-						return
+				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
+					done := op.Status == asterdoc.RunOpCompleted
+					lbl := "确认多层实测厚度"
+					vt := components.ButtonPrimary
+					if done {
+						lbl = "已完成 ✓"
+						vt = components.ButtonSecondary
 					}
-					a.saveUpdatedRun(relPath, run)
+					btn := components.Button(lbl, vt).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
+					theme.ApplyTactilePress(btn)
+					btn.OnClick(func() {
+						if err := asterdoc.ConfirmRunWave6ExecutionFlag(run, op.OperationID, "台阶仪实测确认", time.Now()); err != nil {
+							a.setRunError(relPath, err.Error())
+							a.invalidateUI()
+							return
+						}
+						a.saveUpdatedRun(relPath, run)
+					})
 				})
 			}
 
@@ -217,13 +268,24 @@ func (a *app) renderWave6RunPanel(relPath string, run *asterdoc.ScientificRun, o
 			}
 			vizui.RenderQuantCanvasContent(tok.Tokens, &vizui.QuantCanvasState{ID: op.OperationID + "-run", Model: *w6.QuantCanvas, ReadOnly: true, Rev: ui.NewSignal(uint64(1))}, runHeatmapMobile())
 			if run.Status == asterdoc.RunStatusRunning {
-				components.Button("确认实测几何测量结果", components.ButtonPrimary).OnClick(func() {
-					if err := asterdoc.ConfirmRunWave6ExecutionFlag(run, op.OperationID, "已完成物理标尺校准与测距", time.Now()); err != nil {
-						a.setRunError(relPath, err.Error())
-						a.invalidateUI()
-						return
+				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
+					done := op.Status == asterdoc.RunOpCompleted
+					lbl := "确认实测几何测量结果"
+					vt := components.ButtonPrimary
+					if done {
+						lbl = "已完成 ✓"
+						vt = components.ButtonSecondary
 					}
-					a.saveUpdatedRun(relPath, run)
+					btn := components.Button(lbl, vt).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
+					theme.ApplyTactilePress(btn)
+					btn.OnClick(func() {
+						if err := asterdoc.ConfirmRunWave6ExecutionFlag(run, op.OperationID, "已完成物理标尺校准与测距", time.Now()); err != nil {
+							a.setRunError(relPath, err.Error())
+							a.invalidateUI()
+							return
+						}
+						a.saveUpdatedRun(relPath, run)
+					})
 				})
 			}
 		}

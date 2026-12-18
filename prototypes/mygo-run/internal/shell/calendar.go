@@ -12,7 +12,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/craft"
 	"github.com/LLLin000/AsterUI/icons/lucide"
+	"github.com/LLLin000/AsterUI/motion"
 
 	"asterlab-mygo-prototype/internal/schedule"
 	"asterlab-mygo-prototype/internal/theme"
@@ -334,110 +336,152 @@ func (s *Shell) calendarHomeBody(
 			// 1. Balanced 3-Column Calendar Toolbar:
 			// UI-16: Left & Right tracks share equal Grow(1) so the center "月 | 周" segmented control
 			// stays mathematically fixed in position regardless of date title width.
-			// UI-17: Week date range renders as a smaller muted subtitle next to the bold year-month title.
-			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
-				// Left track (Grow 1): Period heading + prev/today/next controls
-				ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
-					ui.Row().Style(style.Align(style.Baseline), style.Gap(float32(tok.Spacing8))).Children(func() {
-						ui.Text(cursor.Format("2006 年 01 月")).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
-						if s.CalendarMode == 1 {
-							wStart := cursor.AddDate(0, 0, -weekdayMondayIndex(cursor.Weekday()))
-							wEnd := wStart.AddDate(0, 0, 6)
-							rangeLbl := fmt.Sprintf("%s – %s", wStart.Format("01/02"), wEnd.Format("01/02"))
-							ui.Text(rangeLbl).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
-						}
-					})
+			// Below 760px pane width (e.g. 900x600 window), split into 2 calm rows so controls never crush.
+			winW := ui.Current().Size().Peek().Width
+			paneW := winW
+			if winW > 0 {
+				if s.LeftExpanded() {
+					leftW := float32(284)
+					if winW < 1100 {
+						leftW = 220
+					}
+					paneW -= leftW
+				}
+				if s.RightOpen {
+					paneW -= s.desktopRightDrawerWidth(tok, winW)
+				}
+				paneW -= 40
+			}
+			narrowToolbar := paneW > 0 && paneW < 760
 
-					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)), style.NoShrink(true)).Children(func() {
-						components.IconButton(lucide.ChevronLeft(), "上一时段", components.ButtonGhost).OnClick(func() {
-							s.calAnimDir = -1
-							s.DayPopoverOpen = false
-							if s.CalendarMode == 0 {
-								cursor = cursor.AddDate(0, -1, 0)
-							} else {
-								cursor = cursor.AddDate(0, 0, -7)
-							}
-							s.CalendarCursor = cursor.Format("2006-01-02")
-							s.Invalidate()
-						})
-						components.Button("今天", components.ButtonOutline).OnClick(func() {
-							s.calAnimDir = 0
-							s.SelectedDate = todayYMD
-							s.CalendarCursor = todayYMD
-							s.DayPopoverDate = todayYMD
-							s.DayPopoverOpen = true
-							selDateYMD = todayYMD
-							cursor = today
-							s.Invalidate()
-						})
-						components.IconButton(lucide.ChevronRight(), "下一时段", components.ButtonGhost).OnClick(func() {
-							s.calAnimDir = 1
-							s.DayPopoverOpen = false
-							if s.CalendarMode == 0 {
-								cursor = cursor.AddDate(0, 1, 0)
-							} else {
-								cursor = cursor.AddDate(0, 0, 7)
-							}
-							s.CalendarCursor = cursor.Format("2006-01-02")
-							s.Invalidate()
-						})
-					})
+			modeSig := s.intSignal("cal-mode-desktop", s.CalendarMode, nil)
+
+			renderLeftNav := func() {
+				ui.Row().Style(style.Align(style.Baseline), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Text(cursor.Format("2006 年 01 月")).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
+					if s.CalendarMode == 1 {
+						wStart := cursor.AddDate(0, 0, -weekdayMondayIndex(cursor.Weekday()))
+						wEnd := wStart.AddDate(0, 0, 6)
+						rangeLbl := fmt.Sprintf("%s – %s", wStart.Format("01/02"), wEnd.Format("01/02"))
+						ui.Text(rangeLbl).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+					}
 				})
 
-				// Center pinned track (Shrink 0): Month / Week segmented switcher
-				ui.Row().Style(style.NoShrink(true), style.Align(style.Center)).Children(func() {
-					modeSig := ui.NewSignal(s.CalendarMode)
-					ui.Effect(func() {
-						v := modeSig.Get()
-						if v != s.CalendarMode {
-							s.DayPopoverOpen = false
-							s.CalendarMode = v
-							s.Invalidate()
+				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)), style.NoShrink(true)).Children(func() {
+					components.IconButton(lucide.ChevronLeft(), "上一时段", components.ButtonGhost).OnClick(func() {
+						s.calAnimDir = -1
+						s.DayPopoverOpen = false
+						if s.CalendarMode == 0 {
+							cursor = cursor.AddDate(0, -1, 0)
+						} else {
+							cursor = cursor.AddDate(0, 0, -7)
 						}
-					})
-					components.Segmented(modeSig, "月", "周")
-				})
-
-				// Right track (Grow 1): Search + Primary CTA + More menu
-				ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.End), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					qSig := s.signalPool().String("cal-query", &s.Query)
-					components.TextBox(qSig, components.TextBoxOptions{Placeholder: "搜索实验…"}).Style(style.Width(float32(tok.Spacing48)*3)).OnChange(func() {
-						s.Query = qSig.Peek()
+						s.CalendarCursor = cursor.Format("2006-01-02")
 						s.Invalidate()
 					})
-					if s.OnCreateForDate != nil || s.OnCreate != nil {
-						components.Button("＋ 加入新实验", components.ButtonPrimary).OnClick(func() {
-							s.triggerCreateForDate(selDateYMD)
-							s.Invalidate()
-						})
-					}
-					if s.OnOpenTemplatePicker != nil || s.OnImport != nil || s.OnCreateReagentForDate != nil || s.OnCreateAnimalForDate != nil {
-						moreBtn := components.IconButton(lucide.Ellipsis(), "更多创建方式", components.ButtonGhost)
-						s.shellMenuButton(moreBtn, func(m *shellMenu) {
-							if s.OnOpenTemplatePicker != nil {
-								m.Item("从模板创建实验…").OnClick(func() {
-									s.OnOpenTemplatePicker(selDateYMD)
-								})
-							}
-							if s.OnCreateReagentForDate != nil {
-								m.Item("登记试剂购入…").OnClick(func() {
-									s.OnCreateReagentForDate(selDateYMD)
-								})
-							}
-							if s.OnCreateAnimalForDate != nil {
-								m.Item("登记动物入栏 / 收样…").OnClick(func() {
-									s.OnCreateAnimalForDate(selDateYMD)
-								})
-							}
-							if s.OnImport != nil {
-								m.Item("导入 .asterml 文件…").OnClick(func() {
-									s.OnImport()
-								})
-							}
-						})
+					components.Button("今天", components.ButtonOutline).OnClick(func() {
+						s.calAnimDir = 0
+						s.SelectedDate = todayYMD
+						s.CalendarCursor = todayYMD
+						s.DayPopoverOpen = false
+						selDateYMD = todayYMD
+						cursor = today
+						s.Invalidate()
+					})
+					components.IconButton(lucide.ChevronRight(), "下一时段", components.ButtonGhost).OnClick(func() {
+						s.calAnimDir = 1
+						s.DayPopoverOpen = false
+						if s.CalendarMode == 0 {
+							cursor = cursor.AddDate(0, 1, 0)
+						} else {
+							cursor = cursor.AddDate(0, 0, 7)
+						}
+						s.CalendarCursor = cursor.Format("2006-01-02")
+						s.Invalidate()
+					})
+				})
+			}
+
+			renderModeSwitch := func() {
+				shellSharedPill(tok, modeSig, []craft.SharedPillOption[int]{
+					{Value: 0, Label: "月"},
+					{Value: 1, Label: "周"},
+				}, craft.SharedPillOptions{
+					MatchKey: "cal-mode-desktop-pill",
+					Compact:  true,
+					Label:    "日历视图",
+				}, func(v int) {
+					if v != s.CalendarMode {
+						s.DayPopoverOpen = false
+						s.CalendarMode = v
+						s.Invalidate()
 					}
 				})
-			})
+			}
+
+			renderRightActions := func(searchGrow bool) {
+				qSig := s.signalPool().String("cal-query", &s.Query)
+				tb := components.TextBox(qSig, components.TextBoxOptions{Placeholder: "搜索实验…"}).OnChange(func() {
+					s.Query = qSig.Peek()
+					s.Invalidate()
+				})
+				if searchGrow {
+					tb.Style(style.Grow(1), style.MinWidth(0))
+				} else {
+					tb.Style(style.Width(float32(tok.Spacing48)*3))
+				}
+				if s.OnCreateForDate != nil || s.OnCreate != nil {
+					components.Button("+ 新建实验", components.ButtonPrimary).OnClick(func() {
+						s.triggerCreateForDate(selDateYMD)
+						s.Invalidate()
+					})
+				}
+				if s.OnOpenTemplatePicker != nil || s.OnImport != nil || s.OnCreateReagentForDate != nil || s.OnCreateAnimalForDate != nil {
+					moreBtn := components.IconButton(lucide.Ellipsis(), "更多创建方式", components.ButtonGhost)
+					s.shellMenuButton(moreBtn, func(m *shellMenu) {
+						if s.OnOpenTemplatePicker != nil {
+							m.Item("从模板创建实验…").OnClick(func() {
+								s.OnOpenTemplatePicker(selDateYMD)
+							})
+						}
+						if s.OnCreateReagentForDate != nil {
+							m.Item("登记试剂购入…").OnClick(func() {
+								s.OnCreateReagentForDate(selDateYMD)
+							})
+						}
+						if s.OnCreateAnimalForDate != nil {
+							m.Item("登记动物入栏 / 收样…").OnClick(func() {
+								s.OnCreateAnimalForDate(selDateYMD)
+							})
+						}
+						if s.OnImport != nil {
+							m.Item("导入实验文件…").OnClick(func() {
+								s.OnImport()
+							})
+						}
+					})
+				}
+			}
+
+			if narrowToolbar {
+				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(float32(tok.Spacing8))).Children(func() {
+						ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(renderLeftNav)
+						renderModeSwitch()
+					})
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+						renderRightActions(true)
+					})
+				})
+			} else {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
+					ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(renderLeftNav)
+					ui.Row().Style(style.NoShrink(true), style.Align(style.Center)).Children(renderModeSwitch)
+					ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.End), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+						renderRightActions(false)
+					})
+				})
+			}
 		}
 
 		// 3-Domain Schedule Layer Bar: Experiment × Reagent × Vivarium
@@ -452,13 +496,13 @@ func (s *Shell) calendarHomeBody(
 		}
 		if len(s.CalendarEvents) > 0 || len(allExps) > 0 {
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Text("日历图层：").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.SingleLine(true))
+				ui.Text("图层：").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted), style.SingleLine(true))
 				allOn := s.CalendarDomainFilter.ShowExperiment && s.CalendarDomainFilter.ShowReagent && s.CalendarDomainFilter.ShowVivarium
 				allVar := components.ButtonGhost
 				if allOn {
 					allVar = components.ButtonSecondary
 				}
-				components.Button("全部三域", allVar).OnClick(func() {
+				components.Button("全部", allVar).OnClick(func() {
 					s.CalendarDomainFilter = schedule.DefaultFilter()
 					s.Invalidate()
 				})
@@ -474,7 +518,7 @@ func (s *Shell) calendarHomeBody(
 				if s.CalendarDomainFilter.ShowReagent {
 					rgVar = components.ButtonSecondary
 				}
-				components.Button(fmt.Sprintf("试剂效期与采购 (%d)", reagentEvCnt), rgVar).Style(style.FontFeatures("tnum")).OnClick(func() {
+				components.Button(fmt.Sprintf("试剂 (%d)", reagentEvCnt), rgVar).Style(style.FontFeatures("tnum")).OnClick(func() {
 					s.CalendarDomainFilter.ShowReagent = !s.CalendarDomainFilter.ShowReagent
 					s.Invalidate()
 				})
@@ -482,7 +526,7 @@ func (s *Shell) calendarHomeBody(
 				if s.CalendarDomainFilter.ShowVivarium {
 					anVar = components.ButtonSecondary
 				}
-				components.Button(fmt.Sprintf("动物入栏与收样 (%d)", animalEvCnt), anVar).Style(style.FontFeatures("tnum")).OnClick(func() {
+				components.Button(fmt.Sprintf("动物房 (%d)", animalEvCnt), anVar).Style(style.FontFeatures("tnum")).OnClick(func() {
 					s.CalendarDomainFilter.ShowVivarium = !s.CalendarDomainFilter.ShowVivarium
 					s.Invalidate()
 				})
@@ -550,19 +594,24 @@ func (s *Shell) renderMobileCalendarToolbar(tok theme.Tokens, cursor *time.Time,
 		})
 
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			modeSig := ui.NewSignal(s.CalendarMode)
-			ui.Effect(func() {
-				v := modeSig.Get()
+			modeSig := s.intSignal("cal-mode-mobile", s.CalendarMode, nil)
+			shellSharedPill(tok, modeSig, []craft.SharedPillOption[int]{
+				{Value: 0, Label: "月"},
+				{Value: 1, Label: "日程"},
+			}, craft.SharedPillOptions{
+				MatchKey: "cal-mode-mobile-pill",
+				Compact:  true,
+				Label:    "日历视图",
+			}, func(v int) {
 				if v != s.CalendarMode {
 					s.DayPopoverOpen = false
 					s.CalendarMode = v
 					s.Invalidate()
 				}
 			})
-			components.Segmented(modeSig, "月", "日程")
 			ui.Spacer()
 			if s.OnCreateForDate != nil || s.OnCreate != nil {
-				components.Button("＋ 新建", components.ButtonPrimary).OnClick(func() {
+				components.Button("+ 新建", components.ButtonPrimary).OnClick(func() {
 					s.triggerCreateForDate(*selDateYMD)
 					s.Invalidate()
 				})
@@ -586,7 +635,7 @@ func (s *Shell) renderMobileCalendarToolbar(tok theme.Tokens, cursor *time.Time,
 						})
 					}
 					if s.OnImport != nil {
-						m.Item("导入 .asterml 文件…").OnClick(func() {
+						m.Item("导入实验文件…").OnClick(func() {
 							s.OnImport()
 						})
 					}
@@ -637,7 +686,11 @@ func (s *Shell) renderMobileAgendaView(
 
 	// 1. Swipeable Horizontal 7-Day Date Strip (Page 0 = prev week, Page 1 = current week, Page 2 = next week)
 	stripH := float32(tok.Spacing48) + float32(tok.Spacing16)
-	ui.Box().Key("mb-cal-strip-wrap").Style(style.Width(style.Fill), style.Height(stripH), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Overflow(style.Clip)).Children(func() {
+	stripBox := ui.Box().Key("mb-cal-strip-wrap").Style(style.Width(style.Fill), style.Height(stripH), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.Overflow(style.Clip))
+	if tok.Dark {
+		theme.ApplyTopLitBorder(stripBox, tok, 1)
+	}
+	stripBox.Children(func() {
 		mobile.PageView(extra.calStripPage, 3, func(pageIdx int) {
 			weekShift := (pageIdx - 1) * 7
 			anchor := cursor.AddDate(0, 0, weekShift)
@@ -655,10 +708,14 @@ func (s *Shell) renderMobileAgendaView(
 					borderCol := style.Transparent
 					numCol := tok.Text
 					wdCol := tok.TextMuted
+					todayOnFg := tok.AccentText
+					if tok.Dark {
+						todayOnFg = tok.Text
+					}
 					if isToday && isSel {
-						bg = tok.Accent
-						numCol = tok.AccentText
-						wdCol = tok.AccentText.Alpha(0.85)
+						bg = tok.Danger
+						numCol = todayOnFg
+						wdCol = todayOnFg.Alpha(0.88)
 					} else if isSel {
 						bg = tok.AccentSoftBg
 						borderW = 1
@@ -666,9 +723,8 @@ func (s *Shell) renderMobileAgendaView(
 						numCol = tok.Accent
 						wdCol = tok.Accent
 					} else if isToday {
-						borderW = 1
-						borderCol = tok.Accent
-						numCol = tok.Accent
+						numCol = tok.Danger
+						wdCol = tok.Danger
 					}
 
 					cell := ui.ButtonBase().Key("mb-strip-day-"+ymd).Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.Radius(float32(tok.ControlRadius)), style.Background(bg), style.BorderWidth(borderW), style.BorderColor(borderCol), style.Align(style.Center), style.Justify(style.Center)).Label("日期 " + ymd)
@@ -681,7 +737,7 @@ func (s *Shell) renderMobileAgendaView(
 							if hasItems {
 								dotCol = tok.Accent
 								if isToday && isSel {
-									dotCol = tok.AccentText
+									dotCol = todayOnFg
 								}
 							}
 							ui.Box().Style(style.Width(float32(tok.Spacing4)), style.Height(float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(dotCol))
@@ -712,19 +768,24 @@ func (s *Shell) renderMobileAgendaView(
 	}
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 		ui.Text(rangeText).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
-		agSig := ui.NewSignal(agendaTab)
-		ui.Effect(func() {
-			v := agSig.Get()
+		agSig := s.intSignal("cal-agenda-span", agendaTab, nil)
+		shellSharedPill(tok, agSig, []craft.SharedPillOption[int]{
+			{Value: 0, Label: "3日"},
+			{Value: 1, Label: "单日"},
+		}, craft.SharedPillOptions{
+			MatchKey: "cal-agenda-span-pill",
+			Compact:  true,
+			Label:    "日程跨度",
+		}, func(v int) {
 			if (v == 0) != extra.calAgenda3Day {
 				extra.calAgenda3Day = (v == 0)
 				mygo.Haptics.Selection()
 				s.Invalidate()
 			}
 		})
-		components.Segmented(agSig, "3日", "单日")
 	})
 
-	// 3. 3-Day / Day Agenda Flow Cards
+	// 3. 3-Day / Day Agenda Flow Cards (1 Surface group per day with HairlineDividers, zero box-in-box)
 	ui.Column().Key("mb-agenda-cards").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing12))).Children(func() {
 		for i := 0; i < spanDays; i++ {
 			day := selDate.AddDate(0, 0, i)
@@ -737,16 +798,22 @@ func (s *Shell) renderMobileAgendaView(
 			dayEvs := evByDate[ymd]
 			totalCnt := len(dayExps) + len(dayEvs)
 
-			cardBorder := tok.Border
-			if isToday {
-				cardBorder = tok.Accent.Alpha(0.55)
+			dayCard := ui.Column().Key("mb-ag-day-"+ymd).Style(
+				style.Width(style.Fill),
+				style.Radius(float32(tok.PanelRadius)),
+				style.Background(tok.Surface),
+				style.Shadow(style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient}),
+				style.Overflow(style.Clip),
+			)
+			if tok.Dark {
+				theme.ApplyTopLitBorder(dayCard, tok, 1)
 			}
-			ui.Column().Key("mb-ag-day-"+ymd).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(cardBorder), style.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			dayCard.Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16), float32(tok.Spacing8), float32(tok.Spacing16)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					dayLbl := fmt.Sprintf("%d月%d日 · 周%s", day.Month(), day.Day(), weekdayCNShort(day.Weekday()))
-					ui.Text(dayLbl).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+					ui.Text(dayLbl).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.FontFeatures("tnum"))
 					if isToday {
-						kit.Badge("今天", components.BadgeAccent)
+						kit.Badge("今天", components.BadgeDanger)
 					}
 					if totalCnt > 0 {
 						kit.Badge(fmt.Sprintf("%d 项", totalCnt), components.BadgeNeutral)
@@ -760,15 +827,31 @@ func (s *Shell) renderMobileAgendaView(
 				})
 
 				if totalCnt == 0 {
-					ui.Text("暂无排期事项").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					ui.Text("暂无排期事项").Style(style.Padding(0, float32(tok.Spacing16), float32(tok.Spacing12), float32(tok.Spacing16)), style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 					return
 				}
 
-				for _, exp := range dayExps {
+				for idx, exp := range dayExps {
+					if idx > 0 {
+						ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, 0, float32(tok.Spacing16))).Children(func() {
+							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+						})
+					} else {
+						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+					}
 					s.renderMobileAgendaExperimentCard(tok, exp)
 				}
-				for _, dev := range dayEvs {
-					s.renderAgendaDomainEventRow(tok, dev)
+				for idx, dev := range dayEvs {
+					if len(dayExps) > 0 || idx > 0 {
+						ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, 0, float32(tok.Spacing16))).Children(func() {
+							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+						})
+					} else {
+						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+					}
+					ui.Box().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8))).Children(func() {
+						s.renderAgendaDomainEventRow(tok, dev)
+					})
 				}
 			})
 		}
@@ -791,8 +874,16 @@ func (s *Shell) renderMobileAgendaExperimentCard(tok theme.Tokens, exp Experimen
 	if rowH < 48 {
 		rowH = 48
 	}
-	row := ui.ButtonBase().Key("mb-ag-card-"+exp.ID).Style(style.Width(style.Fill), style.MinHeight(rowH), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Justify(style.Start)).Label(exp.Title)
-	theme.ApplyTactilePress(row)
+	row := ui.ButtonBase().Key("mb-ag-card-"+exp.ID).Style(
+		motion.TactileRowPress(),
+		style.Width(style.Fill),
+		style.MinHeight(rowH),
+		style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)),
+		style.Background(tok.Surface),
+		style.Hover(style.Background(tok.GhostHover)),
+		style.Pressed(style.Background(tok.GhostActive)),
+		style.Justify(style.Start),
+	).Label(exp.Title)
 	row.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Box().Style(style.Width(float32(tok.Spacing4)*0.75), style.Height(float32(tok.Spacing24)), style.Radius(float32(tok.ControlRadius)), style.Background(accentCol), style.NoShrink(true))
@@ -1182,8 +1273,12 @@ func (s *Shell) renderAppleDayNumberBadge(tok theme.Tokens, dayNum int, isToday,
 	badgeSize := float32(tok.Spacing24)
 	circleRad := badgeSize * 0.5
 	if isToday {
-		ui.Box().Key("today-pill").Style(style.Width(badgeSize), style.Height(badgeSize), style.Radius(circleRad), style.Background(tok.Accent), style.Align(style.Center), style.Justify(style.Center), ui.Animate(&ui.Transition{Animation: theme.MotionSnappy, Position: true, Size: true, Colors: true, Shadow: true})).Children(func() {
-			ui.Text(numStr).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.AccentText), style.FontFeatures("tnum"))
+		todayFg := tok.AccentText
+		if tok.Dark {
+			todayFg = tok.Text
+		}
+		ui.Box().Key("today-pill").Style(style.Width(badgeSize), style.Height(badgeSize), style.Radius(circleRad), style.Background(tok.Danger), style.Align(style.Center), style.Justify(style.Center), ui.Animate(&ui.Transition{Animation: theme.MotionSnappy, Position: true, Size: true, Colors: true, Shadow: true})).Children(func() {
+			ui.Text(numStr).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(todayFg), style.FontFeatures("tnum"))
 		})
 		return
 	}
@@ -1275,7 +1370,7 @@ func domainEventColors(tok theme.Tokens, ev schedule.Event) (bg, bar, fg style.C
 		if ev.Domain == schedule.DomainReagent {
 			return tok.InfoBg, tok.Accent, tok.InfoText
 		}
-		return tok.AccentSoftBg, tok.Accent, tok.AccentText
+		return tok.AccentSoftBg, tok.Accent, tok.Text
 	}
 }
 
@@ -2169,12 +2264,108 @@ func (s *Shell) renderRescheduleDialog(tok theme.Tokens) {
 	openSig := s.signalPool().Bool("cal-resched-open", &s.rescheduleOpen)
 	dateSig := s.signalPool().String("cal-resched-date", &s.rescheduleDate)
 	timeSig := s.signalPool().String("cal-resched-time", &s.rescheduleTime)
+	nudge := s.nudgeAnim("cal-reschedule")
+	baseToday := s.resolvedToday()
+	daysUntilMonday := (8 - int(baseToday.Weekday())) % 7
+	if daysUntilMonday == 0 {
+		daysUntilMonday = 7
+	}
+	quickDates := []struct {
+		label string
+		ymd   string
+	}{
+		{"今天", baseToday.Format("2006-01-02")},
+		{"明天", baseToday.AddDate(0, 0, 1).Format("2006-01-02")},
+		{"后天", baseToday.AddDate(0, 0, 2).Format("2006-01-02")},
+		{"下周一", baseToday.AddDate(0, 0, daysUntilMonday).Format("2006-01-02")},
+	}
+	applyReschedule := func() {
+		d := strings.TrimSpace(dateSig.Peek())
+		if _, err := time.Parse("2006-01-02", d); err != nil {
+			theme.TriggerNudge(nudge)
+			mygo.Haptics.Error()
+			return
+		}
+		if s.OnRescheduleExperiment != nil {
+			s.OnRescheduleExperiment(s.rescheduleRelPath, d, strings.TrimSpace(timeSig.Peek()))
+		}
+		s.rescheduleOpen = false
+		openSig.Set(false)
+		s.Invalidate()
+	}
+
+	if s.IsMobileLayout() {
+		craft.MobileSheet(tok.Tokens, openSig, craft.MobileSheetOptions{
+			Label:             "调整实验计划时间",
+			MaxHeightFraction: 0.72,
+			Background:        tok.Canvas,
+		}, func() {
+			c := ui.Current()
+			bottomSafe := c.SafeArea().Peek().Bottom
+			ui.Column().Style(
+				style.Width(style.Fill),
+				style.Padding(float32(tok.Spacing8), float32(tok.Spacing16), float32(tok.Spacing16)+bottomSafe, float32(tok.Spacing16)),
+				style.Gap(float32(tok.Spacing12)),
+				theme.NudgePose(nudge),
+			).Children(func() {
+				ui.Text("调整计划时间 · "+s.rescheduleTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
+					for _, qd := range quickDates {
+						qd := qd
+						variant := components.ButtonSecondary
+						if strings.TrimSpace(dateSig.Get()) == qd.ymd {
+							variant = components.ButtonPrimary
+						}
+						components.Button(qd.label, variant).OnClick(func() {
+							s.rescheduleDate = qd.ymd
+							dateSig.Set(qd.ymd)
+							s.Invalidate()
+						})
+					}
+				})
+				formCard := ui.Column().Style(
+					style.Width(style.Fill),
+					style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)),
+					style.Radius(float32(tok.PanelRadius)),
+					style.Background(tok.Surface),
+					style.Gap(float32(tok.Spacing8)),
+				)
+				if tok.Dark {
+					theme.ApplyTopLitBorder(formCard, tok, 1)
+				}
+				formCard.Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Text("计划日期").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						components.TextBox(dateSig, components.TextBoxOptions{Placeholder: "YYYY-MM-DD"}).Style(style.Width(style.Fill))
+					})
+					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Text("开始时间").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						components.TextBox(timeSig, components.TextBoxOptions{Placeholder: "09:00"}).Style(style.Width(style.Fill))
+					})
+				})
+				ui.Dynamic(func() {
+					d := dateSig.Get()
+					tm := timeSig.Get()
+					if s.OnPreviewReschedule != nil {
+						preview := s.OnPreviewReschedule(s.rescheduleRelPath, d, tm)
+						if preview != "" {
+							kit.InlineBanner(tok, lucide.Info(), kit.BannerInfo, preview, "", nil)
+						}
+					}
+				})
+				components.Button("应用计划时间", components.ButtonPrimary).Style(style.Width(style.Fill)).OnClick(applyReschedule)
+			})
+		})
+		return
+	}
+
 	ui.Box().Key("cal-resched-dlg").Children(func() {
 		components.Dialog(openSig, func(panel ui.Element) {
 			panel.Label("调整实验计划时间").Style(
 				style.Width(float32(tok.Spacing48)*9),
 				style.Padding(float32(tok.Spacing16)),
 				style.Gap(float32(tok.Spacing12)),
+				theme.NudgePose(nudge),
 			)
 			kit.ApplyElevation(panel, tok, kit.ElevationModal)
 			panel.Children(func() {
@@ -2207,14 +2398,7 @@ func (s *Shell) renderRescheduleDialog(tok theme.Tokens) {
 						openSig.Set(false)
 						s.Invalidate()
 					})
-					components.Button("应用计划时间", components.ButtonPrimary).OnClick(func() {
-						if s.OnRescheduleExperiment != nil {
-							s.OnRescheduleExperiment(s.rescheduleRelPath, dateSig.Peek(), timeSig.Peek())
-						}
-						s.rescheduleOpen = false
-						openSig.Set(false)
-						s.Invalidate()
-					})
+					components.Button("应用计划时间", components.ButtonPrimary).OnClick(applyReschedule)
 				})
 			})
 		})

@@ -222,7 +222,7 @@ func TestMobileDrawerControlsAndVaultManagerGate(t *testing.T) {
 		t.Fatalf("expected VaultLauncherOpen=true and drawer closed, got VaultLauncherOpen=%v MobileDrawer=%q",
 			s.VaultLauncherOpen, s.MobileDrawer)
 	}
-	if !tt.HasText("选择你的实验库目录") {
+	if !tt.HasText("选择实验库") {
 		t.Fatalf("expected mobile Vault Launcher page to render, got %v", tt.Texts())
 	}
 }
@@ -232,6 +232,7 @@ func TestMobileModeToggleAndNoDesktopMenuGate(t *testing.T) {
 		TodayDate:          "2026-11-26",
 		ForceMobilePreview: true,
 		ThemeSource:        "dark",
+		Content:            func() {},
 	}
 	s.OpenFileInPane(defaultPaneID, "proj/exp.asterml", "CCK-8", ModeLab, false)
 

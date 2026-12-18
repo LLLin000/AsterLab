@@ -431,7 +431,7 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 				if editingCap {
 					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 						capPh := "添加图注…"
-						if !cardHoverSig.Peek() && v.FocusedTableCell != capFocusKey && strings.TrimSpace(*capBuf) == "" {
+						if !cardHoverSig.Get() && v.FocusedTableCell != capFocusKey && strings.TrimSpace(*capBuf) == "" {
 							capPh = ""
 						}
 						ti := BorderlessTextInput(tok, capBuf, float32(tok.TextMeta), false, capPh)
@@ -899,16 +899,18 @@ func renderMobileSVGEditorPage(tok theme.Tokens, key any, open *bool, svgBuf *st
 		})
 		ui.Column().Key(key).Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas)).Modal().Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe), style.MinHeight(t.Space(12)+topSafe), style.Align(style.Center), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
-				components.Button("取消", components.ButtonGhost).Key("mb-svg-cancel").Style(style.NoShrink(true)).OnClick(func() {
+				cancelBtn := components.Button("取消", components.ButtonGhost).Key("mb-svg-cancel").Style(style.NoShrink(true)).OnClick(func() {
 					*open = false
 				})
-				ui.Text("编辑 SVG 矢量源码").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-				components.Button("应用 SVG", components.ButtonPrimary).Key("mb-svg-apply").Style(style.NoShrink(true)).OnClick(func() {
+				theme.ApplyTactilePress(cancelBtn)
+				ui.Text("编辑 SVG").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.TextAlign(style.Center), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+				applyBtn := components.Button("应用", components.ButtonGhost).Key("mb-svg-apply").Style(style.NoShrink(true), style.TextColor(tok.InfoText), style.FontWeight(style.Semibold)).OnClick(func() {
 					if onApply != nil {
 						onApply(strings.TrimSpace(*svgBuf))
 					}
 					*open = false
 				})
+				theme.ApplyTactilePress(applyBtn)
 			})
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 			ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(t.Space(4), t.Space(4)+rightSafe, t.Space(6)+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(2))).Children(func() {
@@ -1055,21 +1057,20 @@ func (v *View) drawFigureCanvasInteractive(moduleID, src, svgRaw string, annotat
 					style.Justify(style.Center),
 					style.Padding(float32(tok.Spacing12)),
 					style.Radius(frameRad),
-					style.Background(tok.Elevated),
-					style.BorderWidth(1),
-					style.BorderColor(tok.BorderSubtle),
+					style.Background(tok.RecessedWell),
+					style.BorderWidth(0),
 					style.Overflow(style.Clip),
-					style.Hover(style.BorderWidth(1), style.BorderColor(tok.Border)),
+					style.Hover(style.Background(tok.Elevated)),
+					ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 				).
 				Label("预览大图")
-			applyDarkSpecularRim(svgFrame, tok, frameRad)
+			theme.ApplyTactilePress(svgFrame)
 			svgFrame.Children(buildSVGContent)
 			svgFrame.OnClick(func() {
 				onTap()
 			})
 		} else {
-			svgFrame := ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center), style.Padding(float32(tok.Spacing12)), style.Radius(frameRad), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Overflow(style.Clip))
-			applyDarkSpecularRim(svgFrame, tok, frameRad)
+			svgFrame := ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center), style.Padding(float32(tok.Spacing12)), style.Radius(frameRad), style.Background(tok.RecessedWell), style.BorderWidth(0), style.Overflow(style.Clip))
 			svgFrame.Children(buildSVGContent)
 		}
 		return
@@ -1111,11 +1112,11 @@ func (v *View) drawFigureCanvasInteractive(moduleID, src, svgRaw string, annotat
 					style.Justify(style.Center),
 					style.Padding(float32(tok.Spacing12)),
 					style.Radius(frameRad),
-					style.Background(tok.Elevated),
-					style.BorderWidth(1),
-					style.BorderColor(tok.BorderSubtle),
+					style.Background(tok.RecessedWell),
+					style.BorderWidth(0),
 					style.Overflow(style.Clip),
-					style.Hover(style.BorderWidth(1), style.BorderColor(tok.Border)),
+					style.Hover(style.Background(tok.Elevated)),
+					ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 				).
 				Label("预览大图").
 				OnHover(func(in bool) { hovSig.Set(in) }).
@@ -1126,7 +1127,7 @@ func (v *View) drawFigureCanvasInteractive(moduleID, src, svgRaw string, annotat
 						prsSig.Set(false)
 					}
 				})
-			applyDarkSpecularRim(imgBtn, tok, frameRad)
+			theme.ApplyTactilePress(imgBtn)
 			imgBtn.Children(func() {
 				renderImg(hovSig, prsSig)
 			})
@@ -1137,9 +1138,8 @@ func (v *View) drawFigureCanvasInteractive(moduleID, src, svgRaw string, annotat
 			hovSig := ui.NewSignal(false)
 			prsSig := ui.NewSignal(false)
 			imgRow := ui.Row().Key("fig-img-row:"+moduleID).
-				Style(style.Width(style.Fill), style.Justify(style.Center), style.Padding(float32(tok.Spacing12)), style.Radius(frameRad), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Overflow(style.Clip)).
+				Style(style.Width(style.Fill), style.Justify(style.Center), style.Padding(float32(tok.Spacing12)), style.Radius(frameRad), style.Background(tok.RecessedWell), style.BorderWidth(0), style.Overflow(style.Clip)).
 				OnHover(func(in bool) { hovSig.Set(in) })
-			applyDarkSpecularRim(imgRow, tok, frameRad)
 			imgRow.Children(func() {
 				renderImg(hovSig, prsSig)
 			})

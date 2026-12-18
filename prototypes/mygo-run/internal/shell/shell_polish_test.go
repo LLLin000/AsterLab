@@ -153,6 +153,7 @@ func TestShellPolishSheetBackdropAndDrawerDrag(t *testing.T) {
 func TestShellPolishMenuButtonDesktopAndMobile(t *testing.T) {
 	// Mobile: clicking 文档与更多操作 opens bottom sheet (with 取消 button).
 	sMob := makeSampleV9Shell(true)
+	sMob.Content = func() {}
 	ttMob := ui.NewTesterWith(func() {
 		sMob.RenderSplitView()
 	}, 402, 874, ui.TesterOptions{Dark: true})
@@ -287,6 +288,54 @@ func TestShellPolishScreenshots(t *testing.T) {
 		advanceMobileFrames(tt, 240*time.Millisecond)
 		exportPolishShot(t, shotDir, "desktop_vault_launcher_light_1280x820.png", tt.Image())
 	}
+
+	// 6. Desktop Light Welcome, Settings, Calendar & Global Search (1280x820)
+	{
+		s := makeSampleV9Shell(false)
+		s.ForceMobilePreview = false
+		s.WelcomeOpen = true
+		tt := ui.NewTesterWith(func() {
+			s.RenderSplitView()
+		}, 1280, 820, ui.TesterOptions{Dark: false})
+		tt.Frame()
+		advanceMobileFrames(tt, 240*time.Millisecond)
+		exportPolishShot(t, shotDir, "desktop_welcome_light_1280x820.png", tt.Image())
+	}
+	{
+		s := makeSampleV9Shell(false)
+		s.ForceMobilePreview = false
+		s.VaultSettingsOpen = true
+		s.SettingsView.Category = "sync"
+		tt := ui.NewTesterWith(func() {
+			s.RenderSplitView()
+		}, 1280, 820, ui.TesterOptions{Dark: false})
+		tt.Frame()
+		advanceMobileFrames(tt, 240*time.Millisecond)
+		exportPolishShot(t, shotDir, "desktop_settings_light_1280x820.png", tt.Image())
+	}
+	{
+		s := makeSampleV9Shell(false)
+		s.ForceMobilePreview = false
+		s.OpenCalendarTab()
+		tt := ui.NewTesterWith(func() {
+			s.RenderSplitView()
+		}, 1280, 820, ui.TesterOptions{Dark: false})
+		tt.Frame()
+		advanceMobileFrames(tt, 240*time.Millisecond)
+		exportPolishShot(t, shotDir, "desktop_calendar_light_1280x820.png", tt.Image())
+	}
+	{
+		s := makeSampleV9Shell(false)
+		s.ForceMobilePreview = false
+		s.GlobalSearchOpen = true
+		s.GlobalSearchQuery = "HUVEC"
+		tt := ui.NewTesterWith(func() {
+			s.RenderSplitView()
+		}, 1280, 820, ui.TesterOptions{Dark: false})
+		tt.Frame()
+		advanceMobileFrames(tt, 240*time.Millisecond)
+		exportPolishShot(t, shotDir, "desktop_search_light_1280x820.png", tt.Image())
+	}
 }
 
 func TestShellRolloutCraftPrimitives(t *testing.T) {
@@ -370,7 +419,7 @@ func TestShellRolloutCraftPrimitives(t *testing.T) {
 	s.Invalidate()
 	tt.Frame()
 	advanceMobileFrames(tt, 140*time.Millisecond)
-	if !tt.HasText("输入关键词跨 Vault 全文检索") || !tt.HasText("Shift") {
+	if !tt.HasText("搜索全部实验") || !tt.HasText("Shift") {
 		t.Fatalf("expected GlobalSearch idle EmptyStateCard with shortcut keycaps, got %v", tt.Texts())
 	}
 	s.GlobalSearchQuery = "no-such-rollout-hit"

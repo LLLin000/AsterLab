@@ -650,7 +650,7 @@ func (a *app) localDeletePantry(input runs.PantryDelete) error {
 		return fmt.Errorf("未找到试剂条目：%s", input.ID)
 	}
 	if input.ExpectedRevision != nil && store.Items[idx].Revision != *input.ExpectedRevision {
-		return fmt.Errorf("CONFLICT: 试剂条目已被修改，请刷新后重试")
+		return fmt.Errorf("试剂条目已被其他操作更新，请刷新后重试")
 	}
 	store.Items = append(store.Items[:idx], store.Items[idx+1:]...)
 	delete(store.Meta, input.ID)

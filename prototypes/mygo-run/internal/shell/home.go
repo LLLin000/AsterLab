@@ -392,7 +392,7 @@ func (s *Shell) homeView() {
 	} else if isMobile {
 		padTop = s.MobileTopReserve() + float32(tok.Spacing8)
 		padH = float32(tok.Spacing12)
-		padB = max(float32(112), s.MobileBottomReserve()+float32(tok.Spacing48))
+		padB = max(float32(136), s.MobileBottomReserve()+float32(tok.Spacing48)+float32(tok.Spacing24))
 	}
 
 	scroll.Children(func() {
@@ -630,11 +630,12 @@ func (s *Shell) renderHomeResumeStrip(tok theme.Tokens, cand homeResumeCandidate
 	if tok.Dark {
 		btnBg = tok.Elevated
 	}
+	isMobile := s.IsMobileLayout()
 	card := ui.Row().Key("home-resume-row").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Align(style.Center), style.Gap(float32(tok.Spacing12)), style.Overflow(style.Clip))
 	kit.ApplyElevation(card, tok, kit.ElevationCard)
 	card.Children(func() {
 		ui.Box().
-			Style(style.Width(float32(tok.Spacing4)*0.75), style.Height(float32(tok.Spacing32)), style.Radius(float32(tok.PillRadius)), style.Background(tok.InfoText), style.NoShrink(true))
+			Style(style.Width(float32(tok.Spacing4)), style.Height(float32(tok.Spacing32)), style.Radius(float32(tok.PillRadius)), style.Background(tok.InfoText), style.NoShrink(true))
 		ui.Box().Style(
 			style.Width(wellSz), style.Height(wellSz),
 			style.Radius(float32(tok.PillRadius)),
@@ -644,13 +645,21 @@ func (s *Shell) renderHomeResumeStrip(tok theme.Tokens, cand homeResumeCandidate
 			ui.Icon(lucide.Play()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.InfoText))
 		})
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			if isMobile {
 				kit.Badge(cand.Badge, badgeTone)
-				titleEl := ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+				titleEl := ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Width(style.Fill), style.MinWidth(0))
 				if displayTitle != cand.Title {
 					components.Tooltip(titleEl, cand.Title)
 				}
-			})
+			} else {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+					kit.Badge(cand.Badge, badgeTone)
+					titleEl := ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+					if displayTitle != cand.Title {
+						components.Tooltip(titleEl, cand.Title)
+					}
+				})
+			}
 			if sub != "" {
 				ui.Text(sub).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
 			}

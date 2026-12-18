@@ -130,6 +130,7 @@ func (v *View) RenderFloatingToolbar(locked bool) {
 		toolBtn := func(key string, icon *ui.SVG, tip string, accent bool, onClick func()) {
 			btn := compactIconButton(icon, tip, components.ButtonGhost).Key("ftb-" + key)
 			btn.KeepFocus()
+			btn.Style(ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}))
 			theme.ApplyTactilePress(btn)
 			if locked {
 				btn.Disabled(true).Style(ui.LiveOpacity(0.45))
@@ -137,7 +138,12 @@ func (v *View) RenderFloatingToolbar(locked bool) {
 				return
 			}
 			if accent {
-				btn.Style(s.TextColor(tok.Accent))
+				btn.Style(
+					s.Background(tok.InfoBg),
+					s.TextColor(tok.InfoText),
+					s.Radius(float32(tok.PillRadius)),
+					s.Hover(s.Background(tok.InfoText.Alpha(0.16))),
+				)
 			}
 			components.Tooltip(btn, tip)
 			if onClick != nil {

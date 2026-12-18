@@ -2596,45 +2596,54 @@ func (v *View) plate(p *Plate) {
 					v.plateSelections[p.ID] = next
 				}, false, 1, nil)
 			} else if v.Doc != nil && len(v.Doc.GroupList()) > 0 && v.pendingPlateDiff[p.ID] == nil {
-				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					promptTxt := "框选孔位后分配分组，或直接复用当前实验分组："
-					btnLbl := "复用实验分组排布"
-					if len(p.PinnedWells) > 0 {
-						promptTxt = fmt.Sprintf("已锁定 %d 个孔位；自动排布仅填充剩余空闲孔位：", len(p.PinnedWells))
-					} else if len(p.WellGroups()) > 0 {
-						promptTxt = fmt.Sprintf("当前已排 %d 孔；可再次复用实验分组并预览差异：", len(p.WellGroups()))
-						btnLbl = "再次复用分组排布"
+				promptTxt := "框选孔位后分配分组，或直接复用当前实验分组："
+				btnLbl := "复用实验分组排布"
+				if len(p.PinnedWells) > 0 {
+					promptTxt = fmt.Sprintf("已锁定 %d 个孔位；自动排布仅填充剩余空闲孔位：", len(p.PinnedWells))
+				} else if len(p.WellGroups()) > 0 {
+					promptTxt = fmt.Sprintf("当前已排 %d 孔；可再次复用实验分组并预览差异：", len(p.WellGroups()))
+					btnLbl = "再次复用分组排布"
+				}
+				triggerReuse := func() {
+					hadExisting := len(p.WellGroups()) > 0
+					patch, diff := distributeDocGroupsIntoPlate(v.Doc, p, geometry)
+					if len(patch) == 0 {
+						return
 					}
-					if !v.MobileCompact {
-						ui.Text(promptTxt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					needsConfirm := hadExisting || len(p.PinnedWells) > 0
+					if diff != nil && (diff.HasConflict || len(diff.Removed) > 0 || len(diff.Moved) > 0 || len(diff.OverPinnedByGroup) > 0 || len(diff.UnplacedByGroup) > 0) {
+						needsConfirm = true
 					}
-					components.Button(btnLbl, components.ButtonGhost).OnClick(func() {
-						hadExisting := len(p.WellGroups()) > 0
-						patch, diff := distributeDocGroupsIntoPlate(v.Doc, p, geometry)
-						if len(patch) == 0 {
-							return
+					if needsConfirm && diff != nil {
+						if v.pendingPlateDiff == nil {
+							v.pendingPlateDiff = map[string]*pendingPlateLayoutTx{}
 						}
-						needsConfirm := hadExisting || len(p.PinnedWells) > 0
-						if diff != nil && (diff.HasConflict || len(diff.Removed) > 0 || len(diff.Moved) > 0 || len(diff.OverPinnedByGroup) > 0 || len(diff.UnplacedByGroup) > 0) {
-							needsConfirm = true
+						baseHash := ""
+						if v.Doc != nil {
+							baseHash = SourceSHA256Hex(v.Doc.Source)
 						}
-						if needsConfirm && diff != nil {
-							if v.pendingPlateDiff == nil {
-								v.pendingPlateDiff = map[string]*pendingPlateLayoutTx{}
-							}
-							baseHash := ""
-							if v.Doc != nil {
-								baseHash = SourceSHA256Hex(v.Doc.Source)
-							}
-							v.pendingPlateDiff[p.ID] = &pendingPlateLayoutTx{BaseSourceHash: baseHash, Patch: patch, Diff: *diff}
-							v.plateSelections[p.ID] = nil
-							v.invalidate()
-							return
-						}
+						v.pendingPlateDiff[p.ID] = &pendingPlateLayoutTx{BaseSourceHash: baseHash, Patch: patch, Diff: *diff}
 						v.plateSelections[p.ID] = nil
-						v.emitAnyModuleEdit(p.ID, patch)
+						v.invalidate()
+						return
+					}
+					v.plateSelections[p.ID] = nil
+					v.emitAnyModuleEdit(p.ID, patch)
+				}
+				if v.MobileCompact {
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+						reuseBtn := components.Button(btnLbl, components.ButtonSecondary).
+							Style(style.Width(style.Fill), style.MinHeight(float32(tok.Spacing32)+float32(tok.Spacing8))).
+							OnClick(triggerReuse)
+						theme.ApplyTactilePress(reuseBtn)
 					})
-				})
+				} else {
+					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+						ui.Text(promptTxt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						reuseBtn := components.Button(btnLbl, components.ButtonGhost).OnClick(triggerReuse)
+						theme.ApplyTactilePress(reuseBtn)
+					})
+				}
 			}
 		} else if v.LabMode && !v.ReadOnly && len(selected) > 0 {
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {

@@ -572,7 +572,11 @@ func (v *View) renderUnifiedGroupTable(
 				}, theme.MotionMicroFade)),
 			)
 			delWrap.Children(func() {
-				compactIconButton(lucide.X(), "删除组别").OnClick(func() {
+				delIcon := lucide.X()
+				if v.MobileCompact {
+					delIcon = lucide.Trash()
+				}
+				compactIconButton(delIcon, "删除组别").OnClick(func() {
 					next := removeSliceIndex(rows, idx)
 					v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
 					v.invalidate()
@@ -1004,12 +1008,26 @@ func (v *View) renderUnifiedGroupTable(
 									}
 									if editable {
 										if strings.EqualFold(role, "blank") {
-											ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+											ui.Row().Style(
+												style.NoShrink(true),
+												style.Align(style.Center),
+												style.Gap(float32(tok.Spacing4)*0.5),
+												style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+												style.Radius(float32(tok.ControlRadius)),
+												style.Background(tok.RecessedWell),
+											).Children(func() {
 												renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing24)+float32(tok.Spacing8), rowHover)
 												ui.Text("个空白孔").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 											})
 										} else {
-											ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+											ui.Row().Style(
+												style.NoShrink(true),
+												style.Align(style.Center),
+												style.Gap(float32(tok.Spacing4)*0.5),
+												style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+												style.Radius(float32(tok.ControlRadius)),
+												style.Background(tok.RecessedWell),
+											).Children(func() {
 												if indStr != "" {
 													ui.Text("n=").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 												}
