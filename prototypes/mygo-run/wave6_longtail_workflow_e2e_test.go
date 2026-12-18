@@ -238,9 +238,9 @@ func TestWave6_LongtailWorkflow_LLMOffE2E(t *testing.T) {
 		tabNeedle string
 		wantText  string
 	}{
-		{"w6_desktop_run_cryo_1360x900.png", "冻存", "已入库 A2 ✓"},
-		{"w6_desktop_run_dish_1360x900.png", "Transwell", "已确认 A2 ✓"},
-		{"w6_desktop_run_cage_1360x900.png", "动物房", "已采样 M02 ✓"},
+		{"w6_desktop_run_cryo_1360x900.png", "冻存", "已入库 ✓"},
+		{"w6_desktop_run_dish_1360x900.png", "Transwell", "已确认 ✓"},
+		{"w6_desktop_run_cage_1360x900.png", "动物房", "已采样 ✓"},
 		{"w6_desktop_run_random_1360x900.png", "随机", "盲码"},
 		{"w6_desktop_run_centrifuge_1360x900.png", "离心", "已确认离心完成 ✓"},
 		{"w6_desktop_run_molarity_1360x900.png", "摩尔", "已确认摩尔配液 ✓"},

@@ -2367,7 +2367,7 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 							} else if hasClientID {
 								kit.Badge("应用凭据已配置 · 可开始授权", components.BadgeNeutral)
 							} else {
-								kit.Badge("当前版本暂未内置此云盘授权", components.BadgeWarning)
+								kit.Badge("待配置", components.BadgeNeutral)
 							}
 						})
 						if !hasClientID && !s.SyncSettings.OAuthAuthorized {

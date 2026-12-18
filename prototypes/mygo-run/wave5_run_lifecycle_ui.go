@@ -9,6 +9,7 @@ import (
 	"asterlab-mygo-prototype/internal/theme"
 	"github.com/LLLin000/AsterCore/vizui"
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/craft"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -37,21 +38,18 @@ func (a *app) renderWave5RunPanel(relPath string, run *asterdoc.ScientificRun, o
 			st := &vizui.FactorialMatrixState{ID: op.OperationID + "-run", Model: *w5.Factorial, ReadOnly: true, Rev: ui.NewSignal(uint64(1))}
 			vizui.RenderFactorialMatrixContent(tok.Tokens, st, runHeatmapMobile())
 			if run.Status == asterdoc.RunStatusRunning {
-				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					for _, cell := range w5.Factorial.Cells {
+				renderRunChecklistGroup(tok, func() {
+					for idx, cell := range w5.Factorial.Cells {
 						c := cell
+						if idx > 0 {
+							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+						}
 						done := w5.ConfirmedCells != nil && w5.ConfirmedCells[c.ID]
-						lbl := fmt.Sprintf("确认样本格 %s (%s)", c.ID, c.GroupLabel)
+						meta := "待确认"
 						if done {
-							lbl = fmt.Sprintf("已执行 %s (%s) ✓", c.ID, c.GroupLabel)
+							meta = "已执行 ✓"
 						}
-						vt := components.ButtonPrimary
-						if done {
-							vt = components.ButtonSecondary
-						}
-						btn := components.Button(lbl, vt).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
-						theme.ApplyTactilePress(btn)
-						btn.OnClick(func() {
+						craft.CheckableChecklistRow(tok.Tokens, op.OperationID+"-fac-"+c.ID, c.GroupLabel, c.ID, meta, done, false, func() {
 							if err := asterdoc.ConfirmRunFactorialCell(run, op.OperationID, c.ID, time.Now()); err != nil {
 								a.setRunError(relPath, err.Error())
 								a.invalidateUI()
@@ -70,21 +68,18 @@ func (a *app) renderWave5RunPanel(relPath string, run *asterdoc.ScientificRun, o
 			st := &vizui.WorkflowDAGState{ID: op.OperationID + "-run", Model: *w5.WorkflowDAG, ReadOnly: true, Rev: ui.NewSignal(uint64(1))}
 			vizui.RenderWorkflowDAGContent(tok.Tokens, st, runHeatmapMobile())
 			if run.Status == asterdoc.RunStatusRunning {
-				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					for _, n := range w5.WorkflowDAG.Nodes {
+				renderRunChecklistGroup(tok, func() {
+					for idx, n := range w5.WorkflowDAG.Nodes {
 						node := n
+						if idx > 0 {
+							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+						}
 						done := node.Status == "done"
-						lbl := fmt.Sprintf("完成步骤 %s", node.Title)
+						meta := "待完成"
 						if done {
-							lbl = fmt.Sprintf("节点 %s 已完 ✓", node.ID)
+							meta = "已完成 ✓"
 						}
-						vt := components.ButtonPrimary
-						if done {
-							vt = components.ButtonSecondary
-						}
-						btn := components.Button(lbl, vt).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
-						theme.ApplyTactilePress(btn)
-						btn.OnClick(func() {
+						craft.CheckableChecklistRow(tok.Tokens, op.OperationID+"-dag-"+node.ID, node.Title, node.ID, meta, done, false, func() {
 							if err := asterdoc.ToggleRunDAGNode(run, op.OperationID, node.ID, time.Now()); err != nil {
 								a.setRunError(relPath, err.Error())
 								a.invalidateUI()
@@ -103,20 +98,18 @@ func (a *app) renderWave5RunPanel(relPath string, run *asterdoc.ScientificRun, o
 			st := &vizui.AliquotTransferState{ID: op.OperationID + "-run", Model: *w5.Aliquot, ReadOnly: true, Rev: ui.NewSignal(uint64(1))}
 			vizui.RenderAliquotTransferContent(tok.Tokens, st, runHeatmapMobile())
 			if run.Status == asterdoc.RunStatusRunning {
-				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					for _, r := range w5.Aliquot.Rows {
+				renderRunChecklistGroup(tok, func() {
+					for idx, r := range w5.Aliquot.Rows {
 						row := r
-						lbl := fmt.Sprintf("确认分装 %s (%d 管)", row.SourceID, len(row.DestIDs))
-						if row.Confirmed {
-							lbl = fmt.Sprintf("已分装 %s ✓", row.SourceID)
+						if idx > 0 {
+							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 						}
-						vt := components.ButtonPrimary
+						meta := "待分装"
 						if row.Confirmed {
-							vt = components.ButtonSecondary
+							meta = "已分装 ✓"
 						}
-						btn := components.Button(lbl, vt).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
-						theme.ApplyTactilePress(btn)
-						btn.OnClick(func() {
+						sub := fmt.Sprintf("%d 个分装管", len(row.DestIDs))
+						craft.CheckableChecklistRow(tok.Tokens, op.OperationID+"-aliq-"+row.ID, row.SourceID, sub, meta, row.Confirmed, false, func() {
 							planned := float64(len(row.DestIDs))*row.AliquotVolUL + row.DeadVolUL
 							if err := asterdoc.ConfirmRunAliquotRow(run, op.OperationID, row.ID, planned, time.Now()); err != nil {
 								a.setRunError(relPath, err.Error())
@@ -192,34 +185,36 @@ func (a *app) renderWave5RunPanel(relPath string, run *asterdoc.ScientificRun, o
 			st := &vizui.ScheduleCalendarState{ID: op.OperationID + "-run", Model: *w5.Schedule, ReadOnly: true, Rev: ui.NewSignal(uint64(1))}
 			vizui.RenderScheduleCalendarContent(tok.Tokens, st, runHeatmapMobile())
 			if run.Status == asterdoc.RunStatusRunning {
-				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					for _, ev := range w5.Schedule.Events {
+				renderRunChecklistGroup(tok, func() {
+					for idx, ev := range w5.Schedule.Events {
 						event := ev
-						doneLbl := fmt.Sprintf("完成日程 %s (D%d)", event.ID, event.DayOffset)
-						if event.Status == "done" {
-							doneLbl = fmt.Sprintf("已完成 %s (D%d) ✓", event.ID, event.DayOffset)
+						if idx > 0 {
+							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 						}
-						vt := components.ButtonPrimary
-						if event.Status == "done" {
-							vt = components.ButtonSecondary
+						done := event.Status == "done"
+						meta := fmt.Sprintf("D%d · 待完成", event.DayOffset)
+						if done {
+							meta = fmt.Sprintf("D%d · 已完成 ✓", event.DayOffset)
 						}
-						doneBtn := components.Button(doneLbl, vt).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
-						theme.ApplyTactilePress(doneBtn)
-						doneBtn.OnClick(func() {
-							if err := asterdoc.MarkRunScheduleEventDone(run, op.OperationID, event.ID, time.Now()); err != nil {
-								a.setRunError(relPath, err.Error())
-								a.invalidateUI()
-								return
-							}
-							a.saveUpdatedRun(relPath, run)
-						})
-						components.Button(fmt.Sprintf("%s 顺延 +1d", event.ID), components.ButtonGhost).OnClick(func() {
-							if _, err := asterdoc.ShiftRunScheduleEvent(run, op.OperationID, event.ID, 1, "实验窗口微调 +1 天", time.Now()); err != nil {
-								a.setRunError(relPath, err.Error())
-								a.invalidateUI()
-								return
-							}
-							a.saveUpdatedRun(relPath, run)
+						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(0, float32(tok.Spacing8), 0, 0), style.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+								craft.CheckableChecklistRow(tok.Tokens, op.OperationID+"-ev-"+event.ID, event.Name, event.ID, meta, done, false, func() {
+									if err := asterdoc.MarkRunScheduleEventDone(run, op.OperationID, event.ID, time.Now()); err != nil {
+										a.setRunError(relPath, err.Error())
+										a.invalidateUI()
+										return
+									}
+									a.saveUpdatedRun(relPath, run)
+								})
+							})
+							components.Button("顺延 +1d", components.ButtonGhost).Key(op.OperationID+"-shift-"+event.ID).OnClick(func() {
+								if _, err := asterdoc.ShiftRunScheduleEvent(run, op.OperationID, event.ID, 1, "实验窗口微调 +1 天", time.Now()); err != nil {
+									a.setRunError(relPath, err.Error())
+									a.invalidateUI()
+									return
+								}
+								a.saveUpdatedRun(relPath, run)
+							})
 						})
 					}
 				})
@@ -255,4 +250,16 @@ func (a *app) renderWave5RunPanel(relPath string, run *asterdoc.ScientificRun, o
 			ui.Text("最新执行记录：" + w5.LastActionNote).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 		}
 	})
+}
+
+func renderRunChecklistGroup(tok theme.Tokens, body func()) {
+	group := ui.Column().Style(
+		style.Width(style.Fill),
+		style.Radius(float32(tok.PanelRadius)),
+		style.Background(tok.Elevated),
+		style.Overflow(style.Clip),
+		style.BorderWidth(0),
+	)
+	theme.ApplyRecessedWell(group, tok)
+	group.Children(body)
 }

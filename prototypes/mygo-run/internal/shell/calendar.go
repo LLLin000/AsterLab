@@ -323,7 +323,7 @@ func (s *Shell) calendarHomeBody(
 		if len(allExps) == 0 {
 			ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Icon(lucide.CalendarDays()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
-				hint := "双击任意日期格新建实验，或从左侧文件树创建项目文件夹分类整理 .asterml 文件。"
+				hint := "双击任意日期格新建实验，或从左侧文件树创建项目文件夹分类整理实验。"
 				if mobileMode {
 					hint = "点按「+ 新建」或「+ 安排」记录实验，从左边缘向右滑展开实验库。"
 				}

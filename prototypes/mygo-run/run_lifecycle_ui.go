@@ -638,7 +638,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 					if allOpsFinished || len(run.Operations) == 0 {
 						completeRunVariant = components.ButtonPrimary
 					}
-					components.Button("完成 Run", completeRunVariant).OnClick(func() {
+					components.Button("完成本次执行", completeRunVariant).OnClick(func() {
 						if err := asterdoc.CompleteRun(run, time.Now()); err != nil {
 							a.setRunError(relPath, err.Error())
 							a.invalidateUI()
@@ -655,7 +655,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 						}
 						a.saveUpdatedRun(relPath, run)
 					})
-					components.Button("完成 Run", components.ButtonSecondary).OnClick(func() {
+					components.Button("完成本次执行", components.ButtonSecondary).OnClick(func() {
 						if err := asterdoc.CompleteRun(run, time.Now()); err != nil {
 							a.setRunError(relPath, err.Error())
 							a.invalidateUI()
@@ -2369,14 +2369,14 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 									ui.Text(val).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.FontFeatures("tnum"), style.TextColor(tok.Text))
 								})
 							}
-							renderLayerCol("01 · 冻结计划 (Planned)", op.PlannedSummary)
-							renderLayerCol("02 · 执行方案 (Resolved)", resolvedTxt)
-							renderLayerCol("03 · 实际执行记录 (Actual)", op.ActualSummary)
+							renderLayerCol("原计划", op.PlannedSummary)
+							renderLayerCol("执行方案", resolvedTxt)
+							renderLayerCol("实际记录", op.ActualSummary)
 							if op.DeviationSummary != "" {
-								renderLayerCol("04 · 偏差 (Delta)", op.DeviationSummary)
+								renderLayerCol("偏差", op.DeviationSummary)
 							}
 							if deltaTxt != "" {
-								renderLayerCol("用量差值 (Δ)", deltaTxt)
+								renderLayerCol("用量差值", deltaTxt)
 							}
 						})
 					}

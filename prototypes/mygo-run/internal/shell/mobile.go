@@ -1074,10 +1074,18 @@ func (s *Shell) renderMobileWorkbench(tok theme.Tokens) {
 
 			// Layer 1 (Main Workspace Stage, z=1): ONE persistent Draggable container across open/close/drag
 			// so finger momentum and spring settle never stutter or drop frames.
-			stageWrap := ui.Box().Key("mb-main-stage").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas), style.Overflow(style.Clip))
+			drawerProg := motion.NewUnifiedProgress(float32(math.Abs(float64(extra.drawerX.Peek().X))) / max(1, sheetMaxW))
+			stageWrap := ui.Box().Key("mb-main-stage").Style(
+				style.Position(style.Absolute),
+				style.Width(style.Fill),
+				style.Height(style.Fill),
+				style.Background(tok.Canvas),
+				style.Radius(drawerProg.CornerRadius(0, float32(tok.PanelRadius))),
+				style.Overflow(style.Clip),
+			)
 			theme.ApplySheetBackdropDepth(stageWrap, s.MobileMenuSheetOpen || s.MobileTabSwitcherOpen)
 			if s.MobileDrawer != "" || math.Abs(float64(extra.drawerX.Peek().X)) > 1 {
-				stageWrap.Style(style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 24, Spread: 0, Color: tok.ShadowColor}))
+				stageWrap.Style(style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 24, Spread: 0, Color: tok.ShadowColor.Alpha(drawerProg.ScrimAlpha(1.0))}))
 			}
 			if !modalBlocking {
 				dragAnim := theme.MotionDrawer
@@ -1157,7 +1165,8 @@ func (s *Shell) renderMobileWorkbench(tok theme.Tokens) {
 						// 1A. Primary Tab Content (extendUnderBottom preserved: NO hard .Clip() on bottom edge)
 						contentLayer := ui.Box().Key("mb-content-layer").Style(style.Width(style.Fill), style.Height(style.Fill))
 						if !s.MobileDockHidden && !isReviewMode {
-							theme.ApplyEdgeFadeY(contentLayer, tok, false, true)
+							// Deeper 13% feather zone so scrolled text dissolves gently above the floating capsule dock
+							motion.EdgeFadeYWith(contentLayer, false, true, 0.13)
 						}
 						contentLayer.Children(func() {
 							if activeTab != nil {
@@ -1991,17 +2000,19 @@ func (s *Shell) renderMobileLeftUnderlay(
 				if tracking && s.MobileDrawer == "tree" {
 					dx := ev.Window.X - downX
 					if dx < -12 {
-						nextX := sheetMaxW + dx
-						if nextX < 0 {
-							nextX = 0
+						rawNext := sheetMaxW + dx
+						if rawNext < 0 {
+							// Soft Origami/iOS rubber-band resistance past close boundary
+							rawNext = motion.RubberBand(rawNext, sheetMaxW*0.35, motion.RubberBandCoeff)
 						}
-						extra.drawerX.Set(ui.Point{X: nextX})
+						extra.drawerX.Set(ui.Point{X: rawNext})
 					}
 				}
 			case ui.PointerRelease, ui.PointerCancel:
 				if tracking && s.MobileDrawer == "tree" {
 					dx := ev.Window.X - downX
-					if dx < -sheetMaxW*0.25 {
+					curX := sheetMaxW + dx
+					if motion.SnapDetent(curX, 0, []float32{0, sheetMaxW}, motion.DecelFast) == 0 {
 						s.closeMobileDrawer(extra)
 						mygo.Haptics.Light()
 						s.Invalidate()
@@ -2015,9 +2026,11 @@ func (s *Shell) renderMobileLeftUnderlay(
 	}
 
 	underlay.Children(func() {
+		leftProg := motion.NewUnifiedProgress(extra.drawerX.Peek().X / max(1, sheetMaxW))
 		inner := ui.Column().Key("mb-underlay-left-inner").Style(
 			style.Width(style.Fill),
 			style.Height(style.Fill),
+			style.Translate(leftProg.ParallaxOffset(22), 0),
 		)
 		inner.Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2), t.Space(3), t.Space(2), t.Space(3)), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
@@ -2057,9 +2070,11 @@ func (s *Shell) renderMobileRightUnderlay(
 	underlay := ui.Column().Key("mb-underlay-right").Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Right(0), style.Width(sheetMaxW), style.Background(tok.Surface), style.BorderWidth(0, 0, 0, 1), style.BorderColor(tok.BorderSubtle), style.Overflow(style.Clip))
 
 	underlay.Children(func() {
+		rightProg := motion.NewUnifiedProgress(-extra.drawerX.Peek().X / max(1, sheetMaxW))
 		inner := ui.Column().Key("mb-underlay-right-inner").Style(
 			style.Width(style.Fill),
 			style.Height(style.Fill),
+			style.Translate(-rightProg.ParallaxOffset(22), 0),
 		)
 		inner.Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2), t.Space(3), t.Space(2), t.Space(3)), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
@@ -2082,7 +2097,9 @@ func (s *Shell) renderMobileRightUnderlay(
 					Animation: ui.Animation{Duration: time.Millisecond},
 					Dragging:  extra.underlayDragging,
 					OnDragEnd: func(vel ui.Point) {
-						if extra.underlayCloseDrag.Peek().X > sheetMaxW*0.25 || vel.X > 320 {
+						dragX := extra.underlayCloseDrag.Peek().X
+						// Exact WWDC 2018 momentum projection to snap open/close naturally on flicks
+						if motion.SnapDetent(dragX, vel.X, []float32{0, sheetMaxW}, motion.DecelFast) >= sheetMaxW*0.5 {
 							s.closeMobileDrawer(extra)
 							mygo.Haptics.Light()
 							s.Invalidate()

@@ -487,7 +487,7 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	}
 
 	// Strict CompleteRun gate: must reject completing Run #1 while ops are pending or blocked
-	clickUI("完成 Run")
+	clickUI("完成本次执行")
 	if !tt.HasText("尚有未完成或阻塞操作") {
 		t.Fatalf("expected CompleteRun gate to reject pending/blocked ops, texts=%v", tt.Texts())
 	}
@@ -554,7 +554,7 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 		t.Fatalf("expected frozen 1:50 Ratio Prep readout across 21 wells even with B4 flagged, texts=%v", tt.Texts())
 	}
 	clickUI("完成当前操作")
-	clickUI("完成 Run")
+	clickUI("完成本次执行")
 
 	// 12. Start isolated Run #2 with different counts (40,40,40,40 / dil 2 -> 0.80×10^6, 123.8 uL)
 	scrollToTop()
@@ -670,9 +670,9 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	}
 	for _, want := range []string{
 		"设计已更新，历史 Run 保持冻结快照不变",
-		"01 · 冻结计划 (Planned)",
-		"02 · 执行方案 (Resolved)",
-		"03 · 实际执行记录 (Actual)",
+		"原计划",
+		"执行方案",
+		"实际记录",
 		"18 孔 · 5000 细胞/孔 · 100.0 µL/孔 · 余量 10%",
 		"实测 1.50×10⁶ cells/mL → 悬液 66.0 µL + 培养基 1.914 mL = 1.980 mL",
 		"1:50 · 100.0 µL/孔 · 21 孔",

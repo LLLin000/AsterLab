@@ -261,11 +261,11 @@ func TestWave5_ComplexLongitudinal_LLMOffE2E(t *testing.T) {
 		wantText  string
 		file      string
 	}{
-		{facID, "多因素实验设计矩阵", "已执行 cell-4", "w5_desktop_run_factorial_1360x900.png"},
-		{aliqID, "样本分装与液体转移", "已分装 Lysate-KO-Drug-1 ✓", "w5_desktop_run_aliquot_1360x900.png"},
-		{dagID, "多分支并行实验流程拓扑", "节点 n-join 已完 ✓", "w5_desktop_run_dag_1360x900.png"},
+		{facID, "多因素实验设计矩阵", "cell-4", "w5_desktop_run_factorial_1360x900.png"},
+		{aliqID, "样本分装与液体转移", "Lysate-KO-Drug-1", "w5_desktop_run_aliquot_1360x900.png"},
+		{dagID, "多分支并行实验流程拓扑", "n-join", "w5_desktop_run_dag_1360x900.png"},
 		{qcID, "实验质控决策树", "全部 QC 放行 ✓", "w5_desktop_run_qc_1360x900.png"},
-		{calID, "跨天纵向实验日程", "已完成 ev-d14 (D16) ✓", "w5_desktop_run_schedule_1360x900.png"},
+		{calID, "跨天纵向实验日程", "D16 · 已完成 ✓", "w5_desktop_run_schedule_1360x900.png"},
 		{gcID, "独立样本统计比较", "p=0.0003", "w5_desktop_run_compare_1360x900.png"},
 	}
 	for idx, rs := range runShots {

@@ -9,6 +9,7 @@ import (
 	"asterlab-mygo-prototype/internal/theme"
 	"github.com/LLLin000/AsterCore/vizui"
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/craft"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -36,24 +37,31 @@ func (a *app) renderWave6RunPanel(relPath string, run *asterdoc.ScientificRun, o
 			}
 			vizui.RenderCryoBoxContent(tok.Tokens, &vizui.CryoBoxState{ID: op.OperationID + "-run", Model: *w6.CryoBox, ReadOnly: true, Rev: ui.NewSignal(uint64(1))}, runHeatmapMobile())
 			if run.Status == asterdoc.RunStatusRunning {
-				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
+				renderRunChecklistGroup(tok, func() {
+					rowIdx := 0
 					for _, sl := range w6.CryoBox.Slots {
 						if !sl.Occupied {
 							continue
 						}
 						slot := sl.Slot
+						if rowIdx > 0 {
+							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+						}
+						rowIdx++
 						done := w6.ConfirmedSlots != nil && w6.ConfirmedSlots[slot]
-						lbl := fmt.Sprintf("确认冻存入库 %s", slot)
-						if done {
-							lbl = fmt.Sprintf("已入库 %s ✓", slot)
+						title := slot
+						if strings.TrimSpace(sl.SampleID) != "" {
+							title = fmt.Sprintf("%s · %s", slot, sl.SampleID)
 						}
-						vt := components.ButtonPrimary
-						if done {
-							vt = components.ButtonSecondary
+						sub := strings.TrimSpace(sl.CellLine)
+						if sub == "" {
+							sub = "冻存管入库确认"
 						}
-						btn := components.Button(lbl, vt).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
-						theme.ApplyTactilePress(btn)
-						btn.OnClick(func() {
+						meta := "待入库"
+						if done {
+							meta = "已入库 ✓"
+						}
+						craft.CheckableChecklistRow(tok.Tokens, op.OperationID+"-cryo-"+slot, title, sub, meta, done, false, func() {
 							if err := asterdoc.ConfirmRunWave6Slot(run, op.OperationID, slot, time.Now()); err != nil {
 								a.setRunError(relPath, err.Error())
 								a.invalidateUI()
@@ -71,21 +79,29 @@ func (a *app) renderWave6RunPanel(relPath string, run *asterdoc.ScientificRun, o
 			}
 			vizui.RenderCultureDishContent(tok.Tokens, &vizui.CultureDishState{ID: op.OperationID + "-run", Model: *w6.CultureDish, ReadOnly: true, Rev: ui.NewSignal(uint64(1))}, runHeatmapMobile())
 			if run.Status == asterdoc.RunStatusRunning {
-				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
-					for _, sl := range w6.CultureDish.Slots {
+				renderRunChecklistGroup(tok, func() {
+					for idx, sl := range w6.CultureDish.Slots {
 						slot := sl.Slot
+						if idx > 0 {
+							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+						}
 						done := w6.ConfirmedSlots != nil && w6.ConfirmedSlots[slot]
-						lbl := fmt.Sprintf("确认小室/皿 %s", slot)
-						if done {
-							lbl = fmt.Sprintf("已确认 %s ✓", slot)
+						title := slot
+						if strings.TrimSpace(sl.Group) != "" {
+							title = fmt.Sprintf("%s · %s", slot, sl.Group)
 						}
-						vt := components.ButtonPrimary
-						if done {
-							vt = components.ButtonSecondary
+						sub := strings.TrimSpace(sl.SampleID)
+						if strings.TrimSpace(sl.InsertID) != "" {
+							if sub != "" {
+								sub += " · "
+							}
+							sub += "小室 " + sl.InsertID
 						}
-						btn := components.Button(lbl, vt).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
-						theme.ApplyTactilePress(btn)
-						btn.OnClick(func() {
+						meta := "待确认"
+						if done {
+							meta = "已确认 ✓"
+						}
+						craft.CheckableChecklistRow(tok.Tokens, op.OperationID+"-dish-"+slot, title, sub, meta, done, false, func() {
 							if err := asterdoc.ConfirmRunWave6Slot(run, op.OperationID, slot, time.Now()); err != nil {
 								a.setRunError(relPath, err.Error())
 								a.invalidateUI()
@@ -103,21 +119,18 @@ func (a *app) renderWave6RunPanel(relPath string, run *asterdoc.ScientificRun, o
 			}
 			vizui.RenderAnimalCageContent(tok.Tokens, &vizui.AnimalCageState{ID: op.OperationID + "-run", Model: *w6.AnimalCage, ReadOnly: true, Rev: ui.NewSignal(uint64(1))}, runHeatmapMobile())
 			if run.Status == asterdoc.RunStatusRunning {
-				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
-					for _, an := range w6.AnimalCage.Animals {
+				renderRunChecklistGroup(tok, func() {
+					for idx, an := range w6.AnimalCage.Animals {
 						slot := an.Slot
+						if idx > 0 {
+							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+						}
 						done := w6.ConfirmedSlots != nil && w6.ConfirmedSlots[slot]
-						lbl := fmt.Sprintf("确认动物 %s (%s)", an.AnimalID, slot)
+						meta := "待采样"
 						if done {
-							lbl = fmt.Sprintf("已采样 %s ✓", an.AnimalID)
+							meta = "已采样 ✓"
 						}
-						vt := components.ButtonPrimary
-						if done {
-							vt = components.ButtonSecondary
-						}
-						btn := components.Button(lbl, vt).Style(style.AlignSelf(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)))
-						theme.ApplyTactilePress(btn)
-						btn.OnClick(func() {
+						craft.CheckableChecklistRow(tok.Tokens, op.OperationID+"-cage-"+an.AnimalID, an.AnimalID, "笼位 "+slot, meta, done, false, func() {
 							if err := asterdoc.ConfirmRunWave6Slot(run, op.OperationID, slot, time.Now()); err != nil {
 								a.setRunError(relPath, err.Error())
 								a.invalidateUI()
