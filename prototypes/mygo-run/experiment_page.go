@@ -1070,28 +1070,45 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			} else if insertOffset >= 0 {
 				args["at_offset"] = insertOffset
 			}
-			if item.CommandID == "block.insert" {
-				if item.Kind != "" {
-					args["kind"] = item.Kind
-				}
-				if item.Preset != "" {
-					args["preset"] = item.Preset
+			op := astercmd.Operation{CommandID: item.CommandID, Args: args}
+			var insertDirectives map[string]string
+			if item.CommandID == "block.insert" && item.Preset == "" && item.Kind != "" {
+				if plan, ok := resolveRegistryInsertPlan(item.Kind); ok {
+					for k, val := range args {
+						plan.Op.Args[k] = val
+					}
+					op = plan.Op
+					insertDirectives = plan.Directives
 				}
 			}
-			if item.Preset != "" && (item.CommandID == "step.create" || item.CommandID == "plate.create") {
-				args["preset"] = item.Preset
+			if op.CommandID == "block.insert" && item.CommandID == "block.insert" {
+				if _, hasKind := op.Args["kind"]; !hasKind && item.Kind != "" {
+					op.Args["kind"] = item.Kind
+				}
+				if _, hasPreset := op.Args["preset"]; !hasPreset && item.Preset != "" {
+					op.Args["preset"] = item.Preset
+				}
 			}
-			if item.CommandID == "doc.append_note" {
-				args["text"] = "现场记录："
+			if item.Preset != "" && (op.CommandID == "step.create" || op.CommandID == "plate.create") {
+				if _, hasPreset := op.Args["preset"]; !hasPreset {
+					op.Args["preset"] = item.Preset
+				}
+			}
+			if op.CommandID == "doc.append_note" {
+				op.Args["text"] = "现场记录："
 			}
 			res := astercmd.ExecuteBatch(ld.Source, astercmd.BatchRequest{
 				Mode:        cmdMode,
 				PlateFormat: v.DefaultPlateFormat,
 				ExcessPct:   v.DefaultExcessPct,
-				Operations:  []astercmd.Operation{{CommandID: item.CommandID, Args: args}},
+				Operations:  []astercmd.Operation{op},
 			})
 			if res.OK {
-				applyLiveSource(res.NextSource)
+				nextSrc := res.NextSource
+				if len(insertDirectives) > 0 && len(res.AffectedIDs) > 0 {
+					nextSrc = applyInsertDirectives(nextSrc, res.AffectedIDs[0], insertDirectives)
+				}
+				applyLiveSource(nextSrc)
 				v.Doc = ld.Parsed
 				if stepID == "" {
 					v.RequestFocusTailProse()
@@ -1102,6 +1119,9 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			}
 		}
 		v.OnExecuteSlash = runSlashCmd
+		v.OnInspectModule = func(moduleID, kind string) {
+			a.openLiveModuleInspector(tab.FilePath, ld, v, moduleID, kind, isSealed, applyLiveSource)
+		}
 		v.OnDocUndo = func() bool {
 			a.undoActiveLiveDoc()
 			return true

@@ -142,6 +142,7 @@ var (
 	_ host.StateVizHost    = (*adapter)(nil)
 	_ host.SceneStoreHost  = (*adapter)(nil)
 	_ host.SceneMutateHost = (*adapter)(nil)
+	_ host.SceneIRHost     = (*adapter)(nil)
 	_ host.WorkspaceHost   = (*adapter)(nil)
 )
 
@@ -423,6 +424,26 @@ func (a *adapter) ReplaceSceneSnapshot(sceneID string, snapshotJSON []byte) (str
 		return sm.ReplaceSceneSnapshot(sceneID, snapshotJSON)
 	}
 	return "", fmt.Errorf("nousadapter: viz host does not implement SceneMutateHost")
+}
+
+func (a *adapter) GetSceneIR(sceneID string) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.refresh()
+	if irHost, ok := a.host.Viz.(host.SceneIRHost); ok {
+		return irHost.GetSceneIR(sceneID)
+	}
+	return "", fmt.Errorf("nousadapter: viz host does not implement SceneIRHost")
+}
+
+func (a *adapter) ApplyScenePatch(sceneID, patchBatchJSON string) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.refresh()
+	if irHost, ok := a.host.Viz.(host.SceneIRHost); ok {
+		return irHost.ApplyScenePatch(sceneID, patchBatchJSON)
+	}
+	return "", fmt.Errorf("nousadapter: viz host does not implement SceneIRHost")
 }
 
 func (a *adapter) ReadWorkspace(uri, query string, offset, limit int) (string, error) {

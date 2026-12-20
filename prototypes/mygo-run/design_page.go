@@ -16,6 +16,7 @@ import (
 	"asterlab-mygo-prototype/internal/designer"
 	"asterlab-mygo-prototype/internal/state"
 	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/internal/vault"
 	"asterlab-mygo-prototype/modules/runs"
 
 	mygo "github.com/egoist/mygo"
@@ -297,6 +298,23 @@ func (a *app) ensureDesignView(doc *asterdoc.Document, stepID string) *asterdoc.
 			OnUpdateModule: func(moduleID string, props map[string]any) {
 				_ = a.applyDesignRaw(map[string]any{
 					"type": "update_module", "moduleId": moduleID, "properties": props,
+				})
+			},
+			OnInspectModule: func(moduleID, kind string) {
+				if a.shell == nil || a.designView == nil || a.designView.Doc == nil {
+					return
+				}
+				ld := &vault.LiveDocument{Source: a.designView.Doc.Source, Parsed: a.designView.Doc}
+				a.openLiveModuleInspector("", ld, a.designView, moduleID, kind, false, func(next string) {
+					if a.designDoc != nil {
+						a.designDoc.Source = next
+					}
+					if parsed, err := asterdoc.Parse(next); err == nil {
+						ld.Source = next
+						ld.Parsed = parsed
+						a.designView.Doc = parsed
+					}
+					a.shell.Invalidate()
 				})
 			},
 			OnInsertStepBlock: func(sID string, idx int, block map[string]any) {

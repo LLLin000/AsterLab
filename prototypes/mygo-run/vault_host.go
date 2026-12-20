@@ -229,6 +229,7 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 	}
 	a.stopInstrumentWatcher()
 	a.vault = v
+	a.syncVaultCustomComponents()
 	a.resetDevFeedbackDirCache()
 	a.vaultIndex = vault.NewVaultIndex(v)
 	a.docStore = vault.NewDocStore(v)
@@ -298,6 +299,7 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 		a.shell.SetInitialMobilePrefs(v.Config.MobilePullAction, autoHide, editTb)
 		a.shell.SyncThemeLook()
 		a.shell.ResetWorkspaceForVault()
+		a.wireShellAuthoring()
 		var persist shell.WorkspacePersistState
 		if err := v.LoadWorkspaceJSON(&persist); err == nil {
 			repaired := a.shell.RestorePersistState(persist)
