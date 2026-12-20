@@ -1261,9 +1261,7 @@ func (s *Shell) renderMobileWorkbench(tok theme.Tokens) {
 	if s.RenderOverlays != nil {
 		s.RenderOverlays()
 	}
-	if s.Toasts != nil {
-		s.Toasts.Render(tok)
-	}
+	components.Toasts()
 }
 
 func (s *Shell) renderMobileGlassTopBar(tok theme.Tokens, activeTab *WorkspaceTab) {

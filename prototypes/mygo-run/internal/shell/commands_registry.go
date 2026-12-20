@@ -2,12 +2,15 @@ package shell
 
 import (
 	"github.com/LLLin000/AsterUI/icons/lucide"
+	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 )
 
-// PushToast enqueues an optimistic non-blocking notification / undo snackbar.
+// PushToast enqueues an optimistic non-blocking notification / undo snackbar
+// onto MyGo's unified native toast viewport (components.Toasts / c.AddToast)
+// while keeping s.Toasts populated for headless unit-test inspection.
 func (s *Shell) PushToast(t kit.Toast) {
 	if s == nil {
 		return
@@ -15,7 +18,45 @@ func (s *Shell) PushToast(t kit.Toast) {
 	if s.Toasts == nil {
 		s.Toasts = kit.NewToastQueue()
 	}
-	s.Toasts.Push(t)
+	id := s.Toasts.Push(t)
+
+	c := currentUIContext()
+	if c == nil {
+		c = s.hostCtx
+	}
+	if c == nil {
+		return
+	}
+	tone := "info"
+	switch t.Tone {
+	case kit.ToastSuccess:
+		tone = "success"
+	case kit.ToastWarning:
+		tone = "warning"
+	case kit.ToastDanger:
+		tone = "error"
+	}
+	action := t.UndoLabel
+	if action == "" && t.OnUndo != nil {
+		action = "撤销"
+	}
+	var onAction func()
+	if t.OnUndo != nil {
+		fn := t.OnUndo
+		onAction = func() {
+			s.Toasts.Dismiss(id)
+			fn()
+			s.Invalidate()
+		}
+	}
+	c.AddToast(ui.Toast{
+		ID:       id,
+		Title:    t.Message,
+		Type:     tone,
+		Timeout:  t.Duration,
+		Action:   action,
+		OnAction: onAction,
+	})
 }
 
 func (s *Shell) activeCommandContext() kit.CommandContext {

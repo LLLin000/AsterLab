@@ -196,3 +196,32 @@ func TestExportDataVizAndTimelineScreenshots(t *testing.T) {
 		})
 	}
 }
+
+func TestDataVizContainerAwareAndThresholdLogScale(t *testing.T) {
+	lloq := 0.25
+	uloq := 1.20
+	ds := DefaultDataTableDataset()
+	ds.LLOQ = &lloq
+	ds.ULOQ = &uloq
+	ds.LogY = true
+
+	tok := theme.LightTokens()
+	th := theme.LightTheme()
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(th)
+		// Place inside a narrow 420dp container inside a wide 1280dp window to verify el.Size() reactivity.
+		ui.Box().Style(s.Width(420), s.Height(s.Fill)).Children(func() {
+			RenderDataViz(c, tok, DataVizViewOpts{
+				InitialMode: ModeOperate,
+				Dataset:     ds,
+			})
+		})
+	}, 1280, 900)
+	tt.Frame()
+	tt.Frame()
+
+	if !tt.HasText("定量阈值 LLOQ 0.25 · ULOQ 1.20 OD") {
+		t.Fatalf("expected LLOQ/ULOQ threshold label, texts=%v", tt.Texts())
+	}
+}

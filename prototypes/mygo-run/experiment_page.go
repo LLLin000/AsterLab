@@ -22,6 +22,8 @@ import (
 	"github.com/egoist/mygo/ui/mobile"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
+	astermotion "github.com/LLLin000/AsterUI/motion"
+	astertokens "github.com/LLLin000/AsterUI/tokens"
 
 	"asterlab-mygo-prototype/internal/astercmd"
 	"asterlab-mygo-prototype/internal/astercore"
@@ -113,10 +115,52 @@ type manuscriptDocRev struct {
 }
 
 var (
-	manuscriptStateMu      sync.Mutex
-	manuscriptStateCache   = map[*app]map[string]*cachedManuscriptEntry{}
-	manuscriptDocRevCache  = map[*app]map[string]*manuscriptDocRev{}
+	manuscriptStateMu     sync.Mutex
+	manuscriptStateCache  = map[*app]map[string]*cachedManuscriptEntry{}
+	manuscriptDocRevCache = map[*app]map[string]*manuscriptDocRev{}
+	docFindMatchMu        sync.Mutex
+	docFindMatchCache     = map[*app]map[string]*ui.Signal[int]{}
 )
+
+func (a *app) docFindMatchSignal(key string) *ui.Signal[int] {
+	docFindMatchMu.Lock()
+	defer docFindMatchMu.Unlock()
+	byKey := docFindMatchCache[a]
+	if byKey == nil {
+		byKey = map[string]*ui.Signal[int]{}
+		docFindMatchCache[a] = byKey
+	}
+	if sig, ok := byKey[key]; ok && sig != nil {
+		return sig
+	}
+	sig := ui.NewSignal(0)
+	byKey[key] = sig
+	return sig
+}
+
+func docHasWideModule(doc *asterdoc.Document) bool {
+	if doc == nil {
+		return false
+	}
+	for _, m := range doc.Modules {
+		if m.Kind == "plate" || m.Kind == "data_table" {
+			return true
+		}
+		if m.Kind == "step" {
+			if blks, ok := m.Data["blocks"].([]any); ok {
+				for _, raw := range blks {
+					if bm, ok := raw.(map[string]any); ok {
+						k := fmt.Sprint(bm["kind"])
+						if k == "plate" || k == "data_table" {
+							return true
+						}
+					}
+				}
+			}
+		}
+	}
+	return false
+}
 
 func manuscriptDocKey(viewKey string) string {
 	parts := strings.SplitN(viewKey, "|", 3)
@@ -390,10 +434,14 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		if next == ld.Source {
 			return
 		}
+		prevWide := docHasWideModule(ld.Parsed)
 		if err := a.commitDocumentEdit(tab.FilePath, next, true); err != nil {
 			return
 		}
 		a.syncActiveDocCompanionState(tab.FilePath, ld.Source, ld.Parsed)
+		if docHasWideModule(ld.Parsed) != prevWide {
+			a.invalidateUI()
+		}
 	}
 
 	mobileLayout := a.shell != nil && a.shell.IsMobileLayout()
@@ -437,304 +485,338 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 
 	pageCol.Children(func() {
 		modeBlurPark = ui.Box().Key("mode-blur-park:"+pane.ID+":"+tab.ID).Focusable().Style(style.Position(style.Absolute))
-		// 1. Clean Obsidian 1-row Document Header on Desktop/Tablet (Breadcrumbs + single Read/Edit toggle + Find + More)
+		// 1. Clean Obsidian 1-row Document Header on Desktop/Tablet (Breadcrumbs + responsive ui.Toolbar)
 		if !mobileLayout {
-			ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)), style.Background(tok.Surface.Alpha(0.86)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Height(36), style.Padding(0, float32(tok.Spacing16)), style.Background(tok.Surface.Alpha(0.86)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Box().Style(style.Grow(1), style.MinWidth(96), style.Overflow(style.Clip)).Children(func() {
 					components.Breadcrumbs([]string{folderLabel, docTitle}, func(i int) {
 						if i == 0 && a.shell != nil {
 							a.shell.SelectedTreePath = folderRel
 							a.invalidateUI()
 						}
-					})
+					}).TooltipTruncated()
 				})
 
-				if isSealed {
-					components.Badge("记录已锁定", components.BadgeNeutral).Style(style.AlignSelf(style.Center))
-				}
-				if ld.ParseErr != nil {
-					components.Badge("待语法闭合", components.BadgeWarning).Style(style.AlignSelf(style.Center))
-				}
-
-				if selID := a.activeSelectionForDoc(tab.FilePath); selID != "" && !isSealed {
-					if selLabel := activeSelectionLabelForDoc(ld.Parsed, selID); selLabel != "" {
-						scopePill := ui.ButtonBase().Key("doc-ai-scope:"+tab.ID).
-							Style(
-								style.AlignSelf(style.Center),
-								style.Height(float32(tok.Spacing24)),
-								style.MaxWidth(float32(tok.Spacing48)*4),
-								style.Padding(0, float32(tok.Spacing8)),
-								style.Radius(float32(tok.PillRadius)),
-								style.Background(tok.InfoBg),
-								style.BorderWidth(0),
-								style.Align(style.Center),
-								style.Gap(float32(tok.Spacing4)),
-								style.Hover(style.Background(tok.Elevated)),
-								ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
-							).
-							Label("AsterNous 当前作用域：" + selLabel + "（点击清除）").
-							OnClick(func() {
-								a.setDocActiveSelection(tab.FilePath, "")
-								a.invalidateUI()
-							})
-						theme.ApplyTactilePress(scopePill)
-						scopePill.Children(func() {
-							ui.Icon(lucide.Crosshair()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.InfoText), style.NoShrink(true))
-							ui.Text("AI 范围："+selLabel).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.InfoText), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
-							ui.Icon(lucide.X()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted), style.NoShrink(true))
-						})
+				ui.Toolbar(func() {
+					if isSealed {
+						components.Badge("记录已锁定", components.BadgeNeutral).Style(style.AlignSelf(style.Center))
 					}
-				}
+					if ld.ParseErr != nil {
+						components.Badge("待语法闭合", components.BadgeWarning).Style(style.AlignSelf(style.Center))
+					}
 
-				if tab.Mode == shell.ModeSource {
-					components.Badge("高级源码视图", components.BadgeNeutral).Style(style.AlignSelf(style.Center))
-					components.Button("返回编辑", components.ButtonSecondary).OnClick(func() {
-						setTabMode(shell.ModeEdit)
-						tab.Mode = shell.ModeEdit
-					})
-				} else {
-					// Calm compact borderless RecessedWell mode switch: [ 编辑 | 实验 | 回顾 | 手稿 ]
-					modeSegTrack := ui.Row().Key("doc-mode-seg:"+tab.ID).Style(style.AlignSelf(style.Center), style.NoShrink(true), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(0), style.Gap(float32(tok.Spacing4)*0.5))
-					theme.ApplyRecessedWell(modeSegTrack, tok)
-					modeSegTrack.Children(func() {
-						segPillShadow := style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient})
-						if tok.Dark {
-							segPillShadow = style.Shadow(
-								style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
-								style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient},
-							)
-						}
-						pillMatchKey := "doc-mode-pill:" + tab.ID
-						for _, seg := range []struct {
-							mode  shell.ViewMode
-							key   string
-							aria  string
-							label string
-							icon  *ui.SVG
-							info  bool
-						}{
-							{shell.ModeEdit, "doc-mode-ed:", "编辑设计模式 (Ctrl+E)", "编辑", lucide.Pencil(), false},
-							{shell.ModeLab, "doc-mode-lab:", "实验执行模式 · 防误触 (Ctrl+E)", "实验", lucide.FlaskConical(), true},
-							{shell.ModeReview, "doc-mode-rev:", "计划 vs 实际回顾", "回顾", lucide.Clock(), false},
-							{shell.ModeManuscript, "doc-mode-ms:", "科学手稿视图", "手稿", lucide.BookOpen(), false},
-						} {
-							seg := seg
-							act := tab.Mode == seg.mode
-							segAttrs := []style.Attr{
-								style.Height(float32(tok.Spacing24)-2),
-								style.Padding(0, float32(tok.Spacing8)),
-								style.Align(style.Center),
-								style.Radius(tok.InnerControlRadius(tok.Spacing4 / 2)),
-								style.BorderWidth(0),
-								style.Background(style.Transparent),
-								ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
-							}
-							if !act {
-								segAttrs = append(segAttrs, style.Hover(style.Background(tok.GhostHover)))
-							}
-							segBtn := ui.ButtonBase().Key(seg.key + tab.ID).
-								Style(segAttrs...).
-								Label(seg.aria).
+					if selID := a.activeSelectionForDoc(tab.FilePath); selID != "" && !isSealed {
+						if selLabel := activeSelectionLabelForDoc(ld.Parsed, selID); selLabel != "" {
+							scopePill := ui.ButtonBase().Key("doc-ai-scope:"+tab.ID).
+								Style(
+									style.AlignSelf(style.Center),
+									style.Height(float32(tok.Spacing24)),
+									style.MaxWidth(float32(tok.Spacing48)*4),
+									style.Padding(0, float32(tok.Spacing8)),
+									style.Radius(float32(tok.PillRadius)),
+									style.Background(tok.InfoBg),
+									style.BorderWidth(0),
+									style.Align(style.Center),
+									style.Gap(float32(tok.Spacing4)),
+									style.Hover(style.Background(tok.Elevated)),
+									ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+								).
+								Label("AsterNous 当前作用域：" + selLabel + "（点击清除）").
 								OnClick(func() {
-									if !act {
-										setTabMode(seg.mode)
-										tab.Mode = seg.mode
-									}
+									a.setDocActiveSelection(tab.FilePath, "")
+									a.invalidateUI()
 								})
-							theme.ApplyTactilePress(segBtn)
-							segBtn.Children(func() {
-								ui.Box().IgnoreInput(true).Style(
-									style.Position(style.Absolute),
-									style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
-								).Children(func() {
-									if act {
-										ui.Box().IgnoreInput(true).Style(
-											style.Position(style.Absolute),
-											style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
-											style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
-											style.Background(tok.Surface),
-											style.BorderWidth(0),
-											segPillShadow,
-											theme.SharedPillTransition(pillMatchKey),
-										)
-									}
-								})
-								col := tok.TextMuted
-								fw := style.Medium
-								if act {
-									col = tok.Text
-									if seg.info {
-										col = tok.InfoText
-									}
-									fw = style.Semibold
+							theme.ApplyTactilePress(scopePill)
+							scopePill.Children(func() {
+								ui.Icon(lucide.Crosshair()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.InfoText), style.NoShrink(true))
+								ui.Text("AI 范围："+selLabel).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.InfoText), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0)).TooltipTruncated()
+								ui.Icon(lucide.X()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+							})
+						}
+					}
+
+					if tab.Mode == shell.ModeSource {
+						components.Badge("高级源码视图", components.BadgeNeutral).Style(style.AlignSelf(style.Center))
+						components.Button("返回编辑", components.ButtonSecondary).OnClick(func() {
+							setTabMode(shell.ModeEdit)
+							tab.Mode = shell.ModeEdit
+						})
+					} else {
+						// Calm compact borderless RecessedWell mode switch: [ 编辑 | 实验 | 回顾 | 手稿 ]
+						modeSegTrack := ui.Row().Key("doc-mode-seg:"+tab.ID).Style(style.AlignSelf(style.Center), style.NoShrink(true), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(0), style.Gap(float32(tok.Spacing4)*0.5))
+						theme.ApplyRecessedWell(modeSegTrack, tok)
+						modeSegTrack.Children(func() {
+							segPillShadow := style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient})
+							if tok.Dark {
+								segPillShadow = style.Shadow(
+									style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
+									style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient},
+								)
+							}
+							pillMatchKey := "doc-mode-pill:" + tab.ID
+							for _, seg := range []struct {
+								mode  shell.ViewMode
+								key   string
+								aria  string
+								label string
+								icon  *ui.SVG
+								info  bool
+							}{
+								{shell.ModeEdit, "doc-mode-ed:", "编辑设计模式 (Ctrl+E)", "编辑", lucide.Pencil(), false},
+								{shell.ModeLab, "doc-mode-lab:", "实验执行模式 · 防误触 (Ctrl+E)", "实验", lucide.FlaskConical(), true},
+								{shell.ModeReview, "doc-mode-rev:", "计划 vs 实际回顾", "回顾", lucide.Clock(), false},
+								{shell.ModeManuscript, "doc-mode-ms:", "科学手稿视图", "手稿", lucide.BookOpen(), false},
+							} {
+								seg := seg
+								act := tab.Mode == seg.mode
+								segAttrs := []style.Attr{
+									style.Height(float32(tok.Spacing24) - 2),
+									style.Padding(0, float32(tok.Spacing8)),
+									style.Align(style.Center),
+									style.Radius(tok.InnerControlRadius(tok.Spacing4 / 2)),
+									style.BorderWidth(0),
+									style.Background(style.Transparent),
+									ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 								}
-								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-									ui.Icon(seg.icon).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(col))
-									ui.Text(seg.label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(fw), style.TextColor(col), style.SingleLine(true))
+								if !act {
+									segAttrs = append(segAttrs, style.Hover(style.Background(tok.GhostHover)))
+								}
+								segBtn := ui.ButtonBase().Key(seg.key + tab.ID).
+									Style(segAttrs...).
+									Label(seg.aria).
+									OnClick(func() {
+										if !act {
+											setTabMode(seg.mode)
+											tab.Mode = seg.mode
+										}
+									})
+								theme.ApplyTactilePress(segBtn)
+								segBtn.Children(func() {
+									ui.Box().IgnoreInput(true).Style(
+										style.Position(style.Absolute),
+										style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+									).Children(func() {
+										if act {
+											ui.Box().IgnoreInput(true).Style(
+												style.Position(style.Absolute),
+												style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+												style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
+												style.Background(tok.Surface),
+												style.BorderWidth(0),
+												segPillShadow,
+												astermotion.LiquidCapsuleTransition(pillMatchKey),
+											)
+										}
+									})
+									col := tok.TextMuted
+									fw := style.Medium
+									if act {
+										col = tok.Text
+										if seg.info {
+											col = tok.InfoText
+										}
+										fw = style.Semibold
+									}
+									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+										ui.Icon(seg.icon).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(col))
+										ui.Text(seg.label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(fw), style.TextColor(col), style.SingleLine(true))
+									})
 								})
+							}
+						})
+					}
+
+					findBtn := components.IconButton(lucide.Search(), "页内查找 (Ctrl+F)", components.ButtonGhost).
+						Style(style.Dynamic(func() style.Attr {
+							if findOpen.Get() {
+								return style.Background(tok.AccentSoftBg)
+							}
+							return style.Attr{}
+						})).
+						OnClick(func() {
+							findOpen.Set(!findOpen.Peek())
+						})
+					_ = findBtn
+
+					moreBtn := components.IconButton(lucide.Ellipsis(), "更多文档操作", components.ButtonGhost)
+					kit.PopoverMenuButton(moreBtn, func(m *ui.Menu) {
+						if ld.Parsed != nil {
+							m.Item("导出 PDF 执行单…").OnClick(func() {
+								a.startDocumentPDFExport(docTitle, "", "", a.vault.Root, ld.Parsed)
+							})
+							m.Item("导出 Word 报告 (.docx)…").OnClick(func() {
+								if err := a.exportDocumentDocx(tab.FilePath, ld.Parsed); err != nil {
+									if a.shell != nil {
+										a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "导出 Word 失败：" + err.Error()})
+									} else {
+										addPageToast("导出 Word 失败："+err.Error(), "warning")
+									}
+								}
+							})
+							m.Item("导出 Markdown (.md)…").OnClick(func() {
+								var selRun *asterdoc.ScientificRun
+								if tab.Mode == shell.ModeReview {
+									selRun = a.selectedReviewRunForDesign(tab.FilePath)
+								}
+								if err := a.exportDocumentMarkdown(tab.FilePath, ld.Parsed, selRun); err != nil {
+									if a.shell != nil {
+										a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "导出 Markdown 失败：" + err.Error()})
+									} else {
+										addPageToast("导出 Markdown 失败："+err.Error(), "warning")
+									}
+								}
+							})
+							m.Item("导出 Excel (.xlsx)…").OnClick(func() {
+								a.runPaletteActionErrorToast("导出 Excel", a.exportActiveDocXLSX())
+							})
+							m.Item("导出 GraphPad Prism (.pzfx)…").OnClick(func() {
+								a.runPaletteActionErrorToast("导出 Prism", a.exportActiveDocPZFX())
+							})
+							m.Item("导出 Tidy CSV (Prism / R)…").OnClick(func() {
+								if err := a.exportDocumentTidyCSV(tab.FilePath, ld.Parsed, ""); err != nil {
+									addPageToast("导出 Tidy CSV 失败："+err.Error(), "warning")
+								}
+							})
+							m.Item("导出完整项目包 (.asterbundle)…").OnClick(func() {
+								a.runPaletteActionErrorToast("导出项目包", a.exportActiveDocBundle())
+							})
+							m.Item("导出 RO-Crate 归档 (.eln)…").OnClick(func() {
+								a.runPaletteActionErrorToast("导出 RO-Crate 归档", a.exportActiveDocELN())
+							})
+						}
+						m.Separator()
+						if !isSealed {
+							m.Item("导入酶标仪矩阵 (CSV / XLSX)…").OnClick(func() {
+								if err := a.importPlateDataIntoDoc(tab.FilePath, ""); err != nil {
+									addPageToast("导入仪器数据失败："+err.Error(), "warning")
+								}
+							})
+							m.Item("导入 Prism (.pzfx)…").OnClick(func() {
+								a.runPaletteActionErrorToast("导入 Prism", a.importPZFXAction())
+							})
+						}
+						m.Item("导入 SOP 文档 (.docx / .md / .txt)…").OnClick(func() {
+							a.runPaletteActionErrorToast("导入 SOP 文档", a.importSOPAction())
+						})
+						m.Item("导入项目包 (.asterbundle)…").OnClick(func() {
+							a.runPaletteActionErrorToast("导入项目包", a.importAsterBundleAction())
+						})
+						if ld.Parsed != nil {
+							m.Item("分享实验文档…").OnClick(func() {
+								if err := a.shareDocument(tab.FilePath, ld.Parsed); err != nil {
+									if a.shell != nil {
+										a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "分享实验文档失败：" + err.Error()})
+									} else {
+										addPageToast("分享实验文档失败："+err.Error(), "warning")
+									}
+								}
+							})
+						}
+						m.Separator()
+						if !isSealed {
+							m.Item("电子签章锁定记录").OnClick(func() {
+								a.runPaletteActionErrorToast("电子签章锁定", a.sealActiveDocumentAction())
+							})
+						}
+						m.Item("校验签名完整性").OnClick(func() {
+							a.runPaletteActionErrorToast("签名校验", a.verifyActiveDocumentSealAction())
+						})
+						m.Separator()
+						m.Item("另存为模板").OnClick(func() {
+							if tpl, err := a.vault.SaveAsTemplate(tab.FilePath, docTitle); err == nil {
+								a.refreshVaultTreeAndCalendar()
+								c.AddToast(ui.Toast{Title: "已保存为模板：" + tpl.Name, Type: "success"})
+							}
+						})
+						m.Item("创建副本").OnClick(func() {
+							if dup, err := a.vault.DuplicateFile(tab.FilePath, docDate); err == nil {
+								a.refreshVaultTreeAndCalendar()
+								a.openVaultFileInActivePane(dup.RelPath, dup.Title)
+							}
+						})
+						m.Separator()
+						m.Item("复制纯文本原文").OnClick(func() {
+							c.WriteClipboard(ld.Source)
+							c.AddToast(ui.Toast{Title: "已复制文档原文", Type: "success"})
+						})
+						if !isSealed {
+							srcLbl := "查看源码（高级）"
+							if tab.Mode == shell.ModeSource {
+								srcLbl = "返回可视化编辑"
+							}
+							m.Item(srcLbl).OnClick(func() {
+								if tab.Mode == shell.ModeSource {
+									setTabMode(shell.ModeEdit)
+									tab.Mode = shell.ModeEdit
+								} else {
+									setTabMode(shell.ModeSource)
+									tab.Mode = shell.ModeSource
+								}
+							})
+						}
+						m.Separator()
+						m.Item("在文件管理器中显示").OnClick(func() {
+							a.revealPathInOS(tab.FilePath)
+						})
+						if !isSealed {
+							m.Item("移入回收站").OnClick(func() {
+								a.deleteVaultFile(tab.FilePath)
 							})
 						}
 					})
-				}
-
-				findBtn := components.IconButton(lucide.Search(), "页内查找 (Ctrl+F)", components.ButtonGhost).
-					Style(style.Dynamic(func() style.Attr {
-						if findOpen.Get() {
-							return style.Background(tok.AccentSoftBg)
-						}
-						return style.Attr{}
-					})).
-					OnClick(func() {
-						findOpen.Set(!findOpen.Peek())
-					})
-				_ = findBtn
-
-				moreBtn := components.IconButton(lucide.Ellipsis(), "更多文档操作", components.ButtonGhost)
-				kit.PopoverMenuButton(moreBtn, func(m *ui.Menu) {
-					if ld.Parsed != nil {
-						m.Item("导出 PDF 执行单…").OnClick(func() {
-							a.startDocumentPDFExport(docTitle, "", "", a.vault.Root, ld.Parsed)
-						})
-						m.Item("导出 Word 报告 (.docx)…").OnClick(func() {
-							if err := a.exportDocumentDocx(tab.FilePath, ld.Parsed); err != nil {
-								if a.shell != nil {
-									a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "导出 Word 失败：" + err.Error()})
-								} else {
-									addPageToast("导出 Word 失败："+err.Error(), "warning")
-								}
-							}
-						})
-						m.Item("导出 Markdown (.md)…").OnClick(func() {
-							var selRun *asterdoc.ScientificRun
-							if tab.Mode == shell.ModeReview {
-								selRun = a.selectedReviewRunForDesign(tab.FilePath)
-							}
-							if err := a.exportDocumentMarkdown(tab.FilePath, ld.Parsed, selRun); err != nil {
-								if a.shell != nil {
-									a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "导出 Markdown 失败：" + err.Error()})
-								} else {
-									addPageToast("导出 Markdown 失败："+err.Error(), "warning")
-								}
-							}
-						})
-						m.Item("导出 Excel (.xlsx)…").OnClick(func() {
-							a.runPaletteActionErrorToast("导出 Excel", a.exportActiveDocXLSX())
-						})
-						m.Item("导出 GraphPad Prism (.pzfx)…").OnClick(func() {
-							a.runPaletteActionErrorToast("导出 Prism", a.exportActiveDocPZFX())
-						})
-						m.Item("导出 Tidy CSV (Prism / R)…").OnClick(func() {
-							if err := a.exportDocumentTidyCSV(tab.FilePath, ld.Parsed, ""); err != nil {
-								addPageToast("导出 Tidy CSV 失败："+err.Error(), "warning")
-							}
-						})
-						m.Item("导出完整项目包 (.asterbundle)…").OnClick(func() {
-							a.runPaletteActionErrorToast("导出项目包", a.exportActiveDocBundle())
-						})
-						m.Item("导出 RO-Crate 归档 (.eln)…").OnClick(func() {
-							a.runPaletteActionErrorToast("导出 RO-Crate 归档", a.exportActiveDocELN())
-						})
-					}
-					m.Separator()
-					if !isSealed {
-						m.Item("导入酶标仪矩阵 (CSV / XLSX)…").OnClick(func() {
-							if err := a.importPlateDataIntoDoc(tab.FilePath, ""); err != nil {
-								addPageToast("导入仪器数据失败："+err.Error(), "warning")
-							}
-						})
-						m.Item("导入 Prism (.pzfx)…").OnClick(func() {
-							a.runPaletteActionErrorToast("导入 Prism", a.importPZFXAction())
-						})
-					}
-					m.Item("导入 SOP 文档 (.docx / .md / .txt)…").OnClick(func() {
-						a.runPaletteActionErrorToast("导入 SOP 文档", a.importSOPAction())
-					})
-					m.Item("导入项目包 (.asterbundle)…").OnClick(func() {
-						a.runPaletteActionErrorToast("导入项目包", a.importAsterBundleAction())
-					})
-					if ld.Parsed != nil {
-						m.Item("分享实验文档…").OnClick(func() {
-							if err := a.shareDocument(tab.FilePath, ld.Parsed); err != nil {
-								if a.shell != nil {
-									a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "分享实验文档失败：" + err.Error()})
-								} else {
-									addPageToast("分享实验文档失败："+err.Error(), "warning")
-								}
-							}
-						})
-					}
-					m.Separator()
-					if !isSealed {
-						m.Item("电子签章锁定记录").OnClick(func() {
-							a.runPaletteActionErrorToast("电子签章锁定", a.sealActiveDocumentAction())
-						})
-					}
-					m.Item("校验签名完整性").OnClick(func() {
-						a.runPaletteActionErrorToast("签名校验", a.verifyActiveDocumentSealAction())
-					})
-					m.Separator()
-					m.Item("另存为模板").OnClick(func() {
-						if tpl, err := a.vault.SaveAsTemplate(tab.FilePath, docTitle); err == nil {
-							a.refreshVaultTreeAndCalendar()
-							c.AddToast(ui.Toast{Title: "已保存为模板：" + tpl.Name, Type: "success"})
-						}
-					})
-					m.Item("创建副本").OnClick(func() {
-						if dup, err := a.vault.DuplicateFile(tab.FilePath, docDate); err == nil {
-							a.refreshVaultTreeAndCalendar()
-							a.openVaultFileInActivePane(dup.RelPath, dup.Title)
-						}
-					})
-					m.Separator()
-					m.Item("复制纯文本原文").OnClick(func() {
-						c.WriteClipboard(ld.Source)
-						c.AddToast(ui.Toast{Title: "已复制文档原文", Type: "success"})
-					})
-					if !isSealed {
-						srcLbl := "查看源码（高级）"
-						if tab.Mode == shell.ModeSource {
-							srcLbl = "返回可视化编辑"
-						}
-						m.Item(srcLbl).OnClick(func() {
-							if tab.Mode == shell.ModeSource {
-								setTabMode(shell.ModeEdit)
-								tab.Mode = shell.ModeEdit
-							} else {
-								setTabMode(shell.ModeSource)
-								tab.Mode = shell.ModeSource
-							}
-						})
-					}
-					m.Separator()
-					m.Item("在文件管理器中显示").OnClick(func() {
-						a.revealPathInOS(tab.FilePath)
-					})
-					if !isSealed {
-						m.Item("移入回收站").OnClick(func() {
-							a.deleteVaultFile(tab.FilePath)
-						})
-					}
-				})
+				}).Label("文档工具栏").Style(style.MinWidth(0), style.Shrink(1), style.Gap(float32(tok.Spacing4)), style.Padding(0), style.Align(style.Center))
 			})
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
 		}
 
-		// In-page Find Bar (Ctrl+F)
-		activeHitIdx := a.pool().Float("doc-find-hit:"+pane.ID+":"+tab.ID, nil)
-		ui.Show(func() bool { return findOpen.Get() && tab.Mode != shell.ModeSource }, func() {
-			stepHit := func(delta int) {
-				targets := collectVisibleFindTargets(ld.Source, ld.Parsed, findQuery.Peek())
-				if len(targets) == 0 {
-					activeHitIdx.Set(0)
+		// Native In-Page FindBar (Ctrl+F) + live TextHighlight on document content
+		findMatch := a.docFindMatchSignal(pane.ID + ":" + tab.ID)
+		docHighlight := &ui.TextHighlight{
+			Terms: func() []string {
+				if !findOpen.Get() {
+					return nil
+				}
+				q := strings.TrimSpace(findQuery.Get())
+				if q == "" {
+					return nil
+				}
+				return []string{q}
+			},
+			Current: func() int {
+				if !findOpen.Get() {
+					return -1
+				}
+				return findMatch.Get()
+			},
+			Color:        tok.Warning.Alpha(0.28),
+			CurrentColor: tok.Warning.Alpha(0.55),
+		}
+		if tab.Mode != shell.ModeSource {
+			ui.FindBar(findOpen, findQuery, func() int {
+				q := strings.TrimSpace(findQuery.Get())
+				if q == "" {
+					return 0
+				}
+				vc := countVisibleFindMatches(ld.Source, ld.Parsed, q)
+				hc := docHighlight.Count()
+				if vc > hc {
+					return vc
+				}
+				return hc
+			}, findMatch)
+			ui.Watch(findMatch.Get, func(next, prev int) {
+				if !findOpen.Peek() || next == prev {
 					return
 				}
-				cur := int(activeHitIdx.Peek())
-				next := (cur + delta) % len(targets)
-				if next < 0 {
-					next += len(targets)
+				targets := collectVisibleFindTargets(ld.Source, ld.Parsed, findQuery.Peek())
+				if len(targets) == 0 {
+					return
 				}
-				activeHitIdx.Set(float64(next))
-				hit := targets[next]
+				idx := next % len(targets)
+				if idx < 0 {
+					idx += len(targets)
+				}
+				hit := targets[idx]
 				if hit.StepID != "" {
 					a.scrollToStepID = hit.StepID
 				} else if hit.ModuleID != "" && a.liveViews != nil {
@@ -747,52 +829,13 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 					}
 				}
 				a.invalidateUI()
-			}
-			ui.Row().Key("doc-find-bar").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)), style.Background(tok.Elevated), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Icon(lucide.Search()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Accent))
-				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-					tb := components.TextBox(findQuery, components.TextBoxOptions{Placeholder: "在当前实验步骤与模块中查找…"}).Style(style.Width(style.Fill))
-					tb.AutoFocus()
-					tb.OnShortcut(0, ui.KeyEnter, func() {
-						stepHit(1)
-					})
-					tb.OnShortcut(ui.Shift, ui.KeyEnter, func() {
-						stepHit(-1)
-					})
-					tb.OnShortcut(0, ui.KeyEscape, func() {
-						findOpen.Set(false)
-						findQuery.Set("")
-						activeHitIdx.Set(0)
-					})
-				})
-				ui.Show(func() bool { return strings.TrimSpace(findQuery.Get()) != "" }, func() {
-					components.Badge(func() string {
-						hits := countVisibleFindMatches(ld.Source, ld.Parsed, findQuery.Get())
-						if hits == 0 {
-							return "0 处匹配"
-						}
-						cur := int(activeHitIdx.Get())
-						if cur < 0 || cur >= hits {
-							cur = 0
-						}
-						return fmt.Sprintf("%d / %d", cur+1, hits)
-					})
-					components.Button("上一个", components.ButtonGhost).Tooltip("上一个匹配 (Shift+Enter)").OnClick(func() {
-						stepHit(-1)
-					})
-					components.Button("下一个", components.ButtonGhost).Tooltip("下一个匹配 (Enter)").OnClick(func() {
-						stepHit(1)
-					})
-				})
-				ui.Spacer()
-				components.IconButton(lucide.X(), "关闭查找", components.ButtonGhost).OnClick(func() {
-					findOpen.Set(false)
-					findQuery.Set("")
-					activeHitIdx.Set(0)
-				})
 			})
-			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
-		})
+			ui.Watch(findOpen.Get, func(open, _ bool) {
+				if !open {
+					findMatch.Set(0)
+				}
+			})
+		}
 
 		// 2. Source Mode
 		if tab.Mode == shell.ModeSource {
@@ -1632,6 +1675,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 
 		ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
 			docScroll := ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill))
+			paneSize := docScroll.Size()
 			if mobileLayout && a.shell != nil {
 				docScroll.TrackScroll(a.shell.MobileContentScrollState()).
 					ScrollbarInsets(style.Pad(a.shell.MobileTopReserve(), 0, a.shell.MobileBottomReserve(), 0))
@@ -1652,57 +1696,81 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				padH = float32(tok.Spacing12)
 				padBot = a.shell.MobileBottomReserve() + float32(tok.Spacing24)
 			}
-			docScroll.Children(func() {
-				// Readable line length adapts smoothly to viewport width (widens gently on 27"+ monitors)
-				winW := c.Size().Peek().Width
-				paneW := docScroll.Bounds().W
-				if paneW <= 0 {
-					paneW = winW - float32(tok.Spacing48)*5
+			resolvePaneW := func(measuredW float32) float32 {
+				if measuredW > 0 {
+					return measuredW
 				}
+				winW := c.Size().Peek().Width
+				if mobileLayout || winW <= 0 {
+					return winW
+				}
+				// Deterministic Frame-1 fallback matching Shell.RenderSplitView chrome
+				// so Frame 1 and Frame 2 resolve to the exact same asterdoc width bucket (zero remount).
+				w := winW
+				if a.shell != nil && a.shell.InSplitViewRoot() {
+					if leftW := a.shell.LeftSidebarWidth(); leftW > 0 {
+						w -= leftW + 1
+					}
+					if rightW := a.shell.RightDrawerWidth(); rightW > 0 {
+						w -= rightW + 1
+					}
+					railW := float32(tok.Spacing32) + float32(tok.Spacing8)
+					w -= railW
+					if cols := a.shell.HorizontalSplitPaneCount(); cols > 1 {
+						w = (w - float32(cols-1)) / float32(cols)
+					}
+					paneFrameW := float32(tok.Spacing8)*2 + 2
+					w -= paneFrameW
+				}
+				if w < 320 {
+					w = 320
+				}
+				return w
+			}
+			docScroll.Children(func() {
+				// Readable line length adapts smoothly to actual pane width via asterdoc's single docCol.Size() DynamicOn.
+				winW := c.Size().Peek().Width
+				paneW := resolvePaneW(paneSize.Peek().Width)
 				maxColW := float32(780)
-				wideColW := float32(860)
+				wideColW := float32(920)
 				if winW >= 1800 {
 					maxColW = 860
 				}
-				if doc != nil {
-					for _, m := range doc.Modules {
-						if m.Kind == "plate" || m.Kind == "data_table" {
-							maxColW = wideColW
-							break
-						}
-						if m.Kind == "step" {
-							if blks, ok := m.Data["blocks"].([]any); ok {
-								for _, raw := range blks {
-									if bm, ok := raw.(map[string]any); ok {
-										k := fmt.Sprint(bm["kind"])
-										if k == "plate" || k == "data_table" {
-											maxColW = wideColW
-											break
-										}
-									}
-								}
-							}
-						}
-					}
+				if docHasWideModule(doc) {
+					maxColW = wideColW
 				}
 				sidenoteW := float32(tok.Spacing48)*4 + float32(tok.Spacing32)
 				sidenoteGap := float32(tok.Spacing24)
 				showSidenotes := !mobileLayout && asterdoc.HasFootnotes(ld.Source) && paneW >= 920
 				v.ShowRightSidenotes = showSidenotes
 				v.SidenoteWidth = sidenoteW
-				outerMaxW := maxColW
+				contentMaxW := maxColW
 				if showSidenotes {
-					outerMaxW = maxColW + sidenoteW + sidenoteGap
-					if paneW > 0 && outerMaxW > paneW-padH {
-						outerMaxW = paneW - padH
+					contentMaxW = maxColW + sidenoteW + sidenoteGap
+				}
+				outerMaxW := contentMaxW
+				if !mobileLayout {
+					outerMaxW = contentMaxW + padH*2
+					if paneW > 0 && outerMaxW > paneW {
+						outerMaxW = paneW
 					}
 				}
+				innerAvailW := outerMaxW - padH*2
+				if paneW > 0 && paneW-padH*2 < innerAvailW {
+					innerAvailW = paneW - padH*2
+				}
+				if innerAvailW < 240 {
+					innerAvailW = 240
+				}
+				v.ContainerWidth = innerAvailW
 				ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center)).Children(func() {
 					colStyle := []style.Attr{style.Width(style.Fill), style.Padding(padTop, padH, padBot, padH), style.Gap(docGap)}
 					if !mobileLayout {
 						colStyle = append(colStyle, style.MaxWidth(outerMaxW))
 					}
-					ui.Column().Style(colStyle...).Children(func() {
+					docContentCol := ui.Column().Style(colStyle...)
+					docContentCol.HighlightText(docHighlight)
+					docContentCol.Children(func() {
 						// Clean unframed `# Title` (Craft/Obsidian borderless display heading, Semibold weight)
 						if tab.Mode == shell.ModeEdit && !isSealed {
 							if a.liveTitleDrafts == nil {
@@ -2007,6 +2075,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 										fv.SearchQuery = findQuery.Peek()
 										fv.BaseDir = a.vault.Root
 										fv.MobileCompact = mobileLayout
+										fv.ContainerWidth = v.ContainerWidth
 										fv.Mode = asterdoc.ModeProtocol
 										fv.LabMode = false
 										fv.ReadOnly = true
@@ -2146,22 +2215,28 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 					})
 				})
 			})
+			// Calm bottom-centered Liquid Glass floating toolbar pill over progressive scroll-edge glass
+			if !mobileLayout {
+				scrollEdge := ui.Box().Key("doc-scroll-edge-bot").IgnoreInput(true).Style(
+					style.Position(style.Absolute),
+					style.Left(0), style.Right(0), style.Bottom(0),
+					style.Height(float32(tok.Spacing48)+float32(tok.Spacing12)),
+				)
+				astertokens.ApplyScrollEdgeGlass(scrollEdge, tok.Tokens, astertokens.ScrollEdgeBottomSoft)
+
+				ui.Row().Key("doc-ftb-rail").PassThrough(true).Style(
+					style.Position(style.Absolute),
+					style.Left(0), style.Right(0), style.Bottom(0),
+					style.Padding(float32(tok.Spacing4), float32(tok.Spacing16), float32(tok.Spacing12), float32(tok.Spacing16)),
+					style.Justify(style.Center),
+					style.Align(style.Center),
+				).Children(func() {
+					v.RenderFloatingToolbar(tab.Mode == shell.ModeLab)
+				})
+			}
 			v.RenderPlateOverlay()
 			a.renderPlateImportDialog(tab.FilePath)
 		})
-		// Calm bottom-centered floating toolbar pill on desktop/tablet: keeps at most 2 horizontal
-		// bars above the document title (tab bar + doc header) while keeping all toolbar actions
-		// (including '+' Slash trigger and Lab Mode locked state) reachable without clipping headings.
-		if !mobileLayout {
-			ui.Row().Key("doc-ftb-rail").Style(
-				style.Width(style.Fill),
-				style.Padding(float32(tok.Spacing4), float32(tok.Spacing16), float32(tok.Spacing8), float32(tok.Spacing16)),
-				style.Justify(style.Center),
-				style.Background(tok.Canvas),
-			).Children(func() {
-				v.RenderFloatingToolbar(tab.Mode == shell.ModeLab)
-			})
-		}
 	})
 }
 

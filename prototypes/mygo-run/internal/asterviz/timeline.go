@@ -59,10 +59,10 @@ type ResolvedTimelineStep struct {
 func DefaultTimelinePlan() TimelinePlan {
 	base := time.Date(2026, 12, 8, 8, 0, 0, 0, time.Local)
 	t0 := base
-	t1 := base.Add(1 * time.Hour)  // 09:00
-	t2 := base.Add(3 * time.Hour)  // 11:00
-	t3 := base.Add(5 * time.Hour)  // 13:00
-	t4 := base.Add(6 * time.Hour)  // 14:00
+	t1 := base.Add(1 * time.Hour) // 09:00
+	t2 := base.Add(3 * time.Hour) // 11:00
+	t3 := base.Add(5 * time.Hour) // 13:00
+	t4 := base.Add(6 * time.Hour) // 14:00
 	actSeedStart := t0
 	actSeedEnd := t1
 	actIncStart := t1
@@ -345,12 +345,6 @@ func RenderTimeline(c *ui.Context, tok theme.Tokens, opts TimelineViewOpts) {
 		tickSig.Set(tickSig.Peek() + 1)
 	}
 
-	winSize := c.Size()
-	isMobile := func() bool {
-		vw := winSize.Get().Width
-		return vw > 0 && vw < 680
-	}
-
 	steelMid := toStyleColor(EditorialSteelBlue)
 	steelDeep := toStyleColor(EditorialSteelDeep)
 	if tok.Dark {
@@ -373,144 +367,148 @@ func RenderTimeline(c *ui.Context, tok theme.Tokens, opts TimelineViewOpts) {
 	provider := TimelineProvider{}
 	ct := components.ChartThemeFor(tok.Tokens)
 
-	ui.DynamicOn(isMobile, func(mobile bool) {
-		pad := float32(tok.Spacing24)
-		gap := float32(tok.Spacing16)
-		if mobile {
-			pad = float32(tok.Spacing12)
-			gap = float32(tok.Spacing12)
-		}
-
-		ui.Column().Style(
-			s.Width(s.Fill),
-			s.Padding(pad),
-			s.Background(tok.Surface),
-			s.Radius(float32(tok.PanelRadius)),
-			s.BorderWidth(1),
-			s.BorderColor(tok.BorderSubtle),
-			s.Gap(gap),
-		).Children(func() {
-			headerTitle := func() {
-				ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-					ui.Text("AsterViz · 同轴时间轴与串行顺延（AV-09）").
-						Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
-					ui.Text(func() string {
-						_ = tickSig.Get()
-						return tx.StatusText()
-					}).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(func() s.Color {
-						_ = tickSig.Get()
-						switch tx.State {
-						case TxCommitted:
-							return tok.Success
-						case TxError:
-							return tok.Danger
-						case TxPreview:
-							return steelMid
-						default:
-							return tok.TextMuted
-						}
-					}))
-				})
-			}
-
-			headerModes := func() {
-				ui.Row().Style(s.Wrap(true), s.Gap(float32(tok.Spacing4))).Children(func() {
-					modes := []struct {
-						m   ProjectionMode
-						lbl string
-					}{
-						{ModeInline, "Inline"},
-						{ModeTable, "Table"},
-						{ModeTransfer, "Timeline"},
-						{ModeOperate, "Operate"},
-					}
-					for _, item := range modes {
-						item := item
-						btn := ui.ButtonBase().Key("av-tl-mode-"+string(item.m)).
-							Style(
-								s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-								s.Radius(float32(tok.ControlRadius)),
-								s.Dynamic(func() s.Attr {
-									if modeSig.Get() == item.m {
-										return activeBtnStyle
-									}
-									return idleBtnStyle
-								}),
-							).Label(item.lbl)
-						btn.Children(func() {
-							ui.Text(item.lbl).Style(
-								s.FontSize(float32(tok.TextMeta)),
-								s.FontWeight(s.Bold),
-								s.TextColor(func() s.Color {
-									if modeSig.Get() == item.m {
-										return steelDeep
-									}
-									return tok.TextMuted
-								}),
-							)
-						})
-						btn.OnClick(func() {
-							modeSig.Set(item.m)
-						})
-					}
-				})
-			}
-
+	host := ui.Column().Style(s.Width(s.Fill))
+	isMobile := containerNarrow(c, host)
+	host.Children(func() {
+		ui.DynamicOn(isMobile, func(mobile bool) {
+			pad := float32(tok.Spacing24)
+			gap := float32(tok.Spacing16)
 			if mobile {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8))).Children(func() {
-					headerTitle()
-					headerModes()
-				})
-			} else {
-				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-					headerTitle()
-					headerModes()
-				})
+				pad = float32(tok.Spacing12)
+				gap = float32(tok.Spacing12)
 			}
 
-			ui.Dynamic(func() {
-				mode := modeSig.Get()
-				_ = tickSig.Get()
-
-				pCtx := ProjectionContext{
-					Mode:         mode,
-					Precision:    PrecisionProportional,
-					Dark:         tok.Dark,
-					Mobile:       mobile,
-					ReduceMotion: opts.ReduceMotion || theme.ReducedMotionEnabled(),
-				}
-				spec, err := provider.BuildScene(pCtx, ScientificObject{
-					Kind:    "timer",
-					ID:      "cck8-schedule",
-					Title:   tx.Draft.Title,
-					Payload: tx.Draft,
-				})
-				if err != nil {
-					spec, _ = provider.BuildScene(pCtx, ScientificObject{
-						Kind:    "timer",
-						ID:      "cck8-schedule",
-						Title:   tx.Saved.Title,
-						Payload: tx.Saved,
+			ui.Column().Style(
+				s.Width(s.Fill),
+				s.Padding(pad),
+				s.Background(tok.Surface),
+				s.Radius(float32(tok.PanelRadius)),
+				s.BorderWidth(1),
+				s.BorderColor(tok.BorderSubtle),
+				s.Gap(gap),
+			).Children(func() {
+				headerTitle := func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+						ui.Text("AsterViz · 同轴时间轴与串行顺延（AV-09）").
+							Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+						ui.Text(func() string {
+							_ = tickSig.Get()
+							return tx.StatusText()
+						}).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(func() s.Color {
+							_ = tickSig.Get()
+							switch tx.State {
+							case TxCommitted:
+								return tok.Success
+							case TxError:
+								return tok.Danger
+							case TxPreview:
+								return steelMid
+							default:
+								return tok.TextMuted
+							}
+						}))
 					})
 				}
 
-				resolved, err := ComputeSerialCascade(tx.Draft)
-				if err != nil {
-					resolved, _ = ComputeSerialCascade(tx.Saved)
+				headerModes := func() {
+					ui.Row().Style(s.Wrap(true), s.Gap(float32(tok.Spacing4))).Children(func() {
+						modes := []struct {
+							m   ProjectionMode
+							lbl string
+						}{
+							{ModeInline, "Inline"},
+							{ModeTable, "Table"},
+							{ModeTransfer, "Timeline"},
+							{ModeOperate, "Operate"},
+						}
+						for _, item := range modes {
+							item := item
+							btn := ui.ButtonBase().Key("av-tl-mode-"+string(item.m)).
+								Style(
+									s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+									s.Radius(float32(tok.ControlRadius)),
+									s.Dynamic(func() s.Attr {
+										if modeSig.Get() == item.m {
+											return activeBtnStyle
+										}
+										return idleBtnStyle
+									}),
+								).Label(item.lbl)
+							btn.Children(func() {
+								ui.Text(item.lbl).Style(
+									s.FontSize(float32(tok.TextMeta)),
+									s.FontWeight(s.Bold),
+									s.TextColor(func() s.Color {
+										if modeSig.Get() == item.m {
+											return steelDeep
+										}
+										return tok.TextMuted
+									}),
+								)
+							})
+							btn.OnClick(func() {
+								modeSig.Set(item.m)
+							})
+						}
+					})
 				}
 
-				switch mode {
-				case ModeInline:
-					renderInlineProjection(tok, spec, steelMist, steelDeep)
-				case ModeTable:
-					renderTimelineTable(tok, resolved, steelDeep, amberCol)
-				case ModeTransfer, ModeOperate:
-					renderCoaxialTimelineBody(
-						tok, ct, mobile, mode, tx, resolved,
-						activeBtnStyle, idleBtnStyle, steelMid, steelDeep, amberCol,
-						opts.OnCommit, bump,
-					)
+				if mobile {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8))).Children(func() {
+						headerTitle()
+						headerModes()
+					})
+				} else {
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+						headerTitle()
+						headerModes()
+					})
 				}
+
+				ui.Dynamic(func() {
+					mode := modeSig.Get()
+					_ = tickSig.Get()
+
+					pCtx := ProjectionContext{
+						Mode:         mode,
+						Precision:    PrecisionProportional,
+						Dark:         tok.Dark,
+						Mobile:       mobile,
+						ReduceMotion: opts.ReduceMotion || theme.ReducedMotionEnabled(),
+					}
+					spec, err := provider.BuildScene(pCtx, ScientificObject{
+						Kind:    "timer",
+						ID:      "cck8-schedule",
+						Title:   tx.Draft.Title,
+						Payload: tx.Draft,
+					})
+					if err != nil {
+						spec, _ = provider.BuildScene(pCtx, ScientificObject{
+							Kind:    "timer",
+							ID:      "cck8-schedule",
+							Title:   tx.Saved.Title,
+							Payload: tx.Saved,
+						})
+					}
+
+					resolved, err := ComputeSerialCascade(tx.Draft)
+					if err != nil {
+						resolved, _ = ComputeSerialCascade(tx.Saved)
+					}
+
+					switch mode {
+					case ModeInline:
+						renderInlineProjection(tok, spec, steelMist, steelDeep)
+					case ModeTable:
+						renderTimelineTable(tok, resolved, steelDeep, amberCol)
+					case ModeTransfer, ModeOperate:
+						renderCoaxialTimelineBody(
+							tok, ct, mobile, mode, tx, resolved,
+							activeBtnStyle, idleBtnStyle, steelMid, steelDeep, amberCol,
+							opts.OnCommit, bump,
+						)
+					}
+				})
 			})
 		})
 	})

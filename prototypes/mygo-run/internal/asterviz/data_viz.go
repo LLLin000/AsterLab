@@ -23,15 +23,22 @@ type DataGroupSample struct {
 	Outliers []int // Optional explicit 0-based outlier indices; if empty, computed via 1.5*IQR rule.
 }
 
-// DataTableDataset holds multi-group replicate values and an optional 90/10 heatmap matrix.
+// DataTableDataset holds multi-group replicate values, optional scientific
+// threshold cutoffs (IC50 / LLOQ / ULOQ), optional log-scale axis, and an
+// optional 90/10 heatmap matrix.
 type DataTableDataset struct {
-	Title       string
-	Unit        string
-	YLabel      string
-	Groups      []DataGroupSample
-	HeatmapRows []string
-	HeatmapCols []string
-	HeatmapGrid [][]float64
+	Title            string
+	Unit             string
+	YLabel           string
+	Groups           []DataGroupSample
+	HeatmapRows      []string
+	HeatmapCols      []string
+	HeatmapGrid      [][]float64
+	LLOQ             *float64
+	ULOQ             *float64
+	ThresholdCutoffs []float64
+	ThresholdLabel   string
+	LogY             bool
 }
 
 // GroupStats holds pure-Go summary statistics and detected outlier indices for a DataGroupSample.
@@ -325,12 +332,6 @@ func RenderDataViz(c *ui.Context, tok theme.Tokens, opts DataVizViewOpts) {
 	modeSig := ui.NewSignal(opts.InitialMode)
 	showOutliersSig := ui.NewSignal(true)
 
-	winSize := c.Size()
-	isMobile := func() bool {
-		vw := winSize.Get().Width
-		return vw > 0 && vw < 680
-	}
-
 	steelMid := toStyleColor(EditorialSteelBlue)
 	steelDeep := toStyleColor(EditorialSteelDeep)
 	if tok.Dark {
@@ -352,122 +353,126 @@ func RenderDataViz(c *ui.Context, tok theme.Tokens, opts DataVizViewOpts) {
 	provider := DataVizProvider{}
 	ct := components.ChartThemeFor(tok.Tokens)
 
-	ui.DynamicOn(isMobile, func(mobile bool) {
-		pad := float32(tok.Spacing24)
-		gap := float32(tok.Spacing16)
-		if mobile {
-			pad = float32(tok.Spacing12)
-			gap = float32(tok.Spacing12)
-		}
-
-		ui.Column().Style(
-			s.Width(s.Fill),
-			s.Padding(pad),
-			s.Background(tok.Surface),
-			s.Radius(float32(tok.PanelRadius)),
-			s.BorderWidth(1),
-			s.BorderColor(tok.BorderSubtle),
-			s.Gap(gap),
-		).Children(func() {
-			// Header: Title + 4-mode Projection Switcher
-			headerTitle := func() {
-				ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-					ui.Text("AsterViz · 独立样本散点与 90/10 热图（AV-08）").
-						Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
-					ui.Text(ds.Title).
-						Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-				})
-			}
-			headerModes := func() {
-				ui.Row().Style(s.Wrap(true), s.Gap(float32(tok.Spacing4))).Children(func() {
-					modes := []struct {
-						m   ProjectionMode
-						lbl string
-					}{
-						{ModeInline, "Inline"},
-						{ModeTable, "Table"},
-						{ModeTransfer, "Chart"},
-						{ModeOperate, "Operate"},
-					}
-					for _, item := range modes {
-						item := item
-						btn := ui.ButtonBase().Key("av-dv-mode-"+string(item.m)).
-							Style(
-								s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-								s.Radius(float32(tok.ControlRadius)),
-								s.Dynamic(func() s.Attr {
-									if modeSig.Get() == item.m {
-										return activeBtnStyle
-									}
-									return idleBtnStyle
-								}),
-							).Label(item.lbl)
-						btn.Children(func() {
-							ui.Text(item.lbl).Style(
-								s.FontSize(float32(tok.TextMeta)),
-								s.FontWeight(s.Bold),
-								s.TextColor(func() s.Color {
-									if modeSig.Get() == item.m {
-										return steelDeep
-									}
-									return tok.TextMuted
-								}),
-							)
-						})
-						btn.OnClick(func() {
-							modeSig.Set(item.m)
-						})
-					}
-				})
-			}
-
+	host := ui.Column().Style(s.Width(s.Fill))
+	isMobile := containerNarrow(c, host)
+	host.Children(func() {
+		ui.DynamicOn(isMobile, func(mobile bool) {
+			pad := float32(tok.Spacing24)
+			gap := float32(tok.Spacing16)
 			if mobile {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8))).Children(func() {
-					headerTitle()
-					headerModes()
-				})
-			} else {
-				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-					headerTitle()
-					headerModes()
-				})
+				pad = float32(tok.Spacing12)
+				gap = float32(tok.Spacing12)
 			}
 
-			ui.Dynamic(func() {
-				mode := modeSig.Get()
-				showOutliers := showOutliersSig.Get()
-
-				pCtx := ProjectionContext{
-					Mode:         mode,
-					Precision:    PrecisionProportional,
-					Dark:         tok.Dark,
-					Mobile:       mobile,
-					ReduceMotion: opts.ReduceMotion || theme.ReducedMotionEnabled(),
+			ui.Column().Style(
+				s.Width(s.Fill),
+				s.Padding(pad),
+				s.Background(tok.Surface),
+				s.Radius(float32(tok.PanelRadius)),
+				s.BorderWidth(1),
+				s.BorderColor(tok.BorderSubtle),
+				s.Gap(gap),
+			).Children(func() {
+				// Header: Title + 4-mode Projection Switcher
+				headerTitle := func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+						ui.Text("AsterViz · 独立样本散点与 90/10 热图（AV-08）").
+							Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+						ui.Text(ds.Title).
+							Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+					})
 				}
-				spec, err := provider.BuildScene(pCtx, ScientificObject{
-					Kind:    "data_table",
-					ID:      "cck8-od450",
-					Title:   ds.Title,
-					Payload: ds,
+				headerModes := func() {
+					ui.Row().Style(s.Wrap(true), s.Gap(float32(tok.Spacing4))).Children(func() {
+						modes := []struct {
+							m   ProjectionMode
+							lbl string
+						}{
+							{ModeInline, "Inline"},
+							{ModeTable, "Table"},
+							{ModeTransfer, "Chart"},
+							{ModeOperate, "Operate"},
+						}
+						for _, item := range modes {
+							item := item
+							btn := ui.ButtonBase().Key("av-dv-mode-"+string(item.m)).
+								Style(
+									s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+									s.Radius(float32(tok.ControlRadius)),
+									s.Dynamic(func() s.Attr {
+										if modeSig.Get() == item.m {
+											return activeBtnStyle
+										}
+										return idleBtnStyle
+									}),
+								).Label(item.lbl)
+							btn.Children(func() {
+								ui.Text(item.lbl).Style(
+									s.FontSize(float32(tok.TextMeta)),
+									s.FontWeight(s.Bold),
+									s.TextColor(func() s.Color {
+										if modeSig.Get() == item.m {
+											return steelDeep
+										}
+										return tok.TextMuted
+									}),
+								)
+							})
+							btn.OnClick(func() {
+								modeSig.Set(item.m)
+							})
+						}
+					})
+				}
+
+				if mobile {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8))).Children(func() {
+						headerTitle()
+						headerModes()
+					})
+				} else {
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+						headerTitle()
+						headerModes()
+					})
+				}
+
+				ui.Dynamic(func() {
+					mode := modeSig.Get()
+					showOutliers := showOutliersSig.Get()
+
+					pCtx := ProjectionContext{
+						Mode:         mode,
+						Precision:    PrecisionProportional,
+						Dark:         tok.Dark,
+						Mobile:       mobile,
+						ReduceMotion: opts.ReduceMotion || theme.ReducedMotionEnabled(),
+					}
+					spec, err := provider.BuildScene(pCtx, ScientificObject{
+						Kind:    "data_table",
+						ID:      "cck8-od450",
+						Title:   ds.Title,
+						Payload: ds,
+					})
+					if err != nil {
+						ui.Text(err.Error()).Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.Danger))
+						return
+					}
+
+					stats := make([]GroupStats, len(ds.Groups))
+					for i, g := range ds.Groups {
+						stats[i] = ComputeGroupStats(g)
+					}
+
+					switch mode {
+					case ModeInline:
+						renderInlineProjection(tok, spec, steelMist, steelDeep)
+					case ModeTable:
+						renderDataStatsTable(tok, ds, stats, steelDeep)
+					case ModeTransfer, ModeOperate:
+						renderDataChartsBody(tok, ct, mobile, mode, ds, stats, showOutliers, showOutliersSig, activeBtnStyle, idleBtnStyle, steelDeep)
+					}
 				})
-				if err != nil {
-					ui.Text(err.Error()).Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.Danger))
-					return
-				}
-
-				stats := make([]GroupStats, len(ds.Groups))
-				for i, g := range ds.Groups {
-					stats[i] = ComputeGroupStats(g)
-				}
-
-				switch mode {
-				case ModeInline:
-					renderInlineProjection(tok, spec, steelMist, steelDeep)
-				case ModeTable:
-					renderDataStatsTable(tok, ds, stats, steelDeep)
-				case ModeTransfer, ModeOperate:
-					renderDataChartsBody(tok, ct, mobile, mode, ds, stats, showOutliers, showOutliersSig, activeBtnStyle, idleBtnStyle, steelDeep)
-				}
 			})
 		})
 	})
@@ -604,6 +609,37 @@ func renderDataChartsBody(
 	}
 }
 
+func buildDatasetThreshold(ds DataTableDataset) (chart.Threshold, bool) {
+	var raw []float64
+	if len(ds.ThresholdCutoffs) > 0 {
+		raw = append(raw, ds.ThresholdCutoffs...)
+	} else {
+		if ds.LLOQ != nil {
+			raw = append(raw, *ds.LLOQ)
+		}
+		if ds.ULOQ != nil {
+			raw = append(raw, *ds.ULOQ)
+		}
+	}
+	valid := make([]float64, 0, len(raw))
+	for _, v := range raw {
+		if !math.IsNaN(v) && !math.IsInf(v, 0) {
+			valid = append(valid, v)
+		}
+	}
+	if len(valid) == 0 {
+		return chart.Threshold{}, false
+	}
+	sort.Float64s(valid)
+	dedup := valid[:0]
+	for _, v := range valid {
+		if len(dedup) == 0 || v > dedup[len(dedup)-1] {
+			dedup = append(dedup, v)
+		}
+	}
+	return chart.NewThreshold(dedup...), true
+}
+
 func renderScatterMeanSDPlot(
 	tok theme.Tokens,
 	ct components.ChartTheme,
@@ -614,33 +650,101 @@ func renderScatterMeanSDPlot(
 ) {
 	labels := make([]string, len(ds.Groups))
 	allVals := make([]float64, 0, len(ds.Groups)*6)
+	minPos := math.Inf(1)
 	for i, g := range ds.Groups {
 		labels[i] = g.Label
-		allVals = append(allVals, g.Values...)
+		for _, v := range g.Values {
+			allVals = append(allVals, v)
+			if v > 0 && v < minPos {
+				minPos = v
+			}
+		}
 		allVals = append(allVals, stats[i].Mean-stats[i].SD, stats[i].Mean+stats[i].SD)
 	}
-	lo, hi := chart.Extent(allVals...)
-	if lo > 0 {
-		lo = 0
+	thresh, hasThresh := buildDatasetThreshold(ds)
+	if hasThresh {
+		for _, c := range thresh.Cutoffs {
+			allVals = append(allVals, c)
+			if c > 0 && c < minPos {
+				minPos = c
+			}
+		}
 	}
-	hi = hi * 1.12
-	if hi <= lo {
-		hi = lo + 1
+	lo, hi := chart.Extent(allVals...)
+	useLog := ds.LogY && !math.IsInf(minPos, 1) && hi > minPos
+	if useLog {
+		lo = minPos * 0.8
+		hi = hi * 1.2
+	} else {
+		if lo > 0 {
+			lo = 0
+		}
+		hi = hi * 1.12
+		if hi <= lo {
+			hi = lo + 1
+		}
 	}
 
 	xBand := chart.NewBand(labels...).Padding(0.32, 0.20)
-	yScale := chart.NewLinear(lo, hi).Nice(4)
+	var yTicks []chart.Tick
+	var yAt func(float64) float32
+	var ySpan func(float64, float64) chart.Span
+	if useLog {
+		yLog := chart.NewLog(lo, hi).Nice()
+		yTicks = yLog.Ticks(4)
+		yAt = yLog.At
+		ySpan = func(a, b float64) chart.Span {
+			return yLog.Span(math.Max(yLog.Lo, a), math.Min(yLog.Hi, b))
+		}
+	} else {
+		yLin := chart.NewLinear(lo, hi).Nice(4)
+		yTicks = yLin.Ticks(4)
+		yAt = yLin.At
+		ySpan = func(a, b float64) chart.Span {
+			return yLin.Span(math.Max(lo, a), math.Min(hi, b))
+		}
+	}
+
+	if hasThresh {
+		lbl := strings.TrimSpace(ds.ThresholdLabel)
+		if lbl == "" {
+			if ds.LLOQ != nil && ds.ULOQ != nil {
+				lbl = fmt.Sprintf("定量阈值 LLOQ %.2f · ULOQ %.2f %s", *ds.LLOQ, *ds.ULOQ, ds.Unit)
+			} else if ds.LLOQ != nil {
+				lbl = fmt.Sprintf("下限阈值 LLOQ %.2f %s", *ds.LLOQ, ds.Unit)
+			} else if ds.ULOQ != nil {
+				lbl = fmt.Sprintf("上限阈值 ULOQ %.2f %s", *ds.ULOQ, ds.Unit)
+			} else {
+				lbl = fmt.Sprintf("科学阈值分区（%d 级）", thresh.Len())
+			}
+		}
+		ui.Text(lbl).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.Warning))
+	}
 
 	chart.Plot(chart.Axes{
-		Left:   yScale.Ticks(4),
+		Left:   yTicks,
 		Bottom: xBand.Ticks(),
 		Gap:    float32(tok.Spacing8),
 	}, func(area ui.Element) {
 		area.Label("scatter-mean-sd-plot")
 
 		// Subtle horizontal grid lines aligned to yScale ticks
-		for _, tick := range yScale.Ticks(4) {
+		for _, tick := range yTicks {
 			chart.RuleY(tick.At, 1).Style(s.Background(ct.Grid))
+		}
+
+		// Scientific threshold reference lines (IC50 / LLOQ / ULOQ) via chart.NewThreshold
+		if hasThresh {
+			for ci, cutoff := range thresh.Cutoffs {
+				cy := yAt(cutoff)
+				if !math.IsNaN(float64(cy)) && cy >= 0 && cy <= 1 {
+					ruleCol := tok.Warning.Alpha(0.75)
+					if ci == len(thresh.Cutoffs)-1 && ds.ULOQ != nil && cutoff == *ds.ULOQ {
+						ruleCol = tok.Danger.Alpha(0.75)
+					}
+					chart.RuleY(cy, 1.5).Style(s.Background(ruleCol))
+				}
+			}
 		}
 
 		for gi, g := range ds.Groups {
@@ -649,13 +753,13 @@ func renderScatterMeanSDPlot(
 			cx := xBand.At(gi)
 
 			// Mean ± SD whisker (vertical SD span + horizontal Mean bar)
-			sdSpan := yScale.Span(math.Max(lo, st.Mean-st.SD), math.Min(hi, st.Mean+st.SD))
+			sdSpan := ySpan(st.Mean-st.SD, st.Mean+st.SD)
 			whiskerW := float32(0.012)
 			chart.Rect(chart.Span{Lo: cx - whiskerW*0.5, Hi: cx + whiskerW*0.5}, sdSpan).
 				Style(s.Background(ct.Axis))
 
 			capHalf := float32(0.032)
-			meanY := yScale.At(st.Mean)
+			meanY := yAt(st.Mean)
 			chart.Rect(chart.Span{Lo: cx - capHalf, Hi: cx + capHalf}, chart.Span{Lo: meanY - 0.008, Hi: meanY + 0.008}).
 				Style(s.Background(ct.TitleText))
 			chart.Rect(chart.Span{Lo: cx - capHalf*0.6, Hi: cx + capHalf*0.6}, chart.Span{Lo: sdSpan.Hi - 0.005, Hi: sdSpan.Hi + 0.005}).
@@ -672,7 +776,20 @@ func renderScatterMeanSDPlot(
 					jitter = norm * xBand.Width() * 0.42
 				}
 				px := cx + jitter
-				py := yScale.At(v)
+				py := yAt(v)
+				if math.IsNaN(float64(py)) {
+					continue
+				}
+				ptFill := seriesCol
+				if hasThresh {
+					if bucket, ok := thresh.Index(v); ok {
+						if ds.LLOQ != nil && bucket == 0 {
+							ptFill = tok.Warning
+						} else if ds.ULOQ != nil && bucket == thresh.Len()-1 {
+							ptFill = tok.Danger
+						}
+					}
+				}
 				isOut := showOutliers && isOutlierIndex(st, pi)
 				if isOut {
 					chart.Point(px, py, float32(tok.Spacing12), float32(tok.Spacing12)).
@@ -686,7 +803,7 @@ func renderScatterMeanSDPlot(
 					chart.Point(px, py, float32(tok.Spacing8), float32(tok.Spacing8)).
 						Style(
 							s.Radius(float32(tok.PillRadius)),
-							s.Background(seriesCol),
+							s.Background(ptFill),
 							s.BorderWidth(1),
 							s.BorderColor(ct.PlotBackground),
 						)

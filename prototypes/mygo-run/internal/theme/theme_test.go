@@ -50,11 +50,17 @@ func TestDesignTokens(t *testing.T) {
 		t.Fatal("painter tokens do not follow the dark palette")
 	}
 
-	if !(light.TextPage >= light.TextSection && light.TextSection > light.TextBody && light.TextBody == 15 && light.TextData == 14 && light.TextMeta >= 13) {
-		t.Fatalf("typography hierarchy mismatch with Obsidian-grade desktop 15px base: %+v", light)
+	if !(light.TextPage == 22 && light.TextSection == 15 && light.TextBody == 14 && light.TextProse == 15 && light.TextData == 13 && light.TextMeta == 12) {
+		t.Fatalf("typography hierarchy mismatch with Obsidian Pro precision scale: %+v", light)
 	}
-	if light.IconSm < 14 || light.IconMd < 16 || light.IconLg < 19 {
-		t.Fatalf("icon scale tokens too small for 27-inch desktop readability: %+v", light)
+	if light.RowHeight != 28 || light.ButtonHeight != 28 || light.InputHeight != 28 {
+		t.Fatalf("control metrics mismatch with Obsidian Pro scale: row=%d btn=%d inp=%d", light.RowHeight, light.ButtonHeight, light.InputHeight)
+	}
+	if light.ControlRadius != 6 || light.PanelRadius != 10 || light.DialogRadius != 14 {
+		t.Fatalf("radius scale mismatch with Obsidian Pro scale: control=%d panel=%d dialog=%d", light.ControlRadius, light.PanelRadius, light.DialogRadius)
+	}
+	if light.IconSm < 14 || light.IconMd < 16 || light.IconLg < 18 {
+		t.Fatalf("icon scale tokens too small for desktop readability: %+v", light)
 	}
 	SetAccessibilityPrefs(1.2, false)
 	defer SetAccessibilityPrefs(0, false)
@@ -68,8 +74,8 @@ func TestDesignTokens(t *testing.T) {
 	defer SetSystemTextScale(1.0)
 	osScaled := LightTokens()
 	osTheme := LightTheme()
-	if osScaled.TextBody <= light.TextBody || osTheme.FontSize != float32(osScaled.TextBody) {
-		t.Fatalf("OS TextScale must drive both Tokens and Onevra FontSize without double-scaling: tok=%d theme=%.1f", osScaled.TextBody, osTheme.FontSize)
+	if osScaled.TextBody <= light.TextBody || osTheme.FontSize != float32(osScaled.TextData) {
+		t.Fatalf("OS TextScale must drive both Tokens and Onevra FontSize without double-scaling: tok=%d theme=%.1f", osScaled.TextData, osTheme.FontSize)
 	}
 
 	SetSystemTextScale(1.0)
@@ -87,7 +93,7 @@ func TestDesignTokens(t *testing.T) {
 	if dark.GhostHover.A == 0 || dark.TopHighlight.A == 0 || dark.BorderFocused != dark.Accent {
 		t.Fatalf("expected Zed-inspired interaction state & top highlight tokens in dark mode: %+v", dark)
 	}
-	if light.IconSm != 16 || light.IconMd != 18 || light.IconLg != 20 || light.IconBoxSize != 24 || light.PillRadius != 999 {
+	if light.IconSm != 14 || light.IconMd != 16 || light.IconLg != 18 || light.IconBoxSize != 20 || light.PillRadius != 999 {
 		t.Fatalf("optical icon/box/pill tokens mismatch: %+v", light)
 	}
 
@@ -134,17 +140,17 @@ func TestConcentricRadius(t *testing.T) {
 	}
 
 	tok := LightTokens()
-	if got := tok.InnerRadius(tok.PanelRadius, tok.Spacing4); got != 10 {
-		t.Fatalf("InnerRadius(14, 4) = %v, want 10", got)
+	if got := tok.InnerRadius(tok.PanelRadius, tok.Spacing4); got != 6 {
+		t.Fatalf("InnerRadius(10, 4) = %v, want 6", got)
 	}
-	if got := tok.InnerControlRadius(tok.Spacing4); got != 4 {
-		t.Fatalf("InnerControlRadius(4) = %v, want 4", got)
+	if got := tok.InnerControlRadius(tok.Spacing4); got != 2 {
+		t.Fatalf("InnerControlRadius(4) = %v, want 2", got)
 	}
-	if got := tok.InnerPanelRadius(tok.Spacing4); got != 10 {
-		t.Fatalf("InnerPanelRadius(4) = %v, want 10", got)
+	if got := tok.InnerPanelRadius(tok.Spacing4); got != 6 {
+		t.Fatalf("InnerPanelRadius(4) = %v, want 6", got)
 	}
-	if got := tok.InnerDialogRadius(tok.Spacing8); got != 10 {
-		t.Fatalf("InnerDialogRadius(8) = %v, want 10", got)
+	if got := tok.InnerDialogRadius(tok.Spacing8); got != 6 {
+		t.Fatalf("InnerDialogRadius(8) = %v, want 6", got)
 	}
 }
 

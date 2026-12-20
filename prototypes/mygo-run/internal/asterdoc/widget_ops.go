@@ -105,7 +105,12 @@ func (v *View) renderChecklist(data map[string]any) {
 					isLabSwipe := v.MobileCompact && interactiveLive && (v.LabMode || v.Mode == ModeRun)
 
 					renderRowContent := func() {
-						rowHover := ui.NewSignal(false)
+						rowBg := mygostyle.Transparent
+						if v.isSwipeFlashActive(flashKey) {
+							rowBg = tok.SuccessBg
+						} else if isLabSwipe {
+							rowBg = tok.Surface
+						}
 						rowAttrs := []mygostyle.Attr{
 							mygostyle.Width(mygostyle.Fill),
 							mygostyle.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
@@ -114,23 +119,13 @@ func (v *View) renderChecklist(data map[string]any) {
 							mygostyle.Gap(float32(tok.Spacing8)),
 							theme.AccordionTransition(),
 							ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Colors: true}),
-							mygostyle.Background(func() mygostyle.Color {
-								if v.isSwipeFlashActive(flashKey) {
-									return tok.SuccessBg
-								}
-								if rowHover.Get() {
-									return tok.GhostHover
-								}
-								if isLabSwipe {
-									return tok.Surface
-								}
-								return mygostyle.Transparent
-							}),
+							mygostyle.Background(rowBg),
+							mygostyle.Hover(mygostyle.Background(tok.GhostHover)),
 						}
 						if v.MobileCompact {
 							rowAttrs = append(rowAttrs, mygostyle.MinHeight(float32(tok.Spacing48)), mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing8)))
 						}
-						row := ui.Row().Key(fmt.Sprintf("live-chk:%s:%d:%s", moduleID, idx, cid)).Style(rowAttrs...).OnHover(rowHover.Set)
+						row := ui.Row().Key(fmt.Sprintf("live-chk:%s:%d:%s", moduleID, idx, cid)).Style(rowAttrs...).Group()
 						if v.MobileCompact {
 							row.Label("检查项：" + label)
 						}
@@ -218,17 +213,22 @@ func (v *View) renderChecklist(data map[string]any) {
 								})
 							}
 							if editableDesign {
-								actWrap := ui.Row().Key("chk-acts:"+moduleID+":"+cid).Style(
+								actAttrs := []mygostyle.Attr{
 									mygostyle.NoShrink(true),
 									mygostyle.Align(mygostyle.Center),
 									mygostyle.Gap(float32(tok.Spacing4)),
-									ui.LiveOpacity(ui.AnimateTo(func() float32 {
-										if rowHover.Get() || v.MobileCompact {
-											return 1
-										}
-										return 0
-									}, theme.MotionMicroFade)),
-								)
+									ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Opacity: true}),
+								}
+								if v.MobileCompact {
+									actAttrs = append(actAttrs, mygostyle.Opacity(1))
+								} else {
+									actAttrs = append(actAttrs,
+										mygostyle.Opacity(0),
+										mygostyle.GroupHover(mygostyle.Opacity(1)),
+										mygostyle.GroupFocusWithin(mygostyle.Opacity(1)),
+									)
+								}
+								actWrap := ui.Row().Key("chk-acts:"+moduleID+":"+cid).Style(actAttrs...)
 								actWrap.Children(func() {
 									reqTip := map[bool]string{true: "取消必检", false: "设为必检"}[req]
 									compactIconButton(lucide.ShieldCheck(), reqTip, components.ButtonGhost).OnClick(func() {
@@ -1473,8 +1473,9 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 						v.invalidate()
 					})
 				} else {
+					cw := v.effectiveContainerWidth()
 					cols := 1
-					if !mobileCalc && !v.inPairedRow && len(inputIdxs) > 1 {
+					if !mobileCalc && !v.inPairedRow && (cw <= 0 || cw >= 560) && len(inputIdxs) > 1 {
 						cols = 2
 					}
 					renderInputRow := func(idx int) {
@@ -1493,19 +1494,14 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 							valBoxW = float32(tok.Spacing48) * 1.9
 							unitBoxW = float32(tok.Spacing48) * 1.25
 						}
-						rowHover := ui.NewSignal(false)
 						rowAttrs := []mygostyle.Attr{
 							mygostyle.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
 							mygostyle.Radius(float32(tok.ControlRadius)),
 							mygostyle.Align(mygostyle.Center),
 							mygostyle.Gap(float32(tok.Spacing4)),
 							ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Colors: true}),
-							mygostyle.Background(func() mygostyle.Color {
-								if rowHover.Get() {
-									return tok.Text.Alpha(0.03)
-								}
-								return mygostyle.Transparent
-							}),
+							mygostyle.Background(mygostyle.Transparent),
+							mygostyle.Hover(mygostyle.Background(tok.Text.Alpha(0.03))),
 						}
 						if cols == 2 {
 							rowAttrs = append(rowAttrs, mygostyle.Grow(1), mygostyle.MinWidth(0))
@@ -1515,7 +1511,7 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 						if mobileCalc {
 							rowAttrs = append(rowAttrs, mygostyle.Wrap(true))
 						}
-						rowBox := ui.Row().Key(fmt.Sprintf("calc-in:%s:%d", moduleID, idx)).Style(rowAttrs...).OnHover(rowHover.Set)
+						rowBox := ui.Row().Key(fmt.Sprintf("calc-in:%s:%d", moduleID, idx)).Style(rowAttrs...).Group()
 						rowBox.Children(func() {
 							// Quiet monochrome Math Symbol Pill -> inserts `C_{1}` into active formula on click!
 							symPill := ui.ButtonBase().Key(fmt.Sprintf("calc-ins:%s:%d", moduleID, idx)).
@@ -1700,16 +1696,21 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 							})
 
 							if editableDesign && len(inputIdxs) > 1 {
-								delWrap := ui.Box().Key(fmt.Sprintf("calc-del:%s:%d", moduleID, idx)).Style(
+								delAttrs := []mygostyle.Attr{
 									mygostyle.Width(float32(tok.Spacing24)),
 									mygostyle.NoShrink(true),
-									ui.LiveOpacity(ui.AnimateTo(func() float32 {
-										if rowHover.Get() || v.MobileCompact {
-											return 1
-										}
-										return 0
-									}, theme.MotionMicroFade)),
-								)
+									ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Opacity: true}),
+								}
+								if v.MobileCompact {
+									delAttrs = append(delAttrs, mygostyle.Opacity(1))
+								} else {
+									delAttrs = append(delAttrs,
+										mygostyle.Opacity(0),
+										mygostyle.GroupHover(mygostyle.Opacity(1)),
+										mygostyle.GroupFocusWithin(mygostyle.Opacity(1)),
+									)
+								}
+								delWrap := ui.Box().Key(fmt.Sprintf("calc-del:%s:%d", moduleID, idx)).Style(delAttrs...)
 								delWrap.Children(func() {
 									compactIconButton(lucide.X(), "删除变量", components.ButtonGhost).OnClick(func() {
 										next := removeSliceIndex(rows, idx)
@@ -2322,7 +2323,6 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 	cfgOpenSig := boolSignalFromPtr(v, "tm-cfg:"+moduleID, cfgOpen)
 	isLabTimerSwipe := v.MobileCompact && !v.ReadOnly && (v.LabMode || v.Mode == ModeRun)
 	renderTimerBody := func() {
-		rowHover := ui.NewSignal(false)
 		isNested := v.StepID != ""
 		wrapBg := tok.Surface
 		wrapBorder := tok.Border
@@ -2368,7 +2368,7 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 		if isNested {
 			ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Background(tok.HairlineDivider))
 		}
-		timerWrap := ui.Column().Key("live-tm:" + moduleID).Style(wrapAttrs...).OnHover(rowHover.Set)
+		timerWrap := ui.Column().Key("live-tm:" + moduleID).Style(wrapAttrs...).Group()
 		if isNested {
 			timerWrap.Dividers(mygostyle.Rule{Width: 1, Color: tok.HairlineDivider})
 		}
@@ -2648,26 +2648,29 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 
 				// 3. Subordinate concise title
 				if editableDesign {
-					renderCompactEditableTitleReactive(v, moduleID, title, true, func() bool {
-						return rowHover.Get() || v.MobileCompact
-					})
+					renderCompactEditableTitleGroupHover(v, moduleID, title, true, false)
 				} else {
-					ui.Text(FormatDisplayText(title)).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Text), mygostyle.SingleLine(true), mygostyle.Ellipsis("…"))
+					ui.Text(FormatDisplayText(title)).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Text), mygostyle.SingleLine(true), mygostyle.Ellipsis("…")).TooltipTruncated()
 				}
 
 				ui.Spacer()
 
 				// 4. Right side: silent at rest (hover reveals tune icon); show active controls only once started
 				if editableDesign && inlineStatus == "idle" && hasClockAnchor {
-					tuneWrap := ui.Box().Key("tm-tune-wrap:"+moduleID).Style(
+					tuneAttrs := []mygostyle.Attr{
 						mygostyle.NoShrink(true),
-						ui.LiveOpacity(ui.AnimateTo(func() float32 {
-							if rowHover.Get() || cfgOpenSig.Get() || v.MobileCompact {
-								return 1
-							}
-							return 0
-						}, theme.MotionMicroFade)),
-					)
+						ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Opacity: true}),
+					}
+					if v.MobileCompact || cfgOpenSig.Peek() {
+						tuneAttrs = append(tuneAttrs, mygostyle.Opacity(1))
+					} else {
+						tuneAttrs = append(tuneAttrs,
+							mygostyle.Opacity(0),
+							mygostyle.GroupHover(mygostyle.Opacity(1)),
+							mygostyle.GroupFocusWithin(mygostyle.Opacity(1)),
+						)
+					}
+					tuneWrap := ui.Box().Key("tm-tune-wrap:" + moduleID).Style(tuneAttrs...)
 					tuneWrap.Children(func() {
 						compactIconButton(lucide.SlidersHorizontal(), "调整计时时长", components.ButtonGhost).OnClick(func() {
 							next := !cfgOpenSig.Peek()
@@ -2881,29 +2884,64 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 							}
 						}
 						targetTS := anchorTS.Add(time.Duration(offSec) * time.Second)
-						nowTS := time.Now()
-						remSec := int(targetTS.Sub(nowTS).Seconds())
-						bg := tok.AccentSoftBg
-						fg := tok.Accent
-						statusMsg := fmt.Sprintf("已锚定 %s (%s) → 目标 %s",
-							ancKey, anchorTS.Local().Format("15:04"), targetTS.Local().Format("15:04"))
-						if remSec > 0 {
-							statusMsg += fmt.Sprintf("（剩余 %s）", formatClockHMS(remSec))
-							c.After(time.Second, v.invalidate)
-						} else {
-							bg = tok.SuccessBg
-							fg = tok.Success
-							statusMsg = fmt.Sprintf("已到窗口时刻！%s (%s) → 目标 %s（已超 %s）",
+						tickSig := ui.NewSignal(time.Now())
+						stopped := false
+						ui.OnCleanup(func() { stopped = true })
+						var scheduleTick func()
+						scheduleTick = func() {
+							if stopped {
+								return
+							}
+							if targetTS.Sub(time.Now()) <= 0 {
+								tickSig.Set(time.Now())
+								return
+							}
+							c.After(time.Second, func() {
+								if stopped {
+									return
+								}
+								now := time.Now()
+								tickSig.Set(now)
+								if targetTS.Sub(now) > 0 {
+									scheduleTick()
+								}
+							})
+						}
+						if targetTS.Sub(time.Now()) > 0 {
+							scheduleTick()
+						}
+						bgFn := func() mygostyle.Color {
+							if int(targetTS.Sub(tickSig.Get()).Seconds()) > 0 {
+								return tok.AccentSoftBg
+							}
+							return tok.SuccessBg
+						}
+						fgFn := func() mygostyle.Color {
+							if int(targetTS.Sub(tickSig.Get()).Seconds()) > 0 {
+								return tok.Accent
+							}
+							return tok.Success
+						}
+						borderFn := func() mygostyle.Color {
+							return fgFn().Alpha(0.35)
+						}
+						statusFn := func() string {
+							remSec := int(targetTS.Sub(tickSig.Get()).Seconds())
+							if remSec > 0 {
+								return fmt.Sprintf("已锚定 %s (%s) → 目标 %s（剩余 %s）",
+									ancKey, anchorTS.Local().Format("15:04"), targetTS.Local().Format("15:04"), formatClockHMS(remSec))
+							}
+							return fmt.Sprintf("已到窗口时刻！%s (%s) → 目标 %s（已超 %s）",
 								ancKey, anchorTS.Local().Format("15:04"), targetTS.Local().Format("15:04"), formatClockHMS(-remSec))
 						}
-						ui.Row().Style(mygostyle.Padding(float32(tok.Spacing4)*0.8, float32(tok.Spacing8)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(fg.Alpha(0.35)), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing4))).Children(func() {
-							ui.Icon(lucide.BellRing()).Style(mygostyle.Width(float32(tok.IconSm)), mygostyle.Height(float32(tok.IconSm)), mygostyle.TextColor(fg))
-							ui.Text(statusMsg).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(fg), mygostyle.FontFeatures("tnum"))
+						ui.Row().Style(mygostyle.Padding(float32(tok.Spacing4)*0.8, float32(tok.Spacing8)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(bgFn), mygostyle.BorderWidth(1), mygostyle.BorderColor(borderFn), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Icon(lucide.BellRing()).Style(mygostyle.Width(float32(tok.IconSm)), mygostyle.Height(float32(tok.IconSm)), mygostyle.TextColor(fgFn))
+							ui.Text(statusFn).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(fgFn), mygostyle.FontFeatures("tnum"))
 							if !v.ReadOnly {
 								resetBtn := ui.ButtonBase().Key("tm-reset-anc:"+moduleID).
 									Style(mygostyle.Padding(0, float32(tok.Spacing4)), mygostyle.Radius(float32(tok.ControlRadius))).Label("重设时间起点")
 								resetBtn.Children(func() {
-									ui.Text("重设").Style(mygostyle.FontSize(float32(tok.TextMeta)-1), mygostyle.TextColor(fg.Alpha(0.8)))
+									ui.Text("重设").Style(mygostyle.FontSize(float32(tok.TextMeta)-1), mygostyle.TextColor(func() mygostyle.Color { return fgFn().Alpha(0.8) }))
 								})
 								resetBtn.OnClick(func() {
 									if v.anchorClock != nil {

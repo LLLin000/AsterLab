@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,7 +22,34 @@ import (
 	"asterlab-mygo-prototype/internal/shell"
 	"asterlab-mygo-prototype/internal/syncengine"
 	mygo "github.com/egoist/mygo"
+	"github.com/egoist/mygo/netproxy"
 )
+
+var (
+	defaultProxiedSyncHTTPClient = &http.Client{Transport: netproxy.Transport()}
+	networkMeteredKnown          atomic.Bool
+	networkMeteredVal            atomic.Bool
+)
+
+func currentNetworkMetered() bool {
+	if testing.Testing() {
+		return false
+	}
+	if networkMeteredKnown.Load() {
+		return networkMeteredVal.Load()
+	}
+	metered := mygo.Network.Status().Metered
+	networkMeteredVal.Store(metered)
+	networkMeteredKnown.Store(true)
+	return metered
+}
+
+func (a *app) effectiveSyncHTTPClient() *http.Client {
+	if a != nil && a.syncHTTPClient != nil {
+		return a.syncHTTPClient
+	}
+	return defaultProxiedSyncHTTPClient
+}
 
 const syncConfigRelPath = ".asterlab/sync_config.json"
 
@@ -180,6 +209,7 @@ func (cfg syncHostConfig) downloadPolicy() syncengine.DownloadPolicy {
 	}
 	pol.WiFiOnlyForOriginals = cfg.WiFiOnlyForOriginals
 	pol.AutoPruneMobileOriginalOnUpload = cfg.AutoPruneMobileOriginalOnUpload
+	pol.IsMeteredNetwork = currentNetworkMetered()
 	return pol
 }
 
@@ -259,7 +289,7 @@ func (a *app) newOAuthClientForProvider(cfg syncHostConfig) (*syncengine.OAuthCl
 	}
 	vaultRoot := a.vault.Root
 	toks := a.loadOAuthTokens(prov)
-	return syncengine.NewOAuthClient(ep, toks, a.syncHTTPClient, func(updated syncengine.OAuthTokens) {
+	return syncengine.NewOAuthClient(ep, toks, a.effectiveSyncHTTPClient(), func(updated syncengine.OAuthTokens) {
 		key := syncOAuthSecretAccountKey(vaultRoot, prov)
 		if raw, err := json.Marshal(updated); err == nil {
 			_ = a.storeWebDAVPassword(key, string(raw))
@@ -310,7 +340,7 @@ func (a *app) newSyncClient(cfg syncHostConfig) (syncengine.RemoteStore, error) 
 			RemoteRoot:   firstNonEmptyString(cfg.RemotePath, "/AsterLab"),
 			UseAppFolder: true,
 			OAuth:        oa,
-			HTTPClient:   a.syncHTTPClient,
+			HTTPClient:   a.effectiveSyncHTTPClient(),
 		})
 	case shell.SyncProviderGDrive:
 		oa, err := a.newOAuthClientForProvider(cfg)
@@ -321,7 +351,7 @@ func (a *app) newSyncClient(cfg syncHostConfig) (syncengine.RemoteStore, error) 
 			RemoteRoot:       firstNonEmptyString(cfg.RemotePath, "/AsterLab"),
 			UseAppDataFolder: true,
 			OAuth:            oa,
-			HTTPClient:       a.syncHTTPClient,
+			HTTPClient:       a.effectiveSyncHTTPClient(),
 		})
 	default:
 		if strings.TrimSpace(cfg.BaseURL) == "" {
@@ -332,7 +362,7 @@ func (a *app) newSyncClient(cfg syncHostConfig) (syncengine.RemoteStore, error) 
 			Username:          cfg.Username,
 			Password:          cfg.Password,
 			ForceNutstoreMode: cfg.ForceNutstoreMode,
-			HTTPClient:        a.syncHTTPClient,
+			HTTPClient:        a.effectiveSyncHTTPClient(),
 		})
 	}
 }
@@ -428,7 +458,7 @@ func (a *app) clearLocalOriginalsCache() (syncengine.CacheClearResult, error) {
 	}
 	client, err := syncengine.NewWebDAVClient(syncengine.WebDAVConfig{
 		BaseURL:    baseURL,
-		HTTPClient: a.syncHTTPClient,
+		HTTPClient: a.effectiveSyncHTTPClient(),
 	})
 	if err != nil {
 		return syncengine.CacheClearResult{}, err
@@ -884,6 +914,22 @@ func (a *app) wireSyncAndBackupShellCallbacks() {
 		}
 		a.hydrateSyncShellState()
 		a.wireSyncAndBackupShellCallbacks()
+	}
+	if !testing.Testing() {
+		if a.syncNetOff != nil {
+			a.syncNetOff()
+			a.syncNetOff = nil
+		}
+		st := mygo.Network.Status()
+		networkMeteredVal.Store(st.Metered)
+		networkMeteredKnown.Store(true)
+		a.syncNetOff = mygo.Network.OnChanged(func(next mygo.NetworkStatus) {
+			networkMeteredVal.Store(next.Metered)
+			networkMeteredKnown.Store(true)
+			if a.shell != nil {
+				a.shell.Invalidate()
+			}
+		})
 	}
 	a.hydrateSyncShellState()
 	if cfg, err := a.loadSyncConfig(); err == nil {

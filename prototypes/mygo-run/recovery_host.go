@@ -13,8 +13,12 @@ import (
 	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/crashguard"
 	"asterlab-mygo-prototype/internal/recovery"
+	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/updater"
 	"asterlab-mygo-prototype/internal/vault"
+	"github.com/LLLin000/AsterUI/components"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -308,4 +312,232 @@ func (a *app) syncRecoverySnapshotsToShell(relPath string) {
 		}
 	}
 	a.shell.CurrentSnapshots = merged
+}
+
+var (
+	recoveryDiffCache        = map[string]*editor.DiffState{}
+	recoveryPreviewSnapByDoc = map[string]string{}
+)
+
+func (a *app) readSnapshotSource(relPath, snapshotID string) (string, error) {
+	if a == nil || a.vault == nil || strings.TrimSpace(relPath) == "" || strings.TrimSpace(snapshotID) == "" {
+		return "", errors.New("recovery: missing vault, path, or snapshot id")
+	}
+	if hm := a.historyManager(); hm != nil {
+		if raw, err := hm.ReadSnapshot(relPath, snapshotID); err == nil {
+			return string(raw), nil
+		}
+	}
+	return a.vault.ReadSnapshot(relPath, snapshotID)
+}
+
+func (a *app) currentDocumentSourceForRecovery(relPath string) string {
+	if a == nil || strings.TrimSpace(relPath) == "" {
+		return ""
+	}
+	if a.docStore != nil {
+		if ld, err := a.docStore.Open(relPath); err == nil && ld != nil {
+			return ld.Source
+		}
+	}
+	if a.vault != nil {
+		if raw, err := os.ReadFile(a.vault.AbsPath(relPath)); err == nil {
+			return string(raw)
+		}
+	}
+	return ""
+}
+
+// snapshotDiffState constructs and caches a read-only MyGo native editor.DiffState
+// comparing the selected historical snapshot (Old) against the live document source (New).
+func (a *app) snapshotDiffState(relPath, snapshotID string) (*editor.DiffState, bool, error) {
+	snapSrc, err := a.readSnapshotSource(relPath, snapshotID)
+	if err != nil {
+		return nil, false, err
+	}
+	curSrc := a.currentDocumentSourceForRecovery(relPath)
+	normSnap := strings.ReplaceAll(snapSrc, "\r\n", "\n")
+	normCur := strings.ReplaceAll(curSrc, "\r\n", "\n")
+	if normSnap == normCur {
+		return nil, true, nil
+	}
+	curSum := sha256.Sum256([]byte(normCur))
+	cacheKey := relPath + "|" + snapshotID + "|" + hex.EncodeToString(curSum[:8])
+	if st, ok := recoveryDiffCache[cacheKey]; ok && st != nil {
+		return st, false, nil
+	}
+	oldBuf := editor.NewBuffer(normSnap)
+	newBuf := editor.NewBuffer(normCur)
+	if lang := editor.LanguageFor("design.md"); lang != nil {
+		oldBuf.SetLanguage(lang)
+		newBuf.SetLanguage(lang)
+	}
+	st := &editor.DiffState{
+		Old:          oldBuf,
+		New:          newBuf,
+		Layout:       editor.DiffUnified,
+		Inline:       editor.DiffInlineWordAlt,
+		Indicators:   editor.DiffBars,
+		ContextLines: 3,
+		FitContent:   true,
+		Wrap:         true,
+		NoScrollbars: true,
+		Editable:     false,
+	}
+	recoveryDiffCache[cacheKey] = st
+	return st, false, nil
+}
+
+// renderSnapshotDiffPreview renders a read-only MyGo native editor.DiffView comparing
+// snapshotID against the current document source so researchers can audit exact line/word
+// diffs before restoring a historical version.
+func (a *app) renderSnapshotDiffPreview(relPath, snapshotID string) {
+	c := ui.Current()
+	if c == nil || a == nil || strings.TrimSpace(relPath) == "" || strings.TrimSpace(snapshotID) == "" {
+		return
+	}
+	tok := theme.GetTokens(c.Theme())
+	diffState, identical, err := a.snapshotDiffState(relPath, snapshotID)
+
+	ui.Column().Key("recovery-diff-preview:"+relPath+":"+snapshotID).Style(
+		style.Width(style.Fill),
+		style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+		style.Radius(float32(tok.PanelRadius)),
+		style.Background(tok.Surface),
+		style.BorderWidth(1),
+		style.BorderColor(tok.BorderSubtle),
+		style.Gap(float32(tok.Spacing8)),
+	).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Text("版本差异对比（历史快照 → 当前文档）").Style(
+				style.FontSize(float32(tok.TextData)),
+				style.FontWeight(style.Semibold),
+				style.TextColor(tok.Text),
+			)
+			if err != nil {
+				components.Badge("读取失败", components.BadgeDanger)
+			} else if identical {
+				components.Badge("内容一致", components.BadgeNeutral)
+			} else {
+				components.Badge("只读统一差异", components.BadgeAccent)
+			}
+			ui.Spacer()
+			components.Button("恢复此版本", components.ButtonPrimary).OnClick(func() {
+				a.restoreDocSnapshotSafely(relPath, snapshotID)
+				if a.shell != nil {
+					a.shell.Invalidate()
+				}
+			})
+		})
+
+		if err != nil {
+			ui.Text(fmt.Sprintf("无法读取历史快照内容：%v", err)).Style(
+				style.FontSize(float32(tok.TextMeta)),
+				style.TextColor(tok.DangerText),
+			)
+			return
+		}
+		if identical {
+			ui.Text("该历史快照与当前文档内容完全一致，无需恢复。").Style(
+				style.FontSize(float32(tok.TextMeta)),
+				style.TextColor(tok.TextMuted),
+			)
+			return
+		}
+
+		ui.Box().Style(
+			style.Width(style.Fill),
+			style.Radius(tok.InnerPanelRadius(tok.Spacing4)),
+			style.BorderWidth(1),
+			style.BorderColor(tok.BorderSubtle),
+			style.Background(tok.Canvas),
+			style.Padding(float32(tok.Spacing4)),
+			style.Overflow(style.Clip),
+		).Children(func() {
+			editor.DiffView(diffState).Style(style.Width(style.Fill))
+		})
+	})
+}
+
+// renderRecoverySnapshotHistory renders the snapshot history selector paired with
+// an inline native editor.DiffView comparison preview before clicking "恢复此版本".
+func (a *app) renderRecoverySnapshotHistory(relPath string) {
+	c := ui.Current()
+	if c == nil || a == nil || strings.TrimSpace(relPath) == "" {
+		return
+	}
+	tok := theme.GetTokens(c.Theme())
+	a.syncRecoverySnapshotsToShell(relPath)
+	var snaps []vault.SnapshotMeta
+	if a.shell != nil {
+		snaps = a.shell.CurrentSnapshots
+	}
+	if len(snaps) == 0 {
+		ui.Text("暂无历史快照").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+		return
+	}
+	selectedID := recoveryPreviewSnapByDoc[relPath]
+	ui.Column().Key("recovery-history:"+relPath).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+		limit := len(snaps)
+		if limit > 8 {
+			limit = 8
+		}
+		for i := 0; i < limit; i++ {
+			sn := snaps[i]
+			isSelected := selectedID == sn.ID
+			bg := tok.Elevated
+			if isSelected {
+				bg = tok.AccentSoftBg
+			}
+			ui.Column().Key("recovery-snap-row:"+sn.ID).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Row().Style(
+					style.Width(style.Fill),
+					style.Align(style.Center),
+					style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Background(bg),
+					style.Gap(float32(tok.Spacing8)),
+				).Children(func() {
+					ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+						ui.Text(sn.CreatedAt.Format("2006-01-02 15:04:05")).Style(
+							style.FontSize(float32(tok.TextBody)),
+							style.FontWeight(style.Medium),
+							style.TextColor(tok.Text),
+							style.FontFeatures("tnum"),
+						)
+						ui.Text(fmt.Sprintf("%d B · %s", sn.Size, sn.RelPath)).Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.TextColor(tok.TextMuted),
+							style.SingleLine(true),
+							style.Ellipsis("…"),
+							style.FontFeatures("tnum"),
+						)
+					})
+					diffLbl := "对比差异"
+					if isSelected {
+						diffLbl = "收起差异"
+					}
+					components.Button(diffLbl, components.ButtonGhost).OnClick(func() {
+						if recoveryPreviewSnapByDoc[relPath] == sn.ID {
+							delete(recoveryPreviewSnapByDoc, relPath)
+						} else {
+							recoveryPreviewSnapByDoc[relPath] = sn.ID
+						}
+						if a.shell != nil {
+							a.shell.Invalidate()
+						}
+					})
+					components.Button("恢复此版本", components.ButtonSecondary).OnClick(func() {
+						a.restoreDocSnapshotSafely(relPath, sn.ID)
+						if a.shell != nil {
+							a.shell.Invalidate()
+						}
+					})
+				})
+				if isSelected {
+					a.renderSnapshotDiffPreview(relPath, sn.ID)
+				}
+			})
+		}
+	})
 }

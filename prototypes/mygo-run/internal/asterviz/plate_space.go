@@ -554,12 +554,6 @@ func RenderPlateSpace(c *ui.Context, tok theme.Tokens, opts PlateSpaceOpts) {
 		}
 	}
 
-	winSize := c.Size()
-	isMobile := func() bool {
-		vw := winSize.Get().Width
-		return vw > 0 && vw < 680
-	}
-
 	steelMid := toStyleColor(EditorialSteelBlue)
 	steelDeep := toStyleColor(EditorialSteelDeep)
 	if tok.Dark {
@@ -580,117 +574,121 @@ func RenderPlateSpace(c *ui.Context, tok theme.Tokens, opts PlateSpaceOpts) {
 
 	provider := PlateSpaceProvider{}
 
-	ui.DynamicOn(isMobile, func(mobile bool) {
-		pad := float32(tok.Spacing24)
-		gap := float32(tok.Spacing16)
-		if mobile {
-			pad = float32(tok.Spacing12)
-			gap = float32(tok.Spacing12)
-		}
-
-		ui.Column().Style(
-			s.Width(s.Fill),
-			s.Padding(pad),
-			s.Background(tok.Surface),
-			s.Radius(float32(tok.PanelRadius)),
-			s.BorderWidth(1),
-			s.BorderColor(tok.BorderSubtle),
-			s.Gap(gap),
-		).Children(func() {
-			// Header: Title + 4-mode Projection Switcher
-			headerTitle := func() {
-				ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-					ui.Text("AsterViz · 孔板科学数据空间（AV-06）").
-						Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
-					ui.Text(model.Subtitle).
-						Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-				})
-			}
-			headerModes := func() {
-				ui.Row().Style(s.Wrap(true), s.Gap(float32(tok.Spacing4))).Children(func() {
-					modes := []struct {
-						m   ProjectionMode
-						lbl string
-					}{
-						{ModeInline, "Inline"},
-						{ModeTable, "Table"},
-						{ModeTransfer, "Transfer"},
-						{ModeOperate, "Operate"},
-					}
-					for _, item := range modes {
-						item := item
-						btn := ui.ButtonBase().Key("av-plate-mode-"+string(item.m)).
-							Style(
-								s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-								s.Radius(float32(tok.ControlRadius)),
-								s.Dynamic(func() s.Attr {
-									if modeSig.Get() == item.m {
-										return activeBtnStyle
-									}
-									return idleBtnStyle
-								}),
-							).Label(item.lbl)
-						btn.Children(func() {
-							ui.Text(item.lbl).Style(
-								s.FontSize(float32(tok.TextMeta)),
-								s.FontWeight(s.Bold),
-								s.TextColor(func() s.Color {
-									if modeSig.Get() == item.m {
-										return steelDeep
-									}
-									return tok.TextMuted
-								}),
-							)
-						})
-						btn.OnClick(func() {
-							modeSig.Set(item.m)
-						})
-					}
-				})
-			}
+	host := ui.Column().Style(s.Width(s.Fill))
+	isMobile := containerNarrow(c, host)
+	host.Children(func() {
+		ui.DynamicOn(isMobile, func(mobile bool) {
+			pad := float32(tok.Spacing24)
+			gap := float32(tok.Spacing16)
 			if mobile {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8))).Children(func() {
-					headerTitle()
-					headerModes()
-				})
-			} else {
-				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-					headerTitle()
-					headerModes()
-				})
+				pad = float32(tok.Spacing12)
+				gap = float32(tok.Spacing12)
 			}
 
-			// Single-dimension layer switcher (shown in Transfer & Operate)
-			ui.Dynamic(func() {
-				mode := modeSig.Get()
-				_ = tickSig.Get()
-
-				pCtx := ProjectionContext{
-					Mode:         mode,
-					Precision:    opts.Precision,
-					Dark:         tok.Dark,
-					Mobile:       mobile,
-					ReduceMotion: opts.ReduceMotion || theme.ReducedMotionEnabled(),
+			ui.Column().Style(
+				s.Width(s.Fill),
+				s.Padding(pad),
+				s.Background(tok.Surface),
+				s.Radius(float32(tok.PanelRadius)),
+				s.BorderWidth(1),
+				s.BorderColor(tok.BorderSubtle),
+				s.Gap(gap),
+			).Children(func() {
+				// Header: Title + 4-mode Projection Switcher
+				headerTitle := func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+						ui.Text("AsterViz · 孔板科学数据空间（AV-06）").
+							Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+						ui.Text(model.Subtitle).
+							Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+					})
 				}
-				spec, _ := provider.BuildScene(pCtx, ScientificObject{
-					Kind:    "plate",
-					ID:      model.PlateID,
-					Title:   model.Title,
-					Payload: &model,
+				headerModes := func() {
+					ui.Row().Style(s.Wrap(true), s.Gap(float32(tok.Spacing4))).Children(func() {
+						modes := []struct {
+							m   ProjectionMode
+							lbl string
+						}{
+							{ModeInline, "Inline"},
+							{ModeTable, "Table"},
+							{ModeTransfer, "Transfer"},
+							{ModeOperate, "Operate"},
+						}
+						for _, item := range modes {
+							item := item
+							btn := ui.ButtonBase().Key("av-plate-mode-"+string(item.m)).
+								Style(
+									s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+									s.Radius(float32(tok.ControlRadius)),
+									s.Dynamic(func() s.Attr {
+										if modeSig.Get() == item.m {
+											return activeBtnStyle
+										}
+										return idleBtnStyle
+									}),
+								).Label(item.lbl)
+							btn.Children(func() {
+								ui.Text(item.lbl).Style(
+									s.FontSize(float32(tok.TextMeta)),
+									s.FontWeight(s.Bold),
+									s.TextColor(func() s.Color {
+										if modeSig.Get() == item.m {
+											return steelDeep
+										}
+										return tok.TextMuted
+									}),
+								)
+							})
+							btn.OnClick(func() {
+								modeSig.Set(item.m)
+							})
+						}
+					})
+				}
+				if mobile {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8))).Children(func() {
+						headerTitle()
+						headerModes()
+					})
+				} else {
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+						headerTitle()
+						headerModes()
+					})
+				}
+
+				// Single-dimension layer switcher (shown in Transfer & Operate)
+				ui.Dynamic(func() {
+					mode := modeSig.Get()
+					_ = tickSig.Get()
+
+					pCtx := ProjectionContext{
+						Mode:         mode,
+						Precision:    opts.Precision,
+						Dark:         tok.Dark,
+						Mobile:       mobile,
+						ReduceMotion: opts.ReduceMotion || theme.ReducedMotionEnabled(),
+					}
+					spec, _ := provider.BuildScene(pCtx, ScientificObject{
+						Kind:    "plate",
+						ID:      model.PlateID,
+						Title:   model.Title,
+						Payload: &model,
+					})
+
+					switch mode {
+					case ModeInline:
+						renderInlineProjection(tok, spec, steelMist, steelDeep)
+					case ModeTable:
+						renderPlateTableProjection(tok, &model, steelDeep)
+					case ModeTransfer:
+						renderPlateLayerBar(tok, &model, activeBtnStyle, idleBtnStyle, steelDeep, bump)
+						renderPlateTransferProjection(tok, mobile, &model, steelMid, steelDeep, bump)
+					case ModeOperate:
+						renderPlateLayerBar(tok, &model, activeBtnStyle, idleBtnStyle, steelDeep, bump)
+						renderPlateOperateProjection(tok, mobile, &model, activeBtnStyle, idleBtnStyle, steelMid, steelDeep, bump)
+					}
 				})
-
-				switch mode {
-				case ModeInline:
-					renderInlineProjection(tok, spec, steelMist, steelDeep)
-				case ModeTable:
-					renderPlateTableProjection(tok, &model, steelDeep)
-				case ModeTransfer:
-					renderPlateLayerBar(tok, &model, activeBtnStyle, idleBtnStyle, steelDeep, bump)
-					renderPlateTransferProjection(tok, mobile, &model, steelMid, steelDeep, bump)
-				case ModeOperate:
-					renderPlateLayerBar(tok, &model, activeBtnStyle, idleBtnStyle, steelDeep, bump)
-					renderPlateOperateProjection(tok, mobile, &model, activeBtnStyle, idleBtnStyle, steelMid, steelDeep, bump)
-				}
 			})
 		})
 	})

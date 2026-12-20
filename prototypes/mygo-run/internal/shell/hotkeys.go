@@ -38,7 +38,7 @@ func parseSingleHotkey(raw string) (parsedHotkey, bool) {
 			continue
 		}
 		switch strings.ToLower(tok) {
-		case "ctrl", "cmd", "mod", "command", "control":
+		case "ctrl", "cmd", "mod", "command", "control", "cmdorctrl":
 			mods |= ui.Cmd
 		case "shift":
 			mods |= ui.Shift
@@ -50,14 +50,27 @@ func parseSingleHotkey(raw string) (parsedHotkey, bool) {
 			keyToken = tok
 		}
 	}
-	if keyToken == "" {
-		return parsedHotkey{}, false
+	if keyToken != "" {
+		if k, ok := lookupUIKey(keyToken); ok {
+			return parsedHotkey{mods: mods, key: k}, true
+		}
 	}
-	k, ok := lookupUIKey(keyToken)
-	if !ok {
-		return parsedHotkey{}, false
+	if ks, err := ui.ParseKeyShortcut(strings.TrimSpace(raw)); err == nil && !ks.IsZero() {
+		return parsedHotkey{mods: ks.Mods, key: ks.Key}, true
 	}
-	return parsedHotkey{mods: mods, key: k}, true
+	return parsedHotkey{}, false
+}
+
+// parsePrimaryKeyShortcut converts a stored hotkey spec (e.g. "Ctrl+K / Ctrl+O"
+// or MyGo accelerator "Super+Shift+F") into a ui.KeyShortcut for ShortcutRecorder.
+func parsePrimaryKeyShortcut(spec string) ui.KeyShortcut {
+	if parsed := parseHotkeySpec(spec); len(parsed) > 0 {
+		return ui.KeyShortcut{Mods: parsed[0].mods, Key: parsed[0].key}
+	}
+	if ks, err := ui.ParseKeyShortcut(strings.TrimSpace(spec)); err == nil && !ks.IsZero() {
+		return ks
+	}
+	return ui.KeyShortcut{}
 }
 
 func lookupUIKey(tok string) (ui.Key, bool) {

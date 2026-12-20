@@ -936,12 +936,17 @@ func renderVivariumTableView(w *Workspace, tok theme.Tokens, filtered []Vivarium
 			ui.Text(VivariumAgeLabel(cg.DOB, now)).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.SingleLine(true))
 		case 5:
 			if idx := w.findVivariumCageIdx(cg.ID); idx >= 0 {
-				sc := kit.ScrubNumber("viv-tbl-wt-"+cg.ID, tok, &w.VivariumCages[idx].WeightG, kit.ScrubOptions{
+				cageID := cg.ID
+				kit.ScrubNumber("viv-tbl-wt-"+cageID, tok, &w.VivariumCages[idx].WeightG, kit.ScrubOptions{
 					Unit: "g", Min: 0.1, Max: 25000, Step: 0.2, Decimals: 1, Width: 96,
+					OnCommit: func(_, to float64) {
+						if i := w.findVivariumCageIdx(cageID); i >= 0 {
+							w.VivariumCages[i].WeightG = to
+							_ = w.saveVivarium()
+							w.Invalidate()
+						}
+					},
 				})
-				if sc.Committed {
-					_ = w.saveVivarium()
-				}
 			}
 		case 6:
 			loc := firstNonEmptyStr(strings.TrimSpace(cg.Room+" "+cg.RackPos), vivariumGradeLabel(cg.FacilityGrade))
@@ -1055,28 +1060,38 @@ func renderVivariumSidePeek(w *Workspace, tok theme.Tokens) {
 			Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
 		maleF := float64(cg.MaleCount)
 		femaleF := float64(cg.FemaleCount)
+		cageID := cg.ID
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
-			if sc := kit.ScrubNumber("peek-male-"+cg.ID, tok, &maleF, kit.ScrubOptions{
+			kit.ScrubNumber("peek-male-"+cageID, tok, &maleF, kit.ScrubOptions{
 				Label: "雄性 ♂", Unit: "只", Min: 0, Max: 99, Step: 1, Decimals: 0, Width: 138,
-			}); sc.Changed || sc.Committed {
-				cg.MaleCount = max(0, int(maleF+0.5))
-				if sc.Committed {
-					_ = w.saveVivarium()
-				}
-			}
-			if sc := kit.ScrubNumber("peek-female-"+cg.ID, tok, &femaleF, kit.ScrubOptions{
+				OnCommit: func(_, to float64) {
+					if i := w.findVivariumCageIdx(cageID); i >= 0 {
+						w.VivariumCages[i].MaleCount = max(0, int(to+0.5))
+						_ = w.saveVivarium()
+						w.Invalidate()
+					}
+				},
+			})
+			kit.ScrubNumber("peek-female-"+cageID, tok, &femaleF, kit.ScrubOptions{
 				Label: "雌性 ♀", Unit: "只", Min: 0, Max: 99, Step: 1, Decimals: 0, Width: 138,
-			}); sc.Changed || sc.Committed {
-				cg.FemaleCount = max(0, int(femaleF+0.5))
-				if sc.Committed {
-					_ = w.saveVivarium()
-				}
-			}
-			if sc := kit.ScrubNumber("peek-wt-"+cg.ID, tok, &cg.WeightG, kit.ScrubOptions{
+				OnCommit: func(_, to float64) {
+					if i := w.findVivariumCageIdx(cageID); i >= 0 {
+						w.VivariumCages[i].FemaleCount = max(0, int(to+0.5))
+						_ = w.saveVivarium()
+						w.Invalidate()
+					}
+				},
+			})
+			kit.ScrubNumber("peek-wt-"+cageID, tok, &cg.WeightG, kit.ScrubOptions{
 				Label: "均重", Unit: "g", Min: 0.1, Max: 25000, Step: 0.2, Decimals: 1, Width: 150,
-			}); sc.Committed {
-				_ = w.saveVivarium()
-			}
+				OnCommit: func(_, to float64) {
+					if i := w.findVivariumCageIdx(cageID); i >= 0 {
+						w.VivariumCages[i].WeightG = to
+						_ = w.saveVivarium()
+						w.Invalidate()
+					}
+				},
+			})
 		})
 
 		// Quick actions: log weight today + cycle status
@@ -1583,11 +1598,13 @@ func renderVivariumDialog(w *Workspace, tok theme.Tokens) {
 							ui.Column().Style(style.Width(float32(tok.Spacing48)*2.6), style.Gap(4)).Children(func() {
 								ui.Text("检疫适应期 (天)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 								qF := float64(w.vivariumDraft.QuarantineDays)
-								if sc := kit.ScrubNumber("viv-dlg-qdays", tok, &qF, kit.ScrubOptions{
+								kit.ScrubNumber("viv-dlg-qdays", tok, &qF, kit.ScrubOptions{
 									Unit: "天", Min: 0, Max: 30, Step: 1, Decimals: 0,
-								}); sc.Changed || sc.Committed {
-									w.vivariumDraft.QuarantineDays = max(0, int(qF+0.5))
-								}
+									OnCommit: func(_, to float64) {
+										w.vivariumDraft.QuarantineDays = max(0, int(to+0.5))
+										w.Invalidate()
+									},
+								})
 							})
 							ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3.0), style.Gap(4)).Children(func() {
 								ui.Text("伦理批件到期日").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))

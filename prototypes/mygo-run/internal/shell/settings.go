@@ -1879,6 +1879,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 					for _, spec := range defaultHotkeySpecs {
 						s.Hotkeys[spec.ID] = spec.Default
 					}
+					s.hotkeySigs = nil
 					s.notifySettingsChanged()
 					s.Invalidate()
 				})
@@ -1895,26 +1896,41 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 						Build: func() {
 							c := ui.Current()
 							cur := s.HotkeyDisplay(spec.ID)
-							hkSig := s.strChoiceSignal("hk-"+spec.ID, cur, nil)
+							curKS := parsePrimaryKeyShortcut(cur)
+							if s.hotkeySigs == nil {
+								s.hotkeySigs = map[string]*ui.Signal[ui.KeyShortcut]{}
+							}
+							ksSig, ok := s.hotkeySigs[spec.ID]
+							if !ok {
+								ksSig = ui.NewSignal(curKS)
+								s.hotkeySigs[spec.ID] = ksSig
+							} else if ksSig.Peek() != curKS {
+								ksSig.Set(curKS)
+							}
+							onRecordChange := func() {
+								next := ksSig.Peek()
+								if next.IsZero() {
+									s.Hotkeys[spec.ID] = spec.Default
+									ksSig.Set(parsePrimaryKeyShortcut(spec.Default))
+								} else if acc := strings.TrimSpace(next.Accelerator()); acc != "" {
+									s.Hotkeys[spec.ID] = acc
+								}
+								s.notifySettingsChanged()
+								s.Invalidate()
+							}
 							if s.IsMobileLayout() {
 								ui.Box().Style(style.Width(style.Fill)).Children(func() {
-									components.TextBox(hkSig, components.TextBoxOptions{Placeholder: spec.Default}).Style(style.Width(style.Fill)).OnChange(func() {
-										if v := strings.TrimSpace(hkSig.Peek()); v != "" && v != s.Hotkeys[spec.ID] {
-											s.Hotkeys[spec.ID] = v
-											s.notifySettingsChanged()
-										}
-									})
+									rec := components.ShortcutRecorder(ksSig).Label(spec.Action).Placeholder(spec.Default)
+									rec.Style(style.Width(style.Fill))
+									rec.OnChange(onRecordChange)
 								})
 								return
 							}
 							ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-								ui.Box().Style(style.Width(c.Theme().Space(32))).Children(func() {
-									components.TextBox(hkSig, components.TextBoxOptions{Placeholder: spec.Default}).OnChange(func() {
-										if v := strings.TrimSpace(hkSig.Peek()); v != "" && v != s.Hotkeys[spec.ID] {
-											s.Hotkeys[spec.ID] = v
-											s.notifySettingsChanged()
-										}
-									})
+								ui.Box().Style(style.Width(c.Theme().Space(36))).Children(func() {
+									rec := components.ShortcutRecorder(ksSig).Label(spec.Action).Placeholder(spec.Default)
+									rec.Style(style.Width(style.Fill))
+									rec.OnChange(onRecordChange)
 								})
 							})
 						},

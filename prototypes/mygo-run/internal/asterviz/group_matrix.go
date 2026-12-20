@@ -19,19 +19,19 @@ type FactorAxis struct {
 
 // FactorialCell represents one cell in a 2x2 factorial matrix.
 type FactorialCell struct {
-	ID                 string
-	Row                int
-	Col                int
-	FactorA            bool
-	FactorB            bool
+	ID                           string
+	Row                          int
+	Col                          int
+	FactorA                      bool
+	FactorB                      bool
 	Label                        string
 	ExperimentalUnitIndependence string
 	IndependentN                 int
-	TechRepsPerUnit    int
-	Mean               float64
-	SD                 float64
-	Unit               string
-	LinkedContainerIDs []string
+	TechRepsPerUnit              int
+	Mean                         float64
+	SD                           float64
+	Unit                         string
+	LinkedContainerIDs           []string
 }
 
 // GroupMatrixModel is the pure-Go state for AV-07 2x2 factorial GroupMatrix.
@@ -295,12 +295,6 @@ func RenderGroupMatrix(c *ui.Context, tok theme.Tokens, opts GroupMatrixOpts) {
 		}
 	}
 
-	winSize := c.Size()
-	isMobile := func() bool {
-		vw := winSize.Get().Width
-		return vw > 0 && vw < 680
-	}
-
 	steelMid := toStyleColor(EditorialSteelBlue)
 	steelDeep := toStyleColor(EditorialSteelDeep)
 	if tok.Dark {
@@ -321,111 +315,115 @@ func RenderGroupMatrix(c *ui.Context, tok theme.Tokens, opts GroupMatrixOpts) {
 
 	provider := GroupMatrixProvider{}
 
-	ui.DynamicOn(isMobile, func(mobile bool) {
-		pad := float32(tok.Spacing24)
-		gap := float32(tok.Spacing16)
-		if mobile {
-			pad = float32(tok.Spacing12)
-			gap = float32(tok.Spacing12)
-		}
-
-		ui.Column().Style(
-			s.Width(s.Fill),
-			s.Padding(pad),
-			s.Background(tok.Surface),
-			s.Radius(float32(tok.PanelRadius)),
-			s.BorderWidth(1),
-			s.BorderColor(tok.BorderSubtle),
-			s.Gap(gap),
-		).Children(func() {
-			headerTitle := func() {
-				ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-					ui.Text("AsterViz · 2×2 因子实验分组矩阵（AV-07）").
-						Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
-					ui.Text(model.Subtitle).
-						Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-				})
-			}
-			headerModes := func() {
-				ui.Row().Style(s.Wrap(true), s.Gap(float32(tok.Spacing4))).Children(func() {
-					modes := []struct {
-						m   ProjectionMode
-						lbl string
-					}{
-						{ModeInline, "Inline"},
-						{ModeTable, "Table"},
-						{ModeTransfer, "Transfer"},
-						{ModeOperate, "Operate"},
-					}
-					for _, item := range modes {
-						item := item
-						btn := ui.ButtonBase().Key("av-gm-mode-"+string(item.m)).
-							Style(
-								s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-								s.Radius(float32(tok.ControlRadius)),
-								s.Dynamic(func() s.Attr {
-									if modeSig.Get() == item.m {
-										return activeBtnStyle
-									}
-									return idleBtnStyle
-								}),
-							).Label(item.lbl)
-						btn.Children(func() {
-							ui.Text(item.lbl).Style(
-								s.FontSize(float32(tok.TextMeta)),
-								s.FontWeight(s.Bold),
-								s.TextColor(func() s.Color {
-									if modeSig.Get() == item.m {
-										return steelDeep
-									}
-									return tok.TextMuted
-								}),
-							)
-						})
-						btn.OnClick(func() {
-							modeSig.Set(item.m)
-						})
-					}
-				})
-			}
+	host := ui.Column().Style(s.Width(s.Fill))
+	isMobile := containerNarrow(c, host)
+	host.Children(func() {
+		ui.DynamicOn(isMobile, func(mobile bool) {
+			pad := float32(tok.Spacing24)
+			gap := float32(tok.Spacing16)
 			if mobile {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8))).Children(func() {
-					headerTitle()
-					headerModes()
-				})
-			} else {
-				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-					headerTitle()
-					headerModes()
-				})
+				pad = float32(tok.Spacing12)
+				gap = float32(tok.Spacing12)
 			}
 
-			ui.Dynamic(func() {
-				mode := modeSig.Get()
-				_ = tickSig.Get()
-
-				pCtx := ProjectionContext{
-					Mode:         mode,
-					Precision:    opts.Precision,
-					Dark:         tok.Dark,
-					Mobile:       mobile,
-					ReduceMotion: opts.ReduceMotion || theme.ReducedMotionEnabled(),
+			ui.Column().Style(
+				s.Width(s.Fill),
+				s.Padding(pad),
+				s.Background(tok.Surface),
+				s.Radius(float32(tok.PanelRadius)),
+				s.BorderWidth(1),
+				s.BorderColor(tok.BorderSubtle),
+				s.Gap(gap),
+			).Children(func() {
+				headerTitle := func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+						ui.Text("AsterViz · 2×2 因子实验分组矩阵（AV-07）").
+							Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+						ui.Text(model.Subtitle).
+							Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+					})
 				}
-				spec, _ := provider.BuildScene(pCtx, ScientificObject{
-					Kind:    "group_matrix",
-					ID:      model.MatrixID,
-					Title:   model.Title,
-					Payload: &model,
+				headerModes := func() {
+					ui.Row().Style(s.Wrap(true), s.Gap(float32(tok.Spacing4))).Children(func() {
+						modes := []struct {
+							m   ProjectionMode
+							lbl string
+						}{
+							{ModeInline, "Inline"},
+							{ModeTable, "Table"},
+							{ModeTransfer, "Transfer"},
+							{ModeOperate, "Operate"},
+						}
+						for _, item := range modes {
+							item := item
+							btn := ui.ButtonBase().Key("av-gm-mode-"+string(item.m)).
+								Style(
+									s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+									s.Radius(float32(tok.ControlRadius)),
+									s.Dynamic(func() s.Attr {
+										if modeSig.Get() == item.m {
+											return activeBtnStyle
+										}
+										return idleBtnStyle
+									}),
+								).Label(item.lbl)
+							btn.Children(func() {
+								ui.Text(item.lbl).Style(
+									s.FontSize(float32(tok.TextMeta)),
+									s.FontWeight(s.Bold),
+									s.TextColor(func() s.Color {
+										if modeSig.Get() == item.m {
+											return steelDeep
+										}
+										return tok.TextMuted
+									}),
+								)
+							})
+							btn.OnClick(func() {
+								modeSig.Set(item.m)
+							})
+						}
+					})
+				}
+				if mobile {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8))).Children(func() {
+						headerTitle()
+						headerModes()
+					})
+				} else {
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+						headerTitle()
+						headerModes()
+					})
+				}
+
+				ui.Dynamic(func() {
+					mode := modeSig.Get()
+					_ = tickSig.Get()
+
+					pCtx := ProjectionContext{
+						Mode:         mode,
+						Precision:    opts.Precision,
+						Dark:         tok.Dark,
+						Mobile:       mobile,
+						ReduceMotion: opts.ReduceMotion || theme.ReducedMotionEnabled(),
+					}
+					spec, _ := provider.BuildScene(pCtx, ScientificObject{
+						Kind:    "group_matrix",
+						ID:      model.MatrixID,
+						Title:   model.Title,
+						Payload: &model,
+					})
+
+					switch mode {
+					case ModeInline:
+						renderInlineProjection(tok, spec, steelMist, steelDeep)
+					case ModeTable:
+						renderGroupMatrixTable(tok, &model, steelDeep)
+					case ModeTransfer, ModeOperate:
+						renderGroupMatrixInteractive(tok, mobile, &model, activeBtnStyle, idleBtnStyle, steelMid, steelDeep, bump)
+					}
 				})
-
-				switch mode {
-				case ModeInline:
-					renderInlineProjection(tok, spec, steelMist, steelDeep)
-				case ModeTable:
-					renderGroupMatrixTable(tok, &model, steelDeep)
-				case ModeTransfer, ModeOperate:
-					renderGroupMatrixInteractive(tok, mobile, &model, activeBtnStyle, idleBtnStyle, steelMid, steelDeep, bump)
-				}
 			})
 		})
 	})

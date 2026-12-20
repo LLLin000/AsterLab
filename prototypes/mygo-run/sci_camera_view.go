@@ -809,6 +809,39 @@ func (a *app) shareLabFiles(files []string, label string) {
 	_, _, _ = a.shareLabFilesWithResult(files, label, true)
 }
 
+func (a *app) pushLabGalleryToast(t kit.Toast) {
+	if g := a.labGallery; g != nil {
+		g.ensureToasts().Push(t)
+	}
+	if a.shell != nil {
+		a.shell.PushToast(t)
+		return
+	}
+	if c := ui.Current(); c != nil {
+		tone := "info"
+		switch t.Tone {
+		case kit.ToastSuccess:
+			tone = "success"
+		case kit.ToastWarning:
+			tone = "warning"
+		case kit.ToastDanger:
+			tone = "error"
+		}
+		action := t.UndoLabel
+		if action == "" && t.OnUndo != nil {
+			action = "撤销"
+		}
+		c.AddToast(ui.Toast{
+			ID:       t.ID,
+			Title:    t.Message,
+			Type:     tone,
+			Timeout:  t.Duration,
+			Action:   action,
+			OnAction: t.OnUndo,
+		})
+	}
+}
+
 func (a *app) exportLabFilesWithFeedback(files []string, label string, morph *kit.MorphActionState) {
 	ok, msg, tone := a.shareLabFilesWithResult(files, label, false)
 	if morph != nil {
@@ -820,8 +853,8 @@ func (a *app) exportLabFilesWithFeedback(files []string, label string, morph *ki
 			morph.PhaseSince = time.Time{}
 		}
 	}
-	if g := a.labGallery; g != nil && msg != "" {
-		g.ensureToasts().Push(kit.Toast{
+	if msg != "" {
+		a.pushLabGalleryToast(kit.Toast{
 			Tone:     tone,
 			Message:  msg,
 			Duration: 5 * time.Second,
@@ -2263,13 +2296,6 @@ func (a *app) renderLabGalleryOverlay() {
 					})
 				})
 			})
-			if g.toasts != nil && g.toasts.Len() > 0 && !g.lightboxOpen {
-				ui.Box().Key("lab-gallery-toast-slot").
-					Style(style.Position(style.Absolute), style.Top(0), style.Left(safeLeft), style.Right(safeRight), style.Bottom(safeBottom)).
-					PassThrough(true).Children(func() {
-					g.toasts.Render(tok)
-				})
-			}
 		})
 	})
 
@@ -2424,7 +2450,7 @@ func (a *app) renderLabGalleryOverlay() {
 										if prevRole != rp.id {
 											capturedItem := it
 											capturedMetaPath := metaPath
-											g.ensureToasts().Push(kit.Toast{
+											a.pushLabGalleryToast(kit.Toast{
 												Tone:      kit.ToastInfo,
 												Message:   fmt.Sprintf("已标注为「%s」", rp.lbl),
 												UndoLabel: "撤销",
@@ -2449,20 +2475,6 @@ func (a *app) renderLabGalleryOverlay() {
 				})
 			})
 		}
-	}
-
-	if g.toasts != nil && g.toasts.Len() > 0 && g.lightboxOpen {
-		toastBottom := safeBottom + float32(tok.Spacing48)*3 + float32(tok.Spacing24)
-		ui.Overlay(func() {
-			ui.Themed(theme.DarkTheme()).Key("lab-gallery-toast-overlay").
-				Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Transparent)).PassThrough(true).Children(func() {
-				ui.Box().Key("lab-gallery-toast-lightbox-slot").
-					Style(style.Position(style.Absolute), style.Top(0), style.Left(safeLeft), style.Right(safeRight), style.Bottom(toastBottom)).
-					PassThrough(true).Children(func() {
-					g.toasts.Render(tok)
-				})
-			})
-		})
 	}
 }
 

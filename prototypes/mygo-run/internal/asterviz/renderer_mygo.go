@@ -14,6 +14,27 @@ import (
 	"asterlab-mygo-prototype/internal/uikit/labsticker"
 )
 
+const narrowContainerBreakpoint = float32(680)
+
+// containerNarrow returns a reactive narrow-layout predicate driven by el's own
+// laid-out width via el.Size() (falling back to c.Size() on the initial pass
+// before layout completes), so AsterViz charts & cards adapt cleanly inside
+// narrow desktop split panes and drawers.
+func containerNarrow(c *ui.Context, el ui.Element) func() bool {
+	elSize := el.Size()
+	return func() bool {
+		if w := elSize.Get().Width; w > 0 {
+			return w < narrowContainerBreakpoint
+		}
+		if c != nil {
+			if vw := c.Size().Get().Width; vw > 0 {
+				return vw < narrowContainerBreakpoint
+			}
+		}
+		return false
+	}
+}
+
 // toStyleColor converts a framework-independent asterviz.Color to mygo style.Color
 // without using literal s.Hex/s.RGBA calls.
 func toStyleColor(c Color) s.Color {
@@ -74,12 +95,6 @@ func RenderCalculatorVerticalSlice(c *ui.Context, tok theme.Tokens, opts Calcula
 		pipInputSig.Set(fmt.Sprintf("%.0f", tx.Draft.PipetteUL))
 	}
 
-	winSize := c.Size()
-	isMobile := func() bool {
-		vw := winSize.Get().Width
-		return vw > 0 && vw < 680
-	}
-
 	steelMid := toStyleColor(EditorialSteelBlue)
 	steelDeep := toStyleColor(EditorialSteelDeep)
 	if tok.Dark {
@@ -100,147 +115,151 @@ func RenderCalculatorVerticalSlice(c *ui.Context, tok theme.Tokens, opts Calcula
 
 	provider := CalculatorProjectionProvider{}
 
-	ui.DynamicOn(isMobile, func(mobile bool) {
-		pad := float32(tok.Spacing24)
-		gap := float32(tok.Spacing16)
-		if mobile {
-			pad = float32(tok.Spacing12)
-			gap = float32(tok.Spacing12)
-		}
-
-		card := ui.Column().Style(
-			s.Width(s.Fill),
-			s.Padding(pad),
-			s.Background(tok.Surface),
-			s.Radius(float32(tok.PanelRadius)),
-			s.BorderWidth(1),
-			s.BorderColor(tok.BorderSubtle),
-			s.Gap(gap),
-		)
-		card.Children(func() {
-			// Header: Title + 4-mode Projection Switcher (Inline / Table / Transfer / Operate)
-			headerTitle := func() {
-				ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-					ui.Text("AsterViz · PBS 配液与微量分装（AV-01 ~ AV-05）").
-						Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
-					ui.Text(func() string {
-						_ = tickSig.Get()
-						return tx.StatusText()
-					}).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(func() s.Color {
-						_ = tickSig.Get()
-						switch tx.State {
-						case TxCommitted:
-							return tok.Success
-						case TxError:
-							return tok.Danger
-						case TxPreview:
-							return steelMid
-						default:
-							return tok.TextMuted
-						}
-					}))
-				})
-			}
-			headerModes := func() {
-				ui.Row().Style(s.Wrap(true), s.Gap(float32(tok.Spacing4))).Children(func() {
-					modes := []struct {
-						m   ProjectionMode
-						lbl string
-					}{
-						{ModeInline, "Inline"},
-						{ModeTable, "Table"},
-						{ModeTransfer, "Transfer"},
-						{ModeOperate, "Operate"},
-					}
-					for _, item := range modes {
-						item := item
-						btn := ui.ButtonBase().Key("av-mode-"+string(item.m)).
-							Style(
-								s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-								s.Radius(float32(tok.ControlRadius)),
-								s.Dynamic(func() s.Attr {
-									if modeSig.Get() == item.m {
-										return activeBtnStyle
-									}
-									return idleBtnStyle
-								}),
-							).Label(item.lbl)
-						btn.Children(func() {
-							ui.Text(item.lbl).Style(
-								s.FontSize(float32(tok.TextMeta)),
-								s.FontWeight(s.Bold),
-								s.TextColor(func() s.Color {
-									if modeSig.Get() == item.m {
-										return steelDeep
-									}
-									return tok.TextMuted
-								}),
-							)
-						})
-						btn.OnClick(func() {
-							modeSig.Set(item.m)
-						})
-					}
-				})
-			}
+	host := ui.Column().Style(s.Width(s.Fill))
+	isMobile := containerNarrow(c, host)
+	host.Children(func() {
+		ui.DynamicOn(isMobile, func(mobile bool) {
+			pad := float32(tok.Spacing24)
+			gap := float32(tok.Spacing16)
 			if mobile {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8))).Children(func() {
-					headerTitle()
-					headerModes()
-				})
-			} else {
-				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-					headerTitle()
-					headerModes()
-				})
+				pad = float32(tok.Spacing12)
+				gap = float32(tok.Spacing12)
 			}
 
-			// Body switched by ProjectionMode
-			ui.Dynamic(func() {
-				mode := modeSig.Get()
-				_ = tickSig.Get()
-
-				// Build SceneSpec using pure-Go ProjectionProvider (falls back to Saved if Draft is invalid)
-				pCtx := ProjectionContext{
-					Mode:         mode,
-					Precision:    opts.Precision,
-					Dark:         tok.Dark,
-					Mobile:       mobile,
-					ReduceMotion: opts.ReduceMotion || theme.ReducedMotionEnabled(),
+			card := ui.Column().Style(
+				s.Width(s.Fill),
+				s.Padding(pad),
+				s.Background(tok.Surface),
+				s.Radius(float32(tok.PanelRadius)),
+				s.BorderWidth(1),
+				s.BorderColor(tok.BorderSubtle),
+				s.Gap(gap),
+			)
+			card.Children(func() {
+				// Header: Title + 4-mode Projection Switcher (Inline / Table / Transfer / Operate)
+				headerTitle := func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+						ui.Text("AsterViz · PBS 配液与微量分装（AV-01 ~ AV-05）").
+							Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+						ui.Text(func() string {
+							_ = tickSig.Get()
+							return tx.StatusText()
+						}).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(func() s.Color {
+							_ = tickSig.Get()
+							switch tx.State {
+							case TxCommitted:
+								return tok.Success
+							case TxError:
+								return tok.Danger
+							case TxPreview:
+								return steelMid
+							default:
+								return tok.TextMuted
+							}
+						}))
+					})
 				}
-				spec, buildErr := provider.BuildScene(pCtx, ScientificObject{
-					Kind:    "calculator",
-					ID:      "pbs-dilution",
-					Title:   "PBS 工作液配液（C₁V₁ = C₂V₂）",
-					Payload: tx.Draft,
-				})
-				if buildErr != nil {
-					spec, _ = provider.BuildScene(pCtx, ScientificObject{
-						Kind:    "calculator",
-						ID:      "pbs-dilution",
-						Title:   "PBS 工作液配液（C₁V₁ = C₂V₂）",
-						Payload: tx.Saved,
+				headerModes := func() {
+					ui.Row().Style(s.Wrap(true), s.Gap(float32(tok.Spacing4))).Children(func() {
+						modes := []struct {
+							m   ProjectionMode
+							lbl string
+						}{
+							{ModeInline, "Inline"},
+							{ModeTable, "Table"},
+							{ModeTransfer, "Transfer"},
+							{ModeOperate, "Operate"},
+						}
+						for _, item := range modes {
+							item := item
+							btn := ui.ButtonBase().Key("av-mode-"+string(item.m)).
+								Style(
+									s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+									s.Radius(float32(tok.ControlRadius)),
+									s.Dynamic(func() s.Attr {
+										if modeSig.Get() == item.m {
+											return activeBtnStyle
+										}
+										return idleBtnStyle
+									}),
+								).Label(item.lbl)
+							btn.Children(func() {
+								ui.Text(item.lbl).Style(
+									s.FontSize(float32(tok.TextMeta)),
+									s.FontWeight(s.Bold),
+									s.TextColor(func() s.Color {
+										if modeSig.Get() == item.m {
+											return steelDeep
+										}
+										return tok.TextMuted
+									}),
+								)
+							})
+							btn.OnClick(func() {
+								modeSig.Set(item.m)
+							})
+						}
+					})
+				}
+				if mobile {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8))).Children(func() {
+						headerTitle()
+						headerModes()
+					})
+				} else {
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+						headerTitle()
+						headerModes()
 					})
 				}
 
-				switch mode {
-				case ModeInline:
-					renderInlineProjection(tok, spec, steelMist, steelDeep)
-				case ModeTable:
-					res, err := ComputeDilution(tx.Draft)
-					if err != nil {
-						res, _ = ComputeDilution(tx.Saved)
+				// Body switched by ProjectionMode
+				ui.Dynamic(func() {
+					mode := modeSig.Get()
+					_ = tickSig.Get()
+
+					// Build SceneSpec using pure-Go ProjectionProvider (falls back to Saved if Draft is invalid)
+					pCtx := ProjectionContext{
+						Mode:         mode,
+						Precision:    opts.Precision,
+						Dark:         tok.Dark,
+						Mobile:       mobile,
+						ReduceMotion: opts.ReduceMotion || theme.ReducedMotionEnabled(),
 					}
-					renderTableProjection(tok, res, steelDeep)
-				case ModeTransfer, ModeOperate:
-					renderInteractiveSceneAndControls(
-						tok, mobile, mode, spec, tx,
-						stockInputSig, pipInputSig,
-						activeBtnStyle, idleBtnStyle,
-						steelMid, steelDeep,
-						opts.OnCommit, bump, syncInputsFromDraft,
-					)
-				}
+					spec, buildErr := provider.BuildScene(pCtx, ScientificObject{
+						Kind:    "calculator",
+						ID:      "pbs-dilution",
+						Title:   "PBS 工作液配液（C₁V₁ = C₂V₂）",
+						Payload: tx.Draft,
+					})
+					if buildErr != nil {
+						spec, _ = provider.BuildScene(pCtx, ScientificObject{
+							Kind:    "calculator",
+							ID:      "pbs-dilution",
+							Title:   "PBS 工作液配液（C₁V₁ = C₂V₂）",
+							Payload: tx.Saved,
+						})
+					}
+
+					switch mode {
+					case ModeInline:
+						renderInlineProjection(tok, spec, steelMist, steelDeep)
+					case ModeTable:
+						res, err := ComputeDilution(tx.Draft)
+						if err != nil {
+							res, _ = ComputeDilution(tx.Saved)
+						}
+						renderTableProjection(tok, res, steelDeep)
+					case ModeTransfer, ModeOperate:
+						renderInteractiveSceneAndControls(
+							tok, mobile, mode, spec, tx,
+							stockInputSig, pipInputSig,
+							activeBtnStyle, idleBtnStyle,
+							steelMid, steelDeep,
+							opts.OnCommit, bump, syncInputsFromDraft,
+						)
+					}
+				})
 			})
 		})
 	})
@@ -579,16 +598,41 @@ func renderInteractiveSceneAndControls(
 					p.StrokePath(chart.Line(r, xs, ys, chart.CurveLinear), 2, steelDeep)
 				})
 				if spec.TargetLine != nil {
-					ty := float32(*spec.TargetLine / maxY)
+					target := *spec.TargetLine
+					ty := float32(target / maxY)
 					if ty >= 0 && ty <= 1 {
 						chart.RuleY(ty, 1).Style(s.Background(tok.Success.Alpha(0.75)))
 					}
+					// Tolerance band classified via MyGo beta.14 chart.NewThreshold (±10% around target)
+					tolThresh := chart.NewThreshold(target*0.9, target*1.1)
+					for _, cutoff := range tolThresh.Cutoffs {
+						cy := float32(cutoff / maxY)
+						if cy >= 0 && cy <= 1 {
+							chart.RuleY(cy, 1).Style(s.Background(tok.Warning.Alpha(0.35)))
+						}
+					}
 				}
+				curConc := tx.Draft.StockConcX * tx.Draft.StockVolML / tx.Draft.TotalVolML
 				curX := float32(tx.Draft.StockVolML / maxX)
-				curY := float32((tx.Draft.StockConcX * tx.Draft.StockVolML / tx.Draft.TotalVolML) / maxY)
+				curY := float32(curConc / maxY)
+				ptCol := steelDeep
+				if spec.TargetLine != nil && *spec.TargetLine > 0 {
+					target := *spec.TargetLine
+					tolThresh := chart.NewThreshold(target*0.9, target*1.1)
+					if bucket, ok := tolThresh.Index(curConc); ok {
+						switch bucket {
+						case 0:
+							ptCol = tok.Warning
+						case 1:
+							ptCol = tok.Success
+						default:
+							ptCol = tok.Danger
+						}
+					}
+				}
 				if curX >= 0 && curX <= 1 && curY >= 0 && curY <= 1 {
 					chart.Point(curX, curY, float32(tok.Spacing8), float32(tok.Spacing8)).
-						Style(s.Radius(float32(tok.PillRadius)), s.Background(steelDeep), s.BorderWidth(2), s.BorderColor(tok.Surface))
+						Style(s.Radius(float32(tok.PillRadius)), s.Background(ptCol), s.BorderWidth(2), s.BorderColor(tok.Surface))
 				}
 			}).Style(s.Height(chartH), s.Width(s.Fill))
 		})

@@ -147,6 +147,7 @@ func TestQA4_VisualRegression_MultiThemeAndViewportMatrix(t *testing.T) {
 		sh.TextScale = 0
 		sh.SyncThemeLook()
 		sh.SetRightDrawer(false, 0)
+		sh.SetLeftExpanded(true)
 	}
 
 	type matrixCase struct {

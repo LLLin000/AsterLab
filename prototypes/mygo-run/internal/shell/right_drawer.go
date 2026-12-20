@@ -217,10 +217,20 @@ func (s *Shell) rightDrawerBodyOnly(tok theme.Tokens) {
 		return
 	}
 	if s.RightTab == RightTabInspector {
-		ui.ScrollView().Key("rd-inspector-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
-			ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Gap(float32(tok.Spacing12))).Children(func() {
-				s.renderDrawerInspector(tok)
+		ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+			ui.ScrollView().Key("rd-inspector-scroll").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Gap(float32(tok.Spacing12))).Children(func() {
+					s.renderDrawerInspector(tok)
+				})
 			})
+			theme.ApplyScrollEdgeGlass(
+				ui.Box().IgnoreInput(true).Style(
+					style.Position(style.Absolute),
+					style.Top(0), style.Left(0), style.Right(0),
+					style.Height(float32(tok.Spacing16)),
+				),
+				tok, theme.ScrollEdgeTopSoft,
+			)
 		})
 		return
 	}
@@ -229,32 +239,42 @@ func (s *Shell) rightDrawerBodyOnly(tok theme.Tokens) {
 	if s.RightTab >= len(specs) {
 		s.RightTab = 0
 	}
-	ui.ScrollView().Key("rd-body-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
-		ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Gap(float32(tok.Spacing8))).Children(func() {
-			switch ctx {
-			case drawerCtxCalendar:
-				if s.RightTab == 0 {
-					s.renderDrawerCalendarSummary(tok)
-				} else {
-					s.renderDrawerTimerAndCalc(tok)
+	ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+		ui.ScrollView().Key("rd-body-scroll").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Gap(float32(tok.Spacing8))).Children(func() {
+				switch ctx {
+				case drawerCtxCalendar:
+					if s.RightTab == 0 {
+						s.renderDrawerCalendarSummary(tok)
+					} else {
+						s.renderDrawerTimerAndCalc(tok)
+					}
+				case drawerCtxPantry:
+					if s.RightTab == 0 {
+						s.renderDrawerPantrySummary(tok)
+					} else {
+						s.renderDrawerTimerAndCalc(tok)
+					}
+				default:
+					switch s.RightTab {
+					case 0:
+						s.renderDrawerOutline(tok)
+					case 1:
+						s.renderDrawerTimerAndCalc(tok)
+					case 2:
+						s.renderDrawerLinksAndDiagnostics(tok)
+					}
 				}
-			case drawerCtxPantry:
-				if s.RightTab == 0 {
-					s.renderDrawerPantrySummary(tok)
-				} else {
-					s.renderDrawerTimerAndCalc(tok)
-				}
-			default:
-				switch s.RightTab {
-				case 0:
-					s.renderDrawerOutline(tok)
-				case 1:
-					s.renderDrawerTimerAndCalc(tok)
-				case 2:
-					s.renderDrawerLinksAndDiagnostics(tok)
-				}
-			}
+			})
 		})
+		theme.ApplyScrollEdgeGlass(
+			ui.Box().IgnoreInput(true).Style(
+				style.Position(style.Absolute),
+				style.Top(0), style.Left(0), style.Right(0),
+				style.Height(float32(tok.Spacing16)),
+			),
+			tok, theme.ScrollEdgeTopSoft,
+		)
 	})
 }
 
@@ -282,6 +302,12 @@ func (s *Shell) renderDesktopRightRail(tok theme.Tokens) {
 	specs := s.drawerTabSpecsForContext(ctx)
 	railW := float32(tok.Spacing32) + float32(tok.Spacing8)
 	btnDim := float32(tok.Spacing32)
+	topPad := float32(tok.Spacing8)
+	if c := currentUIContext(); c != nil {
+		if tb := c.TitleBar().Get(); tb.Right > 0 && tb.Height > 0 {
+			topPad = tb.Height + float32(tok.Spacing4)
+		}
+	}
 
 	ui.Row().Style(
 		style.Width(railW),
@@ -293,7 +319,7 @@ func (s *Shell) renderDesktopRightRail(tok theme.Tokens) {
 		ui.Column().Style(
 			style.Grow(1),
 			style.Height(style.Fill),
-			style.Padding(float32(tok.Spacing8), float32(tok.Spacing4)),
+			style.Padding(topPad, float32(tok.Spacing4), float32(tok.Spacing8), float32(tok.Spacing4)),
 			style.Gap(float32(tok.Spacing8)),
 			style.Align(style.Center),
 		).Children(func() {
@@ -322,6 +348,7 @@ func (s *Shell) renderDesktopRightRail(tok theme.Tokens) {
 						style.BorderColor(borderCol),
 						style.Cursor(style.CursorPointer),
 						style.When(!active, style.Hover(style.Background(tok.GhostHover))),
+						theme.LiquidSurfaceTransition(),
 					).Label(sp.title)
 				components.Tooltip(btn, sp.title)
 				btn.Children(func() {
@@ -333,6 +360,7 @@ func (s *Shell) renderDesktopRightRail(tok theme.Tokens) {
 					} else {
 						s.RightOpen = true
 						s.RightTab = idx
+						s.autoCollapseOppositeForNarrowDesktop(true)
 					}
 					s.Invalidate()
 				})
@@ -374,6 +402,7 @@ func (s *Shell) renderDesktopRightRail(tok theme.Tokens) {
 				} else {
 					s.RightOpen = true
 					s.RightTab = RightTabInspector
+					s.autoCollapseOppositeForNarrowDesktop(true)
 				}
 				s.Invalidate()
 			})
@@ -415,6 +444,7 @@ func (s *Shell) renderDesktopRightRail(tok theme.Tokens) {
 					s.RightOpen = true
 					s.RightTab = 3
 					s.ensureNousOpen().Set(false)
+					s.autoCollapseOppositeForNarrowDesktop(true)
 				}
 				s.Invalidate()
 			})
@@ -904,10 +934,19 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 			bt.RemainingSec = rem
 			if !bt.tickQueued {
 				bt.tickQueued = true
-				time.AfterFunc(500*time.Millisecond, func() {
-					s.BenchTimer.tickQueued = false
-					s.Invalidate()
-				})
+				if c := currentUIContext(); c != nil {
+					c.After(500*time.Millisecond, func() {
+						s.BenchTimer.tickQueued = false
+						s.Invalidate()
+					})
+				} else {
+					time.AfterFunc(500*time.Millisecond, func() {
+						mygo.RunOnMain(func() {
+							s.BenchTimer.tickQueued = false
+							s.Invalidate()
+						})
+					})
+				}
 			}
 		}
 	}

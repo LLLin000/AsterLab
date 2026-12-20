@@ -128,6 +128,8 @@ type View struct {
 	UnifiedLive             bool
 	LabMode                 bool // Anti-accidental-edit lab execution shield: locks existing prose/structure while opening execution slots & blank note areas
 	MobileCompact           bool
+	ContainerWidth          float32 // Optional true pane width from host (docScroll.Size())
+	currentColW             float32 // Active container width for the currently rendering module
 	DocumentTitle           string
 	SearchQuery             string
 	DefaultPlateFormat      int
@@ -436,6 +438,47 @@ func (v *View) Can(permission string) bool {
 	return v.Allowed[permission]
 }
 
+// effectiveContainerWidth returns the actual layout container width available to
+// the currently rendering module (preferring per-column/paired width from el.Size(),
+// falling back to host ContainerWidth, then window width).
+func (v *View) effectiveContainerWidth() float32 {
+	if v != nil {
+		if v.currentColW > 0 {
+			return v.currentColW
+		}
+		if v.ContainerWidth > 0 {
+			return v.ContainerWidth
+		}
+	}
+	if c := ui.Current(); c != nil {
+		if winW := c.Size().Peek().Width; winW > 0 {
+			return winW
+		}
+	}
+	return 0
+}
+
+// docWidthBucket quantizes container width to AsterDoc's responsive layout breakpoints
+// so el.Size() updates only re-render the document stream when crossing a real layout threshold.
+func docWidthBucket(w float32) int {
+	switch {
+	case w <= 0:
+		return 0
+	case w < 560:
+		return 1
+	case w < 640:
+		return 2
+	case w < 740:
+		return 3
+	case w < 780:
+		return 4
+	case w < 880:
+		return 5
+	default:
+		return 6
+	}
+}
+
 // SetPlateSelection sets the selected well IDs for plateID in Design/Tools hosts.
 func (v *View) SetPlateSelection(plateID string, wells []string) {
 	if v.plateSelections == nil {
@@ -501,7 +544,11 @@ func (v *View) renderBody() {
 		v.plateOverlay()
 		return
 	}
-	protocol.RenderMarkdownWith(v.Doc.Source, v.codeBlock)
+	src := v.Doc.Source
+	if _, bodyStart, hasFM := ScanFrontmatter(src); hasFM && bodyStart > 0 && bodyStart <= len(src) {
+		src = strings.TrimLeft(src[bodyStart:], "\r\n")
+	}
+	protocol.RenderMarkdownWith(src, v.codeBlock)
 	v.plateOverlay()
 	tok := theme.GetTokens(c.Theme())
 	v.renderMobileSheets(tok)
@@ -586,25 +633,51 @@ func (v *View) renderUnifiedLiveDocument() {
 		}
 		colAttrs := []style.Attr{style.Gap(docGap)}
 		if showSidenotes {
-			colAttrs = append(colAttrs, style.Grow(1), style.MinWidth(0), style.MaxWidth(860))
+			colAttrs = append(colAttrs, style.Grow(1), style.MinWidth(0), style.MaxWidth(920))
 		} else {
 			colAttrs = append(colAttrs, style.Width(style.Fill))
 			if !v.MobileCompact {
-				colAttrs = append(colAttrs, style.MaxWidth(860), style.AlignSelf(style.Center))
+				colAttrs = append(colAttrs, style.MaxWidth(920), style.AlignSelf(style.Center))
 			}
 		}
 		docCol := ui.Column().Key("unified-doc-root").Style(colAttrs...)
-		availW := docCol.Bounds().W
-		if availW <= 0 {
-			if winW := c.Size().Peek().Width; winW > 0 {
-				availW = winW - float32(tok.Spacing48)*1.5
-				if showSidenotes {
-					availW -= sideW + float32(tok.Spacing24)
-				}
-				if availW > 860 {
-					availW = 860
-				}
+		colSize := docCol.Size()
+		resolveAvailW := func(measuredW float32) float32 {
+			if measuredW > 0 {
+				return measuredW
 			}
+			if v.ContainerWidth > 0 {
+				w := v.ContainerWidth
+				if showSidenotes {
+					w -= sideW + float32(tok.Spacing24)
+				}
+				if w > 920 {
+					w = 920
+				}
+				if w < 240 {
+					w = 240
+				}
+				return w
+			}
+			winW := c.Size().Peek().Width
+			if winW <= 0 {
+				return 680
+			}
+			if v.MobileCompact {
+				return winW
+			}
+			// Conservative frame-1 fallback subtracting typical sidebar chrome so frame 1 never falsely pairs wide cards.
+			w := winW - 360
+			if showSidenotes {
+				w -= sideW + float32(tok.Spacing24)
+			}
+			if w > 780 {
+				w = 780
+			}
+			if w < 320 {
+				w = 320
+			}
+			return w
 		}
 		v.docRootTopY = docCol.Bounds().Y
 		docCol.Children(func() {
@@ -621,29 +694,25 @@ func (v *View) renderUnifiedLiveDocument() {
 							Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
 					})
 					if ov.TimerCount > 0 {
-						tlHov := ui.NewSignal(false)
 						tlCol := tok.TextMuted
+						tlBg := style.Transparent
 						if v.timelineOpen {
 							tlCol = tok.Accent
+							tlBg = tok.InfoBg
+						}
+						tlAttrs := []style.Attr{
+							style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.BorderWidth(0),
+							style.Background(tlBg),
+							ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+							style.NoShrink(true),
+						}
+						if !v.timelineOpen {
+							tlAttrs = append(tlAttrs, style.Hover(style.Background(tok.GhostHover)))
 						}
 						tlBtn := ui.ButtonBase().Key("doc-tl-toggle").
-							Style(
-								style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
-								style.Radius(float32(tok.ControlRadius)),
-								style.BorderWidth(0),
-								style.Background(func() style.Color {
-									if v.timelineOpen {
-										return tok.InfoBg
-									}
-									if tlHov.Get() {
-										return tok.GhostHover
-									}
-									return style.Transparent
-								}),
-								ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
-								style.NoShrink(true),
-							).
-							OnHover(tlHov.Set).
+							Style(tlAttrs...).
 							Label("时间轴")
 						theme.ApplyTactilePress(tlBtn)
 						tlBtn.Children(func() {
@@ -976,8 +1045,7 @@ func (v *View) renderUnifiedLiveDocument() {
 					embKey := fmt.Sprintf("embed-%d", embedOrdinal)
 					prevAnchorID = embKey
 					renderedTrailingEditableProse = false
-					embHover := ui.NewSignal(false)
-					embRow := ui.Box().Key("top-emb-row:"+embKey).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), 0, 0, 0)).OnHover(embHover.Set)
+					embRow := ui.Box().Key("top-emb-row:"+embKey).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), 0, 0, 0)).Group()
 					embRow.Children(func() {
 						v.renderEmbedCard(seg, resolvedBySpan, editableDesign, !v.ReadOnly)
 						if editableDesign && !v.MobileCompact && !v.suppressLeftGutter {
@@ -986,12 +1054,10 @@ func (v *View) renderUnifiedLiveDocument() {
 									style.Position(style.Absolute),
 									style.Left(-float32(tok.Spacing48)-float32(tok.Spacing4)),
 									style.Top(float32(tok.Spacing8)),
-									ui.LiveOpacity(ui.AnimateTo(func() float32 {
-										if embHover.Get() {
-											return 1
-										}
-										return 0
-									}, theme.MotionMicroFade)),
+									style.Opacity(0),
+									style.GroupHover(style.Opacity(1)),
+									style.GroupFocusWithin(style.Opacity(1)),
+									ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Opacity: true}),
 								)
 							hWrap.Children(func() {
 								renderLeftBlockHandles(embKey, seg.End, "")
@@ -1009,12 +1075,11 @@ func (v *View) renderUnifiedLiveDocument() {
 					}
 					prevAnchorID = m.ID
 					renderedTrailingEditableProse = false
-					modHover := ui.NewSignal(false)
 					modRowAttrs := []style.Attr{style.Width(style.Fill), style.Padding(float32(tok.Spacing4), 0, 0, 0)}
 					if v.inPairedRow {
 						modRowAttrs = append(modRowAttrs, style.Height(style.Fill))
 					}
-					modRow := ui.Box().Key("top-mod-row:" + m.ID).Style(modRowAttrs...).OnHover(modHover.Set)
+					modRow := ui.Box().Key("top-mod-row:" + m.ID).Style(modRowAttrs...).Group()
 					modRow.Children(func() {
 						modWrapAttrs := []style.Attr{style.Width(style.Fill), style.Gap(float32(tok.Spacing4))}
 						if v.inPairedRow {
@@ -1044,12 +1109,10 @@ func (v *View) renderUnifiedLiveDocument() {
 									style.Position(style.Absolute),
 									style.Left(-float32(tok.Spacing48)-float32(tok.Spacing4)),
 									style.Top(float32(tok.Spacing8)),
-									ui.LiveOpacity(ui.AnimateTo(func() float32 {
-										if modHover.Get() {
-											return 1
-										}
-										return 0
-									}, theme.MotionMicroFade)),
+									style.Opacity(0),
+									style.GroupHover(style.Opacity(1)),
+									style.GroupFocusWithin(style.Opacity(1)),
+									ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Opacity: true}),
 								)
 							hWrap.Children(func() {
 								renderLeftBlockHandles(m.ID, seg.End, m.ID)
@@ -1401,40 +1464,63 @@ func (v *View) renderUnifiedLiveDocument() {
 								rightGrow = 1.55
 							}
 							pairKey := fmt.Sprintf("%d-%d", leftSeg.seg.Start, rightSeg.seg.Start)
-							ui.Row().Key("pair-row:"+pairKey).Style(style.Width(style.Fill), style.Align(style.Stretch), style.Gap(float32(tok.Spacing12))).Children(func() {
+							pairGap := float32(tok.Spacing12)
+							totalGrow := leftGrow + rightGrow
+							leftW := max(float32(0), (colW-pairGap)*(leftGrow/totalGrow))
+							rightW := max(float32(0), (colW-pairGap)*(rightGrow/totalGrow))
+							ui.Row().Key("pair-row:"+pairKey).Style(style.Width(style.Fill), style.Align(style.Stretch), style.Gap(pairGap)).Children(func() {
 								ui.Box().Key("pair-l:"+pairKey).Style(style.Grow(leftGrow), style.Basis(0), style.MinWidth(0)).Children(func() {
 									prevPaired := v.inPairedRow
 									prevSuppress := v.suppressLeftGutter
+									prevColW := v.currentColW
 									v.inPairedRow = true
 									v.suppressLeftGutter = false
+									v.currentColW = leftW
 									renderSingleSegment(leftSeg, false)
 									v.inPairedRow = prevPaired
 									v.suppressLeftGutter = prevSuppress
+									v.currentColW = prevColW
 								})
 								ui.Box().Key("pair-r:"+pairKey).Style(style.Grow(rightGrow), style.Basis(0), style.MinWidth(0), style.Overflow(style.Clip)).Children(func() {
 									prevPaired := v.inPairedRow
 									prevSuppress := v.suppressLeftGutter
+									prevColW := v.currentColW
 									v.inPairedRow = true
 									v.suppressLeftGutter = true
+									v.currentColW = rightW
 									renderSingleSegment(rightSeg, nextIdx == len(visualSegs)-1)
 									v.inPairedRow = prevPaired
 									v.suppressLeftGutter = prevSuppress
+									v.currentColW = prevColW
 								})
 							})
 							i = nextIdx + 1
 							continue
 						}
 					}
+					prevColW := v.currentColW
+					v.currentColW = colW
 					renderSingleSegment(vs, i == len(visualSegs)-1)
+					v.currentColW = prevColW
 					i++
 				}
 			}
-			renderRange(0, len(visualSegs), availW)
+			ui.DynamicOn(func() int {
+				return docWidthBucket(resolveAvailW(colSize.Get().Width))
+			}, func(_ int) {
+				renderedTrailingEditableProse = false
+				prevAnchorID = "__start__"
+				embedOrdinal = 0
+				availW := resolveAvailW(colSize.Peek().Width)
+				prevColW := v.currentColW
+				v.currentColW = availW
+				ui.Column().Style(style.Width(style.Fill), style.Gap(docGap)).Children(func() {
+					renderRange(0, len(visualSegs), availW)
 
-			// Always-ready Notion-style writable trailing Markdown line in Edit Mode:
-			// Guarantees that after inserting ANY top-level plate/group/calc/step/embed,
-			// the user can immediately keep writing Markdown or type `/` right below it.
-			if editableDesign && !renderedTrailingEditableProse {
+					// Always-ready Notion-style writable trailing Markdown line in Edit Mode:
+					// Guarantees that after inserting ANY top-level plate/group/calc/step/embed,
+					// the user can immediately keep writing Markdown or type `/` right below it.
+					if editableDesign && !renderedTrailingEditableProse {
 				tailKey := "prose-after:" + prevAnchorID
 				tailOff := len(src)
 				if fnDoc != nil && fnDoc.TrailingDefStart >= 0 && fnDoc.TrailingDefStart < tailOff {
@@ -1506,7 +1592,10 @@ func (v *View) renderUnifiedLiveDocument() {
 					},
 					nil,
 				)
-			}
+					}
+				})
+				v.currentColW = prevColW
+			})
 
 			// Visual Component Browser (SC-34): unified L3 + Custom default, optional basic primitives toggle
 			if editableDesign && v.OnExecuteSlash != nil {
@@ -1895,7 +1984,12 @@ func (v *View) renderSidenoteRail(tok theme.Tokens, fnDoc *FootnoteDoc, editable
 									ui.Icon(lucide.ChevronRight()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 								})
 							})
+							previewOpen := ui.NewSignal(false)
+							components.PreviewCard(cBtn, func(panel ui.Element) {
+								v.renderFootnotePreviewCard(panel, tok, fn, editable)
+							}, ui.PreviewCardOptions{Open: previewOpen})
 							cBtn.OnClick(func() {
+								previewOpen.Set(false)
 								v.footnoteCollapsed[fn.ID] = false
 								v.invalidate()
 							})
@@ -2010,6 +2104,22 @@ func (v *View) renderSidenoteRail(tok theme.Tokens, fnDoc *FootnoteDoc, editable
 	if cursorY > 0 {
 		rail.Style(style.MinHeight(cursorY + float32(tok.Spacing8)))
 	}
+}
+
+func (v *View) renderFootnotePreviewCard(panel ui.Element, tok theme.Tokens, fn FootnoteEntry, editable bool) {
+	theme.ApplyPanelGlass(panel, tok, 0.35)
+	panel.Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Textf("批注 %d", fn.Number).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
+			ui.Spacer()
+			if editable {
+				ui.Text("点击编辑").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+			}
+		})
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+		ui.Text(firstNonEmpty(strings.TrimSpace(fn.Body), "暂无批注内容，点击补充注意事项…")).
+			Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
+	})
 }
 
 func (v *View) renderFootnotePopoverContent(tok theme.Tokens, fn FootnoteEntry, editable bool) {

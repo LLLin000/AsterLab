@@ -98,3 +98,38 @@ func TestGridUIAndScreenshot(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestGridNativeTableCellSelectAndTypeToEdit(t *testing.T) {
+	v := 0.42
+	g := New(schema(), []Cell{{Row: 0, Column: 0, Value: &v, Status: "raw"}})
+	tt := ui.NewTester(func() { View(g, Options{FullWidth: false}) }, 1000, 500)
+	tt.Frame()
+
+	if !tt.HasText("A") || !tt.HasText("0.42") {
+		t.Fatalf("expected row header A and initial cell value 0.42, texts=%v", tt.Texts())
+	}
+
+	if err := tt.Click("0.42"); err != nil {
+		t.Fatalf("click cell 0.42: %v", err)
+	}
+	tt.Frame()
+	if g.Selection.StartRow != 0 || g.Selection.StartColumn != 0 {
+		t.Fatalf("expected selection (0,0), got %+v", g.Selection)
+	}
+	if active, _ := tt.TextInputActive(); !active {
+		t.Fatalf("expected TypeToEdit table to report TextInputActive=true after cell click")
+	}
+
+	tt.Type("3.14")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+
+	got, ok := g.CellAt(0, 0)
+	val := -1.0
+	if got.Value != nil {
+		val = *got.Value
+	}
+	if !ok || got.Value == nil || val != 3.14 {
+		t.Fatalf("expected TypeToEdit commit 3.14 at (0,0), got val=%v raw=%q err=%q cell=%+v", val, *g.input(0, 0), g.Error, got)
+	}
+}

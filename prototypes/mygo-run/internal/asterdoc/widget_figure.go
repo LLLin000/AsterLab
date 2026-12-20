@@ -1031,8 +1031,8 @@ func (v *View) drawFigureCanvasInteractive(moduleID, src, svgRaw string, annotat
 	if v.inPairedRow {
 		maxInlineW = 360
 	}
-	if vw := c.Size().Peek().Width; vw > 0 && (v.MobileCompact || vw < 680) {
-		mobileMax := max(float32(tok.Spacing48)*4, vw-float32(tok.Spacing48)*2.0)
+	if cw := v.effectiveContainerWidth(); cw > 0 && (v.MobileCompact || cw < 680) {
+		mobileMax := max(float32(tok.Spacing48)*4, cw-float32(tok.Spacing48)*2.0)
 		if mobileMax < maxInlineW {
 			maxInlineW = mobileMax
 		}

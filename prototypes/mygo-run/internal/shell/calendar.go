@@ -2260,12 +2260,51 @@ func (s *Shell) renderAgendaProjectionBuckets(tok theme.Tokens, ag vault.DayAgen
 	}
 }
 
+func parseRescheduleDateTime(dateYMD, timeHHMM string, fallbackDay time.Time) time.Time {
+	day := fallbackDay
+	if parsed, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(dateYMD), time.Local); err == nil {
+		day = parsed
+	}
+	hour, min := 9, 0
+	if tParsed, err := time.Parse("15:04", strings.TrimSpace(timeHHMM)); err == nil {
+		hour, min = tParsed.Hour(), tParsed.Minute()
+	}
+	return time.Date(day.Year(), day.Month(), day.Day(), hour, min, 0, 0, time.Local)
+}
+
 func (s *Shell) renderRescheduleDialog(tok theme.Tokens) {
 	openSig := s.signalPool().Bool("cal-resched-open", &s.rescheduleOpen)
 	dateSig := s.signalPool().String("cal-resched-date", &s.rescheduleDate)
 	timeSig := s.signalPool().String("cal-resched-time", &s.rescheduleTime)
 	nudge := s.nudgeAnim("cal-reschedule")
 	baseToday := s.resolvedToday()
+
+	syncKey := s.rescheduleRelPath + "|" + strings.TrimSpace(s.rescheduleDate) + "|" + strings.TrimSpace(s.rescheduleTime)
+	if s.reschedDT == nil {
+		s.reschedDT = ui.NewSignal(parseRescheduleDateTime(s.rescheduleDate, s.rescheduleTime, baseToday))
+		s.reschedSyncKey = syncKey
+	} else if s.reschedSyncKey != syncKey {
+		s.reschedDT.Set(parseRescheduleDateTime(s.rescheduleDate, s.rescheduleTime, baseToday))
+		s.reschedSyncKey = syncKey
+	}
+	dtSig := s.reschedDT
+	ui.Watch(dtSig.Get, func(next, prev time.Time) {
+		if next.IsZero() || next.Equal(prev) {
+			return
+		}
+		d := next.Format("2006-01-02")
+		tm := next.Format("15:04")
+		s.rescheduleDate = d
+		s.rescheduleTime = tm
+		s.reschedSyncKey = s.rescheduleRelPath + "|" + d + "|" + tm
+		if dateSig.Peek() != d {
+			dateSig.Set(d)
+		}
+		if timeSig.Peek() != tm {
+			timeSig.Set(tm)
+		}
+	})
+
 	daysUntilMonday := (8 - int(baseToday.Weekday())) % 7
 	if daysUntilMonday == 0 {
 		daysUntilMonday = 7
@@ -2280,14 +2319,20 @@ func (s *Shell) renderRescheduleDialog(tok theme.Tokens) {
 		{"下周一", baseToday.AddDate(0, 0, daysUntilMonday).Format("2006-01-02")},
 	}
 	applyReschedule := func() {
+		dt := dtSig.Peek()
 		d := strings.TrimSpace(dateSig.Peek())
+		tm := strings.TrimSpace(timeSig.Peek())
+		if !dt.IsZero() {
+			d = dt.Format("2006-01-02")
+			tm = dt.Format("15:04")
+		}
 		if _, err := time.Parse("2006-01-02", d); err != nil {
 			theme.TriggerNudge(nudge)
 			mygo.Haptics.Error()
 			return
 		}
 		if s.OnRescheduleExperiment != nil {
-			s.OnRescheduleExperiment(s.rescheduleRelPath, d, strings.TrimSpace(timeSig.Peek()))
+			s.OnRescheduleExperiment(s.rescheduleRelPath, d, tm)
 		}
 		s.rescheduleOpen = false
 		openSig.Set(false)
@@ -2317,8 +2362,12 @@ func (s *Shell) renderRescheduleDialog(tok theme.Tokens) {
 							variant = components.ButtonPrimary
 						}
 						components.Button(qd.label, variant).OnClick(func() {
+							cur := dtSig.Peek()
+							nextDT := parseRescheduleDateTime(qd.ymd, cur.Format("15:04"), baseToday)
 							s.rescheduleDate = qd.ymd
 							dateSig.Set(qd.ymd)
+							s.reschedSyncKey = s.rescheduleRelPath + "|" + qd.ymd + "|" + nextDT.Format("15:04")
+							dtSig.Set(nextDT)
 							s.Invalidate()
 						})
 					}
@@ -2336,16 +2385,21 @@ func (s *Shell) renderRescheduleDialog(tok theme.Tokens) {
 				formCard.Children(func() {
 					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 						ui.Text("计划日期").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						components.TextBox(dateSig, components.TextBoxOptions{Placeholder: "YYYY-MM-DD"}).Style(style.Width(style.Fill))
+						components.DateInput(dtSig).Label("计划日期").Style(style.Width(style.Fill))
 					})
 					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 						ui.Text("开始时间").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						components.TextBox(timeSig, components.TextBoxOptions{Placeholder: "09:00"}).Style(style.Width(style.Fill))
+						components.TimeInput(dtSig).Label("开始时间").Style(style.Width(style.Fill))
 					})
 				})
 				ui.Dynamic(func() {
+					dt := dtSig.Get()
 					d := dateSig.Get()
 					tm := timeSig.Get()
+					if !dt.IsZero() {
+						d = dt.Format("2006-01-02")
+						tm = dt.Format("15:04")
+					}
 					if s.OnPreviewReschedule != nil {
 						preview := s.OnPreviewReschedule(s.rescheduleRelPath, d, tm)
 						if preview != "" {
@@ -2372,17 +2426,22 @@ func (s *Shell) renderRescheduleDialog(tok theme.Tokens) {
 				ui.Text("调整计划时间 · "+s.rescheduleTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
-						ui.Text("计划日期 (YYYY-MM-DD)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						components.TextBox(dateSig, components.TextBoxOptions{Placeholder: "YYYY-MM-DD"}).Style(style.Width(style.Fill))
+						ui.Text("计划日期").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						components.DateInput(dtSig).Label("计划日期").Style(style.Width(style.Fill))
 					})
-					ui.Column().Style(style.Width(float32(tok.Spacing48)*2.5), style.Gap(float32(tok.Spacing4))).Children(func() {
-						ui.Text("开始时间 (HH:MM)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						components.TextBox(timeSig, components.TextBoxOptions{Placeholder: "09:00"}).Style(style.Width(style.Fill))
+					ui.Column().Style(style.Width(float32(tok.Spacing48)*2.8), style.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Text("开始时间").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						components.TimeInput(dtSig).Label("开始时间").Style(style.Width(style.Fill))
 					})
 				})
 				ui.Dynamic(func() {
+					dt := dtSig.Get()
 					d := dateSig.Get()
 					tm := timeSig.Get()
+					if !dt.IsZero() {
+						d = dt.Format("2006-01-02")
+						tm = dt.Format("15:04")
+					}
 					if s.OnPreviewReschedule != nil {
 						preview := s.OnPreviewReschedule(s.rescheduleRelPath, d, tm)
 						if preview != "" {

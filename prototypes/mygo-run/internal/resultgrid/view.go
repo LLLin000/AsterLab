@@ -4,13 +4,18 @@ import (
 	"fmt"
 	"strconv"
 
+	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// View renders the grid, keeping all draft and selection state in Grid.
+const rowHeaderColID = "__row_header__"
+
+// View renders the grid using MyGo's native virtualized ui.Table with Frozen
+// RowHeader labels, rectangular CellSelect, and spreadsheet-style TypeToEdit,
+// while keeping all draft and selection state synced in Grid.
 func View(g *Grid, opts Options) {
 	if g == nil {
 		return
@@ -21,23 +26,148 @@ func View(g *Grid, opts Options) {
 	})
 }
 
+func cellStatusLabel(status string) string {
+	switch status {
+	case "raw":
+		return "原始"
+	case "derived":
+		return "派生"
+	case "missing", "":
+		return "缺失"
+	case "invalid":
+		return "无效"
+	case "undetected":
+		return "未检出"
+	default:
+		return status
+	}
+}
+
+func dataColID(col int) string {
+	return fmt.Sprintf("col-%d", col)
+}
+
 func renderGridView(g *Grid, pool *kit.SignalPool, opts Options) {
 	c := ui.Current()
-	width := float32(112)
+	tok := theme.GetTokens(c.Theme())
+
+	colWidth := float32(tok.Spacing48)*2 + float32(tok.Spacing16)
 	if opts.FullWidth {
-		width = 0
+		colWidth = 0
 	}
-	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(8), style.Gap(6)).Children(func() {
-		ui.Row().Style(style.Gap(8)).Children(func() {
-			ui.Textf("%s · %s", g.Schema.ID, g.State).Style(style.FontWeight(style.Bold))
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if g.Schema.AssayID != "" {
-				ui.Text(g.Schema.AssayID).Style(style.TextColor(style.Palette.TextMuted))
+
+	cols := make([]ui.TableColumn, 0, len(g.Schema.ColumnLabels)+1)
+	// NOTE: In mygo@v1.0.0-beta.14, combining Frozen:true with EditableText/TypeToEdit
+	// causes tableWrap's Placer (flagVirtual) to short-circuit editable.go:rowEditHostOf,
+	// preventing data cells from registering with the TypeToEdit host. Keep RowHeader+Fixed
+	// here so spreadsheet CellSelect + TypeToEdit work reliably across all data columns.
+	cols = append(cols, ui.TableColumn{
+		ID:        rowHeaderColID,
+		Title:     "#",
+		Width:     float32(tok.Spacing48),
+		Fixed:     true,
+		RowHeader: true,
+	})
+	colIndexByID := make(map[string]int, len(g.Schema.ColumnLabels))
+	for cIdx, label := range g.Schema.ColumnLabels {
+		id := dataColID(cIdx)
+		colIndexByID[id] = cIdx
+		cols = append(cols, ui.TableColumn{
+			ID:       id,
+			Title:    label,
+			Width:    colWidth,
+			MinWidth: float32(tok.Spacing48) + float32(tok.Spacing24),
+		})
+	}
+
+	rowIndices := make([]int, len(g.Schema.RowLabels))
+	for i := range rowIndices {
+		rowIndices[i] = i
+	}
+
+	selectedRows := ui.NewSet[int]()
+	selectedCols := ui.NewSignal(ui.ColumnRange{})
+	if g.Rows() > 0 && g.Columns() > 0 {
+		rLo, rHi := min(g.Selection.StartRow, g.Selection.EndRow), max(g.Selection.StartRow, g.Selection.EndRow)
+		for r := rLo; r <= rHi && r < g.Rows(); r++ {
+			selectedRows.Add(r)
+		}
+		cLo, cHi := min(g.Selection.StartColumn, g.Selection.EndColumn), max(g.Selection.StartColumn, g.Selection.EndColumn)
+		if cLo >= 0 && cHi < g.Columns() {
+			selectedCols.Set(ui.ColumnRange{
+				Anchor: dataColID(cLo),
+				Cursor: dataColID(cHi),
+			})
+		}
+	}
+
+	// Keep Grid.Selection synchronized with native ui.Table CellSelect + SelectMany state.
+	ui.Effect(func() {
+		keys := selectedRows.Keys()
+		cr := selectedCols.Get()
+		if len(keys) == 0 || g.Columns() == 0 {
+			return
+		}
+		minR, maxR := keys[0], keys[0]
+		for _, k := range keys[1:] {
+			if k < minR {
+				minR = k
 			}
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if g.Error != "" {
-				ui.Text(g.Error).Style(style.TextColor(style.Palette.Danger))
+			if k > maxR {
+				maxR = k
 			}
+		}
+		minC, maxC := 0, g.Columns()-1
+		if !cr.All {
+			cA, okA := colIndexByID[cr.Anchor]
+			cC, okC := colIndexByID[cr.Cursor]
+			switch {
+			case okA && okC:
+				minC, maxC = min(cA, cC), max(cA, cC)
+			case okC:
+				minC, maxC = cC, cC
+			case okA:
+				minC, maxC = cA, cA
+			default:
+				return
+			}
+		}
+		g.SetSelection(Selection{
+			StartRow:    minR,
+			StartColumn: minC,
+			EndRow:      maxR,
+			EndColumn:   maxC,
+		})
+	})
+
+	assaySig := ui.NewSignal(g.Schema.AssayID)
+	errSig := ui.NewSignal(g.Error)
+	hasPreviewSig := ui.NewSignal(g.Preview != nil)
+
+	ui.Column().Style(
+		style.Width(style.Fill),
+		style.Height(style.Fill),
+		style.Padding(float32(tok.Spacing8)),
+		style.Gap(float32(tok.Spacing8)),
+	).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Textf("%s · %s", g.Schema.ID, g.State).Style(
+				style.FontSize(float32(tok.TextData)),
+				style.FontWeight(style.Bold),
+				style.TextColor(tok.Text),
+			)
+			ui.Show(func() bool { return assaySig.Get() != "" }, func() {
+				ui.Text(assaySig.Get()).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.TextMuted),
+				)
+			})
+			ui.Show(func() bool { return errSig.Get() != "" }, func() {
+				ui.Text(errSig.Get()).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.Danger),
+				)
+			})
 			ui.Spacer()
 			ui.Button("粘贴").OnClick(func() {
 				if _, err := g.PasteTSV(c.Clipboard().Text()); err != nil {
@@ -47,10 +177,14 @@ func renderGridView(g *Grid, pool *kit.SignalPool, opts Options) {
 				g.invalidate()
 			})
 		})
-		if g.Preview != nil {
-			ui.Row().Style(style.Gap(8)).Children(func() {
+
+		ui.Show(hasPreviewSig, func() {
+			if g.Preview == nil {
+				return
+			}
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				message := fmt.Sprintf("Paste preview: %d × %d, %d overwrite(s)", g.Preview.Rows, g.Preview.Columns, g.Preview.Overwrites)
-				ui.Text(message)
+				ui.Text(message).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
 				if g.ConfirmOverwrite {
 					ui.Button("Confirm overwrite").OnClick(func() {
 						_ = g.ConfirmPasteOverwrite()
@@ -63,90 +197,103 @@ func renderGridView(g *Grid, pool *kit.SignalPool, opts Options) {
 					})
 				}
 			})
-		}
-		ui.ScrollView().Style(style.Overflow(style.ScrollBoth), style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-			ui.Column().Style(style.Gap(4)).Children(func() {
-				ui.Row().Style(style.Gap(2)).Children(func() {
-					ui.Text("").Style(style.Width(38))
-					// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-					for _, label := range g.Schema.ColumnLabels {
-						ui.Text(label).Style(style.Width(width), style.Padding(6), style.Background(style.Palette.Surface), style.FontWeight(style.Bold))
-					}
+		})
+
+		var tb *ui.TableElement[int, int]
+		tb = ui.Table(rowIndices, func(r int) int { return r }, cols, func(rr int, col int) {
+			if col == 0 {
+				lbl := ""
+				if rr >= 0 && rr < len(g.Schema.RowLabels) {
+					lbl = g.Schema.RowLabels[rr]
+				}
+				ui.Text(lbl).Style(
+					style.FontSize(float32(tok.TextData)),
+					style.FontWeight(style.Bold),
+					style.TextColor(tok.TextMuted),
+					style.FontFeatures("tnum"),
+					style.SingleLine(true),
+				)
+				return
+			}
+			cc := col - 1
+			cell, _ := g.CellAt(rr, cc)
+			cellSig := pool.String(fmt.Sprintf("cell:%d:%d", rr, cc), g.input(rr, cc))
+			commit := func() {
+				raw := cellSig.Peek()
+				*g.input(rr, cc) = raw
+				curCell, _ := g.CellAt(rr, cc)
+				v, err := strconv.ParseFloat(raw, 64)
+				if raw == "" {
+					curCell.Value = nil
+					curCell.Status = "missing"
+					_ = g.SetCell(curCell)
+				} else if err != nil {
+					g.Error = "Invalid numeric value"
+					g.State = StateError
+				} else {
+					curCell.Value = &v
+					curCell.Status = "raw"
+					g.Error = ""
+					_ = g.SetCell(curCell)
+				}
+			}
+
+			ui.Row().Style(
+				style.Width(style.Fill),
+				style.Align(style.Center),
+				style.Gap(float32(tok.Spacing4)),
+			).Children(func() {
+				ed := ui.EditableText(cellSig).Style(
+					style.Grow(1),
+					style.MinWidth(0),
+					style.FontSize(float32(tok.TextData)),
+					style.FontFeatures("tnum"),
+					style.TextColor(tok.Text),
+				)
+				ed.OnChange(func() {
+					commit()
+					g.invalidate()
 				})
-				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				for r, label := range g.Schema.RowLabels {
-					rr := r
-					ui.Row().Style(style.Gap(2)).Children(func() {
-						ui.Text(label).Style(style.Width(38), style.Padding(6), style.FontWeight(style.Bold))
-						for col := range g.Schema.ColumnLabels {
-							cc := col
-							cell, _ := g.CellAt(rr, cc)
-							cellSig := pool.String(fmt.Sprintf("cell:%d:%d", rr, cc), g.input(rr, cc))
-							commit := func() {
-								raw := cellSig.Peek()
-								*g.input(rr, cc) = raw
-								v, err := strconv.ParseFloat(raw, 64)
-								if raw == "" {
-									cell.Value = nil
-									cell.Status = "missing"
-									_ = g.SetCell(cell)
-								} else if err != nil {
-									g.Error = "Invalid numeric value"
-									g.State = StateError
-								} else {
-									cell.Value = &v
-									cell.Status = "raw"
-									g.Error = ""
-									_ = g.SetCell(cell)
-								}
-							}
-							selected := rr >= min(g.Selection.StartRow, g.Selection.EndRow) && rr <= max(g.Selection.StartRow, g.Selection.EndRow) && cc >= min(g.Selection.StartColumn, g.Selection.EndColumn) && cc <= max(g.Selection.StartColumn, g.Selection.EndColumn)
-							attrs := []style.Attr{style.Width(width), style.Padding(6)}
-							if selected {
-								attrs = append(attrs, style.Background(style.Palette.Accent))
-							}
-							e := ui.TextInput(cellSig).Placeholder("—").
-								OnSubmit(func() {
-									commit()
-									g.invalidate()
-								}).
-								OnChange(func() {
-									commit()
-								}).
-								OnPaste(func(text string) bool {
-									if _, err := g.PasteTSV(text); err != nil {
-										g.Error = err.Error()
-										g.State = StateError
-										g.invalidate()
-										return false
-									}
-									g.invalidate()
-									return true
-								}).Style(attrs...)
-							e.OnClick(func() {
-								g.SetSelection(Selection{rr, cc, rr, cc})
-								g.invalidate()
-							})
-							status := cell.Status
-							switch status {
-							case "raw":
-								status = "原始"
-							case "derived":
-								status = "派生"
-							case "missing", "":
-								status = "缺失"
-							case "invalid":
-								status = "无效"
-							case "undetected":
-								status = "未检出"
-							}
-							ui.Text(status).Style(style.Width(width), style.FontSize(9), style.TextColor(style.Palette.TextMuted))
-						}
-					})
+				ui.Text(cellStatusLabel(cell.Status)).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.TextMuted),
+					style.SingleLine(true),
+					style.NoShrink(true),
+				)
+			})
+		}).
+			SelectMany(selectedRows).
+			CellSelect(selectedCols).
+			CellsStyle(ui.CellsStyle{
+				Cell:     tok.Accent.Alpha(0.18),
+				CellText: tok.Text,
+				Row:      tok.Accent.Alpha(0.06),
+				Stripe:   tok.Elevated.Alpha(0.45),
+			}).
+			TypeToEdit().
+			RowLabel(func(r int) string {
+				if r >= 0 && r < len(g.Schema.RowLabels) {
+					return g.Schema.RowLabels[r]
+				}
+				return ""
+			}).
+			OnActivate(func(int) {
+				if tb != nil {
+					tb.EditChosen()
 				}
 			})
-		})
+
+		tb.Label(g.Schema.ID).Style(
+			style.Width(style.Fill),
+			style.Grow(1),
+			style.MinHeight(0),
+			style.Radius(float32(tok.ControlRadius)),
+			style.Background(tok.Surface),
+			style.BorderWidth(1),
+			style.BorderColor(tok.BorderSubtle),
+		)
 	})
+
 	ui.Shortcut(ui.Cmd, ui.KeyC, func() {
 		var lines []string
 		for r := min(g.Selection.StartRow, g.Selection.EndRow); r <= max(g.Selection.StartRow, g.Selection.EndRow); r++ {
@@ -182,29 +329,22 @@ func renderGridView(g *Grid, pool *kit.SignalPool, opts Options) {
 			g.invalidate()
 		}
 	})
-	ui.Shortcut(0, ui.KeyTab, func() { g.MoveSelection("tab", false); g.invalidate() })
-	ui.Shortcut(0, ui.KeyEnter, func() { g.MoveSelection("enter", false); g.invalidate() })
-	ui.Shortcut(0, ui.KeyLeft, func() { g.MoveSelection("left", false); g.invalidate() })
-	ui.Shortcut(0, ui.KeyRight, func() { g.MoveSelection("right", false); g.invalidate() })
-	ui.Shortcut(0, ui.KeyUp, func() { g.MoveSelection("up", false); g.invalidate() })
-	ui.Shortcut(0, ui.KeyDown, func() { g.MoveSelection("down", false); g.invalidate() })
-	ui.Shortcut(ui.Shift, ui.KeyLeft, func() { g.MoveSelection("left", true); g.invalidate() })
-	ui.Shortcut(ui.Shift, ui.KeyRight, func() { g.MoveSelection("right", true); g.invalidate() })
-	ui.Shortcut(ui.Shift, ui.KeyUp, func() { g.MoveSelection("up", true); g.invalidate() })
-	ui.Shortcut(ui.Shift, ui.KeyDown, func() { g.MoveSelection("down", true); g.invalidate() })
 }
+
 func min(a, b int) int {
 	if a < b {
 		return a
 	}
 	return b
 }
+
 func max(a, b int) int {
 	if a > b {
 		return a
 	}
 	return b
 }
+
 func stringsJoin(s []string, sep string) string {
 	out := ""
 	for i, v := range s {

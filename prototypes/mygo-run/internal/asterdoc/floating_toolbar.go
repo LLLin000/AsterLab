@@ -5,6 +5,8 @@ import (
 
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
+	astermotion "github.com/LLLin000/AsterUI/motion"
+	astertokens "github.com/LLLin000/AsterUI/tokens"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -109,81 +111,89 @@ func (v *View) activeWritableLiveKey() string {
 }
 
 // RenderFloatingToolbar draws the ultra-lightweight centered floating icon-only toolbar
-// (5 Markdown formatting icons | 1 unified component `+` trigger that opens the Slash palette).
+// (6 Markdown formatting icons | 1 unified component `+` trigger that opens the Slash palette)
+// inside a Liquid Glass capsule group.
 // In Lab Mode (locked == true), it renders in-place in a muted disabled state with zero layout jump.
 func (v *View) RenderFloatingToolbar(locked bool) {
 	c := ui.Current()
 	t := c.Theme()
 	tok := theme.GetTokens(t)
-	dark := t != nil && t.Dark
 
-	bgCol := tok.Surface
-	borderCol := tok.BorderSubtle
-	if dark {
-		borderCol = tok.Border
+	toolBtn := func(key string, icon *ui.SVG, tip string, accent bool, onClick func()) {
+		btn := compactIconButton(icon, tip, components.ButtonGhost).Key("ftb-" + key)
+		btn.KeepFocus()
+		btn.Style(ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}))
+		theme.ApplyTactilePress(btn)
+		if locked {
+			btn.Disabled(true).Style(ui.LiveOpacity(0.45))
+			components.Tooltip(btn, "实验模式已锁定排版，切换编辑模式可修改")
+			return
+		}
+		if accent {
+			btn.Style(
+				s.Background(tok.InfoBg),
+				s.TextColor(tok.InfoText),
+				s.Radius(float32(tok.PillRadius)),
+				s.Hover(s.Background(tok.InfoText.Alpha(0.16))),
+			)
+		}
+		components.Tooltip(btn, tip)
+		if onClick != nil {
+			btn.OnClick(func() {
+				onClick()
+				v.invalidate()
+			})
+		}
 	}
 
-	bar := ui.Row().Key("doc-floating-toolbar").
-		Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4)), s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), s.Radius(float32(tok.PanelRadius)), s.Background(bgCol), s.BorderWidth(1), s.BorderColor(borderCol), s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: float32(tok.Spacing8), Spread: 0, Color: tok.ShadowAmbient}))
-
-	bar.Children(func() {
-		toolBtn := func(key string, icon *ui.SVG, tip string, accent bool, onClick func()) {
-			btn := compactIconButton(icon, tip, components.ButtonGhost).Key("ftb-" + key)
-			btn.KeepFocus()
-			btn.Style(ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}))
-			theme.ApplyTactilePress(btn)
-			if locked {
-				btn.Disabled(true).Style(ui.LiveOpacity(0.45))
-				components.Tooltip(btn, "实验模式已锁定排版，切换编辑模式可修改")
-				return
-			}
-			if accent {
-				btn.Style(
-					s.Background(tok.InfoBg),
-					s.TextColor(tok.InfoText),
-					s.Radius(float32(tok.PillRadius)),
-					s.Hover(s.Background(tok.InfoText.Alpha(0.16))),
-				)
-			}
-			components.Tooltip(btn, tip)
-			if onClick != nil {
-				btn.OnClick(func() {
-					onClick()
-					v.invalidate()
+	grp := astertokens.NewLiquidGroup(tok.Tokens, float32(tok.PillRadius))
+	grp.Key("doc-floating-toolbar").Style(s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+		// Group A: 6 high-frequency Markdown formatting icons inside a Liquid Glass capsule
+		formatPill := grp.Pane(ui.Row().Key("ftb-format-pill").Style(
+			s.Align(s.Center),
+			s.Gap(float32(tok.Spacing4)),
+			s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+			s.Radius(float32(tok.PillRadius)),
+			astermotion.LiquidCapsuleTransition("doc-ftb-format"),
+		))
+		theme.ApplyCapsuleGlass(formatPill, tok, true)
+		formatPill.Children(func() {
+			toolBtn("heading", lucide.Heading(), "标题层级 H1–H3 (#)", false, func() {
+				v.applyMarkdownLineTransform(cycleMarkdownHeading)
+			})
+			toolBtn("bold", lucide.Bold(), "加粗 (Ctrl+B)", false, func() {
+				v.applyMarkdownInlineWrap("**", "**")
+			})
+			toolBtn("italic", lucide.Italic(), "斜体 (Ctrl+I)", false, func() {
+				v.applyMarkdownInlineWrap("*", "*")
+			})
+			toolBtn("bullet", lucide.List(), "无序列表 (- )", false, func() {
+				v.applyMarkdownLineTransform(func(line string) string {
+					return toggleMarkdownPrefix(line, "- ")
 				})
-			}
-		}
-
-		// Group A: 5 high-frequency Markdown formatting icons (icon-only, hover tooltips)
-		toolBtn("heading", lucide.Heading(), "标题层级 H1–H3 (#)", false, func() {
-			v.applyMarkdownLineTransform(cycleMarkdownHeading)
-		})
-		toolBtn("bold", lucide.Bold(), "加粗 (Ctrl+B)", false, func() {
-			v.applyMarkdownInlineWrap("**", "**")
-		})
-		toolBtn("italic", lucide.Italic(), "斜体 (Ctrl+I)", false, func() {
-			v.applyMarkdownInlineWrap("*", "*")
-		})
-		toolBtn("bullet", lucide.List(), "无序列表 (- )", false, func() {
-			v.applyMarkdownLineTransform(func(line string) string {
-				return toggleMarkdownPrefix(line, "- ")
+			})
+			toolBtn("todo", lucide.ListChecks(), "待办清单 (- [ ])", false, func() {
+				v.applyMarkdownLineTransform(func(line string) string {
+					return toggleMarkdownPrefix(line, "- [ ] ")
+				})
+			})
+			toolBtn("footnote", lucide.MessageSquarePlus(), "插入批注 / 脚注 (Ctrl+Shift+M)", false, func() {
+				v.InsertFootnoteAtActiveCursor()
 			})
 		})
-		toolBtn("todo", lucide.ListChecks(), "待办清单 (- [ ])", false, func() {
-			v.applyMarkdownLineTransform(func(line string) string {
-				return toggleMarkdownPrefix(line, "- [ ] ")
+
+		// Group B: Unified component inserter capsule that merges optically with Group A via NewLiquidGroup
+		insertPill := grp.Pane(ui.Row().Key("ftb-insert-pill").Style(
+			s.Align(s.Center),
+			s.Padding(float32(tok.Spacing4)),
+			s.Radius(float32(tok.PillRadius)),
+			astermotion.LiquidCapsuleTransition("doc-ftb-insert"),
+		))
+		theme.ApplyCapsuleGlass(insertPill, tok, true)
+		insertPill.Children(func() {
+			toolBtn("insert", lucide.Plus(), "插入科学组件 / 步骤 / 图片 (/)", true, func() {
+				v.TriggerSlashFromToolbar()
 			})
-		})
-		toolBtn("footnote", lucide.MessageSquarePlus(), "插入批注 / 脚注 (Ctrl+Shift+M)", false, func() {
-			v.InsertFootnoteAtActiveCursor()
-		})
-
-		// 1px vertical hairline divider between Markdown formatting and Component Inserter
-		ui.Box().Style(s.Width(1), s.Height(float32(tok.Spacing16)), s.Margin(0, float32(tok.Spacing4)), s.Background(tok.Border))
-
-		// Group B: Single unified component inserter button -> summons the exact same `/` Slash popup
-		toolBtn("insert", lucide.Plus(), "插入科学组件 / 步骤 / 图片 (/)", true, func() {
-			v.TriggerSlashFromToolbar()
 		})
 	})
 }

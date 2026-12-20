@@ -43,34 +43,29 @@ func renderUnifiedModuleShell(
 	} else {
 		box.Style(style.Padding(float32(tok.Spacing4), 0))
 	}
-	cardHover := ui.NewSignal(false)
-	box.OnHover(cardHover.Set)
+	box.Group()
 	box.Children(func() {
 		if title != "" || metaText != "" || icon != nil || extraRight != nil {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					if icon != nil {
-						ui.Icon(icon).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.TextMuted), style.NoShrink(true))
-					}
-					if title != "" {
-						ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center)).Children(func() {
-							if v != nil && v.titleEditID == moduleID {
-								renderInlineEditableTitleHover(v, moduleID, title, editableTitle, true)
-							} else {
-								ui.DynamicOn(cardHover.Get, func(hovered bool) {
-									renderInlineEditableTitleHover(v, moduleID, title, editableTitle, hovered || (v != nil && v.MobileCompact))
-								})
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Row().Style(style.Grow(1), style.MinWidth(120), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+						if icon != nil {
+							ui.Icon(icon).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+						}
+						if title != "" {
+							ui.Row().Style(style.Grow(1), style.MinWidth(96), style.Align(style.Center)).Children(func() {
+								renderInlineEditableTitleGroupHover(v, moduleID, title, editableTitle)
+							})
+						}
+					})
+					if metaText != "" || extraRight != nil {
+						ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4)), style.MinWidth(0)).Children(func() {
+							if metaText != "" {
+								ui.Text(metaText).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true)).ContentTransition(theme.NumericRoll(false))
 							}
-						})
-					} else {
-						ui.Spacer()
-					}
-					if metaText != "" {
-						ui.Text(metaText).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true)).ContentTransition(theme.NumericRoll(false))
-					}
-					if extraRight != nil {
-						ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-							extraRight()
+							if extraRight != nil {
+								extraRight()
+							}
 						})
 					}
 				})
@@ -126,12 +121,16 @@ func renderInlineEditableTitle(v *View, moduleID, title string, editable bool) {
 	renderInlineEditableTitleHover(v, moduleID, title, editable, true)
 }
 
-func renderInlineEditableTitleHover(v *View, moduleID, title string, editable bool, revealPencil bool) {
+func renderInlineEditableTitleGroupHover(v *View, moduleID, title string, editable bool) {
+	renderInlineEditableTitleHover(v, moduleID, title, editable, false)
+}
+
+func renderInlineEditableTitleHover(v *View, moduleID, title string, editable bool, alwaysReveal bool) {
 	c := ui.Current()
 	tok := theme.GetTokens(c.Theme())
 	displayTitle := FormatDisplayText(title)
 	if v == nil || !editable || moduleID == "" {
-		ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+		ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.MinWidth(96), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
 		return
 	}
 	if v.titleEditID == moduleID {
@@ -168,13 +167,22 @@ func renderInlineEditableTitleHover(v *View, moduleID, title string, editable bo
 		})
 		return
 	}
-	ui.Row().Style(style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-		ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1), style.MinWidth(0))
-		penOp := float32(0)
-		if revealPencil {
-			penOp = 1
+	ui.Row().Style(style.MinWidth(96), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+		ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1), style.MinWidth(0)).TooltipTruncated()
+		penAttrs := []style.Attr{
+			style.NoShrink(true),
+			ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Opacity: true}),
 		}
-		penWrap := ui.Box().Key("title-pen:" + moduleID).Style(style.NoShrink(true), ui.LiveOpacity(ui.AnimateTo(func() float32 { return penOp }, theme.MotionMicroFade)))
+		if alwaysReveal || v.MobileCompact {
+			penAttrs = append(penAttrs, style.Opacity(1))
+		} else {
+			penAttrs = append(penAttrs,
+				style.Opacity(0),
+				style.GroupHover(style.Opacity(1)),
+				style.GroupFocusWithin(style.Opacity(1)),
+			)
+		}
+		penWrap := ui.Box().Key("title-pen:" + moduleID).Style(penAttrs...)
 		penWrap.Children(func() {
 			editBtn := compactIconButton(lucide.Pencil(), "修改标题", components.ButtonGhost)
 			components.Tooltip(editBtn, "自定义模块标题")
@@ -190,19 +198,15 @@ func renderInlineEditableTitleHover(v *View, moduleID, title string, editable bo
 // renderCompactEditableTitle renders a subordinate inline title at tok.TextData size
 // (for compact rows like timers so they never compete visually with H2/Step headings).
 func renderCompactEditableTitle(v *View, moduleID, title string, editable bool) {
-	renderCompactEditableTitleHover(v, moduleID, title, editable, false)
+	renderCompactEditableTitleGroupHover(v, moduleID, title, editable, false)
 }
 
-func renderCompactEditableTitleHover(v *View, moduleID, title string, editable bool, revealPencil bool) {
-	renderCompactEditableTitleReactive(v, moduleID, title, editable, func() bool { return revealPencil })
-}
-
-func renderCompactEditableTitleReactive(v *View, moduleID, title string, editable bool, revealFn func() bool) {
+func renderCompactEditableTitleGroupHover(v *View, moduleID, title string, editable bool, ownGroup bool) {
 	c := ui.Current()
 	tok := theme.GetTokens(c.Theme())
 	displayTitle := FormatDisplayText(title)
 	if v == nil || !editable || moduleID == "" {
-		ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+		ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
 		return
 	}
 	if v.titleEditID == moduleID {
@@ -239,19 +243,26 @@ func renderCompactEditableTitleReactive(v *View, moduleID, title string, editabl
 		})
 		return
 	}
-	rowHover := ui.NewSignal(false)
-	row := ui.Row().Style(style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).OnHover(rowHover.Set)
+	row := ui.Row().Style(style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing4)))
+	if ownGroup {
+		row.Group()
+	}
 	row.Children(func() {
-		ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1), style.MinWidth(0))
-		penWrap := ui.Box().Key("ctitle-pen:" + moduleID).Style(
+		ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1), style.MinWidth(0)).TooltipTruncated()
+		penAttrs := []style.Attr{
 			style.NoShrink(true),
-			ui.LiveOpacity(ui.AnimateTo(func() float32 {
-				if (revealFn != nil && revealFn()) || rowHover.Get() || v.MobileCompact {
-					return 1
-				}
-				return 0
-			}, theme.MotionMicroFade)),
-		)
+			ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Opacity: true}),
+		}
+		if v.MobileCompact {
+			penAttrs = append(penAttrs, style.Opacity(1))
+		} else {
+			penAttrs = append(penAttrs,
+				style.Opacity(0),
+				style.GroupHover(style.Opacity(1)),
+				style.GroupFocusWithin(style.Opacity(1)),
+			)
+		}
+		penWrap := ui.Box().Key("ctitle-pen:" + moduleID).Style(penAttrs...)
 		penWrap.Children(func() {
 			editBtn := compactIconButton(lucide.Pencil(), "修改标题", components.ButtonGhost)
 			components.Tooltip(editBtn, "修改名称")
@@ -313,23 +324,27 @@ func (v *View) renderProse(data map[string]any) {
 		} else {
 			wrapper = ui.Column().Key("prose-ed:"+moduleID).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)))
 		}
-		hovered := ui.NewSignal(false)
-		wrapper.OnHover(hovered.Set)
+		wrapper.Group()
 		renderToneBar := func() {
 			if !editable {
 				return
 			}
-			bar := ui.Row().Key("prose-tone:"+moduleID).Style(
+			barAttrs := []style.Attr{
 				style.Width(style.Fill),
 				style.Align(style.Center),
 				style.Gap(float32(tok.Spacing4)),
-				ui.LiveOpacity(ui.AnimateTo(func() float32 {
-					if hovered.Get() || tone != "plain" || v.MobileCompact {
-						return 1
-					}
-					return 0
-				}, theme.MotionMicroFade)),
-			)
+				ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Opacity: true}),
+			}
+			if tone != "plain" || v.MobileCompact {
+				barAttrs = append(barAttrs, style.Opacity(1))
+			} else {
+				barAttrs = append(barAttrs,
+					style.Opacity(0),
+					style.GroupHover(style.Opacity(1)),
+					style.GroupFocusWithin(style.Opacity(1)),
+				)
+			}
+			bar := ui.Row().Key("prose-tone:" + moduleID).Style(barAttrs...)
 			bar.Children(func() {
 				toneSig := ui.NewSignal(tone)
 				sel := ui.SelectBase(toneSig)
@@ -486,7 +501,7 @@ func (v *View) renderProse(data map[string]any) {
 				if strings.HasPrefix(line, "- ") {
 					line = "• " + strings.TrimSpace(strings.TrimPrefix(line, "- "))
 				}
-				ui.Text(line).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text))
+				ui.Text(line).Style(style.FontSize(float32(tok.TextProse)), style.TextColor(tok.Text))
 			}
 		})
 	})

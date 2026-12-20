@@ -525,6 +525,12 @@ type Shell struct {
 	cachedThemeKey string
 	cachedTheme    *ui.Theme
 	leftCollapsed  bool
+	leftSidebarW   *ui.Signal[float32]
+	rightDrawerW   *ui.Signal[float32]
+	rightNousW     *ui.Signal[float32]
+	hotkeySigs     map[string]*ui.Signal[ui.KeyShortcut]
+	reschedDT      *ui.Signal[time.Time]
+	reschedSyncKey string
 	splitRatios    map[string]*ui.Signal[float32]
 	tabScrolls     map[string]*ui.ScrollState
 	menuStates     map[string]*shellMenuState
@@ -560,7 +566,7 @@ func (s *Shell) NewWindow() *kit.SidebarShell {
 	}
 	s.window = kit.NewSidebarShell(kit.SidebarShellOptions{
 		Title:        "AsterLab",
-		SidebarWidth: 284,
+		SidebarWidth: 256,
 		MinWidth:     900,
 		MinHeight:    600,
 		Theme:        theme.Window,
@@ -604,19 +610,18 @@ func (s *Shell) NewWindow() *kit.SidebarShell {
 		},
 	})
 	s.desktopWin = mygo.NewWindow(mygo.WindowOptions{
-		Title:     "AsterLab",
-		Width:     1380,
-		Height:    880,
-		MinWidth:  900,
-		MinHeight: 600,
+		Title:           "AsterLab",
+		StateKey:        "main",
+		BackgroundColor: "light-dark(#f9fafc, #11151d)",
+		TitleBarStyle:   mygo.TitleBarHidden,
+		Width:           1380,
+		Height:          880,
+		MinWidth:        900,
+		MinHeight:       600,
 		Content: ui.View(func() {
 			s.EnsureTabs()
 			s.SyncThemeLook()
-			if s.leftCollapsed {
-				s.RenderSplitView()
-				return
-			}
-			s.window.Render()
+			s.RenderSplitView()
 		}),
 	})
 	return s.window
@@ -692,7 +697,6 @@ func (s *Shell) mobileRootView() {
 	c := ui.Current()
 	c.SetTheme(theme.Window())
 	s.page()
-	components.Toasts()
 }
 
 func (s *Shell) Invalidate() {
@@ -720,10 +724,109 @@ func (s *Shell) LeftExpanded() bool {
 	return !s.leftCollapsed
 }
 
+// LeftSidebarWidth returns the current desktop left sidebar width (0 when collapsed).
+func (s *Shell) LeftSidebarWidth() float32 {
+	if s == nil || !s.LeftExpanded() {
+		return 0
+	}
+	if s.leftSidebarW != nil {
+		if w := s.leftSidebarW.Peek(); w > 0 {
+			return w
+		}
+	}
+	return 256
+}
+
+// RightDrawerWidth returns the current desktop right drawer width (0 when closed).
+func (s *Shell) RightDrawerWidth() float32 {
+	if s == nil || !s.RightOpen {
+		return 0
+	}
+	if s.RightTab == 3 {
+		if s.rightNousW != nil {
+			if w := s.rightNousW.Peek(); w > 0 {
+				return w
+			}
+		}
+		return 360
+	}
+	if s.rightDrawerW != nil {
+		if w := s.rightDrawerW.Peek(); w > 0 {
+			return w
+		}
+	}
+	return 280
+}
+
+// InSplitViewRoot reports whether the current render is inside Shell.RenderSplitView chrome.
+func (s *Shell) InSplitViewRoot() bool {
+	return s != nil && s.inSplitViewRoot
+}
+
+// HorizontalSplitPaneCount returns the number of side-by-side leaf panes in the split tree.
+func (s *Shell) HorizontalSplitPaneCount() int {
+	if s == nil || s.RootPane == nil {
+		return 1
+	}
+	var count func(n *PaneNode) int
+	count = func(n *PaneNode) int {
+		if n == nil {
+			return 0
+		}
+		if n.First == nil && n.Second == nil {
+			return 1
+		}
+		l := count(n.First)
+		r := count(n.Second)
+		if n.Vertical {
+			if r > l {
+				return r
+			}
+			return l
+		}
+		return l + r
+	}
+	if c := count(s.RootPane); c > 1 {
+		return c
+	}
+	return 1
+}
+
 // SetLeftExpanded updates whether the left navigation sidebar is expanded.
 func (s *Shell) SetLeftExpanded(expanded bool) {
 	s.leftCollapsed = !expanded
+	if expanded {
+		s.autoCollapseOppositeForNarrowDesktop(false)
+	}
 	s.Invalidate()
+}
+
+func (s *Shell) activeUIContext() *ui.Context {
+	if c := currentUIContext(); c != nil {
+		return c
+	}
+	return s.hostCtx
+}
+
+func (s *Shell) currentDesktopWindowWidth() float32 {
+	if c := s.activeUIContext(); c != nil {
+		return c.Size().Peek().Width
+	}
+	return 0
+}
+
+// autoCollapseOppositeForNarrowDesktop prevents both sidebars from crushing the center
+// document canvas when viewport width is narrower than 1040 DIP.
+func (s *Shell) autoCollapseOppositeForNarrowDesktop(openingRight bool) {
+	winW := s.currentDesktopWindowWidth()
+	if winW <= 0 || winW >= 1040 {
+		return
+	}
+	if openingRight && !s.leftCollapsed {
+		s.leftCollapsed = true
+	} else if !openingRight && s.RightOpen {
+		s.RightOpen = false
+	}
 }
 
 // topChromeBar draws the clean Obsidian window chrome bar:
@@ -935,6 +1038,9 @@ func (s *Shell) handleGlobalShortcuts() {
 	})
 	ui.Shortcut(ui.Cmd, ui.Key0, func() {
 		s.TextScale = 0
+		if ctx := s.activeUIContext(); ctx != nil {
+			ctx.SetZoom(1.0)
+		}
 		s.SyncThemeLook()
 		s.notifySettingsChanged()
 		s.Invalidate()
@@ -942,11 +1048,15 @@ func (s *Shell) handleGlobalShortcuts() {
 }
 
 // StepUIScale adjusts the unified font+icon UI zoom by delta (clamped to [0.85, 1.50])
-// and persists the choice into Vault settings (standard Ctrl+= / Ctrl+- desktop zoom).
+// using MyGo's native GPU vector zoom (c.SetZoom) and persists the choice into Vault settings.
 func (s *Shell) StepUIScale(delta float32) {
 	base := s.TextScale
 	if base <= 0 {
-		base = theme.EffectiveScale()
+		if ctx := s.activeUIContext(); ctx != nil && ctx.Zoom() > 0 {
+			base = ctx.Zoom()
+		} else {
+			base = theme.EffectiveScale()
+		}
 	}
 	next := float32(int((base+delta)*100+0.5)) / 100.0
 	if next < 0.85 {
@@ -956,6 +1066,9 @@ func (s *Shell) StepUIScale(delta float32) {
 		next = 1.50
 	}
 	s.TextScale = next
+	if ctx := s.activeUIContext(); ctx != nil {
+		ctx.SetZoom(next)
+	}
 	s.SyncThemeLook()
 	s.notifySettingsChanged()
 	s.Invalidate()
@@ -1000,8 +1113,26 @@ func (s *Shell) SyncThemeLook() theme.Tokens {
 	}
 	theme.SetActiveLook(s.ThemePreset, s.LiquidGlass)
 	theme.SetActiveDensity(s.Density)
-	theme.SetAccessibilityPrefs(s.TextScale, s.ReduceMotion)
 	if c != nil {
+		if s.TextScale > 0 {
+			z := s.TextScale
+			if z < 0.85 {
+				z = 0.85
+			}
+			if z > 1.50 {
+				z = 1.50
+			}
+			if c.Zoom() != z {
+				c.SetZoom(z)
+			}
+			// Native GPU vector zoom handles user scale cleanly without double-scaling tokens.
+			theme.SetAccessibilityPrefs(1.0, s.ReduceMotion)
+		} else {
+			if c.Zoom() != 1.0 {
+				c.SetZoom(1.0)
+			}
+			theme.SetAccessibilityPrefs(0, s.ReduceMotion)
+		}
 		cur := c.Theme()
 		dark := cur != nil && cur.Dark
 		prefs := c.Preferences()
@@ -1019,6 +1150,25 @@ func (s *Shell) SyncThemeLook() theme.Tokens {
 		tok := theme.GetTokens(cur)
 		c.Root().Style(style.Background(tok.Canvas))
 		return tok
+	}
+	if c == nil {
+		if s.hostCtx != nil {
+			z := float32(1.0)
+			if s.TextScale > 0 {
+				z = s.TextScale
+				if z < 0.85 {
+					z = 0.85
+				}
+				if z > 1.50 {
+					z = 1.50
+				}
+			}
+			if s.hostCtx.Zoom() != z {
+				s.hostCtx.SetZoom(z)
+			}
+		}
+		theme.SetAccessibilityPrefs(s.TextScale, s.ReduceMotion)
+		return theme.LightTokens()
 	}
 	return theme.LightTokens()
 }
@@ -1071,9 +1221,7 @@ func (s *Shell) renderPage() {
 	if s.RenderOverlays != nil {
 		s.RenderOverlays()
 	}
-	if s.Toasts != nil {
-		s.Toasts.Render(tok)
-	}
+	components.Toasts()
 }
 
 func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
@@ -1423,7 +1571,32 @@ func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
 			ui.Box().Style(style.Width(style.Fill), style.Height(2), style.Radius(float32(tok.PillRadius)), style.Background(accentBarCol))
 		}
 
-		bar := ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), 0), style.Align(style.Center), style.Gap(float32(tok.Spacing4)))
+		var tb ui.TitleBar
+		if c != nil {
+			tb = c.TitleBar().Get()
+		}
+		railW := float32(tok.Spacing32) + float32(tok.Spacing8)
+		var leadInset, trailInset float32
+		if isFirstPane && s.leftCollapsed && tb.Left > 0 {
+			leadInset = tb.Left
+		}
+		if isLastPane && !s.RightOpen && tb.Right > 0 {
+			if rem := tb.Right - railW; rem > 0 {
+				trailInset = rem
+			}
+		}
+		barMinH := float32(tok.ButtonHeight) + float32(tok.Spacing8)
+		if tb.Height > barMinH {
+			barMinH = tb.Height
+		}
+
+		bar := ui.Row().Style(
+			style.Width(style.Fill),
+			style.MinHeight(barMinH),
+			style.Padding(float32(tok.Spacing4), trailInset, float32(tok.Spacing4), leadInset),
+			style.Align(style.Center),
+			style.Gap(float32(tok.Spacing4)),
+		)
 		bar.Children(func() {
 			// Unified Obsidian Top Bar: compact Back/Forward history controls inline on the left of the tab strip
 			if isFirstPane {
@@ -1466,7 +1639,7 @@ func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
 							style.SnapAlign(style.Start),
 							style.Background(style.Transparent),
 							style.When(!active, style.Hover(style.Background(tok.GhostHover))),
-							ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+							theme.LiquidSurfaceTransition(),
 						}
 						pill := ui.Row().Key("ptab-" + pane.ID + "-" + tab.ID).Style(pillAttrs...)
 						pill.Children(func() {
@@ -1536,7 +1709,7 @@ func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
 											style.FontSize(float32(tok.TextData)), style.FontWeight(tabWeight),
 											style.TextColor(targetFg), style.SingleLine(true), style.Ellipsis("…"),
 											style.MaxWidth(tabMaxW),
-										)
+										).TooltipTruncated()
 									}
 									if tab.Pinned {
 										ui.Icon(lucide.Pin()).Style(style.Width(float32(tok.IconSm)*0.85), style.Height(float32(tok.IconSm)*0.85), style.TextColor(tok.TextMuted))
@@ -1690,7 +1863,9 @@ func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
 				s.OpenHomeTab()
 				s.Invalidate()
 			})
-			spacerArea := ui.Box().Key("tab-bar-blank-"+pane.ID).Style(style.Grow(1), style.MinWidth(float32(tok.Spacing16)), style.Height(float32(tok.Spacing24)))
+			spacerArea := ui.Box().Key("tab-bar-blank-"+pane.ID).
+				DragWindow().
+				Style(style.Grow(1), style.MinWidth(float32(tok.Spacing16)), style.Height(float32(tok.Spacing24)))
 			spacerArea.OnPointer(func(ev ui.PointerEvent) {
 				if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks >= 2 {
 					s.ActivePaneID = pane.ID
@@ -1699,7 +1874,7 @@ func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
 				}
 			})
 
-			// Unified Obsidian Top Bar: right-side compact Quick Open & Right Drawer toggle
+			// Unified Obsidian Top Bar: right-side compact Quick Open, Maximize & Right Drawer toggle
 			if isLastPane {
 				if s.Loading {
 					ui.Text("加载中…").Style(style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)), style.Shrink(0))
@@ -1717,6 +1892,10 @@ func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
 					s.PaletteCursor = 0
 					s.Invalidate()
 				})
+				if tb.Height > 0 && tb.Right == 0 && tb.Left == 0 {
+					maxBtn := components.IconButton(lucide.Maximize2(), "最大化窗口", components.ButtonGhost)
+					maxBtn.MaximizeButton()
+				}
 				if s.window == nil || s.leftCollapsed {
 					rdBtn := components.IconButton(lucide.PanelRight(), "大纲与速算抽屉", components.ButtonGhost)
 					components.Tooltip(rdBtn, "大纲与速算抽屉")
@@ -1797,31 +1976,70 @@ func (s *Shell) renderDropZoneOverlay(tok theme.Tokens, paneID, zone string) {
 	ui.Box().Key("split-ov-" + paneID + "-" + zone).Style(attrs...)
 }
 
-func (s *Shell) desktopRightDrawerWidth(tok theme.Tokens, winW float32) float32 {
+func (s *Shell) desktopRightDrawerWidth(_ theme.Tokens, winW float32) float32 {
 	if s.RightTab == 3 {
 		if winW > 0 && winW < 1100 {
 			return 300
 		}
-		return 400
+		return 360
 	}
 	if winW > 0 && winW < 1100 {
 		return 256
 	}
-	return float32(tok.Spacing48) * 6.2
+	return 280
+}
+
+func (s *Shell) ensureLeftSidebarWidthSignal() *ui.Signal[float32] {
+	if s.leftSidebarW == nil {
+		s.leftSidebarW = ui.NewSignal(float32(256))
+	}
+	return s.leftSidebarW
+}
+
+func (s *Shell) ensureRightDrawerWidthSignal() (*ui.Signal[float32], float32) {
+	if s.RightTab == 3 {
+		if s.rightNousW == nil {
+			s.rightNousW = ui.NewSignal(float32(360))
+		}
+		return s.rightNousW, 360
+	}
+	if s.rightDrawerW == nil {
+		s.rightDrawerW = ui.NewSignal(float32(280))
+	}
+	return s.rightDrawerW, 280
 }
 
 func (s *Shell) renderDesktopRightDrawer(tok theme.Tokens, rightW float32) {
 	c := ui.Current()
+	var tb ui.TitleBar
+	if c != nil {
+		tb = c.TitleBar().Get()
+	}
+	railW := float32(tok.Spacing32) + float32(tok.Spacing8)
+	hdrPadR := float32(tok.Spacing12)
+	if tb.Right > railW {
+		if rem := tb.Right - railW; rem > hdrPadR {
+			hdrPadR = rem
+		}
+	}
+	hdrH := float32(tok.ButtonHeight) + float32(tok.Spacing12)
+	if tb.Height > hdrH {
+		hdrH = tb.Height
+	}
+	wAttr := style.Width(style.Fill)
+	if rightW > 0 {
+		wAttr = style.Width(rightW)
+	}
 	rightCol := ui.Column().Style(
-		style.Width(rightW), style.Height(style.Fill),
+		wAttr, style.Height(style.Fill), style.MinWidth(0),
 		style.Background(tok.SidebarBackground),
 		style.BorderWidth(0, 0, 0, 1), style.BorderColor(tok.HairlineDivider),
 	)
 	rightCol.Children(func() {
-		hdrRow := ui.Row().Style(
+		hdrRow := ui.Row().DragWindow().Style(
 			style.Width(style.Fill),
-			style.Height(40),
-			style.Padding(0, float32(tok.Spacing12)),
+			style.MinHeight(hdrH),
+			style.Padding(0, hdrPadR, 0, float32(tok.Spacing12)),
 			style.BorderWidth(0, 0, 1, 0), style.BorderColor(tok.HairlineDivider),
 			style.Background(tok.Surface),
 			style.Align(style.Center),
@@ -1854,7 +2072,6 @@ func (s *Shell) RenderSplitView() {
 }
 
 func (s *Shell) renderSplitView() {
-	c := ui.Current()
 	s.EnsureTabs()
 	tok := s.SyncThemeLook()
 	if s.IsMobileLayout() {
@@ -1864,23 +2081,18 @@ func (s *Shell) renderSplitView() {
 	s.inSplitViewRoot = true
 	defer func() { s.inSplitViewRoot = false }()
 	s.syncTourRightDrawer()
+	leftSig := s.ensureLeftSidebarWidthSignal()
+	rightSig, rightResetW := s.ensureRightDrawerWidthSignal()
+	rightOpen := s.RightOpen
+
 	root := ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.SidebarBackground))
 	root.Children(func() {
-		// Responsive sidebar clamping on narrow viewports (< 1100 DIP) so the center
-		// document editor always retains >= 460 DIP instead of clipping title/tables.
-		winW := c.Size().Peek().Width
-		leftW := float32(284)
-		rightW := s.desktopRightDrawerWidth(tok, winW)
-		if winW > 0 && winW < 1100 {
-			leftW = 220
-			if winW <= 960 && s.RightOpen {
-				leftW = 200
+		leftPane := func() {
+			if s.leftCollapsed {
+				return
 			}
-		}
-		if !s.leftCollapsed {
-			// Content/Sidebar panels stay crisp solid structural surfaces (no stacked glass-on-glass washout)
 			leftCol := ui.Column().Style(
-				style.Width(leftW), style.Height(style.Fill),
+				style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0),
 				style.Background(tok.SidebarBackground),
 				style.BorderWidth(0, 1, 0, 0), style.BorderColor(tok.HairlineDivider),
 			)
@@ -1893,14 +2105,82 @@ func (s *Shell) renderSplitView() {
 				})
 			})
 		}
-		ui.Column().Style(style.Grow(1), style.Height(style.Fill), style.MinWidth(0)).Children(func() {
-			ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
-				s.page()
-			})
-		})
-		if s.RightOpen {
-			s.renderDesktopRightDrawer(tok, rightW)
+
+		centerAndRightPane := func() {
+			centerPane := func() {
+				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0)).Children(func() {
+					ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
+						s.page()
+					})
+				})
+			}
+			rightPane := func() {
+				if !rightOpen {
+					return
+				}
+				s.renderDesktopRightDrawer(tok, 0)
+			}
+			ui.Split(rightSig, centerPane, rightPane).
+				Second().
+				Collapsed(!rightOpen).
+				Reset(rightResetW).
+				LimitsFunc(func(room float32) ui.SplitLimits {
+					const minCenter = float32(440)
+					const minRight = float32(240)
+					maxRight := float32(460)
+					if room > 0 && room-minCenter < maxRight {
+						maxRight = room - minCenter
+					}
+					if maxRight < minRight {
+						maxRight = minRight
+					}
+					firstMin := minCenter
+					if room > 0 && room-minRight < firstMin {
+						firstMin = max(float32(40), room-minRight)
+					}
+					return ui.SplitLimits{
+						FirstMin:  firstMin,
+						SecondMin: minRight,
+						SecondMax: maxRight,
+					}
+				}).
+				Key("shell-right-split").
+				Label("右侧抽屉分隔线").
+				Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0))
 		}
+
+		ui.Split(leftSig, leftPane, centerAndRightPane).
+			Collapsed(s.leftCollapsed).
+			Reset(256).
+			LimitsFunc(func(room float32) ui.SplitLimits {
+				const minCenter = float32(440)
+				const minLeft = float32(180)
+				reserveRight := float32(0)
+				if rightOpen {
+					reserveRight = 240
+				}
+				minSecond := minCenter + reserveRight
+				maxLeft := float32(360)
+				if room > 0 && room-minSecond < maxLeft {
+					maxLeft = room - minSecond
+				}
+				if maxLeft < minLeft {
+					maxLeft = minLeft
+				}
+				secMin := minSecond
+				if room > 0 && room-minLeft < secMin {
+					secMin = max(float32(40), room-minLeft)
+				}
+				return ui.SplitLimits{
+					FirstMin:  minLeft,
+					FirstMax:  maxLeft,
+					SecondMin: secMin,
+				}
+			}).
+			Key("shell-left-split").
+			Label("左侧栏分隔线").
+			Style(style.Grow(1), style.Height(style.Fill), style.MinWidth(0))
+
 		s.renderDesktopRightRail(tok)
 		s.renderFloatingAsterNous()
 		s.renderSpotlightTour(tok)

@@ -91,20 +91,6 @@ func RenderAbstractCalculator(c *ui.Context, tok theme.Tokens, state AbstractCal
 		return
 	}
 
-	winSize := c.Size()
-	vw := winSize.Peek().Width
-	mobile := vw > 0 && vw < 680
-
-	pad := float32(tok.Spacing16)
-	gap := float32(tok.Spacing12)
-	if density == DensityCompact || mobile {
-		pad = float32(tok.Spacing12)
-		gap = float32(tok.Spacing8)
-	} else if density == DensityOperate {
-		pad = float32(tok.Spacing24)
-		gap = float32(tok.Spacing16)
-	}
-
 	cat := strings.TrimSpace(state.CategoryLabel)
 	if cat == "" {
 		cat = "PREPARATION / CALCULATION"
@@ -114,37 +100,53 @@ func RenderAbstractCalculator(c *ui.Context, tok theme.Tokens, state AbstractCal
 		title = "工作液配制"
 	}
 
-	card := ui.Column().Style(
-		s.Width(s.Fill),
-		s.Padding(pad),
-		s.Background(tok.Surface),
-		s.Radius(float32(tok.PanelRadius)),
-		s.BorderWidth(1),
-		s.BorderColor(tok.BorderSubtle),
-		s.Gap(gap),
-	)
-	card.Children(func() {
-		renderEditorialHeader(tok, cat, title, state, density, mobile)
+	host := ui.Column().Style(s.Width(s.Fill))
+	isMobile := containerNarrow(c, host)
+	host.Children(func() {
+		ui.DynamicOn(isMobile, func(mobile bool) {
+			pad := float32(tok.Spacing16)
+			gap := float32(tok.Spacing12)
+			if density == DensityCompact || mobile {
+				pad = float32(tok.Spacing12)
+				gap = float32(tok.Spacing8)
+			} else if density == DensityOperate {
+				pad = float32(tok.Spacing24)
+				gap = float32(tok.Spacing16)
+			}
 
-		if len(state.ConcPresets) > 0 && (density == DensityBody || density == DensityOperate) {
-			renderConcPresetPills(tok, state.ConcPresets)
-		}
+			card := ui.Column().Style(
+				s.Width(s.Fill),
+				s.Padding(pad),
+				s.Background(tok.Surface),
+				s.Radius(float32(tok.PanelRadius)),
+				s.BorderWidth(1),
+				s.BorderColor(tok.BorderSubtle),
+				s.Gap(gap),
+			)
+			card.Children(func() {
+				renderEditorialHeader(tok, cat, title, state, density, mobile)
 
-		// Hairline divider between header and primary visual
-		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.BorderSubtle))
+				if len(state.ConcPresets) > 0 && (density == DensityBody || density == DensityOperate) {
+					renderConcPresetPills(tok, state.ConcPresets)
+				}
 
-		switch state.Kind {
-		case CalcMultiComponent:
-			renderMultiComponentAbstract(c, tok, state, density, mobile)
-		case CalcSerialDilution:
-			renderSerialDilutionAbstract(c, tok, state, density, mobile)
-		default:
-			renderSingleDilutionRatioBar(c, tok, state, density)
-		}
+				// Hairline divider between header and primary visual
+				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.BorderSubtle))
 
-		if len(state.ContainerCandidates) > 0 && density != DensityCompact {
-			renderContainerCandidateStrip(tok, state.ContainerCandidates, state.Disclaimer, density)
-		}
+				switch state.Kind {
+				case CalcMultiComponent:
+					renderMultiComponentAbstract(c, tok, state, density, mobile)
+				case CalcSerialDilution:
+					renderSerialDilutionAbstract(c, tok, state, density, mobile)
+				default:
+					renderSingleDilutionRatioBar(c, tok, state, density)
+				}
+
+				if len(state.ContainerCandidates) > 0 && density != DensityCompact {
+					renderContainerCandidateStrip(tok, state.ContainerCandidates, state.Disclaimer, density)
+				}
+			})
+		})
 	})
 }
 

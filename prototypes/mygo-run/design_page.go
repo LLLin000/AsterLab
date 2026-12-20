@@ -19,12 +19,12 @@ import (
 	"asterlab-mygo-prototype/internal/vault"
 	"asterlab-mygo-prototype/modules/runs"
 
+	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/icons/lucide"
 	mygo "github.com/egoist/mygo"
 	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/LLLin000/AsterUI/components"
-	"github.com/LLLin000/AsterUI/icons/lucide"
 )
 
 type designOverviewState struct {
@@ -1098,18 +1098,30 @@ func renderDesignOverviewHeaderCard(a *app, doc *asterdoc.Document, view *asterd
 							ui.Text("实验标题").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
 							components.TextBox(titleSig, components.TextBoxOptions{Placeholder: "输入实验研究题目"}).OnChange(saveOverview)
 						})
-						ui.Column().Style(mygostyle.Width(float32(tok.Spacing48)*3.8), mygostyle.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Column().Style(mygostyle.Width(float32(tok.Spacing48)*4.4), mygostyle.Gap(float32(tok.Spacing4))).Children(func() {
 							ui.Text("计划日期").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
+							initialDate := time.Now()
+							if parsed, parseErr := time.ParseInLocation("2006-01-02", strings.TrimSpace(dateSig.Peek()), time.Local); parseErr == nil {
+								initialDate = parsed
+							}
+							dtSig := ui.NewSignal(initialDate)
 							ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing4))).Children(func() {
 								ui.Box().Style(mygostyle.Grow(1), mygostyle.MinWidth(0)).Children(func() {
-									components.TextBox(dateSig, components.TextBoxOptions{Placeholder: "YYYY-MM-DD"}).OnChange(saveOverview)
+									components.DateInput(dtSig).Key("design-ov-date-input").Label("计划日期").Style(mygostyle.Width(mygostyle.Fill)).OnChange(func() {
+										dateSig.Set(dtSig.Peek().Format("2006-01-02"))
+										saveOverview()
+									})
 								})
 								components.Button("今天", components.ButtonGhost).OnClick(func() {
-									dateSig.Set(time.Now().Format("2006-01-02"))
+									now := time.Now()
+									dtSig.Set(now)
+									dateSig.Set(now.Format("2006-01-02"))
 									saveOverview()
 								})
 								components.Button("明天", components.ButtonGhost).OnClick(func() {
-									dateSig.Set(time.Now().AddDate(0, 0, 1).Format("2006-01-02"))
+									tmr := time.Now().AddDate(0, 0, 1)
+									dtSig.Set(tmr)
+									dateSig.Set(tmr.Format("2006-01-02"))
 									saveOverview()
 								})
 							})

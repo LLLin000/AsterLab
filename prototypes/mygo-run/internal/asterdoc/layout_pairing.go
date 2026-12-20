@@ -479,7 +479,7 @@ func estimatePairMetrics(vs visualFlowSeg) (pairSegmentMetrics, bool) {
 // safe, rectangular twin pair at availW (both width-fit and height-balanced <= 1.50).
 func canPairVisualSegments(doc *Document, a, b visualFlowSeg, availW float32) bool {
 	_ = doc
-	if availW < 640 {
+	if availW < 740 {
 		return false
 	}
 	ma, okA := estimatePairMetrics(a)
@@ -499,17 +499,21 @@ func canPairVisualSegments(doc *Document, a, b visualFlowSeg, availW float32) bo
 	case ma.class == "calculator" && mb.class == "calculator":
 		pairAllowed = true
 	case isPlateGroupPair:
-		pairAllowed = maxPlateFmt <= 24 || availW >= 720
+		if maxPlateFmt <= 24 {
+			pairAllowed = availW >= 780
+		} else {
+			pairAllowed = availW >= 880
+		}
 	case ma.class == "media" && mb.class == "media":
 		pairAllowed = true
 	case ma.class == "param_table" && mb.class == "param_table":
 		pairAllowed = true
 	case (ma.class == "param_table" && mb.class == "plate") || (ma.class == "plate" && mb.class == "param_table"):
-		pairAllowed = maxPlateFmt <= 24
+		pairAllowed = maxPlateFmt <= 24 && availW >= 780
 	case (ma.class == "param_table" && mb.class == "attachment") || (ma.class == "attachment" && mb.class == "param_table"):
 		pairAllowed = true
 	case (ma.class == "plate" && mb.class == "attachment") || (ma.class == "attachment" && mb.class == "plate"):
-		pairAllowed = maxPlateFmt <= 24
+		pairAllowed = maxPlateFmt <= 24 && availW >= 780
 	case ma.class == "attachment" && mb.class == "attachment":
 		pairAllowed = true
 	}

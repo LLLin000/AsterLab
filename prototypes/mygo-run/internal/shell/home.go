@@ -430,13 +430,13 @@ func (s *Shell) homeView() {
 
 func (s *Shell) renderHomeHeader(tok theme.Tokens, today time.Time, isMobile bool) {
 	dateSub := fmt.Sprintf("%d 年 %d 月 %d 日 · 星期%s", today.Year(), today.Month(), today.Day(), weekdayCNShort(today.Weekday()))
-	ui.Row().Key("home-header").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
-		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+	ui.Row().Key("home-header").Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(180), style.Gap(float32(tok.Spacing4))).Children(func() {
 			ui.Text("今天").Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true))
 			ui.Text(dateSub).Style(
 				style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted),
 				style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"),
-			)
+			).TooltipTruncated()
 		})
 		if !isMobile {
 			quickBtn := ui.ButtonBase().Key("home-quick-open").

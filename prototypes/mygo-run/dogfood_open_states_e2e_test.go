@@ -246,6 +246,14 @@ blocks:
 	if !ttInsp.HasText("组件检视") || !ttInsp.HasText("新版 v2 · 当前 v1") {
 		t.Fatalf("expected live Inspector with v2 upgrade banner visible; texts=%v", ttInsp.Texts())
 	}
+	for _, txt := range ttInsp.Texts() {
+		if strings.Contains(txt, "map[") {
+			t.Fatalf("Inspector leaked raw Go map string %q", txt)
+		}
+	}
+	if !ttInsp.HasText("孔位分组") {
+		t.Fatalf("expected Chinese label '孔位分组' in Inspector; texts=%v", ttInsp.Texts())
+	}
 	saveDogfoodShot(t, shotDir, "04_inspector_editable_and_step_1280x920.png", ttInsp)
 
 	// Close right drawer & render full tall frame to inspect step + param_table + checklist + bottom component browser
@@ -278,6 +286,11 @@ blocks:
 	}
 	if !ttRun.HasText("现场观察与执行记录") || !ttRun.HasText("镜下检查细胞贴壁密度与培养基颜色") {
 		t.Fatalf("expected inline observation recorder + frozen protocol in plain-prose Run")
+	}
+	for _, txt := range ttRun.Texts() {
+		if strings.Contains(txt, "asterml:") {
+			t.Fatalf("plain-prose Run preview leaked raw YAML frontmatter %q", txt)
+		}
 	}
 	saveDogfoodShot(t, shotDir, "06_prose_run_console_1280x820.png", ttRun)
 

@@ -3,10 +3,10 @@ package kit
 import (
 	"fmt"
 
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/theme"
 )
@@ -45,12 +45,11 @@ type ContactSheetOptions struct {
 	OnItemClick   func(item ContactSheetItem)
 }
 
-// ContactSheetGrid renders a Halide / Apple Photos style 2px-gap square thumbnail grid
-// grouped by timeline batch headers, with zero noisy tile borders, bottom-right translucent
-// DNG/role badges, and optional DarkroomCanvas seamless background.
+// ContactSheetGrid renders a Halide / Apple Photos style responsive CSS-grid contact sheet
+// using MyGo's native RepeatAutoFit tracks, liquid-card hover micro-lift, bottom-right
+// translucent DNG/role badges, and optional DarkroomCanvas seamless background.
 func ContactSheetGrid(tok theme.Tokens, batches []ContactSheetBatch, opts ContactSheetOptions) {
-	c := ui.Current()
-	if c == nil {
+	if ui.Current() == nil {
 		return
 	}
 
@@ -71,23 +70,18 @@ func ContactSheetGrid(tok theme.Tokens, batches []ContactSheetBatch, opts Contac
 		selCheckFg = tok.DarkroomCanvas
 	}
 
-	root := ui.Column().Key("kit-contact-sheet").Style(s.Width(s.Fill), s.Background(canvasBg), s.Gap(float32(tok.Spacing16)))
-	availW := c.Size().Peek().Width
-	if bw := root.Bounds().W; bw > 0 && (availW <= 0 || bw < availW) {
-		availW = bw
-	}
-	cols := opts.Columns
-	if cols <= 0 {
-		switch {
-		case availW > 0 && availW < 680:
-			cols = 3
-		case availW >= 960:
-			cols = 5
-		default:
-			cols = 4
-		}
-	}
 	tileGap := float32(tok.Spacing4) * 0.5
+	minCardW := float32(tok.Spacing48)*2 + float32(tok.Spacing24)
+	gridCols := s.RepeatAutoFit(s.Fr(1).Min(minCardW))
+	if opts.Columns > 0 {
+		gridCols = s.Repeat(opts.Columns, s.Fr(1))
+	}
+
+	root := ui.Column().Key("kit-contact-sheet").Style(
+		s.Width(s.Fill),
+		s.Background(canvasBg),
+		s.Gap(float32(tok.Spacing16)),
+	)
 
 	root.Children(func() {
 		totalItems := 0
@@ -103,9 +97,13 @@ func ContactSheetGrid(tok theme.Tokens, batches []ContactSheetBatch, opts Contac
 			if sub == "" {
 				sub = "拍摄或导入显微图像后将按批次时间线排列于此。"
 			}
-			// TODO(mygo 1.0): .Padding(float32(tok.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing24), float32(tok.Spacing16)), s.Align(s.Center), s.Justify(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Column().Style(
+				s.Width(s.Fill),
+				s.Padding(float32(tok.Spacing24), float32(tok.Spacing16)),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+				s.Gap(float32(tok.Spacing8)),
+			).Children(func() {
 				ui.Icon(lucide.Images()).Style(s.Width(float32(tok.IconLg)), s.Height(float32(tok.IconLg)), s.TextColor(mutedFg))
 				ui.Text(title).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(primaryFg))
 				ui.Text(sub).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(mutedFg))
@@ -122,27 +120,36 @@ func ContactSheetGrid(tok theme.Tokens, batches []ContactSheetBatch, opts Contac
 			if batchKey == "" {
 				batchKey = fmt.Sprintf("batch-%d", bi)
 			}
-			// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Key("cs-batch-"+batchKey).Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8))).Children(func() {
 				// Batch timeline header with tnum count + optional right-side action
-				// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-						// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(tileGap)).Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-							// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .TextColor(primaryFg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Text(batch.Title).Style(s.FontSize(float32(tok.TextData)), s.FontWeight(s.Bold), s.FontFeatures("tnum"), s.TextColor(primaryFg), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
-							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .TextColor(mutedFg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Textf("%d 张", len(batch.Items)).
-								Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(mutedFg), s.SingleLine(true), s.NoShrink(true))
+							ui.Text(batch.Title).Style(
+								s.FontSize(float32(tok.TextData)),
+								s.FontWeight(s.Bold),
+								s.FontFeatures("tnum"),
+								s.TextColor(primaryFg),
+								s.SingleLine(true),
+								s.Ellipsis("…"),
+								s.MinWidth(0),
+							)
+							ui.Textf("%d 张", len(batch.Items)).Style(
+								s.FontSize(float32(tok.TextMeta)),
+								s.FontFeatures("tnum"),
+								s.TextColor(mutedFg),
+								s.SingleLine(true),
+								s.NoShrink(true),
+							)
 						})
 						if batch.Subtitle != "" {
-							// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .TextColor(mutedFg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Text(batch.Subtitle).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(mutedFg), s.SingleLine(true), s.Ellipsis("…"))
+							ui.Text(batch.Subtitle).Style(
+								s.FontSize(float32(tok.TextMeta)),
+								s.FontFeatures("tnum"),
+								s.TextColor(mutedFg),
+								s.SingleLine(true),
+								s.Ellipsis("…"),
+							)
 						}
 					})
 					if batch.ActionLabel != "" && batch.OnAction != nil {
@@ -159,7 +166,12 @@ func ContactSheetGrid(tok theme.Tokens, batches []ContactSheetBatch, opts Contac
 								).
 								Label(batch.ActionLabel)
 							actBtn.Children(func() {
-								ui.Text(batch.ActionLabel).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.DarkroomText), s.SingleLine(true))
+								ui.Text(batch.ActionLabel).Style(
+									s.FontSize(float32(tok.TextMeta)),
+									s.FontWeight(s.Bold),
+									s.TextColor(tok.DarkroomText),
+									s.SingleLine(true),
+								)
 							})
 							actBtn.OnClick(func() {
 								batch.OnAction()
@@ -169,13 +181,14 @@ func ContactSheetGrid(tok theme.Tokens, batches []ContactSheetBatch, opts Contac
 						}
 					}
 				})
-				// TODO(mygo 1.0): .Background(dividerCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(dividerCol))
 
-				// Tight 2px gap square museum grid (zero outer tile borders/shadows)
-				// TODO(mygo 1.0): .Columns(cols) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Columns(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Gap(tileGap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Box().Key("cs-grid-"+batchKey).Style(s.Width(s.Fill), s.Columns(s.Repeat(cols, s.Fr(1))), s.Gap(tileGap)).Children(func() {
+				// Native CSS Grid with RepeatAutoFit tracks + Liquid Card hover micro-lift
+				ui.Box().Key("cs-grid-"+batchKey).Style(
+					s.Width(s.Fill),
+					s.Columns(gridCols),
+					s.Gap(tileGap),
+				).Children(func() {
 					for ii, item := range batch.Items {
 						item := item
 						itemKey := item.ID
@@ -187,10 +200,23 @@ func ContactSheetGrid(tok theme.Tokens, batches []ContactSheetBatch, opts Contac
 							lbl = itemKey
 						}
 						selected := opts.SelectedIDs != nil && opts.SelectedIDs[item.ID]
-						// TODO(mygo 1.0): .Background(tileBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						tile := ui.ButtonBase().Key("cs-tile-"+itemKey).
-							Style(s.Width(s.Fill), s.AspectRatio(1), s.Overflow(s.Clip), s.Background(tileBg), s.Pressed(s.Opacity(0.86))).
-							Label(lbl)
+						tile := ui.ButtonBase().Key("cs-tile-" + itemKey).Label(lbl)
+						theme.ApplyLiquidCard(tile, tok)
+						tileAttrs := []s.Attr{
+							s.Width(s.Fill),
+							s.AspectRatio(1),
+							s.Overflow(s.Clip),
+							s.Radius(float32(tok.ControlRadius)),
+							s.Background(tileBg),
+							s.Pressed(s.Opacity(0.86)),
+						}
+						if opts.Darkroom {
+							tileAttrs = append(tileAttrs,
+								s.BorderWidth(0),
+								s.Hover(s.Background(tok.DarkroomElevated), s.Y(-1)),
+							)
+						}
+						tile.Style(tileAttrs...)
 						if item.HeroMatchKey != nil && item.HeroMatchKey != opts.ActiveHeroKey {
 							tile.Style(theme.HeroFlyTransition(item.HeroMatchKey))
 						} else if item.HeroMatchKey == nil {
@@ -218,16 +244,20 @@ func ContactSheetGrid(tok theme.Tokens, batches []ContactSheetBatch, opts Contac
 								} else if item.RoleBadge != "" {
 									badgeText = item.RoleBadge
 								}
-								// TODO(mygo 1.0): .Bottom(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Bottom(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Right(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Right(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Padding(float32(tok.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Radius(tok.InnerControlRadius(tok.Spacing4 / 2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .Background(tok.DarkroomBadgeBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Row().Style(s.Position(s.Absolute), s.Bottom(float32(tok.Spacing4)), s.Right(float32(tok.Spacing4)), s.Padding(0, float32(tok.Spacing4)), s.Radius(tok.InnerControlRadius(tok.Spacing4/2)), s.Background(tok.DarkroomBadgeBg)).
-									IgnoreInput(true).Children(func() {
-									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .TextColor(tok.DarkroomText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Text(badgeText).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.DarkroomText), s.SingleLine(true))
+								ui.Row().Style(
+									s.Position(s.Absolute),
+									s.Bottom(float32(tok.Spacing4)),
+									s.Right(float32(tok.Spacing4)),
+									s.Padding(0, float32(tok.Spacing4)),
+									s.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
+									s.Background(tok.DarkroomBadgeBg),
+								).IgnoreInput(true).Children(func() {
+									ui.Text(badgeText).Style(
+										s.FontSize(float32(tok.TextMeta)),
+										s.FontFeatures("tnum"),
+										s.TextColor(tok.DarkroomText),
+										s.SingleLine(true),
+									)
 								})
 							}
 

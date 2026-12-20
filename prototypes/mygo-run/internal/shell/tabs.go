@@ -1473,6 +1473,9 @@ func (s *Shell) GoForward() {
 // ToggleRightDrawer opens or collapses the Right Companion Drawer.
 func (s *Shell) ToggleRightDrawer() {
 	s.RightOpen = !s.RightOpen
+	if s.RightOpen {
+		s.autoCollapseOppositeForNarrowDesktop(true)
+	}
 	s.Invalidate()
 }
 
@@ -1481,6 +1484,9 @@ func (s *Shell) SetRightDrawer(open bool, toolTab int) {
 	s.RightOpen = open
 	if toolTab >= 0 && toolTab <= 2 {
 		s.RightTab = toolTab
+	}
+	if s.RightOpen {
+		s.autoCollapseOppositeForNarrowDesktop(true)
 	}
 	s.Invalidate()
 }

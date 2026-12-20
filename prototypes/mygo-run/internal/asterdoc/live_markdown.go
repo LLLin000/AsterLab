@@ -140,15 +140,17 @@ func ShouldTriggerSlashAt(text string, cursor int) (startOff int, query string, 
 }
 
 type liveFootnoteHooks struct {
-	doc        *FootnoteDoc
-	showSide   bool
-	editable   bool
-	onHover    func(id string)
-	isActiveFN func(id string) bool
-	isPopOpen  func(id string) bool
-	setPopOpen func(id string, open bool)
-	onClickFN  func(id string)
-	renderPop  func(c *ui.Context, tok theme.Tokens, fn FootnoteEntry, editable bool)
+	doc           *FootnoteDoc
+	showSide      bool
+	mobileCompact bool
+	editable      bool
+	onHover       func(id string)
+	isActiveFN    func(id string) bool
+	isPopOpen     func(id string) bool
+	setPopOpen    func(id string, open bool)
+	onClickFN     func(id string)
+	renderPop     func(c *ui.Context, tok theme.Tokens, fn FootnoteEntry, editable bool)
+	renderPreview func(panel ui.Element, tok theme.Tokens, fn FootnoteEntry, editable bool)
 }
 
 type liveCalloutHooks struct {
@@ -419,10 +421,10 @@ func computeLivePreviewDecorationsFull(
 			if expr != "" {
 				pretty := formatLatexInlinePretty(expr)
 				parsedNode, pErr := ParseLatexMath(expr)
-				mathW := max(estimateChipWidth(pretty, float32(tok.TextBody)+1)+float32(tok.Spacing24), float32(tok.Spacing48)*4)
+				mathW := max(estimateChipWidth(pretty, float32(tok.TextProse)+1)+float32(tok.Spacing24), float32(tok.Spacing48)*4)
 				styles = append(styles, editor.LineStyle{
 					Line:       lineIdx,
-					Font:       editor.Font{Family: fontFamily, Size: float32(tok.TextBody) + 2, Weight: 500},
+					Font:       editor.Font{Family: fontFamily, Size: float32(tok.TextProse) + 2, Weight: 500},
 					LineHeight: 1.9,
 				})
 				repls = append(repls, editor.Replacement{
@@ -442,9 +444,9 @@ func computeLivePreviewDecorationsFull(
 								style.BorderColor(tok.Border.Alpha(0.7)),
 							).Children(func() {
 								if pErr == nil && parsedNode != nil {
-									RenderMathNode(tok, parsedNode, float32(tok.TextBody)+1, tok.Text)
+									RenderMathNode(tok, parsedNode, float32(tok.TextProse)+1, tok.Text)
 								} else {
-									ui.Text(pretty).Style(style.FontSize(float32(tok.TextBody)+1), style.Italic(true), style.TextColor(tok.Text), style.SingleLine(true))
+									ui.Text(pretty).Style(style.FontSize(float32(tok.TextProse)+1), style.Italic(true), style.TextColor(tok.Text), style.SingleLine(true))
 								}
 							})
 						})
@@ -526,7 +528,7 @@ func computeLivePreviewDecorationsFull(
 				fSize = float32(tok.TextSection)
 				lh = 1.45
 			default:
-				fSize = float32(tok.TextBody) + 0.5
+				fSize = float32(tok.TextProse)
 				lh = 1.45
 			}
 			styles = append(styles, editor.LineStyle{
@@ -1179,19 +1181,28 @@ func computeLivePreviewDecorationsFull(
 									pill.Children(func() {
 										ui.Text(dispNum).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fg), style.FontFeatures("tnum"), style.SingleLine(true))
 									})
-									tip := fmt.Sprintf("批注 %s", dispNum)
-									if strings.TrimSpace(entry.Body) != "" {
-										tip = fmt.Sprintf("批注 %s：%s", dispNum, singleLineFootnotePreview(entry.Body))
+									previewOpenSig := ui.NewSignal(false)
+									popOpenNow := fnHooks != nil && fnHooks.isPopOpen != nil && fnHooks.isPopOpen(fnID)
+									if fnHooks != nil && !fnHooks.mobileCompact && !popOpenNow && fnHooks.renderPreview != nil {
+										components.PreviewCard(pill, func(panel ui.Element) {
+											fnHooks.renderPreview(panel, tok, entry, fnHooks.editable)
+										}, ui.PreviewCardOptions{Open: previewOpenSig})
 									} else {
-										tip = fmt.Sprintf("批注 %s（点击补充内容）", dispNum)
+										tip := fmt.Sprintf("批注 %s", dispNum)
+										if strings.TrimSpace(entry.Body) != "" {
+											tip = fmt.Sprintf("批注 %s：%s", dispNum, singleLineFootnotePreview(entry.Body))
+										} else {
+											tip = fmt.Sprintf("批注 %s（点击补充内容）", dispNum)
+										}
+										components.Tooltip(pill, tip)
 									}
-									components.Tooltip(pill, tip)
 									pill.OnClick(func() {
+										previewOpenSig.Set(false)
 										if !draggingSig.Peek() && fnHooks != nil && fnHooks.onClickFN != nil {
 											fnHooks.onClickFN(fnID)
 										}
 									})
-									if fnHooks != nil && fnHooks.isPopOpen != nil && fnHooks.isPopOpen(fnID) && fnHooks.renderPop != nil {
+									if popOpenNow && fnHooks.renderPop != nil {
 										popOpenSig := ui.NewSignal(true)
 										ui.Watch(popOpenSig.Get, func(open, _ bool) {
 											if !open && fnHooks.setPopOpen != nil {
@@ -1730,8 +1741,8 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	if t != nil && t.Font != "" {
 		fontFamily = t.Font
 	}
-	st.Font = editor.Font{Family: fontFamily, Size: float32(tok.TextBody)}
-	st.LineHeight = 1.56
+	st.Font = editor.Font{Family: fontFamily, Size: float32(tok.TextProse)}
+	st.LineHeight = 1.62
 
 	// Unified Hover Card for inline `{@...}` scientific relations AND instant real Alt+Hover NL->Module preview
 	altHeld := c.Modifiers()&ui.Alt != 0
@@ -2081,9 +2092,10 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			docFN = v.parsedFootnotes()
 		}
 		fnHooks := &liveFootnoteHooks{
-			doc:      docFN,
-			showSide: v.ShowRightSidenotes,
-			editable: !readOnly,
+			doc:           docFN,
+			showSide:      v.ShowRightSidenotes,
+			mobileCompact: v.MobileCompact,
+			editable:      !readOnly,
 			onHover: func(id string) {
 				v.pillHoveredFNID = id
 			},
@@ -2141,6 +2153,9 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			},
 			renderPop: func(_ *ui.Context, htok theme.Tokens, fn FootnoteEntry, ed bool) {
 				v.renderFootnotePopoverContent(htok, fn, ed)
+			},
+			renderPreview: func(panel ui.Element, htok theme.Tokens, fn FootnoteEntry, ed bool) {
+				v.renderFootnotePreviewCard(panel, htok, fn, ed)
 			},
 		}
 		calloutHooks := &liveCalloutHooks{
@@ -2386,7 +2401,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					top := st.LineTop(ln)
 					bot := st.LineTop(ln + 1)
 					if bot <= top {
-						bot = top + float64(tok.TextBody)*1.56
+						bot = top + float64(tok.TextProse)*1.62
 					}
 					if contentY >= top && contentY < bot {
 						hitLine = ln
@@ -2455,8 +2470,8 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					lineTop := float32(st.LineTop(activeLine) - st.ScrollY())
 					lineBot := float32(st.LineTop(activeLine+1) - st.ScrollY())
 					lineH := lineBot - lineTop
-					if lineH < float32(tok.TextBody)*1.3 {
-						lineH = float32(tok.TextBody) * 1.56
+					if lineH < float32(tok.TextProse)*1.3 {
+						lineH = float32(tok.TextProse) * 1.62
 					}
 					if v.MobileCompact {
 						btnH := float32(tok.Spacing32)
@@ -2512,8 +2527,8 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			lineTop := float32(st.LineTop(v.nlHover.lineIdx) - st.ScrollY())
 			lineBot := float32(st.LineTop(v.nlHover.lineIdx+1) - st.ScrollY())
 			lineH := lineBot - lineTop
-			if lineH < float32(tok.TextBody)*1.3 {
-				lineH = float32(tok.TextBody) * 1.56
+			if lineH < float32(tok.TextProse)*1.3 {
+				lineH = float32(tok.TextProse) * 1.62
 			}
 			nlAnchor := v.renderNLLineSweepHighlight(tok, dark, lineTop, lineH, v.nlHover.openedAt)
 			v.renderNLHoverOverlay(tok, dark, altHeld, nlAnchor, v.nlHover, func() {

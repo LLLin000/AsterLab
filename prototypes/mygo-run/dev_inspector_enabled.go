@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -703,21 +702,12 @@ func (a *app) uploadDevFeedbackBundleAsync(tok theme.Tokens) {
 }
 
 func revealInFileManager(zipPath, folderPath string) {
-	switch runtime.GOOS {
-	case "windows":
-		if zipPath != "" {
-			_ = exec.Command("explorer.exe", "/select,"+zipPath).Start()
-		} else if folderPath != "" {
-			_ = exec.Command("explorer.exe", folderPath).Start()
-		}
-	case "darwin":
-		if zipPath != "" {
-			_ = exec.Command("open", "-R", zipPath).Start()
-		}
-	default:
-		if folderPath != "" {
-			_ = exec.Command("xdg-open", folderPath).Start()
-		}
+	if strings.TrimSpace(zipPath) != "" {
+		mygo.Shell.ShowItemInFolder(zipPath)
+		return
+	}
+	if strings.TrimSpace(folderPath) != "" {
+		_ = mygo.Shell.OpenPath(folderPath)
 	}
 }
 

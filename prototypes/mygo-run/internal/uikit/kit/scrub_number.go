@@ -17,6 +17,7 @@ type ScrubResult struct {
 }
 
 // ScrubNumber renders a scrubbable numeric pill backed by AsterUI's craft.ScrubNumber.
+// Persist mutations via ScrubOptions.OnCommit (which receives from/to after *val is updated).
 func ScrubNumber(key any, tok theme.Tokens, val *float64, opts ...ScrubOptions) ScrubResult {
 	initial := 0.0
 	if val != nil {
@@ -28,6 +29,19 @@ func ScrubNumber(key any, tok theme.Tokens, val *float64, opts ...ScrubOptions) 
 			*val = sig.Get()
 		})
 	}
-	craft.ScrubNumber(tok.Tokens, sig, opts...).Key(key)
+	var o ScrubOptions
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	userCommit := o.OnCommit
+	o.OnCommit = func(from, to float64) {
+		if val != nil {
+			*val = to
+		}
+		if userCommit != nil {
+			userCommit(from, to)
+		}
+	}
+	craft.ScrubNumber(tok.Tokens, sig, o).Key(key)
 	return ScrubResult{}
 }

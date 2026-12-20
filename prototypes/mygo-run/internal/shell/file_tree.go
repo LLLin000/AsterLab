@@ -32,8 +32,10 @@ func (s *Shell) navigation() {
 		s.EnsureTabs()
 		tok := theme.GetTokens(c.Theme())
 		var inset float32
-		if s.window != nil {
-			inset = kit.SidebarHeaderHeight()
+		if c != nil {
+			if tb := c.TitleBar().Get(); tb.Left > 0 {
+				inset = max(tb.Bottom, tb.Height)
+			}
 		}
 
 		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(inset, 0, 0, 0), style.Gap(0)).Children(func() {
@@ -138,7 +140,8 @@ func (s *Shell) renderFileTreePane(tok theme.Tokens) {
 	// Clean desktop header toolbar with proportional standard icons
 	ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 		ui.Text("实验库").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted),
-			style.Grow(1), style.MinWidth(0))
+			style.SingleLine(true), style.NoShrink(true))
+		ui.Spacer()
 		components.IconButton(lucide.FilePlus(), "新建实验 (Ctrl+N)", components.ButtonGhost).OnClick(func() {
 			s.triggerVaultNewFile("")
 		})
@@ -234,54 +237,66 @@ func (s *Shell) renderFileTreeScrollBody(tok theme.Tokens) {
 	}
 
 	dragOver := ui.NewSignal(false)
-	scrollArea := ui.ScrollView().Style(
-		style.Width(style.Fill), style.Grow(1), style.MinHeight(0),
-		style.BorderWidth(func() float32 {
-			if dragOver.Get() {
-				return 1
-			}
-			return 0
-		}),
-		style.BorderColor(tok.Accent),
-	)
-	scrollArea.Children(func() {
-		ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)), style.Gap(float32(tok.Spacing4))).Children(func() {
-			if s.VaultTree == nil || len(s.VaultTree.Children) == 0 {
-				ui.Column().Style(
-					style.Width(style.Fill),
-					style.Padding(float32(tok.Spacing12), float32(tok.Spacing8)),
-					style.Align(style.Start),
-					style.Gap(float32(tok.Spacing8)),
-				).Children(func() {
-					ui.Text("暂无实验文件").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-					btn := ui.ButtonBase().Key("tree-empty-new-exp").Label("新建实验").Style(
-						style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
-						style.Radius(float32(tok.ControlRadius)),
-						style.Background(tok.Elevated),
-						style.BorderWidth(1),
-						style.BorderColor(tok.BorderSubtle),
-						style.Hover(style.Background(tok.GhostHover)),
-					)
-					theme.ApplyTactilePress(btn)
-					btn.Children(func() {
-						ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-							ui.Icon(lucide.Plus()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
-							ui.Text("新建实验").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+	scrollWrap := ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
+	var scrollArea ui.Element
+	scrollWrap.Children(func() {
+		scrollArea = ui.ScrollView().Style(
+			style.Width(style.Fill), style.Height(style.Fill),
+			style.BorderWidth(func() float32 {
+				if dragOver.Get() {
+					return 1
+				}
+				return 0
+			}),
+			style.BorderColor(tok.Accent),
+		)
+		scrollArea.Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)), style.Gap(float32(tok.Spacing4))).Children(func() {
+				if s.VaultTree == nil || len(s.VaultTree.Children) == 0 {
+					ui.Column().Style(
+						style.Width(style.Fill),
+						style.Padding(float32(tok.Spacing12), float32(tok.Spacing8)),
+						style.Align(style.Start),
+						style.Gap(float32(tok.Spacing8)),
+					).Children(func() {
+						ui.Text("暂无实验文件").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						btn := ui.ButtonBase().Key("tree-empty-new-exp").Label("新建实验").Style(
+							style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Background(tok.Elevated),
+							style.BorderWidth(1),
+							style.BorderColor(tok.BorderSubtle),
+							style.Hover(style.Background(tok.GhostHover)),
+						)
+						theme.ApplyTactilePress(btn)
+						btn.Children(func() {
+							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+								ui.Icon(lucide.Plus()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
+								ui.Text("新建实验").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+							})
+						})
+						btn.OnClick(func() {
+							s.triggerVaultNewFile("")
+							s.Invalidate()
 						})
 					})
-					btn.OnClick(func() {
-						s.triggerVaultNewFile("")
-						s.Invalidate()
-					})
-				})
-				return
-			}
-			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-				for _, node := range s.VaultTree.Children {
-					s.renderTreeNode(tok, node, 0)
+					return
 				}
+				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+					for _, node := range s.VaultTree.Children {
+						s.renderTreeNode(tok, node, 0)
+					}
+				})
 			})
 		})
+		theme.ApplyScrollEdgeGlass(
+			ui.Box().IgnoreInput(true).Style(
+				style.Position(style.Absolute),
+				style.Top(0), style.Left(0), style.Right(0),
+				style.Height(float32(tok.Spacing16)),
+			),
+			tok, theme.ScrollEdgeTopSoft,
+		)
 	})
 
 	// Drop onto empty root tree area moves item to Vault root ""
@@ -378,7 +393,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 					return 0
 				}),
 				style.BorderColor(tok.Accent),
-				ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade}),
+				theme.LiquidSurfaceTransition(),
 			).
 			AccessSelected(selected)
 		theme.ApplyTactilePress(row)
@@ -406,18 +421,32 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 						dispName = "图片与附件"
 					}
 				}
-				dispTrunc := kit.MiddleTruncate(dispName, 24)
-				if dispTrunc != dispName {
-					components.Tooltip(row, node.RelPath)
-				}
 				folderWeight := style.Medium
 				if selected {
 					folderWeight = style.Semibold
 				}
-				ui.Text(dispTrunc).Style(
-					style.FontSize(float32(tok.TextData)), style.FontWeight(folderWeight), style.TextColor(tok.Text),
-					style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0),
-				)
+				if !node.IsSystem && s.OnVaultRename != nil {
+					nameSig := s.treeNameSignal(node.RelPath, node.Name)
+					relPath := node.RelPath
+					origName := node.Name
+					components.EditableText(nameSig, func(next string) {
+						next = strings.TrimSpace(next)
+						if next == "" || next == origName {
+							nameSig.Set(origName)
+							return
+						}
+						s.OnVaultRename(relPath, next)
+						s.Invalidate()
+					}).Style(
+						style.FontSize(float32(tok.TextData)), style.FontWeight(folderWeight), style.TextColor(tok.Text),
+						style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0),
+					).TooltipTruncated()
+				} else {
+					ui.Text(dispName).Style(
+						style.FontSize(float32(tok.TextData)), style.FontWeight(folderWeight), style.TextColor(tok.Text),
+						style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0),
+					).TooltipTruncated()
+				}
 			})
 		})
 		row.OnClick(func() {
@@ -592,7 +621,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			style.TextColor(tok.Text),
 			style.Background(targetBg),
 			style.When(!selected, style.Hover(style.Background(tok.GhostHover))),
-			ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade}),
+			theme.LiquidSurfaceTransition(),
 		).
 		AccessSelected(selected)
 	theme.ApplyTactilePress(row)
@@ -606,14 +635,28 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 				icoCol = tok.Text
 			}
 			ui.Icon(icon).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(icoCol))
-			dispFile := kit.MiddleTruncate(node.Name, 24)
-			if dispFile != node.Name {
-				components.Tooltip(row, node.Name)
+			if !isAsset && s.OnVaultRename != nil {
+				nameSig := s.treeNameSignal(node.RelPath, node.Name)
+				relPath := node.RelPath
+				origName := node.Name
+				components.EditableText(nameSig, func(next string) {
+					next = strings.TrimSpace(next)
+					if next == "" || next == origName {
+						nameSig.Set(origName)
+						return
+					}
+					s.OnVaultRename(relPath, next)
+					s.Invalidate()
+				}).Style(
+					style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text),
+					style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0),
+				).TooltipTruncated()
+			} else {
+				ui.Text(node.Name).Style(
+					style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text),
+					style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0),
+				).TooltipTruncated()
 			}
-			ui.Text(dispFile).Style(
-				style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text),
-				style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0),
-			)
 			if shortDate != "" {
 				ui.Text(shortDate).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true))
 			}
@@ -796,6 +839,14 @@ func (s *Shell) SelectAndExpandFolder(relPath string) {
 	if !s.LeftExpanded() {
 		s.SetLeftExpanded(true)
 	}
+}
+
+func (s *Shell) treeNameSignal(relPath, currentName string) *ui.Signal[string] {
+	sig := s.signalPool().String("tree-edit-name:"+relPath, nil)
+	if sig.Peek() != currentName {
+		sig.Set(currentName)
+	}
+	return sig
 }
 
 func (s *Shell) renderInlineTreeRename(tok theme.Tokens, relPath, origName string) {

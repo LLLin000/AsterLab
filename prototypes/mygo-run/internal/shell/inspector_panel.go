@@ -3,6 +3,7 @@ package shell
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -94,7 +95,161 @@ func (s *Shell) OpenInspector(target *InspectorTarget, callbacks ...InspectorCal
 	s.SetInspectorState(st)
 	s.RightOpen = true
 	s.RightTab = RightTabInspector
+	s.autoCollapseOppositeForNarrowDesktop(true)
 	s.Invalidate()
+}
+
+var inspectorHumanLabels = map[string]string{
+	"sample_linkage": "跨容器样本关联",
+	"topology":       "容器形态",
+	"format":         "规格孔数",
+	"rows":           "行数",
+	"columns":        "列数",
+	"assay":          "检测项目",
+	"timepoint":      "时间点",
+	"title":          "标题",
+	"groups":         "孔位分组",
+	"samples":        "独立样本",
+	"roles":          "孔位角色",
+	"replicates":     "技术复孔",
+	"factors":        "实验因子",
+}
+
+func inspectorPropLabel(name, schemaLabel string) string {
+	normName := strings.ToLower(strings.TrimSpace(name))
+	lbl := strings.TrimSpace(schemaLabel)
+	if lbl != "" && !strings.EqualFold(lbl, normName) {
+		if mapped, ok := inspectorHumanLabels[strings.ToLower(lbl)]; ok {
+			return mapped
+		}
+		return lbl
+	}
+	if mapped, ok := inspectorHumanLabels[normName]; ok {
+		return mapped
+	}
+	if lbl != "" {
+		return lbl
+	}
+	return name
+}
+
+func inspectorPropSubtitleAndTip(ps ir.PropSpec) (sub, tip string) {
+	desc := strings.TrimSpace(ps.Description)
+	if ps.Unit != "" {
+		return "单位：" + ps.Unit, desc
+	}
+	if desc == "" {
+		return "", ""
+	}
+	// Keep inline subtitle clean & un-truncated; verbose option lists move to tooltip.
+	if len([]rune(desc)) <= 14 && !strings.Contains(desc, "/") {
+		return desc, ""
+	}
+	return "", desc
+}
+
+func renderInspectorField(
+	tok theme.Tokens,
+	inspSize ui.Reader[ui.Size],
+	key, label, sub, tip string,
+	mut craft.MutabilityKind,
+	control func(stacked bool),
+) {
+	isNarrow := func() bool {
+		if inspSize == nil {
+			return false
+		}
+		w := inspSize.Get().Width
+		return w > 0 && w < 320
+	}
+	ui.DynamicOn(isNarrow, func(stacked bool) {
+		if !stacked {
+			var ctrlFn func()
+			if control != nil {
+				ctrlFn = func() { control(false) }
+			}
+			row := craft.InspectorFieldRow(tok.Tokens, key, label, sub, mut, ctrlFn)
+			if tip != "" {
+				components.Tooltip(row, tip)
+			}
+			return
+		}
+		locked := mut.IsLocked()
+		labelColor := tok.Text
+		if locked {
+			labelColor = tok.TextMuted
+		}
+		col := ui.Column().
+			Key(key + "-stack").
+			Label(label).
+			Style(
+				style.Width(style.Fill),
+				style.MinWidth(0),
+				style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+				style.Gap(float32(tok.Spacing4)),
+				style.BorderWidth(0, 0, 1, 0),
+				style.BorderColor(tok.HairlineDivider),
+				style.When(!locked, style.Hover(style.Background(tok.GhostHover))),
+			)
+		if tip != "" {
+			components.Tooltip(col, tip)
+		}
+		col.Children(func() {
+			ui.Row().Style(
+				style.Width(style.Fill),
+				style.MinWidth(0),
+				style.Align(style.Center),
+				style.Gap(float32(tok.Spacing8)),
+			).Children(func() {
+				ui.Text(label).Style(
+					style.Grow(1),
+					style.MinWidth(0),
+					style.FontSize(float32(tok.TextData)),
+					style.FontWeight(style.Medium),
+					style.TextColor(labelColor),
+					style.SingleLine(true),
+					style.Ellipsis("…"),
+				).TooltipTruncated()
+				if sub != "" {
+					ui.Text(sub).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.TextColor(tok.TextMuted),
+						style.SingleLine(true),
+						style.Ellipsis("…"),
+						style.NoShrink(true),
+					).TooltipTruncated()
+				}
+				if locked {
+					badge := ui.Row().
+						Label("科学参数已保护").
+						Style(
+							style.Align(style.Center),
+							style.MinHeight(float32(tok.IconBoxSize)),
+							style.Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing4)),
+							style.Radius(float32(tok.PillRadius)),
+							style.Background(tok.Elevated),
+							style.Gap(float32(tok.Spacing4)),
+							style.NoShrink(true),
+						)
+					badge.Children(func() {
+						ui.Icon(lucide.Lock()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
+						ui.Text("已保护").Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.FontWeight(style.Medium),
+							style.TextColor(tok.TextMuted),
+							style.SingleLine(true),
+						)
+					})
+					components.Tooltip(badge, "受科学规则保护，当前不可直接修改")
+				}
+			})
+			if control != nil {
+				ui.Box().Style(style.Width(style.Fill), style.MinWidth(0)).Children(func() {
+					control(true)
+				})
+			}
+		})
+	})
 }
 
 func (s *Shell) vaultHandleForComponents() *vault.Vault {
@@ -163,7 +318,19 @@ func formatInspectorVal(v any) string {
 		return "已关闭"
 	case float64:
 		return fmt.Sprintf("%g", x)
+	case map[string]any:
+		if len(x) == 0 {
+			return "未配置"
+		}
+		return fmt.Sprintf("已配置 %d 项", len(x))
 	default:
+		rv := reflect.ValueOf(v)
+		if rv.Kind() == reflect.Map {
+			if rv.IsNil() || rv.Len() == 0 {
+				return "未配置"
+			}
+			return fmt.Sprintf("已配置 %d 项", rv.Len())
+		}
 		return fmt.Sprintf("%v", x)
 	}
 }
@@ -375,148 +542,157 @@ func (s *Shell) renderDrawerInspector(tok theme.Tokens) {
 		title = target.DefID
 	}
 
-	// Header summary (calm 90/10 Porcelain/Obsidian hierarchy)
-	ui.Row().Key("rd-inspector-head").Style(
+	inspRoot := ui.Column().Key("rd-inspector-root").Style(
 		style.Width(style.Fill),
-		style.Align(style.Center),
-		style.Gap(float32(tok.Spacing8)),
-	).Children(func() {
-		kit.IconBox(tok, lucide.Layers(), tok.Text)
-		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
-			ui.Text(title).Style(
-				style.FontSize(float32(tok.TextBody)),
-				style.FontWeight(style.Semibold),
-				style.TextColor(tok.Text),
-				style.SingleLine(true),
-				style.Ellipsis("…"),
-			)
-			meta := fmt.Sprintf("%s · %s · v%d", target.DefID, string(tier), max(1, target.DefVersion))
-			ui.Text(meta).Style(
-				style.FontSize(float32(tok.TextMeta)),
-				style.TextColor(tok.TextMuted),
-				style.FontFeatures("tnum"),
-				style.SingleLine(true),
-			)
-		})
-	})
-
-	// Snapshot-by-default Version Upgrade Banner (only when stored custom def is strictly newer)
-	if latestDef != nil && latestDef.Origin == ir.OriginCustom && target.DefVersion > 0 && target.DefVersion < latestDef.Version {
-		banner := ui.Row().Key("rd-inspector-upgrade-banner").Style(
+		style.MinWidth(0),
+		style.Gap(float32(tok.Spacing12)),
+	)
+	inspSize := inspRoot.Size()
+	inspRoot.Children(func() {
+		// Header summary (calm 90/10 Porcelain/Obsidian hierarchy)
+		ui.Row().Key("rd-inspector-head").Style(
 			style.Width(style.Fill),
-			style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
-			style.Radius(float32(tok.ControlRadius)),
-			style.Background(tok.InfoBg),
-			style.Align(style.Center),
-			style.Gap(float32(tok.Spacing8)),
-		)
-		banner.Children(func() {
-			kit.IconBox(tok, lucide.CircleArrowUp(), tok.InfoText)
-			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-				ui.Text(fmt.Sprintf("新版 v%d · 当前 v%d", latestDef.Version, target.DefVersion)).Style(
-					style.FontSize(float32(tok.TextMeta)),
-					style.FontWeight(style.Medium),
-					style.TextColor(tok.InfoText),
-					style.FontFeatures("tnum"),
-				)
-			})
-			components.Button("升级到新版", components.ButtonSecondary).Key("rd-inspector-upgrade-btn").OnClick(func() {
-				if st.Callbacks.OnUpgradeVersion != nil {
-					st.Callbacks.OnUpgradeVersion(target.NodeID, latestDef.Version)
-				}
-				target.DefVersion = latestDef.Version
-				st.propSynced = nil
-				s.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: fmt.Sprintf("已升级至 v%d", latestDef.Version)})
-				s.Invalidate()
-			})
-		})
-	}
-
-	if st.LastError != "" {
-		ui.Row().Key("rd-inspector-err").Style(
-			style.Width(style.Fill),
-			style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
-			style.Radius(float32(tok.ControlRadius)),
-			style.Background(tok.DangerBg),
 			style.Align(style.Center),
 			style.Gap(float32(tok.Spacing8)),
 		).Children(func() {
-			ui.Text(st.LastError).Style(
-				style.FontSize(float32(tok.TextMeta)),
-				style.TextColor(tok.DangerText),
-			)
+			kit.IconBox(tok, lucide.Layers(), tok.Text)
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+				ui.Text(title).Style(
+					style.FontSize(float32(tok.TextBody)),
+					style.FontWeight(style.Semibold),
+					style.TextColor(tok.Text),
+					style.SingleLine(true),
+					style.Ellipsis("…"),
+				).TooltipTruncated()
+				meta := fmt.Sprintf("%s · %s · v%d", target.DefID, string(tier), max(1, target.DefVersion))
+				ui.Text(meta).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.TextMuted),
+					style.FontFeatures("tnum"),
+					style.SingleLine(true),
+					style.Ellipsis("…"),
+				).TooltipTruncated()
+			})
 		})
-	}
 
-	// All 5 user-requested actions via Wave A craft.InspectorActionStrip
-	actions := []craft.InspectorAction{
-		{
-			Key:   "insp-act-params",
-			Label: "编辑参数",
-			Icon:  lucide.SlidersHorizontal(),
-			Tone:  craft.InspectorActionTonal,
-			OnClick: func() {
-				st.Section = "params"
-				st.LastError = ""
-				s.Invalidate()
-			},
-		},
-		{
-			Key:   "insp-act-layout",
-			Label: "编辑布局",
-			Icon:  lucide.LayoutGrid(),
-			Tone:  craft.InspectorActionTonal,
-			OnClick: func() {
-				st.Section = "layout"
-				st.LastError = ""
-				s.Invalidate()
-			},
-		},
-		{
-			Key:   "insp-act-structure",
-			Label: "编辑内部结构",
-			Icon:  lucide.Layers(),
-			Tone:  craft.InspectorActionTonal,
-			OnClick: func() {
-				st.Section = "structure"
-				st.LastError = ""
-				s.Invalidate()
-			},
-		},
-		{
-			Key:     "insp-act-ai",
-			Label:   "让 AI 修改",
-			Icon:    lucide.Sparkles(),
-			Tone:    craft.InspectorActionCobalt,
-			Primary: true,
-			OnClick: func() {
-				prompt := s.inspectorSelectionPrompt(target, activeDef)
-				s.BindNousSelection(prompt, true)
-				if st.Callbacks.OnAskAI != nil {
-					st.Callbacks.OnAskAI(prompt)
-				}
-			},
-		},
-		{
-			Key:   "insp-act-save-custom",
-			Label: "保存为我的组件",
-			Icon:  lucide.BookmarkPlus(),
-			Tone:  craft.InspectorActionGhost,
-			OnClick: func() {
-				s.handleInspectorSaveCustom(st, target, activeDef)
-			},
-		},
-	}
-	craft.InspectorActionStrip(tok.Tokens, actions)
+		// Snapshot-by-default Version Upgrade Banner (only when stored custom def is strictly newer)
+		if latestDef != nil && latestDef.Origin == ir.OriginCustom && target.DefVersion > 0 && target.DefVersion < latestDef.Version {
+			banner := ui.Row().Key("rd-inspector-upgrade-banner").Style(
+				style.Width(style.Fill),
+				style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Background(tok.InfoBg),
+				style.Align(style.Center),
+				style.Gap(float32(tok.Spacing8)),
+			)
+			banner.Children(func() {
+				kit.IconBox(tok, lucide.CircleArrowUp(), tok.InfoText)
+				ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+					ui.Text(fmt.Sprintf("新版 v%d · 当前 v%d", latestDef.Version, target.DefVersion)).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.FontWeight(style.Medium),
+						style.TextColor(tok.InfoText),
+						style.FontFeatures("tnum"),
+					)
+				})
+				components.Button("升级到新版", components.ButtonSecondary).Key("rd-inspector-upgrade-btn").OnClick(func() {
+					if st.Callbacks.OnUpgradeVersion != nil {
+						st.Callbacks.OnUpgradeVersion(target.NodeID, latestDef.Version)
+					}
+					target.DefVersion = latestDef.Version
+					st.propSynced = nil
+					s.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: fmt.Sprintf("已升级至 v%d", latestDef.Version)})
+					s.Invalidate()
+				})
+			})
+		}
 
-	switch st.Section {
-	case "layout":
-		s.renderInspectorLayoutSection(tok, st, target)
-	case "structure":
-		s.renderInspectorStructureSection(tok, st, target, activeDef, isBuiltinL3)
-	default:
-		s.renderInspectorParamsSection(tok, st, target, activeDef)
-	}
+		if st.LastError != "" {
+			ui.Row().Key("rd-inspector-err").Style(
+				style.Width(style.Fill),
+				style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Background(tok.DangerBg),
+				style.Align(style.Center),
+				style.Gap(float32(tok.Spacing8)),
+			).Children(func() {
+				ui.Text(st.LastError).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.DangerText),
+				)
+			})
+		}
+
+		// All 5 user-requested actions via Wave A craft.InspectorActionStrip
+		actions := []craft.InspectorAction{
+			{
+				Key:   "insp-act-params",
+				Label: "编辑参数",
+				Icon:  lucide.SlidersHorizontal(),
+				Tone:  craft.InspectorActionTonal,
+				OnClick: func() {
+					st.Section = "params"
+					st.LastError = ""
+					s.Invalidate()
+				},
+			},
+			{
+				Key:   "insp-act-layout",
+				Label: "编辑布局",
+				Icon:  lucide.LayoutGrid(),
+				Tone:  craft.InspectorActionTonal,
+				OnClick: func() {
+					st.Section = "layout"
+					st.LastError = ""
+					s.Invalidate()
+				},
+			},
+			{
+				Key:   "insp-act-structure",
+				Label: "编辑内部结构",
+				Icon:  lucide.Layers(),
+				Tone:  craft.InspectorActionTonal,
+				OnClick: func() {
+					st.Section = "structure"
+					st.LastError = ""
+					s.Invalidate()
+				},
+			},
+			{
+				Key:     "insp-act-ai",
+				Label:   "让 AI 修改",
+				Icon:    lucide.Sparkles(),
+				Tone:    craft.InspectorActionCobalt,
+				Primary: true,
+				OnClick: func() {
+					prompt := s.inspectorSelectionPrompt(target, activeDef)
+					s.BindNousSelection(prompt, true)
+					if st.Callbacks.OnAskAI != nil {
+						st.Callbacks.OnAskAI(prompt)
+					}
+				},
+			},
+			{
+				Key:   "insp-act-save-custom",
+				Label: "保存为我的组件",
+				Icon:  lucide.BookmarkPlus(),
+				Tone:  craft.InspectorActionGhost,
+				OnClick: func() {
+					s.handleInspectorSaveCustom(st, target, activeDef)
+				},
+			},
+		}
+		craft.InspectorActionStrip(tok.Tokens, actions)
+
+		switch st.Section {
+		case "layout":
+			s.renderInspectorLayoutSection(tok, inspSize, st, target)
+		case "structure":
+			s.renderInspectorStructureSection(tok, inspSize, st, target, activeDef, isBuiltinL3)
+		default:
+			s.renderInspectorParamsSection(tok, inspSize, st, target, activeDef)
+		}
+	})
 }
 
 func (s *Shell) handleInspectorSaveCustom(st *InspectorState, target *InspectorTarget, baseDef *ir.ComponentDef) {
@@ -644,7 +820,7 @@ func (s *Shell) renderEditableBoolControl(st *InspectorState, target *InspectorT
 	})
 }
 
-func (s *Shell) renderEditableNumberControl(tok theme.Tokens, st *InspectorState, target *InspectorTarget, propName, label, unit string, minVal, maxVal *float64, val any) {
+func (s *Shell) renderEditableNumberControl(tok theme.Tokens, st *InspectorState, target *InspectorTarget, propName, label, unit string, minVal, maxVal *float64, val any, stacked bool) {
 	committed := formatInspectorInputVal(val)
 	sig, sigKey := s.inspectorPropSignal(st, target.NodeID, propName, committed)
 	commit := func() {
@@ -674,24 +850,36 @@ func (s *Shell) renderEditableNumberControl(tok theme.Tokens, st *InspectorState
 	if placeholder == "" {
 		placeholder = "数值"
 	}
-	ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+	rowStyle := []style.Attr{style.Align(style.Center), style.Gap(float32(tok.Spacing4))}
+	if stacked {
+		rowStyle = append(rowStyle, style.Width(style.Fill), style.MinWidth(0))
+	}
+	ui.Row().Style(rowStyle...).Children(func() {
 		tb := components.TextBox(sig, components.TextBoxOptions{
 			Placeholder: placeholder,
 			Label:       label,
 		})
 		tb.Keyboard(ui.KeyboardDecimal)
 		tb.OnSubmit(commit)
-		tb.Key("insp-input-" + propName).Style(
-			style.Width(float32(tok.Spacing48)*2),
-			style.FontFeatures("tnum"),
-		)
+		if stacked {
+			tb.Key("insp-input-" + propName).Style(
+				style.Grow(1),
+				style.MinWidth(0),
+				style.FontFeatures("tnum"),
+			)
+		} else {
+			tb.Key("insp-input-" + propName).Style(
+				style.Width(float32(tok.Spacing48)*2),
+				style.FontFeatures("tnum"),
+			)
+		}
 		components.IconButton(lucide.Check(), "应用 "+label, components.ButtonSecondary).
 			Key("insp-apply-" + propName).
 			OnClick(commit)
 	})
 }
 
-func (s *Shell) renderEditableStringControl(tok theme.Tokens, st *InspectorState, target *InspectorTarget, propName, label string, val any) {
+func (s *Shell) renderEditableStringControl(tok theme.Tokens, st *InspectorState, target *InspectorTarget, propName, label string, val any, stacked bool) {
 	committed := formatInspectorInputVal(val)
 	sig, sigKey := s.inspectorPropSignal(st, target.NodeID, propName, committed)
 	commit := func() {
@@ -713,22 +901,33 @@ func (s *Shell) renderEditableStringControl(tok theme.Tokens, st *InspectorState
 		}
 		s.Invalidate()
 	}
-	ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+	rowStyle := []style.Attr{style.Align(style.Center), style.Gap(float32(tok.Spacing4))}
+	if stacked {
+		rowStyle = append(rowStyle, style.Width(style.Fill), style.MinWidth(0))
+	}
+	ui.Row().Style(rowStyle...).Children(func() {
 		tb := components.TextBox(sig, components.TextBoxOptions{
 			Placeholder: label,
 			Label:       label,
 		})
 		tb.OnSubmit(commit)
-		tb.Key("insp-input-" + propName).Style(
-			style.Width(float32(tok.Spacing24)*5),
-		)
+		if stacked {
+			tb.Key("insp-input-" + propName).Style(
+				style.Grow(1),
+				style.MinWidth(0),
+			)
+		} else {
+			tb.Key("insp-input-" + propName).Style(
+				style.Width(float32(tok.Spacing24)*5),
+			)
+		}
 		components.IconButton(lucide.Check(), "应用 "+label, components.ButtonSecondary).
 			Key("insp-apply-" + propName).
 			OnClick(commit)
 	})
 }
 
-func (s *Shell) renderInspectorParamsSection(tok theme.Tokens, st *InspectorState, target *InspectorTarget, def *ir.ComponentDef) {
+func (s *Shell) renderInspectorParamsSection(tok theme.Tokens, inspSize ui.Reader[ui.Size], st *InspectorState, target *InspectorTarget, def *ir.ComponentDef) {
 	lockedSet := map[string]bool{}
 	if def != nil {
 		for _, f := range def.LockedFields {
@@ -749,24 +948,16 @@ func (s *Shell) renderInspectorParamsSection(tok theme.Tokens, st *InspectorStat
 				if !has {
 					val = ps.Default
 				}
-				lbl := ps.Label
-				if lbl == "" {
-					lbl = ps.Name
-				}
-				sub := strings.TrimSpace(ps.Description)
-				if ps.Unit != "" {
-					sub = "单位：" + ps.Unit
-				} else if runes := []rune(sub); len(runes) > 22 {
-					sub = string(runes[:21]) + "…"
-				}
+				lbl := inspectorPropLabel(ps.Name, ps.Label)
+				sub, tip := inspectorPropSubtitleAndTip(ps)
 				mut := mapIRMutability(ps.Mutability, lockedSet[ps.Name])
-				craft.InspectorFieldRow(tok.Tokens, "insp-prop-"+ps.Name, lbl, sub, mut, func() {
+				renderInspectorField(tok, inspSize, "insp-prop-"+ps.Name, lbl, sub, tip, mut, func(stacked bool) {
 					if mut.IsLocked() {
 						ui.Text(formatInspectorVal(val)).Style(
 							style.FontSize(float32(tok.TextData)),
 							style.TextColor(tok.TextMuted),
 							style.FontFeatures("tnum"),
-						)
+						).TooltipTruncated()
 						return
 					}
 					switch ps.Type {
@@ -797,23 +988,26 @@ func (s *Shell) renderInspectorParamsSection(tok theme.Tokens, st *InspectorStat
 								}
 								s.Invalidate()
 							})
-							components.SelectString(sig, ps.Enum, lbl).Key("insp-enum-" + ps.Name)
+							sel := components.SelectString(sig, ps.Enum, lbl).Key("insp-enum-" + ps.Name)
+							if stacked {
+								sel.Style(style.Width(style.Fill))
+							}
 							return
 						}
-						s.renderEditableStringControl(tok, st, target, ps.Name, lbl, val)
+						s.renderEditableStringControl(tok, st, target, ps.Name, lbl, val, stacked)
 					case ir.PropNumber:
-						s.renderEditableNumberControl(tok, st, target, ps.Name, lbl, ps.Unit, ps.Min, ps.Max, val)
+						s.renderEditableNumberControl(tok, st, target, ps.Name, lbl, ps.Unit, ps.Min, ps.Max, val, stacked)
 					case ir.PropString:
-						s.renderEditableStringControl(tok, st, target, ps.Name, lbl, val)
+						s.renderEditableStringControl(tok, st, target, ps.Name, lbl, val, stacked)
 					default:
 						if ptype, ok := classifyEditablePrimitive(val); ok && ps.Type == "" {
 							switch ptype {
 							case ir.PropBool:
 								s.renderEditableBoolControl(st, target, ps.Name, val)
 							case ir.PropNumber:
-								s.renderEditableNumberControl(tok, st, target, ps.Name, lbl, ps.Unit, ps.Min, ps.Max, val)
+								s.renderEditableNumberControl(tok, st, target, ps.Name, lbl, ps.Unit, ps.Min, ps.Max, val, stacked)
 							case ir.PropString:
-								s.renderEditableStringControl(tok, st, target, ps.Name, lbl, val)
+								s.renderEditableStringControl(tok, st, target, ps.Name, lbl, val, stacked)
 							}
 							return
 						}
@@ -821,7 +1015,7 @@ func (s *Shell) renderInspectorParamsSection(tok theme.Tokens, st *InspectorStat
 							style.FontSize(float32(tok.TextData)),
 							style.TextColor(tok.Text),
 							style.FontFeatures("tnum"),
-						)
+						).TooltipTruncated()
 					}
 				})
 			}
@@ -850,30 +1044,31 @@ func (s *Shell) renderInspectorParamsSection(tok theme.Tokens, st *InspectorStat
 			k := k
 			val := target.Props[k]
 			ptype, _ := classifyEditablePrimitive(val)
+			lbl := inspectorPropLabel(k, "")
 			mut := mapIRMutability(ir.MutabilityParamEditable, lockedSet[k])
-			craft.InspectorFieldRow(tok.Tokens, "insp-prop-"+k, k, "", mut, func() {
+			renderInspectorField(tok, inspSize, "insp-prop-"+k, lbl, "", "", mut, func(stacked bool) {
 				if mut.IsLocked() {
 					ui.Text(formatInspectorVal(val)).Style(
 						style.FontSize(float32(tok.TextData)),
 						style.TextColor(tok.TextMuted),
 						style.FontFeatures("tnum"),
-					)
+					).TooltipTruncated()
 					return
 				}
 				switch ptype {
 				case ir.PropBool:
 					s.renderEditableBoolControl(st, target, k, val)
 				case ir.PropNumber:
-					s.renderEditableNumberControl(tok, st, target, k, k, "", nil, nil, val)
+					s.renderEditableNumberControl(tok, st, target, k, lbl, "", nil, nil, val, stacked)
 				case ir.PropString:
-					s.renderEditableStringControl(tok, st, target, k, k, val)
+					s.renderEditableStringControl(tok, st, target, k, lbl, val, stacked)
 				}
 			})
 		}
 	})
 }
 
-func (s *Shell) renderInspectorLayoutSection(tok theme.Tokens, st *InspectorState, target *InspectorTarget) {
+func (s *Shell) renderInspectorLayoutSection(tok theme.Tokens, inspSize ui.Reader[ui.Size], st *InspectorState, target *InspectorTarget) {
 	curDensity := string(ir.NormalizeDensity(target.Density))
 	if curDensity == "" {
 		curDensity = string(ir.DensityBody)
@@ -884,7 +1079,7 @@ func (s *Shell) renderInspectorLayoutSection(tok theme.Tokens, st *InspectorStat
 	}
 
 	craft.InspectorSection(tok.Tokens, "rd-insp-layout", "布局与密度", "表现层", func() {
-		craft.InspectorFieldRow(tok.Tokens, "insp-layout-density", "显示密度", "micro / compact / body / operate", craft.MutabilityPresentationEditable, func() {
+		renderInspectorField(tok, inspSize, "insp-layout-density", "显示密度", "", "micro / compact / body / operate", craft.MutabilityPresentationEditable, func(_ bool) {
 			ui.Row().Style(style.Gap(float32(tok.Spacing4)), style.Wrap(true)).Children(func() {
 				for _, opt := range []struct {
 					val, lbl string
@@ -910,7 +1105,7 @@ func (s *Shell) renderInspectorLayoutSection(tok theme.Tokens, st *InspectorStat
 			})
 		})
 
-		craft.InspectorFieldRow(tok.Tokens, "insp-layout-width", "宽度模式", "自适应或独占整行", craft.MutabilityPresentationEditable, func() {
+		renderInspectorField(tok, inspSize, "insp-layout-width", "宽度模式", "自适应或独占整行", "", craft.MutabilityPresentationEditable, func(_ bool) {
 			ui.Row().Style(style.Gap(float32(tok.Spacing4))).Children(func() {
 				for _, opt := range []struct {
 					val, lbl string
@@ -1009,7 +1204,7 @@ func allowedSlotCandidates(spec ir.SlotSpec, excludeDefID string) []slotChildCan
 	return out
 }
 
-func (s *Shell) renderInspectorStructureSection(tok theme.Tokens, st *InspectorState, target *InspectorTarget, def *ir.ComponentDef, isBuiltinL3 bool) {
+func (s *Shell) renderInspectorStructureSection(tok theme.Tokens, inspSize ui.Reader[ui.Size], st *InspectorState, target *InspectorTarget, def *ir.ComponentDef, isBuiltinL3 bool) {
 	if isBuiltinL3 {
 		craft.InspectorSection(tok.Tokens, "rd-insp-structure-locked", "内部结构", "L3 内置模块", func() {
 			craft.InspectorFieldRow(
@@ -1134,7 +1329,7 @@ func (s *Shell) renderInspectorStructureSection(tok theme.Tokens, st *InspectorS
 			}
 			canAdd := spec.MaxChildren <= 0 || len(children) < spec.MaxChildren
 
-			craft.InspectorFieldRow(tok.Tokens, "insp-slot-"+name, slotLabel, sub, craft.MutabilityStructureEditable, func() {
+			renderInspectorField(tok, inspSize, "insp-slot-"+name, slotLabel, sub, "", craft.MutabilityStructureEditable, func(_ bool) {
 				if canAdd {
 					addTone := components.ButtonSecondary
 					if st.openAddSlot == name {

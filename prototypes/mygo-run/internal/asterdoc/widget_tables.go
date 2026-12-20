@@ -43,8 +43,8 @@ func (v *View) renderGroupTable(data map[string]any) {
 		return
 	}
 	moduleCardFrame(v, lucide.Table2(), title, fmt.Sprintf("%d 组", len(rows)), nil, func() {
-		vw := c.Size().Peek().Width
-		compactCards := v.MobileCompact || (vw > 0 && vw < 520)
+		cw := v.effectiveContainerWidth()
+		compactCards := v.MobileCompact || (cw > 0 && cw < 560)
 		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 			if len(rows) == 0 {
 				ui.Text("暂无实验分组，请在下方添加组别（支持不填独立 n 或仅填写技术复孔）。").
@@ -362,7 +362,6 @@ func (v *View) renderUnifiedGroupTable(
 	tok theme.Tokens, dark bool, moduleID, title string,
 	rows []map[string]any, factorCols []string, idxMap map[string]int, editable bool,
 ) {
-	c := ui.Current()
 	modDensity := ""
 	if mod := findModuleByID(v.Doc, moduleID); mod != nil {
 		modDensity = ReadModuleDensityDirective(mod.Body)
@@ -418,10 +417,8 @@ func (v *View) renderUnifiedGroupTable(
 		return
 	}
 	renderUnifiedModuleShell(v, lucide.Table2(), moduleID, title, fmt.Sprintf("%d 组", len(rows)), editable, nil, func() {
-		compact := v.MobileCompact || v.inPairedRow
-		if vw := c.Size().Peek().Width; vw > 0 && vw < 520 {
-			compact = true
-		}
+		cw := v.effectiveContainerWidth()
+		compact := v.MobileCompact || (cw > 0 && cw < 560) || (v.inPairedRow && (cw <= 0 || cw < 380))
 		hasFactors := len(factorCols) > 0
 		hasTechRep := groupTableHasTechRepeats(rows)
 		techRepToggle := v.ensureWidgetBool("gt_show_rep:" + moduleID)
@@ -454,7 +451,7 @@ func (v *View) renderUnifiedGroupTable(
 						}
 					})
 			} else {
-				ui.Text(gname).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+				ui.Text(gname).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
 			}
 		}
 
@@ -527,7 +524,7 @@ func (v *View) renderUnifiedGroupTable(
 						}
 					})
 			} else {
-				ui.Text(firstNonEmpty(cond, "—")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+				ui.Text(firstNonEmpty(cond, "—")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
 			}
 		}
 
@@ -574,20 +571,25 @@ func (v *View) renderUnifiedGroupTable(
 			}
 		}
 
-		renderDeleteBtn := func(idx int, gid string, rowHover *ui.Signal[bool]) {
+		renderDeleteBtn := func(idx int, gid string) {
 			if !editable {
 				return
 			}
-			delWrap := ui.Box().Key(fmt.Sprintf("gt-del:%s:%d:%s", moduleID, idx, gid)).Style(
+			delAttrs := []style.Attr{
 				style.Width(float32(tok.Spacing24)),
 				style.NoShrink(true),
-				ui.LiveOpacity(ui.AnimateTo(func() float32 {
-					if rowHover.Get() || v.MobileCompact {
-						return 1
-					}
-					return 0
-				}, theme.MotionMicroFade)),
-			)
+				ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Opacity: true}),
+			}
+			if v.MobileCompact {
+				delAttrs = append(delAttrs, style.Opacity(1))
+			} else {
+				delAttrs = append(delAttrs,
+					style.Opacity(0),
+					style.GroupHover(style.Opacity(1)),
+					style.GroupFocusWithin(style.Opacity(1)),
+				)
+			}
+			delWrap := ui.Box().Key(fmt.Sprintf("gt-del:%s:%d:%s", moduleID, idx, gid)).Style(delAttrs...)
 			delWrap.Children(func() {
 				delIcon := lucide.X()
 				if v.MobileCompact {
@@ -640,7 +642,7 @@ func (v *View) renderUnifiedGroupTable(
 						ui.Text("组别").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.Grow(2), style.MinWidth(float32(tok.Spacing48)*1.8))
 						for _, f := range factorCols {
 							ui.Row().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
-								ui.Text(f).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+								ui.Text(f).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
 							})
 						}
 						ui.Box().Style(style.Width(float32(tok.Spacing48)), style.NoShrink(true)).Children(func() {
@@ -685,7 +687,7 @@ func (v *View) renderUnifiedGroupTable(
 						if touchMode {
 							rowAttrs = append(rowAttrs, style.MinHeight(float32(tok.Spacing32)+float32(tok.Spacing8)))
 						}
-						row := ui.Row().Key(fmt.Sprintf("ugt-mrow:%s:%d:%s", moduleID, idx, gid)).Style(rowAttrs...).OnHover(rowHover.Set)
+						row := ui.Row().Key(fmt.Sprintf("ugt-mrow:%s:%d:%s", moduleID, idx, gid)).Style(rowAttrs...).Group().OnHover(rowHover.Set)
 						row.Children(func() {
 							dotColor := plateui.GroupColorIndexed(gid, idxMap, dark)
 							ui.Box().
@@ -758,12 +760,12 @@ func (v *View) renderUnifiedGroupTable(
 							if showTechRepCol {
 								renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing48)*1.05, rowHover)
 							}
-							renderDeleteBtn(idx, gid, rowHover)
+							renderDeleteBtn(idx, gid)
 						})
 					}
 					})
 				} else if len(coreIndices) > 0 {
-					// Compact or >5 factors: clean 2-line factor chip rows
+					// Compact or >5 factors: clean multi-row cards (full-width name row 1, wrapping role+n row 2, chips row 3)
 					for _, idx := range coreIndices {
 						idx := idx
 						rm := rows[idx]
@@ -774,7 +776,7 @@ func (v *View) renderUnifiedGroupTable(
 							style.Width(style.Fill),
 							style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)),
 							style.Radius(float32(tok.ControlRadius)),
-							style.Align(style.Center),
+							style.Align(style.Start),
 							style.Gap(float32(tok.Spacing8)),
 							style.Hover(style.Background(tok.SelectedRow)),
 							ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
@@ -782,16 +784,18 @@ func (v *View) renderUnifiedGroupTable(
 						if touchMode {
 							rowAttrs = append(rowAttrs, style.MinHeight(float32(tok.Spacing32)+float32(tok.Spacing8)))
 						}
-						row := ui.Row().Key(fmt.Sprintf("ugt-crow:%s:%d:%s", moduleID, idx, gid)).Style(rowAttrs...).OnHover(rowHover.Set)
+						row := ui.Row().Key(fmt.Sprintf("ugt-crow:%s:%d:%s", moduleID, idx, gid)).Style(rowAttrs...).Group().OnHover(rowHover.Set)
 						row.Children(func() {
 							dotColor := plateui.GroupColorIndexed(gid, idxMap, dark)
 							ui.Box().
-								Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.NoShrink(true), style.Background(dotColor))
-							ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-									ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-										renderNameField(idx, gid, gname)
-									})
+								Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Margin(float32(tok.Spacing8), 0, 0, 0), style.Radius(float32(tok.ControlRadius)), style.NoShrink(true), style.Background(dotColor))
+							ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+								// Row 1: full-width group name (never crushed beside role/n)
+								ui.Box().Style(style.Width(style.Fill)).Children(func() {
+									renderNameField(idx, gid, gname)
+								})
+								// Row 2: wrapping role + n / replicates
+								ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 									if role == "control" || role == "vehicle" {
 										ui.Text(groupRoleLabel(role)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true), style.SingleLine(true))
 									}
@@ -823,7 +827,7 @@ func (v *View) renderUnifiedGroupTable(
 										ui.Text(nBadge).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true))
 									}
 								})
-								// Active factor chips
+								// Row 3: active factor chips or condition fallback
 								var activeChips []string
 								for _, f := range factorCols {
 									var raw any
@@ -841,7 +845,7 @@ func (v *View) renderUnifiedGroupTable(
 								ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing4))).Children(func() {
 									if len(activeChips) == 0 {
 										fallback := firstNonEmpty(cond, "基准 / 无添加")
-										ui.Text(fallback).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+										ui.Text(fallback).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
 									} else {
 										for _, chip := range activeChips {
 											ui.Row().Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Elevated), style.BorderWidth(0)).Children(func() {
@@ -852,7 +856,7 @@ func (v *View) renderUnifiedGroupTable(
 								})
 							})
 							_ = repStr
-							renderDeleteBtn(idx, gid, rowHover)
+							renderDeleteBtn(idx, gid)
 						})
 					}
 				}
@@ -883,17 +887,19 @@ func (v *View) renderUnifiedGroupTable(
 						if touchMode {
 							rowAttrs = append(rowAttrs, style.MinHeight(float32(tok.Spacing32)+float32(tok.Spacing8)))
 						}
-						row := ui.Row().Key(fmt.Sprintf("ugt-qrow:%s:%d:%s", moduleID, idx, gid)).Style(rowAttrs...).OnHover(rowHover.Set)
+						row := ui.Row().Key(fmt.Sprintf("ugt-qrow:%s:%d:%s", moduleID, idx, gid)).Style(rowAttrs...).Group().OnHover(rowHover.Set)
 						row.Children(func() {
 							dotColor := plateui.GroupColorIndexed(gid, idxMap, dark)
 							ui.Box().
 								Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.NoShrink(true), style.Background(dotColor))
 							if compact {
-								ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-									ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-										ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-											renderNameField(idx, gid, gname)
-										})
+								ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+									// Row 1: full-width group name
+									ui.Box().Style(style.Width(style.Fill)).Children(func() {
+										renderNameField(idx, gid, gname)
+									})
+									// Row 2: wrapping role + n
+									ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 										ui.Box().Style(style.NoShrink(true)).Children(func() {
 											renderRoleField(idx, gid, role)
 										})
@@ -905,7 +911,8 @@ func (v *View) renderUnifiedGroupTable(
 												Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true))
 										}
 									})
-									if cond != "" {
+									// Row 3: full-width condition
+									if cond != "" || editable {
 										ui.Box().Style(style.Width(style.Fill)).Children(func() {
 											renderCondField(idx, gid, cond, rowHover)
 										})
@@ -929,7 +936,7 @@ func (v *View) renderUnifiedGroupTable(
 									ui.Box().Style(style.Width(float32(tok.Spacing48)), style.NoShrink(true))
 								}
 							}
-							renderDeleteBtn(idx, gid, rowHover)
+							renderDeleteBtn(idx, gid)
 						})
 					}
 				}
@@ -992,26 +999,22 @@ func (v *View) renderUnifiedGroupTable(
 					if touchMode {
 						rowAttrs = append(rowAttrs, style.MinHeight(float32(tok.Spacing32)+float32(tok.Spacing8)))
 					}
-					row := ui.Row().Key(fmt.Sprintf("ugt-row:%s:%d:%s", moduleID, idx, gid)).Style(rowAttrs...).OnHover(rowHover.Set)
+					row := ui.Row().Key(fmt.Sprintf("ugt-row:%s:%d:%s", moduleID, idx, gid)).Style(rowAttrs...).Group().OnHover(rowHover.Set)
 					row.Children(func() {
 						dotColor := plateui.GroupColorIndexed(gid, idxMap, dark)
 						ui.Box().
 							Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.NoShrink(true), style.Background(dotColor))
 						if compact {
-							ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-									ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-										renderNameField(idx, gid, gname)
-									})
+							ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+								// Row 1: full-width group name (never crushed beside role dropdown)
+								ui.Box().Style(style.Width(style.Fill)).Children(func() {
+									renderNameField(idx, gid, gname)
+								})
+								// Row 2: wrapping role selector + n + 复孔 + optional replicate dots
+								ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 									ui.Box().Style(style.NoShrink(true)).Children(func() {
 										renderRoleField(idx, gid, role)
 									})
-								})
-								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-									if indN > 0 && techR > 0 {
-										vizui.RenderPairedReplicateDots(tok.Tokens, int(indN), int(techR), dotColor)
-									}
-									ui.Spacer()
 									nBadge := "—"
 									if strings.EqualFold(role, "blank") {
 										nBadge = fmt.Sprintf("%d 个空白孔", v.blankWellCountForGroup(gid, role, indN, techR))
@@ -1055,8 +1058,12 @@ func (v *View) renderUnifiedGroupTable(
 									} else {
 										ui.Text(nBadge).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true))
 									}
+									if indN > 0 && techR > 0 {
+										vizui.RenderPairedReplicateDots(tok.Tokens, int(indN), int(techR), dotColor)
+									}
 								})
-								if cond != "" || (editable && v.MobileCompact) {
+								// Row 3: full-width treatment condition
+								if cond != "" || editable {
 									ui.Box().Style(style.Width(style.Fill)).Children(func() {
 										renderCondField(idx, gid, cond, rowHover)
 									})
@@ -1106,7 +1113,7 @@ func (v *View) renderUnifiedGroupTable(
 								})
 							}
 						}
-						renderDeleteBtn(idx, gid, rowHover)
+						renderDeleteBtn(idx, gid)
 					})
 				}
 				})
@@ -1440,16 +1447,15 @@ func (v *View) renderParamTable(data map[string]any) {
 func (v *View) renderUnifiedParamTable(tok theme.Tokens, moduleID, title string, rows []map[string]any, editableDesign bool) {
 	// Compact Instrument Spec Grid: muted labels on top, tight bold value+unit below,
 	// with click-to-edit inline tiles and full-width rows for long optical/instrument specs.
-	c := ui.Current()
 	renderUnifiedModuleShell(v, lucide.SlidersHorizontal(), moduleID, title, fmt.Sprintf("%d 项", len(rows)), editableDesign, nil, func() {
 		editingKeyPtr := v.ensureWidgetDraft("pt_editing:"+moduleID, "")
 		touchMode := v.MobileCompact || isMobileAsterdocViewport(v)
-		vw := c.Size().Peek().Width
+		cw := v.effectiveContainerWidth()
 		colsPerRow := 3
-		if v.inPairedRow || touchMode || (vw > 0 && vw < 640) {
+		if v.inPairedRow || touchMode || (cw > 0 && cw < 640) {
 			colsPerRow = 2
 		}
-		if vw > 0 && vw < 340 {
+		if cw > 0 && cw < 340 {
 			colsPerRow = 1
 		}
 
@@ -1510,7 +1516,7 @@ func (v *View) renderUnifiedParamTable(tok theme.Tokens, moduleID, title string,
 			tile.Children(func() {
 				// Top row: muted label + optional pantry + hover/active actions
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+					ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0)).TooltipTruncated()
 					if locText != "" {
 						ui.ButtonBase().Style(style.Padding(0, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.NoShrink(true)).
 							Children(func() {

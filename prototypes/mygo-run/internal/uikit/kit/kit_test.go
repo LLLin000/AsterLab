@@ -113,8 +113,8 @@ func TestIconBoxOpticalBounds(t *testing.T) {
 	}, 200, 100)
 	tt.Frame()
 	r, ok := tt.Find("icon-slot-sample")
-	if !ok || r.W != 24 || r.H != 24 {
-		t.Fatalf("expected 24x24 optical IconBox, got ok=%v rect=%+v", ok, r)
+	if !ok || r.W != 20 || r.H != 20 {
+		t.Fatalf("expected 20x20 optical IconBox, got ok=%v rect=%+v", ok, r)
 	}
 }
 

@@ -369,16 +369,16 @@ func (s *Shell) renderVaultLauncherDialog() {
 												Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 										})
 
-										ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-											ui.Column().Style(style.Width(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
+										ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+											ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 												ui.Text("实验库名称").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-												components.TextBox(nameSig).Placeholder("AsterLab").Key("vl-name")
+												components.TextBox(nameSig).Placeholder("AsterLab").Key("vl-name").Style(style.Width(style.Fill))
 											})
-											ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+											ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 												ui.Text("存放位置").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 												ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
 													ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-														components.TextBox(parentSig).Placeholder(`例如 D:\ 或文档目录`).Key("vl-parent")
+														components.TextBox(parentSig).Placeholder(`例如 D:\ 或文档目录`).Key("vl-parent").Style(style.Width(style.Fill))
 													})
 													if s.OnPickVaultPath != nil {
 														components.Button("浏览…", components.ButtonSecondary).Key("vl-browse").Style(style.NoShrink(true)).OnClick(func() {

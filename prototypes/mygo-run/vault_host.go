@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -1562,14 +1561,11 @@ func (a *app) revealPathInOS(relPath string) {
 		return
 	}
 	abs := a.vault.AbsPath(relPath)
-	switch runtime.GOOS {
-	case "windows":
-		_ = exec.Command("explorer", "/select,", filepath.FromSlash(abs)).Start()
-	case "darwin":
-		_ = exec.Command("open", "-R", abs).Start()
-	default:
-		_ = exec.Command("xdg-open", filepath.Dir(abs)).Start()
+	if info, err := os.Stat(abs); err == nil && info.IsDir() {
+		_ = mygo.Shell.OpenPath(abs)
+		return
 	}
+	mygo.Shell.ShowItemInFolder(abs)
 }
 
 func probeDirWritable(dir string) error {

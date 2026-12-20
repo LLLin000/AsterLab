@@ -9,6 +9,7 @@ import (
 
 	"github.com/LLLin000/AsterUI/motion"
 	"github.com/LLLin000/AsterUI/tokens"
+	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -164,6 +165,51 @@ func ApplyPanelGlass(el ui.Element, tok Tokens, clarity float32) ui.Element {
 // ApplyAccentGlass gives primary CTA buttons a clean tinted finish.
 func ApplyAccentGlass(el ui.Element, tok Tokens, interactive bool) ui.Element {
 	return tokens.ApplyAccentGlass(el, tok.Tokens, interactive)
+}
+
+// ScrollEdgeKind selects the position and frost mode of ApplyScrollEdgeGlass.
+type ScrollEdgeKind = tokens.ScrollEdgeKind
+
+const (
+	ScrollEdgeTopSoft    = tokens.ScrollEdgeTopSoft
+	ScrollEdgeBottomSoft = tokens.ScrollEdgeBottomSoft
+	ScrollEdgeTopHard    = tokens.ScrollEdgeTopHard
+	ScrollEdgeBottomHard = tokens.ScrollEdgeBottomHard
+)
+
+// NewLiquidGroup creates an optically merging Liquid Glass group container.
+func NewLiquidGroup(tok Tokens, radius ...float32) *glass.GroupElement {
+	return tokens.NewLiquidGroup(tok.Tokens, radius...)
+}
+
+// ApplyLiquidGroup equips a container with a unified Liquid Glass group surface.
+func ApplyLiquidGroup(el ui.Element, tok Tokens) ui.Element {
+	return tokens.ApplyLiquidGroup(el, tok.Tokens)
+}
+
+// ApplyScrollEdgeGlass equips an absolute overlay strip with progressive scroll-edge glass.
+func ApplyScrollEdgeGlass(el ui.Element, tok Tokens, edge ...ScrollEdgeKind) ui.Element {
+	return tokens.ApplyScrollEdgeGlass(el, tok.Tokens, edge...)
+}
+
+// ApplyLiquidCard equips an interactive card with specular rim and Oklab spring hover/press.
+func ApplyLiquidCard(el ui.Element, tok Tokens) ui.Element {
+	return tokens.ApplyLiquidCard(el, tok.Tokens)
+}
+
+// LiquidSurfaceTransition drives fluid Oklab spring interpolation for Liquid Glass interactive surfaces.
+func LiquidSurfaceTransition() s.Attr {
+	return motion.LiquidSurfaceTransition()
+}
+
+// LiquidCapsuleTransition drives Liquid Glass shared-element capsule morphing.
+func LiquidCapsuleTransition(matchKey string) s.Attr {
+	return motion.LiquidCapsuleTransition(matchKey)
+}
+
+// LiquidPanelTransition drives spring enter/exit transitions for expandable Liquid Glass panels.
+func LiquidPanelTransition() s.Attr {
+	return motion.LiquidPanelTransition()
 }
 
 // GetTokens returns the painter tokens matching the frame's appearance.

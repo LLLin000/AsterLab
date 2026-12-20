@@ -50,6 +50,8 @@ import (
 	"time"
 
 	mygo "github.com/egoist/mygo"
+	_ "github.com/egoist/mygo/locales/zh-Hans"
+	"github.com/egoist/mygo/netproxy"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -287,6 +289,7 @@ type app struct {
 	mobileMemWarnOff func()
 
 	syncHTTPClient      *http.Client
+	syncNetOff          func()
 	syncPolicyOverride  *syncengine.DownloadPolicy
 	syncSecretsMu       sync.Mutex
 	syncSecretsFallback map[string]string
@@ -4884,13 +4887,16 @@ func main() {
 	exePath, _ := os.Executable()
 	exeDir := filepath.Dir(exePath)
 	rollbackNotice := updater.EvaluateStartupWatchdog(workspaceDataDir(), updater.Version, exeDir)
+	var logDir string
 	if dir := workspaceDataDir(); dir != "" {
-		logDir := filepath.Join(dir, "logs")
+		logDir = filepath.Join(dir, "logs")
 		_ = diag.Init(logDir)
-		_ = diag.EnableFatalCrashCapture(logDir)
 		defer diag.Close()
 	}
 	defer diag.RecoverAndLog("main")
+	if !testing.Testing() {
+		mygo.App.SetLanguages("zh-Hans")
+	}
 
 	// A startup-URL deep link (mygo-run.exe asterlab://run/…/well/…) takes
 	// precedence over the ASTERLAB_RUN_LINK automation hook. UX-IA-3.
@@ -4923,15 +4929,17 @@ func main() {
 	timeBudgetSvc, timeBudgetErr := runs.NewTimeBudgetService()
 
 	a := &app{
-		page:          &page,
-		step:          &step,
-		runSvc:        runSvc,
-		designSvc:     designSvc,
-		timeBudgetSvc: timeBudgetSvc,
-		timeBudgetErr: timeBudgetErr,
-		snap:          runs.RunSnapshot{Title: "加载中", Status: "loading"},
-		assetRoots:    map[string]string{}, runViewKinds: map[string]runworkspace.ViewKind{},
-		runLinkArg: runLink,
+		page:           &page,
+		step:           &step,
+		runSvc:         runSvc,
+		designSvc:      designSvc,
+		timeBudgetSvc:  timeBudgetSvc,
+		timeBudgetErr:  timeBudgetErr,
+		snap:           runs.RunSnapshot{Title: "加载中", Status: "loading"},
+		assetRoots:     map[string]string{},
+		runViewKinds:   map[string]runworkspace.ViewKind{},
+		runLinkArg:     runLink,
+		syncHTTPClient: &http.Client{Transport: netproxy.Transport()},
 	}
 	a.installCrashGuard()
 	defer func() {
@@ -5788,8 +5796,56 @@ func main() {
 			}
 		})
 	})
+	if !testing.Testing() {
+		_ = mygo.App.RegisterURLScheme("asterlab")
+		mygo.App.SetOpenFileExtensions(".asterml")
+	}
+	mygo.App.OnOpenURL(func(rawURL string) {
+		rawURL = strings.TrimSpace(rawURL)
+		if rawURL == "" {
+			return
+		}
+		mygo.RunOnMain(func() {
+			if !a.windowReady {
+				a.runLinkArg = rawURL
+				return
+			}
+			a.openRunWellLink(rawURL)
+			if a.shell != nil {
+				a.shell.Invalidate()
+			}
+			if w := mygo.FocusedWindow(); w != nil {
+				w.Focus()
+			}
+		})
+	})
+	mygo.App.OnOpenFile(func(filePath string) {
+		filePath = strings.TrimSpace(filePath)
+		if filePath == "" || !strings.EqualFold(filepath.Ext(filePath), ".asterml") {
+			return
+		}
+		mygo.RunOnMain(func() {
+			if !a.windowReady {
+				startupAsterml = filePath
+				return
+			}
+			a.openExternalAstermlFile(filePath)
+			if a.shell != nil {
+				a.shell.Invalidate()
+			}
+			if w := mygo.FocusedWindow(); w != nil {
+				w.Focus()
+			}
+		})
+	})
+	mygo.App.OnBeforeQuit(func(_ *mygo.QuitEvent) {
+		a.flushStateOnQuit()
+	})
 	a.installMobileLifecycle()
 	mygo.App.WhenReady(func() {
+		if logDir != "" {
+			_ = diag.EnableFatalCrashCapture(logDir)
+		}
 		if pngIcon := theme.AppIconPNG(); len(pngIcon) > 0 {
 			_ = mygo.App.Dock.SetIcon(pngIcon)
 		}
@@ -5833,6 +5889,38 @@ func main() {
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// flushStateOnQuit synchronously persists open drafts, session, vault settings,
+// and workspace state before app quit or OS shutdown.
+func (a *app) flushStateOnQuit() {
+	if a == nil {
+		return
+	}
+	if a.syncNetOff != nil {
+		a.syncNetOff()
+		a.syncNetOff = nil
+	}
+	if a.syncAutoStop != nil {
+		close(a.syncAutoStop)
+		a.syncAutoStop = nil
+	}
+	for rel, ed := range a.liveEditors {
+		if ed == nil || ed.Buffer == nil || strings.TrimSpace(rel) == "" {
+			continue
+		}
+		curText := strings.ReplaceAll(ed.Buffer.String(), "\r\n", "\n")
+		if synced, ok := a.liveEditorSynced[rel]; ok && curText == synced {
+			continue
+		}
+		if err := a.commitDocumentEdit(rel, curText, false); err != nil {
+			a.stageEmergencyDraft(rel, curText, 0)
+		}
+	}
+	a.saveUpdatePrefs()
+	a.saveVaultSettingsFromShell()
+	a.saveVaultWorkspace()
+	a.saveSession()
 }
 func (a *app) saveRunChecks(taskKey string, checks []runworkspace.CheckAckView) error {
 	if a.runWS == nil {

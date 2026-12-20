@@ -20,6 +20,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	mygo "github.com/egoist/mygo"
+	"github.com/egoist/mygo/netproxy"
 )
 
 // Build-time injected metadata (set via -ldflags "-X ...").
@@ -408,7 +411,7 @@ func fetchStaticManifest(ctx context.Context, client *http.Client, feedBase, cha
 }
 
 func checkStaticFeedUpdate(ctx context.Context, feedBase, currentVersion string, includePrerelease bool) (*ReleaseInfo, error) {
-	client := &http.Client{Timeout: 12 * time.Second}
+	client := &http.Client{Timeout: 12 * time.Second, Transport: netproxy.Transport()}
 	channels := []string{"stable.json"}
 	if includePrerelease {
 		channels = []string{"prerelease.json", "stable.json"}
@@ -481,7 +484,7 @@ func checkGitHubReleasesUpdate(ctx context.Context, res CheckResult, currentVers
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "AsterLab-Desktop/"+NormalizeVersion(currentVersion))
 
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := &http.Client{Timeout: 15 * time.Second, Transport: netproxy.Transport()}
 	resp, err := client.Do(req)
 	if err != nil {
 		return res, fmt.Errorf("检查更新网络失败：%w", err)
@@ -575,7 +578,7 @@ func downloadToFile(ctx context.Context, rawURL, dstPath string) (string, error)
 		return "", err
 	}
 	req.Header.Set("User-Agent", "AsterLab-Desktop/"+NormalizeVersion(Version))
-	client := &http.Client{Timeout: 5 * time.Minute}
+	client := &http.Client{Timeout: 5 * time.Minute, Transport: netproxy.Transport()}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
@@ -1259,12 +1262,5 @@ func OpenURL(rawURL string) error {
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
 		return fmt.Errorf("无效网页地址：%s", rawURL)
 	}
-	switch runtime.GOOS {
-	case "windows":
-		return exec.Command("rundll32", "url.dll,FileProtocolHandler", u.String()).Start()
-	case "darwin":
-		return exec.Command("open", u.String()).Start()
-	default:
-		return exec.Command("xdg-open", u.String()).Start()
-	}
+	return mygo.Shell.OpenExternal(u.String())
 }

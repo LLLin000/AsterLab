@@ -70,11 +70,9 @@ func (v *View) renderEmbedCard(seg DocSegment, resolvedBySpan map[int]ResolvedRe
 	if len(rr.Contexts) > 0 {
 		metaSummary = fmt.Sprintf("已关联 %d 处对象", len(rr.Contexts))
 	}
-	card := ui.Column().Key("emb-card:"+cardKey).Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), s.Gap(float32(tok.Spacing12)))
+	card := ui.Column().Key("emb-card:"+cardKey).Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), s.Gap(float32(tok.Spacing12))).Group()
 	kit.ApplyElevation(card, tok, kit.ElevationCard)
 
-	cardHover := ui.NewSignal(false)
-	card.OnHover(cardHover.Set)
 	openFig := v.figureOpen && v.ExpandedFigureID == cardKey
 	openLightbox := func() {
 		v.ExpandedFigureID = cardKey
@@ -89,10 +87,23 @@ func (v *View) renderEmbedCard(seg DocSegment, resolvedBySpan map[int]ResolvedRe
 				ui.Icon(lucide.Image()).Style(s.Width(float32(tok.Spacing16)), s.Height(float32(tok.Spacing16)), s.TextColor(tok.Accent), s.NoShrink(true))
 				hdrTitle := formatFigureDisplayName(v, firstNonEmpty(emb.Label, filepath.Base(emb.Asset)))
 				ui.Text(hdrTitle).
-					Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+					Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…")).TooltipTruncated()
 				ui.Text(metaSummary).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true)).ContentTransition(theme.NumericRoll(false))
 				if canEditSource {
-					ui.Show(func() bool { return cardHover.Get() || v.MobileCompact }, func() {
+					srcAttrs := []s.Attr{
+						s.NoShrink(true),
+						ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Opacity: true}),
+					}
+					if v.MobileCompact {
+						srcAttrs = append(srcAttrs, s.Opacity(1))
+					} else {
+						srcAttrs = append(srcAttrs,
+							s.Opacity(0),
+							s.GroupHover(s.Opacity(1)),
+							s.GroupFocusWithin(s.Opacity(1)),
+						)
+					}
+					ui.Box().Key("emb-src-wrap:" + cardKey).Style(srcAttrs...).Children(func() {
 						compactIconButton(lucide.Code(), "编辑行内关联语法", components.ButtonGhost).Key("emb-src-btn:" + cardKey).OnClick(func() {
 							*srcEditOpen = true
 							v.invalidate()
