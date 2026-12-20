@@ -182,25 +182,27 @@ func (s *Shell) rightDrawer() {
 			drawerCol.Style(style.Background(tok.SidebarBackground))
 		}
 		drawerCol.Children(func() {
-			ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12))).Children(func() {
-				tabSig := s.intSignal(fmt.Sprintf("rd-tab-ctx-%d", ctx), s.RightTab, nil)
-				opts := make([]craft.SharedPillOption[int], len(shortLabels))
-				for idx, lbl := range shortLabels {
-					opts[idx] = craft.SharedPillOption[int]{Value: idx, Label: lbl}
-				}
-				shellSharedPill(tok, tabSig, opts, craft.SharedPillOptions{
-					MatchKey:  fmt.Sprintf("rd-tab-pill-%d", ctx),
-					FillWidth: true,
-					Compact:   true,
-					Label:     "右侧面板",
-				}, func(v int) {
-					if v != s.RightTab {
-						s.RightTab = v
-						s.Invalidate()
+			if s.RightTab != 3 && s.RightTab != RightTabInspector {
+				ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12))).Children(func() {
+					tabSig := s.intSignal(fmt.Sprintf("rd-tab-ctx-%d", ctx), s.RightTab, nil)
+					opts := make([]craft.SharedPillOption[int], len(shortLabels))
+					for idx, lbl := range shortLabels {
+						opts[idx] = craft.SharedPillOption[int]{Value: idx, Label: lbl}
 					}
+					shellSharedPill(tok, tabSig, opts, craft.SharedPillOptions{
+						MatchKey:  fmt.Sprintf("rd-tab-pill-%d", ctx),
+						FillWidth: true,
+						Compact:   true,
+						Label:     "右侧面板",
+					}, func(v int) {
+						if v != s.RightTab {
+							s.RightTab = v
+							s.Invalidate()
+						}
+					})
 				})
-			})
-			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+			}
 			s.rightDrawerBodyOnly(tok)
 		})
 	})

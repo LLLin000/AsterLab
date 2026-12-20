@@ -560,6 +560,7 @@ func (s *Shell) ResetWorkspaceForVault() {
 	s.ActiveWorkbenchTool = ""
 	s.ActiveWorkbenchSubTarget = ""
 	s.Error = ""
+	s.resetNousForVault()
 	s.EnsureTabs()
 }
 

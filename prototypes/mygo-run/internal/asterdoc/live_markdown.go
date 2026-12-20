@@ -3372,10 +3372,10 @@ func (v *View) renderRelationHoverContent(tok theme.Tokens, rr ResolvedRelation)
 			ui.Icon(lucide.Link2()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
 			ui.Text(filepath.Base(rr.Asset)).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
 			if rr.Timepoint != "" {
-				components.Badge(rr.Timepoint)
+				inlineBadge(rr.Timepoint)
 			}
 			if rr.FOV > 0 {
-				components.Badge(fmt.Sprintf("FOV %d", rr.FOV))
+				inlineBadge(fmt.Sprintf("FOV %d", rr.FOV))
 			}
 		})
 		for _, tc := range rr.Contexts {
@@ -3397,7 +3397,7 @@ func (v *View) renderRelationHoverContent(tok theme.Tokens, rr ResolvedRelation)
 					ui.Text(title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 					ui.Spacer()
 					if tc.Excluded {
-						components.Badge("异常孔", components.BadgeWarning)
+						inlineBadge("异常孔", components.BadgeWarning)
 					}
 				})
 				var details []string

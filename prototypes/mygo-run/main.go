@@ -1767,6 +1767,28 @@ func (a *app) startDocumentPDFExport(title, rev, srcHash, baseDir string, doc *a
 	if doc == nil || a.pdfExporting {
 		return
 	}
+	home, _ := os.UserHomeDir()
+	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+		Parent:      mygo.FocusedWindow(),
+		Title:       "导出实验方案 PDF",
+		DefaultPath: filepath.Join(home, pdfFilename(title)),
+		ButtonLabel: "保存",
+		Filters:     []mygo.FileFilter{{Name: "PDF", Extensions: []string{"pdf"}}},
+	})
+	if err != nil {
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "PDF 导出失败：" + err.Error()})
+		} else if c != nil {
+			c.AddToast(ui.Toast{Title: "PDF 导出失败", Description: err.Error(), Type: "error"})
+		}
+		return
+	}
+	if strings.TrimSpace(path) == "" {
+		return
+	}
+	if !strings.EqualFold(filepath.Ext(path), ".pdf") {
+		path += ".pdf"
+	}
 	a.pdfExporting = true
 	a.pdfExportResults = make(chan pdfExportResult, 1)
 	if c != nil {
@@ -1781,23 +1803,6 @@ func (a *app) startDocumentPDFExport(title, rev, srcHash, baseDir string, doc *a
 				a.shell.Invalidate()
 			}
 		}()
-		home, _ := os.UserHomeDir()
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-			Parent: mygo.FocusedWindow(), Title: "导出实验方案 PDF",
-			DefaultPath: filepath.Join(home, pdfFilename(title)), ButtonLabel: "保存",
-			Filters: []mygo.FileFilter{{Name: "PDF", Extensions: []string{"pdf"}}},
-		})
-		if err != nil {
-			results <- pdfExportResult{err: err}
-			return
-		}
-		if path == "" {
-			results <- pdfExportResult{canceled: true}
-			return
-		}
-		if !strings.EqualFold(filepath.Ext(path), ".pdf") {
-			path += ".pdf"
-		}
 		tmp, err := os.CreateTemp(filepath.Dir(path), ".asterlab-design-*.pdf")
 		if err != nil {
 			results <- pdfExportResult{err: err}
@@ -5195,14 +5200,7 @@ func main() {
 			_ = a.rescheduleExperiment(relPath, newDateYMD, newStartHHMM)
 		},
 		OnSelectOutlineStep: func(stepID string) {
-			a.designSelected = stepID
-			a.scrollToStepID = stepID
-			if a.shell != nil {
-				if tab := a.shell.ActiveTab(); tab != nil && tab.Kind == shell.TabFile && tab.FilePath != "" {
-					a.setDocSelectedStep(tab.FilePath, stepID)
-					a.setDocActiveSelection(tab.FilePath, stepID)
-				}
-			}
+			a.selectOutlineStep(stepID)
 		},
 		OnLocatePantry: func(itemID string) {
 			if a.tools == nil {

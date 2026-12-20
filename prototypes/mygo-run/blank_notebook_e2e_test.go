@@ -120,7 +120,7 @@ func TestBlankNotebookBiofilmE2E(t *testing.T) {
 
 	scrollAnyDir := func(target string) bool {
 		pt := ui.Point{X: 680, Y: 450}
-		if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 40 && r.Y+r.H <= 890 {
+		if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 40 && r.Y+r.H <= 785 {
 			return true
 		}
 		// Scroll down first
@@ -128,7 +128,7 @@ func TestBlankNotebookBiofilmE2E(t *testing.T) {
 			tt.Scroll(pt, 0, -240)
 			tt.Frame()
 			tm.scrolls++
-			if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 40 && r.Y+r.H <= 890 {
+			if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 40 && r.Y+r.H <= 785 {
 				return true
 			}
 		}
@@ -137,7 +137,7 @@ func TestBlankNotebookBiofilmE2E(t *testing.T) {
 			tt.Scroll(pt, 0, 240)
 			tt.Frame()
 			tm.scrolls++
-			if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 40 && r.Y+r.H <= 890 {
+			if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 40 && r.Y+r.H <= 785 {
 				return true
 			}
 		}

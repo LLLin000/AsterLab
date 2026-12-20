@@ -60,6 +60,16 @@ LEGACY_MAX_BASELINE = {
     "Radius": 64,
 }
 
+# Active package phase-out ratchets: counts may only stay equal or decrease over time.
+# Raw ui.SelectBase is hard-banned (0 tolerance) in experiment_page.go, internal/shell/,
+# and all other active packages outside internal/asterdoc/ (inputs.go and AsterUI/components/ excluded).
+ACTIVE_MAX_BASELINE = {
+    "Gradient": 10,
+    "SelectBaseAsterdoc": 26,
+    "UnnamedNousCallback": 0,
+    "SpacingArithmetic": 43,
+}
+
 LITERAL_COLOR_RE = re.compile(r"\b(?:ui|s|style)\.(Hex|RGBA)\(")
 TINY_REM_RE = re.compile(r"\bt\.Rem\(\s*0?\.(?:[0-7]\d*|8[0-4])\s*\)")
 RAW_CTX_MENU_RE = re.compile(r"\bcomponents\.ContextMenu\(")
@@ -67,17 +77,30 @@ LITERAL_FONT_RE = re.compile(r"\bFontSize\(\s*[0-9]")
 LITERAL_RADIUS_RE = re.compile(r"\bRadius\(\s*(?!0(?:\.0+)?\s*\))[0-9]")
 PADDING_CALL_RE = re.compile(r"\b(?:ui|s|style)\.Padding\(([^)]+)\)")
 NUMERIC_ARG_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?$")
+GRADIENT_RE = re.compile(r"\bui\.(?:GradientFill\(|LinearGradient\b)")
+RAW_SELECT_BASE_RE = re.compile(r"\bui\.SelectBase\(")
+UNNAMED_NOUS_CALLBACK_RE = re.compile(
+    r"\bnousui\.RenderSettings\(.*func\(\s*(?:_\s+)?nousui\.SettingsState\s*\)"
+)
+SPACING_ARITH_RE = re.compile(r"Spacing[0-9]+\)\s*[+-]\s*[0-9]")
 
 
-def iter_go_files(dirs: list[pathlib.Path], files: list[pathlib.Path]):
+def iter_go_files(dirs: list[pathlib.Path], files: list[pathlib.Path], *, recursive: bool = True):
+    seen: set[pathlib.Path] = set()
     for d in dirs:
         if d.is_dir():
-            for p in sorted(d.glob("*.go")):
-                if not p.name.endswith("_test.go"):
+            candidates = sorted(d.rglob("*.go")) if recursive else sorted(d.glob("*.go"))
+            for p in candidates:
+                rp = p.resolve()
+                if not p.name.endswith("_test.go") and rp not in seen:
+                    seen.add(rp)
                     yield p
     for p in files:
         if p.is_file():
-            yield p
+            rp = p.resolve()
+            if rp not in seen:
+                seen.add(rp)
+                yield p
 
 
 def has_nonzero_literal_padding(line: str) -> str | None:
@@ -90,11 +113,16 @@ def has_nonzero_literal_padding(line: str) -> str | None:
 
 def main() -> int:
     violations: list[str] = []
-    for path in iter_go_files(TARGET_DIRS, TARGET_FILES):
+    active_ratchet_hits: dict[str, list[str]] = {k: [] for k in ACTIVE_MAX_BASELINE}
+
+    for path in iter_go_files(TARGET_DIRS, TARGET_FILES, recursive=True):
         try:
             rel = path.relative_to(ROOT).as_posix()
         except ValueError:
             rel = path.relative_to(WORKSPACE_ROOT).as_posix()
+        is_select_base_exempt = rel.startswith("AsterUI/components/") or path.name == "inputs.go"
+        is_asterdoc_pkg = rel.startswith("prototypes/mygo-run/internal/asterdoc/")
+
         for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             stripped = line.strip()
             if stripped.startswith("//"):
@@ -111,9 +139,38 @@ def main() -> int:
                 violations.append(f"{rel}:{lineno}: literal {pad} banned; use tok.Spacing* or t.Space(...)")
             if LITERAL_RADIUS_RE.search(line):
                 violations.append(f"{rel}:{lineno}: literal Radius(...) banned; use tok.ControlRadius/PanelRadius/DialogRadius/PillRadius")
+            if m := GRADIENT_RE.search(line):
+                active_ratchet_hits["Gradient"].append(
+                    f"{rel}:{lineno}: {m.group(0)} banned in active UI; use solid theme Tokens surfaces"
+                )
+            if RAW_SELECT_BASE_RE.search(line) and not is_select_base_exempt:
+                if is_asterdoc_pkg:
+                    active_ratchet_hits["SelectBaseAsterdoc"].append(
+                        f"{rel}:{lineno}: raw ui.SelectBase(...) banned; use components.Select/SelectString"
+                    )
+                else:
+                    violations.append(
+                        f"{rel}:{lineno}: raw ui.SelectBase(...) banned; use components.Select/SelectString"
+                    )
+            if UNNAMED_NOUS_CALLBACK_RE.search(line):
+                active_ratchet_hits["UnnamedNousCallback"].append(
+                    f"{rel}:{lineno}: unnamed/ignored nousui.RenderSettings callback parameter drops saved settings"
+                )
+            if m := SPACING_ARITH_RE.search(line):
+                active_ratchet_hits["SpacingArithmetic"].append(
+                    f"{rel}:{lineno}: token-offset arithmetic evasion '{m.group(0)}' banned; use 4px grid tokens directly"
+                )
+
+    for kind, hits in active_ratchet_hits.items():
+        cap = ACTIVE_MAX_BASELINE[kind]
+        if len(hits) > cap:
+            violations.append(
+                f"active ratchet exceeded for {kind}: got {len(hits)} > baseline {cap} (do not add new violations)"
+            )
+            violations.extend(hits)
 
     legacy_counts = {"FontSize": 0, "Padding": 0, "Radius": 0}
-    for path in iter_go_files(LEGACY_DIRS, LEGACY_FILES):
+    for path in iter_go_files(LEGACY_DIRS, LEGACY_FILES, recursive=False):
         for line in path.read_text(encoding="utf-8").splitlines():
             if line.strip().startswith("//"):
                 continue
@@ -137,8 +194,13 @@ def main() -> int:
             print("  " + v, file=sys.stderr)
         return 1
 
+    active_summary = ", ".join(
+        f"{k}={len(active_ratchet_hits[k])}/{ACTIVE_MAX_BASELINE[k]}"
+        for k in ACTIVE_MAX_BASELINE
+    )
     print(
         "ui hygiene check: ok (0 violations in active UI packages; "
+        f"active ratchet {active_summary}; "
         f"legacy ratchet FontSize={legacy_counts['FontSize']}/{LEGACY_MAX_BASELINE['FontSize']}, "
         f"Padding={legacy_counts['Padding']}/{LEGACY_MAX_BASELINE['Padding']}, "
         f"Radius={legacy_counts['Radius']}/{LEGACY_MAX_BASELINE['Radius']})"

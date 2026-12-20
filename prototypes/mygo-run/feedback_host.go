@@ -182,6 +182,24 @@ func (a *app) wireFeedbackAndWelcome(rollbackNotice string) {
 	}
 
 	a.shell.OnOnboardingChoice = func(choice string) {
+		if choice == "existing" {
+			picked := ""
+			if a.shell.OnPickVaultPath != nil {
+				picked = strings.TrimSpace(a.shell.OnPickVaultPath())
+			}
+			if picked == "" {
+				// User cancelled folder selection; keep onboarding unseen and restore welcome modal.
+				a.shell.WelcomeOpen = true
+				a.shell.Invalidate()
+				return
+			}
+			markOnboardingSeen()
+			a.shell.WelcomeOpen = false
+			if a.shell.OnSwitchVaultPath != nil {
+				a.shell.OnSwitchVaultPath(picked)
+			}
+			return
+		}
 		markOnboardingSeen()
 		a.shell.WelcomeOpen = false
 		switch choice {
@@ -196,22 +214,16 @@ func (a *app) wireFeedbackAndWelcome(rollbackNotice string) {
 			a.seedDemoExperimentAndPantry()
 		case "new":
 			a.openNewExperimentDialog("", a.shell.SelectedDate)
-		case "existing":
-			if a.shell.OnPickVaultPath != nil {
-				if picked := a.shell.OnPickVaultPath(); picked != "" && a.shell.OnSwitchVaultPath != nil {
-					a.shell.OnSwitchVaultPath(picked)
-				}
-			}
 		}
 	}
 
-	if a.shouldShowWelcomeOnboarding() {
+	if !a.shell.VaultLauncherOpen && a.shouldShowWelcomeOnboarding() {
 		a.shell.WelcomeOpen = true
 	}
 }
 
 func (a *app) shouldShowWelcomeOnboarding() bool {
-	if hasSeenOnboarding() || a.vault == nil || a.shell == nil {
+	if hasSeenOnboarding() || a.vault == nil || a.shell == nil || a.shell.VaultLauncherOpen {
 		return false
 	}
 	for _, f := range a.shell.VaultFiles {

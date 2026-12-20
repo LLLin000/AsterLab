@@ -200,12 +200,12 @@ func stepBlockComposerBody(v *View, step *Module) {
 						ui.Spacer()
 					}
 					if execMode == "organizational" {
-						components.Badge("组织分组")
+						inlineBadge("组织分组")
 					} else {
-						components.Badge("可执行步骤", components.BadgeAccent)
+						inlineBadge("可执行步骤", components.BadgeAccent)
 					}
 					if assayRef != "" {
-						components.Badge(assayRef)
+						inlineBadge(assayRef)
 					}
 				})
 				if editable {
@@ -344,7 +344,7 @@ func stepBlockComposerBody(v *View, step *Module) {
 				if v.Doc.Modules[i].ID == refID {
 					m := v.Doc.Modules[i]
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-						components.Badge("引用全局模块 · " + firstNonEmpty(textValue(m.Data, "title"), blockKindLabel(m.Kind)))
+						inlineBadge("引用全局模块 · " + firstNonEmpty(textValue(m.Data, "title"), blockKindLabel(m.Kind)))
 						ui.Spacer()
 						if editable && v.OnUpdateModule != nil {
 							unBtn := compactIconButton(lucide.Trash(), "取消引用", components.ButtonGhost)
@@ -372,7 +372,7 @@ func stepBlockComposerBody(v *View, step *Module) {
 					ui.Text("向本步骤插入通用模块").Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Semibold), s.TextColor(tok.Text))
 					ui.Spacer()
 					menuBtn := iconButton(lucide.Plus(), "模块菜单", components.ButtonSecondary)
-					menuBtn.PopoverMenuButton(func(m *ui.Menu) {
+					kit.PopoverMenuButton(menuBtn, func(m *ui.Menu) {
 						for i, ent := range entries {
 							ent := ent
 							if i == 5 || i == 9 {
@@ -442,7 +442,7 @@ func DefaultStarterBlockWithPrefs(doc *Document, stepID, kind string, plateForma
 	id := nextUniqueBlockID(doc, stepID+"-"+sanitizeIDFrag(kind))
 	switch kind {
 	case "prose":
-		return map[string]any{"kind": "prose", "id": id, "schema": 1, "tone": "plain", "body": "在此输入操作说明…"}
+		return map[string]any{"kind": "prose", "id": id, "schema": 1, "tone": "plain", "body": ""}
 	case "group_table":
 		return map[string]any{"kind": "group_table", "id": id, "schema": 1, "title": "实验分组", "rows": []any{}}
 	case "param_table":
@@ -462,7 +462,7 @@ func DefaultStarterBlockWithPrefs(doc *Document, stepID, kind string, plateForma
 		}}
 	case "checklist":
 		return map[string]any{"kind": "checklist", "id": id, "schema": 1, "items": []any{
-			map[string]any{"id": id + "-c1", "label": "核对实验器材与试剂", "blocking": true},
+			map[string]any{"id": id + "-c1", "label": "核对实验器材与试剂", "blocking": false},
 		}}
 	case "calculator":
 		blk := DefaultCalculatorPreset(doc, stepID, "dilution")
@@ -476,23 +476,17 @@ func DefaultStarterBlockWithPrefs(doc *Document, stepID, kind string, plateForma
 			"duration": map[string]any{"value": 30, "unit": "min"},
 		}
 	case "attachment":
-		return map[string]any{"kind": "attachment", "id": id, "schema": 1, "title": "实验照片/附件", "scope": "step_evidence", "media_hint": "上传当前步骤现场照片或原始文件"}
+		return map[string]any{"kind": "attachment", "id": id, "schema": 1, "title": "实验照片/附件", "scope": "step_evidence"}
 	case "subflow":
 		return map[string]any{"kind": "subflow", "id": id, "schema": 1, "title": "详细子步骤", "items": []any{}}
 	case "plate":
-		firstGroup := "g-control"
-		if doc != nil {
-			if gl := doc.GroupList(); len(gl) > 0 {
-				firstGroup = gl[0].ID
-			}
-		}
 		fmtVal := plateFormat
 		switch fmtVal {
 		case 4, 6, 12, 24, 48, 96, 384:
 		default:
 			fmtVal = 12
 		}
-		return map[string]any{"kind": "plate", "id": id, "schema": 1, "title": fmt.Sprintf("%d 孔板布局", fmtVal), "format": fmtVal, "groups": map[string]any{firstGroup: []any{"A1"}}}
+		return map[string]any{"kind": "plate", "id": id, "schema": 1, "title": fmt.Sprintf("%d 孔板布局", fmtVal), "format": fmtVal, "groups": map[string]any{}}
 	}
 	return map[string]any{"kind": "prose", "id": id, "schema": 1, "body": "新模块"}
 }
@@ -1183,7 +1177,7 @@ func renderLiveStepComposer(v *View, step *Module) {
 			plusBtn := compactIconButton(lucide.Plus(), "在此处插入组件", components.ButtonGhost)
 			plusBtn.Style(ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}))
 			theme.ApplyTactilePress(plusBtn)
-			plusBtn.PopoverMenuButton(func(m *ui.Menu) {
+			kit.PopoverMenuButton(plusBtn, func(m *ui.Menu) {
 				buildInsertMenu(m, insertIdx)
 			})
 			ui.Box().Style(s.Grow(1), s.Height(1), s.Background(tok.Accent.Alpha(.35)))
@@ -1244,7 +1238,7 @@ func renderLiveStepComposer(v *View, step *Module) {
 	}
 	stepBox.Children(func() {
 		// Distinct native Step Card header band so steps are unmistakably separated from inner components.
-		hdrRow := ui.Row().Key("live-step-hdr:"+step.ID).Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8)+2, float32(tok.Spacing16)), s.Background(tok.Elevated.Alpha(0.5)), s.Align(s.Center), s.Gap(float32(tok.Spacing8)))
+		hdrRow := ui.Row().Key("live-step-hdr:"+step.ID).Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing16)), s.Background(tok.Elevated.Alpha(0.5)), s.Align(s.Center), s.Gap(float32(tok.Spacing8)))
 		if v.ScrollToStepID != "" && v.ScrollToStepID == step.ID {
 			hdrRow.ScrollIntoView(ui.ScrollIntoViewOptions{})
 			v.ScrollToStepID = ""
@@ -1261,6 +1255,7 @@ func renderLiveStepComposer(v *View, step *Module) {
 			theme.ApplyTactilePress(foldBtn)
 			foldBtn.OnClick(func() {
 				v.stepCollapsed[step.ID] = !collapsed
+				v.markManualStepCollapse()
 				v.invalidate()
 			})
 			if stepOrdinal > 0 {
@@ -1298,7 +1293,7 @@ func renderLiveStepComposer(v *View, step *Module) {
 				ui.Text(stepTitle).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Semibold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0))
 			}
 			if collapsed && len(blocks) > 0 {
-				components.Badge(fmt.Sprintf("%d 个组件", len(blocks)))
+				inlineBadge(fmt.Sprintf("%d 个组件", len(blocks)))
 			}
 			if totalStepChecks > 0 {
 				allDone := doneStepChecks == totalStepChecks
@@ -1331,7 +1326,7 @@ func renderLiveStepComposer(v *View, step *Module) {
 			}
 			if editable && v.OnInsertStepBlock != nil {
 				addBtn := components.Button("+ 添加组件", components.ButtonSecondary)
-				addBtn.PopoverMenuButton(func(m *ui.Menu) {
+				kit.PopoverMenuButton(addBtn, func(m *ui.Menu) {
 					buildInsertMenu(m, len(blocks))
 				})
 			}
@@ -1367,7 +1362,7 @@ func renderLiveStepComposer(v *View, step *Module) {
 								Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 						})
 					})
-					slotBtn.PopoverMenuButton(func(m *ui.Menu) {
+					kit.PopoverMenuButton(slotBtn, func(m *ui.Menu) {
 						buildInsertMenu(m, 0)
 					})
 				} else {
@@ -1487,29 +1482,6 @@ func renderLiveStepComposer(v *View, step *Module) {
 						break
 					}
 				}
-			}
-
-			// Compact dashed footer drop-slot inside populated step card for effortless appending.
-			if editable && v.OnInsertStepBlock != nil {
-				addMore := ui.ButtonBase().Key("append-step-slot:"+step.ID).Style(
-					s.Width(s.Fill),
-					s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
-					s.Radius(float32(tok.ControlRadius)),
-					s.Background(s.Transparent),
-					s.BorderWidth(1),
-					s.BorderColor(tok.Border),
-					s.BorderStyle(s.Dashed),
-					s.Hover(s.Background(tok.AccentSoftBg.Alpha(0.35)), s.BorderColor(tok.Accent)),
-				).Label("继续添加组件到本步骤")
-				addMore.Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
-						ui.Icon(lucide.Plus()).Style(s.Width(float32(tok.Spacing12)), s.Height(float32(tok.Spacing12)), s.TextColor(tok.TextMuted))
-						ui.Text("点击此处继续添加组件").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-					})
-				})
-				addMore.PopoverMenuButton(func(m *ui.Menu) {
-					buildInsertMenu(m, len(blocks))
-				})
 			}
 		})
 	})

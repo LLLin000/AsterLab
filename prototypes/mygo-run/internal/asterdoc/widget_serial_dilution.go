@@ -116,7 +116,7 @@ func (v *View) renderSerialDilutionTubeSchematic(tok theme.Tokens, moduleID stri
 				cfgOpen.Set(!cfgOpen.Peek())
 			})
 		} else {
-			components.Badge(vesselModeName)
+			inlineBadge(vesselModeName)
 		}
 
 		benchCue := fmt.Sprintf("预加 %s 稀释液 · 逐级移取 %s 混匀转移", diluentLabel, transferLabel)

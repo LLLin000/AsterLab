@@ -159,7 +159,8 @@ type View struct {
 	HideStepHeader          bool
 	stepCollapsed           map[string]bool
 	docZoomInit             bool
-	docZoomTab              int // 0=概览, 1=聚焦, 2=全文
+	docZoomTab              int // 0=概览, 1=聚焦, 2=全文, -1=手动覆盖
+	docZoomSig              *ui.Signal[int]
 	activeFocusStepID       string
 	timelineOpen            bool
 	timelinePinIdx          int
@@ -220,6 +221,8 @@ type View struct {
 	plateSerialDir      map[string]*string // "row" | "col"
 	plateAddLayerOpen   map[string]bool
 	plateAddLayerName   map[string]*string
+	plateNudgeAnims     map[string]*ui.Animated
+	plateClearSlide     map[string]*kit.SlideConfirmState
 	overlayPlateState   plateui.InteractionState
 	openColPopover      string // "<moduleID>:<colKey>"
 	openFigSVGEdit      string
@@ -257,6 +260,7 @@ type View struct {
 	vizScheduleCalendarStates    map[string]*cachedScheduleCalendarState
 	vizGroupCompareStates        map[string]*cachedGroupCompareState
 	componentBrowserInsertOffset int
+	componentBrowserState        *vizui.ComponentBrowserState
 	footnoteNoteH                map[string]float32
 	footnoteCollapsed            map[string]bool
 	pillHoveredFNID              string
@@ -301,6 +305,55 @@ func (v *View) ensureUI() (*kit.ViewHost, *kit.SignalPool) {
 		v.signals = kit.NewSignalPool()
 	}
 	return v.host, v.signals
+}
+
+func (v *View) ensureDocZoomSignal() *ui.Signal[int] {
+	if v.docZoomSig == nil {
+		v.docZoomSig = ui.NewSignal(v.docZoomTab)
+	} else if v.docZoomSig.Peek() != v.docZoomTab {
+		v.docZoomSig.Set(v.docZoomTab)
+	}
+	return v.docZoomSig
+}
+
+func (v *View) markManualStepCollapse() {
+	v.docZoomTab = -1
+	if v.docZoomSig != nil && v.docZoomSig.Peek() != -1 {
+		v.docZoomSig.Set(-1)
+	}
+}
+
+func (v *View) ensureComponentBrowserState(onInsert func(kind string)) *vizui.ComponentBrowserState {
+	if v.componentBrowserState == nil {
+		v.componentBrowserState = vizui.NewAllComponentBrowserState(onInsert)
+	} else {
+		v.componentBrowserState.OnInsert = onInsert
+	}
+	return v.componentBrowserState
+}
+
+func (v *View) ensurePlateNudge(plateID string) *ui.Animated {
+	if v.plateNudgeAnims == nil {
+		v.plateNudgeAnims = map[string]*ui.Animated{}
+	}
+	if anim, ok := v.plateNudgeAnims[plateID]; ok && anim != nil {
+		return anim
+	}
+	anim := theme.NewNudge()
+	v.plateNudgeAnims[plateID] = anim
+	return anim
+}
+
+func (v *View) ensurePlateClearSlide(plateID string) *kit.SlideConfirmState {
+	if v.plateClearSlide == nil {
+		v.plateClearSlide = map[string]*kit.SlideConfirmState{}
+	}
+	if st, ok := v.plateClearSlide[plateID]; ok && st != nil {
+		return st
+	}
+	st := &kit.SlideConfirmState{}
+	v.plateClearSlide[plateID] = st
+	return st
 }
 
 func (v *View) parkFocusedLiveEditor() {
@@ -556,7 +609,7 @@ func (v *View) renderUnifiedLiveDocument() {
 		v.docRootTopY = docCol.Bounds().Y
 		docCol.Children(func() {
 			v.docBlurPark = ui.Box().Key("doc-blur-park").Focusable().Style(style.Position(style.Absolute))
-			if stepTree != nil && len(stepTree.Roots) > 0 {
+			if stepTree != nil && len(stepTree.Roots) > 0 && (len(v.Doc.Modules) > 0 || len(stepTree.Flat) >= 2) {
 				ov := computeDocOverviewSummary(v.Doc, stepTree)
 				ovLine := ov.CompactLine()
 				if v.MobileCompact {
@@ -611,9 +664,9 @@ func (v *View) renderUnifiedLiveDocument() {
 							v.invalidate()
 						})
 					}
-					zoomSig := ui.NewSignal(v.docZoomTab)
+					zoomSig := v.ensureDocZoomSignal()
 					ui.Watch(zoomSig.Get, func(cur, _ int) {
-						if cur != v.docZoomTab {
+						if cur >= 0 && cur != v.docZoomTab {
 							v.docZoomTab = cur
 							applySemanticZoom(v, stepTree, cur)
 							v.invalidate()
@@ -643,7 +696,7 @@ func (v *View) renderUnifiedLiveDocument() {
 						plusBtn.Style(ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}))
 						theme.ApplyTactilePress(plusBtn)
 						components.Tooltip(plusBtn, "在下方插入组件")
-						plusBtn.PopoverMenuButton(func(m *ui.Menu) {
+						kit.PopoverMenuButton(plusBtn, func(m *ui.Menu) {
 							m.Item("打开可视化组件图库…").OnClick(func() {
 								v.componentBrowserInsertOffset = insertAfterOffset
 								v.ComponentBrowserOpen = true
@@ -669,7 +722,7 @@ func (v *View) renderUnifiedLiveDocument() {
 						gripBtn.Style(ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}))
 						theme.ApplyTactilePress(gripBtn)
 						components.Tooltip(gripBtn, "点击打开块操作菜单")
-						gripBtn.PopoverMenuButton(func(menu *ui.Menu) {
+						kit.PopoverMenuButton(gripBtn, func(menu *ui.Menu) {
 							if v.OnInspectModule != nil {
 								inspKind := ""
 								if mod := findModuleByID(v.Doc, moduleID); mod != nil {
@@ -965,7 +1018,7 @@ func (v *View) renderUnifiedLiveDocument() {
 					modRow.Children(func() {
 						modWrapAttrs := []style.Attr{style.Width(style.Fill), style.Gap(float32(tok.Spacing4))}
 						if v.inPairedRow {
-							modWrapAttrs = append(modWrapAttrs, style.Height(style.Fill))
+							modWrapAttrs = append(modWrapAttrs, style.Height(style.Fill), style.Overflow(style.Clip))
 						}
 						modWrap := ui.Column().Key("top-mod:" + m.ID).Style(modWrapAttrs...).
 							OnHover(func(in bool) {
@@ -1125,6 +1178,7 @@ func (v *View) renderUnifiedLiveDocument() {
 									foldBtn.OnClick(func() {
 										v.stepCollapsed[sn.ID] = !collapsed
 										v.activeFocusStepID = sn.ID
+										v.markManualStepCollapse()
 										collapsed = !collapsed
 										v.invalidate()
 									})
@@ -1154,6 +1208,7 @@ func (v *View) renderUnifiedLiveDocument() {
 												chipBtn.OnClick(func() {
 													v.stepCollapsed[sn.ID] = false
 													v.activeFocusStepID = sn.ID
+													v.markManualStepCollapse()
 													v.invalidate()
 												})
 											}
@@ -1219,8 +1274,10 @@ func (v *View) renderUnifiedLiveDocument() {
 													v.obsDraft = ""
 													v.obsIsDev = false
 													v.stepCollapsed[sn.ID] = false
+													v.markManualStepCollapse()
 													collapsed = false
 												}
+												v.invalidate()
 											})
 										}
 									})
@@ -1241,6 +1298,8 @@ func (v *View) renderUnifiedLiveDocument() {
 											chipBtn.OnClick(func() {
 												v.stepCollapsed[sn.ID] = false
 												v.activeFocusStepID = sn.ID
+												v.markManualStepCollapse()
+												v.invalidate()
 											})
 										}
 									})
@@ -1285,6 +1344,7 @@ func (v *View) renderUnifiedLiveDocument() {
 									})
 									kBtn.OnClick(func() {
 										v.obsIsDev = !v.obsIsDev
+										v.invalidate()
 									})
 									ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 										obsSig := stringSignalFromPtr(v, "obs-draft:"+sn.ID, &v.obsDraft)
@@ -1342,7 +1402,7 @@ func (v *View) renderUnifiedLiveDocument() {
 							}
 							pairKey := fmt.Sprintf("%d-%d", leftSeg.seg.Start, rightSeg.seg.Start)
 							ui.Row().Key("pair-row:"+pairKey).Style(style.Width(style.Fill), style.Align(style.Stretch), style.Gap(float32(tok.Spacing12))).Children(func() {
-								ui.Box().Key("pair-l:"+pairKey).Style(style.Grow(leftGrow), style.Basis(0), style.MinWidth(0), style.Overflow(style.Clip)).Children(func() {
+								ui.Box().Key("pair-l:"+pairKey).Style(style.Grow(leftGrow), style.Basis(0), style.MinWidth(0)).Children(func() {
 									prevPaired := v.inPairedRow
 									prevSuppress := v.suppressLeftGutter
 									v.inPairedRow = true
@@ -1448,19 +1508,45 @@ func (v *View) renderUnifiedLiveDocument() {
 				)
 			}
 
-			// Visual Component Browser (SC-34): unified L3 + Custom default, optional L2/L1 advanced toggle
+			// Visual Component Browser (SC-34): unified L3 + Custom default, optional basic primitives toggle
 			if editableDesign && v.OnExecuteSlash != nil {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					lbl := "组件图库浏览"
+					btnBg := tok.Elevated
+					iconCol := tok.TextMuted
+					chevIco := lucide.ChevronDown()
 					if v.ComponentBrowserOpen {
 						lbl = "收起组件图库"
+						btnBg = tok.SelectedRow
+						iconCol = tok.Accent
+						chevIco = lucide.ChevronUp()
 					}
-					components.Button(lbl, components.ButtonGhost).OnClick(func() {
+					browserBtn := ui.ButtonBase().Key("doc-comp-browser-toggle").
+						Style(
+							style.Height(float32(tok.Spacing32)),
+							style.Padding(0, float32(tok.Spacing12)),
+							style.Radius(float32(tok.PillRadius)),
+							style.Background(btnBg),
+							style.BorderWidth(0),
+							style.Align(style.Center),
+							style.Hover(style.Background(tok.SelectedRow)),
+							ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+						).
+						Label(lbl)
+					theme.ApplyTactilePress(browserBtn)
+					browserBtn.Children(func() {
+						ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+							ui.Icon(lucide.LayoutGrid()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(iconCol))
+							ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true))
+							ui.Icon(chevIco).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
+						})
+					})
+					browserBtn.OnClick(func() {
 						v.ComponentBrowserOpen = !v.ComponentBrowserOpen
 						v.invalidate()
 					})
 					if v.ComponentBrowserOpen {
-						advLbl := "显示高级原语 (L2/L1)"
+						advLbl := "展开全部基础组件"
 						advTone := components.ButtonGhost
 						if v.ShowAdvancedPrimitives {
 							advTone = components.ButtonSecondary
@@ -1553,7 +1639,7 @@ func (v *View) renderUnifiedLiveDocument() {
 						v.ComponentBrowserOpen = false
 						v.invalidate()
 					}
-					cb := vizui.NewAllComponentBrowserState(insertKind)
+					cb := v.ensureComponentBrowserState(insertKind)
 					vizui.RenderComponentBrowser(tok.Tokens, cb, v.MobileCompact)
 
 					// Surface registry-driven Custom/Generated items by default, plus L2/L1 when toggle is enabled.
@@ -1578,7 +1664,7 @@ func (v *View) renderUnifiedLiveDocument() {
 									originLbl := ""
 									icon := lucide.Box()
 									if d.Origin == ir.OriginCustom {
-										originLbl = "custom"
+										originLbl = "自定义"
 										icon = lucide.Bookmark()
 									} else if d.Origin == ir.OriginGenerated {
 										originLbl = "AI 生成"
@@ -1604,7 +1690,7 @@ func (v *View) renderUnifiedLiveDocument() {
 					}
 					renderPickerGroup("我的自定义与 AI 生成组件", customItems)
 					if v.ShowAdvancedPrimitives {
-						renderPickerGroup("高级原语 (L2 科学原语 / L1 基础 UI)", advItems)
+						renderPickerGroup("基础与组合组件", advItems)
 					}
 				}
 			}
@@ -2061,7 +2147,7 @@ func (v *View) renderUnifiedExperimentPurpose(moduleID string, data map[string]a
 				})
 			}
 			if unit != "" {
-				components.Badge(unit)
+				inlineBadge(unit)
 			}
 		})
 	})
@@ -2082,7 +2168,7 @@ func (v *View) renderUnifiedAssayBar(moduleID string, data map[string]any) {
 	}
 
 	ui.Row().Key("live-assay:"+moduleID).Style(style.Width(style.Fill), style.Wrap(true), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-		components.Badge("检测指标")
+		inlineBadge("检测指标")
 		if editable {
 			tBuf := v.ensureWidgetDraft("assay_title:"+moduleID, title)
 			eBuf := v.ensureWidgetDraft("assay_ep:"+moduleID, endpoint)
@@ -2138,7 +2224,7 @@ func (v *View) renderUnifiedAssayBar(moduleID string, data map[string]any) {
 			}
 		}
 		if len(tps) > 0 {
-			components.Badge("时间点 " + strings.Join(tps, " / "))
+			inlineBadge("时间点 " + strings.Join(tps, " / "))
 		}
 	})
 }
@@ -2762,8 +2848,11 @@ func (v *View) plate(p *Plate) {
 			StyleSelectQuiet(tok, tSel)
 			tSel.Trigger.Children(func() {
 				ui.Text(func() string { return plateTopologyLabel(topoSig.Get()) }).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+				renderSelectChevron(tok, tSel)
 			})
 			tSel.Popup(func(panel ui.Element) {
+				StyleSelectPopupPanel(tok, panel)
+				curTopo := topoSig.Peek()
 				for _, opt := range []struct {
 					val, lbl string
 				}{
@@ -2772,7 +2861,9 @@ func (v *View) plate(p *Plate) {
 					{"rack_1d", "1D 泳道"},
 				} {
 					opt := opt
-					tSel.Item(opt.val).Children(func() {
+					item := tSel.Item(opt.val)
+					StyleSelectOptionItem(tok, item, curTopo == opt.val)
+					item.Children(func() {
 						ui.Text(opt.lbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
 					})
 				}
@@ -2801,8 +2892,11 @@ func (v *View) plate(p *Plate) {
 					unitLbl = "泳道"
 				}
 				ui.Text(func() string { return fmtSig.Get() + " " + unitLbl }).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+				renderSelectChevron(tok, fSel)
 			})
 			fSel.Popup(func(panel ui.Element) {
+				StyleSelectPopupPanel(tok, panel)
+				curFmt := fmtSig.Peek()
 				opts := []int{4, 6, 12, 24, 48, 96, 384}
 				suffix := " 孔板"
 				if normTopo == "dish" {
@@ -2815,7 +2909,9 @@ func (v *View) plate(p *Plate) {
 				for _, opt := range opts {
 					opt := opt
 					optStr := strconv.Itoa(opt)
-					fSel.Item(optStr).Children(func() {
+					item := fSel.Item(optStr)
+					StyleSelectOptionItem(tok, item, curFmt == optStr)
+					item.Children(func() {
 						ui.Text(optStr+suffix).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
 					})
 				}
@@ -2831,7 +2927,7 @@ func (v *View) plate(p *Plate) {
 			renderNewLayerPopover(hdrLayerBtn)
 		}
 		if v.ReadOnly {
-			components.Badge("只读视图")
+			inlineBadge("只读视图")
 		}
 		compactIconButton(lucide.Maximize2(), "放大孔板", components.ButtonGhost).OnClick(func() {
 			v.ExpandedPlate = p.ID
@@ -5305,6 +5401,7 @@ func (v *View) toggleFoldActiveBlock() bool {
 		if stTree := ParseStepTree(v.Doc.Source, v.Doc); stTree != nil {
 			if owner := StepOwnerAtOffset(stTree, globalOff); owner != nil {
 				v.stepCollapsed[owner.ID] = !v.stepCollapsed[owner.ID]
+				v.markManualStepCollapse()
 				if v.MobileCompact {
 					mygo.Haptics.Selection()
 				}
@@ -5338,6 +5435,7 @@ func (v *View) toggleFoldActiveBlock() bool {
 	}
 	if targetStep != "" {
 		v.stepCollapsed[targetStep] = !v.stepCollapsed[targetStep]
+		v.markManualStepCollapse()
 		if v.MobileCompact {
 			mygo.Haptics.Selection()
 		}

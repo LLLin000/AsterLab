@@ -151,23 +151,7 @@ func TestInspectorAllFiveActionsAndL3Fork(t *testing.T) {
 		t.Fatalf("expected L3 fork CTA in structure section, got %q", structText)
 	}
 
-	// 3. Save as custom component persists into Vault .asterlab/components/ and registers in DefaultRegistry.
-	if err := tt.Click("保存为我的组件"); err != nil {
-		t.Fatalf("click 保存为我的组件: %v", err)
-	}
-	tt.Frame()
-	if gotSaved == nil {
-		t.Fatalf("expected OnSaveCustom callback fired (lastErr=%q)", sh.InspectorState().LastError)
-	}
-	saveID = gotSaved.ID
-	if _, err := v.LoadCustomComponent(gotSaved.ID); err != nil {
-		t.Fatalf("expected saved custom component in vault %s: %v", filepath.Join(v.ComponentsDir(), gotSaved.ID+".json"), err)
-	}
-	if _, ok := registry.DefaultRegistry().Get(gotSaved.ID); !ok {
-		t.Fatalf("expected saved custom component %q registered in DefaultRegistry", gotSaved.ID)
-	}
-
-	// 4. Fork L3 component.
+	// 3. Fork L3 component -> persists once at v1, pushes ONE toast, and updates target to custom.
 	if err := tt.Click("派生为自定义组合组件"); err != nil {
 		t.Fatalf("click 派生为自定义组合组件: %v", err)
 	}
@@ -176,8 +160,40 @@ func TestInspectorAllFiveActionsAndL3Fork(t *testing.T) {
 		t.Fatalf("expected OnForkCustom callback fired (lastErr=%q)", sh.InspectorState().LastError)
 	}
 	customID = gotForked.ID
-	if gotForked.BaseL3Ref != "plate" || gotForked.Origin != ir.OriginCustom {
+	if gotForked.BaseL3Ref != "plate" || gotForked.Origin != ir.OriginCustom || gotForked.Version != 1 {
 		t.Fatalf("unexpected forked def: %+v", gotForked)
+	}
+	if sh.Toasts == nil || sh.Toasts.Len() != 1 {
+		t.Fatalf("expected exactly 1 toast after fork, got %v", sh.Toasts)
+	}
+	if sh.InspectorState().Target.DefID != gotForked.ID || sh.InspectorState().Target.Origin != ir.OriginCustom || sh.InspectorState().Target.DefVersion != 1 {
+		t.Fatalf("expected target updated to forked custom v1, got %+v", sh.InspectorState().Target)
+	}
+
+	// 4. Save as custom component on the forked custom def -> single save bumps v1 -> v2 and pushes ONE toast.
+	if err := tt.Click("保存为我的组件"); err != nil {
+		t.Fatalf("click 保存为我的组件: %v", err)
+	}
+	tt.Frame()
+	if gotSaved == nil {
+		t.Fatalf("expected OnSaveCustom callback fired (lastErr=%q)", sh.InspectorState().LastError)
+	}
+	saveID = gotSaved.ID
+	if gotSaved.Version != 2 {
+		t.Fatalf("expected single save to bump v1->v2 without double bump, got v%d", gotSaved.Version)
+	}
+	if sh.Toasts == nil || sh.Toasts.Len() != 2 {
+		t.Fatalf("expected exactly 1 additional toast after save (total 2), got %v", sh.Toasts)
+	}
+	loadedSaved, err := v.LoadCustomComponent(gotSaved.ID)
+	if err != nil {
+		t.Fatalf("expected saved custom component in vault %s: %v", filepath.Join(v.ComponentsDir(), gotSaved.ID+".json"), err)
+	}
+	if loadedSaved.Version != 2 {
+		t.Fatalf("expected vault persisted version 2, got %d", loadedSaved.Version)
+	}
+	if _, ok := registry.DefaultRegistry().Get(gotSaved.ID); !ok {
+		t.Fatalf("expected saved custom component %q registered in DefaultRegistry", gotSaved.ID)
 	}
 
 	// 5. Ask AI pre-binds selection and switches RightTab to AsterNous (index 3).
@@ -256,6 +272,299 @@ func TestInspectorVersionUpgradeBanner(t *testing.T) {
 	tt.Frame()
 	if upgradedTo != 2 || sh.InspectorState().Target.DefVersion != 2 {
 		t.Fatalf("expected upgrade to v2, callback=%d target=%d", upgradedTo, sh.InspectorState().Target.DefVersion)
+	}
+	if sh.Toasts == nil || sh.Toasts.Len() != 1 {
+		t.Fatalf("expected exactly 1 toast on upgrade, got %v", sh.Toasts)
+	}
+}
+
+func TestInspectorEditableNumberStringAndSchemalessProps(t *testing.T) {
+	tmpVault := t.TempDir()
+	v, err := vault.Open(tmpVault)
+	if err != nil {
+		t.Fatalf("Open vault: %v", err)
+	}
+
+	defID := "custom_editable_params_test"
+	t.Cleanup(func() { _ = registry.DefaultRegistry().UnregisterCustom(defID) })
+
+	minWave := 200.0
+	def := &ir.ComponentDef{
+		ID:     defID,
+		Title:  "可编辑参数组件",
+		Tier:   ir.TierL3,
+		Origin: ir.OriginCustom,
+		PropsSchema: []ir.PropSpec{
+			{Name: "title", Label: "标题", Type: ir.PropString, Default: "初始标题", Mutability: ir.MutabilityParamEditable},
+			{Name: "wavelength_nm", Label: "波长", Type: ir.PropNumber, Unit: "nm", Min: &minWave, Default: 450, Mutability: ir.MutabilityParamEditable},
+			{Name: "format", Label: "规格", Type: ir.PropNumber, Default: 96, Mutability: ir.MutabilityScientificLocked},
+		},
+		LockedFields: []string{"format"},
+	}
+	if err := v.SaveCustomComponent(def); err != nil {
+		t.Fatalf("SaveCustomComponent: %v", err)
+	}
+
+	gotProps := map[string]any{}
+	sh := &Shell{VaultPathInput: tmpVault}
+	sh.OpenInspector(&InspectorTarget{
+		NodeID:     "node_edit_1",
+		DefID:      defID,
+		DefVersion: 1,
+		Title:      "初始标题",
+		Origin:     ir.OriginCustom,
+		Tier:       ir.TierL3,
+		Props: map[string]any{
+			"title":         "初始标题",
+			"wavelength_nm": 450,
+			"format":        96,
+		},
+	}, InspectorCallbacks{
+		OnSetProp: func(nodeID, propName string, value any) {
+			gotProps[propName] = value
+		},
+	})
+
+	tt := ui.NewTester(func() {
+		sh.withHost(func() {
+			c := ui.Current()
+			c.SetTheme(theme.LightTheme())
+			tok := theme.GetTokens(c.Theme())
+			ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Gap(float32(tok.Spacing12))).Children(func() {
+					sh.renderDrawerInspector(tok)
+				})
+			})
+		})
+	}, 420, 900)
+	tt.Frame()
+
+	// Locked field must show 已保护 and have no Apply button.
+	if !strings.Contains(strings.Join(tt.Texts(), " "), "已保护") {
+		t.Fatalf("expected locked badge 已保护 in texts: %v", tt.Texts())
+	}
+	if err := tt.Click("应用 规格"); err == nil {
+		t.Fatalf("locked field 规格 must not expose an apply button")
+	}
+
+	// Edit PropString ("title") via TextBox + Apply button.
+	if err := tt.Click("标题"); err != nil {
+		t.Fatalf("focus 标题 TextBox: %v", err)
+	}
+	tt.Frame()
+	sh.signalPool().String("insp-prop-node_edit_1-title", nil).Set("新实验标题")
+	tt.Frame()
+	if err := tt.Click("应用 标题"); err != nil {
+		t.Fatalf("click 应用 标题: %v", err)
+	}
+	tt.Frame()
+	if gotProps["title"] != "新实验标题" || sh.InspectorState().Target.Props["title"] != "新实验标题" {
+		t.Fatalf("expected updated string prop, callback=%v target=%v", gotProps["title"], sh.InspectorState().Target.Props["title"])
+	}
+
+	// Edit PropNumber ("wavelength_nm") with decimal value via TextBox + Enter (OnSubmit).
+	sh.signalPool().String("insp-prop-node_edit_1-wavelength_nm", nil).Set("540.5")
+	tt.Frame()
+	if err := tt.Click("应用 波长"); err != nil {
+		t.Fatalf("click 应用 波长: %v", err)
+	}
+	tt.Frame()
+	if gotProps["wavelength_nm"] != 540.5 || sh.InspectorState().Target.Props["wavelength_nm"] != 540.5 {
+		t.Fatalf("expected updated float64 prop 540.5, callback=%#v target=%#v", gotProps["wavelength_nm"], sh.InspectorState().Target.Props["wavelength_nm"])
+	}
+
+	// Edit PropNumber with integer value -> parses as int.
+	sh.signalPool().String("insp-prop-node_edit_1-wavelength_nm", nil).Set("600")
+	tt.Frame()
+	if err := tt.Click("应用 波长"); err != nil {
+		t.Fatalf("click 应用 波长 int: %v", err)
+	}
+	tt.Frame()
+	if gotProps["wavelength_nm"] != 600 {
+		t.Fatalf("expected updated int prop 600, got %#v", gotProps["wavelength_nm"])
+	}
+
+	// Invalid number -> sets LastError and does not overwrite committed prop.
+	sh.signalPool().String("insp-prop-node_edit_1-wavelength_nm", nil).Set("abc")
+	tt.Frame()
+	if err := tt.Click("应用 波长"); err != nil {
+		t.Fatalf("click 应用 波长 invalid: %v", err)
+	}
+	tt.Frame()
+	if sh.InspectorState().LastError == "" || gotProps["wavelength_nm"] != 600 {
+		t.Fatalf("expected LastError on invalid number without overwriting 600, err=%q prop=%#v", sh.InspectorState().LastError, gotProps["wavelength_nm"])
+	}
+
+	// Schema-less fallback: primitive string/number/bool are editable, while kind/id/schema and nested maps/slices are skipped.
+	gotSchemaless := map[string]any{}
+	sh.OpenInspector(&InspectorTarget{
+		NodeID:     "node_schemaless_1",
+		DefID:      "unknown_custom_no_schema",
+		DefVersion: 1,
+		Title:      "无 Schema 组件",
+		Origin:     ir.OriginCustom,
+		Tier:       ir.TierL2,
+		Props: map[string]any{
+			"kind":    "param_table",
+			"id":      "node_schemaless_1",
+			"schema":  1,
+			"note":    "旧备注",
+			"repeats": 3,
+			"enabled": false,
+			"nested":  map[string]any{"x": 1},
+			"items":   []any{"a", "b"},
+		},
+	}, InspectorCallbacks{
+		OnSetProp: func(nodeID, propName string, value any) {
+			gotSchemaless[propName] = value
+		},
+	})
+	tt.Frame()
+
+	schemalessTexts := strings.Join(tt.Texts(), " ")
+	for _, hidden := range []string{"nested", "items"} {
+		if strings.Contains(schemalessTexts, hidden) {
+			t.Fatalf("schema-less fallback must skip complex key %q, got texts: %v", hidden, tt.Texts())
+		}
+	}
+	sh.signalPool().String("insp-prop-node_schemaless_1-note", nil).Set("新备注")
+	sh.signalPool().String("insp-prop-node_schemaless_1-repeats", nil).Set("5")
+	tt.Frame()
+	if err := tt.Click("应用 note"); err != nil {
+		t.Fatalf("click 应用 note: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("应用 repeats"); err != nil {
+		t.Fatalf("click 应用 repeats: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("已关闭"); err != nil {
+		t.Fatalf("click bool toggle 已关闭: %v", err)
+	}
+	tt.Frame()
+	if gotSchemaless["note"] != "新备注" || gotSchemaless["repeats"] != 5 || gotSchemaless["enabled"] != true {
+		t.Fatalf("unexpected schemaless callback props: %#v", gotSchemaless)
+	}
+}
+
+func TestInspectorStructureSlotAddReorderRemoveAndPersist(t *testing.T) {
+	tmpVault := t.TempDir()
+	v, err := vault.Open(tmpVault)
+	if err != nil {
+		t.Fatalf("Open vault: %v", err)
+	}
+
+	defID := "custom_slot_struct_test"
+	t.Cleanup(func() { _ = registry.DefaultRegistry().UnregisterCustom(defID) })
+
+	def := &ir.ComponentDef{
+		ID:     defID,
+		Title:  "插槽编辑测试",
+		Tier:   ir.TierL3,
+		Origin: ir.OriginCustom,
+		Slots: []ir.SlotSpec{
+			{Name: "annotations", Label: "附加标注", AllowedTypes: []string{"badge", "metric", "text"}, MaxChildren: 4},
+		},
+	}
+	if err := v.SaveCustomComponent(def); err != nil {
+		t.Fatalf("SaveCustomComponent: %v", err)
+	}
+
+	sh := &Shell{VaultPathInput: tmpVault}
+	sh.OpenInspector(&InspectorTarget{
+		NodeID:     "node_slot_1",
+		DefID:      defID,
+		DefVersion: 1,
+		Title:      "插槽编辑测试",
+		Origin:     ir.OriginCustom,
+		Tier:       ir.TierL3,
+	})
+	sh.InspectorState().Section = "structure"
+
+	tt := ui.NewTester(func() {
+		sh.withHost(func() {
+			c := ui.Current()
+			c.SetTheme(theme.LightTheme())
+			tok := theme.GetTokens(c.Theme())
+			ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Gap(float32(tok.Spacing12))).Children(func() {
+					sh.renderDrawerInspector(tok)
+				})
+			})
+		})
+	}, 420, 900)
+	tt.Frame()
+
+	// Add two children: badge, then metric.
+	if err := tt.Click("+ 添加子项"); err != nil {
+		t.Fatalf("click + 添加子项 (1): %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("Badge (badge)"); err != nil {
+		t.Fatalf("pick badge: %v (texts=%v)", err, tt.Texts())
+	}
+	tt.Frame()
+	if err := tt.Click("+ 添加子项"); err != nil {
+		t.Fatalf("click + 添加子项 (2): %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("Metric (metric)"); err != nil {
+		t.Fatalf("pick metric: %v (texts=%v)", err, tt.Texts())
+	}
+	tt.Frame()
+	got := sh.InspectorState().Target.SlotChildren["annotations"]
+	if len(got) != 2 || got[0] != "badge" || got[1] != "metric" {
+		t.Fatalf("expected [badge metric], got %v", got)
+	}
+
+	// Move metric up -> [metric badge].
+	if err := tt.Click("上移 metric"); err != nil {
+		t.Fatalf("click 上移 metric: %v", err)
+	}
+	tt.Frame()
+	got = sh.InspectorState().Target.SlotChildren["annotations"]
+	if len(got) != 2 || got[0] != "metric" || got[1] != "badge" {
+		t.Fatalf("expected [metric badge] after move up, got %v", got)
+	}
+
+	// Move metric down -> [badge metric].
+	if err := tt.Click("下移 metric"); err != nil {
+		t.Fatalf("click 下移 metric: %v", err)
+	}
+	tt.Frame()
+	got = sh.InspectorState().Target.SlotChildren["annotations"]
+	if len(got) != 2 || got[0] != "badge" || got[1] != "metric" {
+		t.Fatalf("expected [badge metric] after move down, got %v", got)
+	}
+
+	// Remove badge -> [metric].
+	if err := tt.Click("移除 badge"); err != nil {
+		t.Fatalf("click 移除 badge: %v", err)
+	}
+	tt.Frame()
+	got = sh.InspectorState().Target.SlotChildren["annotations"]
+	if len(got) != 1 || got[0] != "metric" {
+		t.Fatalf("expected [metric] after remove, got %v", got)
+	}
+
+	// Save persists slot children into Vault JSON (single bump v1 -> v2, single toast).
+	if err := tt.Click("保存为我的组件"); err != nil {
+		t.Fatalf("click 保存为我的组件: %v", err)
+	}
+	tt.Frame()
+	if sh.Toasts == nil || sh.Toasts.Len() != 1 {
+		t.Fatalf("expected 1 toast after save, got %v", sh.Toasts)
+	}
+	reloaded, err := v.LoadCustomComponent(defID)
+	if err != nil {
+		t.Fatalf("LoadCustomComponent: %v", err)
+	}
+	if reloaded.Version != 2 {
+		t.Fatalf("expected single bump v2, got v%d", reloaded.Version)
+	}
+	rootNode := reloaded.TemplateNodes[reloaded.TemplateRoot]
+	if rootNode == nil || len(rootNode.SlotChildren["annotations"]) != 1 || rootNode.SlotChildren["annotations"][0] != "metric" {
+		t.Fatalf("expected persisted slot_children annotations=[metric], got root=%+v", rootNode)
 	}
 }
 

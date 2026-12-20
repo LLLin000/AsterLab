@@ -367,17 +367,26 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 	trimSVG := strings.TrimSpace(svgRaw)
 	isPlaceholderSVG := trimSVG == "" || (strings.HasPrefix(trimSVG, "<svg") && strings.HasSuffix(trimSVG, "></svg>") && strings.Count(trimSVG, "<") == 2)
 	hasGraphic := strings.TrimSpace(src) != "" || !isPlaceholderSVG
+	isNested := v.StepID != ""
 	cardHoverSig := ui.NewSignal(false)
 	dragOverSig := ui.NewSignal(false)
+	padV := float32(tok.Spacing12)
+	padH := float32(tok.Spacing16)
+	if isNested {
+		padV = float32(tok.Spacing8)
+		padH = 0
+	}
 	card := ui.Column().Key("live-fig:"+moduleID).Focusable().
 		Style(
 			style.Width(style.Fill),
 			style.Gap(float32(tok.Spacing8)),
-			style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)),
+			style.Padding(padV, padH),
 			style.When(dragOverSig.Get, style.BorderWidth(2), style.BorderColor(tok.Accent)),
 		).
 		OnHover(func(in bool) { cardHoverSig.Set(in) })
-	kit.ApplyElevation(card, tok, kit.ElevationCard)
+	if !isNested {
+		kit.ApplyElevation(card, tok, kit.ElevationCard)
+	}
 	if editableDesign {
 		card.OnFileDragOver(func(over bool) { dragOverSig.Set(over) })
 	}
@@ -389,6 +398,9 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 		v.invalidate()
 	}
 	card.Children(func() {
+		if isNested {
+			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+		}
 		if hasGraphic {
 			heroBox := ui.Column().Key("fig-inline-hero:" + moduleID).Style(style.Width(style.Fill))
 			if !openFig {
@@ -400,6 +412,11 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 		} else {
 			dropBox := ui.Row().Key("live-fig-empty:"+moduleID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Radius(tok.InnerPanelRadius(tok.Spacing8)), style.Background(tok.Elevated.Alpha(0.7)), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Align(style.Center), style.Gap(float32(tok.Spacing12)))
 			theme.ApplyRecessedWell(dropBox, tok)
+			if editableDesign {
+				dropBox.OnClick(func() {
+					card.Focus()
+				})
+			}
 			dropBox.Children(func() {
 				ui.Icon(lucide.Image()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 				ui.Text("拖入或点击添加实验图 / SVG").
@@ -455,7 +472,8 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 							Style(
 								style.Grow(1),
 								style.MinWidth(0),
-								style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)),
+								style.Justify(style.Start),
+								style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)),
 								style.Radius(float32(tok.ControlRadius)),
 								style.Hover(style.Background(tok.Text.Alpha(0.04))),
 							).Label("编辑图注")
@@ -494,9 +512,7 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 	})
 
 	if editableDesign {
-		card.OnClick(func() {
-			card.Focus()
-		}).OnShortcut(ui.Cmd, ui.KeyV, func() {
+		card.OnShortcut(ui.Cmd, ui.KeyV, func() {
 			pasteFromClipboard()
 			v.invalidate()
 		}).OnFileDrop(func(dropped []string) {

@@ -86,14 +86,14 @@ func (v *View) renderDocumentSheetBody() {
 					ui.Text(expTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3.2))
 					if expData != nil {
 						if sched := NormalizeDateYMD(textValue(expData, "scheduled_date")); sched != "" {
-							components.Badge("计划 "+sched, components.BadgeNeutral)
+							inlineBadge("计划 "+sched, components.BadgeNeutral)
 						}
 					}
 					sheetTag := "实验方案预览"
 					if strings.TrimSpace(v.RunID) != "" {
 						sheetTag = "实验实测记录"
 					}
-					components.Badge(sheetTag, components.BadgeAccent)
+					inlineBadge(sheetTag, components.BadgeAccent)
 				})
 
 				if expData != nil {
@@ -155,7 +155,7 @@ func (v *View) renderDocumentSheetBody() {
 			if len(steps) > 0 {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2)), style.Padding(t.Space(2), t.Space(0), t.Space(0), t.Space(0))).Children(func() {
 					ui.Text("二、完整实验操作流程").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-					components.Badge(fmt.Sprintf("共 %d 步", len(steps)), components.BadgeNeutral)
+					inlineBadge(fmt.Sprintf("共 %d 步", len(steps)), components.BadgeNeutral)
 				})
 			}
 
@@ -168,13 +168,13 @@ func (v *View) renderDocumentSheetBody() {
 
 				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(t.Space(3))).Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-						components.Badge(fmt.Sprintf("步骤 %02d", idx+1), components.BadgeAccent)
+						inlineBadge(fmt.Sprintf("步骤 %02d", idx+1), components.BadgeAccent)
 						ui.Text(stepTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 						if tps != "" {
-							components.Badge(tps, components.BadgeNeutral)
+							inlineBadge(tps, components.BadgeNeutral)
 						}
 						if execMode == "organizational" {
-							components.Badge("组织分组", components.BadgeNeutral)
+							inlineBadge("组织分组", components.BadgeNeutral)
 						}
 					})
 					StepBlockComposer(v, step)

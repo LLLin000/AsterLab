@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/internal/uikit/kit"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 	"github.com/LLLin000/AsterCore/vizui"
@@ -202,11 +203,16 @@ func (v *View) renderGroupTable(data map[string]any) {
 					StyleSelectQuiet(tok, sel)
 					sel.Trigger.Children(func() {
 						ui.Text(func() string { return groupRoleLabel(roleSig.Get()) }).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
+						renderSelectChevron(tok, sel)
 					})
 					sel.Popup(func(panel ui.Element) {
-						for _, opt := range []string{"control", "treatment", "comparator", "reference"} {
+						StyleSelectPopupPanel(tok, panel)
+						curRole := roleSig.Peek()
+						for _, opt := range canonicalGroupRoleOptions {
 							opt := opt
-							sel.Item(opt).Children(func() {
+							item := sel.Item(opt)
+							StyleSelectOptionItem(tok, item, curRole == opt || (opt == "positive_control" && curRole == "comparator"))
+							item.Children(func() {
 								ui.Text(groupRoleLabel(opt)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
 							})
 						}
@@ -418,6 +424,8 @@ func (v *View) renderUnifiedGroupTable(
 		}
 		hasFactors := len(factorCols) > 0
 		hasTechRep := groupTableHasTechRepeats(rows)
+		techRepToggle := v.ensureWidgetBool("gt_show_rep:" + moduleID)
+		showTechRepCol := hasTechRep || *techRepToggle
 		matrixMode := hasFactors && !compact && len(factorCols) <= 5
 		touchMode := compact || v.MobileCompact || isMobileAsterdocViewport(v)
 
@@ -470,11 +478,16 @@ func (v *View) renderUnifiedGroupTable(
 				StyleSelectQuiet(tok, sel)
 				sel.Trigger.Children(func() {
 					ui.Text(func() string { return groupRoleLabel(rSig.Get()) }).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+					renderSelectChevron(tok, sel)
 				})
 				sel.Popup(func(panel ui.Element) {
-					for _, opt := range []string{"control", "treatment", "comparator", "reference", "vehicle", "positive_control", "blank"} {
+					StyleSelectPopupPanel(tok, panel)
+					curRole := rSig.Peek()
+					for _, opt := range canonicalGroupRoleOptions {
 						opt := opt
-						sel.Item(opt).Children(func() {
+						item := sel.Item(opt)
+						StyleSelectOptionItem(tok, item, curRole == opt || (opt == "positive_control" && curRole == "comparator"))
+						item.Children(func() {
 							ui.Text(groupRoleLabel(opt)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
 						})
 					}
@@ -489,10 +502,6 @@ func (v *View) renderUnifiedGroupTable(
 		renderCondField := func(idx int, gid, cond string, rowHover *ui.Signal[bool]) {
 			if editable {
 				cBuf := v.ensureWidgetDraft(fmt.Sprintf("gt_c:%s:%d:%s", moduleID, idx, gid), cond)
-				cPh := "—"
-				if rowHover.Peek() || touchMode || cond != "" {
-					cPh = "处理条件"
-				}
 				commitCond := func() {
 					if strings.TrimSpace(*cBuf) != strings.TrimSpace(cond) {
 						next := cloneRowsSlice(rows)
@@ -503,7 +512,13 @@ func (v *View) renderUnifiedGroupTable(
 						}
 					}
 				}
-				tb := BorderlessTextInput(tok, cBuf, float32(tok.TextMeta), false, cPh)
+				tb := BorderlessTextInput(tok, cBuf, float32(tok.TextMeta), false, "")
+				tb.Placeholder(func() string {
+					if rowHover.Get() || touchMode || cond != "" {
+						return "处理条件"
+					}
+					return "—"
+				})
 				tb.Style(style.TextColor(tok.TextMuted))
 				tb.OnSubmit(commitCond).
 					OnFocus(func(focused bool) {
@@ -519,10 +534,6 @@ func (v *View) renderUnifiedGroupTable(
 		renderIntField := func(idx int, gid, draftSuffix, fieldKey, initStr, ph string, width float32, rowHover *ui.Signal[bool]) {
 			if editable {
 				buf := v.ensureWidgetDraft(fmt.Sprintf("gt_%s:%s:%d:%s", draftSuffix, moduleID, idx, gid), initStr)
-				dispPh := "—"
-				if rowHover.Peek() || touchMode || initStr != "" {
-					dispPh = ph
-				}
 				commitInt := func() {
 					if strings.TrimSpace(*buf) != initStr {
 						next := cloneRowsSlice(rows)
@@ -539,7 +550,13 @@ func (v *View) renderUnifiedGroupTable(
 					}
 				}
 				ui.Box().Style(style.Width(width), style.NoShrink(true)).Children(func() {
-					tb := BorderlessTextInput(tok, buf, float32(tok.TextMeta), false, dispPh)
+					tb := BorderlessTextInput(tok, buf, float32(tok.TextMeta), false, "")
+					tb.Placeholder(func() string {
+						if rowHover.Get() || touchMode || initStr != "" {
+							return ph
+						}
+						return "—"
+					}).Keyboard(ui.KeyboardNumber)
 					tb.Key(fmt.Sprintf("gt-%s:%s:%d", draftSuffix, moduleID, idx))
 					tb.Label(fmt.Sprintf("组别 %d %s", idx+1, ph))
 					tb.Style(style.FontFeatures("tnum"))
@@ -629,7 +646,7 @@ func (v *View) renderUnifiedGroupTable(
 						ui.Box().Style(style.Width(float32(tok.Spacing48)), style.NoShrink(true)).Children(func() {
 							ui.Text("n").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.SingleLine(true))
 						})
-						if hasTechRep {
+						if showTechRepCol {
 							ui.Box().Style(style.Width(float32(tok.Spacing48)*1.05), style.NoShrink(true)).Children(func() {
 								ui.Text("复孔").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.SingleLine(true))
 							})
@@ -658,7 +675,7 @@ func (v *View) renderUnifiedGroupTable(
 						}
 						rowAttrs := []style.Attr{
 							style.Width(style.Fill),
-							style.Padding(float32(tok.Spacing4)+2, float32(tok.Spacing8)),
+							style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
 							style.Background(rowBg),
 							style.Align(style.Center),
 							style.Gap(float32(tok.Spacing8)),
@@ -738,7 +755,7 @@ func (v *View) renderUnifiedGroupTable(
 							} else {
 								renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing48), rowHover)
 							}
-							if hasTechRep {
+							if showTechRepCol {
 								renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing48)*1.05, rowHover)
 							}
 							renderDeleteBtn(idx, gid, rowHover)
@@ -917,11 +934,10 @@ func (v *View) renderUnifiedGroupTable(
 					}
 				}
 			} else {
-				// Legacy condition-only group_table (auto-hides empty 复孔 column)
+				// Legacy condition-only group_table (auto-hides empty 复孔 column until data exists or user toggles + 复孔)
 				nColW := float32(tok.Spacing48) * 0.95
 				repColW := float32(tok.Spacing48) * 1.05
 				dotsColW := float32(tok.Spacing48) * 1.6
-				showTechRepCol := hasTechRep || editable
 				hasAnyDots := false
 				for idx, rm := range rows {
 					_, _, _, _, _, _, rIndN, rTechR := rowMeta(idx, rm)
@@ -966,7 +982,7 @@ func (v *View) renderUnifiedGroupTable(
 					}
 					rowAttrs := []style.Attr{
 						style.Width(style.Fill),
-						style.Padding(float32(tok.Spacing4)+2, float32(tok.Spacing8)),
+						style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
 						style.Background(rowBg),
 						style.Align(style.Center),
 						style.Gap(float32(tok.Spacing8)),
@@ -1153,6 +1169,15 @@ func (v *View) renderUnifiedGroupTable(
 						v.invalidate()
 					})
 
+					if !compact && !showTechRepCol {
+						addRepBtn := components.Button("+ 复孔", components.ButtonGhost)
+						addRepBtn.Key("gt-add-rep-btn:" + moduleID)
+						addRepBtn.OnClick(func() {
+							*techRepToggle = true
+							v.invalidate()
+						})
+					}
+
 					if !*addFacOpen {
 						addFacBtn := components.Button("+ 因子列", components.ButtonGhost)
 						addFacBtn.Key("gt-add-fac-btn:" + moduleID)
@@ -1207,12 +1232,24 @@ func (v *View) blankWellCountForGroup(gid, role string, indN, techR float64) int
 	return 0
 }
 
+// canonicalGroupRoleOptions is the single source of truth for group role
+// dropdowns; every option maps to a strictly unique display label.
+var canonicalGroupRoleOptions = []string{
+	"control",
+	"treatment",
+	"positive_control",
+	"negative_control",
+	"vehicle",
+	"reference",
+	"blank",
+}
+
 func groupRoleBadge(role string) {
 	switch role {
 	case "treatment":
-		components.Badge(groupRoleLabel(role), components.BadgeAccent)
+		inlineBadge(groupRoleLabel(role), components.BadgeAccent)
 	default:
-		components.Badge(groupRoleLabel(role))
+		inlineBadge(groupRoleLabel(role))
 	}
 }
 
@@ -1318,7 +1355,7 @@ func (v *View) renderParamTable(data map[string]any) {
 							if unit != "" && !strings.HasSuffix(disp, unit) {
 								disp += " " + unit
 							}
-							components.Badge("实测 "+disp, components.BadgeSuccess)
+							inlineBadge("实测 "+disp, components.BadgeSuccess)
 						} else {
 							ui.Text("—").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 						}
@@ -1586,12 +1623,13 @@ func (v *View) renderUnifiedParamTable(tok theme.Tokens, moduleID, title string,
 					}
 					if editableDesign {
 						valBtn := ui.ButtonBase().Key(fmt.Sprintf("pt-val-btn:%s:%d:%s", moduleID, idx, key)).
-							Style(style.Width(style.Fill), style.Align(style.Start)).Label(label + " " + disp)
+							Style(style.Width(style.Fill), style.Align(style.Start), style.Justify(style.Start)).Label(label + " " + disp)
 						valBtn.Children(func() {
 							ui.Text(disp).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
 						})
 						valBtn.OnClick(func() {
 							*editingKeyPtr = key
+							v.invalidate()
 						})
 					} else {
 						ui.Text(disp).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
@@ -1837,7 +1875,7 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 			})
 		}
 		if !v.ReadOnly || v.OnExportTidyCSV != nil {
-			compactIconButton(lucide.Ellipsis(), "表格选项与数据源绑定").PopoverMenuButton(func(m *ui.Menu) {
+			kit.PopoverMenuButton(compactIconButton(lucide.Ellipsis(), "表格选项与数据源绑定"), func(m *ui.Menu) {
 				if !v.ReadOnly {
 					m.Item("添加行").OnClick(func() {
 						next := cloneRowsSlice(authoredRows)
@@ -1978,13 +2016,19 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 							ui.Text("列设置").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 							components.TextBox(lblSig, components.TextBoxOptions{Placeholder: "列名"})
 							kSel := ui.SelectBase(kindSig)
+							StyleSelectQuiet(tok, kSel)
 							kSel.Trigger.Children(func() {
 								ui.Text(func() string { return valueKindLabel(kindSig.Get()) }).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
+								renderSelectChevron(tok, kSel)
 							})
 							kSel.Popup(func(p ui.Element) {
+								StyleSelectPopupPanel(tok, p)
+								curKind := kindSig.Peek()
 								for _, opt := range []string{"number", "text", "categorical", "formula"} {
 									opt := opt
-									kSel.Item(opt).Children(func() {
+									item := kSel.Item(opt)
+									StyleSelectOptionItem(tok, item, curKind == opt)
+									item.Children(func() {
 										ui.Text(valueKindLabel(opt)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
 									})
 								}
@@ -2109,7 +2153,7 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 						minV, hasMin := numericValue(cm["min"])
 						maxV, hasMax := numericValue(cm["max"])
 
-						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
 							if vkind == "formula" {
 								res, err := EvalFormula(textValue(cm, "formula"), rowVars)
 								if err != nil {
@@ -2218,7 +2262,7 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 							if rowQual.Category == "abnormal" {
 								bv = components.BadgeWarning
 							}
-							components.Badge(rowQual.Label, bv)
+							inlineBadge(rowQual.Label, bv)
 						}
 					}
 				})
@@ -2672,7 +2716,7 @@ func (v *View) renderDataTable(data map[string]any) {
 					if interactiveRun {
 						if st := v.TableSubmitStatus[moduleID]; st != "" {
 							ui.Row().Key("tbl-status:" + moduleID).Style(style.Align(style.Center)).Children(func() {
-								components.Badge(st, components.BadgeSuccess)
+								inlineBadge(st, components.BadgeSuccess)
 							})
 						}
 						iconButton(lucide.Check(), "保存本表数据", components.ButtonSecondary).OnClick(func() {
@@ -2962,13 +3006,19 @@ func (v *View) renderDataTable(data map[string]any) {
 							if interactiveRun {
 								qSig := stringSignalFromPtr(v, qKey, qDraft)
 								qSel := ui.SelectBase(qSig)
+								StyleSelectQuiet(tok, qSel)
 								qSel.Trigger.Children(func() {
 									ui.Text(func() string { return "读数: " + qSig.Get() }).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
+									renderSelectChevron(tok, qSel)
 								})
 								qSel.Popup(func(panel ui.Element) {
+									StyleSelectPopupPanel(tok, panel)
+									curQ := qSig.Peek()
 									for _, opt := range []string{"正常", "<LOD", ">ULOQ", "未检出"} {
 										opt := opt
-										qSel.Item(opt).Children(func() {
+										item := qSel.Item(opt)
+										StyleSelectOptionItem(tok, item, curQ == opt)
+										item.Children(func() {
 											ui.Text(opt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
 										})
 									}
@@ -2983,13 +3033,19 @@ func (v *View) renderDataTable(data map[string]any) {
 							if interactiveRun {
 								sSig := stringSignalFromPtr(v, sDraftKey, sDraft)
 								sSel := ui.SelectBase(sSig)
+								StyleSelectQuiet(tok, sSel)
 								sSel.Trigger.Children(func() {
 									ui.Text(func() string { return "样本: " + sSig.Get() }).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+									renderSelectChevron(tok, sSel)
 								})
 								sSel.Popup(func(panel ui.Element) {
+									StyleSelectPopupPanel(tok, panel)
+									curS := sSig.Peek()
 									for _, opt := range []string{"正常", "QC剔除", "删失", "重做"} {
 										opt := opt
-										sSel.Item(opt).Children(func() {
+										item := sSel.Item(opt)
+										StyleSelectOptionItem(tok, item, curS == opt)
+										item.Children(func() {
 											ui.Text(opt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
 										})
 									}
@@ -3073,7 +3129,7 @@ func (v *View) renderMobileDataTableCards(
 			ui.Column().Key(fmt.Sprintf("mb-dt-card:%s:%d", moduleID, rIdx)).Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(t.Space(2))).Children(func() {
 				focusedCellSig := freshFocusSignal(v)
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-					components.Badge(fmt.Sprintf("#%d", rIdx+1), components.BadgeNeutral)
+					inlineBadge(fmt.Sprintf("#%d", rIdx+1), components.BadgeNeutral)
 					ui.Text(sampleID).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 				})
 				for _, cm := range cols {
@@ -3160,13 +3216,19 @@ func (v *View) renderMobileDataTableCards(
 						if interactiveRun {
 							qSig := stringSignalFromPtr(v, qKey, qDraft)
 							qSel := ui.SelectBase(qSig)
+							StyleSelectQuiet(tok, qSel)
 							qSel.Trigger.Children(func() {
 								ui.Text(func() string { return "读数: " + qSig.Get() }).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
+								renderSelectChevron(tok, qSel)
 							})
 							qSel.Popup(func(panel ui.Element) {
+								StyleSelectPopupPanel(tok, panel)
+								curQ := qSig.Peek()
 								for _, opt := range []string{"正常", "<LOD", ">ULOQ", "未检出"} {
 									opt := opt
-									qSel.Item(opt).Children(func() {
+									item := qSel.Item(opt)
+									StyleSelectOptionItem(tok, item, curQ == opt)
+									item.Children(func() {
 										ui.Text(opt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
 									})
 								}
@@ -3181,13 +3243,19 @@ func (v *View) renderMobileDataTableCards(
 						if interactiveRun {
 							sSig := stringSignalFromPtr(v, sDraftKey, sDraft)
 							sSel := ui.SelectBase(sSig)
+							StyleSelectQuiet(tok, sSel)
 							sSel.Trigger.Children(func() {
 								ui.Text(func() string { return "样本: " + sSig.Get() }).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+								renderSelectChevron(tok, sSel)
 							})
 							sSel.Popup(func(panel ui.Element) {
+								StyleSelectPopupPanel(tok, panel)
+								curS := sSig.Peek()
 								for _, opt := range []string{"正常", "QC剔除", "删失", "重做"} {
 									opt := opt
-									sSel.Item(opt).Children(func() {
+									item := sSel.Item(opt)
+									StyleSelectOptionItem(tok, item, curS == opt)
+									item.Children(func() {
 										ui.Text(opt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
 									})
 								}
@@ -3198,7 +3266,7 @@ func (v *View) renderMobileDataTableCards(
 								}
 							})
 						} else if sStatus != "正常" {
-							components.Badge(sStatus, components.BadgeWarning)
+							inlineBadge(sStatus, components.BadgeWarning)
 						}
 					})
 				}
@@ -3250,13 +3318,19 @@ func (v *View) renderDataTableAddColBar(tok theme.Tokens, moduleID string, cols 
 			components.TextBox(lblSig, components.TextBoxOptions{Placeholder: "列名（如菌落数）"}).Style(style.Width(style.Fill))
 			ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
 				kSel := ui.SelectBase(kindSig)
+				StyleSelectQuiet(tok, kSel)
 				kSel.Trigger.Children(func() {
 					ui.Text(func() string { return valueKindLabel(kindSig.Get()) }).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
+					renderSelectChevron(tok, kSel)
 				})
 				kSel.Popup(func(panel ui.Element) {
+					StyleSelectPopupPanel(tok, panel)
+					curKind := kindSig.Peek()
 					for _, opt := range []string{"number", "text", "categorical", "formula"} {
 						opt := opt
-						kSel.Item(opt).Children(func() {
+						item := kSel.Item(opt)
+						StyleSelectOptionItem(tok, item, curKind == opt)
+						item.Children(func() {
 							ui.Text(valueKindLabel(opt)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
 						})
 					}
@@ -3295,13 +3369,19 @@ func (v *View) renderDataTableAddColBar(tok theme.Tokens, moduleID string, cols 
 					components.TextBox(lblSig, components.TextBoxOptions{Placeholder: "列名（如菌落数）"})
 				})
 				kSel := ui.SelectBase(kindSig)
+				StyleSelectQuiet(tok, kSel)
 				kSel.Trigger.Children(func() {
 					ui.Text(func() string { return valueKindLabel(kindSig.Get()) }).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
+					renderSelectChevron(tok, kSel)
 				})
 				kSel.Popup(func(panel ui.Element) {
+					StyleSelectPopupPanel(tok, panel)
+					curKind := kindSig.Peek()
 					for _, opt := range []string{"number", "text", "categorical", "formula"} {
 						opt := opt
-						kSel.Item(opt).Children(func() {
+						item := kSel.Item(opt)
+						StyleSelectOptionItem(tok, item, curKind == opt)
+						item.Children(func() {
 							ui.Text(valueKindLabel(opt)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
 						})
 					}

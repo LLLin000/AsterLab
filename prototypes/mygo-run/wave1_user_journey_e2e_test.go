@@ -54,7 +54,7 @@ func TestWave1_UserJourney_BlankToMultiPlateUIOnlyE2E(t *testing.T) {
 	// Scroll helper searching both downward and upward until target is within the visible viewport.
 	scrollToTarget := func(target string) bool {
 		t.Helper()
-		if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 40 && r.Y+r.H <= 890 {
+		if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 40 && r.Y+r.H <= 785 {
 			return true
 		}
 		pt := ui.Point{X: 680, Y: 450}
@@ -62,7 +62,7 @@ func TestWave1_UserJourney_BlankToMultiPlateUIOnlyE2E(t *testing.T) {
 			tt.Scroll(pt, 0, -240)
 			tt.Frame()
 			tm.scrolls++
-			if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 40 && r.Y+r.H <= 890 {
+			if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 40 && r.Y+r.H <= 785 {
 				return true
 			}
 		}
@@ -70,7 +70,7 @@ func TestWave1_UserJourney_BlankToMultiPlateUIOnlyE2E(t *testing.T) {
 			tt.Scroll(pt, 0, 240)
 			tt.Frame()
 			tm.scrolls++
-			if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 40 && r.Y+r.H <= 890 {
+			if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 40 && r.Y+r.H <= 785 {
 				return true
 			}
 		}

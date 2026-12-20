@@ -155,7 +155,7 @@ func referenceSpec() ModuleSpec {
 		ui.Row().Style(s.Padding(t.Space(2), t.Space(3)), s.Radius(t.Radius), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.
 			Border), s.Gap(t.Space(2)), s.Align(s.Center)).Children(func() {
 			tok := theme.GetTokens(t)
-			components.Badge("引用")
+			inlineBadge("引用")
 			ui.Text(ref).Style(s.FontSize(float32(tok.TextData)), s.TextColor(s.Palette.Text))
 			if view != "" {
 				ui.Text("· "+view).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(s.Palette.TextMuted))
@@ -196,7 +196,7 @@ func groupSpec() ModuleSpec {
 			ui.Box().Style(s.Width(t.Space(2)), s.Height(t.Space(2)), s.Radius(t.Radius), s.Background(groupColorForCtx(textValue(data, "id"))))
 			ui.Text(textValue(data, "name")).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 			if role := textValue(data, "role"); role != "" {
-				components.Badge(role)
+				inlineBadge(role)
 			}
 			if condition := textValue(data, "condition"); condition != "" {
 				ui.Text(condition).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(s.Palette.TextMuted))
@@ -255,14 +255,14 @@ func renderStepSummary(v *View, data map[string]any) {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8)), s.Align(s.Center)).Children(func() {
 			ui.Text(textValue(data, "title")).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
 			if exec := textValue(data, "execution"); exec == "organizational" {
-				components.Badge("组织分组")
+				inlineBadge("组织分组")
 			} else if v == nil || !v.UnifiedLive {
-				components.Badge("步骤", components.BadgeAccent)
+				inlineBadge("步骤", components.BadgeAccent)
 			}
 			ui.Spacer()
 			for _, tp := range stringList(data, "timepoints") {
 				if strings.TrimSpace(tp) != "" {
-					components.Badge(tp)
+					inlineBadge(tp)
 				}
 			}
 		})
@@ -309,7 +309,7 @@ func workflowSpec() ModuleSpec {
 				Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(s.Palette.TextMuted), s.FontFeatures("tnum"))
 			ui.Row().Style(s.Wrap(true), s.Gap(t.Space(1))).Children(func() {
 				for _, step := range steps {
-					components.Badge(step)
+					inlineBadge(step)
 				}
 			})
 		})
@@ -334,14 +334,14 @@ func instrumentProfileSpec() ModuleSpec {
 					ui.Text("· "+model).Style(s.FontSize(float32(tok.TextData)), s.TextColor(s.Palette.TextMuted))
 				}
 				ui.Spacer()
-				components.Badge("能力档案")
+				inlineBadge("能力档案")
 			})
 			if capabilities, ok := data["capabilities"].([]any); ok {
 				ui.Row().Style(s.Wrap(true), s.Gap(t.Space(1))).Children(func() {
 					for _, raw := range capabilities {
 						item, _ := raw.(map[string]any)
 						if name := textValue(item, "name"); name != "" {
-							components.Badge(name)
+							inlineBadge(name)
 						}
 					}
 				})
@@ -359,7 +359,7 @@ func materialSpec() ModuleSpec {
 			Border), s.Gap(t.Space(1.5)), s.Align(s.Center)).Children(func() {
 			ui.Text(textValue(data, "name")).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 			if role := textValue(data, "role"); role != "" {
-				components.Badge(role)
+				inlineBadge(role)
 			}
 		})
 	})
@@ -374,7 +374,7 @@ func sampleSpec() ModuleSpec {
 			Border), s.Gap(t.Space(1.5)), s.Align(s.Center)).Children(func() {
 			ui.Text(textValue(data, "sample_id")).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 			if grp := textValue(data, "group_ref"); grp != "" {
-				components.Badge(grp)
+				inlineBadge(grp)
 			}
 		})
 	})
@@ -400,13 +400,13 @@ func readoutSpec() ModuleSpec {
 				ui.Text(title).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
 				ui.Spacer()
 				if vkind != "" {
-					components.Badge(readoutKindLabel(vkind), components.BadgeAccent)
+					inlineBadge(readoutKindLabel(vkind), components.BadgeAccent)
 				}
 				if unit != "" {
-					components.Badge(unit)
+					inlineBadge(unit)
 				}
 				if pfmt != "" {
-					components.Badge(pfmt + " 孔")
+					inlineBadge(pfmt + " 孔")
 				}
 			})
 			meta := nonEmpty([]string{

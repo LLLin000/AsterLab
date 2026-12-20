@@ -758,7 +758,7 @@ func TestWetLabUXConvergenceAndSpotlightTourVisualGate(t *testing.T) {
 	}, func(st *ui.Tester) {
 		st.Frame()
 		st.Frame()
-		if !st.HasText("3 / 5 · 交互组件与右键菜单") || !st.HasText("打开新手指南文档") {
+		if !st.HasText("3 / 5 · 交互组件") || !st.HasText("新手指南") {
 			t.Fatalf("expected spotlight tour overlay card visible")
 		}
 	})

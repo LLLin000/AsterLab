@@ -23,6 +23,7 @@ type LiveController struct {
 	inner           *nousui.LiveController
 	ownedAdvisor    *nlengine.SemanticAdvisor
 	activeSelection string
+	onTurnSent      func()
 }
 
 // LiveControllerOptions configures optional Scientific ACI & semantic assist
@@ -121,12 +122,41 @@ func (c *LiveController) Wait() {
 	c.inner.Wait()
 }
 
+// SetOnTurnSent registers a callback invoked right after Send dispatches a turn
+// (after SyncContext has pushed the turn's live context into the session).
+func (c *LiveController) SetOnTurnSent(fn func()) {
+	if c == nil {
+		return
+	}
+	c.onTurnSent = fn
+}
+
+// SyncContext dynamically refreshes VaultRoot, DocID, DocPath, and ActiveSelection
+// from DocProvider onto the underlying AsterNous controller so tab switches,
+// vault changes, and Inspector selections are never frozen at construction time.
+func (c *LiveController) SyncContext() nousui.LiveContext {
+	if c == nil {
+		return nousui.LiveContext{}
+	}
+	ctx := nousui.LiveContext{
+		VaultRoot:       c.p.vaultRoot(),
+		DocID:           docIDFromProvider(c.p),
+		DocPath:         c.p.path(),
+		ActiveSelection: c.ActiveSelection(),
+	}
+	if c.inner != nil {
+		c.inner.UpdateContext(ctx)
+	}
+	return ctx
+}
+
 // SetActiveSelection updates the focused scientific object ID tracked for ACI disambiguation.
 func (c *LiveController) SetActiveSelection(id string) {
 	if c == nil {
 		return
 	}
 	c.activeSelection = strings.TrimSpace(id)
+	c.SyncContext()
 }
 
 // ActiveSelection returns the current active scientific object ID from DocProvider or cached state.
@@ -146,6 +176,7 @@ func (c *LiveController) Send(prompt string) {
 	if c == nil || c.inner == nil {
 		return
 	}
+	c.SyncContext()
 	if c.p.AlwaysAskEdit != nil && c.Store != nil {
 		st := c.Store.Settings.Peek()
 		want := c.p.AlwaysAskEdit()
@@ -155,6 +186,9 @@ func (c *LiveController) Send(prompt string) {
 		}
 	}
 	c.inner.Send(prompt, nil)
+	if c.onTurnSent != nil {
+		c.onTurnSent()
+	}
 }
 
 func (c *LiveController) Approve(interruptID string, approved bool) {
@@ -199,6 +233,7 @@ func (c *LiveController) SaveSettings(st nousui.SettingsState) error {
 	if c == nil || c.inner == nil {
 		return nil
 	}
+	c.SyncContext()
 	if err := c.inner.ApplySettings(context.Background(), st); err != nil {
 		_ = nousui.SaveSettingsFile(c.p.vaultRoot(), st)
 		return err
@@ -210,6 +245,7 @@ func (c *LiveController) SwitchSession(id string) error {
 	if c == nil || c.inner == nil {
 		return nil
 	}
+	c.SyncContext()
 	return c.inner.SwitchSession(context.Background(), id)
 }
 
@@ -217,6 +253,7 @@ func (c *LiveController) NewSession() {
 	if c == nil || c.Store == nil {
 		return
 	}
+	c.SyncContext()
 	id := c.Store.NewSession("", docIDFromProvider(c.p))
 	if c.inner != nil {
 		_ = c.inner.SwitchSession(context.Background(), id)

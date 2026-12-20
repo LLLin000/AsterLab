@@ -2,10 +2,12 @@ package asterdoc
 
 import (
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/icons/lucide"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/internal/uikit/kit"
 )
 
 func freshFocusSignal(v *View) *ui.Signal[string] {
@@ -58,17 +60,91 @@ func StyleSelectQuiet[T comparable](tok theme.Tokens, sel *ui.SelectParts[T]) {
 		return
 	}
 	sel.Trigger.Style(
+		s.Direction(s.Horizontal),
+		s.Align(s.Center),
+		s.Justify(s.Start),
+		s.AlignSelf(s.Center),
+		s.Gap(float32(tok.Spacing4)),
+		s.Cursor(s.CursorPointer),
+		s.NoShrink(true),
 		s.Background(s.Transparent),
 		s.BorderWidth(0),
-		s.Justify(s.Start),
-		s.AlignSelf(s.Start),
 		s.Radius(float32(tok.ControlRadius)),
-		s.Padding(float32(tok.Spacing4), float32(tok.Spacing20)+float32(tok.Spacing4)*0.5, float32(tok.Spacing4), float32(tok.Spacing4)*1.5),
+		s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
 		s.Hover(s.Background(tok.Text.Alpha(0.045))),
 		s.Focused(s.Background(tok.Text.Alpha(0.045))),
 		s.Pressed(s.Background(tok.Text.Alpha(0.08))),
 		ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Colors: true}),
 	)
+}
+
+// renderSelectChevron renders a compact rotating chevron affordance inside a
+// quiet ui.SelectBase trigger.
+func renderSelectChevron[T comparable](tok theme.Tokens, sel *ui.SelectParts[T]) {
+	attrs := []s.Attr{
+		s.Width(float32(tok.IconSm)),
+		s.Height(float32(tok.IconSm)),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.NoShrink(true),
+		ui.Animate(&ui.Transition{Animation: theme.MotionSnappy, Pose: true}),
+	}
+	if sel != nil {
+		attrs = append(attrs, s.When(sel.Open, s.Rotate(180)))
+	}
+	ui.Box().Style(attrs...).Children(func() {
+		ui.Icon(lucide.ChevronDown()).Style(
+			s.Width(float32(tok.Spacing12)),
+			s.Height(float32(tok.Spacing12)),
+			s.TextColor(tok.TextMuted),
+		)
+	})
+}
+
+// StyleSelectPopupPanel styles a ui.SelectBase popup panel with an opaque
+// elevated surface, crisp border, shadow, PanelRadius, and 4px-grid padding.
+func StyleSelectPopupPanel(tok theme.Tokens, panel ui.Element) {
+	if !panel.Valid() {
+		return
+	}
+	kit.ApplyElevation(panel, tok, kit.ElevationFloating)
+	panel.Style(
+		s.Background(tok.Surface),
+		s.BorderWidth(1),
+		s.BorderColor(tok.Border),
+		s.Radius(float32(tok.PanelRadius)),
+		s.Padding(float32(tok.Spacing4)),
+		s.Gap(float32(tok.Spacing4)*0.5),
+		s.MinWidth(float32(tok.Spacing48)*2.5),
+	)
+}
+
+// StyleSelectOptionItem styles an individual ui.SelectBase option item with
+// concentric inner radius, 4px-grid padding, hover highlight, and selected state.
+func StyleSelectOptionItem(tok theme.Tokens, item ui.Element, selected bool) {
+	if !item.Valid() {
+		return
+	}
+	attrs := []s.Attr{
+		s.Direction(s.Horizontal),
+		s.Align(s.Center),
+		s.Justify(s.SpaceBetween),
+		s.Width(s.Fill),
+		s.Cursor(s.CursorPointer),
+		s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+		s.Radius(tok.InnerPanelRadius(tok.Spacing4)),
+		s.FontSize(float32(tok.TextData)),
+		s.TextColor(tok.Text),
+		s.Gap(float32(tok.Spacing8)),
+		s.Hover(s.Background(tok.GhostHover)),
+		s.Focused(s.Background(tok.GhostHover)),
+		s.Pressed(s.Background(tok.ElementActive)),
+		s.Checked(s.Background(tok.SelectedRow), s.FontWeight(s.Medium)),
+	}
+	if selected {
+		attrs = append(attrs, s.Background(tok.SelectedRow), s.FontWeight(s.Medium))
+	}
+	item.Style(attrs...)
 }
 
 func compactIconButton(icon *ui.SVG, label string, variant ...components.ButtonVariant) ui.Element {

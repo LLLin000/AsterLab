@@ -336,7 +336,7 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 		st.Frame()
 		st.Advance(220 * time.Millisecond)
 		st.Frame()
-		if !st.HasText("打开命令面板 / 快速切换实验") || !st.HasText("全局全文搜索 Vault") {
+		if !st.HasText("打开命令面板 / 快速切换实验") || !st.HasText("全库搜索") {
 			t.Fatalf("expected Obsidian hotkeys settings content")
 		}
 	})

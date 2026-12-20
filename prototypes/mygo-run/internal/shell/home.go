@@ -826,7 +826,7 @@ func renderHomeSectionHeader(tok theme.Tokens, title string, count int, isWarnin
 
 func renderHomeHoverActionPill(tok theme.Tokens, label string, withArrow bool) {
 	pill := ui.Row().
-		Style(style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Elevated), style.BorderWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5))
+		Style(style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Elevated), style.BorderWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing4)))
 	pill.Children(func() {
 		ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true))
 		if withArrow {
@@ -1074,7 +1074,7 @@ func (s *Shell) renderHomeUtilityColumn(tok theme.Tokens, isMobile bool) {
 			if !isMobile {
 				moreBtn := ui.ButtonBase().Key("home-tool-more").
 					Style(
-						style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+						style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
 						style.Radius(float32(tok.ControlRadius)),
 						style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true),
 						style.Background(style.Transparent),
@@ -1084,7 +1084,7 @@ func (s *Shell) renderHomeUtilityColumn(tok theme.Tokens, isMobile bool) {
 				theme.ApplyTactilePress(moreBtn)
 				kit.ApplyFocusRing(moreBtn, tok)
 				moreBtn.Children(func() {
-					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 						ui.Text("更多").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 						ui.Icon(lucide.ArrowUpRight()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 					})
@@ -1169,8 +1169,22 @@ func (s *Shell) renderHomePinsSection(tok theme.Tokens, isMobile bool) {
 	ui.Column().Key("home-pins-sec").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 		renderHomeSectionHeader(tok, "固定入口", len(s.HomePins), false)
 		if len(s.HomePins) == 0 {
-			ui.Text("暂无固定入口，可在文件树或工具中固定常用目标。").
-				Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+			emptyBox := ui.Row().Key("home-pins-empty").Style(
+				style.Width(style.Fill),
+				style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)),
+				style.Radius(float32(tok.PanelRadius)),
+				style.Background(tok.RecessedWell),
+				style.Align(style.Center),
+				style.Gap(float32(tok.Spacing12)),
+			)
+			emptyBox.Children(func() {
+				kit.IconBox(tok, lucide.Pin(), tok.TextMuted)
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Text("暂无固定入口").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+					ui.Text("在文件树或最近实验中右键选择「固定到主页」，常用实验与冻存盒即可在此直达。").
+						Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+				})
+			})
 			return
 		}
 		limit := len(s.HomePins)
@@ -1235,7 +1249,7 @@ func (s *Shell) renderHomePinsSection(tok theme.Tokens, isMobile bool) {
 					EndSlot: func() {
 						if broken && s.OnRemoveHomePin != nil {
 							rmBtn := ui.ButtonBase().Key("home-pin-rm-"+pin.ID).
-								Style(style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Warning.Alpha(0.13)), style.BorderWidth(0), style.Align(style.Center), style.Justify(style.Center)).
+								Style(style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Warning.Alpha(0.13)), style.BorderWidth(0), style.Align(style.Center), style.Justify(style.Center)).
 								Label("移除")
 							rmBtn.Children(func() {
 								ui.Text("移除").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.WarningText), style.SingleLine(true))

@@ -128,7 +128,7 @@ func (s *Shell) renderFeedbackDialog() {
 						fbModeCard.Children(func() {
 							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 								kit.IconBox(tok, lucide.Camera(), tok.Accent)
-								ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+								ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
 									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 										ui.Text("截图批注反馈").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 										if s.FeedbackMode {
@@ -143,15 +143,16 @@ func (s *Shell) renderFeedbackDialog() {
 									s.Invalidate()
 								})
 							})
-							if s.OnOpenFeedbackQueue != nil || s.OnStartFeedbackPick != nil {
+							showPick := s.FeedbackMode && s.OnStartFeedbackPick != nil
+							if s.OnOpenFeedbackQueue != nil || showPick {
 								ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
 									if s.OnOpenFeedbackQueue != nil {
 										components.Button("反馈队列", components.ButtonSecondary).OnClick(func() {
 											s.OnOpenFeedbackQueue()
 										})
 									}
-									if s.OnStartFeedbackPick != nil {
-										components.Button("立即框选截图", components.ButtonPrimary).OnClick(func() {
+									if showPick {
+										components.Button("立即框选截图", components.ButtonSecondary).OnClick(func() {
 											s.OnStartFeedbackPick()
 										})
 									}
@@ -372,7 +373,7 @@ func (s *Shell) renderWelcomeDialog() {
 								})
 								row.Children(func() {
 									kit.IconBox(tok, ch.ico, icoCol)
-									ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+									ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
 										ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 											ui.Text(ch.title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 											if ch.badge != "" {

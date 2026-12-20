@@ -78,6 +78,21 @@ func (a *app) cachedDocumentAnalysis(relPath, _ string, doc *asterdoc.Document) 
 	return res
 }
 
+func (a *app) pooledSelectString(key, current string, onChange func(string)) *ui.Signal[string] {
+	sig := a.pool().String(key, nil)
+	if sig.Peek() != current {
+		sig.Set(current)
+	}
+	if onChange != nil {
+		ui.Watch(sig.Get, func(nextVal, prev string) {
+			if nextVal != prev {
+				onChange(nextVal)
+			}
+		})
+	}
+	return sig
+}
+
 func (a *app) ensureLiveViewsMap() {
 	if a.liveViews == nil {
 		a.liveViews = map[string]*asterdoc.View{}
@@ -479,7 +494,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 					})
 				} else {
 					// Calm compact borderless RecessedWell mode switch: [ 编辑 | 实验 | 回顾 | 手稿 ]
-					modeSegTrack := ui.Row().Key("doc-mode-seg:"+tab.ID).Style(style.AlignSelf(style.Center), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(0), style.Gap(float32(tok.Spacing4)*0.5))
+					modeSegTrack := ui.Row().Key("doc-mode-seg:"+tab.ID).Style(style.AlignSelf(style.Center), style.NoShrink(true), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(0), style.Gap(float32(tok.Spacing4)*0.5))
 					theme.ApplyRecessedWell(modeSegTrack, tok)
 					modeSegTrack.Children(func() {
 						segPillShadow := style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient})
@@ -575,13 +590,32 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				_ = findBtn
 
 				moreBtn := components.IconButton(lucide.Ellipsis(), "更多文档操作", components.ButtonGhost)
-				moreBtn.PopoverMenuButton(func(m *ui.Menu) {
+				kit.PopoverMenuButton(moreBtn, func(m *ui.Menu) {
 					if ld.Parsed != nil {
 						m.Item("导出 PDF 执行单…").OnClick(func() {
 							a.startDocumentPDFExport(docTitle, "", "", a.vault.Root, ld.Parsed)
 						})
 						m.Item("导出 Word 报告 (.docx)…").OnClick(func() {
-							_ = a.exportDocumentDocx(tab.FilePath, ld.Parsed)
+							if err := a.exportDocumentDocx(tab.FilePath, ld.Parsed); err != nil {
+								if a.shell != nil {
+									a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "导出 Word 失败：" + err.Error()})
+								} else {
+									addPageToast("导出 Word 失败："+err.Error(), "warning")
+								}
+							}
+						})
+						m.Item("导出 Markdown (.md)…").OnClick(func() {
+							var selRun *asterdoc.ScientificRun
+							if tab.Mode == shell.ModeReview {
+								selRun = a.selectedReviewRunForDesign(tab.FilePath)
+							}
+							if err := a.exportDocumentMarkdown(tab.FilePath, ld.Parsed, selRun); err != nil {
+								if a.shell != nil {
+									a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "导出 Markdown 失败：" + err.Error()})
+								} else {
+									addPageToast("导出 Markdown 失败："+err.Error(), "warning")
+								}
+							}
 						})
 						m.Item("导出 Excel (.xlsx)…").OnClick(func() {
 							a.runPaletteActionErrorToast("导出 Excel", a.exportActiveDocXLSX())
@@ -620,7 +654,13 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 					})
 					if ld.Parsed != nil {
 						m.Item("分享实验文档…").OnClick(func() {
-							_ = a.shareDocument(tab.FilePath, ld.Parsed)
+							if err := a.shareDocument(tab.FilePath, ld.Parsed); err != nil {
+								if a.shell != nil {
+									a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "分享实验文档失败：" + err.Error()})
+								} else {
+									addPageToast("分享实验文档失败："+err.Error(), "warning")
+								}
+							}
 						})
 					}
 					m.Separator()
@@ -680,28 +720,75 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		}
 
 		// In-page Find Bar (Ctrl+F)
+		activeHitIdx := a.pool().Float("doc-find-hit:"+pane.ID+":"+tab.ID, nil)
 		ui.Show(func() bool { return findOpen.Get() && tab.Mode != shell.ModeSource }, func() {
+			stepHit := func(delta int) {
+				targets := collectVisibleFindTargets(ld.Source, ld.Parsed, findQuery.Peek())
+				if len(targets) == 0 {
+					activeHitIdx.Set(0)
+					return
+				}
+				cur := int(activeHitIdx.Peek())
+				next := (cur + delta) % len(targets)
+				if next < 0 {
+					next += len(targets)
+				}
+				activeHitIdx.Set(float64(next))
+				hit := targets[next]
+				if hit.StepID != "" {
+					a.scrollToStepID = hit.StepID
+				} else if hit.ModuleID != "" && a.liveViews != nil {
+					if lv := a.liveViews[pane.ID+"|"+tab.ID+"|"+tab.FilePath]; lv != nil {
+						lv.ScrollToModuleID = hit.ModuleID
+					}
+				} else if a.liveViews != nil {
+					if lv := a.liveViews[pane.ID+"|"+tab.ID+"|"+tab.FilePath]; lv != nil {
+						lv.RequestFocusTailProse()
+					}
+				}
+				a.invalidateUI()
+			}
 			ui.Row().Key("doc-find-bar").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)), style.Background(tok.Elevated), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Icon(lucide.Search()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Accent))
 				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 					tb := components.TextBox(findQuery, components.TextBoxOptions{Placeholder: "在当前实验步骤与模块中查找…"}).Style(style.Width(style.Fill))
 					tb.AutoFocus()
+					tb.OnShortcut(0, ui.KeyEnter, func() {
+						stepHit(1)
+					})
+					tb.OnShortcut(ui.Shift, ui.KeyEnter, func() {
+						stepHit(-1)
+					})
 					tb.OnShortcut(0, ui.KeyEscape, func() {
 						findOpen.Set(false)
 						findQuery.Set("")
+						activeHitIdx.Set(0)
 					})
 				})
 				ui.Show(func() bool { return strings.TrimSpace(findQuery.Get()) != "" }, func() {
 					components.Badge(func() string {
-						qLower := strings.ToLower(strings.TrimSpace(findQuery.Get()))
-						hits := strings.Count(strings.ToLower(ld.Source), qLower)
-						return fmt.Sprintf("%d 处匹配", hits)
+						hits := countVisibleFindMatches(ld.Source, ld.Parsed, findQuery.Get())
+						if hits == 0 {
+							return "0 处匹配"
+						}
+						cur := int(activeHitIdx.Get())
+						if cur < 0 || cur >= hits {
+							cur = 0
+						}
+						return fmt.Sprintf("%d / %d", cur+1, hits)
+					})
+					components.Button("上一个", components.ButtonGhost).Tooltip("上一个匹配 (Shift+Enter)").OnClick(func() {
+						stepHit(-1)
+					})
+					components.Button("下一个", components.ButtonGhost).Tooltip("下一个匹配 (Enter)").OnClick(func() {
+						stepHit(1)
 					})
 				})
 				ui.Spacer()
 				components.IconButton(lucide.X(), "关闭查找", components.ButtonGhost).OnClick(func() {
 					findOpen.Set(false)
 					findQuery.Set("")
+					activeHitIdx.Set(0)
 				})
 			})
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
@@ -1519,14 +1606,6 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			a.shell.OutlineSteps = outline
 		}
 
-		// Docked centered pure-icon toolbar rail on desktop/tablet so scrolled STEP headings never clip under it
-		if !mobileLayout {
-			ui.Row().Key("doc-ftb-rail").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)), style.Justify(style.Center), style.Background(tok.Canvas)).Children(func() {
-				v.RenderFloatingToolbar(tab.Mode == shell.ModeLab)
-			})
-			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
-		}
-
 		// Calm non-blocking inline banner when InstrumentWatcher lands a new instrument export
 		if a.watchIngestPending != nil && !isSealed {
 			pending := *a.watchIngestPending
@@ -1561,7 +1640,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			}
 			padTop := float32(tok.Spacing16)
 			padH := float32(tok.Spacing32)
-			padBot := float32(tok.Spacing48)
+			padBot := float32(tok.Space(24))
 			docGap := float32(tok.Spacing20)
 			if !mobileLayout {
 				padTop = float32(tok.Spacing32)
@@ -1629,23 +1708,43 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							if a.liveTitleDrafts == nil {
 								a.liveTitleDrafts = map[string]*string{}
 							}
+							syncTitleSig := a.pool().String("hdr-sync-title:"+tab.FilePath, nil)
+							titleFocusedSig := a.pool().Bool("hdr-focus-title:"+tab.FilePath, nil)
 							tBuf := a.liveTitleDrafts[tab.FilePath]
 							if tBuf == nil {
 								s := docTitle
 								tBuf = &s
 								a.liveTitleDrafts[tab.FilePath] = tBuf
+								syncTitleSig.Set("v:" + docTitle)
+							} else if syncTitleSig.Peek() == "" {
+								syncTitleSig.Set("v:" + docTitle)
+							} else if syncTitleSig.Peek() != "v:"+docTitle {
+								// External change (Undo/Redo, AI edit, Source edit): refresh draft cleanly.
+								*tBuf = docTitle
+								syncTitleSig.Set("v:" + docTitle)
 							}
-							ti := asterdoc.BorderlessTextInput(tok, tBuf, float32(tok.TextPage), false, "输入实验名称…")
-							ti.Style(style.FontWeight(style.Semibold))
-							ti.OnSubmit(func() {
-								if strings.TrimSpace(*tBuf) != "" && strings.TrimSpace(*tBuf) != docTitle {
-									next := asterdoc.SetFrontmatterMetadata(ld.Source, strings.TrimSpace(*tBuf), docDate, docStatus)
+							if !titleFocusedSig.Peek() && strings.TrimSpace(*tBuf) == "" {
+								*tBuf = docTitle
+							}
+							commitTitle := func() {
+								trimmed := strings.TrimSpace(*tBuf)
+								if trimmed == "" {
+									*tBuf = docTitle
+									return
+								}
+								if trimmed != docTitle {
+									syncTitleSig.Set("v:" + trimmed)
+									next := asterdoc.SetFrontmatterMetadata(ld.Source, trimmed, docDate, docStatus)
 									applyLiveSource(next)
 								}
-							}).OnFocus(func(focused bool) {
-								if !focused && strings.TrimSpace(*tBuf) != "" && strings.TrimSpace(*tBuf) != docTitle {
-									next := asterdoc.SetFrontmatterMetadata(ld.Source, strings.TrimSpace(*tBuf), docDate, docStatus)
-									applyLiveSource(next)
+							}
+							ti := asterdoc.BorderlessTextInput(tok, tBuf, float32(tok.TextPage), false, "输入实验名称…")
+							ti.Key("doc-hdr-title:" + pane.ID + ":" + tab.ID)
+							ti.Style(style.FontWeight(style.Semibold))
+							ti.OnSubmit(commitTitle).OnFocus(func(focused bool) {
+								titleFocusedSig.Set(focused)
+								if !focused {
+									commitTitle()
 								}
 							})
 						} else {
@@ -1658,21 +1757,62 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							if a.liveDateDrafts == nil {
 								a.liveDateDrafts = map[string]*string{}
 							}
+							syncDateSig := a.pool().String("hdr-sync-date:"+tab.FilePath, nil)
+							dateFocusedSig := a.pool().Bool("hdr-focus-date:"+tab.FilePath, nil)
 							dBuf := a.liveDateDrafts[tab.FilePath]
 							if dBuf == nil {
 								s := docDate
 								dBuf = &s
 								a.liveDateDrafts[tab.FilePath] = dBuf
+								syncDateSig.Set("v:" + docDate)
+							} else if syncDateSig.Peek() == "" {
+								syncDateSig.Set("v:" + docDate)
+							} else if syncDateSig.Peek() != "v:"+docDate {
+								// External change (Calendar reschedule, Undo/Redo, AI edit): refresh draft cleanly.
+								*dBuf = docDate
+								syncDateSig.Set("v:" + docDate)
+							}
+							// Only snap back an invalid draft when the date input is NOT focused so partial
+							// mid-typing strings like "2" or "2026-0" are preserved until OnSubmit/blur.
+							if !dateFocusedSig.Peek() {
+								raw := strings.TrimSpace(*dBuf)
+								if raw != docDate && raw != "" && asterdoc.NormalizeDateYMD(raw) == "" {
+									*dBuf = docDate
+								}
 							}
 							dateBadge := firstNonEmpty(docDate, "未排期")
 							projFolders := append([]string{""}, a.vault.ProjectFolders()...)
 							folderVal := folderRel
+							projOpts := make([]components.SelectOption[string], 0, len(projFolders))
+							for _, pf := range projFolders {
+								projOpts = append(projOpts, components.SelectOption[string]{
+									Value: pf,
+									Label: firstNonEmpty(pf, "根目录"),
+								})
+							}
 							statusLabels := map[string]string{
 								"planned":     "计划中",
 								"in_progress": "进行中",
 								"completed":   "已完成",
 							}
 							sVal := docStatus
+							if _, ok := statusLabels[sVal]; !ok {
+								sVal = "planned"
+							}
+							statusOpts := []components.SelectOption[string]{
+								{Value: "planned", Label: statusLabels["planned"]},
+								{Value: "in_progress", Label: statusLabels["in_progress"]},
+								{Value: "completed", Label: statusLabels["completed"]},
+							}
+							quietSelectAttrs := []style.Attr{
+								style.Background(style.Transparent),
+								style.BorderWidth(0),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+								style.Hover(style.Background(tok.GhostHover)),
+								style.Focused(style.Background(tok.GhostHover)),
+								style.Pressed(style.Background(tok.GhostActive)),
+							}
 
 							propRow := func(icon *ui.SVG, label string, valueFn func()) {
 								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing8), 0)).Children(func() {
@@ -1693,6 +1833,27 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								)
 							}
 
+							commitDate := func() {
+								rawDate := strings.TrimSpace(*dBuf)
+								if rawDate == "" {
+									syncDateSig.Set("v:")
+									if docDate != "" {
+										next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, "", docStatus)
+										applyLiveSource(next)
+									}
+								} else if normDate := asterdoc.NormalizeDateYMD(rawDate); normDate != "" {
+									*dBuf = normDate
+									syncDateSig.Set("v:" + normDate)
+									if normDate != docDate {
+										next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, normDate, docStatus)
+										applyLiveSource(next)
+									}
+								} else {
+									*dBuf = docDate
+									syncDateSig.Set("v:" + docDate)
+								}
+							}
+
 							if mobileLayout {
 								ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 									ui.Text("实验属性").Style(
@@ -1706,31 +1867,15 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 										propRow(lucide.Calendar(), "日期", func() {
 											if tab.Mode == shell.ModeEdit && !isSealed {
 												dt := asterdoc.BorderlessTextInput(tok, dBuf, float32(tok.TextBody), false, "选择日期")
+												dt.Key("doc-hdr-date-m:" + pane.ID + ":" + tab.ID)
 												dt.Style(style.FontFeatures("tnum"), style.TextAlign(style.End), style.Padding(float32(tok.Spacing4)*0.5, 0))
-												commitDate := func() {
-													rawDate := strings.TrimSpace(*dBuf)
-													if rawDate == "" {
-														next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, "", docStatus)
-														applyLiveSource(next)
-													} else if normDate := asterdoc.NormalizeDateYMD(rawDate); normDate != "" {
-														*dBuf = normDate
-														if normDate != docDate {
-															next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, normDate, docStatus)
-															applyLiveSource(next)
-														}
-													} else {
-														*dBuf = docDate
-													}
-												}
 												dt.OnSubmit(commitDate).OnFocus(func(focused bool) {
+													dateFocusedSig.Set(focused)
 													if !focused && strings.TrimSpace(*dBuf) != docDate {
 														commitDate()
 														a.invalidateUI()
 													}
 												})
-												if strings.TrimSpace(*dBuf) != docDate && asterdoc.NormalizeDateYMD(strings.TrimSpace(*dBuf)) == "" && strings.TrimSpace(*dBuf) != "" {
-													*dBuf = docDate
-												}
 											} else {
 												ui.Text(dateBadge).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 											}
@@ -1738,60 +1883,29 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 										propDivider()
 										propRow(lucide.Folder(), "项目", func() {
 											if tab.Mode == shell.ModeEdit && !isSealed {
-												pSig := ui.NewSignal(folderVal)
-												ui.Watch(pSig.Get, func(next, prev string) {
-													if next != prev && next != folderRel {
+												pSig := a.pooledSelectString("doc-hdr-proj-m:"+pane.ID+":"+tab.ID, folderVal, func(next string) {
+													if next != folderRel {
 														a.moveVaultFile(tab.FilePath, next)
 													}
 												})
-												pSel := ui.SelectBase(pSig)
-												asterdoc.StyleSelectQuiet(tok, pSel)
-												pSel.Trigger.Style(style.Justify(style.End), style.AlignSelf(style.End), style.Padding(float32(tok.Spacing4), 0))
-												pSel.Trigger.Children(func() {
-													ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-														ui.Text(folderLabel).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
-														ui.Icon(lucide.ChevronRight()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextPlaceholder))
-													})
-												})
-												pSel.Popup(func(panel ui.Element) {
-													for _, pf := range projFolders {
-														pf := pf
-														lbl := firstNonEmpty(pf, "根目录")
-														pSel.Item(pf).Children(func() {
-															ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
-														})
-													}
-												})
+												components.Select(pSig, projOpts, "项目").Style(append(quietSelectAttrs, style.AlignSelf(style.End))...)
 											} else {
 												ui.Text(folderLabel).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
 											}
 										})
 										propDivider()
 										propRow(lucide.Tag(), "状态", func() {
-											sSig := ui.NewSignal(sVal)
-											ui.Watch(sSig.Get, func(nextVal, prev string) {
-												if nextVal != prev && nextVal != docStatus {
-													next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, nextVal)
-													applyLiveSource(next)
-												}
-											})
-											sSel := ui.SelectBase(sSig)
-											asterdoc.StyleSelectQuiet(tok, sSel)
-											sSel.Trigger.Style(style.Justify(style.End), style.AlignSelf(style.End), style.Padding(float32(tok.Spacing4), 0))
-											sSel.Trigger.Children(func() {
-												ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-													kit.Badge(statusLabels[sVal], components.BadgeAccent)
-													ui.Icon(lucide.ChevronRight()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextPlaceholder))
+											if isSealed {
+												kit.Badge(statusLabels[sVal], components.BadgeAccent)
+											} else {
+												sSig := a.pooledSelectString("doc-hdr-status-m:"+pane.ID+":"+tab.ID, sVal, func(nextVal string) {
+													if nextVal != docStatus {
+														next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, nextVal)
+														applyLiveSource(next)
+													}
 												})
-											})
-											sSel.Popup(func(panel ui.Element) {
-												for _, opt := range []string{"planned", "in_progress", "completed"} {
-													opt := opt
-													sSel.Item(opt).Children(func() {
-														ui.Text(statusLabels[opt]).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
-													})
-												}
-											})
+												components.Select(sSig, statusOpts, "状态").Style(append(quietSelectAttrs, style.AlignSelf(style.End))...)
+											}
 										})
 									})
 								})
@@ -1804,31 +1918,15 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									if tab.Mode == shell.ModeEdit && !isSealed {
 										ui.Box().Style(style.Width(float32(tok.Spacing48) * 1.9)).Children(func() {
 											dt := asterdoc.BorderlessTextInput(tok, dBuf, float32(tok.TextMeta), false, "选择日期")
+											dt.Key("doc-hdr-date:" + pane.ID + ":" + tab.ID)
 											dt.Style(style.FontFeatures("tnum"))
-											commitDate := func() {
-												rawDate := strings.TrimSpace(*dBuf)
-												if rawDate == "" {
-													next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, "", docStatus)
-													applyLiveSource(next)
-												} else if normDate := asterdoc.NormalizeDateYMD(rawDate); normDate != "" {
-													*dBuf = normDate
-													if normDate != docDate {
-														next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, normDate, docStatus)
-														applyLiveSource(next)
-													}
-												} else {
-													*dBuf = docDate
-												}
-											}
 											dt.OnSubmit(commitDate).OnFocus(func(focused bool) {
+												dateFocusedSig.Set(focused)
 												if !focused && strings.TrimSpace(*dBuf) != docDate {
 													commitDate()
 													a.invalidateUI()
 												}
 											})
-											if strings.TrimSpace(*dBuf) != docDate && asterdoc.NormalizeDateYMD(strings.TrimSpace(*dBuf)) == "" && strings.TrimSpace(*dBuf) != "" {
-												*dBuf = docDate
-											}
 										})
 									} else {
 										ui.Text(dateBadge).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
@@ -1836,28 +1934,14 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								})
 
 								if tab.Mode == shell.ModeEdit && !isSealed {
-									pSig := ui.NewSignal(folderVal)
-									ui.Watch(pSig.Get, func(next, prev string) {
-										if next != prev && next != folderRel {
+									pSig := a.pooledSelectString("doc-hdr-proj:"+pane.ID+":"+tab.ID, folderVal, func(next string) {
+										if next != folderRel {
 											a.moveVaultFile(tab.FilePath, next)
 										}
 									})
-									pSel := ui.SelectBase(pSig)
-									asterdoc.StyleSelectQuiet(tok, pSel)
-									pSel.Trigger.Children(func() {
-										ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-											ui.Icon(lucide.Folder()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
-											ui.Text(folderLabel).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
-										})
-									})
-									pSel.Popup(func(panel ui.Element) {
-										for _, pf := range projFolders {
-											pf := pf
-											lbl := firstNonEmpty(pf, "根目录")
-											pSel.Item(pf).Children(func() {
-												ui.Text(lbl).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
-											})
-										}
+									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+										ui.Icon(lucide.Folder()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
+										components.Select(pSig, projOpts, "项目").Style(quietSelectAttrs...)
 									})
 								} else {
 									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
@@ -1872,28 +1956,15 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 										ui.Text(statusLabels[sVal]).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Accent))
 									})
 								} else {
-									sSig := ui.NewSignal(sVal)
-									ui.Watch(sSig.Get, func(nextVal, prev string) {
-										if nextVal != prev && nextVal != docStatus {
+									sSig := a.pooledSelectString("doc-hdr-status:"+pane.ID+":"+tab.ID, sVal, func(nextVal string) {
+										if nextVal != docStatus {
 											next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, nextVal)
 											applyLiveSource(next)
 										}
 									})
-									sSel := ui.SelectBase(sSig)
-									asterdoc.StyleSelectQuiet(tok, sSel)
-									sSel.Trigger.Children(func() {
-										ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-											ui.Box().Style(style.Width(float32(tok.Spacing4)*1.5), style.Height(float32(tok.Spacing4)*1.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Accent))
-											ui.Text(statusLabels[sVal]).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Accent))
-										})
-									})
-									sSel.Popup(func(panel ui.Element) {
-										for _, opt := range []string{"planned", "in_progress", "completed"} {
-											opt := opt
-											sSel.Item(opt).Children(func() {
-												ui.Text(statusLabels[opt]).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
-											})
-										}
+									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+										ui.Box().Style(style.Width(float32(tok.Spacing4)*1.5), style.Height(float32(tok.Spacing4)*1.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Accent))
+										components.Select(sSig, statusOpts, "状态").Style(quietSelectAttrs...)
 									})
 								}
 							})
@@ -1907,6 +1978,42 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							a.renderModeLabRunStrip(tab.FilePath, ld.Source, runs, activeRun)
 							if activeRun != nil {
 								a.renderScientificRunConsole(tab.FilePath, ld.Source, activeRun, setTabMode)
+								if len(activeRun.Operations) == 0 {
+									frozenSrc := activeRun.FrozenDesignSource
+									if strings.TrimSpace(frozenSrc) == "" {
+										frozenSrc = ld.Source
+									}
+									if frozenDoc, fErr := asterdoc.Parse(frozenSrc); fErr == nil && frozenDoc != nil {
+										fvKey := "run-frozen|" + pane.ID + "|" + tab.ID + "|" + activeRun.RunID
+										fv := a.liveViews[fvKey]
+										if fv == nil {
+											fv = &asterdoc.View{
+												Registry:    asterdoc.BuiltinRegistry(),
+												UnifiedLive: false,
+												Mode:        asterdoc.ModeProtocol,
+												ReadOnly:    true,
+												Allowed:     map[string]bool{},
+												AsyncDecode: a.windowReady,
+												OnAsyncInvalidate: func() {
+													if a.shell != nil {
+														a.shell.Invalidate()
+													}
+												},
+											}
+											a.liveViews[fvKey] = fv
+										}
+										fv.Doc = frozenDoc
+										fv.DocumentTitle = docTitle
+										fv.SearchQuery = findQuery.Peek()
+										fv.BaseDir = a.vault.Root
+										fv.MobileCompact = mobileLayout
+										fv.Mode = asterdoc.ModeProtocol
+										fv.LabMode = false
+										fv.ReadOnly = true
+										fv.Allowed = map[string]bool{}
+										fv.Render()
+									}
+								}
 							} else {
 								v.Render()
 							}
@@ -2042,6 +2149,19 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			v.RenderPlateOverlay()
 			a.renderPlateImportDialog(tab.FilePath)
 		})
+		// Calm bottom-centered floating toolbar pill on desktop/tablet: keeps at most 2 horizontal
+		// bars above the document title (tab bar + doc header) while keeping all toolbar actions
+		// (including '+' Slash trigger and Lab Mode locked state) reachable without clipping headings.
+		if !mobileLayout {
+			ui.Row().Key("doc-ftb-rail").Style(
+				style.Width(style.Fill),
+				style.Padding(float32(tok.Spacing4), float32(tok.Spacing16), float32(tok.Spacing8), float32(tok.Spacing16)),
+				style.Justify(style.Center),
+				style.Background(tok.Canvas),
+			).Children(func() {
+				v.RenderFloatingToolbar(tab.Mode == shell.ModeLab)
+			})
+		}
 	})
 }
 
@@ -4552,72 +4672,35 @@ func (a *app) renderPlateImportDialog(relPath string) {
 						ui.Text("当前文档暂无孔板模块，将作为独立数据表导入。").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 					case 1:
 						p := draft.Plates[0]
-						pSig := ui.NewSignal(draft.SelectedPlate)
-						ui.Watch(pSig.Get, func(nextVal, prev string) {
-							if nextVal != prev {
-								draft.SelectedPlate = nextVal
-								draft.ConflictResolution = ""
-								refreshAnalysis()
-							}
+						pSig := a.pooledSelectString("imp-plate-single:"+relPath, draft.SelectedPlate, func(nextVal string) {
+							draft.SelectedPlate = nextVal
+							draft.ConflictResolution = ""
+							refreshAnalysis()
 						})
-						sel := ui.SelectBase(pSig)
-						sel.Trigger.Children(func() {
-							ui.Text(func() string {
-								if pSig.Get() == p.ID {
-									return fmt.Sprintf("自动绑定：%s (%d 孔)", p.Title, p.Format)
-								}
-								return "不绑定孔板（独立表）"
-							}).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
-						})
-						sel.Popup(func(pe ui.Element) {
-							sel.Item(p.ID).Children(func() {
-								ui.Textf("%s (%d 孔)", p.Title, p.Format).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
-							})
-							sel.Item(plateImportIndependentPlate).Children(func() {
-								ui.Text("不绑定孔板（独立表）").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
-							})
-						})
+						plateOpts := []components.SelectOption[string]{
+							{Value: p.ID, Label: fmt.Sprintf("自动绑定：%s (%d 孔)", p.Title, p.Format)},
+							{Value: plateImportIndependentPlate, Label: "不绑定孔板（独立表）"},
+						}
+						components.Select(pSig, plateOpts, "目标孔板绑定").Style(style.Width(style.Fill))
 					default:
-						pSig := ui.NewSignal(draft.SelectedPlate)
-						ui.Watch(pSig.Get, func(nextVal, prev string) {
-							if nextVal != prev {
-								draft.SelectedPlate = nextVal
-								draft.ConflictResolution = ""
-								draft.ErrorMsg = ""
-								refreshAnalysis()
-							}
+						pSig := a.pooledSelectString("imp-plate-multi:"+relPath, draft.SelectedPlate, func(nextVal string) {
+							draft.SelectedPlate = nextVal
+							draft.ConflictResolution = ""
+							draft.ErrorMsg = ""
+							refreshAnalysis()
 						})
-						sel := ui.SelectBase(pSig)
-						sel.Trigger.Children(func() {
-							ui.Text(func() string {
-								pVal := pSig.Get()
-								if pVal == plateImportIndependentPlate {
-									return "不绑定孔板（独立表）"
-								}
-								for _, p := range draft.Plates {
-									if p.ID == pVal {
-										return fmt.Sprintf("%s (%d 孔)", p.Title, p.Format)
-									}
-								}
-								return "请选择目标孔板（必选）"
-							}).Style(style.FontSize(float32(tok.TextData)), style.TextColor(func() style.Color {
-								if pSig.Get() == "" {
-									return tok.WarningText
-								}
-								return tok.Text
-							}))
-						})
-						sel.Popup(func(pe ui.Element) {
-							for _, p := range draft.Plates {
-								p := p
-								sel.Item(p.ID).Children(func() {
-									ui.Textf("%s (%d 孔 · %s)", p.Title, p.Format, p.ID).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
-								})
-							}
-							sel.Item(plateImportIndependentPlate).Children(func() {
-								ui.Text("不绑定孔板（独立表）").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
+						plateOpts := make([]components.SelectOption[string], 0, len(draft.Plates)+2)
+						if draft.SelectedPlate == "" {
+							plateOpts = append(plateOpts, components.SelectOption[string]{Value: "", Label: "请选择目标孔板（必选）", Disabled: true})
+						}
+						for _, p := range draft.Plates {
+							plateOpts = append(plateOpts, components.SelectOption[string]{
+								Value: p.ID,
+								Label: fmt.Sprintf("%s (%d 孔 · %s)", p.Title, p.Format, p.ID),
 							})
-						})
+						}
+						plateOpts = append(plateOpts, components.SelectOption[string]{Value: plateImportIndependentPlate, Label: "不绑定孔板（独立表）"})
+						components.Select(pSig, plateOpts, "目标孔板绑定").Style(style.Width(style.Fill))
 					}
 				})
 
@@ -4650,42 +4733,26 @@ func (a *app) renderPlateImportDialog(relPath string) {
 						})
 					})
 					if draft.TargetMode == plateImportModeFill && len(draft.ExistingTables) > 0 {
-						tSig := ui.NewSignal(draft.TargetTableID)
-						ui.Watch(tSig.Get, func(nextVal, prev string) {
-							if nextVal != prev {
-								draft.TargetTableID = nextVal
-								draft.ColumnMappings = buildColumnMappingsForTarget(draft.Parsed, findExistingTableByID(draft.ExistingTables, nextVal), draft.ColumnMappings)
-								refreshAnalysis()
+						tSig := a.pooledSelectString("imp-target-table:"+relPath, draft.TargetTableID, func(nextVal string) {
+							draft.TargetTableID = nextVal
+							draft.ColumnMappings = buildColumnMappingsForTarget(draft.Parsed, findExistingTableByID(draft.ExistingTables, nextVal), draft.ColumnMappings)
+							refreshAnalysis()
+						})
+						tblOpts := make([]components.SelectOption[string], 0, len(draft.ExistingTables)+1)
+						if draft.TargetTableID == "" {
+							tblOpts = append(tblOpts, components.SelectOption[string]{Value: "", Label: "选择已有数据表", Disabled: true})
+						}
+						for _, tb := range draft.ExistingTables {
+							stateLbl := fmt.Sprintf("已有 %d 行", tb.RowCount)
+							if tb.PlannedEmpty {
+								stateLbl = "计划空表"
 							}
-						})
-						tSel := ui.SelectBase(tSig)
-						tSel.Trigger.Children(func() {
-							ui.Text(func() string {
-								tVal := tSig.Get()
-								for _, tb := range draft.ExistingTables {
-									if tb.ID == tVal {
-										stateLbl := fmt.Sprintf("已有 %d 行", tb.RowCount)
-										if tb.PlannedEmpty {
-											stateLbl = "计划空表"
-										}
-										return fmt.Sprintf("%s (%s)", tb.Title, stateLbl)
-									}
-								}
-								return "选择已有数据表"
-							}).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
-						})
-						tSel.Popup(func(pe ui.Element) {
-							for _, tb := range draft.ExistingTables {
-								tb := tb
-								stateLbl := fmt.Sprintf("已有 %d 行", tb.RowCount)
-								if tb.PlannedEmpty {
-									stateLbl = "计划空表"
-								}
-								tSel.Item(tb.ID).Children(func() {
-									ui.Textf("%s (%s · %s)", tb.Title, stateLbl, tb.ID).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
-								})
-							}
-						})
+							tblOpts = append(tblOpts, components.SelectOption[string]{
+								Value: tb.ID,
+								Label: fmt.Sprintf("%s (%s · %s)", tb.Title, stateLbl, tb.ID),
+							})
+						}
+						components.Select(tSig, tblOpts, "目标数据表").Style(style.Width(style.Fill))
 					} else {
 						titleSig := a.pool().String("imp-table-title:"+relPath, &draft.TableTitle)
 						components.TextBox(titleSig, components.TextBoxOptions{Placeholder: "新数据表标题"})
@@ -4712,60 +4779,38 @@ func (a *app) renderPlateImportDialog(relPath string) {
 							Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 							ui.Text(mp.SourceColumn).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Width(float32(tok.Spacing48)*2.0), style.SingleLine(true), style.Ellipsis("…"))
 							if draft.TargetMode == plateImportModeFill && len(targetNumCols) > 0 {
-								kSig := ui.NewSignal(mp.TargetKey)
-								ui.Watch(kSig.Get, func(nextVal, prev string) {
-									if nextVal != prev {
-										mp.TargetKey = nextVal
-										for _, nc := range targetNumCols {
-											if stringField(nc, "key") == nextVal {
-												if mp.Unit == "" {
-													mp.Unit = stringField(nc, "unit")
-												}
-												mp.TargetLabel = firstNonEmpty(stringField(nc, "label"), mp.TargetLabel)
-												break
-											}
-										}
-										refreshAnalysis()
-									}
-								})
-								kSel := ui.SelectBase(kSig)
-								kSel.Trigger.Children(func() {
-									ui.Text(func() string {
-										kVal := kSig.Get()
-										if kVal == "" {
-											return "请选择目标列"
-										}
-										for _, nc := range targetNumCols {
-											if stringField(nc, "key") == kVal {
-												return firstNonEmpty(stringField(nc, "label"), kVal)
-											}
-										}
-										return kVal
-									}).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(func() style.Color {
-										if kSig.Get() == "" {
-											return tok.WarningText
-										}
-										return tok.Text
-									}), style.SingleLine(true), style.Ellipsis("…"))
-								})
-								kSel.Popup(func(pe ui.Element) {
+								kSig := a.pooledSelectString(fmt.Sprintf("imp-col-key:%s:%d:%s", relPath, idx, mp.SourceColumn), mp.TargetKey, func(nextVal string) {
+									mp.TargetKey = nextVal
 									for _, nc := range targetNumCols {
-										nk := stringField(nc, "key")
-										nl := firstNonEmpty(stringField(nc, "label"), nk)
-										nu := stringField(nc, "unit")
-										disp := nl
-										if nu != "" {
-											disp += " [" + nu + "]"
+										if stringField(nc, "key") == nextVal {
+											if mp.Unit == "" {
+												mp.Unit = stringField(nc, "unit")
+											}
+											mp.TargetLabel = firstNonEmpty(stringField(nc, "label"), mp.TargetLabel)
+											break
 										}
-										kSel.Item(nk).Children(func() {
-											ui.Text(disp).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
-										})
 									}
-									newKey := sanitizeImportColKey(mp.SourceColumn)
-									kSel.Item(newKey).Children(func() {
-										ui.Text("新建列 ("+newKey+")").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-									})
+									refreshAnalysis()
 								})
+								colOpts := make([]components.SelectOption[string], 0, len(targetNumCols)+2)
+								colOpts = append(colOpts, components.SelectOption[string]{Value: "", Label: "请选择目标列", Disabled: true})
+								seenKeys := map[string]bool{"": true}
+								for _, nc := range targetNumCols {
+									nk := stringField(nc, "key")
+									seenKeys[nk] = true
+									nl := firstNonEmpty(stringField(nc, "label"), nk)
+									nu := stringField(nc, "unit")
+									disp := nl
+									if nu != "" {
+										disp += " [" + nu + "]"
+									}
+									colOpts = append(colOpts, components.SelectOption[string]{Value: nk, Label: disp})
+								}
+								newKey := sanitizeImportColKey(mp.SourceColumn)
+								if !seenKeys[newKey] {
+									colOpts = append(colOpts, components.SelectOption[string]{Value: newKey, Label: "新建列 (" + newKey + ")"})
+								}
+								components.Select(kSig, colOpts, "目标列")
 							}
 							ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 								lblSig := a.pool().String(fmt.Sprintf("imp-col-lbl:%s:%d", relPath, idx), &mp.TargetLabel)
@@ -4775,24 +4820,10 @@ func (a *app) renderPlateImportDialog(relPath string) {
 								unitSig := a.pool().String(fmt.Sprintf("imp-col-unit:%s:%d", relPath, idx), &mp.Unit)
 								components.TextBox(unitSig, components.TextBoxOptions{Placeholder: "单位(如AU)"})
 							})
-							vkSig := ui.NewSignal(firstNonEmpty(mp.ValueKind, "number"))
-							ui.Watch(vkSig.Get, func(nextVal, prev string) {
-								if nextVal != prev {
-									mp.ValueKind = nextVal
-								}
+							vkSig := a.pooledSelectString(fmt.Sprintf("imp-col-vk:%s:%d:%s", relPath, idx, mp.SourceColumn), firstNonEmpty(mp.ValueKind, "number"), func(nextVal string) {
+								mp.ValueKind = nextVal
 							})
-							vkSel := ui.SelectBase(vkSig)
-							vkSel.Trigger.Children(func() {
-								ui.Text(vkSig.Get).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-							})
-							vkSel.Popup(func(pe ui.Element) {
-								for _, opt := range []string{"number", "text", "categorical"} {
-									opt := opt
-									vkSel.Item(opt).Children(func() {
-										ui.Text(opt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
-									})
-								}
-							})
+							components.SelectString(vkSig, []string{"number", "text", "categorical"}, "值类型")
 						})
 					}
 				})
@@ -5782,7 +5813,7 @@ func (a *app) renderPlanVsActualReviewView(
 					})
 					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						repBtn := components.Button("导出报告 ▾", components.ButtonSecondary)
-						repBtn.PopoverMenuButton(func(m *ui.Menu) {
+						kit.PopoverMenuButton(repBtn, func(m *ui.Menu) {
 							if len(runs) > 0 {
 								selRun := a.selectedReviewRunForDesign(tab.FilePath)
 								if selRun != nil {
@@ -5821,21 +5852,54 @@ func (a *app) renderPlanVsActualReviewView(
 											addPageToast("导出 Tidy CSV 失败："+err.Error(), "warning")
 										}
 									})
-									m.Item(fmt.Sprintf("导出 Run #%d 冻结 Word (.docx)…", selRun.RunNumber)).OnClick(func() {
-										if fErr != nil || frozenDoc == nil {
+									buildParsedRunExportDoc := func() (*asterdoc.Document, error) {
+										exportSrc := buildRunExportSource(selRun)
+										if strings.TrimSpace(exportSrc) == "" {
+											return frozenDoc, fErr
+										}
+										ed, eErr := asterdoc.Parse(exportSrc)
+										if eErr != nil || ed == nil {
+											if frozenDoc != nil {
+												return frozenDoc, nil
+											}
+											return nil, eErr
+										}
+										return ed, nil
+									}
+									m.Item(fmt.Sprintf("导出 Run #%d 完整报告 Word (.docx)…", selRun.RunNumber)).OnClick(func() {
+										exportDoc, eErr := buildParsedRunExportDoc()
+										if eErr != nil || exportDoc == nil {
 											addPageToast("冻结设计解析失败，无法导出："+frozenErrText(), "warning")
 											return
 										}
-										if err := a.exportDocumentDocx(tab.FilePath, frozenDoc); err != nil {
-											addPageToast("导出 Word 失败："+err.Error(), "warning")
+										if err := a.exportDocumentDocx(tab.FilePath, exportDoc); err != nil {
+											if a.shell != nil {
+												a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "导出 Word 失败：" + err.Error()})
+											} else {
+												addPageToast("导出 Word 失败："+err.Error(), "warning")
+											}
 										}
 									})
-									m.Item(fmt.Sprintf("导出 Run #%d 冻结 PDF 执行单…", selRun.RunNumber)).OnClick(func() {
+									m.Item(fmt.Sprintf("导出 Run #%d 完整报告 PDF 执行单…", selRun.RunNumber)).OnClick(func() {
+										exportDoc, eErr := buildParsedRunExportDoc()
+										if eErr != nil || exportDoc == nil {
+											addPageToast("冻结设计解析失败，无法导出："+frozenErrText(), "warning")
+											return
+										}
+										a.startDocumentPDFExport(fmt.Sprintf("%s-Run%d", docTitle, selRun.RunNumber), "", "", a.vault.Root, exportDoc)
+									})
+									m.Item(fmt.Sprintf("导出 Run #%d 完整报告 Markdown (.md)…", selRun.RunNumber)).OnClick(func() {
 										if fErr != nil || frozenDoc == nil {
 											addPageToast("冻结设计解析失败，无法导出："+frozenErrText(), "warning")
 											return
 										}
-										a.startDocumentPDFExport(docTitle, "", "", a.vault.Root, frozenDoc)
+										if err := a.exportDocumentMarkdown(tab.FilePath, frozenDoc, selRun); err != nil {
+											if a.shell != nil {
+												a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "导出 Markdown 失败：" + err.Error()})
+											} else {
+												addPageToast("导出 Markdown 失败："+err.Error(), "warning")
+											}
+										}
 									})
 								}
 							} else if ld.Parsed != nil {

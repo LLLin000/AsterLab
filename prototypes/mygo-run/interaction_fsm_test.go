@@ -225,8 +225,7 @@ func newWiredFSMTestApp(t *testing.T, vaultRoot string) (*app, *shell.Shell) {
 		a.openVaultFileInActivePane(relPath, "")
 	}
 	sh.OnSelectOutlineStep = func(stepID string) {
-		a.designSelected = stepID
-		a.scrollToStepID = stepID
+		a.selectOutlineStep(stepID)
 	}
 	sh.OnLocatePantry = func(itemID string) {
 		if a.tools == nil {

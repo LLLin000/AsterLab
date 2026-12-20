@@ -1,10 +1,13 @@
 package shell
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"testing"
 	"weak"
 
 	"asterlab-mygo-prototype/internal/nlengine"
@@ -17,6 +20,7 @@ import (
 	nousui "github.com/LLLin000/AsterNous/ui"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -59,10 +63,113 @@ func (w *weakShellMap[T]) set(s *Shell, val T) {
 	w.m[weak.Make(s)] = val
 }
 
+const (
+	nousAPIKeySecretName = "asterlab.asternous.api_key"
+	nousExaKeySecretName = "asterlab.asternous.exa_key"
+)
+
+type nousSelectionBinding struct {
+	Selection string
+	DocPath   string
+}
+
 var (
 	nousLiveDocProviders weakShellMap[func() *vault.LiveDocument]
-	nousPendingSelection weakShellMap[string]
+	nousPendingSelection weakShellMap[nousSelectionBinding]
+
+	nousSecretsMu       sync.Mutex
+	nousSecretsFallback = map[string]string{}
 )
+
+func resetNousSecretsFallbackForTest() {
+	nousSecretsMu.Lock()
+	nousSecretsFallback = map[string]string{}
+	nousSecretsMu.Unlock()
+}
+
+func storeNousSecret(key, value string) error {
+	trimmed := strings.TrimSpace(value)
+	nousSecretsMu.Lock()
+	if nousSecretsFallback == nil {
+		nousSecretsFallback = map[string]string{}
+	}
+	if trimmed == "" {
+		delete(nousSecretsFallback, key)
+	} else {
+		nousSecretsFallback[key] = trimmed
+	}
+	nousSecretsMu.Unlock()
+
+	if testing.Testing() {
+		return nil
+	}
+	if trimmed == "" {
+		err := mygo.Secrets.Delete(key)
+		if errors.Is(err, mygo.ErrSecretNotFound) || errors.Is(err, errors.ErrUnsupported) {
+			return nil
+		}
+		return err
+	}
+	err := mygo.Secrets.Set(key, []byte(trimmed))
+	if errors.Is(err, errors.ErrUnsupported) {
+		return nil
+	}
+	return err
+}
+
+func loadNousSecret(key string) string {
+	nousSecretsMu.Lock()
+	memVal, hasMem := nousSecretsFallback[key]
+	nousSecretsMu.Unlock()
+	if hasMem {
+		return memVal
+	}
+	if testing.Testing() {
+		return ""
+	}
+	raw, err := mygo.Secrets.Get(key)
+	if err != nil {
+		return ""
+	}
+	val := strings.TrimSpace(string(raw))
+	if val != "" {
+		nousSecretsMu.Lock()
+		if nousSecretsFallback == nil {
+			nousSecretsFallback = map[string]string{}
+		}
+		nousSecretsFallback[key] = val
+		nousSecretsMu.Unlock()
+	}
+	return val
+}
+
+func resolveNousStartupAPIKey() string {
+	for _, envName := range []string{"ASTERNOUS_API_KEY", "ASTERNOUS_LIVE_API_KEY"} {
+		if v := strings.TrimSpace(os.Getenv(envName)); v != "" {
+			return v
+		}
+	}
+	return loadNousSecret(nousAPIKeySecretName)
+}
+
+func resolveNousStartupExaKey() string {
+	if v := strings.TrimSpace(os.Getenv("EXA_API_KEY")); v != "" {
+		return v
+	}
+	return loadNousSecret(nousExaKeySecretName)
+}
+
+func hydrateNousSecrets(store *nousui.ChatStore) {
+	if store == nil {
+		return
+	}
+	if key := resolveNousStartupAPIKey(); key != "" {
+		store.SetAPIKey(key)
+	}
+	if exa := resolveNousStartupExaKey(); exa != "" {
+		store.SetExaKey(exa)
+	}
+}
 
 // SetNousLiveDocProvider wires the active document's *vault.LiveDocument accessor
 // so AsterNous commits participate directly in the human 100-step undo/redo ring.
@@ -75,19 +182,97 @@ func (s *Shell) nousLiveDocProvider() func() *vault.LiveDocument {
 	return fn
 }
 
+func (s *Shell) activeNousPendingSelection() string {
+	if s == nil {
+		return ""
+	}
+	binding, ok := nousPendingSelection.get(s)
+	if !ok || strings.TrimSpace(binding.Selection) == "" {
+		return ""
+	}
+	if binding.DocPath != "" {
+		curPath := s.nousDocProviderPath()
+		if curPath != "" && curPath != binding.DocPath {
+			return ""
+		}
+	}
+	return binding.Selection
+}
+
+func (s *Shell) clearNousPendingSelection() {
+	if s == nil {
+		return
+	}
+	prev, _ := nousPendingSelection.get(s)
+	nousPendingSelection.set(s, nousSelectionBinding{})
+	if prev.Selection != "" {
+		s.Invalidate()
+	}
+}
+
+func formatNousSelectionDraft(selection string) string {
+	trimmed := strings.TrimSpace(selection)
+	if trimmed == "" {
+		return ""
+	}
+	return "请帮我修改" + trimmed + "："
+}
+
 // BindNousSelection pre-binds a focused component/block description for the next
-// AsterNous turn (e.g. triggered from the Inspector's "让 AI 修改" action) and
-// optionally opens the docked AsterNous drawer tab.
+// AsterNous turn (e.g. triggered from the Inspector's "让 AI 修改" action),
+// pre-populates the composer draft idempotently, and optionally opens the docked
+// AsterNous drawer tab.
 func (s *Shell) BindNousSelection(selection string, openDrawer bool) {
 	if s == nil {
 		return
 	}
-	nousPendingSelection.set(s, selection)
+	trimmed := strings.TrimSpace(selection)
+	if trimmed == "" {
+		s.clearNousPendingSelection()
+		return
+	}
+	nousPendingSelection.set(s, nousSelectionBinding{
+		Selection: trimmed,
+		DocPath:   s.nousDocProviderPath(),
+	})
+	store := s.ensureNousStore()
+	draft := formatNousSelectionDraft(trimmed)
+	curInput := strings.TrimSpace(store.Input.Peek())
+	switch {
+	case curInput == "", curInput == draft, curInput == trimmed, strings.HasPrefix(curInput, "请帮我修改"):
+		store.SetComposerDraft(draft)
+	case !strings.Contains(curInput, trimmed):
+		store.SetComposerDraft(draft + "\n" + curInput)
+	}
+	if s.nousCtrl != nil {
+		s.nousCtrl.SyncContext()
+	}
 	if openDrawer {
 		s.RightOpen = true
 		s.RightTab = 3
+		s.ensureNousDockedSettings().Set(false)
 		s.ensureNousOpen().Set(false)
 		s.Invalidate()
+	}
+}
+
+// resetNousForVault closes and drops the cached AsterNous controller/store and
+// any pending selection when switching Vaults so AI never points at the old Vault.
+func (s *Shell) resetNousForVault() {
+	if s == nil {
+		return
+	}
+	if s.nousCtrl != nil {
+		_ = s.nousCtrl.Close()
+		s.nousCtrl = nil
+	}
+	s.nousStore = nil
+	nousPendingSelection.set(s, nousSelectionBinding{})
+	if s.nousDockedSettings != nil {
+		s.nousDockedSettings.Set(false)
+	}
+	if s.nousOpen != nil {
+		s.nousOpen.Set(false)
 	}
 }
 
@@ -151,7 +336,7 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 		},
 		OnInsertAsterML: s.OnNousInsertAsterML,
 		ActiveSelection: func() string {
-			if pending, ok := nousPendingSelection.get(s); ok && pending != "" {
+			if pending := s.activeNousPendingSelection(); pending != "" {
 				return pending
 			}
 			if s.NousActiveSelection != nil {
@@ -312,6 +497,8 @@ func (s *Shell) ensureNous() *nousadapter.LiveController {
 				Advisor: s.nousAdvisor,
 			},
 		)
+		s.nousCtrl.SetOnTurnSent(s.clearNousPendingSelection)
+		hydrateNousSecrets(s.nousStore)
 	}
 	return s.nousCtrl
 }
@@ -330,19 +517,63 @@ func (s *Shell) ensureNousDockedSettings() *ui.Signal[bool] {
 	return s.nousDockedSettings
 }
 
-func (s *Shell) nousSaveSettings(ctrl *nousadapter.LiveController) func(nousui.SettingsState) {
-	return func(st nousui.SettingsState) {
-		if err := ctrl.SaveSettings(st); err != nil {
-			s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
-			return
-		}
-		s.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "AsterNous 助手配置已保存"})
+// saveNousSettings persists write-only secrets via cross-platform mygo.Secrets
+// (deleting them when cleared), applies updated model/provider/key settings to
+// the live AsterNous session immediately, and reports status via toast.
+func (s *Shell) saveNousSettings(st nousui.SettingsState) {
+	if s == nil {
+		return
 	}
+	ctrl := s.ensureNous()
+	store := s.ensureNousStore()
+
+	apiKey := strings.TrimSpace(store.APIKey())
+	exaKey := strings.TrimSpace(store.ExaKey())
+	if err := storeNousSecret(nousAPIKeySecretName, apiKey); err != nil {
+		s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: fmt.Sprintf("保存模型密钥失败：%v", err)})
+		s.Invalidate()
+		return
+	}
+	if err := storeNousSecret(nousExaKeySecretName, exaKey); err != nil {
+		s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: fmt.Sprintf("保存 Exa 密钥失败：%v", err)})
+		s.Invalidate()
+		return
+	}
+
+	cur := store.Settings.Peek()
+	st.APIKeySet = apiKey != ""
+	if st.APIKeySet {
+		st.APIKeyMasked = cur.APIKeyMasked
+	} else {
+		st.APIKeyMasked = ""
+	}
+	st.ExaKeySet = exaKey != ""
+	if st.ExaKeySet {
+		st.ExaKeyMasked = cur.ExaKeyMasked
+	} else {
+		st.ExaKeyMasked = ""
+	}
+
+	err := ctrl.SaveSettings(st)
+	s.notifySettingsChanged()
+	s.Invalidate()
+	if err != nil {
+		s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+		return
+	}
+	s.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "AsterNous 助手配置已保存"})
+}
+
+func (s *Shell) nousSaveSettings(_ *nousadapter.LiveController) func(nousui.SettingsState) {
+	return s.saveNousSettings
 }
 
 func (s *Shell) nousChatCallbacks(ctrl *nousadapter.LiveController) nousui.ChatCallbacks {
 	return nousui.ChatCallbacks{
-		OnSend:    ctrl.Send,
+		OnSend: func(prompt string) {
+			ctrl.Send(prompt)
+			s.clearNousPendingSelection()
+		},
 		OnSteer:   ctrl.Steer,
 		OnStop:    ctrl.Cancel,
 		OnApprove: ctrl.Approve,
@@ -423,12 +654,43 @@ func (s *Shell) renderDockedAsterNous() {
 			s.renderNousSettingsToggleBtn(tok)
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+		if !inSettings.Get() {
+			if pending := s.activeNousPendingSelection(); pending != "" {
+				s.renderNousPendingSelectionBar(tok, pending)
+			}
+		}
 		s.renderDockedAsterNousBody()
 	})
 }
 
+func (s *Shell) renderNousPendingSelectionBar(tok theme.Tokens, pending string) {
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Align(style.Center),
+		style.Gap(float32(tok.Spacing8)),
+		style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+		style.Background(tok.InfoBg),
+		style.BorderWidth(0, 0, 1, 0),
+		style.BorderColor(tok.HairlineDivider),
+	).Children(func() {
+		kit.IconBox(tok, lucide.Sparkles(), tok.InfoText)
+		ui.Text(pending).Style(
+			style.FontSize(float32(tok.TextMeta)),
+			style.FontWeight(style.Medium),
+			style.TextColor(tok.InfoText),
+			style.Grow(1),
+			style.MinWidth(0),
+			style.SingleLine(true),
+			style.Ellipsis("…"),
+		)
+		components.IconButton(lucide.X(), "清除选中上下文", components.ButtonGhost).OnClick(func() {
+			s.clearNousPendingSelection()
+		})
+	})
+}
+
 func (s *Shell) renderFloatingAsterNous() {
-	if s.RightOpen && s.RightTab == 3 {
+	if s.RightOpen && (s.RightTab == 3 || s.RightTab == RightTabInspector) {
 		return
 	}
 	if c := ui.Current(); c != nil && !s.ensureNousOpen().Get() {

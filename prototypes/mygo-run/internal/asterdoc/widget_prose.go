@@ -54,9 +54,13 @@ func renderUnifiedModuleShell(
 					}
 					if title != "" {
 						ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center)).Children(func() {
-							ui.DynamicOn(cardHover.Get, func(hovered bool) {
-								renderInlineEditableTitleHover(v, moduleID, title, editableTitle, hovered || (v != nil && v.MobileCompact))
-							})
+							if v != nil && v.titleEditID == moduleID {
+								renderInlineEditableTitleHover(v, moduleID, title, editableTitle, true)
+							} else {
+								ui.DynamicOn(cardHover.Get, func(hovered bool) {
+									renderInlineEditableTitleHover(v, moduleID, title, editableTitle, hovered || (v != nil && v.MobileCompact))
+								})
+							}
 						})
 					} else {
 						ui.Spacer()
@@ -90,7 +94,7 @@ func moduleCardFrame(v *View, icon *ui.SVG, title, badgeText string, accentBar *
 		renderUnifiedModuleShell(v, icon, modID, title, badgeText, editableTitle, nil, content)
 		return
 	}
-	ui.Row().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.7))).Children(func() {
+	ui.Row().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Overflow(style.Clip), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.7))).Children(func() {
 		if accentBar != nil {
 			ui.Box().Style(style.Width(t.Space(0.75)), style.Height(style.Fill), style.Background(*accentBar))
 		}
@@ -109,7 +113,7 @@ func moduleCardFrame(v *View, icon *ui.SVG, title, badgeText string, accentBar *
 					}
 					ui.Spacer()
 					if badgeText != "" {
-						components.Badge(badgeText)
+						inlineBadge(badgeText)
 					}
 				})
 			}
@@ -190,6 +194,10 @@ func renderCompactEditableTitle(v *View, moduleID, title string, editable bool) 
 }
 
 func renderCompactEditableTitleHover(v *View, moduleID, title string, editable bool, revealPencil bool) {
+	renderCompactEditableTitleReactive(v, moduleID, title, editable, func() bool { return revealPencil })
+}
+
+func renderCompactEditableTitleReactive(v *View, moduleID, title string, editable bool, revealFn func() bool) {
 	c := ui.Current()
 	tok := theme.GetTokens(c.Theme())
 	displayTitle := FormatDisplayText(title)
@@ -238,7 +246,7 @@ func renderCompactEditableTitleHover(v *View, moduleID, title string, editable b
 		penWrap := ui.Box().Key("ctitle-pen:" + moduleID).Style(
 			style.NoShrink(true),
 			ui.LiveOpacity(ui.AnimateTo(func() float32 {
-				if revealPencil || rowHover.Get() || v.MobileCompact {
+				if (revealFn != nil && revealFn()) || rowHover.Get() || v.MobileCompact {
 					return 1
 				}
 				return 0
@@ -301,7 +309,7 @@ func (v *View) renderProse(data map[string]any) {
 		proseReadOnly := !editable
 		var wrapper ui.Element
 		if barColor != nil {
-			wrapper = ui.Row().Key("prose-ed:"+moduleID).Style(style.Width(style.Fill), style.Radius(float32(tok.ControlRadius)), style.Background(bgColor))
+			wrapper = ui.Row().Key("prose-ed:"+moduleID).Style(style.Width(style.Fill), style.Radius(float32(tok.ControlRadius)), style.Overflow(style.Clip), style.Background(bgColor))
 		} else {
 			wrapper = ui.Column().Key("prose-ed:"+moduleID).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)))
 		}
@@ -328,11 +336,16 @@ func (v *View) renderProse(data map[string]any) {
 				StyleSelectQuiet(tok, sel)
 				sel.Trigger.Children(func() {
 					ui.Text(func() string { return proseToneLabel(toneSig.Get()) }).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					renderSelectChevron(tok, sel)
 				})
 				sel.Popup(func(panel ui.Element) {
+					StyleSelectPopupPanel(tok, panel)
+					curTone := toneSig.Peek()
 					for _, opt := range []string{"plain", "note", "tip", "warning"} {
 						opt := opt
-						sel.Item(opt).Children(func() {
+						item := sel.Item(opt)
+						StyleSelectOptionItem(tok, item, curTone == opt)
+						item.Children(func() {
 							ui.Text(proseToneLabel(opt)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
 						})
 					}
@@ -344,11 +357,26 @@ func (v *View) renderProse(data map[string]any) {
 				})
 			})
 		}
+		proseDocOffset := 0
+		if v.Doc != nil {
+			if mod := findModuleByID(v.Doc, moduleID); mod != nil {
+				proseDocOffset = mod.Start
+			} else if v.StepID != "" {
+				if sm := findModuleByID(v.Doc, v.StepID); sm != nil {
+					proseDocOffset = sm.Start
+					if moduleID != "" {
+						if rel := strings.Index(sm.Body, moduleID); rel >= 0 {
+							proseDocOffset = sm.Start + rel
+						}
+					}
+				}
+			}
+		}
 		renderBody := func() {
 			v.renderLiveMarkdownSegment(
 				"step-prose:"+moduleID,
 				body,
-				0,
+				proseDocOffset,
 				proseReadOnly,
 				!v.ReadOnly,
 				"输入操作步骤说明或注意事项（空行首输入 / 插入组件）…",
@@ -389,13 +417,19 @@ func (v *View) renderProse(data map[string]any) {
 					components.TextBox(titleSig, components.TextBoxOptions{Placeholder: "标题（可选）"})
 				})
 				sel := ui.SelectBase(toneSig)
+				StyleSelectQuiet(tok, sel)
 				sel.Trigger.Children(func() {
 					ui.Text(func() string { return proseToneLabel(toneSig.Get()) }).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
+					renderSelectChevron(tok, sel)
 				})
 				sel.Popup(func(panel ui.Element) {
+					StyleSelectPopupPanel(tok, panel)
+					curTone := toneSig.Peek()
 					for _, opt := range []string{"plain", "note", "tip", "warning"} {
 						opt := opt
-						sel.Item(opt).Children(func() {
+						item := sel.Item(opt)
+						StyleSelectOptionItem(tok, item, curTone == opt)
+						item.Children(func() {
 							ui.Text(proseToneLabel(opt)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
 						})
 					}
@@ -425,7 +459,7 @@ func (v *View) renderProse(data map[string]any) {
 		return
 	}
 
-	ui.Row().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Background(bgColor), style.BorderWidth(1), style.BorderColor(tok.Border)).Children(func() {
+	ui.Row().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Overflow(style.Clip), style.Background(bgColor), style.BorderWidth(1), style.BorderColor(tok.Border)).Children(func() {
 		if barColor != nil {
 			ui.Box().Style(style.Width(t.Space(0.75)), style.Height(style.Fill), style.Background(*barColor))
 		}
@@ -496,11 +530,11 @@ func proseToneLabel(tone string) string {
 func toneBadge(tone, label string) {
 	switch tone {
 	case "warning":
-		components.Badge(label, components.BadgeWarning)
+		inlineBadge(label, components.BadgeWarning)
 	case "tip":
-		components.Badge(label, components.BadgeAccent)
+		inlineBadge(label, components.BadgeAccent)
 	default:
-		components.Badge(label)
+		inlineBadge(label)
 	}
 }
 

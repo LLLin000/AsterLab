@@ -4,20 +4,22 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 const layoutFullDirectiveLine = "# @layout: full"
 
 func moduleDirectivePrefix(key string) string {
-	return "# @" + strings.TrimSpace(key) + ":"
+	return "# @" + strings.ToLower(strings.TrimSpace(key)) + ":"
 }
 
 func moduleDirectiveValue(body, key string) string {
 	pref := moduleDirectivePrefix(key)
 	for _, ln := range strings.Split(body, "\n") {
 		tr := strings.TrimSpace(ln)
-		if strings.HasPrefix(tr, pref) {
-			return strings.TrimSpace(strings.TrimPrefix(tr, pref))
+		if strings.HasPrefix(strings.ToLower(tr), pref) {
+			return strings.TrimSpace(tr[len(pref):])
 		}
 	}
 	return ""
@@ -47,7 +49,7 @@ func stripModuleDirective(body, key string) string {
 	lines := strings.SplitAfter(body, "\n")
 	var kept []string
 	for _, ln := range lines {
-		if strings.HasPrefix(strings.TrimSpace(ln), pref) {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(ln)), pref) {
 			continue
 		}
 		kept = append(kept, ln)
@@ -55,9 +57,98 @@ func stripModuleDirective(body, key string) string {
 	return strings.Join(kept, "")
 }
 
-// SetTopLevelModuleDirectiveInSource sets or clears `# @<key>: <value>` at the top
-// of a top-level module fence without touching validated AsterML YAML keys.
-func SetTopLevelModuleDirectiveInSource(source, moduleID, key, value string) (string, error) {
+func parseDirectiveLines(lines []string) map[string]string {
+	out := map[string]string{}
+	for _, ln := range lines {
+		tr := strings.TrimSpace(ln)
+		if !strings.HasPrefix(tr, "# @") {
+			continue
+		}
+		rest := tr[len("# @"):]
+		colon := strings.IndexByte(rest, ':')
+		if colon <= 0 {
+			continue
+		}
+		k := strings.ToLower(strings.TrimSpace(rest[:colon]))
+		v := strings.TrimSpace(rest[colon+1:])
+		if k != "" {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func leadingSpaces(line string) string {
+	i := 0
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+		i++
+	}
+	return line[:i]
+}
+
+// findStepBlockItemLine locates the 0-based line index of the `- ...` YAML sequence item
+// inside a step@1 body whose mapping contains `id: <blockID>`, along with its indentation.
+func findStepBlockItemLine(stepBody, blockID string) (itemIdx int, indent string, ok bool) {
+	if strings.TrimSpace(stepBody) == "" || strings.TrimSpace(blockID) == "" {
+		return 0, "", false
+	}
+	var root yaml.Node
+	if err := yaml.Unmarshal([]byte(stepBody), &root); err != nil {
+		return 0, "", false
+	}
+	if root.Kind != yaml.DocumentNode || len(root.Content) == 0 {
+		return 0, "", false
+	}
+	stepMap := root.Content[0]
+	if stepMap.Kind != yaml.MappingNode {
+		return 0, "", false
+	}
+	var blocksSeq *yaml.Node
+	for i := 0; i+1 < len(stepMap.Content); i += 2 {
+		if stepMap.Content[i].Value == "blocks" && stepMap.Content[i+1].Kind == yaml.SequenceNode {
+			blocksSeq = stepMap.Content[i+1]
+			break
+		}
+	}
+	if blocksSeq == nil {
+		return 0, "", false
+	}
+	lines := strings.SplitAfter(stepBody, "\n")
+	for _, item := range blocksSeq.Content {
+		if item.Kind != yaml.MappingNode {
+			continue
+		}
+		matched := false
+		for i := 0; i+1 < len(item.Content); i += 2 {
+			if item.Content[i].Value == "id" && strings.TrimSpace(item.Content[i+1].Value) == blockID {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		idx := item.Line - 1
+		if idx < 0 || idx >= len(lines) {
+			return 0, "", false
+		}
+		// If the YAML list marker `-` is on the immediately preceding line, attach comments above `-`.
+		if !strings.HasPrefix(strings.TrimSpace(lines[idx]), "-") && idx > 0 && strings.TrimSpace(lines[idx-1]) == "-" {
+			idx--
+		}
+		return idx, leadingSpaces(lines[idx]), true
+	}
+	return 0, "", false
+}
+
+// SetModuleDirectiveInSource sets or clears `# @<key>: <value>` on either a top-level
+// module fence or a step-nested block inside `step@1.blocks[]` without touching validated
+// AsterML YAML keys. Comment indentation preserves valid YAML and round-trips through Parse.
+func SetModuleDirectiveInSource(source, moduleID, key, value string) (string, error) {
+	k := strings.TrimSpace(key)
+	if k == "" {
+		return "", fmt.Errorf("directive key is empty")
+	}
 	doc, err := Parse(source)
 	if err != nil {
 		return "", err
@@ -66,10 +157,10 @@ func SetTopLevelModuleDirectiveInSource(source, moduleID, key, value string) (st
 		if m.ID != moduleID {
 			continue
 		}
-		cleaned := strings.TrimLeft(stripModuleDirective(m.Body, key), "\r\n")
+		cleaned := strings.TrimLeft(stripModuleDirective(m.Body, k), "\r\n")
 		nextBody := cleaned
 		if strings.TrimSpace(value) != "" {
-			nextBody = fmt.Sprintf("# @%s: %s\n%s", strings.TrimSpace(key), strings.TrimSpace(value), cleaned)
+			nextBody = fmt.Sprintf("# @%s: %s\n%s", k, strings.TrimSpace(value), cleaned)
 		}
 		nextSrc := source[:m.Start] + nextBody + source[m.End:]
 		if _, err := Parse(nextSrc); err != nil {
@@ -77,7 +168,97 @@ func SetTopLevelModuleDirectiveInSource(source, moduleID, key, value string) (st
 		}
 		return nextSrc, nil
 	}
+	pref := moduleDirectivePrefix(k)
+	for _, m := range doc.Modules {
+		if m.Kind != "step" {
+			continue
+		}
+		itemIdx, indent, ok := findStepBlockItemLine(m.Body, moduleID)
+		if !ok {
+			continue
+		}
+		lines := strings.SplitAfter(m.Body, "\n")
+		commentStart := itemIdx
+		for commentStart > 0 && strings.HasPrefix(strings.TrimSpace(lines[commentStart-1]), "#") {
+			commentStart--
+		}
+		var header strings.Builder
+		for i := commentStart; i < itemIdx; i++ {
+			if strings.HasPrefix(strings.ToLower(strings.TrimSpace(lines[i])), pref) {
+				continue
+			}
+			header.WriteString(lines[i])
+		}
+		if strings.TrimSpace(value) != "" {
+			header.WriteString(fmt.Sprintf("%s# @%s: %s\n", indent, k, strings.TrimSpace(value)))
+		}
+		nextBody := strings.Join(lines[:commentStart], "") + header.String() + strings.Join(lines[itemIdx:], "")
+		nextSrc := source[:m.Start] + nextBody + source[m.End:]
+		if _, err := Parse(nextSrc); err != nil {
+			return "", err
+		}
+		return nextSrc, nil
+	}
 	return "", fmt.Errorf("module %q is not in this document", moduleID)
+}
+
+// ReadModuleDirectivesFromSource returns all `# @key: value` directives attached to either
+// a top-level module fence or a step-nested block inside `step@1.blocks[]`.
+func ReadModuleDirectivesFromSource(source, moduleID string) map[string]string {
+	if strings.TrimSpace(source) == "" || strings.TrimSpace(moduleID) == "" {
+		return nil
+	}
+	doc, err := Parse(source)
+	if err != nil {
+		return nil
+	}
+	for _, m := range doc.Modules {
+		if m.ID == moduleID {
+			var lead []string
+			for _, ln := range strings.Split(m.Body, "\n") {
+				tr := strings.TrimSpace(ln)
+				if strings.HasPrefix(tr, "#") {
+					lead = append(lead, ln)
+					continue
+				}
+				if tr != "" {
+					break
+				}
+			}
+			return parseDirectiveLines(lead)
+		}
+	}
+	for _, m := range doc.Modules {
+		if m.Kind != "step" {
+			continue
+		}
+		itemIdx, _, ok := findStepBlockItemLine(m.Body, moduleID)
+		if !ok {
+			continue
+		}
+		lines := strings.SplitAfter(m.Body, "\n")
+		commentStart := itemIdx
+		for commentStart > 0 && strings.HasPrefix(strings.TrimSpace(lines[commentStart-1]), "#") {
+			commentStart--
+		}
+		return parseDirectiveLines(lines[commentStart:itemIdx])
+	}
+	return nil
+}
+
+// ReadModuleDirectiveFromSource returns the value of `# @<key>:` on a top-level or step-nested module.
+func ReadModuleDirectiveFromSource(source, moduleID, key string) string {
+	dirs := ReadModuleDirectivesFromSource(source, moduleID)
+	if len(dirs) == 0 {
+		return ""
+	}
+	return dirs[strings.ToLower(strings.TrimSpace(key))]
+}
+
+// SetTopLevelModuleDirectiveInSource sets or clears `# @<key>: <value>` on a top-level
+// module fence or step-nested block without touching validated AsterML YAML keys.
+func SetTopLevelModuleDirectiveInSource(source, moduleID, key, value string) (string, error) {
+	return SetModuleDirectiveInSource(source, moduleID, key, value)
 }
 
 func findModuleByID(doc *Document, moduleID string) *Module {
@@ -97,13 +278,13 @@ func hasLayoutFullDirective(body string) bool {
 }
 
 // ToggleTopLevelModuleFullWidthInSource persists or clears `# @layout: full` on
-// a top-level module fence without altering any validated AsterML YAML keys.
+// a top-level module fence or step-nested block without altering any validated AsterML YAML keys.
 func ToggleTopLevelModuleFullWidthInSource(source, moduleID string, full bool) (string, error) {
 	val := ""
 	if full {
 		val = "full"
 	}
-	return SetTopLevelModuleDirectiveInSource(source, moduleID, "layout", val)
+	return SetModuleDirectiveInSource(source, moduleID, "layout", val)
 }
 
 // ReadModuleDensityDirective returns the persisted `# @density:` directive ("micro"|"small"|"medium"|"large"),
@@ -119,7 +300,7 @@ func ReadModuleDensityDirective(body string) string {
 }
 
 // SetTopLevelModuleDensityInSource persists `# @density: <tier>` (or clears it when empty/"medium")
-// on a top-level module fence, surviving save, Undo/Redo, and disk reload.
+// on a top-level module fence or step-nested block, surviving save, Undo/Redo, and disk reload.
 func SetTopLevelModuleDensityInSource(source, moduleID, density string) (string, error) {
 	norm := strings.ToLower(strings.TrimSpace(density))
 	if norm == "medium" || norm == "auto" {
@@ -130,7 +311,7 @@ func SetTopLevelModuleDensityInSource(source, moduleID, density string) (string,
 	default:
 		return "", fmt.Errorf("unsupported density %q", density)
 	}
-	return SetTopLevelModuleDirectiveInSource(source, moduleID, "density", norm)
+	return SetModuleDirectiveInSource(source, moduleID, "density", norm)
 }
 
 // isPairableModuleKind reports whether a top-level module kind can participate in

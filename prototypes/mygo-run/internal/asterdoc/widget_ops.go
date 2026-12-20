@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui/mobile"
 
 	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/internal/uikit/kit"
 	coreanalysis "github.com/LLLin000/AsterCore/analysis"
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 	corescimath "github.com/LLLin000/AsterCore/scimath"
@@ -58,38 +59,35 @@ func (v *View) renderChecklist(data map[string]any) {
 
 	if v.UnifiedLive {
 		interactiveLive := !v.ReadOnly && (v.Mode == ModeDesign || v.Mode == ModeProtocol || v.Mode == ModeRun)
-		hasRequired := false
+		isNested := v.StepID != ""
+		hasBlocking := false
 		for _, it := range items {
-			r1, _ := it["required"].(bool)
-			r2, _ := it["blocking"].(bool)
-			if r1 || r2 {
-				hasRequired = true
+			if b, _ := it["blocking"].(bool); b {
+				hasBlocking = true
 				break
 			}
 		}
-		stripeCol := tok.Accent.Alpha(0.55)
-		calloutBg := tok.Elevated.Alpha(0.55)
-		calloutBd := tok.Border.Alpha(0.65)
-		if hasRequired {
-			stripeCol = tok.Warning.Alpha(0.75)
-			calloutBg = tok.Warning.Alpha(0.05)
-			calloutBd = tok.Warning.Alpha(0.28)
-		}
-		ui.Row().Key("live-chk-callout:"+moduleID).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(calloutBg), mygostyle.BorderWidth(1), mygostyle.BorderColor(calloutBd), mygostyle.Overflow(mygostyle.Clip), mygostyle.Align(mygostyle.Stretch)).Children(func() {
-			ui.Box().Style(mygostyle.Width(3), mygostyle.Height(mygostyle.Fill), mygostyle.Background(stripeCol), mygostyle.NoShrink(true))
-			ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), mygostyle.Gap(float32(tok.Spacing4))).Children(func() {
-				if title != "" && title != "操作检查清单" {
-					ui.Row().Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing4))).Children(func() {
-						ico := lucide.ListChecks()
-						icoCol := tok.Accent
-						if hasRequired {
-							ico = lucide.ShieldCheck()
-							icoCol = tok.Warning
-						}
-						ui.Icon(ico).Style(mygostyle.Width(float32(tok.Spacing12)+1), mygostyle.Height(float32(tok.Spacing12)+1), mygostyle.TextColor(icoCol))
-						ui.Text(title).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Text))
-					})
-				}
+
+		renderItemsBody := func() {
+			if title != "" && title != "操作检查清单" {
+				ui.Row().Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8)), mygostyle.Padding(float32(tok.Spacing4), 0)).Children(func() {
+					ico := lucide.ListChecks()
+					icoCol := tok.TextMuted
+					if hasBlocking {
+						ico = lucide.ShieldCheck()
+						icoCol = tok.Warning
+					}
+					ui.Icon(ico).Style(mygostyle.Width(float32(tok.IconSm)), mygostyle.Height(float32(tok.IconSm)), mygostyle.TextColor(icoCol))
+					ui.Text(title).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Semibold), mygostyle.TextColor(tok.Text))
+				})
+			}
+			itemsCol := ui.Column().Style(mygostyle.Width(mygostyle.Fill))
+			if isNested {
+				itemsCol.Dividers(mygostyle.Rule{Width: 1, Color: tok.HairlineDivider})
+			} else {
+				itemsCol.Style(mygostyle.Gap(float32(tok.Spacing4)))
+			}
+			itemsCol.Children(func() {
 				for idx, it := range items {
 					idx, it := idx, it
 					cid := firstNonEmpty(textValue(it, "id"), fmt.Sprintf("chk-%d", idx+1))
@@ -110,7 +108,7 @@ func (v *View) renderChecklist(data map[string]any) {
 						rowHover := ui.NewSignal(false)
 						rowAttrs := []mygostyle.Attr{
 							mygostyle.Width(mygostyle.Fill),
-							mygostyle.Padding(float32(tok.Spacing4)*0.75, float32(tok.Spacing4)),
+							mygostyle.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
 							mygostyle.Radius(float32(tok.ControlRadius)),
 							mygostyle.Align(mygostyle.Center),
 							mygostyle.Gap(float32(tok.Spacing8)),
@@ -121,7 +119,7 @@ func (v *View) renderChecklist(data map[string]any) {
 									return tok.SuccessBg
 								}
 								if rowHover.Get() {
-									return tok.Surface.Alpha(0.7)
+									return tok.GhostHover
 								}
 								if isLabSwipe {
 									return tok.Surface
@@ -177,7 +175,7 @@ func (v *View) renderChecklist(data map[string]any) {
 											next[idx]["label"] = strings.TrimSpace(*lblDraft)
 										}
 										newItem := map[string]any{
-											"id":    fmt.Sprintf("chk-%d", len(next)+1),
+											"id":    nextUniqueChecklistID(next),
 											"label": "",
 											"done":  false,
 										}
@@ -205,8 +203,19 @@ func (v *View) renderChecklist(data map[string]any) {
 								})
 							}
 
-							if req {
-								ui.Text("必检").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Warning), mygostyle.NoShrink(true))
+							if blocking {
+								ui.Row().Style(
+									mygostyle.Padding(0, float32(tok.Spacing8)),
+									mygostyle.Height(float32(tok.Spacing20)),
+									mygostyle.Radius(float32(tok.PillRadius)),
+									mygostyle.Background(tok.WarningBg),
+									mygostyle.BorderWidth(0),
+									mygostyle.Align(mygostyle.Center),
+									mygostyle.AlignSelf(mygostyle.Center),
+									mygostyle.NoShrink(true),
+								).Children(func() {
+									ui.Text("必检").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Medium), mygostyle.TextColor(tok.WarningText), mygostyle.SingleLine(true))
+								})
 							}
 							if editableDesign {
 								actWrap := ui.Row().Key("chk-acts:"+moduleID+":"+cid).Style(
@@ -275,20 +284,40 @@ func (v *View) renderChecklist(data map[string]any) {
 						renderRowContent()
 					}
 				}
-				if editableDesign {
-					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Justify(mygostyle.Start)).Children(func() {
-						components.Button("+ 添加检查项", components.ButtonGhost).OnClick(func() {
-							next := cloneRowsSlice(items)
-							next = append(next, map[string]any{
-								"id":    fmt.Sprintf("chk-%d", len(next)+1),
-								"label": "新检查项",
-								"done":  false,
-							})
-							v.emitAnyModuleEdit(moduleID, map[string]any{"items": next})
-						})
-					})
-				}
 			})
+			if editableDesign {
+				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Justify(mygostyle.Start)).Children(func() {
+					components.Button("+ 添加检查项", components.ButtonGhost).OnClick(func() {
+						next := cloneRowsSlice(items)
+						next = append(next, map[string]any{
+							"id":    nextUniqueChecklistID(next),
+							"label": "新检查项",
+							"done":  false,
+						})
+						v.emitAnyModuleEdit(moduleID, map[string]any{"items": next})
+					})
+				})
+			}
+		}
+
+		if isNested {
+			ui.Column().Key("live-chk-callout:"+moduleID).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(float32(tok.Spacing4), 0), mygostyle.Gap(float32(tok.Spacing4))).Children(func() {
+				ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Background(tok.HairlineDivider))
+				renderItemsBody()
+			})
+			return
+		}
+
+		stripeCol := tok.Accent.Alpha(0.55)
+		calloutBg := tok.Elevated.Alpha(0.55)
+		calloutBd := tok.BorderSubtle
+		if hasBlocking {
+			stripeCol = tok.Warning.Alpha(0.75)
+			calloutBg = tok.WarningBg
+		}
+		ui.Row().Key("live-chk-callout:"+moduleID).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(calloutBg), mygostyle.BorderWidth(1), mygostyle.BorderColor(calloutBd), mygostyle.Overflow(mygostyle.Clip), mygostyle.Align(mygostyle.Stretch)).Children(func() {
+			ui.Box().Style(mygostyle.Width(float32(tok.Spacing4)), mygostyle.Height(mygostyle.Fill), mygostyle.Background(stripeCol), mygostyle.NoShrink(true))
+			ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), mygostyle.Gap(float32(tok.Spacing4))).Children(renderItemsBody)
 		})
 		return
 	}
@@ -363,10 +392,10 @@ func (v *View) renderChecklist(data map[string]any) {
 						}
 						ui.Spacer()
 						if required {
-							components.Badge("必检", components.BadgeWarning)
+							inlineBadge("必检", components.BadgeWarning)
 						}
 						if skipReason != "" {
-							components.Badge("已豁免 · "+skipReason, components.BadgeAccent)
+							inlineBadge("已豁免 · "+skipReason, components.BadgeAccent)
 						} else if allowSkip && interactiveRun && !*chkPtr {
 							btnLabel := "按规则跳过"
 							if skipRule != "" {
@@ -378,7 +407,7 @@ func (v *View) renderChecklist(data map[string]any) {
 								}
 							})
 						} else if allowSkip && !interactiveRun {
-							components.Badge(firstNonEmpty(skipRule, "可规则豁免"))
+							inlineBadge(firstNonEmpty(skipRule, "可规则豁免"))
 						}
 						if editableDesign && len(items) > 1 {
 							compactIconButton(lucide.Trash(), "删除检查项", components.ButtonGhost).OnClick(func() {
@@ -551,13 +580,19 @@ func (v *View) renderCalculator(data map[string]any) {
 						}
 					})
 					mSel := ui.SelectBase(modeSig)
+					StyleSelectQuiet(tok, mSel)
 					mSel.Trigger.Children(func() {
 						ui.Text(func() string { return calcModeLabel(modeSig.Get()) }).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Text))
+						renderSelectChevron(tok, mSel)
 					})
 					mSel.Popup(func(panel ui.Element) {
+						StyleSelectPopupPanel(tok, panel)
+						curMode := modeSig.Peek()
 						for _, opt := range []string{"dilution", "serial_dilution", "group_mastermix", "sample_normalize", "formula"} {
 							opt := opt
-							mSel.Item(opt).Children(func() {
+							item := mSel.Item(opt)
+							StyleSelectOptionItem(tok, item, curMode == opt)
+							item.Children(func() {
 								ui.Text(calcModeLabel(opt)).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Text))
 							})
 						}
@@ -616,7 +651,7 @@ func (v *View) renderCalculator(data map[string]any) {
 
 			if len(res.UsedActuals) > 0 {
 				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Wrap(true), mygostyle.Gap(float32(tok.Spacing4))).Children(func() {
-					components.Badge("已按实测值换算 · "+strings.Join(res.UsedActuals, ", "), components.BadgeSuccess)
+					inlineBadge("已按实测值换算 · "+strings.Join(res.UsedActuals, ", "), components.BadgeSuccess)
 				})
 			}
 
@@ -830,7 +865,7 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 					ui.Icon(lucide.ChevronDown()).Style(mygostyle.Width(float32(tok.Spacing12)), mygostyle.Height(float32(tok.Spacing12)), mygostyle.TextColor(tok.TextMuted))
 				})
 			})
-			tplBtn.PopoverMenuButton(func(m *ui.Menu) {
+			kit.PopoverMenuButton(tplBtn, func(m *ui.Menu) {
 				scenarios := []struct {
 					id    string
 					label string
@@ -985,46 +1020,48 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 					runit := textValue(rm, "unit")
 					formulaStr := strings.TrimSpace(textValue(rm, "formula"))
 
-					// Layer 1: Frameless Output Summary + Copy/Edit icons
-					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Start), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
+					// Layer 1: Frameless Output Summary (multi-output switcher tabs; single-output shows label only so result isn't repeated 3×) + Copy/Edit icons
+					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
 						ui.Row().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Wrap(true), mygostyle.Align(mygostyle.End), mygostyle.Gap(float32(tok.Spacing16))).Children(func() {
-							singleOutput := len(formulaIdxs) == 1
-							for fPos, rIdx := range formulaIdxs {
-								fPos, rIdx := fPos, rIdx
-								fLbl := firstNonEmpty(textValue(rows[rIdx], "label"), fmt.Sprintf("结果 %d", fPos+1))
-								vTxt := "—"
-								if res.Err == nil && rIdx < len(res.Rows) {
-									fu := textValue(rows[rIdx], "unit")
-									vTxt = formatNumber(res.Rows[rIdx].Amount)
-									if fu != "" {
-										vTxt += " " + DisplayUnit(fu)
+							if len(formulaIdxs) == 1 {
+								fLbl := firstNonEmpty(textValue(rows[activeRowIdx], "label"), textValue(rows[activeRowIdx], "key"))
+								ui.Text(fLbl).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Medium), mygostyle.TextColor(tok.TextMuted), mygostyle.SingleLine(true), mygostyle.Ellipsis("…"))
+							} else {
+								for fPos, rIdx := range formulaIdxs {
+									fPos, rIdx := fPos, rIdx
+									fLbl := firstNonEmpty(textValue(rows[rIdx], "label"), fmt.Sprintf("结果 %d", fPos+1))
+									vTxt := "—"
+									if res.Err == nil && rIdx < len(res.Rows) {
+										fu := textValue(rows[rIdx], "unit")
+										vTxt = formatNumber(res.Rows[rIdx].Amount)
+										if fu != "" {
+											vTxt += " " + DisplayUnit(fu)
+										}
 									}
-								}
-								isSel := fPos == activeFPos
-								tile := ui.ButtonBase().Key(fmt.Sprintf("calc-ftab:%s:%d", moduleID, fPos)).
-									Style(mygostyle.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(mygostyle.Transparent), mygostyle.Hover(mygostyle.Background(tok.GhostHover))).
-									Label("查看公式：" + fLbl)
-								valFont := float32(tok.TextData)
-								if singleOutput || isSel {
-									valFont = float32(tok.TextSection)
-								}
-								tile.Children(func() {
-									ui.Column().Style(mygostyle.Gap(float32(tok.Spacing4) * 0.5)).Children(func() {
-										ui.Text(fLbl).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted), mygostyle.SingleLine(true), mygostyle.Ellipsis("…"))
-										ui.Text(vTxt).Style(mygostyle.FontSize(valFont), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Text), mygostyle.FontFeatures("tnum"), mygostyle.SingleLine(true), mygostyle.Ellipsis("…"))
-										if !singleOutput {
+									isSel := fPos == activeFPos
+									tile := ui.ButtonBase().Key(fmt.Sprintf("calc-ftab:%s:%d", moduleID, fPos)).
+										Style(mygostyle.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(mygostyle.Transparent), mygostyle.Hover(mygostyle.Background(tok.GhostHover))).
+										Label("查看公式：" + fLbl)
+									valFont := float32(tok.TextData)
+									if isSel {
+										valFont = float32(tok.TextSection)
+									}
+									tile.Children(func() {
+										ui.Column().Style(mygostyle.Gap(float32(tok.Spacing4))).Children(func() {
+											ui.Text(fLbl).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted), mygostyle.SingleLine(true), mygostyle.Ellipsis("…"))
+											ui.Text(vTxt).Style(mygostyle.FontSize(valFont), mygostyle.FontWeight(mygostyle.Semibold), mygostyle.TextColor(tok.Text), mygostyle.FontFeatures("tnum"), mygostyle.SingleLine(true), mygostyle.Ellipsis("…"))
 											barCol := mygostyle.Transparent
 											if isSel {
 												barCol = tok.Accent
 											}
 											ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(2), mygostyle.Radius(float32(tok.PillRadius)), mygostyle.Background(barCol))
-										}
+										})
 									})
-								})
-								tile.OnClick(func() {
-									*activeFormulaIdxStr = strconv.Itoa(fPos)
-									v.invalidate()
-								})
+									tile.OnClick(func() {
+										*activeFormulaIdxStr = strconv.Itoa(fPos)
+										v.invalidate()
+									})
+								}
 							}
 						})
 						ui.Row().Style(mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing4))).Children(func() {
@@ -1066,12 +1103,12 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Justify(mygostyle.Center), mygostyle.Align(mygostyle.Center), mygostyle.Wrap(true), mygostyle.Padding(float32(tok.Spacing4), 0), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
 						// LHS symbol (e.g. V₁)
 						lhsNode := makeIdentNode(rkey)
-						RenderMathNode(tok, lhsNode, float32(tok.TextSection)+2, tok.Text)
-						ui.Text("=").Style(mygostyle.FontSize(float32(tok.TextSection)+2), mygostyle.TextColor(tok.TextMuted), mygostyle.SingleLine(true))
+						RenderMathNode(tok, lhsNode, float32(tok.TextSection), tok.Text)
+						ui.Text("=").Style(mygostyle.FontSize(float32(tok.TextSection)), mygostyle.TextColor(tok.TextMuted), mygostyle.SingleLine(true))
 						// 2D Rendered LaTeX Math AST (clickable in Design mode to toggle editor!)
 						render2D := func() {
 							if ast, parseErr := CachedLatexAST(formulaStr); parseErr == nil {
-								RenderMathNode(tok, ast, float32(tok.TextSection)+2, tok.Text)
+								RenderMathNode(tok, ast, float32(tok.TextSection), tok.Text)
 							} else {
 								ui.Text(formulaStr).Style(mygostyle.Font("monospace"), mygostyle.FontSize(float32(tok.TextBody)), mygostyle.TextColor(tok.TextMuted))
 							}
@@ -1088,33 +1125,17 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 						} else {
 							render2D()
 						}
-						ui.Text("=").Style(mygostyle.FontSize(float32(tok.TextSection)+2), mygostyle.TextColor(tok.TextMuted), mygostyle.SingleLine(true))
+						ui.Text("=").Style(mygostyle.FontSize(float32(tok.TextSection)), mygostyle.TextColor(tok.TextMuted), mygostyle.SingleLine(true))
 						// Highlighted Computed Result Pill (UI-05: native scientific notation when >= 1000 or <= 0.001)
-						ui.Row().Style(mygostyle.Padding(float32(tok.Spacing4)*1.2, float32(tok.Spacing12)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(tok.AccentSoftBg), mygostyle.BorderWidth(1), mygostyle.BorderColor(tok.Accent.Alpha(0.35)), mygostyle.Align(mygostyle.Center)).Children(func() {
+						ui.Row().Style(mygostyle.Padding(float32(tok.Spacing4), float32(tok.Spacing12)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(tok.AccentSoftBg), mygostyle.BorderWidth(0), mygostyle.Align(mygostyle.Center)).Children(func() {
 							if activeRowIdx < len(res.Rows) && res.Err == nil {
-								renderSciNumber(tok, res.Rows[activeRowIdx].Amount, runit, float32(tok.TextSection)+2, tok.Accent, true)
+								renderSciNumber(tok, res.Rows[activeRowIdx].Amount, runit, float32(tok.TextSection), tok.Accent, true)
 							} else {
-								ui.Text(dispAmt).Style(mygostyle.FontSize(float32(tok.TextSection)+2), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Accent), mygostyle.FontFeatures("tnum"), mygostyle.SingleLine(true)).
+								ui.Text(dispAmt).Style(mygostyle.FontSize(float32(tok.TextSection)), mygostyle.FontWeight(mygostyle.Semibold), mygostyle.TextColor(tok.Accent), mygostyle.FontFeatures("tnum"), mygostyle.SingleLine(true)).
 									ContentTransition(theme.NumericRoll(false))
 							}
 						})
 					})
-
-					// When only 1 formula output exists, keep a single concise readout hint if non-trivial;
-					// multi-output formulas already display live clickable value chips at the top without '+' concatenation (UI-01).
-					if res.Err == nil && len(formulaIdxs) == 1 && activeRowIdx < len(res.Rows) {
-						fl := firstNonEmpty(textValue(rows[activeRowIdx], "label"), textValue(rows[activeRowIdx], "key"))
-						fu := textValue(rows[activeRowIdx], "unit")
-						valTxt := formatNumber(res.Rows[activeRowIdx].Amount)
-						if fu != "" {
-							valTxt += " " + DisplayUnit(fu)
-						}
-						ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(tok.Surface), mygostyle.BorderWidth(1), mygostyle.BorderColor(tok.Border.Alpha(0.65)), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
-							ui.Icon(lucide.FlaskConical()).Style(mygostyle.Width(float32(tok.Spacing12)+2), mygostyle.Height(float32(tok.Spacing12)+2), mygostyle.TextColor(tok.Accent))
-							ui.Textf("%s：%s", fl, valTxt).
-								Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Text), mygostyle.FontFeatures("tnum"))
-						})
-					}
 				}
 			})
 
@@ -1265,7 +1286,7 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 				}
 				if len(missingVars) > 0 {
 					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Wrap(true), mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(tok.Warning.Alpha(0.10)), mygostyle.BorderWidth(1), mygostyle.BorderColor(tok.Warning.Alpha(0.45)), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
-						ui.Icon(lucide.Sparkles()).Style(mygostyle.Width(float32(tok.Spacing12)+2), mygostyle.Height(float32(tok.Spacing12)+2), mygostyle.TextColor(tok.Warning))
+						ui.Icon(lucide.Sparkles()).Style(mygostyle.Width(float32(tok.IconSm)), mygostyle.Height(float32(tok.IconSm)), mygostyle.TextColor(tok.Warning))
 						ui.Text("检测到公式中的新变量，一键添加输入框：").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Warning))
 						for _, mv := range missingVars {
 							mv := mv
@@ -1294,7 +1315,7 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 					})
 				} else if res.Err != nil {
 					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(tok.Warning.Alpha(0.10)), mygostyle.BorderWidth(1), mygostyle.BorderColor(tok.Warning.Alpha(0.45)), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
-						ui.Icon(lucide.TriangleAlert()).Style(mygostyle.Width(float32(tok.Spacing12)+2), mygostyle.Height(float32(tok.Spacing12)+2), mygostyle.TextColor(tok.Warning))
+						ui.Icon(lucide.TriangleAlert()).Style(mygostyle.Width(float32(tok.IconSm)), mygostyle.Height(float32(tok.IconSm)), mygostyle.TextColor(tok.Warning))
 						ui.Text(friendlyCalcError(res.Err)).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Warning))
 					})
 				}
@@ -1326,7 +1347,7 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 								ui.Icon(lucide.Plus()).Style(mygostyle.Width(float32(tok.Spacing12)), mygostyle.Height(float32(tok.Spacing12)), mygostyle.TextColor(tok.TextMuted))
 								ui.Text("添加变量").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted), mygostyle.SingleLine(true))
 								if hasPlate || len(upstreamCalcs) > 0 {
-									ui.Icon(lucide.ChevronDown()).Style(mygostyle.Width(float32(tok.Spacing12)-1), mygostyle.Height(float32(tok.Spacing12)-1), mygostyle.TextColor(tok.TextMuted))
+									ui.Icon(lucide.ChevronDown()).Style(mygostyle.Width(float32(tok.Spacing12)), mygostyle.Height(float32(tok.Spacing12)), mygostyle.TextColor(tok.TextMuted))
 								}
 							})
 						})
@@ -1348,7 +1369,7 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 								v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
 							})
 						} else {
-							addVarBtn.PopoverMenuButton(func(m *ui.Menu) {
+							kit.PopoverMenuButton(addVarBtn, func(m *ui.Menu) {
 								m.Item("自定义输入变量").OnClick(func() {
 									next := cloneRowsSlice(rows)
 									n := len(inputIdxs) + 1
@@ -1620,7 +1641,7 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 										unlinkBtn := ui.ButtonBase().Key(fmt.Sprintf("calc-unlink:%s:%d", moduleID, idx)).
 											Style(mygostyle.Width(unlinkSz), mygostyle.Height(unlinkSz), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Hover(mygostyle.Background(tok.Accent.Alpha(0.15)))).Label("解除联动改手动输入")
 										unlinkBtn.Children(func() {
-											ui.Icon(lucide.X()).Style(mygostyle.Width(float32(tok.Spacing12)-2), mygostyle.Height(float32(tok.Spacing12)-2), mygostyle.TextColor(tok.Accent))
+											ui.Icon(lucide.X()).Style(mygostyle.Width(float32(tok.Spacing12)), mygostyle.Height(float32(tok.Spacing12)), mygostyle.TextColor(tok.Accent))
 										})
 										unlinkBtn.OnClick(func() {
 											next := cloneRowsSlice(rows)
@@ -2073,7 +2094,7 @@ func (v *View) renderTimer(data map[string]any) {
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing12))).Children(func() {
 				ui.Text(formatClockHMS(displaySec)).Style(mygostyle.FontSize(float32(tok.TextPage)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Text), mygostyle.FontFeatures("tnum"))
-				components.Badge(statusText)
+				inlineBadge(statusText)
 				if mode == "cycle" {
 					rounds := int(numOrZero(data["rounds"]))
 					if rounds < 1 {
@@ -2083,7 +2104,7 @@ func (v *View) renderTimer(data map[string]any) {
 					if hasRT && rt.RoundIndex > 0 {
 						curRound = rt.RoundIndex + 1
 					}
-					components.Badge(fmt.Sprintf("第 %d / %d 轮", curRound, rounds), components.BadgeAccent)
+					inlineBadge(fmt.Sprintf("第 %d / %d 轮", curRound, rounds), components.BadgeAccent)
 				}
 				if mode == "window" {
 					if anchor := textValue(data, "anchor"); anchor != "" {
@@ -2152,13 +2173,19 @@ func (v *View) renderTimer(data map[string]any) {
 				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Wrap(true), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8)), mygostyle.Padding(float32(tok.Spacing4), 0, 0, 0)).Children(func() {
 					ui.Text("模式").Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.TextColor(tok.TextMuted))
 					tSel := ui.SelectBase(tmModeSig)
+					StyleSelectQuiet(tok, tSel)
 					tSel.Trigger.Children(func() {
 						ui.Text(func() string { return timerModeLabel(tmModeSig.Get()) }).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.TextColor(tok.Text))
+						renderSelectChevron(tok, tSel)
 					})
 					tSel.Popup(func(panel ui.Element) {
+						StyleSelectPopupPanel(tok, panel)
+						curTmMode := tmModeSig.Peek()
 						for _, opt := range []string{"countdown", "stopwatch", "cycle", "window"} {
 							opt := opt
-							tSel.Item(opt).Children(func() {
+							item := tSel.Item(opt)
+							StyleSelectOptionItem(tok, item, curTmMode == opt)
+							item.Children(func() {
 								ui.Text(timerModeLabel(opt)).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.TextColor(tok.Text))
 							})
 						}
@@ -2169,13 +2196,19 @@ func (v *View) renderTimer(data map[string]any) {
 								components.TextBox(tmValSig, components.TextBoxOptions{Placeholder: "数值"}).Keyboard(ui.KeyboardDecimal)
 							})
 							uSel := ui.SelectBase(tmUnitSig)
+							StyleSelectQuiet(tok, uSel)
 							uSel.Trigger.Children(func() {
 								ui.Text(tmUnitSig.Get).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.TextColor(tok.Text))
+								renderSelectChevron(tok, uSel)
 							})
 							uSel.Popup(func(panel ui.Element) {
+								StyleSelectPopupPanel(tok, panel)
+								curUnit := tmUnitSig.Peek()
 								for _, opt := range []string{"s", "min", "h", "d"} {
 									opt := opt
-									uSel.Item(opt).Children(func() {
+									item := uSel.Item(opt)
+									StyleSelectOptionItem(tok, item, curUnit == opt)
+									item.Children(func() {
 										ui.Text(opt).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.TextColor(tok.Text))
 									})
 								}
@@ -2290,9 +2323,13 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 	isLabTimerSwipe := v.MobileCompact && !v.ReadOnly && (v.LabMode || v.Mode == ModeRun)
 	renderTimerBody := func() {
 		rowHover := ui.NewSignal(false)
+		isNested := v.StepID != ""
 		wrapBg := tok.Surface
 		wrapBorder := tok.Border
 		targetClockCol := tok.Text
+		if isNested {
+			wrapBg = mygostyle.Transparent
+		}
 		if inlineStatus == "running" {
 			targetClockCol = tok.Accent
 			wrapBg = tok.AccentSoftBg.Alpha(0.55)
@@ -2301,19 +2338,40 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 			targetClockCol = tok.Success
 			wrapBorder = tok.Success.Alpha(0.45)
 		}
-		wrapAttrs := []mygostyle.Attr{
-			mygostyle.Width(mygostyle.Fill),
-			mygostyle.Padding(float32(tok.Spacing4)+2, float32(tok.Spacing12)),
-			mygostyle.Radius(float32(tok.ControlRadius)),
-			mygostyle.Background(wrapBg),
-			mygostyle.BorderWidth(1),
-			mygostyle.BorderColor(wrapBorder),
-			mygostyle.Gap(float32(tok.Spacing4)),
+		var wrapAttrs []mygostyle.Attr
+		if isNested {
+			padX := float32(0)
+			if inlineStatus == "running" {
+				padX = float32(tok.Spacing8)
+			}
+			wrapAttrs = []mygostyle.Attr{
+				mygostyle.Width(mygostyle.Fill),
+				mygostyle.Padding(float32(tok.Spacing8), padX),
+				mygostyle.Radius(float32(tok.ControlRadius)),
+				mygostyle.Background(wrapBg),
+				mygostyle.Gap(float32(tok.Spacing4)),
+			}
+		} else {
+			wrapAttrs = []mygostyle.Attr{
+				mygostyle.Width(mygostyle.Fill),
+				mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+				mygostyle.Radius(float32(tok.ControlRadius)),
+				mygostyle.Background(wrapBg),
+				mygostyle.BorderWidth(1),
+				mygostyle.BorderColor(wrapBorder),
+				mygostyle.Gap(float32(tok.Spacing4)),
+			}
 		}
 		if v.MobileCompact {
 			wrapAttrs = append(wrapAttrs, mygostyle.MinHeight(float32(tok.Spacing48)), mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing12)))
 		}
+		if isNested {
+			ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Background(tok.HairlineDivider))
+		}
 		timerWrap := ui.Column().Key("live-tm:" + moduleID).Style(wrapAttrs...).OnHover(rowHover.Set)
+		if isNested {
+			timerWrap.Dividers(mygostyle.Rule{Width: 1, Color: tok.HairlineDivider})
+		}
 		if v.MobileCompact {
 			timerWrap.Label("计时行：" + title)
 		}
@@ -2375,11 +2433,16 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 					StyleSelectQuiet(tok, mSel)
 					mSel.Trigger.Children(func() {
 						ui.Text(func() string { return timerModeLabel(tmModeSig.Get()) }).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Text))
+						renderSelectChevron(tok, mSel)
 					})
 					mSel.Popup(func(p ui.Element) {
+						StyleSelectPopupPanel(tok, p)
+						curTmMode := tmModeSig.Peek()
 						for _, opt := range []string{"countdown", "stopwatch", "cycle", "window"} {
 							opt := opt
-							mSel.Item(opt).Children(func() {
+							item := mSel.Item(opt)
+							StyleSelectOptionItem(tok, item, curTmMode == opt)
+							item.Children(func() {
 								ui.Text(timerModeLabel(opt)).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Text))
 							})
 						}
@@ -2448,11 +2511,16 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 						StyleSelectQuiet(tok, uSel)
 						uSel.Trigger.Children(func() {
 							ui.Text(tmUnitSig.Get).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
+							renderSelectChevron(tok, uSel)
 						})
 						uSel.Popup(func(p ui.Element) {
+							StyleSelectPopupPanel(tok, p)
+							curUnit := tmUnitSig.Peek()
 							for _, opt := range []string{"s", "min", "h", "d"} {
 								opt := opt
-								uSel.Item(opt).Children(func() {
+								item := uSel.Item(opt)
+								StyleSelectOptionItem(tok, item, curUnit == opt)
+								item.Children(func() {
 									ui.Text(opt).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Text))
 								})
 							}
@@ -2463,7 +2531,7 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 
 			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
 				// 1. Tactile Play / Pause pill on the left
-				playBtnSz := float32(tok.Spacing24) + 2
+				playBtnSz := float32(tok.Spacing24)
 				if v.MobileCompact {
 					playBtnSz = float32(tok.Spacing48) - float32(tok.Spacing8)
 				}
@@ -2539,7 +2607,7 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 						})
 					}
 				} else {
-					ui.Icon(lucide.Timer()).Style(mygostyle.Width(float32(tok.Spacing12)+2), mygostyle.Height(float32(tok.Spacing12)+2), mygostyle.TextColor(targetClockCol))
+					ui.Icon(lucide.Timer()).Style(mygostyle.Width(float32(tok.IconSm)), mygostyle.Height(float32(tok.IconSm)), mygostyle.TextColor(targetClockCol))
 				}
 
 				// 2. Crisp tabular readout (clicking opens lightweight configuration Popover when idle & editable)
@@ -2580,7 +2648,9 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 
 				// 3. Subordinate concise title
 				if editableDesign {
-					renderCompactEditableTitleHover(v, moduleID, title, true, rowHover.Peek() || v.MobileCompact)
+					renderCompactEditableTitleReactive(v, moduleID, title, true, func() bool {
+						return rowHover.Get() || v.MobileCompact
+					})
 				} else {
 					ui.Text(FormatDisplayText(title)).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Text), mygostyle.SingleLine(true), mygostyle.Ellipsis("…"))
 				}
@@ -2751,11 +2821,16 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 								StyleSelectQuiet(tok, puSel)
 								puSel.Trigger.Children(func() {
 									ui.Text(pUnitSig.Get).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
+									renderSelectChevron(tok, puSel)
 								})
 								puSel.Popup(func(panel ui.Element) {
+									StyleSelectPopupPanel(tok, panel)
+									curU := pUnitSig.Peek()
 									for _, uOpt := range []string{"s", "min", "h"} {
 										uOpt := uOpt
-										puSel.Item(uOpt).Children(func() {
+										item := puSel.Item(uOpt)
+										StyleSelectOptionItem(tok, item, curU == uOpt)
+										item.Children(func() {
 											ui.Text(uOpt).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Text))
 										})
 									}
@@ -2822,7 +2897,7 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 								ancKey, anchorTS.Local().Format("15:04"), targetTS.Local().Format("15:04"), formatClockHMS(-remSec))
 						}
 						ui.Row().Style(mygostyle.Padding(float32(tok.Spacing4)*0.8, float32(tok.Spacing8)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(fg.Alpha(0.35)), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing4))).Children(func() {
-							ui.Icon(lucide.BellRing()).Style(mygostyle.Width(float32(tok.Spacing12)+1), mygostyle.Height(float32(tok.Spacing12)+1), mygostyle.TextColor(fg))
+							ui.Icon(lucide.BellRing()).Style(mygostyle.Width(float32(tok.IconSm)), mygostyle.Height(float32(tok.IconSm)), mygostyle.TextColor(fg))
 							ui.Text(statusMsg).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(fg), mygostyle.FontFeatures("tnum"))
 							if !v.ReadOnly {
 								resetBtn := ui.ButtonBase().Key("tm-reset-anc:"+moduleID).
@@ -2904,11 +2979,16 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 								return firstNonEmpty(v, "选择起点")
 							}
 							ui.Text(curAncLbl).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Text), mygostyle.SingleLine(true))
+							renderSelectChevron(tok, ancSel)
 						})
 						ancSel.Popup(func(p ui.Element) {
+							StyleSelectPopupPanel(tok, p)
+							curAnc := aSig.Peek()
 							for _, opt := range ancOpts {
 								opt := opt
-								ancSel.Item(opt.id).Children(func() {
+								item := ancSel.Item(opt.id)
+								StyleSelectOptionItem(tok, item, curAnc == opt.id)
+								item.Children(func() {
 									ui.Text(opt.lbl).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Text))
 								})
 							}
@@ -3054,10 +3134,6 @@ func (v *View) renderAttachment(data map[string]any) {
 		v.renderQuantCanvas(tok, data, editableDesign)
 		return
 	}
-	if coreasterdoc.IsQuantCanvasAttachment(data) {
-		v.renderQuantCanvas(tok, data, editableDesign)
-		return
-	}
 	thumbs := v.LinkedAssets[moduleID]
 	if len(thumbs) == 0 && v.StepID != "" {
 		thumbs = v.LinkedAssets[v.StepID]
@@ -3144,11 +3220,16 @@ func (v *View) renderAttachment(data map[string]any) {
 		}
 		sSel.Trigger.Children(func() {
 			ui.Text(func() string { return scopeLabelFn(scopeSig.Get()) }).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Text))
+			renderSelectChevron(tok, sSel)
 		})
 		sSel.Popup(func(panel ui.Element) {
+			StyleSelectPopupPanel(tok, panel)
+			curScope := scopeSig.Peek()
 			for _, opt := range []string{"step_evidence", "container_grid", "design_ref"} {
 				opt := opt
-				sSel.Item(opt).Children(func() {
+				item := sSel.Item(opt)
+				StyleSelectOptionItem(tok, item, curScope == opt)
+				item.Children(func() {
 					ui.Text(scopeLabelFn(opt)).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Text))
 				})
 			}
@@ -3175,11 +3256,16 @@ func (v *View) renderAttachment(data map[string]any) {
 				}
 				pSel.Trigger.Children(func() {
 					ui.Text(func() string { return plateNameFor(refSig.Get()) }).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Text))
+					renderSelectChevron(tok, pSel)
 				})
 				pSel.Popup(func(panel ui.Element) {
+					StyleSelectPopupPanel(tok, panel)
+					curRef := refSig.Peek()
 					for _, dp := range docPlates {
 						dp := dp
-						pSel.Item(dp.ID).Children(func() {
+						item := pSel.Item(dp.ID)
+						StyleSelectOptionItem(tok, item, curRef == dp.ID)
+						item.Children(func() {
 							ui.Text(firstNonEmpty(dp.Title, fmt.Sprintf("%d 孔板", dp.Format))).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Text))
 						})
 					}
@@ -3372,6 +3458,7 @@ func (v *View) renderAttachment(data map[string]any) {
 							v.ExpandedAsset = &cp
 							v.AssetZoom = 1
 							v.assetOpen = true
+							v.invalidate()
 						})
 					}
 				})
@@ -3405,7 +3492,7 @@ func (v *View) renderAttachment(data map[string]any) {
 						v.invalidate()
 					}, func() {
 						if exp.WellID != "" {
-							components.Badge(fmt.Sprintf("%s #%d", exp.WellID, exp.FovIndex))
+							inlineBadge(fmt.Sprintf("%s #%d", exp.WellID, exp.FovIndex))
 						}
 						for _, z := range []float32{1.0, 1.5, 2.0} {
 							z := z
@@ -3434,12 +3521,7 @@ func (v *View) renderAttachment(data map[string]any) {
 								ui.Text("文件预览不可用："+firstNonEmpty(errText, resolvedExp)).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
 							}
 						}
-					}, func() {
-						if exp.AssetID != "" {
-							ui.Textf("资产 ID: %s · 路径: %s", exp.AssetID, exp.FilePath).
-								Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
-						}
-					})
+					}, nil)
 				} else {
 					assetOpenSig := boolSignalFromPtr(v, "att_open:"+moduleID, &v.assetOpen)
 					ui.Box().Key("asset-dlg:" + moduleID).Children(func() {
@@ -3448,7 +3530,7 @@ func (v *View) renderAttachment(data map[string]any) {
 								ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Wrap(true), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
 									ui.Text(firstNonEmpty(exp.Label, exp.AssetID)).Style(mygostyle.FontSize(float32(tok.TextSection)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Text))
 									if exp.WellID != "" {
-										components.Badge(fmt.Sprintf("%s #%d", exp.WellID, exp.FovIndex))
+										inlineBadge(fmt.Sprintf("%s #%d", exp.WellID, exp.FovIndex))
 									}
 									ui.Spacer()
 									for _, z := range []float32{1.0, 1.5, 2.0} {
@@ -3482,10 +3564,6 @@ func (v *View) renderAttachment(data map[string]any) {
 									} else {
 										ui.Text("文件预览不可用："+firstNonEmpty(errText, resolvedExp)).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
 									}
-								}
-								if exp.AssetID != "" {
-									ui.Textf("资产 ID: %s · 路径: %s", exp.AssetID, exp.FilePath).
-										Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
 								}
 							})
 						})
@@ -3541,9 +3619,16 @@ func (v *View) renderSubflow(data map[string]any) {
 	}
 
 	openSig := boolSignalFromPtr(v, "sf:"+moduleID, openPtr)
-	moduleCardFrame(v, lucide.GitBranch(), title, fmt.Sprintf("%d 项", len(items)), nil, func() {
+	isNested := v.StepID != ""
+	renderSubflowBody := func() {
 		components.Collapsible(fmt.Sprintf("展开子步骤明细（%d）", len(items)), openSig, func() {
-			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(float32(tok.Spacing4)), mygostyle.Padding(float32(tok.Spacing4), 0, 0, 0)).Children(func() {
+			itemsCol := ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(float32(tok.Spacing4), 0, 0, 0))
+			if isNested {
+				itemsCol.Dividers(mygostyle.Rule{Width: 1, Color: tok.HairlineDivider})
+			} else {
+				itemsCol.Style(mygostyle.Gap(float32(tok.Spacing4)))
+			}
+			itemsCol.Children(func() {
 				if len(items) == 0 {
 					ui.Text("暂无子步骤，可在下方填写后按回车或点击添加").
 						Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
@@ -3563,20 +3648,37 @@ func (v *View) renderSubflow(data map[string]any) {
 					swipeKey := fmt.Sprintf("sf-swipe:%s:%d:%s", moduleID, idx, sid)
 					isLabSubSwipe := v.MobileCompact && !v.ReadOnly && (v.LabMode || v.Mode == ModeRun)
 					sfBg := tok.Elevated
+					if isNested {
+						sfBg = mygostyle.Transparent
+					}
 					if v.isSwipeFlashActive(flashKey) {
 						sfBg = tok.SuccessBg
 					}
 					renderSubRow := func() {
-						sfAttrs := []mygostyle.Attr{
-							mygostyle.Width(mygostyle.Fill),
-							mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
-							mygostyle.Radius(float32(tok.ControlRadius)),
-							mygostyle.Background(sfBg),
-							mygostyle.BorderWidth(1),
-							mygostyle.BorderColor(tok.Border),
-							mygostyle.Align(mygostyle.Center),
-							mygostyle.Gap(float32(tok.Spacing8)),
-							theme.AccordionTransition(),
+						var sfAttrs []mygostyle.Attr
+						if isNested {
+							sfAttrs = []mygostyle.Attr{
+								mygostyle.Width(mygostyle.Fill),
+								mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing4)),
+								mygostyle.Radius(float32(tok.ControlRadius)),
+								mygostyle.Background(sfBg),
+								mygostyle.Hover(mygostyle.Background(tok.GhostHover)),
+								mygostyle.Align(mygostyle.Center),
+								mygostyle.Gap(float32(tok.Spacing8)),
+								theme.AccordionTransition(),
+							}
+						} else {
+							sfAttrs = []mygostyle.Attr{
+								mygostyle.Width(mygostyle.Fill),
+								mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
+								mygostyle.Radius(float32(tok.ControlRadius)),
+								mygostyle.Background(sfBg),
+								mygostyle.BorderWidth(1),
+								mygostyle.BorderColor(tok.Border),
+								mygostyle.Align(mygostyle.Center),
+								mygostyle.Gap(float32(tok.Spacing8)),
+								theme.AccordionTransition(),
+							}
 						}
 						if v.MobileCompact {
 							sfAttrs = append(sfAttrs, mygostyle.MinHeight(float32(tok.Spacing48)))
@@ -3706,7 +3808,21 @@ func (v *View) renderSubflow(data map[string]any) {
 				}
 			})
 		})
-	})
+	}
+	if isNested && !v.UnifiedLive {
+		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(float32(tok.Spacing4), 0), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Background(tok.HairlineDivider))
+			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Icon(lucide.GitBranch()).Style(mygostyle.Width(float32(tok.IconSm)), mygostyle.Height(float32(tok.IconSm)), mygostyle.TextColor(tok.TextMuted))
+				ui.Text(title).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.FontWeight(mygostyle.Semibold), mygostyle.TextColor(tok.Text))
+				ui.Spacer()
+				ui.Textf("%d 项", len(items)).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted), mygostyle.FontFeatures("tnum"))
+			})
+			renderSubflowBody()
+		})
+		return
+	}
+	moduleCardFrame(v, lucide.GitBranch(), title, fmt.Sprintf("%d 项", len(items)), nil, renderSubflowBody)
 }
 
 func (v *View) ensureSwipeState(key string) *mobile.SwipeState {
@@ -4394,14 +4510,21 @@ func (v *View) renderMastermixVisualEditor(
 					}
 					return "未绑定容器（按样本数）"
 				}).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Text), mygostyle.SingleLine(true))
+				renderSelectChevron(tok, pSel)
 			})
 			pSel.Popup(func(panel ui.Element) {
-				pSel.Item("").Children(func() {
+				StyleSelectPopupPanel(tok, panel)
+				curPrefVal := prefSig.Peek()
+				noneItem := pSel.Item("")
+				StyleSelectOptionItem(tok, noneItem, curPrefVal == "")
+				noneItem.Children(func() {
 					ui.Text("未绑定容器（按样本数）").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
 				})
 				for _, cs := range containers {
 					cs := cs
-					pSel.Item(cs.ID).Children(func() {
+					item := pSel.Item(cs.ID)
+					StyleSelectOptionItem(tok, item, curPrefVal == cs.ID)
+					item.Children(func() {
 						ui.Text(fmt.Sprintf("%s (%d 孔/位)", cs.Title, cs.TotalWells)).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Text), mygostyle.FontFeatures("tnum"))
 					})
 				}
@@ -4548,4 +4671,34 @@ func mathAbs(v float64) float64 {
 		return -v
 	}
 	return v
+}
+
+// nextUniqueChecklistID returns a monotonically increasing "chk-<N>" ID that
+// never collides with any existing item ID in items even after deletions.
+func nextUniqueChecklistID(items []map[string]any) string {
+	used := make(map[string]bool, len(items))
+	maxN := 0
+	for _, it := range items {
+		id := strings.TrimSpace(textValue(it, "id"))
+		if id == "" {
+			continue
+		}
+		used[id] = true
+		if strings.HasPrefix(id, "chk-") {
+			if n, err := strconv.Atoi(strings.TrimPrefix(id, "chk-")); err == nil && n > maxN {
+				maxN = n
+			}
+		}
+	}
+	cand := maxN + 1
+	if cand < len(items)+1 {
+		cand = len(items) + 1
+	}
+	for {
+		id := fmt.Sprintf("chk-%d", cand)
+		if !used[id] {
+			return id
+		}
+		cand++
+	}
 }

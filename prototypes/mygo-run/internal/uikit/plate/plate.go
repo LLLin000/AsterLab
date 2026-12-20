@@ -1369,7 +1369,10 @@ func View(props Props) {
 						}
 					} else if roleBadge := roleShort(role); roleBadge != "" {
 						fontPx := labelSize * 0.78
-						drawPlateText(p, x+(cellW-fontPx*0.6)/2, y+(cellH-fontPx)*0.44, roleBadge, fontPx, t.Text)
+						if len([]rune(roleBadge)) == 1 || wellGlyphFitsCircle(roleBadge, fontPx, cellW) {
+							gw := estimatedBadgeWidth(roleBadge, fontPx)
+							drawPlateText(p, x+(cellW-gw)/2, y+(cellH-fontPx)*0.44, roleBadge, fontPx, t.Text)
+						}
 					}
 					if selected[id] {
 						p.Border(wr, t.Accent, 2, radius)
@@ -1639,8 +1642,9 @@ func wellGlyphFitsCircle(glyph string, fontPx, cellW float32) bool {
 }
 
 func wellGlyphAdaptive(props Props, well WellState, role string, cellW float32) string {
-	if rs := roleShort(role); rs != "" {
-		return rs
+	normRole := strings.ToLower(strings.TrimSpace(role))
+	if normRole == "blank" {
+		return "B"
 	}
 	maxRunes := 3
 	baseFont := float32(12) * 0.72
@@ -1659,6 +1663,13 @@ func wellGlyphAdaptive(props Props, well WellState, role string, cellW float32) 
 			return cand
 		}
 		return ""
+	}
+	// Do not stamp control role glyphs over colored wells that already belong to a group;
+	// keep ungrouped controls (e.g. "NC") and explicit NTC/Standard markers cleanly legible.
+	if well.Group == "" || normRole == "ntc" || normRole == "standard" {
+		if rs := roleShort(normRole); rs != "" {
+			return fitOrEmpty(rs)
+		}
 	}
 	switch strings.ToLower(strings.TrimSpace(props.ColorBy)) {
 	case "replicate":
@@ -1743,7 +1754,7 @@ func roleShort(role string) string {
 	case "positive_control":
 		return "+"
 	case "negative_control":
-		return "-"
+		return "NC"
 	case "standard":
 		return "S"
 	case "vehicle":

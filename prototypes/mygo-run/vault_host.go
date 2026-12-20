@@ -38,10 +38,25 @@ import (
 )
 
 const releaseBlankTemplateDoc = `---
+asterml: "2.1"
 title: 空白实验
+stage: planned
 ---
 
 `
+
+func isBlankTemplateRelPath(rel string) bool {
+	sl := filepath.ToSlash(strings.TrimSpace(rel))
+	return sl == "空白实验.asterml" || strings.HasSuffix(sl, "/空白实验.asterml")
+}
+
+func isLegacyBloatedBlankTemplate(src string) bool {
+	return strings.Contains(src, "新空白实验（AsterML v2）") ||
+		strings.Contains(src, "id: exp-blank") ||
+		strings.Contains(src, "experimental_unit: sample") ||
+		strings.Contains(src, "blk-blank-note") ||
+		strings.Contains(src, "分组与器材已核对完毕")
+}
 
 func defaultTemplateSeeds() map[string]string {
 	return map[string]string{
@@ -798,15 +813,20 @@ func (a *app) openNewExperimentDialogAt(folderRel, dateYMD, startTimeHHMM string
 	a.newExpTitle = ""
 	a.newExpDate = strings.TrimSpace(dateYMD)
 	a.newExpStartTime = asterdoc.NormalizeStartTimeHHMM(startTimeHHMM)
-	// UI-10: Auto-apply folder's bound default template from `.asterlab/config.json` when configured.
+	a.newExpTemplate = ""
+	// UI-10: Auto-apply folder's bound default template from `.asterlab/config.json` when configured,
+	// never auto-selecting a stale legacy bloated `templates/空白实验.asterml` from disk.
 	if a.vault != nil && a.vault.Config.FolderTemplates != nil {
 		if boundTpl := strings.TrimSpace(a.vault.Config.FolderTemplates[folderRel]); boundTpl != "" {
-			a.newExpTemplate = boundTpl
-		}
-	}
-	if a.newExpTemplate == "" && a.vault != nil {
-		if _, statErr := os.Stat(a.vault.AbsPath("templates/空白实验.asterml")); statErr == nil {
-			a.newExpTemplate = "templates/空白实验.asterml"
+			useBound := true
+			if isBlankTemplateRelPath(boundTpl) {
+				if raw, rErr := os.ReadFile(a.vault.AbsPath(boundTpl)); rErr != nil || isLegacyBloatedBlankTemplate(string(raw)) {
+					useBound = false
+				}
+			}
+			if useBound {
+				a.newExpTemplate = boundTpl
+			}
 		}
 	}
 	a.newExpTplQuery = ""
@@ -880,12 +900,10 @@ func (a *app) renderVaultNewExperimentDialog() {
 			}
 		}
 	}
-	tplOpts := []components.SelectOption[string]{{Value: "", Label: "空白实验"}}
-	for _, tpl := range templates {
-		if tpl.Name == "空白实验" && tpl.RelPath == "" {
-			continue
-		}
-		tplOpts = append(tplOpts, components.SelectOption[string]{Value: tpl.RelPath, Label: tpl.Name})
+	tplOpts := buildNewExpTemplateOptions(templates)
+	if a.newExpTemplate == "" && len(tplOpts) > 0 && tplOpts[0].Value != "" {
+		a.newExpTemplate = tplOpts[0].Value
+		tplSig.Set(a.newExpTemplate)
 	}
 
 	ui.Box().Key("vault-new-exp-dlg").Children(func() {
@@ -1050,12 +1068,10 @@ func (a *app) renderMobileNewExperimentPage(tok theme.Tokens) {
 				}
 			}
 		}
-		tplOpts := []components.SelectOption[string]{{Value: "", Label: "空白实验"}}
-		for _, tpl := range templates {
-			if tpl.Name == "空白实验" && tpl.RelPath == "" {
-				continue
-			}
-			tplOpts = append(tplOpts, components.SelectOption[string]{Value: tpl.RelPath, Label: tpl.Name})
+		tplOpts := buildNewExpTemplateOptions(templates)
+		if a.newExpTemplate == "" && len(tplOpts) > 0 && tplOpts[0].Value != "" {
+			a.newExpTemplate = tplOpts[0].Value
+			tplSig.Set(a.newExpTemplate)
 		}
 
 		ui.ScrollView().Key("mb-new-exp-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
@@ -1103,8 +1119,31 @@ func (a *app) renderMobileNewExperimentPage(tok theme.Tokens) {
 	})
 }
 
+func buildNewExpTemplateOptions(templates []vault.FileEntry) []components.SelectOption[string] {
+	isBlankTpl := func(tpl vault.FileEntry) bool {
+		return strings.TrimSpace(tpl.Name) == "空白实验" || isBlankTemplateRelPath(tpl.RelPath)
+	}
+	tplOpts := []components.SelectOption[string]{{Value: "", Label: "空白实验"}}
+	for _, tpl := range templates {
+		if isBlankTpl(tpl) {
+			continue
+		}
+		tplOpts = append(tplOpts, components.SelectOption[string]{Value: tpl.RelPath, Label: tpl.Name})
+	}
+	return tplOpts
+}
+
 func (a *app) confirmCreateVaultExperiment() {
 	if a.vault == nil {
+		return
+	}
+	title := strings.TrimSpace(a.newExpTitle)
+	if title == "" {
+		a.newExpErr = "请输入实验名称"
+		a.newExpNudgeSeq++
+		if a.newExpNudge != nil {
+			theme.TriggerNudge(a.newExpNudge)
+		}
 		return
 	}
 	folder, folderErr := vault.NormalizeFolderPath(a.newExpFolder)
@@ -1124,17 +1163,12 @@ func (a *app) confirmCreateVaultExperiment() {
 		return
 	}
 	a.newExpErr = ""
-	title := strings.TrimSpace(a.newExpTitle)
 	tplSrc := releaseBlankTemplateDoc
 	if a.newExpTemplate != "" {
 		if ld, err := a.docStore.Open(a.newExpTemplate); err == nil && strings.TrimSpace(ld.Source) != "" {
-			tplSrc = ld.Source
-		}
-	}
-	if title == "" {
-		title = strings.TrimSuffix(filepath.Base(a.newExpTemplate), ".asterml")
-		if title == "" || title == "." {
-			title = "新实验"
+			if !(isBlankTemplateRelPath(a.newExpTemplate) && isLegacyBloatedBlankTemplate(ld.Source)) {
+				tplSrc = ld.Source
+			}
 		}
 	}
 	entry, err := a.vault.CreateExperiment(folder, title, strings.TrimSpace(a.newExpDate), tplSrc)
@@ -3214,6 +3248,13 @@ func (a *app) handleNousCommitted(newSource string) {
 	}
 	if a.vaultIndex != nil {
 		a.vaultIndex.UpsertSource(rel, ld.Source)
+	}
+	a.resetLiveDraftCachesForFile(rel)
+	for key, v := range a.liveViews {
+		if strings.HasSuffix(key, "|"+rel) && v != nil {
+			v.Doc = ld.Parsed
+			v.Invalidate()
+		}
 	}
 	a.lastCompanionKey = ""
 	a.refreshVaultTreeAndCalendar()

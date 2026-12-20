@@ -183,9 +183,23 @@ func (s *Shell) renderVaultLauncherDialog() {
 			return
 		}
 
+		suppressDismiss := s.signalPool().Bool("vault-launcher-suppress-dismiss", nil)
+		if s.VaultLauncherOpen {
+			suppressDismiss.Set(false)
+		}
+		closeWithoutDismiss := func() {
+			suppressDismiss.Set(true)
+			s.VaultLauncherOpen = false
+			openSig.Set(false)
+		}
+
 		ui.Watch(openSig.Get, func(isOpen, prev bool) {
-			if prev && !isOpen && s.VaultLauncherErr == "" && s.OnDismissVaultLauncher != nil {
-				s.OnDismissVaultLauncher()
+			if prev && !isOpen {
+				suppressed := suppressDismiss.Peek()
+				suppressDismiss.Set(false)
+				if !suppressed && s.VaultLauncherErr == "" && s.OnDismissVaultLauncher != nil {
+					s.OnDismissVaultLauncher()
+				}
 			}
 		})
 
@@ -268,8 +282,7 @@ func (s *Shell) renderVaultLauncherDialog() {
 												pick := ui.ButtonBase().Key("rv-open-"+rv.Path).Label("打开 "+rv.Name).
 													Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start)).OnClick(func() {
 													if s.switchVaultFromLauncher(rv.Path) {
-														s.VaultLauncherOpen = false
-														openSig.Set(false)
+														closeWithoutDismiss()
 													}
 													s.Invalidate()
 												})
@@ -322,9 +335,6 @@ func (s *Shell) renderVaultLauncherDialog() {
 								components.IconButton(lucide.X(), "关闭", components.ButtonGhost).Key("vault-launcher-x").OnClick(func() {
 									s.VaultLauncherOpen = false
 									openSig.Set(false)
-									if s.OnDismissVaultLauncher != nil {
-										s.OnDismissVaultLauncher()
-									}
 									s.Invalidate()
 								})
 							})
@@ -408,8 +418,7 @@ func (s *Shell) renderVaultLauncherDialog() {
 															mygo.Haptics.Error()
 														} else {
 															s.VaultLauncherErr = ""
-															s.VaultLauncherOpen = false
-															openSig.Set(false)
+															closeWithoutDismiss()
 														}
 													}
 													s.Invalidate()
@@ -449,8 +458,7 @@ func (s *Shell) renderVaultLauncherDialog() {
 											}
 											if picked := strings.TrimSpace(s.OnPickVaultPath()); picked != "" {
 												if s.switchVaultFromLauncher(picked) {
-													s.VaultLauncherOpen = false
-													openSig.Set(false)
+													closeWithoutDismiss()
 												} else {
 													theme.TriggerNudge(nudge)
 													mygo.Haptics.Error()
@@ -484,8 +492,7 @@ func (s *Shell) renderVaultLauncherDialog() {
 											if s.OnOpenSandboxVault != nil {
 												s.OnOpenSandboxVault()
 											}
-											s.VaultLauncherOpen = false
-											openSig.Set(false)
+											closeWithoutDismiss()
 											s.Invalidate()
 										})
 										sandboxBtn.Children(func() {

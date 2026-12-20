@@ -2,7 +2,9 @@ package shell
 
 import (
 	"fmt"
+	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/LLLin000/AsterCore/asterviz/ir"
@@ -49,10 +51,12 @@ type InspectorCallbacks struct {
 
 // InspectorState holds the active Inspector target, selected editing section, and callbacks.
 type InspectorState struct {
-	Target    *InspectorTarget
-	Section   string // "params" | "layout" | "structure"
-	Callbacks InspectorCallbacks
-	LastError string
+	Target      *InspectorTarget
+	Section     string // "params" | "layout" | "structure"
+	Callbacks   InspectorCallbacks
+	LastError   string
+	propSynced  map[string]string
+	openAddSlot string
 }
 
 var inspectorStates weakShellMap[*InspectorState]
@@ -82,6 +86,8 @@ func (s *Shell) OpenInspector(target *InspectorTarget, callbacks ...InspectorCal
 	}
 	st.Target = target
 	st.LastError = ""
+	st.propSynced = nil
+	st.openAddSlot = ""
 	if len(callbacks) > 0 {
 		st.Callbacks = callbacks[0]
 	}
@@ -162,6 +168,64 @@ func formatInspectorVal(v any) string {
 	}
 }
 
+func hydrateTargetSlotChildren(target *InspectorTarget, def *ir.ComponentDef) {
+	if target == nil || target.SlotChildren != nil || def == nil {
+		return
+	}
+	if def.TemplateRoot == "" || len(def.TemplateNodes) == 0 {
+		return
+	}
+	rootNode := def.TemplateNodes[def.TemplateRoot]
+	if rootNode == nil || len(rootNode.SlotChildren) == 0 {
+		return
+	}
+	target.SlotChildren = make(map[string][]string, len(rootNode.SlotChildren))
+	for slotName, children := range rootNode.SlotChildren {
+		if len(children) > 0 {
+			target.SlotChildren[slotName] = append([]string(nil), children...)
+		}
+	}
+}
+
+func applySlotChildrenToDef(def *ir.ComponentDef, slotChildren map[string][]string) {
+	if def == nil || slotChildren == nil {
+		return
+	}
+	cleaned := make(map[string][]string)
+	for slotName, children := range slotChildren {
+		if len(children) > 0 {
+			cleaned[slotName] = append([]string(nil), children...)
+		}
+	}
+	if len(cleaned) == 0 {
+		if def.TemplateRoot != "" && def.TemplateNodes != nil {
+			if rootNode := def.TemplateNodes[def.TemplateRoot]; rootNode != nil {
+				rootNode.SlotChildren = nil
+			}
+		}
+		return
+	}
+	rootKey := def.TemplateRoot
+	if rootKey == "" {
+		rootKey = "root"
+		def.TemplateRoot = rootKey
+	}
+	if def.TemplateNodes == nil {
+		def.TemplateNodes = map[string]*ir.ComponentInstance{}
+	}
+	rootNode := def.TemplateNodes[rootKey]
+	if rootNode == nil {
+		rootNode = &ir.ComponentInstance{
+			ID:     rootKey,
+			DefID:  def.ID,
+			Origin: def.Origin,
+			Title:  def.Title,
+		}
+		def.TemplateNodes[rootKey] = rootNode
+	}
+	rootNode.SlotChildren = cleaned
+}
+
 func buildCustomDefFromTarget(target *InspectorTarget, baseDef *ir.ComponentDef) *ir.ComponentDef {
 	rawID := target.DefID
 	if rawID == "" {
@@ -173,6 +237,15 @@ func buildCustomDefFromTarget(target *InspectorTarget, baseDef *ir.ComponentDef)
 			cp.Title = target.Title
 		}
 		cp.Origin = ir.OriginCustom
+		if len(target.Props) > 0 {
+			if cp.Defaults == nil {
+				cp.Defaults = make(map[string]any, len(target.Props))
+			}
+			for k, v := range target.Props {
+				cp.Defaults[k] = v
+			}
+		}
+		applySlotChildrenToDef(cp, target.SlotChildren)
 		return cp
 	}
 	sanitized := strings.Map(func(r rune) rune {
@@ -240,6 +313,7 @@ func buildCustomDefFromTarget(target *InspectorTarget, baseDef *ir.ComponentDef)
 			def.Defaults[k] = v
 		}
 	}
+	applySlotChildrenToDef(def, target.SlotChildren)
 	return def
 }
 
@@ -351,6 +425,7 @@ func (s *Shell) renderDrawerInspector(tok theme.Tokens) {
 					st.Callbacks.OnUpgradeVersion(target.NodeID, latestDef.Version)
 				}
 				target.DefVersion = latestDef.Version
+				st.propSynced = nil
 				s.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: fmt.Sprintf("已升级至 v%d", latestDef.Version)})
 				s.Invalidate()
 			})
@@ -462,12 +537,195 @@ func (s *Shell) handleInspectorSaveCustom(st *InspectorState, target *InspectorT
 		s.Invalidate()
 		return
 	}
+	target.DefID = saved.ID
+	target.DefVersion = saved.Version
+	target.Origin = ir.OriginCustom
 	st.LastError = ""
+	s.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: fmt.Sprintf("已保存「%s」至我的组件 (v%d)", saved.Title, saved.Version)})
 	if st.Callbacks.OnSaveCustom != nil {
 		st.Callbacks.OnSaveCustom(saved)
 	}
-	s.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: fmt.Sprintf("已保存「%s」至我的组件 (v%d)", saved.Title, saved.Version)})
 	s.Invalidate()
+}
+
+func isInternalAsterDocProp(name string) bool {
+	switch strings.TrimSpace(name) {
+	case "kind", "id", "schema":
+		return true
+	default:
+		return false
+	}
+}
+
+func formatInspectorInputVal(v any) string {
+	if v == nil {
+		return ""
+	}
+	switch x := v.(type) {
+	case string:
+		return x
+	case bool:
+		return strconv.FormatBool(x)
+	case int:
+		return strconv.Itoa(x)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case float64:
+		return strconv.FormatFloat(x, 'g', -1, 64)
+	case float32:
+		return strconv.FormatFloat(float64(x), 'g', -1, 32)
+	default:
+		return fmt.Sprintf("%v", x)
+	}
+}
+
+func classifyEditablePrimitive(v any) (string, bool) {
+	switch v.(type) {
+	case bool:
+		return ir.PropBool, true
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+		return ir.PropNumber, true
+	case string:
+		return ir.PropString, true
+	default:
+		return "", false
+	}
+}
+
+func parseInspectorNumber(raw string, minVal, maxVal *float64) (any, error) {
+	tr := strings.TrimSpace(raw)
+	if tr == "" {
+		return nil, fmt.Errorf("不能为空")
+	}
+	f, err := strconv.ParseFloat(tr, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return nil, fmt.Errorf("需要有效数字")
+	}
+	if minVal != nil && f < *minVal {
+		return nil, fmt.Errorf("不能小于 %g", *minVal)
+	}
+	if maxVal != nil && f > *maxVal {
+		return nil, fmt.Errorf("不能大于 %g", *maxVal)
+	}
+	if !strings.ContainsAny(tr, ".eE") {
+		if iv, iErr := strconv.ParseInt(tr, 10, 64); iErr == nil {
+			return int(iv), nil
+		}
+	}
+	return f, nil
+}
+
+func (s *Shell) inspectorPropSignal(st *InspectorState, nodeID, propName, committed string) (*ui.Signal[string], string) {
+	sigKey := fmt.Sprintf("insp-prop-%s-%s", nodeID, propName)
+	sig := s.signalPool().String(sigKey, nil)
+	if st.propSynced == nil {
+		st.propSynced = map[string]string{}
+	}
+	if prev, ok := st.propSynced[sigKey]; !ok || prev != committed {
+		sig.Set(committed)
+		st.propSynced[sigKey] = committed
+	}
+	return sig, sigKey
+}
+
+func (s *Shell) renderEditableBoolControl(st *InspectorState, target *InspectorTarget, propName string, val any) {
+	cur, _ := val.(bool)
+	components.Button(formatInspectorVal(cur), components.ButtonGhost).Key("insp-bool-" + propName).OnClick(func() {
+		next := !cur
+		if target.Props == nil {
+			target.Props = map[string]any{}
+		}
+		target.Props[propName] = next
+		st.LastError = ""
+		if st.Callbacks.OnSetProp != nil {
+			st.Callbacks.OnSetProp(target.NodeID, propName, next)
+		}
+		s.Invalidate()
+	})
+}
+
+func (s *Shell) renderEditableNumberControl(tok theme.Tokens, st *InspectorState, target *InspectorTarget, propName, label, unit string, minVal, maxVal *float64, val any) {
+	committed := formatInspectorInputVal(val)
+	sig, sigKey := s.inspectorPropSignal(st, target.NodeID, propName, committed)
+	commit := func() {
+		parsed, err := parseInspectorNumber(sig.Peek(), minVal, maxVal)
+		if err != nil {
+			st.LastError = fmt.Sprintf("参数「%s」%s", label, err.Error())
+			s.Invalidate()
+			return
+		}
+		if target.Props == nil {
+			target.Props = map[string]any{}
+		}
+		target.Props[propName] = parsed
+		normText := formatInspectorInputVal(parsed)
+		if st.propSynced == nil {
+			st.propSynced = map[string]string{}
+		}
+		st.propSynced[sigKey] = normText
+		sig.Set(normText)
+		st.LastError = ""
+		if st.Callbacks.OnSetProp != nil {
+			st.Callbacks.OnSetProp(target.NodeID, propName, parsed)
+		}
+		s.Invalidate()
+	}
+	placeholder := unit
+	if placeholder == "" {
+		placeholder = "数值"
+	}
+	ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+		tb := components.TextBox(sig, components.TextBoxOptions{
+			Placeholder: placeholder,
+			Label:       label,
+		})
+		tb.Keyboard(ui.KeyboardDecimal)
+		tb.OnSubmit(commit)
+		tb.Key("insp-input-" + propName).Style(
+			style.Width(float32(tok.Spacing48)*2),
+			style.FontFeatures("tnum"),
+		)
+		components.IconButton(lucide.Check(), "应用 "+label, components.ButtonSecondary).
+			Key("insp-apply-" + propName).
+			OnClick(commit)
+	})
+}
+
+func (s *Shell) renderEditableStringControl(tok theme.Tokens, st *InspectorState, target *InspectorTarget, propName, label string, val any) {
+	committed := formatInspectorInputVal(val)
+	sig, sigKey := s.inspectorPropSignal(st, target.NodeID, propName, committed)
+	commit := func() {
+		next := sig.Peek()
+		if target.Props == nil {
+			target.Props = map[string]any{}
+		}
+		target.Props[propName] = next
+		if propName == "title" && strings.TrimSpace(next) != "" {
+			target.Title = strings.TrimSpace(next)
+		}
+		if st.propSynced == nil {
+			st.propSynced = map[string]string{}
+		}
+		st.propSynced[sigKey] = next
+		st.LastError = ""
+		if st.Callbacks.OnSetProp != nil {
+			st.Callbacks.OnSetProp(target.NodeID, propName, next)
+		}
+		s.Invalidate()
+	}
+	ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+		tb := components.TextBox(sig, components.TextBoxOptions{
+			Placeholder: label,
+			Label:       label,
+		})
+		tb.OnSubmit(commit)
+		tb.Key("insp-input-" + propName).Style(
+			style.Width(float32(tok.Spacing24)*5),
+		)
+		components.IconButton(lucide.Check(), "应用 "+label, components.ButtonSecondary).
+			Key("insp-apply-" + propName).
+			OnClick(commit)
+	})
 }
 
 func (s *Shell) renderInspectorParamsSection(tok theme.Tokens, st *InspectorState, target *InspectorTarget, def *ir.ComponentDef) {
@@ -480,8 +738,13 @@ func (s *Shell) renderInspectorParamsSection(tok theme.Tokens, st *InspectorStat
 
 	craft.InspectorSection(tok.Tokens, "rd-insp-params", "参数属性", fmt.Sprintf("%s", target.DefID), func() {
 		if def != nil && len(def.PropsSchema) > 0 {
+			rendered := 0
 			for _, ps := range def.PropsSchema {
 				ps := ps
+				if isInternalAsterDocProp(ps.Name) {
+					continue
+				}
+				rendered++
 				val, has := target.Props[ps.Name]
 				if !has {
 					val = ps.Default
@@ -490,9 +753,11 @@ func (s *Shell) renderInspectorParamsSection(tok theme.Tokens, st *InspectorStat
 				if lbl == "" {
 					lbl = ps.Name
 				}
-				sub := ps.Description
-				if ps.Unit != "" && sub == "" {
+				sub := strings.TrimSpace(ps.Description)
+				if ps.Unit != "" {
 					sub = "单位：" + ps.Unit
+				} else if runes := []rune(sub); len(runes) > 22 {
+					sub = string(runes[:21]) + "…"
 				}
 				mut := mapIRMutability(ps.Mutability, lockedSet[ps.Name])
 				craft.InspectorFieldRow(tok.Tokens, "insp-prop-"+ps.Name, lbl, sub, mut, func() {
@@ -504,56 +769,76 @@ func (s *Shell) renderInspectorParamsSection(tok theme.Tokens, st *InspectorStat
 						)
 						return
 					}
-					if ps.Type == ir.PropBool {
-						cur, _ := val.(bool)
-						components.Button(formatInspectorVal(cur), components.ButtonGhost).OnClick(func() {
-							next := !cur
-							if target.Props == nil {
-								target.Props = map[string]any{}
+					switch ps.Type {
+					case ir.PropBool:
+						s.renderEditableBoolControl(st, target, ps.Name, val)
+					case ir.PropEnum:
+						if len(ps.Enum) > 0 {
+							cur := formatInspectorVal(val)
+							if cur == "—" {
+								cur = ps.Enum[0]
 							}
-							target.Props[ps.Name] = next
-							if st.Callbacks.OnSetProp != nil {
-								st.Callbacks.OnSetProp(target.NodeID, ps.Name, next)
-							}
-							s.Invalidate()
-						})
-						return
-					}
-					if ps.Type == ir.PropEnum && len(ps.Enum) > 0 {
-						cur := formatInspectorVal(val)
-						ui.Row().Style(style.Gap(float32(tok.Spacing4)), style.Wrap(true)).Children(func() {
-							for _, opt := range ps.Enum {
-								opt := opt
-								kind := components.ButtonGhost
-								if opt == cur {
-									kind = components.ButtonSecondary
+							sig, sigKey := s.inspectorPropSignal(st, target.NodeID, ps.Name, cur)
+							ui.Watch(sig.Get, func(nextVal, prevVal string) {
+								if nextVal == "" || nextVal == prevVal {
+									return
 								}
-								components.Button(opt, kind).OnClick(func() {
-									if target.Props == nil {
-										target.Props = map[string]any{}
-									}
-									target.Props[ps.Name] = opt
-									if st.Callbacks.OnSetProp != nil {
-										st.Callbacks.OnSetProp(target.NodeID, ps.Name, opt)
-									}
-									s.Invalidate()
-								})
+								if prevSynced, ok := st.propSynced[sigKey]; ok && prevSynced == nextVal {
+									return
+								}
+								if target.Props == nil {
+									target.Props = map[string]any{}
+								}
+								target.Props[ps.Name] = nextVal
+								st.propSynced[sigKey] = nextVal
+								st.LastError = ""
+								if st.Callbacks.OnSetProp != nil {
+									st.Callbacks.OnSetProp(target.NodeID, ps.Name, nextVal)
+								}
+								s.Invalidate()
+							})
+							components.SelectString(sig, ps.Enum, lbl).Key("insp-enum-" + ps.Name)
+							return
+						}
+						s.renderEditableStringControl(tok, st, target, ps.Name, lbl, val)
+					case ir.PropNumber:
+						s.renderEditableNumberControl(tok, st, target, ps.Name, lbl, ps.Unit, ps.Min, ps.Max, val)
+					case ir.PropString:
+						s.renderEditableStringControl(tok, st, target, ps.Name, lbl, val)
+					default:
+						if ptype, ok := classifyEditablePrimitive(val); ok && ps.Type == "" {
+							switch ptype {
+							case ir.PropBool:
+								s.renderEditableBoolControl(st, target, ps.Name, val)
+							case ir.PropNumber:
+								s.renderEditableNumberControl(tok, st, target, ps.Name, lbl, ps.Unit, ps.Min, ps.Max, val)
+							case ir.PropString:
+								s.renderEditableStringControl(tok, st, target, ps.Name, lbl, val)
 							}
-						})
-						return
+							return
+						}
+						ui.Text(formatInspectorVal(val)).Style(
+							style.FontSize(float32(tok.TextData)),
+							style.TextColor(tok.Text),
+							style.FontFeatures("tnum"),
+						)
 					}
-					ui.Text(formatInspectorVal(val)).Style(
-						style.FontSize(float32(tok.TextData)),
-						style.TextColor(tok.Text),
-						style.FontFeatures("tnum"),
-					)
 				})
+			}
+			if rendered == 0 {
+				craft.InspectorFieldRow(tok.Tokens, "insp-prop-empty", "暂无可配置参数", "该组件未声明额外参数", craft.MutabilityParamEditable, nil)
 			}
 			return
 		}
 
 		keys := make([]string, 0, len(target.Props))
-		for k := range target.Props {
+		for k, val := range target.Props {
+			if isInternalAsterDocProp(k) {
+				continue
+			}
+			if _, ok := classifyEditablePrimitive(val); !ok {
+				continue
+			}
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
@@ -562,14 +847,27 @@ func (s *Shell) renderInspectorParamsSection(tok theme.Tokens, st *InspectorStat
 			return
 		}
 		for _, k := range keys {
+			k := k
 			val := target.Props[k]
+			ptype, _ := classifyEditablePrimitive(val)
 			mut := mapIRMutability(ir.MutabilityParamEditable, lockedSet[k])
 			craft.InspectorFieldRow(tok.Tokens, "insp-prop-"+k, k, "", mut, func() {
-				ui.Text(formatInspectorVal(val)).Style(
-					style.FontSize(float32(tok.TextData)),
-					style.TextColor(tok.Text),
-					style.FontFeatures("tnum"),
-				)
+				if mut.IsLocked() {
+					ui.Text(formatInspectorVal(val)).Style(
+						style.FontSize(float32(tok.TextData)),
+						style.TextColor(tok.TextMuted),
+						style.FontFeatures("tnum"),
+					)
+					return
+				}
+				switch ptype {
+				case ir.PropBool:
+					s.renderEditableBoolControl(st, target, k, val)
+				case ir.PropNumber:
+					s.renderEditableNumberControl(tok, st, target, k, k, "", nil, nil, val)
+				case ir.PropString:
+					s.renderEditableStringControl(tok, st, target, k, k, val)
+				}
 			})
 		}
 	})
@@ -638,6 +936,79 @@ func (s *Shell) renderInspectorLayoutSection(tok theme.Tokens, st *InspectorStat
 	})
 }
 
+type slotChildCandidate struct {
+	ID    string
+	Title string
+	Tier  ir.Tier
+}
+
+func tierSortRank(t ir.Tier) int {
+	switch t {
+	case ir.TierL1:
+		return 1
+	case ir.TierL2:
+		return 2
+	default:
+		return 3
+	}
+}
+
+func allowedSlotCandidates(spec ir.SlotSpec, excludeDefID string) []slotChildCandidate {
+	reg := registry.DefaultRegistry()
+	if len(spec.AllowedTypes) > 0 {
+		out := make([]slotChildCandidate, 0, len(spec.AllowedTypes))
+		seen := map[string]bool{}
+		for _, raw := range spec.AllowedTypes {
+			id := strings.TrimSpace(raw)
+			if id == "" || id == excludeDefID || seen[id] {
+				continue
+			}
+			seen[id] = true
+			cand := slotChildCandidate{ID: id, Title: id, Tier: ir.TierL1}
+			if d, ok := reg.Get(id); ok && d != nil {
+				if strings.TrimSpace(d.Title) != "" {
+					cand.Title = d.Title
+				}
+				cand.Tier = d.Tier
+			}
+			out = append(out, cand)
+		}
+		return out
+	}
+
+	allowedTiers := map[ir.Tier]bool{}
+	for _, t := range spec.AllowedTiers {
+		allowedTiers[t] = true
+	}
+	if len(allowedTiers) == 0 {
+		allowedTiers[ir.TierL1] = true
+		allowedTiers[ir.TierL2] = true
+	}
+
+	var out []slotChildCandidate
+	for _, d := range reg.List() {
+		if d == nil || d.ID == excludeDefID || !allowedTiers[d.Tier] {
+			continue
+		}
+		title := strings.TrimSpace(d.Title)
+		if title == "" {
+			title = d.ID
+		}
+		out = append(out, slotChildCandidate{ID: d.ID, Title: title, Tier: d.Tier})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		ri, rj := tierSortRank(out[i].Tier), tierSortRank(out[j].Tier)
+		if ri != rj {
+			return ri < rj
+		}
+		return out[i].ID < out[j].ID
+	})
+	if len(out) > 12 {
+		out = out[:12]
+	}
+	return out
+}
+
 func (s *Shell) renderInspectorStructureSection(tok theme.Tokens, st *InspectorState, target *InspectorTarget, def *ir.ComponentDef, isBuiltinL3 bool) {
 	if isBuiltinL3 {
 		craft.InspectorSection(tok.Tokens, "rd-insp-structure-locked", "内部结构", "L3 内置模块", func() {
@@ -681,6 +1052,13 @@ func (s *Shell) renderInspectorStructureSection(tok theme.Tokens, st *InspectorS
 						s.Invalidate()
 						return
 					}
+					if len(target.Props) > 0 {
+						fork.Defaults = make(map[string]any, len(target.Props))
+						for k, v := range target.Props {
+							fork.Defaults[k] = v
+						}
+					}
+					applySlotChildrenToDef(fork, target.SlotChildren)
 					if v := s.vaultHandleForComponents(); v != nil {
 						if err := v.SaveCustomComponent(fork); err != nil {
 							st.LastError = err.Error()
@@ -700,10 +1078,10 @@ func (s *Shell) renderInspectorStructureSection(tok theme.Tokens, st *InspectorS
 					target.DefVersion = fork.Version
 					target.Origin = ir.OriginCustom
 					st.LastError = ""
+					s.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: fmt.Sprintf("已派生自定义组件：%s", fork.Title)})
 					if st.Callbacks.OnForkCustom != nil {
 						st.Callbacks.OnForkCustom(fork)
 					}
-					s.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "已派生为自定义组合组件"})
 					s.Invalidate()
 				})
 			})
@@ -711,41 +1089,179 @@ func (s *Shell) renderInspectorStructureSection(tok theme.Tokens, st *InspectorS
 		return
 	}
 
+	hydrateTargetSlotChildren(target, def)
+
 	craft.InspectorSection(tok.Tokens, "rd-insp-structure-slots", "内部插槽结构", string(target.Origin), func() {
 		if len(target.SlotChildren) == 0 && (def == nil || len(def.Slots) == 0) {
 			craft.InspectorFieldRow(tok.Tokens, "insp-slot-empty", "暂无声明插槽", "可让 AI 协助添加或调整子组件", craft.MutabilityStructureEditable, nil)
 			return
 		}
-		slotSet := map[string]bool{}
+		slotMap := map[string]ir.SlotSpec{}
 		var slotNames []string
 		if def != nil {
 			for _, sl := range def.Slots {
-				if !slotSet[sl.Name] {
-					slotSet[sl.Name] = true
+				if _, exists := slotMap[sl.Name]; !exists {
+					slotMap[sl.Name] = sl
 					slotNames = append(slotNames, sl.Name)
 				}
 			}
 		}
 		for name := range target.SlotChildren {
-			if !slotSet[name] {
-				slotSet[name] = true
+			if _, exists := slotMap[name]; !exists {
+				slotMap[name] = ir.SlotSpec{Name: name, Label: name}
 				slotNames = append(slotNames, name)
 			}
 		}
 		sort.Strings(slotNames)
+
 		for _, name := range slotNames {
+			name := name
+			spec := slotMap[name]
 			children := target.SlotChildren[name]
+			slotLabel := strings.TrimSpace(spec.Label)
+			if slotLabel == "" {
+				slotLabel = name
+			}
 			sub := "空插槽"
 			if len(children) > 0 {
-				sub = strings.Join(children, " · ")
+				if spec.MaxChildren > 0 {
+					sub = fmt.Sprintf("%d / %d 项", len(children), spec.MaxChildren)
+				} else {
+					sub = fmt.Sprintf("%d 项", len(children))
+				}
+			} else if spec.MaxChildren > 0 {
+				sub = fmt.Sprintf("0 / %d 项", spec.MaxChildren)
 			}
-			craft.InspectorFieldRow(tok.Tokens, "insp-slot-"+name, name, sub, craft.MutabilityStructureEditable, func() {
-				ui.Textf("%d", len(children)).Style(
-					style.FontSize(float32(tok.TextMeta)),
-					style.TextColor(tok.TextMuted),
-					style.FontFeatures("tnum"),
-				)
+			canAdd := spec.MaxChildren <= 0 || len(children) < spec.MaxChildren
+
+			craft.InspectorFieldRow(tok.Tokens, "insp-slot-"+name, slotLabel, sub, craft.MutabilityStructureEditable, func() {
+				if canAdd {
+					addTone := components.ButtonSecondary
+					if st.openAddSlot == name {
+						addTone = components.ButtonGhost
+					}
+					components.Button("+ 添加子项", addTone).Key("insp-slot-add-" + name).OnClick(func() {
+						if st.openAddSlot == name {
+							st.openAddSlot = ""
+						} else {
+							st.openAddSlot = name
+						}
+						s.Invalidate()
+					})
+				} else {
+					ui.Textf("%d/%d", len(children), spec.MaxChildren).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.TextColor(tok.TextMuted),
+						style.FontFeatures("tnum"),
+					)
+				}
 			})
+
+			if st.openAddSlot == name && canAdd {
+				cands := allowedSlotCandidates(spec, target.DefID)
+				ui.Row().Key("insp-slot-picker-" + name).Style(
+					style.Width(style.Fill),
+					style.MinWidth(0),
+					style.Wrap(true),
+					style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+					style.Gap(float32(tok.Spacing4)),
+					style.Background(tok.Elevated),
+					style.BorderWidth(0, 0, 1, 0),
+					style.BorderColor(tok.HairlineDivider),
+				).Children(func() {
+					if len(cands) == 0 {
+						ui.Text("暂无可用子组件").Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.TextColor(tok.TextMuted),
+						)
+						return
+					}
+					for _, cand := range cands {
+						cand := cand
+						lbl := cand.Title
+						if lbl != cand.ID {
+							lbl = fmt.Sprintf("%s (%s)", cand.Title, cand.ID)
+						}
+						components.Button(lbl, components.ButtonGhost).Key("insp-slot-pick-" + name + "-" + cand.ID).OnClick(func() {
+							if target.SlotChildren == nil {
+								target.SlotChildren = map[string][]string{}
+							}
+							target.SlotChildren[name] = append(target.SlotChildren[name], cand.ID)
+							st.openAddSlot = ""
+							st.LastError = ""
+							s.Invalidate()
+						})
+					}
+				})
+			}
+
+			for idx, childID := range children {
+				idx := idx
+				childID := childID
+				childTitle := childID
+				if cd, ok := registry.DefaultRegistry().Get(childID); ok && cd != nil && strings.TrimSpace(cd.Title) != "" && cd.Title != childID {
+					childTitle = fmt.Sprintf("%s · %s", cd.Title, childID)
+				}
+				ui.Row().Key(fmt.Sprintf("insp-slot-%s-child-%d", name, idx)).Style(
+					style.Width(style.Fill),
+					style.MinWidth(0),
+					style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+					style.Align(style.Center),
+					style.Gap(float32(tok.Spacing8)),
+					style.BorderWidth(0, 0, 1, 0),
+					style.BorderColor(tok.HairlineDivider),
+				).Children(func() {
+					ui.Textf("%d.", idx+1).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.TextColor(tok.TextMuted),
+						style.FontFeatures("tnum"),
+						style.NoShrink(true),
+					)
+					ui.Text(childTitle).Style(
+						style.Grow(1),
+						style.MinWidth(0),
+						style.FontSize(float32(tok.TextData)),
+						style.TextColor(tok.Text),
+						style.SingleLine(true),
+						style.Ellipsis("…"),
+					)
+					ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+						components.IconButton(lucide.ArrowUp(), fmt.Sprintf("上移 %s", childID), components.ButtonGhost).
+							Key(fmt.Sprintf("insp-slot-%s-up-%d", name, idx)).
+							Disabled(idx == 0).
+							OnClick(func() {
+								list := target.SlotChildren[name]
+								if idx > 0 && idx < len(list) {
+									list[idx-1], list[idx] = list[idx], list[idx-1]
+									target.SlotChildren[name] = list
+									s.Invalidate()
+								}
+							})
+						components.IconButton(lucide.ArrowDown(), fmt.Sprintf("下移 %s", childID), components.ButtonGhost).
+							Key(fmt.Sprintf("insp-slot-%s-down-%d", name, idx)).
+							Disabled(idx == len(children)-1).
+							OnClick(func() {
+								list := target.SlotChildren[name]
+								if idx >= 0 && idx+1 < len(list) {
+									list[idx], list[idx+1] = list[idx+1], list[idx]
+									target.SlotChildren[name] = list
+									s.Invalidate()
+								}
+							})
+						components.IconButton(lucide.X(), fmt.Sprintf("移除 %s", childID), components.ButtonGhost).
+							Key(fmt.Sprintf("insp-slot-%s-rm-%d", name, idx)).
+							OnClick(func() {
+								list := target.SlotChildren[name]
+								if idx >= 0 && idx < len(list) {
+									next := append([]string(nil), list[:idx]...)
+									next = append(next, list[idx+1:]...)
+									target.SlotChildren[name] = next
+									s.Invalidate()
+								}
+							})
+					})
+				})
+			}
 		}
 	})
 }

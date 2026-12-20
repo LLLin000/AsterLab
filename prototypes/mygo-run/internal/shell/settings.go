@@ -309,6 +309,13 @@ func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, cate
 					}
 				}
 
+				if !searching && selIdx >= 0 && selIdx < len(categories) && categories[selIdx].ID == "asternous" {
+					ui.Box().Key("settings-body-asternous").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
+						nousui.RenderSettings(s.ensureNousStore(), true, s.saveNousSettings)
+					})
+					return
+				}
+
 				ui.ScrollView().Key("settings-body-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
 					ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(4), t.Space(5), t.Space(8), t.Space(5)), style.Gap(float32(tok.Spacing16))).Children(func() {
 						lastCat := -1
@@ -970,6 +977,19 @@ func (s *Shell) renderMobileSettingsResultsList(
 		} else {
 			grouped = append(grouped, groupedSet{catIdx: res.Category, grpIdx: res.Group, items: []int{res.Item}})
 		}
+	}
+
+	if !searching && selected >= 0 && selected < len(cats) && cats[selected].ID == "asternous" {
+		ui.Box().Key("mb-set-asternous").Style(
+			style.Width(style.Fill),
+			style.Grow(1),
+			style.Basis(0),
+			style.MinHeight(0),
+			style.Padding(0, rightSafe, bottomSafe, leftSafe),
+		).Children(func() {
+			nousui.RenderSettings(s.ensureNousStore(), true, s.saveNousSettings)
+		})
+		return
 	}
 
 	ui.ScrollView().Key(scrollKey).Scrollbars(false).Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
@@ -2094,18 +2114,9 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 						Keywords:    []string{"asternous", "ai", "assistant", "model", "模型", "助手"},
 						Stacked:     true,
 						Content: func() {
-							curC := ui.Current()
-							t := curC.Theme()
-							panelH := t.Space(95)
-							if szH := curC.Size().Peek().Height; szH > 0 {
-								panelH = min(t.Space(100), max(t.Space(64), szH*0.56))
-							}
-							ui.Box().Style(style.Width(style.Fill), style.Height(panelH)).Children(func() {
-								// Embedded dialog pane is too narrow for upstream's 240px desktop nav; compact 2-level list fits.
-								nousui.RenderSettings(s.ensureNousStore(), true, func(nousui.SettingsState) {
-									s.notifySettingsChanged()
-									s.Invalidate()
-								})
+							// Embedded dialog pane uses compact 2-level navigation without a nested fixed-height scroll container.
+							ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+								nousui.RenderSettings(s.ensureNousStore(), true, s.saveNousSettings)
 							})
 						},
 					},

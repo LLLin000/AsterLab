@@ -221,7 +221,7 @@ status: "in_progress"
 	sh.Invalidate()
 	settleIPhoneFrames(tt, 160)
 	saveAuditSnapshot(t, tt, "08_welcome_page.png")
-	assertHeaderSafeArea402(t, tt, "Welcome", "稍后探索", topInset)
+	assertHeaderSafeArea402(t, tt, "Welcome", "稍后", topInset)
 	assertNoHorizontalOverflow402(t, tt, "Welcome")
 	sh.WelcomeOpen = false
 	sh.Invalidate()
@@ -579,11 +579,19 @@ func TestMobileNativeGesturesScrimAndFootnoteUX402x874(t *testing.T) {
 	if img := tt.Image(); img != nil {
 		b := img.Bounds()
 		sx := b.Min.X + (b.Dx()*370)/402
-		sy := b.Min.Y + (b.Dy()*420)/874
-		r, g, bl, _ := img.At(sx, sy).RGBA()
-		r8, g8, b8 := r>>8, g>>8, bl>>8
-		if r8 > 45 || g8 > 45 || b8 > 45 {
-			t.Fatalf("expected dark black scrim at (370,420), got RGB=(%d,%d,%d)", r8, g8, b8)
+		// Sample background pixels in the peeking right scrim strip (avoid hitting a peeking white glyph stroke).
+		darkSamples := 0
+		for _, yDp := range []int{340, 390, 500, 620, 720} {
+			sy := b.Min.Y + (b.Dy()*yDp)/874
+			r, g, bl, _ := img.At(sx, sy).RGBA()
+			r8, g8, b8 := r>>8, g>>8, bl>>8
+			if r8 <= 45 && g8 <= 45 && b8 <= 45 {
+				darkSamples++
+			}
+		}
+		if darkSamples < 3 {
+			r, g, bl, _ := img.At(sx, b.Min.Y+(b.Dy()*500)/874).RGBA()
+			t.Fatalf("expected dark black scrim in peeking strip at x=370 (darkSamples=%d/5), sample (370,500) RGB=(%d,%d,%d)", darkSamples, r>>8, g>>8, bl>>8)
 		}
 	}
 
@@ -615,7 +623,7 @@ func TestMobileNativeGesturesScrimAndFootnoteUX402x874(t *testing.T) {
 	}
 	settleIPhoneFrames(tt, 320)
 	saveAuditSnapshot(t, tt, "mobile_ribbon_menu_sheet_dark.png")
-	if !sh.MobileMenuSheetOpen || !tt.HasText("打开快速切换") || !tt.HasText("储藏室与动物房") {
+	if !sh.MobileMenuSheetOpen || !tt.HasText("快速切换") || !tt.HasText("储藏室与动物房") {
 		t.Fatalf("expected Ribbon Menu Bottom Sheet open, open=%v texts=%v", sh.MobileMenuSheetOpen, tt.Texts())
 	}
 	assertBoundsWithinWidth(t, tt, "RibbonMenuSheetDark", 402)

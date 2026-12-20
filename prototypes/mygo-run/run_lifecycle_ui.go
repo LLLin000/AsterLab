@@ -1,17 +1,24 @@
 package main
 
 import (
+	"bytes"
+	"encoding/csv"
+	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 	"github.com/LLLin000/AsterCore/vizui"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -28,7 +35,19 @@ const runPreviewSentinel = "__preview__"
 // runReadoutPreviewByOp caches the last plate-readout preview per Run operation (key: baseKey).
 var runReadoutPreviewByOp = map[string]asterdoc.RunPlateReadoutPreview{}
 
+// runReadoutFileBytesByOp preserves original binary bytes (e.g. .xlsx) loaded via "从文件导入…"
+// while runReadoutFileDisplayByOp holds the normalized CSV text shown in the textarea.
+var (
+	runReadoutFileBytesByOp   = map[string][]byte{}
+	runReadoutFileDisplayByOp = map[string]string{}
+)
+
 var runConsoleRevByRun = map[string]*ui.Signal[uint64]{}
+var runUIRevSeq uint64
+
+func nextRunUIRev() string {
+	return strconv.FormatUint(atomic.AddUint64(&runUIRevSeq, 1), 10)
+}
 
 func getRunConsoleRev(runID string) *ui.Signal[uint64] {
 	if s, ok := runConsoleRevByRun[runID]; ok && s != nil {
@@ -419,24 +438,97 @@ func (a *app) setRunError(relPath, msg string) {
 	a.runErrByDoc[relPath] = strings.TrimSpace(msg)
 }
 
+func (a *app) syncDesignStageForRunLifecycle(relPath, fromStage, toStage string) {
+	if a == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" || strings.TrimSpace(toStage) == "" {
+		return
+	}
+	if a.isDocumentSealed(relPath) {
+		return
+	}
+	ld, err := a.docStore.Open(relPath)
+	if err != nil || ld == nil {
+		return
+	}
+	fm, _, _ := asterdoc.ScanFrontmatter(ld.Source)
+	curStage := strings.TrimSpace(fm.Stage)
+	if curStage == "" {
+		curStage = "planned"
+	}
+	if fromStage != "" && curStage != fromStage {
+		return
+	}
+	if curStage == toStage {
+		return
+	}
+	nextSrc := asterdoc.SetFrontmatterMetadata(ld.Source, "", fm.ScheduledDate, toStage)
+	if nextSrc == ld.Source {
+		return
+	}
+	if err := ld.ApplyEdit(nextSrc); err != nil {
+		return
+	}
+	if a.vault != nil {
+		ld.NotifySaved(a.vault, false)
+	}
+	if a.vaultIndex != nil {
+		a.vaultIndex.UpsertSource(relPath, ld.Source)
+	}
+	if a.liveEditorSynced != nil {
+		a.liveEditorSynced[relPath] = strings.ReplaceAll(ld.Source, "\r\n", "\n")
+	}
+	a.lastCompanionKey = ""
+	if a.vault != nil {
+		a.refreshVaultTreeAndCalendar()
+	}
+}
+
+func (a *app) completeRunAndSyncStage(relPath string, run *asterdoc.ScientificRun) bool {
+	if err := asterdoc.CompleteRun(run, time.Now()); err != nil {
+		a.setRunError(relPath, err.Error())
+		a.invalidateUI()
+		return false
+	}
+	if !a.saveUpdatedRun(relPath, run) {
+		return false
+	}
+	a.syncDesignStageForRunLifecycle(relPath, "in_progress", "completed")
+	return true
+}
+
 func (a *app) startNewRunForDesign(relPath, curSource string) {
 	if a.vault == nil || strings.TrimSpace(relPath) == "" {
 		return
 	}
-	if hm := a.historyManager(); hm != nil {
-		_, _ = hm.SavePinnedPlanSnapshot([]byte(curSource))
+	stagedSource := curSource
+	stageTransitioned := false
+	if strings.TrimSpace(curSource) != "" && !a.isDocumentSealed(relPath) {
+		fm, _, _ := asterdoc.ScanFrontmatter(curSource)
+		curStage := strings.TrimSpace(fm.Stage)
+		if curStage == "" || curStage == "planned" {
+			nextSrc := asterdoc.SetFrontmatterMetadata(curSource, "", fm.ScheduledDate, "in_progress")
+			if nextSrc != curSource {
+				stagedSource = nextSrc
+				stageTransitioned = true
+			}
+		}
 	}
 	nextNum := a.vault.NextRunNumber(relPath)
-	run, err := asterdoc.StartScientificRun(relPath, curSource, nextNum, time.Now())
+	run, err := asterdoc.StartScientificRun(relPath, stagedSource, nextNum, time.Now())
 	if err != nil {
 		a.setRunError(relPath, err.Error())
 		a.invalidateUI()
 		return
 	}
+	if hm := a.historyManager(); hm != nil {
+		_, _ = hm.SavePinnedPlanSnapshot([]byte(stagedSource))
+	}
 	if err := a.vault.SaveRun(run); err != nil {
 		a.setRunError(relPath, fmt.Sprintf("保存 Run #%d 失败：%v", run.RunNumber, err))
 		a.invalidateUI()
 		return
+	}
+	if stageTransitioned {
+		a.syncDesignStageForRunLifecycle(relPath, "planned", "in_progress")
 	}
 	if a.activeRunByDoc == nil {
 		a.activeRunByDoc = map[string]string{}
@@ -510,6 +602,11 @@ func (a *app) renderModeLabRunStrip(relPath, curSource string, runs []*asterdoc.
 						a.startNewRunForDesign(relPath, curSource)
 					})
 				})
+				if activeRun == nil && a.runErrByDoc != nil {
+					if stripErr := strings.TrimSpace(a.runErrByDoc[relPath]); stripErr != "" {
+						kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerDanger, stripErr, "", nil)
+					}
+				}
 				if activeRun != nil && activeRun.Status == asterdoc.RunStatusTerminated {
 					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						ui.Text("终止原因："+firstNonEmptyRun(activeRun.TerminationReason, "未记录")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Warning))
@@ -639,12 +736,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 						completeRunVariant = components.ButtonPrimary
 					}
 					components.Button("完成本次执行", completeRunVariant).OnClick(func() {
-						if err := asterdoc.CompleteRun(run, time.Now()); err != nil {
-							a.setRunError(relPath, err.Error())
-							a.invalidateUI()
-							return
-						}
-						a.saveUpdatedRun(relPath, run)
+						a.completeRunAndSyncStage(relPath, run)
 					})
 				case asterdoc.RunStatusPaused:
 					components.Button("恢复 Run", components.ButtonPrimary).OnClick(func() {
@@ -656,12 +748,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 						a.saveUpdatedRun(relPath, run)
 					})
 					components.Button("完成本次执行", components.ButtonSecondary).OnClick(func() {
-						if err := asterdoc.CompleteRun(run, time.Now()); err != nil {
-							a.setRunError(relPath, err.Error())
-							a.invalidateUI()
-							return
-						}
-						a.saveUpdatedRun(relPath, run)
+						a.completeRunAndSyncStage(relPath, run)
 					})
 				case asterdoc.RunStatusCompleted, asterdoc.RunStatusTerminated:
 					components.Button("重新打开 Run", components.ButtonSecondary).OnClick(func() {
@@ -755,9 +842,59 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 
-		// 2. Operation Stepper (borderless RecessedWell segmented bar)
+		// 2. Operation Stepper (or free-form bench observation composer for prose / custom experiments)
 		if len(run.Operations) == 0 {
-			kit.InlineBanner(tok, lucide.Info(), kit.BannerInfo, "当前冻结设计中没有可追踪的计算或步骤操作。", "", nil)
+			noteSig := a.runInputSig("blank-run-note:"+run.RunID, "")
+			ui.Column().Key("blank-run-notes-card:"+run.RunID).Style(
+				style.Width(style.Fill),
+				style.Padding(float32(tok.Spacing12)),
+				style.Radius(float32(tok.PanelRadius)),
+				style.Background(tok.Elevated),
+				style.Gap(float32(tok.Spacing8)),
+			).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Text("现场观察与执行记录").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+					ui.Spacer()
+					ui.Text("下方展示冻结方案（只读）").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+				})
+				if run.Status == asterdoc.RunStatusRunning {
+					ta := ui.TextAreaBase(noteSig).Placeholder("记录本次执行的现场观察、操作备注或条件偏离…").Key("blank-run-note-input:" + run.RunID).Label("现场观察与执行记录")
+					styleRunRecessedInput(tok, ta, style.Height(float32(tok.Spacing48)*2))
+					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+						components.Button("记录现场观察", components.ButtonSecondary).OnClick(func() {
+							txt := strings.TrimSpace(noteSig.Peek())
+							if txt == "" {
+								a.setRunError(relPath, "请先输入现场观察内容")
+								a.invalidateUI()
+								return
+							}
+							if err := asterdoc.AppendRunDeviation(run, "", "observation", txt, time.Now()); err != nil {
+								a.setRunError(relPath, err.Error())
+								a.invalidateUI()
+								return
+							}
+							noteSig.Set("")
+							a.saveUpdatedRun(relPath, run)
+						})
+						components.Button("记录偏离说明", components.ButtonGhost).OnClick(func() {
+							txt := strings.TrimSpace(noteSig.Peek())
+							if txt == "" {
+								a.setRunError(relPath, "请先输入偏离说明内容")
+								a.invalidateUI()
+								return
+							}
+							if err := asterdoc.AppendRunDeviation(run, "", "deviation", txt, time.Now()); err != nil {
+								a.setRunError(relPath, err.Error())
+								a.invalidateUI()
+								return
+							}
+							noteSig.Set("")
+							a.saveUpdatedRun(relPath, run)
+						})
+					})
+				}
+				renderRunDeviationsSection(tok, run.Deviations)
+			})
 			return
 		}
 
@@ -921,10 +1058,79 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 			readoutCard := ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Gap(float32(tok.Spacing8)))
 			kit.ApplyElevation(readoutCard, tok, kit.ElevationCard)
 			readoutCard.Children(func() {
-				ui.Text(tableTitle).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Text(tableTitle).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+					ui.Spacer()
+					components.Button("从文件导入…", components.ButtonSecondary).OnClick(func() {
+						var picked string
+						if a.openImportFileFn != nil {
+							p, err := a.openImportFileFn("选择酶标仪读数文件 (CSV / TSV / TXT / XLSX)")
+							if err != nil {
+								a.setRunError(relPath, "打开读数文件失败："+err.Error())
+								a.invalidateUI()
+								return
+							}
+							picked = p
+						} else {
+							paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+								Parent:  mygo.FocusedWindow(),
+								Title:   "选择酶标仪读数文件 (CSV / TSV / TXT / XLSX)",
+								Filters: []mygo.FileFilter{{Name: "表格与酶标仪读数", Extensions: []string{"csv", "tsv", "txt", "xlsx"}}},
+							})
+							if err != nil {
+								a.setRunError(relPath, "打开读数文件失败："+err.Error())
+								a.invalidateUI()
+								return
+							}
+							if len(paths) > 0 {
+								picked = paths[0]
+							}
+						}
+						if strings.TrimSpace(picked) == "" {
+							return
+						}
+						rawBytes, err := os.ReadFile(picked)
+						if err != nil {
+							a.setRunError(relPath, "读取文件失败："+err.Error())
+							a.invalidateUI()
+							return
+						}
+						baseName := filepath.Base(picked)
+						srcNameSig.Set(baseName)
+						ext := strings.ToLower(filepath.Ext(baseName))
+						isXLSX := ext == ".xlsx" || (len(rawBytes) >= 4 && rawBytes[0] == 'P' && rawBytes[1] == 'K' && rawBytes[2] == 0x03 && rawBytes[3] == 0x04)
+						if isXLSX {
+							tbl, tErr := labio.ParseTabularData(rawBytes, labio.TabularOptions{Format: "xlsx"})
+							if tErr != nil {
+								a.setRunError(relPath, "解析 XLSX 文件失败："+tErr.Error())
+								a.invalidateUI()
+								return
+							}
+							displayText := formatTabularRowsAsCSV(tbl.Rows)
+							runReadoutFileBytesByOp[baseKey] = rawBytes
+							runReadoutFileDisplayByOp[baseKey] = displayText
+							rawCSVSig.Set(displayText)
+						} else {
+							delete(runReadoutFileBytesByOp, baseKey)
+							delete(runReadoutFileDisplayByOp, baseKey)
+							cleaned := bytes.TrimPrefix(rawBytes, []byte{0xef, 0xbb, 0xbf})
+							rawCSVSig.Set(string(cleaned))
+						}
+						preview, pErr := asterdoc.PreviewRunPlateReadout(run, activeOp.OperationID, activeOp.ContainerID, baseName, rawBytes, labio.PlateImportOptions{})
+						if pErr != nil {
+							delete(runReadoutPreviewByOp, baseKey)
+							a.setRunError(relPath, pErr.Error())
+							a.invalidateUI()
+							return
+						}
+						runReadoutPreviewByOp[baseKey] = preview
+						a.setRunError(relPath, "")
+						a.invalidateUI()
+					})
+				})
 				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Text("原始读数 CSV/TSV").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-					ta := ui.TextAreaBase(rawCSVSig).Placeholder("粘贴 96/384 孔板矩阵或长表 CSV/TSV 内容").Key("run-readout-csv:" + baseKey).Label("原始读数 CSV/TSV")
+					ui.Text("原始读数 CSV/TSV（支持粘贴或点击右上角从文件导入）").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					ta := ui.TextAreaBase(rawCSVSig).Placeholder("粘贴 96/384 孔板矩阵或长表 CSV/TSV 内容，或从 .csv/.tsv/.txt/.xlsx 文件导入").Key("run-readout-csv:" + baseKey).Label("原始读数 CSV/TSV")
 					styleRunRecessedInput(tok, ta, style.Height(float32(tok.Spacing48)*2))
 				})
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -946,7 +1152,8 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 						})
 					}
 					components.Button("预览读数绑定", components.ButtonGhost).OnClick(func() {
-						preview, err := asterdoc.PreviewRunPlateReadout(run, activeOp.OperationID, activeOp.ContainerID, srcNameSig.Peek(), []byte(rawCSVSig.Peek()), labio.PlateImportOptions{})
+						payload := resolveReadoutPayloadBytes(baseKey, rawCSVSig.Peek())
+						preview, err := asterdoc.PreviewRunPlateReadout(run, activeOp.OperationID, activeOp.ContainerID, srcNameSig.Peek(), payload, labio.PlateImportOptions{})
 						if err != nil {
 							delete(runReadoutPreviewByOp, baseKey)
 							a.setRunError(relPath, err.Error())
@@ -962,12 +1169,15 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 							if a.vault != nil {
 								store = a.vault
 							}
-							if err := asterdoc.AmendRunReadoutWithStore(run, activeOp.OperationID, activeOp.ContainerID, srcNameSig.Peek(), []byte(rawCSVSig.Peek()), labio.PlateImportOptions{}, store, rNoteSig.Peek(), amendReasonSig.Peek(), time.Now()); err != nil {
+							payload := resolveReadoutPayloadBytes(baseKey, rawCSVSig.Peek())
+							if err := asterdoc.AmendRunReadoutWithStore(run, activeOp.OperationID, activeOp.ContainerID, srcNameSig.Peek(), payload, labio.PlateImportOptions{}, store, rNoteSig.Peek(), amendReasonSig.Peek(), time.Now()); err != nil {
 								a.setRunError(relPath, err.Error())
 								a.invalidateUI()
 								return
 							}
 							delete(runReadoutPreviewByOp, baseKey)
+							delete(runReadoutFileBytesByOp, baseKey)
+							delete(runReadoutFileDisplayByOp, baseKey)
 							a.saveUpdatedRun(relPath, run)
 						})
 					} else {
@@ -976,12 +1186,15 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 							if a.vault != nil {
 								store = a.vault
 							}
-							if err := asterdoc.ImportRunPlateReadoutWithStore(run, activeOp.OperationID, activeOp.ContainerID, srcNameSig.Peek(), []byte(rawCSVSig.Peek()), labio.PlateImportOptions{}, store, time.Now()); err != nil {
+							payload := resolveReadoutPayloadBytes(baseKey, rawCSVSig.Peek())
+							if err := asterdoc.ImportRunPlateReadoutWithStore(run, activeOp.OperationID, activeOp.ContainerID, srcNameSig.Peek(), payload, labio.PlateImportOptions{}, store, time.Now()); err != nil {
 								a.setRunError(relPath, err.Error())
 								a.invalidateUI()
 								return
 							}
 							delete(runReadoutPreviewByOp, baseKey)
+							delete(runReadoutFileBytesByOp, baseKey)
+							delete(runReadoutFileDisplayByOp, baseKey)
 							a.setRunError(relPath, "")
 							a.saveUpdatedRun(relPath, run)
 						})
@@ -1095,24 +1308,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 		// 4. Recorded Deviations Log for this Run
 		if len(run.Deviations) > 0 {
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
-			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-				ui.Textf("本 Run 偏离与异常记录（%d 条）", len(run.Deviations)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
-				for _, dev := range run.Deviations {
-					dev := dev
-					tag := "偏离"
-					if dev.Kind == "outlier_well" {
-						tag = "异常孔 " + dev.WellID
-					} else if dev.Kind == "outlier_well_cleared" {
-						tag = "恢复孔 " + dev.WellID
-					}
-					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-						kit.Badge(tag, components.BadgeWarning)
-						ui.Text(dev.Content).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
-						ui.Spacer()
-						ui.Text(dev.RecordedAt.Format("15:04:05")).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
-					})
-				}
-			})
+			renderRunDeviationsSection(tok, run.Deviations)
 		}
 			})
 		})
@@ -1650,12 +1846,12 @@ func (a *app) renderRunPlatePanel(relPath string, run *asterdoc.ScientificRun, o
 							}
 							if err := asterdoc.SetRunWellAnalysisExclusion(run, plate.ID, wellID, nextExcluded, reason, time.Now()); err != nil {
 								a.setRunError(relPath, err.Error())
-								revSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
+								revSig.Set(nextRunUIRev())
 								a.invalidateUI()
 								return
 							}
 							a.setRunError(relPath, "")
-							revSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
+							revSig.Set(nextRunUIRev())
 							a.saveUpdatedRun(relPath, run)
 						})
 					vizui.RenderPlateHeatmap(tok.Tokens, hmState, runHeatmapMobile())
@@ -1764,7 +1960,7 @@ func (a *app) renderRunPlatePanel(relPath string, run *asterdoc.ScientificRun, o
 					return
 				}
 				a.setRunError(relPath, "")
-				a.runInputSig("plate-heatmap-rev:"+run.RunID+":"+plate.ID, "0").Set(fmt.Sprintf("%d", time.Now().UnixNano()))
+				a.runInputSig("plate-heatmap-rev:"+run.RunID+":"+plate.ID, "0").Set(nextRunUIRev())
 				a.saveUpdatedRun(relPath, run)
 			})
 		})
@@ -2170,12 +2366,7 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 				renderCompleteBtn := func() {
 					if rev.Status != asterdoc.RunStatusCompleted && rev.Status != asterdoc.RunStatusTerminated {
 						btn := components.Button("完成本次执行", components.ButtonPrimary).OnClick(func() {
-							if err := asterdoc.CompleteRun(selectedRun, time.Now()); err != nil {
-								a.setRunError(relPath, err.Error())
-								a.invalidateUI()
-								return
-							}
-							a.saveUpdatedRun(relPath, selectedRun)
+							a.completeRunAndSyncStage(relPath, selectedRun)
 						})
 						theme.ApplyTactilePress(btn)
 					} else {
@@ -2484,12 +2675,12 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 									}
 									if err := asterdoc.SetRunWellAnalysisExclusion(selectedRun, plate.ID, wellID, nextExcluded, reason, time.Now()); err != nil {
 										a.setRunError(relPath, err.Error())
-										revMutSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
+										revMutSig.Set(nextRunUIRev())
 										a.invalidateUI()
 										return
 									}
 									a.setRunError(relPath, "")
-									revMutSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
+									revMutSig.Set(nextRunUIRev())
 									a.saveUpdatedRun(relPath, selectedRun)
 								}
 							}
@@ -2678,7 +2869,7 @@ func (a *app) renderRunExplicitAnalysisPanel(tok theme.Tokens, relPath string, s
 							}
 							renderRunSegmentedTrack(tok, "analysis-metric-seg:"+akey, mOpts, curMetric, func(id string) {
 								metricSig.Set(id)
-								revSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
+								revSig.Set(nextRunUIRev())
 								a.invalidateUI()
 							})
 						}
@@ -2687,7 +2878,7 @@ func (a *app) renderRunExplicitAnalysisPanel(tok theme.Tokens, relPath string, s
 							{ID: "standard_curve_bca", Label: "BCA 标准曲线反算"},
 						}, curMethod, func(id string) {
 							methodSig.Set(id)
-							revSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
+							revSig.Set(nextRunUIRev())
 							a.invalidateUI()
 						})
 						if curMethod == "cck8_viability" {
@@ -2697,7 +2888,7 @@ func (a *app) renderRunExplicitAnalysisPanel(tok theme.Tokens, relPath string, s
 								{ID: "none", Label: "不扣除"},
 							}, curBlank, func(id string) {
 								blankSig.Set(id)
-								revSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
+								revSig.Set(nextRunUIRev())
 								a.invalidateUI()
 							})
 							if len(ctrlOpts) > 0 {
@@ -2707,7 +2898,7 @@ func (a *app) renderRunExplicitAnalysisPanel(tok theme.Tokens, relPath string, s
 								}
 								renderRunSegmentedTrack(tok, "analysis-ctrl-seg:"+akey, cOpts, curCtrl, func(id string) {
 									ctrlSig.Set(id)
-									revSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
+									revSig.Set(nextRunUIRev())
 									a.invalidateUI()
 								})
 							}
@@ -2717,7 +2908,7 @@ func (a *app) renderRunExplicitAnalysisPanel(tok theme.Tokens, relPath string, s
 								{ID: "4pl", Label: "4PL"},
 							}, curModel, func(id string) {
 								modelSig.Set(id)
-								revSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
+								revSig.Set(nextRunUIRev())
 								a.invalidateUI()
 							})
 						}
@@ -2747,7 +2938,7 @@ func (a *app) renderRunExplicitAnalysisPanel(tok theme.Tokens, relPath string, s
 								return
 							}
 							a.setRunError(relPath, "")
-							revSig.Set(fmt.Sprintf("%d", time.Now().UnixNano()))
+							revSig.Set(nextRunUIRev())
 							a.saveUpdatedRun(relPath, selectedRun)
 						})
 					})
@@ -2913,4 +3104,648 @@ func runOpStatusTone(st asterdoc.RunOperationStatus) components.BadgeVariant {
 	default:
 		return components.BadgeNeutral
 	}
+}
+
+func renderRunDeviationsSection(tok theme.Tokens, deviations []asterdoc.RunDeviationRecord) {
+	if len(deviations) == 0 {
+		return
+	}
+	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+		ui.Textf("本 Run 现场观察与偏离记录（%d 条）", len(deviations)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+		for _, dev := range deviations {
+			dev := dev
+			tag := "偏离"
+			tone := components.BadgeWarning
+			switch dev.Kind {
+			case "observation":
+				tag = "现场观察"
+				tone = components.BadgeNeutral
+			case "outlier_well":
+				tag = "异常孔 " + dev.WellID
+				tone = components.BadgeWarning
+			case "outlier_well_cleared":
+				tag = "恢复孔 " + dev.WellID
+				tone = components.BadgeNeutral
+			case "reopened":
+				tag = "重新打开"
+				tone = components.BadgeNeutral
+			}
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				kit.Badge(tag, tone)
+				ui.Text(dev.Content).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
+				ui.Spacer()
+				ui.Text(dev.RecordedAt.Format("15:04:05")).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+			})
+		}
+	})
+}
+
+func resolveReadoutPayloadBytes(baseKey, textareaText string) []byte {
+	if raw, ok := runReadoutFileBytesByOp[baseKey]; ok && len(raw) > 0 {
+		if disp, ok2 := runReadoutFileDisplayByOp[baseKey]; ok2 && disp == textareaText {
+			return raw
+		}
+	}
+	return []byte(textareaText)
+}
+
+func formatTabularRowsAsCSV(rows [][]string) string {
+	var buf bytes.Buffer
+	w := csv.NewWriter(&buf)
+	for _, r := range rows {
+		_ = w.Write(r)
+	}
+	w.Flush()
+	return buf.String()
+}
+
+// buildRunExportSource combines the Run's frozen design source with a complete, structured
+// "执行实测与偏差报告" Markdown section so Word & PDF exports preserve 100% of Run actuals.
+func buildRunExportSource(selRun *asterdoc.ScientificRun) string {
+	if selRun == nil {
+		return ""
+	}
+	base := strings.TrimRight(selRun.FrozenDesignSource, "\r\n")
+	report := strings.TrimSpace(formatRunExportReportMarkdown(selRun))
+	if report == "" {
+		return base
+	}
+	if base == "" {
+		return report + "\n"
+	}
+	return base + "\n\n---\n\n" + report + "\n"
+}
+
+// formatRunExportReportMarkdown formats all execution actuals, cell counts, volumes, timer actuals,
+// readouts, outlier/excluded wells, amendments, and deviations for a ScientificRun as clean Markdown.
+func formatRunExportReportMarkdown(selRun *asterdoc.ScientificRun) string {
+	if selRun == nil {
+		return ""
+	}
+	rev := asterdoc.BuildRunReviewSummary(selRun, "")
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "## 执行实测与偏差报告（Run #%d）\n\n", selRun.RunNumber)
+	fmt.Fprintf(&b, "- Run ID：%s\n", selRun.RunID)
+	fmt.Fprintf(&b, "- 执行状态：%s（%s）\n", runStatusShortLabel(selRun.Status), selRun.Status)
+	if selRun.DesignSnapshotSHA != "" {
+		fmt.Fprintf(&b, "- 冻结快照 SHA-256：%s\n", selRun.DesignSnapshotSHA)
+	}
+	if !selRun.StartedAt.IsZero() {
+		fmt.Fprintf(&b, "- 启动时间：%s\n", selRun.StartedAt.Format("2006-01-02 15:04:05"))
+	}
+	if selRun.PausedAt != nil {
+		fmt.Fprintf(&b, "- 暂停时间：%s\n", selRun.PausedAt.Format("2006-01-02 15:04:05"))
+	}
+	if selRun.ResumedAt != nil {
+		fmt.Fprintf(&b, "- 恢复时间：%s\n", selRun.ResumedAt.Format("2006-01-02 15:04:05"))
+	}
+	if selRun.CompletedAt != nil {
+		fmt.Fprintf(&b, "- 完成时间：%s\n", selRun.CompletedAt.Format("2006-01-02 15:04:05"))
+	}
+	if selRun.TerminatedAt != nil {
+		fmt.Fprintf(&b, "- 终止时间：%s\n", selRun.TerminatedAt.Format("2006-01-02 15:04:05"))
+	}
+	if strings.TrimSpace(selRun.TerminationReason) != "" {
+		fmt.Fprintf(&b, "- 终止原因：%s\n", strings.TrimSpace(selRun.TerminationReason))
+	}
+
+	compByOpID := make(map[string]asterdoc.RunReviewOpComparison, len(rev.Operations))
+	for _, comp := range rev.Operations {
+		compByOpID[comp.OperationID] = comp
+	}
+
+	if len(selRun.Operations) > 0 {
+		b.WriteString("\n### 操作实测与计划对照\n")
+		for idx, op := range selRun.Operations {
+			comp := compByOpID[op.OperationID]
+			title := firstNonEmptyRun(op.Title, op.OperationID)
+			fmt.Fprintf(&b, "\n#### %d. %s（%s）\n", idx+1, title, runOpStatusLabel(op.Status))
+			if strings.TrimSpace(comp.PlannedSummary) != "" {
+				fmt.Fprintf(&b, "- 计划（Planned）：%s\n", comp.PlannedSummary)
+			}
+			if strings.TrimSpace(comp.ResolvedSummary) != "" {
+				fmt.Fprintf(&b, "- 解析目标（Resolved）：%s\n", comp.ResolvedSummary)
+			}
+			if strings.TrimSpace(comp.ActualSummary) != "" {
+				fmt.Fprintf(&b, "- 实测（Actual）：%s\n", comp.ActualSummary)
+			}
+			if op.PlannedVolumeUL > 0 || op.ActualVolumeUL != nil {
+				var vParts []string
+				if op.PlannedVolumeUL > 0 {
+					vParts = append(vParts, "计划体积 "+formatRunVolSmart(op.PlannedVolumeUL))
+				}
+				if op.ActualVolumeUL != nil {
+					vParts = append(vParts, "实测体积 "+formatRunVolSmart(*op.ActualVolumeUL))
+				}
+				if comp.DeltaVolumeUL != nil && comp.DeltaVolumePct != nil {
+					vParts = append(vParts, fmt.Sprintf("偏差 %+.1f µL (%+.1f%%)", *comp.DeltaVolumeUL, *comp.DeltaVolumePct))
+				}
+				fmt.Fprintf(&b, "- 体积记录：%s\n", strings.Join(vParts, " · "))
+			}
+			if strings.TrimSpace(comp.DeviationSummary) != "" {
+				fmt.Fprintf(&b, "- 偏差摘要（Deviation）：%s\n", comp.DeviationSummary)
+			}
+			if strings.TrimSpace(op.BlockReason) != "" {
+				fmt.Fprintf(&b, "- 阻塞原因：%s\n", strings.TrimSpace(op.BlockReason))
+			}
+			if strings.TrimSpace(op.SkipReason) != "" {
+				fmt.Fprintf(&b, "- 跳过原因：%s\n", strings.TrimSpace(op.SkipReason))
+			}
+			if op.CompletedAt != nil {
+				fmt.Fprintf(&b, "- 完成时间：%s\n", op.CompletedAt.Format("2006-01-02 15:04:05"))
+			}
+			if strings.TrimSpace(op.ActualNote) != "" {
+				fmt.Fprintf(&b, "- 执行备注：%s\n", strings.TrimSpace(op.ActualNote))
+			}
+			if op.CellCount != nil {
+				cc := op.CellCount
+				var cParts []string
+				cParts = append(cParts, fmt.Sprintf("活细胞浓度 %.2f×10⁶ cells/mL", cc.ViableCellsPerML/1e6))
+				if len(cc.SquareCounts) > 0 {
+					cParts = append(cParts, "活细胞格计数 ["+joinIntSliceCSV(cc.SquareCounts)+"]")
+				}
+				if len(cc.DeadCounts) > 0 {
+					cParts = append(cParts, "死细胞格计数 ["+joinIntSliceCSV(cc.DeadCounts)+"]")
+				}
+				if cc.DilutionFactor > 0 {
+					cParts = append(cParts, fmt.Sprintf("稀释倍数 %g×", cc.DilutionFactor))
+				}
+				if cc.ViabilityPct != nil {
+					cParts = append(cParts, fmt.Sprintf("活率 %.1f%%", *cc.ViabilityPct))
+				}
+				if cc.AvailableStockVolumeUL != nil {
+					cParts = append(cParts, "可用原悬液 "+formatRunVolSmart(*cc.AvailableStockVolumeUL))
+				}
+				fmt.Fprintf(&b, "- 细胞计数实测：%s\n", strings.Join(cParts, " · "))
+			}
+			if op.SeedingDerived != nil {
+				sd := op.SeedingDerived
+				var sParts []string
+				sParts = append(sParts, fmt.Sprintf("有效孔数 %d 孔", sd.TargetWells))
+				if sd.StockSuspensionUL != nil {
+					sParts = append(sParts, "细胞悬液 "+formatRunVolSmart(*sd.StockSuspensionUL))
+				}
+				if sd.MediaVolumeUL != nil {
+					sParts = append(sParts, "完全培养基 "+formatRunVolSmart(*sd.MediaVolumeUL))
+				}
+				sParts = append(sParts, "总配制体积 "+formatRunVolSmart(sd.TotalSuspensionUL))
+				fmt.Fprintf(&b, "- 接种配液实算：%s\n", strings.Join(sParts, " · "))
+			}
+			if op.Timer != nil {
+				var tParts []string
+				tParts = append(tParts, fmt.Sprintf("计划 %d 分 %d 秒", op.Timer.PlannedSec/60, op.Timer.PlannedSec%60))
+				if op.Timer.ActualSec != nil {
+					tParts = append(tParts, fmt.Sprintf("实测 %d 分 %d 秒", *op.Timer.ActualSec/60, *op.Timer.ActualSec%60))
+				}
+				if op.Timer.OvertimeSec > 0 {
+					tParts = append(tParts, fmt.Sprintf("超时 %d 秒", op.Timer.OvertimeSec))
+				}
+				fmt.Fprintf(&b, "- 计时实测：%s\n", strings.Join(tParts, " · "))
+			}
+			if len(op.CheckItems) > 0 {
+				doneCnt := 0
+				for _, ck := range op.CheckItems {
+					if ck.Checked {
+						doneCnt++
+					}
+				}
+				fmt.Fprintf(&b, "- 核对清单：已完成 %d / %d 项\n", doneCnt, len(op.CheckItems))
+			}
+			if op.Readout != nil {
+				ro := op.Readout
+				var rParts []string
+				if ro.SourceFileName != "" {
+					rParts = append(rParts, "来源文件 "+ro.SourceFileName)
+				}
+				if ro.PlateID != "" {
+					rParts = append(rParts, "孔板 "+ro.PlateID)
+				}
+				if len(ro.MetricColumns) > 0 {
+					rParts = append(rParts, "指标 "+strings.Join(ro.MetricColumns, ", "))
+				}
+				rParts = append(rParts, fmt.Sprintf("记录条数 %d", ro.RecordedRows))
+				if ro.Note != "" {
+					rParts = append(rParts, "备注 "+ro.Note)
+				}
+				fmt.Fprintf(&b, "- 读数采集：%s\n", strings.Join(rParts, " · "))
+				if len(ro.Rows) > 0 {
+					limit := len(ro.Rows)
+					if limit > 96 {
+						limit = 96
+					}
+					var valSnippets []string
+					for _, row := range ro.Rows[:limit] {
+						valStr := firstNonEmptyRun(row.RawValue, row.ValueStatus, "—")
+						if row.Value != nil {
+							valStr = fmt.Sprintf("%.4g", *row.Value)
+						}
+						entry := fmt.Sprintf("%s=%s", row.Well, valStr)
+						if row.Metric != "" {
+							entry = fmt.Sprintf("%s(%s)=%s", row.Well, row.Metric, valStr)
+						}
+						if row.Excluded {
+							reason := firstNonEmptyRun(row.ExcludeReason, "已排除")
+							entry += fmt.Sprintf("[排除:%s]", reason)
+						}
+						valSnippets = append(valSnippets, entry)
+					}
+					if len(ro.Rows) > limit {
+						valSnippets = append(valSnippets, fmt.Sprintf("…共 %d 条", len(ro.Rows)))
+					}
+					fmt.Fprintf(&b, "- 孔位实测值：%s\n", strings.Join(valSnippets, "; "))
+				}
+			}
+			if len(op.Amendments) > 0 {
+				for _, am := range op.Amendments {
+					fmt.Fprintf(&b, "- 更正审计（%s · %s）：%s -> %s（原因：%s）\n",
+						am.AmendedAt.Format("2006-01-02 15:04:05"),
+						firstNonEmptyRun(am.Field, "实测"),
+						firstNonEmptyRun(am.BeforeSummary, "—"),
+						firstNonEmptyRun(am.AfterSummary, "—"),
+						firstNonEmptyRun(am.Reason, "未说明"))
+				}
+			}
+		}
+	}
+
+	if len(selRun.Analyses) > 0 {
+		b.WriteString("\n### Run 统计分析汇总\n")
+		for _, rec := range selRun.Analyses {
+			if rec.CCK8 != nil {
+				for _, g := range rec.CCK8.Groups {
+					fmt.Fprintf(&b, "- CCK-8 组别 %s：均值 %.4f，SD %.4f，相对活力 %.1f%%（有效孔 %d）\n",
+						g.Group, g.Mean, g.SD, g.RelativeActivity*100, g.WellN)
+				}
+			}
+			if rec.StandardCurve != nil {
+				sc := rec.StandardCurve
+				fmt.Fprintf(&b, "- 标准曲线（%s）：R²=%.4f，LLOQ=%.2f，ULOQ=%.2f %s\n",
+					strings.ToUpper(sc.Model), sc.R2, sc.LLOQ, sc.ULOQ, firstNonEmptyRun(sc.ConcUnit, "µg/mL"))
+				for _, u := range sc.Unknowns {
+					if u.UndilutedConc != nil {
+						fmt.Fprintf(&b, "- 未知样本 %s（孔 %s）：原液浓度 %.2f %s（状态 %s）\n",
+							u.SampleID, firstNonEmptyRun(u.Well, "—"), *u.UndilutedConc, firstNonEmptyRun(sc.ConcUnit, "µg/mL"), firstNonEmptyRun(u.RangeFlag, "ok"))
+					}
+				}
+			}
+		}
+	}
+
+	// Collect all outlier / excluded wells across WellStatuses and ExcludedWellsByPlate.
+	var wellLines []string
+	seenWell := map[string]bool{}
+	var plateIDs []string
+	for cid := range selRun.WellStatuses {
+		plateIDs = append(plateIDs, cid)
+	}
+	sort.Strings(plateIDs)
+	for _, cid := range plateIDs {
+		var wids []string
+		for wid := range selRun.WellStatuses[cid] {
+			wids = append(wids, wid)
+		}
+		sort.Strings(wids)
+		for _, wid := range wids {
+			ws := selRun.WellStatuses[cid][wid]
+			var flags []string
+			if ws.Flagged {
+				flags = append(flags, "异常标记（"+firstNonEmptyRun(ws.FlagReason, "执行异常")+"）")
+			}
+			if ws.ExcludeFromAnalysis {
+				flags = append(flags, "分析排除（"+firstNonEmptyRun(ws.AnalysisExcludeReason, "异常孔")+"）")
+			}
+			if ws.Removed {
+				flags = append(flags, "已移除")
+			}
+			if len(ws.ExcludeFromOps) > 0 {
+				flags = append(flags, "跳过操作 ["+strings.Join(ws.ExcludeFromOps, ", ")+"]")
+			}
+			if len(flags) > 0 {
+				key := cid + ":" + strings.ToUpper(strings.TrimSpace(wid))
+				seenWell[key] = true
+				wellLines = append(wellLines, fmt.Sprintf("- 孔位 %s（容器 %s）：%s", strings.ToUpper(strings.TrimSpace(wid)), cid, strings.Join(flags, "；")))
+			}
+		}
+	}
+	var exPlateIDs []string
+	for pid := range selRun.ExcludedWellsByPlate {
+		exPlateIDs = append(exPlateIDs, pid)
+	}
+	sort.Strings(exPlateIDs)
+	for _, pid := range exPlateIDs {
+		for _, w := range selRun.ExcludedWellsByPlate[pid] {
+			nw := strings.ToUpper(strings.TrimSpace(w))
+			key := pid + ":" + nw
+			if nw != "" && !seenWell[key] {
+				seenWell[key] = true
+				wellLines = append(wellLines, fmt.Sprintf("- 孔位 %s（容器 %s）：已排除", nw, pid))
+			}
+		}
+	}
+	if len(wellLines) > 0 {
+		b.WriteString("\n### 异常孔与排除孔清单\n")
+		for _, ln := range wellLines {
+			b.WriteString(ln + "\n")
+		}
+	}
+
+	if len(selRun.Deviations) > 0 {
+		b.WriteString("\n### 现场观察与偏离记录\n")
+		for _, dev := range selRun.Deviations {
+			kindLabel := "偏离"
+			switch dev.Kind {
+			case "observation":
+				kindLabel = "现场观察"
+			case "outlier_well":
+				kindLabel = "异常孔 " + dev.WellID
+			case "outlier_well_cleared":
+				kindLabel = "恢复孔 " + dev.WellID
+			case "reopened":
+				kindLabel = "重新打开"
+			}
+			fmt.Fprintf(&b, "- [%s] [%s] %s\n", dev.RecordedAt.Format("2006-01-02 15:04:05"), kindLabel, dev.Content)
+		}
+	}
+
+	return strings.TrimSpace(b.String())
+}
+
+// buildHumanReadableMarkdown converts an AsterML document (and optional selected Run) into clean,
+// portable Markdown without raw ```asterlab YAML syntax boilerplate.
+func buildHumanReadableMarkdown(doc *asterdoc.Document, title string, selRun *asterdoc.ScientificRun) string {
+	if doc == nil {
+		if selRun != nil {
+			return formatRunExportReportMarkdown(selRun) + "\n"
+		}
+		return ""
+	}
+	var b strings.Builder
+	fm, bodyStart, hasFM := asterdoc.ScanFrontmatter(doc.Source)
+	dispTitle := strings.TrimSpace(title)
+	if dispTitle == "" {
+		dispTitle = strings.TrimSpace(fm.Title)
+	}
+	if dispTitle != "" {
+		fmt.Fprintf(&b, "# %s\n\n", dispTitle)
+	}
+	var metaParts []string
+	if strings.TrimSpace(fm.ScheduledDate) != "" {
+		metaParts = append(metaParts, "计划日期："+strings.TrimSpace(fm.ScheduledDate))
+	}
+	if strings.TrimSpace(fm.Stage) != "" {
+		metaParts = append(metaParts, "状态："+strings.TrimSpace(fm.Stage))
+	}
+	if len(metaParts) > 0 {
+		fmt.Fprintf(&b, "> %s\n\n", strings.Join(metaParts, " · "))
+	}
+
+	view := &asterdoc.View{Doc: doc}
+	segs := asterdoc.SplitDocumentSegments(doc.Source, doc)
+	firstH1Skipped := false
+	for _, seg := range segs {
+		switch seg.Kind {
+		case asterdoc.SegmentProse:
+			text := seg.Text
+			if hasFM && seg.Start < bodyStart {
+				cut := bodyStart - seg.Start
+				if cut >= len(text) {
+					continue
+				}
+				text = text[cut:]
+			}
+			var outLines []string
+			for _, ln := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+				trimmed := strings.TrimSpace(ln)
+				if !firstH1Skipped && dispTitle != "" && strings.HasPrefix(trimmed, "# ") {
+					h1 := strings.TrimSpace(strings.TrimPrefix(trimmed, "# "))
+					if strings.EqualFold(h1, dispTitle) {
+						firstH1Skipped = true
+						continue
+					}
+				}
+				if hs, isStep := asterdoc.ParseHeadingStepLine(trimmed); isStep {
+					hashes := "##"
+					if hs.Level > 1 {
+						hashes = "###"
+					}
+					outLines = append(outLines, hashes+" "+hs.Title)
+					continue
+				}
+				outLines = append(outLines, ln)
+			}
+			chunk := strings.TrimSpace(strings.Join(outLines, "\n"))
+			if chunk != "" {
+				b.WriteString(chunk)
+				b.WriteString("\n\n")
+			}
+		case asterdoc.SegmentEmbed:
+			if emb := strings.TrimSpace(seg.Text); emb != "" {
+				b.WriteString(emb)
+				b.WriteString("\n\n")
+			}
+		case asterdoc.SegmentModule:
+			if seg.Module == nil || seg.Module.Kind == "workflow" {
+				continue
+			}
+			md := strings.TrimSpace(formatModuleVisibleText(view, seg.Module.Kind, seg.Module.Data))
+			if md != "" {
+				b.WriteString(md)
+				b.WriteString("\n\n")
+			}
+		}
+	}
+
+	if selRun != nil {
+		if rep := strings.TrimSpace(formatRunExportReportMarkdown(selRun)); rep != "" {
+			b.WriteString("---\n\n")
+			b.WriteString(rep)
+			b.WriteString("\n")
+		}
+	}
+	return strings.TrimSpace(b.String()) + "\n"
+}
+
+func formatModuleVisibleText(view *asterdoc.View, kind string, data map[string]any) string {
+	if data == nil {
+		return ""
+	}
+	if view != nil {
+		if md := strings.TrimSpace(view.FormatModuleAsMarkdown(kind, data)); md != "" {
+			return md
+		}
+	}
+	switch kind {
+	case "step":
+		var b strings.Builder
+		if title := strings.TrimSpace(stringField(data, "title")); title != "" {
+			fmt.Fprintf(&b, "## %s\n\n", title)
+		}
+		if blks, ok := data["blocks"].([]any); ok {
+			for _, raw := range blks {
+				if bm, ok := raw.(map[string]any); ok {
+					if part := strings.TrimSpace(formatModuleVisibleText(view, stringField(bm, "kind"), bm)); part != "" {
+						b.WriteString(part)
+						b.WriteString("\n\n")
+					}
+				}
+			}
+		}
+		return strings.TrimSpace(b.String())
+	case "timer":
+		title := firstNonEmptyRun(stringField(data, "title"), "计时器")
+		dur := fmt.Sprint(data["duration_min"])
+		if dur == "" || dur == "<nil>" {
+			return "### " + title
+		}
+		return fmt.Sprintf("### %s（%s 分钟）", title, dur)
+	case "figure":
+		title := firstNonEmptyRun(stringField(data, "title"), stringField(data, "caption"), "附图")
+		src := stringField(data, "src")
+		if src != "" {
+			return fmt.Sprintf("![%s](%s)", title, src)
+		}
+		return title
+	case "attachment":
+		title := firstNonEmptyRun(stringField(data, "title"), stringField(data, "name"), "附件")
+		path := firstNonEmptyRun(stringField(data, "path"), stringField(data, "src"))
+		if path != "" {
+			return fmt.Sprintf("- 附件：[%s](%s)", title, path)
+		}
+		return "- 附件：" + title
+	default:
+		var parts []string
+		for _, k := range []string{"title", "name", "label", "caption", "text", "markdown", "body", "note", "description"} {
+			if s := strings.TrimSpace(stringField(data, k)); s != "" {
+				parts = append(parts, s)
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+}
+
+func (a *app) exportDocumentMarkdown(relPath string, doc *asterdoc.Document, selRun *asterdoc.ScientificRun) error {
+	if doc == nil {
+		return errors.New("文档尚未解析")
+	}
+	title := docDisplayTitle(doc, relPath)
+	md := buildHumanReadableMarkdown(doc, title, selRun)
+	stem := sanitizeExportStem(title)
+	if selRun != nil {
+		stem += fmt.Sprintf("-run%d", selRun.RunNumber)
+	}
+	_, err := a.saveExportBytes(stem+".md", "导出 Markdown 文档 (.md)", mygo.FileFilter{Name: "Markdown", Extensions: []string{"md"}}, []byte(md))
+	return err
+}
+
+type visibleFindHit struct {
+	StepID   string
+	ModuleID string
+}
+
+// collectVisibleFindTargets scans visible document content (skipping YAML frontmatter and
+// raw ```asterlab syntax boilerplate) and returns one target entry per case-insensitive match.
+func collectVisibleFindTargets(source string, doc *asterdoc.Document, query string) []visibleFindHit {
+	qLower := strings.ToLower(strings.TrimSpace(query))
+	if qLower == "" {
+		return nil
+	}
+	if source == "" && doc != nil {
+		source = doc.Source
+	}
+	if strings.TrimSpace(source) == "" {
+		return nil
+	}
+	if doc == nil {
+		doc, _ = asterdoc.Parse(source)
+	}
+	_, bodyStart, hasFM := asterdoc.ScanFrontmatter(source)
+	if bodyStart > len(source) {
+		bodyStart = len(source)
+	}
+
+	var hits []visibleFindHit
+	appendHits := func(text, stepID, moduleID string) {
+		if text == "" {
+			return
+		}
+		cnt := strings.Count(strings.ToLower(text), qLower)
+		for i := 0; i < cnt; i++ {
+			hits = append(hits, visibleFindHit{StepID: stepID, ModuleID: moduleID})
+		}
+	}
+
+	if doc != nil {
+		stepTree := asterdoc.CachedParseStepTree(source, doc, -1)
+		stepIDAt := func(offset int) string {
+			if stepTree == nil {
+				return ""
+			}
+			best := ""
+			bestSpan := 1<<31 - 1
+			for _, sn := range stepTree.Flat {
+				if sn != nil && sn.LineStart <= offset && offset < sn.ScopeEnd {
+					span := sn.ScopeEnd - sn.LineStart
+					if span < bestSpan {
+						bestSpan = span
+						best = sn.ID
+					}
+				}
+			}
+			return best
+		}
+		view := &asterdoc.View{Doc: doc}
+		for _, seg := range asterdoc.SplitDocumentSegments(source, doc) {
+			switch seg.Kind {
+			case asterdoc.SegmentProse:
+				text := seg.Text
+				if hasFM && seg.Start < bodyStart {
+					cut := bodyStart - seg.Start
+					if cut >= len(text) {
+						continue
+					}
+					text = text[cut:]
+				}
+				appendHits(text, stepIDAt(seg.Start), "")
+			case asterdoc.SegmentEmbed:
+				appendHits(seg.Text, stepIDAt(seg.Start), "")
+			case asterdoc.SegmentModule:
+				if seg.Module == nil || seg.Module.Kind == "workflow" {
+					continue
+				}
+				vis := formatModuleVisibleText(view, seg.Module.Kind, seg.Module.Data)
+				stepID := stepIDAt(seg.Start)
+				if seg.Module.Kind == "step" {
+					stepID = seg.Module.ID
+				}
+				appendHits(vis, stepID, seg.Module.ID)
+			}
+		}
+		return hits
+	}
+
+	// Fallback when source failed to parse: scan body lines skipping ```asterlab fences.
+	body := strings.ReplaceAll(source[bodyStart:], "\r\n", "\n")
+	inAsterFence := false
+	for _, ln := range strings.Split(body, "\n") {
+		tr := strings.TrimSpace(ln)
+		if !inAsterFence {
+			if strings.HasPrefix(tr, "```asterlab") {
+				inAsterFence = true
+				continue
+			}
+			appendHits(ln, "", "")
+		} else {
+			if strings.HasPrefix(tr, "```") {
+				inAsterFence = false
+			}
+		}
+	}
+	return hits
+}
+
+// countVisibleFindMatches counts case-insensitive matches in visible document content,
+// ignoring YAML frontmatter and raw ```asterlab YAML syntax boilerplate (e.g. schema:/kind:).
+func countVisibleFindMatches(source string, doc *asterdoc.Document, query string) int {
+	return len(collectVisibleFindTargets(source, doc, query))
 }

@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"maps"
+	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -100,8 +102,8 @@ func parseDirectiveValue(body, key string) string {
 	return ""
 }
 
-func parseCustomDefDirective(body string) (defID string, ver int) {
-	raw := parseDirectiveValue(body, "custom_def")
+func parseCustomDefValue(raw string) (defID string, ver int) {
+	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "", 0
 	}
@@ -116,12 +118,22 @@ func parseCustomDefDirective(body string) (defID string, ver int) {
 	return raw, 1
 }
 
-func resolveModuleDefIdentity(mod *asterdoc.Module) (defID string, defVersion int) {
+func parseCustomDefDirective(body string) (defID string, ver int) {
+	return parseCustomDefValue(parseDirectiveValue(body, "custom_def"))
+}
+
+func resolveModuleDefIdentityWithDirs(mod *asterdoc.Module, dirs map[string]string) (defID string, defVersion int) {
 	if mod == nil {
 		return "", 1
 	}
+	if cid, ver := parseCustomDefValue(dirs["custom_def"]); cid != "" {
+		return cid, ver
+	}
 	if cid, ver := parseCustomDefDirective(mod.Body); cid != "" {
 		return cid, ver
+	}
+	if prim := strings.TrimSpace(dirs["asterviz_primitive"]); prim != "" {
+		return prim, 1
 	}
 	if prim := parseDirectiveValue(mod.Body, "asterviz_primitive"); prim != "" {
 		return prim, 1
@@ -137,6 +149,94 @@ func resolveModuleDefIdentity(mod *asterdoc.Module) (defID string, defVersion in
 		}
 	}
 	return strings.TrimSpace(mod.Kind), 1
+}
+
+func resolveModuleDefIdentity(mod *asterdoc.Module) (defID string, defVersion int) {
+	return resolveModuleDefIdentityWithDirs(mod, nil)
+}
+
+func filterValidDefaultsForKind(hostKind string, defaults map[string]any) map[string]any {
+	if len(defaults) == 0 || strings.TrimSpace(hostKind) == "" {
+		return nil
+	}
+	spec, ok := asterdoc.BuiltinRegistry().Lookup(strings.TrimSpace(hostKind), 1)
+	if !ok {
+		return nil
+	}
+	allowed := make(map[string]bool, len(spec.Inputs))
+	for _, p := range spec.Inputs {
+		name := strings.TrimSpace(p.Name)
+		if name == "" || name == "kind" || name == "id" || name == "schema" {
+			continue
+		}
+		allowed[name] = true
+	}
+	out := make(map[string]any)
+	for k, v := range defaults {
+		if !allowed[k] || v == nil {
+			continue
+		}
+		if k == "title" {
+			if s, ok := v.(string); ok && strings.TrimSpace(s) == "" {
+				continue
+			}
+		}
+		out[k] = v
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func lockedFieldSetForDef(def *ir.ComponentDef) map[string]bool {
+	locked := map[string]bool{}
+	if def == nil {
+		return locked
+	}
+	for _, f := range def.LockedFields {
+		locked[f] = true
+	}
+	for _, ps := range def.PropsSchema {
+		if ps.Mutability == ir.MutabilityScientificLocked {
+			locked[ps.Name] = true
+		}
+	}
+	return locked
+}
+
+func isEmptyPropVal(v any) bool {
+	if v == nil {
+		return true
+	}
+	if s, ok := v.(string); ok {
+		return strings.TrimSpace(s) == ""
+	}
+	return false
+}
+
+func restoreModuleDirectives(source, moduleID string, dirs map[string]string, skipKey string) string {
+	if len(dirs) == 0 || strings.TrimSpace(moduleID) == "" {
+		return source
+	}
+	keys := make([]string, 0, len(dirs))
+	for k := range dirs {
+		if strings.EqualFold(k, skipKey) {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := source
+	for _, k := range keys {
+		if strings.TrimSpace(dirs[k]) == "" {
+			continue
+		}
+		if next, err := asterdoc.SetModuleDirectiveInSource(out, moduleID, k, dirs[k]); err == nil {
+			out = next
+		}
+	}
+	return out
 }
 
 // openLiveModuleInspector opens the right-drawer Inspector for a module in an
@@ -165,7 +265,8 @@ func (a *app) openLiveModuleInspector(
 		return
 	}
 
-	defID, defVersion := resolveModuleDefIdentity(mod)
+	modDirs := asterdoc.ReadModuleDirectivesFromSource(ld.Source, mod.ID)
+	defID, defVersion := resolveModuleDefIdentityWithDirs(mod, modDirs)
 	if defID == "" {
 		defID = strings.TrimSpace(kind)
 	}
@@ -196,22 +297,40 @@ func (a *app) openLiveModuleInspector(
 		props["title"] = modTitle
 	}
 
-	curDensity := string(ir.NormalizeDensity(asterdoc.ReadModuleDensityDirective(mod.Body)))
+	rawDensity := asterdoc.ReadModuleDensityDirective(mod.Body)
+	if rawDensity == "" {
+		rawDensity = modDirs["density"]
+	}
+	curDensity := string(ir.NormalizeDensity(rawDensity))
 	widthMode := "auto"
-	if strings.EqualFold(parseDirectiveValue(mod.Body, "layout"), "full") {
+	if strings.EqualFold(modDirs["layout"], "full") || strings.EqualFold(parseDirectiveValue(mod.Body, "layout"), "full") {
 		widthMode = "full"
 	}
 
+	var slotChildren map[string][]string
+	if def != nil && def.TemplateRoot != "" && len(def.TemplateNodes) > 0 {
+		if rootNode := def.TemplateNodes[def.TemplateRoot]; rootNode != nil && len(rootNode.SlotChildren) > 0 {
+			slotChildren = make(map[string][]string, len(rootNode.SlotChildren))
+			for sl, ch := range rootNode.SlotChildren {
+				slotChildren[sl] = append([]string(nil), ch...)
+			}
+		}
+	}
+
+	activeDefID := defID
+	activeDefVer := max(1, defVersion)
+
 	target := &shell.InspectorTarget{
-		NodeID:     mod.ID,
-		DefID:      defID,
-		DefVersion: max(1, defVersion),
-		Title:      firstNonEmpty(modTitle, mod.Kind),
-		Origin:     origin,
-		Tier:       tier,
-		Density:    curDensity,
-		WidthMode:  widthMode,
-		Props:      props,
+		NodeID:       mod.ID,
+		DefID:        activeDefID,
+		DefVersion:   activeDefVer,
+		Title:        firstNonEmpty(modTitle, mod.Kind),
+		Origin:       origin,
+		Tier:         tier,
+		Density:      curDensity,
+		WidthMode:    widthMode,
+		Props:        props,
+		SlotChildren: slotChildren,
 	}
 
 	callbacks := shell.InspectorCallbacks{
@@ -219,6 +338,7 @@ func (a *app) openLiveModuleInspector(
 			if isSealed || strings.TrimSpace(nodeID) == "" || strings.TrimSpace(propName) == "" {
 				return
 			}
+			savedDirs := asterdoc.ReadModuleDirectivesFromSource(ld.Source, nodeID)
 			res := astercmd.ExecuteBatch(ld.Source, astercmd.BatchRequest{
 				Mode: astercmd.ModeEdit,
 				Operations: []astercmd.Operation{{
@@ -230,7 +350,8 @@ func (a *app) openLiveModuleInspector(
 				}},
 			})
 			if res.OK {
-				applyLiveSource(res.NextSource)
+				nextSrc := restoreModuleDirectives(res.NextSource, nodeID, savedDirs, "")
+				applyLiveSource(nextSrc)
 				if v != nil {
 					v.Doc = ld.Parsed
 					v.Invalidate()
@@ -269,56 +390,144 @@ func (a *app) openLiveModuleInspector(
 			if forkDef == nil {
 				return
 			}
-			if a.vault != nil {
-				_ = a.vault.SaveCustomComponent(forkDef)
-				if persisted, err := a.vault.LoadCustomComponent(forkDef.ID); err == nil && persisted != nil {
-					forkDef = persisted
+			activeDefID = forkDef.ID
+			activeDefVer = max(1, forkDef.Version)
+			if !isSealed && strings.TrimSpace(mod.ID) != "" {
+				if nextSrc, err := asterdoc.SetModuleDirectiveInSource(
+					ld.Source,
+					mod.ID,
+					"custom_def",
+					fmt.Sprintf("%s@%d", forkDef.ID, activeDefVer),
+				); err == nil {
+					applyLiveSource(nextSrc)
+					if v != nil {
+						v.Doc = ld.Parsed
+					}
 				}
 			}
-			_ = vizreg.DefaultRegistry().RegisterCustom(forkDef)
 			if v != nil {
 				v.Invalidate()
-			}
-			if a.shell != nil {
-				a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: fmt.Sprintf("已派生自定义组件：%s", forkDef.Title)})
 			}
 		},
 		OnSaveCustom: func(saved *ir.ComponentDef) {
 			if saved == nil {
 				return
 			}
-			if a.vault != nil {
-				_ = a.vault.SaveCustomComponent(saved)
-				if persisted, err := a.vault.LoadCustomComponent(saved.ID); err == nil && persisted != nil {
-					saved = persisted
-				}
-			}
-			_ = vizreg.DefaultRegistry().RegisterCustom(saved)
+			activeDefID = saved.ID
+			activeDefVer = max(1, saved.Version)
 			if v != nil {
 				v.Invalidate()
-			}
-			if a.shell != nil {
-				a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: fmt.Sprintf("已保存到我的组件库：%s (v%d)", saved.Title, saved.Version)})
 			}
 		},
 		OnUpgradeVersion: func(nodeID string, targetVersion int) {
 			if isSealed || strings.TrimSpace(nodeID) == "" || targetVersion <= 0 {
 				return
 			}
-			nextSrc, err := asterdoc.SetTopLevelModuleDirectiveInSource(ld.Source, nodeID, "custom_def", fmt.Sprintf("%s@%d", defID, targetVersion))
+			curDefID := activeDefID
+			if curDefID == "" && target != nil {
+				curDefID = target.DefID
+			}
+			latestDef, _ := vizreg.DefaultRegistry().GetVersion(curDefID, targetVersion)
+			if latestDef == nil {
+				latestDef, _ = vizreg.DefaultRegistry().Get(curDefID)
+			}
+			prevDef, _ := vizreg.DefaultRegistry().GetVersion(curDefID, activeDefVer)
+
+			savedDirs := asterdoc.ReadModuleDirectivesFromSource(ld.Source, nodeID)
+			workingSrc := ld.Source
+
+			var curMod *asterdoc.Module
+			if ld.Parsed != nil {
+				flat := asterdoc.FlattenModules(ld.Parsed)
+				for i := range flat {
+					if flat[i].ID == nodeID {
+						curMod = &flat[i]
+						break
+					}
+				}
+			}
+
+			if latestDef != nil && curMod != nil {
+				validDefaults := filterValidDefaultsForKind(curMod.Kind, latestDef.Defaults)
+				locked := lockedFieldSetForDef(latestDef)
+				mergeProps := map[string]any{}
+				for k, val := range validDefaults {
+					if locked[k] {
+						continue
+					}
+					existing, hasExisting := curMod.Data[k]
+					prevDefaultMatch := false
+					if prevDef != nil && prevDef.Defaults != nil {
+						if prevVal, hadPrev := prevDef.Defaults[k]; hadPrev && reflect.DeepEqual(existing, prevVal) {
+							prevDefaultMatch = true
+						}
+					}
+					if !hasExisting || isEmptyPropVal(existing) || prevDefaultMatch {
+						mergeProps[k] = val
+					}
+				}
+				if len(mergeProps) > 0 {
+					res := astercmd.ExecuteBatch(workingSrc, astercmd.BatchRequest{
+						Mode: astercmd.ModeEdit,
+						Operations: []astercmd.Operation{{
+							CommandID: "block.update",
+							Args: map[string]any{
+								"module_id": nodeID,
+								"props":     mergeProps,
+							},
+						}},
+					})
+					if res.OK {
+						workingSrc = res.NextSource
+						if target.Props == nil {
+							target.Props = map[string]any{}
+						}
+						for k, val := range mergeProps {
+							target.Props[k] = val
+						}
+					} else {
+						// Fallback per-key so one incompatible field does not block valid defaults.
+						mKeys := make([]string, 0, len(mergeProps))
+						for k := range mergeProps {
+							mKeys = append(mKeys, k)
+						}
+						sort.Strings(mKeys)
+						for _, k := range mKeys {
+							one := astercmd.ExecuteBatch(workingSrc, astercmd.BatchRequest{
+								Mode: astercmd.ModeEdit,
+								Operations: []astercmd.Operation{{
+									CommandID: "block.update",
+									Args: map[string]any{
+										"module_id": nodeID,
+										"props":     map[string]any{k: mergeProps[k]},
+									},
+								}},
+							})
+							if one.OK {
+								workingSrc = one.NextSource
+								if target.Props == nil {
+									target.Props = map[string]any{}
+								}
+								target.Props[k] = mergeProps[k]
+							}
+						}
+					}
+					workingSrc = restoreModuleDirectives(workingSrc, nodeID, savedDirs, "custom_def")
+				}
+			}
+
+			nextSrc, err := asterdoc.SetModuleDirectiveInSource(workingSrc, nodeID, "custom_def", fmt.Sprintf("%s@%d", curDefID, targetVersion))
 			if err != nil {
 				if a.shell != nil {
 					a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
 				}
 				return
 			}
+			activeDefVer = targetVersion
 			applyLiveSource(nextSrc)
 			if v != nil {
 				v.Doc = ld.Parsed
 				v.Invalidate()
-			}
-			if a.shell != nil {
-				a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: fmt.Sprintf("已升级组件实例到 v%d", targetVersion)})
 			}
 		},
 		OnAskAI: func(selectionPrompt string) {
@@ -376,41 +585,90 @@ func resolveRegistryInsertPlan(defID string) (registryInsertPlan, bool) {
 			"custom_def": fmt.Sprintf("%s@%d", def.ID, max(1, def.Version)),
 		}
 		base := strings.TrimSpace(def.BaseL3Ref)
+		var (
+			cmdID    string
+			hostKind string
+			args     map[string]any
+		)
 		switch base {
 		case "plate":
-			return registryInsertPlan{
-				Op:         astercmd.Operation{CommandID: "plate.create", Args: map[string]any{"title": title}},
-				Directives: dirs,
-			}, true
+			cmdID = "plate.create"
+			hostKind = "plate"
+			args = map[string]any{"title": title}
+		case "plate_heatmap":
+			cmdID = "plate.create"
+			hostKind = "plate"
+			args = map[string]any{"preset": "heatmap", "title": title}
+		case "slide_rack", "gel_lanes", "cryo_box", "culture_dish", "animal_cage":
+			cmdID = "plate.create"
+			hostKind = "plate"
+			args = map[string]any{"preset": base, "title": title}
 		case "group_table":
-			return registryInsertPlan{
-				Op:         astercmd.Operation{CommandID: "group.create", Args: map[string]any{"title": title}},
-				Directives: dirs,
-			}, true
+			cmdID = "group.create"
+			hostKind = "group_table"
+			args = map[string]any{"title": title}
 		case "seeding", "ratio_dilution", "serial_dilution", "standard_curve",
 			"dose_response", "centrifuge_calc", "molarity_calc", "group_mastermix":
-			return registryInsertPlan{
-				Op:         astercmd.Operation{CommandID: "block.insert", Args: map[string]any{"kind": "calculator", "preset": base, "title": title}},
-				Directives: dirs,
-			}, true
-		case "allocation_matrix", "proportional_timeline", "image_compare", "wb_membrane_cut",
-			"thermocycler", "factorial_matrix", "workflow_dag", "aliquot_transfer", "qc_gate",
-			"schedule_calendar", "group_compare", "randomization_blinding", "reagent_budget",
-			"multilayer_stack", "quantitative_canvas", "conceptual_schematic":
-			return registryInsertPlan{
-				Op:         astercmd.Operation{CommandID: "block.insert", Args: map[string]any{"kind": "data_table", "preset": base, "title": title}},
-				Directives: dirs,
-			}, true
+			cmdID = "block.insert"
+			hostKind = "calculator"
+			args = map[string]any{"kind": "calculator", "preset": base, "title": title}
+		case "proportional_timeline", "thermocycler", "schedule_calendar":
+			cmdID = "block.insert"
+			hostKind = "timer"
+			args = map[string]any{"kind": "timer", "preset": base, "title": title}
+		case "image_compare", "wb_membrane_cut", "quantitative_canvas":
+			cmdID = "block.insert"
+			hostKind = "attachment"
+			args = map[string]any{"kind": "attachment", "preset": base, "title": title}
+		case "workflow_dag":
+			cmdID = "block.insert"
+			hostKind = "subflow"
+			args = map[string]any{"kind": "subflow", "preset": base, "title": title}
+		case "qc_gate":
+			cmdID = "block.insert"
+			hostKind = "checklist"
+			args = map[string]any{"kind": "checklist", "preset": base, "title": title}
+		case "conceptual_schematic":
+			cmdID = "block.insert"
+			hostKind = "figure"
+			args = map[string]any{"kind": "figure", "preset": base, "title": title}
+		case "allocation_matrix", "factorial_matrix", "aliquot_transfer", "group_compare",
+			"randomization_blinding", "reagent_budget", "multilayer_stack":
+			cmdID = "block.insert"
+			hostKind = "data_table"
+			args = map[string]any{"kind": "data_table", "preset": base, "title": title}
 		default:
-			hostKind := "param_table"
+			hostKind = "param_table"
 			if isNativeAsterDocBlockKind(base) {
 				hostKind = base
 			}
-			return registryInsertPlan{
-				Op:         astercmd.Operation{CommandID: "block.insert", Args: map[string]any{"kind": hostKind, "title": title}},
-				Directives: dirs,
-			}, true
+			cmdID = "block.insert"
+			args = map[string]any{"kind": hostKind, "title": title}
 		}
+
+		if validDefaults := filterValidDefaultsForKind(hostKind, def.Defaults); len(validDefaults) > 0 {
+			args["props"] = validDefaults
+			if cmdID == "plate.create" {
+				if fmtVal, hasFmt := validDefaults["format"]; hasFmt {
+					args["format"] = fmtVal
+				}
+				if topo, ok := validDefaults["topology"].(string); ok && strings.TrimSpace(topo) != "" {
+					args["topology"] = strings.TrimSpace(topo)
+				}
+				if tStr, ok := validDefaults["title"].(string); ok && strings.TrimSpace(tStr) != "" {
+					args["title"] = strings.TrimSpace(tStr)
+				}
+			} else if cmdID == "group.create" {
+				if tStr, ok := validDefaults["title"].(string); ok && strings.TrimSpace(tStr) != "" {
+					args["title"] = strings.TrimSpace(tStr)
+				}
+			}
+		}
+
+		return registryInsertPlan{
+			Op:         astercmd.Operation{CommandID: cmdID, Args: args},
+			Directives: dirs,
+		}, true
 	}
 
 	// Non-native L1 / L2 primitive: route cleanly to a valid AsterML v2 host module.
@@ -437,10 +695,165 @@ func applyInsertDirectives(source, targetID string, directives map[string]string
 		return source
 	}
 	out := source
-	for k, val := range directives {
-		if next, err := asterdoc.SetTopLevelModuleDirectiveInSource(out, targetID, k, val); err == nil {
+
+	// For commands such as plate.create/group.create that ignore args["props"], ensure valid
+	// custom component defaults are applied onto the inserted module before attaching directives.
+	if rawCustom, hasCustom := directives["custom_def"]; hasCustom {
+		if cid, ver := parseCustomDefValue(rawCustom); cid != "" {
+			def, _ := vizreg.DefaultRegistry().GetVersion(cid, ver)
+			if def == nil {
+				def, _ = vizreg.DefaultRegistry().Get(cid)
+			}
+			if def != nil && len(def.Defaults) > 0 {
+				if doc, err := asterdoc.Parse(out); err == nil {
+					var inserted *asterdoc.Module
+					flat := asterdoc.FlattenModules(doc)
+					for i := range flat {
+						if flat[i].ID == targetID {
+							inserted = &flat[i]
+							break
+						}
+					}
+					if inserted != nil {
+						validDefaults := filterValidDefaultsForKind(inserted.Kind, def.Defaults)
+						missing := map[string]any{}
+						for k, val := range validDefaults {
+							if cur, exists := inserted.Data[k]; !exists || isEmptyPropVal(cur) {
+								missing[k] = val
+							}
+						}
+						if len(missing) > 0 {
+							res := astercmd.ExecuteBatch(out, astercmd.BatchRequest{
+								Mode: astercmd.ModeEdit,
+								Operations: []astercmd.Operation{{
+									CommandID: "block.update",
+									Args: map[string]any{
+										"module_id": targetID,
+										"props":     missing,
+									},
+								}},
+							})
+							if res.OK {
+								out = res.NextSource
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	keys := make([]string, 0, len(directives))
+	for k := range directives {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if next, err := asterdoc.SetModuleDirectiveInSource(out, targetID, k, directives[k]); err == nil {
 			out = next
 		}
 	}
 	return out
+}
+
+// selectOutlineStep navigates to a step or plain Markdown heading from the Outline drawer,
+// switching smoothly out of Review/Manuscript/Source into Edit mode when unlocked.
+func (a *app) selectOutlineStep(stepID string) {
+	a.designSelected = stepID
+	a.scrollToStepID = stepID
+	if a.shell == nil {
+		return
+	}
+	tab := a.shell.ActiveTab()
+	if tab == nil || tab.Kind != shell.TabFile || tab.FilePath == "" {
+		return
+	}
+	a.setDocSelectedStep(tab.FilePath, stepID)
+	a.setDocActiveSelection(tab.FilePath, stepID)
+	if !a.isDocumentSealed(tab.FilePath) {
+		if tab.Mode == shell.ModeReview || tab.Mode == shell.ModeManuscript || tab.Mode == shell.ModeSource {
+			tab.Mode = shell.ModeEdit
+			a.saveVaultWorkspace()
+		} else if tab.Mode == shell.ModeLab {
+			if activeRun := a.activeRunForDesign(tab.FilePath); activeRun != nil && len(activeRun.Operations) > 0 {
+				tab.Mode = shell.ModeEdit
+				a.saveVaultWorkspace()
+			}
+		}
+	}
+	if strings.HasPrefix(stepID, "heading-") && a.docStore != nil {
+		if ld, err := a.docStore.Open(tab.FilePath); err == nil && ld != nil {
+			outline := asterdoc.CachedParseDocumentOutline(ld.Source, ld.Parsed)
+			targetIdx := -1
+			for i, on := range outline {
+				if on != nil && on.ID == stepID {
+					targetIdx = i
+					break
+				}
+			}
+			if targetIdx >= 0 {
+				target := outline[targetIdx]
+				chapterEnd := len(ld.Source)
+				var childStepID string
+				for j := targetIdx + 1; j < len(outline); j++ {
+					next := outline[j]
+					if next == nil {
+						continue
+					}
+					if !next.IsStep && next.HeadingLevel <= target.HeadingLevel {
+						chapterEnd = next.LineStart
+						break
+					}
+					if next.IsStep && childStepID == "" {
+						childStepID = next.ID
+					}
+				}
+				scrolled := false
+				if childStepID != "" {
+					a.scrollToStepID = childStepID
+					scrolled = true
+				}
+				var activeView *asterdoc.View
+				if a.liveViews != nil {
+					viewKey := a.shell.ActivePaneID + "|" + tab.ID + "|" + tab.FilePath
+					activeView = a.liveViews[viewKey]
+					if activeView == nil {
+						suffix := "|" + tab.ID + "|" + tab.FilePath
+						for k, v := range a.liveViews {
+							if strings.HasSuffix(k, suffix) {
+								activeView = v
+								break
+							}
+						}
+					}
+				}
+				if !scrolled && ld.Parsed != nil && activeView != nil {
+					for i := range ld.Parsed.Modules {
+						m := &ld.Parsed.Modules[i]
+						if m.Kind == "workflow" {
+							continue
+						}
+						if m.Start >= target.LineStart && m.Start < chapterEnd {
+							activeView.ScrollToModuleID = m.ID
+							a.scrollToStepID = ""
+							scrolled = true
+							break
+						}
+					}
+				}
+				if !scrolled && activeView != nil {
+					a.scrollToStepID = ""
+					activeView.RequestFocusTailProse()
+				}
+				for i := range a.shell.OutlineSteps {
+					a.shell.OutlineSteps[i].Active = a.shell.OutlineSteps[i].ID == stepID
+				}
+				a.shell.PushToast(kit.Toast{
+					Tone:    kit.ToastInfo,
+					Message: fmt.Sprintf("已定位章节：%s（第 %d 行）", target.Title, target.Line),
+				})
+			}
+		}
+	}
+	a.invalidateUI()
 }

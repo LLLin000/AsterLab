@@ -72,7 +72,7 @@ func TestEcosystemOnboardingFeedbackAndCrashBanner(t *testing.T) {
 		sh.RenderSplitView()
 	}, 1440, 900)
 	tt.Frame()
-	if !tt.HasText("欢迎使用 AsterLab") || !tt.HasText("体验「CCK-8 细胞活力」完整示范实验") {
+	if !tt.HasText("欢迎使用 AsterLab") || !tt.HasText("体验 CCK-8 示范实验") {
 		t.Fatalf("expected onboarding dialog content, got: %q", tt.Texts())
 	}
 
@@ -96,7 +96,7 @@ func TestEcosystemOnboardingFeedbackAndCrashBanner(t *testing.T) {
 	sh.FeedbackOpen = true
 	sh.Invalidate()
 	tt.Frame()
-	if !tt.HasText("反馈与诊断中心") || !tt.HasText("导出脱敏诊断包 (.zip)") {
+	if !tt.HasText("反馈与诊断中心") || !tt.HasText("导出诊断包 (.zip)") {
 		t.Fatalf("expected feedback & diagnostics modal controls, got: %q", tt.Texts())
 	}
 	sh.FeedbackOpen = false

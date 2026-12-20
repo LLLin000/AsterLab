@@ -342,11 +342,16 @@ func (v *View) renderRelationEditorPopover(tok theme.Tokens, key string, anchor 
 					cur := objSig.Get()
 					return firstNonEmpty(objLabels[cur], cur, "选择孔板 / 步骤 / 组别")
 				}).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Text))
+				renderSelectChevron(tok, sel)
 			})
 			sel.Popup(func(p ui.Element) {
+				StyleSelectPopupPanel(tok, p)
+				curVal := objSig.Peek()
 				for _, oid := range objOptions {
 					oid := oid
-					sel.Item(oid).Children(func() {
+					item := sel.Item(oid)
+					StyleSelectOptionItem(tok, item, curVal == oid)
+					item.Children(func() {
 						ui.Text(objLabels[oid]).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Text))
 					})
 				}
@@ -374,15 +379,20 @@ func (v *View) renderRelationEditorPopover(tok theme.Tokens, key string, anchor 
 					ui.Text(func() string {
 						return firstNonEmpty(relationRoleLabel(roleSig.Get()), "选择角色")
 					}).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Text))
+					renderSelectChevron(tok, roleSel)
 				})
 				roleSel.Popup(func(p ui.Element) {
+					StyleSelectPopupPanel(tok, p)
+					curRole := roleSig.Peek()
 					for _, opt := range []struct{ key, lbl string }{
 						{"obs", "观察图"},
 						{"raw", "原始数据"},
 						{"ref", "参考图"},
 					} {
 						opt := opt
-						roleSel.Item(opt.key).Children(func() {
+						item := roleSel.Item(opt.key)
+						StyleSelectOptionItem(tok, item, curRole == opt.key)
+						item.Children(func() {
 							ui.Text(opt.lbl).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Text))
 						})
 					}
@@ -466,7 +476,15 @@ func (v *View) renderPlateWellRelationsStrip(tok theme.Tokens, p *Plate, selecte
 			}
 		}
 	}
-	if len(matched) == 0 && !allowAttach {
+	if len(matched) == 0 {
+		if !allowAttach || v.OnAttachPhotoToWell == nil {
+			return
+		}
+		ui.Row().Key("pl-well-rels-attach:"+p.ID).Style(s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center)).Children(func() {
+			iconButton(lucide.Camera(), "关联孔位照片", components.ButtonGhost).OnClick(func() {
+				v.OnAttachPhotoToWell(p.ID, append([]string(nil), selected...))
+			})
+		})
 		return
 	}
 	sort.Slice(matched, func(i, j int) bool {

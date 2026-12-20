@@ -709,7 +709,7 @@ func (v *View) renderPlateFloatingBar(
 				})
 				ui.Text(summarizeWellRange(selected)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 			} else {
-				components.Badge("框选孔位后标注")
+				inlineBadge("框选孔位后标注")
 			}
 
 			if canEdit {
@@ -975,7 +975,7 @@ func (v *View) renderUnifiedPlateFloatingBar(
 		setSelected(nil)
 	}
 
-	nudgeAnim := theme.NewNudge()
+	nudgeAnim := v.ensurePlateNudge(plate.ID)
 
 	applySerial := func() {
 		if len(selected) == 0 {
@@ -1048,7 +1048,7 @@ func (v *View) renderUnifiedPlateFloatingBar(
 
 	clearGuardOpen := v.ensureWidgetBool("pl_clr_guard:" + plate.ID)
 	clearGuardSig := boolSignalFromPtr(v, "pl_clr_guard:"+plate.ID, clearGuardOpen)
-	clearSlideSt := &kit.SlideConfirmState{}
+	clearSlideSt := v.ensurePlateClearSlide(plate.ID)
 
 	boxAttrs := []style.Attr{
 		style.Width(style.Fill),
@@ -1058,21 +1058,27 @@ func (v *View) renderUnifiedPlateFloatingBar(
 		theme.NudgePose(nudgeAnim),
 	}
 	if !inOverlay {
-		boxAttrs = append(boxAttrs, style.Background(tok.Elevated))
+		boxAttrs = append(boxAttrs,
+			style.Radius(tok.InnerPanelRadius(tok.Spacing8)),
+			style.Background(tok.Elevated),
+			style.BorderWidth(0),
+		)
 	}
 	box := ui.Column().Key("pl-float-bar:" + plate.ID).Style(boxAttrs...)
-	kit.ApplyElevation(box, tok, kit.ElevationFloating)
+	if inOverlay {
+		kit.ApplyElevation(box, tok, kit.ElevationFloating)
+	}
 	draftSig := stringSignalFromPtr(v, "pl-draft:"+plate.ID, draft)
 	startSig := stringSignalFromPtr(v, "pl-s:"+plate.ID, startDraft)
 	unitSig := stringSignalFromPtr(v, "pl-u:"+plate.ID, unitDraft)
 	box.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			// UI-03: Uniform-height controls on the first row + scientist-friendly fill mode names
-			ui.Row().Style(style.Height(float32(tok.Spacing24)), style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.32)), style.Align(style.Center)).Children(func() {
+			// UI-03: Calm borderless tonal selection count pill + recessed borderless fill mode track
+			ui.Row().Style(style.Height(float32(tok.Spacing24)), style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(0), style.Align(style.Center)).Children(func() {
 				ui.Textf("已选 %d 孔 · 图层「%s」", len(selected), activeLayer).
-					Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.FontFeatures("tnum"), style.TextColor(tok.Accent), style.SingleLine(true)).ContentTransition(ui.ContentTransition{Numeric: true})
+					Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.FontFeatures("tnum"), style.TextColor(tok.Accent), style.SingleLine(true)).ContentTransition(ui.ContentTransition{Numeric: true})
 			})
-			fmTrack := ui.Row().Style(style.Height(float32(tok.Spacing24)), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5))
+			fmTrack := ui.Row().Style(style.Height(float32(tok.Spacing24)), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.RecessedWell), style.BorderWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5))
 			theme.ApplyRecessedWell(fmTrack, tok)
 			fmTrack.Children(func() {
 				segRad := tok.InnerControlRadius(tok.Spacing4 / 2)
@@ -1085,16 +1091,16 @@ func (v *View) renderUnifiedPlateFloatingBar(
 							style.Padding(0, float32(tok.Spacing8)),
 							style.Radius(segRad),
 							style.Align(style.Center),
-							style.When(act, style.Background(tok.AccentSoftBg)),
-							style.When(!act, style.Hover(style.Background(tok.Text.Alpha(0.04)))),
+							style.When(act, style.Background(tok.Surface)),
+							style.When(!act, style.Hover(style.Background(tok.GhostHover))),
 						).Label("填充模式：" + lbl)
 					fg := tok.TextMuted
 					if act {
-						fg = tok.Accent
+						fg = tok.Text
 					}
 					theme.ApplyTactilePress(seg)
 					seg.Children(func() {
-						ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fg), style.SingleLine(true))
+						ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(fg), style.SingleLine(true))
 					})
 					seg.OnClick(func() {
 						v.plateFillMode[plate.ID] = idx
@@ -1197,9 +1203,9 @@ func (v *View) renderUnifiedPlateFloatingBar(
 						fac string
 					}{{"÷2", "/", "2"}, {"÷5", "/", "5"}, {"÷10", "/", "10"}, {"×2", "*", "2"}} {
 						preset := preset
-						stBtn := components.ButtonOutline
+						stBtn := components.ButtonGhost
 						if *opDraft == preset.op && *factorDraft == preset.fac {
-							stBtn = components.ButtonPrimary
+							stBtn = components.ButtonSecondary
 						}
 						components.Button(preset.lbl, stBtn).OnClick(func() {
 							*opDraft = preset.op
@@ -1273,10 +1279,11 @@ func (v *View) renderUnifiedPlateFloatingBar(
 						lbl := firstNonEmpty(lblMap[gid], gid)
 						chipAttrs := []style.Attr{
 							style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-							style.Radius(float32(tok.ControlRadius)),
+							style.Radius(float32(tok.PillRadius)),
 							style.Background(tok.Surface),
-							style.BorderWidth(1),
-							style.BorderColor(tok.Border),
+							style.BorderWidth(0),
+							style.Hover(style.Background(tok.SelectedRow)),
+							ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 						}
 						if mobileLayout {
 							chipAttrs = append(chipAttrs, style.MinHeight(float32(tok.Spacing48)), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)))
@@ -1299,17 +1306,17 @@ func (v *View) renderUnifiedPlateFloatingBar(
 					}
 				}
 				// Compact scientific well role pills directly on selection bar (L1 progressive disclosure)
-				components.Button("空白(PBS)", components.ButtonGhost).OnClick(func() {
+				components.Button("空白(PBS)", components.ButtonGhost).Style(style.NoShrink(true), style.SingleLine(true)).OnClick(func() {
 					_ = v.applyUnifiedPlateInput(plate, ownerStepID, selected, "空白")
 					setSelected(nil)
 					v.invalidate()
 				})
-				components.Button("锁定/解锁", components.ButtonGhost).OnClick(func() {
+				components.Button("锁定/解锁", components.ButtonGhost).Style(style.NoShrink(true), style.SingleLine(true)).OnClick(func() {
 					v.togglePlatePinnedWells(plate, selected)
 					setSelected(nil)
 					v.invalidate()
 				})
-				components.Button("异常孔", components.ButtonGhost).OnClick(func() {
+				components.Button("异常孔", components.ButtonGhost).Style(style.NoShrink(true), style.SingleLine(true)).OnClick(func() {
 					v.togglePlateExcludedWells(plate, selected)
 					setSelected(nil)
 					v.invalidate()
@@ -1338,7 +1345,7 @@ func renderRecessedDirectionTabs(tok theme.Tokens, keyPrefix string, dirDraft *s
 	ui.Watch(dirSig.Get, func(cur, _ string) {
 		*dirDraft = cur
 	})
-	track := ui.Row().Key("pl-dir-track:"+keyPrefix).Style(style.Height(float32(tok.Spacing24)), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5))
+	track := ui.Row().Key("pl-dir-track:"+keyPrefix).Style(style.Height(float32(tok.Spacing24)), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.RecessedWell), style.BorderWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5))
 	theme.ApplyRecessedWell(track, tok)
 	segRad := tok.InnerControlRadius(tok.Spacing4 / 2)
 	track.Children(func() {
@@ -1356,17 +1363,17 @@ func renderRecessedDirectionTabs(tok theme.Tokens, keyPrefix string, dirDraft *s
 					style.Padding(0, float32(tok.Spacing8)),
 					style.Radius(segRad),
 					style.Align(style.Center),
-					style.When(isAct, style.Background(tok.AccentSoftBg)),
-					style.When(func() bool { return !isAct() }, style.Hover(style.Background(tok.Text.Alpha(0.04)))),
+					style.When(isAct, style.Background(tok.Surface)),
+					style.When(func() bool { return !isAct() }, style.Hover(style.Background(tok.GhostHover))),
 				).Label(opt.lbl)
 			theme.ApplyTactilePress(seg)
 			seg.Children(func() {
 				ui.Text(opt.lbl).Style(
 					style.FontSize(float32(tok.TextMeta)),
-					style.FontWeight(style.Bold),
+					style.FontWeight(style.Medium),
 					style.TextColor(func() style.Color {
 						if isAct() {
-							return tok.Accent
+							return tok.Text
 						}
 						return tok.TextMuted
 					}),

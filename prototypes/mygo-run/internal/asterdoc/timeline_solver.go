@@ -327,14 +327,22 @@ func (v *View) renderRelativeTimelinePanel(tok theme.Tokens, stepTree *StepTree,
 			}
 			sel.Trigger.Children(func() {
 				ui.Text(anchorLabel).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Text), s.SingleLine(true), s.Ellipsis("…"))
+				renderSelectChevron(tok, sel)
 			})
 			sel.Popup(func(panel ui.Element) {
-				sel.Item("-1").Children(func() {
+				StyleSelectPopupPanel(tok, panel)
+				curPin := pinSig.Peek()
+				d0Item := sel.Item("-1")
+				StyleSelectOptionItem(tok, d0Item, curPin == "-1")
+				d0Item.Children(func() {
 					ui.Text("开始时间 (D0)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Text))
 				})
 				for i, n := range nodes {
 					i, n := i, n
-					sel.Item(fmt.Sprintf("%d", i)).Children(func() {
+					val := fmt.Sprintf("%d", i)
+					item := sel.Item(val)
+					StyleSelectOptionItem(tok, item, curPin == val)
+					item.Children(func() {
 						ui.Text(n.Title+" 结束").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.Text))
 					})
 				}

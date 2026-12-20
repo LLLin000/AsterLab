@@ -209,7 +209,7 @@ func TestIPhoneMobileSheetsWidthAndLabels402x874(t *testing.T) {
 	sh.Invalidate()
 	settleIPhoneFrames(tt, 120)
 	maybeSaveIPhoneSnapshot(t, tt, "mobile_402x874_vault_launcher.png")
-	for _, lbl := range []string{"选择你的实验库目录", "新建本地实验库", "创建并打开"} {
+	for _, lbl := range []string{"选择实验库", "新建实验库", "创建并打开"} {
 		r, ok := tt.Find(lbl)
 		if !ok {
 			t.Fatalf("Vault Launcher mobile page missing %q, texts=%v", lbl, tt.Texts())

@@ -586,8 +586,8 @@ rows:
 			t.Fatalf("failed to open Formula Library menu: %v", err)
 		}
 		st.Frame()
-		if !st.HasText("2070") || !st.HasText("倍比梯度稀释（离心管 / 96 孔板）") {
-			t.Fatalf("expected 2070 uL and Formula Library menu items visible, got texts=%v", st.Texts())
+		if (!st.HasText("2070") && !st.HasText("2.07×10")) || !st.HasText("倍比梯度稀释（离心管 / 96 孔板）") {
+			t.Fatalf("expected 2070 uL / 2.07×10³ μL and Formula Library menu items visible, got texts=%v", st.Texts())
 		}
 	})
 

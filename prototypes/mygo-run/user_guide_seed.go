@@ -136,15 +136,32 @@ func (a *app) openOrSeedUserGuideDoc() {
 		"schema: 1\n" +
 		"title: VEGF 工作液梯度稀释计算 (C₁V₁ = C₂V₂)\n" +
 		"mode: dilution\n" +
-		"stock:\n" +
-		"  value: 100\n" +
-		"  unit: ug/mL\n" +
-		"target:\n" +
-		"  value: 50\n" +
-		"  unit: ng/mL\n" +
-		"final_volume:\n" +
-		"  value: 5\n" +
-		"  unit: mL\n" +
+		"rows:\n" +
+		"  - key: C_1\n" +
+		"    label: VEGF 母液浓度\n" +
+		"    kind: input\n" +
+		"    value: 100\n" +
+		"    unit: ug/mL\n" +
+		"  - key: C_2\n" +
+		"    label: 目标工作浓度\n" +
+		"    kind: input\n" +
+		"    value: 0.05\n" +
+		"    unit: ug/mL\n" +
+		"  - key: V_2\n" +
+		"    label: 配制终体积\n" +
+		"    kind: input\n" +
+		"    value: 5000\n" +
+		"    unit: uL\n" +
+		"  - key: V_1\n" +
+		"    label: 取 VEGF 母液体积\n" +
+		"    kind: formula\n" +
+		"    formula: '\\frac{C_{2} \\times V_{2}}{C_{1}}'\n" +
+		"    unit: uL\n" +
+		"  - key: V_dil\n" +
+		"    label: 补加稀释液体积\n" +
+		"    kind: formula\n" +
+		"    formula: 'V_{2} - \\frac{C_{2} \\times V_{2}}{C_{1}}'\n" +
+		"    unit: uL\n" +
 		"```\n\n" +
 		"```asterlab\n" +
 		"kind: calculator\n" +

@@ -28,7 +28,7 @@ const (
 // BundleFileEntry describes one file inside an `.asterbundle` archive.
 type BundleFileEntry struct {
 	Path      string `json:"path"`
-	Kind      string `json:"kind"` // experiment | asset | plan_snapshot | extra
+	Kind      string `json:"kind"` // experiment | asset | plan_snapshot | run | extra
 	SHA256    string `json:"sha256"`
 	SizeBytes int64  `json:"sizeBytes"`
 }
@@ -62,6 +62,7 @@ type AsterBundleImportResult struct {
 	ImportedFiles     []string            `json:"importedFiles"`
 	AssetFiles        []string            `json:"assetFiles"`
 	SnapshotFiles     []string            `json:"snapshotFiles"`
+	RunFiles          []string            `json:"runFiles,omitempty"`
 }
 
 var (
@@ -149,6 +150,55 @@ func ExportAsterBundle(vaultRoot, expRelPath string, opts ...AsterBundleOptions)
 		}
 	}
 
+	// Also include matching `.asterlab/runs/*.json` execution records belonging to this experiment.
+	expDocID := extractBundleFrontmatterID(expText)
+	runsDir := filepath.Join(rootAbs, ".asterlab", "runs")
+	if entries, rErr := os.ReadDir(runsDir); rErr == nil {
+		for _, de := range entries {
+			if de.IsDir() || !strings.HasSuffix(strings.ToLower(de.Name()), ".json") || strings.Contains(strings.ToLower(de.Name()), ".sync-conflict-") {
+				continue
+			}
+			runRel := ".asterlab/runs/" + de.Name()
+			runAbs, jErr := safeJoinUnder(rootAbs, runRel)
+			if jErr != nil {
+				continue
+			}
+			rawRun, rfErr := os.ReadFile(runAbs)
+			if rfErr != nil {
+				continue
+			}
+			var meta struct {
+				DesignRelPath string `json:"designRelPath"`
+				DesignDocID   string `json:"designDocId"`
+			}
+			if jErr := json.Unmarshal(rawRun, &meta); jErr != nil {
+				continue
+			}
+			matched := false
+			metaDocID := strings.TrimSpace(meta.DesignDocID)
+			if expDocID != "" && metaDocID != "" {
+				matched = expDocID == metaDocID
+			} else if strings.TrimSpace(meta.DesignRelPath) != "" {
+				if normRunDesign, nErr := sanitizeBundleRelPath(meta.DesignRelPath); nErr == nil {
+					matched = normRunDesign == normExpRel
+				}
+			}
+			if !matched {
+				continue
+			}
+			if err := addVaultFile(runRel, "run", false); err != nil {
+				return nil, err
+			}
+			for _, m := range reBundleAssetRef.FindAllStringSubmatch(string(rawRun), -1) {
+				if len(m) >= 2 {
+					if err := addVaultFile(m[1], "asset", false); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
+	}
+
 	// Also include any `.asterlab/plan-snapshots/` matching frontmatter plan_snapshot key or sha256 if present.
 	snapDir := filepath.Join(rootAbs, ".asterlab", "plan-snapshots")
 	if opt.IncludeAllAssets {
@@ -175,6 +225,8 @@ func ExportAsterBundle(vaultRoot, expRelPath string, opts ...AsterBundleOptions)
 			kind = "asset"
 		case strings.HasPrefix(norm, ".asterlab/plan-snapshots/"):
 			kind = "plan_snapshot"
+		case strings.HasPrefix(norm, ".asterlab/runs/"):
+			kind = "run"
 		}
 		if err := addVaultFile(norm, kind, true); err != nil {
 			return nil, err
@@ -335,8 +387,8 @@ func ImportAsterBundle(bundleZip []byte, destVaultRoot string, opts ...AsterBund
 	if !opt.OverwriteExisting {
 		for _, entry := range manifest.Files {
 			norm, _ := sanitizeBundleRelPath(entry.Path)
-			if entry.Kind == "asset" || entry.Kind == "plan_snapshot" {
-				// Content-addressed / immutable assets & snapshots can safely deduplicate if identical.
+			if entry.Kind == "asset" || entry.Kind == "plan_snapshot" || entry.Kind == "run" {
+				// Content-addressed / immutable assets, snapshots, and isolated runs can safely deduplicate.
 				continue
 			}
 			dstAbs, err := safeJoinUnder(rootAbs, norm)
@@ -367,6 +419,8 @@ func ImportAsterBundle(bundleZip []byte, destVaultRoot string, opts ...AsterBund
 			res.AssetFiles = append(res.AssetFiles, norm)
 		case "plan_snapshot":
 			res.SnapshotFiles = append(res.SnapshotFiles, norm)
+		case "run":
+			res.RunFiles = append(res.RunFiles, norm)
 		}
 	}
 
@@ -663,4 +717,25 @@ func writeFileAtomicSimple(dstPath string, data []byte) error {
 	}
 	cleanup = false
 	return nil
+}
+
+func extractBundleFrontmatterID(src string) string {
+	norm := strings.ReplaceAll(strings.TrimPrefix(src, "\xef\xbb\xbf"), "\r\n", "\n")
+	if !strings.HasPrefix(norm, "---\n") {
+		return ""
+	}
+	rest := norm[4:]
+	end := strings.Index(rest, "\n---")
+	if end < 0 {
+		return ""
+	}
+	for _, line := range strings.Split(rest[:end], "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "id:") {
+			val := strings.TrimSpace(strings.TrimPrefix(trimmed, "id:"))
+			val = strings.Trim(val, `"'`)
+			return strings.TrimSpace(val)
+		}
+	}
+	return ""
 }
