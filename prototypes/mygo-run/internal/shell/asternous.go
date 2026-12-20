@@ -4,11 +4,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
+	"weak"
 
 	"asterlab-mygo-prototype/internal/nlengine"
 	"asterlab-mygo-prototype/internal/nousadapter"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
+	"asterlab-mygo-prototype/internal/vault"
 
 	asternous "github.com/LLLin000/AsterNous"
 	nousui "github.com/LLLin000/AsterNous/ui"
@@ -17,6 +20,76 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// weakShellMap attaches optional extension hooks/state to *Shell instances
+// without altering Shell struct layout or retaining dead shells in tests.
+type weakShellMap[T any] struct {
+	mu sync.RWMutex
+	m  map[weak.Pointer[Shell]]T
+}
+
+func (w *weakShellMap[T]) get(s *Shell) (T, bool) {
+	var zero T
+	if s == nil {
+		return zero, false
+	}
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	if w.m == nil {
+		return zero, false
+	}
+	v, ok := w.m[weak.Make(s)]
+	return v, ok
+}
+
+func (w *weakShellMap[T]) set(s *Shell, val T) {
+	if s == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.m == nil {
+		w.m = make(map[weak.Pointer[Shell]]T)
+	}
+	for k := range w.m {
+		if k.Value() == nil {
+			delete(w.m, k)
+		}
+	}
+	w.m[weak.Make(s)] = val
+}
+
+var (
+	nousLiveDocProviders weakShellMap[func() *vault.LiveDocument]
+	nousPendingSelection weakShellMap[string]
+)
+
+// SetNousLiveDocProvider wires the active document's *vault.LiveDocument accessor
+// so AsterNous commits participate directly in the human 100-step undo/redo ring.
+func (s *Shell) SetNousLiveDocProvider(fn func() *vault.LiveDocument) {
+	nousLiveDocProviders.set(s, fn)
+}
+
+func (s *Shell) nousLiveDocProvider() func() *vault.LiveDocument {
+	fn, _ := nousLiveDocProviders.get(s)
+	return fn
+}
+
+// BindNousSelection pre-binds a focused component/block description for the next
+// AsterNous turn (e.g. triggered from the Inspector's "让 AI 修改" action) and
+// optionally opens the docked AsterNous drawer tab.
+func (s *Shell) BindNousSelection(selection string, openDrawer bool) {
+	if s == nil {
+		return
+	}
+	nousPendingSelection.set(s, selection)
+	if openDrawer {
+		s.RightOpen = true
+		s.RightTab = 3
+		s.ensureNousOpen().Set(false)
+		s.Invalidate()
+	}
+}
 
 // nousDocProvider builds the live accessor over the active document. All
 // closures re-read shell state per call, so the cached controller/host stay
@@ -60,6 +133,16 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 			return tab != nil && tab.Mode == ModeLab
 		},
 		VaultRoot: func() string { return s.VaultPathInput },
+		LiveDoc: func() *vault.LiveDocument {
+			if s == nil || s.ActiveTab() == nil {
+				return nil
+			}
+			fn := s.nousLiveDocProvider()
+			if fn == nil {
+				return nil
+			}
+			return fn()
+		},
 		OnCommitted: func(newSource string) {
 			if s.OnNousCommitted != nil {
 				s.OnNousCommitted(newSource)
@@ -68,6 +151,9 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 		},
 		OnInsertAsterML: s.OnNousInsertAsterML,
 		ActiveSelection: func() string {
+			if pending, ok := nousPendingSelection.get(s); ok && pending != "" {
+				return pending
+			}
 			if s.NousActiveSelection != nil {
 				return s.NousActiveSelection()
 			}

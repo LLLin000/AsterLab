@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/craft"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -21,6 +22,8 @@ import (
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
+	"github.com/LLLin000/AsterCore/asterviz/ir"
+	vizreg "github.com/LLLin000/AsterCore/asterviz/registry"
 	"github.com/LLLin000/AsterCore/vizui"
 )
 
@@ -75,7 +78,9 @@ type View struct {
 	OnPickFigureFile     func(stepID, blockID string)
 	StepID               string
 	BaseDir              string
-	ComponentBrowserOpen bool
+	ComponentBrowserOpen   bool
+	ShowAdvancedPrimitives bool
+	OnInspectModule        func(moduleID, kind string)
 	currentModuleID      string
 	currentModuleKind    string
 	currentModuleSchema  int
@@ -665,6 +670,16 @@ func (v *View) renderUnifiedLiveDocument() {
 						theme.ApplyTactilePress(gripBtn)
 						components.Tooltip(gripBtn, "点击打开块操作菜单")
 						gripBtn.PopoverMenuButton(func(menu *ui.Menu) {
+							if v.OnInspectModule != nil {
+								inspKind := ""
+								if mod := findModuleByID(v.Doc, moduleID); mod != nil {
+									inspKind = mod.Kind
+								}
+								menu.Item("检视组件（参数 / 布局 / 结构）").OnClick(func() {
+									v.OnInspectModule(moduleID, inspKind)
+								})
+								menu.Separator()
+							}
 							menu.Item("上移模块").OnClick(func() {
 								if v.OnChange != nil {
 									if next, err := MoveTopLevelModuleInSource(v.Doc.Source, moduleID, -1); err == nil {
@@ -1433,7 +1448,7 @@ func (v *View) renderUnifiedLiveDocument() {
 				)
 			}
 
-			// Visual Component Browser (SC-34): real graphic thumbnails + live insertion (zero step@1)
+			// Visual Component Browser (SC-34): unified L3 + Custom default, optional L2/L1 advanced toggle
 			if editableDesign && v.OnExecuteSlash != nil {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					lbl := "组件图库浏览"
@@ -1444,13 +1459,24 @@ func (v *View) renderUnifiedLiveDocument() {
 						v.ComponentBrowserOpen = !v.ComponentBrowserOpen
 						v.invalidate()
 					})
+					if v.ComponentBrowserOpen {
+						advLbl := "显示高级原语 (L2/L1)"
+						advTone := components.ButtonGhost
+						if v.ShowAdvancedPrimitives {
+							advTone = components.ButtonSecondary
+						}
+						components.Button(advLbl, advTone).OnClick(func() {
+							v.ShowAdvancedPrimitives = !v.ShowAdvancedPrimitives
+							v.invalidate()
+						})
+					}
 				})
 				if v.ComponentBrowserOpen {
 					insertAt := v.componentBrowserInsertOffset
 					if insertAt <= 0 || insertAt > len(src) {
 						insertAt = len(src)
 					}
-					cb := vizui.NewAllComponentBrowserState(func(kind string) {
+					insertKind := func(kind string) {
 						switch kind {
 						case "plate":
 							v.OnExecuteSlash(SlashCommandItem{CommandID: "plate.create", Kind: "plate"}, "", insertAt)
@@ -1520,12 +1546,66 @@ func (v *View) renderUnifiedLiveDocument() {
 								nextSrc := insertMarkdownSnippetAt(src, insertAt, "- [ ] 待核对实验步骤")
 								v.OnChange(nextSrc)
 							}
+						default:
+							v.OnExecuteSlash(SlashCommandItem{CommandID: "block.insert", Kind: kind}, "", insertAt)
 						}
 						v.componentBrowserInsertOffset = 0
 						v.ComponentBrowserOpen = false
 						v.invalidate()
-					})
+					}
+					cb := vizui.NewAllComponentBrowserState(insertKind)
 					vizui.RenderComponentBrowser(tok.Tokens, cb, v.MobileCompact)
+
+					// Surface registry-driven Custom/Generated items by default, plus L2/L1 when toggle is enabled.
+					pickerItems := vizreg.DefaultRegistry().PickerItems(v.ShowAdvancedPrimitives)
+					var customItems, advItems []*ir.ComponentDef
+					for _, d := range pickerItems {
+						if d.Origin == ir.OriginCustom || d.Origin == ir.OriginGenerated {
+							customItems = append(customItems, d)
+						} else if v.ShowAdvancedPrimitives && (d.Tier == ir.TierL2 || d.Tier == ir.TierL1) {
+							advItems = append(advItems, d)
+						}
+					}
+					renderPickerGroup := func(header string, defs []*ir.ComponentDef) {
+						if len(defs) == 0 {
+							return
+						}
+						ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing8), 0, 0, 0)).Children(func() {
+							ui.Text(header).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted))
+							ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
+								for _, d := range defs {
+									d := d
+									originLbl := ""
+									icon := lucide.Box()
+									if d.Origin == ir.OriginCustom {
+										originLbl = "custom"
+										icon = lucide.Bookmark()
+									} else if d.Origin == ir.OriginGenerated {
+										originLbl = "AI 生成"
+										icon = lucide.Sparkles()
+									} else if d.Tier == ir.TierL2 {
+										icon = lucide.SlidersHorizontal()
+									}
+									tile := craft.ComponentPickerTile(
+										tok.Tokens,
+										"reg-picker:"+d.ID,
+										d.Title,
+										d.Subtitle,
+										string(d.Tier),
+										originLbl,
+										icon,
+										false,
+										func() { insertKind(d.ID) },
+									)
+									tile.Label("插入 " + d.Title)
+								}
+							})
+						})
+					}
+					renderPickerGroup("我的自定义与 AI 生成组件", customItems)
+					if v.ShowAdvancedPrimitives {
+						renderPickerGroup("高级原语 (L2 科学原语 / L1 基础 UI)", advItems)
+					}
 				}
 			}
 

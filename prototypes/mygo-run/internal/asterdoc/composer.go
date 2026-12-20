@@ -6,6 +6,8 @@ import (
 	"time"
 
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
+	"github.com/LLLin000/AsterCore/asterviz/ir"
+	"github.com/LLLin000/AsterCore/asterviz/registry"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	s "github.com/egoist/mygo/style"
@@ -16,9 +18,120 @@ import (
 )
 
 type paletteEntry struct {
-	Kind  string
-	Label string
-	Icon  *ui.SVG
+	Kind   string
+	Label  string
+	Icon   *ui.SVG
+	Origin ir.Origin
+	Tier   ir.Tier
+}
+
+func paletteIconForKind(kind string) *ui.SVG {
+	switch kind {
+	case "group_table", "data_table":
+		return lucide.Table2()
+	case "plate":
+		return lucide.Grid2x2()
+	case "calculator":
+		return lucide.Calculator()
+	case "timer":
+		return lucide.Timer()
+	case "param_table":
+		return lucide.SlidersHorizontal()
+	case "figure":
+		return lucide.Image()
+	case "checklist":
+		return lucide.ListChecks()
+	case "subflow":
+		return lucide.Workflow()
+	default:
+		return lucide.Box()
+	}
+}
+
+// localizedStepBlockLabel maps canonical registry kinds to the short Chinese
+// labels expected in StepBlockComposer and its tests, falling back to def.Title.
+func localizedStepBlockLabel(kind, fallback string) string {
+	switch kind {
+	case "group_table":
+		return "分组表"
+	case "plate":
+		return "孔板 / 平皿"
+	case "calculator":
+		return "配液计算器"
+	case "data_table":
+		return "数据记录表"
+	case "timer":
+		return "计时器"
+	case "param_table":
+		return "关键参数"
+	case "figure":
+		return "示意图 / 采图"
+	default:
+		if fallback != "" {
+			return fallback
+		}
+		return kind
+	}
+}
+
+var coreStepComposableOrder = []string{
+	"group_table",
+	"plate",
+	"calculator",
+	"data_table",
+	"timer",
+	"param_table",
+	"figure",
+}
+
+// registryPaletteEntries sources the StepBlockComposer insert menu directly from
+// registry.DefaultRegistry(), keeping core step modules plus any Custom/Generated
+// components in sync without hardcoded duplicate lists.
+func registryPaletteEntries(includeAdvanced bool) []paletteEntry {
+	reg := registry.DefaultRegistry()
+	seen := make(map[string]bool, len(coreStepComposableOrder))
+	out := make([]paletteEntry, 0, len(coreStepComposableOrder))
+	for _, kind := range coreStepComposableOrder {
+		if def, ok := reg.Get(kind); ok {
+			seen[def.ID] = true
+			out = append(out, paletteEntry{
+				Kind:   def.ID,
+				Label:  localizedStepBlockLabel(def.ID, def.Title),
+				Icon:   paletteIconForKind(def.ID),
+				Origin: def.Origin,
+				Tier:   def.Tier,
+			})
+		}
+	}
+	for _, d := range reg.PickerItems(includeAdvanced) {
+		if seen[d.ID] {
+			continue
+		}
+		if d.Origin == ir.OriginCustom || d.Origin == ir.OriginGenerated {
+			seen[d.ID] = true
+			icon := lucide.Bookmark()
+			if d.Origin == ir.OriginGenerated {
+				icon = lucide.Sparkles()
+			}
+			out = append(out, paletteEntry{
+				Kind:   d.ID,
+				Label:  d.Title,
+				Icon:   icon,
+				Origin: d.Origin,
+				Tier:   d.Tier,
+			})
+		} else if includeAdvanced && (d.Tier == ir.TierL2 || d.Tier == ir.TierL1) {
+			seen[d.ID] = true
+			out = append(out, paletteEntry{
+				Kind:   d.ID,
+				Label:  d.Title,
+				Icon:   paletteIconForKind(d.ID),
+				Origin: d.Origin,
+				Tier:   d.Tier,
+			})
+		}
+	}
+	return out
 }
 
 type stepBlockDrag struct {
@@ -252,15 +365,7 @@ func stepBlockComposerBody(v *View, step *Module) {
 		// (retiring redundant checklist/prose/subflow from primary insert menus while preserving
 		// full SciGraph semantics, native Markdown `- [ ]`, and backward read compatibility).
 		if editable && execMode != "organizational" && v.OnInsertStepBlock != nil {
-			entries := []paletteEntry{
-				{Kind: "group_table", Label: "分组表", Icon: lucide.Table2()},
-				{Kind: "plate", Label: "孔板 / 平皿", Icon: lucide.Grid2x2()},
-				{Kind: "calculator", Label: "配液计算器", Icon: lucide.Calculator()},
-				{Kind: "data_table", Label: "数据记录表", Icon: lucide.Table2()},
-				{Kind: "timer", Label: "计时器", Icon: lucide.Timer()},
-				{Kind: "param_table", Label: "关键参数", Icon: lucide.SlidersHorizontal()},
-				{Kind: "figure", Label: "示意图 / 采图", Icon: lucide.Image()},
-			}
+			entries := registryPaletteEntries(v.ShowAdvancedPrimitives)
 			ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 					ui.Icon(lucide.Plus()).Style(s.Width(float32(tok.Spacing16)), s.Height(float32(tok.Spacing16)), s.TextColor(tok.Accent))
@@ -1354,15 +1459,7 @@ func renderLiveStepComposer(v *View, step *Module) {
 						components.Popover(blockRow, slashOpen, func(panel ui.Element) {
 							panel.Style(s.Width(float32(tok.Spacing48)*5), s.Padding(float32(tok.Spacing8)), s.Gap(float32(tok.Spacing4))).Children(func() {
 								ui.Text("插入组件").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.TextMuted))
-								for _, ent := range []paletteEntry{
-									{Kind: "group_table", Label: "分组表", Icon: lucide.Table2()},
-									{Kind: "plate", Label: "孔板 / 平皿", Icon: lucide.Grid2x2()},
-									{Kind: "calculator", Label: "配液计算器", Icon: lucide.Calculator()},
-									{Kind: "data_table", Label: "数据记录表", Icon: lucide.Table2()},
-									{Kind: "timer", Label: "计时器", Icon: lucide.Timer()},
-									{Kind: "param_table", Label: "关键参数", Icon: lucide.SlidersHorizontal()},
-									{Kind: "figure", Label: "示意图 / 采图", Icon: lucide.Image()},
-								} {
+								for _, ent := range registryPaletteEntries(v.ShowAdvancedPrimitives) {
 									ent := ent
 									components.Button(ent.Label, components.ButtonGhost).OnClick(func() {
 										slashOpen.Set(false)

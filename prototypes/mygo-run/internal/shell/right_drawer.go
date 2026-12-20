@@ -24,7 +24,7 @@ import (
 )
 
 func (s *Shell) ensureRightDrawerDefaults() {
-	if s.RightTab < 0 || s.RightTab > 3 {
+	if s.RightTab < 0 || s.RightTab > RightTabInspector {
 		s.RightTab = 0
 	}
 	if !s.RightCalc.Initialized {
@@ -134,6 +134,13 @@ func (s *Shell) rightDrawerHeader() {
 	c := ui.Current()
 	tok := theme.GetTokens(c.Theme())
 	s.ensureRightDrawerDefaults()
+	if s.RightTab == RightTabInspector {
+		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			kit.IconBox(tok, lucide.SlidersHorizontal(), tok.Text)
+			ui.Text("组件检视").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+		})
+		return
+	}
 	if s.RightTab == 3 {
 		inSettings := s.ensureNousDockedSettings()
 		title := "AsterNous"
@@ -166,7 +173,7 @@ func (s *Shell) rightDrawer() {
 		s.ensureRightDrawerDefaults()
 		ctx := s.activeDrawerContext()
 		shortLabels, _ := s.drawerTabsForContext(ctx)
-		if s.RightTab >= len(shortLabels) {
+		if s.RightTab != 3 && s.RightTab != RightTabInspector && s.RightTab >= len(shortLabels) {
 			s.RightTab = 0
 		}
 
@@ -204,6 +211,14 @@ func (s *Shell) rightDrawerBodyOnly(tok theme.Tokens) {
 	if s.RightTab == 3 {
 		ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
 			s.renderDockedAsterNousBody()
+		})
+		return
+	}
+	if s.RightTab == RightTabInspector {
+		ui.ScrollView().Key("rd-inspector-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Gap(float32(tok.Spacing12))).Children(func() {
+				s.renderDrawerInspector(tok)
+			})
 		})
 		return
 	}
@@ -322,6 +337,44 @@ func (s *Shell) renderDesktopRightRail(tok theme.Tokens) {
 			}
 
 			ui.Box().Style(style.Width(float32(tok.Spacing20)), style.Height(1), style.Background(tok.BorderSubtle))
+
+			inspActive := s.RightOpen && s.RightTab == RightTabInspector
+			inspBg := style.Transparent
+			inspFg := tok.TextMuted
+			var inspBorderW float32
+			inspBorderCol := style.Transparent
+			if inspActive {
+				inspBg = tok.Surface
+				inspBorderW = 1
+				inspBorderCol = tok.BorderSubtle
+				inspFg = tok.Text
+			}
+			inspBtn := ui.ButtonBase().Key("right-rail-inspector").
+				Style(
+					style.Width(btnDim),
+					style.Height(btnDim),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.Background(inspBg),
+					style.BorderWidth(inspBorderW),
+					style.BorderColor(inspBorderCol),
+					style.Cursor(style.CursorPointer),
+					style.When(!inspActive, style.Hover(style.Background(tok.GhostHover))),
+				).Label("组件检视")
+			components.Tooltip(inspBtn, "组件检视")
+			inspBtn.Children(func() {
+				kit.IconBox(tok, lucide.SlidersHorizontal(), inspFg)
+			})
+			inspBtn.OnClick(func() {
+				if s.RightOpen && s.RightTab == RightTabInspector {
+					s.RightOpen = false
+				} else {
+					s.RightOpen = true
+					s.RightTab = RightTabInspector
+				}
+				s.Invalidate()
+			})
 
 			nousActive := s.RightOpen && s.RightTab == 3
 			nousBg := style.Transparent
