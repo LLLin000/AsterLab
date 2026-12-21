@@ -11,10 +11,10 @@
 | 类别 | 唯一来源 | 禁止写法 | 正确写法 |
 |---|---|---|---|
 | 颜色 | `Tokens`（`Canvas/Surface/Elevated/SelectedRow/Border/Text/TextMuted/Accent/Success/Warning/Danger`、`SpecularRim/SpecularRimTop/SpecularRimBottom/InsetShadow/MaskSolid/HairlineDivider`、`Darkroom*` 及 `*Bg/*Text`）；具名科学调色板（见 §1 例外） | 在渲染/组件调用点写 `ui.Hex(...)`、`ui.RGBA(...)` | `tokens.Surface`、`tokens.DarkroomCanvas`、`tokens.MaskSolid`、`tokens.DangerText`；调色板色复用具名函数 |
-| 字号 | `TextPage/TextSection/TextBody/TextMeta/TextData`，或 `t.Rem(x)`（随主题缩放） | `FontSize(12)`、`FontSize(11)` | `FontSize(float32(tokens.TextMeta))`、`.FontSize(t.Rem(.85))` |
-| 间距 | `Spacing4/8/12/16/24/32/48`（紧凑/默认/舒展三档与缩放后一律按 `scaleGridToken` 对齐 4px 栅格），或 `t.Space(n)` | `Padding(2)`、`Padding(3, 8)`、`Padding(6, 12)`、`Gap(5)` | `Padding(t.Space(2), t.Space(4))`、`Gap(t.Space(1))` |
-| 图标 | `IconSm=16 / IconMd=18 / IconLg=20` 与 `IconBoxSize=24`（偶数光学尺度 + 24×24 透明光学外框）；行内/列表/卡片图标优先走 `kit.IconBox` | 写死 `Size(18, 18)` 或宽窄图标裸排错位 | `kit.IconBox(c, tok, icon, tok.Text)`、`.Size(float32(tok.IconMd), float32(tok.IconMd))` |
-| 圆角 | 四档外半径：`ControlRadius(8)` / `PanelRadius(14)` / `DialogRadius(18)` / `PillRadius(999)`；嵌套内半径统一用 `ConcentricRadius` / `tok.Inner*Radius` | `Radius(3)`、`Radius(5)`、`Radius(20)` 或嵌套内外同值 | `.Radius(float32(tok.ControlRadius))`、`.Radius(tok.InnerPanelRadius(tok.Spacing4))` |
+| 字号 | `TextPage(20)/TextSection(14)/TextProse(14)/TextBody(13)/TextData(13)/TextMeta(12)`，或 `t.Rem(x)`（随主题缩放） | `FontSize(12)`、`FontSize(15)`、同屏 Chrome 混用多套字号 | 遵循 Tern **12 / 13 / 14 三档宪法**：所有 Chrome（侧栏/顶栏/标签/菜单/按钮/表单）锁死 `TextData`/`TextBody`（`13px`），正文 `TextProse`（`14px`），元信息 `TextMeta`（`12px`）；靠字重与灰阶建层级 |
+| 间距 | `Spacing4/8/12/16/20/24/32/48`（紧凑/默认/舒展三档与缩放后一律按 `scaleGridToken` 对齐 4px 栅格），或 `t.Space(n)` | `Padding(2)`、`Padding(3, 8)`、`Padding(6, 12)`、`Gap(5)` | `Padding(t.Space(2), t.Space(4))`、`Gap(t.Space(1))` |
+| 图标 | `IconSm=14 / IconMd=16 / IconLg=18` 与 `IconBoxSize=20`（偶数光学尺度 + 20×20 透明光学外框）；行内/列表/卡片图标优先走 `kit.IconBox` | 写死 `Size(18, 18)` 或宽窄图标裸排错位 | `kit.IconBox(tok, icon, tok.Text)`、`.Size(float32(tok.IconMd), float32(tok.IconMd))` |
+| 圆角 | 四档外半径：`ControlRadius(6)` / `PanelRadius(10)` / `DialogRadius(14)` / `PillRadius(999)`；嵌套内半径统一用 `ConcentricRadius` / `tok.Inner*Radius` | `Radius(3)`、`Radius(5)`、`Radius(20)` 或嵌套内外同值 | `.Radius(float32(tok.ControlRadius))`、`.Radius(tok.InnerPanelRadius(tok.Spacing4))` |
 | 控件高度 | `ButtonHeight/InputHeight/RowHeight` | `Height(28)`、`MinHeight(33)` | `.Height(float32(tokens.ButtonHeight))` |
 
 ### C1 Monochrome + Instrument Amber Signal 色盘、表面阶梯与暗房 Token（`PresetPaper = "paper"`）
@@ -23,7 +23,7 @@
 
 | 语义层 | Token | Light (`paper`) | Dark (`paper`) | 用途 |
 |---|---|---|---|---|
-| 表面阶梯（Surface Ladder） | `Canvas` / `Surface` / `Elevated` / `SelectedRow` | `#f9fafc` / `#ffffff` / `#f1f4f8` / `#e5ebf3` | `#11151d` / `#171c27` / `#1f2634` / `#263042` | Luminous Porcelain / Obsidian Quartz；`AccentSoftBg` 复用 `SelectedRow` |
+| 表面阶梯（Surface Ladder） | `Canvas` / `Surface` / `Elevated` / `SelectedRow` | `#f7f8fb` / `#ffffff` / `#f0f3f8` / `#e4ebf5` | `#0f131b` / `#161c28` / `#1d2535` / `#253147` | Porcelain Mist / Obsidian Liquid；辅以 Tern `Fill1..4`（3/6/10/15% 墨染）与 `Line1..4`（6/9/14/22% 发丝线） |
 | 主文字 / 辅文字 | `Text` / `TextMuted` | `#11141b` / `#636b7a` | `#f1f4f9` / `#8b95a8` | 90% 冷静净瓷与曜石阅读层级 |
 | 单色 Accent & 精密钴蓝信号 | `Accent` / `AccentHover` / `InfoText` | `#141821` / `#252b3b` / `#2563eb` | `#f1f4f9` / `#ffffff` / `#60a5fa` | 唯一 Primary CTA + 唯一精密仪器蓝（`InfoBg` `0.09`/`0.13`） |
 | 仪器信号色 | `Success` / `Warning`（Amber）/ `Danger` | `#0f8a5f` / `#b45309` / `#dc2626` | `#65c996` / `#f0a52b` / `#f08e96` | 仅用于语义状态，胶囊无框软底 |
@@ -264,7 +264,7 @@ grep -rn "Radius([0-9]" prototypes/mygo-run --include=*.go                      
 3. **顶部纯图标悬浮工具栏 + 单 `+` 直连 Slash 命令面板**：
    - 取消文档底部常驻文字按钮栏；顶部居中仅保留极轻 6 图标胶囊（`H / B / I / 无序列表 / 待办清单 | +`），纯图标无常驻文字（仅 hover tooltip）。
    - 单 `+` 组件入口与行首 `/` 共享同一套 TopInspo 风格命令面板（`24×24` 图标块 + 粗体中文名 + 单行说明 + 右侧等宽 `/cmd` 胶囊，支持 `↑↓ / Enter / 单次 Esc 撤回关闭`）。
-   - **实验模式 (`ModeLab`) 原样渲染锁定**：工具栏位置、宽度、高度原样保留，仅置灰锁定禁用，零布局跳动。
+   - **仅编辑态显现**：编辑态底部居中浮出液态玻璃纯图标胶囊（`H / B / I / 无序列表 / 待办清单 / 批注 | +`）；进入**实验模式 (`ModeLab`)、回顾、手稿或封存态**时完全隐藏，零残影遮挡正文与运行卡片。
 4. **Live Preview 排版与复选框规范**：
    - 中文友好正文行高 `1.75`；标题采用清晰排版跨度与呼吸感（`H1 22px / LH 1.65`、`H2 18px / LH 1.65`、`H3 15.5px / LH 1.6`）。
    - 行内待办清单 `- [ ]` / `- [x]` 使用 `14×14px` 光学居中圆角复选框，不直接使用 `16×16px` 表单大框挤压行距。
@@ -327,4 +327,27 @@ grep -rn "Radius([0-9]" prototypes/mygo-run --include=*.go                      
 2. **克制文案与 90/10 中性色比**：90% 黑白灰中性纸面（主字 `#18181b` / 次字 `#71717a`）+ 10% 单一 `Accent`（一屏唯一 Primary CTA）；能通过对齐、分组和空白距离分清层级的位置，严禁叠加标语、副标题与操作说明句。
 3. **严格 4px 栅格与 24×24 光学图标框**：所有三档密度（`compact` 4/8/12/20/24/40、`default` 8/12/16/24/32/48、`comfortable` 12/16/20/28/36/56）及缩放后一律通过 `scaleGridToken` 对齐 4px 栅格；通用图标采用 `16/18/20` 偶数尺寸并经 `kit.IconBox` 居中放入 `24×24` 透明外框。
 4. **按意图显隐次要控件与菜单安全三角区**：次要操作按钮随悬停/聚焦/按意图出现；桌面多级右键菜单通过 `kit.ContextMenu.Submenu` 自动获得 `120ms` 开启延时、`260ms` 关闭延时与 `pointInSafeTriangle` 指针防误触走廊；移动端采用 Obsidian 风格全屏页面（两级设置页 + `取消 | 标题 | 保存` 顶栏）与触觉底部 `Sheet`。
-5. **CI 自动门禁 + 真实视觉截图闭环**：`scripts/ci/check_ui_hygiene.py` 对活跃包（`internal/shell`、`internal/asterdoc`、`internal/tools`、`internal/uikit/kit`、`experiment_page.go`、`vault_host.go`、`update_host.go`）强制 **0 容忍**字面颜色/字号/非零字面 Padding/字面圆角/`components.ContextMenu`/sub-12px `Rem`，并对历史旧包实施 **基线棘轮**（只减不增）；所有 UI 改动除跑门禁与单测外，必须导出或打开真实视口截图（桌面与 `402×874` 移动视口）肉眼确认零截断、零溢出、零遮挡后方可提交。
+5. **CI 自动门禁 + 真实视觉截图闭环**：`scripts/ci/check_ui_hygiene.py` 对活跃包（`internal/shell`、`internal/asterdoc`、`internal/tools`、`internal/uikit/kit`、`experiment_page.go`、`vault_host.go`、`update_host.go`）强制 **0 容忍**字面颜色/字号/非零字面 Padding/字面圆角/`components.ContextMenu`/sub-12px `Rem`，并对历史旧包实施 **基线棘轮**（只减不增）；所有 UI 改动除跑门禁与单测外，必须通过 `scripts/qa/live_window_audit.py`（15 项红线实窗门禁）并肉眼复核亮/暗色与窄屏真实截图后方可提交。
+
+---
+
+## 16. Tern 语义克制、三档字号宪法与直接操作规范（2026-12-22）
+
+吸收 Stencil Labs `tern`（`StencilKit` + `Geist Glass` + `design-rulebook`）的信息架构与排版纪律，作为 AsterLab 视觉克制的最高裁决原则：
+
+1. **三档字号宪法（12 / 13 / 14，禁止 PPT 式字号乱跳）**：
+   - **全部 Chrome 统一 `13px`**（`TextData = TextBody = 13`）：左侧文件树、顶栏标签、模式切换条（`编辑 / 实验 / 回顾 / 手稿`）、面包屑、`...` 下拉与右键菜单、按钮、表单输入、设置项标签全部锁死在同一基线；
+   - **正文阅读区仅高 `1px`：`14px`**（`TextProse = 14`），避免正文比周边导航大一圈造成割裂；
+   - **标题与强调靠字重（`400 → 550/600`）与灰阶（`Text` / `TextMuted`）**：`TextSection = 14`（Semibold）、`TextPage = 20`（Semibold），次要元信息统一 `TextMeta = 12`（底线 `10px`）。
+2. **零重复（State Every Datum Once）**：
+   - 同一分组、图例、计数、标题绝不在相邻两层重复绘制。
+   - **96 孔板图例即调色板**：孔板上方只留唯一一行图例；选中孔位后直接点击图例项即为所选孔染色，严禁在选孔操作区再克隆第二份彩色分组胶囊。
+3. **直接操作优于暴露“模式切换”**：
+   - 取消 `统一填充 / 逐孔填入 / 梯度稀释` 三段开发者视角模式开关。
+   - 孔板选孔后只浮出**单行轻量操作条（`~36px` 高）**：`[已选 N 孔]` + 单行输入框（回车直接填入，逗号分隔自动逐孔填）+ `[梯度 ▾]`（仅选 ≥2 孔时出现，点击展开 Popover 设起始浓度与倍数）+ `[···]`（收纳 `空白(PBS)` / `锁定/解锁` / `异常孔` / `清空`）+ `[×]`；绝不把孔板本体挤出首屏。
+4. **按内容固有高度自然排布（禁止强行等高双栏拉出死白）**：
+   - **取消 `group_table + plate` 强行并排**：实验分组表与 96 孔板各自全宽纵向排布，孔板保持宽阔舒展，分组表保持单行紧凑表格（`32–36px/行` + `1px` `Line1` 细线）；
+   - **隐式空字段（Implicit Field Rows）**：空的 `n`、`处理条件` 等可选列不画醒目灰底药丸或常驻占位文字，仅在行悬停/聚焦时柔和显现可编辑入口。
+5. **删减 20% 冗余文案与无气泡文字纪律（`No Words in Bubbles`）**：
+   - 常规文字动作、状态词不滥套 `999px` 填充胶囊；设置项、工具栏、表单能用清晰标题与对齐说清的地方，不堆叠解释性副标题与操作废话。
+   - 流体材质分工严格遵守 Tern 边界：折叠态浮球/胶囊/浮条用 `LiquidGlass` / `ApplyCapsuleGlass` / `ApplyFluidFloatingBar`，展开输入区（AsterNous Composer 等）用 `ApplyComposerFrost` 磨砂书写面，弹窗/抽屉采用 `Opacity(0.42 → 1.0)` 非空首帧入场与 `motion.SampleDroplet` 非对称液滴弹簧。

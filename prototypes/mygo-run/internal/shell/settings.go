@@ -1456,7 +1456,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 					{
 						ID:          "vault-backup-zip",
 						Title:       "整库备份与恢复",
-						Description: "导出包含全部实验、附件与库存台账的 .zip 备份，或从备份压缩包恢复整库",
+						Description: "含实验、附件与库存台账",
 						Keywords:    []string{"backup", "restore", "zip", "备份", "恢复", "整库", "导出"},
 						Stacked:     true,
 						Build: func() {
@@ -1673,9 +1673,9 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 						Title: "界面缩放",
 						Description: func() string {
 							if isMobile {
-								return "调整文字与控件显示比例"
+								return ""
 							}
-							return "快捷键 Ctrl+= / Ctrl+- / Ctrl+0"
+							return "Ctrl+= / Ctrl+- / Ctrl+0"
 						}(),
 						Keywords: []string{"font", "scale", "zoom", "字号", "图标", "缩放"},
 						Build: func() {
@@ -2069,9 +2069,9 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 						Title: "截图批注反馈",
 						Description: func() string {
 							if isMobile {
-								return "开启悬浮反馈条，框选界面批注并提交"
+								return ""
 							}
-							return "开启悬浮反馈条，框选界面批注并提交（Ctrl+Shift+D）"
+							return "Ctrl+Shift+D"
 						}(),
 						Keywords: []string{"feedback", "beta", "反馈模式", "截图标注", "红框"},
 						Build: func() {
@@ -2200,10 +2200,9 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 
 	syncBackendItems := []settingsItem{
 		{
-			ID:          "sync-provider",
-			Title:       "同步后端",
-			Description: "选择多端同步使用的云盘服务",
-			Keywords:    []string{"provider", "webdav", "onedrive", "google drive", "后端", "云盘", "网盘"},
+			ID:       "sync-provider",
+			Title:    "同步后端",
+			Keywords: []string{"provider", "webdav", "onedrive", "google drive", "后端", "云盘", "网盘"},
 			Stacked:     true,
 			Build: func() {
 				shellSharedPill(tok, provSig, []craft.SharedPillOption[string]{
@@ -2571,10 +2570,9 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 					},
 				},
 				{
-					ID:          "sync-image-policy-mode",
-					Title:       "手机端图像拉取策略",
-					Description: "控制远端高清显微/电泳原图同步到移动端时的本地拉取方式",
-					Keywords:    []string{"preview_only", "threshold", "always_original", "仅同步预览图", "阈值内拉原图", "按大小拉取原图", "始终拉原图"},
+					ID:       "sync-image-policy-mode",
+					Title:    "手机端图像拉取策略",
+					Keywords: []string{"preview_only", "threshold", "always_original", "仅同步预览图", "阈值内拉原图", "按大小拉取原图", "始终拉原图"},
 					Stacked:     true,
 					Build: func() {
 						ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -2620,10 +2618,9 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 					},
 				},
 				{
-					ID:          "sync-wifi-only-originals",
-					Title:       "仅 Wi-Fi 自动拉原图",
-					Description: "蜂窝移动网络下仅拉取轻量预览图，避免流量消耗",
-					Keywords:    []string{"wifi", "cellular", "流量", "原图"},
+					ID:       "sync-wifi-only-originals",
+					Title:    "仅 Wi-Fi 自动拉原图",
+					Keywords: []string{"wifi", "cellular", "流量", "原图"},
 					Build: func() {
 						settingsSwitch(s.signalPool(), "sync-wifi-only", &s.SyncSettings.WiFiOnlyOriginals, "切换仅 Wi-Fi 自动拉原图", func() {
 							s.saveSyncSettings()
@@ -2633,7 +2630,7 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 				{
 					ID:          "sync-originals-cache",
 					Title:       "本地原图缓存空间",
-					Description: "释放仅删除本机缓存的高清原图，远端与上传端 100% 原图不受影响",
+					Description: "仅清理本机缓存，不影响远端原图",
 					Keywords:    []string{"cache", "clear", "释放", "缓存", "原图"},
 					Stacked:     true,
 					Build: func() {

@@ -131,6 +131,8 @@ type Props struct {
 	TouchMode        *TouchMode
 	OnAssignGroup    func(groupID string, wellIDs []string)
 	OnClearWells     func(wellIDs []string)
+	ExtraLegend      []LegendItem
+	OnLegendClick    func(label string)
 	ContextMenu      func(m *craft.Menu)
 }
 
@@ -643,11 +645,25 @@ func View(props Props) {
 	gridH := float32(rows)*cellH + float32(rows-1)*gap
 	width := leftLabel + gridW + dishPad*2 + float32(t.Spacing4)
 	height := dilHeaderH + topLabel + gridH + dishPad*2 + footerPad
-	legendCounts := make(map[string]int, len(legend))
-	legendColors := make(map[string]style.Color, len(legend))
-	legendOrder := make([]string, 0, len(legend))
+	legendCounts := make(map[string]int, len(legend)+len(props.ExtraLegend))
+	legendColors := make(map[string]style.Color, len(legend)+len(props.ExtraLegend))
+	legendOrder := make([]string, 0, len(legend)+len(props.ExtraLegend))
+	seenLegend := make(map[string]bool, len(legend)+len(props.ExtraLegend))
+	for _, item := range props.ExtraLegend {
+		lbl := strings.TrimSpace(item.Label)
+		if lbl == "" || seenLegend[lbl] {
+			continue
+		}
+		seenLegend[lbl] = true
+		legendOrder = append(legendOrder, lbl)
+		legendColors[lbl] = item.Color
+		legendCounts[lbl] = item.Count
+	}
 	for _, item := range legend {
-		legendOrder = append(legendOrder, item.Label)
+		if !seenLegend[item.Label] {
+			seenLegend[item.Label] = true
+			legendOrder = append(legendOrder, item.Label)
+		}
 		legendColors[item.Label] = item.Color
 		legendCounts[item.Label] = item.Count
 	}
@@ -712,16 +728,40 @@ func View(props Props) {
 			}
 
 			// UI-02: Place color legend cleanly in the top-right above the plate/dish so it never overlaps the dish rim.
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+			// Legend-as-Palette: when wells are selected and OnLegendClick is wired, each legend item becomes a direct-paint chip.
 			if len(legendOrder) > 0 && !props.FullscreenSheet && !props.HideLegend {
-				// TODO(mygo 1.0): .Gap(float32(t.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				clickableLegend := props.OnLegendClick != nil && len(props.SelectedIDs) > 0
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Justify(style.End), style.Gap(float32(t.Spacing8)), style.Align(style.Center)).Children(func() {
 					for _, label := range legendOrder {
+						label := label
 						dispLbl := formatPlateSuperLabel(label)
-						ui.Row().Key("leg-"+label).Style(style.Gap(float32(t.Spacing4)), style.Align(style.Center), theme.AccordionTransition()).Children(func() {
-							ui.Box().Style(style.Width(float32(t.Spacing8)), style.Height(float32(t.Spacing8)), style.Radius(float32(t.ControlRadius)), style.Background(legendColors[label]))
-							ui.Textf("%s (%d)", dispLbl, legendCounts[label]).Style(style.FontSize(labelSize), style.TextColor(t.TextMuted), style.FontFeatures("tnum")).ContentTransition(theme.NumericRoll(false))
-						})
+						if clickableLegend {
+							btn := ui.ButtonBase().Key("leg-"+label).
+								Label("分配分组："+dispLbl).
+								Style(
+									style.Padding(float32(t.Spacing4)*0.5, float32(t.Spacing8)),
+									style.Radius(float32(t.ControlRadius)),
+									style.Cursor(style.CursorPointer),
+									style.Hover(style.Background(t.Fill2)),
+									style.Pressed(style.Background(t.Fill3)),
+									style.Align(style.Center),
+									theme.AccordionTransition(),
+								)
+							btn.Children(func() {
+								ui.Row().Style(style.Gap(float32(t.Spacing4)), style.Align(style.Center)).Children(func() {
+									ui.Box().Style(style.Width(float32(t.Spacing8)), style.Height(float32(t.Spacing8)), style.Radius(float32(t.ControlRadius)), style.Background(legendColors[label]))
+									ui.Textf("%s (%d)", dispLbl, legendCounts[label]).Style(style.FontSize(labelSize), style.TextColor(t.Text), style.FontFeatures("tnum")).ContentTransition(theme.NumericRoll(false))
+								})
+							})
+							btn.OnClick(func() {
+								props.OnLegendClick(label)
+							})
+						} else {
+							ui.Row().Key("leg-"+label).Style(style.Gap(float32(t.Spacing4)), style.Align(style.Center), theme.AccordionTransition()).Children(func() {
+								ui.Box().Style(style.Width(float32(t.Spacing8)), style.Height(float32(t.Spacing8)), style.Radius(float32(t.ControlRadius)), style.Background(legendColors[label]))
+								ui.Textf("%s (%d)", dispLbl, legendCounts[label]).Style(style.FontSize(labelSize), style.TextColor(t.TextMuted), style.FontFeatures("tnum")).ContentTransition(theme.NumericRoll(false))
+							})
+						}
 					}
 				})
 			}

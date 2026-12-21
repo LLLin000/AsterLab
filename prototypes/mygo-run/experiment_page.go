@@ -492,7 +492,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							a.shell.SelectedTreePath = folderRel
 							a.invalidateUI()
 						}
-					}).TooltipTruncated()
+					}).Style(style.FontSize(float32(tok.TextData))).TooltipTruncated()
 				})
 
 				ui.Toolbar(func() {
@@ -616,7 +616,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									}
 									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 										ui.Icon(seg.icon).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(col))
-										ui.Text(seg.label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(fw), style.TextColor(col), style.SingleLine(true))
+										ui.Text(seg.label).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(fw), style.TextColor(col), style.SingleLine(true))
 									})
 								})
 							}

@@ -51,7 +51,7 @@ func TestDesignTokens(t *testing.T) {
 		t.Fatal("painter tokens do not follow the dark palette")
 	}
 
-	if !(light.TextPage == 22 && light.TextSection == 15 && light.TextBody == 14 && light.TextProse == 15 && light.TextData == 13 && light.TextMeta == 12) {
+	if !(light.TextPage == 20 && light.TextSection == 14 && light.TextBody == 13 && light.TextProse == 14 && light.TextData == 13 && light.TextMeta == 12) {
 		t.Fatalf("typography hierarchy mismatch with Obsidian Pro precision scale: %+v", light)
 	}
 	if light.RowHeight != 28 || light.ButtonHeight != 28 || light.InputHeight != 28 {

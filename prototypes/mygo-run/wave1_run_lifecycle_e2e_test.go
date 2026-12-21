@@ -50,7 +50,7 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 
 	scrollToTarget := func(target string) bool {
 		t.Helper()
-		if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 40 && r.Y+r.H <= 785 {
+		if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 90 && r.Y+r.H <= 785 {
 			return true
 		}
 		pt := ui.Point{X: 680, Y: 450}
@@ -58,7 +58,7 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 			tt.Scroll(pt, 0, -240)
 			tt.Frame()
 			tm.scrolls++
-			if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 40 && r.Y+r.H <= 785 {
+			if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 90 && r.Y+r.H <= 785 {
 				return true
 			}
 		}
@@ -66,7 +66,7 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 			tt.Scroll(pt, 0, 240)
 			tt.Frame()
 			tm.scrolls++
-			if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 40 && r.Y+r.H <= 785 {
+			if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 90 && r.Y+r.H <= 785 {
 				return true
 			}
 		}
@@ -83,6 +83,14 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 
 	clickUI := func(target string) {
 		t.Helper()
+		if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 0 && r.Y+r.H <= 895 {
+			if target == "空白组" || target == "对照组" || target == "处理组" || target == "锁定 / 解锁孔位" || target == "编辑" || target == "实验" || target == "回顾" || target == "手稿" {
+				if err := tm.click(tt, target); err != nil {
+					t.Fatalf("click %q failed: %v", target, err)
+				}
+				return
+			}
+		}
 		if !scrollToTarget(target) {
 			t.Fatalf("UI target %q not visible after scroll; texts=%v", target, tt.Texts())
 		}
@@ -212,6 +220,8 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 		}
 		tt.Drag(ui.Point{X: rA.X + rA.W*0.5, Y: rA.Y + rA.H*0.5}, ui.Point{X: rB.X + rB.W*0.5, Y: rB.Y + rB.H*0.5})
 		tt.Frame()
+		tt.Advance(220 * time.Millisecond)
+		tt.Frame()
 	}
 
 	clickBelowAnchor := func(anchorText, targetLabel string) {
@@ -274,6 +284,9 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	}
 	for i, gs := range wantedGroups {
 		clickUI("+ 添加组")
+		if i == 0 && scrollToTarget("+ 复孔") {
+			clickUI("+ 复孔")
+		}
 		replaceInputText(fmt.Sprintf("组别 %d 名称", i+1), gs.name, true)
 		if gs.role != "" {
 			clickUI(fmt.Sprintf("组别 %d 角色", i+1))
@@ -288,12 +301,18 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	dragSelectWellsInPlateIdx(0, "B2", "B3")
 	clickUI("分配分组：Control")
 	dragSelectWellsInPlateIdx(0, "B2", "B3")
-	clickUI("锁定/解锁")
+	clickUI("更多孔位操作")
+	tt.Advance(180 * time.Millisecond)
+	tt.Frame()
+	clickUI("锁定 / 解锁孔位")
 
 	dragSelectWellsInPlateIdx(0, "H10", "H12")
 	clickUI("分配分组：Blank")
 	dragSelectWellsInPlateIdx(0, "H10", "H12")
-	clickUI("锁定/解锁")
+	clickUI("更多孔位操作")
+	tt.Advance(180 * time.Millisecond)
+	tt.Frame()
+	clickUI("锁定 / 解锁孔位")
 
 	clickUI("复用实验分组排布")
 	if !scrollToTarget("确认应用") {

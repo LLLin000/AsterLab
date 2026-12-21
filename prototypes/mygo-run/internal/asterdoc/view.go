@@ -2877,6 +2877,49 @@ func (v *View) plate(p *Plate) {
 			effectiveZoom = 0.80
 		}
 		plateGridBox.Children(func() {
+			var extraLegend []plateui.LegendItem
+			var onLegendClick func(label string)
+			if colorBy == "group" {
+				seenGrp := map[string]bool{}
+				labelToGroupID := map[string]string{}
+				addGrp := func(gid string) {
+					if gid == "" || seenGrp[gid] {
+						return
+					}
+					seenGrp[gid] = true
+					lbl := firstNonEmpty(lblMap[gid], gid)
+					if _, exists := labelToGroupID[lbl]; !exists {
+						labelToGroupID[lbl] = gid
+					}
+					extraLegend = append(extraLegend, plateui.LegendItem{
+						Label: lbl,
+						Color: plateui.GroupColorIndexed(gid, idxMap, dark),
+						Count: len(p.Groups[gid]),
+					})
+				}
+				if v.Doc != nil {
+					for _, g := range v.Doc.GroupList() {
+						addGrp(g.ID)
+					}
+				}
+				for _, gid := range p.GroupNames() {
+					addGrp(gid)
+				}
+				if editable {
+					onLegendClick = func(label string) {
+						if len(selected) == 0 {
+							return
+						}
+						gid := labelToGroupID[label]
+						if gid == "" {
+							gid = label
+						}
+						_ = v.applyUnifiedPlateInput(p, ownerStepID, selected, gid)
+						v.plateSelections[p.ID] = nil
+						v.invalidate()
+					}
+				}
+			}
 			plateui.View(plateui.Props{
 				Wells: wells, Rows: geometry.Rows, Cols: geometry.Columns,
 				Topology: p.Topology, Roles: p.Roles, Interactive: editable || (v.LabMode && !v.ReadOnly),
@@ -2886,7 +2929,9 @@ func (v *View) plate(p *Plate) {
 					v.invalidate()
 				},
 				ColorBy: colorBy, FactorKey: factorKey, GroupIndex: idxMap, GroupLabels: lblMap, ExcludedIDs: excludedSet, PinnedIDs: pinnedSet, Zoom: effectiveZoom, CompactEmbedded: v.MobileCompact, State: st,
-				ContextMenu: buildPlateMenu,
+				ExtraLegend:   extraLegend,
+				OnLegendClick: onLegendClick,
+				ContextMenu:   buildPlateMenu,
 			})
 		})
 		asterContextMenu(plateGridBox, buildPlateMenu)
@@ -3579,6 +3624,49 @@ func (v *View) plateOverlay() {
 							overlayZoom = zoom
 						}
 						ui.ScrollView().Style(style.Overflow(style.ScrollBoth), style.MaxWidth(float32(tok.Spacing48)*19), style.MaxHeight(580)).Children(func() {
+							var extraLegend []plateui.LegendItem
+							var onLegendClick func(label string)
+							if colorBy == "group" {
+								seenGrp := map[string]bool{}
+								labelToGroupID := map[string]string{}
+								addGrp := func(gid string) {
+									if gid == "" || seenGrp[gid] {
+										return
+									}
+									seenGrp[gid] = true
+									lbl := firstNonEmpty(lblMap[gid], gid)
+									if _, exists := labelToGroupID[lbl]; !exists {
+										labelToGroupID[lbl] = gid
+									}
+									extraLegend = append(extraLegend, plateui.LegendItem{
+										Label: lbl,
+										Color: plateui.GroupColorIndexed(gid, idxMap, tok.Dark),
+										Count: len(plate.Groups[gid]),
+									})
+								}
+								if v.Doc != nil {
+									for _, g := range v.Doc.GroupList() {
+										addGrp(g.ID)
+									}
+								}
+								for _, gid := range plate.GroupNames() {
+									addGrp(gid)
+								}
+								if canEdit {
+									onLegendClick = func(label string) {
+										if len(v.ExpandedWells) == 0 {
+											return
+										}
+										gid := labelToGroupID[label]
+										if gid == "" {
+											gid = label
+										}
+										_ = v.applyUnifiedPlateInput(plate, ownerStepID, v.ExpandedWells, gid)
+										v.ExpandedWells = nil
+										v.invalidate()
+									}
+								}
+							}
 							plateui.View(plateui.Props{
 								Wells: wells, Rows: geometry.Rows, Cols: geometry.Columns,
 								Topology: plate.Topology, Roles: plate.Roles,
@@ -3591,6 +3679,8 @@ func (v *View) plateOverlay() {
 									}
 								},
 								ColorBy: colorBy, FactorKey: factorKey, GroupIndex: idxMap, GroupLabels: lblMap,
+								ExtraLegend:   extraLegend,
+								OnLegendClick: onLegendClick,
 								Zoom: overlayZoom, State: &v.overlayPlateState,
 							})
 						})

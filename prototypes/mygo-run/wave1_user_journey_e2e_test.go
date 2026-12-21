@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -54,7 +55,7 @@ func TestWave1_UserJourney_BlankToMultiPlateUIOnlyE2E(t *testing.T) {
 	// Scroll helper searching both downward and upward until target is within the visible viewport.
 	scrollToTarget := func(target string) bool {
 		t.Helper()
-		if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 40 && r.Y+r.H <= 785 {
+		if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 90 && r.Y+r.H <= 785 {
 			return true
 		}
 		pt := ui.Point{X: 680, Y: 450}
@@ -62,7 +63,7 @@ func TestWave1_UserJourney_BlankToMultiPlateUIOnlyE2E(t *testing.T) {
 			tt.Scroll(pt, 0, -240)
 			tt.Frame()
 			tm.scrolls++
-			if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 40 && r.Y+r.H <= 785 {
+			if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 90 && r.Y+r.H <= 785 {
 				return true
 			}
 		}
@@ -70,7 +71,7 @@ func TestWave1_UserJourney_BlankToMultiPlateUIOnlyE2E(t *testing.T) {
 			tt.Scroll(pt, 0, 240)
 			tt.Frame()
 			tm.scrolls++
-			if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 40 && r.Y+r.H <= 785 {
+			if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 90 && r.Y+r.H <= 785 {
 				return true
 			}
 		}
@@ -79,6 +80,15 @@ func TestWave1_UserJourney_BlankToMultiPlateUIOnlyE2E(t *testing.T) {
 
 	clickUI := func(target string) {
 		t.Helper()
+		if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 0 && r.Y+r.H <= 895 {
+			if target == "空白组" || target == "对照组" || target == "处理组" || target == "锁定 / 解锁孔位" {
+				if err := tm.click(tt, target); err != nil {
+					t.Fatalf("click %q failed: %v", target, err)
+				}
+				recordAction("click:" + target)
+				return
+			}
+		}
 		if !scrollToTarget(target) {
 			t.Fatalf("UI target %q not visible after scroll; texts=%v", target, tt.Texts())
 		}
@@ -188,6 +198,8 @@ func TestWave1_UserJourney_BlankToMultiPlateUIOnlyE2E(t *testing.T) {
 		toPt := ui.Point{X: rB.X + rB.W*0.5, Y: rB.Y + rB.H*0.5}
 		tt.Drag(fromPt, toPt)
 		tt.Frame()
+		tt.Advance(220 * time.Millisecond)
+		tt.Frame()
 		recordAction(fmt.Sprintf("drag-wells:plate#%d:%s->%s", plateIdx+1, fromWell, toWell))
 	}
 
@@ -264,15 +276,15 @@ func TestWave1_UserJourney_BlankToMultiPlateUIOnlyE2E(t *testing.T) {
 		t.Fatalf("missing group_table module after browser insert")
 	}
 
-	// Verify 96-well Plate 1 + Group Table paired side-by-side in Figure+Aside row on 1360x900 desktop!
+	// Verify 96-well Plate 1 + Group Table flow cleanly at full natural width (Tern intrinsic-height layout, no forced 2-col squish).
 	grids := plateGridRects()
 	rAddGrp, okAG := tt.Find("+ 添加组")
 	if len(grids) == 0 || !okAG {
 		t.Fatalf("expected plate grid (%d) and group table (%v) visible", len(grids), okAG)
 	}
-	if rAddGrp.X <= grids[0].X+grids[0].W*0.5 {
-		t.Fatalf("expected 96-well Plate 1 + Group Table Figure+Aside side-by-side pairing (plate=%.1f..%.1f, grp=%.1f)",
-			grids[0].X, grids[0].X+grids[0].W, rAddGrp.X)
+	if rAddGrp.Y <= grids[0].Y || grids[0].W < 600 {
+		t.Fatalf("expected full-width vertical stacking of 96-well Plate 1 above Group Table (plate=%.1f..%.1f w=%.1f y=%.1f, grp y=%.1f)",
+			grids[0].X, grids[0].X+grids[0].W, grids[0].W, grids[0].Y, rAddGrp.Y)
 	}
 
 	// 4. Configure 4 non-Golden groups purely via UI (+ 添加组, inline name, role select, n, rep):
@@ -291,6 +303,9 @@ func TestWave1_UserJourney_BlankToMultiPlateUIOnlyE2E(t *testing.T) {
 	}
 	for i, gs := range wantedGroups {
 		clickUI("+ 添加组")
+		if i == 0 && scrollToTarget("+ 复孔") {
+			clickUI("+ 复孔")
+		}
 		replaceInputText(fmt.Sprintf("组别 %d 名称", i+1), gs.name, true)
 		if gs.role != "" {
 			clickUI(fmt.Sprintf("组别 %d 角色", i+1))
@@ -316,7 +331,10 @@ func TestWave1_UserJourney_BlankToMultiPlateUIOnlyE2E(t *testing.T) {
 	}
 	clickUI("分配分组：Control")
 	dragSelectWellsInPlateIdx(0, "B2", "B3")
-	clickUI("锁定/解锁")
+	clickUI("更多孔位操作")
+	tt.Advance(180 * time.Millisecond)
+	tt.Frame()
+	clickUI("锁定 / 解锁孔位")
 
 	dragSelectWellsInPlateIdx(0, "H10", "H12")
 	if !tt.HasText("已选 3 孔") {
@@ -324,7 +342,10 @@ func TestWave1_UserJourney_BlankToMultiPlateUIOnlyE2E(t *testing.T) {
 	}
 	clickUI("分配分组：Blank")
 	dragSelectWellsInPlateIdx(0, "H10", "H12")
-	clickUI("锁定/解锁")
+	clickUI("更多孔位操作")
+	tt.Advance(180 * time.Millisecond)
+	tt.Frame()
+	clickUI("锁定 / 解锁孔位")
 
 	// 6. Click "复用实验分组排布" -> verify LayoutDiffPreview banner ("保留锁定 5") -> click "确认应用".
 	clickUI("复用实验分组排布")

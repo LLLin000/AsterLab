@@ -142,3 +142,42 @@ func TestPlateHideLegendAndInteractiveHideFooter(t *testing.T) {
 		t.Fatalf("expected well coordinate labels preserved, got %q", tt.Texts())
 	}
 }
+
+func TestPlateExtraLegendAsPalette(t *testing.T) {
+	wells := map[string]WellState{
+		"A1": {Group: "g_ctrl", SampleID: "Ctrl-1", Replicate: 1},
+	}
+	idxMap := map[string]int{"g_ctrl": 0, "g_empty": 1}
+	lblMap := map[string]string{"g_ctrl": "Control", "g_empty": "DrugX"}
+	extra := []LegendItem{
+		{Label: "Control", Color: GroupColorIndexed("g_ctrl", idxMap, false), Count: 0},
+		{Label: "DrugX", Color: GroupColorIndexed("g_empty", idxMap, false), Count: 0},
+	}
+	var clicked string
+	st := &InteractionState{}
+	tt := ui.NewTester(func() {
+		View(Props{
+			Rows: 3, Cols: 4, Interactive: true,
+			Wells: wells, SelectedIDs: []string{"A2"},
+			ColorBy: "group", GroupIndex: idxMap, GroupLabels: lblMap,
+			ExtraLegend: extra,
+			OnLegendClick: func(label string) {
+				clicked = label
+			},
+			State: st,
+		})
+	}, 600, 400)
+	tt.Frame()
+	if !tt.HasText("Control (1)") {
+		t.Fatalf("expected computed count 1 merged for Control, got %q", tt.Texts())
+	}
+	if !tt.HasText("DrugX (0)") {
+		t.Fatalf("expected 0-well ExtraLegend group DrugX (0), got %q", tt.Texts())
+	}
+	if err := tt.Click("分配分组：DrugX"); err != nil {
+		t.Fatalf("click clickable legend item DrugX: %v", err)
+	}
+	if clicked != "DrugX" {
+		t.Fatalf("OnLegendClick = %q, want DrugX", clicked)
+	}
+}

@@ -487,23 +487,20 @@ func canPairVisualSegments(doc *Document, a, b visualFlowSeg, availW float32) bo
 	if !okA || !okB {
 		return false
 	}
-	pairAllowed := false
 	isPlateGroupPair := (ma.class == "group_table" && mb.class == "plate") || (ma.class == "plate" && mb.class == "group_table")
 	maxPlateFmt := ma.plateFormat
 	if mb.plateFormat > maxPlateFmt {
 		maxPlateFmt = mb.plateFormat
 	}
+	if isPlateGroupPair || maxPlateFmt >= 96 {
+		return false
+	}
+	pairAllowed := false
 	switch {
 	case ma.class == "timer" && mb.class == "timer":
 		pairAllowed = true
 	case ma.class == "calculator" && mb.class == "calculator":
 		pairAllowed = true
-	case isPlateGroupPair:
-		if maxPlateFmt <= 24 {
-			pairAllowed = availW >= 780
-		} else {
-			pairAllowed = availW >= 880
-		}
 	case ma.class == "media" && mb.class == "media":
 		pairAllowed = true
 	case ma.class == "param_table" && mb.class == "param_table":
@@ -527,9 +524,6 @@ func canPairVisualSegments(doc *Document, a, b visualFlowSeg, availW float32) bo
 	maxH := float32(math.Max(float64(ma.estH), float64(mb.estH)))
 	minH := float32(math.Min(float64(ma.estH), float64(mb.estH)))
 	maxRatio := float32(1.50)
-	if isPlateGroupPair {
-		maxRatio = 2.20
-	}
 	if minH <= 0 || maxH/minH > maxRatio {
 		return false
 	}

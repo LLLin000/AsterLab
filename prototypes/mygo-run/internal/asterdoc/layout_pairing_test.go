@@ -48,14 +48,14 @@ func TestCanPairVisualSegments(t *testing.T) {
 	if canPairVisualSegments(doc, byID["gt-3"], byID["pl-12"], 760) {
 		t.Fatal("expected 3-row group_table + 12-well plate NOT to pair below 780px")
 	}
-	if !canPairVisualSegments(doc, byID["gt-3"], byID["pl-12"], 820) {
-		t.Fatal("expected 3-row group_table + 12-well plate to pair at 820px")
+	if canPairVisualSegments(doc, byID["gt-3"], byID["pl-12"], 820) {
+		t.Fatal("expected 3-row group_table + 12-well plate NOT to pair (full-width intrinsic layout)")
 	}
-	if !canPairVisualSegments(doc, byID["pl-12"], byID["gt-3"], 820) {
-		t.Fatal("expected 12-well plate + 3-row group_table to pair symmetrically")
+	if canPairVisualSegments(doc, byID["pl-12"], byID["gt-3"], 820) {
+		t.Fatal("expected 12-well plate + 3-row group_table NOT to pair (full-width intrinsic layout)")
 	}
-	if !canPairVisualSegments(doc, byID["gt-3"], byID["pl-96"], 920) {
-		t.Fatal("expected 96-well plate + 3-row group_table Figure+Aside pairing at 920px")
+	if canPairVisualSegments(doc, byID["gt-3"], byID["pl-96"], 920) {
+		t.Fatal("expected 96-well plate + 3-row group_table NOT to pair (full-width intrinsic layout)")
 	}
 	if canPairVisualSegments(doc, byID["gt-3"], byID["pl-96"], 680) {
 		t.Fatal("expected 96-well plate + group_table NOT to pair at 680px")

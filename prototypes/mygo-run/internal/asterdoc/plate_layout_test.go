@@ -536,7 +536,6 @@ groups: {}
 		}
 	}
 	v.plateSelections = map[string][]string{"plate-blank": sel}
-	v.plateFillMode = map[string]int{"plate-blank": 2}
 	*v.ensureWidgetDraft("pl_s:plate-blank", "100") = "10"
 	*v.ensureWidgetDraft("pl_u:plate-blank", "uM") = "uM"
 	*v.ensureWidgetDraft("pl_f:plate-blank", "2") = "2"
@@ -548,6 +547,10 @@ groups: {}
 		c.SetTheme(theme.LightTheme())
 		v.Render()
 	}, 1100, 820)
+	tt.Frame()
+	if err := tt.Click("梯度稀释"); err != nil {
+		t.Fatalf("click 梯度稀释 popover trigger: %v", err)
+	}
 	tt.Frame()
 	if err := tt.Click("生成梯度"); err != nil {
 		t.Fatalf("click 生成梯度: %v", err)

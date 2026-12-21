@@ -442,44 +442,41 @@ func TestPlateAndDocCraftRolloutDesktopDarkAndMobile402x874(t *testing.T) {
 	if ttDesk.HasText(longBase) {
 		t.Fatalf("expected raw 76-rune filename %q not rendered untruncated on desktop", longBase)
 	}
-	if !ttDesk.HasText("6/24") || !ttDesk.HasText("已选 2 孔 · 图层「分组」") {
+	if !ttDesk.HasText("6/24") || !ttDesk.HasText("已选 2 孔") {
 		t.Fatalf("expected NumericRoll counters on desktop, texts=%v", ttDesk.Texts())
 	}
 
 	// Scroll slightly so both the middle-truncated embed card and the plate + floating bar sit cleanly in frame.
-	if r, ok := ttDesk.Find("已选 2 孔 · 图层「分组」"); ok && r.Y+r.H > 748 {
+	if r, ok := ttDesk.Find("已选 2 孔"); ok && r.Y+r.H > 748 {
 		ttDesk.Scroll(ui.Point{X: 590, Y: 380}, 0, r.Y+r.H-720)
 		settleFigureFrames(ttDesk, 100)
 	}
 	savePlateDocRolloutShotIfRequested(t, ttDesk, "rollout_plate_doc_dark_1180x760.png")
 
-	// Verify FloatingBarTransition + recessed direction switch ("按行"/"按列") works without panic
-	// when switching modes and clearing selection.
-	if err := ttDesk.Click("填充模式：梯度稀释"); err != nil {
-		t.Fatalf("click 梯度稀释: %v", err)
+	// Verify single-line selection bar + progressive-disclosure serial dilution popover + Legend-as-Palette + overflow clear menu.
+	if err := ttDesk.Click("梯度稀释"); err != nil {
+		t.Fatalf("click 梯度稀释 popover button: %v", err)
 	}
 	settleFigureFrames(ttDesk, 80)
 	if err := ttDesk.Click("按列"); err != nil {
 		t.Fatalf("click recessed direction 按列: %v", err)
 	}
 	settleFigureFrames(ttDesk, 80)
-	if err := ttDesk.Click("清空所选孔位"); err != nil {
-		t.Fatalf("click SlideConfirm guard trigger 清空所选孔位: %v", err)
+	// Close popover cleanly before opening overflow menu.
+	if err := ttDesk.Click("梯度稀释"); err != nil {
+		t.Fatalf("close 梯度稀释 popover: %v", err)
+	}
+	settleFigureFrames(ttDesk, 80)
+	if err := ttDesk.Click("更多孔位操作"); err != nil {
+		t.Fatalf("click overflow menu 更多孔位操作: %v", err)
 	}
 	settleFigureFrames(ttDesk, 120)
-	if !ttDesk.HasText("向右滑动清空所选") {
-		t.Fatalf("expected SlideConfirm popover label, texts=%v", ttDesk.Texts())
+	if err := ttDesk.Click("清空所选孔位"); err != nil {
+		t.Fatalf("click 清空所选孔位 in overflow menu: %v", err)
 	}
-	handleInfo, ok := ttDesk.AccessByRole(ui.RoleButton, "向右滑动清空所选")
-	if !ok {
-		t.Fatalf("expected accessible handle for SlideConfirm, texts=%v", ttDesk.Texts())
-	}
-	sx := handleInfo.Bounds.X + handleInfo.Bounds.W/2
-	sy := handleInfo.Bounds.Y + handleInfo.Bounds.H/2
-	ttDesk.Drag(ui.Point{X: sx, Y: sy}, ui.Point{X: sx + 240, Y: sy})
-	settleFigureFrames(ttDesk, 240)
+	settleFigureFrames(ttDesk, 200)
 	if updatedPlate, ok := vDesktop.Doc.PlateByID("plate-rollout"); !ok || len(updatedPlate.Groups["g-ctrl"]) != 1 || updatedPlate.Groups["g-ctrl"][0] != "A3" {
-		t.Fatalf("expected A1, A2 cleared from g-ctrl via SlideConfirm guard, src=\n%s", curSrc)
+		t.Fatalf("expected A1, A2 cleared from g-ctrl via overflow menu, src=\n%s", curSrc)
 	}
 
 	// 2. Mobile 402x874: middle-truncated filename (<=32 runes), edge-faded relation strip,

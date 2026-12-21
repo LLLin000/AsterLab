@@ -663,30 +663,24 @@ func (v *View) renderUnifiedGroupTable(
 						}
 					})
 
+					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Line1))
 					ui.Column().Style(
 						style.Width(style.Fill),
-						style.Radius(float32(tok.ControlRadius)),
-						style.BorderWidth(1),
-						style.BorderColor(tok.HairlineDivider),
-						style.Overflow(style.Clip),
-					).Dividers(style.Rule{Width: 1, Color: tok.HairlineDivider}).Children(func() {
-					for rowPos, idx := range coreIndices {
+					).Dividers(style.Rule{Width: 1, Color: tok.Line1}).Children(func() {
+					for _, idx := range coreIndices {
 						idx := idx
 						rm := rows[idx]
 						gid, gname, role, _, indStr, repStr, indN, techR := rowMeta(idx, rm)
 						fm, _ := rm["factors"].(map[string]any)
 						rowHover := ui.NewSignal(false)
-						rowBg := style.Transparent
-						if rowPos%2 == 1 {
-							rowBg = tok.TableStripe
-						}
 						rowAttrs := []style.Attr{
 							style.Width(style.Fill),
-							style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
-							style.Background(rowBg),
+							style.MinHeight(float32(tok.Spacing32)),
+							style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+							style.Background(style.Transparent),
 							style.Align(style.Center),
 							style.Gap(float32(tok.Spacing8)),
-							style.Hover(style.Background(tok.SelectedRow)),
+							style.Hover(style.Background(tok.Fill1)),
 							ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 						}
 						if touchMode {
@@ -975,30 +969,24 @@ func (v *View) renderUnifiedGroupTable(
 							ui.Box().Style(style.Width(float32(tok.Spacing24)), style.NoShrink(true))
 						}
 					})
+					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Line1))
 				}
 
 				ui.Column().Style(
 					style.Width(style.Fill),
-					style.Radius(float32(tok.ControlRadius)),
-					style.BorderWidth(1),
-					style.BorderColor(tok.HairlineDivider),
-					style.Overflow(style.Clip),
-				).Dividers(style.Rule{Width: 1, Color: tok.HairlineDivider}).Children(func() {
+				).Dividers(style.Rule{Width: 1, Color: tok.Line1}).Children(func() {
 				for idx, rm := range rows {
 					idx, rm := idx, rm
 					gid, gname, role, cond, indStr, repStr, indN, techR := rowMeta(idx, rm)
 					rowHover := ui.NewSignal(false)
-					rowBg := style.Transparent
-					if idx%2 == 1 {
-						rowBg = tok.TableStripe
-					}
 					rowAttrs := []style.Attr{
 						style.Width(style.Fill),
-						style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
-						style.Background(rowBg),
+						style.MinHeight(float32(tok.Spacing32)),
+						style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+						style.Background(style.Transparent),
 						style.Align(style.Center),
 						style.Gap(float32(tok.Spacing8)),
-						style.Hover(style.Background(tok.SelectedRow)),
+						style.Hover(style.Background(tok.Fill1)),
 						ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 					}
 					if touchMode {
@@ -1036,9 +1024,6 @@ func (v *View) renderUnifiedGroupTable(
 												style.NoShrink(true),
 												style.Align(style.Center),
 												style.Gap(float32(tok.Spacing4)*0.5),
-												style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
-												style.Radius(float32(tok.ControlRadius)),
-												style.Background(tok.RecessedWell),
 											).Children(func() {
 												renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing24)+float32(tok.Spacing8), rowHover)
 												ui.Text("个空白孔").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
@@ -1048,16 +1033,15 @@ func (v *View) renderUnifiedGroupTable(
 												style.NoShrink(true),
 												style.Align(style.Center),
 												style.Gap(float32(tok.Spacing4)*0.5),
-												style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
-												style.Radius(float32(tok.ControlRadius)),
-												style.Background(tok.RecessedWell),
 											).Children(func() {
 												if indStr != "" {
 													ui.Text("n=").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 												}
 												renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing24)+float32(tok.Spacing4), rowHover)
-												ui.Text("×").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-												renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing24)+float32(tok.Spacing8), rowHover)
+												if repStr != "" || rowHover.Get() {
+													ui.Text("×").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+													renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing24)+float32(tok.Spacing8), rowHover)
+												}
 											})
 										}
 									} else {
