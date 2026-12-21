@@ -5,8 +5,6 @@ import (
 
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
-	astermotion "github.com/LLLin000/AsterUI/motion"
-	astertokens "github.com/LLLin000/AsterUI/tokens"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -146,7 +144,7 @@ func (v *View) RenderFloatingToolbar(locked bool) {
 		}
 	}
 
-	grp := astertokens.NewLiquidGroup(tok.Tokens, float32(tok.PillRadius))
+	grp := theme.NewLiquidGroup(tok, 20)
 	grp.Key("doc-floating-toolbar").Style(s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 		// Group A: 6 high-frequency Markdown formatting icons inside a Liquid Glass capsule
 		formatPill := grp.Pane(ui.Row().Key("ftb-format-pill").Style(
@@ -154,9 +152,9 @@ func (v *View) RenderFloatingToolbar(locked bool) {
 			s.Gap(float32(tok.Spacing4)),
 			s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
 			s.Radius(float32(tok.PillRadius)),
-			astermotion.LiquidCapsuleTransition("doc-ftb-format"),
+			theme.LiquidCapsuleTransition("ftb-pill"),
 		))
-		theme.ApplyCapsuleGlass(formatPill, tok, true)
+		theme.ApplyFluidFloatingBar(formatPill, tok, true)
 		formatPill.Children(func() {
 			toolBtn("heading", lucide.Heading(), "标题层级 H1–H3 (#)", false, func() {
 				v.applyMarkdownLineTransform(cycleMarkdownHeading)
@@ -187,9 +185,9 @@ func (v *View) RenderFloatingToolbar(locked bool) {
 			s.Align(s.Center),
 			s.Padding(float32(tok.Spacing4)),
 			s.Radius(float32(tok.PillRadius)),
-			astermotion.LiquidCapsuleTransition("doc-ftb-insert"),
+			theme.LiquidCapsuleTransition("doc-ftb-insert"),
 		))
-		theme.ApplyCapsuleGlass(insertPill, tok, true)
+		theme.ApplyFluidFloatingBar(insertPill, tok, true)
 		insertPill.Children(func() {
 			toolBtn("insert", lucide.Plus(), "插入科学组件 / 步骤 / 图片 (/)", true, func() {
 				v.TriggerSlashFromToolbar()

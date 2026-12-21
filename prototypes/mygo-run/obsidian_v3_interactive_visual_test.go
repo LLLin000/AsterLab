@@ -484,7 +484,7 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 		st.Frame()
 		st.Scroll(ui.Point{X: 550, Y: 360}, 0, 160)
 		st.Frame()
-		if err := st.RightClick("操作块 chk1"); err != nil {
+		if err := st.RightClick("操作块 · 检查清单"); err != nil {
 			t.Fatalf("RightClick step block: %v", err)
 		}
 		st.Advance(220 * time.Millisecond)

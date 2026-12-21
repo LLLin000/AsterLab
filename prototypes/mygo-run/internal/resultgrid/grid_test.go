@@ -133,3 +133,41 @@ func TestGridNativeTableCellSelectAndTypeToEdit(t *testing.T) {
 		t.Fatalf("expected TypeToEdit commit 3.14 at (0,0), got val=%v raw=%q err=%q cell=%+v", val, *g.input(0, 0), g.Error, got)
 	}
 }
+
+func TestGridInvalidEditAndOverwriteErrorSurfaced(t *testing.T) {
+	v := 1.23
+	g := New(schema(), []Cell{{Row: 0, Column: 0, Value: &v, Status: "raw"}})
+	tt := ui.NewTester(func() { View(g, Options{FullWidth: false}) }, 1000, 500)
+	tt.Frame()
+
+	// Invalid commit surfaces error banner without destroying table.
+	if err := tt.Click("1.23"); err != nil {
+		t.Fatalf("click cell 1.23: %v", err)
+	}
+	tt.Frame()
+	tt.Type("abc")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if g.Error != "Invalid numeric value" || !tt.HasText("Invalid numeric value") {
+		t.Fatalf("expected surfaced error banner, g.Error=%q texts=%v", g.Error, tt.Texts())
+	}
+	if !tt.HasText("A") {
+		t.Fatalf("table row header disappeared after invalid edit: %v", tt.Texts())
+	}
+
+	// Recover with valid numeric value.
+	if err := tt.Click("abc"); err != nil {
+		t.Fatalf("click cell abc: %v", err)
+	}
+	tt.Frame()
+	tt.Type("2.5")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if g.Error != "" || tt.HasText("Invalid numeric value") {
+		t.Fatalf("expected error cleared after valid edit, g.Error=%q texts=%v", g.Error, tt.Texts())
+	}
+	got, _ := g.CellAt(0, 0)
+	if got.Value == nil || *got.Value != 2.5 {
+		t.Fatalf("expected 2.5 after recovery, got %+v", got)
+	}
+}

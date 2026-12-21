@@ -447,11 +447,7 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				if editingCap {
 					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-						capPh := "添加图注…"
-						if !cardHoverSig.Get() && v.FocusedTableCell != capFocusKey && strings.TrimSpace(*capBuf) == "" {
-							capPh = ""
-						}
-						ti := BorderlessTextInput(tok, capBuf, float32(tok.TextMeta), false, capPh)
+						ti := BorderlessTextInput(tok, capBuf, float32(tok.TextMeta), false, "添加图注…")
 						ti.Style(style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 						ti.OnSubmit(func() {
 							v.FocusedTableCell = ""

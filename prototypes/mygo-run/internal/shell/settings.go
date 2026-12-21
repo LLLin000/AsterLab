@@ -102,30 +102,26 @@ func settingsSelect[T comparable](sh *Shell, key string, cur T, opts []component
 		if st.selectSigs == nil {
 			st.selectSigs = map[string]any{}
 		}
-		if existing, ok := st.selectSigs[key].(*ui.Signal[T]); ok && existing != nil {
+		if existing, ok := st.selectSigs[key].(*ui.Signal[T]); ok && existing != nil && existing.Peek() == cur {
 			sig = existing
-			mobileExtraMu.Unlock()
-			if sig.Peek() != cur {
-				sig.Set(cur)
-			}
 		} else {
 			sig = ui.NewSignal(cur)
 			st.selectSigs[key] = sig
-			mobileExtraMu.Unlock()
-			ui.Watch(sig.Get, func(v, _ T) {
-				if onChange != nil {
-					onChange(v)
-				}
-			})
 		}
+		mobileExtraMu.Unlock()
 	} else {
 		sig = ui.NewSignal(cur)
-		ui.Watch(sig.Get, func(v, _ T) {
-			if onChange != nil {
-				onChange(v)
-			}
-		})
 	}
+	// Always bind a fresh Watch in the current DynamicOn owner on every render so
+	// dropdowns never go dead after the first rebuild; skip initial / no-op fires.
+	ui.Watch(sig.Get, func(v, prev T) {
+		if v == prev || v == cur {
+			return
+		}
+		if onChange != nil {
+			onChange(v)
+		}
+	})
 	sel := components.Select(sig, opts)
 	if width > 0 {
 		sel.Style(style.MinWidth(width), style.NoShrink(true))
@@ -317,7 +313,7 @@ func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, cate
 				}
 
 				ui.ScrollView().Key("settings-body-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
-					ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(4), t.Space(5), t.Space(8), t.Space(5)), style.Gap(float32(tok.Spacing16))).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(4), t.Space(5), max(t.Space(8), float32(tok.Spacing32)), t.Space(5)), style.Gap(float32(tok.Spacing16))).Children(func() {
 						lastCat := -1
 						for _, g := range grouped {
 							cat := categories[g.catIdx]
@@ -565,8 +561,13 @@ func (s *Shell) renderObsidianSettingsDialog() {
 				style.Padding(0),
 				style.Gap(0),
 				style.Overflow(style.Clip),
-				theme.ModalDialogTransition(),
+				theme.LiquidDialogTransition(),
 			)
+			panel.OnShortcut(0, ui.KeyEscape, func() {
+				s.VaultSettingsOpen = false
+				openSig.Set(false)
+				s.Invalidate()
+			})
 			kit.ApplyElevation(panel, tok, kit.ElevationModal)
 			panel.Children(func() {
 				s.renderSettingsPanel(tok, &s.SettingsView, s.obsidianSettingsCategories(), settingsOptions{
@@ -1127,16 +1128,24 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 
 	applyThemeChoice := func(choice string) {
 		s.ThemeSource = choice
-		if s.window != nil {
-			switch choice {
-			case "light":
-				mygo.Theme.SetSource(mygo.ThemeLight)
-			case "dark":
-				mygo.Theme.SetSource(mygo.ThemeDark)
-			default:
-				mygo.Theme.SetSource(mygo.ThemeSystem)
+		var wantDark bool
+		switch choice {
+		case "light":
+			mygo.Theme.SetSource(mygo.ThemeLight)
+			wantDark = false
+		case "dark":
+			mygo.Theme.SetSource(mygo.ThemeDark)
+			wantDark = true
+		default:
+			mygo.Theme.SetSource(mygo.ThemeSystem)
+			if c != nil && c.Theme() != nil {
+				wantDark = c.Theme().Dark
 			}
 		}
+		if c != nil {
+			c.SetTheme(theme.PaletteFor(s.ThemePreset, wantDark, s.LiquidGlass))
+		}
+		s.SyncThemeLook()
 		s.notifySettingsChanged()
 		s.Invalidate()
 	}
@@ -1401,10 +1410,14 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 						Title:       "历史版本快照",
 						Description: "自动保留最近 20 个本地快照",
 						Keywords:    []string{"snapshot", "recovery", "history", "文件恢复", "快照", "历史版本", "恢复"},
-						Stacked:     len(s.CurrentSnapshots) > 0,
+						Stacked:     (s.RenderRecoverySnapshots != nil && s.CurrentDocRelPath != "") || len(s.CurrentSnapshots) > 0,
 						Build: func() {
 							if s.CurrentDocRelPath == "" {
 								ui.Text("需打开实验").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.NoShrink(true))
+								return
+							}
+							if s.RenderRecoverySnapshots != nil {
+								s.RenderRecoverySnapshots(s.CurrentDocRelPath)
 								return
 							}
 							if len(s.CurrentSnapshots) == 0 {

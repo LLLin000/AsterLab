@@ -62,13 +62,8 @@ func (s *Shell) renderVaultSwitcherFooter(tok theme.Tokens) {
 			}
 			ui.Icon(lucide.Database()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(iconCol), style.NoShrink(true))
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Text(curName).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text),
-						style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
-					if s.IsTempSandboxVault {
-						components.Badge("临时", components.BadgeWarning)
-					}
-				})
+				ui.Text(curName).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text),
+					style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
 				if curPath != "" {
 					ui.Text(curPath).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted),
 						style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
@@ -224,7 +219,7 @@ func (s *Shell) renderVaultLauncherDialog() {
 					style.Padding(0),
 					style.Gap(0),
 					style.Overflow(style.Clip),
-					theme.ModalDialogTransition(),
+					theme.LiquidDialogTransition(),
 				)
 				kit.ApplyElevation(panel, tok, kit.ElevationModal)
 				panel.Children(func() {

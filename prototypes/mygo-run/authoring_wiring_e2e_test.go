@@ -481,3 +481,121 @@ func TestAuthoringStepNestedDirectivesLayoutAndUpgrade(t *testing.T) {
 		t.Fatalf("unexpected reopened nested InspectorTarget: %+v", reopened)
 	}
 }
+
+func TestAuthoringSaveCustomWritesDirectiveAndSlotPersistenceE2E(t *testing.T) {
+	vaultRoot := t.TempDir()
+	a, sh := newWiredFSMTestApp(t, vaultRoot)
+
+	customID := "custom_plate_save_bind_e2e"
+	t.Cleanup(func() { _ = vizreg.DefaultRegistry().UnregisterCustom(customID) })
+
+	relPath := "2026-12-21-save-bind-slots.asterml"
+	baseRes := astercmd.ExecuteBatch("# 保存绑定与插槽持久化测试\n\n", astercmd.BatchRequest{
+		Mode:        astercmd.ModeEdit,
+		PlateFormat: 96,
+		ExcessPct:   10,
+		Operations: []astercmd.Operation{{
+			CommandID: "plate.create",
+			Args:      map[string]any{"title": "原始 96 孔板", "format": 96},
+		}},
+	})
+	if !baseRes.OK || len(baseRes.AffectedIDs) == 0 {
+		t.Fatalf("seed plate.create failed: %+v", baseRes.Error)
+	}
+	plateID := baseRes.AffectedIDs[0]
+	if err := os.WriteFile(a.vault.AbsPath(relPath), []byte(baseRes.NextSource), 0o644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	a.openVaultFileInActivePane(relPath, "保存绑定与插槽持久化测试")
+	ld := a.activeLiveDoc()
+	if ld == nil {
+		t.Fatalf("expected activeLiveDoc non-nil")
+	}
+	applyLive := func(next string) {
+		if err := ld.ApplyEdit(next); err != nil {
+			t.Fatalf("applyLive: %v", err)
+		}
+		_ = ld.Flush()
+	}
+
+	// Open Inspector on an unlinked built-in plate module.
+	a.openLiveModuleInspector(relPath, ld, nil, plateID, "plate", false, applyLive)
+	st := sh.InspectorState()
+	if st == nil || st.Callbacks.OnSaveCustom == nil || st.Callbacks.OnSetStructure == nil {
+		t.Fatalf("expected OnSaveCustom and OnSetStructure wired")
+	}
+
+	// 1. P0-7: OnSaveCustom MUST write `# @custom_def: <id>@<version>` into `.asterml`.
+	fork, err := vizreg.DefaultRegistry().ForkFromL3("plate", customID, "我的 96 孔板", nil)
+	if err != nil {
+		t.Fatalf("ForkFromL3: %v", err)
+	}
+	if err := a.vault.SaveCustomComponent(fork); err != nil {
+		t.Fatalf("SaveCustomComponent v1: %v", err)
+	}
+	savedV1, err := a.vault.LoadCustomComponent(customID)
+	if err != nil {
+		t.Fatalf("LoadCustomComponent v1: %v", err)
+	}
+	if err := vizreg.DefaultRegistry().RegisterCustom(savedV1); err != nil {
+		t.Fatalf("RegisterCustom v1: %v", err)
+	}
+	st.Callbacks.OnSaveCustom(savedV1)
+
+	diskBytes, err := os.ReadFile(a.vault.AbsPath(relPath))
+	if err != nil {
+		t.Fatalf("ReadFile after OnSaveCustom: %v", err)
+	}
+	if !strings.Contains(string(diskBytes), "# @custom_def: "+customID+"@1") {
+		t.Fatalf("expected # @custom_def: %s@1 persisted in .asterml after OnSaveCustom, got:\n%s", customID, string(diskBytes))
+	}
+
+	// Publish v2 and verify reopening Inspector stays bound to v1 (so the upgrade banner appears).
+	v2 := savedV1.Clone()
+	v2.Title = "我的 96 孔板 v2"
+	if err := a.vault.SaveCustomComponent(v2); err != nil {
+		t.Fatalf("SaveCustomComponent v2: %v", err)
+	}
+	savedV2, err := a.vault.LoadCustomComponent(customID)
+	if err != nil || savedV2.Version != 2 {
+		t.Fatalf("expected v2 saved, err=%v def=%+v", err, savedV2)
+	}
+	if err := vizreg.DefaultRegistry().RegisterCustom(savedV2); err != nil {
+		t.Fatalf("RegisterCustom v2: %v", err)
+	}
+
+	// 2. P0-6: OnSetStructure persists `# @slots:` into `.asterml` and survives reopen.
+	if err := st.Callbacks.OnSetStructure(plateID, map[string][]string{"annotations": {"badge", "metric"}}); err != nil {
+		t.Fatalf("OnSetStructure persist: %v", err)
+	}
+	diskBytes, err = os.ReadFile(a.vault.AbsPath(relPath))
+	if err != nil {
+		t.Fatalf("ReadFile after OnSetStructure: %v", err)
+	}
+	if !strings.Contains(string(diskBytes), "# @slots:") {
+		t.Fatalf("expected # @slots: directive persisted in .asterml, got:\n%s", string(diskBytes))
+	}
+
+	// Reopen Inspector cleanly and verify both custom_def v1 binding AND slot structure survived.
+	sh.SetInspectorState(nil)
+	a.openLiveModuleInspector(relPath, ld, nil, plateID, "plate", false, applyLive)
+	reopened := sh.InspectorState()
+	if reopened == nil || reopened.Target == nil {
+		t.Fatalf("expected reopened InspectorTarget")
+	}
+	if reopened.Target.DefID != customID || reopened.Target.DefVersion != 1 {
+		t.Fatalf("expected reopened target bound to %s@1 for upgrade banner, got %s@%d", customID, reopened.Target.DefID, reopened.Target.DefVersion)
+	}
+	gotSlots := reopened.Target.SlotChildren["annotations"]
+	if len(gotSlots) != 2 || gotSlots[0] != "badge" || gotSlots[1] != "metric" {
+		t.Fatalf("expected reopened slot structure [badge metric], got %v", reopened.Target.SlotChildren)
+	}
+
+	// Clearing slots removes `# @slots:` directive cleanly.
+	if err := reopened.Callbacks.OnSetStructure(plateID, nil); err != nil {
+		t.Fatalf("OnSetStructure clear: %v", err)
+	}
+	if strings.Contains(ld.Source, "# @slots:") {
+		t.Fatalf("expected # @slots: cleared when empty:\n%s", ld.Source)
+	}
+}

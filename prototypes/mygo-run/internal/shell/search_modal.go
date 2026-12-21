@@ -23,7 +23,41 @@ func (s *Shell) refreshGlobalSearch() {
 		return
 	}
 	if s.OnGlobalSearch != nil {
-		s.GlobalSearchHits = s.OnGlobalSearch(q)
+		raw := s.OnGlobalSearch(q)
+		var exact, semantic []vault.SearchHit
+		lq := strings.ToLower(q)
+		for _, h := range raw {
+			if strings.HasPrefix(h.Snippet, "语义相近 · ") {
+				// Skip weak semantic fallbacks pointing at generic blank/untitled templates or unrelated docs.
+				lowTitle := strings.ToLower(h.Title)
+				if strings.Contains(lowTitle, "空白实验") || strings.Contains(lowTitle, "未命名实验") {
+					continue
+				}
+				hay := strings.ToLower(h.Title + " " + h.Folder + " " + h.RelPath + " " + h.Snippet)
+				if !strings.Contains(hay, lq) && len([]rune(q)) >= 3 {
+					// Require at least one shared rune-bigram for non-substring semantic fallback.
+					qRunes := []rune(lq)
+					shared := false
+					for i := 0; i+1 < len(qRunes); i++ {
+						if strings.Contains(hay, string(qRunes[i:i+2])) {
+							shared = true
+							break
+						}
+					}
+					if !shared {
+						continue
+					}
+				}
+				semantic = append(semantic, h)
+			} else {
+				exact = append(exact, h)
+			}
+		}
+		if len(exact) > 0 {
+			s.GlobalSearchHits = exact
+		} else {
+			s.GlobalSearchHits = semantic
+		}
 		return
 	}
 	lq := strings.ToLower(q)
@@ -209,7 +243,7 @@ func (s *Shell) renderGlobalSearchModal() {
 				style.MaxHeight(panelH),
 				style.Padding(float32(tok.Spacing16)),
 				style.Gap(float32(tok.Spacing8)),
-				theme.QuickPaletteTransition(),
+				theme.LiquidDialogTransition(),
 			)
 			kit.ApplyElevation(panel, tok, kit.ElevationModal)
 			panel.OnShortcut(0, ui.KeyDown, func() { stepCursor(1) })
@@ -231,6 +265,22 @@ func (s *Shell) renderGlobalSearchModal() {
 			panel.OnShortcut(0, ui.KeyEscape, func() {
 				s.GlobalSearchOpen = false
 				openSig.Set(false)
+				s.Invalidate()
+			})
+			panel.OnShortcut(ui.Cmd, ui.KeyK, func() {
+				s.GlobalSearchOpen = false
+				openSig.Set(false)
+				s.PaletteMode = "commands"
+				s.PaletteOpen = true
+				s.PaletteCursor = 0
+				s.Invalidate()
+			})
+			panel.OnShortcut(ui.Cmd, ui.KeyO, func() {
+				s.GlobalSearchOpen = false
+				openSig.Set(false)
+				s.PaletteMode = "files"
+				s.PaletteOpen = true
+				s.PaletteCursor = 0
 				s.Invalidate()
 			})
 
@@ -327,7 +377,7 @@ func (s *Shell) renderGlobalSearchModal() {
 					})
 				})
 
-				rowH := float32(tok.Spacing48)
+				rowH := float32(tok.RowHeight)
 				listMaxH := min(float32(tok.Spacing48)*8.5, max(float32(180), panelH-156))
 				ui.Show(func() bool { return strings.TrimSpace(qSig.Get()) != "" && len(shownRowsMemo.Get()) > 0 }, func() {
 					searchList = ui.List(shownRowsMemo, func(r searchResultRow) string { return r.key }, func(r searchResultRow, row ui.ListRow) {
@@ -341,8 +391,9 @@ func (s *Shell) renderGlobalSearchModal() {
 							})
 							row.Element().Style(
 								style.Width(style.Fill),
+								style.Height(rowH),
 								style.Direction(style.Horizontal),
-								style.Padding(float32(tok.Spacing8), float32(tok.Spacing8), float32(tok.Spacing4), float32(tok.Spacing8)),
+								style.Padding(0, float32(tok.Spacing8)),
 								style.Radius(tok.InnerDialogRadius(tok.Spacing8)),
 								style.Hover(style.Background(tok.GhostHover)),
 								style.Align(style.Center),
@@ -373,10 +424,11 @@ func (s *Shell) renderGlobalSearchModal() {
 						})
 						row.Element().Style(
 							style.Width(style.Fill),
+							style.Height(rowH),
 							style.Direction(style.Horizontal),
 							style.Align(style.Center),
 							style.Gap(float32(tok.Spacing8)),
-							style.Padding(float32(tok.Spacing4), float32(tok.Spacing12), float32(tok.Spacing4), float32(tok.Spacing32)),
+							style.Padding(0, float32(tok.Spacing12), 0, float32(tok.Spacing32)),
 							style.Radius(tok.InnerDialogRadius(tok.Spacing8)),
 							style.Background(func() style.Color {
 								if row.Selected() {

@@ -130,30 +130,134 @@ func (s *Shell) drawerTabsForContext(ctx drawerContextKind) (shortLabels, fullTi
 	return shortLabels, fullTitles
 }
 
+func renderDrawerLiquidLensPill[T comparable](
+	tok theme.Tokens,
+	selected *ui.Signal[T],
+	options []craft.SharedPillOption[T],
+	matchKey string,
+	label string,
+	onChange func(T),
+) ui.Element {
+	track := ui.Row().Role(ui.RoleRadioGroup).BaseStyle(
+		style.Direction(style.Horizontal),
+		craft.RecessedWellStyle(tok.Tokens),
+		style.Width(style.Fill),
+		style.Padding(float32(tok.Spacing4)),
+		style.Radius(float32(tok.PillRadius)),
+		style.Align(style.Center),
+		style.Gap(float32(tok.Spacing4)),
+	)
+	if label != "" {
+		track.Label(label)
+	}
+	track.Children(func() {
+		for _, opt := range options {
+			opt := opt
+			isSelected := func() bool {
+				return selected != nil && selected.Get() == opt.Value
+			}
+			btn := ui.ButtonBase().
+				Role(ui.RoleRadio).
+				Label(opt.Label).
+				Checked(isSelected).
+				BaseStyle(
+					style.Grow(1),
+					style.MinWidth(0),
+					style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+					style.Radius(float32(tok.PillRadius)),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.Cursor(style.CursorPointer),
+					style.Hover(style.Background(tok.GhostHover)),
+				)
+			theme.ApplyTactilePress(btn)
+			btn.OnClick(func() {
+				if selected != nil {
+					selected.Set(opt.Value)
+				}
+				if onChange != nil {
+					onChange(opt.Value)
+				}
+			})
+			btn.Children(func() {
+				ui.Box().IgnoreInput(true).Style(
+					style.Position(style.Absolute),
+					style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+				).Children(func() {
+					ui.Show(isSelected, func() {
+						ui.Box().IgnoreInput(true).Style(
+							style.Position(style.Absolute),
+							style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+							style.Radius(float32(tok.PillRadius)),
+							style.Background(tok.Surface),
+							style.BorderWidth(1),
+							style.BorderColor(tok.Border),
+							style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient}),
+							theme.LiquidLens(matchKey),
+						)
+					})
+				})
+				ui.Text(opt.Label).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.FontWeight(style.Medium),
+					style.SingleLine(true),
+					style.Ellipsis("…"),
+					style.TextColor(func() style.Color {
+						if isSelected() {
+							return tok.Text
+						}
+						return tok.TextMuted
+					}),
+				)
+			})
+		}
+	})
+	return track
+}
+
 func (s *Shell) rightDrawerHeader() {
 	c := ui.Current()
-	tok := theme.GetTokens(c.Theme())
+	tok := ui.Untrack(func() theme.Tokens { return theme.GetTokens(c.Theme()) })
 	s.ensureRightDrawerDefaults()
 	if s.RightTab == RightTabInspector {
-		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			kit.IconBox(tok, lucide.SlidersHorizontal(), tok.Text)
-			ui.Text("组件检视").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+			ui.Text("组件检视").Style(
+				style.FontSize(float32(tok.TextBody)),
+				style.FontWeight(style.Semibold),
+				style.TextColor(tok.Text),
+				style.SingleLine(true),
+				style.Ellipsis("…"),
+				style.MinWidth(0),
+				style.Grow(1),
+			).TooltipTruncated()
 		})
 		return
 	}
 	if s.RightTab == 3 {
 		inSettings := s.ensureNousDockedSettings()
-		title := "AsterNous"
-		if inSettings.Get() {
-			title = "科研助手设置"
-		}
-		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			agent.AsterOrb(tok.Tokens, agent.OrbOptions{
-				Size:   float32(tok.Spacing20),
-				State:  s.nousOrbState(),
-				Static: s.nousStaticOrb,
+		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.DynamicOn(s.nousOrbState, func(orbState agent.OrbState) {
+				agent.AsterOrb(tok.Tokens, agent.OrbOptions{
+					Size:   float32(tok.Spacing20),
+					State:  orbState,
+					Static: s.nousStaticOrb,
+				})
 			})
-			ui.Text(title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+			ui.Text(func() string {
+				if inSettings.Get() {
+					return "科研助手设置"
+				}
+				return "AsterNous"
+			}).Style(
+				style.FontSize(float32(tok.TextBody)),
+				style.FontWeight(style.Semibold),
+				style.TextColor(tok.Text),
+				style.SingleLine(true),
+				style.Ellipsis("…"),
+				style.MinWidth(0),
+				style.Grow(1),
+			).TooltipTruncated()
 		})
 		return
 	}
@@ -163,7 +267,15 @@ func (s *Shell) rightDrawerHeader() {
 	if idx < 0 || idx >= len(titles) {
 		idx = 0
 	}
-	ui.Text(titles[idx]).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+	ui.Text(titles[idx]).Style(
+		style.FontSize(float32(tok.TextBody)),
+		style.FontWeight(style.Semibold),
+		style.TextColor(tok.Text),
+		style.SingleLine(true),
+		style.Ellipsis("…"),
+		style.MinWidth(0),
+		style.Grow(1),
+	).TooltipTruncated()
 }
 
 func (s *Shell) rightDrawer() {
@@ -211,13 +323,13 @@ func (s *Shell) rightDrawer() {
 func (s *Shell) rightDrawerBodyOnly(tok theme.Tokens) {
 	s.ensureRightDrawerDefaults()
 	if s.RightTab == 3 {
-		ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+		ui.Column().Key("rd-body-nous").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), theme.LiquidDrawerTransition()).Children(func() {
 			s.renderDockedAsterNousBody()
 		})
 		return
 	}
 	if s.RightTab == RightTabInspector {
-		ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+		ui.Box().Key("rd-body-inspector").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), theme.LiquidDrawerTransition()).Children(func() {
 			ui.ScrollView().Key("rd-inspector-scroll").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 				ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Gap(float32(tok.Spacing12))).Children(func() {
 					s.renderDrawerInspector(tok)
@@ -239,7 +351,7 @@ func (s *Shell) rightDrawerBodyOnly(tok theme.Tokens) {
 	if s.RightTab >= len(specs) {
 		s.RightTab = 0
 	}
-	ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+	ui.Box().Key(fmt.Sprintf("rd-body-ctx-%d-tab-%d", ctx, s.RightTab)).Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), theme.LiquidDrawerTransition()).Children(func() {
 		ui.ScrollView().Key("rd-body-scroll").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Gap(float32(tok.Spacing8))).Children(func() {
 				switch ctx {
@@ -302,12 +414,7 @@ func (s *Shell) renderDesktopRightRail(tok theme.Tokens) {
 	specs := s.drawerTabSpecsForContext(ctx)
 	railW := float32(tok.Spacing32) + float32(tok.Spacing8)
 	btnDim := float32(tok.Spacing32)
-	topPad := float32(tok.Spacing8)
-	if c := currentUIContext(); c != nil {
-		if tb := c.TitleBar().Get(); tb.Right > 0 && tb.Height > 0 {
-			topPad = tb.Height + float32(tok.Spacing4)
-		}
-	}
+	c := currentUIContext()
 
 	ui.Row().Style(
 		style.Width(railW),
@@ -319,7 +426,15 @@ func (s *Shell) renderDesktopRightRail(tok theme.Tokens) {
 		ui.Column().Style(
 			style.Grow(1),
 			style.Height(style.Fill),
-			style.Padding(topPad, float32(tok.Spacing4), float32(tok.Spacing8), float32(tok.Spacing4)),
+			style.Padding(0, float32(tok.Spacing4), float32(tok.Spacing8), float32(tok.Spacing4)),
+			style.PaddingTop(func() float32 {
+				if c != nil {
+					if tb := c.TitleBar().Get(); tb.Right > 0 && tb.Height > 0 {
+						return tb.Height + float32(tok.Spacing4)
+					}
+				}
+				return float32(tok.Spacing8)
+			}),
 			style.Gap(float32(tok.Spacing8)),
 			style.Align(style.Center),
 		).Children(func() {
@@ -431,10 +546,12 @@ func (s *Shell) renderDesktopRightRail(tok theme.Tokens) {
 				).Label("AsterNous AI")
 			components.Tooltip(nousBtn, "AsterNous AI")
 			nousBtn.Children(func() {
-				agent.AsterOrb(tok.Tokens, agent.OrbOptions{
-					Size:   float32(tok.Spacing24),
-					State:  s.nousOrbState(),
-					Static: s.nousStaticOrb,
+				ui.DynamicOn(s.nousOrbState, func(orbState agent.OrbState) {
+					agent.AsterOrb(tok.Tokens, agent.OrbOptions{
+						Size:   float32(tok.Spacing24),
+						State:  orbState,
+						Static: s.nousStaticOrb,
+					})
 				})
 			})
 			nousBtn.OnClick(func() {
@@ -761,14 +878,10 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 				olMode = 1
 			}
 			olSig := s.intSignal("rd-outline-filter", olMode, nil)
-			shellSharedPill(tok, olSig, []craft.SharedPillOption[int]{
+			renderDrawerLiquidLensPill(tok, olSig, []craft.SharedPillOption[int]{
 				{Value: 0, Label: "全部"},
 				{Value: 1, Label: "仅步骤"},
-			}, craft.SharedPillOptions{
-				MatchKey: "rd-ol-filter-pill",
-				Compact:  true,
-				Label:    "大纲筛选",
-			}, func(v int) {
+			}, "drawer-outline-lens", "大纲筛选", func(v int) {
 				next := v == 1
 				if next != s.OutlineOnlySteps {
 					s.OutlineOnlySteps = next
@@ -987,23 +1100,82 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 			ui.Text(statusLbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(statusColor), style.SingleLine(true))
 		})
 
-		// Presets row: 5m / 15m / 30m / 60m via SharedPill
+		// Presets row: 4-column equal grid so all 4 presets are 100% readable with zero ellipsis
 		presetSig := s.intSignal("rd-bt-preset-pill", bt.PresetMin, nil)
-		shellSharedPill(tok, presetSig, []craft.SharedPillOption[int]{
-			{Value: 5, Label: "5分"},
-			{Value: 15, Label: "15分"},
-			{Value: 30, Label: "30分"},
-			{Value: 60, Label: "60分"},
-		}, craft.SharedPillOptions{
-			MatchKey:  "rd-bt-preset-pill",
-			FillWidth: true,
-			Compact:   true,
-			Label:     "倒计时预设",
-		}, func(m int) {
-			if m > 0 {
-				bt.CustomMin = strconv.Itoa(m)
-				customMinSig.Set(bt.CustomMin)
-				applyMinutes(float64(m), m)
+		presetOpts := []struct {
+			val int
+			lbl string
+		}{
+			{5, "5分"},
+			{15, "15分"},
+			{30, "30分"},
+			{60, "60分"},
+		}
+		ui.Box().Role(ui.RoleRadioGroup).Label("倒计时预设").BaseStyle(
+			craft.RecessedWellStyle(tok.Tokens),
+			style.Width(style.Fill),
+			style.Columns(style.Repeat(4, style.Fr(1))),
+			style.Padding(float32(tok.Spacing4)),
+			style.Radius(float32(tok.PillRadius)),
+			style.Gap(float32(tok.Spacing4)),
+		).Children(func() {
+			for _, opt := range presetOpts {
+				opt := opt
+				isSelected := func() bool {
+					return presetSig.Get() == opt.val
+				}
+				btn := ui.ButtonBase().
+					Role(ui.RoleRadio).
+					Label(opt.lbl).
+					Checked(isSelected).
+					BaseStyle(
+						style.Width(style.Fill),
+						style.MinWidth(0),
+						style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)),
+						style.Radius(float32(tok.PillRadius)),
+						style.Align(style.Center),
+						style.Justify(style.Center),
+						style.Cursor(style.CursorPointer),
+						style.Hover(style.Background(tok.GhostHover)),
+					)
+				theme.ApplyTactilePress(btn)
+				btn.OnClick(func() {
+					presetSig.Set(opt.val)
+					bt.CustomMin = strconv.Itoa(opt.val)
+					customMinSig.Set(bt.CustomMin)
+					applyMinutes(float64(opt.val), opt.val)
+				})
+				btn.Children(func() {
+					ui.Box().IgnoreInput(true).Style(
+						style.Position(style.Absolute),
+						style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+					).Children(func() {
+						ui.Show(isSelected, func() {
+							ui.Box().IgnoreInput(true).Style(
+								style.Position(style.Absolute),
+								style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+								style.Radius(float32(tok.PillRadius)),
+								style.Background(tok.Surface),
+								style.BorderWidth(1),
+								style.BorderColor(tok.Border),
+								style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient}),
+								theme.LiquidLens("drawer-timer-preset-lens"),
+							)
+						})
+					})
+					ui.Text(opt.lbl).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.FontWeight(style.Medium),
+						style.FontFeatures("tnum"),
+						style.SingleLine(true),
+						style.TextColor(func() style.Color {
+							if isSelected() {
+								return tok.Text
+							}
+							return tok.TextMuted
+						}),
+					)
+				})
 			}
 		})
 
@@ -1032,8 +1204,17 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 			})
 		})
 
-		// Countdown readout + Start/Pause/Reset
-		timerWell := ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8)), style.Radius(tok.InnerPanelRadius(tok.Spacing4)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Align(style.Center), style.Gap(float32(tok.Spacing8)))
+		// Countdown readout on row 1 + balanced Start/Pause & Reset buttons on row 2 (zero card overflow)
+		timerWell := ui.Column().Style(
+			style.Width(style.Fill),
+			style.Padding(float32(tok.Spacing8)),
+			style.Radius(tok.InnerPanelRadius(tok.Spacing4)),
+			style.Background(tok.Elevated),
+			style.BorderWidth(1),
+			style.BorderColor(tok.BorderSubtle),
+			style.Align(style.Center),
+			style.Gap(float32(tok.Spacing8)),
+		)
 		theme.ApplyRecessedWell(timerWell, tok)
 		timerWell.Children(func() {
 			clockColor := tok.Text
@@ -1043,34 +1224,46 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 				clockColor = tok.Warning
 			}
 			ui.Text(formatBenchCountdown(bt.RemainingSec)).Key("rd-bt-clock").
-				Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Bold), style.TextColor(clockColor), style.FontFeatures("tnum")).
+				Style(
+					style.FontSize(float32(tok.TextPage)),
+					style.FontWeight(style.Bold),
+					style.TextColor(clockColor),
+					style.FontFeatures("tnum"),
+					style.SingleLine(true),
+				).
 				ContentTransition(theme.NumericRoll(true))
-			ui.Spacer()
-			if bt.Running {
-				components.Button("暂停", components.ButtonSecondary).OnClick(func() {
+			ui.Box().Style(
+				style.Width(style.Fill),
+				style.Columns(style.Repeat(2, style.Fr(1))),
+				style.Gap(float32(tok.Spacing8)),
+				style.Align(style.Center),
+			).Children(func() {
+				if bt.Running {
+					components.Button("暂停", components.ButtonSecondary).Style(style.Width(style.Fill), style.MinWidth(0)).OnClick(func() {
+						bt.Running = false
+						s.Invalidate()
+					})
+				} else {
+					components.Button("开始", components.ButtonPrimary).Style(style.Width(style.Fill), style.MinWidth(0)).OnClick(func() {
+						if bt.RemainingSec <= 0 {
+							bt.RemainingSec = bt.TotalSec
+						}
+						if bt.RemainingSec <= 0 {
+							bt.TotalSec = 15 * 60
+							bt.RemainingSec = 15 * 60
+						}
+						bt.BaseRemSec = bt.RemainingSec
+						bt.StartedAt = time.Now()
+						bt.Running = true
+						s.Invalidate()
+					})
+				}
+				components.Button("重置", components.ButtonGhost).Style(style.Width(style.Fill), style.MinWidth(0)).OnClick(func() {
 					bt.Running = false
+					bt.RemainingSec = bt.TotalSec
+					bt.BaseRemSec = bt.TotalSec
 					s.Invalidate()
 				})
-			} else {
-				components.Button("开始", components.ButtonPrimary).OnClick(func() {
-					if bt.RemainingSec <= 0 {
-						bt.RemainingSec = bt.TotalSec
-					}
-					if bt.RemainingSec <= 0 {
-						bt.TotalSec = 15 * 60
-						bt.RemainingSec = 15 * 60
-					}
-					bt.BaseRemSec = bt.RemainingSec
-					bt.StartedAt = time.Now()
-					bt.Running = true
-					s.Invalidate()
-				})
-			}
-			components.Button("重置", components.ButtonGhost).OnClick(func() {
-				bt.Running = false
-				bt.RemainingSec = bt.TotalSec
-				bt.BaseRemSec = bt.TotalSec
-				s.Invalidate()
 			})
 		})
 	})
@@ -1425,15 +1618,10 @@ func (s *Shell) renderDrawerQuickCalc(tok theme.Tokens) {
 	pool := s.signalPool()
 	// Segmented mode switch: top calculator toggles between C1V1 dilution and Molar weighing.
 	calcSig := s.intSignal("rd-calc-mode-pill", s.RightCalc.Mode, nil)
-	shellSharedPill(tok, calcSig, []craft.SharedPillOption[int]{
+	renderDrawerLiquidLensPill(tok, calcSig, []craft.SharedPillOption[int]{
 		{Value: 0, Label: "C₁V₁ 稀释"},
 		{Value: 1, Label: "摩尔称量"},
-	}, craft.SharedPillOptions{
-		MatchKey:  "rd-calc-mode-pill",
-		FillWidth: true,
-		Compact:   true,
-		Label:     "速算模式",
-	}, func(idx int) {
+	}, "drawer-calc-lens", "速算模式", func(idx int) {
 		if idx != s.RightCalc.Mode {
 			s.RightCalc.Mode = idx
 			s.Invalidate()
@@ -1595,17 +1783,29 @@ func (s *Shell) renderDrawerQuickCalc(tok theme.Tokens) {
 func drawerLabeledInput(tok theme.Tokens, label string, valSig *ui.Signal[string], placeholder string, unitSig *ui.Signal[string], units []string) {
 	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 		ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
-		ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
-			ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-				tb := components.TextBox(valSig, components.TextBoxOptions{Placeholder: placeholder})
-				tb.Style(style.FontFeatures("tnum"))
-			})
-			if unitSig != nil && len(units) > 0 {
-				ui.Box().Style(style.Width(float32(tok.Spacing48)*1.9), style.NoShrink(true)).Children(func() {
-					components.SelectString(unitSig, units)
+		if unitSig != nil && len(units) > 0 {
+			ui.Box().Style(
+				style.Width(style.Fill),
+				style.Columns(style.Tracks(style.Fr(1), style.Fixed(float32(tok.Spacing48)*2+float32(tok.Spacing8)))),
+				style.Gap(float32(tok.Spacing8)),
+				style.Align(style.Center),
+			).Children(func() {
+				ui.Box().Style(style.MinWidth(0)).Children(func() {
+					tb := components.TextBox(valSig, components.TextBoxOptions{Placeholder: placeholder})
+					tb.Style(style.Width(style.Fill), style.FontFeatures("tnum"))
 				})
-			}
-		})
+				sel := components.SelectString(unitSig, units)
+				sel.Style(
+					style.Width(style.Fill),
+					style.MinWidth(0),
+					style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+					style.Gap(float32(tok.Spacing4)),
+				)
+			})
+			return
+		}
+		tb := components.TextBox(valSig, components.TextBoxOptions{Placeholder: placeholder})
+		tb.Style(style.Width(style.Fill), style.FontFeatures("tnum"))
 	})
 }
 

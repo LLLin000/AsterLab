@@ -172,9 +172,9 @@ func TestUnifiedLivePreviewLabModeAndInlineRelations(t *testing.T) {
 		if !st.HasText("实验空白补记区（原文已锁防误触，此处可自由记录与贴图关联）") {
 			t.Fatalf("expected Lab Mode blank note area")
 		}
-		// Top floating toolbar stays rendered in-place in Lab Mode (locked/disabled, zero layout shift)
-		if _, ok := st.Find("插入科学组件 / 步骤 / 图片 (/)"); !ok {
-			t.Fatalf("expected top floating toolbar to remain rendered in-place (locked) in Lab Mode")
+		// Edit-only bottom floating formatting toolbar must NOT ghost over Lab Mode (P0-4).
+		if _, ok := st.Find("插入科学组件 / 步骤 / 图片 (/)"); ok {
+			t.Fatalf("expected Edit-only floating toolbar to be hidden in Lab Mode")
 		}
 	})
 

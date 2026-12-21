@@ -738,14 +738,16 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 			console.Children(func() {
 				// 1. Run Header + Lifecycle Controls (Paper-Layer surface, UX-P1 1 Primary CTA, UX-P2 collapsed provenance)
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*4), style.Gap(float32(tok.Spacing4))).Children(func() {
 						ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 							ui.Textf("Run #%d", run.RunNumber).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.FontFeatures("tnum"), style.TextColor(tok.Text))
 							kit.Badge(runStatusShortLabel(run.Status), runStatusBadgeTone(run.Status))
 							kit.Badge("快照锁定", components.BadgeNeutral)
-							provLbl := "溯源详情"
-							if provOpenSig.Get() == "1" {
-								provLbl = "收起溯源"
+							provLbl := func() string {
+								if provOpenSig.Get() == "1" {
+									return "收起溯源"
+								}
+								return "溯源详情"
 							}
 							components.Button(provLbl, components.ButtonGhost).Tooltip(fmt.Sprintf("快照 %s · 实例 %s", run.DesignSnapshotSHA, run.RunID)).OnClick(func() {
 								if provOpenSig.Peek() == "1" {
@@ -757,9 +759,9 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 							})
 						})
 						if strings.TrimSpace(currentDesignSource) != "" && asterdoc.SourceSHA256Hex(currentDesignSource) != run.DesignSnapshotSHA {
-							ui.Text("原设计已更新；当前 Run 继续沿用冻结快照参数执行").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Warning))
+							ui.Text("原设计已更新；当前 Run 继续沿用冻结快照参数执行").Style(style.Width(style.Fill), style.MinWidth(0), style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Warning))
 						} else {
-							ui.Textf("启动于 %s · 实测记录与原设计隔离", run.StartedAt.Format("2006-01-02 15:04")).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+							ui.Textf("启动于 %s · 实测与原设计独立存档", run.StartedAt.Format("2006-01-02 15:04")).Style(style.Width(style.Fill), style.MinWidth(0), style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
 						}
 					})
 
@@ -826,7 +828,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 					})
 				})
 
-				if provOpenSig.Get() == "1" {
+				ui.Show(func() bool { return provOpenSig.Get() == "1" }, func() {
 					provRow := ui.Row().Key("run-prov:"+run.RunID).Style(
 						style.Width(style.Fill),
 						style.Wrap(true),
@@ -841,7 +843,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 						ui.Textf("实例标识：%s", run.RunID).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
 						ui.Textf("快照摘要：%s", run.DesignSnapshotSHA).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
 					})
-				}
+				})
 
 				if errMsg != "" {
 					kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerDanger, errMsg, "", nil)
@@ -855,7 +857,9 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 					kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerWarning, "终止原因："+firstNonEmptyRun(run.TerminationReason, "未记录"), "", nil)
 				}
 
-				if (run.Status == asterdoc.RunStatusRunning || run.Status == asterdoc.RunStatusPaused) && termOpenSig.Get() == "1" {
+				ui.Show(func() bool {
+					return (run.Status == asterdoc.RunStatusRunning || run.Status == asterdoc.RunStatusPaused) && termOpenSig.Get() == "1"
+				}, func() {
 					termSig := a.runInputSig("terminate-reason:"+run.RunID, "")
 					ui.Row().Key("run-term-panel:"+run.RunID).Style(
 						style.Width(style.Fill),
@@ -881,7 +885,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 							a.saveUpdatedRun(relPath, run)
 						})
 					})
-				}
+				})
 
 				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 
@@ -2244,8 +2248,10 @@ func renderRunCompactWellSlotStrip(
 				groupCol = tok.InfoText
 			}
 
-			curSel := strings.TrimSpace(wellSig.Get())
-			isSel := strings.EqualFold(curSel, sl.ID) || (sl.MatchID != "" && strings.EqualFold(curSel, sl.MatchID))
+			isSel := func() bool {
+				curSel := strings.TrimSpace(wellSig.Get())
+				return strings.EqualFold(curSel, sl.ID) || (sl.MatchID != "" && strings.EqualFold(curSel, sl.MatchID))
+			}
 			ws := run.WellStatuses[plate.ID][sl.ID]
 			if !ws.Flagged && sl.MatchID != "" {
 				ws = run.WellStatuses[plate.ID][sl.MatchID]
@@ -2253,14 +2259,11 @@ func renderRunCompactWellSlotStrip(
 			isFlagged := ws.Flagged
 			isExcl := excludedSet[strings.ToUpper(sl.ID)] || (sl.MatchID != "" && excludedSet[strings.ToUpper(sl.MatchID)])
 
-			slotBg := tok.Elevated
-			slotBd := tok.BorderSubtle
-			if isSel {
-				slotBg = tok.InfoBg
-				slotBd = tok.InfoText
-			} else if isFlagged || isExcl {
-				slotBg = tok.WarningBg
-				slotBd = tok.Warning
+			baseBg := tok.Elevated
+			baseBd := tok.BorderSubtle
+			if isFlagged || isExcl {
+				baseBg = tok.WarningBg
+				baseBd = tok.Warning
 			}
 
 			btn := ui.ButtonBase().Key("run-well-slot:"+plate.ID+":"+sl.ID).Label(sl.ID).Style(
@@ -2268,9 +2271,19 @@ func renderRunCompactWellSlotStrip(
 				style.MaxWidth(float32(tok.Spacing48)*2+float32(tok.Spacing8)),
 				style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
 				style.Radius(float32(tok.ControlRadius)),
-				style.Background(slotBg),
+				style.Background(func() style.Color {
+					if isSel() {
+						return tok.InfoBg
+					}
+					return baseBg
+				}),
 				style.BorderWidth(1),
-				style.BorderColor(slotBd),
+				style.BorderColor(func() style.Color {
+					if isSel() {
+						return tok.InfoText
+					}
+					return baseBd
+				}),
 				style.Hover(style.Background(tok.ElementHover)),
 				ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 			)
@@ -2424,12 +2437,14 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 						theme.ApplyTactilePress(btn)
 					}
 				}
-				provLbl := "溯源"
-				if !mobileReview {
-					provLbl = "溯源详情"
-				}
-				if revProvOpenSig.Get() == "1" {
-					provLbl = "收起溯源"
+				provLbl := func() string {
+					if revProvOpenSig.Get() == "1" {
+						return "收起溯源"
+					}
+					if !mobileReview {
+						return "溯源详情"
+					}
+					return "溯源"
 				}
 				renderProvBtn := func() {
 					btn := components.Button(provLbl, components.ButtonGhost).Tooltip(fmt.Sprintf("快照 %s · 实例 %s", rev.DesignSnapshotSHA, selectedRun.RunID)).OnClick(func() {
@@ -2478,7 +2493,7 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 					})
 				}
 
-				if revProvOpenSig.Get() == "1" {
+				ui.Show(func() bool { return revProvOpenSig.Get() == "1" }, func() {
 					ui.Row().Key("rev-prov:"+selectedRun.RunID).Style(
 						style.Width(style.Fill),
 						style.Wrap(true),
@@ -2492,7 +2507,7 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 						ui.Textf("实例标识：%s", selectedRun.RunID).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
 						ui.Textf("快照摘要：%s", rev.DesignSnapshotSHA).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
 					})
-				}
+				})
 
 				if len(runs) > 1 {
 					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {

@@ -1692,6 +1692,10 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	// Mobile native edit-menu commands & strict ModeLab single-tap shield (zero focus/caret on single tap,
 	// while long-press Clicks>=2 still selects a word for native iOS Copy / Select All).
 	st.OnInput = func(ev editor.InputEvent) bool {
+		if ev.Kind == editor.InputKeyDown && ev.Mods == ui.Cmd && ev.Key == ui.KeyF && v.OnOpenFind != nil {
+			v.OnOpenFind()
+			return true
+		}
 		if ev.Kind == editor.InputPointerDown {
 			if readOnly {
 				if v.lastFocusedLiveKey != "" {

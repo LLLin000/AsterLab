@@ -44,6 +44,7 @@ type InspectorTarget struct {
 type InspectorCallbacks struct {
 	OnSetProp        func(nodeID, propName string, value any)
 	OnSetLayout      func(nodeID, density, widthMode string)
+	OnSetStructure   func(moduleID string, slots map[string][]string) error
 	OnForkCustom     func(forkDef *ir.ComponentDef)
 	OnSaveCustom     func(def *ir.ComponentDef)
 	OnUpgradeVersion func(nodeID string, targetVersion int)
@@ -56,6 +57,7 @@ type InspectorState struct {
 	Section     string // "params" | "layout" | "structure"
 	Callbacks   InspectorCallbacks
 	LastError   string
+	LastStatus  string
 	propSynced  map[string]string
 	openAddSlot string
 }
@@ -87,6 +89,7 @@ func (s *Shell) OpenInspector(target *InspectorTarget, callbacks ...InspectorCal
 	}
 	st.Target = target
 	st.LastError = ""
+	st.LastStatus = ""
 	st.propSynced = nil
 	st.openAddSlot = ""
 	if len(callbacks) > 0 {
@@ -352,6 +355,42 @@ func hydrateTargetSlotChildren(target *InspectorTarget, def *ir.ComponentDef) {
 			target.SlotChildren[slotName] = append([]string(nil), children...)
 		}
 	}
+}
+
+func cloneSlotChildren(src map[string][]string) map[string][]string {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(src))
+	for k, v := range src {
+		if len(v) > 0 {
+			out[k] = append([]string(nil), v...)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func (s *Shell) commitSlotStructure(st *InspectorState, target *InspectorTarget, prev map[string][]string, actionLabel string) {
+	st.LastError = ""
+	if st.Callbacks.OnSetStructure != nil {
+		if err := st.Callbacks.OnSetStructure(target.NodeID, cloneSlotChildren(target.SlotChildren)); err != nil {
+			target.SlotChildren = prev
+			st.LastError = err.Error()
+			st.LastStatus = ""
+			s.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: fmt.Sprintf("保存插槽结构失败：%v", err)})
+			s.Invalidate()
+			return
+		}
+		st.LastStatus = actionLabel + "，已保存"
+		s.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: st.LastStatus})
+		s.Invalidate()
+		return
+	}
+	st.LastStatus = actionLabel
+	s.Invalidate()
 }
 
 func applySlotChildrenToDef(def *ir.ComponentDef, slotChildren map[string][]string) {
@@ -621,6 +660,23 @@ func (s *Shell) renderDrawerInspector(tok theme.Tokens) {
 					style.TextColor(tok.DangerText),
 				)
 			})
+		} else if st.LastStatus != "" {
+			ui.Row().Key("rd-inspector-status").Style(
+				style.Width(style.Fill),
+				style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Background(tok.Elevated),
+				style.Align(style.Center),
+				style.Gap(float32(tok.Spacing8)),
+			).Children(func() {
+				ui.Icon(lucide.CircleCheck()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.Success))
+				ui.Text(st.LastStatus).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.TextMuted),
+					style.SingleLine(true),
+					style.Ellipsis("…"),
+				).TooltipTruncated()
+			})
 		}
 
 		// All 5 user-requested actions via Wave A craft.InspectorActionStrip
@@ -666,9 +722,10 @@ func (s *Shell) renderDrawerInspector(tok theme.Tokens) {
 				Primary: true,
 				OnClick: func() {
 					prompt := s.inspectorSelectionPrompt(target, activeDef)
-					s.BindNousSelection(prompt, true)
 					if st.Callbacks.OnAskAI != nil {
 						st.Callbacks.OnAskAI(prompt)
+					} else {
+						s.BindNousSelection(prompt, true)
 					}
 				},
 			},
@@ -861,6 +918,11 @@ func (s *Shell) renderEditableNumberControl(tok theme.Tokens, st *InspectorState
 		})
 		tb.Keyboard(ui.KeyboardDecimal)
 		tb.OnSubmit(commit)
+		tb.OnFocus(func(focused bool) {
+			if !focused && (st.propSynced == nil || sig.Peek() != st.propSynced[sigKey]) {
+				commit()
+			}
+		})
 		if stacked {
 			tb.Key("insp-input-" + propName).Style(
 				style.Grow(1),
@@ -911,6 +973,11 @@ func (s *Shell) renderEditableStringControl(tok theme.Tokens, st *InspectorState
 			Label:       label,
 		})
 		tb.OnSubmit(commit)
+		tb.OnFocus(func(focused bool) {
+			if !focused && (st.propSynced == nil || sig.Peek() != st.propSynced[sigKey]) {
+				commit()
+			}
+		})
 		if stacked {
 			tb.Key("insp-input-" + propName).Style(
 				style.Grow(1),
@@ -1378,13 +1445,13 @@ func (s *Shell) renderInspectorStructureSection(tok theme.Tokens, inspSize ui.Re
 							lbl = fmt.Sprintf("%s (%s)", cand.Title, cand.ID)
 						}
 						components.Button(lbl, components.ButtonGhost).Key("insp-slot-pick-" + name + "-" + cand.ID).OnClick(func() {
+							prev := cloneSlotChildren(target.SlotChildren)
 							if target.SlotChildren == nil {
 								target.SlotChildren = map[string][]string{}
 							}
 							target.SlotChildren[name] = append(target.SlotChildren[name], cand.ID)
 							st.openAddSlot = ""
-							st.LastError = ""
-							s.Invalidate()
+							s.commitSlotStructure(st, target, prev, fmt.Sprintf("已添加子项「%s」", cand.Title))
 						})
 					}
 				})
@@ -1427,9 +1494,11 @@ func (s *Shell) renderInspectorStructureSection(tok theme.Tokens, inspSize ui.Re
 							OnClick(func() {
 								list := target.SlotChildren[name]
 								if idx > 0 && idx < len(list) {
-									list[idx-1], list[idx] = list[idx], list[idx-1]
-									target.SlotChildren[name] = list
-									s.Invalidate()
+									prev := cloneSlotChildren(target.SlotChildren)
+									next := append([]string(nil), list...)
+									next[idx-1], next[idx] = next[idx], next[idx-1]
+									target.SlotChildren[name] = next
+									s.commitSlotStructure(st, target, prev, fmt.Sprintf("已上移「%s」", childID))
 								}
 							})
 						components.IconButton(lucide.ArrowDown(), fmt.Sprintf("下移 %s", childID), components.ButtonGhost).
@@ -1438,9 +1507,11 @@ func (s *Shell) renderInspectorStructureSection(tok theme.Tokens, inspSize ui.Re
 							OnClick(func() {
 								list := target.SlotChildren[name]
 								if idx >= 0 && idx+1 < len(list) {
-									list[idx], list[idx+1] = list[idx+1], list[idx]
-									target.SlotChildren[name] = list
-									s.Invalidate()
+									prev := cloneSlotChildren(target.SlotChildren)
+									next := append([]string(nil), list...)
+									next[idx], next[idx+1] = next[idx+1], next[idx]
+									target.SlotChildren[name] = next
+									s.commitSlotStructure(st, target, prev, fmt.Sprintf("已下移「%s」", childID))
 								}
 							})
 						components.IconButton(lucide.X(), fmt.Sprintf("移除 %s", childID), components.ButtonGhost).
@@ -1448,10 +1519,15 @@ func (s *Shell) renderInspectorStructureSection(tok theme.Tokens, inspSize ui.Re
 							OnClick(func() {
 								list := target.SlotChildren[name]
 								if idx >= 0 && idx < len(list) {
+									prev := cloneSlotChildren(target.SlotChildren)
 									next := append([]string(nil), list[:idx]...)
 									next = append(next, list[idx+1:]...)
-									target.SlotChildren[name] = next
-									s.Invalidate()
+									if len(next) == 0 {
+										delete(target.SlotChildren, name)
+									} else {
+										target.SlotChildren[name] = next
+									}
+									s.commitSlotStructure(st, target, prev, fmt.Sprintf("已移除「%s」", childID))
 								}
 							})
 					})

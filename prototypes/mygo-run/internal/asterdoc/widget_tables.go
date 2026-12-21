@@ -459,7 +459,12 @@ func (v *View) renderUnifiedGroupTable(
 			if editable {
 				rVal := firstNonEmpty(role, "treatment")
 				rSig := ui.NewSignal(rVal)
+				initialized := false
 				ui.Watch(rSig.Get, func(cur, _ string) {
+					if !initialized {
+						initialized = true
+						return
+					}
 					if cur != role {
 						next := cloneRowsSlice(rows)
 						if idx < len(next) {
@@ -1158,7 +1163,26 @@ func (v *View) renderUnifiedGroupTable(
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Justify(style.Start), style.Gap(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing4)*0.5, 0, 0, 0)).Children(func() {
 					components.Button("+ 添加组", components.ButtonGhost).OnClick(func() {
 						next := cloneRowsSlice(rows)
-						n := len(next) + 1
+						usedIDs := make(map[string]bool, len(next))
+						maxN := 0
+						for _, rm := range next {
+							id := strings.TrimSpace(textValue(rm, "id"))
+							if id != "" {
+								usedIDs[id] = true
+								if strings.HasPrefix(id, "g-") {
+									if num, err := strconv.Atoi(strings.TrimPrefix(id, "g-")); err == nil && num > maxN {
+										maxN = num
+									}
+								}
+							}
+						}
+						n := maxN + 1
+						if n < 1 {
+							n = 1
+						}
+						for usedIDs[fmt.Sprintf("g-%d", n)] {
+							n++
+						}
 						newRow := map[string]any{
 							"id":   fmt.Sprintf("g-%d", n),
 							"name": fmt.Sprintf("分组 %d", n),

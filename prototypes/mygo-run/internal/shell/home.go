@@ -462,6 +462,7 @@ func (s *Shell) renderHomeHeader(tok theme.Tokens, today time.Time, isMobile boo
 			})
 			components.Tooltip(quickBtn, "快速跳转 (Ctrl+O)")
 			quickBtn.OnClick(func() {
+				s.GlobalSearchOpen = false
 				s.PaletteMode = "files"
 				s.PaletteOpen = true
 				s.PaletteCursor = 0
@@ -471,6 +472,7 @@ func (s *Shell) renderHomeHeader(tok theme.Tokens, today time.Time, isMobile boo
 			searchBtn := components.IconButton(lucide.Search(), "全库搜索 (Ctrl+Shift+F)", components.ButtonGhost).Key("home-global-search")
 			components.Tooltip(searchBtn, "全库搜索 (Ctrl+Shift+F)")
 			searchBtn.OnClick(func() {
+				s.PaletteOpen = false
 				s.GlobalSearchOpen = true
 				s.refreshGlobalSearch()
 				s.Invalidate()

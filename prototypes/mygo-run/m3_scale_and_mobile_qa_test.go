@@ -926,9 +926,14 @@ func assertM3VisualFrame(t *testing.T, tt *ui.Tester, outDir, name string, wantW
 		rects = append(rects, r)
 	}
 
-	// Verify visible interactive buttons do not collapse to degenerate dimensions.
+	// Verify visible interactive buttons do not collapse to degenerate dimensions
+	// (ignoring buttons partially clipped at the top/bottom scroll viewport edge).
 	for _, acc := range tt.AccessAll() {
 		if acc.Offscreen || acc.Role != ui.RoleButton || strings.TrimSpace(acc.Name) == "" {
+			continue
+		}
+		clippedAtVerticalEdge := acc.Bounds.Y <= 1 || acc.Bounds.Y+acc.Bounds.H >= float32(wantH)-1
+		if clippedAtVerticalEdge && acc.Bounds.W >= 4 && acc.Bounds.H > 0 {
 			continue
 		}
 		if acc.Bounds.W < 4 || acc.Bounds.H < 4 {

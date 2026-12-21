@@ -2,6 +2,7 @@ package theme
 
 import (
 	"testing"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 )
@@ -12,13 +13,13 @@ func TestDesignTokens(t *testing.T) {
 	}
 	SetActiveLook(PresetPaper, true)
 	light, dark := LightTokens(), DarkTokens()
-	if light.Canvas != s.Hex("#F9FAFC") || light.Elevated != s.Hex("#F1F4F8") {
+	if light.Canvas != s.Hex("#F7F8FB") || light.Elevated != s.Hex("#F0F3F8") {
 		t.Fatalf("paper v3 light surfaces unexpected: canvas=%v elevated=%v", light.Canvas, light.Elevated)
 	}
 	if light.Accent != s.Hex("#141821") || light.AccentText != s.Hex("#FFFFFF") || light.Text != s.Hex("#11141B") || light.Warning != s.Hex("#B45309") || light.InfoText != s.Hex("#2563EB") {
 		t.Fatalf("paper v3 light ink/accent unexpected: accent=%v text=%v warn=%v info=%v", light.Accent, light.Text, light.Warning, light.InfoText)
 	}
-	if dark.Canvas != s.Hex("#11151D") || dark.Accent != s.Hex("#F1F4F9") || dark.AccentText != s.Hex("#10131A") || dark.Text != s.Hex("#F1F4F9") || dark.Warning != s.Hex("#f0a52b") || dark.InfoText != s.Hex("#60A5FA") {
+	if dark.Canvas != s.Hex("#0F131B") || dark.Accent != s.Hex("#F1F4F9") || dark.AccentText != s.Hex("#10131A") || dark.Text != s.Hex("#F3F6FB") || dark.Warning != s.Hex("#f0a52b") || dark.InfoText != s.Hex("#60A5FA") {
 		t.Fatalf("paper v3 dark palette unexpected: %+v", dark)
 	}
 	if light.AccentSoftBg != light.SelectedRow || dark.AccentSoftBg != dark.SelectedRow {
@@ -213,5 +214,36 @@ func TestTopinspoOpticalCraftTokensAcrossPresets(t *testing.T) {
 			t.Fatalf("preset=%s: expected MaskSolid.A == 255 in light (%d) and dark (%d)",
 				preset, lt.MaskSolid.A, dk.MaskSolid.A)
 		}
+	}
+}
+
+func TestTernFillLineAndDropletForwards(t *testing.T) {
+	SetActiveLook(PresetPaper, true)
+	for _, tk := range []Tokens{LightTokens(), DarkTokens()} {
+		if !(tk.Fill1.A > 0 && tk.Fill1.A < tk.Fill2.A && tk.Fill2.A < tk.Fill3.A && tk.Fill3.A < tk.Fill4.A) {
+			t.Fatalf("dark=%t: Fill1..4 alphas must strictly increase: %d %d %d %d",
+				tk.Dark, tk.Fill1.A, tk.Fill2.A, tk.Fill3.A, tk.Fill4.A)
+		}
+		if !(tk.Line1.A > 0 && tk.Line1.A < tk.Line2.A && tk.Line2.A < tk.Line3.A && tk.Line3.A < tk.Line4.A) {
+			t.Fatalf("dark=%t: Line1..4 alphas must strictly increase: %d %d %d %d",
+				tk.Dark, tk.Line1.A, tk.Line2.A, tk.Line3.A, tk.Line4.A)
+		}
+	}
+
+	from := DropletRect{X: 16, Y: 360, W: 44, H: 44, R: 22}
+	to := DropletRect{X: 16, Y: 40, W: 320, H: 360, R: 14}
+	openFrames, openMs := SampleDroplet(from, to, true)
+	closeFrames, closeMs := SampleDroplet(to, from, false)
+	if len(openFrames) < 2 || openFrames[0] != from || openFrames[len(openFrames)-1] != to {
+		t.Fatalf("unexpected open droplet frames: len=%d", len(openFrames))
+	}
+	if len(closeFrames) < 2 || closeFrames[0] != to || closeFrames[len(closeFrames)-1] != from {
+		t.Fatalf("unexpected close droplet frames: len=%d", len(closeFrames))
+	}
+	if closeMs >= openMs {
+		t.Fatalf("expected close (%.1fms) faster than open (%.1fms)", closeMs, openMs)
+	}
+	if GlideSmooth.Spring.Duration != 500*time.Millisecond || GlideSnappy.Spring.Bounce != 0.15 || GlideHeavy.Spring.Duration != 420*time.Millisecond {
+		t.Fatalf("unexpected glide presets: smooth=%+v snappy=%+v heavy=%+v", GlideSmooth, GlideSnappy, GlideHeavy)
 	}
 }

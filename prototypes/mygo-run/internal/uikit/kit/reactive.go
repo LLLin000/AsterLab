@@ -112,114 +112,107 @@ func (h *ViewHost) Render(fn func()) {
 	})
 }
 
+type pooledSignal[T comparable] struct {
+	sig        *ui.Signal[T]
+	lastSynced T
+}
+
+func syncPooledSignal[T comparable](m *map[string]*pooledSignal[T], key string, ptr *T) *ui.Signal[T] {
+	var zero T
+	if m == nil {
+		val := zero
+		if ptr != nil {
+			val = *ptr
+		}
+		return ui.NewSignal(val)
+	}
+	if *m == nil {
+		*m = make(map[string]*pooledSignal[T])
+	}
+	entry, ok := (*m)[key]
+	if !ok {
+		val := zero
+		if ptr != nil {
+			val = *ptr
+		}
+		entry = &pooledSignal[T]{
+			sig:        ui.NewSignal(val),
+			lastSynced: val,
+		}
+		(*m)[key] = entry
+	}
+	if ptr == nil {
+		return entry.sig
+	}
+
+	extVal := *ptr
+	syncPending := false
+	if extVal != entry.lastSynced {
+		entry.lastSynced = extVal
+		syncPending = entry.sig.Peek() != extVal
+	}
+
+	// Re-bind the watcher in the current reactive owner on every call:
+	// ViewHost.Render runs inside ui.DynamicOn, which disposes all effects
+	// and watches created during the previous build on every Invalidate().
+	// Using ui.Watch keeps compute tracked even inside ui.Untrack and runs
+	// apply outside the owned scope so external-to-signal pushes are safe.
+	initialized := false
+	ui.Watch(entry.sig.Get, func(v, _ T) {
+		if !initialized {
+			initialized = true
+			if syncPending {
+				entry.sig.Set(extVal)
+			}
+			return
+		}
+		entry.lastSynced = v
+		if *ptr != v {
+			*ptr = v
+		}
+	})
+	return entry.sig
+}
+
 // SignalPool caches keyed persistent signals for struct-pointer fields so inputs
 // inside a ViewHost keep their signal identity and keyboard focus across rebuilds.
 type SignalPool struct {
-	strings map[string]*ui.Signal[string]
-	bools   map[string]*ui.Signal[bool]
-	floats  map[string]*ui.Signal[float64]
+	strings map[string]*pooledSignal[string]
+	bools   map[string]*pooledSignal[bool]
+	floats  map[string]*pooledSignal[float64]
 }
 
 // NewSignalPool constructs a SignalPool for a view or panel.
 func NewSignalPool() *SignalPool {
 	return &SignalPool{
-		strings: make(map[string]*ui.Signal[string]),
-		bools:   make(map[string]*ui.Signal[bool]),
-		floats:  make(map[string]*ui.Signal[float64]),
+		strings: make(map[string]*pooledSignal[string]),
+		bools:   make(map[string]*pooledSignal[bool]),
+		floats:  make(map[string]*pooledSignal[float64]),
 	}
 }
 
 // String returns a persistent *ui.Signal[string] synchronized with ptr.
 func (p *SignalPool) String(key string, ptr *string) *ui.Signal[string] {
 	if p == nil {
-		val := ""
-		if ptr != nil {
-			val = *ptr
-		}
-		return ui.NewSignal(val)
+		return syncPooledSignal[string](nil, key, ptr)
 	}
-	if p.strings == nil {
-		p.strings = make(map[string]*ui.Signal[string])
-	}
-	sig, ok := p.strings[key]
-	if !ok {
-		val := ""
-		if ptr != nil {
-			val = *ptr
-		}
-		sig = ui.NewSignal(val)
-		p.strings[key] = sig
-		if ptr != nil {
-			ui.Effect(func() {
-				*ptr = sig.Get()
-			})
-		}
-	} else if ptr != nil && sig.Peek() != *ptr {
-		sig.Set(*ptr)
-	}
-	return sig
+	return syncPooledSignal(&p.strings, key, ptr)
 }
 
 // Bool returns a persistent *ui.Signal[bool] synchronized with ptr.
 func (p *SignalPool) Bool(key string, ptr *bool) *ui.Signal[bool] {
 	if p == nil {
-		val := false
-		if ptr != nil {
-			val = *ptr
-		}
-		return ui.NewSignal(val)
+		return syncPooledSignal[bool](nil, key, ptr)
 	}
-	if p.bools == nil {
-		p.bools = make(map[string]*ui.Signal[bool])
-	}
-	sig, ok := p.bools[key]
-	if !ok {
-		val := false
-		if ptr != nil {
-			val = *ptr
-		}
-		sig = ui.NewSignal(val)
-		p.bools[key] = sig
-		if ptr != nil {
-			ui.Effect(func() {
-				*ptr = sig.Get()
-			})
-		}
-	} else if ptr != nil && sig.Peek() != *ptr {
-		sig.Set(*ptr)
-	}
-	return sig
+	return syncPooledSignal(&p.bools, key, ptr)
 }
 
 // Float returns a persistent *ui.Signal[float64] synchronized with ptr.
 func (p *SignalPool) Float(key string, ptr *float64) *ui.Signal[float64] {
 	if p == nil {
-		val := 0.0
-		if ptr != nil {
-			val = *ptr
-		}
-		return ui.NewSignal(val)
+		return syncPooledSignal[float64](nil, key, ptr)
 	}
-	if p.floats == nil {
-		p.floats = make(map[string]*ui.Signal[float64])
-	}
-	sig, ok := p.floats[key]
-	if !ok {
-		val := 0.0
-		if ptr != nil {
-			val = *ptr
-		}
-		sig = ui.NewSignal(val)
-		p.floats[key] = sig
-		if ptr != nil {
-			ui.Effect(func() {
-				*ptr = sig.Get()
-			})
-		}
-	} else if ptr != nil && sig.Peek() != *ptr {
-		sig.Set(*ptr)
-	}
-	return sig
+	return syncPooledSignal(&p.floats, key, ptr)
 }
 
 // HoldTone selects visual emphasis for HoldToConfirm.

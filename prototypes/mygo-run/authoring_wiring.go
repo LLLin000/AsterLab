@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"reflect"
@@ -308,7 +309,18 @@ func (a *app) openLiveModuleInspector(
 	}
 
 	var slotChildren map[string][]string
-	if def != nil && def.TemplateRoot != "" && len(def.TemplateNodes) > 0 {
+	if rawSlots := strings.TrimSpace(modDirs["slots"]); rawSlots != "" {
+		var parsed map[string][]string
+		if err := json.Unmarshal([]byte(rawSlots), &parsed); err == nil && len(parsed) > 0 {
+			slotChildren = make(map[string][]string, len(parsed))
+			for sl, ch := range parsed {
+				if len(ch) > 0 {
+					slotChildren[sl] = append([]string(nil), ch...)
+				}
+			}
+		}
+	}
+	if len(slotChildren) == 0 && def != nil && def.TemplateRoot != "" && len(def.TemplateNodes) > 0 {
 		if rootNode := def.TemplateNodes[def.TemplateRoot]; rootNode != nil && len(rootNode.SlotChildren) > 0 {
 			slotChildren = make(map[string][]string, len(rootNode.SlotChildren))
 			for sl, ch := range rootNode.SlotChildren {
@@ -386,6 +398,39 @@ func (a *app) openLiveModuleInspector(
 				}
 			}
 		},
+		OnSetStructure: func(nodeID string, slots map[string][]string) error {
+			if isSealed {
+				return fmt.Errorf("当前文档已锁定，无法修改内部结构")
+			}
+			targetID := strings.TrimSpace(nodeID)
+			if targetID == "" {
+				return fmt.Errorf("未指定组件节点")
+			}
+			cleaned := map[string][]string{}
+			for k, vals := range slots {
+				if len(vals) > 0 {
+					cleaned[k] = append([]string(nil), vals...)
+				}
+			}
+			encoded := ""
+			if len(cleaned) > 0 {
+				raw, err := json.Marshal(cleaned)
+				if err != nil {
+					return fmt.Errorf("序列化插槽结构失败: %w", err)
+				}
+				encoded = string(raw)
+			}
+			nextSrc, err := asterdoc.SetModuleDirectiveInSource(ld.Source, targetID, "slots", encoded)
+			if err != nil {
+				return err
+			}
+			applyLiveSource(nextSrc)
+			if v != nil {
+				v.Doc = ld.Parsed
+				v.Invalidate()
+			}
+			return nil
+		},
 		OnForkCustom: func(forkDef *ir.ComponentDef) {
 			if forkDef == nil {
 				return
@@ -415,6 +460,19 @@ func (a *app) openLiveModuleInspector(
 			}
 			activeDefID = saved.ID
 			activeDefVer = max(1, saved.Version)
+			if !isSealed && strings.TrimSpace(mod.ID) != "" {
+				if nextSrc, err := asterdoc.SetModuleDirectiveInSource(
+					ld.Source,
+					mod.ID,
+					"custom_def",
+					fmt.Sprintf("%s@%d", saved.ID, activeDefVer),
+				); err == nil {
+					applyLiveSource(nextSrc)
+					if v != nil {
+						v.Doc = ld.Parsed
+					}
+				}
+			}
 			if v != nil {
 				v.Invalidate()
 			}

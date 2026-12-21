@@ -874,7 +874,6 @@ func (a *app) renderVaultNewExperimentDialog() {
 	folderSig := a.pool().String("vault-new-exp-folder", &a.newExpFolder)
 	dateSig := a.pool().String("vault-new-exp-date", &a.newExpDate)
 	timeSig := a.pool().String("vault-new-exp-time", &a.newExpStartTime)
-	tplSig := a.pool().String("vault-new-exp-tpl", &a.newExpTemplate)
 	if a.newExpNudge == nil {
 		a.newExpNudge = theme.NewNudge()
 	}
@@ -902,12 +901,17 @@ func (a *app) renderVaultNewExperimentDialog() {
 	tplOpts := buildNewExpTemplateOptions(templates)
 	if a.newExpTemplate == "" && len(tplOpts) > 0 && tplOpts[0].Value != "" {
 		a.newExpTemplate = tplOpts[0].Value
-		tplSig.Set(a.newExpTemplate)
 	}
+	tplSig := a.pool().String("vault-new-exp-tpl", &a.newExpTemplate)
 
 	ui.Box().Key("vault-new-exp-dlg").Children(func() {
 		components.Dialog(openSig, func(panel ui.Element) {
-			panel.Label("新建实验").Style(style.Width(float32(tok.Spacing48)*11), style.Gap(float32(tok.Spacing12)))
+			panel.Label("新建实验").Style(style.Width(float32(tok.Spacing48)*11), style.Gap(float32(tok.Spacing12)), theme.LiquidDialogTransition())
+			panel.OnShortcut(0, ui.KeyEscape, func() {
+				a.newExpOpen = false
+				openSig.Set(false)
+				a.invalidateUI()
+			})
 			panel.Children(func() {
 				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					ui.Icon(lucide.FlaskConical()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
@@ -931,26 +935,28 @@ func (a *app) renderVaultNewExperimentDialog() {
 						})
 				})
 
-				// Location (standard path input + quick-pick existing folder dropdown) + Date + Optional Start Time
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
-						ui.Text("保存位置（路径）").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.SingleLine(true))
-						ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)), style.Align(style.Center)).Children(func() {
-							ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-								components.TextBox(folderSig, components.TextBoxOptions{Placeholder: "留空存入根目录；支持 Fig4 或 Fig4/子目录"})
-							})
-							ui.Box().Style(style.Width(float32(tok.Spacing48)*2.05), style.NoShrink(true)).Children(func() {
-								components.Select(folderSig, folderOpts, "已有目录").Style(style.Width(style.Fill))
-							})
+				// Location gets its own full-width row so path input stays spacious.
+				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Text("保存位置（路径）").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.SingleLine(true))
+					ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
+						ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+							components.TextBox(folderSig, components.TextBoxOptions{Placeholder: "留空存入根目录；支持 Fig4 或 Fig4/子目录"}).Style(style.Width(style.Fill))
+						})
+						ui.Box().Style(style.MinWidth(108), style.NoShrink(true)).Children(func() {
+							components.Select(folderSig, folderOpts, "已有目录").Style(style.Width(style.Fill))
 						})
 					})
-					ui.Column().Style(style.Width(float32(tok.Spacing48)*2.7), style.NoShrink(true), style.Gap(float32(tok.Spacing4))).Children(func() {
+				})
+
+				// Date + Optional Start Time cleanly on the next row.
+				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
 						ui.Text("日期").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.SingleLine(true))
-						components.TextBox(dateSig, components.TextBoxOptions{Placeholder: "YYYY-MM-DD"})
+						components.TextBox(dateSig, components.TextBoxOptions{Placeholder: "YYYY-MM-DD"}).Style(style.Width(style.Fill))
 					})
-					ui.Column().Style(style.Width(float32(tok.Spacing48)*1.8), style.NoShrink(true), style.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
 						ui.Text("时段").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.SingleLine(true))
-						components.TextBox(timeSig, components.TextBoxOptions{Placeholder: "如 14:00"})
+						components.TextBox(timeSig, components.TextBoxOptions{Placeholder: "如 14:00"}).Style(style.Width(style.Fill))
 					})
 				})
 
@@ -1014,7 +1020,6 @@ func (a *app) renderMobileNewExperimentPage(tok theme.Tokens) {
 	folderSig := a.pool().String("mb-new-exp-folder", &a.newExpFolder)
 	dateSig := a.pool().String("mb-new-exp-date", &a.newExpDate)
 	timeSig := a.pool().String("mb-new-exp-time", &a.newExpStartTime)
-	tplSig := a.pool().String("mb-new-exp-tpl", &a.newExpTemplate)
 
 	ui.Column().Key("mb-new-exp-root").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas)).Modal().Children(func() {
 		// Full-Screen Navigation Bar: Cancel | Title | Primary CTA
@@ -1070,8 +1075,8 @@ func (a *app) renderMobileNewExperimentPage(tok theme.Tokens) {
 		tplOpts := buildNewExpTemplateOptions(templates)
 		if a.newExpTemplate == "" && len(tplOpts) > 0 && tplOpts[0].Value != "" {
 			a.newExpTemplate = tplOpts[0].Value
-			tplSig.Set(a.newExpTemplate)
 		}
+		tplSig := a.pool().String("mb-new-exp-tpl", &a.newExpTemplate)
 
 		ui.ScrollView().Key("mb-new-exp-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(4), t.Space(4)+rightSafe, t.Space(8)+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(3))).Children(func() {
@@ -2034,7 +2039,12 @@ func (a *app) createBlankExperiment(folderRel string) {
 	}
 	dirAbs := a.vault.AbsPath(folder)
 	if err := os.MkdirAll(dirAbs, 0o755); err != nil {
-		a.syncErr = fmt.Sprintf("新建空白实验失败：%v", err)
+		msg := fmt.Sprintf("新建空白实验失败：%v", err)
+		a.syncErr = msg
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: msg})
+		}
+		a.invalidateUI()
 		return
 	}
 	baseStem := "未命名实验"
@@ -2054,7 +2064,12 @@ func (a *app) createBlankExperiment(folderRel string) {
 	src := fmt.Sprintf("---\nasterml: %q\nid: %s\ntitle: %s\ncreated_at: %s\nstage: planned\n---\n\n",
 		asterdoc.EnvelopeFormatVersion, vault.NewExperimentDocID(), title, nowRFC)
 	if err := asterdoc.WriteFileAtomic(cand, []byte(src)); err != nil {
-		a.syncErr = fmt.Sprintf("新建空白实验失败：%v", err)
+		msg := fmt.Sprintf("新建空白实验失败：%v", err)
+		a.syncErr = msg
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: msg})
+		}
+		a.invalidateUI()
 		return
 	}
 	if a.vault.Events != nil {
@@ -2066,6 +2081,7 @@ func (a *app) createBlankExperiment(folderRel string) {
 		Title:    title,
 		Mode:     shell.OpenModeEdit,
 	})
+	a.invalidateUI()
 }
 
 func (a *app) openHomePin(pin shell.HomePinItem) {

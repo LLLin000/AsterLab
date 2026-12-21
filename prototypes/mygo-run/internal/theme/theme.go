@@ -162,6 +162,27 @@ func ApplyPanelGlass(el ui.Element, tok Tokens, clarity float32) ui.Element {
 	return tokens.ApplyPanelGlass(el, tok.Tokens, clarity)
 }
 
+// ApplyComposerFrost paints an opaque-leaning frosted surface for open writing
+// and reading surfaces ("what you write in reads as a surface; folded it is glass").
+func ApplyComposerFrost(el ui.Element, tok Tokens) ui.Element {
+	return tokens.ApplyComposerFrost(el, tok.Tokens)
+}
+
+// DropletRect describes a rounded rectangle along a liquid-droplet spring trajectory.
+type DropletRect = motion.DropletRect
+
+// SampleDroplet samples Tern's 3-edge asymmetric liquid-droplet spring physics at 120 Hz.
+func SampleDroplet(from, to DropletRect, open bool) ([]DropletRect, float64) {
+	return motion.SampleDroplet(from, to, open)
+}
+
+// Droplet glide spring presets matching Tern's glide.rs.
+var (
+	GlideSmooth = motion.GlideSmooth
+	GlideSnappy = motion.GlideSnappy
+	GlideHeavy  = motion.GlideHeavy
+)
+
 // ApplyAccentGlass gives primary CTA buttons a clean tinted finish.
 func ApplyAccentGlass(el ui.Element, tok Tokens, interactive bool) ui.Element {
 	return tokens.ApplyAccentGlass(el, tok.Tokens, interactive)
@@ -197,6 +218,16 @@ func ApplyLiquidCard(el ui.Element, tok Tokens) ui.Element {
 	return tokens.ApplyLiquidCard(el, tok.Tokens)
 }
 
+// ApplyCeramicSheet styles the floating primary ceramic paper sheet inside the translucent frame.
+func ApplyCeramicSheet(el ui.Element, tok Tokens) ui.Element {
+	return tokens.ApplyCeramicSheet(el, tok.Tokens)
+}
+
+// ApplyFluidFloatingBar styles a floating Apple Liquid Glass command capsule/bar.
+func ApplyFluidFloatingBar(el ui.Element, tok Tokens, interactive bool) ui.Element {
+	return tokens.ApplyFluidFloatingBar(el, tok.Tokens, interactive)
+}
+
 // LiquidSurfaceTransition drives fluid Oklab spring interpolation for Liquid Glass interactive surfaces.
 func LiquidSurfaceTransition() s.Attr {
 	return motion.LiquidSurfaceTransition()
@@ -207,9 +238,24 @@ func LiquidCapsuleTransition(matchKey string) s.Attr {
 	return motion.LiquidCapsuleTransition(matchKey)
 }
 
+// LiquidLens drives mercury-like shared-element active-indicator morphing across tabs/modes/segments.
+func LiquidLens(matchKey string) s.Attr {
+	return motion.LiquidLens(matchKey)
+}
+
 // LiquidPanelTransition drives spring enter/exit transitions for expandable Liquid Glass panels.
 func LiquidPanelTransition() s.Attr {
 	return motion.LiquidPanelTransition()
+}
+
+// LiquidDrawerTransition drives smooth spring transitions for side drawers.
+func LiquidDrawerTransition() s.Attr {
+	return motion.LiquidDrawerTransition()
+}
+
+// LiquidDialogTransition drives crisp spring scale+fade enter/exit transitions for modal dialogs.
+func LiquidDialogTransition() s.Attr {
+	return motion.LiquidDialogTransition()
 }
 
 // GetTokens returns the painter tokens matching the frame's appearance.

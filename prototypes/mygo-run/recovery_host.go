@@ -239,6 +239,9 @@ func (a *app) wireRecoveryHost() {
 	a.shell.OnRestoreSnapshot = func(relPath, snapshotID string) {
 		a.restoreDocSnapshotSafely(relPath, snapshotID)
 	}
+	a.shell.RenderRecoverySnapshots = func(relPath string) {
+		a.renderRecoverySnapshotHistory(relPath)
+	}
 }
 
 func (a *app) restoreVaultTrashSafely(trashName string) {
@@ -396,7 +399,7 @@ func (a *app) renderSnapshotDiffPreview(relPath, snapshotID string) {
 	if c == nil || a == nil || strings.TrimSpace(relPath) == "" || strings.TrimSpace(snapshotID) == "" {
 		return
 	}
-	tok := theme.GetTokens(c.Theme())
+	tok := theme.GetTokens(ui.Untrack(c.Theme))
 	diffState, identical, err := a.snapshotDiffState(relPath, snapshotID)
 
 	ui.Column().Key("recovery-diff-preview:"+relPath+":"+snapshotID).Style(
@@ -466,7 +469,7 @@ func (a *app) renderRecoverySnapshotHistory(relPath string) {
 	if c == nil || a == nil || strings.TrimSpace(relPath) == "" {
 		return
 	}
-	tok := theme.GetTokens(c.Theme())
+	tok := theme.GetTokens(ui.Untrack(c.Theme))
 	a.syncRecoverySnapshotsToShell(relPath)
 	var snaps []vault.SnapshotMeta
 	if a.shell != nil {

@@ -143,6 +143,7 @@ type View struct {
 	OnExecuteSlash          func(item SlashCommandItem, stepID string, insertOffset int)
 	OnDocUndo               func() bool
 	OnDocRedo               func() bool
+	OnOpenFind              func()
 	OnAttachPhotoToWell     func(plateID string, wells []string)
 	OnDuplicateBlock        func(stepID, blockID string)
 	OnImportAssetBytes      func(data []byte, origName string) (string, error)
@@ -313,7 +314,15 @@ func (v *View) ensureDocZoomSignal() *ui.Signal[int] {
 	if v.docZoomSig == nil {
 		v.docZoomSig = ui.NewSignal(v.docZoomTab)
 	} else if v.docZoomSig.Peek() != v.docZoomTab {
-		v.docZoomSig.Set(v.docZoomTab)
+		if c := ui.Current(); c != nil {
+			sig := v.docZoomSig
+			next := v.docZoomTab
+			c.Post(func() {
+				if sig.Peek() != next {
+					sig.Set(next)
+				}
+			})
+		}
 	}
 	return v.docZoomSig
 }
@@ -2002,13 +2011,13 @@ func (v *View) renderSidenoteRail(tok theme.Tokens, fnDoc *FootnoteDoc, editable
 							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 								ui.Text(strconv.Itoa(fn.Number)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.NoShrink(true))
 								ui.Spacer()
-								compactIconButton(lucide.ChevronUp(), "折叠批注", components.ButtonGhost).Key("sn-col-ed:" + fn.ID).OnClick(func() {
+								compactIconButton(lucide.ChevronUp(), "折叠批注", components.ButtonGhost).Key("sn-col-ed:" + fn.ID).KeepFocus().OnClick(func() {
 									v.commitFootnoteBody(fn.ID, draftSig.Peek())
 									v.editingFootnoteID = ""
 									v.footnoteCollapsed[fn.ID] = true
 									v.invalidate()
 								})
-								compactIconButton(lucide.Trash(), "删除批注", components.ButtonGhost).Key("sn-del-ed:" + fn.ID).OnClick(func() {
+								compactIconButton(lucide.Trash(), "删除批注", components.ButtonGhost).Key("sn-del-ed:" + fn.ID).KeepFocus().OnClick(func() {
 									v.deleteFootnoteByID(fn.ID)
 									v.invalidate()
 								})
@@ -2233,18 +2242,32 @@ func (v *View) renderUnifiedExperimentPurpose(moduleID string, data map[string]a
 	}
 	ui.Row().Key("live-exp-obj:"+moduleID).Style(style.Width(style.Fill), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Text.Alpha(0.025)), style.Overflow(style.Clip)).Children(func() {
 		ui.Box().Style(style.Width(2), style.Height(style.Fill), style.Background(tok.Accent.Alpha(0.5)))
-		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Wrap(true), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			ui.Text("实验目的").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.SingleLine(true), style.NoShrink(true))
+		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Wrap(true), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Align(style.Start), style.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Text("实验目的").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.Padding(float32(tok.Spacing4)*0.5, 0, 0, 0), style.SingleLine(true), style.NoShrink(true))
 			if editable {
 				buf := v.ensureWidgetDraft("exp_obj:"+moduleID, obj)
+				draftSig := stringSignalFromPtr(v, "exp_obj_sig:"+moduleID, buf)
 				ui.Box().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3)).Children(func() {
-					ti := BorderlessTextInput(tok, buf, float32(tok.TextBody), false, "一句话说明本实验要验证的科学问题或目标…")
+					ti := ui.TextAreaBase(draftSig).Placeholder("一句话说明本实验要验证的科学问题或目标…")
+					ti.Style(
+						style.Width(style.Fill),
+						style.FontSize(float32(tok.TextBody)),
+						style.TextColor(tok.Text),
+						style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)),
+						style.Radius(float32(tok.ControlRadius)),
+						style.Background(style.Transparent),
+						style.Hover(style.Background(tok.Text.Alpha(0.04))),
+						style.Focused(style.Background(tok.Accent.Alpha(0.07))),
+						ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Colors: true}),
+					)
 					commit := func() {
-						if strings.TrimSpace(*buf) != obj {
-							v.emitAnyModuleEdit(moduleID, map[string]any{"objective": strings.TrimSpace(*buf)})
+						val := strings.TrimSpace(draftSig.Peek())
+						*buf = val
+						if val != obj {
+							v.emitAnyModuleEdit(moduleID, map[string]any{"objective": val})
 						}
 					}
-					ti.OnSubmit(commit)
+					ti.OnShortcut(ui.Cmd, ui.KeyEnter, commit)
 					ti.OnFocus(func(focused bool) {
 						if !focused {
 							commit()
@@ -2825,6 +2848,26 @@ func (v *View) plate(p *Plate) {
 			v.buildComponentShareMenu(m, "plate", 1, map[string]any{"id": p.ID, "title": p.Title})
 		}
 
+		if editable && len(selected) > 0 {
+			v.renderPlateFloatingBar(p, ownerStepID, selected, func(next []string) {
+				v.plateSelections[p.ID] = next
+			}, false, 1, nil)
+		} else if v.LabMode && !v.ReadOnly && len(selected) > 0 {
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Textf("实验模式已选 %d 孔（设计布局已锁）", len(selected)).
+					Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum")).
+					ContentTransition(theme.NumericRoll(false))
+				components.Button("标记 / 取消异常孔", components.ButtonSecondary).OnClick(func() {
+					v.togglePlateExcludedWells(p, selected)
+				})
+				ui.Spacer()
+				components.Button("清除选择", components.ButtonGhost).OnClick(func() {
+					v.plateSelections[p.ID] = nil
+					v.invalidate()
+				})
+			})
+		}
+
 		plateGridBox := ui.Column().Key("plate-grid:" + p.ID).Label("孔板网格").Style(style.Width(style.Fill))
 		if !v.inPairedRow && v.ExpandedPlate != p.ID {
 			plateGridBox.Style(theme.HeroFlyTransition(plateHeroMatch{PlateID: p.ID}))
@@ -2867,11 +2910,7 @@ func (v *View) plate(p *Plate) {
 					v.invalidate()
 				})
 			}
-			if len(selected) > 0 {
-				v.renderPlateFloatingBar(p, ownerStepID, selected, func(next []string) {
-					v.plateSelections[p.ID] = next
-				}, false, 1, nil)
-			} else if v.Doc != nil && len(v.Doc.GroupList()) > 0 && v.pendingPlateDiff[p.ID] == nil {
+			if len(selected) == 0 && v.Doc != nil && len(v.Doc.GroupList()) > 0 && v.pendingPlateDiff[p.ID] == nil {
 				promptTxt := "框选孔位后分配分组，或直接复用当前实验分组："
 				btnLbl := "复用实验分组排布"
 				if len(p.PinnedWells) > 0 {
@@ -2921,20 +2960,6 @@ func (v *View) plate(p *Plate) {
 					})
 				}
 			}
-		} else if v.LabMode && !v.ReadOnly && len(selected) > 0 {
-			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Textf("实验模式已选 %d 孔（设计布局已锁）", len(selected)).
-					Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum")).
-					ContentTransition(theme.NumericRoll(false))
-				components.Button("标记 / 取消异常孔", components.ButtonSecondary).OnClick(func() {
-					v.togglePlateExcludedWells(p, selected)
-				})
-				ui.Spacer()
-				components.Button("清除选择", components.ButtonGhost).OnClick(func() {
-					v.plateSelections[p.ID] = nil
-					v.invalidate()
-				})
-			})
 		}
 		// Bidirectional relation strip: show images linked to selected well(s) in both Edit & Lab modes
 		if len(selected) > 0 {

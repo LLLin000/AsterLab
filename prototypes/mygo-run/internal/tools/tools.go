@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"asterlab-mygo-prototype/internal/assays"
 	"asterlab-mygo-prototype/internal/asterdoc"
@@ -183,6 +184,8 @@ type Workspace struct {
 	pantryStatusIdx    int
 	pantryDraftMeta    PantryItemMeta
 	pantryCustomImages map[string]pantryImageCacheEntry
+	pantryDateSigs     map[string]*ui.Signal[time.Time]
+	pantryDateOpen     map[string]bool
 
 	// Level 2 Storage Boxes & Tube Racks (冻存盒 / EP 盒 / 离心管架 / PCR 盒)
 	PantryBoxes         []PantryBox
@@ -314,6 +317,8 @@ func (w *Workspace) ResetPantryState() {
 	w.PantryBoxes = nil
 	w.pantryBoxesLoaded = false
 	w.pantryCustomImages = nil
+	w.pantryDateSigs = nil
+	w.pantryDateOpen = nil
 	w.activeBoxID = ""
 	w.selectedBoxSlot = ""
 	w.boxMoveItemID = ""
@@ -1017,6 +1022,77 @@ func ViewPantry(w *Workspace) {
 	})
 }
 
+func renderToolsLensTabs(tok theme.Tokens, matchKey string, selected int, labels []string, wrap bool, onSelect func(int)) {
+	selSig := ui.NewSignal(selected)
+	track := ui.Row().Style(
+		s.Align(s.Center),
+		s.Padding(float32(tok.Spacing4)),
+		s.Radius(float32(tok.PanelRadius)),
+		s.Background(tok.RecessedWell),
+		s.Gap(float32(tok.Spacing4)),
+		s.Wrap(wrap),
+	)
+	if !wrap {
+		track.Style(s.NoShrink(true))
+	} else {
+		track.Style(s.Width(s.Fill), s.MinWidth(0))
+	}
+	track.Children(func() {
+		for i, lbl := range labels {
+			idx, name := i, lbl
+			isActive := func() bool { return selSig.Get() == idx }
+			btn := ui.ButtonBase().Key(fmt.Sprintf("%s-%d", matchKey, idx)).Label(name).
+				Style(
+					s.Position(s.Relative),
+					s.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+					s.Radius(tok.InnerPanelRadius(tok.Spacing4)),
+					s.Align(s.Center),
+					s.Justify(s.Center),
+					s.Cursor(s.CursorPointer),
+					s.NoShrink(true),
+					s.Hover(s.Background(tok.GhostHover)),
+				).
+				OnClick(func() {
+					if selSig.Peek() == idx {
+						return
+					}
+					selSig.Set(idx)
+					if onSelect != nil {
+						onSelect(idx)
+					}
+				})
+			btn.Children(func() {
+				ui.Show(isActive, func() {
+					ui.Box().Style(
+						s.Position(s.Absolute),
+						s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
+						s.Radius(tok.InnerPanelRadius(tok.Spacing4)),
+						s.Background(tok.Surface),
+						s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient}),
+						theme.LiquidLens(matchKey),
+					)
+				})
+				ui.Text(name).Style(
+					s.FontSize(float32(tok.TextData)),
+					s.FontWeight(func() s.Weight {
+						if isActive() {
+							return s.Semibold
+						}
+						return s.Medium
+					}),
+					s.TextColor(func() s.Color {
+						if isActive() {
+							return tok.Text
+						}
+						return tok.TextMuted
+					}),
+					s.SingleLine(true),
+				)
+			})
+		}
+	})
+}
+
 func View(w *Workspace) {
 	c := ui.Current()
 	if w == nil {
@@ -1027,94 +1103,203 @@ func View(w *Workspace) {
 		mobile bool
 	}
 	rev := w.ensureRev()
-	ui.DynamicOn(func() viewKey {
-		return viewKey{
-			rev:    rev.Get(),
-			mobile: isMobileToolsLayoutTracked(),
+	navItems := []struct {
+		tool  Tool
+		label string
+		icon  *ui.SVG
+	}{
+		{ToolPantry, "储藏室货架", lucide.FlaskConical()},
+		{ToolSOP, "参考示例", lucide.BookOpen()},
+		{ToolPlate, "孔板速排", lucide.Grid2x2()},
+		{ToolDilution, "实验台速算", lucide.Calculator()},
+	}
+	toolLabels := make([]string, len(navItems))
+	for i, it := range navItems {
+		toolLabels[i] = it.label
+	}
+	selectTool := func(next Tool) {
+		if next != w.Active {
+			w.Active = next
+			if w.PantryRetry == nil {
+				w.Error, w.Status = "", ""
+			}
+			w.Invalidate()
 		}
-	}, func(viewKey) {
-		t := c.Theme()
-		tok := theme.GetTokens(t)
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas), s.Padding(float32(tok.Spacing16)), s.Gap(float32(tok.Spacing12))).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Text("资料与工具").Style(s.FontSize(float32(tok.TextPage)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
-			})
-			// UX-P1/UX-LAYOUT: bounded scrollable main pane so 900x600 stays reachable.
-			ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Gap(float32(tok.Spacing12)), s.Align(s.Stretch)).Children(func() {
-				ui.Column().Style(s.Width(float32(tok.Spacing48)*4.4), s.Height(s.Fill), s.Padding(float32(tok.Spacing8)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(float32(tok.Spacing4))).Children(func() {
-					activeSig := ui.NewSignal(string(w.Active))
-					ui.Watch(activeSig.Get, func(cur, _ string) {
-						if Tool(cur) != w.Active {
-							w.Active = Tool(cur)
-							if w.PantryRetry == nil {
-								w.Error, w.Status = "", ""
-							}
-							w.Invalidate()
+	}
+	activeToolIdx := func() int {
+		for i, it := range navItems {
+			if it.tool == w.Active {
+				return i
+			}
+		}
+		return 0
+	}
+	renderContent := func(tok theme.Tokens, padH float32) {
+		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+			ui.Column().Style(
+				s.Width(s.Fill),
+				s.MinWidth(0),
+				s.Padding(float32(tok.Spacing8), padH, float32(tok.Spacing16), padH),
+				s.Gap(float32(tok.Spacing12)),
+			).Children(func() {
+				switch w.Active {
+				case ToolPantry:
+					pantryView(w, tok)
+				case ToolSOP:
+					sopLibraryView(w, tok)
+				case ToolPlate:
+					plateView(w, tok)
+				case ToolDilution:
+					dilutionView(w, tok)
+				}
+				if w.Error != "" {
+					ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.DangerBg), s.BorderWidth(1), s.BorderColor(tok.Danger), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+						ui.Text(w.Error).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.DangerText), s.Grow(1), s.MinWidth(0))
+						if w.PantryRetry != nil {
+							components.Button("重试", components.ButtonSecondary).OnClick(func() {
+								w.PantryRetry()
+								w.Invalidate()
+							})
 						}
 					})
-					openSec := ui.NewSignal(true)
-					components.Sidebar(activeSig, func() {
-						components.SidebarSection("资料与工具", openSec, func() {
-							navItems := []struct {
-								tool  Tool
-								label string
-								icon  *ui.SVG
-							}{
-								{ToolPantry, "储藏室货架", lucide.FlaskConical()},
-								{ToolSOP, "参考示例", lucide.BookOpen()},
-								{ToolPlate, "孔板速排", lucide.Grid2x2()},
-								{ToolDilution, "实验台速算", lucide.Calculator()},
-							}
+				} else if w.Status != "" {
+					ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.SuccessBg), s.BorderWidth(1), s.BorderColor(tok.Success.Alpha(.4)), s.Align(s.Center)).Children(func() {
+						ui.Text(w.Status).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.SuccessText))
+					})
+				}
+			})
+		})
+	}
+
+	root := ui.Column().Key("tools-workspace-root").Style(
+		s.Width(s.Fill),
+		s.Height(s.Fill),
+		s.MinWidth(0),
+		s.Background(func() s.Color { return theme.GetTokens(c.Theme()).Canvas }),
+	)
+	rootSize := root.Size()
+	isCompactNav := func() bool {
+		if cw := rootSize.Get().Width; cw > 0 {
+			return cw < 920
+		}
+		vw := c.Size().Get().Width
+		return vw > 0 && vw < 920
+	}
+	type shellKey struct {
+		rev     uint64
+		mobile  bool
+		compact bool
+	}
+	root.Children(func() {
+		ui.DynamicOn(func() shellKey {
+			return shellKey{
+				rev:     rev.Get(),
+				mobile:  isMobileToolsLayoutTracked(),
+				compact: isCompactNav(),
+			}
+		}, func(sk shellKey) {
+			t := c.Theme()
+			tok := theme.GetTokens(t)
+			if sk.compact {
+				// Fluid top horizontal segmented pill bar directly on the clean Ceramic Sheet.
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.Background(tok.Canvas), s.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Row().Style(
+						s.Width(s.Fill),
+						s.MinWidth(0),
+						s.Wrap(true),
+						s.Align(s.Center),
+						s.Padding(float32(tok.Spacing12), float32(tok.Spacing16), 0, float32(tok.Spacing16)),
+						s.Gap(float32(tok.Spacing8)),
+					).Children(func() {
+						ui.Text("资料与工具").Style(s.FontSize(float32(tok.TextPage)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.NoShrink(true), s.SingleLine(true))
+						ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+							renderToolsLensTabs(tok, "tools-nav-lens", activeToolIdx(), toolLabels, true, func(idx int) {
+								if idx >= 0 && idx < len(navItems) {
+									selectTool(navItems[idx].tool)
+								}
+							})
+						})
+					})
+					renderContent(tok, float32(tok.Spacing16))
+				})
+			} else {
+				// Compact 168px borderless sidebar + full-width Ceramic Sheet content (no nested card borders).
+				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.Background(tok.Canvas), s.Align(s.Stretch)).Children(func() {
+					ui.Column().Style(
+						s.Width(float32(tok.Spacing48)*3.5),
+						s.NoShrink(true),
+						s.Height(s.Fill),
+						s.Padding(float32(tok.Spacing12), float32(tok.Spacing8)),
+						s.Background(tok.Canvas),
+						s.Gap(float32(tok.Spacing8)),
+					).Children(func() {
+						ui.Text("资料与工具").Style(
+							s.Padding(0, float32(tok.Spacing8)),
+							s.FontSize(float32(tok.TextSection)),
+							s.FontWeight(s.Bold),
+							s.TextColor(tok.Text),
+							s.SingleLine(true),
+						)
+						ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing4))).Children(func() {
 							for _, item := range navItems {
-								components.SidebarItem(string(item.tool), item.icon, item.label)
+								it := item
+								active := w.Active == it.tool
+								btn := ui.ButtonBase().Key("tools-side-"+string(it.tool)).Label(it.label).
+									Style(
+										s.Position(s.Relative),
+										s.Width(s.Fill),
+										s.MinHeight(float32(tok.Spacing32)),
+										s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+										s.Radius(float32(tok.ControlRadius)),
+										s.Align(s.Center),
+										s.Justify(s.Start),
+										s.Gap(float32(tok.Spacing8)),
+										s.Cursor(s.CursorPointer),
+										s.Hover(s.Background(tok.GhostHover)),
+									).
+									OnClick(func() { selectTool(it.tool) })
+								btn.Children(func() {
+									if active {
+										ui.Box().Style(
+											s.Position(s.Absolute),
+											s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
+											s.Radius(float32(tok.ControlRadius)),
+											s.Background(tok.SelectedRow),
+											theme.LiquidLens("tools-nav-lens"),
+										)
+									}
+									iconColor := tok.TextMuted
+									textColor := tok.TextMuted
+									fw := s.Medium
+									if active {
+										iconColor = tok.Accent
+										textColor = tok.Text
+										fw = s.Semibold
+									}
+									kit.IconBox(tok, it.icon, iconColor)
+									ui.Text(it.label).Style(s.FontSize(float32(tok.TextData)), s.FontWeight(fw), s.TextColor(textColor), s.SingleLine(true), s.Ellipsis("…"))
+								})
 							}
 						})
 					})
+					ui.Box().Style(s.Width(1), s.Height(s.Fill), s.Background(tok.BorderSubtle), s.NoShrink(true))
+					renderContent(tok, float32(tok.Spacing16))
 				})
-				ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinWidth(0)).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing16)), s.Radius(float32(tok.PanelRadius)), s.Gap(float32(tok.Spacing12)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border)).Children(func() {
-						switch w.Active {
-						case ToolPantry:
-							pantryView(w, tok)
-						case ToolSOP:
-							sopLibraryView(w, tok)
-						case ToolPlate:
-							plateView(w, tok)
-						case ToolDilution:
-							dilutionView(w, tok)
-						}
-						if w.Error != "" {
-							ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.DangerBg), s.BorderWidth(1), s.BorderColor(tok.Danger), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-								ui.Text(w.Error).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.DangerText), s.Grow(1), s.MinWidth(0))
-								if w.PantryRetry != nil {
-									components.Button("重试", components.ButtonSecondary).OnClick(func() {
-										w.PantryRetry()
-										w.Invalidate()
-									})
-								}
-							})
-						} else if w.Status != "" {
-							ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.SuccessBg), s.BorderWidth(1), s.BorderColor(tok.Success.Alpha(.4)), s.Align(s.Center)).Children(func() {
-								ui.Text(w.Status).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.SuccessText))
-							})
-						}
-					})
-				})
-			})
+			}
+			if w.Active == ToolPlate && w.plateView != nil {
+				w.plateView.RenderPlateOverlay()
+			}
+			if w.Active == ToolSOP && w.sopView != nil {
+				w.sopView.RenderPlateOverlay()
+			}
+			if w.Active == ToolPantry {
+				w.renderPantryDetailDialog()
+				w.renderPantryBoxDialog()
+				renderVivariumSidePeek(w, tok)
+				renderVivariumDialog(w, tok)
+			}
+			w.renderWritebackConfirmDialog(tok)
 		})
-		if w.Active == ToolPlate && w.plateView != nil {
-			w.plateView.RenderPlateOverlay()
-		}
-		if w.Active == ToolSOP && w.sopView != nil {
-			w.sopView.RenderPlateOverlay()
-		}
-		if w.Active == ToolPantry {
-			w.renderPantryDetailDialog()
-			w.renderPantryBoxDialog()
-			renderVivariumSidePeek(w, tok)
-			renderVivariumDialog(w, tok)
-		}
-		w.renderWritebackConfirmDialog(tok)
 	})
 }
 

@@ -283,6 +283,10 @@ func shellSharedPill[T comparable](
 					style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
 				).Children(func() {
 					ui.Show(isSelected, func() {
+						lensAnim := motion.SharedPillTransition(opts.MatchKey)
+						if keyStr, ok := opts.MatchKey.(string); ok && keyStr != "" {
+							lensAnim = theme.LiquidLens(keyStr)
+						}
 						ui.Box().IgnoreInput(true).Style(
 							style.Position(style.Absolute),
 							style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
@@ -291,7 +295,7 @@ func shellSharedPill[T comparable](
 							style.BorderWidth(1),
 							style.BorderColor(tok.Border),
 							style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient}),
-							motion.SharedPillTransition(opts.MatchKey),
+							lensAnim,
 						)
 					})
 				})

@@ -56,14 +56,27 @@ func (s *Shell) renderRibbon(tok theme.Tokens) {
 	calActive := activeTab != nil && activeTab.Kind == TabCalendar
 	pantryActive := activeTab != nil && isWorkbenchTabKind(activeTab.Kind)
 
+	renderRailItem := func(key string, icon *ui.SVG, label string, active bool, iconCol style.Color, onClick func()) {
+		slot := ui.Box().Key("rail-slot-"+key).Style(style.Align(style.Center), style.Justify(style.Center))
+		slot.Children(func() {
+			if active {
+				ui.Box().IgnoreInput(true).Style(
+					style.Position(style.Absolute),
+					style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Background(tok.AccentSoftBg),
+					theme.LiquidLens("rail-active-lens"),
+				)
+			}
+			btn := components.IconButton(icon, label, components.ButtonGhost)
+			btn.Style(style.TextColor(iconCol))
+			btn.OnClick(onClick)
+		})
+	}
+
 	ui.Column().Style(style.Width(float32(tok.Spacing48)), style.Height(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing4)), style.Gap(float32(tok.Spacing8)), style.Align(style.Center), style.Background(tok.RailBackground)).Children(func() {
 		// AsterLab Brand Mark (optical small variant) -> opens About card
-		brandBtn := components.IconButton(theme.LogoParsedSmall(), "关于 AsterLab", components.ButtonGhost)
-		brandBtn.Style(style.TextColor(tok.Accent))
-		if s.VaultSettingsOpen && s.SettingsView.Category == "about" {
-			brandBtn.Style(style.Background(tok.AccentSoftBg))
-		}
-		brandBtn.OnClick(func() {
+		renderRailItem("brand", theme.LogoParsedSmall(), "关于 AsterLab", s.VaultSettingsOpen && s.SettingsView.Category == "about", tok.Accent, func() {
 			s.SettingsView.Category = "about"
 			s.VaultSettingsOpen = true
 			s.Invalidate()
@@ -71,11 +84,11 @@ func (s *Shell) renderRibbon(tok theme.Tokens) {
 		ui.Box().Style(style.Width(float32(tok.Spacing24)), style.Height(1), style.Background(tok.Border.Alpha(0.7)))
 
 		// Home Hub
-		homeBtn := components.IconButton(lucide.House(), "主页", components.ButtonGhost)
+		homeCol := tok.TextMuted
 		if homeActive {
-			homeBtn.Style(style.Background(tok.AccentSoftBg))
+			homeCol = tok.Accent
 		}
-		homeBtn.OnClick(func() {
+		renderRailItem("home", lucide.House(), "主页", homeActive, homeCol, func() {
 			s.OpenHomeTab()
 		})
 
@@ -83,40 +96,40 @@ func (s *Shell) renderRibbon(tok theme.Tokens) {
 		// hiding the sidebar belongs strictly to the top-left collapse button / Ctrl+B).
 		// Keep active view pill exclusive to the active tab destination (Home/Calendar/Pantry);
 		// FolderTree shows a subtle icon tint when expanded instead of competing for the active pill.
-		treeBtn := components.IconButton(lucide.FolderTree(), "实验文件树", components.ButtonGhost)
-		if s.LeftExpanded() && !homeActive && !calActive && !pantryActive {
-			treeBtn.Style(style.Background(tok.AccentSoftBg))
+		treeActive := s.LeftExpanded() && !homeActive && !calActive && !pantryActive
+		treeCol := tok.TextMuted
+		if treeActive {
+			treeCol = tok.Accent
 		} else if s.LeftExpanded() {
-			treeBtn.Style(style.TextColor(tok.Text))
-		} else {
-			treeBtn.Style(style.TextColor(tok.TextMuted))
+			treeCol = tok.Text
 		}
-		treeBtn.OnClick(func() {
+		renderRailItem("tree", lucide.FolderTree(), "实验文件树", treeActive, treeCol, func() {
 			if !s.LeftExpanded() {
 				s.SetLeftExpanded(true)
 			}
 		})
 
 		// Calendar Home
-		calBtn := components.IconButton(lucide.CalendarDays(), "实验日程 (Ctrl+1)", components.ButtonGhost)
+		calCol := tok.TextMuted
 		if calActive {
-			calBtn.Style(style.Background(tok.AccentSoftBg))
+			calCol = tok.Accent
 		}
-		calBtn.OnClick(func() {
+		renderRailItem("cal", lucide.CalendarDays(), "实验日程 (Ctrl+1)", calActive, calCol, func() {
 			s.OpenCalendarTab()
 		})
 
 		// Storage Pantry
-		pantryBtn := components.IconButton(lucide.Package(), "储藏室", components.ButtonGhost)
+		pantryCol := tok.TextMuted
 		if pantryActive {
-			pantryBtn.Style(style.Background(tok.AccentSoftBg))
+			pantryCol = tok.Accent
 		}
-		pantryBtn.OnClick(func() {
+		renderRailItem("pantry", lucide.Package(), "储藏室", pantryActive, pantryCol, func() {
 			s.OpenPantryTab()
 		})
 
 		// Quick Search / Switcher (Ctrl+O / Ctrl+K)
-		components.IconButton(lucide.Search(), "快速打开与命令 (Ctrl+K)", components.ButtonGhost).OnClick(func() {
+		renderRailItem("search", lucide.Search(), "快速打开与命令 (Ctrl+K)", false, tok.TextMuted, func() {
+			s.GlobalSearchOpen = false
 			s.PaletteOpen = true
 			s.PaletteCursor = 0
 			s.Invalidate()
@@ -125,11 +138,11 @@ func (s *Shell) renderRibbon(tok theme.Tokens) {
 		ui.Spacer()
 
 		// Vault Settings
-		setBtn := components.IconButton(lucide.Settings(), "设置 (Ctrl+,)", components.ButtonGhost)
+		setCol := tok.TextMuted
 		if s.VaultSettingsOpen {
-			setBtn.Style(style.Background(tok.AccentSoftBg))
+			setCol = tok.Accent
 		}
-		setBtn.OnClick(func() {
+		renderRailItem("settings", lucide.Settings(), "设置 (Ctrl+,)", s.VaultSettingsOpen, setCol, func() {
 			s.VaultSettingsOpen = true
 			s.Invalidate()
 		})
@@ -425,28 +438,10 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 				if selected {
 					folderWeight = style.Semibold
 				}
-				if !node.IsSystem && s.OnVaultRename != nil {
-					nameSig := s.treeNameSignal(node.RelPath, node.Name)
-					relPath := node.RelPath
-					origName := node.Name
-					components.EditableText(nameSig, func(next string) {
-						next = strings.TrimSpace(next)
-						if next == "" || next == origName {
-							nameSig.Set(origName)
-							return
-						}
-						s.OnVaultRename(relPath, next)
-						s.Invalidate()
-					}).Style(
-						style.FontSize(float32(tok.TextData)), style.FontWeight(folderWeight), style.TextColor(tok.Text),
-						style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0),
-					).TooltipTruncated()
-				} else {
-					ui.Text(dispName).Style(
-						style.FontSize(float32(tok.TextData)), style.FontWeight(folderWeight), style.TextColor(tok.Text),
-						style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0),
-					).TooltipTruncated()
-				}
+				ui.Text(dispName).Style(
+					style.FontSize(float32(tok.TextData)), style.FontWeight(folderWeight), style.TextColor(tok.Text),
+					style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0),
+				).TooltipTruncated()
 			})
 		})
 		row.OnClick(func() {
@@ -635,28 +630,10 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 				icoCol = tok.Text
 			}
 			ui.Icon(icon).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(icoCol))
-			if !isAsset && s.OnVaultRename != nil {
-				nameSig := s.treeNameSignal(node.RelPath, node.Name)
-				relPath := node.RelPath
-				origName := node.Name
-				components.EditableText(nameSig, func(next string) {
-					next = strings.TrimSpace(next)
-					if next == "" || next == origName {
-						nameSig.Set(origName)
-						return
-					}
-					s.OnVaultRename(relPath, next)
-					s.Invalidate()
-				}).Style(
-					style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text),
-					style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0),
-				).TooltipTruncated()
-			} else {
-				ui.Text(node.Name).Style(
-					style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text),
-					style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0),
-				).TooltipTruncated()
-			}
+			ui.Text(node.Name).Style(
+				style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text),
+				style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0),
+			).TooltipTruncated()
 			if shortDate != "" {
 				ui.Text(shortDate).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true))
 			}
@@ -841,14 +818,6 @@ func (s *Shell) SelectAndExpandFolder(relPath string) {
 	}
 }
 
-func (s *Shell) treeNameSignal(relPath, currentName string) *ui.Signal[string] {
-	sig := s.signalPool().String("tree-edit-name:"+relPath, nil)
-	if sig.Peek() != currentName {
-		sig.Set(currentName)
-	}
-	return sig
-}
-
 func (s *Shell) renderInlineTreeRename(tok theme.Tokens, relPath, origName string) {
 	pool := s.signalPool()
 	renameSig := pool.String("tree-rename:"+relPath, &s.renameDraft)
@@ -969,7 +938,7 @@ func (s *Shell) renderVaultDialogs() {
 			}
 		})
 		components.Dialog(newFolderOpenSig, func(panel ui.Element) {
-			panel.Style(style.Width(float32(tok.Spacing48)*7.5), style.Gap(float32(tok.Spacing12)), theme.NudgePose(nfNudge)).Children(func() {
+			panel.Style(style.Width(float32(tok.Spacing48)*7.5), style.Gap(float32(tok.Spacing12)), theme.NudgePose(nfNudge), theme.LiquidDialogTransition()).Children(func() {
 				ui.Text("新建项目文件夹").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 				tb := components.TextBox(newFolderNameSig, components.TextBoxOptions{Placeholder: "输入项目或课题名称"})
 				tb.AutoFocus()

@@ -183,7 +183,7 @@ func (s *Shell) renderCommandPalette() {
 				style.Padding(float32(tok.Spacing16)),
 				style.Gap(float32(tok.Spacing8)),
 				style.MaxHeight(panelH),
-				theme.QuickPaletteTransition(),
+				theme.LiquidDialogTransition(),
 			)
 			kit.ApplyElevation(panel, tok, kit.ElevationModal)
 			panel.OnShortcut(0, ui.KeyDown, func() { stepCursor(1) })
@@ -207,6 +207,13 @@ func (s *Shell) renderCommandPalette() {
 				chosen := entries[clampCursor(len(entries))]
 				s.executePaletteEntry(chosen, true)
 				openSig.Set(false)
+			})
+			panel.OnShortcut(ui.Cmd|ui.Shift, ui.KeyF, func() {
+				s.PaletteOpen = false
+				openSig.Set(false)
+				s.GlobalSearchOpen = true
+				s.refreshGlobalSearch()
+				s.Invalidate()
 			})
 
 			var inp *ui.TextInputElement
@@ -1002,6 +1009,14 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 			subtitle: "新建实验库、切换已有文件夹或管理最近打开的实验库",
 			icon:     lucide.FolderOpen(),
 			runAct:   func() { s.openVaultLauncher() },
+		},
+		paletteEntry{
+			kind: paletteAction, key: "cmd-settings", title: "打开设置",
+			subtitle: "配置外观主题、界面密度、快捷键与更新", shortcut: "Ctrl+,",
+			icon: lucide.Settings(),
+			runAct: func() {
+				s.VaultSettingsOpen = true
+			},
 		},
 		paletteEntry{
 			kind: paletteAction, key: "cmd-global-search", title: "全库搜索",

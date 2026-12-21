@@ -792,6 +792,27 @@ func (s *Shell) SwitchTabInPane(paneID, tabID string, recordHistory bool) {
 	}
 }
 
+// CycleTabInActivePane switches to the next (delta > 0) or previous (delta < 0) tab
+// in the active pane with wrap-around.
+func (s *Shell) CycleTabInActivePane(delta int) {
+	s.EnsureTabs()
+	pane := s.findPane(s.ActivePaneID)
+	if pane == nil || len(pane.Tabs) <= 1 {
+		return
+	}
+	curIdx := 0
+	for i, t := range pane.Tabs {
+		if t.ID == pane.ActiveTabID {
+			curIdx = i
+			break
+		}
+	}
+	n := len(pane.Tabs)
+	nextIdx := ((curIdx + delta) % n + n) % n
+	s.SwitchTabInPane(pane.ID, pane.Tabs[nextIdx].ID, true)
+	s.Invalidate()
+}
+
 // SwitchTab activates tabID in the active pane (or wherever it lives).
 func (s *Shell) SwitchTab(tabID string, recordHistory bool) {
 	s.EnsureTabs()

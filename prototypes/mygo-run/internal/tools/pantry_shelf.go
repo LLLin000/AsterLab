@@ -137,6 +137,8 @@ func (w *Workspace) OpenPantryByID(id string) bool {
 func (w *Workspace) OpenNewPantryDialogOnDate(dateYMD string) {
 	w.pantryDomainTab = 0
 	w.activeBoxID = ""
+	w.pantryDateSigs = nil
+	w.pantryDateOpen = nil
 	w.OpenNewPantryDialog("")
 	if strings.TrimSpace(dateYMD) != "" {
 		w.PantryPurchasedOn = dateYMD
@@ -187,6 +189,8 @@ func (w *Workspace) OpenPantryDetail(item runs.PantryItem) {
 	w.pantryPickerOpen = false
 	w.pantryConfirmDel = false
 	w.pantryDialogErr = ""
+	w.pantryDateSigs = nil
+	w.pantryDateOpen = nil
 	w.PantryDialogOpen = true
 	w.Invalidate()
 }
@@ -202,6 +206,8 @@ func (w *Workspace) OpenNewPantryDialog(presetLocation string) {
 	w.pantryPickerOpen = false
 	w.pantryConfirmDel = false
 	w.pantryDialogErr = ""
+	w.pantryDateSigs = nil
+	w.pantryDateOpen = nil
 	w.PantryDialogOpen = true
 	w.Invalidate()
 }
@@ -764,21 +770,91 @@ func findPantryItemByID(items []runs.PantryItem, id string) (runs.PantryItem, bo
 	return runs.PantryItem{}, false
 }
 
-func renderPantryDateInput(key, label string, field *string, onChanged func()) {
-	initial := time.Now()
+func renderPantryDateInput(w *Workspace, tok theme.Tokens, key, label string, field *string, onChanged func()) {
+	trimmed := ""
 	if field != nil {
-		if parsed, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(*field), time.Local); err == nil {
+		trimmed = strings.TrimSpace(*field)
+	}
+	var openMap map[string]bool
+	if w != nil {
+		if w.pantryDateOpen == nil {
+			w.pantryDateOpen = map[string]bool{}
+		}
+		openMap = w.pantryDateOpen
+	}
+	isOpen := trimmed != "" || (openMap != nil && openMap[key])
+	if !isOpen {
+		btn := ui.ButtonBase().Key(key+"-empty").Label(label+" 未设置").
+			Style(
+				s.Width(s.Fill),
+				s.MinHeight(float32(tok.InputHeight)),
+				s.Padding(0, float32(tok.Spacing8)),
+				s.Radius(float32(tok.ControlRadius)),
+				s.Background(tok.Surface),
+				s.BorderWidth(1),
+				s.BorderColor(tok.Border),
+				s.Align(s.Center),
+				s.Justify(s.SpaceBetween),
+				s.Gap(float32(tok.Spacing4)),
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(tok.ElementHover), s.BorderColor(tok.BorderStrong)),
+			).
+			OnClick(func() {
+				if openMap != nil {
+					openMap[key] = true
+				}
+				if w != nil {
+					w.Invalidate()
+				}
+			})
+		btn.Children(func() {
+			ui.Text("未设置").Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.TextMuted), s.SingleLine(true))
+			ui.Icon(lucide.Calendar()).Style(s.Width(float32(tok.IconSm)), s.Height(float32(tok.IconSm)), s.TextColor(tok.TextMuted), s.NoShrink(true))
+		})
+		return
+	}
+
+	var dtSig *ui.Signal[time.Time]
+	if w != nil {
+		if w.pantryDateSigs == nil {
+			w.pantryDateSigs = map[string]*ui.Signal[time.Time]{}
+		}
+		dtSig = w.pantryDateSigs[key]
+	}
+	if dtSig == nil {
+		initial := time.Now()
+		if parsed, err := time.ParseInLocation("2006-01-02", trimmed, time.Local); err == nil {
 			initial = parsed
 		}
+		dtSig = ui.NewSignal(initial)
+		if w != nil {
+			w.pantryDateSigs[key] = dtSig
+		}
 	}
-	dtSig := ui.NewSignal(initial)
-	components.DateInput(dtSig).Key(key).Label(label).Style(s.Width(s.Fill)).OnChange(func() {
-		if field != nil {
-			*field = dtSig.Peek().Format("2006-01-02")
-		}
-		if onChanged != nil {
-			onChanged()
-		}
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
+		components.DateInput(dtSig).Key(key).Label(label).Style(s.Grow(1), s.MinWidth(0)).OnChange(func() {
+			if field != nil {
+				*field = dtSig.Peek().Format("2006-01-02")
+			}
+			if onChanged != nil {
+				onChanged()
+			}
+		})
+		components.IconButton(lucide.X(), "清除"+label, components.ButtonGhost).Style(s.NoShrink(true)).OnClick(func() {
+			if field != nil {
+				*field = ""
+			}
+			if w != nil {
+				delete(w.pantryDateOpen, key)
+				delete(w.pantryDateSigs, key)
+			}
+			if onChanged != nil {
+				onChanged()
+			}
+			if w != nil {
+				w.Invalidate()
+			}
+		})
 	})
 }
 
@@ -907,14 +983,12 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
 						ui.Text("储藏室").Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.SingleLine(true), s.NoShrink(true))
 						ui.Spacer()
-						domainSig := ui.NewSignal(w.pantryDomainTab)
-						ui.Watch(domainSig.Get, func(cur, _ int) {
+						renderToolsLensTabs(tok, "pantry-tab-lens", w.pantryDomainTab, []string{"试剂耗材", "动物房"}, false, func(cur int) {
 							if cur != w.pantryDomainTab {
 								w.pantryDomainTab = cur
 								w.Invalidate()
 							}
 						})
-						components.Tabs(domainSig, []string{"试剂耗材", "动物房"}, components.TabsSegmented)
 					})
 					if w.pantryDomainTab == 0 {
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.End), s.Gap(float32(tok.Spacing8))).Children(func() {
@@ -949,14 +1023,12 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
 					ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
 						ui.Text("储藏室").Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.SingleLine(true), s.NoShrink(true))
-						domainSig := ui.NewSignal(w.pantryDomainTab)
-						ui.Watch(domainSig.Get, func(cur, _ int) {
+						renderToolsLensTabs(tok, "pantry-tab-lens", w.pantryDomainTab, []string{"试剂耗材", "动物房"}, false, func(cur int) {
 							if cur != w.pantryDomainTab {
 								w.pantryDomainTab = cur
 								w.Invalidate()
 							}
 						})
-						components.Tabs(domainSig, []string{"试剂耗材", "动物房"}, components.TabsSegmented)
 					})
 					if w.pantryDomainTab == 0 {
 						viewSig := ui.NewSignal(w.pantryViewTab)
@@ -1025,62 +1097,64 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 						w.Invalidate()
 					})
 
-					// Horizontal scrollable temperature-zone chips
-					ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill)).Children(func() {
-						ui.Row().Style(s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
-							for _, f := range filters {
-								f := f
-								active := w.pantryZoneFilter == f.key || (w.pantryZoneFilter == "" && f.key == "all")
-								bg, fg := tok.RecessedWell, tok.TextMuted
-								if active {
-									bg, fg = tok.InfoBg, tok.InfoText
-								}
-								chip := ui.ButtonBase().Key("m-pantry-zone-"+f.key).Label(f.label).
-									Style(s.MinHeight(float32(tok.Spacing32)), s.Padding(float32(tok.Spacing4), float32(tok.Spacing12)), s.Radius(float32(tok.PillRadius)), s.Background(bg), s.BorderWidth(0), s.NoShrink(true), s.Cursor(s.CursorPointer)).
-									OnClick(func() {
-										mygo.Haptics.Selection()
-										w.pantryZoneFilter = f.key
-										w.Invalidate()
-									})
-								chip.Children(func() {
-									txt := ui.Text(f.label).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(fg), s.SingleLine(true))
-									if active {
-										txt.Style(s.FontWeight(s.Semibold))
-									}
-								})
+					// Wrapping temperature-zone chips so 4°C / RT never clip on narrow viewports
+					ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+						for _, f := range filters {
+							f := f
+							active := w.pantryZoneFilter == f.key || (w.pantryZoneFilter == "" && f.key == "all")
+							bg, fg := tok.RecessedWell, tok.TextMuted
+							if active {
+								bg, fg = tok.InfoBg, tok.InfoText
 							}
-						})
+							chip := ui.ButtonBase().Key("m-pantry-zone-"+f.key).Label(f.label).
+								Style(s.MinHeight(float32(tok.Spacing32)), s.Padding(float32(tok.Spacing4), float32(tok.Spacing12)), s.Radius(float32(tok.PillRadius)), s.Background(bg), s.BorderWidth(0), s.NoShrink(true), s.Cursor(s.CursorPointer)).
+								OnClick(func() {
+									mygo.Haptics.Selection()
+									w.pantryZoneFilter = f.key
+									w.Invalidate()
+								})
+							chip.Children(func() {
+								txt := ui.Text(f.label).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(fg), s.SingleLine(true))
+								if active {
+									txt.Style(s.FontWeight(s.Semibold))
+								}
+							})
+						}
 					})
 				})
 			} else {
-				// Top Search & Zone Filter Capsule Toolbar (tight width/gap keeps all controls cleanly in one bar)
-				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Box().Style(s.Width(float32(tok.Spacing48)*3.8), s.NoShrink(true)).Children(func() {
-						renderPantrySearchField(tok, "pantry-search-desktop", w.pool().String("pantry-search", &w.pantrySearch), func() {
-							w.Invalidate()
+				// Top Search & Zone Filter toolbar (fluid wrapping guarantees 4°C / RT never clip)
+				ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Elevated), s.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+						ui.Box().Style(s.Grow(1), s.MinWidth(float32(tok.Spacing48)*3.0), s.Width(s.Fill)).Children(func() {
+							renderPantrySearchField(tok, "pantry-search-desktop", w.pool().String("pantry-search", &w.pantrySearch), func() {
+								w.Invalidate()
+							})
+						})
+						ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4)), s.NoShrink(true)).Children(func() {
+							components.Button("导出贴标", components.ButtonGhost).Style(s.NoShrink(true)).OnClick(func() {
+								w.ExportPantryLabels()
+								w.Invalidate()
+							})
+							components.Button("刷新", components.ButtonGhost).Style(s.NoShrink(true)).OnClick(func() {
+								w.ReloadPantry()
+								w.Invalidate()
+							})
 						})
 					})
-					ui.Box().Style(s.Width(t.Space(0)+1), s.Height(t.Space(4)), s.NoShrink(true), s.Background(tok.BorderStrong))
-					for _, f := range filters {
-						f := f
-						active := w.pantryZoneFilter == f.key || (w.pantryZoneFilter == "" && f.key == "all")
-						variant := components.ButtonGhost
-						if active {
-							variant = components.ButtonSecondary
+					ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
+						for _, f := range filters {
+							f := f
+							active := w.pantryZoneFilter == f.key || (w.pantryZoneFilter == "" && f.key == "all")
+							variant := components.ButtonGhost
+							if active {
+								variant = components.ButtonSecondary
+							}
+							components.Button(f.label, variant).Style(s.NoShrink(true), s.FontFeatures("tnum")).OnClick(func() {
+								w.pantryZoneFilter = f.key
+								w.Invalidate()
+							})
 						}
-						components.Button(f.label, variant).Style(s.NoShrink(true), s.FontFeatures("tnum")).OnClick(func() {
-							w.pantryZoneFilter = f.key
-							w.Invalidate()
-						})
-					}
-					ui.Spacer()
-					components.Button("导出贴标", components.ButtonGhost).Style(s.NoShrink(true)).OnClick(func() {
-						w.ExportPantryLabels()
-						w.Invalidate()
-					})
-					components.Button("刷新", components.ButtonGhost).Style(s.NoShrink(true)).OnClick(func() {
-						w.ReloadPantry()
-						w.Invalidate()
 					})
 				})
 			}
@@ -1775,11 +1849,11 @@ func (w *Workspace) renderPantryDetailDialog() {
 							}
 							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
 								ui.Text("购入日期").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-								renderPantryDateInput("pantry-purchased-date", "购入日期", &w.PantryPurchasedOn, nil)
+								renderPantryDateInput(w, tok, "pantry-purchased-date", "购入日期", &w.PantryPurchasedOn, nil)
 							})
 							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
 								ui.Text("开封日期").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-								renderPantryDateInput("pantry-opened-date", "开封日期", &w.PantryOpenedOn, nil)
+								renderPantryDateInput(w, tok, "pantry-opened-date", "开封日期", &w.PantryOpenedOn, nil)
 							})
 							ui.Column().Style(s.Width(float32(tok.Spacing48)*2.0), s.Gap(t.Space(1))).Children(func() {
 								ui.Text("保质期(天)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
@@ -1949,7 +2023,7 @@ func (w *Workspace) renderPantryDetailDialog() {
 							})
 							ui.Column().Style(s.Width(float32(tok.Spacing48)*2.9), s.Gap(float32(tok.Spacing4))).Children(func() {
 								ui.Text("计划补货 (日历)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true))
-								renderPantryDateInput("pantry-restock-by-date", "计划补货日期", &w.pantryDraftMeta.RestockBy, nil)
+								renderPantryDateInput(w, tok, "pantry-restock-by-date", "计划补货日期", &w.pantryDraftMeta.RestockBy, nil)
 							})
 						})
 						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
@@ -2340,11 +2414,11 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 					ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
 						ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
 							ui.Text("购入日期").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-							renderPantryDateInput("mb-pantry-purchased-date", "购入日期", &w.PantryPurchasedOn, nil)
+							renderPantryDateInput(w, tok, "mb-pantry-purchased-date", "购入日期", &w.PantryPurchasedOn, nil)
 						})
 						ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
 							ui.Text("开封日期").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-							renderPantryDateInput("mb-pantry-opened-date", "开封日期", &w.PantryOpenedOn, nil)
+							renderPantryDateInput(w, tok, "mb-pantry-opened-date", "开封日期", &w.PantryOpenedOn, nil)
 						})
 					})
 					ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1))).Children(func() {
@@ -2484,7 +2558,7 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 						})
 						ui.Column().Style(s.Grow(1), s.MinWidth(float32(tok.Spacing48)*2.6), s.Gap(t.Space(1))).Children(func() {
 							ui.Text("计划补货 (日历)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-							renderPantryDateInput("mb-pantry-restock-by-date", "计划补货日期", &w.pantryDraftMeta.RestockBy, nil)
+							renderPantryDateInput(w, tok, "mb-pantry-restock-by-date", "计划补货日期", &w.pantryDraftMeta.RestockBy, nil)
 						})
 					})
 					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {

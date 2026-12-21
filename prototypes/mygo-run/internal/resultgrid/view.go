@@ -3,6 +3,7 @@ package resultgrid
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
@@ -142,7 +143,16 @@ func renderGridView(g *Grid, pool *kit.SignalPool, opts Options) {
 
 	assaySig := ui.NewSignal(g.Schema.AssayID)
 	errSig := ui.NewSignal(g.Error)
+	stateSig := ui.NewSignal(string(g.State))
 	hasPreviewSig := ui.NewSignal(g.Preview != nil)
+	setErr := func(msg string) {
+		g.Error = msg
+		if msg != "" {
+			g.State = StateError
+		}
+		errSig.Set(msg)
+		stateSig.Set(string(g.State))
+	}
 
 	ui.Column().Style(
 		style.Width(style.Fill),
@@ -151,19 +161,19 @@ func renderGridView(g *Grid, pool *kit.SignalPool, opts Options) {
 		style.Gap(float32(tok.Spacing8)),
 	).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			ui.Textf("%s · %s", g.Schema.ID, g.State).Style(
+			ui.Text(func() string { return fmt.Sprintf("%s · %s", g.Schema.ID, stateSig.Get()) }).Style(
 				style.FontSize(float32(tok.TextData)),
 				style.FontWeight(style.Bold),
 				style.TextColor(tok.Text),
 			)
 			ui.Show(func() bool { return assaySig.Get() != "" }, func() {
-				ui.Text(assaySig.Get()).Style(
+				ui.Text(assaySig).Style(
 					style.FontSize(float32(tok.TextMeta)),
 					style.TextColor(tok.TextMuted),
 				)
 			})
 			ui.Show(func() bool { return errSig.Get() != "" }, func() {
-				ui.Text(errSig.Get()).Style(
+				ui.Text(errSig).Style(
 					style.FontSize(float32(tok.TextMeta)),
 					style.TextColor(tok.Danger),
 				)
@@ -171,8 +181,9 @@ func renderGridView(g *Grid, pool *kit.SignalPool, opts Options) {
 			ui.Spacer()
 			ui.Button("粘贴").OnClick(func() {
 				if _, err := g.PasteTSV(c.Clipboard().Text()); err != nil {
-					g.Error = err.Error()
-					g.State = StateError
+					setErr(err.Error())
+				} else {
+					setErr("")
 				}
 				g.invalidate()
 			})
@@ -187,12 +198,20 @@ func renderGridView(g *Grid, pool *kit.SignalPool, opts Options) {
 				ui.Text(message).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
 				if g.ConfirmOverwrite {
 					ui.Button("Confirm overwrite").OnClick(func() {
-						_ = g.ConfirmPasteOverwrite()
+						if err := g.ConfirmPasteOverwrite(); err != nil {
+							setErr(err.Error())
+							return
+						}
+						setErr("")
 						g.invalidate()
 					})
 				} else {
 					ui.Button("Apply paste").OnClick(func() {
-						_ = g.CommitPaste()
+						if err := g.CommitPaste(); err != nil {
+							setErr(err.Error())
+							return
+						}
+						setErr("")
 						g.invalidate()
 					})
 				}
@@ -218,24 +237,35 @@ func renderGridView(g *Grid, pool *kit.SignalPool, opts Options) {
 			cc := col - 1
 			cell, _ := g.CellAt(rr, cc)
 			cellSig := pool.String(fmt.Sprintf("cell:%d:%d", rr, cc), g.input(rr, cc))
+			statusSig := ui.NewSignal(cellStatusLabel(cell.Status))
 			commit := func() {
-				raw := cellSig.Peek()
+				raw := strings.TrimSpace(cellSig.Peek())
 				*g.input(rr, cc) = raw
 				curCell, _ := g.CellAt(rr, cc)
-				v, err := strconv.ParseFloat(raw, 64)
 				if raw == "" {
 					curCell.Value = nil
 					curCell.Status = "missing"
-					_ = g.SetCell(curCell)
-				} else if err != nil {
-					g.Error = "Invalid numeric value"
-					g.State = StateError
-				} else {
-					curCell.Value = &v
-					curCell.Status = "raw"
-					g.Error = ""
-					_ = g.SetCell(curCell)
+					if err := g.SetCell(curCell); err != nil {
+						setErr(err.Error())
+						return
+					}
+					setErr("")
+					statusSig.Set(cellStatusLabel(curCell.Status))
+					return
 				}
+				v, err := strconv.ParseFloat(raw, 64)
+				if err != nil {
+					setErr("Invalid numeric value")
+					return
+				}
+				curCell.Value = &v
+				curCell.Status = "raw"
+				if err := g.SetCell(curCell); err != nil {
+					setErr(err.Error())
+					return
+				}
+				setErr("")
+				statusSig.Set(cellStatusLabel(curCell.Status))
 			}
 
 			ui.Row().Style(
@@ -250,11 +280,11 @@ func renderGridView(g *Grid, pool *kit.SignalPool, opts Options) {
 					style.FontFeatures("tnum"),
 					style.TextColor(tok.Text),
 				)
-				ed.OnChange(func() {
-					commit()
-					g.invalidate()
-				})
-				ui.Text(cellStatusLabel(cell.Status)).Style(
+				// ui.EditableText fires OnChange only when editing commits (Enter/blur),
+				// keeping partial drafts out of the table model. Update banners/status
+				// reactively in place without destroying/rebuilding the entire ui.Table.
+				ed.OnChange(commit)
+				ui.Text(statusSig).Style(
 					style.FontSize(float32(tok.TextMeta)),
 					style.TextColor(tok.TextMuted),
 					style.SingleLine(true),
@@ -314,8 +344,9 @@ func renderGridView(g *Grid, pool *kit.SignalPool, opts Options) {
 	ui.Shortcut(ui.Cmd, ui.KeyV, func() {
 		_, err := g.PasteTSV(c.Clipboard().Text())
 		if err != nil {
-			g.Error = err.Error()
-			g.State = StateError
+			setErr(err.Error())
+		} else {
+			setErr("")
 		}
 		g.invalidate()
 	})

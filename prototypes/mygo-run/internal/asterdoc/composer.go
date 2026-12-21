@@ -1412,7 +1412,7 @@ func renderLiveStepComposer(v *View, step *Module) {
 								}
 								return 0
 							}, theme.MotionMicroFade)),
-						).Label("操作块 " + bid)
+						).Label("操作块 · " + firstNonEmpty(textValue(bm, "title"), blockKindLabel(bk)))
 						theme.ApplyTactilePress(grip)
 						grip.Children(func() {
 							ui.Icon(lucide.GripVertical()).Style(s.Width(float32(tok.Spacing12)), s.Height(float32(tok.Spacing12)), s.TextColor(tok.TextMuted))

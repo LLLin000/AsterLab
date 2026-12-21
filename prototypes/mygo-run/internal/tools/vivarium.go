@@ -598,35 +598,35 @@ func renderVivariumView(w *Workspace, tok theme.Tokens) {
 				})
 				components.Button("+ 新建笼卡", components.ButtonPrimary).Style(style.NoShrink(true)).OnClick(func() {
 					w.OpenNewVivariumDialog()
-									w.Invalidate()
+					w.Invalidate()
 				})
 			})
-			vivTabSig := ui.NewSignal(w.vivariumViewTab)
-			ui.Watch(vivTabSig.Get, func(cur, _ int) {
+			renderToolsLensTabs(tok, "viv-view-lens", w.vivariumViewTab, []string{"笼架视图", "动物台账"}, false, func(cur int) {
 				if cur != w.vivariumViewTab {
 					w.vivariumViewTab = cur
 					w.Invalidate()
 				}
 			})
-			components.Tabs(vivTabSig, []string{"笼架视图", "动物台账"}, components.TabsSegmented)
 		})
 	} else {
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			kit.SectionHeader(tok, lucide.PawPrint(), "动物房 · 笼卡与实验动物台账",
-				fmt.Sprintf("%d 笼 · %d 只/尾", totalCages, totalAnimals), func() {
-					vivTabSig := ui.NewSignal(w.vivariumViewTab)
-					ui.Watch(vivTabSig.Get, func(cur, _ int) {
-						if cur != w.vivariumViewTab {
-							w.vivariumViewTab = cur
-							w.Invalidate()
-						}
-					})
-					components.Tabs(vivTabSig, []string{"笼架视图", "动物台账"}, components.TabsSegmented)
-					components.Button("+ 新建笼卡", components.ButtonPrimary).OnClick(func() {
-						w.OpenNewVivariumDialog()
-											w.Invalidate()
-					})
+		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Row().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3.5), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				kit.IconBox(tok, lucide.PawPrint(), tok.Accent)
+				ui.Text("动物房 · 笼卡与实验动物台账").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
+				ui.Textf("%d 笼 · %d 只/尾", totalCages, totalAnimals).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
+			})
+			ui.Row().Style(style.Wrap(true), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				renderToolsLensTabs(tok, "viv-view-lens", w.vivariumViewTab, []string{"笼架视图", "动物台账"}, false, func(cur int) {
+					if cur != w.vivariumViewTab {
+						w.vivariumViewTab = cur
+						w.Invalidate()
+					}
 				})
+				components.Button("+ 新建笼卡", components.ButtonPrimary).Style(style.NoShrink(true)).OnClick(func() {
+					w.OpenNewVivariumDialog()
+					w.Invalidate()
+				})
+			})
 		})
 	}
 
@@ -678,7 +678,7 @@ func renderVivariumView(w *Workspace, tok theme.Tokens) {
 			w.vivariumFilterState.Query = ui.NewSignal(w.vivariumSearch)
 		}
 	}
-	kit.FilterBar(tok, w.vivariumFilterState, fields, savedViews, "搜笼号、品系、基因型、伦理批件或实验…")
+	renderVivariumFilterBar(tok, w.vivariumFilterState, fields, savedViews, "搜笼号、品系、基因型、伦理批件或实验…")
 	w.vivariumSearch = w.vivariumFilterState.Query.Peek()
 
 	var filtered []VivariumCage
@@ -757,12 +757,15 @@ func renderVivariumView(w *Workspace, tok theme.Tokens) {
 		sort.SliceStable(list, func(i, j int) bool {
 			return list[i].CageCode < list[j].CageCode
 		})
-		tierBox := ui.Column().Key("viv-tier-"+g).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Gap(float32(tok.Spacing12)))
-		kit.ApplyElevation(tierBox, tok, kit.ElevationCard)
+		tierBox := ui.Column().Key("viv-tier-"+g).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(float32(tok.Spacing12)))
 		tierBox.Children(func() {
-			kit.SectionHeader(tok, lucide.Building(), vivariumGradeLabel(g),
-				fmt.Sprintf("%d 笼", len(list)), nil)
-			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing12))).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				kit.IconBox(tok, lucide.Building(), tok.Accent)
+				ui.Text(vivariumGradeLabel(g)).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+				components.Badge(fmt.Sprintf("%d 笼", len(list)), components.BadgeNeutral)
+			})
+			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
+			ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Gap(float32(tok.Spacing12))).Children(func() {
 				for _, cg := range list {
 					cg := cg
 					renderVivariumCageCard(w, tok, cg, now)
@@ -795,12 +798,13 @@ func renderVivariumCageCard(w *Workspace, tok theme.Tokens, cg VivariumCage, now
 	card := ui.ButtonBase().Key("viv-card-"+cg.ID).
 		Label("编辑笼卡 "+cg.CageCode+" "+cg.Strain).
 		Style(
-			style.Width(float32(tok.Spacing48)*6.2),
+			style.Grow(1),
+			style.MinWidth(float32(tok.Spacing48)*4.8),
+			style.MaxWidth(float32(tok.Spacing48)*7.0),
 			style.Padding(float32(tok.Spacing12), float32(tok.Spacing12)),
 			style.Hover(style.BorderWidth(1), style.BorderColor(tok.BorderStrong)),
 		)
-	kit.ApplyElevation(card, tok, kit.ElevationCard)
-	theme.ApplyTactilePress(card)
+	theme.ApplyLiquidCard(card, tok)
 	kit.ApplyFocusRing(card, tok)
 
 	card.Children(func() {
@@ -2009,6 +2013,237 @@ func (w *Workspace) renderMobileVivariumPage(tok theme.Tokens, title string) {
 						})
 					})
 				}
+			})
+		})
+	})
+}
+
+func resolveVivariumFilterLabels(fields []kit.FilterField, af kit.ActiveFilter) (string, string) {
+	fLbl := af.FieldKey
+	oLbl := af.Value
+	for _, fd := range fields {
+		if fd.Key != af.FieldKey {
+			continue
+		}
+		fLbl = fd.Label
+		for _, opt := range fd.Options {
+			if opt.Value == af.Value {
+				oLbl = opt.Label
+				break
+			}
+		}
+		break
+	}
+	return fLbl, oLbl
+}
+
+// renderVivariumFilterBar renders the Vivarium search and multi-condition filter bar
+// without the duplicate outer magnifying-glass icon next to ui.SearchField.
+func renderVivariumFilterBar(tok theme.Tokens, st *kit.FilterBarState, fields []kit.FilterField, savedViews []kit.SavedFilterView, searchPlaceholder string) {
+	if st == nil {
+		st = craft.NewFilterBarState()
+	}
+	c := ui.Current()
+	hasAnyFilter := func() bool {
+		return len(st.Active.Get()) > 0 || st.Query.Get() != ""
+	}
+
+	ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(float32(tok.Spacing8))).Children(func() {
+		// Row 1: Fluid SearchField (no duplicate outer Search icon) + +筛选 + 清空筛选
+		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			inp := ui.SearchField(st.Query).
+				Key("vivarium-search").
+				Label(searchPlaceholder).
+				Placeholder(searchPlaceholder)
+			inp.Style(
+				style.Grow(1),
+				style.MinWidth(0),
+				style.Width(style.Fill),
+				style.MinHeight(float32(tok.InputHeight)),
+				style.Radius(float32(tok.ControlRadius)),
+				style.FontSize(float32(tok.TextData)),
+				style.Background(tok.Surface),
+				style.BorderColor(tok.Border),
+				style.TextColor(tok.Text),
+			)
+
+			if len(fields) > 0 {
+				addBtn := components.Button("+ 筛选", components.ButtonSecondary).Style(style.NoShrink(true)).OnClick(func() {
+					next := !st.PickerOpen.Peek()
+					st.PickerOpen.Set(next)
+					if next && st.PickerField.Peek() == "" {
+						st.PickerField.Set(fields[0].Key)
+					}
+				})
+				ui.PopoverBase(addBtn, st.PickerOpen, func(panel ui.Element) {
+					kit.ApplyElevation(panel, tok, kit.ElevationFloating)
+					panel.Style(
+						theme.AnchoredPopoverTransition(),
+						style.Dynamic(func() style.Attr {
+							vw := c.Size().Get().Width
+							popW := float32(tok.Spacing48) * 6.8
+							if vw > 0 && popW > vw-float32(tok.Spacing32) {
+								popW = max(float32(tok.Spacing48)*5, vw-float32(tok.Spacing32))
+							}
+							return style.Width(popW)
+						}),
+						style.Padding(float32(tok.Spacing8)),
+						style.Gap(float32(tok.Spacing8)),
+					)
+
+					ui.Text("组合条件筛选").Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.FontWeight(style.Bold),
+						style.TextColor(tok.TextMuted),
+					)
+					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing4))).Children(func() {
+						for _, fd := range fields {
+							fd := fd
+							isCur := func() bool { return st.PickerField.Get() == fd.Key }
+							ui.ButtonBase().Label(fd.Label).OnClick(func() {
+								st.PickerField.Set(fd.Key)
+							}).Style(
+								style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Hover(style.Background(tok.GhostHover)),
+								style.When(isCur, style.Background(tok.SelectedRow), style.BorderWidth(1), style.BorderColor(tok.Border)),
+							).Children(func() {
+								ui.Text(fd.Label).Style(
+									style.FontSize(float32(tok.TextMeta)),
+									style.TextColor(func() style.Color {
+										if isCur() {
+											return tok.Text
+										}
+										return tok.TextMuted
+									}),
+									style.SingleLine(true),
+								)
+							})
+						}
+					})
+					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
+					ui.DynamicOn(st.PickerField.Get, func(activeFieldKey string) {
+						ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+							for _, fd := range fields {
+								if fd.Key != activeFieldKey {
+									continue
+								}
+								for _, opt := range fd.Options {
+									opt := opt
+									on := func() bool { return st.HasFilter(fd.Key, opt.Value) }
+									kit.ListItem("viv-filter-"+fd.Key+"-"+opt.Value, tok, kit.ListItemOptions{
+										Title:        opt.Label,
+										SelectedWhen: on,
+										StartSlot: func() {
+											ui.Icon(func() *ui.SVG {
+												if on() {
+													return lucide.CircleCheck()
+												}
+												return lucide.Circle()
+											}).Style(
+												style.Width(float32(tok.IconSm)),
+												style.Height(float32(tok.IconSm)),
+												style.TextColor(func() style.Color {
+													if on() {
+														return tok.Accent
+													}
+													return tok.TextMuted
+												}),
+											)
+										},
+										OnClick: func() {
+											st.ToggleFilter(fd.Key, opt.Value)
+										},
+									})
+								}
+							}
+						})
+					})
+				})
+			}
+
+			ui.Show(hasAnyFilter, func() {
+				components.Button("清空筛选", components.ButtonGhost).Style(style.NoShrink(true)).OnClick(func() {
+					st.Query.Set("")
+					st.ClearFilters()
+				})
+			})
+		})
+
+		// Row 2: Wrapping saved quick views (never overflow or clip)
+		if len(savedViews) > 0 {
+			ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+				for _, sv := range savedViews {
+					sv := sv
+					active := func() bool {
+						curID := st.SavedViewID.Get()
+						return curID == sv.ID || (curID == "" && len(sv.Filters) == 0 && len(st.Active.Get()) == 0)
+					}
+					ui.ButtonBase().Label(sv.Label).OnClick(func() {
+						st.ApplySavedView(sv)
+					}).Style(
+						style.MinHeight(float32(tok.Spacing32)),
+						style.Padding(0, float32(tok.Spacing12)),
+						style.Radius(float32(tok.PillRadius)),
+						style.Align(style.Center),
+						style.Justify(style.Center),
+						style.NoShrink(true),
+						style.Cursor(style.CursorPointer),
+						style.Background(func() style.Color {
+							if active() {
+								return tok.SelectedRow
+							}
+							return tok.RecessedWell
+						}),
+						style.Hover(style.Background(tok.GhostHover)),
+					).Children(func() {
+						ui.Text(sv.Label).Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.FontFeatures("tnum"),
+							style.FontWeight(func() style.Weight {
+								if active() {
+									return style.Semibold
+								}
+								return style.Regular
+							}),
+							style.TextColor(func() style.Color {
+								if active() {
+									return tok.Text
+								}
+								return tok.TextMuted
+							}),
+							style.SingleLine(true),
+						)
+					})
+				}
+			})
+		}
+
+		// Row 3: Active filter chips
+		ui.Show(func() bool { return len(st.Active.Get()) > 0 }, func() {
+			ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+				ui.Text("已启用条件：").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+				ui.For(st.Active, func(f kit.ActiveFilter) string {
+					return f.FieldKey + "=" + f.Value
+				}, func(f kit.ActiveFilter) {
+					fLbl, oLbl := resolveVivariumFilterLabels(fields, f)
+					ui.ButtonBase().
+						Label(fmt.Sprintf("%s: %s", fLbl, oLbl)).
+						OnClick(func() { st.ToggleFilter(f.FieldKey, f.Value) }).
+						Style(
+							style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Background(tok.AccentSoftBg),
+							style.BorderWidth(1),
+							style.BorderColor(tok.BorderSelected),
+							style.Align(style.Center),
+							style.Gap(float32(tok.Spacing4)),
+						).Children(func() {
+						ui.Text(fLbl+":").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+						ui.Text(oLbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true))
+						ui.Icon(lucide.X()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
+					})
+				})
 			})
 		})
 	})

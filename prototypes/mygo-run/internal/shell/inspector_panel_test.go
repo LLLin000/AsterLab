@@ -87,6 +87,7 @@ func TestInspectorAllFiveActionsAndL3Fork(t *testing.T) {
 		},
 		OnAskAI: func(prompt string) {
 			gotAskAI = prompt
+			sh.BindNousSelection(prompt, true)
 		},
 		OnSaveCustom: func(def *ir.ComponentDef) {
 			gotSaved = def
@@ -565,6 +566,132 @@ func TestInspectorStructureSlotAddReorderRemoveAndPersist(t *testing.T) {
 	rootNode := reloaded.TemplateNodes[reloaded.TemplateRoot]
 	if rootNode == nil || len(rootNode.SlotChildren["annotations"]) != 1 || rootNode.SlotChildren["annotations"][0] != "metric" {
 		t.Fatalf("expected persisted slot_children annotations=[metric], got root=%+v", rootNode)
+	}
+}
+
+func TestInspectorSlotStructureCallsOnSetStructureAndRollsBackOnError(t *testing.T) {
+	tmpVault := t.TempDir()
+	v, err := vault.Open(tmpVault)
+	if err != nil {
+		t.Fatalf("Open vault: %v", err)
+	}
+
+	defID := "custom_slot_cb_test"
+	t.Cleanup(func() { _ = registry.DefaultRegistry().UnregisterCustom(defID) })
+	def := &ir.ComponentDef{
+		ID:     defID,
+		Title:  "插槽回调测试",
+		Tier:   ir.TierL3,
+		Origin: ir.OriginCustom,
+		Slots: []ir.SlotSpec{
+			{Name: "body", Label: "正文插槽", AllowedTypes: []string{"badge", "metric"}, MaxChildren: 4},
+		},
+	}
+	if err := v.SaveCustomComponent(def); err != nil {
+		t.Fatalf("SaveCustomComponent: %v", err)
+	}
+
+	var calls int
+	var lastSlots map[string][]string
+	var failNext error
+
+	sh := &Shell{VaultPathInput: tmpVault}
+	sh.OpenInspector(&InspectorTarget{
+		NodeID:     "node_slot_cb",
+		DefID:      defID,
+		DefVersion: 1,
+		Title:      "插槽回调测试",
+		Origin:     ir.OriginCustom,
+		Tier:       ir.TierL3,
+	}, InspectorCallbacks{
+		OnSetStructure: func(moduleID string, slots map[string][]string) error {
+			calls++
+			if failNext != nil {
+				return failNext
+			}
+			lastSlots = cloneSlotChildren(slots)
+			return nil
+		},
+	})
+	sh.InspectorState().Section = "structure"
+
+	tt := ui.NewTester(func() {
+		sh.withHost(func() {
+			c := ui.Current()
+			c.SetTheme(theme.LightTheme())
+			tok := theme.GetTokens(c.Theme())
+			ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Gap(float32(tok.Spacing12))).Children(func() {
+					sh.renderDrawerInspector(tok)
+				})
+			})
+		})
+	}, 420, 900)
+	tt.Frame()
+
+	// Add badge -> persists immediately via OnSetStructure.
+	if err := tt.Click("+ 添加子项"); err != nil {
+		t.Fatalf("click + 添加子项: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("Badge (badge)"); err != nil {
+		t.Fatalf("pick badge: %v", err)
+	}
+	tt.Frame()
+	if calls != 1 || len(lastSlots["body"]) != 1 || lastSlots["body"][0] != "badge" {
+		t.Fatalf("expected OnSetStructure called once with [badge], calls=%d slots=%v", calls, lastSlots)
+	}
+	if !strings.Contains(sh.InspectorState().LastStatus, "已保存") {
+		t.Fatalf("expected saved confirmation status, got %q", sh.InspectorState().LastStatus)
+	}
+
+	// Failure rolls back in-memory slot state cleanly.
+	failNext = os.ErrPermission
+	if err := tt.Click("移除 badge"); err != nil {
+		t.Fatalf("click 移除 badge: %v", err)
+	}
+	tt.Frame()
+	if calls != 2 || len(sh.InspectorState().Target.SlotChildren["body"]) != 1 || sh.InspectorState().Target.SlotChildren["body"][0] != "badge" {
+		t.Fatalf("expected rollback to [badge] on OnSetStructure error, got %v", sh.InspectorState().Target.SlotChildren["body"])
+	}
+	if sh.InspectorState().LastError == "" {
+		t.Fatalf("expected LastError set on OnSetStructure failure")
+	}
+}
+
+func TestInspectorAskAIFallbackWithoutCallback(t *testing.T) {
+	sh := &Shell{VaultPathInput: t.TempDir()}
+	sh.EnsureTabs()
+	sh.OpenInspector(&InspectorTarget{
+		NodeID:     "node_ai_fb",
+		DefID:      "plate",
+		DefVersion: 1,
+		Title:      "Fallback 板",
+		Origin:     ir.OriginBuiltin,
+		Tier:       ir.TierL3,
+	})
+
+	tt := ui.NewTester(func() {
+		sh.withHost(func() {
+			c := ui.Current()
+			c.SetTheme(theme.LightTheme())
+			tok := theme.GetTokens(c.Theme())
+			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing12))).Children(func() {
+				sh.renderDrawerInspector(tok)
+			})
+		})
+	}, 420, 900)
+	tt.Frame()
+
+	if err := tt.Click("让 AI 修改"); err != nil {
+		t.Fatalf("click 让 AI 修改: %v", err)
+	}
+	tt.Frame()
+	if !sh.RightOpen || sh.RightTab != 3 {
+		t.Fatalf("expected fallback to open AsterNous RightTab=3, got open=%v tab=%d", sh.RightOpen, sh.RightTab)
+	}
+	if !strings.Contains(sh.nousDocProvider().ActiveSelection(), "node_ai_fb") {
+		t.Fatalf("expected fallback selection bound, got %q", sh.nousDocProvider().ActiveSelection())
 	}
 }
 

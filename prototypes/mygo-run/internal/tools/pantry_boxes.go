@@ -1067,9 +1067,6 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 		w.mobileBoxZoom = ui.NewSignal(mobile.Zoom{Scale: 1})
 	}
 	boxSheetOpen := w.pool().Bool("mobile-pantry-box-sheet-open", &w.mobileBoxSheetOpen)
-	if boxSheetOpen.Peek() != w.mobileBoxSheetOpen {
-		boxSheetOpen.Set(w.mobileBoxSheetOpen)
-	}
 	boxZoom := w.mobileBoxZoom
 	ui.Watch(boxSheetOpen.Get, func(open, prev bool) {
 		if prev && !open && w.activeBoxID != "" {

@@ -22,8 +22,6 @@ import (
 	"github.com/egoist/mygo/ui/mobile"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
-	astermotion "github.com/LLLin000/AsterUI/motion"
-	astertokens "github.com/LLLin000/AsterUI/tokens"
 
 	"asterlab-mygo-prototype/internal/astercmd"
 	"asterlab-mygo-prototype/internal/astercore"
@@ -553,7 +551,6 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient},
 								)
 							}
-							pillMatchKey := "doc-mode-pill:" + tab.ID
 							for _, seg := range []struct {
 								mode  shell.ViewMode
 								key   string
@@ -604,7 +601,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 												style.Background(tok.Surface),
 												style.BorderWidth(0),
 												segPillShadow,
-												astermotion.LiquidCapsuleTransition(pillMatchKey),
+												theme.LiquidLens("doc-mode-lens"),
 											)
 										}
 									})
@@ -641,66 +638,80 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 					moreBtn := components.IconButton(lucide.Ellipsis(), "更多文档操作", components.ButtonGhost)
 					kit.PopoverMenuButton(moreBtn, func(m *ui.Menu) {
 						if ld.Parsed != nil {
-							m.Item("导出 PDF 执行单…").OnClick(func() {
-								a.startDocumentPDFExport(docTitle, "", "", a.vault.Root, ld.Parsed)
-							})
-							m.Item("导出 Word 报告 (.docx)…").OnClick(func() {
-								if err := a.exportDocumentDocx(tab.FilePath, ld.Parsed); err != nil {
-									if a.shell != nil {
-										a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "导出 Word 失败：" + err.Error()})
-									} else {
-										addPageToast("导出 Word 失败："+err.Error(), "warning")
+							m.Submenu("导出", func(sub *ui.Menu) {
+								sub.Item("PDF 执行单…").OnClick(func() {
+									a.startDocumentPDFExport(docTitle, "", "", a.vault.Root, ld.Parsed)
+								})
+								sub.Item("Word 报告 (.docx)…").OnClick(func() {
+									if err := a.exportDocumentDocx(tab.FilePath, ld.Parsed); err != nil {
+										if a.shell != nil {
+											a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "导出 Word 失败：" + err.Error()})
+										} else {
+											addPageToast("导出 Word 失败："+err.Error(), "warning")
+										}
 									}
-								}
-							})
-							m.Item("导出 Markdown (.md)…").OnClick(func() {
-								var selRun *asterdoc.ScientificRun
-								if tab.Mode == shell.ModeReview {
-									selRun = a.selectedReviewRunForDesign(tab.FilePath)
-								}
-								if err := a.exportDocumentMarkdown(tab.FilePath, ld.Parsed, selRun); err != nil {
-									if a.shell != nil {
-										a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "导出 Markdown 失败：" + err.Error()})
-									} else {
-										addPageToast("导出 Markdown 失败："+err.Error(), "warning")
+								})
+								sub.Item("Markdown (.md)…").OnClick(func() {
+									var selRun *asterdoc.ScientificRun
+									if tab.Mode == shell.ModeReview {
+										selRun = a.selectedReviewRunForDesign(tab.FilePath)
 									}
-								}
-							})
-							m.Item("导出 Excel (.xlsx)…").OnClick(func() {
-								a.runPaletteActionErrorToast("导出 Excel", a.exportActiveDocXLSX())
-							})
-							m.Item("导出 GraphPad Prism (.pzfx)…").OnClick(func() {
-								a.runPaletteActionErrorToast("导出 Prism", a.exportActiveDocPZFX())
-							})
-							m.Item("导出 Tidy CSV (Prism / R)…").OnClick(func() {
-								if err := a.exportDocumentTidyCSV(tab.FilePath, ld.Parsed, ""); err != nil {
-									addPageToast("导出 Tidy CSV 失败："+err.Error(), "warning")
-								}
-							})
-							m.Item("导出完整项目包 (.asterbundle)…").OnClick(func() {
-								a.runPaletteActionErrorToast("导出项目包", a.exportActiveDocBundle())
-							})
-							m.Item("导出 RO-Crate 归档 (.eln)…").OnClick(func() {
-								a.runPaletteActionErrorToast("导出 RO-Crate 归档", a.exportActiveDocELN())
+									if err := a.exportDocumentMarkdown(tab.FilePath, ld.Parsed, selRun); err != nil {
+										if a.shell != nil {
+											a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "导出 Markdown 失败：" + err.Error()})
+										} else {
+											addPageToast("导出 Markdown 失败："+err.Error(), "warning")
+										}
+									}
+								})
+								sub.Item("Excel (.xlsx)…").OnClick(func() {
+									a.runPaletteActionErrorToast("导出 Excel", a.exportActiveDocXLSX())
+								})
+								sub.Item("GraphPad Prism (.pzfx)…").OnClick(func() {
+									a.runPaletteActionErrorToast("导出 Prism", a.exportActiveDocPZFX())
+								})
+								sub.Item("Tidy CSV…").OnClick(func() {
+									if err := a.exportDocumentTidyCSV(tab.FilePath, ld.Parsed, ""); err != nil {
+										addPageToast("导出 Tidy CSV 失败："+err.Error(), "warning")
+									}
+								})
+								sub.Item("完整项目包 (.asterbundle)…").OnClick(func() {
+									a.runPaletteActionErrorToast("导出项目包", a.exportActiveDocBundle())
+								})
+								sub.Item("RO-Crate 归档 (.eln)…").OnClick(func() {
+									a.runPaletteActionErrorToast("导出 RO-Crate 归档", a.exportActiveDocELN())
+								})
 							})
 						}
+						m.Submenu("导入", func(sub *ui.Menu) {
+							if !isSealed {
+								sub.Item("酶标仪矩阵 (CSV / XLSX)…").OnClick(func() {
+									if err := a.importPlateDataIntoDoc(tab.FilePath, ""); err != nil {
+										addPageToast("导入仪器数据失败："+err.Error(), "warning")
+									}
+								})
+								sub.Item("Prism (.pzfx)…").OnClick(func() {
+									a.runPaletteActionErrorToast("导入 Prism", a.importPZFXAction())
+								})
+							}
+							sub.Item("SOP 文档…").OnClick(func() {
+								a.runPaletteActionErrorToast("导入 SOP 文档", a.importSOPAction())
+							})
+							sub.Item("项目包 (.asterbundle)…").OnClick(func() {
+								a.runPaletteActionErrorToast("导入项目包", a.importAsterBundleAction())
+							})
+						})
+						m.Submenu("电子签章", func(sub *ui.Menu) {
+							if !isSealed {
+								sub.Item("电子签章锁定记录").OnClick(func() {
+									a.runPaletteActionErrorToast("电子签章锁定", a.sealActiveDocumentAction())
+								})
+							}
+							sub.Item("校验签名完整性").OnClick(func() {
+								a.runPaletteActionErrorToast("签名校验", a.verifyActiveDocumentSealAction())
+							})
+						})
 						m.Separator()
-						if !isSealed {
-							m.Item("导入酶标仪矩阵 (CSV / XLSX)…").OnClick(func() {
-								if err := a.importPlateDataIntoDoc(tab.FilePath, ""); err != nil {
-									addPageToast("导入仪器数据失败："+err.Error(), "warning")
-								}
-							})
-							m.Item("导入 Prism (.pzfx)…").OnClick(func() {
-								a.runPaletteActionErrorToast("导入 Prism", a.importPZFXAction())
-							})
-						}
-						m.Item("导入 SOP 文档 (.docx / .md / .txt)…").OnClick(func() {
-							a.runPaletteActionErrorToast("导入 SOP 文档", a.importSOPAction())
-						})
-						m.Item("导入项目包 (.asterbundle)…").OnClick(func() {
-							a.runPaletteActionErrorToast("导入项目包", a.importAsterBundleAction())
-						})
 						if ld.Parsed != nil {
 							m.Item("分享实验文档…").OnClick(func() {
 								if err := a.shareDocument(tab.FilePath, ld.Parsed); err != nil {
@@ -712,16 +723,6 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								}
 							})
 						}
-						m.Separator()
-						if !isSealed {
-							m.Item("电子签章锁定记录").OnClick(func() {
-								a.runPaletteActionErrorToast("电子签章锁定", a.sealActiveDocumentAction())
-							})
-						}
-						m.Item("校验签名完整性").OnClick(func() {
-							a.runPaletteActionErrorToast("签名校验", a.verifyActiveDocumentSealAction())
-						})
-						m.Separator()
 						m.Item("另存为模板").OnClick(func() {
 							if tpl, err := a.vault.SaveAsTemplate(tab.FilePath, docTitle); err == nil {
 								a.refreshVaultTreeAndCalendar()
@@ -733,11 +734,6 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								a.refreshVaultTreeAndCalendar()
 								a.openVaultFileInActivePane(dup.RelPath, dup.Title)
 							}
-						})
-						m.Separator()
-						m.Item("复制纯文本原文").OnClick(func() {
-							c.WriteClipboard(ld.Source)
-							c.AddToast(ui.Toast{Title: "已复制文档原文", Type: "success"})
 						})
 						if !isSealed {
 							srcLbl := "查看源码（高级）"
@@ -754,7 +750,6 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								}
 							})
 						}
-						m.Separator()
 						m.Item("在文件管理器中显示").OnClick(func() {
 							a.revealPathInOS(tab.FilePath)
 						})
@@ -792,18 +787,23 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			CurrentColor: tok.Warning.Alpha(0.55),
 		}
 		if tab.Mode != shell.ModeSource {
-			ui.FindBar(findOpen, findQuery, func() int {
-				q := strings.TrimSpace(findQuery.Get())
-				if q == "" {
-					return 0
-				}
-				vc := countVisibleFindMatches(ld.Source, ld.Parsed, q)
-				hc := docHighlight.Count()
-				if vc > hc {
-					return vc
-				}
-				return hc
-			}, findMatch)
+			ui.Box().Key("doc-findbar-slot:"+pane.ID+":"+tab.ID).Style(style.Width(style.Fill), style.NoShrink(true)).Children(func() {
+				components.FindBar(findOpen, findQuery, func() int {
+					q := strings.TrimSpace(findQuery.Get())
+					if q == "" {
+						return 0
+					}
+					vc := countVisibleFindMatches(ld.Source, ld.Parsed, q)
+					hc := docHighlight.Count()
+					if vc > hc {
+						return vc
+					}
+					return hc
+				}, findMatch)
+				ui.Show(findOpen, func() {
+					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+				})
+			})
 			ui.Watch(findMatch.Get, func(next, prev int) {
 				if !findOpen.Peek() || next == prev {
 					return
@@ -1592,6 +1592,10 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				a.shell.OpenPantryTab()
 			}
 		}
+		v.OnOpenFind = func() {
+			findOpen.Set(true)
+			a.invalidateUI()
+		}
 		v.OnTimerAction = func(stepID, blockID, action string) {
 			if isSealed {
 				return
@@ -1601,12 +1605,16 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			} else if stepID != "" {
 				a.setDocActiveSelection(tab.FilePath, stepID)
 			}
-			base, err := a.ensureExecutionStartedAndPinned(tab.FilePath, ld.Source)
-			if err != nil {
-				if a.shell != nil {
-					a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
+			base := ld.Source
+			if v.LabMode {
+				var err error
+				base, err = a.ensureExecutionStartedAndPinned(tab.FilePath, ld.Source)
+				if err != nil {
+					if a.shell != nil {
+						a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
+					}
+					return
 				}
-				return
 			}
 			next, err := asterdoc.ApplyTimerActionInSource(base, stepID, blockID, action, time.Now())
 			if err != nil {
@@ -1684,7 +1692,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			}
 			padTop := float32(tok.Spacing16)
 			padH := float32(tok.Spacing32)
-			padBot := float32(tok.Space(24))
+			padBot := float32(tok.Space(28))
 			docGap := float32(tok.Spacing20)
 			if !mobileLayout {
 				padTop = float32(tok.Spacing32)
@@ -1776,20 +1784,20 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							if a.liveTitleDrafts == nil {
 								a.liveTitleDrafts = map[string]*string{}
 							}
-							syncTitleSig := a.pool().String("hdr-sync-title:"+tab.FilePath, nil)
+							syncTitle := a.ensureDocQuery("hdr-sync-title:" + tab.FilePath)
 							titleFocusedSig := a.pool().Bool("hdr-focus-title:"+tab.FilePath, nil)
 							tBuf := a.liveTitleDrafts[tab.FilePath]
 							if tBuf == nil {
 								s := docTitle
 								tBuf = &s
 								a.liveTitleDrafts[tab.FilePath] = tBuf
-								syncTitleSig.Set("v:" + docTitle)
-							} else if syncTitleSig.Peek() == "" {
-								syncTitleSig.Set("v:" + docTitle)
-							} else if syncTitleSig.Peek() != "v:"+docTitle {
+								*syncTitle = "v:" + docTitle
+							} else if *syncTitle == "" {
+								*syncTitle = "v:" + docTitle
+							} else if *syncTitle != "v:"+docTitle {
 								// External change (Undo/Redo, AI edit, Source edit): refresh draft cleanly.
 								*tBuf = docTitle
-								syncTitleSig.Set("v:" + docTitle)
+								*syncTitle = "v:" + docTitle
 							}
 							if !titleFocusedSig.Peek() && strings.TrimSpace(*tBuf) == "" {
 								*tBuf = docTitle
@@ -1801,7 +1809,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									return
 								}
 								if trimmed != docTitle {
-									syncTitleSig.Set("v:" + trimmed)
+									*syncTitle = "v:" + trimmed
 									next := asterdoc.SetFrontmatterMetadata(ld.Source, trimmed, docDate, docStatus)
 									applyLiveSource(next)
 								}
@@ -1813,6 +1821,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								titleFocusedSig.Set(focused)
 								if !focused {
 									commitTitle()
+									a.invalidateUI()
 								}
 							})
 						} else {
@@ -1825,20 +1834,20 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							if a.liveDateDrafts == nil {
 								a.liveDateDrafts = map[string]*string{}
 							}
-							syncDateSig := a.pool().String("hdr-sync-date:"+tab.FilePath, nil)
+							syncDate := a.ensureDocQuery("hdr-sync-date:" + tab.FilePath)
 							dateFocusedSig := a.pool().Bool("hdr-focus-date:"+tab.FilePath, nil)
 							dBuf := a.liveDateDrafts[tab.FilePath]
 							if dBuf == nil {
 								s := docDate
 								dBuf = &s
 								a.liveDateDrafts[tab.FilePath] = dBuf
-								syncDateSig.Set("v:" + docDate)
-							} else if syncDateSig.Peek() == "" {
-								syncDateSig.Set("v:" + docDate)
-							} else if syncDateSig.Peek() != "v:"+docDate {
+								*syncDate = "v:" + docDate
+							} else if *syncDate == "" {
+								*syncDate = "v:" + docDate
+							} else if *syncDate != "v:"+docDate {
 								// External change (Calendar reschedule, Undo/Redo, AI edit): refresh draft cleanly.
 								*dBuf = docDate
-								syncDateSig.Set("v:" + docDate)
+								*syncDate = "v:" + docDate
 							}
 							// Only snap back an invalid draft when the date input is NOT focused so partial
 							// mid-typing strings like "2" or "2026-0" are preserved until OnSubmit/blur.
@@ -1904,21 +1913,21 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							commitDate := func() {
 								rawDate := strings.TrimSpace(*dBuf)
 								if rawDate == "" {
-									syncDateSig.Set("v:")
+									*syncDate = "v:"
 									if docDate != "" {
 										next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, "", docStatus)
 										applyLiveSource(next)
 									}
 								} else if normDate := asterdoc.NormalizeDateYMD(rawDate); normDate != "" {
 									*dBuf = normDate
-									syncDateSig.Set("v:" + normDate)
+									*syncDate = "v:" + normDate
 									if normDate != docDate {
 										next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, normDate, docStatus)
 										applyLiveSource(next)
 									}
 								} else {
 									*dBuf = docDate
-									syncDateSig.Set("v:" + docDate)
+									*syncDate = "v:" + docDate
 								}
 							}
 
@@ -2215,14 +2224,24 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 					})
 				})
 			})
-			// Calm bottom-centered Liquid Glass floating toolbar pill over progressive scroll-edge glass
+			// Subtle progressive top scroll-edge dissolve on desktop
 			if !mobileLayout {
+				scrollEdgeTop := ui.Box().Key("doc-scroll-edge-top").IgnoreInput(true).Style(
+					style.Position(style.Absolute),
+					style.Left(0), style.Right(0), style.Top(0),
+					style.Height(float32(tok.Spacing24)),
+				)
+				theme.ApplyScrollEdgeGlass(scrollEdgeTop, tok, theme.ScrollEdgeTopSoft)
+			}
+			// Calm bottom-centered Liquid Glass floating toolbar pill over progressive scroll-edge glass
+			// STRICTLY visible only in Edit mode on non-sealed documents (never ghosted in Lab/Review/Manuscript/Source)
+			if !mobileLayout && tab.Mode == shell.ModeEdit && !isSealed {
 				scrollEdge := ui.Box().Key("doc-scroll-edge-bot").IgnoreInput(true).Style(
 					style.Position(style.Absolute),
 					style.Left(0), style.Right(0), style.Bottom(0),
 					style.Height(float32(tok.Spacing48)+float32(tok.Spacing12)),
 				)
-				astertokens.ApplyScrollEdgeGlass(scrollEdge, tok.Tokens, astertokens.ScrollEdgeBottomSoft)
+				theme.ApplyScrollEdgeGlass(scrollEdge, tok, theme.ScrollEdgeBottomSoft)
 
 				ui.Row().Key("doc-ftb-rail").PassThrough(true).Style(
 					style.Position(style.Absolute),
@@ -2231,7 +2250,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 					style.Justify(style.Center),
 					style.Align(style.Center),
 				).Children(func() {
-					v.RenderFloatingToolbar(tab.Mode == shell.ModeLab)
+					v.RenderFloatingToolbar(false)
 				})
 			}
 			v.RenderPlateOverlay()

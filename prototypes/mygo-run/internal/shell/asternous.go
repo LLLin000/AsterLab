@@ -596,16 +596,19 @@ func (s *Shell) nousChatCallbacks(ctrl *nousadapter.LiveController) nousui.ChatC
 
 func (s *Shell) renderNousSettingsToggleBtn(tok theme.Tokens) {
 	inSettings := s.ensureNousDockedSettings()
-	icon := lucide.Settings()
-	label := "科研助手设置"
-	if inSettings.Get() {
-		icon = lucide.MessageSquare()
-		label = "返回对话"
-	}
-	btn := components.IconButton(icon, label, components.ButtonGhost).OnClick(func() {
-		inSettings.Set(!inSettings.Peek())
+	ui.DynamicOn(inSettings.Get, func(active bool) {
+		icon := lucide.Settings()
+		label := "科研助手设置"
+		if active {
+			icon = lucide.MessageSquare()
+			label = "返回对话"
+		}
+		btn := components.IconButton(icon, label, components.ButtonGhost).OnClick(func() {
+			inSettings.Set(!inSettings.Peek())
+			s.Invalidate()
+		})
+		theme.ApplyTactilePress(btn)
 	})
-	theme.ApplyTactilePress(btn)
 }
 
 func (s *Shell) renderDockedAsterNousBody() {
@@ -628,7 +631,8 @@ func (s *Shell) renderDockedAsterNousBody() {
 
 func (s *Shell) renderDockedAsterNous() {
 	inSettings := s.ensureNousDockedSettings()
-	tok := theme.GetTokens(ui.Current().Theme())
+	c := ui.Current()
+	tok := ui.Untrack(func() theme.Tokens { return theme.GetTokens(c.Theme()) })
 
 	ui.Column().Style(
 		style.Width(style.Fill),
@@ -639,26 +643,32 @@ func (s *Shell) renderDockedAsterNous() {
 			style.Height(40),
 			style.Align(style.Center),
 			style.Justify(style.SpaceBetween),
+			style.Gap(float32(tok.Spacing8)),
 			style.Padding(0, float32(tok.Spacing12)),
 			style.Background(tok.Surface),
 		).Children(func() {
-			title := "AsterNous"
-			if inSettings.Get() {
-				title = "科研助手设置"
-			}
-			ui.Text(title).Style(
+			ui.Text(func() string {
+				if inSettings.Get() {
+					return "科研助手设置"
+				}
+				return "AsterNous"
+			}).Style(
 				style.FontSize(float32(tok.TextBody)),
 				style.FontWeight(style.Semibold),
 				style.TextColor(tok.Text),
-			)
+				style.SingleLine(true),
+				style.Ellipsis("…"),
+				style.MinWidth(0),
+				style.Grow(1),
+			).TooltipTruncated()
 			s.renderNousSettingsToggleBtn(tok)
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
-		if !inSettings.Get() {
+		ui.Show(func() bool { return !inSettings.Get() }, func() {
 			if pending := s.activeNousPendingSelection(); pending != "" {
 				s.renderNousPendingSelectionBar(tok, pending)
 			}
-		}
+		})
 		s.renderDockedAsterNousBody()
 	})
 }
@@ -693,23 +703,35 @@ func (s *Shell) renderFloatingAsterNous() {
 	if s.RightOpen && (s.RightTab == 3 || s.RightTab == RightTabInspector) {
 		return
 	}
-	if c := ui.Current(); c != nil && !s.ensureNousOpen().Get() {
-		sz := c.Size().Peek()
-		if (sz.Width > 0 && sz.Width < 1100) || (sz.Height > 0 && sz.Height < 680) {
+	openSig := s.ensureNousOpen()
+	shouldShow := func() bool {
+		if openSig.Get() {
+			return true
+		}
+		if c := ui.Current(); c != nil {
+			sz := c.Size().Get()
+			if (sz.Width > 0 && sz.Width < 1100) || (sz.Height > 0 && sz.Height < 680) {
+				return false
+			}
+		}
+		return true
+	}
+	ui.DynamicOn(shouldShow, func(show bool) {
+		if !show {
 			return
 		}
-	}
-	ctrl := s.ensureNous()
-	docLabel := ""
-	if tab := s.ActiveTab(); tab != nil && tab.Title != "" {
-		docLabel = tab.Title
-	}
-	nousui.RenderFloatingAssistant(s.ensureNousStore(), nousui.FloatingOptions{
-		Open:        s.ensureNousOpen(),
-		DocLabel:    docLabel,
-		StaticOrb:   s.nousStaticOrb,
-		RightOffset: 58,
-		OnSave:      s.nousSaveSettings(ctrl),
-		Callbacks:   s.nousChatCallbacks(ctrl),
+		ctrl := s.ensureNous()
+		docLabel := ""
+		if tab := s.ActiveTab(); tab != nil && tab.Title != "" {
+			docLabel = tab.Title
+		}
+		nousui.RenderFloatingAssistant(s.ensureNousStore(), nousui.FloatingOptions{
+			Open:        openSig,
+			DocLabel:    docLabel,
+			StaticOrb:   s.nousStaticOrb,
+			RightOffset: 58,
+			OnSave:      s.nousSaveSettings(ctrl),
+			Callbacks:   s.nousChatCallbacks(ctrl),
+		})
 	})
 }

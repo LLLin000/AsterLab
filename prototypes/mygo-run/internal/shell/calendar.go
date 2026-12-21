@@ -407,7 +407,7 @@ func (s *Shell) calendarHomeBody(
 					{Value: 0, Label: "月"},
 					{Value: 1, Label: "周"},
 				}, craft.SharedPillOptions{
-					MatchKey: "cal-mode-desktop-pill",
+					MatchKey: "cal-view-lens",
 					Compact:  true,
 					Label:    "日历视图",
 				}, func(v int) {
@@ -1023,14 +1023,14 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 		}
 		gridBody.Children(func() {
 			availH := c.Size().Peek().Height
-			cellMinH := float32(tok.Spacing48) * 1.9
+			cellMinH := max(float32(72), float32(tok.Spacing48)*1.9)
 			if s.IsMobileLayout() {
 				cellMinH = float32(tok.Spacing48) * 0.95
 			} else if compactV || (availH > 0 && availH < 720) {
-				cellMinH = float32(tok.Spacing48) * 1.45
+				cellMinH = max(float32(72), float32(tok.Spacing48)*1.55)
 			}
 			maxShow := 3
-			if weeks == 6 || compactV {
+			if weeks == 6 || compactV || (availH > 0 && availH < 760) {
 				maxShow = 2
 			}
 			popSig := s.signalPool().Bool("cal-day-popover", &s.DayPopoverOpen)
@@ -2280,11 +2280,8 @@ func (s *Shell) renderRescheduleDialog(tok theme.Tokens) {
 	baseToday := s.resolvedToday()
 
 	syncKey := s.rescheduleRelPath + "|" + strings.TrimSpace(s.rescheduleDate) + "|" + strings.TrimSpace(s.rescheduleTime)
-	if s.reschedDT == nil {
+	if s.reschedDT == nil || s.reschedSyncKey != syncKey {
 		s.reschedDT = ui.NewSignal(parseRescheduleDateTime(s.rescheduleDate, s.rescheduleTime, baseToday))
-		s.reschedSyncKey = syncKey
-	} else if s.reschedSyncKey != syncKey {
-		s.reschedDT.Set(parseRescheduleDateTime(s.rescheduleDate, s.rescheduleTime, baseToday))
 		s.reschedSyncKey = syncKey
 	}
 	dtSig := s.reschedDT
@@ -2358,7 +2355,7 @@ func (s *Shell) renderRescheduleDialog(tok theme.Tokens) {
 					for _, qd := range quickDates {
 						qd := qd
 						variant := components.ButtonSecondary
-						if strings.TrimSpace(dateSig.Get()) == qd.ymd {
+						if strings.TrimSpace(dateSig.Peek()) == qd.ymd {
 							variant = components.ButtonPrimary
 						}
 						components.Button(qd.label, variant).OnClick(func() {

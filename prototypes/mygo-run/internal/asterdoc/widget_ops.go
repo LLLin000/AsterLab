@@ -2286,34 +2286,51 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 		}
 	}
 	baseElapsed := int(numOrZero(data["elapsed_sec"]))
-	liveElapsed := baseElapsed
-	if inlineStatus == "running" {
-		if tStart, err := time.Parse(time.RFC3339, textValue(data, "started_at")); err == nil {
-			delta := int(time.Since(tStart).Seconds())
+	startedAt, startedAtErr := time.Parse(time.RFC3339, textValue(data, "started_at"))
+	elapsedAt := func(now time.Time) int {
+		el := baseElapsed
+		if inlineStatus == "running" && startedAtErr == nil {
+			delta := int(now.Sub(startedAt).Seconds())
 			if delta > 0 {
-				liveElapsed += delta
+				el += delta
 			}
 		}
+		return el
 	}
+	liveElapsed := elapsedAt(time.Now())
 
 	isCountdown := mode != "stopwatch" && plannedSec > 0
-	displaySec := liveElapsed
-	if isCountdown {
-		displaySec = plannedSec - liveElapsed
-		if displaySec < 0 {
-			displaySec = 0
+	displaySecAt := func(now time.Time) int {
+		el := elapsedAt(now)
+		if isCountdown {
+			rem := plannedSec - el
+			if rem < 0 {
+				return 0
+			}
+			return rem
 		}
+		return el
 	}
-	if inlineStatus == "running" && v.OnAsyncInvalidate != nil {
-		if v.swipeFlashTimers == nil {
-			v.swipeFlashTimers = map[string]time.Time{}
+	displaySec := displaySecAt(time.Now())
+	var timerTickSig *ui.Signal[time.Time]
+	if inlineStatus == "running" {
+		timerTickSig = ui.NewSignal(time.Now())
+		stopped := false
+		ui.OnCleanup(func() { stopped = true })
+		var scheduleTimerTick func()
+		scheduleTimerTick = func() {
+			if stopped {
+				return
+			}
+			c.After(time.Second, func() {
+				if stopped {
+					return
+				}
+				timerTickSig.Set(time.Now())
+				scheduleTimerTick()
+			})
 		}
-		wakeKey := "tm-wake:" + moduleID
-		if time.Since(v.swipeFlashTimers[wakeKey]) >= 240*time.Millisecond {
-			v.swipeFlashTimers[wakeKey] = time.Now()
-			inv := v.OnAsyncInvalidate
-			time.AfterFunc(250*time.Millisecond, inv)
-		}
+		scheduleTimerTick()
 	}
 
 	// UI-04b: Minimalist Apple Clock / Linear / Raycast timer strip:
@@ -2593,9 +2610,10 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 						})
 						components.Tooltip(pauseBtn, "暂停计时")
 						pauseBtn.OnClick(func() {
+							curElapsed := elapsedAt(time.Now())
 							v.emitAnyModuleEdit(moduleID, map[string]any{
 								"status":      "paused",
-								"elapsed_sec": liveElapsed,
+								"elapsed_sec": curElapsed,
 								"started_at":  "",
 							})
 							if v.OnTimerAction != nil {
@@ -2641,6 +2659,9 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 					})
 					clockAnchor = clkBtn
 					hasClockAnchor = true
+				} else if timerTickSig != nil {
+					ui.Text(func() string { return formatClockHMS(displaySecAt(timerTickSig.Get())) }).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(targetClockCol), mygostyle.FontFeatures("tnum")).
+						ContentTransition(theme.NumericRoll(isCountdown))
 				} else {
 					ui.Text(formatClockHMS(displaySec)).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(targetClockCol), mygostyle.FontFeatures("tnum")).
 						ContentTransition(theme.NumericRoll(isCountdown))
@@ -2706,9 +2727,10 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 				if !v.ReadOnly {
 					if inlineStatus == "running" || inlineStatus == "paused" {
 						iconButton(lucide.Check(), "完成计时", components.ButtonOutline).OnClick(func() {
+							curElapsed := elapsedAt(time.Now())
 							v.emitAnyModuleEdit(moduleID, map[string]any{
 								"status":       "completed",
-								"elapsed_sec":  liveElapsed,
+								"elapsed_sec":  curElapsed,
 								"started_at":   "",
 								"completed_at": time.Now().UTC().Format(time.RFC3339),
 							})
@@ -2725,6 +2747,9 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 								"started_at":   "",
 								"completed_at": "",
 							})
+							if v.OnTimerAction != nil {
+								v.OnTimerAction(v.StepID, moduleID, "reset")
+							}
 						})
 					}
 				}
@@ -2892,24 +2917,15 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 							if stopped {
 								return
 							}
-							if targetTS.Sub(time.Now()) <= 0 {
-								tickSig.Set(time.Now())
-								return
-							}
 							c.After(time.Second, func() {
 								if stopped {
 									return
 								}
-								now := time.Now()
-								tickSig.Set(now)
-								if targetTS.Sub(now) > 0 {
-									scheduleTick()
-								}
+								tickSig.Set(time.Now())
+								scheduleTick()
 							})
 						}
-						if targetTS.Sub(time.Now()) > 0 {
-							scheduleTick()
-						}
+						scheduleTick()
 						bgFn := func() mygostyle.Color {
 							if int(targetTS.Sub(tickSig.Get()).Seconds()) > 0 {
 								return tok.AccentSoftBg
