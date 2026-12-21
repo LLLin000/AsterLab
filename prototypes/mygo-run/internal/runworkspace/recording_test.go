@@ -26,8 +26,8 @@ func TestRecordingPlateView(t *testing.T) {
 		rv.Render()
 	}, 1000, 700)
 	tt.Frame()
-	if !tt.HasText("cck8.plate96.od450.v1") {
-		t.Fatal("plate schema id missing")
+	if !tt.HasText("OD450") {
+		t.Fatal("plate field label OD450 missing")
 	}
 }
 

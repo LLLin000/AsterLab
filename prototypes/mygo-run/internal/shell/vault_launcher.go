@@ -492,9 +492,8 @@ func (s *Shell) renderVaultLauncherDialog() {
 										})
 										sandboxBtn.Children(func() {
 											kit.IconBox(tok, lucide.Sparkles(), tok.TextMuted)
-											ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+											ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 												ui.Text("进入临时体验库").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
-												ui.Text("想先体验？进入临时库，随时可迁移。").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 											})
 											ui.Icon(lucide.ChevronRight()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 										})

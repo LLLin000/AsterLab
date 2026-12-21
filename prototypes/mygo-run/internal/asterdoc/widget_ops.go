@@ -199,18 +199,7 @@ func (v *View) renderChecklist(data map[string]any) {
 							}
 
 							if blocking {
-								ui.Row().Style(
-									mygostyle.Padding(0, float32(tok.Spacing8)),
-									mygostyle.Height(float32(tok.Spacing20)),
-									mygostyle.Radius(float32(tok.PillRadius)),
-									mygostyle.Background(tok.WarningBg),
-									mygostyle.BorderWidth(0),
-									mygostyle.Align(mygostyle.Center),
-									mygostyle.AlignSelf(mygostyle.Center),
-									mygostyle.NoShrink(true),
-								).Children(func() {
-									ui.Text("必检").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Medium), mygostyle.TextColor(tok.WarningText), mygostyle.SingleLine(true))
-								})
+								ui.Text("必检").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Medium), mygostyle.TextColor(tok.WarningText), mygostyle.SingleLine(true), mygostyle.NoShrink(true))
 							}
 							if editableDesign {
 								actAttrs := []mygostyle.Attr{
@@ -1115,9 +1104,9 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 						}
 						if editableDesign {
 							eqBtn := ui.ButtonBase().Key("calc-2d-edit:"+moduleID).
-								Style(mygostyle.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Hover(mygostyle.Background(tok.AccentSoftBg.Alpha(0.55)))).Label("点击编辑公式")
+								Style(mygostyle.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Hover(mygostyle.Background(tok.AccentSoftBg.Alpha(0.55)))).Label("编辑公式")
 							eqBtn.Children(render2D)
-							components.Tooltip(eqBtn, "点击展开/收起公式编辑栏")
+							components.Tooltip(eqBtn, "展开/收起公式编辑栏")
 							eqBtn.OnClick(func() {
 								*customOpen = !*customOpen
 								v.invalidate()
@@ -1193,7 +1182,7 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 					// Linear LaTeX Formula Input + Output Name & Unit
 					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Wrap(true), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
 						ui.Box().Style(mygostyle.Grow(1), mygostyle.MinWidth(float32(tok.Spacing48)*3), mygostyle.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(tok.Elevated), mygostyle.BorderWidth(1), mygostyle.BorderColor(tok.BorderStrong.Alpha(0.65))).Children(func() {
-							tb := BorderlessTextInput(tok, fBuf, float32(tok.TextData), false, `输入 LaTeX 公式，如 \frac{C_{2} \times V_{2}}{C_{1}}，点击下方变量即可插入`)
+							tb := BorderlessTextInput(tok, fBuf, float32(tok.TextData), false, `输入 LaTeX 公式，如 \frac{C_{2} \times V_{2}}{C_{1}}`)
 							tb.Style(mygostyle.Font("monospace"), mygostyle.TextColor(tok.Text))
 							v.bindDraftInput(tb, fBuf, formulaStr, func(val string) {
 								if val != "" {
@@ -1519,7 +1508,7 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 							symPill.Children(func() {
 								ui.Text(FormatVarSymbolPretty(rkey)).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.Italic(true), mygostyle.TextColor(tok.TextMuted), mygostyle.SingleLine(true))
 							})
-							components.Tooltip(symPill, "点击插入 "+FormatVarLatexInsert(rkey)+" 到上方公式")
+							components.Tooltip(symPill, "插入 "+FormatVarLatexInsert(rkey))
 							symPill.OnClick(func() {
 								if editableDesign {
 									*customOpen = true
@@ -1619,7 +1608,7 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 									} else {
 										dispVal = "实验参数"
 									}
-									linkTip = fmt.Sprintf("联动实验参数 %s（点击 × 可解除联动）", ref)
+									linkTip = fmt.Sprintf("联动实验参数 %s（× 解除联动）", ref)
 								}
 							}
 
@@ -1635,7 +1624,7 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 											unlinkSz = float32(tok.Spacing24) + float32(tok.Spacing4)
 										}
 										unlinkBtn := ui.ButtonBase().Key(fmt.Sprintf("calc-unlink:%s:%d", moduleID, idx)).
-											Style(mygostyle.Width(unlinkSz), mygostyle.Height(unlinkSz), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Hover(mygostyle.Background(tok.Accent.Alpha(0.15)))).Label("解除联动改手动输入")
+											Style(mygostyle.Width(unlinkSz), mygostyle.Height(unlinkSz), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Hover(mygostyle.Background(tok.Accent.Alpha(0.15)))).Label("解除联动")
 										unlinkBtn.Children(func() {
 											ui.Icon(lucide.X()).Style(mygostyle.Width(float32(tok.Spacing12)), mygostyle.Height(float32(tok.Spacing12)), mygostyle.TextColor(tok.Accent))
 										})
@@ -2650,7 +2639,7 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 						ui.Text(formatClockHMS(displaySec)).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(targetClockCol), mygostyle.FontFeatures("tnum")).
 							ContentTransition(theme.NumericRoll(isCountdown))
 					})
-					components.Tooltip(clkBtn, "点击设置计时模式与时长")
+					components.Tooltip(clkBtn, "设置时长")
 					clkBtn.OnClick(func() {
 						next := !cfgOpenSig.Peek()
 						*cfgOpen = next
@@ -2671,7 +2660,7 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 				if editableDesign {
 					renderCompactEditableTitleGroupHover(v, moduleID, title, true, false)
 				} else {
-					ui.Text(FormatDisplayText(title)).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Text), mygostyle.SingleLine(true), mygostyle.Ellipsis("…")).TooltipTruncated()
+					ui.Text(FormatDisplayText(title)).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.FontWeight(mygostyle.Semibold), mygostyle.TextColor(tok.Text), mygostyle.SingleLine(true), mygostyle.Ellipsis("…")).TooltipTruncated()
 				}
 
 				ui.Spacer()
@@ -3238,7 +3227,7 @@ func (v *View) renderAttachment(data map[string]any) {
 	}
 
 	renderConfigControls := func() {
-		ui.Text("采图模式").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
+		ui.Text("归档方式").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
 		scopeVal := firstNonEmpty(scope, "step_evidence")
 		scopeSig := ui.NewSignal(scopeVal)
 		ui.Watch(scopeSig.Get, func(cur, _ string) {
@@ -3261,7 +3250,7 @@ func (v *View) renderAttachment(data map[string]any) {
 		})
 		sSel := ui.SelectBase(scopeSig)
 		StyleSelectQuiet(tok, sSel)
-		sSel.Trigger.Key("att-scope:" + moduleID).Label("切换采图模式")
+		sSel.Trigger.Key("att-scope:" + moduleID).Label("切换归档方式")
 		scopeLabelFn := func(s string) string {
 			switch s {
 			case "design_ref":
@@ -3454,9 +3443,9 @@ func (v *View) renderAttachment(data map[string]any) {
 											return fg
 										}), mygostyle.FontFeatures("tnum"))
 									})
-									tip := "点击选择或拖入图片绑定到 " + wID
+									tip := "选择或拖入图片到 " + wID
 									if sampleName != "" {
-										tip = fmt.Sprintf("点击选择或拖入图片到 %s（%s）", wID, sampleName)
+										tip = fmt.Sprintf("选择或拖入图片到 %s（%s）", wID, sampleName)
 									}
 									components.Tooltip(pill, tip)
 									pill.OnFileDragOver(dragOv.Set)
@@ -3582,7 +3571,7 @@ func (v *View) renderAttachment(data map[string]any) {
 						components.Dialog(assetOpenSig, func(panel ui.Element) {
 							panel.Style(mygostyle.Width(float32(tok.Spacing48)*14), mygostyle.Gap(float32(tok.Spacing12))).Children(func() {
 								ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Wrap(true), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
-									ui.Text(firstNonEmpty(exp.Label, exp.AssetID)).Style(mygostyle.FontSize(float32(tok.TextSection)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Text))
+									ui.Text(firstNonEmpty(exp.Label, exp.AssetID)).Style(mygostyle.FontSize(float32(tok.TextSection)), mygostyle.FontWeight(mygostyle.Semibold), mygostyle.TextColor(tok.Text))
 									if exp.WellID != "" {
 										inlineBadge(fmt.Sprintf("%s #%d", exp.WellID, exp.FovIndex))
 									}
@@ -3631,8 +3620,8 @@ func (v *View) renderAttachment(data map[string]any) {
 			if editableDesign {
 				cfgOpen := v.ensureWidgetBool("att_cfg_open:" + moduleID)
 				cfgOpenSig := boolSignalFromPtr(v, "att_cfg_open:"+moduleID, cfgOpen)
-				cfgBtn := compactIconButton(lucide.SlidersHorizontal(), "采图设置", components.ButtonGhost)
-				components.Tooltip(cfgBtn, "采图模式与关联设置")
+				cfgBtn := compactIconButton(lucide.SlidersHorizontal(), "归档设置", components.ButtonGhost)
+				components.Tooltip(cfgBtn, "归档方式与关联设置")
 				cfgBtn.OnClick(func() {
 					next := !cfgOpenSig.Peek()
 					*cfgOpen = next
@@ -3673,18 +3662,13 @@ func (v *View) renderSubflow(data map[string]any) {
 	}
 
 	openSig := boolSignalFromPtr(v, "sf:"+moduleID, openPtr)
-	isNested := v.StepID != ""
 	renderSubflowBody := func() {
 		components.Collapsible(fmt.Sprintf("展开子步骤明细（%d）", len(items)), openSig, func() {
 			itemsCol := ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(float32(tok.Spacing4), 0, 0, 0))
-			if isNested {
-				itemsCol.Dividers(mygostyle.Rule{Width: 1, Color: tok.HairlineDivider})
-			} else {
-				itemsCol.Style(mygostyle.Gap(float32(tok.Spacing4)))
-			}
+			itemsCol.Dividers(mygostyle.Rule{Width: 1, Color: tok.HairlineDivider})
 			itemsCol.Children(func() {
 				if len(items) == 0 {
-					ui.Text("暂无子步骤，可在下方填写后按回车或点击添加").
+					ui.Text("暂无子步骤").
 						Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
 				}
 				for idx, it := range items {
@@ -3701,38 +3685,20 @@ func (v *View) renderSubflow(data map[string]any) {
 					flashKey := fmt.Sprintf("sf-flash:%s:%s", moduleID, sid)
 					swipeKey := fmt.Sprintf("sf-swipe:%s:%d:%s", moduleID, idx, sid)
 					isLabSubSwipe := v.MobileCompact && !v.ReadOnly && (v.LabMode || v.Mode == ModeRun)
-					sfBg := tok.Elevated
-					if isNested {
-						sfBg = mygostyle.Transparent
-					}
+					sfBg := mygostyle.Transparent
 					if v.isSwipeFlashActive(flashKey) {
 						sfBg = tok.SuccessBg
 					}
 					renderSubRow := func() {
-						var sfAttrs []mygostyle.Attr
-						if isNested {
-							sfAttrs = []mygostyle.Attr{
-								mygostyle.Width(mygostyle.Fill),
-								mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing4)),
-								mygostyle.Radius(float32(tok.ControlRadius)),
-								mygostyle.Background(sfBg),
-								mygostyle.Hover(mygostyle.Background(tok.GhostHover)),
-								mygostyle.Align(mygostyle.Center),
-								mygostyle.Gap(float32(tok.Spacing8)),
-								theme.AccordionTransition(),
-							}
-						} else {
-							sfAttrs = []mygostyle.Attr{
-								mygostyle.Width(mygostyle.Fill),
-								mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
-								mygostyle.Radius(float32(tok.ControlRadius)),
-								mygostyle.Background(sfBg),
-								mygostyle.BorderWidth(1),
-								mygostyle.BorderColor(tok.Border),
-								mygostyle.Align(mygostyle.Center),
-								mygostyle.Gap(float32(tok.Spacing8)),
-								theme.AccordionTransition(),
-							}
+						sfAttrs := []mygostyle.Attr{
+							mygostyle.Width(mygostyle.Fill),
+							mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing4)),
+							mygostyle.Radius(float32(tok.ControlRadius)),
+							mygostyle.Background(sfBg),
+							mygostyle.Hover(mygostyle.Background(tok.GhostHover)),
+							mygostyle.Align(mygostyle.Center),
+							mygostyle.Gap(float32(tok.Spacing8)),
+							theme.AccordionTransition(),
 						}
 						if v.MobileCompact {
 							sfAttrs = append(sfAttrs, mygostyle.MinHeight(float32(tok.Spacing48)))
@@ -3863,6 +3829,7 @@ func (v *View) renderSubflow(data map[string]any) {
 			})
 		})
 	}
+	isNested := v.StepID != ""
 	if isNested && !v.UnifiedLive {
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(float32(tok.Spacing4), 0), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Background(tok.HairlineDivider))

@@ -332,13 +332,13 @@ func RenderContextLens(ctx LayoutContext, doc *ManuscriptDoc, fc *FocusControlle
 func lensTitle(lens LensKind) string {
 	switch lens {
 	case LensMiniPlate:
-		return "CONTEXT LENS · 孔板定位"
+		return "孔板定位"
 	case LensSampleDist:
-		return "CONTEXT LENS · 样本分布"
+		return "样本分布"
 	case LensTimeline:
-		return "CONTEXT LENS · 时间轴"
+		return "时间轴"
 	default:
-		return "CONTEXT LENS"
+		return ""
 	}
 }
 

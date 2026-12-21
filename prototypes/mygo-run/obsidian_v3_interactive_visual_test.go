@@ -550,7 +550,7 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 		st.Frame()
 		st.Advance(240 * time.Millisecond)
 		st.Frame()
-		if !st.HasText("实验属性") || !st.HasText("实验分组") || !st.HasText("本步核对 1 / 2") {
+		if !st.HasText("实验属性") || !st.HasText("实验分组") || !st.HasText("1/2") {
 			t.Fatalf("expected mobile experiment properties & step rendering, got: %q", st.Texts())
 		}
 	})

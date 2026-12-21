@@ -166,8 +166,8 @@ func TestUnifiedLivePreviewLabModeAndInlineRelations(t *testing.T) {
 		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
-		if _, ok := st.Find("实验执行模式 · 防误触 (Ctrl+E)"); !ok || !st.HasText("实验模式（防误触）") {
-			t.Fatalf("expected Lab Mode control and status indicator in document shell")
+		if _, ok := st.Find("实验执行模式 · 防误触 (Ctrl+E)"); !ok {
+			t.Fatalf("expected Lab Mode control in document shell")
 		}
 		if !st.HasText("实验空白补记区（原文已锁防误触，此处可自由记录与贴图关联）") {
 			t.Fatalf("expected Lab Mode blank note area")

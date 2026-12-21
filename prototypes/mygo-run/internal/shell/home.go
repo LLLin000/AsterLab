@@ -468,15 +468,6 @@ func (s *Shell) renderHomeHeader(tok theme.Tokens, today time.Time, isMobile boo
 				s.PaletteCursor = 0
 				s.Invalidate()
 			})
-
-			searchBtn := components.IconButton(lucide.Search(), "全库搜索 (Ctrl+Shift+F)", components.ButtonGhost).Key("home-global-search")
-			components.Tooltip(searchBtn, "全库搜索 (Ctrl+Shift+F)")
-			searchBtn.OnClick(func() {
-				s.PaletteOpen = false
-				s.GlobalSearchOpen = true
-				s.refreshGlobalSearch()
-				s.Invalidate()
-			})
 		}
 		ui.Box().Key("home-new-exp-cta-wrap").Style(style.NoShrink(true)).Children(func() {
 			cta := components.Button("+ 新建实验", components.ButtonPrimary)
@@ -538,11 +529,11 @@ func (s *Shell) renderHomeAgendaColumn(
 		todayPill := ui.ButtonBase().Key("home-back-today").
 			Style(
 				style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
-				style.Radius(float32(tok.PillRadius)),
-				style.Background(tok.Elevated),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Background(style.Transparent),
 				style.BorderWidth(0),
 				style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true),
-				style.Hover(style.Background(tok.ElementHover)),
+				style.Hover(style.Background(tok.GhostHover)),
 			).
 			Label("回到今天")
 		todayFg := tok.TextMuted
@@ -611,10 +602,11 @@ func (s *Shell) renderHomeAgendaColumn(
 }
 
 func (s *Shell) renderHomeResumeStrip(tok theme.Tokens, cand homeResumeCandidate) {
-	badgeTone := components.BadgeAccent
+	dotCol := tok.InfoText
+	statusCol := tok.TextMuted
 	if cand.IsOverdue {
-		// Reserve muted amber strictly for the small borderless overdue badge.
-		badgeTone = components.BadgeWarning
+		dotCol = tok.Warning
+		statusCol = tok.WarningText
 	}
 	sub := cand.StepTitle
 	if sub == cand.Title {
@@ -627,41 +619,39 @@ func (s *Shell) renderHomeResumeStrip(tok theme.Tokens, cand homeResumeCandidate
 	}
 	displayTitle := kit.MiddleTruncate(cand.Title, 44)
 
-	wellSz := float32(tok.Spacing32) + float32(tok.Spacing4)
-	btnBg := tok.Surface
-	if tok.Dark {
-		btnBg = tok.Elevated
-	}
-	isMobile := s.IsMobileLayout()
-	card := ui.Row().Key("home-resume-row").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Align(style.Center), style.Gap(float32(tok.Spacing12)), style.Overflow(style.Clip))
-	kit.ApplyElevation(card, tok, kit.ElevationCard)
+	card := ui.Row().Key("home-resume-row").Style(
+		style.Width(style.Fill),
+		style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)),
+		style.Radius(float32(tok.PanelRadius)),
+		style.Background(tok.Surface),
+		style.BorderWidth(1),
+		style.BorderColor(tok.BorderSubtle),
+		style.Align(style.Center),
+		style.Gap(float32(tok.Spacing12)),
+		style.Overflow(style.Clip),
+	)
 	card.Children(func() {
-		ui.Box().
-			Style(style.Width(float32(tok.Spacing4)), style.Height(float32(tok.Spacing32)), style.Radius(float32(tok.PillRadius)), style.Background(tok.InfoText), style.NoShrink(true))
 		ui.Box().Style(
-			style.Width(wellSz), style.Height(wellSz),
+			style.Width(6), style.Height(6),
 			style.Radius(float32(tok.PillRadius)),
-			style.Background(tok.InfoBg),
-			style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true),
-		).Children(func() {
-			ui.Icon(lucide.Play()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.InfoText))
-		})
+			style.Background(dotCol),
+			style.NoShrink(true),
+		)
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-			if isMobile {
-				kit.Badge(cand.Badge, badgeTone)
-				titleEl := ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Width(style.Fill), style.MinWidth(0))
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				if cand.Badge != "" {
+					ui.Text(cand.Badge).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.TextColor(statusCol),
+						style.SingleLine(true),
+						style.NoShrink(true),
+					)
+				}
+				titleEl := ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 				if displayTitle != cand.Title {
 					components.Tooltip(titleEl, cand.Title)
 				}
-			} else {
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					kit.Badge(cand.Badge, badgeTone)
-					titleEl := ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
-					if displayTitle != cand.Title {
-						components.Tooltip(titleEl, cand.Title)
-					}
-				})
-			}
+			})
 			if sub != "" {
 				ui.Text(sub).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
 			}
@@ -671,11 +661,10 @@ func (s *Shell) renderHomeResumeStrip(tok theme.Tokens, cand homeResumeCandidate
 				style.MinHeight(float32(tok.ButtonHeight)),
 				style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
 				style.Radius(float32(tok.ControlRadius)),
-				style.Background(btnBg),
-				style.BorderWidth(1), style.BorderColor(tok.Border),
-				style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient}),
+				style.Background(style.Transparent),
+				style.BorderWidth(0),
 				style.Align(style.Center), style.Justify(style.Center),
-				style.Hover(style.Background(tok.ElementHover)),
+				style.Hover(style.Background(tok.GhostHover)),
 				ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 			)
 			theme.ApplyTactilePress(btn)
@@ -817,18 +806,15 @@ func renderHomeSectionHeader(tok theme.Tokens, title string, count int, isWarnin
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 		ui.Text(title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(col), style.SingleLine(true))
 		if count >= 0 {
-			ui.Box().
-				Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Elevated), style.BorderWidth(0), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-				ui.Textf("%d", count).
-					Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.FontFeatures("tnum"), style.TextColor(col), style.SingleLine(true)).ContentTransition(theme.NumericRoll(false))
-			})
+			ui.Textf("%d", count).
+				Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(col), style.SingleLine(true)).ContentTransition(theme.NumericRoll(false))
 		}
 	})
 }
 
 func renderHomeHoverActionPill(tok theme.Tokens, label string, withArrow bool) {
 	pill := ui.Row().
-		Style(style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Elevated), style.BorderWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing4)))
+		Style(style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.GhostHover), style.BorderWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing4)))
 	pill.Children(func() {
 		ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true))
 		if withArrow {
@@ -856,7 +842,18 @@ func newHomeInsetGroupCard(tok theme.Tokens, isMobile bool) ui.Element {
 
 func (s *Shell) renderHomeAgendaBuckets(tok theme.Tokens, ag vault.DayAgendaProjection, todayHeading string, isMobile bool) {
 	if len(ag.DateActions) == 0 && len(ag.DateCompleted) == 0 {
-		kit.EmptyState(tok, lucide.CalendarCheck2(), "该日暂无安排的实验", "点击周日期条切换日期，或从右上角新建空白实验", "", nil)
+		ui.Row().Key("hm-agenda-empty").Style(
+			style.Width(style.Fill),
+			style.Padding(float32(tok.Spacing12), float32(tok.Spacing4)),
+			style.Align(style.Center),
+			style.Gap(float32(tok.Spacing8)),
+		).Children(func() {
+			ui.Text("暂无安排").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+			components.Button("+ 安排实验", components.ButtonGhost).Key("hm-agenda-empty-add").OnClick(func() {
+				s.triggerCreateForDate(s.HomeDate)
+				s.Invalidate()
+			})
+		})
 	}
 
 	renderBucket := func(key, heading string, items []vault.AgendaEntry, mode OpenMode, icon *ui.SVG, iconCol style.Color, isWarning bool, hoverAction string) {
@@ -900,11 +897,8 @@ func (s *Shell) renderHomeAgendaBuckets(tok theme.Tokens, ag vault.DayAgendaProj
 								ui.Text(timeLabel).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(timeCol), style.FontFeatures("tnum"), style.SingleLine(true))
 							}
 							if it.ChecksTotal > 0 {
-								ui.Box().
-									Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Elevated), style.BorderWidth(0), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-									ui.Textf("%d/%d", it.ChecksDone, it.ChecksTotal).
-										Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
-								})
+								ui.Textf("%d/%d", it.ChecksDone, it.ChecksTotal).
+									Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 							}
 						},
 						HoverEndSlot: func() {
@@ -1011,12 +1005,14 @@ func (s *Shell) renderHomeUtilityColumn(tok theme.Tokens, isMobile bool) {
 		{key: "shelf", label: "试剂", icon: lucide.Package(), toolID: "pantry", subTarget: "shelf"},
 	}
 
-	wellSz := float32(tok.Spacing32) + float32(tok.Spacing4)
 	renderToolTile := func(tb benchToolBtn, mobileStrip bool) {
 		attrs := []style.Attr{
 			style.Padding(float32(tok.Spacing12), float32(tok.Spacing8)),
+			style.Radius(float32(tok.ControlRadius)),
 			style.Align(style.Center), style.Justify(style.Center),
 			style.Background(tok.Surface),
+			style.BorderWidth(1),
+			style.BorderColor(tok.BorderSubtle),
 			style.Hover(style.Background(tok.Elevated)),
 			ui.Animate(&ui.Transition{Animation: theme.MotionInstant}),
 		}
@@ -1030,7 +1026,6 @@ func (s *Shell) renderHomeUtilityColumn(tok theme.Tokens, isMobile bool) {
 			attrs = append(attrs, style.Grow(1), style.MinWidth(0))
 		}
 		tile := ui.ButtonBase().Key("home-tool-"+tb.key).Style(attrs...).Label(tb.label)
-		kit.ApplyElevation(tile, tok, kit.ElevationCard)
 		if isMobile {
 			tile.Style(style.BorderWidth(0))
 		}
@@ -1041,20 +1036,13 @@ func (s *Shell) renderHomeUtilityColumn(tok theme.Tokens, isMobile bool) {
 				ui.Box().Style(
 					style.Position(style.Absolute),
 					style.Top(float32(tok.Spacing8)), style.Right(float32(tok.Spacing8)),
-					style.Width(float32(tok.Spacing4)*1.5), style.Height(float32(tok.Spacing4)*1.5),
+					style.Width(6), style.Height(6),
 					style.Radius(float32(tok.PillRadius)), style.Background(tok.Warning),
 				).PassThrough(true)
 			}
-			ui.Column().Style(style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Box().Style(
-					style.Width(wellSz), style.Height(wellSz),
-					style.Radius(float32(tok.PillRadius)),
-					style.Background(tok.Elevated),
-					style.Align(style.Center), style.Justify(style.Center),
-				).Children(func() {
-					ui.Icon(tb.icon).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.Text))
-				})
-				ui.Text(tb.label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true))
+			ui.Column().Style(style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+				ui.Icon(tb.icon).Style(style.Width(float32(tok.IconLg)), style.Height(float32(tok.IconLg)), style.TextColor(tok.Text))
+				ui.Text(tb.label).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true))
 			})
 		})
 		tip := "打开工作台 · " + tb.label
@@ -1115,26 +1103,19 @@ func (s *Shell) renderHomeUtilityColumn(tok theme.Tokens, isMobile bool) {
 							style.Width(float32(tok.Spacing48)*1.8), style.MinHeight(float32(tok.Spacing48)),
 							style.SnapAlign(style.Start),
 							style.Padding(float32(tok.Spacing12), float32(tok.Spacing8)),
+							style.Radius(float32(tok.ControlRadius)),
 							style.Align(style.Center), style.Justify(style.Center),
 							style.Background(tok.Surface),
+							style.BorderWidth(0),
 							style.Hover(style.Background(tok.Elevated)),
 						).
 						Label("更多")
-					kit.ApplyElevation(moreTile, tok, kit.ElevationCard)
-					moreTile.Style(style.BorderWidth(0))
 					theme.ApplyTactilePress(moreTile)
 					kit.ApplyFocusRing(moreTile, tok)
 					moreTile.Children(func() {
-						ui.Column().Style(style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-							ui.Box().Style(
-								style.Width(wellSz), style.Height(wellSz),
-								style.Radius(float32(tok.PillRadius)),
-								style.Background(tok.Elevated),
-								style.Align(style.Center), style.Justify(style.Center),
-							).Children(func() {
-								ui.Icon(lucide.Ellipsis()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.TextMuted))
-							})
-							ui.Text("更多").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.SingleLine(true))
+						ui.Column().Style(style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Icon(lucide.Ellipsis()).Style(style.Width(float32(tok.IconLg)), style.Height(float32(tok.IconLg)), style.TextColor(tok.TextMuted))
+							ui.Text("更多").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.SingleLine(true))
 						})
 					})
 					s.shellMenuButton(moreTile, func(m *shellMenu) {
@@ -1156,10 +1137,11 @@ func (s *Shell) renderHomeUtilityColumn(tok theme.Tokens, isMobile bool) {
 		}
 	})
 
-	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
-
-	// 2. Compact HomePins list
-	s.renderHomePinsSection(tok, isMobile)
+	// 2. Compact HomePins list (collapsed when empty)
+	if len(s.HomePins) > 0 {
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+		s.renderHomePinsSection(tok, isMobile)
+	}
 
 	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 
@@ -1168,27 +1150,11 @@ func (s *Shell) renderHomeUtilityColumn(tok theme.Tokens, isMobile bool) {
 }
 
 func (s *Shell) renderHomePinsSection(tok theme.Tokens, isMobile bool) {
+	if len(s.HomePins) == 0 {
+		return
+	}
 	ui.Column().Key("home-pins-sec").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 		renderHomeSectionHeader(tok, "固定入口", len(s.HomePins), false)
-		if len(s.HomePins) == 0 {
-			emptyBox := ui.Row().Key("home-pins-empty").Style(
-				style.Width(style.Fill),
-				style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)),
-				style.Radius(float32(tok.PanelRadius)),
-				style.Background(tok.RecessedWell),
-				style.Align(style.Center),
-				style.Gap(float32(tok.Spacing12)),
-			)
-			emptyBox.Children(func() {
-				kit.IconBox(tok, lucide.Pin(), tok.TextMuted)
-				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Text("暂无固定入口").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
-					ui.Text("在文件树或最近实验中右键选择「固定到主页」，常用实验与冻存盒即可在此直达。").
-						Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				})
-			})
-			return
-		}
 		limit := len(s.HomePins)
 		if limit > 8 {
 			limit = 8
@@ -1251,7 +1217,7 @@ func (s *Shell) renderHomePinsSection(tok theme.Tokens, isMobile bool) {
 					EndSlot: func() {
 						if broken && s.OnRemoveHomePin != nil {
 							rmBtn := ui.ButtonBase().Key("home-pin-rm-"+pin.ID).
-								Style(style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Warning.Alpha(0.13)), style.BorderWidth(0), style.Align(style.Center), style.Justify(style.Center)).
+								Style(style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Warning.Alpha(0.13)), style.BorderWidth(0), style.Align(style.Center), style.Justify(style.Center)).
 								Label("移除")
 							rmBtn.Children(func() {
 								ui.Text("移除").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.WarningText), style.SingleLine(true))

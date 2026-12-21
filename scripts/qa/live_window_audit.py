@@ -712,6 +712,14 @@ class LiveWindowAuditor:
             lum_light = mean_png_luminance(Path(shot1)) if shot1 else -1.0
             has_lib_hdr = bool(find_el(elems, label="实验库"))
             home_cta = find_el(elems, key="home-new-exp-cta-wrap")
+            has_empty_pin_card = bool(find_el(elems, label_contains="暂无固定入口"))
+            has_empty_agenda_filler = bool(find_el(elems, label_contains="点击周日期条切换日期"))
+            self.gate(
+                "G-HOME-RESTRAINT",
+                "Home collapses empty Pinned card and removes verbose empty-agenda filler",
+                not has_empty_pin_card and not has_empty_agenda_filler,
+                f"empty_pin_card={has_empty_pin_card}, agenda_filler={has_empty_agenda_filler}",
+            )
             self.record(
                 "01",
                 "Startup & Home light view",
@@ -969,6 +977,29 @@ class LiveWindowAuditor:
                 ftb_ghosts = [e["key"] for e in elems_mode if e["key"].startswith("ftb-") or e["key"] == "doc-ftb-rail"]
                 if ftb_ghosts:
                     ghost_violations.append(f"{mode_name}:{ftb_ghosts}")
+                if mode_id == "03e":
+                    plan_na_hits = [e["label"] for e in elems_mode if "原计划不可用" in e["label"]]
+                    self.gate(
+                        "G-REVIEW-NO-FALLBACK-SPAM",
+                        "Review mode never repeats '原计划不可用'",
+                        len(plan_na_hits) == 0,
+                        f"occurrences={len(plan_na_hits)}",
+                    )
+                if mode_id == "03f":
+                    ms_leaks = [
+                        e["label"]
+                        for e in elems_mode
+                        if any(
+                            tok in e["label"]
+                            for tok in ("DESIGN ·", "CONTEXT LENS ·", "跨容器仅共享实验条件")
+                        )
+                    ]
+                    self.gate(
+                        "G-MANUSCRIPT-CLEAN",
+                        "Manuscript has zero English eyebrow prefixes or engineering prose leaks",
+                        len(ms_leaks) == 0,
+                        f"leaks={ms_leaks}",
+                    )
                 sh = self.shot(shot_name)
                 self.record(
                     mode_id,
@@ -991,10 +1022,12 @@ class LiveWindowAuditor:
                 self.press_checked("mode_back_edit", edit_tab["ref"], edit_tab["label"], allow_empty=True)
                 time.sleep(0.4)
 
-            # === 04. Right Drawer (Calc/Timer, Inspector, AsterNous) ===
+            # === 04. Right Drawer (Outline, Calc/Timer, Inspector, AsterNous) ===
+            outline_count_ok = False
             calc_reset_ok = False
             nous_gear_ok = False
             for sid, shot_name, dname, rkey in [
+                ("040", "09_drawer_outline.png", "Outline", "right-rail-0-0"),
                 ("04a", "10_drawer_calc_timer.png", "Calc/Timer", "right-rail-0-1"),
                 ("04b", "12_drawer_inspector.png", "Inspector", "right-rail-inspector"),
                 ("04c", "13_drawer_asternous.png", "AsterNous", "right-rail-asternous"),
@@ -1007,7 +1040,12 @@ class LiveWindowAuditor:
                     _, elems_open = self.client.snapshot(full=True, save_name=shot_name.replace(".png", ""))
                     self.scan_anomalies(f"drawer_{dname}", elems_open)
                     extra = ""
-                    if dname == "Calc/Timer":
+                    if dname == "Outline":
+                        ol_cnt = find_el(elems_open, key="rd-ol-count") or find_el(elems_open, label_contains=" 项")
+                        ol_w = (parse_bounds(ol_cnt["bounds"]) or (0, 0, 0, 0))[2] if ol_cnt else 0.0
+                        outline_count_ok = bool(ol_cnt and not ol_cnt["offscreen"] and ol_w >= 24.0)
+                        extra = f", count_w={round(ol_w, 1)}px"
+                    elif dname == "Calc/Timer":
                         reset_btn = find_el(elems_open, label="重置", roles={"button"})
                         calc_reset_ok = bool(reset_btn and not reset_btn["offscreen"])
                         extra = f", reset_visible={calc_reset_ok}"
@@ -1044,6 +1082,12 @@ class LiveWindowAuditor:
                 else:
                     self.record(sid, f"Right drawer: {dname}", "FAIL", f"key={rkey} not found")
             self.gate(
+                "G-OUTLINE-COUNT-INTACT",
+                "Outline drawer item count is not crushed/truncated (width >= 24px)",
+                outline_count_ok,
+                f"outline_count_ok={outline_count_ok}",
+            )
+            self.gate(
                 "G-CALC-RESET-VISIBLE",
                 "Calc/Timer right drawer '重置' button inside card (not offscreen)",
                 calc_reset_ok,
@@ -1076,6 +1120,21 @@ class LiveWindowAuditor:
                 sh17 = self.shot("17_vivarium.png")
                 self.record("05b", "Pantry: 动物房", "PASS" if viv_tab else "FAIL", f"tab={bool(viv_tab)}", sh17)
 
+                zero_filter_leaks = [
+                    e["label"]
+                    for e in (elems_p1 + elems_v)
+                    if any(
+                        tok in e["label"]
+                        for tok in ("-80°C (0)", "SPF 屏障 (0)", "(可拖)", "(点切)", "(SidePeek)", "(ArrivedOn)")
+                    )
+                ]
+                self.gate(
+                    "G-TOOLS-EMPTY-CLEAN",
+                    "Empty Pantry/Vivarium hides (0) filter strips and leaks zero implementation jargon",
+                    len(zero_filter_leaks) == 0,
+                    f"leaks={zero_filter_leaks}",
+                )
+
             # Return to rich HUVEC doc
             _, elems_ws = self.client.snapshot(full=True)
             ft_btn = find_el(elems_ws, label="实验文件树", roles={"button"})
@@ -1103,6 +1162,13 @@ class LiveWindowAuditor:
                 _, elems_cp2 = self.client.snapshot(full=True, save_name="18b_command_palette_searched")
                 cp_has_open_settings = bool(find_el(elems_cp2, label_contains="打开设置"))
             sh18 = self.shot("18_command_palette.png")
+            cp_has_legend = bool(find_el(elems_cp, label="↑↓"))
+            self.gate(
+                "G-CP-NO-KEY-LEGEND",
+                "Command Palette removes banned bottom '↑↓ · Enter · Esc' legend strip",
+                not cp_has_legend,
+                f"has_legend={cp_has_legend}",
+            )
             self.gate(
                 "G-CP-OPEN-SETTINGS",
                 "Command Palette '设置' finds '打开设置'",

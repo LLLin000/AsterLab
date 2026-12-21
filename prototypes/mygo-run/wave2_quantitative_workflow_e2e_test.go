@@ -671,7 +671,7 @@ func TestWave2_QuantitativeAssay_LLMOffE2E(t *testing.T) {
 		}
 		ttRev.Frame()
 	}
-	clickRev("按 Blank 组扣除")
+	// Default blank mode is already "按 Blank 组扣除" inside components.Select; click 运行分析 directly.
 	clickRev("运行分析")
 
 	revText := strings.Join(ttRev.Texts(), "\n")
@@ -797,7 +797,8 @@ func TestWave2_LinkedBCAWorkflow_UIE2E(t *testing.T) {
 		a.renderScientificRunReviewPanel(relPath, "BCA 蛋白定量联调实验", designSrc, runs)
 	}, 1360, 900, ui.TesterOptions{Dark: false})
 	ttRev.Frame()
-	for _, btn := range []string{"OD562", "BCA 标准曲线反算", "OLS", "运行分析"} {
+	// Default selectors are already OD562 / BCA 标准曲线反算 / OLS inside components.Select; click 运行分析 directly.
+	for _, btn := range []string{"运行分析"} {
 		pt := ui.Point{X: 680, Y: 450}
 		for i := 0; i < 12; i++ {
 			if r, ok := ttRev.Find(btn); ok && r.W > 0 && r.H > 0 && r.Y >= 30 && r.Y+r.H <= 860 {

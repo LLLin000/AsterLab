@@ -34,9 +34,6 @@ func renderUnifiedModuleShell(
 	tok := theme.GetTokens(c.Theme())
 	isTopLevel := v == nil || v.StepID == ""
 	box := ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing12)))
-	if v != nil && v.inPairedRow && isTopLevel {
-		box.Style(style.Height(style.Fill))
-	}
 	if isTopLevel {
 		box.Style(style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)))
 		kit.ApplyElevation(box, tok, kit.ElevationCard)
@@ -89,31 +86,26 @@ func moduleCardFrame(v *View, icon *ui.SVG, title, badgeText string, accentBar *
 		renderUnifiedModuleShell(v, icon, modID, title, badgeText, editableTitle, nil, content)
 		return
 	}
-	ui.Row().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Overflow(style.Clip), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.7))).Children(func() {
-		if accentBar != nil {
-			ui.Box().Style(style.Width(t.Space(0.75)), style.Height(style.Fill), style.Background(*accentBar))
+	ui.Column().Style(style.Width(style.Fill), style.Radius(float32(tok.ControlRadius)), style.Overflow(style.Clip), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border.Alpha(0.7)), style.Gap(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing12))).Children(func() {
+		if title != "" || badgeText != "" || icon != nil {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				if icon != nil {
+					ui.Icon(icon).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.TextMuted))
+				}
+				if title != "" {
+					modID := ""
+					if v != nil {
+						modID = v.currentModuleID
+					}
+					renderInlineEditableTitle(v, modID, title, editableTitle)
+				}
+				ui.Spacer()
+				if badgeText != "" {
+					inlineBadge(badgeText)
+				}
+			})
 		}
-		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing12))).Children(func() {
-			if title != "" || badgeText != "" || icon != nil {
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					if icon != nil {
-						ui.Icon(icon).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.TextMuted))
-					}
-					if title != "" {
-						modID := ""
-						if v != nil {
-							modID = v.currentModuleID
-						}
-						renderInlineEditableTitle(v, modID, title, editableTitle)
-					}
-					ui.Spacer()
-					if badgeText != "" {
-						inlineBadge(badgeText)
-					}
-				})
-			}
-			content()
-		})
+		content()
 	})
 }
 
@@ -130,7 +122,7 @@ func renderInlineEditableTitleHover(v *View, moduleID, title string, editable bo
 	tok := theme.GetTokens(c.Theme())
 	displayTitle := FormatDisplayText(title)
 	if v == nil || !editable || moduleID == "" {
-		ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.MinWidth(96), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
+		ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.MinWidth(96), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
 		return
 	}
 	if v.titleEditID == moduleID {
@@ -168,7 +160,7 @@ func renderInlineEditableTitleHover(v *View, moduleID, title string, editable bo
 		return
 	}
 	ui.Row().Style(style.MinWidth(96), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-		ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1), style.MinWidth(0)).TooltipTruncated()
+		ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1), style.MinWidth(0)).TooltipTruncated()
 		penAttrs := []style.Attr{
 			style.NoShrink(true),
 			ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Opacity: true}),
@@ -206,7 +198,7 @@ func renderCompactEditableTitleGroupHover(v *View, moduleID, title string, edita
 	tok := theme.GetTokens(c.Theme())
 	displayTitle := FormatDisplayText(title)
 	if v == nil || !editable || moduleID == "" {
-		ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
+		ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
 		return
 	}
 	if v.titleEditID == moduleID {
@@ -248,7 +240,7 @@ func renderCompactEditableTitleGroupHover(v *View, moduleID, title string, edita
 		row.Group()
 	}
 	row.Children(func() {
-		ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1), style.MinWidth(0)).TooltipTruncated()
+		ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1), style.MinWidth(0)).TooltipTruncated()
 		penAttrs := []style.Attr{
 			style.NoShrink(true),
 			ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Opacity: true}),
@@ -301,7 +293,7 @@ func (v *View) renderProse(data map[string]any) {
 		bgColor = tok.Warning.Alpha(.07)
 	case "tip":
 		icon = lucide.Lightbulb()
-		badgeLabel = "操作提示"
+		badgeLabel = "提示"
 		col := tok.Accent
 		barColor = &col
 		bgColor = tok.AccentSoftBg
@@ -320,7 +312,7 @@ func (v *View) renderProse(data map[string]any) {
 		proseReadOnly := !editable
 		var wrapper ui.Element
 		if barColor != nil {
-			wrapper = ui.Row().Key("prose-ed:"+moduleID).Style(style.Width(style.Fill), style.Radius(float32(tok.ControlRadius)), style.Overflow(style.Clip), style.Background(bgColor))
+			wrapper = ui.Column().Key("prose-ed:"+moduleID).Style(style.Width(style.Fill), style.Radius(float32(tok.ControlRadius)), style.Background(bgColor), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Gap(float32(tok.Spacing4)))
 		} else {
 			wrapper = ui.Column().Key("prose-ed:"+moduleID).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)))
 		}
@@ -405,10 +397,12 @@ func (v *View) renderProse(data map[string]any) {
 		}
 		if barColor != nil {
 			wrapper.Children(func() {
-				ui.Box().Style(style.Width(t.Space(0.75)), style.Height(style.Fill), style.Background(*barColor))
-				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(float32(tok.Spacing8)), style.Gap(float32(tok.Spacing4))).Children(func() {
-					renderToneBar()
-					renderBody()
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Icon(icon).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(*barColor), style.NoShrink(true), style.Padding(float32(tok.Spacing4)*0.5, 0, 0, 0))
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+						renderToneBar()
+						renderBody()
+					})
 				})
 			})
 		} else {
@@ -474,36 +468,35 @@ func (v *View) renderProse(data map[string]any) {
 		return
 	}
 
-	ui.Row().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Overflow(style.Clip), style.Background(bgColor), style.BorderWidth(1), style.BorderColor(tok.Border)).Children(func() {
-		if barColor != nil {
-			ui.Box().Style(style.Width(t.Space(0.75)), style.Height(style.Fill), style.Background(*barColor))
+	ui.Column().Style(style.Width(style.Fill), style.Radius(float32(tok.ControlRadius)), style.Background(bgColor), style.Gap(float32(tok.Spacing4)), style.Padding(float32(tok.Spacing12))).Children(func() {
+		if title != "" || tone != "plain" {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				iconCol := tok.TextMuted
+				if barColor != nil {
+					iconCol = *barColor
+				}
+				ui.Icon(icon).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(iconCol))
+				if title != "" {
+					ui.Text(title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+				} else {
+					ui.Text(badgeLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(iconCol))
+				}
+				ui.Spacer()
+				if tone != "plain" {
+					toneBadge(tone, badgeLabel)
+				}
+			})
 		}
-		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)), style.Padding(float32(tok.Spacing12))).Children(func() {
-			if title != "" || tone != "plain" {
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Icon(icon).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.TextMuted))
-					if title != "" {
-						ui.Text(title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-					} else {
-						ui.Text(badgeLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
-					}
-					ui.Spacer()
-					if tone != "plain" {
-						toneBadge(tone, badgeLabel)
-					}
-				})
+		for _, para := range strings.Split(body, "\n") {
+			line := strings.TrimSpace(para)
+			if line == "" {
+				continue
 			}
-			for _, para := range strings.Split(body, "\n") {
-				line := strings.TrimSpace(para)
-				if line == "" {
-					continue
-				}
-				if strings.HasPrefix(line, "- ") {
-					line = "• " + strings.TrimSpace(strings.TrimPrefix(line, "- "))
-				}
-				ui.Text(line).Style(style.FontSize(float32(tok.TextProse)), style.TextColor(tok.Text))
+			if strings.HasPrefix(line, "- ") {
+				line = "• " + strings.TrimSpace(strings.TrimPrefix(line, "- "))
 			}
-		})
+			ui.Text(line).Style(style.FontSize(float32(tok.TextProse)), style.TextColor(tok.Text))
+		}
 	})
 }
 
@@ -534,7 +527,7 @@ func proseToneLabel(tone string) string {
 	case "note":
 		return "备注"
 	case "tip":
-		return "操作提示"
+		return "提示"
 	case "warning":
 		return "关键警示"
 	default:

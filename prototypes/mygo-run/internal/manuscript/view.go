@@ -475,8 +475,6 @@ func View(st *State) {
 							style.Padding(float32(tok.Spacing16), float32(tok.Spacing12)),
 							style.Background(tok.Surface),
 							style.Radius(float32(tok.PanelRadius)),
-							style.BorderWidth(1),
-							style.BorderColor(tok.BorderSubtle),
 							style.Gap(float32(tok.Spacing16)),
 						)
 					} else {
@@ -486,8 +484,6 @@ func View(st *State) {
 							style.Padding(float32(tok.Spacing24), float32(tok.Spacing32)),
 							style.Background(tok.Surface),
 							style.Radius(float32(tok.PanelRadius)),
-							style.BorderWidth(1),
-							style.BorderColor(tok.BorderSubtle),
 							style.Gap(float32(tok.Spacing24)),
 						)
 					}
@@ -718,9 +714,9 @@ func renderStepBand(ctx ProjectionContext, st *State, step ComposedStep) {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
 				if step.Number != "" {
 					ui.Text(step.Number).Style(
-						style.FontSize(float32(tok.TextPage)),
-						style.FontWeight(style.Bold),
-						style.TextColor(tok.TextMuted.Alpha(0.45)),
+						style.FontSize(float32(tok.TextSection)),
+						style.FontWeight(style.Medium),
+						style.TextColor(tok.TextMuted),
 						style.FontFeatures("tnum"),
 						style.NoShrink(true),
 					)
@@ -805,7 +801,7 @@ func renderInlineParagraph(ctx LayoutContext, segs []InlineSegment) {
 	if len(segs) == 1 && (segs[0].Kind == "" || segs[0].Kind == "plain") {
 		ui.Text(segs[0].Text).Style(
 			style.Width(style.Fill),
-			style.FontSize(float32(tok.TextBody)),
+			style.FontSize(float32(tok.TextProse)),
 			style.TextColor(tok.Text),
 		)
 		return
@@ -815,28 +811,28 @@ func renderInlineParagraph(ctx LayoutContext, segs []InlineSegment) {
 			switch s.Kind {
 			case "", "plain":
 				ui.Text(s.Text).Style(
-					style.FontSize(float32(tok.TextBody)),
+					style.FontSize(float32(tok.TextProse)),
 					style.TextColor(tok.Text),
 					style.FontFeatures("tnum"),
 				)
 			case "bold":
 				ui.Text(s.Text).Style(
-					style.FontSize(float32(tok.TextBody)),
+					style.FontSize(float32(tok.TextProse)),
 					style.FontWeight(style.Bold),
 					style.TextColor(tok.Text),
 					style.FontFeatures("tnum"),
 				)
 			case "editable":
 				ui.Column().Style(style.Align(style.Center)).Children(func() {
-					ui.Text(s.Text).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
+					ui.Text(s.Text).Style(style.FontSize(float32(tok.TextProse)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
 					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Accent.Alpha(0.55)))
 				})
 			case "calc":
-				ui.Text(s.Text).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
+				ui.Text(s.Text).Style(style.FontSize(float32(tok.TextProse)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
 			case "timer":
-				ui.Text(s.Text).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+				ui.Text(s.Text).Style(style.FontSize(float32(tok.TextProse)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"))
 			case "sample_ref", "well_ref":
-				ui.Text(s.Text).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
+				ui.Text(s.Text).Style(style.FontSize(float32(tok.TextProse)), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
 			}
 		}
 	})

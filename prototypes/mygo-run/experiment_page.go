@@ -511,7 +511,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									style.Height(float32(tok.Spacing24)),
 									style.MaxWidth(float32(tok.Spacing48)*4),
 									style.Padding(0, float32(tok.Spacing8)),
-									style.Radius(float32(tok.PillRadius)),
+									style.Radius(float32(tok.ControlRadius)),
 									style.Background(tok.InfoBg),
 									style.BorderWidth(0),
 									style.Align(style.Center),
@@ -519,7 +519,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									style.Hover(style.Background(tok.Elevated)),
 									ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 								).
-								Label("AsterNous 当前作用域：" + selLabel + "（点击清除）").
+								Label("AsterNous 当前作用域：" + selLabel).
 								OnClick(func() {
 									a.setDocActiveSelection(tab.FilePath, "")
 									a.invalidateUI()
@@ -527,7 +527,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							theme.ApplyTactilePress(scopePill)
 							scopePill.Children(func() {
 								ui.Icon(lucide.Crosshair()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.InfoText), style.NoShrink(true))
-								ui.Text("AI 范围："+selLabel).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.InfoText), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0)).TooltipTruncated()
+								ui.Text("AI 范围："+selLabel).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.InfoText), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0)).TooltipTruncated()
 								ui.Icon(lucide.X()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 							})
 						}
@@ -1994,7 +1994,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									ui.Icon(lucide.Calendar()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
 									if tab.Mode == shell.ModeEdit && !isSealed {
 										ui.Box().Style(style.Width(float32(tok.Spacing48) * 1.9)).Children(func() {
-											dt := asterdoc.BorderlessTextInput(tok, dBuf, float32(tok.TextMeta), false, "选择日期")
+											dt := asterdoc.BorderlessTextInput(tok, dBuf, float32(tok.TextData), false, "选择日期")
 											dt.Key("doc-hdr-date:" + pane.ID + ":" + tab.ID)
 											dt.Style(style.FontFeatures("tnum"))
 											dt.OnSubmit(commitDate).OnFocus(func(focused bool) {
@@ -2116,7 +2116,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									})
 									ui.Text("读数自动汇总").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 									ui.Spacer()
-									components.Badge(fmt.Sprintf("%d 项统计", len(summaries)))
+									ui.Textf("%d 项", len(summaries)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 								})
 								hdrBtn.OnClick(func() {
 									analOpen.Set(!analOpen.Peek())
@@ -2148,57 +2148,41 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 											})
 											tblBox := ui.Column().Style(
 												style.Width(style.Fill),
-												style.Radius(tok.InnerPanelRadius(tok.Spacing4)),
-												style.Background(tok.Elevated),
-												style.BorderWidth(0),
-												style.Overflow(style.Clip),
 											).Dividers(style.Rule{Width: 1, Color: tok.HairlineDivider})
 											tblBox.Children(func() {
 												rowPadV := float32(tok.Spacing8)
-												rowPadH := float32(tok.Spacing12)
+												rowPadH := float32(0)
 												switch sum.Kind {
 												case "cck8":
 													if sum.CCK8 != nil {
-														for rIdx, g := range sum.CCK8.Groups {
-															rowBg := style.Transparent
-															if rIdx%2 == 1 {
-																rowBg = tok.TableStripe
-															}
-															ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Padding(rowPadV, rowPadH), style.Background(rowBg), style.Gap(float32(tok.Spacing12))).Children(func() {
-																lblEl := ui.Text(asterdoc.FormatDisplayText(g.Group)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+														for _, g := range sum.CCK8.Groups {
+															ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Padding(rowPadV, rowPadH), style.Gap(float32(tok.Spacing12))).Children(func() {
+																lblEl := ui.Text(asterdoc.FormatDisplayText(g.Group)).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
 																if !mobileLayout {
 																	lblEl.Style(style.MinWidth(float32(tok.Spacing48)*3 + float32(tok.Spacing16)))
 																}
-																ui.Textf("均值 %s ± %s（%d 复孔）", asterdoc.FormatSciStat(g.Mean), asterdoc.FormatSciStat(g.SD), g.N).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1))
-																ui.Textf("相对活力 %.1f%%", g.RelativeActivity*100).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
+																ui.Textf("均值 %s ± %s（%d 复孔）", asterdoc.FormatSciStat(g.Mean), asterdoc.FormatSciStat(g.SD), g.N).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1))
+																ui.Textf("相对活力 %.1f%%", g.RelativeActivity*100).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
 															})
 														}
 													}
 												case "qpcr":
 													if sum.QPCR != nil {
-														for rIdx, g := range sum.QPCR.Groups {
-															rowBg := style.Transparent
-															if rIdx%2 == 1 {
-																rowBg = tok.TableStripe
-															}
-															ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Padding(rowPadV, rowPadH), style.Background(rowBg), style.Gap(float32(tok.Spacing12))).Children(func() {
-																lblEl := ui.Text(asterdoc.FormatDisplayText(g.SampleID)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+														for _, g := range sum.QPCR.Groups {
+															ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Padding(rowPadV, rowPadH), style.Gap(float32(tok.Spacing12))).Children(func() {
+																lblEl := ui.Text(asterdoc.FormatDisplayText(g.SampleID)).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
 																if !mobileLayout {
 																	lblEl.Style(style.MinWidth(float32(tok.Spacing48)*3 + float32(tok.Spacing16)))
 																}
-																ui.Textf("ΔΔCq %.2f", g.DeltaDeltaCq).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1))
-																ui.Textf("相对表达 %.2f×", g.FoldChange).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
+																ui.Textf("ΔΔCq %.2f", g.DeltaDeltaCq).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1))
+																ui.Textf("相对表达 %.2f×", g.FoldChange).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
 															})
 														}
 													}
 												default:
-													for rIdx, g := range sum.Groups {
-														rowBg := style.Transparent
-														if rIdx%2 == 1 {
-															rowBg = tok.TableStripe
-														}
-														ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Padding(rowPadV, rowPadH), style.Background(rowBg), style.Gap(float32(tok.Spacing12))).Children(func() {
-															lblEl := ui.Text(asterdoc.FormatDisplayText(g.Group)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+													for _, g := range sum.Groups {
+														ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Padding(rowPadV, rowPadH), style.Gap(float32(tok.Spacing12))).Children(func() {
+															lblEl := ui.Text(asterdoc.FormatDisplayText(g.Group)).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
 															if !mobileLayout {
 																lblEl.Style(style.MinWidth(float32(tok.Spacing48)*3 + float32(tok.Spacing16)))
 															}
@@ -2207,9 +2191,9 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 																repTxt = fmt.Sprintf("%d 复孔 · 独立 n=%d", g.TechReplicates, g.BioSamples)
 															}
 															statTxt := fmt.Sprintf("均值 %s ± %s（%s）", asterdoc.FormatSciStat(g.Mean), asterdoc.FormatSciStat(g.SD), repTxt)
-															ui.Text(statTxt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1))
+															ui.Text(statTxt).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1))
 															if g.BlankCorrMean != nil {
-																ui.Textf("扣空白 %s", asterdoc.FormatSciStat(*g.BlankCorrMean)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
+																ui.Textf("扣空白 %s", asterdoc.FormatSciStat(*g.BlankCorrMean)).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
 															}
 														})
 													}
@@ -5889,7 +5873,7 @@ func (a *app) renderPlanVsActualReviewView(
 				// 1. Header + Explicit Experiment Completion Action
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
-						ui.Text(docTitle).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+						ui.Text(docTitle).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 						meta := "计划 vs 实际回顾"
 						if len(runs) > 0 {
 							meta += fmt.Sprintf(" · %d 次独立执行 Run", len(runs))
@@ -5898,9 +5882,9 @@ func (a *app) renderPlanVsActualReviewView(
 							case asterdoc.PlanSnapshotLocked:
 								meta += " · 原计划快照已锁定"
 							case asterdoc.PlanSnapshotMissing:
-								meta += " · 原计划快照缺失（无法对照初始计划）"
+								meta += " · 原计划快照缺失"
 							default:
-								meta += " · 尚未触发执行冻结（原计划不可用）"
+								meta += " · 尚未启动执行"
 							}
 						}
 						ui.Text(meta).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
@@ -6014,7 +5998,10 @@ func (a *app) renderPlanVsActualReviewView(
 						})
 						if docStatus != "completed" {
 							if !a.isDocumentSealed(tab.FilePath) {
-								components.Button("✓ 标记实验完成", components.ButtonPrimary).OnClick(func() {
+								components.ButtonWith("标记完成", components.ButtonOptions{
+									Variant:     components.ButtonPrimary,
+									LeadingIcon: lucide.Check(),
+								}).OnClick(func() {
 									next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, "completed")
 									applyLiveSource(next)
 								})
@@ -6046,7 +6033,7 @@ func (a *app) renderPlanVsActualReviewView(
 						doneSteps++
 					}
 				}
-				origStartStr := "原计划不可用"
+				origStartStr := "—"
 				if rev.SnapshotState == asterdoc.PlanSnapshotLocked {
 					if !rev.OriginalPlannedStart.IsZero() {
 						origStartStr = rev.OriginalPlannedStart.Format("2006-01-02 15:04")
@@ -6058,13 +6045,12 @@ func (a *app) renderPlanVsActualReviewView(
 				if !rev.ActualStart.IsZero() {
 					actualStartStr = rev.ActualStart.Format("2006-01-02 15:04")
 				}
-				sumStrip := ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Gap(float32(tok.Spacing24)))
-				kit.ApplyElevation(sumStrip, tok, kit.ElevationCard)
+				sumStrip := ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Padding(float32(tok.Spacing12), 0), style.Gap(float32(tok.Spacing24)))
 				sumStrip.Children(func() {
 					renderMetric := func(lbl, val string) {
 						ui.Column().Style(style.Gap(float32(tok.Spacing4))).Children(func() {
 							ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-							ui.Text(val).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+							ui.Text(val).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.FontFeatures("tnum"))
 						})
 					}
 					renderMetric("原计划开始", origStartStr)
@@ -6076,97 +6062,114 @@ func (a *app) renderPlanVsActualReviewView(
 					renderMetric("现场观察", fmt.Sprintf("%d 条", len(actualProj.Observations)))
 				})
 
-				// 3. Step-by-Step Plan vs Actual Comparison (including renamed, added, deleted steps)
-				for _, st := range rev.Steps {
-					st := st
-					revStepCard := ui.Column().Key("rev-step:"+st.StepID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Gap(float32(tok.Spacing8)))
-					kit.ApplyElevation(revStepCard, tok, kit.ElevationCard)
-					revStepCard.Children(func() {
-						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-							titleTxt := st.Number + " " + st.Title
-							if st.Renamed && st.OriginalTitle != "" {
-								titleTxt += fmt.Sprintf("（原名：%s）", st.OriginalTitle)
-							}
-							ui.Text(titleTxt).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
-							if st.DeletedFromCurrent {
-								components.Badge("原计划已删除", components.BadgeWarning)
-							} else {
-								if st.AddedAfterFreeze {
-									components.Badge("执行中新增", components.BadgeNeutral)
-								}
-								stLbl := "待执行"
-								stTone := components.BadgeNeutral
-								switch st.Status {
-								case asterdoc.StepCompleted:
-									stLbl, stTone = "已完成", components.BadgeSuccess
-								case asterdoc.StepInProgress:
-									stLbl, stTone = "进行中", components.BadgeAccent
-								case asterdoc.StepSkipped:
-									stLbl, stTone = "已跳过", components.BadgeWarning
-								}
-								components.Badge(stLbl, stTone)
-							}
-						})
+				// 3. Step-by-Step Plan vs Actual Comparison (single hairline-divided container)
+				if len(rev.Steps) > 0 {
+					stepsList := ui.Column().Style(style.Width(style.Fill))
+					kit.ApplyElevation(stepsList, tok, kit.ElevationCard)
+					stepsList.Dividers(style.Rule{Width: 1, Color: tok.HairlineDivider})
+					stepsList.Children(func() {
+						for _, st := range rev.Steps {
+							st := st
+							ui.Column().Key("rev-step:"+st.StepID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Gap(float32(tok.Spacing8))).Children(func() {
+								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+									dotCol := tok.BorderStrong
+									stLbl := "待执行"
+									stTxtCol := tok.TextMuted
+									if st.DeletedFromCurrent {
+										dotCol, stLbl, stTxtCol = tok.Warning, "已删除", tok.WarningText
+									} else {
+										switch st.Status {
+										case asterdoc.StepCompleted:
+											dotCol, stLbl, stTxtCol = tok.Success, "已完成", tok.SuccessText
+										case asterdoc.StepInProgress:
+											dotCol, stLbl, stTxtCol = tok.Accent, "进行中", tok.Accent
+										case asterdoc.StepSkipped:
+											dotCol, stLbl, stTxtCol = tok.Warning, "已跳过", tok.WarningText
+										}
+									}
+									ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(dotCol), style.NoShrink(true))
+									titleTxt := st.Number + " " + st.Title
+									if st.Renamed && st.OriginalTitle != "" {
+										titleTxt += fmt.Sprintf("（原名：%s）", st.OriginalTitle)
+									}
+									ui.Text(titleTxt).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+									if st.AddedAfterFreeze && !st.DeletedFromCurrent {
+										ui.Text("新增").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+									}
+									ui.Text(stLbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(stTxtCol), style.NoShrink(true))
+								})
 
-						// Planned vs Actual timestamps (never substitutes current plan for missing baseline)
-						planTime := "原计划不可用"
-						switch {
-						case rev.SnapshotState != asterdoc.PlanSnapshotLocked:
-							planTime = "原计划不可用"
-						case st.AddedAfterFreeze:
-							planTime = "执行中新增步骤"
-						case st.HasOriginal && !st.OriginalPlannedAt.IsZero():
-							planTime = st.OriginalPlannedAt.Format("01-02 15:04")
-						case st.HasOriginal:
-							planTime = "未排期"
-						}
-						actTime := "未记录"
-						if st.DeletedFromCurrent {
-							actTime = "已在当前方案中删除"
-						} else if !st.ActualAt.IsZero() {
-							actTime = st.ActualAt.Format("01-02 15:04")
-						} else if !st.ForecastAt.IsZero() {
-							actTime = "预计 " + st.ForecastAt.Format("01-02 15:04")
-						}
-						metaLine := fmt.Sprintf("原计划：%s · 实际：%s", planTime, actTime)
-						if st.ChecksTotal > 0 {
-							metaLine += fmt.Sprintf(" · 核对 %d/%d", st.ChecksDone, st.ChecksTotal)
-						}
-						ui.Text(metaLine).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
-
-						for oi, obs := range st.Observations {
-							obs := obs
-							bg := tok.Elevated
-							fg := tok.Text
-							tag := "观察"
-							if obs.Kind == "deviation" {
-								bg = tok.WarningBg
-								fg = tok.WarningText
-								tag = "偏离"
-							}
-							ui.Row().Key(fmt.Sprintf("rev-obs:%s:%d", st.StepID, oi)).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(bg), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-								ui.Text(tag).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fg))
-								if obs.Timestamp != "" {
-									ui.Text(obs.Timestamp).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+								// Planned vs Actual timestamps (never substitutes current plan for missing baseline)
+								planTime := "—"
+								switch {
+								case rev.SnapshotState != asterdoc.PlanSnapshotLocked:
+									planTime = "—"
+								case st.AddedAfterFreeze:
+									planTime = "新增"
+								case st.HasOriginal && !st.OriginalPlannedAt.IsZero():
+									planTime = st.OriginalPlannedAt.Format("01-02 15:04")
+								case st.HasOriginal:
+									planTime = "未排期"
 								}
-								ui.Text(obs.Content).Style(style.FontSize(float32(tok.TextData)), style.TextColor(fg), style.Grow(1), style.MinWidth(0))
+								actTime := "—"
+								if st.DeletedFromCurrent {
+									actTime = "已删除"
+								} else if !st.ActualAt.IsZero() {
+									actTime = st.ActualAt.Format("01-02 15:04")
+								} else if !st.ForecastAt.IsZero() {
+									actTime = "预计 " + st.ForecastAt.Format("01-02 15:04")
+								}
+								metaLine := fmt.Sprintf("原计划 %s · 实际 %s", planTime, actTime)
+								if st.ChecksTotal > 0 {
+									metaLine += fmt.Sprintf(" · 核对 %d/%d", st.ChecksDone, st.ChecksTotal)
+								}
+								ui.Text(metaLine).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+
+								for oi, obs := range st.Observations {
+									obs := obs
+									bg := tok.Elevated
+									fg := tok.Text
+									tag := "观察"
+									if obs.Kind == "deviation" {
+										bg = tok.WarningBg
+										fg = tok.WarningText
+										tag = "偏离"
+									}
+									ui.Row().Key(fmt.Sprintf("rev-obs:%s:%d", st.StepID, oi)).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(bg), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+										ui.Text(tag).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(fg))
+										if obs.Timestamp != "" {
+											ui.Text(obs.Timestamp).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+										}
+										ui.Text(obs.Content).Style(style.FontSize(float32(tok.TextData)), style.TextColor(fg), style.Grow(1), style.MinWidth(0))
+									})
+								}
 							})
 						}
 					})
 				}
 
-					// 4. Recorded Data Table Readouts Summary (if present)
+					// 4. Recorded Data Table Readouts Summary (single hairline-divided container)
 					if ld.Parsed != nil {
+						var dtMods []asterdoc.Module
 						for _, m := range ld.Parsed.Modules {
-							if m.Kind != "data_table" {
-								continue
+							if m.Kind == "data_table" {
+								dtMods = append(dtMods, m)
 							}
-							rows, _ := m.Data["rows"].([]any)
-							title := firstNonEmpty(fmt.Sprint(m.Data["title"]), m.ID)
-							ui.Row().Key("rev-dt:"+m.ID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center)).Children(func() {
-								ui.Text("实测数据表 · "+title).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-								ui.Spacer()
-								ui.Textf("%d 条读数", len(rows)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+						}
+						if len(dtMods) > 0 {
+							dtList := ui.Column().Style(style.Width(style.Fill))
+							kit.ApplyElevation(dtList, tok, kit.ElevationCard)
+							dtList.Dividers(style.Rule{Width: 1, Color: tok.HairlineDivider})
+							dtList.Children(func() {
+								for _, m := range dtMods {
+									rows, _ := m.Data["rows"].([]any)
+									title := firstNonEmpty(fmt.Sprint(m.Data["title"]), m.ID)
+									ui.Row().Key("rev-dt:"+m.ID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing16)), style.Align(style.Center)).Children(func() {
+										ui.Text("实测数据表 · "+title).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+										ui.Spacer()
+										ui.Textf("%d 条读数", len(rows)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+									})
+								}
 							})
 						}
 					}

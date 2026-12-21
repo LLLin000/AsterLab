@@ -92,11 +92,7 @@ func sopLibraryView(w *Workspace, tok theme.Tokens) {
 	active, list := w.activeSOPEntry()
 
 	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-			ui.Text("参考示例").Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
-			ui.Text("可选实验参考示例（非新建实验默认模板）；整篇渲染即所见，支持导出 PDF 或复制修改为个人实验设计。").
-				Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-		})
+		ui.Text("参考示例").Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Semibold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0))
 		if active.ID != "" {
 			components.Button("导出标准方案 PDF", components.ButtonSecondary).OnClick(func() {
 				if w.Callbacks.ExportSOPPDF != nil {
@@ -150,9 +146,7 @@ func sopLibraryView(w *Workspace, tok theme.Tokens) {
 	})
 
 	if active.ID == "" {
-		ui.Box().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing16)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border)).Children(func() {
-			ui.Text("暂无可用标准方案。").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-		})
+		ui.Text("暂无可用参考示例").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 		return
 	}
 

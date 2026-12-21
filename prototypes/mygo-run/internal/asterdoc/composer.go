@@ -1259,10 +1259,8 @@ func renderLiveStepComposer(v *View, step *Module) {
 				v.invalidate()
 			})
 			if stepOrdinal > 0 {
-				ui.Box().Style(s.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.AccentSoftBg), s.NoShrink(true)).Children(func() {
-					ui.Textf("步骤 %d", stepOrdinal).
-						Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Semibold), s.TextColor(tok.Accent), s.FontFeatures("tnum"), s.SingleLine(true))
-				})
+				ui.Textf("%02d", stepOrdinal).
+					Style(s.FontSize(float32(tok.TextData)), s.FontWeight(s.Medium), s.TextColor(tok.TextMuted), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
 			}
 			if editable {
 				stBuf := v.ensureWidgetDraft("live_step_t:"+step.ID, stepTitle)
@@ -1297,35 +1295,28 @@ func renderLiveStepComposer(v *View, step *Module) {
 			}
 			if totalStepChecks > 0 {
 				allDone := doneStepChecks == totalStepChecks
-				targetBg := s.Transparent
 				targetFg := tok.TextMuted
+				dotCol := tok.BorderStrong
 				if allDone {
-					targetBg = tok.Success.Alpha(.10)
 					targetFg = tok.Success
+					dotCol = tok.Success
 				}
 				pillBox := ui.Row().Key("step-chk-prog:"+step.ID).Style(
 					s.Align(s.Center),
 					s.Gap(float32(tok.Spacing4)),
-					s.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
-					s.Radius(float32(tok.ControlRadius)),
 					s.NoShrink(true),
-					s.Background(targetBg),
 				)
 				pillBox.Children(func() {
-					ico := lucide.CircleDot()
 					if allDone {
-						ico = lucide.Check()
+						ui.Icon(lucide.Check()).Style(s.Width(float32(tok.Spacing12)), s.Height(float32(tok.Spacing12)), s.TextColor(targetFg)).ContentTransition(theme.IconMorph())
+					} else {
+						ui.Box().Style(s.Width(6), s.Height(6), s.Radius(float32(tok.PillRadius)), s.Background(dotCol), s.NoShrink(true))
 					}
-					ui.Icon(ico).Style(s.Width(float32(tok.Spacing12)), s.Height(float32(tok.Spacing12)), s.TextColor(targetFg)).ContentTransition(theme.IconMorph())
-					lbl := fmt.Sprintf("本步核对 %d / %d", doneStepChecks, totalStepChecks)
-					if allDone {
-						lbl = fmt.Sprintf("本步核对已就绪 (%d/%d)", doneStepChecks, totalStepChecks)
-					}
-					ui.Text(lbl).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(targetFg), s.SingleLine(true), s.FontFeatures("tnum")).ContentTransition(theme.NumericRoll(false))
+					ui.Textf("%d/%d", doneStepChecks, totalStepChecks).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Medium), s.TextColor(targetFg), s.SingleLine(true), s.FontFeatures("tnum")).ContentTransition(theme.NumericRoll(false))
 				})
 			}
 			if editable && v.OnInsertStepBlock != nil {
-				addBtn := components.Button("+ 添加组件", components.ButtonSecondary)
+				addBtn := components.Button("+ 添加组件", components.ButtonGhost)
 				kit.PopoverMenuButton(addBtn, func(m *ui.Menu) {
 					buildInsertMenu(m, len(blocks))
 				})
@@ -1341,32 +1332,25 @@ func renderLiveStepComposer(v *View, step *Module) {
 			if len(blocks) == 0 && len(stringList(step.Data, "block_refs")) == 0 {
 				if editable && v.OnInsertStepBlock != nil {
 					slotBtn := ui.ButtonBase().Key("empty-step-slot:"+step.ID).Style(
-						s.Width(s.Fill),
-						s.Padding(float32(tok.Spacing24), float32(tok.Spacing16)),
+						s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
 						s.Radius(float32(tok.ControlRadius)),
-						s.Background(tok.Elevated.Alpha(0.45)),
-						s.BorderWidth(1),
-						s.BorderColor(tok.Border),
-						s.BorderStyle(s.Dashed),
-						s.Hover(s.Background(tok.InfoBg), s.BorderColor(tok.InfoText)),
+						s.Background(s.Transparent),
+						s.Hover(s.Background(tok.GhostHover)),
+						s.AlignSelf(s.Start),
 						ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
-					).Label("点击此处添加组件")
+					).Label("+ 添加内容")
 					theme.ApplyTactilePress(slotBtn)
 					slotBtn.Children(func() {
-						ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
-							ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-								ui.Icon(lucide.Plus()).Style(s.Width(float32(tok.Spacing16)), s.Height(float32(tok.Spacing16)), s.TextColor(tok.Accent))
-								ui.Text("点击此处添加组件").Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Medium), s.TextColor(tok.Text))
-							})
-							ui.Text("文本说明 · 检查清单 · 计时器 · 参数表 · 孔板 · 数据表 · 计算器").
-								Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+						ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Icon(lucide.Plus()).Style(s.Width(float32(tok.IconSm)), s.Height(float32(tok.IconSm)), s.TextColor(tok.TextMuted))
+							ui.Text("添加内容").Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.TextMuted))
 						})
 					})
 					kit.PopoverMenuButton(slotBtn, func(m *ui.Menu) {
 						buildInsertMenu(m, 0)
 					})
 				} else {
-					ui.Text("此步骤暂无组件内容").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+					ui.Text("暂无内容").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 				}
 				return
 			}

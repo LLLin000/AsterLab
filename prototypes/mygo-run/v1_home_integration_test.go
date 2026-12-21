@@ -374,8 +374,8 @@ func TestV1HomeIntegrationWorkbenchRoutingDraftsAndWriteback(t *testing.T) {
 		sh.RenderSplitView()
 	}, 1360, 880)
 	tt.Frame()
-	if !tt.HasText("参考示例") || !tt.HasText("资料与工具") {
-		t.Fatalf("expected TabWorkbench to render tools.View with 参考示例, texts=%v", tt.Texts())
+	if !tt.HasText("参考示例") || !tt.HasText("孔板速排") {
+		t.Fatalf("expected TabWorkbench to render tools.View with 参考示例 & 孔板速排, texts=%v", tt.Texts())
 	}
 
 	// 2. Opening Workbench from an open experiment tab automatically sets WritebackTarget.

@@ -961,13 +961,13 @@ func renderPantryBoxInteriorView(w *Workspace, tok theme.Tokens, box PantryBox) 
 		})
 		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 			ui.Text(ZoneDisplayPrefix(box.ZoneKey)+" /").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
-			ui.Text(box.Name).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
-			components.Badge(fmt.Sprintf("%s · %d×%d", spec.ShortTitle, box.Rows, box.Cols), components.BadgeNeutral)
-			occTone := components.BadgeAccent
+			ui.Text(box.Name).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
+			occColor := tok.TextMuted
 			if alertCnt > 0 {
-				occTone = components.BadgeWarning
+				occColor = tok.WarningText
 			}
-			components.Badge(fmt.Sprintf("已放 %d 管 / %d/%d 孔", uniqueCnt, occupied, totalSlots), occTone)
+			_ = uniqueCnt
+			ui.Textf("%d×%d · 已放 %d/%d 孔", box.Rows, box.Cols, occupied, totalSlots).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(occColor), style.SingleLine(true), style.NoShrink(true))
 		})
 		components.Button("编辑盒子", components.ButtonGhost).OnClick(func() {
 			w.OpenEditBoxDialog(box)
@@ -1004,8 +1004,8 @@ func renderPantryBoxInteriorView(w *Workspace, tok theme.Tokens, box PantryBox) 
 		})
 	}
 
-	// 3. Inline Search + Move Banner
-	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Padding(t.Space(2), t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+	// 3. Inline Search + Move Banner (flat hairline-separated strip)
+	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Padding(float32(tok.Spacing4), 0), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 		ui.Box().Style(style.Width(float32(tok.Spacing48) * 5.6)).Children(func() {
 			searchSig := w.pool().String("pantry-search", &w.pantrySearch)
 			components.TextBox(searchSig, components.TextBoxOptions{Placeholder: "搜盒内试剂、货号、批号或孔位…"}).OnChange(func() {
@@ -1035,6 +1035,7 @@ func renderPantryBoxInteriorView(w *Workspace, tok theme.Tokens, box PantryBox) 
 		}
 	})
 
+	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 	// 4. Two-Column Spatial Grid (Left) + Inspector & Sorted Manifest (Right) — stacked vertically on narrow screens (<820px)
 	if isMobileToolsLayout() || (c.Size().Peek().Width > 0 && c.Size().Peek().Width < 820) {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(3))).Children(func() {
@@ -1231,7 +1232,6 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 						ui.Text(item.Name).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 					} else {
 						components.Badge("空孔位", components.BadgeNeutral)
-						ui.Text("点击任意孔位查看或放入试剂").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 					}
 				})
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(t.Space(2))).Children(func() {
@@ -1563,8 +1563,8 @@ func renderBoxInspectorPanel(
 	selSlot := w.selectedBoxSlot
 	item, occupied := slotMap[selSlot]
 
-	// Card A: Selected Coordinate Inspector
-	ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(t.Space(2))).Children(func() {
+	// Card A: Selected Coordinate Inspector (flat on paper layer)
+	ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), 0), style.Gap(t.Space(2))).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 			components.Badge("孔位 "+selSlot, components.BadgeAccent)
 			if occupied {
@@ -1582,7 +1582,7 @@ func renderBoxInspectorPanel(
 			meta := w.MetaForPantryItem(item)
 			allSlots := ItemBoxSlots(meta)
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(t.Space(2))).Children(func() {
-				ui.Box().Style(style.Padding(t.Space(1)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border)).Children(func() {
+				ui.Box().Style(style.Padding(t.Space(1)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.RecessedWell)).Children(func() {
 					labsticker.RenderSticker(meta.VesselID, w.loadCustomStickerImage(meta.CustomStickerRel), labsticker.StickerOptions{
 						TargetHeightDIP: 52,
 						BorderDIP:       3.5,
@@ -1670,15 +1670,16 @@ func renderBoxInspectorPanel(
 				limit := min(5, len(loose))
 				for _, cand := range loose[:limit] {
 					cand := cand
-					ui.Row().Key("loose-"+cand.ID).Style(style.Width(style.Fill), style.Padding(t.Space(1), t.Space(2)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
+					ui.Row().Key("loose-"+cand.ID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), 0), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
 						ui.Text(cand.Name).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 						components.Button("放入", components.ButtonGhost).OnClick(func() {
 							if err := w.PlaceReagentInBoxSlot(cand.ID, box.ID, selSlot, false); err != nil {
 								w.Error = err.Error()
 							}
-													w.Invalidate()
+							w.Invalidate()
 						})
 					})
+					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 				}
 			}
 		}
@@ -1703,40 +1704,40 @@ func renderBoxInspectorPanel(
 		}
 	}
 
-	ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(t.Space(2))).Children(func() {
+	// Card B: Sorted Box Manifest (hairline-separated flat list)
+	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+	ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), 0), style.Gap(t.Space(2))).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-			ui.Text("盒内试剂清单").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
-			components.Badge(fmt.Sprintf("%d 项", len(entries)), components.BadgeNeutral)
+			ui.Text("盒内试剂清单").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+			ui.Textf("%d 项", len(entries)).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
 		})
 		if len(entries) == 0 {
-			ui.Text("盒内暂无已摆放的试剂，点击左侧任意空孔位放入。").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+			ui.Text("暂无已摆放试剂").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 			return
 		}
 		ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(float32(tok.Spacing48)*5.4)).Children(func() {
-			ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1))).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(0)).Dividers(style.Rule{Width: 1, Color: tok.HairlineDivider}).Children(func() {
 				for _, e := range entries {
 					e := e
 					meta := w.MetaForPantryItem(e.item)
 					slotsDisp := FormatSlotList(ItemBoxSlots(meta))
 					isCur := e.slot == selSlot || (occupied && item.ID == e.item.ID)
-					rowBg := tok.Elevated
-					rowBorder := tok.Border
+					rowBg := style.Transparent
 					if isCur {
-						rowBg = tok.AccentSoftBg
-						rowBorder = tok.Accent
+						rowBg = tok.SelectedRow
 					}
 					btn := ui.ButtonBase().Key("manifest-"+e.item.ID).Label("定位 "+e.item.Name).
-						Style(style.Width(style.Fill), style.Padding(t.Space(1), t.Space(2)), style.Radius(float32(tok.ControlRadius)), style.Background(rowBg), style.BorderWidth(1), style.BorderColor(rowBorder)).
+						Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(rowBg), style.Hover(style.Background(tok.GhostHover))).
 						OnClick(func() {
 							w.selectedBoxSlot = e.slot
 							w.Invalidate()
 						})
 					btn.Children(func() {
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-							components.Badge(slotsDisp, components.BadgeNeutral)
+							ui.Text(slotsDisp).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.NoShrink(true))
 							dotSz := float32(tok.Spacing8)
 							ui.Box().Style(style.Width(dotSz), style.Height(dotSz), style.Radius(dotSz*0.5), style.Background(theme.CategoricalColor(e.item.ID, t.Dark)), style.NoShrink(true))
-							ui.Text(e.item.Name).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+							ui.Text(e.item.Name).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 							ui.Text(pantryItemStatus(e.item)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 						})
 					})

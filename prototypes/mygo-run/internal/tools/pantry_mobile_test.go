@@ -81,9 +81,9 @@ func TestMobilePantryZoneChipsAndTouchCardList(t *testing.T) {
 	}, 390, 844)
 	tt.Frame()
 
-	// Horizontal temperature-zone chips should be present with counts.
-	if titleRect, ok := tt.Find("储藏室"); !ok || titleRect.W < 36 {
-		t.Fatalf("expected untruncated '储藏室' title, ok=%v rect=%+v", ok, titleRect)
+	// Domain switcher should be rendered cleanly without duplicate page title.
+	if titleRect, ok := tt.Find("试剂耗材"); !ok || titleRect.W < 36 {
+		t.Fatalf("expected untruncated '试剂耗材' tab, ok=%v rect=%+v", ok, titleRect)
 	}
 	for _, want := range []string{"全部 (4)", "-80°C (1)", "-20°C (1)", "4°C (1)", "常温避光 (1)", "临期 (1)"} {
 		if !tt.HasText(want) {

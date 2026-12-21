@@ -294,7 +294,7 @@ func detectAlignmentAxis(doc *asterdoc.Document, graph *asterdoc.SciGraph, out *
 	switch {
 	case len(graph.Groups) >= 2 && len(timepoints) < 2:
 		out.AlignAxis = AxisGroup
-		out.AlignLabel = "DESIGN · 按实验分组对齐"
+		out.AlignLabel = "按实验分组对齐"
 		factorCols, factorMap, indNMap, techMap := extractStructuredGroupMatrix(doc)
 		out.FactorCols = factorCols
 		for i, g := range graph.Groups {
@@ -335,7 +335,7 @@ func detectAlignmentAxis(doc *asterdoc.Document, graph *asterdoc.SciGraph, out *
 
 	case len(timepoints) >= 2:
 		out.AlignAxis = AxisTimepoint
-		out.AlignLabel = "TIMEPOINTS · 按时间点对齐"
+		out.AlignLabel = "按时间点对齐"
 		for i, tp := range timepoints {
 			out.AxisItems = append(out.AxisItems, AxisItem{
 				ID:    tp,
@@ -348,7 +348,7 @@ func detectAlignmentAxis(doc *asterdoc.Document, graph *asterdoc.SciGraph, out *
 
 	case len(samples) >= 2:
 		out.AlignAxis = AxisSample
-		out.AlignLabel = "SAMPLES · 按样本泳道对齐"
+		out.AlignLabel = "按样本泳道对齐"
 		for i, s := range samples {
 			out.AxisItems = append(out.AxisItems, s)
 			out.AxisIndex[s.ID] = i
@@ -358,7 +358,7 @@ func detectAlignmentAxis(doc *asterdoc.Document, graph *asterdoc.SciGraph, out *
 
 	case len(concs) >= 2:
 		out.AlignAxis = AxisConcentration
-		out.AlignLabel = "CONCENTRATIONS · 按浓度梯度对齐"
+		out.AlignLabel = "按浓度梯度对齐"
 		for i, c := range concs {
 			out.AxisItems = append(out.AxisItems, AxisItem{
 				ID:    c,
@@ -410,9 +410,6 @@ func buildDesignFootnote(graph *asterdoc.SciGraph) string {
 				parts = append(parts, fmt.Sprintf("%s 每组 %d 孔技术复孔", c.Title, techPerGroup))
 			}
 		}
-	}
-	if len(graph.Containers) > 1 || len(graph.Groups) > 0 {
-		parts = append(parts, "跨容器仅共享实验条件，不直接等同于同一物理样本")
 	}
 	return strings.Join(parts, " · ")
 }

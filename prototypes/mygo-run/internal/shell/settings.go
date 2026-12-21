@@ -307,7 +307,7 @@ func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, cate
 
 				if !searching && selIdx >= 0 && selIdx < len(categories) && categories[selIdx].ID == "asternous" {
 					ui.Box().Key("settings-body-asternous").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
-						nousui.RenderSettings(s.ensureNousStore(), true, s.saveNousSettings)
+						nousui.RenderSettings(s.ensureNousStore(), false, s.saveNousSettings)
 					})
 					return
 				}
@@ -1298,10 +1298,9 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 				Title: "仪器数据自动导入",
 				Items: []settingsItem{
 					{
-						ID:          "watch-ingest-enabled",
-						Title:       "启用仪器目录监听",
-						Description: "自动识别 CSV 与 Excel 导出文件并去重归档",
-						Keywords:    []string{"watch", "ingest", "instrument", "csv", "xlsx", "仪器", "监听", "自动导入"},
+						ID:       "watch-ingest-enabled",
+						Title:    "启用仪器目录监听",
+						Keywords: []string{"watch", "ingest", "instrument", "csv", "xlsx", "仪器", "监听", "自动导入"},
 						Build: func() {
 							settingsSwitch(s.signalPool(), "watch-ingest-enabled", &s.WatchIngestEnabled, "启用仪器目录监听", func() {
 								if s.OnSaveWatchIngest != nil {
@@ -1313,10 +1312,9 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 						},
 					},
 					{
-						ID:          "watch-ingest-dir",
-						Title:       "仪器导出监听目录",
-						Description: "酶标仪 / 流式细胞仪 / 读板机导出的本地目录路径",
-						Keywords:    []string{"watch", "folder", "dir", "path", "仪器目录", "导出目录"},
+						ID:       "watch-ingest-dir",
+						Title:    "仪器导出监听目录",
+						Keywords: []string{"watch", "folder", "dir", "path", "仪器目录", "导出目录"},
 						Stacked:     true,
 						Build: func() {
 							wdSig := s.signalPool().String("watch-ingest-dir", &s.WatchIngestDir)
@@ -1376,21 +1374,17 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 								ui.Text("空").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.NoShrink(true))
 								return
 							}
-							isMobile := s.IsMobileLayout()
-							rowPad := float32(tok.Spacing4)
-							rowBg := tok.Elevated
-							if isMobile {
-								rowPad = float32(tok.Spacing8)
-								rowBg = tok.Surface
-							}
-							ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Column().Style(style.Width(style.Fill)).Children(func() {
 								limit := len(s.TrashItems)
 								if limit > 8 {
 									limit = 8
 								}
 								for i := 0; i < limit; i++ {
 									it := s.TrashItems[i]
-									ui.Row().Key("trash-it-"+it.TrashName).Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(rowPad, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(rowBg), style.Gap(float32(tok.Spacing8))).Children(func() {
+									if i > 0 {
+										ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+									}
+									ui.Row().Key("trash-it-"+it.TrashName).Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(float32(tok.Spacing8), 0), style.Gap(float32(tok.Spacing8))).Children(func() {
 										ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 											ui.Text(it.OrigRel).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
 											ui.Text(it.DeletedAt.Format("2006-01-02 15:04")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
@@ -1406,11 +1400,10 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 						},
 					},
 					{
-						ID:          "snapshot-recovery-list",
-						Title:       "历史版本快照",
-						Description: "自动保留最近 20 个本地快照",
-						Keywords:    []string{"snapshot", "recovery", "history", "文件恢复", "快照", "历史版本", "恢复"},
-						Stacked:     (s.RenderRecoverySnapshots != nil && s.CurrentDocRelPath != "") || len(s.CurrentSnapshots) > 0,
+						ID:       "snapshot-recovery-list",
+						Title:    "历史版本快照",
+						Keywords: []string{"snapshot", "recovery", "history", "文件恢复", "快照", "历史版本", "恢复"},
+						Stacked:  (s.RenderRecoverySnapshots != nil && s.CurrentDocRelPath != "") || len(s.CurrentSnapshots) > 0,
 						Build: func() {
 							if s.CurrentDocRelPath == "" {
 								ui.Text("需打开实验").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.NoShrink(true))
@@ -1424,21 +1417,17 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 								ui.Text("暂无快照").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.NoShrink(true))
 								return
 							}
-							isMobile := s.IsMobileLayout()
-							rowPad := float32(tok.Spacing4)
-							rowBg := tok.Elevated
-							if isMobile {
-								rowPad = float32(tok.Spacing8)
-								rowBg = tok.Surface
-							}
-							ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Column().Style(style.Width(style.Fill)).Children(func() {
 								limit := len(s.CurrentSnapshots)
 								if limit > 8 {
 									limit = 8
 								}
 								for i := 0; i < limit; i++ {
 									sn := s.CurrentSnapshots[i]
-									ui.Row().Key("snap-"+sn.ID).Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(rowPad, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(rowBg), style.Gap(float32(tok.Spacing8))).Children(func() {
+									if i > 0 {
+										ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+									}
+									ui.Row().Key("snap-"+sn.ID).Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(float32(tok.Spacing8), 0), style.Gap(float32(tok.Spacing8))).Children(func() {
 										ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 											ui.Text(sn.CreatedAt.Format("2006-01-02 15:04:05")).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
 											ui.Text(fmt.Sprintf("%d B · %s", sn.Size, sn.RelPath)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"), style.FontFeatures("tnum"))
@@ -1454,10 +1443,9 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 						},
 					},
 					{
-						ID:          "vault-backup-zip",
-						Title:       "整库备份与恢复",
-						Description: "含实验、附件与库存台账",
-						Keywords:    []string{"backup", "restore", "zip", "备份", "恢复", "整库", "导出"},
+						ID:       "vault-backup-zip",
+						Title:    "整库备份与恢复",
+						Keywords: []string{"backup", "restore", "zip", "备份", "恢复", "整库", "导出"},
 						Stacked:     true,
 						Build: func() {
 							ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -1557,7 +1545,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 								s.Invalidate()
 							})
 						})
-						ui.Column().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(0), style.Overflow(style.Clip)).Children(func() {
+						ui.Column().Style(style.Width(style.Fill)).Children(func() {
 							isMobile := s.IsMobileLayout()
 							for idx, spec := range specs {
 								idx := idx
@@ -1566,7 +1554,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 								if idx > 0 {
 									ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 								}
-								ui.Row().Key("mb-tb-cfg-"+spec.ID).Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Background(tok.Surface), style.Gap(float32(tok.Spacing8))).Children(func() {
+								ui.Row().Key("mb-tb-cfg-"+spec.ID).Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(float32(tok.Spacing8), 0), style.Gap(float32(tok.Spacing8))).Children(func() {
 									kit.IconBox(tok, spec.Icon, tok.Text)
 									if isMobile {
 										ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
@@ -1575,7 +1563,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 										})
 									} else {
 										ui.Text(spec.Label).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
-										components.Badge(spec.Group, components.BadgeNeutral)
+										ui.Text(spec.Group).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.NoShrink(true))
 									}
 									components.IconButton(lucide.ChevronUp(), "上移 "+spec.Label, components.ButtonGhost).
 										Key("mb-tb-up-" + spec.ID).
@@ -1883,11 +1871,20 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 		},
 	}
 
-	hotkeyGroups := []settingsGroup{
-		{
-			ID:    "hotkeys-search",
-			Title: "键位绑定",
-			Actions: func() {
+	hotkeyGroupOrder := []string{"导航", "工作区", "编辑器", "文件树", "系统"}
+	groupedSpecs := map[string][]hotkeySpec{}
+	for _, spec := range defaultHotkeySpecs {
+		groupedSpecs[spec.Group] = append(groupedSpecs[spec.Group], spec)
+	}
+	var hotkeyGroups []settingsGroup
+	for gi, gName := range hotkeyGroupOrder {
+		specs := groupedSpecs[gName]
+		if len(specs) == 0 {
+			continue
+		}
+		var actions func()
+		if gi == 0 {
+			actions = func() {
 				components.Button("恢复默认", components.ButtonGhost).OnClick(func() {
 					for _, spec := range defaultHotkeySpecs {
 						s.Hotkeys[spec.ID] = spec.Default
@@ -1896,62 +1893,64 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 					s.notifySettingsChanged()
 					s.Invalidate()
 				})
-			},
-			Items: func() []settingsItem {
-				var items []settingsItem
-				for _, spec := range defaultHotkeySpecs {
-					spec := spec
-					items = append(items, settingsItem{
-						ID:          "hk-" + spec.ID,
-						Title:       spec.Action,
-						Description: spec.Group,
-						Keywords:    []string{"hotkey", "shortcut", spec.Action, spec.Group, spec.Default},
-						Build: func() {
-							c := ui.Current()
-							cur := s.HotkeyDisplay(spec.ID)
-							curKS := parsePrimaryKeyShortcut(cur)
-							if s.hotkeySigs == nil {
-								s.hotkeySigs = map[string]*ui.Signal[ui.KeyShortcut]{}
-							}
-							ksSig, ok := s.hotkeySigs[spec.ID]
-							if !ok {
-								ksSig = ui.NewSignal(curKS)
-								s.hotkeySigs[spec.ID] = ksSig
-							} else if ksSig.Peek() != curKS {
-								ksSig.Set(curKS)
-							}
-							onRecordChange := func() {
-								next := ksSig.Peek()
-								if next.IsZero() {
-									s.Hotkeys[spec.ID] = spec.Default
-									ksSig.Set(parsePrimaryKeyShortcut(spec.Default))
-								} else if acc := strings.TrimSpace(next.Accelerator()); acc != "" {
-									s.Hotkeys[spec.ID] = acc
-								}
-								s.notifySettingsChanged()
-								s.Invalidate()
-							}
-							if s.IsMobileLayout() {
-								ui.Box().Style(style.Width(style.Fill)).Children(func() {
-									rec := components.ShortcutRecorder(ksSig).Label(spec.Action).Placeholder(spec.Default)
-									rec.Style(style.Width(style.Fill))
-									rec.OnChange(onRecordChange)
-								})
-								return
-							}
-							ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-								ui.Box().Style(style.Width(c.Theme().Space(36))).Children(func() {
-									rec := components.ShortcutRecorder(ksSig).Label(spec.Action).Placeholder(spec.Default)
-									rec.Style(style.Width(style.Fill))
-									rec.OnChange(onRecordChange)
-								})
-							})
-						},
+			}
+		}
+		items := make([]settingsItem, 0, len(specs))
+		for _, spec := range specs {
+			spec := spec
+			items = append(items, settingsItem{
+				ID:       "hk-" + spec.ID,
+				Title:    spec.Action,
+				Keywords: []string{"hotkey", "shortcut", spec.Action, spec.Group, spec.Default},
+				Build: func() {
+					c := ui.Current()
+					cur := s.HotkeyDisplay(spec.ID)
+					curKS := parsePrimaryKeyShortcut(cur)
+					if s.hotkeySigs == nil {
+						s.hotkeySigs = map[string]*ui.Signal[ui.KeyShortcut]{}
+					}
+					ksSig, ok := s.hotkeySigs[spec.ID]
+					if !ok {
+						ksSig = ui.NewSignal(curKS)
+						s.hotkeySigs[spec.ID] = ksSig
+					} else if ksSig.Peek() != curKS {
+						ksSig.Set(curKS)
+					}
+					onRecordChange := func() {
+						next := ksSig.Peek()
+						if next.IsZero() {
+							s.Hotkeys[spec.ID] = spec.Default
+							ksSig.Set(parsePrimaryKeyShortcut(spec.Default))
+						} else if acc := strings.TrimSpace(next.Accelerator()); acc != "" {
+							s.Hotkeys[spec.ID] = acc
+						}
+						s.notifySettingsChanged()
+						s.Invalidate()
+					}
+					if s.IsMobileLayout() {
+						ui.Box().Style(style.Width(style.Fill)).Children(func() {
+							rec := components.ShortcutRecorder(ksSig).Label(spec.Action).Placeholder(spec.Default)
+							rec.Style(style.Width(style.Fill))
+							rec.OnChange(onRecordChange)
+						})
+						return
+					}
+					ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+						ui.Box().Style(style.Width(c.Theme().Space(36))).Children(func() {
+							rec := components.ShortcutRecorder(ksSig).Label(spec.Action).Placeholder(spec.Default)
+							rec.Style(style.Width(style.Fill))
+							rec.OnChange(onRecordChange)
+						})
 					})
-				}
-				return items
-			}(),
-		},
+				},
+			})
+		}
+		hotkeyGroups = append(hotkeyGroups, settingsGroup{
+			ID:      "hotkeys-" + gName,
+			Title:   gName,
+			Actions: actions,
+			Items:   items,
+		})
 	}
 	hotkeysCat := settingsCategory{
 		ID:      "hotkeys",
@@ -1976,14 +1975,14 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 						if commitStr != "" && commitStr != "dev" {
 							verLabel += " (" + commitStr + ")"
 						}
-						components.Badge(verLabel)
+						ui.Text(verLabel).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
 						switch s.UpdateStatus {
 						case "checking":
 							ui.Text("正在检查更新…").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted))
 						case "up_to_date":
 							ui.Text("已是最新版本").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Success))
 						case "available":
-							components.Badge("发现新版本 " + s.UpdateLatestVersion)
+							ui.Text("发现新版本 "+s.UpdateLatestVersion).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
 						case "downloading":
 							ui.Text("正在下载更新…").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Accent))
 						case "restarting":
@@ -2082,10 +2081,9 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 						},
 					},
 					{
-						ID:          "diag-actions",
-						Title:       "诊断日志与问题反馈",
-						Description: "仅含脱敏日志，不含实验内容",
-						Keywords:    []string{"feedback", "bug", "log", "crash", "diagnostic", "反馈", "日志", "诊断"},
+						ID:       "diag-actions",
+						Title:    "诊断日志与问题反馈",
+						Keywords: []string{"feedback", "bug", "log", "crash", "diagnostic", "反馈", "日志", "诊断"},
 						Build: func() {
 							ui.Row().Style(style.Wrap(true), style.Gap(float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
 								components.Button("导出诊断包 (.zip)", components.ButtonSecondary).OnClick(func() {
@@ -2115,7 +2113,8 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 									expCnt++
 								}
 							}
-							components.Badge(fmt.Sprintf("%d 实验 · %d 模板 · %d 附件", expCnt, tplCnt, assetCnt))
+							ui.Text(fmt.Sprintf("%d 实验 · %d 模板 · %d 附件", expCnt, tplCnt, assetCnt)).
+								Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 						},
 					},
 				},
@@ -2143,9 +2142,8 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 						Keywords:    []string{"asternous", "ai", "assistant", "model", "模型", "助手"},
 						Stacked:     true,
 						Content: func() {
-							// Embedded dialog pane uses compact 2-level navigation without a nested fixed-height scroll container.
 							ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
-								nousui.RenderSettings(s.ensureNousStore(), true, s.saveNousSettings)
+								nousui.RenderSettings(s.ensureNousStore(), isMobile, s.saveNousSettings)
 							})
 						},
 					},
@@ -2225,10 +2223,9 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 			},
 		},
 		{
-			ID:          "sync-enabled",
-			Title:       "启用多端同步",
-			Description: "仅同步变更文件，省流量且防限流",
-			Keywords:    []string{"sync", "webdav", "同步", "启用", "多端"},
+			ID:       "sync-enabled",
+			Title:    "启用多端同步",
+			Keywords: []string{"sync", "webdav", "同步", "启用", "多端"},
 			Build: func() {
 				settingsSwitch(s.signalPool(), "sync-enabled", &s.SyncSettings.Enabled, "启用多端同步", func() {
 					s.saveSyncSettings()
@@ -2291,10 +2288,9 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 	if provider == SyncProviderWebDAV {
 		syncBackendItems = append(syncBackendItems,
 			settingsItem{
-				ID:          "sync-endpoint",
-				Title:       "服务器地址 (WebDAV)",
-				Description: "支持坚果云、NAS、Nextcloud 与 Alist（坚果云自动限流）",
-				Keywords:    []string{"webdav", "url", "endpoint", "nutstore", "坚果云", "群晖", "nextcloud"},
+				ID:       "sync-endpoint",
+				Title:    "服务器地址 (WebDAV)",
+				Keywords: []string{"webdav", "url", "endpoint", "nutstore", "坚果云", "群晖", "nextcloud"},
 				Stacked:     true,
 				Build: func() {
 					epSig := s.signalPool().String("sync-endpoint", &s.SyncSettings.Endpoint)
@@ -2543,9 +2539,6 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 							s.OnTriggerSyncNow()
 						}
 					})
-					components.Button("保存设置", components.ButtonSecondary).OnClick(func() {
-						s.saveSyncSettings()
-					})
 				})
 			},
 		},
@@ -2561,14 +2554,6 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 			ID:    "sync-image-policy",
 			Title: "科学图像双轨同步策略",
 			Items: []settingsItem{
-				{
-					ID:       "sync-image-policy-banner",
-					Title:    "科学原图零损原则",
-					Keywords: []string{"image", "original", "preview", "科学原图", "预览图", "双轨"},
-					Content: func() {
-						kit.InlineBanner(tok, lucide.Images(), kit.BannerInfo, "上传端始终保留 100% 科学原图，手机端按阈值拉取预览图", "", nil)
-					},
-				},
 				{
 					ID:       "sync-image-policy-mode",
 					Title:    "手机端图像拉取策略",
@@ -2628,10 +2613,9 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 					},
 				},
 				{
-					ID:          "sync-originals-cache",
-					Title:       "本地原图缓存空间",
-					Description: "仅清理本机缓存，不影响远端原图",
-					Keywords:    []string{"cache", "clear", "释放", "缓存", "原图"},
+					ID:       "sync-originals-cache",
+					Title:    "本地原图缓存空间",
+					Keywords: []string{"cache", "clear", "释放", "缓存", "原图"},
 					Stacked:     true,
 					Build: func() {
 						label := fmt.Sprintf("本地原图缓存 %.1f MB · 一键释放", s.SyncState.LocalOriginalsCacheMB)
@@ -2657,9 +2641,12 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 				Keywords: []string{"conflict", "冲突", cf.RelPath, cf.ConflictPath},
 				Stacked:  true,
 				Build: func() {
-					ui.Column().Key(fmt.Sprintf("sync-conflict-row-%d", idx)).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.WarningBg), style.BorderWidth(1), style.BorderColor(tok.Warning), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Column().Key(fmt.Sprintf("sync-conflict-row-%d", idx)).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 						ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-							ui.Text("冲突副本: "+cf.ConflictPath).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.WarningText), style.SingleLine(true), style.Ellipsis("…"))
+							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+								ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(tok.Warning), style.NoShrink(true))
+								ui.Text("冲突副本: "+cf.ConflictPath).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.WarningText), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+							})
 							if strings.TrimSpace(cf.DetectedAt) != "" {
 								ui.Text("检测时间: "+cf.DetectedAt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 							}

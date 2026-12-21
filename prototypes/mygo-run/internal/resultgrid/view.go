@@ -161,11 +161,21 @@ func renderGridView(g *Grid, pool *kit.SignalPool, opts Options) {
 		style.Gap(float32(tok.Spacing8)),
 	).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			ui.Text(func() string { return fmt.Sprintf("%s · %s", g.Schema.ID, stateSig.Get()) }).Style(
+			hdrTitle := "读数表"
+			if len(g.Schema.Fields) > 0 && strings.TrimSpace(g.Schema.Fields[0].Label) != "" {
+				hdrTitle = g.Schema.Fields[0].Label
+			}
+			ui.Text(hdrTitle).Style(
 				style.FontSize(float32(tok.TextData)),
-				style.FontWeight(style.Bold),
+				style.FontWeight(style.Semibold),
 				style.TextColor(tok.Text),
 			)
+			ui.Show(func() bool { return stateSig.Get() == string(StateDraft) }, func() {
+				ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(tok.Warning), style.NoShrink(true))
+			})
+			ui.Show(func() bool { return stateSig.Get() == string(StateError) }, func() {
+				ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(tok.Danger), style.NoShrink(true))
+			})
 			ui.Show(func() bool { return assaySig.Get() != "" }, func() {
 				ui.Text(assaySig).Style(
 					style.FontSize(float32(tok.TextMeta)),
@@ -194,10 +204,10 @@ func renderGridView(g *Grid, pool *kit.SignalPool, opts Options) {
 				return
 			}
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				message := fmt.Sprintf("Paste preview: %d × %d, %d overwrite(s)", g.Preview.Rows, g.Preview.Columns, g.Preview.Overwrites)
+				message := fmt.Sprintf("粘贴预览：%d × %d（覆盖 %d 格）", g.Preview.Rows, g.Preview.Columns, g.Preview.Overwrites)
 				ui.Text(message).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
 				if g.ConfirmOverwrite {
-					ui.Button("Confirm overwrite").OnClick(func() {
+					ui.Button("确认覆盖").OnClick(func() {
 						if err := g.ConfirmPasteOverwrite(); err != nil {
 							setErr(err.Error())
 							return
@@ -206,7 +216,7 @@ func renderGridView(g *Grid, pool *kit.SignalPool, opts Options) {
 						g.invalidate()
 					})
 				} else {
-					ui.Button("Apply paste").OnClick(func() {
+					ui.Button("应用粘贴").OnClick(func() {
 						if err := g.CommitPaste(); err != nil {
 							setErr(err.Error())
 							return
@@ -255,7 +265,7 @@ func renderGridView(g *Grid, pool *kit.SignalPool, opts Options) {
 				}
 				v, err := strconv.ParseFloat(raw, 64)
 				if err != nil {
-					setErr("Invalid numeric value")
+					setErr("请输入有效数值")
 					return
 				}
 				curCell.Value = &v

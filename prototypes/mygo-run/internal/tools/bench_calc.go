@@ -286,11 +286,8 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 	}
 
 	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-			ui.Text("实验台速算（4 合 1 配液中心）").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-			ui.Text("摩尔母液称量、跨单位 C₁V₁=C₂V₂ 稀释、细胞铺板配平与 qPCR 预混液放大；计算结果可一键插入实验步骤。").
-				Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-		})
+		ui.Text("实验台速算").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.NoShrink(true))
+		ui.Spacer()
 		modeSig := ui.NewSignal(st.Mode)
 		ui.Watch(modeSig.Get, func(cur, _ int) {
 			if cur != st.Mode {
@@ -300,6 +297,7 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 		})
 		components.Tabs(modeSig, []string{"摩尔配母液", "单位稀释", "细胞铺板", "PCR 预混液"}, components.TabsSegmented)
 	})
+	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 
 	var insertBlock map[string]any
 	idSuffix := fmt.Sprintf("bench-%d", time.Now().Unix()%100000)

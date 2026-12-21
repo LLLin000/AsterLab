@@ -383,7 +383,7 @@ func TestHomeResponsiveThreeTiersAndResumePriority(t *testing.T) {
 	if s.HomeDate != "2026-11-29" {
 		t.Fatalf("expected HomeDate shifted to 2026-11-29, got %q", s.HomeDate)
 	}
-	if !ttWide.HasText("该日暂无安排的实验") {
+	if !ttWide.HasText("暂无安排") {
 		t.Fatalf("expected explicit empty-date state on 2026-11-29, texts=%q", ttWide.Texts())
 	}
 	if err := ttWide.Click("回到今天"); err != nil {
@@ -442,7 +442,7 @@ func TestHomeResponsiveThreeTiersAndResumePriority(t *testing.T) {
 	ttEmpty := render(emptyShell.RenderSplitView, 1280, 800)
 	ttEmpty.Frame()
 	ttEmpty.Frame()
-	if !ttEmpty.HasText("该日暂无安排的实验") {
+	if !ttEmpty.HasText("暂无安排") {
 		t.Fatalf("expected explicit empty state when total==0, texts=%q", ttEmpty.Texts())
 	}
 

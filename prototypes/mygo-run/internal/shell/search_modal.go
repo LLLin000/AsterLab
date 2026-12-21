@@ -470,19 +470,6 @@ func (s *Shell) renderGlobalSearchModal() {
 					}
 					syncCursor(shownRowsMemo.Get(), false)
 				})
-
-				ui.Divider()
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					kit.ShortcutKeycaps(tok, "↑↓")
-					ui.Text("移动").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
-					kit.ShortcutKeycaps(tok, "Enter")
-					ui.Text("打开").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
-					ui.Spacer()
-					kit.ShortcutKeycaps(tok, "Ctrl", "Shift", "F")
-					ui.Text("搜索").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
-					kit.ShortcutKeycaps(tok, "Esc")
-					ui.Text("关闭").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
-				})
 			})
 		})
 	})

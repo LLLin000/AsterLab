@@ -39,8 +39,8 @@ func TestCanPairVisualSegments(t *testing.T) {
 	if canPairVisualSegments(doc, byID["tm-full"], byID["tm-2"], 820) {
 		t.Fatal("expected # @layout: full timer NOT to pair")
 	}
-	if !canPairVisualSegments(doc, byID["cal-1"], byID["cal-2"], 820) {
-		t.Fatal("expected calc+calc to pair at 820px")
+	if canPairVisualSegments(doc, byID["cal-1"], byID["cal-2"], 820) {
+		t.Fatal("expected calc+calc NOT to pair under homogeneous timer/media-only pairing rule")
 	}
 	if canPairVisualSegments(doc, byID["cal-1"], byID["cal-sd"], 820) {
 		t.Fatal("expected serial_dilution calculator NOT to pair")

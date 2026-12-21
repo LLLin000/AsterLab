@@ -233,7 +233,7 @@ func TestQA4_VisualRegression_MultiThemeAndViewportMatrix(t *testing.T) {
 					a.tools.OpenPantryDetail(a.tools.Pantry.Items[0])
 				}
 			},
-			wantTexts: []string{"储藏室货架", "保存试剂档案", "说明书与产品网址"},
+			wantTexts: []string{"储藏室", "保存试剂档案", "说明书与产品网址"},
 		},
 		{
 			name: "09_settings_modal_1360x880_dark",

@@ -495,23 +495,13 @@ func canPairVisualSegments(doc *Document, a, b visualFlowSeg, availW float32) bo
 	if isPlateGroupPair || maxPlateFmt >= 96 {
 		return false
 	}
+	// Only allow clean, height-balanced homogeneous pairs (timer+timer, media+media).
+	// Heterogeneous forced 2-column pairings are disabled to prevent dead white space.
 	pairAllowed := false
 	switch {
 	case ma.class == "timer" && mb.class == "timer":
 		pairAllowed = true
-	case ma.class == "calculator" && mb.class == "calculator":
-		pairAllowed = true
 	case ma.class == "media" && mb.class == "media":
-		pairAllowed = true
-	case ma.class == "param_table" && mb.class == "param_table":
-		pairAllowed = true
-	case (ma.class == "param_table" && mb.class == "plate") || (ma.class == "plate" && mb.class == "param_table"):
-		pairAllowed = maxPlateFmt <= 24 && availW >= 780
-	case (ma.class == "param_table" && mb.class == "attachment") || (ma.class == "attachment" && mb.class == "param_table"):
-		pairAllowed = true
-	case (ma.class == "plate" && mb.class == "attachment") || (ma.class == "attachment" && mb.class == "plate"):
-		pairAllowed = maxPlateFmt <= 24 && availW >= 780
-	case ma.class == "attachment" && mb.class == "attachment":
 		pairAllowed = true
 	}
 	if !pairAllowed {

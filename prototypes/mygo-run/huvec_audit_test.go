@@ -444,20 +444,20 @@ func TestComplexHUVECFullWorkflowAudit(t *testing.T) {
 		t.Fatalf("[4c] calc-vegf module not found after mastermix switch")
 	}
 
-	// 4d. Check "点击编辑公式" opens editor AND clicking it again collapses it!
-	if err := tt.Click("点击编辑公式"); err != nil {
-		t.Fatalf("[4d] Cannot click 点击编辑公式: %v", err)
+	// 4d. Check "编辑公式" opens editor AND clicking it again collapses it!
+	if err := tt.Click("编辑公式"); err != nil {
+		t.Fatalf("[4d] Cannot click 编辑公式: %v", err)
 	}
 	tt.Frame()
 	if !tt.HasText("插入符号") {
-		t.Fatalf("[4d] Expected formula editor open after clicking 点击编辑公式")
+		t.Fatalf("[4d] Expected formula editor open after clicking 编辑公式")
 	}
-	if err := tt.Click("点击编辑公式"); err != nil {
-		t.Fatalf("[4d] Cannot click 点击编辑公式 to collapse: %v", err)
+	if err := tt.Click("编辑公式"); err != nil {
+		t.Fatalf("[4d] Cannot click 编辑公式 to collapse: %v", err)
 	}
 	tt.Frame()
 	if tt.HasText("插入符号") {
-		t.Fatalf("[4d] Expected formula editor COLLAPSED after clicking 点击编辑公式 again")
+		t.Fatalf("[4d] Expected formula editor COLLAPSED after clicking 编辑公式 again")
 	}
 	t.Logf("[4d. CALC EDIT TOGGLE] Open & Collapse verified cleanly!")
 

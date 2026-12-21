@@ -67,7 +67,7 @@ func TestManuscriptWorkbench(t *testing.T) {
 		if tab == nil || tab.Mode != shell.ModeManuscript {
 			t.Fatalf("expected ModeManuscript after clicking 手稿, got %+v", tab)
 		}
-		if !tt.HasText("DESIGN · 按实验分组对齐") {
+		if !tt.HasText("按实验分组对齐") {
 			t.Fatalf("expected manuscript.View design index header to render, texts=%q", tt.Texts())
 		}
 		if !tt.HasText("3% GelMA + VEGF") {
@@ -128,7 +128,7 @@ func TestManuscriptWorkbench(t *testing.T) {
 		sh.RenderSplitView()
 	}, func(tt *ui.Tester) {
 		tt.Frame()
-		if !tt.HasText("DESIGN · 按实验分组对齐") {
+		if !tt.HasText("按实验分组对齐") {
 			t.Fatalf("expected dark manuscript.View design index header to render")
 		}
 		if !tt.HasText("3% GelMA + VEGF") {
@@ -141,7 +141,7 @@ func TestManuscriptWorkbench(t *testing.T) {
 		sh.RenderSplitView()
 	}, func(tt *ui.Tester) {
 		tt.Frame()
-		if !tt.HasText("DESIGN · 按实验分组对齐") {
+		if !tt.HasText("按实验分组对齐") {
 			t.Fatalf("expected mobile manuscript.View design index header to render, texts=%q", tt.Texts())
 		}
 		if !tt.HasText("3% GelMA + VEGF") {

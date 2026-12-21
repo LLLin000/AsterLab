@@ -167,8 +167,8 @@ func TestSyncImageThresholdPolicyAndCacheClear(t *testing.T) {
 	if !scrollSettingsUntilFound(tt, "科学图像双轨同步策略", 1280, 800) {
 		t.Fatalf("expected 科学图像双轨同步策略 section; texts=%q", tt.Texts())
 	}
-	if !tt.HasText("上传端始终保留 100% 科学原图，手机端按阈值拉取预览图") {
-		t.Fatalf("missing explicit scientific image sync policy statement; texts=%q", tt.Texts())
+	if !tt.HasText("手机端图像拉取策略") || !tt.HasText("仅同步预览图") {
+		t.Fatalf("missing image sync policy selector; texts=%q", tt.Texts())
 	}
 
 	// Switch threshold to 10 MB.

@@ -117,12 +117,12 @@ func TestIPhonePantryTopClearanceAndAddReagent402x874(t *testing.T) {
 		}
 	}
 
-	if err := tt.Click("+ 新试剂"); err != nil {
-		t.Fatalf("click top + 新试剂 button failed (pull zone may be blocking): %v", err)
+	if err := tt.Click("新建试剂"); err != nil {
+		t.Fatalf("click 新建试剂 button failed (pull zone may be blocking): %v", err)
 	}
 	settleIPhoneFrames(tt, 320)
 	if !a.tools.PantryDialogOpen {
-		t.Fatalf("expected clicking + 新试剂 to open PantryDialogOpen on 402x874")
+		t.Fatalf("expected clicking 新建试剂 to open PantryDialogOpen on 402x874")
 	}
 }
 

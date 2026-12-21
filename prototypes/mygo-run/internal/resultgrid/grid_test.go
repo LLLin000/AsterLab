@@ -148,7 +148,7 @@ func TestGridInvalidEditAndOverwriteErrorSurfaced(t *testing.T) {
 	tt.Type("abc")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if g.Error != "Invalid numeric value" || !tt.HasText("Invalid numeric value") {
+	if g.Error != "请输入有效数值" || !tt.HasText("请输入有效数值") {
 		t.Fatalf("expected surfaced error banner, g.Error=%q texts=%v", g.Error, tt.Texts())
 	}
 	if !tt.HasText("A") {
@@ -163,7 +163,7 @@ func TestGridInvalidEditAndOverwriteErrorSurfaced(t *testing.T) {
 	tt.Type("2.5")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if g.Error != "" || tt.HasText("Invalid numeric value") {
+	if g.Error != "" || tt.HasText("请输入有效数值") {
 		t.Fatalf("expected error cleared after valid edit, g.Error=%q texts=%v", g.Error, tt.Texts())
 	}
 	got, _ := g.CellAt(0, 0)

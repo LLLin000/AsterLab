@@ -1299,32 +1299,6 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 		warnLbl = s.StatusWarnLabel
 		metaLbl = s.StatusMetaLabel
 	}
-	modeLbl := ""
-	if tab != nil {
-		switch tab.Kind {
-		case TabHome:
-			modeLbl = "主页"
-		case TabCalendar:
-			modeLbl = "实验日程"
-		case TabPantry:
-			modeLbl = "储藏室货架"
-		case TabWorkbench:
-			modeLbl = firstNonEmptyStr(tab.Title, "工作台")
-		default:
-			switch tab.Mode {
-			case ModeLab:
-				modeLbl = "实验模式（防误触）"
-			case ModeSource:
-				modeLbl = "源码模式"
-			case ModeReview:
-				modeLbl = "回顾对照"
-			case ModeManuscript:
-				modeLbl = "手稿视图"
-			default:
-				modeLbl = "编辑模式"
-			}
-		}
-	}
 	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 	ui.Row().Key("desktop-status-bar").Style(
 		style.Width(style.Fill), style.MinHeight(26),
@@ -1365,38 +1339,36 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 			}
 			alertCnt := blockingCnt + warnCnt
 			sugCnt := len(s.CurrentDocSuggestions)
-			pill := ui.ButtonBase().Key("status-steward-pill").
-				Style(
-					style.Padding(0, float32(tok.Spacing8)),
-					style.Radius(float32(tok.ControlRadius)),
-					style.Hover(style.Background(tok.GhostHover)),
-					ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
-				).
-				Label("方案体检与关联建议")
-			theme.ApplyTactilePress(pill)
-			pill.Children(func() {
-				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-					switch {
-					case alertCnt > 0:
-						dotCol := tok.Warning
-						if blockingCnt > 0 {
-							dotCol = tok.Danger
+			if alertCnt > 0 || sugCnt > 0 {
+				pill := ui.ButtonBase().Key("status-steward-pill").
+					Style(
+						style.Padding(0, float32(tok.Spacing8)),
+						style.Radius(float32(tok.ControlRadius)),
+						style.Hover(style.Background(tok.GhostHover)),
+						ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+					).
+					Label("方案体检与关联建议")
+				theme.ApplyTactilePress(pill)
+				pill.Children(func() {
+					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+						if alertCnt > 0 {
+							dotCol := tok.Warning
+							if blockingCnt > 0 {
+								dotCol = tok.Danger
+							}
+							ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(dotCol))
+							ui.Textf("%d", alertCnt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(dotCol), style.FontFeatures("tnum"), style.SingleLine(true))
+						} else {
+							ui.Icon(lucide.Sparkles()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Accent))
+							ui.Textf("%d", sugCnt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
 						}
-						ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(dotCol))
-						ui.Textf("%d 项提醒", alertCnt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(dotCol), style.FontFeatures("tnum"), style.SingleLine(true))
-					case sugCnt > 0:
-						ui.Icon(lucide.Sparkles()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Accent))
-						ui.Textf("%d 处可结构化", sugCnt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
-					default:
-						ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Success))
-						ui.Text("方案就绪").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
-					}
+					})
 				})
-			})
-			components.Tooltip(pill, "查看方案体检、关联试剂与可结构化步骤")
-			pill.OnClick(func() {
-				s.SetRightDrawer(true, 2)
-			})
+				components.Tooltip(pill, "查看方案体检、关联试剂与可结构化步骤")
+				pill.OnClick(func() {
+					s.SetRightDrawer(true, 2)
+				})
+			}
 		}
 		ui.Spacer()
 		if s.UpdateStatus == "available" && s.UpdateLatestVersion != "" {
@@ -1404,9 +1376,10 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 			updBtn.Children(func() {
 				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 					ui.Icon(lucide.CircleArrowUp()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Accent))
-					ui.Text("新版本 "+s.UpdateLatestVersion).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.SingleLine(true))
+					ui.Text(s.UpdateLatestVersion).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
 				})
 			})
+			components.Tooltip(updBtn, "发现新版本 "+s.UpdateLatestVersion)
 			updBtn.OnClick(func() {
 				s.SettingsView.Category = "about"
 				s.VaultSettingsOpen = true
@@ -1419,67 +1392,37 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 			btn.Children(func() {
 				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 					ui.Icon(lucide.Timer()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Accent))
-					ui.Textf("%d 个计时中", timerTotal).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
+					ui.Textf("%d", timerTotal).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
 				})
 			})
+			components.Tooltip(btn, fmt.Sprintf("%d 个计时中", timerTotal))
 			btn.OnClick(func() {
 				s.SetRightDrawer(true, 1)
 			})
 		}
-		c := ui.Current()
-		ui.Show(func() bool {
-			if c == nil {
-				return modeLbl != ""
-			}
-			w := c.Size().Get().Width
-			return modeLbl != "" && (w == 0 || w >= 860)
-		}, func() {
-			ui.Text(modeLbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.NoShrink(true))
+		guideBtn := ui.ButtonBase().Key("status-guide-btn").Style(style.Padding(0, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Hover(style.Background(tok.GhostHover)), style.NoShrink(true)).Label("新手指南与界面导览")
+		guideBtn.Children(func() {
+			ui.Icon(lucide.BookOpen()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
 		})
-		ui.Show(func() bool {
-			if c == nil {
-				return true
+		components.Tooltip(guideBtn, "新手指南与界面导览")
+		s.shellMenuButton(guideBtn, func(m *shellMenu) {
+			m.Item("1 分钟界面区域导览").OnClick(func() {
+				s.StartTour()
+			})
+			if s.OnOpenUserGuide != nil {
+				m.Item("打开「新手入门指南」互动文档").OnClick(func() {
+					s.OnOpenUserGuide()
+				})
 			}
-			w := c.Size().Get().Width
-			return w == 0 || w >= 920
-		}, func() {
-			guideBtn := ui.ButtonBase().Key("status-guide-btn").Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.NoShrink(true)).Label("新手指南与界面导览")
-			guideBtn.Children(func() {
-				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Icon(lucide.BookOpen()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
-					ui.Text("指南").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
-				})
-			})
-			s.shellMenuButton(guideBtn, func(m *shellMenu) {
-				m.Item("1 分钟界面区域导览").OnClick(func() {
-					s.StartTour()
-				})
-				if s.OnOpenUserGuide != nil {
-					m.Item("打开「新手入门指南」互动文档").OnClick(func() {
-						s.OnOpenUserGuide()
-					})
-				}
-			})
-			fbBtn := ui.ButtonBase().Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.NoShrink(true)).Label("反馈与诊断")
-			fbBtn.Children(func() {
-				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Icon(lucide.LifeBuoy()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
-					ui.Text("反馈").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
-				})
-			})
-			fbBtn.OnClick(func() {
-				s.FeedbackOpen = true
-				s.Invalidate()
-			})
 		})
-		ui.Show(func() bool {
-			if c == nil {
-				return true
-			}
-			w := c.Size().Get().Width
-			return w == 0 || w >= 1060
-		}, func() {
-			ui.Text(s.HotkeyDisplay("cmd.palette")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.NoShrink(true))
+		fbBtn := ui.ButtonBase().Style(style.Padding(0, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Hover(style.Background(tok.GhostHover)), style.NoShrink(true)).Label("反馈与诊断")
+		fbBtn.Children(func() {
+			ui.Icon(lucide.LifeBuoy()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
+		})
+		components.Tooltip(fbBtn, "反馈与诊断")
+		fbBtn.OnClick(func() {
+			s.FeedbackOpen = true
+			s.Invalidate()
 		})
 	})
 }

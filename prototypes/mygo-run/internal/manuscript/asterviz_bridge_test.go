@@ -517,7 +517,7 @@ func TestManuscriptSharedVizUIBridge(t *testing.T) {
 			RenderSharedManuscriptStep(ctx, dilSt, allocSt, coreviz.DefaultStainingTimeline())
 		}, 960, 820)
 		tt.Frame()
-		if !tt.HasText("02 · Primary antibody staining") || !tt.HasText("14 slides") || !tt.HasText("14.5 h total") {
+		if !tt.HasText("02 · 一抗孵育") || !tt.HasText("14 slides") || !tt.HasText("14.5 h total") {
 			t.Fatalf("expected shared manuscript step readouts, got %v", tt.Texts())
 		}
 	})

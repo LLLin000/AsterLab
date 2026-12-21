@@ -35,7 +35,7 @@ func TestToolsFourSectionNavSOPLibraryAndBenchCalc(t *testing.T) {
 	}, 1280, 820)
 	tt.Frame()
 
-	for _, want := range []string{"储藏室货架", "参考示例", "孔板速排", "实验台速算"} {
+	for _, want := range []string{"储藏室", "参考示例", "孔板速排", "实验台速算"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing tool section %q in %v", want, tt.Texts())
 		}

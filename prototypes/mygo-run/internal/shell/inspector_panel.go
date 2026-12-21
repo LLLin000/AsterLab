@@ -56,10 +56,11 @@ type InspectorState struct {
 	Target      *InspectorTarget
 	Section     string // "params" | "layout" | "structure"
 	Callbacks   InspectorCallbacks
-	LastError   string
-	LastStatus  string
-	propSynced  map[string]string
-	openAddSlot string
+	LastError    string
+	LastStatus   string
+	ShowTechMeta bool
+	propSynced   map[string]string
+	openAddSlot  string
 }
 
 var inspectorStates weakShellMap[*InspectorState]
@@ -534,25 +535,15 @@ func (s *Shell) inspectorSelectionPrompt(target *InspectorTarget, def *ir.Compon
 func (s *Shell) renderDrawerInspector(tok theme.Tokens) {
 	st := s.InspectorState()
 	if st == nil || st.Target == nil {
-		empty := ui.Column().Key("rd-inspector-empty").Style(
+		ui.Box().Key("rd-inspector-empty").Style(
 			style.Width(style.Fill),
-			style.Padding(float32(tok.Spacing16)),
-			style.Radius(float32(tok.PanelRadius)),
-			style.Background(tok.Surface),
+			style.Padding(float32(tok.Spacing24), float32(tok.Spacing8)),
 			style.Align(style.Center),
-			style.Gap(float32(tok.Spacing8)),
-		)
-		empty.Children(func() {
-			kit.IconBox(tok, lucide.SlidersHorizontal(), tok.TextMuted)
+			style.Justify(style.Center),
+		).Children(func() {
 			ui.Text("未选中组件").Style(
-				style.FontSize(float32(tok.TextData)),
-				style.FontWeight(style.Semibold),
-				style.TextColor(tok.Text),
-			)
-			ui.Text("在文档中点击任意组件的「检视组件」即可调整参数、布局或结构。").Style(
 				style.FontSize(float32(tok.TextMeta)),
 				style.TextColor(tok.TextMuted),
-				style.TextAlign(style.Center),
 			)
 		})
 		return
@@ -588,30 +579,54 @@ func (s *Shell) renderDrawerInspector(tok theme.Tokens) {
 	)
 	inspSize := inspRoot.Size()
 	inspRoot.Children(func() {
-		// Header summary (calm 90/10 Porcelain/Obsidian hierarchy)
-		ui.Row().Key("rd-inspector-head").Style(
+		// Header summary (calm 90/10 hierarchy; raw IDs tucked under 技术属性 disclosure)
+		ui.Column().Key("rd-inspector-head").Style(
 			style.Width(style.Fill),
-			style.Align(style.Center),
-			style.Gap(float32(tok.Spacing8)),
+			style.Gap(float32(tok.Spacing4)),
 		).Children(func() {
-			kit.IconBox(tok, lucide.Layers(), tok.Text)
-			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				kit.IconBox(tok, lucide.Layers(), tok.Text)
 				ui.Text(title).Style(
 					style.FontSize(float32(tok.TextBody)),
 					style.FontWeight(style.Semibold),
 					style.TextColor(tok.Text),
 					style.SingleLine(true),
 					style.Ellipsis("…"),
+					style.Grow(1),
+					style.MinWidth(0),
 				).TooltipTruncated()
-				meta := fmt.Sprintf("%s · %s · v%d", target.DefID, string(tier), max(1, target.DefVersion))
-				ui.Text(meta).Style(
+				techToggle := ui.ButtonBase().Key("rd-inspector-tech-toggle").Style(
+					style.Padding(0, float32(tok.Spacing4)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Hover(style.Background(tok.GhostHover)),
+					style.NoShrink(true),
+				).Label("技术属性")
+				techToggle.Children(func() {
+					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Text("技术属性").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+						chev := lucide.ChevronRight()
+						if st.ShowTechMeta {
+							chev = lucide.ChevronDown()
+						}
+						ui.Icon(chev).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
+					})
+				})
+				techToggle.OnClick(func() {
+					st.ShowTechMeta = !st.ShowTechMeta
+					s.Invalidate()
+				})
+			})
+			if st.ShowTechMeta {
+				meta := fmt.Sprintf("%s · %s · v%d · %s", target.DefID, string(tier), max(1, target.DefVersion), string(origin))
+				ui.Text(meta).Key("rd-inspector-tech-meta").Style(
 					style.FontSize(float32(tok.TextMeta)),
 					style.TextColor(tok.TextMuted),
 					style.FontFeatures("tnum"),
+					style.Padding(0, 0, 0, float32(tok.Spacing32)),
 					style.SingleLine(true),
 					style.Ellipsis("…"),
 				).TooltipTruncated()
-			})
+			}
 		})
 
 		// Snapshot-by-default Version Upgrade Banner (only when stored custom def is strictly newer)
@@ -1002,7 +1017,7 @@ func (s *Shell) renderInspectorParamsSection(tok theme.Tokens, inspSize ui.Reade
 		}
 	}
 
-	craft.InspectorSection(tok.Tokens, "rd-insp-params", "参数属性", fmt.Sprintf("%s", target.DefID), func() {
+	craft.InspectorSection(tok.Tokens, "rd-insp-params", "参数属性", "", func() {
 		if def != nil && len(def.PropsSchema) > 0 {
 			rendered := 0
 			for _, ps := range def.PropsSchema {
@@ -1353,7 +1368,7 @@ func (s *Shell) renderInspectorStructureSection(tok theme.Tokens, inspSize ui.Re
 
 	hydrateTargetSlotChildren(target, def)
 
-	craft.InspectorSection(tok.Tokens, "rd-insp-structure-slots", "内部插槽结构", string(target.Origin), func() {
+	craft.InspectorSection(tok.Tokens, "rd-insp-structure-slots", "内部插槽结构", "", func() {
 		if len(target.SlotChildren) == 0 && (def == nil || len(def.Slots) == 0) {
 			craft.InspectorFieldRow(tok.Tokens, "insp-slot-empty", "暂无声明插槽", "可让 AI 协助添加或调整子组件", craft.MutabilityStructureEditable, nil)
 			return

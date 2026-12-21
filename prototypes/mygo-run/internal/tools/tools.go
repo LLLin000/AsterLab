@@ -1108,7 +1108,7 @@ func View(w *Workspace) {
 		label string
 		icon  *ui.SVG
 	}{
-		{ToolPantry, "储藏室货架", lucide.FlaskConical()},
+		{ToolPantry, "储藏室", lucide.FlaskConical()},
 		{ToolSOP, "参考示例", lucide.BookOpen()},
 		{ToolPlate, "孔板速排", lucide.Grid2x2()},
 		{ToolDilution, "实验台速算", lucide.Calculator()},
@@ -1200,92 +1200,27 @@ func View(w *Workspace) {
 		}, func(sk shellKey) {
 			t := c.Theme()
 			tok := theme.GetTokens(t)
-			if sk.compact {
-				// Fluid top horizontal segmented pill bar directly on the clean Ceramic Sheet.
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.Background(tok.Canvas), s.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Row().Style(
-						s.Width(s.Fill),
-						s.MinWidth(0),
-						s.Wrap(true),
-						s.Align(s.Center),
-						s.Padding(float32(tok.Spacing12), float32(tok.Spacing16), 0, float32(tok.Spacing16)),
-						s.Gap(float32(tok.Spacing8)),
-					).Children(func() {
-						ui.Text("资料与工具").Style(s.FontSize(float32(tok.TextPage)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.NoShrink(true), s.SingleLine(true))
-						ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-							renderToolsLensTabs(tok, "tools-nav-lens", activeToolIdx(), toolLabels, true, func(idx int) {
-								if idx >= 0 && idx < len(navItems) {
-									selectTool(navItems[idx].tool)
-								}
-							})
-						})
+			// Single-row sleek 40px horizontal top nav bar across both wide and narrow desktop.
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.Background(tok.Canvas)).Children(func() {
+				ui.Row().Style(
+					s.Width(s.Fill),
+					s.MinWidth(0),
+					s.MinHeight(float32(tok.Spacing32)+float32(tok.Spacing8)),
+					s.Wrap(sk.compact),
+					s.Align(s.Center),
+					s.Padding(float32(tok.Spacing4), float32(tok.Spacing16)),
+					s.Gap(float32(tok.Spacing8)),
+					s.Background(tok.Canvas),
+				).Children(func() {
+					renderToolsLensTabs(tok, "tools-nav-lens", activeToolIdx(), toolLabels, sk.compact, func(idx int) {
+						if idx >= 0 && idx < len(navItems) {
+							selectTool(navItems[idx].tool)
+						}
 					})
-					renderContent(tok, float32(tok.Spacing16))
 				})
-			} else {
-				// Compact 168px borderless sidebar + full-width Ceramic Sheet content (no nested card borders).
-				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.Background(tok.Canvas), s.Align(s.Stretch)).Children(func() {
-					ui.Column().Style(
-						s.Width(float32(tok.Spacing48)*3.5),
-						s.NoShrink(true),
-						s.Height(s.Fill),
-						s.Padding(float32(tok.Spacing12), float32(tok.Spacing8)),
-						s.Background(tok.Canvas),
-						s.Gap(float32(tok.Spacing8)),
-					).Children(func() {
-						ui.Text("资料与工具").Style(
-							s.Padding(0, float32(tok.Spacing8)),
-							s.FontSize(float32(tok.TextSection)),
-							s.FontWeight(s.Bold),
-							s.TextColor(tok.Text),
-							s.SingleLine(true),
-						)
-						ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing4))).Children(func() {
-							for _, item := range navItems {
-								it := item
-								active := w.Active == it.tool
-								btn := ui.ButtonBase().Key("tools-side-"+string(it.tool)).Label(it.label).
-									Style(
-										s.Position(s.Relative),
-										s.Width(s.Fill),
-										s.MinHeight(float32(tok.Spacing32)),
-										s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-										s.Radius(float32(tok.ControlRadius)),
-										s.Align(s.Center),
-										s.Justify(s.Start),
-										s.Gap(float32(tok.Spacing8)),
-										s.Cursor(s.CursorPointer),
-										s.Hover(s.Background(tok.GhostHover)),
-									).
-									OnClick(func() { selectTool(it.tool) })
-								btn.Children(func() {
-									if active {
-										ui.Box().Style(
-											s.Position(s.Absolute),
-											s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
-											s.Radius(float32(tok.ControlRadius)),
-											s.Background(tok.SelectedRow),
-											theme.LiquidLens("tools-nav-lens"),
-										)
-									}
-									iconColor := tok.TextMuted
-									textColor := tok.TextMuted
-									fw := s.Medium
-									if active {
-										iconColor = tok.Accent
-										textColor = tok.Text
-										fw = s.Semibold
-									}
-									kit.IconBox(tok, it.icon, iconColor)
-									ui.Text(it.label).Style(s.FontSize(float32(tok.TextData)), s.FontWeight(fw), s.TextColor(textColor), s.SingleLine(true), s.Ellipsis("…"))
-								})
-							}
-						})
-					})
-					ui.Box().Style(s.Width(1), s.Height(s.Fill), s.Background(tok.BorderSubtle), s.NoShrink(true))
-					renderContent(tok, float32(tok.Spacing16))
-				})
-			}
+				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.HairlineDivider), s.NoShrink(true))
+				renderContent(tok, float32(tok.Spacing16))
+			})
 			if w.Active == ToolPlate && w.plateView != nil {
 				w.plateView.RenderPlateOverlay()
 			}

@@ -367,8 +367,8 @@ func (s *Shell) renderCommandPalette() {
 					})
 				})
 
-				rowH := float32(tok.Spacing48)
-				listMaxH := float32(tok.Spacing48) * 9.0
+				rowH := float32(tok.Spacing32) + float32(tok.Spacing4)
+				listMaxH := rowH * 9.0
 				ui.Show(func() bool { return len(shownRowsMemo.Get()) > 0 }, func() {
 					palList = ui.List(shownRowsMemo, func(r paletteListRow) string { return r.key }, func(r paletteListRow, row ui.ListRow) {
 						if r.isHeader {
@@ -479,19 +479,6 @@ func (s *Shell) renderCommandPalette() {
 					if inp != nil {
 						inp.Controls(palList.Element)
 					}
-				})
-
-				ui.Divider()
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					kit.ShortcutKeycaps(tok, "↑↓")
-					ui.Text("移动").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
-					kit.ShortcutKeycaps(tok, "Enter")
-					ui.Text("打开").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
-					kit.ShortcutKeycaps(tok, "Ctrl", "Enter")
-					ui.Text("分屏").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
-					ui.Spacer()
-					kit.ShortcutKeycaps(tok, "Esc")
-					ui.Text("关闭").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 				})
 			})
 		})

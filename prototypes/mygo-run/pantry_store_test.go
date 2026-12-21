@@ -198,7 +198,7 @@ func TestObsidianVaultPantryAnd27InchVisualAudit(t *testing.T) {
 		if st.HasText("运行服务不可用") {
 			t.Fatalf("pantry rendered service-unavailable error in pure-go vault mode: %q", st.Texts())
 		}
-		if !st.HasText("SYBR Green Master Mix") || !st.HasText("储藏室货架") {
+		if !st.HasText("SYBR Green Master Mix") || !st.HasText("储藏室") {
 			t.Fatalf("expected seeded reagent in pantry shelf view, got: %q", st.Texts())
 		}
 	})
@@ -213,8 +213,8 @@ func TestObsidianVaultPantryAnd27InchVisualAudit(t *testing.T) {
 		st.Frame()
 		st.Advance(200 * time.Millisecond)
 		st.Frame()
-		if !st.HasText("CCK-8 试剂测试") || !st.HasText("点击此处添加组件") {
-			t.Fatalf("expected guided empty step dashed dropzone, got: %q", st.Texts())
+		if !st.HasText("CCK-8 试剂测试") || !st.HasText("添加内容") {
+			t.Fatalf("expected guided empty step trigger, got: %q", st.Texts())
 		}
 		if st.HasText("方案版本标识") || st.HasText("结构化列表（在步骤工作台或源码中编辑）") {
 			t.Fatalf("unexpected raw schema table in UnifiedLive edit view: %q", st.Texts())

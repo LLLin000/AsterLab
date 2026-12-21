@@ -52,7 +52,7 @@ func TestGlobalSearchModalAndCompanionDiagnosticsTab(t *testing.T) {
 	if !tt.HasText("CCK-8 筛选实验") {
 		t.Fatalf("expected global search modal hit, got: %q", tt.Texts())
 	}
-	if !tt.HasText("1 个计时中") {
+	if !tt.HasText("查看计时器") || !tt.HasText("1") {
 		t.Fatalf("expected desktop status bar vault timer badge, got: %q", tt.Texts())
 	}
 	if err := tt.Click("CCK-8 筛选实验"); err != nil {

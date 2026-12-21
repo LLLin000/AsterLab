@@ -419,8 +419,8 @@ func TestShellRolloutCraftPrimitives(t *testing.T) {
 	s.Invalidate()
 	tt.Frame()
 	advanceMobileFrames(tt, 140*time.Millisecond)
-	if !tt.HasText("搜索全部实验") || !tt.HasText("Shift") {
-		t.Fatalf("expected GlobalSearch idle EmptyStateCard with shortcut keycaps, got %v", tt.Texts())
+	if !tt.HasText("搜索全部实验") {
+		t.Fatalf("expected GlobalSearch idle EmptyStateCard, got %v", tt.Texts())
 	}
 	s.GlobalSearchQuery = "no-such-rollout-hit"
 	s.Invalidate()

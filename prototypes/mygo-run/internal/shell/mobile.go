@@ -2839,7 +2839,11 @@ func (s *Shell) renderMobileTabSwitcherOverlay(tok theme.Tokens, activePane *Pan
 											ui.Icon(ico).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
 											ui.Spacer()
 											if isActive {
-												components.Badge("当前", components.BadgeAccent)
+												ui.Box().Style(
+													style.Width(6), style.Height(6),
+													style.Radius(float32(tok.PillRadius)),
+													style.Background(tok.Accent),
+												)
 											}
 											if !t.Pinned && t.Kind != TabHome && len(activePane.Tabs) > 1 {
 												xBtn := components.IconButton(lucide.X(), "关闭标签页", components.ButtonGhost)
@@ -3000,16 +3004,12 @@ func (s *Shell) renderMobileReviewShell(tok theme.Tokens, activePane *PaneNode, 
 					style.Padding(t.Space(3), t.Space(3), reviewBottomPad, t.Space(3)),
 					style.Gap(t.Space(3)),
 				).Children(func() {
-					// Layer 1: Plan vs Actual snapshot status summary (no raw SHA or internal IDs).
+					// Layer 1: Plan vs Actual snapshot status summary (flat hairline section).
 					summaryCard := ui.Column().Key("mb-rev-layer-summary").Style(
 						style.Width(style.Fill),
-						style.Padding(t.Space(3), t.Space(4)),
-						style.Radius(float32(tok.PanelRadius)),
-						style.Background(tok.Surface),
-						style.BorderWidth(0),
+						style.Padding(t.Space(3), 0),
 						style.Gap(t.Space(2)),
 					)
-					kit.ApplyElevation(summaryCard, tok, kit.ElevationCard)
 					summaryCard.Children(func() {
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 							kit.IconBox(tok, lucide.ClipboardCheck(), tok.Accent)
@@ -3022,9 +3022,8 @@ func (s *Shell) renderMobileReviewShell(tok theme.Tokens, activePane *PaneNode, 
 								style.SingleLine(true),
 								style.Ellipsis("…"),
 							)
-							kit.Badge("计划 vs 实际", components.BadgeNeutral)
+							ui.Text("计划 vs 实际").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.NoShrink(true))
 						})
-						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 						ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(t.Space(4))).Children(func() {
 							ui.Column().Style(style.Gap(t.Space(1))).Children(func() {
 								ui.Text("步骤总数").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
@@ -3040,23 +3039,19 @@ func (s *Shell) renderMobileReviewShell(tok theme.Tokens, activePane *PaneNode, 
 							})
 						})
 					})
+					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 
 					// Layer 2: Step-by-step execution alignment.
 					stepsCard := ui.Column().Key("mb-rev-layer-steps").Style(
 						style.Width(style.Fill),
-						style.Padding(t.Space(3), t.Space(4)),
-						style.Radius(float32(tok.PanelRadius)),
-						style.Background(tok.Surface),
-						style.BorderWidth(0),
+						style.Padding(t.Space(3), 0),
 						style.Gap(t.Space(2)),
 					)
-					kit.ApplyElevation(stepsCard, tok, kit.ElevationCard)
 					stepsCard.Children(func() {
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 							kit.IconBox(tok, lucide.ListChecks(), tok.TextMuted)
 							ui.Text("步骤执行对照").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 						})
-						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 						if len(s.OutlineSteps) == 0 {
 							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 								ui.Text("暂无可对照的实验步骤").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0))
@@ -3079,23 +3074,19 @@ func (s *Shell) renderMobileReviewShell(tok theme.Tokens, activePane *PaneNode, 
 							}
 						}
 					})
+					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 
 					// Layer 3: Quality & cross-reference verification.
 					diagCard := ui.Column().Key("mb-rev-layer-diag").Style(
 						style.Width(style.Fill),
-						style.Padding(t.Space(3), t.Space(4)),
-						style.Radius(float32(tok.PanelRadius)),
-						style.Background(tok.Surface),
-						style.BorderWidth(0),
+						style.Padding(t.Space(3), 0),
 						style.Gap(t.Space(2)),
 					)
-					kit.ApplyElevation(diagCard, tok, kit.ElevationCard)
 					diagCard.Children(func() {
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 							kit.IconBox(tok, lucide.ShieldCheck(), tok.TextMuted)
 							ui.Text("质量与关联核对").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 						})
-						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 						if len(s.CurrentDiagnostics) == 0 {
 							ui.Text("所有核对项与参数约束均正常").Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
 						} else {
@@ -3103,17 +3094,18 @@ func (s *Shell) renderMobileReviewShell(tok theme.Tokens, activePane *PaneNode, 
 								if i > 0 {
 									ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 								}
-								tone := components.BadgeNeutral
+								dotCol := tok.TextMuted
 								lbl := "提示"
 								if d.Severity == "blocking" {
-									tone = components.BadgeDanger
+									dotCol = tok.Danger
 									lbl = "需修正"
 								} else if d.Severity == "needs_confirmation" {
-									tone = components.BadgeWarning
+									dotCol = tok.Warning
 									lbl = "待确认"
 								}
 								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2)), style.Padding(t.Space(1), 0)).Children(func() {
-									kit.Badge(lbl, tone)
+									ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(dotCol), style.NoShrink(true))
+									ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(dotCol), style.NoShrink(true))
 									ui.Text(d.Message).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 								})
 							}

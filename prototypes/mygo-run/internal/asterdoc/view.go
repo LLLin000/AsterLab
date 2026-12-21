@@ -1265,17 +1265,17 @@ func (v *View) renderUnifiedLiveDocument() {
 												b := b
 												chipBtn := ui.ButtonBase().Key(fmt.Sprintf("step-sum-chip:%s:%d", sn.ID, bi)).
 													Style(
-														style.Padding(0, float32(tok.Spacing8)),
-														style.Radius(float32(tok.PillRadius)),
-														style.Background(tok.Elevated),
+														style.Padding(0, float32(tok.Spacing4)),
+														style.Radius(float32(tok.ControlRadius)),
+														style.Background(style.Transparent),
 														style.BorderWidth(0),
-														style.Hover(style.Background(tok.SelectedRow)),
+														style.Hover(style.Background(tok.GhostHover)),
 														ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 													).
 													Label(b)
 												theme.ApplyTactilePress(chipBtn)
 												chipBtn.Children(func() {
-													ui.Text(b).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+													ui.Text(b).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 												})
 												chipBtn.OnClick(func() {
 													v.stepCollapsed[sn.ID] = false
@@ -1358,14 +1358,14 @@ func (v *View) renderUnifiedLiveDocument() {
 
 							if collapsed {
 								if v.MobileCompact && len(badges) > 0 {
-									ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Padding(0, 0, 0, float32(tok.Spacing24)+float32(tok.Spacing4)), style.Gap(float32(tok.Spacing4))).Children(func() {
+									ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Padding(0, 0, 0, float32(tok.Spacing24)+float32(tok.Spacing4)), style.Gap(float32(tok.Spacing8))).Children(func() {
 										for bi, b := range badges {
 											b := b
 											chipBtn := ui.ButtonBase().Key(fmt.Sprintf("step-msum-chip:%s:%d", sn.ID, bi)).
-												Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Elevated), style.BorderWidth(0)).
+												Style(style.Padding(0, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(style.Transparent), style.BorderWidth(0)).
 												Label(b)
 											chipBtn.Children(func() {
-												ui.Text(b).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+												ui.Text(b).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 											})
 											chipBtn.OnClick(func() {
 												v.stepCollapsed[sn.ID] = false
@@ -1477,7 +1477,7 @@ func (v *View) renderUnifiedLiveDocument() {
 							totalGrow := leftGrow + rightGrow
 							leftW := max(float32(0), (colW-pairGap)*(leftGrow/totalGrow))
 							rightW := max(float32(0), (colW-pairGap)*(rightGrow/totalGrow))
-							ui.Row().Key("pair-row:"+pairKey).Style(style.Width(style.Fill), style.Align(style.Stretch), style.Gap(pairGap)).Children(func() {
+							ui.Row().Key("pair-row:"+pairKey).Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(pairGap)).Children(func() {
 								ui.Box().Key("pair-l:"+pairKey).Style(style.Grow(leftGrow), style.Basis(0), style.MinWidth(0)).Children(func() {
 									prevPaired := v.inPairedRow
 									prevSuppress := v.suppressLeftGutter
@@ -2054,7 +2054,7 @@ func (v *View) renderSidenoteRail(tok theme.Tokens, fnDoc *FootnoteDoc, editable
 						// Expanded quiet Tufte note (default state): number + soft-wrap body + hover-only fold/delete micro-icons
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(float32(tok.Spacing4))).Children(func() {
 							ui.Text(strconv.Itoa(fn.Number)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(numCol), style.FontFeatures("tnum"), style.NoShrink(true))
-							bodyTxt := firstNonEmpty(strings.TrimSpace(fn.Body), "点击补充注意事项…")
+							bodyTxt := firstNonEmpty(strings.TrimSpace(fn.Body), "补充注意事项…")
 							if editable {
 								edBtn := ui.ButtonBase().Key("sn-body:"+fn.ID).Style(style.Grow(1), style.MinWidth(0), style.Padding(0, float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.Hover(style.Background(tok.GhostHover)), ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true})).
 									Label(fmt.Sprintf("编辑批注 %d", fn.Number))
@@ -2122,11 +2122,11 @@ func (v *View) renderFootnotePreviewCard(panel ui.Element, tok theme.Tokens, fn 
 			ui.Textf("批注 %d", fn.Number).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
 			ui.Spacer()
 			if editable {
-				ui.Text("点击编辑").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+				ui.Text("编辑").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 			}
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
-		ui.Text(firstNonEmpty(strings.TrimSpace(fn.Body), "暂无批注内容，点击补充注意事项…")).
+		ui.Text(firstNonEmpty(strings.TrimSpace(fn.Body), "暂无批注内容")).
 			Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
 	})
 }
@@ -2240,10 +2240,9 @@ func (v *View) renderUnifiedExperimentPurpose(moduleID string, data map[string]a
 	if !editable && obj == "" && unit == "" {
 		return
 	}
-	ui.Row().Key("live-exp-obj:"+moduleID).Style(style.Width(style.Fill), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Text.Alpha(0.025)), style.Overflow(style.Clip)).Children(func() {
-		ui.Box().Style(style.Width(2), style.Height(style.Fill), style.Background(tok.Accent.Alpha(0.5)))
-		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Wrap(true), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Align(style.Start), style.Gap(float32(tok.Spacing8))).Children(func() {
-			ui.Text("实验目的").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.Padding(float32(tok.Spacing4)*0.5, 0, 0, 0), style.SingleLine(true), style.NoShrink(true))
+	ui.Column().Key("live-exp-obj:"+moduleID).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Padding(float32(tok.Spacing4), 0), style.Align(style.Start), style.Gap(float32(tok.Spacing12))).Children(func() {
+			ui.Text("实验目的").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.Padding(float32(tok.Spacing4)*0.5, 0, 0, 0), style.SingleLine(true), style.NoShrink(true))
 			if editable {
 				buf := v.ensureWidgetDraft("exp_obj:"+moduleID, obj)
 				draftSig := stringSignalFromPtr(v, "exp_obj_sig:"+moduleID, buf)
@@ -2256,8 +2255,8 @@ func (v *View) renderUnifiedExperimentPurpose(moduleID string, data map[string]a
 						style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)),
 						style.Radius(float32(tok.ControlRadius)),
 						style.Background(style.Transparent),
-						style.Hover(style.Background(tok.Text.Alpha(0.04))),
-						style.Focused(style.Background(tok.Accent.Alpha(0.07))),
+						style.Hover(style.Background(tok.GhostHover)),
+						style.Focused(style.Background(tok.AccentSoftBg)),
 						ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Colors: true}),
 					)
 					commit := func() {
@@ -2283,6 +2282,7 @@ func (v *View) renderUnifiedExperimentPurpose(moduleID string, data map[string]a
 				inlineBadge(unit)
 			}
 		})
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 	})
 }
 

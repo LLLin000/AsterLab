@@ -1241,7 +1241,7 @@ func TestStage4StorybookAndEnginesVisualAudit(t *testing.T) {
 		w.OpenVivariumPeek(w.VivariumCages[0])
 		tt.Advance(180 * time.Millisecond)
 		tt.Frame()
-		if !tt.HasText("实时存栏与称重微调") {
+		if !tt.HasText("存栏与称重") {
 			t.Fatalf("expected SidePeek live inspector open, texts=%v", tt.Texts())
 		}
 	})

@@ -440,7 +440,7 @@ func (v *View) renderUnifiedGroupTable(
 						}
 					}
 				}
-				tb := BorderlessTextInput(tok, nBuf, float32(tok.TextBody), false, "组别名称")
+				tb := BorderlessTextInput(tok, nBuf, float32(tok.TextData), false, "组别名称")
 				tb.Key(fmt.Sprintf("gt-name:%s:%d", moduleID, idx))
 				tb.Label(fmt.Sprintf("组别 %d 名称", idx+1))
 				tb.Style(style.FontWeight(style.Semibold))
@@ -451,7 +451,7 @@ func (v *View) renderUnifiedGroupTable(
 						}
 					})
 			} else {
-				ui.Text(gname).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
+				ui.Text(gname).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
 			}
 		}
 
@@ -479,7 +479,7 @@ func (v *View) renderUnifiedGroupTable(
 				sel.Trigger.Label(fmt.Sprintf("组别 %d 角色", idx+1))
 				StyleSelectQuiet(tok, sel)
 				sel.Trigger.Children(func() {
-					ui.Text(func() string { return groupRoleLabel(rSig.Get()) }).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+					ui.Text(func() string { return groupRoleLabel(rSig.Get()) }).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 					renderSelectChevron(tok, sel)
 				})
 				sel.Popup(func(panel ui.Element) {
@@ -497,7 +497,7 @@ func (v *View) renderUnifiedGroupTable(
 			} else if role != "" {
 				groupRoleBadge(role)
 			} else {
-				ui.Text("—").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+				ui.Text("—").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted))
 			}
 		}
 
@@ -514,7 +514,7 @@ func (v *View) renderUnifiedGroupTable(
 						}
 					}
 				}
-				tb := BorderlessTextInput(tok, cBuf, float32(tok.TextMeta), false, "")
+				tb := BorderlessTextInput(tok, cBuf, float32(tok.TextData), false, "")
 				tb.Placeholder(func() string {
 					if rowHover.Get() || touchMode || cond != "" {
 						return "处理条件"
@@ -529,7 +529,7 @@ func (v *View) renderUnifiedGroupTable(
 						}
 					})
 			} else {
-				ui.Text(firstNonEmpty(cond, "—")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
+				ui.Text(firstNonEmpty(cond, "—")).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
 			}
 		}
 
@@ -552,7 +552,7 @@ func (v *View) renderUnifiedGroupTable(
 					}
 				}
 				ui.Box().Style(style.Width(width), style.NoShrink(true)).Children(func() {
-					tb := BorderlessTextInput(tok, buf, float32(tok.TextMeta), false, "")
+					tb := BorderlessTextInput(tok, buf, float32(tok.TextData), false, "")
 					tb.Placeholder(func() string {
 						if rowHover.Get() || touchMode || initStr != "" {
 							return ph
@@ -571,7 +571,7 @@ func (v *View) renderUnifiedGroupTable(
 				})
 			} else {
 				ui.Box().Style(style.Width(width), style.NoShrink(true)).Children(func() {
-					ui.Text(firstNonEmpty(initStr, "—")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
+					ui.Text(firstNonEmpty(initStr, "—")).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
 				})
 			}
 		}
@@ -742,7 +742,7 @@ func (v *View) renderUnifiedGroupTable(
 											ui.Box().
 												Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Accent))
 										case "value":
-											ui.Row().Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Elevated), style.BorderWidth(0), style.Align(style.Center)).Children(func() {
+											ui.Row().Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(0), style.Align(style.Center)).Children(func() {
 												ui.Text(disp).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
 											})
 										default:
@@ -847,7 +847,7 @@ func (v *View) renderUnifiedGroupTable(
 										ui.Text(fallback).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
 									} else {
 										for _, chip := range activeChips {
-											ui.Row().Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.Elevated), style.BorderWidth(0)).Children(func() {
+											ui.Row().Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(0)).Children(func() {
 												ui.Text(chip).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
 											})
 										}
@@ -1526,9 +1526,12 @@ func (v *View) renderUnifiedParamTable(tok theme.Tokens, moduleID, title string,
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 					ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0)).TooltipTruncated()
 					if locText != "" {
-						ui.ButtonBase().Style(style.Padding(0, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.NoShrink(true)).
+						ui.ButtonBase().Style(style.Padding(0, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Hover(style.Background(tok.GhostHover)), style.NoShrink(true)).
 							Children(func() {
-								ui.Text(locText).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.SingleLine(true))
+								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+									ui.Icon(lucide.MapPin()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
+									ui.Text(locText).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+								})
 							}).
 							OnClick(func() {
 								if v.OnLocatePantryCode != nil {
@@ -1537,9 +1540,11 @@ func (v *View) renderUnifiedParamTable(tok theme.Tokens, moduleID, title string,
 							})
 					}
 					if !*devOpenPtr && !v.ReadOnly && (touchMode || v.Mode == ModeProtocol) {
-						components.Button("记偏离", components.ButtonGhost).OnClick(func() {
-							*devOpenPtr = true
-							v.invalidate()
+						ui.Show(func() bool { return tileHoverSig.Get() || touchMode }, func() {
+							components.Button("记偏离", components.ButtonGhost).OnClick(func() {
+								*devOpenPtr = true
+								v.invalidate()
+							})
 						})
 					}
 					if editableDesign && len(rows) > 1 && (isEditingTile || touchMode) {
@@ -1967,7 +1972,18 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 			}
 
 			stateFilterDraft := v.ensureWidgetDraft("dt:"+moduleID+":state_filter", "all")
-			v.renderDataTableStateFilterPills(tok, moduleID)
+			missingCount, abnormalCount := 0, 0
+			for rIdx, pre := range authoredRows {
+				switch v.dataTableRowQualifier(moduleID, rIdx, pre, cols).Category {
+				case "missing":
+					missingCount++
+				case "abnormal":
+					abnormalCount++
+				}
+			}
+			if missingCount > 0 || abnormalCount > 0 || (*stateFilterDraft != "" && *stateFilterDraft != "all") {
+				v.renderDataTableStateFilterPills(tok, moduleID)
+			}
 
 			// Column headers (whisper hairline band + Popover for column config)
 			ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.Gap(float32(tok.Spacing8))).Children(func() {

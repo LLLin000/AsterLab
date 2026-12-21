@@ -292,11 +292,11 @@ func TestParamTableAndAttachmentAdaptivePairing(t *testing.T) {
 		byID[m.ID] = visualFlowSeg{seg: DocSegment{Kind: SegmentModule, Module: &mc}}
 	}
 
-	if !canPairVisualSegments(doc, byID["pt-6"], byID["dish-24"], 820) {
-		t.Fatal("expected param_table (6 rows) + dish-24 to pair at 820px")
+	if canPairVisualSegments(doc, byID["pt-6"], byID["dish-24"], 820) {
+		t.Fatal("expected heterogeneous param_table + dish-24 NOT to pair under homogeneous timer/media-only rule")
 	}
-	if !canPairVisualSegments(doc, byID["pt-3"], byID["att-1"], 820) {
-		t.Fatal("expected param_table (3 rows) + attachment to pair at 820px")
+	if canPairVisualSegments(doc, byID["pt-3"], byID["att-1"], 820) {
+		t.Fatal("expected heterogeneous param_table + attachment NOT to pair under homogeneous timer/media-only rule")
 	}
 	if canPairVisualSegments(doc, byID["pt-6"], byID["att-1"], 820) {
 		t.Fatal("expected tall param_table (6 rows) + short attachment NOT to pair due to height ratio")

@@ -180,8 +180,8 @@ func TestEmptyCalendarHomeOffersDirectCreation(t *testing.T) {
 	s.OpenCalendarTab()
 	tt := render(s.page, 900, 600)
 	tt.Frame()
-	if !tt.HasText("2026 年 11 月") || !tt.HasText("双击任意日期格新建实验") {
-		t.Fatalf("empty calendar missing guidance: %q", tt.Texts())
+	if !tt.HasText("2026 年 11 月") || !tt.HasText("+ 新建实验") || tt.HasText("双击任意日期格新建实验") {
+		t.Fatalf("expected clean empty calendar without instructional banner, got: %q", tt.Texts())
 	}
 	if err := tt.Click("2026-11-19"); err != nil {
 		t.Fatal(err)
@@ -686,7 +686,7 @@ func TestAmbientStewardStatusPillAndCompactDrawer(t *testing.T) {
 	s.OpenFileInPane(s.ActivePaneID, "exp/demo.asterml", "示范实验", ModeEdit, false)
 	tt := render(s.RenderSplitView, 1365, 860)
 	tt.Frame()
-	if !tt.HasText("1 处可结构化") {
+	if !tt.HasText("方案体检与关联建议") || !tt.HasText("1") {
 		t.Fatalf("expected status bar structuring pill, got %q", tt.Texts())
 	}
 	if err := tt.Click("方案体检与关联建议"); err != nil {

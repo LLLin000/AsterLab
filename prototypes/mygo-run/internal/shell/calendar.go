@@ -320,16 +320,6 @@ func (s *Shell) calendarHomeBody(
 		col.Style(style.Height(style.Fill))
 	}
 	col.Children(func() {
-		if len(allExps) == 0 {
-			ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Icon(lucide.CalendarDays()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
-				hint := "双击任意日期格新建实验，或从左侧文件树创建项目文件夹分类整理实验。"
-				if mobileMode {
-					hint = "点按「+ 新建」或「+ 安排」记录实验，从左边缘向右滑展开实验库。"
-				}
-				ui.Text(hint).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0))
-			})
-		}
 		if mobileMode {
 			s.renderMobileCalendarToolbar(tok, &cursor, today, todayYMD, &selDateYMD)
 		} else {
@@ -358,7 +348,7 @@ func (s *Shell) calendarHomeBody(
 
 			renderLeftNav := func() {
 				ui.Row().Style(style.Align(style.Baseline), style.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Text(cursor.Format("2006 年 01 月")).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
+					ui.Text(cursor.Format("2006 年 01 月")).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
 					if s.CalendarMode == 1 {
 						wStart := cursor.AddDate(0, 0, -weekdayMondayIndex(cursor.Weekday()))
 						wEnd := wStart.AddDate(0, 0, 6)
@@ -556,7 +546,7 @@ func (s *Shell) calendarHomeBody(
 func (s *Shell) renderMobileCalendarToolbar(tok theme.Tokens, cursor *time.Time, today time.Time, todayYMD string, selDateYMD *string) {
 	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			ui.Text(cursor.Format("2006 年 01 月")).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+			ui.Text(cursor.Format("2006 年 01 月")).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 
 			ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)), style.NoShrink(true)).Children(func() {
 				components.IconButton(lucide.ChevronLeft(), "上一时段", components.ButtonGhost).OnClick(func() {
@@ -732,7 +722,7 @@ func (s *Shell) renderMobileAgendaView(
 					cell.Children(func() {
 						ui.Column().Style(style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
 							ui.Text("周"+weekdayCNShort(day.Weekday())).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(wdCol), style.SingleLine(true))
-							ui.Text(fmt.Sprintf("%d", day.Day())).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(numCol), style.FontFeatures("tnum"), style.SingleLine(true))
+							ui.Text(fmt.Sprintf("%d", day.Day())).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(numCol), style.FontFeatures("tnum"), style.SingleLine(true))
 							dotCol := style.Transparent
 							if hasItems {
 								dotCol = tok.Accent
@@ -767,7 +757,7 @@ func (s *Shell) renderMobileAgendaView(
 		agendaTab = 1
 	}
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-		ui.Text(rangeText).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+		ui.Text(rangeText).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 		agSig := s.intSignal("cal-agenda-span", agendaTab, nil)
 		shellSharedPill(tok, agSig, []craft.SharedPillOption[int]{
 			{Value: 0, Label: "3日"},
@@ -887,10 +877,10 @@ func (s *Shell) renderMobileAgendaExperimentCard(tok theme.Tokens, exp Experimen
 	row.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Box().Style(style.Width(float32(tok.Spacing4)*0.75), style.Height(float32(tok.Spacing24)), style.Radius(float32(tok.ControlRadius)), style.Background(accentCol), style.NoShrink(true))
-			ui.Text(timeText).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true))
+			ui.Text(timeText).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true))
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Text(exp.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+					ui.Text(exp.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 					kit.Badge(StageLabel(exp.Stage), stageTone(exp.Stage))
 				})
 				sub := exp.Folder
@@ -951,7 +941,7 @@ func (s *Shell) renderMobileDayAgenda(tok theme.Tokens, ymd string, dayExps []Ex
 	}
 	ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), 0), style.Gap(float32(tok.Spacing8))).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-			ui.Text(dayHeading).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+			ui.Text(dayHeading).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 			components.Button("+ 当日实验", components.ButtonGhost).OnClick(func() {
 				s.triggerCreateForDate(ymd)
 				s.Invalidate()
@@ -1007,7 +997,7 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 					txtCol = tok.TextMuted.Alpha(.75)
 				}
 				ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.End), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8))).Children(func() {
-					ui.Text(wd).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(txtCol))
+					ui.Text(wd).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(txtCol))
 				})
 			}
 		})
@@ -1133,7 +1123,7 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 													pill.Style(style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent))
 												}
 												pill.Children(func() {
-													ui.Text(fmt.Sprintf("%d/%d", day.Month(), day.Day())).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(txtColor), style.FontFeatures("tnum"), style.SingleLine(true))
+													ui.Text(fmt.Sprintf("%d/%d", day.Month(), day.Day())).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(txtColor), style.FontFeatures("tnum"), style.SingleLine(true))
 												})
 											} else {
 												s.renderAppleDayNumberBadge(tok, day.Day(), isToday, isSelected, inMonth)
@@ -1142,7 +1132,7 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 									} else {
 										ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 											if day.Day() == 1 {
-												ui.Text(fmt.Sprintf("%d月", day.Month())).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent))
+												ui.Text(fmt.Sprintf("%d月", day.Month())).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent))
 											}
 											ui.Spacer()
 											s.renderAppleDayNumberBadge(tok, day.Day(), isToday, isSelected, inMonth)
@@ -1274,17 +1264,14 @@ func (s *Shell) renderAppleDayNumberBadge(tok theme.Tokens, dayNum int, isToday,
 	circleRad := badgeSize * 0.5
 	if isToday {
 		todayFg := tok.AccentText
-		if tok.Dark {
-			todayFg = tok.Text
-		}
-		ui.Box().Key("today-pill").Style(style.Width(badgeSize), style.Height(badgeSize), style.Radius(circleRad), style.Background(tok.Danger), style.Align(style.Center), style.Justify(style.Center), ui.Animate(&ui.Transition{Animation: theme.MotionSnappy, Position: true, Size: true, Colors: true, Shadow: true})).Children(func() {
-			ui.Text(numStr).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(todayFg), style.FontFeatures("tnum"))
+		ui.Box().Key("today-pill").Style(style.Width(badgeSize), style.Height(badgeSize), style.Radius(circleRad), style.Background(tok.Accent), style.Align(style.Center), style.Justify(style.Center), ui.Animate(&ui.Transition{Animation: theme.MotionSnappy, Position: true, Size: true, Colors: true, Shadow: true})).Children(func() {
+			ui.Text(numStr).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(todayFg), style.FontFeatures("tnum"))
 		})
 		return
 	}
 	if isSelected {
 		ui.Box().Key("sel-pill").Style(style.Width(badgeSize), style.Height(badgeSize), style.Radius(circleRad), style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent), style.Align(style.Center), style.Justify(style.Center), theme.SharedPillTransition("cal-selected-circle")).Children(func() {
-			ui.Text(numStr).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
+			ui.Text(numStr).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
 		})
 		return
 	}
@@ -1607,7 +1594,7 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 								blk.Children(func() {
 									ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 										ui.Box().Style(style.Width(float32(tok.Spacing4)*0.75), style.Height(float32(tok.Spacing16)), style.Radius(float32(tok.ControlRadius)*0.35), style.Background(bar), style.NoShrink(true))
-										ui.Text(exp.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+										ui.Text(exp.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 										if exp.DurationMin > 0 {
 											ui.Text(formatMinutesCompact(exp.DurationMin)).
 												Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg), style.FontFeatures("tnum"), style.NoShrink(true))
@@ -1722,7 +1709,7 @@ func (s *Shell) renderDayPopover(panel ui.Element, tok theme.Tokens, ymd string,
 	panel.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Icon(lucide.CalendarDays()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
-			ui.Text(popoverTitle).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+			ui.Text(popoverTitle).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 			kit.Badge(fmt.Sprintf("%d 项", totalItems), components.BadgeNeutral)
 		})
 
@@ -1758,7 +1745,7 @@ func (s *Shell) renderDayPopover(panel ui.Element, tok theme.Tokens, ymd string,
 		ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(float32(tok.Spacing48)*9.0)).Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 				if len(exps) > 0 {
-					ui.Textf("实验安排 (%d)", len(exps)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
+					ui.Textf("实验安排 (%d)", len(exps)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted))
 					for _, exp := range exps {
 						exp := exp
 						s.renderAgendaExperimentRow(tok, exp)
@@ -1773,13 +1760,13 @@ func (s *Shell) renderDayPopover(panel ui.Element, tok theme.Tokens, ymd string,
 					}
 				}
 				if len(reagentEvs) > 0 {
-					ui.Textf("试剂购入与效期 (%d)", len(reagentEvs)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
+					ui.Textf("试剂购入与效期 (%d)", len(reagentEvs)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted))
 					for _, ev := range reagentEvs {
 						s.renderAgendaDomainEventRow(tok, ev)
 					}
 				}
 				if len(animalEvs) > 0 {
-					ui.Textf("动物房节点 (%d)", len(animalEvs)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
+					ui.Textf("动物房节点 (%d)", len(animalEvs)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted))
 					for _, ev := range animalEvs {
 						s.renderAgendaDomainEventRow(tok, ev)
 					}
@@ -1836,7 +1823,7 @@ func (s *Shell) renderAgendaDomainEventRow(tok theme.Tokens, ev schedule.Event) 
 				})
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-						ui.Text(ev.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+						ui.Text(ev.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 						kit.Badge(schedule.KindLabel(ev.Kind), tone)
 					})
 					if ev.Subtitle != "" {
@@ -1897,7 +1884,7 @@ func (s *Shell) renderAgendaExperimentRow(tok theme.Tokens, exp ExperimentItem) 
 				})
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-						ui.Text(exp.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+						ui.Text(exp.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 						components.Badge(StageLabel(exp.Stage), stageTone(exp.Stage))
 					})
 					ui.Text(detailLine).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
@@ -2035,7 +2022,7 @@ func (s *Shell) renderTodayAgendaStrip(tok theme.Tokens) {
 	}
 	ui.Column().Key("cal-today-agenda").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8))).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			ui.Text("今日实验").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+			ui.Text("今日实验").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 			summary := fmt.Sprintf("今日操作 %d · 未完成 %d · 等待 %d · 待安排 %d",
 				len(ag.TodayActions), len(ag.OverdueIncomplete), len(ag.Waiting), len(ag.Unscheduled))
 			ui.Text(summary).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
@@ -2111,7 +2098,7 @@ func (s *Shell) renderAgendaProjectionBuckets(tok theme.Tokens, ag vault.DayAgen
 			if isWarning {
 				hdCol = tok.WarningText
 			}
-			ui.Text(fmt.Sprintf("%s (%d)", heading, len(items))).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(hdCol), style.FontFeatures("tnum"))
+			ui.Text(fmt.Sprintf("%s (%d)", heading, len(items))).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(hdCol), style.FontFeatures("tnum"))
 			for idx, it := range items {
 				it := it
 				if idx > 0 && opts.flatPaperRows {
@@ -2146,7 +2133,7 @@ func (s *Shell) renderAgendaProjectionBuckets(tok theme.Tokens, ag vault.DayAgen
 							}
 							ui.Box().Style(style.Width(float32(tok.Spacing4)*1.5), style.Height(float32(tok.Spacing4)*1.5), style.Radius(float32(tok.PillRadius)), style.Background(dotCol), style.NoShrink(true))
 						}
-						ui.Text(it.DocTitle).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true))
+						ui.Text(it.DocTitle).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true))
 						if it.StepTitle != "" && it.StepTitle != it.DocTitle {
 							ui.Text("· "+it.StepTitle).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 						} else {
@@ -2208,7 +2195,7 @@ func (s *Shell) renderAgendaProjectionBuckets(tok theme.Tokens, ag vault.DayAgen
 	if len(ag.Unscheduled) > 0 && opts.unscheduledHeading != "" {
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 		ui.Column().Key(opts.keyPrefix+"-blk-unsched").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-			ui.Text(fmt.Sprintf("%s (%d)", opts.unscheduledHeading, len(ag.Unscheduled))).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+			ui.Text(fmt.Sprintf("%s (%d)", opts.unscheduledHeading, len(ag.Unscheduled))).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 			if opts.unscheduledAsChips {
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
 					for idx, u := range ag.Unscheduled {
@@ -2420,7 +2407,7 @@ func (s *Shell) renderRescheduleDialog(tok theme.Tokens) {
 			)
 			kit.ApplyElevation(panel, tok, kit.ElevationModal)
 			panel.Children(func() {
-				ui.Text("调整计划时间 · "+s.rescheduleTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+				ui.Text("调整计划时间 · "+s.rescheduleTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
 						ui.Text("计划日期").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))

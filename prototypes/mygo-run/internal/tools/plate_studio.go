@@ -673,11 +673,7 @@ func plateView(w *Workspace, tok theme.Tokens) {
 
 	// Header row: title + quick actions (Save to History, Export SVG, Export PNG, Apply to Design)
 	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-		ui.Column().Style(style.Gap(float32(tok.Spacing4) * 0.5)).Children(func() {
-			ui.Text("孔板速排").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-			ui.Text("先选择容器规格，再在画布框选孔位标注分组、样本与复孔；支持直接导出矢量 SVG 或高清 PNG。").
-				Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-		})
+		ui.Text("孔板速排").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.NoShrink(true))
 		if !mobileLayout {
 			ui.Spacer()
 		}
@@ -703,18 +699,8 @@ func plateView(w *Workspace, tok theme.Tokens) {
 		})
 	})
 
-	// Step ①: Select plate format before designing
-	ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8))).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			components.Badge("① 选择孔板", components.BadgeAccent)
-			ui.Text("切换容器或新建空白板时，当前已标注内容会自动存入下方历史").
-				Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-			ui.Spacer()
-			components.Button("新建空白板", components.ButtonGhost).OnClick(func() {
-				w.ResetBlankPlate()
-				w.Invalidate()
-			})
-		})
+	// Flat inline plate format chip strip
+	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 		renderPresetChips := func() {
 			for _, preset := range StandardPlatePresets {
 				preset := preset
@@ -737,13 +723,18 @@ func plateView(w *Workspace, tok theme.Tokens) {
 			}
 		}
 		if mobileLayout {
-			ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill)).Children(func() {
-				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(renderPresetChips)
+			ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinWidth(0)).Children(func() {
+				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(renderPresetChips)
 			})
 		} else {
-			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(renderPresetChips)
+			ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(renderPresetChips)
 		}
+		components.Button("新建空白板", components.ButtonGhost).Style(style.NoShrink(true)).OnClick(func() {
+			w.ResetBlankPlate()
+			w.Invalidate()
+		})
 	})
+	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 
 	// Step ②: Active shared asterdoc Plate Designer (or mobile compact card + fullscreen Zoomable Sheet)
 	plateMod := primaryPlateModule(w.plateDoc)
@@ -760,17 +751,12 @@ func plateView(w *Workspace, tok theme.Tokens) {
 	// Lower Section: 2-Column (or 1-Column on mobile) 孔板历史 Component Wall
 	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing4), 0)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			ui.Text("孔板历史").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-			components.Badge(fmt.Sprintf("%d 份记录", len(w.PlateHistory)))
-			ui.Text("点击任意历史缩略板即可载入上方继续编辑，或直接导出 SVG / PNG").
-				Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+			ui.Text("孔板历史").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+			ui.Textf("%d", len(w.PlateHistory)).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
 		})
 
 		if len(w.PlateHistory) == 0 {
-			ui.Box().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing16)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border)).Children(func() {
-				ui.Text("尚无历史孔板记录：在上方完成标注后点击「保存至历史」，或切换新建下一块孔板时会自动归档至此。").
-					Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-			})
+			ui.Text("暂无历史记录").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 			return
 		}
 
