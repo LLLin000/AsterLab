@@ -112,6 +112,7 @@ func buildRelativeTimeline(doc *Document, stepTree *StepTree) []TimelineNode {
 	}
 	flatMods, offsets, parentStepIDs := flattenModulesWithMeta(doc.Modules)
 	anchorOffsets := map[string]float64{}
+	stepDayCursor := map[int]float64{}
 	var curOffset float64
 	var lastBranchRootID string
 	var branchBaseOffset float64
@@ -187,13 +188,13 @@ func buildRelativeTimeline(doc *Document, stepTree *StepTree) []TimelineNode {
 					for _, d := range days {
 						startMin := float64(d)*1440.0 + clockOffsetFrom9AM
 						endMin := startMin + durMin
-						if endMin > curOffset {
-							curOffset = endMin
-						}
 						evTitle := firstNonEmpty(ev.Name, ev.ID, m.ID)
 						if len(days) > 1 {
 							evTitle = fmt.Sprintf("D%d · %s", d, evTitle)
 						}
+						isEvWait := strings.EqualFold(ev.Action, "wait") ||
+							strings.EqualFold(ev.EventKind, "wait") ||
+							strings.EqualFold(ev.EventKind, "incubation")
 						nodes = append(nodes, TimelineNode{
 							ID:             m.ID,
 							StepID:         stepID,
@@ -202,10 +203,11 @@ func buildRelativeTimeline(doc *Document, stepTree *StepTree) []TimelineNode {
 							StartOffsetMin: startMin,
 							EndOffsetMin:   endMin,
 							DurationMin:    durMin,
+							IsWait:         isEvWait,
 							Status:         firstNonEmpty(strings.ToLower(ev.Status), "planned"),
 							DayOffset:      d,
 							HasExplicitDay: true,
-							IsMilestone:    true,
+							IsMilestone:    !isEvWait,
 						})
 					}
 				}
@@ -248,8 +250,13 @@ func buildRelativeTimeline(doc *Document, stepTree *StepTree) []TimelineNode {
 					parallel = true
 				}
 			}
-		} else if hasExplicitDay && stepDayOffset > int(curOffset/1440) {
-			startMin = float64(stepDayOffset) * 1440.0
+		} else if hasExplicitDay {
+			dayBase := float64(stepDayOffset) * 1440.0
+			if prev, okD := stepDayCursor[stepDayOffset]; okD && prev > dayBase {
+				startMin = prev
+			} else {
+				startMin = dayBase
+			}
 			lastBranchRootID = ""
 		} else if rootID != "" && isBranchRootTitle(rootTitle) {
 			if lastBranchRootID == "" {
@@ -265,6 +272,13 @@ func buildRelativeTimeline(doc *Document, stepTree *StepTree) []TimelineNode {
 		}
 
 		endMin := startMin + durMin
+		if hasExplicitDay {
+			if !isWait {
+				stepDayCursor[stepDayOffset] = endMin
+			} else if _, exists := stepDayCursor[stepDayOffset]; !exists {
+				stepDayCursor[stepDayOffset] = startMin
+			}
+		}
 		if endMin > curOffset {
 			curOffset = endMin
 		}
@@ -288,6 +302,15 @@ func buildRelativeTimeline(doc *Document, stepTree *StepTree) []TimelineNode {
 			IsWait:         isWait,
 		})
 	}
+	sort.SliceStable(nodes, func(i, j int) bool {
+		if nodes[i].StartOffsetMin != nodes[j].StartOffsetMin {
+			return nodes[i].StartOffsetMin < nodes[j].StartOffsetMin
+		}
+		if nodes[i].IsMilestone != nodes[j].IsMilestone {
+			return nodes[i].IsMilestone
+		}
+		return nodes[i].EndOffsetMin < nodes[j].EndOffsetMin
+	})
 	return nodes
 }
 

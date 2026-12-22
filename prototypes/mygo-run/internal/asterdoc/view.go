@@ -2255,36 +2255,73 @@ func (v *View) renderUnifiedExperimentPurpose(moduleID string, data map[string]a
 		ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), 0), style.Align(style.Start), style.Gap(float32(tok.Spacing12))).Children(func() {
 			ui.Text("实验目的").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.Padding(float32(tok.Spacing4)*0.5, 0, 0, 0), style.SingleLine(true), style.NoShrink(true))
 			if editable {
-				buf := v.ensureWidgetDraft("exp_obj:"+moduleID, obj)
-				draftSig := stringSignalFromPtr(v, "exp_obj_sig:"+moduleID, buf)
-				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-					ti := ui.TextAreaBase(draftSig).Placeholder("一句话说明本实验要验证的科学问题或目标…")
-					ti.Style(
-						style.Width(style.Fill),
-						style.FontSize(float32(tok.TextBody)),
-						style.TextColor(tok.Text),
-						style.LineHeight(1.5),
+				editOpen := v.ensureWidgetBool("exp_obj_edit:" + moduleID)
+				if *editOpen {
+					buf := v.ensureWidgetDraft("exp_obj:"+moduleID, obj)
+					draftSig := stringSignalFromPtr(v, "exp_obj_sig:"+moduleID, buf)
+					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+						ti := ui.TextAreaBase(draftSig).Placeholder("一句话说明本实验要验证的科学问题或目标…").AutoFocus()
+						ti.Style(
+							style.Width(style.Fill),
+							style.MinHeight(float32(tok.Spacing48)*2),
+							style.FontSize(float32(tok.TextBody)),
+							style.TextColor(tok.Text),
+							style.LineHeight(1.5),
+							style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Background(tok.AccentSoftBg),
+							ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Colors: true}),
+						)
+						commit := func() {
+							val := strings.TrimSpace(draftSig.Peek())
+							*buf = val
+							*editOpen = false
+							if val != obj {
+								v.emitAnyModuleEdit(moduleID, map[string]any{"objective": val})
+							} else {
+								v.invalidate()
+							}
+						}
+						ti.OnShortcut(ui.Cmd, ui.KeyEnter, commit)
+						ti.OnShortcut(0, ui.KeyEscape, func() {
+							*buf = obj
+							*editOpen = false
+							v.invalidate()
+						})
+						ti.OnFocus(func(focused bool) {
+							if !focused {
+								commit()
+							}
+						})
+					})
+				} else {
+					dispText := obj
+					txtColor := tok.Text
+					if dispText == "" {
+						dispText = "一句话说明本实验要验证的科学问题或目标…"
+						txtColor = tok.TextMuted
+					}
+					ui.Box().Key("exp-obj-read:"+moduleID).Style(
+						style.Grow(1),
+						style.MinWidth(0),
 						style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)),
 						style.Radius(float32(tok.ControlRadius)),
 						style.Background(style.Transparent),
 						style.Hover(style.Background(tok.GhostHover)),
-						style.Focused(style.Background(tok.AccentSoftBg)),
+						style.Cursor(style.CursorPointer),
 						ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Colors: true}),
-					)
-					commit := func() {
-						val := strings.TrimSpace(draftSig.Peek())
-						*buf = val
-						if val != obj {
-							v.emitAnyModuleEdit(moduleID, map[string]any{"objective": val})
-						}
-					}
-					ti.OnShortcut(ui.Cmd, ui.KeyEnter, commit)
-					ti.OnFocus(func(focused bool) {
-						if !focused {
-							commit()
-						}
+					).OnClick(func() {
+						*editOpen = true
+						v.invalidate()
+					}).Children(func() {
+						ui.Text(dispText).Style(
+							style.Width(style.Fill),
+							style.FontSize(float32(tok.TextBody)),
+							style.TextColor(txtColor),
+							style.LineHeight(1.5),
+						)
 					})
-				})
+				}
 			} else if obj != "" {
 				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 					ui.Text(obj).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.LineHeight(1.5))

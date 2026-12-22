@@ -531,6 +531,8 @@ func materialRoleLabel(role string) string {
 		return "染料"
 	case "solvent":
 		return "溶剂"
+	case "catalyst":
+		return "催化剂"
 	case "medium", "media":
 		return "培养基"
 	case "serum":
@@ -618,6 +620,24 @@ func assayEndpointLabel(endpoint string) string {
 		return "纯度"
 	case "yield":
 		return "产率"
+	case "isolated_yield_pct", "isolated_yield":
+		return "分离产率"
+	case "purified_yield_mg_per_l", "purification_yield":
+		return "纯化蛋白产率"
+	case "eta10_mv", "overpotential":
+		return "过电位 (η₁₀)"
+	case "back_calc_re_pct":
+		return "回算相对误差 (%RE)"
+	case "mfi_area_fraction_pct":
+		return "荧光阳性面积占比"
+	case "initial_velocity_v0", "initial_velocity":
+		return "初速率 (v₀)"
+	case "viability_pct_of_vehicle", "organoid_viability":
+		return "相对活力 (%)"
+	case "compressive_modulus_kpa", "compression_modulus":
+		return "压缩模量"
+	case "mbec":
+		return "最小生物膜清除浓度 (MBEC)"
 	case "mass":
 		return "质量"
 	case "potential":
@@ -697,6 +717,10 @@ func instrumentClassLabel(class string) string {
 		return "免疫印迹系统"
 	case "hplc":
 		return "高效液相色谱 (HPLC)"
+	case "fplc", "akta":
+		return "蛋白纯化系统 (FPLC)"
+	case "rotavap", "rotary_evaporator":
+		return "旋转蒸发仪"
 	case "lcms", "lc_ms":
 		return "液相色谱-质谱联用 (LC-MS)"
 	case "gcms":

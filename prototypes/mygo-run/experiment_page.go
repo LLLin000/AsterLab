@@ -674,7 +674,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 					_ = findBtn
 
 					if lv != nil && lv.HasTimers() && (tab.Mode == shell.ModeEdit || tab.Mode == shell.ModeLab) {
-						tlBtn := components.IconButton(lucide.Clock(), "相对时间轴", components.ButtonGhost).
+						tlBtn := components.IconButton(lucide.Clock(), "时间轴", components.ButtonGhost).
 							Key("doc-tl-toggle").
 							Style(style.Dynamic(func() style.Attr {
 								if lv.TimelineOpen() {
@@ -686,7 +686,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								lv.ToggleTimeline()
 								a.invalidateUI()
 							})
-						components.Tooltip(tlBtn, "相对时间轴")
+						components.Tooltip(tlBtn, "时间轴")
 					}
 
 					moreBtn := components.IconButton(lucide.Ellipsis(), "更多文档操作", components.ButtonGhost)

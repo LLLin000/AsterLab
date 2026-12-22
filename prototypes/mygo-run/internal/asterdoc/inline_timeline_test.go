@@ -608,17 +608,35 @@ func TestTimelineScheduleCalendarAndDayOffset(t *testing.T) {
 	if len(nodes) != 5 {
 		t.Fatalf("expected 5 nodes (prep + d6 + 3 milestones), got %d: %+v", len(nodes), nodes)
 	}
-	if !nodes[0].IsWait {
-		t.Fatalf("expected action=wait timer marked IsWait=true, got %+v", nodes[0])
+	byTitle := map[string]TimelineNode{}
+	milestones := 0
+	for i, n := range nodes {
+		if i > 0 && n.StartOffsetMin < nodes[i-1].StartOffsetMin {
+			t.Fatalf("timeline nodes must be sorted chronologically, got %+v before %+v", nodes[i-1], n)
+		}
+		if n.IsMilestone {
+			milestones++
+		}
+		byTitle[n.Title] = n
 	}
-	if !nodes[1].HasExplicitDay || nodes[1].DayOffset != 6 || nodes[1].StartOffsetMin != 6*1440 {
-		t.Fatalf("expected D6 timer to jump to day 6 (8640m), got %+v", nodes[1])
+	if milestones != 3 {
+		t.Fatalf("expected 3 schedule_calendar milestones, got %d: %+v", milestones, nodes)
 	}
-	if !nodes[2].IsMilestone || !nodes[3].IsMilestone || !nodes[4].IsMilestone {
-		t.Fatalf("expected schedule_calendar events as milestones, got %+v", nodes[2:])
+	var waitNode TimelineNode
+	for _, n := range nodes {
+		if n.ID == "tm-prep" {
+			waitNode = n
+		}
 	}
-	if nodes[3].DayOffset != 3 || nodes[4].DayOffset != 14 {
-		t.Fatalf("expected milestone offsets D3/D14, got %d / %d", nodes[3].DayOffset, nodes[4].DayOffset)
+	if !waitNode.IsWait {
+		t.Fatalf("expected action=wait timer marked IsWait=true, got %+v", waitNode)
+	}
+	d6Node, okD6 := byTitle["取材"]
+	if !okD6 || !d6Node.HasExplicitDay || d6Node.DayOffset != 6 || d6Node.StartOffsetMin != 6*1440 {
+		t.Fatalf("expected D6 timer to land on day 6 (8640m), got %+v", d6Node)
+	}
+	if byTitle["D3 采血"].DayOffset != 3 || byTitle["D14 终点"].DayOffset != 14 {
+		t.Fatalf("expected milestone offsets D3/D14, got %d / %d", byTitle["D3 采血"].DayOffset, byTitle["D14 终点"].DayOffset)
 	}
 
 	// Render smoke test for multi-day milestone ruler branch
