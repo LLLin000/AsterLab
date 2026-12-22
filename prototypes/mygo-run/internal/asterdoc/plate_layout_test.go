@@ -55,11 +55,11 @@ func TestDeterministicPlateLayoutEngineAndMultiPlateSpillover(t *testing.T) {
 			{ID: "g3", Name: "7%", Role: "treatment", Replicates: 3},
 		},
 	})
-	if len(plan12Edge.Plates) != 1 || plan12Edge.Plates[0].SampleWells != 9 || plan12Edge.Plates[0].BlankWells != 3 {
-		t.Fatalf("expected 12-well edge blank = 9 sample / 3 blank, got %+v", plan12Edge.Plates[0])
+	if len(plan12Edge.Plates) != 1 || plan12Edge.Plates[0].SampleWells != 9 || plan12Edge.Plates[0].EdgePBSWells != 3 || plan12Edge.Plates[0].BlankWells != 0 {
+		t.Fatalf("expected 12-well edge guard = 9 sample / 3 edge_pbs / 0 blank, got %+v", plan12Edge.Plates[0])
 	}
-	if plan12Edge.Plates[0].Roles["A4"] != "blank" || plan12Edge.Plates[0].Roles["C4"] != "blank" {
-		t.Fatalf("expected col 4 marked blank on 12-well plate, got %+v", plan12Edge.Plates[0].Roles)
+	if plan12Edge.Plates[0].Roles["A4"] != "edge_pbs" || plan12Edge.Plates[0].Roles["C4"] != "edge_pbs" {
+		t.Fatalf("expected col 4 marked edge_pbs on 12-well plate, got %+v", plan12Edge.Plates[0].Roles)
 	}
 
 	// 4. Multi-Plate Auto-Spillover: 96-well plate with outer-ring edge-blank has 60 usable inner wells;

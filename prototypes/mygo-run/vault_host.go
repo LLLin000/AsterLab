@@ -3001,8 +3001,18 @@ func (a *app) sealActiveDocument(relPath string) (*vault.ExperimentSealRecord, e
 			_ = ld.Flush()
 		}
 	}
+	actor := strings.TrimSpace(os.Getenv("ASTERLAB_ACTOR"))
+	if actor == "" {
+		actor = strings.TrimSpace(os.Getenv("USERNAME"))
+	}
+	if actor == "" {
+		actor = strings.TrimSpace(os.Getenv("USER"))
+	}
+	if actor == "" {
+		actor = "local-user"
+	}
 	rec, err := a.vault.SealExperiment(norm, vault.SealOptions{
-		SealedBy: "AsterLab Researcher",
+		SealedBy: actor,
 		Meaning:  "approval",
 	})
 	if err != nil {

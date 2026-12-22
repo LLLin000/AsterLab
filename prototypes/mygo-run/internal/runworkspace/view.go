@@ -2777,7 +2777,14 @@ func renderFrozenStepBlocks(s *State, task *RunTaskViewModel, t *ui.Theme, token
 		if s.Callbacks.ExecuteCommand == nil {
 			return
 		}
-		cmd, err := buildExclusionCommand(s.VM.RunID, status, []string{sampleID}, "", task.StepPath, task.AssayID, task.ProtocolVersionID, task.Timepoint, s.bench().Blind, newIdempotencyKey())
+		reason := ""
+		if form := s.exclusionForm(task.TaskKey); form != nil {
+			reason = strings.TrimSpace(form.Reason)
+		}
+		if reason == "" {
+			reason = "用户手动剔除异常读数"
+		}
+		cmd, err := buildExclusionCommand(s.VM.RunID, status, []string{sampleID}, reason, task.StepPath, task.AssayID, task.ProtocolVersionID, task.Timepoint, s.bench().Blind, newIdempotencyKey())
 		if err != nil {
 			return
 		}

@@ -2077,11 +2077,30 @@ func (v *View) renderWave2StandardCurveCalculator(tok theme.Tokens, moduleID, ti
 		unkSpecs = append(unkSpecs, vizui.UnknownReadoutSpec{Label: u.SampleID, Signal: u.Signal, Conc: u.UndilutedConc, Flag: u.RangeFlag})
 	}
 	eqText := ""
-	if fit.Converged && model != coreanalysis.StandardCurve4PL {
-		eqText = fmt.Sprintf("y = %s·x + %s", formatNumber(round4(fit.Slope)), formatNumber(round4(fit.Intercept)))
+	if fit.Converged {
+		if model == coreanalysis.StandardCurve4PL {
+			eqText = fmt.Sprintf("4PL: Top=%s · Bot=%s · EC50=%s · h=%s",
+				formatNumber(round4(fit.Top)), formatNumber(round4(fit.Bottom)),
+				formatNumber(round4(fit.EC50)), formatNumber(round4(fit.HillSlope)))
+		} else {
+			eqText = fmt.Sprintf("y = %s·x + %s", formatNumber(round4(fit.Slope)), formatNumber(round4(fit.Intercept)))
+		}
+	}
+	var curveSamples []vizui.CurvePlotPoint
+	for _, cs := range fit.CurveSamples {
+		curveSamples = append(curveSamples, vizui.CurvePlotPoint{X: cs.X, Y: cs.Y})
 	}
 	hasAccepted := fit.HasAcceptedRange
-	st := &vizui.StandardCurveBlockState{Title: title, Metric: textValue(inMap, "metric"), Unit: textValue(inMap, "x_unit"), Model: canonModel, Converged: fit.Converged, ConvergenceErr: fit.ErrorMsg, R2: fit.R2, RMSE: fit.RMSE, CalibrationMin: fit.CalibrationMin, CalibrationMax: fit.CalibrationMax, HasAcceptedRange: &hasAccepted, LLOQ: fit.LLOQ, ULOQ: fit.ULOQ, EquationText: eqText, Points: specs, Unknowns: unkSpecs, ReadOnly: v.ReadOnly}
+	st := &vizui.StandardCurveBlockState{
+		Title: title, Metric: textValue(inMap, "metric"), Unit: textValue(inMap, "x_unit"),
+		Model: canonModel, Converged: fit.Converged, ConvergenceErr: fit.ErrorMsg,
+		R2: fit.R2, RMSE: fit.RMSE, CalibrationMin: fit.CalibrationMin, CalibrationMax: fit.CalibrationMax,
+		HasAcceptedRange: &hasAccepted, LLOQ: fit.LLOQ, ULOQ: fit.ULOQ, EquationText: eqText,
+		Points: specs, Unknowns: unkSpecs, ReadOnly: v.ReadOnly,
+		CurveSamples: curveSamples, Residuals: fit.Residuals, RelativeErrorsPct: fit.RelativeErrorsPct,
+		Top: fit.Top, Bottom: fit.Bottom, EC50: fit.EC50, HillSlope: fit.HillSlope,
+		AmbiguousFit: fit.AmbiguousFit, FitWarnings: fit.FitWarnings,
+	}
 	st.OnModelChange = func(m string) {
 		nextInputs := cloneStringAnyMap(inMap)
 		nextInputs["model"] = string(normalizeStdModel(m))
@@ -2154,6 +2173,19 @@ func (v *View) renderWave2DoseResponseCalculator(tok theme.Tokens, moduleID, tit
 			}
 			for _, sp := range dr.Summary {
 				wa.Points = append(wa.Points, vizui.DoseSummarySpec{XLabel: st.XLabel, XVal: sp.Dose, N: sp.N, Mean: sp.Mean, SD: sp.SD, SEM: sp.SEM, FittedY: sp.FittedResponse})
+			}
+			if ai == 0 {
+				for _, cs := range dr.CurveSamples {
+					st.CurveSamples = append(st.CurveSamples, vizui.CurvePlotPoint{X: cs.X, Y: cs.Y})
+				}
+				st.Bottom = dr.Bottom
+				st.Top = dr.Top
+				st.HillSlope = dr.HillSlope
+				st.HasParams = dr.Converged
+				st.IC50Type = dr.IC50Type
+				st.ExtrapolatedIC50 = dr.ExtrapolatedIC50
+				st.IncompletePlateau = dr.IncompletePlateau
+				st.AmbiguousFit = dr.AmbiguousFit
 			}
 			st.Arms = append(st.Arms, wa)
 		}

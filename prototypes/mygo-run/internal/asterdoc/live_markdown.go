@@ -322,8 +322,8 @@ func computeLivePreviewDecorationsFull(
 					pillEnd += LeadingStepNumberPrefixLen(lineText[hs.PrefixEnd:])
 				}
 				if isMainStep {
-					// Scheme B Mainline Stage Header Pill: accent-tinted badge with 3px bold left stripe
-					pillW := estimateStepPillWidth(pillLabel, float32(tok.TextMeta)) + float32(tok.Spacing8)
+					// Scheme B Mainline Stage Header Pill: soft accent wash + leading 6px dot (no heavy side stripe)
+					pillW := estimateStepPillWidth(pillLabel, float32(tok.TextMeta)) + float32(tok.Spacing8) + float32(tok.Spacing8)
 					repls = append(repls, editor.Replacement{
 						Start: lineStart,
 						End:   pillEnd,
@@ -332,11 +332,9 @@ func computeLivePreviewDecorationsFull(
 						Content: func(e ui.Element, r editor.Replacement) {
 							e.Children(func() {
 								ui.Row().Style(style.Align(style.Center), style.Justify(style.Start), style.Padding(0, float32(tok.Spacing8), 0, 0)).Children(func() {
-									ui.Row().Style(style.Height(float32(tok.Spacing24)), style.Align(style.Center), style.AlignSelf(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(0), style.Overflow(style.Clip)).Children(func() {
-										ui.Box().Style(style.Width(3), style.Height(style.Fill), style.Background(tok.Accent))
-										ui.Row().Style(style.Padding(0, float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
-											ui.Text(pillLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
-										})
+									ui.Row().Style(style.Height(float32(tok.Spacing24)), style.Padding(0, float32(tok.Spacing8)), style.Gap(float32(tok.Spacing4)+float32(tok.Spacing4)*0.5), style.Align(style.Center), style.AlignSelf(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(0)).Children(func() {
+										ui.Box().Style(style.Width(float32(tok.Spacing8)*0.75), style.Height(float32(tok.Spacing8)*0.75), style.Radius(float32(tok.PillRadius)), style.Background(tok.Accent))
+										ui.Text(pillLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
 									})
 								})
 							})

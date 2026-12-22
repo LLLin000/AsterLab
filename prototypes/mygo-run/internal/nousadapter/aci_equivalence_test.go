@@ -211,7 +211,7 @@ func TestWave1CreatePlateEquivalenceAndEdgePBSIsolation(t *testing.T) {
 	for w, r := range rolesMap {
 		rs := r.(string)
 		gid := wellGroup[w]
-		if rs == "blank" && gid == "" {
+		if rs == "edge_pbs" && gid == "" {
 			edgeGuardCount++
 		} else if rs == "sample" && gid != "" {
 			sampleRoleCount++
