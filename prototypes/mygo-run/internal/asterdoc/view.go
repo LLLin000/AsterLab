@@ -1,6 +1,7 @@
 package asterdoc
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -2925,6 +2926,10 @@ func (v *View) plate(p *Plate) {
 					}
 				}
 			}
+			if editable && v.isPlateGradientBrushOpen(p.ID) {
+				v.renderPlateMatrixBrush(tok, p, geometry, pinnedSet, excludedSet, idxMap, lblMap, dark)
+				return
+			}
 			plateui.View(plateui.Props{
 				Wells: wells, Rows: geometry.Rows, Cols: geometry.Columns,
 				Topology: p.Topology, Roles: p.Roles, Interactive: editable || (v.LabMode && !v.ReadOnly),
@@ -2942,9 +2947,6 @@ func (v *View) plate(p *Plate) {
 		asterContextMenu(plateGridBox, buildPlateMenu)
 
 		v.renderPinnedProvenanceStrip(tok, p, pinnedProvEntries, editable)
-		if editable && !v.MobileCompact {
-			v.renderPlateMatrixBrush(tok, p, geometry, pinnedSet, excludedSet)
-		}
 
 		if editable {
 			if tx := v.pendingPlateDiff[p.ID]; tx != nil {
@@ -3023,7 +3025,7 @@ func (v *View) plate(p *Plate) {
 		_ = dark
 	}
 	renderUnifiedModuleShell(v, plateIcon, p.ID, title, meta, editable, func() {
-		if editable && !v.MobileCompact {
+		if editable {
 			brushLbl := "梯度拖拽"
 			brushVariant := components.ButtonGhost
 			if v.isPlateGradientBrushOpen(p.ID) {
@@ -3035,10 +3037,6 @@ func (v *View) plate(p *Plate) {
 				OnClick(func() {
 					v.togglePlateGradientBrush(p.ID)
 				})
-		}
-		if totalWells > 0 {
-			assignedFrac := float32(len(wells)) / float32(totalWells)
-			geo.ProgressRing(tok.Tokens, assignedFrac, geo.WithProgressSize(14), geo.WithProgressLabel("孔位排布进度"))
 		}
 		if editable && !v.MobileCompact {
 			normTopo := normalizePlateTopology(p.Topology)
@@ -3124,14 +3122,16 @@ func (v *View) plate(p *Plate) {
 				}
 			})
 		}
-		if editable && !v.MobileCompact && v.UnifiedLive && len(layerNames) == 0 && !*newLayerOpen {
+		if editable && !v.MobileCompact && v.UnifiedLive && !*newLayerOpen {
 			hdrLayerBtn := compactIconButton(lucide.Layers(), "新建孔板图层", components.ButtonGhost).OnClick(func() {
 				*newLayerOpen = true
 				newLayerOpenSig.Set(true)
 				v.invalidate()
 			})
 			components.Tooltip(hdrLayerBtn, "新建维度图层")
-			renderNewLayerPopover(hdrLayerBtn)
+			if len(layerNames) == 0 {
+				renderNewLayerPopover(hdrLayerBtn)
+			}
 		}
 		if v.ReadOnly {
 			inlineBadge("只读视图")
@@ -4678,6 +4678,31 @@ func (v *View) emitAnyModuleEdit(moduleID string, props map[string]any) {
 	}
 	if v.Doc == nil || !v.Can(PermDocumentEdit) {
 		return
+	}
+	if v.DocEngine() != nil {
+		_, txErr := v.ApplySemanticTx(docengine.TxRequest{
+			Author:    "human",
+			Mode:      v.docEngineMode(),
+			PinPolicy: docengine.PolicySkipPinned,
+			Commands: []docengine.TxCommand{
+				docengine.UpdateModuleCmd{
+					ModuleID: moduleID,
+					Patch:    props,
+				},
+			},
+		})
+		if txErr == nil {
+			return
+		}
+		var sealErr *docengine.ErrSealedDesign
+		var modeErr *docengine.ErrModeLabShield
+		var pinErr *docengine.ErrPinnedWellConflict
+		var revErr *docengine.ErrRevConflict
+		if errors.As(txErr, &sealErr) || errors.As(txErr, &modeErr) || errors.As(txErr, &pinErr) || errors.As(txErr, &revErr) {
+			v.PlateSampleError = txErr.Error()
+			v.invalidate()
+			return
+		}
 	}
 	source, err := v.Doc.UpdateModule(moduleID, props)
 	if err != nil {

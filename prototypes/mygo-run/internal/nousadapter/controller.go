@@ -12,6 +12,7 @@ import (
 	"github.com/LLLin000/AsterNous/pkg/host"
 	"github.com/LLLin000/AsterNous/pkg/tx"
 	nousui "github.com/LLLin000/AsterNous/ui"
+	"github.com/egoist/mygo/ui"
 )
 
 // LiveController binds a nousui.ChatStore to a real *nousui.LiveController
@@ -48,18 +49,26 @@ func NewLiveControllerWithOptions(p DocProvider, store *nousui.ChatStore, postFn
 	}
 	h := NewHost(p)
 	vaultRoot := p.vaultRoot()
+	// Initialize Settings and SelectedModel with fresh signals before returning
+	// the store so lazy initialization during render never triggers owned writes.
+	initSettings := store.Settings.Peek()
+	initModel := store.SelectedModel.Peek()
+	hasInitOverride := false
 	if st, err := nousui.LoadSettingsFile(vaultRoot); err == nil {
-		store.Settings.Set(st)
-		store.SelectedModel.Set(st.ModelID)
+		initSettings = st
+		initModel = st.ModelID
+		hasInitOverride = true
 	}
 	if opts.AlwaysAskEdit != nil {
-		st := store.Settings.Peek()
-		st.AlwaysAskEdit = *opts.AlwaysAskEdit
-		store.Settings.Set(st)
+		initSettings.AlwaysAskEdit = *opts.AlwaysAskEdit
+		hasInitOverride = true
 	} else if p.AlwaysAskEdit != nil {
-		st := store.Settings.Peek()
-		st.AlwaysAskEdit = p.AlwaysAskEdit()
-		store.Settings.Set(st)
+		initSettings.AlwaysAskEdit = p.AlwaysAskEdit()
+		hasInitOverride = true
+	}
+	if hasInitOverride {
+		store.Settings = ui.NewSignal(initSettings)
+		store.SelectedModel = ui.NewSignal(initModel)
 	}
 	aciMode := opts.ACIMode
 	if aciMode == "" {

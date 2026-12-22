@@ -1,6 +1,7 @@
 package manuscript
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
@@ -10,7 +11,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	coreviz "github.com/LLLin000/AsterCore/asterviz"
+	"github.com/LLLin000/AsterCore/asterviz/ir"
+	corevizrt "github.com/LLLin000/AsterCore/asterviz/runtime"
+	"github.com/LLLin000/AsterCore/docengine"
 	"github.com/LLLin000/AsterCore/vizui"
+	"github.com/LLLin000/AsterCore/vizui/asterviz_atoms"
 	"github.com/LLLin000/AsterUI/geo"
 	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/asterviz"
@@ -19,6 +24,7 @@ import (
 
 // InstallAsterVizBridge wires SEH-01/SEH-04 authoritative calculator projections
 // (asterdoc.BuildCalcProjectionData -> asterviz.ResolveProjection -> asterviz.RenderAbstractCalculator)
+// and live compiled ir.DocumentIR rendering (asterviz.RenderDynamicDocumentIR)
 // across all 4 semantic density levels into reg.
 func InstallAsterVizBridge(reg *ProjectionRegistry, st *State) {
 	if reg == nil {
@@ -46,6 +52,31 @@ func InstallAsterVizBridge(reg *ProjectionRegistry, st *State) {
 			renderCalculatorBridgeOperate(ctx, st, mod)
 		},
 	})
+	for _, kind := range []string{"asterviz", "document_ir"} {
+		k := kind
+		reg.Register(ProjectionEntry{
+			Capability: ProjectionCapability{
+				Kind:            k,
+				Label:           "动态视图",
+				SupportsMicro:   true,
+				SupportsCompact: true,
+				SupportsBody:    true,
+				SupportsOperate: true,
+			},
+			RenderMicro: func(ctx ProjectionContext, mod ModuleRef) {
+				renderDocumentIRBridge(ctx, mod, asterviz.DensityMicro)
+			},
+			RenderCompact: func(ctx ProjectionContext, mod ModuleRef) {
+				renderDocumentIRBridge(ctx, mod, asterviz.DensityCompact)
+			},
+			RenderBody: func(ctx ProjectionContext, mod ModuleRef) {
+				renderDocumentIRBridge(ctx, mod, asterviz.DensityBody)
+			},
+			RenderOperate: func(ctx ProjectionContext, mod ModuleRef) {
+				renderDocumentIRBridge(ctx, mod, asterviz.DensityOperate)
+			},
+		})
+	}
 }
 
 // BuildAbstractCalcViewData compiles authoritative asterdoc.CalcProjectionData into
@@ -454,6 +485,10 @@ func renderCalculatorBridgeWithDensity(ctx ProjectionContext, st *State, mod Mod
 	}
 
 	effMod := previewModuleWithDraft(st, mod)
+	if irDoc := ExtractModuleDocumentIR(effMod); irDoc != nil {
+		RenderManuscriptDocumentIR(ctx, irDoc, nil, nil, densityToAtomDensity(requested), nil)
+		return
+	}
 	var prefs asterviz.UserProjectionPrefs
 	if st != nil {
 		prefs = st.ProjectionPrefs
@@ -564,6 +599,10 @@ func renderCalculatorBridgeOperate(ctx ProjectionContext, st *State, mod ModuleR
 	}
 
 	effMod := previewModuleWithDraft(st, mod)
+	if irDoc := ExtractModuleDocumentIR(effMod); irDoc != nil {
+		RenderManuscriptDocumentIR(ctx, irDoc, nil, nil, asterviz_atoms.DensityWorkspace, nil)
+		return
+	}
 	var prefs asterviz.UserProjectionPrefs
 	if st != nil {
 		prefs = st.ProjectionPrefs
@@ -905,5 +944,121 @@ func RenderSharedManuscriptStep(
 		dilutionSt,
 		allocSt,
 		timeline,
+	)
+}
+
+// ExtractModuleDocumentIR decodes a compiled ir.DocumentIR attached to a Manuscript
+// module via Data["ir"], Data["document_ir"], Data["ir_json"], or directly in Data.
+func ExtractModuleDocumentIR(mod ModuleRef) *ir.DocumentIR {
+	if len(mod.Data) == 0 && mod.Module != nil {
+		mod.Data = mod.Module.Data
+	}
+	if len(mod.Data) == 0 {
+		return nil
+	}
+	for _, key := range []string{"document_ir", "ir", "ir_json"} {
+		raw, ok := mod.Data[key]
+		if !ok || raw == nil {
+			continue
+		}
+		if doc := coerceDocumentIR(raw); doc != nil {
+			return doc
+		}
+	}
+	if _, hasRoot := mod.Data["root"]; hasRoot {
+		if _, hasNodes := mod.Data["nodes"]; hasNodes {
+			return coerceDocumentIR(mod.Data)
+		}
+	}
+	return nil
+}
+
+func coerceDocumentIR(raw any) *ir.DocumentIR {
+	switch v := raw.(type) {
+	case *ir.DocumentIR:
+		if v != nil && v.Root != "" && len(v.Nodes) > 0 && v.Nodes[v.Root] != nil {
+			return v
+		}
+	case ir.DocumentIR:
+		if v.Root != "" && len(v.Nodes) > 0 && v.Nodes[v.Root] != nil {
+			cp := v
+			return &cp
+		}
+	case string:
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" || trimmed[0] != '{' {
+			return nil
+		}
+		var doc ir.DocumentIR
+		if json.Unmarshal([]byte(trimmed), &doc) == nil && doc.Root != "" && len(doc.Nodes) > 0 && doc.Nodes[doc.Root] != nil {
+			return &doc
+		}
+	case []byte:
+		var doc ir.DocumentIR
+		if json.Unmarshal(v, &doc) == nil && doc.Root != "" && len(doc.Nodes) > 0 && doc.Nodes[doc.Root] != nil {
+			return &doc
+		}
+	default:
+		b, err := json.Marshal(v)
+		if err != nil {
+			return nil
+		}
+		var doc ir.DocumentIR
+		if json.Unmarshal(b, &doc) == nil && doc.Root != "" && len(doc.Nodes) > 0 && doc.Nodes[doc.Root] != nil {
+			return &doc
+		}
+	}
+	return nil
+}
+
+func densityToAtomDensity(d asterviz.DensityLevel) asterviz_atoms.Density {
+	switch d {
+	case asterviz.DensityMicro:
+		return asterviz_atoms.DensityChip
+	case asterviz.DensityCompact:
+		return asterviz_atoms.DensityCompact
+	case asterviz.DensityOperate:
+		return asterviz_atoms.DensityWorkspace
+	default:
+		return asterviz_atoms.DensityBody
+	}
+}
+
+func renderDocumentIRBridge(ctx ProjectionContext, mod ModuleRef, density asterviz.DensityLevel) {
+	irDoc := ExtractModuleDocumentIR(mod)
+	if irDoc == nil {
+		return
+	}
+	RenderManuscriptDocumentIR(ctx, irDoc, nil, nil, densityToAtomDensity(density), nil)
+}
+
+// RenderManuscriptDocumentIR routes a compiled ir.DocumentIR live through
+// asterviz.RenderDynamicDocumentIR using AsterLab's active LayoutContext so
+// Manuscript and Chat share the exact same asterviz_atoms rendering engine.
+func RenderManuscriptDocumentIR(
+	ctx ProjectionContext,
+	doc *ir.DocumentIR,
+	rt *corevizrt.Runtime,
+	eng *docengine.Engine,
+	density asterviz_atoms.Density,
+	l3Renderer asterviz.L3BlockRendererFunc,
+	opts ...asterviz_atoms.RenderOption,
+) ui.Element {
+	if rt == nil && doc != nil {
+		adapter := corevizrt.NewLiveDocAdapter(eng)
+		if built, err := corevizrt.NewRuntime(doc, nil, adapter); err == nil {
+			rt = built
+		} else {
+			rt = &corevizrt.Runtime{Doc: doc}
+		}
+	}
+	return asterviz.RenderDynamicDocumentIR(
+		doc,
+		rt,
+		eng,
+		ctx.Layout.Tokens.Tokens,
+		density,
+		l3Renderer,
+		opts...,
 	)
 }

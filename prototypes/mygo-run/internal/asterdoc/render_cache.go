@@ -43,6 +43,7 @@ var (
 	stepCache       = make(map[stepTreeCacheKey]*StepTree, 16)
 	outlineCache    = make(map[docCacheKey][]*OutlineNode, 16)
 	relCache        = make(map[docCacheKey][]ResolvedRelation, 16)
+	sciGraphCache   = make(map[docCacheKey]*SciGraph, 16)
 	svgMetricsCache = make(map[uint64]svgMetricsCacheVal, 32)
 	latexASTCache   = make(map[string]latexCacheVal, 32)
 
@@ -80,6 +81,7 @@ func ResetRenderCaches() {
 	clear(stepCache)
 	clear(outlineCache)
 	clear(relCache)
+	clear(sciGraphCache)
 	clear(svgMetricsCache)
 	clear(latexASTCache)
 	renderCacheMu.Unlock()
@@ -203,6 +205,35 @@ func CachedResolveRelations(doc *Document) []ResolvedRelation {
 		clear(relCache)
 	}
 	relCache[key] = res
+	renderCacheMu.Unlock()
+	return res
+}
+
+// CachedBuildSciGraph memoizes BuildSciGraph across frames keyed by document
+// source hash, length, and module count in a thread-safe bounded cache.
+func CachedBuildSciGraph(doc *Document) *SciGraph {
+	if doc == nil {
+		return nil
+	}
+	h, ln, mods := docKeyParts(doc.Source, doc)
+	key := docCacheKey{hash: h, length: ln, modCount: mods}
+
+	renderCacheMu.RLock()
+	if cached, ok := sciGraphCache[key]; ok {
+		renderCacheMu.RUnlock()
+		renderCacheHits.Add(1)
+		return cached
+	}
+	renderCacheMu.RUnlock()
+
+	renderCacheMisses.Add(1)
+	res := BuildSciGraph(doc)
+
+	renderCacheMu.Lock()
+	if len(sciGraphCache) >= renderCacheMaxEntries {
+		clear(sciGraphCache)
+	}
+	sciGraphCache[key] = res
 	renderCacheMu.Unlock()
 	return res
 }

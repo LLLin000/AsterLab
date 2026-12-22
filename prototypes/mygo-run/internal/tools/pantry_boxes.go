@@ -943,7 +943,7 @@ func boxSlotSearchMatches(query string, box PantryBox, slotMap map[string]runs.P
 
 func renderPantryBoxInteriorView(w *Workspace, tok theme.Tokens, box PantryBox) {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	spec := LookupPantryBoxSpec(box.Kind)
 	slotMap := w.BoxSlotMap(box)
 	occupied, uniqueCnt, alertCnt, _ := w.BoxStats(box, "")
@@ -1093,7 +1093,7 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 			boxSheetOpen.Set(false)
 			return
 		}
-		t := c.Theme()
+		t := ui.Untrack(c.Theme)
 		winH := c.Size().Peek().Height
 		bottomSafe := c.SafeArea().Peek().Bottom
 		sheetBodyH := winH*0.94 - float32(tok.Spacing24) - bottomSafe
@@ -1288,7 +1288,7 @@ func renderBoxSlotGrid(
 	slotMap map[string]runs.PantryItem,
 ) {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	dark := t.Dark
 	matches := boxSlotSearchMatches(w.pantrySearch, box, slotMap, w)
 	hasQuery := strings.TrimSpace(w.pantrySearch) != ""
@@ -1484,7 +1484,7 @@ func renderBoxCellContent(
 	occupied, selected, isMatch, dark bool,
 ) {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	if !occupied {
 		coordColor := tok.TextMuted.Alpha(0.75)
 		if selected {
@@ -1557,7 +1557,7 @@ func renderBoxInspectorPanel(
 	slotMap map[string]runs.PantryItem,
 ) {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	selSlot := w.selectedBoxSlot
 	item, occupied := slotMap[selSlot]
 
@@ -1766,7 +1766,7 @@ func (w *Workspace) looseReagentsForBox(box PantryBox) []runs.PantryItem {
 
 func (w *Workspace) renderPantryBoxDialog() {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	tok := theme.GetTokens(t)
 	title := "新建储藏室收纳盒 / 离心管架"
 	if w.boxEditingID != "" {
@@ -1955,7 +1955,7 @@ func (w *Workspace) renderPantryBoxDialog() {
 
 func (w *Workspace) renderMobilePantryBoxPage(tok theme.Tokens, title string) {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	sa := c.SafeArea().Peek()
 	topSafe, rightSafe, bottomSafe, leftSafe := sa.Top, sa.Right, sa.Bottom, sa.Left
 	ui.Column().Key("mb-box-root").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas)).Modal().Children(func() {

@@ -4924,9 +4924,20 @@ func main() {
 	page, step := "project", "design-l929"
 	_ = step
 
-	runSvc, runErr := runs.NewRunService()
-	designSvc, designErr := runs.NewDesignService()
-	timeBudgetSvc, timeBudgetErr := runs.NewTimeBudgetService()
+	var (
+		runSvc        runs.RunService
+		designSvc     runs.DesignService
+		timeBudgetSvc runs.TimeBudgetService
+		runErr        error
+		designErr     error
+		timeBudgetErr error
+	)
+	legacyNativeFFI := os.Getenv("ASTERLAB_ENABLE_LEGACY_NATIVE_FFI") == "1"
+	if legacyNativeFFI {
+		runSvc, runErr = runs.NewRunService()
+		designSvc, designErr = runs.NewDesignService()
+		timeBudgetSvc, timeBudgetErr = runs.NewTimeBudgetService()
+	}
 
 	a := &app{
 		page:           &page,
@@ -4949,11 +4960,12 @@ func main() {
 	}()
 	// Per ADR-0002, `.asterml` local Vault is the single source of truth and runs
 	// natively in pure Go without requiring the optional legacy Runs.dll native bridge.
-	// Log missing native services quietly instead of showing a blocking error banner.
-	if designErr != nil || runErr != nil || designSvc == nil {
-		log.Printf("running in pure-Go local Vault mode (optional legacy native bridge unavailable: run=%v design=%v)", runErr, designErr)
+	if legacyNativeFFI {
+		if designErr != nil || runErr != nil || designSvc == nil {
+			log.Printf("running in pure-Go local Vault mode (optional legacy native bridge unavailable: run=%v design=%v)", runErr, designErr)
+		}
+		log.Printf("native services: run=%v(%v) design=%v(%v) time-budget=%v(%v)", runSvc != nil, runErr, designSvc != nil, designErr, timeBudgetSvc != nil, timeBudgetErr)
 	}
-	log.Printf("native services: run=%v(%v) design=%v(%v) time-budget=%v(%v)", runSvc != nil, runErr, designSvc != nil, designErr, timeBudgetSvc != nil, timeBudgetErr)
 	today := time.Now().Format("2006-01-02")
 	a.shell = &shell.Shell{
 		Project:      "",
@@ -5850,7 +5862,12 @@ func main() {
 			_ = mygo.App.Dock.SetIcon(pngIcon)
 		}
 		if err := a.initVaultWorkspace(""); err != nil {
-			a.syncErr = err.Error()
+			msg := formatVaultInitError(err)
+			a.syncErr = msg
+			if a.shell != nil {
+				a.shell.VaultLauncherErr = msg
+				a.shell.VaultLauncherOpen = true
+			}
 		}
 		_, _ = a.checkAndRecoverEmergencyDrafts()
 		a.wireRecoveryHost()
@@ -6139,7 +6156,7 @@ func (a *app) renderSyncErrorBanner() {
 	if a.syncErr == "" {
 		return
 	}
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	tokens := theme.GetTokens(t)
 	ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(1), t.Space(2)), style.Background(tokens.DangerBg), style.BorderWidth(1), style.BorderColor(tokens.DangerText), style.Align(style.Center), style.Gap(t.Space(1.5))).Children(func() {
 		ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {

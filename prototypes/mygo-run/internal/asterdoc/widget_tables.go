@@ -31,10 +31,33 @@ func geoRoleForGroup(role string) geo.DotRole {
 }
 
 func renderGroupDotMatrix(tok theme.Tokens, role string, indN, techR int, dotColor style.Color) {
-	if indN <= 0 || techR <= 0 {
+	if techR <= 0 {
 		return
 	}
 	dotRole := geoRoleForGroup(role)
+	if indN <= 0 {
+		ui.Column().
+			Style(
+				style.Align(style.Start),
+				style.Gap(0),
+				style.Padding(0, float32(tok.Spacing4)),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Background(tok.WarningBg),
+				style.MaxWidth(style.Fill),
+			).
+			Tooltip("未设独立样本，仅填写技术复孔，存在伪重复风险").
+			Children(func() {
+				geo.DotMatrix(tok.Tokens, 1, techR, geo.WithRole(geo.DotTreatment), geo.WithDotColor(tok.Warning))
+				ui.Text(fmt.Sprintf("n=? × %d", techR)).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.FontWeight(style.Medium),
+					style.FontFeatures("tnum"),
+					style.TextColor(tok.WarningText),
+					style.SingleLine(true),
+				)
+			})
+		return
+	}
 	opts := []geo.DotMatrixOption{geo.WithRole(dotRole)}
 	// Omit explicit color override for pseudoreplication so geo.DotMatrix applies tok.Warning.
 	if !(indN == 1 && techR >= 4) {
@@ -430,9 +453,11 @@ func (v *View) renderUnifiedGroupTable(
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(dotColor), style.NoShrink(true))
 						ui.Text(gname).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1))
-						if indN > 0 && techR > 0 {
+						if techR > 0 {
 							renderGroupDotMatrix(tok, textValue(rm, "role"), int(indN), int(techR), dotColor)
-							ui.Textf("%d 孔", int(indN)*int(techR)).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+							if indN > 0 {
+								ui.Textf("%d 孔", int(indN)*int(techR)).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+							}
 						}
 					})
 				}
@@ -783,7 +808,7 @@ func (v *View) renderUnifiedGroupTable(
 							if showTechRepCol {
 								renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing48)*1.05, rowHover)
 							}
-							if !strings.EqualFold(role, "blank") && indN > 0 && techR > 0 {
+							if !strings.EqualFold(role, "blank") && techR > 0 {
 								if editable {
 									v.renderEditableGroupDotMatrix(tok, moduleID, rows, idx, gid, role, int(indN), int(techR), dotColor)
 								} else {
@@ -977,8 +1002,8 @@ func (v *View) renderUnifiedGroupTable(
 				dotsColW := float32(tok.Spacing48) * 1.6
 				hasAnyDots := false
 				for idx, rm := range rows {
-					_, _, _, _, _, _, rIndN, rTechR := rowMeta(idx, rm)
-					if rIndN > 0 && rTechR > 0 {
+					_, _, _, _, _, _, _, rTechR := rowMeta(idx, rm)
+					if rTechR > 0 {
 						hasAnyDots = true
 						break
 					}
@@ -1069,7 +1094,7 @@ func (v *View) renderUnifiedGroupTable(
 													ui.Text("n=").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 												}
 												renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing24)+float32(tok.Spacing4), rowHover)
-												if repStr != "" || rowHover.Get() {
+												if repStr != "" || rowHover.Get() || v.MobileCompact {
 													ui.Text("×").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 													renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing24)+float32(tok.Spacing8), rowHover)
 												}
@@ -1078,7 +1103,7 @@ func (v *View) renderUnifiedGroupTable(
 									} else {
 										ui.Text(nBadge).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true))
 									}
-									if indN > 0 && techR > 0 {
+									if techR > 0 {
 										if editable {
 											v.renderEditableGroupDotMatrix(tok, moduleID, rows, idx, gid, role, int(indN), int(techR), dotColor)
 										} else {
@@ -1131,7 +1156,7 @@ func (v *View) renderUnifiedGroupTable(
 								ui.Row().Style(style.Width(dotsColW), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 									if strings.EqualFold(role, "blank") {
 										ui.Text(fmt.Sprintf("%d 个空白孔", v.blankWellCountForGroup(gid, role, indN, techR))).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
-									} else if indN > 0 && techR > 0 {
+									} else if techR > 0 {
 										if editable {
 											v.renderEditableGroupDotMatrix(tok, moduleID, rows, idx, gid, role, int(indN), int(techR), dotColor)
 										} else {

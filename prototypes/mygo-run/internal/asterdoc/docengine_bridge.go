@@ -5,8 +5,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/LLLin000/AsterCore/docengine"
+	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/geo/interact"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo/style"
@@ -14,8 +17,24 @@ import (
 
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
-	"github.com/LLLin000/AsterUI/components"
+	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 )
+
+var (
+	sharedInteractMu   sync.Mutex
+	sharedInteractCtrl *interact.SessionController
+)
+
+// SharedInteractController returns the process-wide interact.SessionController
+// shared between asterdoc geometric handles and the mobile VernierScrubRail overlay.
+func SharedInteractController() *interact.SessionController {
+	sharedInteractMu.Lock()
+	defer sharedInteractMu.Unlock()
+	if sharedInteractCtrl == nil {
+		sharedInteractCtrl = interact.NewSessionController()
+	}
+	return sharedInteractCtrl
+}
 
 // DocEngine returns a lazily initialized, source-synced *docengine.Engine handle
 // backed by v.Doc.Source. It avoids reparsing unless the markdown source changes.
@@ -30,13 +49,76 @@ func (v *View) DocEngine() *docengine.Engine {
 	if v.docEng != nil && v.docEngSource == src {
 		return v.docEng
 	}
+	if v.docEng != nil {
+		if err := v.docEng.SyncExternalSource(src); err == nil {
+			v.docEngSource = src
+			return v.docEng
+		}
+		return v.docEng
+	}
 	eng, err := docengine.New(src)
 	if err != nil {
-		return v.docEng
+		return nil
 	}
 	v.docEng = eng
 	v.docEngSource = src
 	return v.docEng
+}
+
+// SyncDocEngineSource reconciles an external or host Undo/Redo markdown source
+// update into v.docEng while preserving the *docengine.Engine instance so
+// v.Doc, v.docEng, EvalSnapshot, and WellProvenance stay in atomic lockstep.
+func (v *View) SyncDocEngineSource(source string) {
+	if v == nil {
+		return
+	}
+	if strings.TrimSpace(source) == "" {
+		v.docEng = nil
+		v.docEngSource = ""
+		return
+	}
+	if v.docEng == nil {
+		if eng, err := docengine.New(source); err == nil {
+			v.docEng = eng
+			v.docEngSource = source
+			if d := eng.Document(); d != nil {
+				if v.Doc != nil {
+					*v.Doc = *d
+				} else {
+					cp := *d
+					v.Doc = &cp
+				}
+			}
+		}
+		return
+	}
+	if err := v.docEng.SyncExternalSource(source); err == nil {
+		v.docEngSource = source
+		if d := v.docEng.Document(); d != nil {
+			if v.Doc != nil {
+				*v.Doc = *d
+			} else {
+				cp := *d
+				v.Doc = &cp
+			}
+		}
+		return
+	}
+	v.docEngSource = source
+}
+
+// SciGraph returns the live SciGraph from docengine when available, falling back
+// to the memoized CachedBuildSciGraph cache.
+func (v *View) SciGraph() *SciGraph {
+	if v == nil || v.Doc == nil {
+		return nil
+	}
+	if eng := v.DocEngine(); eng != nil {
+		if snap := eng.Snapshot(); snap != nil && snap.Graph != nil {
+			return snap.Graph
+		}
+	}
+	return CachedBuildSciGraph(v.Doc)
 }
 
 func (v *View) docEngineMode() string {
@@ -55,16 +137,22 @@ func (v *View) docEngineMode() string {
 	}
 }
 
-func (v *View) syncSourceFromDocEngine(nextSrc string) {
+func (v *View) syncSourceFromDocEngine(nextSrc string, nextDoc *Document) {
 	if v == nil || nextSrc == "" {
 		return
 	}
 	v.docEngSource = nextSrc
-	if parsed, err := Parse(nextSrc); err == nil && parsed != nil {
+	if nextDoc == nil {
+		if parsed, err := Parse(nextSrc); err == nil {
+			nextDoc = parsed
+		}
+	}
+	if nextDoc != nil {
 		if v.Doc != nil {
-			*v.Doc = *parsed
+			*v.Doc = *nextDoc
 		} else {
-			v.Doc = parsed
+			cp := *nextDoc
+			v.Doc = &cp
 		}
 	}
 	if v.OnChange != nil {
@@ -94,7 +182,7 @@ func (v *View) ApplySemanticTx(req docengine.TxRequest) (*docengine.TxResult, er
 		return res, err
 	}
 	if res != nil && res.Applied && !res.DryRun && res.Source != "" {
-		v.syncSourceFromDocEngine(res.Source)
+		v.syncSourceFromDocEngine(res.Source, eng.Document())
 		v.invalidate()
 	}
 	return res, nil
@@ -258,8 +346,11 @@ func (v *View) hasPinnedInSelection(plate *Plate, selected []string) bool {
 }
 
 func (v *View) ensureInteractController() *interact.SessionController {
+	if v == nil {
+		return SharedInteractController()
+	}
 	if v.interactCtrl == nil {
-		v.interactCtrl = interact.NewSessionController()
+		v.interactCtrl = SharedInteractController()
 	}
 	return v.interactCtrl
 }
@@ -371,7 +462,7 @@ func (v *View) renderPinnedProvenanceStrip(tok theme.Tokens, plate *Plate, entri
 		})
 }
 
-func (v *View) renderPlateMatrixBrush(tok theme.Tokens, plate *Plate, geom Geometry, pinnedSet, excludedSet map[string]bool) {
+func (v *View) renderPlateMatrixBrush(tok theme.Tokens, plate *Plate, geom Geometry, pinnedSet, excludedSet map[string]bool, idxMap map[string]int, lblMap map[string]string, dark bool) {
 	if !v.isPlateGradientBrushOpen(plate.ID) {
 		return
 	}
@@ -395,120 +486,353 @@ func (v *View) renderPlateMatrixBrush(tok theme.Tokens, plate *Plate, geom Geome
 		layer = strings.TrimSpace(v.plateFactorKey[plate.ID])
 	}
 
+	cellSize := float32(tok.Spacing24)
+	cellGap := float32(tok.Spacing4)
+	if geom.Columns > 12 {
+		cellSize = float32(tok.Spacing12) + float32(tok.Spacing4)*0.5
+		cellGap = float32(tok.Spacing4) * 0.5
+	} else if geom.Columns <= 6 {
+		cellSize = float32(tok.Spacing32)
+		cellGap = float32(tok.Spacing4)
+	}
+	gridPad := float32(tok.Spacing8)
+	totalW := gridPad*2 + float32(geom.Columns)*cellSize + float32(max(0, geom.Columns-1))*cellGap
+	totalH := gridPad*2 + float32(geom.Rows)*cellSize + float32(max(0, geom.Rows-1))*cellGap
+
+	wellGroups := plate.WellGroups()
+	var dragSess *docengine.DragSession
+
+	renderBrushCanvas := func() {
+		ui.Row().Style(style.Align(style.End), style.Gap(float32(tok.Spacing4)), style.NoShrink(true)).Children(func() {
+			// Row coordinate labels (A..H) aligned to the MatrixBrush grid bottom.
+			ui.Column().Style(style.Height(totalH), style.Padding(gridPad, 0), style.Gap(cellGap), style.Align(style.End), style.NoShrink(true)).Children(func() {
+				for r := 0; r < geom.Rows; r++ {
+					ui.Box().Style(style.Height(cellSize), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+						ui.Text(string(rune('A' + r%26))).Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.FontFeatures("tnum"),
+							style.TextColor(tok.TextMuted),
+							style.SingleLine(true),
+						)
+					})
+				}
+			})
+
+			ui.Column().Style(style.Gap(float32(tok.Spacing4)), style.NoShrink(true)).Children(func() {
+				// Column coordinate labels (1..12).
+				ui.Row().Style(style.Width(totalW), style.Padding(0, gridPad), style.Gap(cellGap), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+					for col := 0; col < geom.Columns; col++ {
+						ui.Box().Style(style.Width(cellSize), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+							ui.Text(strconv.Itoa(col+1)).Style(
+								style.FontSize(float32(tok.TextMeta)),
+								style.FontFeatures("tnum"),
+								style.TextColor(tok.TextMuted),
+								style.SingleLine(true),
+							)
+						})
+					}
+				})
+
+				// Interactive MatrixBrush with bottom-anchored pixel-aligned group color overlay.
+				ui.Box().Style(style.NoShrink(true)).Children(func() {
+					interact.MatrixBrush(
+						tok.Tokens,
+						geom.Rows,
+						geom.Columns,
+						interact.WithMatrixLabel("梯度拖拽 "+plate.ID),
+						interact.WithMatrixMode(interact.BrushModeGradient),
+						interact.WithMatrixGradient(topVal, factor, false, unit),
+						interact.WithMatrixCellMetrics(cellSize, cellGap),
+						interact.WithMatrixPinnedWells(pinnedSet),
+						interact.WithMatrixExcludedWells(excludedSet),
+						interact.WithMatrixController(v.ensureInteractController()),
+						interact.WithMatrixGradientHooks(interact.DragHooks[interact.MatrixGradientIntent]{
+							OnBegin: func(_ interact.MatrixGradientIntent) {
+								if sess, sErr := v.BeginGeometricDrag("plate:" + plate.ID); sErr == nil {
+									dragSess = sess
+								}
+							},
+							OnCancel: func(_ interact.MatrixGradientIntent) {
+								if dragSess != nil {
+									dragSess.Cancel()
+									dragSess = nil
+								}
+							},
+							OnCommit: func(_, final interact.MatrixGradientIntent) {
+								if dragSess != nil {
+									dragSess.Cancel()
+									dragSess = nil
+								}
+								if len(final.Wells) == 0 {
+									return
+								}
+								opID := fmt.Sprintf("grad-%s-%s", strings.ToLower(final.OriginWell), strings.ToLower(final.EndWell))
+								tv := final.TopVal
+								if tv <= 0 {
+									tv = topVal
+								}
+								fac := final.Factor
+								if fac <= 1 {
+									fac = factor
+								}
+								op := FillOp{
+									ID:       opID,
+									Kind:     "serial_dilution",
+									Layer:    layer,
+									Wells:    append([]string(nil), final.Wells...),
+									TopVal:   &QuantityVal{Value: tv, Unit: unit},
+									Factor:   fac,
+									Include0: final.IncludeZero,
+								}
+								res, txErr := v.ApplySemanticTx(docengine.TxRequest{
+									Author:    "human",
+									Mode:      v.docEngineMode(),
+									PinPolicy: docengine.PolicySkipPinned,
+									Commands: []docengine.TxCommand{
+										docengine.ApplyPlateFillOpCmd{
+											PlateID: plate.ID,
+											Op:      op,
+										},
+									},
+								})
+								if txErr != nil {
+									v.PlateSampleError = txErr.Error()
+									v.invalidate()
+									return
+								}
+								v.PlateSampleError = ""
+								if res != nil && len(res.SkippedPinned) > 0 {
+									v.PlateSampleError = fmt.Sprintf("已保留 %d 个锁定孔位：%s", len(res.SkippedPinned), strings.Join(res.SkippedPinned, ", "))
+								}
+								if v.plateColorBy == nil {
+									v.plateColorBy = map[string]string{}
+								}
+								if v.plateFactorKey == nil {
+									v.plateFactorKey = map[string]string{}
+								}
+								v.plateColorBy[plate.ID] = "factor"
+								v.plateFactorKey[plate.ID] = layer
+								v.invalidate()
+							},
+						}),
+					)
+
+					// Pixel-aligned overlay sharing exact group well colors, excluded hatches, and pinned dots.
+					ui.Box().
+						IgnoreInput(true).
+						Style(
+							style.Position(style.Absolute),
+							style.Left(0),
+							style.Bottom(0),
+							style.Width(totalW),
+							style.Height(totalH),
+						).
+						Draw(func(p *ui.Painter, rect ui.Rect) {
+							step := cellSize + cellGap
+							rad := cellSize * 0.42
+							for r := 0; r < geom.Rows; r++ {
+								for col := 0; col < geom.Columns; col++ {
+									wid := fmt.Sprintf("%c%d", rune('A'+r%26), col+1)
+									cx := rect.X + gridPad + float32(col)*step + cellSize/2
+									cy := rect.Y + gridPad + float32(r)*step + cellSize/2
+									if excludedSet[wid] {
+										d := rad * 0.58
+										p.Line(cx-d, cy+d, cx+d, cy-d, 1.0, tok.TextMuted.Alpha(0.55))
+									} else if gid := wellGroups[wid]; gid != "" {
+										gc := plateui.GroupColorIndexed(gid, idxMap, dark)
+										ring := &ui.Path{}
+										ring.Circle(cx, cy, rad)
+										p.FillPath(ring, gc.Alpha(0.28))
+										p.StrokePath(ring, 1.2, gc.Alpha(0.85))
+									}
+									if pinnedSet[wid] {
+										dot := &ui.Path{}
+										dot.Circle(cx+rad*0.65, cy-rad*0.65, 2.2)
+										p.FillPath(dot, tok.Accent)
+									}
+								}
+							}
+						})
+				})
+			})
+		})
+	}
+
 	ui.Column().
 		Key("pl-matrix-brush:"+plate.ID).
 		Style(
 			style.Width(style.Fill),
 			style.Gap(float32(tok.Spacing8)),
 			style.Padding(float32(tok.Spacing8)),
-			style.Radius(float32(tok.ControlRadius)),
+			style.Radius(float32(tok.PanelRadius)),
 			style.Background(tok.Fill1),
 		).
 		Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Text("拖拽起点至终点孔位（如 A1 → A6）生成等比稀释 FillOp").
-					Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Grow(1))
+				ui.Text("拖选起始孔 → 终止孔生成梯度稀释").
+					Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0))
 				components.Button("完成", components.ButtonGhost).
 					Key("pl-matrix-brush-done:" + plate.ID).
 					OnClick(func() {
 						v.togglePlateGradientBrush(plate.ID)
 					})
 			})
-			interact.MatrixBrush(
-				tok.Tokens,
-				geom.Rows,
-				geom.Columns,
-				interact.WithMatrixLabel("梯度拖拽 "+plate.ID),
-				interact.WithMatrixMode(interact.BrushModeGradient),
-				interact.WithMatrixGradient(topVal, factor, false, unit),
-				interact.WithMatrixPinnedWells(pinnedSet),
-				interact.WithMatrixExcludedWells(excludedSet),
-				interact.WithMatrixController(v.ensureInteractController()),
-				interact.WithMatrixGradientHooks(interact.DragHooks[interact.MatrixGradientIntent]{
-					OnCommit: func(_, final interact.MatrixGradientIntent) {
-						if len(final.Wells) == 0 {
-							return
-						}
-						opID := fmt.Sprintf("grad-%s-%s", strings.ToLower(final.OriginWell), strings.ToLower(final.EndWell))
-						tv := final.TopVal
-						if tv <= 0 {
-							tv = topVal
-						}
-						fac := final.Factor
-						if fac <= 1 {
-							fac = factor
-						}
-						op := FillOp{
-							ID:       opID,
-							Kind:     "serial_dilution",
-							Layer:    layer,
-							Wells:    append([]string(nil), final.Wells...),
-							TopVal:   &QuantityVal{Value: tv, Unit: unit},
-							Factor:   fac,
-							Include0: final.IncludeZero,
-						}
-						res, txErr := v.ApplySemanticTx(docengine.TxRequest{
-							Author:    "human",
-							Mode:      v.docEngineMode(),
-							PinPolicy: docengine.PolicySkipPinned,
-							Commands: []docengine.TxCommand{
-								docengine.ApplyPlateFillOpCmd{
-									PlateID: plate.ID,
-									Op:      op,
-								},
-							},
+			if v.MobileCompact || geom.Columns > 12 {
+				ui.ScrollView().Style(style.Width(style.Fill)).Children(func() {
+					renderBrushCanvas()
+				})
+			} else {
+				renderBrushCanvas()
+			}
+			// Shared group legend strip matching plateui.View.
+			if len(plate.Groups) > 0 {
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+					for _, gid := range plate.GroupNames() {
+						lbl := firstNonEmpty(lblMap[gid], gid)
+						gc := plateui.GroupColorIndexed(gid, idxMap, dark)
+						ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)), style.NoShrink(true)).Children(func() {
+							ui.Box().Style(
+								style.Width(float32(tok.Spacing8)),
+								style.Height(float32(tok.Spacing8)),
+								style.Radius(float32(tok.PillRadius)),
+								style.Background(gc),
+								style.NoShrink(true),
+							)
+							ui.Text(fmt.Sprintf("%s · %d", lbl, len(plate.Groups[gid]))).Style(
+								style.FontSize(float32(tok.TextMeta)),
+								style.FontFeatures("tnum"),
+								style.TextColor(tok.TextMuted),
+								style.SingleLine(true),
+							)
 						})
-						if txErr != nil {
-							v.PlateSampleError = txErr.Error()
-							v.invalidate()
-							return
-						}
-						v.PlateSampleError = ""
-						if res != nil && len(res.SkippedPinned) > 0 {
-							v.PlateSampleError = fmt.Sprintf("已保留 %d 个锁定孔位：%s", len(res.SkippedPinned), strings.Join(res.SkippedPinned, ", "))
-						}
-						if v.plateColorBy == nil {
-							v.plateColorBy = map[string]string{}
-						}
-						if v.plateFactorKey == nil {
-							v.plateFactorKey = map[string]string{}
-						}
-						v.plateColorBy[plate.ID] = "factor"
-						v.plateFactorKey[plate.ID] = layer
-						v.invalidate()
-					},
-				}),
-			)
+					}
+				})
+			}
 		})
 }
 
 func (v *View) renderEditableGroupDotMatrix(tok theme.Tokens, moduleID string, rows []map[string]any, idx int, gid, role string, indN, techR int, dotColor style.Color) {
-	if indN <= 0 || techR <= 0 {
+	if techR <= 0 {
 		return
 	}
+	unresolvedN := indN <= 0
+	initClusters := indN
+	if unresolvedN {
+		initClusters = 1
+	}
 	dotRole := geoRoleForGroup(role)
+	if unresolvedN {
+		dotRole = geo.DotTreatment
+	}
 	sig := v.ensureClusterCountSignal(
 		fmt.Sprintf("gt-cluster:%s:%d:%s", moduleID, idx, gid),
-		interact.ClusterCount{Clusters: indN, PerCluster: techR},
+		interact.ClusterCount{Clusters: initClusters, PerCluster: techR},
 	)
-	interact.ClusterHandle(
-		tok.Tokens,
-		sig,
-		interact.WithClusterLabel(fmt.Sprintf("组别 %d 重复结构", idx+1)),
-		interact.WithClusterRole(dotRole),
-		interact.WithClusterBounds(1, 6, 1, 9),
-		interact.WithClusterController(v.ensureInteractController()),
-		interact.WithClusterHooks(interact.DragHooks[interact.ClusterCount]{
-			OnCommit: func(_, final interact.ClusterCount) {
-				if idx < 0 || idx >= len(rows) {
-					return
-				}
-				next := cloneRowsSlice(rows)
-				next[idx]["independent_n"] = final.Clusters
-				next[idx]["technical_repeats"] = final.PerCluster
-				v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
-				v.invalidate()
-			},
-		}),
-	)
+	var dragSess *docengine.DragSession
+	buildRowsPatch := func(c interact.ClusterCount) []map[string]any {
+		next := cloneRowsSlice(rows)
+		if idx >= 0 && idx < len(next) {
+			next[idx]["independent_n"] = c.Clusters
+			next[idx]["technical_repeats"] = c.PerCluster
+		}
+		return next
+	}
+	renderHandle := func() {
+		interact.ClusterHandle(
+			tok.Tokens,
+			sig,
+			interact.WithClusterLabel(fmt.Sprintf("组别 %d 重复结构", idx+1)),
+			interact.WithClusterRole(dotRole),
+			interact.WithClusterBounds(1, 6, 1, 9),
+			interact.WithClusterController(v.ensureInteractController()),
+			interact.WithClusterHooks(interact.DragHooks[interact.ClusterCount]{
+				OnBegin: func(_ interact.ClusterCount) {
+					if v.OnUpdateStepBlock == nil && v.OnUpdateModule == nil && v.Can(PermDocumentEdit) {
+						if sess, err := v.BeginGeometricDrag("group:" + gid); err == nil {
+							dragSess = sess
+						}
+					}
+				},
+				OnPreview: func(cur interact.ClusterCount) {
+					if dragSess != nil && idx >= 0 && idx < len(rows) {
+						_, _ = dragSess.Preview(docengine.UpdateModuleCmd{
+							ModuleID: moduleID,
+							Patch:    map[string]any{"rows": buildRowsPatch(cur)},
+						})
+					}
+				},
+				OnCancel: func(_ interact.ClusterCount) {
+					if dragSess != nil {
+						dragSess.Cancel()
+						dragSess = nil
+					}
+				},
+				OnCommit: func(_, final interact.ClusterCount) {
+					if idx < 0 || idx >= len(rows) {
+						if dragSess != nil {
+							dragSess.Cancel()
+							dragSess = nil
+						}
+						return
+					}
+					next := buildRowsPatch(final)
+					if dragSess != nil {
+						sess := dragSess
+						dragSess = nil
+						_, _ = sess.Preview(docengine.UpdateModuleCmd{
+							ModuleID: moduleID,
+							Patch:    map[string]any{"rows": next},
+						})
+						if res, txErr := sess.Commit("human", v.docEngineMode()); txErr == nil && res != nil && res.Applied && res.Source != "" {
+							v.syncSourceFromDocEngine(res.Source, v.DocEngine().Document())
+							v.invalidate()
+							return
+						}
+					}
+					if v.OnUpdateStepBlock == nil && v.OnUpdateModule == nil && v.Can(PermDocumentEdit) {
+						if _, txErr := v.ApplySemanticTx(docengine.TxRequest{
+							Author:    "human",
+							Mode:      v.docEngineMode(),
+							PinPolicy: docengine.PolicySkipPinned,
+							Commands: []docengine.TxCommand{
+								docengine.UpdateModuleCmd{
+									ModuleID: moduleID,
+									Patch:    map[string]any{"rows": next},
+								},
+							},
+						}); txErr == nil {
+							return
+						}
+					}
+					v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
+					v.invalidate()
+				},
+			}),
+		)
+	}
+	if unresolvedN {
+		ui.Column().
+			Key(fmt.Sprintf("gt-cluster-warn:%s:%d:%s", moduleID, idx, gid)).
+			Style(
+				style.Align(style.Start),
+				style.Gap(0),
+				style.Padding(0, float32(tok.Spacing4)),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Background(tok.WarningBg),
+				style.MaxWidth(style.Fill),
+			).
+			Tooltip("未设独立样本，存在伪重复风险；拖拽或点击设置 n").
+			Children(func() {
+				renderHandle()
+				ui.Text(fmt.Sprintf("n=? × %d", techR)).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.FontWeight(style.Medium),
+					style.FontFeatures("tnum"),
+					style.TextColor(tok.WarningText),
+					style.SingleLine(true),
+				)
+			})
+		return
+	}
+	renderHandle()
 }

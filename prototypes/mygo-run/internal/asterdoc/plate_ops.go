@@ -1,6 +1,7 @@
 package asterdoc
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"runtime"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/LLLin000/AsterCore/docengine"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo"
@@ -1468,6 +1470,29 @@ func (v *View) pastePlateWellAnnotations(p *Plate, ownerStepID string, target []
 func (v *View) togglePlatePinnedWells(p *Plate, selected []string) {
 	if p == nil || len(selected) == 0 {
 		return
+	}
+	if v.StepID == "" && v.OnUpdateStepBlock == nil && v.OnUpdateModule == nil && v.Can(PermDocumentEdit) && v.DocEngine() != nil {
+		if _, err := v.ApplySemanticTx(docengine.TxRequest{
+			Author:    "human",
+			Mode:      v.docEngineMode(),
+			PinPolicy: docengine.PolicySkipPinned,
+			Commands: []docengine.TxCommand{
+				docengine.TogglePinnedWellsCmd{
+					PlateID: p.ID,
+					Wells:   append([]string(nil), selected...),
+				},
+			},
+		}); err == nil {
+			return
+		} else {
+			var sealErr *docengine.ErrSealedDesign
+			var modeErr *docengine.ErrModeLabShield
+			if errors.As(err, &sealErr) || errors.As(err, &modeErr) {
+				v.PlateSampleError = err.Error()
+				v.invalidate()
+				return
+			}
+		}
 	}
 	cur := map[string]bool{}
 	for _, pw := range p.PinnedWells {

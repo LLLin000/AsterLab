@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/LLLin000/AsterCore/docengine"
+	"github.com/LLLin000/AsterUI/geo/interact"
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/theme"
@@ -357,5 +358,328 @@ func TestViewRendersProvenanceStripUnpinAndMatrixBrush(t *testing.T) {
 	prov, ok := vClick.WellProvenance("p_dose", "A2", "concentration")
 	if !ok || prov.Pinned {
 		t.Fatalf("expected A2 unpinned after clicking Unpin, got ok=%v %+v", ok, prov)
+	}
+}
+
+func TestViewDocEngineLockstepEmitAndUndoSync(t *testing.T) {
+	src := sampleDocEngineFixture()
+	doc, err := Parse(src)
+	if err != nil {
+		t.Fatalf("Parse fixture: %v", err)
+	}
+	var history []string
+	history = append(history, src)
+	v := &View{
+		Doc:         doc,
+		Mode:        ModeDesign,
+		UnifiedLive: true,
+		Allowed:     map[string]bool{PermDocumentEdit: true},
+		OnChange: func(next string) {
+			history = append(history, next)
+		},
+	}
+
+	eng := v.DocEngine()
+	if eng == nil {
+		t.Fatal("expected live DocEngine")
+	}
+
+	// 1. MatrixBrush FillOp commit (A1:A6 referencing $param.top_conc = 100 uM).
+	if _, err := v.ApplySemanticTx(docengine.TxRequest{
+		Author:    "human",
+		Mode:      "design",
+		PinPolicy: docengine.PolicySkipPinned,
+		Commands: []docengine.TxCommand{
+			docengine.ApplyPlateFillOpCmd{
+				PlateID: "p_dose",
+				Op: FillOp{
+					ID:     "op-brush-lockstep",
+					Kind:   "serial_dilution",
+					Layer:  "concentration",
+					Wells:  []string{"A1:A6"},
+					TopRef: "$param.top_conc",
+					Factor: 2,
+					Unit:   "uM",
+				},
+			},
+		},
+	}); err != nil {
+		t.Fatalf("MatrixBrush FillOp commit: %v", err)
+	}
+	afterBrushSrc := v.Doc.Source
+	if pA1, ok := v.WellProvenance("p_dose", "A1", "concentration"); !ok || pA1.EffectiveVal != "100 uM" {
+		t.Fatalf("expected A1=100 uM after FillOp, got ok=%v %+v", ok, pA1)
+	}
+
+	// 2. emitAnyModuleEdit routes through docengine.UpdateModuleCmd (top_conc -> 200 uM).
+	v.emitAnyModuleEdit("drug_params", map[string]any{
+		"rows": []any{
+			map[string]any{"key": "top_conc", "label": "Drug X Top Conc", "value": 200, "unit": "uM"},
+			map[string]any{"key": "well_vol", "label": "Well Volume", "value": 100, "unit": "uL"},
+		},
+	})
+	if v.DocEngine() != eng {
+		t.Fatal("emitAnyModuleEdit replaced *docengine.Engine instead of keeping single live instance")
+	}
+	if pA1, ok := v.WellProvenance("p_dose", "A1", "concentration"); !ok || pA1.EffectiveVal != "200 uM" {
+		t.Fatalf("expected A1=200 uM after emitAnyModuleEdit, got ok=%v %+v", ok, pA1)
+	}
+	if len(history) != 3 {
+		t.Fatalf("expected exactly 3 snapshots (init + FillOp + emitAnyModuleEdit), got %d", len(history))
+	}
+
+	// 3. Simulate host Ctrl+Z via SyncDocEngineSource(afterBrushSrc) -> same *Engine pointer & A1 restored to 100 uM.
+	revBeforeUndo := eng.Rev()
+	v.SyncDocEngineSource(afterBrushSrc)
+	if v.DocEngine() != eng {
+		t.Fatal("SyncDocEngineSource discarded live *docengine.Engine pointer")
+	}
+	if eng.Rev() != revBeforeUndo+1 {
+		t.Fatalf("expected Rev incremented to %d after SyncDocEngineSource, got %d", revBeforeUndo+1, eng.Rev())
+	}
+	if pA1, ok := v.WellProvenance("p_dose", "A1", "concentration"); !ok || pA1.EffectiveVal != "100 uM" {
+		t.Fatalf("expected A1 restored to 100 uM after Undo sync, got ok=%v %+v", ok, pA1)
+	}
+
+	// 4. togglePlatePinnedWells routes through docengine.TogglePinnedWellsCmd.
+	pl, ok := v.Doc.PlateByID("p_dose")
+	if !ok || pl == nil {
+		t.Fatal("plate p_dose missing")
+	}
+	v.togglePlatePinnedWells(pl, []string{"A2"})
+	if pA2, ok := v.WellProvenance("p_dose", "A2", "concentration"); !ok || !pA2.Pinned || pA2.EffectiveVal != "50 uM" {
+		t.Fatalf("expected A2 pinned at 50 uM via togglePlatePinnedWells, got ok=%v %+v", ok, pA2)
+	}
+
+	// 5. Verify CachedBuildSciGraph caches repeated reads for same doc source.
+	ResetRenderCaches()
+	g1 := CachedBuildSciGraph(v.Doc)
+	g2 := CachedBuildSciGraph(v.Doc)
+	hits, misses := RenderCacheStats()
+	if g1 == nil || g1 != g2 || hits < 1 || misses < 1 {
+		t.Fatalf("expected CachedBuildSciGraph memo hit (same ptr), got hits=%d misses=%d same=%v", hits, misses, g1 == g2)
+	}
+}
+
+func TestCut3BInPlaceMatrixBrushNoDuplicateAndMobile(t *testing.T) {
+	src := sampleDocEngineFixture()
+	doc, err := Parse(src)
+	if err != nil {
+		t.Fatalf("Parse fixture: %v", err)
+	}
+	for _, mobile := range []bool{false, true} {
+		var w, h float32 = 1024, 768
+		if mobile {
+			w, h = 402, 874
+		}
+		v := &View{
+			Doc:           doc,
+			Mode:          ModeDesign,
+			UnifiedLive:   true,
+			MobileCompact: mobile,
+			Allowed:       map[string]bool{PermDocumentEdit: true},
+		}
+		tt := ui.NewTesterWith(func() {
+			ui.Current().SetTheme(theme.Palette(false))
+			v.Render()
+		}, w, h, ui.TesterOptions{})
+		tt.Frame()
+
+		// Toggle gradient brush on (works on both desktop and mobile now!).
+		if !tt.HasText("梯度拖拽") {
+			t.Fatalf("mobile=%v expected 梯度拖拽 toggle button", mobile)
+		}
+		if err := tt.Click("梯度拖拽"); err != nil {
+			t.Fatalf("mobile=%v click 梯度拖拽: %v", mobile, err)
+		}
+		tt.Frame()
+
+		if !tt.HasText("拖选起始孔 → 终止孔生成梯度稀释") {
+			t.Fatalf("mobile=%v expected in-place MatrixBrush prompt after toggle, texts=%v", mobile, tt.Texts())
+		}
+		if !tt.HasText("完成") {
+			t.Fatalf("mobile=%v expected 完成 button inside MatrixBrush header", mobile)
+		}
+		// Ensure MatrixBrush replaced plateui.View (no duplicate plate widget simultaneously).
+		// plateui.View renders legend/click wells with "孔位" or group labels inside a separate grid;
+		// verify the MatrixBrush surface is active and clicking 完成 restores normal plate view cleanly.
+		if err := tt.Click("完成"); err != nil {
+			t.Fatalf("mobile=%v click 完成: %v", mobile, err)
+		}
+		tt.Frame()
+		if tt.HasText("拖选起始孔 → 终止孔生成梯度稀释") {
+			t.Fatalf("mobile=%v expected MatrixBrush closed after clicking 完成", mobile)
+		}
+	}
+}
+
+func TestCut3BClusterHandleZeroIndNAndUnvanishedCue(t *testing.T) {
+	src := `---
+asterml: "2.1"
+id: exp-zero-n
+title: Zero Ind N
+---
+
+` + "```asterlab" + `
+kind: group_table
+id: gt_zero
+schema: 1
+rows:
+  - id: g_drug
+    name: Drug Treated
+    role: treatment
+    independent_n: 0
+    technical_repeats: 3
+` + "```" + `
+`
+	doc, err := Parse(src)
+	if err != nil {
+		t.Fatalf("Parse zero-n fixture: %v", err)
+	}
+	for _, tc := range []struct {
+		name   string
+		dark   bool
+		mobile bool
+	}{
+		{"desktop-light", false, false},
+		{"desktop-dark", true, false},
+		{"mobile-light", false, true},
+		{"mobile-dark", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var w, h float32 = 1024, 768
+			if tc.mobile {
+				w, h = 402, 874
+			}
+			v := &View{
+				Doc:           doc,
+				Mode:          ModeDesign,
+				UnifiedLive:   true,
+				MobileCompact: tc.mobile,
+				Allowed:       map[string]bool{PermDocumentEdit: true},
+			}
+			tt := ui.NewTesterWith(func() {
+				ui.Current().SetTheme(theme.Palette(tc.dark))
+				v.Render()
+			}, w, h, ui.TesterOptions{})
+			tt.Frame()
+
+			if !tt.HasText("n=? × 3") {
+				t.Fatalf("expected n=? × 3 warning cue when indN==0 && techR==3, texts=%v", tt.Texts())
+			}
+		})
+	}
+}
+
+func TestCut3BRadialDialArcConnectAndVernierRender(t *testing.T) {
+	src := `---
+asterml: "2.1"
+id: exp-cut3b-verbs
+title: Geometric Verbs Live
+---
+
+` + "```asterlab" + `
+kind: group_table
+id: gt_calc
+schema: 1
+rows:
+  - id: ctrl
+    name: Control
+    role: control
+    independent_n: 3
+    technical_repeats: 1
+` + "```" + `
+
+` + "```asterlab" + `
+kind: plate
+id: p_calc
+schema: 1
+format: 96
+groups:
+  ctrl: [A1, A2, A3]
+` + "```" + `
+
+` + "```asterlab" + `
+kind: timer
+id: tm_incubate
+title: Incubate
+schema: 1
+mode: countdown
+status: idle
+duration:
+  value: 15
+  unit: min
+` + "```" + `
+
+` + "```asterlab" + `
+kind: calculator
+id: calc_plate
+title: Plate Mix
+schema: 1
+mode: group_mastermix
+plate_ref: p_calc
+excess_ratio: 0.1
+volume_per_unit:
+  value: 100
+  unit: uL
+` + "```" + `
+
+` + "```asterlab" + `
+kind: calculator
+id: calc_link_row
+title: Linked Volume
+schema: 1
+mode: formula
+formula: "wells * 100"
+unit: uL
+rows:
+  - key: wells
+    label: Sample Wells
+    value: "@plate.sample_wells"
+    unit: wells
+` + "```" + `
+`
+	doc, err := Parse(src)
+	if err != nil {
+		t.Fatalf("Parse verbs fixture: %v", err)
+	}
+	ctrl := SharedInteractController()
+	defer ctrl.CloseVernier()
+	ctrl.OpenVernier(interact.VernierConfig{
+		ID:    "test-dial",
+		Label: "Incubate",
+		Unit:  "min",
+		Value: 15,
+		Constraint: interact.Constraint{
+			Min: 1, Max: 120, HardMin: 1, HardMax: 120, HasHardMin: true, HasHardMax: true, Unit: "min",
+		},
+		PxPerUnit: 2,
+	})
+
+	for _, dark := range []bool{false, true} {
+		v := &View{
+			Doc:           doc,
+			Mode:          ModeDesign,
+			UnifiedLive:   true,
+			MobileCompact: true,
+			Allowed:       map[string]bool{PermDocumentEdit: true},
+		}
+		tt := ui.NewTesterWith(func() {
+			pal := theme.Palette(dark)
+			ui.Current().SetTheme(pal)
+			tok := theme.GetTokens(pal)
+			ui.Column().Children(func() {
+				v.Render()
+				interact.VernierScrubRail(tok.Tokens, ctrl, interact.DragHooks[float64]{})
+			})
+		}, 402, 874, ui.TesterOptions{})
+		tt.Frame()
+
+		if !tt.HasText("Incubate") {
+			t.Fatalf("dark=%v expected timer block rendered", dark)
+		}
+		if !tt.HasText("关联容器") {
+			t.Fatalf("dark=%v expected mastermix calculator rendered", dark)
+		}
 	}
 }

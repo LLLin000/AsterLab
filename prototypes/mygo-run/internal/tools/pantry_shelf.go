@@ -951,7 +951,7 @@ func renderPantryStockMeter(tok theme.Tokens, remaining, lowThreshold float64, u
 
 func pantryView(w *Workspace, tok theme.Tokens) {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	w.EnsurePantryMetaLoaded()
 	w.EnsurePantryBoxesLoaded()
 
@@ -1288,7 +1288,7 @@ func renderMobilePantryCardList(
 	boxMatchSlot map[string]string,
 ) {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(3))).Children(func() {
 		for _, tier := range tiers {
 			tier := tier
@@ -1407,7 +1407,7 @@ func renderMobilePantryCardList(
 
 func renderPantryTableView(w *Workspace, tok theme.Tokens) {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	var filtered []runs.PantryItem
 	for _, it := range w.Pantry.Items {
 		if pantryMatchesFilter(it, w.MetaForPantryItem(it), w.pantrySearch, w.pantryZoneFilter) {
@@ -1526,7 +1526,7 @@ func renderPantryTableView(w *Workspace, tok theme.Tokens) {
 
 func (w *Workspace) renderPantryDetailDialog() {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	tok := theme.GetTokens(t)
 	title := "新增储藏室试剂"
 	if w.PantryID != "" {
@@ -2182,7 +2182,7 @@ func (w *Workspace) renderPantryDetailDialog() {
 
 func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string) {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	sa := c.SafeArea().Peek()
 	topSafe, rightSafe, bottomSafe, leftSafe := sa.Top, sa.Right, sa.Bottom, sa.Left
 	ui.Column().Key("mb-rg-root").Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas)).Modal().Children(func() {

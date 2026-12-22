@@ -1755,6 +1755,9 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 					ScrollbarInsets(style.Pad(a.shell.MobileTopReserve(), 0, a.shell.MobileBottomReserve(), 0))
 				a.shell.HandleMobilePullRefresh(docScroll)
 				theme.ApplyEdgeFadeY(docScroll, tok, false, true)
+			} else if !mobileLayout && tab.Mode == shell.ModeEdit && !isSealed {
+				ftbReserve := float32(tok.Spacing48) + float32(tok.Spacing8)
+				docScroll.ScrollbarInsets(style.Pad(0, 0, ftbReserve, 0))
 			}
 			padTop := float32(tok.Spacing16)
 			padH := float32(tok.Spacing32)
@@ -1762,6 +1765,9 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			docGap := float32(tok.Spacing20)
 			if !mobileLayout {
 				padTop = float32(tok.Spacing32)
+				if tab.Mode == shell.ModeEdit && !isSealed {
+					padBot = float32(tok.Space(28)) + float32(tok.Spacing16)
+				}
 			} else {
 				docGap = float32(tok.Spacing16)
 			}
@@ -2330,7 +2336,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				scrollEdge := ui.Box().Key("doc-scroll-edge-bot").IgnoreInput(true).Style(
 					style.Position(style.Absolute),
 					style.Left(0), style.Right(0), style.Bottom(0),
-					style.Height(float32(tok.Spacing48)+float32(tok.Spacing12)),
+					style.Height(float32(tok.Spacing48)),
 				)
 				theme.ApplyScrollEdgeGlass(scrollEdge, tok, theme.ScrollEdgeBottomSoft)
 
@@ -3646,7 +3652,7 @@ func buildPlatePlanLookup(doc *asterdoc.Document) platePlanLookup {
 	if doc == nil {
 		return lk
 	}
-	lk.graph = asterdoc.BuildSciGraph(doc)
+	lk.graph = asterdoc.CachedBuildSciGraph(doc)
 	for _, g := range doc.GroupList() {
 		lk.groupNames[g.ID] = firstNonEmpty(g.Name, g.ID)
 		lk.groupRoles[g.ID] = g.Role
@@ -4747,7 +4753,7 @@ func (a *app) commitPlateImportDraft(draft *plateImportDraft) (string, error) {
 	delete(a.cachedAssays, draft.RelPath)
 	if ldAfter, openErr := a.docStore.Open(draft.RelPath); openErr == nil && ldAfter != nil {
 		if ldAfter.Parsed != nil {
-			_ = asterdoc.BuildSciGraph(ldAfter.Parsed)
+			_ = asterdoc.CachedBuildSciGraph(ldAfter.Parsed)
 		}
 		a.syncActiveDocCompanionState(draft.RelPath, ldAfter.Source, ldAfter.Parsed)
 	}
@@ -5269,7 +5275,7 @@ func buildTidyObservationsFromDoc(doc *asterdoc.Document, docTitle, onlyTableID 
 			}
 		}
 	}
-	graph := asterdoc.BuildSciGraph(doc)
+	graph := asterdoc.CachedBuildSciGraph(doc)
 
 	type plateMeta struct {
 		plate          *asterdoc.Plate

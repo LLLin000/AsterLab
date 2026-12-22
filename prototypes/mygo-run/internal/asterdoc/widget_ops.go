@@ -2,6 +2,7 @@ package asterdoc
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -9,18 +10,20 @@ import (
 
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/geo"
+	"github.com/LLLin000/AsterUI/geo/interact"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo"
 	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 
-	"asterlab-mygo-prototype/internal/theme"
-	"asterlab-mygo-prototype/internal/uikit/kit"
 	coreanalysis "github.com/LLLin000/AsterCore/analysis"
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
+	"github.com/LLLin000/AsterCore/docengine"
 	corescimath "github.com/LLLin000/AsterCore/scimath"
 	"github.com/LLLin000/AsterCore/vizui"
+	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/internal/uikit/kit"
 )
 
 // TimerRuntimeState passes live timer execution status from RunWorkspace into asterdoc.View.
@@ -520,7 +523,7 @@ func (v *View) renderCalculator(data map[string]any) {
 		v.renderMolarity(tok, data, editableDesign)
 		return
 	}
-	if mode == "standard_curve" || mode == "dose_response" || (mode == "serial_dilution" && wave2SerialHasTopConc(data)) {
+	if mode == "standard_curve" || mode == "dose_response" || mode == "serial_dilution" {
 		moduleCardFrame(v, lucide.Calculator(), title, calcModeLabel(mode), nil, func() {
 			switch mode {
 			case "serial_dilution":
@@ -967,10 +970,10 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 				return
 			}
 
-			// UI-04 & UI-05: Horizontal 1.5 mL microcentrifuge tube schematic with transfer arrows
-			// and native scientific notation for serial_dilution mode!
+			// All serial_dilution calculators route through the canonical AsterCore/vizui
+			// SerialDilutionBlock (adapting legacy top-level fields seamlessly).
 			if mode == "serial_dilution" && len(rows) == 0 {
-				v.renderSerialDilutionTubeSchematic(tok, moduleID, data, res)
+				v.renderWave2SerialDilutionCalculator(tok, moduleID, title, data)
 				return
 			}
 
@@ -1641,6 +1644,26 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 							}
 
 							if isLinkedRef {
+								ref := strings.TrimSpace(valStr)
+								if strings.HasPrefix(ref, "@plate") || strings.HasPrefix(ref, "@group") {
+									arcTargetSig := ui.NewSignal(moduleID)
+									arcSrcLabel := strings.TrimSpace(dispVal)
+									if arcSrcLabel == "" {
+										arcSrcLabel = "关联孔板"
+									}
+									interact.ArcConnect(
+										tok.Tokens,
+										arcTargetSig,
+										interact.WithArcLabel("溯源连线 "+arcSrcLabel),
+										interact.WithArcSource(arcSrcLabel, 6, 10),
+										interact.WithArcCanvas(40, 20),
+										interact.WithArcTargets([]interact.ArcTarget{
+											{ID: moduleID, Label: title, X: 34, Y: 10, Valid: true},
+										}),
+										interact.WithArcLocked(true),
+										interact.WithArcController(v.ensureInteractController()),
+									)
+								}
 								chipRow := ui.Row().Key(fmt.Sprintf("calc-link:%s:%d", moduleID, idx)).
 									Style(mygostyle.Width(valBoxW), mygostyle.NoShrink(true), mygostyle.Padding(float32(tok.Spacing4)*0.6, float32(tok.Spacing8)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(tok.AccentSoftBg), mygostyle.BorderWidth(1), mygostyle.BorderColor(tok.Accent.Alpha(0.35)), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing4)))
 								chipRow.Children(func() {
@@ -1884,8 +1907,70 @@ func wave2SerialHasTopConc(data map[string]any) bool {
 func wave2SerialSig(inMap map[string]any) string {
 	return fmt.Sprintf("%v|%v|%v|%v|%v|%v|%s", inMap["top_conc"], inMap["dilution_factor"], inMap["steps_count"], inMap["step_volume_ul"], inMap["dead_volume_ul"], inMap["include_zero"], textValue(inMap, "conc_unit"))
 }
+func serialDilutionVolumeUL(raw any) (float64, bool) {
+	val, unit, err := quantityParts(raw)
+	if err != nil || val <= 0 {
+		return 0, false
+	}
+	if conv, ok, _ := corescimath.Convert(val, unit, "uL"); ok && conv > 0 {
+		return conv, true
+	}
+	return val, true
+}
+
+func normalizeSerialDilutionInputs(data map[string]any) map[string]any {
+	inMap := cloneStringAnyMap(calcInputsMap(data))
+	factor := numOrDefault(inMap["dilution_factor"], numOrDefault(data["dilution_factor"], 2))
+	if factor <= 1 {
+		factor = 2
+	}
+	if !wave2SerialHasTopConc(data) {
+		if stockVal, stockUnit, err := quantityParts(data["stock"]); err == nil && stockVal > 0 {
+			inMap["top_conc"] = stockVal
+			if textValue(inMap, "conc_unit") == "" && stockUnit != "" {
+				inMap["conc_unit"] = stockUnit
+			}
+		} else {
+			inMap["top_conc"] = numOrDefault(data["top_conc"], 100)
+		}
+	}
+	if textValue(inMap, "conc_unit") == "" {
+		inMap["conc_unit"] = firstNonEmpty(textValue(data, "conc_unit"), "µM")
+	}
+	if _, ok := inMap["dilution_factor"]; !ok {
+		inMap["dilution_factor"] = factor
+	}
+	if _, ok := inMap["steps_count"]; !ok {
+		if sc, ok2 := inMap["step_count"]; ok2 {
+			inMap["steps_count"] = sc
+		} else if sc, ok3 := data["steps_count"]; ok3 {
+			inMap["steps_count"] = sc
+		} else if sc, ok4 := data["step_count"]; ok4 {
+			inMap["steps_count"] = sc
+		} else {
+			inMap["steps_count"] = 6
+		}
+	}
+	if _, ok := inMap["step_volume_ul"]; !ok {
+		if vpuUL, okV := serialDilutionVolumeUL(data["volume_per_unit"]); okV {
+			inMap["step_volume_ul"] = vpuUL
+		} else if trUL, okT := serialDilutionVolumeUL(data["transfer_volume"]); okT {
+			inMap["step_volume_ul"] = trUL * factor
+		} else {
+			inMap["step_volume_ul"] = numOrDefault(data["step_volume_ul"], 200)
+		}
+	}
+	if _, ok := inMap["dead_volume_ul"]; !ok {
+		inMap["dead_volume_ul"] = numOrDefault(data["dead_volume_ul"], 0)
+	}
+	if _, ok := inMap["include_zero"]; !ok {
+		inMap["include_zero"] = boolValue(data, "include_zero")
+	}
+	return inMap
+}
+
 func (v *View) renderWave2SerialDilutionCalculator(tok theme.Tokens, moduleID, title string, data map[string]any) {
-	inMap := calcInputsMap(data)
+	inMap := normalizeSerialDilutionInputs(data)
 	topConc := numOrDefault(inMap["top_conc"], 100)
 	factor := numOrDefault(inMap["dilution_factor"], 2)
 	stepsVal := numOrDefault(inMap["steps_count"], 6)
@@ -2665,8 +2750,93 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 					ui.Icon(lucide.Timer()).Style(mygostyle.Width(float32(tok.IconSm)), mygostyle.Height(float32(tok.IconSm)), mygostyle.TextColor(targetClockCol))
 				}
 
-				// 1b. Live progress ring for running/paused timers
-				if inlineStatus == "running" || inlineStatus == "paused" {
+				// 1b. Live progress ring for running/paused timers, or calm RadialDial when idle & editable
+				if editableDesign && inlineStatus == "idle" && mode != "stopwatch" && mode != "cycle" {
+					initMin := float64(plannedSec) / 60.0
+					if initMin < 1 {
+						initMin = 1
+					}
+					if initMin > 120 {
+						initMin = 120
+					}
+					dialSig := ui.NewSignal(initMin)
+					var dialDragSess *docengine.DragSession
+					durField := "duration"
+					if mode == "window" {
+						durField = "offset"
+					}
+					interact.RadialDial(
+						tok.Tokens,
+						dialSig,
+						interact.WithRadialLabel("计时旋钮 "+title),
+						interact.WithRadialSize(float32(tok.Spacing32)),
+						interact.WithRadialValueLabel(false),
+						interact.WithRadialConstraint(interact.Constraint{
+							Min:          1,
+							Max:          120,
+							HardMin:      1,
+							HardMax:      120,
+							HasHardMin:   true,
+							HasHardMax:   true,
+							Step:         1,
+							FineScale:    interact.DefaultFineScale,
+							Detents:      []float64{5, 10, 15, 30, 60},
+							DetentSnapPx: 6,
+							MaxRubberPx:  interact.DefaultMaxRubberPx,
+							Unit:         "min",
+						}),
+						interact.WithRadialController(v.ensureInteractController()),
+						interact.WithRadialHooks(interact.DragHooks[float64]{
+							OnBegin: func(_ float64) {
+								if v.OnUpdateStepBlock == nil && v.OnUpdateModule == nil && v.Can(PermDocumentEdit) {
+									if sess, err := v.BeginGeometricDrag("timer:" + moduleID); err == nil {
+										dialDragSess = sess
+									}
+								}
+							},
+							OnPreview: func(cur float64) {
+								if dialDragSess != nil {
+									_, _ = dialDragSess.Preview(docengine.UpdateModuleCmd{
+										ModuleID: moduleID,
+										Patch: map[string]any{
+											durField: map[string]any{"value": math.Round(cur), "unit": "min"},
+										},
+									})
+								}
+							},
+							OnCancel: func(_ float64) {
+								if dialDragSess != nil {
+									dialDragSess.Cancel()
+									dialDragSess = nil
+								}
+							},
+							OnCommit: func(_, final float64) {
+								mins := math.Round(final)
+								if mins < 1 {
+									mins = 1
+								}
+								patch := map[string]any{
+									durField: map[string]any{"value": mins, "unit": "min"},
+								}
+								if dialDragSess != nil {
+									sess := dialDragSess
+									dialDragSess = nil
+									_, _ = sess.Preview(docengine.UpdateModuleCmd{
+										ModuleID: moduleID,
+										Patch:    patch,
+									})
+									if res, txErr := sess.Commit("human", v.docEngineMode()); txErr == nil && res != nil && res.Applied && res.Source != "" {
+										v.syncSourceFromDocEngine(res.Source, v.DocEngine().Document())
+										v.invalidate()
+										return
+									}
+								}
+								v.emitAnyModuleEdit(moduleID, patch)
+								v.invalidate()
+							},
+						}),
+					)
+				} else if inlineStatus == "running" || inlineStatus == "paused" {
 					progressFracAt := func(now time.Time) float32 {
 						el := elapsedAt(now)
 						if isCountdown && plannedSec > 0 {
@@ -4628,6 +4798,21 @@ func (v *View) renderMastermixVisualEditor(
 	}
 
 	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Wrap(true), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
+		if curPref != "" {
+			arcTargetSig := ui.NewSignal(moduleID)
+			interact.ArcConnect(
+				tok.Tokens,
+				arcTargetSig,
+				interact.WithArcLabel("容器溯源 "+prefLabel),
+				interact.WithArcSource(prefLabel, 6, 10),
+				interact.WithArcCanvas(40, 20),
+				interact.WithArcTargets([]interact.ArcTarget{
+					{ID: moduleID, Label: "配液计算", X: 34, Y: 10, Valid: true},
+				}),
+				interact.WithArcLocked(true),
+				interact.WithArcController(v.ensureInteractController()),
+			)
+		}
 		ui.Text("关联容器").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
 		if editable {
 			prefSig := ui.NewSignal(curPref)

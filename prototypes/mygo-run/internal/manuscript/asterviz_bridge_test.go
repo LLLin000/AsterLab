@@ -11,7 +11,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	coreviz "github.com/LLLin000/AsterCore/asterviz"
+	"github.com/LLLin000/AsterCore/asterviz/ir"
 	"github.com/LLLin000/AsterCore/vizui"
+	"github.com/LLLin000/AsterCore/vizui/asterviz_atoms"
 	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/asterviz"
 	"asterlab-mygo-prototype/internal/theme"
@@ -561,4 +563,107 @@ func TestManuscriptSharedVizUIBridge(t *testing.T) {
 			t.Fatalf("expected in-place coauthor toolbar in AsterLab manuscript, got %v", tt.Texts())
 		}
 	})
+}
+
+func TestManuscriptDocumentIRBridgeLive(t *testing.T) {
+	irDoc := &ir.DocumentIR{
+		SchemaVersion: ir.SchemaVersionV1,
+		ID:            "ms-live-ir",
+		Title:         "Manuscript Dynamic Panel",
+		Root:          "root",
+		StateDecls: []ir.StateDecl{
+			{ID: "vol_ml", Type: ir.StateNumber, Value: 12.5, Unit: "mL"},
+		},
+		Nodes: map[string]*ir.ComponentInstance{
+			"root": {
+				ID:    "root",
+				DefID: "card",
+				Title: "Reagent Summary Card",
+				SlotChildren: map[string][]string{
+					"children": {"m_vol", "note"},
+				},
+			},
+			"m_vol": {
+				ID:       "m_vol",
+				DefID:    "metric",
+				Props:    map[string]any{"label": "Total Volume", "unit": "mL"},
+				Bindings: map[string]string{"value": "$state.vol_ml"},
+			},
+			"note": {
+				ID:    "note",
+				DefID: "callout",
+				Props: map[string]any{"title": "Preparation", "text": "Keep buffer chilled at 4 C."},
+			},
+		},
+	}
+
+	reg := NewDefaultRegistry()
+	InstallAsterVizBridge(reg, nil)
+	entry, ok := reg.Get("asterviz")
+	if !ok {
+		t.Fatal("expected asterviz entry registered in ProjectionRegistry")
+	}
+
+	mod := ModuleRef{
+		ID:    "mod-ir-1",
+		Kind:  "asterviz",
+		Title: "Dynamic Summary",
+		Data:  map[string]any{"document_ir": irDoc},
+	}
+	if ExtractModuleDocumentIR(mod) == nil {
+		t.Fatal("ExtractModuleDocumentIR returned nil for Data[document_ir]")
+	}
+
+	for _, tc := range []struct {
+		name string
+		tok  theme.Tokens
+	}{
+		{"Light", theme.LightTokens()},
+		{"Dark", theme.DarkTokens()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := ProjectionContext{
+				Layout: LayoutContext{
+					Tokens:        tc.tok,
+					ViewportWidth: 960,
+				},
+			}
+			ttBody := ui.NewTester(func() {
+				entry.RenderBody(ctx, mod)
+			}, 960, 480)
+			ttBody.Frame()
+			bodyText := strings.Join(ttBody.Texts(), "\n")
+			if !strings.Contains(bodyText, "Reagent Summary Card") || !strings.Contains(bodyText, "12.5") || !strings.Contains(bodyText, "Keep buffer chilled at 4 C.") {
+				t.Fatalf("unexpected Manuscript DocumentIR Body render:\n%s", bodyText)
+			}
+
+			// Verify calculator modules carrying compiled DocumentIR also route through asterviz_atoms.
+			calcMod := ModuleRef{
+				ID:    "calc-ir-1",
+				Kind:  "calculator",
+				Title: "IR Calc",
+				Data:  map[string]any{"ir": irDoc},
+			}
+			calcEntry, ok := reg.Get("calculator")
+			if !ok {
+				t.Fatal("expected calculator entry registered")
+			}
+			ttCalc := ui.NewTester(func() {
+				calcEntry.RenderCompact(ctx, calcMod)
+			}, 960, 480)
+			ttCalc.Frame()
+			if !strings.Contains(strings.Join(ttCalc.Texts(), "\n"), "Reagent Summary Card") {
+				t.Fatalf("expected calculator carrying DocumentIR to render via asterviz_atoms, got %v", ttCalc.Texts())
+			}
+
+			// Direct RenderManuscriptDocumentIR helper check.
+			ttDirect := ui.NewTester(func() {
+				RenderManuscriptDocumentIR(ctx, irDoc, nil, nil, asterviz_atoms.DensityWorkspace, nil)
+			}, 960, 480)
+			ttDirect.Frame()
+			if !strings.Contains(strings.Join(ttDirect.Texts(), "\n"), "Total Volume") {
+				t.Fatalf("expected direct RenderManuscriptDocumentIR output, got %v", ttDirect.Texts())
+			}
+		})
+	}
 }

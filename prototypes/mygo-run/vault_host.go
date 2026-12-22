@@ -221,6 +221,22 @@ func (a *app) syncRecentVaultsToShell() {
 	a.shell.RecentVaults = out
 }
 
+func formatVaultInitError(err error) string {
+	if err == nil {
+		return ""
+	}
+	lower := strings.ToLower(err.Error())
+	if errors.Is(err, os.ErrPermission) ||
+		strings.Contains(lower, "access is denied") ||
+		strings.Contains(lower, "permission denied") ||
+		strings.Contains(lower, "read-only file system") ||
+		strings.Contains(lower, "拒绝访问") ||
+		strings.Contains(lower, "cannot write") {
+		return fmt.Sprintf("目录无写入权限，请选择其他可写目录或检查系统权限（%v）", err)
+	}
+	return fmt.Sprintf("初始化本地实验库失败：%v", err)
+}
+
 func (a *app) initVaultWorkspace(vaultRoot string) error {
 	firstRunNoVault := false
 	if strings.TrimSpace(vaultRoot) == "" {
@@ -839,8 +855,8 @@ func (a *app) renderVaultNewExperimentDialog() {
 	if !a.newExpOpen {
 		return
 	}
-	tok := theme.GetTokens(c.Theme())
-	if a.shell != nil && a.shell.IsMobileLayout() {
+	tok := theme.GetTokens(ui.Untrack(c.Theme))
+	if a.shell != nil && a.shell.PeekMobileLayout() {
 		ui.Overlay(func() {
 			a.renderMobileNewExperimentPage(tok)
 		})
@@ -852,7 +868,11 @@ func (a *app) renderVaultNewExperimentDialog() {
 			components.Dialog(openSig, func(panel ui.Element) {
 				panel.Label("新建实验").Style(style.Width(float32(tok.Spacing48)*9), style.Gap(float32(tok.Spacing12)))
 				panel.Children(func() {
-					kit.InlineBanner(tok, lucide.CircleAlert(), kit.BannerDanger, "本地实验库尚未初始化，请先创建或初始化默认实验库。", "", nil)
+					msg := a.syncErr
+					if msg == "" {
+						msg = "本地实验库尚未初始化，请先创建或初始化默认实验库。"
+					}
+					kit.InlineBanner(tok, lucide.CircleAlert(), kit.BannerDanger, msg, "", nil)
 					ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
 						components.Button("取消", components.ButtonGhost).OnClick(func() {
 							a.newExpOpen = false
@@ -860,7 +880,18 @@ func (a *app) renderVaultNewExperimentDialog() {
 							a.invalidateUI()
 						})
 						components.Button("初始化默认实验库", components.ButtonPrimary).OnClick(func() {
-							_ = a.initVaultWorkspace("")
+							if err := a.initVaultWorkspace(""); err != nil {
+								msg := formatVaultInitError(err)
+								a.syncErr = msg
+								if a.shell != nil {
+									a.shell.VaultLauncherErr = msg
+								}
+							} else {
+								a.syncErr = ""
+								if a.shell != nil {
+									a.shell.VaultLauncherErr = ""
+								}
+							}
 							a.invalidateUI()
 						})
 					})
@@ -1506,9 +1537,18 @@ func (a *app) resetLiveDraftCachesForFile(relPath string) {
 	if a.liveDateDrafts != nil {
 		delete(a.liveDateDrafts, relPath)
 	}
+	var latestSrc string
+	if a.docStore != nil {
+		if ld, err := a.docStore.Open(relPath); err == nil && ld != nil {
+			latestSrc = ld.Source
+		}
+	}
 	for key, v := range a.liveViews {
-		if strings.HasSuffix(key, "|"+relPath) {
+		if strings.HasSuffix(key, "|"+relPath) && v != nil {
 			v.ClearTextDrafts()
+			if latestSrc != "" {
+				v.SyncDocEngineSource(latestSrc)
+			}
 		}
 	}
 }
@@ -1528,6 +1568,7 @@ func (a *app) undoActiveLiveDoc() {
 			for key, v := range a.liveViews {
 				if strings.HasSuffix(key, "|"+tab.FilePath) && v != nil {
 					v.Doc = ld.Parsed
+					v.SyncDocEngineSource(ld.Source)
 					v.Invalidate()
 				}
 			}
@@ -1552,6 +1593,7 @@ func (a *app) redoActiveLiveDoc() {
 			for key, v := range a.liveViews {
 				if strings.HasSuffix(key, "|"+tab.FilePath) && v != nil {
 					v.Doc = ld.Parsed
+					v.SyncDocEngineSource(ld.Source)
 					v.Invalidate()
 				}
 			}
@@ -3265,6 +3307,7 @@ func (a *app) handleNousCommitted(newSource string) {
 	for key, v := range a.liveViews {
 		if strings.HasSuffix(key, "|"+rel) && v != nil {
 			v.Doc = ld.Parsed
+			v.SyncDocEngineSource(ld.Source)
 			v.Invalidate()
 		}
 	}

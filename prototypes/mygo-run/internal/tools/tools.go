@@ -959,17 +959,26 @@ func ViewPantry(w *Workspace) {
 		return
 	}
 	type viewKey struct {
-		rev    uint64
-		mobile bool
+		rev     uint64
+		mobile  bool
+		dark    bool
+		preset  string
+		glass   bool
+		density string
 	}
 	rev := w.ensureRev()
 	ui.DynamicOn(func() viewKey {
+		tk := theme.GetTokens(c.Theme())
 		return viewKey{
-			rev:    rev.Get(),
-			mobile: isMobileToolsLayoutTracked(),
+			rev:     rev.Get(),
+			mobile:  isMobileToolsLayoutTracked(),
+			dark:    tk.Dark,
+			preset:  tk.Preset,
+			glass:   tk.LiquidGlass,
+			density: tk.Density,
 		}
 	}, func(viewKey) {
-		t := c.Theme()
+		t := ui.Untrack(c.Theme)
 		tok := theme.GetTokens(t)
 		padTop := float32(tok.Spacing16)
 		padBottom := float32(tok.Spacing16)
@@ -1017,8 +1026,8 @@ func ViewPantry(w *Workspace) {
 		})
 		w.renderPantryDetailDialog()
 		w.renderPantryBoxDialog()
-		renderVivariumSidePeek(w, theme.GetTokens(c.Theme()))
-		renderVivariumDialog(w, theme.GetTokens(c.Theme()))
+		renderVivariumSidePeek(w, tok)
+		renderVivariumDialog(w, tok)
 	})
 }
 
@@ -1189,16 +1198,25 @@ func View(w *Workspace) {
 		rev     uint64
 		mobile  bool
 		compact bool
+		dark    bool
+		preset  string
+		glass   bool
+		density string
 	}
 	root.Children(func() {
 		ui.DynamicOn(func() shellKey {
+			tk := theme.GetTokens(c.Theme())
 			return shellKey{
 				rev:     rev.Get(),
 				mobile:  isMobileToolsLayoutTracked(),
 				compact: isCompactNav(),
+				dark:    tk.Dark,
+				preset:  tk.Preset,
+				glass:   tk.LiquidGlass,
+				density: tk.Density,
 			}
 		}, func(sk shellKey) {
-			t := c.Theme()
+			t := ui.Untrack(c.Theme)
 			tok := theme.GetTokens(t)
 			// Single-row sleek 40px horizontal top nav bar across both wide and narrow desktop.
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.Background(tok.Canvas)).Children(func() {
@@ -1247,7 +1265,7 @@ func (w *Workspace) renderWritebackConfirmDialog(tok theme.Tokens) {
 		})
 		return
 	}
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	preview := w.PendingWriteback
 	ui.Box().Key("writeback-confirm-dlg").Children(func() {
 		components.Dialog(openSig, func(panel ui.Element) {

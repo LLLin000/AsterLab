@@ -323,13 +323,11 @@ func (a *adapter) CommitEdit(expectedHash, idempotencyKey string, ops []tx.EditO
 		nextSource = string(raw)
 	}
 	if ld := a.p.liveDoc(); ld != nil {
-		// Ensure mtime advances past ld.DiskMtime even within the same filesystem clock tick
-		// so ReloadIfExternalChanged pushes onto ld's Undo stack with zero extra disk writes.
-		if info, sErr := os.Stat(path); sErr == nil && !info.ModTime().After(ld.DiskMtime) {
-			nextMod := ld.DiskMtime.Add(time.Millisecond)
-			_ = os.Chtimes(path, nextMod, nextMod)
+		// Reload directly if disk mtime advanced; otherwise reconcile committed bytes cleanly
+		// into ld without falsifying filesystem timestamps.
+		if reloaded, _ := ld.ReloadIfExternalChanged(); !reloaded && ld.Source != nextSource {
+			_ = ld.ApplyEdit(nextSource)
 		}
-		_, _ = ld.ReloadIfExternalChanged()
 	}
 	if a.p.OnCommitted != nil {
 		a.p.OnCommitted(nextSource)

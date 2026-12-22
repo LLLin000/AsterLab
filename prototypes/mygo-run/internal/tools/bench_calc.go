@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"asterlab-mygo-prototype/internal/theme"
+	"github.com/LLLin000/AsterCore/scimath"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/LLLin000/AsterUI/components"
@@ -100,56 +101,29 @@ func (w *Workspace) ensureBenchCalcInit() {
 	}
 }
 
-func molarFactor(unit string) (float64, bool) {
-	switch unit {
-	case "M":
-		return 1, true
-	case "mM":
-		return 1e-3, true
-	case "uM", "µM":
-		return 1e-6, true
-	case "nM":
-		return 1e-9, true
-	default:
-		return 0, false
-	}
-}
-
-func massConcFactorMgPerML(unit string) (float64, bool) {
-	switch unit {
-	case "mg/mL":
-		return 1, true
-	case "ug/mL", "µg/mL":
-		return 1e-3, true
-	case "ng/mL":
-		return 1e-6, true
-	default:
-		return 0, false
-	}
-}
-
-func volFactorML(unit string) (float64, bool) {
-	switch unit {
-	case "mL":
-		return 1, true
-	case "uL", "µL":
-		return 1e-3, true
-	default:
-		return 0, false
-	}
-}
-
 // ComputeMolarStock calculates solute mass in mg from target molarity, volume and MW.
+// Delegates stoichiometry and unit conversions directly to AsterCore/scimath.
 func ComputeMolarStock(concVal float64, concUnit string, volVal float64, volUnit string, mw float64) (massMg float64, volML float64, warn string, err error) {
-	cf, okC := molarFactor(concUnit)
-	vf, okV := volFactorML(volUnit)
-	if !okC || !okV || concVal <= 0 || volVal <= 0 || mw <= 0 {
+	dC, _, okC := scimath.DimensionOf(concUnit)
+	dV, _, okV := scimath.DimensionOf(volUnit)
+	if !okC || dC != scimath.DimMolarConc || !okV || dV != scimath.DimVolume || concVal <= 0 || volVal <= 0 || mw <= 0 {
 		return 0, 0, "", fmt.Errorf("请输入大于 0 的目标浓度、配制体积与分子量 (MW)")
 	}
-	volML = volVal * vf
-	volL := volML * 1e-3
-	massG := (concVal * cf) * volL * mw
-	massMg = massG * 1000.0
+	concMM, okCConv, _ := scimath.Convert(concVal, concUnit, "mM")
+	volML, okVConv, _ := scimath.Convert(volVal, volUnit, "mL")
+	if !okCConv || !okVConv {
+		return 0, 0, "", fmt.Errorf("请输入大于 0 的目标浓度、配制体积与分子量 (MW)")
+	}
+	res := scimath.ComputeMolarity(scimath.MolarityInput{
+		Mode:       "mass_from_molarity",
+		MWGPerMol:  mw,
+		MolarityMM: concMM,
+		VolumeML:   volML,
+	})
+	if !res.Valid {
+		return 0, 0, "", fmt.Errorf("%s", res.Error)
+	}
+	massMg = res.MassMG
 	if massMg < 1.0 && massMg > 0 {
 		factor := 2.0 / massMg
 		suggestedVol := volML * factor
@@ -159,32 +133,45 @@ func ComputeMolarStock(concVal float64, concUnit string, volVal float64, volUnit
 }
 
 // ComputeUnitDilution solves C1*V1 = C2*V2 cleanly across mismatched molar or mass-concentration units.
+// Delegates unit conversion and dilution math directly to AsterCore/scimath.
 func ComputeUnitDilution(c1 float64, c1Unit string, c2 float64, c2Unit string, v2 float64, v2Unit string) (v1Out float64, dilOut float64, unitOut string, err error) {
 	if c1 <= 0 || c2 <= 0 || v2 <= 0 {
 		return 0, 0, "", fmt.Errorf("浓度与终体积必须大于 0")
 	}
-	if _, okV := volFactorML(v2Unit); !okV {
+	dV, _, okV := scimath.DimensionOf(v2Unit)
+	if !okV || dV != scimath.DimVolume {
 		return 0, 0, "", fmt.Errorf("不支持的体积单位 %s", v2Unit)
 	}
-	f1M, isM1 := molarFactor(c1Unit)
-	f2M, isM2 := molarFactor(c2Unit)
-	f1W, isW1 := massConcFactorMgPerML(c1Unit)
-	f2W, isW2 := massConcFactorMgPerML(c2Unit)
-
-	var ratio float64
-	switch {
-	case isM1 && isM2:
-		ratio = (c2 * f2M) / (c1 * f1M)
-	case isW1 && isW2:
-		ratio = (c2 * f2W) / (c1 * f1W)
-	default:
+	d1, _, ok1 := scimath.DimensionOf(c1Unit)
+	d2, _, ok2 := scimath.DimensionOf(c2Unit)
+	sameMolar := ok1 && ok2 && d1 == scimath.DimMolarConc && d2 == scimath.DimMolarConc
+	sameMass := ok1 && ok2 && d1 == scimath.DimMassConc && d2 == scimath.DimMassConc
+	if !sameMolar && !sameMass {
 		return 0, 0, "", fmt.Errorf("母液单位 (%s) 与终浓度单位 (%s) 维度不一致，请同选摩尔浓度或同选质量浓度", c1Unit, c2Unit)
 	}
-	if ratio > 1.0+1e-9 {
+	c2InC1, convErr := scimath.ConvertConcWithMW(c2, c2Unit, c1Unit, 0)
+	if convErr != nil {
+		return 0, 0, "", convErr
+	}
+	if c2InC1/c1 > 1.0+1e-9 {
 		return 0, 0, "", fmt.Errorf("目标终浓度不能高于母液浓度")
 	}
-	v1Out = v2 * ratio
-	dilOut = v2 - v1Out
+	ratioDenom := c1 / c2InC1
+	if ratioDenom < 1.0 {
+		ratioDenom = 1.0
+	}
+	v2UL, _, _ := scimath.Convert(v2, v2Unit, "uL")
+	rd := scimath.ComputeRatioDilution(scimath.RatioDilutionInput{
+		RatioDenom:        ratioDenom,
+		VolumePerTargetUL: v2UL,
+		TargetCount:       1,
+		OveragePct:        0,
+	})
+	if !rd.Valid {
+		return 0, 0, "", fmt.Errorf("%s", rd.ErrorMsg)
+	}
+	v1Out, _, _ = scimath.Convert(rd.StockVolumeUL, "uL", v2Unit)
+	dilOut, _, _ = scimath.Convert(rd.DiluentVolumeUL, "uL", v2Unit)
 	if dilOut < 0 {
 		dilOut = 0
 	}
@@ -192,6 +179,7 @@ func ComputeUnitDilution(c1 float64, c1Unit string, c2 float64, c2Unit string, v
 }
 
 // ComputeCellSeeding calculates suspension volume & extra medium for cell seeding across N wells.
+// Delegates directly to scimath.ComputeCellSeeding.
 func ComputeCellSeeding(stock float64, stockUnit string, cellsPerWell, wells, volPerWellUL, excessPct float64) (suspML float64, mediaML float64, totalML float64, err error) {
 	if stock <= 0 || cellsPerWell <= 0 || wells <= 0 || volPerWellUL <= 0 || excessPct < 0 {
 		return 0, 0, 0, fmt.Errorf("请输入合法的细胞密度、孔数、单孔体积与余量百分比")
@@ -200,18 +188,41 @@ func ComputeCellSeeding(stock float64, stockUnit string, cellsPerWell, wells, vo
 	if stockUnit == "×10⁶/mL" {
 		cellsPerML = stock * 1e6
 	}
-	effWells := wells * (1.0 + excessPct/100.0)
-	totalCells := cellsPerWell * effWells
-	totalML = (volPerWellUL * effWells) / 1000.0
-	suspML = totalCells / cellsPerML
-	mediaML = totalML - suspML
-	if mediaML < -1e-6 {
-		return 0, 0, 0, fmt.Errorf("所需细胞悬液 (%.2f mL) 超出总体系 (%.2f mL)，请离心重悬提高原悬液密度", suspML, totalML)
+	targetWells := int(math.Round(wells))
+	cpw := cellsPerWell
+	vpw := volPerWellUL
+	if math.Abs(wells-float64(targetWells)) > 1e-9 || targetWells <= 0 {
+		targetWells = 1
+		cpw = cellsPerWell * wells
+		vpw = volPerWellUL * wells
 	}
-	if mediaML < 0 {
-		mediaML = 0
+	res := scimath.ComputeCellSeeding(scimath.CellSeedingInput{
+		TargetCellsPerWell:    cpw,
+		VolumePerWellUL:       vpw,
+		TargetWellCount:       targetWells,
+		OveragePct:            excessPct,
+		ActualStockCellsPerML: &cellsPerML,
+	})
+	switch res.Readiness {
+	case scimath.OpReadinessReady:
+		if res.StockSuspensionUL != nil && res.MediaVolumeUL != nil {
+			suspML = *res.StockSuspensionUL / 1000.0
+			mediaML = *res.MediaVolumeUL / 1000.0
+		}
+		totalML = res.TotalSuspensionUL / 1000.0
+		if mediaML < 0 {
+			mediaML = 0
+		}
+		return suspML, mediaML, totalML, nil
+	case scimath.OpReadinessInvalidTooDilute:
+		stockML := 0.0
+		if res.StockSuspensionUL != nil {
+			stockML = *res.StockSuspensionUL / 1000.0
+		}
+		return 0, 0, 0, fmt.Errorf("所需细胞悬液 (%.2f mL) 超出总体系 (%.2f mL)，请离心重悬提高原悬液密度", stockML, res.TotalSuspensionUL/1000.0)
+	default:
+		return 0, 0, 0, fmt.Errorf("%s", res.ErrorMsg)
 	}
-	return suspML, mediaML, totalML, nil
 }
 
 // MasterMixRow summarizes one scaled reagent volume for PCR MasterMix prep.
@@ -223,35 +234,66 @@ type MasterMixRow struct {
 }
 
 // ComputeMasterMix scales each per-reaction component by N * (1 + excessPct/100).
+// Delegates directly to scimath.EvalMasterMix.
 func ComputeMasterMix(reactions, excessPct float64, comps []MasterMixComponent) (rows []MasterMixRow, masterMixUL, singleReactionUL float64, err error) {
 	if reactions <= 0 || excessPct < 0 {
 		return nil, 0, 0, fmt.Errorf("反应孔数必须大于 0 且余量不能为负")
 	}
-	eff := reactions * (1.0 + excessPct/100.0)
-	for _, cp := range comps {
+	scComps := make([]scimath.MasterMixComponent, 0, len(comps))
+	singleSum := 0.0
+	for i, cp := range comps {
 		name := strings.TrimSpace(cp.Name)
 		v, pErr := strconv.ParseFloat(strings.TrimSpace(cp.PerWellUL), 64)
 		if name == "" || pErr != nil || v <= 0 {
 			continue
 		}
-		singleReactionUL += v
-		tot := v * eff
-		if cp.IsTemplate {
-			tot = 0
-		} else {
-			masterMixUL += tot
-		}
-		rows = append(rows, MasterMixRow{
-			Name:       name,
-			PerWellUL:  v,
-			TotalUL:    tot,
-			IsTemplate: cp.IsTemplate,
+		singleSum += v
+		scComps = append(scComps, scimath.MasterMixComponent{
+			ID:                   fmt.Sprintf("mm-%d", i),
+			Name:                 name,
+			Mode:                 scimath.MasterMixModeFixedVol,
+			StepOrder:            i + 1,
+			PerRxnUL:             v,
+			ExcludeFromMasterMix: cp.IsTemplate,
 		})
 	}
-	if len(rows) == 0 {
+	if len(scComps) == 0 {
 		return nil, 0, 0, fmt.Errorf("请至少填妥一行有效体系组分及体积")
 	}
-	return rows, masterMixUL, singleReactionUL, nil
+	rxnCount := int(math.Round(reactions))
+	ovPct := excessPct
+	if math.Abs(reactions-float64(rxnCount)) > 1e-9 || rxnCount < 1 {
+		scale := reactions * (1.0 + excessPct/100.0)
+		rxnCount = 1
+		if scale >= 1.0 {
+			ovPct = (scale - 1.0) * 100.0
+		} else {
+			ovPct = 0
+			for i := range scComps {
+				scComps[i].PerRxnUL *= scale
+			}
+			singleSum *= scale
+		}
+	}
+	plan := scimath.EvalMasterMix(scimath.MasterMixInput{
+		ReactionCount: rxnCount,
+		ReactionVolUL: singleSum,
+		OveragePct:    ovPct,
+		Components:    scComps,
+	})
+	if plan.BlockingErr != "" {
+		return nil, 0, 0, fmt.Errorf("%s", plan.BlockingErr)
+	}
+	rows = make([]MasterMixRow, 0, len(plan.Rows))
+	for _, r := range plan.Rows {
+		rows = append(rows, MasterMixRow{
+			Name:       r.Name,
+			PerWellUL:  r.PerRxnUL,
+			TotalUL:    r.TotalUL,
+			IsTemplate: r.ExcludeFromMasterMix,
+		})
+	}
+	return rows, plan.MasterMixTotalUL, plan.TotalRxnBudgetUL, nil
 }
 
 func formatScaledVolume(valML float64) string {
