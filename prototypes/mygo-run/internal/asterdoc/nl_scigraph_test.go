@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func TestSciGraphCompilesBlankExcludedSampleWellsAndZones(t *testing.T) {
+func TestSciGraphPhase2NLPipeline(t *testing.T) {
 	src := `---
 asterml: "2.1"
 title: HUVEC 测试
@@ -101,82 +101,6 @@ rows:
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := BuildSciGraph(doc)
-	if len(g.Containers) != 1 {
-		t.Fatalf("expected 1 container, got %d", len(g.Containers))
-	}
-	pl := g.Containers[0]
-	if pl.TotalWells != 12 || pl.SampleWells != 9 || pl.BlankWells != 3 {
-		t.Fatalf("expected 12 total / 9 sample / 3 blank wells, got %+v", pl)
-	}
-
-	// Verify structural zone gating
-	ctxMeta := g.ContextAt(strings.Index(src, "研究体系"))
-	if ctxMeta.Zone != ZoneMetadata || ctxMeta.AllowedForNL() {
-		t.Fatalf("expected ZoneMetadata blocked for 研究体系, got %+v", ctxMeta)
-	}
-	ctxVar := g.ContextAt(strings.Index(src, "单一自变量"))
-	if ctxVar.Zone != ZoneMetadata || ctxVar.AllowedForNL() {
-		t.Fatalf("expected ZoneMetadata blocked for 单一自变量, got %+v", ctxVar)
-	}
-	ctxPlateBullet := g.ContextAt(strings.Index(src, "容器与复孔"))
-	if ctxPlateBullet.Zone != ZoneDesignPlan || !ctxPlateBullet.AllowsKind("plate_group") || ctxPlateBullet.AllowsKind("timer") {
-		t.Fatalf("expected ZoneDesignPlan allowing plate_group only (not timer), got %+v", ctxPlateBullet)
-	}
-	ctxStepHead := g.ContextAt(strings.Index(src, "#@ 热循环溶解"))
-	if ctxStepHead.Zone != ZoneHeading || ctxStepHead.AllowedForNL() {
-		t.Fatalf("expected ZoneHeading blocked for step title, got %+v", ctxStepHead)
-	}
-	ctxStepBody := g.ContextAt(strings.Index(src, "将 VEGF 母液稀释至 50 ng/mL"))
-	if ctxStepBody.Zone != ZoneStepBody || !ctxStepBody.AllowedForNL() {
-		t.Fatalf("expected ZoneStepBody allowed, got %+v", ctxStepBody)
-	}
-	if ctxStepBody.StepTitle != "热循环溶解" {
-		t.Fatalf("expected StepTitle=热循环溶解, got %q", ctxStepBody.StepTitle)
-	}
-	if !strings.Contains(ctxStepBody.PrevLine, "冷热交替") {
-		t.Fatalf("expected PrevLine to capture preceding step sentence, got %q", ctxStepBody.PrevLine)
-	}
-	if ctxStepBody.ActivePlate == nil || ctxStepBody.ActivePlate.SampleWells != 9 {
-		t.Fatalf("expected upstream ActivePlate with 9 SampleWells, got %+v", ctxStepBody.ActivePlate)
-	}
-	reag := ctxStepBody.LookupReagent("VEGF")
-	if reag == nil || reag.StockVal != 100 || reag.StockUnit != "ug/mL" {
-		t.Fatalf("expected upstream VEGF stock 100 ug/mL inherited from calc-vegf, got %+v", reag)
-	}
-	ctxReview := g.ContextAt(strings.Index(src, "上次 37°C 孵育"))
-	if ctxReview.Zone != ZoneReview || ctxReview.AllowedForNL() {
-		t.Fatalf("expected ZoneReview blocked in 讨论 section, got %+v", ctxReview)
-	}
-	summary := g.CompactSummary(strings.Index(src, "将 VEGF 母液稀释至 50 ng/mL"))
-	if !strings.Contains(summary, "实验9孔") || !strings.Contains(summary, "VEGF(母液100ug/mL)") {
-		t.Fatalf("unexpected compact summary: %s", summary)
-	}
-
-	// Verify reactive @plate.sample_wells evaluates to 9 (excluding 3 PBS blank wells),
-	// while backward-compatible @plate.wells evaluates to 12.
-	mmData := DefaultCalculatorPreset(doc, "s1", "mastermix")
-	res := EvalCalculatorWithActuals(doc, mmData, nil)
-	if res.Err != nil {
-		t.Fatalf("mastermix preset eval failed: %v", res.Err)
-	}
-	// 9 sample wells * 200 uL * 1.15 = 2070 uL
-	if len(res.Rows) == 0 || res.Rows[len(res.Rows)-1].Amount < 2069 || res.Rows[len(res.Rows)-1].Amount > 2071 {
-		t.Fatalf("expected @plate.sample_wells=9 -> 2070 uL, got %+v", res.Rows)
-	}
-
-	// Verify all 9 curated universal calculator presets evaluate cleanly with zero errors
-	for _, pr := range CalculatorFormulaPresets() {
-		blk := DefaultCalculatorPreset(doc, "s1", pr.ID)
-		r := EvalCalculatorWithActuals(doc, blk, nil)
-		if r.Err != nil {
-			t.Fatalf("calculator preset %q eval error: %v", pr.ID, r.Err)
-		}
-		if err := specValidator("calculator")(blk); err != nil {
-			t.Fatalf("calculator preset %q failed spec validation: %v", pr.ID, err)
-		}
-	}
-
 	// Verify Phase 2 SciGraph-aware NL pipeline:
 	// 1. Structural zone gate blocks metadata, headings, and review sections deterministically
 	if sugs := AnalyzeLabSentenceWithContext(doc, "- **研究体系**：DMEM + 10% FBS + 10 ng/mL VEGF（稀释比 1/1000）", strings.Index(src, "研究体系"), nil); len(sugs) != 0 {

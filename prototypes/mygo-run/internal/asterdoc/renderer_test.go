@@ -16,7 +16,7 @@ func TestBuiltInRenderersMatchDeclaredSurfaces(t *testing.T) {
 		t.Fatalf("registered module count = %d, want 21", got)
 	}
 	for _, spec := range registry.specs {
-		for surface, rendererKey := range spec.declaredRenderers() {
+		for surface, rendererKey := range declaredRenderers(spec.Descriptor) {
 			if !registry.HasRenderer(rendererKey) {
 				t.Fatalf("%s@%d declares %s renderer %q without a callback",
 					spec.Kind, spec.Schema, surface, rendererKey)

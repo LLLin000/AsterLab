@@ -19,17 +19,22 @@ import (
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 )
 
+func geoRoleForGroup(role string) geo.DotRole {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "control", "vehicle":
+		return geo.DotControl
+	case "blank":
+		return geo.DotBlank
+	default:
+		return geo.DotTreatment
+	}
+}
+
 func renderGroupDotMatrix(tok theme.Tokens, role string, indN, techR int, dotColor style.Color) {
 	if indN <= 0 || techR <= 0 {
 		return
 	}
-	dotRole := geo.DotTreatment
-	switch strings.ToLower(strings.TrimSpace(role)) {
-	case "control", "vehicle":
-		dotRole = geo.DotControl
-	case "blank":
-		dotRole = geo.DotBlank
-	}
+	dotRole := geoRoleForGroup(role)
 	opts := []geo.DotMatrixOption{geo.WithRole(dotRole)}
 	// Omit explicit color override for pseudoreplication so geo.DotMatrix applies tok.Warning.
 	if !(indN == 1 && techR >= 4) {
@@ -779,7 +784,11 @@ func (v *View) renderUnifiedGroupTable(
 								renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing48)*1.05, rowHover)
 							}
 							if !strings.EqualFold(role, "blank") && indN > 0 && techR > 0 {
-								renderGroupDotMatrix(tok, role, int(indN), int(techR), dotColor)
+								if editable {
+									v.renderEditableGroupDotMatrix(tok, moduleID, rows, idx, gid, role, int(indN), int(techR), dotColor)
+								} else {
+									renderGroupDotMatrix(tok, role, int(indN), int(techR), dotColor)
+								}
 							}
 							renderDeleteBtn(idx, gid)
 						})
@@ -1070,7 +1079,11 @@ func (v *View) renderUnifiedGroupTable(
 										ui.Text(nBadge).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true))
 									}
 									if indN > 0 && techR > 0 {
-										renderGroupDotMatrix(tok, role, int(indN), int(techR), dotColor)
+										if editable {
+											v.renderEditableGroupDotMatrix(tok, moduleID, rows, idx, gid, role, int(indN), int(techR), dotColor)
+										} else {
+											renderGroupDotMatrix(tok, role, int(indN), int(techR), dotColor)
+										}
 									}
 								})
 								// Row 3: full-width treatment condition
@@ -1119,7 +1132,11 @@ func (v *View) renderUnifiedGroupTable(
 									if strings.EqualFold(role, "blank") {
 										ui.Text(fmt.Sprintf("%d 个空白孔", v.blankWellCountForGroup(gid, role, indN, techR))).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 									} else if indN > 0 && techR > 0 {
-										renderGroupDotMatrix(tok, role, int(indN), int(techR), dotColor)
+										if editable {
+											v.renderEditableGroupDotMatrix(tok, moduleID, rows, idx, gid, role, int(indN), int(techR), dotColor)
+										} else {
+											renderGroupDotMatrix(tok, role, int(indN), int(techR), dotColor)
+										}
 									}
 								})
 							}

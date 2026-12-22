@@ -25,7 +25,9 @@ import (
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 	"github.com/LLLin000/AsterCore/asterviz/ir"
 	vizreg "github.com/LLLin000/AsterCore/asterviz/registry"
+	"github.com/LLLin000/AsterCore/docengine"
 	"github.com/LLLin000/AsterCore/vizui"
+	"github.com/LLLin000/AsterUI/geo/interact"
 )
 
 type pendingPlateLayoutTx struct {
@@ -299,6 +301,11 @@ type View struct {
 	host                     *kit.ViewHost
 	signals                  *kit.SignalPool
 	inHostRender             bool
+	docEng                   *docengine.Engine
+	docEngSource             string
+	plateGradientMode        map[string]bool
+	clusterCountSigs         map[string]*ui.Signal[interact.ClusterCount]
+	interactCtrl             *interact.SessionController
 }
 
 func (v *View) ensureUI() (*kit.ViewHost, *kit.SignalPool) {
@@ -2514,10 +2521,7 @@ func (v *View) plate(p *Plate) {
 	for _, ew := range p.ExcludedWells {
 		excludedSet[strings.ToUpper(strings.TrimSpace(ew))] = true
 	}
-	pinnedSet := map[string]bool{}
-	for _, pw := range p.PinnedWells {
-		pinnedSet[strings.ToUpper(strings.TrimSpace(pw))] = true
-	}
+	pinnedSet, _, pinnedProvEntries := v.platePinnedProvenance(p)
 
 	geometry, _ := geometryForPlate(p.Format, p.Topology, p.Rows, p.Columns)
 	wells := map[string]plateui.WellState{}
@@ -2937,6 +2941,11 @@ func (v *View) plate(p *Plate) {
 		})
 		asterContextMenu(plateGridBox, buildPlateMenu)
 
+		v.renderPinnedProvenanceStrip(tok, p, pinnedProvEntries, editable)
+		if editable && !v.MobileCompact {
+			v.renderPlateMatrixBrush(tok, p, geometry, pinnedSet, excludedSet)
+		}
+
 		if editable {
 			if tx := v.pendingPlateDiff[p.ID]; tx != nil {
 				vizui.RenderPlateDiffBanner(tok.Tokens, &tx.Diff, func() {
@@ -3014,6 +3023,19 @@ func (v *View) plate(p *Plate) {
 		_ = dark
 	}
 	renderUnifiedModuleShell(v, plateIcon, p.ID, title, meta, editable, func() {
+		if editable && !v.MobileCompact {
+			brushLbl := "梯度拖拽"
+			brushVariant := components.ButtonGhost
+			if v.isPlateGradientBrushOpen(p.ID) {
+				brushVariant = components.ButtonSecondary
+			}
+			components.Button(brushLbl, brushVariant).
+				Key("pl-matrix-brush-btn:" + p.ID).
+				Label("梯度拖拽").
+				OnClick(func() {
+					v.togglePlateGradientBrush(p.ID)
+				})
+		}
 		if totalWells > 0 {
 			assignedFrac := float32(len(wells)) / float32(totalWells)
 			geo.ProgressRing(tok.Tokens, assignedFrac, geo.WithProgressSize(14), geo.WithProgressLabel("孔位排布进度"))

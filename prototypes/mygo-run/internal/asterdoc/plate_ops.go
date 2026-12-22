@@ -749,6 +749,21 @@ func (v *View) renderPlateFloatingBar(
 						clearSelected()
 						v.invalidate()
 					})
+				if v.hasPinnedInSelection(plate, selected) {
+					components.Button("Unpin", components.ButtonGhost).
+						Key("pl-classic-unpin-btn:" + plate.ID).
+						Label("取消锁定（Unpin）").
+						OnClick(func() {
+							if err := v.unpinWellsViaDocEngine(plate, selected); err != nil {
+								v.PlateSampleError = err.Error()
+								v.invalidate()
+								return
+							}
+							v.PlateSampleError = ""
+							setSelected(nil)
+							v.invalidate()
+						})
+				}
 			}
 
 			if !inOverlay && canEdit && len(selected) > 0 {
@@ -1124,7 +1139,23 @@ func (v *View) renderUnifiedPlateFloatingBar(
 				ui.Spacer()
 			}
 
-			// Right: progressive-disclosure serial dilution popover, overflow menu, optional overlay zoom, close.
+			// Right: progressive-disclosure Unpin action for pinned wells, serial dilution popover, overflow menu, optional overlay zoom, close.
+			if canEdit && v.hasPinnedInSelection(plate, selected) {
+				components.Button("Unpin", components.ButtonGhost).
+					Key("pl-unpin-btn:" + plate.ID).
+					Label("取消锁定（Unpin）").
+					Style(style.NoShrink(true), style.SingleLine(true)).
+					OnClick(func() {
+						if err := v.unpinWellsViaDocEngine(plate, selected); err != nil {
+							v.PlateSampleError = err.Error()
+							v.invalidate()
+							return
+						}
+						v.PlateSampleError = ""
+						setSelected(nil)
+						v.invalidate()
+					})
+			}
 			if len(selected) >= 2 && canEdit {
 				serialBtn := components.Button("梯度", components.ButtonGhost).
 					Key("pl-serial-btn:" + plate.ID).
