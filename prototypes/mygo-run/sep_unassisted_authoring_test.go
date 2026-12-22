@@ -251,9 +251,13 @@ func TestSEPUnassistedAuthoring_BlankToManuscriptPBS(t *testing.T) {
 		t.Logf("Inserted modules after Slash: %d (%s)", modCountAfterSlash, ldAfterSlash.Parsed.Modules[0].Kind)
 	}
 
-	// 4. Switch to "手稿" (ModeManuscript) and verify manuscript.View renders.
-	if err := tm.click(tt, "科学手稿视图"); err != nil {
-		t.Fatalf("click 手稿: %v", err)
+	// 4. Switch to "手稿" (ModeManuscript) via More menu and verify manuscript.View renders.
+	if err := tm.click(tt, "更多文档操作"); err != nil {
+		t.Fatalf("open more menu for manuscript: %v", err)
+	}
+	tt.Frame()
+	if err := tm.click(tt, "出版 / 手稿预览"); err != nil {
+		t.Fatalf("click 出版 / 手稿预览: %v", err)
 	}
 	tt.Frame()
 	if tab := sh.ActiveTab(); tab == nil || tab.Mode != shell.ModeManuscript {
@@ -268,8 +272,8 @@ func TestSEPUnassistedAuthoring_BlankToManuscriptPBS(t *testing.T) {
 	}
 
 	// 5. Switch back to "编辑" and trigger Undo (Ctrl+Z).
-	if err := tm.click(tt, "编辑设计模式 (Ctrl+E)"); err != nil {
-		t.Fatalf("click 编辑: %v", err)
+	if err := tm.click(tt, "返回编辑"); err != nil {
+		t.Fatalf("click 返回编辑: %v", err)
 	}
 	tm.recordFocus(tt, "after-switch-edit")
 
@@ -646,8 +650,8 @@ func TestSEPUnassistedAuthoring_InteractiveDensityAndOperateRoundTrip(t *testing
 	}
 
 	// Verify zero caret loss or stuck state when switching back to Edit mode and focusing prose.
-	if err := tm.click(tt2, "编辑设计模式 (Ctrl+E)"); err != nil {
-		t.Fatalf("click 编辑 after reload: %v", err)
+	if err := tm.click(tt2, "返回编辑"); err != nil {
+		t.Fatalf("click 返回编辑 after reload: %v", err)
 	}
 	if err := tm.click(tt2, "科学笔记正文"); err != nil {
 		t.Fatalf("click 科学笔记正文 after reload: %v", err)

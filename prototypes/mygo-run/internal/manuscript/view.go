@@ -819,6 +819,21 @@ func renderInlineParagraph(ctx LayoutContext, segs []InlineSegment) {
 					style.TextColor(tok.Text),
 					style.FontFeatures("tnum"),
 				)
+			case "italic":
+				ui.Text(s.Text).Style(
+					style.FontSize(float32(tok.TextProse)),
+					style.Italic(true),
+					style.TextColor(tok.Text),
+					style.FontFeatures("tnum"),
+				)
+			case "code":
+				ui.Text(s.Text).Style(
+					style.FontSize(float32(tok.TextData)),
+					style.TextColor(tok.Text),
+					style.Background(tok.CodeBg),
+					style.Padding(0, float32(tok.Spacing4)),
+					style.Radius(float32(tok.ControlRadius)),
+				)
 			case "editable":
 				ui.Column().Style(style.Align(style.Center)).Children(func() {
 					ui.Text(s.Text).Style(style.FontSize(float32(tok.TextProse)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))

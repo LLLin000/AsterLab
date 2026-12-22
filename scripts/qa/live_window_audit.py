@@ -983,10 +983,17 @@ class LiveWindowAuditor:
             for mode_id, mode_name, key_pfx, lbl_hint, shot_name in [
                 ("03d", "Lab/Run mode", "doc-mode-lab:", "实验执行模式", "06_rich_lab_run.png"),
                 ("03e", "Review mode", "doc-mode-rev:", "计划 vs 实际", "07_rich_review.png"),
-                ("03f", "Manuscript mode", "doc-mode-ms:", "科学手稿", "08_rich_manuscript.png"),
+                ("03f", "Manuscript mode", "doc-mode-ms:", "出版 / 手稿预览", "08_rich_manuscript.png"),
             ]:
                 _, elems_m = self.client.snapshot(full=True)
                 mtab = find_el(elems_m, key_prefix=key_pfx) or find_el(elems_m, label_contains=lbl_hint)
+                if not mtab and mode_id == "03f":
+                    more_btn = find_el(elems_m, label_contains="更多文档操作")
+                    if more_btn:
+                        self.press_checked("open_more_for_ms", more_btn["ref"], more_btn["label"])
+                        time.sleep(0.35)
+                        _, elems_menu = self.client.snapshot(full=True)
+                        mtab = find_el(elems_menu, label_contains="出版 / 手稿预览")
                 if mtab:
                     self.press_checked(f"switch_{mode_id}", mtab["ref"], mtab["label"])
                     time.sleep(0.55)

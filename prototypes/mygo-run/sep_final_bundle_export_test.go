@@ -1015,8 +1015,12 @@ func TestExportSEPFinalDeliverableBundles(t *testing.T) {
 			}
 
 			// 2. Manuscript mode + Full Stitched Long Screenshot
-			if err := tt.Click("手稿"); err != nil {
-				t.Fatalf("%s click 手稿: %v", spec.DirName, err)
+			if err := tt.Click("更多文档操作"); err != nil {
+				t.Fatalf("%s open more menu for manuscript: %v", spec.DirName, err)
+			}
+			snapFrame(2)
+			if err := tt.Click("出版 / 手稿预览"); err != nil {
+				t.Fatalf("%s click 出版 / 手稿预览: %v", spec.DirName, err)
 			}
 			snapFrame(5)
 			for _, txt := range tt.Texts() {

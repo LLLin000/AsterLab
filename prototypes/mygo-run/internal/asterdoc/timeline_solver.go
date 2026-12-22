@@ -493,8 +493,65 @@ func (v *View) renderRelativeTimelinePanel(tok theme.Tokens, stepTree *StepTree,
 			// Title
 			ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4)), s.NoShrink(true)).Children(func() {
 				ui.Icon(lucide.Clock()).Style(s.Width(float32(tok.IconSm)), s.Height(float32(tok.IconSm)), s.TextColor(tok.Accent), s.NoShrink(true))
-				ui.Text("排班推演").Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Semibold), s.TextColor(tok.Text), s.SingleLine(true))
+				ui.Text("时间轴").Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Semibold), s.TextColor(tok.Text), s.SingleLine(true))
 			})
+
+			if maxDay >= 2 {
+				ui.Row().Key("tl-mode-toggle").Style(
+					s.Align(s.Center),
+					s.Padding(float32(tok.Spacing4)*0.5),
+					s.Radius(float32(tok.PillRadius)),
+					s.Background(tok.Elevated),
+					s.BorderWidth(1),
+					s.BorderColor(tok.BorderSubtle),
+					s.Gap(float32(tok.Spacing4)*0.5),
+					s.NoShrink(true),
+				).Children(func() {
+					for _, opt := range []struct {
+						key     string
+						label   string
+						force24 bool
+					}{
+						{"tl-mode-full", "全周期", false},
+						{"tl-mode-24h", "24h", true},
+					} {
+						opt := opt
+						act := v.timelineForce24h == opt.force24
+						bg := s.Transparent
+						fg := tok.TextMuted
+						fw := s.Medium
+						if act {
+							bg = tok.Surface
+							fg = tok.Text
+							fw = s.Semibold
+						}
+						btn := ui.ButtonBase().Key(opt.key).Style(
+							s.Height(float32(tok.Spacing20)),
+							s.Padding(0, float32(tok.Spacing8)),
+							s.Radius(float32(tok.PillRadius)),
+							s.Background(bg),
+							s.Align(s.Center),
+							s.Justify(s.Center),
+							s.NoShrink(true),
+							s.Hover(s.Background(tok.GhostHover)),
+						).Label(opt.label)
+						btn.Children(func() {
+							ui.Text(opt.label).Style(
+								s.FontSize(float32(tok.TextMeta)),
+								s.FontWeight(fw),
+								s.TextColor(fg),
+								s.SingleLine(true),
+							)
+						})
+						btn.OnClick(func() {
+							if v.timelineForce24h != opt.force24 {
+								v.timelineForce24h = opt.force24
+								v.invalidate()
+							}
+						})
+					}
+				})
+			}
 
 			// Compact Anchor Stepper Pill: [◀] D0 09:00 [▶]
 			ui.Row().Style(
@@ -672,14 +729,14 @@ func (v *View) renderRelativeTimelinePanel(tok theme.Tokens, stepTree *StepTree,
 				v.invalidate()
 			})
 
-			compactIconButton(lucide.X(), "收起排班推演", components.ButtonGhost).OnClick(func() {
+			compactIconButton(lucide.X(), "收起时间轴", components.ButtonGhost).OnClick(func() {
 				v.timelineOpen = false
 				v.invalidate()
 			})
 		})
 
 		// 2. GPU-Drawn Geometric Timeline Visualization
-		if maxDay >= 2 {
+		if maxDay >= 2 && !v.timelineForce24h {
 			v.renderMultiDayMilestoneRuler(tok, stepTree, slots, maxDay, pinIdx)
 		} else {
 			v.renderDayNightRibbons(tok, stepTree, slots, maxDay, pinIdx)
@@ -919,10 +976,31 @@ func (v *View) renderDayNightRibbons(tok theme.Tokens, stepTree *StepTree, slots
 		maxDay = 0
 	}
 
+	var activeDays []int
+	for day := 0; day <= maxDay; day++ {
+		dayStart := float64(day * 1440)
+		dayEnd := dayStart + 1440
+		hasSlot := false
+		for _, sl := range slots {
+			sMin := float64(sl.StartDay*1440 + clockStrToMinutes(sl.StartClock))
+			eMin := float64(sl.EndDay*1440 + clockStrToMinutes(sl.EndClock))
+			if eMin > dayStart && sMin < dayEnd {
+				hasSlot = true
+				break
+			}
+		}
+		if hasSlot {
+			activeDays = append(activeDays, day)
+		}
+	}
+	if len(activeDays) == 0 {
+		activeDays = []int{0}
+	}
+
 	ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing4))).Children(func() {
-		for day := 0; day <= maxDay; day++ {
+		for di, day := range activeDays {
 			day := day
-			showTicks := day == maxDay
+			showTicks := di == len(activeDays)-1
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Box().Style(s.Width(dayLabelW), s.NoShrink(true), s.Align(s.Center), s.Justify(s.End)).Children(func() {
 					ui.Textf("D%d", day).Style(

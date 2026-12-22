@@ -389,6 +389,23 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 	if docStatus != "planned" && docStatus != "in_progress" && docStatus != "completed" {
 		docStatus = "planned"
 	}
+	docRuns := a.loadRunsForDesign(tab.FilePath)
+	hasRunningRun := false
+	for _, r := range docRuns {
+		if r != nil && r.Status == asterdoc.RunStatusRunning {
+			hasRunningRun = true
+			break
+		}
+	}
+	effectiveDocStatus := docStatus
+	if hasRunningRun && effectiveDocStatus == "planned" {
+		effectiveDocStatus = "in_progress"
+	}
+	showReviewTab := len(docRuns) > 0 ||
+		strings.TrimSpace(fm.PlanSnapshot) != "" ||
+		docStatus == "in_progress" ||
+		docStatus == "completed" ||
+		tab.Mode == shell.ModeReview
 	isSealed := a.isDocumentSealed(tab.FilePath)
 	folderRel := filepath.ToSlash(filepath.Dir(tab.FilePath))
 	if folderRel == "." {
@@ -515,6 +532,12 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							setTabMode(shell.ModeEdit)
 							tab.Mode = shell.ModeEdit
 						})
+					} else if tab.Mode == shell.ModeManuscript {
+						components.Badge("科学手稿", components.BadgeNeutral).Style(style.AlignSelf(style.Center))
+						components.Button("返回编辑", components.ButtonSecondary).Key("doc-ms-back:" + tab.ID).OnClick(func() {
+							setTabMode(shell.ModeEdit)
+							tab.Mode = shell.ModeEdit
+						})
 					} else {
 						// Decision 1.A Active-Expanded Hybrid capsule mode switcher:
 						// inactive modes stay compact 28x22 icon pills with hover tooltip;
@@ -549,18 +572,23 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							style.Shadow(style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient}),
 						)
 						modeSegTrack.Children(func() {
-							for _, seg := range []struct {
+							type modeSegItem struct {
 								mode  shell.ViewMode
 								key   string
 								short string
 								aria  string
 								icon  *ui.SVG
-							}{
+							}
+							modeSegs := []modeSegItem{
 								{shell.ModeEdit, "doc-mode-ed:", "编辑", "编辑设计模式 (Ctrl+E)", lucide.Pencil()},
 								{shell.ModeLab, "doc-mode-lab:", "实验", "实验执行模式 · 防误触 (Ctrl+E)", lucide.FlaskConical()},
-								{shell.ModeReview, "doc-mode-rev:", "回顾", "计划 vs 实际回顾", lucide.RotateCcwClock()},
-								{shell.ModeManuscript, "doc-mode-ms:", "手稿", "科学手稿视图", lucide.BookOpen()},
-							} {
+							}
+							if showReviewTab {
+								modeSegs = append(modeSegs, modeSegItem{
+									shell.ModeReview, "doc-mode-rev:", "回顾", "计划 vs 实际回顾", lucide.RotateCcwClock(),
+								})
+							}
+							for _, seg := range modeSegs {
 								seg := seg
 								act := tab.Mode == seg.mode
 								segAttrs := []style.Attr{
@@ -631,24 +659,6 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								})
 							}
 						})
-
-						if lv != nil && (tab.Mode == shell.ModeEdit || tab.Mode == shell.ModeLab) && ld.Parsed != nil && len(asterdoc.CachedParseStepTree(ld.Source, ld.Parsed, -1).Flat) > 0 {
-							zoomSig := a.pooledSelectString("doc-zoom-seg:"+tab.ID, strconv.Itoa(lv.SemanticZoom()), func(next string) {
-								if z, err := strconv.Atoi(next); err == nil && z != lv.SemanticZoom() {
-									lv.SetSemanticZoom(z)
-									a.invalidateUI()
-								}
-							})
-							geo.SegmentIconBar(tok.Tokens, zoomSig, []geo.SegmentIconOption[string]{
-								{Value: "0", Icon: lucide.Minimize2(), Label: "概览", Short: "概览"},
-								{Value: "1", Icon: lucide.SlidersHorizontal(), Label: "聚焦", Short: "聚焦"},
-								{Value: "2", Icon: lucide.Maximize2(), Label: "全文", Short: "全文"},
-							},
-								geo.WithSegmentMode(geo.ModeIconOnly),
-								geo.WithSegmentLabel("视图密度"),
-								geo.WithSegmentMatchKey("doc-zoom-lens:"+tab.ID),
-							).Key("doc-zoom-seg:" + tab.ID).Style(style.Height(float32(tok.Spacing24)+float32(tok.Spacing4)), style.AlignSelf(style.Center))
-						}
 					}
 
 					findBtn := components.IconButton(lucide.Search(), "页内查找 (Ctrl+F)", components.ButtonGhost).
@@ -800,6 +810,19 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							if dup, err := a.vault.DuplicateFile(tab.FilePath, docDate); err == nil {
 								a.refreshVaultTreeAndCalendar()
 								a.openVaultFileInActivePane(dup.RelPath, dup.Title)
+							}
+						})
+						msLbl := "出版 / 手稿预览"
+						if tab.Mode == shell.ModeManuscript {
+							msLbl = "返回可视化编辑"
+						}
+						m.Item(msLbl).OnClick(func() {
+							if tab.Mode == shell.ModeManuscript {
+								setTabMode(shell.ModeEdit)
+								tab.Mode = shell.ModeEdit
+							} else {
+								setTabMode(shell.ModeManuscript)
+								tab.Mode = shell.ModeManuscript
 							}
 						})
 						if !isSealed {
@@ -1979,7 +2002,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								"in_progress": "进行中",
 								"completed":   "已完成",
 							}
-							sVal := docStatus
+							sVal := effectiveDocStatus
 							if _, ok := statusLabels[sVal]; !ok {
 								sVal = "planned"
 							}
@@ -2164,9 +2187,8 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 						renderPropsFields()
 
 						if tab.Mode == shell.ModeLab {
-							runs := a.loadRunsForDesign(tab.FilePath)
 							activeRun := a.activeRunForDesign(tab.FilePath)
-							a.renderModeLabRunStrip(tab.FilePath, ld.Source, runs, activeRun)
+							a.renderModeLabRunStrip(tab.FilePath, ld.Source, docRuns, activeRun)
 							if activeRun != nil {
 								a.renderScientificRunConsole(tab.FilePath, ld.Source, activeRun, setTabMode)
 								if len(activeRun.Operations) == 0 {

@@ -33,21 +33,25 @@ rows:
     name: HAMA
     role: control
     condition: 载体对照
+    independent_n: 3
     technical_repeats: 3
   - id: van
     name: Van
     role: treatment
     condition: 单药
+    independent_n: 3
     technical_repeats: 3
   - id: lys
     name: Lys
     role: treatment
     condition: 单药
+    independent_n: 3
     technical_repeats: 3
   - id: vl
     name: Van + Lys
     role: synergy
     condition: 联合处理组
+    independent_n: 3
     technical_repeats: 3
 ` + "```" + `
 

@@ -355,6 +355,7 @@ type RunOperationRecord struct {
 	StepID             string                            `json:"stepId,omitempty"`
 	StepNumber         string                            `json:"stepNumber,omitempty"`
 	StepTitle          string                            `json:"stepTitle,omitempty"`
+	DayOffset          *int                              `json:"dayOffset,omitempty"`
 	CheckItems         []RunChecklistItem                `json:"checkItems,omitempty"`
 	Timer              *RunTimerRecord                   `json:"timer,omitempty"`
 	Readout            *RunReadoutRecord                 `json:"readout,omitempty"`
@@ -581,6 +582,7 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 					StepID:      sn.ID,
 					StepNumber:  sn.Number,
 					StepTitle:   sn.Title,
+					DayOffset:   cloneIntPtr(sn.DayOffset),
 					Title:       title,
 					Kind:        "step",
 					CheckItems:  checks,
@@ -593,6 +595,7 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 				op.StepID = sn.ID
 				op.StepNumber = sn.Number
 				op.StepTitle = sn.Title
+				op.DayOffset = cloneIntPtr(sn.DayOffset)
 				if i == 0 {
 					op.CheckItems = checks
 				}
@@ -716,6 +719,14 @@ func checklistModuleItems(m Module, prefix string) []RunChecklistItem {
 }
 
 func cloneFloatPtr(v *float64) *float64 {
+	if v == nil {
+		return nil
+	}
+	x := *v
+	return &x
+}
+
+func cloneIntPtr(v *int) *int {
 	if v == nil {
 		return nil
 	}

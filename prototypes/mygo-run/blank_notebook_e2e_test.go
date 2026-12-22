@@ -274,8 +274,12 @@ func TestBlankNotebookBiofilmE2E(t *testing.T) {
 		}
 	}
 
-	// 7. Switch to ModeManuscript -> verify unified presentation & zero raw tokens.
-	if err := tm.click(tt, "科学手稿视图"); err != nil {
+	// 7. Switch to ModeManuscript via More menu -> verify unified presentation & zero raw tokens.
+	if err := tm.click(tt, "更多文档操作"); err != nil {
+		t.Fatalf("open more menu for ModeManuscript: %v", err)
+	}
+	tt.Frame()
+	if err := tm.click(tt, "出版 / 手稿预览"); err != nil {
 		t.Fatalf("switch to ModeManuscript: %v", err)
 	}
 	if !tt.HasText("实验因素矩阵") || !tt.HasText("共享处理条件 · 独立物理容器") {

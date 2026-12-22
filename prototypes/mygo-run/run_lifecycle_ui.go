@@ -185,6 +185,367 @@ func renderRunSegmentedTrack(tok theme.Tokens, key string, opts []runSegOption, 
 	})
 }
 
+func formatRunOpBadgeSuffix(badge string) string {
+	b := strings.TrimSpace(badge)
+	if b == "" {
+		return ""
+	}
+	return " (" + b + ")"
+}
+
+func stripLeadingStepNum(t string) string {
+	i := 0
+	for i < len(t) && t[i] >= '0' && t[i] <= '9' {
+		i++
+	}
+	if i == 0 {
+		return t
+	}
+	rest := t[i:]
+	if strings.HasPrefix(rest, ".") || strings.HasPrefix(rest, "、") || strings.HasPrefix(rest, " ") {
+		rest = strings.TrimLeft(rest, ".、 \t")
+		if rest != "" {
+			return rest
+		}
+	}
+	return t
+}
+
+func formatRunStepHeader(num, title string) string {
+	n := strings.TrimSpace(num)
+	t := strings.TrimSpace(title)
+	if n == "" {
+		return t
+	}
+	if t == "" {
+		return n + "."
+	}
+	t = stripLeadingStepNum(t)
+	return n + ". " + t
+}
+
+func (a *app) renderRunStepGroupedSelector(tok theme.Tokens, relPath string, run *asterdoc.ScientificRun, activeOp *asterdoc.RunOperationRecord) {
+	if run == nil || len(run.Operations) == 0 {
+		return
+	}
+
+	// Collect distinct sorted DayOffset values and per-day completion stats.
+	type dayStat struct {
+		total int
+		done  int
+	}
+	dayStats := map[int]*dayStat{}
+	for i := range run.Operations {
+		op := &run.Operations[i]
+		if op.DayOffset == nil {
+			continue
+		}
+		d := *op.DayOffset
+		st := dayStats[d]
+		if st == nil {
+			st = &dayStat{}
+			dayStats[d] = st
+		}
+		st.total++
+		if op.Status == asterdoc.RunOpCompleted || op.Status == asterdoc.RunOpSkipped {
+			st.done++
+		}
+	}
+	distinctDays := make([]int, 0, len(dayStats))
+	for d := range dayStats {
+		distinctDays = append(distinctDays, d)
+	}
+	sort.Ints(distinctDays)
+
+	dayFilterSig := a.runInputSig("run-day-filter:"+run.RunID, "all")
+	selectedDayStr := "all"
+	if len(distinctDays) >= 2 {
+		cur := strings.TrimSpace(dayFilterSig.Get())
+		if cur != "all" {
+			if dv, err := strconv.Atoi(cur); err == nil {
+				if _, ok := dayStats[dv]; ok {
+					selectedDayStr = cur
+				}
+			}
+		}
+	}
+
+	selectedDay := -1
+	filterByDay := false
+	if selectedDayStr != "all" {
+		if dv, err := strconv.Atoi(selectedDayStr); err == nil {
+			selectedDay = dv
+			filterByDay = true
+		}
+	}
+
+	selectOp := func(opID string) {
+		run.ActiveOperationID = opID
+		bumpRunConsoleRev(run.RunID)
+		if !a.saveUpdatedRun(relPath, run) {
+			a.invalidateUI()
+		}
+	}
+
+	ui.Column().Key("run-op-switcher:"+run.RunID).Style(
+		style.Width(style.Fill),
+		style.Gap(float32(tok.Spacing8)),
+	).Children(func() {
+		// 1. Day Filter Strip (shown whenever >= 2 distinct DayOffset values exist)
+		if len(distinctDays) >= 2 {
+			totalAll := len(run.Operations)
+			doneAll := 0
+			for i := range run.Operations {
+				if run.Operations[i].Status == asterdoc.RunOpCompleted || run.Operations[i].Status == asterdoc.RunOpSkipped {
+					doneAll++
+				}
+			}
+			strip := ui.Row().Key("run-day-strip:"+run.RunID).Style(
+				style.Wrap(true),
+				style.Align(style.Center),
+				style.Padding(float32(tok.Spacing4)),
+				style.Gap(float32(tok.Spacing4)),
+				style.Radius(float32(tok.PillRadius)),
+			)
+			theme.ApplyRecessedWell(strip, tok)
+			strip.Children(func() {
+				renderDayPill := func(keyID, label string, done, total int, isActive bool, onClick func()) {
+					glyph := "○"
+					glyphCol := tok.TextMuted
+					if total > 0 && done >= total {
+						glyph = "●"
+						glyphCol = tok.Success
+					} else if done > 0 {
+						glyph = "◐"
+						glyphCol = tok.Accent
+					}
+					attrs := []style.Attr{
+						style.Height(float32(tok.Spacing24)),
+						style.Padding(0, float32(tok.Spacing12)),
+						style.Radius(float32(tok.PillRadius)),
+						style.BorderWidth(0),
+						style.Align(style.Center),
+						style.Justify(style.Center),
+						style.Cursor(style.CursorPointer),
+						style.NoShrink(true),
+						ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+					}
+					if isActive {
+						attrs = append(attrs,
+							style.Background(tok.Surface),
+							style.Shadow(style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient}),
+						)
+					} else {
+						attrs = append(attrs,
+							style.Background(style.Transparent),
+							style.Hover(style.Background(tok.GhostHover)),
+						)
+					}
+					btn := ui.ButtonBase().Key("run-day-pill:"+run.RunID+":"+keyID).Label(label).Style(attrs...)
+					theme.ApplyTactilePress(btn)
+					btn.Children(func() {
+						fg := tok.TextMuted
+						fw := style.Medium
+						if isActive {
+							fg = tok.Text
+							fw = style.Semibold
+						}
+						ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Text(glyph).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(glyphCol), style.SingleLine(true))
+							ui.Text(label).Style(
+								style.FontSize(float32(tok.TextData)),
+								style.FontWeight(fw),
+								style.TextColor(fg),
+								style.FontFeatures("tnum"),
+								style.SingleLine(true),
+							)
+						})
+					})
+					btn.OnClick(onClick)
+				}
+
+				renderDayPill("all", "全部", doneAll, totalAll, !filterByDay, func() {
+					dayFilterSig.Set("all")
+					bumpRunConsoleRev(run.RunID)
+					a.invalidateUI()
+				})
+				for _, d := range distinctDays {
+					d := d
+					st := dayStats[d]
+					dStr := strconv.Itoa(d)
+					lbl := fmt.Sprintf("D%d", d)
+					renderDayPill(dStr, lbl, st.done, st.total, filterByDay && selectedDay == d, func() {
+						dayFilterSig.Set(dStr)
+						if activeOp == nil || activeOp.DayOffset == nil || *activeOp.DayOffset != d {
+							for i := range run.Operations {
+								if run.Operations[i].DayOffset != nil && *run.Operations[i].DayOffset == d {
+									selectOp(run.Operations[i].OperationID)
+									return
+								}
+							}
+						}
+						bumpRunConsoleRev(run.RunID)
+						a.invalidateUI()
+					})
+				}
+			})
+		}
+
+		// 2. Step-Grouped Operation Cards (preserving document order)
+		type stepGroup struct {
+			key       string
+			header    string
+			dayOffset *int
+			ops       []*asterdoc.RunOperationRecord
+		}
+		var groups []*stepGroup
+		groupByKey := map[string]*stepGroup{}
+		for i := range run.Operations {
+			op := &run.Operations[i]
+			if filterByDay && (op.DayOffset == nil || *op.DayOffset != selectedDay) {
+				continue
+			}
+			gKey := strings.TrimSpace(op.StepID)
+			header := formatRunStepHeader(op.StepNumber, op.StepTitle)
+			if gKey == "" {
+				gKey = "__op__:" + op.OperationID
+				header = ""
+			}
+			grp := groupByKey[gKey]
+			if grp == nil {
+				grp = &stepGroup{
+					key:       gKey,
+					header:    header,
+					dayOffset: op.DayOffset,
+				}
+				groupByKey[gKey] = grp
+				groups = append(groups, grp)
+			} else if grp.dayOffset == nil && op.DayOffset != nil {
+				grp.dayOffset = op.DayOffset
+			}
+			grp.ops = append(grp.ops, op)
+		}
+
+		ui.Column().Style(
+			style.Width(style.Fill),
+			style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+			style.Radius(float32(tok.PanelRadius)),
+			style.Background(tok.Elevated),
+			style.Gap(float32(tok.Spacing8)),
+		).Children(func() {
+			for gIdx, grp := range groups {
+				if gIdx > 0 {
+					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+				}
+				ui.Column().Key("run-step-grp:"+run.RunID+":"+grp.key).Style(
+					style.Width(style.Fill),
+					style.Gap(float32(tok.Spacing4)),
+				).Children(func() {
+					if grp.header != "" {
+						ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+							ui.Text(grp.header).Style(
+								style.FontSize(float32(tok.TextMeta)),
+								style.FontWeight(style.Medium),
+								style.TextColor(tok.TextMuted),
+							)
+							if grp.dayOffset != nil && !filterByDay {
+								ui.Textf("D%d", *grp.dayOffset).Style(
+									style.Padding(0, float32(tok.Spacing4)),
+									style.Radius(float32(tok.PillRadius)),
+									style.Background(tok.Surface),
+									style.FontSize(float32(tok.TextMeta)),
+									style.FontFeatures("tnum"),
+									style.TextColor(tok.TextMuted),
+									style.SingleLine(true),
+								)
+							}
+						})
+					}
+					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+						for _, op := range grp.ops {
+							op := op
+							isActive := activeOp != nil && op.OperationID == activeOp.OperationID
+							prefix := "○"
+							statusBorder := tok.BorderSubtle
+							statusFg := tok.TextMuted
+							switch op.Status {
+							case asterdoc.RunOpCompleted:
+								prefix = "✓"
+								statusBorder = tok.Success.Alpha(0.45)
+								statusFg = tok.SuccessText
+							case asterdoc.RunOpBlocked:
+								prefix = "!"
+								statusBorder = tok.Warning.Alpha(0.50)
+								statusFg = tok.WarningText
+							case asterdoc.RunOpSkipped:
+								prefix = "–"
+							}
+							proj := asterdoc.ProjectRunOperation(*op)
+							badgeSuffix := formatRunOpBadgeSuffix(proj.TargetBadge)
+							opDisplayTitle := op.Title
+							if op.Kind == "step" && grp.header != "" {
+								if len(op.CheckItems) > 0 {
+									opDisplayTitle = "核对清单"
+								} else {
+									opDisplayTitle = "步骤确认"
+									if strings.TrimSpace(proj.TargetBadge) == "0/0 项" {
+										badgeSuffix = ""
+									}
+								}
+							}
+							chipLabel := fmt.Sprintf("%s %s%s", prefix, opDisplayTitle, badgeSuffix)
+
+							attrs := []style.Attr{
+								style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Align(style.Center),
+								style.Justify(style.Center),
+								style.Cursor(style.CursorPointer),
+								ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+							}
+							if isActive {
+								attrs = append(attrs,
+									style.Background(tok.Surface),
+									style.BorderWidth(1),
+									style.BorderColor(tok.Accent.Alpha(0.55)),
+									style.Shadow(style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient}),
+								)
+							} else {
+								attrs = append(attrs,
+									style.Background(tok.Surface.Alpha(0.55)),
+									style.BorderWidth(1),
+									style.BorderColor(statusBorder),
+									style.Hover(style.Background(tok.GhostHover)),
+								)
+							}
+							chip := ui.ButtonBase().Key("run-op-chip:"+run.RunID+":"+op.OperationID).Label(chipLabel).Style(attrs...)
+							theme.ApplyTactilePress(chip)
+							chip.Children(func() {
+								fg := statusFg
+								fw := style.Medium
+								if isActive {
+									fg = tok.Text
+									fw = style.Semibold
+								}
+								ui.Text(chipLabel).Style(
+									style.FontSize(float32(tok.TextData)),
+									style.FontWeight(fw),
+									style.TextColor(fg),
+									style.FontFeatures("tnum"),
+									style.SingleLine(true),
+								)
+							})
+							chip.OnClick(func() {
+								selectOp(op.OperationID)
+							})
+						}
+					})
+				})
+			}
+		})
+	})
+}
+
 func styleRunRecessedInput(tok theme.Tokens, el ui.Element, extra ...style.Attr) {
 	attrs := []style.Attr{
 		style.Width(style.Fill),
@@ -571,7 +932,11 @@ func (a *app) startNewRunForDesign(relPath, curSource string) {
 		return
 	}
 	if stageTransitioned {
-		a.syncDesignStageForRunLifecycle(relPath, "planned", "in_progress")
+		if err := a.commitDocumentEdit(relPath, stagedSource, false); err != nil && a.docStore != nil {
+			if ld, openErr := a.docStore.Open(relPath); openErr == nil && ld != nil {
+				_ = ld.ApplyEdit(stagedSource)
+			}
+		}
 	}
 	if a.activeRunByDoc == nil {
 		a.activeRunByDoc = map[string]string{}
@@ -952,29 +1317,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 					run.ActiveOperationID = activeOp.OperationID
 				}
 
-				var opOpts []runSegOption
-				for i := range run.Operations {
-					op := run.Operations[i]
-					prefix := "○"
-					switch op.Status {
-					case asterdoc.RunOpCompleted:
-						prefix = "✓"
-					case asterdoc.RunOpBlocked:
-						prefix = "!"
-					}
-					proj := asterdoc.ProjectRunOperation(op)
-					opOpts = append(opOpts, runSegOption{
-						ID:    op.OperationID,
-						Label: fmt.Sprintf("%s %s (%s)", prefix, op.Title, proj.TargetBadge),
-					})
-				}
-				renderRunSegmentedTrack(tok, "run-op-switcher:"+run.RunID, opOpts, activeOp.OperationID, func(opID string) {
-					run.ActiveOperationID = opID
-					bumpRunConsoleRev(run.RunID)
-					if !a.saveUpdatedRun(relPath, run) {
-						a.invalidateUI()
-					}
-				})
+				a.renderRunStepGroupedSelector(tok, relPath, run, activeOp)
 
 				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 

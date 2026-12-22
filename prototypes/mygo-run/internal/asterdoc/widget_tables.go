@@ -709,6 +709,15 @@ func (v *View) renderUnifiedGroupTable(
 				}
 
 				if matrixMode && len(coreIndices) > 0 {
+					dotsColW := float32(tok.Spacing48) * 1.15
+					showDotCol := false
+					for _, rIdx := range coreIndices {
+						_, _, rRole, _, _, _, _, rTechR := rowMeta(rIdx, rows[rIdx])
+						if !strings.EqualFold(rRole, "blank") && rTechR > 0 {
+							showDotCol = true
+							break
+						}
+					}
 					ui.ScrollView().Key("ugt-mscroll:"+moduleID).Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.MinWidth(0)).Children(func() {
 						ui.Column().Style(style.MinWidth(style.Fill)).Children(func() {
 					// Desktop Factor Matrix Header
@@ -726,6 +735,11 @@ func (v *View) renderUnifiedGroupTable(
 						if showTechRepCol {
 							ui.Box().Style(style.Width(float32(tok.Spacing48)*1.05), style.NoShrink(true)).Children(func() {
 								ui.Text("复孔").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.SingleLine(true))
+							})
+						}
+						if showDotCol {
+							ui.Box().Style(style.Width(dotsColW), style.NoShrink(true)).Children(func() {
+								ui.Text("排布").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.SingleLine(true))
 							})
 						}
 						if editable {
@@ -822,19 +836,31 @@ func (v *View) renderUnifiedGroupTable(
 								})
 							}
 							if strings.EqualFold(role, "blank") {
-								ui.Text(fmt.Sprintf("%d 个空白孔", v.blankWellCountForGroup(gid, role, indN, techR))).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true))
+								ui.Box().Style(style.Width(float32(tok.Spacing48)), style.NoShrink(true)).Children(func() {
+									ui.Text(fmt.Sprintf("%d 孔", v.blankWellCountForGroup(gid, role, indN, techR))).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true))
+								})
 							} else {
 								renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing48), rowHover)
 							}
 							if showTechRepCol {
-								renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing48)*1.05, rowHover)
-							}
-							if !strings.EqualFold(role, "blank") && techR > 0 {
-								if editable {
-									v.renderEditableGroupDotMatrix(tok, moduleID, rows, idx, gid, role, int(indN), int(techR), dotColor)
+								if strings.EqualFold(role, "blank") {
+									ui.Box().Style(style.Width(float32(tok.Spacing48)*1.05), style.NoShrink(true)).Children(func() {
+										ui.Text("—").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+									})
 								} else {
-									renderGroupDotMatrix(tok, role, int(indN), int(techR), dotColor)
+									renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing48)*1.05, rowHover)
 								}
+							}
+							if showDotCol {
+								ui.Row().Style(style.Width(dotsColW), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+									if !strings.EqualFold(role, "blank") && techR > 0 {
+										if editable {
+											v.renderEditableGroupDotMatrix(tok, moduleID, rows, idx, gid, role, int(indN), int(techR), dotColor)
+										} else {
+											renderGroupDotMatrix(tok, role, int(indN), int(techR), dotColor)
+										}
+									}
+								})
 							}
 							renderDeleteBtn(idx, gid)
 						})
@@ -1928,12 +1954,22 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 		pl, _ = v.findPlate(strings.TrimPrefix(sourceRef, "@plate."))
 	}
 	if pl == nil && v.Doc != nil {
-		// Fall back to first plate in doc when matrix layout requested
+		// Only implicitly bind when the document has exactly one plate;
+		// never silently grab plate #0 when >= 2 plates exist without explicit container_ref/source_ref.
+		var singlePlate *Plate
+		plateCount := 0
 		for _, m := range flattenAllDocModules(v.Doc) {
 			if m.Kind == "plate" && m.Plate != nil {
-				pl = m.Plate
-				break
+				plateCount++
+				singlePlate = m.Plate
+				if plateCount > 1 {
+					singlePlate = nil
+					break
+				}
 			}
+		}
+		if plateCount == 1 {
+			pl = singlePlate
 		}
 	}
 	var geom Geometry

@@ -170,6 +170,7 @@ type View struct {
 	docZoomSig              *ui.Signal[int]
 	activeFocusStepID       string
 	timelineOpen            bool
+	timelineForce24h        bool
 	timelinePinIdx          int
 	timelinePinInit         bool
 	timelineTargetMin       int
@@ -2251,17 +2252,18 @@ func (v *View) renderUnifiedExperimentPurpose(moduleID string, data map[string]a
 		return
 	}
 	ui.Column().Key("live-exp-obj:"+moduleID).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Padding(float32(tok.Spacing4), 0), style.Align(style.Start), style.Gap(float32(tok.Spacing12))).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), 0), style.Align(style.Start), style.Gap(float32(tok.Spacing12))).Children(func() {
 			ui.Text("实验目的").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.Padding(float32(tok.Spacing4)*0.5, 0, 0, 0), style.SingleLine(true), style.NoShrink(true))
 			if editable {
 				buf := v.ensureWidgetDraft("exp_obj:"+moduleID, obj)
 				draftSig := stringSignalFromPtr(v, "exp_obj_sig:"+moduleID, buf)
-				ui.Box().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3)).Children(func() {
+				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 					ti := ui.TextAreaBase(draftSig).Placeholder("一句话说明本实验要验证的科学问题或目标…")
 					ti.Style(
 						style.Width(style.Fill),
 						style.FontSize(float32(tok.TextBody)),
 						style.TextColor(tok.Text),
+						style.LineHeight(1.5),
 						style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)),
 						style.Radius(float32(tok.ControlRadius)),
 						style.Background(style.Transparent),
@@ -2284,14 +2286,17 @@ func (v *View) renderUnifiedExperimentPurpose(moduleID string, data map[string]a
 					})
 				})
 			} else if obj != "" {
-				ui.Box().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3)).Children(func() {
-					ui.Text(obj).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text))
+				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+					ui.Text(obj).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.LineHeight(1.5))
 				})
 			}
-			if unit != "" {
-				inlineBadge(unit)
-			}
 		})
+		if unit != "" {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(float32(tok.Spacing12))).Children(func() {
+				ui.Text("实验单位").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.SingleLine(true), style.NoShrink(true))
+				ui.Text(unit).Style(style.Grow(1), style.MinWidth(0), style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.LineHeight(1.45))
+			})
+		}
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 	})
 }
@@ -2314,8 +2319,8 @@ func (v *View) renderUnifiedAssayBar(moduleID string, data map[string]any) {
 		inlineBadge("检测指标")
 		if editable {
 			tBuf := v.ensureWidgetDraft("assay_title:"+moduleID, title)
-			eBuf := v.ensureWidgetDraft("assay_ep:"+moduleID, endpoint)
-			uBuf := v.ensureWidgetDraft("assay_unit:"+moduleID, unit)
+			eBuf := v.ensureWidgetDraft("assay_ep:"+moduleID, assayEndpointLabel(endpoint))
+			uBuf := v.ensureWidgetDraft("assay_unit:"+moduleID, DisplayUnit(unit))
 			ui.Box().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3)).Children(func() {
 				ti := BorderlessTextInput(tok, tBuf, float32(tok.TextData), true, "检测名称（如 CCK-8 活力）…")
 				commitT := func() {
@@ -2334,7 +2339,7 @@ func (v *View) renderUnifiedAssayBar(moduleID string, data map[string]any) {
 			ui.Box().Style(style.Width(float32(tok.Spacing48) * 2.4)).Children(func() {
 				ei := BorderlessTextInput(tok, eBuf, float32(tok.TextData), false, "OD450")
 				commitE := func() {
-					if strings.TrimSpace(*eBuf) != endpoint {
+					if strings.TrimSpace(*eBuf) != assayEndpointLabel(endpoint) {
 						v.emitAnyModuleEdit(moduleID, map[string]any{"endpoint": strings.TrimSpace(*eBuf)})
 					}
 				}
@@ -2349,7 +2354,7 @@ func (v *View) renderUnifiedAssayBar(moduleID string, data map[string]any) {
 			ui.Box().Style(style.Width(float32(tok.Spacing48) * 1.5)).Children(func() {
 				uiIn := BorderlessTextInput(tok, uBuf, float32(tok.TextData), false, "AU")
 				commitU := func() {
-					if strings.TrimSpace(*uBuf) != unit {
+					if strings.TrimSpace(*uBuf) != DisplayUnit(unit) {
 						v.emitAnyModuleEdit(moduleID, map[string]any{"unit": strings.TrimSpace(*uBuf)})
 					}
 				}
@@ -2361,7 +2366,7 @@ func (v *View) renderUnifiedAssayBar(moduleID string, data map[string]any) {
 				})
 			})
 		} else {
-			summary := strings.Join(nonEmpty([]string{title, endpoint, unit}), " · ")
+			summary := strings.Join(nonEmpty([]string{title, assayEndpointLabel(endpoint), DisplayUnit(unit)}), " · ")
 			if summary != "" {
 				ui.Text(summary).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 			}

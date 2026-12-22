@@ -241,7 +241,7 @@ func TestRelativeTimelineAndBackwardsSolver(t *testing.T) {
 		}, float32(tc.w), float32(tc.h))
 		tt.Frame()
 		texts := strings.Join(tt.Texts(), "\n")
-		for _, want := range []string{"排班推演", "智能避夜", "2 h 黏附", "48 h 成膜"} {
+		for _, want := range []string{"时间轴", "智能避夜", "2 h 黏附", "48 h 成膜"} {
 			if !strings.Contains(texts, want) {
 				t.Fatalf("%s timeline render missing %q in:\n%s", tc.name, want, texts)
 			}
@@ -636,9 +636,32 @@ func TestTimelineScheduleCalendarAndDayOffset(t *testing.T) {
 	}, 960, 900)
 	tt.Frame()
 	texts := strings.Join(tt.Texts(), "\n")
-	for _, want := range []string{"排班推演", "D3 · 采血 09:30", "D14 · 终点 10:00"} {
+	for _, want := range []string{"时间轴", "全周期", "24h", "D3 · 采血 09:30", "D14 · 终点 10:00"} {
 		if !strings.Contains(texts, want) {
 			t.Fatalf("multi-day milestone render missing %q in:\n%s", want, texts)
+		}
+	}
+
+	// Toggle to 24h ribbon mode and confirm active days render while idle days are skipped.
+	if err := tt.Click("24h"); err != nil {
+		t.Fatalf("click 24h toggle: %v", err)
+	}
+	tt.Frame()
+	if !view.timelineForce24h {
+		t.Fatalf("expected timelineForce24h=true after clicking 24h toggle")
+	}
+	texts24 := strings.Join(tt.Texts(), "\n")
+	for _, want := range []string{"D0", "D3", "D6", "D14"} {
+		if !strings.Contains(texts24, want) {
+			t.Fatalf("24h mode missing active day %q in:\n%s", want, texts24)
+		}
+	}
+	for _, idle := range []string{"D1", "D2", "D4", "D5", "D7", "D8", "D9", "D10", "D11", "D12", "D13"} {
+		// Check exact standalone day label does not appear as a ribbon row (D14 contains D1 as substring).
+		for _, line := range tt.Texts() {
+			if line == idle {
+				t.Fatalf("24h mode should skip empty idle day %q", idle)
+			}
 		}
 	}
 }

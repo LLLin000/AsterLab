@@ -389,25 +389,53 @@ func neutralizeRoleLabel(role string) string {
 	}
 }
 
+func isNonExperimentalGroupRole(role string) bool {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "blank", "edge_pbs", "standard", "ntc", "other":
+		return true
+	default:
+		return false
+	}
+}
+
 func buildDesignFootnote(graph *asterdoc.SciGraph) string {
 	var parts []string
-	maxBioRep := 0
+	minBioN, maxBioN := 0, 0
+	sampleGroupCount := 0
 	for _, g := range graph.Groups {
-		if g.Repeats > maxBioRep {
-			maxBioRep = g.Repeats
+		if isNonExperimentalGroupRole(g.Role) {
+			continue
+		}
+		sampleGroupCount++
+		if g.IndependentN > 0 {
+			if minBioN == 0 || g.IndependentN < minBioN {
+				minBioN = g.IndependentN
+			}
+			if g.IndependentN > maxBioN {
+				maxBioN = g.IndependentN
+			}
 		}
 	}
-	if maxBioRep > 0 {
-		parts = append(parts, fmt.Sprintf("每组 n = %d 独立生物重复", maxBioRep))
+	if maxBioN > 0 {
+		if minBioN == maxBioN {
+			parts = append(parts, fmt.Sprintf("每组 n = %d 独立生物重复", maxBioN))
+		} else {
+			parts = append(parts, fmt.Sprintf("各组独立生物重复 n = %d–%d", minBioN, maxBioN))
+		}
 	} else if graph.ExperimentalUnitIndependence == "unknown" && len(graph.BiologicalUnits) > 0 {
 		parts = append(parts, "独立实验单位 n 待确认（未证实随机化/独立处理分配）")
 	}
-	if len(graph.Containers) > 0 {
+	if len(graph.Containers) > 0 && sampleGroupCount > 0 {
 		c := graph.Containers[0]
-		if c.SampleWells > 0 && len(graph.Groups) > 0 {
-			techPerGroup := c.SampleWells / len(graph.Groups)
-			if techPerGroup > 0 {
-				parts = append(parts, fmt.Sprintf("%s 每组 %d 孔技术复孔", c.Title, techPerGroup))
+		if c.SampleWells > 0 {
+			wellsPerGroup := c.SampleWells / sampleGroupCount
+			if wellsPerGroup > 0 {
+				if minBioN > 0 && minBioN == maxBioN && wellsPerGroup%minBioN == 0 {
+					techPerUnit := wellsPerGroup / minBioN
+					parts = append(parts, fmt.Sprintf("%s 每组 %d 孔（每独立样本 %d 复孔）", c.Title, wellsPerGroup, techPerUnit))
+				} else {
+					parts = append(parts, fmt.Sprintf("%s 每组 %d 孔技术复孔", c.Title, wellsPerGroup))
+				}
 			}
 		}
 	}
@@ -740,7 +768,7 @@ func appendMarkdownProseIntoStep(step *ComposedStep, text string, outTitle strin
 		}
 		if hm := reHeadingPrefix.FindStringSubmatch(tr); hm != nil {
 			flushPara()
-			headingTxt := strings.TrimSpace(hm[2])
+			headingTxt := stripInlineMarkdown(strings.TrimSpace(hm[2]))
 			low := strings.ToLower(headingTxt)
 			if hasConclusion && (strings.Contains(low, "结论") || strings.Contains(low, "conclusion") || strings.Contains(low, "小结")) {
 				skipConclusion = true
@@ -762,7 +790,7 @@ func appendMarkdownProseIntoStep(step *ComposedStep, text string, outTitle strin
 		}
 		if strings.HasPrefix(tr, "> ") {
 			flushPara()
-			note := strings.TrimSpace(strings.TrimPrefix(tr, "> "))
+			note := stripInlineMarkdown(strings.TrimSpace(strings.TrimPrefix(tr, "> ")))
 			if note != "" {
 				isWarn := strings.Contains(note, "偏差") || strings.Contains(note, "注意") ||
 					strings.Contains(note, "警告") || strings.Contains(strings.ToLower(note), "warn")
@@ -787,7 +815,7 @@ func appendMarkdownProseIntoStep(step *ComposedStep, text string, outTitle strin
 		}
 		if cm := reStepChkLine.FindStringSubmatch(tr); cm != nil {
 			flushPara()
-			chkText := strings.ReplaceAll(strings.TrimSpace(cm[2]), "**", "")
+			chkText := stripInlineMarkdown(strings.TrimSpace(cm[2]))
 			step.Checks = append(step.Checks, StepCheck{
 				Key:     fmt.Sprintf("%s:%d", step.ID, len(step.Checks)),
 				Text:    chkText,
@@ -866,7 +894,7 @@ func appendLinearSegmentToBands(
 		for _, ln := range strings.SplitAfter(seg.Text, "\n") {
 			tr := strings.TrimSpace(strings.TrimSuffix(ln, "\n"))
 			if hm := reHeadingPrefix.FindStringSubmatch(tr); hm != nil {
-				headingTxt := strings.TrimSpace(hm[2])
+				headingTxt := stripInlineMarkdown(strings.TrimSpace(hm[2]))
 				low := strings.ToLower(headingTxt)
 				if out.Conclusion != "" && (strings.Contains(low, "结论") || strings.Contains(low, "conclusion") || strings.Contains(low, "小结")) {
 					flushChunk()
@@ -1152,7 +1180,7 @@ func extractStepMarginNotes(doc *asterdoc.Document, sn *asterdoc.StepNode, cs *C
 	for _, line := range strings.Split(slice, "\n") {
 		tr := strings.TrimSpace(line)
 		if strings.HasPrefix(tr, "> ") {
-			note := strings.TrimSpace(strings.TrimPrefix(tr, "> "))
+			note := stripInlineMarkdown(strings.TrimSpace(strings.TrimPrefix(tr, "> ")))
 			if note == "" {
 				continue
 			}
@@ -1168,11 +1196,36 @@ func extractStepMarginNotes(doc *asterdoc.Document, sn *asterdoc.StepNode, cs *C
 	}
 }
 
-var reBoldInline = regexp.MustCompile(`\*\*([^*]+)\*\*`)
+var (
+	reInlineMDTokens = regexp.MustCompile(`\*\*([^*]+)\*\*|` + "`([^`]+)`" + `|\*([^*\r\n]+)\*`)
+)
+
+func stripInlineMarkdown(s string) string {
+	if s == "" {
+		return ""
+	}
+	cleaned := reInlineMDTokens.ReplaceAllStringFunc(s, func(tok string) string {
+		m := reInlineMDTokens.FindStringSubmatch(tok)
+		if len(m) == 4 {
+			switch {
+			case m[1] != "":
+				return m[1]
+			case m[2] != "":
+				return m[2]
+			case m[3] != "":
+				return m[3]
+			}
+		}
+		return tok
+	})
+	cleaned = strings.ReplaceAll(cleaned, "**", "")
+	cleaned = strings.ReplaceAll(cleaned, "`", "")
+	return cleaned
+}
 
 func parseInlineSegments(text string) []InlineSegment {
-	// Parse **bold** spans first so literal "**" never leaks into UI, then split remaining
-	// plain text on semantic tokens while keeping static numbers as plain tnum.
+	// Parse **bold**, `code`, and *italic* spans first so literal markdown delimiters
+	// never leak into UI, then split remaining plain text on semantic tokens.
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
@@ -1188,6 +1241,8 @@ func parseInlineSegments(text string) []InlineSegment {
 		segs = append(segs, InlineSegment{Text: textSeg, Kind: kind})
 	}
 	parseChunk := func(chunk string) {
+		chunk = strings.ReplaceAll(chunk, "**", "")
+		chunk = strings.ReplaceAll(chunk, "`", "")
 		words := strings.Fields(chunk)
 		if len(words) == 0 {
 			if strings.TrimSpace(chunk) == "" && chunk != "" {
@@ -1221,13 +1276,23 @@ func parseInlineSegments(text string) []InlineSegment {
 	}
 
 	pos := 0
-	for _, loc := range reBoldInline.FindAllStringSubmatchIndex(text, -1) {
+	for _, loc := range reInlineMDTokens.FindAllStringSubmatchIndex(text, -1) {
 		if loc[0] > pos {
 			parseChunk(text[pos:loc[0]])
 		}
-		boldInner := strings.TrimSpace(text[loc[2]:loc[3]])
-		if boldInner != "" {
-			pushSeg(boldInner, "bold")
+		switch {
+		case loc[2] >= 0 && loc[3] > loc[2]:
+			if inner := strings.TrimSpace(text[loc[2]:loc[3]]); inner != "" {
+				pushSeg(inner, "bold")
+			}
+		case loc[4] >= 0 && loc[5] > loc[4]:
+			if inner := text[loc[4]:loc[5]]; inner != "" {
+				pushSeg(inner, "code")
+			}
+		case loc[6] >= 0 && loc[7] > loc[6]:
+			if inner := strings.TrimSpace(text[loc[6]:loc[7]]); inner != "" {
+				pushSeg(inner, "italic")
+			}
 		}
 		pos = loc[1]
 	}
@@ -1808,7 +1873,7 @@ func extractConclusion(body string) string {
 			continue
 		}
 		if inConclusion && tr != "" && !strings.HasPrefix(tr, "```") {
-			buf = append(buf, tr)
+			buf = append(buf, stripInlineMarkdown(tr))
 		}
 	}
 	return strings.Join(buf, " ")

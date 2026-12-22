@@ -167,20 +167,52 @@ func referenceSpec() ModuleSpec {
 func experimentSpec() ModuleSpec {
 	return moduleDocumentSpec(builtinDescriptor("experiment"), specValidator("experiment"), func(v *View, data map[string]any) {
 		c := ui.Current()
-		t := c.Theme()
-		ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1)), s.Padding(t.Space(3)), s.Radius(t.Radius), s.Background(s.Palette.
-			Surface), s.BorderWidth(1), s.BorderColor(s.Palette.
-			Border)).Children(func() {
-			tok := theme.GetTokens(t)
-			ui.Text(textValue(data, "title")).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-			for _, key := range []string{"objective", "research_question", "experimental_unit"} {
-				if value := textValue(data, key); value != "" {
-					ui.Text(value).Style(s.FontSize(float32(tok.TextBody)), s.TextColor(s.Palette.TextMuted))
-				}
+		tok := theme.GetTokens(c.Theme())
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.Gap(float32(tok.Spacing8)),
+			s.Padding(float32(tok.Spacing12)),
+			s.Radius(float32(tok.PanelRadius)),
+			s.Background(tok.Surface),
+			s.BorderWidth(1),
+			s.BorderColor(tok.Border),
+		).Children(func() {
+			if title := textValue(data, "title"); title != "" {
+				ui.Text(title).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.LineHeight(1.4))
 			}
-			if points := stringList(data, "timepoints"); len(points) > 0 {
-				ui.Text("时间点 · "+strings.Join(points, " / ")).
-					Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(s.Palette.TextMuted))
+			if obj := textValue(data, "objective"); obj != "" {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Text("实验目的").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Medium), s.TextColor(tok.TextMuted))
+					ui.Text(obj).Style(s.FontSize(float32(tok.TextBody)), s.TextColor(tok.Text), s.LineHeight(1.45))
+				})
+			}
+			if rq := textValue(data, "research_question"); rq != "" {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Text("研究问题").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Medium), s.TextColor(tok.TextMuted))
+					ui.Text(rq).Style(s.FontSize(float32(tok.TextBody)), s.TextColor(tok.TextMuted), s.LineHeight(1.45))
+				})
+			}
+			if unit := textValue(data, "experimental_unit"); unit != "" {
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Start), s.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Text("实验单位").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Medium), s.TextColor(tok.TextMuted), s.NoShrink(true), s.LineHeight(1.45))
+					ui.Text(unit).Style(s.Grow(1), s.MinWidth(0), s.FontSize(float32(tok.TextData)), s.TextColor(tok.Text), s.LineHeight(1.45))
+				})
+			}
+			randText := textValue(data, "randomization")
+			blindText := textValue(data, "blinding")
+			points := stringList(data, "timepoints")
+			if randText != "" || blindText != "" || len(points) > 0 {
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+					if randText != "" {
+						inlineBadge("随机化: " + randText)
+					}
+					if blindText != "" {
+						inlineBadge("盲法: " + blindText)
+					}
+					if len(points) > 0 {
+						inlineBadge("时间点 · " + strings.Join(points, " / "))
+					}
+				})
 			}
 		})
 	})
@@ -189,17 +221,24 @@ func experimentSpec() ModuleSpec {
 func groupSpec() ModuleSpec {
 	return moduleDocumentSpec(builtinDescriptor("group"), specValidator("group"), func(v *View, data map[string]any) {
 		c := ui.Current()
-		t := c.Theme()
-		ui.Row().Style(s.Padding(t.Space(1.5), t.Space(2.5)), s.Radius(t.Radius), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.
-			Border), s.Gap(t.Space(2)), s.Align(s.Center)).Children(func() {
-			tok := theme.GetTokens(t)
-			ui.Box().Style(s.Width(t.Space(2)), s.Height(t.Space(2)), s.Radius(t.Radius), s.Background(groupColorForCtx(textValue(data, "id"))))
-			ui.Text(textValue(data, "name")).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+		tok := theme.GetTokens(c.Theme())
+		ui.Row().Style(
+			s.Wrap(true),
+			s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+			s.Radius(float32(tok.ControlRadius)),
+			s.Background(tok.Surface),
+			s.BorderWidth(1),
+			s.BorderColor(tok.Border),
+			s.Gap(float32(tok.Spacing8)),
+			s.Align(s.Center),
+		).Children(func() {
+			ui.Box().Style(s.Width(float32(tok.Spacing8)), s.Height(float32(tok.Spacing8)), s.Radius(float32(tok.PillRadius)), s.Background(groupColorForCtx(textValue(data, "id"))), s.NoShrink(true))
+			ui.Text(textValue(data, "name")).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
 			if role := textValue(data, "role"); role != "" {
-				inlineBadge(role)
+				inlineBadge(groupRoleLabel(role))
 			}
 			if condition := textValue(data, "condition"); condition != "" {
-				ui.Text(condition).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(s.Palette.TextMuted))
+				ui.Text(condition).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.LineHeight(1.4))
 			}
 		})
 	})
@@ -208,25 +247,32 @@ func groupSpec() ModuleSpec {
 func assaySpec() ModuleSpec {
 	return moduleDocumentSpec(builtinDescriptor("assay"), specValidator("assay"), func(v *View, data map[string]any) {
 		c := ui.Current()
-		t := c.Theme()
-		col := ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1)))
+		tok := theme.GetTokens(c.Theme())
+		col := ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing4)))
 		if v != nil && v.UnifiedLive {
-			col.Style(s.Padding(t.Space(1.5), 0))
+			col.Style(s.Padding(float32(tok.Spacing8), 0))
 		} else {
-			col.Style(s.Padding(t.Space(3)), s.Radius(t.Radius), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+			col.Style(s.Padding(float32(tok.Spacing12)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border))
 		}
 		col.Children(func() {
-			tok := theme.GetTokens(t)
-			ui.Text(textValue(data, "title")).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+			ui.Text(textValue(data, "title")).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.LineHeight(1.4))
+			endpoint := textValue(data, "endpoint")
+			if endpoint != "" {
+				endpoint = assayEndpointLabel(endpoint)
+			}
+			unit := textValue(data, "unit")
+			if unit != "" {
+				unit = DisplayUnit(unit)
+			}
 			line := strings.Join(nonEmpty([]string{
-				textValue(data, "endpoint"), textValue(data, "method"), textValue(data, "unit"),
+				endpoint, textValue(data, "method"), unit,
 			}), " · ")
 			if line != "" {
-				ui.Text(line).Style(s.FontSize(float32(tok.TextData)), s.TextColor(s.Palette.TextMuted))
+				ui.Text(line).Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.TextMuted), s.LineHeight(1.4))
 			}
 			if points := stringList(data, "timepoints"); len(points) > 0 {
 				ui.Text("时间点 · "+strings.Join(points, " / ")).
-					Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(s.Palette.TextMuted))
+					Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 			}
 		})
 	})
@@ -319,29 +365,28 @@ func workflowSpec() ModuleSpec {
 func instrumentProfileSpec() ModuleSpec {
 	return moduleDocumentSpec(builtinDescriptor("instrument_profile"), specValidator("instrument_profile"), func(v *View, data map[string]any) {
 		c := ui.Current()
-		t := c.Theme()
-		col := ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1.5)))
+		tok := theme.GetTokens(c.Theme())
+		col := ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8)))
 		if v != nil && v.UnifiedLive {
-			col.Style(s.Padding(t.Space(1.5), 0))
+			col.Style(s.Padding(float32(tok.Spacing8), 0))
 		} else {
-			col.Style(s.Padding(t.Space(3)), s.Radius(t.Radius), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+			col.Style(s.Padding(float32(tok.Spacing12)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border))
 		}
 		col.Children(func() {
-			tok := theme.GetTokens(t)
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(1.5))).Children(func() {
-				ui.Text(textValue(data, "class")).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Text(instrumentClassLabel(textValue(data, "class"))).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
 				if model := textValue(data, "model"); model != "" {
-					ui.Text("· "+model).Style(s.FontSize(float32(tok.TextData)), s.TextColor(s.Palette.TextMuted))
+					ui.Text("· "+model).Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.TextMuted))
 				}
 				ui.Spacer()
 				inlineBadge("能力档案")
 			})
 			if capabilities, ok := data["capabilities"].([]any); ok {
-				ui.Row().Style(s.Wrap(true), s.Gap(t.Space(1))).Children(func() {
+				ui.Row().Style(s.Wrap(true), s.Gap(float32(tok.Spacing4))).Children(func() {
 					for _, raw := range capabilities {
 						item, _ := raw.(map[string]any)
 						if name := textValue(item, "name"); name != "" {
-							inlineBadge(name)
+							inlineBadge(assayEndpointLabel(name))
 						}
 					}
 				})
@@ -353,13 +398,20 @@ func instrumentProfileSpec() ModuleSpec {
 func materialSpec() ModuleSpec {
 	return moduleDocumentSpec(builtinDescriptor("material"), specValidator("material"), func(v *View, data map[string]any) {
 		c := ui.Current()
-		t := c.Theme()
-		tok := theme.GetTokens(t)
-		ui.Row().Style(s.Padding(t.Space(1.5), t.Space(2.5)), s.Radius(t.Radius), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.
-			Border), s.Gap(t.Space(1.5)), s.Align(s.Center)).Children(func() {
-			ui.Text(textValue(data, "name")).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+		tok := theme.GetTokens(c.Theme())
+		ui.Row().Style(
+			s.Wrap(true),
+			s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+			s.Radius(float32(tok.ControlRadius)),
+			s.Background(tok.Surface),
+			s.BorderWidth(1),
+			s.BorderColor(tok.Border),
+			s.Gap(float32(tok.Spacing8)),
+			s.Align(s.Center),
+		).Children(func() {
+			ui.Text(textValue(data, "name")).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
 			if role := textValue(data, "role"); role != "" {
-				inlineBadge(role)
+				inlineBadge(materialRoleLabel(role))
 			}
 		})
 	})
@@ -403,7 +455,7 @@ func readoutSpec() ModuleSpec {
 					inlineBadge(readoutKindLabel(vkind), components.BadgeAccent)
 				}
 				if unit != "" {
-					inlineBadge(unit)
+					inlineBadge(DisplayUnit(unit))
 				}
 				if pfmt != "" {
 					inlineBadge(pfmt + " 孔")
@@ -412,7 +464,7 @@ func readoutSpec() ModuleSpec {
 			meta := nonEmpty([]string{
 				func() string {
 					if endpoint != "" && endpoint != title {
-						return "观测终点 · " + endpoint
+						return "观测终点 · " + assayEndpointLabel(endpoint)
 					}
 					return ""
 				}(),
@@ -444,6 +496,259 @@ func readoutKindLabel(vkind string) string {
 		return "文件 / 图像"
 	default:
 		return vkind
+	}
+}
+
+func materialRoleLabel(role string) string {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "reagent":
+		return "试剂"
+	case "matrix":
+		return "基质"
+	case "cell_line":
+		return "细胞系"
+	case "antibody":
+		return "抗体"
+	case "buffer":
+		return "缓冲液"
+	case "consumable":
+		return "耗材"
+	case "control":
+		return "对照材料"
+	case "treatment":
+		return "处理物"
+	case "primer":
+		return "引物"
+	case "plasmid":
+		return "质粒"
+	case "enzyme":
+		return "酶"
+	case "protein":
+		return "蛋白"
+	case "substrate":
+		return "底物"
+	case "dye":
+		return "染料"
+	case "solvent":
+		return "溶剂"
+	case "medium", "media":
+		return "培养基"
+	case "serum":
+		return "血清"
+	case "standard":
+		return "标准品"
+	case "kit":
+		return "试剂盒"
+	case "sample":
+		return "样本"
+	case "drug", "compound":
+		return "药物 / 化合物"
+	case "inhibitor":
+		return "抑制剂"
+	case "probe":
+		return "探针"
+	case "vector":
+		return "载体"
+	case "nanoparticle":
+		return "纳米颗粒"
+	case "polymer":
+		return "高分子材料"
+	case "hydrogel":
+		return "水凝胶"
+	case "scaffold":
+		return "支架材料"
+	case "bead":
+		return "磁珠 / 微球"
+	case "membrane":
+		return "膜材料"
+	case "gel":
+		return "凝胶"
+	default:
+		return role
+	}
+}
+
+func assayEndpointLabel(endpoint string) string {
+	switch strings.ToLower(strings.TrimSpace(endpoint)) {
+	case "viable_count":
+		return "活菌 / 活细胞计数"
+	case "absorbance":
+		return "吸光度"
+	case "fluorescence":
+		return "荧光强度"
+	case "luminescence":
+		return "发光强度"
+	case "viability":
+		return "细胞活力"
+	case "concentration":
+		return "浓度"
+	case "tumor_volume":
+		return "肿瘤体积"
+	case "band_intensity":
+		return "条带灰度"
+	case "editing_efficiency":
+		return "编辑效率"
+	case "colony_count":
+		return "菌落 / 克隆数"
+	case "cell_count":
+		return "细胞计数"
+	case "proliferation":
+		return "增殖水平"
+	case "apoptosis":
+		return "凋亡率"
+	case "migration":
+		return "迁移能力"
+	case "invasion":
+		return "侵袭能力"
+	case "cytotoxicity":
+		return "细胞毒性"
+	case "ic50":
+		return "半数抑制浓度 (IC50)"
+	case "ec50":
+		return "半数效应浓度 (EC50)"
+	case "ct", "cq":
+		return "循环阈值 (Ct/Cq)"
+	case "fold_change":
+		return "倍数变化"
+	case "relative_expression":
+		return "相对表达量"
+	case "mfi":
+		return "平均荧光强度 (MFI)"
+	case "purity":
+		return "纯度"
+	case "yield":
+		return "产率"
+	case "mass":
+		return "质量"
+	case "potential":
+		return "电位"
+	case "current":
+		return "电流"
+	case "current_density":
+		return "电流密度"
+	case "impedance":
+		return "阻抗"
+	case "resistance":
+		return "电阻"
+	case "peak_area":
+		return "峰面积"
+	case "retention_time":
+		return "保留时间"
+	case "recovery":
+		return "回收率"
+	case "ratio":
+		return "比值"
+	case "percentage":
+		return "百分比"
+	case "area":
+		return "面积"
+	case "volume":
+		return "体积"
+	case "body_weight":
+		return "体重"
+	case "modulus":
+		return "模量"
+	case "intensity":
+		return "信号强度"
+	default:
+		return endpoint
+	}
+}
+
+func instrumentClassLabel(class string) string {
+	switch strings.ToLower(strings.TrimSpace(class)) {
+	case "instrument":
+		return "通用仪器"
+	case "electroporator":
+		return "电转仪"
+	case "plate_reader":
+		return "酶标仪"
+	case "cytometer", "flow_cytometer":
+		return "流式细胞仪"
+	case "thermocycler":
+		return "PCR 仪"
+	case "qpcr":
+		return "荧光定量 PCR 仪"
+	case "microscope":
+		return "显微镜"
+	case "fluorescence_microscope":
+		return "荧光显微镜"
+	case "confocal":
+		return "共聚焦显微镜"
+	case "centrifuge":
+		return "离心机"
+	case "incubator":
+		return "培养箱"
+	case "biosafety_cabinet":
+		return "生物安全柜"
+	case "pipette":
+		return "移液器"
+	case "liquid_handler":
+		return "自动移液工作站"
+	case "spectrophotometer":
+		return "分光光度计"
+	case "nanodrop":
+		return "微量核酸蛋白仪"
+	case "gel_imager":
+		return "凝胶成像仪"
+	case "blot_imager", "chemidoc":
+		return "化学发光成像仪"
+	case "western_blot":
+		return "免疫印迹系统"
+	case "hplc":
+		return "高效液相色谱 (HPLC)"
+	case "lcms", "lc_ms":
+		return "液相色谱-质谱联用 (LC-MS)"
+	case "gcms":
+		return "气相色谱-质谱联用 (GC-MS)"
+	case "mass_spec":
+		return "质谱仪"
+	case "potentiostat", "electrochemical_workstation":
+		return "电化学工作站"
+	case "rheometer":
+		return "流变仪"
+	case "utm", "mechanical_tester":
+		return "万能材料试验机"
+	case "balance", "analytical_balance":
+		return "分析天平"
+	case "ph_meter":
+		return "pH 计"
+	case "shaker":
+		return "摇床"
+	case "vortex":
+		return "涡旋振荡器"
+	case "water_bath":
+		return "水浴锅"
+	case "heat_block":
+		return "金属浴"
+	case "freezer":
+		return "低温冰箱"
+	case "autoclave":
+		return "高压灭菌锅"
+	case "lyophilizer":
+		return "冻干机"
+	case "sonicator":
+		return "超声仪"
+	case "cell_counter":
+		return "细胞计数仪"
+	case "hemocytometer":
+		return "血球计数板"
+	case "caliper":
+		return "游标卡尺"
+	case "fluorometer":
+		return "荧光计"
+	case "sequencer":
+		return "测序仪"
+	case "crosslinker":
+		return "交联仪"
+	case "uv_lamp":
+		return "紫外灯"
+	case "microtome":
+		return "切片机"
+	case "cryostat":
+		return "冰冻切片机"
+	default:
+		return class
 	}
 }
 
