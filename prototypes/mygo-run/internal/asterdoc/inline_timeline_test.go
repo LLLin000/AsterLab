@@ -241,7 +241,7 @@ func TestRelativeTimelineAndBackwardsSolver(t *testing.T) {
 		}, float32(tc.w), float32(tc.h))
 		tt.Frame()
 		texts := strings.Join(tt.Texts(), "\n")
-		for _, want := range []string{"相对时间轴 · 倒推排班", "智能避夜", "2 h 黏附", "48 h 成膜"} {
+		for _, want := range []string{"排班推演", "智能避夜", "2 h 黏附", "48 h 成膜"} {
 			if !strings.Contains(texts, want) {
 				t.Fatalf("%s timeline render missing %q in:\n%s", tc.name, want, texts)
 			}
@@ -548,6 +548,98 @@ func TestTimelineSemanticBoundaries(t *testing.T) {
 	_, _, nightPinHits := solveTimelineFromAnchor(nodes, 2, true, 1*60)
 	if nightPinHits == 0 {
 		t.Fatalf("expected night hit when branch end is pinned at 01:00")
+	}
+}
+
+func TestTimelineScheduleCalendarAndDayOffset(t *testing.T) {
+	src := strings.Join([]string{
+		"---",
+		"title: Multi-Day Campaign",
+		"---",
+		"",
+		"#@ D0 造模 {#d0}",
+		"",
+		"```asterlab",
+		"kind: timer",
+		"id: tm-prep",
+		"schema: 1",
+		"title: 制备",
+		"mode: countdown",
+		"action: wait",
+		"status: idle",
+		"duration: {value: 3, unit: min}",
+		"```",
+		"",
+		"#@ D6 终点取材 {day=6}",
+		"",
+		"```asterlab",
+		"kind: timer",
+		"id: tm-d6",
+		"schema: 1",
+		"title: 取材",
+		"mode: countdown",
+		"status: idle",
+		"duration: {value: 30, unit: min}",
+		"```",
+		"",
+		"```asterlab",
+		"kind: timer",
+		"id: tm-cal",
+		"schema: 1",
+		"title: 跨天随访",
+		"mode: window",
+		"anchor: d0",
+		"offset: {value: 14, unit: d}",
+		"schedule_window: schedule_calendar",
+		"status: idle",
+		"phases:",
+		"  - {event_id: ev0, name: D0 造模, day_offset: 0, time_of_day: \"09:00\", duration: {value: 60, unit: min}, status: planned}",
+		"  - {event_id: ev3, name: D3 采血, day_offset: 3, time_of_day: \"09:30\", duration: {value: 45, unit: min}, status: planned}",
+		"  - {event_id: ev14, name: D14 终点, day_offset: 14, time_of_day: \"10:00\", duration: {value: 120, unit: min}, status: planned}",
+		"```",
+	}, "\n")
+
+	doc, err := Parse(src)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	st := ParseStepTree(src, doc)
+	nodes := buildRelativeTimeline(doc, st)
+	if len(nodes) != 5 {
+		t.Fatalf("expected 5 nodes (prep + d6 + 3 milestones), got %d: %+v", len(nodes), nodes)
+	}
+	if !nodes[0].IsWait {
+		t.Fatalf("expected action=wait timer marked IsWait=true, got %+v", nodes[0])
+	}
+	if !nodes[1].HasExplicitDay || nodes[1].DayOffset != 6 || nodes[1].StartOffsetMin != 6*1440 {
+		t.Fatalf("expected D6 timer to jump to day 6 (8640m), got %+v", nodes[1])
+	}
+	if !nodes[2].IsMilestone || !nodes[3].IsMilestone || !nodes[4].IsMilestone {
+		t.Fatalf("expected schedule_calendar events as milestones, got %+v", nodes[2:])
+	}
+	if nodes[3].DayOffset != 3 || nodes[4].DayOffset != 14 {
+		t.Fatalf("expected milestone offsets D3/D14, got %d / %d", nodes[3].DayOffset, nodes[4].DayOffset)
+	}
+
+	// Render smoke test for multi-day milestone ruler branch
+	view := &View{
+		Doc:          doc,
+		Mode:         ModeDesign,
+		UnifiedLive:  true,
+		timelineOpen: true,
+		OnChange:     func(string) {},
+	}
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(theme.LightTheme())
+		view.Render()
+	}, 960, 900)
+	tt.Frame()
+	texts := strings.Join(tt.Texts(), "\n")
+	for _, want := range []string{"排班推演", "D3 · 采血 09:30", "D14 · 终点 10:00"} {
+		if !strings.Contains(texts, want) {
+			t.Fatalf("multi-day milestone render missing %q in:\n%s", want, texts)
+		}
 	}
 }
 

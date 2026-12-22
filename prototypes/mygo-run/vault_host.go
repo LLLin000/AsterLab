@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -430,16 +431,63 @@ func (a *app) refreshVaultTreeAndCalendar() {
 			folder = "根目录"
 		}
 		durMin := 0
+		dayBadge := ""
+		spanDays := 0
 		resumeStepID := ""
 		var idxDoc vault.IndexedDoc
 		hasIdxDoc := false
 		if a.vaultIndex != nil {
 			idxDoc, hasIdxDoc = a.vaultIndex.DocByRelPath(f.RelPath)
 		}
+		minDate := f.Date
+		maxDate := f.Date
+		primaryHandsOnMin := 0
+		hasPrimaryStepOnDate := false
 		if hasIdxDoc {
-			durMin = idxDoc.HandsOnMin
-			if durMin <= 0 {
-				durMin = idxDoc.TotalSpanMin
+			for _, ss := range idxDoc.StepSummaries {
+				if ss.Status == string(asterdoc.StepSkipped) {
+					continue
+				}
+				effRFC := ss.PlannedAtRFC
+				if ss.ForecastAtRFC != "" {
+					effRFC = ss.ForecastAtRFC
+				}
+				if effRFC == "" {
+					continue
+				}
+				ts, err := time.Parse(time.RFC3339, effRFC)
+				if err != nil {
+					continue
+				}
+				effDate := ts.In(time.Local).Format("2006-01-02")
+				if effDate == "" {
+					continue
+				}
+				if minDate == "" || effDate < minDate {
+					minDate = effDate
+				}
+				if maxDate == "" || effDate > maxDate {
+					maxDate = effDate
+				}
+				if effDate == f.Date {
+					hasPrimaryStepOnDate = true
+					primaryHandsOnMin += ss.HandsOnMin
+				}
+			}
+			if hasPrimaryStepOnDate {
+				durMin = primaryHandsOnMin
+			} else if idxDoc.HandsOnMin <= 480 {
+				durMin = idxDoc.HandsOnMin
+			}
+			if minDate != "" && maxDate != "" && maxDate > minDate {
+				if minT, err1 := time.ParseInLocation("2006-01-02", minDate, time.Local); err1 == nil {
+					if maxT, err2 := time.ParseInLocation("2006-01-02", maxDate, time.Local); err2 == nil {
+						if span := int(math.Round(maxT.Sub(minT).Hours()/24)) + 1; span > 1 {
+							spanDays = span
+							dayBadge = "D0"
+						}
+					}
+				}
 			}
 			resumeStepID = vault.SelectResumeStepFromSummaries(idxDoc.StepSummaries, time.Now())
 		}
@@ -457,10 +505,13 @@ func (a *app) refreshVaultTreeAndCalendar() {
 			Summary:      folder,
 			FileName:     filepath.Base(f.RelPath),
 			ResumeStepID: resumeStepID,
+			DayBadge:     dayBadge,
+			SpanDays:     spanDays,
 		})
 
 		// Project cross-day derived step items onto Calendar without duplicating the primary day.
 		if hasIdxDoc && stage != shell.StageCompleted {
+			primaryDateT, hasPrimaryDateT := time.ParseInLocation("2006-01-02", f.Date, time.Local)
 			for _, ss := range idxDoc.StepSummaries {
 				if ss.Status == string(asterdoc.StepCompleted) || ss.Status == string(asterdoc.StepSkipped) {
 					continue
@@ -483,6 +534,23 @@ func (a *app) refreshVaultTreeAndCalendar() {
 				if effDate == "" || effDate == f.Date {
 					continue
 				}
+				stepBadge := ""
+				if hasPrimaryDateT == nil {
+					if effDateT, dErr := time.ParseInLocation("2006-01-02", effDate, time.Local); dErr == nil {
+						if dayDelta := int(math.Round(effDateT.Sub(primaryDateT).Hours() / 24)); dayDelta > 0 {
+							stepBadge = fmt.Sprintf("D%d", dayDelta)
+						}
+					}
+				}
+				stepDurMin := ss.HandsOnMin
+				if stepDurMin == 0 && ss.DurationMin <= 480 {
+					stepDurMin = ss.DurationMin
+				}
+				cleanStepTitle := stripLeadingDayBadge(ss.Title, stepBadge)
+				stepFullTitle := f.Title
+				if cleanStepTitle != "" {
+					stepFullTitle = f.Title + " · " + cleanStepTitle
+				}
 				effHour := float32(localTS.Hour()) + float32(localTS.Minute())/60.0
 				fcLbl := ""
 				if isForecast {
@@ -493,9 +561,10 @@ func (a *app) refreshVaultTreeAndCalendar() {
 					DesignID:      f.RelPath,
 					FilePath:      f.RelPath,
 					Folder:        folder,
-					Title:         f.Title + " · " + ss.Title,
+					Title:         stepFullTitle,
 					Date:          effDate,
 					StartHour:     effHour,
+					DurationMin:   stepDurMin,
 					Stage:         stage,
 					Summary:       folder + " · 派生步骤",
 					FileName:      filepath.Base(f.RelPath),
@@ -505,6 +574,7 @@ func (a *app) refreshVaultTreeAndCalendar() {
 					IsDerivedStep: true,
 					ForecastLabel: fcLbl,
 					ActionKind:    ss.ActionKind,
+					DayBadge:      stepBadge,
 				})
 			}
 		}
@@ -519,6 +589,28 @@ func (a *app) refreshVaultTreeAndCalendar() {
 	a.shell.Designs = designs
 	a.syncPantrySnapshotToShell()
 	a.syncHomePinsToShell()
+}
+
+func stripLeadingDayBadge(title, badge string) string {
+	t := strings.TrimSpace(title)
+	if t == "" || badge == "" {
+		return t
+	}
+	if len(t) < len(badge) || !strings.EqualFold(t[:len(badge)], badge) {
+		return t
+	}
+	rest := t[len(badge):]
+	if rest == "" {
+		return ""
+	}
+	switch rest[0] {
+	case ' ', '\t', ':', '-', '_', '.', '/':
+		return strings.TrimLeft(rest, " \t:-_./·")
+	}
+	if strings.HasPrefix(rest, "·") || strings.HasPrefix(rest, "：") || strings.HasPrefix(rest, "—") {
+		return strings.TrimSpace(strings.TrimLeft(rest, "·：— \t"))
+	}
+	return t
 }
 
 func (a *app) syncPantrySnapshotToShell() {

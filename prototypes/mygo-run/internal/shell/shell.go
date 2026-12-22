@@ -99,6 +99,8 @@ type ExperimentItem struct {
 	IsDerivedStep bool
 	ForecastLabel string
 	ActionKind    string
+	DayBadge      string
+	SpanDays      int
 }
 
 type DesignItem struct{ ID, Title, Meta string }

@@ -684,3 +684,72 @@ stage: "in_progress"
 		t.Fatalf("expected multiday_timestamps in 2026-12-07 DateCompleted, got %+v", ag15.DateCompleted)
 	}
 }
+
+func TestVaultIndexStepDurationDayOffsetAndNoDoubleGroupCount(t *testing.T) {
+	v, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := `---
+asterml: "2.1"
+title: 跨天步骤索引测试
+scheduled_date: "2026-12-01"
+start_time: "09:00"
+stage: "in_progress"
+---
+
+` + "```asterlab\n" +
+		"kind: step\nid: st-nested\nschema: 1\ntitle: 嵌套分组步骤\nblocks:\n  - kind: group_table\n    id: gt-nested\n    schema: 1\n    rows:\n      - {id: g1, name: Ctrl}\n      - {id: g2, name: Treat}\n```\n\n" +
+		"#@ D0 配液 {#t0}\n" +
+		"```asterlab\nkind: timer\nid: tm-0\nschema: 1\ntitle: 配液\nmode: countdown\nstatus: idle\nduration:\n  value: 45\n  unit: min\n```\n\n" +
+		"#@ D3 采血 {day=3 at=14:30}\n" +
+		"```asterlab\nkind: timer\nid: tm-3\nschema: 1\ntitle: 采血等待\nmode: countdown\naction: wait\nstatus: idle\nduration:\n  value: 2\n  unit: h\n```\n"
+
+	rel := "2026/multiday.asterml"
+	if err := os.MkdirAll(filepath.Dir(v.AbsPath(rel)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(v.AbsPath(rel), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	idx := NewVaultIndex(v)
+	if err := idx.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	doc, ok := idx.DocByRelPath(rel)
+	if !ok {
+		t.Fatalf("missing indexed doc %s", rel)
+	}
+	if doc.GroupCount != 2 {
+		t.Fatalf("expected nested step.blocks[] group_table rows counted once (2), got %d", doc.GroupCount)
+	}
+	var foundD0, foundD3 bool
+	for _, ss := range doc.StepSummaries {
+		if ss.StepID == "t0" {
+			foundD0 = true
+			if ss.DurationMin != 45 || ss.HandsOnMin != 45 {
+				t.Fatalf("expected D0 step dur=45 handsOn=45, got %+v", ss)
+			}
+		}
+		if ss.Title == "D3 采血" || ss.DayOffset != nil && *ss.DayOffset == 3 {
+			foundD3 = true
+			if ss.DayOffset == nil || *ss.DayOffset != 3 {
+				t.Fatalf("expected D3 step DayOffset=3, got %+v", ss)
+			}
+			if ss.DurationMin != 120 || ss.HandsOnMin != 0 {
+				t.Fatalf("expected D3 wait step dur=120 handsOn=0, got %+v", ss)
+			}
+		}
+	}
+	if !foundD0 || !foundD3 {
+		t.Fatalf("missing expected step summaries (foundD0=%v foundD3=%v): %+v", foundD0, foundD3, doc.StepSummaries)
+	}
+
+	// Verify parseRFC3339Local keeps timezone-less local time in loc instead of shifting to UTC.
+	loc := time.FixedZone("CST", 8*3600)
+	parsed, ok := parseRFC3339Local("2026-12-01T09:00:00", loc)
+	if !ok || parsed.Hour() != 9 || parsed.Location().String() != loc.String() {
+		t.Fatalf("parseRFC3339Local shifted local time: ok=%v t=%v", ok, parsed)
+	}
+}

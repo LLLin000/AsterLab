@@ -16,7 +16,7 @@ import (
 
 const (
 	IndexCacheFile          = "cache/index.json"
-	IndexCacheSchemaVersion = 3
+	IndexCacheSchemaVersion = 4
 )
 
 type indexCacheFile struct {
@@ -69,6 +69,9 @@ type IndexedStepSummary struct {
 	HasRunningTimer bool   `json:"hasRunningTimer,omitempty"`
 	RunningTimerID  string `json:"runningTimerId,omitempty"`
 	ObsCount        int    `json:"obsCount,omitempty"`
+	DurationMin     int    `json:"durationMin,omitempty"`
+	HandsOnMin      int    `json:"handsOnMin,omitempty"`
+	DayOffset       *int   `json:"dayOffset,omitempty"`
 }
 
 // DocRef is a lightweight back-reference from Pantry/Vivarium or Unscheduled agenda to an `.asterml` file.
@@ -396,6 +399,13 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 			if !st.WindowEnd.IsZero() {
 				wRFC = st.WindowEnd.Format(time.RFC3339)
 			}
+			var durMin, handsOnStepMin int
+			if st.DurationSec > 0 {
+				durMin = (st.DurationSec + 59) / 60
+			}
+			if st.HandsOnSec > 0 {
+				handsOnStepMin = (st.HandsOnSec + 59) / 60
+			}
 			stepSummaries = append(stepSummaries, IndexedStepSummary{
 				StepID:          st.StepID,
 				Number:          st.Number,
@@ -413,6 +423,9 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 				HasRunningTimer: st.HasRunningTimer,
 				RunningTimerID:  st.RunningTimerID,
 				ObsCount:        len(st.Observations),
+				DurationMin:     durMin,
+				HandsOnMin:      handsOnStepMin,
+				DayOffset:       st.DayOffset,
 			})
 		}
 		for _, tm := range proj.ActiveTimers {
@@ -431,20 +444,6 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 		}
 		for _, m := range parsed.Modules {
 			switch m.Kind {
-			case "step":
-				if blks, ok := m.Data["blocks"].([]any); ok {
-					for _, raw := range blks {
-						bm, _ := raw.(map[string]any)
-						if bm == nil {
-							continue
-						}
-						if bk, _ := bm["kind"].(string); bk == "group_table" {
-							if rows, ok := bm["rows"].([]any); ok {
-								groupCount += len(rows)
-							}
-						}
-					}
-				}
 			case "material":
 				if pc, _ := m.Data["pantry_code"].(string); pc != "" {
 					addPantry(pc)
@@ -1147,9 +1146,16 @@ func parseRFC3339Local(raw string, loc *time.Location) (time.Time, bool) {
 	if s == "" {
 		return time.Time{}, false
 	}
-	t, err := time.Parse(time.RFC3339, s)
-	if err != nil {
-		return time.Time{}, false
+	if loc == nil {
+		loc = time.Local
 	}
-	return t.In(loc), true
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.In(loc), true
+	}
+	for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02"} {
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
 }

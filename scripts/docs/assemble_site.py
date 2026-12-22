@@ -31,7 +31,7 @@ def main() -> int:
     shutil.copy2(portal, out_dir / "index.html")
     shutil.copytree(repo_root / "docs", out_dir / "docs", dirs_exist_ok=True)
 
-    for rel in ("CONTEXT.md", "DESIGN.md", "AGENT_API.md", "README.md"):
+    for rel in ("README.md",):
         src = repo_root / rel
         if src.is_file():
             shutil.copy2(src, out_dir / rel)

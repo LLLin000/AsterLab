@@ -1,0 +1,57 @@
+# AsterLab 视觉与交互设计系统（权威文档）
+
+本文件取代原 `DESIGN.md`、`docs/product/design-system.md`、`docs/product/design-system-v2.md` 及 `docs/handbook/design-system.md`，是全部 UI 视觉 Token、几何语言、组件规范与物理动效的**唯一权威来源**。
+
+---
+
+## 1. 单一 Token 源与零字面量铁律
+
+全部颜色、字号、间距、图标尺度、圆角与控件高度必须取自 `internal/theme/theme.go` 的 `theme.GetTokens(c.Theme())`（底层同源于 `AsterUI/tokens`）。活跃 UI 包内严禁出现 `ui.Hex`、`FontSize(数字)`、非零 `Padding(数字)`、`Radius(数字)`，由 `python scripts/ci/check_ui_hygiene.py` 强制门禁（活跃包必须 **0 违规**）。
+
+| 类别 | 唯一来源 | 规范取值 |
+|---|---|---|
+| **字号（12/13/14 宪法）** | `tok.TextPage/Section/Prose/Body/Data/Meta` | Chrome 统一 `13px`（`TextBody`/`TextData`），正文 `14px`（`TextProse`），元信息 `12px`（`TextMeta`），页面大标题 `20px`（`TextPage`）；数值一律配 `FontFeatures("tnum")` |
+| **间距（严格 4px 栅格）** | `tok.Spacing4/8/12/16/20/24/32/48` 或 `t.Space(n)` | 顶层块间距 `Spacing16`；模块内部 `Spacing12`；行内/控件间距 `Spacing8` / `Spacing4` |
+| **图标（偶数光学对齐）** | `tok.IconSm(14) / IconMd(16) / IconLg(18)` + `IconBoxSize(20)` | 列表/行内/标题图标统一走 `kit.IconBox`，保证不同宽高比矢量图标视觉居中 |
+| **圆角（四档同心几何）** | `ControlRadius(8)` / `PanelRadius(14)` / `DialogRadius(18)` / `PillRadius(999)` | 嵌套内圆角必须用 `tok.InnerPanelRadius(pad)` / `theme.ConcentricRadius(outer, pad)`（`max(2, R_outer - pad)`），禁止内外同值 |
+| **控件高度** | `tok.ButtonHeight` / `tok.InputHeight` / `tok.RowHeight` | 顶栏 `44px` + 胶囊 `28px` 居中，上下保留 `8px` 瓷面呼吸留白 |
+
+---
+
+## 2. 色彩体系：C1 单色瓷面 + 精密仪器信号色（90/10 层级）
+
+90% 中性黑白灰纸面（Porcelain Mist 浅色 / Obsidian Liquid 深色）+ 10% 克制单色 `Accent` 与信号色，禁用紫色/霓虹渐变与重阴影。
+
+| 层级 | Token | Light (`paper`) | Dark (`paper`) | 用途 |
+|---|---|---|---|---|
+| 表面阶梯 | `Canvas / Surface / Elevated / SelectedRow` | `#f7f8fb / #ffffff / #f0f3f8 / #e4ebf5` | `#0f131b / #161c28 / #1d2535 / #253147` | 纸面、卡片、凹槽、选中行；配 `Fill1..4` 与 `Line1..4` 发丝线 |
+| 文字层级 | `Text / TextMuted` | `#11141b / #636b7a` | `#f1f4f9 / #8b95a8` | 靠字重与灰阶区分层级，不靠彩色文字 |
+| 主强调 & 蓝信号 | `Accent / AccentHover / InfoText` | `#141821 / #252b3b / #2563eb` | `#f1f4f9 / #ffffff / #60a5fa` | 每屏唯一 Primary CTA；钴蓝仅作精密仪器高亮 |
+| 信号色 | `Success / Warning / Danger` | `#0f8a5f / #b45309 / #dc2626` | `#65c996 / #f0a52b / #f08e96` | 语义状态与警示，软底无硬边框 |
+| 顶光与暗房 | `SpecularRimTop` / `HairlineDivider` / `Darkroom*` | 1px 顶光边线（`ApplyTopLitBorder`）与暗房灯箱 `#0b0c0e` | 同左（暗房不随浅色漂移） | 实体仪器质感与显微镜/电泳暗室检视 |
+
+**唯一允许的具名科学调色板**（定义于 `internal/theme/theme.go`，禁止在调用点散写色值）：
+- `theme.CategoricalPalette(dark)` / `theme.CategoricalColor(key, dark)`：8 色无障碍实验室分类色（分组/因子/样本）。
+- `theme.GradientRampColor(tNorm, dark)`：连续单调浓度梯度色阶。
+- `theme.WellRoleColor(role, dark)`：孔位角色语义色（`sample`/`standard`/`blank`/`edge_pbs`/`vehicle`/`positive_control`/`negative_control`/`ntc`）。
+
+---
+
+## 3. 排版、去框化与几何化组件语言
+
+- **纸面正文无卡片**：普通 Markdown 正文（`LineHeight = 1.65`）直接铺在 `tok.Canvas` 纸面上，零外边框、零卡片底色。
+- **去大框套小框**：同类行放入单个容器并用 `1px` `tok.Line1`/`tok.HairlineDivider` 分隔；嵌套在 `step@1` 内的子块自动省略外层重框；宽表格（如分组表/矩阵表）必须包入横向 `ScrollX` + 顶层卡片 `Overflow(Clip)`，严禁内容飞出卡片边界。
+- **几何化优先（少文字多几何）**：
+  - 时间排班采用 **GPU 绘制的 24h 昼夜带 / 跨天节点标尺**（实心胶囊=人工操作，半透描边=等待孵育，琥珀点=夜间触点，水平拖拽直接推移启动时间），禁止按钮墙和纯文字清单。
+  - 状态采用 `geo.StatusGlyph` / `geo.ProgressRing`；数值配比采用比例条与坐标标尺。
+  - **Layer-2 直接几何操控原语（`AsterUI/geo/interact`）**：统一复用 `ScrubTrack`、`AxisHandle`、`InlineExact`、`ClusterHandle`、`CurveNode`、`RadialDial`、`MatrixBrush`、`ArcConnect`、`VernierScrubRail`（`Shift = 0.1×` 精调、`<= 6px` 阻尼墙）。
+- **组件唯一语义**：主/次按钮用 `components.Button`；图标按钮用 `components.IconButton` + `lucide.*`；右键与级联菜单**强制统一调用 `kit.ContextMenu` + `m.Submenu`**（内置安全三角区与防误关延时，禁止直接调用 `components.ContextMenu`）；对话框用 `components.Dialog`。
+- **文案纪律**：书面语、去感叹号、去营销腔、去口语；数值与单位间留 1 个空格（`100 µL`、`37 °C`）并启用 `tnum`。
+
+---
+
+## 4. 物理动效系统（Spatial vs Effects 双轨）
+
+- **空间位移**用弹簧物理（高阻尼无过度回弹），**光学变化**（颜色/遮罩透明度）用无回弹 `EaseOut`；开启系统 `ReduceMotion` 时空间位移瞬时退化。
+- 四档桌面/通用动效：`MotionMicro`（按压/悬停微反馈）、`MotionSnappy`（胶囊切换/选中环）、`MotionFluid`（抽屉/手风琴/视图过渡）、`MotionHero`（共享元素飞入）；移动端严格遵守 `MotionTouchPress` / `MotionEffect` / `MotionInline` / `MotionDrawer` / `MotionPagePush` / `MotionSheet`。
+- 悬停/聚焦显隐次要编辑手柄与行内工具按钮，静止态保持纸面极度干净。

@@ -173,6 +173,10 @@ type View struct {
 	timelinePinIdx          int
 	timelinePinInit         bool
 	timelineTargetMin       int
+	timelineHoverIdx        int
+	timelineDragActive      bool
+	timelineDragStartX      float32
+	timelineDragStartMin    int
 	liveEditors             map[string]*liveEditorEntry
 	nlHover                 *nlHoverState
 	nlLineCacheDoc          string

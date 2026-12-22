@@ -1,0 +1,59 @@
+# AsterLab 架构、AsterML v2.1 契约与科学语义规范（权威文档）
+
+本文件合并并取代原 `CONTEXT.md`、`AGENT_API.md`、`docs/architecture.md`、`docs/asterdoc-contract.md`、`docs/adr/*`、`docs/contracts/*` 与 `docs/handbook/*`，是四仓架构、数据模型与科学计算规则的**唯一权威来源**。
+
+---
+
+## 1. 四仓分层与职责边界
+
+所有研发在统一工作区四仓协同（禁止在 `AsterLab` / `AsterNous` 中复制或分叉 `AsterCore` 科学代码）：
+
+| 仓库 | 唯一职责 | 依赖方向 |
+|---|---|---|
+| **`AsterCore`** | **唯一科学权威内核**：`asterdoc`（AsterML v2.1 解析/写回/SciGraph/ProjectSchedule/Timeline）、`docengine`（增量 Kahn DAG、`ApplyTx`、非对称锁孔 `PinPolicy`、`DragSession`）、`scimath`（确定性配液/稀释/接种/溶剂纯度计算）、`analysis`（真 4PL/IC50/标曲/Assay QC）、`astercmd`（人机同源语义命令总线）、`vizui`（专业科学组件与 `asterviz_atoms` 动态原语）、`schedule` / `vault` | 无 GUI 壳依赖（`vizui` 仅依赖 `AsterUI` + MyGo） |
+| **`AsterUI`** | 纯 UI 基础层：`tokens`、`components`、`craft`、`motion`、`geo`（几何指示器）与 `geo/interact`（8 种 Layer-2 几何直接操控原语） | 零业务逻辑 |
+| **`AsterNous`** | 离线/在线 AI Harness 与 Scientific ACI：高层科学操作均通过 `AsterCore/astercmd` & `docengine` 执行（严格受 `PolicyAbortOnPinned` 保护），Chat 内直接复用 `AsterCore/vizui` 同源渲染 | 消费 `AsterCore` + `AsterUI` |
+| **`AsterLab`** | Pure-Go 单库（Vault）跨平台应用壳（`prototypes/mygo-run`）：Obsidian 风格分屏 Shell、文件树、主页、月/周多天日历、储藏室/工作台、活文档编辑与台面执行（Run）、PDF/Word/Excel/Prism/Tidy CSV 导出、`cmd/asterlab` CLI | 薄适配层消费 `AsterCore` + `AsterUI` + `AsterNous` |
+
+---
+
+## 2. 单一事实源：`.asterml` 本地 Vault（ADR-0002 / ADR-0003）
+
+- **一份 `.asterml` 文件 = 一份完整实验档案**（YAML frontmatter + 自由 Markdown 正文 + 通用 ` ```asterlab ` 结构化科学模块 + 行内现场观察 `> [!obs]` / 偏离 `> [!dev]`）；不再使用分离的 SQLite `records` 库或 `runs.dll`。
+- 项目归属由文件夹路径表达；日程归属由 frontmatter `scheduled_date` / `start_time` + 步骤显式 `day_offset` / `relative_after` / `time_of_day` + `schedule_calendar` 共同决定。
+- `.asterlab/cache/index.json` 为可随时重建的加速缓存；`.asterlab/plan-snapshots/<sha256>.asterml` 保存首次执行锁定的不可变原计划快照；`./assets/` 归档图片与原始仪器文件并保留 SHA-256 溯源。
+
+---
+
+## 3. AsterML v2.1 通用模块体系与组合铁律
+
+- **严禁新增实验专用模块或实验专用字段**：凡能通过现有通用模块（`experiment`、`material`、`assay`、`step`、`prose`、`group_table`、`param_table`、`plate`、`calculator`、`timer`、`checklist`、`data_table`、`figure`、`attachment`、`subflow`）与第二层科学原语组合表达的需求，一律复用通用模块。
+- **`figure@1` 仅作表达补充**：严禁把分组、浓度、参数或读数藏在图片/SVG 中解析。
+- **步骤嵌套与全树扁平化**：`step@1.blocks[]` 内可自由嵌套任意通用模块；`compileSciGraph`、`ComputeBudgetSummary`、`populateCalcOutputsDAG` 与 `ParseStepTree` 一律基于完整展开的子块树计算，严禁只扫顶层模块。
+
+---
+
+## 4. 不可违背的科学语义与计算红线
+
+1. **独立生物重复 (`independent_n`) vs 技术重复 (`technical_repeats`)**：
+   - 严禁把孔位数或 `Repeats`（如 36 个 PBS 护城河孔）当作独立生物重复 `n`；未显式声明样本映射时严禁自动切分伪造 `BiologicalUnit`。
+   - `edge_pbs`（防蒸发水封孔）与 `blank`（吸光度背景扣除孔）严格区分角色：`edge_pbs` 不参与背景扣除，也不触发 `ARRIVE_MISSING_N` / `SCI-01`。
+2. **多容器与多表零歧义**：
+   - 文档内存在 `>= 2` 块孔板/胶图或数据表时，所有引用与导入必须显式指定 ID（如 `@plate.<id>.group_wells(...)`），严禁静默回退第 0 块板或第 0 列；跨容器 `SCI-01` 必须按单容器独立核查，绝不把多张板的孔数相加比对。
+3. **时间计算与多天投影真实性**：
+   - `timer@1` 必须通过显式 `action: "wait"` 或 `mode: "window"` 区分**等待/孵育**与**人工操作（`HandsOn`）**，严禁靠时长阈值猜测，也绝不把 16h 过夜或 14 天给药周期计入 `HandsOn`。
+   - 单步骤内多个顺序计时器时长累加（确保 `DurationSec >= HandsOnSec`）。
+   - 多天步骤须显式声明 `day_offset` / `relative_after` 或使用 `timer@1`（`schedule_window: schedule_calendar`）；严禁把跨了多天的两个计时器首尾拼接成连续时钟。
+   - 全部本地日期解析统一使用 `time.ParseInLocation("2006-01-02", ..., time.Local)`，杜绝 UTC 8 小时偏移。
+4. **统计与拟合诚实性**：
+   - 4PL 标准曲线与剂量-效应 IC50 曲线必须输出真实非线性拟合采样点、残差、复孔 CV、明确 `IC50Type = "relative"` 以及 `>ULOQ` / `ExtrapolatedIC50` / `IncompletePlateau` / `AmbiguousFit` 警告；超量程外推值绝不钳制也不混入有效定量汇总。
+   - `ComputeAssayQC`（`Z'` / `S/B` / `S/N` / `SSMD`）只接受显式指定的阳性/阴性对照值。
+5. **非对称锁孔保护与事务一致性**：
+   - `docengine` 对人工编辑采用 `PolicySkipPinned`（跳过锁孔），对 Agent 写入采用 `PolicyAbortOnPinned`（触及锁孔即拒绝事务）。
+
+---
+
+## 5. Pure-Go Vault CLI（`cmd/asterlab`）
+
+- 统一提供机器可读 JSON 输出（供自动化脚本与 Agent 调用）：支持 Vault 列表、文档校验（`validate`/`assess`）、`SciGraph` 查询、日程投影与 `asterlab://` 深度链接定位。
+- 全部状态变更走 `AsterCore/astercmd` / `docengine` 原子事务接口，保证与 GUI 行为 100% 等价。

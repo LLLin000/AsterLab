@@ -113,7 +113,7 @@ func stagePillColors(tok theme.Tokens, stage ExperimentStage) (bg, accent, fg st
 
 func (s *Shell) resolvedToday() time.Time {
 	if raw := strings.TrimSpace(s.TodayDate); len(raw) >= 10 {
-		if t, err := time.Parse("2006-01-02", raw[:10]); err == nil {
+		if t, err := time.ParseInLocation("2006-01-02", raw[:10], time.Local); err == nil {
 			return t
 		}
 	}
@@ -123,7 +123,7 @@ func (s *Shell) resolvedToday() time.Time {
 
 func (s *Shell) ensureSelectedDate() string {
 	if raw := strings.TrimSpace(s.SelectedDate); len(raw) >= 10 {
-		if _, err := time.Parse("2006-01-02", raw[:10]); err == nil {
+		if _, err := time.ParseInLocation("2006-01-02", raw[:10], time.Local); err == nil {
 			return raw[:10]
 		}
 	}
@@ -134,11 +134,11 @@ func (s *Shell) ensureSelectedDate() string {
 
 func (s *Shell) ensureCalendarCursor() time.Time {
 	if raw := strings.TrimSpace(s.CalendarCursor); len(raw) >= 10 {
-		if t, err := time.Parse("2006-01-02", raw[:10]); err == nil {
+		if t, err := time.ParseInLocation("2006-01-02", raw[:10], time.Local); err == nil {
 			return t
 		}
 	}
-	sel, err := time.Parse("2006-01-02", s.ensureSelectedDate())
+	sel, err := time.ParseInLocation("2006-01-02", s.ensureSelectedDate(), time.Local)
 	if err != nil {
 		sel = s.resolvedToday()
 	}
@@ -685,7 +685,7 @@ func (s *Shell) renderMobileAgendaView(
 		extra.calStripPage = ui.NewSignal(1)
 	}
 
-	selDate, err := time.Parse("2006-01-02", selDateYMD)
+	selDate, err := time.ParseInLocation("2006-01-02", selDateYMD, time.Local)
 	if err != nil {
 		selDate = cursor
 		selDateYMD = selDate.Format("2006-01-02")
@@ -965,7 +965,7 @@ func (s *Shell) renderMobileAgendaExperimentCard(tok theme.Tokens, exp Experimen
 
 func (s *Shell) renderMobileDayAgenda(tok theme.Tokens, ymd string, dayExps []ExperimentItem, dayDomainEvs []schedule.Event) {
 	dayHeading := ymd
-	if parsed, err := time.Parse("2006-01-02", ymd); err == nil {
+	if parsed, err := time.ParseInLocation("2006-01-02", ymd, time.Local); err == nil {
 		dayHeading = fmt.Sprintf("%d月%d日 · 周%s", parsed.Month(), parsed.Day(), weekdayCNShort(parsed.Weekday()))
 	}
 	ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), 0), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -1313,10 +1313,35 @@ func (s *Shell) renderAppleDayNumberBadge(tok theme.Tokens, dayNum int, isToday,
 	})
 }
 
+func renderDayBadgePill(tok theme.Tokens, badge string) {
+	if strings.TrimSpace(badge) == "" {
+		return
+	}
+	ui.Box().Style(
+		style.Padding(0, float32(tok.Spacing4)),
+		style.Radius(float32(tok.ControlRadius)),
+		style.Background(tok.AccentSoftBg),
+		style.BorderWidth(1),
+		style.BorderColor(tok.Accent.Alpha(0.32)),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.NoShrink(true),
+	).Children(func() {
+		ui.Text(badge).Style(
+			style.FontSize(float32(tok.TextMeta)),
+			style.FontWeight(style.Semibold),
+			style.TextColor(tok.Accent),
+			style.FontFeatures("tnum"),
+			style.SingleLine(true),
+		)
+	})
+}
+
 func (s *Shell) renderAppleEventPill(tok theme.Tokens, exp ExperimentItem, showDuration bool) {
 	bg, bar, fg := stagePillColors(tok, exp.Stage)
 	pill := ui.Row().Key("cal-pill-"+exp.ID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)*0.35, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(bg), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 		ui.Box().Style(style.Width(float32(tok.Spacing4)*0.75), style.Height(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)*0.35), style.Background(bar), style.NoShrink(true))
+		renderDayBadgePill(tok, exp.DayBadge)
 		ui.Text(exp.Title).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 		if showDuration && exp.DurationMin > 0 {
 			ui.Text(formatMinutesCompact(exp.DurationMin)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg), style.FontFeatures("tnum"), style.NoShrink(true))
@@ -1612,27 +1637,81 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 						day := day
 						ymd := day.Format("2006-01-02")
 						ui.Box().Key("wk-col-"+ymd).Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill)).Children(func() {
+							// Group simultaneous / near-simultaneous timed items into side-by-side rows so titles never collide.
+							var timed []ExperimentItem
 							for _, exp := range byDate[ymd] {
-								exp := exp
 								if exp.StartHour < float32(startHr) || exp.StartHour > float32(endHr)+0.95 {
 									continue
 								}
-								topY := (exp.StartHour - float32(startHr)) * rowH
-								bg, bar, fg := stagePillColors(tok, exp.Stage)
-								blk := ui.ButtonBase().Key("wk-hr-"+exp.ID).Style(style.Position(style.Absolute), style.Left(float32(tok.Spacing4)), style.Right(float32(tok.Spacing4)), style.Top(topY+2), style.Justify(style.Start), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(bg)).Label(exp.Title)
-								blk.Children(func() {
-									ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-										ui.Box().Style(style.Width(float32(tok.Spacing4)*0.75), style.Height(float32(tok.Spacing16)), style.Radius(float32(tok.ControlRadius)*0.35), style.Background(bar), style.NoShrink(true))
-										ui.Text(exp.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+								timed = append(timed, exp)
+							}
+							sort.SliceStable(timed, func(i, j int) bool {
+								if timed[i].StartHour != timed[j].StartHour {
+									return timed[i].StartHour < timed[j].StartHour
+								}
+								return timed[i].ID < timed[j].ID
+							})
+							type slotCluster struct {
+								startHour float32
+								items     []ExperimentItem
+							}
+							var clusters []slotCluster
+							for _, exp := range timed {
+								if n := len(clusters); n > 0 && exp.StartHour-clusters[n-1].startHour < 0.45 {
+									clusters[n-1].items = append(clusters[n-1].items, exp)
+								} else {
+									clusters = append(clusters, slotCluster{startHour: exp.StartHour, items: []ExperimentItem{exp}})
+								}
+							}
+							for cIdx, cl := range clusters {
+								topY := (cl.startHour - float32(startHr)) * rowH
+								minBlkH := float32(tok.Spacing24) + float32(tok.Spacing4)*0.5
+								ui.Row().Key(fmt.Sprintf("wk-cl-%s-%d", ymd, cIdx)).Style(
+									style.Position(style.Absolute),
+									style.Left(float32(tok.Spacing4)),
+									style.Right(float32(tok.Spacing4)),
+									style.Top(topY+2),
+									style.Gap(float32(tok.Spacing4)),
+									style.Align(style.Start),
+								).Children(func() {
+									for _, exp := range cl.items {
+										exp := exp
+										blkH := minBlkH
 										if exp.DurationMin > 0 {
-											ui.Text(formatMinutesCompact(exp.DurationMin)).
-												Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg), style.FontFeatures("tnum"), style.NoShrink(true))
+											propH := (float32(exp.DurationMin) / 60.0) * rowH
+											if propH > blkH {
+												blkH = propH
+											}
 										}
-									})
-								})
-								blk.OnClick(func() {
-									s.openExperiment(exp)
-									s.Invalidate()
+										if maxH := totalGridH - topY - float32(tok.Spacing4); maxH > 0 && blkH > maxH {
+											blkH = maxH
+										}
+										bg, bar, fg := stagePillColors(tok, exp.Stage)
+										blk := ui.ButtonBase().Key("wk-hr-"+exp.ID).Style(
+											style.Grow(1), style.MinWidth(0),
+											style.Height(blkH),
+											style.Align(style.Start), style.Justify(style.Start),
+											style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)),
+											style.Radius(float32(tok.ControlRadius)),
+											style.Background(bg),
+											style.Overflow(style.Clip),
+										).Label(exp.Title)
+										blk.Children(func() {
+											ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+												ui.Box().Style(style.Width(float32(tok.Spacing4)*0.75), style.Height(float32(tok.Spacing16)), style.Radius(float32(tok.ControlRadius)*0.35), style.Background(bar), style.NoShrink(true))
+												renderDayBadgePill(tok, exp.DayBadge)
+												ui.Text(exp.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+												if len(cl.items) == 1 && exp.DurationMin > 0 {
+													ui.Text(formatMinutesCompact(exp.DurationMin)).
+														Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg), style.FontFeatures("tnum"), style.NoShrink(true))
+												}
+											})
+										})
+										blk.OnClick(func() {
+											s.openExperiment(exp)
+											s.Invalidate()
+										})
+									}
 								})
 							}
 						})
@@ -1701,6 +1780,9 @@ func filterAllDayExps(exps []ExperimentItem) []ExperimentItem {
 }
 
 func formatMinutesCompact(min int) string {
+	if min >= 24*60 {
+		return fmt.Sprintf("%dd", (min+720)/1440)
+	}
 	if min < 60 {
 		return fmt.Sprintf("%dm", min)
 	}
@@ -1715,7 +1797,7 @@ func formatMinutesCompact(min int) string {
 func (s *Shell) renderDayPopover(panel ui.Element, tok theme.Tokens, ymd string, exps []ExperimentItem, domEvs []schedule.Event) {
 	c := ui.Current()
 	dateLabel := ymd
-	if t, err := time.Parse("2006-01-02", ymd); err == nil {
+	if t, err := time.ParseInLocation("2006-01-02", ymd, time.Local); err == nil {
 		dateLabel = fmt.Sprintf("%d 月 %d 日（周%s）", t.Month(), t.Day(), weekdayCNShort(t.Weekday()))
 	}
 	totalItems := len(exps) + len(domEvs)
@@ -2335,7 +2417,7 @@ func (s *Shell) renderRescheduleDialog(tok theme.Tokens) {
 			d = dt.Format("2006-01-02")
 			tm = dt.Format("15:04")
 		}
-		if _, err := time.Parse("2006-01-02", d); err != nil {
+		if _, err := time.ParseInLocation("2006-01-02", d, time.Local); err != nil {
 			theme.TriggerNudge(nudge)
 			mygo.Haptics.Error()
 			return

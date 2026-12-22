@@ -9,9 +9,6 @@ on:
       - "docs/**"
       - "scripts/docs/**"
       - "scripts/www/**"
-      - "CONTEXT.md"
-      - "DESIGN.md"
-      - "AGENT_API.md"
       - ".github/workflows/docs-pages.yml"
   workflow_dispatch:
 
