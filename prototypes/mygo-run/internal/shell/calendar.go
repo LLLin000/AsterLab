@@ -1337,16 +1337,60 @@ func renderDayBadgePill(tok theme.Tokens, badge string) {
 	})
 }
 
-func (s *Shell) renderAppleEventPill(tok theme.Tokens, exp ExperimentItem, showDuration bool) {
+func formatEventClockRange(startHour float32, durMin int) string {
+	startM := int(math.Round(float64(startHour) * 60.0))
+	if startM < 0 {
+		startM = 0
+	}
+	sh, sm := (startM/60)%24, startM%60
+	if durMin <= 0 {
+		return fmt.Sprintf("%02d:%02d", sh, sm)
+	}
+	endM := startM + durMin
+	eh, em := (endM/60)%24, endM%60
+	return fmt.Sprintf("%02d:%02d–%02d:%02d (%s)", sh, sm, eh, em, formatMinutesCompact(durMin))
+}
+
+func formatCompactWeekTitle(exp ExperimentItem) string {
+	title := strings.TrimSpace(exp.Title)
+	if exp.IsDerivedStep && strings.TrimSpace(exp.StepTitle) != "" {
+		// Inside a tight week grid cell, prefer the concise experiment stem + step cue
+		// while the full title lives in the tooltip.
+		if idx := strings.Index(title, " · "); idx > 0 {
+			stem := strings.TrimSpace(title[:idx])
+			if runes := []rune(stem); len(runes) > 10 {
+				stem = string(runes[:10]) + "…"
+			}
+			title = stem
+		}
+	}
+	if exp.DayBadge != "" {
+		return exp.DayBadge + " " + title
+	}
+	return title
+}
+
+func (s *Shell) renderAppleEventPill(tok theme.Tokens, exp ExperimentItem, compactWeek bool) {
 	bg, bar, fg := stagePillColors(tok, exp.Stage)
+	displayTitle := exp.Title
+	if compactWeek && exp.DayBadge != "" {
+		displayTitle = exp.DayBadge + " " + exp.Title
+	}
 	pill := ui.Row().Key("cal-pill-"+exp.ID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)*0.35, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(bg), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 		ui.Box().Style(style.Width(float32(tok.Spacing4)*0.75), style.Height(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)*0.35), style.Background(bar), style.NoShrink(true))
-		renderDayBadgePill(tok, exp.DayBadge)
-		ui.Text(exp.Title).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
-		if showDuration && exp.DurationMin > 0 {
-			ui.Text(formatMinutesCompact(exp.DurationMin)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg), style.FontFeatures("tnum"), style.NoShrink(true))
+		if !compactWeek {
+			renderDayBadgePill(tok, exp.DayBadge)
 		}
+		ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 	})
+	tip := exp.Title
+	if exp.DayBadge != "" {
+		tip = exp.DayBadge + " · " + tip
+	}
+	if exp.DurationMin > 0 {
+		tip += " (" + formatMinutesCompact(exp.DurationMin) + ")"
+	}
+	components.Tooltip(pill, tip)
 	if exp.FilePath != "" {
 		pill.Drag(exp)
 		kit.ContextMenu(pill, tok, func(m *kit.Menu) {
@@ -1637,79 +1681,207 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 						day := day
 						ymd := day.Format("2006-01-02")
 						ui.Box().Key("wk-col-"+ymd).Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill)).Children(func() {
-							// Group simultaneous / near-simultaneous timed items into side-by-side rows so titles never collide.
-							var timed []ExperimentItem
+							// Apple / Notion Calendar true interval sweep-line layout:
+							// Partition timed events into connected [startMin, endMin) overlap components,
+							// assign each event to the first free lane, and render each component as a
+							// Flexbox Row of equal-width lane boxes so adjacent/overlapping blocks NEVER cross.
+							type wkTimedItem struct {
+								exp      ExperimentItem
+								startMin float32
+								endMin   float32
+								lane     int
+							}
+							var timed []wkTimedItem
 							for _, exp := range byDate[ymd] {
 								if exp.StartHour < float32(startHr) || exp.StartHour > float32(endHr)+0.95 {
 									continue
 								}
-								timed = append(timed, exp)
+								sMin := exp.StartHour * 60.0
+								durM := float32(exp.DurationMin)
+								if durM < 30 {
+									durM = 30
+								}
+								timed = append(timed, wkTimedItem{
+									exp:      exp,
+									startMin: sMin,
+									endMin:   sMin + durM,
+								})
 							}
 							sort.SliceStable(timed, func(i, j int) bool {
-								if timed[i].StartHour != timed[j].StartHour {
-									return timed[i].StartHour < timed[j].StartHour
+								if timed[i].startMin != timed[j].startMin {
+									return timed[i].startMin < timed[j].startMin
 								}
-								return timed[i].ID < timed[j].ID
+								// Longer events first so multi-hour blocks anchor cleanly in lane 0
+								if timed[i].endMin != timed[j].endMin {
+									return timed[i].endMin > timed[j].endMin
+								}
+								return timed[i].exp.ID < timed[j].exp.ID
 							})
-							type slotCluster struct {
-								startHour float32
-								items     []ExperimentItem
+							type wkOverlapComp struct {
+								startMin float32
+								endMin   float32
+								lanes    [][]wkTimedItem
 							}
-							var clusters []slotCluster
-							for _, exp := range timed {
-								if n := len(clusters); n > 0 && exp.StartHour-clusters[n-1].startHour < 0.45 {
-									clusters[n-1].items = append(clusters[n-1].items, exp)
-								} else {
-									clusters = append(clusters, slotCluster{startHour: exp.StartHour, items: []ExperimentItem{exp}})
+							var comps []wkOverlapComp
+							for _, it := range timed {
+								if len(comps) == 0 || it.startMin >= comps[len(comps)-1].endMin {
+									it.lane = 0
+									comps = append(comps, wkOverlapComp{
+										startMin: it.startMin,
+										endMin:   it.endMin,
+										lanes:    [][]wkTimedItem{{it}},
+									})
+									continue
+								}
+								comp := &comps[len(comps)-1]
+								placed := false
+								for lIdx := range comp.lanes {
+									last := comp.lanes[lIdx][len(comp.lanes[lIdx])-1]
+									if last.endMin <= it.startMin {
+										it.lane = lIdx
+										comp.lanes[lIdx] = append(comp.lanes[lIdx], it)
+										placed = true
+										break
+									}
+								}
+								if !placed {
+									it.lane = len(comp.lanes)
+									comp.lanes = append(comp.lanes, []wkTimedItem{it})
+								}
+								if it.endMin > comp.endMin {
+									comp.endMin = it.endMin
 								}
 							}
-							for cIdx, cl := range clusters {
-								topY := (cl.startHour - float32(startHr)) * rowH
-								minBlkH := float32(tok.Spacing24) + float32(tok.Spacing4)*0.5
-								ui.Row().Key(fmt.Sprintf("wk-cl-%s-%d", ymd, cIdx)).Style(
+
+							minBlkH := float32(tok.Spacing24) + float32(tok.Spacing4)*0.5
+							for cIdx, comp := range comps {
+								compTopY := (comp.startMin/60.0 - float32(startHr)) * rowH
+								compH := ((comp.endMin - comp.startMin) / 60.0) * rowH
+								if compH < minBlkH {
+									compH = minBlkH
+								}
+								if maxH := totalGridH - compTopY - float32(tok.Spacing4)*0.5; maxH > 0 && compH > maxH {
+									compH = maxH
+								}
+								laneCount := len(comp.lanes)
+								ui.Row().Key(fmt.Sprintf("wk-comp-%s-%d", ymd, cIdx)).Style(
 									style.Position(style.Absolute),
-									style.Left(float32(tok.Spacing4)),
-									style.Right(float32(tok.Spacing4)),
-									style.Top(topY+2),
-									style.Gap(float32(tok.Spacing4)),
-									style.Align(style.Start),
+									style.Left(float32(tok.Spacing4)*0.5),
+									style.Right(float32(tok.Spacing4)*0.5),
+									style.Top(compTopY+1),
+									style.Height(compH),
+									style.Gap(2),
+									style.Align(style.Stretch),
 								).Children(func() {
-									for _, exp := range cl.items {
-										exp := exp
-										blkH := minBlkH
-										if exp.DurationMin > 0 {
-											propH := (float32(exp.DurationMin) / 60.0) * rowH
-											if propH > blkH {
-												blkH = propH
-											}
-										}
-										if maxH := totalGridH - topY - float32(tok.Spacing4); maxH > 0 && blkH > maxH {
-											blkH = maxH
-										}
-										bg, bar, fg := stagePillColors(tok, exp.Stage)
-										blk := ui.ButtonBase().Key("wk-hr-"+exp.ID).Style(
-											style.Grow(1), style.MinWidth(0),
-											style.Height(blkH),
-											style.Align(style.Start), style.Justify(style.Start),
-											style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)),
-											style.Radius(float32(tok.ControlRadius)),
-											style.Background(bg),
-											style.Overflow(style.Clip),
-										).Label(exp.Title)
-										blk.Children(func() {
-											ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-												ui.Box().Style(style.Width(float32(tok.Spacing4)*0.75), style.Height(float32(tok.Spacing16)), style.Radius(float32(tok.ControlRadius)*0.35), style.Background(bar), style.NoShrink(true))
-												renderDayBadgePill(tok, exp.DayBadge)
-												ui.Text(exp.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
-												if len(cl.items) == 1 && exp.DurationMin > 0 {
-													ui.Text(formatMinutesCompact(exp.DurationMin)).
-														Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg), style.FontFeatures("tnum"), style.NoShrink(true))
+									for lIdx, laneItems := range comp.lanes {
+										lIdx, laneItems := lIdx, laneItems
+										ui.Box().Key(fmt.Sprintf("wk-lane-%s-%d-%d", ymd, cIdx, lIdx)).Style(
+											style.Grow(1),
+											style.MinWidth(0),
+											style.Height(style.Fill),
+										).Children(func() {
+											for _, it := range laneItems {
+												exp := it.exp
+												relTopY := ((it.startMin - comp.startMin) / 60.0) * rowH
+												blkH := ((it.endMin - it.startMin) / 60.0) * rowH
+												if blkH < minBlkH {
+													blkH = minBlkH
 												}
-											})
-										})
-										blk.OnClick(func() {
-											s.openExperiment(exp)
-											s.Invalidate()
+												// Leave crisp 2px breathing gutter before next block in same lane
+												if blkH > minBlkH+2 {
+													blkH -= 2
+												}
+												if maxH := compH - relTopY; maxH > 0 && blkH > maxH {
+													blkH = maxH
+												}
+												bg, bar, fg := stagePillColors(tok, exp.Stage)
+												tallCard := blkH >= float32(tok.Spacing48)*0.92
+												blk := ui.ButtonBase().Key("wk-hr-"+exp.ID).Style(
+													style.Position(style.Absolute),
+													style.Left(0),
+													style.Right(0),
+													style.Top(relTopY),
+													style.Height(blkH),
+													style.Align(style.Stretch),
+													style.Justify(style.Start),
+													style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)),
+													style.Radius(float32(tok.ControlRadius)),
+													style.Background(bg),
+													style.BorderWidth(1),
+													style.BorderColor(tok.Surface),
+													style.Overflow(style.Clip),
+												).Label(exp.Title)
+												tip := exp.Title + "\n" + formatEventClockRange(exp.StartHour, exp.DurationMin)
+												if exp.DayBadge != "" {
+													tip = exp.DayBadge + " · " + tip
+												}
+												components.Tooltip(blk, tip)
+												blk.Children(func() {
+													ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch), style.Gap(float32(tok.Spacing4))).Children(func() {
+														// Crisp full-height left accent stripe (Apple/Notion Calendar signature)
+														ui.Box().Style(
+															style.Width(float32(tok.Spacing4)*0.75),
+															style.Height(style.Fill),
+															style.Radius(float32(tok.PillRadius)),
+															style.Background(bar),
+															style.NoShrink(true),
+														)
+														if tallCard {
+															// Multi-line vertical layout for >= 1h blocks: crisp title (bounded so clock meta never clips) + quiet clock/day subtitle
+															cardTitle := formatCompactWeekTitle(exp)
+															if laneCount >= 2 {
+																if r := []rune(cardTitle); len(r) > 12 {
+																	cardTitle = string(r[:12]) + "…"
+																}
+															}
+															ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start), style.Gap(2)).Children(func() {
+																ui.Text(cardTitle).Style(
+																	style.FontSize(float32(tok.TextMeta)),
+																	style.FontWeight(style.Semibold),
+																	style.TextColor(fg),
+																	style.LineHeight(1.2),
+																)
+																subMeta := formatEventClockRange(exp.StartHour, 0)
+																if laneCount == 1 && exp.DurationMin > 0 {
+																	subMeta += " · " + formatMinutesCompact(exp.DurationMin)
+																}
+																ui.Text(subMeta).Style(
+																	style.FontSize(float32(tok.TextMeta)-1),
+																	style.TextColor(tok.TextMuted),
+																	style.FontFeatures("tnum"),
+																	style.SingleLine(true),
+																	style.Ellipsis("…"),
+																)
+															})
+														} else {
+															// Compact single-line layout for 30m blocks: inline D-prefix keeps title readable even in 2-lane splits
+															ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+																ui.Text(formatCompactWeekTitle(exp)).Style(
+																	style.FontSize(float32(tok.TextMeta)),
+																	style.FontWeight(style.Semibold),
+																	style.TextColor(fg),
+																	style.SingleLine(true),
+																	style.Ellipsis("…"),
+																	style.Grow(1),
+																	style.MinWidth(0),
+																)
+																if laneCount == 1 && exp.DurationMin > 0 {
+																	ui.Text(formatMinutesCompact(exp.DurationMin)).Style(
+																		style.FontSize(float32(tok.TextMeta)-1),
+																		style.TextColor(tok.TextMuted),
+																		style.FontFeatures("tnum"),
+																		style.NoShrink(true),
+																	)
+																}
+															})
+														}
+													})
+												})
+												blk.OnClick(func() {
+													s.openExperiment(exp)
+													s.Invalidate()
+												})
+											}
 										})
 									}
 								})
