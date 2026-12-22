@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -536,14 +537,46 @@ func proseToneLabel(tone string) string {
 }
 
 func toneBadge(tone, label string) {
+	tok := theme.GetTokens(ui.Current().Theme())
+	glyphState := geo.StatusDraft
+	bg := tok.Elevated
+	fg := tok.TextMuted
 	switch tone {
 	case "warning":
-		inlineBadge(label, components.BadgeWarning)
+		glyphState = geo.StatusBlocked
+		bg = tok.WarningBg
+		fg = tok.WarningText
 	case "tip":
-		inlineBadge(label, components.BadgeAccent)
-	default:
-		inlineBadge(label)
+		glyphState = geo.StatusActive
+		bg = tok.AccentSoftBg
+		fg = tok.Accent
+	case "note":
+		glyphState = geo.StatusPlanned
+		bg = tok.Elevated
+		fg = tok.TextMuted
 	}
+	opts := []geo.StatusOption{geo.WithStatusSize(12), geo.WithStatusLabel(label)}
+	if glyphState == geo.StatusActive {
+		opts = append(opts, geo.WithStatusProgress(1.0))
+	}
+	ui.Row().Style(
+		style.Height(float32(tok.Spacing24)),
+		style.Padding(0, float32(tok.Spacing8)),
+		style.Radius(float32(tok.ControlRadius)),
+		style.Background(bg),
+		style.Align(style.Center),
+		style.AlignSelf(style.Center),
+		style.Gap(float32(tok.Spacing4)),
+		style.NoShrink(true),
+	).Children(func() {
+		geo.StatusGlyph(tok.Tokens, glyphState, opts...)
+		ui.Text(label).Style(
+			style.FontSize(float32(tok.TextMeta)),
+			style.FontWeight(style.Medium),
+			style.TextColor(fg),
+			style.SingleLine(true),
+		)
+	})
 }
 
 func firstNonEmpty(values ...string) string {
@@ -555,9 +588,13 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// inlineBadge wraps components.Badge with AlignSelf(style.Center) so badges inside
-// horizontally-centered chip strips, headers, and action bars never float to the
-// top edge.
+// inlineBadge wraps components.Badge with AlignSelf(style.Center) and ControlRadius
+// so inline badges inside horizontally-centered chip strips, headers, and action bars
+// never float to the top edge or introduce pill bloat.
 func inlineBadge(text string, variants ...components.BadgeVariant) ui.Element {
-	return components.Badge(text, variants...).Style(style.AlignSelf(style.Center))
+	tok := theme.GetTokens(ui.Current().Theme())
+	return components.Badge(text, variants...).Style(
+		style.AlignSelf(style.Center),
+		style.Radius(float32(tok.ControlRadius)),
+	)
 }

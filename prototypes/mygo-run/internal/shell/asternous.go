@@ -19,6 +19,7 @@ import (
 	asternous "github.com/LLLin000/AsterNous"
 	nousui "github.com/LLLin000/AsterNous/ui"
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -679,10 +680,12 @@ func (s *Shell) renderNousPendingSelectionBar(tok theme.Tokens, pending string) 
 		style.Align(style.Center),
 		style.Gap(float32(tok.Spacing8)),
 		style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+		style.Radius(float32(tok.ControlRadius)),
 		style.Background(tok.InfoBg),
 		style.BorderWidth(0, 0, 1, 0),
 		style.BorderColor(tok.HairlineDivider),
 	).Children(func() {
+		geo.StatusGlyph(tok.Tokens, geo.StatusActive, geo.WithStatusSize(12), geo.WithStatusColor(tok.InfoText), geo.WithStatusLabel("已绑定上下文"))
 		kit.IconBox(tok, lucide.Sparkles(), tok.InfoText)
 		ui.Text(pending).Style(
 			style.FontSize(float32(tok.TextMeta)),

@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 )
 
@@ -970,17 +971,44 @@ func childItem(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskViewMode
 	})
 }
 
-func statusDot(status TaskStatus, t *ui.Theme, tokens theme.Tokens) {
-	color := tokens.NeutralText
+func taskStatusGlyph(status TaskStatus) geo.StatusState {
 	switch status {
 	case TaskStatusCompleted:
-		color = t.Success
+		return geo.StatusDone
 	case TaskStatusCurrent:
-		color = t.Accent
+		return geo.StatusActive
 	case TaskStatusBlocked:
-		color = t.Danger
+		return geo.StatusBlocked
+	case TaskStatusSkipped:
+		return geo.StatusExcluded
+	default:
+		return geo.StatusPlanned
 	}
-	ui.Box().Style(style.Width(8), style.Height(8), style.Radius(4), style.NoShrink(true), style.Background(color))
+}
+
+func eventStatusGlyph(eventType, badge, stepStatus string) geo.StatusState {
+	switch {
+	case eventType == "skipped_by_rule" || stepStatus == "skipped":
+		return geo.StatusExcluded
+	case stepStatus == "blocked" || badge == "失败":
+		return geo.StatusBlocked
+	case eventType == "deviation" || badge == "偏差" || badge == "重试":
+		return geo.StatusOverdue
+	case stepStatus == "completed" || badge == "已完成" || badge == "已确认" || badge == "测量":
+		return geo.StatusDone
+	case eventType == "operation" || eventType == "material_use":
+		return geo.StatusActive
+	case eventType == "check":
+		return geo.StatusDone
+	case eventType == "measurement":
+		return geo.StatusDone
+	default:
+		return geo.StatusPlanned
+	}
+}
+
+func statusDot(status TaskStatus, t *ui.Theme, tokens theme.Tokens) {
+	geo.StatusGlyph(tokens.Tokens, taskStatusGlyph(status), geo.WithStatusSize(12), geo.WithStatusLabel(StatusLabel(status)))
 }
 
 // taskWorkspace is the narrow single column: recording first, then the
@@ -1928,15 +1956,16 @@ func historyTab(s *State, t *ui.Theme, tokens theme.Tokens, task *RunTaskViewMod
 			renderHistoryRecord(s, proj, tasks, t, tokens)
 		}
 		for _, event := range task.Events {
-			ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(.5)), style.Padding(t.Space(1.5), t.Space(2)), style.Radius(6), style.Background(tokens.Elevated), style.BorderWidth(1), style.BorderColor(tokens.Border)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(.5)), style.Padding(t.Space(1.5), t.Space(2)), style.Radius(float32(tokens.ControlRadius)), style.Background(tokens.Elevated), style.BorderWidth(1), style.BorderColor(tokens.BorderSubtle)).Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
-					ui.Text(eventTypeLabel(event.Type)).Style(style.FontSize(t.Rem(.7)), style.FontWeight(style.Bold), style.TextColor(t.Text))
+					geo.StatusGlyph(tokens.Tokens, eventStatusGlyph(event.Type, "", ""), geo.WithStatusSize(12), geo.WithStatusLabel(eventTypeLabel(event.Type)))
+					ui.Text(eventTypeLabel(event.Type)).Style(style.FontSize(float32(tokens.TextMeta)), style.FontWeight(style.Bold), style.TextColor(t.Text))
 					ui.Spacer()
 					when := event.RecordedAt
 					if when == "" {
 						when = event.OccurredAt
 					}
-					ui.Text(when).Style(style.FontSize(t.Rem(.64)), style.TextColor(t.TextMuted))
+					ui.Text(when).Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(t.TextMuted), style.FontFeatures("tnum"))
 				})
 				ui.Text(event.Content).Style(style.FontSize(t.Rem(.76)), style.TextColor(t.Text))
 				if event.BatchID != "" {
@@ -1959,84 +1988,105 @@ func timelineTab(s *State, t *ui.Theme, tokens theme.Tokens) {
 		ui.Text("尚无执行事件。").Style(style.FontSize(t.Rem(.75)), style.TextColor(t.TextMuted))
 		return
 	}
-	ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1.5))).Children(func() {
-		for _, event := range events {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(0)).Children(func() {
+		for idx, event := range events {
 			event := event
+			isFirst := idx == 0
+			isLast := idx == len(events)-1
+			gState := eventStatusGlyph(event.Type, event.Badge, event.StepStatus)
 			background := tokens.Elevated
 			if event.TaskKey == s.SelectedTimelineTask {
 				background = t.Selection
 			}
-			ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(.75)), style.Padding(t.Space(1.5), t.Space(2)), style.Background(background), style.BorderWidth(1), style.BorderColor(tokens.Border)).Children(func() {
-				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
-					title := eventTypeLabel(event.Type)
-					if title == "" {
-						title = "执行事件"
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Stretch), style.Gap(float32(tokens.Spacing8))).Children(func() {
+				ui.Column().Style(style.Width(float32(tokens.Spacing16)), style.NoShrink(true), style.Align(style.Center)).Children(func() {
+					topCol := tokens.HairlineDivider
+					if isFirst {
+						topCol = style.Transparent
 					}
-					ui.Text(title).Style(style.FontSize(t.Rem(.72)), style.FontWeight(style.Bold), style.TextColor(t.Text))
-					if task := s.VM.TaskByKey[event.TaskKey]; task != nil && task.StepTitle != "" {
-						ui.Text(task.StepTitle).Style(style.FontSize(t.Rem(.68)), style.TextColor(t.TextMuted))
+					botCol := tokens.HairlineDivider
+					if isLast {
+						botCol = style.Transparent
 					}
-					if event.Badge != "" {
-						bg, fg := tokens.NeutralBg, tokens.NeutralText
-						switch event.Badge {
-						case "已确认", "已完成", "测量":
-							bg, fg = tokens.SuccessBg, tokens.SuccessText
-						case "失败":
-							bg, fg = tokens.DangerBg, tokens.DangerText
-						case "重试":
-							bg, fg = tokens.WarningBg, tokens.WarningText
-						case "偏差":
-							bg, fg = tokens.WarningBg, tokens.WarningText
-						}
-						ui.Row().Style(style.Padding(1, 6), style.Radius(4), style.Background(bg)).Children(func() {
-							ui.Text(event.Badge).Style(style.FontSize(t.Rem(.64)), style.FontWeight(style.Bold), style.TextColor(fg))
-						})
-					}
-					if event.Attempt > 1 {
-						ui.Textf("第 %d 次", event.Attempt).
-							Style(style.FontSize(t.Rem(.64)), style.TextColor(t.TextMuted))
-					}
-					ui.Spacer()
-					when := timelineTime(event)
-					ui.Text(when).Style(style.FontSize(t.Rem(.64)), style.TextColor(t.TextMuted))
+					ui.Box().Style(style.Width(1), style.Height(float32(tokens.Spacing12)), style.Background(topCol))
+					geo.StatusGlyph(tokens.Tokens, gState, geo.WithStatusSize(12), geo.WithStatusLabel(eventTypeLabel(event.Type)))
+					ui.Box().Style(style.Width(1), style.Grow(1), style.MinHeight(float32(tokens.Spacing8)), style.Background(botCol))
 				})
-				if event.Content != "" {
-					ui.Text(event.Content).Style(style.FontSize(t.Rem(.74)), style.TextColor(t.Text))
-				}
-				if len(event.Checks) > 0 {
-					ui.Row().Style(style.Wrap(true), style.Gap(t.Space(1))).Children(func() {
-						for _, check := range event.Checks {
-							label, fg := timelineCheckStatus(check.Status), tokens.NeutralText
-							bg := tokens.NeutralBg
-							switch check.Status {
-							case "passed":
-								bg, fg = tokens.SuccessBg, tokens.SuccessText
-							case "failed", "blocked":
-								bg, fg = tokens.DangerBg, tokens.DangerText
-							case "skipped":
-								bg, fg = tokens.WarningBg, tokens.WarningText
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(0, 0, float32(tokens.Spacing8), 0)).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(.75)), style.Padding(float32(tokens.Spacing8), float32(tokens.Spacing12)), style.Radius(float32(tokens.ControlRadius)), style.Background(background), style.BorderWidth(1), style.BorderColor(tokens.BorderSubtle)).Children(func() {
+						ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
+							geo.StatusGlyph(tokens.Tokens, gState, geo.WithStatusSize(12), geo.WithStatusLabel(eventTypeLabel(event.Type)))
+							title := eventTypeLabel(event.Type)
+							if title == "" {
+								title = "执行事件"
 							}
-							ui.Row().Style(style.Padding(1, 6), style.Radius(4), style.Background(bg)).Children(func() {
-								ui.Text("检查 · "+label).Style(style.FontSize(t.Rem(.64)), style.TextColor(fg))
+							ui.Text(title).Style(style.FontSize(float32(tokens.TextMeta)), style.FontWeight(style.Bold), style.TextColor(t.Text))
+							if task := s.VM.TaskByKey[event.TaskKey]; task != nil && task.StepTitle != "" {
+								ui.Text(task.StepTitle).Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(t.TextMuted))
+							}
+							if event.Badge != "" {
+								bg, fg := tokens.NeutralBg, tokens.NeutralText
+								switch event.Badge {
+								case "已确认", "已完成", "测量":
+									bg, fg = tokens.SuccessBg, tokens.SuccessText
+								case "失败":
+									bg, fg = tokens.DangerBg, tokens.DangerText
+								case "重试":
+									bg, fg = tokens.WarningBg, tokens.WarningText
+								case "偏差":
+									bg, fg = tokens.WarningBg, tokens.WarningText
+								}
+								ui.Row().Style(style.Padding(0, float32(tokens.Spacing4)), style.Radius(float32(tokens.ControlRadius)), style.Background(bg)).Children(func() {
+									ui.Text(event.Badge).Style(style.FontSize(float32(tokens.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fg))
+								})
+							}
+							if event.Attempt > 1 {
+								ui.Textf("第 %d 次", event.Attempt).
+									Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(t.TextMuted), style.FontFeatures("tnum"))
+							}
+							ui.Spacer()
+							when := timelineTime(event)
+							ui.Text(when).Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(t.TextMuted), style.FontFeatures("tnum"))
+						})
+						if event.Content != "" {
+							ui.Text(event.Content).Style(style.FontSize(float32(tokens.TextData)), style.TextColor(t.Text))
+						}
+						if len(event.Checks) > 0 {
+							ui.Row().Style(style.Wrap(true), style.Gap(t.Space(1))).Children(func() {
+								for _, check := range event.Checks {
+									label, fg := timelineCheckStatus(check.Status), tokens.NeutralText
+									bg := tokens.NeutralBg
+									switch check.Status {
+									case "passed":
+										bg, fg = tokens.SuccessBg, tokens.SuccessText
+									case "failed", "blocked":
+										bg, fg = tokens.DangerBg, tokens.DangerText
+									case "skipped":
+										bg, fg = tokens.WarningBg, tokens.WarningText
+									}
+									ui.Row().Style(style.Padding(0, float32(tokens.Spacing4)), style.Radius(float32(tokens.ControlRadius)), style.Background(bg)).Children(func() {
+										ui.Text("检查 · "+label).Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(fg))
+									})
+								}
 							})
 						}
+						for _, measurement := range event.Measurements {
+							ui.Textf("%s · %s %s %s", fallback(measurement.SampleID, "未分配"),
+								measurement.Field, measurement.Value, measurement.Unit).
+								Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(t.TextMuted), style.FontFeatures("tnum"))
+						}
+						if event.Deviation != "" {
+							ui.Text("偏差："+event.Deviation).Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(tokens.WarningText))
+						}
+						if event.StepStatus == "completed" {
+							ui.Text("步骤已完成").Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(tokens.SuccessText))
+						} else if event.StepStatus == "blocked" {
+							ui.Text("步骤阻塞").Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(tokens.DangerText))
+						} else if event.StepStatus == "skipped" {
+							ui.Text("步骤已跳过").Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(tokens.WarningText))
+						}
 					})
-				}
-				for _, measurement := range event.Measurements {
-					ui.Textf("%s · %s %s %s", fallback(measurement.SampleID, "未分配"),
-						measurement.Field, measurement.Value, measurement.Unit).
-						Style(style.FontSize(t.Rem(.68)), style.TextColor(t.TextMuted))
-				}
-				if event.Deviation != "" {
-					ui.Text("偏差："+event.Deviation).Style(style.FontSize(t.Rem(.68)), style.TextColor(tokens.WarningText))
-				}
-				if event.StepStatus == "completed" {
-					ui.Text("步骤已完成").Style(style.FontSize(t.Rem(.68)), style.TextColor(tokens.SuccessText))
-				} else if event.StepStatus == "blocked" {
-					ui.Text("步骤阻塞").Style(style.FontSize(t.Rem(.68)), style.TextColor(tokens.DangerText))
-				} else if event.StepStatus == "skipped" {
-					ui.Text("步骤已跳过").Style(style.FontSize(t.Rem(.68)), style.TextColor(tokens.WarningText))
-				}
+				})
 			})
 		}
 	})

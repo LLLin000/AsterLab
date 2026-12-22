@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -419,11 +420,11 @@ func renderTimelineLens(ctx LayoutContext, doc *ManuscriptDoc, active string, la
 	ui.Text(fmt.Sprintf("焦点节点: %s", strings.TrimSpace(label))).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 	for i, st := range doc.Steps {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			dotCol := tok.BorderStrong
+			gState := geo.StatusPlanned
 			if i == 0 {
-				dotCol = tok.Accent
+				gState = geo.StatusActive
 			}
-			ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(dotCol))
+			geo.StatusGlyph(tok.Tokens, gState, geo.WithStatusSize(12), geo.WithStatusLabel(st.Title))
 			ui.Text(st.Number+" "+st.Title).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 		})
 	}

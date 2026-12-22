@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo"
 	mygostyle "github.com/egoist/mygo/style"
@@ -61,24 +62,38 @@ func (v *View) renderChecklist(data map[string]any) {
 		interactiveLive := !v.ReadOnly && (v.Mode == ModeDesign || v.Mode == ModeProtocol || v.Mode == ModeRun)
 		isNested := v.StepID != ""
 		hasBlocking := false
+		doneCount := 0
 		for _, it := range items {
 			if b, _ := it["blocking"].(bool); b {
 				hasBlocking = true
-				break
+			}
+			cid := textValue(it, "id")
+			doneInline, _ := it["done"].(bool)
+			if doneInline || (cid != "" && (v.CheckedItems[cid] || v.CheckedItems[v.StepID+":"+cid] || v.SkippedItems[cid] != "")) {
+				doneCount++
 			}
 		}
 
 		renderItemsBody := func() {
-			if title != "" && title != "操作检查清单" {
-				ui.Row().Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8)), mygostyle.Padding(float32(tok.Spacing4), 0)).Children(func() {
-					ico := lucide.ListChecks()
-					icoCol := tok.TextMuted
-					if hasBlocking {
-						ico = lucide.ShieldCheck()
-						icoCol = tok.Warning
+			if len(items) > 0 || (title != "" && title != "操作检查清单") {
+				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8)), mygostyle.Padding(float32(tok.Spacing4), 0)).Children(func() {
+					if title != "" && title != "操作检查清单" {
+						ico := lucide.ListChecks()
+						icoCol := tok.TextMuted
+						if hasBlocking {
+							ico = lucide.ShieldCheck()
+							icoCol = tok.Warning
+						}
+						ui.Icon(ico).Style(mygostyle.Width(float32(tok.IconSm)), mygostyle.Height(float32(tok.IconSm)), mygostyle.TextColor(icoCol))
+						ui.Text(title).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Semibold), mygostyle.TextColor(tok.Text))
 					}
-					ui.Icon(ico).Style(mygostyle.Width(float32(tok.IconSm)), mygostyle.Height(float32(tok.IconSm)), mygostyle.TextColor(icoCol))
-					ui.Text(title).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Semibold), mygostyle.TextColor(tok.Text))
+					ui.Spacer()
+					if len(items) > 0 {
+						ui.Row().Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing4)), mygostyle.NoShrink(true)).Children(func() {
+							renderChecklistProgressIndicator(tok, doneCount, len(items))
+							ui.Textf("%d/%d", doneCount, len(items)).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted), mygostyle.FontFeatures("tnum"), mygostyle.SingleLine(true))
+						})
+					}
 				})
 			}
 			itemsCol := ui.Column().Style(mygostyle.Width(mygostyle.Fill))
@@ -321,6 +336,12 @@ func (v *View) renderChecklist(data map[string]any) {
 
 	moduleCardFrame(v, lucide.SquareCheck(), title, fmt.Sprintf("%d / %d", doneCount, len(items)), nil, func() {
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
+			if len(items) > 0 {
+				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing4))).Children(func() {
+					renderChecklistProgressIndicator(tok, doneCount, len(items))
+					ui.Textf("%d/%d", doneCount, len(items)).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted), mygostyle.FontFeatures("tnum"))
+				})
+			}
 			for idx, it := range items {
 				idx := idx
 				cid := textValue(it, "id")
@@ -652,6 +673,13 @@ func (v *View) renderCalculator(data map[string]any) {
 				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(tok.AccentSoftBg)).Children(func() {
 					ui.Text(res.Summary).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Accent), mygostyle.FontFeatures("tnum"))
 				})
+			}
+			if mode == "dilution" || mode == "group_mastermix" {
+				exRatio := 0.0
+				if mode == "group_mastermix" {
+					exRatio, _ = numericValue(evalData["excess_ratio"])
+				}
+				renderCalcMixRatioBar(tok, res.Rows, exRatio, mode)
 			}
 			if len(res.Rows) > 0 {
 				if isMobileAsterdocViewport(v) {
@@ -2083,6 +2111,26 @@ func (v *View) renderTimer(data map[string]any) {
 	moduleCardFrame(v, lucide.Timer(), title, timerModeLabel(mode), nil, func() {
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing12))).Children(func() {
+				if hasRT && (rt.Status == "running" || rt.Status == "paused") {
+					var frac float32
+					if plannedSec > 0 {
+						el := plannedSec - rt.RemainingS
+						if rt.AccumulatedS > el {
+							el = rt.AccumulatedS
+						}
+						frac = float32(el) / float32(plannedSec)
+					} else if rt.AccumulatedS > 0 {
+						frac = float32(rt.AccumulatedS%60) / 60.0
+					}
+					geo.ProgressRing(
+						tok.Tokens,
+						frac,
+						geo.WithProgressStyle(geo.StyleRing),
+						geo.WithProgressSize(16),
+						geo.WithCountdownWarn(rt.Status == "paused" || (plannedSec > 0 && frac >= 0.85)),
+						geo.WithProgressLabel("计时进度"),
+					)
+				}
 				ui.Text(formatClockHMS(displaySec)).Style(mygostyle.FontSize(float32(tok.TextPage)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Text), mygostyle.FontFeatures("tnum"))
 				inlineBadge(statusText)
 				if mode == "cycle" {
@@ -2615,6 +2663,40 @@ func (v *View) renderUnifiedTimer(tok theme.Tokens, moduleID, title, mode string
 					}
 				} else {
 					ui.Icon(lucide.Timer()).Style(mygostyle.Width(float32(tok.IconSm)), mygostyle.Height(float32(tok.IconSm)), mygostyle.TextColor(targetClockCol))
+				}
+
+				// 1b. Live progress ring for running/paused timers
+				if inlineStatus == "running" || inlineStatus == "paused" {
+					progressFracAt := func(now time.Time) float32 {
+						el := elapsedAt(now)
+						if isCountdown && plannedSec > 0 {
+							return float32(el) / float32(plannedSec)
+						}
+						return float32(el%60) / 60.0
+					}
+					if timerTickSig != nil {
+						ui.Dynamic(func() {
+							f := progressFracAt(timerTickSig.Get())
+							geo.ProgressRing(
+								tok.Tokens,
+								f,
+								geo.WithProgressStyle(geo.StyleRing),
+								geo.WithProgressSize(16),
+								geo.WithCountdownWarn(isCountdown && f >= 0.85),
+								geo.WithProgressLabel("计时进度"),
+							)
+						})
+					} else {
+						f := progressFracAt(time.Now())
+						geo.ProgressRing(
+							tok.Tokens,
+							f,
+							geo.WithProgressStyle(geo.StyleRing),
+							geo.WithProgressSize(16),
+							geo.WithCountdownWarn(inlineStatus == "paused" || (isCountdown && f >= 0.85)),
+							geo.WithProgressLabel("计时进度"),
+						)
+					}
 				}
 
 				// 2. Crisp tabular readout (clicking opens lightweight configuration Popover when idle & editable)
@@ -3336,7 +3418,10 @@ func (v *View) renderAttachment(data map[string]any) {
 				ui.Row().Key("att-cfg:"+moduleID).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Wrap(true), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(renderConfigControls)
 			}
 			if containerSubtitle != "" {
-				ui.Text(containerSubtitle).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
+				ui.Row().Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing4))).Children(func() {
+					geo.StatusGlyph(tok.Tokens, geo.StatusActive, geo.WithStatusSize(12), geo.WithStatusProgress(1.0), geo.WithStatusLabel("已关联容器"))
+					ui.Text(containerSubtitle).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
+				})
 			}
 			if mediaHint != "" {
 				ui.Text("采集要求："+mediaHint).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
@@ -3436,12 +3521,24 @@ func (v *View) renderAttachment(data map[string]any) {
 											}),
 										).OnHover(pillHov.Set).Label("挂载照片到 " + wID)
 									pill.Children(func() {
-										ui.Text(label).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(func() mygostyle.Color {
-											if pillHov.Get() || dragOv.Get() {
-												return tok.Accent
+										ui.Row().Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing4))).Children(func() {
+											glyph := geo.StatusPlanned
+											gOpts := []geo.StatusOption{geo.WithStatusSize(11)}
+											if nCnt >= slots {
+												glyph = geo.StatusDone
+												gOpts = append(gOpts, geo.WithStatusLabel("已完成"))
+											} else if nCnt > 0 {
+												glyph = geo.StatusActive
+												gOpts = append(gOpts, geo.WithStatusProgress(float32(nCnt)/float32(slots)), geo.WithStatusLabel("部分关联"))
 											}
-											return fg
-										}), mygostyle.FontFeatures("tnum"))
+											geo.StatusGlyph(tok.Tokens, glyph, gOpts...)
+											ui.Text(label).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(func() mygostyle.Color {
+												if pillHov.Get() || dragOv.Get() {
+													return tok.Accent
+												}
+												return fg
+											}), mygostyle.FontFeatures("tnum"))
+										})
 									})
 									tip := "选择或拖入图片到 " + wID
 									if sampleName != "" {
@@ -3464,7 +3561,17 @@ func (v *View) renderAttachment(data map[string]any) {
 										}
 									})
 								} else {
-									ui.Row().Style(mygostyle.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(borderCol)).Children(func() {
+									ui.Row().Style(mygostyle.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(borderCol), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing4))).Children(func() {
+										glyph := geo.StatusPlanned
+										gOpts := []geo.StatusOption{geo.WithStatusSize(11)}
+										if nCnt >= slots {
+											glyph = geo.StatusDone
+											gOpts = append(gOpts, geo.WithStatusLabel("已完成"))
+										} else if nCnt > 0 {
+											glyph = geo.StatusActive
+											gOpts = append(gOpts, geo.WithStatusProgress(float32(nCnt)/float32(slots)), geo.WithStatusLabel("部分关联"))
+										}
+										geo.StatusGlyph(tok.Tokens, glyph, gOpts...)
 										ui.Text(label).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(fg), mygostyle.FontFeatures("tnum"))
 									})
 								}
@@ -3510,7 +3617,10 @@ func (v *View) renderAttachment(data map[string]any) {
 				if scope == "container_grid" {
 					emptyMsg = fmt.Sprintf("计划每孔 %d 视野 · 当前 0 个已关联", slots)
 				}
-				ui.Text(emptyMsg).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted), mygostyle.FontFeatures("tnum"))
+				ui.Row().Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing4))).Children(func() {
+					geo.StatusGlyph(tok.Tokens, geo.StatusDraft, geo.WithStatusSize(12), geo.WithStatusLabel("待关联"))
+					ui.Text(emptyMsg).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted), mygostyle.FontFeatures("tnum"))
+				})
 			}
 			if !v.ReadOnly && v.UnifiedLive && v.OnPickAttachmentFile != nil {
 				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Justify(mygostyle.Start)).Children(func() {
@@ -3725,6 +3835,11 @@ func (v *View) renderSubflow(data map[string]any) {
 								})
 								components.Checkbox(doneSig, stitle)
 							} else {
+								st := geo.StatusPlanned
+								if initDone {
+									st = geo.StatusDone
+								}
+								geo.StatusGlyph(tok.Tokens, st, geo.WithStatusSize(13))
 								ui.Text(stitle).Style(mygostyle.FontSize(float32(tok.TextBody)), mygostyle.TextColor(tok.Text))
 							}
 							if snote != "" {
@@ -3837,6 +3952,17 @@ func (v *View) renderSubflow(data map[string]any) {
 				ui.Icon(lucide.GitBranch()).Style(mygostyle.Width(float32(tok.IconSm)), mygostyle.Height(float32(tok.IconSm)), mygostyle.TextColor(tok.TextMuted))
 				ui.Text(title).Style(mygostyle.FontSize(float32(tok.TextData)), mygostyle.FontWeight(mygostyle.Semibold), mygostyle.TextColor(tok.Text))
 				ui.Spacer()
+				sfDone := 0
+				for _, it := range items {
+					sid := textValue(it, "id")
+					doneInline, _ := it["done"].(bool)
+					if doneInline || (sid != "" && (v.CheckedItems[sid] || v.CheckedItems[v.StepID+":"+sid])) {
+						sfDone++
+					}
+				}
+				if len(items) > 0 {
+					renderChecklistProgressIndicator(tok, sfDone, len(items))
+				}
 				ui.Textf("%d 项", len(items)).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted), mygostyle.FontFeatures("tnum"))
 			})
 			renderSubflowBody()
@@ -4675,6 +4801,7 @@ func (v *View) renderMastermixVisualEditor(
 		ui.Text(friendlyCalcError(res.Err)).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.Warning))
 		return
 	}
+	renderCalcMixRatioBar(tok, res.Rows, excessVal, "group_mastermix")
 	for _, r := range res.Rows {
 		r := r
 		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(float32(tok.Spacing4), 0), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
@@ -4692,6 +4819,106 @@ func mathAbs(v float64) float64 {
 		return -v
 	}
 	return v
+}
+
+// renderChecklistProgressIndicator renders a quiet monochrome check when complete
+// (Decision 2.A) or a compact Things-style pie ProgressRing otherwise.
+func renderChecklistProgressIndicator(tok theme.Tokens, doneCount, total int) {
+	if total <= 0 {
+		return
+	}
+	if doneCount >= total {
+		geo.StatusGlyph(tok.Tokens, geo.StatusDone, geo.WithStatusSize(14), geo.WithStatusLabel("检查项已完成"))
+		return
+	}
+	geo.ProgressRing(tok.Tokens, float32(doneCount)/float32(total), geo.WithProgressSize(14), geo.WithProgressLabel("检查项进度"))
+}
+
+// calcMixVolumeUL converts common liquid volume units to uL purely for RatioBar display proportions.
+func calcMixVolumeUL(amount float64, unit string) (float64, bool) {
+	if amount <= 0 {
+		return 0, false
+	}
+	u := strings.ToLower(strings.TrimSpace(unit))
+	switch u {
+	case "nl":
+		return amount * 0.001, true
+	case "ul", "µl", "μl":
+		return amount, true
+	case "ml":
+		return amount * 1000, true
+	case "l":
+		return amount * 1e6, true
+	default:
+		return 0, false
+	}
+}
+
+// renderCalcMixRatioBar embeds a compact inline geo.RatioBar summarizing stock vs diluent
+// proportions (+ dashed overfill cap when excessRatio > 0) alongside tabular volumes.
+func renderCalcMixRatioBar(tok theme.Tokens, rows []CalcRow, excessRatio float64, mode string) {
+	type volItem struct {
+		label string
+		ul    float64
+	}
+	var items []volItem
+	totalUL := 0.0
+	for _, r := range rows {
+		lbl := strings.TrimSpace(r.Label)
+		if strings.Contains(lbl, "总体积") || strings.Contains(lbl, "V2") || strings.Contains(lbl, "体系 (") {
+			continue
+		}
+		if ul, ok := calcMixVolumeUL(r.Amount, r.Unit); ok && ul > 0 {
+			items = append(items, volItem{label: lbl, ul: ul})
+			totalUL += ul
+		}
+	}
+	if len(items) < 2 || totalUL <= 0 {
+		return
+	}
+	palette := []mygostyle.Color{
+		tok.Accent,
+		tok.InfoText.Alpha(0.65),
+		tok.TextMuted.Alpha(0.55),
+		tok.BorderStrong,
+	}
+	segs := make([]geo.RatioSegment, 0, len(items))
+	for i, it := range items {
+		col := palette[i%len(palette)]
+		if mode == "dilution" {
+			if strings.Contains(it.label, "母液") || strings.Contains(strings.ToLower(it.label), "stock") {
+				col = tok.Accent
+			} else {
+				col = tok.InfoText.Alpha(0.55)
+			}
+		}
+		segs = append(segs, geo.RatioSegment{
+			Fraction: float32(it.ul / totalUL),
+			Color:    col,
+			Label:    it.label,
+		})
+	}
+	opts := []geo.RatioOption{
+		geo.WithRatioHeight(6),
+		geo.WithRatioLabel("配液比例条"),
+	}
+	if excessRatio > 0 {
+		opts = append(opts, geo.WithOverfill(float32(excessRatio)))
+	}
+	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(float32(tok.Spacing8)), mygostyle.Padding(float32(tok.Spacing4), 0)).Children(func() {
+		ui.Box().Style(mygostyle.Grow(1), mygostyle.MinWidth(0)).Children(func() {
+			geo.RatioBar(tok.Tokens, segs, opts...)
+		})
+		if excessRatio > 0 {
+			ui.Textf("+%d%% 余量", int(excessRatio*100+0.5)).Style(
+				mygostyle.FontSize(float32(tok.TextMeta)),
+				mygostyle.TextColor(tok.TextMuted),
+				mygostyle.FontFeatures("tnum"),
+				mygostyle.SingleLine(true),
+				mygostyle.NoShrink(true),
+			)
+		}
+	})
 }
 
 // nextUniqueChecklistID returns a monotonically increasing "chk-<N>" ID that

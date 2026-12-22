@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/geo"
 )
 
 // SOPEntry represents a reusable reference example protocol authored in
@@ -113,32 +114,51 @@ func sopLibraryView(w *Workspace, tok theme.Tokens) {
 		}
 	})
 
-	// Horizontal selector cards for reusable standard protocols
-	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(float32(tok.Spacing8))).Children(func() {
-		for _, item := range list {
+	// Flat hairline-divided protocol list inside a single surface container
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Radius(float32(tok.PanelRadius)),
+		s.Background(tok.Surface),
+		s.BorderWidth(1),
+		s.BorderColor(tok.BorderSubtle),
+		s.Overflow(s.Clip),
+	).Children(func() {
+		for idx, item := range list {
 			item := item
+			if idx > 0 {
+				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.HairlineDivider))
+			}
 			selected := item.ID == active.ID
-			bg := tok.Elevated
-			border := tok.Border
+			bg := s.Transparent
+			gState := geo.StatusDone
 			if selected {
 				bg = tok.AccentSoftBg
-				border = tok.Accent
+				gState = geo.StatusActive
 			}
-			card := ui.ButtonBase().Key("sop-item:"+item.ID).Style(s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(bg), s.BorderWidth(1), s.BorderColor(border)).Label(item.Title)
-			card.Children(func() {
-				ui.Column().Style(s.Gap(float32(tok.Spacing4) * 0.5)).Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-						ui.Text(item.Title).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
-						if item.Category != "" {
-							components.Badge(item.Category)
+			row := ui.ButtonBase().Key("sop-item:"+item.ID).Style(
+				s.Width(s.Fill),
+				s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+				s.Background(bg),
+				s.Hover(s.Background(tok.GhostHover)),
+				s.Justify(s.Start),
+			).Label(item.Title)
+			row.Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+					geo.StatusGlyph(tok.Tokens, gState, geo.WithStatusSize(13), geo.WithStatusBoxSize(float32(tok.IconBoxSize)), geo.WithStatusLabel(item.Title))
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+							ui.Text(item.Title).Style(s.FontSize(float32(tok.TextData)), s.FontWeight(s.Semibold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0))
+							if item.Category != "" {
+								components.Badge(item.Category)
+							}
+						})
+						if item.Summary != "" {
+							ui.Text(item.Summary).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
 						}
 					})
-					if item.Summary != "" {
-						ui.Text(item.Summary).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.MaxWidth(float32(tok.Spacing48)*5.5))
-					}
 				})
 			})
-			card.OnClick(func() {
+			row.OnClick(func() {
 				w.ActiveSOPID = item.ID
 				w.Error, w.Status = "", ""
 			})
@@ -152,8 +172,9 @@ func sopLibraryView(w *Workspace, tok theme.Tokens) {
 
 	view := w.ensureSOPSheetView(active)
 	if w.sopDocErr != "" {
-		ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.DangerBg), s.BorderWidth(1), s.BorderColor(tok.Danger)).Children(func() {
-			ui.Text("标准方案解析失败："+w.sopDocErr).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.DangerText))
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8)), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.DangerBg), s.BorderWidth(1), s.BorderColor(tok.Danger)).Children(func() {
+			geo.StatusGlyph(tok.Tokens, geo.StatusDanger, geo.WithStatusSize(14), geo.WithStatusLabel("解析失败"))
+			ui.Text("标准方案解析失败："+w.sopDocErr).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.DangerText), s.Grow(1), s.MinWidth(0))
 		})
 		return
 	}

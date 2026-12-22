@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -599,7 +600,7 @@ func renderDesignIndexBand(ctx LayoutContext, doc *ManuscriptDoc, fc *FocusContr
 				).Label(item.Label)
 				btn.Children(func() {
 					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-						ui.Box().Style(style.Width(style.Fill), style.Height(float32(tok.Spacing4)), style.Radius(float32(tok.PillRadius)), style.Background(func() style.Color {
+						ui.Box().Style(style.Width(style.Fill), style.Height(float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(func() style.Color {
 							if fc.IsDimmed(item.ID) {
 								return baseCol.Alpha(0.28)
 							}
@@ -664,7 +665,7 @@ func renderFactorMatrixStrip(ctx LayoutContext, doc *ManuscriptDoc, fc *FocusCon
 			rowBtn.Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					ui.Row().Style(style.Grow(2), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-						ui.Box().Style(style.Width(float32(tok.Spacing4)), style.Height(float32(tok.Spacing12)), style.Radius(float32(tok.PillRadius)), style.Background(func() style.Color {
+						ui.Box().Style(style.Width(float32(tok.Spacing4)), style.Height(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(func() style.Color {
 							if fc.IsDimmed(item.ID) {
 								return baseCol.Alpha(0.28)
 							}
@@ -740,17 +741,13 @@ func renderStepBand(ctx ProjectionContext, st *State, step ComposedStep) {
 			btn := ui.ButtonBase().Key("ms-chk:"+chk.Key).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), 0)).Label(chk.Text)
 			btn.Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Text(func() string {
-						if sig.Get() {
-							return "●"
+					ui.DynamicOn(sig.Get, func(checked bool) {
+						stGlyph := geo.StatusPlanned
+						if checked {
+							stGlyph = geo.StatusDone
 						}
-						return "○"
-					}).Style(style.FontSize(float32(tok.TextData)), style.TextColor(func() style.Color {
-						if sig.Get() {
-							return tok.Accent
-						}
-						return tok.TextMuted
-					}), style.NoShrink(true))
+						geo.StatusGlyph(tok.Tokens, stGlyph, geo.WithStatusSize(13), geo.WithStatusLabel(chk.Text))
+					})
 					ui.Text(chk.Text).Style(style.FontSize(float32(tok.TextData)), style.TextColor(func() style.Color {
 						if sig.Get() {
 							return tok.TextMuted
@@ -1169,7 +1166,7 @@ func renderMobileExecutionView(ctx ProjectionContext, st *State, doc *Manuscript
 					if i <= idx {
 						barCol = tok.Accent
 					}
-					ui.Box().Style(style.Grow(1), style.Height(float32(tok.Spacing4)), style.Radius(float32(tok.PillRadius)), style.Background(barCol))
+					ui.Box().Style(style.Grow(1), style.Height(float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(barCol))
 				}
 			})
 		})
@@ -1195,17 +1192,13 @@ func renderMobileExecutionView(ctx ProjectionContext, st *State, doc *Manuscript
 			btn := ui.ButtonBase().Key("ms-echk:"+chk.Key).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), 0)).Label(chk.Text)
 			btn.Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Text(func() string {
-						if sig.Get() {
-							return "●"
+					ui.DynamicOn(sig.Get, func(checked bool) {
+						stGlyph := geo.StatusPlanned
+						if checked {
+							stGlyph = geo.StatusDone
 						}
-						return "○"
-					}).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(func() style.Color {
-						if sig.Get() {
-							return tok.Accent
-						}
-						return tok.TextMuted
-					}), style.NoShrink(true))
+						geo.StatusGlyph(tok.Tokens, stGlyph, geo.WithStatusSize(14), geo.WithStatusLabel(chk.Text))
+					})
 					ui.Text(chk.Text).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 				})
 			})

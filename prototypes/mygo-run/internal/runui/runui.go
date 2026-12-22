@@ -12,6 +12,7 @@ import (
 	"asterlab-mygo-prototype/internal/uikit/kit"
 
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -640,45 +641,60 @@ func renderWorkspaceView(w *Workspace) {
 	})
 }
 
+func taskStatusGlyph(t *Task) geo.StatusState {
+	if taskSkipped(t) {
+		return geo.StatusExcluded
+	}
+	if t == nil {
+		return geo.StatusPlanned
+	}
+	if t.Done() {
+		return geo.StatusDone
+	}
+	switch t.Status {
+	case "blocked":
+		return geo.StatusBlocked
+	case "current", "running", "in_progress":
+		return geo.StatusActive
+	default:
+		return geo.StatusPlanned
+	}
+}
+
 func renderStateBadge(state State, tokens theme.Tokens) {
 	c := ui.Current()
+	padY := float32(tokens.Spacing4)
+	padX := float32(tokens.Spacing8)
+	rad := float32(tokens.ControlRadius)
+	gap := float32(tokens.Spacing4)
 	switch state {
 	case StateSaving:
-		// TODO(mygo 1.0): .Background(tokens.WarningBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Row().Style(s.Padding(3, 8), s.Radius(6), s.Background(tokens.WarningBg)).Children(func() {
-			// TODO(mygo 1.0): .FontSize(c.Theme().Rem(0.79)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tokens.WarningText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text("⏳ 保存中…").Style(s.FontSize(c.Theme().Rem(0.79)), s.TextColor(tokens.WarningText), s.FontWeight(s.Bold)) // UX-P3: 11px → Rem.
+		ui.Row().Style(s.Padding(padY, padX), s.Radius(rad), s.Background(tokens.WarningBg), s.Align(s.Center), s.Gap(gap)).Children(func() {
+			geo.StatusGlyph(tokens.Tokens, geo.StatusActive, geo.WithStatusSize(12), geo.WithStatusColor(tokens.WarningText), geo.WithStatusLabel("保存中"))
+			ui.Text("保存中…").Style(s.FontSize(float32(tokens.TextMeta)), s.TextColor(tokens.WarningText), s.FontWeight(s.Bold))
 		})
 	case StateSaved:
-		// TODO(mygo 1.0): .Background(tokens.SuccessBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Row().Style(s.Padding(3, 8), s.Radius(6), s.Background(tokens.SuccessBg)).Children(func() {
-			// TODO(mygo 1.0): .FontSize(c.Theme().Rem(0.79)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tokens.SuccessText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text("✓ 已保存").Style(s.FontSize(c.Theme().Rem(0.79)), s.TextColor(tokens.SuccessText), s.FontWeight(s.Bold)) // UX-P3: 11px → Rem.
+		ui.Row().Style(s.Padding(padY, padX), s.Radius(rad), s.Background(tokens.SuccessBg), s.Align(s.Center), s.Gap(gap)).Children(func() {
+			geo.StatusGlyph(tokens.Tokens, geo.StatusDone, geo.WithStatusSize(12), geo.WithSignalDone(), geo.WithStatusLabel("已保存"))
+			ui.Text("已保存").Style(s.FontSize(float32(tokens.TextMeta)), s.TextColor(tokens.SuccessText), s.FontWeight(s.Bold))
 		})
 	case StateValidationError, StateError, StateBlocked:
-		// TODO(mygo 1.0): .Background(tokens.DangerBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Row().Style(s.Padding(3, 8), s.Radius(6), s.Background(tokens.DangerBg)).Children(func() {
-			// TODO(mygo 1.0): .FontSize(c.Theme().Rem(0.79)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tokens.DangerText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text("⚠ 错误").Style(s.FontSize(c.Theme().Rem(0.79)), s.TextColor(tokens.DangerText), s.FontWeight(s.Bold)) // UX-P3: 11px → Rem.
+		ui.Row().Style(s.Padding(padY, padX), s.Radius(rad), s.Background(tokens.DangerBg), s.Align(s.Center), s.Gap(gap)).Children(func() {
+			geo.StatusGlyph(tokens.Tokens, geo.StatusBlocked, geo.WithStatusSize(12), geo.WithStatusColor(tokens.DangerText), geo.WithStatusLabel("错误"))
+			ui.Text("错误").Style(s.FontSize(float32(tokens.TextMeta)), s.TextColor(tokens.DangerText), s.FontWeight(s.Bold))
 		})
 	case StateDraft:
-		// TODO(mygo 1.0): .Background(tokens.NeutralBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Row().Style(s.Padding(3, 8), s.Radius(6), s.Background(tokens.NeutralBg)).Children(func() {
-			// TODO(mygo 1.0): .FontSize(c.Theme().Rem(0.79)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tokens.NeutralText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text("● 草稿 (未保存)").Style(s.FontSize(c.Theme().Rem(0.79)), s.TextColor(tokens.NeutralText)) // UX-P3: 11px → Rem.
+		ui.Row().Style(s.Padding(padY, padX), s.Radius(rad), s.Background(tokens.NeutralBg), s.Align(s.Center), s.Gap(gap)).Children(func() {
+			geo.StatusGlyph(tokens.Tokens, geo.StatusDraft, geo.WithStatusSize(12), geo.WithStatusColor(tokens.NeutralText), geo.WithStatusLabel("草稿"))
+			ui.Text("草稿 (未保存)").Style(s.FontSize(float32(tokens.TextMeta)), s.TextColor(tokens.NeutralText))
 		})
 	default:
-		// TODO(mygo 1.0): .Background(tokens.NeutralBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Row().Style(s.Padding(3, 8), s.Radius(6), s.Background(tokens.NeutralBg)).Children(func() {
-			// TODO(mygo 1.0): .FontSize(c.Theme().Rem(0.79)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(tokens.NeutralText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text("● 就绪").Style(s.FontSize(c.Theme().Rem(0.79)), s.TextColor(tokens.NeutralText)) // UX-P3: 11px → Rem.
+		ui.Row().Style(s.Padding(padY, padX), s.Radius(rad), s.Background(tokens.NeutralBg), s.Align(s.Center), s.Gap(gap)).Children(func() {
+			geo.StatusGlyph(tokens.Tokens, geo.StatusDone, geo.WithStatusSize(12), geo.WithStatusLabel("就绪"))
+			ui.Text("就绪").Style(s.FontSize(float32(tokens.TextMeta)), s.TextColor(tokens.NeutralText))
 		})
 	}
+	_ = c
 }
 
 func recordPanel(w *Workspace, t *ui.Theme, tokens theme.Tokens) {
@@ -696,11 +712,13 @@ func recordPanel(w *Workspace, t *ui.Theme, tokens theme.Tokens) {
 			ui.Text(taskTitle).Style(s.FontSize(t.Rem(1.14)), s.FontWeight(s.Bold), s.TextColor(t.Text)) // UX-P3: 16px → Rem.
 			ui.Spacer()
 			done, total := w.taskCounts()
-			// TODO(mygo 1.0): .Background(tokens.NeutralBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Row().Style(s.Padding(2, 8), s.Radius(6), s.Background(tokens.NeutralBg)).Children(func() {
-				// TODO(mygo 1.0): .FontSize(t.Rem(0.79)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tokens.NeutralText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Textf("任务进度 %d/%d", done, total).Style(s.FontSize(t.Rem(0.79)), s.TextColor(tokens.NeutralText), s.FontWeight(s.Bold)) // UX-P3: 11px → Rem.
+			frac := float32(0)
+			if total > 0 {
+				frac = float32(done) / float32(total)
+			}
+			ui.Row().Style(s.Padding(float32(tokens.Spacing4), float32(tokens.Spacing8)), s.Radius(float32(tokens.ControlRadius)), s.Background(tokens.NeutralBg), s.Align(s.Center), s.Gap(float32(tokens.Spacing4))).Children(func() {
+				geo.ProgressRing(tokens.Tokens, frac, geo.WithProgressSize(16), geo.WithProgressLabel("任务进度"))
+				ui.Textf("任务进度 %d/%d", done, total).Style(s.FontSize(float32(tokens.TextMeta)), s.TextColor(tokens.NeutralText), s.FontWeight(s.Bold), s.FontFeatures("tnum"))
 			})
 		})
 		// TODO(mygo 1.0): .FontSize(t.Rem(0.86)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -1300,9 +1318,10 @@ func taskPanel(w *Workspace, t *ui.Theme, tokens theme.Tokens) {
 		// TODO(mygo 1.0): .FontSize(t.Rem(0.93)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(title).Style(s.FontSize(t.Rem(0.93)), s.FontWeight(s.Bold), s.TextColor(t.Text)) // UX-P3: 13px → Rem.
-		// TODO(mygo 1.0): .FontSize(t.Rem(0.79)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Text("任务 "+ct.Key+" · "+ct.Status).Style(s.FontSize(t.Rem(0.79)), s.TextColor(t.TextMuted)) // UX-P3: 11px → Rem.
+		ui.Row().Style(s.Align(s.Center), s.Gap(float32(tokens.Spacing4))).Children(func() {
+			geo.StatusGlyph(tokens.Tokens, taskStatusGlyph(ct), geo.WithStatusSize(12), geo.WithStatusLabel(ct.Status))
+			ui.Text("任务 "+ct.Key+" · "+ct.Status).Style(s.FontSize(float32(tokens.TextMeta)), s.TextColor(t.TextMuted))
+		})
 		// Right-side inspector keeps its existing primary recording flow visible: UX-P1/UX-LAYOUT.
 		// Frozen protocol details are an inspector section; UX-P2/P3 and UX-STATE.
 		ui.Divider()
@@ -1441,9 +1460,21 @@ func readinessCard(w *Workspace, t *ui.Theme, tokens theme.Tokens) {
 	// TODO(mygo 1.0): .Background(tokens.CardBackground) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	// TODO(mygo 1.0): .Border(tokens.CardBorder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(s.Gap(14), s.Padding(20), s.Radius(12), s.Background(tokens.CardBackground), s.BorderWidth(1), s.BorderColor(tokens.CardBorder)).Children(func() {
-		// TODO(mygo 1.0): .FontSize(t.Rem(1.07)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Text("实验就绪检查").Style(s.FontSize(t.Rem(1.07)), s.FontWeight(s.Bold), s.TextColor(t.Text)) // UX-P3: 15px → Rem.
+		done, total := w.taskCounts()
+		frac := float32(0)
+		if total > 0 {
+			frac = float32(done) / float32(total)
+		}
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tokens.Spacing8))).Children(func() {
+			ui.Text("实验就绪检查").Style(s.FontSize(float32(tokens.TextSection)), s.FontWeight(s.Bold), s.TextColor(t.Text))
+			ui.Spacer()
+			if total > 0 {
+				ui.Row().Style(s.Align(s.Center), s.Gap(float32(tokens.Spacing4))).Children(func() {
+					geo.ProgressRing(tokens.Tokens, frac, geo.WithProgressSize(16), geo.WithProgressLabel("任务完成度"))
+					ui.Textf("%d/%d", done, total).Style(s.FontSize(float32(tokens.TextMeta)), s.TextColor(t.TextMuted), s.FontFeatures("tnum"))
+				})
+			}
+		})
 
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if w.View.Audit != nil {
@@ -1460,9 +1491,10 @@ func readinessCard(w *Workspace, t *ui.Theme, tokens theme.Tokens) {
 			ui.Text("操作者 "+actor+" · "+valueOrUnrecorded(w.View.Audit.RecordedAt)).
 				Style(s.FontSize(t.Rem(0.79)), s.TextColor(t.TextMuted)) // UX-P3: 11px → Rem.
 			for _, warning := range w.View.Audit.Warnings {
-				// TODO(mygo 1.0): .FontSize(t.Rem(0.79)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(tokens.WarningText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text("警告："+warning).Style(s.FontSize(t.Rem(0.79)), s.TextColor(tokens.WarningText)) // UX-P3: 11px → Rem.
+				ui.Row().Style(s.Align(s.Center), s.Gap(float32(tokens.Spacing4))).Children(func() {
+					geo.StatusGlyph(tokens.Tokens, geo.StatusOverdue, geo.WithStatusSize(12), geo.WithStatusColor(tokens.WarningText), geo.WithStatusLabel("警告"))
+					ui.Text("警告："+warning).Style(s.FontSize(float32(tokens.TextMeta)), s.TextColor(tokens.WarningText))
+				})
 			}
 		}
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic

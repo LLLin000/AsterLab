@@ -18,6 +18,7 @@ import (
 	"github.com/egoist/mygo/ui/mobile"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/craft"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/LLLin000/AsterUI/motion"
 
@@ -2204,7 +2205,7 @@ func (s *Shell) renderMobileRightDrawerBottomIsland(
 
 	bottomSafe := ui.Current().SafeArea().Peek().Bottom
 	ui.Column().Key("mb-right-drawer-island").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing16), float32(tok.Spacing16)+bottomSafe, float32(tok.Spacing16)), style.Gap(float32(tok.Spacing12))).Children(func() {
-		pillBtn := ui.ButtonBase().Key("mb-right-mode-pill").Style(style.Width(style.Fill), style.Height(float32(tok.Spacing32)+float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Padding(0, float32(tok.Spacing16)), style.Background(tok.Elevated)).
+		pillBtn := ui.ButtonBase().Key("mb-right-mode-pill").Style(style.Width(style.Fill), style.Height(float32(tok.Spacing32)+float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Padding(0, float32(tok.Spacing16)), style.Background(tok.Elevated)).
 			Label("切换右侧面板 " + activeSpec.title)
 		theme.ApplyTactilePress(pillBtn)
 		pillBtn.Children(func() {
@@ -2291,7 +2292,7 @@ func (s *Shell) renderMobileDrawerBottomIsland(tok theme.Tokens, activeMode stri
 			modeIcon = lucide.ListTree()
 			modeText = "步骤与速算"
 		}
-		pillSwitch := ui.ButtonBase().Key("mb-drawer-mode-pill").Style(style.Width(style.Fill), style.Height(float32(tok.Spacing32)+float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Padding(0, float32(tok.Spacing16)), style.Background(tok.Elevated)).Label(modeText)
+		pillSwitch := ui.ButtonBase().Key("mb-drawer-mode-pill").Style(style.Width(style.Fill), style.Height(float32(tok.Spacing32)+float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Padding(0, float32(tok.Spacing16)), style.Background(tok.Elevated)).Label(modeText)
 		theme.ApplyTactilePress(pillSwitch)
 		pillSwitch.Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -2366,7 +2367,7 @@ func (s *Shell) renderMobileDrawerBottomIsland(tok theme.Tokens, activeMode stri
 }
 
 func (s *Shell) renderMobileDrawerSyncIndicator(tok theme.Tokens) {
-	dotColor := tok.TextMuted
+	gState := geo.StatusPlanned
 	bgColor := tok.Elevated
 	borderColor := tok.BorderSubtle
 	textColor := tok.TextMuted
@@ -2375,32 +2376,32 @@ func (s *Shell) renderMobileDrawerSyncIndicator(tok theme.Tokens) {
 
 	switch {
 	case hasConflict:
-		dotColor = tok.Warning
+		gState = geo.StatusOverdue
 		bgColor = tok.WarningBg
 		borderColor = tok.Warning
 		textColor = tok.WarningText
 		label = fmt.Sprintf("冲突 %d", len(s.SyncConflicts))
 	case s.SyncState.Status == "error":
-		dotColor = tok.Danger
+		gState = geo.StatusDanger
 		bgColor = tok.DangerBg
 		borderColor = tok.Danger
 		textColor = tok.DangerText
 		label = "同步异常"
 	case s.SyncState.Status == "syncing":
-		dotColor = tok.Accent
+		gState = geo.StatusActive
 		bgColor = tok.InfoBg
 		borderColor = tok.Border
 		textColor = tok.InfoText
 		label = "同步中"
 	case s.SyncSettings.Enabled:
-		dotColor = tok.Success
 		bgColor = tok.Elevated
 		borderColor = tok.BorderSubtle
 		textColor = tok.TextMuted
 		if s.SyncState.PendingCount > 0 {
-			dotColor = tok.Warning
+			gState = geo.StatusOverdue
 			label = fmt.Sprintf("待同步 %d", s.SyncState.PendingCount)
 		} else {
+			gState = geo.StatusDone
 			label = "已同步"
 		}
 	}
@@ -2411,7 +2412,7 @@ func (s *Shell) renderMobileDrawerSyncIndicator(tok theme.Tokens) {
 	theme.ApplyTactilePress(syncPill)
 	syncPill.Children(func() {
 		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-			ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.Spacing4)), style.Background(dotColor), style.NoShrink(true))
+			geo.StatusGlyph(tok.Tokens, gState, geo.WithStatusSize(11), geo.WithStatusLabel(label))
 			ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(textColor), style.SingleLine(true), style.FontFeatures("tnum"))
 		})
 	})
@@ -2922,7 +2923,7 @@ func (s *Shell) renderMobileReviewShell(tok theme.Tokens, activePane *PaneNode, 
 			backBtn := ui.ButtonBase().Key("mb-review-back").Style(
 				style.Height(float32(tok.Spacing32)+float32(tok.Spacing4)),
 				style.Padding(0, float32(tok.Spacing8)),
-				style.Radius(float32(tok.PillRadius)),
+				style.Radius(float32(tok.ControlRadius)),
 				style.Align(style.Center),
 				style.Justify(style.Center),
 				style.Hover(style.Background(tok.GhostHover)),
@@ -3095,16 +3096,19 @@ func (s *Shell) renderMobileReviewShell(tok theme.Tokens, activePane *PaneNode, 
 									ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 								}
 								dotCol := tok.TextMuted
+								gState := geo.StatusPlanned
 								lbl := "提示"
 								if d.Severity == "blocking" {
 									dotCol = tok.Danger
+									gState = geo.StatusDanger
 									lbl = "需修正"
 								} else if d.Severity == "needs_confirmation" {
 									dotCol = tok.Warning
+									gState = geo.StatusOverdue
 									lbl = "待确认"
 								}
 								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2)), style.Padding(t.Space(1), 0)).Children(func() {
-									ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(dotCol), style.NoShrink(true))
+									geo.StatusGlyph(tok.Tokens, gState, geo.WithStatusSize(12), geo.WithStatusLabel(lbl))
 									ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(dotCol), style.NoShrink(true))
 									ui.Text(d.Message).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 								})

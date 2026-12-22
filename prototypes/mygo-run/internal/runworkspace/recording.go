@@ -15,6 +15,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/geo"
 )
 
 // ViewKind identifies the presentation of the recording module. The data
@@ -245,18 +246,28 @@ func (r *RecordingView) renderBody(c *ui.Context) {
 				})
 			}
 			if r.Grid != nil && r.Grid.State == resultgrid.StateSaved {
-				ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-					ui.Text("已保存").Style(s.FontSize(t.Rem(.72)), s.FontWeight(s.Bold), s.TextColor(tokens.SuccessText))
+				ui.Row().Style(s.Gap(float32(tokens.Spacing4)), s.Align(s.Center)).Children(func() {
+					geo.StatusGlyph(tokens.Tokens, geo.StatusDone, geo.WithStatusSize(12), geo.WithSignalDone(), geo.WithStatusLabel("已保存"))
+					ui.Text("已保存").Style(s.FontSize(float32(tokens.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tokens.SuccessText))
 				})
 			} else if r.Grid != nil && r.OnSaveBatch != nil {
 				// UX-STATE, UX-P5: make unsaved, saving, and retryable failure states explicit beside Save.
 				switch r.Grid.State {
 				case resultgrid.StateError:
-					ui.Text("保存失败").Style(s.FontSize(t.Rem(.72)), s.FontWeight(s.Bold), s.TextColor(tokens.DangerText))
+					ui.Row().Style(s.Gap(float32(tokens.Spacing4)), s.Align(s.Center)).Children(func() {
+						geo.StatusGlyph(tokens.Tokens, geo.StatusBlocked, geo.WithStatusSize(12), geo.WithStatusColor(tokens.DangerText), geo.WithStatusLabel("保存失败"))
+						ui.Text("保存失败").Style(s.FontSize(float32(tokens.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tokens.DangerText))
+					})
 				case resultgrid.StateSaving:
-					ui.Text("保存中…").Style(s.FontSize(t.Rem(.72)), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
+					ui.Row().Style(s.Gap(float32(tokens.Spacing4)), s.Align(s.Center)).Children(func() {
+						geo.StatusGlyph(tokens.Tokens, geo.StatusActive, geo.WithStatusSize(12), geo.WithStatusColor(tokens.WarningText), geo.WithStatusLabel("保存中"))
+						ui.Text("保存中…").Style(s.FontSize(float32(tokens.TextMeta)), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
+					})
 				default:
-					ui.Text("未保存").Style(s.FontSize(t.Rem(.72)), s.FontWeight(s.Bold), s.TextColor(tokens.WarningText))
+					ui.Row().Style(s.Gap(float32(tokens.Spacing4)), s.Align(s.Center)).Children(func() {
+						geo.StatusGlyph(tokens.Tokens, geo.StatusDraft, geo.WithStatusSize(12), geo.WithStatusColor(tokens.WarningText), geo.WithStatusLabel("未保存"))
+						ui.Text("未保存").Style(s.FontSize(float32(tokens.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tokens.WarningText))
+					})
 				}
 				saveLabel := "保存读数"
 				if r.Grid.State == resultgrid.StateError {
@@ -283,9 +294,12 @@ func (r *RecordingView) renderBody(c *ui.Context) {
 		if r.Grid != nil && r.Grid.State == resultgrid.StateError && r.Grid.Error != "" {
 			// UX-P5 / UX-STATE / UX-DONE: retain the Core rejection cause and choose guidance per cause.
 			headline, guidance := gridErrorPresentation(r.Grid.Error)
-			ui.Column().Style(s.Width(s.Fill), s.Padding(t.Space(.75), t.Space(1.25)), s.Gap(t.Space(.5)), s.Background(tokens.DangerBg)).Children(func() {
-				ui.Text(headline).Style(s.FontSize(t.Rem(.76)), s.TextColor(tokens.DangerText))
-				ui.Text(guidance).Style(s.FontSize(t.Rem(.72)), s.TextColor(tokens.DangerText))
+			ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tokens.Spacing8), float32(tokens.Spacing12)), s.Radius(float32(tokens.ControlRadius)), s.Gap(float32(tokens.Spacing8)), s.Background(tokens.DangerBg), s.Align(s.Center)).Children(func() {
+				geo.StatusGlyph(tokens.Tokens, geo.StatusBlocked, geo.WithStatusSize(14), geo.WithStatusColor(tokens.DangerText), geo.WithStatusLabel("错误"))
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(float32(tokens.Spacing4))).Children(func() {
+					ui.Text(headline).Style(s.FontSize(float32(tokens.TextMeta)), s.TextColor(tokens.DangerText))
+					ui.Text(guidance).Style(s.FontSize(float32(tokens.TextMeta)), s.TextColor(tokens.DangerText))
+				})
 			})
 		}
 		if r.Kind != ViewGallery && r.AssetErr != "" {
@@ -293,8 +307,9 @@ func (r *RecordingView) renderBody(c *ui.Context) {
 		}
 
 		if recovered && r.Grid != nil && r.Grid.State != resultgrid.StateSaved {
-			ui.Row().Style(s.Width(s.Fill), s.Padding(t.Space(.75), t.Space(1.25)), s.Radius(6), s.Background(tokens.WarningBg), s.Align(s.Center), s.Gap(t.Space(1))).Children(func() {
-				ui.Text("已恢复上次未保存的录入草稿（按 Ctrl+S 保存记录）").Style(s.FontSize(t.Rem(.72)), s.TextColor(tokens.WarningText))
+			ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tokens.Spacing8), float32(tokens.Spacing12)), s.Radius(float32(tokens.ControlRadius)), s.Background(tokens.WarningBg), s.Align(s.Center), s.Gap(float32(tokens.Spacing8))).Children(func() {
+				geo.StatusGlyph(tokens.Tokens, geo.StatusDraft, geo.WithStatusSize(14), geo.WithStatusColor(tokens.WarningText), geo.WithStatusLabel("草稿"))
+				ui.Text("已恢复上次未保存的录入草稿（按 Ctrl+S 保存记录）").Style(s.FontSize(float32(tokens.TextMeta)), s.TextColor(tokens.WarningText))
 				ui.Spacer()
 				components.Button("丢弃草稿", components.ButtonGhost).OnClick(func() {
 					discardGridDraft(r.RunID, r.Task.TaskKey, r.Grid)
@@ -631,8 +646,9 @@ func (r *RecordingView) renderGallery() {
 			}
 		})
 		if r.LinkErr != "" {
-			ui.Row().Style(s.Padding(6, 10), s.Radius(6), s.Background(tokens.DangerBg), s.BorderWidth(1), s.BorderColor(tokens.DangerText), s.Align(s.Center), s.Gap(t.Space(1))).Children(func() {
-				ui.Text("关联失败："+r.LinkErr).Style(s.FontSize(t.Rem(.72)), s.FontWeight(s.Bold), s.TextColor(tokens.DangerText))
+			ui.Row().Style(s.Padding(float32(tokens.Spacing8), float32(tokens.Spacing12)), s.Radius(float32(tokens.ControlRadius)), s.Background(tokens.DangerBg), s.BorderWidth(1), s.BorderColor(tokens.DangerText), s.Align(s.Center), s.Gap(float32(tokens.Spacing8))).Children(func() {
+				geo.StatusGlyph(tokens.Tokens, geo.StatusBlocked, geo.WithStatusSize(14), geo.WithStatusColor(tokens.DangerText), geo.WithStatusLabel("关联失败"))
+				ui.Text("关联失败："+r.LinkErr).Style(s.FontSize(float32(tokens.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tokens.DangerText))
 				ui.Spacer()
 				retry := components.Button("重新关联", components.ButtonPrimary)
 				retry.OnClick(func() {
@@ -870,9 +886,10 @@ func renderAssetErrBanner(message string, onRetry func(), t *ui.Theme, tokens th
 	if message == "" {
 		return
 	}
-	ui.Row().Style(s.Width(s.Fill), s.Padding(6, 10), s.Radius(6), s.Background(tokens.DangerBg), s.BorderWidth(1), s.BorderColor(tokens.DangerText), s.Align(s.Center), s.Gap(t.Space(1))).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tokens.Spacing8), float32(tokens.Spacing12)), s.Radius(float32(tokens.ControlRadius)), s.Background(tokens.DangerBg), s.BorderWidth(1), s.BorderColor(tokens.DangerText), s.Align(s.Center), s.Gap(float32(tokens.Spacing8))).Children(func() {
+		geo.StatusGlyph(tokens.Tokens, geo.StatusBlocked, geo.WithStatusSize(14), geo.WithStatusColor(tokens.DangerText), geo.WithStatusLabel("错误"))
 		ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-			ui.Text(message).Style(s.FontSize(t.Rem(.72)), s.FontWeight(s.Bold), s.TextColor(tokens.DangerText))
+			ui.Text(message).Style(s.FontSize(float32(tokens.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tokens.DangerText))
 		})
 		if onRetry != nil {
 			components.Button("重试", components.ButtonPrimary).OnClick(func() {

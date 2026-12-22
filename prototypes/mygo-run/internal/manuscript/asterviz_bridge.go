@@ -11,6 +11,7 @@ import (
 
 	coreviz "github.com/LLLin000/AsterCore/asterviz"
 	"github.com/LLLin000/AsterCore/vizui"
+	"github.com/LLLin000/AsterUI/geo"
 	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/asterviz"
 	"asterlab-mygo-prototype/internal/theme"
@@ -535,13 +536,13 @@ func renderDensitySwitcherRow(tok theme.Tokens, st *State, moduleID string, acti
 			bd := tok.BorderSubtle
 			fg := tok.TextMuted
 			if isAct {
-				bg = tok.Accent.Alpha(0.14)
+				bg = tok.AccentSoftBg
 				bd = tok.Accent
 				fg = tok.Accent
 			}
 			btn := ui.ButtonBase().Key("ms-dens:"+moduleID+":"+string(t.level)).Style(
 				s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-				s.Radius(float32(tok.PillRadius)),
+				s.Radius(float32(tok.ControlRadius)),
 				s.Background(bg),
 				s.BorderWidth(1),
 				s.BorderColor(bd),
@@ -599,12 +600,15 @@ func renderCalculatorBridgeOperate(ctx ProjectionContext, st *State, mod ModuleR
 		if st != nil && st.IsRunLocked {
 			ui.Row().Style(
 				s.Width(s.Fill),
+				s.Align(s.Center),
+				s.Gap(float32(tok.Spacing8)),
 				s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
 				s.Radius(float32(tok.ControlRadius)),
 				s.Background(tok.Elevated),
 				s.BorderWidth(1),
 				s.BorderColor(tok.BorderSubtle),
 			).Children(func() {
+				geo.StatusGlyph(tok.Tokens, geo.StatusLocked, geo.WithStatusSize(14), geo.WithStatusLabel("已锁定"))
 				ui.Text("已锁定执行快照（plan_snapshot），仅支持只读预览，禁止修改方案参数。").Style(
 					s.FontSize(float32(tok.TextMeta)),
 					s.TextColor(tok.TextMuted),
@@ -684,10 +688,10 @@ func renderOperateAuthoritativeControls(tok theme.Tokens, st *State, mod ModuleR
 					isSel := math.Abs(curVol-v) < 1e-4
 					btn := ui.ButtonBase().Key("ms-dil-vol:"+mod.ID+":"+lbl).Style(
 						s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-						s.Radius(float32(tok.PillRadius)),
+						s.Radius(float32(tok.ControlRadius)),
 						s.Background(func() s.Color {
 							if isSel {
-								return tok.Accent.Alpha(0.16)
+								return tok.AccentSoftBg
 							}
 							return tok.Surface
 						}),
@@ -730,10 +734,10 @@ func renderOperateAuthoritativeControls(tok theme.Tokens, st *State, mod ModuleR
 					isSel := math.Abs(curPerWell-v) < 1e-4
 					btn := ui.ButtonBase().Key("ms-mm-vpu:"+mod.ID+":"+lbl).Style(
 						s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-						s.Radius(float32(tok.PillRadius)),
+						s.Radius(float32(tok.ControlRadius)),
 						s.Background(func() s.Color {
 							if isSel {
-								return tok.Accent.Alpha(0.16)
+								return tok.AccentSoftBg
 							}
 							return tok.Surface
 						}),
@@ -772,7 +776,7 @@ func renderOperateAuthoritativeControls(tok theme.Tokens, st *State, mod ModuleR
 						sc := scale
 						btn := ui.ButtonBase().Key("ms-scale:"+mod.ID+":"+sc.label).Style(
 							s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-							s.Radius(float32(tok.PillRadius)),
+							s.Radius(float32(tok.ControlRadius)),
 							s.Background(tok.Surface),
 							s.BorderWidth(1),
 							s.BorderColor(tok.BorderSubtle),

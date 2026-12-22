@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui/mobile"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/craft"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/LLLin000/AsterUI/motion"
 
@@ -50,6 +51,35 @@ func stageTone(stage ExperimentStage) components.BadgeVariant {
 		return components.BadgeNeutral
 	default:
 		return components.BadgeWarning
+	}
+}
+
+func stageStatusGlyph(stage ExperimentStage) geo.StatusState {
+	switch stage {
+	case StageDraft:
+		return geo.StatusDraft
+	case StageReady:
+		return geo.StatusPlanned
+	case StageInProgress:
+		return geo.StatusActive
+	case StageCompleted:
+		return geo.StatusDone
+	default:
+		return geo.StatusPlanned
+	}
+}
+
+func domainEventStatusGlyph(ev schedule.Event) geo.StatusState {
+	if ev.Done {
+		return geo.StatusDone
+	}
+	switch ev.Severity {
+	case schedule.SeverityDanger:
+		return geo.StatusDanger
+	case schedule.SeverityWarning:
+		return geo.StatusOverdue
+	default:
+		return geo.StatusPlanned
 	}
 }
 
@@ -849,7 +879,6 @@ func (s *Shell) renderMobileAgendaView(
 }
 
 func (s *Shell) renderMobileAgendaExperimentCard(tok theme.Tokens, exp ExperimentItem) {
-	_, accentCol, _ := stagePillColors(tok, exp.Stage)
 	timeText := "全天"
 	if exp.StartHour > 0 {
 		hr := int(exp.StartHour)
@@ -876,7 +905,7 @@ func (s *Shell) renderMobileAgendaExperimentCard(tok theme.Tokens, exp Experimen
 	).Label(exp.Title)
 	row.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			ui.Box().Style(style.Width(float32(tok.Spacing4)*0.75), style.Height(float32(tok.Spacing24)), style.Radius(float32(tok.ControlRadius)), style.Background(accentCol), style.NoShrink(true))
+			geo.StatusGlyph(tok.Tokens, stageStatusGlyph(exp.Stage), geo.WithStatusSize(13), geo.WithStatusLabel(StageLabel(exp.Stage)))
 			ui.Text(timeText).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true))
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
@@ -1802,7 +1831,7 @@ func (s *Shell) renderDayPopover(panel ui.Element, tok theme.Tokens, ymd string,
 }
 
 func (s *Shell) renderAgendaDomainEventRow(tok theme.Tokens, ev schedule.Event) {
-	bg, bar, fg := domainEventColors(tok, ev)
+	_, _, fg := domainEventColors(tok, ev)
 	tone := components.BadgeNeutral
 	switch ev.Severity {
 	case schedule.SeverityDanger:
@@ -1818,9 +1847,7 @@ func (s *Shell) renderAgendaDomainEventRow(tok theme.Tokens, ev schedule.Event) 
 		mainBtn := ui.ButtonBase().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start)).Label(ev.Title)
 		mainBtn.Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Box().Style(style.Width(float32(tok.Spacing24)), style.Height(float32(tok.Spacing24)), style.Radius(float32(tok.ControlRadius)), style.Background(bg), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-					ui.Icon(domainEventIcon(ev)).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(bar))
-				})
+				geo.StatusGlyph(tok.Tokens, domainEventStatusGlyph(ev), geo.WithStatusSize(13), geo.WithStatusBoxSize(float32(tok.IconBoxSize)), geo.WithStatusLabel(schedule.KindLabel(ev.Kind)))
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 						ui.Text(ev.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
@@ -1879,9 +1906,7 @@ func (s *Shell) renderAgendaExperimentRow(tok theme.Tokens, exp ExperimentItem) 
 		mainBtn := ui.ButtonBase().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start)).Label("打开 " + exp.Title)
 		mainBtn.Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Box().Style(style.Width(float32(tok.Spacing24)), style.Height(float32(tok.Spacing24)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-					ui.Icon(stageIcon(exp.Stage)).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Accent))
-				})
+				geo.StatusGlyph(tok.Tokens, stageStatusGlyph(exp.Stage), geo.WithStatusSize(13), geo.WithStatusBoxSize(float32(tok.IconBoxSize)), geo.WithStatusLabel(StageLabel(exp.Stage)))
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 						ui.Text(exp.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
@@ -2122,16 +2147,16 @@ func (s *Shell) renderAgendaProjectionBuckets(tok theme.Tokens, ag vault.DayAgen
 				rowBtn.Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						if opts.flatPaperRows {
-							dotCol := tok.Accent
+							gState := geo.StatusActive
 							switch {
 							case isWarning:
-								dotCol = tok.Warning
+								gState = geo.StatusOverdue
 							case mode == OpenModeReview:
-								dotCol = tok.Success
+								gState = geo.StatusDone
 							case key == "wait":
-								dotCol = tok.TextMuted
+								gState = geo.StatusPlanned
 							}
-							ui.Box().Style(style.Width(float32(tok.Spacing4)*1.5), style.Height(float32(tok.Spacing4)*1.5), style.Radius(float32(tok.PillRadius)), style.Background(dotCol), style.NoShrink(true))
+							geo.StatusGlyph(tok.Tokens, gState, geo.WithStatusSize(12), geo.WithStatusLabel(heading))
 						}
 						ui.Text(it.DocTitle).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true))
 						if it.StepTitle != "" && it.StepTitle != it.DocTitle {

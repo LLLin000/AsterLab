@@ -12,6 +12,7 @@ import (
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -315,7 +316,7 @@ func (v *View) renderSerialDilutionTubeSchematic(tok theme.Tokens, moduleID stri
 	ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill)).Key("serial-rack-" + moduleID).Children(func() {
 		ui.Row().Style(s.Padding(float32(tok.Spacing8), float32(tok.Spacing4)), s.Align(s.End), s.Gap(0)).Children(func() {
 			if hasStock {
-				renderMicroTubeNode(tok, vesselID, vesselLabel, "原液", "Stock", stockVal, stockUnit, true)
+				renderMicroTubeNode(tok, vesselID, vesselLabel, "原液", "Stock", stockVal, stockUnit, true, 1.0)
 				renderTransferArrowBridge(tok, transferLabel)
 			}
 			factor := 1.0
@@ -331,7 +332,11 @@ func (v *View) renderSerialDilutionTubeSchematic(tok theme.Tokens, moduleID stri
 				if hasStock {
 					concVal = stockVal / factor
 				}
-				renderMicroTubeNode(tok, vesselID, vesselLabel, fmt.Sprintf("T%d", i), dilExpr, concVal, stockUnit, false)
+				progFrac := float32(1.0)
+				if steps > 0 {
+					progFrac = float32(steps-i+1) / float32(steps+1)
+				}
+				renderMicroTubeNode(tok, vesselID, vesselLabel, fmt.Sprintf("T%d", i), dilExpr, concVal, stockUnit, false, progFrac)
 				if i < steps {
 					renderTransferArrowBridge(tok, transferLabel)
 				}
@@ -502,7 +507,7 @@ func renderTransferArrowBridge(tok theme.Tokens, transferLabel string) {
 	})
 }
 
-func renderMicroTubeNode(tok theme.Tokens, vesselID labsticker.VesselID, vesselLabel, code, dilExpr string, concVal float64, concUnit string, isStock bool) {
+func renderMicroTubeNode(tok theme.Tokens, vesselID labsticker.VesselID, vesselLabel, code, dilExpr string, concVal float64, concUnit string, isStock bool, progFrac float32) {
 	ui.Column().Style(s.Width(float32(tok.Spacing48)*1.42), s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
 		// Tube dilution header with native raised exponent (e.g. 10^-1)
 		if isStock {
@@ -516,6 +521,20 @@ func renderMicroTubeNode(tok theme.Tokens, vesselID labsticker.VesselID, vesselL
 			TargetHeightDIP: 56,
 			BorderDIP:       2.5,
 		})
+
+		// Compact monotonic concentration progression meter (explicit color avoids false warning tint at low dilution)
+		meterCol := tok.Accent.Alpha(0.75)
+		if isStock {
+			meterCol = tok.Accent
+		}
+		geo.DensityMeter(
+			tok.Tokens,
+			progFrac,
+			geo.WithDensityWidth(34),
+			geo.WithDensityHeight(4),
+			geo.WithDensityColor(meterCol),
+			geo.WithDensityLabel("稀释浓度梯度"),
+		)
 
 		// Tube index & concentration readout (scientific notation >= 1000 per UI-05)
 		if isStock {

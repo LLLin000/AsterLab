@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -292,14 +293,12 @@ func renderChecklistModule(ctx ProjectionContext, mod ModuleRef) {
 			}
 		})
 		for _, it := range items {
-			mark := "○"
-			markCol := tok.TextMuted
+			stGlyph := geo.StatusPlanned
 			if it.done {
-				mark = "✓"
-				markCol = tok.Accent
+				stGlyph = geo.StatusDone
 			}
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Text(mark).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(markCol), style.NoShrink(true))
+				geo.StatusGlyph(tok.Tokens, stGlyph, geo.WithStatusSize(12), geo.WithStatusLabel(it.label))
 				ui.Text(it.label).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 			})
 		}
@@ -538,7 +537,19 @@ func renderPlateOperate(ctx ProjectionContext, mod ModuleRef) {
 	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing12))).Children(func() {
 		ui.Text(mod.Title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 		if ctx.IsRunLocked {
-			ui.Text("已锁定执行快照（plan_snapshot），孔板分组为只读视图").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+			ui.Row().Style(
+				style.Width(style.Fill),
+				style.Align(style.Center),
+				style.Gap(float32(tok.Spacing8)),
+				style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Background(tok.Elevated),
+				style.BorderWidth(1),
+				style.BorderColor(tok.BorderSubtle),
+			).Children(func() {
+				geo.StatusGlyph(tok.Tokens, geo.StatusLocked, geo.WithStatusSize(14), geo.WithStatusLabel("已锁定"))
+				ui.Text("已锁定执行快照（plan_snapshot），孔板分组为只读视图").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+			})
 		}
 		var onAssign func(groupID string, wellIDs []string)
 		if !ctx.IsRunLocked && ctx.OnAssignWells != nil {
@@ -773,19 +784,23 @@ func renderDataTableOperate(ctx ProjectionContext, mod ModuleRef) {
 func renderTimerMicro(ctx ProjectionContext, mod ModuleRef) {
 	tok := ctx.Layout.Tokens
 	dur := timerDurationLabel(mod)
-	ui.Text("⏱ "+dur).Style(
-		style.FontSize(float32(tok.TextBody)),
-		style.FontWeight(style.Bold),
-		style.TextColor(tok.Text),
-		style.FontFeatures("tnum"),
-	)
+	ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+		geo.StatusGlyph(tok.Tokens, geo.StatusActive, geo.WithStatusSize(12), geo.WithStatusLabel("计时"))
+		ui.Text(dur).Style(
+			style.FontSize(float32(tok.TextBody)),
+			style.FontWeight(style.Bold),
+			style.TextColor(tok.Text),
+			style.FontFeatures("tnum"),
+		)
+	})
 }
 
 func renderTimerBody(ctx ProjectionContext, mod ModuleRef) {
 	tok := ctx.Layout.Tokens
 	dur := timerDurationLabel(mod)
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-		ui.Text("⏱ "+mod.Title).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+		geo.StatusGlyph(tok.Tokens, geo.StatusActive, geo.WithStatusSize(13), geo.WithStatusLabel("计时"))
+		ui.Text(mod.Title).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 		ui.Text(dur).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
 		renderOperateTrigger(ctx, mod, "计时调度")
 	})

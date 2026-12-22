@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/LLLin000/AsterUI/geo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -771,7 +772,12 @@ func renderPlateTableProjection(tok theme.Tokens, model *PlateSpaceModel, steelD
 				if gs.ExcludedWells > 0 {
 					repText += fmt.Sprintf(" (剔除 %d)", gs.ExcludedWells)
 				}
-				ui.Text(repText).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.FontFeatures("tnum"))
+				ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
+					if gs.ExcludedWells > 0 {
+						geo.StatusGlyph(tok.Tokens, geo.StatusExcluded, geo.WithStatusSize(12), geo.WithStatusLabel("含剔除孔"))
+					}
+					ui.Text(repText).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.FontFeatures("tnum"))
+				})
 				ui.Text(fmt.Sprintf("%.3f ± %.3f %s", gs.Mean, gs.SD, gs.Unit)).
 					Style(s.FontSize(float32(tok.TextData)), s.FontWeight(s.Bold), s.TextColor(steelDeep), s.FontFeatures("tnum"))
 			})
@@ -868,6 +874,10 @@ func renderPlateGridCanvas(
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Text(fmt.Sprintf("96 孔板 · 当前编码：%s", PlateLayerLabel(model.ActiveLayer))).
 				Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+			ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
+				geo.StatusGlyph(tok.Tokens, geo.StatusExcluded, geo.WithStatusSize(12), geo.WithStatusLabel("已剔除异常孔"))
+				ui.Text("异常剔除（仅限本孔）").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+			})
 			if model.FocusedGroupID != "" {
 				clearBtn := ui.ButtonBase().Key("av-plate-clear-focus").
 					Style(
@@ -1032,8 +1042,11 @@ func renderPlateWellInspector(
 					ui.Text(detail).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.FontFeatures("tnum"))
 				}
 				if w.Excluded {
-					ui.Text(fmt.Sprintf("已剔除（仅限本孔）: %s", w.ExcludeReason)).
-						Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.Danger))
+					ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
+						geo.StatusGlyph(tok.Tokens, geo.StatusExcluded, geo.WithStatusSize(13), geo.WithStatusColor(tok.Danger), geo.WithStatusLabel("已剔除"))
+						ui.Text(fmt.Sprintf("已剔除（仅限本孔）: %s", w.ExcludeReason)).
+							Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.Danger))
+					})
 				}
 			})
 		}
@@ -1125,11 +1138,16 @@ func renderPlateLinkedContainers(
 					).Label(ref.Label)
 				btn.Children(func() {
 					status := "未剔除"
+					glyph := geo.StatusPlanned
 					if ref.Excluded {
 						status = "已剔除"
+						glyph = geo.StatusExcluded
 					}
-					ui.Text(fmt.Sprintf("%s · %s", ref.Label, status)).
-						Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(txt))
+					ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
+						geo.StatusGlyph(tok.Tokens, glyph, geo.WithStatusSize(12), geo.WithStatusLabel(status))
+						ui.Text(fmt.Sprintf("%s · %s", ref.Label, status)).
+							Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(txt))
+					})
 				})
 				btn.OnClick(func() {
 					if model.FocusedGroupID == ref.GroupID {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/geo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/chart"
@@ -541,6 +542,24 @@ func renderTimelineTable(tok theme.Tokens, resolved []ResolvedTimelineStep, stee
 				deltaCol = amberCol
 			}
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Gap(float32(tok.Spacing8))).Children(func() {
+				stepGlyph := geo.StatusPlanned
+				stepLabel := "待执行"
+				switch r.Step.Status {
+				case StepCompleted:
+					stepGlyph = geo.StatusDone
+					stepLabel = "已完成"
+				case StepActive:
+					stepGlyph = geo.StatusActive
+					stepLabel = "进行中"
+				case StepDelayed:
+					stepGlyph = geo.StatusOverdue
+					stepLabel = "已顺延"
+				}
+				if r.IsShifted && stepGlyph == geo.StatusPlanned {
+					stepGlyph = geo.StatusOverdue
+					stepLabel = "受上游顺延影响"
+				}
+				geo.StatusGlyph(tok.Tokens, stepGlyph, geo.WithStatusSize(13), geo.WithStatusLabel(stepLabel))
 				ui.Text(r.Step.Title).Style(s.Grow(1), s.MinWidth(0), s.FontSize(float32(tok.TextData)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
 				ui.Text("计划 "+r.Step.PlannedStart.Format("15:04")+"–"+r.Step.PlannedEnd.Format("15:04")).
 					Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.FontFeatures("tnum"))

@@ -2287,7 +2287,10 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 								if q.Category == "abnormal" {
 									bv = components.BadgeWarning
 								}
-								components.Badge(q.Label, bv)
+								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+									dtQualifierGlyph(tok, q.Category, q.Key, 12)
+									inlineBadge(q.Label, bv)
+								})
 							}
 							if vkind == "number" && strings.TrimSpace(*buf) != "" {
 								if numVal, err := strconv.ParseFloat(strings.TrimSpace(*buf), 64); err == nil {
@@ -2314,7 +2317,10 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 							if rowQual.Category == "abnormal" {
 								bv = components.BadgeWarning
 							}
-							inlineBadge(rowQual.Label, bv)
+							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)), style.NoShrink(true)).Children(func() {
+								dtQualifierGlyph(tok, rowQual.Category, rowQual.Key, 12)
+								inlineBadge(rowQual.Label, bv)
+							})
 						}
 					}
 				})
@@ -2489,6 +2495,20 @@ func dtRowMatchesFilter(category, filter string) bool {
 type asterdocSegOpt struct {
 	ID    string
 	Label string
+	Glyph func(theme.Tokens) ui.Element
+}
+
+func dtQualifierGlyph(tok theme.Tokens, category, key string, size float32) ui.Element {
+	switch {
+	case key == "excluded":
+		return geo.StatusGlyph(tok.Tokens, geo.StatusExcluded, geo.WithStatusSize(size), geo.WithStatusLabel("已排除"))
+	case category == "abnormal":
+		return geo.StatusGlyph(tok.Tokens, geo.StatusBlocked, geo.WithStatusSize(size), geo.WithStatusLabel("异常"))
+	case category == "missing":
+		return geo.StatusGlyph(tok.Tokens, geo.StatusDraft, geo.WithStatusSize(size), geo.WithStatusLabel("缺失"))
+	default:
+		return geo.StatusGlyph(tok.Tokens, geo.StatusDone, geo.WithStatusSize(size), geo.WithStatusLabel("正常"))
+	}
 }
 
 func renderAsterdocSegmentedTrack(tok theme.Tokens, key string, opts []asterdocSegOpt, activeID string, onSelect func(string)) {
@@ -2555,12 +2575,17 @@ func renderAsterdocSegmentedTrack(tok theme.Tokens, key string, opts []asterdocS
 					fw = style.Semibold
 					fg = tok.Text
 				}
-				ui.Text(opt.Label).Style(
-					style.FontSize(float32(tok.TextMeta)),
-					style.FontWeight(fw),
-					style.TextColor(fg),
-					style.SingleLine(true),
-				)
+				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+					if opt.Glyph != nil {
+						opt.Glyph(tok)
+					}
+					ui.Text(opt.Label).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.FontWeight(fw),
+						style.TextColor(fg),
+						style.SingleLine(true),
+					)
+				})
 			})
 			btn.OnClick(func() {
 				if onSelect != nil {
@@ -2575,9 +2600,9 @@ func (v *View) renderDataTableStateFilterPills(tok theme.Tokens, moduleID string
 	stateFilter := v.ensureWidgetDraft("dt:"+moduleID+":state_filter", "all")
 	renderAsterdocSegmentedTrack(tok, "dt-state-filter:"+moduleID, []asterdocSegOpt{
 		{ID: "all", Label: "全部"},
-		{ID: "ok", Label: "正常"},
-		{ID: "missing", Label: "缺失·\u003cLOD"},
-		{ID: "abnormal", Label: "异常·排除"},
+		{ID: "ok", Label: "正常", Glyph: func(t theme.Tokens) ui.Element { return dtQualifierGlyph(t, "ok", "ok", 11) }},
+		{ID: "missing", Label: "缺失·\u003cLOD", Glyph: func(t theme.Tokens) ui.Element { return dtQualifierGlyph(t, "missing", "missing", 11) }},
+		{ID: "abnormal", Label: "异常·排除", Glyph: func(t theme.Tokens) ui.Element { return dtQualifierGlyph(t, "abnormal", "abnormal", 11) }},
 	}, *stateFilter, func(id string) {
 		*stateFilter = id
 		v.invalidate()
@@ -3035,11 +3060,14 @@ func (v *View) renderDataTable(data map[string]any) {
 								ui.Text(firstNonEmpty(*buf, "—")).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
 							}
 							if qBadge, qOK := classifyDataTableToken(*buf); qOK && qBadge.Category != "ok" {
+								bv := components.BadgeWarning
 								if qBadge.Key == "no_amplification" || qBadge.Key == "missing" {
-									components.Badge(qBadge.Label, components.BadgeNeutral)
-								} else {
-									components.Badge(qBadge.Label, components.BadgeWarning)
+									bv = components.BadgeNeutral
 								}
+								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+									dtQualifierGlyph(tok, qBadge.Category, qBadge.Key, 12)
+									inlineBadge(qBadge.Label, bv)
+								})
 							}
 							if vkind == "number" && strings.TrimSpace(*buf) != "" {
 								if numVal, err := strconv.ParseFloat(strings.TrimSpace(*buf), 64); err == nil {
@@ -3244,11 +3272,14 @@ func (v *View) renderMobileDataTableCards(
 								ui.Text(firstNonEmpty(*buf, "—")).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
 							}
 							if qBadge, qOK := classifyDataTableToken(*buf); qOK && qBadge.Category != "ok" {
+								bv := components.BadgeWarning
 								if qBadge.Key == "no_amplification" || qBadge.Key == "missing" {
-									components.Badge(qBadge.Label, components.BadgeNeutral)
-								} else {
-									components.Badge(qBadge.Label, components.BadgeWarning)
+									bv = components.BadgeNeutral
 								}
+								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+									dtQualifierGlyph(tok, qBadge.Category, qBadge.Key, 12)
+									inlineBadge(qBadge.Label, bv)
+								})
 							}
 							if vkind == "number" && strings.TrimSpace(*buf) != "" {
 								if numVal, err := strconv.ParseFloat(strings.TrimSpace(*buf), 64); err == nil {

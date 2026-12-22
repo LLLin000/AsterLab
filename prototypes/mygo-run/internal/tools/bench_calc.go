@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/geo"
 )
 
 // MasterMixComponent describes one single-reaction component row in the PCR MasterMix calculator.
@@ -437,7 +438,18 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 			c2, _ := strconv.ParseFloat(strings.TrimSpace(st.DilFinalVal), 64)
 			v2, _ := strconv.ParseFloat(strings.TrimSpace(st.DilFinalVol), 64)
 			v1, dilVol, vUnit, err := ComputeUnitDilution(c1, st.DilStockUnit, c2, st.DilFinalUnit, v2, st.DilVolUnit)
-			renderBenchResultBox(tok, err, "", func() {
+			var ratio *benchRatioSpec
+			if err == nil && (v1+dilVol) > 0 {
+				tot := v1 + dilVol
+				ratio = &benchRatioSpec{
+					segments: []geo.RatioSegment{
+						{Fraction: float32(v1 / tot), Color: tok.Accent, Label: "母液"},
+						{Fraction: float32(dilVol / tot), Color: tok.BorderStrong, Label: "稀释液"},
+					},
+					label: fmt.Sprintf("母液 %.1f%% · 稀释液 %.1f%%", (v1/tot)*100.0, (dilVol/tot)*100.0),
+				}
+			}
+			renderBenchResultBoxWithRatio(tok, err, "", ratio, func() {
 				v1UL := v1
 				if vUnit == "mL" {
 					v1UL = v1 * 1000.0
@@ -524,7 +536,19 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 			vpw, _ := strconv.ParseFloat(strings.TrimSpace(st.VolPerWellUL), 64)
 			ex, _ := strconv.ParseFloat(strings.TrimSpace(st.CellExcessPct), 64)
 			suspML, mediaML, totalML, err := ComputeCellSeeding(cs, st.CellStockUnit, cpw, wc, vpw, ex)
-			renderBenchResultBox(tok, err, "", func() {
+			var ratio *benchRatioSpec
+			if err == nil && (suspML+mediaML) > 0 {
+				tot := suspML + mediaML
+				ratio = &benchRatioSpec{
+					segments: []geo.RatioSegment{
+						{Fraction: float32(suspML / tot), Color: tok.Accent, Label: "细胞悬液"},
+						{Fraction: float32(mediaML / tot), Color: tok.BorderStrong, Label: "完全培养基"},
+					},
+					overfill: float32(ex / 100.0),
+					label:    fmt.Sprintf("细胞悬液 %.1f%% · 培养基 %.1f%%", (suspML/tot)*100.0, (mediaML/tot)*100.0),
+				}
+			}
+			renderBenchResultBoxWithRatio(tok, err, "", ratio, func() {
 				ui.Textf("取原细胞悬液：%s  +  完全培养基：%.3f mL  =  总悬液 %.3f mL",
 					formatScaledVolume(suspML), mediaML, totalML).
 					Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
@@ -641,10 +665,23 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 	}
 }
 
+type benchRatioSpec struct {
+	segments []geo.RatioSegment
+	overfill float32
+	label    string
+}
+
 func renderBenchResultBox(tok theme.Tokens, err error, warn string, body func(), insertLabel string, onInsert func()) {
-	ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8))).Children(func() {
+	renderBenchResultBoxWithRatio(tok, err, warn, nil, body, insertLabel, onInsert)
+}
+
+func renderBenchResultBoxWithRatio(tok theme.Tokens, err error, warn string, ratio *benchRatioSpec, body func(), insertLabel string, onInsert func()) {
+	ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Gap(float32(tok.Spacing8))).Children(func() {
 		if err != nil {
-			ui.Text(err.Error()).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.DangerText))
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				geo.StatusGlyph(tok.Tokens, geo.StatusDanger, geo.WithStatusSize(14), geo.WithStatusLabel("计算错误"))
+				ui.Text(err.Error()).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.DangerText), style.Grow(1), style.MinWidth(0))
+			})
 			return
 		}
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
@@ -655,9 +692,22 @@ func renderBenchResultBox(tok theme.Tokens, err error, warn string, body func(),
 				}
 			})
 		})
+		if ratio != nil && len(ratio.segments) > 0 {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+				opts := []geo.RatioOption{geo.WithRatioHeight(6), geo.WithRatioLabel(ratio.label)}
+				if ratio.overfill > 0 {
+					opts = append(opts, geo.WithOverfill(ratio.overfill))
+				}
+				geo.RatioBar(tok.Tokens, ratio.segments, opts...)
+				if ratio.label != "" {
+					ui.Text(ratio.label).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+				}
+			})
+		}
 		if warn != "" {
-			ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.WarningBg), style.BorderWidth(1), style.BorderColor(tok.Warning)).Children(func() {
-				ui.Text(warn).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.WarningText))
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.WarningBg), style.BorderWidth(1), style.BorderColor(tok.Warning)).Children(func() {
+				geo.StatusGlyph(tok.Tokens, geo.StatusOverdue, geo.WithStatusSize(14), geo.WithStatusColor(tok.WarningText), geo.WithStatusLabel("提示"))
+				ui.Text(warn).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.WarningText), style.Grow(1), style.MinWidth(0))
 			})
 		}
 	})

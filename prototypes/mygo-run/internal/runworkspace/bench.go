@@ -11,6 +11,7 @@ import (
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/modules/runs"
 
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -313,6 +314,11 @@ func renderBench(s *State, task *RunTaskViewModel, t *ui.Theme, tokens theme.Tok
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(1.5))).Children(func() {
 				ui.Text("执行台面").Style(style.FontSize(float32(tokens.TextSection)), style.FontWeight(600), style.TextColor(t.Text))
 				ui.Spacer()
+				if hasTimers {
+					if frac, ok := activeTimerProgress(s.bench().Timers[task.TaskKey]); ok {
+						geo.ProgressRing(tokens.Tokens, frac, geo.WithProgressStyle(geo.StyleRing), geo.WithProgressSize(18), geo.WithProgressLabel("计时进度"))
+					}
+				}
 			})
 			if hasTimers {
 				renderTimerSection(s, task, t, tokens)
@@ -334,6 +340,35 @@ func renderBench(s *State, task *RunTaskViewModel, t *ui.Theme, tokens theme.Tok
 			}
 		})
 	})
+}
+
+// activeTimerProgress returns elapsed/planned fraction for an active timer on the task.
+func activeTimerProgress(timers []runs.TimerRecord) (float32, bool) {
+	for _, rec := range timers {
+		if rec.Status != "running" && rec.Status != "active" && rec.Status != "paused" {
+			continue
+		}
+		if rec.PlannedS == nil || *rec.PlannedS == 0 {
+			continue
+		}
+		elapsed := float64(rec.AccumulatedS)
+		if rec.Status == "running" && rec.StartedAtUTC != nil && *rec.StartedAtUTC != "" {
+			if started, err := time.Parse(time.RFC3339, *rec.StartedAtUTC); err == nil {
+				if delta := time.Since(started).Seconds(); delta > 0 {
+					elapsed += delta
+				}
+			}
+		}
+		frac := float32(elapsed / float64(*rec.PlannedS))
+		if frac < 0 {
+			frac = 0
+		}
+		if frac > 1 {
+			frac = 1
+		}
+		return frac, true
+	}
+	return 0, false
 }
 
 // capturePlan resolves the planned wells, timepoint and FOV count for the

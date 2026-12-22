@@ -12,6 +12,7 @@ import (
 	"github.com/LLLin000/AsterCore/asterviz/registry"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/craft"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -230,13 +231,13 @@ func renderInspectorField(
 							style.Align(style.Center),
 							style.MinHeight(float32(tok.IconBoxSize)),
 							style.Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing4)),
-							style.Radius(float32(tok.PillRadius)),
+							style.Radius(float32(tok.ControlRadius)),
 							style.Background(tok.Elevated),
 							style.Gap(float32(tok.Spacing4)),
 							style.NoShrink(true),
 						)
 					badge.Children(func() {
-						ui.Icon(lucide.Lock()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
+						geo.StatusGlyph(tok.Tokens, geo.StatusLocked, geo.WithStatusSize(12), geo.WithStatusLabel("已保护"))
 						ui.Text("已保护").Style(
 							style.FontSize(float32(tok.TextMeta)),
 							style.FontWeight(style.Medium),
@@ -670,9 +671,12 @@ func (s *Shell) renderDrawerInspector(tok theme.Tokens) {
 				style.Align(style.Center),
 				style.Gap(float32(tok.Spacing8)),
 			).Children(func() {
+				geo.StatusGlyph(tok.Tokens, geo.StatusBlocked, geo.WithStatusSize(13), geo.WithStatusColor(tok.DangerText), geo.WithStatusLabel("错误"))
 				ui.Text(st.LastError).Style(
 					style.FontSize(float32(tok.TextMeta)),
 					style.TextColor(tok.DangerText),
+					style.Grow(1),
+					style.MinWidth(0),
 				)
 			})
 		} else if st.LastStatus != "" {
@@ -684,7 +688,7 @@ func (s *Shell) renderDrawerInspector(tok theme.Tokens) {
 				style.Align(style.Center),
 				style.Gap(float32(tok.Spacing8)),
 			).Children(func() {
-				ui.Icon(lucide.CircleCheck()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.Success))
+				geo.StatusGlyph(tok.Tokens, geo.StatusDone, geo.WithStatusSize(13), geo.WithSignalDone(), geo.WithStatusLabel("已保存"))
 				ui.Text(st.LastStatus).Style(
 					style.FontSize(float32(tok.TextMeta)),
 					style.TextColor(tok.TextMuted),

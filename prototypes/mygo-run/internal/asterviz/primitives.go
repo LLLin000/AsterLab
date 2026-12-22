@@ -1,6 +1,7 @@
 package asterviz
 
 import (
+	"github.com/LLLin000/AsterUI/geo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -131,48 +132,33 @@ func RenderStackedRatioBar(_ *ui.Context, tok theme.Tokens, spec RatioBarSpec) {
 	if barH <= 0 {
 		barH = float32(tok.Spacing24)
 	}
-	microThresh := spec.MicroThreshold
-	if microThresh <= 0 {
-		microThresh = 0.015
-	}
-
-	ui.Row().Style(
-		s.Width(s.Fill),
-		s.Height(barH),
-		s.Radius(float32(tok.ControlRadius)),
-		s.BorderWidth(1),
-		s.BorderColor(tok.BorderSubtle),
-		s.Background(tok.Elevated),
-	).Children(func() {
-		for i, seg := range spec.Segments {
-			fill, _ := ratioSegmentColors(tok, seg, i)
-			frac := seg.Fraction
-			if frac < 0 {
-				frac = 0
-			}
-			if frac > 1 {
-				frac = 1
-			}
-			// Keep trace items visible as a crisp 2px hairline without distorting the main bar.
-			if frac > 0 && frac < microThresh {
-				ui.Box().Style(
-					s.Width(2),
-					s.Height(s.Fill),
-					s.Background(fill),
-				)
-				continue
-			}
-			weight := float32(frac * 100.0)
-			if weight <= 0 {
-				continue
-			}
-			ui.Box().Style(
-				s.Grow(weight),
-				s.Height(s.Fill),
-				s.Background(fill),
-			)
+	geoSegs := make([]geo.RatioSegment, 0, len(spec.Segments))
+	for i, seg := range spec.Segments {
+		fill, _ := ratioSegmentColors(tok, seg, i)
+		frac := seg.Fraction
+		if frac < 0 {
+			frac = 0
 		}
-	})
+		if frac > 1 {
+			frac = 1
+		}
+		if frac <= 0 {
+			continue
+		}
+		geoSegs = append(geoSegs, geo.RatioSegment{
+			Fraction: float32(frac),
+			Color:    fill,
+			Label:    seg.Label,
+		})
+	}
+	if len(geoSegs) > 0 {
+		geo.RatioBar(
+			tok.Tokens,
+			geoSegs,
+			geo.WithRatioHeight(barH),
+			geo.WithRatioLabel("比例分布条"),
+		)
+	}
 
 	if spec.ShowLegend {
 		ui.Row().Style(

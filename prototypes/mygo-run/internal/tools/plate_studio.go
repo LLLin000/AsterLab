@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"gopkg.in/yaml.v3"
 )
@@ -803,10 +804,18 @@ func primaryPlateModule(doc *asterdoc.Document) *asterdoc.Module {
 
 func renderPlateHistoryCard(w *Workspace, tok theme.Tokens, dark bool, entry PlateHistoryEntry, mobileLayout bool) {
 	isEditing := w.currentHistoryID == entry.ID
-	borderCol := tok.Border
+	borderCol := tok.BorderSubtle
 	if isEditing {
 		borderCol = tok.Accent
 	}
+	totalWells := entry.Rows * entry.Cols
+	if totalWells < entry.Format {
+		totalWells = entry.Format
+	}
+	if totalWells <= 0 {
+		totalWells = 1
+	}
+	assignedFrac := float32(entry.AssignedWells) / float32(totalWells)
 	card := ui.Column().Key("plate-hist:"+entry.ID).Style(style.MinWidth(0), style.Padding(float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(borderCol), style.Gap(float32(tok.Spacing8)))
 	if mobileLayout {
 		card.Style(style.Width(style.Fill))
@@ -815,6 +824,9 @@ func renderPlateHistoryCard(w *Workspace, tok theme.Tokens, dark bool, entry Pla
 	}
 	card.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			if isEditing {
+				geo.StatusGlyph(tok.Tokens, geo.StatusActive, geo.WithStatusSize(13), geo.WithStatusLabel("编辑中"))
+			}
 			title := strings.TrimSpace(entry.Title)
 			if title == "" {
 				title = formatBadgeText(entry.Format, entry.Rows, entry.Cols, entry.Topology)
@@ -830,14 +842,17 @@ func renderPlateHistoryCard(w *Workspace, tok theme.Tokens, dark bool, entry Pla
 		if entry.UpdatedAt != "" {
 			meta += " · " + entry.UpdatedAt
 		}
-		ui.Text(meta).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			geo.ProgressRing(tok.Tokens, assignedFrac, geo.WithProgressSize(16), geo.WithProgressLabel("已分配孔位占比"))
+			ui.Text(meta).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1), style.MinWidth(0))
+		})
 
 		if mobileLayout {
 			if doc, err := asterdoc.Parse(entry.Source); err == nil {
 				if props, _, ok := docToPlateProps(doc, "group", ""); ok {
 					legend := plateui.ComputeLegend(props, dark)
 					totalW := max(1, props.Rows*props.Cols)
-					ui.Row().Style(style.Width(style.Fill), style.Height(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Overflow(style.Clip), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(0)).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Height(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Overflow(style.Clip), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Gap(0)).Children(func() {
 						sum := 0
 						for _, item := range legend {
 							if item.Count > 0 {
@@ -853,7 +868,7 @@ func renderPlateHistoryCard(w *Workspace, tok theme.Tokens, dark bool, entry Pla
 			}
 		} else {
 			// Clickable miniature plate component preview (reusing plateui.View)
-			preview := ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(float32(tok.Spacing48)*3), style.Padding(float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Label("载入历史孔板 " + entry.Title)
+			preview := ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(float32(tok.Spacing48)*3), style.Padding(float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Label("载入历史孔板 " + entry.Title)
 			preview.Children(func() {
 				if doc, err := asterdoc.Parse(entry.Source); err == nil {
 					if props, _, ok := docToPlateProps(doc, "group", ""); ok {

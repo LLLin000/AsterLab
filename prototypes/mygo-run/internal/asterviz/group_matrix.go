@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/LLLin000/AsterUI/geo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -724,13 +725,22 @@ func renderConditionChip(
 		border = border.Alpha(0.35)
 		txtCol = txtCol.Alpha(0.35)
 	}
-	ui.Box().Style(
+	ui.Row().Style(
 		s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-		s.Radius(float32(tok.PillRadius)),
+		s.Radius(float32(tok.ControlRadius)),
 		s.Background(bg),
 		s.BorderWidth(1),
 		s.BorderColor(border),
+		s.Align(s.Center),
+		s.Gap(float32(tok.Spacing4)),
 	).Children(func() {
+		glyph := geo.StatusPlanned
+		opts := []geo.StatusOption{geo.WithStatusSize(10), geo.WithStatusColor(txtCol)}
+		if present {
+			glyph = geo.StatusActive
+			opts = append(opts, geo.WithStatusProgress(1.0))
+		}
+		geo.StatusGlyph(tok.Tokens, glyph, opts...)
 		ui.Text(fmt.Sprintf("%s %s", name, sign)).
 			Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(txtCol))
 	})

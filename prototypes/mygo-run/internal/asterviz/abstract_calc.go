@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/LLLin000/AsterUI/geo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -169,11 +170,13 @@ func renderAbstractCalcMicro(tok theme.Tokens, state AbstractCalcViewData) {
 		s.Align(s.Center),
 		s.Gap(float32(tok.Spacing8)),
 	).Children(func() {
-		ui.Box().Style(
-			s.Width(float32(tok.Spacing8)),
-			s.Height(float32(tok.Spacing8)),
-			s.Radius(float32(tok.PillRadius)),
-			s.Background(toStyleColor(EditorialSteelBlue)),
+		geo.StatusGlyph(
+			tok.Tokens,
+			geo.StatusActive,
+			geo.WithStatusSize(12),
+			geo.WithStatusProgress(1.0),
+			geo.WithStatusColor(toStyleColor(EditorialSteelBlue)),
+			geo.WithStatusLabel("计算摘要"),
 		)
 		ui.Text(title).Style(
 			s.FontSize(float32(tok.TextMeta)),
@@ -280,7 +283,7 @@ func renderConcPresetPills(tok theme.Tokens, presets []ConcPresetOption) {
 			}
 			btn := ui.ButtonBase().Style(
 				s.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
-				s.Radius(float32(tok.PillRadius)),
+				s.Radius(float32(tok.ControlRadius)),
 				s.Background(bg),
 				s.BorderWidth(1),
 				s.BorderColor(bd),
@@ -507,22 +510,35 @@ func renderContainerCandidateStrip(tok theme.Tokens, cands []ContainerCandidate,
 			for i := 0; i < limit; i++ {
 				cnd := cands[i]
 				badgeBg := tok.Surface
+				meterCol := tok.TextMuted.Alpha(0.75)
 				if i == 0 {
 					badgeBg = toStyleColor(EditorialSteelBlue).Alpha(0.14)
+					meterCol = toStyleColor(EditorialSteelBlue)
+				}
+				if cnd.FillFraction > 0.90 {
+					meterCol = tok.Warning
 				}
 				ui.Row().Style(
 					s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-					s.Radius(float32(tok.PillRadius)),
+					s.Radius(float32(tok.ControlRadius)),
 					s.Background(badgeBg),
 					s.BorderWidth(1),
 					s.BorderColor(tok.BorderSubtle),
 					s.Align(s.Center),
-					s.Gap(float32(tok.Spacing4)),
+					s.Gap(float32(tok.Spacing8)),
 				).Children(func() {
 					ui.Text(cnd.Name).Style(
 						s.FontSize(float32(tok.TextMeta)),
 						s.FontWeight(s.Semibold),
 						s.TextColor(tok.Text),
+					)
+					geo.DensityMeter(
+						tok.Tokens,
+						float32(cnd.FillFraction),
+						geo.WithDensityWidth(28),
+						geo.WithDensityHeight(5),
+						geo.WithDensityColor(meterCol),
+						geo.WithDensityLabel(cnd.Name+" 装液率"),
 					)
 					ui.Text(fmt.Sprintf("%.0f%%", cnd.FillFraction*100)).Style(
 						s.FontSize(float32(tok.TextMeta)),
