@@ -336,28 +336,28 @@ func TestViewRendersProvenanceStripUnpinAndMatrixBrush(t *testing.T) {
 		}, 1024, 768, ui.TesterOptions{})
 		tt.Frame()
 
-		if !tt.HasText("Unpin") {
-			t.Fatalf("dark=%v expected Unpin button in plate well bar for selected pinned well, texts=%v", dark, tt.Texts())
+		if !tt.HasText("取消锁定") {
+			t.Fatalf("dark=%v expected 取消锁定 button in plate well bar for selected pinned well, texts=%v", dark, tt.Texts())
 		}
 		if !tt.HasText("锁定溯源") {
 			t.Fatalf("dark=%v expected provenance strip for pinned/diverging wells", dark)
 		}
 	}
 
-	// Clicking Unpin removes the pinned override via docengine.UnpinOverrideCmd.
+	// Clicking 取消锁定 removes the pinned override via docengine.UnpinOverrideCmd.
 	vClick := newView()
 	tt := ui.NewTesterWith(func() {
 		ui.Current().SetTheme(theme.Palette(false))
 		vClick.Render()
 	}, 1024, 768, ui.TesterOptions{})
 	tt.Frame()
-	if err := tt.Click("Unpin"); err != nil {
-		t.Fatalf("click Unpin: %v", err)
+	if err := tt.Click("取消锁定"); err != nil {
+		t.Fatalf("click 取消锁定: %v", err)
 	}
 	tt.Frame()
 	prov, ok := vClick.WellProvenance("p_dose", "A2", "concentration")
 	if !ok || prov.Pinned {
-		t.Fatalf("expected A2 unpinned after clicking Unpin, got ok=%v %+v", ok, prov)
+		t.Fatalf("expected A2 unpinned after clicking 取消锁定, got ok=%v %+v", ok, prov)
 	}
 }
 
@@ -564,8 +564,8 @@ rows:
 			}, w, h, ui.TesterOptions{})
 			tt.Frame()
 
-			if !tt.HasText("n=? × 3") {
-				t.Fatalf("expected n=? × 3 warning cue when indN==0 && techR==3, texts=%v", tt.Texts())
+			if !tt.HasText("组别 1 重复结构") && !tt.HasText("Replicate Dot Matrix") {
+				t.Fatalf("expected calm neutral ClusterHandle dot pod when indN==0 && techR==3, texts=%v", tt.Texts())
 			}
 		})
 	}

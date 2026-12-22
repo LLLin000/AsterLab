@@ -752,9 +752,9 @@ func (v *View) renderPlateFloatingBar(
 						v.invalidate()
 					})
 				if v.hasPinnedInSelection(plate, selected) {
-					components.Button("Unpin", components.ButtonGhost).
+					components.Button("取消锁定", components.ButtonGhost).
 						Key("pl-classic-unpin-btn:" + plate.ID).
-						Label("取消锁定（Unpin）").
+						Label("取消锁定").
 						OnClick(func() {
 							if err := v.unpinWellsViaDocEngine(plate, selected); err != nil {
 								v.PlateSampleError = err.Error()
@@ -1143,9 +1143,9 @@ func (v *View) renderUnifiedPlateFloatingBar(
 
 			// Right: progressive-disclosure Unpin action for pinned wells, serial dilution popover, overflow menu, optional overlay zoom, close.
 			if canEdit && v.hasPinnedInSelection(plate, selected) {
-				components.Button("Unpin", components.ButtonGhost).
+				components.Button("取消锁定", components.ButtonGhost).
 					Key("pl-unpin-btn:" + plate.ID).
-					Label("取消锁定（Unpin）").
+					Label("取消锁定").
 					Style(style.NoShrink(true), style.SingleLine(true)).
 					OnClick(func() {
 						if err := v.unpinWellsViaDocEngine(plate, selected); err != nil {

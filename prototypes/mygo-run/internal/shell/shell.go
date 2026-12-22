@@ -1400,13 +1400,14 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 				theme.ApplyTactilePress(pill)
 				pill.Children(func() {
 					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-						if alertCnt > 0 {
-							dotCol := tok.Warning
-							if blockingCnt > 0 {
-								dotCol = tok.Danger
+						if blockingCnt > 0 {
+							ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(tok.Danger))
+							ui.Textf("%d 阻断", blockingCnt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Danger), style.FontFeatures("tnum"), style.SingleLine(true))
+							if warnCnt > 0 {
+								ui.Textf("· %d 待确认", warnCnt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 							}
-							ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(dotCol))
-							ui.Textf("%d", alertCnt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(dotCol), style.FontFeatures("tnum"), style.SingleLine(true))
+						} else if warnCnt > 0 {
+							ui.Textf("%d 项待确认", warnCnt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 						} else {
 							ui.Icon(lucide.Sparkles()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Accent))
 							ui.Textf("%d", sugCnt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))

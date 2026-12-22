@@ -3,6 +3,7 @@ package asterdoc
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,30 +32,19 @@ func geoRoleForGroup(role string) geo.DotRole {
 }
 
 func renderGroupDotMatrix(tok theme.Tokens, role string, indN, techR int, dotColor style.Color) {
-	if techR <= 0 {
+	if techR <= 0 || strings.EqualFold(strings.TrimSpace(role), "blank") {
 		return
 	}
 	dotRole := geoRoleForGroup(role)
 	if indN <= 0 {
-		ui.Column().
+		ui.Row().
 			Style(
-				style.Align(style.Start),
-				style.Gap(0),
-				style.Padding(0, float32(tok.Spacing4)),
-				style.Radius(float32(tok.ControlRadius)),
-				style.Background(tok.WarningBg),
+				style.Align(style.Center),
 				style.MaxWidth(style.Fill),
 			).
-			Tooltip("未设独立样本，仅填写技术复孔，存在伪重复风险").
+			Tooltip("未设独立样本 n；拖拽或填写 n 列补充").
 			Children(func() {
-				geo.DotMatrix(tok.Tokens, 1, techR, geo.WithRole(geo.DotTreatment), geo.WithDotColor(tok.Warning))
-				ui.Text(fmt.Sprintf("n=? × %d", techR)).Style(
-					style.FontSize(float32(tok.TextMeta)),
-					style.FontWeight(style.Medium),
-					style.FontFeatures("tnum"),
-					style.TextColor(tok.WarningText),
-					style.SingleLine(true),
-				)
+				geo.DotMatrix(tok.Tokens, 1, techR, geo.WithRole(geo.DotBlank), geo.WithDotColor(tok.TextMuted))
 			})
 		return
 	}
@@ -64,6 +54,35 @@ func renderGroupDotMatrix(tok theme.Tokens, role string, indN, techR int, dotCol
 		opts = append(opts, geo.WithDotColor(dotColor))
 	}
 	geo.DotMatrix(tok.Tokens, indN, techR, opts...)
+}
+
+func paramDeviationDisplay(plannedStr, actualStr, unit string) (text string, isMatch bool) {
+	trimmedAct := strings.TrimSpace(actualStr)
+	if trimmedAct == "" {
+		return "", true
+	}
+	trimmedPlan := strings.TrimSpace(plannedStr)
+	unitSuffix := ""
+	if dispU := DisplayUnit(unit); dispU != "" {
+		unitSuffix = " " + dispU
+	}
+	if actVal, errA := strconv.ParseFloat(trimmedAct, 64); errA == nil {
+		if planVal, errP := strconv.ParseFloat(trimmedPlan, 64); errP == nil {
+			if math.Abs(actVal-planVal) < 1e-9 {
+				return "实测一致", true
+			}
+			delta := actVal - planVal
+			sign := "+"
+			if delta < 0 {
+				sign = ""
+			}
+			return fmt.Sprintf("实测 %s%s (%s%s%s)", trimmedAct, unitSuffix, sign, formatNumber(delta), unitSuffix), false
+		}
+	}
+	if trimmedPlan != "" && strings.EqualFold(trimmedPlan, trimmedAct) {
+		return "实测一致", true
+	}
+	return fmt.Sprintf("实测 %s%s", trimmedAct, unitSuffix), false
 }
 
 func (v *View) renderGroupTable(data map[string]any) {
@@ -1103,7 +1122,7 @@ func (v *View) renderUnifiedGroupTable(
 									} else {
 										ui.Text(nBadge).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true))
 									}
-									if techR > 0 {
+									if !strings.EqualFold(role, "blank") && techR > 0 {
 										if editable {
 											v.renderEditableGroupDotMatrix(tok, moduleID, rows, idx, gid, role, int(indN), int(techR), dotColor)
 										} else {
@@ -1722,9 +1741,25 @@ func (v *View) renderUnifiedParamTable(tok theme.Tokens, moduleID, title string,
 				// Deviation row (shown only when opened or already recorded)
 				if *devOpenPtr {
 					actBuf := v.ensureWidgetDraft(fmt.Sprintf("pt_act:%s:%d:%s", moduleID, idx, key), actualStr)
+					devText, devMatch := paramDeviationDisplay(valStr, actualStr, unit)
+					devBg := tok.WarningBg
+					devFg := tok.WarningText
+					if actualStr != "" && devMatch {
+						devBg = tok.SuccessBg
+						devFg = tok.SuccessText
+					} else if actualStr == "" {
+						devBg = tok.RecessedWell
+						devFg = tok.TextMuted
+					}
 					if !v.ReadOnly {
-						ui.Row().Key("pt-dev-box:"+moduleID+":"+key).Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4)), style.Padding(0, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.WarningBg)).Children(func() {
-							ui.Text("实测").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.WarningText), style.NoShrink(true))
+						ui.Row().Key("pt-dev-box:"+moduleID+":"+key).Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4)), style.Padding(0, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(devBg)).Children(func() {
+							lblTxt := "实测"
+							if actualStr != "" && devMatch {
+								lblTxt = "实测一致"
+							} else if actualStr != "" && devText != "" {
+								lblTxt = devText
+							}
+							ui.Text(lblTxt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(devFg), style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true))
 							ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 								commitAct := func() {
 									if strings.TrimSpace(*actBuf) != actualStr {
@@ -1747,7 +1782,7 @@ func (v *View) renderUnifiedParamTable(tok theme.Tokens, moduleID, title string,
 										}
 									}
 								}
-								tbAct := BorderlessTextInput(tok, actBuf, float32(tok.TextMeta), false, "偏离值")
+								tbAct := BorderlessTextInput(tok, actBuf, float32(tok.TextMeta), false, "实测值")
 								tbAct.Style(style.FontFeatures("tnum"))
 								tbAct.OnSubmit(commitAct).
 									OnFocus(func(focused bool) {
@@ -1758,8 +1793,8 @@ func (v *View) renderUnifiedParamTable(tok theme.Tokens, moduleID, title string,
 							})
 						})
 					} else if actualStr != "" {
-						ui.Row().Style(style.Padding(0, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.WarningBg)).Children(func() {
-							ui.Text("实测 "+actualStr+" "+DisplayUnit(unit)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.WarningText), style.FontFeatures("tnum"), style.SingleLine(true))
+						ui.Row().Style(style.Padding(0, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(devBg)).Children(func() {
+							ui.Text(devText).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(devFg), style.FontFeatures("tnum"), style.SingleLine(true))
 						})
 					}
 				}

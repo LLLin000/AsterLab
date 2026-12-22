@@ -2,6 +2,13 @@
 
 Status: binding for all UI work from 2026-11-12 (updated 2026-12-06 for ADR-0002/0003 & V1.0 Pure-Go Vault alignment). A UI change that cannot cite a rule id below is not reviewable. This contract governs product behaviour; it is deliberately separate from the module SDK manifest.
 
+## 核心设计铁律（Golden Principles）
+
+以下两条铁律是 AsterLab 全部前端交互、视觉密度与后端科学计算的最高约束，任何改动不得违背：
+
+1. **用户所见是简洁高效但内容充分的**：既不堆砌噪点、重复角标与误报预警（如空白孔生物学重复警告、非阻断项亮红灯告警、重复的 `< 2 µL` 徽章），也不因追求极简而隐藏科研关键数值、浓度/单位、总母液/总稀释液、空白孔剔除说明与实测偏差增量。
+2. **严禁在后端用代码猜测或写死不确定的科学对应关系**：多板/多表/多列存在歧义时必须要求用户显式指定，绝不静默回退到第 0 项（如 `@plate.<missing_id>.sample_wells` 必须报「未找到孔板」而非回退主孔板）；缺乏明确样本映射时绝不强行切分伪造生物重复；拟合曲线绝不用线性近似直线或线性残差冒充非线性/加权模型（`4PL` / `1/x` / `1/x²`）。
+
 ## 1. Information architecture
 
 Obsidian-grade single-vault local experiment workbench organizing a minimalist `40px` left **Ribbon** + transparent Vault **File Tree** (`.asterlab/`, `assets/`, `templates/`, `<ProjectFolder>/*.asterml`) alongside a recursive **Peer Split-Pane Tree** (`PaneNode` hosting `TabHome`, `TabCalendar`, `TabFile`, `TabWorkbench` — with `TabPantry` preserved as a compatible singleton alias), Back/Forward history, a 24px **Desktop Status Bar**, a slim collapsible 3-tab **Right Companion Drawer** (`步骤大纲` | `速算与计时` | `关联与诊断`), `Ctrl+K/O` floating Command Palette, and `Ctrl+Shift+F` **Vault Global Search Modal**.

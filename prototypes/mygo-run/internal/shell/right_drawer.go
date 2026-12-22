@@ -1411,6 +1411,9 @@ func (s *Shell) renderDrawerLinksAndDiagnostics(tok theme.Tokens) {
 						}
 					})
 					ui.Text(diag.Message).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
+					if nextAct := strings.TrimSpace(diag.NextAction); nextAct != "" {
+						ui.Text("下一步：" + nextAct).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					}
 				})
 			}
 		}

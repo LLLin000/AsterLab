@@ -1575,22 +1575,58 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 										linkTip = "自动汇总文档全部孔板有效孔"
 									} else if strings.HasSuffix(ref, ".sample_wells") {
 										targetPl := primaryPlate
-										if docGraph != nil && strings.Count(ref, ".") == 2 {
+										missingExplicit := false
+										missingID := ""
+										if strings.Count(ref, ".") == 2 {
 											parts := strings.Split(ref, ".")
-											if named := docGraph.ContainerByID(parts[1]); named != nil {
-												targetPl = named
+											missingID = parts[1]
+											targetPl = nil
+											if docGraph != nil {
+												targetPl = docGraph.ContainerByID(parts[1])
+											}
+											if targetPl == nil {
+												missingExplicit = true
 											}
 										}
-										if targetPl != nil && targetPl.Assigned {
-											dispVal = fmt.Sprintf("%d 有效孔", targetPl.SampleWells)
+										if missingExplicit {
+											dispVal = "未找到孔板"
+											linkTip = fmt.Sprintf("未找到 ID 为「%s」的孔板", missingID)
+										} else if targetPl != nil && targetPl.Assigned {
+											if targetPl.BlankWells > 0 {
+												dispVal = fmt.Sprintf("%d 有效孔 (不含 %d 空白)", targetPl.SampleWells, targetPl.BlankWells)
+											} else {
+												dispVal = fmt.Sprintf("%d 有效孔", targetPl.SampleWells)
+											}
 											linkTip = fmt.Sprintf("联动「%s」有效实验孔（自动剔除空白与异常孔）", firstNonEmpty(targetPl.Title, "孔板"))
 										} else {
 											dispVal = "待分配孔板"
 											linkTip = "请先在孔板中框选分配实验分组"
 										}
-									} else if strings.HasSuffix(ref, ".blank_wells") && primaryPlate != nil {
-										dispVal = fmt.Sprintf("%d 空白孔", primaryPlate.BlankWells)
-										linkTip = "联动孔板空白孔数"
+									} else if strings.HasSuffix(ref, ".blank_wells") {
+										targetPl := primaryPlate
+										missingExplicit := false
+										missingID := ""
+										if strings.Count(ref, ".") == 2 {
+											parts := strings.Split(ref, ".")
+											missingID = parts[1]
+											targetPl = nil
+											if docGraph != nil {
+												targetPl = docGraph.ContainerByID(parts[1])
+											}
+											if targetPl == nil {
+												missingExplicit = true
+											}
+										}
+										if missingExplicit {
+											dispVal = "未找到孔板"
+											linkTip = fmt.Sprintf("未找到 ID 为「%s」的孔板", missingID)
+										} else if targetPl != nil {
+											dispVal = fmt.Sprintf("%d 空白孔", targetPl.BlankWells)
+											linkTip = "联动孔板空白孔数"
+										} else {
+											dispVal = "待分配孔板"
+											linkTip = "请先在孔板中框选分配实验分组"
+										}
 									} else if primaryPlate != nil && primaryPlate.Assigned {
 										dispVal = fmt.Sprintf("%d 孔", primaryPlate.TotalWells)
 										linkTip = fmt.Sprintf("联动「%s」已分配孔数", firstNonEmpty(primaryPlate.Title, "孔板"))

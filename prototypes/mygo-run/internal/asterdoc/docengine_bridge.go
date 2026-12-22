@@ -445,7 +445,7 @@ func (v *View) renderPinnedProvenanceStrip(tok theme.Tokens, plate *Plate, entri
 					if canEdit {
 						btn := ui.ButtonBase().
 							Key("pl-prov-unpin:"+plate.ID+":"+ent.Well+":"+ent.Layer).
-							Label("Unpin " + ent.Well).
+							Label("取消锁定 " + ent.Well).
 							Style(style.Padding(0)).
 							OnClick(func() {
 								if err := v.unpinWellsViaDocEngine(plate, []string{ent.Well}); err != nil {
@@ -712,7 +712,7 @@ func (v *View) renderPlateMatrixBrush(tok theme.Tokens, plate *Plate, geom Geome
 }
 
 func (v *View) renderEditableGroupDotMatrix(tok theme.Tokens, moduleID string, rows []map[string]any, idx int, gid, role string, indN, techR int, dotColor style.Color) {
-	if techR <= 0 {
+	if techR <= 0 || strings.EqualFold(strings.TrimSpace(role), "blank") {
 		return
 	}
 	unresolvedN := indN <= 0
@@ -722,7 +722,7 @@ func (v *View) renderEditableGroupDotMatrix(tok theme.Tokens, moduleID string, r
 	}
 	dotRole := geoRoleForGroup(role)
 	if unresolvedN {
-		dotRole = geo.DotTreatment
+		dotRole = geo.DotBlank
 	}
 	sig := v.ensureClusterCountSignal(
 		fmt.Sprintf("gt-cluster:%s:%d:%s", moduleID, idx, gid),
@@ -811,26 +811,15 @@ func (v *View) renderEditableGroupDotMatrix(tok theme.Tokens, moduleID string, r
 		)
 	}
 	if unresolvedN {
-		ui.Column().
-			Key(fmt.Sprintf("gt-cluster-warn:%s:%d:%s", moduleID, idx, gid)).
+		ui.Row().
+			Key(fmt.Sprintf("gt-cluster-neutral:%s:%d:%s", moduleID, idx, gid)).
 			Style(
-				style.Align(style.Start),
-				style.Gap(0),
-				style.Padding(0, float32(tok.Spacing4)),
-				style.Radius(float32(tok.ControlRadius)),
-				style.Background(tok.WarningBg),
+				style.Align(style.Center),
 				style.MaxWidth(style.Fill),
 			).
-			Tooltip("未设独立样本，存在伪重复风险；拖拽或点击设置 n").
+			Tooltip("未设独立样本 n；拖拽或填写 n 列补充").
 			Children(func() {
 				renderHandle()
-				ui.Text(fmt.Sprintf("n=? × %d", techR)).Style(
-					style.FontSize(float32(tok.TextMeta)),
-					style.FontWeight(style.Medium),
-					style.FontFeatures("tnum"),
-					style.TextColor(tok.WarningText),
-					style.SingleLine(true),
-				)
 			})
 		return
 	}

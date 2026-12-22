@@ -2967,14 +2967,35 @@ func (v *View) plate(p *Plate) {
 					v.invalidate()
 				})
 			}
-			if len(selected) == 0 && v.Doc != nil && len(v.Doc.GroupList()) > 0 && v.pendingPlateDiff[p.ID] == nil {
+			hasUnplacedGroups := false
+			if v.Doc != nil {
+				assignedByGroup := map[string]int{}
+				for _, gID := range p.WellGroups() {
+					if gid := strings.TrimSpace(gID); gid != "" {
+						assignedByGroup[gid]++
+					}
+				}
+				for _, gr := range v.Doc.GroupList() {
+					gid := strings.TrimSpace(gr.ID)
+					if gid == "" {
+						continue
+					}
+					cnt := assignedByGroup[gid]
+					if cnt == 0 {
+						hasUnplacedGroups = true
+						break
+					}
+					if gr.IndependentN > 0 && gr.TechnicalRepeats > 0 && cnt < gr.IndependentN*gr.TechnicalRepeats {
+						hasUnplacedGroups = true
+						break
+					}
+				}
+			}
+			if len(selected) == 0 && (len(p.WellGroups()) == 0 || hasUnplacedGroups) && v.Doc != nil && len(v.Doc.GroupList()) > 0 && v.pendingPlateDiff[p.ID] == nil {
 				promptTxt := "框选孔位后分配分组，或直接复用当前实验分组："
 				btnLbl := "复用实验分组排布"
 				if len(p.PinnedWells) > 0 {
 					promptTxt = fmt.Sprintf("已锁定 %d 个孔位；自动排布仅填充剩余空闲孔位：", len(p.PinnedWells))
-				} else if len(p.WellGroups()) > 0 {
-					promptTxt = fmt.Sprintf("当前已排 %d 孔；可再次复用实验分组并预览差异：", len(p.WellGroups()))
-					btnLbl = "再次复用分组排布"
 				}
 				triggerReuse := func() {
 					hadExisting := len(p.WellGroups()) > 0
