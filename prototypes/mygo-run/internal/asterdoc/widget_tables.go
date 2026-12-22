@@ -709,6 +709,8 @@ func (v *View) renderUnifiedGroupTable(
 				}
 
 				if matrixMode && len(coreIndices) > 0 {
+					ui.ScrollView().Key("ugt-mscroll:"+moduleID).Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.MinWidth(0)).Children(func() {
+						ui.Column().Style(style.MinWidth(style.Fill)).Children(func() {
 					// Desktop Factor Matrix Header
 					ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						ui.Box().Style(style.Width(float32(tok.Spacing8)), style.NoShrink(true))
@@ -837,6 +839,8 @@ func (v *View) renderUnifiedGroupTable(
 							renderDeleteBtn(idx, gid)
 						})
 					}
+					})
+						})
 					})
 				} else if len(coreIndices) > 0 {
 					// Compact or >5 factors: clean multi-row cards (full-width name row 1, wrapping role+n row 2, chips row 3)
@@ -1018,7 +1022,7 @@ func (v *View) renderUnifiedGroupTable(
 				// Legacy condition-only group_table (auto-hides empty 复孔 column until data exists or user toggles + 复孔)
 				nColW := float32(tok.Spacing48) * 0.95
 				repColW := float32(tok.Spacing48) * 1.05
-				dotsColW := float32(tok.Spacing48) * 1.6
+				dotsColW := float32(tok.Spacing48) * 1.15
 				hasAnyDots := false
 				for idx, rm := range rows {
 					_, _, _, _, _, _, _, rTechR := rowMeta(idx, rm)
@@ -1027,6 +1031,7 @@ func (v *View) renderUnifiedGroupTable(
 						break
 					}
 				}
+				renderLegacyRows := func() {
 				if !compact {
 					ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						ui.Box().Style(style.Width(float32(tok.Spacing8)), style.NoShrink(true))
@@ -1189,6 +1194,14 @@ func (v *View) renderUnifiedGroupTable(
 					})
 				}
 				})
+				}
+				if compact {
+					renderLegacyRows()
+				} else {
+					ui.ScrollView().Key("ugt-lscroll:"+moduleID).Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.MinWidth(0)).Children(func() {
+						ui.Column().Style(style.MinWidth(style.Fill)).Children(renderLegacyRows)
+					})
+				}
 			}
 
 			if editable {

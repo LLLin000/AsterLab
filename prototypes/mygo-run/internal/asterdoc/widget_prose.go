@@ -34,9 +34,9 @@ func renderUnifiedModuleShell(
 	c := ui.Current()
 	tok := theme.GetTokens(c.Theme())
 	isTopLevel := v == nil || v.StepID == ""
-	box := ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing12)))
+	box := ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(float32(tok.Spacing12)))
 	if isTopLevel {
-		box.Style(style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)))
+		box.Style(style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), style.Overflow(style.Clip))
 		kit.ApplyElevation(box, tok, kit.ElevationCard)
 	} else {
 		box.Style(style.Padding(float32(tok.Spacing4), 0))

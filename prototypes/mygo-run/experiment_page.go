@@ -486,7 +486,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		modeBlurPark = ui.Box().Key("mode-blur-park:"+pane.ID+":"+tab.ID).Focusable().Style(style.Position(style.Absolute))
 		// 1. Clean Obsidian 1-row Document Header on Desktop/Tablet (Breadcrumbs + responsive ui.Toolbar)
 		if !mobileLayout {
-			ui.Row().Style(style.Width(style.Fill), style.Height(36), style.Padding(0, float32(tok.Spacing16)), style.Background(tok.Surface.Alpha(0.86)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Height(float32(tok.Spacing48)-float32(tok.Spacing4)), style.Padding(0, float32(tok.Spacing16)), style.Background(tok.Surface.Alpha(0.86)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Box().Style(style.Grow(1), style.MinWidth(96), style.Overflow(style.Clip)).Children(func() {
 					components.Breadcrumbs([]string{folderLabel, docTitle}, func(i int) {
 						if i == 0 && a.shell != nil {
@@ -536,6 +536,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							)
 						}
 						modeSegTrack := ui.Row().Key("doc-mode-seg:"+tab.ID).Style(
+							style.Height(float32(tok.Spacing24)+float32(tok.Spacing4)),
 							style.AlignSelf(style.Center),
 							style.NoShrink(true),
 							style.Background(modeTrackBg),
@@ -646,7 +647,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								geo.WithSegmentMode(geo.ModeIconOnly),
 								geo.WithSegmentLabel("视图密度"),
 								geo.WithSegmentMatchKey("doc-zoom-lens:"+tab.ID),
-							).Key("doc-zoom-seg:" + tab.ID).Style(style.AlignSelf(style.Center))
+							).Key("doc-zoom-seg:" + tab.ID).Style(style.Height(float32(tok.Spacing24)+float32(tok.Spacing4)), style.AlignSelf(style.Center))
 						}
 					}
 
