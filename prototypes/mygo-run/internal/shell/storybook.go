@@ -206,7 +206,7 @@ func (s *Shell) BuiltinMobileStorySection() kit.StorySection {
 		Subtitle: "顶部 64dp 安全避让 · 双向抽屉闭环 · 全屏页面与两级设置 · 移动端工具栏",
 		Icon:     lucide.Smartphone(),
 		Render: func(c *ui.Context, tok theme.Tokens) {
-			t := c.Theme()
+			t := peekTheme(c)
 			card := ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3), t.Space(4)), style.Gap(t.Space(4)))
 			kit.ApplyElevation(card, tok, kit.ElevationCard)
 			card.Children(func() {

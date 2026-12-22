@@ -163,7 +163,7 @@ func searchRowIndexForCursor(rows []searchResultRow, cursor int) int {
 
 func (s *Shell) renderGlobalSearchModal() {
 	c := ui.Current()
-	tok := theme.GetTokens(c.Theme())
+	tok := peekTokens(c)
 	openSig := s.signalPool().Bool("global-search-open", &s.GlobalSearchOpen)
 	qSig := s.signalPool().String("global-search-query", &s.GlobalSearchQuery)
 
@@ -171,7 +171,7 @@ func (s *Shell) renderGlobalSearchModal() {
 		s.refreshGlobalSearch()
 	}
 
-	if s.IsMobileLayout() {
+	if s.PeekMobileLayout() {
 		if s.GlobalSearchOpen {
 			hits := s.GlobalSearchHits
 			s.renderMobileGlobalSearchPage(tok, hits, openSig, qSig)
@@ -179,7 +179,21 @@ func (s *Shell) renderGlobalSearchModal() {
 		return
 	}
 
-	chosenKeySig := ui.NewSignal("")
+	initKey := ""
+	if initHits := s.GlobalSearchHits; len(initHits) > 0 {
+		initRows := buildSearchResultRows(initHits)
+		cur := s.GlobalSearchCursor
+		if cur < 0 {
+			cur = 0
+		}
+		if cur >= len(initHits) {
+			cur = len(initHits) - 1
+		}
+		if rIdx := searchRowIndexForCursor(initRows, cur); rIdx >= 0 {
+			initKey = initRows[rIdx].key
+		}
+	}
+	chosenKeySig := ui.NewSignal(initKey)
 	shownRowsMemo := ui.NewMemoFunc(func() []searchResultRow {
 		q := qSig.Get()
 		s.GlobalSearchQuery = q
@@ -468,7 +482,6 @@ func (s *Shell) renderGlobalSearchModal() {
 					if inp != nil {
 						inp.Controls(searchList.Element)
 					}
-					syncCursor(shownRowsMemo.Get(), false)
 				})
 			})
 		})
@@ -478,7 +491,7 @@ func (s *Shell) renderGlobalSearchModal() {
 func (s *Shell) renderMobileGlobalSearchPage(tok theme.Tokens, _ []vault.SearchHit, openSig *ui.Signal[bool], qSig *ui.Signal[string]) {
 	c := ui.Current()
 	ui.Overlay(func() {
-		t := c.Theme()
+		t := peekTheme(c)
 		insets := c.SafeArea().Peek()
 		topSafe, rightSafe, bottomSafe, leftSafe := insets.Top, insets.Right, insets.Bottom, insets.Left
 		s.renderMobileSwipeBackContainer("mb-gsearch-root", tok, func() {

@@ -499,7 +499,19 @@ func (s *Shell) ensureNous() *nousadapter.LiveController {
 			},
 		)
 		s.nousCtrl.SetOnTurnSent(s.clearNousPendingSelection)
-		hydrateNousSecrets(s.nousStore)
+		if c := currentUIContext(); c != nil {
+			store := s.nousStore
+			c.Post(func() {
+				hydrateNousSecrets(store)
+			})
+		} else if s.hostCtx != nil {
+			store := s.nousStore
+			s.hostCtx.Post(func() {
+				hydrateNousSecrets(store)
+			})
+		} else {
+			hydrateNousSecrets(s.nousStore)
+		}
 	}
 	return s.nousCtrl
 }

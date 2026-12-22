@@ -821,7 +821,7 @@ func (s *Shell) SetLeftExpanded(expanded bool) {
 // syncNarrowAutoCollapse gracefully collapses the left sidebar when a desktop window
 // shrinks below 1020px while viewing a document tab, and restores it above 1040px.
 func (s *Shell) syncNarrowAutoCollapse() {
-	if s.IsMobileLayout() {
+	if s.PeekMobileLayout() {
 		return
 	}
 	winW := s.currentDesktopWindowWidth()
@@ -880,7 +880,7 @@ func (s *Shell) topChromeBar() {
 	c := ui.Current()
 	s.EnsureTabs()
 	s.syncTourRightDrawer()
-	tok := theme.GetTokens(c.Theme())
+	tok := peekTokens(c)
 	if s.leafCount() == 1 {
 		if leaf := s.firstLeaf(s.RootPane); leaf != nil {
 			s.renderPaneTabBar(tok, leaf)
@@ -938,7 +938,7 @@ func (s *Shell) navigationHeader() {
 
 func (s *Shell) navigationFooter() {
 	c := ui.Current()
-	tok := theme.GetTokens(c.Theme())
+	tok := peekTokens(c)
 	label := fmt.Sprintf("AsterLab · %d 份实验", len(s.VaultFiles))
 	if len(s.VaultFiles) == 0 && len(s.Experiments) > 0 {
 		label = fmt.Sprintf("AsterLab · %d 份实验", len(s.Experiments))
@@ -1149,6 +1149,38 @@ func currentUIContext() (c *ui.Context) {
 	return ui.Current()
 }
 
+func peekTheme(c *ui.Context) *ui.Theme {
+	if c == nil {
+		return nil
+	}
+	return ui.Untrack(c.Theme)
+}
+
+func peekTokens(c *ui.Context) theme.Tokens {
+	return theme.GetTokens(peekTheme(c))
+}
+
+type edgeFadeState struct{ left, right bool }
+
+type pageLookKey struct {
+	mobile  bool
+	dark    bool
+	preset  string
+	glass   bool
+	density string
+}
+
+func (s *Shell) currentPageLookKey(c *ui.Context) pageLookKey {
+	tk := theme.GetTokens(c.Theme())
+	return pageLookKey{
+		mobile:  s.IsMobileLayout(),
+		dark:    tk.Dark,
+		preset:  tk.Preset,
+		glass:   tk.LiquidGlass,
+		density: tk.Density,
+	}
+}
+
 // SyncThemeLook ensures Shell's ThemePreset ("paper" | "warm" | "amber" | "zinc"),
 // LiquidGlass, TextScale, and ReduceMotion are synced to package theme and installed on c.
 func (s *Shell) SyncThemeLook() theme.Tokens {
@@ -1176,18 +1208,18 @@ func (s *Shell) SyncThemeLook() theme.Tokens {
 			if z > 1.50 {
 				z = 1.50
 			}
-			if c.Zoom() != z {
+			if ui.Untrack(c.Zoom) != z {
 				c.SetZoom(z)
 			}
 			// Native GPU vector zoom handles user scale cleanly without double-scaling tokens.
 			theme.SetAccessibilityPrefs(1.0, s.ReduceMotion)
 		} else {
-			if c.Zoom() != 1.0 {
+			if ui.Untrack(c.Zoom) != 1.0 {
 				c.SetZoom(1.0)
 			}
 			theme.SetAccessibilityPrefs(0, s.ReduceMotion)
 		}
-		cur := c.Theme()
+		cur := peekTheme(c)
 		dark := cur != nil && cur.Dark
 		switch s.ThemeSource {
 		case "dark":
@@ -1195,7 +1227,7 @@ func (s *Shell) SyncThemeLook() theme.Tokens {
 		case "light":
 			dark = false
 		}
-		prefs := c.Preferences()
+		prefs := ui.Untrack(c.Preferences)
 		key := fmt.Sprintf("%s|%s|%v|%s|%.3f|%v|%v|%.3f|%v",
 			s.ThemeSource, s.ThemePreset, s.LiquidGlass, s.Density, s.TextScale, s.ReduceMotion,
 			dark, prefs.TextScale, prefs.HighContrast)
@@ -1209,10 +1241,12 @@ func (s *Shell) SyncThemeLook() theme.Tokens {
 		}
 		if cur != s.cachedTheme {
 			c.SetTheme(s.cachedTheme)
-			cur = c.Theme()
+			cur = peekTheme(c)
 		}
 		tok := theme.GetTokens(cur)
-		c.Root().Style(style.Background(tok.Canvas))
+		c.Root().Style(style.Background(func() style.Color {
+			return theme.GetTokens(c.Theme()).Canvas
+		}))
 		return tok
 	}
 	if c == nil {
@@ -1244,54 +1278,60 @@ func (s *Shell) page() {
 func (s *Shell) renderPage() {
 	c := ui.Current()
 	s.EnsureTabs()
-	tok := s.SyncThemeLook()
+	s.SyncThemeLook()
 	s.ensureCommandRegistry()
 	s.registerShellOverlays()
 	s.handleGlobalShortcuts()
 
-	t := c.Theme()
-	if s.IsMobileLayout() {
-		s.renderMobileWorkbench(tok)
-		return
-	}
-
-	rootCol := ui.Column().Style(
-		style.Width(style.Fill),
-		style.Height(style.Fill),
-		style.Background(func() style.Color {
-			if c.Vibrancy().Get() {
-				return style.Transparent
-			}
-			return tok.SidebarBackground
-		}),
-	)
-	rootCol.Children(func() {
-		s.renderCrashOrWatchdogBanner(tok)
-		s.timerStrip()
-		if s.Error != "" {
-			ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(1), t.Space(2)), style.Gap(t.Space(.5)), style.Background(tok.Surface)).Children(func() {
-				ui.Text("未保存 · "+s.Error).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Danger))
-				ui.Text("检查目标目录权限后，返回当前操作并重试保存。").Style(style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)))
-			})
+	inSplit := s.inSplitViewRoot
+	ui.DynamicOn(func() pageLookKey {
+		return s.currentPageLookKey(c)
+	}, func(pk pageLookKey) {
+		t := peekTheme(c)
+		tok := theme.GetTokens(t)
+		if pk.mobile {
+			s.renderMobileWorkbench(tok)
+			return
 		}
-		ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
-			s.renderPaneNode(tok, s.RootPane)
-		})
-		s.renderDesktopStatusBar(tok)
-	})
 
-	s.renderCommandPalette()
-	s.renderGlobalSearchModal()
-	s.renderVaultDialogs()
-	s.renderFeedbackDialog()
-	s.renderWelcomeDialog()
-	if !s.inSplitViewRoot {
-		s.renderSpotlightTour(tok)
-	}
-	if s.RenderOverlays != nil {
-		s.RenderOverlays()
-	}
-	components.Toasts()
+		rootCol := ui.Column().Style(
+			style.Width(style.Fill),
+			style.Height(style.Fill),
+			style.Background(func() style.Color {
+				if c.Vibrancy().Get() {
+					return style.Transparent
+				}
+				return tok.SidebarBackground
+			}),
+		)
+		rootCol.Children(func() {
+			s.renderCrashOrWatchdogBanner(tok)
+			s.timerStrip()
+			if s.Error != "" {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(1), t.Space(2)), style.Gap(t.Space(.5)), style.Background(tok.Surface)).Children(func() {
+					ui.Text("未保存 · "+s.Error).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Danger))
+					ui.Text("检查目标目录权限后，返回当前操作并重试保存。").Style(style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)))
+				})
+			}
+			ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+				s.renderPaneNode(tok, s.RootPane)
+			})
+			s.renderDesktopStatusBar(tok)
+		})
+
+		s.renderCommandPalette()
+		s.renderGlobalSearchModal()
+		s.renderVaultDialogs()
+		s.renderFeedbackDialog()
+		s.renderWelcomeDialog()
+		if !inSplit {
+			s.renderSpotlightTour(tok)
+		}
+		if s.RenderOverlays != nil {
+			s.RenderOverlays()
+		}
+		components.Toasts()
+	})
 }
 
 func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
@@ -1752,7 +1792,15 @@ func (s *Shell) renderInlineTabStrip(tok theme.Tokens, pane *PaneNode) {
 		ScrollSnap(style.SnapProximity)
 	tabScrollSt := s.scrollStateFor("tab-scroll-" + pane.ID)
 	tabScroll.TrackScroll(tabScrollSt)
-	theme.ApplyEdgeFadeX(tabScroll, tok, tabScrollSt.X() > 2, tabScrollSt.MaxX() == 0 || tabScrollSt.X() < tabScrollSt.MaxX()-2)
+	tabFade := ui.NewMemoFunc(func() edgeFadeState {
+		x := tabScrollSt.X()
+		maxX := tabScrollSt.MaxX()
+		return edgeFadeState{left: x > 2, right: maxX > 2 && x < maxX-2}
+	}, nil)
+	ui.Effect(func() {
+		f := tabFade.Get()
+		theme.ApplyEdgeFadeX(tabScroll, tok, f.left, f.right)
+	})
 	tabScroll.Children(func() {
 		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 			for idx, tab := range pane.Tabs {
@@ -2191,130 +2239,136 @@ func (s *Shell) RenderSplitView() {
 }
 
 func (s *Shell) renderSplitView() {
+	c := ui.Current()
 	s.EnsureTabs()
-	tok := s.SyncThemeLook()
-	if s.IsMobileLayout() {
-		s.renderMobileWorkbench(tok)
-		return
-	}
-	s.syncNarrowAutoCollapse()
-	s.inSplitViewRoot = true
-	defer func() { s.inSplitViewRoot = false }()
-	s.syncTourRightDrawer()
-	leftSig := s.ensureLeftSidebarWidthSignal()
-	rightSig, rightResetW := s.ensureRightDrawerWidthSignal()
-	rightOpen := s.RightOpen
+	s.SyncThemeLook()
+	ui.DynamicOn(func() pageLookKey {
+		return s.currentPageLookKey(c)
+	}, func(pk pageLookKey) {
+		tok := peekTokens(c)
+		if pk.mobile {
+			s.renderMobileWorkbench(tok)
+			return
+		}
+		s.syncNarrowAutoCollapse()
+		s.inSplitViewRoot = true
+		defer func() { s.inSplitViewRoot = false }()
+		s.syncTourRightDrawer()
+		leftSig := s.ensureLeftSidebarWidthSignal()
+		rightSig, rightResetW := s.ensureRightDrawerWidthSignal()
+		rightOpen := s.RightOpen
 
-	root := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.SidebarBackground))
-	root.Children(func() {
-		// Row 1: Unified Full-Width Top Titlebar (sole owner of tb.Left / tb.Right / tb.Height)
-		s.renderDesktopTitleBar(tok)
+		root := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.SidebarBackground))
+		root.Children(func() {
+			// Row 1: Unified Full-Width Top Titlebar (sole owner of tb.Left / tb.Right / tb.Height)
+			s.renderDesktopTitleBar(tok)
 
-		// Row 2: Main Workbench Body
-		ui.Row().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Background(tok.SidebarBackground)).Children(func() {
-			// Fixed 40px slim ribbon outside ui.Split so it never steals width from the file tree
-			s.renderRibbon(tok)
-			ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(tok.HairlineDivider))
+			// Row 2: Main Workbench Body
+			ui.Row().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Background(tok.SidebarBackground)).Children(func() {
+				// Fixed 40px slim ribbon outside ui.Split so it never steals width from the file tree
+				s.renderRibbon(tok)
+				ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(tok.HairlineDivider))
 
-			leftPane := func() {
-				if s.leftCollapsed {
-					return
-				}
-				leftCol := ui.Column().Style(
-					style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0),
-					style.Background(tok.SidebarBackground),
-					style.BorderWidth(0, 1, 0, 0), style.BorderColor(tok.HairlineDivider),
-				)
-				leftCol.Children(func() {
-					ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
-						s.renderFileTreePane(tok)
-					})
-					ui.Box().Style(style.Padding(float32(tok.Spacing8))).Children(func() {
-						s.navigationFooter()
-					})
-				})
-			}
-
-			centerAndRightPane := func() {
-				centerPane := func() {
-					ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0)).Children(func() {
-						ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
-							s.page()
+				leftPane := func() {
+					if s.leftCollapsed {
+						return
+					}
+					leftCol := ui.Column().Style(
+						style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0),
+						style.Background(tok.SidebarBackground),
+						style.BorderWidth(0, 1, 0, 0), style.BorderColor(tok.HairlineDivider),
+					)
+					leftCol.Children(func() {
+						ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
+							s.renderFileTreePane(tok)
+						})
+						ui.Box().Style(style.Padding(float32(tok.Spacing8))).Children(func() {
+							s.navigationFooter()
 						})
 					})
 				}
-				rightPane := func() {
-					if !rightOpen {
-						return
+
+				centerAndRightPane := func() {
+					centerPane := func() {
+						ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0)).Children(func() {
+							ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
+								s.page()
+							})
+						})
 					}
-					s.renderDesktopRightDrawer(tok, 0)
+					rightPane := func() {
+						if !rightOpen {
+							return
+						}
+						s.renderDesktopRightDrawer(tok, 0)
+					}
+					ui.Split(rightSig, centerPane, rightPane).
+						Second().
+						Collapsed(!rightOpen).
+						Reset(rightResetW).
+						LimitsFunc(func(room float32) ui.SplitLimits {
+							const minCenter = float32(440)
+							const minRight = float32(240)
+							maxRight := float32(460)
+							if room > 0 && room-minCenter < maxRight {
+								maxRight = room - minCenter
+							}
+							if maxRight < minRight {
+								maxRight = minRight
+							}
+							firstMin := minCenter
+							if room > 0 && room-minRight < firstMin {
+								firstMin = max(float32(40), room-minRight)
+							}
+							return ui.SplitLimits{
+								FirstMin:  firstMin,
+								SecondMin: minRight,
+								SecondMax: maxRight,
+							}
+						}).
+						Key("shell-right-split").
+						Label("右侧抽屉分隔线").
+						Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0))
 				}
-				ui.Split(rightSig, centerPane, rightPane).
-					Second().
-					Collapsed(!rightOpen).
-					Reset(rightResetW).
+
+				ui.Split(leftSig, leftPane, centerAndRightPane).
+					Collapsed(s.leftCollapsed).
+					Reset(244).
 					LimitsFunc(func(room float32) ui.SplitLimits {
 						const minCenter = float32(440)
-						const minRight = float32(240)
-						maxRight := float32(460)
-						if room > 0 && room-minCenter < maxRight {
-							maxRight = room - minCenter
+						const minLeft = float32(200)
+						reserveRight := float32(0)
+						if rightOpen {
+							reserveRight = 240
 						}
-						if maxRight < minRight {
-							maxRight = minRight
+						minSecond := minCenter + reserveRight
+						maxLeft := float32(360)
+						if room > 0 && room-minSecond < maxLeft {
+							maxLeft = room - minSecond
 						}
-						firstMin := minCenter
-						if room > 0 && room-minRight < firstMin {
-							firstMin = max(float32(40), room-minRight)
+						if maxLeft < minLeft {
+							maxLeft = minLeft
+						}
+						secMin := minSecond
+						if room > 0 && room-minLeft < secMin {
+							secMin = max(float32(40), room-minLeft)
 						}
 						return ui.SplitLimits{
-							FirstMin:  firstMin,
-							SecondMin: minRight,
-							SecondMax: maxRight,
+							FirstMin:  minLeft,
+							FirstMax:  maxLeft,
+							SecondMin: secMin,
 						}
 					}).
-					Key("shell-right-split").
-					Label("右侧抽屉分隔线").
-					Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0))
-			}
+					Key("shell-left-split").
+					Label("左侧栏分隔线").
+					Style(style.Grow(1), style.Height(style.Fill), style.MinWidth(0))
 
-			ui.Split(leftSig, leftPane, centerAndRightPane).
-				Collapsed(s.leftCollapsed).
-				Reset(244).
-				LimitsFunc(func(room float32) ui.SplitLimits {
-					const minCenter = float32(440)
-					const minLeft = float32(200)
-					reserveRight := float32(0)
-					if rightOpen {
-						reserveRight = 240
-					}
-					minSecond := minCenter + reserveRight
-					maxLeft := float32(360)
-					if room > 0 && room-minSecond < maxLeft {
-						maxLeft = room - minSecond
-					}
-					if maxLeft < minLeft {
-						maxLeft = minLeft
-					}
-					secMin := minSecond
-					if room > 0 && room-minLeft < secMin {
-						secMin = max(float32(40), room-minLeft)
-					}
-					return ui.SplitLimits{
-						FirstMin:  minLeft,
-						FirstMax:  maxLeft,
-						SecondMin: secMin,
-					}
-				}).
-				Key("shell-left-split").
-				Label("左侧栏分隔线").
-				Style(style.Grow(1), style.Height(style.Fill), style.MinWidth(0))
+				s.renderDesktopRightRail(tok)
+			})
 
-			s.renderDesktopRightRail(tok)
+			s.renderFloatingAsterNous()
+			s.renderSpotlightTour(tok)
 		})
-
-		s.renderFloatingAsterNous()
-		s.renderSpotlightTour(tok)
 	})
 }
 
@@ -2345,7 +2399,7 @@ func (s *Shell) timerStrip() {
 		shown = timers[:timerStripCompactN]
 		hidden = len(timers) - timerStripCompactN
 	}
-	t := c.Theme()
+	t := peekTheme(c)
 	tok := theme.GetTokens(t)
 	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Padding(t.Space(1), t.Space(2)), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
 		ui.Text("计时中").Style(style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)))
@@ -2588,7 +2642,7 @@ func (s *Shell) shellMenuButton(button ui.Element, build func(m *shellMenu)) {
 		return
 	}
 	openSig := ui.NewSignal(false)
-	isMobile := s.IsMobileLayout()
+	isMobile := s.PeekMobileLayout()
 	button.Role(ui.RoleMenuButton)
 	button.OnClick(func() {
 		next := !openSig.Peek()
@@ -2598,7 +2652,7 @@ func (s *Shell) shellMenuButton(button ui.Element, build func(m *shellMenu)) {
 		}
 	})
 
-	tok := theme.GetTokens(c.Theme())
+	tok := peekTokens(c)
 	if isMobile {
 		rowH := float32(tok.Spacing48)
 		winH := c.Size().Peek().Height

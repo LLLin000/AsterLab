@@ -145,7 +145,7 @@ func settingsSwitch(pool *kit.SignalPool, key string, ptr *bool, label string, o
 
 func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, categories []settingsCategory, opts settingsOptions) {
 	c := ui.Current()
-	t := c.Theme()
+	t := peekTheme(c)
 	pool := s.signalPool()
 	if state.Category == "" {
 		for _, cat := range categories {
@@ -513,76 +513,109 @@ func (s *Shell) HotkeyDisplay(id string) string {
 
 func (s *Shell) renderObsidianSettingsDialog() {
 	c := ui.Current()
-	if s.IsMobileLayout() {
-		extra := s.mobileExtra()
-		if !s.VaultSettingsOpen {
-			extra.mobileSettingsLastOpen = false
-			extra.mobileSettingsDetail = false
+	type settingsDlgKey struct {
+		open    bool
+		mobile  bool
+		narrow  bool
+		dark    bool
+		preset  string
+		glass   bool
+		density string
+	}
+	calcSize := func(t *ui.Theme, sz ui.Size) (width, height float32, narrow bool) {
+		w, h := sz.Width, sz.Height
+		if w <= 0 {
+			w = 1080
+		}
+		if h <= 0 {
+			h = 720
+		}
+		var inset float32 = 20
+		if s.window != nil {
+			inset = kit.SidebarHeaderHeight()
+		}
+		width = min(t.Space(215), w*0.9, max(0, w-2*inset))
+		height = min(t.Space(170), h*0.86)
+		narrow = width < t.Space(170)
+		return width, height, narrow
+	}
+	ui.DynamicOn(func() settingsDlgKey {
+		t := c.Theme()
+		tk := theme.GetTokens(t)
+		mobile := s.IsMobileLayout()
+		_, _, narrow := calcSize(t, c.Size().Get())
+		return settingsDlgKey{
+			open:    s.VaultSettingsOpen,
+			mobile:  mobile,
+			narrow:  narrow || mobile,
+			dark:    tk.Dark,
+			preset:  tk.Preset,
+			glass:   tk.LiquidGlass,
+			density: tk.Density,
+		}
+	}, func(dk settingsDlgKey) {
+		t := peekTheme(c)
+		tok := theme.GetTokens(t)
+		if dk.mobile {
+			extra := s.mobileExtra()
+			if !dk.open {
+				extra.mobileSettingsLastOpen = false
+				extra.mobileSettingsDetail = false
+				return
+			}
+			s.ensureSettingsDefaults()
+			if !extra.mobileSettingsLastOpen {
+				extra.mobileSettingsLastOpen = true
+				extra.mobileSettingsDetail = strings.TrimSpace(s.SettingsView.Category) != ""
+			}
+			s.renderMobileSettingsPage(tok, extra)
+			return
+		}
+		if !dk.open {
 			return
 		}
 		s.ensureSettingsDefaults()
-		if !extra.mobileSettingsLastOpen {
-			extra.mobileSettingsLastOpen = true
-			extra.mobileSettingsDetail = strings.TrimSpace(s.SettingsView.Category) != ""
+		openSig := s.signalPool().Bool("vault-settings-open", &s.VaultSettingsOpen)
+		panelW := func() float32 {
+			w, _, _ := calcSize(c.Theme(), c.Size().Get())
+			return w
 		}
-		tok := theme.GetTokens(c.Theme())
-		s.renderMobileSettingsPage(tok, extra)
-		return
-	}
-	if !s.VaultSettingsOpen {
-		return
-	}
-	s.ensureSettingsDefaults()
-	t := c.Theme()
-	sz := c.Size().Get()
-	w, h := sz.Width, sz.Height
-	if w <= 0 {
-		w = 1080
-	}
-	if h <= 0 {
-		h = 720
-	}
-	var inset float32 = 20
-	if s.window != nil {
-		inset = kit.SidebarHeaderHeight()
-	}
-	width := min(t.Space(215), w*0.9, max(0, w-2*inset))
-	height := min(t.Space(170), h*0.86)
-	narrow := width < t.Space(170) || s.IsMobileLayout()
-
-	openSig := s.signalPool().Bool("vault-settings-open", &s.VaultSettingsOpen)
-	tok := theme.GetTokens(t)
-	ui.Box().Key("obsidian-settings-dlg").Children(func() {
-		components.Dialog(openSig, func(panel ui.Element) {
-			panel.Label("设置").Style(
-				style.Width(width),
-				style.MaxWidth(width),
-				style.Height(height),
-				style.MaxHeight(height),
-				style.Padding(0),
-				style.Gap(0),
-				style.Overflow(style.Clip),
-				theme.LiquidDialogTransition(),
-			)
-			panel.OnShortcut(0, ui.KeyEscape, func() {
-				s.VaultSettingsOpen = false
-				openSig.Set(false)
-				s.Invalidate()
-			})
-			kit.ApplyElevation(panel, tok, kit.ElevationModal)
-			panel.Children(func() {
-				s.renderSettingsPanel(tok, &s.SettingsView, s.obsidianSettingsCategories(), settingsOptions{
-					Narrow:            narrow,
-					Title:             "设置",
-					SearchPlaceholder: "搜索设置…",
-					CategoryLabel:     "设置",
-					ResultsTitle:      "搜索结果",
-					EmptyText:         "无匹配项",
-					Close: func() {
-						s.VaultSettingsOpen = false
-						openSig.Set(false)
-						s.Invalidate()
-					},
+		panelH := func() float32 {
+			_, h, _ := calcSize(c.Theme(), c.Size().Get())
+			return h
+		}
+		ui.Box().Key("obsidian-settings-dlg").Children(func() {
+			components.Dialog(openSig, func(panel ui.Element) {
+				panel.Label("设置").Style(
+					style.Width(panelW),
+					style.MaxWidth(panelW),
+					style.Height(panelH),
+					style.MaxHeight(panelH),
+					style.Padding(0),
+					style.Gap(0),
+					style.Overflow(style.Clip),
+					theme.LiquidDialogTransition(),
+				)
+				panel.OnShortcut(0, ui.KeyEscape, func() {
+					s.VaultSettingsOpen = false
+					openSig.Set(false)
+					s.Invalidate()
+				})
+				kit.ApplyElevation(panel, tok, kit.ElevationModal)
+				panel.Children(func() {
+					s.renderSettingsPanel(tok, &s.SettingsView, s.obsidianSettingsCategories(), settingsOptions{
+						Narrow:            dk.narrow,
+						Title:             "设置",
+						SearchPlaceholder: "搜索设置…",
+						CategoryLabel:     "设置",
+						ResultsTitle:      "搜索结果",
+						EmptyText:         "无匹配项",
+						Close: func() {
+							s.VaultSettingsOpen = false
+							openSig.Set(false)
+							s.Invalidate()
+						},
+					})
 				})
 			})
 		})
@@ -592,7 +625,7 @@ func (s *Shell) renderObsidianSettingsDialog() {
 func (s *Shell) renderMobileSettingsPage(tok theme.Tokens, extra *mobileExtraState) {
 	c := ui.Current()
 	ui.Overlay(func() {
-		t := c.Theme()
+		t := peekTheme(c)
 		sa := c.SafeArea().Peek()
 		topSafe, rightSafe, bottomSafe, leftSafe := sa.Top, sa.Right, sa.Bottom, sa.Left
 		if s.SettingsView.Category == "hotkeys" {
@@ -956,7 +989,7 @@ func (s *Shell) renderMobileSettingsResultsList(
 	topSafe, rightSafe, bottomSafe, leftSafe float32,
 ) {
 	c := ui.Current()
-	t := c.Theme()
+	t := peekTheme(c)
 	_ = topSafe
 	results := searchSettings(cats, s.SettingsView.Query)
 	scrollKey := "mb-set-scroll-search"
@@ -1123,8 +1156,8 @@ func (s *Shell) renderMobileSettingsResultsList(
 
 func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 	c := ui.Current()
-	tok := theme.GetTokens(c.Theme())
-	isMobile := s.IsMobileLayout()
+	tok := peekTokens(c)
+	isMobile := s.PeekMobileLayout()
 	isMobileOS := runtime.GOOS == "ios" || runtime.GOOS == "android"
 
 	applyThemeChoice := func(choice string) {
@@ -1169,8 +1202,8 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 						Build: func() {
 							pool := s.signalPool()
 							vpSig := pool.String("vault-path-input", &s.VaultPathInput)
-							if s.IsMobileLayout() {
-								t := ui.Current().Theme()
+							if s.PeekMobileLayout() {
+								t := peekTheme(ui.Current())
 								ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
 									components.TextBox(vpSig, components.TextBoxOptions{Placeholder: "选择本地实验库目录"}).Style(style.Width(style.Fill))
 									ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(t.Space(2)), style.Align(style.Center)).Children(func() {
@@ -1284,7 +1317,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 							for i, ch := range choices {
 								opts[i] = components.SelectOption[string]{Value: ch, Label: labelFor(ch)}
 							}
-							w := c.Theme().Space(32)
+							w := peekTheme(c).Space(32)
 							settingsSelect(s, "default-project-dir", s.DefaultProjectDir, opts, w, func(v string) {
 								s.DefaultProjectDir = v
 								s.notifySettingsChanged()
@@ -1496,7 +1529,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 						{Value: "calc", Label: "速算与计时"},
 						{Value: "tree", Label: "实验库"},
 					}
-					settingsSelect(s, "mobile-pull-action", s.MobilePullAction, opts, c.Theme().Space(32), func(v string) {
+					settingsSelect(s, "mobile-pull-action", s.MobilePullAction, opts, peekTheme(c).Space(32), func(v string) {
 						s.MobilePullAction = v
 						mygo.Haptics.Selection()
 						s.notifySettingsChanged()
@@ -1547,7 +1580,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 							})
 						})
 						ui.Column().Style(style.Width(style.Fill)).Children(func() {
-							isMobile := s.IsMobileLayout()
+							isMobile := s.PeekMobileLayout()
 							for idx, spec := range specs {
 								idx := idx
 								spec := spec
@@ -1618,7 +1651,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 								{Value: "light", Label: "浅色"},
 								{Value: "dark", Label: "深色"},
 							}
-							settingsSelect(s, "theme-mode", s.ThemeSource, opts, c.Theme().Space(32), func(v string) {
+							settingsSelect(s, "theme-mode", s.ThemeSource, opts, peekTheme(c).Space(32), func(v string) {
 								applyThemeChoice(v)
 							})
 						},
@@ -1780,7 +1813,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 								{Value: "1.35", Label: "135%"},
 								{Value: "1.50", Label: "150%"},
 							}
-							settingsSelect(s, "text-scale", scaleStr, opts, c.Theme().Space(32), func(v string) {
+							settingsSelect(s, "text-scale", scaleStr, opts, peekTheme(c).Space(32), func(v string) {
 								switch v {
 								case "0.90":
 									s.TextScale = 0.90
@@ -2005,7 +2038,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 							for i, opt := range raw {
 								opts[i] = components.SelectOption[int]{Value: opt, Label: fmt.Sprintf("%d 孔板", opt)}
 							}
-							settingsSelect(s, "default-plate-format", s.DefaultPlateFormat, opts, c.Theme().Space(28), func(v int) {
+							settingsSelect(s, "default-plate-format", s.DefaultPlateFormat, opts, peekTheme(c).Space(28), func(v int) {
 								s.DefaultPlateFormat = v
 								s.notifySettingsChanged()
 								s.Invalidate()
@@ -2023,7 +2056,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 							for i, opt := range raw {
 								opts[i] = components.SelectOption[int]{Value: opt, Label: fmt.Sprintf("+%d%%", opt)}
 							}
-							settingsSelect(s, "default-excess", s.DefaultExcessPct, opts, c.Theme().Space(28), func(v int) {
+							settingsSelect(s, "default-excess", s.DefaultExcessPct, opts, peekTheme(c).Space(28), func(v int) {
 								s.DefaultExcessPct = v
 								s.notifySettingsChanged()
 								s.Invalidate()
@@ -2091,7 +2124,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 						s.notifySettingsChanged()
 						s.Invalidate()
 					}
-					if s.IsMobileLayout() {
+					if s.PeekMobileLayout() {
 						ui.Box().Style(style.Width(style.Fill)).Children(func() {
 							rec := components.ShortcutRecorder(ksSig).Label(spec.Action).Placeholder(spec.Default)
 							rec.Style(style.Width(style.Fill))
@@ -2100,7 +2133,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 						return
 					}
 					ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-						ui.Box().Style(style.Width(c.Theme().Space(36))).Children(func() {
+						ui.Box().Style(style.Width(peekTheme(c).Space(36))).Children(func() {
 							rec := components.ShortcutRecorder(ksSig).Label(spec.Action).Placeholder(spec.Default)
 							rec.Style(style.Width(style.Fill))
 							rec.OnChange(onRecordChange)
@@ -2345,7 +2378,7 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 	}
 
 	policyMode := NormalizeImagePolicy(s.SyncSettings.ImagePolicy)
-	isMobile := s.IsMobileLayout()
+	isMobile := s.PeekMobileLayout()
 	provider := NormalizeSyncProvider(s.SyncSettings.Provider)
 	provSig := s.strChoiceSignal("sync-provider-pill", provider, nil)
 	polSig := s.strChoiceSignal("sync-policy-pill", policyMode, nil)
@@ -2673,7 +2706,7 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 					{Value: 15, Label: intervalLabels[15]},
 					{Value: 30, Label: intervalLabels[30]},
 				}
-				settingsSelect(s, "sync-interval", s.SyncSettings.AutoIntervalMin, opts, c.Theme().Space(32), func(v int) {
+				settingsSelect(s, "sync-interval", s.SyncSettings.AutoIntervalMin, opts, peekTheme(c).Space(32), func(v int) {
 					s.SyncSettings.AutoIntervalMin = v
 					s.saveSyncSettings()
 					s.Invalidate()

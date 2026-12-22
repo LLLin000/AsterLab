@@ -386,8 +386,8 @@ func (s *Shell) homeDateLoad(ymd, todayYMD string) (overdue, active, planned, do
 
 func (s *Shell) homeView() {
 	c := ui.Current()
-	tok := theme.GetTokens(c.Theme())
-	isMobile := s.IsMobileLayout()
+	tok := peekTokens(c)
+	isMobile := s.PeekMobileLayout()
 	today := s.resolvedToday()
 	todayYMD := today.Format("2006-01-02")
 	selDate, selYMD := s.ensureHomeDate()

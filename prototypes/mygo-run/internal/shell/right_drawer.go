@@ -295,7 +295,7 @@ func (s *Shell) rightDrawerHeader() {
 func (s *Shell) rightDrawer() {
 	s.withHost(func() {
 		c := ui.Current()
-		tok := theme.GetTokens(c.Theme())
+		tok := peekTokens(c)
 		s.ensureRightDrawerDefaults()
 		ctx := s.activeDrawerContext()
 		shortLabels, _ := s.drawerTabsForContext(ctx)
@@ -303,12 +303,18 @@ func (s *Shell) rightDrawer() {
 			s.RightTab = 0
 		}
 
-		drawerCol := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill))
-		if !c.Vibrancy().Get() {
-			drawerCol.Style(style.Background(tok.SidebarBackground))
-		}
+		drawerCol := ui.Column().Style(
+			style.Width(style.Fill),
+			style.Height(style.Fill),
+			style.Background(func() style.Color {
+				if c.Vibrancy().Get() {
+					return style.Transparent
+				}
+				return tok.SidebarBackground
+			}),
+		)
 		drawerCol.Children(func() {
-			if s.IsMobileLayout() && s.RightTab != 3 && s.RightTab != RightTabInspector {
+			if s.PeekMobileLayout() && s.RightTab != 3 && s.RightTab != RightTabInspector {
 				ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12))).Children(func() {
 					tabSig := s.intSignal(fmt.Sprintf("rd-tab-ctx-%d", ctx), s.RightTab, nil)
 					opts := make([]craft.SharedPillOption[int], len(shortLabels))

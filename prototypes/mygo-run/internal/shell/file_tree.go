@@ -31,10 +31,10 @@ func (s *Shell) navigation() {
 	s.withHost(func() {
 		c := ui.Current()
 		s.EnsureTabs()
-		tok := theme.GetTokens(c.Theme())
+		tok := peekTokens(c)
 		var inset float32
 		if !s.inSplitViewRoot && c != nil {
-			if tb := c.TitleBar().Get(); tb.Left > 0 {
+			if tb := c.TitleBar().Peek(); tb.Left > 0 {
 				inset = max(tb.Bottom, tb.Height)
 			}
 		}
@@ -862,7 +862,7 @@ func (s *Shell) startNewFolderPrompt(parentRel string) {
 
 func (s *Shell) renderVaultDialogs() {
 	c := ui.Current()
-	tok := theme.GetTokens(c.Theme())
+	tok := peekTokens(c)
 	pool := s.signalPool()
 	newFolderOpenSig := pool.Bool("vault-new-folder-open", &s.newFolderDialogOpen)
 	newFolderNameSig := pool.String("vault-new-folder-name", &s.newFolderName)
@@ -884,9 +884,9 @@ func (s *Shell) renderVaultDialogs() {
 		}
 	}
 
-	if s.newFolderDialogOpen && s.IsMobileLayout() {
+	if s.newFolderDialogOpen && s.PeekMobileLayout() {
 		ui.Overlay(func() {
-			t := c.Theme()
+			t := peekTheme(c)
 			sa := c.SafeArea().Peek()
 			s.renderMobileSwipeBackContainer("mb-newfolder-root", tok, func() {
 				s.newFolderDialogOpen = false
@@ -931,7 +931,7 @@ func (s *Shell) renderVaultDialogs() {
 				})
 			})
 		})
-	} else if !s.IsMobileLayout() {
+	} else if !s.PeekMobileLayout() {
 		ui.Watch(newFolderOpenSig.Get, func(open, prev bool) {
 			if prev && !open {
 				s.Invalidate()

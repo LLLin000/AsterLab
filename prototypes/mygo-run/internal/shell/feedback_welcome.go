@@ -45,7 +45,7 @@ func (s *Shell) renderCrashOrWatchdogBanner(tok theme.Tokens) {
 
 func (s *Shell) renderFeedbackDialog() {
 	c := ui.Current()
-	tok := theme.GetTokens(c.Theme())
+	tok := peekTokens(c)
 	if strings.TrimSpace(s.FeedbackCategory) == "" {
 		s.FeedbackCategory = "程序异常"
 	}
@@ -54,7 +54,7 @@ func (s *Shell) renderFeedbackDialog() {
 	logsSig := s.signalPool().Bool("feedback-include-logs", &s.FeedbackIncludeLogs)
 	textSig := s.signalPool().String("feedback-text", &s.FeedbackText)
 
-	if s.IsMobileLayout() {
+	if s.PeekMobileLayout() {
 		if s.FeedbackOpen {
 			s.renderMobileFeedbackPage(tok, openSig, logsSig, textSig)
 		}
@@ -267,9 +267,9 @@ func (s *Shell) renderFeedbackDialog() {
 
 func (s *Shell) renderWelcomeDialog() {
 	c := ui.Current()
-	tok := theme.GetTokens(c.Theme())
+	tok := peekTokens(c)
 	openSig := s.signalPool().Bool("welcome-open", &s.WelcomeOpen)
-	if s.IsMobileLayout() {
+	if s.PeekMobileLayout() {
 		if s.WelcomeOpen {
 			s.renderMobileWelcomePage(tok, openSig)
 		}
@@ -427,7 +427,7 @@ func (s *Shell) renderMobileFeedbackPage(tok theme.Tokens, openSig, logsSig *ui.
 	c := ui.Current()
 	catSig := s.strChoiceSignal("feedback-cat-mobile", s.FeedbackCategory, nil)
 	ui.Overlay(func() {
-		t := c.Theme()
+		t := peekTheme(c)
 		insets := c.SafeArea().Peek()
 		topSafe, rightSafe, bottomSafe, leftSafe := insets.Top, insets.Right, insets.Bottom, insets.Left
 		s.renderMobileSwipeBackContainer("mb-feedback-root", tok, func() {
@@ -519,7 +519,7 @@ func (s *Shell) renderMobileFeedbackPage(tok theme.Tokens, openSig, logsSig *ui.
 func (s *Shell) renderMobileWelcomePage(tok theme.Tokens, openSig *ui.Signal[bool]) {
 	c := ui.Current()
 	ui.Overlay(func() {
-		t := c.Theme()
+		t := peekTheme(c)
 		insets := c.SafeArea().Peek()
 		topSafe, rightSafe, bottomSafe, leftSafe := insets.Top, insets.Right, insets.Bottom, insets.Left
 		choose := func(choice string) {

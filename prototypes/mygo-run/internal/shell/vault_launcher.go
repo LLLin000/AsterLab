@@ -155,7 +155,7 @@ func (s *Shell) switchVaultFromLauncher(targetPath string) bool {
 func (s *Shell) renderVaultLauncherDialog() {
 	s.withHost(func() {
 		c := ui.Current()
-		tok := theme.GetTokens(c.Theme())
+		tok := peekTokens(c)
 		if s.VaultLauncherOpen {
 			if strings.TrimSpace(s.VaultLauncherName) == "" {
 				s.VaultLauncherName = "AsterLab"
@@ -169,7 +169,7 @@ func (s *Shell) renderVaultLauncherDialog() {
 		parentSig := s.signalPool().String("vault-launcher-parent", &s.VaultLauncherParent)
 		seedSig := s.signalPool().Bool("vault-launcher-seed-demo", &s.VaultLauncherSeedDemo)
 
-		if s.IsMobileLayout() {
+		if s.PeekMobileLayout() {
 			if s.VaultLauncherOpen {
 				ui.Overlay(func() {
 					s.renderMobileVaultLauncherPage(tok, openSig, nameSig, parentSig, seedSig)
@@ -514,7 +514,7 @@ func (s *Shell) renderVaultLauncherDialog() {
 
 func (s *Shell) renderMobileVaultLauncherPage(tok theme.Tokens, openSig *ui.Signal[bool], nameSig, parentSig *ui.Signal[string], seedSig *ui.Signal[bool]) {
 	c := ui.Current()
-	t := c.Theme()
+	t := peekTheme(c)
 	insets := c.SafeArea().Peek()
 	topSafe, rightSafe, bottomSafe, leftSafe := insets.Top, insets.Right, insets.Bottom, insets.Left
 	isNativeMobileOS := runtime.GOOS == "ios" || runtime.GOOS == "android"

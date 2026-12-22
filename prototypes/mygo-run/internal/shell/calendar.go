@@ -269,7 +269,7 @@ func isWeekend(w time.Weekday) bool {
 
 func (s *Shell) calendarHomeView() {
 	c := ui.Current()
-	t := c.Theme()
+	t := peekTheme(c)
 	tok := theme.GetTokens(t)
 	today := s.resolvedToday()
 	todayYMD := today.Format("2006-01-02")
@@ -301,7 +301,7 @@ func (s *Shell) calendarHomeView() {
 
 	winH := c.Size().Peek().Height
 	compactV := winH > 0 && winH < 720
-	mobileMode := s.IsMobileLayout()
+	mobileMode := s.PeekMobileLayout()
 	if s.CalendarMode < 0 || s.CalendarMode > 1 {
 		s.CalendarMode = 0
 	}
@@ -1014,7 +1014,7 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 	}
 	gridBox := ui.Column().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Background(gridBg), style.Overflow(style.Clip))
 	theme.ApplyTopLitBorder(gridBox, tok, 1)
-	if !s.IsMobileLayout() {
+	if !s.PeekMobileLayout() {
 		gridBox.Style(style.Grow(1), style.MinHeight(0))
 	}
 	gridBox.Children(func() {
@@ -1043,7 +1043,7 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 		gridBody.Children(func() {
 			availH := c.Size().Peek().Height
 			cellMinH := max(float32(72), float32(tok.Spacing48)*1.9)
-			if s.IsMobileLayout() {
+			if s.PeekMobileLayout() {
 				cellMinH = float32(tok.Spacing48) * 0.95
 			} else if compactV || (availH > 0 && availH < 720) {
 				cellMinH = max(float32(72), float32(tok.Spacing48)*1.55)
@@ -1107,7 +1107,7 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 								s.lastDayClickYMD = ymd
 								s.lastDayClickAt = now
 								s.SelectedDate = ymd
-								if !s.IsMobileLayout() {
+								if !s.PeekMobileLayout() {
 									s.DayPopoverDate = ymd
 									s.DayPopoverOpen = true
 									popSig.Set(true)
@@ -1134,7 +1134,7 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 						btn.Children(func() {
 							ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 								// Top bar inside day cell: optional month label + top-right Apple day badge
-								mobileCell := s.IsMobileLayout()
+								mobileCell := s.PeekMobileLayout()
 								hdrBtn := ui.ButtonBase().Key("cal-hdr-"+ymd).Style(style.Width(style.Fill), style.Justify(style.Start), style.Align(style.Center)).Label(ymd)
 
 								hdrBtn.Children(func() {
@@ -1174,7 +1174,7 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 										handleDayDoubleClick()
 									}
 								})
-								if s.IsMobileLayout() {
+								if s.PeekMobileLayout() {
 									if len(dayExps) > 0 || len(dayDomainEvs) > 0 {
 										ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center), style.Wrap(true), style.Gap(float32(tok.Spacing4)*0.75)).Children(func() {
 											shownDots := 0
@@ -1453,7 +1453,7 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 				popSig := s.signalPool().Bool("cal-day-popover", &s.DayPopoverOpen)
 				hdrBtn.OnClick(func() {
 					s.SelectedDate = ymd
-					if !s.IsMobileLayout() {
+					if !s.PeekMobileLayout() {
 						s.DayPopoverDate = ymd
 						s.DayPopoverOpen = true
 						popSig.Set(true)
@@ -2348,7 +2348,7 @@ func (s *Shell) renderRescheduleDialog(tok theme.Tokens) {
 		s.Invalidate()
 	}
 
-	if s.IsMobileLayout() {
+	if s.PeekMobileLayout() {
 		craft.MobileSheet(tok.Tokens, openSig, craft.MobileSheetOptions{
 			Label:             "调整实验计划时间",
 			MaxHeightFraction: 0.72,

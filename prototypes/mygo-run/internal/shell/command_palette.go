@@ -87,19 +87,20 @@ func paletteRowIndexForCursor(rows []paletteListRow, cursor int) int {
 
 func (s *Shell) renderCommandPalette() {
 	c := ui.Current()
-	tok := theme.GetTokens(c.Theme())
+	tok := peekTokens(c)
 	openSig := s.signalPool().Bool("palette-open", &s.PaletteOpen)
 	qSig := s.signalPool().String("palette-query", &s.PaletteQuery)
 	modeSig := s.signalPool().String("palette-mode", &s.PaletteMode)
 	cursorSig := ui.NewSignal(s.PaletteCursor)
-	chosenKeySig := ui.NewSignal("")
+	initKey := ""
 	if initEntries := s.buildPaletteEntries(); len(initEntries) > 0 {
 		cur := s.PaletteCursor
 		if cur < 0 || cur >= len(initEntries) {
 			cur = 0
 		}
-		chosenKeySig.Set(initEntries[cur].key)
+		initKey = initEntries[cur].key
 	}
+	chosenKeySig := ui.NewSignal(initKey)
 	shownRowsMemo := ui.NewMemoFunc(func() []paletteListRow {
 		s.PaletteQuery = qSig.Get()
 		s.PaletteMode = modeSig.Get()
@@ -155,7 +156,7 @@ func (s *Shell) renderCommandPalette() {
 		syncSelection(entries, rows, true)
 	}
 
-	if s.IsMobileLayout() {
+	if s.PeekMobileLayout() {
 		if !s.PaletteOpen {
 			return
 		}
@@ -508,7 +509,7 @@ func renderPaletteShortcutKeycaps(tok theme.Tokens, chord string) {
 
 func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Signal[bool], qSig, modeSig *ui.Signal[string]) {
 	c := ui.Current()
-	t := c.Theme()
+	t := peekTheme(c)
 	insets := c.SafeArea().Peek()
 	topSafe, rightSafe, bottomSafe, leftSafe := insets.Top, insets.Right, insets.Bottom, insets.Left
 	s.renderMobileSwipeBackContainer("mb-pal-root", tok, func() {

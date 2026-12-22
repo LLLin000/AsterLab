@@ -159,7 +159,7 @@ func (s *Shell) renderSpotlightTour(tok theme.Tokens) {
 		return
 	}
 	steps := workbenchTourSteps
-	if s.IsMobileLayout() {
+	if s.PeekMobileLayout() {
 		steps = mobileWorkbenchTourSteps
 	}
 	if s.TourStep < 0 {
@@ -192,9 +192,9 @@ func (s *Shell) renderSpotlightTour(tok theme.Tokens) {
 		}
 	}
 
-	if s.IsMobileLayout() {
+	if s.PeekMobileLayout() {
 		ui.Overlay(func() {
-			t := c.Theme()
+			t := peekTheme(c)
 			insets := c.SafeArea().Peek()
 			topSafe, rightSafe, bottomSafe, leftSafe := insets.Top, insets.Right, insets.Bottom, insets.Left
 			scrim := ui.Box().Key("mb-spotlight-tour-scrim").Style(

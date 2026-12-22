@@ -19,9 +19,11 @@ import (
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/craft"
 	"github.com/LLLin000/AsterUI/geo"
+	"github.com/LLLin000/AsterUI/geo/interact"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/LLLin000/AsterUI/motion"
 
+	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/internal/vault"
@@ -792,13 +794,30 @@ func (s *Shell) EnsureMobileDefaults() {
 	}
 }
 
+// PeekMobileLayout reports mobile layout without subscribing the caller to
+// the viewport size signal, avoiding unbound-read warnings inside view bodies.
+func (s *Shell) PeekMobileLayout() bool {
+	if s.ForceMobilePreview || runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		return true
+	}
+	c := currentUIContext()
+	if c == nil {
+		return false
+	}
+	w := c.Size().Peek().Width
+	return w > 0 && w < mobileBreakpointWidth
+}
+
 // IsMobileLayout reports whether AsterLab should adapt its workspace chrome to
 // single-pane touch-friendly mobile ergonomics (narrow viewport < 680dp, mobile OS,
 // or user-toggled mobile preview in Settings).
 func (s *Shell) IsMobileLayout() bool {
-	c := ui.Current()
 	if s.ForceMobilePreview || runtime.GOOS == "android" || runtime.GOOS == "ios" {
 		return true
+	}
+	c := currentUIContext()
+	if c == nil {
+		return false
 	}
 	w := c.Size().Get().Width
 	return w > 0 && w < mobileBreakpointWidth
@@ -828,7 +847,7 @@ func (s *Shell) MobileContentScrollState() *ui.ScrollState {
 // MyGo's root already applies system status/cutout SafeArea padding via padInsets, so this excludes SafeArea.
 func (s *Shell) MobileTopReserve() float32 {
 	c := ui.Current()
-	tok := theme.GetTokens(c.Theme())
+	tok := peekTokens(c)
 	if !tok.LiquidGlass {
 		return 0
 	}
@@ -907,7 +926,7 @@ func (s *Shell) executeMobilePullAction() {
 // on top-level mobile scroll views to trigger the configured Quick Action.
 func (s *Shell) HandleMobilePullRefresh(el ui.Element) {
 	c := ui.Current()
-	if s == nil || c == nil || !s.IsMobileLayout() {
+	if s == nil || c == nil || !s.PeekMobileLayout() {
 		return
 	}
 	extra := s.mobileExtra()
@@ -1214,6 +1233,17 @@ func (s *Shell) renderMobileWorkbench(tok theme.Tokens) {
 						dockStatic := ui.Box().Key("mb-dock-static").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill)).PassThrough(true)
 						dockStatic.Children(func() {
 							s.renderMobileFloatingBottomBar(tok, activePane, activeTab)
+						})
+
+						// 1D. Precision Vernier Scrub Rail (Cut 3B)
+						vernierHost := ui.Box().Key("mb-vernier-rail-host").Style(
+							style.Position(style.Absolute),
+							style.Left(0),
+							style.Right(0),
+							style.Bottom(s.MobileBottomReserve()),
+						).PassThrough(true)
+						vernierHost.Children(func() {
+							interact.VernierScrubRail(tok.Tokens, asterdoc.SharedInteractController(), interact.DragHooks[float64]{})
 						})
 					})
 				})
@@ -1862,7 +1892,15 @@ func (s *Shell) renderMobileEditToolbarCapsule(tok theme.Tokens, innerW float32,
 	editScrollSt := s.mobileExtra().editToolbarScroll
 	editScroll := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.MaxWidth(scrollMaxW), style.Height(40)).Key("mb-edit-tb-scroll").
 		Scrollbars(false).ScrollSnap(style.SnapProximity).TrackScroll(editScrollSt)
-	theme.ApplyEdgeFadeX(editScroll, tok, editScrollSt.X() > 2, editScrollSt.MaxX() == 0 || editScrollSt.X() < editScrollSt.MaxX()-2)
+	editFade := ui.NewMemoFunc(func() edgeFadeState {
+		x := editScrollSt.X()
+		maxX := editScrollSt.MaxX()
+		return edgeFadeState{left: x > 2, right: maxX > 2 && x < maxX-2}
+	}, nil)
+	ui.Effect(func() {
+		f := editFade.Get()
+		theme.ApplyEdgeFadeX(editScroll, tok, f.left, f.right)
+	})
 	editScroll.Children(func() {
 		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 			s.renderMobileEditToolbarItems(tok, activeTab)
@@ -1988,7 +2026,7 @@ func (s *Shell) renderMobileLeftUnderlay(
 	modalBlocking bool,
 ) {
 	c := ui.Current()
-	t := c.Theme()
+	t := peekTheme(c)
 
 	underlay := ui.Column().Key("mb-underlay-left").Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Left(0), style.Width(sheetMaxW), style.Background(tok.Surface), style.BorderWidth(0, 1, 0, 0), style.BorderColor(tok.BorderSubtle), style.Overflow(style.Clip))
 	if s.MobileDrawer == "tree" && !modalBlocking {
@@ -2061,7 +2099,7 @@ func (s *Shell) renderMobileRightUnderlay(
 	modalBlocking bool,
 ) {
 	c := ui.Current()
-	t := c.Theme()
+	t := peekTheme(c)
 	s.ensureRightDrawerDefaults()
 	ctx := s.activeDrawerContext()
 	specs := s.drawerTabSpecsForContext(ctx)
@@ -2908,7 +2946,7 @@ func (s *Shell) renderMobileTabSwitcherOverlay(tok theme.Tokens, activePane *Pan
 
 func (s *Shell) renderMobileReviewShell(tok theme.Tokens, activePane *PaneNode, activeTab *WorkspaceTab) {
 	c := ui.Current()
-	t := c.Theme()
+	t := peekTheme(c)
 
 	ui.Column().Key("mb-review-shell").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas)).Children(func() {
 		// Crisp mobile top header bar: 返回 | 实验回顾 | 更多
