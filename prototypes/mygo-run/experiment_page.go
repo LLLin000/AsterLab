@@ -21,6 +21,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/mobile"
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/astercmd"
@@ -503,34 +504,9 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 						components.Badge("待语法闭合", components.BadgeWarning).Style(style.AlignSelf(style.Center))
 					}
 
-					if selID := a.activeSelectionForDoc(tab.FilePath); selID != "" && !isSealed {
-						if selLabel := activeSelectionLabelForDoc(ld.Parsed, selID); selLabel != "" {
-							scopePill := ui.ButtonBase().Key("doc-ai-scope:"+tab.ID).
-								Style(
-									style.AlignSelf(style.Center),
-									style.Height(float32(tok.Spacing24)),
-									style.MaxWidth(float32(tok.Spacing48)*4),
-									style.Padding(0, float32(tok.Spacing8)),
-									style.Radius(float32(tok.ControlRadius)),
-									style.Background(tok.InfoBg),
-									style.BorderWidth(0),
-									style.Align(style.Center),
-									style.Gap(float32(tok.Spacing4)),
-									style.Hover(style.Background(tok.Elevated)),
-									ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
-								).
-								Label("AsterNous 当前作用域：" + selLabel).
-								OnClick(func() {
-									a.setDocActiveSelection(tab.FilePath, "")
-									a.invalidateUI()
-								})
-							theme.ApplyTactilePress(scopePill)
-							scopePill.Children(func() {
-								ui.Icon(lucide.Crosshair()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.InfoText), style.NoShrink(true))
-								ui.Text("AI 范围："+selLabel).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.InfoText), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0)).TooltipTruncated()
-								ui.Icon(lucide.X()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted), style.NoShrink(true))
-							})
-						}
+					var lv *asterdoc.View
+					if a.liveViews != nil {
+						lv = a.liveViews[pane.ID+"|"+tab.ID+"|"+tab.FilePath]
 					}
 
 					if tab.Mode == shell.ModeSource {
@@ -540,43 +516,69 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							tab.Mode = shell.ModeEdit
 						})
 					} else {
-						// Calm compact borderless RecessedWell mode switch: [ 编辑 | 实验 | 回顾 | 手稿 ]
-						modeSegTrack := ui.Row().Key("doc-mode-seg:"+tab.ID).Style(style.AlignSelf(style.Center), style.NoShrink(true), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(0), style.Gap(float32(tok.Spacing4)*0.5))
-						theme.ApplyRecessedWell(modeSegTrack, tok)
+						// Decision 1.A Active-Expanded Hybrid capsule mode switcher:
+						// inactive modes stay compact 28x22 icon pills with hover tooltip;
+						// active mode smoothly expands with icon + 2-char label in a luminous elevated pill.
+						modeTrackBg := tok.Elevated
+						if tok.Dark {
+							modeTrackBg = tok.Surface
+						}
+						modePillBg := tok.Surface
+						modePillShadow := style.Shadow(
+							style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
+							style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient},
+						)
+						if tok.Dark {
+							modePillBg = tok.Elevated
+							modePillShadow = style.Shadow(
+								style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
+								style.BoxShadow{Y: 1, Blur: 4, Color: tok.ShadowAmbient},
+							)
+						}
+						modeSegTrack := ui.Row().Key("doc-mode-seg:"+tab.ID).Style(
+							style.AlignSelf(style.Center),
+							style.NoShrink(true),
+							style.Background(modeTrackBg),
+							style.BorderWidth(1),
+							style.BorderColor(tok.Line2),
+							style.Radius(float32(tok.PillRadius)),
+							style.Padding(float32(tok.Spacing4)*0.5),
+							style.Gap(float32(tok.Spacing4)*0.5),
+							style.Align(style.Center),
+							style.Shadow(style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient}),
+						)
 						modeSegTrack.Children(func() {
-							segPillShadow := style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient})
-							if tok.Dark {
-								segPillShadow = style.Shadow(
-									style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
-									style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient},
-								)
-							}
 							for _, seg := range []struct {
 								mode  shell.ViewMode
 								key   string
+								short string
 								aria  string
-								label string
 								icon  *ui.SVG
-								info  bool
 							}{
-								{shell.ModeEdit, "doc-mode-ed:", "编辑设计模式 (Ctrl+E)", "编辑", lucide.Pencil(), false},
-								{shell.ModeLab, "doc-mode-lab:", "实验执行模式 · 防误触 (Ctrl+E)", "实验", lucide.FlaskConical(), true},
-								{shell.ModeReview, "doc-mode-rev:", "计划 vs 实际回顾", "回顾", lucide.Clock(), false},
-								{shell.ModeManuscript, "doc-mode-ms:", "科学手稿视图", "手稿", lucide.BookOpen(), false},
+								{shell.ModeEdit, "doc-mode-ed:", "编辑", "编辑设计模式 (Ctrl+E)", lucide.Pencil()},
+								{shell.ModeLab, "doc-mode-lab:", "实验", "实验执行模式 · 防误触 (Ctrl+E)", lucide.FlaskConical()},
+								{shell.ModeReview, "doc-mode-rev:", "回顾", "计划 vs 实际回顾", lucide.RotateCcwClock()},
+								{shell.ModeManuscript, "doc-mode-ms:", "手稿", "科学手稿视图", lucide.BookOpen()},
 							} {
 								seg := seg
 								act := tab.Mode == seg.mode
 								segAttrs := []style.Attr{
 									style.Height(float32(tok.Spacing24) - 2),
-									style.Padding(0, float32(tok.Spacing8)),
 									style.Align(style.Center),
-									style.Radius(tok.InnerControlRadius(tok.Spacing4 / 2)),
+									style.Justify(style.Center),
+									style.Radius(float32(tok.PillRadius)),
 									style.BorderWidth(0),
 									style.Background(style.Transparent),
+									style.NoShrink(true),
 									ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 								}
-								if !act {
-									segAttrs = append(segAttrs, style.Hover(style.Background(tok.GhostHover)))
+								if act {
+									segAttrs = append(segAttrs, style.Padding(0, float32(tok.Spacing8)))
+								} else {
+									segAttrs = append(segAttrs,
+										style.Width(float32(tok.Spacing24)+float32(tok.Spacing4)),
+										style.Hover(style.Background(tok.GhostHover)),
+									)
 								}
 								segBtn := ui.ButtonBase().Key(seg.key + tab.ID).
 									Style(segAttrs...).
@@ -588,6 +590,9 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 										}
 									})
 								theme.ApplyTactilePress(segBtn)
+								if !act {
+									components.Tooltip(segBtn, seg.aria)
+								}
 								segBtn.Children(func() {
 									ui.Box().IgnoreInput(true).Style(
 										style.Position(style.Absolute),
@@ -597,30 +602,52 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 											ui.Box().IgnoreInput(true).Style(
 												style.Position(style.Absolute),
 												style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
-												style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
-												style.Background(tok.Surface),
-												style.BorderWidth(0),
-												segPillShadow,
+												style.Radius(float32(tok.PillRadius)),
+												style.Background(modePillBg),
+												style.BorderWidth(1),
+												style.BorderColor(tok.Line2),
+												modePillShadow,
 												theme.LiquidLens("doc-mode-lens"),
 											)
 										}
 									})
 									col := tok.TextMuted
-									fw := style.Medium
 									if act {
 										col = tok.Text
-										if seg.info {
-											col = tok.InfoText
-										}
-										fw = style.Semibold
 									}
-									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-										ui.Icon(seg.icon).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(col))
-										ui.Text(seg.label).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(fw), style.TextColor(col), style.SingleLine(true))
+									icoSz := float32(tok.IconSm) - 2
+									ui.Row().Style(style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+										ui.Icon(seg.icon).Style(style.Width(icoSz), style.Height(icoSz), style.TextColor(col), style.NoShrink(true))
+										if act {
+											ui.Text(seg.short).Style(
+												style.FontSize(float32(tok.TextMeta)),
+												style.FontWeight(style.Semibold),
+												style.TextColor(col),
+												style.SingleLine(true),
+											)
+										}
 									})
 								})
 							}
 						})
+
+						if lv != nil && (tab.Mode == shell.ModeEdit || tab.Mode == shell.ModeLab) && ld.Parsed != nil && len(asterdoc.CachedParseStepTree(ld.Source, ld.Parsed, -1).Flat) > 0 {
+							zoomSig := a.pooledSelectString("doc-zoom-seg:"+tab.ID, strconv.Itoa(lv.SemanticZoom()), func(next string) {
+								if z, err := strconv.Atoi(next); err == nil && z != lv.SemanticZoom() {
+									lv.SetSemanticZoom(z)
+									a.invalidateUI()
+								}
+							})
+							geo.SegmentIconBar(tok.Tokens, zoomSig, []geo.SegmentIconOption[string]{
+								{Value: "0", Icon: lucide.Minimize2(), Label: "概览", Short: "概览"},
+								{Value: "1", Icon: lucide.SlidersHorizontal(), Label: "聚焦", Short: "聚焦"},
+								{Value: "2", Icon: lucide.Maximize2(), Label: "全文", Short: "全文"},
+							},
+								geo.WithSegmentMode(geo.ModeIconOnly),
+								geo.WithSegmentLabel("视图密度"),
+								geo.WithSegmentMatchKey("doc-zoom-lens:"+tab.ID),
+							).Key("doc-zoom-seg:" + tab.ID).Style(style.AlignSelf(style.Center))
+						}
 					}
 
 					findBtn := components.IconButton(lucide.Search(), "页内查找 (Ctrl+F)", components.ButtonGhost).
@@ -635,8 +662,47 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 						})
 					_ = findBtn
 
+					if lv != nil && lv.HasTimers() && (tab.Mode == shell.ModeEdit || tab.Mode == shell.ModeLab) {
+						tlBtn := components.IconButton(lucide.Clock(), "相对时间轴", components.ButtonGhost).
+							Key("doc-tl-toggle").
+							Style(style.Dynamic(func() style.Attr {
+								if lv.TimelineOpen() {
+									return style.Background(tok.AccentSoftBg)
+								}
+								return style.Attr{}
+							})).
+							OnClick(func() {
+								lv.ToggleTimeline()
+								a.invalidateUI()
+							})
+						components.Tooltip(tlBtn, "相对时间轴")
+					}
+
 					moreBtn := components.IconButton(lucide.Ellipsis(), "更多文档操作", components.ButtonGhost)
 					kit.PopoverMenuButton(moreBtn, func(m *ui.Menu) {
+						var curView *asterdoc.View
+						if a.liveViews != nil {
+							curView = a.liveViews[pane.ID+"|"+tab.ID+"|"+tab.FilePath]
+						}
+						if curView != nil && (tab.Mode == shell.ModeEdit || tab.Mode == shell.ModeLab) {
+							m.Submenu("视图密度", func(sub *ui.Menu) {
+								curZoom := curView.SemanticZoom()
+								for _, opt := range []struct {
+									tab   int
+									label string
+								}{
+									{0, "概览"},
+									{1, "聚焦"},
+									{2, "全文"},
+								} {
+									opt := opt
+									sub.Item(opt.label).Radio(curZoom == opt.tab).OnClick(func() {
+										curView.SetSemanticZoom(opt.tab)
+										a.invalidateUI()
+									})
+								}
+							})
+						}
 						if ld.Parsed != nil {
 							m.Submenu("导出", func(sub *ui.Menu) {
 								sub.Item("PDF 执行单…").OnClick(func() {
@@ -1739,10 +1805,10 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				// Readable line length adapts smoothly to actual pane width via asterdoc's single docCol.Size() DynamicOn.
 				winW := c.Size().Peek().Width
 				paneW := resolvePaneW(paneSize.Peek().Width)
-				maxColW := float32(780)
-				wideColW := float32(920)
+				maxColW := float32(700)
+				wideColW := float32(860)
 				if winW >= 1800 {
-					maxColW = 860
+					maxColW = 760
 				}
 				if docHasWideModule(doc) {
 					maxColW = wideColW
@@ -1814,10 +1880,44 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									applyLiveSource(next)
 								}
 							}
-							ti := asterdoc.BorderlessTextInput(tok, tBuf, float32(tok.TextPage), false, "输入实验名称…")
+							titleSig := ui.NewSignal(*tBuf)
+							ui.Effect(func() {
+								*tBuf = titleSig.Get()
+							})
+							ti := ui.TextAreaBase(titleSig).Placeholder("输入实验名称…").Lines(1, 4)
 							ti.Key("doc-hdr-title:" + pane.ID + ":" + tab.ID)
-							ti.Style(style.FontWeight(style.Semibold))
-							ti.OnSubmit(commitTitle).OnFocus(func(focused bool) {
+							ti.Style(
+								style.Width(style.Fill),
+								style.FontSize(float32(tok.TextPage)),
+								style.FontWeight(style.Semibold),
+								style.LineHeight(1.35),
+								style.TextColor(tok.Text),
+								style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Background(style.Transparent),
+								style.Hover(style.Background(tok.Text.Alpha(0.04))),
+								style.Focused(style.Background(tok.Accent.Alpha(0.07))),
+								ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Colors: true}),
+							)
+							ti.OnTextKey(func(k ui.TextKey) bool {
+								if k.Key == ui.KeyEnter && !ti.Composing() {
+									commitTitle()
+									if modeBlurPark.Valid() {
+										modeBlurPark.Focus(ui.FocusOptions{PreventScroll: true})
+									}
+									a.invalidateUI()
+									return true
+								}
+								return false
+							}).OnPaste(func(text string) bool {
+								cleaned := strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", " "), "\n", " ")
+								if cleaned != text {
+									selStart, selEnd := ti.TextSelection()
+									ti.ReplaceText(selStart, selEnd, cleaned)
+									return true
+								}
+								return false
+							}).OnSubmit(commitTitle).OnFocus(func(focused bool) {
 								titleFocusedSig.Set(focused)
 								if !focused {
 									commitTitle()
@@ -1825,7 +1925,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								}
 							})
 						} else {
-							ui.Text(docTitle).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+							ui.Text(docTitle).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Semibold), style.LineHeight(1.35), style.TextColor(tok.Text))
 						}
 
 						// Obsidian Properties: borderless soft gray card on Mobile (matching iOS Obsidian), quiet single-line strip on Desktop
@@ -2027,10 +2127,17 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									})
 								}
 
+								statusGlyph, statusProg := geo.StatusPlanned, float32(0)
+								switch sVal {
+								case "in_progress":
+									statusGlyph, statusProg = geo.StatusActive, 0.5
+								case "completed":
+									statusGlyph, statusProg = geo.StatusDone, 1
+								}
 								if isSealed {
 									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-										ui.Box().Style(style.Width(float32(tok.Spacing4)*1.5), style.Height(float32(tok.Spacing4)*1.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Accent))
-										ui.Text(statusLabels[sVal]).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Accent))
+										geo.StatusGlyph(tok.Tokens, statusGlyph, geo.WithStatusSize(13), geo.WithStatusProgress(statusProg), geo.WithStatusLabel(statusLabels[sVal]))
+										ui.Text(statusLabels[sVal]).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted))
 									})
 								} else {
 									sSig := a.pooledSelectString("doc-hdr-status:"+pane.ID+":"+tab.ID, sVal, func(nextVal string) {
@@ -2040,7 +2147,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 										}
 									})
 									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-										ui.Box().Style(style.Width(float32(tok.Spacing4)*1.5), style.Height(float32(tok.Spacing4)*1.5), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Accent))
+										geo.StatusGlyph(tok.Tokens, statusGlyph, geo.WithStatusSize(13), geo.WithStatusProgress(statusProg), geo.WithStatusLabel(statusLabels[sVal]))
 										components.Select(sSig, statusOpts, "状态").Style(quietSelectAttrs...)
 									})
 								}

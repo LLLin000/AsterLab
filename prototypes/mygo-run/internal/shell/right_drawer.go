@@ -11,6 +11,7 @@ import (
 	"github.com/LLLin000/AsterUI/agent"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/craft"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	nousui "github.com/LLLin000/AsterNous/ui"
 	"github.com/egoist/mygo"
@@ -198,17 +199,21 @@ func renderDrawerLiquidLensPill[T comparable](
 							style.Position(style.Absolute),
 							style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
 							style.Radius(float32(tok.PillRadius)),
-							style.Background(tok.Surface),
+							style.Background(tok.Fill2),
 							style.BorderWidth(1),
-							style.BorderColor(tok.Border),
-							style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient}),
+							style.BorderColor(tok.Line2),
 							theme.LiquidLens(matchKey),
 						)
 					})
 				})
 				ui.Text(opt.Label).Style(
 					style.FontSize(float32(tok.TextMeta)),
-					style.FontWeight(style.Medium),
+					style.FontWeight(func() style.Weight {
+						if isSelected() {
+							return style.Semibold
+						}
+						return style.Medium
+					}),
 					style.SingleLine(true),
 					style.Ellipsis("…"),
 					style.TextColor(func() style.Color {
@@ -415,15 +420,14 @@ func (s *Shell) nousOrbState() agent.OrbState {
 	return agent.OrbIdle
 }
 
-// renderDesktopRightRail renders a slim 40px vertical tool rail on the far right
-// edge of the desktop workbench, mirroring the left activity ribbon.
+// renderDesktopRightRail renders a slim 36px vertical tool rail on the far right
+// edge of the desktop workbench, below the unified Row 1 titlebar.
 func (s *Shell) renderDesktopRightRail(tok theme.Tokens) {
 	s.ensureRightDrawerDefaults()
 	ctx := s.activeDrawerContext()
 	specs := s.drawerTabSpecsForContext(ctx)
-	railW := float32(tok.Spacing32) + float32(tok.Spacing8)
-	btnDim := float32(tok.Spacing32)
-	c := currentUIContext()
+	railW := float32(tok.Spacing32) + float32(tok.Spacing4)
+	btnDim := float32(tok.Spacing24) + float32(tok.Spacing4)
 
 	ui.Row().Style(
 		style.Width(railW),
@@ -431,19 +435,11 @@ func (s *Shell) renderDesktopRightRail(tok theme.Tokens) {
 		style.Background(tok.RailBackground),
 		style.NoShrink(true),
 	).Children(func() {
-		ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(tok.BorderSubtle))
+		ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(tok.HairlineDivider))
 		ui.Column().Style(
 			style.Grow(1),
 			style.Height(style.Fill),
-			style.Padding(0, float32(tok.Spacing4), float32(tok.Spacing8), float32(tok.Spacing4)),
-			style.PaddingTop(func() float32 {
-				if c != nil {
-					if tb := c.TitleBar().Get(); tb.Right > 0 && tb.Height > 0 {
-						return tb.Height + float32(tok.Spacing4)
-					}
-				}
-				return float32(tok.Spacing8)
-			}),
+			style.Padding(float32(tok.Spacing8), float32(tok.Spacing4)*0.5),
 			style.Gap(float32(tok.Spacing8)),
 			style.Align(style.Center),
 		).Children(func() {
@@ -885,11 +881,18 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 			Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true)).ContentTransition(theme.NumericRoll(false))
 	})
 
+	visible := make([]OutlineItem, 0, len(s.OutlineSteps))
 	for _, item := range s.OutlineSteps {
-		item := item
 		if s.OutlineOnlySteps && !item.IsStep {
 			continue
 		}
+		visible = append(visible, item)
+	}
+
+	for idx, item := range visible {
+		item := item
+		isFirst := idx == 0
+		isLast := idx == len(visible)-1
 		depth := item.Depth
 		if s.OutlineOnlySteps {
 			depth = item.StepDepth
@@ -909,7 +912,7 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 		}
 		btn := ui.ButtonBase().Key("rd-step-"+item.ID).Style(
 			style.Width(style.Fill), style.Justify(style.Start),
-			style.Padding(float32(tok.Spacing4)*1.25, float32(tok.Spacing8), float32(tok.Spacing4)*1.25, leftPad),
+			style.Padding(float32(tok.Spacing4), float32(tok.Spacing8), float32(tok.Spacing4), leftPad),
 			style.Radius(float32(tok.ControlRadius)),
 			style.Background(bg),
 			style.When(!item.Active, style.Hover(style.Background(tok.GhostHover))),
@@ -918,16 +921,26 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 		theme.ApplyTactilePress(btn)
 		btn.Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				if item.IsStep {
-					if item.StepDepth == 0 {
-						ui.Row().Style(style.Height(float32(tok.Spacing16)+2), style.Padding(0, float32(tok.Spacing4)), style.Align(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.28)), style.NoShrink(true)).Children(func() {
-							ui.Text(item.Number).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
-						})
-					} else {
-						ui.Text(item.Number).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true))
+				// Vertical hairline step rail aligned behind each status glyph
+				ui.Box().Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.RowHeight)), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+					ui.Box().IgnoreInput(true).Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Left(0), style.Right(0)).Draw(func(p *ui.Painter, r ui.Rect) {
+						cx := r.X + r.W/2
+						cy := r.Y + r.H/2
+						if !isFirst {
+							p.Line(cx, r.Y-4, cx, cy-8, 1, tok.HairlineDivider)
+						}
+						if !isLast {
+							p.Line(cx, cy+8, cx, r.Y+r.H+4, 1, tok.HairlineDivider)
+						}
+					})
+					renderOutlineItemGlyph(tok, item)
+				})
+				if item.IsStep && item.Number != "" {
+					numCol := tok.TextMuted
+					if item.Active {
+						numCol = tok.Accent
 					}
-				} else if item.Active {
-					ui.Box().Style(style.Width(2), style.Height(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Accent))
+					ui.Text(item.Number).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(numCol), style.FontFeatures("tnum"), style.NoShrink(true))
 				}
 				attrs := []style.Attr{
 					style.FontSize(float32(tok.TextData)), style.TextColor(fg),
@@ -937,7 +950,7 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 					attrs = append(attrs, style.FontWeight(style.Semibold))
 				}
 				ui.Text(item.Title).Style(attrs...)
-				if item.Meta != "" {
+				if item.Meta != "" && item.Meta != "✓" {
 					ui.Text(item.Meta).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true)).ContentTransition(theme.NumericRoll(false))
 				}
 			})
@@ -949,6 +962,49 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 			}
 		})
 	}
+}
+
+func renderOutlineItemGlyph(tok theme.Tokens, item OutlineItem) {
+	meta := strings.TrimSpace(item.Meta)
+	if meta == "✓" {
+		geo.StatusGlyph(tok.Tokens, geo.StatusDone, geo.WithStatusSize(13), geo.WithStatusLabel("已完成"))
+		return
+	}
+	if meta == "计时中" {
+		geo.ProgressRing(tok.Tokens, 0.65,
+			geo.WithProgressStyle(geo.StyleRing),
+			geo.WithProgressSize(13),
+			geo.WithProgressLabel("计时中"),
+		)
+		return
+	}
+	if doneS, totalS, ok := strings.Cut(meta, "/"); ok {
+		done, errD := strconv.Atoi(strings.TrimSpace(doneS))
+		total, errT := strconv.Atoi(strings.TrimSpace(totalS))
+		if errD == nil && errT == nil && total > 0 {
+			if done >= total {
+				geo.StatusGlyph(tok.Tokens, geo.StatusDone, geo.WithStatusSize(13), geo.WithStatusLabel("已完成"))
+				return
+			}
+			if done > 0 {
+				geo.ProgressRing(tok.Tokens, float32(done)/float32(total),
+					geo.WithProgressStyle(geo.StylePie),
+					geo.WithProgressSize(13),
+					geo.WithProgressLabel(meta),
+				)
+				return
+			}
+		}
+	}
+	if item.Active {
+		geo.ProgressRing(tok.Tokens, 0.55,
+			geo.WithProgressStyle(geo.StylePie),
+			geo.WithProgressSize(13),
+			geo.WithProgressLabel("当前步骤"),
+		)
+		return
+	}
+	geo.StatusGlyph(tok.Tokens, geo.StatusPlanned, geo.WithStatusSize(13), geo.WithStatusLabel("待执行"))
 }
 
 func (s *Shell) renderDrawerTimerAndCalc(tok theme.Tokens) {
@@ -1146,10 +1202,9 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 								style.Position(style.Absolute),
 								style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
 								style.Radius(float32(tok.PillRadius)),
-								style.Background(tok.Surface),
+								style.Background(tok.Fill2),
 								style.BorderWidth(1),
-								style.BorderColor(tok.Border),
-								style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient}),
+								style.BorderColor(tok.Line2),
 								theme.LiquidLens("drawer-timer-preset-lens"),
 							)
 						})
@@ -1212,15 +1267,27 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 			} else if bt.TotalSec > 0 && bt.RemainingSec == 0 {
 				clockColor = tok.Warning
 			}
-			ui.Text(formatBenchCountdown(bt.RemainingSec)).Key("rd-bt-clock").
-				Style(
-					style.FontSize(float32(tok.TextPage)),
-					style.FontWeight(style.Semibold),
-					style.TextColor(clockColor),
-					style.FontFeatures("tnum"),
-					style.SingleLine(true),
-				).
-				ContentTransition(theme.NumericRoll(true))
+			var remFrac float32
+			if bt.TotalSec > 0 {
+				remFrac = float32(bt.RemainingSec) / float32(bt.TotalSec)
+			}
+			ui.Row().Style(style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
+				geo.ProgressRing(tok.Tokens, remFrac,
+					geo.WithProgressStyle(geo.StyleRing),
+					geo.WithProgressSize(36),
+					geo.WithCountdownWarn(bt.TotalSec > 0 && bt.RemainingSec <= 60),
+					geo.WithProgressLabel("倒计时进度"),
+				)
+				ui.Text(formatBenchCountdown(bt.RemainingSec)).Key("rd-bt-clock").
+					Style(
+						style.FontSize(float32(tok.TextPage)),
+						style.FontWeight(style.Semibold),
+						style.TextColor(clockColor),
+						style.FontFeatures("tnum"),
+						style.SingleLine(true),
+					).
+					ContentTransition(theme.NumericRoll(true))
+			})
 			ui.Box().Style(
 				style.Width(style.Fill),
 				style.Columns(style.Repeat(2, style.Fr(1))),

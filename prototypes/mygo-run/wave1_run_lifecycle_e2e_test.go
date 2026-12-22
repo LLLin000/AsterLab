@@ -84,7 +84,9 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	clickUI := func(target string) {
 		t.Helper()
 		if r, ok := tt.Find(target); ok && r.W > 0 && r.H > 0 && r.Y >= 0 && r.Y+r.H <= 895 {
-			if target == "空白组" || target == "对照组" || target == "处理组" || target == "锁定 / 解锁孔位" || target == "编辑" || target == "实验" || target == "回顾" || target == "手稿" {
+			if target == "空白组" || target == "对照组" || target == "处理组" || target == "锁定 / 解锁孔位" ||
+				target == "编辑" || target == "实验" || target == "回顾" || target == "手稿" ||
+				target == "编辑设计模式 (Ctrl+E)" || target == "实验执行模式 · 防误触 (Ctrl+E)" || target == "计划 vs 实际回顾" || target == "科学手稿视图" {
 				if err := tm.click(tt, target); err != nil {
 					t.Fatalf("click %q failed: %v", target, err)
 				}
@@ -499,7 +501,7 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 
 	// 6. Switch to Lab Mode ("实验") & Start Run #1 (pre-count Seeding must allow Run creation!)
 	scrollToTop()
-	clickUI("实验")
+	clickUI("实验执行模式 · 防误触 (Ctrl+E)")
 	clickUI("启动新 Run")
 	if !tt.HasText("Run #1") || !tt.HasText("快照锁定") {
 		t.Fatalf("expected active Run #1 header and frozen snapshot badge, texts=%v", tt.Texts())
@@ -639,7 +641,7 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 
 	// 13. Return to Edit Mode, mutate Design Ratio Prep 1:50 -> 1:100, reopen fresh App, check Review of Run #1!
 	scrollToTop()
-	clickUI("编辑")
+	clickUI("编辑设计模式 (Ctrl+E)")
 	if !scrollToTarget("稀释比例 1 :") {
 		t.Fatalf("稀释比例 1 : label not visible in Edit mode; texts=%v", tt.Texts())
 	}
@@ -681,7 +683,7 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	}, 1360, 900, ui.TesterOptions{Dark: false})
 	ttFresh.Frame()
 
-	if err := tm.click(ttFresh, "回顾"); err != nil {
+	if err := tm.click(ttFresh, "计划 vs 实际回顾"); err != nil {
 		t.Fatalf("click 回顾 on fresh app: %v", err)
 	}
 	if err := tm.click(ttFresh, "Run #1"); err != nil {

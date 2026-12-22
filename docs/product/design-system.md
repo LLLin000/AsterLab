@@ -351,3 +351,12 @@ grep -rn "Radius([0-9]" prototypes/mygo-run --include=*.go                      
 5. **删减 20% 冗余文案与无气泡文字纪律（`No Words in Bubbles`）**：
    - 常规文字动作、状态词不滥套 `999px` 填充胶囊；设置项、工具栏、表单能用清晰标题与对齐说清的地方，不堆叠解释性副标题与操作废话。
    - 流体材质分工严格遵守 Tern 边界：折叠态浮球/胶囊/浮条用 `LiquidGlass` / `ApplyCapsuleGlass` / `ApplyFluidFloatingBar`，展开输入区（AsterNous Composer 等）用 `ApplyComposerFrost` 磨砂书写面，弹窗/抽屉采用 `Opacity(0.42 → 1.0)` 非空首帧入场与 `motion.SampleDroplet` 非对称液滴弹簧。
+
+### 16.8 Beta.7 — Obsidian × Tern Precision Scale, Unified Topbar & Floating Hairline Surfaces
+
+针对 Windows 桌面端相对 Obsidian / Stencil Labs Tern 偏大 `~12–15%` 与内嵌深灰凹槽视觉违和的反馈，Beta.7 收口以下 Token 与材质基线：
+
+- **Obsidian × Tern 桌面精密字号阶梯（`DensityDefault`）**：`TextPage = 18`（min `16`）、`TextSection = 13`（min `12`）、`TextBody = 13`（min `11`）、`TextProse = 13`（min `12`）、`TextData = 12`（min `11`）、`TextMeta = 11`（min `10`），`ui.Theme.FontSize` 随 `TextData` 同步为 `12px`。
+- **偶数图标与光学框**：`IconSm = 12` / `IconMd = 14` / `IconLg = 16`（均经 `scaleEvenToken` 保持偶数像素），`IconBoxSize = 20`（维持 `scaleGridToken` 4px 栅格）。
+- **偶数控件高度（独立于 4px 间距栅格）**：`Spacing4..48` 与 `IconBoxSize` 继续严格锁定 4px 栅格；`ButtonHeight / InputHeight / RowHeight` 改走 `scaleEvenToken(..., min 20)`，默认 `26 / 26 / 24`（`compact`: `22 / 22 / 22`，`comfortable`: `30 / 30 / 30`）。`IconButton` 在 `ButtonHeight <= 26` 时采用 `HitSlop(2)`，避免工具栏相邻点击区过度重叠。
+- **退役深灰内嵌凹槽 → 统一 Floating Porcelain 发丝悬浮面**：`RecessedWellStyle(tok)` 全面升级为与主工作区悬浮条同源的轻浮材质——浅色 `Surface + 1px Line2 + Y:1 Blur:3 ShadowAmbient`，深色 `Elevated + 1px Line2 + 顶部 1px SpecularRimTop 内高光 + Y:1 Blur:4 ShadowAmbient`。同时提亮 `RecessedWell` 辅助底色（Paper 浅 `#F4F6FA` / 深 `#131823`，Zinc 浅 `#F0F2F5`，Warm 浅 `#F3F1EC`）。

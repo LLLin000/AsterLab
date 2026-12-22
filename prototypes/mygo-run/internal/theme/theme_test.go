@@ -8,36 +8,43 @@ import (
 )
 
 func TestDesignTokens(t *testing.T) {
-	if PresetPaper != "paper" || normalizePreset("obsidian") != PresetPaper || normalizePreset("aurora") != PresetPaper {
-		t.Fatalf("expected PresetPaper=='paper' and legacy migration from obsidian/aurora, got %q", normalizePreset("obsidian"))
+	if PresetPaper != "paper" || PresetAmber != "amber" || normalizePreset("obsidian") != PresetPaper || normalizePreset("aurora") != PresetPaper || normalizePreset("amber") != PresetAmber {
+		t.Fatalf("expected PresetPaper=='paper', PresetAmber=='amber', and legacy migration from obsidian/aurora, got obsidian=%q amber=%q", normalizePreset("obsidian"), normalizePreset("amber"))
 	}
 	SetActiveLook(PresetPaper, true)
 	light, dark := LightTokens(), DarkTokens()
-	if light.Canvas != s.Hex("#F7F8FB") || light.Elevated != s.Hex("#F0F3F8") {
-		t.Fatalf("paper v3 light surfaces unexpected: canvas=%v elevated=%v", light.Canvas, light.Elevated)
+	if light.Canvas != s.Hex("#F4F4F3") || light.Elevated != s.Hex("#F7F7F5") || light.RecessedWell != s.Hex("#F0F0EE") {
+		t.Fatalf("paper 2A light surfaces unexpected: canvas=%v elevated=%v well=%v", light.Canvas, light.Elevated, light.RecessedWell)
 	}
-	if light.Accent != s.Hex("#141821") || light.AccentText != s.Hex("#FFFFFF") || light.Text != s.Hex("#11141B") || light.Warning != s.Hex("#B45309") || light.InfoText != s.Hex("#2563EB") {
-		t.Fatalf("paper v3 light ink/accent unexpected: accent=%v text=%v warn=%v info=%v", light.Accent, light.Text, light.Warning, light.InfoText)
+	if light.Accent != s.Hex("#18181B") || light.AccentText != s.Hex("#FFFFFF") || light.Text != s.Hex("#141416") || light.Warning != s.Hex("#B84323") || light.InfoText != s.Hex("#18181B") {
+		t.Fatalf("paper 2A light ink/accent unexpected: accent=%v text=%v warn=%v info=%v", light.Accent, light.Text, light.Warning, light.InfoText)
 	}
-	if dark.Canvas != s.Hex("#0F131B") || dark.Accent != s.Hex("#F1F4F9") || dark.AccentText != s.Hex("#10131A") || dark.Text != s.Hex("#F3F6FB") || dark.Warning != s.Hex("#f0a52b") || dark.InfoText != s.Hex("#60A5FA") {
-		t.Fatalf("paper v3 dark palette unexpected: %+v", dark)
+	if dark.Canvas != s.Hex("#0E0E10") || dark.RecessedWell != s.Hex("#222227") || dark.Accent != s.Hex("#EAEAEF") || dark.AccentText != s.Hex("#0D0D0F") || dark.Text != s.Hex("#F2F2F4") || dark.Warning != s.Hex("#E06B4D") || dark.InfoText != s.Hex("#EAEAEF") {
+		t.Fatalf("paper 2A dark palette unexpected: %+v", dark)
 	}
 	if light.AccentSoftBg != light.SelectedRow || dark.AccentSoftBg != dark.SelectedRow {
-		t.Fatal("accent soft bg must match neutral SelectedRow in C1 monochrome theme")
+		t.Fatal("accent soft bg must match neutral SelectedRow in monochrome theme")
 	}
 	if light.Accent == light.Success || light.Accent == light.Warning {
 		t.Fatal("accent must stay distinct from semantic success/warning")
 	}
 
-	zinc := TokensFor(PresetZinc, false, true)
-	if zinc.Canvas != s.Hex("#f4f5f7") || zinc.Accent != s.Hex("#1f2430") {
-		t.Fatalf("zinc preset mismatch: %+v", zinc)
-	}
-
 	warmL := TokensFor(PresetWarm, false, false)
 	warmD := TokensFor(PresetWarm, true, false)
-	if warmL.Canvas != s.Hex("#f7f6f3") || warmD.Canvas != s.Hex("#171614") {
-		t.Fatalf("warm preset compatibility broken: light=%v dark=%v", warmL.Canvas, warmD.Canvas)
+	if warmL.Canvas != s.Hex("#F5F3EE") || warmL.RecessedWell != s.Hex("#ECE8DE") || warmD.Canvas != s.Hex("#121D1A") {
+		t.Fatalf("warm 2B preset mismatch: light=%v well=%v dark=%v", warmL.Canvas, warmL.RecessedWell, warmD.Canvas)
+	}
+
+	amberL := TokensFor(PresetAmber, false, true)
+	amberD := TokensFor(PresetAmber, true, true)
+	if amberL.Canvas != s.Hex("#F2F1EE") || amberL.InfoText != s.Hex("#B4631E") || amberD.Canvas != s.Hex("#1B1613") || amberD.Accent != s.Hex("#E59642") {
+		t.Fatalf("amber 2C preset mismatch: light=%v info=%v dark=%v accent=%v", amberL.Canvas, amberL.InfoText, amberD.Canvas, amberD.Accent)
+	}
+
+	zincL := TokensFor(PresetZinc, false, true)
+	zincD := TokensFor(PresetZinc, true, true)
+	if zincL.Canvas != s.Hex("#F3F4F3") || zincL.RecessedWell != s.Hex("#ECEFEE") || zincL.Accent != s.Hex("#344E63") || zincD.Canvas != s.Hex("#1C232C") {
+		t.Fatalf("zinc 2D preset mismatch: light=%v well=%v accent=%v dark=%v", zincL.Canvas, zincL.RecessedWell, zincL.Accent, zincD.Canvas)
 	}
 
 	lt, dt := LightTheme(), DarkTheme()
@@ -51,16 +58,16 @@ func TestDesignTokens(t *testing.T) {
 		t.Fatal("painter tokens do not follow the dark palette")
 	}
 
-	if !(light.TextPage == 20 && light.TextSection == 14 && light.TextBody == 13 && light.TextProse == 14 && light.TextData == 13 && light.TextMeta == 12) {
-		t.Fatalf("typography hierarchy mismatch with Obsidian Pro precision scale: %+v", light)
+	if !(light.TextPage == 18 && light.TextSection == 13 && light.TextBody == 13 && light.TextProse == 13 && light.TextData == 12 && light.TextMeta == 11) {
+		t.Fatalf("typography hierarchy mismatch with Obsidian × Tern precision scale: %+v", light)
 	}
-	if light.RowHeight != 28 || light.ButtonHeight != 28 || light.InputHeight != 28 {
-		t.Fatalf("control metrics mismatch with Obsidian Pro scale: row=%d btn=%d inp=%d", light.RowHeight, light.ButtonHeight, light.InputHeight)
+	if light.RowHeight != 24 || light.ButtonHeight != 26 || light.InputHeight != 26 {
+		t.Fatalf("control metrics mismatch with Obsidian × Tern scale: row=%d btn=%d inp=%d", light.RowHeight, light.ButtonHeight, light.InputHeight)
 	}
 	if light.ControlRadius != 6 || light.PanelRadius != 10 || light.DialogRadius != 14 {
-		t.Fatalf("radius scale mismatch with Obsidian Pro scale: control=%d panel=%d dialog=%d", light.ControlRadius, light.PanelRadius, light.DialogRadius)
+		t.Fatalf("radius scale mismatch with Obsidian × Tern scale: control=%d panel=%d dialog=%d", light.ControlRadius, light.PanelRadius, light.DialogRadius)
 	}
-	if light.IconSm < 14 || light.IconMd < 16 || light.IconLg < 18 {
+	if light.IconSm < 12 || light.IconMd < 14 || light.IconLg < 16 {
 		t.Fatalf("icon scale tokens too small for desktop readability: %+v", light)
 	}
 	SetAccessibilityPrefs(1.2, false)
@@ -94,7 +101,7 @@ func TestDesignTokens(t *testing.T) {
 	if dark.GhostHover.A == 0 || dark.TopHighlight.A == 0 || dark.BorderFocused != dark.Accent {
 		t.Fatalf("expected Zed-inspired interaction state & top highlight tokens in dark mode: %+v", dark)
 	}
-	if light.IconSm != 14 || light.IconMd != 16 || light.IconLg != 18 || light.IconBoxSize != 20 || light.PillRadius != 999 {
+	if light.IconSm != 12 || light.IconMd != 14 || light.IconLg != 16 || light.IconBoxSize != 20 || light.PillRadius != 999 {
 		t.Fatalf("optical icon/box/pill tokens mismatch: %+v", light)
 	}
 
@@ -187,7 +194,7 @@ func TestDarkroomAndSpecularTokens(t *testing.T) {
 }
 
 func TestTopinspoOpticalCraftTokensAcrossPresets(t *testing.T) {
-	for _, preset := range []string{PresetPaper, PresetZinc, PresetWarm} {
+	for _, preset := range []string{PresetPaper, PresetWarm, PresetAmber, PresetZinc} {
 		lt := TokensFor(preset, false, true)
 		dk := TokensFor(preset, true, true)
 

@@ -8,6 +8,7 @@ import (
 	nousui "github.com/LLLin000/AsterNous/ui"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/craft"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/LLLin000/AsterUI/motion"
 	"github.com/egoist/mygo"
@@ -1625,22 +1626,119 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 					{
 						ID:       "theme-preset",
 						Title:    "配色方案",
-						Keywords: []string{"preset", "paper", "zinc", "warm", "配色", "画布", "冷灰", "纯白"},
+						Keywords: []string{"preset", "paper", "warm", "amber", "zinc", "配色", "画布", "冷瓷", "宣瓷", "琥珀", "普鲁士"},
+						Stacked:  true,
 						Build: func() {
-							c := ui.Current()
-							if s.ThemePreset == "" || s.ThemePreset == "aurora" || s.ThemePreset == "obsidian" {
+							switch s.ThemePreset {
+							case theme.PresetPaper, theme.PresetWarm, theme.PresetAmber, theme.PresetZinc:
+							default:
 								s.ThemePreset = theme.PresetPaper
 							}
-							opts := []components.SelectOption[string]{
-								{Value: theme.PresetPaper, Label: "纯净白纸"},
-								{Value: theme.PresetZinc, Label: "冷银灰"},
-								{Value: theme.PresetWarm, Label: "暖润纸面"},
+							type presetSpec struct {
+								Value     string
+								Label     string
+								LightDesc string
+								DarkDesc  string
 							}
-							settingsSelect(s, "theme-preset", s.ThemePreset, opts, c.Theme().Space(32), func(v string) {
-								s.ThemePreset = v
-								s.SyncThemeLook()
-								s.notifySettingsChanged()
-								s.Invalidate()
+							presets := []presetSpec{
+								{theme.PresetPaper, "冷瓷水银", "冷瓷白", "曜石水银"},
+								{theme.PresetWarm, "温润宣瓷", "温润米瓷×釉绿", "松烟秘色"},
+								{theme.PresetAmber, "石板琥珀", "石板雾灰×琥珀", "烟熏胡桃×暖琥珀"},
+								{theme.PresetZinc, "冷玉普鲁士", "冷玉青灰×普鲁士墨", "雾夜石板×普鲁士霜"},
+							}
+							ui.Box().Role(ui.RoleRadioGroup).Label("配色方案").Style(
+								style.Width(style.Fill),
+								style.Columns(style.Repeat(2, style.Fr(1))),
+								style.Gap(float32(tok.Spacing8)),
+							).Children(func() {
+								for _, pr := range presets {
+									pr := pr
+									active := s.ThemePreset == pr.Value
+									pt := theme.TokensFor(pr.Value, tok.Dark, tok.LiquidGlass)
+									desc := pr.LightDesc
+									if tok.Dark {
+										desc = pr.DarkDesc
+									}
+									bg := tok.Surface
+									borderCol := tok.BorderSubtle
+									var borderW float32 = 1
+									if active {
+										bg = tok.SelectedRow
+										borderCol = tok.Accent
+									}
+									tile := ui.ButtonBase().Key("set-preset-"+pr.Value).
+										Role(ui.RoleRadio).
+										Label(pr.Label).
+										Checked(active).
+										Style(
+											style.Width(style.Fill),
+											style.MinWidth(0),
+											style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+											style.Radius(float32(tok.ControlRadius)),
+											style.Background(bg),
+											style.BorderWidth(borderW),
+											style.BorderColor(borderCol),
+											style.Justify(style.Start),
+											style.Align(style.Center),
+											style.When(!active, style.Hover(style.Background(tok.GhostHover))),
+											ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+										).
+										OnClick(func() {
+											if s.ThemePreset != pr.Value {
+												s.ThemePreset = pr.Value
+												s.SyncThemeLook()
+												s.notifySettingsChanged()
+												s.Invalidate()
+											}
+										})
+									theme.ApplyTactilePress(tile)
+									kit.ApplyFocusRing(tile, tok)
+									tile.Children(func() {
+										ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+											// 2-swatch geometric preview (Surface + Accent from preset tokens)
+											ui.Box().Style(
+												style.Width(float32(tok.Spacing24)+float32(tok.Spacing4)),
+												style.Height(float32(tok.Spacing16)),
+												style.Radius(float32(tok.ControlRadius)*0.5),
+												style.BorderWidth(1),
+												style.BorderColor(tok.Line2),
+												style.Overflow(style.Clip),
+												style.NoShrink(true),
+											).Children(func() {
+												ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(0)).Children(func() {
+													ui.Box().Style(style.Grow(3), style.Height(style.Fill), style.Background(pt.Surface))
+													ui.Box().Style(style.Grow(2), style.Height(style.Fill), style.Background(pt.Accent))
+												})
+											})
+											ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+												fw := style.Medium
+												if active {
+													fw = style.Semibold
+												}
+												ui.Text(pr.Label).Style(
+													style.FontSize(float32(tok.TextData)),
+													style.FontWeight(fw),
+													style.TextColor(tok.Text),
+													style.SingleLine(true),
+													style.Ellipsis("…"),
+												)
+												ui.Text(desc).Style(
+													style.FontSize(float32(tok.TextMeta)),
+													style.TextColor(tok.TextMuted),
+													style.SingleLine(true),
+													style.Ellipsis("…"),
+												)
+											})
+											if active {
+												geo.StatusGlyph(tok.Tokens, geo.StatusDone,
+													geo.WithStatusSize(12),
+													geo.WithStatusColor(tok.Accent),
+													geo.WithStatusLabel("已选中"),
+												)
+											}
+										})
+									})
+								}
 							})
 						},
 					},
@@ -1710,20 +1808,86 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 					{
 						ID:       "ui-density",
 						Title:    "界面密度",
-						Keywords: []string{"density", "compact", "comfortable", "密度", "紧凑", "舒展"},
+						Keywords: []string{"density", "compact", "comfortable", "密度", "紧凑", "标准", "舒适"},
+						Stacked:  true,
 						Build: func() {
-							c := ui.Current()
 							s.Density = theme.NormalizeDensity(s.Density)
-							opts := []components.SelectOption[string]{
-								{Value: theme.DensityCompact, Label: "紧凑"},
-								{Value: theme.DensityDefault, Label: "标准"},
-								{Value: theme.DensityComfortable, Label: "舒展"},
+							type densitySpec struct {
+								Value     string
+								Label     string
+								MeterFrac float32
 							}
-							settingsSelect(s, "ui-density", s.Density, opts, c.Theme().Space(32), func(v string) {
-								s.Density = v
-								s.SyncThemeLook()
-								s.notifySettingsChanged()
-								s.Invalidate()
+							densities := []densitySpec{
+								{theme.DensityCompact, "紧凑", 1.0},
+								{theme.DensityDefault, "标准", 0.66},
+								{theme.DensityComfortable, "舒适", 0.34},
+							}
+							ui.Box().Role(ui.RoleRadioGroup).Label("界面密度").Style(
+								style.Width(style.Fill),
+								style.Columns(style.Repeat(3, style.Fr(1))),
+								style.Gap(float32(tok.Spacing8)),
+							).Children(func() {
+								for _, d := range densities {
+									d := d
+									active := s.Density == d.Value
+									bg := tok.Surface
+									borderCol := tok.BorderSubtle
+									meterCol := tok.TextMuted.Alpha(0.75)
+									fg := tok.TextMuted
+									fw := style.Medium
+									if active {
+										bg = tok.SelectedRow
+										borderCol = tok.Accent
+										meterCol = tok.Accent
+										fg = tok.Text
+										fw = style.Semibold
+									}
+									btn := ui.ButtonBase().Key("set-density-"+d.Value).
+										Role(ui.RoleRadio).
+										Label(d.Label).
+										Checked(active).
+										Style(
+											style.Width(style.Fill),
+											style.MinWidth(0),
+											style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
+											style.Radius(float32(tok.ControlRadius)),
+											style.Background(bg),
+											style.BorderWidth(1),
+											style.BorderColor(borderCol),
+											style.Align(style.Center),
+											style.Justify(style.Center),
+											style.When(!active, style.Hover(style.Background(tok.GhostHover))),
+											ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+										).
+										OnClick(func() {
+											if s.Density != d.Value {
+												s.Density = d.Value
+												s.SyncThemeLook()
+												s.notifySettingsChanged()
+												s.Invalidate()
+											}
+										})
+									theme.ApplyTactilePress(btn)
+									kit.ApplyFocusRing(btn, tok)
+									btn.Children(func() {
+										ui.Row().Style(style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+											geo.DensityMeter(tok.Tokens, d.MeterFrac,
+												geo.WithDensityStyle(geo.DensityDiscrete),
+												geo.WithDensityBars(3),
+												geo.WithDensityWidth(24),
+												geo.WithDensityHeight(6),
+												geo.WithDensityColor(meterCol),
+												geo.WithDensityLabel(d.Label),
+											)
+											ui.Text(d.Label).Style(
+												style.FontSize(float32(tok.TextData)),
+												style.FontWeight(fw),
+												style.TextColor(fg),
+												style.SingleLine(true),
+											)
+										})
+									})
+								}
 							})
 						},
 					},

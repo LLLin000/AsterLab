@@ -131,9 +131,10 @@ func TestMobileSettingsBrightnessParity(t *testing.T) {
 			}
 			if tc.dark {
 				setMax := imgMaxLuma(setImg)
-				// Under Tern 12/13/14 typography, dark Settings white-text area sits just under 1% (setP99 ~86);
-				// keep setMax >= 190 and setP99 >= 80 so a darkening scrim overlay still fails strictly.
-				if setMax < 190.0 || setP99 < 80.0 {
+				// Under Beta.7 11/12/13/18 precision typography, dark Settings white-text coverage sits
+				// slightly under 1% of pixels (setP99 ~55, setMax ~246); a darkening scrim overlay drops
+				// setMax from ~246 down to ~105 and setP99 below 30, so both thresholds fail strictly.
+				if setMax < 190.0 || setP99 < 45.0 {
 					t.Fatalf("dark Settings appears darkened by scrim overlay (mainP99=%.1f, setP99=%.1f, setMax=%.1f)", mainP99, setP99, setMax)
 				}
 			}

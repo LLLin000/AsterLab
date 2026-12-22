@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/craft"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/schedule"
@@ -286,6 +287,56 @@ func vivariumStatusInfo(status string) (string, components.BadgeVariant) {
 	default:
 		return "正常在养", components.BadgeSuccess
 	}
+}
+
+func vivariumStatusGlyph(tok theme.Tokens, status, label string) {
+	state := geo.StatusDone
+	fg := tok.TextMuted
+	switch strings.TrimSpace(status) {
+	case "quarantine":
+		state = geo.StatusBlocked
+		fg = tok.WarningText
+	case "in_study":
+		state = geo.StatusActive
+		fg = tok.Accent
+	case "breeding":
+		state = geo.StatusDone
+		fg = tok.Success
+	case "archived":
+		state = geo.StatusExcluded
+		fg = tok.TextMuted
+	default:
+		state = geo.StatusDone
+		fg = tok.Success
+	}
+	ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)), style.NoShrink(true)).Children(func() {
+		opts := []geo.StatusOption{geo.WithStatusSize(float32(tok.Spacing12)), geo.WithStatusLabel(label)}
+		if state == geo.StatusDone {
+			opts = append(opts, geo.WithSignalDone())
+		}
+		geo.StatusGlyph(tok.Tokens, state, opts...)
+		ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(fg), style.SingleLine(true))
+	})
+}
+
+func vivariumSexRatioBar(tok theme.Tokens, cg VivariumCage, height, width float32) {
+	total := cg.TotalAnimals()
+	if total <= 0 {
+		return
+	}
+	mFrac := float32(max(0, cg.MaleCount)) / float32(total)
+	fFrac := float32(max(0, cg.FemaleCount)) / float32(total)
+	opts := []geo.RatioOption{
+		geo.WithRatioHeight(height),
+		geo.WithRatioLabel(fmt.Sprintf("%s 性别比 %d♂/%d♀", cg.CageCode, cg.MaleCount, cg.FemaleCount)),
+	}
+	if width > 0 {
+		opts = append(opts, geo.WithRatioWidth(width))
+	}
+	geo.RatioBar(tok.Tokens, []geo.RatioSegment{
+		{Fraction: mFrac, Color: tok.InfoText, Label: "雄性"},
+		{Fraction: fFrac, Color: tok.TextMuted.Alpha(0.35), Label: "雌性"},
+	}, opts...)
 }
 
 // OpenNewVivariumDialog opens the modal form to register a new animal cage card.
@@ -800,7 +851,7 @@ func renderVivariumCageCard(w *Workspace, tok theme.Tokens, cg VivariumCage, now
 	if hasSpec && spec.DefaultUnit != "" {
 		unit = spec.DefaultUnit
 	}
-	statusTxt, statusTone := vivariumStatusInfo(cg.Status)
+	statusTxt, _ := vivariumStatusInfo(cg.Status)
 	densityWarn := VivariumDensityWarning(cg)
 	ageLabel := VivariumAgeLabel(cg.DOB, now)
 
@@ -818,11 +869,11 @@ func renderVivariumCageCard(w *Workspace, tok theme.Tokens, cg VivariumCage, now
 
 	card.Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-			// Header: Cage code + Strain + Status badge
+			// Header: Cage code + Strain + Status glyph
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Text(cg.CageCode).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
 				ui.Text(cg.Strain).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-				components.Badge(statusTxt, statusTone)
+				vivariumStatusGlyph(tok, cg.Status, statusTxt)
 			})
 
 			// Body: Animal vector sticker + census / genotype / age / weight
@@ -834,6 +885,9 @@ func renderVivariumCageCard(w *Workspace, tok theme.Tokens, cg VivariumCage, now
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
 					census := fmt.Sprintf("♂ %d · ♀ %d（共 %d %s）", cg.MaleCount, cg.FemaleCount, cg.TotalAnimals(), unit)
 					ui.Text(census).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
+					if cg.TotalAnimals() > 0 {
+						vivariumSexRatioBar(tok, cg, float32(tok.Spacing4)*1.25, 0)
+					}
 					metaParts := []string{}
 					if cg.Genotype != "" {
 						metaParts = append(metaParts, "基因型 "+cg.Genotype)
@@ -868,10 +922,16 @@ func renderVivariumCageCard(w *Workspace, tok theme.Tokens, cg VivariumCage, now
 				if cg.IACUCNo != "" {
 					components.Badge("IACUC "+cg.IACUCNo, components.BadgeNeutral)
 				} else {
-					components.Badge("待补伦理批件", components.BadgeWarning)
+					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+						geo.StatusGlyph(tok.Tokens, geo.StatusBlocked, geo.WithStatusSize(float32(tok.Spacing12)), geo.WithStatusLabel("待补伦理批件"))
+						ui.Text("待补伦理批件").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.WarningText), style.SingleLine(true))
+					})
 				}
 				if densityWarn != "" {
-					components.Badge(densityWarn, components.BadgeDanger)
+					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+						geo.StatusGlyph(tok.Tokens, geo.StatusDanger, geo.WithStatusSize(float32(tok.Spacing12)), geo.WithStatusLabel(densityWarn))
+						ui.Text(densityWarn).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.DangerText), style.SingleLine(true))
+					})
 				}
 				if cg.ExperimentRef != "" {
 					ui.Text(cg.ExperimentRef).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
@@ -944,7 +1004,12 @@ func renderVivariumTableView(w *Workspace, tok theme.Tokens, filtered []Vivarium
 		case 2:
 			ui.Text(firstNonEmptyStr(cg.Genotype, "—")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 		case 3:
-			ui.Textf("%d♂/%d♀", cg.MaleCount, cg.FemaleCount).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.Text), style.SingleLine(true))
+			ui.Row().Style(style.Align(style.Center), style.Justify(style.End), style.Gap(float32(tok.Spacing4))).Children(func() {
+				if cg.TotalAnimals() > 0 {
+					vivariumSexRatioBar(tok, cg, float32(tok.Spacing4), float32(tok.Spacing24))
+				}
+				ui.Textf("%d♂/%d♀", cg.MaleCount, cg.FemaleCount).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.Text), style.SingleLine(true))
+			})
 		case 4:
 			ui.Text(VivariumAgeLabel(cg.DOB, now)).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.SingleLine(true))
 		case 5:
@@ -967,10 +1032,10 @@ func renderVivariumTableView(w *Workspace, tok theme.Tokens, filtered []Vivarium
 		case 7:
 			ui.Text(firstNonEmptyStr(cg.IACUCNo, "—")).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 		case 8:
-			txt, tone := vivariumStatusInfo(cg.Status)
+			txt, _ := vivariumStatusInfo(cg.Status)
 			stBtn := ui.ButtonBase().Key("viv-tbl-st-" + cg.ID).Label("切换状态 " + txt)
 			stBtn.Children(func() {
-				components.Badge(txt, tone)
+				vivariumStatusGlyph(tok, cg.Status, txt)
 			})
 			stBtn.OnClick(func() {
 				if idx := w.findVivariumCageIdx(cg.ID); idx >= 0 {
@@ -1680,7 +1745,7 @@ func renderMobileVivariumCageRow(w *Workspace, tok theme.Tokens, cg VivariumCage
 	if hasSpec && spec.DefaultUnit != "" {
 		unit = spec.DefaultUnit
 	}
-	statusTxt, statusTone := vivariumStatusInfo(cg.Status)
+	statusTxt, _ := vivariumStatusInfo(cg.Status)
 	densityWarn := VivariumDensityWarning(cg)
 	ageLabel := VivariumAgeLabel(cg.DOB, now)
 
@@ -1701,7 +1766,7 @@ func renderMobileVivariumCageRow(w *Workspace, tok theme.Tokens, cg VivariumCage
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 					ui.Text(cg.CageCode).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
 					ui.Text(cg.Strain).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-					components.Badge(statusTxt, statusTone)
+					vivariumStatusGlyph(tok, cg.Status, statusTxt)
 				})
 				meta := fmt.Sprintf("♂%d ♀%d (%d%s)", cg.MaleCount, cg.FemaleCount, cg.TotalAnimals(), unit)
 				if ageLabel != "—" {
@@ -1714,6 +1779,9 @@ func renderMobileVivariumCageRow(w *Workspace, tok theme.Tokens, cg VivariumCage
 					meta += " · " + loc
 				}
 				ui.Text(meta).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+				if cg.TotalAnimals() > 0 {
+					vivariumSexRatioBar(tok, cg, float32(tok.Spacing4), 0)
+				}
 				if densityWarn != "" {
 					ui.Text("⚠ "+densityWarn).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.DangerText), style.SingleLine(true), style.Ellipsis("…"))
 				}
@@ -1758,7 +1826,7 @@ func renderMobileVivariumLedgerList(w *Workspace, tok theme.Tokens, filtered []V
 				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 			}
 			spec, _ := labsticker.LookupAnimal(cg.Species)
-			statusTxt, statusTone := vivariumStatusInfo(cg.Status)
+			statusTxt, _ := vivariumStatusInfo(cg.Status)
 			ui.Row().Key("mb-viv-tbl-"+cg.ID).Style(style.Width(style.Fill), style.Padding(t.Space(3), t.Space(3)), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 				infoBtn := ui.ButtonBase().Key("mb-viv-tbl-open-"+cg.ID).
 					Label("查看笼卡 "+cg.CageCode).
@@ -1789,7 +1857,7 @@ func renderMobileVivariumLedgerList(w *Workspace, tok theme.Tokens, filtered []V
 				})
 				stBtn := ui.ButtonBase().Key("mb-viv-tbl-st-" + cg.ID).Label("切换状态 " + statusTxt).Style(style.NoShrink(true))
 				stBtn.Children(func() {
-					components.Badge(statusTxt, statusTone)
+					vivariumStatusGlyph(tok, cg.Status, statusTxt)
 				})
 				stBtn.OnClick(func() {
 					if idx := w.findVivariumCageIdx(cg.ID); idx >= 0 {

@@ -257,7 +257,7 @@ func TestBlankNotebookBiofilmE2E(t *testing.T) {
 	}
 
 	// 6. Switch to ModeLab -> verify plan safety & 0 blocking -> record in-situ observation.
-	if err := tm.click(tt, "实验"); err != nil {
+	if err := tm.click(tt, "实验执行模式 · 防误触 (Ctrl+E)"); err != nil {
 		t.Fatalf("switch to ModeLab: %v", err)
 	}
 	if !scrollAnyDir("实验空白补记区") {
@@ -275,7 +275,7 @@ func TestBlankNotebookBiofilmE2E(t *testing.T) {
 	}
 
 	// 7. Switch to ModeManuscript -> verify unified presentation & zero raw tokens.
-	if err := tm.click(tt, "手稿"); err != nil {
+	if err := tm.click(tt, "科学手稿视图"); err != nil {
 		t.Fatalf("switch to ModeManuscript: %v", err)
 	}
 	if !tt.HasText("实验因素矩阵") || !tt.HasText("共享处理条件 · 独立物理容器") {

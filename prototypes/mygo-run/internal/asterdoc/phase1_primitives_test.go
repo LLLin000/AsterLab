@@ -204,12 +204,17 @@ func TestPhase1ChecklistUniqueIDAndManualCollapseZoomReset(t *testing.T) {
 		t.Fatal("expected step 1 to be collapsed after clicking fold button")
 	}
 
-	// Now click '全文' again — must expand step 1 back out!
-	if err := tt.Click("全文"); err != nil {
-		t.Fatalf("Click '全文' failed: %v", err)
+	if view.SemanticZoom() != -1 {
+		t.Fatalf("expected SemanticZoom()==-1 after manual collapse, got %d", view.SemanticZoom())
 	}
+
+	// Now select '全文' again via SetSemanticZoom(2) — must expand step 1 back out!
+	view.SetSemanticZoom(2)
 	tt.Frame()
 	if view.stepCollapsed[st.Roots[0].ID] {
-		t.Fatal("expected clicking '全文' after manual collapse to expand step 1")
+		t.Fatal("expected SetSemanticZoom(2) after manual collapse to expand step 1")
+	}
+	if view.SemanticZoom() != 2 {
+		t.Fatalf("expected SemanticZoom()==2, got %d", view.SemanticZoom())
 	}
 }

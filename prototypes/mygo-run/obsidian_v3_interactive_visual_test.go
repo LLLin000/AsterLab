@@ -415,13 +415,16 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
-		if err := st.RightClick("L929 药物梯度测定"); err != nil {
-			t.Fatalf("RightClick file tree: %v", err)
+		// Target the first file-tree leaf directly beneath proj1 so it never collides with unified topbar tab text.
+		folderRect, ok := st.Find(proj1)
+		if !ok {
+			t.Fatalf("could not find folder %q in file tree", proj1)
 		}
+		st.RightClickAt(ui.Point{X: folderRect.X + 48, Y: folderRect.Y + folderRect.H + 14})
 		st.Advance(220 * time.Millisecond)
 		st.Frame()
-		if !st.HasText("在新标签页打开") {
-			t.Fatalf("expected file tree context menu item")
+		if !st.HasText("在新标签页打开") && !slices.Contains(st.Menu(), "在新标签页打开") {
+			t.Fatalf("expected file tree context menu item, menu=%v", st.Menu())
 		}
 	})
 

@@ -171,10 +171,16 @@ func TestSemanticZoomAndStepFoldingRender(t *testing.T) {
 	}, 960, 900)
 	tt.Frame()
 	texts := strings.Join(tt.Texts(), "\n")
-	for _, want := range []string{"概览", "聚焦", "全文", "培养皿", "96 孔板", "Timer × 2", "数据表 × 2", "1/2"} {
+	for _, want := range []string{"培养皿", "96 孔板", "Timer × 2", "数据表 × 2", "1/2"} {
 		if !strings.Contains(texts, want) {
 			t.Fatalf("L1 overview missing %q in:\n%s", want, texts)
 		}
+	}
+	if strings.Contains(texts, "概览") && strings.Contains(texts, "聚焦") && strings.Contains(texts, "全文") {
+		t.Fatalf("expected removed doc-overview-strip not to render zoom tabs inside document body")
+	}
+	if view.SemanticZoom() != 0 {
+		t.Fatalf("expected SemanticZoom()==0, got %d", view.SemanticZoom())
 	}
 
 	// 2. L2 Focus opens only the first incomplete step (root 0), keeps root 1 & 2 folded

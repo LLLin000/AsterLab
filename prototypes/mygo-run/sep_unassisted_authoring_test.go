@@ -252,7 +252,7 @@ func TestSEPUnassistedAuthoring_BlankToManuscriptPBS(t *testing.T) {
 	}
 
 	// 4. Switch to "手稿" (ModeManuscript) and verify manuscript.View renders.
-	if err := tm.click(tt, "手稿"); err != nil {
+	if err := tm.click(tt, "科学手稿视图"); err != nil {
 		t.Fatalf("click 手稿: %v", err)
 	}
 	tt.Frame()
@@ -268,7 +268,7 @@ func TestSEPUnassistedAuthoring_BlankToManuscriptPBS(t *testing.T) {
 	}
 
 	// 5. Switch back to "编辑" and trigger Undo (Ctrl+Z).
-	if err := tm.click(tt, "编辑"); err != nil {
+	if err := tm.click(tt, "编辑设计模式 (Ctrl+E)"); err != nil {
 		t.Fatalf("click 编辑: %v", err)
 	}
 	tm.recordFocus(tt, "after-switch-edit")
@@ -304,7 +304,7 @@ func TestSEPUnassistedAuthoring_BlankToManuscriptPBS(t *testing.T) {
 	}
 
 	// 6. Switch to "实验" (ModeLab) and record an observation via real GUI.
-	if err := tm.click(tt, "实验"); err != nil {
+	if err := tm.click(tt, "实验执行模式 · 防误触 (Ctrl+E)"); err != nil {
 		t.Fatalf("click 实验: %v", err)
 	}
 	tm.recordFocus(tt, "after-switch-lab")
@@ -646,7 +646,7 @@ func TestSEPUnassistedAuthoring_InteractiveDensityAndOperateRoundTrip(t *testing
 	}
 
 	// Verify zero caret loss or stuck state when switching back to Edit mode and focusing prose.
-	if err := tm.click(tt2, "编辑"); err != nil {
+	if err := tm.click(tt2, "编辑设计模式 (Ctrl+E)"); err != nil {
 		t.Fatalf("click 编辑 after reload: %v", err)
 	}
 	if err := tm.click(tt2, "科学笔记正文"); err != nil {

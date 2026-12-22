@@ -525,7 +525,7 @@ func computeLivePreviewDecorationsFull(
 				fSize = float32(tok.TextSection) + 2
 				lh = 1.48
 			case 3:
-				fSize = float32(tok.TextSection)
+				fSize = float32(tok.TextSection) + 1
 				lh = 1.45
 			default:
 				fSize = float32(tok.TextProse)

@@ -42,10 +42,12 @@ func withDarkroom(t tokens.Tokens) Tokens {
 
 func normalizePreset(preset string) string {
 	switch strings.ToLower(strings.TrimSpace(preset)) {
-	case PresetZinc:
-		return PresetZinc
 	case PresetWarm:
 		return PresetWarm
+	case PresetAmber:
+		return PresetAmber
+	case PresetZinc:
+		return PresetZinc
 	default:
 		return PresetPaper
 	}
@@ -54,8 +56,9 @@ func normalizePreset(preset string) string {
 const (
 	PresetPaper    = tokens.PresetPaper
 	PresetObsidian = tokens.PresetPaper // Deprecated alias kept for source compatibility
-	PresetZinc     = tokens.PresetZinc
 	PresetWarm     = tokens.PresetWarm
+	PresetAmber    = tokens.PresetAmber
+	PresetZinc     = tokens.PresetZinc
 
 	DensityCompact     = tokens.DensityCompact
 	DensityDefault     = tokens.DensityDefault
@@ -72,7 +75,7 @@ func MixColor(c0, c1 s.Color, frac float32) s.Color {
 	return tokens.MixColor(c0, c1, frac)
 }
 
-// SetActiveLook configures the active surface preset ("paper" | "zinc" | "warm")
+// SetActiveLook configures the active surface preset ("paper" | "warm" | "amber" | "zinc")
 // and whether MyGo Liquid Glass refractive surfaces are active.
 func SetActiveLook(preset string, liquidGlass bool) {
 	tokens.SetActiveLook(preset, liquidGlass)

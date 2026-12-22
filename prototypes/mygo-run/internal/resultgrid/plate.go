@@ -11,6 +11,7 @@ import (
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -76,13 +77,28 @@ func renderPlateView(g *Grid, pool *kit.SignalPool) {
 				ui.Text(sub).Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(tokens.TextMuted))
 			})
 			ui.Spacer()
-			countChip(fmt.Sprintf("已记录 %d", recorded), tokens.SuccessBg, tokens.SuccessText, tokens)
-			countChip(fmt.Sprintf("缺失 %d", missing), tokens.NeutralBg, tokens.NeutralText, tokens)
+			validRecorded := recorded - invalid
+			if validRecorded < 0 {
+				validRecorded = 0
+			}
+			totalCells := validRecorded + missing + excluded + invalid
+			if totalCells > 0 {
+				inv := float32(1.0) / float32(totalCells)
+				segs := []geo.RatioSegment{
+					{Fraction: float32(validRecorded) * inv, Color: tokens.Success, Label: "已记录"},
+					{Fraction: float32(missing) * inv, Color: tokens.Fill3, Label: "缺失"},
+					{Fraction: float32(excluded) * inv, Color: tokens.Warning, Label: "排除"},
+					{Fraction: float32(invalid) * inv, Color: tokens.Danger, Label: "无效"},
+				}
+				geo.RatioBar(tokens.Tokens, segs, geo.WithRatioHeight(6), geo.WithRatioWidth(88), geo.WithRatioLabel("孔板记录进度"))
+			}
+			statusPip(tokens, geo.StatusDone, true, fmt.Sprintf("%d", recorded), fmt.Sprintf("已记录 %d", recorded))
+			statusPip(tokens, geo.StatusPlanned, false, fmt.Sprintf("%d", missing), fmt.Sprintf("缺失 %d", missing))
 			if excluded > 0 {
-				countChip(fmt.Sprintf("排除 %d", excluded), tokens.WarningBg, tokens.WarningText, tokens)
+				statusPip(tokens, geo.StatusExcluded, false, fmt.Sprintf("排除 %d", excluded), fmt.Sprintf("排除 %d", excluded))
 			}
 			if invalid > 0 {
-				countChip(fmt.Sprintf("无效 %d", invalid), tokens.DangerBg, tokens.DangerText, tokens)
+				statusPip(tokens, geo.StatusDanger, false, fmt.Sprintf("无效 %d", invalid), fmt.Sprintf("无效 %d", invalid))
 			}
 			if recorded > 0 {
 				ui.Textf("均值 %.3g", mean).Style(style.FontSize(float32(tokens.TextMeta)), style.TextColor(tokens.TextMuted), style.FontFeatures("tnum"))
@@ -207,9 +223,14 @@ func drawRack(g *Grid, t *ui.Theme, tokens theme.Tokens) {
 		},
 	})
 }
-func countChip(label string, bg, fg style.Color, tokens theme.Tokens) {
-	ui.Row().Style(style.Padding(float32(tokens.Spacing4)*0.5, float32(tokens.Spacing8)), style.Radius(float32(tokens.ControlRadius)), style.Background(bg)).Children(func() {
-		ui.Text(label).Style(style.FontSize(float32(tokens.TextMeta)), style.FontWeight(style.Medium), style.TextColor(fg), style.FontFeatures("tnum"))
+func statusPip(tokens theme.Tokens, state geo.StatusState, signalDone bool, text, aria string) {
+	opts := []geo.StatusOption{geo.WithStatusSize(12), geo.WithStatusLabel(aria)}
+	if signalDone {
+		opts = append(opts, geo.WithSignalDone())
+	}
+	ui.Row().Label(aria).Style(style.Align(style.Center), style.Gap(float32(tokens.Spacing4))).Children(func() {
+		geo.StatusGlyph(tokens.Tokens, state, opts...)
+		ui.Text(text).Style(style.FontSize(float32(tokens.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tokens.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 	})
 }
 

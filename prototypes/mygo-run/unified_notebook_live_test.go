@@ -835,7 +835,7 @@ stage: in_progress
 		}
 		// Hover line 2 ("将 100 ug/mL VEGF 母液稀释至 50 ng/mL...") with REAL Alt held!
 		targetX := box.X + 140
-		targetY := box.Y + 68 // below H2 heading (~36px) + line 1 (~24px) -> middle of line 2
+		targetY := box.Y + box.H*0.44 // middle of line 2 under 13px precision prose scale
 		st.MoveTo(ui.Point{X: targetX, Y: targetY})
 		st.Frame()
 		// Without Alt held, NO NL preview card should appear!
@@ -876,7 +876,7 @@ stage: in_progress
 			t.Fatalf("could not find live markdown editor bounds")
 		}
 		// Hover line 3 ("将 VEGF 母液稀释至 50 ng/mL 工作液" -> missing C1 & V2!) then hold real Alt!
-		line3Y := box.Y + 88
+		line3Y := box.Y + box.H*0.64
 		st.MoveTo(ui.Point{X: box.X+140, Y: line3Y})
 		st.Frame()
 		st.CodeDown(ui.Alt, ui.CodeAltLeft)
@@ -905,7 +905,7 @@ stage: in_progress
 			t.Fatalf("could not find live markdown editor bounds")
 		}
 		// Hover line 1 (12-well plate) and hold real Alt -> opens plate card
-		st.MoveTo(ui.Point{X: box.X+140, Y: box.Y+44})
+		st.MoveTo(ui.Point{X: box.X + 140, Y: box.Y + box.H*0.26})
 		st.Frame()
 		st.CodeDown(ui.Alt, ui.CodeAltLeft)
 		st.Frame()

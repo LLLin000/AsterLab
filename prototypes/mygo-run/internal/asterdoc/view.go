@@ -9,6 +9,7 @@ import (
 
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/craft"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -308,6 +309,63 @@ func (v *View) ensureUI() (*kit.ViewHost, *kit.SignalPool) {
 		v.signals = kit.NewSignalPool()
 	}
 	return v.host, v.signals
+}
+
+// HasTimers reports whether the current document contains any timer module.
+func (v *View) HasTimers() bool {
+	if v == nil || v.Doc == nil {
+		return false
+	}
+	flatMods, _ := flattenModules(v.Doc.Modules)
+	for _, m := range flatMods {
+		if m.Kind == "timer" {
+			return true
+		}
+	}
+	return false
+}
+
+// TimelineOpen reports whether the inline relative timeline panel is expanded.
+func (v *View) TimelineOpen() bool {
+	return v != nil && v.timelineOpen
+}
+
+// ToggleTimeline toggles the inline relative timeline panel.
+func (v *View) ToggleTimeline() {
+	if v == nil {
+		return
+	}
+	v.timelineOpen = !v.timelineOpen
+	v.invalidate()
+}
+
+// SemanticZoom returns the current semantic zoom level (0=概览, 1=聚焦, 2=全文, -1=手动覆盖).
+func (v *View) SemanticZoom() int {
+	if v == nil || !v.docZoomInit {
+		return 2
+	}
+	return v.docZoomTab
+}
+
+// SetSemanticZoom switches the document semantic zoom (0=概览, 1=聚焦, 2=全文)
+// and updates step collapse states immediately.
+func (v *View) SetSemanticZoom(tab int) {
+	if v == nil {
+		return
+	}
+	if tab < 0 || tab > 2 {
+		tab = 2
+	}
+	v.docZoomInit = true
+	v.docZoomTab = tab
+	if v.docZoomSig != nil && v.docZoomSig.Peek() != tab {
+		v.docZoomSig.Set(tab)
+	}
+	if v.Doc != nil {
+		stepTree := CachedParseStepTree(v.Doc.Source, v.Doc, -1)
+		applySemanticZoom(v, stepTree, tab)
+	}
+	v.invalidate()
 }
 
 func (v *View) ensureDocZoomSignal() *ui.Signal[int] {
@@ -636,17 +694,17 @@ func (v *View) renderUnifiedLiveDocument() {
 	v.pillHoveredFNID = ""
 
 	buildDocCol := func() {
-		docGap := float32(tok.Spacing20)
+		docGap := float32(tok.Spacing12)
 		if v.MobileCompact {
 			docGap = float32(tok.Spacing12)
 		}
 		colAttrs := []style.Attr{style.Gap(docGap)}
 		if showSidenotes {
-			colAttrs = append(colAttrs, style.Grow(1), style.MinWidth(0), style.MaxWidth(920))
+			colAttrs = append(colAttrs, style.Grow(1), style.MinWidth(0), style.MaxWidth(860))
 		} else {
 			colAttrs = append(colAttrs, style.Width(style.Fill))
 			if !v.MobileCompact {
-				colAttrs = append(colAttrs, style.MaxWidth(920), style.AlignSelf(style.Center))
+				colAttrs = append(colAttrs, style.MaxWidth(860), style.AlignSelf(style.Center))
 			}
 		}
 		docCol := ui.Column().Key("unified-doc-root").Style(colAttrs...)
@@ -660,8 +718,8 @@ func (v *View) renderUnifiedLiveDocument() {
 				if showSidenotes {
 					w -= sideW + float32(tok.Spacing24)
 				}
-				if w > 920 {
-					w = 920
+				if w > 860 {
+					w = 860
 				}
 				if w < 240 {
 					w = 240
@@ -680,8 +738,8 @@ func (v *View) renderUnifiedLiveDocument() {
 			if showSidenotes {
 				w -= sideW + float32(tok.Spacing24)
 			}
-			if w > 780 {
-				w = 780
+			if w > 700 {
+				w = 700
 			}
 			if w < 320 {
 				w = 320
@@ -691,73 +749,9 @@ func (v *View) renderUnifiedLiveDocument() {
 		v.docRootTopY = docCol.Bounds().Y
 		docCol.Children(func() {
 			v.docBlurPark = ui.Box().Key("doc-blur-park").Focusable().Style(style.Position(style.Absolute))
-			if stepTree != nil && len(stepTree.Roots) > 0 && (len(v.Doc.Modules) > 0 || len(stepTree.Flat) >= 2) {
-				ov := computeDocOverviewSummary(v.Doc, stepTree)
-				ovLine := ov.CompactLine()
-				if v.MobileCompact {
-					ovLine = ov.MobileLine()
-				}
-				ui.Row().Key("doc-overview-strip").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-						ui.Text(ovLine).
-							Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
-					})
-					if ov.TimerCount > 0 {
-						tlCol := tok.TextMuted
-						tlBg := style.Transparent
-						if v.timelineOpen {
-							tlCol = tok.Accent
-							tlBg = tok.InfoBg
-						}
-						tlAttrs := []style.Attr{
-							style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
-							style.Radius(float32(tok.ControlRadius)),
-							style.BorderWidth(0),
-							style.Background(tlBg),
-							ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
-							style.NoShrink(true),
-						}
-						if !v.timelineOpen {
-							tlAttrs = append(tlAttrs, style.Hover(style.Background(tok.GhostHover)))
-						}
-						tlBtn := ui.ButtonBase().Key("doc-tl-toggle").
-							Style(tlAttrs...).
-							Label("时间轴")
-						theme.ApplyTactilePress(tlBtn)
-						tlBtn.Children(func() {
-							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-								ui.Icon(lucide.Clock()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tlCol))
-								if !v.MobileCompact {
-									ui.Text("时间轴").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tlCol), style.SingleLine(true))
-								}
-								chev := lucide.ChevronRight()
-								if v.timelineOpen {
-									chev = lucide.ChevronDown()
-								}
-								ui.Icon(chev).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tlCol))
-							})
-						})
-						tlBtn.OnClick(func() {
-							v.timelineOpen = !v.timelineOpen
-							v.invalidate()
-						})
-					}
-					zoomSig := v.ensureDocZoomSignal()
-					ui.Watch(zoomSig.Get, func(cur, _ int) {
-						if cur >= 0 && cur != v.docZoomTab {
-							v.docZoomTab = cur
-							applySemanticZoom(v, stepTree, cur)
-							v.invalidate()
-						}
-					})
-					ui.Box().Style(style.NoShrink(true)).Children(func() {
-						components.Tabs(zoomSig, []string{"概览", "聚焦", "全文"}, components.TabsSegmented)
-					})
-				})
-				if v.timelineOpen && ov.TimerCount > 0 {
-					if tlNodes := buildRelativeTimeline(v.Doc, stepTree); len(tlNodes) > 0 {
-						v.renderRelativeTimelinePanel(tok, stepTree, tlNodes)
-					}
+			if v.timelineOpen && stepTree != nil {
+				if tlNodes := buildRelativeTimeline(v.Doc, stepTree); len(tlNodes) > 0 {
+					v.renderRelativeTimelinePanel(tok, stepTree, tlNodes)
 				}
 			}
 			renderedTrailingEditableProse := false
@@ -1286,12 +1280,15 @@ func (v *View) renderUnifiedLiveDocument() {
 											}
 										}
 										if sn.ChecksTotal > 0 {
-											pCol := tok.TextMuted
-											if sn.ChecksDone == sn.ChecksTotal {
-												pCol = tok.Success
-											}
-											ui.Textf("%d/%d", sn.ChecksDone, sn.ChecksTotal).
-												Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(pCol), style.FontFeatures("tnum"), style.SingleLine(true))
+											ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+												if sn.ChecksDone >= sn.ChecksTotal {
+													geo.StatusGlyph(tok.Tokens, geo.StatusDone, geo.WithStatusSize(15), geo.WithStatusLabel("检查项已完成"))
+												} else {
+													geo.ProgressRing(tok.Tokens, float32(sn.ChecksDone)/float32(sn.ChecksTotal), geo.WithProgressSize(15), geo.WithProgressLabel("检查项进度"))
+												}
+												ui.Textf("%d/%d", sn.ChecksDone, sn.ChecksTotal).
+													Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+											})
 										}
 										if sn.RunningTimers > 0 {
 											ui.Box().Style(style.Width(float32(tok.Spacing8)*0.75), style.Height(float32(tok.Spacing8)*0.75), style.Radius(float32(tok.PillRadius)), style.Background(tok.InfoText))
@@ -1302,19 +1299,20 @@ func (v *View) renderUnifiedLiveDocument() {
 									ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 										if v.OnSetStepStatus != nil {
 											isDone := sn.Status == StepCompleted
-											lbl := "✓ 完成"
-											col := tok.TextMuted
-											bg := tok.Elevated
+											lbl := "完成"
+											glyph := geo.StatusPlanned
 											if isDone {
 												lbl = "已完成"
-												col = tok.Success
-												bg = tok.SuccessBg
+												glyph = geo.StatusDone
 											}
 											stBtn := ui.ButtonBase().Key("step-done-btn:"+sn.ID).
-												Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(bg), style.BorderWidth(0), style.Hover(style.Background(tok.GhostHover)), ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true})).Label(lbl)
+												Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(style.Transparent), style.BorderWidth(0), style.Hover(style.Background(tok.GhostHover)), ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true})).Label(lbl)
 											theme.ApplyTactilePress(stBtn)
 											stBtn.Children(func() {
-												ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(col), style.SingleLine(true))
+												ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+													geo.StatusGlyph(tok.Tokens, glyph, geo.WithStatusSize(13), geo.WithStatusLabel(lbl))
+													ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.SingleLine(true))
+												})
 											})
 											stBtn.OnClick(func() {
 												next := StepCompleted
@@ -2854,9 +2852,12 @@ func (v *View) plate(p *Plate) {
 			}, false, 1, nil)
 		} else if v.LabMode && !v.ReadOnly && len(selected) > 0 {
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Textf("实验模式已选 %d 孔（设计布局已锁）", len(selected)).
-					Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum")).
-					ContentTransition(theme.NumericRoll(false))
+				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+					geo.StatusGlyph(tok.Tokens, geo.StatusLocked, geo.WithStatusSize(12), geo.WithStatusLabel("设计布局已锁"))
+					ui.Textf("已选 %d 孔", len(selected)).
+						Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum")).
+						ContentTransition(theme.NumericRoll(false))
+				})
 				components.Button("标记 / 取消异常孔", components.ButtonSecondary).OnClick(func() {
 					v.togglePlateExcludedWells(p, selected)
 				})
@@ -3013,6 +3014,10 @@ func (v *View) plate(p *Plate) {
 		_ = dark
 	}
 	renderUnifiedModuleShell(v, plateIcon, p.ID, title, meta, editable, func() {
+		if totalWells > 0 {
+			assignedFrac := float32(len(wells)) / float32(totalWells)
+			geo.ProgressRing(tok.Tokens, assignedFrac, geo.WithProgressSize(14), geo.WithProgressLabel("孔位排布进度"))
+		}
 		if editable && !v.MobileCompact {
 			normTopo := normalizePlateTopology(p.Topology)
 			topoSig := ui.NewSignal(normTopo)

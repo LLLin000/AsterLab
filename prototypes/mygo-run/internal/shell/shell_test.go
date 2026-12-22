@@ -49,10 +49,13 @@ func TestRibbonAndVaultFileTreeNavigation(t *testing.T) {
 	}
 	tt := render(s.navigation, 280, 700)
 	tt.Frame()
-	for _, label := range []string{"实验库", "肿瘤耐药", "L929 生物相容性", "11-19"} {
+	for _, label := range []string{"实验库", "肿瘤耐药", "L929 生物相容性"} {
 		if !tt.HasText(label) {
 			t.Fatalf("missing %q in file tree: %q", label, tt.Texts())
 		}
+	}
+	if tt.HasText("11-19") {
+		t.Fatalf("short date should no longer crowd file-tree leaf rows: %q", tt.Texts())
 	}
 	for _, forbidden := range []string{"实验方案", "Notebook", "实验运行", "实验记录", "资料与工具", "全部实验"} {
 		if tt.HasText(forbidden) {
@@ -546,14 +549,14 @@ func TestObsidianMobileV2FloatingDockTabSwitcherAndEditToolbar(t *testing.T) {
 }
 
 func TestThemePresetAndLiquidGlassSwitching(t *testing.T) {
-	s := &Shell{TodayDate: "2026-11-20", ThemePreset: theme.PresetObsidian, LiquidGlass: true}
+	s := &Shell{TodayDate: "2026-11-20", ThemePreset: theme.PresetPaper, LiquidGlass: true}
 	var gotTok theme.Tokens
 	tt := ui.NewTester(func() {
 		gotTok = s.SyncThemeLook()
 		s.RenderSplitView()
 	}, 1100, 720)
 	tt.Frame()
-	if gotTok.Preset != theme.PresetObsidian || !gotTok.LiquidGlass || gotTok.Canvas != style.Hex("#f7f8fb") {
+	if gotTok.Preset != theme.PresetPaper || !gotTok.LiquidGlass || gotTok.Canvas != style.Hex("#F4F4F3") {
 		t.Fatalf("expected paper liquid glass default, got %+v", gotTok)
 	}
 
@@ -561,8 +564,16 @@ func TestThemePresetAndLiquidGlassSwitching(t *testing.T) {
 	s.Invalidate()
 	tt.Frame()
 	gotTok = theme.GetTokens(s.cachedTheme)
-	if gotTok.Preset != theme.PresetZinc || gotTok.Canvas != style.Hex("#f4f5f7") {
+	if gotTok.Preset != theme.PresetZinc || gotTok.Canvas != style.Hex("#F3F4F3") {
 		t.Fatalf("expected crisp zinc preset after live switch, got %+v", gotTok)
+	}
+
+	s.ThemePreset = theme.PresetAmber
+	s.Invalidate()
+	tt.Frame()
+	gotTok = theme.GetTokens(s.cachedTheme)
+	if gotTok.Preset != theme.PresetAmber || gotTok.Canvas != style.Hex("#F2F1EE") {
+		t.Fatalf("expected amber preset preserved after live switch, got %+v", gotTok)
 	}
 
 	s.ThemePreset = theme.PresetWarm
@@ -570,7 +581,7 @@ func TestThemePresetAndLiquidGlassSwitching(t *testing.T) {
 	s.Invalidate()
 	tt.Frame()
 	gotTok = theme.GetTokens(s.cachedTheme)
-	if gotTok.Preset != theme.PresetWarm || gotTok.LiquidGlass || gotTok.Canvas != style.Hex("#f7f6f3") {
+	if gotTok.Preset != theme.PresetWarm || gotTok.LiquidGlass || gotTok.Canvas != style.Hex("#F5F3EE") {
 		t.Fatalf("expected warm non-glass fallback, got %+v", gotTok)
 	}
 }

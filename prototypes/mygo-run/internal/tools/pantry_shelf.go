@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -1353,16 +1354,46 @@ func renderMobilePantryCardList(
 										ui.Text(sub).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
 									}
 								})
-								if si.BadgeText != "" {
-									tone := components.BadgeNeutral
-									if si.Status == labsticker.StatusNearExpiry {
-										tone = components.BadgeWarning
-									} else if si.Status == labsticker.StatusExpired || si.Status == labsticker.StatusExhausted {
-										tone = components.BadgeDanger
-									} else if si.IsBox {
-										tone = components.BadgeAccent
+								if !si.IsBox {
+									if item, ok := findPantryItemByID(w.Pantry.Items, si.ID); ok {
+										meta := w.MetaForPantryItem(item)
+										if meta.RemainingQty > 0 || meta.LowStockThreshold > 0 {
+											maxVal, levels := pantryStockMeterLevels(tok, meta.RemainingQty, meta.LowStockThreshold)
+											frac := float32(0)
+											if maxVal > 0 {
+												frac = float32(meta.RemainingQty / maxVal)
+											}
+											dOpts := []geo.DensityOption{
+												geo.WithDensityWidth(float32(tok.Spacing48)),
+												geo.WithDensityHeight(float32(tok.Spacing4) * 1.5),
+												geo.WithDensityLabel(fmt.Sprintf("%s 余量 %.1f %s", item.Name, meta.RemainingQty, firstNonEmptyStr(meta.QtyUnit, "mL"))),
+											}
+											if levels != nil && meta.RemainingQty <= levels.Critical {
+												dOpts = append(dOpts, geo.WithDensityColor(tok.Danger))
+											}
+											geo.DensityMeter(tok.Tokens, frac, dOpts...)
+										}
 									}
-									components.Badge(si.BadgeText, tone)
+								}
+								if si.BadgeText != "" {
+									if si.Status == labsticker.StatusNearExpiry || si.Status == labsticker.StatusExpired || si.Status == labsticker.StatusExhausted {
+										stState := geo.StatusBlocked
+										stCol := tok.WarningText
+										if si.Status == labsticker.StatusExpired || si.Status == labsticker.StatusExhausted {
+											stState = geo.StatusDanger
+											stCol = tok.DangerText
+										}
+										ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4)), s.NoShrink(true)).Children(func() {
+											geo.StatusGlyph(tok.Tokens, stState, geo.WithStatusSize(float32(tok.Spacing12)), geo.WithStatusLabel(si.BadgeText))
+											ui.Text(si.BadgeText).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Semibold), s.TextColor(stCol), s.SingleLine(true))
+										})
+									} else {
+										tone := components.BadgeNeutral
+										if si.IsBox {
+											tone = components.BadgeAccent
+										}
+										components.Badge(si.BadgeText, tone)
+									}
 								}
 								ui.Icon(lucide.ChevronRight()).Style(s.Width(float32(tok.IconMd)), s.Height(float32(tok.IconMd)), s.TextColor(tok.TextMuted))
 							})
@@ -1431,22 +1462,43 @@ func renderPantryTableView(w *Workspace, tok theme.Tokens) {
 				ui.Text(dispLoc).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
 			}
 		case 3:
-			tone := components.BadgeNeutral
+			stState := geo.StatusDone
+			stCol := tok.Text
 			switch item.Status {
 			case "near_expiry":
-				tone = components.BadgeWarning
+				stState = geo.StatusBlocked
+				stCol = tok.WarningText
 			case "expired", "exhausted":
-				tone = components.BadgeDanger
+				stState = geo.StatusDanger
+				stCol = tok.DangerText
 			case "opened":
-				tone = components.BadgeAccent
+				stState = geo.StatusActive
+				stCol = tok.Accent
 			}
 			ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-				components.Badge(pantryItemStatus(item), tone)
+				ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
+					opts := []geo.StatusOption{geo.WithStatusSize(float32(tok.Spacing12)), geo.WithStatusLabel(pantryItemStatus(item))}
+					if stState == geo.StatusDone {
+						opts = append(opts, geo.WithSignalDone())
+					}
+					geo.StatusGlyph(tok.Tokens, stState, opts...)
+					ui.Text(pantryItemStatus(item)).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Medium), s.TextColor(stCol), s.SingleLine(true))
+				})
 				if meta.RemainingQty > 0 || meta.LowStockThreshold > 0 {
 					maxVal, levels := pantryStockMeterLevels(tok, meta.RemainingQty, meta.LowStockThreshold)
-					components.Meter(meta.RemainingQty, 0, maxVal, levels).
-						Label(fmt.Sprintf("%s 余量 %.1f %s", item.Name, meta.RemainingQty, firstNonEmptyStr(meta.QtyUnit, "mL"))).
-						Style(s.Width(s.Fill))
+					frac := float32(0)
+					if maxVal > 0 {
+						frac = float32(meta.RemainingQty / maxVal)
+					}
+					dOpts := []geo.DensityOption{
+						geo.WithDensityWidth(float32(tok.Spacing48)),
+						geo.WithDensityHeight(float32(tok.Spacing4) * 1.5),
+						geo.WithDensityLabel(fmt.Sprintf("%s 余量 %.1f %s", item.Name, meta.RemainingQty, firstNonEmptyStr(meta.QtyUnit, "mL"))),
+					}
+					if levels != nil && meta.RemainingQty <= levels.Critical {
+						dOpts = append(dOpts, geo.WithDensityColor(tok.Danger))
+					}
+					geo.DensityMeter(tok.Tokens, frac, dOpts...)
 				}
 			})
 		case 4:

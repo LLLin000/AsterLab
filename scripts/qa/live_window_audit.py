@@ -720,6 +720,16 @@ class LiveWindowAuditor:
                 not has_empty_pin_card and not has_empty_agenda_filler,
                 f"empty_pin_card={has_empty_pin_card}, agenda_filler={has_empty_agenda_filler}",
             )
+            tree_item = find_el(elems, key="tree-file:HUVEC_CCK8_DrugScreen.asterml") or find_el(
+                elems, key_prefix="tree-file:"
+            )
+            tree_w = (parse_bounds(tree_item["bounds"]) or (0, 0, 0, 0))[2] if tree_item else 0.0
+            self.gate(
+                "G-TREE-WIDTH",
+                "Left file tree leaf row width >= 210px (ribbon separated & date column removed)",
+                tree_w >= 210.0,
+                f"tree_row_w={round(tree_w, 1)}px",
+            )
             self.record(
                 "01",
                 "Startup & Home light view",
@@ -830,6 +840,14 @@ class LiveWindowAuditor:
                 time.sleep(0.8)
             _, elems_r = self.client.snapshot(full=True, save_name="05_rich_edit")
             self.scan_anomalies("rich_edit", elems_r)
+            has_ai_scope = bool(find_el(elems_r, key_prefix="doc-ai-scope:"))
+            has_ov_strip = bool(find_el(elems_r, key="doc-overview-strip"))
+            self.gate(
+                "G-DOC-NO-OVERLAP-BARS",
+                "Document header removes doc-ai-scope pill and body removes overlapping doc-overview-strip",
+                not has_ai_scope and not has_ov_strip,
+                f"has_ai_scope={has_ai_scope}, has_ov_strip={has_ov_strip}",
+            )
             shot5 = self.shot("05_rich_edit.png")
             self.record(
                 "03",
@@ -1043,8 +1061,20 @@ class LiveWindowAuditor:
                     if dname == "Outline":
                         ol_cnt = find_el(elems_open, key="rd-ol-count") or find_el(elems_open, label_contains=" 项")
                         ol_w = (parse_bounds(ol_cnt["bounds"]) or (0, 0, 0, 0))[2] if ol_cnt else 0.0
-                        outline_count_ok = bool(ol_cnt and not ol_cnt["offscreen"] and ol_w >= 24.0)
-                        extra = f", count_w={round(ol_w, 1)}px"
+                        outline_count_ok = bool(ol_cnt and not ol_cnt["offscreen"] and ol_w >= 20.0)
+                        rd_rail = find_el(elems_open, key="right-rail-0-0")
+                        rd_cls = find_el(elems_open, key="right-drawer-close") or find_el(elems_open, label="收起抽屉", roles={"button"})
+                        rb = parse_bounds(rd_rail["bounds"]) if rd_rail else None
+                        cb = parse_bounds(rd_cls["bounds"]) if rd_cls else None
+                        gap_r = round(rb[0] - (cb[0] + cb[2]), 1) if (rb and cb) else 999.0
+                        drawer_x_flush_ok = bool(rb and cb and 0.0 <= gap_r <= 28.0)
+                        self.gate(
+                            "G-RIGHT-DRAWER-X-FLUSH",
+                            "Right drawer close 'X' sits flush right against right rail (<= 28px gap, zero titlebar collision)",
+                            drawer_x_flush_ok,
+                            f"rail_left={round(rb[0],1) if rb else None}, x_right={round(cb[0]+cb[2],1) if cb else None}, gap_r={gap_r}px",
+                        )
+                        extra = f", count_w={round(ol_w, 1)}px, x_gap_r={gap_r}px"
                     elif dname == "Calc/Timer":
                         reset_btn = find_el(elems_open, label="重置", roles={"button"})
                         calc_reset_ok = bool(reset_btn and not reset_btn["offscreen"])

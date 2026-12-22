@@ -7,10 +7,12 @@ import (
 	"time"
 
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"asterlab-mygo-prototype/internal/schedule"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/internal/vault"
@@ -345,17 +347,41 @@ func (s *Shell) homeExpiryAlertItems() []QuickPantryItem {
 }
 
 func (s *Shell) homeHasDateItems(ymd string) bool {
+	ov, act, plan, done := s.homeDateLoad(ymd, s.resolvedToday().Format("2006-01-02"))
+	return ov+act+plan+done > 0
+}
+
+func (s *Shell) homeDateLoad(ymd, todayYMD string) (overdue, active, planned, done int) {
 	for _, exp := range s.Experiments {
-		if exp.Date == ymd {
-			return true
+		if exp.IsDerivedStep || exp.Date != ymd {
+			continue
+		}
+		switch exp.Stage {
+		case StageCompleted:
+			done++
+		case StageInProgress:
+			if ymd < todayYMD {
+				overdue++
+			} else {
+				active++
+			}
+		default:
+			planned++
 		}
 	}
 	for _, ev := range s.CalendarEvents {
-		if ev.DateYMD == ymd {
-			return true
+		if ev.DateYMD != ymd {
+			continue
+		}
+		if ev.Done {
+			done++
+		} else if ev.Severity == schedule.SeverityDanger || ev.Severity == schedule.SeverityWarning {
+			overdue++
+		} else {
+			planned++
 		}
 	}
-	return false
+	return overdue, active, planned, done
 }
 
 func (s *Shell) homeView() {
@@ -374,7 +400,7 @@ func (s *Shell) homeView() {
 		todayAg = s.resolveHomeAgenda(today, nowAtToday)
 	}
 
-	scroll := ui.ScrollView().Key("home-scroll").Style(style.Width(style.Fill), style.Height(style.Fill))
+	scroll := ui.ScrollView().Key("home-scroll").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas))
 	if isMobile {
 		scroll.TrackScroll(s.MobileContentScrollState()).
 			ScrollbarInsets(style.Pad(s.MobileTopReserve(), 0, s.MobileBottomReserve(), 0))
@@ -382,43 +408,50 @@ func (s *Shell) homeView() {
 	contentW := s.resolveHomeContentWidth(scroll)
 	wideTwoCol := !isMobile && contentW >= homeWideTwoColBreakpoint
 
-	padTop := float32(tok.Spacing24)
-	padH := float32(tok.Spacing32)
-	padB := float32(tok.Spacing48) * 2
-	if !wideTwoCol && !isMobile {
-		padTop = float32(tok.Spacing16)
-		padH = float32(tok.Spacing24)
-		padB = float32(tok.Spacing32)
-	} else if isMobile {
+	padTop := float32(tok.Spacing16)
+	padH := float32(tok.Spacing24)
+	padB := float32(tok.Spacing32)
+	if isMobile {
 		padTop = s.MobileTopReserve() + float32(tok.Spacing8)
 		padH = float32(tok.Spacing12)
 		padB = max(float32(136), s.MobileBottomReserve()+float32(tok.Spacing48)+float32(tok.Spacing24))
 	}
 
 	scroll.Children(func() {
-		rootCol := ui.Column().Key("home-root-col").Style(style.Width(style.Fill), style.Padding(padTop, padH, padB, padH), style.Gap(float32(tok.Spacing16)), style.Background(tok.Canvas))
-
-		rootCol.Children(func() {
-			s.renderHomeHeader(tok, today, isMobile)
-			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
-
-			if wideTwoCol {
-				ui.Row().Key("home-two-col").Style(style.Width(style.Fill), style.Align(style.Stretch), style.Gap(float32(tok.Spacing24))).Children(func() {
-					ui.Column().Key("home-left-col").Style(style.Grow(3), style.MinWidth(0), style.Gap(float32(tok.Spacing16))).Children(func() {
-						s.renderHomeAgendaColumn(tok, today, todayYMD, selDate, selYMD, selectedAg, todayAg, false)
-					})
-					ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(tok.HairlineDivider))
-					ui.Column().Key("home-right-col").Style(style.Grow(2), style.MinWidth(0), style.Gap(float32(tok.Spacing16))).Children(func() {
-						s.renderHomeUtilityColumn(tok, false)
-					})
-				})
-				return
+		centerWrap := ui.Column().Style(style.Width(style.Fill), style.Align(style.Center))
+		centerWrap.Children(func() {
+			rootAttrs := []style.Attr{
+				style.Width(style.Fill),
+				style.Padding(padTop, padH, padB, padH),
+				style.Gap(float32(tok.Spacing16)),
 			}
+			if !isMobile {
+				rootAttrs = append(rootAttrs, style.MaxWidth(980))
+			}
+			rootCol := ui.Column().Key("home-root-col").Style(rootAttrs...)
 
-			ui.Column().Key("home-single-col").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing16))).Children(func() {
-				s.renderHomeAgendaColumn(tok, today, todayYMD, selDate, selYMD, selectedAg, todayAg, isMobile)
+			rootCol.Children(func() {
+				s.renderHomeHeader(tok, today, isMobile)
 				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
-				s.renderHomeUtilityColumn(tok, isMobile)
+
+				if wideTwoCol {
+					ui.Row().Key("home-two-col").Style(style.Width(style.Fill), style.Align(style.Stretch), style.Gap(float32(tok.Spacing24))).Children(func() {
+						ui.Column().Key("home-left-col").Style(style.Grow(3), style.MinWidth(0), style.Gap(float32(tok.Spacing16))).Children(func() {
+							s.renderHomeAgendaColumn(tok, today, todayYMD, selDate, selYMD, selectedAg, todayAg, false)
+						})
+						ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(tok.HairlineDivider))
+						ui.Column().Key("home-right-col").Style(style.Grow(2), style.MinWidth(0), style.Gap(float32(tok.Spacing16))).Children(func() {
+							s.renderHomeUtilityColumn(tok, false)
+						})
+					})
+					return
+				}
+
+				ui.Column().Key("home-single-col").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing16))).Children(func() {
+					s.renderHomeAgendaColumn(tok, today, todayYMD, selDate, selYMD, selectedAg, todayAg, isMobile)
+					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+					s.renderHomeUtilityColumn(tok, isMobile)
+				})
 			})
 		})
 	})
@@ -442,15 +475,17 @@ func (s *Shell) renderHomeHeader(tok theme.Tokens, today time.Time, isMobile boo
 			quickBtn := ui.ButtonBase().Key("home-quick-open").
 				Style(
 					style.MinHeight(float32(tok.ButtonHeight)),
-					style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+					style.Padding(0, float32(tok.Spacing12)),
 					style.Radius(float32(tok.PillRadius)),
-					style.BorderWidth(0),
+					style.Background(tok.Surface),
+					style.BorderWidth(1),
+					style.BorderColor(tok.Line2),
+					style.Shadow(style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient}),
 					style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true),
-					style.Hover(style.Background(tok.ElementHover)),
+					style.Hover(style.Background(tok.GhostHover)),
 					ui.Animate(&ui.Transition{Animation: theme.MotionInstant}),
 				).
 				Label("快速跳转")
-			theme.ApplyRecessedWell(quickBtn, tok)
 			theme.ApplyTactilePress(quickBtn)
 			kit.ApplyFocusRing(quickBtn, tok)
 			quickBtn.Children(func() {
@@ -602,10 +637,10 @@ func (s *Shell) renderHomeAgendaColumn(
 }
 
 func (s *Shell) renderHomeResumeStrip(tok theme.Tokens, cand homeResumeCandidate) {
-	dotCol := tok.InfoText
+	glyphState := geo.StatusActive
 	statusCol := tok.TextMuted
 	if cand.IsOverdue {
-		dotCol = tok.Warning
+		glyphState = geo.StatusOverdue
 		statusCol = tok.WarningText
 	}
 	sub := cand.StepTitle
@@ -631,11 +666,11 @@ func (s *Shell) renderHomeResumeStrip(tok theme.Tokens, cand homeResumeCandidate
 		style.Overflow(style.Clip),
 	)
 	card.Children(func() {
-		ui.Box().Style(
-			style.Width(6), style.Height(6),
-			style.Radius(float32(tok.PillRadius)),
-			style.Background(dotCol),
-			style.NoShrink(true),
+		geo.StatusGlyph(tok.Tokens, glyphState,
+			geo.WithStatusSize(14),
+			geo.WithStatusBoxSize(float32(tok.IconBoxSize)),
+			geo.WithStatusProgress(0.55),
+			geo.WithStatusLabel(cand.Badge),
 		)
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -688,20 +723,29 @@ func (s *Shell) renderHomeResumeStrip(tok theme.Tokens, cand homeResumeCandidate
 }
 
 func (s *Shell) renderHomeWeekDateStrip(tok theme.Tokens, weekStart time.Time, todayYMD, selYMD string, isMobile bool) {
-	cellH := float32(tok.Spacing48) + float32(tok.Spacing8)
+	cellH := float32(tok.Spacing48)
 	if isMobile {
-		cellH = float32(tok.Spacing48) + float32(tok.Spacing12)
+		cellH = float32(tok.Spacing48) + float32(tok.Spacing8)
 	}
 	innerRad := tok.InnerPanelRadius(tok.Spacing4)
-	track := ui.Row().Key("home-week-strip").Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Padding(float32(tok.Spacing4)), style.BorderWidth(0), style.Gap(float32(tok.Spacing4)))
-	theme.ApplyRecessedWell(track, tok)
+	track := ui.Row().Key("home-week-strip").Style(
+		style.Width(style.Fill),
+		style.Radius(float32(tok.PanelRadius)),
+		style.Padding(float32(tok.Spacing4)),
+		style.Background(tok.Surface),
+		style.BorderWidth(1),
+		style.BorderColor(tok.Line2),
+		style.Shadow(style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient}),
+		style.Gap(float32(tok.Spacing4)),
+	)
 	track.Children(func() {
 		for i := 0; i < 7; i++ {
 			day := weekStart.AddDate(0, 0, i)
 			ymd := day.Format("2006-01-02")
 			isToday := ymd == todayYMD
 			isSel := ymd == selYMD
-			hasItems := s.homeHasDateItems(ymd)
+			ovCnt, actCnt, planCnt, doneCnt := s.homeDateLoad(ymd, todayYMD)
+			totalCnt := ovCnt + actCnt + planCnt + doneCnt
 
 			attrs := []style.Attr{
 				style.Grow(1), style.MinWidth(0), style.Height(cellH),
@@ -712,7 +756,7 @@ func (s *Shell) renderHomeWeekDateStrip(tok theme.Tokens, weekStart time.Time, t
 				ui.Animate(&ui.Transition{Animation: theme.MotionInstant}),
 			}
 			if !isSel && isToday {
-				attrs = append(attrs, style.Background(tok.GhostHover))
+				attrs = append(attrs, style.Background(tok.Fill1))
 			}
 			cell := ui.ButtonBase().Key("home-day-"+ymd).
 				Style(attrs...).
@@ -722,47 +766,33 @@ func (s *Shell) renderHomeWeekDateStrip(tok theme.Tokens, weekStart time.Time, t
 
 			numCol := tok.Text
 			wdCol := tok.TextMuted
-			dotCol := style.Transparent
 			if isSel {
 				numCol = tok.Text
 				wdCol = tok.TextMuted
 				if isToday {
 					wdCol = tok.Accent
 				}
-				if hasItems {
-					dotCol = tok.Accent
-				}
 			} else if isToday {
 				numCol = tok.Accent
 				wdCol = tok.Accent
-				if hasItems {
-					dotCol = tok.Accent
-				}
-			} else if hasItems {
-				dotCol = tok.TextMuted
 			}
 
 			cell.Children(func() {
 				if isSel {
-					pillAttrs := []style.Attr{
-						style.Position(style.Absolute),
-						style.Width(style.Fill), style.Height(style.Fill),
-						style.Radius(innerRad), style.Background(tok.Surface),
-						style.BorderWidth(0),
-						theme.SharedPillTransition("home-week-active-pill"),
-					}
-					if tok.Dark {
-						pillAttrs = append(pillAttrs, style.Shadow(
-							style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
-							style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient},
-						))
-					} else {
-						pillAttrs = append(pillAttrs, style.Shadow(
-							style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient},
-						))
+					pillBg := tok.Fill2
+					if isToday {
+						pillBg = tok.InfoBg
 					}
 					ui.Box().Key("home-week-pill-"+ymd).
-						Style(pillAttrs...).
+						Style(
+							style.Position(style.Absolute),
+							style.Width(style.Fill), style.Height(style.Fill),
+							style.Radius(innerRad),
+							style.Background(pillBg),
+							style.BorderWidth(1),
+							style.BorderColor(tok.Line3),
+							theme.SharedPillTransition("home-week-active-pill"),
+						).
 						PassThrough(true)
 				}
 				contentAttrs := []style.Attr{style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(tok.Spacing4) * 0.5)}
@@ -786,8 +816,33 @@ func (s *Shell) renderHomeWeekDateStrip(tok theme.Tokens, weekStart time.Time, t
 						Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(wdCol), style.SingleLine(true))
 					ui.Textf("%d", day.Day()).
 						Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(numWeight), style.TextColor(numCol), style.FontFeatures("tnum"), style.SingleLine(true))
-					ui.Box().
-						Style(style.Width(float32(tok.Spacing4)), style.Height(float32(tok.Spacing4)), style.Radius(float32(tok.PillRadius)), style.Background(dotCol))
+					if totalCnt == 0 {
+						ui.Box().Style(style.Width(10), style.Height(3))
+					} else {
+						var segs []geo.RatioSegment
+						activePlan := actCnt + planCnt
+						inv := 1.0 / float32(totalCnt)
+						if ovCnt > 0 {
+							segs = append(segs, geo.RatioSegment{Fraction: float32(ovCnt) * inv, Color: tok.Warning, Label: "逾期"})
+						}
+						if activePlan > 0 {
+							segs = append(segs, geo.RatioSegment{Fraction: float32(activePlan) * inv, Color: tok.Text, Label: "进行/计划"})
+						}
+						if doneCnt > 0 {
+							segs = append(segs, geo.RatioSegment{Fraction: float32(doneCnt) * inv, Color: tok.TextMuted.Alpha(0.45), Label: "已完成"})
+						}
+						barW := float32(10)
+						if totalCnt == 2 {
+							barW = 20
+						} else if totalCnt >= 3 {
+							barW = 28
+						}
+						geo.RatioBar(tok.Tokens, segs,
+							geo.WithRatioHeight(3),
+							geo.WithRatioWidth(barW),
+							geo.WithRatioLabel("日期负载"),
+						)
+					}
 				})
 			})
 			cell.OnClick(func() {
@@ -856,7 +911,7 @@ func (s *Shell) renderHomeAgendaBuckets(tok theme.Tokens, ag vault.DayAgendaProj
 		})
 	}
 
-	renderBucket := func(key, heading string, items []vault.AgendaEntry, mode OpenMode, icon *ui.SVG, iconCol style.Color, isWarning bool, hoverAction string) {
+	renderBucket := func(key, heading string, items []vault.AgendaEntry, mode OpenMode, defaultGlyph geo.StatusState, isWarning bool, hoverAction string) {
 		if len(items) == 0 {
 			return
 		}
@@ -885,12 +940,34 @@ func (s *Shell) renderHomeAgendaBuckets(tok theme.Tokens, ag vault.DayAgendaProj
 						timeCol = tok.WarningText
 					}
 
+					glyphState := defaultGlyph
+					var progress float32 = 0.55
+					if it.ChecksTotal > 0 {
+						progress = float32(it.ChecksDone) / float32(it.ChecksTotal)
+					}
+					if key == "today" {
+						switch strings.ToLower(strings.TrimSpace(firstNonEmptyStr(it.Stage, it.Status))) {
+						case string(StageCompleted), "done":
+							glyphState = geo.StatusDone
+						case string(StageInProgress), "active":
+							glyphState = geo.StatusActive
+						case string(StageDraft):
+							glyphState = geo.StatusDraft
+						default:
+							glyphState = geo.StatusPlanned
+						}
+					}
+
 					row := kit.InsetListItem(fmt.Sprintf("hm-it-%s-%d", key, idx), tok, kit.ListItemOptions{
 						Label:    firstNonEmptyStr(it.DocTitle, it.RelPath),
 						Title:    kit.MiddleTruncate(it.DocTitle, 44),
 						Subtitle: sub,
 						StartSlot: func() {
-							kit.IconBox(tok, icon, iconCol)
+							geo.StatusGlyph(tok.Tokens, glyphState,
+								geo.WithStatusSize(14),
+								geo.WithStatusBoxSize(float32(tok.IconBoxSize)),
+								geo.WithStatusProgress(progress),
+							)
 						},
 						EndSlot: func() {
 							if timeLabel != "" {
@@ -923,10 +1000,10 @@ func (s *Shell) renderHomeAgendaBuckets(tok theme.Tokens, ag vault.DayAgendaProj
 		})
 	}
 
-	renderBucket("today", todayHeading, ag.DateActions, OpenModeLab, lucide.FlaskConical(), tok.Accent, false, "继续")
-	renderBucket("completed", "已完成记录", ag.DateCompleted, OpenModeReview, lucide.CircleCheck(), tok.Success, false, "打开")
-	renderBucket("overdue", "需要处理", ag.OverdueIncomplete, OpenModeLab, lucide.TriangleAlert(), tok.Warning, true, "继续")
-	renderBucket("wait", "正在等待", ag.Waiting, OpenModeLab, lucide.Clock(), tok.TextMuted, false, "继续")
+	renderBucket("today", todayHeading, ag.DateActions, OpenModeLab, geo.StatusActive, false, "继续")
+	renderBucket("completed", "已完成记录", ag.DateCompleted, OpenModeReview, geo.StatusDone, false, "打开")
+	renderBucket("overdue", "需要处理", ag.OverdueIncomplete, OpenModeLab, geo.StatusOverdue, true, "继续")
+	renderBucket("wait", "正在等待", ag.Waiting, OpenModeLab, geo.StatusDraft, false, "继续")
 
 	if len(ag.Unscheduled) > 0 {
 		ui.Column().Key("hm-blk-unsched").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -942,7 +1019,10 @@ func (s *Shell) renderHomeAgendaBuckets(tok theme.Tokens, ag vault.DayAgendaProj
 						Label: u.Title,
 						Title: kit.MiddleTruncate(u.Title, 44),
 						StartSlot: func() {
-							kit.IconBox(tok, lucide.CircleDashed(), tok.TextMuted)
+							geo.StatusGlyph(tok.Tokens, geo.StatusDraft,
+								geo.WithStatusSize(14),
+								geo.WithStatusBoxSize(float32(tok.IconBoxSize)),
+							)
 						},
 						EndSlot: func() {
 							if u.Folder != "" {

@@ -57,7 +57,7 @@ func TestManuscriptWorkbench(t *testing.T) {
 			t.Fatalf("expected initial ModeEdit, got %+v", tab)
 		}
 
-		if err := tt.Click("手稿"); err != nil {
+		if err := tt.Click("科学手稿视图"); err != nil {
 			t.Fatalf("click 手稿 segment button: %v", err)
 		}
 		tt.Frame()
@@ -80,7 +80,7 @@ func TestManuscriptWorkbench(t *testing.T) {
 		sh.RenderSplitView()
 	}, 1360, 900, ui.TesterOptions{Dark: false})
 	ttSwitch.Frame()
-	if err := ttSwitch.Click("编辑"); err != nil {
+	if err := ttSwitch.Click("编辑设计模式 (Ctrl+E)"); err != nil {
 		t.Fatalf("click 编辑 segment button: %v", err)
 	}
 	ttSwitch.Frame()

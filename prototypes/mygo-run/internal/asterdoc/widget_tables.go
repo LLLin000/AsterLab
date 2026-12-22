@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -16,8 +17,26 @@ import (
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
-	"github.com/LLLin000/AsterCore/vizui"
 )
+
+func renderGroupDotMatrix(tok theme.Tokens, role string, indN, techR int, dotColor style.Color) {
+	if indN <= 0 || techR <= 0 {
+		return
+	}
+	dotRole := geo.DotTreatment
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "control", "vehicle":
+		dotRole = geo.DotControl
+	case "blank":
+		dotRole = geo.DotBlank
+	}
+	opts := []geo.DotMatrixOption{geo.WithRole(dotRole)}
+	// Omit explicit color override for pseudoreplication so geo.DotMatrix applies tok.Warning.
+	if !(indN == 1 && techR >= 4) {
+		opts = append(opts, geo.WithDotColor(dotColor))
+	}
+	geo.DotMatrix(tok.Tokens, indN, techR, opts...)
+}
 
 func (v *View) renderGroupTable(data map[string]any) {
 	c := ui.Current()
@@ -407,7 +426,7 @@ func (v *View) renderUnifiedGroupTable(
 						ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(dotColor), style.NoShrink(true))
 						ui.Text(gname).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1))
 						if indN > 0 && techR > 0 {
-							vizui.RenderPairedReplicateDots(tok.Tokens, int(indN), int(techR), dotColor)
+							renderGroupDotMatrix(tok, textValue(rm, "role"), int(indN), int(techR), dotColor)
 							ui.Textf("%d 孔", int(indN)*int(techR)).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
 						}
 					})
@@ -759,6 +778,9 @@ func (v *View) renderUnifiedGroupTable(
 							if showTechRepCol {
 								renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing48)*1.05, rowHover)
 							}
+							if !strings.EqualFold(role, "blank") && indN > 0 && techR > 0 {
+								renderGroupDotMatrix(tok, role, int(indN), int(techR), dotColor)
+							}
 							renderDeleteBtn(idx, gid)
 						})
 					}
@@ -1048,7 +1070,7 @@ func (v *View) renderUnifiedGroupTable(
 										ui.Text(nBadge).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true))
 									}
 									if indN > 0 && techR > 0 {
-										vizui.RenderPairedReplicateDots(tok.Tokens, int(indN), int(techR), dotColor)
+										renderGroupDotMatrix(tok, role, int(indN), int(techR), dotColor)
 									}
 								})
 								// Row 3: full-width treatment condition
@@ -1097,7 +1119,7 @@ func (v *View) renderUnifiedGroupTable(
 									if strings.EqualFold(role, "blank") {
 										ui.Text(fmt.Sprintf("%d 个空白孔", v.blankWellCountForGroup(gid, role, indN, techR))).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 									} else if indN > 0 && techR > 0 {
-										vizui.RenderPairedReplicateDots(tok.Tokens, int(indN), int(techR), dotColor)
+										renderGroupDotMatrix(tok, role, int(indN), int(techR), dotColor)
 									}
 								})
 							}

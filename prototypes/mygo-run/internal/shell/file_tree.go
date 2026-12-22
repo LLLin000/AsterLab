@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -32,7 +33,7 @@ func (s *Shell) navigation() {
 		s.EnsureTabs()
 		tok := theme.GetTokens(c.Theme())
 		var inset float32
-		if c != nil {
+		if !s.inSplitViewRoot && c != nil {
 			if tb := c.TitleBar().Get(); tb.Left > 0 {
 				inset = max(tb.Bottom, tb.Height)
 			}
@@ -74,15 +75,8 @@ func (s *Shell) renderRibbon(tok theme.Tokens) {
 		})
 	}
 
-	ui.Column().Style(style.Width(float32(tok.Spacing48)), style.Height(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing4)), style.Gap(float32(tok.Spacing8)), style.Align(style.Center), style.Background(tok.RailBackground)).Children(func() {
-		// AsterLab Brand Mark (optical small variant) -> opens About card
-		renderRailItem("brand", theme.LogoParsedSmall(), "关于 AsterLab", s.VaultSettingsOpen && s.SettingsView.Category == "about", tok.Accent, func() {
-			s.SettingsView.Category = "about"
-			s.VaultSettingsOpen = true
-			s.Invalidate()
-		})
-		ui.Box().Style(style.Width(float32(tok.Spacing24)), style.Height(1), style.Background(tok.Border.Alpha(0.7)))
-
+	ribbonW := float32(tok.Spacing32) + float32(tok.Spacing8)
+	ui.Column().Style(style.Width(ribbonW), style.Height(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing4)), style.Gap(float32(tok.Spacing8)), style.Align(style.Center), style.Background(tok.RailBackground), style.NoShrink(true)).Children(func() {
 		// Home Hub
 		homeCol := tok.TextMuted
 		if homeActive {
@@ -151,7 +145,7 @@ func (s *Shell) renderRibbon(tok theme.Tokens) {
 
 func (s *Shell) renderFileTreePane(tok theme.Tokens) {
 	// Clean desktop header toolbar with proportional standard icons
-	ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+	ui.Row().Style(style.Width(style.Fill), style.MinHeight(float32(tok.Spacing32)), style.Padding(0, float32(tok.Spacing8)), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 		ui.Text("实验库").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted),
 			style.SingleLine(true), style.NoShrink(true))
 		ui.Spacer()
@@ -598,12 +592,6 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 		icon = lucide.Image()
 	}
 
-	// Short date string right-aligned via custom leaf row inside TreeItem
-	shortDate := ""
-	if entry != nil && !isTemplate && len(entry.Date) >= 10 {
-		shortDate = entry.Date[5:10]
-	}
-
 	targetBg := style.Transparent
 	if selected {
 		targetBg = tok.SelectedRow
@@ -619,6 +607,9 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			theme.LiquidSurfaceTransition(),
 		).
 		AccessSelected(selected)
+	if entry != nil && !isTemplate && entry.Date != "" {
+		components.Tooltip(row, node.Name+" · "+entry.Date)
+	}
 	theme.ApplyTactilePress(row)
 	row.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
@@ -634,8 +625,17 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 				style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text),
 				style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0),
 			).TooltipTruncated()
-			if shortDate != "" {
-				ui.Text(shortDate).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true))
+			if entry != nil && !isTemplate && !isAsset {
+				status := strings.ToLower(strings.TrimSpace(entry.Status))
+				todayYMD := s.resolvedToday().Format("2006-01-02")
+				switch {
+				case status == "in_progress" && entry.Date != "" && entry.Date < todayYMD:
+					geo.StatusGlyph(tok.Tokens, geo.StatusOverdue, geo.WithStatusSize(10), geo.WithStatusLabel("已逾期"))
+				case status == "in_progress":
+					geo.StatusGlyph(tok.Tokens, geo.StatusActive, geo.WithStatusSize(10), geo.WithStatusProgress(0.5), geo.WithStatusLabel("进行中"))
+				case status == "completed":
+					geo.StatusGlyph(tok.Tokens, geo.StatusDone, geo.WithStatusSize(10), geo.WithStatusLabel("已完成"))
+				}
 			}
 		})
 	})

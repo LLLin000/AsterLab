@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -569,7 +570,7 @@ func (s *Shell) NewWindow() *kit.SidebarShell {
 	}
 	s.window = kit.NewSidebarShell(kit.SidebarShellOptions{
 		Title:        "AsterLab",
-		SidebarWidth: 256,
+		SidebarWidth: 244,
 		MinWidth:     900,
 		MinHeight:    600,
 		Theme:        theme.Window,
@@ -727,17 +728,22 @@ func (s *Shell) LeftExpanded() bool {
 	return !s.leftCollapsed
 }
 
-// LeftSidebarWidth returns the current desktop left sidebar width (0 when collapsed).
+// LeftSidebarWidth returns the current desktop left chrome width (fixed 40px ribbon
+// plus the resizable file-tree width when expanded).
 func (s *Shell) LeftSidebarWidth() float32 {
-	if s == nil || !s.LeftExpanded() {
+	if s == nil {
 		return 0
+	}
+	const ribbonW = float32(40)
+	if !s.LeftExpanded() {
+		return ribbonW
 	}
 	if s.leftSidebarW != nil {
 		if w := s.leftSidebarW.Peek(); w > 0 {
-			return w
+			return ribbonW + w
 		}
 	}
-	return 256
+	return ribbonW + 244
 }
 
 // RightDrawerWidth returns the current desktop right drawer width (0 when closed).
@@ -1143,7 +1149,7 @@ func currentUIContext() (c *ui.Context) {
 	return ui.Current()
 }
 
-// SyncThemeLook ensures Shell's ThemePreset ("paper" | "zinc" | "warm"),
+// SyncThemeLook ensures Shell's ThemePreset ("paper" | "warm" | "amber" | "zinc"),
 // LiquidGlass, TextScale, and ReduceMotion are synced to package theme and installed on c.
 func (s *Shell) SyncThemeLook() theme.Tokens {
 	c := currentUIContext()
@@ -1307,11 +1313,14 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 		style.Align(style.Center), style.Gap(float32(tok.Spacing12)),
 	).Children(func() {
 		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-			dotCol := tok.Success
+			statusState := geo.StatusDone
 			if warnLbl != "" {
-				dotCol = tok.Warning
+				statusState = geo.StatusBlocked
 			}
-			ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(dotCol))
+			geo.StatusGlyph(tok.Tokens, statusState,
+				geo.WithStatusSize(12),
+				geo.WithStatusLabel(saveLbl),
+			)
 			ui.Text(saveLbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 		})
 		if warnLbl != "" {
@@ -1391,7 +1400,11 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 			btn := ui.ButtonBase().Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius))).Label("查看计时器")
 			btn.Children(func() {
 				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Icon(lucide.Timer()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Accent))
+					geo.ProgressRing(tok.Tokens, 0.65,
+						geo.WithProgressStyle(geo.StyleRing),
+						geo.WithProgressSize(13),
+						geo.WithProgressLabel("运行中计时器"),
+					)
 					ui.Textf("%d", timerTotal).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
 				})
 			})
@@ -1459,17 +1472,25 @@ func (s *Shell) renderLeafPane(tok theme.Tokens, pane *PaneNode) {
 	}
 	isFocusedPane := pane.ID == s.ActivePaneID
 	multiPane := s.leafCount() > 1
+	inlineInTitleBar := s.inSplitViewRoot && !multiPane
+
+	pad := style.Padding(0, float32(tok.Spacing8), float32(tok.Spacing8), float32(tok.Spacing8))
+	if inlineInTitleBar {
+		pad = style.Padding(float32(tok.Spacing8))
+	}
 
 	container := ui.Column().Key("leaf-"+pane.ID).Style(
 		style.Width(style.Fill), style.Height(style.Fill),
 		style.MinWidth(0), style.MinHeight(0),
-		style.Padding(0, float32(tok.Spacing8), float32(tok.Spacing8), float32(tok.Spacing8)),
+		pad,
 		style.Background(tok.SidebarBackground),
 		style.Overflow(style.Clip),
 	)
 	container.Children(func() {
-		// 1. Per-Pane Borderless Tab Strip resting quietly in tok.SidebarBackground
-		s.renderPaneTabBar(tok, pane)
+		// 1. Per-Pane Borderless Tab Strip (skipped when hosted in unified Row 1 titlebar)
+		if !inlineInTitleBar {
+			s.renderPaneTabBar(tok, pane)
+		}
 
 		// 2. Floating Ceramic Workspace Sheet (2026 Fluid Ceramic / Arc-Craft feel)
 		sheet := ui.Column().Key("leaf-sheet-"+pane.ID).Style(
@@ -1580,15 +1601,369 @@ func (s *Shell) renderLeafPane(tok theme.Tokens, pane *PaneNode) {
 	})
 }
 
-func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
+// renderDesktopTitleBar draws Row 1 of the Obsidian x Tern 2-row window frame.
+// It is the sole owner of native TitleBar insets (tb.Left / tb.Right / tb.Height)
+// so Windows caption buttons never invade the tab bar or right companion drawer.
+func (s *Shell) renderDesktopTitleBar(tok theme.Tokens) {
+	c := ui.Current()
+	baseBarH := float32(tok.Spacing32) + float32(tok.Spacing4)
+
+	row := ui.Row().Key("desktop-title-bar").DragWindow().Style(
+		style.Width(style.Fill),
+		style.Background(tok.RailBackground),
+		style.BorderWidth(0, 0, 1, 0),
+		style.BorderColor(tok.HairlineDivider),
+		style.Align(style.Center),
+		style.Gap(float32(tok.Spacing4)),
+		style.NoShrink(true),
+		style.Dynamic(func() style.Attr {
+			var tb ui.TitleBar
+			if c != nil {
+				tb = c.TitleBar().Get()
+			}
+			barH := baseBarH
+			if tb.Height > barH {
+				barH = tb.Height
+			}
+			padL := float32(tok.Spacing8)
+			if tb.Left > padL {
+				padL = tb.Left
+			}
+			padR := float32(tok.Spacing8)
+			if tb.Right > padR {
+				padR = tb.Right
+			}
+			return style.Of(
+				style.Height(barH),
+				style.Padding(0, padR, 0, padL),
+			)
+		}),
+	)
+
+	row.Children(func() {
+		// Compact brand mark button (opens About)
+		brandBtn := components.IconButton(theme.LogoParsedSmall(), "关于 AsterLab", components.ButtonGhost).Key("titlebar-brand")
+		brandBtn.Style(style.TextColor(tok.Accent), style.NoShrink(true))
+		components.Tooltip(brandBtn, "关于 AsterLab")
+		brandBtn.OnClick(func() {
+			s.SettingsView.Category = "about"
+			s.VaultSettingsOpen = true
+			s.Invalidate()
+		})
+
+		// Left Sidebar Toggle (Ctrl+B)
+		leftBtn := components.IconButton(lucide.PanelLeft(), "切换侧栏 (Ctrl+B)", components.ButtonGhost).Key("titlebar-left-toggle")
+		leftBtn.Style(style.NoShrink(true))
+		components.Tooltip(leftBtn, "切换侧栏 (Ctrl+B)")
+		if !s.leftCollapsed {
+			leftBtn.Style(style.Background(tok.AccentSoftBg), style.TextColor(tok.Accent))
+		}
+		leftBtn.OnClick(func() {
+			s.SetLeftExpanded(!s.LeftExpanded())
+		})
+
+		// Back & Forward navigation history
+		backBtn := components.IconButton(lucide.ArrowLeft(), "后退 (Alt+←)", components.ButtonGhost)
+		backBtn.Style(style.NoShrink(true))
+		backBtn.Disabled(!s.CanBack())
+		backBtn.OnClick(func() {
+			s.GoBack()
+			s.Invalidate()
+		})
+		fwdBtn := components.IconButton(lucide.ArrowRight(), "前进 (Alt+→)", components.ButtonGhost)
+		fwdBtn.Style(style.NoShrink(true))
+		fwdBtn.Disabled(!s.CanForward())
+		fwdBtn.OnClick(func() {
+			s.GoForward()
+			s.Invalidate()
+		})
+
+		if s.leafCount() == 1 {
+			if leaf := s.firstLeaf(s.RootPane); leaf != nil {
+				ui.Box().Style(
+					style.Width(1),
+					style.Height(float32(tok.Spacing16)),
+					style.Background(tok.HairlineDivider),
+					style.Margin(0, float32(tok.Spacing4)),
+					style.NoShrink(true),
+				)
+				s.renderInlineTabStrip(tok, leaf)
+				ui.Box().Key("tab-bar-blank-"+leaf.ID).
+					DragWindow().
+					Style(style.Grow(1), style.MinWidth(float32(tok.Spacing16)), style.Height(float32(tok.Spacing24)))
+			} else {
+				ui.Box().DragWindow().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing16)), style.Height(float32(tok.Spacing24)))
+			}
+		} else {
+			ui.Box().DragWindow().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing16)), style.Height(float32(tok.Spacing24)))
+		}
+
+		// Right utility cluster (flush against tb.Right caption reserve)
+		if s.Loading {
+			ui.Text("加载中…").Style(style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)), style.Shrink(0))
+		}
+		if s.Error != "" {
+			ui.Text(s.Error).Style(
+				style.TextColor(tok.Danger), style.FontSize(float32(tok.TextMeta)),
+				style.SingleLine(true), style.Ellipsis("…"), style.MaxWidth(float32(tok.Spacing48)*4),
+			)
+		}
+		cmdBtn := components.IconButton(lucide.Search(), "快速打开 (Ctrl+O)", components.ButtonGhost)
+		cmdBtn.Style(style.NoShrink(true))
+		components.Tooltip(cmdBtn, "快速打开 (Ctrl+O)")
+		cmdBtn.OnClick(func() {
+			s.GlobalSearchOpen = false
+			s.PaletteOpen = true
+			s.PaletteCursor = 0
+			s.Invalidate()
+		})
+		rdBtn := components.IconButton(lucide.PanelRight(), "大纲与速算抽屉", components.ButtonGhost)
+		rdBtn.Style(style.NoShrink(true))
+		components.Tooltip(rdBtn, "大纲与速算抽屉")
+		if s.RightOpen {
+			rdBtn.Style(style.Background(tok.AccentSoftBg), style.TextColor(tok.Accent))
+		}
+		rdBtn.OnClick(func() {
+			s.ToggleRightDrawer()
+		})
+		ui.Show(func() bool {
+			if c == nil {
+				return false
+			}
+			tb := c.TitleBar().Get()
+			return tb.Height > 0 && tb.Right == 0 && tb.Left == 0
+		}, func() {
+			maxBtn := components.IconButton(lucide.Maximize2(), "最大化窗口", components.ButtonGhost)
+			maxBtn.Style(style.NoShrink(true))
+			maxBtn.MaximizeButton()
+		})
+	})
+}
+
+// renderInlineTabStrip renders the horizontal tab scroll strip plus the trailing '+' button
+// directly into the current Row (shared by the unified titlebar and split-pane tab bars).
+func (s *Shell) renderInlineTabStrip(tok theme.Tokens, pane *PaneNode) {
 	c := ui.Current()
 	if s.middleHeld == nil {
 		s.middleHeld = map[string]bool{}
 	}
+	tabScroll := ui.ScrollView().Key("tab-scroll-"+pane.ID).
+		Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Shrink(1), style.MinWidth(0)).
+		ScrollSnap(style.SnapProximity)
+	tabScrollSt := s.scrollStateFor("tab-scroll-" + pane.ID)
+	tabScroll.TrackScroll(tabScrollSt)
+	theme.ApplyEdgeFadeX(tabScroll, tok, tabScrollSt.X() > 2, tabScrollSt.MaxX() == 0 || tabScrollSt.X() < tabScrollSt.MaxX()-2)
+	tabScroll.Children(func() {
+		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+			for idx, tab := range pane.Tabs {
+				idx, tab := idx, tab
+				active := tab.ID == pane.ActiveTabID
+				targetFg := tok.TextMuted
+				if active {
+					targetFg = tok.Text
+				}
+				pillAttrs := []style.Attr{
+					style.Align(style.Center),
+					style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.BorderWidth(0),
+					style.Gap(float32(tok.Spacing4)),
+					style.NoShrink(true),
+					style.SnapAlign(style.Start),
+					style.Background(style.Transparent),
+					style.When(!active, style.Hover(style.Background(tok.GhostHover))),
+					theme.LiquidSurfaceTransition(),
+				}
+				pill := ui.Row().Key("ptab-" + pane.ID + "-" + tab.ID).Style(pillAttrs...)
+				buildTabContextMenu := func(m *kit.Menu) {
+					m.Item("关闭").Shortcut("Ctrl+W").Disabled(tab.Pinned || tab.Kind == TabHome).OnClick(func() {
+						s.CloseTabInPane(pane.ID, tab.ID)
+						s.Invalidate()
+					})
+					m.Item("关闭其他标签页").OnClick(func() {
+						s.CloseOtherTabs(pane.ID, tab.ID)
+						s.Invalidate()
+					})
+					m.Item("关闭右侧标签页").OnClick(func() {
+						s.CloseTabsToRight(pane.ID, tab.ID)
+						s.Invalidate()
+					})
+					m.Separator()
+					m.Item("向右分屏").Shortcut("Ctrl+\\").OnClick(func() {
+						cp := tab
+						cp.ID = ""
+						s.SplitPaneWithTab(pane.ID, cp, "right")
+						s.Invalidate()
+					})
+					m.Item("向下分屏").OnClick(func() {
+						cp := tab
+						cp.ID = ""
+						s.SplitPaneWithTab(pane.ID, cp, "down")
+						s.Invalidate()
+					})
+					if tab.Kind != TabHome {
+						pinLbl := "固定标签页"
+						if tab.Pinned {
+							pinLbl = "取消固定"
+						}
+						m.Item(pinLbl).OnClick(func() {
+							s.TogglePinTab(pane.ID, tab.ID)
+							s.Invalidate()
+						})
+					}
+					if tab.Kind == TabFile && tab.FilePath != "" {
+						m.Separator()
+						m.Item("在文件树中定位").OnClick(func() {
+							s.SelectedTreePath = tab.FilePath
+							if !s.LeftExpanded() {
+								s.SetLeftExpanded(true)
+							} else {
+								s.Invalidate()
+							}
+						})
+						m.Item("复制相对路径").OnClick(func() {
+							if c != nil {
+								c.WriteClipboard(tab.FilePath)
+							}
+						})
+						m.Item("在资源管理器中显示").Disabled(s.OnRevealInExplorer == nil).OnClick(func() {
+							if s.OnRevealInExplorer != nil {
+								s.OnRevealInExplorer(tab.FilePath)
+							}
+						})
+					}
+				}
+				pill.Children(func() {
+					ui.Box().IgnoreInput(true).Style(
+						style.Position(style.Absolute),
+						style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+					).Children(func() {
+						if active {
+							activeAttrs := []style.Attr{
+								style.Position(style.Absolute),
+								style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Background(tok.Surface),
+								style.BorderWidth(0),
+								theme.LiquidLens("tab-active-lens-" + pane.ID),
+							}
+							if tok.Dark {
+								activeAttrs = append(activeAttrs,
+									style.Shadow(
+										style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
+										style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient},
+									),
+								)
+							} else {
+								activeAttrs = append(activeAttrs,
+									style.Shadow(style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient}),
+								)
+							}
+							ui.Box().IgnoreInput(true).Style(activeAttrs...)
+						}
+					})
+					selBtn := ui.ButtonBase().Style(style.Justify(style.Start), style.Align(style.Center)).Label("标签:" + tab.Title)
+					theme.ApplyTactilePress(selBtn)
+					components.Tooltip(selBtn, fmtTabTooltip(tab))
+					selBtn.Children(func() {
+						ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+							var icon *ui.SVG
+							switch tab.Kind {
+							case TabHome:
+								icon = lucide.House()
+							case TabCalendar:
+								icon = lucide.CalendarDays()
+							case TabPantry:
+								icon = lucide.Package()
+							case TabWorkbench:
+								icon = lucide.Wrench()
+							default:
+								icon = lucide.FlaskConical()
+							}
+							icoCol := tok.TextMuted
+							if active {
+								icoCol = tok.InfoText
+							}
+							ui.Icon(icon).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(icoCol))
+							if !(tab.Pinned && tab.Kind == TabCalendar && len(pane.Tabs) > 3) {
+								tabMaxW := float32(tok.Spacing48) * 3.6
+								if len(pane.Tabs) >= 4 {
+									tabMaxW = float32(tok.Spacing48) * 2.8
+								}
+								dispTitle := kit.MiddleTruncate(tab.Title, 24)
+								tabWeight := style.Medium
+								if active {
+									tabWeight = style.Semibold
+								}
+								ui.Text(dispTitle).Style(
+									style.FontSize(float32(tok.TextData)), style.FontWeight(tabWeight),
+									style.TextColor(targetFg), style.SingleLine(true), style.Ellipsis("…"),
+									style.MaxWidth(tabMaxW),
+								).TooltipTruncated()
+							}
+							if tab.Pinned {
+								ui.Icon(lucide.Pin()).Style(style.Width(float32(tok.IconSm)*0.85), style.Height(float32(tok.IconSm)*0.85), style.TextColor(tok.TextMuted))
+							}
+						})
+					})
+					selBtn.OnClick(func() {
+						s.SwitchTabInPane(pane.ID, tab.ID, true)
+						s.Invalidate()
+					})
+					kit.ContextMenu(selBtn, tok, buildTabContextMenu)
+					if !tab.Pinned {
+						selBtn.OnPointer(func(ev ui.PointerEvent) {
+							if ev.Button != 2 {
+								return
+							}
+							switch ev.Kind {
+							case ui.PointerPress:
+								s.middleHeld[tab.ID] = true
+							case ui.PointerRelease:
+								if s.middleHeld[tab.ID] {
+									s.middleHeld[tab.ID] = false
+									s.CloseTabInPane(pane.ID, tab.ID)
+									s.Invalidate()
+								}
+							case ui.PointerCancel:
+								s.middleHeld[tab.ID] = false
+							}
+						})
+						clsBtn := components.IconButton(lucide.X(), "关闭 "+tab.Title, components.ButtonGhost)
+						clsBtn.OnClick(func() {
+							s.CloseTabInPane(pane.ID, tab.ID)
+							s.Invalidate()
+						})
+					}
+				})
+
+				pill.Drag(tabDragPayload{PaneID: pane.ID, TabID: tab.ID, Tab: tab})
+				pill.OnDrop(func(dragged tabDragPayload, _ ui.Point) {
+					if dragged.PaneID == pane.ID && dragged.TabID != tab.ID {
+						s.ReorderTabInPane(pane.ID, dragged.TabID, idx)
+						s.Invalidate()
+					}
+				})
+
+				kit.ContextMenu(pill, tok, buildTabContextMenu)
+			}
+		})
+	})
+	addBtn := components.IconButton(lucide.Plus(), "回到主页", components.ButtonGhost)
+	addBtn.Style(style.NoShrink(true))
+	addBtn.OnClick(func() {
+		s.ActivePaneID = pane.ID
+		s.OpenHomeTab()
+		s.Invalidate()
+	})
+}
+
+func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
 	isFirstPane := s.firstLeaf(s.RootPane) == pane
 	isLastPane := s.lastLeaf(s.RootPane) == pane
 	isFocusedPane := pane.ID == s.ActivePaneID
 	multiPane := s.leafCount() > 1
+	showLocalChrome := !s.inSplitViewRoot
 
 	wrapCol := ui.Column().Style(style.Width(style.Fill))
 	wrapCol.Children(func() {
@@ -1600,40 +1975,16 @@ func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
 			ui.Box().Style(style.Width(style.Fill), style.Height(2), style.Radius(float32(tok.PillRadius)), style.Background(accentBarCol))
 		}
 
-		railW := float32(tok.Spacing32) + float32(tok.Spacing8)
 		baseBarMinH := float32(tok.ButtonHeight) + float32(tok.Spacing8)
-
-		bar := ui.Row().DragWindow().Style(
+		bar := ui.Row().Style(
 			style.Width(style.Fill),
+			style.MinHeight(baseBarMinH),
+			style.Padding(float32(tok.Spacing4), 0),
 			style.Align(style.Center),
 			style.Gap(float32(tok.Spacing4)),
-			style.Dynamic(func() style.Attr {
-				var tb ui.TitleBar
-				if c != nil {
-					tb = c.TitleBar().Get()
-				}
-				var leadInset, trailInset float32
-				if isFirstPane && s.leftCollapsed && tb.Left > 0 {
-					leadInset = tb.Left
-				}
-				if isLastPane && !s.RightOpen && tb.Right > 0 {
-					if rem := tb.Right - railW; rem > 0 {
-						trailInset = rem
-					}
-				}
-				barMinH := baseBarMinH
-				if tb.Height > barMinH {
-					barMinH = tb.Height
-				}
-				return style.Of(
-					style.MinHeight(barMinH),
-					style.Padding(float32(tok.Spacing4), trailInset, float32(tok.Spacing4), leadInset),
-				)
-			}),
 		)
 		bar.Children(func() {
-			// Unified Obsidian Top Bar: compact Back/Forward history controls inline on the left of the tab strip
-			if isFirstPane {
+			if showLocalChrome && isFirstPane {
 				backBtn := components.IconButton(lucide.ArrowLeft(), "后退 (Alt+←)", components.ButtonGhost)
 				backBtn.Disabled(!s.CanBack())
 				backBtn.OnClick(func() {
@@ -1648,227 +1999,13 @@ func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
 				})
 			}
 
-			tabScroll := ui.ScrollView().Key("tab-scroll-"+pane.ID).
-				Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Shrink(1), style.MinWidth(0)).
-				ScrollSnap(style.SnapProximity)
-			tabScrollSt := s.scrollStateFor("tab-scroll-" + pane.ID)
-			tabScroll.TrackScroll(tabScrollSt)
-			theme.ApplyEdgeFadeX(tabScroll, tok, tabScrollSt.X() > 2, tabScrollSt.MaxX() == 0 || tabScrollSt.X() < tabScrollSt.MaxX()-2)
-			tabScroll.Children(func() {
-				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-					for idx, tab := range pane.Tabs {
-						idx, tab := idx, tab
-						active := tab.ID == pane.ActiveTabID
-						targetFg := tok.TextMuted
-						if active {
-							targetFg = tok.Text
-						}
-						pillAttrs := []style.Attr{
-							style.Align(style.Center),
-							style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-							style.Radius(float32(tok.ControlRadius)),
-							style.BorderWidth(0),
-							style.Gap(float32(tok.Spacing4)),
-							style.NoShrink(true),
-							style.SnapAlign(style.Start),
-							style.Background(style.Transparent),
-							style.When(!active, style.Hover(style.Background(tok.GhostHover))),
-							theme.LiquidSurfaceTransition(),
-						}
-						pill := ui.Row().Key("ptab-" + pane.ID + "-" + tab.ID).Style(pillAttrs...)
-						buildTabContextMenu := func(m *kit.Menu) {
-							m.Item("关闭").Shortcut("Ctrl+W").Disabled(tab.Pinned || tab.Kind == TabHome).OnClick(func() {
-								s.CloseTabInPane(pane.ID, tab.ID)
-								s.Invalidate()
-							})
-							m.Item("关闭其他标签页").OnClick(func() {
-								s.CloseOtherTabs(pane.ID, tab.ID)
-								s.Invalidate()
-							})
-							m.Item("关闭右侧标签页").OnClick(func() {
-								s.CloseTabsToRight(pane.ID, tab.ID)
-								s.Invalidate()
-							})
-							m.Separator()
-							m.Item("向右分屏").Shortcut("Ctrl+\\").OnClick(func() {
-								cp := tab
-								cp.ID = ""
-								s.SplitPaneWithTab(pane.ID, cp, "right")
-								s.Invalidate()
-							})
-							m.Item("向下分屏").OnClick(func() {
-								cp := tab
-								cp.ID = ""
-								s.SplitPaneWithTab(pane.ID, cp, "down")
-								s.Invalidate()
-							})
-							if tab.Kind != TabHome {
-								pinLbl := "固定标签页"
-								if tab.Pinned {
-									pinLbl = "取消固定"
-								}
-								m.Item(pinLbl).OnClick(func() {
-									s.TogglePinTab(pane.ID, tab.ID)
-									s.Invalidate()
-								})
-							}
-							if tab.Kind == TabFile && tab.FilePath != "" {
-								m.Separator()
-								m.Item("在文件树中定位").OnClick(func() {
-									s.SelectedTreePath = tab.FilePath
-									if !s.LeftExpanded() {
-										s.SetLeftExpanded(true)
-									} else {
-										s.Invalidate()
-									}
-								})
-								m.Item("复制相对路径").OnClick(func() {
-									if c != nil {
-										c.WriteClipboard(tab.FilePath)
-									}
-								})
-								m.Item("在资源管理器中显示").Disabled(s.OnRevealInExplorer == nil).OnClick(func() {
-									if s.OnRevealInExplorer != nil {
-										s.OnRevealInExplorer(tab.FilePath)
-									}
-								})
-							}
-						}
-						pill.Children(func() {
-							ui.Box().IgnoreInput(true).Style(
-								style.Position(style.Absolute),
-								style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
-							).Children(func() {
-								if active {
-									activeAttrs := []style.Attr{
-										style.Position(style.Absolute),
-										style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
-										style.Radius(float32(tok.ControlRadius)),
-										style.Background(tok.Surface),
-										style.BorderWidth(0),
-										theme.LiquidLens("tab-active-lens-" + pane.ID),
-									}
-									if tok.Dark {
-										activeAttrs = append(activeAttrs,
-											style.Shadow(
-												style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
-												style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient},
-											),
-										)
-									} else {
-										activeAttrs = append(activeAttrs,
-											style.Shadow(style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient}),
-										)
-									}
-									ui.Box().IgnoreInput(true).Style(activeAttrs...)
-								}
-							})
-							selBtn := ui.ButtonBase().Style(style.Justify(style.Start), style.Align(style.Center)).Label("标签:" + tab.Title)
-							theme.ApplyTactilePress(selBtn)
-							components.Tooltip(selBtn, fmtTabTooltip(tab))
-							selBtn.Children(func() {
-								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-									var icon *ui.SVG
-									switch tab.Kind {
-									case TabHome:
-										icon = lucide.House()
-									case TabCalendar:
-										icon = lucide.CalendarDays()
-									case TabPantry:
-										icon = lucide.Package()
-									case TabWorkbench:
-										icon = lucide.Wrench()
-									default:
-										icon = lucide.FlaskConical()
-									}
-									icoCol := tok.TextMuted
-									if active {
-										icoCol = tok.InfoText
-									}
-									ui.Icon(icon).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(icoCol))
-									// Pinned calendar tab renders compactly when space is tight
-									if !(tab.Pinned && tab.Kind == TabCalendar && len(pane.Tabs) > 3) {
-										tabMaxW := float32(tok.Spacing48) * 3.6
-										if len(pane.Tabs) >= 4 {
-											tabMaxW = float32(tok.Spacing48) * 2.8
-										}
-										dispTitle := kit.MiddleTruncate(tab.Title, 24)
-										tabWeight := style.Medium
-										if active {
-											tabWeight = style.Semibold
-										}
-										ui.Text(dispTitle).Style(
-											style.FontSize(float32(tok.TextData)), style.FontWeight(tabWeight),
-											style.TextColor(targetFg), style.SingleLine(true), style.Ellipsis("…"),
-											style.MaxWidth(tabMaxW),
-										).TooltipTruncated()
-									}
-									if tab.Pinned {
-										ui.Icon(lucide.Pin()).Style(style.Width(float32(tok.IconSm)*0.85), style.Height(float32(tok.IconSm)*0.85), style.TextColor(tok.TextMuted))
-									}
-								})
-							})
-							selBtn.OnClick(func() {
-								s.SwitchTabInPane(pane.ID, tab.ID, true)
-								s.Invalidate()
-							})
-							kit.ContextMenu(selBtn, tok, buildTabContextMenu)
-							// Middle-mouse click closes non-pinned tab cleanly
-							if !tab.Pinned {
-								selBtn.OnPointer(func(ev ui.PointerEvent) {
-									if ev.Button != 2 {
-										return
-									}
-									switch ev.Kind {
-									case ui.PointerPress:
-										s.middleHeld[tab.ID] = true
-									case ui.PointerRelease:
-										if s.middleHeld[tab.ID] {
-											s.middleHeld[tab.ID] = false
-											s.CloseTabInPane(pane.ID, tab.ID)
-											s.Invalidate()
-										}
-									case ui.PointerCancel:
-										s.middleHeld[tab.ID] = false
-									}
-								})
-								clsBtn := components.IconButton(lucide.X(), "关闭 "+tab.Title, components.ButtonGhost)
-								clsBtn.OnClick(func() {
-									s.CloseTabInPane(pane.ID, tab.ID)
-									s.Invalidate()
-								})
-							}
-						})
+			s.renderInlineTabStrip(tok, pane)
 
-						// Drag tab to reorder or drop onto split edge
-						pill.Drag(tabDragPayload{PaneID: pane.ID, TabID: tab.ID, Tab: tab})
-						pill.OnDrop(func(dragged tabDragPayload, _ ui.Point) {
-							if dragged.PaneID == pane.ID && dragged.TabID != tab.ID {
-								s.ReorderTabInPane(pane.ID, dragged.TabID, idx)
-								s.Invalidate()
-							}
-						})
-
-						// Right-click tab context menu (unified with selBtn)
-						kit.ContextMenu(pill, tok, buildTabContextMenu)
-					}
-				})
-			})
-			// Keep trailing '+' button pinned immediately after the horizontal tab scroll
-			// and focus global TabHome on click or blank tab-bar double-click.
-			addBtn := components.IconButton(lucide.Plus(), "回到主页", components.ButtonGhost)
-			addBtn.OnClick(func() {
-				s.ActivePaneID = pane.ID
-				s.OpenHomeTab()
-				s.Invalidate()
-			})
 			spacerArea := ui.Box().Key("tab-bar-blank-"+pane.ID).
-				DragWindow().
 				Style(style.Grow(1), style.MinWidth(float32(tok.Spacing16)), style.Height(float32(tok.Spacing24)))
 			_ = spacerArea
 
-			// Unified Obsidian Top Bar: right-side compact Quick Open, Maximize & Right Drawer toggle
-			if isLastPane {
+			if showLocalChrome && isLastPane {
 				if s.Loading {
 					ui.Text("加载中…").Style(style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)), style.Shrink(0))
 				}
@@ -1886,26 +2023,14 @@ func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
 					s.PaletteCursor = 0
 					s.Invalidate()
 				})
-				ui.Show(func() bool {
-					if c == nil {
-						return false
-					}
-					tb := c.TitleBar().Get()
-					return tb.Height > 0 && tb.Right == 0 && tb.Left == 0
-				}, func() {
-					maxBtn := components.IconButton(lucide.Maximize2(), "最大化窗口", components.ButtonGhost)
-					maxBtn.MaximizeButton()
-				})
-				if s.window == nil || s.leftCollapsed {
-					rdBtn := components.IconButton(lucide.PanelRight(), "大纲与速算抽屉", components.ButtonGhost)
-					components.Tooltip(rdBtn, "大纲与速算抽屉")
-					if s.RightOpen {
-						rdBtn.Style(style.Background(tok.AccentSoftBg))
-					}
-					rdBtn.OnClick(func() {
-						s.ToggleRightDrawer()
-					})
+				rdBtn := components.IconButton(lucide.PanelRight(), "大纲与速算抽屉", components.ButtonGhost)
+				components.Tooltip(rdBtn, "大纲与速算抽屉")
+				if s.RightOpen {
+					rdBtn.Style(style.Background(tok.AccentSoftBg))
 				}
+				rdBtn.OnClick(func() {
+					s.ToggleRightDrawer()
+				})
 			}
 		})
 	})
@@ -1991,7 +2116,7 @@ func (s *Shell) desktopRightDrawerWidth(_ theme.Tokens, winW float32) float32 {
 
 func (s *Shell) ensureLeftSidebarWidthSignal() *ui.Signal[float32] {
 	if s.leftSidebarW == nil {
-		s.leftSidebarW = ui.NewSignal(float32(256))
+		s.leftSidebarW = ui.NewSignal(float32(244))
 	}
 	return s.leftSidebarW
 }
@@ -2011,8 +2136,6 @@ func (s *Shell) ensureRightDrawerWidthSignal() (*ui.Signal[float32], float32) {
 
 func (s *Shell) renderDesktopRightDrawer(tok theme.Tokens, rightW float32) {
 	c := ui.Current()
-	railW := float32(tok.Spacing32) + float32(tok.Spacing8)
-	baseHdrH := float32(tok.ButtonHeight) + float32(tok.Spacing12)
 	wAttr := style.Width(style.Fill)
 	if rightW > 0 {
 		wAttr = style.Width(rightW)
@@ -2023,39 +2146,24 @@ func (s *Shell) renderDesktopRightDrawer(tok theme.Tokens, rightW float32) {
 		style.BorderWidth(0, 0, 0, 1), style.BorderColor(tok.HairlineDivider),
 	)
 	rightCol.Children(func() {
-		hdrRow := ui.Row().DragWindow().Style(
+		hdrRow := ui.Row().Key("right-drawer-header").Style(
 			style.Width(style.Fill),
+			style.Height(float32(tok.Spacing32)),
+			style.Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing12)),
 			style.BorderWidth(0, 0, 1, 0), style.BorderColor(tok.HairlineDivider),
 			style.Background(tok.Surface),
 			style.Align(style.Center),
 			style.Gap(float32(tok.Spacing4)),
-			style.Dynamic(func() style.Attr {
-				var tb ui.TitleBar
-				if c != nil {
-					tb = c.TitleBar().Get()
-				}
-				hdrPadR := float32(tok.Spacing12)
-				if tb.Right > railW {
-					if rem := tb.Right - railW; rem > hdrPadR {
-						hdrPadR = rem
-					}
-				}
-				hdrH := baseHdrH
-				if tb.Height > hdrH {
-					hdrH = tb.Height
-				}
-				return style.Of(
-					style.MinHeight(hdrH),
-					style.Padding(0, hdrPadR, 0, float32(tok.Spacing12)),
-				)
-			}),
+			style.NoShrink(true),
 		)
 		hdrRow.Children(func() {
 			s.rightDrawerHeader()
 			if s.RightTab == 3 {
 				s.renderNousSettingsToggleBtn(tok)
 			}
-			components.IconButton(lucide.X(), "收起抽屉", components.ButtonGhost).OnClick(func() {
+			closeBtn := components.IconButton(lucide.X(), "收起抽屉", components.ButtonGhost).Key("right-drawer-close")
+			closeBtn.Style(style.NoShrink(true))
+			closeBtn.OnClick(func() {
 				s.ToggleRightDrawer()
 			})
 		})
@@ -2097,103 +2205,114 @@ func (s *Shell) renderSplitView() {
 	rightSig, rightResetW := s.ensureRightDrawerWidthSignal()
 	rightOpen := s.RightOpen
 
-	root := ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.SidebarBackground))
+	root := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.SidebarBackground))
 	root.Children(func() {
-		leftPane := func() {
-			if s.leftCollapsed {
-				return
-			}
-			leftCol := ui.Column().Style(
-				style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0),
-				style.Background(tok.SidebarBackground),
-				style.BorderWidth(0, 1, 0, 0), style.BorderColor(tok.HairlineDivider),
-			)
-			leftCol.Children(func() {
-				ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
-					s.navigation()
-				})
-				ui.Box().Style(style.Padding(float32(tok.Spacing8))).Children(func() {
-					s.navigationFooter()
-				})
-			})
-		}
+		// Row 1: Unified Full-Width Top Titlebar (sole owner of tb.Left / tb.Right / tb.Height)
+		s.renderDesktopTitleBar(tok)
 
-		centerAndRightPane := func() {
-			centerPane := func() {
-				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0)).Children(func() {
-					ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
-						s.page()
+		// Row 2: Main Workbench Body
+		ui.Row().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Background(tok.SidebarBackground)).Children(func() {
+			// Fixed 40px slim ribbon outside ui.Split so it never steals width from the file tree
+			s.renderRibbon(tok)
+			ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(tok.HairlineDivider))
+
+			leftPane := func() {
+				if s.leftCollapsed {
+					return
+				}
+				leftCol := ui.Column().Style(
+					style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0),
+					style.Background(tok.SidebarBackground),
+					style.BorderWidth(0, 1, 0, 0), style.BorderColor(tok.HairlineDivider),
+				)
+				leftCol.Children(func() {
+					ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
+						s.renderFileTreePane(tok)
+					})
+					ui.Box().Style(style.Padding(float32(tok.Spacing8))).Children(func() {
+						s.navigationFooter()
 					})
 				})
 			}
-			rightPane := func() {
-				if !rightOpen {
-					return
+
+			centerAndRightPane := func() {
+				centerPane := func() {
+					ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0)).Children(func() {
+						ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
+							s.page()
+						})
+					})
 				}
-				s.renderDesktopRightDrawer(tok, 0)
+				rightPane := func() {
+					if !rightOpen {
+						return
+					}
+					s.renderDesktopRightDrawer(tok, 0)
+				}
+				ui.Split(rightSig, centerPane, rightPane).
+					Second().
+					Collapsed(!rightOpen).
+					Reset(rightResetW).
+					LimitsFunc(func(room float32) ui.SplitLimits {
+						const minCenter = float32(440)
+						const minRight = float32(240)
+						maxRight := float32(460)
+						if room > 0 && room-minCenter < maxRight {
+							maxRight = room - minCenter
+						}
+						if maxRight < minRight {
+							maxRight = minRight
+						}
+						firstMin := minCenter
+						if room > 0 && room-minRight < firstMin {
+							firstMin = max(float32(40), room-minRight)
+						}
+						return ui.SplitLimits{
+							FirstMin:  firstMin,
+							SecondMin: minRight,
+							SecondMax: maxRight,
+						}
+					}).
+					Key("shell-right-split").
+					Label("右侧抽屉分隔线").
+					Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0))
 			}
-			ui.Split(rightSig, centerPane, rightPane).
-				Second().
-				Collapsed(!rightOpen).
-				Reset(rightResetW).
+
+			ui.Split(leftSig, leftPane, centerAndRightPane).
+				Collapsed(s.leftCollapsed).
+				Reset(244).
 				LimitsFunc(func(room float32) ui.SplitLimits {
 					const minCenter = float32(440)
-					const minRight = float32(240)
-					maxRight := float32(460)
-					if room > 0 && room-minCenter < maxRight {
-						maxRight = room - minCenter
+					const minLeft = float32(200)
+					reserveRight := float32(0)
+					if rightOpen {
+						reserveRight = 240
 					}
-					if maxRight < minRight {
-						maxRight = minRight
+					minSecond := minCenter + reserveRight
+					maxLeft := float32(360)
+					if room > 0 && room-minSecond < maxLeft {
+						maxLeft = room - minSecond
 					}
-					firstMin := minCenter
-					if room > 0 && room-minRight < firstMin {
-						firstMin = max(float32(40), room-minRight)
+					if maxLeft < minLeft {
+						maxLeft = minLeft
+					}
+					secMin := minSecond
+					if room > 0 && room-minLeft < secMin {
+						secMin = max(float32(40), room-minLeft)
 					}
 					return ui.SplitLimits{
-						FirstMin:  firstMin,
-						SecondMin: minRight,
-						SecondMax: maxRight,
+						FirstMin:  minLeft,
+						FirstMax:  maxLeft,
+						SecondMin: secMin,
 					}
 				}).
-				Key("shell-right-split").
-				Label("右侧抽屉分隔线").
-				Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0))
-		}
+				Key("shell-left-split").
+				Label("左侧栏分隔线").
+				Style(style.Grow(1), style.Height(style.Fill), style.MinWidth(0))
 
-		ui.Split(leftSig, leftPane, centerAndRightPane).
-			Collapsed(s.leftCollapsed).
-			Reset(256).
-			LimitsFunc(func(room float32) ui.SplitLimits {
-				const minCenter = float32(440)
-				const minLeft = float32(180)
-				reserveRight := float32(0)
-				if rightOpen {
-					reserveRight = 240
-				}
-				minSecond := minCenter + reserveRight
-				maxLeft := float32(360)
-				if room > 0 && room-minSecond < maxLeft {
-					maxLeft = room - minSecond
-				}
-				if maxLeft < minLeft {
-					maxLeft = minLeft
-				}
-				secMin := minSecond
-				if room > 0 && room-minLeft < secMin {
-					secMin = max(float32(40), room-minLeft)
-				}
-				return ui.SplitLimits{
-					FirstMin:  minLeft,
-					FirstMax:  maxLeft,
-					SecondMin: secMin,
-				}
-			}).
-			Key("shell-left-split").
-			Label("左侧栏分隔线").
-			Style(style.Grow(1), style.Height(style.Fill), style.MinWidth(0))
+			s.renderDesktopRightRail(tok)
+		})
 
-		s.renderDesktopRightRail(tok)
 		s.renderFloatingAsterNous()
 		s.renderSpotlightTour(tok)
 	})

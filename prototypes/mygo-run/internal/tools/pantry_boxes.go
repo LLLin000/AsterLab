@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/theme"
@@ -1458,19 +1459,16 @@ func renderBoxSlotGrid(
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space(3)), style.Padding(t.Space(2), t.Space(1), t.Space(0), t.Space(1))).Children(func() {
 			ui.Text("图例：").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
 			ui.Row().Style(style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
-				dotSz := float32(tok.Spacing12)
-				ui.Box().Style(style.Width(dotSz), style.Height(dotSz), style.Radius(dotSz*0.5), style.Background(tok.Accent))
-				ui.Text("在库试剂管（按试剂配色）").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+				geo.StatusGlyph(tok.Tokens, geo.StatusDone, geo.WithSignalDone(), geo.WithStatusColor(tok.Accent), geo.WithStatusSize(float32(tok.Spacing12)), geo.WithStatusLabel("在库"))
+				ui.Text("在库").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 			})
 			ui.Row().Style(style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
-				dotSz := float32(tok.Spacing12)
-				ui.Box().Style(style.Width(dotSz), style.Height(dotSz), style.Radius(dotSz*0.5), style.Background(tok.Warning))
-				ui.Text("临期/过期警戒").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+				geo.StatusGlyph(tok.Tokens, geo.StatusBlocked, geo.WithStatusSize(float32(tok.Spacing12)), geo.WithStatusLabel("临期"))
+				ui.Text("临期").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 			})
 			ui.Row().Style(style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
-				dotSz := float32(tok.Spacing12)
-				ui.Box().Style(style.Width(dotSz), style.Height(dotSz), style.Radius(dotSz*0.5), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.BorderStrong))
-				ui.Text("空孔位（点选后在右侧快捷放入）").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+				geo.StatusGlyph(tok.Tokens, geo.StatusPlanned, geo.WithStatusSize(float32(tok.Spacing12)), geo.WithStatusLabel("空位"))
+				ui.Text("空位").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 			})
 		})
 	})
