@@ -256,10 +256,7 @@ func assaySpec() ModuleSpec {
 		}
 		col.Children(func() {
 			ui.Text(textValue(data, "title")).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.LineHeight(1.4))
-			endpoint := textValue(data, "endpoint")
-			if endpoint != "" {
-				endpoint = assayEndpointLabel(endpoint)
-			}
+			endpoint := resolveDomainLabel(data, "endpoint_label", "endpoint", assayEndpointLabel)
 			unit := textValue(data, "unit")
 			if unit != "" {
 				unit = DisplayUnit(unit)
@@ -374,7 +371,7 @@ func instrumentProfileSpec() ModuleSpec {
 		}
 		col.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Text(instrumentClassLabel(textValue(data, "class"))).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
+				ui.Text(resolveDomainLabel(data, "class_label", "class", instrumentClassLabel)).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
 				if model := textValue(data, "model"); model != "" {
 					ui.Text("· "+model).Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.TextMuted))
 				}
@@ -385,8 +382,8 @@ func instrumentProfileSpec() ModuleSpec {
 				ui.Row().Style(s.Wrap(true), s.Gap(float32(tok.Spacing4))).Children(func() {
 					for _, raw := range capabilities {
 						item, _ := raw.(map[string]any)
-						if name := textValue(item, "name"); name != "" {
-							inlineBadge(assayEndpointLabel(name))
+						if capLbl := resolveDomainLabel(item, "endpoint_label", "name", assayEndpointLabel); capLbl != "" {
+							inlineBadge(capLbl)
 						}
 					}
 				})
@@ -410,8 +407,8 @@ func materialSpec() ModuleSpec {
 			s.Align(s.Center),
 		).Children(func() {
 			ui.Text(textValue(data, "name")).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
-			if role := textValue(data, "role"); role != "" {
-				inlineBadge(materialRoleLabel(role))
+			if roleLbl := resolveDomainLabel(data, "role_label", "role", materialRoleLabel); roleLbl != "" {
+				inlineBadge(roleLbl)
 			}
 		})
 	})
@@ -442,11 +439,12 @@ func readoutSpec() ModuleSpec {
 		c := ui.Current()
 		tok := theme.GetTokens(c.Theme())
 		endpoint := textValue(data, "endpoint")
+		endpointLabel := resolveDomainLabel(data, "endpoint_label", "endpoint", assayEndpointLabel)
 		schemaID := textValue(data, "schema_id")
 		vkind := textValue(data, "value_kind")
 		unit := textValue(data, "unit")
 		pfmt := textValue(data, "plate_format")
-		title := firstNonEmpty(textValue(data, "title"), endpoint, "观测读数定义")
+		title := firstNonEmpty(textValue(data, "title"), endpointLabel, endpoint, "观测读数定义")
 		ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing4)), s.Padding(float32(tok.Spacing12)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Surface), s.BorderWidth(1), s.BorderColor(tok.Border)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Text(title).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
@@ -463,8 +461,8 @@ func readoutSpec() ModuleSpec {
 			})
 			meta := nonEmpty([]string{
 				func() string {
-					if endpoint != "" && endpoint != title {
-						return "观测终点 · " + assayEndpointLabel(endpoint)
+					if endpointLabel != "" && endpointLabel != title {
+						return "观测终点 · " + endpointLabel
 					}
 					return ""
 				}(),
@@ -499,6 +497,46 @@ func readoutKindLabel(vkind string) string {
 	}
 }
 
+// isHumanReadableDomainLabel reports whether raw already looks like human-facing
+// display prose (contains whitespace, punctuation such as ()/@%, or non-ASCII/CJK)
+// rather than a legacy snake_case dictionary code.
+func isHumanReadableDomainLabel(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	if strings.ContainsAny(trimmed, " \t()/@%") {
+		return true
+	}
+	for _, r := range trimmed {
+		if r > 0x7F {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveDomainLabel prefers document-supplied *_label fields and already
+// human-readable strings before consulting FROZEN legacy translation fallbacks.
+func resolveDomainLabel(data map[string]any, labelKey, codeKey string, fallback func(string) string) string {
+	if lbl := textValue(data, labelKey); lbl != "" {
+		return lbl
+	}
+	code := textValue(data, codeKey)
+	if code == "" {
+		return ""
+	}
+	if isHumanReadableDomainLabel(code) {
+		return code
+	}
+	if fallback != nil {
+		return fallback(code)
+	}
+	return code
+}
+
+// FROZEN legacy fallback — do NOT add new discipline-specific terms here.
+// Authors and Agents should write human-readable `role_label` directly in .asterml.
 func materialRoleLabel(role string) string {
 	switch strings.ToLower(strings.TrimSpace(role)) {
 	case "reagent":
@@ -570,6 +608,8 @@ func materialRoleLabel(role string) string {
 	}
 }
 
+// FROZEN legacy fallback — do NOT add new discipline-specific terms here.
+// Authors and Agents should write human-readable `endpoint_label` directly in .asterml.
 func assayEndpointLabel(endpoint string) string {
 	switch strings.ToLower(strings.TrimSpace(endpoint)) {
 	case "viable_count":
@@ -675,6 +715,8 @@ func assayEndpointLabel(endpoint string) string {
 	}
 }
 
+// FROZEN legacy fallback — do NOT add new discipline-specific terms here.
+// Authors and Agents should write human-readable `class_label` directly in .asterml.
 func instrumentClassLabel(class string) string {
 	switch strings.ToLower(strings.TrimSpace(class)) {
 	case "instrument":

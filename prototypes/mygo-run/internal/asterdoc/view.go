@@ -2343,12 +2343,13 @@ func (v *View) renderUnifiedAssayBar(moduleID string, data map[string]any) {
 	tok := theme.GetTokens(c.Theme())
 	title := strings.TrimSpace(textValue(data, "title"))
 	endpoint := strings.TrimSpace(textValue(data, "endpoint"))
+	endpointLabel := resolveDomainLabel(data, "endpoint_label", "endpoint", assayEndpointLabel)
 	unit := strings.TrimSpace(textValue(data, "unit"))
 	tps := stringList(data, "timepoints")
 	editable := v.Mode == ModeDesign && !v.ReadOnly && v.Can(PermDocumentEdit)
 
 	// Skip empty default assay boilerplate when no endpoint/unit/custom title is set.
-	if title == "主检测流程" && endpoint == "" && unit == "" {
+	if title == "主检测流程" && endpoint == "" && endpointLabel == "" && unit == "" {
 		return
 	}
 
@@ -2356,7 +2357,7 @@ func (v *View) renderUnifiedAssayBar(moduleID string, data map[string]any) {
 		inlineBadge("检测指标")
 		if editable {
 			tBuf := v.ensureWidgetDraft("assay_title:"+moduleID, title)
-			eBuf := v.ensureWidgetDraft("assay_ep:"+moduleID, assayEndpointLabel(endpoint))
+			eBuf := v.ensureWidgetDraft("assay_ep:"+moduleID, endpointLabel)
 			uBuf := v.ensureWidgetDraft("assay_unit:"+moduleID, DisplayUnit(unit))
 			ui.Box().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3)).Children(func() {
 				ti := BorderlessTextInput(tok, tBuf, float32(tok.TextData), true, "检测名称（如 CCK-8 活力）…")
@@ -2373,11 +2374,16 @@ func (v *View) renderUnifiedAssayBar(moduleID string, data map[string]any) {
 				})
 			})
 			ui.Text("终点:").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
-			ui.Box().Style(style.Width(float32(tok.Spacing48) * 2.4)).Children(func() {
+			ui.Box().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48) * 3.5)).Children(func() {
 				ei := BorderlessTextInput(tok, eBuf, float32(tok.TextData), false, "OD450")
 				commitE := func() {
-					if strings.TrimSpace(*eBuf) != assayEndpointLabel(endpoint) {
-						v.emitAnyModuleEdit(moduleID, map[string]any{"endpoint": strings.TrimSpace(*eBuf)})
+					nextVal := strings.TrimSpace(*eBuf)
+					if nextVal != endpointLabel {
+						if textValue(data, "endpoint_label") != "" {
+							v.emitAnyModuleEdit(moduleID, map[string]any{"endpoint_label": nextVal})
+						} else {
+							v.emitAnyModuleEdit(moduleID, map[string]any{"endpoint": nextVal})
+						}
 					}
 				}
 				ei.OnSubmit(commitE)
@@ -2403,7 +2409,7 @@ func (v *View) renderUnifiedAssayBar(moduleID string, data map[string]any) {
 				})
 			})
 		} else {
-			summary := strings.Join(nonEmpty([]string{title, assayEndpointLabel(endpoint), DisplayUnit(unit)}), " · ")
+			summary := strings.Join(nonEmpty([]string{title, endpointLabel, DisplayUnit(unit)}), " · ")
 			if summary != "" {
 				ui.Text(summary).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 			}

@@ -1977,16 +1977,20 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 	if pl != nil {
 		geom, hasGeom = geometryForPlate(pl.Format, pl.Topology, pl.Rows, pl.Columns)
 	}
-	layoutDraft := v.ensureWidgetDraft("dt_layout:"+moduleID, firstNonEmpty(textValue(data, "layout"), "rows"))
-	if !hasGeom {
-		*layoutDraft = "rows"
-	}
-
 	var numericCols []map[string]any
 	for _, cm := range cols {
-		if textValue(cm, "value_kind") == "number" {
+		if xyIsNumericCol(cm, authoredRows) {
 			numericCols = append(numericCols, cm)
 		}
+	}
+	rawLayout := textValue(data, "layout")
+	hasCurveSupport := rawLayout == "xy_curve" || len(numericCols) >= 2
+	layoutDraft := v.ensureWidgetDraft("dt_layout:"+moduleID, firstNonEmpty(rawLayout, "rows"))
+	if !hasGeom && *layoutDraft == "matrix" {
+		*layoutDraft = "rows"
+	}
+	if !hasCurveSupport && *layoutDraft == "xy_curve" {
+		*layoutDraft = "rows"
 	}
 	defaultValCol := ""
 	if len(numericCols) > 0 {
@@ -2029,6 +2033,31 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 		dtMeta += fmt.Sprintf(" · %d 条覆盖记录", len(overwrites))
 	}
 	renderUnifiedModuleShell(v, lucide.TableProperties(), moduleID, title, dtMeta, editableDesign, func() {
+		if hasGeom || hasCurveSupport {
+			var layOpts []asterdocSegOpt
+			if hasGeom {
+				layOpts = append(layOpts,
+					asterdocSegOpt{ID: "rows", Label: "列表"},
+					asterdocSegOpt{ID: "matrix", Label: "矩阵"},
+				)
+			} else {
+				layOpts = append(layOpts, asterdocSegOpt{ID: "rows", Label: "表格"})
+			}
+			if hasCurveSupport {
+				layOpts = append(layOpts, asterdocSegOpt{ID: "xy_curve", Label: "曲线"})
+			}
+			curLay := firstNonEmpty(*layoutDraft, "rows")
+			renderAsterdocSegmentedTrack(tok, "udt-layout:"+moduleID, layOpts, curLay, func(id string) {
+				if *layoutDraft == id {
+					return
+				}
+				*layoutDraft = id
+				if editableDesign {
+					v.emitAnyModuleEdit(moduleID, map[string]any{"layout": id})
+				}
+				v.invalidate()
+			})
+		}
 		if hasGeom && *layoutDraft == "matrix" && len(numericCols) > 1 {
 			var colOpts []asterdocSegOpt
 			for _, ncm := range numericCols {
@@ -2076,6 +2105,14 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 							v.emitAnyModuleEdit(moduleID, map[string]any{"layout": nextLayout})
 						})
 					}
+					if hasCurveSupport {
+						lbl := map[bool]string{true: "切换为表格视图", false: "切换为 XY 曲线视图"}[*layoutDraft == "xy_curve"]
+						m.Item(lbl).OnClick(func() {
+							nextLayout := map[bool]string{true: "rows", false: "xy_curve"}[*layoutDraft == "xy_curve"]
+							*layoutDraft = nextLayout
+							v.emitAnyModuleEdit(moduleID, map[string]any{"layout": nextLayout})
+						})
+					}
 					m.Separator()
 					m.Item("行来源：自由表格").Checked(sourceRef == "").OnClick(func() {
 						v.emitAnyModuleEdit(moduleID, map[string]any{"source_ref": ""})
@@ -2116,6 +2153,10 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 			if hasGeom && *layoutDraft == "matrix" && *valColDraft != "" {
 				v.renderDataTableMatrix(tok, dark, moduleID, pl, geom, cols, authoredRows, *valColDraft, !v.ReadOnly)
+				return
+			}
+			if hasCurveSupport && *layoutDraft == "xy_curve" {
+				v.renderDataTableXYCurve(tok, dark, moduleID, cols, authoredRows, data["curve_config"])
 				return
 			}
 
@@ -2788,16 +2829,20 @@ func (v *View) renderDataTable(data map[string]any) {
 	if pl != nil {
 		geom, hasGeom = geometryForPlate(pl.Format, pl.Topology, pl.Rows, pl.Columns)
 	}
-	layoutDraft := v.ensureWidgetDraft("dt_layout:"+moduleID, firstNonEmpty(textValue(data, "layout"), "rows"))
-	if !hasGeom {
-		*layoutDraft = "rows"
-	}
-
 	var numericCols []map[string]any
 	for _, cm := range cols {
-		if textValue(cm, "value_kind") == "number" {
+		if xyIsNumericCol(cm, authoredRows) {
 			numericCols = append(numericCols, cm)
 		}
+	}
+	rawLayout := textValue(data, "layout")
+	hasCurveSupport := rawLayout == "xy_curve" || len(numericCols) >= 2
+	layoutDraft := v.ensureWidgetDraft("dt_layout:"+moduleID, firstNonEmpty(rawLayout, "rows"))
+	if !hasGeom && *layoutDraft == "matrix" {
+		*layoutDraft = "rows"
+	}
+	if !hasCurveSupport && *layoutDraft == "xy_curve" {
+		*layoutDraft = "rows"
 	}
 	defaultValCol := ""
 	if len(numericCols) > 0 {
@@ -2851,17 +2896,23 @@ func (v *View) renderDataTable(data map[string]any) {
 	focusedCellSig := freshFocusSignal(v)
 	moduleCardFrame(v, lucide.Table2(), title, badge, nil, func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-			if interactiveRun || hasGeom || (!v.ReadOnly && v.OnImportPlateMatrixFile != nil) || v.OnExportTidyCSV != nil {
+			if interactiveRun || hasGeom || hasCurveSupport || (!v.ReadOnly && v.OnImportPlateMatrixFile != nil) || v.OnExportTidyCSV != nil {
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					if hasGeom {
-						curLay := "rows"
-						if *layoutDraft == "matrix" {
-							curLay = "matrix"
+					if hasGeom || hasCurveSupport {
+						curLay := firstNonEmpty(*layoutDraft, "rows")
+						var layOpts []asterdocSegOpt
+						if hasGeom {
+							layOpts = append(layOpts,
+								asterdocSegOpt{ID: "rows", Label: "列表"},
+								asterdocSegOpt{ID: "matrix", Label: "孔板矩阵"},
+							)
+						} else {
+							layOpts = append(layOpts, asterdocSegOpt{ID: "rows", Label: "表格"})
 						}
-						renderAsterdocSegmentedTrack(tok, "dt-layout-seg:"+moduleID, []asterdocSegOpt{
-							{ID: "rows", Label: "列表"},
-							{ID: "matrix", Label: "孔板矩阵"},
-						}, curLay, func(id string) {
+						if hasCurveSupport {
+							layOpts = append(layOpts, asterdocSegOpt{ID: "xy_curve", Label: "曲线"})
+						}
+						renderAsterdocSegmentedTrack(tok, "dt-layout-seg:"+moduleID, layOpts, curLay, func(id string) {
 							if *layoutDraft == id {
 								return
 							}
@@ -2871,7 +2922,7 @@ func (v *View) renderDataTable(data map[string]any) {
 							}
 							v.invalidate()
 						})
-						if *layoutDraft == "matrix" && len(numericCols) > 1 {
+						if hasGeom && *layoutDraft == "matrix" && len(numericCols) > 1 {
 							var cOpts []asterdocSegOpt
 							for _, ncm := range numericCols {
 								nKey := textValue(ncm, "key")
@@ -2961,6 +3012,10 @@ func (v *View) renderDataTable(data map[string]any) {
 				if editableDesign {
 					v.renderDataTableAddColBar(tok, moduleID, cols)
 				}
+				return
+			}
+			if hasCurveSupport && *layoutDraft == "xy_curve" {
+				v.renderDataTableXYCurve(tok, dark, moduleID, cols, authoredRows, data["curve_config"])
 				return
 			}
 
@@ -4351,4 +4406,1058 @@ func IsRawIdentifier(s string) bool {
 		}
 	}
 	return hasSep
+}
+
+type xyCurveRefLine struct {
+	Axis  string  // "x" or "y"
+	Value float64
+	Label string
+}
+
+type xyCurveConfig struct {
+	XCol     string
+	YCols    []string
+	GroupCol string
+	XScale   string // "linear" | "log10"
+	YScale   string // "linear" | "log10"
+	RefLines []xyCurveRefLine
+}
+
+type xyCurvePoint struct {
+	X        float64
+	Y        float64
+	PlotX    float64
+	PlotY    float64
+	RowIndex int
+	Series   string
+	YColKey  string
+	YLabel   string
+	YUnit    string
+}
+
+type xyCurveSeries struct {
+	Name    string
+	YColKey string
+	YLabel  string
+	YUnit   string
+	Points  []xyCurvePoint
+}
+
+type xyCurveData struct {
+	Config        xyCurveConfig
+	XColKey       string
+	XLabel        string
+	XUnit         string
+	YLabel        string
+	YUnit         string
+	Series        []xyCurveSeries
+	AllXPositive  bool
+	AllYPositive  bool
+	TotalPoints   int
+	SkippedNonPos int
+	HasValidCurve bool
+	NumericCols   []map[string]any
+	TextCols      []map[string]any
+	MinX, MaxX    float64
+	MinY, MaxY    float64
+}
+
+func xyIsFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func xyIsNumericCol(cm map[string]any, rows []map[string]any) bool {
+	ck := textValue(cm, "key")
+	if ck == "" {
+		return false
+	}
+	vkind := strings.ToLower(strings.TrimSpace(textValue(cm, "value_kind")))
+	switch vkind {
+	case "number", "formula":
+		return true
+	case "text", "categorical", "string":
+		return false
+	}
+	for _, r := range rows {
+		if r == nil {
+			continue
+		}
+		if f, ok := numericValue(r[ck]); ok && xyIsFinite(f) {
+			return true
+		}
+	}
+	return false
+}
+
+func parseXYCurveConfig(raw any) xyCurveConfig {
+	cfg := xyCurveConfig{
+		XScale: "linear",
+		YScale: "linear",
+	}
+	m, _ := raw.(map[string]any)
+	if m == nil {
+		return cfg
+	}
+	cfg.XCol = textValue(m, "x_col")
+	if ys := stringList(m, "y_cols"); len(ys) > 0 {
+		cfg.YCols = ys
+	} else if ysStr, ok := m["y_cols"].([]string); ok && len(ysStr) > 0 {
+		cfg.YCols = append([]string(nil), ysStr...)
+	}
+	cfg.GroupCol = textValue(m, "group_col")
+	if strings.EqualFold(textValue(m, "x_scale"), "log10") {
+		cfg.XScale = "log10"
+	}
+	if strings.EqualFold(textValue(m, "y_scale"), "log10") {
+		cfg.YScale = "log10"
+	}
+	var rawRefs []map[string]any
+	if ms := mapSlice(m["ref_lines"]); len(ms) > 0 {
+		rawRefs = ms
+	} else if typed, ok := m["ref_lines"].([]map[string]any); ok {
+		rawRefs = typed
+	}
+	for _, rm := range rawRefs {
+		val, ok := numericValue(rm["value"])
+		if !ok || !xyIsFinite(val) {
+			continue
+		}
+		axis := strings.ToLower(strings.TrimSpace(textValue(rm, "axis")))
+		if axis != "x" {
+			axis = "y"
+		}
+		cfg.RefLines = append(cfg.RefLines, xyCurveRefLine{
+			Axis:  axis,
+			Value: val,
+			Label: textValue(rm, "label"),
+		})
+	}
+	return cfg
+}
+
+func xyRowValue(row map[string]any, col map[string]any, rowVars map[string]float64) (float64, bool) {
+	if row == nil || col == nil {
+		return 0, false
+	}
+	ck := textValue(col, "key")
+	if f, ok := numericValue(row[ck]); ok && xyIsFinite(f) {
+		return f, true
+	}
+	if strings.EqualFold(textValue(col, "value_kind"), "formula") {
+		if expr := textValue(col, "formula"); expr != "" {
+			if res, err := EvalFormula(expr, rowVars); err == nil && xyIsFinite(res) {
+				return res, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func extractXYCurveSeries(cols, rows []map[string]any, cfg xyCurveConfig) xyCurveData {
+	if cfg.XScale != "log10" {
+		cfg.XScale = "linear"
+	}
+	if cfg.YScale != "log10" {
+		cfg.YScale = "linear"
+	}
+	out := xyCurveData{
+		Config:       cfg,
+		AllXPositive: true,
+		AllYPositive: true,
+	}
+	colByKey := map[string]map[string]any{}
+	for _, cm := range cols {
+		ck := textValue(cm, "key")
+		if ck == "" {
+			continue
+		}
+		colByKey[ck] = cm
+		if xyIsNumericCol(cm, rows) {
+			out.NumericCols = append(out.NumericCols, cm)
+		} else {
+			out.TextCols = append(out.TextCols, cm)
+		}
+	}
+	if len(out.NumericCols) == 0 {
+		return out
+	}
+
+	// Resolve X column
+	var xCol map[string]any
+	if cfg.XCol != "" {
+		if cm, ok := colByKey[cfg.XCol]; ok {
+			xCol = cm
+		}
+	}
+	if xCol == nil {
+		xCol = out.NumericCols[0]
+	}
+	out.XColKey = textValue(xCol, "key")
+	out.XLabel = firstNonEmpty(textValue(xCol, "label"), out.XColKey)
+	out.XUnit = DisplayUnit(textValue(xCol, "unit"))
+	cfg.XCol = out.XColKey
+
+	// Resolve Y columns
+	var yCols []map[string]any
+	if len(cfg.YCols) > 0 {
+		for _, yk := range cfg.YCols {
+			if cm, ok := colByKey[yk]; ok {
+				yCols = append(yCols, cm)
+			}
+		}
+	}
+	if len(yCols) == 0 {
+		for _, cm := range out.NumericCols {
+			if textValue(cm, "key") == out.XColKey {
+				continue
+			}
+			yCols = append(yCols, cm)
+			if len(yCols) >= 6 {
+				break
+			}
+		}
+	}
+	if len(yCols) == 0 {
+		out.Config = cfg
+		return out
+	}
+	cfg.YCols = make([]string, 0, len(yCols))
+	for _, yc := range yCols {
+		cfg.YCols = append(cfg.YCols, textValue(yc, "key"))
+	}
+
+	// Pre-compute numeric row variable maps for formula columns
+	rowVarsList := make([]map[string]float64, len(rows))
+	for rIdx, r := range rows {
+		if r == nil {
+			continue
+		}
+		vars := map[string]float64{}
+		for _, cm := range cols {
+			if strings.EqualFold(textValue(cm, "value_kind"), "formula") {
+				continue
+			}
+			ck := textValue(cm, "key")
+			if f, ok := numericValue(r[ck]); ok && xyIsFinite(f) {
+				vars[ck] = f
+			}
+		}
+		rowVarsList[rIdx] = vars
+	}
+
+	// Resolve group column (explicit or auto-default when 1 Y column & grouping exists)
+	groupColKey := ""
+	if cfg.GroupCol != "" {
+		if _, ok := colByKey[cfg.GroupCol]; ok {
+			groupColKey = cfg.GroupCol
+		}
+	} else if len(yCols) == 1 && len(out.TextCols) > 0 {
+		xCounts := map[float64]int{}
+		validRows := 0
+		for rIdx, r := range rows {
+			xv, xok := xyRowValue(r, xCol, rowVarsList[rIdx])
+			_, yok := xyRowValue(r, yCols[0], rowVarsList[rIdx])
+			if xok && yok {
+				xCounts[xv]++
+				validRows++
+			}
+		}
+		hasDupX := false
+		for _, cnt := range xCounts {
+			if cnt > 1 {
+				hasDupX = true
+				break
+			}
+		}
+		for _, tc := range out.TextCols {
+			tk := textValue(tc, "key")
+			seen := map[string]bool{}
+			nonEmptyCnt := 0
+			for rIdx, r := range rows {
+				if r == nil {
+					continue
+				}
+				if _, xok := xyRowValue(r, xCol, rowVarsList[rIdx]); !xok {
+					continue
+				}
+				if _, yok := xyRowValue(r, yCols[0], rowVarsList[rIdx]); !yok {
+					continue
+				}
+				gv := formatAnyValue(r[tk])
+				if gv != "" {
+					seen[gv] = true
+					nonEmptyCnt++
+				}
+			}
+			if len(seen) >= 2 && (hasDupX || len(seen) < nonEmptyCnt) && len(seen) < validRows {
+				groupColKey = tk
+				break
+			}
+		}
+	}
+	cfg.GroupCol = groupColKey
+	out.Config = cfg
+
+	// Collect series & points
+	seriesIdx := map[string]int{}
+	addPoint := func(seriesName, yKey, yLabel, yUnit string, pt xyCurvePoint) {
+		idx, ok := seriesIdx[seriesName]
+		if !ok {
+			idx = len(out.Series)
+			seriesIdx[seriesName] = idx
+			out.Series = append(out.Series, xyCurveSeries{
+				Name:    seriesName,
+				YColKey: yKey,
+				YLabel:  yLabel,
+				YUnit:   yUnit,
+			})
+		}
+		out.Series[idx].Points = append(out.Series[idx].Points, pt)
+		out.TotalPoints++
+	}
+
+	seenAnyCandidate := false
+	for rIdx, r := range rows {
+		xv, xok := xyRowValue(r, xCol, rowVarsList[rIdx])
+		if !xok {
+			continue
+		}
+		for _, yc := range yCols {
+			yKey := textValue(yc, "key")
+			yLabel := firstNonEmpty(textValue(yc, "label"), yKey)
+			yUnit := DisplayUnit(textValue(yc, "unit"))
+			yv, yok := xyRowValue(r, yc, rowVarsList[rIdx])
+			if !yok {
+				continue
+			}
+			seenAnyCandidate = true
+			if xv <= 0 {
+				out.AllXPositive = false
+			}
+			if yv <= 0 {
+				out.AllYPositive = false
+			}
+			if cfg.XScale == "log10" && xv <= 0 {
+				out.SkippedNonPos++
+				continue
+			}
+			if cfg.YScale == "log10" && yv <= 0 {
+				out.SkippedNonPos++
+				continue
+			}
+			px := xv
+			if cfg.XScale == "log10" {
+				px = math.Log10(xv)
+			}
+			py := yv
+			if cfg.YScale == "log10" {
+				py = math.Log10(yv)
+			}
+			if !xyIsFinite(px) || !xyIsFinite(py) {
+				out.SkippedNonPos++
+				continue
+			}
+			sName := yLabel
+			if groupColKey != "" {
+				gv := formatAnyValue(r[groupColKey])
+				if gv == "" {
+					gv = "未分组"
+				}
+				if len(yCols) == 1 {
+					sName = gv
+				} else {
+					sName = gv + " · " + yLabel
+				}
+			}
+			addPoint(sName, yKey, yLabel, yUnit, xyCurvePoint{
+				X:        xv,
+				Y:        yv,
+				PlotX:    px,
+				PlotY:    py,
+				RowIndex: rIdx,
+				Series:   sName,
+				YColKey:  yKey,
+				YLabel:   yLabel,
+				YUnit:    yUnit,
+			})
+		}
+	}
+	if !seenAnyCandidate {
+		out.AllXPositive = true
+		out.AllYPositive = true
+	}
+
+	// Sort points by PlotX ascending unless a series repeats X values (e.g. CV loop)
+	for i := range out.Series {
+		pts := out.Series[i].Points
+		seenX := map[float64]bool{}
+		hasDupX := false
+		for _, pt := range pts {
+			if seenX[pt.PlotX] {
+				hasDupX = true
+				break
+			}
+			seenX[pt.PlotX] = true
+		}
+		if !hasDupX {
+			sort.SliceStable(pts, func(a, b int) bool {
+				return pts[a].PlotX < pts[b].PlotX
+			})
+		}
+		out.Series[i].Points = pts
+	}
+
+	// Compute shared Y axis label/unit
+	if len(yCols) == 1 {
+		out.YLabel = firstNonEmpty(textValue(yCols[0], "label"), textValue(yCols[0], "key"))
+		out.YUnit = DisplayUnit(textValue(yCols[0], "unit"))
+	} else {
+		sharedUnit := DisplayUnit(textValue(yCols[0], "unit"))
+		for _, yc := range yCols[1:] {
+			if DisplayUnit(textValue(yc, "unit")) != sharedUnit {
+				sharedUnit = ""
+				break
+			}
+		}
+		out.YUnit = sharedUnit
+	}
+
+	out.HasValidCurve = out.TotalPoints >= 2
+	if !out.HasValidCurve {
+		return out
+	}
+
+	// Compute axis bounds across plotted points & valid ref_lines
+	first := true
+	include := func(px, py float64) {
+		if first {
+			out.MinX, out.MaxX = px, px
+			out.MinY, out.MaxY = py, py
+			first = false
+			return
+		}
+		if px < out.MinX {
+			out.MinX = px
+		}
+		if px > out.MaxX {
+			out.MaxX = px
+		}
+		if py < out.MinY {
+			out.MinY = py
+		}
+		if py > out.MaxY {
+			out.MaxY = py
+		}
+	}
+	for _, s := range out.Series {
+		for _, pt := range s.Points {
+			include(pt.PlotX, pt.PlotY)
+		}
+	}
+	for _, rl := range cfg.RefLines {
+		if rl.Axis == "x" {
+			vx := rl.Value
+			if cfg.XScale == "log10" {
+				if vx <= 0 {
+					continue
+				}
+				vx = math.Log10(vx)
+			}
+			if vx < out.MinX {
+				out.MinX = vx
+			}
+			if vx > out.MaxX {
+				out.MaxX = vx
+			}
+		} else {
+			vy := rl.Value
+			if cfg.YScale == "log10" {
+				if vy <= 0 {
+					continue
+				}
+				vy = math.Log10(vy)
+			}
+			if vy < out.MinY {
+				out.MinY = vy
+			}
+			if vy > out.MaxY {
+				out.MaxY = vy
+			}
+		}
+	}
+
+	padAxis := func(lo, hi float64, frac float64) (float64, float64) {
+		span := hi - lo
+		if span <= 0 {
+			delta := math.Max(1, math.Abs(lo)*0.1)
+			return lo - delta, hi + delta
+		}
+		return lo - span*frac, hi + span*frac
+	}
+	out.MinX, out.MaxX = padAxis(out.MinX, out.MaxX, 0.03)
+	out.MinY, out.MaxY = padAxis(out.MinY, out.MaxY, 0.08)
+	return out
+}
+
+func niceXYStep(rawStep float64) float64 {
+	if rawStep <= 0 || !xyIsFinite(rawStep) {
+		return 1
+	}
+	exp := math.Floor(math.Log10(rawStep))
+	frac := rawStep / math.Pow(10, exp)
+	var niceFrac float64
+	switch {
+	case frac <= 1.5:
+		niceFrac = 1
+	case frac <= 3.0:
+		niceFrac = 2
+	case frac <= 7.0:
+		niceFrac = 5
+	default:
+		niceFrac = 10
+	}
+	return niceFrac * math.Pow(10, exp)
+}
+
+func niceXYTicks(minV, maxV float64, targetCount int, scale string) []float64 {
+	if targetCount < 2 {
+		targetCount = 4
+	}
+	span := maxV - minV
+	if span <= 0 || !xyIsFinite(span) {
+		return []float64{minV}
+	}
+	if scale == "log10" && span >= 1.5 {
+		lo := math.Ceil(minV - 1e-9)
+		hi := math.Floor(maxV + 1e-9)
+		step := 1.0
+		if hi-lo > float64(targetCount) {
+			step = math.Ceil((hi - lo) / float64(targetCount))
+		}
+		var ticks []float64
+		for v := lo; v <= hi+1e-9; v += step {
+			ticks = append(ticks, v)
+		}
+		if len(ticks) >= 2 {
+			return ticks
+		}
+	}
+	step := niceXYStep(span / float64(targetCount))
+	start := math.Ceil(minV/step-1e-9) * step
+	var ticks []float64
+	for v := start; v <= maxV+step*1e-6; v += step {
+		if math.Abs(v) < step*1e-9 {
+			v = 0
+		}
+		ticks = append(ticks, v)
+		if len(ticks) >= 8 {
+			break
+		}
+	}
+	if len(ticks) < 2 {
+		return []float64{minV, maxV}
+	}
+	return ticks
+}
+
+func formatXYValue(raw float64) string {
+	if !xyIsFinite(raw) {
+		return "—"
+	}
+	abs := math.Abs(raw)
+	if abs == 0 {
+		return "0"
+	}
+	if abs >= 10000 || abs < 0.001 {
+		return strconv.FormatFloat(raw, 'g', 3, 64)
+	}
+	return formatNumber(round4(raw))
+}
+
+func formatXYTick(plotVal float64, scale string) string {
+	if scale == "log10" {
+		return formatXYValue(math.Pow(10, plotVal))
+	}
+	return formatXYValue(plotVal)
+}
+
+func xyCurveSeriesColor(tok theme.Tokens, dark bool, seriesCount, idx int) style.Color {
+	if seriesCount <= 1 {
+		return tok.Accent
+	}
+	pal := theme.CategoricalPalette(dark)
+	if len(pal) == 0 {
+		return tok.Accent
+	}
+	return pal[idx%len(pal)]
+}
+
+func (v *View) renderDataTableXYCurve(tok theme.Tokens, dark bool, moduleID string, cols, rows []map[string]any, rawCfg any) {
+	baseCfg := parseXYCurveConfig(rawCfg)
+	initData := extractXYCurveSeries(cols, rows, baseCfg)
+
+	xColDraft := v.ensureWidgetDraft("dt_xy_x:"+moduleID, initData.XColKey)
+	xScaleDraft := v.ensureWidgetDraft("dt_xy_xs:"+moduleID, baseCfg.XScale)
+	yScaleDraft := v.ensureWidgetDraft("dt_xy_ys:"+moduleID, baseCfg.YScale)
+	hoverDraft := v.ensureWidgetDraft("dt_xy_hov:"+moduleID, "")
+
+	effCfg := baseCfg
+	if *xColDraft != "" {
+		effCfg.XCol = *xColDraft
+	}
+	if *xScaleDraft == "log10" || *xScaleDraft == "linear" {
+		effCfg.XScale = *xScaleDraft
+	}
+	if *yScaleDraft == "log10" || *yScaleDraft == "linear" {
+		effCfg.YScale = *yScaleDraft
+	}
+
+	curve := extractXYCurveSeries(cols, rows, effCfg)
+
+	renderScaleToggle := func(axisKey, prefix string, active string, canLog bool, onPick func(string)) {
+		ui.Row().Key("dt-xy-scale:"+moduleID+":"+axisKey).Style(
+			style.Align(style.Center),
+			style.Padding(0),
+			style.Gap(float32(tok.Spacing4)),
+		).Children(func() {
+			ui.Text(prefix).Style(
+				style.FontSize(float32(tok.TextMeta)),
+				style.TextColor(tok.TextMuted),
+				style.SingleLine(true),
+			)
+			for _, sc := range []struct {
+				ID    string
+				Label string
+			}{
+				{ID: "linear", Label: "lin"},
+				{ID: "log10", Label: "log10"},
+			} {
+				sc := sc
+				isAct := active == sc.ID
+				disabled := sc.ID == "log10" && !canLog && !isAct
+				bg := style.Transparent
+				fg := tok.TextMuted
+				fw := style.Medium
+				if isAct {
+					bg = tok.Elevated
+					fg = tok.Text
+					fw = style.Semibold
+				}
+				attrs := []style.Attr{
+					style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+					style.Radius(float32(tok.PillRadius)),
+					style.Background(bg),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+				}
+				if disabled {
+					attrs = append(attrs, style.Opacity(0.45), style.Cursor(style.CursorDefault))
+				} else {
+					attrs = append(attrs, style.Cursor(style.CursorPointer), style.Hover(style.Background(tok.GhostHover)))
+				}
+				pill := ui.ButtonBase().Key("dt-xy-sc:"+moduleID+":"+axisKey+":"+sc.ID).Label(prefix + " " + sc.Label).Style(attrs...)
+				pill.Children(func() {
+					ui.Text(sc.Label).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.FontWeight(fw),
+						style.TextColor(fg),
+						style.SingleLine(true),
+					)
+				})
+				if disabled {
+					components.Tooltip(pill, "存在 ≤ 0 数值，无法启用 log10")
+				} else {
+					pill.OnClick(func() {
+						if active != sc.ID && onPick != nil {
+							onPick(sc.ID)
+						}
+					})
+				}
+			}
+		})
+	}
+
+	ui.Column().Key("dt-xy-root:"+moduleID).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+		// Compact top toolbar: X selector, lin/log10 scale toggles, skipped hint
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Wrap(true),
+			style.Align(style.Center),
+			style.Gap(float32(tok.Spacing12)),
+		).Children(func() {
+			if len(curve.NumericCols) > 1 {
+				opts := make([]string, 0, len(curve.NumericCols))
+				lblToKey := map[string]string{}
+				curLbl := curve.XLabel
+				for _, nc := range curve.NumericCols {
+					k := textValue(nc, "key")
+					l := firstNonEmpty(textValue(nc, "label"), k)
+					if _, dup := lblToKey[l]; dup {
+						l = l + " (" + k + ")"
+					}
+					lblToKey[l] = k
+					opts = append(opts, l)
+					if k == curve.XColKey {
+						curLbl = l
+					}
+				}
+				xSelBuf := v.ensureWidgetDraft("dt_xy_xlbl:"+moduleID, curLbl)
+				*xSelBuf = curLbl
+				xSelSig := stringSignalFromPtr(v, "dt_xy_xlbl:"+moduleID, xSelBuf)
+				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Text("X:").Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.FontWeight(style.Medium),
+						style.TextColor(tok.TextMuted),
+						style.SingleLine(true),
+					)
+					components.SelectString(xSelSig, opts, "X 轴列")
+				})
+				ui.Watch(xSelSig.Get, func(picked, _ string) {
+					if nextKey, ok := lblToKey[picked]; ok && nextKey != *xColDraft {
+						*xColDraft = nextKey
+						*hoverDraft = ""
+						v.invalidate()
+					}
+				})
+			} else if curve.XLabel != "" {
+				xHdr := "X: " + curve.XLabel
+				if curve.XUnit != "" {
+					xHdr += " (" + curve.XUnit + ")"
+				}
+				ui.Text(xHdr).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.FontWeight(style.Medium),
+					style.TextColor(tok.TextMuted),
+					style.SingleLine(true),
+				)
+			}
+
+			renderScaleToggle("x", "X", curve.Config.XScale, curve.AllXPositive, func(sc string) {
+				*xScaleDraft = sc
+				*hoverDraft = ""
+				v.invalidate()
+			})
+			renderScaleToggle("y", "Y", curve.Config.YScale, curve.AllYPositive, func(sc string) {
+				*yScaleDraft = sc
+				*hoverDraft = ""
+				v.invalidate()
+			})
+
+			ui.Spacer()
+			if curve.SkippedNonPos > 0 {
+				ui.Text(fmt.Sprintf("已忽略 %d 个 ≤ 0 点", curve.SkippedNonPos)).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.TextMuted),
+					style.FontFeatures("tnum"),
+					style.SingleLine(true),
+				)
+			}
+		})
+
+		// Honest empty state when fewer than 2 valid numeric points exist
+		if !curve.HasValidCurve {
+			ui.Box().Key("dt-xy-empty:"+moduleID).Style(
+				style.Width(style.Fill),
+				style.Padding(float32(tok.Spacing24)),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Background(tok.Elevated),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+			).Children(func() {
+				ui.Text("录入至少 2 行有效数值后自动呈现 XY 曲线").Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.TextMuted),
+				)
+			})
+			return
+		}
+
+		// Clean horizontal series legend
+		if len(curve.Series) > 0 {
+			ui.Row().Key("dt-xy-legend:"+moduleID).Style(
+				style.Width(style.Fill),
+				style.Wrap(true),
+				style.Align(style.Center),
+				style.Gap(float32(tok.Spacing12)),
+			).Children(func() {
+				for sIdx, ser := range curve.Series {
+					dotCol := xyCurveSeriesColor(tok, dark, len(curve.Series), sIdx)
+					lbl := ser.Name
+					if ser.YUnit != "" && len(curve.Series) > 1 && curve.YUnit == "" {
+						lbl += " (" + ser.YUnit + ")"
+					}
+					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Box().Style(
+							style.Width(float32(tok.Spacing8)),
+							style.Height(float32(tok.Spacing8)),
+							style.Radius(float32(tok.PillRadius)),
+							style.Background(dotCol),
+							style.NoShrink(true),
+						)
+						ui.Text(lbl).Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.TextColor(tok.TextMuted),
+							style.SingleLine(true),
+						)
+					})
+				}
+			})
+		}
+
+		// Recessed vector XY curve canvas
+		const (
+			padL = float32(56)
+			padR = float32(18)
+			padT = float32(18)
+			padB = float32(34)
+		)
+		canvas := ui.Box().Key("dt-xy-canvas:"+moduleID).Style(
+			style.Width(style.Fill),
+			style.Height(float32(tok.Spacing48)*5),
+			style.Radius(float32(tok.ControlRadius)),
+			style.Background(tok.Elevated),
+		)
+
+		mapPoint := func(r ui.Rect, px, py float64) (float32, float32) {
+			pw := r.W - padL - padR
+			ph := r.H - padT - padB
+			xSpan := curve.MaxX - curve.MinX
+			ySpan := curve.MaxY - curve.MinY
+			if xSpan <= 0 {
+				xSpan = 1
+			}
+			if ySpan <= 0 {
+				ySpan = 1
+			}
+			sx := r.X + padL + float32((px-curve.MinX)/xSpan)*pw
+			sy := r.Y + padT + ph - float32((py-curve.MinY)/ySpan)*ph
+			return sx, sy
+		}
+
+		canvas.OnHover(func(in bool) {
+			if !in && *hoverDraft != "" {
+				*hoverDraft = ""
+				canvas.Repaint()
+			}
+		})
+		canvas.OnPointerMove(func(mx, my float32) {
+			b := canvas.LayoutBounds()
+			if b.W <= padL+padR || b.H <= padT+padB {
+				return
+			}
+			localRect := ui.Rect{X: 0, Y: 0, W: b.W, H: b.H}
+			bestKey := ""
+			bestDist2 := float32(24 * 24)
+			for sIdx, ser := range curve.Series {
+				for pIdx, pt := range ser.Points {
+					sx, sy := mapPoint(localRect, pt.PlotX, pt.PlotY)
+					dx := mx - sx
+					dy := my - sy
+					d2 := dx*dx + dy*dy
+					if d2 <= bestDist2 {
+						bestDist2 = d2
+						bestKey = fmt.Sprintf("%d:%d", sIdx, pIdx)
+					}
+				}
+			}
+			if bestKey != *hoverDraft {
+				*hoverDraft = bestKey
+				canvas.Repaint()
+			}
+		})
+
+		canvas.Draw(func(p *ui.Painter, r ui.Rect) {
+			pw := r.W - padL - padR
+			ph := r.H - padT - padB
+			if pw <= 16 || ph <= 16 {
+				return
+			}
+			originX := r.X + padL
+			originY := r.Y + padT
+			fontPx := float32(tok.TextMeta)
+			tickStyle := style.Of(style.FontSize(fontPx), style.FontFeatures("tnum"))
+
+			xTicks := niceXYTicks(curve.MinX, curve.MaxX, 5, curve.Config.XScale)
+			yTicks := niceXYTicks(curve.MinY, curve.MaxY, 4, curve.Config.YScale)
+
+			// Subtle hairline gridlines & tabular tick labels
+			for _, yt := range yTicks {
+				_, sy := mapPoint(r, curve.MinX, yt)
+				if sy < originY-1 || sy > originY+ph+1 {
+					continue
+				}
+				p.Line(originX, sy, originX+pw, sy, 1, tok.HairlineDivider)
+				lbl := formatXYTick(yt, curve.Config.YScale)
+				lay := p.ShapeText(lbl, tickStyle, padL-float32(tok.Spacing8))
+				p.Text(lay, originX-lay.Width-float32(tok.Spacing8), sy-lay.Height*0.5, tok.TextMuted)
+			}
+			for _, xt := range xTicks {
+				sx, _ := mapPoint(r, xt, curve.MinY)
+				if sx < originX-1 || sx > originX+pw+1 {
+					continue
+				}
+				p.Line(sx, originY, sx, originY+ph, 1, tok.HairlineDivider)
+				lbl := formatXYTick(xt, curve.Config.XScale)
+				lay := p.ShapeText(lbl, tickStyle, 72)
+				lx := sx - lay.Width*0.5
+				if lx < originX {
+					lx = originX
+				}
+				if lx+lay.Width > originX+pw {
+					lx = originX + pw - lay.Width
+				}
+				p.Text(lay, lx, originY+ph+float32(tok.Spacing4), tok.TextMuted)
+			}
+
+			// Axis spines
+			p.Line(originX, originY, originX, originY+ph, 1, tok.Border)
+			p.Line(originX, originY+ph, originX+pw, originY+ph, 1, tok.Border)
+
+			// Compact axis unit labels
+			if curve.YUnit != "" || curve.YLabel != "" {
+				yMeta := curve.YUnit
+				if yMeta == "" {
+					yMeta = curve.YLabel
+				} else if curve.YLabel != "" {
+					yMeta = curve.YLabel + " (" + curve.YUnit + ")"
+				}
+				lay := p.ShapeText(yMeta, tickStyle, pw*0.6)
+				p.Text(lay, originX+float32(tok.Spacing4), r.Y+float32(tok.Spacing4)*0.5, tok.TextMuted)
+			}
+			if curve.XLabel != "" || curve.XUnit != "" {
+				xMeta := curve.XLabel
+				if curve.XUnit != "" {
+					if xMeta != "" {
+						xMeta += " (" + curve.XUnit + ")"
+					} else {
+						xMeta = curve.XUnit
+					}
+				}
+				lay := p.ShapeText(xMeta, tickStyle, pw*0.7)
+				p.Text(lay, originX+pw-lay.Width, originY+ph+lay.Height+float32(tok.Spacing4), tok.TextMuted)
+			}
+
+			// Optional dashed reference lines
+			for _, rl := range curve.Config.RefLines {
+				var dp ui.Path
+				if rl.Axis == "x" {
+					vx := rl.Value
+					if curve.Config.XScale == "log10" {
+						if vx <= 0 {
+							continue
+						}
+						vx = math.Log10(vx)
+					}
+					sx, _ := mapPoint(r, vx, curve.MinY)
+					if sx < originX || sx > originX+pw {
+						continue
+					}
+					dp.MoveTo(sx, originY).LineTo(sx, originY+ph).Dash(0, 4, 4)
+					p.StrokePath(&dp, 1, tok.TextMuted)
+					if rl.Label != "" {
+						lay := p.ShapeText(rl.Label, tickStyle, 120)
+						bx := sx + float32(tok.Spacing4)
+						if bx+lay.Width+float32(tok.Spacing8) > originX+pw {
+							bx = sx - lay.Width - float32(tok.Spacing12)
+						}
+						badgeRect := ui.Rect{X: bx, Y: originY + float32(tok.Spacing4), W: lay.Width + float32(tok.Spacing8), H: lay.Height + float32(tok.Spacing4)}
+						p.Fill(badgeRect, tok.Surface, float32(tok.ControlRadius))
+						p.Border(badgeRect, tok.BorderSubtle, 1, float32(tok.ControlRadius))
+						p.Text(lay, badgeRect.X+float32(tok.Spacing4), badgeRect.Y+float32(tok.Spacing4)*0.5, tok.TextMuted)
+					}
+				} else {
+					vy := rl.Value
+					if curve.Config.YScale == "log10" {
+						if vy <= 0 {
+							continue
+						}
+						vy = math.Log10(vy)
+					}
+					_, sy := mapPoint(r, curve.MinX, vy)
+					if sy < originY || sy > originY+ph {
+						continue
+					}
+					dp.MoveTo(originX, sy).LineTo(originX+pw, sy).Dash(0, 4, 4)
+					p.StrokePath(&dp, 1, tok.TextMuted)
+					if rl.Label != "" {
+						lay := p.ShapeText(rl.Label, tickStyle, 120)
+						by := sy - lay.Height - float32(tok.Spacing8)
+						if by < originY {
+							by = sy + float32(tok.Spacing4)
+						}
+						badgeRect := ui.Rect{X: originX + float32(tok.Spacing4), Y: by, W: lay.Width + float32(tok.Spacing8), H: lay.Height + float32(tok.Spacing4)}
+						p.Fill(badgeRect, tok.Surface, float32(tok.ControlRadius))
+						p.Border(badgeRect, tok.BorderSubtle, 1, float32(tok.ControlRadius))
+						p.Text(lay, badgeRect.X+float32(tok.Spacing4), badgeRect.Y+float32(tok.Spacing4)*0.5, tok.TextMuted)
+					}
+				}
+			}
+
+			// Multi-series polylines + circular markers clipped cleanly to plot box
+			plotRect := ui.Rect{X: originX - 4, Y: originY - 4, W: pw + 8, H: ph + 8}
+			p.Clip(plotRect, 0, func() {
+				for sIdx, ser := range curve.Series {
+					col := xyCurveSeriesColor(tok, dark, len(curve.Series), sIdx)
+					if len(ser.Points) >= 2 {
+						coords := make([][2]float32, len(ser.Points))
+						for i, pt := range ser.Points {
+							sx, sy := mapPoint(r, pt.PlotX, pt.PlotY)
+							coords[i] = [2]float32{sx, sy}
+						}
+						p.StrokePolyline(coords, 1.75, col)
+					}
+					for _, pt := range ser.Points {
+						sx, sy := mapPoint(r, pt.PlotX, pt.PlotY)
+						drawCircleFilled(p, sx, sy, 3.5, col)
+					}
+				}
+			})
+
+			// Interactive hover crosshair + highlighted outer ring + readout chip
+			if *hoverDraft != "" {
+				parts := strings.SplitN(*hoverDraft, ":", 2)
+				if len(parts) == 2 {
+					sIdx, err1 := strconv.Atoi(parts[0])
+					pIdx, err2 := strconv.Atoi(parts[1])
+					if err1 == nil && err2 == nil && sIdx >= 0 && sIdx < len(curve.Series) && pIdx >= 0 && pIdx < len(curve.Series[sIdx].Points) {
+						pt := curve.Series[sIdx].Points[pIdx]
+						col := xyCurveSeriesColor(tok, dark, len(curve.Series), sIdx)
+						sx, sy := mapPoint(r, pt.PlotX, pt.PlotY)
+
+						// Hairline crosshair
+						p.Line(sx, originY, sx, originY+ph, 1, tok.Border)
+						p.Line(originX, sy, originX+pw, sy, 1, tok.Border)
+
+						// Highlighted point ring
+						drawCircleFilled(p, sx, sy, 5.5, tok.Surface)
+						drawCircleStroked(p, sx, sy, 6.0, 2.0, col)
+						drawCircleFilled(p, sx, sy, 3.5, col)
+
+						// Crisp readout chip
+						xStr := formatXYValue(pt.X)
+						if curve.XUnit != "" {
+							xStr += " " + curve.XUnit
+						}
+						yStr := formatXYValue(pt.Y)
+						if pt.YUnit != "" {
+							yStr += " " + pt.YUnit
+						}
+						readout := fmt.Sprintf("%s · X = %s, Y = %s", pt.Series, xStr, yStr)
+						lay := p.ShapeText(readout, tickStyle, pw-float32(tok.Spacing16))
+						chipW := lay.Width + float32(tok.Spacing16)
+						chipH := lay.Height + float32(tok.Spacing8)
+						chipX := originX + pw - chipW - float32(tok.Spacing4)
+						if sx > originX+pw*0.65 && sy < originY+ph*0.4 {
+							chipX = originX + float32(tok.Spacing4)
+						}
+						chipRect := ui.Rect{X: chipX, Y: originY + float32(tok.Spacing4), W: chipW, H: chipH}
+						p.Fill(chipRect, tok.Surface, float32(tok.ControlRadius))
+						p.Border(chipRect, tok.BorderSubtle, 1, float32(tok.ControlRadius))
+						p.Text(lay, chipRect.X+float32(tok.Spacing8), chipRect.Y+float32(tok.Spacing4), tok.Text)
+					}
+				}
+			}
+		})
+	})
 }

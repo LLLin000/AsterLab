@@ -31,6 +31,13 @@
 - **`figure@1` 仅作表达补充**：严禁把分组、浓度、参数或读数藏在图片/SVG 中解析。
 - **步骤嵌套与全树扁平化**：`step@1.blocks[]` 内可自由嵌套任意通用模块；`compileSciGraph`、`ComputeBudgetSummary`、`populateCalcOutputsDAG` 与 `ParseStepTree` 一律基于完整展开的子块树计算，严禁只扫顶层模块。
 
+### 3.1 内核封顶与反膨胀铁律（Core Cap Rule）
+
+1. **通用模块集合封顶**：Go 内核模块类型封顶于既有通用集合，严禁新增学科专用模块或学科专用 UI 面板；连续曲线（电化学 CV/LSV/EIS、酶动力学、FPLC 色谱、标曲、剂量-效应、肿瘤生长等）统一复用 `data_table@1` 的 `layout: "xy_curve"` 通用视图渲染。
+2. **可组合单位语法**：物理单位采用可组合的 UCUM 语法解析与显示，不再无止境地手工枚举学科单位字典。
+3. **领域显示标签文档自描述**：`endpoint_label`、`role_label`、`class_label` 等人类可读标签直接写入 `.asterml` 文档本身；Go 内置翻译字典（`materialRoleLabel` / `assayEndpointLabel` / `instrumentClassLabel`）已冻结为遗留兜底，禁止继续追加新学科词条。
+4. **学科规则内核外置**：跨学科专用质控与分析规则（如 ICH M10、化学计量学配平、Mouse-on-Mouse 等）一律通过 Custom Components 与 Domain Skills 在 Go 内核之外扩展。
+
 ---
 
 ## 4. 不可违背的科学语义与计算红线

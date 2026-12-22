@@ -106,6 +106,7 @@ type RunChecklistItem struct {
 type RunTimerRecord struct {
 	PlannedSec     int                   `json:"plannedSec"`
 	ActualSec      *int                  `json:"actualSec,omitempty"`
+	ActionKind     string                `json:"actionKind,omitempty"` // "wait" | "hands_on"
 	StartedAt      *time.Time            `json:"startedAt,omitempty"`
 	FinishedAt     *time.Time            `json:"finishedAt,omitempty"`
 	Status         string                `json:"status,omitempty"`
@@ -403,6 +404,8 @@ type ScientificRun struct {
 	Analyses             []RunAnalysisRecord                       `json:"analyses,omitempty"`
 	ExcludedWellsByPlate map[string][]string                       `json:"excludedWellsByPlate,omitempty"`
 	Deviations           []RunDeviationRecord                      `json:"deviations,omitempty"`
+	Conclusion           string                                    `json:"conclusion,omitempty"`
+	NextIterationNote    string                                    `json:"nextIterationNote,omitempty"`
 }
 
 // RunReviewOpComparison compares frozen planned metrics vs Run-recorded actuals for one operation.
@@ -708,6 +711,9 @@ func checklistBlockItems(bm map[string]any, prefix string) []RunChecklistItem {
 		if b, ok := rm["required"].(bool); ok && b {
 			req = true
 		}
+		if b, ok := rm["blocking"].(bool); ok && b {
+			req = true
+		}
 		clean, markerReq := parseRequiredChecklistText(txt)
 		out = append(out, RunChecklistItem{ID: id, Text: clean, Checked: checked, Required: req || markerReq})
 	}
@@ -871,24 +877,84 @@ func approxEqualFloat(a, b float64) bool {
 	return 1e-9 >= diff/scale
 }
 
+func parseTimerQuantitySec(v any) int {
+	dm, ok := v.(map[string]any)
+	if !ok || dm == nil {
+		return 0
+	}
+	val, ok2 := numericValue(dm["value"])
+	if !ok2 || val <= 0 {
+		return 0
+	}
+	switch strings.ToLower(strings.TrimSpace(textValue(dm, "unit"))) {
+	case "d", "day", "days":
+		return int(math.Round(val * 86400))
+	case "h", "hr", "hrs", "hour", "hours":
+		return durationToSec(val, "h")
+	case "min", "m", "mins", "minute", "minutes":
+		return durationToSec(val, "min")
+	default:
+		return durationToSec(val, "s")
+	}
+}
+
 func buildRunTimerOp(m Module) RunOperationRecord {
 	inMap := calcInputsMap(m.Data)
+	mode := strings.ToLower(strings.TrimSpace(firstNonEmpty(textValue(m.Data, "mode"), textValue(inMap, "mode"))))
 	sec := 0
-	if v, ok := numericValue(firstPresentValue(m.Data, inMap, "duration_sec")); ok && v > 0 {
-		sec = int(v)
-	} else if v, ok := numericValue(firstPresentValue(m.Data, inMap, "duration_min")); ok && v > 0 {
-		sec = int(v * 60)
-	} else if dm, ok := m.Data["duration"].(map[string]any); ok {
-		if v, ok2 := numericValue(dm["value"]); ok2 && v > 0 {
-			switch strings.ToLower(strings.TrimSpace(textValue(dm, "unit"))) {
-			case "min", "m", "minute", "minutes":
-				sec = int(v * 60)
-			case "h", "hour", "hours":
-				sec = int(v * 3600)
-			default:
-				sec = int(v)
+	switch mode {
+	case "window":
+		if off := parseTimerQuantitySec(firstPresentValue(m.Data, inMap, "offset")); off > 0 {
+			sec = off
+		} else if d := parseTimerQuantitySec(firstPresentValue(m.Data, inMap, "duration")); d > 0 {
+			sec = d
+		} else if v, ok := numericValue(firstPresentValue(m.Data, inMap, "duration_sec")); ok && v > 0 {
+			sec = int(math.Round(v))
+		} else if v, ok := numericValue(firstPresentValue(m.Data, inMap, "duration_min")); ok && v > 0 {
+			sec = int(math.Round(v * 60))
+		}
+	case "cycle":
+		rounds := 1
+		if rv, ok := numericValue(firstPresentValue(m.Data, inMap, "rounds")); ok && rv >= 1 {
+			rounds = int(math.Round(rv))
+		}
+		phases := mapSlice(m.Data["phases"])
+		if len(phases) == 0 {
+			phases = mapSlice(inMap["phases"])
+		}
+		perRound := 0
+		for _, ph := range phases {
+			if ph == nil {
+				continue
+			}
+			if ps := parseTimerQuantitySec(ph["duration"]); ps > 0 {
+				perRound += ps
+			} else if v, ok := numericValue(ph["duration_sec"]); ok && v > 0 {
+				perRound += int(math.Round(v))
+			} else if v, ok := numericValue(ph["duration_min"]); ok && v > 0 {
+				perRound += int(math.Round(v * 60))
 			}
 		}
+		if perRound > 0 {
+			sec = rounds * perRound
+		}
+	}
+	if sec <= 0 {
+		if v, ok := numericValue(firstPresentValue(m.Data, inMap, "duration_sec")); ok && v > 0 {
+			sec = int(math.Round(v))
+		} else if v, ok := numericValue(firstPresentValue(m.Data, inMap, "duration_min")); ok && v > 0 {
+			sec = int(math.Round(v * 60))
+		} else if d := parseTimerQuantitySec(firstPresentValue(m.Data, inMap, "duration")); d > 0 {
+			sec = d
+		} else if off := parseTimerQuantitySec(firstPresentValue(m.Data, inMap, "offset")); off > 0 {
+			sec = off
+		}
+	}
+	actionKind := strings.ToLower(strings.TrimSpace(firstNonEmpty(textValue(m.Data, "action"), textValue(inMap, "action"))))
+	if actionKind == "" && mode == "window" {
+		actionKind = "wait"
+	} else if actionKind == "active" {
+		actionKind = "hands_on"
 	}
 	return RunOperationRecord{
 		OperationID: firstNonEmpty(textValue(m.Data, "operation_id"), textValue(inMap, "operation_id"), m.ID),
@@ -896,8 +962,571 @@ func buildRunTimerOp(m Module) RunOperationRecord {
 		Title:       firstNonEmpty(textValue(m.Data, "title"), textValue(inMap, "title"), "计时"),
 		Kind:        "timer",
 		Status:      RunOpPending,
-		Timer:       &RunTimerRecord{PlannedSec: sec},
+		Timer: &RunTimerRecord{
+			PlannedSec: sec,
+			ActionKind: actionKind,
+			Status:     "idle",
+		},
 	}
+}
+
+// RunTimerElapsedSec computes live elapsed seconds for a standard RunTimerRecord,
+// recovering elapsed wall-clock time from StartedAt when Status == "running".
+func RunTimerElapsedSec(tr *RunTimerRecord, now time.Time) int {
+	if tr == nil {
+		return 0
+	}
+	now = normalizeRunNow(now)
+	base := tr.AccumulatedSec
+	if base < 0 {
+		base = 0
+	}
+	if tr.Status == "running" && tr.StartedAt != nil {
+		if delta := int(now.Sub(*tr.StartedAt).Seconds()); delta > 0 {
+			base += delta
+		}
+	}
+	if tr.Status == "completed" && tr.ActualSec != nil && *tr.ActualSec > base {
+		return *tr.ActualSec
+	}
+	return base
+}
+
+// StartRunTimer starts or resumes a standard timer operation with a wall-clock StartedAt anchor.
+func StartRunTimer(run *ScientificRun, opID string, now time.Time) error {
+	if run == nil {
+		return fmt.Errorf("Run 实例为空")
+	}
+	if run.Status != RunStatusRunning {
+		return fmt.Errorf("当前 Run 状态为 %s，仅进行中状态可启动计时", run.Status)
+	}
+	op, err := findRunOperation(run, opID)
+	if err != nil {
+		return err
+	}
+	if op.Status == RunOpCompleted {
+		return fmt.Errorf("操作已完成，请使用更正记录 (Amend) 修改计时")
+	}
+	now = normalizeRunNow(now)
+	if op.Timer == nil {
+		op.Timer = &RunTimerRecord{}
+	}
+	if op.Timer.Status != "running" {
+		ts := now.UTC()
+		op.Timer.StartedAt = &ts
+		op.Timer.Status = "running"
+	}
+	run.UpdatedAt = now
+	return nil
+}
+
+// PauseRunTimer pauses a running standard timer operation, preserving accumulated seconds.
+func PauseRunTimer(run *ScientificRun, opID string, now time.Time) error {
+	if run == nil {
+		return fmt.Errorf("Run 实例为空")
+	}
+	if run.Status != RunStatusRunning {
+		return fmt.Errorf("当前 Run 状态为 %s，仅进行中状态可暂停计时", run.Status)
+	}
+	op, err := findRunOperation(run, opID)
+	if err != nil {
+		return err
+	}
+	if op.Timer == nil {
+		return fmt.Errorf("操作 %q 无计时器状态", opID)
+	}
+	now = normalizeRunNow(now)
+	if op.Timer.Status == "running" {
+		op.Timer.AccumulatedSec = RunTimerElapsedSec(op.Timer, now)
+		op.Timer.StartedAt = nil
+		op.Timer.Status = "paused"
+	}
+	run.UpdatedAt = now
+	return nil
+}
+
+// CompleteRunTimer finishes a standard timer operation, setting ActualSec and OvertimeSec,
+// marking Status = "completed", and recording an overtime deviation if OvertimeSec > 0.
+func CompleteRunTimer(run *ScientificRun, opID string, now time.Time) error {
+	if run == nil {
+		return fmt.Errorf("Run 实例为空")
+	}
+	if run.Status != RunStatusRunning {
+		return fmt.Errorf("当前 Run 状态为 %s，仅进行中状态可结束计时", run.Status)
+	}
+	op, err := findRunOperation(run, opID)
+	if err != nil {
+		return err
+	}
+	if op.Status == RunOpCompleted {
+		return fmt.Errorf("操作已完成，请使用更正记录 (Amend) 填写修改原因")
+	}
+	now = normalizeRunNow(now)
+	if op.Timer == nil {
+		op.Timer = &RunTimerRecord{}
+	}
+	elapsed := RunTimerElapsedSec(op.Timer, now)
+	op.Timer.AccumulatedSec = elapsed
+	op.Timer.StartedAt = nil
+	ts := now.UTC()
+	op.Timer.FinishedAt = &ts
+	act := elapsed
+	op.Timer.ActualSec = &act
+	op.Timer.Status = "completed"
+	limit := op.Timer.WindowMaxSec
+	if limit <= 0 {
+		limit = op.Timer.PlannedSec
+	}
+	if limit > 0 && elapsed > limit {
+		op.Timer.OvertimeSec = elapsed - limit
+	} else {
+		op.Timer.OvertimeSec = 0
+	}
+	op.ActualConfirmation = ActualMeasured
+	setActualInput(op, "actualSec", elapsed)
+	setActualInput(op, "actualConfirmation", string(ActualMeasured))
+	if op.Timer.OvertimeSec > 0 {
+		recordRunDeviation(run, op.OperationID, "timer_overtime",
+			fmt.Sprintf("计时操作 %s 超出计划时长（实测 %s，超时 +%s）",
+				op.Title, FormatTimerClockHMS(elapsed), FormatTimerPlannedLabel(op.Timer.OvertimeSec)), now)
+	}
+	run.UpdatedAt = now
+	return nil
+}
+
+// FormatTimerClockHMS formats seconds as MM:SS or HH:MM:SS.
+func FormatTimerClockHMS(sec int) string {
+	return formatClockHMS(sec)
+}
+
+// FormatTimerPlannedLabel formats planned or overtime seconds into a compact human label (e.g. 16h, 15m, 1h 30m, 45s).
+func FormatTimerPlannedLabel(sec int) string {
+	if sec <= 0 {
+		return "0s"
+	}
+	h := sec / 3600
+	m := (sec % 3600) / 60
+	s := sec % 60
+	switch {
+	case h > 0 && m > 0:
+		return fmt.Sprintf("%dh %dm", h, m)
+	case h > 0:
+		return fmt.Sprintf("%dh", h)
+	case m > 0 && s > 0:
+		return fmt.Sprintf("%dm %ds", m, s)
+	case m > 0:
+		return fmt.Sprintf("%dm", m)
+	default:
+		return fmt.Sprintf("%ds", s)
+	}
+}
+
+// StepRefMaterial is one lightweight doc-level material@1 item surfaced inside Run mode.
+type StepRefMaterial struct {
+	ID        string
+	Name      string
+	Condition string
+	Role      string
+}
+
+// StepRefProse is one prose@1 block belonging to the active Run step.
+type StepRefProse struct {
+	ID    string
+	Title string
+	Tone  string
+	Body  string
+}
+
+// StepRefParam is one param_table@1 row belonging to the active Run step.
+type StepRefParam struct {
+	TableID      string
+	TableTitle   string
+	Key          string
+	Label        string
+	PlannedValue string
+	Unit         string
+	RecordActual bool
+}
+
+// StepRefSummary holds pure read-only reference context derived from FrozenDesignSource.
+type StepRefSummary struct {
+	Materials  []StepRefMaterial
+	StepProse  []StepRefProse
+	StepParams []StepRefParam
+}
+
+// HasAny reports whether the summary contains any material, prose, or param rows.
+func (s StepRefSummary) HasAny() bool {
+	return len(s.Materials) > 0 || len(s.StepProse) > 0 || len(s.StepParams) > 0
+}
+
+// ShouldAutoExpand reports whether the Run reference strip should expand by default
+// (when step prose has tone == "warning" or any param row requires record_actual).
+func (s StepRefSummary) ShouldAutoExpand() bool {
+	for _, p := range s.StepProse {
+		if strings.EqualFold(strings.TrimSpace(p.Tone), "warning") {
+			return true
+		}
+	}
+	for _, pr := range s.StepParams {
+		if pr.RecordActual {
+			return true
+		}
+	}
+	return false
+}
+
+// ExtractStepRefSummary extracts doc-level material@1 blocks plus step-owned prose@1
+// and param_table@1 rows directly from frozenSource without bloating Run schema.
+func ExtractStepRefSummary(frozenSource, stepID string) StepRefSummary {
+	var out StepRefSummary
+	if strings.TrimSpace(frozenSource) == "" {
+		return out
+	}
+	doc, err := Parse(frozenSource)
+	if err != nil || doc == nil {
+		return out
+	}
+	flat, _ := flattenModules(doc.Modules)
+	modulesByID := map[string]Module{}
+	seenMat := map[string]bool{}
+	for _, m := range flat {
+		if m.ID != "" {
+			modulesByID[m.ID] = m
+		}
+		if m.Kind == "material" {
+			if m.ID != "" && seenMat[m.ID] {
+				continue
+			}
+			if m.ID != "" {
+				seenMat[m.ID] = true
+			}
+			name := firstNonEmpty(textValue(m.Data, "name"), textValue(m.Data, "title"), m.ID)
+			cond := firstNonEmpty(textValue(m.Data, "condition"), textValue(m.Data, "note"), textValue(m.Data, "storage"), textValue(m.Data, "source"))
+			role := strings.TrimSpace(textValue(m.Data, "role"))
+			if name != "" {
+				out.Materials = append(out.Materials, StepRefMaterial{
+					ID:        m.ID,
+					Name:      name,
+					Condition: cond,
+					Role:      role,
+				})
+			}
+		}
+	}
+	stepID = strings.TrimSpace(stepID)
+	if stepID == "" {
+		return out
+	}
+	var ownedMods []Module
+	seenMod := map[string]bool{}
+	appendMod := func(m Module) {
+		key := m.ID
+		if key != "" {
+			if seenMod[key] {
+				return
+			}
+			seenMod[key] = true
+		}
+		ownedMods = append(ownedMods, m)
+	}
+	if st := CachedParseStepTree(frozenSource, doc, -1); st != nil {
+		for _, sn := range st.Flat {
+			if sn != nil && sn.ID == stepID {
+				for _, mid := range sn.OwnedModuleIDs {
+					if m, ok := modulesByID[mid]; ok {
+						appendMod(m)
+					}
+				}
+				break
+			}
+		}
+	}
+	for _, m := range doc.Modules {
+		if m.Kind == "step" && m.ID == stepID {
+			for _, bm := range mapSlice(m.Data["blocks"]) {
+				k := textValue(bm, "kind")
+				id := textValue(bm, "id")
+				if k != "" {
+					appendMod(Module{Kind: k, ID: id, Data: bm, Start: m.Start})
+				}
+			}
+		}
+	}
+	for _, m := range ownedMods {
+		switch m.Kind {
+		case "prose":
+			title := strings.TrimSpace(textValue(m.Data, "title"))
+			tone := strings.ToLower(strings.TrimSpace(firstNonEmpty(textValue(m.Data, "tone"), "note")))
+			body := strings.TrimSpace(firstNonEmpty(textValue(m.Data, "body"), textValue(m.Data, "text"), textValue(m.Data, "markdown"), textValue(m.Data, "content")))
+			if title != "" || body != "" {
+				out.StepProse = append(out.StepProse, StepRefProse{
+					ID:    m.ID,
+					Title: title,
+					Tone:  tone,
+					Body:  body,
+				})
+			}
+		case "param_table":
+			tableID := m.ID
+			tableTitle := firstNonEmpty(textValue(m.Data, "title"), "参数表")
+			for idx, rm := range mapSlice(m.Data["rows"]) {
+				if rm == nil {
+					continue
+				}
+				key := firstNonEmpty(textValue(rm, "key"), textValue(rm, "id"), fmt.Sprintf("r%d", idx))
+				label := firstNonEmpty(textValue(rm, "label"), textValue(rm, "name"), key)
+				unit := strings.TrimSpace(textValue(rm, "unit"))
+				planned := ""
+				if qm, ok := rm["value"].(map[string]any); ok && qm != nil {
+					if qv := qm["value"]; qv != nil {
+						planned = formatParamScalar(qv)
+					}
+					if unit == "" {
+						unit = strings.TrimSpace(textValue(qm, "unit"))
+					}
+				} else if rm["value"] != nil {
+					planned = formatParamScalar(rm["value"])
+				}
+				recAct := false
+				if b, ok := rm["record_actual"].(bool); ok && b {
+					recAct = true
+				}
+				out.StepParams = append(out.StepParams, StepRefParam{
+					TableID:      tableID,
+					TableTitle:   tableTitle,
+					Key:          key,
+					Label:        label,
+					PlannedValue: planned,
+					Unit:         unit,
+					RecordActual: recAct,
+				})
+			}
+		}
+	}
+	return out
+}
+
+func formatParamScalar(v any) string {
+	switch x := v.(type) {
+	case string:
+		return strings.TrimSpace(x)
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case float32:
+		return strconv.FormatFloat(float64(x), 'f', -1, 64)
+	case int:
+		return strconv.Itoa(x)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case bool:
+		if x {
+			return "true"
+		}
+		return "false"
+	default:
+		return strings.TrimSpace(fmt.Sprint(v))
+	}
+}
+
+// RecordRunParamActual persists an inline record_actual parameter value into op.ActualInputs["param:<tableID>:<key>"].
+func RecordRunParamActual(run *ScientificRun, opID, tableID, key, value string, now time.Time) error {
+	if run == nil {
+		return fmt.Errorf("Run 实例为空")
+	}
+	if run.Status != RunStatusRunning {
+		return fmt.Errorf("当前 Run 状态为 %s，仅进行中状态可记录参数实测值", run.Status)
+	}
+	op, err := findRunOperation(run, opID)
+	if err != nil {
+		return err
+	}
+	now = normalizeRunNow(now)
+	ak := "param:" + strings.TrimSpace(tableID) + ":" + strings.TrimSpace(key)
+	val := strings.TrimSpace(value)
+	if val == "" {
+		setActualInput(op, ak, nil)
+	} else {
+		setActualInput(op, ak, val)
+	}
+	run.UpdatedAt = now
+	return nil
+}
+
+// RunResumeSummary holds derived multi-day resume context computed strictly from run.Operations.
+type RunResumeSummary struct {
+	HasLastCompleted bool
+	LastTitle        string
+	ElapsedText      string
+	ActiveDay        *int
+	DayPendingCount  int
+	TotalPending     int
+	SummaryText      string
+}
+
+// FormatRelativeElapsed formats a duration as a compact Chinese relative timestamp (e.g. "2h 15m 前", "12m 前", "刚刚").
+func FormatRelativeElapsed(d time.Duration) string {
+	if d < time.Minute {
+		return "刚刚"
+	}
+	totalMin := int(d.Minutes())
+	if totalMin < 60 {
+		return fmt.Sprintf("%dm 前", totalMin)
+	}
+	h := totalMin / 60
+	m := totalMin % 60
+	if h >= 48 {
+		days := h / 24
+		remH := h % 24
+		if remH > 0 {
+			return fmt.Sprintf("%dd %dh 前", days, remH)
+		}
+		return fmt.Sprintf("%dd 前", days)
+	}
+	if m > 0 {
+		return fmt.Sprintf("%dh %dm 前", h, m)
+	}
+	return fmt.Sprintf("%dh 前", h)
+}
+
+// BuildRunResumeSummary derives a calm bench resume line from existing Run operations without new persisted fields.
+func BuildRunResumeSummary(run *ScientificRun, now time.Time) RunResumeSummary {
+	var out RunResumeSummary
+	if run == nil {
+		return out
+	}
+	now = normalizeRunNow(now)
+	var latestOp *RunOperationRecord
+	distinctDays := map[int]bool{}
+	var activeOp *RunOperationRecord
+	for i := range run.Operations {
+		op := &run.Operations[i]
+		if op.DayOffset != nil {
+			distinctDays[*op.DayOffset] = true
+		}
+		if op.OperationID == run.ActiveOperationID {
+			activeOp = op
+		}
+		if op.Status != RunOpCompleted && op.Status != RunOpSkipped {
+			out.TotalPending++
+		}
+		if op.Status == RunOpCompleted && op.CompletedAt != nil {
+			if latestOp == nil || latestOp.CompletedAt == nil || op.CompletedAt.After(*latestOp.CompletedAt) {
+				latestOp = op
+			}
+		}
+	}
+	isMultiDay := len(distinctDays) >= 2
+	if activeOp != nil && activeOp.DayOffset != nil {
+		d := *activeOp.DayOffset
+		out.ActiveDay = &d
+		for i := range run.Operations {
+			op := &run.Operations[i]
+			if op.DayOffset != nil && *op.DayOffset == d && op.Status != RunOpCompleted && op.Status != RunOpSkipped {
+				out.DayPendingCount++
+			}
+		}
+	}
+	if latestOp != nil && latestOp.CompletedAt != nil {
+		out.HasLastCompleted = true
+		out.LastTitle = firstNonEmpty(latestOp.Title, latestOp.OperationID)
+		out.ElapsedText = FormatRelativeElapsed(now.Sub(*latestOp.CompletedAt))
+		if isMultiDay && out.ActiveDay != nil {
+			out.SummaryText = fmt.Sprintf("上次完成：%s（%s） · 今日 D%d 待办 %d 项", out.LastTitle, out.ElapsedText, *out.ActiveDay, out.DayPendingCount)
+		} else {
+			out.SummaryText = fmt.Sprintf("上次完成：%s（%s） · 待办 %d 项", out.LastTitle, out.ElapsedText, out.TotalPending)
+		}
+	} else {
+		if isMultiDay && out.ActiveDay != nil {
+			out.SummaryText = fmt.Sprintf("首次执行 · D%d 待办 %d 项", *out.ActiveDay, out.DayPendingCount)
+		} else {
+			out.SummaryText = fmt.Sprintf("首次执行 · 待办 %d 项", out.TotalPending)
+		}
+	}
+	return out
+}
+
+// RunReviewKPIs aggregates executive Plan-vs-Actual metrics for a completed or active Run.
+type RunReviewKPIs struct {
+	DeviationCount    int
+	MaxOvertimeSec    int
+	ExcludedUnitCount int
+	AmendmentCount    int
+	CompletedCount    int
+	TotalCount        int
+}
+
+// ComputeRunReviewKPIs derives compact KPI counters from RunReviewSummary and ScientificRun.
+func ComputeRunReviewKPIs(rev RunReviewSummary, run *ScientificRun) RunReviewKPIs {
+	kpis := RunReviewKPIs{
+		DeviationCount: len(rev.Deviations),
+		CompletedCount: rev.CompletedCount,
+		TotalCount:     len(rev.Operations),
+	}
+	opToContainer := map[string]string{}
+	if run != nil {
+		for _, op := range run.Operations {
+			if op.OperationID != "" && op.ContainerID != "" {
+				opToContainer[op.OperationID] = op.ContainerID
+			}
+			if op.Timer != nil && op.Timer.OvertimeSec > kpis.MaxOvertimeSec {
+				kpis.MaxOvertimeSec = op.Timer.OvertimeSec
+			}
+		}
+	}
+	for _, op := range rev.Operations {
+		kpis.AmendmentCount += op.AmendmentCount
+	}
+	excludedUnits := map[string]bool{}
+	addUnit := func(scope, well string) {
+		nw := strings.ToUpper(strings.TrimSpace(well))
+		if nw == "" {
+			return
+		}
+		excludedUnits[scope+":"+nw] = true
+	}
+	for pid, ws := range rev.AnalysisExcludedWellsByPlate {
+		for _, w := range ws {
+			addUnit(pid, w)
+		}
+	}
+	for pid, ws := range rev.ExcludedWellsByPlate {
+		for _, w := range ws {
+			addUnit(pid, w)
+		}
+	}
+	for oid, ws := range rev.OpExcludedWellsByOp {
+		scope := opToContainer[oid]
+		if scope == "" {
+			scope = oid
+		}
+		for _, w := range ws {
+			addUnit(scope, w)
+		}
+	}
+	kpis.ExcludedUnitCount = len(excludedUnits)
+	return kpis
+}
+
+// FormatRunConclusionMarkdown formats Conclusion and NextIterationNote for Run Markdown export.
+func FormatRunConclusionMarkdown(run *ScientificRun) string {
+	if run == nil {
+		return ""
+	}
+	conc := strings.TrimSpace(run.Conclusion)
+	next := strings.TrimSpace(run.NextIterationNote)
+	if conc == "" && next == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n### 复盘结论与下次改进\n")
+	if conc != "" {
+		fmt.Fprintf(&b, "- 复盘结论：%s\n", conc)
+	}
+	if next != "" {
+		fmt.Fprintf(&b, "- 下次改进要点：%s\n", next)
+	}
+	return b.String()
 }
 
 func firstPresentValue(a, b map[string]any, key string) any {
@@ -3736,6 +4365,43 @@ func ReopenRun(run *ScientificRun, now time.Time) error {
 }
 
 // BuildRunReviewSummary builds the Planned vs Actual + Deviation summary for one isolated ScientificRun.
+// CanonicalDesignSource strips volatile frontmatter lifecycle lines (stage/updated_at)
+// and normalizes CRLF -> LF so automatic planned->in_progress->completed transitions
+// never trigger false "原设计已更新" divergence banners on freshly started or completed runs.
+func CanonicalDesignSource(src string) string {
+	norm := strings.ReplaceAll(strings.TrimSpace(src), "\r\n", "\n")
+	if !strings.HasPrefix(norm, "---\n") {
+		return norm
+	}
+	rest := norm[4:]
+	endIdx := strings.Index(rest, "\n---")
+	if endIdx < 0 {
+		return norm
+	}
+	fmLines := strings.Split(rest[:endIdx], "\n")
+	kept := make([]string, 0, len(fmLines))
+	for _, ln := range fmLines {
+		tr := strings.TrimSpace(ln)
+		if strings.HasPrefix(tr, "stage:") || strings.HasPrefix(tr, "updated_at:") || strings.HasPrefix(tr, "updated:") {
+			continue
+		}
+		kept = append(kept, ln)
+	}
+	return "---\n" + strings.Join(kept, "\n") + rest[endIdx:]
+}
+
+// DesignSourceDiverged reports whether currentDesignSource has meaningful content
+// differences from the Run's frozen snapshot (ignoring CRLF and lifecycle stage transitions).
+func DesignSourceDiverged(run *ScientificRun, currentDesignSource string) bool {
+	if run == nil || strings.TrimSpace(currentDesignSource) == "" {
+		return false
+	}
+	if strings.TrimSpace(run.FrozenDesignSource) != "" {
+		return CanonicalDesignSource(currentDesignSource) != CanonicalDesignSource(run.FrozenDesignSource)
+	}
+	return SourceSHA256Hex(currentDesignSource) != run.DesignSnapshotSHA
+}
+
 func BuildRunReviewSummary(run *ScientificRun, currentDesignSource string) RunReviewSummary {
 	if run == nil {
 		return RunReviewSummary{}
@@ -3800,7 +4466,7 @@ func BuildRunReviewSummary(run *ScientificRun, currentDesignSource string) RunRe
 		RunNumber:                    run.RunNumber,
 		Status:                       run.Status,
 		DesignSnapshotSHA:            run.DesignSnapshotSHA,
-		DesignDiverged:               strings.TrimSpace(currentDesignSource) != "" && SourceSHA256Hex(currentDesignSource) != run.DesignSnapshotSHA,
+		DesignDiverged:               DesignSourceDiverged(run, currentDesignSource),
 		ExcludedWellsByPlate:         run.ExcludedWellsByPlate,
 		Deviations:                   append([]RunDeviationRecord(nil), run.Deviations...),
 		TerminationReason:            run.TerminationReason,
