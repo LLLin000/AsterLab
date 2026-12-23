@@ -859,11 +859,12 @@ func cyclicTimerFromModule(data map[string]any) *CyclicTimerState {
 	if data == nil {
 		return nil
 	}
-	cycles := int(numOrZero(data["cycles"]))
+	mode := strings.ToLower(strings.TrimSpace(textValue(data, "mode")))
+	cycles := int(numOrZero(data["rounds"]))
 	if cycles < 1 {
 		cycles = 1
 	}
-	cur := int(numOrZero(data["current_cycle"]))
+	cur := int(numOrZero(data["round_index"])) + 1
 	if cur < 1 {
 		cur = 1
 	}
@@ -871,8 +872,17 @@ func cyclicTimerFromModule(data map[string]any) *CyclicTimerState {
 		cur = cycles
 	}
 	durSec := 600
+	lbl := ""
 	if durMin, ok := durationMinutesFromQuantity(data["duration"]); ok && durMin > 0 {
 		durSec = int(math.Round(durMin * 60))
+	}
+	if phases := mapSlice(data["phases"]); len(phases) > 0 {
+		if pd, ok := durationMinutesFromQuantity(phases[0]["duration"]); ok && pd > 0 {
+			durSec = int(math.Round(pd * 60))
+		}
+		if pname := strings.TrimSpace(textValue(phases[0], "name")); pname != "" {
+			lbl = pname
+		}
 	}
 	status := firstNonEmpty(strings.ToLower(textValue(data, "status")), "idle")
 	el := int(numOrZero(data["elapsed_sec"]))
@@ -884,18 +894,37 @@ func cyclicTimerFromModule(data map[string]any) *CyclicTimerState {
 			}
 		}
 	}
-	lbl := fmt.Sprintf("%dm", durSec/60)
-	if cycles > 1 {
-		lbl = fmt.Sprintf("%d×%dm", cycles, durSec/60)
+	targetTime := ""
+	if mode == "window" {
+		anchor := strings.TrimSpace(textValue(data, "anchor"))
+		sw := strings.TrimSpace(textValue(data, "schedule_window"))
+		if strings.HasPrefix(sw, "overnight:") {
+			targetTime = strings.TrimSpace(strings.TrimPrefix(sw, "overnight:"))
+		} else if anchor != "" && strings.Contains(anchor, ":") {
+			targetTime = anchor
+		}
+		if targetTime != "" {
+			lbl = "过夜→" + targetTime
+		} else if t := strings.TrimSpace(textValue(data, "title")); t != "" {
+			lbl = t
+		}
+	}
+	if lbl == "" {
+		if cycles > 1 {
+			lbl = fmt.Sprintf("%d×%dm", cycles, durSec/60)
+		} else {
+			lbl = fmt.Sprintf("%dm", durSec/60)
+		}
 	}
 	return &CyclicTimerState{
-		Label:        lbl,
-		TotalCycles:  cycles,
-		CurrentCycle: cur,
-		DurationSec:  durSec,
-		ElapsedSec:   el,
-		Status:       status,
-		StartedAt:    started,
+		Label:               lbl,
+		TotalCycles:         cycles,
+		CurrentCycle:        cur,
+		DurationSec:         durSec,
+		ElapsedSec:          el,
+		Status:              status,
+		StartedAt:           started,
+		OvernightTargetHHMM: targetTime,
 	}
 }
 
@@ -904,19 +933,167 @@ func (ct *CyclicTimerState) toModulePatch() map[string]any {
 	if durMin < 1 {
 		durMin = 1
 	}
-	patch := map[string]any{
-		"cycles":        ct.TotalCycles,
-		"current_cycle": ct.CurrentCycle,
-		"duration":      map[string]any{"value": durMin, "unit": "min"},
-		"status":        ct.Status,
-		"elapsed_sec":   ct.ElapsedSec,
+	totalCycles := ct.TotalCycles
+	if totalCycles < 1 {
+		totalCycles = 1
 	}
-	if ct.Status == "running" && !ct.StartedAt.IsZero() {
+	roundIdx := ct.CurrentCycle - 1
+	if roundIdx < 0 {
+		roundIdx = 0
+	}
+	if roundIdx >= totalCycles {
+		roundIdx = totalCycles - 1
+	}
+	status := strings.TrimSpace(ct.Status)
+	if status == "" {
+		status = "idle"
+	}
+	patch := map[string]any{
+		"status":      status,
+		"elapsed_sec": ct.ElapsedSec,
+		"duration":    map[string]any{"value": durMin, "unit": "min"},
+	}
+	switch {
+	case strings.TrimSpace(ct.OvernightTargetHHMM) != "":
+		target := strings.TrimSpace(ct.OvernightTargetHHMM)
+		patch["mode"] = "window"
+		patch["title"] = firstNonEmpty(strings.TrimSpace(ct.Label), "过夜→"+target)
+		patch["anchor"] = target
+		patch["schedule_window"] = "overnight:" + target
+		patch["rounds"] = 1
+		patch["round_index"] = 0
+	case totalCycles > 1:
+		phaseName := firstNonEmpty(strings.TrimSpace(ct.Label), fmt.Sprintf("%d×%dm", totalCycles, int(math.Round(durMin))))
+		patch["mode"] = "cycle"
+		patch["rounds"] = totalCycles
+		patch["round_index"] = roundIdx
+		patch["phase_index"] = 0
+		patch["phases"] = []any{
+			map[string]any{
+				"name":     phaseName,
+				"duration": map[string]any{"value": durMin, "unit": "min"},
+			},
+		}
+	default:
+		patch["mode"] = "countdown"
+		patch["rounds"] = 1
+		patch["round_index"] = 0
+	}
+	if status == "running" && !ct.StartedAt.IsZero() {
 		patch["started_at"] = ct.StartedAt.UTC().Format(time.RFC3339)
 	} else {
 		patch["started_at"] = ""
 	}
 	return patch
+}
+
+var reTimerSlugInvalid = regexp.MustCompile(`[^a-zA-Z0-9_-]+`)
+
+// UpsertStepCyclicTimerInSource persists a cyclic timer state into the target
+// step's AsterML source. If the step already owns a `timer` module it is updated
+// in place; otherwise a new valid `timer` block is inserted inside that step's
+// scope so the timer survives reload and mobile sync.
+func UpsertStepCyclicTimerInSource(source string, doc *Document, stepID string, ct *CyclicTimerState) (nextSource, timerID string, err error) {
+	if ct == nil {
+		return source, "", fmt.Errorf("cyclic timer state is nil")
+	}
+	if strings.TrimSpace(stepID) == "" {
+		return source, "", fmt.Errorf("empty step id")
+	}
+	if doc == nil || doc.Source != source {
+		parsed, pErr := Parse(source)
+		if pErr != nil {
+			return source, "", pErr
+		}
+		doc = parsed
+	}
+	tree := ParseStepTree(source, doc)
+	if tree == nil {
+		return source, "", fmt.Errorf("failed to parse step tree")
+	}
+	sn := tree.ByID[stepID]
+	if sn == nil {
+		return source, "", fmt.Errorf("step %q not found", stepID)
+	}
+	for _, oid := range sn.OwnedModuleIDs {
+		if om := findModuleByID(doc, oid); om != nil && om.Kind == "timer" {
+			updated, uErr := doc.UpdateModule(om.ID, ct.toModulePatch())
+			if uErr != nil {
+				return source, om.ID, uErr
+			}
+			return updated, om.ID, nil
+		}
+	}
+	slug := strings.Trim(reTimerSlugInvalid.ReplaceAllString(strings.ToLower(sn.ID), "-"), "-")
+	if slug == "" {
+		slug = "step"
+	}
+	tmID := EnsureUniqueBlockID(doc, "timer-"+slug)
+	title := strings.TrimSpace(sn.Title)
+	if title == "" {
+		title = "连环计时器"
+	} else {
+		title = title + " 计时"
+	}
+	mod := map[string]any{
+		"kind":   "timer",
+		"id":     tmID,
+		"schema": 1,
+		"title":  title,
+	}
+	for k, val := range ct.toModulePatch() {
+		mod[k] = val
+	}
+	insertAt := sn.ScopeEnd
+	if insertAt < sn.LineEnd || insertAt > len(source) {
+		insertAt = sn.LineEnd
+	}
+	if insertAt > len(source) {
+		insertAt = len(source)
+	}
+	nextSrc, createdID, insErr := InsertTopLevelModuleInSource(source, insertAt, mod)
+	if insErr != nil {
+		return source, "", insErr
+	}
+	return nextSrc, createdID, nil
+}
+
+// ApplyStepCyclicTimer applies a preset to stepID, updates in-memory timer state,
+// and persists a real `timer` module into `.asterml` source via OnChange/OnUpdateModule.
+func (v *View) ApplyStepCyclicTimer(stepID, preset string, now time.Time) (string, error) {
+	if v == nil || v.Doc == nil {
+		return "", fmt.Errorf("document not loaded")
+	}
+	tree := ParseStepTree(v.Doc.Source, v.Doc)
+	if tree == nil || tree.ByID[stepID] == nil {
+		return "", fmt.Errorf("step %q not found", stepID)
+	}
+	sn := tree.ByID[stepID]
+	if v.stepCyclicTimers == nil {
+		v.stepCyclicTimers = map[string]*CyclicTimerState{}
+	}
+	st := v.stepCyclicTimers[sn.ID]
+	if st == nil {
+		st = &CyclicTimerState{}
+		v.stepCyclicTimers[sn.ID] = st
+	}
+	st.ApplyPreset(preset, now)
+	if tmID, _ := v.stepTimerModule(sn); tmID != "" {
+		v.emitAnyModuleEdit(tmID, st.toModulePatch())
+		return tmID, nil
+	}
+	nextSrc, createdID, err := UpsertStepCyclicTimerInSource(v.Doc.Source, v.Doc, sn.ID, st)
+	if err != nil {
+		return "", err
+	}
+	if updated, pErr := Parse(nextSrc); pErr == nil {
+		v.Doc = updated
+	}
+	if v.OnChange != nil {
+		v.OnChange(nextSrc)
+	}
+	v.invalidate()
+	return createdID, nil
 }
 
 // ExtractStepReagentRefs discovers all inline pantry reagent mentions and module
@@ -1329,8 +1506,26 @@ func (v *View) renderCyclicTimerPopover(tok theme.Tokens, sn *StepNode) {
 	ct := v.ensureStepCyclicTimer(sn)
 	tmID, _ := v.stepTimerModule(sn)
 	syncMod := func(state *CyclicTimerState) {
-		if tmID != "" && state != nil {
+		if state == nil || v.ReadOnly {
+			return
+		}
+		if tmID != "" {
 			v.emitAnyModuleEdit(tmID, state.toModulePatch())
+			return
+		}
+		if v.Doc == nil {
+			return
+		}
+		nextSrc, createdID, err := UpsertStepCyclicTimerInSource(v.Doc.Source, v.Doc, sn.ID, state)
+		if err != nil {
+			return
+		}
+		tmID = createdID
+		if updated, pErr := Parse(nextSrc); pErr == nil {
+			v.Doc = updated
+		}
+		if v.OnChange != nil {
+			v.OnChange(nextSrc)
 		}
 	}
 	ensureActive := func() *CyclicTimerState {
@@ -1410,6 +1605,9 @@ func (v *View) renderCyclicTimerPopover(tok theme.Tokens, sn *StepNode) {
 					ui.Text(p).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.FontFeatures("tnum"), style.TextColor(fg), style.SingleLine(true))
 				})
 				chip.OnClick(func() {
+					if v.ReadOnly {
+						return
+					}
 					st := ensureActive()
 					st.ApplyPreset(p, time.Now())
 					syncMod(st)

@@ -520,6 +520,24 @@ func (w *Workspace) ShiftSelectedVivariumMilestones(deltaDays int) error {
 	if err != nil {
 		return err
 	}
+	shiftedCount := 0
+	for i := range updated {
+		for j := range updated[i].Milestones {
+			if j < len(prevSnapshots[i]) && updated[i].Milestones[j].DateYMD != prevSnapshots[i][j].DateYMD {
+				shiftedCount++
+			}
+		}
+	}
+	if shiftedCount == 0 {
+		if w.Callbacks.OnToast != nil {
+			w.Callbacks.OnToast(kit.Toast{
+				Tone:    kit.ToastInfo,
+				Message: "所选笼卡暂无待办日程，未顺延",
+			})
+		}
+		w.Invalidate()
+		return nil
+	}
 	for i, id := range ids {
 		if idx := w.findVivariumCageIdx(id); idx >= 0 {
 			w.VivariumCages[idx].Milestones = updated[i].Milestones
@@ -536,7 +554,7 @@ func (w *Workspace) ShiftSelectedVivariumMilestones(deltaDays int) error {
 		idsCopy := append([]string(nil), ids...)
 		w.Callbacks.OnToast(kit.Toast{
 			Tone:      kit.ToastSuccess,
-			Message:   fmt.Sprintf("已将 %d 笼待办节点整体顺延 %s%dd", len(ids), sign, deltaDays),
+			Message:   fmt.Sprintf("已将 %d 笼 %d 个待办节点整体顺延 %s%dd", len(ids), shiftedCount, sign, deltaDays),
 			UndoLabel: "撤销顺延",
 			OnUndo: func() {
 				for i, id := range idsCopy {
@@ -1487,17 +1505,41 @@ func (w *Workspace) OpenVivariumHarvestSheet(cageIDs []string) {
 		st.harvestAnimalSel[id] = sel
 	}
 	if st.harvestTargetBoxID == "" || !w.hasBoxID(st.harvestTargetBoxID) {
-		for _, b := range w.PantryBoxes {
-			if b.ZoneKey == "-80" {
-				st.harvestTargetBoxID = b.ID
-				break
-			}
-		}
-		if st.harvestTargetBoxID == "" && len(w.PantryBoxes) > 0 {
-			st.harvestTargetBoxID = w.PantryBoxes[0].ID
-		}
+		st.harvestTargetBoxID = w.defaultHarvestCryoBoxID()
 	}
 	w.Invalidate()
+}
+
+func isLN2CryoBox(b PantryBox) bool {
+	z := strings.ToLower(strings.TrimSpace(b.ZoneKey))
+	n := strings.ToLower(strings.TrimSpace(b.Name))
+	return strings.Contains(z, "196") || strings.Contains(n, "196") || strings.Contains(n, "液氮") || strings.Contains(z, "ln2")
+}
+
+func isMinus80CryoBox(b PantryBox) bool {
+	if isLN2CryoBox(b) {
+		return false
+	}
+	z := strings.ToLower(strings.TrimSpace(b.ZoneKey))
+	n := strings.ToLower(strings.TrimSpace(b.Name))
+	return z == "-80" || strings.HasPrefix(z, "-80") || strings.Contains(n, "-80")
+}
+
+func (w *Workspace) defaultHarvestCryoBoxID() string {
+	for _, b := range w.PantryBoxes {
+		if isMinus80CryoBox(b) {
+			return b.ID
+		}
+	}
+	for _, b := range w.PantryBoxes {
+		if !isLN2CryoBox(b) {
+			return b.ID
+		}
+	}
+	if len(w.PantryBoxes) > 0 {
+		return w.PantryBoxes[0].ID
+	}
+	return ""
 }
 
 func (w *Workspace) hasBoxID(id string) bool {
@@ -1516,13 +1558,10 @@ func (w *Workspace) harvestTargetBox() (PantryBox, bool) {
 			return b, true
 		}
 	}
-	for _, b := range w.PantryBoxes {
-		if b.ZoneKey == "-80" {
+	if defID := w.defaultHarvestCryoBoxID(); defID != "" {
+		if b, ok := w.FindPantryBox(defID); ok {
 			return b, true
 		}
-	}
-	if len(w.PantryBoxes) > 0 {
-		return w.PantryBoxes[0], true
 	}
 	// Virtual default 9x9 box preview when no -80°C box exists yet.
 	return PantryBox{
@@ -1744,6 +1783,10 @@ func renderVivariumHarvestOverlay(w *Workspace, tok theme.Tokens) {
 			style.Height(style.Fill),
 			style.Background(tok.Canvas),
 		).Modal().Children(func() {
+			ui.Shortcut(0, ui.KeyEscape, func() {
+				st.harvestOpen = false
+				w.Invalidate()
+			})
 			// Header
 			ui.Row().Style(
 				style.Width(style.Fill),

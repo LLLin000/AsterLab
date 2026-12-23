@@ -787,9 +787,18 @@ func (s *Shell) renderNousRootOverlays() {
 		return genSig.Get()
 	}, func(_ int) {
 		store := s.ensureNousStoreRef()
-		isMob := s.IsMobileLayout()
+		isMob := s.PeekMobileLayout()
 		if store.MobilePreview != nil && store.MobilePreview.Peek() != isMob {
-			store.MobilePreview.Set(isMob)
+			mp := store.MobilePreview
+			if c := ui.Current(); c != nil {
+				c.Post(func() {
+					if mp.Peek() != isMob {
+						mp.Set(isMob)
+					}
+				})
+			} else {
+				mp.Set(isMob)
+			}
 		}
 		nousui.RenderRootOverlays(store, s.nousRootChatCallbacks())
 	})

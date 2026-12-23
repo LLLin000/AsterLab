@@ -3,6 +3,7 @@ package shell
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -244,6 +245,47 @@ func (s *Shell) openExperiment(exp ExperimentItem) {
 	s.OpenExperimentTab(exp, defaultStageForExperiment(exp))
 }
 
+var harvestCageTubeRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*-\d+\s+#\d+\s*·\s*.+`)
+
+func isHarvestCryoEvent(ev schedule.Event) bool {
+	if ev.Domain != schedule.DomainReagent {
+		return false
+	}
+	idLow := strings.ToLower(ev.ID)
+	srcLow := strings.ToLower(ev.SourceID)
+	if strings.HasPrefix(idLow, "reagent-buy-harv-") || strings.HasPrefix(srcLow, "harv-") {
+		return true
+	}
+	titleLow := strings.ToLower(ev.Title)
+	subLow := strings.ToLower(ev.Subtitle)
+	for _, marker := range []string{"@trace", "@cage.", "biosample"} {
+		if strings.Contains(titleLow, marker) || strings.Contains(subLow, marker) {
+			return true
+		}
+	}
+	if ev.Kind == schedule.KindReagentPurchase {
+		stem := strings.TrimSpace(strings.TrimPrefix(ev.Title, "购入 · "))
+		if harvestCageTubeRe.MatchString(stem) {
+			return true
+		}
+	}
+	return false
+}
+
+func calendarEventBadgeLabel(ev schedule.Event) string {
+	if isHarvestCryoEvent(ev) {
+		return "取材冻存"
+	}
+	return schedule.KindLabel(ev.Kind)
+}
+
+func calendarEventDisplayTitle(ev schedule.Event) string {
+	if isHarvestCryoEvent(ev) && strings.HasPrefix(ev.Title, "购入 · ") {
+		return "取材 · " + strings.TrimPrefix(ev.Title, "购入 · ")
+	}
+	return ev.Title
+}
+
 func (s *Shell) openExperimentInSplit(exp ExperimentItem) {
 	s.DayPopoverOpen = false
 	path := strings.TrimSpace(exp.FilePath)
@@ -256,7 +298,7 @@ func (s *Shell) openExperimentInSplit(exp ExperimentItem) {
 		FilePath:  path,
 		DesignID:  exp.DesignID,
 		RunID:     exp.ActiveRunID,
-		Mode:      ModeEdit,
+		Mode:      s.DefaultFileOpenMode(),
 		StageLock: exp.Stage,
 	}, "right")
 }
@@ -528,17 +570,21 @@ func (s *Shell) calendarHomeBody(
 			}
 		}
 
-		// 3-Domain Schedule Layer Bar: Experiment × Reagent × Vivarium
-		reagentEvCnt, animalEvCnt := 0, 0
+		// 3-Domain Schedule Layer Bar: Experiment × Reagent × Harvest Cryo × Vivarium
+		reagentEvCnt, harvestEvCnt, animalEvCnt := 0, 0, 0
 		for _, ev := range s.CalendarEvents {
 			switch ev.Domain {
 			case schedule.DomainReagent:
-				reagentEvCnt++
+				if isHarvestCryoEvent(ev) {
+					harvestEvCnt++
+				} else {
+					reagentEvCnt++
+				}
 			case schedule.DomainVivarium:
 				animalEvCnt++
 			}
 		}
-		if reagentEvCnt > 0 || animalEvCnt > 0 || !s.CalendarDomainFilter.ShowExperiment {
+		if reagentEvCnt > 0 || harvestEvCnt > 0 || animalEvCnt > 0 || !s.CalendarDomainFilter.ShowExperiment {
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Text("图层：").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted), style.SingleLine(true))
 				allOn := s.CalendarDomainFilter.ShowExperiment && s.CalendarDomainFilter.ShowReagent && s.CalendarDomainFilter.ShowVivarium
@@ -566,6 +612,16 @@ func (s *Shell) calendarHomeBody(
 						rgVar = components.ButtonSecondary
 					}
 					components.Button(fmt.Sprintf("试剂 (%d)", reagentEvCnt), rgVar).Style(style.FontFeatures("tnum")).OnClick(func() {
+						s.CalendarDomainFilter.ShowReagent = !s.CalendarDomainFilter.ShowReagent
+						s.Invalidate()
+					})
+				}
+				if harvestEvCnt > 0 {
+					hvVar := components.ButtonGhost
+					if s.CalendarDomainFilter.ShowReagent {
+						hvVar = components.ButtonSecondary
+					}
+					components.Button(fmt.Sprintf("取材冻存 (%d)", harvestEvCnt), hvVar).Style(style.FontFeatures("tnum")).OnClick(func() {
 						s.CalendarDomainFilter.ShowReagent = !s.CalendarDomainFilter.ShowReagent
 						s.Invalidate()
 					})
@@ -891,21 +947,129 @@ func (s *Shell) renderMobileAgendaView(
 					}
 					s.renderMobileAgendaExperimentCard(tok, exp)
 				}
-				for idx, dev := range dayEvs {
-					if len(dayExps) > 0 || idx > 0 {
-						ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, 0, float32(tok.Spacing16))).Children(func() {
-							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
-						})
-					} else {
-						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
-					}
-					ui.Box().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8))).Children(func() {
-						s.renderAgendaDomainEventRow(tok, dev)
-					})
-				}
+				s.renderMobileFoldedDomainEvents(tok, ymd, dayEvs, len(dayExps) > 0)
 			})
 		}
 	})
+}
+
+func (s *Shell) renderMobileFoldedDomainEvents(tok theme.Tokens, ymd string, dayEvs []schedule.Event, hasLeading bool) {
+	if len(dayEvs) == 0 {
+		return
+	}
+	extra := s.mobileExtra()
+	if extra.calAgendaExpanded == nil {
+		extra.calAgendaExpanded = map[string]bool{}
+	}
+	var vivEvs, harvEvs, reagEvs, otherEvs []schedule.Event
+	for _, ev := range dayEvs {
+		switch ev.Domain {
+		case schedule.DomainVivarium:
+			vivEvs = append(vivEvs, ev)
+		case schedule.DomainReagent:
+			if isHarvestCryoEvent(ev) {
+				harvEvs = append(harvEvs, ev)
+			} else {
+				reagEvs = append(reagEvs, ev)
+			}
+		default:
+			otherEvs = append(otherEvs, ev)
+		}
+	}
+
+	type foldGroup struct {
+		key   string
+		label string
+		icon  *ui.SVG
+		evs   []schedule.Event
+	}
+	groups := []foldGroup{
+		{key: "viv", label: "动物房", icon: lucide.PawPrint(), evs: vivEvs},
+		{key: "harv", label: "取材冻存", icon: lucide.Snowflake(), evs: harvEvs},
+		{key: "reag", label: "试剂", icon: lucide.Package(), evs: reagEvs},
+	}
+
+	rowIdx := 0
+	emitDivider := func() {
+		if hasLeading || rowIdx > 0 {
+			ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, 0, float32(tok.Spacing16))).Children(func() {
+				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+			})
+		} else {
+			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+		}
+		rowIdx++
+	}
+
+	for _, grp := range groups {
+		if len(grp.evs) == 0 {
+			continue
+		}
+		if len(grp.evs) == 1 {
+			emitDivider()
+			ui.Box().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8))).Children(func() {
+				s.renderAgendaDomainEventRow(tok, grp.evs[0])
+			})
+			continue
+		}
+		emitDivider()
+		expKey := ymd + "|" + grp.key
+		expanded := extra.calAgendaExpanded[expKey]
+		sev, allDone := worstSeverityAndDone(grp.evs)
+		_, bar, fg := domainEventColors(tok, schedule.Event{
+			Domain:   grp.evs[0].Domain,
+			Severity: sev,
+			Done:     allDone,
+		})
+		summaryLabel := fmt.Sprintf("%s · %d 项", grp.label, len(grp.evs))
+		btn := ui.ButtonBase().Key("mb-ag-fold-"+grp.key+"-"+ymd).Label(summaryLabel).
+			Style(
+				motion.TactileRowPress(),
+				style.Width(style.Fill),
+				style.MinHeight(float32(tok.Spacing48)),
+				style.Padding(float32(tok.Spacing8), float32(tok.Spacing16)),
+				style.Background(tok.Surface),
+				style.Hover(style.Background(tok.GhostHover)),
+				style.Justify(style.Start),
+			).OnClick(func() {
+			extra.calAgendaExpanded[expKey] = !expanded
+			mygo.Haptics.Selection()
+			s.Invalidate()
+		})
+		btn.Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				kit.IconBox(tok, grp.icon, bar)
+				ui.Text(summaryLabel).Style(
+					style.FontSize(float32(tok.TextData)),
+					style.FontWeight(style.Semibold),
+					style.FontFeatures("tnum"),
+					style.TextColor(fg),
+					style.SingleLine(true),
+					style.Grow(1),
+					style.MinWidth(0),
+				)
+				chev := lucide.ChevronRight()
+				if expanded {
+					chev = lucide.ChevronDown()
+				}
+				ui.Icon(chev).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+			})
+		})
+		if expanded {
+			for _, dev := range grp.evs {
+				emitDivider()
+				ui.Box().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8))).Children(func() {
+					s.renderAgendaDomainEventRow(tok, dev)
+				})
+			}
+		}
+	}
+	for _, dev := range otherEvs {
+		emitDivider()
+		ui.Box().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8))).Children(func() {
+			s.renderAgendaDomainEventRow(tok, dev)
+		})
+	}
 }
 
 func (s *Shell) renderMobileAgendaExperimentCard(tok theme.Tokens, exp ExperimentItem) {
@@ -1013,9 +1177,7 @@ func (s *Shell) renderMobileDayAgenda(tok theme.Tokens, ymd string, dayExps []Ex
 		for _, exp := range dayExps {
 			s.renderMobileAgendaExperimentCard(tok, exp)
 		}
-		for _, dev := range dayDomainEvs {
-			s.renderAgendaDomainEventRow(tok, dev)
-		}
+		s.renderMobileFoldedDomainEvents(tok, ymd, dayDomainEvs, len(dayExps) > 0)
 	})
 }
 
@@ -1661,6 +1823,9 @@ func domainEventIcon(ev schedule.Event) *ui.SVG {
 	if ev.Domain == schedule.DomainVivarium {
 		return lucide.PawPrint()
 	}
+	if isHarvestCryoEvent(ev) {
+		return lucide.Snowflake()
+	}
 	if ev.Domain == schedule.DomainReagent {
 		return lucide.Package()
 	}
@@ -1669,12 +1834,13 @@ func domainEventIcon(ev schedule.Event) *ui.SVG {
 
 func (s *Shell) renderDomainEventPill(tok theme.Tokens, ev schedule.Event) {
 	bg, bar, fg := domainEventColors(tok, ev)
-	btn := ui.ButtonBase().Key("cal-dom-"+ev.ID).Style(style.Width(style.Fill), style.Justify(style.Start), style.Padding(float32(tok.Spacing4)*0.35, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(bg)).Label(ev.Title)
+	dispTitle := calendarEventDisplayTitle(ev)
+	btn := ui.ButtonBase().Key("cal-dom-"+ev.ID).Style(style.Width(style.Fill), style.Justify(style.Start), style.Padding(float32(tok.Spacing4)*0.35, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(bg)).Label(dispTitle)
 	btn.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 			ui.Box().Style(style.Width(float32(tok.Spacing4)*0.75), style.Height(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)*0.35), style.Background(bar), style.NoShrink(true))
 			ui.Icon(domainEventIcon(ev)).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(bar), style.NoShrink(true))
-			ui.Text(ev.Title).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+			ui.Text(dispTitle).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 			if ev.Done {
 				ui.Icon(lucide.Check()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Success), style.NoShrink(true))
 			}
@@ -2273,6 +2439,7 @@ const (
 	weekAllDayPillExp weekAllDayPillKind = iota
 	weekAllDayPillEvent
 	weekAllDayPillVivariumSummary
+	weekAllDayPillHarvestSummary
 	weekAllDayPillReagentSummary
 	weekAllDayPillOverflow
 )
@@ -2291,6 +2458,7 @@ type weekAllDayPill struct {
 type weekAllDayLayout struct {
 	Pills       []weekAllDayPill
 	VivariumEvs []schedule.Event
+	HarvestEvs  []schedule.Event
 	ReagentEvs  []schedule.Event
 	OtherEvs    []schedule.Event
 	HiddenCount int
@@ -2340,7 +2508,11 @@ func buildWeekAllDayLayout(ymd string, allDayExps []ExperimentItem, domEvs []sch
 		case schedule.DomainVivarium:
 			layout.VivariumEvs = append(layout.VivariumEvs, ev)
 		case schedule.DomainReagent:
-			layout.ReagentEvs = append(layout.ReagentEvs, ev)
+			if isHarvestCryoEvent(ev) {
+				layout.HarvestEvs = append(layout.HarvestEvs, ev)
+			} else {
+				layout.ReagentEvs = append(layout.ReagentEvs, ev)
+			}
 		default:
 			layout.OtherEvs = append(layout.OtherEvs, ev)
 		}
@@ -2400,6 +2572,29 @@ func buildWeekAllDayLayout(ymd string, allDayExps []ExperimentItem, domEvs []sch
 			Kind:     weekAllDayPillEvent,
 			Key:      "cal-dom-" + ev.ID,
 			Label:    ev.Title,
+			Count:    1,
+			Severity: ev.Severity,
+			AllDone:  ev.Done,
+			Event:    ev,
+		})
+	}
+
+	if len(layout.HarvestEvs) >= 2 {
+		sev, allDone := worstSeverityAndDone(layout.HarvestEvs)
+		summaryPills = append(summaryPills, weekAllDayPill{
+			Kind:     weekAllDayPillHarvestSummary,
+			Key:      "wk-allday-sum-harv-" + ymd,
+			Label:    fmt.Sprintf("取材冻存 · %d 项", len(layout.HarvestEvs)),
+			Count:    len(layout.HarvestEvs),
+			Severity: sev,
+			AllDone:  allDone,
+		})
+	} else if len(layout.HarvestEvs) == 1 {
+		ev := layout.HarvestEvs[0]
+		singleDomPills = append(singleDomPills, weekAllDayPill{
+			Kind:     weekAllDayPillEvent,
+			Key:      "cal-dom-" + ev.ID,
+			Label:    calendarEventDisplayTitle(ev),
 			Count:    1,
 			Severity: ev.Severity,
 			AllDone:  ev.Done,
@@ -2506,7 +2701,7 @@ func (s *Shell) renderWeekAllDayPill(tok theme.Tokens, ymd string, pill weekAllD
 		})
 	case weekAllDayPillEvent:
 		s.renderDomainEventPill(tok, pill.Event)
-	case weekAllDayPillVivariumSummary, weekAllDayPillReagentSummary, weekAllDayPillOverflow:
+	case weekAllDayPillVivariumSummary, weekAllDayPillHarvestSummary, weekAllDayPillReagentSummary, weekAllDayPillOverflow:
 		bg := tok.Fill2
 		bar := tok.BorderStrong
 		fg := tok.Text
@@ -2519,6 +2714,13 @@ func (s *Shell) renderWeekAllDayPill(tok theme.Tokens, ymd string, pill weekAllD
 				Done:     pill.AllDone,
 			})
 			icon = lucide.PawPrint()
+		case weekAllDayPillHarvestSummary:
+			bg, bar, fg = domainEventColors(tok, schedule.Event{
+				Domain:   schedule.DomainReagent,
+				Severity: pill.Severity,
+				Done:     pill.AllDone,
+			})
+			icon = lucide.Snowflake()
 		case weekAllDayPillReagentSummary:
 			bg, bar, fg = domainEventColors(tok, schedule.Event{
 				Domain:   schedule.DomainReagent,
@@ -2574,6 +2776,8 @@ func (s *Shell) renderWeekAllDayPill(tok theme.Tokens, ymd string, pill weekAllD
 			switch pill.Kind {
 			case weekAllDayPillVivariumSummary:
 				popEvs = layout.VivariumEvs
+			case weekAllDayPillHarvestSummary:
+				popEvs = layout.HarvestEvs
 			case weekAllDayPillReagentSummary:
 				popEvs = layout.ReagentEvs
 			case weekAllDayPillOverflow:
@@ -2670,12 +2874,22 @@ func (s *Shell) renderDayPopover(panel ui.Element, tok theme.Tokens, ymd string,
 						s.renderAgendaExperimentRow(tok, exp)
 					}
 				}
-				var reagentEvs, animalEvs []schedule.Event
+				var harvestEvs, reagentEvs, animalEvs []schedule.Event
 				for _, ev := range domEvs {
 					if ev.Domain == schedule.DomainReagent {
-						reagentEvs = append(reagentEvs, ev)
+						if isHarvestCryoEvent(ev) {
+							harvestEvs = append(harvestEvs, ev)
+						} else {
+							reagentEvs = append(reagentEvs, ev)
+						}
 					} else if ev.Domain == schedule.DomainVivarium {
 						animalEvs = append(animalEvs, ev)
+					}
+				}
+				if len(harvestEvs) > 0 {
+					ui.Textf("取材冻存 (%d)", len(harvestEvs)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted))
+					for _, ev := range harvestEvs {
+						s.renderAgendaDomainEventRow(tok, ev)
 					}
 				}
 				if len(reagentEvs) > 0 {
@@ -2733,15 +2947,17 @@ func (s *Shell) renderAgendaDomainEventRow(tok theme.Tokens, ev schedule.Event) 
 	default:
 		tone = components.BadgeAccent
 	}
+	dispTitle := calendarEventDisplayTitle(ev)
+	badgeLabel := calendarEventBadgeLabel(ev)
 	ui.Row().Key("agenda-dom-"+ev.ID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.Border), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-		mainBtn := ui.ButtonBase().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start)).Label(ev.Title)
+		mainBtn := ui.ButtonBase().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start)).Label(dispTitle)
 		mainBtn.Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				geo.StatusGlyph(tok.Tokens, domainEventStatusGlyph(ev), geo.WithStatusSize(13), geo.WithStatusBoxSize(float32(tok.IconBoxSize)), geo.WithStatusLabel(schedule.KindLabel(ev.Kind)))
+				geo.StatusGlyph(tok.Tokens, domainEventStatusGlyph(ev), geo.WithStatusSize(13), geo.WithStatusBoxSize(float32(tok.IconBoxSize)), geo.WithStatusLabel(badgeLabel))
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-						ui.Text(ev.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
-						kit.Badge(schedule.KindLabel(ev.Kind), tone)
+						ui.Text(dispTitle).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+						kit.Badge(badgeLabel, tone)
 					})
 					if ev.Subtitle != "" {
 						ui.Text(ev.Subtitle).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
@@ -3134,7 +3350,7 @@ func (s *Shell) renderAgendaProjectionBuckets(tok theme.Tokens, ag vault.DayAgen
 							s.dispatchOpenIntent(OpenExperimentIntent{
 								FilePath: u.RelPath,
 								Title:    u.Title,
-								Mode:     OpenModeEdit,
+								Mode:     OpenModeDefault,
 							})
 							s.Invalidate()
 						})
@@ -3162,7 +3378,7 @@ func (s *Shell) renderAgendaProjectionBuckets(tok theme.Tokens, ag vault.DayAgen
 					s.dispatchOpenIntent(OpenExperimentIntent{
 						FilePath: u.RelPath,
 						Title:    u.Title,
-						Mode:     OpenModeEdit,
+						Mode:     OpenModeDefault,
 					})
 					s.Invalidate()
 				})

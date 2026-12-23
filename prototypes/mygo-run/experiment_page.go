@@ -511,7 +511,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		}
 	}
 
-	mobileLayout := a.shell != nil && a.shell.IsMobileLayout()
+	mobileLayout := a.shell != nil && a.shell.PeekMobileLayout()
 
 	if a.shell != nil {
 		a.shell.OnMobileDocToolbarAction = func(curTab shell.WorkspaceTab, action string) {
@@ -1250,6 +1250,27 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		v.DocumentTitle = docTitle
 		v.SearchQuery = findQuery.Peek()
 		v.BaseDir = a.vault.Root
+		if a.vault != nil && strings.TrimSpace(a.vault.Root) != "" {
+			exportDir := filepath.Join(a.vault.Root, "exports")
+			v.ExportDir = exportDir
+			v.OnSaveExportFile = func(filename string, data []byte) (string, error) {
+				name := filepath.Base(strings.TrimSpace(filename))
+				if name == "" || name == "." || name == string(filepath.Separator) {
+					return "", fmt.Errorf("无效的导出文件名")
+				}
+				if err := os.MkdirAll(exportDir, 0o755); err != nil {
+					return "", err
+				}
+				target := filepath.Join(exportDir, name)
+				if err := os.WriteFile(target, data, 0o644); err != nil {
+					return "", err
+				}
+				return target, nil
+			}
+		} else {
+			v.ExportDir = ""
+			v.OnSaveExportFile = nil
+		}
 		v.MobileCompact = mobileLayout
 		v.AltHoverPreviewQuery = a.altHoverPreviewQuery
 		if a.shell != nil {
@@ -1307,8 +1328,12 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			cmdMode = astercmd.ModeLab
 		}
 		regEntries := astercmd.DefaultRegistry().SlashEntries("top_level", cmdMode)
-		slashItems := make([]asterdoc.SlashCommandItem, 0, len(regEntries))
+		slashItems := make([]asterdoc.SlashCommandItem, 0, len(regEntries)+1)
+		hasStepSlash := false
 		for _, re := range regEntries {
+			if re.CommandID == "step.create" || strings.TrimSpace(re.Slash) == "/step" {
+				hasStepSlash = true
+			}
 			slashItems = append(slashItems, asterdoc.SlashCommandItem{
 				CommandID:   re.CommandID,
 				Label:       re.Label,
@@ -1318,6 +1343,9 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				Preset:      re.Preset,
 				SearchTerms: re.SearchTerms,
 			})
+		}
+		if !hasStepSlash {
+			slashItems = append([]asterdoc.SlashCommandItem{asterdoc.DefaultStepSlashItem()}, slashItems...)
 		}
 		v.ShowAdvancedPrimitives = false
 		v.SlashItems = asterdoc.FilterScientificSlashItems(slashItems)
@@ -6394,7 +6422,7 @@ func (a *app) renderPlanVsActualReviewView(
 	actualProj := rev.ActualProj
 	runs := a.loadRunsForDesign(tab.FilePath)
 
-	mobileLayout := a.shell != nil && a.shell.IsMobileLayout()
+	mobileLayout := a.shell != nil && a.shell.PeekMobileLayout()
 	revScroll := ui.ScrollView().Key("review-scroll:" + tab.ID).AlwaysBounce().Style(style.Width(style.Fill), style.Height(style.Fill))
 	if mobileLayout && a.shell != nil {
 		revScroll.TrackScroll(a.shell.MobileContentScrollState()).

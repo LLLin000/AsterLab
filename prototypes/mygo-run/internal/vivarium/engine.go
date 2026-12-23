@@ -413,10 +413,23 @@ func ProjectCalendarEvents(cages []CageInput, today time.Time) []schedule.Event 
 
 func parseYMD(raw string) (time.Time, error) {
 	s := strings.TrimSpace(raw)
-	if len(s) >= 10 {
+	if len(s) > 10 && s[10] == 'T' {
+		if _, err := time.Parse(time.RFC3339, s); err != nil {
+			if _, err2 := time.Parse("2006-01-02T15:04:05", s); err2 != nil {
+				if _, err3 := time.Parse("2006-01-02T15:04", s); err3 != nil {
+					return time.Time{}, fmt.Errorf("无效日期格式 %q（需要 YYYY-MM-DD）", raw)
+				}
+			}
+		}
 		s = s[:10]
+	} else if len(s) != 10 {
+		return time.Time{}, fmt.Errorf("无效日期格式 %q（需要 YYYY-MM-DD）", raw)
 	}
-	return time.Parse("2006-01-02", s)
+	t, err := time.Parse("2006-01-02", s)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("无效日期格式 %q（需要 YYYY-MM-DD）", raw)
+	}
+	return t, nil
 }
 
 // --- Sprint 2: GB 14925 Batch Planning, Schedule Templates, Delay Shift,

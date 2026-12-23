@@ -198,6 +198,8 @@ type Workspace struct {
 	pantryCustomImages     map[string]pantryImageCacheEntry
 	pantryDateSigs         map[string]*ui.Signal[time.Time]
 	pantryDateOpen         map[string]bool
+	pantryCalScrollPending string
+	pantryExpiresOn        string
 	pantryVesselUserPicked bool
 	pantryDispenseStr      string
 	pantryDispenseUnit     string
@@ -528,7 +530,16 @@ func (w *Workspace) clearPantryForm() {
 	w.PantryOpenedShelfLifeDays = nil
 	w.pantryOpenedDaysStr = ""
 	w.PantryExhausted = false
-
+	w.pantryExpiresOn = ""
+	w.pantryDraftMeta = PantryItemMeta{QtyUnit: "mL"}
+	w.pantryDispenseStr = ""
+	w.pantryDispenseUnit = "mL"
+	w.pantryStatusIdx = 0
+	w.pantryDialogErr = ""
+	w.pantryVesselUserPicked = false
+	w.pantryDateSigs = nil
+	w.pantryDateOpen = nil
+	w.pantryCalScrollPending = ""
 }
 func (w *Workspace) ExportPantryLabels() {
 	w.PantryRetry, w.PantryExportJSON = nil, ""
@@ -1108,32 +1119,40 @@ func ViewPantry(w *Workspace) {
 			padBottom = scrollBottomInset
 			padH = float32(tok.Spacing12)
 		}
-		sc := ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas))
-		if mobileLayout {
-			sc.ScrollbarInsets(s.Edges{Top: scrollTopInset, Bottom: scrollBottomInset})
-			if w.Callbacks.OnMobilePullRefresh != nil {
-				w.Callbacks.OnMobilePullRefresh(sc)
-			}
-		}
-		sc.Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(padTop, padH, padBottom, padH), s.Gap(float32(tok.Spacing12))).Children(func() {
-				pantryView(w, tok)
-				if w.Error != "" {
-					ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.DangerBg), s.BorderWidth(1), s.BorderColor(tok.Danger), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-						ui.Text(w.Error).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.DangerText), s.Grow(1), s.MinWidth(0))
-						if w.PantryRetry != nil {
-							components.Button("重试", components.ButtonSecondary).OnClick(func() {
-								w.PantryRetry()
-								w.Invalidate()
-							})
-						}
-					})
-				} else if w.Status != "" {
-					ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.SuccessBg), s.BorderWidth(1), s.BorderColor(tok.Success.Alpha(.4)), s.Align(s.Center)).Children(func() {
-						ui.Text(w.Status).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.SuccessText))
-					})
+		outer := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas))
+		outer.Children(func() {
+			sc := ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0), s.Background(tok.Canvas))
+			if mobileLayout {
+				sc.ScrollbarInsets(s.Edges{Top: scrollTopInset, Bottom: scrollBottomInset})
+				if w.Callbacks.OnMobilePullRefresh != nil {
+					w.Callbacks.OnMobilePullRefresh(sc)
 				}
+			}
+			sc.Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(padTop, padH, padBottom, padH), s.Gap(float32(tok.Spacing12))).Children(func() {
+					pantryView(w, tok)
+					if w.Error != "" {
+						ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.DangerBg), s.BorderWidth(1), s.BorderColor(tok.Danger), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+							ui.Text(w.Error).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.DangerText), s.Grow(1), s.MinWidth(0))
+							if w.PantryRetry != nil {
+								components.Button("重试", components.ButtonSecondary).OnClick(func() {
+									w.PantryRetry()
+									w.Invalidate()
+								})
+							}
+						})
+					} else if w.Status != "" {
+						ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.SuccessBg), s.BorderWidth(1), s.BorderColor(tok.Success.Alpha(.4)), s.Align(s.Center)).Children(func() {
+							ui.Text(w.Status).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.SuccessText))
+						})
+					}
+				})
 			})
+			if !mobileLayout && w.pantryDomainTab == 0 && w.pantryViewTab == 1 && w.SelectedPantryCount() > 0 {
+				ui.Box().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), padH, float32(tok.Spacing12), padH), s.NoShrink(true)).Children(func() {
+					renderPantrySelectionFloatingBar(w, tok)
+				})
+			}
 		})
 		w.renderPantryDetailDialog()
 		w.renderPantryBoxDialog()
@@ -1255,7 +1274,7 @@ func View(w *Workspace) {
 		return 0
 	}
 	renderContent := func(tok theme.Tokens, padH float32) {
-		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+		ui.ScrollView().Style(s.Grow(1), s.Basis(0), s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 			ui.Column().Style(
 				s.Width(s.Fill),
 				s.MinWidth(0),
@@ -1289,6 +1308,11 @@ func View(w *Workspace) {
 				}
 			})
 		})
+		if w.Active == ToolPantry && !isMobileToolsLayout() && w.pantryDomainTab == 0 && w.pantryViewTab == 1 && w.SelectedPantryCount() > 0 {
+			ui.Box().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), padH, float32(tok.Spacing12), padH), s.NoShrink(true)).Children(func() {
+				renderPantrySelectionFloatingBar(w, tok)
+			})
+		}
 	}
 
 	root := ui.Column().Key("tools-workspace-root").Style(

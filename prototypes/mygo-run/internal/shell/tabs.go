@@ -249,6 +249,7 @@ func (s *Shell) EnsureTabs() {
 		if len(s.Tabs) > 0 {
 			initialTabs = nil
 			hasHome := false
+			forceLab := s.shouldForceMobileLabMode()
 			for _, t := range s.Tabs {
 				if t.Kind == TabHome {
 					t.ID = homeTabID
@@ -257,6 +258,8 @@ func (s *Shell) EnsureTabs() {
 						t.Title = "主页"
 					}
 					hasHome = true
+				} else if t.Kind == TabFile && forceLab && t.Mode == ModeEdit {
+					t.Mode = ModeLab
 				}
 				initialTabs = append(initialTabs, t)
 			}
@@ -305,6 +308,13 @@ func (s *Shell) EnsureTabs() {
 	}
 }
 
+func (s *Shell) shouldForceMobileLabMode() bool {
+	if s == nil || s.DefaultOpenMode == "edit" {
+		return false
+	}
+	return s.PeekMobileLayout() || runtime.GOOS == "ios" || runtime.GOOS == "android"
+}
+
 // DefaultFileOpenMode returns the user's configured default mode for newly opened `.asterml` tabs.
 // On mobile viewports/OSes without an explicit override, documents default to ModeLab
 // (anti-accidental-touch browsing & execution mode).
@@ -316,7 +326,7 @@ func (s *Shell) DefaultFileOpenMode() ViewMode {
 		case "edit":
 			return ModeEdit
 		}
-		if s.PeekMobileLayout() || runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		if s.shouldForceMobileLabMode() {
 			return ModeLab
 		}
 	}
@@ -967,11 +977,18 @@ func (s *Shell) OpenFileInPane(paneID, filePath, title string, mode ViewMode, fo
 	if pane == nil {
 		return
 	}
+	forceLab := s.shouldForceMobileLabMode()
+	if forceLab && mode == ModeEdit {
+		mode = ModeLab
+	}
 	if !forceNewTab {
 		for i := range pane.Tabs {
 			if pane.Tabs[i].Kind == TabFile && pane.Tabs[i].FilePath == filePath {
 				if title != "" {
 					pane.Tabs[i].Title = title
+				}
+				if forceLab && pane.Tabs[i].Mode == ModeEdit {
+					pane.Tabs[i].Mode = ModeLab
 				}
 				s.SwitchTabInPane(pane.ID, pane.Tabs[i].ID, true)
 				return
@@ -1057,6 +1074,9 @@ func (s *Shell) SplitPaneWithTab(targetPaneID string, tabCopy WorkspaceTab, dire
 			return
 		}
 		tabCopy.ID = singletonID
+	}
+	if tabCopy.Kind == TabFile && s.shouldForceMobileLabMode() && tabCopy.Mode == ModeEdit {
+		tabCopy.Mode = ModeLab
 	}
 	s.splitPaneNode(target, tabCopy, direction, false)
 }
@@ -1467,17 +1487,21 @@ func (s *Shell) applyHistoryIndex(idx int) {
 	}
 	entry := s.History[idx]
 	s.HistoryIdx = idx
+	mode := entry.Mode
+	if s.shouldForceMobileLabMode() && mode == ModeEdit {
+		mode = ModeLab
+	}
 	if pane := findPaneWithTab(s.RootPane, entry.TabID); pane != nil {
 		for i := range pane.Tabs {
 			if pane.Tabs[i].ID == entry.TabID && pane.Tabs[i].Kind == TabFile {
-				pane.Tabs[i].Mode = entry.Mode
+				pane.Tabs[i].Mode = mode
 			}
 		}
 		s.SwitchTabInPane(pane.ID, entry.TabID, false)
 		return
 	}
 	if entry.FilePath != "" {
-		s.OpenFileInPane(s.ActivePaneID, entry.FilePath, fileStem(entry.FilePath), entry.Mode, false)
+		s.OpenFileInPane(s.ActivePaneID, entry.FilePath, fileStem(entry.FilePath), mode, false)
 	}
 }
 

@@ -41,6 +41,7 @@ func TestMobileToolbarCustomizationAndPersistence(t *testing.T) {
 		},
 	}
 	s.OpenFileInPane(defaultPaneID, "proj/pcr.asterml", "qPCR 扩增验证", ModeEdit, false)
+	s.SetActiveTabMode(ModeEdit)
 
 	// Verify all required scientific, formatting/structure, and mobile-native nav actions exist.
 	required := []string{

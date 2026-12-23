@@ -4682,8 +4682,27 @@ func (a *app) openPantryExternalURL(rawURL string) error {
 	return mygo.Shell.OpenExternal(u.String())
 }
 
+func (a *app) savePantryExport(defaultName, _ string, data []byte) (string, error) {
+	if a.vault == nil || strings.TrimSpace(a.vault.Root) == "" {
+		return "", fmt.Errorf("未打开本地实验库，无法导出")
+	}
+	name := filepath.Base(strings.TrimSpace(defaultName))
+	if name == "" || name == "." || name == string(filepath.Separator) {
+		return "", fmt.Errorf("无效的导出文件名")
+	}
+	exportDir := filepath.Join(a.vault.Root, "exports")
+	if err := os.MkdirAll(exportDir, 0o755); err != nil {
+		return "", err
+	}
+	target := filepath.Join(exportDir, name)
+	if err := os.WriteFile(target, data, 0o644); err != nil {
+		return "", err
+	}
+	return target, nil
+}
+
 func (a *app) newToolsWorkspace() *tools.Workspace {
-	return tools.New(tools.Callbacks{
+	ws := tools.New(tools.Callbacks{
 		UseInDesigner: func(inst blocks.Instance) {
 			a.applyToolInstanceToDesign(inst)
 		},
@@ -4729,6 +4748,9 @@ func (a *app) newToolsWorkspace() *tools.Workspace {
 		},
 		SavePlateFile: func(defaultName, format string, data []byte) (string, error) {
 			return a.saveToolPlateExport(defaultName, format, data)
+		},
+		SavePantryFile: func(defaultName, format string, data []byte) (string, error) {
+			return a.savePantryExport(defaultName, format, data)
 		},
 		ListPantry: func() (runs.PantryLedger, error) {
 			if a.vault == nil && a.runSvc != nil {
@@ -4852,6 +4874,10 @@ func (a *app) newToolsWorkspace() *tools.Workspace {
 			return a.writebackToTarget(target, preview)
 		},
 	})
+	if a.vault != nil && strings.TrimSpace(a.vault.Root) != "" {
+		ws.PantryExportDir = filepath.Join(a.vault.Root, "exports")
+	}
+	return ws
 }
 
 func (a *app) linkedDocsForResource(cage bool, codes ...string) []tools.LinkedDocRef {

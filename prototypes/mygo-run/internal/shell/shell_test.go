@@ -428,6 +428,7 @@ func TestObsidianMobileV2FloatingDockTabSwitcherAndEditToolbar(t *testing.T) {
 		},
 	}
 	s.OpenFileInPane(defaultPaneID, "proj/l929.asterml", "L929 药物梯度测定", ModeEdit, false)
+	s.SetActiveTabMode(ModeEdit)
 	s.OpenCalendarTab()
 
 	tt := render(s.RenderSplitView, 390, 844)

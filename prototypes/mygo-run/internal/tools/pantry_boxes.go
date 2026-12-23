@@ -1453,12 +1453,51 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 						})
 						if loose := w.looseReagentsForBox(box); len(loose) > 0 {
 							firstLoose := loose[0]
-							putLbl := "放入 " + truncateRunes(firstLoose.Name, 8)
-							components.Button(putLbl, components.ButtonSecondary).Label(putLbl).Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
-								if err := w.PlaceReagentInBoxSlot(firstLoose.ID, box.ID, selSlot, false); err != nil {
-									w.Error = err.Error()
+							if strings.TrimSpace(w.boxBatchCountStr) == "" {
+								w.boxBatchCountStr = "1"
+							}
+							parsedBatch := 1
+							if n, err := strconv.Atoi(strings.TrimSpace(w.boxBatchCountStr)); err == nil && n > 0 {
+								parsedBatch = n
+							}
+							ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
+								ui.Text("批量连放管数").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+								for _, presetN := range []int{1, 3, 6} {
+									pn := presetN
+									variant := components.ButtonGhost
+									if parsedBatch == pn {
+										variant = components.ButtonSecondary
+									}
+									components.Button(fmt.Sprintf("%d管", pn), variant).Key(fmt.Sprintf("mb-box-batch-preset-%d", pn)).Style(style.MinHeight(t.Space(11))).OnClick(func() {
+										w.boxBatchCountStr = strconv.Itoa(pn)
+										w.Invalidate()
+									})
+								}
+							})
+							if parsedBatch > 1 {
+								if previewSlots, err := w.FindConsecutiveEmptySlots(box, selSlot, parsedBatch); err == nil {
+									ui.Text("将自动顺填："+FormatSlotList(previewSlots)).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.Accent))
 								} else {
-									mygo.Haptics.Success()
+									ui.Text(err.Error()).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.DangerText))
+								}
+							}
+							putLbl := "放入 " + truncateRunes(firstLoose.Name, 8)
+							if parsedBatch > 1 {
+								putLbl = fmt.Sprintf("连放%d管 %s", parsedBatch, truncateRunes(firstLoose.Name, 6))
+							}
+							components.Button(putLbl, components.ButtonSecondary).Key("mb-box-place-btn").Label(putLbl).Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
+								if parsedBatch > 1 {
+									if _, err := w.PlaceReagentBatchInBox(firstLoose.ID, box.ID, selSlot, parsedBatch); err != nil {
+										w.Error = err.Error()
+									} else {
+										mygo.Haptics.Success()
+									}
+								} else {
+									if err := w.PlaceReagentInBoxSlot(firstLoose.ID, box.ID, selSlot, false); err != nil {
+										w.Error = err.Error()
+									} else {
+										mygo.Haptics.Success()
+									}
 								}
 								w.Invalidate()
 							})

@@ -71,6 +71,7 @@ type mobileExtraState struct {
 	explicitConfig              bool
 	calAgenda3Day               bool
 	calAgendaInited             bool
+	calAgendaExpanded           map[string]bool
 	calModeInited               bool
 	calStripPage                *ui.Signal[int]
 	calStripInited              bool

@@ -185,7 +185,7 @@ func BuildPantryExportRows(w *Workspace, scope PantryExportScope, selectedOnly b
 			operator = extractOperatorFromNote(meta.StockLedger[len(meta.StockLedger)-1].Note)
 		}
 
-		expOn := firstNonEmptyStr(lc.ExpiresOn, it.ExpiresOn)
+		expOn := firstNonEmptyStr(meta.ExpiresOn, lc.ExpiresOn, it.ExpiresOn)
 		var daysRem *int
 		if lc.DaysRemaining != nil {
 			d := *lc.DaysRemaining
@@ -314,71 +314,7 @@ func sanitizeSheetName(name string) string {
 	return out
 }
 
-// BuildPantryXLSX emits a minimal, standards-compliant OpenXML .xlsx workbook using only Go stdlib.
-func BuildPantryXLSX(sheetName string, rows []PantryExportRow) ([]byte, error) {
-	sheetTitle := sanitizeSheetName(sheetName)
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-
-	writeEntry := func(name, content string) error {
-		fw, err := zw.Create(name)
-		if err != nil {
-			return err
-		}
-		_, err = fw.Write([]byte(content))
-		return err
-	}
-
-	const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/xml"/>
-  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
-</Types>`
-
-	const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
-</Relationships>`
-
-	workbookXML := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <sheets>
-    <sheet name="%s" sheetId="1" r:id="rId1"/>
-  </sheets>
-</workbook>`, xmlEscapeString(sheetTitle))
-
-	const workbookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
-  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-</Relationships>`
-
-	const stylesXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <fonts count="2">
-    <font><sz val="11"/><name val="Calibri"/></font>
-    <font><b/><sz val="11"/><name val="Calibri"/></font>
-  </fonts>
-  <fills count="3">
-    <fill><patternFill patternType="none"/></fill>
-    <fill><patternFill patternType="gray125"/></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFF4F4F5"/></patternFill></fill>
-  </fills>
-  <borders count="1">
-    <border><left/><right/><top/><bottom/><diagonal/></border>
-  </borders>
-  <cellStyleXfs count="1">
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
-  </cellStyleXfs>
-  <cellXfs count="2">
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
-  </cellXfs>
-</styleSheet>`
-
+func buildXLSXDataSheet(rows []PantryExportRow) string {
 	var sheet bytes.Buffer
 	sheet.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
 	sheet.WriteString("\n")
@@ -414,6 +350,194 @@ func BuildPantryXLSX(sheetName string, rows []PantryExportRow) ([]byte, error) {
 		sheet.WriteString(`</row>`)
 	}
 	sheet.WriteString(`</sheetData></worksheet>`)
+	return sheet.String()
+}
+
+func isRestockRow(r PantryExportRow) bool {
+	return strings.Contains(r.ActionHint, "采购") ||
+		strings.Contains(r.ActionHint, "耗尽") ||
+		r.StatusLabel == "低库存" ||
+		r.StatusLabel == "已耗尽" ||
+		r.Status == "exhausted" ||
+		(r.LowStockThreshold > 0 && r.RemainingQty <= r.LowStockThreshold)
+}
+
+func isExpiryAlertRow(r PantryExportRow) bool {
+	return r.Status == "near_expiry" ||
+		r.Status == "expired" ||
+		r.StatusLabel == "临期" ||
+		r.StatusLabel == "已过期" ||
+		strings.Contains(r.ActionHint, "临期") ||
+		strings.Contains(r.ActionHint, "报废") ||
+		(r.DaysRemaining != nil && *r.DaysRemaining <= 30)
+}
+
+func buildXLSXZoneSummarySheet(rows []PantryExportRow) string {
+	type zoneBucket struct {
+		key   string
+		label string
+		total int
+		low   int
+		dep   int
+		near  int
+		exp   int
+	}
+	order := []zoneBucket{
+		{key: "-196", label: "-196°C"},
+		{key: "-80", label: "-80°C"},
+		{key: "-20", label: "-20°C"},
+		{key: "4C", label: "4°C"},
+		{key: "ambient", label: "RT"},
+	}
+	byKey := map[string]*zoneBucket{}
+	for i := range order {
+		byKey[order[i].key] = &order[i]
+	}
+	var sumTotal, sumLow, sumDep, sumNear, sumExp int
+	for _, r := range rows {
+		zk := r.ZoneKey
+		if zk == "" {
+			zk = "ambient"
+		}
+		b, ok := byKey[zk]
+		if !ok {
+			b = byKey["ambient"]
+		}
+		b.total++
+		sumTotal++
+		if r.StatusLabel == "已耗尽" || r.Status == "exhausted" {
+			b.dep++
+			sumDep++
+		} else if (r.LowStockThreshold > 0 && r.RemainingQty <= r.LowStockThreshold) || r.StatusLabel == "低库存" || strings.Contains(r.ActionHint, "采购") {
+			b.low++
+			sumLow++
+		}
+		if r.Status == "expired" || r.StatusLabel == "已过期" {
+			b.exp++
+			sumExp++
+		} else if r.Status == "near_expiry" || r.StatusLabel == "临期" || (r.DaysRemaining != nil && *r.DaysRemaining <= 30) {
+			b.near++
+			sumNear++
+		}
+	}
+
+	headers := []string{"温区", "总项数", "低库存项数", "已耗尽项数", "临期项数", "已过期项数"}
+	var sheet bytes.Buffer
+	sheet.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
+	sheet.WriteString("\n")
+	sheet.WriteString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`)
+	sheet.WriteString(`<sheetData>`)
+	sheet.WriteString(`<row r="1">`)
+	for cIdx, h := range headers {
+		ref := xlsxColName(cIdx) + "1"
+		fmt.Fprintf(&sheet, `<c r="%s" t="inlineStr" s="1"><is><t>%s</t></is></c>`, ref, xmlEscapeString(h))
+	}
+	sheet.WriteString(`</row>`)
+
+	writeZoneRow := func(rowNum int, label string, vals [5]int) {
+		fmt.Fprintf(&sheet, `<row r="%d">`, rowNum)
+		fmt.Fprintf(&sheet, `<c r="A%d" t="inlineStr"><is><t>%s</t></is></c>`, rowNum, xmlEscapeString(label))
+		for i, v := range vals {
+			fmt.Fprintf(&sheet, `<c r="%s%d"><v>%d</v></c>`, xlsxColName(i+1), rowNum, v)
+		}
+		sheet.WriteString(`</row>`)
+	}
+	for i, b := range order {
+		writeZoneRow(i+2, b.label, [5]int{b.total, b.low, b.dep, b.near, b.exp})
+	}
+	writeZoneRow(len(order)+2, "合计", [5]int{sumTotal, sumLow, sumDep, sumNear, sumExp})
+	sheet.WriteString(`</sheetData></worksheet>`)
+	return sheet.String()
+}
+
+// BuildPantryXLSX emits a standards-compliant 4-sheet OpenXML .xlsx workbook using only Go stdlib:
+//  1. 全库盘点 (all passed rows)
+//  2. 采购补货 (low-stock / depleted items)
+//  3. 临期与过期 (near-expiry / expired items including OpenedShelfLifeDays)
+//  4. 温区汇总 (summary counts across -196°C, -80°C, -20°C, 4°C, RT)
+func BuildPantryXLSX(sheetName string, rows []PantryExportRow) ([]byte, error) {
+	_ = sheetName
+	restockRows := make([]PantryExportRow, 0, len(rows))
+	expiryRows := make([]PantryExportRow, 0, len(rows))
+	for _, r := range rows {
+		if isRestockRow(r) {
+			restockRows = append(restockRows, r)
+		}
+		if isExpiryAlertRow(r) {
+			expiryRows = append(expiryRows, r)
+		}
+	}
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+
+	writeEntry := func(name, content string) error {
+		fw, err := zw.Create(name)
+		if err != nil {
+			return err
+		}
+		_, err = fw.Write([]byte(content))
+		return err
+	}
+
+	const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet4.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+</Types>`
+
+	const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`
+
+	const workbookXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="全库盘点" sheetId="1" r:id="rId1"/>
+    <sheet name="采购补货" sheetId="2" r:id="rId2"/>
+    <sheet name="临期与过期" sheetId="3" r:id="rId3"/>
+    <sheet name="温区汇总" sheetId="4" r:id="rId4"/>
+  </sheets>
+</workbook>`
+
+	const workbookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>
+  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet4.xml"/>
+  <Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`
+
+	const stylesXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><name val="Calibri"/></font>
+  </fonts>
+  <fills count="3">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF4F4F5"/></patternFill></fill>
+  </fills>
+  <borders count="1">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+  </borders>
+  <cellStyleXfs count="1">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
+  </cellStyleXfs>
+  <cellXfs count="2">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
+  </cellXfs>
+</styleSheet>`
 
 	files := []struct {
 		name    string
@@ -424,7 +548,10 @@ func BuildPantryXLSX(sheetName string, rows []PantryExportRow) ([]byte, error) {
 		{"xl/workbook.xml", workbookXML},
 		{"xl/_rels/workbook.xml.rels", workbookRels},
 		{"xl/styles.xml", stylesXML},
-		{"xl/worksheets/sheet1.xml", sheet.String()},
+		{"xl/worksheets/sheet1.xml", buildXLSXDataSheet(rows)},
+		{"xl/worksheets/sheet2.xml", buildXLSXDataSheet(restockRows)},
+		{"xl/worksheets/sheet3.xml", buildXLSXDataSheet(expiryRows)},
+		{"xl/worksheets/sheet4.xml", buildXLSXZoneSummarySheet(rows)},
 	}
 	for _, f := range files {
 		if err := writeEntry(f.name, f.content); err != nil {
@@ -452,9 +579,9 @@ func (w *Workspace) ExportPantryData(scope PantryExportScope, format string, sel
 	}
 	filename = PantryExportFilename(scope, normFmt, asOf)
 	if normFmt == "xlsx" {
-		sheetName := "全库盘点表"
+		sheetName := "全库盘点"
 		if scope == ExportRestock {
-			sheetName = "采购补货与临期清理"
+			sheetName = "采购补货"
 		}
 		data, err = BuildPantryXLSX(sheetName, rows)
 		if err != nil {
@@ -463,6 +590,11 @@ func (w *Workspace) ExportPantryData(scope PantryExportScope, format string, sel
 		}
 	} else {
 		data = BuildPantryCSV(rows)
+	}
+	if len(data) == 0 {
+		err = fmt.Errorf("导出内容为空（0 字节）")
+		w.Error = "导出失败：" + err.Error()
+		return filename, nil, "", 0, err
 	}
 
 	if w.Callbacks.SavePantryFile != nil {
@@ -491,9 +623,9 @@ func (w *Workspace) ExportPantryData(scope PantryExportScope, format string, sel
 	if selectedOnly && w.SelectedPantryCount() > 0 {
 		kindLabel = fmt.Sprintf("所选 %d 项补货单", len(rows))
 	}
-	msg := fmt.Sprintf("已生成%s：%s（%d 条）", kindLabel, filename, len(rows))
+	msg := fmt.Sprintf("已生成%s：%s（%d 条，%d 字节）", kindLabel, filename, len(rows), len(data))
 	if savedPath != "" {
-		msg = fmt.Sprintf("已导出%s至 %s（%d 条）", kindLabel, savedPath, len(rows))
+		msg = fmt.Sprintf("已导出%s至 %s（%d 条，%d 字节）", kindLabel, savedPath, len(rows), len(data))
 	}
 	w.Error = ""
 	w.Status = msg

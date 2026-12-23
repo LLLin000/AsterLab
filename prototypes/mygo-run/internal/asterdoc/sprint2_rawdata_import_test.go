@@ -308,8 +308,8 @@ func TestSprint2PlateOpsOuterRingAndSerialDilution(t *testing.T) {
 		t.Fatalf("expected 36 PBS border wells, got %d", len(affected))
 	}
 	roles := patch["roles"].(map[string]string)
-	if roles["A1"] != "pbs_barrier" || roles["H12"] != "pbs_barrier" || roles["B1"] != "pbs_barrier" || roles["G12"] != "pbs_barrier" {
-		t.Fatalf("missing expected PBS border roles")
+	if roles["A1"] != "edge_pbs" || roles["H12"] != "edge_pbs" || roles["B1"] != "edge_pbs" || roles["G12"] != "edge_pbs" {
+		t.Fatalf("missing expected PBS border roles (edge_pbs), got A1=%q H12=%q", roles["A1"], roles["H12"])
 	}
 	if roles["B2"] != "" {
 		t.Fatalf("inner well B2 should remain untouched, got role=%q", roles["B2"])

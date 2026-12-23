@@ -176,9 +176,6 @@ func (s *Shell) renderVaultLauncherDialog() {
 		}
 
 		suppressDismiss := s.signalPool().Bool("vault-launcher-suppress-dismiss", nil)
-		if s.VaultLauncherOpen {
-			suppressDismiss.Set(false)
-		}
 		closeWithoutDismiss := func() {
 			suppressDismiss.Set(true)
 			s.VaultLauncherOpen = false
@@ -186,6 +183,10 @@ func (s *Shell) renderVaultLauncherDialog() {
 		}
 
 		ui.Watch(openSig.Get, func(isOpen, prev bool) {
+			if !prev && isOpen {
+				suppressDismiss.Set(false)
+				return
+			}
 			if prev && !isOpen {
 				suppressed := suppressDismiss.Peek()
 				suppressDismiss.Set(false)
@@ -330,6 +331,16 @@ func (s *Shell) renderVaultLauncherDialog() {
 									s.Invalidate()
 								})
 							})
+
+							if s.VaultLauncherErr != "" {
+								ui.Box().Key("vault-launcher-err-banner").Style(
+									style.Width(style.Fill),
+									style.Padding(0, float32(tok.Spacing20), float32(tok.Spacing8), float32(tok.Spacing20)),
+									style.NoShrink(true),
+								).Children(func() {
+									kit.InlineBanner(tok, lucide.CircleAlert(), kit.BannerDanger, s.VaultLauncherErr, "", nil)
+								})
+							}
 
 							ui.ScrollView().Key("vault-launcher-right-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
 								ui.Column().Style(
@@ -495,10 +506,6 @@ func (s *Shell) renderVaultLauncherDialog() {
 											ui.Icon(lucide.ChevronRight()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 										})
 									})
-
-									if s.VaultLauncherErr != "" {
-										kit.InlineBanner(tok, lucide.CircleAlert(), kit.BannerDanger, s.VaultLauncherErr, "", nil)
-									}
 								})
 							})
 						})

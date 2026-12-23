@@ -109,7 +109,35 @@ func isSandboxVaultPath(root string) bool {
 	if strings.TrimSpace(root) == "" {
 		return false
 	}
-	return strings.EqualFold(filepath.Clean(root), filepath.Clean(vault.DefaultVaultDir()))
+	clean := filepath.Clean(root)
+	// Explicit ASTERLAB_VAULT_DIR is a user/automation-configured custom vault,
+	// never the built-in temporary sandbox vault.
+	if envDir := strings.TrimSpace(os.Getenv("ASTERLAB_VAULT_DIR")); envDir != "" {
+		if strings.EqualFold(clean, filepath.Clean(envDir)) {
+			return false
+		}
+		home, _ := os.UserHomeDir()
+		cfgDir, _ := os.UserConfigDir()
+		var builtin string
+		switch {
+		case runtime.GOOS == "ios" && strings.TrimSpace(home) != "":
+			builtin = filepath.Join(home, "Documents", "AsterLab")
+		case runtime.GOOS == "ios" && strings.TrimSpace(cfgDir) != "":
+			builtin = filepath.Join(cfgDir, "AsterLab")
+		case runtime.GOOS == "android" && strings.TrimSpace(home) != "":
+			builtin = filepath.Join(home, "AsterLab")
+		case runtime.GOOS == "android" && strings.TrimSpace(cfgDir) != "":
+			builtin = filepath.Join(cfgDir, "AsterLab")
+		case strings.TrimSpace(os.Getenv("LOCALAPPDATA")) != "":
+			builtin = filepath.Join(os.Getenv("LOCALAPPDATA"), "AsterLab", "vault")
+		case strings.TrimSpace(home) != "":
+			builtin = filepath.Join(home, "AsterLab")
+		default:
+			builtin = filepath.Join(".", "AsterLabVault")
+		}
+		return strings.EqualFold(clean, filepath.Clean(builtin))
+	}
+	return strings.EqualFold(clean, filepath.Clean(vault.DefaultVaultDir()))
 }
 
 func loadLastVaultRoot() string {
@@ -281,6 +309,8 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 	if a.tools != nil {
 		a.tools.ClearWritebackTarget()
 		a.tools.ResetPantryState()
+		a.tools.PantryExportDir = filepath.Join(v.Root, "exports")
+		a.tools.Callbacks.SavePantryFile = a.savePantryExport
 	}
 
 	if a.shell != nil {

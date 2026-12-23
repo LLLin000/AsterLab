@@ -1063,13 +1063,21 @@ func (v *View) renderUnifiedPlateFloatingBar(
 	serialOpen := v.ensureWidgetBool("pl_serial_open:" + plate.ID)
 	serialOpenSig := boolSignalFromPtr(v, "pl_serial_open:"+plate.ID, serialOpen)
 
+	mobileBar := isMobilePlateLayout(v)
+	barPadH := float32(tok.Spacing8)
+	barGap := float32(tok.Spacing8)
+	if mobileBar {
+		barPadH = float32(tok.Spacing4)
+		barGap = float32(tok.Spacing4)
+	}
 	barAttrs := []style.Attr{
 		style.Width(style.Fill),
+		style.Wrap(true),
 		style.MinHeight(float32(tok.Spacing32) + float32(tok.Spacing4)),
-		style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+		style.Padding(float32(tok.Spacing4), barPadH),
 		style.Radius(float32(tok.ControlRadius)),
 		style.Align(style.Center),
-		style.Gap(float32(tok.Spacing8)),
+		style.Gap(barGap),
 		theme.FloatingBarTransition(),
 		theme.NudgePose(nudgeAnim),
 	}
@@ -1169,7 +1177,7 @@ func (v *View) renderUnifiedPlateFloatingBar(
 						v.invalidate()
 					})
 				components.Popover(serialBtn, serialOpenSig, func(panel ui.Element) {
-					panel.Style(style.Width(float32(tok.Spacing48)*6), style.Padding(float32(tok.Spacing12)), style.Gap(float32(tok.Spacing8))).Children(func() {
+					panel.Style(style.Width(float32(tok.Spacing48)*6), style.MaxWidth(style.Fill), style.Padding(float32(tok.Spacing12)), style.Gap(float32(tok.Spacing8))).Children(func() {
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 							ui.Text("起始").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 							ui.Box().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48))).Children(func() {
@@ -1226,7 +1234,13 @@ func (v *View) renderUnifiedPlateFloatingBar(
 
 			if canEdit && len(selected) > 0 {
 				pbsActive := HasOuterRingPBS(plate)
-				pbsBtn := components.Button("▢ 外圈 PBS", map[bool]components.ButtonVariant{true: components.ButtonPrimary, false: components.ButtonGhost}[pbsActive]).
+				geom, _ := geometryForPlate(plate.Format, plate.Topology, plate.Rows, plate.Columns)
+				ringCount := len(edgePlateWells(geom))
+				pbsLabel := "▢ 外圈 PBS"
+				if pbsActive && ringCount > 0 {
+					pbsLabel = fmt.Sprintf("▢ 外圈 PBS (%d)", ringCount)
+				}
+				pbsBtn := components.Button(pbsLabel, map[bool]components.ButtonVariant{true: components.ButtonPrimary, false: components.ButtonGhost}[pbsActive]).
 					Key("pl-pbs-btn:" + plate.ID).
 					Label("外圈 PBS").
 					Style(style.NoShrink(true), style.SingleLine(true)).
@@ -1236,7 +1250,7 @@ func (v *View) renderUnifiedPlateFloatingBar(
 						v.PlateSampleError = ""
 						v.invalidate()
 					})
-				components.Tooltip(pbsBtn, "一键将外圈孔位设为防蒸发 PBS 屏障")
+				components.Tooltip(pbsBtn, "一键将外圈孔位设为防蒸发 PBS 屏障（÷3.162 半对数等比可用「梯度」）")
 
 				exclBtn := components.Button("⊘ 标污染孔", components.ButtonGhost).
 					Key("pl-excl-btn:" + plate.ID).
@@ -1435,7 +1449,7 @@ func HasOuterRingPBS(p *Plate) bool {
 	for _, w := range ring {
 		role := strings.ToLower(strings.TrimSpace(p.Roles[w]))
 		sample := strings.ToUpper(strings.TrimSpace(p.Samples[w]))
-		if role == "pbs_barrier" || role == "pbs" || (role == "blank" && sample == "PBS") {
+		if role == "edge_pbs" || role == "pbs_barrier" || role == "pbs" || (role == "blank" && sample == "PBS") {
 			continue
 		}
 		if p.Layers != nil && strings.EqualFold(strings.TrimSpace(p.Layers["防蒸发"][w]), "PBS") {
@@ -1448,7 +1462,8 @@ func HasOuterRingPBS(p *Plate) bool {
 
 // ApplyOuterRingPBS computes the AsterML patch toggling all perimeter wells of p
 // as PBS evaporation-barrier wells (36 wells on a 96-well plate, leaving 60 inner
-// wells untouched). Generalized for any rows×cols plate geometry.
+// wells untouched). Uses AsterCore's canonical "edge_pbs" role and avoids putting
+// ungrouped entries into samples/replicates so ValidatePlate always persists cleanly.
 func ApplyOuterRingPBS(p *Plate, enable bool) (patch map[string]any, affected []string) {
 	if p == nil {
 		return nil, nil
@@ -1462,6 +1477,11 @@ func ApplyOuterRingPBS(p *Plate, enable bool) (patch map[string]any, affected []
 	outSamples := copyStringMap(p.Samples)
 	outRoles := copyStringMap(p.Roles)
 	outLayers := copyNestedFactorMap(p.Layers)
+	outReplicates := map[string]int{}
+	for k, v := range p.Replicates {
+		outReplicates[k] = v
+	}
+	outFactors := copyNestedFactorMap(p.Factors)
 
 	if enable {
 		if outLayers["防蒸发"] == nil {
@@ -1471,16 +1491,23 @@ func ApplyOuterRingPBS(p *Plate, enable bool) (patch map[string]any, affected []
 			outGroups[g] = removeWellsFromList(ws, ring)
 		}
 		for _, w := range ring {
-			outRoles[w] = "pbs_barrier"
-			outSamples[w] = "PBS"
+			// Canonical AsterCore role accepted by validatePlate, SciGraph, Readiness, and vizui.
+			outRoles[w] = "edge_pbs"
+			// Ungrouped barrier wells must not live in samples/replicates/factors or validatePlate rejects the edit.
+			delete(outSamples, w)
+			delete(outReplicates, w)
+			for dim, fm := range outFactors {
+				delete(fm, w)
+				if len(fm) == 0 {
+					delete(outFactors, dim)
+				}
+			}
 			outLayers["防蒸发"][w] = "PBS"
 		}
 	} else {
-		ringSet := make(map[string]bool, len(ring))
 		for _, w := range ring {
-			ringSet[w] = true
 			role := strings.ToLower(strings.TrimSpace(outRoles[w]))
-			if role == "pbs_barrier" || role == "pbs" || (role == "blank" && strings.EqualFold(strings.TrimSpace(outSamples[w]), "PBS")) {
+			if role == "edge_pbs" || role == "pbs_barrier" || role == "pbs" || (role == "blank" && strings.EqualFold(strings.TrimSpace(outSamples[w]), "PBS")) {
 				delete(outRoles, w)
 				if strings.EqualFold(strings.TrimSpace(outSamples[w]), "PBS") {
 					delete(outSamples, w)
@@ -1493,14 +1520,15 @@ func ApplyOuterRingPBS(p *Plate, enable bool) (patch map[string]any, affected []
 		if outLayers["防蒸发"] != nil && len(outLayers["防蒸发"]) == 0 {
 			delete(outLayers, "防蒸发")
 		}
-		_ = ringSet
 	}
 
 	patch = map[string]any{
-		"groups":  outGroups,
-		"samples": outSamples,
-		"roles":   outRoles,
-		"layers":  outLayers,
+		"groups":     outGroups,
+		"samples":    outSamples,
+		"replicates": outReplicates,
+		"roles":      outRoles,
+		"factors":    outFactors,
+		"layers":     outLayers,
 	}
 	return patch, ring
 }

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -2167,6 +2169,16 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 			})
 		}
 		// Sprint 2 Panel C: Compact geometric 8×12 raw import & raw-only export buttons
+		setDTStatus := func(msg string, isErr bool) {
+			sBuf := v.ensureWidgetDraft("dt_export_status:"+moduleID, "")
+			eBuf := v.ensureWidgetDraft("dt_export_is_err:"+moduleID, "")
+			*sBuf = msg
+			if isErr {
+				*eBuf = "1"
+			} else {
+				*eBuf = ""
+			}
+		}
 		if !v.ReadOnly && (hasGeom || v.OnImportPlateMatrixFile != nil) {
 			impBtn := ui.ButtonBase().Key("dt-import-8x12:"+moduleID).Label("粘贴/导入 8×12").
 				Style(
@@ -2178,19 +2190,46 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 					style.NoShrink(true),
 				).OnClick(func() {
 				clip := ui.Current().Clipboard().Text()
-				if pl != nil && strings.TrimSpace(clip) != "" {
-					if _, err := v.ImportPlateReader8x12Raw(moduleID, pl, cols, authoredRows, *valColDraft, []byte(clip)); err == nil {
-						v.invalidate()
-						return
-					}
+				if strings.TrimSpace(clip) == "" {
+					setDTStatus("剪贴板未检测到 8×12 矩阵，请先复制酶标仪数据或点击「选择文件…」", true)
+					v.invalidate()
+					return
 				}
-				if v.OnImportPlateMatrixFile != nil {
-					v.OnImportPlateMatrixFile(moduleID)
+				if pl == nil {
+					setDTStatus("未找到关联孔板模块，请先关联孔板或点击「选择文件…」", true)
+					v.invalidate()
+					return
 				}
+				n, err := v.ImportPlateReader8x12Raw(moduleID, pl, cols, authoredRows, *valColDraft, []byte(clip))
+				if err != nil || n == 0 {
+					setDTStatus("剪贴板未检测到 8×12 矩阵，请先复制酶标仪数据或点击「选择文件…」", true)
+					v.invalidate()
+					return
+				}
+				setDTStatus(fmt.Sprintf("已从剪贴板导入 %d 孔 8×12 原始读数", n), false)
+				v.invalidate()
 			})
 			impBtn.Children(func() {
 				ui.Text("↓ 粘贴/导入 8×12").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Canvas), style.SingleLine(true))
 			})
+			if v.OnImportPlateMatrixFile != nil {
+				pickBtn := ui.ButtonBase().Key("dt-import-file:"+moduleID).Label("选择文件…").
+					Style(
+						style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+						style.Radius(float32(tok.ControlRadius)),
+						style.Background(tok.Surface),
+						style.BorderWidth(1),
+						style.BorderColor(tok.Border),
+						style.Align(style.Center),
+						style.Justify(style.Center),
+						style.NoShrink(true),
+					).OnClick(func() {
+					v.OnImportPlateMatrixFile(moduleID)
+				})
+				pickBtn.Children(func() {
+					ui.Text("选择文件…").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true))
+				})
+			}
 		}
 		exportBtn := ui.ButtonBase().Key("dt-export-raw:"+moduleID).Label("导出原始数据").
 			Style(
@@ -2208,21 +2247,40 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 		})
 		kit.PopoverMenuButton(exportBtn, func(m *ui.Menu) {
 			m.Item("GraphPad Prism (.pzfx 原始数据)").OnClick(func() {
-				if raw, _, err := v.ExportDataTableRaw(moduleID, pl, cols, authoredRows, *valColDraft, "pzfx"); err == nil {
-					ui.Current().Clipboard().SetText(string(raw))
-				}
+				_, _ = v.saveDataTableRawExport(moduleID, pl, cols, authoredRows, *valColDraft, "pzfx")
 			})
 			m.Item("Excel (.xlsx 原始数据 + 8×12 矩阵)").OnClick(func() {
-				_, _, _ = v.ExportDataTableRaw(moduleID, pl, cols, authoredRows, *valColDraft, "xlsx")
+				_, _ = v.saveDataTableRawExport(moduleID, pl, cols, authoredRows, *valColDraft, "xlsx")
 			})
 			m.Item("Tidy CSV (.csv 含 excluded 标记)").OnClick(func() {
-				if v.OnExportTidyCSV != nil {
+				if v.OnSaveExportFile == nil && strings.TrimSpace(v.ExportDir) == "" && v.OnExportTidyCSV != nil {
 					v.OnExportTidyCSV(moduleID)
 					return
 				}
-				if raw, _, err := v.ExportDataTableRaw(moduleID, pl, cols, authoredRows, *valColDraft, "csv"); err == nil {
-					ui.Current().Clipboard().SetText(string(raw))
+				_, _ = v.saveDataTableRawExport(moduleID, pl, cols, authoredRows, *valColDraft, "csv")
+			})
+			m.Separator()
+			m.Item("复制 .pzfx 到剪贴板").OnClick(func() {
+				raw, _, err := v.ExportDataTableRaw(moduleID, pl, cols, authoredRows, *valColDraft, "pzfx")
+				if err != nil {
+					setDTStatus("复制失败："+err.Error(), true)
+					v.invalidate()
+					return
 				}
+				ui.Current().Clipboard().SetText(string(raw))
+				setDTStatus("已复制 GraphPad Prism (.pzfx) 原始数据到剪贴板", false)
+				v.invalidate()
+			})
+			m.Item("复制 CSV 到剪贴板").OnClick(func() {
+				raw, _, err := v.ExportDataTableRaw(moduleID, pl, cols, authoredRows, *valColDraft, "csv")
+				if err != nil {
+					setDTStatus("复制失败："+err.Error(), true)
+					v.invalidate()
+					return
+				}
+				ui.Current().Clipboard().SetText(string(raw))
+				setDTStatus("已复制 Tidy CSV 原始数据到剪贴板", false)
+				v.invalidate()
 			})
 		})
 		if !v.ReadOnly || v.OnExportTidyCSV != nil {
@@ -2306,6 +2364,49 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 		}
 	}, func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+			dtRevSig := v.ensureDTStatusRev()
+			ui.DynamicOn(func() int { return dtRevSig.Get() }, func(_ int) {
+				dtStatusBuf := v.ensureWidgetDraft("dt_export_status:"+moduleID, "")
+				dtErrBuf := v.ensureWidgetDraft("dt_export_is_err:"+moduleID, "")
+				if strings.TrimSpace(*dtStatusBuf) != "" {
+					isErr := *dtErrBuf == "1"
+					bg := tok.SuccessBg
+					fg := tok.SuccessText
+					bd := tok.Success
+					if isErr {
+						bg = tok.DangerBg
+						fg = tok.DangerText
+						bd = tok.Danger
+					}
+					ui.Row().Key("dt-status-banner:"+moduleID).Style(
+						style.Width(style.Fill),
+						style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+						style.Radius(float32(tok.ControlRadius)),
+						style.Background(bg),
+						style.BorderWidth(1),
+						style.BorderColor(bd.Alpha(0.35)),
+						style.Align(style.Center),
+						style.Gap(float32(tok.Spacing8)),
+					).Children(func() {
+						ui.Text(*dtStatusBuf).Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.TextColor(fg),
+							style.Grow(1),
+							style.MinWidth(0),
+						)
+						dismissBtn := ui.ButtonBase().Key("dt-status-dismiss:"+moduleID).Label("关闭提示").
+							Style(style.Padding(0, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.NoShrink(true)).
+							OnClick(func() {
+								*dtStatusBuf = ""
+								*dtErrBuf = ""
+								v.invalidate()
+							})
+						dismissBtn.Children(func() {
+							ui.Text("×").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg))
+						})
+					})
+				}
+			})
 			if hasGeom && *layoutDraft == "matrix" && *valColDraft != "" {
 				v.renderDataTableMatrix(tok, dark, moduleID, pl, geom, cols, authoredRows, *valColDraft, !v.ReadOnly)
 				return
@@ -4242,11 +4343,13 @@ func dataTableWellRowMap(cols, authoredRows []map[string]any, geom Geometry) (we
 		}
 	}
 	usedRow := map[int]bool{}
+	anyNamedWell := false
 	for idx, rm := range authoredRows {
 		w := strings.ToUpper(strings.TrimSpace(firstNonEmpty(textValue(rm, "well"), textValue(rm, "well_id"))))
 		if w != "" {
 			wellToRow[w] = idx
 			usedRow[idx] = true
+			anyNamedWell = true
 		}
 	}
 	nextIdx := len(authoredRows)
@@ -4256,7 +4359,7 @@ func dataTableWellRowMap(cols, authoredRows []map[string]any, geom Geometry) (we
 			if _, ok := wellToRow[wID]; ok {
 				continue
 			}
-			if len(authoredRows) == 0 {
+			if len(authoredRows) == 0 || (!anyNamedWell && len(authoredRows) == geom.Rows*geom.Columns) {
 				wellToRow[wID] = r*geom.Columns + col
 			} else {
 				for usedRow[nextIdx] {
@@ -4456,8 +4559,26 @@ func (v *View) ImportPlateReader8x12Raw(moduleID string, pl *Plate, cols, author
 	if pl == nil {
 		return 0, fmt.Errorf("未找到关联孔板模块")
 	}
+	nextCols := cloneRowsSlice(cols)
+	colsChanged := false
+	hasWellCol := false
+	for _, cm := range nextCols {
+		k := textValue(cm, "key")
+		if k == "well" || k == "well_id" {
+			hasWellCol = true
+			break
+		}
+	}
+	if !hasWellCol {
+		nextCols = append([]map[string]any{{
+			"key":        "well",
+			"label":      "孔位",
+			"value_kind": "text",
+		}}, nextCols...)
+		colsChanged = true
+	}
 	if strings.TrimSpace(valColKey) == "" {
-		for _, cm := range cols {
+		for _, cm := range nextCols {
 			if textValue(cm, "value_kind") == "number" {
 				valColKey = textValue(cm, "key")
 				break
@@ -4465,14 +4586,32 @@ func (v *View) ImportPlateReader8x12Raw(moduleID string, pl *Plate, cols, author
 		}
 	}
 	if strings.TrimSpace(valColKey) == "" {
-		return 0, fmt.Errorf("数据表未定义数值读数列")
+		valColKey = "value"
+		hasValKey := false
+		for _, cm := range nextCols {
+			if textValue(cm, "key") == valColKey {
+				hasValKey = true
+				break
+			}
+		}
+		if !hasValKey {
+			nextCols = append(nextCols, map[string]any{
+				"key":        valColKey,
+				"label":      "读数",
+				"value_kind": "number",
+			})
+			colsChanged = true
+		}
 	}
 	res, err := labio.ParsePlateReaderMatrix8x12(data, opts...)
 	if err != nil {
 		return 0, err
 	}
 	geom := Geometry{Rows: res.Rows, Columns: res.Cols}
-	wellToRow, wellColKey, sampleColKey := dataTableWellRowMap(cols, authoredRows, geom)
+	wellToRow, wellColKey, sampleColKey := dataTableWellRowMap(nextCols, authoredRows, geom)
+	if wellColKey == "" {
+		wellColKey = "well"
+	}
 	wellGroups := pl.WellGroups()
 	lblMap := PlateGroupLabelMap(v.Doc)
 	nextRows := cloneRowsSlice(authoredRows)
@@ -4496,7 +4635,7 @@ func (v *View) ImportPlateReader8x12Raw(moduleID string, pl *Plate, cols, author
 			maxRow = rIdx
 		}
 		row := nextRows[rIdx]
-		if wellColKey != "" && strings.TrimSpace(textValue(row, wellColKey)) == "" {
+		if strings.TrimSpace(textValue(row, wellColKey)) == "" {
 			row[wellColKey] = wID
 		}
 		if sampleColKey != "" && strings.TrimSpace(textValue(row, sampleColKey)) == "" {
@@ -4520,14 +4659,18 @@ func (v *View) ImportPlateReader8x12Raw(moduleID string, pl *Plate, cols, author
 		v.setTableCell(moduleID, ck, rawStr)
 		buf := v.ensureWidgetDraft(ck, rawStr)
 		*buf = rawStr
-		if wellColKey != "" {
-			wck := v.cellDraftKey(moduleID, rIdx, wellColKey)
-			v.setTableCell(moduleID, wck, wID)
-		}
+		wck := v.cellDraftKey(moduleID, rIdx, wellColKey)
+		v.setTableCell(moduleID, wck, wID)
+		wBuf := v.ensureWidgetDraft(wck, wID)
+		*wBuf = wID
 		filled++
 	}
 	if filled > 0 && (v.Doc != nil || v.OnUpdateModule != nil || v.OnUpdateStepBlock != nil) {
-		v.emitAnyModuleEdit(moduleID, map[string]any{"rows": nextRows})
+		patch := map[string]any{"rows": nextRows}
+		if colsChanged {
+			patch["columns"] = nextCols
+		}
+		v.emitAnyModuleEdit(moduleID, patch)
 	}
 	return filled, nil
 }
@@ -4686,6 +4829,91 @@ func (v *View) ExportDataTableRaw(moduleID string, pl *Plate, cols, authoredRows
 	default:
 		return nil, "", fmt.Errorf("不支持的导出格式 %q（支持 pzfx / xlsx / csv）", format)
 	}
+}
+
+func sanitizeExportFileStem(s string) string {
+	var b strings.Builder
+	prevUnderscore := false
+	for _, r := range strings.TrimSpace(s) {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+			prevUnderscore = false
+		} else if !prevUnderscore {
+			b.WriteByte('_')
+			prevUnderscore = true
+		}
+	}
+	out := strings.Trim(b.String(), "_-")
+	if out == "" {
+		return "data_table"
+	}
+	return out
+}
+
+func (v *View) dataTableExportFilename(moduleID, ext string) string {
+	base := moduleID
+	if strings.TrimSpace(base) == "" {
+		base = "data_table"
+	}
+	return sanitizeExportFileStem(base) + "_raw." + strings.TrimPrefix(strings.TrimSpace(ext), ".")
+}
+
+// saveDataTableRawExport builds raw-data-only bytes and persists them via
+// OnSaveExportFile, ExportDir, or OnSavePlateExport, always updating a visible
+// status message on the data_table view instead of discarding outputs.
+func (v *View) saveDataTableRawExport(moduleID string, pl *Plate, cols, authoredRows []map[string]any, valColKey, format string) (string, error) {
+	setStatus := func(msg string, isErr bool) {
+		sBuf := v.ensureWidgetDraft("dt_export_status:"+moduleID, "")
+		eBuf := v.ensureWidgetDraft("dt_export_is_err:"+moduleID, "")
+		*sBuf = msg
+		if isErr {
+			*eBuf = "1"
+		} else {
+			*eBuf = ""
+		}
+		v.invalidate()
+	}
+	data, ext, err := v.ExportDataTableRaw(moduleID, pl, cols, authoredRows, valColKey, format)
+	if err != nil {
+		setStatus("导出失败："+err.Error(), true)
+		return "", err
+	}
+	filename := v.dataTableExportFilename(moduleID, ext)
+	var savedPath string
+	switch {
+	case v.OnSaveExportFile != nil:
+		savedPath, err = v.OnSaveExportFile(filename, data)
+		if err != nil {
+			setStatus("导出失败："+err.Error(), true)
+			return "", err
+		}
+		if strings.TrimSpace(savedPath) == "" {
+			savedPath = filename
+		}
+	case strings.TrimSpace(v.ExportDir) != "":
+		if mkErr := os.MkdirAll(v.ExportDir, 0o755); mkErr != nil {
+			setStatus("导出失败："+mkErr.Error(), true)
+			return "", mkErr
+		}
+		target := filepath.Join(v.ExportDir, filename)
+		if wrErr := os.WriteFile(target, data, 0o644); wrErr != nil {
+			setStatus("导出失败："+wrErr.Error(), true)
+			return "", wrErr
+		}
+		savedPath = target
+	case v.OnSavePlateExport != nil:
+		if svErr := v.OnSavePlateExport(filename, ext, data); svErr != nil {
+			setStatus("导出失败："+svErr.Error(), true)
+			return "", svErr
+		}
+		savedPath = filename
+	default:
+		err = fmt.Errorf("未配置导出目录，请先设置 ExportDir 或使用「复制」选项")
+		setStatus("导出失败："+err.Error(), true)
+		return "", err
+	}
+	setStatus("已保存原始数据："+savedPath, false)
+	return savedPath, nil
 }
 
 func (v *View) cellDraftKey(moduleID string, rowIdx int, colKey string) string {

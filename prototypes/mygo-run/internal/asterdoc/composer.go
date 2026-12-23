@@ -2,6 +2,7 @@ package asterdoc
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -124,6 +125,79 @@ var rawUIPrimitiveIDs = map[string]bool{
 // that should be hidden from researchers in experiment component pickers.
 func IsRawUIPrimitiveID(id string) bool {
 	return rawUIPrimitiveIDs[strings.ToLower(strings.TrimSpace(id))]
+}
+
+// DefaultStepSlashItem returns the beginner-friendly /step slash command entry
+// so researchers never need to memorize raw `#@` heading syntax.
+func DefaultStepSlashItem() SlashCommandItem {
+	return SlashCommandItem{
+		CommandID:   "step.create",
+		Label:       "新建实验步骤",
+		Detail:      "Day +N / 连环计时 / 试剂胶囊",
+		Slash:       "/step",
+		Kind:        "step",
+		Preset:      "blank",
+		SearchTerms: "step buzhou 步骤 新建 #@ day timer",
+	}
+}
+
+// InsertNewHeadingStepInSource inserts a clean `#@ 步骤 N` heading step with an
+// auto-incremented step number (stripping any redundant manual number prefix so
+// users never see "1 1." double numbering).
+func InsertNewHeadingStepInSource(source string, insertOffset int, title string) (nextSource string, stepNumber int, err error) {
+	doc, pErr := Parse(source)
+	if pErr != nil {
+		return source, 0, pErr
+	}
+	tree := ParseStepTree(source, doc)
+	nextNum := 1
+	if tree != nil {
+		nextNum = len(tree.Roots) + 1
+		for _, rn := range tree.Roots {
+			if n, convErr := strconv.Atoi(strings.TrimSpace(rn.Number)); convErr == nil && n >= nextNum {
+				nextNum = n + 1
+			}
+		}
+	}
+	cleanTitle := strings.TrimSpace(title)
+	if cleanTitle != "" {
+		cleanTitle = strings.TrimSpace(StripLeadingStepNumber(cleanTitle))
+	}
+	if cleanTitle == "" {
+		cleanTitle = fmt.Sprintf("步骤 %d", nextNum)
+	}
+	headerLine := FormatHeadingStep(1, cleanTitle, "")
+
+	_, bodyStart, _ := ScanFrontmatter(source)
+	pos := insertOffset
+	if pos < 0 || pos > len(source) {
+		pos = len(source)
+	}
+	if pos < bodyStart {
+		pos = bodyStart
+	}
+	prefix := source[:pos]
+	suffix := source[pos:]
+	var b strings.Builder
+	b.WriteString(prefix)
+	if len(prefix) > 0 && !strings.HasSuffix(prefix, "\n\n") {
+		if strings.HasSuffix(prefix, "\n") {
+			b.WriteString("\n")
+		} else {
+			b.WriteString("\n\n")
+		}
+	}
+	b.WriteString(headerLine)
+	b.WriteString("\n")
+	if len(suffix) > 0 && !strings.HasPrefix(suffix, "\n") {
+		b.WriteString("\n")
+	}
+	b.WriteString(suffix)
+	next := b.String()
+	if _, vErr := Parse(next); vErr != nil {
+		return source, 0, vErr
+	}
+	return next, nextNum, nil
 }
 
 // FilterScientificSlashItems removes raw frontend UI primitives from slash/picker menus

@@ -157,6 +157,8 @@ type View struct {
 	OnSavePlateExport       func(defaultName, format string, data []byte) error
 	OnImportPlateMatrixFile func(targetTableID string)
 	OnExportTidyCSV         func(onlyTableID string)
+	ExportDir               string
+	OnSaveExportFile        func(filename string, data []byte) (savedPath string, err error)
 	OnCopyImage             func(pngBytes []byte) error
 	OnLocatePantryCode      func(code string)
 	OnOpenPantryDetail      func(code string)
@@ -300,6 +302,7 @@ type View struct {
 	footnoteFocusPending         string
 	calloutFolded                map[string]bool
 	calloutFoldGen               uint64
+	dtStatusRev                  *ui.Signal[int]
 
 	// Mobile-native bottom sheets, touch swipe ergonomics, and active-context tracking.
 	mobileFootnoteSheetOpen  bool
@@ -494,9 +497,19 @@ func (v *View) invalidate() {
 		v.host.Invalidate()
 		return
 	}
+	if v.dtStatusRev != nil {
+		v.dtStatusRev.Set(v.dtStatusRev.Peek() + 1)
+	}
 	if v.OnAsyncInvalidate != nil {
 		v.OnAsyncInvalidate()
 	}
+}
+
+func (v *View) ensureDTStatusRev() *ui.Signal[int] {
+	if v.dtStatusRev == nil {
+		v.dtStatusRev = ui.NewSignal(0)
+	}
+	return v.dtStatusRev
 }
 
 // Invalidate schedules a reactive rebuild of this View's hosted MyGo 1.0 subtree.
@@ -1280,11 +1293,8 @@ func (v *View) renderUnifiedLiveDocument() {
 									})
 								}
 								ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-									renderSingleSegment(vs, i == len(visualSegs)-1)
+									renderSingleSegment(vs, false)
 								})
-								if !v.MobileCompact || v.openDayOffsetStepID == sn.ID || v.openTimerStepID == sn.ID || (sn.DayOffset != nil && *sn.DayOffset > 0) || sn.FixedTimeHHMM != "" || v.stepCyclicTimers[sn.ID] != nil {
-									v.renderStepHeaderGeometricPills(tok, sn, !v.ReadOnly)
-								}
 								if (collapsed && !v.MobileCompact && len(badges) > 0) || sn.ChecksTotal > 0 || sn.RunningTimers > 0 {
 									ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 										if collapsed && !v.MobileCompact {
@@ -1383,6 +1393,12 @@ func (v *View) renderUnifiedLiveDocument() {
 												v.invalidate()
 											})
 										}
+									})
+								}
+								_, hasStepTimerMod := v.stepTimerModule(sn)
+								if !v.MobileCompact || v.openDayOffsetStepID == sn.ID || v.openTimerStepID == sn.ID || (sn.DayOffset != nil && *sn.DayOffset > 0) || sn.FixedTimeHHMM != "" || v.stepCyclicTimers[sn.ID] != nil || hasStepTimerMod != nil {
+									ui.Row().Key("step-hdr-pills-wrap:"+sn.ID).Style(style.NoShrink(true), style.Align(style.Center), style.Justify(style.End), style.Gap(float32(tok.Spacing4))).Children(func() {
+										v.renderStepHeaderGeometricPills(tok, sn, !v.ReadOnly)
 									})
 								}
 							})
@@ -3275,6 +3291,8 @@ func (v *View) plate(p *Plate) {
 			v.ExpandedPlate = p.ID
 			v.ExpandedWells = append([]string(nil), selected...)
 			v.PlateZoom = 1
+			openPtr := v.ensureWidgetBoolInit("mob-plate-exp:"+p.ID, true)
+			*openPtr = true
 			v.invalidate()
 			if v.OnAsyncInvalidate != nil {
 				v.OnAsyncInvalidate()
@@ -3728,21 +3746,55 @@ func (v *View) plateOverlay() {
 		zoom = 1
 	}
 	closeOverlay := func() {
+		if openPtr := v.ensureWidgetBoolInit("mob-plate-exp:"+plate.ID, false); openPtr != nil {
+			*openPtr = false
+		}
 		v.ExpandedPlate = ""
 		v.ExpandedWells = nil
 	}
+	excludedSet := map[string]bool{}
+	for _, ew := range plate.ExcludedWells {
+		excludedSet[strings.ToUpper(strings.TrimSpace(ew))] = true
+	}
 	wells := map[string]plateui.WellState{}
 	for well, group := range plate.WellGroups() {
+		fMap := copyStringMap(plate.WellFactors(well))
+		for lName, lVals := range plate.Layers {
+			if lv := strings.TrimSpace(lVals[well]); lv != "" {
+				fMap[lName] = lv
+			}
+		}
+		roleVal := plate.Roles[well]
+		if excludedSet[strings.ToUpper(well)] && roleVal == "" {
+			roleVal = "blank"
+		}
 		wells[well] = plateui.WellState{
 			Group:     group,
 			SampleID:  plate.Samples[well],
 			Replicate: plate.Replicates[well],
-			Role:      plate.Roles[well],
-			Factors:   plate.WellFactors(well),
+			Role:      roleVal,
+			Factors:   fMap,
+		}
+	}
+	for lName, lVals := range plate.Layers {
+		for well, lv := range lVals {
+			if strings.TrimSpace(lv) == "" {
+				continue
+			}
+			ws := wells[well]
+			if ws.Factors == nil {
+				ws.Factors = map[string]string{}
+			}
+			ws.Factors[lName] = lv
+			wells[well] = ws
 		}
 	}
 	idxMap := plateGroupPaletteMap(v.Doc, plate)
 	lblMap := PlateGroupLabelMap(v.Doc)
+	if v.MobileCompact || isMobileAsterdocViewport(v) {
+		v.renderExpandedPlateMobileSheet(tok, plate, ownerStepID, geometry, wells, excludedSet, idxMap, lblMap, colorBy, factorKey, canEdit, closeOverlay)
+		return
+	}
 
 	ui.Overlay(func() {
 		scrimCol := theme.DarkTokens().Canvas.Alpha(0.62)
@@ -3862,6 +3914,179 @@ func (v *View) plateOverlay() {
 					})
 				}
 			})
+		})
+	})
+}
+
+func (v *View) renderExpandedPlateMobileSheet(
+	tok theme.Tokens,
+	plate *Plate,
+	ownerStepID string,
+	geometry Geometry,
+	wells map[string]plateui.WellState,
+	excludedSet map[string]bool,
+	idxMap map[string]int,
+	lblMap map[string]string,
+	colorBy, factorKey string,
+	canEdit bool,
+	closeOverlay func(),
+) {
+	c := ui.Current()
+	if v.plateStates == nil {
+		v.plateStates = map[string]*plateui.InteractionState{}
+	}
+	if v.plateSelections == nil {
+		v.plateSelections = map[string][]string{}
+	}
+	if v.plateInputDrafts == nil {
+		v.plateInputDrafts = map[string]*string{}
+	}
+	st := v.plateStates[plate.ID]
+	if st == nil {
+		st = &plateui.InteractionState{}
+		v.plateStates[plate.ID] = st
+	}
+	title := strings.TrimSpace(plate.Title)
+	if title == "" {
+		if plate.Topology == "dish" {
+			title = fmt.Sprintf("培养皿分区（%d 区）", geometry.Rows*geometry.Columns)
+		} else {
+			title = fmt.Sprintf("%d 孔板", plate.Format)
+		}
+	}
+	openPtr := v.ensureWidgetBoolInit("mob-plate-exp:"+plate.ID, true)
+	openSig := boolSignalFromPtr(v, "mob-plate-exp:"+plate.ID, openPtr)
+	ui.Watch(openSig.Get, func(nowOpen, prevOpen bool) {
+		if prevOpen && !nowOpen && v.ExpandedPlate == plate.ID {
+			closeOverlay()
+			v.invalidate()
+		}
+	})
+	mobile.Sheet(openSig, mobile.SheetOptions{
+		Detents: []float32{0.94},
+		Label:   title,
+	}, func() {
+		sz := c.Size().Peek()
+		vw, winH := sz.Width, sz.Height
+		bottomSafe := c.SafeArea().Peek().Bottom
+		sheetBodyH := winH*0.94 - float32(tok.Spacing24) - bottomSafe
+		if sheetBodyH < float32(tok.Spacing48)*6 {
+			sheetBodyH = float32(tok.Spacing48) * 6
+		}
+		fitZoom := plateui.ComputeFullscreenFitZoom(vw, geometry.Rows, geometry.Columns, plate.Topology, tok)
+		maxZoom := float32(4)
+		if geometry.Rows*geometry.Columns > 96 {
+			maxZoom = 6
+		}
+		zoomSig := st.EnsureZoom()
+		if zoomSig.Peek().Scale == 0 {
+			zoomSig.Set(mobile.Zoom{Scale: 1})
+		}
+		draft := v.plateInputDrafts[plate.ID]
+		if draft == nil {
+			empty := ""
+			draft = &empty
+			v.plateInputDrafts[plate.ID] = draft
+		}
+		draftSig := stringSignalFromPtr(v, "mob-plate-exp-draft:"+plate.ID, draft)
+		selected := v.ExpandedWells
+		if len(selected) == 0 && len(v.plateSelections[plate.ID]) > 0 {
+			selected = append([]string(nil), v.plateSelections[plate.ID]...)
+			v.ExpandedWells = selected
+		}
+
+		ui.Column().Key("plate-mobile-sheet:"+plate.ID).Style(style.Width(style.Fill), style.Height(sheetBodyH), style.Padding(float32(tok.Spacing12)), style.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Text(title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+					sub := fmt.Sprintf("已排 %d / %d 孔 · 已选 %d 孔", len(plate.WellGroups()), geometry.Rows*geometry.Columns, len(selected))
+					ui.Text(sub).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.SingleLine(true)).ContentTransition(ui.ContentTransition{Numeric: true})
+				})
+				compactIconButton(lucide.ZoomOut(), "缩小孔板").OnClick(func() {
+					cur := zoomSig.Peek()
+					cur.Scale = max(1, cur.Scale-0.5)
+					zoomSig.Set(cur)
+				})
+				ui.Text(func() string { return fmt.Sprintf("%.0f%%", zoomSig.Get().Scale*100) }).
+					Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted)).
+					ContentTransition(ui.ContentTransition{Numeric: true})
+				compactIconButton(lucide.ZoomIn(), "放大孔板").OnClick(func() {
+					cur := zoomSig.Peek()
+					cur.Scale = min(maxZoom, cur.Scale+0.5)
+					zoomSig.Set(cur)
+				})
+				components.Button("重置", components.ButtonGhost).OnClick(func() {
+					st.ResetZoom()
+				})
+				components.Button("完成", components.ButtonPrimary).Style(style.MinHeight(float32(tok.ButtonHeight))).OnClick(func() {
+					mygo.Haptics.Light()
+					openSig.Set(false)
+					closeOverlay()
+					v.invalidate()
+				})
+			})
+
+			zoomBox := ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Canvas), style.BorderWidth(1), style.BorderColor(tok.Border), style.Overflow(style.Clip))
+			zoomBox.Children(func() {
+				mobile.Zoomable(zoomSig, mobile.ZoomOptions{
+					Min:       1,
+					Max:       maxZoom,
+					DoubleTap: 2.2,
+				}, func() {
+					ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(float32(tok.Spacing8))).Children(func() {
+						plateui.View(plateui.Props{
+							Wells:           wells,
+							Rows:            geometry.Rows,
+							Cols:            geometry.Columns,
+							Topology:        plate.Topology,
+							Roles:           plate.Roles,
+							Interactive:     canEdit || (v.LabMode && !v.ReadOnly),
+							SelectedIDs:     selected,
+							OnSelect: func(ids []string) {
+								v.ExpandedWells = ids
+								v.plateSelections[plate.ID] = ids
+								v.invalidate()
+							},
+							ColorBy:         colorBy,
+							FactorKey:       factorKey,
+							GroupIndex:      idxMap,
+							GroupLabels:     lblMap,
+							ExcludedIDs:     excludedSet,
+							Zoom:            fitZoom,
+							FullscreenSheet: true,
+							MobileCompact:   false,
+							TouchMode:       &st.TouchMode,
+							State:           st,
+						})
+					})
+				}).Style(style.Width(style.Fill), style.Height(style.Fill))
+			})
+
+			plateui.RenderTouchModeSelector(st, func() {
+				v.ExpandedWells = nil
+				v.plateSelections[plate.ID] = nil
+				v.invalidate()
+			})
+
+			if canEdit {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+						components.TextBox(draftSig, components.TextBoxOptions{
+							Placeholder: "输入分组/样本（如 WT、Vehicle、100/2 uM）",
+						}).Style(style.Width(style.Fill))
+					})
+					components.Button("应用", components.ButtonPrimary).OnClick(func() {
+						val := strings.TrimSpace(draftSig.Peek())
+						if val == "" || len(v.ExpandedWells) == 0 {
+							return
+						}
+						_ = v.applyUnifiedPlateInput(plate, ownerStepID, v.ExpandedWells, val)
+						draftSig.Set("")
+						*draft = ""
+						v.invalidate()
+					})
+				})
+			}
 		})
 	})
 }
@@ -5205,6 +5430,9 @@ func (v *View) ActiveMobileSheetKind() string {
 	if v.mobileNLSheetOpen {
 		return "nl"
 	}
+	if v.ExpandedPlate != "" {
+		return "plate"
+	}
 	return ""
 }
 
@@ -5221,6 +5449,13 @@ func (v *View) DismissActiveMobileSheet() bool {
 		v.mobileNLSheetOpen = false
 		v.nlHover = nil
 		v.AltHoverPreviewQuery = ""
+		return true
+	case "plate":
+		if openPtr := v.ensureWidgetBoolInit("mob-plate-exp:"+v.ExpandedPlate, false); openPtr != nil {
+			*openPtr = false
+		}
+		v.ExpandedPlate = ""
+		v.ExpandedWells = nil
 		return true
 	default:
 		return false

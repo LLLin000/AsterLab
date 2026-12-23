@@ -2103,7 +2103,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	// Detect live edits and handle Slash command sentinel execution
 	if curBuf != entry.syncedText {
 		prevSynced := entry.syncedText
-		if nextClean, slashCmd, slashPos, matched := extractSlashSentinel(curBuf, v.SlashItems); matched {
+		if nextClean, slashCmd, slashPos, matched := extractSlashSentinel(curBuf, v.effectiveSlashItems()); matched {
 			entry.toolbarSlashActive = false
 			entry.toolbarSlashStart = -1
 			entry.toolbarSlashLen = 0
@@ -2412,7 +2412,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		if !readOnly && onCommit != nil {
 			ui.Watch(st.Version, func(_, _ uint64) {
 				nextBuf := strings.ReplaceAll(st.Buffer.String(), "\r\n", "\n")
-				if nextClean, slashCmd, slashPos, matched := extractSlashSentinel(nextBuf, v.SlashItems); matched {
+				if nextClean, slashCmd, slashPos, matched := extractSlashSentinel(nextBuf, v.effectiveSlashItems()); matched {
 					entry.toolbarSlashActive = false
 					entry.toolbarSlashStart = -1
 					entry.toolbarSlashLen = 0
@@ -3499,9 +3499,27 @@ func findWikiTrigger(text string, cursor int) (int, bool) {
 
 var reSlashSentinel = regexp.MustCompile(`__ASTER_SLASH__([^|]+)\|([^|]*)\|(.*?)__`)
 
-func (v *View) buildSlashCompletions() []editor.Completion {
-	items := make([]editor.Completion, 0, len(v.SlashItems))
+func (v *View) effectiveSlashItems() []SlashCommandItem {
+	hasStep := false
 	for _, si := range v.SlashItems {
+		if si.CommandID == "step.create" || strings.TrimSpace(si.Slash) == "/step" {
+			hasStep = true
+			break
+		}
+	}
+	if hasStep {
+		return v.SlashItems
+	}
+	out := make([]SlashCommandItem, 0, len(v.SlashItems)+1)
+	out = append(out, DefaultStepSlashItem())
+	out = append(out, v.SlashItems...)
+	return out
+}
+
+func (v *View) buildSlashCompletions() []editor.Completion {
+	srcItems := v.effectiveSlashItems()
+	items := make([]editor.Completion, 0, len(srcItems))
+	for _, si := range srcItems {
 		filterSlash := si.Slash
 		if !strings.Contains(filterSlash, "/") {
 			filterSlash = "/" + filterSlash
@@ -3703,7 +3721,7 @@ func (v *View) renderMobilePickerSheet(tok theme.Tokens) {
 					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 						if !isMention {
 							shown := 0
-							for idx, si := range v.SlashItems {
+							for idx, si := range v.effectiveSlashItems() {
 								if q != "" {
 									hay := strings.ToLower(si.Label + " " + si.Slash + " " + si.Detail + " " + si.SearchTerms)
 									if !strings.Contains(hay, q) {
@@ -3837,6 +3855,12 @@ func (v *View) applyMobileSlashSelection(si SlashCommandItem) {
 	}
 	if v.OnExecuteSlash != nil {
 		v.OnExecuteSlash(si, stepID, insertAt)
+		return
+	}
+	if v.Doc != nil && v.OnChange != nil && si.CommandID == "step.create" {
+		if nextSrc, _, err := InsertNewHeadingStepInSource(v.Doc.Source, insertAt, ""); err == nil {
+			v.OnChange(nextSrc)
+		}
 		return
 	}
 	if v.Doc != nil && v.OnChange != nil && si.Kind != "" {

@@ -150,14 +150,17 @@ func IsPBSBarrierWell(w WellState, role string) bool {
 	if r == "" {
 		r = strings.ToLower(strings.TrimSpace(w.Role))
 	}
-	if r == "pbs_barrier" || r == "pbs" {
+	if r == "edge_pbs" || r == "pbs_barrier" || r == "pbs" {
 		return true
 	}
 	if r == "blank" && strings.EqualFold(strings.TrimSpace(w.SampleID), "PBS") {
 		return true
 	}
-	if w.Factors != nil && strings.EqualFold(strings.TrimSpace(w.Factors["barrier"]), "PBS") {
-		return true
+	if w.Factors != nil {
+		if strings.EqualFold(strings.TrimSpace(w.Factors["barrier"]), "PBS") ||
+			strings.EqualFold(strings.TrimSpace(w.Factors["防蒸发"]), "PBS") {
+			return true
+		}
 	}
 	return false
 }
@@ -1112,7 +1115,9 @@ func View(props Props) {
 			}
 			st.hoverWell = ""
 
-			touchActive := props.FullscreenSheet || props.TouchMode != nil
+			vpW := c.Size().Peek().Width
+			mobileViewport := vpW > 0 && vpW < 680
+			touchActive := props.FullscreenSheet || props.TouchMode != nil || mobileViewport
 			activeMode := st.TouchMode
 			if props.TouchMode != nil {
 				activeMode = *props.TouchMode
@@ -1122,6 +1127,25 @@ func View(props Props) {
 			showGeoBar := props.ShowGeometricToolbar || props.OnToggleOuterRingPBS != nil || props.OnDilutionFactorChange != nil || props.OnToggleExclude != nil
 			if showGeoBar && !props.FullscreenSheet {
 				renderGeometricPlateToolbar(props, rows, cols, st, t, dark)
+			}
+
+			// Sprint 2.5 Mobile Pan vs Brush mode toggle pill (defaults to 平移 so drags never marquee-select accidentally).
+			if mobileViewport && !props.FullscreenSheet {
+				ui.Row().Key("plate-mobile-mode-row").Style(
+					style.Width(style.Fill),
+					style.Wrap(true),
+					style.Align(style.Center),
+					style.Gap(float32(t.Spacing8)),
+				).Children(func() {
+					RenderPanBrushToggle(st, t)
+					ui.Spacer()
+					ui.Text(func() string {
+						if st.EnsureTouchMode().Get() == TouchModeBrush {
+							return "拖拽框选多孔"
+						}
+						return "拖拽平移 · 点选单孔"
+					}).Style(style.FontSize(float32(t.TextMeta)), style.TextColor(t.TextMuted), style.SingleLine(true))
+				})
 			}
 
 			// UI-02: Place color legend cleanly in the top-right above the plate/dish so it never overlaps the dish rim.
@@ -1645,26 +1669,41 @@ func View(props Props) {
 
 			// UI-02: Single concise bottom status/hover bar strictly below the dish rim.
 			if !props.HideFooter {
-				// TODO(mygo 1.0): .Height(float32(t.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Padding(float32(t.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Gap(float32(t.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Row().Style(style.Width(style.Fill), style.Height(float32(t.Spacing24)), style.Padding(0, float32(t.Spacing8)), style.Align(style.Center), style.Gap(float32(t.Spacing12))).Children(func() {
-					allocText := fmt.Sprintf("%d / %d 孔已分配", len(props.Wells), rows*cols)
-					// TODO(mygo 1.0): .FontSize(labelSize) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				pbsFooterCount := 0
+				allocIDs := make(map[string]bool, len(props.Wells))
+				for r := 0; r < rows; r++ {
+					for col := 0; col < cols; col++ {
+						id := wellID(r, col)
+						ws, inWells := props.Wells[id]
+						role := effectiveRole(ws, id, props.Roles)
+						isPBS := (props.OuterRingPBS || st.OuterRingPBS) && IsOuterRingWell(id, rows, cols) || IsPBSBarrierWell(ws, role)
+						if inWells {
+							allocIDs[id] = true
+						}
+						if isPBS {
+							pbsFooterCount++
+							allocIDs[id] = true
+						}
+					}
+				}
+				allocText := fmt.Sprintf("%d / %d 孔已分配", len(allocIDs), rows*cols)
+				if pbsFooterCount > 0 {
+					allocText = fmt.Sprintf("%d / %d 孔已分配 · %d 孔 PBS 外圈封闭", len(allocIDs), rows*cols, pbsFooterCount)
+				}
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.MinHeight(float32(t.Spacing24)), style.Padding(0, float32(t.Spacing8)), style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
 					ui.Text(allocText).Style(style.FontSize(labelSize), style.TextColor(t.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true)).ContentTransition(theme.NumericRoll(false))
 					hoverText, hoverColor := "", t.TextMuted
 					if st.stickyHoverWell != "" {
 						hoverText, hoverColor = formatPlateSuperLabel(wellHoverSummary(props, st.stickyHoverWell)), t.Text
-					} else if len(props.Wells) == 0 {
-						hoverText = "点击或拖拽框选"
+					} else if len(allocIDs) == 0 {
+						if touchActive && activeMode != TouchModeBrush {
+							hoverText = "拖拽平移 · 点选单孔"
+						} else {
+							hoverText = "点击或拖拽框选"
+						}
 					}
 					if hoverText != "" {
-						// TODO(mygo 1.0): .Height(float32(t.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Background(t.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Box().Style(style.Width(1), style.Height(float32(t.Spacing12)), style.Background(t.Border))
-						// TODO(mygo 1.0): .FontSize(labelSize) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(hoverColor) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(hoverText).Style(style.FontSize(labelSize), style.TextColor(hoverColor), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 					}
 				})
@@ -2477,6 +2516,17 @@ func RenderCompactSummaryCard(
 	t := theme.GetTokens(c.Theme())
 	totalWells := rows * cols
 	assignedWells := len(props.Wells)
+	pbsCount := 0
+	for r := 0; r < rows; r++ {
+		for col := 0; col < cols; col++ {
+			id := wellID(r, col)
+			ws := props.Wells[id]
+			role := effectiveRole(ws, id, props.Roles)
+			if (props.OuterRingPBS && IsOuterRingWell(id, rows, cols)) || IsPBSBarrierWell(ws, role) {
+				pbsCount++
+			}
+		}
+	}
 	geomLabel := plateGeometryLabel(rows, cols, props.Topology)
 
 	outerAttrs := []style.Attr{style.Width(style.Fill), style.Gap(float32(t.Spacing12))}
@@ -2484,11 +2534,21 @@ func RenderCompactSummaryCard(
 		outerAttrs = append(outerAttrs, style.Padding(float32(t.Spacing12)), style.Radius(float32(t.PanelRadius)), style.Background(t.Elevated), style.BorderWidth(1), style.BorderColor(t.Border))
 	}
 	ui.Column().Style(outerAttrs...).Children(func() {
-		if !props.CompactEmbedded || len(selected) > 0 {
+		if !props.CompactEmbedded || len(selected) > 0 || pbsCount > 0 {
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
 				if !props.CompactEmbedded {
 					components.Badge(geomLabel, components.BadgeAccent)
-					ui.Textf("已排 %d / %d 孔", assignedWells, totalWells).
+					if pbsCount > 0 {
+						ui.Textf("已排 %d / %d 孔 · %d PBS", assignedWells, totalWells, pbsCount).
+							Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted)).
+							ContentTransition(theme.NumericRoll(false))
+					} else {
+						ui.Textf("已排 %d / %d 孔", assignedWells, totalWells).
+							Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted)).
+							ContentTransition(theme.NumericRoll(false))
+					}
+				} else if pbsCount > 0 {
+					ui.Textf("%d 孔 PBS 外圈封闭", pbsCount).
 						Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted)).
 						ContentTransition(theme.NumericRoll(false))
 				}
@@ -2518,18 +2578,73 @@ func RenderCompactSummaryCard(
 			}
 		}
 		sort.Strings(grpOrder)
-		vizui.RenderCompactPlateCanvas(t.Tokens, vizui.CompactPlateSpec{
-			Rows:        rows,
-			Cols:        cols,
-			WellGroup:   wellGroups,
-			WellRole:    props.Roles,
-			Pinned:      props.PinnedIDs,
-			Excluded:    props.ExcludedIDs,
-			GroupColors: grpColors,
-			GroupOrder:  grpOrder,
-			GroupLabels: props.GroupLabels,
+		legendSummary := ""
+		if pbsCount > 0 {
+			legendSummary = fmt.Sprintf("%d 孔 PBS 外圈封闭", pbsCount)
+		}
+		miniWrap := ui.Box().Key("plate-mini-preview-wrap").Style(style.Width(style.Fill))
+		miniWrap.Children(func() {
+			vizui.RenderCompactPlateCanvas(t.Tokens, vizui.CompactPlateSpec{
+				Rows:          rows,
+				Cols:          cols,
+				WellGroup:     wellGroups,
+				WellRole:      props.Roles,
+				Pinned:        props.PinnedIDs,
+				Excluded:      props.ExcludedIDs,
+				GroupColors:   grpColors,
+				GroupOrder:    grpOrder,
+				GroupLabels:   props.GroupLabels,
+				LegendSummary: legendSummary,
+			})
 		})
-		if len(legend) == 0 {
+		if pbsCount > 0 {
+			canvasH := float32(rows)*float32(t.Spacing16) + float32(t.Spacing24)
+			if canvasH < float32(t.Spacing48)*2.2 {
+				canvasH = float32(t.Spacing48) * 2.2
+			}
+			if canvasH > float32(t.Spacing48)*4.0 {
+				canvasH = float32(t.Spacing48) * 4.0
+			}
+			miniWrap.DrawOver(func(p *ui.Painter, r ui.Rect) {
+				padL := float32(t.Spacing20)
+				padT := float32(t.Spacing16)
+				padR := float32(t.Spacing8)
+				padB := float32(t.Spacing8)
+				innerW := r.W - padL - padR
+				innerH := canvasH - padT - padB
+				if innerW <= 0 || innerH <= 0 {
+					return
+				}
+				cellW := innerW / float32(cols)
+				cellH := innerH / float32(rows)
+				wellR := cellW * 0.34
+				if cellH*0.34 < wellR {
+					wellR = cellH * 0.34
+				}
+				if wellR < 3.0 {
+					wellR = 3.0
+				}
+				for rw := 0; rw < rows; rw++ {
+					for col := 0; col < cols; col++ {
+						id := wellID(rw, col)
+						ws := props.Wells[id]
+						role := effectiveRole(ws, id, props.Roles)
+						if !((props.OuterRingPBS && IsOuterRingWell(id, rows, cols)) || IsPBSBarrierWell(ws, role)) {
+							continue
+						}
+						if props.ExcludedIDs[id] {
+							continue
+						}
+						cx := r.X + padL + (float32(col)+0.5)*cellW
+						cy := r.Y + padT + (float32(rw)+0.5)*cellH
+						wr := ui.Rect{X: cx - wellR, Y: cy - wellR, W: wellR * 2, H: wellR * 2}
+						p.Fill(wr, t.Canvas, wellR)
+						drawPBSBarrierOverlay(p, wr, t)
+					}
+				}
+			})
+		}
+		if len(legend) == 0 && pbsCount == 0 {
 			ui.Text("尚无孔位分组，打开全屏排板开始点选或涂抹标注").
 				Style(style.FontSize(float32(t.TextMeta)), style.TextColor(t.TextMuted))
 		}
@@ -2566,6 +2681,78 @@ func renderCompactMobileCard(
 	})
 }
 
+// RenderPanBrushToggle renders a compact Leica 90/10 mode toggle pill ("平移 | 框选")
+// defaulting to 平移 (TouchModeTap) so single-finger drags on zoomed mobile plates pan
+// instead of accidentally marquee-selecting wells. Taps still select single wells.
+func RenderPanBrushToggle(st *InteractionState, t theme.Tokens) {
+	if st == nil {
+		return
+	}
+	tmSig := st.EnsureTouchMode()
+	track := ui.Row().Key("plate-pan-brush-toggle").Style(
+		style.Padding(float32(t.Spacing4)*0.5),
+		style.Radius(float32(t.ControlRadius)),
+		style.Background(t.RecessedWell),
+		style.BorderWidth(1),
+		style.BorderColor(t.BorderSubtle),
+		style.Align(style.Center),
+		style.Gap(float32(t.Spacing4)*0.5),
+		style.NoShrink(true),
+	)
+	theme.ApplyRecessedWell(track, t)
+	track.Children(func() {
+		for _, opt := range []struct {
+			mode  TouchMode
+			label string
+		}{
+			{TouchModeTap, "平移"},
+			{TouchModeBrush, "框选"},
+		} {
+			opt := opt
+			isActive := func() bool {
+				cur := tmSig.Get()
+				if opt.mode == TouchModeTap {
+					return cur != TouchModeBrush
+				}
+				return cur == TouchModeBrush
+			}
+			btn := ui.ButtonBase().Key("plate-mode-"+opt.label).Label(opt.label).
+				Style(
+					style.Height(float32(t.Spacing24)+float32(t.Spacing4)),
+					style.Padding(0, float32(t.Spacing8)),
+					style.Radius(float32(t.ControlRadius)),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.NoShrink(true),
+					style.Background(func() style.Color {
+						if isActive() {
+							return t.Text
+						}
+						return style.Transparent
+					}),
+				).OnClick(func() {
+				st.TouchMode = opt.mode
+				tmSig.Set(opt.mode)
+				mygo.Haptics.Selection()
+			})
+			theme.ApplyTactilePress(btn)
+			btn.Children(func() {
+				ui.Text(opt.label).Style(
+					style.FontSize(float32(t.TextMeta)),
+					style.FontWeight(style.Medium),
+					style.SingleLine(true),
+					style.TextColor(func() style.Color {
+						if isActive() {
+							return t.Canvas
+						}
+						return t.TextMuted
+					}),
+				)
+			})
+		}
+	})
+}
+
 // RenderTouchModeSelector renders the bottom 3-mode touch selection bar
 // (点选 / 涂抹框选 / 按行·按列快选) and optional row/column axis pill.
 func RenderTouchModeSelector(st *InteractionState, onClear func()) {
@@ -2585,16 +2772,16 @@ func RenderTouchModeSelector(st *InteractionState, onClear func()) {
 	}
 
 	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(t.Spacing8))).Children(func() {
-		modeTrack := ui.Row().Style(style.Width(style.Fill), style.Padding(float32(t.Spacing4)), style.Radius(float32(t.PanelRadius)), style.Background(t.Elevated), style.BorderWidth(1), style.BorderColor(t.Border), style.Gap(float32(t.Spacing4)))
+		modeTrack := ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Padding(float32(t.Spacing4)), style.Radius(float32(t.PanelRadius)), style.Background(t.Elevated), style.BorderWidth(1), style.BorderColor(t.Border), style.Gap(float32(t.Spacing4)))
 		theme.ApplyRecessedWell(modeTrack, t)
 		modeTrack.Children(func() {
 			for _, m := range modes {
 				m := m
 				btn := ui.ButtonBase().Key("touch-mode-"+m.label).Label(m.label).
 					Style(
-						style.Grow(1), style.Basis(0), style.MinWidth(0),
-						style.MinHeight(float32(t.Spacing48)),
-						style.Padding(float32(t.Spacing4), float32(t.Spacing8)),
+						style.Grow(1), style.MinWidth(float32(t.Spacing48)),
+						style.MinHeight(float32(t.Spacing32)+float32(t.Spacing8)),
+						style.Padding(float32(t.Spacing4), float32(t.Spacing4)),
 						style.Radius(float32(t.ControlRadius)),
 						style.BorderWidth(1),
 						style.Align(style.Center), style.Justify(style.Center),
@@ -3389,8 +3576,8 @@ func renderMobilePlateSheet(
 						st.EnsureSheetOpen().Set(false)
 					})
 			})
-			// Header Row 2: Dedicated thumb-friendly Zoom Bar [- | 100% | + | 重置]
-			zoomTrack := ui.Row().Style(style.Width(style.Fill), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(t.Spacing8)), style.Padding(float32(t.Spacing4), float32(t.Spacing8)), style.Radius(float32(t.ControlRadius)), style.Background(t.Elevated), style.BorderWidth(1), style.BorderColor(t.BorderSubtle))
+			// Header Row 2: Dedicated thumb-friendly Zoom & Pan/Brush Bar [- | 100% | + | 重置 | 平移/框选 | 逐孔防呆打卡]
+			zoomTrack := ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(t.Spacing4)), style.Padding(float32(t.Spacing4), float32(t.Spacing4)), style.Radius(float32(t.ControlRadius)), style.Background(t.Elevated), style.BorderWidth(1), style.BorderColor(t.BorderSubtle))
 			theme.ApplyRecessedWell(zoomTrack, t)
 			zoomTrack.Children(func() {
 				zoomBtnH := float32(t.Spacing32) + float32(t.Spacing4)
@@ -3422,6 +3609,8 @@ func renderMobilePlateSheet(
 					OnClick(func() {
 						st.ResetZoom()
 					})
+
+				RenderPanBrushToggle(st, t)
 
 				dosingModeSig := st.ensureDosingMode(props.DosingMode)
 				dosingBtn := ui.ButtonBase().Key("plate-dosing-toggle").Label("逐孔防呆打卡").
