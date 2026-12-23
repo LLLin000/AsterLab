@@ -916,14 +916,6 @@ func (s *Shell) topChromeBar() {
 			)
 		}
 
-		cmdBtn := components.IconButton(lucide.Search(), "快速打开 (Ctrl+O)", components.ButtonGhost)
-		components.Tooltip(cmdBtn, "快速打开 (Ctrl+O)")
-		cmdBtn.OnClick(func() {
-			s.GlobalSearchOpen = false
-			s.PaletteOpen = true
-			s.PaletteCursor = 0
-			s.Invalidate()
-		})
 		rdBtn := components.IconButton(lucide.PanelRight(), "大纲与速算抽屉", components.ButtonGhost)
 		if s.RightOpen {
 			rdBtn.Style(style.Background(tok.AccentSoftBg))
@@ -1751,15 +1743,6 @@ func (s *Shell) renderDesktopTitleBar(tok theme.Tokens) {
 				style.SingleLine(true), style.Ellipsis("…"), style.MaxWidth(float32(tok.Spacing48)*4),
 			)
 		}
-		cmdBtn := components.IconButton(lucide.Search(), "快速打开 (Ctrl+O)", components.ButtonGhost)
-		cmdBtn.Style(style.NoShrink(true))
-		components.Tooltip(cmdBtn, "快速打开 (Ctrl+O)")
-		cmdBtn.OnClick(func() {
-			s.GlobalSearchOpen = false
-			s.PaletteOpen = true
-			s.PaletteCursor = 0
-			s.Invalidate()
-		})
 		rdBtn := components.IconButton(lucide.PanelRight(), "大纲与速算抽屉", components.ButtonGhost)
 		rdBtn.Style(style.NoShrink(true))
 		components.Tooltip(rdBtn, "大纲与速算抽屉")
@@ -2066,14 +2049,6 @@ func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
 						style.SingleLine(true), style.Ellipsis("…"), style.MaxWidth(float32(tok.Spacing48)*4),
 					)
 				}
-				cmdBtn := components.IconButton(lucide.Search(), "快速打开 (Ctrl+O)", components.ButtonGhost)
-				components.Tooltip(cmdBtn, "快速打开 (Ctrl+O)")
-				cmdBtn.OnClick(func() {
-					s.GlobalSearchOpen = false
-					s.PaletteOpen = true
-					s.PaletteCursor = 0
-					s.Invalidate()
-				})
 				rdBtn := components.IconButton(lucide.PanelRight(), "大纲与速算抽屉", components.ButtonGhost)
 				components.Tooltip(rdBtn, "大纲与速算抽屉")
 				if s.RightOpen {

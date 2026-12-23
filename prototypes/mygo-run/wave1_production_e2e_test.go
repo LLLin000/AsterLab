@@ -82,7 +82,10 @@ func TestWave1_BlankNotebookProductionE2E(t *testing.T) {
 	}
 	plateID := ldAfterPlate.Parsed.Modules[0].ID
 
-	// 2. Insert Experimental Groups via `/` menu & configure non-Golden 3 x (bio_n=2, tech=3) = 18 wells + Blank.
+	// 2. Insert Experimental Groups via `/` menu (toggle formatting toolbar on desktop) & configure non-Golden 3 x (bio_n=2, tech=3) = 18 wells + Blank.
+	if err := tm.click(tt, "排版工具栏"); err != nil {
+		t.Fatalf("toggle formatting toolbar: %v", err)
+	}
 	if err := tm.click(tt, "插入科学组件 / 步骤 / 图片 (/)"); err != nil {
 		t.Fatalf("open slash menu: %v", err)
 	}

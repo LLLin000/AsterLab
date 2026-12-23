@@ -318,7 +318,7 @@ func TestCommandPaletteSearchAndAction(t *testing.T) {
 	}
 	tt := render(s.RenderSplitView, 1360, 880)
 	tt.Frame()
-	if err := tt.Click("快速打开 (Ctrl+O)"); err != nil {
+	if err := tt.Click("快速打开与命令 (Ctrl+K)"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

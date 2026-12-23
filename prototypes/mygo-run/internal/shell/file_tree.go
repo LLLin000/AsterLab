@@ -582,6 +582,12 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 	entry := node.Entry
 	isTemplate := entry != nil && entry.IsTemplate
 	isAsset := entry != nil && entry.IsAsset
+	displayName := node.Name
+	if entry != nil && !isAsset && !isTemplate {
+		if t := strings.TrimSpace(entry.Title); t != "" {
+			displayName = t
+		}
+	}
 	activeTab := s.ActiveTab()
 	selected := s.SelectedTreePath == node.RelPath || (activeTab != nil && activeTab.Kind == TabFile && activeTab.FilePath == node.RelPath)
 
@@ -596,7 +602,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 	if selected {
 		targetBg = tok.SelectedRow
 	}
-	row := ui.ButtonBase().Key("tree-file:"+node.RelPath).Label(node.Name).
+	row := ui.ButtonBase().Key("tree-file:"+node.RelPath).Label(displayName).
 		Style(
 			style.Width(style.Fill), style.MinWidth(0), style.Height(float32(tok.RowHeight)),
 			style.Justify(style.Start), style.Radius(float32(tok.ControlRadius)),
@@ -607,9 +613,14 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			theme.LiquidSurfaceTransition(),
 		).
 		AccessSelected(selected)
-	if entry != nil && !isTemplate && entry.Date != "" {
-		components.Tooltip(row, node.Name+" · "+entry.Date)
+	tip := node.Name
+	if displayName != node.Name {
+		tip = displayName + "\n" + node.Name
 	}
+	if entry != nil && !isTemplate && entry.Date != "" {
+		tip += " · " + entry.Date
+	}
+	components.Tooltip(row, tip)
 	theme.ApplyTactilePress(row)
 	row.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
@@ -621,7 +632,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 				icoCol = tok.Text
 			}
 			ui.Icon(icon).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(icoCol))
-			ui.Text(node.Name).Style(
+			ui.Text(displayName).Style(
 				style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text),
 				style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0),
 			).TooltipTruncated()

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/craft"
 	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo"
@@ -1013,20 +1014,39 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 							})
 						}
 					})
-					renderToolsLensTabs(tok, "pantry-tab-lens", w.pantryDomainTab, []string{"试剂耗材", "动物房"}, false, func(cur int) {
+					domainSig := ui.NewSignal(w.pantryDomainTab)
+					ui.Watch(domainSig.Get, func(cur, _ int) {
 						if cur != w.pantryDomainTab {
 							w.pantryDomainTab = cur
 							w.Invalidate()
 						}
 					})
+					craft.SharedPill(tok.Tokens, domainSig, []craft.SharedPillOption[int]{
+						{Value: 0, Label: "试剂耗材"},
+						{Value: 1, Label: "动物房"},
+					}, craft.SharedPillOptions{
+						MatchKey:  "pantry-domain-pill",
+						FillWidth: true,
+						Compact:   true,
+						Label:     "储藏室分类",
+					})
 				})
 			} else {
 				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-					renderToolsLensTabs(tok, "pantry-tab-lens", w.pantryDomainTab, []string{"试剂耗材", "动物房"}, false, func(cur int) {
+					domainSig := ui.NewSignal(w.pantryDomainTab)
+					ui.Watch(domainSig.Get, func(cur, _ int) {
 						if cur != w.pantryDomainTab {
 							w.pantryDomainTab = cur
 							w.Invalidate()
 						}
+					})
+					craft.SharedPill(tok.Tokens, domainSig, []craft.SharedPillOption[int]{
+						{Value: 0, Label: "试剂耗材"},
+						{Value: 1, Label: "动物房"},
+					}, craft.SharedPillOptions{
+						MatchKey: "pantry-domain-pill",
+						Compact:  true,
+						Label:    "储藏室分类",
 					})
 					if w.pantryDomainTab == 0 && hasInventory {
 						viewSig := ui.NewSignal(w.pantryViewTab)
@@ -1036,7 +1056,14 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 								w.Invalidate()
 							}
 						})
-						components.Tabs(viewSig, []string{"贴纸货架", "台账表格"}, components.TabsSegmented)
+						craft.SharedPill(tok.Tokens, viewSig, []craft.SharedPillOption[int]{
+							{Value: 0, Label: "贴纸货架"},
+							{Value: 1, Label: "台账表格"},
+						}, craft.SharedPillOptions{
+							MatchKey: "pantry-view-pill",
+							Compact:  true,
+							Label:    "视图切换",
+						})
 						ui.Spacer()
 						components.Button("+ 收纳盒", components.ButtonSecondary).OnClick(func() {
 							zone := w.pantryZoneFilter

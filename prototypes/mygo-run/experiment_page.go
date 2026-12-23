@@ -471,6 +471,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 	pageCol := ui.Column().Key("vault-page:"+pane.ID+":"+tab.ID+":"+tab.FilePath).Style(style.Width(style.Fill), style.Height(style.Fill))
 	theme.PaintCanvasBackground(pageCol, tok)
 	findOpen := a.pool().Bool("doc-find-open:"+pane.ID+":"+tab.ID, a.ensureDocFlag("doc-find-open:"+pane.ID+":"+tab.ID, false))
+	ftbOpen := a.pool().Bool("doc-ftb-open:"+pane.ID+":"+tab.ID, a.ensureDocFlag("doc-ftb-open:"+pane.ID+":"+tab.ID, false))
 	findQuery := a.pool().String("doc-find-q:"+pane.ID+":"+tab.ID, a.ensureDocQuery("doc-find-q:"+pane.ID+":"+tab.ID))
 	if a.pendingFindQuery != nil {
 		if pq := a.pendingFindQuery[tab.FilePath]; pq != "" {
@@ -672,6 +673,21 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							findOpen.Set(!findOpen.Peek())
 						})
 					_ = findBtn
+
+					if !mobileLayout && tab.Mode == shell.ModeEdit && !isSealed {
+						ftbBtn := components.IconButton(lucide.Type(), "排版工具栏", components.ButtonGhost).
+							Key("doc-ftb-toggle").
+							Style(style.Dynamic(func() style.Attr {
+								if ftbOpen.Get() {
+									return style.Background(tok.AccentSoftBg)
+								}
+								return style.Attr{}
+							})).
+							OnClick(func() {
+								ftbOpen.Set(!ftbOpen.Peek())
+							})
+						components.Tooltip(ftbBtn, "排版工具栏（/ 可快速插入模块）")
+					}
 
 					if lv != nil && lv.HasTimers() && (tab.Mode == shell.ModeEdit || tab.Mode == shell.ModeLab) {
 						tlBtn := components.IconButton(lucide.Clock(), "时间轴", components.ButtonGhost).
@@ -2353,24 +2369,27 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				)
 				theme.ApplyScrollEdgeGlass(scrollEdgeTop, tok, theme.ScrollEdgeTopSoft)
 			}
-			// Calm bottom-centered Liquid Glass floating toolbar pill over progressive scroll-edge glass
-			// STRICTLY visible only in Edit mode on non-sealed documents (never ghosted in Lab/Review/Manuscript/Source)
+			// Calm bottom-centered Liquid Glass floating toolbar pill over progressive scroll-edge glass.
+			// Hidden by default at rest so it NEVER occludes charts or prose DOIs; toggled via the
+			// top bar "排版工具栏" icon in Edit mode on non-sealed documents.
 			if !mobileLayout && tab.Mode == shell.ModeEdit && !isSealed {
-				scrollEdge := ui.Box().Key("doc-scroll-edge-bot").IgnoreInput(true).Style(
-					style.Position(style.Absolute),
-					style.Left(0), style.Right(0), style.Bottom(0),
-					style.Height(float32(tok.Spacing48)),
-				)
-				theme.ApplyScrollEdgeGlass(scrollEdge, tok, theme.ScrollEdgeBottomSoft)
+				ui.Show(ftbOpen.Get, func() {
+					scrollEdge := ui.Box().Key("doc-scroll-edge-bot").IgnoreInput(true).Style(
+						style.Position(style.Absolute),
+						style.Left(0), style.Right(0), style.Bottom(0),
+						style.Height(float32(tok.Spacing48)),
+					)
+					theme.ApplyScrollEdgeGlass(scrollEdge, tok, theme.ScrollEdgeBottomSoft)
 
-				ui.Row().Key("doc-ftb-rail").PassThrough(true).Style(
-					style.Position(style.Absolute),
-					style.Left(0), style.Right(0), style.Bottom(0),
-					style.Padding(float32(tok.Spacing4), float32(tok.Spacing16), float32(tok.Spacing12), float32(tok.Spacing16)),
-					style.Justify(style.Center),
-					style.Align(style.Center),
-				).Children(func() {
-					v.RenderFloatingToolbar(false)
+					ui.Row().Key("doc-ftb-rail").PassThrough(true).Style(
+						style.Position(style.Absolute),
+						style.Left(0), style.Right(0), style.Bottom(0),
+						style.Padding(float32(tok.Spacing4), float32(tok.Spacing16), float32(tok.Spacing12), float32(tok.Spacing16)),
+						style.Justify(style.Center),
+						style.Align(style.Center),
+					).Children(func() {
+						v.RenderFloatingToolbar(false)
+					})
 				})
 			}
 			v.RenderPlateOverlay()
@@ -6007,12 +6026,15 @@ func (a *app) renderPlanVsActualReviewView(
 			}
 			ui.Column().Style(style.Width(style.Fill), style.MaxWidth(860), revPad, style.Gap(float32(tok.Spacing16))).Children(func() {
 				// 1. Header + Explicit Experiment Completion Action
+				// When independent runs exist, renderScientificRunReviewPanel owns the single
+				// experiment title and single Primary CTA ("完成本次执行"), so keep this top
+				// utility row strictly free of a duplicate title or competing black button.
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
 						ui.Text(docTitle).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 						meta := "计划 vs 实际回顾"
 						if len(runs) > 0 {
-							meta += fmt.Sprintf(" · %d 次独立执行 Run", len(runs))
+							meta += fmt.Sprintf(" · 共 %d 次执行", len(runs))
 						} else {
 							switch rev.SnapshotState {
 							case asterdoc.PlanSnapshotLocked:
@@ -6132,24 +6154,28 @@ func (a *app) renderPlanVsActualReviewView(
 								})
 							}
 						})
-						if docStatus != "completed" {
-							if !a.isDocumentSealed(tab.FilePath) {
-								components.ButtonWith("标记完成", components.ButtonOptions{
-									Variant:     components.ButtonPrimary,
-									LeadingIcon: lucide.Check(),
-								}).OnClick(func() {
-									next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, "completed")
-									applyLiveSource(next)
-								})
+						if len(runs) == 0 {
+							if docStatus != "completed" {
+								if !a.isDocumentSealed(tab.FilePath) {
+									components.ButtonWith("标记完成", components.ButtonOptions{
+										Variant:     components.ButtonPrimary,
+										LeadingIcon: lucide.Check(),
+									}).OnClick(func() {
+										next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, "completed")
+										applyLiveSource(next)
+									})
+								}
+							} else {
+								components.Badge("已完成", components.BadgeSuccess)
+								if !a.isDocumentSealed(tab.FilePath) {
+									components.Button("重新打开执行", components.ButtonGhost).OnClick(func() {
+										next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, "in_progress")
+										applyLiveSource(next)
+									})
+								}
 							}
-						} else {
+						} else if docStatus == "completed" {
 							components.Badge("已完成", components.BadgeSuccess)
-							if !a.isDocumentSealed(tab.FilePath) {
-								components.Button("重新打开执行", components.ButtonGhost).OnClick(func() {
-									next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, "in_progress")
-									applyLiveSource(next)
-								})
-							}
 						}
 					})
 				})

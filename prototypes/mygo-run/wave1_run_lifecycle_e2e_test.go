@@ -502,13 +502,13 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	// 6. Switch to Lab Mode ("实验") & Start Run #1 (pre-count Seeding must allow Run creation!)
 	scrollToTop()
 	clickUI("实验执行模式 · 防误触 (Ctrl+E)")
-	clickUI("启动新 Run")
-	if !tt.HasText("Run #1") || !tt.HasText("快照锁定") {
-		t.Fatalf("expected active Run #1 header and frozen snapshot badge, texts=%v", tt.Texts())
+	clickUI("开始执行")
+	if !tt.HasText("第 1 次执行") {
+		t.Fatalf("expected active 第 1 次执行 slim header, texts=%v", tt.Texts())
 	}
 
 	// Strict CompleteRun gate: must reject completing Run #1 while ops are pending or blocked
-	clickUI("完成本次执行")
+	clickUI("完成执行")
 	if !tt.HasText("尚有未完成或阻塞操作") {
 		t.Fatalf("expected CompleteRun gate to reject pending/blocked ops, texts=%v", tt.Texts())
 	}
@@ -538,12 +538,12 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	replaceFieldByLabel("实测用量 (µL)", "1950")
 	replaceFieldByLabel("执行备注或偏离说明", "B4 孔发现气泡，实际配制 1950 uL")
 	clickUI("完成当前操作")
-	if !tt.HasText("✓ 细胞计数与接种 (18 孔)") {
+	if !tt.HasText("细胞计数与接种 · 18 孔") {
 		t.Fatalf("expected Seeding operation completed in Run #1, texts=%v", tt.Texts())
 	}
 
 	// Test audited Amend gate on completed Seeding op: empty reason rejected -> non-empty reason accepted
-	clickUI("✓ 细胞计数与接种 (18 孔)")
+	clickUI("细胞计数与接种 · 18 孔")
 	replaceFieldByLabel("执行备注或偏离说明", "")
 	clickUI("更正实测记录")
 	if !tt.HasText("更正原因不能为空") {
@@ -561,27 +561,28 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	saveShot(tt, "w1_step3_run_active.png")
 
 	// 11. Pause Run -> verify blocked op completion -> Resume -> verify Ratio Prep (still 21 wells! 46.2 uL, 2.310 mL) -> Complete without actual (ActualUnrecorded) & Complete Run
-	clickUI("暂停 Run")
-	if !tt.HasText("Run 已暂停") {
+	clickUI("暂停")
+	if !tt.HasText("已暂停：") {
 		t.Fatalf("expected paused Run banner, texts=%v", tt.Texts())
 	}
-	clickUI("○ 工作液比例配制 (21 孔)")
+	clickUI("工作液比例配制 · 21 孔")
 	clickUI("完成当前操作")
 	if !tt.HasText("当前 Run 状态为 paused，仅进行中状态可完成操作") {
 		t.Fatalf("expected paused Run to reject operation completion, texts=%v", tt.Texts())
 	}
-	clickUI("恢复 Run")
+	clickUI("恢复执行")
 	if !tt.HasText("目标 21 孔") || !tt.HasText("46.2 µL") || !tt.HasText("2.310 mL") {
 		t.Fatalf("expected frozen 1:50 Ratio Prep readout across 21 wells even with B4 flagged, texts=%v", tt.Texts())
 	}
 	clickUI("完成当前操作")
-	clickUI("完成本次执行")
+	clickUI("完成执行")
 
 	// 12. Start isolated Run #2 with different counts (40,40,40,40 / dil 2 -> 0.80×10^6, 123.8 uL)
 	scrollToTop()
-	clickUI("启动新 Run")
-	if !tt.HasText("Run #2") {
-		t.Fatalf("expected Run #2 created, texts=%v", tt.Texts())
+	clickUI("更多操作")
+	clickUI("启动新执行")
+	if !tt.HasText("第 2 次执行") {
+		t.Fatalf("expected 第 2 次执行 created, texts=%v", tt.Texts())
 	}
 	replaceFieldByLabel("4 大格活细胞数", "40,40,40,40")
 	replaceFieldByLabel("稀释倍数", "2")
@@ -686,11 +687,11 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	if err := tm.click(ttFresh, "计划 vs 实际回顾"); err != nil {
 		t.Fatalf("click 回顾 on fresh app: %v", err)
 	}
-	if err := tm.click(ttFresh, "Run #1"); err != nil {
-		t.Fatalf("select Run #1 on Review: %v", err)
+	if err := tm.click(ttFresh, "第 1 次执行"); err != nil {
+		t.Fatalf("select 第 1 次执行 on Review: %v", err)
 	}
 	for _, want := range []string{
-		"设计已更新，历史 Run 保持冻结快照不变",
+		"设计已更新，本次记录仍沿用锁定基准",
 		"原计划",
 		"执行方案",
 		"实际记录",

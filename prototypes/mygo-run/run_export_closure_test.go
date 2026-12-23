@@ -87,7 +87,7 @@ func TestRunExportAndBlankRunClosure(t *testing.T) {
 		if tt.HasText("当前冻结设计中没有可追踪的计算或步骤操作") {
 			t.Fatal("blank/prose Run must NOT hide the experiment behind the old dead-end banner")
 		}
-		for _, want := range []string{"Run #1", "完成本次执行", "现场观察与执行记录", "实验背景", "低血清条件下的贴壁形态"} {
+		for _, want := range []string{"第 1 次执行", "完成执行", "现场观察与执行记录", "实验背景", "低血清条件下的贴壁形态"} {
 			if !tt.HasText(want) {
 				t.Fatalf("expected ModeLab blank/prose Run UI to render %q", want)
 			}
@@ -229,7 +229,7 @@ func TestRunExportAndBlankRunClosure(t *testing.T) {
 
 		exportSrc := buildRunExportSource(run)
 		for _, want := range []string{
-			"执行实测与偏差报告（Run #2）",
+			"执行实测与偏差报告（第 2 次执行）",
 			"run-export-001",
 			"125.5 µL",
 			"1.50×10⁶ cells/mL",
@@ -273,7 +273,7 @@ func TestRunExportAndBlankRunClosure(t *testing.T) {
 		if strings.Contains(mdOut, "```asterlab") || strings.Contains(mdOut, "schema:") {
 			t.Fatalf("human-readable Markdown leaked raw asterlab YAML boilerplate:\n%s", mdOut)
 		}
-		if !strings.Contains(mdOut, "执行实测与偏差报告（Run #2）") || !strings.Contains(mdOut, "125.5 µL") {
+		if !strings.Contains(mdOut, "执行实测与偏差报告（第 2 次执行）") || !strings.Contains(mdOut, "125.5 µL") {
 			t.Fatalf("human-readable Markdown missing Run report:\n%s", mdOut)
 		}
 	})

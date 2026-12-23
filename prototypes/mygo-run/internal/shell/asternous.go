@@ -718,18 +718,12 @@ func (s *Shell) renderFloatingAsterNous() {
 	if s.RightOpen && (s.RightTab == 3 || s.RightTab == RightTabInspector) {
 		return
 	}
+	// Desktop always provides the docked AsterNous button in the right rail;
+	// suppress the duplicate floating bottom-right orb at rest so it never
+	// occludes charts, tables, or scrollbars. Only show when explicitly opened.
 	openSig := s.ensureNousOpen()
 	shouldShow := func() bool {
-		if openSig.Get() {
-			return true
-		}
-		if c := ui.Current(); c != nil {
-			sz := c.Size().Get()
-			if (sz.Width > 0 && sz.Width < 1100) || (sz.Height > 0 && sz.Height < 680) {
-				return false
-			}
-		}
-		return true
+		return openSig.Get()
 	}
 	ui.DynamicOn(shouldShow, func(show bool) {
 		if !show {
