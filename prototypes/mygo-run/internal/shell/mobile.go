@@ -2347,7 +2347,7 @@ func (s *Shell) renderMobileDrawerBottomIsland(tok theme.Tokens, activeMode stri
 			modeIcon = lucide.ListTree()
 			modeText = "步骤与速算"
 		}
-		pillSwitch := ui.ButtonBase().Key("mb-drawer-mode-pill").Style(style.Width(style.Fill), style.Height(float32(tok.Spacing32)+float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Padding(0, float32(tok.Spacing16)), style.Background(tok.Elevated)).Label(modeText)
+		pillSwitch := ui.ButtonBase().Key("mb-drawer-mode-pill").Style(style.Width(style.Fill), style.Height(float32(tok.Spacing32)+2), style.Radius(float32(tok.ControlRadius)), style.Padding(0, float32(tok.Spacing12)), style.Background(tok.Elevated)).Label(modeText)
 		theme.ApplyTactilePress(pillSwitch)
 		pillSwitch.Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -2581,7 +2581,7 @@ func (s *Shell) renderMobileTreeNode(tok theme.Tokens, node *vault.TreeNode, dep
 			icon = lucide.Paperclip()
 		}
 		row := ui.ButtonBase().Key("mb-tree-dir:"+node.RelPath).Label(node.Name).
-			Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(float32(tok.Spacing48)), style.Justify(style.Start), style.Radius(float32(tok.ControlRadius)), style.Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing4)), style.TextColor(tok.Text))
+			Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(float32(tok.Spacing32+tok.Spacing8)), style.Justify(style.Start), style.Radius(float32(tok.ControlRadius)), style.Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing4)), style.TextColor(tok.Text))
 		if selected {
 			row.Style(style.Background(tok.SelectedRow))
 		}
@@ -2730,7 +2730,7 @@ func (s *Shell) renderMobileTreeNode(tok theme.Tokens, node *vault.TreeNode, dep
 			displayTitle = strings.TrimSpace(entry.Title)
 		}
 		row := ui.ButtonBase().Key("mb-tree-file:"+node.RelPath).Label(displayTitle).
-			Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(float32(tok.Spacing48)), style.Justify(style.Start), style.Radius(float32(tok.ControlRadius)), style.Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing4)), style.Background(rowBg), style.TextColor(tok.Text))
+			Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(float32(tok.Spacing32+tok.Spacing8)), style.Justify(style.Start), style.Radius(float32(tok.ControlRadius)), style.Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing4)), style.Background(rowBg), style.TextColor(tok.Text))
 		theme.ApplyTactilePress(row)
 		row.Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {

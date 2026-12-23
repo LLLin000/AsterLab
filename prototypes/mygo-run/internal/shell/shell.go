@@ -8,6 +8,7 @@ import (
 	"os"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -574,18 +575,47 @@ func (s *Shell) NewWindow() *kit.SidebarShell {
 	mobilePreviewEnv := strings.ToLower(strings.TrimSpace(os.Getenv("ASTERLAB_MOBILE_PREVIEW")))
 	if mobilePreviewEnv != "" && mobilePreviewEnv != "0" && mobilePreviewEnv != "false" {
 		s.ForceMobilePreview = true
-		switch mobilePreviewEnv {
-		case "ios", "cupertino":
-			mobile.SetLook(mobile.Cupertino)
+		if s.TextScale <= 0 {
+			// Pin mobile preview to exact 1.00x (matching Obsidian iPhone proportions) so Windows
+			// desktop accessibility TextScaleFactor (e.g. 120%) never inflates phone preview captures.
+			s.TextScale = 1.0
+		}
+		clientW, clientH := 402, 874
+		lookPart := mobilePreviewEnv
+		sizePart := ""
+		if idx := strings.Index(mobilePreviewEnv, ":"); idx >= 0 {
+			lookPart = strings.TrimSpace(mobilePreviewEnv[:idx])
+			sizePart = strings.TrimSpace(mobilePreviewEnv[idx+1:])
+		} else if strings.Contains(mobilePreviewEnv, "x") {
+			sizePart = mobilePreviewEnv
+			lookPart = "ios"
+		}
+		switch lookPart {
 		case "android", "material":
 			mobile.SetLook(mobile.Material)
+			clientW, clientH = 412, 915
+		default:
+			mobile.SetLook(mobile.Cupertino)
+		}
+		if parts := strings.Split(sizePart, "x"); len(parts) == 2 {
+			if pw, err1 := strconv.Atoi(strings.TrimSpace(parts[0])); err1 == nil && pw >= 320 && pw <= 670 {
+				if ph, err2 := strconv.Atoi(strings.TrimSpace(parts[1])); err2 == nil && ph >= 560 && ph <= 1200 {
+					clientW, clientH = pw, ph
+				}
+			}
+		}
+		// Compensate for Win32 window frame chrome (~16x39 DIPs) so contentBounds matches target phone DIPs.
+		winW, winH := clientW, clientH
+		if runtime.GOOS == "windows" {
+			winW += 16
+			winH += 39
 		}
 		s.desktopWin = mygo.NewWindow(mygo.WindowOptions{
-			Title:           "AsterLab Mobile Preview",
-			StateKey:        "mobile-preview",
+			Title:           fmt.Sprintf("AsterLab Mobile (%dx%d)", clientW, clientH),
+			StateKey:        fmt.Sprintf("mobile-preview-%dx%d", clientW, clientH),
 			BackgroundColor: "light-dark(#f9fafc, #11151d)",
-			Width:           402,
-			Height:          874,
+			Width:           winW,
+			Height:          winH,
 			MinWidth:        360,
 			MinHeight:       640,
 			Content: ui.View(func() {

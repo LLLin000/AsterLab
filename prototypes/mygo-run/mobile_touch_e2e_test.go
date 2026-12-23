@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -406,4 +408,123 @@ func TestMobileTouchPinchZoomGesture402x874(t *testing.T) {
 	if zoomSig.Peek().Scale > 1.05 {
 		t.Fatalf("expected pinch zoom-out to clamp back to 1.0x, got %.2f", zoomSig.Peek().Scale)
 	}
+}
+
+func saveTesterPNG(t *testing.T, tt *ui.Tester, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", filepath.Dir(path), err)
+	}
+	img := tt.Image()
+	if img == nil {
+		t.Fatalf("nil tester image for %s", path)
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create %s: %v", path, err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		t.Fatalf("encode %s: %v", path, err)
+	}
+}
+
+// TestMobileViewportScaleMatrix renders real .asterml documents across multiple phone sizes
+// (375x812 Small, 402x874 Standard Pro, 440x956 Large Pro Max) and zoom/text scales
+// (1.20x Windows-inflated baseline, 1.00x neutral, 0.90x Obsidian-precision compact)
+// when ASTERLAB_SCALE_MATRIX_DIR is set.
+func TestMobileViewportScaleMatrix(t *testing.T) {
+	outDir := strings.TrimSpace(os.Getenv("ASTERLAB_SCALE_MATRIX_DIR"))
+	if outDir == "" {
+		t.Skip("set ASTERLAB_SCALE_MATRIX_DIR to render multi-phone scale matrix")
+	}
+	mobile.SetLook(mobile.Cupertino)
+	protoDir := strings.TrimSpace(os.Getenv("ASTERLAB_PROTOCOLS_DIR"))
+
+	vaultRoot := filepath.Join(t.TempDir(), "ScaleMatrixVault")
+	relMain := writeTouchAuditProtocol(t, vaultRoot)
+	if protoDir != "" {
+		for _, fn := range []string{
+			"03_protein_cst_western_blot_2day.asterml",
+			"04_pharma_ncats_cck8_ic50_3day.asterml",
+			"15_organoid_intestinal_3d_matrigel_10day.asterml",
+		} {
+			if raw, err := os.ReadFile(filepath.Join(protoDir, fn)); err == nil {
+				_ = os.WriteFile(filepath.Join(vaultRoot, fn), raw, 0o644)
+				if fn == "03_protein_cst_western_blot_2day.asterml" {
+					relMain = fn
+				}
+			}
+		}
+	}
+
+	type deviceSpec struct {
+		name      string
+		w, h      float32
+		top, bot  float32
+	}
+	devices := []deviceSpec{
+		{name: "small_375x812", w: 375, h: 812, top: 47, bot: 34},
+		{name: "pro_402x874", w: 402, h: 874, top: 54, bot: 34},
+		{name: "max_440x956", w: 440, h: 956, top: 54, bot: 34},
+	}
+
+	// 1. Scale comparison on iPhone 16 Pro (402x874) & Pro Max (440x956): 1.20x vs 1.00x vs 0.90x
+	scales := []struct {
+		tag     string
+		sys     float32
+		user    float32
+	}{
+		{tag: "s120", sys: 1.20, user: 0},    // what Windows TextScaleFactor=120 produced
+		{tag: "s100", sys: 1.00, user: 1.00}, // neutral 1.00x
+		{tag: "s090", sys: 1.00, user: 0.90}, // Obsidian-like compact 0.90x
+	}
+
+	for _, sc := range scales {
+		for _, dev := range devices {
+			// Skip 375x812 at 1.20x & 0.90x for speed; capture all 3 devices at 1.00x + 402/440 across all 3 scales
+			if dev.name == "small_375x812" && sc.tag != "s100" && sc.tag != "s090" {
+				continue
+			}
+			_, sh := newWiredFSMTestApp(t, vaultRoot)
+			sh.ForceMobilePreview = true
+			sh.TextScale = sc.user
+			sh.OpenFileInPane(sh.ActivePaneID, relMain, "CST Western Blot", shell.ModeEdit, false)
+
+			tt := ui.NewTesterWith(func() {
+				sh.SyncThemeLook()
+				sh.RenderSplitView()
+			}, dev.w, dev.h, ui.TesterOptions{
+				Preferences: ui.Preferences{TextScale: sc.sys},
+			})
+			tt.SetInsets(dev.top, 0, dev.bot, 0)
+			settleIPhoneFrames(tt, 260)
+			saveTesterPNG(t, tt, filepath.Join(outDir, fmt.Sprintf("doc_%s_%s.png", dev.name, sc.tag)))
+
+			// Also capture mobile drawer on 402 & 440 for direct comparison with Obsidian drawer
+			if dev.name != "small_375x812" {
+				sh.MobileDrawer = "tree"
+				sh.Invalidate()
+				settleIPhoneFrames(tt, 380)
+				saveTesterPNG(t, tt, filepath.Join(outDir, fmt.Sprintf("drawer_%s_%s.png", dev.name, sc.tag)))
+				sh.MobileDrawer = ""
+				sh.Invalidate()
+				settleIPhoneFrames(tt, 260)
+			}
+
+			// Also capture Pocket Bench on 375 / 402 / 440 at 1.00x & 0.90x
+			if sc.tag == "s100" || sc.tag == "s090" {
+				sh.SetActiveTabMode(shell.ModeLab)
+				sh.Invalidate()
+				settleIPhoneFrames(tt, 240)
+				if r, ok := tt.Find("开始执行"); ok {
+					touchTapAt(tt, ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+					settleIPhoneFrames(tt, 260)
+				}
+				saveTesterPNG(t, tt, filepath.Join(outDir, fmt.Sprintf("bench_%s_%s.png", dev.name, sc.tag)))
+			}
+		}
+	}
+	theme.SetAccessibilityPrefs(0, false)
+	theme.SetSystemTextScale(1.0)
 }

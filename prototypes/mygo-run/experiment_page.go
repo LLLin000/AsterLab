@@ -2110,57 +2110,113 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									)
 									return
 								}
-								ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-									ui.Text("实验属性").Style(
-										style.FontSize(float32(tok.TextMeta)),
-										style.TextColor(tok.TextMuted),
-										style.Padding(0, 0, float32(tok.Spacing4), float32(tok.Spacing4)),
-									)
-									propCard := ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)), style.Gap(0))
-									kit.ApplyElevation(propCard, tok, kit.ElevationCard)
-									propCard.Children(func() {
-										propRow(lucide.Calendar(), "日期", func() {
-											if tab.Mode == shell.ModeEdit && !isSealed {
-												dt := asterdoc.BorderlessTextInput(tok, dBuf, float32(tok.TextBody), false, "选择日期")
-												dt.Key("doc-hdr-date-m:" + pane.ID + ":" + tab.ID)
-												dt.Style(style.FontFeatures("tnum"), style.TextAlign(style.End), style.Padding(float32(tok.Spacing4)*0.5, 0))
-												dt.OnSubmit(commitDate).OnFocus(func(focused bool) {
-													dateFocusedSig.Set(focused)
-													if !focused && strings.TrimSpace(*dBuf) != docDate {
-														commitDate()
-														a.invalidateUI()
-													}
-												})
-											} else {
-												ui.Text(dateBadge).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
-											}
+								propsOpenSig := a.pool().Bool("mob-props-open:"+tab.ID, nil)
+								statusTxt := statusLabels[sVal]
+								if statusTxt == "" {
+									statusTxt = sVal
+								}
+								propSummary := strings.TrimSpace(dateBadge)
+								if folderLabel != "" {
+									propSummary += " · " + folderLabel
+								}
+								if statusTxt != "" {
+									propSummary += " · " + statusTxt
+								}
+								ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+									// Obsidian iOS-style sleek single-line collapsible properties bar (frees ~160px above the fold)
+									propToggle := ui.ButtonBase().
+										Key("mob-props-toggle:"+tab.ID).
+										Label("实验属性 " + propSummary).
+										Style(
+											style.Width(style.Fill),
+											style.MinHeight(float32(tok.Spacing32)),
+											style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+											style.Radius(float32(tok.ControlRadius)),
+											style.Background(tok.Elevated.Alpha(0.65)),
+											style.Align(style.Center),
+											style.Justify(style.SpaceBetween),
+											style.Gap(float32(tok.Spacing8)),
+											style.Hover(style.Background(tok.GhostHover)),
+										).
+										OnClick(func() {
+											mygo.Haptics.Selection()
+											propsOpenSig.Set(!propsOpenSig.Peek())
 										})
-										propDivider()
-										propRow(lucide.Folder(), "项目", func() {
-											if tab.Mode == shell.ModeEdit && !isSealed {
-												pSig := a.pooledSelectString("doc-hdr-proj-m:"+pane.ID+":"+tab.ID, folderVal, func(next string) {
-													if next != folderRel {
-														a.moveVaultFile(tab.FilePath, next)
-													}
-												})
-												components.Select(pSig, projOpts, "项目").Style(append(quietSelectAttrs, style.AlignSelf(style.End))...)
-											} else {
-												ui.Text(folderLabel).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
-											}
+									propToggle.Children(func() {
+										ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+											ui.Icon(lucide.SlidersHorizontal()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+											ui.Text("实验属性").Style(
+												style.FontSize(float32(tok.TextMeta)),
+												style.FontWeight(style.Medium),
+												style.TextColor(tok.TextMuted),
+												style.SingleLine(true),
+												style.NoShrink(true),
+											)
+											ui.Text(propSummary).Style(
+												style.FontSize(float32(tok.TextMeta)),
+												style.TextColor(tok.Text),
+												style.FontFeatures("tnum"),
+												style.SingleLine(true),
+												style.Ellipsis("…"),
+												style.Grow(1),
+												style.MinWidth(0),
+											)
 										})
-										propDivider()
-										propRow(lucide.Tag(), "状态", func() {
-											if isSealed {
-												kit.Badge(statusLabels[sVal], components.BadgeAccent)
-											} else {
-												sSig := a.pooledSelectString("doc-hdr-status-m:"+pane.ID+":"+tab.ID, sVal, func(nextVal string) {
-													if nextVal != docStatus {
-														next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, nextVal)
-														applyLiveSource(next)
-													}
-												})
-												components.Select(sSig, statusOpts, "状态").Style(append(quietSelectAttrs, style.AlignSelf(style.End))...)
+										ui.Dynamic(func() {
+											chev := lucide.ChevronDown()
+											if propsOpenSig.Get() {
+												chev = lucide.ChevronUp()
 											}
+											ui.Icon(chev).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+										})
+									})
+									ui.Show(propsOpenSig.Get, func() {
+										propCard := ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)), style.Gap(0), theme.AccordionTransition())
+										kit.ApplyElevation(propCard, tok, kit.ElevationCard)
+										propCard.Children(func() {
+											propRow(lucide.Calendar(), "日期", func() {
+												if tab.Mode == shell.ModeEdit && !isSealed {
+													dt := asterdoc.BorderlessTextInput(tok, dBuf, float32(tok.TextBody), false, "选择日期")
+													dt.Key("doc-hdr-date-m:" + pane.ID + ":" + tab.ID)
+													dt.Style(style.FontFeatures("tnum"), style.TextAlign(style.End), style.Padding(float32(tok.Spacing4)*0.5, 0))
+													dt.OnSubmit(commitDate).OnFocus(func(focused bool) {
+														dateFocusedSig.Set(focused)
+														if !focused && strings.TrimSpace(*dBuf) != docDate {
+															commitDate()
+															a.invalidateUI()
+														}
+													})
+												} else {
+													ui.Text(dateBadge).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+												}
+											})
+											propDivider()
+											propRow(lucide.Folder(), "项目", func() {
+												if tab.Mode == shell.ModeEdit && !isSealed {
+													pSig := a.pooledSelectString("doc-hdr-proj-m:"+pane.ID+":"+tab.ID, folderVal, func(next string) {
+														if next != folderRel {
+															a.moveVaultFile(tab.FilePath, next)
+														}
+													})
+													components.Select(pSig, projOpts, "项目").Style(append(quietSelectAttrs, style.AlignSelf(style.End))...)
+												} else {
+													ui.Text(folderLabel).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
+												}
+											})
+											propDivider()
+											propRow(lucide.Tag(), "状态", func() {
+												if isSealed {
+													kit.Badge(statusLabels[sVal], components.BadgeAccent)
+												} else {
+													sSig := a.pooledSelectString("doc-hdr-status-m:"+pane.ID+":"+tab.ID, sVal, func(nextVal string) {
+														if nextVal != docStatus {
+															next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, nextVal)
+															applyLiveSource(next)
+														}
+													})
+													components.Select(sSig, statusOpts, "状态").Style(append(quietSelectAttrs, style.AlignSelf(style.End))...)
+												}
+											})
 										})
 									})
 								})

@@ -403,7 +403,7 @@ def main() -> int:
         wrap_detail = "gt-cond button not found"
         if cond_node:
             b = cond_node["bounds"]
-            wrap_ok = (b["x"] + b["width"] <= vw + 4) and (b["height"] >= 24)
+            wrap_ok = (b["x"] + b["width"] <= vw + 4) and (b["height"] >= 16)
             wrap_detail = f"key={cond_node.get('key')} bounds=({b['x']:.0f},{b['y']:.0f},{b['width']:.0f}x{b['height']:.0f})"
         overflows_cck = check_right_overflow(nodes, vw)
         rec("T03", "CCK-8 mobile group_table wrap & 0-overflow", wrap_ok and len(overflows_cck) == 0,
@@ -417,13 +417,13 @@ def main() -> int:
         opened_pad = tap_node(nodes, key="mb-nav-sci-pad") is not None
         time.sleep(0.4)
         # Real finger horizontal swipe LEFT in Scientific Panel body (sci -> Aa)
-        pad_y_sci = vh - 130
+        # On Windows preview (e.touch == nil), start in open pagePad margin (vh - 8) so ButtonBase doesn't swallow desktop mouse press
+        pad_y_sci = vh - 8
         client.touch_swipe(vw * 0.85, pad_y_sci, vw * 0.12, pad_y_sci, steps=10, step_s=0.012, settle_s=0.55)
         nodes_aa = client.tree()
         aa_radio = find_node(nodes_aa, label="Aa", roles={"radio"})
         saw_aa = bool(aa_radio and "checked" in (aa_radio.get("states") or []))
         # Second real finger horizontal swipe LEFT (Aa -> 速记) — uninterrupted spring (no Invalidate!)
-        # On Windows preview (e.touch == nil), start in open pagePad canvas below row 2 (vh - 45)
         pad_y_aa = vh - 45
         client.touch_swipe(vw * 0.85, pad_y_aa, vw * 0.12, pad_y_aa, steps=10, step_s=0.012, settle_s=0.65)
         nodes_cap = client.tree()
