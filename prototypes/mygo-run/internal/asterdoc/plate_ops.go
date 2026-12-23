@@ -1179,12 +1179,18 @@ func (v *View) renderUnifiedPlateFloatingBar(
 								components.TextBox(unitSig, components.TextBoxOptions{Placeholder: "单位"}).Style(style.Width(style.Fill))
 							})
 						})
-						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 							for _, preset := range []struct {
 								lbl string
 								op  string
 								fac string
-							}{{"÷2", "/", "2"}, {"÷5", "/", "5"}, {"÷10", "/", "10"}, {"×2", "*", "2"}} {
+							}{
+								{"÷2", "/", "2"},
+								{"÷3", "/", "3"},
+								{"÷3.162", "/", "3.162"},
+								{"÷10", "/", "10"},
+								{"×2", "*", "2"},
+							} {
 								preset := preset
 								stBtn := components.ButtonGhost
 								if *opDraft == preset.op && *factorDraft == preset.fac {
@@ -1196,6 +1202,13 @@ func (v *View) renderUnifiedPlateFloatingBar(
 									v.invalidate()
 								})
 							}
+						})
+						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Text("倍数").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+							facSig := stringSignalFromPtr(v, "pl-f:"+plate.ID, factorDraft)
+							ui.Box().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48))).Children(func() {
+								components.TextBox(facSig, components.TextBoxOptions{Placeholder: "自定义 >1"}).Style(style.Width(style.Fill))
+							})
 						})
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 							renderRecessedDirectionTabs(tok, plate.ID+":serial", dirDraft)
@@ -1212,6 +1225,30 @@ func (v *View) renderUnifiedPlateFloatingBar(
 			}
 
 			if canEdit && len(selected) > 0 {
+				pbsActive := HasOuterRingPBS(plate)
+				pbsBtn := components.Button("▢ 外圈 PBS", map[bool]components.ButtonVariant{true: components.ButtonPrimary, false: components.ButtonGhost}[pbsActive]).
+					Key("pl-pbs-btn:" + plate.ID).
+					Label("外圈 PBS").
+					Style(style.NoShrink(true), style.SingleLine(true)).
+					OnClick(func() {
+						patch, _ := ApplyOuterRingPBS(plate, !pbsActive)
+						v.emitAnyModuleEdit(plate.ID, patch)
+						v.PlateSampleError = ""
+						v.invalidate()
+					})
+				components.Tooltip(pbsBtn, "一键将外圈孔位设为防蒸发 PBS 屏障")
+
+				exclBtn := components.Button("⊘ 标污染孔", components.ButtonGhost).
+					Key("pl-excl-btn:" + plate.ID).
+					Label("标污染孔").
+					Style(style.NoShrink(true), style.SingleLine(true)).
+					OnClick(func() {
+						v.togglePlateExcludedWells(plate, selected)
+						setSelected(nil)
+						v.invalidate()
+					})
+				components.Tooltip(exclBtn, "标记/取消污染或气泡孔（保留原始读数，同步 data_table 与导出）")
+
 				moreBtn := compactIconButton(lucide.Ellipsis(), "更多孔位操作", components.ButtonGhost).Key("pl-more-btn:" + plate.ID)
 				kit.PopoverMenuButton(moreBtn, func(m *ui.Menu) {
 					m.Item("设为空白 (PBS)").OnClick(func() {
@@ -1379,15 +1416,251 @@ func invertPlateSelection(geom Geometry, selected []string) []string {
 }
 
 func edgePlateWells(geom Geometry) []string {
-	var out []string
-	for r := 0; r < geom.Rows; r++ {
-		for col := 0; col < geom.Columns; col++ {
-			if r == 0 || r == geom.Rows-1 || col == 0 || col == geom.Columns-1 {
-				out = append(out, fmt.Sprintf("%c%d", 'A'+r, col+1))
+	return plateui.OuterRingWellIDs(geom.Rows, geom.Columns)
+}
+
+// HasOuterRingPBS reports whether all perimeter wells of p are marked as PBS evaporation barriers.
+func HasOuterRingPBS(p *Plate) bool {
+	if p == nil {
+		return false
+	}
+	geom, ok := geometryForPlate(p.Format, p.Topology, p.Rows, p.Columns)
+	if !ok {
+		return false
+	}
+	ring := plateui.OuterRingWellIDs(geom.Rows, geom.Columns)
+	if len(ring) == 0 {
+		return false
+	}
+	for _, w := range ring {
+		role := strings.ToLower(strings.TrimSpace(p.Roles[w]))
+		sample := strings.ToUpper(strings.TrimSpace(p.Samples[w]))
+		if role == "pbs_barrier" || role == "pbs" || (role == "blank" && sample == "PBS") {
+			continue
+		}
+		if p.Layers != nil && strings.EqualFold(strings.TrimSpace(p.Layers["防蒸发"][w]), "PBS") {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// ApplyOuterRingPBS computes the AsterML patch toggling all perimeter wells of p
+// as PBS evaporation-barrier wells (36 wells on a 96-well plate, leaving 60 inner
+// wells untouched). Generalized for any rows×cols plate geometry.
+func ApplyOuterRingPBS(p *Plate, enable bool) (patch map[string]any, affected []string) {
+	if p == nil {
+		return nil, nil
+	}
+	geom, ok := geometryForPlate(p.Format, p.Topology, p.Rows, p.Columns)
+	if !ok {
+		return nil, nil
+	}
+	ring := plateui.OuterRingWellIDs(geom.Rows, geom.Columns)
+	outGroups := copyWellGroupsMap(p.Groups)
+	outSamples := copyStringMap(p.Samples)
+	outRoles := copyStringMap(p.Roles)
+	outLayers := copyNestedFactorMap(p.Layers)
+
+	if enable {
+		if outLayers["防蒸发"] == nil {
+			outLayers["防蒸发"] = map[string]string{}
+		}
+		for g, ws := range outGroups {
+			outGroups[g] = removeWellsFromList(ws, ring)
+		}
+		for _, w := range ring {
+			outRoles[w] = "pbs_barrier"
+			outSamples[w] = "PBS"
+			outLayers["防蒸发"][w] = "PBS"
+		}
+	} else {
+		ringSet := make(map[string]bool, len(ring))
+		for _, w := range ring {
+			ringSet[w] = true
+			role := strings.ToLower(strings.TrimSpace(outRoles[w]))
+			if role == "pbs_barrier" || role == "pbs" || (role == "blank" && strings.EqualFold(strings.TrimSpace(outSamples[w]), "PBS")) {
+				delete(outRoles, w)
+				if strings.EqualFold(strings.TrimSpace(outSamples[w]), "PBS") {
+					delete(outSamples, w)
+				}
+			}
+			if outLayers["防蒸发"] != nil {
+				delete(outLayers["防蒸发"], w)
+			}
+		}
+		if outLayers["防蒸发"] != nil && len(outLayers["防蒸发"]) == 0 {
+			delete(outLayers, "防蒸发")
+		}
+		_ = ringSet
+	}
+
+	patch = map[string]any{
+		"groups":  outGroups,
+		"samples": outSamples,
+		"roles":   outRoles,
+		"layers":  outLayers,
+	}
+	return patch, ring
+}
+
+// ApplySerialDilutionToPlate computes serial dilution concentrations using any
+// custom factor > 1 (e.g. 2, 3, 3.162 half-log, 10) across selected wells and
+// emits a patch updating plate.Layers (and mirroring into Factors for grouped wells).
+func ApplySerialDilutionToPlate(p *Plate, selected []string, startVal, factor float64, unit, dir, op, layerName string) (patch map[string]any, values map[string]string, err error) {
+	if p == nil {
+		return nil, nil, fmt.Errorf("未找到目标孔板模块")
+	}
+	if len(selected) == 0 {
+		return nil, nil, fmt.Errorf("请先选择需要生成浓度梯度的孔位")
+	}
+	if startVal <= 0 || math.IsNaN(startVal) || math.IsInf(startVal, 0) {
+		return nil, nil, fmt.Errorf("起始浓度需为正数")
+	}
+	if op == "" {
+		op = "/"
+	}
+	if op == "/" && (factor <= 1 || math.IsNaN(factor) || math.IsInf(factor, 0)) {
+		return nil, nil, fmt.Errorf("稀释倍数需大于 1")
+	}
+	if factor <= 0 || math.IsNaN(factor) || math.IsInf(factor, 0) {
+		return nil, nil, fmt.Errorf("倍比需为正数")
+	}
+	if strings.TrimSpace(layerName) == "" {
+		layerName = "浓度梯度"
+	}
+	geom, _ := geometryForPlate(p.Format, p.Topology, p.Rows, p.Columns)
+	sorted := sortWellsByDir(geom, selected, dir)
+	minR, maxR, minC, maxC := 999, -1, 999, -1
+	for _, w := range sorted {
+		if r, col, ok := wellRowColParsed(w); ok {
+			if r < minR {
+				minR = r
+			}
+			if r > maxR {
+				maxR = r
+			}
+			if col < minC {
+				minC = col
+			}
+			if col > maxC {
+				maxC = col
 			}
 		}
 	}
-	return out
+	maxStep := 0
+	steps := make([]int, len(sorted))
+	for idx, w := range sorted {
+		step := idx
+		if r, col, ok := wellRowColParsed(w); ok && maxR >= 0 && maxC >= 0 {
+			if dir == "col" {
+				if maxR > minR {
+					step = r - minR
+				} else {
+					step = col - minC
+				}
+			} else {
+				if maxC > minC {
+					step = col - minC
+				} else {
+					step = r - minR
+				}
+			}
+		}
+		steps[idx] = step
+		if step > maxStep {
+			maxStep = step
+		}
+	}
+
+	var concs []float64
+	if op == "*" {
+		concs = make([]float64, maxStep+1)
+		for i := 0; i <= maxStep; i++ {
+			concs[i] = startVal * math.Pow(factor, float64(i))
+		}
+	} else {
+		concs, err = plateui.ComputeSerialDilution(startVal, factor, maxStep+1)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	values = make(map[string]string, len(sorted))
+	uTrim := strings.TrimSpace(unit)
+	for idx, w := range sorted {
+		cur := concs[steps[idx]]
+		lbl := formatNumber(round4(cur))
+		if uTrim != "" {
+			lbl += " " + uTrim
+		}
+		values[w] = lbl
+	}
+
+	wellGroups := p.WellGroups()
+	nextLayers := copyNestedFactorMap(p.Layers)
+	if nextLayers[layerName] == nil {
+		nextLayers[layerName] = map[string]string{}
+	}
+	for w, val := range values {
+		nextLayers[layerName][w] = val
+	}
+	patch = map[string]any{"layers": nextLayers}
+	if len(wellGroups) > 0 {
+		nextFactors := copyNestedFactorMap(p.Factors)
+		if nextFactors[layerName] == nil {
+			nextFactors[layerName] = map[string]string{}
+		}
+		wroteFactor := false
+		for w, val := range values {
+			if _, ok := wellGroups[w]; ok {
+				nextFactors[layerName][w] = val
+				wroteFactor = true
+			}
+		}
+		if wroteFactor || len(p.Factors) > 0 {
+			patch["factors"] = nextFactors
+		}
+	}
+	return patch, values, nil
+}
+
+// ToggleExcludedWellsPatch computes the next sorted excluded_wells list without
+// deleting any underlying raw well metadata or readings.
+func ToggleExcludedWellsPatch(p *Plate, selected []string) (nextExcluded []string, added bool) {
+	if p == nil || len(selected) == 0 {
+		return nil, false
+	}
+	cur := map[string]bool{}
+	for _, ew := range p.ExcludedWells {
+		if uw := strings.ToUpper(strings.TrimSpace(ew)); uw != "" {
+			cur[uw] = true
+		}
+	}
+	allExcluded := true
+	for _, w := range selected {
+		if !cur[strings.ToUpper(strings.TrimSpace(w))] {
+			allExcluded = false
+			break
+		}
+	}
+	for _, w := range selected {
+		uw := strings.ToUpper(strings.TrimSpace(w))
+		if uw == "" {
+			continue
+		}
+		if allExcluded {
+			delete(cur, uw)
+		} else {
+			cur[uw] = true
+		}
+	}
+	for w := range cur {
+		nextExcluded = append(nextExcluded, w)
+	}
+	sort.Strings(nextExcluded)
+	return nextExcluded, !allExcluded
 }
 
 func (v *View) copyPlateWellAnnotations(p *Plate, selected []string) {

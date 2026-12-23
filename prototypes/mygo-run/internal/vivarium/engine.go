@@ -418,3 +418,626 @@ func parseYMD(raw string) (time.Time, error) {
 	}
 	return time.Parse("2006-01-02", s)
 }
+
+// --- Sprint 2: GB 14925 Batch Planning, Schedule Templates, Delay Shift,
+// Individual Weighing / Gavage Calculation, Attrition & Cryo Box Allocation ---
+
+// BatchCagePlan summarizes a GB 14925-2023 compliant multi-cage auto-split plan.
+type BatchCagePlan struct {
+	DensityLimit int         `json:"densityLimit"`
+	TotalCount   int         `json:"totalCount"`
+	CageCount    int         `json:"cageCount"`
+	Overcrowded  int         `json:"overcrowded"`
+	Cages        []CageInput `json:"cages"`
+}
+
+// PlanGB14925BatchCages splits totalCount animals into sequential non-conflicting
+// cages that never exceed the GB 14925-2023 density cap for template.Species.
+// All template compliance/provenance fields (IACUC, DOB, strain, room, milestones)
+// are inherited by every generated cage.
+func PlanGB14925BatchCages(template CageInput, totalCount int, occupied []string) (BatchCagePlan, error) {
+	return PlanGB14925BatchCagesWithCodes(template, totalCount, occupied, nil)
+}
+
+// PlanGB14925BatchCagesWithCodes works like PlanGB14925BatchCages while also skipping
+// any cage code listed in occupiedCodes (case-insensitive).
+func PlanGB14925BatchCagesWithCodes(template CageInput, totalCount int, occupiedRacks, occupiedCodes []string) (BatchCagePlan, error) {
+	if totalCount <= 0 {
+		return BatchCagePlan{}, fmt.Errorf("总只数须大于 0")
+	}
+	limit := DensityLimitForSpecies(template.Species)
+	if limit <= 0 {
+		limit = 5
+	}
+	cageCount := (totalCount + limit - 1) / limit
+
+	// Track occupied rack positions and cage codes.
+	usedRacks := make([]string, 0, len(occupiedRacks)+cageCount)
+	usedRackSet := make(map[string]bool, len(occupiedRacks)+cageCount)
+	for _, r := range occupiedRacks {
+		norm := strings.ToUpper(strings.TrimSpace(r))
+		if norm != "" && !usedRackSet[norm] {
+			usedRackSet[norm] = true
+			usedRacks = append(usedRacks, strings.TrimSpace(r))
+		}
+	}
+	usedCodeSet := make(map[string]bool, len(occupiedCodes)+cageCount)
+	for _, c := range occupiedCodes {
+		if norm := strings.ToUpper(strings.TrimSpace(c)); norm != "" {
+			usedCodeSet[norm] = true
+		}
+	}
+
+	// Determine sex allocation preference from template.
+	maleRem := totalCount
+	femaleRem := 0
+	tplTotal := template.TotalAnimals()
+	if tplTotal > 0 {
+		if template.MaleCount <= 0 && template.FemaleCount > 0 {
+			maleRem = 0
+			femaleRem = totalCount
+		} else if template.MaleCount > 0 && template.FemaleCount > 0 {
+			maleRem = (totalCount*template.MaleCount + tplTotal/2) / tplTotal
+			if maleRem > totalCount {
+				maleRem = totalCount
+			}
+			femaleRem = totalCount - maleRem
+		}
+	}
+
+	codePrefix, codeStart, codeWidth := splitTrailingInt(strings.TrimSpace(template.CageCode))
+	if strings.TrimSpace(template.CageCode) == "" {
+		codePrefix, codeStart, codeWidth = "C-", 101, 3
+	}
+	nextCode := func() string {
+		if codeWidth > 0 {
+			for {
+				var cand string
+				if codeWidth > 1 {
+					cand = fmt.Sprintf("%s%0*d", codePrefix, codeWidth, codeStart)
+				} else {
+					cand = fmt.Sprintf("%s%d", codePrefix, codeStart)
+				}
+				codeStart++
+				if !usedCodeSet[strings.ToUpper(cand)] {
+					usedCodeSet[strings.ToUpper(cand)] = true
+					return cand
+				}
+			}
+		}
+		base := strings.TrimSpace(template.CageCode)
+		for n := 1; ; n++ {
+			cand := fmt.Sprintf("%s-%d", base, n)
+			if !usedCodeSet[strings.ToUpper(cand)] {
+				usedCodeSet[strings.ToUpper(cand)] = true
+				return cand
+			}
+		}
+	}
+
+	baseRack := strings.TrimSpace(template.RackPos)
+	nextRack := func(idx int) string {
+		if idx == 0 && baseRack != "" && !usedRackSet[strings.ToUpper(baseRack)] {
+			usedRackSet[strings.ToUpper(baseRack)] = true
+			usedRacks = append(usedRacks, baseRack)
+			return baseRack
+		}
+		cand := NextRackPosition(baseRack, usedRacks)
+		usedRackSet[strings.ToUpper(cand)] = true
+		usedRacks = append(usedRacks, cand)
+		baseRack = cand
+		return cand
+	}
+
+	cages := make([]CageInput, 0, cageCount)
+	rem := totalCount
+	nowNano := time.Now().UnixNano()
+	for i := 0; i < cageCount; i++ {
+		take := limit
+		if rem < take {
+			take = rem
+		}
+		rem -= take
+
+		m := take
+		if maleRem < m {
+			m = maleRem
+		}
+		maleRem -= m
+		f := take - m
+		if f > femaleRem {
+			f = femaleRem
+		}
+		femaleRem -= f
+		if m+f < take {
+			m += take - (m + f)
+		}
+
+		cg := template
+		cg.ID = fmt.Sprintf("viv-%d-%03d", nowNano, i+1)
+		cg.CageCode = nextCode()
+		cg.RackPos = nextRack(i)
+		cg.MaleCount = m
+		cg.FemaleCount = f
+		if cg.Status == "" {
+			cg.Status = "active"
+		}
+		if len(template.WeightHistory) > 0 {
+			cg.WeightHistory = append([]WeightPoint(nil), template.WeightHistory...)
+		}
+		if len(template.Milestones) > 0 {
+			cg.Milestones = make([]Milestone, len(template.Milestones))
+			for j, ms := range template.Milestones {
+				msCopy := ms
+				msCopy.ID = fmt.Sprintf("%s-b%d", ms.ID, i+1)
+				cg.Milestones[j] = msCopy
+			}
+		}
+		cages = append(cages, cg)
+	}
+
+	over := 0
+	for _, cg := range cages {
+		if cg.TotalAnimals() > limit {
+			over++
+		}
+	}
+	return BatchCagePlan{
+		DensityLimit: limit,
+		TotalCount:   totalCount,
+		CageCount:    len(cages),
+		Overcrowded:  over,
+		Cages:        cages,
+	}, nil
+}
+
+func splitTrailingInt(s string) (prefix string, num int, width int) {
+	end := len(s)
+	start := end
+	for start > 0 && s[start-1] >= '0' && s[start-1] <= '9' {
+		start--
+	}
+	if start == end {
+		return s, 0, 0
+	}
+	n, err := strconv.Atoi(s[start:end])
+	if err != nil {
+		return s, 0, 0
+	}
+	return s[:start], n, end - start
+}
+
+// ScheduleMilestoneOffset defines one milestone relative to a template's D0 start date.
+type ScheduleMilestoneOffset struct {
+	DayOffset int           `json:"dayOffset"`
+	Kind      MilestoneKind `json:"kind"`
+	Title     string        `json:"title"`
+	Note      string        `json:"note,omitempty"`
+}
+
+// ScheduleTemplate is a reusable in-vivo experiment milestone preset.
+type ScheduleTemplate struct {
+	ID      string                    `json:"id"`
+	Name    string                    `json:"name"`
+	Summary string                    `json:"summary"`
+	Offsets []ScheduleMilestoneOffset `json:"offsets"`
+}
+
+// BuiltinScheduleTemplates returns the built-in editable in-vivo schedule presets.
+func BuiltinScheduleTemplates() []ScheduleTemplate {
+	return []ScheduleTemplate{
+		{
+			ID:      "7d-dosing",
+			Name:    "7天给药造模",
+			Summary: "D0造模 / D1-6给药 / D2·4·6称重 / D7取材",
+			Offsets: []ScheduleMilestoneOffset{
+				{DayOffset: 0, Kind: MilestoneDosing, Title: "D0 造模"},
+				{DayOffset: 1, Kind: MilestoneDosing, Title: "D1 给药"},
+				{DayOffset: 2, Kind: MilestoneDosing, Title: "D2 给药"},
+				{DayOffset: 2, Kind: MilestoneWeigh, Title: "D2 称重"},
+				{DayOffset: 3, Kind: MilestoneDosing, Title: "D3 给药"},
+				{DayOffset: 4, Kind: MilestoneDosing, Title: "D4 给药"},
+				{DayOffset: 4, Kind: MilestoneWeigh, Title: "D4 称重"},
+				{DayOffset: 5, Kind: MilestoneDosing, Title: "D5 给药"},
+				{DayOffset: 6, Kind: MilestoneDosing, Title: "D6 给药"},
+				{DayOffset: 6, Kind: MilestoneWeigh, Title: "D6 称重"},
+				{DayOffset: 7, Kind: MilestoneHarvest, Title: "D7 终末取材"},
+			},
+		},
+		{
+			ID:      "14d-tumor",
+			Name:    "14天肿瘤监测",
+			Summary: "D0接种 / D3·7·10·14称重测瘤 / D14取材",
+			Offsets: []ScheduleMilestoneOffset{
+				{DayOffset: 0, Kind: MilestoneDosing, Title: "D0 肿瘤接种"},
+				{DayOffset: 3, Kind: MilestoneWeigh, Title: "D3 称重测瘤"},
+				{DayOffset: 7, Kind: MilestoneWeigh, Title: "D7 称重测瘤"},
+				{DayOffset: 10, Kind: MilestoneWeigh, Title: "D10 称重测瘤"},
+				{DayOffset: 14, Kind: MilestoneWeigh, Title: "D14 称重测瘤"},
+				{DayOffset: 14, Kind: MilestoneHarvest, Title: "D14 终末取材"},
+			},
+		},
+		{
+			ID:      "custom",
+			Name:    "自定义偏移",
+			Summary: "自定义 D0 起始日与节点偏移天数",
+			Offsets: []ScheduleMilestoneOffset{
+				{DayOffset: 0, Kind: MilestoneDosing, Title: "D0 造模/给药"},
+				{DayOffset: 3, Kind: MilestoneWeigh, Title: "D3 称重"},
+				{DayOffset: 7, Kind: MilestoneHarvest, Title: "D7 终末取材"},
+			},
+		},
+	}
+}
+
+// ApplyScheduleTemplate stamps tpl's milestone offsets relative to startDateYMD onto
+// a copy of every cage in cages, returning the updated slice without mutating the input.
+func ApplyScheduleTemplate(cages []CageInput, tpl ScheduleTemplate, startDateYMD string) ([]CageInput, error) {
+	start, err := parseYMD(startDateYMD)
+	if err != nil {
+		return nil, fmt.Errorf("无效起始日期 %q（需要 YYYY-MM-DD）", startDateYMD)
+	}
+	if len(tpl.Offsets) == 0 {
+		return nil, fmt.Errorf("日程模板至少需要 1 个节点")
+	}
+	tplID := strings.TrimSpace(tpl.ID)
+	if tplID == "" {
+		tplID = "tpl"
+	}
+	out := make([]CageInput, len(cages))
+	stamp := time.Now().UnixNano()
+	for i, cg := range cages {
+		cp := cg
+		if len(cg.Milestones) > 0 {
+			cp.Milestones = append([]Milestone(nil), cg.Milestones...)
+		}
+		for j, off := range tpl.Offsets {
+			dt := start.AddDate(0, 0, off.DayOffset).Format("2006-01-02")
+			title := strings.TrimSpace(off.Title)
+			if title == "" {
+				title = fmt.Sprintf("D%d %s", off.DayOffset, MilestoneKindLabel(off.Kind))
+			}
+			cp.Milestones = append(cp.Milestones, Milestone{
+				ID:      fmt.Sprintf("ms-%s-%d-%d-%d", tplID, stamp, i, j),
+				Kind:    off.Kind,
+				DateYMD: dt,
+				Title:   title,
+				Note:    strings.TrimSpace(off.Note),
+			})
+		}
+		out[i] = cp
+	}
+	return out, nil
+}
+
+// ShiftCageMilestones shifts every incomplete milestone with a valid YYYY-MM-DD date
+// across all supplied cages by deltaDays (positive delays, negative advances).
+func ShiftCageMilestones(cages []CageInput, deltaDays int) ([]CageInput, error) {
+	if deltaDays == 0 {
+		out := make([]CageInput, len(cages))
+		for i, cg := range cages {
+			cp := cg
+			if len(cg.Milestones) > 0 {
+				cp.Milestones = append([]Milestone(nil), cg.Milestones...)
+			}
+			out[i] = cp
+		}
+		return out, nil
+	}
+	out := make([]CageInput, len(cages))
+	for i, cg := range cages {
+		cp := cg
+		if len(cg.Milestones) > 0 {
+			cp.Milestones = make([]Milestone, len(cg.Milestones))
+			for j, ms := range cg.Milestones {
+				msCopy := ms
+				if !msCopy.Done {
+					d, err := parseYMD(msCopy.DateYMD)
+					if err != nil {
+						return nil, fmt.Errorf("笼位 %s 节点 %q 日期无效: %q", cg.CageCode, msCopy.Title, msCopy.DateYMD)
+					}
+					msCopy.DateYMD = d.AddDate(0, 0, deltaDays).Format("2006-01-02")
+				}
+				cp.Milestones[j] = msCopy
+			}
+		}
+		out[i] = cp
+	}
+	return out, nil
+}
+
+// AttritionCause classifies structured animal removal / attrition reasons for ARRIVE 2.0 reporting.
+type AttritionCause string
+
+const (
+	AttritionNatural    AttritionCause = "natural_death"
+	AttritionEuthanasia AttritionCause = "euthanasia"
+	AttritionOutlier    AttritionCause = "outlier"
+)
+
+// AttritionCauseLabel returns the concise Chinese label for an attrition cause.
+func AttritionCauseLabel(c AttritionCause) string {
+	switch c {
+	case AttritionNatural:
+		return "自然死亡"
+	case AttritionEuthanasia:
+		return "安乐死"
+	case AttritionOutlier:
+		return "离群剔除"
+	default:
+		return "移除记录"
+	}
+}
+
+// AttritionRecord preserves structured removal metadata for ARRIVE 2.0 sample flow accounting.
+type AttritionRecord struct {
+	ID        string         `json:"id"`
+	AnimalID  string         `json:"animalId,omitempty"`
+	Cause     AttritionCause `json:"cause"`
+	DateYMD   string         `json:"dateYMD"`
+	Sex       string         `json:"sex,omitempty"` // "M" | "F"
+	Note      string         `json:"note,omitempty"`
+	CreatedAt string         `json:"createdAt,omitempty"`
+}
+
+// IndividualWeight tracks one animal's D0 baseline and latest body weight inside a cage.
+type IndividualWeight struct {
+	AnimalIndex int     `json:"animalIndex"` // 1-based (#1, #2, ...)
+	AnimalID    string  `json:"animalId,omitempty"`
+	BaselineG   float64 `json:"baselineG,omitempty"`
+	CurrentG    float64 `json:"currentG,omitempty"`
+	UpdatedAt   string  `json:"updatedAt,omitempty"`
+}
+
+// CalcGavageVolumeML computes gavage volume in mL from body weight (g) and an explicit
+// user-selected dosing factor in mL per 10g body weight (e.g. 0.1 or 0.2 mL/10g).
+func CalcGavageVolumeML(weightG, mlPer10g float64) float64 {
+	if weightG <= 0 || mlPer10g <= 0 {
+		return 0
+	}
+	return (weightG / 10.0) * mlPer10g
+}
+
+// CalcGavageFactorFromMLPerKg converts an explicit mL/kg factor to mL/10g.
+func CalcGavageFactorFromMLPerKg(mlPerKg float64) float64 {
+	if mlPerKg <= 0 {
+		return 0
+	}
+	return mlPerKg / 100.0
+}
+
+// IndividualWeightLossPct computes percentage drop from baselineG to currentG and flags
+// whether it reaches the >= 20% humane-endpoint threshold.
+func IndividualWeightLossPct(baselineG, currentG float64) (dropPct float64, humaneAlert bool) {
+	if baselineG <= 0 || currentG <= 0 || currentG >= baselineG {
+		return 0, false
+	}
+	dropPct = (baselineG - currentG) / baselineG * 100.0
+	return dropPct, dropPct >= 20.0
+}
+
+// WeightDeltaPct returns signed percent change from baselineG to currentG (+gain / -loss).
+func WeightDeltaPct(baselineG, currentG float64) float64 {
+	if baselineG <= 0 || currentG <= 0 {
+		return 0
+	}
+	return (currentG - baselineG) / baselineG * 100.0
+}
+
+// CryoBoxSpec is a UI-free snapshot of a freezer box's dimensions and label.
+type CryoBoxSpec struct {
+	ID   string
+	Name string
+	Rows int
+	Cols int
+}
+
+// ExistingSlotItem marks an already occupied coordinate inside a freezer box.
+type ExistingSlotItem struct {
+	BoxID string
+	Slot  string
+}
+
+// HarvestCryoRef records a bidirectional link between an animal/tissue and its cryo box slot.
+type HarvestCryoRef struct {
+	SourceCageID   string `json:"sourceCageId"`
+	SourceCageCode string `json:"sourceCageCode"`
+	SourceAnimalID string `json:"sourceAnimalId"`
+	AnimalIndex    int    `json:"animalIndex"`
+	TissueType     string `json:"tissueType"`
+	BoxID          string `json:"boxId"`
+	BoxName        string `json:"boxName"`
+	BoxSlot        string `json:"boxSlot"`
+	ItemID         string `json:"itemId,omitempty"`
+	ItemName       string `json:"itemName,omitempty"`
+	HarvestedOn    string `json:"harvestedOn,omitempty"`
+}
+
+func formatCryoSlot(row, col int) string {
+	return fmt.Sprintf("%c%d", 'A'+row, col+1)
+}
+
+func normalizeCryoSlot(raw string) string {
+	s := strings.ToUpper(strings.TrimSpace(raw))
+	if len(s) < 2 || s[0] < 'A' || s[0] > 'Z' {
+		return s
+	}
+	n, err := strconv.Atoi(s[1:])
+	if err != nil || n <= 0 {
+		return s
+	}
+	return fmt.Sprintf("%c%d", s[0], n)
+}
+
+// AllocateHarvestCryoSlots assigns empty coordinates (preferring a contiguous row-major run)
+// in box for len(animalIndices) * len(tissues) harvested tubes without overwriting occupied slots.
+func AllocateHarvestCryoSlots(
+	cage CageInput,
+	animalIndices []int,
+	tissues []string,
+	box CryoBoxSpec,
+	existingItems []ExistingSlotItem,
+) ([]HarvestCryoRef, error) {
+	if box.Rows <= 0 || box.Cols <= 0 {
+		return nil, fmt.Errorf("目标冻存盒尺寸无效")
+	}
+	cleanTissues := make([]string, 0, len(tissues))
+	seenTissue := make(map[string]bool, len(tissues))
+	for _, t := range tissues {
+		tt := strings.TrimSpace(t)
+		if tt != "" && !seenTissue[tt] {
+			seenTissue[tt] = true
+			cleanTissues = append(cleanTissues, tt)
+		}
+	}
+	if len(animalIndices) == 0 || len(cleanTissues) == 0 {
+		return nil, fmt.Errorf("请至少选择 1 只动物和 1 种取材组织")
+	}
+
+	needed := len(animalIndices) * len(cleanTissues)
+	occupied := make(map[string]bool, len(existingItems))
+	for _, ex := range existingItems {
+		if ex.BoxID == "" || ex.BoxID == box.ID {
+			if norm := normalizeCryoSlot(ex.Slot); norm != "" {
+				occupied[norm] = true
+			}
+		}
+	}
+
+	totalSlots := box.Rows * box.Cols
+	allSlots := make([]string, 0, totalSlots)
+	for r := 0; r < box.Rows; r++ {
+		for c := 0; c < box.Cols; c++ {
+			allSlots = append(allSlots, formatCryoSlot(r, c))
+		}
+	}
+
+	// Prefer the first contiguous run of `needed` empty slots in row-major order.
+	chosen := make([]string, 0, needed)
+	run := make([]string, 0, needed)
+	for _, sl := range allSlots {
+		if !occupied[sl] {
+			run = append(run, sl)
+			if len(run) == needed {
+				chosen = append(chosen, run...)
+				break
+			}
+		} else {
+			run = run[:0]
+		}
+	}
+	// Fallback: first `needed` free slots in row-major order if fragmented.
+	if len(chosen) < needed {
+		chosen = chosen[:0]
+		for _, sl := range allSlots {
+			if !occupied[sl] {
+				chosen = append(chosen, sl)
+				if len(chosen) == needed {
+					break
+				}
+			}
+		}
+	}
+	if len(chosen) < needed {
+		return nil, fmt.Errorf("目标盒空位不足（需 %d 孔，仅剩 %d 孔）", needed, len(chosen))
+	}
+
+	today := time.Now().Format("2006-01-02")
+	refs := make([]HarvestCryoRef, 0, needed)
+	idx := 0
+	for _, aIdx := range animalIndices {
+		animalID := fmt.Sprintf("#%d", aIdx)
+		for _, tissue := range cleanTissues {
+			slot := chosen[idx]
+			idx++
+			itemName := fmt.Sprintf("%s %s · %s", cage.CageCode, animalID, tissue)
+			refs = append(refs, HarvestCryoRef{
+				SourceCageID:   cage.ID,
+				SourceCageCode: cage.CageCode,
+				SourceAnimalID: animalID,
+				AnimalIndex:    aIdx,
+				TissueType:     tissue,
+				BoxID:          box.ID,
+				BoxName:        box.Name,
+				BoxSlot:        slot,
+				ItemName:       itemName,
+				HarvestedOn:    today,
+			})
+		}
+	}
+	return refs, nil
+}
+
+// FormatSlotRange renders contiguous slot lists like ["A1",...,"A9"] as "A1–A9".
+func FormatSlotRange(slots []string) string {
+	if len(slots) == 0 {
+		return ""
+	}
+	if len(slots) == 1 {
+		return slots[0]
+	}
+	if len(slots) == 2 {
+		return slots[0] + ", " + slots[1]
+	}
+	return slots[0] + "–" + slots[len(slots)-1]
+}
+
+// FormatTraceLine encodes a HarvestCryoRef as a machine-readable single-line tag
+// suitable for persisting inside reagent notes without altering core Pantry schemas.
+func FormatTraceLine(ref HarvestCryoRef) string {
+	return fmt.Sprintf("@trace cage=%s|code=%s|animal=%s|tissue=%s|box=%s|boxName=%s|slot=%s|date=%s",
+		strings.TrimSpace(ref.SourceCageID),
+		strings.TrimSpace(ref.SourceCageCode),
+		strings.TrimSpace(ref.SourceAnimalID),
+		strings.TrimSpace(ref.TissueType),
+		strings.TrimSpace(ref.BoxID),
+		strings.TrimSpace(ref.BoxName),
+		strings.TrimSpace(ref.BoxSlot),
+		strings.TrimSpace(ref.HarvestedOn),
+	)
+}
+
+// ParseTraceLine parses a single @trace line emitted by FormatTraceLine.
+func ParseTraceLine(text string) (HarvestCryoRef, bool) {
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "@trace ") {
+			continue
+		}
+		kv := strings.TrimPrefix(line, "@trace ")
+		var ref HarvestCryoRef
+		for _, part := range strings.Split(kv, "|") {
+			k, v, ok := strings.Cut(part, "=")
+			if !ok {
+				continue
+			}
+			switch strings.TrimSpace(k) {
+			case "cage":
+				ref.SourceCageID = v
+			case "code":
+				ref.SourceCageCode = v
+			case "animal":
+				ref.SourceAnimalID = v
+				if strings.HasPrefix(v, "#") {
+					if n, err := strconv.Atoi(strings.TrimPrefix(v, "#")); err == nil {
+						ref.AnimalIndex = n
+					}
+				}
+			case "tissue":
+				ref.TissueType = v
+			case "box":
+				ref.BoxID = v
+			case "boxName":
+				ref.BoxName = v
+			case "slot":
+				ref.BoxSlot = v
+			case "date":
+				ref.HarvestedOn = v
+			}
+		}
+		if ref.SourceCageID != "" && ref.BoxSlot != "" {
+			return ref, true
+		}
+	}
+	return HarvestCryoRef{}, false
+}

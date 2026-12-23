@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"asterlab-mygo-prototype/internal/labio"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
@@ -2165,6 +2166,65 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 				v.invalidate()
 			})
 		}
+		// Sprint 2 Panel C: Compact geometric 8×12 raw import & raw-only export buttons
+		if !v.ReadOnly && (hasGeom || v.OnImportPlateMatrixFile != nil) {
+			impBtn := ui.ButtonBase().Key("dt-import-8x12:"+moduleID).Label("粘贴/导入 8×12").
+				Style(
+					style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Background(tok.Text),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.NoShrink(true),
+				).OnClick(func() {
+				clip := ui.Current().Clipboard().Text()
+				if pl != nil && strings.TrimSpace(clip) != "" {
+					if _, err := v.ImportPlateReader8x12Raw(moduleID, pl, cols, authoredRows, *valColDraft, []byte(clip)); err == nil {
+						v.invalidate()
+						return
+					}
+				}
+				if v.OnImportPlateMatrixFile != nil {
+					v.OnImportPlateMatrixFile(moduleID)
+				}
+			})
+			impBtn.Children(func() {
+				ui.Text("↓ 粘贴/导入 8×12").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Canvas), style.SingleLine(true))
+			})
+		}
+		exportBtn := ui.ButtonBase().Key("dt-export-raw:"+moduleID).Label("导出原始数据").
+			Style(
+				style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Background(tok.Surface),
+				style.BorderWidth(1),
+				style.BorderColor(tok.Border),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+				style.NoShrink(true),
+			)
+		exportBtn.Children(func() {
+			ui.Text("↗ 导出 .pzfx / .xlsx / .csv").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true))
+		})
+		kit.PopoverMenuButton(exportBtn, func(m *ui.Menu) {
+			m.Item("GraphPad Prism (.pzfx 原始数据)").OnClick(func() {
+				if raw, _, err := v.ExportDataTableRaw(moduleID, pl, cols, authoredRows, *valColDraft, "pzfx"); err == nil {
+					ui.Current().Clipboard().SetText(string(raw))
+				}
+			})
+			m.Item("Excel (.xlsx 原始数据 + 8×12 矩阵)").OnClick(func() {
+				_, _, _ = v.ExportDataTableRaw(moduleID, pl, cols, authoredRows, *valColDraft, "xlsx")
+			})
+			m.Item("Tidy CSV (.csv 含 excluded 标记)").OnClick(func() {
+				if v.OnExportTidyCSV != nil {
+					v.OnExportTidyCSV(moduleID)
+					return
+				}
+				if raw, _, err := v.ExportDataTableRaw(moduleID, pl, cols, authoredRows, *valColDraft, "csv"); err == nil {
+					ui.Current().Clipboard().SetText(string(raw))
+				}
+			})
+		})
 		if !v.ReadOnly || v.OnExportTidyCSV != nil {
 			kit.PopoverMenuButton(compactIconButton(lucide.Ellipsis(), "表格选项与数据源绑定"), func(m *ui.Menu) {
 				if !v.ReadOnly {
@@ -2405,6 +2465,14 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 			})
 
 			focusedCellSig := freshFocusSignal(v)
+			rowExcludedSet := map[string]bool{}
+			if pl != nil {
+				for _, ew := range pl.ExcludedWells {
+					if uw := strings.ToUpper(strings.TrimSpace(ew)); uw != "" {
+						rowExcludedSet[uw] = true
+					}
+				}
+			}
 
 			// Rows (alternating TableStripe + crisp HairlineDivider rows, subtle hover tint)
 			rowCnt := len(authoredRows)
@@ -2425,7 +2493,15 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 				if rIdx < len(authoredRows) {
 					pre = authoredRows[rIdx]
 				}
+				rowWellID := ""
+				if pre != nil {
+					rowWellID = strings.ToUpper(strings.TrimSpace(firstNonEmpty(textValue(pre, "well"), textValue(pre, "well_id"))))
+				}
+				rowWellExcluded := rowWellID != "" && rowExcludedSet[rowWellID]
 				rowQual := v.dataTableRowQualifier(moduleID, rIdx, pre, cols)
+				if rowWellExcluded && dtCategoryRank("abnormal") > dtCategoryRank(rowQual.Category) {
+					rowQual = dtQualifier{Key: "excluded", Label: "已剔除孔", Category: "abnormal"}
+				}
 				if len(authoredRows) > 0 && !dtRowMatchesFilter(rowQual.Category, *stateFilterDraft) {
 					continue
 				}
@@ -2484,6 +2560,10 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 							}
 							cellKey := v.cellDraftKey(moduleID, rIdx, ckey)
 							buf := v.ensureWidgetDraft(cellKey, initStr)
+							if rowWellExcluded && vkind == "number" && strings.TrimSpace(*buf) != "" {
+								renderStrikethroughExcludedReading(tok, *buf)
+								goto rangeCheck
+							}
 							if !v.ReadOnly {
 								isFocused := v.FocusedTableCell == cellKey
 								if vkind == "number" && !isFocused && strings.TrimSpace(*buf) != "" {
@@ -3937,6 +4017,7 @@ func (v *View) renderDataTableMatrix(
 	excludedWells := map[string]bool{}
 	seenGrp := map[string]bool{}
 	var legendGroups []string
+	var excludedNotes []string
 	for r := 0; r < geom.Rows; r++ {
 		for col := 0; col < geom.Columns; col++ {
 			wID := fmt.Sprintf("%s%d", rowLabel(r), col+1)
@@ -3949,6 +4030,11 @@ func (v *View) renderDataTableMatrix(
 					excludedWells[wID] = true
 				}
 			}
+		}
+	}
+	for _, ew := range pl.ExcludedWells {
+		if uw := strings.ToUpper(strings.TrimSpace(ew)); uw != "" {
+			excludedWells[uw] = true
 		}
 	}
 	sort.Strings(legendGroups)
@@ -4071,7 +4157,13 @@ func (v *View) renderDataTableMatrix(
 								ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 							})
 							if isExcluded {
-								ui.Text("已剔除孔").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Danger), style.SingleLine(true))
+								rawVal := strings.TrimSpace(*buf)
+								if rawVal != "" {
+									excludedNotes = append(excludedNotes, fmt.Sprintf("%s (%s)", wID, rawVal))
+								} else {
+									excludedNotes = append(excludedNotes, wID)
+								}
+								renderStrikethroughExcludedReading(tok, rawVal)
 							} else if interactiveRun {
 								focusedCellSig := freshFocusSignal(v)
 								bufSig := stringSignalFromPtr(v, "dt_mat_cell_sig:"+cellKey, buf)
@@ -4114,6 +4206,16 @@ func (v *View) renderDataTableMatrix(
 					meta += " · " + rangeWarningText(hasMin, minV, hasMax, maxV, colUnit)
 				}
 				ui.Text(meta).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+			}
+			// Panel C honest raw-data-only footer & excluded well sync note
+			if len(excludedNotes) > 0 {
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing4), 0, 0, 0)).Children(func() {
+					ui.Textf("联动状态：%s 已同步孔板污染标记 — 原始数值完整保留不删除，导出 Prism .pzfx 时自动标记排除位。", strings.Join(excludedNotes, "、")).
+						Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					ui.Spacer()
+					ui.Text("仅原始数据，外部工具做拟合/统计").
+						Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+				})
 			}
 		})
 	}
@@ -4251,13 +4353,10 @@ func (v *View) ApplyMatrixClipboardToDataTable(moduleID string, pl *Plate, cols,
 				continue
 			}
 			wID := fmt.Sprintf("%s%d", rowLabel(r), col+1)
-			// Consume unified SciUnit: skip excluded wells cleanly and auto-label sample/group!
+			// Consume unified SciUnit: ALWAYS preserve raw reading even for excluded wells (never delete!).
 			unit, hasUnit := SciUnit{}, false
 			if docGraph != nil {
 				unit, hasUnit = docGraph.UnitForWell(pl.ID, wID)
-				if hasUnit && unit.Excluded {
-					continue
-				}
 			}
 			rIdx := wellToRow[wID]
 			ck := v.cellDraftKey(moduleID, rIdx, valColKey)
@@ -4314,6 +4413,279 @@ func (v *View) ApplyMatrixClipboardToDataTable(moduleID string, pl *Plate, cols,
 		}
 	}
 	return filled
+}
+
+// renderStrikethroughExcludedReading displays a preserved raw reading for a
+// plate-excluded (contaminated/bubble) well with a crisp danger strikethrough
+// badge ("0.312 ⊘"). The raw reading is NEVER deleted or hidden.
+func renderStrikethroughExcludedReading(tok theme.Tokens, rawVal string) {
+	label := "⊘"
+	if strings.TrimSpace(rawVal) != "" {
+		label = strings.TrimSpace(rawVal) + " ⊘"
+	}
+	badge := ui.Row().Style(
+		style.Padding(0, float32(tok.Spacing4)),
+		style.Radius(float32(tok.ControlRadius)),
+		style.Background(tok.Danger.Alpha(0.08)),
+		style.Align(style.Center),
+		style.Gap(float32(tok.Spacing4)),
+		style.NoShrink(true),
+	)
+	if strings.TrimSpace(rawVal) != "" {
+		badge.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			y := r.Y + r.H*0.5
+			p.Line(r.X+2, y, r.X+r.W-14, y, 1.2, tok.Danger)
+		})
+	}
+	badge.Children(func() {
+		ui.Text(label).Style(
+			style.FontSize(float32(tok.TextData)),
+			style.FontWeight(style.Medium),
+			style.TextColor(tok.Danger),
+			style.FontFeatures("tnum"),
+			style.SingleLine(true),
+		)
+	})
+}
+
+// ImportPlateReader8x12Raw parses an 8×12 plate-reader TSV/CSV/XLSX export via
+// labio.ParsePlateReaderMatrix8x12 and populates data_table raw readings aligned
+// to well IDs A1..H12 without deleting existing group associations or excluded
+// well raw values.
+func (v *View) ImportPlateReader8x12Raw(moduleID string, pl *Plate, cols, authoredRows []map[string]any, valColKey string, data []byte, opts ...labio.TabularOptions) (int, error) {
+	if pl == nil {
+		return 0, fmt.Errorf("未找到关联孔板模块")
+	}
+	if strings.TrimSpace(valColKey) == "" {
+		for _, cm := range cols {
+			if textValue(cm, "value_kind") == "number" {
+				valColKey = textValue(cm, "key")
+				break
+			}
+		}
+	}
+	if strings.TrimSpace(valColKey) == "" {
+		return 0, fmt.Errorf("数据表未定义数值读数列")
+	}
+	res, err := labio.ParsePlateReaderMatrix8x12(data, opts...)
+	if err != nil {
+		return 0, err
+	}
+	geom := Geometry{Rows: res.Rows, Columns: res.Cols}
+	wellToRow, wellColKey, sampleColKey := dataTableWellRowMap(cols, authoredRows, geom)
+	wellGroups := pl.WellGroups()
+	lblMap := PlateGroupLabelMap(v.Doc)
+	nextRows := cloneRowsSlice(authoredRows)
+
+	filled := 0
+	maxRow := len(nextRows) - 1
+	for _, rd := range res.Ordered {
+		rawStr := strings.TrimSpace(rd.Raw)
+		if rawStr == "" && rd.Value == nil {
+			continue
+		}
+		if rawStr == "" && rd.Value != nil {
+			rawStr = strconv.FormatFloat(*rd.Value, 'g', -1, 64)
+		}
+		wID := strings.ToUpper(strings.TrimSpace(rd.Coord))
+		rIdx := wellToRow[wID]
+		for len(nextRows) <= rIdx {
+			nextRows = append(nextRows, map[string]any{})
+		}
+		if rIdx > maxRow {
+			maxRow = rIdx
+		}
+		row := nextRows[rIdx]
+		if wellColKey != "" && strings.TrimSpace(textValue(row, wellColKey)) == "" {
+			row[wellColKey] = wID
+		}
+		if sampleColKey != "" && strings.TrimSpace(textValue(row, sampleColKey)) == "" {
+			if s := strings.TrimSpace(pl.Samples[wID]); s != "" {
+				row[sampleColKey] = resolveDataTableCellGroupLabel(sampleColKey, s, lblMap)
+			} else if gid := wellGroups[wID]; gid != "" {
+				row[sampleColKey] = resolveHumanGroupName(gid, lblMap)
+			}
+		}
+		if strings.TrimSpace(textValue(row, "group")) == "" {
+			if gid := wellGroups[wID]; gid != "" {
+				row["group"] = resolveHumanGroupName(gid, lblMap)
+			}
+		}
+		if rd.Value != nil {
+			row[valColKey] = *rd.Value
+		} else {
+			row[valColKey] = rawStr
+		}
+		ck := v.cellDraftKey(moduleID, rIdx, valColKey)
+		v.setTableCell(moduleID, ck, rawStr)
+		buf := v.ensureWidgetDraft(ck, rawStr)
+		*buf = rawStr
+		if wellColKey != "" {
+			wck := v.cellDraftKey(moduleID, rIdx, wellColKey)
+			v.setTableCell(moduleID, wck, wID)
+		}
+		filled++
+	}
+	if filled > 0 && (v.Doc != nil || v.OnUpdateModule != nil || v.OnUpdateStepBlock != nil) {
+		v.emitAnyModuleEdit(moduleID, map[string]any{"rows": nextRows})
+	}
+	return filled, nil
+}
+
+// BuildDataTableRawRecords converts a data_table and its linked plate into
+// structured raw-only records carrying human group names and plate-synced
+// exclusion flags. Excluded raw values are preserved intact.
+func (v *View) BuildDataTableRawRecords(moduleID string, pl *Plate, cols, authoredRows []map[string]any, valColKey string) []labio.DataTableRawRecord {
+	if strings.TrimSpace(valColKey) == "" {
+		for _, cm := range cols {
+			if textValue(cm, "value_kind") == "number" {
+				valColKey = textValue(cm, "key")
+				break
+			}
+		}
+	}
+	colLabel := valColKey
+	colUnit := ""
+	for _, cm := range cols {
+		if textValue(cm, "key") == valColKey {
+			colLabel = firstNonEmpty(textValue(cm, "label"), valColKey)
+			colUnit = textValue(cm, "unit")
+			break
+		}
+	}
+	lblMap := PlateGroupLabelMap(v.Doc)
+	excludedSet := map[string]bool{}
+	var wellGroups map[string]string
+	if pl != nil {
+		wellGroups = pl.WellGroups()
+		for _, ew := range pl.ExcludedWells {
+			if uw := strings.ToUpper(strings.TrimSpace(ew)); uw != "" {
+				excludedSet[uw] = true
+			}
+		}
+	}
+	var docGraph *SciGraph
+	if v.Doc != nil {
+		docGraph = BuildSciGraph(v.Doc)
+	}
+
+	out := make([]labio.DataTableRawRecord, 0, len(authoredRows))
+	for rIdx, row := range authoredRows {
+		wID := strings.ToUpper(strings.TrimSpace(firstNonEmpty(textValue(row, "well"), textValue(row, "well_id"))))
+		rawStr := strings.TrimSpace(v.dataTableCellVal(moduleID, rIdx, valColKey, row))
+		var valPtr *float64
+		if f, err := strconv.ParseFloat(rawStr, 64); err == nil {
+			vc := f
+			valPtr = &vc
+		} else if f, ok := numericValue(row[valColKey]); ok {
+			vc := f
+			valPtr = &vc
+			if rawStr == "" {
+				rawStr = formatAnyValue(row[valColKey])
+			}
+		}
+		grpName := strings.TrimSpace(textValue(row, "group"))
+		if grpName == "" && pl != nil && wID != "" {
+			if gid := wellGroups[wID]; gid != "" {
+				grpName = resolveHumanGroupName(gid, lblMap)
+			}
+		}
+		if grpName != "" {
+			grpName = resolveHumanGroupName(grpName, lblMap)
+		}
+		sampleID := strings.TrimSpace(firstNonEmpty(textValue(row, "sample_id"), ""))
+		if sampleID == "" && pl != nil && wID != "" {
+			sampleID = pl.Samples[wID]
+		}
+		role := strings.TrimSpace(textValue(row, "role"))
+		if role == "" && pl != nil && wID != "" {
+			role = pl.Roles[wID]
+		}
+		conc := ""
+		if pl != nil && wID != "" {
+			if pl.Layers != nil {
+				if lv := strings.TrimSpace(pl.Layers["浓度梯度"][wID]); lv != "" {
+					conc = lv
+				}
+			}
+			if conc == "" {
+				for fk, fv := range pl.WellFactors(wID) {
+					if strings.Contains(fk, "浓度") || strings.EqualFold(fk, "conc") {
+						conc = strings.TrimSpace(fv)
+						break
+					}
+				}
+			}
+		}
+		isExcluded := wID != "" && excludedSet[wID]
+		exclReason := ""
+		if isExcluded {
+			exclReason = "plate_excluded"
+		}
+		if q, ok := classifyDataTableToken(textValue(row, "status")); ok && q.Key == "excluded" {
+			isExcluded = true
+			if exclReason == "" {
+				exclReason = "excluded"
+			}
+		}
+		if pl != nil && wID != "" && docGraph != nil {
+			if unit, ok := docGraph.UnitForWell(pl.ID, wID); ok && unit.Excluded {
+				isExcluded = true
+				if exclReason == "" {
+					exclReason = "plate_excluded"
+				}
+			}
+		}
+		rowStr := ""
+		colNum := 0
+		if rr, cc, ok := wellRowColParsed(wID); ok {
+			rowStr = rowLabel(rr)
+			colNum = cc + 1
+		}
+		out = append(out, labio.DataTableRawRecord{
+			Well:          wID,
+			Row:           rowStr,
+			Col:           colNum,
+			Group:         grpName,
+			SampleID:      sampleID,
+			Role:          role,
+			Concentration: conc,
+			Metric:        colLabel,
+			Value:         valPtr,
+			RawValue:      rawStr,
+			Unit:          colUnit,
+			Excluded:      isExcluded,
+			ExcludeReason: exclReason,
+		})
+	}
+	return out
+}
+
+// ExportDataTableRaw emits raw-data-only bytes in "csv", "xlsx", or "pzfx"
+// format with zero in-app statistical fitting.
+func (v *View) ExportDataTableRaw(moduleID string, pl *Plate, cols, authoredRows []map[string]any, valColKey, format string) ([]byte, string, error) {
+	records := v.BuildDataTableRawRecords(moduleID, pl, cols, authoredRows, valColKey)
+	title := moduleID
+	if v.Doc != nil {
+		if m := findModuleByID(v.Doc, moduleID); m != nil {
+			if t := textValue(m.Data, "title"); t != "" {
+				title = t
+			}
+		}
+	}
+	switch strings.ToLower(strings.TrimPrefix(strings.TrimSpace(format), ".")) {
+	case "pzfx", "prism":
+		b, err := labio.ExportDataTablePrismPZFX(title, records)
+		return b, "pzfx", err
+	case "xlsx", "excel":
+		b, err := labio.ExportDataTableRawXLSX(title, records)
+		return b, "xlsx", err
+	case "csv", "":
+		b, err := labio.ExportDataTableRawCSV(records, labio.TidyCSVOptions{IncludeUTF8BOM: true})
+		return b, "csv", err
+	default:
+		return nil, "", fmt.Errorf("不支持的导出格式 %q（支持 pzfx / xlsx / csv）", format)
+	}
 }
 
 func (v *View) cellDraftKey(moduleID string, rowIdx int, colKey string) string {

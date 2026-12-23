@@ -127,6 +127,7 @@ type Callbacks struct {
 	LoadPlateHistory       func() ([]PlateHistoryEntry, error)
 	SavePlateHistory       func([]PlateHistoryEntry) error
 	SavePlateFile          func(defaultName, format string, data []byte) (string, error)
+	SavePantryFile         func(defaultName, format string, data []byte) (string, error)
 	CreateDraft            func(Draft)
 	OnToast                func(kit.Toast)
 	OnScheduleChanged      func()
@@ -174,18 +175,25 @@ type Workspace struct {
 	PantryLoaded              bool
 	PantryRetry               func()
 	PantryExportJSON          string
+	PantryExportDir           string
 
 	// Sticker shelf & reagent archive metadata
-	PantryMeta         map[string]PantryItemMeta
-	pantryMetaLoaded   bool
-	pantrySearch       string
-	pantryZoneFilter   string
-	pantryViewTab      int
-	PantryDialogOpen   bool
-	pantryPickerOpen   bool
-	pantryConfirmDel   bool
-	pantryDialogErr    string
-	pantryStatusIdx    int
+	PantryMeta             map[string]PantryItemMeta
+	pantryMetaLoaded       bool
+	pantrySearch           string
+	pantryZoneFilter       string
+	pantryStatusFilter     string // ""|"all"|"low_stock"|"depleted"|"near_expiry"
+	pantryViewTab          int
+	pantrySelectedIDs      map[string]bool
+	pantryBatchMoveOpen    bool
+	pantryBatchZoneKey     string
+	pantryBatchLocation    string
+	pantryOpenedDaysStr    string
+	PantryDialogOpen       bool
+	pantryPickerOpen       bool
+	pantryConfirmDel       bool
+	pantryDialogErr        string
+	pantryStatusIdx        int
 	pantryDraftMeta        PantryItemMeta
 	pantryCustomImages     map[string]pantryImageCacheEntry
 	pantryDateSigs         map[string]*ui.Signal[time.Time]
@@ -208,22 +216,23 @@ type Workspace struct {
 	boxDraft            PantryBox
 	boxDraftRowsStr     string
 	boxDraftColsStr     string
+	boxBatchCountStr    string
 	boxDialogErr        string
 	boxConfirmDel       bool
 	boxEditingID        string
 
 	// Level 3 Vivarium (动物房: 实验动物笼卡与繁育/福利/伦理合规台账)
-	pantryDomainTab      int // 0 = 试剂耗材, 1 = 动物房
-	VivariumCages        []VivariumCage
-	vivariumLoaded       bool
-	vivariumViewTab      int // 0 = 笼架视图, 1 = 动物台账
-	vivariumSearch       string
-	vivariumFilter       string // ""|"all"|"SPF"|"in_study"|"quarantine_breeding"|"density_alert"
-	VivariumDialogOpen   bool
-	vivariumDraft        VivariumCage
-	vivariumMaleF        float64
-	vivariumFemaleF      float64
-	vivariumWeightF      float64
+	pantryDomainTab          int // 0 = 试剂耗材, 1 = 动物房
+	VivariumCages            []VivariumCage
+	vivariumLoaded           bool
+	vivariumViewTab          int // 0 = 笼架视图, 1 = 动物台账
+	vivariumSearch           string
+	vivariumFilter           string // ""|"all"|"SPF"|"in_study"|"quarantine_breeding"|"density_alert"
+	VivariumDialogOpen       bool
+	vivariumDraft            VivariumCage
+	vivariumMaleF            float64
+	vivariumFemaleF          float64
+	vivariumWeightF          float64
 	vivariumEditingID        string
 	vivariumDialogErr        string
 	vivariumHoldDelReady     bool
@@ -235,18 +244,18 @@ type Workspace struct {
 	vivariumSplitMale        int
 	vivariumSplitFemale      int
 	vivariumFilterState      *craft.FilterBarState
-	vivariumPage         int
-	vivariumShowAll      bool
-	vivariumLastFiltKey  string
-	pantryTablePage      int
-	pantryTableShowAll   bool
-	VivariumPeekOpen     bool
-	vivariumPeekID       string
-	lastDeletedCage      *VivariumCage
-	lastDeletedCageIdx   int
-	vivariumMsKindIdx    int // 0=收样取材, 1=计划称重, 2=造模给药
-	vivariumMsDateDraft  string
-	vivariumMsTitleDraft string
+	vivariumPage             int
+	vivariumShowAll          bool
+	vivariumLastFiltKey      string
+	pantryTablePage          int
+	pantryTableShowAll       bool
+	VivariumPeekOpen         bool
+	vivariumPeekID           string
+	lastDeletedCage          *VivariumCage
+	lastDeletedCageIdx       int
+	vivariumMsKindIdx        int // 0=收样取材, 1=计划称重, 2=造模给药
+	vivariumMsDateDraft      string
+	vivariumMsTitleDraft     string
 
 	// Explicit writeback context & preview/confirm state (never inferred from active tab)
 	WritebackTarget      ToolWritebackTarget
@@ -390,6 +399,13 @@ func (w *Workspace) ResetPantryState() {
 	w.pantryDialogErr = ""
 	w.boxDialogErr = ""
 	w.PantryExportJSON = ""
+	w.pantryStatusFilter = ""
+	w.pantrySelectedIDs = nil
+	w.pantryBatchMoveOpen = false
+	w.pantryBatchZoneKey = ""
+	w.pantryBatchLocation = ""
+	w.pantryOpenedDaysStr = ""
+	w.boxBatchCountStr = ""
 	w.pantryTablePage = 0
 	w.pantryTableShowAll = false
 	w.VivariumCages = nil
@@ -479,6 +495,10 @@ func (w *Workspace) EditPantry(item runs.PantryItem) {
 	w.PantryID, w.PantryName, w.PantryLocation = item.ID, item.Name, item.Location
 	w.PantryPurchasedOn, w.PantryOpenedOn, w.PantryExhausted = item.PurchasedOn, item.OpenedOn, item.Exhausted
 	w.PantryOpenedShelfLifeDays = item.OpenedShelfLifeDays
+	w.pantryOpenedDaysStr = ""
+	if item.OpenedShelfLifeDays != nil {
+		w.pantryOpenedDaysStr = strconv.FormatUint(uint64(*item.OpenedShelfLifeDays), 10)
+	}
 	w.PantryShelfLifeDays = ""
 	if item.ShelfLifeDays != nil {
 		w.PantryShelfLifeDays = strconv.FormatUint(uint64(*item.ShelfLifeDays), 10)
@@ -506,6 +526,7 @@ func (w *Workspace) clearPantryForm() {
 	w.PantryID, w.PantryName, w.PantryLocation = "", "", ""
 	w.PantryPurchasedOn, w.PantryOpenedOn, w.PantryShelfLifeDays = "", "", ""
 	w.PantryOpenedShelfLifeDays = nil
+	w.pantryOpenedDaysStr = ""
 	w.PantryExhausted = false
 
 }

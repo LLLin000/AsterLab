@@ -70,6 +70,342 @@ type InteractionState struct {
 	panMaxY     float32
 	panVpW      float32
 	panVpH      float32
+
+	// Sprint 2 geometric toolbar & mobile cell-room dosing checklist state
+	OuterRingPBS        bool
+	DilutionFactor      float64
+	DilutionPopoverOpen bool
+	DilutionPopoverSig  *ui.Signal[bool]
+	DilutionCustomDraft string
+	DilutionCustomSig   *ui.Signal[string]
+	DosingChecklist     DosingChecklistState
+	DosingModeSig       *ui.Signal[bool]
+	DosingRev           *ui.Signal[int]
+}
+
+// SerialDilutionPresetFactors lists the standard serial dilution ratios exposed
+// in the compact geometric toolbar (2-fold, 3-fold, half-log √10≈3.162, 10-fold).
+var SerialDilutionPresetFactors = []float64{2, 3, 3.162, 10}
+
+// FormatDilutionFactor formats a serial dilution factor for compact toolbar pills
+// (e.g. 2 -> "÷2", 3.162 -> "÷3.162", 10 -> "÷10").
+func FormatDilutionFactor(factor float64) string {
+	if factor <= 0 || math.IsNaN(factor) || math.IsInf(factor, 0) {
+		return "÷2"
+	}
+	if math.Abs(factor-math.Round(factor)) < 1e-6 {
+		return fmt.Sprintf("÷%.0f", math.Round(factor))
+	}
+	return "÷" + strconv.FormatFloat(factor, 'f', -1, 64)
+}
+
+// ComputeSerialDilution computes step concentrations start / factor^i for i in 0..steps-1.
+// Factor must be strictly greater than 1 and start strictly positive.
+func ComputeSerialDilution(start, factor float64, steps int) ([]float64, error) {
+	if start <= 0 || math.IsNaN(start) || math.IsInf(start, 0) {
+		return nil, fmt.Errorf("起始浓度需为正数")
+	}
+	if factor <= 1 || math.IsNaN(factor) || math.IsInf(factor, 0) {
+		return nil, fmt.Errorf("稀释倍数需大于 1")
+	}
+	if steps <= 0 {
+		return nil, fmt.Errorf("稀释步数需为正整数")
+	}
+	out := make([]float64, steps)
+	for i := 0; i < steps; i++ {
+		out[i] = start / math.Pow(factor, float64(i))
+	}
+	return out, nil
+}
+
+// OuterRingWellIDs returns all perimeter well IDs in row-major order for any rows×cols grid.
+// For a 96-well plate (8×12), this yields exactly 36 border wells (leaving 60 inner wells).
+func OuterRingWellIDs(rows, cols int) []string {
+	if rows <= 0 || cols <= 0 {
+		return nil
+	}
+	out := make([]string, 0, 2*rows+2*cols)
+	for r := 0; r < rows; r++ {
+		for col := 0; col < cols; col++ {
+			if r == 0 || r == rows-1 || col == 0 || col == cols-1 {
+				out = append(out, wellID(r, col))
+			}
+		}
+	}
+	return out
+}
+
+// IsOuterRingWell reports whether id lies on the perimeter of a rows×cols plate.
+func IsOuterRingWell(id string, rows, cols int) bool {
+	r, col, ok := wellPosition(id, rows, cols)
+	if !ok {
+		return false
+	}
+	return r == 0 || r == rows-1 || col == 0 || col == cols-1
+}
+
+// IsPBSBarrierWell reports whether a well is an evaporation-barrier PBS ring well.
+func IsPBSBarrierWell(w WellState, role string) bool {
+	r := strings.ToLower(strings.TrimSpace(role))
+	if r == "" {
+		r = strings.ToLower(strings.TrimSpace(w.Role))
+	}
+	if r == "pbs_barrier" || r == "pbs" {
+		return true
+	}
+	if r == "blank" && strings.EqualFold(strings.TrimSpace(w.SampleID), "PBS") {
+		return true
+	}
+	if w.Factors != nil && strings.EqualFold(strings.TrimSpace(w.Factors["barrier"]), "PBS") {
+		return true
+	}
+	return false
+}
+
+// ApplyOuterRingPBS toggles perimeter wells as PBS evaporation barriers without
+// touching inner wells. Returns a new cloned map.
+func ApplyOuterRingPBS(wells map[string]WellState, rows, cols int, enable bool) map[string]WellState {
+	out := make(map[string]WellState, len(wells)+2*rows+2*cols)
+	for k, w := range wells {
+		nw := w
+		if w.Factors != nil {
+			nf := make(map[string]string, len(w.Factors))
+			for fk, fv := range w.Factors {
+				nf[fk] = fv
+			}
+			nw.Factors = nf
+		}
+		out[strings.ToUpper(strings.TrimSpace(k))] = nw
+	}
+	for _, id := range OuterRingWellIDs(rows, cols) {
+		if enable {
+			prev := out[id]
+			nf := prev.Factors
+			if nf == nil {
+				nf = map[string]string{}
+			}
+			nf["barrier"] = "PBS"
+			out[id] = WellState{
+				Group:     "",
+				SampleID:  "PBS",
+				Role:      "pbs_barrier",
+				Factors:   nf,
+				Timepoint: prev.Timepoint,
+			}
+		} else {
+			if cur, exists := out[id]; exists && IsPBSBarrierWell(cur, cur.Role) {
+				delete(cur.Factors, "barrier")
+				if len(cur.Factors) == 0 && cur.Group == "" {
+					delete(out, id)
+				} else {
+					cur.Role = ""
+					if strings.EqualFold(strings.TrimSpace(cur.SampleID), "PBS") {
+						cur.SampleID = ""
+					}
+					out[id] = cur
+				}
+			}
+		}
+	}
+	return out
+}
+
+// HasOuterRingPBS reports whether every perimeter well is currently marked as a PBS barrier.
+func HasOuterRingPBS(wells map[string]WellState, roles map[string]string, rows, cols int) bool {
+	ring := OuterRingWellIDs(rows, cols)
+	if len(ring) == 0 {
+		return false
+	}
+	for _, id := range ring {
+		w := wells[id]
+		role := effectiveRole(w, id, roles)
+		if !IsPBSBarrierWell(w, role) {
+			return false
+		}
+	}
+	return true
+}
+
+// DosingChecklistState tracks sequential cell-room well dosing progress in mobile sheet mode.
+type DosingChecklistState struct {
+	Active      bool
+	Dosed       map[string]bool
+	CurrentWell string
+}
+
+// ActiveWells returns row-major non-PBS wells eligible for dosing on a rows×cols plate.
+func (d *DosingChecklistState) ActiveWells(rows, cols int, wells map[string]WellState, roles map[string]string, outerPBS bool) []string {
+	out := make([]string, 0, rows*cols)
+	for r := 0; r < rows; r++ {
+		for col := 0; col < cols; col++ {
+			id := wellID(r, col)
+			if outerPBS && IsOuterRingWell(id, rows, cols) {
+				continue
+			}
+			w := wells[id]
+			role := effectiveRole(w, id, roles)
+			if IsPBSBarrierWell(w, role) {
+				continue
+			}
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (d *DosingChecklistState) ensureMap() {
+	if d.Dosed == nil {
+		d.Dosed = map[string]bool{}
+	}
+}
+
+// EnsureCurrent guarantees CurrentWell points to a valid entry in active.
+func (d *DosingChecklistState) EnsureCurrent(active []string) string {
+	if len(active) == 0 {
+		d.CurrentWell = ""
+		return ""
+	}
+	cur := strings.ToUpper(strings.TrimSpace(d.CurrentWell))
+	for _, id := range active {
+		if id == cur {
+			d.CurrentWell = cur
+			return cur
+		}
+	}
+	for _, id := range active {
+		if !d.Dosed[id] {
+			d.CurrentWell = id
+			return id
+		}
+	}
+	d.CurrentWell = active[0]
+	return d.CurrentWell
+}
+
+// PrevTarget returns the previous well ID before CurrentWell (or empty if at start).
+func (d *DosingChecklistState) PrevTarget(active []string) string {
+	cur := d.EnsureCurrent(active)
+	for i, id := range active {
+		if id == cur && i > 0 {
+			return active[i-1]
+		}
+	}
+	return ""
+}
+
+// NextTarget returns the next well ID after CurrentWell (preferring non-excluded wells).
+func (d *DosingChecklistState) NextTarget(active []string, excluded map[string]bool) string {
+	cur := d.EnsureCurrent(active)
+	idx := -1
+	for i, id := range active {
+		if id == cur {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return ""
+	}
+	for i := idx + 1; i < len(active); i++ {
+		if !excluded[active[i]] {
+			return active[i]
+		}
+	}
+	if idx+1 < len(active) {
+		return active[idx+1]
+	}
+	return ""
+}
+
+// ConfirmCurrent marks the current well dosed and advances CurrentWell to the next active well.
+func (d *DosingChecklistState) ConfirmCurrent(active []string, excluded map[string]bool) (confirmed, next string) {
+	d.ensureMap()
+	cur := d.EnsureCurrent(active)
+	if cur == "" {
+		return "", ""
+	}
+	d.Dosed[cur] = true
+	next = d.NextTarget(active, excluded)
+	if next != "" {
+		d.CurrentWell = next
+	}
+	return cur, next
+}
+
+// Step moves CurrentWell by delta (-1 or +1) within active wells.
+func (d *DosingChecklistState) Step(active []string, delta int) string {
+	cur := d.EnsureCurrent(active)
+	if cur == "" || len(active) == 0 {
+		return ""
+	}
+	for i, id := range active {
+		if id == cur {
+			ni := i + delta
+			if ni < 0 {
+				ni = 0
+			} else if ni >= len(active) {
+				ni = len(active) - 1
+			}
+			d.CurrentWell = active[ni]
+			return d.CurrentWell
+		}
+	}
+	return cur
+}
+
+// DosedCount returns the number of dosed wells among active.
+func (d *DosingChecklistState) DosedCount(active []string) int {
+	if len(d.Dosed) == 0 {
+		return 0
+	}
+	n := 0
+	for _, id := range active {
+		if d.Dosed[id] {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *InteractionState) effectiveDilutionFactor(propFactor float64) float64 {
+	if propFactor > 1 {
+		return propFactor
+	}
+	if s.DilutionFactor > 1 {
+		return s.DilutionFactor
+	}
+	return 2
+}
+
+func (s *InteractionState) ensureDilutionPopover() *ui.Signal[bool] {
+	if s.DilutionPopoverSig == nil {
+		s.DilutionPopoverSig = ui.NewSignal(s.DilutionPopoverOpen)
+	}
+	return s.DilutionPopoverSig
+}
+
+func (s *InteractionState) ensureDilutionCustomDraft() *ui.Signal[string] {
+	if s.DilutionCustomSig == nil {
+		s.DilutionCustomSig = ui.NewSignal(s.DilutionCustomDraft)
+	}
+	return s.DilutionCustomSig
+}
+
+func (s *InteractionState) ensureDosingMode(propDefault bool) *ui.Signal[bool] {
+	if s.DosingModeSig == nil {
+		if propDefault {
+			s.DosingChecklist.Active = true
+		}
+		s.DosingModeSig = ui.NewSignal(s.DosingChecklist.Active)
+	}
+	return s.DosingModeSig
+}
+
+func (s *InteractionState) ensureDosingRev() *ui.Signal[int] {
+	if s.DosingRev == nil {
+		s.DosingRev = ui.NewSignal(0)
+	}
+	return s.DosingRev
 }
 
 func (s *InteractionState) EnsureZoom() *ui.Signal[mobile.Zoom] {
@@ -171,6 +507,18 @@ type Props struct {
 	ExtraLegend      []LegendItem
 	OnLegendClick    func(label string)
 	ContextMenu      func(m *craft.Menu)
+
+	// Sprint 2 Geometric Toolbar & Mobile Cell-Room Dosing Checklist
+	ShowGeometricToolbar   bool
+	OuterRingPBS           bool
+	OnToggleOuterRingPBS   func(enabled bool)
+	DilutionFactor         float64
+	OnDilutionFactorChange func(factor float64)
+	OnToggleExclude        func(wellIDs []string)
+	DosingMode             bool
+	DosedWells             map[string]bool
+	OnDosedChange          func(dosed map[string]bool)
+	OnExcludeWell          func(wellID string)
 }
 
 const (
@@ -770,6 +1118,12 @@ func View(props Props) {
 				activeMode = *props.TouchMode
 			}
 
+			// Sprint 2 Geometric Toolbar (compact monochrome Leica 90/10 controls)
+			showGeoBar := props.ShowGeometricToolbar || props.OnToggleOuterRingPBS != nil || props.OnDilutionFactorChange != nil || props.OnToggleExclude != nil
+			if showGeoBar && !props.FullscreenSheet {
+				renderGeometricPlateToolbar(props, rows, cols, st, t, dark)
+			}
+
 			// UI-02: Place color legend cleanly in the top-right above the plate/dish so it never overlaps the dish rim.
 			// Legend-as-Palette: when wells are selected and OnLegendClick is wired, each legend item becomes a direct-paint chip.
 			if len(legendOrder) > 0 && !props.FullscreenSheet && !props.HideLegend {
@@ -998,18 +1352,27 @@ func View(props Props) {
 								id := wellID(rIdx, cIdx)
 								well, assigned := props.Wells[id]
 								role := effectiveRole(well, id, props.Roles)
+								isPBS := (props.OuterRingPBS || st.OuterRingPBS) && IsOuterRingWell(id, rows, cols) || IsPBSBarrierWell(well, role)
+								isExcluded := props.ExcludedIDs[id]
 								fill := WellFillColor(props, well, assigned, role, dark, t)
 								strokeCol := t.Border
 								var strokeW float32 = 1
-								if assigned && (len(well.Factors) > 0 || well.SampleID != "") && !props.Blind {
+								if isPBS && !isExcluded {
+									fill = t.Canvas
+									strokeCol = t.BorderSubtle
+								} else if assigned && (len(well.Factors) > 0 || well.SampleID != "") && !props.Blind {
 									strokeCol = fill.Mix(t.Text, 0.28)
+								}
+								if isExcluded {
+									fill = t.Danger.Alpha(0.06)
+									strokeCol, strokeW = t.Danger, 1.5
 								}
 								if selected[id] {
 									strokeCol, strokeW = t.Accent, 2
 								}
-								ink := contrastInkForFill(fill, assigned, t)
+								ink := contrastInkForFill(fill, assigned && !isPBS && !isExcluded, t)
 								badge := ""
-								if !props.ExcludedIDs[id] {
+								if !isExcluded && !isPBS {
 									if well.Ambiguous {
 										badge = "!"
 									} else if !props.Blind && assigned {
@@ -1033,8 +1396,13 @@ func View(props Props) {
 									hoverAttrs,
 									ui.Animate(&ui.Transition{Animation: theme.MotionSnappy, Pose: true, Colors: true}),
 								).Label("孔 " + id)
-								if !assigned {
+								if !assigned && !isPBS && !isExcluded {
 									theme.ApplyRecessedWell(btn, t)
+								}
+								if isPBS && !isExcluded {
+									btn.DrawOver(func(p *ui.Painter, r ui.Rect) {
+										drawPBSBarrierOverlay(p, r, t)
+									})
 								}
 								if isDishMatrix && cellW >= 24 {
 									innerRimCol := strokeCol.Alpha(0.45)
@@ -1080,13 +1448,7 @@ func View(props Props) {
 								}
 								if props.ExcludedIDs[id] {
 									btn.DrawOver(func(p *ui.Painter, r ui.Rect) {
-										pad := r.W * 0.28
-										cross := &ui.Path{}
-										cross.MoveTo(r.X+pad, r.Y+pad)
-										cross.LineTo(r.X+r.W-pad, r.Y+r.H-pad)
-										cross.MoveTo(r.X+r.W-pad, r.Y+pad)
-										cross.LineTo(r.X+pad, r.Y+r.H-pad)
-										p.StrokePath(cross, 2.2, t.Danger)
+										drawExcludedWellOverlay(p, r, t)
 									})
 								} else if props.PinnedIDs[id] {
 									btn.DrawOver(func(p *ui.Painter, r ui.Rect) {
@@ -1414,8 +1776,14 @@ func View(props Props) {
 					wr := ui.Rect{X: x, Y: y, W: cellW, H: cellH}
 					well, assigned := props.Wells[id]
 					role := effectiveRole(well, id, props.Roles)
+					isPBS := props.OuterRingPBS && IsOuterRingWell(id, rows, cols) || IsPBSBarrierWell(well, role)
+					isExcluded := props.ExcludedIDs[id]
 					fill := WellFillColor(props, well, assigned, role, dark, t)
-					if assigned {
+					if isPBS && !isExcluded {
+						fill = t.Canvas
+					} else if isExcluded {
+						fill = t.Danger.Alpha(0.06)
+					} else if assigned {
 						if dc, ok := dilByCol[col]; ok && row < dilActiveRows && dc.Alpha > 0 {
 							targetHue := fill
 							if targetHue == t.Canvas || targetHue == t.Elevated {
@@ -1432,17 +1800,25 @@ func View(props Props) {
 						strokeCol = t.BorderStrong
 						strokeWidth = 1.5
 					}
-					if assigned && (len(well.Factors) > 0 || well.SampleID != "") && !props.Blind {
+					if isPBS && !isExcluded {
+						strokeCol = t.BorderSubtle
+					} else if isExcluded {
+						strokeCol = t.Danger
+						strokeWidth = 1.5
+					} else if assigned && (len(well.Factors) > 0 || well.SampleID != "") && !props.Blind {
 						strokeCol = fill.Mix(t.Text, 0.28)
 					}
 					p.Border(wr, strokeCol, strokeWidth, radius)
+					if isPBS && !isExcluded {
+						drawPBSBarrierOverlay(p, wr, t)
+					}
 					if isDishMatrix && cellW >= 24 {
 						inset := float32(3.5)
 						innerRect := ui.Rect{X: x + inset, Y: y + inset, W: cellW - inset*2, H: cellH - inset*2}
 						p.Border(innerRect, strokeCol.Alpha(0.42), 1, innerRect.W/2)
 					}
-					ink := contrastInkForFill(fill, assigned, t)
-					if !props.Blind && assigned && well.SampleID != "" && len(well.Factors) > 0 && well.Replicate > 0 && cellW >= 20 {
+					ink := contrastInkForFill(fill, assigned && !isPBS && !isExcluded, t)
+					if !props.Blind && assigned && !isPBS && !isExcluded && well.SampleID != "" && len(well.Factors) > 0 && well.Replicate > 0 && cellW >= 20 {
 						inner := ui.Rect{X: x + 2.5, Y: y + 2.5, W: cellW - 5, H: cellH - 5}
 						innerR := radius - 2.5
 						if innerR < 2 {
@@ -1450,14 +1826,10 @@ func View(props Props) {
 						}
 						p.Border(inner, ink.Alpha(.38), 1, innerR)
 					}
-					if props.ExcludedIDs[id] {
-						pad := cellW * 0.28
-						cross := &ui.Path{}
-						cross.MoveTo(x+pad, y+pad)
-						cross.LineTo(x+cellW-pad, y+cellH-pad)
-						cross.MoveTo(x+cellW-pad, y+pad)
-						cross.LineTo(x+pad, y+cellH-pad)
-						p.StrokePath(cross, 2.2, t.Danger)
+					if isExcluded {
+						drawExcludedWellOverlay(p, wr, t)
+					} else if isPBS {
+						// Clean monochrome dashed ring + center dot drawn above
 					} else if well.Ambiguous {
 						fontPx := labelSize * 0.9
 						drawPlateText(p, x+(cellW-fontPx*0.4)/2, y+(cellH-fontPx)*0.44, "!", fontPx, ink)
@@ -2438,13 +2810,29 @@ func renderZoomableStickyPlate(
 	}
 
 	zoomBox.Children(func() {
-		ui.DynamicOn(func() float32 {
+		dosingActiveSig := st.ensureDosingMode(props.DosingMode)
+		dosingRevSig := st.ensureDosingRev()
+		if props.DosedWells != nil {
+			st.DosingChecklist.Dosed = props.DosedWells
+		}
+
+		type zoomDosingKey struct {
+			scale  float32
+			dosing bool
+			rev    int
+		}
+		ui.DynamicOn(func() zoomDosingKey {
 			sc := zoomSig.Get().Scale
 			if sc <= 0 {
-				return 1
+				sc = 1
 			}
-			return sc
-		}, func(curScale float32) {
+			return zoomDosingKey{
+				scale:  sc,
+				dosing: dosingActiveSig.Get(),
+				rev:    dosingRevSig.Get(),
+			}
+		}, func(k zoomDosingKey) {
+			curScale := k.scale
 			if curScale < 1 {
 				curScale = 1
 			}
@@ -2694,18 +3082,40 @@ func renderZoomableStickyPlate(
 										id := wellID(rIdx, cIdx)
 										well, assigned := props.Wells[id]
 										role := effectiveRole(well, id, props.Roles)
+										isPBS := (props.OuterRingPBS || st.OuterRingPBS) && IsOuterRingWell(id, rows, cols) || IsPBSBarrierWell(well, role)
+										isExcluded := props.ExcludedIDs[id]
+										dosingOn := dosingActiveSig.Peek()
+										isDosed := dosingOn && st.DosingChecklist.Dosed[id]
+										isCursor := dosingOn && st.DosingChecklist.CurrentWell == id
 										fill := WellFillColor(props, well, assigned, role, dark, t)
 										strokeCol := t.Border
 										var strokeW float32 = 1
-										if assigned && (len(well.Factors) > 0 || well.SampleID != "") && !props.Blind {
+										if isPBS && !isExcluded {
+											fill = t.Canvas
+											strokeCol = t.BorderSubtle
+										} else if isExcluded {
+											fill = t.Danger.Alpha(0.06)
+											strokeCol, strokeW = t.Danger, 1.5
+										} else if isCursor {
+											fill = t.Text
+											strokeCol, strokeW = t.Text, 2
+										} else if isDosed {
+											fill = t.Success.Alpha(0.10)
+											strokeCol, strokeW = t.Success, 1.2
+										} else if assigned && (len(well.Factors) > 0 || well.SampleID != "") && !props.Blind {
 											strokeCol = fill.Mix(t.Text, 0.28)
 										}
-										if selected[id] {
+										if selected[id] && !isCursor {
 											strokeCol, strokeW = t.Accent, 2
 										}
-										ink := contrastInkForFill(fill, assigned, t)
+										ink := contrastInkForFill(fill, assigned && !isPBS && !isExcluded && !isDosed && !isCursor, t)
+										if isCursor {
+											ink = t.Canvas
+										} else if isDosed {
+											ink = t.Text
+										}
 										badge := ""
-										if !props.ExcludedIDs[id] {
+										if !isExcluded && !isPBS {
 											if well.Ambiguous {
 												badge = "!"
 											} else if !props.Blind && assigned {
@@ -2713,6 +3123,14 @@ func renderZoomableStickyPlate(
 											} else if rb := roleShort(role); rb != "" {
 												badge = rb
 											}
+										}
+										wellA11y := "孔 " + id
+										if isCursor {
+											wellA11y = "孔 " + id + " 当前"
+										} else if isDosed {
+											wellA11y = "孔 " + id + " ✓"
+										} else if isExcluded {
+											wellA11y = "孔 " + id + " ⊘"
 										}
 										btn := ui.ButtonBase().Key(id).Style(
 											style.Width(cellW),
@@ -2724,9 +3142,14 @@ func renderZoomableStickyPlate(
 											style.BorderColor(strokeCol),
 											style.Pressed(style.Scale(0.93)),
 											ui.Animate(&ui.Transition{Animation: theme.MotionSnappy, Pose: true, Colors: true}),
-										).Label("孔 " + id)
-										if !assigned {
+										).Label(wellA11y)
+										if !assigned && !isPBS && !isExcluded && !isDosed && !isCursor {
 											theme.ApplyRecessedWell(btn, t)
+										}
+										if isPBS && !isExcluded {
+											btn.DrawOver(func(p *ui.Painter, r ui.Rect) {
+												drawPBSBarrierOverlay(p, r, t)
+											})
 										}
 										badgeFontPx := float32(t.TextMeta) * 0.72
 										if cellW >= 40 {
@@ -2741,28 +3164,34 @@ func renderZoomableStickyPlate(
 												showBadge = true
 											}
 										}
-										if showBadge || (selected[id] && cellW >= 32) {
+										if showBadge || isDosed || isCursor || (selected[id] && cellW >= 32) {
 											fontPx := badgeFontPx
 											btn.Children(func() {
 												ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(1)).Children(func() {
-													if showBadge {
-														ui.Text(badge).Style(style.FontSize(fontPx), style.FontWeight(style.Bold), style.TextColor(ink), style.SingleLine(true))
-													}
-													if !props.Blind && assigned && well.Replicate > 0 && cellW >= 42 && props.ColorBy != "replicate" && !isNumericTokenOnly(badge) {
-														ui.Textf("#%d", well.Replicate).Style(style.FontSize(float32(t.TextMeta)*0.64), style.TextColor(ink.Alpha(.82)), style.SingleLine(true))
+													if isCursor {
+														if showBadge {
+															ui.Text(badge).Style(style.FontSize(fontPx), style.FontWeight(style.Bold), style.TextColor(ink), style.SingleLine(true))
+														}
+														ui.Text(id).Style(style.FontSize(float32(t.TextMeta)*0.64), style.TextColor(ink.Alpha(.9)), style.SingleLine(true))
+													} else if isDosed {
+														if showBadge {
+															ui.Text(badge).Style(style.FontSize(fontPx), style.FontWeight(style.Bold), style.TextColor(ink), style.SingleLine(true))
+														}
+														ui.Text("✓").Style(style.FontSize(float32(t.TextMeta)*0.78), style.FontWeight(style.Bold), style.TextColor(t.Success), style.SingleLine(true))
+													} else {
+														if showBadge {
+															ui.Text(badge).Style(style.FontSize(fontPx), style.FontWeight(style.Bold), style.TextColor(ink), style.SingleLine(true))
+														}
+														if !props.Blind && assigned && well.Replicate > 0 && cellW >= 42 && props.ColorBy != "replicate" && !isNumericTokenOnly(badge) {
+															ui.Textf("#%d", well.Replicate).Style(style.FontSize(float32(t.TextMeta)*0.64), style.TextColor(ink.Alpha(.82)), style.SingleLine(true))
+														}
 													}
 												})
 											})
 										}
 										if props.ExcludedIDs[id] {
 											btn.DrawOver(func(p *ui.Painter, r ui.Rect) {
-												padX := r.W * 0.28
-												cross := &ui.Path{}
-												cross.MoveTo(r.X+padX, r.Y+padX)
-												cross.LineTo(r.X+r.W-padX, r.Y+r.H-padX)
-												cross.MoveTo(r.X+r.W-padX, r.Y+padX)
-												cross.LineTo(r.X+padX, r.Y+r.H-padX)
-												p.StrokePath(cross, 2.2, t.Danger)
+												drawExcludedWellOverlay(p, r, t)
 											})
 										} else if props.PinnedIDs[id] {
 											btn.DrawOver(func(p *ui.Painter, r ui.Rect) {
@@ -2860,6 +3289,14 @@ func renderZoomableStickyPlate(
 										btn.OnClick(func() {
 											if st.dragging || st.suppressClick || st.panDragging {
 												st.suppressClick = false
+												return
+											}
+											if dosingActiveSig.Peek() {
+												if !isPBS && !isExcluded {
+													st.DosingChecklist.CurrentWell = id
+													dosingRevSig.Update(func(n int) int { return n + 1 })
+													mygo.Haptics.Selection()
+												}
 												return
 											}
 											mode := st.TouchMode
@@ -2985,6 +3422,52 @@ func renderMobilePlateSheet(
 					OnClick(func() {
 						st.ResetZoom()
 					})
+
+				dosingModeSig := st.ensureDosingMode(props.DosingMode)
+				dosingBtn := ui.ButtonBase().Key("plate-dosing-toggle").Label("逐孔防呆打卡").
+					Style(
+						style.MinHeight(zoomBtnH),
+						style.Padding(0, float32(t.Spacing8)),
+						style.Radius(float32(t.ControlRadius)),
+						style.BorderWidth(1),
+						style.Align(style.Center),
+						style.Justify(style.Center),
+						style.Background(func() style.Color {
+							if dosingModeSig.Get() {
+								return t.Text
+							}
+							return style.Transparent
+						}),
+						style.BorderColor(func() style.Color {
+							if dosingModeSig.Get() {
+								return t.Text
+							}
+							return t.Border
+						}),
+					).OnClick(func() {
+					next := !dosingModeSig.Peek()
+					st.DosingChecklist.Active = next
+					dosingModeSig.Set(next)
+					if next {
+						active := st.DosingChecklist.ActiveWells(rows, cols, props.Wells, props.Roles, props.OuterRingPBS || st.OuterRingPBS)
+						st.DosingChecklist.EnsureCurrent(active)
+					}
+					st.ensureDosingRev().Update(func(n int) int { return n + 1 })
+					mygo.Haptics.Selection()
+				})
+				dosingBtn.Children(func() {
+					ui.Text("逐孔防呆打卡").Style(
+						style.FontSize(float32(t.TextMeta)),
+						style.FontWeight(style.Medium),
+						style.SingleLine(true),
+						style.TextColor(func() style.Color {
+							if dosingModeSig.Get() {
+								return t.Canvas
+							}
+							return t.Text
+						}),
+					)
+				})
 			})
 
 			// Sticky-header, sticky-gutter, real-vector pinch-zoomable & single-finger pannable plate canvas
@@ -2992,11 +3475,140 @@ func renderMobilePlateSheet(
 			estVpH := max(float32(t.Spacing48)*4, sheetBodyH-float32(t.Spacing48)*4)
 			renderZoomableStickyPlate(props, rows, cols, st, t, dark, zoomSig, fitZoom, maxZoom, estVpW, estVpH)
 
-			// 3-mode touch selector
-			RenderTouchModeSelector(st, func() {
-				if props.OnSelect != nil {
-					props.OnSelect(nil)
+			// Screen M2 Cell-Room Dosing Checklist Bar vs 3-mode touch selector
+			dosingModeSig := st.ensureDosingMode(props.DosingMode)
+			dosingRevSig := st.ensureDosingRev()
+			ui.Dynamic(func() {
+				_ = dosingRevSig.Get()
+				if dosingModeSig.Get() {
+					if props.DosedWells != nil {
+						st.DosingChecklist.Dosed = props.DosedWells
+					}
+					activeWells := st.DosingChecklist.ActiveWells(rows, cols, props.Wells, props.Roles, props.OuterRingPBS || st.OuterRingPBS)
+					cur := st.DosingChecklist.EnsureCurrent(activeWells)
+					prevW := st.DosingChecklist.PrevTarget(activeWells)
+					nextW := st.DosingChecklist.NextTarget(activeWells, props.ExcludedIDs)
+					dosedCnt := st.DosingChecklist.DosedCount(activeWells)
+					fac := st.effectiveDilutionFactor(props.DilutionFactor)
+					focusMeta := cur
+					if w, ok := props.Wells[cur]; ok {
+						if s := strings.TrimSpace(w.SampleID); s != "" {
+							focusMeta += " · " + s
+						} else if g := strings.TrimSpace(props.GroupLabels[w.Group]); g != "" {
+							focusMeta += " · " + g
+						}
+					}
+
+					ui.Column().Key("plate-dosing-strip").Style(
+						style.Width(style.Fill),
+						style.NoShrink(true),
+						style.Gap(float32(t.Spacing8)),
+					).Children(func() {
+						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
+							ui.Textf("当前聚焦：%s", focusMeta).
+								Style(style.FontSize(float32(t.TextMeta)), style.FontWeight(style.Medium), style.TextColor(t.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+							ui.Textf("已加 %d / %d 孔 · %s", dosedCnt, len(activeWells), FormatDilutionFactor(fac)).
+								Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted), style.SingleLine(true), style.NoShrink(true))
+							if cur != "" {
+								exclBtn := ui.ButtonBase().Key("dosing-excl-btn").Label("标异常").
+									Style(
+										style.Padding(float32(t.Spacing4), float32(t.Spacing8)),
+										style.Radius(float32(t.ControlRadius)),
+										style.BorderWidth(1),
+										style.BorderColor(t.Danger),
+										style.Background(t.Danger.Alpha(0.06)),
+										style.NoShrink(true),
+									).OnClick(func() {
+									if props.OnExcludeWell != nil {
+										props.OnExcludeWell(cur)
+									} else if props.OnToggleExclude != nil {
+										props.OnToggleExclude([]string{cur})
+									}
+									exclCopy := map[string]bool{}
+									for k, v := range props.ExcludedIDs {
+										exclCopy[k] = v
+									}
+									exclCopy[cur] = true
+									if nx := st.DosingChecklist.NextTarget(activeWells, exclCopy); nx != "" {
+										st.DosingChecklist.CurrentWell = nx
+									}
+									dosingRevSig.Update(func(n int) int { return n + 1 })
+									mygo.Haptics.Light()
+								})
+								exclBtn.Children(func() {
+									ui.Text("⊘ 标异常").Style(style.FontSize(float32(t.TextMeta)), style.FontWeight(style.Medium), style.TextColor(t.Danger), style.SingleLine(true))
+								})
+							}
+						})
+
+						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
+							prevLbl := "← 上一孔"
+							if prevW != "" {
+								prevLbl = "← " + prevW
+							}
+							prevBtn := ui.ButtonBase().Key("dosing-prev-btn").Label("上一孔").
+								Style(
+									style.MinHeight(float32(t.Spacing48)),
+									style.Padding(0, float32(t.Spacing12)),
+									style.Radius(float32(t.ControlRadius)),
+									style.BorderWidth(1),
+									style.BorderColor(t.Border),
+									style.Background(t.Surface),
+									style.Align(style.Center),
+									style.Justify(style.Center),
+									style.NoShrink(true),
+								).OnClick(func() {
+								st.DosingChecklist.Step(activeWells, -1)
+								dosingRevSig.Update(func(n int) int { return n + 1 })
+								mygo.Haptics.Selection()
+							})
+							prevBtn.Children(func() {
+								ui.Text(prevLbl).Style(style.FontSize(float32(t.TextData)), style.FontWeight(style.Medium), style.TextColor(t.Text), style.FontFeatures("tnum"), style.SingleLine(true))
+							})
+
+							ctaLbl := "全部已加药"
+							if cur != "" && nextW != "" {
+								ctaLbl = fmt.Sprintf("确认 %s 已加药 → %s", cur, nextW)
+							} else if cur != "" {
+								ctaLbl = fmt.Sprintf("确认 %s 已加药", cur)
+							}
+							confirmBtn := ui.ButtonBase().Key("dosing-confirm-btn").Label("确认已加药").
+								Style(
+									style.Grow(1),
+									style.Basis(0),
+									style.MinWidth(0),
+									style.MinHeight(float32(t.Spacing48)),
+									style.Padding(0, float32(t.Spacing12)),
+									style.Radius(float32(t.ControlRadius)),
+									style.Background(t.Text),
+									style.Align(style.Center),
+									style.Justify(style.Center),
+								).OnClick(func() {
+								st.DosingChecklist.ConfirmCurrent(activeWells, props.ExcludedIDs)
+								if props.OnDosedChange != nil {
+									cp := make(map[string]bool, len(st.DosingChecklist.Dosed))
+									for k, v := range st.DosingChecklist.Dosed {
+										cp[k] = v
+									}
+									props.OnDosedChange(cp)
+								}
+								dosingRevSig.Update(func(n int) int { return n + 1 })
+								mygo.Haptics.Success()
+							})
+							confirmBtn.Children(func() {
+								ui.Text(ctaLbl).Style(style.FontSize(float32(t.TextData)), style.FontWeight(style.Semibold), style.TextColor(t.Canvas), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
+							})
+						})
+					})
+					return
 				}
+
+				// 3-mode touch selector
+				RenderTouchModeSelector(st, func() {
+					if props.OnSelect != nil {
+						props.OnSelect(nil)
+					}
+				})
 			})
 
 			// Thumb-friendly wrapping group assignment bar (strictly bounded within viewport width; zero right-edge overflow)
@@ -3085,6 +3697,258 @@ func renderMobilePlateSheet(
 					renderGroupBar()
 				}
 			}
+		})
+	})
+}
+
+// drawPBSBarrierOverlay renders a clean monochrome evaporation-barrier PBS well:
+// a subtle dashed ring and a centered pinpoint dot (never loud color fill).
+func drawPBSBarrierOverlay(p *ui.Painter, r ui.Rect, t theme.Tokens) {
+	cx := r.X + r.W*0.5
+	cy := r.Y + r.H*0.5
+	rad := r.W * 0.42
+	if h := r.H * 0.42; h < rad {
+		rad = h
+	}
+	if rad > 2 {
+		ring := &ui.Path{}
+		const segs = 12
+		for i := 0; i < segs; i++ {
+			a0 := float64(i) * (2 * math.Pi / segs)
+			a1 := (float64(i) + 0.48) * (2 * math.Pi / segs)
+			x0 := cx + float32(math.Cos(a0))*rad
+			y0 := cy + float32(math.Sin(a0))*rad
+			x1 := cx + float32(math.Cos(a1))*rad
+			y1 := cy + float32(math.Sin(a1))*rad
+			ring.MoveTo(x0, y0)
+			ring.LineTo(x1, y1)
+		}
+		p.StrokePath(ring, 1, t.BorderStrong.Alpha(0.55))
+	}
+	dotR := float32(1.6)
+	p.Fill(ui.Rect{X: cx - dotR, Y: cy - dotR, W: dotR * 2, H: dotR * 2}, t.TextMuted.Alpha(0.65), dotR)
+}
+
+// drawExcludedWellOverlay renders a crisp monochrome-danger ⊘ (circle + diagonal slash)
+// for contaminated/bubble wells while leaving well metadata intact in data storage.
+func drawExcludedWellOverlay(p *ui.Painter, r ui.Rect, t theme.Tokens) {
+	cx := r.X + r.W*0.5
+	cy := r.Y + r.H*0.5
+	rad := r.W * 0.24
+	if h := r.H * 0.24; h < rad {
+		rad = h
+	}
+	if rad < 3 {
+		rad = 3
+	}
+	p.Border(ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}, t.Danger, 1.4, rad)
+	d := rad * 0.72
+	slash := &ui.Path{}
+	slash.MoveTo(cx-d, cy+d)
+	slash.LineTo(cx+d, cy-d)
+	p.StrokePath(slash, 1.4, t.Danger)
+}
+
+// renderGeometricPlateToolbar renders the compact Leica 90/10 geometric plate toolbar
+// matching Board 02 Panel B: [▢ 外圈 PBS] [浓度梯 ÷3.162 ▾] [⊘ 标污染孔] ... [60 有效孔 + 36 PBS].
+func renderGeometricPlateToolbar(props Props, rows, cols int, st *InteractionState, t theme.Tokens, dark bool) {
+	_ = dark
+	ringIDs := OuterRingWellIDs(rows, cols)
+	ringCount := len(ringIDs)
+	total := rows * cols
+	innerCount := total - ringCount
+	pbsActive := props.OuterRingPBS || st.OuterRingPBS || HasOuterRingPBS(props.Wells, props.Roles, rows, cols)
+	effFactor := st.effectiveDilutionFactor(props.DilutionFactor)
+	hasSelection := len(props.SelectedIDs) > 0
+	allSelectedExcluded := hasSelection
+	if hasSelection {
+		for _, id := range props.SelectedIDs {
+			if !props.ExcludedIDs[id] {
+				allSelectedExcluded = false
+				break
+			}
+		}
+	}
+
+	popSig := st.ensureDilutionPopover()
+	customSig := st.ensureDilutionCustomDraft()
+
+	ui.Row().Key("plate-geo-toolbar").Style(
+		style.Width(style.Fill),
+		style.Wrap(true),
+		style.Align(style.Center),
+		style.Gap(float32(t.Spacing8)),
+	).Children(func() {
+		// 1. 1-Click Outer Ring PBS Seal
+		pbsBG := t.Surface
+		pbsFG := t.Text
+		pbsBorder := t.Border
+		if pbsActive {
+			pbsBG = t.Text
+			pbsFG = t.Canvas
+			pbsBorder = t.Text
+		}
+		pbsBtn := ui.ButtonBase().Key("plate-geo-pbs").Label("外圈 PBS").
+			Style(
+				style.Padding(float32(t.Spacing4), float32(t.Spacing8)),
+				style.Radius(float32(t.ControlRadius)),
+				style.Background(pbsBG),
+				style.BorderWidth(1),
+				style.BorderColor(pbsBorder),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+				style.NoShrink(true),
+			).OnClick(func() {
+			next := !pbsActive
+			st.OuterRingPBS = next
+			if props.OnToggleOuterRingPBS != nil {
+				props.OnToggleOuterRingPBS(next)
+			}
+			mygo.Haptics.Selection()
+		})
+		pbsBtn.Children(func() {
+			ui.Text("▢ 外圈 PBS").Style(style.FontSize(float32(t.TextMeta)), style.FontWeight(style.Medium), style.TextColor(pbsFG), style.SingleLine(true))
+		})
+
+		// 2. Custom Serial Dilution Factor Pill Selector
+		facBtn := ui.ButtonBase().Key("plate-geo-dilution").Label("浓度梯稀释倍数").
+			Style(
+				style.Padding(float32(t.Spacing4), float32(t.Spacing8)),
+				style.Radius(float32(t.ControlRadius)),
+				style.Background(t.Surface),
+				style.BorderWidth(1),
+				style.BorderColor(t.Border),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+				style.NoShrink(true),
+			).OnClick(func() {
+			next := !popSig.Peek()
+			st.DilutionPopoverOpen = next
+			popSig.Set(next)
+		})
+		facBtn.Children(func() {
+			ui.Textf("浓度梯 %s ▾", FormatDilutionFactor(effFactor)).Style(style.FontSize(float32(t.TextMeta)), style.FontWeight(style.Medium), style.TextColor(t.Text), style.FontFeatures("tnum"), style.SingleLine(true))
+		})
+		components.Popover(facBtn, popSig, func(panel ui.Element) {
+			panel.Key("plate-geo-dilution-popover").Style(
+				style.Width(float32(t.Spacing48)*5),
+				style.Padding(float32(t.Spacing12)),
+				style.Gap(float32(t.Spacing8)),
+			).Children(func() {
+				ui.Text("梯度稀释倍数").Style(style.FontSize(float32(t.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(t.Text))
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(t.Spacing4))).Children(func() {
+					for _, preset := range SerialDilutionPresetFactors {
+						preset := preset
+						lbl := FormatDilutionFactor(preset)
+						isCur := math.Abs(effFactor-preset) < 1e-4
+						bg := t.Surface
+						fg := t.Text
+						bc := t.Border
+						if isCur {
+							bg = t.Text
+							fg = t.Canvas
+							bc = t.Text
+						}
+						pBtn := ui.ButtonBase().Key("dil-preset-"+lbl).Label(lbl).
+							Style(
+								style.Padding(float32(t.Spacing4), float32(t.Spacing8)),
+								style.Radius(float32(t.ControlRadius)),
+								style.Background(bg),
+								style.BorderWidth(1),
+								style.BorderColor(bc),
+							).OnClick(func() {
+							st.DilutionFactor = preset
+							st.DilutionPopoverOpen = false
+							popSig.Set(false)
+							if props.OnDilutionFactorChange != nil {
+								props.OnDilutionFactorChange(preset)
+							}
+						})
+						pBtn.Children(func() {
+							ui.Text(lbl).Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(fg), style.SingleLine(true))
+						})
+					}
+				})
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
+					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+						tb := components.TextBox(customSig, components.TextBoxOptions{Placeholder: "自定义 >1"})
+						tb.Style(style.Width(style.Fill))
+					})
+					components.Button("自定义", components.ButtonSecondary).OnClick(func() {
+						raw := strings.TrimSpace(strings.TrimPrefix(customSig.Peek(), "÷"))
+						if v, err := strconv.ParseFloat(raw, 64); err == nil && v > 1 && !math.IsNaN(v) && !math.IsInf(v, 0) {
+							st.DilutionFactor = v
+							st.DilutionCustomDraft = raw
+							st.DilutionPopoverOpen = false
+							popSig.Set(false)
+							if props.OnDilutionFactorChange != nil {
+								props.OnDilutionFactorChange(v)
+							}
+						}
+					})
+				})
+			})
+		})
+
+		// 3. Contaminated / Bubble Well Exclusion Toggle
+		exclLbl := "⊘ 标污染孔"
+		if allSelectedExcluded && hasSelection {
+			exclLbl = "⊘ 取消污染"
+		}
+		exclBG := t.Surface
+		exclFG := t.Danger
+		exclBC := t.Danger.Alpha(0.55)
+		if !hasSelection {
+			exclFG = t.TextMuted
+			exclBC = t.Border
+		} else if allSelectedExcluded {
+			exclBG = t.Danger.Alpha(0.10)
+			exclBC = t.Danger
+		}
+		exclBtn := ui.ButtonBase().Key("plate-geo-exclude").Label("标污染孔").
+			Disabled(!hasSelection).
+			Style(
+				style.Padding(float32(t.Spacing4), float32(t.Spacing8)),
+				style.Radius(float32(t.ControlRadius)),
+				style.Background(exclBG),
+				style.BorderWidth(1),
+				style.BorderColor(exclBC),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+				style.NoShrink(true),
+			).OnClick(func() {
+			if hasSelection && props.OnToggleExclude != nil {
+				props.OnToggleExclude(append([]string(nil), props.SelectedIDs...))
+			}
+		})
+		exclBtn.Children(func() {
+			ui.Text(exclLbl).Style(style.FontSize(float32(t.TextMeta)), style.FontWeight(style.Medium), style.TextColor(exclFG), style.SingleLine(true))
+		})
+
+		ui.Spacer()
+
+		// Right-hand clean tabular summary (e.g. "60 有效孔 + 36 PBS" or selected well range)
+		summaryText := fmt.Sprintf("%d 孔", total)
+		if pbsActive {
+			summaryText = fmt.Sprintf("%d 有效孔 + %d PBS", innerCount, ringCount)
+		} else if hasSelection {
+			sorted := append([]string(nil), props.SelectedIDs...)
+			sort.Strings(sorted)
+			if len(sorted) == 1 {
+				summaryText = sorted[0]
+			} else {
+				summaryText = fmt.Sprintf("%s–%s", sorted[0], sorted[len(sorted)-1])
+			}
+		}
+		ui.Box().Style(
+			style.Padding(float32(t.Spacing4), float32(t.Spacing8)),
+			style.Radius(float32(t.ControlRadius)),
+			style.Background(t.Elevated),
+			style.BorderWidth(1),
+			style.BorderColor(t.BorderSubtle),
+			style.NoShrink(true),
+		).Children(func() {
+			ui.Text(summaryText).Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted), style.SingleLine(true))
 		})
 	})
 }

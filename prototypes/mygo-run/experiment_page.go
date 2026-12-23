@@ -29,8 +29,10 @@ import (
 	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/labio"
 	"asterlab-mygo-prototype/internal/manuscript"
+	"asterlab-mygo-prototype/internal/reagent"
 	"asterlab-mygo-prototype/internal/shell"
 	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/internal/tools"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/internal/vault"
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
@@ -1759,7 +1761,123 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			}
 			return nil
 		}
+		buildCapsuleInfo := func(codeOrName string) (asterdoc.ReagentCapsuleInfo, bool) {
+			if a.tools == nil || len(a.tools.Pantry.Items) == 0 {
+				return asterdoc.ReagentCapsuleInfo{}, false
+			}
+			key := strings.TrimSpace(codeOrName)
+			if key == "" {
+				return asterdoc.ReagentCapsuleInfo{}, false
+			}
+			a.tools.EnsurePantryMetaLoaded()
+			for _, it := range a.tools.Pantry.Items {
+				if !strings.EqualFold(it.ID, key) && !strings.EqualFold(it.LabelCode, key) && !strings.EqualFold(it.Name, key) {
+					continue
+				}
+				meta := a.tools.MetaForPantryItem(it)
+				loc := a.tools.FormatPantryDisplayLocation(it)
+				if loc == "" {
+					loc = it.Location
+				}
+				initial := meta.RemainingQty
+				var sumOut float64
+				var sumIn float64
+				for _, tx := range meta.StockLedger {
+					if tx.Delta < 0 {
+						sumOut += -tx.Delta
+					} else if tx.Delta > 0 {
+						sumIn += tx.Delta
+					}
+				}
+				if sumOut > 0 {
+					initial = meta.RemainingQty + sumOut
+				}
+				if sumIn > initial {
+					initial = sumIn
+				}
+				info := asterdoc.ReagentCapsuleInfo{
+					ID:           it.ID,
+					Name:         it.Name,
+					LabelCode:    it.LabelCode,
+					CatalogNo:    meta.CatalogNo,
+					Location:     loc,
+					ExpiresOn:    it.ExpiresOn,
+					RemainingQty: meta.RemainingQty,
+					InitialQty:   initial,
+					QtyUnit:      meta.QtyUnit,
+					LowStockThr:  meta.LowStockThreshold,
+					Status:       it.Status,
+					Operator:     meta.Operator,
+					BoxSlot:      meta.BoxSlot,
+					BoxSlots:     tools.ItemBoxSlots(meta),
+				}
+				if meta.BoxID != "" {
+					for _, bx := range a.tools.PantryBoxes {
+						if bx.ID == meta.BoxID {
+							info.HasBox = true
+							info.BoxRows = bx.Rows
+							info.BoxCols = bx.Cols
+							break
+						}
+					}
+				}
+				return info, true
+			}
+			return asterdoc.ReagentCapsuleInfo{}, false
+		}
+		v.LookupPantryReagent = buildCapsuleInfo
+		v.OnDeductPantryReagent = func(codeOrID string, delta float64, unit, operator, note string) (asterdoc.ReagentCapsuleInfo, error) {
+			if a.tools == nil {
+				a.tools = a.newToolsWorkspace()
+			}
+			a.tools.EnsurePantryMetaLoaded()
+			key := strings.TrimSpace(codeOrID)
+			for _, it := range a.tools.Pantry.Items {
+				if !strings.EqualFold(it.ID, key) && !strings.EqualFold(it.LabelCode, key) && !strings.EqualFold(it.Name, key) {
+					continue
+				}
+				meta := a.tools.PantryMeta[it.ID]
+				if strings.TrimSpace(meta.QtyUnit) == "" && strings.TrimSpace(unit) != "" {
+					meta.QtyUnit = strings.TrimSpace(unit)
+				}
+				if strings.TrimSpace(operator) != "" {
+					meta.Operator = strings.TrimSpace(operator)
+				}
+				txNote := strings.TrimSpace(note)
+				if operator != "" {
+					txNote = strings.TrimSpace(operator + " · " + txNote)
+				}
+				reagent.ApplyTransaction(&meta.RemainingQty, &meta.StockLedger, reagent.StockTx{
+					Kind:          reagent.TxOut,
+					Delta:         -math.Abs(delta),
+					Unit:          meta.QtyUnit,
+					ExperimentRef: tab.FilePath,
+					Note:          txNote,
+				})
+				a.tools.PantryMeta[it.ID] = meta
+				if err := a.savePantryMeta(a.tools.PantryMeta); err != nil {
+					return asterdoc.ReagentCapsuleInfo{}, err
+				}
+				updated, _ := buildCapsuleInfo(it.ID)
+				return updated, nil
+			}
+			return asterdoc.ReagentCapsuleInfo{}, fmt.Errorf("未在试剂库中找到 %s", key)
+		}
+		v.OnOpenPantryDetail = func(code string) {
+			if a.tools == nil {
+				a.tools = a.newToolsWorkspace()
+			}
+			a.tools.LocatePantryItem(code)
+			if a.shell != nil {
+				a.shell.OpenPantryTab()
+			}
+		}
 		v.OnLocatePantryCode = func(code string) {
+			if _, ok := buildCapsuleInfo(code); ok {
+				if v.OpenReagentCapsule("", code) {
+					return
+				}
+			}
 			if a.tools == nil {
 				a.tools = a.newToolsWorkspace()
 			}

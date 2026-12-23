@@ -194,6 +194,372 @@ func ParseTabularData(data []byte, opts ...TabularOptions) (*TabularData, error)
 	}, nil
 }
 
+// ParsePlateReaderMatrix8x12 parses an 8×12 (96-well) plate-reader export from
+// pasted TSV/CSV text, CSV bytes, or XLSX bytes. It handles:
+//   - optional instrument metadata preamble lines (SpectraMax / BioTek / Tecan)
+//   - optional column header row (1..12, with or without leading corner label)
+//   - optional row label column (A..H)
+//   - bare 8×12 numeric grids without any headers
+//
+// Raw cell strings are preserved intact (including excluded/bubble or overflow
+// markers) alongside parsed *float64 values, aligned to A1..H12.
+func ParsePlateReaderMatrix8x12(data []byte, opts ...TabularOptions) (*PlateImportResult, error) {
+	var opt TabularOptions
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
+	tbl, err := ParseTabularData(data, opt)
+	if err != nil {
+		return nil, err
+	}
+
+	// 1. Labeled matrix (A..H row labels, optional 1..12 column header, optional reader preamble).
+	if res, ok := tryParseLabeledMatrix(tbl, 96); ok && res.Rows == 8 && res.Cols == 12 && len(res.Wells) > 0 {
+		return res, nil
+	}
+
+	// 2. Column-header-only matrix (1..12 header row followed by 8 unlabeled numeric rows).
+	if res, ok := tryParseHeaderOnly8x12(tbl); ok {
+		return res, nil
+	}
+
+	// 3. Bare unlabeled 8×12 numeric grid (possibly after metadata lines).
+	for start := 0; start <= len(tbl.Rows)-8; start++ {
+		slice := tbl.Rows[start : start+8]
+		if looksLike8x12NumericBlock(slice) {
+			res := newPlateResult(96, 8, 12, tbl)
+			for r := 0; r < 8; r++ {
+				for c := 0; c < 12; c++ {
+					setPlateWell(res, r, c, slice[r][c], "", "", 0)
+				}
+			}
+			for k := 0; k < start; k++ {
+				pre := tbl.Rows[k]
+				if len(pre) >= 2 {
+					kLow := strings.ToLower(strings.TrimSpace(pre[0]))
+					if kLow == "instrument" || kLow == "device" || kLow == "reader" || kLow == "仪器" {
+						if v := strings.TrimSpace(pre[1]); v != "" {
+							res.Instrument = v
+						}
+					}
+				}
+			}
+			finalizePlateOrder(res)
+			return res, nil
+		}
+	}
+
+	return nil, errors.New("labio: expected an 8x12 plate reader matrix (with or without A-H / 1-12 headers)")
+}
+
+func tryParseHeaderOnly8x12(tbl *TabularData) (*PlateImportResult, bool) {
+	for rIdx := 0; rIdx+8 < len(tbl.Rows); rIdx++ {
+		if nCols, sCol, ok := detectColumnHeaderRow(tbl.Rows[rIdx]); ok && nCols == 12 {
+			block := tbl.Rows[rIdx+1 : rIdx+9]
+			res := newPlateResult(96, 8, 12, tbl)
+			validRows := 0
+			for r := 0; r < 8; r++ {
+				row := block[r]
+				if len(row) < sCol+12 {
+					return nil, false
+				}
+				numericHits := 0
+				for c := 0; c < 12; c++ {
+					cell := strings.TrimSpace(row[sCol+c])
+					if _, err := parseFloatCell(cell); err == nil || IsMissingValue(cell) || IsOverflowValue(cell) {
+						numericHits++
+					}
+				}
+				if numericHits < 8 {
+					return nil, false
+				}
+				validRows++
+				for c := 0; c < 12; c++ {
+					setPlateWell(res, r, c, row[sCol+c], "", "", 0)
+				}
+			}
+			if validRows == 8 {
+				finalizePlateOrder(res)
+				return res, true
+			}
+		}
+	}
+	return nil, false
+}
+
+func looksLike8x12NumericBlock(rows [][]string) bool {
+	if len(rows) != 8 {
+		return false
+	}
+	numericCells := 0
+	for r := 0; r < 8; r++ {
+		if len(rows[r]) != 12 {
+			return false
+		}
+		for c := 0; c < 12; c++ {
+			cell := strings.TrimSpace(rows[r][c])
+			if _, err := parseFloatCell(cell); err == nil {
+				numericCells++
+			} else if !IsMissingValue(cell) && !IsOverflowValue(cell) {
+				return false
+			}
+		}
+	}
+	return numericCells > 0
+}
+
+// DataTableRawRecord holds a single raw well/group reading exported directly to
+// GraphPad Prism (.pzfx), Excel (.xlsx), or Tidy CSV (.csv) with zero in-app
+// statistical fitting or destructive deletion of excluded readings.
+type DataTableRawRecord struct {
+	Well          string   `json:"well"`
+	Row           string   `json:"row,omitempty"`
+	Col           int      `json:"col,omitempty"`
+	Group         string   `json:"group"`
+	SampleID      string   `json:"sampleId,omitempty"`
+	Role          string   `json:"role,omitempty"`
+	Concentration string   `json:"concentration,omitempty"`
+	Metric        string   `json:"metric"`
+	Value         *float64 `json:"value,omitempty"`
+	RawValue      string   `json:"rawValue"`
+	Unit          string   `json:"unit,omitempty"`
+	Excluded      bool     `json:"excluded,omitempty"`
+	ExcludeReason string   `json:"excludeReason,omitempty"`
+}
+
+// ExportDataTableRawCSV exports clean raw readings with explicit `excluded` and
+// `exclude_reason` columns so excluded readings remain preserved intact.
+func ExportDataTableRawCSV(records []DataTableRawRecord, opts ...TidyCSVOptions) ([]byte, error) {
+	obs := make([]TidyObservation, 0, len(records))
+	for _, r := range records {
+		raw := strings.TrimSpace(r.RawValue)
+		var val float64
+		missing := false
+		status := "ok"
+		if r.Value != nil {
+			val = *r.Value
+			if raw == "" {
+				raw = strconv.FormatFloat(val, 'g', -1, 64)
+			}
+			if val == 0 {
+				status = "zero"
+			}
+		} else if parsed, err := parseFloatCell(raw); err == nil {
+			val = parsed
+			if val == 0 {
+				status = "zero"
+			}
+		} else if IsOverflowValue(raw) {
+			missing = true
+			status = "overflow"
+		} else {
+			missing = true
+			status = "missing"
+		}
+		extra := map[string]string{}
+		if strings.TrimSpace(r.Concentration) != "" {
+			extra["concentration"] = strings.TrimSpace(r.Concentration)
+		}
+		if len(extra) == 0 {
+			extra = nil
+		}
+		metric := strings.TrimSpace(r.Metric)
+		if metric == "" {
+			metric = "raw_value"
+		}
+		obs = append(obs, TidyObservation{
+			SampleID:      strings.TrimSpace(r.SampleID),
+			Well:          strings.ToUpper(strings.TrimSpace(r.Well)),
+			Group:         strings.TrimSpace(r.Group),
+			Role:          strings.TrimSpace(r.Role),
+			Metric:        metric,
+			Value:         val,
+			ValueStatus:   status,
+			Missing:       missing,
+			RawValue:      raw,
+			Unit:          strings.TrimSpace(r.Unit),
+			DataKind:      "raw",
+			Excluded:      r.Excluded,
+			ExcludeReason: strings.TrimSpace(r.ExcludeReason),
+			Extra:         extra,
+		})
+	}
+	return ExportTidyCSV(obs, opts...)
+}
+
+// ExportDataTableRawXLSX exports raw readings as a two-sheet OOXML workbook:
+// Sheet 1 ("Raw Readings") with explicit Excluded flag, and Sheet 2 ("Plate 8x12")
+// preserving raw values (marked with " ⊘" when excluded). No statistical fitting is emitted.
+func ExportDataTableRawXLSX(title string, records []DataTableRawRecord) ([]byte, error) {
+	if len(records) == 0 {
+		return nil, errors.New("labio: no raw records to export")
+	}
+	sheetTitle := strings.TrimSpace(title)
+	if sheetTitle == "" {
+		sheetTitle = "Raw Readings"
+	}
+	typedRows := make([][]XLSXCell, 0, len(records)+1)
+	typedRows = append(typedRows, []XLSXCell{
+		StringCell("Well", true),
+		StringCell("Group", true),
+		StringCell("Sample ID", true),
+		StringCell("Role", true),
+		StringCell("Concentration", true),
+		StringCell("Metric", true),
+		StringCell("Raw Value", true),
+		StringCell("Unit", true),
+		StringCell("Excluded", true),
+		StringCell("Exclude Reason", true),
+	})
+	gridVals := map[string]string{}
+	for _, r := range records {
+		well := strings.ToUpper(strings.TrimSpace(r.Well))
+		raw := strings.TrimSpace(r.RawValue)
+		valCell := StringCell(raw)
+		if r.Value != nil && !math.IsNaN(*r.Value) && !math.IsInf(*r.Value, 0) {
+			valCell = NumberCell(*r.Value)
+			if raw == "" {
+				raw = strconv.FormatFloat(*r.Value, 'g', -1, 64)
+			}
+		} else if parsed, err := parseFloatCell(raw); err == nil {
+			valCell = NumberCell(parsed)
+		}
+		exclFlag := r.Excluded
+		typedRows = append(typedRows, []XLSXCell{
+			StringCell(well),
+			StringCell(strings.TrimSpace(r.Group)),
+			StringCell(strings.TrimSpace(r.SampleID)),
+			StringCell(strings.TrimSpace(r.Role)),
+			StringCell(strings.TrimSpace(r.Concentration)),
+			StringCell(strings.TrimSpace(r.Metric)),
+			valCell,
+			StringCell(strings.TrimSpace(r.Unit)),
+			{Bool: &exclFlag, Kind: XLSXCellBool},
+			StringCell(strings.TrimSpace(r.ExcludeReason)),
+		})
+		if well != "" {
+			cellText := raw
+			if r.Excluded && cellText != "" {
+				cellText += " ⊘"
+			} else if r.Excluded {
+				cellText = "⊘"
+			}
+			gridVals[well] = cellText
+		}
+	}
+
+	sheets := []XLSXSheet{
+		{
+			Name:      "Raw Readings",
+			TypedRows: typedRows,
+			FreezeTop: true,
+		},
+	}
+
+	if len(gridVals) > 0 {
+		matrixRows := make([][]string, 0, 8)
+		for row := 0; row < 8; row++ {
+			rowCells := make([]string, 13)
+			rowCells[0] = string(rune('A' + row))
+			for col := 0; col < 12; col++ {
+				wID := fmt.Sprintf("%c%d", 'A'+row, col+1)
+				rowCells[col+1] = gridVals[wID]
+			}
+			matrixRows = append(matrixRows, rowCells)
+		}
+		headers := []string{sheetTitle, "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"}
+		sheets = append(sheets, XLSXSheet{
+			Name:      "Plate 8x12",
+			Headers:   headers,
+			Rows:      matrixRows,
+			FreezeTop: true,
+		})
+	}
+	return ExportXLSX(sheets)
+}
+
+// ExportDataTablePrismPZFX exports raw readings grouped by human group name as a
+// GraphPad Prism `.pzfx` XML document, preserving excluded wells via `<d Excluded="1">`.
+// AsterLab performs zero in-app statistical fitting; Prism consumes these raw columns directly.
+func ExportDataTablePrismPZFX(title string, records []DataTableRawRecord) ([]byte, error) {
+	if len(records) == 0 {
+		return nil, errors.New("labio: no raw records to export to pzfx")
+	}
+	tblTitle := strings.TrimSpace(title)
+	if tblTitle == "" {
+		tblTitle = "Raw Plate Readings"
+	}
+	var groupOrder []string
+	groupData := map[string][]PZFXDatum{}
+	for _, r := range records {
+		raw := strings.TrimSpace(r.RawValue)
+		if r.Value == nil && raw == "" {
+			continue
+		}
+		grp := strings.TrimSpace(r.Group)
+		if grp == "" {
+			if strings.TrimSpace(r.SampleID) != "" {
+				grp = strings.TrimSpace(r.SampleID)
+			} else {
+				grp = "Ungrouped"
+			}
+		}
+		if _, seen := groupData[grp]; !seen {
+			groupOrder = append(groupOrder, grp)
+		}
+		var valPtr *float64
+		if r.Value != nil && !math.IsNaN(*r.Value) && !math.IsInf(*r.Value, 0) {
+			vc := *r.Value
+			valPtr = &vc
+			if raw == "" {
+				raw = strconv.FormatFloat(vc, 'g', -1, 64)
+			}
+		} else if parsed, err := parseFloatCell(raw); err == nil {
+			vc := parsed
+			valPtr = &vc
+		}
+		groupData[grp] = append(groupData[grp], PZFXDatum{
+			Value:    valPtr,
+			Raw:      raw,
+			Excluded: r.Excluded,
+		})
+	}
+	if len(groupOrder) == 0 {
+		return nil, errors.New("labio: no non-empty raw readings to export to pzfx")
+	}
+	yCols := make([]PZFXColumn, 0, len(groupOrder))
+	for _, grp := range groupOrder {
+		yCols = append(yCols, PZFXColumn{
+			Title:      grp,
+			Width:      120,
+			Decimals:   3,
+			Subcolumns: [][]PZFXDatum{groupData[grp]},
+		})
+	}
+	doc := PZFXDocument{
+		PrismXMLVersion: "5.00",
+		Infos: []PZFXInfo{
+			{
+				ID:    "Info0",
+				Title: tblTitle,
+				Notes: "Exported from AsterLab (raw data only; perform curve fitting/statistics in GraphPad Prism).",
+			},
+		},
+		Tables: []PZFXTable{
+			{
+				ID:         "Table0",
+				Title:      tblTitle,
+				TableType:  PZFXTableOneWay,
+				XFormat:    "none",
+				YFormat:    "replicates",
+				Replicates: 1,
+				YColumns:   yCols,
+			},
+		},
+	}
+	return ExportPZFX(doc)
+}
+
 // ImportPlateMatrix parses a 96-well (8x12) or 384-well (16x24) plate-reader export
 // from CSV, TSV, or XLSX — supporting labeled matrices (rows A..H/P, cols 1..12/24
 // with optional instrument header rows), bare numeric grids, and long-table formats

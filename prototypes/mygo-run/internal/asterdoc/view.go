@@ -159,6 +159,10 @@ type View struct {
 	OnExportTidyCSV         func(onlyTableID string)
 	OnCopyImage             func(pngBytes []byte) error
 	OnLocatePantryCode      func(code string)
+	OnOpenPantryDetail      func(code string)
+	LookupPantryReagent     func(codeOrName string) (ReagentCapsuleInfo, bool)
+	OnDeductPantryReagent   func(codeOrID string, delta float64, unit, operator, note string) (ReagentCapsuleInfo, error)
+	DefaultOperator         string
 	OnSlashInsert           func(stepID string, afterIndex int, block map[string]any)
 	OnAppendStepObservation func(stepID, kind, content string)
 	OnSetStepStatus         func(stepID string, status StepStatus)
@@ -238,6 +242,19 @@ type View struct {
 	overlayPlateState   plateui.InteractionState
 	openColPopover      string // "<moduleID>:<colKey>"
 	openFigSVGEdit      string
+	openDayOffsetStepID string
+	openReagentStepID   string
+	openReagentCode     string
+	openTimerStepID     string
+	stepCyclicTimers    map[string]*CyclicTimerState
+	reagentDeductQty    map[string]string
+	reagentDeductCustom map[string]bool
+	reagentDeductMsg    map[string]string
+	reagentDeductErr    map[string]string
+	reagentDilRatio     map[string]*string
+	reagentDilVol       map[string]*string
+	reagentDilUnit      map[string]*string
+	stepDayTimeBuf      map[string]*string
 	gridPointerDown     bool
 	gridPointerStart    ui.Point
 	gridDragging        bool
@@ -1265,6 +1282,9 @@ func (v *View) renderUnifiedLiveDocument() {
 								ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 									renderSingleSegment(vs, i == len(visualSegs)-1)
 								})
+								if !v.MobileCompact || v.openDayOffsetStepID == sn.ID || v.openTimerStepID == sn.ID || (sn.DayOffset != nil && *sn.DayOffset > 0) || sn.FixedTimeHHMM != "" || v.stepCyclicTimers[sn.ID] != nil {
+									v.renderStepHeaderGeometricPills(tok, sn, !v.ReadOnly)
+								}
 								if (collapsed && !v.MobileCompact && len(badges) > 0) || sn.ChecksTotal > 0 || sn.RunningTimers > 0 {
 									ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 										if collapsed && !v.MobileCompact {
@@ -1366,6 +1386,16 @@ func (v *View) renderUnifiedLiveDocument() {
 									})
 								}
 							})
+
+							if v.openDayOffsetStepID == sn.ID {
+								v.renderStepDayOffsetPopover(tok, sn)
+							}
+							if v.openTimerStepID == sn.ID {
+								v.renderCyclicTimerPopover(tok, sn)
+							}
+							if !collapsed || v.openReagentStepID == sn.ID {
+								v.renderStepReagentCapsules(tok, sn)
+							}
 
 							if collapsed {
 								if v.MobileCompact && len(badges) > 0 {

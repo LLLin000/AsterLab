@@ -56,9 +56,12 @@ type VivariumCage struct {
 	IDMethod       string                     `json:"idMethod,omitempty"`
 	AnimalIDs      string                     `json:"animalIds,omitempty"`
 	Status         string                     `json:"status"` // quarantine | active | in_study | breeding | archived
-	ExperimentRef  string                     `json:"experimentRef,omitempty"`
-	HealthNotes    string                     `json:"healthNotes,omitempty"`
-	UpdatedAt      string                     `json:"updatedAt,omitempty"`
+	ExperimentRef     string                      `json:"experimentRef,omitempty"`
+	HealthNotes       string                      `json:"healthNotes,omitempty"`
+	UpdatedAt         string                      `json:"updatedAt,omitempty"`
+	IndividualWeights []vivarium.IndividualWeight `json:"individualWeights,omitempty"`
+	HarvestRefs       []vivarium.HarvestCryoRef   `json:"harvestRefs,omitempty"`
+	Attritions        []vivarium.AttritionRecord  `json:"attritions,omitempty"`
 }
 
 // TotalAnimals returns total headcount (male + female) in the cage.
@@ -491,6 +494,7 @@ func (w *Workspace) OpenNewVivariumDialog() {
 	w.vivariumWeightF = 20.0
 	w.vivariumMobileWeightStr = fmt.Sprintf("%.1f", w.vivariumWeightF)
 	w.vivariumQDaysStr = strconv.Itoa(w.vivariumDraft.QuarantineDays)
+	w.vivS2().batchTotalCount = 0
 	w.VivariumDialogOpen = true
 	w.captureVivariumFormSnapshot()
 	w.Invalidate()
@@ -831,6 +835,9 @@ func renderVivariumView(w *Workspace, tok theme.Tokens) {
 				ui.Textf("%d 笼 · %d 只/尾", totalCages, totalAnimals).
 					Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
 				if totalCages > 0 {
+					components.Button("连续称重", components.ButtonSecondary).Key("viv-open-weigh-mb").Style(style.MinHeight(t.Space(11)), style.NoShrink(true)).OnClick(func() {
+						w.OpenVivariumWeighSheet("")
+					})
 					components.Button("+ 新建笼卡", components.ButtonPrimary).Style(style.MinHeight(t.Space(11)), style.NoShrink(true)).OnClick(func() {
 						w.OpenNewVivariumDialog()
 						w.Invalidate()
@@ -849,6 +856,9 @@ func renderVivariumView(w *Workspace, tok theme.Tokens) {
 			ui.Textf("%d 笼 · %d 只/尾", totalCages, totalAnimals).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
 			ui.Spacer()
 			if totalCages > 0 {
+				components.Button("连续称重", components.ButtonSecondary).Key("viv-open-weigh").Style(style.NoShrink(true)).OnClick(func() {
+					w.OpenVivariumWeighSheet("")
+				})
 				components.Button("+ 新建笼卡", components.ButtonPrimary).Style(style.NoShrink(true)).OnClick(func() {
 					w.OpenNewVivariumDialog()
 					w.Invalidate()
@@ -856,6 +866,7 @@ func renderVivariumView(w *Workspace, tok theme.Tokens) {
 			}
 		})
 	}
+	renderVivariumBulkFloatingBar(w, tok)
 
 	if totalCages == 0 {
 		ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing32), float32(tok.Spacing16)), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
@@ -1164,8 +1175,11 @@ func renderVivariumCageCard(w *Workspace, tok theme.Tokens, cg VivariumCage, now
 
 	card.Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-			// Header: Cage code + Strain + Status glyph
+			// Header: Cage code + Strain + Status glyph + multi-select checkbox
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				if w != nil {
+					renderVivariumSelectToggle(w, tok, cg)
+				}
 				ui.Text(cg.CageCode).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
 				ui.Text(cg.Strain).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 				vivariumStatusGlyph(tok, cg.Status, statusTxt)
@@ -1282,13 +1296,16 @@ func renderVivariumTableView(w *Workspace, tok theme.Tokens, filtered []Vivarium
 		spec, _ := labsticker.LookupAnimal(cg.Species)
 		switch col {
 		case 0:
-			btn := ui.ButtonBase().Key("viv-row-"+cg.ID).Label("查看笼卡 "+cg.CageCode).
-				Style(style.Width(style.Fill), style.Justify(style.Start)).OnClick(func() {
-				w.OpenVivariumPeek(cg)
-				w.Invalidate()
-			})
-			btn.Children(func() {
-				ui.Text(cg.CageCode).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+				renderVivariumSelectToggle(w, tok, cg)
+				btn := ui.ButtonBase().Key("viv-row-"+cg.ID).Label("查看笼卡 "+cg.CageCode).
+					Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start)).OnClick(func() {
+					w.OpenVivariumPeek(cg)
+					w.Invalidate()
+				})
+				btn.Children(func() {
+					ui.Text(cg.CageCode).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
+				})
 			})
 		case 1:
 			lbl := cg.Strain
@@ -1762,6 +1779,10 @@ func renderVivariumSidePeek(w *Workspace, tok theme.Tokens) {
 			})
 		}
 
+		// Sprint 2: Continuous Individual Weighing, Terminal Harvest Cryo Traceability & ARRIVE Attrition
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+		renderVivariumSidePeekSprint2(w, tok, cg)
+
 		// Inline experiment & welfare notes
 		ui.Column().Style(style.Width(style.Fill), style.Gap(4)).Children(func() {
 			ui.Text("关联实验课题").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
@@ -1829,6 +1850,8 @@ func (w *Workspace) RenderVivariumInspector(tok theme.Tokens) {
 }
 
 func renderVivariumDialog(w *Workspace, tok theme.Tokens) {
+	renderVivariumWeighOverlay(w, tok)
+	renderVivariumHarvestOverlay(w, tok)
 	c := ui.Current()
 	if isMobileToolsLayout() {
 		if !w.VivariumDialogOpen {
@@ -1909,6 +1932,9 @@ func renderVivariumDialog(w *Workspace, tok theme.Tokens) {
 						if w.vivariumDialogErr != "" {
 							kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerDanger, w.vivariumDialogErr, "", nil)
 						}
+
+						// 0. Sprint 2: GB 14925-2023 Batch Auto-Split & Copy Previous Cage
+						renderVivariumBatchSplitSection(w, tok, false)
 
 						// 1. Visual 8-species selector
 						ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -2142,8 +2168,8 @@ func renderVivariumDialog(w *Workspace, tok theme.Tokens) {
 							openSig.Set(false)
 						}
 					})
-					components.Button("保存笼卡", components.ButtonPrimary).OnClick(func() {
-						if w.SaveVivariumDraft() {
+					components.Button(w.vivariumPrimarySaveLabel(), components.ButtonPrimary).Key("viv-dlg-save").OnClick(func() {
+						if w.commitVivariumDialogPrimary() {
 							openSig.Set(false)
 						}
 						w.Invalidate()
@@ -2178,6 +2204,9 @@ func renderMobileVivariumCageRow(w *Workspace, tok theme.Tokens, cg VivariumCage
 	theme.ApplyTactilePress(row)
 	row.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(3))).Children(func() {
+			if w != nil {
+				renderVivariumSelectToggle(w, tok, cg)
+			}
 			labsticker.RenderAnimalSticker(cg.Species, 36)
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
@@ -2245,6 +2274,7 @@ func renderMobileVivariumLedgerList(w *Workspace, tok theme.Tokens, filtered []V
 			spec, _ := labsticker.LookupAnimal(cg.Species)
 			statusTxt, _ := vivariumStatusInfo(cg.Status)
 			ui.Row().Key("mb-viv-tbl-"+cg.ID).Style(style.Width(style.Fill), style.Padding(t.Space(3), t.Space(3)), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+				renderVivariumSelectToggle(w, tok, cg)
 				infoBtn := ui.ButtonBase().Key("mb-viv-tbl-open-"+cg.ID).
 					Label("查看笼卡 "+cg.CageCode).
 					Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start)).
@@ -2302,8 +2332,9 @@ func (w *Workspace) renderMobileVivariumPage(tok theme.Tokens, title string) {
 				_ = w.RequestCloseVivariumDialog()
 			})
 			ui.Text(title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-			components.Button("保存笼卡", components.ButtonPrimary).Key("mb-viv-dlg-save").Label("保存笼卡").Style(style.MinHeight(t.Space(11)), style.NoShrink(true)).OnClick(func() {
-				if w.SaveVivariumDraft() {
+			saveLbl := w.vivariumPrimarySaveLabel()
+			components.Button(saveLbl, components.ButtonPrimary).Key("mb-viv-dlg-save").Label(saveLbl).Style(style.MinHeight(t.Space(11)), style.NoShrink(true)).OnClick(func() {
+				if w.commitVivariumDialogPrimary() {
 					w.VivariumDialogOpen = false
 				}
 				w.Invalidate()
@@ -2336,6 +2367,8 @@ func (w *Workspace) renderMobileVivariumPage(tok theme.Tokens, title string) {
 				}); warn != "" {
 					kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerWarning, "GB 14925 "+warn, "", nil)
 				}
+
+				renderVivariumBatchSplitSection(w, tok, true)
 
 				ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
 					ui.Text("实验动物物种").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
