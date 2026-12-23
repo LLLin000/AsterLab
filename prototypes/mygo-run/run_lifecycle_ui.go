@@ -1565,16 +1565,99 @@ func (a *app) startNewRunForDesign(relPath, curSource string) {
 	a.invalidateUI()
 }
 
+type runDeviationFeedback struct {
+	isErr bool
+	msg   string
+}
+
+var (
+	runNoteDraftByKey         = map[string]string{}
+	runDeviationFeedbackByKey = map[string]runDeviationFeedback{}
+)
+
 func (a *app) saveUpdatedRun(relPath string, run *asterdoc.ScientificRun) bool {
 	if a.vault == nil || run == nil {
 		return false
 	}
 	if err := a.vault.SaveRun(run); err != nil {
 		a.setRunError(relPath, fmt.Sprintf("保存 Run 状态失败：%v", err))
+		bumpRunConsoleRev(run.RunID)
 		a.invalidateUI()
 		return false
 	}
 	a.setRunError(relPath, "")
+	bumpRunConsoleRev(run.RunID)
+	a.invalidateUI()
+	return true
+}
+
+func (a *app) recordRunDeviation(relPath string, run *asterdoc.ScientificRun, opID, kind string, noteSig *ui.Signal[string], draftKey, feedbackKey string) bool {
+	if run == nil {
+		return false
+	}
+	txt := ""
+	if noteSig != nil {
+		txt = strings.TrimSpace(noteSig.Peek())
+	}
+	if txt == "" && draftKey != "" {
+		txt = strings.TrimSpace(runNoteDraftByKey[draftKey])
+	}
+	if txt == "" {
+		msg := "请先输入偏离说明内容"
+		if kind == "observation" {
+			msg = "请先输入现场观察内容"
+		}
+		a.setRunError(relPath, msg)
+		if feedbackKey != "" {
+			runDeviationFeedbackByKey[feedbackKey] = runDeviationFeedback{isErr: true, msg: msg}
+		}
+		bumpRunConsoleRev(run.RunID)
+		a.invalidateUI()
+		return false
+	}
+	prevLen := len(run.Deviations)
+	if err := asterdoc.AppendRunDeviation(run, opID, kind, txt, time.Now()); err != nil {
+		msg := err.Error()
+		a.setRunError(relPath, msg)
+		if feedbackKey != "" {
+			runDeviationFeedbackByKey[feedbackKey] = runDeviationFeedback{isErr: true, msg: msg}
+		}
+		bumpRunConsoleRev(run.RunID)
+		a.invalidateUI()
+		return false
+	}
+	if !a.saveUpdatedRun(relPath, run) {
+		run.Deviations = run.Deviations[:prevLen]
+		msg := "保存失败，请重试"
+		if a.runErrByDoc != nil && strings.TrimSpace(a.runErrByDoc[relPath]) != "" {
+			msg = strings.TrimSpace(a.runErrByDoc[relPath])
+		}
+		if feedbackKey != "" {
+			runDeviationFeedbackByKey[feedbackKey] = runDeviationFeedback{isErr: true, msg: msg}
+		}
+		bumpRunConsoleRev(run.RunID)
+		a.invalidateUI()
+		return false
+	}
+	if noteSig != nil {
+		noteSig.Set("")
+	}
+	if draftKey != "" {
+		delete(runNoteDraftByKey, draftKey)
+	}
+	okMsg := "已记录偏离"
+	if kind == "observation" {
+		okMsg = "已记录现场观察"
+	}
+	if feedbackKey != "" {
+		runDeviationFeedbackByKey[feedbackKey] = runDeviationFeedback{isErr: false, msg: okMsg}
+	}
+	if a.shell != nil {
+		a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: okMsg})
+	}
+	if runHeatmapMobile() {
+		mygo.Haptics.Success()
+	}
 	bumpRunConsoleRev(run.RunID)
 	a.invalidateUI()
 	return true
@@ -1994,7 +2077,13 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 
 				// 2. Operation Stepper (or free-form bench observation composer for prose / custom experiments)
 				if len(run.Operations) == 0 {
-					noteSig := a.runInputSig("blank-run-note:"+run.RunID, "")
+					draftKey := "blank-run-note:" + run.RunID
+					fbKey := "blank-run-fb:" + run.RunID
+					noteSig := a.runInputSig(draftKey, "")
+					if curDraft, ok := runNoteDraftByKey[draftKey]; ok && curDraft != "" && strings.TrimSpace(noteSig.Peek()) == "" {
+						noteSig.Set(curDraft)
+					}
+					btnMinH := float32(tok.Spacing32 + tok.Spacing12)
 					ui.Column().Key("blank-run-notes-card:"+run.RunID).Style(
 						style.Width(style.Fill),
 						style.Padding(float32(tok.Spacing12)),
@@ -2008,38 +2097,40 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 						if run.Status == asterdoc.RunStatusRunning {
 							ta := ui.TextAreaBase(noteSig).Placeholder("记录本次执行的现场观察、操作备注或条件偏离…").Key("blank-run-note-input:" + run.RunID).Label("现场观察与执行记录")
 							styleRunRecessedInput(tok, ta, style.Height(float32(tok.Spacing48)*2))
+							ta.OnChange(func() {
+								cur := noteSig.Peek()
+								runNoteDraftByKey[draftKey] = cur
+								if strings.TrimSpace(cur) != "" {
+									delete(runDeviationFeedbackByKey, fbKey)
+								}
+							})
 							ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-								components.Button("记录现场观察", components.ButtonSecondary).OnClick(func() {
-									txt := strings.TrimSpace(noteSig.Peek())
-									if txt == "" {
-										a.setRunError(relPath, "请先输入现场观察内容")
-										a.invalidateUI()
-										return
-									}
-									if err := asterdoc.AppendRunDeviation(run, "", "observation", txt, time.Now()); err != nil {
-										a.setRunError(relPath, err.Error())
-										a.invalidateUI()
-										return
-									}
-									noteSig.Set("")
-									a.saveUpdatedRun(relPath, run)
+								obsBtn := components.Button("记录现场观察", components.ButtonSecondary).Key("blank-run-submit-obs:" + run.RunID).Style(style.MinHeight(btnMinH))
+								if mobileRun {
+									obsBtn.Style(style.Grow(1), style.MinWidth(0))
+								}
+								theme.ApplyTactilePress(obsBtn)
+								obsBtn.OnClick(func() {
+									a.recordRunDeviation(relPath, run, "", "observation", noteSig, draftKey, fbKey)
 								})
-								components.Button("记录偏离说明", components.ButtonGhost).OnClick(func() {
-									txt := strings.TrimSpace(noteSig.Peek())
-									if txt == "" {
-										a.setRunError(relPath, "请先输入偏离说明内容")
-										a.invalidateUI()
-										return
-									}
-									if err := asterdoc.AppendRunDeviation(run, "", "deviation", txt, time.Now()); err != nil {
-										a.setRunError(relPath, err.Error())
-										a.invalidateUI()
-										return
-									}
-									noteSig.Set("")
-									a.saveUpdatedRun(relPath, run)
+								devBtn := components.Button("记录偏离说明", components.ButtonSecondary).Key("blank-run-submit-dev:" + run.RunID).Style(style.MinHeight(btnMinH))
+								if mobileRun {
+									devBtn.Style(style.Grow(1), style.MinWidth(0))
+								}
+								theme.ApplyTactilePress(devBtn)
+								devBtn.OnClick(func() {
+									a.recordRunDeviation(relPath, run, "", "deviation", noteSig, draftKey, fbKey)
 								})
 							})
+							if fb, ok := runDeviationFeedbackByKey[fbKey]; ok && fb.msg != "" {
+								tone := kit.BannerSuccess
+								icon := lucide.Check()
+								if fb.isErr {
+									tone = kit.BannerDanger
+									icon = lucide.TriangleAlert()
+								}
+								kit.InlineBanner(tok, icon, tone, fb.msg, "", nil)
+							}
 						}
 						renderRunDeviationsSection(tok, run.Deviations)
 					})
@@ -4008,7 +4099,12 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 		defaultActual = strconv.FormatFloat(*op.ActualVolumeUL, 'f', -1, 64)
 	}
 	volSig := a.runInputSig("actual-vol:"+baseKey, defaultActual)
-	noteSig := a.runInputSig("actual-note:"+baseKey, op.ActualNote)
+	noteDraftKey := "actual-note:" + baseKey
+	noteFBKey := "actual-note-fb:" + baseKey
+	noteSig := a.runInputSig(noteDraftKey, op.ActualNote)
+	if curDraft, ok := runNoteDraftByKey[noteDraftKey]; ok && curDraft != "" && strings.TrimSpace(noteSig.Peek()) == "" {
+		noteSig.Set(curDraft)
+	}
 
 	syncDayAfterAdvance := func() {
 		daySig, exists := a.runInputSigs["run-day-filter:"+run.RunID]
@@ -4049,14 +4145,21 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 				ui.Text("执行备注 / 偏离说明").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 				ti := ui.TextInputBase(noteSig).Placeholder("记录实际操作观察或偏离").Key("run-act-note:" + baseKey).Label("执行备注或偏离说明")
-				styleRunRecessedInput(tok, ti)
+				styleRunRecessedInput(tok, ti, style.MinHeight(float32(tok.Spacing32+tok.Spacing12)))
+				ti.OnChange(func() {
+					cur := noteSig.Peek()
+					runNoteDraftByKey[noteDraftKey] = cur
+					if strings.TrimSpace(cur) != "" {
+						delete(runDeviationFeedbackByKey, noteFBKey)
+					}
+				})
 			})
 
 			// Clean 2-row thumb layout: secondary compact row (44dp) + full-width 48dp primary CTA
 			secH := float32(tok.Spacing32 + tok.Spacing12)
 			priH := float32(tok.Spacing48)
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				devBtn := components.Button("记偏离", components.ButtonGhost).Style(
+				devBtn := components.Button("记录偏离", components.ButtonSecondary).Key("run-submit-dev:" + baseKey).Style(
 					style.Grow(1),
 					style.MinWidth(0),
 					style.MinHeight(secH),
@@ -4064,18 +4167,7 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 				)
 				theme.ApplyTactilePress(devBtn)
 				devBtn.OnClick(func() {
-					txt := strings.TrimSpace(noteSig.Peek())
-					if txt == "" {
-						a.setRunError(relPath, "请先输入偏离或观察内容")
-						a.invalidateUI()
-						return
-					}
-					if err := asterdoc.AppendRunDeviation(run, op.OperationID, "deviation", txt, time.Now()); err != nil {
-						a.setRunError(relPath, err.Error())
-						a.invalidateUI()
-						return
-					}
-					a.saveUpdatedRun(relPath, run)
+					a.recordRunDeviation(relPath, run, op.OperationID, "deviation", noteSig, noteDraftKey, noteFBKey)
 				})
 				if op.Status != asterdoc.RunOpCompleted {
 					skipBtn := components.Button("跳过", components.ButtonGhost).Style(
@@ -4168,6 +4260,15 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 					a.saveUpdatedRun(relPath, run)
 				})
 			}
+			if fb, ok := runDeviationFeedbackByKey[noteFBKey]; ok && fb.msg != "" {
+				tone := kit.BannerSuccess
+				icon := lucide.Check()
+				if fb.isErr {
+					tone = kit.BannerDanger
+					icon = lucide.TriangleAlert()
+				}
+				kit.InlineBanner(tok, icon, tone, fb.msg, "", nil)
+			}
 			return
 		}
 
@@ -4183,24 +4284,20 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 				ui.Text("执行备注 / 偏离说明").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 				ti := ui.TextInputBase(noteSig).Placeholder("记录实际操作观察或偏离").Key("run-act-note:" + baseKey).Label("执行备注或偏离说明")
 				styleRunRecessedInput(tok, ti)
+				ti.OnChange(func() {
+					cur := noteSig.Peek()
+					runNoteDraftByKey[noteDraftKey] = cur
+					if strings.TrimSpace(cur) != "" {
+						delete(runDeviationFeedbackByKey, noteFBKey)
+					}
+				})
 			})
 			ui.Spacer()
 			ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.NoShrink(true)).Children(func() {
-				devBtn := components.Button("记录偏离", components.ButtonGhost).Style(style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)))
+				devBtn := components.Button("记录偏离", components.ButtonSecondary).Key("run-submit-dev:" + baseKey).Style(style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)))
 				theme.ApplyTactilePress(devBtn)
 				devBtn.OnClick(func() {
-					txt := strings.TrimSpace(noteSig.Peek())
-					if txt == "" {
-						a.setRunError(relPath, "请先输入偏离或观察内容")
-						a.invalidateUI()
-						return
-					}
-					if err := asterdoc.AppendRunDeviation(run, op.OperationID, "deviation", txt, time.Now()); err != nil {
-						a.setRunError(relPath, err.Error())
-						a.invalidateUI()
-						return
-					}
-					a.saveUpdatedRun(relPath, run)
+					a.recordRunDeviation(relPath, run, op.OperationID, "deviation", noteSig, noteDraftKey, noteFBKey)
 				})
 				if op.Status == asterdoc.RunOpCompleted {
 					amendBtn := components.Button("更正实测记录", components.ButtonSecondary).Style(style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)))

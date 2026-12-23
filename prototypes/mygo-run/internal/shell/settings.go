@@ -19,6 +19,24 @@ import (
 	"asterlab-mygo-prototype/internal/uikit/kit"
 )
 
+// CloseSettings closes the desktop or mobile Settings dialog cleanly.
+func (s *Shell) CloseSettings() {
+	if s == nil {
+		return
+	}
+	s.VaultSettingsOpen = false
+	if s.pool != nil {
+		s.pool.Bool("vault-settings-open", &s.VaultSettingsOpen).Set(false)
+	}
+	extra := s.mobileExtra()
+	extra.mobileSettingsLastOpen = false
+	extra.mobileSettingsDetail = false
+	if s.nousDockedSettings != nil {
+		s.nousDockedSettings.Set(false)
+	}
+	s.Invalidate()
+}
+
 // SettingsState holds presentation state for the settings dialog/page.
 type SettingsState struct {
 	Category string

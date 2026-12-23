@@ -1639,6 +1639,7 @@ func (s *Shell) renderDomainEventPill(tok theme.Tokens, ev schedule.Event) {
 	btn.OnClick(func() {
 		if s.OnOpenScheduleEvent != nil {
 			s.DayPopoverOpen = false
+			s.closeWeekAllDayPopover()
 			s.OnOpenScheduleEvent(ev)
 			s.Invalidate()
 		}
@@ -1692,8 +1693,16 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
 
-		// 2. All-Day / Unscheduled Hour Strip
-		ui.Row().Style(style.Width(style.Fill), style.Background(tok.Elevated), style.Gap(0)).Children(func() {
+		// 2. All-Day / Unscheduled Hour Strip (capped & domain-aggregated so massive
+		// vivarium/reagent counts never crush the 07:00-22:00 hourly timeline).
+		maxStripH := float32(tok.Spacing48 + tok.Spacing32 + tok.Spacing12)
+		ui.Row().Key("wk-allday-strip").Label("周视图全天栏").Style(
+			style.Width(style.Fill),
+			style.MaxHeight(maxStripH),
+			style.Overflow(style.Clip),
+			style.Background(tok.Elevated),
+			style.Gap(0),
+		).Children(func() {
 			ui.Row().Style(style.Width(gutterW), style.NoShrink(true), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Align(style.Center), style.Justify(style.End)).Children(func() {
 				ui.Text("全天").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 			})
@@ -1701,20 +1710,19 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 				day := day
 				ymd := day.Format("2006-01-02")
 				ui.Box().Style(style.Height(style.Fill), style.Width(1), style.Background(tok.Border))
-				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(float32(tok.Spacing4)), style.Gap(float32(tok.Spacing4))).Children(func() {
-					allDay := filterAllDayExps(byDate[ymd])
-					for _, exp := range allDay {
-						exp := exp
-						pillBtn := ui.ButtonBase().Key("wk-allday-"+exp.ID).Style(style.Width(style.Fill), style.Justify(style.Start)).Label(exp.Title)
-						pillBtn.Children(func() {
-							s.renderAppleEventPill(tok, exp, true)
-						})
-						pillBtn.OnClick(func() {
-							s.openExperiment(exp)
-						})
-					}
-					for _, dev := range evByDate[ymd] {
-						s.renderDomainEventPill(tok, dev)
+				allDay := filterAllDayExps(byDate[ymd])
+				domEvs := evByDate[ymd]
+				layout := buildWeekAllDayLayout(ymd, allDay, domEvs)
+				ui.Column().Key("wk-allday-col-"+ymd).Style(
+					style.Grow(1),
+					style.MinWidth(0),
+					style.MaxHeight(maxStripH),
+					style.Overflow(style.Clip),
+					style.Padding(float32(tok.Spacing4)),
+					style.Gap(float32(tok.Spacing4)),
+				).Children(func() {
+					for _, pill := range layout.Pills {
+						s.renderWeekAllDayPill(tok, ymd, pill, allDay, domEvs, layout)
 					}
 				})
 			}
@@ -1748,7 +1756,7 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 			// UI-04: Virtualized single-canvas week hourly grid with quantized ObserveInput —
 			// updates hover state only when the 5-min/30-min snapped line actually changes so
 			// horizontal pointer sweeps across columns cost zero full-window rebuilds.
-			axisBox := ui.Box().Key("wk-axis-canvas").Style(style.Width(style.Fill), style.Height(totalGridH))
+			axisBox := ui.Box().Key("wk-axis-canvas").Label("周视图时间轴").Style(style.Width(style.Fill), style.Height(totalGridH))
 			axisBox.OnHover(func(in bool) {
 				if !in || s.AnyModalOpen() {
 					s.weekHoverOn = false
@@ -2167,6 +2175,372 @@ func filterAllDayExps(exps []ExperimentItem) []ExperimentItem {
 		}
 	}
 	return out
+}
+
+const (
+	weekAllDayMaxVisibleRows = 3
+	weekAllDayMaxDirectRows  = 2
+)
+
+type weekAllDayPopState struct {
+	open bool
+	key  string
+}
+
+var weekAllDayPopStates weakShellMap[*weekAllDayPopState]
+
+func (s *Shell) weekAllDayPopState() *weekAllDayPopState {
+	if s == nil {
+		return &weekAllDayPopState{}
+	}
+	if st, ok := weekAllDayPopStates.get(s); ok && st != nil {
+		return st
+	}
+	st := &weekAllDayPopState{}
+	weekAllDayPopStates.set(s, st)
+	return st
+}
+
+func (s *Shell) weekAllDayPopoverOpen() bool {
+	if s == nil {
+		return false
+	}
+	st, ok := weekAllDayPopStates.get(s)
+	return ok && st != nil && st.open
+}
+
+func (s *Shell) closeWeekAllDayPopover() {
+	if s == nil {
+		return
+	}
+	st, ok := weekAllDayPopStates.get(s)
+	if !ok || st == nil {
+		return
+	}
+	st.open = false
+	if s.pool != nil {
+		s.pool.Bool("wk-allday-pop-open", &st.open).Set(false)
+	}
+}
+
+type weekAllDayPillKind int
+
+const (
+	weekAllDayPillExp weekAllDayPillKind = iota
+	weekAllDayPillEvent
+	weekAllDayPillVivariumSummary
+	weekAllDayPillReagentSummary
+	weekAllDayPillOverflow
+)
+
+type weekAllDayPill struct {
+	Kind     weekAllDayPillKind
+	Key      string
+	Label    string
+	Count    int
+	Severity schedule.Severity
+	AllDone  bool
+	Exp      ExperimentItem
+	Event    schedule.Event
+}
+
+type weekAllDayLayout struct {
+	Pills       []weekAllDayPill
+	VivariumEvs []schedule.Event
+	ReagentEvs  []schedule.Event
+	OtherEvs    []schedule.Event
+	HiddenCount int
+}
+
+func scheduleSeverityRank(sev schedule.Severity) int {
+	switch sev {
+	case schedule.SeverityDanger:
+		return 4
+	case schedule.SeverityWarning:
+		return 3
+	case schedule.SeveritySuccess:
+		return 2
+	default:
+		return 1
+	}
+}
+
+func worstSeverityAndDone(evs []schedule.Event) (schedule.Severity, bool) {
+	if len(evs) == 0 {
+		return schedule.SeverityInfo, false
+	}
+	best := evs[0].Severity
+	allDone := evs[0].Done
+	for _, ev := range evs[1:] {
+		if scheduleSeverityRank(ev.Severity) > scheduleSeverityRank(best) {
+			best = ev.Severity
+		}
+		if !ev.Done {
+			allDone = false
+		}
+	}
+	return best, allDone
+}
+
+// buildWeekAllDayLayout caps each day column in the Week View all-day strip to
+// at most 3 compact rows (<= 92px): direct items when total <= 2, or compact
+// domain summary pills ("动物房 · N 项" / "试剂 · N 项") plus "+ N 项" overflow.
+func buildWeekAllDayLayout(ymd string, allDayExps []ExperimentItem, domEvs []schedule.Event) weekAllDayLayout {
+	var layout weekAllDayLayout
+	total := len(allDayExps) + len(domEvs)
+	if total == 0 {
+		return layout
+	}
+	for _, ev := range domEvs {
+		switch ev.Domain {
+		case schedule.DomainVivarium:
+			layout.VivariumEvs = append(layout.VivariumEvs, ev)
+		case schedule.DomainReagent:
+			layout.ReagentEvs = append(layout.ReagentEvs, ev)
+		default:
+			layout.OtherEvs = append(layout.OtherEvs, ev)
+		}
+	}
+
+	if total <= weekAllDayMaxDirectRows {
+		for _, exp := range allDayExps {
+			layout.Pills = append(layout.Pills, weekAllDayPill{
+				Kind:  weekAllDayPillExp,
+				Key:   "wk-allday-" + exp.ID,
+				Label: exp.Title,
+				Count: 1,
+				Exp:   exp,
+			})
+		}
+		for _, ev := range domEvs {
+			layout.Pills = append(layout.Pills, weekAllDayPill{
+				Kind:     weekAllDayPillEvent,
+				Key:      "cal-dom-" + ev.ID,
+				Label:    ev.Title,
+				Count:    1,
+				Severity: ev.Severity,
+				AllDone:  ev.Done,
+				Event:    ev,
+			})
+		}
+		return layout
+	}
+
+	var expPills []weekAllDayPill
+	for _, exp := range allDayExps {
+		expPills = append(expPills, weekAllDayPill{
+			Kind:  weekAllDayPillExp,
+			Key:   "wk-allday-" + exp.ID,
+			Label: exp.Title,
+			Count: 1,
+			Exp:   exp,
+		})
+	}
+
+	var summaryPills []weekAllDayPill
+	var singleDomPills []weekAllDayPill
+
+	if len(layout.VivariumEvs) >= 2 {
+		sev, allDone := worstSeverityAndDone(layout.VivariumEvs)
+		summaryPills = append(summaryPills, weekAllDayPill{
+			Kind:     weekAllDayPillVivariumSummary,
+			Key:      "wk-allday-sum-viv-" + ymd,
+			Label:    fmt.Sprintf("动物房 · %d 项", len(layout.VivariumEvs)),
+			Count:    len(layout.VivariumEvs),
+			Severity: sev,
+			AllDone:  allDone,
+		})
+	} else if len(layout.VivariumEvs) == 1 {
+		ev := layout.VivariumEvs[0]
+		singleDomPills = append(singleDomPills, weekAllDayPill{
+			Kind:     weekAllDayPillEvent,
+			Key:      "cal-dom-" + ev.ID,
+			Label:    ev.Title,
+			Count:    1,
+			Severity: ev.Severity,
+			AllDone:  ev.Done,
+			Event:    ev,
+		})
+	}
+
+	if len(layout.ReagentEvs) >= 2 {
+		sev, allDone := worstSeverityAndDone(layout.ReagentEvs)
+		summaryPills = append(summaryPills, weekAllDayPill{
+			Kind:     weekAllDayPillReagentSummary,
+			Key:      "wk-allday-sum-reag-" + ymd,
+			Label:    fmt.Sprintf("试剂 · %d 项", len(layout.ReagentEvs)),
+			Count:    len(layout.ReagentEvs),
+			Severity: sev,
+			AllDone:  allDone,
+		})
+	} else if len(layout.ReagentEvs) == 1 {
+		ev := layout.ReagentEvs[0]
+		singleDomPills = append(singleDomPills, weekAllDayPill{
+			Kind:     weekAllDayPillEvent,
+			Key:      "cal-dom-" + ev.ID,
+			Label:    ev.Title,
+			Count:    1,
+			Severity: ev.Severity,
+			AllDone:  ev.Done,
+			Event:    ev,
+		})
+	}
+
+	for _, ev := range layout.OtherEvs {
+		singleDomPills = append(singleDomPills, weekAllDayPill{
+			Kind:     weekAllDayPillEvent,
+			Key:      "cal-dom-" + ev.ID,
+			Label:    ev.Title,
+			Count:    1,
+			Severity: ev.Severity,
+			AllDone:  ev.Done,
+			Event:    ev,
+		})
+	}
+
+	candidateCount := len(expPills) + len(summaryPills) + len(singleDomPills)
+	if candidateCount <= weekAllDayMaxVisibleRows {
+		layout.Pills = append(layout.Pills, expPills...)
+		layout.Pills = append(layout.Pills, summaryPills...)
+		layout.Pills = append(layout.Pills, singleDomPills...)
+		return layout
+	}
+
+	// Overflow: keep up to 2 high-signal rows (prioritizing domain summary pills
+	// that compress many events, then direct experiments, then single domain items)
+	// plus 1 compact "+ N 项" pill.
+	budget := weekAllDayMaxDirectRows
+	covered := 0
+	for _, p := range summaryPills {
+		if budget == 0 {
+			break
+		}
+		layout.Pills = append(layout.Pills, p)
+		covered += p.Count
+		budget--
+	}
+	for _, p := range expPills {
+		if budget == 0 {
+			break
+		}
+		layout.Pills = append(layout.Pills, p)
+		covered += p.Count
+		budget--
+	}
+	for _, p := range singleDomPills {
+		if budget == 0 {
+			break
+		}
+		layout.Pills = append(layout.Pills, p)
+		covered += p.Count
+		budget--
+	}
+	hidden := total - covered
+	if hidden > 0 {
+		layout.HiddenCount = hidden
+		layout.Pills = append(layout.Pills, weekAllDayPill{
+			Kind:  weekAllDayPillOverflow,
+			Key:   "wk-allday-more-" + ymd,
+			Label: fmt.Sprintf("+ %d 项", hidden),
+			Count: hidden,
+		})
+	}
+	return layout
+}
+
+func (s *Shell) renderWeekAllDayPill(tok theme.Tokens, ymd string, pill weekAllDayPill, allDayExps []ExperimentItem, domEvs []schedule.Event, layout weekAllDayLayout) {
+	switch pill.Kind {
+	case weekAllDayPillExp:
+		exp := pill.Exp
+		pillBtn := ui.ButtonBase().Key(pill.Key).Style(style.Width(style.Fill), style.Justify(style.Start)).Label(exp.Title)
+		pillBtn.Children(func() {
+			s.renderAppleEventPill(tok, exp, true)
+		})
+		pillBtn.OnClick(func() {
+			s.closeWeekAllDayPopover()
+			s.openExperiment(exp)
+		})
+	case weekAllDayPillEvent:
+		s.renderDomainEventPill(tok, pill.Event)
+	case weekAllDayPillVivariumSummary, weekAllDayPillReagentSummary, weekAllDayPillOverflow:
+		bg := tok.Fill2
+		bar := tok.BorderStrong
+		fg := tok.Text
+		var icon *ui.SVG
+		switch pill.Kind {
+		case weekAllDayPillVivariumSummary:
+			bg, bar, fg = domainEventColors(tok, schedule.Event{
+				Domain:   schedule.DomainVivarium,
+				Severity: pill.Severity,
+				Done:     pill.AllDone,
+			})
+			icon = lucide.PawPrint()
+		case weekAllDayPillReagentSummary:
+			bg, bar, fg = domainEventColors(tok, schedule.Event{
+				Domain:   schedule.DomainReagent,
+				Severity: pill.Severity,
+				Done:     pill.AllDone,
+			})
+			icon = lucide.Package()
+		}
+
+		btn := ui.ButtonBase().Key(pill.Key).
+			Label(pill.Label).
+			Style(
+				style.Width(style.Fill),
+				style.Justify(style.Start),
+				style.Padding(float32(tok.Spacing4)*0.35, float32(tok.Spacing4)),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Background(bg),
+				style.Hover(style.Background(tok.ElementHover)),
+				style.BorderWidth(0),
+				style.Cursor(style.CursorPointer),
+			)
+		btn.Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+				if icon != nil {
+					ui.Box().Style(style.Width(float32(tok.Spacing4)*0.75), style.Height(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)*0.35), style.Background(bar), style.NoShrink(true))
+					ui.Icon(icon).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(bar), style.NoShrink(true))
+				}
+				ui.Text(pill.Label).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.FontWeight(style.Medium),
+					style.FontFeatures("tnum"),
+					style.TextColor(fg),
+					style.SingleLine(true),
+					style.Ellipsis("…"),
+					style.Grow(1),
+					style.MinWidth(0),
+				)
+			})
+		})
+
+		st := s.weekAllDayPopState()
+		popSig := s.signalPool().Bool("wk-allday-pop-open", &st.open)
+		btn.OnClick(func() {
+			nextOpen := !(st.key == pill.Key && st.open)
+			st.key = pill.Key
+			st.open = nextOpen
+			popSig.Set(nextOpen)
+			s.Invalidate()
+		})
+		if st.key == pill.Key {
+			var popExps []ExperimentItem
+			var popEvs []schedule.Event
+			switch pill.Kind {
+			case weekAllDayPillVivariumSummary:
+				popEvs = layout.VivariumEvs
+			case weekAllDayPillReagentSummary:
+				popEvs = layout.ReagentEvs
+			case weekAllDayPillOverflow:
+				popExps = allDayExps
+				popEvs = domEvs
+			}
+			components.Popover(btn, popSig, func(panel ui.Element) {
+				s.renderDayPopover(panel, tok, ymd, popExps, popEvs)
+			})
+		}
+	}
 }
 
 func formatMinutesCompact(min int) string {

@@ -553,6 +553,12 @@ func (s *Shell) AnyModalOpen() bool {
 	if s.ExternalModalOpen || (s.IsExternalModalOpen != nil && s.IsExternalModalOpen()) {
 		return true
 	}
+	if s.nousStore != nil && s.nousStore.Overlay != nil && s.nousStore.Overlay.Peek() != nousui.OverlayNone {
+		return true
+	}
+	if s.weekAllDayPopoverOpen() {
+		return true
+	}
 	return s.VaultSettingsOpen || s.PaletteOpen || s.MobileMenuSheetOpen ||
 		s.MobileNousSheetOpen || s.DayPopoverOpen || s.VaultLauncherOpen ||
 		s.newFolderDialogOpen || s.FeedbackOpen || s.WelcomeOpen || s.GlobalSearchOpen
@@ -1376,6 +1382,7 @@ func (s *Shell) renderPage() {
 		s.renderWelcomeDialog()
 		if !inSplit {
 			s.renderSpotlightTour(tok)
+			s.renderNousRootOverlays()
 		}
 		if s.RenderOverlays != nil {
 			s.RenderOverlays()
@@ -2404,6 +2411,7 @@ func (s *Shell) renderSplitView() {
 			s.renderSpotlightTour(tok)
 		})
 	})
+	s.renderNousRootOverlays()
 }
 
 const timerStripCompactN = 2

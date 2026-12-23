@@ -192,14 +192,32 @@ type BasesRow struct {
 	RepeatOf   string   `json:"repeatOf,omitempty"`
 }
 
+type runSearchEntry struct {
+	badge     string
+	text      string
+	lowerText string
+}
+
+type cachedRunFile struct {
+	modTimeUnix int64
+	size        int64
+	designRel   string
+	designTitle string
+	runID       string
+	runNumber   int
+	entries     []runSearchEntry
+}
+
 // VaultIndex provides incremental caching, full-text search, backlinks, global timer
 // aggregation, and cross-experiment LabBases queries over a local Vault.
 type VaultIndex struct {
-	mu       sync.RWMutex
-	vault    *Vault
-	docs     map[string]IndexedDoc
-	semMu    sync.RWMutex
-	semCache map[string]semanticDocEntry
+	mu         sync.RWMutex
+	vault      *Vault
+	docs       map[string]IndexedDoc
+	semMu      sync.RWMutex
+	semCache   map[string]semanticDocEntry
+	runCacheMu sync.Mutex
+	runCache   map[string]cachedRunFile
 }
 
 // NewVaultIndex creates (and loads any cached `.asterlab/cache/index.json` for) v.
@@ -507,7 +525,8 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 	}
 }
 
-// SearchFullText searches titles, steps, metadata, and every line of non-template `.asterml` files.
+// SearchFullText searches titles, steps, metadata, every line of non-template `.asterml` files,
+// and persisted `.asterlab/runs/` execution records (deviations, observations, notes, and review conclusions).
 func (idx *VaultIndex) SearchFullText(query string, limit int) []SearchHit {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if idx == nil || q == "" {
@@ -516,10 +535,19 @@ func (idx *VaultIndex) SearchFullText(query string, limit int) []SearchHit {
 	if limit <= 0 {
 		limit = 50
 	}
-	idx.mu.RLock()
-	defer idx.mu.RUnlock()
 
 	var hits []SearchHit
+	seen := map[string]bool{}
+	addHit := func(h SearchHit) {
+		key := h.RelPath + "\x00" + h.Snippet
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		hits = append(hits, h)
+	}
+
+	idx.mu.RLock()
 	keys := make([]string, 0, len(idx.docs))
 	for k := range idx.docs {
 		keys = append(keys, k)
@@ -532,7 +560,7 @@ func (idx *VaultIndex) SearchFullText(query string, limit int) []SearchHit {
 			continue
 		}
 		if strings.Contains(strings.ToLower(d.Title+" "+d.Folder+" "+strings.Join(d.PantryCodes, " ")), q) {
-			hits = append(hits, SearchHit{
+			addHit(SearchHit{
 				RelPath: d.RelPath,
 				Title:   d.Title,
 				Folder:  d.Folder,
@@ -542,22 +570,19 @@ func (idx *VaultIndex) SearchFullText(query string, limit int) []SearchHit {
 				Status:  d.Status,
 			})
 			if len(hits) >= limit {
+				idx.mu.RUnlock()
 				return hits
 			}
 			continue
 		}
 		for li, ln := range d.Lines {
 			if strings.Contains(strings.ToLower(ln), q) {
-				snip := ln
-				if len([]rune(snip)) > 110 {
-					snip = string([]rune(snip)[:110]) + "…"
-				}
-				hits = append(hits, SearchHit{
+				addHit(SearchHit{
 					RelPath: d.RelPath,
 					Title:   d.Title,
 					Folder:  d.Folder,
 					LineNum: li + 1,
-					Snippet: snip,
+					Snippet: truncateMatchSnippet(ln, q, 110),
 					Date:    d.Date,
 					Status:  d.Status,
 				})
@@ -565,10 +590,267 @@ func (idx *VaultIndex) SearchFullText(query string, limit int) []SearchHit {
 			}
 		}
 		if len(hits) >= limit {
+			idx.mu.RUnlock()
 			return hits
 		}
 	}
+	idx.mu.RUnlock()
+
+	if len(hits) >= limit || idx.vault == nil {
+		return hits
+	}
+
+	runFiles := idx.loadRunSearchEntries()
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	for _, rf := range runFiles {
+		d, hasDoc := idx.docs[rf.designRel]
+		if hasDoc && d.IsTemplate {
+			continue
+		}
+		title := rf.designTitle
+		folder := filepath.ToSlash(filepath.Dir(rf.designRel))
+		if folder == "." {
+			folder = ""
+		}
+		date := ""
+		status := ""
+		if hasDoc {
+			if strings.TrimSpace(d.Title) != "" {
+				title = d.Title
+			}
+			folder = d.Folder
+			date = d.Date
+			status = d.Status
+		}
+		if strings.TrimSpace(title) == "" {
+			title = strings.TrimSuffix(filepath.Base(rf.designRel), filepath.Ext(rf.designRel))
+		}
+		for _, ent := range rf.entries {
+			if !strings.Contains(ent.lowerText, q) {
+				continue
+			}
+			prefix := fmt.Sprintf("%s · 第 %d 次执行：", ent.badge, rf.runNumber)
+			if rf.runNumber <= 0 {
+				prefix = ent.badge + "："
+			}
+			snip := prefix + truncateMatchSnippet(ent.text, q, 110)
+			addHit(SearchHit{
+				RelPath: rf.designRel,
+				Title:   title,
+				Folder:  folder,
+				LineNum: 0,
+				Snippet: snip,
+				Date:    date,
+				Status:  status,
+			})
+			if len(hits) >= limit {
+				return hits
+			}
+		}
+	}
 	return hits
+}
+
+func truncateMatchSnippet(raw, lowerQuery string, maxRunes int) string {
+	s := strings.Join(strings.Fields(strings.TrimSpace(raw)), " ")
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	qRunes := []rune(lowerQuery)
+	lowerRunes := []rune(strings.ToLower(s))
+	matchIdx := -1
+	if len(qRunes) > 0 && len(qRunes) <= len(lowerRunes) {
+		for i := 0; i <= len(lowerRunes)-len(qRunes); i++ {
+			match := true
+			for j := range qRunes {
+				if lowerRunes[i+j] != qRunes[j] {
+					match = false
+					break
+				}
+			}
+			if match {
+				matchIdx = i
+				break
+			}
+		}
+	}
+	if matchIdx < 0 || matchIdx+len(qRunes) <= maxRunes {
+		return string(runes[:maxRunes]) + "…"
+	}
+	start := matchIdx - maxRunes/3
+	if start < 0 {
+		start = 0
+	}
+	end := start + maxRunes
+	if end > len(runes) {
+		end = len(runes)
+		start = end - maxRunes
+		if start < 0 {
+			start = 0
+		}
+	}
+	out := string(runes[start:end])
+	if start > 0 {
+		out = "…" + out
+	}
+	if end < len(runes) {
+		out += "…"
+	}
+	return out
+}
+
+func extractRunSearchEntries(run *asterdoc.ScientificRun) []runSearchEntry {
+	var out []runSearchEntry
+	add := func(badge, text string) {
+		t := strings.TrimSpace(text)
+		if t == "" {
+			return
+		}
+		out = append(out, runSearchEntry{
+			badge:     badge,
+			text:      t,
+			lowerText: strings.ToLower(t),
+		})
+	}
+	for _, dev := range run.Deviations {
+		badge := "运行记录"
+		switch dev.Kind {
+		case "deviation":
+			badge = "运行偏离"
+		case "observation":
+			badge = "现场观察"
+		case "outlier_well":
+			if strings.TrimSpace(dev.WellID) != "" {
+				badge = "异常孔 " + strings.TrimSpace(dev.WellID)
+			} else {
+				badge = "异常孔"
+			}
+		case "outlier_well_cleared":
+			if strings.TrimSpace(dev.WellID) != "" {
+				badge = "恢复孔 " + strings.TrimSpace(dev.WellID)
+			} else {
+				badge = "恢复孔"
+			}
+		}
+		add(badge, dev.Content)
+	}
+	add("复盘结论", run.Conclusion)
+	add("下次改进", run.NextIterationNote)
+	add("提前终止", run.TerminationReason)
+	for _, op := range run.Operations {
+		opLabel := strings.TrimSpace(op.Title)
+		withOp := func(base string) string {
+			if opLabel == "" {
+				return base
+			}
+			return base + "（" + opLabel + "）"
+		}
+		add(withOp("执行备注"), op.ActualNote)
+		add(withOp("跳过步骤"), op.SkipReason)
+		if op.Readout != nil {
+			add(withOp("读数备注"), op.Readout.Note)
+		}
+		for _, am := range op.Amendments {
+			parts := make([]string, 0, 3)
+			if s := strings.TrimSpace(am.Reason); s != "" {
+				parts = append(parts, s)
+			}
+			if s := strings.TrimSpace(am.BeforeSummary); s != "" {
+				parts = append(parts, s)
+			}
+			if s := strings.TrimSpace(am.AfterSummary); s != "" {
+				parts = append(parts, s)
+			}
+			if len(parts) > 0 {
+				add(withOp("实测更正"), strings.Join(parts, " → "))
+			}
+		}
+	}
+	return out
+}
+
+func (idx *VaultIndex) loadRunSearchEntries() []cachedRunFile {
+	if idx == nil || idx.vault == nil || idx.vault.Root == "" {
+		return nil
+	}
+	dir := idx.vault.runsDir()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			idx.runCacheMu.Lock()
+			idx.runCache = nil
+			idx.runCacheMu.Unlock()
+		}
+		return nil
+	}
+
+	present := make(map[string]bool, len(entries))
+	out := make([]cachedRunFile, 0, len(entries))
+
+	idx.runCacheMu.Lock()
+	if idx.runCache == nil {
+		idx.runCache = map[string]cachedRunFile{}
+	}
+	for _, de := range entries {
+		name := de.Name()
+		lower := strings.ToLower(name)
+		if de.IsDir() || strings.Contains(lower, ".sync-conflict-") || !strings.HasSuffix(lower, ".json") {
+			continue
+		}
+		info, iErr := de.Info()
+		if iErr != nil {
+			continue
+		}
+		present[name] = true
+		mtime := info.ModTime().UnixNano()
+		size := info.Size()
+		if cached, ok := idx.runCache[name]; ok && cached.modTimeUnix == mtime && cached.size == size {
+			if cached.designRel != "" && len(cached.entries) > 0 {
+				out = append(out, cached)
+			}
+			continue
+		}
+		raw, rErr := os.ReadFile(filepath.Join(dir, name))
+		if rErr != nil {
+			continue
+		}
+		var run asterdoc.ScientificRun
+		if json.Unmarshal(raw, &run) != nil {
+			continue
+		}
+		cf := cachedRunFile{
+			modTimeUnix: mtime,
+			size:        size,
+			designRel:   normalizeRunDesignRelPath(run.DesignRelPath),
+			designTitle: strings.TrimSpace(run.DesignTitle),
+			runID:       strings.TrimSpace(run.RunID),
+			runNumber:   run.RunNumber,
+			entries:     extractRunSearchEntries(&run),
+		}
+		idx.runCache[name] = cf
+		if cf.designRel != "" && len(cf.entries) > 0 {
+			out = append(out, cf)
+		}
+	}
+	for k := range idx.runCache {
+		if !present[k] {
+			delete(idx.runCache, k)
+		}
+	}
+	idx.runCacheMu.Unlock()
+
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].designRel != out[j].designRel {
+			return out[i].designRel < out[j].designRel
+		}
+		if out[i].runNumber != out[j].runNumber {
+			return out[i].runNumber < out[j].runNumber
+		}
+		return out[i].runID < out[j].runID
+	})
+	return out
 }
 
 // BacklinksFor returns all experiments referencing targetRel via [[wikilinks]] or `repeat_of`.

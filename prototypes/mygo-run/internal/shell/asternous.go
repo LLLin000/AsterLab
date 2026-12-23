@@ -77,6 +77,7 @@ type nousSelectionBinding struct {
 var (
 	nousLiveDocProviders weakShellMap[func() *vault.LiveDocument]
 	nousPendingSelection weakShellMap[nousSelectionBinding]
+	nousStoreGenSigs     weakShellMap[*ui.Signal[int]]
 
 	nousSecretsMu       sync.Mutex
 	nousSecretsFallback = map[string]string{}
@@ -275,6 +276,9 @@ func (s *Shell) resetNousForVault() {
 	if s.nousOpen != nil {
 		s.nousOpen.Set(false)
 	}
+	if sig, ok := nousStoreGenSigs.get(s); ok && sig != nil {
+		sig.Set(sig.Peek() + 1)
+	}
 }
 
 // nousDocProvider builds the live accessor over the active document. All
@@ -465,6 +469,26 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 
 func (s *Shell) nousDocProviderPath() string { return s.nousDocProvider().Path() }
 
+func (s *Shell) ensureNousStoreGenSig() *ui.Signal[int] {
+	if sig, ok := nousStoreGenSigs.get(s); ok && sig != nil {
+		return sig
+	}
+	sig := ui.NewSignal(0)
+	nousStoreGenSigs.set(s, sig)
+	return sig
+}
+
+// ensureNousStoreRef creates the lightweight Signal-backed ChatStore without
+// spinning up LiveController, and wires root-level overlay mounting flags.
+func (s *Shell) ensureNousStoreRef() *nousui.ChatStore {
+	if s.nousStore == nil {
+		s.nousStore = nousui.NewChatStore()
+	}
+	s.nousStore.RootOverlayMounted = true
+	s.nousStore.OnRequestCloseHostSettings = s.CloseSettings
+	return s.nousStore
+}
+
 func (s *Shell) ensureNousStore() *nousui.ChatStore {
 	s.ensureNous()
 	return s.nousStore
@@ -472,9 +496,7 @@ func (s *Shell) ensureNousStore() *nousui.ChatStore {
 
 // ensureNous lazily creates the AsterNous store/controller pair.
 func (s *Shell) ensureNous() *nousadapter.LiveController {
-	if s.nousStore == nil {
-		s.nousStore = nousui.NewChatStore()
-	}
+	s.ensureNousStoreRef()
 	if s.nousCtrl == nil {
 		postFn := func(fn func()) {
 			if fn == nil {
@@ -711,6 +733,65 @@ func (s *Shell) renderNousPendingSelectionBar(tok theme.Tokens, pending string) 
 		components.IconButton(lucide.X(), "清除选中上下文", components.ButtonGhost).OnClick(func() {
 			s.clearNousPendingSelection()
 		})
+	})
+}
+
+func (s *Shell) nousRootChatCallbacks() nousui.ChatCallbacks {
+	return nousui.ChatCallbacks{
+		OnSend: func(prompt string) {
+			s.ensureNous().Send(prompt)
+			s.clearNousPendingSelection()
+		},
+		OnSteer: func(prompt string) {
+			s.ensureNous().Steer(prompt)
+		},
+		OnStop: func() {
+			if s.nousCtrl != nil {
+				s.nousCtrl.Cancel()
+			}
+		},
+		OnApprove: func(id string, ok bool) {
+			if s.nousCtrl != nil {
+				s.nousCtrl.Approve(id, ok)
+			}
+		},
+		OnSelectModel: func(modelID string) {
+			ctrl := s.ensureNous()
+			st := nousui.ApplyModelPreset(s.ensureNousStore().Settings.Peek(), modelID)
+			_ = ctrl.SaveSettings(st)
+		},
+		OnNewSession: func() {
+			s.ensureNous().NewSession()
+		},
+		OnSwitchSession: func(id string) {
+			_ = s.ensureNous().SwitchSession(id)
+		},
+		OnInsertAsterML: func(aml string) {
+			if err := s.ensureNous().InsertAsterML(aml); err != nil {
+				s.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
+			}
+		},
+		StaticOrb: s.nousStaticOrb,
+	}
+}
+
+// renderNousRootOverlays mounts the single standalone Tern-OMP overlay layer
+// (/login, /logout, /model, /sessions, /skills, /mcp, /usage) at the root
+// window layer for both desktop and mobile layouts.
+func (s *Shell) renderNousRootOverlays() {
+	if s == nil {
+		return
+	}
+	genSig := s.ensureNousStoreGenSig()
+	ui.DynamicOn(func() int {
+		return genSig.Get()
+	}, func(_ int) {
+		store := s.ensureNousStoreRef()
+		isMob := s.IsMobileLayout()
+		if store.MobilePreview != nil && store.MobilePreview.Peek() != isMob {
+			store.MobilePreview.Set(isMob)
+		}
+		nousui.RenderRootOverlays(store, s.nousRootChatCallbacks())
 	})
 }
 

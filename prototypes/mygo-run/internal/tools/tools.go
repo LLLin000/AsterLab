@@ -218,6 +218,11 @@ type Workspace struct {
 	vivariumDialogErr    string
 	vivariumHoldDelReady bool
 	vivariumFilterState  *craft.FilterBarState
+	vivariumPage         int
+	vivariumShowAll      bool
+	vivariumLastFiltKey  string
+	pantryTablePage      int
+	pantryTableShowAll   bool
 	VivariumPeekOpen     bool
 	vivariumPeekID       string
 	lastDeletedCage      *VivariumCage
@@ -331,11 +336,30 @@ func (w *Workspace) ResetPantryState() {
 	w.pantryDialogErr = ""
 	w.boxDialogErr = ""
 	w.PantryExportJSON = ""
+	w.pantryTablePage = 0
+	w.pantryTableShowAll = false
+	w.VivariumCages = nil
+	w.vivariumLoaded = false
+	w.vivariumSearch = ""
+	w.vivariumFilter = ""
+	w.vivariumFilterState = nil
+	w.vivariumPage = 0
+	w.vivariumShowAll = false
+	w.vivariumLastFiltKey = ""
+	w.VivariumDialogOpen = false
+	w.VivariumPeekOpen = false
+	w.vivariumPeekID = ""
+	w.vivariumEditingID = ""
+	w.vivariumDialogErr = ""
+	w.vivariumHoldDelReady = false
+	w.lastDeletedCage = nil
+	w.lastDeletedCageIdx = 0
 	w.Error = ""
 	w.Status = ""
 	w.ReloadPantry()
 	w.EnsurePantryMetaLoaded()
 	w.EnsurePantryBoxesLoaded()
+	w.EnsureVivariumLoaded()
 }
 
 func (w *Workspace) SavePantry() {

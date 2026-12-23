@@ -769,6 +769,11 @@ func (a *app) commitDocumentEdit(relPath, nextSource string, takeEditSnapshot bo
 		}
 		return err
 	}
+	if _, statErr := os.Stat(a.vault.AbsPath(relPath)); os.IsNotExist(statErr) {
+		// Refuse to stage an emergency draft or resurrect a file that has been moved or deleted.
+		a.clearEmergencyDraft(relPath)
+		return statErr
+	}
 	ld, err := a.docStore.Open(relPath)
 	if err != nil {
 		if a.shell != nil {
@@ -786,6 +791,9 @@ func (a *app) commitDocumentEdit(relPath, nextSource string, takeEditSnapshot bo
 		}
 		return err
 	}
+	// Clear the crash-recovery draft once disk write succeeded so a subsequent move + restart
+	// can never resurrect the old path as a zombie duplicate.
+	a.clearEmergencyDraft(relPath)
 	ld.NotifySaved(a.vault, false)
 	if takeEditSnapshot {
 		_, _, _ = a.snapshotDocFile(relPath, "edit", false)
@@ -1313,33 +1321,167 @@ func (a *app) confirmCreateVaultExperiment() {
 	a.openVaultFileInActivePane(entry.RelPath, entry.Title)
 }
 
+func remapRelPathOrPrefix(path, oldRel, newRel string) (string, bool) {
+	if path == oldRel {
+		return newRel, true
+	}
+	prefix := oldRel + "/"
+	if strings.HasPrefix(path, prefix) {
+		return newRel + "/" + strings.TrimPrefix(path, prefix), true
+	}
+	return path, false
+}
+
+func migrateStringKeyedMap[V any](m map[string]V, oldRel, newRel string) {
+	if m == nil {
+		return
+	}
+	type moveItem struct {
+		oldKey string
+		newKey string
+		val    V
+	}
+	var moves []moveItem
+	for k, v := range m {
+		if nk, ok := remapRelPathOrPrefix(k, oldRel, newRel); ok {
+			moves = append(moves, moveItem{oldKey: k, newKey: nk, val: v})
+		}
+	}
+	for _, mv := range moves {
+		delete(m, mv.oldKey)
+		m[mv.newKey] = mv.val
+	}
+}
+
+func deleteMatchingPathKeys[V any](m map[string]V, relPath string) {
+	if m == nil {
+		return
+	}
+	for k := range m {
+		if _, ok := remapRelPathOrPrefix(k, relPath, relPath); ok {
+			delete(m, k)
+		}
+	}
+}
+
+func (a *app) migrateDocPathState(oldRel, newRel string) {
+	if a == nil {
+		return
+	}
+	oldRel = strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(oldRel)), "./")
+	newRel = strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(newRel)), "./")
+	if oldRel == "" || newRel == "" || oldRel == newRel {
+		return
+	}
+	a.clearEmergencyDraft(oldRel)
+	if a.docStore != nil {
+		var nested []string
+		for k := range a.docStore.Docs {
+			if strings.HasPrefix(k, oldRel+"/") {
+				nested = append(nested, k)
+			}
+		}
+		a.docStore.RenameKey(oldRel, newRel)
+		for _, k := range nested {
+			a.clearEmergencyDraft(k)
+			if nk, ok := remapRelPathOrPrefix(k, oldRel, newRel); ok {
+				a.docStore.RenameKey(k, nk)
+			}
+		}
+	}
+	migrateStringKeyedMap(a.liveTitleDrafts, oldRel, newRel)
+	migrateStringKeyedMap(a.liveDateDrafts, oldRel, newRel)
+	migrateStringKeyedMap(a.liveEditorSynced, oldRel, newRel)
+	migrateStringKeyedMap(a.pendingFindQuery, oldRel, newRel)
+	migrateStringKeyedMap(a.docSelectedStep, oldRel, newRel)
+	migrateStringKeyedMap(a.docActiveSelection, oldRel, newRel)
+	migrateStringKeyedMap(a.sealedDocCache, oldRel, newRel)
+	migrateStringKeyedMap(a.activeRunByDoc, oldRel, newRel)
+	migrateStringKeyedMap(a.reviewRunByDoc, oldRel, newRel)
+	migrateStringKeyedMap(a.runErrByDoc, oldRel, newRel)
+	migrateStringKeyedMap(a.cachedAssays, oldRel, newRel)
+	migrateStringKeyedMap(a.liveEditors, oldRel, newRel)
+
+	// Migrate header sync draft keys stored inside docFindQueries.
+	if a.docFindQueries != nil {
+		for _, pfx := range []string{"hdr-sync-title:", "hdr-sync-date:"} {
+			type moveItem struct {
+				oldKey string
+				newKey string
+				val    *string
+			}
+			var moves []moveItem
+			for k, v := range a.docFindQueries {
+				if strings.HasPrefix(k, pfx) {
+					rel := strings.TrimPrefix(k, pfx)
+					if nk, ok := remapRelPathOrPrefix(rel, oldRel, newRel); ok {
+						moves = append(moves, moveItem{oldKey: k, newKey: pfx + nk, val: v})
+					}
+				}
+			}
+			for _, mv := range moves {
+				delete(a.docFindQueries, mv.oldKey)
+				a.docFindQueries[mv.newKey] = mv.val
+			}
+		}
+	}
+
+	// Evict liveViews and view-keyed UI state bound to the old path so closures cannot capture oldRel.
+	for k := range a.liveViews {
+		parts := strings.SplitN(k, "|", 3)
+		if len(parts) == 3 {
+			if _, ok := remapRelPathOrPrefix(parts[2], oldRel, newRel); ok {
+				delete(a.liveViews, k)
+				delete(a.prevViewFocusedCell, k)
+				delete(a.prevViewSelectedGroup, k)
+				delete(a.prevViewSelectedGroupSet, k)
+			}
+		}
+	}
+	if nk, ok := remapRelPathOrPrefix(a.prevActiveFilePath, oldRel, newRel); ok {
+		a.prevActiveFilePath = nk
+	}
+	if nk, ok := remapRelPathOrPrefix(a.lastWorkbenchSourceFile, oldRel, newRel); ok {
+		a.lastWorkbenchSourceFile = nk
+	}
+	if a.tools != nil {
+		if nk, ok := remapRelPathOrPrefix(a.tools.WritebackTarget.DocumentPath, oldRel, newRel); ok {
+			a.tools.WritebackTarget.DocumentPath = nk
+		}
+		if a.tools.PendingWriteback != nil {
+			if nk, ok := remapRelPathOrPrefix(a.tools.PendingWriteback.Target.DocumentPath, oldRel, newRel); ok {
+				a.tools.PendingWriteback.Target.DocumentPath = nk
+			}
+		}
+	}
+	if a.shell != nil {
+		if nk, ok := remapRelPathOrPrefix(a.shell.CurrentDocRelPath, oldRel, newRel); ok {
+			a.shell.CurrentDocRelPath = nk
+		}
+		a.shell.SyncFileRename(oldRel, newRel, "")
+	}
+	a.lastCompanionKey = ""
+}
+
 func (a *app) moveVaultFile(srcRel, destFolderRel string) {
 	if a.vault == nil || srcRel == "" {
 		return
+	}
+	// Flush any dirty in-memory LiveDocument before moving so latest edits travel with the file.
+	if a.docStore != nil {
+		if ld, ok := a.docStore.Docs[srcRel]; ok && ld != nil {
+			_ = ld.Flush()
+		}
 	}
 	newRel, err := a.vault.Move(srcRel, destFolderRel)
 	if err != nil {
 		a.syncErr = fmt.Sprintf("移动失败：%v", err)
 		return
 	}
-	if a.docStore != nil {
-		a.docStore.RenameKey(srcRel, newRel)
+	if newRel == srcRel {
+		return
 	}
-	if a.docSelectedStep != nil {
-		if st, ok := a.docSelectedStep[srcRel]; ok {
-			delete(a.docSelectedStep, srcRel)
-			a.docSelectedStep[newRel] = st
-		}
-	}
-	if a.tools != nil && a.tools.WritebackTarget.DocumentPath == srcRel {
-		a.tools.WritebackTarget.DocumentPath = newRel
-		if a.tools.PendingWriteback != nil && a.tools.PendingWriteback.Target.DocumentPath == srcRel {
-			a.tools.PendingWriteback.Target.DocumentPath = newRel
-		}
-	}
-	if a.shell != nil {
-		a.shell.SyncFileRename(srcRel, newRel, "")
-	}
+	a.migrateDocPathState(srcRel, newRel)
 	a.refreshVaultTreeAndCalendar()
 	a.saveVaultWorkspace()
 }
@@ -1352,11 +1494,31 @@ func (a *app) deleteVaultFile(relPath string) {
 		a.syncErr = fmt.Sprintf("移入回收站失败：%v", err)
 		return
 	}
+	a.clearEmergencyDraft(relPath)
 	if a.docStore != nil {
 		a.docStore.Evict(relPath)
 	}
-	if a.docSelectedStep != nil {
-		delete(a.docSelectedStep, relPath)
+	deleteMatchingPathKeys(a.liveTitleDrafts, relPath)
+	deleteMatchingPathKeys(a.liveDateDrafts, relPath)
+	deleteMatchingPathKeys(a.liveEditorSynced, relPath)
+	deleteMatchingPathKeys(a.pendingFindQuery, relPath)
+	deleteMatchingPathKeys(a.docSelectedStep, relPath)
+	deleteMatchingPathKeys(a.docActiveSelection, relPath)
+	deleteMatchingPathKeys(a.sealedDocCache, relPath)
+	deleteMatchingPathKeys(a.activeRunByDoc, relPath)
+	deleteMatchingPathKeys(a.reviewRunByDoc, relPath)
+	deleteMatchingPathKeys(a.runErrByDoc, relPath)
+	deleteMatchingPathKeys(a.liveEditors, relPath)
+	for k := range a.liveViews {
+		parts := strings.SplitN(k, "|", 3)
+		if len(parts) == 3 {
+			if _, ok := remapRelPathOrPrefix(parts[2], relPath, relPath); ok {
+				delete(a.liveViews, k)
+				delete(a.prevViewFocusedCell, k)
+				delete(a.prevViewSelectedGroup, k)
+				delete(a.prevViewSelectedGroupSet, k)
+			}
+		}
 	}
 	if a.tools != nil && a.tools.HasExplicitWritebackTarget() && a.tools.WritebackTarget.DocumentPath == relPath {
 		a.tools.ClearWritebackTarget()
@@ -1365,6 +1527,7 @@ func (a *app) deleteVaultFile(relPath string) {
 	if a.shell != nil {
 		a.shell.CloseTabsForFile(relPath)
 	}
+	a.lastCompanionKey = ""
 	a.refreshVaultTreeAndCalendar()
 	a.saveVaultWorkspace()
 }

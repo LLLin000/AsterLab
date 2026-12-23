@@ -67,20 +67,35 @@ func (c VivariumCage) TotalAnimals() int {
 }
 
 // EnsureVivariumLoaded lazily loads saved cages from Callbacks.LoadVivarium.
+// It does not lock vivariumLoaded when no loader is configured or when loading fails,
+// so mounting/reopening a Vault always loads persisted cages cleanly.
 func (w *Workspace) EnsureVivariumLoaded() {
 	if w.vivariumLoaded {
 		return
 	}
-	w.vivariumLoaded = true
 	if w.Callbacks.LoadVivarium == nil {
 		return
 	}
-	if cages, err := w.Callbacks.LoadVivarium(); err == nil && cages != nil {
-		w.VivariumCages = cages
+	cages, err := w.Callbacks.LoadVivarium()
+	if err != nil {
+		return
+	}
+	w.vivariumLoaded = true
+	if cages != nil {
+		w.VivariumCages = append([]VivariumCage(nil), cages...)
+	} else {
+		w.VivariumCages = nil
 	}
 }
 
 func (w *Workspace) saveVivarium() error {
+	// Guard against overwriting persisted cages from an unloaded empty workspace.
+	if w.Callbacks.LoadVivarium != nil && !w.vivariumLoaded {
+		w.EnsureVivariumLoaded()
+		if !w.vivariumLoaded {
+			return fmt.Errorf("动物房台账尚未载入，已阻止覆盖保存")
+		}
+	}
 	var err error
 	if w.Callbacks.SaveVivarium != nil {
 		err = w.Callbacks.SaveVivarium(w.VivariumCages)
@@ -415,6 +430,7 @@ func (w *Workspace) SaveVivariumDraft() bool {
 	w.vivariumDraft.HealthNotes = strings.TrimSpace(w.vivariumDraft.HealthNotes)
 	w.vivariumDraft.UpdatedAt = time.Now().Format("2006-01-02 15:04")
 
+	prevCages := append([]VivariumCage(nil), w.VivariumCages...)
 	if w.vivariumEditingID == "" {
 		w.vivariumDraft.ID = fmt.Sprintf("viv-%d", time.Now().UnixNano())
 		w.VivariumCages = append(w.VivariumCages, w.vivariumDraft)
@@ -435,6 +451,7 @@ func (w *Workspace) SaveVivariumDraft() bool {
 	}
 
 	if err := w.saveVivarium(); err != nil {
+		w.VivariumCages = prevCages
 		w.vivariumDialogErr = err.Error()
 		return false
 	}
@@ -540,20 +557,42 @@ func vivariumMatchesFilter(c VivariumCage, query, filter string) bool {
 	return strings.Contains(hay, q)
 }
 
+func vivariumFilterSnapshotKey(fs *kit.FilterBarState) string {
+	if fs == nil {
+		return ""
+	}
+	q := ""
+	if fs.Query != nil {
+		q = fs.Query.Get()
+	}
+	savedID := ""
+	if fs.SavedViewID != nil {
+		savedID = fs.SavedViewID.Get()
+	}
+	var parts []string
+	if fs.Active != nil {
+		for _, af := range fs.Active.Get() {
+			parts = append(parts, af.FieldKey+"="+af.Value)
+		}
+	}
+	sort.Strings(parts)
+	return q + "\x00" + savedID + "\x00" + strings.Join(parts, "\x01")
+}
+
 func vivariumMatchesFilterState(c VivariumCage, fs *kit.FilterBarState) bool {
 	if fs == nil {
 		return true
 	}
 	q := ""
 	if fs.Query != nil {
-		q = fs.Query.Peek()
+		q = fs.Query.Get()
 	}
 	if !vivariumMatchesFilter(c, q, "") {
 		return false
 	}
 	var active []kit.ActiveFilter
 	if fs.Active != nil {
-		active = fs.Active.Peek()
+		active = fs.Active.Get()
 	}
 	if len(active) == 0 {
 		return true
@@ -738,101 +777,216 @@ func renderVivariumView(w *Workspace, tok theme.Tokens) {
 		}
 	}
 	renderVivariumFilterBar(tok, w.vivariumFilterState, fields, savedViews, "搜笼号、品系、基因型、伦理批件或实验…")
-	w.vivariumSearch = w.vivariumFilterState.Query.Peek()
 
-	var filtered []VivariumCage
-	for _, cg := range w.VivariumCages {
-		if vivariumMatchesFilterState(cg, w.vivariumFilterState) {
-			filtered = append(filtered, cg)
+	// Reactive results region: updates immediately on query, saved quick-view chips, or +筛选 pills
+	// without rebuilding/unfocusing the search field or issuing a coarse full-window Invalidate().
+	const vivariumPageSize = 12
+	pageRev := ui.NewSignal(w.vivariumPage)
+	showAllSig := ui.NewSignal(w.vivariumShowAll)
+	type vivResultsKey struct {
+		filter  string
+		page    int
+		showAll bool
+	}
+	ui.DynamicOn(func() vivResultsKey {
+		fk := vivariumFilterSnapshotKey(w.vivariumFilterState)
+		return vivResultsKey{
+			filter:  fk,
+			page:    pageRev.Get(),
+			showAll: showAllSig.Get(),
 		}
-	}
+	}, func(rk vivResultsKey) {
+		if w.vivariumLastFiltKey != rk.filter {
+			w.vivariumLastFiltKey = rk.filter
+			w.vivariumPage = 0
+			rk.page = 0
+		}
+		if w.vivariumFilterState != nil && w.vivariumFilterState.Query != nil {
+			w.vivariumSearch = w.vivariumFilterState.Query.Peek()
+		}
 
-	if len(filtered) == 0 {
-		ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing24), float32(tok.Spacing16)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			ui.Text("无匹配笼卡").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted))
-			components.Button("清空筛选", components.ButtonSecondary).OnClick(func() {
-				w.vivariumFilterState.Query.Set("")
-				w.vivariumFilterState.ClearFilters()
-				w.Invalidate()
+		var filtered []VivariumCage
+		for _, cg := range w.VivariumCages {
+			if vivariumMatchesFilterState(cg, w.vivariumFilterState) {
+				filtered = append(filtered, cg)
+			}
+		}
+
+		if len(filtered) == 0 {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing24), float32(tok.Spacing16)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Text("无匹配笼卡").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted))
+				components.Button("清空筛选", components.ButtonSecondary).OnClick(func() {
+					w.vivariumFilterState.Query.Set("")
+					w.vivariumFilterState.ClearFilters()
+				})
 			})
-		})
-		return
-	}
-
-	if w.vivariumViewTab == 1 {
-		if mobileLayout {
-			renderMobileVivariumLedgerList(w, tok, filtered)
 			return
 		}
-		renderVivariumTableView(w, tok, filtered)
-		return
-	}
 
-	// Cage Card Rack View grouped by facility grade
-	gradeOrder := []string{"SPF", "conventional", "isolator", "aquatic"}
-	buckets := map[string][]VivariumCage{}
-	for _, cg := range filtered {
-		g := cg.FacilityGrade
-		if g == "" {
-			g = "SPF"
+		if w.vivariumViewTab == 1 {
+			if mobileLayout {
+				pageList, pageIdx, totalPages, startIdx, endIdx := paginateSlice(filtered, rk.page, vivariumPageSize, rk.showAll)
+				w.vivariumPage = pageIdx
+				renderMobileVivariumLedgerList(w, tok, pageList)
+				renderVivariumPagerBar(w, tok, len(filtered), startIdx, endIdx, pageIdx, totalPages, rk.showAll, pageRev, showAllSig)
+				return
+			}
+			renderVivariumTableView(w, tok, filtered)
+			return
 		}
-		buckets[g] = append(buckets[g], cg)
-	}
 
-	now := time.Now()
-	if mobileLayout {
-		t := c.Theme()
+		// Stable order before pagination so paging across facility grades never jumps
+		gradeRank := map[string]int{"SPF": 0, "conventional": 1, "isolator": 2, "aquatic": 3}
+		sort.SliceStable(filtered, func(i, j int) bool {
+			gi, gj := filtered[i].FacilityGrade, filtered[j].FacilityGrade
+			if gi == "" {
+				gi = "SPF"
+			}
+			if gj == "" {
+				gj = "SPF"
+			}
+			if gradeRank[gi] != gradeRank[gj] {
+				return gradeRank[gi] < gradeRank[gj]
+			}
+			return filtered[i].CageCode < filtered[j].CageCode
+		})
+
+		pageList, pageIdx, totalPages, startIdx, endIdx := paginateSlice(filtered, rk.page, vivariumPageSize, rk.showAll)
+		w.vivariumPage = pageIdx
+
+		// Cage Card Rack View grouped by facility grade
+		gradeOrder := []string{"SPF", "conventional", "isolator", "aquatic"}
+		buckets := map[string][]VivariumCage{}
+		for _, cg := range pageList {
+			g := cg.FacilityGrade
+			if g == "" {
+				g = "SPF"
+			}
+			buckets[g] = append(buckets[g], cg)
+		}
+
+		now := time.Now()
+		if mobileLayout {
+			t := c.Theme()
+			for _, g := range gradeOrder {
+				list := buckets[g]
+				if len(list) == 0 {
+					continue
+				}
+				ui.Column().Key("mb-viv-tier-"+g).Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+						kit.IconBox(tok, lucide.Building(), tok.Accent)
+						ui.Text(vivariumGradeLabel(g)).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+						components.Badge(fmt.Sprintf("%d 笼", len(list)), components.BadgeNeutral)
+					})
+					ui.Column().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Overflow(style.Clip)).Children(func() {
+						for i, cg := range list {
+							cg := cg
+							if i > 0 {
+								ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
+							}
+							renderMobileVivariumCageRow(w, tok, cg, now)
+						}
+					})
+				})
+			}
+			renderVivariumPagerBar(w, tok, len(filtered), startIdx, endIdx, pageIdx, totalPages, rk.showAll, pageRev, showAllSig)
+			return
+		}
 		for _, g := range gradeOrder {
 			list := buckets[g]
 			if len(list) == 0 {
 				continue
 			}
-			sort.SliceStable(list, func(i, j int) bool {
-				return list[i].CageCode < list[j].CageCode
-			})
-			ui.Column().Key("mb-viv-tier-"+g).Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+			tierBox := ui.Column().Key("viv-tier-"+g).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(float32(tok.Spacing12)))
+			tierBox.Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					kit.IconBox(tok, lucide.Building(), tok.Accent)
 					ui.Text(vivariumGradeLabel(g)).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 					components.Badge(fmt.Sprintf("%d 笼", len(list)), components.BadgeNeutral)
 				})
-				ui.Column().Style(style.Width(style.Fill), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Overflow(style.Clip)).Children(func() {
-					for i, cg := range list {
+				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
+				ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Gap(float32(tok.Spacing12))).Children(func() {
+					for _, cg := range list {
 						cg := cg
-						if i > 0 {
-							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
-						}
-						renderMobileVivariumCageRow(w, tok, cg, now)
+						renderVivariumCageCard(w, tok, cg, now)
 					}
 				})
 			})
 		}
+		renderVivariumPagerBar(w, tok, len(filtered), startIdx, endIdx, pageIdx, totalPages, rk.showAll, pageRev, showAllSig)
+	})
+}
+
+func paginateSlice[T any](items []T, page, pageSize int, showAll bool) (slice []T, clampedPage, totalPages, startIdx, endIdx int) {
+	n := len(items)
+	if n == 0 || showAll || pageSize <= 0 || n <= pageSize {
+		return items, 0, 1, 0, n
+	}
+	totalPages = (n + pageSize - 1) / pageSize
+	if page < 0 {
+		page = 0
+	}
+	if page >= totalPages {
+		page = totalPages - 1
+	}
+	startIdx = page * pageSize
+	endIdx = min(n, startIdx+pageSize)
+	return items[startIdx:endIdx], page, totalPages, startIdx, endIdx
+}
+
+func renderVivariumPagerBar(w *Workspace, tok theme.Tokens, total, startIdx, endIdx, pageIdx, totalPages int, showAll bool, pageSig *ui.Signal[int], showAllSig *ui.Signal[bool]) {
+	const threshold = 12
+	if total <= threshold {
 		return
 	}
-	for _, g := range gradeOrder {
-		list := buckets[g]
-		if len(list) == 0 {
-			continue
-		}
-		sort.SliceStable(list, func(i, j int) bool {
-			return list[i].CageCode < list[j].CageCode
-		})
-		tierBox := ui.Column().Key("viv-tier-"+g).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(float32(tok.Spacing12)))
-		tierBox.Children(func() {
-			ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				kit.IconBox(tok, lucide.Building(), tok.Accent)
-				ui.Text(vivariumGradeLabel(g)).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-				components.Badge(fmt.Sprintf("%d 笼", len(list)), components.BadgeNeutral)
-			})
-			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
-			ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Gap(float32(tok.Spacing12))).Children(func() {
-				for _, cg := range list {
-					cg := cg
-					renderVivariumCageCard(w, tok, cg, now)
+	ui.Row().Key("viv-pager").Style(
+		style.Width(style.Fill),
+		style.Wrap(true),
+		style.Align(style.Center),
+		style.Justify(style.SpaceBetween),
+		style.Padding(float32(tok.Spacing8), 0),
+		style.Gap(float32(tok.Spacing8)),
+	).Children(func() {
+		ui.Textf("显示 %d–%d / 共 %d 笼", startIdx+1, endIdx, total).
+			Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+			if !showAll && totalPages > 1 {
+				prevBtn := components.Button("上一页", components.ButtonSecondary).Key("viv-page-prev").OnClick(func() {
+					if pageIdx > 0 {
+						w.vivariumPage = pageIdx - 1
+						pageSig.Set(w.vivariumPage)
+					}
+				})
+				if pageIdx <= 0 {
+					prevBtn.Disabled(true)
 				}
+				ui.Textf("第 %d / %d 页", pageIdx+1, totalPages).
+					Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Padding(0, float32(tok.Spacing8)), style.SingleLine(true))
+				nextBtn := components.Button("下一页", components.ButtonSecondary).Key("viv-page-next").OnClick(func() {
+					if pageIdx+1 < totalPages {
+						w.vivariumPage = pageIdx + 1
+						pageSig.Set(w.vivariumPage)
+					}
+				})
+				if pageIdx+1 >= totalPages {
+					nextBtn.Disabled(true)
+				}
+			}
+			toggleLbl := "显示全部"
+			if showAll {
+				toggleLbl = "分页显示"
+			}
+			components.Button(toggleLbl, components.ButtonGhost).Key("viv-page-toggle-all").OnClick(func() {
+				w.vivariumShowAll = !w.vivariumShowAll
+				if !w.vivariumShowAll {
+					w.vivariumPage = 0
+					pageSig.Set(0)
+				}
+				showAllSig.Set(w.vivariumShowAll)
 			})
 		})
-	}
+	})
 }
 
 // RenderVivariumPreviewCards renders read-only Vivarium cage cards (for Storybook / edge demos).
@@ -973,14 +1127,14 @@ func renderVivariumCageCard(w *Workspace, tok theme.Tokens, cg VivariumCage, now
 func renderVivariumTableView(w *Workspace, tok theme.Tokens, filtered []VivariumCage) {
 	now := time.Now()
 	cols := []ui.TableColumn{
-		{ID: "code", Title: "笼号", Width: 88},
-		{ID: "strain", Title: "物种与品系", MinWidth: 160},
-		{ID: "geno", Title: "基因型", Width: 140},
-		{ID: "census", Title: "存栏", Width: 92, Align: style.End},
-		{ID: "age", Title: "周龄", Width: 84, Align: style.End},
-		{ID: "weight", Title: "体重", Width: 114, Align: style.End},
-		{ID: "loc", Title: "设施/位置", Width: 140},
-		{ID: "iacuc", Title: "伦理批件", Width: 128},
+		{ID: "code", Title: "笼号", Width: 76},
+		{ID: "strain", Title: "物种与品系", MinWidth: 140},
+		{ID: "geno", Title: "基因型", Width: 96},
+		{ID: "census", Title: "存栏", Width: 112, Align: style.End},
+		{ID: "age", Title: "周龄", Width: 72, Align: style.End},
+		{ID: "weight", Title: "体重", Width: 132, Align: style.End},
+		{ID: "loc", Title: "设施/位置", Width: 112},
+		{ID: "iacuc", Title: "伦理批件", Width: 112},
 		{ID: "status", Title: "状态", Width: 112},
 	}
 	components.Table(filtered, func(cg VivariumCage) string { return cg.ID }, cols, func(cg VivariumCage, col int) {
@@ -1016,7 +1170,7 @@ func renderVivariumTableView(w *Workspace, tok theme.Tokens, filtered []Vivarium
 			if idx := w.findVivariumCageIdx(cg.ID); idx >= 0 {
 				cageID := cg.ID
 				kit.ScrubNumber("viv-tbl-wt-"+cageID, tok, &w.VivariumCages[idx].WeightG, kit.ScrubOptions{
-					Unit: "g", Min: 0.1, Max: 25000, Step: 0.2, Decimals: 1, Width: 96,
+					Unit: "g", Min: 0.1, Max: 25000, Step: 0.2, Decimals: 1, Width: float32(tok.Spacing48)*2 + float32(tok.Spacing8),
 					OnCommit: func(_, to float64) {
 						if i := w.findVivariumCageIdx(cageID); i >= 0 {
 							w.VivariumCages[i].WeightG = to
