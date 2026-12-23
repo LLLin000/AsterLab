@@ -1120,15 +1120,15 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 							dispAmt += " " + DisplayUnit(runit)
 						}
 					}
-					ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Justify(mygostyle.Center), mygostyle.Align(mygostyle.Center), mygostyle.Wrap(true), mygostyle.Padding(float32(tok.Spacing4), 0), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
+					renderFormulaBody := func(mathSize float32, resultPadH float32) {
 						// LHS symbol (e.g. V₁)
 						lhsNode := makeIdentNode(rkey)
-						RenderMathNode(tok, lhsNode, float32(tok.TextSection), tok.Text)
-						ui.Text("=").Style(mygostyle.FontSize(float32(tok.TextSection)), mygostyle.TextColor(tok.TextMuted), mygostyle.SingleLine(true))
+						RenderMathNode(tok, lhsNode, mathSize, tok.Text)
+						ui.Text("=").Style(mygostyle.FontSize(mathSize), mygostyle.TextColor(tok.TextMuted), mygostyle.SingleLine(true))
 						// 2D Rendered LaTeX Math AST (clickable in Design mode to toggle editor!)
 						render2D := func() {
 							if ast, parseErr := CachedLatexAST(formulaStr); parseErr == nil {
-								RenderMathNode(tok, ast, float32(tok.TextSection), tok.Text)
+								RenderMathNode(tok, ast, mathSize, tok.Text)
 							} else {
 								ui.Text(formulaStr).Style(mygostyle.Font("monospace"), mygostyle.FontSize(float32(tok.TextBody)), mygostyle.TextColor(tok.TextMuted))
 							}
@@ -1145,17 +1145,32 @@ func (v *View) renderUnifiedCalculator(tok theme.Tokens, moduleID, title, mode s
 						} else {
 							render2D()
 						}
-						ui.Text("=").Style(mygostyle.FontSize(float32(tok.TextSection)), mygostyle.TextColor(tok.TextMuted), mygostyle.SingleLine(true))
+						ui.Text("=").Style(mygostyle.FontSize(mathSize), mygostyle.TextColor(tok.TextMuted), mygostyle.SingleLine(true))
 						// Highlighted Computed Result Pill (UI-05: native scientific notation when >= 1000 or <= 0.001)
-						ui.Row().Style(mygostyle.Padding(float32(tok.Spacing4), float32(tok.Spacing12)), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(tok.AccentSoftBg), mygostyle.BorderWidth(0), mygostyle.Align(mygostyle.Center)).Children(func() {
+						ui.Row().Style(mygostyle.Padding(float32(tok.Spacing4), resultPadH), mygostyle.Radius(float32(tok.ControlRadius)), mygostyle.Background(tok.AccentSoftBg), mygostyle.BorderWidth(0), mygostyle.Align(mygostyle.Center)).Children(func() {
 							if activeRowIdx < len(res.Rows) && res.Err == nil {
-								renderSciNumber(tok, res.Rows[activeRowIdx].Amount, runit, float32(tok.TextSection), tok.Accent, true)
+								renderSciNumber(tok, res.Rows[activeRowIdx].Amount, runit, mathSize, tok.Accent, true)
 							} else {
-								ui.Text(dispAmt).Style(mygostyle.FontSize(float32(tok.TextSection)), mygostyle.FontWeight(mygostyle.Semibold), mygostyle.TextColor(tok.Accent), mygostyle.FontFeatures("tnum"), mygostyle.SingleLine(true)).
+								ui.Text(dispAmt).Style(mygostyle.FontSize(mathSize), mygostyle.FontWeight(mygostyle.Semibold), mygostyle.TextColor(tok.Accent), mygostyle.FontFeatures("tnum"), mygostyle.SingleLine(true)).
 									ContentTransition(theme.NumericRoll(false))
 							}
 						})
-					})
+					}
+					if v.MobileCompact || isMobileAsterdocViewport(v) {
+						ui.ScrollView().Key("calc-2d-scroll:" + moduleID).Style(
+							mygostyle.Direction(mygostyle.Horizontal),
+							mygostyle.Overflow(mygostyle.ScrollX),
+							mygostyle.Width(mygostyle.Fill),
+						).Children(func() {
+							ui.Row().Style(mygostyle.Align(mygostyle.Center), mygostyle.Padding(float32(tok.Spacing4), 0), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
+								renderFormulaBody(float32(tok.TextBody), float32(tok.Spacing8))
+							})
+						})
+					} else {
+						ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Justify(mygostyle.Center), mygostyle.Align(mygostyle.Center), mygostyle.Wrap(true), mygostyle.Padding(float32(tok.Spacing4), 0), mygostyle.Gap(float32(tok.Spacing8))).Children(func() {
+							renderFormulaBody(float32(tok.TextSection), float32(tok.Spacing12))
+						})
+					}
 				}
 			})
 

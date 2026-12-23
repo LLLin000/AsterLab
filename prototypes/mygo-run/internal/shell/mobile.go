@@ -149,17 +149,15 @@ func (s *Shell) intSignal(key string, val int, onChange func(int)) *ui.Signal[in
 	if !ok {
 		sig = ui.NewSignal(val)
 		st.intSigs[key] = sig
-		mobileExtraMu.Unlock()
-		if onChange != nil {
-			ui.Watch(sig.Get, func(cur, _ int) {
-				onChange(cur)
-			})
-		}
-		return sig
 	}
 	mobileExtraMu.Unlock()
-	if sig.Peek() != val {
+	if ok && sig.Peek() != val {
 		sig.Set(val)
+	}
+	if onChange != nil {
+		ui.Watch(sig.Get, func(cur, _ int) {
+			onChange(cur)
+		})
 	}
 	return sig
 }
@@ -174,17 +172,15 @@ func (s *Shell) strChoiceSignal(key string, val string, onChange func(string)) *
 	if !ok {
 		sig = ui.NewSignal(val)
 		st.strChoiceSigs[key] = sig
-		mobileExtraMu.Unlock()
-		if onChange != nil {
-			ui.Watch(sig.Get, func(cur, _ string) {
-				onChange(cur)
-			})
-		}
-		return sig
 	}
 	mobileExtraMu.Unlock()
-	if sig.Peek() != val {
+	if ok && sig.Peek() != val {
 		sig.Set(val)
+	}
+	if onChange != nil {
+		ui.Watch(sig.Get, func(cur, _ string) {
+			onChange(cur)
+		})
 	}
 	return sig
 }
@@ -199,17 +195,15 @@ func (s *Shell) boolSignal(key string, val bool, onChange func(bool)) *ui.Signal
 	if !ok {
 		sig = ui.NewSignal(val)
 		st.boolSigs[key] = sig
-		mobileExtraMu.Unlock()
-		if onChange != nil {
-			ui.Watch(sig.Get, func(cur, _ bool) {
-				onChange(cur)
-			})
-		}
-		return sig
 	}
 	mobileExtraMu.Unlock()
-	if sig.Peek() != val {
+	if ok && sig.Peek() != val {
 		sig.Set(val)
+	}
+	if onChange != nil {
+		ui.Watch(sig.Get, func(cur, _ bool) {
+			onChange(cur)
+		})
 	}
 	return sig
 }
@@ -1621,7 +1615,7 @@ func (s *Shell) renderMobileRibbonMenuSheet(tok theme.Tokens) {
 			})
 		}
 
-		scroll := ui.ScrollView().Key("mb-ribbon-sheet-scroll").Scrollbars(false).Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
+		scroll := ui.ScrollView().Key("mb-ribbon-sheet-scroll").Scrollbars(false).AlwaysBounce().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
 		theme.ApplyEdgeFadeY(scroll, tok, false, true)
 		scroll.Children(func() {
 			ui.Column().Style(
@@ -2497,7 +2491,7 @@ func (s *Shell) renderMobileFileTreeScrollBody(tok theme.Tokens) {
 	s.ensureToolbarConfigLoaded()
 
 	treeBottomPad := max(float32(tok.Spacing48)*2+float32(tok.Spacing16), s.MobileBottomReserve()+float32(tok.Spacing48))
-	scrollArea := ui.ScrollView().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
+	scrollArea := ui.ScrollView().AlwaysBounce().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
 	scrollArea.Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing4), treeBottomPad, float32(tok.Spacing4)), style.Gap(float32(tok.Spacing4))).Children(func() {
 			if s.VaultTree == nil || len(s.VaultTree.Children) == 0 {
@@ -3060,7 +3054,7 @@ func (s *Shell) renderMobileReviewShell(tok theme.Tokens, activePane *PaneNode, 
 				docTitle = activeTab.Title
 			}
 			scrollSt := s.MobileContentScrollState()
-			sc := ui.ScrollView().Key("mb-review-scroll").
+			sc := ui.ScrollView().Key("mb-review-scroll").AlwaysBounce().
 				Style(style.Width(style.Fill), style.Height(style.Fill)).
 				TrackScroll(scrollSt).
 				ScrollbarInsets(style.Pad(0, 0, s.MobileBottomReserve(), 0))

@@ -60,6 +60,17 @@ func getRunBoolSig(key string, initial bool) *ui.Signal[bool] {
 	return s
 }
 
+var runIntSigByKey = map[string]*ui.Signal[int]{}
+
+func getRunIntSig(key string, initial int) *ui.Signal[int] {
+	if s, ok := runIntSigByKey[key]; ok && s != nil {
+		return s
+	}
+	s := ui.NewSignal(initial)
+	runIntSigByKey[key] = s
+	return s
+}
+
 func getRunReviewDiffState(runID, pinnedSrc, liveSrc string) *editor.DiffState {
 	normPinned := strings.ReplaceAll(pinnedSrc, "\r\n", "\n")
 	normLive := strings.ReplaceAll(liveSrc, "\r\n", "\n")
@@ -748,6 +759,7 @@ func (a *app) renderMobilePocketBenchNav(tok theme.Tokens, relPath string, run *
 							)
 						})
 						btn.OnClick(func() {
+							mygo.Haptics.Selection()
 							dayFilterSig.Set(dStr)
 							if activeOp == nil || activeOp.DayOffset == nil || *activeOp.DayOffset != d {
 								for i := range run.Operations {
@@ -847,6 +859,7 @@ func (a *app) renderMobilePocketBenchNav(tok theme.Tokens, relPath string, run *
 				})
 				prevBtn.OnClick(func() {
 					if hasPrev {
+						mygo.Haptics.Selection()
 						selectOp(filteredOps[activeIdx-1].OperationID)
 					}
 				})
@@ -878,6 +891,7 @@ func (a *app) renderMobilePocketBenchNav(tok theme.Tokens, relPath string, run *
 				})
 				nextBtn.OnClick(func() {
 					if hasNext {
+						mygo.Haptics.Selection()
 						selectOp(filteredOps[activeIdx+1].OperationID)
 					}
 				})
@@ -2081,7 +2095,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 									Style(
 										style.Width(style.Fill),
 										style.MinHeight(float32(tok.Spacing48)),
-										style.Padding(float32(tok.Spacing8), 0),
+										style.Padding(float32(tok.Spacing12), float32(tok.Spacing4)),
 										style.Background(style.Transparent),
 										style.BorderWidth(0),
 										style.Align(style.Center),
@@ -2102,7 +2116,8 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 									ui.Text(chk.Text).Style(
 										style.Grow(1),
 										style.MinWidth(0),
-										style.FontSize(float32(tok.TextBody)),
+										style.FontSize(float32(tok.TextBody)+1),
+										style.LineHeight(1.42),
 										style.TextColor(lblCol),
 									)
 									if chk.Required {
@@ -2116,6 +2131,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 									}
 								})
 								rowBtn.OnClick(func() {
+									mygo.Haptics.Light()
 									if err := asterdoc.ToggleRunChecklistItem(run, activeOp.OperationID, chk.ID, time.Now()); err != nil {
 										a.setRunError(relPath, err.Error())
 										a.invalidateUI()
@@ -3712,6 +3728,7 @@ func (a *app) renderMobilePrecisionTimerRing(
 				if !canFinish {
 					return
 				}
+				mygo.Haptics.Success()
 				if err := asterdoc.CompleteRunTimer(run, op.OperationID, time.Now()); err != nil {
 					a.setRunError(relPath, err.Error())
 					a.invalidateUI()
@@ -3778,8 +3795,10 @@ func (a *app) renderMobilePrecisionTimerRing(
 				}
 				var err error
 				if isRunning {
+					mygo.Haptics.Light()
 					err = asterdoc.PauseRunTimer(run, op.OperationID, time.Now())
 				} else {
+					mygo.Haptics.Medium()
 					err = asterdoc.StartRunTimer(run, op.OperationID, time.Now())
 				}
 				if err != nil {
@@ -3822,19 +3841,85 @@ func (a *app) renderMobilePrecisionTimerRing(
 				)
 			})
 			manualBtn.OnClick(func() {
+				mygo.Haptics.Light()
 				manualOpenSig.Set(!manualOpenSig.Peek())
 				a.invalidateUI()
 			})
 		})
 
 		ui.Show(manualOpenSig.Get, func() {
+			initTotalMin := 10
+			if parsed, err := strconv.Atoi(strings.TrimSpace(timerSig.Peek())); err == nil && parsed >= 0 {
+				initTotalMin = parsed
+			} else if tr.PlannedSec > 0 {
+				initTotalMin = (tr.PlannedSec + 30) / 60
+			}
+			initH := initTotalMin / 60
+			if initH > 23 {
+				initH = 23
+			}
+			initM := initTotalMin % 60
+			hrSig := getRunIntSig("mob-timer-wheel-hr:"+baseKey, initH)
+			minSig := getRunIntSig("mob-timer-wheel-min:"+baseKey, initM)
+
+			hourItems := make([]string, 24)
+			for i := 0; i < 24; i++ {
+				hourItems[i] = fmt.Sprintf("%02d 时", i)
+			}
+			minItems := make([]string, 60)
+			for i := 0; i < 60; i++ {
+				minItems[i] = fmt.Sprintf("%02d 分", i)
+			}
+
+			// Keep timerSig synced whenever user spins either native mobile.Wheel
+			syncWheelToSig := func() {
+				tot := hrSig.Peek()*60 + minSig.Peek()
+				nextStr := strconv.Itoa(tot)
+				if strings.TrimSpace(timerSig.Peek()) != nextStr {
+					timerSig.Set(nextStr)
+				}
+			}
+			ui.Watch(hrSig.Get, func(_, _ int) { syncWheelToSig() })
+			ui.Watch(minSig.Get, func(_, _ int) { syncWheelToSig() })
+
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
-			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing4), 0, 0, 0)).Children(func() {
-				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Text("实测耗时 (分钟)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-					ti := ui.TextInputBase(timerSig).Placeholder("如 30").Key("run-timer-min:" + baseKey).Label("实测耗时 (分钟)")
-					styleRunRecessedInput(tok, ti)
+			ui.Column().Key("mob-timer-manual-panel:"+baseKey).Style(
+				style.Width(style.Fill),
+				style.Gap(float32(tok.Spacing8)),
+				style.Padding(float32(tok.Spacing4), 0, 0, 0),
+			).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
+					ui.Text("拨动滚轮选择实测耗时").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					ui.Text(func() string {
+						h, m := hrSig.Get(), minSig.Get()
+						tot := h*60 + m
+						if h > 0 {
+							return fmt.Sprintf("%d 小时 %d 分（%d min）", h, m, tot)
+						}
+						return fmt.Sprintf("%d 分钟", tot)
+					}).Key("mob-timer-wheel-readout:"+baseKey).Style(
+						style.FontSize(float32(tok.TextData)),
+						style.FontWeight(style.Semibold),
+						style.FontFeatures("tnum"),
+						style.TextColor(tok.Text),
+					)
 				})
+
+				// Native MyGo dual mobile.Wheel drum pickers (gloved-hand friendly)
+				ui.Row().Key("mob-timer-wheels:"+baseKey).Style(
+					style.Width(style.Fill),
+					style.Padding(float32(tok.Spacing4)),
+					style.Radius(float32(tok.PanelRadius)),
+					style.Background(tok.Elevated),
+					style.BorderWidth(1),
+					style.BorderColor(tok.BorderSubtle),
+					style.Gap(float32(tok.Spacing4)),
+					style.Align(style.Center),
+				).Children(func() {
+					mobile.Wheel(hrSig, hourItems).Key("mob-timer-wheel-hr:" + baseKey).Label("耗时小时滚轮")
+					mobile.Wheel(minSig, minItems).Key("mob-timer-wheel-min:" + baseKey).Label("耗时分钟滚轮")
+				})
+
 				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 					ui.Text("计时备注").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 					ti := ui.TextInputBase(noteSig).Placeholder("可选").Key("run-timer-note:" + baseKey).Label("计时备注")
@@ -3846,35 +3931,28 @@ func (a *app) renderMobilePrecisionTimerRing(
 						ti := ui.TextInputBase(reasonSig).Placeholder("必填").Key("run-timer-amend-reason:" + baseKey).Label("计时更正原因")
 						styleRunRecessedInput(tok, ti)
 					})
-					btn := components.Button("更正耗时记录", components.ButtonSecondary).Style(style.Width(style.Fill), style.MinHeight(ctrlH))
+					btn := components.Button("更正耗时记录", components.ButtonSecondary).Key("mob-timer-amend-btn:" + baseKey).Style(style.Width(style.Fill), style.MinHeight(ctrlH))
 					btn.OnClick(func() {
-						mins, err := strconv.Atoi(strings.TrimSpace(timerSig.Peek()))
-						if err != nil {
-							a.setRunError(relPath, "实测耗时 (分钟) 必须为整数")
-							a.invalidateUI()
-							return
-						}
+						mins := hrSig.Peek()*60 + minSig.Peek()
 						if err := asterdoc.AmendRunTimerActual(run, op.OperationID, mins*60, noteSig.Peek(), reasonSig.Peek(), time.Now()); err != nil {
 							a.setRunError(relPath, err.Error())
 							a.invalidateUI()
 							return
 						}
+						manualOpenSig.Set(false)
 						a.saveUpdatedRun(relPath, run)
 					})
 				} else {
-					btn := components.Button("记录耗时", components.ButtonSecondary).Style(style.Width(style.Fill), style.MinHeight(ctrlH))
+					btn := components.Button("记录耗时", components.ButtonSecondary).Key("mob-timer-record-btn:" + baseKey).Style(style.Width(style.Fill), style.MinHeight(ctrlH))
 					btn.OnClick(func() {
-						mins, err := strconv.Atoi(strings.TrimSpace(timerSig.Peek()))
-						if err != nil {
-							a.setRunError(relPath, "实测耗时 (分钟) 必须为整数")
-							a.invalidateUI()
-							return
-						}
+						mins := hrSig.Peek()*60 + minSig.Peek()
 						if err := asterdoc.RecordRunTimerActual(run, op.OperationID, mins*60, noteSig.Peek(), time.Now()); err != nil {
 							a.setRunError(relPath, err.Error())
 							a.invalidateUI()
 							return
 						}
+						mygo.Haptics.Success()
+						manualOpenSig.Set(false)
 						a.saveUpdatedRun(relPath, run)
 					})
 				}
@@ -4056,6 +4134,7 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 						a.invalidateUI()
 						return
 					}
+					mygo.Haptics.Success()
 					syncDayAfterAdvance()
 					a.saveUpdatedRun(relPath, run)
 				})

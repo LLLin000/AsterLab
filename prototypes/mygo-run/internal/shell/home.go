@@ -400,7 +400,7 @@ func (s *Shell) homeView() {
 		todayAg = s.resolveHomeAgenda(today, nowAtToday)
 	}
 
-	scroll := ui.ScrollView().Key("home-scroll").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas))
+	scroll := ui.ScrollView().Key("home-scroll").AlwaysBounce().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas))
 	if isMobile {
 		scroll.TrackScroll(s.MobileContentScrollState()).
 			ScrollbarInsets(style.Pad(s.MobileTopReserve(), 0, s.MobileBottomReserve(), 0))

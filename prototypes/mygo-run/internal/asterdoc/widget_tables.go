@@ -498,15 +498,57 @@ func (v *View) renderUnifiedGroupTable(
 		renderNameField := func(idx int, gid, gname string) {
 			if editable {
 				nBuf := v.ensureWidgetDraft(fmt.Sprintf("gt_name:%s:%d:%s", moduleID, idx, gid), gname)
+				editFlag := v.ensureWidgetBool(fmt.Sprintf("gt_ed_name:%s:%d:%s", moduleID, idx, gid))
 				commitName := func() {
+					changed := false
 					if strings.TrimSpace(*nBuf) != gname && strings.TrimSpace(*nBuf) != "" {
 						next := cloneRowsSlice(rows)
 						if idx < len(next) {
 							next[idx]["name"] = strings.TrimSpace(*nBuf)
 							v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
-							v.invalidate()
+							changed = true
 						}
 					}
+					if touchMode && *editFlag {
+						*editFlag = false
+						changed = true
+					}
+					if changed {
+						v.invalidate()
+					}
+				}
+				if touchMode && !*editFlag {
+					display := firstNonEmpty(strings.TrimSpace(*nBuf), gname, "组别名称")
+					col := tok.Text
+					if strings.TrimSpace(*nBuf) == "" && strings.TrimSpace(gname) == "" {
+						col = tok.TextMuted
+					}
+					btn := ui.ButtonBase().
+						Key(fmt.Sprintf("gt-name:%s:%d", moduleID, idx)).
+						Label(fmt.Sprintf("组别 %d 名称 %s", idx+1, display)).
+						Style(
+							style.Width(style.Fill),
+							style.MinWidth(0),
+							style.Justify(style.Start),
+							style.Align(style.Start),
+							style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Background(style.Transparent),
+							style.Hover(style.Background(tok.GhostHover)),
+						).
+						OnClick(func() {
+							*editFlag = true
+							v.invalidate()
+						})
+					btn.Children(func() {
+						ui.Text(display).Style(
+							style.Width(style.Fill),
+							style.FontSize(float32(tok.TextData)),
+							style.FontWeight(style.Semibold),
+							style.TextColor(col),
+						)
+					})
+					return
 				}
 				tb := BorderlessTextInput(tok, nBuf, float32(tok.TextData), false, "组别名称")
 				tb.Key(fmt.Sprintf("gt-name:%s:%d", moduleID, idx))
@@ -518,6 +560,8 @@ func (v *View) renderUnifiedGroupTable(
 							commitName()
 						}
 					})
+			} else if touchMode {
+				ui.Text(gname).Style(style.Width(style.Fill), style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 			} else {
 				ui.Text(gname).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
 			}
@@ -572,17 +616,66 @@ func (v *View) renderUnifiedGroupTable(
 		renderCondField := func(idx int, gid, cond string, rowHover *ui.Signal[bool]) {
 			if editable {
 				cBuf := v.ensureWidgetDraft(fmt.Sprintf("gt_c:%s:%d:%s", moduleID, idx, gid), cond)
+				editFlag := v.ensureWidgetBool(fmt.Sprintf("gt_ed_c:%s:%d:%s", moduleID, idx, gid))
 				commitCond := func() {
+					changed := false
 					if strings.TrimSpace(*cBuf) != strings.TrimSpace(cond) {
 						next := cloneRowsSlice(rows)
 						if idx < len(next) {
 							next[idx]["condition"] = strings.TrimSpace(*cBuf)
 							v.emitAnyModuleEdit(moduleID, map[string]any{"rows": next})
-							v.invalidate()
+							changed = true
 						}
 					}
+					if touchMode && *editFlag {
+						*editFlag = false
+						changed = true
+					}
+					if changed {
+						v.invalidate()
+					}
+				}
+				if touchMode && !*editFlag {
+					display := strings.TrimSpace(*cBuf)
+					if display == "" {
+						display = strings.TrimSpace(cond)
+					}
+					isPlaceholder := display == ""
+					if isPlaceholder {
+						display = "添加处理条件…"
+					}
+					col := tok.TextMuted
+					if isPlaceholder {
+						col = tok.TextMuted.Alpha(0.65)
+					}
+					btn := ui.ButtonBase().
+						Key(fmt.Sprintf("gt-cond:%s:%d", moduleID, idx)).
+						Label(fmt.Sprintf("组别 %d 处理条件 %s", idx+1, display)).
+						Style(
+							style.Width(style.Fill),
+							style.MinWidth(0),
+							style.Justify(style.Start),
+							style.Align(style.Start),
+							style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Background(style.Transparent),
+							style.Hover(style.Background(tok.GhostHover)),
+						).
+						OnClick(func() {
+							*editFlag = true
+							v.invalidate()
+						})
+					btn.Children(func() {
+						ui.Text(display).Style(
+							style.Width(style.Fill),
+							style.FontSize(float32(tok.TextData)),
+							style.TextColor(col),
+						)
+					})
+					return
 				}
 				tb := BorderlessTextInput(tok, cBuf, float32(tok.TextData), false, "")
+				tb.Key(fmt.Sprintf("gt-cond:%s:%d", moduleID, idx))
 				tb.Placeholder(func() string {
 					if rowHover.Get() || touchMode || cond != "" {
 						return "处理条件"
@@ -596,6 +689,8 @@ func (v *View) renderUnifiedGroupTable(
 							commitCond()
 						}
 					})
+			} else if touchMode {
+				ui.Text(firstNonEmpty(cond, "—")).Style(style.Width(style.Fill), style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted))
 			} else {
 				ui.Text(firstNonEmpty(cond, "—")).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
 			}

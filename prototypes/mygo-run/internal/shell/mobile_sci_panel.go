@@ -18,13 +18,13 @@ const (
 	mobileSciPadTabFmt     = "fmt"
 	mobileSciPadTabCapture = "capture"
 
-	mobileSciPadHeight     = float32(300)
-	mobileSciPadReserve    = float32(316)
-	mobileSciPadBarHeight  = float32(40)
-	mobileSciPadKeyHeight  = float32(32)
+	mobileSciPadHeight     = float32(316)
+	mobileSciPadReserve    = float32(332)
+	mobileSciPadBarHeight  = float32(42)
+	mobileSciPadKeyHeight  = float32(36)
 	mobileSciPadTileHeight = float32(60)
-	mobileSciPadRowHeight  = float32(48)
-	mobileSciPadPillHeight = float32(32)
+	mobileSciPadRowHeight  = float32(50)
+	mobileSciPadPillHeight = float32(36)
 )
 
 // MobileSciPadOpen reports whether the Obsidian v1.16-style bottom Scientific Panel is expanded.
@@ -143,26 +143,76 @@ func mobileSciPadTabFromIndex(idx int) string {
 
 // renderMobileSciPad renders the Obsidian v1.16-style bottom keyboard-slot Scientific Panel
 // following AsterLab's PresetPaper 2A monochrome graphite-on-paper design language.
-// It uses MyGo's native mobile.PageView for spring-physics horizontal swipe between tabs
-// and mobile.Section + mobile.ListRow for native grouped quick-capture actions.
+// It uses MyGo's native mobile.PageView for uninterrupted spring-physics horizontal swipe between tabs
+// (zero full-tree Invalidate() during swipe!), Enter/Exit ui.Snappy slide-up/down transitions,
+// vertical drag-down-to-dismiss on the top grabber bar, and mobile.Section + mobile.ListRow for quick capture.
 func (s *Shell) renderMobileSciPad(tok theme.Tokens, activeTab *WorkspaceTab) {
 	curTab := s.MobileSciPadTab()
 	curIdx := mobileSciPadTabIndex(curTab)
-	pageSig := s.intSignal("mob-sci-pad-page", curIdx, func(nextIdx int) {
+
+	// Pure reactive Signal sync between PageView and SharedPill — NO s.Invalidate() on tab switch,
+	// preserving MyGo's uninterrupted 60/120fps ui.Snappy spring momentum!
+	var pageSig *ui.Signal[int]
+	var tabSig *ui.Signal[string]
+	tabSig = s.strChoiceSignal("mob-sci-pad-tab", curTab, func(next string) {
+		if next != s.MobileSciPadTab() {
+			s.SetMobileSciPadTab(next)
+		}
+		if pageSig != nil {
+			wantIdx := mobileSciPadTabIndex(next)
+			if pageSig.Peek() != wantIdx {
+				pageSig.Set(wantIdx)
+			}
+		}
+	})
+	pageSig = s.intSignal("mob-sci-pad-page", curIdx, func(nextIdx int) {
 		nextTab := mobileSciPadTabFromIndex(nextIdx)
 		if nextTab != s.MobileSciPadTab() {
 			mygo.Haptics.Selection()
 			s.SetMobileSciPadTab(nextTab)
-			s.Invalidate()
+		}
+		if tabSig != nil && tabSig.Peek() != nextTab {
+			tabSig.Set(nextTab)
 		}
 	})
-	tabSig := s.strChoiceSignal("mob-sci-pad-tab", curTab, func(next string) {
-		if next != s.MobileSciPadTab() {
-			s.SetMobileSciPadTab(next)
-			pageSig.Set(mobileSciPadTabIndex(next))
-			s.Invalidate()
+
+	// Interactive 1:1 vertical drag-down-to-dismiss on top grabber/accessory bar (matches mobile.Sheet physics)
+	dragY := ui.NewSignal[float32](0)
+	dragging := ui.NewSignal(false)
+	var dragStartY float32
+	onGrabberPointer := func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button != 0 {
+				return
+			}
+			dragStartY = ev.Window.Y
+			dragging.Set(true)
+			dragY.Set(0)
+		case ui.PointerMove:
+			if !dragging.Peek() {
+				return
+			}
+			dy := ev.Window.Y - dragStartY
+			if dy < 0 {
+				// 1/3 rubber-band resistance when pulling upward past top rest
+				dy = dy / 3
+			}
+			dragY.Set(dy)
+		case ui.PointerRelease, ui.PointerCancel:
+			if !dragging.Peek() {
+				return
+			}
+			dy := dragY.Peek()
+			dragging.Set(false)
+			dragY.Set(0)
+			if ev.Kind == ui.PointerRelease && dy > 48 {
+				mygo.Haptics.Light()
+				s.SetMobileSciPadOpen(false)
+				s.Invalidate()
+			}
 		}
-	})
+	}
 
 	panel := ui.Column().Key("mob-sci-pad").Style(
 		style.Position(style.Absolute),
@@ -173,11 +223,38 @@ func (s *Shell) renderMobileSciPad(tok theme.Tokens, activeTab *WorkspaceTab) {
 		style.Background(tok.Surface),
 		style.BorderWidth(1, 0, 0, 0),
 		style.BorderColor(tok.Border),
+		style.Radius(float32(tok.PanelRadius), float32(tok.PanelRadius), 0, 0),
 		style.Overflow(style.Clip),
+		style.Enter(style.TranslatePercent(0, 100), style.Opacity(0.9)),
+		style.Exit(style.TranslatePercent(0, 100), style.Opacity(0.9)),
+		style.Dynamic(func() style.Attr {
+			y := dragY.Get()
+			if dragging.Get() {
+				return style.Of(style.Y(y))
+			}
+			return style.Of(style.Y(y), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true, Opacity: true}))
+		}),
 	)
 	panel.Children(func() {
-		// 1. Top Mode Accessory Bar (40px, 1px HairlineDivider bottom)
-		ui.Row().Key("mob-sci-pad-bar").Style(
+		// 0. Subtle centered iOS grabber pill (drag down to dismiss)
+		grabZone := ui.Row().Key("mob-sci-pad-grabber").Style(
+			style.Width(style.Fill),
+			style.Padding(float32(tok.Spacing4)+2, 0, float32(tok.Spacing4)*0.5, 0),
+			style.Align(style.Center),
+			style.Justify(style.Center),
+			style.Background(tok.Surface),
+		).DragAxis(style.Vertical).OnPointer(onGrabberPointer)
+		grabZone.Children(func() {
+			ui.Box().Style(
+				style.Width(float32(tok.Spacing32)+float32(tok.Spacing4)),
+				style.Height(float32(tok.Spacing4)),
+				style.Radius(float32(tok.PillRadius)),
+				style.Background(tok.BorderStrong.Alpha(0.55)),
+			)
+		})
+
+		// 1. Top Mode Accessory Bar (42px, 1px HairlineDivider bottom; also supports drag-down dismiss)
+		bar := ui.Row().Key("mob-sci-pad-bar").Style(
 			style.Width(style.Fill),
 			style.Height(mobileSciPadBarHeight),
 			style.Padding(0, float32(tok.Spacing12)),
@@ -185,7 +262,8 @@ func (s *Shell) renderMobileSciPad(tok theme.Tokens, activeTab *WorkspaceTab) {
 			style.Gap(float32(tok.Spacing4)),
 			style.BorderWidth(0, 0, 1, 0),
 			style.BorderColor(tok.HairlineDivider),
-		).Children(func() {
+		).DragAxis(style.Vertical).OnPointer(onGrabberPointer)
+		bar.Children(func() {
 			shellSharedPill(tok, tabSig, []craft.SharedPillOption[string]{
 				{Value: mobileSciPadTabSci, Label: "科学"},
 				{Value: mobileSciPadTabFmt, Label: "Aa"},
@@ -198,7 +276,6 @@ func (s *Shell) renderMobileSciPad(tok theme.Tokens, activeTab *WorkspaceTab) {
 				mygo.Haptics.Selection()
 				s.SetMobileSciPadTab(next)
 				pageSig.Set(mobileSciPadTabIndex(next))
-				s.Invalidate()
 			})
 
 			ui.Spacer()
@@ -245,6 +322,7 @@ func (s *Shell) renderMobileSciPad(tok theme.Tokens, activeTab *WorkspaceTab) {
 				pagePad := ui.Column().Style(
 					style.Width(style.Fill),
 					style.Height(style.Fill),
+					style.Background(tok.Surface),
 					style.Padding(float32(tok.Spacing8), float32(tok.Spacing12), float32(tok.Spacing12), float32(tok.Spacing12)),
 					style.Gap(float32(tok.Spacing8)),
 				)

@@ -1791,7 +1791,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			docScroll := ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill))
 			paneSize := docScroll.Size()
 			if mobileLayout && a.shell != nil {
-				docScroll.TrackScroll(a.shell.MobileContentScrollState()).
+				docScroll.AlwaysBounce().TrackScroll(a.shell.MobileContentScrollState()).
 					ScrollbarInsets(style.Pad(a.shell.MobileTopReserve(), 0, a.shell.MobileBottomReserve(), 0))
 				a.shell.HandleMobilePullRefresh(docScroll)
 				theme.ApplyEdgeFadeY(docScroll, tok, false, true)
@@ -1812,9 +1812,12 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				docGap = float32(tok.Spacing16)
 			}
 			if mobileLayout && a.shell != nil {
-				padTop = a.shell.MobileTopReserve() + float32(tok.Spacing4)
-				padH = float32(tok.Spacing12)
+				padTop = a.shell.MobileTopReserve() + float32(tok.Spacing8)
+				padH = float32(tok.Spacing16)
 				padBot = a.shell.MobileBottomReserve() + float32(tok.Spacing24)
+				if tab.Mode == shell.ModeLab {
+					docGap = float32(tok.Spacing12)
+				}
 			}
 			resolvePaneW := func(measuredW float32) float32 {
 				if measuredW > 0 {
@@ -1930,13 +1933,20 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							ui.Effect(func() {
 								*tBuf = titleSig.Get()
 							})
+							titleFontSize := float32(tok.TextPage)
+							titleLineHeight := float32(1.35)
+							if mobileLayout {
+								// Refined iOS/Obsidian-mobile title weight so 2-line titles feel crisp, not heavy
+								titleFontSize = float32(tok.TextPage) - 1
+								titleLineHeight = 1.28
+							}
 							ti := ui.TextAreaBase(titleSig).Placeholder("输入实验名称…").Lines(1, 4)
 							ti.Key("doc-hdr-title:" + pane.ID + ":" + tab.ID)
 							ti.Style(
 								style.Width(style.Fill),
-								style.FontSize(float32(tok.TextPage)),
+								style.FontSize(titleFontSize),
 								style.FontWeight(style.Semibold),
-								style.LineHeight(1.35),
+								style.LineHeight(titleLineHeight),
 								style.TextColor(tok.Text),
 								style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)),
 								style.Radius(float32(tok.ControlRadius)),
@@ -1971,7 +1981,13 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								}
 							})
 						} else {
-							ui.Text(docTitle).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Semibold), style.LineHeight(1.35), style.TextColor(tok.Text))
+							roTitleSize := float32(tok.TextPage)
+							roLineH := float32(1.35)
+							if mobileLayout {
+								roTitleSize = float32(tok.TextPage) - 1
+								roLineH = 1.28
+							}
+							ui.Text(docTitle).Style(style.FontSize(roTitleSize), style.FontWeight(style.Semibold), style.LineHeight(roLineH), style.TextColor(tok.Text))
 						}
 
 						// Obsidian Properties: borderless soft gray card on Mobile (matching iOS Obsidian), quiet single-line strip on Desktop
@@ -2080,17 +2096,10 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							if mobileLayout {
 								if tab.Mode == shell.ModeLab {
 									// Pocket Bench mobile focus: collapse tall 3-row metadata form into 1 quiet hairline caption
-									// so the geometric step track, active step, and 168x168 precision timer ring sit above the fold.
-									statusTxt := statusLabels[sVal]
-									if statusTxt == "" {
-										statusTxt = sVal
-									}
+									// (omit redundant status since the run header bar below already shows 进行中/已暂停).
 									metaLine := strings.TrimSpace(dateBadge)
 									if folderLabel != "" {
 										metaLine += " · " + folderLabel
-									}
-									if statusTxt != "" {
-										metaLine += " · " + statusTxt
 									}
 									ui.Text(metaLine).Style(
 										style.FontSize(float32(tok.TextMeta)),
@@ -2105,7 +2114,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									ui.Text("实验属性").Style(
 										style.FontSize(float32(tok.TextMeta)),
 										style.TextColor(tok.TextMuted),
-										style.Padding(0, float32(tok.Spacing16), float32(tok.Spacing4), float32(tok.Spacing16)),
+										style.Padding(0, 0, float32(tok.Spacing4), float32(tok.Spacing4)),
 									)
 									propCard := ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing16)), style.Gap(0))
 									kit.ApplyElevation(propCard, tok, kit.ElevationCard)
@@ -6111,7 +6120,7 @@ func (a *app) renderPlanVsActualReviewView(
 	runs := a.loadRunsForDesign(tab.FilePath)
 
 	mobileLayout := a.shell != nil && a.shell.IsMobileLayout()
-	revScroll := ui.ScrollView().Key("review-scroll:" + tab.ID).Style(style.Width(style.Fill), style.Height(style.Fill))
+	revScroll := ui.ScrollView().Key("review-scroll:" + tab.ID).AlwaysBounce().Style(style.Width(style.Fill), style.Height(style.Fill))
 	if mobileLayout && a.shell != nil {
 		revScroll.TrackScroll(a.shell.MobileContentScrollState()).
 			ScrollbarInsets(style.Pad(a.shell.MobileTopReserve(), 0, a.shell.MobileBottomReserve(), 0))
