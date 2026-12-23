@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -345,7 +346,8 @@ func notebookPage(a *app) {
 							})
 						}
 					})
-					ui.ScrollView().Style(mygostyle.MaxHeight(220), mygostyle.MinHeight(90)).Children(func() {
+					citeKey := "nb-cite-scroll:" + a.noteRunID
+					ui.ScrollView().Key(citeKey).TrackScroll(a.nbScrollState(citeKey)).Style(mygostyle.MaxHeight(220), mygostyle.MinHeight(90)).Children(func() {
 						ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(t.Space(1))).Children(func() {
 							shownGroups := 0
 							for _, grp := range catalog.Groups {
@@ -564,7 +566,8 @@ func (a *app) notebookProse(t *ui.Theme) {
 	}
 	switch a.noteMode {
 	case 2: // reading: homomorphic rendering for markdown + inline asterlab widgets
-		ui.ScrollView().Style(mygostyle.Grow(1)).Children(func() {
+		readKey := "nb-read-scroll:" + a.noteRunID
+		ui.ScrollView().Key(readKey).TrackScroll(a.nbScrollState(readKey)).Style(mygostyle.Grow(1)).Children(func() {
 			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(0, float32(tok.Spacing8), float32(tok.Spacing16), float32(tok.Spacing8)), mygostyle.Align(mygostyle.Center)).Children(func() {
 				ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MaxWidth(mygostyle.Percent(100)), mygostyle.Background(tok.Surface), mygostyle.BorderWidth(1), mygostyle.BorderColor(tok.Border), mygostyle.Radius(float32(tok.PanelRadius)), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 2, Blur: 10, Spread: 0, Color: tok.Text.Alpha(.04)}), mygostyle.Padding(float32(tok.Spacing24), float32(tok.Spacing32))).Children(func() {
 					ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(float32(tok.Spacing12))).Children(func() {
@@ -762,6 +765,27 @@ func (a *app) notebookToolbarBadgeTone() (string, components.BadgeVariant) {
 	}
 }
 
+var (
+	notebookScrollStateMu    sync.Mutex
+	notebookScrollStateCache = map[*app]map[string]*ui.ScrollState{}
+)
+
+func (a *app) nbScrollState(key string) *ui.ScrollState {
+	notebookScrollStateMu.Lock()
+	defer notebookScrollStateMu.Unlock()
+	byKey := notebookScrollStateCache[a]
+	if byKey == nil {
+		byKey = map[string]*ui.ScrollState{}
+		notebookScrollStateCache[a] = byKey
+	}
+	if st, ok := byKey[key]; ok && st != nil {
+		return st
+	}
+	st := ui.NewScrollState()
+	byKey[key] = st
+	return st
+}
+
 // notebookTimeline renders the Right Companion Panel of the Run ELN:
 // Tab 0 shows carded timeline events with one-click citation;
 // Tab 1 (when frozen AsterML is available) renders hydrated Design/Run v2 widgets side-by-side.
@@ -811,7 +835,8 @@ func notebookTimeline(a *app, t *ui.Theme, projection notebook.Notebook, hydrate
 			}
 		})
 		ui.Divider()
-		ui.ScrollView().Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill)).Children(func() {
+		tlKey := "nb-timeline-scroll:" + a.noteRunID
+		ui.ScrollView().Key(tlKey).TrackScroll(a.nbScrollState(tlKey)).Style(mygostyle.Grow(1), mygostyle.Width(mygostyle.Fill)).Children(func() {
 			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(float32(tokens.Spacing4), 0), mygostyle.Gap(float32(tokens.Spacing8))).Children(func() {
 				if view.rightTab == 1 && hydratedView != nil && hydratedView.Doc != nil {
 					renderCompanionModules(a, tokens, hydratedView, sealed)

@@ -236,7 +236,7 @@ func (s *Shell) rightDrawerHeader() {
 	if s.RightTab == RightTabInspector {
 		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			kit.IconBox(tok, lucide.SlidersHorizontal(), tok.Text)
-			ui.Text("组件检视").Style(
+			ui.Text("模块详情").Style(
 				style.FontSize(float32(tok.TextBody)),
 				style.FontWeight(style.Semibold),
 				style.TextColor(tok.Text),
@@ -310,7 +310,7 @@ func (s *Shell) rightDrawer() {
 				if c.Vibrancy().Get() {
 					return style.Transparent
 				}
-				return tok.SidebarBackground
+				return tok.Surface
 			}),
 		)
 		drawerCol.Children(func() {
@@ -441,11 +441,10 @@ func (s *Shell) renderDesktopRightRail(tok theme.Tokens) {
 		style.Background(tok.RailBackground),
 		style.NoShrink(true),
 	).Children(func() {
-		ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(tok.HairlineDivider))
 		ui.Column().Style(
 			style.Grow(1),
 			style.Height(style.Fill),
-			style.Padding(float32(tok.Spacing8), float32(tok.Spacing4)*0.5),
+			style.Padding(float32(tok.Spacing8), float32(tok.Spacing4)),
 			style.Gap(float32(tok.Spacing8)),
 			style.Align(style.Center),
 		).Children(func() {
@@ -517,8 +516,8 @@ func (s *Shell) renderDesktopRightRail(tok theme.Tokens) {
 					style.BorderColor(inspBorderCol),
 					style.Cursor(style.CursorPointer),
 					style.When(!inspActive, style.Hover(style.Background(tok.GhostHover))),
-				).Label("组件检视")
-			components.Tooltip(inspBtn, "组件检视")
+				).Label("模块详情")
+			components.Tooltip(inspBtn, "模块详情")
 			inspBtn.Children(func() {
 				kit.IconBox(tok, lucide.SlidersHorizontal(), inspFg)
 			})

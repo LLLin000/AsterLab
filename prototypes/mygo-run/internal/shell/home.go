@@ -461,6 +461,15 @@ func (s *Shell) homeView() {
 	}
 }
 
+func mobileTouchMin(c *ui.Context) float32 {
+	if c != nil {
+		if t := peekTheme(c); t != nil {
+			return t.Space(11)
+		}
+	}
+	return float32(theme.LightTokens().Spacing48)
+}
+
 func (s *Shell) renderHomeHeader(tok theme.Tokens, today time.Time, isMobile bool) {
 	dateSub := fmt.Sprintf("%d 年 %d 月 %d 日 · 星期%s", today.Year(), today.Month(), today.Day(), weekdayCNShort(today.Weekday()))
 	ui.Row().Key("home-header").Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
@@ -505,7 +514,10 @@ func (s *Shell) renderHomeHeader(tok theme.Tokens, today time.Time, isMobile boo
 			})
 		}
 		ui.Box().Key("home-new-exp-cta-wrap").Style(style.NoShrink(true)).Children(func() {
-			cta := components.Button("+ 新建实验", components.ButtonPrimary)
+			cta := components.Button("+ 新建实验", components.ButtonPrimary).Label("+ 新建实验")
+			if isMobile {
+				cta.Style(style.MinHeight(mobileTouchMin(ui.Current())))
+			}
 			theme.ApplyTactilePress(cta)
 			theme.ApplyTopLitBorder(cta, tok, 1)
 			cta.OnClick(func() {
@@ -529,7 +541,7 @@ func (s *Shell) renderHomeAgendaColumn(
 	// 1. Refined Leica Spotlight for top concrete resume candidate
 	cand := selectHomeResumeCandidate(selectedAg, todayAg, s.Experiments)
 	if cand != nil {
-		s.renderHomeResumeStrip(tok, *cand)
+		s.renderHomeResumeStrip(tok, *cand, isMobile)
 	}
 
 	// 2. Single-line Week Navigation + 7-Day Recessed Well Date Strip
@@ -547,14 +559,49 @@ func (s *Shell) renderHomeAgendaColumn(
 		ui.Text(rangeLbl).
 			Style(style.FontSize(rangeFont), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true)).ContentTransition(theme.NumericRoll(false))
 
-		prevBtn := components.IconButton(lucide.ChevronLeft(), "上一周", components.ButtonGhost).Key("home-prev-week")
+		var prevBtn, nextBtn ui.Element
+		if isMobile {
+			touchMin := mobileTouchMin(ui.Current())
+			prevBtn = ui.ButtonBase().Key("home-prev-week").Label("上一周").Style(
+				style.Width(touchMin), style.Height(touchMin),
+				style.MinWidth(touchMin), style.MinHeight(touchMin),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Align(style.Center), style.Justify(style.Center),
+				style.Background(style.Transparent),
+				style.Hover(style.Background(tok.GhostHover)),
+				style.NoShrink(true),
+			)
+			prevBtn.Children(func() {
+				kit.IconBox(tok, lucide.ChevronLeft(), tok.TextMuted)
+			})
+			theme.ApplyTactilePress(prevBtn)
+		} else {
+			prevBtn = components.IconButton(lucide.ChevronLeft(), "上一周", components.ButtonGhost).Key("home-prev-week")
+		}
 		components.Tooltip(prevBtn, "上一周")
 		prevBtn.OnClick(func() {
 			s.HomeDate = selDate.AddDate(0, 0, -7).Format("2006-01-02")
 			s.Invalidate()
 		})
 
-		nextBtn := components.IconButton(lucide.ChevronRight(), "下一周", components.ButtonGhost).Key("home-next-week")
+		if isMobile {
+			touchMin := mobileTouchMin(ui.Current())
+			nextBtn = ui.ButtonBase().Key("home-next-week").Label("下一周").Style(
+				style.Width(touchMin), style.Height(touchMin),
+				style.MinWidth(touchMin), style.MinHeight(touchMin),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Align(style.Center), style.Justify(style.Center),
+				style.Background(style.Transparent),
+				style.Hover(style.Background(tok.GhostHover)),
+				style.NoShrink(true),
+			)
+			nextBtn.Children(func() {
+				kit.IconBox(tok, lucide.ChevronRight(), tok.TextMuted)
+			})
+			theme.ApplyTactilePress(nextBtn)
+		} else {
+			nextBtn = components.IconButton(lucide.ChevronRight(), "下一周", components.ButtonGhost).Key("home-next-week")
+		}
 		components.Tooltip(nextBtn, "下一周")
 		nextBtn.OnClick(func() {
 			s.HomeDate = selDate.AddDate(0, 0, 7).Format("2006-01-02")
@@ -571,6 +618,10 @@ func (s *Shell) renderHomeAgendaColumn(
 				style.Hover(style.Background(tok.GhostHover)),
 			).
 			Label("回到今天")
+		if isMobile {
+			touchMin := mobileTouchMin(ui.Current())
+			todayPill.Style(style.MinWidth(touchMin), style.MinHeight(touchMin))
+		}
 		todayFg := tok.TextMuted
 		if selYMD != todayYMD {
 			todayFg = tok.Text
@@ -597,6 +648,10 @@ func (s *Shell) renderHomeAgendaColumn(
 				ui.Animate(&ui.Transition{Animation: theme.MotionInstant}),
 			).
 			Label("完整日历")
+		if isMobile {
+			touchMin := mobileTouchMin(ui.Current())
+			calBtn.Style(style.MinWidth(touchMin), style.MinHeight(touchMin))
+		}
 		theme.ApplyTactilePress(calBtn)
 		kit.ApplyFocusRing(calBtn, tok)
 		calBtn.Children(func() {
@@ -636,7 +691,7 @@ func (s *Shell) renderHomeAgendaColumn(
 	s.renderHomeAgendaBuckets(tok, displayAg, todayHeading, isMobile)
 }
 
-func (s *Shell) renderHomeResumeStrip(tok theme.Tokens, cand homeResumeCandidate) {
+func (s *Shell) renderHomeResumeStrip(tok theme.Tokens, cand homeResumeCandidate, isMobile bool) {
 	glyphState := geo.StatusActive
 	statusCol := tok.TextMuted
 	if cand.IsOverdue {
@@ -692,8 +747,12 @@ func (s *Shell) renderHomeResumeStrip(tok theme.Tokens, cand homeResumeCandidate
 			}
 		})
 		ui.Box().Key("home-resume-btn-wrap").Style(style.NoShrink(true)).Children(func() {
+			minH := float32(tok.ButtonHeight)
+			if isMobile {
+				minH = mobileTouchMin(ui.Current())
+			}
 			btn := ui.ButtonBase().Label("继续 →").Style(
-				style.MinHeight(float32(tok.ButtonHeight)),
+				style.MinHeight(minH),
 				style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
 				style.Radius(float32(tok.ControlRadius)),
 				style.Background(style.Transparent),
@@ -904,7 +963,11 @@ func (s *Shell) renderHomeAgendaBuckets(tok theme.Tokens, ag vault.DayAgendaProj
 			style.Gap(float32(tok.Spacing8)),
 		).Children(func() {
 			ui.Text("暂无安排").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
-			components.Button("+ 安排实验", components.ButtonGhost).Key("hm-agenda-empty-add").OnClick(func() {
+			addBtn := components.Button("+ 安排实验", components.ButtonGhost).Key("hm-agenda-empty-add")
+			if isMobile {
+				addBtn.Style(style.MinHeight(mobileTouchMin(ui.Current())))
+			}
+			addBtn.OnClick(func() {
 				s.triggerCreateForDate(s.HomeDate)
 				s.Invalidate()
 			})
@@ -1107,7 +1170,7 @@ func (s *Shell) renderHomeUtilityColumn(tok theme.Tokens, isMobile bool) {
 		}
 		tile := ui.ButtonBase().Key("home-tool-"+tb.key).Style(attrs...).Label(tb.label)
 		if isMobile {
-			tile.Style(style.BorderWidth(0))
+			tile.Style(style.BorderWidth(0), style.MinHeight(float32(tok.Spacing48)))
 		}
 		theme.ApplyTactilePress(tile)
 		kit.ApplyFocusRing(tile, tok)
@@ -1171,17 +1234,24 @@ func (s *Shell) renderHomeUtilityColumn(tok theme.Tokens, isMobile bool) {
 		})
 
 		if isMobile {
-			strip := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill)).Key("home-tools-bar").ScrollSnap(style.SnapMandatory)
-			theme.ApplyEdgeFadeX(strip, tok, true, true)
-			strip.Children(func() {
-				ui.Row().Style(style.Align(style.Stretch), style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)), style.Gap(float32(tok.Spacing8))).Children(func() {
-					for _, tb := range toolsList {
-						renderToolTile(tb, true)
+			mobileRow1 := []benchToolBtn{toolsList[0], toolsList[1], toolsList[2]}
+			mobileRow2 := []benchToolBtn{
+				toolsList[3],
+				{key: "vivarium", label: "动物房", icon: lucide.PawPrint(), toolID: "pantry", subTarget: "vivarium"},
+			}
+			ui.Column().Key("home-tools-bar").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Stretch), style.Gap(float32(tok.Spacing8))).Children(func() {
+					for _, tb := range mobileRow1 {
+						renderToolTile(tb, false)
+					}
+				})
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Stretch), style.Gap(float32(tok.Spacing8))).Children(func() {
+					for _, tb := range mobileRow2 {
+						renderToolTile(tb, false)
 					}
 					moreTile := ui.ButtonBase().Key("home-tool-more").
 						Style(
-							style.Width(float32(tok.Spacing48)*1.8), style.MinHeight(float32(tok.Spacing48)),
-							style.SnapAlign(style.Start),
+							style.Grow(1), style.MinWidth(0), style.MinHeight(float32(tok.Spacing48)),
 							style.Padding(float32(tok.Spacing12), float32(tok.Spacing8)),
 							style.Radius(float32(tok.ControlRadius)),
 							style.Align(style.Center), style.Justify(style.Center),
@@ -1199,9 +1269,6 @@ func (s *Shell) renderHomeUtilityColumn(tok theme.Tokens, isMobile bool) {
 						})
 					})
 					s.shellMenuButton(moreTile, func(m *shellMenu) {
-						m.Item("动物房").OnClick(func() {
-							s.OpenWorkbench("pantry", "vivarium")
-						})
 						m.Item("参考示例").OnClick(func() {
 							s.OpenWorkbench("sop", "")
 						})
@@ -1299,6 +1366,10 @@ func (s *Shell) renderHomePinsSection(tok theme.Tokens, isMobile bool) {
 							rmBtn := ui.ButtonBase().Key("home-pin-rm-"+pin.ID).
 								Style(style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Warning.Alpha(0.13)), style.BorderWidth(0), style.Align(style.Center), style.Justify(style.Center)).
 								Label("移除")
+							if isMobile {
+								touchMin := mobileTouchMin(ui.Current())
+								rmBtn.Style(style.MinWidth(touchMin), style.MinHeight(touchMin))
+							}
 							rmBtn.Children(func() {
 								ui.Text("移除").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.WarningText), style.SingleLine(true))
 							})

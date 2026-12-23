@@ -39,12 +39,11 @@ func (s *Shell) navigation() {
 			}
 		}
 
-		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(inset, 0, 0, 0), style.Gap(0)).Children(func() {
-			// 1. 40px Compact Ribbon Bar
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(inset, 0, 0, 0), style.Gap(0), style.Background(tok.RailBackground)).Children(func() {
+			// 1. 40px Compact Ribbon Bar (quiet & borderless on desk canvas)
 			s.renderRibbon(tok)
-			ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(tok.HairlineDivider))
 			// 2. Vault Project File Tree
-			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.Background(tok.SidebarBackground)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.Background(tok.Surface)).Children(func() {
 				s.renderFileTreePane(tok)
 			})
 		})
@@ -161,7 +160,7 @@ func (s *Shell) renderFileTreePane(tok theme.Tokens) {
 			s.Invalidate()
 		})
 	})
-	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 	s.renderFileTreeScrollBody(tok)
 	s.renderVaultSwitcherFooter(tok)
 }

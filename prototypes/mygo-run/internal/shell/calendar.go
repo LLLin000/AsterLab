@@ -1019,6 +1019,38 @@ func (s *Shell) renderMobileDayAgenda(tok theme.Tokens, ymd string, dayExps []Ex
 	})
 }
 
+func monthCellMaxVisiblePills(estCellH float32, totalItems int) int {
+	if totalItems <= 0 {
+		return 0
+	}
+	// Vertical budget inside each desktop month cell (padY 8 + day header 24 + gap 2 = 34px;
+	// each compact pill row ~21px + 2px gap = 23px; overflow "+N 项" row ~18px + 2px gap = 20px).
+	const (
+		fixedOverhead  = float32(34)
+		overflowHeight = float32(20)
+		pillStep       = float32(23)
+		maxCap         = 3
+	)
+	fitAll := int((estCellH - fixedOverhead) / pillStep)
+	if fitAll > maxCap {
+		fitAll = maxCap
+	}
+	if fitAll < 1 {
+		fitAll = 1
+	}
+	if totalItems <= fitAll {
+		return totalItems
+	}
+	fitWithOverflow := int((estCellH - fixedOverhead - overflowHeight) / pillStep)
+	if fitWithOverflow > maxCap {
+		fitWithOverflow = maxCap
+	}
+	if fitWithOverflow < 1 {
+		fitWithOverflow = 1
+	}
+	return fitWithOverflow
+}
+
 func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYMD, selDateYMD string, compactV bool, byDate map[string][]ExperimentItem, evByDate map[string][]schedule.Event) {
 	c := ui.Current()
 	firstOfMonth := time.Date(cursor.Year(), cursor.Month(), 1, 0, 0, 0, 0, cursor.Location())
@@ -1072,15 +1104,17 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 		}
 		gridBody.Children(func() {
 			availH := c.Size().Peek().Height
-			cellMinH := max(float32(72), float32(tok.Spacing48)*1.9)
+			cellMinH := max(float32(96), float32(tok.Spacing48)*2.0)
 			if s.PeekMobileLayout() {
 				cellMinH = float32(tok.Spacing48) * 0.95
 			} else if compactV || (availH > 0 && availH < 720) {
-				cellMinH = max(float32(72), float32(tok.Spacing48)*1.55)
+				cellMinH = max(float32(84), float32(tok.Spacing48)*1.75)
 			}
-			maxShow := 3
-			if weeks == 6 || compactV || (availH > 0 && availH < 760) {
-				maxShow = 2
+			estCellH := cellMinH
+			if !s.PeekMobileLayout() && availH > 0 {
+				if rowH := (availH - 220) / float32(weeks); rowH > estCellH {
+					estCellH = rowH
+				}
 			}
 			popSig := s.signalPool().Bool("cal-day-popover", &s.DayPopoverOpen)
 			for w := 0; w < weeks; w++ {
@@ -1116,6 +1150,7 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 							style.Justify(style.Start), style.Align(style.Start),
 							style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)),
 							style.Background(cellBg),
+							style.Overflow(style.Clip),
 							style.Dynamic(func() style.Attr {
 								if dragHighlight.Get() {
 									return style.Of(style.BorderWidth(2), style.BorderColor(tok.Accent))
@@ -1162,7 +1197,7 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 						}
 
 						btn.Children(func() {
-							ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
 								// Top bar inside day cell: optional month label + top-right Apple day badge
 								mobileCell := s.PeekMobileLayout()
 								hdrBtn := ui.ButtonBase().Key("cal-hdr-"+ymd).Style(style.Width(style.Fill), style.Justify(style.Start), style.Align(style.Center)).Label(ymd)
@@ -1229,6 +1264,7 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 								} else {
 									shown := 0
 									totalCellItems := len(dayExps) + len(dayDomainEvs)
+									maxShow := monthCellMaxVisiblePills(estCellH, totalCellItems)
 									for _, exp := range dayExps {
 										if shown >= maxShow {
 											break
@@ -1244,8 +1280,16 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 										shown++
 									}
 									if totalCellItems > shown {
-										ui.Textf("还有 +%d 项…", totalCellItems-shown).
-											Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Padding(0, float32(tok.Spacing4)))
+										ui.Textf("+%d 项", totalCellItems-shown).
+											Key("cal-more-"+ymd).
+											Style(
+												style.FontSize(float32(tok.TextMeta)),
+												style.FontFeatures("tnum"),
+												style.TextColor(tok.TextMuted),
+												style.SingleLine(true),
+												style.NoShrink(true),
+												style.Padding(0, float32(tok.Spacing4)),
+											)
 									}
 								}
 							})

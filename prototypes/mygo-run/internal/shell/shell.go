@@ -1357,7 +1357,7 @@ func (s *Shell) renderPage() {
 				if c.Vibrancy().Get() {
 					return style.Transparent
 				}
-				return tok.SidebarBackground
+				return tok.RailBackground
 			}),
 		)
 		rootCol.Children(func() {
@@ -1402,11 +1402,10 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 		warnLbl = s.StatusWarnLabel
 		metaLbl = s.StatusMetaLabel
 	}
-	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 	ui.Row().Key("desktop-status-bar").Style(
 		style.Width(style.Fill), style.MinHeight(26),
-		style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing12)),
-		style.Background(tok.SidebarBackground),
+		style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing12), float32(tok.Spacing4), float32(tok.Spacing12)),
+		style.Background(tok.RailBackground),
 		style.Align(style.Center), style.Gap(float32(tok.Spacing12)),
 	).Children(func() {
 		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
@@ -1564,6 +1563,29 @@ func (s *Shell) renderPaneNode(tok theme.Tokens, node *PaneNode) {
 	}).Key("split-"+node.ID).Label("工作区分屏分隔线").Style(style.Width(style.Fill), style.Height(style.Fill))
 }
 
+func applyFloatingIsland(el ui.Element, tok theme.Tokens) ui.Element {
+	shadow := style.Shadow(
+		style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
+		style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient},
+		style.BoxShadow{Y: 8, Blur: 28, Color: tok.ShadowColor.Alpha(0.60)},
+	)
+	if tok.Dark {
+		shadow = style.Shadow(
+			style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
+			style.BoxShadow{Y: 2, Blur: 8, Color: tok.ShadowAmbient},
+			style.BoxShadow{Y: 14, Blur: 32, Color: tok.ShadowColor.Alpha(0.55)},
+		)
+	}
+	return el.Style(
+		style.Background(tok.Surface),
+		style.BorderWidth(1),
+		style.BorderColor(tok.Border),
+		style.Radius(float32(tok.PanelRadius)),
+		style.Overflow(style.Clip),
+		shadow,
+	)
+}
+
 func (s *Shell) renderLeafPane(tok theme.Tokens, pane *PaneNode) {
 	if pane == nil {
 		return
@@ -1572,16 +1594,16 @@ func (s *Shell) renderLeafPane(tok theme.Tokens, pane *PaneNode) {
 	multiPane := s.leafCount() > 1
 	inlineInTitleBar := s.inSplitViewRoot && !multiPane
 
-	pad := style.Padding(0, float32(tok.Spacing8), float32(tok.Spacing8), float32(tok.Spacing8))
+	pad := style.Padding(0, float32(tok.Spacing4), float32(tok.Spacing4), float32(tok.Spacing4))
 	if inlineInTitleBar {
-		pad = style.Padding(float32(tok.Spacing8))
+		pad = style.Padding(float32(tok.Spacing8), float32(tok.Spacing4), float32(tok.Spacing4), float32(tok.Spacing4))
 	}
 
 	container := ui.Column().Key("leaf-"+pane.ID).Style(
 		style.Width(style.Fill), style.Height(style.Fill),
 		style.MinWidth(0), style.MinHeight(0),
 		pad,
-		style.Background(tok.SidebarBackground),
+		style.Background(tok.RailBackground),
 		style.Overflow(style.Clip),
 	)
 	container.Children(func() {
@@ -1590,14 +1612,13 @@ func (s *Shell) renderLeafPane(tok theme.Tokens, pane *PaneNode) {
 			s.renderPaneTabBar(tok, pane)
 		}
 
-		// 2. Floating Ceramic Workspace Sheet (2026 Fluid Ceramic / Arc-Craft feel)
+		// 2. Floating Rounded Surface Island (matches Left Sidebar & Right Drawer islands)
 		sheet := ui.Column().Key("leaf-sheet-"+pane.ID).Style(
 			style.Width(style.Fill), style.Grow(1), style.MinHeight(0),
-			style.Overflow(style.Clip),
 		)
-		theme.ApplyCeramicSheet(sheet, tok)
-		if multiPane && isFocusedPane && !tok.Dark {
-			sheet.Style(style.BorderColor(tok.Border))
+		applyFloatingIsland(sheet, tok)
+		if multiPane && isFocusedPane {
+			sheet.Style(style.BorderColor(tok.BorderStrong))
 		}
 
 		// 3. Active Tab Content Surface + Edge Drag-to-Split Drop Zones
@@ -1615,7 +1636,7 @@ func (s *Shell) renderLeafPane(tok theme.Tokens, pane *PaneNode) {
 
 		hoverZone := ui.NewSignal("")
 		sheet.Children(func() {
-			bodyBox := ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
+			bodyBox := ui.Box().Key("leaf-body-"+pane.ID).Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
 			bodyBox.Children(func() {
 				if activeTab != nil {
 					switch activeTab.Kind {
@@ -1709,8 +1730,6 @@ func (s *Shell) renderDesktopTitleBar(tok theme.Tokens) {
 	row := ui.Row().Key("desktop-title-bar").DragWindow().Style(
 		style.Width(style.Fill),
 		style.Background(tok.RailBackground),
-		style.BorderWidth(0, 0, 1, 0),
-		style.BorderColor(tok.HairlineDivider),
 		style.Align(style.Center),
 		style.Gap(float32(tok.Spacing4)),
 		style.NoShrink(true),
@@ -2229,46 +2248,52 @@ func (s *Shell) renderDesktopRightDrawer(tok theme.Tokens, rightW float32) {
 	if rightW > 0 {
 		wAttr = style.Width(rightW)
 	}
-	rightCol := ui.Column().Style(
+	rightWrap := ui.Column().Key("right-drawer-island-wrap").Style(
 		wAttr, style.Height(style.Fill), style.MinWidth(0),
-		style.Background(tok.SidebarBackground),
-		style.BorderWidth(0, 0, 0, 1), style.BorderColor(tok.HairlineDivider),
+		style.Padding(float32(tok.Spacing8), float32(tok.Spacing4), float32(tok.Spacing8), float32(tok.Spacing4)),
+		style.Background(tok.RailBackground),
 	)
-	rightCol.Children(func() {
-		hdrRow := ui.Row().Key("right-drawer-header").Style(
-			style.Width(style.Fill),
-			style.Height(float32(tok.Spacing32)),
-			style.Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing12)),
-			style.BorderWidth(0, 0, 1, 0), style.BorderColor(tok.HairlineDivider),
-			style.Background(tok.Surface),
-			style.Align(style.Center),
-			style.Gap(float32(tok.Spacing4)),
-			style.NoShrink(true),
+	rightWrap.Children(func() {
+		rightCol := ui.Column().Key("right-drawer-island").Style(
+			style.Width(style.Fill), style.Grow(1), style.MinWidth(0), style.MinHeight(0),
 		)
-		hdrRow.Children(func() {
-			s.rightDrawerHeader()
-			if s.RightTab == 3 {
-				s.renderNousSettingsToggleBtn(tok)
-			}
-			closeBtn := components.IconButton(lucide.X(), "收起抽屉", components.ButtonGhost).Key("right-drawer-close")
-			closeBtn.Style(style.NoShrink(true))
-			closeBtn.OnClick(func() {
-				s.ToggleRightDrawer()
-			})
-		})
-		bodyBox := ui.Column().Style(
-			style.Width(style.Fill),
-			style.Grow(1),
-			style.MinHeight(0),
-			style.Background(func() style.Color {
-				if c != nil && c.Vibrancy().Get() {
-					return style.Transparent
+		applyFloatingIsland(rightCol, tok)
+		rightCol.Children(func() {
+			hdrRow := ui.Row().Key("right-drawer-header").Style(
+				style.Width(style.Fill),
+				style.Height(float32(tok.Spacing32)),
+				style.Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing12)),
+				style.BorderWidth(0, 0, 1, 0), style.BorderColor(tok.BorderSubtle),
+				style.Background(tok.Surface),
+				style.Align(style.Center),
+				style.Gap(float32(tok.Spacing4)),
+				style.NoShrink(true),
+			)
+			hdrRow.Children(func() {
+				s.rightDrawerHeader()
+				if s.RightTab == 3 {
+					s.renderNousSettingsToggleBtn(tok)
 				}
-				return tok.SidebarBackground
-			}),
-		)
-		bodyBox.Children(func() {
-			s.rightDrawerBodyOnly(tok)
+				closeBtn := components.IconButton(lucide.X(), "收起抽屉", components.ButtonGhost).Key("right-drawer-close")
+				closeBtn.Style(style.NoShrink(true))
+				closeBtn.OnClick(func() {
+					s.ToggleRightDrawer()
+				})
+			})
+			bodyBox := ui.Column().Style(
+				style.Width(style.Fill),
+				style.Grow(1),
+				style.MinHeight(0),
+				style.Background(func() style.Color {
+					if c != nil && c.Vibrancy().Get() {
+						return style.Transparent
+					}
+					return tok.Surface
+				}),
+			)
+			bodyBox.Children(func() {
+				s.rightDrawerBodyOnly(tok)
+			})
 		})
 	})
 }
@@ -2299,32 +2324,37 @@ func (s *Shell) renderSplitView() {
 		rightSig, rightResetW := s.ensureRightDrawerWidthSignal()
 		rightOpen := s.RightOpen
 
-		root := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.SidebarBackground))
+		root := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.RailBackground))
 		root.Children(func() {
 			// Row 1: Unified Full-Width Top Titlebar (sole owner of tb.Left / tb.Right / tb.Height)
 			s.renderDesktopTitleBar(tok)
 
-			// Row 2: Main Workbench Body
-			ui.Row().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Background(tok.SidebarBackground)).Children(func() {
-				// Fixed 40px slim ribbon outside ui.Split so it never steals width from the file tree
+			// Row 2: Main Workbench Body (three floating rounded surface islands on quiet desk canvas)
+			ui.Row().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Background(tok.RailBackground)).Children(func() {
+				// Fixed 40px slim ribbon directly on the desk canvas (borderless)
 				s.renderRibbon(tok)
-				ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(tok.HairlineDivider))
 
 				leftPane := func() {
 					if s.leftCollapsed {
 						return
 					}
-					leftCol := ui.Column().Style(
+					leftWrap := ui.Column().Key("left-sidebar-island-wrap").Style(
 						style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0),
-						style.Background(tok.SidebarBackground),
-						style.BorderWidth(0, 1, 0, 0), style.BorderColor(tok.HairlineDivider),
+						style.Padding(float32(tok.Spacing8), float32(tok.Spacing4), float32(tok.Spacing8), float32(tok.Spacing4)),
+						style.Background(tok.RailBackground),
 					)
-					leftCol.Children(func() {
-						ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
-							s.renderFileTreePane(tok)
-						})
-						ui.Box().Style(style.Padding(float32(tok.Spacing8))).Children(func() {
-							s.navigationFooter()
+					leftWrap.Children(func() {
+						leftCol := ui.Column().Key("left-sidebar-island").Style(
+							style.Width(style.Fill), style.Grow(1), style.MinWidth(0), style.MinHeight(0),
+						)
+						applyFloatingIsland(leftCol, tok)
+						leftCol.Children(func() {
+							ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
+								s.renderFileTreePane(tok)
+							})
+							ui.Box().Style(style.Padding(float32(tok.Spacing8))).Children(func() {
+								s.navigationFooter()
+							})
 						})
 					})
 				}
@@ -2723,7 +2753,7 @@ func (s *Shell) shellMenuButton(button ui.Element, build func(m *shellMenu)) {
 				style.Padding(float32(tok.Spacing4), float32(tok.Spacing16), float32(tok.Spacing12), float32(tok.Spacing16)),
 				style.Gap(float32(tok.Spacing8)),
 			).Children(func() {
-				ui.ScrollView().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+				ui.ScrollView().Key("sh-sheet-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
 					m := &shellMenu{s: s, openSig: openSig, tok: tok, asSheet: true}
 					ui.Column().Style(style.Width(style.Fill), style.Background(tok.Surface), style.Gap(float32(tok.Spacing4))).Children(func() {
 						build(m)

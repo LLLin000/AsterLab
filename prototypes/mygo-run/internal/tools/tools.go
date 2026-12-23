@@ -1,8 +1,12 @@
 package tools
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -182,10 +186,16 @@ type Workspace struct {
 	pantryConfirmDel   bool
 	pantryDialogErr    string
 	pantryStatusIdx    int
-	pantryDraftMeta    PantryItemMeta
-	pantryCustomImages map[string]pantryImageCacheEntry
-	pantryDateSigs     map[string]*ui.Signal[time.Time]
-	pantryDateOpen     map[string]bool
+	pantryDraftMeta        PantryItemMeta
+	pantryCustomImages     map[string]pantryImageCacheEntry
+	pantryDateSigs         map[string]*ui.Signal[time.Time]
+	pantryDateOpen         map[string]bool
+	pantryVesselUserPicked bool
+	pantryDispenseStr      string
+	pantryDispenseUnit     string
+	mobileDispenseOpen     bool
+	pantryDirtyConfirmOpen bool
+	pantryInitialSnapshot  string
 
 	// Level 2 Storage Boxes & Tube Racks (冻存盒 / EP 盒 / 离心管架 / PCR 盒)
 	PantryBoxes         []PantryBox
@@ -214,10 +224,17 @@ type Workspace struct {
 	vivariumMaleF        float64
 	vivariumFemaleF      float64
 	vivariumWeightF      float64
-	vivariumEditingID    string
-	vivariumDialogErr    string
-	vivariumHoldDelReady bool
-	vivariumFilterState  *craft.FilterBarState
+	vivariumEditingID        string
+	vivariumDialogErr        string
+	vivariumHoldDelReady     bool
+	vivariumDirtyConfirmOpen bool
+	vivariumInitialSnapshot  string
+	vivariumMobileWeightStr  string
+	vivariumQDaysStr         string
+	vivariumSplitOpen        bool
+	vivariumSplitMale        int
+	vivariumSplitFemale      int
+	vivariumFilterState      *craft.FilterBarState
 	vivariumPage         int
 	vivariumShowAll      bool
 	vivariumLastFiltKey  string
@@ -312,9 +329,45 @@ func (w *Workspace) ReloadPantry() {
 	w.Error, w.Status, w.PantryRetry = "", "", nil
 }
 
+// CanonicalVaultPath normalizes a vault directory path so equivalent representations
+// (relative vs absolute, trailing slashes, symlinks, Windows case differences) match.
+func CanonicalVaultPath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	abs := trimmed
+	if resolved, err := filepath.Abs(trimmed); err == nil {
+		abs = resolved
+	}
+	if realPath, err := filepath.EvalSymlinks(abs); err == nil && realPath != "" {
+		abs = realPath
+	}
+	clean := filepath.Clean(abs)
+	if runtime.GOOS == "windows" {
+		clean = strings.ToLower(clean)
+	}
+	return clean
+}
+
+// VaultLockKey returns a deterministic, filesystem-safe per-vault single-instance lock key
+// derived from the SHA-256 hash of CanonicalVaultPath(vaultPath).
+func VaultLockKey(vaultPath string) string {
+	canon := CanonicalVaultPath(vaultPath)
+	if canon == "" {
+		canon = "default"
+	}
+	sum := sha256.Sum256([]byte(canon))
+	return "vault-" + hex.EncodeToString(sum[:8])
+}
+
 // ResetPantryState clears all cached pantry ledger, metadata, box, and dialog state
 // and reloads fresh data from the currently active Vault/callbacks.
+// If the previously open box still exists after reload, activeBoxID and selectedBoxSlot
+// are preserved so placing tubes consecutively never kicks the user out of the box.
 func (w *Workspace) ResetPantryState() {
+	prevActiveBoxID := w.activeBoxID
+	prevSelectedSlot := w.selectedBoxSlot
 	w.Pantry = runs.PantryLedger{}
 	w.PantryLoaded = false
 	w.PantryMeta = nil
@@ -333,6 +386,7 @@ func (w *Workspace) ResetPantryState() {
 	w.pantryPickerOpen = false
 	w.pantryConfirmDel = false
 	w.boxConfirmDel = false
+	w.pantryDirtyConfirmOpen = false
 	w.pantryDialogErr = ""
 	w.boxDialogErr = ""
 	w.PantryExportJSON = ""
@@ -352,6 +406,8 @@ func (w *Workspace) ResetPantryState() {
 	w.vivariumEditingID = ""
 	w.vivariumDialogErr = ""
 	w.vivariumHoldDelReady = false
+	w.vivariumDirtyConfirmOpen = false
+	w.vivariumSplitOpen = false
 	w.lastDeletedCage = nil
 	w.lastDeletedCageIdx = 0
 	w.Error = ""
@@ -360,6 +416,16 @@ func (w *Workspace) ResetPantryState() {
 	w.EnsurePantryMetaLoaded()
 	w.EnsurePantryBoxesLoaded()
 	w.EnsureVivariumLoaded()
+	if prevActiveBoxID != "" {
+		if box, ok := w.FindPantryBox(prevActiveBoxID); ok {
+			w.activeBoxID = prevActiveBoxID
+			if prevSelectedSlot != "" {
+				if _, _, valid := ParseBoxSlot(prevSelectedSlot, box.Rows, box.Cols); valid {
+					w.selectedBoxSlot = prevSelectedSlot
+				}
+			}
+		}
+	}
 }
 
 func (w *Workspace) SavePantry() {

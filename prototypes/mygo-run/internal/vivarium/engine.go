@@ -2,6 +2,7 @@ package vivarium
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -164,9 +165,75 @@ func QuarantineEndDate(arrivedOn string, quarantineDays int) string {
 	return arr.AddDate(0, 0, quarantineDays).Format("2006-01-02")
 }
 
+// NextRackPosition computes a non-conflicting rack/slot coordinate derived from basePos,
+// skipping parent's basePos and every coordinate in occupied (case-insensitive).
+func NextRackPosition(basePos string, occupied []string) string {
+	used := make(map[string]bool, len(occupied)+1)
+	norm := func(v string) string { return strings.ToUpper(strings.TrimSpace(v)) }
+	for _, pos := range occupied {
+		if k := norm(pos); k != "" {
+			used[k] = true
+		}
+	}
+	base := strings.TrimSpace(basePos)
+	if base != "" {
+		used[norm(base)] = true
+	}
+
+	// Empty rack position: allocate A1, A2, ...
+	if base == "" {
+		for n := 1; ; n++ {
+			cand := fmt.Sprintf("A%d", n)
+			if !used[norm(cand)] {
+				return cand
+			}
+		}
+	}
+
+	// Parse trailing integer suffix (e.g. "R2-B4" -> prefix="R2-B", num=4; "A1" -> prefix="A", num=1).
+	end := len(base)
+	start := end
+	for start > 0 && base[start-1] >= '0' && base[start-1] <= '9' {
+		start--
+	}
+	if start < end {
+		prefix := base[:start]
+		numStr := base[start:end]
+		if n, err := strconv.Atoi(numStr); err == nil {
+			width := len(numStr)
+			for next := n + 1; ; next++ {
+				var cand string
+				if width > 1 && strings.HasPrefix(numStr, "0") {
+					cand = fmt.Sprintf("%s%0*d", prefix, width, next)
+				} else {
+					cand = fmt.Sprintf("%s%d", prefix, next)
+				}
+				if !used[norm(cand)] {
+					return cand
+				}
+			}
+		}
+	}
+
+	// Generic suffix fallback: base-2, base-3, ...
+	for n := 2; ; n++ {
+		cand := fmt.Sprintf("%s-%d", base, n)
+		if !used[norm(cand)] {
+			return cand
+		}
+	}
+}
+
 // ComputeSplit splits splitMale/splitFemale animals from parent into a new child cage
-// inheriting strain, genotype, DOB, arrival date, facility location, and IACUC metadata.
+// inheriting strain, genotype, DOB, arrival date, facility location, IACUC metadata,
+// and upcoming incomplete milestones, while assigning a non-conflicting rack coordinate.
 func ComputeSplit(parent CageInput, newCageCode string, splitMale, splitFemale int) (CageInput, CageInput, error) {
+	return ComputeSplitWithOccupied(parent, newCageCode, splitMale, splitFemale, []string{parent.RackPos}, time.Now())
+}
+
+// ComputeSplitWithOccupied behaves like ComputeSplit while avoiding all coordinates in occupied
+// and filtering upcoming milestones against now (when non-zero).
+func ComputeSplitWithOccupied(parent CageInput, newCageCode string, splitMale, splitFemale int, occupied []string, now time.Time) (CageInput, CageInput, error) {
 	if splitMale < 0 || splitFemale < 0 || splitMale+splitFemale <= 0 {
 		return CageInput{}, CageInput{}, fmt.Errorf("分笼数量须大于 0")
 	}
@@ -192,7 +259,41 @@ func ComputeSplit(parent CageInput, newCageCode string, splitMale, splitFemale i
 	child.MaleCount = splitMale
 	child.FemaleCount = splitFemale
 	child.Status = "active"
-	child.Milestones = nil
+	allOccupied := make([]string, 0, len(occupied)+1)
+	allOccupied = append(allOccupied, occupied...)
+	allOccupied = append(allOccupied, parent.RackPos)
+	child.RackPos = NextRackPosition(parent.RackPos, allOccupied)
+
+	var todayDay time.Time
+	hasNow := !now.IsZero()
+	if hasNow {
+		todayDay = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	}
+	if len(parent.Milestones) > 0 {
+		copied := make([]Milestone, 0, len(parent.Milestones))
+		for _, ms := range parent.Milestones {
+			if ms.Done {
+				continue
+			}
+			if hasNow {
+				if d, err := parseYMD(ms.DateYMD); err == nil && d.Before(todayDay) {
+					continue
+				}
+			}
+			msCopy := ms
+			msCopy.ID = fmt.Sprintf("%s-s%d", ms.ID, len(copied)+1)
+			msCopy.Done = false
+			msCopy.DoneAt = ""
+			copied = append(copied, msCopy)
+		}
+		if len(copied) > 0 {
+			child.Milestones = copied
+		} else {
+			child.Milestones = nil
+		}
+	} else {
+		child.Milestones = nil
+	}
 	if len(parent.WeightHistory) > 0 {
 		child.WeightHistory = append([]WeightPoint(nil), parent.WeightHistory...)
 	}

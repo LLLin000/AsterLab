@@ -52,6 +52,8 @@ func paletteIconForKind(kind string) *ui.SVG {
 // labels expected in StepBlockComposer and its tests, falling back to def.Title.
 func localizedStepBlockLabel(kind, fallback string) string {
 	switch kind {
+	case "prose":
+		return "步骤 / 正文"
 	case "group_table":
 		return "分组表"
 	case "plate":
@@ -64,8 +66,14 @@ func localizedStepBlockLabel(kind, fallback string) string {
 		return "计时器"
 	case "param_table":
 		return "关键参数"
+	case "checklist":
+		return "检查清单"
 	case "figure":
 		return "示意图 / 采图"
+	case "attachment":
+		return "附件"
+	case "subflow":
+		return "子流程"
 	default:
 		if fallback != "" {
 			return fallback
@@ -75,18 +83,65 @@ func localizedStepBlockLabel(kind, fallback string) string {
 }
 
 var coreStepComposableOrder = []string{
+	"prose",
 	"group_table",
-	"plate",
-	"calculator",
-	"data_table",
-	"timer",
 	"param_table",
+	"plate",
+	"data_table",
+	"calculator",
+	"checklist",
+	"timer",
 	"figure",
+	"attachment",
+	"subflow",
+}
+
+// rawUIPrimitiveIDs enumerates low-level layout/UI primitives that must NEVER appear
+// in the user-facing experiment component insertion picker.
+var rawUIPrimitiveIDs = map[string]bool{
+	"badge":    true,
+	"button":   true,
+	"callout":  true,
+	"card":     true,
+	"column":   true,
+	"divider":  true,
+	"svg":      true,
+	"row":      true,
+	"stack":    true,
+	"text":     true,
+	"grid":     true,
+	"input":    true,
+	"slider":   true,
+	"select":   true,
+	"table":    true,
+	"chart":    true,
+	"metric":   true,
+	"tabs":     true,
+	"progress": true,
+}
+
+// IsRawUIPrimitiveID reports whether id/label refers to a raw frontend UI primitive
+// that should be hidden from researchers in experiment component pickers.
+func IsRawUIPrimitiveID(id string) bool {
+	return rawUIPrimitiveIDs[strings.ToLower(strings.TrimSpace(id))]
+}
+
+// FilterScientificSlashItems removes raw frontend UI primitives from slash/picker menus
+// while preserving all true AsterML scientific blocks.
+func FilterScientificSlashItems(items []SlashCommandItem) []SlashCommandItem {
+	out := make([]SlashCommandItem, 0, len(items))
+	for _, it := range items {
+		if IsRawUIPrimitiveID(it.Kind) || IsRawUIPrimitiveID(it.Label) || IsRawUIPrimitiveID(it.Preset) {
+			continue
+		}
+		out = append(out, it)
+	}
+	return out
 }
 
 // registryPaletteEntries sources the StepBlockComposer insert menu directly from
-// registry.DefaultRegistry(), keeping core step modules plus any Custom/Generated
-// components in sync without hardcoded duplicate lists.
+// registry.DefaultRegistry(), keeping core scientific step modules (including timer)
+// plus Custom/Generated components, and always excluding raw L1 UI primitives.
 func registryPaletteEntries(includeAdvanced bool) []paletteEntry {
 	reg := registry.DefaultRegistry()
 	seen := make(map[string]bool, len(coreStepComposableOrder))
@@ -101,10 +156,21 @@ func registryPaletteEntries(includeAdvanced bool) []paletteEntry {
 				Origin: def.Origin,
 				Tier:   def.Tier,
 			})
+			continue
 		}
+		// Guarantee canonical AsterML scientific blocks (like timer/checklist/prose)
+		// remain prominently selectable even if absent from a custom registry subset.
+		seen[kind] = true
+		out = append(out, paletteEntry{
+			Kind:   kind,
+			Label:  localizedStepBlockLabel(kind, kind),
+			Icon:   paletteIconForKind(kind),
+			Origin: ir.OriginBuiltin,
+			Tier:   ir.TierL3,
+		})
 	}
 	for _, d := range reg.PickerItems(includeAdvanced) {
-		if seen[d.ID] {
+		if seen[d.ID] || d.Tier == ir.TierL1 || IsRawUIPrimitiveID(d.ID) || IsRawUIPrimitiveID(d.Title) {
 			continue
 		}
 		if d.Origin == ir.OriginCustom || d.Origin == ir.OriginGenerated {
@@ -120,7 +186,7 @@ func registryPaletteEntries(includeAdvanced bool) []paletteEntry {
 				Origin: d.Origin,
 				Tier:   d.Tier,
 			})
-		} else if includeAdvanced && (d.Tier == ir.TierL2 || d.Tier == ir.TierL1) {
+		} else if includeAdvanced && d.Tier == ir.TierL2 {
 			seen[d.ID] = true
 			out = append(out, paletteEntry{
 				Kind:   d.ID,

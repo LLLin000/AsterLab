@@ -1545,6 +1545,7 @@ func (s *Shell) renderMobileRibbonMenuSheet(tok theme.Tokens) {
 			{key: "home", icon: lucide.House(), label: "回到主页", run: func() { s.OpenHomeTab() }},
 			{key: "calendar", icon: lucide.Calendar(), label: "实验日程", run: func() { s.OpenCalendarTab() }},
 			{key: "pantry", icon: lucide.Package(), label: "储藏室与动物房", run: func() { s.OpenPantryTab() }},
+			{key: "vivarium", icon: lucide.PawPrint(), label: "动物房", run: func() { s.OpenWorkbench("pantry", "vivarium") }},
 			{key: "lab-gallery", icon: lucide.Images(), label: "科研图库", run: func() {
 				if s.OnOpenLabGallery != nil {
 					s.OnOpenLabGallery()

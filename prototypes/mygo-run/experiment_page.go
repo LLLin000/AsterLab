@@ -119,7 +119,56 @@ var (
 	manuscriptDocRevCache = map[*app]map[string]*manuscriptDocRev{}
 	docFindMatchMu        sync.Mutex
 	docFindMatchCache     = map[*app]map[string]*ui.Signal[int]{}
+	docScrollStateMu      sync.Mutex
+	docScrollStateCache   = map[*app]map[string]*ui.ScrollState{}
 )
+
+func (a *app) docScrollState(key string) *ui.ScrollState {
+	docScrollStateMu.Lock()
+	defer docScrollStateMu.Unlock()
+	byKey := docScrollStateCache[a]
+	if byKey == nil {
+		byKey = map[string]*ui.ScrollState{}
+		docScrollStateCache[a] = byKey
+	}
+	if st, ok := byKey[key]; ok && st != nil {
+		return st
+	}
+	st := ui.NewScrollState()
+	byKey[key] = st
+	return st
+}
+
+func syncTabTitleInTree(root *shell.PaneNode, relPath, title string) bool {
+	if root == nil {
+		return false
+	}
+	changed := false
+	for i := range root.Tabs {
+		if root.Tabs[i].Kind == shell.TabFile && root.Tabs[i].FilePath == relPath && root.Tabs[i].Title != title {
+			root.Tabs[i].Title = title
+			changed = true
+		}
+	}
+	if syncTabTitleInTree(root.First, relPath, title) {
+		changed = true
+	}
+	if syncTabTitleInTree(root.Second, relPath, title) {
+		changed = true
+	}
+	return changed
+}
+
+func (a *app) syncOpenTabTitle(relPath, title string) {
+	trimmed := strings.TrimSpace(title)
+	if a.shell == nil || strings.TrimSpace(relPath) == "" || trimmed == "" {
+		return
+	}
+	if syncTabTitleInTree(a.shell.RootPane, relPath, trimmed) {
+		a.saveVaultWorkspace()
+		a.invalidateUI()
+	}
+}
 
 func (a *app) docFindMatchSignal(key string) *ui.Signal[int] {
 	docFindMatchMu.Lock()
@@ -470,6 +519,22 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 
 	pageCol := ui.Column().Key("vault-page:"+pane.ID+":"+tab.ID+":"+tab.FilePath).Style(style.Width(style.Fill), style.Height(style.Fill))
 	theme.PaintCanvasBackground(pageCol, tok)
+	if tab.Mode != shell.ModeSource && !isSealed && (a.shell == nil || pane.ID == a.shell.ActivePaneID) {
+		pageCol.OnKey(func(ev ui.KeyEvent) bool {
+			if c != nil && c.FocusTakesText() {
+				return false
+			}
+			if ev.Mods == ui.Cmd && ev.Key == ui.KeyZ {
+				a.undoActiveLiveDoc()
+				return true
+			}
+			if (ev.Mods == (ui.Cmd|ui.Shift) && ev.Key == ui.KeyZ) || (ev.Mods == ui.Cmd && ev.Key == ui.KeyY) {
+				a.redoActiveLiveDoc()
+				return true
+			}
+			return false
+		})
+	}
 	findOpen := a.pool().Bool("doc-find-open:"+pane.ID+":"+tab.ID, a.ensureDocFlag("doc-find-open:"+pane.ID+":"+tab.ID, false))
 	ftbOpen := a.pool().Bool("doc-ftb-open:"+pane.ID+":"+tab.ID, a.ensureDocFlag("doc-ftb-open:"+pane.ID+":"+tab.ID, false))
 	findQuery := a.pool().String("doc-find-q:"+pane.ID+":"+tab.ID, a.ensureDocQuery("doc-find-q:"+pane.ID+":"+tab.ID))
@@ -1252,7 +1317,8 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				SearchTerms: re.SearchTerms,
 			})
 		}
-		v.SlashItems = slashItems
+		v.ShowAdvancedPrimitives = false
+		v.SlashItems = asterdoc.FilterScientificSlashItems(slashItems)
 		if a.shell != nil {
 			var targets []string
 			for _, f := range a.shell.VaultFiles {
@@ -1792,16 +1858,21 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		}
 
 		ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
-			docScroll := ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill))
+			scrollKey := "doc-scroll:" + pane.ID + ":" + tab.ID + ":" + tab.FilePath
+			docScrollSt := a.docScrollState(scrollKey)
+			docScroll := ui.ScrollView().Key(scrollKey).Style(style.Width(style.Fill), style.Height(style.Fill))
 			paneSize := docScroll.Size()
 			if mobileLayout && a.shell != nil {
 				docScroll.AlwaysBounce().TrackScroll(a.shell.MobileContentScrollState()).
 					ScrollbarInsets(style.Pad(a.shell.MobileTopReserve(), 0, a.shell.MobileBottomReserve(), 0))
 				a.shell.HandleMobilePullRefresh(docScroll)
 				theme.ApplyEdgeFadeY(docScroll, tok, false, true)
-			} else if !mobileLayout && tab.Mode == shell.ModeEdit && !isSealed {
-				ftbReserve := float32(tok.Spacing48) + float32(tok.Spacing8)
-				docScroll.ScrollbarInsets(style.Pad(0, 0, ftbReserve, 0))
+			} else {
+				docScroll.TrackScroll(docScrollSt)
+				if tab.Mode == shell.ModeEdit && !isSealed {
+					ftbReserve := float32(tok.Spacing48) + float32(tok.Spacing8)
+					docScroll.ScrollbarInsets(style.Pad(0, 0, ftbReserve, 0))
+				}
 			}
 			padTop := float32(tok.Spacing16)
 			padH := float32(tok.Spacing32)
@@ -1917,6 +1988,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								// External change (Undo/Redo, AI edit, Source edit): refresh draft cleanly.
 								*tBuf = docTitle
 								*syncTitle = "v:" + docTitle
+								a.syncOpenTabTitle(tab.FilePath, docTitle)
 							}
 							if !titleFocusedSig.Peek() && strings.TrimSpace(*tBuf) == "" {
 								*tBuf = docTitle
@@ -1927,6 +1999,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									*tBuf = docTitle
 									return
 								}
+								a.syncOpenTabTitle(tab.FilePath, trimmed)
 								if trimmed != docTitle {
 									*syncTitle = "v:" + trimmed
 									next := asterdoc.SetFrontmatterMetadata(ld.Source, trimmed, docDate, docStatus)
@@ -1935,7 +2008,13 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							}
 							titleSig := ui.NewSignal(*tBuf)
 							ui.Effect(func() {
-								*tBuf = titleSig.Get()
+								cur := titleSig.Get()
+								*tBuf = cur
+								if titleFocusedSig.Peek() {
+									if trimmed := strings.TrimSpace(cur); trimmed != "" {
+										syncTabTitleInTree(a.shell.RootPane, tab.FilePath, trimmed)
+									}
+								}
 							})
 							titleFontSize := float32(tok.TextPage)
 							titleLineHeight := float32(1.35)

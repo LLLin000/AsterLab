@@ -61,6 +61,15 @@ type InteractionState struct {
 	ZoomState       *ui.Signal[mobile.Zoom]
 	MobileSheetSig  *ui.Signal[bool]
 	brushDragDummy  *ui.Signal[ui.Point]
+
+	panDown     bool
+	panDragging bool
+	panStart    ui.Point
+	panLast     ui.Point
+	panMaxX     float32
+	panMaxY     float32
+	panVpW      float32
+	panVpH      float32
 }
 
 func (s *InteractionState) EnsureZoom() *ui.Signal[mobile.Zoom] {
@@ -70,7 +79,35 @@ func (s *InteractionState) EnsureZoom() *ui.Signal[mobile.Zoom] {
 	return s.ZoomState
 }
 
+func (s *InteractionState) panClamp(z mobile.Zoom) mobile.Zoom {
+	if z.Scale <= 0 {
+		z.Scale = 1
+	}
+	mx, my := s.panMaxX, s.panMaxY
+	if mx <= 0 && my <= 0 && z.Scale > 1 {
+		if s.panVpW > 0 {
+			mx = s.panVpW * (z.Scale - 1) / 2
+		}
+		if s.panVpH > 0 {
+			my = s.panVpH * (z.Scale - 1) / 2
+		}
+	}
+	if z.X < -mx {
+		z.X = -mx
+	} else if z.X > mx {
+		z.X = mx
+	}
+	if z.Y < -my {
+		z.Y = -my
+	} else if z.Y > my {
+		z.Y = my
+	}
+	return z
+}
+
 func (s *InteractionState) ResetZoom() {
+	s.panDown = false
+	s.panDragging = false
 	s.EnsureZoom().Set(mobile.Zoom{Scale: 1})
 }
 
@@ -520,8 +557,14 @@ func isNarrowPlateViewport() bool {
 	return w > 0 && w < 680
 }
 
+var insideMobilePlateSheet bool
+
 func shouldRenderCompactMobileCard(props Props, rows, cols int, mini bool) bool {
-	if props.FullscreenSheet || props.HideFooter || mini {
+	if props.FullscreenSheet || props.HideFooter || mini || insideMobilePlateSheet {
+		return false
+	}
+	// Avoid nested modal-on-modal when an already-expanded plate overlay renders zoomed.
+	if props.Zoom > 1.01 {
 		return false
 	}
 	if props.Topology == "rack_1d" {
@@ -716,7 +759,7 @@ func View(props Props) {
 			if st == nil {
 				st = &InteractionState{}
 			}
-			if st.suppressClick {
+			if st.suppressClick && !st.panDragging && !st.dragging && !st.panDown && !st.pointerDown {
 				st.suppressClick = false
 			}
 			st.hoverWell = ""
@@ -886,7 +929,8 @@ func View(props Props) {
 				notify(out)
 			}
 
-			gridBox := ui.Column().Style(style.Align(style.Center), style.Padding(dishPadV, dishPadH, dishPadV, dishPadH)).Children(func() {
+			buildInteractiveGrid := func() {
+				gridBox := ui.Column().Style(style.Align(style.Center), style.Padding(dishPadV, dishPadH, dishPadV, dishPadH)).Children(func() {
 				// TODO(mygo 1.0): .Gap(gap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Column().Style(style.Gap(gap), style.Align(style.Center)).Children(func() {
 					// TODO(mygo 1.0): .Gap(gap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -900,6 +944,11 @@ func View(props Props) {
 								ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 									ui.Textf("%d", cIdx+1).Style(style.FontSize(labelSize), style.TextColor(t.TextMuted), style.SingleLine(true))
 								})
+							})
+							hdrBtn.OnPointer(func(ev ui.PointerEvent) {
+								if touchActive && activeMode != TouchModeBrush {
+									handleZoomPanPointer(st, ev)
+								}
 							})
 							hdrBtn.OnClick(func() {
 								if st.dragging || st.suppressClick {
@@ -925,6 +974,11 @@ func View(props Props) {
 								ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 									ui.Text(rowLabel(rIdx)).Style(style.FontSize(labelSize), style.TextColor(t.TextMuted), style.SingleLine(true))
 								})
+							})
+							rBtn.OnPointer(func(ev ui.PointerEvent) {
+								if touchActive && activeMode != TouchModeBrush {
+									handleZoomPanPointer(st, ev)
+								}
 							})
 							rBtn.OnClick(func() {
 								if st.dragging || st.suppressClick {
@@ -999,23 +1053,26 @@ func View(props Props) {
 									}
 									return fp
 								}(), cellW))
-								if showBadge || (selected[id] && cellW >= 32) {
-									fontPx := float32(t.TextMeta) * 0.72
-									if cellW >= 40 {
-										fontPx = float32(t.TextMeta) * 0.86
-									} else if len([]rune(badge)) == 1 {
-										fontPx = float32(t.TextMeta) * 0.84
+								badgeFontPx := float32(t.TextMeta) * 0.72
+								if cellW >= 40 {
+									badgeFontPx = float32(t.TextMeta) * 0.86
+								} else if len([]rune(badge)) == 1 {
+									badgeFontPx = float32(t.TextMeta) * 0.84
+								}
+								if !showBadge && badge != "" && cellW >= 36 && isNumericTokenOnly(badge) {
+									if fp, ok := fitNumericBadgeFont(badge, cellW, badgeFontPx, 9); ok {
+										badgeFontPx = fp
+										showBadge = true
 									}
+								}
+								if showBadge || (selected[id] && cellW >= 32) {
+									fontPx := badgeFontPx
 									btn.Children(func() {
 										ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(1)).Children(func() {
 											if showBadge {
-												// TODO(mygo 1.0): .FontSize(fontPx) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-												// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 												ui.Text(badge).Style(style.FontSize(fontPx), style.FontWeight(style.Bold), style.TextColor(ink), style.SingleLine(true))
 											}
 											if !props.Blind && assigned && well.Replicate > 0 && cellW >= 38 && props.ColorBy != "replicate" {
-												// TODO(mygo 1.0): .FontSize(float32(t.TextMeta) * 0.64) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-												// TODO(mygo 1.0): .TextColor(ink.Alpha(.82)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 												ui.Textf("#%d", well.Replicate).Style(style.FontSize(float32(t.TextMeta)*0.64), style.TextColor(ink.Alpha(.82)), style.SingleLine(true))
 											}
 										})
@@ -1056,6 +1113,8 @@ func View(props Props) {
 										st.suppressClick = false
 										st.dragging = false
 										st.pointerDown = false
+										st.panDragging = false
+										st.panDown = false
 									}
 									mode := activeMode
 									if props.TouchMode != nil {
@@ -1063,6 +1122,8 @@ func View(props Props) {
 									}
 									touch := touchActive || event.Pointer == ui.PointerTouch
 									if touch && mode != TouchModeBrush {
+										// Single-finger pan when zoomed in Tap/RowCol mode (wells never swallow drags).
+										handleZoomPanPointer(st, event)
 										return
 									}
 									brushExclusive := touch && mode == TouchModeBrush
@@ -1130,6 +1191,9 @@ func View(props Props) {
 									craft.ContextMenu(t.Tokens, btn, props.ContextMenu)
 								}
 								btn.OnPointerMove(func(x, y float32) {
+									if !st.pointerDown {
+										return
+									}
 									handleBrushPointer(ui.PointerEvent{Kind: ui.PointerMove, X: x, Y: y})
 								})
 								btn.OnClick(func() {
@@ -1203,6 +1267,19 @@ func View(props Props) {
 					st.stickyHoverWell = ""
 				}
 			})
+			}
+			if props.FullscreenSheet {
+				buildInteractiveGrid()
+			} else {
+				gridScrollSt := ui.NewScrollState()
+				gridScroll := ui.ScrollView().Key(fmt.Sprintf("plate-grid-scroll-%dx%d", rows, cols)).
+					Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.MinWidth(0)).
+					TrackScroll(gridScrollSt)
+				theme.ApplyEdgeFadeX(gridScroll, t, gridScrollSt.X() > 2, gridScrollSt.MaxX() > 2 && gridScrollSt.X() < gridScrollSt.MaxX()-2)
+				gridScroll.Children(func() {
+					ui.Row().Style(style.MinWidth(style.Fill), style.Justify(style.Center)).Children(buildInteractiveGrid)
+				})
+			}
 
 			// UI-02: Single concise bottom status/hover bar strictly below the dish rim.
 			if !props.HideFooter {
@@ -1250,7 +1327,8 @@ func View(props Props) {
 		drawPlateText := func(p *ui.Painter, x, y float32, str string, sz float32, col style.Color) {
 			p.Text(p.ShapeText(str, style.FontSize(sz), 0), x, y, col)
 		}
-		canvas := ui.Box().Style(style.Width(width), style.Height(height)).Draw(func(p *ui.Painter, r ui.Rect) {
+		buildReadOnlyCanvas := func() {
+			canvas := ui.Box().Style(style.Width(width), style.Height(height)).Draw(func(p *ui.Painter, r ui.Rect) {
 			gx0 := r.X + leftLabel + dishPad
 			gy0 := r.Y + dilHeaderH + topLabel + dishPad
 			drawDishRim(p, gx0, gy0)
@@ -1450,6 +1528,19 @@ func View(props Props) {
 				return true
 			})
 		}
+		}
+		if mini {
+			buildReadOnlyCanvas()
+		} else {
+			roScrollSt := ui.NewScrollState()
+			roScroll := ui.ScrollView().Key(fmt.Sprintf("plate-ro-scroll-%dx%d", rows, cols)).
+				Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.MinWidth(0)).
+				TrackScroll(roScrollSt)
+			theme.ApplyEdgeFadeX(roScroll, t, roScrollSt.X() > 2, roScrollSt.MaxX() > 2 && roScrollSt.X() < roScrollSt.MaxX()-2)
+			roScroll.Children(func() {
+				ui.Row().Style(style.MinWidth(style.Fill), style.Justify(style.Center)).Children(buildReadOnlyCanvas)
+			})
+		}
 
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(legendOrder) > 0 && !props.HideLegend {
@@ -1537,6 +1628,9 @@ func wellHoverSummary(props Props, id string) string {
 		if well.Timepoint != "" {
 			parts = append(parts, well.Timepoint)
 		}
+	}
+	if props.ExcludedIDs[id] {
+		parts = append(parts, "已剔除孔")
 	}
 	return strings.Join(parts, " · ")
 }
@@ -1681,6 +1775,88 @@ func wellGlyphFitsCircle(glyph string, fontPx, cellW float32) bool {
 	return estimatedBadgeWidth(glyph, fontPx)*1.05 <= cellW*0.72
 }
 
+func isNumericTokenOnly(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	dots := 0
+	digits := 0
+	for i, r := range s {
+		switch {
+		case r >= '0' && r <= '9':
+			digits++
+		case r == '.':
+			dots++
+			if dots > 1 || i == len(s)-1 {
+				return false
+			}
+		case i == 0 && (r == '+' || r == '-'):
+		default:
+			return false
+		}
+	}
+	return digits > 0
+}
+
+func extractNumericConcentration(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", false
+	}
+	end := 0
+	dots := 0
+	digits := 0
+	for end < len(s) {
+		ch := s[end]
+		if ch >= '0' && ch <= '9' {
+			digits++
+			end++
+			continue
+		}
+		if ch == '.' && dots == 0 {
+			dots++
+			end++
+			continue
+		}
+		if end == 0 && (ch == '+' || ch == '-') {
+			end++
+			continue
+		}
+		break
+	}
+	if digits == 0 {
+		return "", false
+	}
+	token := strings.TrimSuffix(s[:end], ".")
+	if token == "" || token == "+" || token == "-" {
+		return "", false
+	}
+	if !isNumericTokenOnly(token) {
+		return "", false
+	}
+	return token, true
+}
+
+func fitNumericBadgeFont(badge string, cellW, maxFont, minFont float32) (float32, bool) {
+	if cellW <= 0 || strings.TrimSpace(badge) == "" {
+		return 0, false
+	}
+	maxAllow := cellW * 0.80
+	est := estimatedBadgeWidth(badge, maxFont)
+	if est <= maxAllow {
+		return maxFont, true
+	}
+	if est <= 0 {
+		return 0, false
+	}
+	scaled := maxFont * (maxAllow / est)
+	if scaled < minFont {
+		return 0, false
+	}
+	return scaled, true
+}
+
 func wellGlyphAdaptive(props Props, well WellState, role string, cellW float32) string {
 	normRole := strings.ToLower(strings.TrimSpace(role))
 	if normRole == "blank" {
@@ -1688,9 +1864,9 @@ func wellGlyphAdaptive(props Props, well WellState, role string, cellW float32) 
 	}
 	maxRunes := 3
 	baseFont := float32(12) * 0.72
-	if cellW >= 48 {
+	if cellW >= 44 {
 		maxRunes = 7
-		baseFont = float32(12) * 0.86
+		baseFont = float32(12) * 0.82
 	} else if cellW >= 38 {
 		maxRunes = 6
 		baseFont = float32(12) * 0.86
@@ -1703,6 +1879,29 @@ func wellGlyphAdaptive(props Props, well WellState, role string, cellW float32) 
 			return cand
 		}
 		return ""
+	}
+	// Preserve full numeric concentration tokens (e.g. "12.5", "0.78") instead of slicing to "12." / "0.7".
+	fitFactorOrTag := func(raw string) string {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return ""
+		}
+		if numTok, ok := extractNumericConcentration(raw); ok {
+			if len([]rune(raw)) <= maxRunes && wellGlyphFitsCircle(raw, baseFont, cellW) {
+				return raw
+			}
+			if wellGlyphFitsCircle(numTok, baseFont, cellW) {
+				return numTok
+			}
+			if cellW >= 36 {
+				if _, fits := fitNumericBadgeFont(numTok, cellW, baseFont, 9); fits {
+					return numTok
+				}
+			}
+			// Never fall through to compactTag and slice "12.5" -> "12." or "0.78" -> "0.7".
+			return ""
+		}
+		return fitOrEmpty(compactTag(raw, maxRunes))
 	}
 	// Do not stamp control role glyphs over colored wells that already belong to a group;
 	// keep ungrouped controls (e.g. "NC") and explicit NTC/Standard markers cleanly legible.
@@ -1718,18 +1917,18 @@ func wellGlyphAdaptive(props Props, well WellState, role string, cellW float32) 
 		}
 	case "sample":
 		if s := strings.TrimSpace(well.SampleID); s != "" {
-			return fitOrEmpty(compactTag(s, maxRunes))
+			return fitFactorOrTag(s)
 		}
 	case "factor":
 		if props.FactorKey != "" && well.Factors != nil {
 			if v := strings.TrimSpace(well.Factors[props.FactorKey]); v != "" {
-				return fitOrEmpty(compactTag(v, maxRunes))
+				return fitFactorOrTag(v)
 			}
 		}
 	default:
 		if cellW >= 38 {
 			if s := strings.TrimSpace(well.SampleID); s != "" {
-				return fitOrEmpty(compactTag(s, maxRunes))
+				return fitFactorOrTag(s)
 			}
 			if well.Group != "" {
 				lbl := well.Group
@@ -2061,7 +2260,7 @@ func RenderTouchModeSelector(st *InteractionState, onClear func()) {
 		})
 
 		ui.Show(func() bool { return tmSig.Get() == TouchModeRowCol }, func() {
-			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
 				ui.Text("点击孔位快选方向：").Style(style.FontSize(float32(t.TextMeta)), style.TextColor(t.TextMuted))
 				for _, ax := range []struct {
 					key, lbl string
@@ -2092,6 +2291,609 @@ func RenderTouchModeSelector(st *InteractionState, onClear func()) {
 	})
 }
 
+func handleZoomPanPointer(st *InteractionState, ev ui.PointerEvent) {
+	if st == nil {
+		return
+	}
+	zSig := st.EnsureZoom()
+	z := zSig.Peek()
+	if z.Scale <= 1.01 && st.panMaxX <= 1 && st.panMaxY <= 1 {
+		return
+	}
+	switch ev.Kind {
+	case ui.PointerPress:
+		if ev.Button != 0 {
+			return
+		}
+		st.panDown = true
+		st.panDragging = false
+		st.panStart = ev.Window
+		st.panLast = ev.Window
+	case ui.PointerMove:
+		if !st.panDown {
+			return
+		}
+		totalDx := ev.Window.X - st.panStart.X
+		totalDy := ev.Window.Y - st.panStart.Y
+		if !st.panDragging {
+			if totalDx > -5 && totalDx < 5 && totalDy > -5 && totalDy < 5 {
+				return
+			}
+			st.panDragging = true
+			st.suppressClick = true
+		}
+		dx := ev.Window.X - st.panLast.X
+		dy := ev.Window.Y - st.panLast.Y
+		st.panLast = ev.Window
+		z.X += dx
+		z.Y += dy
+		z = st.panClamp(z)
+		zSig.Set(z)
+	case ui.PointerRelease, ui.PointerCancel:
+		if !st.panDown {
+			return
+		}
+		wasDragging := st.panDragging
+		st.panDown = false
+		st.panDragging = false
+		if wasDragging || ev.Kind == ui.PointerCancel {
+			st.suppressClick = true
+		}
+	}
+}
+
+func renderZoomableStickyPlate(
+	props Props,
+	rows, cols int,
+	st *InteractionState,
+	t theme.Tokens,
+	dark bool,
+	zoomSig *ui.Signal[mobile.Zoom],
+	fitZoom, maxZoom, estVpW, estVpH float32,
+) {
+	leftLabel := float32(t.Spacing24)
+	topLabel := float32(t.Spacing24)
+	labelSize := float32(t.TextMeta)
+	pad := float32(t.Spacing8)
+
+	zoomBox := ui.Box().Key("plate-sticky-zoombox").Style(
+		style.Width(style.Fill),
+		style.Grow(1),
+		style.Basis(0),
+		style.MinHeight(0),
+		style.Radius(float32(t.PanelRadius)),
+		style.Background(t.Canvas),
+		style.BorderWidth(1),
+		style.BorderColor(t.Border),
+		style.Overflow(style.Clip),
+	)
+
+	computeViewport := func() (innerW, innerH float32) {
+		b := zoomBox.Bounds()
+		w, h := b.W, b.H
+		if w <= 1 {
+			w = estVpW
+		}
+		if h <= 1 {
+			h = estVpH
+		}
+		innerW = w - leftLabel
+		innerH = h - topLabel
+		if innerW < 1 {
+			innerW = 1
+		}
+		if innerH < 1 {
+			innerH = 1
+		}
+		return innerW, innerH
+	}
+
+	selected := selectedSet(props)
+	notify := func(ids []string) {
+		sort.Strings(ids)
+		if props.OnSelect != nil {
+			props.OnSelect(ids)
+		}
+	}
+	toggleBatchSelection := func(ids []string) {
+		allSelected := len(ids) > 0
+		for _, id := range ids {
+			if !selected[id] {
+				allSelected = false
+				break
+			}
+		}
+		next := make(map[string]bool, len(selected)+len(ids))
+		for id := range selected {
+			next[id] = true
+		}
+		if allSelected {
+			for _, id := range ids {
+				delete(next, id)
+			}
+		} else {
+			for _, id := range ids {
+				next[id] = true
+			}
+		}
+		out := make([]string, 0, len(next))
+		for id := range next {
+			out = append(out, id)
+		}
+		notify(out)
+	}
+	rowWellIDs := func(rIdx int) []string {
+		ids := make([]string, 0, cols)
+		for cc := 0; cc < cols; cc++ {
+			ids = append(ids, wellID(rIdx, cc))
+		}
+		return ids
+	}
+	colWellIDs := func(cIdx int) []string {
+		ids := make([]string, 0, rows)
+		for rr := 0; rr < rows; rr++ {
+			ids = append(ids, wellID(rr, cIdx))
+		}
+		return ids
+	}
+
+	zoomBox.Children(func() {
+		ui.DynamicOn(func() float32 {
+			sc := zoomSig.Get().Scale
+			if sc <= 0 {
+				return 1
+			}
+			return sc
+		}, func(curScale float32) {
+			if curScale < 1 {
+				curScale = 1
+			}
+			if curScale > maxZoom {
+				curScale = maxZoom
+			}
+			effZoom := fitZoom * curScale
+			cellW, cellH, gap := AdaptiveMetrics(rows, cols, props.Topology, effZoom)
+			gridW := float32(cols)*cellW + float32(max(0, cols-1))*gap
+			gridH := float32(rows)*cellH + float32(max(0, rows-1))*gap
+			contentW := gridW + pad*2
+			contentH := gridH + pad*2
+
+			syncPanBounds := func() (innerW, innerH float32) {
+				innerW, innerH = computeViewport()
+				st.panVpW = innerW
+				st.panVpH = innerH
+				st.panMaxX = max(0, (contentW-innerW)/2)
+				st.panMaxY = max(0, (contentH-innerH)/2)
+				return innerW, innerH
+			}
+			syncPanBounds()
+
+			panOffsetXY := func() (ox, oy float32) {
+				innerW, innerH := syncPanBounds()
+				z := zoomSig.Get()
+				cx := max(-st.panMaxX, min(z.X, st.panMaxX))
+				cy := max(-st.panMaxY, min(z.Y, st.panMaxY))
+				ox = (innerW-contentW)/2 + cx + pad
+				oy = (innerH-contentH)/2 + cy + pad
+				return ox, oy
+			}
+
+			applyMarquee := func() {
+				x0, y0 := st.dragStart.X, st.dragStart.Y
+				x1, y1 := st.dragLast.X, st.dragLast.Y
+				if x0 > x1 {
+					x0, x1 = x1, x0
+				}
+				if y0 > y1 {
+					y0, y1 = y1, y0
+				}
+				hit := WellsInRectCells(rows, cols, cellW, cellH, gap, ui.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0})
+				seen := map[string]bool{}
+				out := make([]string, 0, len(st.baseSelected)+len(hit))
+				if st.additive {
+					for _, id := range st.baseSelected {
+						if !seen[id] {
+							seen[id] = true
+							out = append(out, id)
+						}
+					}
+				}
+				for _, id := range hit {
+					if !seen[id] {
+						seen[id] = true
+						out = append(out, id)
+					}
+				}
+				notify(out)
+			}
+
+			wellRadius := func() float32 {
+				if props.Topology == "rack_1d" {
+					return float32(t.ControlRadius) * 2
+				}
+				if props.Topology == "cohort" {
+					return float32(t.ControlRadius)
+				}
+				return cellW / 2
+			}
+
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				// Top sticky column-header strip (1..cols) locked to Y=0, pans strictly in X.
+				ui.Row().Key("plate-sticky-col-bar").Style(
+					style.Width(style.Fill),
+					style.Height(topLabel),
+					style.NoShrink(true),
+					style.Background(t.Canvas),
+					style.BorderWidth(0, 0, 1, 0),
+					style.BorderColor(t.BorderSubtle),
+				).Children(func() {
+					ui.Box().Key("plate-sticky-corner").Style(
+						style.Width(leftLabel),
+						style.Height(topLabel),
+						style.NoShrink(true),
+						style.Background(t.Canvas),
+						style.BorderWidth(0, 1, 0, 0),
+						style.BorderColor(t.BorderSubtle),
+					)
+					colClip := ui.Box().Style(style.Grow(1), style.MinWidth(0), style.Height(topLabel), style.Overflow(style.Clip))
+					colClip.Children(func() {
+						ui.Row().Style(
+							style.Gap(gap),
+							style.Align(style.Center),
+							style.Height(topLabel),
+							style.Dynamic(func() style.Attr {
+								ox, _ := panOffsetXY()
+								return style.Translate(ox, 0)
+							}),
+						).Children(func() {
+							for col := 0; col < cols; col++ {
+								cIdx := col
+								hdrBtn := ui.ButtonBase().Key(fmt.Sprintf("sticky-col-%d", cIdx+1)).
+									Style(style.Width(cellW), style.Height(topLabel), style.NoShrink(true)).
+									Label(fmt.Sprintf("选择第 %d 列", cIdx+1))
+								hdrBtn.Children(func() {
+									ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+										ui.Textf("%d", cIdx+1).Style(style.FontSize(labelSize), style.TextColor(t.TextMuted), style.SingleLine(true))
+									})
+								})
+								hdrBtn.OnPointer(func(ev ui.PointerEvent) {
+									if st.TouchMode != TouchModeBrush {
+										handleZoomPanPointer(st, ev)
+									}
+								})
+								hdrBtn.OnClick(func() {
+									if st.dragging || st.suppressClick {
+										st.suppressClick = false
+										return
+									}
+									toggleBatchSelection(colWellIDs(cIdx))
+									mygo.Haptics.Selection()
+								})
+							}
+						})
+					})
+				})
+
+				// Bottom area: sticky row-label gutter (A..H) + pannable/pinchable well matrix.
+				ui.Row().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+					rowClip := ui.Box().Key("plate-sticky-row-bar").Style(
+						style.Width(leftLabel),
+						style.Height(style.Fill),
+						style.NoShrink(true),
+						style.Background(t.Canvas),
+						style.BorderWidth(0, 1, 0, 0),
+						style.BorderColor(t.BorderSubtle),
+						style.Overflow(style.Clip),
+					)
+					rowClip.Children(func() {
+						ui.Column().Style(
+							style.Gap(gap),
+							style.Width(leftLabel),
+							style.Dynamic(func() style.Attr {
+								_, oy := panOffsetXY()
+								return style.Translate(0, oy)
+							}),
+						).Children(func() {
+							for row := 0; row < rows; row++ {
+								rIdx := row
+								rBtn := ui.ButtonBase().Key("sticky-row-"+rowLabel(rIdx)).
+									Style(style.Width(leftLabel), style.Height(cellH), style.NoShrink(true)).
+									Label("选择第 " + rowLabel(rIdx) + " 行")
+								rBtn.Children(func() {
+									ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+										ui.Text(rowLabel(rIdx)).Style(style.FontSize(labelSize), style.TextColor(t.TextMuted), style.SingleLine(true))
+									})
+								})
+								rBtn.OnPointer(func(ev ui.PointerEvent) {
+									if st.TouchMode != TouchModeBrush {
+										handleZoomPanPointer(st, ev)
+									}
+								})
+								rBtn.OnClick(func() {
+									if st.dragging || st.suppressClick {
+										st.suppressClick = false
+										return
+									}
+									toggleBatchSelection(rowWellIDs(rIdx))
+									mygo.Haptics.Selection()
+								})
+							}
+						})
+					})
+
+					gridViewport := ui.Box().Key("plate-sticky-well-vp").Style(
+						style.Grow(1),
+						style.MinWidth(0),
+						style.Height(style.Fill),
+						style.Overflow(style.Clip),
+					)
+					if curScale > 1.01 && st.panMaxY > 1 {
+						// Claim vertical drags while zoomed so mobile.Sheet does not steal pan gestures.
+						gridViewport.DragAxis(style.Vertical)
+					}
+					gridViewport.OnPinch(func(p ui.Pinch) {
+						syncPanBounds()
+						v := zoomSig.Peek()
+						if v.Scale == 0 {
+							v.Scale = 1
+						}
+						k := max(1, min(v.Scale*p.Scale, maxZoom)) / v.Scale
+						cx, cy := p.X-st.panVpW/2, p.Y-st.panVpH/2
+						v.X = cx - (cx-v.X)*k
+						v.Y = cy - (cy-v.Y)*k
+						v.Scale *= k
+						zoomSig.Set(st.panClamp(v))
+					})
+					gridViewport.OnPointer(func(ev ui.PointerEvent) {
+						if ev.Kind == ui.PointerPress && ev.Clicks == 2 {
+							v := zoomSig.Peek()
+							if v.Scale > 1.01 {
+								st.ResetZoom()
+							} else {
+								v.Scale = min(maxZoom, 2.0)
+								v.X = 0
+								v.Y = 0
+								zoomSig.Set(v)
+							}
+							return
+						}
+						if st.TouchMode != TouchModeBrush {
+							handleZoomPanPointer(st, ev)
+						}
+					})
+					gridViewport.Children(func() {
+						gridContent := ui.Column().Style(
+							style.Gap(gap),
+							style.Dynamic(func() style.Attr {
+								ox, oy := panOffsetXY()
+								return style.Translate(ox, oy)
+							}),
+						)
+						gridContent.DrawOver(func(p *ui.Painter, r ui.Rect) {
+							if !st.dragging {
+								return
+							}
+							x0, y0 := r.X+st.dragStart.X, r.Y+st.dragStart.Y
+							x1, y1 := r.X+st.dragLast.X, r.Y+st.dragLast.Y
+							if x0 > x1 {
+								x0, x1 = x1, x0
+							}
+							if y0 > y1 {
+								y0, y1 = y1, y0
+							}
+							mr := ui.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+							p.Fill(mr, t.Accent.Alpha(.14), 2)
+							p.Border(mr, t.Accent, 1, 2)
+						})
+						gridContent.Children(func() {
+							for row := 0; row < rows; row++ {
+								rIdx := row
+								ui.Row().Style(style.Gap(gap), style.Align(style.Center)).Children(func() {
+									for col := 0; col < cols; col++ {
+										cIdx := col
+										id := wellID(rIdx, cIdx)
+										well, assigned := props.Wells[id]
+										role := effectiveRole(well, id, props.Roles)
+										fill := WellFillColor(props, well, assigned, role, dark, t)
+										strokeCol := t.Border
+										var strokeW float32 = 1
+										if assigned && (len(well.Factors) > 0 || well.SampleID != "") && !props.Blind {
+											strokeCol = fill.Mix(t.Text, 0.28)
+										}
+										if selected[id] {
+											strokeCol, strokeW = t.Accent, 2
+										}
+										ink := contrastInkForFill(fill, assigned, t)
+										badge := ""
+										if !props.ExcludedIDs[id] {
+											if well.Ambiguous {
+												badge = "!"
+											} else if !props.Blind && assigned {
+												badge = wellGlyphAdaptive(props, well, role, cellW)
+											} else if rb := roleShort(role); rb != "" {
+												badge = rb
+											}
+										}
+										btn := ui.ButtonBase().Key(id).Style(
+											style.Width(cellW),
+											style.Height(cellH),
+											style.NoShrink(true),
+											style.Radius(wellRadius()),
+											style.Background(fill),
+											style.BorderWidth(strokeW),
+											style.BorderColor(strokeCol),
+											style.Pressed(style.Scale(0.93)),
+											ui.Animate(&ui.Transition{Animation: theme.MotionSnappy, Pose: true, Colors: true}),
+										).Label("孔 " + id)
+										if !assigned {
+											theme.ApplyRecessedWell(btn, t)
+										}
+										badgeFontPx := float32(t.TextMeta) * 0.72
+										if cellW >= 40 {
+											badgeFontPx = float32(t.TextMeta) * 0.82
+										} else if len([]rune(badge)) == 1 {
+											badgeFontPx = float32(t.TextMeta) * 0.84
+										}
+										showBadge := badge != "" && (len([]rune(badge)) == 1 || wellGlyphFitsCircle(badge, badgeFontPx, cellW))
+										if !showBadge && badge != "" && cellW >= 36 && isNumericTokenOnly(badge) {
+											if fp, ok := fitNumericBadgeFont(badge, cellW, badgeFontPx, 9); ok {
+												badgeFontPx = fp
+												showBadge = true
+											}
+										}
+										if showBadge || (selected[id] && cellW >= 32) {
+											fontPx := badgeFontPx
+											btn.Children(func() {
+												ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(1)).Children(func() {
+													if showBadge {
+														ui.Text(badge).Style(style.FontSize(fontPx), style.FontWeight(style.Bold), style.TextColor(ink), style.SingleLine(true))
+													}
+													if !props.Blind && assigned && well.Replicate > 0 && cellW >= 42 && props.ColorBy != "replicate" && !isNumericTokenOnly(badge) {
+														ui.Textf("#%d", well.Replicate).Style(style.FontSize(float32(t.TextMeta)*0.64), style.TextColor(ink.Alpha(.82)), style.SingleLine(true))
+													}
+												})
+											})
+										}
+										if props.ExcludedIDs[id] {
+											btn.DrawOver(func(p *ui.Painter, r ui.Rect) {
+												padX := r.W * 0.28
+												cross := &ui.Path{}
+												cross.MoveTo(r.X+padX, r.Y+padX)
+												cross.LineTo(r.X+r.W-padX, r.Y+r.H-padX)
+												cross.MoveTo(r.X+r.W-padX, r.Y+padX)
+												cross.LineTo(r.X+padX, r.Y+r.H-padX)
+												p.StrokePath(cross, 2.2, t.Danger)
+											})
+										} else if props.PinnedIDs[id] {
+											btn.DrawOver(func(p *ui.Painter, r ui.Rect) {
+												p.Border(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, t.Text.Alpha(0.75), 1.5, r.W*0.5)
+												dotR := float32(2.5)
+												p.Fill(ui.Rect{X: r.X + r.W - dotR*2 - 1, Y: r.Y + 1, W: dotR * 2, H: dotR * 2}, t.Text, dotR)
+											})
+										}
+										cellPt := func(x, y float32) ui.Point {
+											return ui.Point{
+												X: float32(cIdx)*(cellW+gap) + x,
+												Y: float32(rIdx)*(cellH+gap) + y,
+											}
+										}
+										handleWellPointer := func(event ui.PointerEvent) {
+											if event.Kind == ui.PointerPress {
+												st.suppressClick = false
+												st.dragging = false
+												st.pointerDown = false
+												st.panDragging = false
+												st.panDown = false
+											}
+											mode := st.TouchMode
+											if props.TouchMode != nil {
+												mode = *props.TouchMode
+											}
+											if mode != TouchModeBrush {
+												handleZoomPanPointer(st, event)
+												return
+											}
+											if (event.Kind == ui.PointerPress || event.Kind == ui.PointerRelease) && event.Button != 0 {
+												return
+											}
+											switch event.Kind {
+											case ui.PointerPress:
+												pt := cellPt(event.X, event.Y)
+												st.suppressClick = false
+												st.pointerDown = true
+												st.pointerStart = ui.Point{X: event.X, Y: event.Y}
+												st.dragStart, st.dragLast = pt, pt
+												st.dragging = false
+												st.additive = true
+												st.baseSelected = append(st.baseSelected[:0], props.SelectedIDs...)
+											case ui.PointerMove:
+												if !st.pointerDown {
+													return
+												}
+												dx, dy := event.X-st.pointerStart.X, event.Y-st.pointerStart.Y
+												if !st.dragging {
+													if dx > -3 && dx < 3 && dy > -3 && dy < 3 {
+														return
+													}
+													st.dragging = true
+												}
+												st.dragLast = cellPt(event.X, event.Y)
+												applyMarquee()
+											case ui.PointerRelease, ui.PointerCancel:
+												if !st.pointerDown {
+													return
+												}
+												st.pointerDown = false
+												canceled := event.Kind == ui.PointerCancel
+												if !st.dragging {
+													st.baseSelected = nil
+													if !canceled {
+														mygo.Haptics.Selection()
+														next := nextSelection(selected, id, true)
+														out := make([]string, 0, len(next))
+														for k := range next {
+															out = append(out, k)
+														}
+														notify(out)
+													}
+													return
+												}
+												if canceled {
+													notify(append([]string(nil), st.baseSelected...))
+												} else {
+													st.dragLast = cellPt(event.X, event.Y)
+													applyMarquee()
+													mygo.Haptics.Selection()
+												}
+												st.dragging = false
+												st.suppressClick = true
+												st.baseSelected = nil
+											}
+										}
+										btn.OnPointer(handleWellPointer)
+										btn.OnPointerMove(func(x, y float32) {
+											if !st.pointerDown {
+												return
+											}
+											handleWellPointer(ui.PointerEvent{Kind: ui.PointerMove, X: x, Y: y})
+										})
+										btn.OnClick(func() {
+											if st.dragging || st.suppressClick || st.panDragging {
+												st.suppressClick = false
+												return
+											}
+											mode := st.TouchMode
+											if props.TouchMode != nil {
+												mode = *props.TouchMode
+											}
+											mygo.Haptics.Selection()
+											switch mode {
+											case TouchModeRowCol:
+												if st.RowColAxis == "col" {
+													toggleBatchSelection(colWellIDs(cIdx))
+												} else {
+													toggleBatchSelection(rowWellIDs(rIdx))
+												}
+											default:
+												next := nextSelection(selected, id, true)
+												out := make([]string, 0, len(next))
+												for k := range next {
+													out = append(out, k)
+												}
+												notify(out)
+											}
+										})
+									}
+								})
+							}
+						})
+					})
+				})
+			})
+		})
+	})
+}
+
 func renderMobilePlateSheet(
 
 	props Props,
@@ -2102,7 +2904,7 @@ func renderMobilePlateSheet(
 	dark bool,
 ) {
 	c := ui.Current()
-	if st == nil {
+	if st == nil || insideMobilePlateSheet {
 		return
 	}
 	zoomSig := st.EnsureZoom()
@@ -2110,6 +2912,10 @@ func renderMobilePlateSheet(
 		Detents: []float32{0.94},
 		Label:   "全屏孔板排板",
 	}, func() {
+		prevInside := insideMobilePlateSheet
+		insideMobilePlateSheet = true
+		defer func() { insideMobilePlateSheet = prevInside }()
+
 		sz := c.Size().Peek()
 		vw, winH := sz.Width, sz.Height
 		ins := c.SafeArea().Peek()
@@ -2129,22 +2935,13 @@ func renderMobilePlateSheet(
 			zoomSig.Set(z)
 		}
 
-		// TODO(mygo 1.0): .Height(sheetBodyH) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Padding(float32(t.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Gap(float32(t.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(style.Width(style.Fill), style.Height(sheetBodyH), style.Padding(float32(t.Spacing12)), style.Gap(float32(t.Spacing8))).Children(func() {
 			// Header Row 1: Geometry title + well count + Done CTA (never clipped on narrow phones)
-			// TODO(mygo 1.0): .Gap(float32(t.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Width(style.Fill), style.NoShrink(true), style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
-				// TODO(mygo 1.0): .Gap(float32(t.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(t.Spacing4)*0.5)).Children(func() {
-					// TODO(mygo 1.0): .FontSize(float32(t.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(plateGeometryLabel(rows, cols, props.Topology)).
 						Style(style.FontSize(float32(t.TextSection)), style.FontWeight(style.Bold), style.TextColor(t.Text), style.SingleLine(true), style.Ellipsis("…"))
 					sub := fmt.Sprintf("已排 %d / %d 孔 · 已选 %d 孔", len(props.Wells), rows*cols, len(props.SelectedIDs))
-					// TODO(mygo 1.0): .FontSize(float32(t.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(sub).Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted), style.SingleLine(true), style.Ellipsis("…")).ContentTransition(theme.NumericRoll(false))
 				})
 				components.Button("完成", components.ButtonPrimary).
@@ -2156,16 +2953,10 @@ func renderMobilePlateSheet(
 					})
 			})
 			// Header Row 2: Dedicated thumb-friendly Zoom Bar [- | 100% | + | 重置]
-			// TODO(mygo 1.0): .Gap(float32(t.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Padding(float32(t.Spacing4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(float32(t.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(t.Elevated) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(t.BorderSubtle) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			zoomTrack := ui.Row().Style(style.Width(style.Fill), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(t.Spacing8)), style.Padding(float32(t.Spacing4), float32(t.Spacing8)), style.Radius(float32(t.ControlRadius)), style.Background(t.Elevated), style.BorderWidth(1), style.BorderColor(t.BorderSubtle))
 			theme.ApplyRecessedWell(zoomTrack, t)
 			zoomTrack.Children(func() {
 				zoomBtnH := float32(t.Spacing32) + float32(t.Spacing4)
-				// TODO(mygo 1.0): .Radius(float32(t.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				zoomOutBtn := ui.ButtonBase().Key("plate-zoom-out").Style(style.Width(zoomBtnH), style.Height(zoomBtnH), style.Radius(float32(t.ControlRadius)), style.Align(style.Center), style.Justify(style.Center)).Label("缩小孔板")
 				zoomOutBtn.Children(func() {
 					ui.Icon(lucide.ZoomOut()).Style(style.Width(float32(t.IconMd)), style.Height(float32(t.IconMd)), style.TextColor(t.Text))
@@ -2173,7 +2964,7 @@ func renderMobilePlateSheet(
 				zoomOutBtn.OnClick(func() {
 					z := zoomSig.Peek()
 					z.Scale = max(1, z.Scale-0.5)
-					zoomSig.Set(z)
+					zoomSig.Set(st.panClamp(z))
 				})
 				ui.Text(func() string {
 					return fmt.Sprintf("%.0f%%", zoomSig.Get().Scale*100)
@@ -2187,7 +2978,7 @@ func renderMobilePlateSheet(
 				zoomInBtn.OnClick(func() {
 					z := zoomSig.Peek()
 					z.Scale = min(maxZoom, z.Scale+0.5)
-					zoomSig.Set(z)
+					zoomSig.Set(st.panClamp(z))
 				})
 				components.Button("重置", components.ButtonGhost).
 					Style(style.MinHeight(zoomBtnH)).
@@ -2196,28 +2987,10 @@ func renderMobilePlateSheet(
 					})
 			})
 
-			// Pinch-zoomable plate canvas
-			// TODO(mygo 1.0): .Radius(float32(t.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(t.Canvas) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Border(t.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			zoomBox := ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Radius(float32(t.PanelRadius)), style.Background(t.Canvas), style.BorderWidth(1), style.BorderColor(t.Border), style.Overflow(style.Clip))
-			zoomBox.Children(func() {
-				mobile.Zoomable(zoomSig, mobile.ZoomOptions{
-					Min:       1,
-					Max:       maxZoom,
-					DoubleTap: 2.2,
-				}, func() {
-					ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(float32(t.Spacing8))).Children(func() {
-						sheetProps := props
-						sheetProps.FullscreenSheet = true
-						sheetProps.MobileCompact = false
-						sheetProps.Zoom = fitZoom
-						sheetProps.State = st
-						sheetProps.TouchMode = &st.TouchMode
-						View(sheetProps)
-					})
-				}).Style(style.Width(style.Fill), style.Height(style.Fill))
-			})
+			// Sticky-header, sticky-gutter, real-vector pinch-zoomable & single-finger pannable plate canvas
+			estVpW := max(1, vw-float32(t.Spacing12)*2)
+			estVpH := max(float32(t.Spacing48)*4, sheetBodyH-float32(t.Spacing48)*4)
+			renderZoomableStickyPlate(props, rows, cols, st, t, dark, zoomSig, fitZoom, maxZoom, estVpW, estVpH)
 
 			// 3-mode touch selector
 			RenderTouchModeSelector(st, func() {
@@ -2226,30 +2999,32 @@ func renderMobilePlateSheet(
 				}
 			})
 
-			// Thumb-friendly group assignment bar
+			// Thumb-friendly wrapping group assignment bar (strictly bounded within viewport width; zero right-edge overflow)
 			if props.Interactive {
-				grpScroll := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill)).Key("pl-sheet-grp-scroll")
-				grpScrollSt := ui.NewScrollState()
-				grpScroll.TrackScroll(grpScrollSt)
-				theme.ApplyEdgeFadeX(grpScroll, t, grpScrollSt.X() > 2, grpScrollSt.MaxX() > 2 && grpScrollSt.X() < grpScrollSt.MaxX()-2)
-				grpScroll.Children(func() {
-					// TODO(mygo 1.0): .Gap(float32(t.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Row().Style(style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
-						seenGrp := map[string]bool{}
-						var groupIDs []string
-						for gid := range props.GroupLabels {
-							if gid != "" && !seenGrp[gid] {
-								seenGrp[gid] = true
-								groupIDs = append(groupIDs, gid)
-							}
-						}
-						for _, w := range props.Wells {
-							if w.Group != "" && !seenGrp[w.Group] {
-								seenGrp[w.Group] = true
-								groupIDs = append(groupIDs, w.Group)
-							}
-						}
-						sort.Strings(groupIDs)
+				seenGrp := map[string]bool{}
+				var groupIDs []string
+				for gid := range props.GroupLabels {
+					if gid != "" && !seenGrp[gid] {
+						seenGrp[gid] = true
+						groupIDs = append(groupIDs, gid)
+					}
+				}
+				for _, w := range props.Wells {
+					if w.Group != "" && !seenGrp[w.Group] {
+						seenGrp[w.Group] = true
+						groupIDs = append(groupIDs, w.Group)
+					}
+				}
+				sort.Strings(groupIDs)
+
+				renderGroupBar := func() {
+					ui.Row().Key("pl-sheet-grp-bar").Style(
+						style.Width(style.Fill),
+						style.Wrap(true),
+						style.NoShrink(true),
+						style.Align(style.Center),
+						style.Gap(float32(t.Spacing8)),
+					).Children(func() {
 						for _, gid := range groupIDs {
 							gid := gid
 							lbl := gid
@@ -2257,13 +3032,16 @@ func renderMobilePlateSheet(
 								lbl = gl
 							}
 							col := GroupColorIndexed(gid, props.GroupIndex, dark)
-							// TODO(mygo 1.0): .MinHeight(float32(t.Spacing48)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MinHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Padding(float32(t.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Radius(float32(t.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Background(t.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							// TODO(mygo 1.0): .Border(t.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							chip := ui.ButtonBase().Key("sheet-grp-"+gid).Label("归入分组 "+lbl).
-								Style(style.MinHeight(float32(t.Spacing48)), style.Padding(float32(t.Spacing8), float32(t.Spacing12)), style.Radius(float32(t.ControlRadius)), style.Background(t.Surface), style.BorderWidth(1), style.BorderColor(t.Border)).
+								Style(
+									style.MinHeight(float32(t.Spacing32)+float32(t.Spacing8)),
+									style.MaxWidth(style.Fill),
+									style.Padding(float32(t.Spacing4), float32(t.Spacing8)),
+									style.Radius(float32(t.ControlRadius)),
+									style.Background(t.Surface),
+									style.BorderWidth(1),
+									style.BorderColor(t.Border),
+								).
 								OnClick(func() {
 									if len(props.SelectedIDs) > 0 && props.OnAssignGroup != nil {
 										mygo.Haptics.Success()
@@ -2271,28 +3049,23 @@ func renderMobilePlateSheet(
 									}
 								})
 							chip.Children(func() {
-								// TODO(mygo 1.0): .Gap(float32(t.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Row().Style(style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
-									// TODO(mygo 1.0): .Radius(float32(t.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .Background(col) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Box().Style(style.Width(float32(t.Spacing12)), style.Height(float32(t.Spacing12)), style.Radius(float32(t.ControlRadius)), style.Background(col))
-									// TODO(mygo 1.0): .FontSize(float32(t.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Text(lbl).Style(style.FontSize(float32(t.TextMeta)), style.FontWeight(style.Bold), style.TextColor(t.Text), style.SingleLine(true))
+								ui.Row().Style(style.Align(style.Center), style.Gap(float32(t.Spacing4)), style.MaxWidth(style.Fill)).Children(func() {
+									ui.Box().Style(style.Width(float32(t.Spacing12)), style.Height(float32(t.Spacing12)), style.NoShrink(true), style.Radius(float32(t.ControlRadius)), style.Background(col))
+									ui.Text(lbl).Style(style.FontSize(float32(t.TextMeta)), style.FontWeight(style.Bold), style.TextColor(t.Text), style.SingleLine(true), style.Ellipsis("…"))
 								})
 							})
 						}
 						if len(props.SelectedIDs) > 0 {
 							if props.OnClearWells != nil {
 								components.Button("清空所选", components.ButtonSecondary).
-									Style(style.MinHeight(float32(t.Spacing48))).
+									Style(style.MinHeight(float32(t.Spacing32) + float32(t.Spacing8))).
 									OnClick(func() {
 										mygo.Haptics.Light()
 										props.OnClearWells(append([]string(nil), props.SelectedIDs...))
 									})
 							}
 							components.Button("取消选区", components.ButtonGhost).
-								Style(style.MinHeight(float32(t.Spacing48))).
+								Style(style.MinHeight(float32(t.Spacing32) + float32(t.Spacing8))).
 								OnClick(func() {
 									if props.OnSelect != nil {
 										props.OnSelect(nil)
@@ -2300,7 +3073,17 @@ func renderMobilePlateSheet(
 								})
 						}
 					})
-				})
+				}
+				if len(groupIDs) > 6 {
+					ui.ScrollView().Key("pl-sheet-grp-vscroll").Style(
+						style.Direction(style.Vertical),
+						style.Overflow(style.Scroll),
+						style.Width(style.Fill),
+						style.MaxHeight(float32(t.Spacing48)*2),
+					).Children(renderGroupBar)
+				} else {
+					renderGroupBar()
+				}
 			}
 		})
 	})

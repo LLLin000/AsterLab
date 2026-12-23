@@ -4742,6 +4742,9 @@ func (a *app) newToolsWorkspace() *tools.Workspace {
 			}
 			item, err := a.localUpsertPantry(input)
 			if err == nil {
+				if a.vault != nil && a.vault.Root != "" {
+					_, a.lastPantrySig = computeVaultDiskSignatures(a.vault.Root)
+				}
 				a.syncPantrySnapshotToShell()
 			}
 			return item, err
@@ -4753,6 +4756,9 @@ func (a *app) newToolsWorkspace() *tools.Workspace {
 			}
 			err := a.localDeletePantry(input)
 			if err == nil {
+				if a.vault != nil && a.vault.Root != "" {
+					_, a.lastPantrySig = computeVaultDiskSignatures(a.vault.Root)
+				}
 				a.syncPantrySnapshotToShell()
 			}
 			return err
@@ -4769,6 +4775,9 @@ func (a *app) newToolsWorkspace() *tools.Workspace {
 		SavePantryMeta: func(meta map[string]tools.PantryItemMeta) error {
 			err := a.savePantryMeta(meta)
 			if err == nil {
+				if a.vault != nil && a.vault.Root != "" {
+					_, a.lastPantrySig = computeVaultDiskSignatures(a.vault.Root)
+				}
 				a.syncShellOutlineAndPantry()
 			}
 			return err
@@ -4777,7 +4786,11 @@ func (a *app) newToolsWorkspace() *tools.Workspace {
 			return a.loadPantryBoxes()
 		},
 		SavePantryBoxes: func(boxes []tools.PantryBox) error {
-			return a.savePantryBoxes(boxes)
+			err := a.savePantryBoxes(boxes)
+			if err == nil && a.vault != nil && a.vault.Root != "" {
+				_, a.lastPantrySig = computeVaultDiskSignatures(a.vault.Root)
+			}
+			return err
 		},
 		LoadVivarium: func() ([]tools.VivariumCage, error) {
 			return a.loadVivarium()
@@ -4909,13 +4922,41 @@ func main() {
 		}
 		return
 	}
-	// One running instance owns the window. A second launch — e.g. an
-	// external asterlab:// click while the app runs — forwards its
-	// arguments to the first instance and exits; the first instance jumps
-	// to the linked Run and focuses its window. No shell is ever invoked:
-	// the OS hands the URL to the exe, the exe parses it in-process.
+	// Scope single-instance locking per canonical Vault path so two DIFFERENT
+	// Vaults can run side-by-side while re-launching the exact same Vault
+	// forwards arguments to the existing instance and focuses its window.
 	// UX-IA-3, UX-P5.
-	if !mygo.App.RequestSingleInstanceLock() {
+	targetVault := ""
+	for i := 1; i < len(os.Args); i++ {
+		arg := os.Args[i]
+		if strings.HasPrefix(arg, "--vault=") {
+			targetVault = strings.TrimSpace(strings.TrimPrefix(arg, "--vault="))
+			break
+		}
+		if arg == "--vault" && i+1 < len(os.Args) {
+			targetVault = strings.TrimSpace(os.Args[i+1])
+			break
+		}
+	}
+	if targetVault == "" {
+		targetVault = strings.TrimSpace(os.Getenv("ASTERLAB_VAULT_DIR"))
+	}
+	if targetVault == "" {
+		targetVault = strings.TrimSpace(loadLastVaultRoot())
+	}
+	if targetVault == "" {
+		targetVault = strings.TrimSpace(vault.DefaultVaultDir())
+	}
+	if targetVault == "" {
+		targetVault = workspaceDataDir()
+	}
+	vaultLock := tools.VaultLockKey(targetVault)
+	baseAppName := mygo.App.Name()
+	mygo.App.SetName(baseAppName + "-" + vaultLock)
+	acquiredLock := mygo.App.RequestSingleInstanceLock()
+	mygo.App.SetName(baseAppName)
+	if !acquiredLock {
+		log.Printf("asterlab: vault %q (%s) is already open in another instance; forwarded arguments and brought window forward", targetVault, vaultLock)
 		return
 	}
 	if strings.EqualFold(os.Getenv("ASTERLAB_THEME"), "dark") {

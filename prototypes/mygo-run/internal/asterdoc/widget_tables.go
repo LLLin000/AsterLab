@@ -2541,7 +2541,11 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 										goto rangeCheck
 									}
 								}
-								ui.Text(firstNonEmpty(*buf, "—")).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
+								dispText := firstNonEmpty(*buf, "—")
+								if dispText != "—" {
+									dispText = resolveDataTableCellGroupLabel(ckey, dispText, PlateGroupLabelMap(v.Doc))
+								}
+								ui.Text(dispText).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
 							}
 						rangeCheck:
 							if q, qOK := classifyDataTableToken(strings.TrimSpace(initStr)); qOK && q.Category != "ok" {
@@ -2691,8 +2695,8 @@ func classifyDataTableToken(s string) (dtQualifier, bool) {
 		return dtQualifier{Key: "overflow", Label: "溢出", Category: "abnormal"}, true
 	case "missing", "not_detected", "未检出", "缺失":
 		return dtQualifier{Key: "missing", Label: "缺失", Category: "missing"}, true
-	case "excluded", "invalid", "已排除", "排除", "qc剔除":
-		return dtQualifier{Key: "excluded", Label: "已排除", Category: "abnormal"}, true
+	case "excluded", "invalid", "已排除", "排除", "qc剔除", "已剔除孔", "排除单元":
+		return dtQualifier{Key: "excluded", Label: "已剔除孔", Category: "abnormal"}, true
 	case "ok", "normal", "正常":
 		return dtQualifier{Key: "ok", Label: "正常", Category: "ok"}, true
 	}
@@ -2763,7 +2767,7 @@ type asterdocSegOpt struct {
 func dtQualifierGlyph(tok theme.Tokens, category, key string, size float32) ui.Element {
 	switch {
 	case key == "excluded":
-		return geo.StatusGlyph(tok.Tokens, geo.StatusExcluded, geo.WithStatusSize(size), geo.WithStatusLabel("已排除"))
+		return geo.StatusGlyph(tok.Tokens, geo.StatusExcluded, geo.WithStatusSize(size), geo.WithStatusLabel("已剔除孔"))
 	case category == "abnormal":
 		return geo.StatusGlyph(tok.Tokens, geo.StatusBlocked, geo.WithStatusSize(size), geo.WithStatusLabel("异常"))
 	case category == "missing":
@@ -3333,7 +3337,11 @@ func (v *View) renderDataTable(data map[string]any) {
 								tb.FocusBind(focusedCellSig, cellKey)
 								v.setTableCell(moduleID, cellKey, *buf)
 							} else {
-								ui.Text(firstNonEmpty(*buf, "—")).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+								dispText := firstNonEmpty(*buf, "—")
+								if dispText != "—" {
+									dispText = resolveDataTableCellGroupLabel(ckey, dispText, PlateGroupLabelMap(v.Doc))
+								}
+								ui.Text(dispText).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
 							}
 							if qBadge, qOK := classifyDataTableToken(*buf); qOK && qBadge.Category != "ok" {
 								bv := components.BadgeWarning
@@ -3805,6 +3813,109 @@ func (v *View) renderDataTableAddColBar(tok theme.Tokens, moduleID string, cols 
 	})
 }
 
+func splitInternalRepSuffix(id string) (prefix, rep string, ok bool) {
+	idx := strings.LastIndexByte(id, '-')
+	if idx <= 0 || idx >= len(id)-1 {
+		return "", "", false
+	}
+	suf := id[idx+1:]
+	for i := 0; i < len(suf); i++ {
+		if suf[i] < '0' || suf[i] > '9' {
+			return "", "", false
+		}
+	}
+	return id[:idx], suf, true
+}
+
+// resolveHumanGroupName maps raw internal group or replicate IDs (e.g. "g-1",
+// "g-1-1", "g-2-3") to their human-readable group names from lblMap.
+func resolveHumanGroupName(raw string, lblMap map[string]string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(lblMap) == 0 {
+		return s
+	}
+	if name := strings.TrimSpace(lblMap[s]); name != "" {
+		return name
+	}
+	if prefix, _, ok := splitInternalRepSuffix(s); ok {
+		if name := strings.TrimSpace(lblMap[prefix]); name != "" {
+			return name
+		}
+	}
+	return s
+}
+
+func resolveDataTableCellGroupLabel(colKey, raw string, lblMap map[string]string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(lblMap) == 0 {
+		return s
+	}
+	ck := strings.ToLower(strings.TrimSpace(colKey))
+	isGrpOrSampleCol := ck == "group" || ck == "group_id" || ck == "sample_id" || ck == "sample" || strings.Contains(ck, "group")
+	if name := strings.TrimSpace(lblMap[s]); name != "" && (isGrpOrSampleCol || strings.HasPrefix(s, "g-")) {
+		return name
+	}
+	if prefix, rep, ok := splitInternalRepSuffix(s); ok {
+		if name := strings.TrimSpace(lblMap[prefix]); name != "" && (isGrpOrSampleCol || strings.HasPrefix(prefix, "g-")) {
+			return fmt.Sprintf("%s #%s", name, rep)
+		}
+	}
+	return s
+}
+
+func resolveMatrixWellMeta(wID, gid, sampleID string, lblMap map[string]string) (shortLbl, fullLbl string) {
+	humanGrp := ""
+	repSuffix := ""
+	if gid != "" {
+		if name := strings.TrimSpace(lblMap[gid]); name != "" {
+			humanGrp = name
+		}
+	}
+	sampleTrim := strings.TrimSpace(sampleID)
+	isInternalSample := false
+	if sampleTrim != "" {
+		if name := strings.TrimSpace(lblMap[sampleTrim]); name != "" {
+			if humanGrp == "" {
+				humanGrp = name
+			}
+			isInternalSample = true
+		} else if prefix, rep, ok := splitInternalRepSuffix(sampleTrim); ok {
+			if gid != "" && prefix == gid {
+				repSuffix = rep
+				isInternalSample = true
+			} else if name := strings.TrimSpace(lblMap[prefix]); name != "" {
+				if humanGrp == "" {
+					humanGrp = name
+				}
+				repSuffix = rep
+				isInternalSample = true
+			}
+		}
+	}
+	if humanGrp == "" && gid != "" && !strings.HasPrefix(gid, "g-") {
+		humanGrp = gid
+	}
+
+	switch {
+	case humanGrp != "" && repSuffix != "" && isInternalSample:
+		shortLbl = humanGrp
+		fullLbl = fmt.Sprintf("%s · %s #%s", wID, humanGrp, repSuffix)
+	case humanGrp != "" && sampleTrim != "" && !isInternalSample:
+		shortLbl = humanGrp
+		fullLbl = fmt.Sprintf("%s · %s (%s)", wID, humanGrp, sampleTrim)
+	case humanGrp != "":
+		shortLbl = humanGrp
+		fullLbl = fmt.Sprintf("%s · %s", wID, humanGrp)
+	case sampleTrim != "":
+		shortLbl = sampleTrim
+		fullLbl = fmt.Sprintf("%s · %s", wID, sampleTrim)
+	default:
+		shortLbl = ""
+		fullLbl = wID
+	}
+	return shortLbl, fullLbl
+}
+
 func (v *View) renderDataTableMatrix(
 
 	tok theme.Tokens,
@@ -3818,6 +3929,29 @@ func (v *View) renderDataTableMatrix(
 ) {
 	wellGroups := pl.WellGroups()
 	idxMap := plateGroupPaletteMap(v.Doc, pl)
+	lblMap := PlateGroupLabelMap(v.Doc)
+	var docGraph *SciGraph
+	if v.Doc != nil {
+		docGraph = BuildSciGraph(v.Doc)
+	}
+	excludedWells := map[string]bool{}
+	seenGrp := map[string]bool{}
+	var legendGroups []string
+	for r := 0; r < geom.Rows; r++ {
+		for col := 0; col < geom.Columns; col++ {
+			wID := fmt.Sprintf("%s%d", rowLabel(r), col+1)
+			if gid := wellGroups[wID]; gid != "" && !seenGrp[gid] {
+				seenGrp[gid] = true
+				legendGroups = append(legendGroups, gid)
+			}
+			if docGraph != nil {
+				if unit, ok := docGraph.UnitForWell(pl.ID, wID); ok && unit.Excluded {
+					excludedWells[wID] = true
+				}
+			}
+		}
+	}
+	sort.Strings(legendGroups)
 	wellToRow, wellColKey, sampleColKey := dataTableWellRowMap(cols, authoredRows, geom)
 
 	var colMeta map[string]any
@@ -3831,16 +3965,34 @@ func (v *View) renderDataTableMatrix(
 	maxV, hasMax := numericValue(colMeta["max"])
 	colUnit := textValue(colMeta, "unit")
 
-	cellW := float32(66)
+	cellW := float32(84)
 	if geom.Columns <= 6 {
-		cellW = 92
+		cellW = 100
 	} else if geom.Columns > 12 {
-		cellW = 54
+		cellW = 64
 	}
 	rowHdrW := float32(tok.Spacing24)
 
 	drawGrid := func() {
 		ui.Column().Style(style.Gap(float32(tok.Spacing4))).Children(func() {
+			if len(legendGroups) > 0 || len(excludedWells) > 0 {
+				ui.Row().Key("dt-mat-legend:"+moduleID).Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing12)), style.Padding(0, 0, float32(tok.Spacing4), 0)).Children(func() {
+					for _, gid := range legendGroups {
+						hName := resolveHumanGroupName(gid, lblMap)
+						dotCol := plateui.GroupColorIndexed(gid, idxMap, dark)
+						ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(dotCol), style.NoShrink(true))
+							ui.Text(hName).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+						})
+					}
+					if len(excludedWells) > 0 {
+						ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+							geo.StatusGlyph(tok.Tokens, geo.StatusExcluded, geo.WithStatusSize(11), geo.WithStatusLabel("已剔除孔"))
+							ui.Textf("已剔除孔 (%d)", len(excludedWells)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+						})
+					}
+				})
+			}
 			ui.Row().Style(style.Gap(float32(tok.Spacing4)), style.Align(style.Center)).Children(func() {
 				ui.Box().Style(style.Width(rowHdrW))
 				for col := 0; col < geom.Columns; col++ {
@@ -3877,8 +4029,15 @@ func (v *View) renderDataTableMatrix(
 						if wellColKey != "" && strings.TrimSpace(v.dataTableCellVal(moduleID, rIdx, wellColKey, pre)) == "" {
 							v.setTableCell(moduleID, v.cellDraftKey(moduleID, rIdx, wellColKey), wID)
 						}
+						gid := wellGroups[wID]
+						shortLbl, fullLbl := resolveMatrixWellMeta(wID, gid, pl.Samples[wID], lblMap)
+						isExcluded := excludedWells[wID]
+						if isExcluded {
+							fullLbl += " · 已剔除孔"
+						}
 						if sampleColKey != "" && pl.Samples[wID] != "" && strings.TrimSpace(v.dataTableCellVal(moduleID, rIdx, sampleColKey, pre)) == "" {
-							v.setTableCell(moduleID, v.cellDraftKey(moduleID, rIdx, sampleColKey), pl.Samples[wID])
+							sampleVal := resolveDataTableCellGroupLabel(sampleColKey, pl.Samples[wID], lblMap)
+							v.setTableCell(moduleID, v.cellDraftKey(moduleID, rIdx, sampleColKey), sampleVal)
 						}
 
 						outOfRange := false
@@ -3887,7 +4046,6 @@ func (v *View) renderDataTableMatrix(
 								outOfRange = (hasMin && nv < minV) || (hasMax && nv > maxV)
 							}
 						}
-						gid := wellGroups[wID]
 						dotCol := plateui.GroupColorIndexed(gid, idxMap, dark)
 						if gid == "" {
 							dotCol = tok.Border
@@ -3897,23 +4055,24 @@ func (v *View) renderDataTableMatrix(
 						if strings.TrimSpace(*buf) != "" {
 							cellBg = tok.Surface
 						}
-						if outOfRange {
+						if isExcluded {
+							borderCol = tok.Danger
+						} else if outOfRange {
 							borderCol = tok.Warning
 						}
-						ui.Column().Style(style.Width(cellW), style.Padding(float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(cellBg), style.BorderWidth(1), style.BorderColor(borderCol), style.Gap(2)).Children(func() {
+						cellBox := ui.Column().Style(style.Width(cellW), style.Padding(float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(cellBg), style.BorderWidth(1), style.BorderColor(borderCol), style.Gap(2)).Tooltip(fullLbl)
+						cellBox.Children(func() {
 							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-								ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(dotCol))
+								ui.Box().Style(style.Width(6), style.Height(6), style.NoShrink(true), style.Radius(float32(tok.PillRadius)), style.Background(dotCol))
 								lbl := wID
-								if sid := pl.Samples[wID]; sid != "" && geom.Columns <= 12 {
-									rs := []rune(sid)
-									if len(rs) > 4 {
-										sid = string(rs[:4])
-									}
-									lbl = wID + " " + sid
+								if shortLbl != "" && geom.Columns <= 12 {
+									lbl = wID + " " + shortLbl
 								}
-								ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+								ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 							})
-							if interactiveRun {
+							if isExcluded {
+								ui.Text("已剔除孔").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Danger), style.SingleLine(true))
+							} else if interactiveRun {
 								focusedCellSig := freshFocusSignal(v)
 								bufSig := stringSignalFromPtr(v, "dt_mat_cell_sig:"+cellKey, buf)
 								tb := components.TextBox(bufSig, components.TextBoxOptions{Placeholder: "—"})
@@ -3958,7 +4117,7 @@ func (v *View) renderDataTableMatrix(
 			}
 		})
 	}
-	if geom.Columns > 8 {
+	if geom.Columns > 6 {
 		ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill)).Children(drawGrid)
 	} else {
 		drawGrid()

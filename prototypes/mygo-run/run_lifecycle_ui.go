@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -25,6 +26,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/mobile"
+	"gopkg.in/yaml.v3"
 
 	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/labio"
@@ -237,26 +239,257 @@ func formatRunOpBadgeSuffix(badge string) string {
 	return " · " + b
 }
 
+// normalizeYAMLValueForBaseline converts YAML-decoded values (especially time.Time from
+// unquoted dates like `scheduled_date: 2026-12-23` vs quoted `"2026-12-23"`) into canonical
+// comparable strings/values so YAML quoting differences never trigger false drift.
+func normalizeYAMLValueForBaseline(v any) any {
+	switch tv := v.(type) {
+	case time.Time:
+		if tv.Hour() == 0 && tv.Minute() == 0 && tv.Second() == 0 && tv.Nanosecond() == 0 {
+			return tv.Format("2006-01-02")
+		}
+		return tv.UTC().Format(time.RFC3339)
+	case string:
+		return strings.TrimSpace(strings.ReplaceAll(tv, "\r\n", "\n"))
+	case []any:
+		out := make([]any, len(tv))
+		for i := range tv {
+			out[i] = normalizeYAMLValueForBaseline(tv[i])
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(tv))
+		for k, val := range tv {
+			out[k] = normalizeYAMLValueForBaseline(val)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+// canonicalRunBaselineSource normalizes a design document for drift comparison by stripping
+// volatile lifecycle frontmatter keys (stage/status/updated_at/plan_snapshot/seal/asterml),
+// YAML re-serialization noise (quoting/key order), CRLF line endings, trailing whitespace,
+// and leading/trailing blank lines. Real content edits remain strictly detected.
+func canonicalRunBaselineSource(src string) string {
+	norm := strings.ReplaceAll(strings.TrimSpace(src), "\r\n", "\n")
+	if norm == "" {
+		return ""
+	}
+	fmPart := ""
+	bodyPart := norm
+	if strings.HasPrefix(norm, "---\n") {
+		rest := norm[4:]
+		if endIdx := strings.Index(rest, "\n---"); endIdx >= 0 {
+			rawFM := rest[:endIdx]
+			bodyPart = strings.TrimPrefix(rest[endIdx+4:], "\n")
+			volatile := map[string]bool{
+				"stage":         true,
+				"status":        true,
+				"updated_at":    true,
+				"updated":       true,
+				"plan_snapshot": true,
+				"seal":          true,
+				"asterml":       true,
+				"last_run_id":   true,
+				"last_run_at":   true,
+				"active_run":    true,
+			}
+			var fmMap map[string]any
+			if err := yaml.Unmarshal([]byte(rawFM), &fmMap); err == nil && fmMap != nil {
+				for k := range volatile {
+					delete(fmMap, k)
+				}
+				for k, v := range fmMap {
+					if v == nil {
+						delete(fmMap, k)
+						continue
+					}
+					nv := normalizeYAMLValueForBaseline(v)
+					if sv, ok := nv.(string); ok && sv == "" {
+						delete(fmMap, k)
+						continue
+					}
+					fmMap[k] = nv
+				}
+				if b, mErr := json.Marshal(fmMap); mErr == nil {
+					fmPart = string(b)
+				}
+			} else {
+				var kept []string
+				for _, ln := range strings.Split(rawFM, "\n") {
+					tr := strings.TrimSpace(ln)
+					if tr == "" {
+						continue
+					}
+					if ci := strings.IndexByte(tr, ':'); ci > 0 {
+						k := strings.ToLower(strings.TrimSpace(tr[:ci]))
+						if volatile[k] {
+							continue
+						}
+					}
+					kept = append(kept, tr)
+				}
+				fmPart = strings.Join(kept, "\n")
+			}
+		}
+	}
+	bodyLines := strings.Split(bodyPart, "\n")
+	for i := range bodyLines {
+		bodyLines[i] = strings.TrimRight(bodyLines[i], " \t")
+	}
+	normBody := strings.Trim(strings.Join(bodyLines, "\n"), "\n")
+	if fmPart == "" {
+		return normBody
+	}
+	return fmPart + "\n---\n" + normBody
+}
+
+// runDesignDiverged reports whether currentDesignSource has meaningful scientific differences
+// from run's frozen snapshot, ignoring volatile lifecycle transitions and YAML re-serialization.
+func runDesignDiverged(run *asterdoc.ScientificRun, currentDesignSource string) bool {
+	if run == nil || strings.TrimSpace(currentDesignSource) == "" {
+		return false
+	}
+	if strings.TrimSpace(run.FrozenDesignSource) != "" {
+		return canonicalRunBaselineSource(currentDesignSource) != canonicalRunBaselineSource(run.FrozenDesignSource)
+	}
+	if strings.TrimSpace(run.DesignSnapshotSHA) == "" {
+		return false
+	}
+	return asterdoc.SourceSHA256Hex(currentDesignSource) != run.DesignSnapshotSHA
+}
+
+type runGroupSummaryItem struct {
+	Name      string
+	Condition string
+}
+
+func extractRunGroupSummaries(doc *asterdoc.Document) []runGroupSummaryItem {
+	if doc == nil {
+		return nil
+	}
+	var out []runGroupSummaryItem
+	for _, m := range asterdoc.FlattenModules(doc) {
+		if m.Kind != "group_table" || m.Data == nil {
+			continue
+		}
+		rawRows, ok := m.Data["rows"].([]any)
+		if !ok {
+			continue
+		}
+		for _, rr := range rawRows {
+			rm, ok := rr.(map[string]any)
+			if !ok {
+				continue
+			}
+			name := strings.TrimSpace(fmt.Sprint(rm["name"]))
+			if name == "" || name == "<nil>" {
+				name = strings.TrimSpace(fmt.Sprint(rm["id"]))
+			}
+			if name == "" || name == "<nil>" {
+				continue
+			}
+			cond := strings.TrimSpace(fmt.Sprint(rm["condition"]))
+			if cond == "<nil>" {
+				cond = ""
+			}
+			out = append(out, runGroupSummaryItem{Name: name, Condition: cond})
+		}
+	}
+	return out
+}
+
+func renderMobileGroupSummaryStrip(tok theme.Tokens, runID string, doc *asterdoc.Document) {
+	items := extractRunGroupSummaries(doc)
+	if len(items) == 0 {
+		return
+	}
+	ui.Column().Key("mob-run-groups:"+runID).Style(
+		style.Width(style.Fill),
+		style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+		style.Radius(float32(tok.ControlRadius)),
+		style.Background(tok.Elevated),
+		style.Gap(float32(tok.Spacing4)),
+	).Children(func() {
+		ui.Textf("实验分组 (%d)", len(items)).Style(
+			style.FontSize(float32(tok.TextMeta)),
+			style.FontWeight(style.Semibold),
+			style.TextColor(tok.TextMuted),
+		)
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
+			for _, it := range items {
+				lbl := it.Name
+				if it.Condition != "" {
+					lbl += " · " + it.Condition
+				}
+				kit.Badge(lbl, components.BadgeNeutral)
+			}
+		})
+	})
+}
+
 func stripLeadingStepNum(t string) string {
+	orig := strings.TrimSpace(t)
+	s := orig
+	// Strip optional English "Step " / "STEP " prefix (case-insensitive)
+	if len(s) >= 4 && strings.EqualFold(s[:4], "step") {
+		after := s[4:]
+		if after != "" && (after[0] == ' ' || after[0] == '\t' || after[0] == '-' || (after[0] >= '0' && after[0] <= '9')) {
+			s = strings.TrimLeft(after, " \t-:")
+		}
+	}
+	// Strip optional Chinese "第 1 步" / "第1步" prefix
+	if strings.HasPrefix(s, "第") {
+		rest := strings.TrimLeft(s[len("第"):], " \t")
+		j := 0
+		for j < len(rest) && rest[j] >= '0' && rest[j] <= '9' {
+			j++
+		}
+		if j > 0 {
+			after := strings.TrimLeft(rest[j:], " \t")
+			if strings.HasPrefix(after, "步") {
+				after = strings.TrimLeft(after[len("步"):], ".、:：)） \t-")
+				if after != "" {
+					return after
+				}
+			}
+		}
+	}
 	i := 0
-	for i < len(t) && t[i] >= '0' && t[i] <= '9' {
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
 		i++
 	}
 	if i == 0 {
-		return t
+		return orig
 	}
-	rest := t[i:]
-	if strings.HasPrefix(rest, ".") || strings.HasPrefix(rest, "、") || strings.HasPrefix(rest, " ") {
-		rest = strings.TrimLeft(rest, ".、 \t")
-		if rest != "" {
-			return rest
+	rest := s[i:]
+	// Support dotted sub-numbers like "1.2. " or "01. "
+	for len(rest) >= 2 && rest[0] == '.' && rest[1] >= '0' && rest[1] <= '9' {
+		k := 1
+		for k < len(rest) && rest[k] >= '0' && rest[k] <= '9' {
+			k++
+		}
+		rest = rest[k:]
+	}
+	for _, pfx := range []string{".", "、", ")", "）", ":", "：", "-", " ", "\t"} {
+		if strings.HasPrefix(rest, pfx) {
+			rest = strings.TrimLeft(rest, ".、)）:：- \t")
+			if rest != "" {
+				return rest
+			}
+			return orig
 		}
 	}
-	return t
+	if s != orig && rest != "" {
+		return rest
+	}
+	return orig
 }
 
 func formatRunStepHeader(num, title string) string {
-	n := strings.TrimSpace(num)
+	n := strings.TrimRight(strings.TrimSpace(num), ".、:： \t")
 	t := strings.TrimSpace(title)
 	if n == "" {
 		return t
@@ -1848,7 +2081,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 							)
 						}
 						kit.Badge(runStatusShortLabel(run.Status), runStatusBadgeTone(run.Status))
-						if asterdoc.DesignSourceDiverged(run, currentDesignSource) {
+						if runDesignDiverged(run, currentDesignSource) {
 							ui.Text("设计已更新 · 沿用锁定基准").Style(
 								style.FontSize(float32(tok.TextMeta)),
 								style.TextColor(tok.WarningText),
@@ -2151,6 +2384,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 
 				if mobileRun {
 					a.renderMobilePocketBenchNav(tok, relPath, run, activeOp)
+					renderMobileGroupSummaryStrip(tok, run.RunID, frozenDoc)
 				} else {
 					a.renderRunStepGroupedSelector(tok, relPath, run, activeOp)
 				}
@@ -4144,8 +4378,8 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 			}
 			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 				ui.Text("执行备注 / 偏离说明").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				ti := ui.TextInputBase(noteSig).Placeholder("记录实际操作观察或偏离").Key("run-act-note:" + baseKey).Label("执行备注或偏离说明")
-				styleRunRecessedInput(tok, ti, style.MinHeight(float32(tok.Spacing32+tok.Spacing12)))
+				ti := ui.TextAreaBase(noteSig).Placeholder("记录实际操作观察或偏离").Lines(3, 6).Key("run-act-note:" + baseKey).Label("执行备注或偏离说明")
+				styleRunRecessedInput(tok, ti, style.MinHeight(float32(tok.Spacing48+tok.Spacing16)))
 				ti.OnChange(func() {
 					cur := noteSig.Peek()
 					runNoteDraftByKey[noteDraftKey] = cur
@@ -4783,7 +5017,8 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 				if rev.Status == asterdoc.RunStatusTerminated {
 					kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerWarning, "终止原因："+firstNonEmptyRun(rev.TerminationReason, "未记录"), "", nil)
 				}
-				if rev.DesignDiverged {
+				diverged := runDesignDiverged(selectedRun, currentDesignSource)
+				if diverged {
 					kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerWarning, "设计已更新，本次记录仍沿用锁定基准", "", nil)
 				}
 				pinnedPlanSrc := strings.TrimSpace(selectedRun.FrozenDesignSource)
@@ -4796,8 +5031,8 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 				}
 				livePlanSrc := strings.TrimSpace(currentDesignSource)
 				planDiffers := pinnedPlanSrc != "" && livePlanSrc != "" &&
-					asterdoc.CanonicalDesignSource(pinnedPlanSrc) != asterdoc.CanonicalDesignSource(livePlanSrc)
-				if rev.DesignDiverged || planDiffers {
+					canonicalRunBaselineSource(pinnedPlanSrc) != canonicalRunBaselineSource(livePlanSrc)
+				if diverged || planDiffers {
 					diffOpenSig := getRunBoolSig("rev-plan-diff:"+selectedRun.RunID, false)
 					ui.Column().Key("rev-plan-diff-box:"+selectedRun.RunID).Style(
 						style.Width(style.Fill),
@@ -4858,7 +5093,7 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 					ui.Box().Style(style.Width(1), style.Height(float32(tok.Spacing16)), style.Background(tok.HairlineDivider))
 					renderKPI("最大超时", maxOverTxt, kpis.MaxOvertimeSec > 0)
 					ui.Box().Style(style.Width(1), style.Height(float32(tok.Spacing16)), style.Background(tok.HairlineDivider))
-					renderKPI("排除单元", strconv.Itoa(kpis.ExcludedUnitCount), kpis.ExcludedUnitCount > 0)
+					renderKPI("已剔除孔", strconv.Itoa(kpis.ExcludedUnitCount), kpis.ExcludedUnitCount > 0)
 					ui.Box().Style(style.Width(1), style.Height(float32(tok.Spacing16)), style.Background(tok.HairlineDivider))
 					renderKPI("更正", strconv.Itoa(kpis.AmendmentCount), kpis.AmendmentCount > 0)
 				})

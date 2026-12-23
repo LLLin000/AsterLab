@@ -316,7 +316,7 @@ func (s *Shell) DefaultFileOpenMode() ViewMode {
 		case "edit":
 			return ModeEdit
 		}
-		if s.ForceMobilePreview || runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		if s.PeekMobileLayout() || runtime.GOOS == "ios" || runtime.GOOS == "android" {
 			return ModeLab
 		}
 	}
@@ -1562,9 +1562,29 @@ func clearLegacyCalendarPinRec(n *PaneNode) {
 	clearLegacyCalendarPinRec(n.Second)
 }
 
+func coerceTreeToLabMode(n *PaneNode) bool {
+	if n == nil {
+		return false
+	}
+	if n.isLeaf() {
+		changed := false
+		for i := range n.Tabs {
+			if n.Tabs[i].Kind == TabFile && n.Tabs[i].Mode != ModeLab {
+				n.Tabs[i].Mode = ModeLab
+				changed = true
+			}
+		}
+		return changed
+	}
+	l := coerceTreeToLabMode(n.First)
+	r := coerceTreeToLabMode(n.Second)
+	return l || r
+}
+
 // RestorePersistState restores a saved `.asterlab/workspace.json` safely,
 // migrating legacy vaults by prepending pinned TabHome to the first leaf pane
 // without changing restored ActiveTabID or split panes, repairing duplicate IDs,
+// enforcing safe ModeLab on mobile devices for restored experiment documents,
 // and advancing sequence counters. Returns true if any migration or repair occurred.
 func (s *Shell) RestorePersistState(st WorkspacePersistState) bool {
 	migratedHome := false
@@ -1583,9 +1603,13 @@ func (s *Shell) RestorePersistState(st WorkspacePersistState) bool {
 	if st.CalendarMode == 0 || st.CalendarMode == 1 {
 		s.CalendarMode = st.CalendarMode
 	}
+	coercedMobile := false
+	if s.PeekMobileLayout() && s.DefaultOpenMode != "edit" {
+		coercedMobile = coerceTreeToLabMode(s.RootPane)
+	}
 	repaired := s.sanitizePaneTree()
 	s.EnsureTabs()
-	return repaired || migratedHome
+	return repaired || migratedHome || coercedMobile
 }
 
 func firstNonEmptyStr(vals ...string) string {

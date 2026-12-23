@@ -720,7 +720,11 @@ func (w *Workspace) PlaceReagentInBoxSlot(itemID, boxID, slot string, appendSlot
 	if err := w.savePantryMeta(); err != nil {
 		return err
 	}
+	prevActiveBox := w.activeBoxID
 	w.syncPantryLocationRecord(item, FormatBoxLocation(box.ZoneKey, box.Name, FormatSlotList(nextSlots)))
+	if prevActiveBox != "" {
+		w.activeBoxID = prevActiveBox
+	}
 	w.selectedBoxSlot = norm
 	w.Error = ""
 	w.Status = fmt.Sprintf("已将「%s」放入 %s · %s", item.Name, box.Name, norm)
@@ -939,14 +943,21 @@ func (w *Workspace) OpenNewPantryDialogInBox(box PantryBox, slot string) {
 		VesselID:   spec.DefaultTubeVessel,
 		BoxID:      box.ID,
 		BoxSlot:    norm,
+		QtyUnit:    "mL",
 	}
 	w.pantryStatusIdx = 0
 	w.pantryPickerOpen = false
 	w.pantryConfirmDel = false
+	w.pantryDirtyConfirmOpen = false
+	w.pantryVesselUserPicked = false
+	w.pantryDispenseStr = ""
+	w.pantryDispenseUnit = "mL"
+	w.mobileDispenseOpen = false
 	w.pantryDialogErr = ""
 	w.pantryDateSigs = nil
 	w.pantryDateOpen = nil
 	w.PantryDialogOpen = true
+	w.capturePantryFormSnapshot()
 	w.Invalidate()
 }
 
@@ -1729,12 +1740,17 @@ func renderBoxInspectorPanel(
 								cand := cand
 								ui.Row().Key("loose-"+cand.ID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), 0), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
 									ui.Text(cand.Name).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-									components.Button("放入", components.ButtonGhost).OnClick(func() {
-										if err := w.PlaceReagentInBoxSlot(cand.ID, box.ID, selSlot, false); err != nil {
-											w.Error = err.Error()
-										}
-										w.Invalidate()
-									})
+		// Double-check active box stays open after rapid consecutive tube placement
+		activeBoxBefore := box.ID
+		components.Button("放入", components.ButtonGhost).OnClick(func() {
+			if err := w.PlaceReagentInBoxSlot(cand.ID, box.ID, selSlot, false); err != nil {
+				w.Error = err.Error()
+			} else {
+				w.activeBoxID = activeBoxBefore
+				w.selectedBoxSlot = selSlot
+			}
+			w.Invalidate()
+		})
 								})
 								ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 							}

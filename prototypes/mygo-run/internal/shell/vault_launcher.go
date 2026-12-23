@@ -57,9 +57,6 @@ func (s *Shell) renderVaultSwitcherFooter(tok theme.Tokens) {
 	rowBtn.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			iconCol := tok.TextMuted
-			if s.IsTempSandboxVault {
-				iconCol = tok.Warning
-			}
 			ui.Icon(lucide.Database()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(iconCol), style.NoShrink(true))
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
 				ui.Text(curName).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text),
@@ -289,7 +286,7 @@ func (s *Shell) renderVaultLauncherDialog() {
 															if rv.Active {
 																kit.Badge("当前", components.BadgeAccent)
 															} else if rv.Sandbox {
-																kit.Badge("临时", components.BadgeWarning)
+																kit.Badge("临时", components.BadgeNeutral)
 															}
 														})
 														ui.Text(rv.Path).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted),
@@ -735,7 +732,7 @@ func (s *Shell) renderMobileVaultLauncherPage(tok theme.Tokens, openSig *ui.Sign
 												if rv.Active {
 													kit.Badge("当前", components.BadgeAccent)
 												} else if rv.Sandbox {
-													kit.Badge("临时", components.BadgeWarning)
+													kit.Badge("临时", components.BadgeNeutral)
 												}
 											})
 											ui.Text(rv.Path).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted),

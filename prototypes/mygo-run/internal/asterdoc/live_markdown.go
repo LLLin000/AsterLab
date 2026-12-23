@@ -64,6 +64,9 @@ type liveEditorEntry struct {
 	toolbarSlashStart  int
 	toolbarSlashLen    int
 	toolbarSlashActive bool
+	slashPopupActive   bool
+	lastDocSrcForUndo  string
+	docUndoPreferred   bool
 	wasFocused         bool
 	docOffset          int
 	baseRepls          []editor.Replacement
@@ -137,6 +140,33 @@ func ShouldTriggerSlashAt(text string, cursor int) (startOff int, query string, 
 		return 0, "", false
 	}
 	return slashIdx, q, true
+}
+
+// isEmptyHeadingLine reports whether line matches a Markdown heading prefix (`# ` .. `#### `)
+// with no heading text after it (e.g. `## `). Pressing Enter on such a line exits heading mode.
+func isEmptyHeadingLine(line string) (prefixLen int, ok bool) {
+	m := reMDHeading.FindStringSubmatchIndex(line)
+	if m == nil {
+		return 0, false
+	}
+	if strings.TrimSpace(line[m[1]:]) == "" {
+		return len(line), true
+	}
+	return 0, false
+}
+
+// isBareStepPrefixLine reports whether a line is an incomplete `#@` / `##@` step prefix
+// with no title yet. Such lines must never collapse or swallow surrounding steps.
+func isBareStepPrefixLine(line string) bool {
+	tr := strings.TrimSpace(line)
+	if !strings.HasPrefix(tr, "#") {
+		return false
+	}
+	i := 0
+	for i < len(tr) && tr[i] == '#' {
+		i++
+	}
+	return i > 0 && i < len(tr) && tr[i] == '@' && strings.TrimSpace(tr[i+1:]) == ""
 }
 
 type liveFootnoteHooks struct {
@@ -1673,6 +1703,12 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		curDocSrc = v.Doc.Source
 	}
 	isSelfCommit := entry.lastOwnedSource != "" && curDocSrc == entry.lastOwnedSource
+	if curDocSrc != "" && !isSelfCommit && entry.lastDocSrcForUndo != "" && curDocSrc != entry.lastDocSrcForUndo {
+		entry.docUndoPreferred = true
+	}
+	if curDocSrc != "" {
+		entry.lastDocSrcForUndo = curDocSrc
+	}
 	if norm != entry.syncedText && curBuf == entry.syncedText && !isSelfCommit && !entry.toolbarSlashActive {
 		st.Buffer = editor.NewBuffer(norm)
 		if lang := editor.LanguageFor("note.md"); lang != nil {
@@ -1682,6 +1718,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		entry.lastVersion = ^uint64(0)
 		entry.lastActiveLn = -1
 		entry.lastOwnedSource = ""
+		entry.docUndoPreferred = true
 		curBuf = norm
 	}
 
@@ -1693,6 +1730,55 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		if ev.Kind == editor.InputKeyDown && ev.Mods == ui.Cmd && ev.Key == ui.KeyF && v.OnOpenFind != nil {
 			v.OnOpenFind()
 			return true
+		}
+		if !readOnly && ev.Kind == editor.InputKeyDown && ev.Mods == ui.Cmd && ev.Key == ui.KeyZ && (!st.Buffer.CanUndo() || entry.docUndoPreferred) && v.OnDocUndo != nil {
+			entry.docUndoPreferred = false
+			if v.OnDocUndo() {
+				v.invalidate()
+			}
+			return true
+		}
+		if !readOnly && ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyEnter && ev.Mods == 0 {
+			full := st.Buffer.String()
+			cur := min(max(0, st.Cursor()), len(full))
+			lnStart := strings.LastIndexByte(full[:cur], '\n') + 1
+			lnEnd := len(full)
+			if nl := strings.IndexByte(full[cur:], '\n'); nl >= 0 {
+				lnEnd = cur + nl
+			}
+			if _, emptyHdr := isEmptyHeadingLine(full[lnStart:lnEnd]); emptyHdr {
+				st.Buffer.Edit(editor.Edit{Start: lnStart, End: lnEnd, Text: ""})
+				st.Select(lnStart, lnStart)
+				nextAll := st.Buffer.String()
+				entry.syncedText = nextAll
+				entry.lastVersion = ^uint64(0)
+				entry.lastActiveLn = -1
+				if onCommit != nil {
+					entry.lastOwnedSource = onCommit(nextAll)
+					entry.lastDocSrcForUndo = entry.lastOwnedSource
+				}
+				return true
+			}
+		}
+		if !readOnly && ((ev.Kind == editor.InputText && ev.Text == "/") || (ev.Kind == editor.InputKeyDown && ev.Mods == 0 && (ev.Key == ui.KeySlash || ev.Text == "/"))) {
+			entry.dismissedSlashVer = 0
+			entry.slashPopupActive = true
+			c.Post(func() {
+				if entry.state == nil {
+					return
+				}
+				bufNow := entry.state.Buffer.String()
+				curNow := entry.state.Cursor()
+				if slashStart, q, ok := ShouldTriggerSlashAt(bufNow, curNow); ok && len(v.SlashItems) > 0 {
+					if v.MobileCompact {
+						entry.state.ShowCompletions(-1, nil)
+						v.openMobilePickerAt(key, "slash", slashStart, curNow, false, q)
+						return
+					}
+					entry.state.ShowCompletions(slashStart, v.buildSlashCompletions())
+					entry.lastCompletionVer = entry.state.Buffer.Version()
+				}
+			})
 		}
 		if ev.Kind == editor.InputPointerDown {
 			if readOnly {
@@ -1942,18 +2028,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	}
 
 	buildSlashItems := func() []editor.Completion {
-		items := make([]editor.Completion, 0, len(v.SlashItems))
-		for _, si := range v.SlashItems {
-			items = append(items, editor.Completion{
-				Label:         si.Label,
-				Detail:        si.Slash,
-				Kind:          slashCompletionKind(si),
-				Insert:        "__ASTER_SLASH__" + si.CommandID + "|" + si.Kind + "|" + si.Preset + "__",
-				FilterText:    si.Slash + " " + si.Label + " " + si.SearchTerms,
-				Documentation: si.Detail,
-			})
-		}
-		return items
+		return v.buildSlashCompletions()
 	}
 
 	buildWikiItems := func() []editor.Completion {
@@ -1975,6 +2050,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		}
 		off = min(max(0, off), len(full))
 		if slashStart, q, isSlash := ShouldTriggerSlashAt(full, off); isSlash && len(v.SlashItems) > 0 {
+			entry.slashPopupActive = true
 			if v.MobileCompact {
 				st.ShowCompletions(-1, nil)
 				v.openMobilePickerAt(key, "slash", slashStart, off, false, q)
@@ -1983,6 +2059,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			st.ShowCompletions(slashStart, buildSlashItems())
 			return true
 		}
+		entry.slashPopupActive = false
 		if atStart, wrapped, ok := findRelationAtTrigger(full, off); ok {
 			items := v.buildRelationTargetCompletions(wrapped)
 			if len(items) > 0 {
@@ -2015,6 +2092,14 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		v.renderStyledCompletionMenu(panel, m)
 	}
 
+	// Compute effective focus BEFORE completion checks so freshly rebuilt editor.State
+	// (which always reports st.Focused()==false until mounted) still opens/keeps slash menus.
+	activeLine := st.CursorPos().Line
+	focused := st.Focused() || rebuiltFocused
+	if focused && !readOnly {
+		v.lastFocusedLiveKey = key
+	}
+
 	// Detect live edits and handle Slash command sentinel execution
 	if curBuf != entry.syncedText {
 		prevSynced := entry.syncedText
@@ -2022,6 +2107,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			entry.toolbarSlashActive = false
 			entry.toolbarSlashStart = -1
 			entry.toolbarSlashLen = 0
+			entry.slashPopupActive = false
 			st.Buffer = editor.NewBuffer(nextClean)
 			if lang := editor.LanguageFor("note.md"); lang != nil {
 				st.Buffer.SetLanguage(lang)
@@ -2031,6 +2117,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			entry.lastActiveLn = -1
 			if onCommit != nil {
 				entry.lastOwnedSource = onCommit(nextClean)
+				entry.lastDocSrcForUndo = entry.lastOwnedSource
 			}
 			if v.OnExecuteSlash != nil {
 				insertAt := entry.docOffset + min(slashPos, len(nextClean))
@@ -2039,28 +2126,43 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			return
 		}
 		entry.syncedText = curBuf
+		entry.docUndoPreferred = false
 		if onCommit != nil {
 			entry.lastOwnedSource = onCommit(curBuf)
+			entry.lastDocSrcForUndo = entry.lastOwnedSource
 		}
 		// Immediately pop completions when user types `/`, `{@`, or `[[`
 		// (MyGo's built-in afterTyping only auto-requests on word chars and `.:>`).
 		verNow := st.Buffer.Version()
-		if !readOnly && st.Focused() && verNow != entry.lastCompletionVer && verNow != entry.dismissedSlashVer {
+		if !readOnly && focused && verNow != entry.lastCompletionVer && verNow != entry.dismissedSlashVer {
 			sel := st.Selection()
-			if sel.Start() == sel.End() && len(curBuf) >= len(prevSynced) {
-				if triggerPopupAtCursor(curBuf, st.Cursor()) {
-					entry.lastCompletionVer = verNow
+			if sel.Start() == sel.End() {
+				_, _, isSlashNow := ShouldTriggerSlashAt(curBuf, st.Cursor())
+				if len(curBuf) >= len(prevSynced) || isSlashNow {
+					if triggerPopupAtCursor(curBuf, st.Cursor()) {
+						entry.lastCompletionVer = verNow
+					}
 				}
+			}
+		}
+	} else if !readOnly && focused && entry.slashPopupActive && st.Buffer.Version() != entry.dismissedSlashVer {
+		// Re-open slash popup on fresh editor.State created by reactive rebuild.
+		sel := st.Selection()
+		if sel.Start() == sel.End() {
+			if slashStart, q, isSlash := ShouldTriggerSlashAt(curBuf, st.Cursor()); isSlash && len(v.SlashItems) > 0 {
+				if v.MobileCompact {
+					st.ShowCompletions(-1, nil)
+					v.openMobilePickerAt(key, "slash", slashStart, st.Cursor(), false, q)
+				} else {
+					st.ShowCompletions(slashStart, buildSlashItems())
+				}
+				entry.lastCompletionVer = st.Buffer.Version()
+			} else {
+				entry.slashPopupActive = false
 			}
 		}
 	}
 
-	// Recompute Obsidian Live Preview decorations whenever buffer version, caret line, focus, or theme changes
-	activeLine := st.CursorPos().Line
-	focused := st.Focused() || rebuiltFocused
-	if focused && !readOnly {
-		v.lastFocusedLiveKey = key
-	}
 	if !rebuiltFocused && entry.wasFocused && !focused && onBlur != nil {
 		onBlur(curBuf)
 	}
@@ -2288,14 +2390,16 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		}
 		if !readOnly && (v.OnDocUndo != nil || v.OnDocRedo != nil) {
 			edEl.OnKey(func(ev ui.KeyEvent) bool {
-				if ev.Mods == ui.Cmd && ev.Key == ui.KeyZ && !st.Buffer.CanUndo() && v.OnDocUndo != nil {
+				if ev.Mods == ui.Cmd && ev.Key == ui.KeyZ && (!st.Buffer.CanUndo() || entry.docUndoPreferred) && v.OnDocUndo != nil {
+					entry.docUndoPreferred = false
 					parkFocusForRebuild()
 					if v.OnDocUndo() {
 						v.invalidate()
 					}
 					return true
 				}
-				if ((ev.Mods == (ui.Cmd|ui.Shift) && ev.Key == ui.KeyZ) || (ev.Mods == ui.Cmd && ev.Key == ui.KeyY)) && !st.Buffer.CanRedo() && v.OnDocRedo != nil {
+				if ((ev.Mods == (ui.Cmd|ui.Shift) && ev.Key == ui.KeyZ) || (ev.Mods == ui.Cmd && ev.Key == ui.KeyY)) && (!st.Buffer.CanRedo() || entry.docUndoPreferred) && v.OnDocRedo != nil {
+					entry.docUndoPreferred = false
 					parkFocusForRebuild()
 					if v.OnDocRedo() {
 						v.invalidate()
@@ -2312,6 +2416,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					entry.toolbarSlashActive = false
 					entry.toolbarSlashStart = -1
 					entry.toolbarSlashLen = 0
+					entry.slashPopupActive = false
 					st.Buffer = editor.NewBuffer(nextClean)
 					if lang := editor.LanguageFor("note.md"); lang != nil {
 						st.Buffer.SetLanguage(lang)
@@ -2321,6 +2426,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					parkFocusForRebuild()
 					if onCommit != nil {
 						entry.lastOwnedSource = onCommit(nextClean)
+						entry.lastDocSrcForUndo = entry.lastOwnedSource
 					}
 					if v.OnExecuteSlash != nil {
 						insertAt := entry.docOffset + min(slashPos, len(nextClean))
@@ -2336,17 +2442,23 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					prevSynced := entry.syncedText
 					newlineChanged := strings.Count(nextBuf, "\n") != strings.Count(prevSynced, "\n")
 					entry.syncedText = nextBuf
+					entry.docUndoPreferred = false
 					entry.lastOwnedSource = onCommit(nextBuf)
+					entry.lastDocSrcForUndo = entry.lastOwnedSource
 					if st.Focused() {
 						v.lastFocusedLiveKey = key
 						entry.wasFocused = true
 					}
 					verNow := st.Buffer.Version()
-					if st.Focused() && verNow != entry.lastCompletionVer && verNow != entry.dismissedSlashVer {
+					edFocused := st.Focused() || rebuiltFocused || v.lastFocusedLiveKey == key
+					if edFocused && verNow != entry.lastCompletionVer && verNow != entry.dismissedSlashVer {
 						sel := st.Selection()
-						if sel.Start() == sel.End() && len(nextBuf) >= len(prevSynced) {
-							if triggerPopupAtCursor(nextBuf, st.Cursor()) {
-								entry.lastCompletionVer = verNow
+						if sel.Start() == sel.End() {
+							_, _, isSlashNow := ShouldTriggerSlashAt(nextBuf, st.Cursor())
+							if len(nextBuf) >= len(prevSynced) || isSlashNow {
+								if triggerPopupAtCursor(nextBuf, st.Cursor()) {
+									entry.lastCompletionVer = verNow
+								}
 							}
 						}
 					}
@@ -2560,29 +2672,40 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			edEl.OnShortcut(ui.Alt, ui.KeyEnter, func() {
 				activateNLHoverForLine(st.Buffer.String(), st.Cursor(), true)
 			})
-			// If user pressed Esc to cancel a toolbar-injected lone `/`, cleanly strip it AND close the popup in 1 Esc
+			// If user pressed Esc to cancel a toolbar-injected lone `/` or active slash popup, cleanly dismiss it
 			edEl.OnKey(func(ev ui.KeyEvent) bool {
-				if !entry.toolbarSlashActive || ev.Key != ui.KeyEscape || ev.Mods != 0 {
+				if ev.Key != ui.KeyEscape || ev.Mods != 0 {
 					return false
 				}
-				raw := st.Buffer.String()
-				s := entry.toolbarSlashStart
-				e := s + entry.toolbarSlashLen
-				if s >= 0 && e <= len(raw) && strings.HasSuffix(raw[s:e], "/") {
-					st.Buffer.Edit(editor.Edit{Start: s, End: e, Text: ""})
-					st.Select(s, s)
-					cleaned := st.Buffer.String()
-					entry.syncedText = cleaned
-					if onCommit != nil {
-						entry.lastOwnedSource = onCommit(cleaned)
+				if entry.toolbarSlashActive {
+					raw := st.Buffer.String()
+					s := entry.toolbarSlashStart
+					e := s + entry.toolbarSlashLen
+					if s >= 0 && e <= len(raw) && strings.HasSuffix(raw[s:e], "/") {
+						st.Buffer.Edit(editor.Edit{Start: s, End: e, Text: ""})
+						st.Select(s, s)
+						cleaned := st.Buffer.String()
+						entry.syncedText = cleaned
+						if onCommit != nil {
+							entry.lastOwnedSource = onCommit(cleaned)
+							entry.lastDocSrcForUndo = entry.lastOwnedSource
+						}
 					}
+					entry.toolbarSlashActive = false
+					entry.toolbarSlashStart = -1
+					entry.toolbarSlashLen = 0
+					entry.slashPopupActive = false
+					entry.dismissedSlashVer = st.Buffer.Version()
+					st.ShowCompletions(-1, nil)
+					return true
 				}
-				entry.toolbarSlashActive = false
-				entry.toolbarSlashStart = -1
-				entry.toolbarSlashLen = 0
-				entry.dismissedSlashVer = st.Buffer.Version()
-				st.ShowCompletions(-1, nil)
-				return true
+				if entry.slashPopupActive {
+					entry.slashPopupActive = false
+					entry.dismissedSlashVer = st.Buffer.Version()
+					st.ShowCompletions(-1, nil)
+					return true
+				}
+				return false
 			})
 		}
 
@@ -2617,6 +2740,27 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			}
 			v.pendingFocusLiveKey = ""
 			v.pendingInjectSlash = false
+		}
+		// Generous clickable blank canvas zone beneath empty prose / tail editor so clicking below line 1 focuses prose.
+		if !readOnly && (isTail || strings.TrimSpace(curBuf) == "") {
+			blankMinH := float32(tok.Spacing48) * 2
+			if isTail && !v.MobileCompact {
+				blankMinH = float32(tok.Spacing48) * 4
+			}
+			ui.Box().Key("live-md-blank-focus:" + key).
+				Style(
+					style.Width(style.Fill),
+					style.MinHeight(blankMinH),
+					style.Cursor(style.CursorText),
+				).
+				OnClick(func() {
+					n := len(st.Buffer.String())
+					st.Select(n, n)
+					v.lastFocusedLiveKey = key
+					entry.wasFocused = true
+					edEl.Focus()
+					v.invalidate()
+				})
 		}
 		// Mobile Scheme A: Silky animated inline Tufte accordion note directly beneath the paragraph (zero heavy chrome).
 		if v.MobileCompact && strings.Contains(curBuf, "[^") && v.Doc != nil {
@@ -3355,6 +3499,25 @@ func findWikiTrigger(text string, cursor int) (int, bool) {
 
 var reSlashSentinel = regexp.MustCompile(`__ASTER_SLASH__([^|]+)\|([^|]*)\|(.*?)__`)
 
+func (v *View) buildSlashCompletions() []editor.Completion {
+	items := make([]editor.Completion, 0, len(v.SlashItems))
+	for _, si := range v.SlashItems {
+		filterSlash := si.Slash
+		if !strings.Contains(filterSlash, "/") {
+			filterSlash = "/" + filterSlash
+		}
+		items = append(items, editor.Completion{
+			Label:         si.Label,
+			Detail:        si.Slash,
+			Kind:          slashCompletionKind(si),
+			Insert:        "__ASTER_SLASH__" + si.CommandID + "|" + si.Kind + "|" + si.Preset + "__",
+			FilterText:    filterSlash + " " + si.Label + " " + si.SearchTerms,
+			Documentation: si.Detail,
+		})
+	}
+	return items
+}
+
 func extractSlashSentinel(text string, items []SlashCommandItem) (cleaned string, chosen SlashCommandItem, slashPos int, ok bool) {
 	m := reSlashSentinel.FindStringSubmatchIndex(text)
 	if m == nil {
@@ -3364,7 +3527,15 @@ func extractSlashSentinel(text string, items []SlashCommandItem) (cleaned string
 	kind := text[m[4]:m[5]]
 	preset := text[m[6]:m[7]]
 	slashPos = m[0]
-	cleaned = text[:m[0]] + text[m[1]:]
+	// Defensively strip an orphaned lone `/` trigger directly preceding the sentinel on the same line.
+	cutStart := m[0]
+	if cutStart > 0 && text[cutStart-1] == '/' {
+		if cutStart == 1 || text[cutStart-2] == '\n' || text[cutStart-2] == ' ' || text[cutStart-2] == '\t' {
+			cutStart--
+			slashPos = cutStart
+		}
+	}
+	cleaned = text[:cutStart] + text[m[1]:]
 	// Trim redundant trailing horizontal whitespace on the slash line
 	cleaned = strings.TrimRightFunc(cleaned, func(r rune) bool { return unicode.IsSpace(r) && r != '\n' })
 	for _, it := range items {
