@@ -272,6 +272,8 @@ func TestRC1WorkbenchClosedLoop(t *testing.T) {
 	st.Dialect = asternous.DialectOpenAI
 	st.BaseURL = srv.URL + "/v1"
 	st.ModelID = "gpt-4o"
+	st.AlwaysAskEdit = true // This E2E test explicitly verifies the approval pause/resume flow.
+	st.ApprovalMode = asternous.ApprovalAskEveryTime
 	if err := ctrl.SaveSettings(st); err != nil {
 		t.Fatalf("SaveSettings: %v", err)
 	}

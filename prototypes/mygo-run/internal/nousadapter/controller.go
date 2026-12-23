@@ -156,6 +156,12 @@ func (c *LiveController) SyncContext() nousui.LiveContext {
 	if c.inner != nil {
 		c.inner.UpdateContext(ctx)
 	}
+	if c.Store != nil && c.Store.ModeLab != nil {
+		ml := c.p.modeLab()
+		if c.Store.ModeLab.Peek() != ml {
+			c.Store.ModeLab.Set(ml)
+		}
+	}
 	return ctx
 }
 
