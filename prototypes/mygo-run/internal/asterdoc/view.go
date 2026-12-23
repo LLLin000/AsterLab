@@ -1471,6 +1471,33 @@ func (v *View) renderUnifiedLiveDocument() {
 						i = j
 						continue
 					}
+					if vs.seg.Kind == SegmentModule && vs.seg.Module != nil && vs.seg.Module.Kind == "material" {
+						mats := []Module{*vs.seg.Module}
+						next := i + 1
+						for next < endIdx {
+							cand := visualSegs[next]
+							if cand.seg.Kind == SegmentProse && strings.TrimSpace(cand.seg.Text) == "" {
+								peek := next + 1
+								for peek < endIdx && visualSegs[peek].seg.Kind == SegmentProse && strings.TrimSpace(visualSegs[peek].seg.Text) == "" {
+									peek++
+								}
+								if peek < endIdx && visualSegs[peek].seg.Kind == SegmentModule && visualSegs[peek].seg.Module != nil && visualSegs[peek].seg.Module.Kind == "material" {
+									next = peek
+									continue
+								}
+								break
+							}
+							if cand.seg.Kind == SegmentModule && cand.seg.Module != nil && cand.seg.Module.Kind == "material" {
+								mats = append(mats, *cand.seg.Module)
+								next++
+								continue
+							}
+							break
+						}
+						renderMaterialGroup(v, mats)
+						i = next
+						continue
+					}
 					if !v.MobileCompact {
 						if nextIdx := nextNonBlankVisualSegIndex(visualSegs, i, endIdx); nextIdx > i && canPairVisualSegments(v.Doc, vs, visualSegs[nextIdx], colW) {
 							leftSeg := vs
@@ -2344,6 +2371,9 @@ func (v *View) renderUnifiedAssayBar(moduleID string, data map[string]any) {
 	title := strings.TrimSpace(textValue(data, "title"))
 	endpoint := strings.TrimSpace(textValue(data, "endpoint"))
 	endpointLabel := resolveDomainLabel(data, "endpoint_label", "endpoint", assayEndpointLabel)
+	if endpointLabel != "" && IsRawIdentifier(endpointLabel) && title != "" && textValue(data, "endpoint_label") == "" {
+		endpointLabel = ""
+	}
 	unit := strings.TrimSpace(textValue(data, "unit"))
 	tps := stringList(data, "timepoints")
 	editable := v.Mode == ModeDesign && !v.ReadOnly && v.Can(PermDocumentEdit)
@@ -2638,6 +2668,7 @@ func (v *View) plate(p *Plate) {
 		v.plateFactorKey[p.ID] = factorKey
 	}
 
+	editable := v.Mode == ModeDesign && !v.ReadOnly && v.Can(PermDocumentEdit)
 	title := p.Title
 	if strings.TrimSpace(title) == "" {
 		if p.Topology == "dish" {
@@ -2647,8 +2678,9 @@ func (v *View) plate(p *Plate) {
 		} else {
 			title = fmt.Sprintf("%d 孔板", p.Format)
 		}
+	} else if !editable && IsRawIdentifier(title) {
+		title = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(title, "_", " "), "-", " "))
 	}
-	editable := v.Mode == ModeDesign && !v.ReadOnly && v.Can(PermDocumentEdit)
 	ownerStepID := v.ownerStepForPlate(p.ID)
 	selected := v.plateSelections[p.ID]
 	idxMap := plateGroupPaletteMap(v.Doc, p)

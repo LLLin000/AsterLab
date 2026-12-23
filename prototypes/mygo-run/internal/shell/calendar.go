@@ -1381,17 +1381,44 @@ func formatEventClockRange(startHour float32, durMin int) string {
 	return fmt.Sprintf("%02d:%02d–%02d:%02d (%s)", sh, sm, eh, em, formatMinutesCompact(durMin))
 }
 
+func stripStepDayBadgeLocal(title, badge string) string {
+	t := strings.TrimSpace(title)
+	if t == "" || badge == "" {
+		return t
+	}
+	if len(t) < len(badge) || !strings.EqualFold(t[:len(badge)], badge) {
+		return t
+	}
+	rest := t[len(badge):]
+	if rest == "" {
+		return ""
+	}
+	switch rest[0] {
+	case ' ', '\t', ':', '-', '_', '.', '/':
+		return strings.TrimLeft(rest, " \t:-_./·")
+	}
+	if strings.HasPrefix(rest, "·") || strings.HasPrefix(rest, "：") || strings.HasPrefix(rest, "—") {
+		return strings.TrimSpace(strings.TrimLeft(rest, "·：— \t"))
+	}
+	return t
+}
+
 func formatCompactWeekTitle(exp ExperimentItem) string {
 	title := strings.TrimSpace(exp.Title)
 	if exp.IsDerivedStep && strings.TrimSpace(exp.StepTitle) != "" {
-		// Inside a tight week grid cell, prefer the concise experiment stem + step cue
-		// while the full title lives in the tooltip.
-		if idx := strings.Index(title, " · "); idx > 0 {
-			stem := strings.TrimSpace(title[:idx])
-			if runes := []rune(stem); len(runes) > 10 {
-				stem = string(runes[:10]) + "…"
-			}
-			title = stem
+		// Prioritize the step/phase label so parallel branches (e.g. CLSM vs SEM) on the
+		// same afternoon remain immediately distinguishable inside tight week grid cells.
+		step := stripStepDayBadgeLocal(exp.StepTitle, exp.DayBadge)
+		if step == "" {
+			step = strings.TrimSpace(exp.StepTitle)
+		}
+		if step != "" {
+			title = step
+		}
+	} else if idx := strings.Index(title, " · "); idx > 0 {
+		// When a title already carries "Exp · Phase", prefer the concise phase part.
+		if tail := strings.TrimSpace(title[idx+len(" · "):]); tail != "" {
+			title = stripStepDayBadgeLocal(tail, exp.DayBadge)
 		}
 	}
 	if exp.DayBadge != "" {
@@ -1400,11 +1427,108 @@ func formatCompactWeekTitle(exp ExperimentItem) string {
 	return title
 }
 
+// DedupeCalendarExperiments drops duplicate calendar entries emitted by the same file
+// for the exact same (Date, 5-min StartHour slot), preferring the richer step/phase entry.
+func DedupeCalendarExperiments(items []ExperimentItem) []ExperimentItem {
+	if len(items) <= 1 {
+		return items
+	}
+	type slotKey struct {
+		file   string
+		date   string
+		bucket int
+	}
+	isSchedulePhase := func(it ExperimentItem) bool {
+		if !it.IsDerivedStep {
+			return false
+		}
+		sid := strings.TrimSpace(it.StepID)
+		return sid != "" && !strings.HasPrefix(sid, "step-") && !strings.HasPrefix(sid, "step_")
+	}
+	// If a file already projects schedule_calendar phases on a given (file, date, bucket),
+	// keep all distinct parallel phases (e.g. D2 15:30 CLSM + D2 15:30 SEM) and suppress
+	// redundant step-* / root duplicates on that exact same slot.
+	hasPhaseAt := make(map[slotKey]bool, len(items))
+	for _, it := range items {
+		fileKey := strings.TrimSpace(it.FilePath)
+		if fileKey == "" {
+			fileKey = strings.TrimSpace(it.DesignID)
+		}
+		if fileKey == "" || strings.TrimSpace(it.Date) == "" {
+			continue
+		}
+		bucket := -1
+		if it.StartHour > 0 {
+			bucket = int(math.Round(float64(it.StartHour) * 12.0))
+		}
+		if isSchedulePhase(it) {
+			hasPhaseAt[slotKey{file: fileKey, date: it.Date, bucket: bucket}] = true
+		}
+	}
+	rank := func(it ExperimentItem) int {
+		score := 0
+		if isSchedulePhase(it) {
+			score += 14
+		} else if it.IsDerivedStep && strings.TrimSpace(it.StepTitle) != "" {
+			score += 10
+		}
+		if strings.TrimSpace(it.StepTitle) != "" {
+			score += 4
+		}
+		if it.DurationMin > 0 {
+			score += 2
+		}
+		if strings.Contains(it.Title, " · ") {
+			score++
+		}
+		return score
+	}
+	out := make([]ExperimentItem, 0, len(items))
+	idxByKey := make(map[slotKey]int, len(items))
+	seenPhaseID := make(map[string]bool, len(items))
+	for _, it := range items {
+		fileKey := strings.TrimSpace(it.FilePath)
+		if fileKey == "" {
+			fileKey = strings.TrimSpace(it.DesignID)
+		}
+		if fileKey == "" || strings.TrimSpace(it.Date) == "" {
+			out = append(out, it)
+			continue
+		}
+		bucket := -1
+		if it.StartHour > 0 {
+			bucket = int(math.Round(float64(it.StartHour) * 12.0)) // 5-minute slot bucket
+		}
+		k := slotKey{file: fileKey, date: it.Date, bucket: bucket}
+		if hasPhaseAt[k] {
+			if !isSchedulePhase(it) {
+				continue
+			}
+			pid := fileKey + "|" + it.Date + "|" + strings.TrimSpace(it.StepID)
+			if seenPhaseID[pid] {
+				continue
+			}
+			seenPhaseID[pid] = true
+			out = append(out, it)
+			continue
+		}
+		if prevIdx, exists := idxByKey[k]; exists {
+			if rank(it) > rank(out[prevIdx]) || (rank(it) == rank(out[prevIdx]) && len([]rune(it.StepTitle)) > len([]rune(out[prevIdx].StepTitle))) {
+				out[prevIdx] = it
+			}
+			continue
+		}
+		idxByKey[k] = len(out)
+		out = append(out, it)
+	}
+	return out
+}
+
 func (s *Shell) renderAppleEventPill(tok theme.Tokens, exp ExperimentItem, compactWeek bool) {
 	bg, bar, fg := experimentPillColors(tok, exp)
 	displayTitle := exp.Title
-	if compactWeek && exp.DayBadge != "" {
-		displayTitle = exp.DayBadge + " " + exp.Title
+	if compactWeek {
+		displayTitle = formatCompactWeekTitle(exp)
 	}
 	pill := ui.Row().Key("cal-pill-"+exp.ID).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)*0.35, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Background(bg), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 		ui.Box().Style(style.Width(float32(tok.Spacing4)*0.75), style.Height(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)*0.35), style.Background(bar), style.NoShrink(true))
@@ -1722,7 +1846,7 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 								lane     int
 							}
 							var timed []wkTimedItem
-							for _, exp := range byDate[ymd] {
+							for _, exp := range DedupeCalendarExperiments(byDate[ymd]) {
 								if exp.StartHour < float32(startHr) || exp.StartHour > float32(endHr)+0.95 {
 									continue
 								}

@@ -10,6 +10,7 @@ type (
 	Action = coreasterdoc.Action
 	ActionKind = coreasterdoc.ActionKind
 	BiologicalUnit = coreasterdoc.BiologicalUnit
+	BlockParseError = coreasterdoc.BlockParseError
 	BudgetSummary = coreasterdoc.BudgetSummary
 	CalcActualContext = coreasterdoc.CalcActualContext
 	CalcComponentPart = coreasterdoc.CalcComponentPart
@@ -234,7 +235,10 @@ var (
 	NumOrDefault = coreasterdoc.NumOrDefault
 	NumOrZero = coreasterdoc.NumOrZero
 	NumericValue = coreasterdoc.NumericValue
+	IntervalHasNightWorkWarning = coreasterdoc.IntervalHasNightWorkWarning
+	IsNightWorkMinute = coreasterdoc.IsNightWorkMinute
 	Parse = coreasterdoc.Parse
+	ParseResilient = coreasterdoc.ParseResilient
 	ParseDocumentOutline = coreasterdoc.ParseDocumentOutline
 	ParseEnvelope = coreasterdoc.ParseEnvelope
 	ParseFootnotes = coreasterdoc.ParseFootnotes

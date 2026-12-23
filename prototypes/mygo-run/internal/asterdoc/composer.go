@@ -1262,12 +1262,16 @@ func renderLiveStepComposer(v *View, step *Module) {
 				ui.Textf("%02d", stepOrdinal).
 					Style(s.FontSize(float32(tok.TextData)), s.FontWeight(s.Medium), s.TextColor(tok.TextMuted), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
 			}
+			displayStepTitle := stepTitle
+			if stepOrdinal > 0 {
+				displayStepTitle = stripLeadingStepNumber(stepTitle)
+			}
 			if editable {
-				stBuf := v.ensureWidgetDraft("live_step_t:"+step.ID, stepTitle)
+				stBuf := v.ensureWidgetDraft("live_step_t:"+step.ID, displayStepTitle)
 				ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 					commitStepTitle := func() {
 						nextTitle := strings.TrimSpace(*stBuf)
-						if nextTitle == "" || nextTitle == stepTitle {
+						if nextTitle == "" || nextTitle == stepTitle || nextTitle == displayStepTitle {
 							return
 						}
 						if v.OnUpdateModule != nil {
@@ -1288,7 +1292,7 @@ func renderLiveStepComposer(v *View, step *Module) {
 					})
 				})
 			} else {
-				ui.Text(stepTitle).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Semibold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0))
+				ui.Text(displayStepTitle).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Semibold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0))
 			}
 			if collapsed && len(blocks) > 0 {
 				inlineBadge(fmt.Sprintf("%d 个组件", len(blocks)))

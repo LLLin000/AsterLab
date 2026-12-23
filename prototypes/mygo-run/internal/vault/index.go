@@ -372,7 +372,7 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 		addCage(c)
 	}
 
-	if parsed, err := asterdoc.Parse(src); err == nil && parsed != nil {
+	if parsed, _ := asterdoc.ParseResilient(src); parsed != nil {
 		graph := asterdoc.BuildSciGraph(parsed)
 		proj := asterdoc.ProjectSchedule(parsed, graph, time.Now())
 		handsOnMin = (proj.HandsOnSec + 59) / 60

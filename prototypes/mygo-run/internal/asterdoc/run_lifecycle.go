@@ -644,13 +644,7 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 		}
 	}
 
-	activeOpID := ""
-	for _, op := range ops {
-		if op.Status != RunOpCompleted {
-			activeOpID = op.OperationID
-			break
-		}
-	}
+	activeOpID := selectInitialActiveOperationID(ops)
 
 	return &ScientificRun{
 		RunID:                fmt.Sprintf("run-%04d-%s-%s", runNumber, now.UTC().Format("20060102T150405"), shortSalt),
@@ -1149,15 +1143,25 @@ type StepRefParam struct {
 }
 
 // StepRefSummary holds pure read-only reference context derived from FrozenDesignSource.
+// StepRefQuickItem summarizes a plate or subflow block belonging to a Run step
+// so Run Console users can immediately see and jump to bench containers/checklists.
+type StepRefQuickItem struct {
+	ID    string
+	Kind  string
+	Title string
+	Meta  string
+}
+
 type StepRefSummary struct {
 	Materials  []StepRefMaterial
 	StepProse  []StepRefProse
 	StepParams []StepRefParam
+	QuickItems []StepRefQuickItem
 }
 
-// HasAny reports whether the summary contains any material, prose, or param rows.
+// HasAny reports whether the summary contains any material, prose, param, or quick-access rows.
 func (s StepRefSummary) HasAny() bool {
-	return len(s.Materials) > 0 || len(s.StepProse) > 0 || len(s.StepParams) > 0
+	return len(s.Materials) > 0 || len(s.StepProse) > 0 || len(s.StepParams) > 0 || len(s.QuickItems) > 0
 }
 
 // ShouldAutoExpand reports whether the Run reference strip should expand by default
@@ -1255,6 +1259,44 @@ func ExtractStepRefSummary(frozenSource, stepID string) StepRefSummary {
 	}
 	for _, m := range ownedMods {
 		switch m.Kind {
+		case "plate":
+			pTitle := strings.TrimSpace(textValue(m.Data, "title"))
+			if pTitle == "" || IsRawIdentifier(pTitle) {
+				if pFmt := int(numOrZero(m.Data["format"])); pFmt > 0 {
+					pTitle = fmt.Sprintf("%d 孔板", pFmt)
+				} else {
+					pTitle = "孔板布局"
+				}
+			}
+			meta := ""
+			if pFmt := int(numOrZero(m.Data["format"])); pFmt > 0 {
+				meta = fmt.Sprintf("%d 孔", pFmt)
+			}
+			out.QuickItems = append(out.QuickItems, StepRefQuickItem{
+				ID:    m.ID,
+				Kind:  "plate",
+				Title: pTitle,
+				Meta:  meta,
+			})
+		case "subflow":
+			sfTitle := firstNonEmpty(textValue(m.Data, "title"), "子流程清单")
+			items := mapSlice(m.Data["items"])
+			doneCnt := 0
+			for _, it := range items {
+				if d, _ := it["done"].(bool); d {
+					doneCnt++
+				}
+			}
+			meta := fmt.Sprintf("%d 项", len(items))
+			if len(items) > 0 && doneCnt > 0 {
+				meta = fmt.Sprintf("%d/%d", doneCnt, len(items))
+			}
+			out.QuickItems = append(out.QuickItems, StepRefQuickItem{
+				ID:    m.ID,
+				Kind:  "subflow",
+				Title: sfTitle,
+				Meta:  meta,
+			})
 		case "prose":
 			title := strings.TrimSpace(textValue(m.Data, "title"))
 			tone := strings.ToLower(strings.TrimSpace(firstNonEmpty(textValue(m.Data, "tone"), "note")))
@@ -1835,6 +1877,28 @@ func findRunOperation(run *ScientificRun, opID string) (*RunOperationRecord, err
 		}
 	}
 	return nil, fmt.Errorf("未找到操作 %q", opID)
+}
+
+func isScheduleOverviewOp(op RunOperationRecord) bool {
+	return op.Wave5 != nil && op.Wave5.SubKind == Wave5ScheduleCalendar
+}
+
+// selectInitialActiveOperationID picks the first pending bench operation, skipping
+// pure schedule_calendar overview ops whenever a real bench operation exists.
+func selectInitialActiveOperationID(ops []RunOperationRecord) string {
+	fallback := ""
+	for _, op := range ops {
+		if op.Status == RunOpCompleted || op.Status == RunOpSkipped {
+			continue
+		}
+		if fallback == "" {
+			fallback = op.OperationID
+		}
+		if !isScheduleOverviewOp(op) {
+			return op.OperationID
+		}
+	}
+	return fallback
 }
 
 func advanceActiveOperation(run *ScientificRun) {

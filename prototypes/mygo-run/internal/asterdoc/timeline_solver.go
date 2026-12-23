@@ -113,6 +113,7 @@ func buildRelativeTimeline(doc *Document, stepTree *StepTree) []TimelineNode {
 	flatMods, offsets, parentStepIDs := flattenModulesWithMeta(doc.Modules)
 	anchorOffsets := map[string]float64{}
 	stepDayCursor := map[int]float64{}
+	lastStepIDByDay := map[int]string{}
 	var curOffset float64
 	var lastBranchRootID string
 	var branchBaseOffset float64
@@ -252,11 +253,27 @@ func buildRelativeTimeline(doc *Document, stepTree *StepTree) []TimelineNode {
 			}
 		} else if hasExplicitDay {
 			dayBase := float64(stepDayOffset) * 1440.0
-			if prev, okD := stepDayCursor[stepDayOffset]; okD && prev > dayBase {
+			fixedHHMM := ""
+			if sn != nil && sn.FixedTimeHHMM != "" {
+				fixedHHMM = sn.FixedTimeHHMM
+			} else if root != nil && root.FixedTimeHHMM != "" {
+				fixedHHMM = root.FixedTimeHHMM
+			}
+			hasFixedClock := false
+			fixedBase := dayBase
+			if ph, pm, okC := parseClockHHMM(fixedHHMM); okC {
+				fixedBase = dayBase + float64(ph*60+pm-9*60)
+				hasFixedClock = true
+			}
+			prevStepOnDay := lastStepIDByDay[stepDayOffset]
+			if hasFixedClock && prevStepOnDay != stepID {
+				startMin = fixedBase
+			} else if prev, okD := stepDayCursor[stepDayOffset]; okD && prev > fixedBase {
 				startMin = prev
 			} else {
-				startMin = dayBase
+				startMin = fixedBase
 			}
+			lastStepIDByDay[stepDayOffset] = stepID
 			lastBranchRootID = ""
 		} else if rootID != "" && isBranchRootTitle(rootTitle) {
 			if lastBranchRootID == "" {
@@ -385,6 +402,11 @@ func solveTimelineFromAnchor(nodes []TimelineNode, pinIdx int, pinIsEnd bool, ta
 	for _, n := range nodes {
 		sd, sc, sn := formatDayClock(base + n.StartOffsetMin)
 		ed, ec, en := formatDayClock(base + n.EndOffsetMin)
+		if n.IsWait {
+			// Passive waits (e.g. overnight 4°C fixation / 37°C incubation) do not require bench staffing.
+			sn = false
+			en = false
+		}
 		slots = append(slots, SolvedTimeSlot{
 			Node:       n,
 			StartDay:   sd,
@@ -394,6 +416,9 @@ func solveTimelineFromAnchor(nodes []TimelineNode, pinIdx int, pinIsEnd bool, ta
 			StartNight: sn,
 			EndNight:   en,
 		})
+		if n.IsWait {
+			continue
+		}
 		if sn {
 			k := fmt.Sprintf("D%d-%s", sd, sc)
 			if !seenNightTouch[k] {

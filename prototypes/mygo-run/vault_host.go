@@ -585,7 +585,7 @@ func (a *app) refreshVaultTreeAndCalendar() {
 			Meta:  f.Date,
 		})
 	}
-	a.shell.Experiments = exps
+	a.shell.Experiments = shell.DedupeCalendarExperiments(exps)
 	a.shell.Designs = designs
 	a.syncPantrySnapshotToShell()
 	a.syncHomePinsToShell()

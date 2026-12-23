@@ -437,11 +437,22 @@ func (a *app) renderRunStepGroupedSelector(tok theme.Tokens, relPath string, run
 						renderDayPill(dStr, lbl, st.done, st.total, filterByDay && selectedDay == d, func() {
 							dayFilterSig.Set(dStr)
 							if activeOp == nil || activeOp.DayOffset == nil || *activeOp.DayOffset != d {
+								fallbackOpID := ""
 								for i := range run.Operations {
-									if run.Operations[i].DayOffset != nil && *run.Operations[i].DayOffset == d {
-										selectOp(run.Operations[i].OperationID)
-										return
+									cand := run.Operations[i]
+									if cand.DayOffset != nil && *cand.DayOffset == d {
+										if fallbackOpID == "" {
+											fallbackOpID = cand.OperationID
+										}
+										if cand.Wave5 == nil || cand.Wave5.SubKind != asterdoc.Wave5ScheduleCalendar {
+											selectOp(cand.OperationID)
+											return
+										}
 									}
+								}
+								if fallbackOpID != "" {
+									selectOp(fallbackOpID)
+									return
 								}
 							}
 							bumpRunConsoleRev(run.RunID)
@@ -3113,7 +3124,10 @@ func (a *app) renderRunStepRefStrip(tok theme.Tokens, relPath string, run *aster
 	openSig := getRunBoolSig(refKey, ref.ShouldAutoExpand())
 	readOnly := run.Status != asterdoc.RunStatusRunning
 
-	summaryParts := make([]string, 0, 3)
+	summaryParts := make([]string, 0, 4)
+	if len(ref.QuickItems) > 0 {
+		summaryParts = append(summaryParts, fmt.Sprintf("关联块 %d", len(ref.QuickItems)))
+	}
 	if len(ref.StepProse) > 0 {
 		summaryParts = append(summaryParts, fmt.Sprintf("提醒 %d", len(ref.StepProse)))
 	}
@@ -3160,6 +3174,21 @@ func (a *app) renderRunStepRefStrip(tok theme.Tokens, relPath string, run *aster
 
 		ui.Show(openSig.Get, func() {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Padding(0, 0, float32(tok.Spacing4), 0)).Children(func() {
+				if len(ref.QuickItems) > 0 {
+					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+						for _, qi := range ref.QuickItems {
+							kindLbl := "孔板"
+							if qi.Kind == "subflow" {
+								kindLbl = "子步骤"
+							}
+							lbl := kindLbl + " · " + qi.Title
+							if qi.Meta != "" {
+								lbl += " (" + qi.Meta + ")"
+							}
+							kit.Badge(lbl, components.BadgeNeutral)
+						}
+					})
+				}
 				for _, sp := range ref.StepProse {
 					barCol := tok.BorderStrong
 					txtCol := tok.Text

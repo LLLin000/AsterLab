@@ -2778,13 +2778,24 @@ func (s *Shell) StatusMetaSignal() *ui.Signal[string] {
 }
 
 // SetStatusMeta updates both StatusMetaLabel and its reactive desktop status bar signal.
+// When called during an active UI render pass, the signal write is deferred via c.Post
+// so MyGo does not emit a signal-write-during-render warning.
 func (s *Shell) SetStatusMeta(label string) {
 	if s == nil {
 		return
 	}
 	s.StatusMetaLabel = label
 	sig := s.StatusMetaSignal()
-	if sig.Peek() != label {
-		sig.Set(label)
+	if sig.Peek() == label {
+		return
 	}
+	if c := kit.SafeCurrentContext(); c != nil {
+		c.Post(func() {
+			if sig.Peek() != s.StatusMetaLabel {
+				sig.Set(s.StatusMetaLabel)
+			}
+		})
+		return
+	}
+	sig.Set(label)
 }

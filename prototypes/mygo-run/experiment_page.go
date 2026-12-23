@@ -346,7 +346,7 @@ func (a *app) ensureDocQuery(key string) *string {
 
 func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab) {
 	c := ui.Current()
-	tok := theme.GetTokens(c.Theme())
+	tok := theme.GetTokens(ui.Untrack(c.Theme))
 	if a.vault == nil || a.docStore == nil {
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(float32(tok.Spacing24))).Children(func() {
 			ui.Text("本地实验库尚未就绪").Style(style.FontSize(float32(tok.TextSection)), style.TextColor(tok.TextMuted))
@@ -974,9 +974,13 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			return
 		}
 
-		// 3. Parse failure fallback in Edit/Read
-		if ld.ParseErr != nil || ld.Parsed == nil {
-			ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.Padding(float32(tok.Spacing24)), style.Gap(float32(tok.Spacing12))).Children(func() {
+		// 3. Parse failure fallback in Edit/Read (only when resilient parse cannot produce any document tree)
+		if ld.Parsed == nil {
+			errPadTop := float32(tok.Spacing24)
+			if mobileLayout && a.shell != nil {
+				errPadTop = max(errPadTop, a.shell.MobileTopReserve()+float32(tok.Spacing24))
+			}
+			ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.Padding(errPadTop, float32(tok.Spacing24), float32(tok.Spacing24), float32(tok.Spacing24)), style.Gap(float32(tok.Spacing12))).Children(func() {
 				errTxt := "文档语法待修复"
 				if ld.ParseErr != nil {
 					errTxt = ld.ParseErr.Error()
@@ -2290,6 +2294,24 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 						}
 						renderPropsFields()
 
+						if len(ld.BlockErrors) > 0 {
+							var blkSummary []string
+							for _, be := range ld.BlockErrors {
+								label := firstNonEmptyRun(be.Kind, "模块")
+								if be.ID != "" {
+									label += " " + be.ID
+								}
+								if be.Line > 0 {
+									label += fmt.Sprintf("（第 %d 行）", be.Line)
+								}
+								blkSummary = append(blkSummary, label)
+							}
+							msg := fmt.Sprintf("发现 %d 个块语法异常（%s），其余正常块已继续展示。", len(ld.BlockErrors), strings.Join(blkSummary, "、"))
+							kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerWarning, msg, "源码修复", func() {
+								setTabMode(shell.ModeSource)
+							})
+						}
+
 						if tab.Mode == shell.ModeLab {
 							activeRun := a.activeRunForDesign(tab.FilePath)
 							a.renderModeLabRunStrip(tab.FilePath, ld.Source, docRuns, activeRun)
@@ -3068,7 +3090,7 @@ func (a *app) renderPhotoRouteSheet() {
 		return
 	}
 	req := a.pendingPhotoRoute
-	tok := theme.GetTokens(c.Theme())
+	tok := theme.GetTokens(ui.Untrack(c.Theme))
 	openSig := a.pool().Bool("photo-route-sheet-open", &req.open)
 	mobile.Sheet(openSig, mobile.SheetOptions{
 		Detents:    []float32{0.50, 0.80},
@@ -4991,7 +5013,7 @@ func (a *app) renderPlateImportDialog(relPath string) {
 		refreshPlateImportAnalysis(draft, curDoc)
 	}
 
-	tok := theme.GetTokens(c.Theme())
+	tok := theme.GetTokens(ui.Untrack(c.Theme))
 	openSig := a.pool().Bool("plate-import-dlg-open:"+relPath, &draft.Open)
 	ui.Box().Key("plate-import-dlg:" + relPath).Children(func() {
 		components.Dialog(openSig, func(panel ui.Element) {

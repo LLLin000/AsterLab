@@ -1011,7 +1011,11 @@ func (s *Shell) SetActiveTabMode(mode ViewMode) {
 	}
 	for i := range pane.Tabs {
 		if pane.Tabs[i].ID == pane.ActiveTabID && pane.Tabs[i].Kind == TabFile {
+			prevMode := pane.Tabs[i].Mode
 			pane.Tabs[i].Mode = mode
+			if mode == ModeLab && prevMode != ModeLab && s.PeekMobileLayout() {
+				s.MobileContentScrollState().ScrollTo(0, 0)
+			}
 			s.pushHistory(pane.ID, pane.Tabs[i].ID, pane.Tabs[i].FilePath, mode)
 			s.notifyTabChange(pane.Tabs[i])
 			return

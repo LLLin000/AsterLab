@@ -1,15 +1,18 @@
 package asterdoc
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/icons/lucide"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"gopkg.in/yaml.v3"
 
 	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/internal/uikit/kit"
 )
 
 func plateFromData(data map[string]any) (Plate, error) {
@@ -257,12 +260,17 @@ func assaySpec() ModuleSpec {
 		col.Children(func() {
 			ui.Text(textValue(data, "title")).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.LineHeight(1.4))
 			endpoint := resolveDomainLabel(data, "endpoint_label", "endpoint", assayEndpointLabel)
+			title := strings.TrimSpace(textValue(data, "title"))
+			method := strings.TrimSpace(textValue(data, "method"))
+			if endpoint != "" && IsRawIdentifier(endpoint) && (title != "" || method != "") {
+				endpoint = ""
+			}
 			unit := textValue(data, "unit")
 			if unit != "" {
 				unit = DisplayUnit(unit)
 			}
 			line := strings.Join(nonEmpty([]string{
-				endpoint, textValue(data, "method"), unit,
+				endpoint, method, unit,
 			}), " · ")
 			if line != "" {
 				ui.Text(line).Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.TextMuted), s.LineHeight(1.4))
@@ -392,24 +400,218 @@ func instrumentProfileSpec() ModuleSpec {
 	})
 }
 
+func materialConcentration(data map[string]any) string {
+	for _, k := range []string{"concentration", "conc", "strength", "amount", "working_conc", "stock_conc"} {
+		if val := strings.TrimSpace(textValue(data, k)); val != "" {
+			return val
+		}
+		if raw, ok := data[k]; ok && raw != nil {
+			if m, okM := raw.(map[string]any); okM {
+				v := formatAnyValue(m["value"])
+				u := DisplayUnit(textValue(m, "unit"))
+				if v != "" {
+					return strings.TrimSpace(v + " " + u)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func materialConditionNote(data map[string]any) string {
+	for _, k := range []string{"condition", "storage", "preparation", "note", "notes"} {
+		if val := strings.TrimSpace(textValue(data, k)); val != "" {
+			return val
+		}
+	}
+	return ""
+}
+
+func materialPantryMatch(data map[string]any) string {
+	for _, k := range []string{"pantry_code", "pantry_ref", "lot", "catalog_no", "cas"} {
+		if val := strings.TrimSpace(textValue(data, k)); val != "" {
+			return val
+		}
+	}
+	return ""
+}
+
+func formatMaterialSummaryPreview(mats []Module, maxNames int) string {
+	if len(mats) == 0 || maxNames <= 0 {
+		return ""
+	}
+	var names []string
+	for _, m := range mats {
+		n := strings.TrimSpace(textValue(m.Data, "name"))
+		if n == "" {
+			continue
+		}
+		names = append(names, n)
+		if len(names) >= maxNames {
+			break
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	preview := strings.Join(names, "、")
+	if len(mats) > len(names) {
+		preview += "…"
+	}
+	return preview
+}
+
+func renderMaterialRow(tok theme.Tokens, data map[string]any) {
+	name := firstNonEmpty(textValue(data, "name"), textValue(data, "title"), "未命名材料")
+	roleLbl := resolveDomainLabel(data, "role_label", "role", materialRoleLabel)
+	conc := materialConcentration(data)
+	cond := materialConditionNote(data)
+	pantry := materialPantryMatch(data)
+
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+		s.Gap(float32(tok.Spacing4)),
+	).Children(func() {
+		ui.Row().Style(
+			s.Width(s.Fill),
+			s.Wrap(true),
+			s.Align(s.Center),
+			s.Gap(float32(tok.Spacing8)),
+		).Children(func() {
+			ui.Text(name).Style(
+				s.FontSize(float32(tok.TextBody)),
+				s.FontWeight(s.Medium),
+				s.TextColor(tok.Text),
+				s.LineHeight(1.35),
+			)
+			if roleLbl != "" {
+				inlineBadge(roleLbl)
+			}
+			if conc != "" {
+				ui.Text(conc).Style(
+					s.FontSize(float32(tok.TextData)),
+					s.FontWeight(s.Medium),
+					s.TextColor(tok.Accent),
+					s.FontFeatures("tnum"),
+					s.SingleLine(true),
+				)
+			}
+			ui.Spacer()
+			if pantry != "" {
+				inlineBadge("库存 "+pantry, components.BadgeSuccess)
+			}
+		})
+		if cond != "" {
+			ui.Text(cond).Style(
+				s.Width(s.Fill),
+				s.FontSize(float32(tok.TextMeta)),
+				s.TextColor(tok.TextMuted),
+				s.LineHeight(1.4),
+			)
+		}
+	})
+}
+
+func renderMaterialGroup(v *View, mats []Module) {
+	if len(mats) == 0 {
+		return
+	}
+	c := ui.Current()
+	tok := theme.GetTokens(c.Theme())
+	groupKey := firstNonEmpty(mats[0].ID, "materials")
+	defaultOpen := len(mats) < 3
+	openPtr := v.ensureWidgetBoolInit("mat-grp:"+groupKey, defaultOpen)
+	isOpen := *openPtr
+
+	boxAttrs := []s.Attr{s.Width(s.Fill), s.Overflow(s.Clip)}
+	if v == nil || v.StepID == "" {
+		boxAttrs = append(boxAttrs,
+			s.Background(tok.Surface),
+			s.BorderWidth(1),
+			s.BorderColor(tok.Border),
+			s.Radius(float32(tok.PanelRadius)),
+		)
+	}
+	box := ui.Column().Key("mat-grp:" + groupKey).Style(boxAttrs...)
+	box.Children(func() {
+		title := fmt.Sprintf("试剂与材料 · %d 项", len(mats))
+		hdrBtn := ui.ButtonBase().Key("mat-grp-hdr:"+groupKey).Label(title).Style(
+			s.Width(s.Fill),
+			s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+			s.Background(tok.Elevated.Alpha(0.45)),
+			s.BorderWidth(0),
+			s.Align(s.Center),
+			s.Gap(float32(tok.Spacing8)),
+			s.Cursor(s.CursorPointer),
+			s.Hover(s.Background(tok.GhostHover)),
+		)
+		theme.ApplyTactilePress(hdrBtn)
+		hdrBtn.Children(func() {
+			kit.IconBox(tok, lucide.FlaskConical(), tok.Accent)
+			ui.Text(title).Style(
+				s.FontSize(float32(tok.TextData)),
+				s.FontWeight(s.Semibold),
+				s.TextColor(tok.Text),
+				s.FontFeatures("tnum"),
+				s.SingleLine(true),
+				s.NoShrink(true),
+			)
+			if !isOpen {
+				if preview := formatMaterialSummaryPreview(mats, 3); preview != "" {
+					ui.Text(preview).Style(
+						s.FontSize(float32(tok.TextMeta)),
+						s.TextColor(tok.TextMuted),
+						s.SingleLine(true),
+						s.Ellipsis("…"),
+						s.Grow(1),
+						s.MinWidth(0),
+					)
+				} else {
+					ui.Spacer()
+				}
+			} else {
+				ui.Spacer()
+			}
+			toggleLbl := "展开"
+			chev := lucide.ChevronRight()
+			if isOpen {
+				toggleLbl = "收起"
+				chev = lucide.ChevronDown()
+			}
+			ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4)), s.NoShrink(true)).Children(func() {
+				ui.Text(toggleLbl).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true))
+				ui.Icon(chev).Style(s.Width(float32(tok.IconSm)), s.Height(float32(tok.IconSm)), s.TextColor(tok.TextMuted))
+			})
+		})
+		hdrBtn.OnClick(func() {
+			*openPtr = !*openPtr
+			v.invalidate()
+		})
+
+		if isOpen {
+			for _, m := range mats {
+				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.BorderSubtle))
+				renderMaterialRow(tok, m.Data)
+			}
+		}
+	})
+}
+
 func materialSpec() ModuleSpec {
 	return moduleDocumentSpec(builtinDescriptor("material"), specValidator("material"), func(v *View, data map[string]any) {
 		c := ui.Current()
 		tok := theme.GetTokens(c.Theme())
-		ui.Row().Style(
-			s.Wrap(true),
-			s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
-			s.Radius(float32(tok.ControlRadius)),
+		box := ui.Column().Style(
+			s.Width(s.Fill),
+			s.Radius(float32(tok.PanelRadius)),
 			s.Background(tok.Surface),
 			s.BorderWidth(1),
 			s.BorderColor(tok.Border),
-			s.Gap(float32(tok.Spacing8)),
-			s.Align(s.Center),
-		).Children(func() {
-			ui.Text(textValue(data, "name")).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
-			if roleLbl := resolveDomainLabel(data, "role_label", "role", materialRoleLabel); roleLbl != "" {
-				inlineBadge(roleLbl)
-			}
+			s.Overflow(s.Clip),
+		)
+		box.Children(func() {
+			renderMaterialRow(tok, data)
 		})
 	})
 }

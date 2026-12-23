@@ -4068,7 +4068,7 @@ func (v *View) renderSubflow(data map[string]any) {
 						}
 						sfRow := ui.Row().Key("sf-row:" + moduleID + ":" + sid).Style(sfAttrs...)
 						sfRow.Children(func() {
-							ui.Textf("%d.", idx+1).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Accent), mygostyle.FontFeatures("tnum"))
+							ui.Textf("%d.", idx+1).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.FontWeight(mygostyle.Bold), mygostyle.TextColor(tok.Accent), mygostyle.FontFeatures("tnum"), mygostyle.NoShrink(true))
 							if (v.UnifiedLive || v.Mode == ModeRun) && !v.ReadOnly {
 								doneSig := ui.NewSignal(initDone)
 								ui.Watch(doneSig.Get, func(cur, _ bool) {
@@ -4086,23 +4086,49 @@ func (v *View) renderSubflow(data map[string]any) {
 										}
 									}
 								})
-								components.Checkbox(doneSig, stitle)
+								components.Checkbox(doneSig, "").Label(stitle)
+								lblBtn := ui.ButtonBase().Key("sf-lbl:"+moduleID+":"+sid).Label(stitle).Style(
+									mygostyle.Grow(1),
+									mygostyle.MinWidth(0),
+									mygostyle.Padding(0),
+									mygostyle.Background(mygostyle.Transparent),
+									mygostyle.BorderWidth(0),
+									mygostyle.Justify(mygostyle.Start),
+									mygostyle.Cursor(mygostyle.CursorPointer),
+								)
+								lblBtn.Children(func() {
+									ui.Text(stitle).Style(
+										mygostyle.Width(mygostyle.Fill),
+										mygostyle.FontSize(float32(tok.TextBody)),
+										mygostyle.TextColor(tok.Text),
+										mygostyle.LineHeight(1.4),
+									)
+								})
+								lblBtn.OnClick(func() {
+									doneSig.Set(!doneSig.Peek())
+								})
 							} else {
 								st := geo.StatusPlanned
 								if initDone {
 									st = geo.StatusDone
 								}
 								geo.StatusGlyph(tok.Tokens, st, geo.WithStatusSize(13))
-								ui.Text(stitle).Style(mygostyle.FontSize(float32(tok.TextBody)), mygostyle.TextColor(tok.Text))
+								ui.Box().Style(mygostyle.Grow(1), mygostyle.MinWidth(0)).Children(func() {
+									ui.Text(stitle).Style(
+										mygostyle.Width(mygostyle.Fill),
+										mygostyle.FontSize(float32(tok.TextBody)),
+										mygostyle.TextColor(tok.Text),
+										mygostyle.LineHeight(1.4),
+									)
+								})
 							}
 							if snote != "" {
-								ui.Spacer()
-								ui.Text(snote).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
-							} else if editableDesign {
-								ui.Spacer()
+								ui.Text(snote).Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted), mygostyle.NoShrink(true))
 							}
 							if editableDesign {
-								compactIconButton(lucide.Trash(), "删除子步骤", components.ButtonGhost).OnClick(func() {
+								delBtn := compactIconButton(lucide.Trash(), "删除子步骤", components.ButtonGhost)
+								delBtn.Style(mygostyle.NoShrink(true))
+								delBtn.OnClick(func() {
 									next := removeSliceIndex(items, idx)
 									v.emitAnyModuleEdit(moduleID, map[string]any{"items": next})
 								})
