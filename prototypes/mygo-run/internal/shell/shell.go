@@ -5,6 +5,7 @@ package shell
 
 import (
 	"fmt"
+	"os"
 	"runtime"
 	"sort"
 	"strings"
@@ -567,6 +568,31 @@ func (s *Shell) NewWindow() *kit.SidebarShell {
 		s.mobileWin = mygo.NewWindow(mygo.WindowOptions{
 			Title:   "AsterLab",
 			Content: ui.View(s.mobileRootView),
+		})
+		return nil
+	}
+	mobilePreviewEnv := strings.ToLower(strings.TrimSpace(os.Getenv("ASTERLAB_MOBILE_PREVIEW")))
+	if mobilePreviewEnv != "" && mobilePreviewEnv != "0" && mobilePreviewEnv != "false" {
+		s.ForceMobilePreview = true
+		switch mobilePreviewEnv {
+		case "ios", "cupertino":
+			mobile.SetLook(mobile.Cupertino)
+		case "android", "material":
+			mobile.SetLook(mobile.Material)
+		}
+		s.desktopWin = mygo.NewWindow(mygo.WindowOptions{
+			Title:           "AsterLab Mobile Preview",
+			StateKey:        "mobile-preview",
+			BackgroundColor: "light-dark(#f9fafc, #11151d)",
+			Width:           402,
+			Height:          874,
+			MinWidth:        360,
+			MinHeight:       640,
+			Content: ui.View(func() {
+				s.EnsureTabs()
+				s.SyncThemeLook()
+				s.RenderSplitView()
+			}),
 		})
 		return nil
 	}

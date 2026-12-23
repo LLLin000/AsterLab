@@ -192,7 +192,7 @@ func TestMobileDrawerControlsAndVaultManagerGate(t *testing.T) {
 	maybeExportVerifyPNG(t, "04_left_drawer_vault_mgr.png", tt.Image())
 
 	// 1. Clicking "实验列表" in Left Drawer toggles template filter and MUST NOT jump to Right Drawer ("outline").
-	if !tt.HasText("cck8.asterml") || !tt.HasText("cck8-tpl.asterml") {
+	if !tt.HasText("CCK-8 细胞增殖") || !tt.HasText("CCK-8 标准模板") {
 		t.Fatalf("expected both experiment and template files initially, got %v", tt.Texts())
 	}
 	if err := tt.Click("实验列表"); err != nil {
@@ -205,14 +205,14 @@ func TestMobileDrawerControlsAndVaultManagerGate(t *testing.T) {
 	if !tt.HasText("仅看模板") {
 		t.Fatalf("expected filter pill to read 仅看模板, got %v", tt.Texts())
 	}
-	if tt.HasText("cck8.asterml") || !tt.HasText("cck8-tpl.asterml") {
+	if tt.HasText("CCK-8 细胞增殖") || !tt.HasText("CCK-8 标准模板") {
 		t.Fatalf("expected 仅看模板 to filter non-template files, texts=%v", tt.Texts())
 	}
 	if err := tt.Click("仅看模板"); err != nil {
 		t.Fatalf("click 仅看模板 pill: %v", err)
 	}
 	advanceMobileFrames(tt, 120*time.Millisecond)
-	if !tt.HasText("实验列表") || !tt.HasText("cck8.asterml") {
+	if !tt.HasText("实验列表") || !tt.HasText("CCK-8 细胞增殖") {
 		t.Fatalf("expected clicking 仅看模板 again to restore all files, texts=%v", tt.Texts())
 	}
 

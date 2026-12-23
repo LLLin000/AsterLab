@@ -121,7 +121,7 @@ func TestMobileObsidianUnderlayDrawersAndRightBottomSwitcher402x874(t *testing.T
 	if veilRect.X < 250 {
 		t.Fatalf("expected mb-main-stage shifted right (>=250px) to reveal left underlay, veilRect=%+v", veilRect)
 	}
-	if !tt.HasText("huvec.asterml") {
+	if !tt.HasText("HUVEC 血管新生") {
 		t.Fatalf("expected file tree visible inside left underlay, texts=%v", tt.Texts())
 	}
 

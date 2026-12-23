@@ -5400,6 +5400,36 @@ func (v *View) DispatchMobileAction(action string) bool {
 	if v == nil {
 		return false
 	}
+	if strings.HasPrefix(action, "symbol:") {
+		if v.LabMode || v.ReadOnly {
+			return false
+		}
+		sym := strings.TrimPrefix(action, "symbol:")
+		if sym == "" {
+			return false
+		}
+		key, ent := v.targetWritableLiveEntry()
+		if ent == nil || ent.state == nil || ent.state.Buffer == nil {
+			return false
+		}
+		st := ent.state
+		v.lastFocusedLiveKey = key
+		full := st.Buffer.String()
+		sel := st.Selection()
+		a, b := sel.Start(), sel.End()
+		if a > b {
+			a, b = b, a
+		}
+		a = min(max(0, a), len(full))
+		b = min(max(0, b), len(full))
+		st.Buffer.Edit(editor.Edit{Start: a, End: b, Text: sym})
+		st.Select(a+len(sym), a+len(sym))
+		v.commitLiveEditorEntry(key, ent)
+		if v.MobileCompact {
+			mygo.Haptics.Selection()
+		}
+		return true
+	}
 	switch action {
 	case "add_footnote":
 		if v.ReadOnly || v.Doc == nil {
@@ -5482,6 +5512,28 @@ func (v *View) DispatchMobileAction(action string) bool {
 		}
 		return true
 
+	case "format_heading_1", "format_heading_2", "format_heading_3":
+		if v.LabMode || v.ReadOnly {
+			return false
+		}
+		level := 1
+		if action == "format_heading_2" {
+			level = 2
+		} else if action == "format_heading_3" {
+			level = 3
+		}
+		key, ent := v.targetWritableLiveEntry()
+		if ent == nil {
+			return false
+		}
+		v.lastFocusedLiveKey = key
+		v.applyMarkdownLineTransform(setMarkdownHeadingLevel(level))
+		v.commitLiveEditorEntry(key, ent)
+		if v.MobileCompact {
+			mygo.Haptics.Selection()
+		}
+		return true
+
 	case "format_bold":
 		if v.LabMode || v.ReadOnly {
 			return false
@@ -5496,6 +5548,51 @@ func (v *View) DispatchMobileAction(action string) bool {
 		if v.MobileCompact {
 			mygo.Haptics.Selection()
 		}
+		return true
+
+	case "format_italic":
+		if v.LabMode || v.ReadOnly {
+			return false
+		}
+		key, ent := v.targetWritableLiveEntry()
+		if ent == nil {
+			return false
+		}
+		v.lastFocusedLiveKey = key
+		v.applyMarkdownInlineWrap("*", "*")
+		v.commitLiveEditorEntry(key, ent)
+		if v.MobileCompact {
+			mygo.Haptics.Selection()
+		}
+		return true
+
+	case "format_quote":
+		if v.LabMode || v.ReadOnly {
+			return false
+		}
+		key, ent := v.targetWritableLiveEntry()
+		if ent == nil {
+			return false
+		}
+		v.lastFocusedLiveKey = key
+		v.applyMarkdownLineTransform(func(line string) string {
+			return toggleMarkdownPrefix(line, "> ")
+		})
+		v.commitLiveEditorEntry(key, ent)
+		if v.MobileCompact {
+			mygo.Haptics.Selection()
+		}
+		return true
+
+	case "open_component_browser":
+		if v.LabMode || v.ReadOnly {
+			return false
+		}
+		v.ComponentBrowserOpen = true
+		if v.MobileCompact {
+			mygo.Haptics.Selection()
+		}
+		v.invalidate()
 		return true
 
 	case "format_checklist":
@@ -5600,6 +5697,24 @@ func (v *View) DispatchMobileAction(action string) bool {
 		return v.toggleFoldActiveBlock()
 	}
 	return false
+}
+
+func setMarkdownHeadingLevel(level int) func(string) string {
+	prefix := strings.Repeat("#", level) + " "
+	return func(line string) string {
+		trimmed := strings.TrimLeft(line, " \t")
+		indent := line[:len(line)-len(trimmed)]
+		if strings.HasPrefix(trimmed, prefix) {
+			return indent + strings.TrimPrefix(trimmed, prefix)
+		}
+		for _, old := range []string{"###### ", "##### ", "#### ", "### ", "## ", "# "} {
+			if strings.HasPrefix(trimmed, old) {
+				trimmed = strings.TrimPrefix(trimmed, old)
+				break
+			}
+		}
+		return indent + prefix + trimmed
+	}
 }
 
 func indentLiveEditorLines(st *editor.State) bool {

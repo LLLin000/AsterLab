@@ -2078,6 +2078,29 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							}
 
 							if mobileLayout {
+								if tab.Mode == shell.ModeLab {
+									// Pocket Bench mobile focus: collapse tall 3-row metadata form into 1 quiet hairline caption
+									// so the geometric step track, active step, and 168x168 precision timer ring sit above the fold.
+									statusTxt := statusLabels[sVal]
+									if statusTxt == "" {
+										statusTxt = sVal
+									}
+									metaLine := strings.TrimSpace(dateBadge)
+									if folderLabel != "" {
+										metaLine += " · " + folderLabel
+									}
+									if statusTxt != "" {
+										metaLine += " · " + statusTxt
+									}
+									ui.Text(metaLine).Style(
+										style.FontSize(float32(tok.TextMeta)),
+										style.TextColor(tok.TextMuted),
+										style.FontFeatures("tnum"),
+										style.SingleLine(true),
+										style.Ellipsis("…"),
+									)
+									return
+								}
 								ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 									ui.Text("实验属性").Style(
 										style.FontSize(float32(tok.TextMeta)),
@@ -2449,8 +2472,20 @@ func mapMobileToolbarActionToAsterDoc(action string) (string, bool) {
 		return "trigger_nl", true
 	case "heading", "format_heading":
 		return "format_heading", true
+	case "heading_1", "format_heading_1":
+		return "format_heading_1", true
+	case "heading_2", "format_heading_2":
+		return "format_heading_2", true
+	case "heading_3", "format_heading_3":
+		return "format_heading_3", true
 	case "bold", "format_bold":
 		return "format_bold", true
+	case "italic", "format_italic":
+		return "format_italic", true
+	case "quote", "format_quote":
+		return "format_quote", true
+	case "component_browser", "open_component_browser":
+		return "open_component_browser", true
 	case "checklist", "format_checklist":
 		return "format_checklist", true
 	case "bullet_list", "format_bullet":
@@ -2470,6 +2505,9 @@ func mapMobileToolbarActionToAsterDoc(action string) (string, bool) {
 	case "cursor_right":
 		return "cursor_right", true
 	default:
+		if strings.HasPrefix(action, "symbol:") && len(action) > len("symbol:") {
+			return action, true
+		}
 		return "", false
 	}
 }
@@ -2510,10 +2548,28 @@ func (a *app) handleMobileDocToolbarAction(curTab shell.WorkspaceTab, action str
 	}
 
 	if mapped, ok := mapMobileToolbarActionToAsterDoc(action); ok {
+		handled := false
 		if v := a.activeLiveViewForTab(curTab); v != nil {
-			v.DispatchMobileAction(mapped)
+			handled = v.DispatchMobileAction(mapped)
+			if mapped == "open_component_browser" && handled && a.shell != nil {
+				a.shell.SetMobileSciPadOpen(false)
+			}
 			if a.shell != nil {
 				a.shell.Invalidate()
+			}
+		}
+		if !handled && strings.HasPrefix(mapped, "symbol:") {
+			sym := strings.TrimPrefix(mapped, "symbol:")
+			if sym != "" {
+				next := curLD.Source
+				if !strings.HasSuffix(next, "\n") && len(next) > 0 {
+					next += "\n"
+				}
+				next += sym
+				applyDoc(next)
+				if a.windowReady {
+					addPageToast("已插入 "+sym, "success")
+				}
 			}
 		}
 		return
@@ -2565,21 +2621,69 @@ func (a *app) handleMobileDocToolbarAction(curTab shell.WorkspaceTab, action str
 		if a.shell != nil && a.shell.OnRedo != nil {
 			a.shell.OnRedo()
 		}
-	case "add_step":
+	case "add_step", "insert_step":
 		runMobileCmd("step.create", map[string]any{"preset": "blank"}, "已添加空白步骤")
-	case "add_checklist":
+	case "add_checklist", "insert_checklist":
 		args := map[string]any{"kind": "checklist"}
 		if lastStepID != "" {
 			args["step_id"] = lastStepID
 		}
 		runMobileCmd("block.insert", args, "已插入检查清单")
-	case "add_param":
+	case "add_param", "insert_param_table":
 		args := map[string]any{"kind": "param_table"}
 		if lastStepID != "" {
 			args["step_id"] = lastStepID
 		}
 		runMobileCmd("block.insert", args, "已插入参数表")
-	case "add_plate":
+	case "insert_data_table":
+		args := map[string]any{"kind": "data_table"}
+		if lastStepID != "" {
+			args["step_id"] = lastStepID
+		}
+		runMobileCmd("block.insert", args, "已插入数据表")
+	case "insert_timer":
+		args := map[string]any{"kind": "timer"}
+		if lastStepID != "" {
+			args["step_id"] = lastStepID
+		}
+		runMobileCmd("block.insert", args, "已插入计时器")
+	case "insert_calculator":
+		args := map[string]any{"kind": "calculator"}
+		if lastStepID != "" {
+			args["step_id"] = lastStepID
+		}
+		runMobileCmd("block.insert", args, "已插入配液计算器")
+	case "insert_deviation":
+		note := "待补充实测偏离说明"
+		var next string
+		var obsErr error
+		if lastStepID != "" {
+			next, obsErr = asterdoc.AppendStepObservationInSource(curLD.Source, lastStepID, "deviation", note, time.Now())
+		}
+		if obsErr != nil || lastStepID == "" {
+			line := fmt.Sprintf("> [!dev] %s · %s", time.Now().Format("2006-01-02 15:04"), note)
+			next = strings.TrimRight(curLD.Source, "\r\n") + "\n\n" + line + "\n"
+		}
+		applyDoc(next)
+		if a.windowReady {
+			addPageToast("已记录实测偏离", "success")
+		}
+	case "insert_obs":
+		note := "待补充现场观察备注"
+		var next string
+		var obsErr error
+		if lastStepID != "" {
+			next, obsErr = asterdoc.AppendStepObservationInSource(curLD.Source, lastStepID, "observation", note, time.Now())
+		}
+		if obsErr != nil || lastStepID == "" {
+			line := fmt.Sprintf("> [!obs] %s · %s", time.Now().Format("2006-01-02 15:04"), note)
+			next = strings.TrimRight(curLD.Source, "\r\n") + "\n\n" + line + "\n"
+		}
+		applyDoc(next)
+		if a.windowReady {
+			addPageToast("已插入观察备注", "success")
+		}
+	case "add_plate", "insert_plate":
 		platFmt := 12
 		if a.shell != nil && a.shell.DefaultPlateFormat > 0 {
 			platFmt = a.shell.DefaultPlateFormat
@@ -2589,7 +2693,7 @@ func (a *app) handleMobileDocToolbarAction(curTab shell.WorkspaceTab, action str
 			args["step_id"] = lastStepID
 		}
 		runMobileCmd("plate.create", args, "已插入孔板")
-	case "camera_photo":
+	case "camera_photo", "insert_attachment":
 		a.importCameraPhotoIntoDoc(curTab, curLD, applyDoc)
 	case "export_tidy_csv":
 		if err := a.exportDocumentTidyCSV(curTab.FilePath, curLD.Parsed, ""); err != nil {

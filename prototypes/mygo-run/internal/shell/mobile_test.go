@@ -353,9 +353,9 @@ func TestMobileSafeAreaAndFileTreeSwipeActions(t *testing.T) {
 		t.Fatalf("expected Left Drawer header to apply 1x top SafeArea (44..72), got %+v", hdrR)
 	}
 
-	rowRect, ok := tt.Find("exp1.asterml")
+	rowRect, ok := tt.Find("细胞活力测定")
 	if !ok {
-		t.Fatalf("expected file row exp1.asterml in mobile drawer, texts=%v", tt.Texts())
+		t.Fatalf("expected file row 细胞活力测定 in mobile drawer, texts=%v", tt.Texts())
 	}
 	y := rowRect.Y + rowRect.H/2
 	// Swipe right to reveal Leading "置顶" action.
@@ -379,9 +379,9 @@ func TestMobileSafeAreaAndFileTreeSwipeActions(t *testing.T) {
 	}
 
 	// Swipe left to reveal Trailing "副本" / "删除" actions.
-	rowRect, ok = tt.Find("exp1.asterml")
+	rowRect, ok = tt.Find("细胞活力测定")
 	if !ok {
-		t.Fatalf("expected pinned file row exp1.asterml")
+		t.Fatalf("expected pinned file row 细胞活力测定")
 	}
 	y = rowRect.Y + rowRect.H/2
 	tt.FingerDown(ui.Point{X: 260, Y: y})

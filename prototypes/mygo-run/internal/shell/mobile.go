@@ -86,6 +86,8 @@ type mobileExtraState struct {
 	pullRefresh                 *ui.Signal[bool]
 	mobileSettingsDetail        bool
 	mobileSettingsLastOpen      bool
+	mobileSciPadOpen            bool
+	mobileSciPadTab             string
 	swipeBackOffsets            map[string]*ui.Signal[ui.Point]
 	swipeBackShown              map[string]*ui.Signal[ui.Point]
 	swipeBackDragging           map[string]*ui.Signal[bool]
@@ -752,6 +754,9 @@ func (s *Shell) HandleMobileBack() bool {
 	case s.MobileTabSwitcherOpen:
 		s.MobileTabSwitcherOpen = false
 		return true
+	case s.mobileExtra().mobileSciPadOpen:
+		s.mobileExtra().mobileSciPadOpen = false
+		return true
 	case s.MobileDrawer != "":
 		s.MobileDrawer = ""
 		s.MobileDrawerProgress = 0
@@ -855,10 +860,11 @@ func (s *Shell) MobileTopReserve() float32 {
 }
 
 // MobileBottomReserve returns the bottom clearance inside the root SafeArea needed so scrolled
-// content clears the floating bottom capsule cleanly without double-counting system bottom SafeArea.
+// content clears the floating bottom capsule or expanded Scientific Panel cleanly without double-counting system bottom SafeArea.
 func (s *Shell) MobileBottomReserve() float32 {
-	c := ui.Current()
-	_ = c
+	if s.isMobileSciPadVisible(s.ActiveTab()) {
+		return mobileSciPadReserve
+	}
 	return 48 + mobileDockBottomMargin() + 8
 }
 
@@ -1707,6 +1713,10 @@ func (s *Shell) renderMobileFloatingBottomBar(
 	activePane *PaneNode,
 	activeTab *WorkspaceTab,
 ) {
+	if s.isMobileSciPadVisible(activeTab) {
+		s.renderMobileSciPad(tok, activeTab)
+		return
+	}
 	c := ui.Current()
 	extra := s.mobileExtra()
 	safeBottom := c.SafeArea().Peek().Bottom
@@ -1853,7 +1863,20 @@ func (s *Shell) renderMobileNavDockItems(tok theme.Tokens, activeTab *WorkspaceT
 		s.triggerVaultNewFile("")
 	})
 
-	// 5. Tab Counter Box ([N]) - faithful to Obsidian iOS Tab Switcher glyph!
+	// 5. Scientific Pad toggle (shown on editable / lab document tabs)
+	if s.isMobileDocTab(activeTab) {
+		sciOpen := s.MobileSciPadOpen()
+		navBtn("sci-pad", "科学面板", true, sciOpen, func(fg style.Color) {
+			ui.Icon(lucide.SlidersHorizontal()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(fg))
+		}, func() {
+			s.MobileDrawer = ""
+			s.MobileTabSwitcherOpen = false
+			s.MobileMenuSheetOpen = false
+			s.SetMobileSciPadOpen(!sciOpen)
+		})
+	}
+
+	// 6. Tab Counter Box ([N]) - faithful to Obsidian iOS Tab Switcher glyph!
 	navBtn("tabs", "标签", true, s.MobileTabSwitcherOpen, func(fg style.Color) {
 		ui.Box().Style(style.Width(20), style.Height(20), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(1.6), style.BorderColor(fg), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			ui.Text(fmt.Sprintf("%d", tabCount)).Key("mb-nav-tab-count").
@@ -2708,7 +2731,11 @@ func (s *Shell) renderMobileTreeNode(tok theme.Tokens, node *vault.TreeNode, dep
 		if selected {
 			rowBg = tok.SelectedRow
 		}
-		row := ui.ButtonBase().Key("mb-tree-file:"+node.RelPath).Label(node.Name).
+		displayTitle := node.Name
+		if entry != nil && !isAsset && strings.TrimSpace(entry.Title) != "" {
+			displayTitle = strings.TrimSpace(entry.Title)
+		}
+		row := ui.ButtonBase().Key("mb-tree-file:"+node.RelPath).Label(displayTitle).
 			Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(float32(tok.Spacing48)), style.Justify(style.Start), style.Radius(float32(tok.ControlRadius)), style.Padding(0, float32(tok.Spacing8), 0, float32(tok.Spacing4)), style.Background(rowBg), style.TextColor(tok.Text))
 		theme.ApplyTactilePress(row)
 		row.Children(func() {
@@ -2735,7 +2762,7 @@ func (s *Shell) renderMobileTreeNode(tok theme.Tokens, node *vault.TreeNode, dep
 				if selected {
 					nameStyle = append(nameStyle, style.FontWeight(style.Semibold))
 				}
-				ui.Text(kit.MiddleTruncate(node.Name, 24)).Style(nameStyle...)
+				ui.Text(displayTitle).Style(nameStyle...)
 				if shortDate != "" {
 					ui.Text(shortDate).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true))
 				}
