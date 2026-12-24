@@ -812,6 +812,36 @@ func TestLANAdapterFilteringSkipsVirtualNICs(t *testing.T) {
 	}
 }
 
+func TestLANAdapterFilteringExcludesMihomoAndProxyFakeIP(t *testing.T) {
+	raw := []rawLANAdapter{
+		{name: "Mihomo", ip: net.ParseIP("198.18.0.1")},
+		{name: "Clash Meta Tunnel", ip: net.ParseIP("198.19.0.1")},
+		{name: "sing-box", ip: net.ParseIP("198.18.1.2")},
+		{name: "flclash", ip: net.ParseIP("192.168.10.9")},
+		{name: "v2ray-tun", ip: net.ParseIP("10.0.0.2")},
+		{name: "wg0", ip: net.ParseIP("10.8.0.2")},
+		{name: "Tailscale", ip: net.ParseIP("100.64.0.5")},
+		{name: "LinkLocal", ip: net.ParseIP("169.254.12.34")},
+		{name: "VirtualBox Host-Only Network", ip: net.ParseIP("192.168.56.1")},
+		{name: "WLAN", ip: net.ParseIP("192.168.1.42")},
+	}
+	cands := rankLANIPv4Candidates(raw)
+	if len(cands) == 0 {
+		t.Fatalf("expected non-empty candidates")
+	}
+	if cands[0].Name != "WLAN" || cands[0].IP != "192.168.1.42" || !cands[0].Preferred {
+		t.Fatalf("expected WLAN (192.168.1.42) preferred over Mihomo/VirtualBox, got %+v", cands)
+	}
+	for _, c := range cands {
+		if strings.HasPrefix(c.IP, "198.18.") || strings.HasPrefix(c.IP, "198.19.") || strings.HasPrefix(c.IP, "169.254.") {
+			t.Fatalf("proxy fake-IP or link-local address must be excluded: %+v", c)
+		}
+		if c.IP != "192.168.1.42" && c.Preferred {
+			t.Fatalf("virtual/proxy adapter must never be marked Preferred: %+v", c)
+		}
+	}
+}
+
 func TestLANHostRevokePeerKeepsPairingTicketAlive(t *testing.T) {
 	ctx := context.Background()
 	hostRoot := t.TempDir()

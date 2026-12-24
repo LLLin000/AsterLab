@@ -22,6 +22,8 @@ type paletteEntryKind uint8
 
 const (
 	paletteExperiment paletteEntryKind = iota
+	paletteTemplate
+	paletteCage
 	palettePantry
 	paletteAction
 )
@@ -34,6 +36,8 @@ type paletteEntry struct {
 	keywords string
 	shortcut string
 	icon     *ui.SVG
+	tplPath  string
+	cageID   string
 	pantryID string
 	exp      *ExperimentItem
 	runAct   func()
@@ -97,6 +101,7 @@ func (s *Shell) renderCommandPalette() {
 	qSig := s.signalPool().String("palette-query", &s.PaletteQuery)
 	modeSig := s.signalPool().String("palette-mode", &s.PaletteMode)
 	cursorSig := ui.NewSignal(s.PaletteCursor)
+	tplRefreshSig := ui.NewSignal(0)
 	initKey := ""
 	if initEntries := s.buildPaletteEntries(); len(initEntries) > 0 {
 		cur := s.PaletteCursor
@@ -107,6 +112,7 @@ func (s *Shell) renderCommandPalette() {
 	}
 	chosenKeySig := ui.NewSignal(initKey)
 	shownRowsMemo := ui.NewMemoFunc(func() []paletteListRow {
+		_ = tplRefreshSig.Get()
 		s.PaletteQuery = qSig.Get()
 		s.PaletteMode = modeSig.Get()
 		return buildPaletteListRows(s.buildPaletteEntries())
@@ -196,6 +202,14 @@ func (s *Shell) renderCommandPalette() {
 			panel.OnShortcut(0, ui.KeyUp, func() { stepCursor(-1) })
 			panel.OnShortcut(0, ui.KeyPageDown, func() { stepCursor(8) })
 			panel.OnShortcut(0, ui.KeyPageUp, func() { stepCursor(-8) })
+			syncPaletteSignals := func() {
+				openSig.Set(s.PaletteOpen)
+				if s.PaletteOpen {
+					modeSig.Set(s.PaletteMode)
+					qSig.Set(s.PaletteQuery)
+					cursorSig.Set(s.PaletteCursor)
+				}
+			}
 			panel.OnShortcut(0, ui.KeyEnter, func() {
 				entries := s.buildPaletteEntries()
 				if len(entries) == 0 {
@@ -203,7 +217,7 @@ func (s *Shell) renderCommandPalette() {
 				}
 				chosen := entries[clampCursor(len(entries))]
 				s.executePaletteEntry(chosen, false)
-				openSig.Set(false)
+				syncPaletteSignals()
 			})
 			panel.OnShortcut(ui.Cmd, ui.KeyEnter, func() {
 				entries := s.buildPaletteEntries()
@@ -212,7 +226,7 @@ func (s *Shell) renderCommandPalette() {
 				}
 				chosen := entries[clampCursor(len(entries))]
 				s.executePaletteEntry(chosen, true)
-				openSig.Set(false)
+				syncPaletteSignals()
 			})
 			panel.OnShortcut(ui.Cmd|ui.Shift, ui.KeyF, func() {
 				s.PaletteOpen = false
@@ -235,11 +249,13 @@ func (s *Shell) renderCommandPalette() {
 				theme.ApplyRecessedWell(searchWell, tok)
 				searchWell.Children(func() {
 					ui.Icon(lucide.Search()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.TextMuted), style.NoShrink(true))
-					ph := "搜索实验、试剂或命令…"
+					ph := "搜索实验、试剂、笼卡或命令…"
 					if s.PaletteMode == "files" {
-						ph = "快速切换：搜索实验文档或储藏室试剂…"
+						ph = "快速切换：搜索实验文档、笼卡或储藏室试剂…"
 					} else if s.PaletteMode == "commands" {
-						ph = "输入操作名称（如 新建、模板、冻存盒、导出、切库）…"
+						ph = "输入操作名称（如 插入模板、新建、冻存盒、导出、切库）…"
+					} else if s.PaletteMode == "templates" {
+						ph = "搜索 " + s.effectiveTemplateFolder() + "/ 中的任意模板并插入当前实验…"
 					}
 					inp = ui.TextInputBase(qSig)
 					inp.Label("命令面板").Role(ui.RoleComboBox)
@@ -267,7 +283,7 @@ func (s *Shell) renderCommandPalette() {
 						case ui.KeyEnter:
 							chosen := entries[clampCursor(len(entries))]
 							s.executePaletteEntry(chosen, k.Mods&ui.Cmd != 0)
-							openSig.Set(false)
+							syncPaletteSignals()
 							return true
 						}
 						return false
@@ -290,6 +306,7 @@ func (s *Shell) renderCommandPalette() {
 						for _, m := range []struct{ key, lbl string }{
 							{"", "全部"},
 							{"files", "文件/储藏室"},
+							{"templates", "模板"},
 							{"commands", "命令"},
 						} {
 							m := m
@@ -358,10 +375,36 @@ func (s *Shell) renderCommandPalette() {
 				})
 
 				ui.Show(func() bool { return len(shownRowsMemo.Get()) == 0 }, func() {
+					if modeSig.Get() == "templates" && strings.TrimSpace(qSig.Get()) == "" {
+						actionLbl := ""
+						var onAct func()
+						if s.OnSeedDefaultTemplates != nil {
+							actionLbl = "导入常用实验模板"
+							onAct = func() {
+								s.OnSeedDefaultTemplates()
+								tplRefreshSig.Set(tplRefreshSig.Get() + 1)
+								s.Invalidate()
+							}
+						}
+						kit.EmptyStateCard(tok, kit.EmptyStateProps{
+							Icon:        lucide.FileCode(),
+							Title:       "模板文件夹暂无模板",
+							Hint:        "将任意 .asterml 放入 " + s.effectiveTemplateFolder() + "/ 即可作为模板插入当前实验。",
+							ActionLabel: actionLbl,
+							OnAction:    onAct,
+						})
+						return
+					}
+					emptyTitle := "未找到匹配实验、试剂或命令"
+					emptyHint := "尝试输入实验名称、试剂位置或直接清空搜索。"
+					if modeSig.Get() == "templates" {
+						emptyTitle = "未找到匹配模板"
+						emptyHint = "尝试其他关键词或清空搜索。"
+					}
 					kit.EmptyStateCard(tok, kit.EmptyStateProps{
 						Icon:        lucide.Search(),
-						Title:       "未找到匹配实验、试剂或命令",
-						Hint:        "尝试输入实验名称、试剂位置或直接清空搜索。",
+						Title:       emptyTitle,
+						Hint:        emptyHint,
 						ActionLabel: "清空搜索",
 						Shortcuts:   []string{"Ctrl", "K"},
 						OnAction: func() {
@@ -396,7 +439,7 @@ func (s *Shell) renderCommandPalette() {
 						entry := r.entry
 						row.Element().OnClick(func() {
 							s.executePaletteEntry(entry, false)
-							openSig.Set(false)
+							syncPaletteSignals()
 						})
 						if entry.subtitle != "" {
 							row.Element().Description(entry.subtitle)
@@ -530,7 +573,11 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Sig
 				searchWell.Children(func() {
 					ui.Icon(lucide.Search()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.TextMuted))
 					inp := ui.TextInputBase(qSig)
-					inp.Placeholder("搜索实验、试剂或快捷命令…").Style(style.Grow(1), style.MinWidth(0), style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.PlaceholderColor(tok.TextPlaceholder))
+					mbPH := "搜索实验、试剂、笼卡或快捷命令…"
+					if modeSig.Get() == "templates" {
+						mbPH = "搜索 " + s.effectiveTemplateFolder() + "/ 中的模板…"
+					}
+					inp.Placeholder(mbPH).Style(style.Grow(1), style.MinWidth(0), style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.PlaceholderColor(tok.TextPlaceholder))
 					inp.AutoFocus()
 				})
 				components.Button("取消", components.ButtonGhost).Style(style.Shrink(0)).OnClick(func() {
@@ -552,7 +599,8 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Sig
 				}
 				for _, m := range []struct{ key, lbl string }{
 					{"", "全部"},
-					{"files", "文件与储藏室"},
+					{"files", "文件/储藏室"},
+					{"templates", "模板"},
 					{"commands", "命令"},
 				} {
 					m := m
@@ -618,6 +666,25 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Sig
 			if len(entries) == 0 {
 				ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(t.Space(4), t.Space(4)+rightSafe, t.Space(6)+bottomSafe, t.Space(4)+leftSafe)).
 					Children(func() {
+						if modeSig.Get() == "templates" && strings.TrimSpace(qSig.Get()) == "" {
+							actionLbl := ""
+							var onAct func()
+							if s.OnSeedDefaultTemplates != nil {
+								actionLbl = "导入常用实验模板"
+								onAct = func() {
+									s.OnSeedDefaultTemplates()
+									s.Invalidate()
+								}
+							}
+							kit.EmptyStateCard(tok, kit.EmptyStateProps{
+								Icon:        lucide.FileCode(),
+								Title:       "模板文件夹暂无模板",
+								Hint:        "将任意 .asterml 放入 " + s.effectiveTemplateFolder() + "/ 即可作为模板。",
+								ActionLabel: actionLbl,
+								OnAction:    onAct,
+							})
+							return
+						}
 						kit.EmptyStateCard(tok, kit.EmptyStateProps{
 							Icon:        lucide.Search(),
 							Title:       "未找到匹配实验、试剂或命令",
@@ -646,7 +713,11 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Sig
 						rowBtn := ui.ButtonBase().Key("mb-pal-"+entry.key).Style(style.Width(style.Fill), style.MinHeight(float32(tok.Spacing48)), style.Padding(t.Space(2), t.Space(3)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(0), style.Hover(style.Background(tok.GhostHover)), ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}), style.Justify(style.Start)).Label(entry.title).
 							OnClick(func() {
 								s.executePaletteEntry(entry, false)
-								openSig.Set(false)
+								openSig.Set(s.PaletteOpen)
+								if s.PaletteOpen {
+									modeSig.Set(s.PaletteMode)
+									qSig.Set(s.PaletteQuery)
+								}
 							})
 						theme.ApplyTactilePress(rowBtn)
 						rowBtn.Children(func() {
@@ -698,6 +769,10 @@ func paletteGroupLabel(k paletteEntryKind) string {
 	switch k {
 	case paletteExperiment:
 		return "实验 (.asterml)"
+	case paletteTemplate:
+		return "实验模板"
+	case paletteCage:
+		return "动物房笼卡"
 	case palettePantry:
 		return "储藏室试剂"
 	default:
@@ -715,6 +790,10 @@ func paletteEntryIcon(e paletteEntry) *ui.SVG {
 			return stageIcon(e.exp.Stage)
 		}
 		return lucide.FlaskConical()
+	case paletteTemplate:
+		return lucide.FileText()
+	case paletteCage:
+		return lucide.PawPrint()
 	case palettePantry:
 		return lucide.Package()
 	default:
@@ -749,9 +828,9 @@ func hostCommandIcon(cmd PaletteCommand) *ui.SVG {
 }
 
 func (s *Shell) executePaletteEntry(entry paletteEntry, split bool) {
-	s.PaletteOpen = false
 	switch entry.kind {
 	case paletteExperiment:
+		s.PaletteOpen = false
 		if entry.exp != nil {
 			if split {
 				s.openExperimentInSplit(*entry.exp)
@@ -759,7 +838,21 @@ func (s *Shell) executePaletteEntry(entry paletteEntry, split bool) {
 				s.openExperiment(*entry.exp)
 			}
 		}
+	case paletteTemplate:
+		s.PaletteOpen = false
+		if s.OnInsertTemplate != nil && entry.tplPath != "" {
+			s.OnInsertTemplate(entry.tplPath)
+		}
+	case paletteCage:
+		s.PaletteOpen = false
+		if s.OnOpenVivariumCage != nil && entry.cageID != "" {
+			s.OnOpenVivariumCage(entry.cageID)
+			s.Invalidate()
+			return
+		}
+		s.OpenWorkbench("pantry", "vivarium")
 	case palettePantry:
+		s.PaletteOpen = false
 		if s.OnLocatePantry != nil && entry.pantryID != "" {
 			s.OnLocatePantry(entry.pantryID)
 			s.Invalidate()
@@ -767,6 +860,7 @@ func (s *Shell) executePaletteEntry(entry paletteEntry, split bool) {
 		}
 		s.OpenPantryTab()
 	case paletteAction:
+		s.PaletteOpen = false
 		if entry.runAct != nil {
 			entry.runAct()
 		}
@@ -936,6 +1030,29 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 		}
 	}
 	var out []paletteEntry
+	if s.PaletteMode == "templates" {
+		var tpls []paletteEntry
+		for _, f := range s.VaultFiles {
+			if !f.IsTemplate || f.IsAsset {
+				continue
+			}
+			title := strings.TrimSpace(f.Title)
+			if title == "" {
+				title = f.Name
+			}
+			kw := strings.TrimSpace(strings.Join([]string{f.Name, f.RelPath, f.Folder}, " "))
+			tpls = append(tpls, paletteEntry{
+				kind:     paletteTemplate,
+				key:      "tpl-" + f.RelPath,
+				title:    title,
+				subtitle: f.RelPath,
+				keywords: kw,
+				icon:     lucide.FileText(),
+				tplPath:  f.RelPath,
+			})
+		}
+		return filterAndRankPaletteEntries(tpls, terms)
+	}
 	includeFiles := s.PaletteMode != "commands"
 	includeCommands := s.PaletteMode != "files"
 
@@ -979,7 +1096,47 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 		}
 		out = append(out, filterAndRankPaletteEntries(exps, terms)...)
 
-		// 2. Pantry reagents & biosamples (index Location, LotNumber, CatalogNumber)
+		// 2b. Vivarium cages (index Code, Strain, Species, Project/IACUC, Location)
+		var cages []paletteEntry
+		for _, cg := range s.PaletteCages {
+			title := strings.TrimSpace(cg.Code)
+			if s := strings.TrimSpace(cg.Strain); s != "" {
+				if title != "" {
+					title += " · " + s
+				} else {
+					title = s
+				}
+			}
+			if title == "" {
+				title = cg.ID
+			}
+			var subParts []string
+			if sp := strings.TrimSpace(cg.Species); sp != "" {
+				subParts = append(subParts, sp)
+			}
+			if cg.Count > 0 {
+				subParts = append(subParts, fmt.Sprintf("%d 只", cg.Count))
+			}
+			if loc := strings.TrimSpace(cg.Location); loc != "" {
+				subParts = append(subParts, loc)
+			}
+			if proj := strings.TrimSpace(cg.Project); proj != "" {
+				subParts = append(subParts, proj)
+			}
+			kw := strings.TrimSpace(strings.Join([]string{cg.ID, cg.Code, cg.Strain, cg.Species, cg.Project, cg.Location}, " "))
+			cages = append(cages, paletteEntry{
+				kind:     paletteCage,
+				key:      "cage-" + cg.ID,
+				title:    title,
+				subtitle: strings.Join(subParts, " · "),
+				keywords: kw,
+				icon:     lucide.PawPrint(),
+				cageID:   cg.ID,
+			})
+		}
+		out = append(out, filterAndRankPaletteEntries(cages, terms)...)
+
+		// 3. Pantry reagents & biosamples (index Location, LotNumber, CatalogNumber)
 		var pantry []paletteEntry
 		for _, p := range s.PantryItems {
 			stLabel, _ := pantryQuickStatusBadge(p.Status)
@@ -1026,20 +1183,21 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 	}
 	actions = append(actions,
 		paletteEntry{
-			kind: paletteAction, key: "cmd-new", title: "新建实验",
-			subtitle: "在当前项目与日期新建实验文档", shortcut: s.HotkeyDisplay("vault.new_exp"),
-			icon:   lucide.FilePlus(),
-			runAct: func() { s.triggerCreateForDate(s.ensureSelectedDate()) },
-		},
-		paletteEntry{
-			kind: paletteAction, key: "cmd-apply-template", title: "从模板新建 / 套用模板…",
-			subtitle: "选择实验模板库中的任意模板新建文档",
+			kind: paletteAction, key: "cmd-insert-template", title: "插入模板…",
+			subtitle: "从模板文件夹选择任意文件插入当前实验",
 			icon:     lucide.FileCode(),
 			runAct: func() {
-				if s.OnOpenTemplatePicker != nil {
-					s.OnOpenTemplatePicker(s.ensureSelectedDate())
-				}
+				s.PaletteOpen = true
+				s.PaletteMode = "templates"
+				s.PaletteQuery = ""
+				s.PaletteCursor = 0
 			},
+		},
+		paletteEntry{
+			kind: paletteAction, key: "cmd-new", title: "新建实验",
+			subtitle: "直接创建并打开空白实验文档", shortcut: s.HotkeyDisplay("vault.new_exp"),
+			icon:   lucide.FilePlus(),
+			runAct: func() { s.triggerCreateForDate(s.ensureSelectedDate()) },
 		},
 		paletteEntry{
 			kind: paletteAction, key: "cmd-vault-launcher", title: "切换实验库…",

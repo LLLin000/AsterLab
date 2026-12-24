@@ -187,6 +187,17 @@ type SyncSettings struct {
 	CloudBetaExpanded    bool
 }
 
+// PaletteCageItem is a lightweight vivarium cage entry indexed by Ctrl+O / Ctrl+K.
+type PaletteCageItem struct {
+	ID       string
+	Code     string
+	Species  string
+	Strain   string
+	Count    int
+	Location string
+	Project  string
+}
+
 // NormalizeImagePolicy maps syncengine.DownloadPolicyMode or UI policy values into canonical UI keys.
 func NormalizeImagePolicy(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -382,10 +393,16 @@ type Shell struct {
 
 	// Vault tree & file lifecycle callbacks
 	VaultTree             *vault.TreeNode
-	VaultFiles            []vault.FileEntry
-	VaultFolders          []string
-	FolderTemplates       map[string]string
-	OnSetFolderTemplate   func(folderRel, templateRel string)
+	VaultFiles             []vault.FileEntry
+	VaultFolders           []string
+	TemplateFolder         string
+	OnSetTemplateFolder    func(folderRel string)
+	OnInsertTemplate       func(templateRelPath string)
+	OnSeedDefaultTemplates func()
+	PaletteCages           []PaletteCageItem
+	OnOpenVivariumCage     func(cageID string)
+	FolderTemplates        map[string]string
+	OnSetFolderTemplate    func(folderRel, templateRel string)
 	SelectedTreePath      string
 	CreateTargetFolder    string
 	CreateTargetTemplate  string
@@ -2166,6 +2183,74 @@ func (s *Shell) renderInlineTabStrip(tok theme.Tokens, pane *PaneNode) {
 			}
 		})
 	})
+	if ShouldShowTabOverflow(pane) {
+		popSig := s.signalPool().Bool("tab-overflow-open:"+pane.ID, nil)
+		ovBtn := components.IconButton(lucide.ChevronDown(), "全部打开的标签页", components.ButtonGhost)
+		ovBtn.Key("tab-overflow-" + pane.ID).Style(style.NoShrink(true)).OnClick(func() {
+			popSig.Set(!popSig.Peek())
+		})
+		components.Tooltip(ovBtn, fmt.Sprintf("全部标签页 (%d)", len(pane.Tabs)))
+		components.Popover(ovBtn, popSig, func(panel ui.Element) {
+			panel.Style(
+				style.MinWidth(float32(tok.Spacing48)*4),
+				style.MaxWidth(float32(tok.Spacing48)*6),
+				style.MaxHeight(float32(tok.Spacing48)*7),
+				style.Padding(float32(tok.Spacing4)),
+				style.Gap(2),
+			)
+			panel.Children(func() {
+				ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(float32(tok.Spacing48)*6)).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
+						for _, t := range OverflowTabsList(pane) {
+							t := t
+							isAct := t.ID == pane.ActiveTabID
+							rowBg := style.Transparent
+							if isAct {
+								rowBg = tok.SelectedRow
+							}
+							row := ui.Row().Key("tab-ov-item:"+pane.ID+":"+t.ID).Style(
+								style.Width(style.Fill),
+								style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Background(rowBg),
+								style.Hover(style.Background(tok.GhostHover)),
+								style.Align(style.Center),
+								style.Gap(float32(tok.Spacing8)),
+							)
+							row.OnClick(func() {
+								popSig.Set(false)
+								s.SwitchTabInPane(pane.ID, t.ID, true)
+								s.Invalidate()
+							})
+							row.Children(func() {
+								fw := style.Regular
+								if isAct {
+									fw = style.Semibold
+								}
+								ui.Text(t.Title).Style(
+									style.FontSize(float32(tok.TextData)),
+									style.FontWeight(fw),
+									style.TextColor(tok.Text),
+									style.SingleLine(true),
+									style.Ellipsis("…"),
+									style.Grow(1),
+									style.MinWidth(0),
+								)
+								if !t.Pinned {
+									components.IconButton(lucide.X(), "关闭 "+t.Title, components.ButtonGhost).
+										Style(style.NoShrink(true)).
+										OnClick(func() {
+											s.CloseTabInPane(pane.ID, t.ID)
+											s.Invalidate()
+										})
+								}
+							})
+						}
+					})
+				})
+			})
+		})
+	}
 	addBtn := components.IconButton(lucide.Plus(), "回到主页", components.ButtonGhost)
 	addBtn.Style(style.NoShrink(true))
 	addBtn.OnClick(func() {

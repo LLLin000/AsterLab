@@ -1357,6 +1357,42 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 							})
 						},
 					},
+					{
+						ID:       "template-folder",
+						Title:    "模板文件夹位置",
+						Keywords: []string{"template", "folder", "模板", "文件夹", "位置"},
+						Stacked:  true,
+						Build: func() {
+							if strings.TrimSpace(s.TemplateFolder) == "" {
+								s.TemplateFolder = "templates"
+							}
+							tplSig := s.signalPool().String("vault-template-folder", &s.TemplateFolder)
+							ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
+								ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+									components.TextBox(tplSig, components.TextBoxOptions{
+										Label:       "模板文件夹位置",
+										Placeholder: "templates",
+									}).Key("settings-template-folder-input").Style(style.Width(style.Fill)).OnChange(func() {
+										val := strings.TrimSpace(tplSig.Peek())
+										if val == "" {
+											val = "templates"
+										}
+										s.TemplateFolder = val
+										if s.OnSetTemplateFolder != nil {
+											s.OnSetTemplateFolder(val)
+										}
+										s.notifySettingsChanged()
+									})
+								})
+								if s.OnSeedDefaultTemplates != nil {
+									components.Button("导入常用模板", components.ButtonGhost).Key("settings-seed-templates-btn").OnClick(func() {
+										s.OnSeedDefaultTemplates()
+										s.Invalidate()
+									})
+								}
+							})
+						},
+					},
 				},
 			},
 			{
@@ -2691,24 +2727,7 @@ func (s *Shell) buildLANSyncSettingsGroup(tok theme.Tokens, isMobile bool) setti
 		return el
 	}
 
-	items := []settingsItem{
-		{
-			ID:       "sync-lan-intro",
-			Keywords: []string{"lan", "local", "wifi", "qr", "局域网", "直连", "扫码", "推荐"},
-			Stacked:  true,
-			Content: func() {
-				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					kit.IconBox(tok, lucide.Wifi(), tok.Accent)
-					ui.Text("0 账号 · 局域网加密直连 · 私钥不出设备").Style(
-						style.FontSize(float32(tok.TextMeta)),
-						style.TextColor(tok.TextMuted),
-						style.Grow(1),
-						style.MinWidth(0),
-					)
-				})
-			},
-		},
-	}
+	var items []settingsItem
 
 	if !isMobile || s.SyncSettings.LANHostRunning {
 		hostRunningSig := s.signalPool().Bool("sync-lan-host-running", &s.SyncSettings.LANHostRunning)
@@ -2732,86 +2751,124 @@ func (s *Shell) buildLANSyncSettingsGroup(tok theme.Tokens, isMobile bool) setti
 	if s.SyncSettings.LANHostRunning {
 		items = append(items, settingsItem{
 			ID:       "sync-lan-pairing-panel",
-			Keywords: []string{"qr", "code", "pair", "配对码", "二维码", "指纹"},
+			Keywords: []string{"qr", "code", "pair", "配对码", "二维码", "指纹", "高级连接信息"},
 			Stacked:  true,
 			Content: func() {
-				ui.Row().Key("sync-lan-pairing-row").Style(
-					style.Width(style.Fill),
-					style.Wrap(true),
-					style.Align(style.Center),
-					style.Gap(float32(tok.Spacing16)),
-				).Children(func() {
-					s.renderLANPairingQRCode(tok, s.SyncSettings.LANPairingQRMatrix, qrSize)
-					ui.Column().Style(style.Grow(1), style.MinWidth(t.Space(44)), style.Gap(float32(tok.Spacing8))).Children(func() {
-						ui.Column().Style(style.Gap(float32(tok.Spacing4))).Children(func() {
-							ui.Text("6 位一次性配对码").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-							ui.Text(formatLANPairingCode(s.SyncSettings.LANPairingCode)).Key("sync-lan-pairing-code").Style(
-								style.FontSize(float32(tok.TextPage)),
-								style.FontWeight(style.Bold),
-								style.TextColor(tok.Text),
-								style.FontFeatures("tnum"),
-							)
-						})
-						if addr := strings.TrimSpace(s.SyncSettings.LANHostAddr); addr != "" {
-							ui.Row().Style(style.Align(style.Center), style.Wrap(true), style.Gap(float32(tok.Spacing4))).Children(func() {
-								ui.Icon(lucide.Server()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
-								ui.Text(addr).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
-								copyBtn := components.Button("复制地址", components.ButtonGhost).Key("sync-lan-copy-addr").OnClick(func() {
-									c.WriteClipboard(addr)
-									s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已复制主机地址"})
-								})
-								styleTouch(copyBtn)
+				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing12))).Children(func() {
+					ui.Row().Key("sync-lan-pairing-row").Style(
+						style.Width(style.Fill),
+						style.Wrap(true),
+						style.Align(style.Center),
+						style.Gap(float32(tok.Spacing16)),
+					).Children(func() {
+						s.renderLANPairingQRCode(tok, s.SyncSettings.LANPairingQRMatrix, qrSize)
+						ui.Column().Style(style.Grow(1), style.MinWidth(t.Space(40)), style.Gap(float32(tok.Spacing8))).Children(func() {
+							ui.Column().Style(style.Gap(float32(tok.Spacing4))).Children(func() {
+								ui.Text("6 位配对码").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+								ui.Text(formatLANPairingCode(s.SyncSettings.LANPairingCode)).Key("sync-lan-pairing-code").Style(
+									style.FontSize(float32(tok.TextPage)),
+									style.FontWeight(style.Bold),
+									style.TextColor(tok.Text),
+									style.FontFeatures("tnum"),
+								)
 							})
-						}
-						if len(s.SyncSettings.LANAdapterCandidates) > 1 {
-							adapterOpts := make([]components.SelectOption[string], 0, len(s.SyncSettings.LANAdapterCandidates))
-							curIP := strings.TrimSpace(s.SyncSettings.LANPreferredIP)
-							for _, ad := range s.SyncSettings.LANAdapterCandidates {
-								lbl := ad.IP
-								if strings.TrimSpace(ad.Name) != "" {
-									lbl = fmt.Sprintf("%s · %s", ad.Name, ad.IP)
-								}
-								if ad.Preferred {
-									lbl += "（推荐）"
-								}
-								adapterOpts = append(adapterOpts, components.SelectOption[string]{Value: ad.IP, Label: lbl})
-								if curIP == "" && ad.Preferred {
-									curIP = ad.IP
-								}
-							}
-							if curIP == "" {
-								curIP = adapterOpts[0].Value
-							}
-							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Wrap(true)).Children(func() {
-								ui.Text("网卡").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-								settingsSelect(s, "sync-lan-adapter", curIP, adapterOpts, t.Space(56), func(v string) {
-									s.SyncSettings.LANPreferredIP = v
-									if s.OnSelectLANAdapter != nil {
-										s.OnSelectLANAdapter(v)
+							ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+								refBtn := components.Button("刷新", components.ButtonOutline).Key("sync-lan-refresh-btn").Label("刷新配对码").OnClick(func() {
+									if s.OnRefreshLANPairing != nil {
+										s.OnRefreshLANPairing()
 									}
 									s.Invalidate()
 								})
-							})
-						}
-						if fp := shortLANFingerprint(s.SyncSettings.LANTLSFingerprint); fp != "" {
-							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-								ui.Icon(lucide.ShieldCheck()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
-								ui.Text(fp).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
-							})
-						}
-						if exp := strings.TrimSpace(s.SyncSettings.LANPairingExpiresAt); exp != "" {
-							ui.Text("有效期至 "+exp).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
-						}
-						ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-							refBtn := components.Button("刷新配对码", components.ButtonOutline).Key("sync-lan-refresh-btn").OnClick(func() {
-								if s.OnRefreshLANPairing != nil {
-									s.OnRefreshLANPairing()
+								styleTouch(refBtn)
+								if exp := strings.TrimSpace(s.SyncSettings.LANPairingExpiresAt); exp != "" {
+									ui.Text("有效期至 "+exp).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 								}
-								s.Invalidate()
 							})
-							styleTouch(refBtn)
 						})
 					})
+
+					hasAdv := strings.TrimSpace(s.SyncSettings.LANHostAddr) != "" ||
+						len(s.SyncSettings.LANAdapterCandidates) > 1 ||
+						shortLANFingerprint(s.SyncSettings.LANTLSFingerprint) != ""
+					if hasAdv {
+						extra := s.mobileExtra()
+						advOpen := extra.lanAdvExpanded
+						chev := lucide.ChevronRight()
+						if advOpen {
+							chev = lucide.ChevronDown()
+						}
+						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+						ui.ButtonBase().Key("sync-lan-adv-toggle").Label("高级连接信息").Style(
+							style.Width(style.Fill),
+							style.MinHeight(float32(tok.Spacing32)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Align(style.Center),
+							style.Justify(style.Start),
+							style.Gap(float32(tok.Spacing4)),
+							style.Hover(style.Background(tok.GhostHover)),
+						).OnClick(func() {
+							extra.lanAdvExpanded = !extra.lanAdvExpanded
+							s.Invalidate()
+						}).Children(func() {
+							ui.Icon(chev).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+							ui.Text("高级连接信息").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted))
+						})
+						if advOpen {
+							ui.Column().Key("sync-lan-adv-panel").Style(
+								style.Width(style.Fill),
+								style.Padding(float32(tok.Spacing4), 0, 0, float32(tok.Spacing20)),
+								style.Gap(float32(tok.Spacing8)),
+							).Children(func() {
+								if addr := strings.TrimSpace(s.SyncSettings.LANHostAddr); addr != "" {
+									ui.Row().Style(style.Align(style.Center), style.Wrap(true), style.Gap(float32(tok.Spacing4))).Children(func() {
+										ui.Icon(lucide.Server()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+										ui.Text(addr).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
+										copyBtn := components.Button("复制地址", components.ButtonGhost).Key("sync-lan-copy-addr").OnClick(func() {
+											c.WriteClipboard(addr)
+											s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已复制主机地址"})
+										})
+										styleTouch(copyBtn)
+									})
+								}
+								if len(s.SyncSettings.LANAdapterCandidates) > 1 {
+									adapterOpts := make([]components.SelectOption[string], 0, len(s.SyncSettings.LANAdapterCandidates))
+									curIP := strings.TrimSpace(s.SyncSettings.LANPreferredIP)
+									for _, ad := range s.SyncSettings.LANAdapterCandidates {
+										lbl := ad.IP
+										if strings.TrimSpace(ad.Name) != "" {
+											lbl = fmt.Sprintf("%s · %s", ad.Name, ad.IP)
+										}
+										if ad.Preferred {
+											lbl += "（推荐）"
+										}
+										adapterOpts = append(adapterOpts, components.SelectOption[string]{Value: ad.IP, Label: lbl})
+										if curIP == "" && ad.Preferred {
+											curIP = ad.IP
+										}
+									}
+									if curIP == "" {
+										curIP = adapterOpts[0].Value
+									}
+									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Wrap(true)).Children(func() {
+										ui.Text("网卡").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+										settingsSelect(s, "sync-lan-adapter", curIP, adapterOpts, t.Space(56), func(v string) {
+											s.SyncSettings.LANPreferredIP = v
+											if s.OnSelectLANAdapter != nil {
+												s.OnSelectLANAdapter(v)
+											}
+											s.Invalidate()
+										})
+									})
+								}
+								if fp := shortLANFingerprint(s.SyncSettings.LANTLSFingerprint); fp != "" {
+									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+										ui.Icon(lucide.ShieldCheck()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+										ui.Text(fp).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
+									})
+								}
+							})
+						}
+					}
 				})
 			},
 		})
@@ -3474,7 +3531,7 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 					if cloudExpanded {
 						chev = lucide.ChevronDown()
 					}
-					rowBtn := ui.ButtonBase().Key("sync-cloud-beta-header").Label("云同步（Beta）").Style(
+					rowBtn := ui.ButtonBase().Key("sync-cloud-beta-header").Label("云同步").Style(
 						style.Width(style.Fill),
 						style.MinHeight(float32(tok.Spacing48)),
 						style.Radius(float32(tok.ControlRadius)),
@@ -3492,7 +3549,7 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 							kit.IconBox(tok, lucide.Cloud(), tok.TextMuted)
 							ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
 								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Wrap(true)).Children(func() {
-									ui.Text("云同步（Beta）").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+									ui.Text("云同步").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 									kit.Badge("Beta", components.BadgeNeutral)
 								})
 								ui.Text("WebDAV / OneDrive / Google Drive").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))

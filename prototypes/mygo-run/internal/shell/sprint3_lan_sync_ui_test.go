@@ -136,20 +136,23 @@ func TestDesktopLANSyncHostQRPairingAndRevoke(t *testing.T) {
 			for _, want := range []string{
 				"局域网直连同步",
 				"推荐",
-				"0 账号 · 局域网加密直连 · 私钥不出设备",
 				"开启局域网主机（供手机扫码同步）",
-				"6 位一次性配对码",
+				"6 位配对码",
 				"482 917",
-				"https://192.168.1.42:8443",
-				"SHA-256: abcdef01…543210",
-				"刷新配对码",
+				"刷新",
+				"高级连接信息",
 				"已信任设备 · 1 台",
 				"Lin 的 iPhone",
-				"云同步（Beta）",
+				"云同步",
+				"Beta",
 			} {
 				if !tt.HasText(want) {
 					t.Fatalf("[%s] missing %q; texts=%q", mode, want, tt.Texts())
 				}
+			}
+			// Advanced connection info (IP/SHA) is collapsed by default.
+			if tt.HasText("SHA-256: abcdef01…543210") {
+				t.Fatalf("[%s] expected SHA-256 hidden inside collapsed 高级连接信息", mode)
 			}
 
 			// Verify QR code canvas exists with substantial square dimensions and non-uniform pixels (drawn!).
@@ -188,6 +191,17 @@ func TestDesktopLANSyncHostQRPairingAndRevoke(t *testing.T) {
 				}
 				if darkCount < 50 || lightCount < 50 {
 					t.Fatalf("[%s] QR canvas pixels look blank (dark=%d light=%d rect=%+v)", mode, darkCount, lightCount, qrRect)
+				}
+			}
+
+			// Expanding 高级连接信息 reveals IP address and SHA-256 fingerprint.
+			if err := tt.Click("高级连接信息"); err != nil {
+				t.Fatalf("[%s] click 高级连接信息: %v", mode, err)
+			}
+			tt.Frame()
+			for _, wantAdv := range []string{"https://192.168.1.42:8443", "SHA-256: abcdef01…543210"} {
+				if !tt.HasText(wantAdv) {
+					t.Fatalf("[%s] missing %q after expanding 高级连接信息; texts=%q", mode, wantAdv, tt.Texts())
 				}
 			}
 
@@ -267,7 +281,8 @@ func TestMobileLANSyncPairingAndConnectedTouchTargets(t *testing.T) {
 		"推荐",
 		"配对桌面主机",
 		"配对并连接",
-		"云同步（Beta）",
+		"云同步",
+		"Beta",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q on mobile unpaired LAN sync; texts=%q", want, tt.Texts())
@@ -346,26 +361,26 @@ func TestTamperAlertBannerAndCloudBetaToggle(t *testing.T) {
 		t.Fatalf("expected 云同步（Beta） collapsed initially with Provider=lan")
 	}
 
-	// Expand 云同步（Beta） -> WebDAV / OneDrive / Google Drive pills appear.
-	if !scrollSettingsUntilFound(tt, "云同步（Beta）", 1280, 800) {
-		t.Fatalf("could not find 云同步（Beta） header")
+	// Expand 云同步 (Beta) -> WebDAV / OneDrive / Google Drive pills appear.
+	if !scrollSettingsUntilFound(tt, "云同步", 1280, 800) {
+		t.Fatalf("could not find 云同步 header")
 	}
-	if err := tt.Click("云同步（Beta）"); err != nil {
-		t.Fatalf("click 云同步（Beta） to expand: %v", err)
+	if err := tt.Click("云同步"); err != nil {
+		t.Fatalf("click 云同步 to expand: %v", err)
 	}
 	tt.Frame()
 	for _, want := range []string{"WebDAV 多端同步", "WebDAV", "OneDrive", "Google Drive"} {
 		if !tt.HasText(want) {
-			t.Fatalf("expected %q after expanding 云同步（Beta）; texts=%q", want, tt.Texts())
+			t.Fatalf("expected %q after expanding 云同步; texts=%q", want, tt.Texts())
 		}
 	}
 
 	// Collapse again cleanly.
-	if !scrollSettingsUntilFound(tt, "云同步（Beta）", 1280, 800) {
-		t.Fatalf("could not scroll back to 云同步（Beta） header")
+	if !scrollSettingsUntilFound(tt, "云同步", 1280, 800) {
+		t.Fatalf("could not scroll back to 云同步 header")
 	}
-	if err := tt.Click("云同步（Beta）"); err != nil {
-		t.Fatalf("click 云同步（Beta） to collapse: %v", err)
+	if err := tt.Click("云同步"); err != nil {
+		t.Fatalf("click 云同步 to collapse: %v", err)
 	}
 	tt.Frame()
 	if tt.HasText("WebDAV 多端同步") {

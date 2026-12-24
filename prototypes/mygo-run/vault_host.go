@@ -64,6 +64,156 @@ func defaultTemplateSeeds() map[string]string {
 	}
 }
 
+func classicWetLabTemplateSeeds() map[string]string {
+	return map[string]string{
+		"CCK-8 细胞活力测定.asterml": `---
+asterml: "2.1"
+title: CCK-8 细胞活力测定
+stage: planned
+---
+
+# {{title}}
+
+创建日期：{{date}} {{time}}
+
+` + "```asterlab" + `
+kind: step
+id: step-seed
+schema: 1
+title: 01 细胞接种与贴壁
+blocks:
+  - kind: checklist
+    id: chk-seed
+    schema: 1
+    items:
+      - {id: c1, label: 消化计数并按 5×10³ cells/孔接种于 96 孔板（100 µL/孔）}
+      - {id: c2, label: 外围孔加入 100 µL PBS 防止边缘蒸发}
+      - {id: c3, label: 37 °C、5% CO₂ 培养箱过夜贴壁}
+` + "```" + `
+
+` + "```asterlab" + `
+kind: step
+id: step-treat
+schema: 1
+title: 02 加药处理与 CCK-8 显色
+blocks:
+  - kind: checklist
+    id: chk-treat
+    schema: 1
+    items:
+      - {id: t1, label: 按分组梯度配制药物工作液并更换培养基}
+      - {id: t2, label: 每孔加入 10 µL CCK-8 检测试剂，避光孵育 1–2 h}
+      - {id: t3, label: 酶标仪 450 nm 测定吸光度 OD 值并保存原始 CSV}
+` + "```" + `
+`,
+		"Western Blot 蛋白免疫印迹.asterml": `---
+asterml: "2.1"
+title: Western Blot 蛋白免疫印迹
+stage: planned
+---
+
+# {{title}}
+
+创建日期：{{date}} {{time}}
+
+` + "```asterlab" + `
+kind: step
+id: step-wb-prep
+schema: 1
+title: 01 蛋白裂解与定量
+blocks:
+  - kind: checklist
+    id: chk-wb-prep
+    schema: 1
+    items:
+      - {id: w1, label: "预冷 PBS 润洗细胞后加入含蛋白酶/磷酸酶抑制剂的 RIPA 裂解液"}
+      - {id: w2, label: "4 °C 12000 rpm 离心 15 min，取上清 BCA 定量"}
+      - {id: w3, label: "加入 5× Loading Buffer，95 °C 变性 5 min"}
+` + "```" + `
+
+` + "```asterlab" + `
+kind: step
+id: step-wb-run
+schema: 1
+title: 02 电泳、转膜与孵育显影
+blocks:
+  - kind: checklist
+    id: chk-wb-run
+    schema: 1
+    items:
+      - {id: w4, label: 上样 20–30 µg 总蛋白，恒压电泳分离}
+      - {id: w5, label: 冰浴湿法转膜至 PVDF 膜，5% 脱脂奶粉室温封闭 1 h}
+      - {id: w6, label: 一抗 4 °C 过夜孵育，TBST 洗膜 3×10 min}
+      - {id: w7, label: 二抗室温孵育 1 h，洗膜后 ECL 化学发光显影}
+` + "```" + `
+`,
+		"RT-qPCR 相对定量.asterml": `---
+asterml: "2.1"
+title: RT-qPCR 相对定量
+stage: planned
+---
+
+# {{title}}
+
+创建日期：{{date}} {{time}}
+
+` + "```asterlab" + `
+kind: step
+id: step-rna
+schema: 1
+title: 01 总 RNA 提取与逆转录
+blocks:
+  - kind: checklist
+    id: chk-rna
+    schema: 1
+    items:
+      - {id: q1, label: 按试剂盒提取总 RNA，测定 A260/A280 与浓度}
+      - {id: q2, label: 统一投入 1 µg 总 RNA 去除基因组 DNA 并完成逆转录}
+` + "```" + `
+
+` + "```asterlab" + `
+kind: step
+id: step-qpcr
+schema: 1
+title: 02 qPCR 扩增与 ΔΔCt 分析
+blocks:
+  - kind: checklist
+    id: chk-qpcr
+    schema: 1
+    items:
+      - {id: q3, label: 配制 20 µL 反应体系（每组至少 3 个复孔，含 NTC 阴性对照）}
+      - {id: q4, label: 核对熔解曲线单峰，以 GAPDH/β-actin 为内参计算 2^-ΔΔCt}
+` + "```" + `
+`,
+		"标准细胞换液与传代.asterml": `---
+asterml: "2.1"
+title: 标准细胞换液与传代
+stage: planned
+---
+
+# {{title}}
+
+创建日期：{{date}} {{time}}
+
+` + "```asterlab" + `
+kind: step
+id: step-passage
+schema: 1
+title: 01 细胞状态检查与传代
+blocks:
+  - kind: checklist
+    id: chk-passage
+    schema: 1
+    items:
+      - {id: p1, label: "镜检细胞汇合度与形态，确认无污染及支原体异常"}
+      - {id: p2, label: "弃旧培养基，预温 PBS 轻柔润洗 1–2 次"}
+      - {id: p3, label: "加入适量胰酶 37 °C 消化至细胞变圆脱离，完全培养基终止"}
+      - {id: p4, label: "1000 rpm 离心 3–5 min，重悬并按目标比例分瓶标记代次"}
+` + "```" + `
+`,
+	}
+}
+
 type vaultPrefs struct {
 	LastVaultRoot string   `json:"lastVaultRoot,omitempty"`
 	RecentVaults  []string `json:"recentVaults,omitempty"`
@@ -318,6 +468,7 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 	if a.shell != nil {
 		a.shell.Error = ""
 		a.shell.VaultPathInput = v.Root
+		a.shell.TemplateFolder = v.TemplateFolder()
 		a.shell.FolderTemplates = v.Config.FolderTemplates
 		a.shell.VaultLauncherSeedDemo = true
 		mobileNative := runtime.GOOS == "ios" || runtime.GOOS == "android"
@@ -363,6 +514,7 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 		a.shell.SyncThemeLook()
 		a.shell.ResetWorkspaceForVault()
 		a.wireShellAuthoring()
+		a.wireObsidianTemplateAndCreationCallbacks()
 		var persist shell.WorkspacePersistState
 		if err := v.LoadWorkspaceJSON(&persist); err == nil {
 			repaired := a.shell.RestorePersistState(persist)
@@ -375,6 +527,11 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 			}
 		}
 		a.syncPrevActiveTabFromShell()
+	}
+	if !testing.Testing() && a.vault != nil {
+		if existingTpls, tErr := a.vault.ListTemplates(); tErr == nil && len(existingTpls) == 0 {
+			_, _ = a.seedDefaultTemplatesIntoFolder()
+		}
 	}
 	a.refreshVaultTreeAndCalendar()
 	if firstRunNoVault && (runtime.GOOS == "ios" || runtime.GOOS == "android") && a.vault != nil {
@@ -438,6 +595,7 @@ func (a *app) refreshVaultTreeAndCalendar() {
 	a.shell.VaultTree = tree
 	a.shell.VaultFiles = files
 	a.shell.VaultFolders = a.vault.ProjectFolders()
+	a.shell.TemplateFolder = a.vault.TemplateFolder()
 	a.shell.TrashItems = a.vault.ListTrash()
 	if a.vaultIndex != nil {
 		_ = a.vaultIndex.Refresh()
@@ -620,6 +778,7 @@ func (a *app) refreshVaultTreeAndCalendar() {
 	a.shell.Experiments = shell.DedupeCalendarExperiments(exps)
 	a.shell.Designs = designs
 	a.syncPantrySnapshotToShell()
+	a.syncPaletteCagesToShell()
 	a.syncHomePinsToShell()
 }
 
@@ -688,6 +847,49 @@ func (a *app) syncCalendarEventsToShell() {
 	evs = append(evs, a.tools.ProjectReagentCalendarEvents(now)...)
 	evs = append(evs, a.tools.ProjectVivariumCalendarEvents(now)...)
 	a.shell.CalendarEvents = evs
+	a.syncPaletteCagesToShell()
+}
+
+func (a *app) syncPaletteCagesToShell() {
+	if a.shell == nil {
+		return
+	}
+	if a.tools == nil {
+		a.shell.PaletteCages = nil
+		return
+	}
+	a.tools.EnsureVivariumLoaded()
+	if len(a.tools.VivariumCages) == 0 {
+		a.shell.PaletteCages = nil
+		return
+	}
+	out := make([]shell.PaletteCageItem, 0, len(a.tools.VivariumCages))
+	for _, cg := range a.tools.VivariumCages {
+		locParts := make([]string, 0, 2)
+		if r := strings.TrimSpace(cg.Room); r != "" {
+			locParts = append(locParts, r)
+		}
+		if rk := strings.TrimSpace(cg.RackPos); rk != "" {
+			locParts = append(locParts, rk)
+		}
+		projParts := make([]string, 0, 2)
+		if iacuc := strings.TrimSpace(cg.IACUCNo); iacuc != "" {
+			projParts = append(projParts, iacuc)
+		}
+		if er := strings.TrimSpace(cg.ExperimentRef); er != "" {
+			projParts = append(projParts, er)
+		}
+		out = append(out, shell.PaletteCageItem{
+			ID:       cg.ID,
+			Code:     cg.CageCode,
+			Species:  string(cg.Species),
+			Strain:   cg.Strain,
+			Count:    cg.TotalAnimals(),
+			Location: strings.Join(locParts, " "),
+			Project:  strings.Join(projParts, " · "),
+		})
+	}
+	a.shell.PaletteCages = out
 }
 
 func (a *app) saveVaultWorkspace() {
@@ -2143,10 +2345,84 @@ func (a *app) applyVaultDiskSignatures(nextVaultSig, nextPantrySig string) bool 
 	return true
 }
 
+func (a *app) wireObsidianTemplateAndCreationCallbacks() {
+	if a == nil || a.shell == nil {
+		return
+	}
+	defaultFolder := func() string {
+		if a.vault == nil {
+			return ""
+		}
+		switch a.vault.Config.DefaultProjectDir {
+		case "/", "":
+			return ""
+		default:
+			return a.vault.Config.DefaultProjectDir
+		}
+	}
+	a.shell.OnCreate = func() {
+		a.createBlankExperimentAt(defaultFolder(), "", "")
+	}
+	a.shell.OnCreateForDate = func(dateYMD string) {
+		a.createBlankExperimentAt("", dateYMD, "")
+	}
+	a.shell.OnCreateForDateTime = func(dateYMD, startTimeHHMM string) {
+		a.createBlankExperimentAt("", dateYMD, startTimeHHMM)
+	}
+	a.shell.OnVaultCreateFile = func(folderRel, dateYMD string) {
+		a.createBlankExperimentAt(folderRel, dateYMD, "")
+	}
+	a.shell.OnOpenTemplatePicker = func(dateYMD string) {
+		if a.shell == nil {
+			return
+		}
+		a.shell.PaletteOpen = true
+		a.shell.PaletteMode = "templates"
+		a.shell.PaletteQuery = ""
+		a.shell.PaletteCursor = 0
+		a.shell.Invalidate()
+	}
+	a.shell.OnSetTemplateFolder = func(folderRel string) {
+		if a.vault == nil {
+			return
+		}
+		if err := a.vault.SetTemplateFolder(folderRel); err != nil {
+			if a.shell != nil {
+				a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "设置模板文件夹失败：" + err.Error()})
+			}
+			return
+		}
+		if a.shell != nil {
+			a.shell.TemplateFolder = a.vault.TemplateFolder()
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "模板文件夹已更新：" + a.vault.TemplateFolder()})
+		}
+		a.refreshVaultTreeAndCalendar()
+		a.invalidateUI()
+	}
+	a.shell.OnInsertTemplate = func(templateRelPath string) {
+		_ = a.insertTemplateIntoActiveDoc(templateRelPath)
+	}
+	a.shell.OnSeedDefaultTemplates = func() {
+		_, _ = a.seedDefaultTemplatesIntoFolder()
+	}
+	a.shell.OnOpenVivariumCage = func(cageID string) {
+		if a.tools == nil {
+			a.tools = a.newToolsWorkspace()
+		}
+		a.tools.Active = tools.ToolPantry
+		a.tools.OpenVivariumCageByID(cageID)
+		if a.shell != nil {
+			a.shell.OpenPantryTab()
+		}
+		a.invalidateUI()
+	}
+}
+
 func (a *app) wireHomeAndWorkbenchCallbacks() {
 	if a.shell == nil {
 		return
 	}
+	a.wireObsidianTemplateAndCreationCallbacks()
 	a.shell.HomeAgendaForDate = func(targetDate, now time.Time) vault.DayAgendaProjection {
 		if a.vaultIndex == nil {
 			return vault.DayAgendaProjection{}
@@ -2197,7 +2473,7 @@ func (a *app) wireHomeAndWorkbenchCallbacks() {
 				folder = a.vault.Config.DefaultProjectDir
 			}
 		}
-		a.createBlankExperiment(folder)
+		a.createBlankExperimentAt(folder, "", "")
 	}
 	a.shell.OnOpenWorkbench = func(toolID, subTarget string) {
 		a.openWorkbench(toolID, subTarget)
@@ -2362,8 +2638,12 @@ func (a *app) isFileOpenInLabMode(relPath string) bool {
 }
 
 func (a *app) createBlankExperiment(folderRel string) {
+	a.createBlankExperimentAt(folderRel, "", "")
+}
+
+func (a *app) createBlankExperimentAt(folderRel, dateYMD, startTimeHHMM string) string {
 	if a.vault == nil {
-		return
+		return ""
 	}
 	folder, err := vault.NormalizeFolderPath(folderRel)
 	if err != nil {
@@ -2377,7 +2657,7 @@ func (a *app) createBlankExperiment(folderRel string) {
 			a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: msg})
 		}
 		a.invalidateUI()
-		return
+		return ""
 	}
 	baseStem := "未命名实验"
 	cand := filepath.Join(dirAbs, baseStem+".asterml")
@@ -2395,6 +2675,12 @@ func (a *app) createBlankExperiment(folderRel string) {
 	nowRFC := time.Now().Format(time.RFC3339)
 	src := fmt.Sprintf("---\nasterml: %q\nid: %s\ntitle: %s\ncreated_at: %s\nstage: planned\n---\n\n",
 		asterdoc.EnvelopeFormatVersion, vault.NewExperimentDocID(), title, nowRFC)
+	if normDate := asterdoc.NormalizeDateYMD(dateYMD); normDate != "" {
+		src = asterdoc.SetFrontmatterMetadata(src, title, normDate, "planned")
+	}
+	if normTime := asterdoc.NormalizeStartTimeHHMM(startTimeHHMM); normTime != "" {
+		src = asterdoc.SetFrontmatterStartTime(src, normTime)
+	}
 	if err := asterdoc.WriteFileAtomic(cand, []byte(src)); err != nil {
 		msg := fmt.Sprintf("新建空白实验失败：%v", err)
 		a.syncErr = msg
@@ -2402,10 +2688,14 @@ func (a *app) createBlankExperiment(folderRel string) {
 			a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: msg})
 		}
 		a.invalidateUI()
-		return
+		return ""
 	}
+	a.newExpOpen = false
 	if a.vault.Events != nil {
 		a.vault.Events.Emit(vault.VaultEvent{Kind: vault.EventCreate, RelPath: rel})
+	}
+	if a.shell != nil && folder != "" {
+		a.shell.SelectAndExpandFolder(folder)
 	}
 	a.refreshVaultTreeAndCalendar()
 	a.openVaultIntentInActivePane(shell.OpenExperimentIntent{
@@ -2413,7 +2703,277 @@ func (a *app) createBlankExperiment(folderRel string) {
 		Title:    title,
 		Mode:     shell.OpenModeEdit,
 	})
+	if a.shell != nil {
+		a.shell.SelectedTreePath = rel
+	}
 	a.invalidateUI()
+	return rel
+}
+
+func (a *app) seedDefaultTemplatesIntoFolder() (int, error) {
+	if a.vault == nil {
+		return 0, errors.New("本地实验库尚未初始化")
+	}
+	dir := a.vault.TemplatesDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "创建模板文件夹失败：" + err.Error()})
+		}
+		return 0, err
+	}
+	seeds := classicWetLabTemplateSeeds()
+	keys := make([]string, 0, len(seeds))
+	for k := range seeds {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	added := 0
+	for _, name := range keys {
+		content := seeds[name]
+		fname := vault.SanitizeFileName(name)
+		if !strings.HasSuffix(strings.ToLower(fname), ".asterml") {
+			fname += ".asterml"
+		}
+		target := filepath.Join(dir, fname)
+		if _, err := os.Stat(target); err == nil {
+			continue
+		}
+		clean, err := asterdoc.ClearExecutionDataForTemplate(content, strings.TrimSuffix(fname, ".asterml"))
+		if err != nil {
+			clean = content
+		}
+		clean = stripTemplateFrontmatterUnsafeKeys(clean)
+		if err := asterdoc.WriteFileAtomic(target, []byte(clean)); err != nil {
+			return added, err
+		}
+		added++
+	}
+	a.refreshVaultTreeAndCalendar()
+	if a.shell != nil {
+		msg := "常用实验模板已就绪"
+		if added > 0 {
+			msg = fmt.Sprintf("已导入 %d 个常用实验模板", added)
+		}
+		a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: msg})
+	}
+	a.invalidateUI()
+	return added, nil
+}
+
+func stripTemplateFrontmatterUnsafeKeys(src string) string {
+	norm := strings.ReplaceAll(src, "\r\n", "\n")
+	if !strings.HasPrefix(norm, "---\n") {
+		return norm
+	}
+	endIdx := strings.Index(norm[4:], "\n---")
+	if endIdx < 0 {
+		return norm
+	}
+	fmBody := norm[4 : 4+endIdx]
+	rest := norm[4+endIdx:]
+	lines := strings.Split(fmBody, "\n")
+	kept := make([]string, 0, len(lines))
+	for _, ln := range lines {
+		trim := strings.TrimSpace(ln)
+		isTopKey := !strings.HasPrefix(ln, " ") && !strings.HasPrefix(ln, "\t")
+		if isTopKey && (strings.HasPrefix(trim, "id:") ||
+			strings.HasPrefix(trim, "plan_snapshot:") ||
+			strings.HasPrefix(trim, "run_id:") ||
+			strings.HasPrefix(trim, "sealed:") ||
+			strings.HasPrefix(trim, "scheduled_date:") ||
+			strings.HasPrefix(trim, "start_time:")) {
+			continue
+		}
+		kept = append(kept, ln)
+	}
+	return "---\n" + strings.Join(kept, "\n") + rest
+}
+
+func setOrEnsureFrontmatterID(src, docID string) string {
+	docID = strings.TrimSpace(docID)
+	if docID == "" {
+		return src
+	}
+	norm := strings.ReplaceAll(src, "\r\n", "\n")
+	if !strings.HasPrefix(norm, "---\n") {
+		return "---\nid: " + docID + "\n---\n\n" + norm
+	}
+	endIdx := strings.Index(norm[4:], "\n---")
+	if endIdx < 0 {
+		return "---\nid: " + docID + "\n---\n\n" + norm
+	}
+	fmBody := norm[4 : 4+endIdx]
+	rest := norm[4+endIdx:]
+	lines := strings.Split(fmBody, "\n")
+	for i, ln := range lines {
+		trim := strings.TrimSpace(ln)
+		if !strings.HasPrefix(ln, " ") && !strings.HasPrefix(ln, "\t") && strings.HasPrefix(trim, "id:") {
+			lines[i] = "id: " + docID
+			return "---\n" + strings.Join(lines, "\n") + rest
+		}
+	}
+	lines = append([]string{"id: " + docID}, lines...)
+	return "---\n" + strings.Join(lines, "\n") + rest
+}
+
+func isDefaultBlankTitle(title string) bool {
+	t := strings.TrimSpace(title)
+	if t == "" || t == "未命名实验" || t == "空白实验" {
+		return true
+	}
+	if strings.HasPrefix(t, "未命名实验 ") {
+		rest := strings.TrimSpace(strings.TrimPrefix(t, "未命名实验 "))
+		for _, r := range rest {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+		return rest != ""
+	}
+	return false
+}
+
+func isEffectivelyBlankDoc(src string) bool {
+	_, bodyStart, hasFM := asterdoc.ScanFrontmatter(src)
+	body := src
+	if hasFM && bodyStart >= 0 && bodyStart <= len(src) {
+		body = src[bodyStart:]
+	}
+	if strings.TrimSpace(body) != "" {
+		return false
+	}
+	if parsed, err := asterdoc.Parse(src); err == nil && parsed != nil && len(parsed.Modules) > 0 {
+		return false
+	}
+	return true
+}
+
+func substituteTemplatePlaceholders(src, dateYMD, timeHHMM, title string) string {
+	r := strings.NewReplacer(
+		"{{date}}", dateYMD,
+		"{{time}}", timeHHMM,
+		"{{title}}", title,
+	)
+	return r.Replace(src)
+}
+
+func (a *app) insertTemplateIntoActiveDoc(templateRelPath string) error {
+	if a.vault == nil || a.docStore == nil {
+		return errors.New("本地实验库尚未初始化")
+	}
+	tplRel := filepath.ToSlash(strings.TrimSpace(templateRelPath))
+	if tplRel == "" {
+		return errors.New("未选择模板文件")
+	}
+	tplBytes, err := os.ReadFile(a.vault.AbsPath(tplRel))
+	if err != nil {
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "读取模板失败：" + err.Error()})
+		}
+		return err
+	}
+	rawTpl := string(tplBytes)
+	tplStem := strings.TrimSuffix(filepath.Base(tplRel), filepath.Ext(tplRel))
+	tplName := tplStem
+	if tfm, _, ok := asterdoc.ScanFrontmatter(rawTpl); ok && strings.TrimSpace(tfm.Title) != "" {
+		tplName = strings.TrimSpace(tfm.Title)
+	}
+
+	// Clear execution data, strip source id / run state, and remap internal module IDs.
+	cleanTpl, cErr := asterdoc.ClearExecutionDataForTemplate(rawTpl, tplName)
+	if cErr != nil || strings.TrimSpace(cleanTpl) == "" {
+		cleanTpl = rawTpl
+	}
+	cleanTpl = stripTemplateFrontmatterUnsafeKeys(cleanTpl)
+	if inst, iErr := asterdoc.InstantiateTemplate(cleanTpl, nil); iErr == nil && strings.TrimSpace(inst) != "" {
+		cleanTpl = stripTemplateFrontmatterUnsafeKeys(inst)
+	}
+
+	// Ensure there is an open .asterml document tab; auto-create a blank one if none is open.
+	rel := a.activeDocRelPath()
+	if rel == "" || !strings.HasSuffix(strings.ToLower(rel), ".asterml") {
+		folder := ""
+		if a.vault.Config.DefaultProjectDir != "" && a.vault.Config.DefaultProjectDir != "/" {
+			folder = a.vault.Config.DefaultProjectDir
+		}
+		rel = a.createBlankExperimentAt(folder, "", "")
+		if rel == "" {
+			return errors.New("无法创建目标空白实验")
+		}
+	}
+
+	ld, err := a.docStore.Open(rel)
+	if err != nil {
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "打开当前实验失败：" + err.Error()})
+		}
+		return err
+	}
+
+	now := time.Now()
+	todayYMD := now.Format("2006-01-02")
+	nowHHMM := now.Format("15:04")
+
+	curFM, _, _ := asterdoc.ScanFrontmatter(ld.Source)
+	curTitle := strings.TrimSpace(curFM.Title)
+	resolvedTitle := tplName
+	if !isDefaultBlankTitle(curTitle) {
+		resolvedTitle = curTitle
+	}
+	curDocID := strings.TrimSpace(curFM.ID)
+	if curDocID == "" {
+		curDocID = vault.NewExperimentDocID()
+	}
+
+	var next string
+	if isEffectivelyBlankDoc(ld.Source) {
+		rendered := substituteTemplatePlaceholders(cleanTpl, todayYMD, nowHHMM, resolvedTitle)
+		targetDate := strings.TrimSpace(curFM.ScheduledDate)
+		if targetDate == "" {
+			targetDate = todayYMD
+		}
+		targetStage := strings.TrimSpace(curFM.Stage)
+		if targetStage == "" {
+			targetStage = "planned"
+		}
+		rendered = asterdoc.SetFrontmatterMetadata(rendered, resolvedTitle, targetDate, targetStage)
+		if normTime := asterdoc.NormalizeStartTimeHHMM(curFM.StartTime); normTime != "" {
+			rendered = asterdoc.SetFrontmatterStartTime(rendered, normTime)
+		}
+		rendered = setOrEnsureFrontmatterID(rendered, curDocID)
+		next = rendered
+	} else {
+		_, bodyStart, hasFM := asterdoc.ScanFrontmatter(cleanTpl)
+		body := cleanTpl
+		if hasFM && bodyStart >= 0 && bodyStart <= len(cleanTpl) {
+			body = cleanTpl[bodyStart:]
+		}
+		body = strings.TrimSpace(substituteTemplatePlaceholders(body, todayYMD, nowHHMM, resolvedTitle))
+		if body == "" {
+			return nil
+		}
+		base := strings.TrimRight(ld.Source, "\r\n")
+		next = base + "\n\n" + body + "\n"
+	}
+
+	if err := a.commitDocumentEdit(rel, next, true); err != nil {
+		return err
+	}
+	a.resetLiveDraftCachesForFile(rel)
+	for key, v := range a.liveViews {
+		if strings.HasSuffix(key, "|"+rel) && v != nil {
+			if updated, oErr := a.docStore.Open(rel); oErr == nil && updated != nil {
+				v.Doc = updated.Parsed
+				v.SyncDocEngineSource(updated.Source)
+				v.Invalidate()
+			}
+		}
+	}
+	if a.shell != nil {
+		a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "已插入模板：" + tplName})
+		a.shell.Invalidate()
+	}
+	return nil
 }
 
 func (a *app) openHomePin(pin shell.HomePinItem) {

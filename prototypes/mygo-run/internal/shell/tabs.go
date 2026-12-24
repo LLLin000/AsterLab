@@ -1661,6 +1661,26 @@ func fileStem(relPath string) string {
 	return strings.TrimSuffix(base, ".asterml")
 }
 
+// TabOverflowThreshold is the tab count above which desktop tab strips should show
+// the overflow chevron dropdown button listing all open tabs.
+const TabOverflowThreshold = 5
+
+// ShouldShowTabOverflow reports whether pane has more than TabOverflowThreshold open tabs.
+func ShouldShowTabOverflow(pane *PaneNode) bool {
+	return pane != nil && pane.isLeaf() && len(pane.Tabs) > TabOverflowThreshold
+}
+
+// OverflowTabsList returns a shallow copy of all open tabs in pane for rendering the
+// overflow chevron dropdown list.
+func OverflowTabsList(pane *PaneNode) []WorkspaceTab {
+	if pane == nil || !pane.isLeaf() || len(pane.Tabs) == 0 {
+		return nil
+	}
+	out := make([]WorkspaceTab, len(pane.Tabs))
+	copy(out, pane.Tabs)
+	return out
+}
+
 func fmtTabTooltip(t WorkspaceTab) string {
 	switch t.Kind {
 	case TabHome:

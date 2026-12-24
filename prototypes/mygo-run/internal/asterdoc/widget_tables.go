@@ -2214,10 +2214,13 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 				Style(
 					style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
 					style.Radius(float32(tok.ControlRadius)),
-					style.Background(tok.Text),
+					style.Background(tok.Surface),
+					style.BorderWidth(1),
+					style.BorderColor(tok.Border),
 					style.Align(style.Center),
 					style.Justify(style.Center),
 					style.NoShrink(true),
+					style.Hover(style.Background(tok.GhostHover)),
 				).OnClick(func() {
 				clip := ui.Current().Clipboard().Text()
 				if strings.TrimSpace(clip) == "" {
@@ -2250,7 +2253,7 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 				v.invalidate()
 			})
 			impBtn.Children(func() {
-				ui.Text("↓ 粘贴/导入 8×12").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Canvas), style.SingleLine(true))
+				ui.Text("↓ 粘贴/导入 8×12").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true))
 			})
 			if v.OnImportPlateMatrixFile != nil {
 				pickBtn := ui.ButtonBase().Key("dt-import-file:"+moduleID).Label("选择文件…").

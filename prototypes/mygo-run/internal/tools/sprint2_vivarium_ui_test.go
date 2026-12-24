@@ -168,8 +168,11 @@ func TestSprint2VivariumMobileWeighAndHarvestRender402x874(t *testing.T) {
 	if !tt.HasText("231.4 g") || !tt.HasText("2.31 mL") {
 		t.Fatalf("expected live weight & gavage readout in Screen M1, texts=%v", tt.Texts())
 	}
-	if !tt.HasText("降幅 ≥20% 自动红标") || !tt.HasText("保存并进 C-102 →") {
-		t.Fatalf("expected humane endpoint badge and next-cage button, texts=%v", tt.Texts())
+	if tt.HasText("降幅 ≥20% 自动红标") {
+		t.Fatalf("static '降幅 ≥20%% 自动红标' badge must be removed when weight is normal, texts=%v", tt.Texts())
+	}
+	if !tt.HasText("保存并进 C-102 →") {
+		t.Fatalf("expected next-cage button, texts=%v", tt.Texts())
 	}
 
 	// Verify keypad & bottom buttons meet glove-friendly >= 44px height rule

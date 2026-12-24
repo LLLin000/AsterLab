@@ -71,6 +71,7 @@ type liveEditorEntry struct {
 	lastDocSrcForUndo  string
 	docUndoPreferred   bool
 	wasFocused         bool
+	parkingFocus       bool
 	docOffset          int
 	baseRepls          []editor.Replacement
 	lastNLTextSig      string
@@ -160,6 +161,53 @@ func isEmptyHeadingLine(line string) (prefixLen int, ok bool) {
 		return len(line), true
 	}
 	return 0, false
+}
+
+// GuardStepHeadingPrefix protects existing `#@` / `##@` heading-step lines against
+// accidental prefix deletion when a user clicks a step title and presses Backspace.
+// If the line still has non-empty title content, the step anchor prefix is silently
+// restored so the step card never shatters into plain prose; if the user intentionally
+// cleared the entire line empty, deletion is allowed.
+func GuardStepHeadingPrefix(prevText, nextText string) (guarded string, changed bool) {
+	if prevText == nextText {
+		return nextText, false
+	}
+	prevLines := strings.Split(prevText, "\n")
+	nextLines := strings.Split(nextText, "\n")
+	if len(prevLines) != len(nextLines) {
+		return nextText, false
+	}
+	didChange := false
+	for i := range prevLines {
+		pLine := strings.TrimRight(prevLines[i], "\r")
+		nLine := strings.TrimRight(nextLines[i], "\r")
+		if pLine == nLine {
+			continue
+		}
+		pHS, wasStep := ParseHeadingStepLine(pLine)
+		if !wasStep {
+			continue
+		}
+		if _, stillStep := ParseHeadingStepLine(nLine); stillStep {
+			continue
+		}
+		trimmedNext := strings.TrimSpace(nLine)
+		if trimmedNext == "" {
+			continue
+		}
+		prefix := pLine[:pHS.PrefixEnd]
+		// Only restore if the user edited/deleted inside the `#@ ` prefix rather than pasting a whole new block.
+		cleanNext := strings.TrimLeft(nLine, "#@ \t")
+		if cleanNext == "" {
+			continue
+		}
+		nextLines[i] = prefix + cleanNext
+		didChange = true
+	}
+	if !didChange {
+		return nextText, false
+	}
+	return strings.Join(nextLines, "\n"), true
 }
 
 // isBareStepPrefixLine reports whether a line is an incomplete `#@` / `##@` step prefix
@@ -343,7 +391,7 @@ func computeLivePreviewDecorationsFull(
 				Font:       editor.Font{Family: fontFamily, Size: fSize, Weight: weight},
 				LineHeight: lh,
 			})
-			if !isActive {
+			if !isActive || isStep {
 				pillLabel := "STEP 1"
 				if sn != nil {
 					if sn.Depth == 0 {
@@ -352,8 +400,8 @@ func computeLivePreviewDecorationsFull(
 						pillLabel = sn.Number
 					}
 				}
-				// Hide redundant manual numbering like "1. " or "01 " right after "#@ " on non-active lines
-				// so users never see double numbering ("STEP 1  1.") while preserving raw source when editing.
+				// Hide `#@ ` (and redundant manual numbering like "1. " or "01 ") on both resting and active lines
+				// so beginners never see raw `#@` syntax to accidentally delete and never see double numbering ("STEP 1  1.").
 				pillEnd := lineStart + hs.PrefixEnd
 				if hs.PrefixEnd < len(lineText) {
 					pillEnd += LeadingStepNumberPrefixLen(lineText[hs.PrefixEnd:])
@@ -715,8 +763,9 @@ func computeLivePreviewDecorationsFull(
 		}
 
 		// 2. Task list `- [ ]` / `- [x]` -> Sleek 14x14 optically-centered checkbox + true multi-level indent (UI-04a)
+		// Keep interactive checkbox rendered even on the active line so newly inserted/clicked checklists never flash raw `- [ ]`.
 		if m := reMDTask.FindStringSubmatchIndex(lineText); m != nil {
-			if !isActive {
+			{
 				indentLvl := listIndentLevel(lineText[m[2]:m[3]])
 				indentPx := float32(indentLvl) * float32(tok.Spacing24)
 				checked := lineText[m[6]:m[7]] != " "
@@ -2545,10 +2594,24 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			if st.Focused() {
 				v.lastFocusedLiveKey = key
 				entry.wasFocused = true
+				entry.parkingFocus = true
+				defer func() { entry.parkingFocus = false }()
 				if blurPark.Valid() {
 					blurPark.Focus(ui.FocusOptions{PreventScroll: true})
 				}
 			}
+		}
+		if !readOnly && onBlur != nil {
+			edEl.OnFocus(func(foc bool) {
+				if foc {
+					entry.wasFocused = true
+					return
+				}
+				if !entry.parkingFocus && entry.wasFocused {
+					entry.wasFocused = false
+					onBlur(st.Buffer.String())
+				}
+			})
 		}
 		if !readOnly && (v.OnDocUndo != nil || v.OnDocRedo != nil) {
 			edEl.OnKey(func(ev ui.KeyEvent) bool {
@@ -2597,6 +2660,16 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				}
 				if nextBuf != entry.syncedText {
 					prevSynced := entry.syncedText
+					if guarded, didGuard := GuardStepHeadingPrefix(prevSynced, nextBuf); didGuard {
+						curOff := st.Cursor()
+						st.Buffer = editor.NewBuffer(guarded)
+						if lang := editor.LanguageFor("note.md"); lang != nil {
+							st.Buffer.SetLanguage(lang)
+						}
+						st.Select(min(curOff+len(guarded)-len(nextBuf), len(guarded)), min(curOff+len(guarded)-len(nextBuf), len(guarded)))
+						nextBuf = guarded
+						entry.lastVersion = ^uint64(0)
+					}
 					newlineChanged := strings.Count(nextBuf, "\n") != strings.Count(prevSynced, "\n")
 					entry.syncedText = nextBuf
 					entry.docUndoPreferred = false

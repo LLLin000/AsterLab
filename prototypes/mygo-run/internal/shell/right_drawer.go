@@ -1870,7 +1870,7 @@ func (s *Shell) renderDrawerQuickCalc(tok theme.Tokens) {
 		ui.Column().Key("rd-dil-card").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), 0), style.Gap(float32(tok.Spacing12))).Children(func() {
 			drawerLabeledInput(tok, "母液浓度 (C₁)", stockSig, "例如 100", stockUnitSig, quickAllStockUnits)
 			drawerLabeledInput(tok, "目标浓度 (C₂)", targetSig, "例如 50", targetUnitSig, compatTargets)
-			drawerLabeledInput(tok, "配置总体积 (V₂)", volSig, "例如 4", volUnitSig, quickVolUnits)
+			drawerLabeledInput(tok, "配制总体积 (V₂)", volSig, "例如 4", volUnitSig, quickVolUnits)
 
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 
@@ -1939,7 +1939,7 @@ func (s *Shell) renderDrawerQuickCalc(tok theme.Tokens) {
 
 	ui.Column().Key("rd-mol-card").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), 0), style.Gap(float32(tok.Spacing12))).Children(func() {
 		drawerLabeledInput(tok, "目标摩尔浓度", molTargetSig, "例如 10", molTargetUnitSig, quickMolarUnits)
-		drawerLabeledInput(tok, "配置总体积", molVolSig, "例如 5", molVolUnitSig, quickVolUnits)
+		drawerLabeledInput(tok, "配制总体积", molVolSig, "例如 5", molVolUnitSig, quickVolUnits)
 		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 			ui.Text("分子量 MW (g/mol)").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted))
 			components.TextBox(molMassSig, components.TextBoxOptions{Placeholder: "例如 1449.25"})

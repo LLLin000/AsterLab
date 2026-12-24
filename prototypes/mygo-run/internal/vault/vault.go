@@ -52,6 +52,7 @@ type Config struct {
 	DefaultExcessPct    int               `json:"defaultExcessPct,omitempty"`
 	AutoArchiveAssets   *bool             `json:"autoArchiveAssets,omitempty"`
 	TemplatesDir        string            `json:"templatesDir,omitempty"`
+	TemplateFolder      string            `json:"templateFolder,omitempty"`
 	FolderTemplates     map[string]string `json:"folderTemplates,omitempty"`
 	Hotkeys             map[string]string `json:"hotkeys,omitempty"`
 	MobilePullAction    string            `json:"mobilePullAction,omitempty"` // palette | new_exp | calc | tree
@@ -192,9 +193,124 @@ func (v *Vault) AssetsDir() string {
 	return filepath.Join(v.Root, AssetsDirName)
 }
 
-// TemplatesDir returns `<Root>/templates`.
+// normalizeTemplateFolder cleans a vault-relative template folder path,
+// defaulting to TemplatesDirName ("templates") when empty or unsafe.
+func normalizeTemplateFolder(raw string) string {
+	s := strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/")
+	s = strings.Trim(s, "/")
+	if s == "" || s == "." {
+		return TemplatesDirName
+	}
+	parts := strings.Split(s, "/")
+	clean := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" || p == "." {
+			continue
+		}
+		if p == ".." {
+			return TemplatesDirName
+		}
+		clean = append(clean, p)
+	}
+	if len(clean) == 0 {
+		return TemplatesDirName
+	}
+	return strings.Join(clean, "/")
+}
+
+// TemplateFolder returns the configured vault-relative template folder path
+// (slash-separated, no leading/trailing '/'), defaulting to "templates".
+func (v *Vault) TemplateFolder() string {
+	if v == nil {
+		return TemplatesDirName
+	}
+	raw := v.Config.TemplateFolder
+	if strings.TrimSpace(raw) == "" {
+		raw = v.Config.TemplatesDir
+	}
+	return normalizeTemplateFolder(raw)
+}
+
+// SetTemplateFolder persists a custom vault-relative template folder in
+// `.asterlab/config.json` and ensures the directory exists on disk.
+func (v *Vault) SetTemplateFolder(folderRel string) error {
+	if v == nil {
+		return fmt.Errorf("vault is nil")
+	}
+	norm := normalizeTemplateFolder(folderRel)
+	v.Config.TemplateFolder = norm
+	v.Config.TemplatesDir = norm
+	if err := os.MkdirAll(v.AbsPath(norm), 0o755); err != nil {
+		return err
+	}
+	return v.SaveConfig()
+}
+
+// isTemplatePath reports whether rel sits inside the configured TemplateFolder.
+func (v *Vault) isTemplatePath(rel string) bool {
+	norm := strings.Trim(strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/"), "/")
+	tf := v.TemplateFolder()
+	return norm == tf || strings.HasPrefix(norm, tf+"/")
+}
+
+// TemplatesDir returns `<Root>/<TemplateFolder>`.
 func (v *Vault) TemplatesDir() string {
-	return filepath.Join(v.Root, TemplatesDirName)
+	return v.AbsPath(v.TemplateFolder())
+}
+
+// ListTemplates discovers ALL `.asterml` files inside the configured TemplateFolder
+// (recursively). Any `.asterml` placed inside that folder is automatically a template.
+func (v *Vault) ListTemplates() ([]FileEntry, error) {
+	if v == nil {
+		return nil, nil
+	}
+	tf := v.TemplateFolder()
+	rootAbs := v.AbsPath(tf)
+	if _, err := os.Stat(rootAbs); os.IsNotExist(err) {
+		return nil, nil
+	}
+	var out []FileEntry
+	err := filepath.WalkDir(rootAbs, func(path string, d os.DirEntry, wErr error) error {
+		if wErr != nil {
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if path != rootAbs && (name == SystemDirName || strings.HasPrefix(name, ".")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(name, ".") || !strings.HasSuffix(strings.ToLower(name), ".asterml") {
+			return nil
+		}
+		rel := v.RelPath(path)
+		folder := v.RelPath(filepath.Dir(path))
+		fe := v.inspectFileEntry(path, rel, folder)
+		fe.IsTemplate = true
+		fe.Date = ""
+		out = append(out, fe)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool {
+		li := strings.ToLower(strings.TrimSpace(out[i].Title))
+		if li == "" {
+			li = strings.ToLower(out[i].Name)
+		}
+		lj := strings.ToLower(strings.TrimSpace(out[j].Title))
+		if lj == "" {
+			lj = strings.ToLower(out[j].Name)
+		}
+		if li != lj {
+			return li < lj
+		}
+		return strings.ToLower(out[i].RelPath) < strings.ToLower(out[j].RelPath)
+	})
+	return out, nil
 }
 
 // AbsPath converts a vault-relative slash path into an OS path inside Root.
@@ -349,7 +465,7 @@ func (v *Vault) walkDir(dirNode *TreeNode, allFiles *[]FileEntry) error {
 				AbsPath:  abs,
 				Name:     name,
 				IsDir:    true,
-				IsSystem: dirNode.RelPath == "" && name == TemplatesDirName,
+				IsSystem: rel == v.TemplateFolder(),
 			}
 			if err := v.walkDir(child, allFiles); err == nil {
 				dirs = append(dirs, child)
@@ -433,7 +549,7 @@ func (v *Vault) inspectFileEntry(abs, rel, folder string) FileEntry {
 		sz = info.Size()
 	}
 	baseName := strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs))
-	isTmpl := folder == TemplatesDirName || strings.HasPrefix(rel, TemplatesDirName+"/")
+	isTmpl := v.isTemplatePath(rel)
 	fe := FileEntry{
 		RelPath:    rel,
 		AbsPath:    abs,
@@ -501,8 +617,7 @@ func (v *Vault) ProjectFolders() []string {
 			return filepath.SkipDir
 		}
 		rel := v.RelPath(path)
-		if rel == AssetsDirName || rel == TemplatesDirName ||
-			strings.HasPrefix(rel, AssetsDirName+"/") || strings.HasPrefix(rel, TemplatesDirName+"/") {
+		if rel == AssetsDirName || strings.HasPrefix(rel, AssetsDirName+"/") || v.isTemplatePath(rel) {
 			return filepath.SkipDir
 		}
 		folders = append(folders, rel)
@@ -625,7 +740,7 @@ func (v *Vault) CreateExperiment(folderRel, title, dateYMD, templateSource strin
 	if err := asterdoc.WriteFileAtomic(targetAbs, []byte(src)); err != nil {
 		return FileEntry{}, err
 	}
-	if folderRel != TemplatesDirName && !strings.HasPrefix(folderRel, TemplatesDirName+"/") {
+	if !v.isTemplatePath(folderRel) {
 		v.Config.LastProjectDir = folderRel
 		_ = v.SaveConfig()
 	}
@@ -699,12 +814,16 @@ func (v *Vault) SaveAsTemplate(relPath, templateName string) (FileEntry, error) 
 	}
 	// Strip source document id so templates never collide with the originating experiment's id.
 	clean = stripFrontmatterIDLine(clean)
-	targetAbs := v.uniqueAsterMLPath(v.TemplatesDir(), SanitizeFileName(base))
+	targetDir := v.TemplatesDir()
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		return FileEntry{}, err
+	}
+	targetAbs := v.uniqueAsterMLPath(targetDir, SanitizeFileName(base))
 	if err := asterdoc.WriteFileAtomic(targetAbs, []byte(clean)); err != nil {
 		return FileEntry{}, err
 	}
 	rel := v.RelPath(targetAbs)
-	return v.inspectFileEntry(targetAbs, rel, TemplatesDirName), nil
+	return v.inspectFileEntry(targetAbs, rel, v.RelPath(targetDir)), nil
 }
 
 // stripFrontmatterIDLine removes any `id:` key inside the leading YAML frontmatter

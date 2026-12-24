@@ -333,6 +333,27 @@ func isWeekend(w time.Weekday) bool {
 	return w == time.Saturday || w == time.Sunday
 }
 
+func isRoutineUndatedReagentEvent(ev schedule.Event) bool {
+	if ev.Domain != schedule.DomainReagent || isHarvestCryoEvent(ev) {
+		return false
+	}
+	return ev.Kind == schedule.KindReagentPurchase || ev.Kind == schedule.KindReagentOpened
+}
+
+func filterCalendarDisplayEvents(evs []schedule.Event) []schedule.Event {
+	if len(evs) == 0 {
+		return evs
+	}
+	out := make([]schedule.Event, 0, len(evs))
+	for _, ev := range evs {
+		if isRoutineUndatedReagentEvent(ev) {
+			continue
+		}
+		out = append(out, ev)
+	}
+	return out
+}
+
 func (s *Shell) calendarHomeView() {
 	c := ui.Current()
 	t := peekTheme(c)
@@ -348,7 +369,8 @@ func (s *Shell) calendarHomeView() {
 	}
 	domFlt := s.CalendarDomainFilter
 	domFlt.Query = s.Query
-	evByDate := schedule.IndexByDate(s.CalendarEvents, domFlt)
+	displayCalEvents := filterCalendarDisplayEvents(s.CalendarEvents)
+	evByDate := schedule.IndexByDate(displayCalEvents, domFlt)
 
 	allExps := s.resolvedExperiments()
 	query := strings.ToLower(strings.TrimSpace(s.Query))
@@ -572,7 +594,7 @@ func (s *Shell) calendarHomeBody(
 
 		// 3-Domain Schedule Layer Bar: Experiment × Reagent × Harvest Cryo × Vivarium
 		reagentEvCnt, harvestEvCnt, animalEvCnt := 0, 0, 0
-		for _, ev := range s.CalendarEvents {
+		for _, ev := range filterCalendarDisplayEvents(s.CalendarEvents) {
 			switch ev.Domain {
 			case schedule.DomainReagent:
 				if isHarvestCryoEvent(ev) {
@@ -3188,16 +3210,35 @@ func (s *Shell) renderTodayAgendaStrip(tok theme.Tokens) {
 			ui.Text(summary).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 			ui.Spacer()
 
-			// Quick human-first resume CTA for top overdue or today actionable entry
+			// Quick human-first resume CTA for top overdue or active/in-progress today entry
 			var topAction *vault.AgendaEntry
 			if len(ag.OverdueIncomplete) > 0 {
 				topAction = &ag.OverdueIncomplete[0]
-			} else if len(ag.TodayActions) > 0 {
-				topAction = &ag.TodayActions[0]
+			} else {
+				for i := range ag.TodayActions {
+					st := strings.ToLower(strings.TrimSpace(firstNonEmptyStr(ag.TodayActions[i].Stage, ag.TodayActions[i].Status)))
+					if st == string(StageInProgress) || st == "active" {
+						topAction = &ag.TodayActions[i]
+						break
+					}
+				}
 			}
 			if topAction != nil {
 				lbl := "继续运行：" + topAction.DocTitle
-				components.Button(lbl, components.ButtonSecondary).OnClick(func() {
+				resumeBtn := ui.ButtonBase().Key("cal-today-resume-btn").Label(lbl).Style(
+					style.MinWidth(0),
+					style.MaxWidth(style.Fill),
+					style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+					style.MinHeight(float32(tok.ButtonHeight)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Background(tok.Elevated),
+					style.BorderWidth(1),
+					style.BorderColor(tok.BorderSubtle),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.Overflow(style.Clip),
+					style.Hover(style.Background(tok.GhostHover)),
+				).OnClick(func() {
 					s.dispatchOpenIntent(OpenExperimentIntent{
 						FilePath: topAction.RelPath,
 						Title:    topAction.DocTitle,
@@ -3205,6 +3246,20 @@ func (s *Shell) renderTodayAgendaStrip(tok theme.Tokens) {
 						Mode:     OpenModeLab,
 					})
 					s.Invalidate()
+				})
+				if s.PeekMobileLayout() {
+					resumeBtn.Style(style.Grow(1))
+				}
+				resumeBtn.Children(func() {
+					ui.Text(lbl).Style(
+						style.FontSize(float32(tok.TextData)),
+						style.FontWeight(style.Medium),
+						style.TextColor(tok.Text),
+						style.SingleLine(true),
+						style.Ellipsis("…"),
+						style.MinWidth(0),
+						style.MaxWidth(style.Fill),
+					)
 				})
 			}
 

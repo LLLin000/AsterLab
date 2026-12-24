@@ -83,6 +83,7 @@ type mobileExtraState struct {
 	underlayCloseDrag           *ui.Signal[ui.Point]
 	underlayDragging            *ui.Signal[bool]
 	rightSwitcherOpen           bool
+	lanAdvExpanded              bool
 	mobileDrawerFilterTemplates bool
 	mobileExplicitEditPaths     map[string]bool
 	pullRefresh                 *ui.Signal[bool]
@@ -902,7 +903,8 @@ func (s *Shell) MobileTopReserve() float32 {
 	if !tok.LiquidGlass {
 		return 0
 	}
-	return 48
+	// Floating orb/pill sit at Top(4) with Height(40) = 44px; reserve 56px so headings never clip beneath them.
+	return 56
 }
 
 // MobileBottomReserve returns the bottom clearance inside the root SafeArea needed so scrolled
@@ -1359,7 +1361,7 @@ func (s *Shell) renderMobileGlassTopBar(tok theme.Tokens, activeTab *WorkspaceTa
 		style.Top(0),
 		style.Left(0),
 		style.Right(0),
-		style.Height(48),
+		style.Height(56),
 		ui.GradientFill(ui.LinearGradient{
 			Angle: 180,
 			Stops: []ui.GradientStop{

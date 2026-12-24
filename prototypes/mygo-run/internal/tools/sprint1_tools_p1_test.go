@@ -230,15 +230,20 @@ func TestSprint1MobileReagentDetailStickyDispenseAction(t *testing.T) {
 	}, 402, 874)
 	tt.Frame()
 
-	dispRect, ok := tt.Find("领用")
+	// Sprint 5 mobile reagent view opens a clean Read-Only Quick-Deduct card with >=48px glove buttons + top-right 编辑.
+	editRect, ok := tt.Find("编辑")
 	if !ok {
-		t.Fatalf("expected sticky top 领用 button on mobile detail page, texts=%v", tt.Texts())
+		t.Fatalf("expected top-right 编辑 button on mobile quick-deduct page, texts=%v", tt.Texts())
 	}
-	if dispRect.Y > 180 {
-		t.Fatalf("expected 领用 action in top sticky header (Y<=180), got Y=%.1f", dispRect.Y)
+	if editRect.Y > 180 {
+		t.Fatalf("expected 编辑 action in top sticky header (Y<=180), got Y=%.1f", editRect.Y)
 	}
-	if dispRect.H < 44 {
-		t.Fatalf("expected mobile 领用 touch target >= 44px, got %.1f", dispRect.H)
+	if editRect.H < 44 {
+		t.Fatalf("expected mobile 编辑 touch target >= 44px, got %.1f", editRect.H)
+	}
+	deductRect, ok := tt.Find("-10 μL")
+	if !ok || deductRect.H < 44 {
+		t.Fatalf("expected >=44px glove quick-deduct button, ok=%v rect=%+v texts=%v", ok, deductRect, tt.Texts())
 	}
 }
 
@@ -301,8 +306,9 @@ func TestSprint1VivariumRatDefaultDensityWeightPrecisionSplitAndMobileFields(t *
 		t.Fatalf("expected upcoming milestone preserved in child cage, got %+v", child.Milestones)
 	}
 
-	// 4. Mobile New Cage form renders 供应商 & 检疫适应期 inputs and >= 44px touch targets.
+	// 4. Mobile New Cage form renders simple core fields first; expanding 更多字段 reveals 供应商 & 检疫适应期.
 	w.OpenNewVivariumDialog()
+	w.vivS2().moreFieldsOpen = true
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
@@ -311,7 +317,7 @@ func TestSprint1VivariumRatDefaultDensityWeightPrecisionSplitAndMobileFields(t *
 	}, 402, 874)
 	tt.Frame()
 	if !tt.HasText("供应商 / 合格证号") || !tt.HasText("检疫适应期 (天)") {
-		t.Fatalf("mobile vivarium form missing 供应商 or 检疫适应期: %v", tt.Texts())
+		t.Fatalf("mobile vivarium form missing 供应商 or 检疫适应期 after expanding 更多字段: %v", tt.Texts())
 	}
 	if saveRect, found := tt.Find("保存笼卡"); !found || saveRect.H < 44 {
 		t.Fatalf("expected mobile 保存笼卡 button >= 44px, found=%v rect=%+v", found, saveRect)

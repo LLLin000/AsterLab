@@ -109,10 +109,16 @@ func (s *Shell) resolveHomeAgenda(targetDate, now time.Time) vault.DayAgendaProj
 	nowYMD := now.In(loc).Format("2006-01-02")
 
 	proj := vault.DayAgendaProjection{
-		TargetDate:        targetYMD,
-		OverdueIncomplete: append([]vault.AgendaEntry(nil), s.TodayAgenda.OverdueIncomplete...),
-		Waiting:           append([]vault.AgendaEntry(nil), s.TodayAgenda.Waiting...),
-		Unscheduled:       append([]vault.DocRef(nil), s.TodayAgenda.Unscheduled...),
+		TargetDate:  targetYMD,
+		Waiting:     append([]vault.AgendaEntry(nil), s.TodayAgenda.Waiting...),
+		Unscheduled: append([]vault.DocRef(nil), s.TodayAgenda.Unscheduled...),
+	}
+	for _, ov := range s.TodayAgenda.OverdueIncomplete {
+		// Overdue strictly means scheduled_date < TodayDate; never put today's in-progress items in overdue.
+		if ov.DocDate != "" && ov.DocDate >= nowYMD {
+			continue
+		}
+		proj.OverdueIncomplete = append(proj.OverdueIncomplete, ov)
 	}
 
 	seenDateRel := map[string]bool{}
@@ -227,6 +233,11 @@ func selectHomeResumeCandidate(selectedAg, todayAg vault.DayAgendaProjection, ex
 	if len(todayAg.DateActions) > 0 {
 		sorted := append([]vault.AgendaEntry(nil), todayAg.DateActions...)
 		sort.SliceStable(sorted, func(i, j int) bool {
+			ai := strings.EqualFold(sorted[i].Stage, string(StageInProgress)) || strings.EqualFold(sorted[i].Status, string(StageInProgress)) || strings.EqualFold(sorted[i].Status, "active")
+			aj := strings.EqualFold(sorted[j].Stage, string(StageInProgress)) || strings.EqualFold(sorted[j].Status, string(StageInProgress)) || strings.EqualFold(sorted[j].Status, "active")
+			if ai != aj {
+				return ai
+			}
 			ti, tj := agendaEntrySortTime(sorted[i]), agendaEntrySortTime(sorted[j])
 			if !ti.Equal(tj) {
 				if ti.IsZero() {
@@ -240,7 +251,7 @@ func selectHomeResumeCandidate(selectedAg, todayAg vault.DayAgendaProjection, ex
 			return sorted[i].RelPath < sorted[j].RelPath
 		})
 		top := sorted[0]
-		meta := "今日待办"
+		meta := ""
 		if !top.ForecastAt.IsZero() {
 			meta = "今日 · " + top.ForecastAt.Format("15:04")
 		} else if !top.PlannedAt.IsZero() {
@@ -699,13 +710,17 @@ func (s *Shell) renderHomeResumeStrip(tok theme.Tokens, cand homeResumeCandidate
 		statusCol = tok.WarningText
 	}
 	sub := cand.StepTitle
-	if sub == cand.Title {
+	if sub == cand.Title || sub == cand.Badge {
 		sub = ""
 	}
-	if sub != "" && cand.Meta != "" {
-		sub = sub + " · " + cand.Meta
+	meta := cand.Meta
+	if meta == cand.Badge {
+		meta = ""
+	}
+	if sub != "" && meta != "" {
+		sub = sub + " · " + meta
 	} else {
-		sub = firstNonEmptyStr(sub, cand.Meta)
+		sub = firstNonEmptyStr(sub, meta)
 	}
 	displayTitle := kit.MiddleTruncate(cand.Title, 44)
 
@@ -1146,11 +1161,16 @@ func (s *Shell) renderHomeUtilityColumn(tok theme.Tokens, isMobile bool) {
 		{key: "dilution", label: "配液", icon: lucide.Calculator(), toolID: "dilution"},
 		{key: "boxes", label: "冻存", icon: lucide.Snowflake(), toolID: "pantry", subTarget: "boxes"},
 		{key: "shelf", label: "试剂", icon: lucide.Package(), toolID: "pantry", subTarget: "shelf"},
+		{key: "vivarium", label: "动物房", icon: lucide.PawPrint(), toolID: "pantry", subTarget: "vivarium"},
 	}
 
 	renderToolTile := func(tb benchToolBtn, mobileStrip bool) {
+		padH := float32(tok.Spacing4)
+		if mobileStrip || isMobile {
+			padH = float32(tok.Spacing8)
+		}
 		attrs := []style.Attr{
-			style.Padding(float32(tok.Spacing12), float32(tok.Spacing8)),
+			style.Padding(float32(tok.Spacing12), padH),
 			style.Radius(float32(tok.ControlRadius)),
 			style.Align(style.Center), style.Justify(style.Center),
 			style.Background(tok.Surface),
@@ -1223,9 +1243,6 @@ func (s *Shell) renderHomeUtilityColumn(tok theme.Tokens, isMobile bool) {
 					})
 				})
 				s.shellMenuButton(moreBtn, func(m *shellMenu) {
-					m.Item("动物房").OnClick(func() {
-						s.OpenWorkbench("pantry", "vivarium")
-					})
 					m.Item("参考示例").OnClick(func() {
 						s.OpenWorkbench("sop", "")
 					})
@@ -1235,10 +1252,7 @@ func (s *Shell) renderHomeUtilityColumn(tok theme.Tokens, isMobile bool) {
 
 		if isMobile {
 			mobileRow1 := []benchToolBtn{toolsList[0], toolsList[1], toolsList[2]}
-			mobileRow2 := []benchToolBtn{
-				toolsList[3],
-				{key: "vivarium", label: "动物房", icon: lucide.PawPrint(), toolID: "pantry", subTarget: "vivarium"},
-			}
+			mobileRow2 := []benchToolBtn{toolsList[3], toolsList[4]}
 			ui.Column().Key("home-tools-bar").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Stretch), style.Gap(float32(tok.Spacing8))).Children(func() {
 					for _, tb := range mobileRow1 {

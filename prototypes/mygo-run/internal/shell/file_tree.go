@@ -79,6 +79,31 @@ func (s *Shell) confirmPendingDeleteFolder() {
 	s.Invalidate()
 }
 
+// effectiveTemplateFolder returns the normalized vault-relative template folder
+// (defaulting to vault.TemplatesDirName = "templates").
+func (s *Shell) effectiveTemplateFolder() string {
+	raw := ""
+	if s != nil {
+		raw = s.TemplateFolder
+	}
+	norm := strings.Trim(strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/"), "/")
+	if norm == "" || norm == "." {
+		return vault.TemplatesDirName
+	}
+	return norm
+}
+
+func (s *Shell) isTemplateFolderRel(rel string) bool {
+	norm := strings.Trim(strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/"), "/")
+	return norm != "" && norm == s.effectiveTemplateFolder()
+}
+
+func (s *Shell) isTemplateRelPath(rel string) bool {
+	norm := strings.Trim(strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/"), "/")
+	tf := s.effectiveTemplateFolder()
+	return norm == tf || strings.HasPrefix(norm, tf+"/")
+}
+
 // treeFolderDisplayName returns the localized label for system vault folders
 // so both visible text and accessible button labels stay in Chinese.
 func treeFolderDisplayName(node *vault.TreeNode) string {
@@ -124,7 +149,7 @@ func (s *Shell) selectedTreeFolder() string {
 				if idx := strings.LastIndexByte(norm, '/'); idx >= 0 {
 					parent := norm[:idx]
 					first := strings.ToLower(strings.SplitN(parent, "/", 2)[0])
-					if first == vault.TemplatesDirName || first == vault.AssetsDirName {
+					if s.isTemplateRelPath(parent) || first == vault.AssetsDirName {
 						return true, ""
 					}
 					return true, parent
@@ -145,7 +170,7 @@ func (s *Shell) selectedTreeFolder() string {
 		}
 	}
 	first := strings.ToLower(strings.SplitN(sel, "/", 2)[0])
-	if first == vault.TemplatesDirName || first == vault.AssetsDirName {
+	if s.isTemplateRelPath(sel) || first == vault.AssetsDirName {
 		return ""
 	}
 	if strings.HasSuffix(strings.ToLower(sel), ".asterml") {
@@ -515,7 +540,8 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 		if open {
 			icon = lucide.FolderOpen()
 		}
-		if node.Name == vault.TemplatesDirName {
+		isTplDir := s.isTemplateFolderRel(node.RelPath)
+		if isTplDir {
 			icon = lucide.BookOpen()
 		} else if node.Name == vault.AssetsDirName {
 			icon = lucide.Paperclip()
@@ -569,6 +595,14 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 					style.FontSize(float32(tok.TextData)), style.FontWeight(folderWeight), style.TextColor(tok.Text),
 					style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0),
 				).TooltipTruncated()
+				if isTplDir && !strings.EqualFold(dispName, "实验模板") {
+					ui.Text("模板").Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.TextColor(tok.TextMuted),
+						style.NoShrink(true),
+						style.SingleLine(true),
+					)
+				}
 			})
 		})
 		row.OnClick(func() {
@@ -650,7 +684,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 						})
 					}
 					if !foundTpl {
-						sub.Item("（在 templates/ 放入 .asterml 即可选用）").Disabled(true)
+						sub.Item("（在 " + s.effectiveTemplateFolder() + "/ 放入 .asterml 即可选用）").Disabled(true)
 					}
 				})
 			}
@@ -854,6 +888,12 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 				s.Invalidate()
 			})
 			m.Separator()
+			if isTemplate && s.OnInsertTemplate != nil {
+				m.Item("插入到当前实验").OnClick(func() {
+					s.OnInsertTemplate(entry.RelPath)
+					s.Invalidate()
+				})
+			}
 			if isTemplate && s.OnOpenTemplatePicker != nil {
 				m.Item("以此模板新建实验").OnClick(func() {
 					s.CreateTargetFolder = ""

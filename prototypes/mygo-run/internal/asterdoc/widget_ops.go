@@ -109,7 +109,7 @@ func (v *View) renderChecklist(data map[string]any) {
 				for idx, it := range items {
 					idx, it := idx, it
 					cid := firstNonEmpty(textValue(it, "id"), fmt.Sprintf("chk-%d", idx+1))
-					label := textValue(it, "label")
+					label := stripRawTaskListPrefix(textValue(it, "label"))
 					required, _ := it["required"].(bool)
 					blocking, _ := it["blocking"].(bool)
 					req := required || blocking
@@ -348,7 +348,7 @@ func (v *View) renderChecklist(data map[string]any) {
 			for idx, it := range items {
 				idx := idx
 				cid := textValue(it, "id")
-				label := textValue(it, "label")
+				label := stripRawTaskListPrefix(textValue(it, "label"))
 				required, _ := it["required"].(bool)
 				allowSkip, _ := it["allow_rule_skip"].(bool)
 				skipRule := textValue(it, "skip_rule")
@@ -3524,7 +3524,9 @@ func (v *View) renderAttachment(data map[string]any) {
 		return
 	}
 	if coreasterdoc.IsWBMembraneAttachment(data) {
-		v.renderWBMembrane(tok, data, editableDesign)
+		ui.Column().Key("wb-membrane-clip:"+moduleID).Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinWidth(0), mygostyle.Overflow(mygostyle.Clip)).Children(func() {
+			v.renderWBMembrane(tok, data, editableDesign)
+		})
 		return
 	}
 	if coreasterdoc.IsQuantCanvasAttachment(data) {
@@ -5232,6 +5234,17 @@ func renderCalcMixRatioBar(tok theme.Tokens, rows []CalcRow, excessRatio float64
 			)
 		}
 	})
+}
+
+// stripRawTaskListPrefix removes accidental leading raw markdown checkbox syntax
+// (e.g. "- [ ] ", "- [x] ", "* [ ] ") from checklist item labels so users always see
+// an interactive native checkbox rather than duplicate literal brackets.
+func stripRawTaskListPrefix(raw string) string {
+	s := strings.TrimSpace(raw)
+	if m := reMDTask.FindStringIndex(s); m != nil {
+		return strings.TrimSpace(s[m[1]:])
+	}
+	return raw
 }
 
 // nextUniqueChecklistID returns a monotonically increasing "chk-<N>" ID that

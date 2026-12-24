@@ -212,6 +212,12 @@ func TestP07PantryInlineDatePickerAndNoFakeDefault(t *testing.T) {
 		tt.Advance(40 * time.Millisecond)
 	}
 
+	// Expand 更多合规字段 (collapsed by default in Sprint 5 simple 3-field New Reagent form).
+	if err := tt.Click("更多合规字段"); err != nil {
+		t.Fatalf("failed to expand 更多合规字段: %v; texts=%v", err, tt.Texts())
+	}
+	tt.Frame()
+
 	// Open 购入日期 picker: must NOT silently write today's date into PantryPurchasedOn.
 	if err := tt.Click("购入日期 未设置"); err != nil {
 		t.Fatalf("failed to click 购入日期 未设置: %v; texts=%v", err, tt.Texts())

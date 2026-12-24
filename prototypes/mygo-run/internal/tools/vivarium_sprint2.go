@@ -27,6 +27,7 @@ import (
 // so internal/tools/tools.go does not need to be modified.
 type vivariumSprint2State struct {
 	batchTotalCount int
+	moreFieldsOpen  bool
 
 	selectedCageIDs  map[string]bool
 	tplMenuOpen      bool
@@ -1291,58 +1292,74 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 				style.Padding(t.Space(3), t.Space(4)+rightSafe, t.Space(3)+bottomSafe, t.Space(4)+leftSafe),
 				style.Gap(t.Space(3)),
 			).Children(func() {
-				// Top individual animal pills (#1 ✓ 224.5g | #2 称重中 | #3 待测)
-				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(t.Space(2))).Children(func() {
-					dm := st.weighDraftByCage[cg.ID]
-					for a := 1; a <= totalN; a++ {
-						a := a
-						active := a == st.weighAnimalIdx
-						val := 0.0
-						if dm != nil && dm[a] > 0 {
-							val = dm[a]
-						} else if iw, ok := savedMap[a]; ok && iw.CurrentG > 0 {
-							val = iw.CurrentG
-						}
-						subTxt := "待测"
-						titleTxt := fmt.Sprintf("#%d", a)
-						if active {
-							subTxt = "称重中"
-							if st.weighInputStr != "" {
-								subTxt = st.weighInputStr + "g"
+				// Individual animal pills in fixed 4-column rows so trailing pills (e.g. #5) keep identical width to #1
+				const pillCols = 4
+				dm := st.weighDraftByCage[cg.ID]
+				ui.Column().Key("viv-weigh-pills").Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
+					for rowStart := 1; rowStart <= totalN; rowStart += pillCols {
+						rowEnd := min(rowStart+pillCols-1, totalN)
+						ui.Row().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
+							for a := rowStart; a <= rowEnd; a++ {
+								a := a
+								active := a == st.weighAnimalIdx
+								val := 0.0
+								if dm != nil && dm[a] > 0 {
+									val = dm[a]
+								} else if iw, ok := savedMap[a]; ok && iw.CurrentG > 0 {
+									val = iw.CurrentG
+								}
+								subTxt := "待测"
+								titleTxt := fmt.Sprintf("#%d", a)
+								if active {
+									subTxt = "称重中"
+									if st.weighInputStr != "" {
+										subTxt = st.weighInputStr + " g"
+									}
+								} else if val > 0 {
+									titleTxt = fmt.Sprintf("#%d ✓", a)
+									subTxt = fmt.Sprintf("%.1f g", val)
+								}
+								bg, fg, subCol, bd := tok.Surface, tok.Text, tok.TextMuted, tok.Border
+								if active {
+									bg, fg, subCol, bd = tok.Text, tok.Canvas, tok.Canvas.Alpha(0.8), tok.Text
+								}
+								pill := ui.ButtonBase().Key(fmt.Sprintf("viv-weigh-pill-%d", a)).Label(fmt.Sprintf("个体 #%d", a)).
+									Style(
+										style.Grow(1),
+										style.Basis(0),
+										style.MinWidth(0),
+										style.MinHeight(t.Space(12)),
+										style.Padding(t.Space(1), t.Space(2)),
+										style.Radius(float32(tok.ControlRadius)),
+										style.Background(bg),
+										style.BorderWidth(1),
+										style.BorderColor(bd),
+										style.Align(style.Center),
+										style.Justify(style.Center),
+									).
+									OnClick(func() {
+										st.commitCurrentAnimalToDraft(w)
+										st.weighAnimalIdx = a
+										st.loadWeighInputForCurrent(w)
+										w.Invalidate()
+									})
+								pill.Children(func() {
+									ui.Column().Style(style.Align(style.Center)).Children(func() {
+										ui.Text(titleTxt).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fg), style.SingleLine(true))
+										ui.Text(subTxt).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(subCol), style.SingleLine(true))
+									})
+								})
 							}
-						} else if val > 0 {
-							titleTxt = fmt.Sprintf("#%d ✓", a)
-							subTxt = fmt.Sprintf("%.1fg", val)
-						}
-						bg, fg, subCol, bd := tok.Surface, tok.Text, tok.TextMuted, tok.Border
-						if active {
-							bg, fg, subCol, bd = tok.Text, tok.Canvas, tok.Canvas.Alpha(0.8), tok.Text
-						}
-						pill := ui.ButtonBase().Key(fmt.Sprintf("viv-weigh-pill-%d", a)).Label(fmt.Sprintf("个体 #%d", a)).
-							Style(
-								style.Grow(1),
-								style.Basis(0),
-								style.MinWidth(float32(tok.Spacing48)*1.7),
-								style.MinHeight(t.Space(12)),
-								style.Padding(t.Space(1), t.Space(2)),
-								style.Radius(float32(tok.ControlRadius)),
-								style.Background(bg),
-								style.BorderWidth(1),
-								style.BorderColor(bd),
-								style.Align(style.Center),
-								style.Justify(style.Center),
-							).
-							OnClick(func() {
-								st.commitCurrentAnimalToDraft(w)
-								st.weighAnimalIdx = a
-								st.loadWeighInputForCurrent(w)
-								w.Invalidate()
-							})
-						pill.Children(func() {
-							ui.Column().Style(style.Align(style.Center)).Children(func() {
-								ui.Text(titleTxt).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fg), style.SingleLine(true))
-								ui.Text(subTxt).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(subCol), style.SingleLine(true))
-							})
+							for pad := rowEnd - rowStart + 1; pad < pillCols; pad++ {
+								ui.Box().Style(
+									style.Grow(1),
+									style.Basis(0),
+									style.MinWidth(0),
+									style.Padding(t.Space(1), t.Space(2)),
+									style.BorderWidth(1),
+									style.BorderColor(style.Transparent),
+								)
+							}
 						})
 					}
 				})
@@ -1354,7 +1371,7 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 				}
 				if overMaxWeight {
 					kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerDanger,
-						fmt.Sprintf("超出物种生理上限（%.0fg），请核对输入", maxWeight), "", nil)
+						fmt.Sprintf("超出物种生理上限（%.0f g），请核对输入", maxWeight), "", nil)
 				}
 				ui.Row().Style(
 					style.Width(style.Fill),
@@ -1366,9 +1383,9 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 					style.Gap(t.Space(3)),
 					style.Align(style.Center),
 				).Children(func() {
-					// Left: Weight readout
+					// Left: Weight readout (razor-clean: number + live delta only when triggered)
 					ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
-						ui.Textf("个体 #%d 实时体重", st.weighAnimalIdx).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						ui.Textf("个体 #%d", st.weighAnimalIdx).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 						displayW := st.weighInputStr
 						if displayW == "" {
 							displayW = "0.0"
@@ -1379,23 +1396,21 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 						}
 						ui.Text(displayW+" g").Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Bold), style.TextColor(wtCol), style.FontFeatures("tnum"), style.SingleLine(true))
 						if overMaxWeight {
-							ui.Text("超出物种生理上限，请核对输入").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.DangerText))
+							ui.Text("超出物种生理上限").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.DangerText))
 						} else if baseline > 0 && curWeight > 0 {
 							if humaneAlert {
-								ui.Textf("较 D0 -%.1f%% · 触发人道终点复核", dropPct).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.DangerText), style.FontFeatures("tnum"))
+								ui.Textf("较 D0 -%.1f%% · 达人道终点", dropPct).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.DangerText), style.FontFeatures("tnum"))
 							} else {
 								sign := "+"
 								if deltaPct < 0 {
 									sign = ""
 								}
-								ui.Textf("较 D0 %s%.1f%% · 距人道终点安全", sign, deltaPct).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+								ui.Textf("较 D0 %s%.1f%%", sign, deltaPct).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 							}
-						} else {
-							ui.Text("输入体重后自动校验人道终点").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 						}
 					})
 
-					// Right: Selectable Gavage Calculator card
+					// Right: Selectable Gavage Calculator card (compact toggle, zero filler copy)
 					factorLabel := fmt.Sprintf("%.2g mL/10g", factor)
 					if st.weighCustomMode {
 						factorLabel = fmt.Sprintf("%s mL/kg", st.weighCustomMLPerKg)
@@ -1426,7 +1441,10 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 						}).
 						Children(func() {
 							ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1))).Children(func() {
-								ui.Textf("灌胃量 (%s)", factorLabel).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(t.Space(1))).Children(func() {
+									ui.Textf("灌胃量 · %s", factorLabel).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+									ui.Icon(lucide.ChevronDown()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+								})
 								gavText := fmt.Sprintf("%.2f mL", gavageML)
 								gavCol := tok.Text
 								if overMaxWeight {
@@ -1434,14 +1452,13 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 									gavCol = tok.DangerText
 								}
 								ui.Text(gavText).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(gavCol), style.FontFeatures("tnum"), style.SingleLine(true))
-								ui.Text("可点切换剂量系数").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 							})
 						})
 				})
 
 				if st.weighCustomMode {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-						ui.Text("自定义系数 (mL/kg):").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+						ui.Text("系数 (mL/kg):").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 						ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 							components.TextBox(w.pool().String("viv-custom-mlkg", &st.weighCustomMLPerKg), components.TextBoxOptions{Placeholder: "如 10 (=0.1 mL/10g)"}).
 								OnChange(func() { w.Invalidate() })
@@ -1449,7 +1466,7 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 					})
 				}
 
-				// D0 baseline & >=20% alert info strip
+				// Compact baseline strip; warning pill appears ONLY when >=20% drop actually triggers
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(t.Space(2))).Children(func() {
 					ui.Box().Style(
 						style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
@@ -1457,23 +1474,24 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 						style.Background(tok.RecessedWell),
 					).Children(func() {
 						if baseline > 0 {
-							ui.Textf("基线 D0: %.1fg", baseline).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.Text), style.SingleLine(true))
+							ui.Textf("D0 基线 %.1f g", baseline).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.Text), style.SingleLine(true))
 						} else {
-							ui.Text("基线 D0: 本次自动建档").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+							ui.Text("D0 基线 · 本次建档").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 						}
 					})
-					ui.Box().Style(
-						style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-						style.Radius(float32(tok.ControlRadius)),
-						style.Background(tok.DangerBg),
-						style.BorderWidth(1),
-						style.BorderColor(tok.Danger),
-					).Children(func() {
-						ui.Text("降幅 ≥20% 自动红标").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.DangerText), style.SingleLine(true))
-					})
+					if humaneAlert {
+						ui.Box().Key("viv-weigh-humane-alert").Style(
+							style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+							style.Radius(float32(tok.PillRadius)),
+							style.Background(tok.DangerBg),
+						).Children(func() {
+							ui.Textf("降幅 -%.1f%% · 达人道终点", dropPct).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.DangerText), style.FontFeatures("tnum"), style.SingleLine(true))
+						})
+					}
 				})
 
-				ui.Spacer()
+				// Mini Weight Trend Sparkline filling the middle area cleanly
+				renderWeighTrendSparkline(tok, cg, st.weighAnimalIdx, baseline, curWeight, overMaxWeight, humaneAlert, dm, savedMap, totalN)
 
 				// Oversized glove-friendly numeric keypad (>= 52px tall keys)
 				rows := [][]string{
@@ -1580,6 +1598,204 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 						})
 				})
 			})
+		})
+	})
+}
+
+// renderWeighTrendSparkline draws a sleek, zero-clutter GPU weight-trend card
+// inside the mobile weighing view between the readout card and keypad.
+func renderWeighTrendSparkline(
+	tok theme.Tokens,
+	cg VivariumCage,
+	animalIdx int,
+	baseline, curWeight float64,
+	overMaxWeight, humaneAlert bool,
+	draftMap map[int]float64,
+	savedMap map[int]vivarium.IndividualWeight,
+	totalN int,
+) {
+	measured := 0
+	for a := 1; a <= totalN; a++ {
+		if draftMap != nil && draftMap[a] > 0 {
+			measured++
+		} else if iw, ok := savedMap[a]; ok && iw.CurrentG > 0 {
+			measured++
+		} else if a == animalIdx && curWeight > 0 && !overMaxWeight {
+			measured++
+		}
+	}
+
+	type sparkPt struct {
+		label string
+		val   float64
+		live  bool
+	}
+	var pts []sparkPt
+	for _, we := range cg.WeightHistory {
+		if we.WeightG > 0 {
+			lbl := we.Date
+			if len(lbl) >= 10 {
+				lbl = lbl[5:]
+			}
+			pts = append(pts, sparkPt{label: lbl, val: we.WeightG})
+		}
+	}
+	if len(pts) == 0 && baseline > 0 {
+		pts = append(pts, sparkPt{label: "D0", val: baseline})
+	}
+	if curWeight > 0 && !overMaxWeight {
+		pts = append(pts, sparkPt{label: "本次", val: curWeight, live: true})
+	}
+
+	t := ui.Untrack(ui.Current().Theme)
+	ui.Column().Key("viv-weigh-sparkline").Style(
+		style.Width(style.Fill),
+		style.Grow(1),
+		style.Basis(0),
+		style.MinHeight(float32(tok.Spacing48)*2.0),
+		style.Padding(t.Space(3)),
+		style.Radius(float32(tok.PanelRadius)),
+		style.Background(tok.Surface),
+		style.BorderWidth(1),
+		style.BorderColor(tok.BorderSubtle),
+		style.Gap(t.Space(2)),
+	).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(t.Space(2))).Children(func() {
+			ui.Textf("体重趋势 · #%d", animalIdx).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true))
+			summary := fmt.Sprintf("本笼已测 %d/%d", measured, totalN)
+			if baseline > 0 && curWeight > 0 && !overMaxWeight {
+				deltaG := curWeight - baseline
+				sign := "+"
+				if deltaG < 0 {
+					sign = ""
+				}
+				summary = fmt.Sprintf("%s%.1f g · 已测 %d/%d", sign, deltaG, measured, totalN)
+			}
+			ui.Text(summary).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.SingleLine(true))
+		})
+
+		lineCol := tok.InfoText
+		if humaneAlert {
+			lineCol = tok.Danger
+		}
+		gridCol := tok.BorderSubtle
+		baseCol := tok.BorderStrong.Alpha(0.7)
+		warnCol := tok.Danger.Alpha(0.45)
+		dotBg := tok.Surface
+		lblCol := tok.TextMuted
+
+		ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(float32(tok.Spacing48)*1.1)).Draw(func(p *ui.Painter, r ui.Rect) {
+			padL := float32(tok.Spacing4)
+			padR := float32(tok.Spacing24) + float32(tok.Spacing8)
+			padT := float32(tok.Spacing8)
+			padB := float32(tok.Spacing16)
+			plotW := max(float32(16), r.W-padL-padR)
+			plotH := max(float32(16), r.H-padT-padB)
+			x0 := r.X + padL
+			y0 := r.Y + padT
+
+			// Subtle frame hairlines
+			p.Line(x0, y0, x0+plotW, y0, 1, gridCol)
+			p.Line(x0, y0+plotH, x0+plotW, y0+plotH, 1, gridCol)
+
+			if len(pts) == 0 {
+				p.Line(x0, y0+plotH*0.5, x0+plotW, y0+plotH*0.5, 1, baseCol)
+				return
+			}
+
+			minV, maxV := pts[0].val, pts[0].val
+			for _, pt := range pts {
+				if pt.val < minV {
+					minV = pt.val
+				}
+				if pt.val > maxV {
+					maxV = pt.val
+				}
+			}
+			if baseline > 0 {
+				if baseline < minV {
+					minV = baseline
+				}
+				if baseline > maxV {
+					maxV = baseline
+				}
+				thresh := baseline * 0.8
+				if humaneAlert || minV <= baseline*0.88 {
+					if thresh < minV {
+						minV = thresh
+					}
+				}
+			}
+			span := maxV - minV
+			if span < 0.5 {
+				span = max(1.0, maxV*0.16)
+				minV -= span * 0.5
+				maxV += span * 0.5
+			} else {
+				pad := span * 0.18
+				minV -= pad
+				maxV += pad
+			}
+			toY := func(v float64) float32 {
+				norm := (v - minV) / (maxV - minV)
+				if norm < 0 {
+					norm = 0
+				} else if norm > 1 {
+					norm = 1
+				}
+				return y0 + plotH - float32(norm)*plotH
+			}
+
+			// D0 baseline reference hairline
+			if baseline > 0 {
+				by := toY(baseline)
+				p.Line(x0, by, x0+plotW, by, 1, baseCol)
+				p.Text(p.ShapeText("D0", style.FontSize(float32(tok.TextMeta)-2), 0), x0+plotW+float32(tok.Spacing4), by-5, lblCol)
+				thresh := baseline * 0.8
+				if thresh >= minV && thresh <= maxV {
+					ty := toY(thresh)
+					p.Line(x0, ty, x0+plotW, ty, 1, warnCol)
+					p.Text(p.ShapeText("-20%", style.FontSize(float32(tok.TextMeta)-2), 0), x0+plotW+float32(tok.Spacing4), ty-5, warnCol)
+				}
+			}
+
+			// Smooth diagonal polyline via ui.Path + crisp point markers
+			if len(pts) > 1 {
+				spark := &ui.Path{}
+				for i, pt := range pts {
+					px := x0 + plotW*float32(i)/float32(len(pts)-1)
+					py := toY(pt.val)
+					if i == 0 {
+						spark.MoveTo(px, py)
+					} else {
+						spark.LineTo(px, py)
+					}
+				}
+				p.StrokePath(spark, 2, lineCol)
+			}
+			for i, pt := range pts {
+				var px float32
+				if len(pts) == 1 {
+					px = x0 + plotW*0.5
+				} else {
+					px = x0 + plotW*float32(i)/float32(len(pts)-1)
+				}
+				py := toY(pt.val)
+				dotR := float32(3.5)
+				if pt.live || i == len(pts)-1 {
+					dotR = 5.0
+				}
+				p.Fill(ui.Rect{X: px - dotR - 1.5, Y: py - dotR - 1.5, W: (dotR + 1.5) * 2, H: (dotR + 1.5) * 2}, dotBg, dotR+1.5)
+				p.Fill(ui.Rect{X: px - dotR, Y: py - dotR, W: dotR * 2, H: dotR * 2}, lineCol, dotR)
+			}
+
+			// Minimal X-axis first/last labels
+			firstLbl := pts[0].label
+			lastLbl := pts[len(pts)-1].label
+			p.Text(p.ShapeText(firstLbl, style.FontSize(float32(tok.TextMeta)-2), 0), x0, y0+plotH+3, lblCol)
+			if len(pts) > 1 && lastLbl != firstLbl {
+				p.Text(p.ShapeText(lastLbl, style.FontSize(float32(tok.TextMeta)-2), 0), max(x0+float32(tok.Spacing32), x0+plotW-float32(tok.Spacing24)), y0+plotH+3, lblCol)
+			}
 		})
 	})
 }

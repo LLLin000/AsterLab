@@ -411,3 +411,193 @@ func CheckOffRunMasterMixStep(run *ScientificRun, opID, compID string, actualUL 
 	}
 	return fmt.Errorf("未找到组分步骤 %q", compID)
 }
+
+// StripDuplicateStepNumbering removes one or more redundant leading numeric or step-label
+// prefixes (e.g. "1. 细胞换液", "1 1. 细胞换液", "01、细胞换液", "Step 1: ...", "第 1 步 ...")
+// until stable, so pairing a step index badge with a title never produces "1 1. ...".
+func StripDuplicateStepNumbering(t string) string {
+	cur := strings.TrimSpace(t)
+	for pass := 0; pass < 4; pass++ {
+		next := stripSingleLeadingStepNum(cur)
+		if next == cur || next == "" {
+			break
+		}
+		cur = next
+	}
+	return cur
+}
+
+func stripSingleLeadingStepNum(t string) string {
+	orig := strings.TrimSpace(t)
+	s := orig
+	// Strip optional English "Step " / "STEP " prefix (case-insensitive)
+	if len(s) >= 4 && strings.EqualFold(s[:4], "step") {
+		after := s[4:]
+		if after != "" && (after[0] == ' ' || after[0] == '\t' || after[0] == '-' || (after[0] >= '0' && after[0] <= '9')) {
+			s = strings.TrimLeft(after, " \t-:")
+		}
+	}
+	// Strip optional Chinese "第 1 步" / "第1步" prefix
+	if strings.HasPrefix(s, "第") {
+		rest := strings.TrimLeft(s[len("第"):], " \t")
+		j := 0
+		for j < len(rest) && rest[j] >= '0' && rest[j] <= '9' {
+			j++
+		}
+		if j > 0 {
+			after := strings.TrimLeft(rest[j:], " \t")
+			if strings.HasPrefix(after, "步") {
+				after = strings.TrimLeft(after[len("步"):], ".、:：)） \t-")
+				if after != "" {
+					return after
+				}
+			}
+		}
+	}
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	if i == 0 {
+		return orig
+	}
+	rest := s[i:]
+	// Support dotted sub-numbers like "1.2. " or "01. "
+	for len(rest) >= 2 && rest[0] == '.' && rest[1] >= '0' && rest[1] <= '9' {
+		k := 1
+		for k < len(rest) && rest[k] >= '0' && rest[k] <= '9' {
+			k++
+		}
+		rest = rest[k:]
+	}
+	for _, pfx := range []string{".", "、", ")", "）", ":", "：", "-", " ", "\t"} {
+		if strings.HasPrefix(rest, pfx) {
+			rest = strings.TrimLeft(rest, ".、)）:：- \t")
+			if rest != "" {
+				return rest
+			}
+			return orig
+		}
+	}
+	if s != orig && rest != "" {
+		return rest
+	}
+	return orig
+}
+
+// FormatStepHeaderDisplay formats a step index and title without duplicating numeric prefixes.
+func FormatStepHeaderDisplay(num, title string) string {
+	n := strings.TrimRight(strings.TrimSpace(num), ".、:： \t")
+	t := strings.TrimSpace(title)
+	if n == "" {
+		return StripDuplicateStepNumbering(t)
+	}
+	if t == "" {
+		return n + "."
+	}
+	return n + ". " + StripDuplicateStepNumbering(t)
+}
+
+// ExtractStepBodyProse extracts the plain-text markdown prose written directly beneath a
+// heading step (`#@ ...`) in frozenSource so Run mode always displays the author's step
+// instructions alongside the step title, skipping code fences, frontmatter, and duplicate lines.
+func ExtractStepBodyProse(frozenSource, stepID, stepNumber string, excludeLines ...string) string {
+	src := strings.ReplaceAll(frozenSource, "\r\n", "\n")
+	if strings.TrimSpace(src) == "" {
+		return ""
+	}
+	doc, err := Parse(src)
+	if err != nil || doc == nil {
+		return ""
+	}
+	st := CachedParseStepTree(src, doc, -1)
+	if st == nil || len(st.Flat) == 0 {
+		return ""
+	}
+	var target *StepNode
+	sid := strings.TrimSpace(stepID)
+	snum := strings.TrimRight(strings.TrimSpace(stepNumber), ".、:： \t")
+	if sid != "" {
+		for _, sn := range st.Flat {
+			if sn != nil && sn.ID == sid {
+				target = sn
+				break
+			}
+		}
+	}
+	if target == nil && snum != "" {
+		for _, sn := range st.Flat {
+			if sn != nil && strings.TrimRight(strings.TrimSpace(sn.Number), ".、:： \t") == snum {
+				target = sn
+				break
+			}
+		}
+	}
+	if target == nil && sid == "" && snum == "" {
+		target = st.Flat[0]
+	}
+	if target == nil || target.LineEnd < 0 || target.LineEnd >= len(src) {
+		return ""
+	}
+	scopeEnd := target.ScopeEnd
+	if scopeEnd <= target.LineEnd || scopeEnd > len(src) {
+		scopeEnd = len(src)
+	}
+	excluded := make(map[string]bool, len(excludeLines))
+	for _, ex := range excludeLines {
+		if norm := strings.TrimSpace(ex); norm != "" {
+			excluded[norm] = true
+		}
+	}
+	segment := src[target.LineEnd:scopeEnd]
+	lines := strings.Split(segment, "\n")
+	inFence := false
+	fenceTicks := 0
+	var out []string
+	for _, raw := range lines {
+		ln := strings.TrimRight(raw, "\r")
+		trimmed := strings.TrimSpace(ln)
+		if !inFence {
+			if tk := countLeadingBackticks(trimmed); tk >= 3 {
+				inFence = true
+				fenceTicks = tk
+				continue
+			}
+		} else {
+			if isClosingBacktickFence(trimmed, fenceTicks) {
+				inFence = false
+				fenceTicks = 0
+			}
+			continue
+		}
+		if trimmed == "" {
+			if len(out) > 0 && out[len(out)-1] != "" {
+				out = append(out, "")
+			}
+			continue
+		}
+		if _, isStep := ParseHeadingStepLine(ln); isStep {
+			break
+		}
+		if reMDTask.MatchString(ln) {
+			continue
+		}
+		if excluded[trimmed] {
+			continue
+		}
+		if strings.HasPrefix(trimmed, ">") {
+			inner := strings.TrimSpace(strings.TrimPrefix(trimmed, ">"))
+			if inner == "" || strings.HasPrefix(inner, "[!") || excluded[inner] {
+				continue
+			}
+			out = append(out, inner)
+			continue
+		}
+		out = append(out, trimmed)
+	}
+	for len(out) > 0 && out[len(out)-1] == "" {
+		out = out[:len(out)-1]
+	}
+	return strings.Join(out, "\n")
+}
+

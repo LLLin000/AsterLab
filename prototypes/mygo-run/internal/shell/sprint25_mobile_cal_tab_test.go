@@ -94,13 +94,13 @@ func TestSprint25CalendarHarvestDecouplingAndMobile3DayFolding(t *testing.T) {
 	}
 	for i := 1; i <= 17; i++ {
 		evs = append(evs, schedule.Event{
-			ID:       fmt.Sprintf("reagent-buy-rg-%d", i),
+			ID:       fmt.Sprintf("reagent-exp-rg-%d", i),
 			Domain:   schedule.DomainReagent,
-		Kind:     schedule.KindReagentPurchase,
+			Kind:     schedule.KindReagentExpirySoon,
 			DateYMD:  "2026-12-23",
-			Title:    fmt.Sprintf("购入 · 试剂-%d", i),
+			Title:    fmt.Sprintf("临期 · 试剂-%d", i),
 			Subtitle: "4°C 冷藏架",
-			Severity: schedule.SeverityInfo,
+			Severity: schedule.SeverityWarning,
 			SourceID: fmt.Sprintf("rg-%d", i),
 		})
 	}
@@ -175,7 +175,7 @@ func TestSprint25CalendarHarvestDecouplingAndMobile3DayFolding(t *testing.T) {
 	if !tt.HasText("试剂 · 17 项") {
 		t.Fatalf("expected mobile 3-day schedule to fold 17 reagent events into '试剂 · 17 项'")
 	}
-	if tt.HasText("购入 · 试剂-17") {
+	if tt.HasText("临期 · 试剂-17") {
 		t.Fatalf("expected individual reagent-17 row to remain folded before tap")
 	}
 
@@ -184,7 +184,7 @@ func TestSprint25CalendarHarvestDecouplingAndMobile3DayFolding(t *testing.T) {
 	}
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("购入 · 试剂-17") {
+	if !tt.HasText("临期 · 试剂-17") {
 		t.Fatalf("expected individual reagent row visible after tapping summary; texts=%q", tt.Texts())
 	}
 

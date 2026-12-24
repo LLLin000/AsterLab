@@ -339,9 +339,11 @@ type rawLANAdapter struct {
 }
 
 var virtualAdapterTokens = []string{
+	"mihomo", "clash", "sing-box", "singbox", "meta", "v2ray", "surge",
+	"flclash", "nekoray", "wireguard", "wg", "wintun", "tun", "tap", "utun",
 	"virtualbox", "vbox", "vmware", "vmnet", "hyper-v", "vethernet",
-	"docker", "wsl", "tailscale", "zerotier", "loopback", "utun",
-	"hamachi", "radmin", "clash", "npcap", "bridge", "virbr",
+	"docker", "wsl", "tailscale", "zerotier", "hamachi", "loopback",
+	"radmin", "npcap", "bridge", "virbr",
 }
 
 func isVirtualLANAdapter(name string, ip4 net.IP) bool {
@@ -351,22 +353,42 @@ func isVirtualLANAdapter(name string, ip4 net.IP) bool {
 			return true
 		}
 	}
-	if low == "tun" || low == "tap" || strings.HasPrefix(low, "tun") || strings.HasPrefix(low, "tap") {
-		return true
-	}
 	if ip4 != nil {
+		// RFC 2544 benchmark / proxy fake-IP range (Clash, Mihomo, sing-box, Surge, Shadowrocket).
+		if ip4[0] == 198 && (ip4[1] == 18 || ip4[1] == 19) {
+			return true
+		}
 		// VirtualBox Host-Only default subnet.
 		if ip4[0] == 192 && ip4[1] == 168 && ip4[2] == 56 {
 			return true
 		}
-		// Carrier-grade NAT (Tailscale / ZeroTier style overlay).
+		// Carrier-grade NAT (Tailscale / Clash Meta / ZeroTier overlay).
 		if ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
+			return true
+		}
+		// Link-local subnet.
+		if ip4[0] == 169 && ip4[1] == 254 {
 			return true
 		}
 		// Docker default bridge subnet.
 		if ip4[0] == 172 && ip4[1] == 17 {
 			return true
 		}
+	}
+	return false
+}
+
+func isProxyFakeOrLinkLocalIPv4(ip4 net.IP) bool {
+	if ip4 == nil {
+		return false
+	}
+	// RFC 2544 benchmark / proxy fake-IP range (198.18.0.0/15).
+	if ip4[0] == 198 && (ip4[1] == 18 || ip4[1] == 19) {
+		return true
+	}
+	// Link-local (169.254.0.0/16).
+	if ip4[0] == 169 && ip4[1] == 254 {
+		return true
 	}
 	return false
 }
@@ -390,7 +412,7 @@ func rankLANIPv4Candidates(raw []rawLANAdapter) []LANAdapterCandidate {
 	var list []scored
 	for _, item := range raw {
 		ip4 := item.ip.To4()
-		if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() || ip4.IsMulticast() || ip4.IsUnspecified() {
+		if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() || ip4.IsMulticast() || ip4.IsUnspecified() || isProxyFakeOrLinkLocalIPv4(ip4) {
 			continue
 		}
 		ipStr := ip4.String()
@@ -411,7 +433,7 @@ func rankLANIPv4Candidates(raw []rawLANAdapter) []LANAdapterCandidate {
 			score += 15
 		}
 		if isVirtualLANAdapter(item.name, ip4) {
-			score -= 100
+			score -= 1000
 		}
 		list = append(list, scored{
 			cand: LANAdapterCandidate{

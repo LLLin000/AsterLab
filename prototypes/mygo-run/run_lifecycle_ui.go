@@ -584,74 +584,11 @@ func renderMobileGroupSummaryStrip(tok theme.Tokens, runID string, doc *asterdoc
 }
 
 func stripLeadingStepNum(t string) string {
-	orig := strings.TrimSpace(t)
-	s := orig
-	// Strip optional English "Step " / "STEP " prefix (case-insensitive)
-	if len(s) >= 4 && strings.EqualFold(s[:4], "step") {
-		after := s[4:]
-		if after != "" && (after[0] == ' ' || after[0] == '\t' || after[0] == '-' || (after[0] >= '0' && after[0] <= '9')) {
-			s = strings.TrimLeft(after, " \t-:")
-		}
-	}
-	// Strip optional Chinese "第 1 步" / "第1步" prefix
-	if strings.HasPrefix(s, "第") {
-		rest := strings.TrimLeft(s[len("第"):], " \t")
-		j := 0
-		for j < len(rest) && rest[j] >= '0' && rest[j] <= '9' {
-			j++
-		}
-		if j > 0 {
-			after := strings.TrimLeft(rest[j:], " \t")
-			if strings.HasPrefix(after, "步") {
-				after = strings.TrimLeft(after[len("步"):], ".、:：)） \t-")
-				if after != "" {
-					return after
-				}
-			}
-		}
-	}
-	i := 0
-	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-		i++
-	}
-	if i == 0 {
-		return orig
-	}
-	rest := s[i:]
-	// Support dotted sub-numbers like "1.2. " or "01. "
-	for len(rest) >= 2 && rest[0] == '.' && rest[1] >= '0' && rest[1] <= '9' {
-		k := 1
-		for k < len(rest) && rest[k] >= '0' && rest[k] <= '9' {
-			k++
-		}
-		rest = rest[k:]
-	}
-	for _, pfx := range []string{".", "、", ")", "）", ":", "：", "-", " ", "\t"} {
-		if strings.HasPrefix(rest, pfx) {
-			rest = strings.TrimLeft(rest, ".、)）:：- \t")
-			if rest != "" {
-				return rest
-			}
-			return orig
-		}
-	}
-	if s != orig && rest != "" {
-		return rest
-	}
-	return orig
+	return asterdoc.StripDuplicateStepNumbering(t)
 }
 
 func formatRunStepHeader(num, title string) string {
-	n := strings.TrimRight(strings.TrimSpace(num), ".、:： \t")
-	t := strings.TrimSpace(title)
-	if n == "" {
-		return t
-	}
-	if t == "" {
-		return n + "."
-	}
-	t = stripLeadingStepNum(t)
-	return n + ". " + t
+	return asterdoc.FormatStepHeaderDisplay(num, title)
 }
 
 func (a *app) renderRunStepGroupedSelector(tok theme.Tokens, relPath string, run *asterdoc.ScientificRun, activeOp *asterdoc.RunOperationRecord) {
@@ -2201,8 +2138,27 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 		}
 	}
 
-	frozenDoc, _ := asterdoc.Parse(firstNonEmptyRun(run.FrozenDesignSource, currentDesignSource))
+	frozenSource := firstNonEmptyRun(run.FrozenDesignSource, currentDesignSource)
+	frozenDoc, _ := asterdoc.Parse(frozenSource)
 	mobileRun := runHeatmapMobile()
+	unfinishedCount := 0
+	for i := range run.Operations {
+		if run.Operations[i].Status != asterdoc.RunOpCompleted && run.Operations[i].Status != asterdoc.RunOpSkipped {
+			unfinishedCount++
+		}
+	}
+	var currentActiveOp *asterdoc.RunOperationRecord
+	for i := range run.Operations {
+		if run.Operations[i].OperationID == run.ActiveOperationID {
+			currentActiveOp = &run.Operations[i]
+			break
+		}
+	}
+	if currentActiveOp == nil && len(run.Operations) > 0 {
+		currentActiveOp = &run.Operations[0]
+	}
+	isFinalActiveOp := allOpsFinished || (currentActiveOp != nil && currentActiveOp.Status != asterdoc.RunOpCompleted && currentActiveOp.Status != asterdoc.RunOpSkipped && unfinishedCount <= 1)
+	bottomOwnsCompleteCTA := mobileRun && len(run.Operations) > 0 && isFinalActiveOp && run.Status == asterdoc.RunStatusRunning
 
 	var otherRunningTimer *asterdoc.RunOperationRecord
 	anyRunningTimer := false
@@ -2354,13 +2310,15 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 									}
 									a.saveUpdatedRun(relPath, run)
 								})
-								completeRunVariant := components.ButtonSecondary
-								if allOpsFinished || len(run.Operations) == 0 {
-									completeRunVariant = components.ButtonPrimary
+								if !bottomOwnsCompleteCTA {
+									completeRunVariant := components.ButtonSecondary
+									if allOpsFinished || len(run.Operations) == 0 {
+										completeRunVariant = components.ButtonPrimary
+									}
+									components.Button("完成执行", completeRunVariant).OnClick(func() {
+										a.completeRunAndSyncStage(relPath, run)
+									})
 								}
-								components.Button("完成执行", completeRunVariant).OnClick(func() {
-									a.completeRunAndSyncStage(relPath, run)
-								})
 							case asterdoc.RunStatusPaused:
 								components.Button("恢复执行", components.ButtonPrimary).OnClick(func() {
 									if a.rejectIfSealedForRun(relPath) {
@@ -2597,6 +2555,11 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 									}
 								}
 							})
+							ta.OnFocus(func(focused bool) {
+								if !focused {
+									runNoteDraftByKey[draftKey] = noteSig.Peek()
+								}
+							})
 							ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 								obsBtn := components.Button("记录现场观察", components.ButtonSecondary).Key("blank-run-submit-obs:" + run.RunID).Style(style.MinHeight(btnMinH))
 								if mobileRun {
@@ -2653,8 +2616,9 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 
 				// 3. Active Operation Detail Card
 				activeProj := asterdoc.ProjectRunOperation(*activeOp)
+				opDisplayHdr := formatRunStepHeader(activeOp.StepNumber, firstNonEmptyRun(activeOp.Title, activeOp.StepTitle))
 				ui.Row().Key("run-op-detail:"+activeOp.OperationID).Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Text(activeOp.Title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+					ui.Text(opDisplayHdr).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 					kit.Badge(runOpStatusLabel(activeOp.Status), runOpStatusTone(activeOp.Status))
 					if activeOp.ContainerTitle != "" {
 						kit.Badge("容器 "+activeOp.ContainerTitle, components.BadgeNeutral)
@@ -2675,7 +2639,33 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 					kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerWarning, "操作前置阻塞："+activeOp.BlockReason, "", nil)
 				}
 
-				a.renderRunStepRefStrip(tok, relPath, run, activeOp, firstNonEmptyRun(run.FrozenDesignSource, currentDesignSource))
+				stepExclude := make([]string, 0, len(activeOp.CheckItems)+4)
+				for _, ci := range activeOp.CheckItems {
+					stepExclude = append(stepExclude, ci.Text)
+				}
+				stepRefForDedup := asterdoc.ExtractStepRefSummary(frozenSource, activeOp.StepID)
+				for _, sp := range stepRefForDedup.StepProse {
+					if sp.Body != "" {
+						stepExclude = append(stepExclude, sp.Body)
+					}
+				}
+				if stepBody := asterdoc.ExtractStepBodyProse(frozenSource, activeOp.StepID, activeOp.StepNumber, stepExclude...); strings.TrimSpace(stepBody) != "" {
+					ui.Column().Key("run-op-prose:"+activeOp.OperationID).Style(
+						style.Width(style.Fill),
+						style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+						style.Radius(float32(tok.ControlRadius)),
+						style.Background(tok.Elevated.Alpha(0.65)),
+						style.Gap(float32(tok.Spacing4)),
+					).Children(func() {
+						ui.Text(stepBody).Style(
+							style.FontSize(float32(tok.TextBody)),
+							style.TextColor(tok.Text),
+							style.LineHeight(1.55),
+						)
+					})
+				}
+
+				a.renderRunStepRefStrip(tok, relPath, run, activeOp, frozenSource)
 
 				if len(activeOp.CheckItems) > 0 {
 					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
@@ -4671,6 +4661,11 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 						delete(runDeviationFeedbackByKey, noteFBKey)
 					}
 				})
+				ti.OnFocus(func(focused bool) {
+					if !focused {
+						runNoteDraftByKey[noteDraftKey] = noteSig.Peek()
+					}
+				})
 			})
 
 			// Clean 2-row thumb layout: secondary compact row (44dp) + full-width 48dp primary CTA
@@ -4816,6 +4811,11 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 					runNoteDraftByKey[noteDraftKey] = cur
 					if strings.TrimSpace(cur) != "" {
 						delete(runDeviationFeedbackByKey, noteFBKey)
+					}
+				})
+				ti.OnFocus(func(focused bool) {
+					if !focused {
+						runNoteDraftByKey[noteDraftKey] = noteSig.Peek()
 					}
 				})
 			})

@@ -1098,6 +1098,10 @@ func (w *Workspace) OpenNewPantryDialogInBox(box PantryBox, slot string) {
 	w.pantryDialogErr = ""
 	w.pantryDateSigs = nil
 	w.pantryDateOpen = nil
+	p5 := w.pantryS5()
+	p5.mobileEditMode = true
+	p5.customDeductOpen = false
+	p5.moreComplianceOpen = false
 	w.PantryDialogOpen = true
 	w.capturePantryFormSnapshot()
 	w.Invalidate()
