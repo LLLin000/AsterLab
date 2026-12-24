@@ -40,6 +40,9 @@ type SyncManifest struct {
 	UpdatedAt       string                   `json:"updatedAt"`
 	UpdatedByDevice string                   `json:"updatedByDevice,omitempty"`
 	Entries         map[string]ManifestEntry `json:"entries"`
+	SignatureHex    string                   `json:"signatureHex,omitempty"`
+	SignerKeyID     string                   `json:"signerKeyId,omitempty"`
+	SignerPubKeyHex string                   `json:"signerPubKeyHex,omitempty"`
 }
 
 // LocalFileState tracks the last synced baseline and local cache state per vault path.

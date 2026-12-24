@@ -518,6 +518,27 @@ func computeAuditEntryHash(ev AuditEvent) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+func sanitizeAuditDeviceID(deviceID string) string {
+	raw := strings.TrimSpace(deviceID)
+	var b strings.Builder
+	for _, r := range raw {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	s := strings.Trim(b.String(), "-")
+	if s == "" {
+		return "device"
+	}
+	return s
+}
+
+func (v *Vault) deviceAuditLogPath(deviceID string) string {
+	return v.systemPath("audit_log." + sanitizeAuditDeviceID(deviceID) + ".jsonl")
+}
+
 // AppendAuditEvent appends a hash-chained event record to `.asterlab/audit_log.jsonl`.
 func (v *Vault) AppendAuditEvent(actor, action, target string, details map[string]any) (AuditEvent, error) {
 	if v == nil || strings.TrimSpace(v.Root) == "" {
@@ -525,14 +546,29 @@ func (v *Vault) AppendAuditEvent(actor, action, target string, details map[strin
 	}
 	auditLogMu.Lock()
 	defer auditLogMu.Unlock()
+	return v.appendAuditEventToPathUnlocked(v.auditLogPath(), actor, action, target, details)
+}
 
+// AppendDeviceAuditEvent appends a hash-chained event record to a per-device
+// sharded ledger `.asterlab/audit_log.<sanitizedDeviceID>.jsonl` so multi-device
+// sync never encounters hash-chain merge conflicts.
+func (v *Vault) AppendDeviceAuditEvent(deviceID, actor, action, target string, details map[string]any) (AuditEvent, error) {
+	if v == nil || strings.TrimSpace(v.Root) == "" {
+		return AuditEvent{}, errors.New("vault: uninitialized vault")
+	}
+	auditLogMu.Lock()
+	defer auditLogMu.Unlock()
+	return v.appendAuditEventToPathUnlocked(v.deviceAuditLogPath(deviceID), actor, action, target, details)
+}
+
+func (v *Vault) appendAuditEventToPathUnlocked(logPath, actor, action, target string, details map[string]any) (AuditEvent, error) {
 	if err := os.MkdirAll(v.systemPath(), 0o755); err != nil {
 		return AuditEvent{}, err
 	}
 
 	prevHash := strings.Repeat("0", 64)
 	var nextSeq int64 = 1
-	existing, err := v.readAuditLogUnlocked()
+	existing, err := readAuditLogFileUnlocked(logPath)
 	if err != nil {
 		return AuditEvent{}, err
 	}
@@ -561,7 +597,7 @@ func (v *Vault) AppendAuditEvent(actor, action, target string, details map[strin
 	if err != nil {
 		return AuditEvent{}, err
 	}
-	f, err := os.OpenFile(v.auditLogPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return AuditEvent{}, err
 	}
@@ -587,7 +623,11 @@ func (v *Vault) ReadAuditLog() ([]AuditEvent, error) {
 }
 
 func (v *Vault) readAuditLogUnlocked() ([]AuditEvent, error) {
-	raw, err := os.ReadFile(v.auditLogPath())
+	return readAuditLogFileUnlocked(v.auditLogPath())
+}
+
+func readAuditLogFileUnlocked(logPath string) ([]AuditEvent, error) {
+	raw, err := os.ReadFile(logPath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -616,16 +656,8 @@ func (v *Vault) readAuditLogUnlocked() ([]AuditEvent, error) {
 	return out, nil
 }
 
-// VerifyAuditChain validates sequential numbering, prevHash linkage, and SHA-256 entry hashes
-// across the entire `.asterlab/audit_log.jsonl` ledger.
-func (v *Vault) VerifyAuditChain() (*AuditChainReport, error) {
-	if v == nil || strings.TrimSpace(v.Root) == "" {
-		return nil, errors.New("vault: uninitialized vault")
-	}
-	auditLogMu.Lock()
-	defer auditLogMu.Unlock()
-
-	events, err := v.readAuditLogUnlocked()
+func verifyAuditLogFileUnlocked(logPath string) (*AuditChainReport, error) {
+	events, err := readAuditLogFileUnlocked(logPath)
 	if err != nil {
 		return &AuditChainReport{
 			Valid:  false,
@@ -660,4 +692,61 @@ func (v *Vault) VerifyAuditChain() (*AuditChainReport, error) {
 		Count:    len(events),
 		HeadHash: head,
 	}, nil
+}
+
+// VerifyAuditChain validates sequential numbering, prevHash linkage, and SHA-256 entry hashes
+// across the entire `.asterlab/audit_log.jsonl` ledger.
+func (v *Vault) VerifyAuditChain() (*AuditChainReport, error) {
+	if v == nil || strings.TrimSpace(v.Root) == "" {
+		return nil, errors.New("vault: uninitialized vault")
+	}
+	auditLogMu.Lock()
+	defer auditLogMu.Unlock()
+	return verifyAuditLogFileUnlocked(v.auditLogPath())
+}
+
+// VerifyAllAuditChains verifies the legacy `.asterlab/audit_log.jsonl` ledger
+// plus every sharded per-device `.asterlab/audit_log.<device>.jsonl` file.
+func (v *Vault) VerifyAllAuditChains() (AuditChainReport, map[string]AuditChainReport) {
+	shards := map[string]AuditChainReport{}
+	if v == nil || strings.TrimSpace(v.Root) == "" {
+		return AuditChainReport{Valid: false, Reason: "vault: uninitialized vault"}, shards
+	}
+	auditLogMu.Lock()
+	defer auditLogMu.Unlock()
+
+	legacyRep, _ := verifyAuditLogFileUnlocked(v.auditLogPath())
+	var legacy AuditChainReport
+	if legacyRep != nil {
+		legacy = *legacyRep
+	}
+
+	entries, err := os.ReadDir(v.systemPath())
+	if err != nil {
+		return legacy, shards
+	}
+	for _, ent := range entries {
+		if ent.IsDir() {
+			continue
+		}
+		name := ent.Name()
+		lower := strings.ToLower(name)
+		const prefix = "audit_log."
+		const suffix = ".jsonl"
+		if !strings.HasPrefix(lower, prefix) || !strings.HasSuffix(lower, suffix) {
+			continue
+		}
+		if len(name) <= len(prefix)+len(suffix) {
+			continue
+		}
+		deviceID := name[len(prefix) : len(name)-len(suffix)]
+		if strings.TrimSpace(deviceID) == "" {
+			continue
+		}
+		rep, _ := verifyAuditLogFileUnlocked(filepath.Join(v.systemPath(), name))
+		if rep != nil {
+			shards[deviceID] = *rep
+		}
+	}
+	return legacy, shards
 }

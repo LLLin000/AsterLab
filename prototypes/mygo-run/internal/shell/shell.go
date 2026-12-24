@@ -115,6 +115,7 @@ const (
 )
 
 const (
+	SyncProviderLAN      = "lan"
 	SyncProviderWebDAV   = "webdav"
 	SyncProviderOneDrive = "onedrive"
 	SyncProviderGDrive   = "gdrive"
@@ -123,6 +124,8 @@ const (
 // NormalizeSyncProvider maps empty/unknown sync provider strings to canonical keys.
 func NormalizeSyncProvider(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case SyncProviderLAN:
+		return SyncProviderLAN
 	case SyncProviderOneDrive:
 		return SyncProviderOneDrive
 	case SyncProviderGDrive, "google_drive", "google":
@@ -132,25 +135,47 @@ func NormalizeSyncProvider(raw string) string {
 	}
 }
 
-// SyncSettings holds WebDAV / OneDrive / Google Drive connection parameters and the
-// dual-track scientific image download policy.
+// LANPeerView describes one paired LAN peer device shown in Settings → 同步.
+type LANPeerView struct {
+	DeviceID   string
+	DeviceName string
+	PairedAt   string
+	LastSyncAt string
+}
+
+// SyncSettings holds LAN direct sync and WebDAV / OneDrive / Google Drive connection
+// parameters, tamper alerts, and the dual-track scientific image download policy.
 type SyncSettings struct {
-	Provider          string // "webdav" | "onedrive" | "gdrive"
-	Enabled           bool
-	Endpoint          string
-	Username          string
-	Password          string
-	RemotePath        string
-	AutoIntervalMin   int
-	ImagePolicy       string // "preview_only" | "threshold" | "always_original"
-	ImageThresholdMB  int    // 1 | 2 | 5 | 10
-	WiFiOnlyOriginals bool
-	OAuthClientID     string
-	OAuthAuthorized   bool
-	OAuthAccountHint  string
-	OAuthUserCode     string
-	OAuthVerifyURL    string
-	OAuthPending      bool
+	Provider            string // "lan" | "webdav" | "onedrive" | "gdrive"
+	Enabled             bool
+	Endpoint            string
+	Username            string
+	Password            string
+	RemotePath          string
+	AutoIntervalMin     int
+	ImagePolicy         string // "preview_only" | "threshold" | "always_original"
+	ImageThresholdMB    int    // 1 | 2 | 5 | 10
+	WiFiOnlyOriginals   bool
+	OAuthClientID       string
+	OAuthAuthorized     bool
+	OAuthAccountHint    string
+	OAuthUserCode       string
+	OAuthVerifyURL      string
+	OAuthPending        bool
+	LANHostRunning      bool
+	LANHostAddr         string
+	LANPairingCode      string
+	LANPairingURI       string
+	LANPairingQRMatrix  [][]bool
+	LANPairingExpiresAt string
+	LANTLSFingerprint   string
+	LANPeerTarget       string
+	LANPeerCode         string
+	LANConnectedHost    string
+	LANPairedPeers      []LANPeerView
+	TamperAlertCount    int
+	TamperAlertSummary  string
+	CloudBetaExpanded   bool
 }
 
 // NormalizeImagePolicy maps syncengine.DownloadPolicyMode or UI policy values into canonical UI keys.
@@ -490,6 +515,9 @@ type Shell struct {
 	SyncConflicts            []SyncConflictItem
 	syncPrefsInited          bool
 	syncPasswordVisible      bool
+	cloudBetaUserSet         bool
+	lanConnectOtherExpanded  bool
+	lanQRCache               *lanQRCanvasCache
 	OnSaveSyncSettings       func()
 	OnTestSyncConnection     func()
 	OnTriggerSyncNow         func()
@@ -497,6 +525,12 @@ type Shell struct {
 	OnDisconnectCloudOAuth   func(provider string)
 	OnClearOriginalsCache    func()
 	OnResolveSyncConflict    func(relPath, conflictPath, choice string)
+	OnToggleLANHost          func(enable bool)
+	OnRefreshLANPairing      func()
+	OnPairLANHost            func(target, code string)
+	OnRevokeLANPeer          func(deviceID string)
+	OnDisconnectLANPeer      func()
+	OnSyncLANNow             func()
 	OnVaultBackupZip         func()
 	OnVaultRestoreZip        func()
 	OnSettingsChanged        func()

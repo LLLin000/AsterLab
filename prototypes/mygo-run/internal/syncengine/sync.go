@@ -2,6 +2,7 @@ package syncengine
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -38,6 +39,7 @@ type SyncReport struct {
 	Conflicts             []ConflictEntry `json:"conflicts,omitempty"`
 	CaseCollisions        []CaseCollision `json:"caseCollisions,omitempty"`
 	NeedsOriginalDownload []string        `json:"needsOriginalDownload,omitempty"`
+	TamperAlerts          []TamperAlert   `json:"tamperAlerts,omitempty"`
 	HTTPRequests          int64           `json:"httpRequests"`
 	ManifestUpdated       bool            `json:"manifestUpdated"`
 }
@@ -52,11 +54,15 @@ type CacheClearResult struct {
 // Engine orchestrates manifest-driven sync for a local AsterLab Vault across
 // WebDAV, OneDrive, and Google Drive RemoteStore backends.
 type Engine struct {
-	VaultRoot string
-	Client    RemoteStore
-	Policy    DownloadPolicy
-	DeviceID  string
-	NowFn     func() time.Time
+	VaultRoot             string
+	Client                RemoteStore
+	Policy                DownloadPolicy
+	DeviceID              string
+	NowFn                 func() time.Time
+	SignerKeyID           string
+	SignerPrivKey         ed25519.PrivateKey
+	TrustedPubKeys        map[string]ed25519.PublicKey
+	RequireSignedManifest bool
 }
 
 // NewEngine constructs a Sync Engine bound to vaultRoot and a configured RemoteStore.
@@ -114,9 +120,48 @@ func (e *Engine) Sync(ctx context.Context) (SyncReport, error) {
 	if err != nil {
 		return report, err
 	}
+	if remoteManifest.VaultRevision > 0 {
+		if state.LastSyncedVaultRev > 0 && remoteManifest.VaultRevision < state.LastSyncedVaultRev {
+			e.recordTamperAlert(
+				&report,
+				"manifest_rollback",
+				ManifestRelPath,
+				fmt.Sprintf("remote vaultRevision %d < local lastSyncedVaultRev %d", remoteManifest.VaultRevision, state.LastSyncedVaultRev),
+			)
+			report.VaultRevision = remoteManifest.VaultRevision
+			report.HTTPRequests = e.Client.RequestCount() - startReqs
+			return report, ErrManifestRollback
+		}
+		if e.RequireSignedManifest || remoteManifest.SignatureHex != "" {
+			if err := VerifyManifestSignature(remoteManifest, e.TrustedPubKeys); err != nil {
+				e.recordTamperAlert(&report, "manifest_signature", ManifestRelPath, err.Error())
+				report.VaultRevision = remoteManifest.VaultRevision
+				report.HTTPRequests = e.Client.RequestCount() - startReqs
+				return report, err
+			}
+		}
+	}
 	baseEntries := make(map[string]ManifestEntry, len(remoteManifest.Entries))
 	for k, v := range remoteManifest.Entries {
 		baseEntries[k] = v
+	}
+
+	sealedPaths, sealRefs := collectLocalSealedPaths(e.VaultRoot)
+	isWORMProtected := func(rel string) bool {
+		if IsImmutableSyncPath(rel) {
+			return true
+		}
+		_, ok := sealedPaths[strings.ToLower(rel)]
+		return ok
+	}
+	pendingSealVerify := map[string]struct{}{}
+	queueSealVerify := func(rel string) {
+		if IsSealRecordPath(rel) {
+			pendingSealVerify[rel] = struct{}{}
+		}
+		for _, sealRel := range sealRefs[strings.ToLower(rel)] {
+			pendingSealVerify[sealRel] = struct{}{}
+		}
 	}
 
 	manifestDirty := false
@@ -230,6 +275,10 @@ func (e *Engine) Sync(ctx context.Context) (SyncReport, error) {
 				continue
 			}
 			if hasLocal && hasRemote && !remoteEntry.Deleted {
+				if isWORMProtected(relPath) {
+					e.recordTamperAlert(&report, "worm_modify", relPath, "remote attempted to modify immutable or sealed path")
+					continue
+				}
 				if relPath == PantryLedgerRelPath {
 					updatedEntry, err := e.mergeAndUploadPantry(ctx, localInfo, remoteEntry, &report)
 					if err != nil {
@@ -261,6 +310,7 @@ func (e *Engine) Sync(ctx context.Context) (SyncReport, error) {
 					checkpointState()
 					return report, err
 				}
+				queueSealVerify(relPath)
 				dirtyStateOps++
 				continue
 			}
@@ -317,6 +367,10 @@ func (e *Engine) Sync(ctx context.Context) (SyncReport, error) {
 		if remoteChanged && !localChanged {
 			if remoteEntry.Deleted {
 				if hasLocal {
+					if isWORMProtected(relPath) {
+						e.recordTamperAlert(&report, "worm_delete", relPath, "remote attempted to delete immutable or sealed path")
+						continue
+					}
 					if err := os.Remove(localInfo.absPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 						checkpointState()
 						return report, err
@@ -327,11 +381,61 @@ func (e *Engine) Sync(ctx context.Context) (SyncReport, error) {
 				dirtyStateOps++
 				continue
 			}
+			if hasLocal && isWORMProtected(relPath) && localInfo.sha256 != remoteEntry.SHA256 {
+				e.recordTamperAlert(&report, "worm_modify", relPath, "remote attempted to modify immutable or sealed path")
+				continue
+			}
+			if IsDeviceAuditLogPath(relPath) {
+				remoteBytes, gErr := e.Client.GetVerified(ctx, relPath, remoteEntry.SHA256)
+				if gErr != nil {
+					checkpointState()
+					return report, gErr
+				}
+				var localBytes []byte
+				if hasLocal {
+					localBytes, _ = os.ReadFile(localInfo.absPath)
+				}
+				if vErr := verifyAuditLogUpdate(localBytes, remoteBytes); vErr != nil {
+					e.recordTamperAlert(&report, "audit_chain_broken", relPath, vErr.Error())
+					continue
+				}
+				if wErr := asterdoc.WriteFileAtomic(filepath.Join(e.VaultRoot, filepath.FromSlash(relPath)), remoteBytes); wErr != nil {
+					checkpointState()
+					return report, wErr
+				}
+				report.DownloadedOriginals = append(report.DownloadedOriginals, relPath)
+				state.Files[relPath] = LocalFileState{
+					RelPath:      relPath,
+					BaseSHA256:   remoteEntry.SHA256,
+					BaseRevision: remoteEntry.Revision,
+				}
+				dirtyStateOps++
+				continue
+			}
 			if err := e.pullRemoteEntry(ctx, relPath, remoteEntry, state, &report); err != nil {
 				checkpointState()
 				return report, err
 			}
+			queueSealVerify(relPath)
 			dirtyStateOps++
+		}
+	}
+
+	if len(pendingSealVerify) > 0 {
+		verifyList := make([]string, 0, len(pendingSealVerify))
+		for s := range pendingSealVerify {
+			verifyList = append(verifyList, s)
+		}
+		sort.Strings(verifyList)
+		for _, sealRel := range verifyList {
+			rawSeal, rErr := os.ReadFile(filepath.Join(e.VaultRoot, filepath.FromSlash(sealRel)))
+			if rErr != nil {
+				e.recordTamperAlert(&report, "seal_invalid", sealRel, rErr.Error())
+				continue
+			}
+			if vErr := VerifySealBytesAgainstVault(e.VaultRoot, rawSeal); vErr != nil {
+				e.recordTamperAlert(&report, "seal_invalid", sealRel, vErr.Error())
+			}
 		}
 	}
 
@@ -564,6 +668,11 @@ func (e *Engine) commitManifestWithCAS(
 		curManifest.VaultRevision++
 		curManifest.UpdatedAt = e.nowUTC().Format(time.RFC3339)
 		curManifest.UpdatedByDevice = e.DeviceID
+		if e.SignerPrivKey != nil {
+			if err := SignManifest(curManifest, e.SignerKeyID, e.SignerPrivKey); err != nil {
+				return err
+			}
+		}
 		manifestBytes, err := MarshalManifest(curManifest)
 		if err != nil {
 			return err
@@ -578,6 +687,23 @@ func (e *Engine) commitManifestWithCAS(
 		latest, latestETag, fErr := e.fetchRemoteManifestWithETag(ctx)
 		if fErr != nil {
 			return fErr
+		}
+		if latest.VaultRevision > 0 {
+			if state.LastSyncedVaultRev > 0 && latest.VaultRevision < state.LastSyncedVaultRev {
+				e.recordTamperAlert(
+					report,
+					"manifest_rollback",
+					ManifestRelPath,
+					fmt.Sprintf("remote vaultRevision %d < local lastSyncedVaultRev %d", latest.VaultRevision, state.LastSyncedVaultRev),
+				)
+				return ErrManifestRollback
+			}
+			if e.RequireSignedManifest || latest.SignatureHex != "" {
+				if err := VerifyManifestSignature(latest, e.TrustedPubKeys); err != nil {
+					e.recordTamperAlert(report, "manifest_signature", ManifestRelPath, err.Error())
+					return err
+				}
+			}
 		}
 		// 3-way merge our non-overlapping local mutations into latest remote manifest.
 		for relPath, myEntry := range localMutations {
@@ -884,6 +1010,15 @@ func (e *Engine) nowUTC() time.Time {
 		return e.NowFn().UTC()
 	}
 	return time.Now().UTC()
+}
+
+func (e *Engine) recordTamperAlert(report *SyncReport, kind, relPath, detail string) {
+	report.TamperAlerts = append(report.TamperAlerts, TamperAlert{
+		Kind:       kind,
+		RelPath:    relPath,
+		Detail:     detail,
+		DetectedAt: e.nowUTC().Format(time.RFC3339),
+	})
 }
 
 func buildConflictCopyPath(relPath, device, timestamp string) string {

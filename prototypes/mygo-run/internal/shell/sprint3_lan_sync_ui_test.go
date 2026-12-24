@@ -1,0 +1,368 @@
+package shell
+
+import (
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func sampleQRMatrix(n int) [][]bool {
+	m := make([][]bool, n)
+	for r := 0; r < n; r++ {
+		m[r] = make([]bool, n)
+		for c := 0; c < n; c++ {
+			inTL := r < 7 && c < 7
+			inTR := r < 7 && c >= n-7
+			inBL := r >= n-7 && c < 7
+			if inTL || inTR || inBL {
+				lr, lc := r, c
+				if inTR {
+					lc = c - (n - 7)
+				}
+				if inBL {
+					lr = r - (n - 7)
+				}
+				border := lr == 0 || lr == 6 || lc == 0 || lc == 6
+				center := lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4
+				m[r][c] = border || center
+				continue
+			}
+			m[r][c] = (r*3+c*5+r*c)%3 == 0
+		}
+	}
+	return m
+}
+
+func saveSprint3Shot(t *testing.T, name string, tt *ui.Tester) {
+	t.Helper()
+	outDir := strings.TrimSpace(os.Getenv("ASTERLAB_SPRINT3_SHOTS"))
+	if outDir == "" {
+		return
+	}
+	img := tt.Image()
+	if img == nil {
+		return
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", outDir, err)
+	}
+	p := filepath.Join(outDir, name)
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatalf("create %s: %v", p, err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		t.Fatalf("encode %s: %v", p, err)
+	}
+}
+
+func TestNormalizeSyncProviderLAN(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"lan", SyncProviderLAN},
+		{" LAN ", SyncProviderLAN},
+		{"onedrive", SyncProviderOneDrive},
+		{"gdrive", SyncProviderGDrive},
+		{"google_drive", SyncProviderGDrive},
+		{"google", SyncProviderGDrive},
+		{"webdav", SyncProviderWebDAV},
+		{"", SyncProviderWebDAV},
+		{"unknown", SyncProviderWebDAV},
+	}
+	for _, tc := range cases {
+		if got := NormalizeSyncProvider(tc.in); got != tc.want {
+			t.Fatalf("NormalizeSyncProvider(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestDesktopLANSyncHostQRPairingAndRevoke(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		mode := "light"
+		if dark {
+			mode = "dark"
+		}
+		t.Run(mode, func(t *testing.T) {
+			var refreshCalls int
+			var revokedID string
+			var toggledTo *bool
+
+			s := &Shell{
+				TodayDate:         "2026-12-24",
+				VaultSettingsOpen: true,
+				SettingsView:      SettingsState{Category: "sync"},
+				SyncSettings: SyncSettings{
+					Provider:            SyncProviderLAN,
+					LANHostRunning:      true,
+					LANHostAddr:         "https://192.168.1.42:8443",
+					LANPairingCode:      "482917",
+					LANPairingURI:       "asterlab://pair?host=192.168.1.42:8443",
+					LANPairingQRMatrix:  sampleQRMatrix(25),
+					LANPairingExpiresAt: "13:05",
+					LANTLSFingerprint:   "abcdef0123456789fedcba9876543210",
+					LANPairedPeers: []LANPeerView{
+						{
+							DeviceID:   "iphone-lab-01",
+							DeviceName: "Lin 的 iPhone",
+							PairedAt:   "12-24 12:50",
+							LastSyncAt: "12-24 12:58",
+						},
+					},
+				},
+				OnToggleLANHost: func(enable bool) {
+					v := enable
+					toggledTo = &v
+				},
+				OnRefreshLANPairing: func() { refreshCalls++ },
+				OnRevokeLANPeer:     func(deviceID string) { revokedID = deviceID },
+			}
+
+			tt := renderThemeViewport(s.RenderSplitView, dark, 1280, 800)
+			tt.Frame()
+			advanceMobileFrames(tt, 220*time.Millisecond)
+			saveSprint3Shot(t, "sprint3_desktop_lan_host_"+mode+".png", tt)
+
+			for _, want := range []string{
+				"局域网直连同步",
+				"推荐",
+				"0 账号 · 局域网加密直连 · 私钥不出设备",
+				"开启局域网主机（供手机扫码同步）",
+				"6 位一次性配对码",
+				"482 917",
+				"https://192.168.1.42:8443",
+				"SHA-256: abcdef01…543210",
+				"刷新配对码",
+				"已信任设备 · 1 台",
+				"Lin 的 iPhone",
+				"云同步（Beta）",
+			} {
+				if !tt.HasText(want) {
+					t.Fatalf("[%s] missing %q; texts=%q", mode, want, tt.Texts())
+				}
+			}
+
+			// Verify QR code canvas exists with substantial square dimensions and non-uniform pixels (drawn!).
+			qrRect, ok := tt.Find("局域网配对二维码")
+			if !ok || qrRect.W < 100 || qrRect.H < 100 {
+				t.Fatalf("[%s] expected rendered QR canvas >=100x100, got ok=%v rect=%+v", mode, ok, qrRect)
+			}
+			img := tt.Image()
+			if img != nil {
+				darkCount, lightCount := 0, 0
+				x0, x1 := int(qrRect.X)+4, int(qrRect.X+qrRect.W)-4
+				y0, y1 := int(qrRect.Y)+4, int(qrRect.Y+qrRect.H)-4
+				b := img.Bounds()
+				if x0 < b.Min.X {
+					x0 = b.Min.X
+				}
+				if y0 < b.Min.Y {
+					y0 = b.Min.Y
+				}
+				if x1 > b.Max.X {
+					x1 = b.Max.X
+				}
+				if y1 > b.Max.Y {
+					y1 = b.Max.Y
+				}
+				for y := y0; y < y1; y += 2 {
+					for x := x0; x < x1; x += 2 {
+						r, g, bl, _ := img.At(x, y).RGBA()
+						lum := (r + g + bl) / 3
+						if lum < 0x4000 {
+							darkCount++
+						} else if lum > 0xC000 {
+							lightCount++
+						}
+					}
+				}
+				if darkCount < 50 || lightCount < 50 {
+					t.Fatalf("[%s] QR canvas pixels look blank (dark=%d light=%d rect=%+v)", mode, darkCount, lightCount, qrRect)
+				}
+			}
+
+			// Cloud beta section MUST start collapsed when LAN host is running.
+			if tt.HasText("WebDAV 多端同步") {
+				t.Fatalf("[%s] expected 云同步（Beta） collapsed by default when LAN host is running", mode)
+			}
+
+			if !scrollSettingsUntilFound(tt, "刷新配对码", 1280, 800) {
+				t.Fatalf("[%s] could not scroll to 刷新配对码", mode)
+			}
+			if err := tt.Click("刷新配对码"); err != nil {
+				t.Fatalf("[%s] click 刷新配对码: %v", mode, err)
+			}
+			tt.Frame()
+			if refreshCalls != 1 {
+				t.Fatalf("[%s] expected OnRefreshLANPairing=1, got %d", mode, refreshCalls)
+			}
+
+			if !scrollSettingsUntilFound(tt, "移除 Lin 的 iPhone", 1280, 800) {
+				t.Fatalf("[%s] could not scroll to 移除 Lin 的 iPhone", mode)
+			}
+			if err := tt.Click("移除 Lin 的 iPhone"); err != nil {
+				t.Fatalf("[%s] click 移除 Lin 的 iPhone: %v", mode, err)
+			}
+			tt.Frame()
+			if revokedID != "iphone-lab-01" {
+				t.Fatalf("[%s] expected OnRevokeLANPeer(iphone-lab-01), got %q", mode, revokedID)
+			}
+
+			if !scrollSettingsUntilFound(tt, "开启局域网主机（供手机扫码同步）", 1280, 800) {
+				t.Fatalf("[%s] could not scroll to host toggle", mode)
+			}
+			if err := tt.Click("开启局域网主机（供手机扫码同步）"); err != nil {
+				t.Fatalf("[%s] click host toggle: %v", mode, err)
+			}
+			tt.Frame()
+			if toggledTo == nil || *toggledTo {
+				t.Fatalf("[%s] expected OnToggleLANHost(false), got %v", mode, toggledTo)
+			}
+		})
+	}
+}
+
+func TestMobileLANSyncPairingAndConnectedTouchTargets(t *testing.T) {
+	var pairedTarget, pairedCode string
+	var syncCalls, unpairCalls int
+
+	s := &Shell{
+		TodayDate:          "2026-12-24",
+		ForceMobilePreview: true,
+		VaultSettingsOpen:  true,
+		SettingsView:       SettingsState{Category: "sync"},
+		SyncSettings: SyncSettings{
+			Provider:      SyncProviderLAN,
+			LANPeerTarget: "asterlab://pair?host=192.168.1.42:8443",
+			LANPeerCode:   "482917",
+		},
+		OnPairLANHost: func(target, code string) {
+			pairedTarget = target
+			pairedCode = code
+		},
+		OnSyncLANNow:        func() { syncCalls++ },
+		OnDisconnectLANPeer: func() { unpairCalls++ },
+	}
+
+	tt := ui.NewTesterWith(func() {
+		s.RenderSplitView()
+	}, 402, 874, ui.TesterOptions{Dark: false})
+	tt.SetInsets(44, 0, 34, 0)
+	tt.Frame()
+	advanceMobileFrames(tt, 240*time.Millisecond)
+	saveSprint3Shot(t, "sprint3_mobile_lan_pair_402x874.png", tt)
+
+	for _, want := range []string{
+		"局域网直连同步",
+		"推荐",
+		"配对桌面主机",
+		"配对并连接",
+		"云同步（Beta）",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q on mobile unpaired LAN sync; texts=%q", want, tt.Texts())
+		}
+	}
+	pairRect, ok := tt.Find("提交配对并连接")
+	if !ok || pairRect.H < 44 {
+		t.Fatalf("mobile 配对并连接 touch target must be >=44px, got ok=%v rect=%+v", ok, pairRect)
+	}
+	if err := tt.Click("提交配对并连接"); err != nil {
+		t.Fatalf("click 配对并连接: %v", err)
+	}
+	tt.Frame()
+	if pairedTarget != "asterlab://pair?host=192.168.1.42:8443" || pairedCode != "482917" {
+		t.Fatalf("unexpected pair args: target=%q code=%q", pairedTarget, pairedCode)
+	}
+
+	// Switch to connected state and verify >=44px "立即局域网同步" and "解除配对" controls.
+	s.SyncSettings.LANConnectedHost = "Lab-Desktop (192.168.1.42:8443)"
+	s.SyncState.Status = "synced"
+	s.SyncState.LastSyncText = "12-24 12:59"
+	s.Invalidate()
+	tt.Frame()
+	advanceMobileFrames(tt, 200*time.Millisecond)
+	saveSprint3Shot(t, "sprint3_mobile_lan_connected_402x874.png", tt)
+
+	if !tt.HasText("已配对主机 · Lab-Desktop (192.168.1.42:8443)") {
+		t.Fatalf("missing connected host label; texts=%q", tt.Texts())
+	}
+	syncRect, ok := tt.Find("执行立即局域网同步")
+	if !ok || syncRect.H < 44 {
+		t.Fatalf("mobile 立即局域网同步 touch target must be >=44px, got ok=%v rect=%+v", ok, syncRect)
+	}
+	unpairRect, ok := tt.Find("解除局域网配对")
+	if !ok || unpairRect.H < 44 {
+		t.Fatalf("mobile 解除配对 touch target must be >=44px, got ok=%v rect=%+v", ok, unpairRect)
+	}
+	if err := tt.Click("执行立即局域网同步"); err != nil {
+		t.Fatalf("click 立即局域网同步: %v (syncRect=%+v unpairRect=%+v)", err, syncRect, unpairRect)
+	}
+	tt.Frame()
+	advanceMobileFrames(tt, 120*time.Millisecond)
+	if err := tt.Click("解除局域网配对"); err != nil {
+		t.Fatalf("click 解除配对: %v (syncRect=%+v unpairRect=%+v)", err, syncRect, unpairRect)
+	}
+	tt.Frame()
+	if syncCalls != 1 || unpairCalls != 1 {
+		t.Fatalf("expected syncCalls=1 unpairCalls=1, got %d, %d", syncCalls, unpairCalls)
+	}
+}
+
+func TestTamperAlertBannerAndCloudBetaToggle(t *testing.T) {
+	s := &Shell{
+		TodayDate:         "2026-12-24",
+		VaultSettingsOpen: true,
+		SettingsView:      SettingsState{Category: "sync"},
+		SyncSettings: SyncSettings{
+			Provider:           SyncProviderLAN,
+			TamperAlertCount:   2,
+			TamperAlertSummary: "检测到 2 项完整性异常：已阻止覆盖已封存实验 exp-01.asterml 与回滚审计链",
+		},
+	}
+
+	tt := renderThemeViewport(s.RenderSplitView, false, 1280, 800)
+	tt.Frame()
+	advanceMobileFrames(tt, 200*time.Millisecond)
+	saveSprint3Shot(t, "sprint3_desktop_tamper_alert.png", tt)
+
+	if !tt.HasText(s.SyncSettings.TamperAlertSummary) {
+		t.Fatalf("expected tamper alert banner visible; texts=%q", tt.Texts())
+	}
+	if tt.HasText("WebDAV 多端同步") {
+		t.Fatalf("expected 云同步（Beta） collapsed initially with Provider=lan")
+	}
+
+	// Expand 云同步（Beta） -> WebDAV / OneDrive / Google Drive pills appear.
+	if !scrollSettingsUntilFound(tt, "云同步（Beta）", 1280, 800) {
+		t.Fatalf("could not find 云同步（Beta） header")
+	}
+	if err := tt.Click("云同步（Beta）"); err != nil {
+		t.Fatalf("click 云同步（Beta） to expand: %v", err)
+	}
+	tt.Frame()
+	for _, want := range []string{"WebDAV 多端同步", "WebDAV", "OneDrive", "Google Drive"} {
+		if !tt.HasText(want) {
+			t.Fatalf("expected %q after expanding 云同步（Beta）; texts=%q", want, tt.Texts())
+		}
+	}
+
+	// Collapse again cleanly.
+	if !scrollSettingsUntilFound(tt, "云同步（Beta）", 1280, 800) {
+		t.Fatalf("could not scroll back to 云同步（Beta） header")
+	}
+	if err := tt.Click("云同步（Beta）"); err != nil {
+		t.Fatalf("click 云同步（Beta） to collapse: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("WebDAV 多端同步") {
+		t.Fatalf("expected 云同步（Beta） collapsed after second click")
+	}
+}

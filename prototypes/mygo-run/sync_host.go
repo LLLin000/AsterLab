@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,6 +23,8 @@ import (
 	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/shell"
 	"asterlab-mygo-prototype/internal/syncengine"
+	"asterlab-mygo-prototype/internal/uikit/kit"
+	"asterlab-mygo-prototype/internal/vault"
 	mygo "github.com/egoist/mygo"
 	"github.com/egoist/mygo/netproxy"
 )
@@ -29,7 +33,14 @@ var (
 	defaultProxiedSyncHTTPClient = &http.Client{Transport: netproxy.Transport()}
 	networkMeteredKnown          atomic.Bool
 	networkMeteredVal            atomic.Bool
+
+	lanHostsMu      sync.Mutex
+	lanHostsByApp   = map[*app]*syncengine.LANHostServer{}
+	tamperAlertsMu  sync.Mutex
+	tamperByApp     = map[*app][]syncengine.TamperAlert{}
 )
+
+const lanPairingTicketTTL = 5 * time.Minute
 
 func currentNetworkMetered() bool {
 	if testing.Testing() {
@@ -57,25 +68,27 @@ const syncConfigRelPath = ".asterlab/sync_config.json"
 // `<Vault>/.asterlab/sync_config.json`. Passwords are NEVER written to disk;
 // they are stored exclusively via mygo.Secrets (with a memory-only test fallback).
 type syncHostConfig struct {
-	Provider                        string                        `json:"provider,omitempty"` // "webdav" | "onedrive" | "gdrive"
-	Enabled                         bool                          `json:"enabled"`
-	BaseURL                         string                        `json:"baseUrl"`
-	Username                        string                        `json:"username"`
-	Password                        string                        `json:"-"`
-	RemotePath                      string                        `json:"remotePath,omitempty"`
-	AutoIntervalMin                 int                           `json:"autoIntervalMin,omitempty"`
-	OAuthClientID                   string                        `json:"oauthClientId,omitempty"`
-	OAuthAuthorized                 bool                          `json:"oauthAuthorized,omitempty"`
-	OAuthAccountHint                string                        `json:"oauthAccountHint,omitempty"`
-	PolicyMode                      syncengine.DownloadPolicyMode `json:"policyMode"`
-	ThresholdBytes                  int64                         `json:"thresholdBytes"`
-	WiFiOnlyForOriginals            bool                          `json:"wifiOnlyForOriginals"`
-	AutoPruneMobileOriginalOnUpload bool                          `json:"autoPruneMobileOriginalOnUpload,omitempty"`
-	ForceNutstoreMode               bool                          `json:"forceNutstoreMode,omitempty"`
-	DeviceID                        string                        `json:"deviceId"`
-	LastSyncAt                      string                        `json:"lastSyncAt,omitempty"`
-	LastVaultRevision               int64                         `json:"lastVaultRevision,omitempty"`
-	LastError                       string                        `json:"lastError,omitempty"`
+	Provider                        string                          `json:"provider,omitempty"` // "lan" | "webdav" | "onedrive" | "gdrive"
+	Enabled                         bool                            `json:"enabled"`
+	BaseURL                         string                          `json:"baseUrl"`
+	Username                        string                          `json:"username"`
+	Password                        string                          `json:"-"`
+	RemotePath                      string                          `json:"remotePath,omitempty"`
+	AutoIntervalMin                 int                             `json:"autoIntervalMin,omitempty"`
+	OAuthClientID                   string                          `json:"oauthClientId,omitempty"`
+	OAuthAuthorized                 bool                            `json:"oauthAuthorized,omitempty"`
+	OAuthAccountHint                string                          `json:"oauthAccountHint,omitempty"`
+	PolicyMode                      syncengine.DownloadPolicyMode   `json:"policyMode"`
+	ThresholdBytes                  int64                           `json:"thresholdBytes"`
+	WiFiOnlyForOriginals            bool                            `json:"wifiOnlyForOriginals"`
+	AutoPruneMobileOriginalOnUpload bool                            `json:"autoPruneMobileOriginalOnUpload,omitempty"`
+	ForceNutstoreMode               bool                            `json:"forceNutstoreMode,omitempty"`
+	DeviceID                        string                          `json:"deviceId"`
+	LastSyncAt                      string                          `json:"lastSyncAt,omitempty"`
+	LastVaultRevision               int64                           `json:"lastVaultRevision,omitempty"`
+	LastError                       string                          `json:"lastError,omitempty"`
+	LANHostEnabled                  bool                            `json:"lanHostEnabled,omitempty"`
+	LANClient                       *syncengine.LANPeerClientConfig `json:"lanClient,omitempty"`
 }
 
 func defaultSyncHostConfig() syncHostConfig {
@@ -84,7 +97,7 @@ func defaultSyncHostConfig() syncHostConfig {
 		pol = syncengine.DefaultMobileDownloadPolicy()
 	}
 	return syncHostConfig{
-		Provider:                        shell.SyncProviderWebDAV,
+		Provider:                        shell.SyncProviderLAN,
 		AutoIntervalMin:                 5,
 		PolicyMode:                      pol.Mode,
 		ThresholdBytes:                  pol.ThresholdBytes,
@@ -92,6 +105,188 @@ func defaultSyncHostConfig() syncHostConfig {
 		AutoPruneMobileOriginalOnUpload: pol.AutoPruneMobileOriginalOnUpload,
 		DeviceID:                        defaultSyncDeviceID(),
 	}
+}
+
+func syncLANTokenSecretKey(vaultRoot string) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(vaultRoot) + "|lan-bearer"))
+	return "asterlab-lan-" + hex.EncodeToString(sum[:8])
+}
+
+func (a *app) activeLANHost() *syncengine.LANHostServer {
+	if a == nil {
+		return nil
+	}
+	lanHostsMu.Lock()
+	defer lanHostsMu.Unlock()
+	return lanHostsByApp[a]
+}
+
+func (a *app) setActiveLANHost(srv *syncengine.LANHostServer) {
+	if a == nil {
+		return
+	}
+	lanHostsMu.Lock()
+	if srv == nil {
+		delete(lanHostsByApp, a)
+	} else {
+		lanHostsByApp[a] = srv
+	}
+	lanHostsMu.Unlock()
+}
+
+func (a *app) stopActiveLANHost() {
+	srv := a.activeLANHost()
+	if srv == nil {
+		return
+	}
+	a.setActiveLANHost(nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = srv.Stop(ctx)
+}
+
+func sanitizeSyncSignerKeyID(deviceID string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(deviceID) {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return vault.DefaultSigningKeyID
+	}
+	return b.String()
+}
+
+func (a *app) loadVaultSignerKey(deviceID string) (keyID string, priv ed25519.PrivateKey, pubHex string, err error) {
+	if a == nil || a.vault == nil || strings.TrimSpace(a.vault.Root) == "" {
+		return "", nil, "", errors.New("sync: no active vault")
+	}
+	info, err := a.vault.EnsureSigningKey(sanitizeSyncSignerKeyID(deviceID))
+	if err != nil {
+		return "", nil, "", err
+	}
+	privPath := filepath.Join(a.vault.Root, ".asterlab", vault.KeysDirName, info.KeyID+".key.json")
+	raw, err := os.ReadFile(privPath)
+	if err != nil {
+		return "", nil, "", err
+	}
+	var kp struct {
+		PrivateKeyHex string `json:"privateKeyHex"`
+	}
+	if err := json.Unmarshal(raw, &kp); err != nil {
+		return "", nil, "", err
+	}
+	b, err := hex.DecodeString(strings.TrimSpace(kp.PrivateKeyHex))
+	if err != nil || len(b) != ed25519.PrivateKeySize {
+		return "", nil, "", errors.New("sync: invalid local ed25519 private key")
+	}
+	return info.KeyID, ed25519.PrivateKey(b), info.PublicKeyHex, nil
+}
+
+func (a *app) recordTamperAlerts(alerts []syncengine.TamperAlert) {
+	if a == nil || len(alerts) == 0 {
+		return
+	}
+	cp := make([]syncengine.TamperAlert, len(alerts))
+	copy(cp, alerts)
+	tamperAlertsMu.Lock()
+	tamperByApp[a] = cp
+	tamperAlertsMu.Unlock()
+
+	summary := formatTamperAlertSummary(cp)
+	if a.shell != nil {
+		a.shell.SyncSettings.TamperAlertCount = len(cp)
+		a.shell.SyncSettings.TamperAlertSummary = summary
+		a.shell.PushToast(kit.Toast{
+			Tone:     kit.ToastDanger,
+			Message:  summary,
+			Duration: 8 * time.Second,
+		})
+	}
+}
+
+func (a *app) currentTamperAlerts() (int, string) {
+	if a == nil {
+		return 0, ""
+	}
+	tamperAlertsMu.Lock()
+	alerts := tamperByApp[a]
+	tamperAlertsMu.Unlock()
+	if len(alerts) == 0 {
+		return 0, ""
+	}
+	return len(alerts), formatTamperAlertSummary(alerts)
+}
+
+func formatTamperAlertSummary(alerts []syncengine.TamperAlert) string {
+	if len(alerts) == 0 {
+		return ""
+	}
+	first := alerts[0]
+	detail := strings.TrimSpace(first.Detail)
+	if first.RelPath != "" {
+		detail = first.RelPath + " · " + detail
+	}
+	if len(alerts) == 1 {
+		return "完整性告警：" + detail
+	}
+	return fmt.Sprintf("检测到 %d 项完整性告警：%s", len(alerts), detail)
+}
+
+func (a *app) startLANHost() error {
+	if a == nil || a.vault == nil || strings.TrimSpace(a.vault.Root) == "" {
+		return errors.New("sync: no active vault")
+	}
+	cfg, err := a.loadSyncConfig()
+	if err != nil {
+		cfg = defaultSyncHostConfig()
+	}
+	if srv := a.activeLANHost(); srv != nil && srv.Running() {
+		if _, ok := srv.CurrentPairingTicket(); !ok {
+			_, _ = srv.GeneratePairingTicket(lanPairingTicketTTL)
+		}
+		cfg.LANHostEnabled = true
+		_ = a.saveSyncConfig(cfg)
+		return nil
+	}
+	a.stopActiveLANHost()
+
+	keyID, priv, _, _ := a.loadVaultSignerKey(cfg.DeviceID)
+	srv, err := syncengine.NewLANHostServer(syncengine.LANHostOptions{
+		VaultRoot:     a.vault.Root,
+		VaultName:     filepath.Base(a.vault.Root),
+		DeviceID:      cfg.DeviceID,
+		ListenAddr:    "0.0.0.0:0",
+		SignerPrivKey: priv,
+		SignerKeyID:   keyID,
+		OnVaultMutated: func() {
+			if a.docStore != nil {
+				a.docStore.ReloadAllExternalChanged()
+			}
+			if a.tools != nil {
+				a.tools.ReloadPantry()
+			}
+			a.refreshVaultTreeAndCalendar()
+			a.hydrateSyncShellState()
+			if a.shell != nil {
+				a.shell.Invalidate()
+			}
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if err := srv.Start(); err != nil {
+		return err
+	}
+	if _, err := srv.GeneratePairingTicket(lanPairingTicketTTL); err != nil {
+		_ = srv.Stop(context.Background())
+		return err
+	}
+	a.setActiveLANHost(srv)
+	cfg.LANHostEnabled = true
+	return a.saveSyncConfig(cfg)
 }
 
 func syncOAuthSecretAccountKey(vaultRoot, provider string) string {
@@ -234,7 +429,11 @@ func (a *app) loadSyncConfig() (syncHostConfig, error) {
 		def := defaultSyncHostConfig()
 		cfg.PolicyMode = def.PolicyMode
 	}
-	cfg.Provider = shell.NormalizeSyncProvider(cfg.Provider)
+	if strings.TrimSpace(cfg.Provider) == "" {
+		cfg.Provider = shell.SyncProviderLAN
+	} else {
+		cfg.Provider = shell.NormalizeSyncProvider(cfg.Provider)
+	}
 	if cfg.ThresholdBytes <= 0 {
 		cfg.ThresholdBytes = syncengine.Threshold2MB
 	}
@@ -242,6 +441,9 @@ func (a *app) loadSyncConfig() (syncHostConfig, error) {
 		cfg.DeviceID = defaultSyncDeviceID()
 	}
 	cfg.Password = a.loadWebDAVPassword(syncSecretAccountKey(a.vault.Root))
+	if cfg.LANClient != nil {
+		cfg.LANClient.BearerToken = a.loadWebDAVPassword(syncLANTokenSecretKey(a.vault.Root))
+	}
 	return cfg, nil
 }
 
@@ -304,7 +506,11 @@ func (a *app) saveSyncConfig(cfg syncHostConfig) error {
 	if err != nil {
 		return err
 	}
-	cfg.Provider = shell.NormalizeSyncProvider(cfg.Provider)
+	if strings.TrimSpace(cfg.Provider) == "" {
+		cfg.Provider = shell.SyncProviderLAN
+	} else {
+		cfg.Provider = shell.NormalizeSyncProvider(cfg.Provider)
+	}
 	if cfg.PolicyMode == "" {
 		cfg.PolicyMode = defaultSyncHostConfig().PolicyMode
 	}
@@ -316,6 +522,11 @@ func (a *app) saveSyncConfig(cfg syncHostConfig) error {
 	}
 	if err := a.storeWebDAVPassword(syncSecretAccountKey(a.vault.Root), cfg.Password); err != nil {
 		return err
+	}
+	if cfg.LANClient != nil && cfg.LANClient.BearerToken != "" {
+		if err := a.storeWebDAVPassword(syncLANTokenSecretKey(a.vault.Root), cfg.LANClient.BearerToken); err != nil {
+			return err
+		}
 	}
 	cfg.BaseURL = strings.TrimSpace(cfg.BaseURL)
 	cfg.Username = strings.TrimSpace(cfg.Username)
@@ -379,7 +590,96 @@ func (a *app) newSyncEngine(cfg syncHostConfig) (*syncengine.Engine, error) {
 	if a.syncPolicyOverride != nil {
 		pol = *a.syncPolicyOverride
 	}
-	return syncengine.NewEngine(a.vault.Root, client, pol, cfg.DeviceID)
+	eng, err := syncengine.NewEngine(a.vault.Root, client, pol, cfg.DeviceID)
+	if err != nil {
+		return nil, err
+	}
+	if keyID, priv, _, kErr := a.loadVaultSignerKey(cfg.DeviceID); kErr == nil {
+		eng.SignerKeyID = keyID
+		eng.SignerPrivKey = priv
+	}
+	return eng, nil
+}
+
+// runLANSyncNow executes one signed manifest-driven sync pass against the paired Desktop LAN host.
+func (a *app) runLANSyncNow(ctx context.Context) (syncengine.SyncReport, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	a.syncRunMu.Lock()
+	defer a.syncRunMu.Unlock()
+
+	cfg, err := a.loadSyncConfig()
+	if err != nil {
+		return syncengine.SyncReport{}, err
+	}
+	if cfg.LANClient == nil || strings.TrimSpace(cfg.LANClient.BaseURL) == "" {
+		return syncengine.SyncReport{}, errors.New("lan sync: no paired desktop host")
+	}
+	clientCfg := *cfg.LANClient
+	if strings.TrimSpace(clientCfg.BearerToken) == "" {
+		clientCfg.BearerToken = a.loadWebDAVPassword(syncLANTokenSecretKey(a.vault.Root))
+	}
+	store, err := syncengine.NewLANRemoteStore(clientCfg)
+	if err != nil {
+		return syncengine.SyncReport{}, err
+	}
+	pol := cfg.downloadPolicy()
+	if a.syncPolicyOverride != nil {
+		pol = *a.syncPolicyOverride
+	}
+	eng, err := syncengine.NewEngine(a.vault.Root, store, pol, cfg.DeviceID)
+	if err != nil {
+		return syncengine.SyncReport{}, err
+	}
+	trusted := map[string]ed25519.PublicKey{}
+	if keyID, priv, _, kErr := a.loadVaultSignerKey(cfg.DeviceID); kErr == nil {
+		eng.SignerKeyID = keyID
+		eng.SignerPrivKey = priv
+		if pub, ok := priv.Public().(ed25519.PublicKey); ok {
+			trusted[keyID] = pub
+		}
+	}
+	if pubHex := strings.TrimSpace(clientCfg.HostPubKeyHex); pubHex != "" {
+		if raw, dErr := hex.DecodeString(pubHex); dErr == nil && len(raw) == ed25519.PublicKeySize {
+			hostPub := ed25519.PublicKey(raw)
+			if hid := sanitizeSyncSignerKeyID(clientCfg.HostDeviceID); hid != "" {
+				trusted[hid] = hostPub
+			}
+			if rawID := strings.TrimSpace(clientCfg.HostDeviceID); rawID != "" {
+				trusted[rawID] = hostPub
+			}
+		}
+	}
+	if len(trusted) > 0 {
+		eng.TrustedPubKeys = trusted
+		eng.RequireSignedManifest = true
+	}
+
+	report, syncErr := eng.Sync(ctx)
+	if len(report.TamperAlerts) > 0 {
+		a.recordTamperAlerts(report.TamperAlerts)
+	}
+	cfg.LastSyncAt = time.Now().UTC().Format(time.RFC3339)
+	if syncErr != nil {
+		cfg.LastError = syncErr.Error()
+		_ = a.saveSyncConfig(cfg)
+		return report, syncErr
+	}
+	cfg.LastError = ""
+	cfg.LastVaultRevision = report.VaultRevision
+	_ = a.saveSyncConfig(cfg)
+
+	if len(report.DownloadedOriginals) > 0 || len(report.DeletedLocal) > 0 || report.MergedPantry || len(report.Conflicts) > 0 {
+		if a.docStore != nil {
+			a.docStore.ReloadAllExternalChanged()
+		}
+		if report.MergedPantry && a.tools != nil {
+			a.tools.ReloadPantry()
+		}
+		a.refreshVaultTreeAndCalendar()
+	}
+	return report, nil
 }
 
 // testSyncConnection verifies remote connectivity and credentials.
@@ -419,6 +719,9 @@ func (a *app) runSyncNow(ctx context.Context) (syncengine.SyncReport, error) {
 		return syncengine.SyncReport{}, err
 	}
 	report, syncErr := eng.Sync(ctx)
+	if len(report.TamperAlerts) > 0 {
+		a.recordTamperAlerts(report.TamperAlerts)
+	}
 	cfg.LastSyncAt = time.Now().UTC().Format(time.RFC3339)
 	if syncErr != nil {
 		cfg.LastError = syncErr.Error()
@@ -602,23 +905,96 @@ func (a *app) hydrateSyncShellState() {
 	default:
 		thMB = 2
 	}
+	prevSS := a.shell.SyncSettings
+	lanHost := a.activeLANHost()
+	var (
+		lanRunning    bool
+		lanAddr       string
+		lanFP         string
+		lanCode       string
+		lanURI        string
+		lanExpires    string
+		lanQRMatrix   [][]bool
+		lanPeersView  []shell.LANPeerView
+		connectedHost string
+	)
+	if lanHost != nil && lanHost.Running() {
+		lanRunning = true
+		lanAddr = lanHost.ListenURL()
+		lanFP = lanHost.TLSFingerprint()
+		if ticket, ok := lanHost.CurrentPairingTicket(); ok {
+			lanCode = ticket.Code
+			lanURI = ticket.URI
+			lanExpires = ticket.ExpiresAt.Local().Format("15:04")
+			if mat, qErr := syncengine.EncodeQRMatrix(ticket.URI); qErr == nil {
+				lanQRMatrix = mat
+			}
+		}
+		for _, p := range lanHost.TrustedPeers() {
+			pairedAt := p.PairedAt
+			if tParsed, pErr := time.Parse(time.RFC3339, p.PairedAt); pErr == nil {
+				pairedAt = tParsed.Local().Format("01-02 15:04")
+			}
+			lastAt := p.LastSyncAt
+			if tParsed, pErr := time.Parse(time.RFC3339, p.LastSyncAt); pErr == nil {
+				lastAt = tParsed.Local().Format("01-02 15:04")
+			}
+			lanPeersView = append(lanPeersView, shell.LANPeerView{
+				DeviceID:   p.DeviceID,
+				DeviceName: p.DeviceName,
+				PairedAt:   pairedAt,
+				LastSyncAt: lastAt,
+			})
+		}
+	}
+	if cfg.LANClient != nil && strings.TrimSpace(cfg.LANClient.BaseURL) != "" {
+		hostLabel := strings.TrimSpace(cfg.LANClient.HostVaultName)
+		if hostLabel != "" {
+			connectedHost = fmt.Sprintf("%s (%s)", hostLabel, strings.TrimPrefix(cfg.LANClient.BaseURL, "https://"))
+		} else {
+			connectedHost = cfg.LANClient.BaseURL
+		}
+	}
+	tamperCount, tamperSummary := a.currentTamperAlerts()
+
+	providerVal := strings.TrimSpace(cfg.Provider)
+	if providerVal == "" {
+		providerVal = shell.SyncProviderLAN
+	} else {
+		providerVal = shell.NormalizeSyncProvider(providerVal)
+	}
+
 	a.shell.SyncSettings = shell.SyncSettings{
-		Provider:          shell.NormalizeSyncProvider(cfg.Provider),
-		Enabled:           cfg.Enabled,
-		Endpoint:          cfg.BaseURL,
-		Username:          cfg.Username,
-		Password:          cfg.Password,
-		RemotePath:        firstNonEmptyString(cfg.RemotePath, "/AsterLab"),
-		AutoIntervalMin:   cfg.AutoIntervalMin,
-		ImagePolicy:       shell.NormalizeImagePolicy(string(cfg.PolicyMode)),
-		ImageThresholdMB:  thMB,
-		WiFiOnlyOriginals: cfg.WiFiOnlyForOriginals,
-		OAuthClientID:     cfg.OAuthClientID,
-		OAuthAuthorized:   cfg.OAuthAuthorized || a.loadOAuthTokens(cfg.Provider).RefreshToken != "" || a.loadOAuthTokens(cfg.Provider).AccessToken != "",
-		OAuthAccountHint:  cfg.OAuthAccountHint,
-		OAuthUserCode:     a.shell.SyncSettings.OAuthUserCode,
-		OAuthVerifyURL:    a.shell.SyncSettings.OAuthVerifyURL,
-		OAuthPending:      a.shell.SyncSettings.OAuthPending,
+		Provider:            providerVal,
+		Enabled:             cfg.Enabled,
+		Endpoint:            cfg.BaseURL,
+		Username:            cfg.Username,
+		Password:            cfg.Password,
+		RemotePath:          firstNonEmptyString(cfg.RemotePath, "/AsterLab"),
+		AutoIntervalMin:     cfg.AutoIntervalMin,
+		ImagePolicy:         shell.NormalizeImagePolicy(string(cfg.PolicyMode)),
+		ImageThresholdMB:    thMB,
+		WiFiOnlyOriginals:   cfg.WiFiOnlyForOriginals,
+		OAuthClientID:       cfg.OAuthClientID,
+		OAuthAuthorized:     cfg.OAuthAuthorized || a.loadOAuthTokens(cfg.Provider).RefreshToken != "" || a.loadOAuthTokens(cfg.Provider).AccessToken != "",
+		OAuthAccountHint:    cfg.OAuthAccountHint,
+		OAuthUserCode:       prevSS.OAuthUserCode,
+		OAuthVerifyURL:      prevSS.OAuthVerifyURL,
+		OAuthPending:        prevSS.OAuthPending,
+		LANHostRunning:      lanRunning,
+		LANHostAddr:         lanAddr,
+		LANPairingCode:      lanCode,
+		LANPairingURI:       lanURI,
+		LANPairingQRMatrix:  lanQRMatrix,
+		LANPairingExpiresAt: lanExpires,
+		LANTLSFingerprint:   lanFP,
+		LANPeerTarget:       prevSS.LANPeerTarget,
+		LANPeerCode:         prevSS.LANPeerCode,
+		LANConnectedHost:    connectedHost,
+		LANPairedPeers:      lanPeersView,
+		TamperAlertCount:    tamperCount,
+		TamperAlertSummary:  tamperSummary,
+		CloudBetaExpanded:   prevSS.CloudBetaExpanded,
 	}
 
 	var cacheMB float64
@@ -888,6 +1264,162 @@ func (a *app) wireSyncAndBackupShellCallbacks() {
 			return
 		}
 		a.hydrateSyncShellState()
+	}
+	a.shell.OnToggleLANHost = func(enable bool) {
+		if enable {
+			if err := a.startLANHost(); err != nil {
+				a.shell.SyncState.Status = "error"
+				a.shell.SyncState.ErrorText = err.Error()
+				a.shell.SyncSettings.LANHostRunning = false
+				a.shell.Invalidate()
+				return
+			}
+			a.shell.SyncState.ErrorText = ""
+		} else {
+			a.stopActiveLANHost()
+			if cfg, err := a.loadSyncConfig(); err == nil {
+				cfg.LANHostEnabled = false
+				_ = a.saveSyncConfig(cfg)
+			}
+		}
+		a.hydrateSyncShellState()
+		a.shell.Invalidate()
+	}
+	a.shell.OnRefreshLANPairing = func() {
+		srv := a.activeLANHost()
+		if srv == nil || !srv.Running() {
+			return
+		}
+		if _, err := srv.GeneratePairingTicket(lanPairingTicketTTL); err != nil {
+			a.shell.SyncState.Status = "error"
+			a.shell.SyncState.ErrorText = err.Error()
+		}
+		a.hydrateSyncShellState()
+		a.shell.Invalidate()
+	}
+	a.shell.OnPairLANHost = func(target, code string) {
+		target = strings.TrimSpace(target)
+		code = strings.TrimSpace(code)
+		if target == "" {
+			a.shell.SyncState.Status = "error"
+			a.shell.SyncState.ErrorText = "请填写主机地址或粘贴扫码链接"
+			a.shell.Invalidate()
+			return
+		}
+		a.shell.SyncState.Status = "syncing"
+		a.shell.SyncState.ErrorText = ""
+		a.shell.SyncSettings.Provider = shell.SyncProviderLAN
+		go func() {
+			cfg, err := a.loadSyncConfig()
+			if err != nil {
+				cfg = defaultSyncHostConfig()
+			}
+			_, _, localPubHex, _ := a.loadVaultSignerKey(cfg.DeviceID)
+			localName := cfg.DeviceID
+			if host, hErr := os.Hostname(); hErr == nil && strings.TrimSpace(host) != "" {
+				localName = strings.TrimSpace(host)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			peerCfg, pErr := syncengine.PairWithLANHost(ctx, target, code, cfg.DeviceID, localName, localPubHex)
+			if pErr != nil {
+				if a.shell != nil {
+					a.shell.SyncState.Status = "error"
+					a.shell.SyncState.ErrorText = pErr.Error()
+					a.shell.Invalidate()
+				}
+				return
+			}
+			if sErr := a.storeWebDAVPassword(syncLANTokenSecretKey(a.vault.Root), peerCfg.BearerToken); sErr != nil {
+				if a.shell != nil {
+					a.shell.SyncState.Status = "error"
+					a.shell.SyncState.ErrorText = sErr.Error()
+					a.shell.Invalidate()
+				}
+				return
+			}
+			cfg.Provider = shell.SyncProviderLAN
+			cfg.LANClient = &peerCfg
+			cfg.LastError = ""
+			_ = a.saveSyncConfig(cfg)
+			if a.shell != nil {
+				a.shell.SyncSettings.LANPeerCode = ""
+				a.hydrateSyncShellState()
+				a.shell.Invalidate()
+			}
+			syncCtx, syncCancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer syncCancel()
+			report, syncErr := a.runLANSyncNow(syncCtx)
+			if a.shell == nil {
+				return
+			}
+			a.hydrateSyncShellState()
+			if syncErr != nil {
+				a.shell.SyncState.Status = "error"
+				a.shell.SyncState.ErrorText = syncErr.Error()
+			} else if len(report.Conflicts) > 0 {
+				a.shell.SyncState.Status = "conflict"
+			} else {
+				a.shell.SyncState.Status = "synced"
+			}
+			a.shell.Invalidate()
+		}()
+	}
+	a.shell.OnRevokeLANPeer = func(deviceID string) {
+		deviceID = strings.TrimSpace(deviceID)
+		if deviceID == "" {
+			return
+		}
+		if srv := a.activeLANHost(); srv != nil {
+			if err := srv.RevokePeer(deviceID); err != nil {
+				a.shell.SyncState.ErrorText = err.Error()
+			}
+		} else if a.vault != nil && strings.TrimSpace(a.vault.Root) != "" {
+			if peers, err := syncengine.LoadLANTrustedPeers(a.vault.Root); err == nil {
+				filtered := make([]syncengine.LANTrustedPeer, 0, len(peers))
+				for _, p := range peers {
+					if p.DeviceID != deviceID {
+						filtered = append(filtered, p)
+					}
+				}
+				_ = syncengine.SaveLANTrustedPeers(a.vault.Root, filtered)
+			}
+		}
+		a.hydrateSyncShellState()
+		a.shell.Invalidate()
+	}
+	a.shell.OnDisconnectLANPeer = func() {
+		if a.vault != nil && strings.TrimSpace(a.vault.Root) != "" {
+			_ = a.storeWebDAVPassword(syncLANTokenSecretKey(a.vault.Root), "")
+		}
+		if cfg, err := a.loadSyncConfig(); err == nil {
+			cfg.LANClient = nil
+			_ = a.saveSyncConfig(cfg)
+		}
+		a.hydrateSyncShellState()
+		a.shell.Invalidate()
+	}
+	a.shell.OnSyncLANNow = func() {
+		a.shell.SyncState.Status = "syncing"
+		a.shell.SyncState.ErrorText = ""
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			report, err := a.runLANSyncNow(ctx)
+			if a.shell == nil {
+				return
+			}
+			a.hydrateSyncShellState()
+			if err != nil {
+				a.shell.SyncState.Status = "error"
+				a.shell.SyncState.ErrorText = err.Error()
+			} else if len(report.Conflicts) > 0 {
+				a.shell.SyncState.Status = "conflict"
+			} else {
+				a.shell.SyncState.Status = "synced"
+			}
+			a.shell.Invalidate()
+		}()
 	}
 	a.shell.OnVaultBackupZip = func() {
 		dest, err := mygo.Dialog.Save(mygo.SaveDialogOptions{

@@ -23,6 +23,8 @@ const (
 	PreviewsDirRel        = ".asterlab/previews"
 	PlanSnapshotsDirRel   = ".asterlab/plan-snapshots"
 	RunsDirRel            = ".asterlab/runs"
+	KeysDirRel            = ".asterlab/keys"
+	SealsDirRel           = ".asterlab/seals"
 	OriginalsDirRel       = "assets/originals"
 	PantryLedgerRelPath   = ".asterlab/pantry.jsonl"
 )
@@ -127,11 +129,83 @@ func CheckCaseCollisions(paths []string) []CaseCollision {
 	return collisions
 }
 
+func normalizeLowerRel(rel string) string {
+	s := strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/")
+	s = strings.TrimPrefix(s, "./")
+	s = strings.TrimPrefix(s, "/")
+	return strings.ToLower(s)
+}
+
+// IsPrivateKeyPath reports whether rel refers to a private key or secret key
+// material that must never leave the local device during synchronization.
+// Under `.asterlab/keys/`, ONLY `*.pub.json` public keys are allowed to sync.
+func IsPrivateKeyPath(rel string) bool {
+	lower := normalizeLowerRel(rel)
+	if lower == "" {
+		return false
+	}
+	if lower == ".asterlab/lan_tls.key.pem" {
+		return true
+	}
+	if strings.HasPrefix(lower, KeysDirRel+"/") {
+		// Directory entries are allowed so walkers can traverse to find *.pub.json.
+		if strings.HasSuffix(lower, "/") {
+			return false
+		}
+		return !strings.HasSuffix(lower, ".pub.json")
+	}
+	return false
+}
+
+// IsImmutableSyncPath reports whether rel lies in a WORM (write-once-read-many)
+// sync namespace whose existing local files must never be modified or deleted
+// by remote updates.
+func IsImmutableSyncPath(rel string) bool {
+	lower := normalizeLowerRel(rel)
+	if strings.HasSuffix(lower, "/") {
+		return false
+	}
+	if strings.HasPrefix(lower, PlanSnapshotsDirRel+"/") {
+		return true
+	}
+	if strings.HasPrefix(lower, SealsDirRel+"/") {
+		return true
+	}
+	if strings.HasPrefix(lower, KeysDirRel+"/") && strings.HasSuffix(lower, ".pub.json") {
+		return true
+	}
+	return false
+}
+
+// IsSealRecordPath reports whether rel is a seal record JSON under `.asterlab/seals/`.
+func IsSealRecordPath(rel string) bool {
+	lower := normalizeLowerRel(rel)
+	return strings.HasPrefix(lower, SealsDirRel+"/") && strings.HasSuffix(lower, ".json")
+}
+
+// IsDeviceAuditLogPath reports whether rel is a per-device sharded audit log
+// matching `.asterlab/audit_log.<nonempty>.jsonl`.
+func IsDeviceAuditLogPath(rel string) bool {
+	lower := normalizeLowerRel(rel)
+	const prefix = ".asterlab/audit_log."
+	const suffix = ".jsonl"
+	if !strings.HasPrefix(lower, prefix) || !strings.HasSuffix(lower, suffix) {
+		return false
+	}
+	if len(lower) <= len(prefix)+len(suffix) {
+		return false
+	}
+	devicePart := lower[len(prefix) : len(lower)-len(suffix)]
+	return devicePart != "" && !strings.Contains(devicePart, "/") && strings.TrimSpace(devicePart) != ""
+}
+
 // IsSyncIgnored reports whether a normalized vault-relative path is local-only
 // or managed out-of-band (such as the sync manifest itself, local snapshots,
-// trash, cache, or machine-specific paths).
+// private keys, local machine configs, trash, or cache).
 func IsSyncIgnored(rel string) bool {
-	rel = strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(rel)), "./")
+	rel = strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/")
+	rel = strings.TrimPrefix(rel, "./")
+	rel = strings.TrimPrefix(rel, "/")
 	if rel == "" {
 		return true
 	}
@@ -155,10 +229,20 @@ func IsSyncIgnored(rel string) bool {
 		}
 		return false
 	}
+	if IsPrivateKeyPath(rel) {
+		return true
+	}
 	switch lower {
 	case ".asterlab",
 		".asterlab/sync-manifest.json",
 		".asterlab/sync-state.json",
+		".asterlab/sync_config.json",
+		".asterlab/lan_sync.json",
+		".asterlab/lan_peers.json",
+		".asterlab/lan_tls.cert.pem",
+		".asterlab/lan_tls.key.pem",
+		".asterlab/bench_timer.json",
+		".asterlab/audit_log.jsonl",
 		".asterlab/local.json",
 		".asterlab/workspace.json",
 		".asterlab/trash_meta.json",
@@ -172,6 +256,18 @@ func IsSyncIgnored(rel string) bool {
 	}
 	if strings.HasPrefix(lower, RunsDirRel+"/") || lower == RunsDirRel {
 		// Isolated ScientificRun JSON ledgers sync alongside frozen plan snapshots.
+		return false
+	}
+	if strings.HasPrefix(lower, SealsDirRel+"/") || lower == SealsDirRel {
+		// 21 CFR Part 11 Ed25519 seal records sync across devices (WORM-protected).
+		return false
+	}
+	if lower == KeysDirRel || lower == KeysDirRel+"/" ||
+		(strings.HasPrefix(lower, KeysDirRel+"/") && strings.HasSuffix(lower, ".pub.json")) {
+		// Only public keys (*.pub.json) sync from .asterlab/keys/; private keys are blocked above.
+		return false
+	}
+	if lower == PantryLedgerRelPath || IsDeviceAuditLogPath(rel) {
 		return false
 	}
 	for _, prefix := range []string{
