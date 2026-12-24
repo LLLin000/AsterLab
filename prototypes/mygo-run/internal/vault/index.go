@@ -16,7 +16,8 @@ import (
 
 const (
 	IndexCacheFile          = "cache/index.json"
-	IndexCacheSchemaVersion = 4
+	IndexCacheSchemaVersion = 5
+	indexSaveDebounceDelay  = 500 * time.Millisecond
 )
 
 type indexCacheFile struct {
@@ -46,9 +47,16 @@ type IndexedDoc struct {
 	GroupCount    int                  `json:"groupCount,omitempty"`
 	HandsOnMin    int                  `json:"handsOnMin,omitempty"`
 	TotalSpanMin  int                  `json:"totalSpanMin,omitempty"`
-	Lines         []string             `json:"lines,omitempty"`
+	Preview       string               `json:"preview,omitempty"`
+	Lines         []string             `json:"-"`
 	ModTimeUnix   int64                `json:"modTimeUnix"`
 	Size          int64                `json:"size"`
+
+	// Precomputed lowercased fields for zero-allocation search (in-memory only).
+	lowerTitle  string
+	lowerHeader string
+	lowerLines  []string
+	linesLoaded bool
 }
 
 // IndexedStepSummary holds lightweight derived schedule & completion metadata per step.
@@ -208,16 +216,27 @@ type cachedRunFile struct {
 	entries     []runSearchEntry
 }
 
-// VaultIndex provides incremental caching, full-text search, backlinks, global timer
-// aggregation, and cross-experiment LabBases queries over a local Vault.
+// VaultIndex provides incremental caching, inverted bigram/trigram full-text search,
+// backlinks, global timer aggregation, and cross-experiment LabBases queries over a local Vault.
 type VaultIndex struct {
-	mu         sync.RWMutex
-	vault      *Vault
-	docs       map[string]IndexedDoc
-	semMu      sync.RWMutex
-	semCache   map[string]semanticDocEntry
-	runCacheMu sync.Mutex
-	runCache   map[string]cachedRunFile
+	mu          sync.RWMutex
+	vault       *Vault
+	docs        map[string]IndexedDoc
+	sortedKeys  []string
+	keysDirty   bool
+	linesDirty  bool
+	ngrams      map[uint64][]uint32
+	ngramsBuilt bool
+	docIDByRel  map[string]uint32
+	relByDocID  []string
+	docNgramSet []map[uint64]struct{}
+	cacheDirty  bool
+	saveTimer   *time.Timer
+	saveMu      sync.Mutex
+	semMu       sync.RWMutex
+	semCache    map[string]semanticDocEntry
+	runCacheMu  sync.Mutex
+	runCache    map[string]cachedRunFile
 }
 
 // NewVaultIndex creates (and loads any cached `.asterlab/cache/index.json` for) v.
@@ -244,26 +263,78 @@ func (idx *VaultIndex) loadCache() {
 	}
 	var env indexCacheFile
 	if json.Unmarshal(raw, &env) == nil && env.SchemaVersion == IndexCacheSchemaVersion && env.Docs != nil {
+		for k, d := range env.Docs {
+			d.lowerTitle = strings.ToLower(d.Title)
+			d.lowerHeader = buildLowerHeader(d.Title, d.Folder, d.PantryCodes)
+			d.linesLoaded = false
+			env.Docs[k] = d
+		}
 		idx.mu.Lock()
 		idx.docs = env.Docs
+		idx.keysDirty = true
+		idx.ngramsBuilt = false
+		idx.linesDirty = len(env.Docs) > 0
 		idx.mu.Unlock()
 	}
 	// Legacy bare-map caches (v0.1.16) or mismatched schema versions are intentionally
 	// discarded so Refresh() re-indexes all files with modern AsterML semantics.
 }
 
-func (idx *VaultIndex) saveCacheLocked() {
+func (idx *VaultIndex) scheduleSaveCacheLocked() {
 	if idx == nil || idx.vault == nil {
 		return
 	}
-	data, err := json.Marshal(indexCacheFile{
-		SchemaVersion: IndexCacheSchemaVersion,
-		Docs:          idx.docs,
-	})
-	if err != nil {
+	idx.cacheDirty = true
+	if idx.saveTimer == nil {
+		idx.saveTimer = time.AfterFunc(indexSaveDebounceDelay, func() {
+			_ = idx.FlushCache()
+		})
 		return
 	}
-	_ = asterdoc.WriteFileAtomic(idx.cachePath(), data)
+	idx.saveTimer.Reset(indexSaveDebounceDelay)
+}
+
+// FlushCache writes any pending dirty index cache snapshot to disk immediately.
+func (idx *VaultIndex) FlushCache() error {
+	if idx == nil || idx.vault == nil {
+		return nil
+	}
+	idx.mu.Lock()
+	if idx.saveTimer != nil {
+		idx.saveTimer.Stop()
+		idx.saveTimer = nil
+	}
+	if !idx.cacheDirty {
+		idx.mu.Unlock()
+		return nil
+	}
+	idx.cacheDirty = false
+	docsCopy := make(map[string]IndexedDoc, len(idx.docs))
+	for k, d := range idx.docs {
+		docsCopy[k] = d
+	}
+	cachePath := idx.cachePath()
+	idx.mu.Unlock()
+
+	idx.saveMu.Lock()
+	defer idx.saveMu.Unlock()
+	data, err := json.Marshal(indexCacheFile{
+		SchemaVersion: IndexCacheSchemaVersion,
+		Docs:          docsCopy,
+	})
+	if err != nil {
+		idx.mu.Lock()
+		idx.cacheDirty = true
+		idx.mu.Unlock()
+		return err
+	}
+	if err := asterdoc.WriteFileAtomic(cachePath, data); err != nil {
+		idx.mu.Lock()
+		idx.cacheDirty = true
+		idx.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 // Refresh incrementally re-indexes only `.asterml` files whose ModTime or Size changed.
@@ -275,9 +346,17 @@ func (idx *VaultIndex) Refresh() error {
 	if err != nil {
 		return err
 	}
+	return idx.RefreshWithEntries(files)
+}
+
+// RefreshWithEntries incrementally re-indexes using already-scanned FileEntry values,
+// eliminating duplicate full-vault ScanTree() disk walks.
+func (idx *VaultIndex) RefreshWithEntries(files []FileEntry) error {
+	if idx == nil || idx.vault == nil {
+		return nil
+	}
 	present := make(map[string]bool, len(files))
 	idx.mu.Lock()
-	defer idx.mu.Unlock()
 
 	dirty := false
 	for _, f := range files {
@@ -293,22 +372,38 @@ func (idx *VaultIndex) Refresh() error {
 		if rErr != nil {
 			continue
 		}
-		idx.docs[f.RelPath] = indexOneSource(f, string(rawBytes), mtime)
+		rec := indexOneSource(f, string(rawBytes), mtime)
+		idx.docs[f.RelPath] = rec
+		if idx.ngramsBuilt {
+			idx.indexDocNgramsLocked(f.RelPath, rec)
+		}
 		dirty = true
 	}
 	for k := range idx.docs {
 		if !present[k] {
 			delete(idx.docs, k)
+			if idx.docIDByRel != nil {
+				if id, ok := idx.docIDByRel[k]; ok {
+					idx.relByDocID[id] = ""
+					idx.docNgramSet[id] = nil
+					delete(idx.docIDByRel, k)
+				}
+			}
 			dirty = true
 		}
 	}
 	if dirty {
-		idx.saveCacheLocked()
+		idx.keysDirty = true
+		idx.cacheDirty = true
+	}
+	idx.mu.Unlock()
+	if dirty {
+		_ = idx.FlushCache()
 	}
 	return nil
 }
 
-// UpsertSource updates the in-memory & cached index entry for one file immediately after edit.
+// UpsertSource updates the in-memory index entry immediately and debounces cache persistence.
 func (idx *VaultIndex) UpsertSource(relPath, source string) {
 	if idx == nil || idx.vault == nil || relPath == "" {
 		return
@@ -336,8 +431,14 @@ func (idx *VaultIndex) UpsertSource(relPath, source string) {
 	}
 	rec := indexOneSource(fe, source, mtime)
 	idx.mu.Lock()
+	if _, existed := idx.docs[relPath]; !existed {
+		idx.keysDirty = true
+	}
 	idx.docs[relPath] = rec
-	idx.saveCacheLocked()
+	if idx.ngramsBuilt {
+		idx.indexDocNgramsLocked(relPath, rec)
+	}
+	idx.scheduleSaveCacheLocked()
 	idx.mu.Unlock()
 }
 
@@ -383,11 +484,15 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 		}
 	}
 
-	for _, c := range extractInlineResourceRefs(src, reInlinePantryRef) {
-		addPantry(c)
+	if strings.Contains(src, "pantry") {
+		for _, c := range extractInlineResourceRefs(src, reInlinePantryRef) {
+			addPantry(c)
+		}
 	}
-	for _, c := range extractInlineResourceRefs(src, reInlineCageRef) {
-		addCage(c)
+	if strings.Contains(src, "cage") {
+		for _, c := range extractInlineResourceRefs(src, reInlineCageRef) {
+			addCage(c)
+		}
 	}
 
 	if parsed, _ := asterdoc.ParseResilient(src); parsed != nil {
@@ -472,30 +577,35 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 				}
 			}
 		}
-		for _, rr := range asterdoc.ResolveRelations(parsed) {
-			for _, tc := range rr.Contexts {
-				relations = append(relations, IndexedRelation{
-					RelPath:   f.RelPath,
-					Asset:     rr.Asset,
-					ObjectID:  tc.ObjectID,
-					SubTarget: tc.SubTarget,
-					Timepoint: rr.Timepoint,
-					FOV:       rr.FOV,
-					Role:      rr.Role,
-					Line:      rr.Line,
-					Valid:     tc.Valid,
-				})
+		if strings.Contains(src, "[[") || strings.Contains(src, "](") || strings.Contains(src, "attachment") || strings.Contains(src, "figure") || strings.Contains(src, "relations") {
+			for _, rr := range asterdoc.ResolveRelations(parsed) {
+				for _, tc := range rr.Contexts {
+					relations = append(relations, IndexedRelation{
+						RelPath:   f.RelPath,
+						Asset:     rr.Asset,
+						ObjectID:  tc.ObjectID,
+						SubTarget: tc.SubTarget,
+						Timepoint: rr.Timepoint,
+						FOV:       rr.FOV,
+						Role:      rr.Role,
+						Line:      rr.Line,
+						Valid:     tc.Valid,
+					})
+				}
 			}
 		}
 	}
 
-	rawLines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
-	lines := make([]string, 0, len(rawLines))
-	for _, ln := range rawLines {
-		tr := strings.TrimSpace(ln)
-		if tr != "" {
-			lines = append(lines, tr)
-		}
+	normSrc := src
+	if strings.ContainsRune(src, '\r') {
+		normSrc = strings.ReplaceAll(src, "\r\n", "\n")
+	}
+	rawLines := strings.Split(normSrc, "\n")
+	lines, lowerLines, preview := splitNonEmptyLines(rawLines)
+
+	var wikiLinks []string
+	if strings.Contains(src, "[[") {
+		wikiLinks = ExtractWikiLinks(src)
 	}
 
 	return IndexedDoc{
@@ -513,16 +623,256 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 		StepSummaries: stepSummaries,
 		PantryCodes:   pantryCodes,
 		CageCodes:     cageCodes,
-		WikiLinks:     ExtractWikiLinks(src),
+		WikiLinks:     wikiLinks,
 		Relations:     relations,
 		ActiveTimers:  timers,
 		GroupCount:    groupCount,
 		HandsOnMin:    handsOnMin,
 		TotalSpanMin:  totalSpanMin,
+		Preview:       preview,
 		Lines:         lines,
 		ModTimeUnix:   mtime,
 		Size:          f.Size,
+		lowerTitle:    strings.ToLower(title),
+		lowerHeader:   buildLowerHeader(title, f.Folder, pantryCodes),
+		lowerLines:    lowerLines,
+		linesLoaded:   true,
 	}
+}
+
+func buildLowerHeader(title, folder string, pantryCodes []string) string {
+	if len(pantryCodes) == 0 {
+		return strings.ToLower(title + " " + folder + " ")
+	}
+	return strings.ToLower(title + " " + folder + " " + strings.Join(pantryCodes, " "))
+}
+
+func splitNonEmptyLines(rawLines []string) (lines, lowerLines []string, preview string) {
+	lines = make([]string, 0, len(rawLines))
+	lowerLines = make([]string, 0, len(rawLines))
+	inFence := false
+	for _, ln := range rawLines {
+		tr := strings.TrimSpace(ln)
+		if tr == "" {
+			continue
+		}
+		lines = append(lines, tr)
+		lowerLines = append(lowerLines, strings.ToLower(tr))
+		if preview == "" {
+			if strings.HasPrefix(tr, "```") {
+				inFence = !inFence
+				continue
+			}
+			if !inFence && tr != "---" && !strings.HasPrefix(tr, "#") && !strings.HasPrefix(tr, "asterml:") && !strings.HasPrefix(tr, "id:") && !strings.HasPrefix(tr, "schema:") {
+				if len([]rune(tr)) > 96 {
+					preview = string([]rune(tr)[:96]) + "…"
+				} else {
+					preview = tr
+				}
+			}
+		}
+	}
+	return lines, lowerLines, preview
+}
+
+// packBigram packs two Unicode runes (each <= 0x10FFFF, 21 bits) with tag bit 63 = 0.
+func packBigram(r0, r1 rune) uint64 {
+	return (uint64(r0) << 21) | uint64(r1)
+}
+
+// packTrigram packs three Unicode runes (each <= 0x10FFFF, 21 bits) with tag bit 63 = 1.
+func packTrigram(r0, r1, r2 rune) uint64 {
+	return (uint64(1) << 63) | (uint64(r0) << 42) | (uint64(r1) << 21) | uint64(r2)
+}
+
+// emitTextNgrams invokes fn for every 2-rune non-ASCII bigram (e.g. CJK) and 3-rune trigram in s.
+// Expects s to already be lowercased.
+func emitTextNgrams(s string, fn func(uint64)) {
+	var r0, r1 rune
+	count := 0
+	for _, r := range s {
+		if count >= 1 && r1 >= 0x80 && r >= 0x80 {
+			fn(packBigram(r1, r))
+		}
+		if count >= 2 {
+			fn(packTrigram(r0, r1, r))
+		}
+		r0, r1 = r1, r
+		count++
+	}
+}
+
+func extractQueryNgrams(q string) []uint64 {
+	var out []uint64
+	seen := make(map[uint64]struct{}, 16)
+	emitTextNgrams(q, func(g uint64) {
+		if _, ok := seen[g]; !ok {
+			seen[g] = struct{}{}
+			out = append(out, g)
+		}
+	})
+	return out
+}
+
+func (idx *VaultIndex) ensureSortedKeysLocked() {
+	if !idx.keysDirty {
+		return
+	}
+	keys := idx.sortedKeys[:0]
+	if cap(keys) < len(idx.docs) {
+		keys = make([]string, 0, len(idx.docs))
+	}
+	for k := range idx.docs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	idx.sortedKeys = keys
+	idx.keysDirty = false
+}
+
+func (idx *VaultIndex) ensureSearchStructures() {
+	idx.mu.RLock()
+	ready := !idx.keysDirty && !idx.linesDirty && idx.ngramsBuilt
+	idx.mu.RUnlock()
+	if ready {
+		return
+	}
+
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+
+	if idx.linesDirty && idx.vault != nil {
+		for k, d := range idx.docs {
+			if d.linesLoaded {
+				continue
+			}
+			rawBytes, err := os.ReadFile(idx.vault.AbsPath(d.RelPath))
+			if err != nil {
+				d.linesLoaded = true
+				idx.docs[k] = d
+				continue
+			}
+			rawLines := strings.Split(strings.ReplaceAll(string(rawBytes), "\r\n", "\n"), "\n")
+			lines, lowerLines, preview := splitNonEmptyLines(rawLines)
+			d.Lines = lines
+			d.lowerLines = lowerLines
+			if d.Preview == "" {
+				d.Preview = preview
+			}
+			d.linesLoaded = true
+			idx.docs[k] = d
+		}
+		idx.linesDirty = false
+	}
+	idx.ensureSortedKeysLocked()
+	if !idx.ngramsBuilt {
+		idx.rebuildNgramsLocked()
+	}
+}
+
+func (idx *VaultIndex) rebuildNgramsLocked() {
+	idx.ngrams = make(map[uint64][]uint32, len(idx.docs)*16)
+	idx.docIDByRel = make(map[string]uint32, len(idx.docs))
+	idx.relByDocID = make([]string, 0, len(idx.docs))
+	idx.docNgramSet = make([]map[uint64]struct{}, 0, len(idx.docs))
+	for _, k := range idx.sortedKeys {
+		d := idx.docs[k]
+		if d.IsTemplate {
+			continue
+		}
+		idx.indexDocNgramsLocked(k, d)
+	}
+	idx.ngramsBuilt = true
+}
+
+func (idx *VaultIndex) indexDocNgramsLocked(rel string, d IndexedDoc) {
+	if d.IsTemplate {
+		if id, ok := idx.docIDByRel[rel]; ok {
+			idx.relByDocID[id] = ""
+			idx.docNgramSet[id] = nil
+			delete(idx.docIDByRel, rel)
+		}
+		return
+	}
+	id, ok := idx.docIDByRel[rel]
+	if !ok {
+		id = uint32(len(idx.relByDocID))
+		idx.docIDByRel[rel] = id
+		idx.relByDocID = append(idx.relByDocID, rel)
+		idx.docNgramSet = append(idx.docNgramSet, nil)
+	}
+	seen := idx.docNgramSet[id]
+	if seen == nil {
+		seen = make(map[uint64]struct{}, len(d.lowerLines)*8+16)
+		idx.docNgramSet[id] = seen
+	}
+	add := func(g uint64) {
+		if _, exists := seen[g]; exists {
+			return
+		}
+		seen[g] = struct{}{}
+		idx.ngrams[g] = append(idx.ngrams[g], id)
+	}
+	emitTextNgrams(d.lowerHeader, add)
+	for _, ln := range d.lowerLines {
+		emitTextNgrams(ln, add)
+	}
+}
+
+func (idx *VaultIndex) candidateKeysLocked(q string, qNgrams []uint64) []string {
+	if len(qNgrams) == 0 || !idx.ngramsBuilt {
+		idx.ensureSortedKeysLocked()
+		return idx.sortedKeys
+	}
+	lists := make([][]uint32, 0, len(qNgrams))
+	for _, g := range qNgrams {
+		p := idx.ngrams[g]
+		if len(p) == 0 {
+			return nil
+		}
+		lists = append(lists, p)
+	}
+	sort.Slice(lists, func(i, j int) bool { return len(lists[i]) < len(lists[j]) })
+
+	// Intersect shortest posting lists first.
+	cands := make([]uint32, 0, len(lists[0]))
+	for _, id := range lists[0] {
+		if int(id) < len(idx.relByDocID) && idx.relByDocID[id] != "" {
+			cands = append(cands, id)
+		}
+	}
+	if len(cands) == 0 {
+		return nil
+	}
+	for _, nextList := range lists[1:] {
+		if len(cands) == 0 {
+			return nil
+		}
+		present := make(map[uint32]struct{}, len(nextList))
+		for _, id := range nextList {
+			present[id] = struct{}{}
+		}
+		dst := cands[:0]
+		for _, id := range cands {
+			if _, ok := present[id]; ok {
+				dst = append(dst, id)
+			}
+		}
+		cands = dst
+	}
+	if len(cands) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(cands))
+	for _, id := range cands {
+		if rel := idx.relByDocID[id]; rel != "" {
+			keys = append(keys, rel)
+		}
+	}
+	if len(keys) > 1 {
+		sort.Strings(keys)
+	}
+	return keys
 }
 
 // SearchFullText searches titles, steps, metadata, every line of non-template `.asterml` files,
@@ -536,6 +886,9 @@ func (idx *VaultIndex) SearchFullText(query string, limit int) []SearchHit {
 		limit = 50
 	}
 
+	idx.ensureSearchStructures()
+	qNgrams := extractQueryNgrams(q)
+
 	var hits []SearchHit
 	seen := map[string]bool{}
 	addHit := func(h SearchHit) {
@@ -548,18 +901,14 @@ func (idx *VaultIndex) SearchFullText(query string, limit int) []SearchHit {
 	}
 
 	idx.mu.RLock()
-	keys := make([]string, 0, len(idx.docs))
-	for k := range idx.docs {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+	keys := idx.candidateKeysLocked(q, qNgrams)
 
 	for _, k := range keys {
-		d := idx.docs[k]
-		if d.IsTemplate {
+		d, ok := idx.docs[k]
+		if !ok || d.IsTemplate {
 			continue
 		}
-		if strings.Contains(strings.ToLower(d.Title+" "+d.Folder+" "+strings.Join(d.PantryCodes, " ")), q) {
+		if strings.Contains(d.lowerHeader, q) {
 			addHit(SearchHit{
 				RelPath: d.RelPath,
 				Title:   d.Title,
@@ -575,14 +924,18 @@ func (idx *VaultIndex) SearchFullText(query string, limit int) []SearchHit {
 			}
 			continue
 		}
-		for li, ln := range d.Lines {
-			if strings.Contains(strings.ToLower(ln), q) {
+		for li, lln := range d.lowerLines {
+			if strings.Contains(lln, q) {
+				rawLine := lln
+				if li < len(d.Lines) {
+					rawLine = d.Lines[li]
+				}
 				addHit(SearchHit{
 					RelPath: d.RelPath,
 					Title:   d.Title,
 					Folder:  d.Folder,
 					LineNum: li + 1,
-					Snippet: truncateMatchSnippet(ln, q, 110),
+					Snippet: truncateMatchSnippet(rawLine, q, 110),
 					Date:    d.Date,
 					Status:  d.Status,
 				})

@@ -61,6 +61,15 @@ type LANHostServer struct {
 
 	mu                 sync.Mutex
 	vaultMu            sync.Mutex
+	digestCache        *DigestCache
+	cachedManifest     *SyncManifest
+	cachedManifestJSON []byte
+	cachedManifestETag string
+	manifestStatExists bool
+	manifestStatSize   int64
+	manifestStatModNS  int64
+	manifestCachedAt   time.Time
+	manifestDirty      bool
 	running            bool
 	listener           net.Listener
 	server             *http.Server
@@ -110,6 +119,9 @@ func NewLANHostServer(opts LANHostOptions) (*LANHostServer, error) {
 		pubKeyHex = hex.EncodeToString(pub)
 	}
 
+	dc := NewDigestCache(absRoot)
+	_ = dc.Load(absRoot)
+
 	return &LANHostServer{
 		vaultRoot:       absRoot,
 		vaultName:       vaultName,
@@ -122,6 +134,8 @@ func NewLANHostServer(opts LANHostOptions) (*LANHostServer, error) {
 		onVaultMutated:  opts.OnVaultMutated,
 		onPeersChanged:  opts.OnPeersChanged,
 		tlsID:           tlsID,
+		digestCache:     dc,
+		manifestDirty:   true,
 		peers:           peers,
 		lastPeerFlush:   map[string]time.Time{},
 	}, nil
@@ -202,7 +216,18 @@ func (s *LANHostServer) Stop(ctx context.Context) error {
 	if ln != nil {
 		_ = ln.Close()
 	}
+	if s.digestCache != nil {
+		_ = s.digestCache.Save()
+	}
 	return err
+}
+
+// InvalidateManifestCache forces the next manifest request to re-marshal and
+// re-sign the live manifest snapshot after an external mutation.
+func (s *LANHostServer) InvalidateManifestCache() {
+	s.vaultMu.Lock()
+	s.manifestDirty = true
+	s.vaultMu.Unlock()
 }
 
 // Running reports whether the LAN host HTTPS server is actively listening.
@@ -500,7 +525,7 @@ func (s *LANHostServer) handleObject(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
-		s.handleObjectGet(w, normPath)
+		s.handleObjectGet(w, r, normPath)
 	case http.MethodPut:
 		mutated := s.handleObjectPut(w, r, normPath)
 		if mutated {
@@ -522,18 +547,21 @@ func (s *LANHostServer) handleObject(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *LANHostServer) handleObjectGet(w http.ResponseWriter, normPath string) {
+func (s *LANHostServer) handleObjectGet(w http.ResponseWriter, r *http.Request, normPath string) {
 	if normPath == ManifestRelPath {
 		s.vaultMu.Lock()
-		data, err := s.buildLiveManifestLocked()
+		data, etag, err := s.buildLiveManifestWithETagLocked()
 		s.vaultMu.Unlock()
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to build live manifest: %v", err))
 			return
 		}
-		sha := SHA256Bytes(data)
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.Header().Set("ETag", formatSHA256ETag(sha))
+		w.Header().Set("ETag", etag)
+		if etagMatchesIfNoneMatch(r.Header.Get("If-None-Match"), etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(data)
 		return
@@ -635,6 +663,15 @@ func (s *LANHostServer) handleObjectPut(w http.ResponseWriter, r *http.Request, 
 		writeJSONError(w, http.StatusInternalServerError, "failed to write object")
 		return false
 	}
+	if s.digestCache != nil {
+		s.digestCache.Invalidate(normPath)
+	}
+	s.manifestDirty = true
+	if normPath == ManifestRelPath {
+		s.cachedManifest = nil
+		s.cachedManifestJSON = nil
+		s.cachedManifestETag = ""
+	}
 	newSHA := SHA256Bytes(writeData)
 	w.Header().Set("ETag", formatSHA256ETag(newSHA))
 	w.WriteHeader(http.StatusOK)
@@ -667,6 +704,10 @@ func (s *LANHostServer) handleObjectDelete(w http.ResponseWriter, normPath strin
 		writeJSONError(w, http.StatusInternalServerError, "failed to delete object")
 		return false
 	}
+	if s.digestCache != nil {
+		s.digestCache.Invalidate(normPath)
+	}
+	s.manifestDirty = true
 	w.WriteHeader(http.StatusNoContent)
 	return true
 }
@@ -675,20 +716,48 @@ func (s *LANHostServer) handleObjectDelete(w http.ResponseWriter, normPath strin
 // with the persisted `.asterlab/sync-manifest.json`, bumping revisions for any
 // local edits or deletions so peers immediately observe the latest state.
 func (s *LANHostServer) buildLiveManifestLocked() ([]byte, error) {
+	out, _, err := s.buildLiveManifestWithETagLocked()
+	return out, err
+}
+
+func (s *LANHostServer) buildLiveManifestWithETagLocked() ([]byte, string, error) {
 	manifestPath := filepath.Join(s.vaultRoot, filepath.FromSlash(ManifestRelPath))
 	var manifest *SyncManifest
-	raw, err := os.ReadFile(manifestPath)
-	if err == nil {
-		if parsed, pErr := ParseManifest(raw); pErr == nil {
-			manifest = parsed
-		}
-	}
-	if manifest == nil {
-		manifest = NewSyncManifest(s.deviceID)
+	statInfo, statErr := os.Stat(manifestPath)
+	statExists := statErr == nil
+	var statSize, statModNS int64
+	if statExists {
+		statSize = statInfo.Size()
+		statModNS = statInfo.ModTime().UnixNano()
 	}
 
-	liveFiles := map[string]struct{}{}
+	manifestDiskChanged := statExists != s.manifestStatExists ||
+		(statExists && (statSize != s.manifestStatSize || statModNS != s.manifestStatModNS))
+
+	if s.cachedManifest != nil && !manifestDiskChanged {
+		manifest = s.cachedManifest
+	} else {
+		if statExists {
+			if raw, err := os.ReadFile(manifestPath); err == nil {
+				if parsed, pErr := ParseManifest(raw); pErr == nil {
+					manifest = parsed
+				}
+			}
+		}
+		if manifest == nil {
+			manifest = NewSyncManifest(s.deviceID)
+		}
+		s.cachedManifest = manifest
+		s.manifestStatExists = statExists
+		s.manifestStatSize = statSize
+		s.manifestStatModNS = statModNS
+		s.manifestDirty = true
+	}
+
+	liveFiles := make(map[string]struct{}, len(manifest.Entries))
 	dirty := false
+	cleanRoot := filepath.Clean(s.vaultRoot)
+	rootPrefix := cleanRoot + string(os.PathSeparator)
 
 	walkErr := filepath.WalkDir(s.vaultRoot, func(p string, d fs.DirEntry, wErr error) error {
 		if wErr != nil {
@@ -697,11 +766,16 @@ func (s *LANHostServer) buildLiveManifestLocked() ([]byte, error) {
 		if p == s.vaultRoot {
 			return nil
 		}
-		rel, rErr := filepath.Rel(s.vaultRoot, p)
-		if rErr != nil {
-			return nil
+		var relSlash string
+		if strings.HasPrefix(p, rootPrefix) {
+			relSlash = filepath.ToSlash(p[len(rootPrefix):])
+		} else {
+			rel, rErr := filepath.Rel(s.vaultRoot, p)
+			if rErr != nil {
+				return nil
+			}
+			relSlash = filepath.ToSlash(rel)
 		}
-		relSlash := filepath.ToSlash(rel)
 		if d.IsDir() {
 			if IsSyncIgnored(relSlash + "/") {
 				return filepath.SkipDir
@@ -715,13 +789,20 @@ func (s *LANHostServer) buildLiveManifestLocked() ([]byte, error) {
 		if nErr != nil {
 			return nil
 		}
-		sum, size, sErr := SHA256File(p)
-		if sErr != nil {
-			return sErr
-		}
 		info, iErr := d.Info()
 		if iErr != nil {
 			return iErr
+		}
+		var sum string
+		var size int64
+		var sErr error
+		if s.digestCache != nil {
+			sum, size, sErr = s.digestCache.HashFile(p, normPath, info)
+		} else {
+			sum, size, sErr = SHA256File(p)
+		}
+		if sErr != nil {
+			return sErr
 		}
 		liveFiles[normPath] = struct{}{}
 
@@ -750,7 +831,12 @@ func (s *LANHostServer) buildLiveManifestLocked() ([]byte, error) {
 		return nil
 	})
 	if walkErr != nil {
-		return nil, walkErr
+		return nil, "", walkErr
+	}
+
+	if s.digestCache != nil {
+		s.digestCache.Prune(liveFiles)
+		s.digestCache.SaveDebounced()
 	}
 
 	// Mark entries missing from disk as deleted, unless backed by a content-addressed original.
@@ -778,6 +864,10 @@ func (s *LANHostServer) buildLiveManifestLocked() ([]byte, error) {
 	}
 
 	needSign := len(s.signerPrivKey) == ed25519.PrivateKeySize && (dirty || strings.TrimSpace(manifest.SignatureHex) == "")
+	if !dirty && !needSign && !s.manifestDirty && len(s.cachedManifestJSON) > 0 && s.cachedManifestETag != "" {
+		return s.cachedManifestJSON, s.cachedManifestETag, nil
+	}
+
 	if dirty {
 		manifest.VaultRevision++
 		manifest.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
@@ -789,21 +879,54 @@ func (s *LANHostServer) buildLiveManifestLocked() ([]byte, error) {
 			signerKeyID = strings.TrimSpace(s.deviceID)
 		}
 		if err := SignManifest(manifest, signerKeyID, s.signerPrivKey); err != nil {
-			return nil, err
+			return nil, "", err
 		}
+	}
+	out, mErr := MarshalManifest(manifest)
+	if mErr != nil {
+		return nil, "", mErr
 	}
 	if dirty || needSign {
-		out, mErr := MarshalManifest(manifest)
-		if mErr != nil {
-			return nil, mErr
-		}
 		if err := asterdoc.WriteFileAtomic(manifestPath, out); err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		return out, nil
+		if st, stErr := os.Stat(manifestPath); stErr == nil {
+			s.manifestStatExists = true
+			s.manifestStatSize = st.Size()
+			s.manifestStatModNS = st.ModTime().UnixNano()
+		}
 	}
+	etag := formatSHA256ETag(SHA256Bytes(out))
+	s.cachedManifest = manifest
+	s.cachedManifestJSON = out
+	s.cachedManifestETag = etag
+	s.manifestCachedAt = time.Now().UTC()
+	s.manifestDirty = false
+	return out, etag, nil
+}
 
-	return MarshalManifest(manifest)
+func etagMatchesIfNoneMatch(headerVal, etag string) bool {
+	headerVal = strings.TrimSpace(headerVal)
+	if headerVal == "" || etag == "" {
+		return false
+	}
+	if headerVal == "*" {
+		return true
+	}
+	wantSHA := parseETagSHA256(etag)
+	for _, part := range strings.Split(headerVal, ",") {
+		cand := strings.TrimSpace(part)
+		if cand == "" {
+			continue
+		}
+		if cand == etag || strings.TrimPrefix(cand, "W/") == etag {
+			return true
+		}
+		if wantSHA != "" && strings.EqualFold(parseETagSHA256(cand), wantSHA) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *LANHostServer) authenticateRequest(r *http.Request) (string, bool) {

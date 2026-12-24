@@ -14,7 +14,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	xdraw "golang.org/x/image/draw"
 
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/craft"
@@ -70,8 +73,64 @@ type PantryItemMeta struct {
 	StockLedger       []reagent.StockTx   `json:"stockLedger,omitempty"`
 }
 
+const (
+	maxCustomStickerCacheEntries = 64
+	maxCustomStickerDim          = 192
+)
+
 type pantryImageCacheEntry struct {
-	img image.Image
+	img      image.Image
+	lastUsed uint64
+}
+
+var (
+	customStickerMu       sync.Mutex
+	customStickerTick     atomic.Uint64
+	customStickerInflight = map[string]bool{}
+)
+
+func downsampleStickerImage(src image.Image, maxDim int) image.Image {
+	if src == nil || maxDim <= 0 {
+		return src
+	}
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return src
+	}
+	if w <= maxDim && h <= maxDim {
+		return src
+	}
+	var dstW, dstH int
+	if w >= h {
+		dstW = maxDim
+		dstH = max(1, (h*maxDim+w/2)/w)
+	} else {
+		dstH = maxDim
+		dstW = max(1, (w*maxDim+h/2)/h)
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
+	xdraw.BiLinear.Scale(dst, dst.Bounds(), src, b, xdraw.Src, nil)
+	return dst
+}
+
+func evictCustomStickerLRULocked(m map[string]pantryImageCacheEntry) {
+	for len(m) > maxCustomStickerCacheEntries {
+		var oldestKey string
+		var oldestTick uint64
+		first := true
+		for k, v := range m {
+			if first || v.lastUsed < oldestTick {
+				first = false
+				oldestKey = k
+				oldestTick = v.lastUsed
+			}
+		}
+		if first {
+			return
+		}
+		delete(m, oldestKey)
+	}
 }
 
 // EnsurePantryMetaLoaded lazily loads extended pantry metadata via Callbacks.LoadPantryMeta.
@@ -396,9 +455,11 @@ func (w *Workspace) SetDraftCustomSticker(srcPath string) error {
 	}
 	w.pantryDraftMeta.CustomStickerRel = storedRel
 	w.pantryVesselUserPicked = true
+	customStickerMu.Lock()
 	if w.pantryCustomImages != nil {
 		delete(w.pantryCustomImages, storedRel)
 	}
+	customStickerMu.Unlock()
 	w.pantryDialogErr = ""
 	return nil
 }
@@ -953,10 +1014,14 @@ func (w *Workspace) loadCustomStickerImage(rel string) image.Image {
 	if rel == "" {
 		return nil
 	}
+	customStickerMu.Lock()
 	if w.pantryCustomImages == nil {
 		w.pantryCustomImages = map[string]pantryImageCacheEntry{}
 	}
 	if cached, ok := w.pantryCustomImages[rel]; ok {
+		cached.lastUsed = customStickerTick.Add(1)
+		w.pantryCustomImages[rel] = cached
+		customStickerMu.Unlock()
 		return cached.img
 	}
 	abs := rel
@@ -965,19 +1030,59 @@ func (w *Workspace) loadCustomStickerImage(rel string) image.Image {
 			abs = resolved
 		}
 	}
+	inflightKey := fmt.Sprintf("%p|%s", w, rel)
+	if kit.SafeCurrentContext() != nil {
+		if customStickerInflight[inflightKey] {
+			customStickerMu.Unlock()
+			return nil
+		}
+		customStickerInflight[inflightKey] = true
+		customStickerMu.Unlock()
+
+		go func() {
+			img := decodeAndDownsampleSticker(abs, maxCustomStickerDim)
+			customStickerMu.Lock()
+			delete(customStickerInflight, inflightKey)
+			if w.pantryCustomImages == nil {
+				w.pantryCustomImages = map[string]pantryImageCacheEntry{}
+			}
+			w.pantryCustomImages[rel] = pantryImageCacheEntry{
+				img:      img,
+				lastUsed: customStickerTick.Add(1),
+			}
+			evictCustomStickerLRULocked(w.pantryCustomImages)
+			customStickerMu.Unlock()
+			w.Invalidate()
+		}()
+		return nil
+	}
+	customStickerMu.Unlock()
+
+	img := decodeAndDownsampleSticker(abs, maxCustomStickerDim)
+	customStickerMu.Lock()
+	if w.pantryCustomImages == nil {
+		w.pantryCustomImages = map[string]pantryImageCacheEntry{}
+	}
+	w.pantryCustomImages[rel] = pantryImageCacheEntry{
+		img:      img,
+		lastUsed: customStickerTick.Add(1),
+	}
+	evictCustomStickerLRULocked(w.pantryCustomImages)
+	customStickerMu.Unlock()
+	return img
+}
+
+func decodeAndDownsampleSticker(abs string, maxDim int) image.Image {
 	f, err := os.Open(abs)
 	if err != nil {
-		w.pantryCustomImages[rel] = pantryImageCacheEntry{}
 		return nil
 	}
 	defer f.Close()
 	img, _, err := image.Decode(f)
 	if err != nil {
-		w.pantryCustomImages[rel] = pantryImageCacheEntry{}
 		return nil
 	}
-	w.pantryCustomImages[rel] = pantryImageCacheEntry{img: img}
-	return img
+	return downsampleStickerImage(img, maxDim)
 }
 
 func pantryZoneCategory(location string) (key, title, subtitle string) {

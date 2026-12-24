@@ -63,6 +63,7 @@ type Engine struct {
 	SignerPrivKey         ed25519.PrivateKey
 	TrustedPubKeys        map[string]ed25519.PublicKey
 	RequireSignedManifest bool
+	digestCache           *DigestCache
 }
 
 // NewEngine constructs a Sync Engine bound to vaultRoot and a configured RemoteStore.
@@ -76,12 +77,16 @@ func NewEngine(vaultRoot string, client RemoteStore, policy DownloadPolicy, devi
 	if strings.TrimSpace(deviceID) == "" {
 		deviceID = "device"
 	}
+	cleanRoot := filepath.Clean(vaultRoot)
+	dc := NewDigestCache(cleanRoot)
+	_ = dc.Load(cleanRoot)
 	return &Engine{
-		VaultRoot: filepath.Clean(vaultRoot),
-		Client:    client,
-		Policy:    policy,
-		DeviceID:  sanitizeDeviceTag(deviceID),
-		NowFn:     time.Now,
+		VaultRoot:   cleanRoot,
+		Client:      client,
+		Policy:      policy,
+		DeviceID:    sanitizeDeviceTag(deviceID),
+		NowFn:       time.Now,
+		digestCache: dc,
 	}, nil
 }
 
@@ -605,6 +610,9 @@ type localFileInfo struct {
 
 func (e *Engine) scanLocalVault() (map[string]localFileInfo, error) {
 	files := map[string]localFileInfo{}
+	alive := map[string]struct{}{}
+	cleanRoot := filepath.Clean(e.VaultRoot)
+	rootPrefix := cleanRoot + string(os.PathSeparator)
 	err := filepath.WalkDir(e.VaultRoot, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -612,7 +620,12 @@ func (e *Engine) scanLocalVault() (map[string]localFileInfo, error) {
 		if p == e.VaultRoot {
 			return nil
 		}
-		relSlash := filepath.ToSlash(mustRel(e.VaultRoot, p))
+		var relSlash string
+		if strings.HasPrefix(p, rootPrefix) {
+			relSlash = filepath.ToSlash(p[len(rootPrefix):])
+		} else {
+			relSlash = filepath.ToSlash(mustRel(e.VaultRoot, p))
+		}
 		if d.IsDir() {
 			if IsSyncIgnored(relSlash + "/") {
 				return filepath.SkipDir
@@ -626,14 +639,21 @@ func (e *Engine) scanLocalVault() (map[string]localFileInfo, error) {
 		if err != nil {
 			return err
 		}
-		sum, size, err := SHA256File(p)
-		if err != nil {
-			return err
-		}
 		info, err := d.Info()
 		if err != nil {
 			return err
 		}
+		var sum string
+		var size int64
+		if e.digestCache != nil {
+			sum, size, err = e.digestCache.HashFile(p, normPath, info)
+		} else {
+			sum, size, err = SHA256File(p)
+		}
+		if err != nil {
+			return err
+		}
+		alive[normPath] = struct{}{}
 		files[normPath] = localFileInfo{
 			relPath: normPath,
 			absPath: p,
@@ -643,6 +663,10 @@ func (e *Engine) scanLocalVault() (map[string]localFileInfo, error) {
 		}
 		return nil
 	})
+	if err == nil && e.digestCache != nil {
+		e.digestCache.Prune(alive)
+		e.digestCache.SaveDebounced()
+	}
 	return files, err
 }
 

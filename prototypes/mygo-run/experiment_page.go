@@ -39,44 +39,34 @@ import (
 )
 
 type cachedAssayResult struct {
-	modSig    string
-	summaries []astercore.AssaySummary
+	sourceLen  int
+	sourceHash uint64
+	modCount   int
+	summaries  []astercore.AssaySummary
 }
 
-func analysisModuleSignature(doc *asterdoc.Document) string {
-	if doc == nil {
-		return ""
-	}
-	var b strings.Builder
-	for _, m := range doc.Modules {
-		switch m.Kind {
-		case "group_table", "plate", "data_table", "step":
-			b.WriteString(m.Kind)
-			b.WriteByte(':')
-			b.WriteString(m.ID)
-			b.WriteByte(':')
-			b.WriteString(m.Body)
-			b.WriteByte('\n')
-		}
-	}
-	return b.String()
-}
-
-func (a *app) cachedDocumentAnalysis(relPath, _ string, doc *asterdoc.Document) []astercore.AssaySummary {
+func (a *app) cachedDocumentAnalysis(relPath, source string, doc *asterdoc.Document) []astercore.AssaySummary {
 	if doc == nil {
 		return nil
 	}
 	if a.cachedAssays == nil {
 		a.cachedAssays = map[string]cachedAssayResult{}
 	}
-	sig := analysisModuleSignature(doc)
-	if prev, ok := a.cachedAssays[relPath]; ok && prev.modSig == sig {
+	if source == "" {
+		source = doc.Source
+	}
+	srcLen := len(source)
+	srcHash := asterdoc.FastSourceHash("", source)
+	modCount := len(doc.Modules)
+	if prev, ok := a.cachedAssays[relPath]; ok && prev.sourceLen == srcLen && prev.sourceHash == srcHash && prev.modCount == modCount {
 		return prev.summaries
 	}
 	res := astercore.AnalyzeDocument(doc, relPath)
 	a.cachedAssays[relPath] = cachedAssayResult{
-		modSig:    sig,
-		summaries: res,
+		sourceLen:  srcLen,
+		sourceHash: srcHash,
+		modCount:   modCount,
+		summaries:  res,
 	}
 	return res
 }
@@ -117,13 +107,15 @@ func (a *app) ensureLiveViewsMap() {
 }
 
 type cachedManuscriptEntry struct {
-	source string
-	state  *manuscript.State
+	sourceLen  int
+	sourceHash uint64
+	state      *manuscript.State
 }
 
 type manuscriptDocRev struct {
-	source   string
-	revision uint64
+	sourceLen  int
+	sourceHash uint64
+	revision   uint64
 }
 
 var (
@@ -232,6 +224,10 @@ func manuscriptDocKey(viewKey string) string {
 }
 
 func (a *app) ensureManuscriptRevisionLocked(docKey, source string) uint64 {
+	return a.ensureManuscriptRevisionLockedHash(docKey, len(source), asterdoc.FastSourceHash("", source))
+}
+
+func (a *app) ensureManuscriptRevisionLockedHash(docKey string, srcLen int, srcHash uint64) uint64 {
 	byDoc := manuscriptDocRevCache[a]
 	if byDoc == nil {
 		byDoc = map[string]*manuscriptDocRev{}
@@ -239,11 +235,12 @@ func (a *app) ensureManuscriptRevisionLocked(docKey, source string) uint64 {
 	}
 	rev, ok := byDoc[docKey]
 	if !ok || rev == nil {
-		byDoc[docKey] = &manuscriptDocRev{source: source, revision: 1}
+		byDoc[docKey] = &manuscriptDocRev{sourceLen: srcLen, sourceHash: srcHash, revision: 1}
 		return 1
 	}
-	if rev.source != source {
-		rev.source = source
+	if rev.sourceLen != srcLen || rev.sourceHash != srcHash {
+		rev.sourceLen = srcLen
+		rev.sourceHash = srcHash
 		rev.revision++
 	}
 	return rev.revision
@@ -252,7 +249,7 @@ func (a *app) ensureManuscriptRevisionLocked(docKey, source string) uint64 {
 func (a *app) currentManuscriptRevision(docKey, source string) uint64 {
 	manuscriptStateMu.Lock()
 	defer manuscriptStateMu.Unlock()
-	return a.ensureManuscriptRevisionLocked(docKey, source)
+	return a.ensureManuscriptRevisionLockedHash(docKey, len(source), asterdoc.FastSourceHash("", source))
 }
 
 func (a *app) bumpManuscriptRevision(docKey, nextSource string) uint64 {
@@ -263,12 +260,15 @@ func (a *app) bumpManuscriptRevision(docKey, nextSource string) uint64 {
 		byDoc = map[string]*manuscriptDocRev{}
 		manuscriptDocRevCache[a] = byDoc
 	}
+	srcLen := len(nextSource)
+	srcHash := asterdoc.FastSourceHash("", nextSource)
 	rev, ok := byDoc[docKey]
 	if !ok || rev == nil {
-		byDoc[docKey] = &manuscriptDocRev{source: nextSource, revision: 2}
+		byDoc[docKey] = &manuscriptDocRev{sourceLen: srcLen, sourceHash: srcHash, revision: 2}
 		return 2
 	}
-	rev.source = nextSource
+	rev.sourceLen = srcLen
+	rev.sourceHash = srcHash
 	rev.revision++
 	return rev.revision
 }
@@ -281,15 +281,18 @@ func (a *app) cachedManuscriptState(viewKey, source string, doc *asterdoc.Docume
 		byTab = map[string]*cachedManuscriptEntry{}
 		manuscriptStateCache[a] = byTab
 	}
+	srcLen := len(source)
+	srcHash := asterdoc.FastSourceHash("", source)
+	rev := a.ensureManuscriptRevisionLockedHash(manuscriptDocKey(viewKey), srcLen, srcHash)
+	// Fast O(1) cache hit: return immediately without iterating other open tabs or comparing giant strings.
+	if entry, ok := byTab[viewKey]; ok && entry != nil && entry.sourceLen == srcLen && entry.sourceHash == srcHash && entry.state != nil {
+		entry.state.Revision = rev
+		return entry.state
+	}
 	for k, other := range byTab {
 		if k != viewKey && other != nil && other.state != nil {
 			other.state.CancelAllDrafts()
 		}
-	}
-	rev := a.ensureManuscriptRevisionLocked(manuscriptDocKey(viewKey), source)
-	if entry, ok := byTab[viewKey]; ok && entry.source == source && entry.state != nil {
-		entry.state.Revision = rev
-		return entry.state
 	}
 	st := manuscript.NewState(doc, nil)
 	st.Revision = rev
@@ -298,8 +301,9 @@ func (a *app) cachedManuscriptState(viewKey, source string, doc *asterdoc.Docume
 		st.RestoreProjectionPrefs(prev.state.CloneProjectionPrefs())
 	}
 	byTab[viewKey] = &cachedManuscriptEntry{
-		source: source,
-		state:  st,
+		sourceLen:  srcLen,
+		sourceHash: srcHash,
+		state:      st,
 	}
 	return st
 }

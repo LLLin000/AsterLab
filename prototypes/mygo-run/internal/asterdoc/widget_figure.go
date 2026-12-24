@@ -734,7 +734,8 @@ func (v *View) renderDarkroomFigureLightbox(tok theme.Tokens, opts figureLightbo
 	var loadErr string
 	if !hasSVG && strings.TrimSpace(opts.Src) != "" {
 		resolved := resolveFigurePath(v.BaseDir, opts.Src)
-		imgSrc, loadErr = v.cachedImageFile(resolved)
+		// Lightbox explicitly loads full resolution (bucketPx = 0).
+		imgSrc, loadErr = v.cachedImageFileBucket(resolved, 0)
 	}
 
 	title := formatFigureDisplayName(v, firstNonEmpty(strings.TrimSpace(opts.Title), filepath.Base(strings.TrimSpace(opts.Src)), "示意图 / 实验照片"))
@@ -1095,7 +1096,11 @@ func (v *View) drawFigureCanvasInteractive(moduleID, src, svgRaw string, annotat
 
 	if src != "" {
 		resolved := resolveFigurePath(v.BaseDir, src)
-		imgSrc, loadErr := v.cachedImageFile(resolved)
+		bucketPx := 512
+		if zoom > 1 {
+			bucketPx = 0
+		}
+		imgSrc, loadErr := v.cachedImageFileBucket(resolved, bucketPx)
 		if loadErr != "" {
 			errRow := ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(frameRad), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderSubtle), style.Gap(float32(tok.Spacing8)), style.Align(style.Center))
 			applyDarkSpecularRim(errRow, tok, frameRad)
@@ -1165,83 +1170,59 @@ func (v *View) drawFigureCanvasInteractive(moduleID, src, svgRaw string, annotat
 }
 
 func (v *View) cachedSVG(raw string) (*ui.SVG, error) {
-	if v.svgCache == nil {
-		v.svgCache = map[string]*ui.SVG{}
-	}
-	if s, ok := v.svgCache[raw]; ok {
-		return s, nil
-	}
-	// UI-01: MyGo v0.10+ natively renders SVG <text>, which collided with our
-	// CJK-safe DrawOver text pass and created double labels. Strip <text> from
-	// the vector geometry before parsing so each label renders cleanly once.
-	geomOnly := reStripSVGText.ReplaceAllString(raw, "")
-	s, err := ui.ParseSVG([]byte(geomOnly))
-	if err != nil {
-		return nil, err
-	}
-	v.svgCache[raw] = s
-	return s, nil
+	return GlobalSVGCache.GetOrParse(raw, func(src string) (*ui.SVG, error) {
+		// UI-01: MyGo v0.10+ natively renders SVG <text>, which collided with our
+		// CJK-safe DrawOver text pass and created double labels. Strip <text> from
+		// the vector geometry before parsing so each label renders cleanly once.
+		geomOnly := reStripSVGText.ReplaceAllString(src, "")
+		return ui.ParseSVG([]byte(geomOnly))
+	})
 }
 
 func (v *View) cachedImageFile(path string) (ui.ImageSource, string) {
-	if v.imgCache == nil {
-		v.imgCache = map[string]ui.ImageSource{}
-	}
+	// Default inline card previews use the 512px disk thumbnail pyramid.
+	return v.cachedImageFileBucket(path, 512)
+}
+
+func (v *View) cachedImageFileBucket(path string, bucketPx int) (ui.ImageSource, string) {
 	if v.imgErrCache == nil {
 		v.imgErrCache = map[string]string{}
 	}
 	if v.imgLoading == nil {
 		v.imgLoading = map[string]bool{}
 	}
-	if img, ok := v.imgCache[path]; ok {
+	bucket := normalizeTextureBucket(bucketPx)
+	if img, _, ok := GlobalTextureCache.Lookup(path, bucket); ok {
 		return img, ""
 	}
-	if errText, ok := v.imgErrCache[path]; ok {
+	errKey := fmt.Sprintf("%s#%d", path, bucket)
+	if errText, ok := v.imgErrCache[errKey]; ok {
 		return nil, errText
 	}
-	if v.imgLoading[path] {
+	if v.imgLoading[errKey] {
 		return nil, "加载缩略图中…"
 	}
 	if !v.AsyncDecode {
-		bytes, err := os.ReadFile(path)
-		if err != nil {
-			v.imgErrCache[path] = "未找到本地文件"
-			return nil, v.imgErrCache[path]
+		img, errText := GlobalTextureCache.Load(v.BaseDir, path, bucket)
+		if errText != "" {
+			v.imgErrCache[errKey] = errText
+			return nil, errText
 		}
-		img, err := ui.DecodeImage(bytes)
-		if err != nil {
-			v.imgErrCache[path] = "图像解码失败"
-			return nil, v.imgErrCache[path]
-		}
-		v.imgCache[path] = img
 		return img, ""
 	}
-	v.imgLoading[path] = true
-	go func(p string) {
-		rawBytes, readErr := os.ReadFile(p)
-		var decoded ui.ImageSource
-		var errText string
-		if readErr != nil {
-			errText = "未找到本地文件"
-		} else {
-			img, decErr := ui.DecodeImage(rawBytes)
-			if decErr != nil {
-				errText = "图像解码失败"
-			} else {
-				decoded = img
-			}
-		}
+	v.imgLoading[errKey] = true
+	baseDir := v.BaseDir
+	go func(p, k, base string, b int) {
+		decoded, errText := GlobalTextureCache.Load(base, p, b)
 		mygo.RunOnMain(func() {
-			delete(v.imgLoading, p)
-			if decoded != nil {
-				v.imgCache[p] = decoded
-			} else {
-				v.imgErrCache[p] = errText
+			delete(v.imgLoading, k)
+			if decoded == nil && errText != "" {
+				v.imgErrCache[k] = errText
 			}
 			if v.OnAsyncInvalidate != nil {
 				v.OnAsyncInvalidate()
 			}
 		})
-	}(path)
+	}(path, errKey, baseDir, bucket)
 	return nil, "加载缩略图中…"
 }

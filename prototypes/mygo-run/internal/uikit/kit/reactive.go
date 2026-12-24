@@ -52,6 +52,7 @@ func (h *ViewHost) Mounted() bool {
 }
 
 // Invalidate schedules a reactive rebuild of the ViewHost subtree.
+// Redundant back-to-back invalidations before the posted rebuild runs are coalesced.
 func (h *ViewHost) Invalidate() {
 	if h == nil {
 		return
@@ -63,26 +64,29 @@ func (h *ViewHost) Invalidate() {
 	}
 	rev := h.rev
 	ctx := h.ctx
-	h.mu.Unlock()
 	if rev == nil {
+		h.mu.Unlock()
 		return
 	}
 	if ctx != nil {
-		h.mu.Lock()
 		if h.pending {
 			h.mu.Unlock()
 			return
 		}
 		h.pending = true
+		queuedRev := rev.Peek()
 		h.mu.Unlock()
 		ctx.Post(func() {
 			h.mu.Lock()
 			h.pending = false
 			h.mu.Unlock()
-			rev.Update(func(n uint64) uint64 { return n + 1 })
+			if rev.Peek() == queuedRev {
+				rev.Update(func(n uint64) uint64 { return n + 1 })
+			}
 		})
 		return
 	}
+	h.mu.Unlock()
 	rev.Update(func(n uint64) uint64 { return n + 1 })
 }
 
@@ -161,7 +165,7 @@ func syncPooledSignal[T comparable](m *map[string]*pooledSignal[T], key string, 
 	ui.Watch(entry.sig.Get, func(v, _ T) {
 		if !initialized {
 			initialized = true
-			if syncPending {
+			if syncPending && entry.sig.Peek() != extVal {
 				entry.sig.Set(extVal)
 			}
 			return
@@ -213,6 +217,39 @@ func (p *SignalPool) Float(key string, ptr *float64) *ui.Signal[float64] {
 		return syncPooledSignal[float64](nil, key, ptr)
 	}
 	return syncPooledSignal(&p.floats, key, ptr)
+}
+
+// SetString updates a pooled string signal only when the value actually changed.
+func (p *SignalPool) SetString(key string, next string) {
+	if p == nil {
+		return
+	}
+	if entry, ok := p.strings[key]; ok && entry.sig.Peek() != next {
+		entry.lastSynced = next
+		entry.sig.Set(next)
+	}
+}
+
+// SetBool updates a pooled bool signal only when the value actually changed.
+func (p *SignalPool) SetBool(key string, next bool) {
+	if p == nil {
+		return
+	}
+	if entry, ok := p.bools[key]; ok && entry.sig.Peek() != next {
+		entry.lastSynced = next
+		entry.sig.Set(next)
+	}
+}
+
+// SetFloat updates a pooled float64 signal only when the value actually changed.
+func (p *SignalPool) SetFloat(key string, next float64) {
+	if p == nil {
+		return
+	}
+	if entry, ok := p.floats[key]; ok && entry.sig.Peek() != next {
+		entry.lastSynced = next
+		entry.sig.Set(next)
+	}
 }
 
 // HoldTone selects visual emphasis for HoldToConfirm.

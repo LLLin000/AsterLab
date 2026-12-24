@@ -96,12 +96,23 @@ type TrashItem struct {
 	DeletedAt time.Time `json:"deletedAt"`
 }
 
+// cachedFileEntry caches parsed FileEntry metadata keyed by (size, modTimeNS, templateFolder)
+// so warm ScanTree() walks skip os.ReadFile entirely.
+type cachedFileEntry struct {
+	size           int64
+	modTimeNS      int64
+	templateFolder string
+	entry          FileEntry
+}
+
 // Vault owns the local root directory, event bus, and atomic file operations.
 type Vault struct {
-	Root    string
-	Config  Config
-	Events  *EventBus
-	localMu sync.Mutex
+	Root         string
+	Config       Config
+	Events       *EventBus
+	localMu      sync.Mutex
+	entryCacheMu sync.RWMutex
+	entryCache   map[string]cachedFileEntry
 }
 
 // defaultVaultDirForOS computes the platform default vault directory cleanly so
@@ -432,6 +443,18 @@ func (v *Vault) ScanTree() (*TreeNode, []FileEntry, error) {
 	if err := v.walkDir(rootNode, &allFiles); err != nil {
 		return nil, nil, err
 	}
+	// Prune vanished files from the stat cache.
+	present := make(map[string]struct{}, len(allFiles))
+	for i := range allFiles {
+		present[allFiles[i].RelPath] = struct{}{}
+	}
+	v.entryCacheMu.Lock()
+	for k := range v.entryCache {
+		if _, ok := present[k]; !ok {
+			delete(v.entryCache, k)
+		}
+	}
+	v.entryCacheMu.Unlock()
 	return rootNode, allFiles, nil
 }
 
@@ -475,7 +498,8 @@ func (v *Vault) walkDir(dirNode *TreeNode, allFiles *[]FileEntry) error {
 		if !strings.HasSuffix(strings.ToLower(name), ".asterml") {
 			continue
 		}
-		fe := v.inspectFileEntry(abs, rel, dirNode.RelPath)
+		info, _ := de.Info()
+		fe := v.inspectFileEntryWithInfo(abs, rel, dirNode.RelPath, info)
 		*allFiles = append(*allFiles, fe)
 		files = append(files, &TreeNode{
 			RelPath: rel,
@@ -542,11 +566,24 @@ func (v *Vault) walkAssetsDir(an *TreeNode) error {
 
 func (v *Vault) inspectFileEntry(abs, rel, folder string) FileEntry {
 	info, _ := os.Stat(abs)
+	return v.inspectFileEntryWithInfo(abs, rel, folder, info)
+}
+
+func (v *Vault) inspectFileEntryWithInfo(abs, rel, folder string, info os.FileInfo) FileEntry {
 	var mt time.Time
 	var sz int64
+	var mtNS int64
+	tf := v.TemplateFolder()
 	if info != nil {
 		mt = info.ModTime()
 		sz = info.Size()
+		mtNS = mt.UnixNano()
+		v.entryCacheMu.RLock()
+		cached, ok := v.entryCache[rel]
+		v.entryCacheMu.RUnlock()
+		if ok && cached.size == sz && cached.modTimeNS == mtNS && cached.templateFolder == tf && cached.entry.Folder == folder {
+			return cached.entry
+		}
 	}
 	baseName := strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs))
 	isTmpl := v.isTemplatePath(rel)
@@ -587,6 +624,19 @@ func (v *Vault) inspectFileEntry(abs, rel, folder string) FileEntry {
 		if fe.Title == baseName && strings.TrimSpace(meta.Title) != "" {
 			fe.Title = meta.Title
 		}
+	}
+	if info != nil {
+		v.entryCacheMu.Lock()
+		if v.entryCache == nil {
+			v.entryCache = make(map[string]cachedFileEntry)
+		}
+		v.entryCache[rel] = cachedFileEntry{
+			size:           sz,
+			modTimeNS:      mtNS,
+			templateFolder: tf,
+			entry:          fe,
+		}
+		v.entryCacheMu.Unlock()
 	}
 	return fe
 }

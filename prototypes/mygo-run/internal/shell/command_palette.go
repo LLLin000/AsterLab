@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -115,7 +116,8 @@ func (s *Shell) renderCommandPalette() {
 		_ = tplRefreshSig.Get()
 		s.PaletteQuery = qSig.Get()
 		s.PaletteMode = modeSig.Get()
-		return buildPaletteListRows(s.buildPaletteEntries())
+		_, rows := s.buildPaletteEntriesAndRows()
+		return rows
 	}, nil)
 	var palList *ui.ListElement[paletteListRow, string]
 
@@ -153,7 +155,7 @@ func (s *Shell) renderCommandPalette() {
 	}
 
 	stepCursor := func(delta int) {
-		entries := s.buildPaletteEntries()
+		entries, rows := s.buildPaletteEntriesAndRows()
 		if len(entries) == 0 {
 			return
 		}
@@ -163,7 +165,6 @@ func (s *Shell) renderCommandPalette() {
 			next += n
 		}
 		s.PaletteCursor = next
-		rows := buildPaletteListRows(entries)
 		syncSelection(entries, rows, true)
 	}
 
@@ -1019,8 +1020,255 @@ func filterAndRankPaletteEntries(items []paletteEntry, terms [][]rune) []palette
 	return out
 }
 
+type paletteBaseCacheKey struct {
+	mode           string
+	expCount       int
+	fileCount      int
+	pantryCount    int
+	cageCount      int
+	cmdCount       int
+	templateFolder string
+	firstExpKey    string
+	lastExpKey     string
+	firstFileRel   string
+	lastFileRel    string
+	firstCmdID     string
+	lastCmdID      string
+}
+
+type paletteBaseCache struct {
+	key         paletteBaseCacheKey
+	tpls        []paletteEntry
+	exps        []paletteEntry
+	cages       []paletteEntry
+	pantry      []paletteEntry
+	actions     []paletteEntry
+	lastQuery   string
+	lastValid   bool
+	lastEntries []paletteEntry
+	lastRows    []paletteListRow
+}
+
+const maxPaletteShellCaches = 8
+
+type paletteShellCacheSlot struct {
+	sh    *Shell
+	cache paletteBaseCache
+}
+
+var (
+	paletteCacheMu    sync.Mutex
+	paletteCacheSlots []paletteShellCacheSlot
+)
+
+func (s *Shell) paletteCacheKey() paletteBaseCacheKey {
+	expCount := len(s.Experiments)
+	var firstExpKey, lastExpKey string
+	if expCount > 0 {
+		firstExpKey = s.Experiments[0].ID + "\x00" + s.Experiments[0].Title
+		lastExpKey = s.Experiments[expCount-1].ID + "\x00" + s.Experiments[expCount-1].Title
+	}
+	fileCount := len(s.VaultFiles)
+	var firstFileRel, lastFileRel string
+	if fileCount > 0 {
+		firstFileRel = s.VaultFiles[0].RelPath
+		lastFileRel = s.VaultFiles[fileCount-1].RelPath
+	}
+	cmdCount := len(s.PaletteCommands)
+	var firstCmdID, lastCmdID string
+	if cmdCount > 0 {
+		firstCmdID = s.PaletteCommands[0].ID
+		lastCmdID = s.PaletteCommands[cmdCount-1].ID
+	}
+	return paletteBaseCacheKey{
+		mode:           s.PaletteMode,
+		expCount:       expCount,
+		fileCount:      fileCount,
+		pantryCount:    len(s.PantryItems),
+		cageCount:      len(s.PaletteCages),
+		cmdCount:       cmdCount,
+		templateFolder: s.effectiveTemplateFolder(),
+		firstExpKey:    firstExpKey,
+		lastExpKey:     lastExpKey,
+		firstFileRel:   firstFileRel,
+		lastFileRel:    lastFileRel,
+		firstCmdID:     firstCmdID,
+		lastCmdID:      lastCmdID,
+	}
+}
+
 func (s *Shell) buildPaletteEntries() []paletteEntry {
+	entries, _ := s.buildPaletteEntriesAndRows()
+	return entries
+}
+
+func (s *Shell) buildPaletteEntriesAndRows() ([]paletteEntry, []paletteListRow) {
 	rawQ := strings.TrimSpace(s.PaletteQuery)
+	key := s.paletteCacheKey()
+
+	paletteCacheMu.Lock()
+	slotIdx := -1
+	for i := range paletteCacheSlots {
+		if paletteCacheSlots[i].sh == s {
+			slotIdx = i
+			break
+		}
+	}
+	if slotIdx >= 0 {
+		cached := &paletteCacheSlots[slotIdx].cache
+		if cached.key == key && cached.lastValid && cached.lastQuery == rawQ {
+			entries, rows := cached.lastEntries, cached.lastRows
+			paletteCacheMu.Unlock()
+			return entries, rows
+		}
+	}
+	var base paletteBaseCache
+	baseHit := false
+	if slotIdx >= 0 && paletteCacheSlots[slotIdx].cache.key == key {
+		base = paletteCacheSlots[slotIdx].cache
+		baseHit = true
+	}
+	paletteCacheMu.Unlock()
+
+	if !baseHit {
+		base = paletteBaseCache{key: key}
+		if s.PaletteMode == "templates" {
+			var tpls []paletteEntry
+			for _, f := range s.VaultFiles {
+				if !f.IsTemplate || f.IsAsset {
+					continue
+				}
+				title := strings.TrimSpace(f.Title)
+				if title == "" {
+					title = f.Name
+				}
+				kw := strings.TrimSpace(strings.Join([]string{f.Name, f.RelPath, f.Folder}, " "))
+				tpls = append(tpls, paletteEntry{
+					kind:     paletteTemplate,
+					key:      "tpl-" + f.RelPath,
+					title:    title,
+					subtitle: f.RelPath,
+					keywords: kw,
+					icon:     lucide.FileText(),
+					tplPath:  f.RelPath,
+				})
+			}
+			base.tpls = tpls
+		} else {
+			includeFiles := s.PaletteMode != "commands"
+			includeCommands := s.PaletteMode != "files"
+			if includeFiles {
+				// 1. Experiments (disambiguate duplicate titles in the same folder with filename)
+				resolved := s.resolvedExperiments()
+				dupCount := make(map[string]int, len(resolved))
+				for _, exp := range resolved {
+					dupKey := strings.ToLower(strings.TrimSpace(exp.Folder)) + "\x00" + strings.ToLower(strings.TrimSpace(exp.Title))
+					dupCount[dupKey]++
+				}
+				var exps []paletteEntry
+				for _, exp := range resolved {
+					exp := exp
+					sub := fmt.Sprintf("%s · %s", firstNonEmptyStr(exp.Date, s.resolvedToday().Format("2006-01-02")), StageLabel(exp.Stage))
+					if exp.Summary != "" {
+						sub += " · " + exp.Summary
+					}
+					fileName := strings.TrimSpace(exp.FileName)
+					if fileName == "" && exp.FilePath != "" {
+						norm := strings.ReplaceAll(exp.FilePath, "\\", "/")
+						if idx := strings.LastIndexByte(norm, '/'); idx >= 0 {
+							fileName = norm[idx+1:]
+						} else {
+							fileName = norm
+						}
+					}
+					dupKey := strings.ToLower(strings.TrimSpace(exp.Folder)) + "\x00" + strings.ToLower(strings.TrimSpace(exp.Title))
+					if dupCount[dupKey] > 1 && fileName != "" {
+						sub += " · " + fileName
+					}
+					kw := strings.TrimSpace(strings.Join([]string{fileName, exp.FilePath, exp.Folder}, " "))
+					exps = append(exps, paletteEntry{
+						kind:     paletteExperiment,
+						key:      "exp-" + exp.ID,
+						title:    exp.Title,
+						subtitle: sub,
+						keywords: kw,
+						exp:      &exp,
+					})
+				}
+				base.exps = exps
+
+				// 2b. Vivarium cages (index Code, Strain, Species, Project/IACUC, Location)
+				var cages []paletteEntry
+				for _, cg := range s.PaletteCages {
+					title := strings.TrimSpace(cg.Code)
+					if st := strings.TrimSpace(cg.Strain); st != "" {
+						if title != "" {
+							title += " · " + st
+						} else {
+							title = st
+						}
+					}
+					if title == "" {
+						title = cg.ID
+					}
+					var subParts []string
+					if sp := strings.TrimSpace(cg.Species); sp != "" {
+						subParts = append(subParts, sp)
+					}
+					if cg.Count > 0 {
+						subParts = append(subParts, fmt.Sprintf("%d 只", cg.Count))
+					}
+					if loc := strings.TrimSpace(cg.Location); loc != "" {
+						subParts = append(subParts, loc)
+					}
+					if proj := strings.TrimSpace(cg.Project); proj != "" {
+						subParts = append(subParts, proj)
+					}
+					kw := strings.TrimSpace(strings.Join([]string{cg.ID, cg.Code, cg.Strain, cg.Species, cg.Project, cg.Location}, " "))
+					cages = append(cages, paletteEntry{
+						kind:     paletteCage,
+						key:      "cage-" + cg.ID,
+						title:    title,
+						subtitle: strings.Join(subParts, " · "),
+						keywords: kw,
+						icon:     lucide.PawPrint(),
+						cageID:   cg.ID,
+					})
+				}
+				base.cages = cages
+
+				// 3. Pantry reagents & biosamples (index Location, LotNumber, CatalogNumber)
+				var pantry []paletteEntry
+				for _, p := range s.PantryItems {
+					stLabel, _ := pantryQuickStatusBadge(p.Status)
+					sub := fmt.Sprintf("%s · %s", p.Location, stLabel)
+					if p.ExpiresOn != "" {
+						sub += " · 效期 " + p.ExpiresOn
+					}
+					if p.LotNumber != "" {
+						sub += " · " + p.LotNumber
+					}
+					if p.CatalogNumber != "" {
+						sub += " · " + p.CatalogNumber
+					}
+					kw := strings.TrimSpace(strings.Join([]string{p.LotNumber, p.CatalogNumber, p.Location, p.Name}, " "))
+					pantry = append(pantry, paletteEntry{
+						kind:     palettePantry,
+						key:      "pan-" + p.ID,
+						title:    p.Name,
+						subtitle: sub,
+						keywords: kw,
+						pantryID: p.ID,
+					})
+				}
+				base.pantry = pantry
+			}
+			if includeCommands {
+				base.actions = s.buildPaletteActions()
+			}
+		}
+	}
+
 	var terms [][]rune
 	if rawQ != "" {
 		fields := strings.Fields(rawQ)
@@ -1031,143 +1279,46 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 	}
 	var out []paletteEntry
 	if s.PaletteMode == "templates" {
-		var tpls []paletteEntry
-		for _, f := range s.VaultFiles {
-			if !f.IsTemplate || f.IsAsset {
-				continue
-			}
-			title := strings.TrimSpace(f.Title)
-			if title == "" {
-				title = f.Name
-			}
-			kw := strings.TrimSpace(strings.Join([]string{f.Name, f.RelPath, f.Folder}, " "))
-			tpls = append(tpls, paletteEntry{
-				kind:     paletteTemplate,
-				key:      "tpl-" + f.RelPath,
-				title:    title,
-				subtitle: f.RelPath,
-				keywords: kw,
-				icon:     lucide.FileText(),
-				tplPath:  f.RelPath,
-			})
+		out = filterAndRankPaletteEntries(base.tpls, terms)
+	} else {
+		if s.PaletteMode != "commands" {
+			out = append(out, filterAndRankPaletteEntries(base.exps, terms)...)
+			out = append(out, filterAndRankPaletteEntries(base.cages, terms)...)
+			out = append(out, filterAndRankPaletteEntries(base.pantry, terms)...)
 		}
-		return filterAndRankPaletteEntries(tpls, terms)
+		if s.PaletteMode != "files" {
+			out = append(out, filterAndRankPaletteEntries(base.actions, terms)...)
+		}
 	}
-	includeFiles := s.PaletteMode != "commands"
-	includeCommands := s.PaletteMode != "files"
+	rows := buildPaletteListRows(out)
 
-	if includeFiles {
-		// 1. Experiments (disambiguate duplicate titles in the same folder with filename)
-		resolved := s.resolvedExperiments()
-		dupCount := make(map[string]int, len(resolved))
-		for _, exp := range resolved {
-			dupKey := strings.ToLower(strings.TrimSpace(exp.Folder)) + "\x00" + strings.ToLower(strings.TrimSpace(exp.Title))
-			dupCount[dupKey]++
-		}
-		var exps []paletteEntry
-		for _, exp := range resolved {
-			exp := exp
-			sub := fmt.Sprintf("%s · %s", firstNonEmptyStr(exp.Date, s.resolvedToday().Format("2006-01-02")), StageLabel(exp.Stage))
-			if exp.Summary != "" {
-				sub += " · " + exp.Summary
-			}
-			fileName := strings.TrimSpace(exp.FileName)
-			if fileName == "" && exp.FilePath != "" {
-				norm := strings.ReplaceAll(exp.FilePath, "\\", "/")
-				if idx := strings.LastIndexByte(norm, '/'); idx >= 0 {
-					fileName = norm[idx+1:]
-				} else {
-					fileName = norm
-				}
-			}
-			dupKey := strings.ToLower(strings.TrimSpace(exp.Folder)) + "\x00" + strings.ToLower(strings.TrimSpace(exp.Title))
-			if dupCount[dupKey] > 1 && fileName != "" {
-				sub += " · " + fileName
-			}
-			kw := strings.TrimSpace(strings.Join([]string{fileName, exp.FilePath, exp.Folder}, " "))
-			exps = append(exps, paletteEntry{
-				kind:     paletteExperiment,
-				key:      "exp-" + exp.ID,
-				title:    exp.Title,
-				subtitle: sub,
-				keywords: kw,
-				exp:      &exp,
-			})
-		}
-		out = append(out, filterAndRankPaletteEntries(exps, terms)...)
+	base.lastQuery = rawQ
+	base.lastValid = true
+	base.lastEntries = out
+	base.lastRows = rows
 
-		// 2b. Vivarium cages (index Code, Strain, Species, Project/IACUC, Location)
-		var cages []paletteEntry
-		for _, cg := range s.PaletteCages {
-			title := strings.TrimSpace(cg.Code)
-			if s := strings.TrimSpace(cg.Strain); s != "" {
-				if title != "" {
-					title += " · " + s
-				} else {
-					title = s
-				}
-			}
-			if title == "" {
-				title = cg.ID
-			}
-			var subParts []string
-			if sp := strings.TrimSpace(cg.Species); sp != "" {
-				subParts = append(subParts, sp)
-			}
-			if cg.Count > 0 {
-				subParts = append(subParts, fmt.Sprintf("%d 只", cg.Count))
-			}
-			if loc := strings.TrimSpace(cg.Location); loc != "" {
-				subParts = append(subParts, loc)
-			}
-			if proj := strings.TrimSpace(cg.Project); proj != "" {
-				subParts = append(subParts, proj)
-			}
-			kw := strings.TrimSpace(strings.Join([]string{cg.ID, cg.Code, cg.Strain, cg.Species, cg.Project, cg.Location}, " "))
-			cages = append(cages, paletteEntry{
-				kind:     paletteCage,
-				key:      "cage-" + cg.ID,
-				title:    title,
-				subtitle: strings.Join(subParts, " · "),
-				keywords: kw,
-				icon:     lucide.PawPrint(),
-				cageID:   cg.ID,
-			})
+	paletteCacheMu.Lock()
+	found := false
+	for i := range paletteCacheSlots {
+		if paletteCacheSlots[i].sh == s {
+			paletteCacheSlots[i].cache = base
+			found = true
+			break
 		}
-		out = append(out, filterAndRankPaletteEntries(cages, terms)...)
-
-		// 3. Pantry reagents & biosamples (index Location, LotNumber, CatalogNumber)
-		var pantry []paletteEntry
-		for _, p := range s.PantryItems {
-			stLabel, _ := pantryQuickStatusBadge(p.Status)
-			sub := fmt.Sprintf("%s · %s", p.Location, stLabel)
-			if p.ExpiresOn != "" {
-				sub += " · 效期 " + p.ExpiresOn
-			}
-			if p.LotNumber != "" {
-				sub += " · " + p.LotNumber
-			}
-			if p.CatalogNumber != "" {
-				sub += " · " + p.CatalogNumber
-			}
-			kw := strings.TrimSpace(strings.Join([]string{p.LotNumber, p.CatalogNumber, p.Location, p.Name}, " "))
-			pantry = append(pantry, paletteEntry{
-				kind:     palettePantry,
-				key:      "pan-" + p.ID,
-				title:    p.Name,
-				subtitle: sub,
-				keywords: kw,
-				pantryID: p.ID,
-			})
-		}
-		out = append(out, filterAndRankPaletteEntries(pantry, terms)...)
 	}
-
-	if !includeCommands {
-		return out
+	if !found {
+		if len(paletteCacheSlots) >= maxPaletteShellCaches {
+			copy(paletteCacheSlots, paletteCacheSlots[1:])
+			paletteCacheSlots[len(paletteCacheSlots)-1] = paletteShellCacheSlot{sh: s, cache: base}
+		} else {
+			paletteCacheSlots = append(paletteCacheSlots, paletteShellCacheSlot{sh: s, cache: base})
+		}
 	}
+	paletteCacheMu.Unlock()
+	return out, rows
+}
 
-	// 3. Host context actions + Built-in workspace commands
+func (s *Shell) buildPaletteActions() []paletteEntry {
 	var actions []paletteEntry
 	for _, cmd := range s.PaletteCommands {
 		cmd := cmd
@@ -1299,6 +1450,5 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 			},
 		},
 	)
-	out = append(out, filterAndRankPaletteEntries(actions, terms)...)
-	return out
+	return actions
 }

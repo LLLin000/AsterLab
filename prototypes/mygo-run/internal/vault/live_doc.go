@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"sync"
@@ -12,26 +13,29 @@ import (
 const (
 	maxUndoStack            = 100
 	sourceUndoCoalesceDelay = 800 * time.Millisecond
+	draftWriteDebounceDelay = 300 * time.Millisecond
 )
 
 // LiveDocument represents one in-memory `.asterml` file shared across any number
 // of open split panes/tabs. All visual edits and raw source edits mutate this single
 // source of truth and participate in the unified 100-step Undo/Redo ring.
 type LiveDocument struct {
-	mu       sync.Mutex
-	RelPath  string
-	AbsPath  string
-	Source   string
+	mu          sync.Mutex
+	RelPath     string
+	AbsPath     string
+	Source      string
 	Parsed      *asterdoc.Document
 	BlockErrors []asterdoc.BlockParseError
 	ParseErr    error
-	LastSave time.Time
-	DiskMtime time.Time
-	Dirty    bool
+	Generation  uint64
+	LastSave    time.Time
+	DiskMtime   time.Time
+	Dirty       bool
 
 	undoStack      []string
 	redoStack      []string
 	lastSourceEdit time.Time
+	draftTimer     *time.Timer
 }
 
 // DocStore caches shared *LiveDocument instances keyed by normalized RelPath.
@@ -77,21 +81,25 @@ func (s *DocStore) Open(relPath string) (*LiveDocument, error) {
 		mtime = info.ModTime()
 	}
 	parsed, blkErrs := asterdoc.ParseResilient(raw)
-	var pErr error
-	if len(blkErrs) > 0 {
-		_, pErr = asterdoc.Parse(raw)
-	}
 	ld := &LiveDocument{
 		RelPath:     relPath,
 		AbsPath:     abs,
 		Source:      raw,
 		Parsed:      parsed,
 		BlockErrors: blkErrs,
-		ParseErr:    pErr,
+		ParseErr:    firstBlockParseErr(blkErrs),
+		Generation:  1,
 		DiskMtime:   mtime,
 	}
 	s.Docs[relPath] = ld
 	return ld, nil
+}
+
+func firstBlockParseErr(blkErrs []asterdoc.BlockParseError) error {
+	if len(blkErrs) == 0 {
+		return nil
+	}
+	return errors.New(blkErrs[0].Message)
 }
 
 // RenameKey updates a cached LiveDocument's path key after rename or move.
@@ -157,6 +165,7 @@ func (ld *LiveDocument) ApplyEdit(nextSource string) error {
 	prevBlockErrs := ld.BlockErrors
 	prevParseErr := ld.ParseErr
 	prevDirty := ld.Dirty
+	prevGen := ld.Generation
 	prevUndoLen := len(ld.undoStack)
 	prevRedo := ld.redoStack
 
@@ -164,11 +173,8 @@ func (ld *LiveDocument) ApplyEdit(nextSource string) error {
 	ld.lastSourceEdit = time.Time{}
 	ld.Source = nextSource
 	ld.Parsed, ld.BlockErrors = asterdoc.ParseResilient(nextSource)
-	if len(ld.BlockErrors) > 0 {
-		_, ld.ParseErr = asterdoc.Parse(nextSource)
-	} else {
-		ld.ParseErr = nil
-	}
+	ld.ParseErr = firstBlockParseErr(ld.BlockErrors)
+	ld.Generation++
 	ld.Dirty = true
 	if err := ld.writeLocked(); err != nil {
 		ld.Source = prevSource
@@ -176,6 +182,7 @@ func (ld *LiveDocument) ApplyEdit(nextSource string) error {
 		ld.BlockErrors = prevBlockErrs
 		ld.ParseErr = prevParseErr
 		ld.Dirty = prevDirty
+		ld.Generation = prevGen
 		if len(ld.undoStack) > prevUndoLen {
 			ld.undoStack = ld.undoStack[:prevUndoLen]
 		}
@@ -186,7 +193,8 @@ func (ld *LiveDocument) ApplyEdit(nextSource string) error {
 }
 
 // ApplySourceDraft updates Source from raw text editor without failing if intermediate
-// syntax is temporarily incomplete; only persists when valid or explicitly flushed.
+// syntax is temporarily incomplete; debounces disk writes via a 300ms trailing timer
+// so typing keystrokes never synchronously fsync disk.
 // Rapid keystrokes within sourceUndoCoalesceDelay are coalesced into a single undo
 // snapshot so continuous typing never exhausts the 100-step undo history.
 func (ld *LiveDocument) ApplySourceDraft(nextSource string) {
@@ -202,15 +210,31 @@ func (ld *LiveDocument) ApplySourceDraft(nextSource string) {
 	ld.lastSourceEdit = now
 	ld.Source = nextSource
 	ld.Parsed, ld.BlockErrors = asterdoc.ParseResilient(nextSource)
-	if len(ld.BlockErrors) > 0 {
-		_, ld.ParseErr = asterdoc.Parse(nextSource)
-	} else {
-		ld.ParseErr = nil
-	}
+	ld.ParseErr = firstBlockParseErr(ld.BlockErrors)
+	ld.Generation++
 	ld.Dirty = true
 	if ld.ParseErr == nil && len(ld.BlockErrors) == 0 {
-		_ = ld.writeLocked()
+		ld.scheduleDraftFlushLocked()
+	} else if ld.draftTimer != nil {
+		ld.draftTimer.Stop()
+		ld.draftTimer = nil
 	}
+}
+
+func (ld *LiveDocument) scheduleDraftFlushLocked() {
+	if ld.draftTimer == nil {
+		ld.draftTimer = time.AfterFunc(draftWriteDebounceDelay, func() {
+			ld.mu.Lock()
+			defer ld.mu.Unlock()
+			ld.draftTimer = nil
+			if !ld.Dirty || ld.ParseErr != nil || len(ld.BlockErrors) > 0 {
+				return
+			}
+			_ = ld.writeLocked()
+		})
+		return
+	}
+	ld.draftTimer.Reset(draftWriteDebounceDelay)
 }
 
 // ApplySourceDraftFromHistory syncs a history-restored source snapshot without
@@ -224,11 +248,8 @@ func (ld *LiveDocument) ApplySourceDraftFromHistory(nextSource string) {
 	}
 	ld.Source = nextSource
 	ld.Parsed, ld.BlockErrors = asterdoc.ParseResilient(nextSource)
-	if len(ld.BlockErrors) > 0 {
-		_, ld.ParseErr = asterdoc.Parse(nextSource)
-	} else {
-		ld.ParseErr = nil
-	}
+	ld.ParseErr = firstBlockParseErr(ld.BlockErrors)
+	ld.Generation++
 	ld.Dirty = true
 	if ld.ParseErr == nil && len(ld.BlockErrors) == 0 {
 		_ = ld.writeLocked()
@@ -262,11 +283,8 @@ func (ld *LiveDocument) Undo() bool {
 	ld.lastSourceEdit = time.Time{}
 	ld.Source = prev
 	ld.Parsed, ld.BlockErrors = asterdoc.ParseResilient(prev)
-	if len(ld.BlockErrors) > 0 {
-		_, ld.ParseErr = asterdoc.Parse(prev)
-	} else {
-		ld.ParseErr = nil
-	}
+	ld.ParseErr = firstBlockParseErr(ld.BlockErrors)
+	ld.Generation++
 	ld.Dirty = true
 	_ = ld.writeLocked()
 	return true
@@ -285,11 +303,8 @@ func (ld *LiveDocument) Redo() bool {
 	ld.lastSourceEdit = time.Time{}
 	ld.Source = next
 	ld.Parsed, ld.BlockErrors = asterdoc.ParseResilient(next)
-	if len(ld.BlockErrors) > 0 {
-		_, ld.ParseErr = asterdoc.Parse(next)
-	} else {
-		ld.ParseErr = nil
-	}
+	ld.ParseErr = firstBlockParseErr(ld.BlockErrors)
+	ld.Generation++
 	ld.Dirty = true
 	_ = ld.writeLocked()
 	return true
@@ -319,10 +334,11 @@ func (ld *LiveDocument) ReloadIfExternalChanged() (bool, error) {
 	ld.lastSourceEdit = time.Time{}
 	ld.Source = raw
 	ld.Parsed, ld.BlockErrors = asterdoc.ParseResilient(raw)
-	if len(ld.BlockErrors) > 0 {
-		_, ld.ParseErr = asterdoc.Parse(raw)
-	} else {
-		ld.ParseErr = nil
+	ld.ParseErr = firstBlockParseErr(ld.BlockErrors)
+	ld.Generation++
+	if ld.draftTimer != nil {
+		ld.draftTimer.Stop()
+		ld.draftTimer = nil
 	}
 	ld.DiskMtime = info.ModTime()
 	ld.Dirty = false
@@ -333,6 +349,10 @@ func (ld *LiveDocument) ReloadIfExternalChanged() (bool, error) {
 func (ld *LiveDocument) Flush() error {
 	ld.mu.Lock()
 	defer ld.mu.Unlock()
+	if ld.draftTimer != nil {
+		ld.draftTimer.Stop()
+		ld.draftTimer = nil
+	}
 	if !ld.Dirty {
 		return nil
 	}
@@ -351,6 +371,10 @@ func (ld *LiveDocument) pushUndoLocked(snapshot string) {
 }
 
 func (ld *LiveDocument) writeLocked() error {
+	if ld.draftTimer != nil {
+		ld.draftTimer.Stop()
+		ld.draftTimer = nil
+	}
 	if ld.AbsPath == "" {
 		return nil
 	}

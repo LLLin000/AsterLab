@@ -329,15 +329,9 @@ func saveLastVaultRoot(root string) {
 	saveVaultPrefs(prefs)
 }
 
-func (a *app) syncRecentVaultsToShell() {
-	if a.shell == nil {
-		return
-	}
-	cur := ""
-	if a.vault != nil {
-		cur = filepath.Clean(a.vault.Root)
-	}
-	a.shell.IsTempSandboxVault = isSandboxVaultPath(cur)
+func buildRecentVaultEntries(cur string) (bool, []shell.RecentVaultEntry) {
+	cur = filepath.Clean(cur)
+	sandboxCur := isSandboxVaultPath(cur)
 	prefs := loadVaultPrefs()
 	seen := map[string]bool{}
 	var out []shell.RecentVaultEntry
@@ -367,7 +361,7 @@ func (a *app) syncRecentVaultsToShell() {
 			Sandbox: sandbox,
 		})
 	}
-	if cur != "" {
+	if cur != "" && cur != "." {
 		addPath(cur)
 	}
 	for _, p := range prefs.RecentVaults {
@@ -397,6 +391,19 @@ func (a *app) syncRecentVaultsToShell() {
 			}
 		}
 	}
+	return sandboxCur, out
+}
+
+func (a *app) syncRecentVaultsToShell() {
+	if a.shell == nil {
+		return
+	}
+	cur := ""
+	if a.vault != nil {
+		cur = filepath.Clean(a.vault.Root)
+	}
+	sandbox, out := buildRecentVaultEntries(cur)
+	a.shell.IsTempSandboxVault = sandbox
 	a.shell.RecentVaults = out
 }
 
@@ -438,6 +445,16 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 	}
 	a.stopInstrumentWatcher()
 	a.stopActiveLANHost()
+	if a.docStore != nil {
+		for _, ld := range a.docStore.Docs {
+			if ld != nil && ld.Dirty {
+				_ = ld.Flush()
+			}
+		}
+	}
+	if a.vaultIndex != nil {
+		_ = a.vaultIndex.FlushCache()
+	}
 	a.newExpFolder = ""
 	a.vault = v
 	a.syncVaultCustomComponents()
@@ -548,9 +565,34 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 			a.openOrSeedUserGuideDoc()
 		}
 	}
-	a.syncRecentVaultsToShell()
 	a.loadAndWireWatchIngest()
-	a.lastVaultSig, a.lastPantrySig = computeVaultDiskSignatures(v.Root)
+	if testing.Testing() {
+		a.syncRecentVaultsToShell()
+		a.lastVaultSig, a.lastPantrySig = computeVaultDiskSignatures(v.Root)
+	} else {
+		root := v.Root
+		sh := a.shell
+		go func() {
+			sandbox, recent := buildRecentVaultEntries(root)
+			vaultSig, pantrySig := computeVaultDiskSignatures(root)
+			a.postUI(func() {
+				if a.vault != v {
+					return
+				}
+				if a.shell == sh && sh != nil {
+					sh.IsTempSandboxVault = sandbox
+					sh.RecentVaults = recent
+					sh.Invalidate()
+				}
+				if a.lastVaultSig == "" {
+					a.lastVaultSig = vaultSig
+				}
+				if a.lastPantrySig == "" {
+					a.lastPantrySig = pantrySig
+				}
+			})
+		}()
+	}
 	return nil
 }
 
@@ -598,7 +640,7 @@ func (a *app) refreshVaultTreeAndCalendar() {
 	a.shell.TemplateFolder = a.vault.TemplateFolder()
 	a.shell.TrashItems = a.vault.ListTrash()
 	if a.vaultIndex != nil {
-		_ = a.vaultIndex.Refresh()
+		_ = a.vaultIndex.RefreshWithEntries(files)
 		a.shell.VaultTimers = a.vaultIndex.ActiveTimers()
 		a.shell.TodayAgenda = a.vaultIndex.TodayAgenda(time.Now())
 	}

@@ -139,6 +139,7 @@ type app struct {
 	noteHost                   *kit.ViewHost
 	contentHost                *kit.ViewHost
 	devHost                    *kit.ViewHost
+	devHostLastActive          bool
 	designSplitW               float32
 	designSrcSplitPct          float32
 	asterSrcEditor             *editor.State
@@ -344,6 +345,7 @@ func (a *app) ensureDevHost() *kit.ViewHost {
 	if a.devHost == nil {
 		a.devHost = &kit.ViewHost{}
 	}
+	a.devHostLastActive = a.devInspectorActive()
 	return a.devHost
 }
 
@@ -361,9 +363,20 @@ func (a *app) ensureContentHost() *kit.ViewHost {
 	return a.contentHost
 }
 
-func (a *app) invalidateUI() {
+func (a *app) devInspectorActive() bool {
+	st := &a.devInsp
+	return a.isFeedbackModeActive() || st.pickActive || st.delayScheduled || st.draftOpen || st.queueOpen || st.capturePending
+}
+
+func (a *app) invalidateShell() {
 	if a.shell != nil {
 		a.shell.Invalidate()
+	}
+}
+
+func (a *app) invalidateActiveContent() {
+	if a.contentHost != nil {
+		a.contentHost.Invalidate()
 	}
 	if a.designHost != nil {
 		a.designHost.Invalidate()
@@ -371,11 +384,17 @@ func (a *app) invalidateUI() {
 	if a.noteHost != nil {
 		a.noteHost.Invalidate()
 	}
-	if a.contentHost != nil {
-		a.contentHost.Invalidate()
-	}
+}
+
+func (a *app) invalidateUI() {
+	a.invalidateShell()
+	a.invalidateActiveContent()
 	if a.devHost != nil {
-		a.devHost.Invalidate()
+		active := a.devInspectorActive()
+		if active || a.devHostLastActive {
+			a.devHostLastActive = active
+			a.devHost.Invalidate()
+		}
 	}
 }
 
@@ -4474,10 +4493,10 @@ func (a *app) loadPantryBoxes() ([]tools.PantryBox, error) {
 	if err != nil {
 		return nil, err
 	}
-	if store.Boxes == nil {
+	if len(store.Boxes) == 0 {
 		return []tools.PantryBox{}, nil
 	}
-	return store.Boxes, nil
+	return append([]tools.PantryBox(nil), store.Boxes...), nil
 }
 
 func (a *app) savePantryBoxes(boxes []tools.PantryBox) error {
@@ -4489,8 +4508,62 @@ func (a *app) savePantryBoxes(boxes []tools.PantryBox) error {
 	if err != nil {
 		return err
 	}
-	store.Boxes = append([]tools.PantryBox(nil), boxes...)
-	if err := savePantryStore(dir, store); err != nil {
+	// Fast O(1) append-only delta path when inserting/updating a single box.
+	if len(boxes) == len(store.Boxes) || len(boxes) == len(store.Boxes)+1 {
+		prevByID := make(map[string]tools.PantryBox, len(store.Boxes))
+		for _, b := range store.Boxes {
+			prevByID[b.ID] = b
+		}
+		var changed *tools.PantryBox
+		diffCount := 0
+		nextIDs := make(map[string]struct{}, len(boxes))
+		for i := range boxes {
+			b := boxes[i]
+			nextIDs[b.ID] = struct{}{}
+			prev, ok := prevByID[b.ID]
+			if !ok || prev != b {
+				diffCount++
+				cp := b
+				changed = &cp
+			}
+		}
+		removed := 0
+		for id := range prevByID {
+			if _, ok := nextIDs[id]; !ok {
+				removed++
+			}
+		}
+		if removed == 0 && diffCount == 1 && changed != nil {
+			bx := *changed
+			rec := pantryBoxRecord{
+				Type:     "box",
+				ID:       bx.ID,
+				Name:     bx.Name,
+				Kind:     bx.Kind,
+				ZoneKey:  bx.ZoneKey,
+				ShelfPos: bx.ShelfPos,
+				Rows:     bx.Rows,
+				Cols:     bx.Cols,
+				Notes:    bx.Notes,
+			}
+			if err := appendPantryDelta(dir, rec, func(e *pantryCacheEntry) {
+				if idx, ok := e.boxesByID[bx.ID]; ok {
+					e.store.Boxes[idx] = bx
+				} else {
+					e.boxesByID[bx.ID] = len(e.store.Boxes)
+					e.store.Boxes = append(e.store.Boxes, bx)
+				}
+			}); err != nil {
+				return err
+			}
+			a.syncShellOutlineAndPantry()
+			a.syncHomePinsToShell()
+			return nil
+		}
+	}
+	next := clonePantryStore(store)
+	next.Boxes = append([]tools.PantryBox(nil), boxes...)
+	if err := savePantryStore(dir, next); err != nil {
 		return err
 	}
 	a.syncShellOutlineAndPantry()
@@ -4503,10 +4576,10 @@ func (a *app) loadVivarium() ([]tools.VivariumCage, error) {
 	if err != nil {
 		return nil, err
 	}
-	if store.Vivarium == nil {
+	if len(store.Vivarium) == 0 {
 		return []tools.VivariumCage{}, nil
 	}
-	return store.Vivarium, nil
+	return append([]tools.VivariumCage(nil), store.Vivarium...), nil
 }
 
 func (a *app) saveVivarium(cages []tools.VivariumCage) error {
@@ -4518,8 +4591,58 @@ func (a *app) saveVivarium(cages []tools.VivariumCage) error {
 	if err != nil {
 		return err
 	}
-	store.Vivarium = append([]tools.VivariumCage(nil), cages...)
-	if err := savePantryStore(dir, store); err != nil {
+	// Fast O(1) append-only delta path when inserting/updating a single cage.
+	if len(cages) == len(store.Vivarium) || len(cages) == len(store.Vivarium)+1 {
+		prevByID := make(map[string][]byte, len(store.Vivarium))
+		for _, c := range store.Vivarium {
+			if raw, mErr := json.Marshal(c); mErr == nil {
+				prevByID[c.ID] = raw
+			}
+		}
+		var changed *tools.VivariumCage
+		diffCount := 0
+		nextIDs := make(map[string]struct{}, len(cages))
+		for i := range cages {
+			c := cages[i]
+			nextIDs[c.ID] = struct{}{}
+			prevRaw, ok := prevByID[c.ID]
+			curRaw, mErr := json.Marshal(c)
+			if !ok || mErr != nil || string(prevRaw) != string(curRaw) {
+				diffCount++
+				cp := c
+				changed = &cp
+			}
+		}
+		removed := 0
+		for id := range prevByID {
+			if _, ok := nextIDs[id]; !ok {
+				removed++
+			}
+		}
+		if removed == 0 && diffCount == 1 && changed != nil {
+			vc := *changed
+			rec := pantryVivariumRecord{
+				Type:         "vivarium",
+				VivariumCage: vc,
+			}
+			if err := appendPantryDelta(dir, rec, func(e *pantryCacheEntry) {
+				if idx, ok := e.vivariumByID[vc.ID]; ok {
+					e.store.Vivarium[idx] = vc
+				} else {
+					e.vivariumByID[vc.ID] = len(e.store.Vivarium)
+					e.store.Vivarium = append(e.store.Vivarium, vc)
+				}
+			}); err != nil {
+				return err
+			}
+			a.syncShellOutlineAndPantry()
+			a.syncHomePinsToShell()
+			return nil
+		}
+	}
+	next := clonePantryStore(store)
+	next.Vivarium = append([]tools.VivariumCage(nil), cages...)
+	if err := savePantryStore(dir, next); err != nil {
 		return err
 	}
 	a.syncShellOutlineAndPantry()
@@ -4532,10 +4655,11 @@ func (a *app) loadPantryMeta() (map[string]tools.PantryItemMeta, error) {
 	if err != nil {
 		return nil, err
 	}
-	if store.Meta == nil {
-		return map[string]tools.PantryItemMeta{}, nil
+	out := make(map[string]tools.PantryItemMeta, len(store.Meta))
+	for k, v := range store.Meta {
+		out[k] = v
 	}
-	return store.Meta, nil
+	return out, nil
 }
 
 func (a *app) savePantryMeta(meta map[string]tools.PantryItemMeta) error {
@@ -4547,14 +4671,15 @@ func (a *app) savePantryMeta(meta map[string]tools.PantryItemMeta) error {
 	if err != nil {
 		return err
 	}
-	clean := map[string]tools.PantryItemMeta{}
+	clean := make(map[string]tools.PantryItemMeta, len(meta))
 	for k, v := range meta {
 		if !isEmptyPantryMeta(v) {
 			clean[k] = v
 		}
 	}
-	store.Meta = clean
-	return savePantryStore(dir, store)
+	next := clonePantryStore(store)
+	next.Meta = clean
+	return savePantryStore(dir, next)
 }
 
 func sanitizePantryToken(s string) string {
@@ -5961,7 +6086,7 @@ func main() {
 		labsticker.PrewarmAsync()
 		go func() {
 			defer diag.RecoverAndLog("nl-onnx-prewarm")
-			time.Sleep(250 * time.Millisecond)
+			time.Sleep(2500 * time.Millisecond)
 			_ = asterdoc.DefaultNLOnnxRouter()
 		}()
 		go func() {
