@@ -316,7 +316,17 @@ func renderVivariumBatchSplitSection(w *Workspace, tok theme.Tokens, mobile bool
 				style.Gap(float32(tok.Spacing4)),
 			).Children(func() {
 				ui.Text("品系 · 均重 · 上限").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				ui.Textf("%s · %.0fg · 限%d/笼", firstNonEmptyStr(w.vivariumDraft.Strain, "未填"), w.vivariumWeightF, limit).
+				spec, hasSpec := labsticker.LookupAnimal(w.vivariumDraft.Species)
+				unit := "只"
+				if hasSpec && spec.DefaultUnit != "" {
+					unit = spec.DefaultUnit
+				}
+				wtFmt := "%.0fg"
+				if w.vivariumWeightF > 0 && w.vivariumWeightF < 10 {
+					wtFmt = "%.1fg"
+				}
+				wtTxt := fmt.Sprintf(wtFmt, w.vivariumWeightF)
+				ui.Textf("%s · %s · 限%d%s/笼", firstNonEmptyStr(w.vivariumDraft.Strain, "未填"), wtTxt, limit, unit).
 					Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
 			})
 
@@ -336,8 +346,13 @@ func renderVivariumBatchSplitSection(w *Workspace, tok theme.Tokens, mobile bool
 					w.Invalidate()
 				})
 				ui.Column().Style(style.Align(style.Center), style.MinWidth(float32(tok.Spacing48)*1.5)).Children(func() {
-					ui.Text("总只数").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-					ui.Textf("%d 只", curTotal).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
+					spec, hasSpec := labsticker.LookupAnimal(w.vivariumDraft.Species)
+					unit := "只"
+					if hasSpec && spec.DefaultUnit != "" {
+						unit = spec.DefaultUnit
+					}
+					ui.Text("总数").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					ui.Textf("%d %s", curTotal, unit).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
 				})
 				components.Button("+", components.ButtonGhost).Key("viv-batch-inc").Style(style.MinHeight(stepH), style.NoShrink(true)).OnClick(func() {
 					st.batchTotalCount = curTotal + 1
@@ -579,6 +594,16 @@ func (w *Workspace) RecordVivariumAttrition(cageID string, rec vivarium.Attritio
 		return false
 	}
 	cg := &w.VivariumCages[idx]
+	if cg.TotalAnimals() <= 0 {
+		if w.Callbacks.OnToast != nil {
+			w.Callbacks.OnToast(kit.Toast{
+				Tone:    kit.ToastWarning,
+				Message: "该笼存栏已为 0，无法继续登记减员",
+			})
+		}
+		w.Invalidate()
+		return false
+	}
 	if rec.ID == "" {
 		rec.ID = fmt.Sprintf("att-%d", time.Now().UnixNano())
 	}
@@ -596,12 +621,21 @@ func (w *Workspace) RecordVivariumAttrition(cageID string, rec vivarium.Attritio
 	} else if cg.FemaleCount > 0 {
 		cg.FemaleCount--
 	}
+	archivedNow := false
+	if cg.TotalAnimals() == 0 {
+		cg.Status = "archived"
+		archivedNow = true
+	}
 	cg.UpdatedAt = rec.CreatedAt
 	_ = w.saveVivarium()
 	if w.Callbacks.OnToast != nil {
+		msg := fmt.Sprintf("%s 已记录%s（%s）", cg.CageCode, vivarium.AttritionCauseLabel(rec.Cause), firstNonEmptyStr(rec.AnimalID, "1 只"))
+		if archivedNow {
+			msg += " · 空笼已归档"
+		}
 		w.Callbacks.OnToast(kit.Toast{
 			Tone:    kit.ToastInfo,
-			Message: fmt.Sprintf("%s 已记录%s（%s）", cg.CageCode, vivarium.AttritionCauseLabel(rec.Cause), firstNonEmptyStr(rec.AnimalID, "1 只")),
+			Message: msg,
 		})
 	}
 	w.Invalidate()
@@ -833,18 +867,36 @@ func renderDarkBarAction(tok theme.Tokens, key, label string, minH float32, onCl
 
 func renderVivariumSidePeekSprint2(w *Workspace, tok theme.Tokens, cg *VivariumCage) {
 	st := w.vivS2()
+	isEmpty := cg.TotalAnimals() <= 0
 	// Quick launch buttons: Glove Continuous Weighing + Terminal Harvest to Cryo Box
 	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
-		components.Button("连续个体称重", components.ButtonSecondary).Key("viv-peek-weigh").OnClick(func() {
-			w.OpenVivariumWeighSheet(cg.ID)
+		weighBtn := components.Button("连续个体称重", components.ButtonSecondary).Key("viv-peek-weigh").OnClick(func() {
+			if !isEmpty {
+				w.OpenVivariumWeighSheet(cg.ID)
+			}
 		})
-		components.Button("终末取材入冻存盒", components.ButtonSecondary).Key("viv-peek-harvest").OnClick(func() {
-			w.OpenVivariumHarvestSheet([]string{cg.ID})
+		harvestBtn := components.Button("终末取材入冻存盒", components.ButtonSecondary).Key("viv-peek-harvest").OnClick(func() {
+			if !isEmpty {
+				w.OpenVivariumHarvestSheet([]string{cg.ID})
+			}
 		})
-		components.Button("记录减员 (ARRIVE 2.0)", components.ButtonGhost).Key("viv-peek-attrition-toggle").OnClick(func() {
-			st.attritionOpen = !st.attritionOpen
-			w.Invalidate()
+		attrBtn := components.Button("记录减员 (ARRIVE 2.0)", components.ButtonGhost).Key("viv-peek-attrition-toggle").OnClick(func() {
+			if !isEmpty {
+				st.attritionOpen = !st.attritionOpen
+				w.Invalidate()
+			}
 		})
+		if isEmpty {
+			weighBtn.Disabled(true)
+			harvestBtn.Disabled(true)
+			attrBtn.Disabled(true)
+		}
+		if isMobileToolsLayout() {
+			mh := ui.Untrack(ui.Current().Theme).Space(11)
+			weighBtn.Style(style.MinHeight(mh))
+			harvestBtn.Style(style.MinHeight(mh))
+			attrBtn.Style(style.MinHeight(mh))
+		}
 	})
 
 	// Structured Attrition Form
@@ -960,15 +1012,41 @@ func renderVivariumSidePeekSprint2(w *Workspace, tok theme.Tokens, cg *VivariumC
 
 // --- 3. Mobile Glove-Friendly Continuous Individual Weighing + Gavage Calculator (Screen M1) ---
 
-// OpenVivariumWeighSheet opens Screen M1 for cageID (or the first active cage if empty).
+func (w *Workspace) nextWeighableCageIdx(fromIdx int) int {
+	for i := fromIdx + 1; i < len(w.VivariumCages); i++ {
+		if w.VivariumCages[i].TotalAnimals() > 0 {
+			return i
+		}
+	}
+	return -1
+}
+
+// CloseVivariumWeighSheet flushes any in-progress typed weight into draft state before closing.
+func (w *Workspace) CloseVivariumWeighSheet() {
+	st := w.vivS2()
+	st.commitCurrentAnimalToDraft(w)
+	st.weighOpen = false
+	w.Invalidate()
+}
+
+// OpenVivariumWeighSheet opens Screen M1 for cageID (or the first non-empty cage if empty).
 func (w *Workspace) OpenVivariumWeighSheet(cageID string) {
 	w.EnsureVivariumLoaded()
 	if len(w.VivariumCages) == 0 {
 		return
 	}
 	targetID := cageID
+	if targetID != "" {
+		if idx := w.findVivariumCageIdx(targetID); idx >= 0 && w.VivariumCages[idx].TotalAnimals() <= 0 {
+			return
+		}
+	}
 	if targetID == "" || w.findVivariumCageIdx(targetID) < 0 {
-		targetID = w.VivariumCages[0].ID
+		if first := w.nextWeighableCageIdx(-1); first >= 0 {
+			targetID = w.VivariumCages[first].ID
+		} else {
+			return
+		}
 	}
 	st := w.vivS2()
 	st.weighOpen = true
@@ -1078,13 +1156,25 @@ func (w *Workspace) saveCurrentWeighCage(advanceNext bool) bool {
 	if cnt > 0 {
 		avg := roundToTenth(sum / float64(cnt))
 		cg.WeightG = avg
-		cg.WeightHistory = append(cg.WeightHistory, WeightEntry{Date: today, WeightG: avg, Note: fmt.Sprintf("个体连续称重(%d只)", cnt)})
+		note := fmt.Sprintf("个体连续称重(%d只)", cnt)
+		updatedToday := false
+		for i := range cg.WeightHistory {
+			if cg.WeightHistory[i].Date == today {
+				cg.WeightHistory[i].WeightG = avg
+				cg.WeightHistory[i].Note = note
+				updatedToday = true
+				break
+			}
+		}
+		if !updatedToday {
+			cg.WeightHistory = append(cg.WeightHistory, WeightEntry{Date: today, WeightG: avg, Note: note})
+		}
 	}
 	cg.UpdatedAt = nowStr
 	_ = w.saveVivarium()
 
-	if advanceNext && idx+1 < len(w.VivariumCages) {
-		nextCage := w.VivariumCages[idx+1]
+	if nextIdx := w.nextWeighableCageIdx(idx); advanceNext && nextIdx >= 0 {
+		nextCage := w.VivariumCages[nextIdx]
 		st.weighCageID = nextCage.ID
 		st.weighAnimalIdx = 1
 		st.loadWeighInputForCurrent(w)
@@ -1132,9 +1222,17 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 		baseline = iw.BaselineG
 	}
 	curWeight, _ := strconv.ParseFloat(strings.TrimSpace(st.weighInputStr), 64)
+	maxWeight := vivarium.SpeciesMaxWeightG(string(cg.Species))
+	overMaxWeight := curWeight > 0 && curWeight > maxWeight
 	factor := w.currentWeighFactorMLPer10g()
-	gavageML := vivarium.CalcGavageVolumeML(curWeight, factor)
+	gavageML := 0.0
+	if !overMaxWeight {
+		gavageML = vivarium.CalcGavageVolumeML(curWeight, factor)
+	}
 	dropPct, humaneAlert := vivarium.IndividualWeightLossPct(baseline, curWeight)
+	if overMaxWeight {
+		humaneAlert = false
+	}
 	deltaPct := vivarium.WeightDeltaPct(baseline, curWeight)
 
 	// Glove-friendly sizes (>= 52px keypad keys, >= 48px primary actions).
@@ -1142,9 +1240,10 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 	actH := max(float32(48), t.Space(12))
 
 	nextCageLabel := "保存并完成"
-	hasNextCage := idx+1 < len(w.VivariumCages)
+	nextWeighIdx := w.nextWeighableCageIdx(idx)
+	hasNextCage := nextWeighIdx >= 0
 	if hasNextCage {
-		nextCageLabel = fmt.Sprintf("保存并进 %s →", w.VivariumCages[idx+1].CageCode)
+		nextCageLabel = fmt.Sprintf("保存并进 %s →", w.VivariumCages[nextWeighIdx].CageCode)
 	}
 	nextAnimalIdx := st.weighAnimalIdx + 1
 	if nextAnimalIdx > totalN {
@@ -1168,8 +1267,7 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 				style.Background(tok.Surface),
 			).Children(func() {
 				components.Button("← 动物房", components.ButtonGhost).Key("viv-weigh-close").Style(style.MinHeight(t.Space(11)), style.NoShrink(true)).OnClick(func() {
-					st.weighOpen = false
-					w.Invalidate()
+					w.CloseVivariumWeighSheet()
 				})
 				ui.Textf("%s · %s", cg.CageCode, cg.Strain).
 					Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
@@ -1251,8 +1349,12 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 
 				// Center split readout card: Weight (g) + Live Gavage Volume (mL)
 				cardBorder := tok.Border
-				if humaneAlert {
+				if humaneAlert || overMaxWeight {
 					cardBorder = tok.Danger
+				}
+				if overMaxWeight {
+					kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerDanger,
+						fmt.Sprintf("超出物种生理上限（%.0fg），请核对输入", maxWeight), "", nil)
 				}
 				ui.Row().Style(
 					style.Width(style.Fill),
@@ -1272,11 +1374,13 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 							displayW = "0.0"
 						}
 						wtCol := tok.Text
-						if humaneAlert {
+						if humaneAlert || overMaxWeight {
 							wtCol = tok.DangerText
 						}
 						ui.Text(displayW+" g").Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Bold), style.TextColor(wtCol), style.FontFeatures("tnum"), style.SingleLine(true))
-						if baseline > 0 && curWeight > 0 {
+						if overMaxWeight {
+							ui.Text("超出物种生理上限，请核对输入").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.DangerText))
+						} else if baseline > 0 && curWeight > 0 {
 							if humaneAlert {
 								ui.Textf("较 D0 -%.1f%% · 触发人道终点复核", dropPct).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.DangerText), style.FontFeatures("tnum"))
 							} else {
@@ -1323,7 +1427,13 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 						Children(func() {
 							ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1))).Children(func() {
 								ui.Textf("灌胃量 (%s)", factorLabel).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
-								ui.Textf("%.2f mL", gavageML).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
+								gavText := fmt.Sprintf("%.2f mL", gavageML)
+								gavCol := tok.Text
+								if overMaxWeight {
+									gavText = "—"
+									gavCol = tok.DangerText
+								}
+								ui.Text(gavText).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(gavCol), style.FontFeatures("tnum"), style.SingleLine(true))
 								ui.Text("可点切换剂量系数").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 							})
 						})
@@ -1951,7 +2061,7 @@ func renderVivariumHarvestOverlay(w *Workspace, tok theme.Tokens) {
 									bg, fg = tok.Text, tok.Canvas
 								}
 								ui.ButtonBase().Key("viv-harv-box-"+b.ID).Label(b.Name).
-									Style(style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(bg)).
+									Style(style.MinHeight(t.Space(11)), style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(bg), style.Align(style.Center), style.Justify(style.Center)).
 									OnClick(func() {
 										st.harvestTargetBoxID = b.ID
 										w.Invalidate()
@@ -2040,7 +2150,19 @@ func renderVivariumHarvestOverlay(w *Workspace, tok theme.Tokens) {
 				style.BorderWidth(1),
 				style.BorderColor(tok.BorderSubtle),
 			).Children(func() {
+				needed := 0
+				for _, cid := range st.harvestCageIDs {
+					for _, on := range st.harvestAnimalSel[cid] {
+						if on {
+							needed += len(st.harvestTissues)
+						}
+					}
+				}
+				freeSlots := max(0, box.Rows*box.Cols-len(occupiedSlots))
 				ctaLbl := fmt.Sprintf("写入 %d 管并建立笼号双向溯源", len(refs))
+				if allocErr != nil && needed > freeSlots {
+					ctaLbl = fmt.Sprintf("空位不足（需 %d / 剩 %d）", needed, freeSlots)
+				}
 				btn := ui.ButtonBase().Key("viv-harv-commit").Label(ctaLbl).
 					Style(
 						style.Width(style.Fill),

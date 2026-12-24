@@ -84,7 +84,15 @@ func (a *app) cachedDocumentAnalysis(relPath, _ string, doc *asterdoc.Document) 
 func (a *app) pooledSelectString(key, current string, onChange func(string)) *ui.Signal[string] {
 	sig := a.pool().String(key, nil)
 	if sig.Peek() != current {
-		sig.Set(current)
+		if c := ui.Current(); c != nil {
+			c.Post(func() {
+				if sig.Peek() != current {
+					sig.Set(current)
+				}
+			})
+		} else {
+			sig.Set(current)
+		}
 	}
 	if onChange != nil {
 		ui.Watch(sig.Get, func(nextVal, prev string) {
@@ -102,6 +110,9 @@ func (a *app) ensureLiveViewsMap() {
 	}
 	if a.liveEditors == nil {
 		a.liveEditors = map[string]*editor.State{}
+	}
+	if a.liveEditorSynced == nil {
+		a.liveEditorSynced = map[string]string{}
 	}
 }
 
@@ -343,30 +354,57 @@ func (a *app) buildPantryMentionItems() []asterdoc.PantryMentionItem {
 }
 
 func (a *app) ensureLiveSourceEditor(relPath, src string) *editor.State {
+	return a.ensureLiveSourceEditorForTab(relPath, relPath, src, theme.GetTokens(nil))
+}
+
+func sourceEditorThemeForTokens(tok theme.Tokens) *editor.Theme {
+	return &editor.Theme{
+		Background:   tok.CodeBg,
+		Text:         tok.Text,
+		Cursor:       tok.Accent,
+		Selection:    tok.Accent.Alpha(0.28),
+		LineNumber:   tok.TextMuted,
+		ActiveLine:   tok.Text.Alpha(0.05),
+		Match:        tok.Warning.Alpha(0.28),
+		CurrentMatch: tok.Warning.Alpha(0.55),
+		GutterBorder: tok.BorderSubtle,
+	}
+}
+
+func (a *app) ensureLiveSourceEditorForTab(editorKey, relPath, src string, tok theme.Tokens) *editor.State {
 	a.ensureLiveViewsMap()
 	normSrc := strings.ReplaceAll(src, "\r\n", "\n")
-	ed := a.liveEditors[relPath]
+	if editorKey == "" {
+		editorKey = relPath
+	}
+	ed := a.liveEditors[editorKey]
 	if ed == nil {
 		buf := editor.NewBuffer(normSrc)
 		if lang := editor.LanguageFor("design.md"); lang != nil {
 			buf.SetLanguage(lang)
 		}
 		ed = &editor.State{
-			Buffer:   buf,
-			DiffBase: editor.NewBuffer(normSrc),
+			Buffer:      buf,
+			DiffBase:    editor.NewBuffer(normSrc),
+			SoftWrap:    true,
+			LineNumbers: editor.LineNumbersOn,
+			Theme:       sourceEditorThemeForTokens(tok),
+			Font:        editor.Font{Size: float32(tok.TextData)},
 		}
-		a.liveEditors[relPath] = ed
-		a.liveEditorSynced[relPath] = normSrc
+		a.liveEditors[editorKey] = ed
+		a.liveEditorSynced[editorKey] = normSrc
 		return ed
 	}
-	// If doc changed externally or via visual pane, keep buffer synchronized when it wasn't just edited
-	if prev, ok := a.liveEditorSynced[relPath]; !ok || (prev != normSrc && strings.ReplaceAll(ed.Buffer.String(), "\r\n", "\n") == prev) {
+	ed.Theme = sourceEditorThemeForTokens(tok)
+	ed.Font = editor.Font{Size: float32(tok.TextData)}
+	// If doc changed externally or via another split pane, keep buffer synchronized when it wasn't just edited
+	if prev, ok := a.liveEditorSynced[editorKey]; !ok || (prev != normSrc && strings.ReplaceAll(ed.Buffer.String(), "\r\n", "\n") == prev) {
 		ed.Buffer = editor.NewBuffer(normSrc)
 		if lang := editor.LanguageFor("design.md"); lang != nil {
 			ed.Buffer.SetLanguage(lang)
 		}
 		ed.DiffBase = editor.NewBuffer(normSrc)
-		a.liveEditorSynced[relPath] = normSrc
+		a.liveEditorSynced[editorKey] = normSrc
 	}
 	return ed
 }
@@ -505,6 +543,13 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		if err := a.commitDocumentEdit(tab.FilePath, next, true); err != nil {
 			return
 		}
+		// Keep split-screen sibling panes (e.g. ModeEdit + ModeLab on the same file) in sync immediately.
+		for vk, lv := range a.liveViews {
+			if lv != nil && strings.HasSuffix(vk, "|"+tab.FilePath) {
+				lv.Doc = ld.Parsed
+				lv.Invalidate()
+			}
+		}
 		a.syncActiveDocCompanionState(tab.FilePath, ld.Source, ld.Parsed)
 		if docHasWideModule(ld.Parsed) != prevWide {
 			a.invalidateUI()
@@ -512,6 +557,10 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 	}
 
 	mobileLayout := a.shell != nil && a.shell.PeekMobileLayout()
+	activeMobileToastIsMobile = mobileLayout
+	if mobileLayout {
+		a.renderMobileTopToastOverlay(tok)
+	}
 
 	if a.shell != nil {
 		a.shell.OnMobileDocToolbarAction = func(curTab shell.WorkspaceTab, action string) {
@@ -572,13 +621,21 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		// 1. Clean Obsidian 1-row Document Header on Desktop/Tablet (Breadcrumbs + responsive ui.Toolbar)
 		if !mobileLayout {
 			ui.Row().Style(style.Width(style.Fill), style.Height(float32(tok.Spacing48)-float32(tok.Spacing4)), style.Padding(0, float32(tok.Spacing16)), style.Background(tok.Surface.Alpha(0.86)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Box().Style(style.Grow(1), style.MinWidth(96), style.Overflow(style.Clip)).Children(func() {
-					components.Breadcrumbs([]string{folderLabel, docTitle}, func(i int) {
-						if i == 0 && a.shell != nil {
+				ui.Row().Key("doc-hdr-crumbs:"+pane.ID+":"+tab.ID).Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing4)), style.Overflow(style.Clip)).Children(func() {
+					folderBtn := ui.ButtonBase().Key("doc-crumb-folder:"+pane.ID+":"+tab.ID).
+						Style(style.MinWidth(0), style.Shrink(1), style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius)), style.Hover(style.Background(tok.GhostHover))).
+						Label(folderLabel)
+					folderBtn.Children(func() {
+						ui.Text(folderLabel).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
+					})
+					folderBtn.OnClick(func() {
+						if a.shell != nil {
 							a.shell.SelectedTreePath = folderRel
 							a.invalidateUI()
 						}
-					}).Style(style.FontSize(float32(tok.TextData))).TooltipTruncated()
+					})
+					ui.Icon(lucide.ChevronRight()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+					ui.Text(docTitle).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.MinWidth(0), style.Shrink(1), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
 				})
 
 				ui.Toolbar(func() {
@@ -886,7 +943,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 						m.Item("另存为模板").OnClick(func() {
 							if tpl, err := a.vault.SaveAsTemplate(tab.FilePath, docTitle); err == nil {
 								a.refreshVaultTreeAndCalendar()
-								c.AddToast(ui.Toast{Title: "已保存为模板：" + tpl.Name, Type: "success"})
+								addPageToast("已保存为模板："+tpl.Name, "success")
 							}
 						})
 						m.Item("创建副本").OnClick(func() {
@@ -1012,30 +1069,39 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 
 		// 2. Source Mode
 		if tab.Mode == shell.ModeSource {
-			if a.liveEditorSynced == nil {
-				a.liveEditorSynced = map[string]string{}
-			}
-			srcEd := a.ensureLiveSourceEditor(tab.FilePath, ld.Source)
+			a.ensureLiveViewsMap()
+			srcKey := pane.ID + "|" + tab.ID + "|" + tab.FilePath
+			srcEd := a.ensureLiveSourceEditorForTab(srcKey, tab.FilePath, ld.Source, tok)
 			srcEd.ReadOnly = isSealed
 			bufText := strings.ReplaceAll(srcEd.Buffer.String(), "\r\n", "\n")
 			curSource := strings.ReplaceAll(ld.Source, "\r\n", "\n")
 			if !isSealed && bufText != curSource {
-				a.liveEditorSynced[tab.FilePath] = bufText
+				a.liveEditorSynced[srcKey] = bufText
 				a.stageEmergencyDraft(tab.FilePath, bufText, srcEd.Cursor())
 				ld.ApplySourceDraft(bufText)
+				for ek, sib := range a.liveEditors {
+					if ek != srcKey && sib != nil && strings.HasSuffix(ek, "|"+tab.FilePath) {
+						sib.Buffer = editor.NewBuffer(bufText)
+						if lang := editor.LanguageFor("design.md"); lang != nil {
+							sib.Buffer.SetLanguage(lang)
+						}
+						sib.DiffBase = editor.NewBuffer(bufText)
+						a.liveEditorSynced[ek] = bufText
+					}
+				}
 				if ld.ParseErr == nil {
 					_, _, _ = a.snapshotDocFile(tab.FilePath, "source-edit", false)
 					a.refreshVaultTreeAndCalendar()
 				}
 			}
-			ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+			ui.Column().Key("src-pane:"+pane.ID+":"+tab.ID).Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
 				if ld.ParseErr != nil {
 					ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Background(tok.DangerBg)).Children(func() {
 						ui.Text(ld.ParseErr.Error()).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.DangerText))
 					})
 				}
 				ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Background(tok.CodeBg)).Children(func() {
-					editor.View(srcEd).Style(style.Width(style.Fill), style.Height(style.Fill))
+					editor.View(srcEd).Key("src-ed:"+pane.ID+":"+tab.ID).Style(style.Width(style.Fill), style.Height(style.Fill))
 				})
 			})
 			return
@@ -1394,14 +1460,14 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			if item.CommandID == "plate.create" && item.Preset == "heatmap" && ld.Parsed != nil {
 				for _, m := range ld.Parsed.Modules {
 					if m.Kind == "plate" {
-						c.AddToast(ui.Toast{Title: "已存在孔板，读数热图为同一孔板的图层，无需新建孔板", Type: "info"})
+						addPageToast("已存在孔板，读数热图为同一孔板的图层，无需新建孔板", "info")
 						v.Invalidate()
 						return
 					}
 				}
 			}
 			args := map[string]any{}
-			if stepID != "" {
+			if stepID != "" && item.CommandID != "step.create" {
 				args["step_id"] = stepID
 			} else if insertOffset >= 0 {
 				args["at_offset"] = insertOffset
@@ -1451,7 +1517,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				}
 				v.Invalidate()
 			} else if res.Error != nil {
-				c.AddToast(ui.Toast{Title: res.Error.Message, Type: "warning"})
+				addPageToast(res.Error.Message, "warning")
 			}
 		}
 		v.OnExecuteSlash = runSlashCmd
@@ -1502,7 +1568,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				applyLiveSource(res.NextSource)
 				v.Doc = ld.Parsed
 				v.Invalidate()
-				c.AddToast(ui.Toast{Title: fmt.Sprintf("已关联照片到 %s", targetSpec), Type: "success"})
+				addPageToast(fmt.Sprintf("已关联照片到 %s", targetSpec), "success")
 			}
 		}
 		v.OnChange = func(nextSrc string) {
@@ -1785,7 +1851,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				if wErr := os.WriteFile(path, data, 0o644); wErr != nil {
 					return wErr
 				}
-				c.AddToast(ui.Toast{Title: "已导出：" + filepath.Base(path), Type: "success"})
+				addPageToast("已导出："+filepath.Base(path), "success")
 			}
 			return nil
 		}
@@ -2164,10 +2230,12 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							})
 							titleFontSize := float32(tok.TextPage)
 							titleLineHeight := float32(1.35)
+							titlePadV := float32(tok.Spacing4) * 0.5
 							if mobileLayout {
-								// Refined iOS/Obsidian-mobile title weight so 2-line titles feel crisp, not heavy
+								// Refined iOS/Obsidian-mobile title weight + generous line height so bold CJK bottoms never clip
 								titleFontSize = float32(tok.TextPage) - 1
-								titleLineHeight = 1.28
+								titleLineHeight = 1.45
+								titlePadV = float32(tok.Spacing4)
 							}
 							ti := ui.TextAreaBase(titleSig).Placeholder("输入实验名称…").Lines(1, 4)
 							ti.Key("doc-hdr-title:" + pane.ID + ":" + tab.ID)
@@ -2177,7 +2245,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								style.FontWeight(style.Semibold),
 								style.LineHeight(titleLineHeight),
 								style.TextColor(tok.Text),
-								style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)),
+								style.Padding(titlePadV, float32(tok.Spacing4)),
 								style.Radius(float32(tok.ControlRadius)),
 								style.Background(style.Transparent),
 								style.Hover(style.Background(tok.Text.Alpha(0.04))),
@@ -2824,11 +2892,136 @@ func mapMobileToolbarActionToAsterDoc(action string) (string, bool) {
 	}
 }
 
+type mobileTopToastState struct {
+	msg  string
+	tone string
+	seq  uint64
+}
+
+var (
+	mobileTopToastMu          sync.Mutex
+	mobileTopToast            mobileTopToastState
+	activeMobileToastIsMobile bool
+	mobileToastInvalidate     func()
+)
+
+func (a *app) renderMobileTopToastOverlay(tok theme.Tokens) {
+	if a != nil && a.shell != nil {
+		mobileToastInvalidate = func() { a.shell.Invalidate() }
+	}
+	mobileTopToastMu.Lock()
+	cur := mobileTopToast
+	mobileTopToastMu.Unlock()
+	if strings.TrimSpace(cur.msg) == "" {
+		return
+	}
+	c := ui.Current()
+	topSafe := float32(0)
+	maxW := float32(tok.Spacing48) * 7
+	if c != nil {
+		topSafe = c.SafeArea().Peek().Top
+		if vw := c.Size().Peek().Width; vw > float32(tok.Spacing48) {
+			maxW = vw - float32(tok.Spacing32)
+		}
+	}
+	topOffset := topSafe + float32(tok.Spacing48) + float32(tok.Spacing8)
+	if a != nil && a.shell != nil {
+		if r := a.shell.MobileTopReserve(); r > 0 {
+			topOffset = r + float32(tok.Spacing8)
+		}
+	}
+	iconCol := tok.Accent
+	switch cur.tone {
+	case "success":
+		iconCol = tok.Success
+	case "warning":
+		iconCol = tok.Warning
+	case "danger", "error":
+		iconCol = tok.Danger
+	}
+	ui.Overlay(func() {
+		ui.Row().
+			Key("mob-top-toast-layer").
+			PassThrough(true).
+			Style(
+				style.Position(style.Absolute),
+				style.Left(0),
+				style.Right(0),
+				style.Top(topOffset),
+				style.Justify(style.Center),
+				style.Padding(0, float32(tok.Spacing16)),
+			).
+			Children(func() {
+				ui.Row().
+					Key(fmt.Sprintf("mob-top-toast-pill:%d", cur.seq)).
+					PassThrough(true).
+					Style(
+						style.MaxWidth(maxW),
+						style.Height(float32(tok.Spacing32)),
+						style.Padding(0, float32(tok.Spacing12)),
+						style.Radius(float32(tok.PillRadius)),
+						style.Background(tok.Surface),
+						style.BorderWidth(1),
+						style.BorderColor(tok.BorderStrong),
+						style.Align(style.Center),
+						style.Gap(float32(tok.Spacing8)),
+					).
+					Children(func() {
+						ui.Box().Style(
+							style.Width(float32(tok.Spacing8)),
+							style.Height(float32(tok.Spacing8)),
+							style.Radius(float32(tok.PillRadius)),
+							style.Background(iconCol),
+							style.NoShrink(true),
+						)
+						ui.Text(cur.msg).Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.FontWeight(style.Medium),
+							style.TextColor(tok.Text),
+							style.SingleLine(true),
+							style.Ellipsis("…"),
+						)
+					})
+			})
+	})
+}
+
 func addPageToast(title string, tone string) {
 	defer func() { _ = recover() }()
+	trimmed := strings.TrimSpace(title)
+	if trimmed == "" {
+		return
+	}
 	c := ui.Current()
-	if c != nil && strings.TrimSpace(title) != "" {
-		c.AddToast(ui.Toast{Title: title, Type: tone})
+	if activeMobileToastIsMobile {
+		mobileTopToastMu.Lock()
+		mobileTopToast.seq++
+		seq := mobileTopToast.seq
+		mobileTopToast.msg = trimmed
+		mobileTopToast.tone = tone
+		inv := mobileToastInvalidate
+		mobileTopToastMu.Unlock()
+		if inv != nil {
+			inv()
+		}
+		if c != nil {
+			c.After(2600*time.Millisecond, func() {
+				mobileTopToastMu.Lock()
+				if mobileTopToast.seq == seq {
+					mobileTopToast.msg = ""
+					mobileTopToast.tone = ""
+				}
+				invFn := mobileToastInvalidate
+				mobileTopToastMu.Unlock()
+				if invFn != nil {
+					invFn()
+				}
+			})
+		}
+		return
+	}
+	if c != nil {
+		c.AddToast(ui.Toast{Title: trimmed, Type: tone})
 	}
 }
 
@@ -6423,6 +6616,10 @@ func (a *app) renderPlanVsActualReviewView(
 	runs := a.loadRunsForDesign(tab.FilePath)
 
 	mobileLayout := a.shell != nil && a.shell.PeekMobileLayout()
+	activeMobileToastIsMobile = mobileLayout
+	if mobileLayout {
+		a.renderMobileTopToastOverlay(tok)
+	}
 	revScroll := ui.ScrollView().Key("review-scroll:" + tab.ID).AlwaysBounce().Style(style.Width(style.Fill), style.Height(style.Fill))
 	if mobileLayout && a.shell != nil {
 		revScroll.TrackScroll(a.shell.MobileContentScrollState()).

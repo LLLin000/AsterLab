@@ -460,10 +460,33 @@ func (s *InteractionState) EnsureTouchMode() *ui.Signal[TouchMode] {
 func (s *InteractionState) EnsureSheetOpen() *ui.Signal[bool] {
 	if s.MobileSheetSig == nil {
 		s.MobileSheetSig = ui.NewSignal(s.MobileSheetOpen)
-	} else {
-		s.MobileSheetSig.Set(s.MobileSheetOpen)
 	}
 	return s.MobileSheetSig
+}
+
+// CountAssignedWellsIncludingPBS counts unique in-bounds wells on a rows×cols grid
+// that are either present in wells or marked as PBS evaporation-barrier wells (via
+// outerRingPBS, roles, or well factors). It never exceeds rows*cols even if callers
+// pass stale out-of-bounds well keys from a prior larger plate format.
+func CountAssignedWellsIncludingPBS(wells map[string]WellState, roles map[string]string, rows, cols int, outerRingPBS bool) (assigned, pbs int) {
+	if rows <= 0 || cols <= 0 {
+		return 0, 0
+	}
+	for r := 0; r < rows; r++ {
+		for col := 0; col < cols; col++ {
+			id := wellID(r, col)
+			ws, inWells := wells[id]
+			role := effectiveRole(ws, id, roles)
+			isPBS := (outerRingPBS && IsOuterRingWell(id, rows, cols)) || IsPBSBarrierWell(ws, role)
+			if isPBS {
+				pbs++
+				assigned++
+			} else if inWells {
+				assigned++
+			}
+		}
+	}
+	return assigned, pbs
 }
 
 type DilutionColumn struct {
@@ -975,7 +998,7 @@ func ComputeFullscreenFitZoom(viewportW float32, rows, cols int, topology string
 
 func View(props Props) {
 	c := ui.Current()
-	th := c.Theme()
+	th := ui.Untrack(c.Theme)
 	t := theme.GetTokens(th)
 	dark := th != nil && th.Dark
 	var lastHoverWell string
@@ -1308,7 +1331,7 @@ func View(props Props) {
 			}
 
 			buildInteractiveGrid := func() {
-				gridBox := ui.Column().Style(style.Align(style.Center), style.Padding(dishPadV, dishPadH, dishPadV, dishPadH)).Children(func() {
+				gridBox := ui.Column().Style(style.Align(style.Center), style.Padding(dishPadV, dishPadH, dishPadV+float32(t.Spacing12), dishPadH)).Children(func() {
 				// TODO(mygo 1.0): .Gap(gap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Column().Style(style.Gap(gap), style.Align(style.Center)).Children(func() {
 					// TODO(mygo 1.0): .Gap(gap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -1393,6 +1416,10 @@ func View(props Props) {
 								}
 								if selected[id] {
 									strokeCol, strokeW = t.Accent, 2
+									if dark {
+										strokeCol = t.Accent.Mix(t.Text, 0.35)
+										strokeW = 2.5
+									}
 								}
 								ink := contrastInkForFill(fill, assigned && !isPBS && !isExcluded, t)
 								badge := ""
@@ -1661,41 +1688,28 @@ func View(props Props) {
 				gridScroll := ui.ScrollView().Key(fmt.Sprintf("plate-grid-scroll-%dx%d", rows, cols)).
 					Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.MinWidth(0)).
 					TrackScroll(gridScrollSt)
-				theme.ApplyEdgeFadeX(gridScroll, t, gridScrollSt.X() > 2, gridScrollSt.MaxX() > 2 && gridScrollSt.X() < gridScrollSt.MaxX()-2)
+				ui.Untrack(func() struct{} {
+					theme.ApplyEdgeFadeX(gridScroll, t, gridScrollSt.X() > 2, gridScrollSt.MaxX() > 2 && gridScrollSt.X() < gridScrollSt.MaxX()-2)
+					return struct{}{}
+				})
 				gridScroll.Children(func() {
-					ui.Row().Style(style.MinWidth(style.Fill), style.Justify(style.Center)).Children(buildInteractiveGrid)
+					ui.Row().Style(style.MinWidth(style.Fill), style.Justify(style.Center), style.Padding(0, 0, float32(t.Spacing8), 0)).Children(buildInteractiveGrid)
 				})
 			}
 
 			// UI-02: Single concise bottom status/hover bar strictly below the dish rim.
 			if !props.HideFooter {
-				pbsFooterCount := 0
-				allocIDs := make(map[string]bool, len(props.Wells))
-				for r := 0; r < rows; r++ {
-					for col := 0; col < cols; col++ {
-						id := wellID(r, col)
-						ws, inWells := props.Wells[id]
-						role := effectiveRole(ws, id, props.Roles)
-						isPBS := (props.OuterRingPBS || st.OuterRingPBS) && IsOuterRingWell(id, rows, cols) || IsPBSBarrierWell(ws, role)
-						if inWells {
-							allocIDs[id] = true
-						}
-						if isPBS {
-							pbsFooterCount++
-							allocIDs[id] = true
-						}
-					}
-				}
-				allocText := fmt.Sprintf("%d / %d 孔已分配", len(allocIDs), rows*cols)
+				assignedCount, pbsFooterCount := CountAssignedWellsIncludingPBS(props.Wells, props.Roles, rows, cols, props.OuterRingPBS || st.OuterRingPBS)
+				allocText := fmt.Sprintf("%d / %d 孔已分配", assignedCount, rows*cols)
 				if pbsFooterCount > 0 {
-					allocText = fmt.Sprintf("%d / %d 孔已分配 · %d 孔 PBS 外圈封闭", len(allocIDs), rows*cols, pbsFooterCount)
+					allocText = fmt.Sprintf("%d / %d 孔已分配 · %d 孔 PBS 外圈封闭", assignedCount, rows*cols, pbsFooterCount)
 				}
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.MinHeight(float32(t.Spacing24)), style.Padding(0, float32(t.Spacing8)), style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
 					ui.Text(allocText).Style(style.FontSize(labelSize), style.TextColor(t.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true)).ContentTransition(theme.NumericRoll(false))
 					hoverText, hoverColor := "", t.TextMuted
 					if st.stickyHoverWell != "" {
 						hoverText, hoverColor = formatPlateSuperLabel(wellHoverSummary(props, st.stickyHoverWell)), t.Text
-					} else if len(allocIDs) == 0 {
+					} else if assignedCount == 0 {
 						if touchActive && activeMode != TouchModeBrush {
 							hoverText = "拖拽平移 · 点选单孔"
 						} else {
@@ -1904,7 +1918,13 @@ func View(props Props) {
 						}
 					}
 					if selected[id] {
-						p.Border(wr, t.Accent, 2, radius)
+						selCol := t.Accent
+						selW := float32(2)
+						if dark {
+							selCol = t.Accent.Mix(t.Text, 0.35)
+							selW = 2.5
+						}
+						p.Border(wr, selCol, selW, radius)
 					}
 				}
 			}
@@ -1947,9 +1967,12 @@ func View(props Props) {
 			roScroll := ui.ScrollView().Key(fmt.Sprintf("plate-ro-scroll-%dx%d", rows, cols)).
 				Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.MinWidth(0)).
 				TrackScroll(roScrollSt)
-			theme.ApplyEdgeFadeX(roScroll, t, roScrollSt.X() > 2, roScrollSt.MaxX() > 2 && roScrollSt.X() < roScrollSt.MaxX()-2)
+			ui.Untrack(func() struct{} {
+				theme.ApplyEdgeFadeX(roScroll, t, roScrollSt.X() > 2, roScrollSt.MaxX() > 2 && roScrollSt.X() < roScrollSt.MaxX()-2)
+				return struct{}{}
+			})
 			roScroll.Children(func() {
-				ui.Row().Style(style.MinWidth(style.Fill), style.Justify(style.Center)).Children(buildReadOnlyCanvas)
+				ui.Row().Style(style.MinWidth(style.Fill), style.Justify(style.Center), style.Padding(0, 0, float32(t.Spacing8), 0)).Children(buildReadOnlyCanvas)
 			})
 		}
 
@@ -1971,9 +1994,12 @@ func View(props Props) {
 			})
 		}
 		if !mini && !props.HideFooter {
-			// TODO(mygo 1.0): .FontSize(labelSize) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Textf("%d / %d 孔已分配 · 悬停查看分组与样本明细", len(props.Wells), rows*cols).
+			roAssigned, roPBS := CountAssignedWellsIncludingPBS(props.Wells, props.Roles, rows, cols, props.OuterRingPBS)
+			roText := fmt.Sprintf("%d / %d 孔已分配 · 悬停查看分组与样本明细", roAssigned, rows*cols)
+			if roPBS > 0 {
+				roText = fmt.Sprintf("%d / %d 孔已分配 · %d 孔 PBS 外圈封闭 · 悬停查看分组与样本明细", roAssigned, rows*cols, roPBS)
+			}
+			ui.Text(roText).
 				Style(style.FontSize(labelSize), style.TextColor(t.TextMuted), style.FontFeatures("tnum")).
 				ContentTransition(theme.NumericRoll(false))
 		}
@@ -2513,20 +2539,11 @@ func RenderCompactSummaryCard(
 	onOpen func(),
 ) {
 	c := ui.Current()
-	t := theme.GetTokens(c.Theme())
+	th := ui.Untrack(c.Theme)
+	t := theme.GetTokens(th)
+	dark := th != nil && th.Dark
 	totalWells := rows * cols
-	assignedWells := len(props.Wells)
-	pbsCount := 0
-	for r := 0; r < rows; r++ {
-		for col := 0; col < cols; col++ {
-			id := wellID(r, col)
-			ws := props.Wells[id]
-			role := effectiveRole(ws, id, props.Roles)
-			if (props.OuterRingPBS && IsOuterRingWell(id, rows, cols)) || IsPBSBarrierWell(ws, role) {
-				pbsCount++
-			}
-		}
-	}
+	assignedWells, pbsCount := CountAssignedWellsIncludingPBS(props.Wells, props.Roles, rows, cols, props.OuterRingPBS)
 	geomLabel := plateGeometryLabel(rows, cols, props.Topology)
 
 	outerAttrs := []style.Attr{style.Width(style.Fill), style.Gap(float32(t.Spacing12))}
@@ -2539,7 +2556,7 @@ func RenderCompactSummaryCard(
 				if !props.CompactEmbedded {
 					components.Badge(geomLabel, components.BadgeAccent)
 					if pbsCount > 0 {
-						ui.Textf("已排 %d / %d 孔 · %d PBS", assignedWells, totalWells, pbsCount).
+						ui.Textf("已排 %d / %d 孔 · %d 孔 PBS 外圈封闭", assignedWells, totalWells, pbsCount).
 							Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted)).
 							ContentTransition(theme.NumericRoll(false))
 					} else {
@@ -2562,14 +2579,17 @@ func RenderCompactSummaryCard(
 		}
 
 		// Real compact 2D spatial plate preview shared with AsterCore/vizui
-		dark := c.Theme() != nil && c.Theme().Dark
 		wellGroups := map[string]string{}
 		grpColors := map[string]style.Color{}
 		seenGrp := map[string]bool{}
 		var grpOrder []string
 		for coord, ws := range props.Wells {
+			nc := strings.ToUpper(strings.TrimSpace(coord))
+			if _, _, ok := wellPosition(nc, rows, cols); !ok {
+				continue
+			}
 			if ws.Group != "" {
-				wellGroups[strings.ToUpper(strings.TrimSpace(coord))] = ws.Group
+				wellGroups[nc] = ws.Group
 				if !seenGrp[ws.Group] {
 					seenGrp[ws.Group] = true
 					grpOrder = append(grpOrder, ws.Group)
@@ -2578,26 +2598,23 @@ func RenderCompactSummaryCard(
 			}
 		}
 		sort.Strings(grpOrder)
-		legendSummary := ""
-		if pbsCount > 0 {
-			legendSummary = fmt.Sprintf("%d 孔 PBS 外圈封闭", pbsCount)
-		}
 		miniWrap := ui.Box().Key("plate-mini-preview-wrap").Style(style.Width(style.Fill))
 		miniWrap.Children(func() {
 			vizui.RenderCompactPlateCanvas(t.Tokens, vizui.CompactPlateSpec{
-				Rows:          rows,
-				Cols:          cols,
-				WellGroup:     wellGroups,
-				WellRole:      props.Roles,
-				Pinned:        props.PinnedIDs,
-				Excluded:      props.ExcludedIDs,
-				GroupColors:   grpColors,
-				GroupOrder:    grpOrder,
-				GroupLabels:   props.GroupLabels,
-				LegendSummary: legendSummary,
+				Rows:        rows,
+				Cols:        cols,
+				WellGroup:   wellGroups,
+				WellRole:    props.Roles,
+				Pinned:      props.PinnedIDs,
+				Excluded:    props.ExcludedIDs,
+				GroupColors: grpColors,
+				GroupOrder:  grpOrder,
+				GroupLabels: props.GroupLabels,
+				// Outer PBS summary is rendered once in the card header above (no duplicate).
+				LegendSummary: "",
 			})
 		})
-		if pbsCount > 0 {
+		if pbsCount > 0 || len(props.ExcludedIDs) > 0 {
 			canvasH := float32(rows)*float32(t.Spacing16) + float32(t.Spacing24)
 			if canvasH < float32(t.Spacing48)*2.2 {
 				canvasH = float32(t.Spacing48) * 2.2
@@ -2627,17 +2644,32 @@ func RenderCompactSummaryCard(
 				for rw := 0; rw < rows; rw++ {
 					for col := 0; col < cols; col++ {
 						id := wellID(rw, col)
+						cx := r.X + padL + (float32(col)+0.5)*cellW
+						cy := r.Y + padT + (float32(rw)+0.5)*cellH
+						wr := ui.Rect{X: cx - wellR, Y: cy - wellR, W: wellR * 2, H: wellR * 2}
+						if props.ExcludedIDs[id] {
+							// Paint a crisp danger ring (with slash when large enough, or solid danger dot on dense 384-well mini grids)
+							// so excluded wells never collapse into a squished "|" or "—" smudge.
+							p.Fill(wr, t.Canvas, wellR)
+							p.Fill(wr, t.Danger.Alpha(0.16), wellR)
+							p.Border(wr, t.Danger, 1.25, wellR)
+							if wellR >= 4.5 {
+								d := wellR * 0.56
+								slash := &ui.Path{}
+								slash.MoveTo(cx-d, cy+d)
+								slash.LineTo(cx+d, cy-d)
+								p.StrokePath(slash, 1.2, t.Danger)
+							} else {
+								dotR := float32(1.4)
+								p.Fill(ui.Rect{X: cx - dotR, Y: cy - dotR, W: dotR * 2, H: dotR * 2}, t.Danger, dotR)
+							}
+							continue
+						}
 						ws := props.Wells[id]
 						role := effectiveRole(ws, id, props.Roles)
 						if !((props.OuterRingPBS && IsOuterRingWell(id, rows, cols)) || IsPBSBarrierWell(ws, role)) {
 							continue
 						}
-						if props.ExcludedIDs[id] {
-							continue
-						}
-						cx := r.X + padL + (float32(col)+0.5)*cellW
-						cy := r.Y + padT + (float32(rw)+0.5)*cellH
-						wr := ui.Rect{X: cx - wellR, Y: cy - wellR, W: wellR * 2, H: wellR * 2}
 						p.Fill(wr, t.Canvas, wellR)
 						drawPBSBarrierOverlay(p, wr, t)
 					}
@@ -2760,7 +2792,7 @@ func RenderTouchModeSelector(st *InteractionState, onClear func()) {
 	if st == nil {
 		return
 	}
-	t := theme.GetTokens(c.Theme())
+	t := theme.GetTokens(ui.Untrack(c.Theme))
 	tmSig := st.EnsureTouchMode()
 	modes := []struct {
 		mode  TouchMode
@@ -3049,7 +3081,13 @@ func renderZoomableStickyPlate(
 				cx := max(-st.panMaxX, min(z.X, st.panMaxX))
 				cy := max(-st.panMaxY, min(z.Y, st.panMaxY))
 				ox = (innerW-contentW)/2 + cx + pad
-				oy = (innerH-contentH)/2 + cy + pad
+				// Keep row A snugly beneath the sticky 1..12 column header strip when
+				// the plate fits vertically, avoiding an excess blank gap on phones.
+				if contentH <= innerH {
+					oy = pad + cy
+				} else {
+					oy = (innerH-contentH)/2 + cy + pad
+				}
 				return ox, oy
 			}
 
@@ -3294,6 +3332,10 @@ func renderZoomableStickyPlate(
 										}
 										if selected[id] && !isCursor {
 											strokeCol, strokeW = t.Accent, 2
+											if dark {
+												strokeCol = t.Accent.Mix(t.Text, 0.35)
+												strokeW = 2.5
+											}
 										}
 										ink := contrastInkForFill(fill, assigned && !isPBS && !isExcluded && !isDosed && !isCursor, t)
 										if isCursor {
@@ -3565,7 +3607,10 @@ func renderMobilePlateSheet(
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(t.Spacing4)*0.5)).Children(func() {
 					ui.Text(plateGeometryLabel(rows, cols, props.Topology)).
 						Style(style.FontSize(float32(t.TextSection)), style.FontWeight(style.Bold), style.TextColor(t.Text), style.SingleLine(true), style.Ellipsis("…"))
-					sub := fmt.Sprintf("已排 %d / %d 孔 · 已选 %d 孔", len(props.Wells), rows*cols, len(props.SelectedIDs))
+					sub := fmt.Sprintf("已排 %d / %d 孔 · 已选 %d 孔", func() int {
+						n, _ := CountAssignedWellsIncludingPBS(props.Wells, props.Roles, rows, cols, props.OuterRingPBS || st.OuterRingPBS)
+						return n
+					}(), rows*cols, len(props.SelectedIDs))
 					ui.Text(sub).Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted), style.SingleLine(true), style.Ellipsis("…")).ContentTransition(theme.NumericRoll(false))
 				})
 				components.Button("完成", components.ButtonPrimary).
@@ -3590,10 +3635,13 @@ func renderMobilePlateSheet(
 					z.Scale = max(1, z.Scale-0.5)
 					zoomSig.Set(st.panClamp(z))
 				})
-				ui.Text(func() string {
-					return fmt.Sprintf("%.0f%%", zoomSig.Get().Scale*100)
-				}).
-					Style(style.FontSize(float32(t.TextData)), style.FontWeight(style.Bold), style.FontFeatures("tnum"), style.TextColor(t.Text), style.MinWidth(float32(t.Spacing48)), style.Align(style.Center), style.Justify(style.Center)).ContentTransition(theme.NumericRoll(false))
+				ui.DynamicOn(func() float32 { return zoomSig.Get().Scale }, func(sc float32) {
+					if sc <= 0 {
+						sc = 1
+					}
+					ui.Textf("%.0f%%", sc*100).
+						Style(style.FontSize(float32(t.TextData)), style.FontWeight(style.Bold), style.FontFeatures("tnum"), style.TextColor(t.Text), style.MinWidth(float32(t.Spacing48)), style.Align(style.Center), style.Justify(style.Center))
+				})
 
 				zoomInBtn := ui.ButtonBase().Key("plate-zoom-in").Style(style.Width(zoomBtnH), style.Height(zoomBtnH), style.Radius(float32(t.ControlRadius)), style.Align(style.Center), style.Justify(style.Center)).Label("放大孔板")
 				zoomInBtn.Children(func() {
@@ -3912,10 +3960,20 @@ func drawPBSBarrierOverlay(p *ui.Painter, r ui.Rect, t theme.Tokens) {
 			ring.MoveTo(x0, y0)
 			ring.LineTo(x1, y1)
 		}
-		p.StrokePath(ring, 1, t.BorderStrong.Alpha(0.55))
+		strokeCol := t.BorderStrong.Alpha(0.55)
+		strokeW := float32(1)
+		if t.Dark {
+			strokeCol = t.TextMuted.Alpha(0.85)
+			strokeW = 1.25
+		}
+		p.StrokePath(ring, strokeW, strokeCol)
 	}
 	dotR := float32(1.6)
-	p.Fill(ui.Rect{X: cx - dotR, Y: cy - dotR, W: dotR * 2, H: dotR * 2}, t.TextMuted.Alpha(0.65), dotR)
+	dotCol := t.TextMuted.Alpha(0.65)
+	if t.Dark {
+		dotCol = t.Text.Alpha(0.78)
+	}
+	p.Fill(ui.Rect{X: cx - dotR, Y: cy - dotR, W: dotR * 2, H: dotR * 2}, dotCol, dotR)
 }
 
 // drawExcludedWellOverlay renders a crisp monochrome-danger ⊘ (circle + diagonal slash)

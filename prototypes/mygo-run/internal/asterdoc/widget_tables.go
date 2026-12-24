@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/geo"
@@ -2200,8 +2201,18 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 					v.invalidate()
 					return
 				}
-				n, err := v.ImportPlateReader8x12Raw(moduleID, pl, cols, authoredRows, *valColDraft, []byte(clip))
-				if err != nil || n == 0 {
+				prev, n, err := v.ImportPlateReaderTolerant(moduleID, pl, cols, authoredRows, *valColDraft, []byte(clip))
+				if err != nil {
+					setDTStatus("剪贴板未检测到有效孔板矩阵，请先复制酶标仪数据或点击「选择文件…」", true)
+					v.invalidate()
+					return
+				}
+				if prev != nil && prev.NeedsConfirm {
+					setDTStatus("", false)
+					v.invalidate()
+					return
+				}
+				if n == 0 {
 					setDTStatus("剪贴板未检测到 8×12 矩阵，请先复制酶标仪数据或点击「选择文件…」", true)
 					v.invalidate()
 					return
@@ -2366,6 +2377,73 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 			dtRevSig := v.ensureDTStatusRev()
 			ui.DynamicOn(func() int { return dtRevSig.Get() }, func(_ int) {
+				if prev := v.getPendingDirtyMatrix(moduleID); prev != nil {
+					summary := formatDirtyMatrixPreviewText(prev)
+					ui.Row().Key("dt-dirty-preview-bar:"+moduleID).Style(
+						style.Width(style.Fill),
+						style.Wrap(true),
+						style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+						style.Radius(float32(tok.ControlRadius)),
+						style.Background(tok.WarningBg),
+						style.BorderWidth(1),
+						style.BorderColor(tok.Warning.Alpha(0.45)),
+						style.Align(style.Center),
+						style.Gap(float32(tok.Spacing8)),
+					).Children(func() {
+						ui.Text(summary).Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.FontFeatures("tnum"),
+							style.TextColor(tok.WarningText),
+							style.Grow(1),
+							style.MinWidth(0),
+						)
+						confirmBtn := ui.ButtonBase().Key("dt-dirty-confirm:"+moduleID).Label("确认写入原始数据").
+							Style(
+								style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Background(tok.Text),
+								style.Align(style.Center),
+								style.Justify(style.Center),
+								style.NoShrink(true),
+							)
+						confirmBtn.OnClick(func() {
+							dtStatusBuf := v.ensureWidgetDraft("dt_export_status:"+moduleID, "")
+							dtErrBuf := v.ensureWidgetDraft("dt_export_is_err:"+moduleID, "")
+							n, abn, err := v.CommitDirtyMatrixPreview(moduleID, pl, cols, authoredRows, *valColDraft, prev)
+							if err != nil {
+								*dtStatusBuf = "写入失败：" + err.Error()
+								*dtErrBuf = "1"
+							} else if abn > 0 {
+								*dtStatusBuf = fmt.Sprintf("已写入 %d 个有效原始读数，并标记 %d 个异常孔 (%s)", n, abn, strings.Join(prev.AbnormalTokens, "/"))
+								*dtErrBuf = ""
+							} else {
+								*dtStatusBuf = fmt.Sprintf("已写入 %d 个原始读数", n)
+								*dtErrBuf = ""
+							}
+							v.invalidate()
+						})
+						confirmBtn.Children(func() {
+							ui.Text("确认写入原始数据").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Canvas), style.SingleLine(true))
+						})
+						cancelBtn := ui.ButtonBase().Key("dt-dirty-cancel:"+moduleID).Label("取消").
+							Style(
+								style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Background(tok.Surface),
+								style.BorderWidth(1),
+								style.BorderColor(tok.Border),
+								style.Align(style.Center),
+								style.Justify(style.Center),
+								style.NoShrink(true),
+							).OnClick(func() {
+							v.clearPendingDirtyMatrix(moduleID)
+							v.invalidate()
+						})
+						cancelBtn.Children(func() {
+							ui.Text("取消").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true))
+						})
+					})
+				}
 				dtStatusBuf := v.ensureWidgetDraft("dt_export_status:"+moduleID, "")
 				dtErrBuf := v.ensureWidgetDraft("dt_export_is_err:"+moduleID, "")
 				if strings.TrimSpace(*dtStatusBuf) != "" {
@@ -4152,34 +4230,82 @@ func (v *View) renderDataTableMatrix(
 	maxV, hasMax := numericValue(colMeta["max"])
 	colUnit := textValue(colMeta, "unit")
 
+	fitScreenPtr := v.ensureWidgetBool("dt_mat_fit:" + moduleID)
+	canFitScreen := geom.Columns > 6 && geom.Columns <= 12 && !v.MobileCompact
+	fitScreen := canFitScreen && *fitScreenPtr
+	rowHdrW := float32(tok.Spacing24)
+	cellGap := float32(tok.Spacing4)
 	cellW := float32(84)
 	if geom.Columns <= 6 {
 		cellW = 100
 	} else if geom.Columns > 12 {
 		cellW = 64
+	} else if fitScreen {
+		availW := v.effectiveContainerWidth()
+		if availW <= 0 {
+			availW = float32(tok.Spacing48) * 20
+		}
+		fitW := (availW - rowHdrW - float32(geom.Columns)*cellGap - float32(tok.Spacing16)) / float32(geom.Columns)
+		if fitW > 84 {
+			fitW = 84
+		}
+		if fitW < 52 {
+			fitW = 52
+		}
+		cellW = fitW
 	}
-	rowHdrW := float32(tok.Spacing24)
+
+	renderMatrixHeader := func() {
+		if len(legendGroups) > 0 || len(excludedWells) > 0 || canFitScreen {
+			ui.Row().Key("dt-mat-legend:"+moduleID).Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing12)), style.Padding(0, 0, float32(tok.Spacing4), 0)).Children(func() {
+				for _, gid := range legendGroups {
+					hName := resolveHumanGroupName(gid, lblMap)
+					dotCol := plateui.GroupColorIndexed(gid, idxMap, dark)
+					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(dotCol), style.NoShrink(true))
+						ui.Text(hName).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+					})
+				}
+				if len(excludedWells) > 0 {
+					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+						geo.StatusGlyph(tok.Tokens, geo.StatusExcluded, geo.WithStatusSize(11), geo.WithStatusLabel("已剔除孔"))
+						ui.Textf("已剔除孔 (%d)", len(excludedWells)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+					})
+				}
+				if canFitScreen {
+					ui.Spacer()
+					fitBG := tok.Surface
+					fitFG := tok.TextMuted
+					fitBC := tok.Border
+					if fitScreen {
+						fitBG = tok.Text
+						fitFG = tok.Canvas
+						fitBC = tok.Text
+					}
+					fitBtn := ui.ButtonBase().Key("dt-mat-fit-toggle:"+moduleID).Label("1–12 一屏适配").
+						Style(
+							style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Background(fitBG),
+							style.BorderWidth(1),
+							style.BorderColor(fitBC),
+							style.Align(style.Center),
+							style.Justify(style.Center),
+							style.NoShrink(true),
+						).OnClick(func() {
+						*fitScreenPtr = !*fitScreenPtr
+						v.invalidate()
+					})
+					fitBtn.Children(func() {
+						ui.Text("1–12 一屏适配").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(fitFG), style.FontFeatures("tnum"), style.SingleLine(true))
+					})
+				}
+			})
+		}
+	}
 
 	drawGrid := func() {
-		ui.Column().Style(style.Gap(float32(tok.Spacing4))).Children(func() {
-			if len(legendGroups) > 0 || len(excludedWells) > 0 {
-				ui.Row().Key("dt-mat-legend:"+moduleID).Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing12)), style.Padding(0, 0, float32(tok.Spacing4), 0)).Children(func() {
-					for _, gid := range legendGroups {
-						hName := resolveHumanGroupName(gid, lblMap)
-						dotCol := plateui.GroupColorIndexed(gid, idxMap, dark)
-						ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-							ui.Box().Style(style.Width(float32(tok.Spacing8)), style.Height(float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(dotCol), style.NoShrink(true))
-							ui.Text(hName).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
-						})
-					}
-					if len(excludedWells) > 0 {
-						ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-							geo.StatusGlyph(tok.Tokens, geo.StatusExcluded, geo.WithStatusSize(11), geo.WithStatusLabel("已剔除孔"))
-							ui.Textf("已剔除孔 (%d)", len(excludedWells)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
-						})
-					}
-				})
-			}
+		ui.Column().Style(style.Gap(cellGap)).Children(func() {
 			ui.Row().Style(style.Gap(float32(tok.Spacing4)), style.Align(style.Center)).Children(func() {
 				ui.Box().Style(style.Width(rowHdrW))
 				for col := 0; col < geom.Columns; col++ {
@@ -4320,7 +4446,8 @@ func (v *View) renderDataTableMatrix(
 			}
 		})
 	}
-	if geom.Columns > 6 {
+	renderMatrixHeader()
+	if geom.Columns > 6 && !fitScreen {
 		ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill)).Children(drawGrid)
 	} else {
 		drawGrid()
@@ -4549,6 +4676,243 @@ func renderStrikethroughExcludedReading(tok theme.Tokens, rawVal string) {
 			style.SingleLine(true),
 		)
 	})
+}
+
+var (
+	pendingDirtyMatrixMu  sync.Mutex
+	pendingDirtyMatrixMap = map[*View]map[string]*labio.DirtyMatrixPreview{}
+)
+
+func (v *View) setPendingDirtyMatrix(moduleID string, prev *labio.DirtyMatrixPreview) {
+	if v == nil || moduleID == "" {
+		return
+	}
+	pendingDirtyMatrixMu.Lock()
+	defer pendingDirtyMatrixMu.Unlock()
+	if prev == nil {
+		if m := pendingDirtyMatrixMap[v]; m != nil {
+			delete(m, moduleID)
+			if len(m) == 0 {
+				delete(pendingDirtyMatrixMap, v)
+			}
+		}
+		return
+	}
+	m := pendingDirtyMatrixMap[v]
+	if m == nil {
+		m = map[string]*labio.DirtyMatrixPreview{}
+		pendingDirtyMatrixMap[v] = m
+	}
+	m[moduleID] = prev
+}
+
+func (v *View) getPendingDirtyMatrix(moduleID string) *labio.DirtyMatrixPreview {
+	if v == nil || moduleID == "" {
+		return nil
+	}
+	pendingDirtyMatrixMu.Lock()
+	defer pendingDirtyMatrixMu.Unlock()
+	if m := pendingDirtyMatrixMap[v]; m != nil {
+		return m[moduleID]
+	}
+	return nil
+}
+
+func (v *View) clearPendingDirtyMatrix(moduleID string) {
+	v.setPendingDirtyMatrix(moduleID, nil)
+}
+
+func formatDirtyMatrixPreviewText(prev *labio.DirtyMatrixPreview) string {
+	if prev == nil {
+		return ""
+	}
+	if prev.AbnormalCount > 0 {
+		tokens := strings.Join(prev.AbnormalTokens, "/")
+		if tokens == "" {
+			tokens = "OVRFLW/NaN"
+		}
+		return fmt.Sprintf("识别到 %d 个有效读数 + %d 个溢出异常孔 (%s)", prev.ValidCount, prev.AbnormalCount, tokens)
+	}
+	return fmt.Sprintf("识别到 %d×%d 子矩阵（%d 个有效读数）", prev.Rows, prev.Cols, prev.ValidCount)
+}
+
+// ImportPlateReaderTolerant parses a pasted full or partial plate-reader matrix
+// via labio.ParsePlateReaderMatrixTolerant. Clean full numeric matrices commit
+// immediately with zero extra clicks. Partial sub-matrices or matrices carrying
+// abnormal instrument tokens (OVRFLW/NaN/N/A/ERR) are staged for 1-line inline
+// confirmation before mutating the document. Strictly raw-data-only.
+func (v *View) ImportPlateReaderTolerant(moduleID string, pl *Plate, cols, authoredRows []map[string]any, valColKey string, data []byte) (*labio.DirtyMatrixPreview, int, error) {
+	if pl == nil {
+		return nil, 0, fmt.Errorf("未找到关联孔板模块")
+	}
+	geom, ok := geometryForPlate(pl.Format, pl.Topology, pl.Rows, pl.Columns)
+	if !ok {
+		geom = Geometry{Rows: 8, Columns: 12}
+	}
+	prev, err := labio.ParsePlateReaderMatrixTolerant(data, geom.Rows, geom.Columns)
+	if err != nil {
+		return nil, 0, err
+	}
+	if prev.NeedsConfirm {
+		v.setPendingDirtyMatrix(moduleID, prev)
+		return prev, 0, nil
+	}
+	valid, _, err := v.CommitDirtyMatrixPreview(moduleID, pl, cols, authoredRows, valColKey, prev)
+	if err != nil {
+		return prev, 0, err
+	}
+	return prev, valid, nil
+}
+
+// CommitDirtyMatrixPreview writes valid raw readings into the data_table and
+// preserves abnormal instrument tokens as raw text while flagging those wells
+// in the linked plate's excluded_wells list (never writing NaN/Inf floats).
+func (v *View) CommitDirtyMatrixPreview(moduleID string, pl *Plate, cols, authoredRows []map[string]any, valColKey string, prev *labio.DirtyMatrixPreview) (validWritten, abnormalFlagged int, err error) {
+	if pl == nil || prev == nil {
+		return 0, 0, fmt.Errorf("缺少待写入的原始矩阵预览")
+	}
+	defer v.clearPendingDirtyMatrix(moduleID)
+
+	nextCols := cloneRowsSlice(cols)
+	colsChanged := false
+	hasWellCol := false
+	for _, cm := range nextCols {
+		k := textValue(cm, "key")
+		if k == "well" || k == "well_id" {
+			hasWellCol = true
+			break
+		}
+	}
+	if !hasWellCol {
+		nextCols = append([]map[string]any{{
+			"key":        "well",
+			"label":      "孔位",
+			"value_kind": "text",
+		}}, nextCols...)
+		colsChanged = true
+	}
+	if strings.TrimSpace(valColKey) == "" {
+		for _, cm := range nextCols {
+			if textValue(cm, "value_kind") == "number" {
+				valColKey = textValue(cm, "key")
+				break
+			}
+		}
+	}
+	if strings.TrimSpace(valColKey) == "" {
+		valColKey = "value"
+		hasValKey := false
+		for _, cm := range nextCols {
+			if textValue(cm, "key") == valColKey {
+				hasValKey = true
+				break
+			}
+		}
+		if !hasValKey {
+			nextCols = append(nextCols, map[string]any{
+				"key":        valColKey,
+				"label":      "读数",
+				"value_kind": "number",
+			})
+			colsChanged = true
+		}
+	}
+
+	geom, ok := geometryForPlate(pl.Format, pl.Topology, pl.Rows, pl.Columns)
+	if !ok {
+		geom = Geometry{Rows: max(prev.Rows, 8), Columns: max(prev.Cols, 12)}
+	}
+	wellToRow, wellColKey, sampleColKey := dataTableWellRowMap(nextCols, authoredRows, geom)
+	if wellColKey == "" {
+		wellColKey = "well"
+	}
+	wellGroups := pl.WellGroups()
+	lblMap := PlateGroupLabelMap(v.Doc)
+	nextRows := cloneRowsSlice(authoredRows)
+
+	exclSet := map[string]bool{}
+	for _, ew := range pl.ExcludedWells {
+		if uw := strings.ToUpper(strings.TrimSpace(ew)); uw != "" {
+			exclSet[uw] = true
+		}
+	}
+
+	for _, cell := range prev.Cells {
+		wID := strings.ToUpper(strings.TrimSpace(cell.Coord))
+		rawStr := strings.TrimSpace(cell.Raw)
+		if wID == "" || rawStr == "" {
+			continue
+		}
+		rIdx := wellToRow[wID]
+		for len(nextRows) <= rIdx {
+			nextRows = append(nextRows, map[string]any{})
+		}
+		row := nextRows[rIdx]
+		if strings.TrimSpace(textValue(row, wellColKey)) == "" {
+			row[wellColKey] = wID
+		}
+		if sampleColKey != "" && strings.TrimSpace(textValue(row, sampleColKey)) == "" {
+			if s := strings.TrimSpace(pl.Samples[wID]); s != "" {
+				row[sampleColKey] = resolveDataTableCellGroupLabel(sampleColKey, s, lblMap)
+			} else if gid := wellGroups[wID]; gid != "" {
+				row[sampleColKey] = resolveHumanGroupName(gid, lblMap)
+			}
+		}
+		if strings.TrimSpace(textValue(row, "group")) == "" {
+			if gid := wellGroups[wID]; gid != "" {
+				row["group"] = resolveHumanGroupName(gid, lblMap)
+			}
+		}
+		if cell.Abnormal || cell.Value == nil || math.IsNaN(*cell.Value) || math.IsInf(*cell.Value, 0) {
+			// Raw-data-only: preserve abnormal instrument token as text, never NaN/Inf float.
+			row[valColKey] = rawStr
+			exclSet[wID] = true
+			abnormalFlagged++
+		} else {
+			row[valColKey] = *cell.Value
+			validWritten++
+		}
+		ck := v.cellDraftKey(moduleID, rIdx, valColKey)
+		v.setTableCell(moduleID, ck, rawStr)
+		buf := v.ensureWidgetDraft(ck, rawStr)
+		*buf = rawStr
+		wck := v.cellDraftKey(moduleID, rIdx, wellColKey)
+		v.setTableCell(moduleID, wck, wID)
+		wBuf := v.ensureWidgetDraft(wck, wID)
+		*wBuf = wID
+	}
+
+	if (validWritten > 0 || abnormalFlagged > 0) && (v.Doc != nil || v.OnUpdateModule != nil || v.OnUpdateStepBlock != nil) {
+		patch := map[string]any{"rows": nextRows}
+		if colsChanged {
+			patch["columns"] = nextCols
+		}
+		prevErr := v.PlateSampleError
+		v.PlateSampleError = ""
+		v.emitAnyModuleEdit(moduleID, patch)
+		if v.PlateSampleError != "" && v.PlateSampleError != prevErr {
+			msg := v.PlateSampleError
+			v.PlateSampleError = prevErr
+			return 0, 0, fmt.Errorf("%s", msg)
+		}
+		if abnormalFlagged > 0 {
+			nextExcl := make([]string, 0, len(exclSet))
+			for w := range exclSet {
+				nextExcl = append(nextExcl, w)
+			}
+			sort.Strings(nextExcl)
+			v.PlateSampleError = ""
+			v.emitAnyModuleEdit(pl.ID, map[string]any{"excluded_wells": nextExcl})
+			if v.PlateSampleError != "" && v.PlateSampleError != prevErr {
+				msg := v.PlateSampleError
+				v.PlateSampleError = prevErr
+				return validWritten, 0, fmt.Errorf("%s", msg)
+			}
+			pl.ExcludedWells = nextExcl
+		}
+		v.PlateSampleError = prevErr
+	}
+	return validWritten, abnormalFlagged, nil
 }
 
 // ImportPlateReader8x12Raw parses an 8×12 plate-reader TSV/CSV/XLSX export via

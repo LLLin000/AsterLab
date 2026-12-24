@@ -535,7 +535,7 @@ func (s *Shell) renderMobileWelcomePage(tok theme.Tokens, openSig *ui.Signal[boo
 		}, func() {
 			ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe), style.MinHeight(t.Space(12)+topSafe), style.Align(style.Center), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
 				ui.Text("欢迎使用 AsterLab").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-				components.Button("稍后", components.ButtonGhost).Key("mb-welcome-skip").Style(style.Shrink(0)).OnClick(func() {
+				components.Button("稍后", components.ButtonGhost).Key("mb-welcome-skip").Style(style.MinHeight(t.Space(11)), style.Shrink(0)).OnClick(func() {
 					choose("skip")
 				})
 			})
@@ -602,7 +602,7 @@ func (s *Shell) renderMobileWelcomePage(tok theme.Tokens, openSig *ui.Signal[boo
 					})
 
 					ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center)).Children(func() {
-						components.Button("界面导览", components.ButtonGhost).OnClick(func() {
+						components.Button("界面导览", components.ButtonGhost).Style(style.MinHeight(t.Space(11))).OnClick(func() {
 							choose("tour")
 						})
 					})

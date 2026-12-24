@@ -1227,6 +1227,7 @@ func renderPantryBoxInteriorView(w *Workspace, tok theme.Tokens, box PantryBox) 
 			})
 		} else {
 			ui.Spacer()
+			renderBoxColorModeToggle(w, tok, "box-color-mode")
 			ui.Text(spec.TubeHint).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 		}
 	})
@@ -1352,6 +1353,8 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 						w.boxMoveFromSlot = ""
 						w.Invalidate()
 					})
+				} else {
+					renderBoxColorModeToggle(w, tok, "mb-box-color-mode")
 				}
 			})
 
@@ -1424,7 +1427,8 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 					components.Badge("孔位 "+selSlot, components.BadgeAccent)
 					if isOcc {
-						components.Badge(pantryItemStatus(item), detailStatusTone(item.Status))
+						effKey, effLbl := pantryEffectiveStatusKey(item, w.MetaForPantryItem(item), w.pantryAsOfTime())
+						components.Badge(effLbl, detailStatusTone(effKey))
 						ui.Text(item.Name).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 					} else {
 						components.Badge("空孔位", components.BadgeNeutral)
@@ -1524,6 +1528,8 @@ func renderBoxSlotGrid(
 	c := ui.Current()
 	t := ui.Untrack(c.Theme)
 	dark := t.Dark
+	asOf := w.pantryAsOfTime()
+	colorByCat := w.boxColorByCategory
 	matches := boxSlotSearchMatches(w.pantrySearch, box, slotMap, w)
 	hasQuery := strings.TrimSpace(w.pantrySearch) != ""
 
@@ -1593,17 +1599,42 @@ func renderBoxSlotGrid(
 					border := tok.Border
 					var borderW float32 = 1
 
+					var effKey, effLbl string
 					if occupied {
-						capCol := theme.CategoricalColor(item.ID, dark)
-						if item.Status == "exhausted" {
-							bg = tok.Surface
+						meta := w.MetaForPantryItem(item)
+						effKey, effLbl = pantryEffectiveStatusKey(item, meta, asOf)
+						if colorByCat {
+							capCol := theme.CategoricalColor(item.ID, dark)
+							if effKey == "exhausted" {
+								bg = tok.Surface
+							} else {
+								bg = capCol.Alpha(0.14)
+								if dark {
+									bg = capCol.Alpha(0.20)
+								}
+							}
+							border = capCol.Alpha(0.45)
+							if effKey == "expired" {
+								border = tok.Danger
+							} else if effKey == "near_expiry" {
+								border = tok.Warning
+							}
 						} else {
-							bg = capCol.Alpha(0.14)
-							if dark {
-								bg = capCol.Alpha(0.20)
+							switch effKey {
+							case "expired":
+								bg = tok.DangerBg
+								border = tok.Danger
+							case "near_expiry":
+								bg = tok.WarningBg
+								border = tok.Warning
+							case "exhausted":
+								bg = tok.Surface
+								border = tok.Border
+							default:
+								bg = tok.SuccessBg
+								border = tok.Success.Alpha(0.5)
 							}
 						}
-						border = capCol.Alpha(0.45)
 						if hasQuery && !isMatch {
 							bg = tok.Surface.Alpha(0.45)
 							border = tok.Border
@@ -1655,7 +1686,7 @@ func renderBoxSlotGrid(
 					}
 
 					cellBtn.Children(func() {
-						renderBoxCellContent(tok, box, spec, coord, item, occupied, selected, isMatch, dark)
+						renderBoxCellContent(tok, box, spec, coord, item, occupied, selected, isMatch, dark, effKey, effLbl, colorByCat)
 					})
 
 					cellBtn.OnPointer(func(ev ui.PointerEvent) {
@@ -1673,7 +1704,7 @@ func renderBoxSlotGrid(
 					})
 
 					if occupied {
-						tip := fmt.Sprintf("%s · %s · %s · 双击查看详情", coord, item.Name, pantryItemStatus(item))
+						tip := fmt.Sprintf("%s · %s · %s · 双击查看详情", coord, item.Name, effLbl)
 						if m, ok := w.PantryMeta[item.ID]; ok && m.LotNo != "" {
 							tip += " · Lot " + m.LotNo
 						}
@@ -1692,13 +1723,24 @@ func renderBoxSlotGrid(
 		// Compact bottom legend
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space(3)), style.Padding(t.Space(2), t.Space(1), t.Space(0), t.Space(1))).Children(func() {
 			ui.Text("图例：").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
+			if colorByCat {
+				ui.Row().Style(style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
+					geo.StatusGlyph(tok.Tokens, geo.StatusDone, geo.WithSignalDone(), geo.WithStatusColor(tok.Accent), geo.WithStatusSize(float32(tok.Spacing12)), geo.WithStatusLabel("在库"))
+					ui.Text("在库(按品目)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+				})
+			} else {
+				ui.Row().Style(style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
+					geo.StatusGlyph(tok.Tokens, geo.StatusDone, geo.WithSignalDone(), geo.WithStatusColor(tok.Success), geo.WithStatusSize(float32(tok.Spacing12)), geo.WithStatusLabel("正常"))
+					ui.Text("正常").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+				})
+			}
 			ui.Row().Style(style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
-				geo.StatusGlyph(tok.Tokens, geo.StatusDone, geo.WithSignalDone(), geo.WithStatusColor(tok.Accent), geo.WithStatusSize(float32(tok.Spacing12)), geo.WithStatusLabel("在库"))
-				ui.Text("在库").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+				geo.StatusGlyph(tok.Tokens, geo.StatusBlocked, geo.WithStatusColor(tok.Warning), geo.WithStatusSize(float32(tok.Spacing12)), geo.WithStatusLabel("临期"))
+				ui.Text("临期").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 			})
 			ui.Row().Style(style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
-				geo.StatusGlyph(tok.Tokens, geo.StatusBlocked, geo.WithStatusSize(float32(tok.Spacing12)), geo.WithStatusLabel("临期"))
-				ui.Text("临期").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+				geo.StatusGlyph(tok.Tokens, geo.StatusDanger, geo.WithStatusColor(tok.Danger), geo.WithStatusSize(float32(tok.Spacing12)), geo.WithStatusLabel("已过期"))
+				ui.Text("已过期").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 			})
 			ui.Row().Style(style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
 				geo.StatusGlyph(tok.Tokens, geo.StatusPlanned, geo.WithStatusSize(float32(tok.Spacing12)), geo.WithStatusLabel("空位"))
@@ -1706,6 +1748,66 @@ func renderBoxSlotGrid(
 			})
 		})
 	})
+}
+
+func renderBoxColorModeToggle(w *Workspace, tok theme.Tokens, keyPrefix string) {
+	ui.Row().Key(keyPrefix).Style(
+		style.Padding(float32(tok.Spacing4)*0.5),
+		style.Radius(float32(tok.ControlRadius)),
+		style.Background(tok.RecessedWell),
+		style.BorderWidth(1),
+		style.BorderColor(tok.BorderSubtle),
+		style.Gap(float32(tok.Spacing4)*0.5),
+		style.NoShrink(true),
+	).Children(func() {
+		for _, opt := range []struct {
+			cat bool
+			lbl string
+			k   string
+		}{
+			{false, "按效期", keyPrefix + "-expiry"},
+			{true, "按品目", keyPrefix + "-cat"},
+		} {
+			opt := opt
+			active := w.boxColorByCategory == opt.cat
+			bg, fg := style.Transparent, tok.TextMuted
+			fw := style.Medium
+			if active {
+				bg, fg = tok.Surface, tok.Text
+				fw = style.Semibold
+			}
+			btn := ui.ButtonBase().Key(opt.k).Label(opt.lbl).
+				Style(
+					style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+					style.Radius(tok.InnerControlRadius(tok.Spacing4)),
+					style.Background(bg),
+					style.Cursor(style.CursorPointer),
+					style.NoShrink(true),
+				).
+				OnClick(func() {
+					if w.boxColorByCategory != opt.cat {
+						w.boxColorByCategory = opt.cat
+						w.Invalidate()
+					}
+				})
+			btn.Children(func() {
+				ui.Text(opt.lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(fw), style.TextColor(fg), style.SingleLine(true))
+			})
+		}
+	})
+}
+
+func boxLifecycleDotColor(tok theme.Tokens, effKey string) style.Color {
+	switch effKey {
+	case "expired":
+		return tok.Danger
+	case "near_expiry":
+		return tok.Warning
+	case "exhausted":
+		return tok.TextMuted.Alpha(0.55)
+	default:
+		return tok.Success
+	}
 }
 
 func renderBoxCellContent(
@@ -1716,6 +1818,8 @@ func renderBoxCellContent(
 	coord string,
 	item runs.PantryItem,
 	occupied, selected, isMatch, dark bool,
+	effKey, effLbl string,
+	colorByCat bool,
 ) {
 	c := ui.Current()
 	t := ui.Untrack(c.Theme)
@@ -1730,14 +1834,17 @@ func renderBoxCellContent(
 		return
 	}
 
-	capCol := theme.CategoricalColor(item.ID, dark)
-	if item.Status == "exhausted" {
-		capCol = tok.TextMuted.Alpha(0.55)
+	capCol := boxLifecycleDotColor(tok, effKey)
+	if colorByCat {
+		capCol = theme.CategoricalColor(item.ID, dark)
+		if effKey == "exhausted" {
+			capCol = tok.TextMuted.Alpha(0.55)
+		}
 	}
 	ringColor := tok.Surface
-	if item.Status == "near_expiry" {
+	if effKey == "near_expiry" {
 		ringColor = tok.Warning
-	} else if item.Status == "expired" {
+	} else if effKey == "expired" {
 		ringColor = tok.Danger
 	} else if isMatch || selected {
 		ringColor = tok.Accent
@@ -1770,7 +1877,7 @@ func renderBoxCellContent(
 		if box.Cols <= 5 {
 			ui.Text(item.Name).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
 			if box.Cols <= 4 {
-				ui.Text(pantryItemStatus(item)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(boxStatusTextColor(tok, item.Status)))
+				ui.Text(effLbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(boxStatusTextColor(tok, effKey)))
 			}
 		} else if box.Cols <= 10 {
 			shortLabel := truncateRunes(item.Name, 5)
@@ -1800,7 +1907,8 @@ func renderBoxInspectorPanel(
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 			components.Badge("孔位 "+selSlot, components.BadgeAccent)
 			if occupied {
-				components.Badge(pantryItemStatus(item), detailStatusTone(item.Status))
+				effKey, effLbl := pantryEffectiveStatusKey(item, w.MetaForPantryItem(item), w.pantryAsOfTime())
+				components.Badge(effLbl, detailStatusTone(effKey))
 			} else {
 				components.Badge("空孔位", components.BadgeNeutral)
 			}
@@ -2044,12 +2152,17 @@ func renderBoxInspectorPanel(
 							w.Invalidate()
 						})
 					btn.Children(func() {
+						effKey, effLbl := pantryEffectiveStatusKey(e.item, w.MetaForPantryItem(e.item), w.pantryAsOfTime())
+						dotCol := boxLifecycleDotColor(tok, effKey)
+						if w.boxColorByCategory {
+							dotCol = theme.CategoricalColor(e.item.ID, t.Dark)
+						}
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 							ui.Text(slotsDisp).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.NoShrink(true))
 							dotSz := float32(tok.Spacing8)
-							ui.Box().Style(style.Width(dotSz), style.Height(dotSz), style.Radius(dotSz*0.5), style.Background(theme.CategoricalColor(e.item.ID, t.Dark)), style.NoShrink(true))
+							ui.Box().Style(style.Width(dotSz), style.Height(dotSz), style.Radius(dotSz*0.5), style.Background(dotCol), style.NoShrink(true))
 							ui.Text(e.item.Name).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-							ui.Text(pantryItemStatus(e.item)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+							ui.Text(effLbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(boxStatusTextColor(tok, effKey)), style.NoShrink(true))
 						})
 					})
 				}
@@ -2177,17 +2290,15 @@ func (w *Workspace) renderPantryBoxDialog() {
 						ui.Column().Style(style.Width(float32(tok.Spacing48)*2.0), style.Gap(t.Space(1))).Children(func() {
 							ui.Text("行数 (2–12)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 							rowsSig := w.pool().String("box-draft-rows", &w.boxDraftRowsStr)
-							components.TextBox(rowsSig, components.TextBoxOptions{}).OnChange(func() {
+							components.TextBox(rowsSig, components.TextBoxOptions{}).Key("box-draft-rows").OnChange(func() {
 								w.boxDraftRowsStr = rowsSig.Peek()
-								w.Invalidate()
 							})
 						})
 						ui.Column().Style(style.Width(float32(tok.Spacing48)*2.0), style.Gap(t.Space(1))).Children(func() {
 							ui.Text("列数 (2–12)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 							colsSig := w.pool().String("box-draft-cols", &w.boxDraftColsStr)
-							components.TextBox(colsSig, components.TextBoxOptions{}).OnChange(func() {
+							components.TextBox(colsSig, components.TextBoxOptions{}).Key("box-draft-cols").OnChange(func() {
 								w.boxDraftColsStr = colsSig.Peek()
-								w.Invalidate()
 							})
 						})
 					}

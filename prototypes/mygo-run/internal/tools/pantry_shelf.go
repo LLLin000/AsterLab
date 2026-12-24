@@ -860,10 +860,20 @@ func (w *Workspace) ApplyCustomPantryDispense() error {
 		return cErr
 	}
 	w.pantryDraftMeta.QtyUnit = targetUnit
+	prevQty := w.pantryDraftMeta.RemainingQty
+	actualDelta := -delta
 	note := fmt.Sprintf("实验领用 %s %s", raw, srcUnit)
+	if prevQty+actualDelta < 0 {
+		actualDelta = -prevQty
+		actualDisp := -actualDelta
+		if conv, cErr2 := convertVolumeUnit(actualDisp, targetUnit, srcUnit); cErr2 == nil {
+			actualDisp = conv
+		}
+		note = fmt.Sprintf("实验领用 %g %s（请求 %s %s，按实扣清）", actualDisp, srcUnit, raw, srcUnit)
+	}
 	reagent.ApplyTransaction(&w.pantryDraftMeta.RemainingQty, &w.pantryDraftMeta.StockLedger, reagent.StockTx{
 		Kind:  reagent.TxOut,
-		Delta: -delta,
+		Delta: actualDelta,
 		Unit:  targetUnit,
 		Note:  note,
 	})
@@ -994,28 +1004,62 @@ func pantryMatchesStatusFilter(item runs.PantryItem, meta PantryItemMeta, status
 // formatPantryExpiryDisplay returns a compact single-line EXP / opened shelf-life label and tone.
 func formatPantryExpiryDisplay(item runs.PantryItem, meta PantryItemMeta, asOf time.Time) (text string, tone string) {
 	lc := pantryEffectiveLifecycle(item, meta, asOf)
-	if lc.IsExpired || item.Status == "expired" {
-		if lc.DaysRemaining != nil && *lc.DaysRemaining < 0 {
-			return fmt.Sprintf("已过期 %dd", -*lc.DaysRemaining), "danger"
-		}
-		if item.DaysRemaining != nil && *item.DaysRemaining < 0 {
-			return fmt.Sprintf("已过期 %dd", -*item.DaysRemaining), "danger"
+	daysRem := lc.DaysRemaining
+	if daysRem == nil && item.DaysRemaining != nil {
+		d := int(*item.DaysRemaining)
+		daysRem = &d
+	}
+	if lc.IsExpired || item.Status == "expired" || (daysRem != nil && *daysRem < 0) {
+		if daysRem != nil && *daysRem < 0 {
+			return fmt.Sprintf("已过期 %dd", -*daysRem), "danger"
 		}
 		return "已过期", "danger"
 	}
 	expStr := firstNonEmptyStr(lc.ExpiresOn, item.ExpiresOn)
-	shortExp := expStr
-	if len(expStr) >= 7 {
-		shortExp = expStr[:7]
-	}
 	openedPart := ""
 	if item.OpenedShelfLifeDays != nil && *item.OpenedShelfLifeDays > 0 {
 		openedPart = fmt.Sprintf("开封 %dd", *item.OpenedShelfLifeDays)
 	}
-	tone = "normal"
-	if lc.IsNearExpiry || item.Status == "near_expiry" {
+	isNear := lc.IsNearExpiry || item.Status == "near_expiry" || (daysRem != nil && *daysRem >= 0 && *daysRem <= 30)
+	if isNear {
 		tone = "warning"
+		shortDay := expStr
+		if len(expStr) >= 10 {
+			shortDay = expStr[5:10]
+		}
+		var base string
+		if daysRem != nil {
+			if *daysRem == 0 {
+				if shortDay != "" {
+					base = shortDay + " · 今日到期"
+				} else {
+					base = "今日到期"
+				}
+			} else if *daysRem > 0 {
+				if shortDay != "" {
+					base = fmt.Sprintf("%s · 剩%dd", shortDay, *daysRem)
+				} else {
+					base = fmt.Sprintf("剩%dd", *daysRem)
+				}
+			}
+		}
+		if base == "" {
+			if shortDay != "" {
+				base = shortDay + " · 临期"
+			} else {
+				base = "临期"
+			}
+		}
+		if openedPart != "" {
+			return base + " · " + openedPart, tone
+		}
+		return base, tone
 	}
+	shortExp := expStr
+	if len(expStr) >= 7 {
+		shortExp = expStr[:7]
+	}
+	tone = "normal"
 	switch {
 	case shortExp != "" && openedPart != "":
 		return shortExp + " · " + openedPart, tone
@@ -1028,8 +1072,9 @@ func formatPantryExpiryDisplay(item runs.PantryItem, meta PantryItemMeta, asOf t
 	}
 }
 
-func quickDispenseSpec(item runs.PantryItem, meta PantryItemMeta) (label string, delta float64, unit string, isDiscard bool) {
-	if item.Status == "expired" {
+func quickDispenseSpec(item runs.PantryItem, meta PantryItemMeta, asOf time.Time) (label string, delta float64, unit string, isDiscard bool) {
+	effKey, _ := pantryEffectiveStatusKey(item, meta, asOf)
+	if effKey == "expired" {
 		return "报废", 0, firstNonEmptyStr(meta.QtyUnit, "mL"), true
 	}
 	unit = firstNonEmptyStr(meta.QtyUnit, "mL")
@@ -1064,7 +1109,25 @@ func (w *Workspace) QuickDispensePantryItem(itemID string, delta float64, unit, 
 		amt = -conv
 	}
 	op := strings.TrimSpace(firstNonEmptyStr(operator, meta.Operator))
-	note := fmt.Sprintf("快捷领用 %g %s", -delta, srcUnit)
+	prevQty := meta.RemainingQty
+	actualDelta := amt // amt <= 0
+	clamped := false
+	if prevQty+actualDelta < 0 {
+		actualDelta = -prevQty
+		clamped = true
+	}
+	reqDisp := -delta
+	if reqDisp < 0 {
+		reqDisp = delta
+	}
+	actualDisp := -actualDelta
+	if conv, err := convertVolumeUnit(actualDisp, targetUnit, srcUnit); err == nil {
+		actualDisp = conv
+	}
+	note := fmt.Sprintf("快捷领用 %g %s", reqDisp, srcUnit)
+	if clamped {
+		note = fmt.Sprintf("快捷领用 %g %s（请求 %g %s，按实扣清）", actualDisp, srcUnit, reqDisp, srcUnit)
+	}
 	if op != "" {
 		note += " · 领用人:" + op
 		meta.Operator = op
@@ -1072,7 +1135,7 @@ func (w *Workspace) QuickDispensePantryItem(itemID string, delta float64, unit, 
 	meta.QtyUnit = targetUnit
 	reagent.ApplyTransaction(&meta.RemainingQty, &meta.StockLedger, reagent.StockTx{
 		Kind:  reagent.TxOut,
-		Delta: amt,
+		Delta: actualDelta,
 		Unit:  targetUnit,
 		Note:  note,
 	})
@@ -1283,10 +1346,82 @@ func (w *Workspace) BatchRelocateSelectedPantry(zoneKey, customLocation string) 
 	return moved, nil
 }
 
-func pantryMatchesFilter(item runs.PantryItem, meta PantryItemMeta, query, zoneFilter string) bool {
+// BatchMarkDepletedSelectedPantry marks all selected pantry items exhausted/depleted and logs TxDiscard.
+func (w *Workspace) BatchMarkDepletedSelectedPantry() (int, error) {
+	ids := w.SelectedPantryIDs()
+	if len(ids) == 0 {
+		return 0, fmt.Errorf("请先勾选需要标为耗尽的试剂或细胞株")
+	}
+	w.EnsurePantryMetaLoaded()
+	count := 0
+	for _, id := range ids {
+		it, ok := findPantryItemByID(w.Pantry.Items, id)
+		if !ok {
+			continue
+		}
+		meta := w.MetaForPantryItem(it)
+		prevQty := meta.RemainingQty
+		unit := firstNonEmptyStr(meta.QtyUnit, "mL")
+		note := "批量标耗尽"
+		if meta.Operator != "" {
+			note += " · 操作人:" + meta.Operator
+		}
+		reagent.ApplyTransaction(&meta.RemainingQty, &meta.StockLedger, reagent.StockTx{
+			Kind:  reagent.TxDiscard,
+			Delta: -prevQty,
+			Unit:  unit,
+			Note:  note,
+		})
+		w.PantryMeta[id] = meta
+		if w.Callbacks.UpsertPantry != nil {
+			rev := it.Revision
+			updated, err := w.Callbacks.UpsertPantry(runs.PantryUpsert{
+				ID:                  it.ID,
+				Name:                it.Name,
+				Location:            it.Location,
+				PurchasedOn:         it.PurchasedOn,
+				OpenedOn:            it.OpenedOn,
+				ShelfLifeDays:       it.ShelfLifeDays,
+				OpenedShelfLifeDays: it.OpenedShelfLifeDays,
+				Exhausted:           true,
+				ExpectedRevision:    &rev,
+			})
+			if err == nil {
+				for i := range w.Pantry.Items {
+					if w.Pantry.Items[i].ID == updated.ID {
+						w.Pantry.Items[i] = updated
+						break
+					}
+				}
+			}
+		} else {
+			for i := range w.Pantry.Items {
+				if w.Pantry.Items[i].ID == it.ID {
+					w.Pantry.Items[i].Exhausted = true
+					w.Pantry.Items[i].Status = "exhausted"
+					break
+				}
+			}
+		}
+		count++
+	}
+	if err := w.savePantryMeta(); err != nil {
+		return count, err
+	}
+	w.pantryBatchMoveOpen = false
+	msg := fmt.Sprintf("已批量标耗尽 %d 项", count)
+	w.Status = msg
+	if w.Callbacks.OnToast != nil {
+		w.Callbacks.OnToast(kit.Toast{Tone: kit.ToastWarning, Message: msg})
+	}
+	return count, nil
+}
+
+func pantryMatchesFilter(item runs.PantryItem, meta PantryItemMeta, query, zoneFilter string, asOf time.Time) bool {
+	effKey, effLabel := pantryEffectiveStatusKey(item, meta, asOf)
 	if zoneFilter != "" && zoneFilter != "all" {
 		if zoneFilter == "near_expiry" {
-			if item.Status != "near_expiry" && item.Status != "expired" {
+			if effKey != "near_expiry" && effKey != "expired" {
 				return false
 			}
 		} else {
@@ -1303,6 +1438,7 @@ func pantryMatchesFilter(item runs.PantryItem, meta PantryItemMeta, query, zoneF
 	hay := strings.ToLower(strings.Join([]string{
 		item.Name,
 		item.Location,
+		effLabel,
 		pantryItemStatus(item),
 		meta.CatalogNo,
 		meta.LotNo,
@@ -1312,16 +1448,17 @@ func pantryMatchesFilter(item runs.PantryItem, meta PantryItemMeta, query, zoneF
 	return strings.Contains(hay, q)
 }
 
-func toLabStickerStatus(item runs.PantryItem) (labsticker.ItemStatus, string) {
-	switch item.Status {
+func toLabStickerStatus(item runs.PantryItem, meta PantryItemMeta, asOf time.Time) (labsticker.ItemStatus, string) {
+	effKey, effLabel := pantryEffectiveStatusKey(item, meta, asOf)
+	switch effKey {
 	case "near_expiry":
-		return labsticker.StatusNearExpiry, "临期"
+		return labsticker.StatusNearExpiry, effLabel
 	case "expired":
-		return labsticker.StatusExpired, "已过期"
+		return labsticker.StatusExpired, effLabel
 	case "exhausted":
-		return labsticker.StatusExhausted, "已用尽"
+		return labsticker.StatusExhausted, effLabel
 	case "opened":
-		return labsticker.StatusOpened, "已开封"
+		return labsticker.StatusOpened, effLabel
 	default:
 		return labsticker.StatusOK, ""
 	}
@@ -1422,14 +1559,14 @@ func (w *Workspace) buildShelfTiers(items []runs.PantryItem) ([]labsticker.Shelf
 				continue
 			}
 		}
-		if !pantryMatchesFilter(item, meta, w.pantrySearch, w.pantryZoneFilter) {
+		if !pantryMatchesFilter(item, meta, w.pantrySearch, w.pantryZoneFilter, asOf) {
 			continue
 		}
 		if !pantryMatchesStatusFilter(item, meta, w.pantryStatusFilter, asOf) {
 			continue
 		}
 		zk, _, _ := pantryZoneCategory(item.Location)
-		st, badge := toLabStickerStatus(item)
+		st, badge := toLabStickerStatus(item, meta, asOf)
 		metaLine := strings.TrimSpace(meta.VolumeNote)
 		if metaLine == "" {
 			if item.Location != "" {
@@ -1438,7 +1575,7 @@ func (w *Workspace) buildShelfTiers(items []runs.PantryItem) ([]labsticker.Shelf
 				metaLine = spec.VolumeLabel
 			}
 		}
-		if item.ExpiresOn != "" && (item.Status == "near_expiry" || item.Status == "expired") && metaLine == "" {
+		if item.ExpiresOn != "" && (st == labsticker.StatusNearExpiry || st == labsticker.StatusExpired) && metaLine == "" {
 			metaLine = "效期 " + item.ExpiresOn
 		}
 		tooltip := item.Name
@@ -1674,9 +1811,47 @@ func renderPantryInlineCalendarIfOpen(w *Workspace, tok theme.Tokens, key, label
 				w.Invalidate()
 			})
 		})
-		cal := ui.Calendar(dtSig).Browse().OnChoose(commitDay)
-		cal.Label(label + "日历")
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
+			cal := ui.Calendar(dtSig).Browse().OnChoose(commitDay)
+			cal.Label(label + "日历")
+		})
 	})
+}
+
+func (w *Workspace) hasOpenPantryDateCalendar() bool {
+	if w == nil {
+		return false
+	}
+	for _, open := range w.pantryDateOpen {
+		if open {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *Workspace) closeAllPantryDateCalendars() {
+	if w == nil {
+		return
+	}
+	for k := range w.pantryDateOpen {
+		delete(w.pantryDateOpen, k)
+	}
+	w.pantryCalScrollPending = ""
+}
+
+func isHarvestedTissueTube(id string, meta PantryItemMeta) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(id)), "harv-") ||
+		strings.Contains(strings.ToLower(meta.Notes), "@trace")
+}
+
+func hasContradictoryPantryDates(purchasedOn, expiresOn string) bool {
+	p := strings.TrimSpace(purchasedOn)
+	e := strings.TrimSpace(expiresOn)
+	if len(p) >= 10 && len(e) >= 10 {
+		return p[:10] > e[:10]
+	}
+	return false
 }
 
 func renderPantrySearchField(tok theme.Tokens, key string, searchSig *ui.Signal[string], onChange func()) {
@@ -1884,21 +2059,50 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 							})
 						}
 					})
-					domainSig := ui.NewSignal(w.pantryDomainTab)
-					ui.Watch(domainSig.Get, func(cur, _ int) {
-						if cur != w.pantryDomainTab {
-							w.pantryDomainTab = cur
-							w.Invalidate()
+					// Mobile >= 44px touch-friendly segmented control for 试剂耗材 / 动物房
+					ui.Row().Key("m-pantry-domain-seg").Style(
+						s.Width(s.Fill),
+						s.MinHeight(t.Space(11)),
+						s.Padding(float32(tok.Spacing4)),
+						s.Radius(float32(tok.PanelRadius)),
+						s.Background(tok.RecessedWell),
+						s.Gap(float32(tok.Spacing4)),
+					).Children(func() {
+						for _, opt := range []struct {
+							val   int
+							label string
+						}{
+							{0, "试剂耗材"},
+							{1, "动物房"},
+						} {
+							opt := opt
+							active := w.pantryDomainTab == opt.val
+							bg, fg, fw := s.Transparent, tok.TextMuted, s.Medium
+							if active {
+								bg, fg, fw = tok.Surface, tok.Text, s.Semibold
+							}
+							btn := ui.ButtonBase().Key(fmt.Sprintf("m-pantry-domain-%d", opt.val)).Label(opt.label).
+								Style(
+									s.Grow(1),
+									s.Basis(0),
+									s.MinHeight(t.Space(11)),
+									s.Radius(tok.InnerPanelRadius(tok.Spacing4)),
+									s.Background(bg),
+									s.Align(s.Center),
+									s.Justify(s.Center),
+									s.Cursor(s.CursorPointer),
+								).
+								OnClick(func() {
+									if w.pantryDomainTab != opt.val {
+										mygo.Haptics.Selection()
+										w.pantryDomainTab = opt.val
+										w.Invalidate()
+									}
+								})
+							btn.Children(func() {
+								ui.Text(opt.label).Style(s.FontSize(float32(tok.TextData)), s.FontWeight(fw), s.TextColor(fg), s.SingleLine(true))
+							})
 						}
-					})
-					craft.SharedPill(tok.Tokens, domainSig, []craft.SharedPillOption[int]{
-						{Value: 0, Label: "试剂耗材"},
-						{Value: 1, Label: "动物房"},
-					}, craft.SharedPillOptions{
-						MatchKey:  "pantry-domain-pill",
-						FillWidth: true,
-						Compact:   true,
-						Label:     "储藏室分类",
 					})
 				})
 			} else {
@@ -2486,6 +2690,24 @@ func renderPantrySelectionFloatingBar(w *Workspace, tok theme.Tokens) {
 			moveBtn.Children(func() {
 				ui.Text("批量改温区/位置").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Medium), s.TextColor(tok.DarkroomText), s.SingleLine(true))
 			})
+			depBtn := ui.ButtonBase().Key("pantry-batch-deplete").Label("批量标耗尽").
+				Style(
+					s.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+					s.Radius(float32(tok.ControlRadius)),
+					s.Background(tok.DarkroomElevated),
+					s.BorderWidth(1),
+					s.BorderColor(tok.Danger.Alpha(0.65)),
+					s.Cursor(s.CursorPointer),
+					s.NoShrink(true),
+				).OnClick(func() {
+				if _, err := w.BatchMarkDepletedSelectedPantry(); err != nil {
+					w.Error = err.Error()
+				}
+				w.Invalidate()
+			})
+			depBtn.Children(func() {
+				ui.Text("批量标耗尽").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Medium), s.TextColor(tok.DarkroomText), s.SingleLine(true))
+			})
 			expBtn := ui.ButtonBase().Key("pantry-batch-export-csv").Label("生成采购补货单 CSV").
 				Style(
 					s.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
@@ -2590,10 +2812,10 @@ func renderPantryTableView(w *Workspace, tok theme.Tokens) {
 			if zk != filterZone {
 				continue
 			}
-			if !pantryMatchesFilter(it, meta, w.pantrySearch, "all") {
+			if !pantryMatchesFilter(it, meta, w.pantrySearch, "all", asOf) {
 				continue
 			}
-		} else if !pantryMatchesFilter(it, meta, w.pantrySearch, filterZone) {
+		} else if !pantryMatchesFilter(it, meta, w.pantrySearch, filterZone, asOf) {
 			continue
 		}
 		if !pantryMatchesStatusFilter(it, meta, w.pantryStatusFilter, asOf) {
@@ -2602,7 +2824,11 @@ func renderPantryTableView(w *Workspace, tok theme.Tokens) {
 		filtered = append(filtered, it)
 	}
 	sort.SliceStable(filtered, func(i, j int) bool {
-		return filtered[i].Status == "near_expiry" && filtered[j].Status != "near_expiry"
+		ki, _ := pantryEffectiveStatusKey(filtered[i], w.MetaForPantryItem(filtered[i]), asOf)
+		kj, _ := pantryEffectiveStatusKey(filtered[j], w.MetaForPantryItem(filtered[j]), asOf)
+		pi := ki == "expired" || ki == "near_expiry"
+		pj := kj == "expired" || kj == "near_expiry"
+		return pi && !pj
 	})
 
 	const tablePageSize = 15
@@ -2611,36 +2837,46 @@ func renderPantryTableView(w *Workspace, tok theme.Tokens) {
 
 	cols := []ui.TableColumn{
 		{ID: "sel", Title: "", Width: 44, Fixed: true},
-		{ID: "name", Title: "试剂 / 细胞株", MinWidth: 168},
-		{ID: "loc", Title: "几何坐标", MinWidth: 132},
-		{ID: "exp", Title: "EXP · 开封", MinWidth: 112},
-		{ID: "qty", Title: "真实余量", MinWidth: 136},
+		{ID: "name", Title: "试剂 / 细胞株", MinWidth: 280},
+		{ID: "loc", Title: "几何坐标", Width: 168, MinWidth: 132},
+		{ID: "exp", Title: "EXP · 开封", Width: 148, MinWidth: 120},
+		{ID: "qty", Title: "真实余量", Width: 160, MinWidth: 136},
 		{ID: "act", Title: "", Width: 88, Fixed: true},
 	}
 	components.Table(pageItems, func(item runs.PantryItem) string { return item.ID }, cols, func(item runs.PantryItem, col int) {
 		meta := w.MetaForPantryItem(item)
+		effKey, effLbl := pantryEffectiveStatusKey(item, meta, asOf)
 		switch col {
 		case 0:
 			isSel := w.pantrySelectedIDs != nil && w.pantrySelectedIDs[item.ID]
-			selSig := ui.NewSignal(isSel)
-			ui.Watch(selSig.Get, func(cur, prev bool) {
-				if cur != prev {
-					if w.pantrySelectedIDs == nil {
-						w.pantrySelectedIDs = map[string]bool{}
-					}
-					if cur {
-						w.pantrySelectedIDs[item.ID] = true
-					} else {
-						delete(w.pantrySelectedIDs, item.ID)
-						if len(w.pantrySelectedIDs) == 0 {
-							w.pantryBatchMoveOpen = false
-						}
-					}
-					w.Invalidate()
-				}
-			})
+			cbBg := tok.Surface
+			cbBorder := tok.BorderStrong
+			if isSel {
+				cbBg = tok.Accent
+				cbBorder = tok.Accent
+			}
 			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				components.Checkbox(selSig, "").Label("选择 " + item.Name).Key("pantry-sel-" + item.ID)
+				cbBtn := ui.ButtonBase().Key("pantry-sel-"+item.ID).Label("选择 "+item.Name).
+					Style(
+						s.Width(float32(tok.Spacing20)),
+						s.Height(float32(tok.Spacing20)),
+						s.Radius(float32(tok.ControlRadius)),
+						s.Background(cbBg),
+						s.BorderWidth(1),
+						s.BorderColor(cbBorder),
+						s.Align(s.Center),
+						s.Justify(s.Center),
+						s.Cursor(s.CursorPointer),
+					).
+					OnClick(func() {
+						w.TogglePantrySelection(item.ID)
+						w.Invalidate()
+					})
+				if isSel {
+					cbBtn.Children(func() {
+						ui.Icon(lucide.Check()).Style(s.Width(float32(tok.Spacing12)), s.Height(float32(tok.Spacing12)), s.TextColor(tok.DarkroomText))
+					})
+				}
 			})
 		case 1:
 			subParts := make([]string, 0, 3)
@@ -2742,12 +2978,16 @@ func renderPantryTableView(w *Workspace, tok theme.Tokens) {
 					}
 					geo.DensityMeter(tok.Tokens, frac, dOpts...)
 					ui.Textf("%g %s", meta.RemainingQty, unit).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(qtyColor), s.SingleLine(true))
+					if effKey == "expired" || effKey == "near_expiry" {
+						ui.Text(effLbl).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Semibold), s.TextColor(boxStatusTextColor(tok, effKey)), s.SingleLine(true))
+					}
 				} else {
-					ui.Text(pantryItemStatus(item)).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true))
+					stCol := boxStatusTextColor(tok, effKey)
+					ui.Text(effLbl).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(stCol), s.SingleLine(true))
 				}
 			})
 		case 5:
-			actLbl, actDelta, actUnit, isDiscard := quickDispenseSpec(item, meta)
+			actLbl, actDelta, actUnit, isDiscard := quickDispenseSpec(item, meta, asOf)
 			variant := components.ButtonSecondary
 			if isDiscard {
 				variant = components.ButtonGhost
@@ -2829,18 +3069,35 @@ func (w *Workspace) renderPantryDetailDialog() {
 		})
 		return
 	}
-	openSig := w.pool().Bool("pantry-detail-dlg-open", &w.PantryDialogOpen)
+	openSig := w.pool().Bool("pantry-detail-dlg-open", nil)
 	if !w.PantryDialogOpen {
+		if openSig.Peek() {
+			openSig.Set(false)
+		}
 		ui.Box().Key("pantry-detail-dlg").Children(func() {
 			components.Dialog(openSig, func(ui.Element) {})
 		})
 		return
 	}
-	// Esc / backdrop dismissal guard: if user has unsaved edits and DialogBase
-	// flipped openSig to false externally (while w.PantryDialogOpen is still true),
-	// keep the dialog open and surface the inline confirmation strip.
+	if !openSig.Peek() {
+		openSig.Set(true)
+	}
+	// Esc / backdrop dismissal guard: unbacked openSig ensures kit/reactive.go
+	// never clears w.PantryDialogOpen before this watch runs.
+	guardInit := false
 	ui.Watch(openSig.Get, func(cur, prev bool) {
+		if !guardInit {
+			guardInit = true
+			return
+		}
 		if prev && !cur && w.PantryDialogOpen {
+			// If an inline date calendar is currently open, close only the calendar first.
+			if w.hasOpenPantryDateCalendar() {
+				w.closeAllPantryDateCalendars()
+				openSig.Set(true)
+				w.Invalidate()
+				return
+			}
 			if w.IsPantryFormDirty() {
 				w.pantryDirtyConfirmOpen = true
 				openSig.Set(true)
@@ -2864,11 +3121,20 @@ func (w *Workspace) renderPantryDetailDialog() {
 				dlgW = max(float32(360), sz.Width-float32(tok.Spacing48))
 			}
 			var maxHAttr s.Attr
+			scrollMaxH := float32(tok.Spacing48) * 11
 			if sz.Height > 0 {
-				dlgMaxH := max(float32(320), min(float32(tok.Spacing48)*14, sz.Height*0.82))
+				dlgMaxH := max(float32(360), min(float32(tok.Spacing48)*15, sz.Height*0.84))
 				maxHAttr = s.MaxHeight(dlgMaxH)
+				chromeH := float32(tok.Spacing48)*2 + float32(tok.Spacing20)
+				if w.pantryDialogErr != "" {
+					chromeH += float32(tok.Spacing48)
+				}
+				if w.pantryDirtyConfirmOpen {
+					chromeH += float32(tok.Spacing48)
+				}
+				scrollMaxH = max(float32(tok.Spacing48)*3, dlgMaxH-chromeH)
 			} else {
-				maxHAttr = s.MaxHeight(s.Percent(82))
+				maxHAttr = s.MaxHeight(s.Percent(84))
 			}
 			panel.Label(title).Style(
 				s.Width(dlgW),
@@ -2892,7 +3158,8 @@ func (w *Workspace) renderPantryDetailDialog() {
 				ui.Text(title).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Semibold), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
 				if w.PantryID != "" {
 					if curItem, ok := findPantryItemByID(w.Pantry.Items, w.PantryID); ok {
-						kit.Badge(pantryItemStatus(curItem), detailStatusTone(curItem.Status))
+						effKey, effLbl := pantryEffectiveStatusKey(curItem, w.MetaForPantryItem(curItem), w.pantryAsOfTime())
+						kit.Badge(effLbl, detailStatusTone(effKey))
 					} else {
 						kit.Badge("在库试剂", components.BadgeNeutral)
 					}
@@ -2907,7 +3174,7 @@ func (w *Workspace) renderPantryDetailDialog() {
 			if w.pantryDateOpen != nil && w.pantryDateOpen["pantry-restock-by-date"] {
 				bodyBottomPad = t.Space(12)
 			}
-			ui.ScrollView().Key("pantry-dlg-scroll").Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+			ui.ScrollView().Key("pantry-dlg-scroll").Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MaxHeight(scrollMaxH)).Children(func() {
 				ui.Column().Style(
 					s.Width(s.Fill),
 					s.Padding(float32(tok.Spacing16), float32(tok.Spacing20), bodyBottomPad, float32(tok.Spacing20)),
@@ -3242,10 +3509,14 @@ func (w *Workspace) renderPantryDetailDialog() {
 								bindPantryTextBox(w, "pantry-opened-shelflife", &w.pantryOpenedDaysStr, components.TextBoxOptions{Placeholder: "如 14"})
 							})
 						})
+						purchaseDateLabel := "购入日期"
+						if isHarvestedTissueTube(w.PantryID, w.pantryDraftMeta) {
+							purchaseDateLabel = "取材日期"
+						}
 						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(t.Space(2))).Children(func() {
 							ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(float32(tok.Spacing48)*3.75), s.Gap(t.Space(1))).Children(func() {
-								ui.Text("购入日期").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-								renderPantryDateInput(w, tok, "pantry-purchased-date", "购入日期", &w.PantryPurchasedOn, func() {
+								ui.Text(purchaseDateLabel).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+								renderPantryDateInput(w, tok, "pantry-purchased-date", purchaseDateLabel, &w.PantryPurchasedOn, func() {
 									w.SyncPantryExpiresOnFromShelfLife()
 								})
 							})
@@ -3260,7 +3531,12 @@ func (w *Workspace) renderPantryDetailDialog() {
 								})
 							})
 						})
-						renderPantryInlineCalendarIfOpen(w, tok, "pantry-purchased-date", "购入日期", &w.PantryPurchasedOn, func() {
+						if hasContradictoryPantryDates(w.PantryPurchasedOn, w.pantryExpiresOn) {
+							ui.Row().Key("pantry-date-order-warn").Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.WarningBg), s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
+								ui.Text("购入日期晚于到期日，请核对").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.WarningText))
+							})
+						}
+						renderPantryInlineCalendarIfOpen(w, tok, "pantry-purchased-date", purchaseDateLabel, &w.PantryPurchasedOn, func() {
 							w.SyncPantryExpiresOnFromShelfLife()
 						})
 						renderPantryInlineCalendarIfOpen(w, tok, "pantry-opened-date", "开封日期", &w.PantryOpenedOn, nil)
@@ -3469,8 +3745,15 @@ func (w *Workspace) renderPantryDetailDialog() {
 								_ = w.ApplyCustomPantryDispense()
 							})
 							components.Button("- 记领用 1 份", components.ButtonGhost).OnClick(func() {
+								prev := w.pantryDraftMeta.RemainingQty
+								delta := -1.0
+								note := "实验领用"
+								if prev+delta < 0 {
+									delta = -prev
+									note = fmt.Sprintf("实验领用 %g %s（请求 1 %s，按实扣清）", -delta, w.pantryDraftMeta.QtyUnit, w.pantryDraftMeta.QtyUnit)
+								}
 								reagent.ApplyTransaction(&w.pantryDraftMeta.RemainingQty, &w.pantryDraftMeta.StockLedger, reagent.StockTx{
-									Kind: reagent.TxOut, Delta: -1, Unit: w.pantryDraftMeta.QtyUnit, Note: "实验领用",
+									Kind: reagent.TxOut, Delta: delta, Unit: w.pantryDraftMeta.QtyUnit, Note: note,
 								})
 								w.Invalidate()
 							})
@@ -3705,7 +3988,8 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 					ui.Text("台账状态").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.Grow(1), s.MinWidth(0))
 					if w.PantryID != "" {
 						if curItem, ok := findPantryItemByID(w.Pantry.Items, w.PantryID); ok {
-							kit.Badge(pantryItemStatus(curItem), detailStatusTone(curItem.Status))
+							effKey, effLbl := pantryEffectiveStatusKey(curItem, w.MetaForPantryItem(curItem), w.pantryAsOfTime())
+							kit.Badge(effLbl, detailStatusTone(effKey))
 						} else {
 							kit.Badge("在库试剂", components.BadgeNeutral)
 						}
@@ -3968,10 +4252,14 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 							}).Style(s.Width(s.Fill))
 						})
 					}
+					mbPurchaseDateLabel := "购入日期"
+					if isHarvestedTissueTube(w.PantryID, w.pantryDraftMeta) {
+						mbPurchaseDateLabel = "取材日期"
+					}
 					ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
 						ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
-							ui.Text("购入日期").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-							renderPantryDateInput(w, tok, "mb-pantry-purchased-date", "购入日期", &w.PantryPurchasedOn, func() {
+							ui.Text(mbPurchaseDateLabel).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+							renderPantryDateInput(w, tok, "mb-pantry-purchased-date", mbPurchaseDateLabel, &w.PantryPurchasedOn, func() {
 								w.SyncPantryExpiresOnFromShelfLife()
 							})
 						})
@@ -3980,7 +4268,12 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 							renderPantryDateInput(w, tok, "mb-pantry-opened-date", "开封日期", &w.PantryOpenedOn, nil)
 						})
 					})
-					renderPantryInlineCalendarIfOpen(w, tok, "mb-pantry-purchased-date", "购入日期", &w.PantryPurchasedOn, func() {
+					if hasContradictoryPantryDates(w.PantryPurchasedOn, w.pantryExpiresOn) {
+						ui.Row().Key("mb-pantry-date-order-warn").Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.WarningBg), s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Text("购入日期晚于到期日，请核对").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.WarningText))
+						})
+					}
+					renderPantryInlineCalendarIfOpen(w, tok, "mb-pantry-purchased-date", mbPurchaseDateLabel, &w.PantryPurchasedOn, func() {
 						w.SyncPantryExpiresOnFromShelfLife()
 					})
 					renderPantryInlineCalendarIfOpen(w, tok, "mb-pantry-opened-date", "开封日期", &w.PantryOpenedOn, nil)

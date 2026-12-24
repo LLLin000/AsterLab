@@ -2,6 +2,7 @@ package asterdoc
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -73,6 +74,10 @@ type liveEditorEntry struct {
 	lastNLTextSig      string
 	sparkDocSrc        string
 	sparkBufVer        uint64
+	mobileTouchPending bool
+	mobileTouchSwiped  bool
+	mobileTouchX       float32
+	mobileTouchY       float32
 	sparkLineIdx       int
 	sparkHasSug        bool
 	sparkSug           *NLSuggestion
@@ -1617,7 +1622,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	onBlur func(curText string),
 ) {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	tok := theme.GetTokens(t)
 	if v.liveEditors == nil {
 		v.liveEditors = map[string]*liveEditorEntry{}
@@ -1769,7 +1774,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				}
 				bufNow := entry.state.Buffer.String()
 				curNow := entry.state.Cursor()
-				if slashStart, q, ok := ShouldTriggerSlashAt(bufNow, curNow); ok && len(v.SlashItems) > 0 {
+				if slashStart, q, ok := ShouldTriggerSlashAt(bufNow, curNow); ok && len(v.effectiveSlashItems()) > 0 {
 					if v.MobileCompact {
 						entry.state.ShowCompletions(-1, nil)
 						v.openMobilePickerAt(key, "slash", slashStart, curNow, false, q)
@@ -1786,7 +1791,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					v.lastFocusedLiveKey = ""
 					c.Post(func() { v.invalidate() })
 				}
-			} else {
+			} else if !v.MobileCompact || st.Focused() {
 				if v.lastFocusedLiveKey != "" && v.lastFocusedLiveKey != key {
 					c.Post(func() { v.invalidate() })
 				}
@@ -1833,7 +1838,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	st.LineHeight = 1.62
 
 	// Unified Hover Card for inline `{@...}` scientific relations AND instant real Alt+Hover NL->Module preview
-	altHeld := c.Modifiers()&ui.Alt != 0
+	altHeld := ui.Untrack(c.Modifiers)&ui.Alt != 0
 	closeOtherHovers := func() {
 		for otherKey, otherEnt := range v.liveEditors {
 			if otherKey != key && otherEnt != nil && otherEnt.state != nil {
@@ -2049,7 +2054,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			return false
 		}
 		off = min(max(0, off), len(full))
-		if slashStart, q, isSlash := ShouldTriggerSlashAt(full, off); isSlash && len(v.SlashItems) > 0 {
+		if slashStart, q, isSlash := ShouldTriggerSlashAt(full, off); isSlash && len(v.effectiveSlashItems()) > 0 {
 			entry.slashPopupActive = true
 			if v.MobileCompact {
 				st.ShowCompletions(-1, nil)
@@ -2122,6 +2127,11 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			if v.OnExecuteSlash != nil {
 				insertAt := entry.docOffset + min(slashPos, len(nextClean))
 				v.OnExecuteSlash(slashCmd, stepID, insertAt)
+			} else if v.Doc != nil && v.OnChange != nil && slashCmd.CommandID == "step.create" {
+				insertAt := entry.docOffset + min(slashPos, len(nextClean))
+				if nextSrc, _, err := InsertNewHeadingStepInSource(v.Doc.Source, insertAt, ""); err == nil {
+					v.OnChange(nextSrc)
+				}
 			}
 			return
 		}
@@ -2149,7 +2159,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		// Re-open slash popup on fresh editor.State created by reactive rebuild.
 		sel := st.Selection()
 		if sel.Start() == sel.End() {
-			if slashStart, q, isSlash := ShouldTriggerSlashAt(curBuf, st.Cursor()); isSlash && len(v.SlashItems) > 0 {
+			if slashStart, q, isSlash := ShouldTriggerSlashAt(curBuf, st.Cursor()); isSlash && len(v.effectiveSlashItems()) > 0 {
 				if v.MobileCompact {
 					st.ShowCompletions(-1, nil)
 					v.openMobilePickerAt(key, "slash", slashStart, st.Cursor(), false, q)
@@ -2378,7 +2388,51 @@ func (v *View) renderLiveMarkdownSegmentFull(
 
 	ui.Column().Key("live-md:" + key).Style(style.Width(style.Fill)).Children(func() {
 		blurPark := ui.Box().Focusable().Style(style.Position(style.Absolute))
-		edEl := editor.View(st).Style(style.Width(style.Fill))
+		var edEl ui.Element
+		if v.MobileCompact && !readOnly && !focused {
+			ui.Box().Style(style.Width(style.Fill)).Children(func() {
+				edEl = editor.View(st).Style(style.Width(style.Fill))
+				shield := ui.Box().Key("live-md-touch-shield:" + key).Style(
+					style.Position(style.Absolute),
+					style.Left(0),
+					style.Top(0),
+					style.Right(0),
+					style.Bottom(0),
+				)
+				shield.OnPointer(func(ev ui.PointerEvent) {
+					switch ev.Kind {
+					case ui.PointerPress:
+						entry.mobileTouchPending = true
+						entry.mobileTouchSwiped = false
+						entry.mobileTouchX = ev.X
+						entry.mobileTouchY = ev.Y
+					case ui.PointerMove:
+						if entry.mobileTouchPending && math.Abs(float64(ev.Y-entry.mobileTouchY)) > 6 {
+							entry.mobileTouchSwiped = true
+						}
+					case ui.PointerRelease:
+						wasPending := entry.mobileTouchPending
+						swiped := entry.mobileTouchSwiped
+						entry.mobileTouchPending = false
+						entry.mobileTouchSwiped = false
+						if wasPending && !swiped {
+							if off, ok := st.OffsetAt(ui.Point{X: ev.X, Y: ev.Y}); ok {
+								st.Select(off, off)
+							}
+							v.lastFocusedLiveKey = key
+							entry.wasFocused = true
+							edEl.Focus()
+							v.invalidate()
+						}
+					case ui.PointerCancel:
+						entry.mobileTouchPending = false
+						entry.mobileTouchSwiped = false
+					}
+				})
+			})
+		} else {
+			edEl = editor.View(st).Style(style.Width(style.Fill))
+		}
 		parkFocusForRebuild := func() {
 			if st.Focused() {
 				v.lastFocusedLiveKey = key
@@ -2431,6 +2485,11 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					if v.OnExecuteSlash != nil {
 						insertAt := entry.docOffset + min(slashPos, len(nextClean))
 						v.OnExecuteSlash(slashCmd, stepID, insertAt)
+					} else if v.Doc != nil && v.OnChange != nil && slashCmd.CommandID == "step.create" {
+						insertAt := entry.docOffset + min(slashPos, len(nextClean))
+						if nextSrc, _, err := InsertNewHeadingStepInSource(v.Doc.Source, insertAt, ""); err == nil {
+							v.OnChange(nextSrc)
+						}
 					}
 					v.invalidate()
 					return
@@ -2714,7 +2773,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		if matchesPending {
 			edEl.Focus()
 			v.lastFocusedLiveKey = key
-			if v.pendingInjectSlash && len(v.SlashItems) > 0 {
+			if v.pendingInjectSlash && len(v.effectiveSlashItems()) > 0 {
 				if v.MobileCompact {
 					cursor := min(max(0, st.Cursor()), len(st.Buffer.String()))
 					v.openMobilePickerAt(key, "slash", cursor, cursor, false, "")
@@ -2930,7 +2989,7 @@ func completionIconForItem(it editor.Completion) *ui.SVG {
 // live GPU vector wireframe mini-preview on right — zero verbose text walls!).
 func (v *View) renderStyledCompletionMenu(panel ui.Element, m *editor.CompletionMenu) {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	tok := theme.GetTokens(t)
 	dark := t != nil && t.Dark
 	items := m.Items()
@@ -3001,6 +3060,12 @@ func (v *View) renderStyledCompletionMenu(panel ui.Element, m *editor.Completion
 							rowAttrs = append(rowAttrs, style.MinHeight(float32(tok.Spacing48)))
 						}
 						row := m.Item(i).Style(rowAttrs...)
+						// Commit selection on PointerPress before editor blur posts popup close.
+						row.OnPointer(func(ev ui.PointerEvent) {
+							if ev.Kind == ui.PointerPress && ev.Button == 0 {
+								m.Choose(i)
+							}
+						})
 						row.Children(func() {
 							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 								ui.Row().Style(

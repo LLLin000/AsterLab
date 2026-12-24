@@ -606,7 +606,8 @@ func (v *View) renderPlateFloatingBar(
 	closeOverlay func(),
 ) {
 	c := ui.Current()
-	tok := theme.GetTokens(c.Theme())
+	th := ui.Untrack(c.Theme)
+	tok := theme.GetTokens(th)
 	canEdit := v.Can(PermDocumentEdit) && !v.ReadOnly
 	groups := plate.GroupNames()
 	groupLabels := make(map[string]string, len(groups))
@@ -805,7 +806,7 @@ func (v *View) renderPlateFloatingBar(
 
 		if canEdit && len(groups) > 0 {
 			idxMap := plateGroupPaletteMap(v.Doc, plate)
-			dark := c.Theme() != nil && c.Theme().Dark
+			dark := th != nil && th.Dark
 			mobileLayout := isMobilePlateLayout(v)
 			renderGroupChips := func() {
 				if !mobileLayout {
@@ -871,7 +872,8 @@ func (v *View) renderUnifiedPlateFloatingBar(
 	closeOverlay func(),
 ) {
 	c := ui.Current()
-	tok := theme.GetTokens(c.Theme())
+	th := ui.Untrack(c.Theme)
+	tok := theme.GetTokens(th)
 	canEdit := v.Can(PermDocumentEdit) && !v.ReadOnly
 	colorBy := v.plateColorBy[plate.ID]
 	if colorBy == "" {
@@ -1124,7 +1126,13 @@ func (v *View) renderUnifiedPlateFloatingBar(
 				if isLayerMode {
 					ph = "输入图层值，逗号分隔逐孔填"
 				}
-				ui.Box().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*2)).Children(func() {
+				minInputW := float32(tok.Spacing48) * 4
+				if mobileBar {
+					minInputW = float32(tok.Spacing48) * 2
+				} else if inOverlay {
+					minInputW = float32(tok.Spacing48) * 6
+				}
+				ui.Box().Style(style.Grow(1), style.Basis(minInputW), style.MinWidth(minInputW)).Children(func() {
 					tb := components.TextBox(draftSig, components.TextBoxOptions{Placeholder: ph})
 					tb.Style(style.Width(style.Fill))
 					tb.OnTextKey(func(k ui.TextKey) bool {
@@ -1431,6 +1439,246 @@ func invertPlateSelection(geom Geometry, selected []string) []string {
 
 func edgePlateWells(geom Geometry) []string {
 	return plateui.OuterRingWellIDs(geom.Rows, geom.Columns)
+}
+
+func isPBSRoleOrSample(role, sample string) bool {
+	r := strings.ToLower(strings.TrimSpace(role))
+	s := strings.ToUpper(strings.TrimSpace(sample))
+	return r == "edge_pbs" || r == "pbs_barrier" || r == "pbs" || (r == "blank" && s == "PBS")
+}
+
+// PrunePlateForDimensions prunes any well IDs outside the new rows×cols grid
+// across groups, samples, replicates, roles, factors, layers, excluded_wells,
+// and pinned_wells. If outer-ring PBS was active on p prior to the switch, it
+// clears old barrier markers from interior wells and cleanly recomputes the new
+// perimeter PBS ring (e.g. 16 wells on 24-well, 36 on 96-well, 76 on 384-well)
+// so the total well count never exceeds rows*cols.
+func PrunePlateForDimensions(p *Plate, topo string, rows, cols int) map[string]any {
+	if p == nil || rows <= 0 || cols <= 0 {
+		return nil
+	}
+	normTopo := normalizePlateTopology(topo)
+	wasOuterPBS := HasOuterRingPBS(p)
+	valid := func(w string) bool {
+		return ValidPlateWell(w, normTopo, rows, cols)
+	}
+
+	groups := map[string][]string{}
+	assigned := map[string]bool{}
+	for gid, list := range p.Groups {
+		var kept []string
+		for _, raw := range list {
+			w := strings.ToUpper(strings.TrimSpace(raw))
+			if valid(w) && !assigned[w] {
+				kept = append(kept, w)
+				assigned[w] = true
+			}
+		}
+		if len(kept) > 0 {
+			sort.Strings(kept)
+			groups[gid] = kept
+		}
+	}
+
+	samples := map[string]string{}
+	for raw, sid := range p.Samples {
+		w := strings.ToUpper(strings.TrimSpace(raw))
+		if assigned[w] && strings.TrimSpace(sid) != "" {
+			samples[w] = sid
+		}
+	}
+
+	replicates := map[string]int{}
+	for raw, rep := range p.Replicates {
+		w := strings.ToUpper(strings.TrimSpace(raw))
+		if assigned[w] && samples[w] != "" && rep >= 1 {
+			replicates[w] = rep
+		}
+	}
+
+	roles := map[string]string{}
+	for raw, rv := range p.Roles {
+		w := strings.ToUpper(strings.TrimSpace(raw))
+		if valid(w) && strings.TrimSpace(rv) != "" {
+			roles[w] = rv
+		}
+	}
+
+	factors := map[string]map[string]string{}
+	for dim, fm := range p.Factors {
+		sub := map[string]string{}
+		for raw, val := range fm {
+			w := strings.ToUpper(strings.TrimSpace(raw))
+			if assigned[w] && strings.TrimSpace(val) != "" {
+				sub[w] = val
+			}
+		}
+		if len(sub) > 0 {
+			factors[dim] = sub
+		}
+	}
+
+	layers := map[string]map[string]string{}
+	for lName, lm := range p.Layers {
+		sub := map[string]string{}
+		for raw, val := range lm {
+			w := strings.ToUpper(strings.TrimSpace(raw))
+			if valid(w) && strings.TrimSpace(val) != "" {
+				sub[w] = val
+			}
+		}
+		if len(sub) > 0 {
+			layers[lName] = sub
+		}
+	}
+
+	pruneList := func(in []string) []string {
+		seen := map[string]bool{}
+		var out []string
+		for _, raw := range in {
+			w := strings.ToUpper(strings.TrimSpace(raw))
+			if valid(w) && !seen[w] {
+				seen[w] = true
+				out = append(out, w)
+			}
+		}
+		sort.Strings(out)
+		return out
+	}
+	excludedWells := pruneList(p.ExcludedWells)
+	pinnedWells := pruneList(p.PinnedWells)
+
+	if wasOuterPBS && normTopo == "plate" {
+		newRing := plateui.OuterRingWellIDs(rows, cols)
+		newRingSet := make(map[string]bool, len(newRing))
+		for _, w := range newRing {
+			newRingSet[w] = true
+		}
+		// Clear stale PBS markers that are now interior wells (e.g. switching 96→384).
+		for w, r := range roles {
+			if !newRingSet[w] && isPBSRoleOrSample(r, samples[w]) {
+				delete(roles, w)
+			}
+		}
+		if pbsLayer := layers["防蒸发"]; pbsLayer != nil {
+			for w, val := range pbsLayer {
+				if !newRingSet[w] && strings.EqualFold(strings.TrimSpace(val), "PBS") {
+					delete(pbsLayer, w)
+				}
+			}
+			if len(pbsLayer) == 0 {
+				delete(layers, "防蒸发")
+			}
+		}
+		// Remove perimeter wells from groups/samples/replicates/factors so AsterCore validatePlate passes.
+		for gid, list := range groups {
+			kept := removeWellsFromList(list, newRing)
+			if len(kept) > 0 {
+				groups[gid] = kept
+			} else {
+				delete(groups, gid)
+			}
+		}
+		if layers["防蒸发"] == nil {
+			layers["防蒸发"] = map[string]string{}
+		}
+		for _, w := range newRing {
+			roles[w] = "edge_pbs"
+			delete(samples, w)
+			delete(replicates, w)
+			for dim, fm := range factors {
+				delete(fm, w)
+				if len(fm) == 0 {
+					delete(factors, dim)
+				}
+			}
+			layers["防蒸发"][w] = "PBS"
+		}
+	}
+
+	return map[string]any{
+		"groups":         groups,
+		"samples":        samples,
+		"replicates":     replicates,
+		"roles":          roles,
+		"factors":        factors,
+		"layers":         layers,
+		"excluded_wells": excludedWells,
+		"pinned_wells":   pinnedWells,
+	}
+}
+
+// BuildPlateFormatSwitchPatch builds the complete AsterML patch for switching
+// plate dimensions/format (e.g. 96→24 or 96→384), pruning out-of-bounds wells
+// across all maps/lists and recomputing outer-ring PBS when it was active.
+func BuildPlateFormatSwitchPatch(p *Plate, topo string, nextFmt int) map[string]any {
+	normTopo := normalizePlateTopology(topo)
+	nextRows, nextCols := 8, 12
+	switch normTopo {
+	case "dish":
+		nextRows, nextCols = dishDimsForFormat(nextFmt)
+	case "rack_1d":
+		nextRows, nextCols = 1, nextFmt
+	default:
+		if g, ok := geometryFor(nextFmt); ok {
+			nextRows, nextCols = g.Rows, g.Columns
+		}
+	}
+	patch := PrunePlateForDimensions(p, normTopo, nextRows, nextCols)
+	if patch == nil {
+		patch = map[string]any{}
+	}
+	patch["format"] = nextFmt
+	patch["rows"] = nextRows
+	patch["columns"] = nextCols
+	if p != nil && (p.Title == fmt.Sprintf("%d 孔板布局", p.Format) || p.Title == fmt.Sprintf("%d 孔板", p.Format)) {
+		patch["title"] = fmt.Sprintf("%d 孔板布局", nextFmt)
+	}
+	return patch
+}
+
+// ApplyPlateFormatSwitch applies BuildPlateFormatSwitchPatch onto p in-place
+// and returns the emitted patch map.
+func ApplyPlateFormatSwitch(p *Plate, nextFmt int) (map[string]any, error) {
+	if p == nil {
+		return nil, fmt.Errorf("未找到目标孔板模块")
+	}
+	patch := BuildPlateFormatSwitchPatch(p, p.Topology, nextFmt)
+	if nextRows, ok := patch["rows"].(int); ok {
+		p.Rows = nextRows
+	}
+	if nextCols, ok := patch["columns"].(int); ok {
+		p.Columns = nextCols
+	}
+	p.Format = nextFmt
+	if g, ok := patch["groups"].(map[string][]string); ok {
+		p.Groups = g
+	}
+	if s, ok := patch["samples"].(map[string]string); ok {
+		p.Samples = s
+	}
+	if r, ok := patch["replicates"].(map[string]int); ok {
+		p.Replicates = r
+	}
+	if rl, ok := patch["roles"].(map[string]string); ok {
+		p.Roles = rl
+	}
+	if f, ok := patch["factors"].(map[string]map[string]string); ok {
+		p.Factors = f
+	}
+	if l, ok := patch["layers"].(map[string]map[string]string); ok {
+		p.Layers = l
+	}
+	if ex, ok := patch["excluded_wells"].([]string); ok {
+		p.ExcludedWells = ex
+	}
+	if pn, ok := patch["pinned_wells"].([]string); ok {
+		p.PinnedWells = pn
+	}
+	if title, ok := patch["title"].(string); ok {
+		p.Title = title
+	}
+	return patch, nil
 }
 
 // HasOuterRingPBS reports whether all perimeter wells of p are marked as PBS evaporation barriers.
@@ -2318,7 +2566,7 @@ func (v *View) RenderMobilePlateStudio(plate *Plate, ownerStepID string, open *b
 	if v == nil || plate == nil || open == nil {
 		return
 	}
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	tok := theme.GetTokens(t)
 	dark := t != nil && t.Dark
 	geometry, _ := geometryForPlate(plate.Format, plate.Topology, plate.Rows, plate.Columns)
@@ -2462,19 +2710,30 @@ func (v *View) RenderMobilePlateStudio(plate *Plate, ownerStepID string, open *b
 			ui.Row().Style(style.Width(style.Fill), style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
 					ui.Text(title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
-					sub := fmt.Sprintf("已排 %d / %d 孔 · 已选 %d 孔", len(wells), geometry.Rows*geometry.Columns, len(selected))
+					assignedCount, _ := plateui.CountAssignedWellsIncludingPBS(wells, plate.Roles, geometry.Rows, geometry.Columns, false)
+					sub := fmt.Sprintf("已排 %d / %d 孔 · 已选 %d 孔", assignedCount, geometry.Rows*geometry.Columns, len(selected))
 					ui.Text(sub).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.SingleLine(true)).ContentTransition(ui.ContentTransition{Numeric: true})
 				})
 				compactIconButton(lucide.ZoomOut(), "缩小孔板").OnClick(func() {
 					cur := zoomSig.Peek()
+					if cur.Scale <= 0 {
+						cur.Scale = 1
+					}
 					cur.Scale = max(1, cur.Scale-0.5)
 					zoomSig.Set(cur)
 				})
-				ui.Text(func() string { return fmt.Sprintf("%.0f%%", zoomSig.Get().Scale*100) }).
-					Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted)).
-					ContentTransition(ui.ContentTransition{Numeric: true})
+				ui.DynamicOn(func() float32 { return zoomSig.Get().Scale }, func(sc float32) {
+					if sc <= 0 {
+						sc = 1
+					}
+					ui.Textf("%.0f%%", sc*100).
+						Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+				})
 				compactIconButton(lucide.ZoomIn(), "放大孔板").OnClick(func() {
 					cur := zoomSig.Peek()
+					if cur.Scale <= 0 {
+						cur.Scale = 1
+					}
 					cur.Scale = min(maxZoom, cur.Scale+0.5)
 					zoomSig.Set(cur)
 				})

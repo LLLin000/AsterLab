@@ -2334,7 +2334,12 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 								cur := noteSig.Peek()
 								runNoteDraftByKey[draftKey] = cur
 								if strings.TrimSpace(cur) != "" {
-									delete(runDeviationFeedbackByKey, fbKey)
+									if fb, ok := runDeviationFeedbackByKey[fbKey]; ok && fb.isErr {
+										delete(runDeviationFeedbackByKey, fbKey)
+										a.setRunError(relPath, "")
+										bumpRunConsoleRev(run.RunID)
+										a.invalidateUI()
+									}
 								}
 							})
 							ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {

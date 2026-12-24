@@ -1167,7 +1167,7 @@ func (a *app) renderVaultNewExperimentDialog() {
 
 func (a *app) renderMobileNewExperimentPage(tok theme.Tokens) {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	ins := c.SafeArea().Peek()
 	topSafe, rightSafe, bottomSafe, leftSafe := ins.Top, ins.Right, ins.Bottom, ins.Left
 	if a.newExpNudge == nil {
@@ -1183,16 +1183,17 @@ func (a *app) renderMobileNewExperimentPage(tok theme.Tokens) {
 	timeSig := a.pool().String("mb-new-exp-time", &a.newExpStartTime)
 
 	ui.Column().Key("mb-new-exp-root").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas)).Modal().Children(func() {
+		minTap := float32(tok.Spacing48 - tok.Spacing4)
 		// Full-Screen Navigation Bar: Cancel | Title | Primary CTA
 		ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe), style.MinHeight(t.Space(12)+topSafe), style.Align(style.Center), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
-			components.Button("取消", components.ButtonGhost).Key("mb-new-exp-cancel").Style(style.NoShrink(true)).OnClick(func() {
+			components.Button("取消", components.ButtonGhost).Key("mb-new-exp-cancel").Style(style.NoShrink(true), style.MinHeight(minTap), style.MinWidth(minTap)).OnClick(func() {
 				a.newExpOpen = false
 				a.invalidateUI()
 			})
 			ui.Text("新建实验").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text),
 				style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 			if a.vault != nil {
-				components.Button("创建实验", components.ButtonPrimary).Key("mb-new-exp-submit").Style(style.NoShrink(true)).OnClick(func() {
+				components.Button("创建实验", components.ButtonPrimary).Key("mb-new-exp-submit").Style(style.NoShrink(true), style.MinHeight(minTap)).OnClick(func() {
 					a.confirmCreateVaultExperiment()
 					a.invalidateUI()
 				})
@@ -1243,17 +1244,17 @@ func (a *app) renderMobileNewExperimentPage(tok theme.Tokens) {
 			ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(4), t.Space(4)+rightSafe, t.Space(8)+bottomSafe, t.Space(4)+leftSafe), style.Gap(t.Space(3))).Children(func() {
 				ui.Column().Key("mb-new-exp-title-col").Style(style.Width(style.Fill), style.Gap(t.Space(1)), theme.NudgePose(a.newExpNudge)).Children(func() {
 					ui.Text("实验名称").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
-					components.TextBox(titleSig, components.TextBoxOptions{Placeholder: "例如：CCK-8 药物敏感性测定"}).Style(style.Width(style.Fill))
+					components.TextBox(titleSig, components.TextBoxOptions{Placeholder: "例如：CCK-8 药物敏感性测定"}).Style(style.Width(style.Fill), style.MinHeight(minTap))
 				})
 
 				ui.Row().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
 					ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 						ui.Text("日期").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.SingleLine(true))
-						components.TextBox(dateSig, components.TextBoxOptions{Placeholder: "YYYY-MM-DD"}).Style(style.Width(style.Fill))
+						components.TextBox(dateSig, components.TextBoxOptions{Placeholder: "YYYY-MM-DD"}).Style(style.Width(style.Fill), style.MinHeight(minTap))
 					})
 					ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 						ui.Text("时段").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.SingleLine(true))
-						components.TextBox(timeSig, components.TextBoxOptions{Placeholder: "如 14:00"}).Style(style.Width(style.Fill))
+						components.TextBox(timeSig, components.TextBoxOptions{Placeholder: "如 14:00"}).Style(style.Width(style.Fill), style.MinHeight(minTap))
 					})
 				})
 
@@ -1261,10 +1262,10 @@ func (a *app) renderMobileNewExperimentPage(tok theme.Tokens) {
 					ui.Text("保存位置（路径）").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
 					ui.Row().Style(style.Width(style.Fill), style.Gap(t.Space(2)), style.Align(style.Center)).Children(func() {
 						ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-							components.TextBox(folderSig, components.TextBoxOptions{Placeholder: "留空存入根目录"}).Style(style.Width(style.Fill))
+							components.TextBox(folderSig, components.TextBoxOptions{Placeholder: "留空存入根目录"}).Style(style.Width(style.Fill), style.MinHeight(minTap))
 						})
 						ui.Box().Style(style.Width(t.Space(28)), style.NoShrink(true)).Children(func() {
-							components.Select(folderSig, folderOpts, "已有目录").Style(style.Width(style.Fill))
+							components.Select(folderSig, folderOpts, "已有目录").Style(style.Width(style.Fill), style.MinHeight(minTap))
 						})
 					})
 				})
@@ -1272,7 +1273,7 @@ func (a *app) renderMobileNewExperimentPage(tok theme.Tokens) {
 				if len(templates) > 0 {
 					ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(1))).Children(func() {
 						ui.Text("选用模板").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
-						components.Select(tplSig, tplOpts, "选用模板").Style(style.Width(style.Fill))
+						components.Select(tplSig, tplOpts, "选用模板").Style(style.Width(style.Fill), style.MinHeight(minTap))
 					})
 				}
 

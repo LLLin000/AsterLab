@@ -169,14 +169,8 @@ func BuildPantryExportRows(w *Workspace, scope PantryExportScope, selectedOnly b
 			openedDays = *it.OpenedShelfLifeDays
 		}
 
-		statusLabel := pantryItemStatus(it)
-		if lc.IsExpired && !it.Exhausted {
-			statusLabel = "已过期"
-		} else if lc.IsNearExpiry && !it.Exhausted && statusLabel != "已过期" {
-			statusLabel = "临期"
-		} else if isDepleted {
-			statusLabel = "已耗尽"
-		} else if lc.IsLowStock && statusLabel == "未开封" {
+		_, statusLabel := pantryEffectiveStatusKey(it, meta, asOf)
+		if lc.IsLowStock && statusLabel == "未开封" {
 			statusLabel = "低库存"
 		}
 
@@ -270,6 +264,25 @@ func (r PantryExportRow) toRecord() []string {
 	}
 }
 
+// neutralizeCSVFormula prefixes potentially dangerous spreadsheet formula prefixes
+// (=, +, -, @, \t, \r) with a leading single quote (CWE-1236) while leaving
+// valid numeric literals (e.g. "-1", "3.5", "-20.5") untouched.
+func neutralizeCSVFormula(val string) string {
+	if val == "" {
+		return val
+	}
+	first := val[0]
+	if first != '=' && first != '+' && first != '-' && first != '@' && first != '\t' && first != '\r' {
+		return val
+	}
+	if first == '-' || first == '+' {
+		if _, err := strconv.ParseFloat(strings.TrimSpace(val), 64); err == nil {
+			return val
+		}
+	}
+	return "'" + val
+}
+
 // BuildPantryCSV encodes rows as UTF-8 BOM CSV so Microsoft Excel opens Chinese headers cleanly.
 func BuildPantryCSV(rows []PantryExportRow) []byte {
 	var buf bytes.Buffer
@@ -278,7 +291,11 @@ func BuildPantryCSV(rows []PantryExportRow) []byte {
 	cw.UseCRLF = true
 	_ = cw.Write(pantryCSVHeaders)
 	for _, r := range rows {
-		_ = cw.Write(r.toRecord())
+		rec := r.toRecord()
+		for i, cell := range rec {
+			rec[i] = neutralizeCSVFormula(cell)
+		}
+		_ = cw.Write(rec)
 	}
 	cw.Flush()
 	return buf.Bytes()
@@ -315,6 +332,10 @@ func sanitizeSheetName(name string) string {
 }
 
 func buildXLSXDataSheet(rows []PantryExportRow) string {
+	return buildXLSXDataSheetWithEmptyNote(rows, "")
+}
+
+func buildXLSXDataSheetWithEmptyNote(rows []PantryExportRow, emptyNote string) string {
 	var sheet bytes.Buffer
 	sheet.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
 	sheet.WriteString("\n")
@@ -328,6 +349,10 @@ func buildXLSXDataSheet(rows []PantryExportRow) string {
 		fmt.Fprintf(&sheet, `<c r="%s" t="inlineStr" s="1"><is><t>%s</t></is></c>`, ref, xmlEscapeString(h))
 	}
 	sheet.WriteString(`</row>`)
+
+	if len(rows) == 0 && strings.TrimSpace(emptyNote) != "" {
+		fmt.Fprintf(&sheet, `<row r="2"><c r="A2" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c></row>`, xmlEscapeString(emptyNote))
+	}
 
 	for rIdx, r := range rows {
 		rowNum := rIdx + 2
@@ -451,12 +476,15 @@ func buildXLSXZoneSummarySheet(rows []PantryExportRow) string {
 }
 
 // BuildPantryXLSX emits a standards-compliant 4-sheet OpenXML .xlsx workbook using only Go stdlib:
-//  1. 全库盘点 (all passed rows)
-//  2. 采购补货 (low-stock / depleted items)
+//  1. sheetName (defaults to "全库盘点"; "采购补货与临期" for restock scope)
+//  2. 采购补货 (low-stock / depleted items, with a note row when empty)
 //  3. 临期与过期 (near-expiry / expired items including OpenedShelfLifeDays)
 //  4. 温区汇总 (summary counts across -196°C, -80°C, -20°C, 4°C, RT)
 func BuildPantryXLSX(sheetName string, rows []PantryExportRow) ([]byte, error) {
-	_ = sheetName
+	s1Name := sanitizeSheetName(sheetName)
+	if s1Name == "" || s1Name == "Pantry" {
+		s1Name = "全库盘点"
+	}
 	restockRows := make([]PantryExportRow, 0, len(rows))
 	expiryRows := make([]PantryExportRow, 0, len(rows))
 	for _, r := range rows {
@@ -497,15 +525,15 @@ func BuildPantryXLSX(sheetName string, rows []PantryExportRow) ([]byte, error) {
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
 </Relationships>`
 
-	const workbookXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+	workbookXML := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
-    <sheet name="全库盘点" sheetId="1" r:id="rId1"/>
+    <sheet name="%s" sheetId="1" r:id="rId1"/>
     <sheet name="采购补货" sheetId="2" r:id="rId2"/>
     <sheet name="临期与过期" sheetId="3" r:id="rId3"/>
     <sheet name="温区汇总" sheetId="4" r:id="rId4"/>
   </sheets>
-</workbook>`
+</workbook>`, xmlEscapeString(s1Name))
 
 	const workbookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -549,7 +577,7 @@ func BuildPantryXLSX(sheetName string, rows []PantryExportRow) ([]byte, error) {
 		{"xl/_rels/workbook.xml.rels", workbookRels},
 		{"xl/styles.xml", stylesXML},
 		{"xl/worksheets/sheet1.xml", buildXLSXDataSheet(rows)},
-		{"xl/worksheets/sheet2.xml", buildXLSXDataSheet(restockRows)},
+		{"xl/worksheets/sheet2.xml", buildXLSXDataSheetWithEmptyNote(restockRows, "当前暂无需要采购补货的条目")},
 		{"xl/worksheets/sheet3.xml", buildXLSXDataSheet(expiryRows)},
 		{"xl/worksheets/sheet4.xml", buildXLSXZoneSummarySheet(rows)},
 	}
@@ -581,7 +609,7 @@ func (w *Workspace) ExportPantryData(scope PantryExportScope, format string, sel
 	if normFmt == "xlsx" {
 		sheetName := "全库盘点"
 		if scope == ExportRestock {
-			sheetName = "采购补货"
+			sheetName = "采购补货与临期"
 		}
 		data, err = BuildPantryXLSX(sheetName, rows)
 		if err != nil {

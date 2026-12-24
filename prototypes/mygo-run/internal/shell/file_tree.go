@@ -653,7 +653,11 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 	row.OnClick(func() {
 		s.SelectedTreePath = node.RelPath
 		if entry != nil && !isAsset {
-			s.OpenFileInPane(s.ActivePaneID, entry.RelPath, entry.Title, s.DefaultFileOpenMode(), false)
+			if s.PeekMobileLayout() {
+				s.openFileFromMobileSurface(entry.RelPath, entry.Title)
+			} else {
+				s.OpenFileInPane(s.ActivePaneID, entry.RelPath, entry.Title, s.DefaultFileOpenMode(), false)
+			}
 		} else if isAsset && s.OnRevealInExplorer != nil {
 			s.OnRevealInExplorer(node.RelPath)
 		}
@@ -686,16 +690,28 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 	kit.ContextMenu(row, tok, func(m *kit.Menu) {
 		if entry != nil && !isAsset {
 			m.Item("打开").OnClick(func() {
-				s.OpenFileInPane(s.ActivePaneID, entry.RelPath, entry.Title, s.DefaultFileOpenMode(), false)
+				if s.PeekMobileLayout() {
+					s.openFileFromMobileSurface(entry.RelPath, entry.Title)
+				} else {
+					s.OpenFileInPane(s.ActivePaneID, entry.RelPath, entry.Title, s.DefaultFileOpenMode(), false)
+				}
 				s.Invalidate()
 			})
 			m.Item("在新标签页打开").OnClick(func() {
-				s.OpenFileInPane(s.ActivePaneID, entry.RelPath, entry.Title, s.DefaultFileOpenMode(), true)
+				openMode := s.DefaultFileOpenMode()
+				if s.PeekMobileLayout() {
+					openMode = s.mobileDefaultOpenModeForPath(entry.RelPath)
+				}
+				s.OpenFileInPane(s.ActivePaneID, entry.RelPath, entry.Title, openMode, true)
 				s.Invalidate()
 			})
 			m.Item("向右分屏打开").OnClick(func() {
+				openMode := s.DefaultFileOpenMode()
+				if s.PeekMobileLayout() {
+					openMode = s.mobileDefaultOpenModeForPath(entry.RelPath)
+				}
 				s.SplitPaneWithTab(s.ActivePaneID, WorkspaceTab{
-					Kind: TabFile, Title: entry.Title, FilePath: entry.RelPath, Mode: s.DefaultFileOpenMode(),
+					Kind: TabFile, Title: entry.Title, FilePath: entry.RelPath, Mode: openMode,
 				}, "right")
 				s.Invalidate()
 			})
@@ -911,13 +927,13 @@ func (s *Shell) renderVaultDialogs() {
 					style.Gap(t.Space(2)),
 					style.Background(tok.Surface),
 				).Children(func() {
-					components.Button("取消", components.ButtonGhost).Key("mb-nf-cancel").Style(style.Shrink(0)).OnClick(func() {
+					components.Button("取消", components.ButtonGhost).Key("mb-nf-cancel").Style(style.MinHeight(t.Space(11)), style.Shrink(0)).OnClick(func() {
 						s.newFolderDialogOpen = false
 						newFolderOpenSig.Set(false)
 						s.Invalidate()
 					})
 					ui.Text("新建项目文件夹").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-					components.Button("创建", components.ButtonPrimary).Key("mb-nf-create").Style(style.Shrink(0)).OnClick(func() {
+					components.Button("创建", components.ButtonPrimary).Key("mb-nf-create").Style(style.MinHeight(t.Space(11)), style.Shrink(0)).OnClick(func() {
 						submit()
 					})
 				})
@@ -937,7 +953,7 @@ func (s *Shell) renderVaultDialogs() {
 						}
 						return false
 					})
-					tb.Style(style.Width(style.Fill)).Key("mb-nf-input")
+					tb.Style(style.Width(style.Fill), style.MinHeight(t.Space(11))).Key("mb-nf-input")
 				})
 			})
 		})

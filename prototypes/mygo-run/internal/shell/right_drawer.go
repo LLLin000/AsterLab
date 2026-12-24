@@ -1,8 +1,11 @@
 package shell
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -60,6 +63,116 @@ func (s *Shell) ensureRightDrawerDefaults() {
 			CustomMin:    "15",
 			TotalSec:     15 * 60,
 			RemainingSec: 15 * 60,
+		}
+		s.loadBenchTimerState()
+	}
+}
+
+type benchTimerPersist struct {
+	PresetMin    int    `json:"presetMin"`
+	CustomMin    string `json:"customMin,omitempty"`
+	TotalSec     int    `json:"totalSec"`
+	RemainingSec int    `json:"remainingSec"`
+	BaseRemSec   int    `json:"baseRemSec"`
+	Running      bool   `json:"running"`
+	StartedAt    string `json:"startedAt,omitempty"`
+}
+
+func (s *Shell) benchTimerStatePath() string {
+	if s == nil {
+		return ""
+	}
+	if vp := strings.TrimSpace(s.VaultPathInput); vp != "" && filepath.IsAbs(vp) {
+		return filepath.Join(vp, ".asterlab", "bench_timer.json")
+	}
+	return ""
+}
+
+func (s *Shell) saveBenchTimerState() {
+	vp := ""
+	if s != nil {
+		vp = strings.TrimSpace(s.VaultPathInput)
+	}
+	if vp == "" {
+		return
+	}
+	if fi, err := os.Stat(vp); err != nil || !fi.IsDir() {
+		return
+	}
+	path := s.benchTimerStatePath()
+	if path == "" {
+		return
+	}
+	bt := &s.BenchTimer
+	p := benchTimerPersist{
+		PresetMin:    bt.PresetMin,
+		CustomMin:    bt.CustomMin,
+		TotalSec:     bt.TotalSec,
+		RemainingSec: bt.RemainingSec,
+		BaseRemSec:   bt.BaseRemSec,
+		Running:      bt.Running,
+	}
+	if bt.Running && !bt.StartedAt.IsZero() {
+		p.StartedAt = bt.StartedAt.UTC().Format(time.RFC3339Nano)
+	}
+	data, err := json.Marshal(p)
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err == nil {
+		_ = os.Rename(tmp, path)
+	} else {
+		_ = os.WriteFile(path, data, 0o600)
+	}
+}
+
+func (s *Shell) loadBenchTimerState() {
+	path := s.benchTimerStatePath()
+	if path == "" {
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 {
+		return
+	}
+	var p benchTimerPersist
+	if err := json.Unmarshal(data, &p); err != nil {
+		return
+	}
+	if p.TotalSec <= 0 {
+		return
+	}
+	bt := &s.BenchTimer
+	bt.Initialized = true
+	bt.PresetMin = p.PresetMin
+	bt.CustomMin = p.CustomMin
+	if strings.TrimSpace(bt.CustomMin) == "" && p.PresetMin > 0 {
+		bt.CustomMin = strconv.Itoa(p.PresetMin)
+	}
+	bt.TotalSec = p.TotalSec
+	bt.BaseRemSec = p.BaseRemSec
+	if bt.BaseRemSec <= 0 {
+		bt.BaseRemSec = p.RemainingSec
+	}
+	bt.RemainingSec = max(0, p.RemainingSec)
+	bt.Running = false
+	bt.StartedAt = time.Time{}
+	if p.Running && p.StartedAt != "" {
+		if st, err := time.Parse(time.RFC3339Nano, p.StartedAt); err == nil {
+			rem := bt.BaseRemSec - int(time.Since(st).Seconds())
+			if rem <= 0 {
+				bt.RemainingSec = 0
+				bt.Running = false
+				s.saveBenchTimerState()
+			} else {
+				bt.RemainingSec = rem
+				bt.StartedAt = st
+				bt.Running = true
+			}
 		}
 	}
 }
@@ -1095,6 +1208,7 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 		if rem <= 0 {
 			bt.RemainingSec = 0
 			bt.Running = false
+			s.saveBenchTimerState()
 		} else {
 			bt.RemainingSec = rem
 			if !bt.tickQueued {
@@ -1126,6 +1240,8 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 		bt.RemainingSec = secs
 		bt.BaseRemSec = secs
 		bt.Running = false
+		bt.StartedAt = time.Time{}
+		s.saveBenchTimerState()
 		s.Invalidate()
 	}
 
@@ -1134,7 +1250,7 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 
 	timerNudge := s.nudgeAnim("rd-bench-timer")
 	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
-	timerCard := ui.Column().Key("rd-bench-timer").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), 0), style.Gap(float32(tok.Spacing8)), theme.NudgePose(timerNudge))
+	timerCard := ui.Column().Key("rd-bench-timer").Style(style.Width(style.Fill), style.NoShrink(true), style.Padding(float32(tok.Spacing12), 0), style.Gap(float32(tok.Spacing8)), theme.NudgePose(timerNudge))
 	timerCard.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 			ui.Icon(lucide.Timer()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.Accent))
@@ -1166,6 +1282,8 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 		ui.Box().Role(ui.RoleRadioGroup).Label("倒计时预设").BaseStyle(
 			craft.RecessedWellStyle(tok.Tokens),
 			style.Width(style.Fill),
+			style.MinHeight(float32(tok.Spacing32)),
+			style.NoShrink(true),
 			style.Columns(style.Repeat(4, style.Fr(1))),
 			style.Padding(float32(tok.Spacing4)),
 			style.Radius(float32(tok.PillRadius)),
@@ -1301,7 +1419,14 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 			).Children(func() {
 				if bt.Running {
 					components.Button("暂停", components.ButtonSecondary).Style(style.Width(style.Fill), style.MinWidth(0)).OnClick(func() {
+						if !bt.StartedAt.IsZero() {
+							rem := bt.BaseRemSec - int(time.Since(bt.StartedAt).Seconds())
+							bt.RemainingSec = max(0, rem)
+							bt.BaseRemSec = bt.RemainingSec
+						}
 						bt.Running = false
+						bt.StartedAt = time.Time{}
+						s.saveBenchTimerState()
 						s.Invalidate()
 					})
 				} else {
@@ -1316,13 +1441,16 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 						bt.BaseRemSec = bt.RemainingSec
 						bt.StartedAt = time.Now()
 						bt.Running = true
+						s.saveBenchTimerState()
 						s.Invalidate()
 					})
 				}
 				components.Button("重置", components.ButtonGhost).Style(style.Width(style.Fill), style.MinWidth(0)).OnClick(func() {
 					bt.Running = false
+					bt.StartedAt = time.Time{}
 					bt.RemainingSec = bt.TotalSec
 					bt.BaseRemSec = bt.TotalSec
+					s.saveBenchTimerState()
 					s.Invalidate()
 				})
 			})

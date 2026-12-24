@@ -10,7 +10,7 @@ import (
 
 func activeThemeTokens() theme.Tokens {
 	if c := ui.Current(); c != nil {
-		return theme.GetTokens(c.Theme())
+		return theme.GetTokens(ui.Untrack(c.Theme))
 	}
 	return theme.LightTokens()
 }

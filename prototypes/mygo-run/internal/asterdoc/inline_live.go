@@ -962,12 +962,16 @@ func (ct *CyclicTimerState) toModulePatch() map[string]any {
 		patch["schedule_window"] = "overnight:" + target
 		patch["rounds"] = 1
 		patch["round_index"] = 0
+		patch["phase_index"] = 0
+		patch["phases"] = []any{}
 	case totalCycles > 1:
 		phaseName := firstNonEmpty(strings.TrimSpace(ct.Label), fmt.Sprintf("%d×%dm", totalCycles, int(math.Round(durMin))))
 		patch["mode"] = "cycle"
 		patch["rounds"] = totalCycles
 		patch["round_index"] = roundIdx
 		patch["phase_index"] = 0
+		patch["anchor"] = ""
+		patch["schedule_window"] = ""
 		patch["phases"] = []any{
 			map[string]any{
 				"name":     phaseName,
@@ -978,6 +982,10 @@ func (ct *CyclicTimerState) toModulePatch() map[string]any {
 		patch["mode"] = "countdown"
 		patch["rounds"] = 1
 		patch["round_index"] = 0
+		patch["phase_index"] = 0
+		patch["anchor"] = ""
+		patch["schedule_window"] = ""
+		patch["phases"] = []any{}
 	}
 	if status == "running" && !ct.StartedAt.IsZero() {
 		patch["started_at"] = ct.StartedAt.UTC().Format(time.RFC3339)
@@ -1174,12 +1182,13 @@ func (v *View) ensureStepCyclicTimer(sn *StepNode) *CyclicTimerState {
 	if v.stepCyclicTimers == nil {
 		v.stepCyclicTimers = map[string]*CyclicTimerState{}
 	}
-	if ct, ok := v.stepCyclicTimers[sn.ID]; ok && ct != nil {
-		return ct
-	}
+	// Always sync from canonical document timer module so split-screen ModeEdit / ModeLab never drift.
 	if _, data := v.stepTimerModule(sn); data != nil {
 		ct := cyclicTimerFromModule(data)
 		v.stepCyclicTimers[sn.ID] = ct
+		return ct
+	}
+	if ct, ok := v.stepCyclicTimers[sn.ID]; ok && ct != nil {
 		return ct
 	}
 	return nil
@@ -1397,10 +1406,34 @@ func (v *View) renderStepHeaderGeometricPills(tok theme.Tokens, sn *StepNode, wr
 	})
 }
 
+// FormatStepDayTargetPreview returns an absolute target calendar date preview
+// for a step Day +N transition when scheduledDate (YYYY-MM-DD) is valid.
+func FormatStepDayTargetPreview(scheduledDate string, curDay, targetDay int) string {
+	baseStr := NormalizeDateYMD(scheduledDate)
+	if baseStr == "" {
+		return ""
+	}
+	base, err := time.Parse("2006-01-02", baseStr)
+	if err != nil {
+		return ""
+	}
+	if curDay < 0 {
+		curDay = 0
+	}
+	if targetDay < 0 {
+		targetDay = 0
+	}
+	curDate := base.AddDate(0, 0, curDay).Format("2006-01-02")
+	tgtDate := base.AddDate(0, 0, targetDay).Format("2006-01-02")
+	return fmt.Sprintf("D%d · %s → D%d · %s", curDay, curDate, targetDay, tgtDate)
+}
+
 func (v *View) renderStepDayOffsetPopover(tok theme.Tokens, sn *StepNode) {
 	if sn == nil || v.Doc == nil {
 		return
 	}
+	fm, _, _ := ScanFrontmatter(v.Doc.Source)
+	scheduledDate := NormalizeDateYMD(fm.ScheduledDate)
 	if v.stepDayTimeBuf == nil {
 		v.stepDayTimeBuf = map[string]*string{}
 	}
@@ -1494,6 +1527,12 @@ func (v *View) renderStepDayOffsetPopover(tok theme.Tokens, sn *StepNode) {
 				})
 			}
 		})
+		if preview := FormatStepDayTargetPreview(scheduledDate, curDay, curDay+1); preview != "" {
+			if curDay > 0 {
+				preview = FormatStepDayTargetPreview(scheduledDate, 0, curDay)
+			}
+			ui.Text(preview).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.FontFeatures("tnum"), style.TextColor(tok.Accent))
+		}
 		ui.Text("自动同步周视图跨天泳道与动物房笼卡顺延").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 	})
 }

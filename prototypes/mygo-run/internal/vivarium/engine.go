@@ -411,6 +411,32 @@ func ProjectCalendarEvents(cages []CageInput, today time.Time) []schedule.Event 
 	return out
 }
 
+// ParseYMD parses a strict YYYY-MM-DD date string (or ISO timestamp prefix with valid time).
+func ParseYMD(raw string) (time.Time, error) {
+	return parseYMD(raw)
+}
+
+// SpeciesMaxWeightG returns a conservative physiological upper bound in grams
+// to catch gross decimal/typo entry errors during continuous weighing.
+func SpeciesMaxWeightG(species string) float64 {
+	switch strings.TrimSpace(species) {
+	case "mouse_white", "mouse_black", "mouse_nude":
+		return 100
+	case "rat":
+		return 1200
+	case "guinea_pig":
+		return 2000
+	case "rabbit":
+		return 8000
+	case "beagle":
+		return 25000
+	case "zebrafish":
+		return 10
+	default:
+		return 50000
+	}
+}
+
 func parseYMD(raw string) (time.Time, error) {
 	s := strings.TrimSpace(raw)
 	if len(s) > 10 && s[10] == 'T' {

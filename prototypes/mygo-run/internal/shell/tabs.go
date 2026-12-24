@@ -1013,7 +1013,11 @@ func (s *Shell) OpenExperimentTab(exp ExperimentItem, stage Page) {
 	if path == "" {
 		path = exp.DesignID
 	}
-	s.OpenFileInPane(s.ActivePaneID, path, firstNonEmptyStr(exp.Title, "未命名实验"), s.DefaultFileOpenMode(), false)
+	if s.PeekMobileLayout() || runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		s.openFileFromMobileSurface(path, firstNonEmptyStr(exp.Title, "未命名实验"))
+	} else {
+		s.OpenFileInPane(s.ActivePaneID, path, firstNonEmptyStr(exp.Title, "未命名实验"), s.DefaultFileOpenMode(), false)
+	}
 	if stage != Project {
 		s.Page = stage
 	}

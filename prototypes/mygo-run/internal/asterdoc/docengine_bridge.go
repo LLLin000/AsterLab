@@ -360,13 +360,9 @@ func (v *View) ensureClusterCountSignal(key string, init interact.ClusterCount) 
 		v.clusterCountSigs = map[string]*ui.Signal[interact.ClusterCount]{}
 	}
 	sig := v.clusterCountSigs[key]
-	if sig == nil {
+	if sig == nil || sig.Peek() != init {
 		sig = ui.NewSignal(init)
 		v.clusterCountSigs[key] = sig
-		return sig
-	}
-	if sig.Peek() != init {
-		sig.Set(init)
 	}
 	return sig
 }
@@ -636,8 +632,26 @@ func (v *View) renderPlateMatrixBrush(tok theme.Tokens, plate *Plate, geom Geome
 									cx := rect.X + gridPad + float32(col)*step + cellSize/2
 									cy := rect.Y + gridPad + float32(r)*step + cellSize/2
 									if excludedSet[wid] {
-										d := rad * 0.58
-										p.Line(cx-d, cy+d, cx+d, cy-d, 1.0, tok.TextMuted.Alpha(0.55))
+										// Mask MatrixBrush's grey excluded circle/slash and render crisp danger ⊘.
+										outer := ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}
+										p.Fill(outer, tok.Canvas, rad)
+										p.Fill(outer, tok.Danger.Alpha(0.10), rad)
+										p.Border(outer, tok.Danger, 1.4, rad)
+										if rad >= 7.0 {
+											ir := rad * 0.56
+											p.Border(ui.Rect{X: cx - ir, Y: cy - ir, W: ir * 2, H: ir * 2}, tok.Danger, 1.2, ir)
+											d := ir * 0.72
+											slash := &ui.Path{}
+											slash.MoveTo(cx-d, cy+d)
+											slash.LineTo(cx+d, cy-d)
+											p.StrokePath(slash, 1.2, tok.Danger)
+										} else {
+											d := rad * 0.62
+											slash := &ui.Path{}
+											slash.MoveTo(cx-d, cy+d)
+											slash.LineTo(cx+d, cy-d)
+											p.StrokePath(slash, 1.3, tok.Danger)
+										}
 									} else if gid := wellGroups[wid]; gid != "" {
 										gc := plateui.GroupColorIndexed(gid, idxMap, dark)
 										ring := &ui.Path{}

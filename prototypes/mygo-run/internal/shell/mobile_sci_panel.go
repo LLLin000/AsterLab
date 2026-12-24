@@ -20,11 +20,11 @@ const (
 
 	mobileSciPadHeight     = float32(316)
 	mobileSciPadReserve    = float32(332)
-	mobileSciPadBarHeight  = float32(42)
-	mobileSciPadKeyHeight  = float32(36)
+	mobileSciPadBarHeight  = float32(48)
+	mobileSciPadKeyHeight  = float32(44)
 	mobileSciPadTileHeight = float32(60)
 	mobileSciPadRowHeight  = float32(50)
-	mobileSciPadPillHeight = float32(36)
+	mobileSciPadPillHeight = float32(44)
 )
 
 // MobileSciPadOpen reports whether the Obsidian v1.16-style bottom Scientific Panel is expanded.
@@ -276,7 +276,7 @@ func (s *Shell) renderMobileSciPad(tok theme.Tokens, activeTab *WorkspaceTab) {
 				mygo.Haptics.Selection()
 				s.SetMobileSciPadTab(next)
 				pageSig.Set(mobileSciPadTabIndex(next))
-			})
+			}).Style(style.MinHeight(mobileSciPadPillHeight))
 
 			ui.Spacer()
 

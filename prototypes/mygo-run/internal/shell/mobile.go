@@ -84,6 +84,7 @@ type mobileExtraState struct {
 	underlayDragging            *ui.Signal[bool]
 	rightSwitcherOpen           bool
 	mobileDrawerFilterTemplates bool
+	mobileExplicitEditPaths     map[string]bool
 	pullRefresh                 *ui.Signal[bool]
 	mobileSettingsDetail        bool
 	mobileSettingsLastOpen      bool
@@ -114,9 +115,10 @@ func (s *Shell) mobileExtra() *mobileExtraState {
 	st, ok := mobileExtraMap[s]
 	if !ok {
 		st = &mobileExtraState{
-			hidden:            map[string]bool{},
-			pinnedFiles:       map[string]bool{},
-			calAgenda3Day:     true,
+			hidden:                  map[string]bool{},
+			pinnedFiles:             map[string]bool{},
+			mobileExplicitEditPaths: map[string]bool{},
+			calAgenda3Day:           true,
 			calStripPage:      ui.NewSignal(1),
 			drawerX:           ui.NewSignal(ui.Point{}),
 			drawerDragging:    ui.NewSignal(false),
@@ -819,8 +821,57 @@ func (s *Shell) IsMobileLayout() bool {
 	if c == nil {
 		return false
 	}
-	w := c.Size().Get().Width
+	w := c.Size().Peek().Width
 	return w > 0 && w < mobileBreakpointWidth
+}
+
+func (s *Shell) mobileDefaultOpenModeForPath(filePath string) ViewMode {
+	if s == nil {
+		return ModeLab
+	}
+	if filePath != "" && s.mobileExtra().mobileExplicitEditPaths[filePath] {
+		return ModeEdit
+	}
+	return ModeLab
+}
+
+func (s *Shell) markMobileExplicitEditMode(filePath string, edit bool) {
+	if s == nil || filePath == "" {
+		return
+	}
+	extra := s.mobileExtra()
+	if extra.mobileExplicitEditPaths == nil {
+		extra.mobileExplicitEditPaths = map[string]bool{}
+	}
+	if edit {
+		extra.mobileExplicitEditPaths[filePath] = true
+	} else {
+		delete(extra.mobileExplicitEditPaths, filePath)
+	}
+}
+
+// openFileFromMobileSurface opens a file from a mobile drawer/tree/calendar/home entry
+// in ModeLab unless the user explicitly toggled that file to Edit mode in this session.
+// Even when a desktop-restored tab already existed in ModeEdit (or settings defaulted
+// DefaultOpenMode to "edit"), this guarantees anti-accidental-touch ModeLab on Mobile.
+func (s *Shell) openFileFromMobileSurface(filePath, title string) {
+	s.EnsureTabs()
+	mode := s.mobileDefaultOpenModeForPath(filePath)
+	s.OpenFileInPane(s.ActivePaneID, filePath, title, mode, false)
+	if pane := s.ActivePane(); pane != nil {
+		for i := range pane.Tabs {
+			if pane.Tabs[i].Kind == TabFile && pane.Tabs[i].FilePath == filePath {
+				if mode == ModeLab && pane.Tabs[i].Mode == ModeEdit {
+					pane.Tabs[i].Mode = ModeLab
+					s.notifyTabChange(pane.Tabs[i])
+				} else if mode == ModeEdit && pane.Tabs[i].Mode == ModeLab {
+					pane.Tabs[i].Mode = ModeEdit
+					s.notifyTabChange(pane.Tabs[i])
+				}
+				break
+			}
+		}
+	}
 }
 
 // MobileContentScrollState returns the tracked ui.ScrollState for the currently
@@ -1375,11 +1426,13 @@ func (s *Shell) renderMobileGlassTopBar(tok theme.Tokens, activeTab *WorkspaceTa
 			if activeTab.Mode == ModeEdit {
 				pillIcon("mode-lab", lucide.FlaskConical(), "切换到实验模式（防误触）", false, func() {
 					s.MobileDockForceNav = false
+					s.markMobileExplicitEditMode(activeTab.FilePath, false)
 					s.SetActiveTabMode(ModeLab)
 				})
 			} else {
 				pillIcon("mode-edit", lucide.PenLine(), "切换到编辑态", false, func() {
 					s.MobileDockForceNav = false
+					s.markMobileExplicitEditMode(activeTab.FilePath, true)
 					s.SetActiveTabMode(ModeEdit)
 				})
 			}
@@ -1498,12 +1551,14 @@ func (s *Shell) renderMobileDockedTopChrome(tok theme.Tokens, activeTab *Workspa
 			if activeTab.Mode == ModeEdit {
 				components.IconButton(lucide.FlaskConical(), "切换到实验模式（防误触）", components.ButtonGhost).OnClick(func() {
 					s.MobileDockForceNav = false
+					s.markMobileExplicitEditMode(activeTab.FilePath, false)
 					s.SetActiveTabMode(ModeLab)
 					s.Invalidate()
 				})
 			} else {
 				components.IconButton(lucide.PenLine(), "切换到编辑态", components.ButtonGhost).OnClick(func() {
 					s.MobileDockForceNav = false
+					s.markMobileExplicitEditMode(activeTab.FilePath, true)
 					s.SetActiveTabMode(ModeEdit)
 					s.Invalidate()
 				})
@@ -2096,7 +2151,7 @@ func (s *Shell) renderMobileLeftUnderlay(
 			ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2), t.Space(3), t.Space(2), t.Space(3)), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 				ui.Icon(lucide.FolderOpen()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.Accent))
 				ui.Text("实验库").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
-				components.IconButton(lucide.X(), "关闭实验库抽屉", components.ButtonGhost).Key("mb-left-close").OnClick(func() {
+				components.IconButton(lucide.X(), "关闭实验库抽屉", components.ButtonGhost).Key("mb-left-close").Style(style.MinWidth(t.Space(11)), style.MinHeight(t.Space(11)), style.NoShrink(true)).OnClick(func() {
 					s.closeMobileDrawer(extra)
 					s.Invalidate()
 				})
@@ -2349,7 +2404,7 @@ func (s *Shell) renderMobileDrawerBottomIsland(tok theme.Tokens, activeMode stri
 			modeIcon = lucide.ListTree()
 			modeText = "步骤与速算"
 		}
-		pillSwitch := ui.ButtonBase().Key("mb-drawer-mode-pill").Style(style.Width(style.Fill), style.Height(float32(tok.Spacing32)+2), style.Radius(float32(tok.ControlRadius)), style.Padding(0, float32(tok.Spacing12)), style.Background(tok.Elevated)).Label(modeText)
+		pillSwitch := ui.ButtonBase().Key("mb-drawer-mode-pill").Style(style.Width(style.Fill), style.MinHeight(peekTheme(ui.Current()).Space(11)), style.Radius(float32(tok.ControlRadius)), style.Padding(0, float32(tok.Spacing12)), style.Background(tok.Elevated)).Label(modeText)
 		theme.ApplyTactilePress(pillSwitch)
 		pillSwitch.Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -2463,8 +2518,9 @@ func (s *Shell) renderMobileDrawerSyncIndicator(tok theme.Tokens) {
 		}
 	}
 
+	t := peekTheme(ui.Current())
 	syncPill := ui.ButtonBase().Key("mb-drawer-sync-status").
-		Style(style.Height(float32(tok.Spacing24)), style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(bgColor), style.BorderWidth(1), style.BorderColor(borderColor), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).
+		Style(style.MinHeight(t.Space(11)), style.Padding(0, float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(bgColor), style.BorderWidth(1), style.BorderColor(borderColor), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).
 		Label("同步状态 " + label)
 	theme.ApplyTactilePress(syncPill)
 	syncPill.Children(func() {
@@ -2767,7 +2823,7 @@ func (s *Shell) renderMobileTreeNode(tok theme.Tokens, node *vault.TreeNode, dep
 		row.OnClick(func() {
 			s.SelectedTreePath = node.RelPath
 			if entry != nil && !isAsset {
-				s.OpenFileInPane(s.ActivePaneID, entry.RelPath, entry.Title, s.DefaultFileOpenMode(), false)
+				s.openFileFromMobileSurface(entry.RelPath, entry.Title)
 				s.closeMobileDrawer(s.mobileExtra())
 			} else if isAsset && s.OnRevealInExplorer != nil {
 				s.OnRevealInExplorer(node.RelPath)
@@ -2777,7 +2833,7 @@ func (s *Shell) renderMobileTreeNode(tok theme.Tokens, node *vault.TreeNode, dep
 		kit.ContextMenu(row, tok, func(m *kit.Menu) {
 			if entry != nil && !isAsset {
 				m.Item("打开").OnClick(func() {
-					s.OpenFileInPane(s.ActivePaneID, entry.RelPath, entry.Title, s.DefaultFileOpenMode(), false)
+					s.openFileFromMobileSurface(entry.RelPath, entry.Title)
 					s.MobileDrawer = ""
 					s.Invalidate()
 				})

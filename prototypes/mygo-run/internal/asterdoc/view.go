@@ -1348,8 +1348,20 @@ func (v *View) renderUnifiedLiveDocument() {
 												lbl = "已完成"
 												glyph = geo.StatusDone
 											}
+											stAttrs := []style.Attr{
+												style.Padding(0, float32(tok.Spacing8)),
+												style.Radius(float32(tok.ControlRadius)),
+												style.Background(style.Transparent),
+												style.BorderWidth(0),
+												style.Hover(style.Background(tok.GhostHover)),
+												ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+											}
+											if v.MobileCompact {
+												minTap := float32(tok.Spacing48 - tok.Spacing4)
+												stAttrs = append(stAttrs, style.MinHeight(minTap), style.Padding(0, float32(tok.Spacing12)), style.Align(style.Center), style.Justify(style.Center))
+											}
 											stBtn := ui.ButtonBase().Key("step-done-btn:"+sn.ID).
-												Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(style.Transparent), style.BorderWidth(0), style.Hover(style.Background(tok.GhostHover)), ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true})).Label(lbl)
+												Style(stAttrs...).Label(lbl)
 											theme.ApplyTactilePress(stBtn)
 											stBtn.Children(func() {
 												ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
@@ -1373,8 +1385,20 @@ func (v *View) renderUnifiedLiveDocument() {
 												obsBg = tok.AccentSoftBg
 												obsCol = tok.Accent
 											}
+											obsAttrs := []style.Attr{
+												style.Padding(0, float32(tok.Spacing8)),
+												style.Radius(float32(tok.ControlRadius)),
+												style.Background(obsBg),
+												style.BorderWidth(0),
+												style.Hover(style.Background(tok.GhostHover)),
+												ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+											}
+											if v.MobileCompact {
+												minTap := float32(tok.Spacing48 - tok.Spacing4)
+												obsAttrs = append(obsAttrs, style.MinHeight(minTap), style.Padding(0, float32(tok.Spacing12)), style.Align(style.Center), style.Justify(style.Center))
+											}
 											obsBtn := ui.ButtonBase().Key("step-obs-btn:"+sn.ID).
-												Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(obsBg), style.BorderWidth(0), style.Hover(style.Background(tok.GhostHover)), ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true})).Label("+ 观察")
+												Style(obsAttrs...).Label("+ 观察")
 											theme.ApplyTactilePress(obsBtn)
 											obsBtn.Children(func() {
 												ui.Text("+ 观察").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(obsCol), style.SingleLine(true))
@@ -2568,7 +2592,7 @@ func (v *View) renderRegisteredModule(registry *Registry, kind string, schema in
 // visible capability gap. The host must never draw a guess.
 func (v *View) rendererGap(kind string, schema int, key string) {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	tok := theme.GetTokens(t)
 	reason := "该模块未声明此视图的渲染能力"
 	if key != "" {
@@ -2582,7 +2606,7 @@ func (v *View) rendererGap(kind string, schema int, key string) {
 
 func (v *View) moduleError(err error) {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	tok := theme.GetTokens(t)
 	ui.Row().Style(style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Danger.Alpha(.08)), style.BorderWidth(1), style.BorderColor(tok.Danger)).Children(func() {
 		ui.Text("asterlab 模块无法解析："+err.Error()).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Danger))
@@ -2598,6 +2622,41 @@ func (v *View) RenderModule(kind string, schema int, data map[string]any) {
 	}
 	moduleID, _ := data["id"].(string)
 	v.renderRegisteredModule(registry, kind, schema, moduleID, data)
+}
+
+func plateExcludedSet(p *Plate) map[string]bool {
+	excludedSet := map[string]bool{}
+	if p == nil {
+		return excludedSet
+	}
+	for _, ew := range p.ExcludedWells {
+		if norm := strings.ToUpper(strings.TrimSpace(ew)); norm != "" {
+			excludedSet[norm] = true
+		}
+	}
+	return excludedSet
+}
+
+func plateAssignedCount(p *Plate) int {
+	if p == nil {
+		return 0
+	}
+	seen := map[string]bool{}
+	for well, grp := range p.WellGroups() {
+		if strings.TrimSpace(grp) != "" {
+			seen[strings.ToUpper(strings.TrimSpace(well))] = true
+		}
+	}
+	for well, role := range p.Roles {
+		norm := strings.ToUpper(strings.TrimSpace(well))
+		if norm == "" {
+			continue
+		}
+		if plateui.IsPBSBarrierWell(plateui.WellState{SampleID: p.Samples[well], Role: role}, role) {
+			seen[norm] = true
+		}
+	}
+	return len(seen)
 }
 
 func (v *View) plate(p *Plate) {
@@ -2625,7 +2684,7 @@ func (v *View) plate(p *Plate) {
 		}
 	}
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	tok := theme.GetTokens(t)
 	dark := t != nil && t.Dark
 	factorDims := p.FactorDimensions()
@@ -2646,10 +2705,7 @@ func (v *View) plate(p *Plate) {
 	}
 	sort.Strings(layerNames)
 
-	excludedSet := map[string]bool{}
-	for _, ew := range p.ExcludedWells {
-		excludedSet[strings.ToUpper(strings.TrimSpace(ew))] = true
-	}
+	excludedSet := plateExcludedSet(p)
 	pinnedSet, _, pinnedProvEntries := v.platePinnedProvenance(p)
 
 	geometry, _ := geometryForPlate(p.Format, p.Topology, p.Rows, p.Columns)
@@ -2737,20 +2793,22 @@ func (v *View) plate(p *Plate) {
 	if geometry.Rows*geometry.Columns > 0 && p.Topology != "" && p.Topology != "grid_2d" {
 		totalWells = geometry.Rows * geometry.Columns
 	}
-	meta := fmt.Sprintf("%d 孔板 · 已排 %d 孔", p.Format, len(p.WellGroups()))
+	assignedCnt := plateAssignedCount(p)
+	meta := fmt.Sprintf("%d 孔板 · 已排 %d 孔", p.Format, assignedCnt)
 	switch p.Topology {
 	case "rack_1d":
 		plateIcon = lucide.Rows3()
-		meta = fmt.Sprintf("%d 联管 / 泳道 · 已排 %d 位", geometry.Rows*geometry.Columns, len(p.WellGroups()))
+		meta = fmt.Sprintf("%d 联管 / 泳道 · 已排 %d 位", geometry.Rows*geometry.Columns, assignedCnt)
 	case "dish":
 		plateIcon = lucide.CircleDot()
-		meta = fmt.Sprintf("%d 区培养皿 · 已排 %d 区", geometry.Rows*geometry.Columns, len(p.WellGroups()))
+		meta = fmt.Sprintf("%d 区培养皿 · 已排 %d 区", geometry.Rows*geometry.Columns, assignedCnt)
 	}
 	if v.UnifiedLive {
+		cnt := max(len(wells), assignedCnt)
 		if v.MobileCompact {
-			meta = fmt.Sprintf("已排 %d / %d 孔", len(wells), totalWells)
+			meta = fmt.Sprintf("已排 %d / %d 孔", cnt, totalWells)
 		} else {
-			meta = fmt.Sprintf("%d/%d", len(wells), totalWells)
+			meta = fmt.Sprintf("%d/%d", cnt, totalWells)
 		}
 	}
 	if p.Timepoint != "" {
@@ -3382,25 +3440,7 @@ func buildPlateTopologyPatch(p *Plate, nextTopo string) map[string]any {
 }
 
 func buildPlateFormatPatch(p *Plate, topo string, nextFmt int) map[string]any {
-	nextRows, nextCols := 8, 12
-	switch normalizePlateTopology(topo) {
-	case "dish":
-		nextRows, nextCols = dishDimsForFormat(nextFmt)
-	case "rack_1d":
-		nextRows, nextCols = 1, nextFmt
-	default:
-		if g, ok := geometryFor(nextFmt); ok {
-			nextRows, nextCols = g.Rows, g.Columns
-		}
-	}
-	patch := prunePlateMapsForGeometry(p, normalizePlateTopology(topo), nextRows, nextCols)
-	patch["format"] = nextFmt
-	patch["rows"] = nextRows
-	patch["columns"] = nextCols
-	if p.Title == fmt.Sprintf("%d 孔板布局", p.Format) || p.Title == fmt.Sprintf("%d 孔板", p.Format) {
-		patch["title"] = fmt.Sprintf("%d 孔板布局", nextFmt)
-	}
-	return patch
+	return BuildPlateFormatSwitchPatch(p, topo, nextFmt)
 }
 
 func prunePlateMapsForGeometry(p *Plate, topo string, rows, cols int) map[string]any {
@@ -3722,7 +3762,7 @@ func (v *View) plateOverlay() {
 		v.ExpandedPlate = ""
 		return
 	}
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	tok := theme.GetTokens(t)
 	geometry, _ := geometryForPlate(plate.Format, plate.Topology, plate.Rows, plate.Columns)
 	factorDims := plate.FactorDimensions()
@@ -3752,10 +3792,8 @@ func (v *View) plateOverlay() {
 		v.ExpandedPlate = ""
 		v.ExpandedWells = nil
 	}
-	excludedSet := map[string]bool{}
-	for _, ew := range plate.ExcludedWells {
-		excludedSet[strings.ToUpper(strings.TrimSpace(ew))] = true
-	}
+	excludedSet := plateExcludedSet(plate)
+	pinnedSet, _, _ := v.platePinnedProvenance(plate)
 	wells := map[string]plateui.WellState{}
 	for well, group := range plate.WellGroups() {
 		fMap := copyStringMap(plate.WellFactors(well))
@@ -3821,9 +3859,10 @@ func (v *View) plateOverlay() {
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
 							ui.Column().Style(style.Gap(float32(tok.Spacing4) * 0.5)).Children(func() {
 								ui.Text(plateTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
-								meta := fmt.Sprintf("%d 孔板 · 已排 %d 孔", plate.Format, len(plate.WellGroups()))
+								assignedCnt := plateAssignedCount(plate)
+								meta := fmt.Sprintf("%d 孔板 · 已排 %d 孔", plate.Format, assignedCnt)
 								if plate.Topology == "rack_1d" {
-									meta = fmt.Sprintf("%d 联管 / 泳道 · 已排 %d 位", geometry.Rows*geometry.Columns, len(plate.WellGroups()))
+									meta = fmt.Sprintf("%d 联管 / 泳道 · 已排 %d 位", geometry.Rows*geometry.Columns, assignedCnt)
 								}
 								if len(v.ExpandedWells) > 0 {
 									meta += fmt.Sprintf(" · 当前已选 %d 孔", len(v.ExpandedWells))
@@ -3893,6 +3932,8 @@ func (v *View) plateOverlay() {
 									}
 								},
 								ColorBy: colorBy, FactorKey: factorKey, GroupIndex: idxMap, GroupLabels: lblMap,
+								ExcludedIDs:   excludedSet,
+								PinnedIDs:     pinnedSet,
 								ExtraLegend:   extraLegend,
 								OnLegendClick: onLegendClick,
 								Zoom: overlayZoom, State: &v.overlayPlateState,
@@ -3999,7 +4040,7 @@ func (v *View) renderExpandedPlateMobileSheet(
 			ui.Row().Style(style.Width(style.Fill), style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
 					ui.Text(title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
-					sub := fmt.Sprintf("已排 %d / %d 孔 · 已选 %d 孔", len(plate.WellGroups()), geometry.Rows*geometry.Columns, len(selected))
+					sub := fmt.Sprintf("已排 %d / %d 孔 · 已选 %d 孔", plateAssignedCount(plate), geometry.Rows*geometry.Columns, len(selected))
 					ui.Text(sub).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.SingleLine(true)).ContentTransition(ui.ContentTransition{Numeric: true})
 				})
 				compactIconButton(lucide.ZoomOut(), "缩小孔板").OnClick(func() {

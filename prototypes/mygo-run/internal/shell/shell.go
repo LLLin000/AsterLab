@@ -2014,7 +2014,7 @@ func (s *Shell) renderInlineTabStrip(tok theme.Tokens, pane *PaneNode) {
 								ui.Text(dispTitle).Style(
 									style.FontSize(float32(tok.TextData)), style.FontWeight(tabWeight),
 									style.TextColor(targetFg), style.SingleLine(true), style.Ellipsis("…"),
-									style.MaxWidth(tabMaxW),
+									style.MaxWidth(tabMaxW), style.MinWidth(0), style.Shrink(1),
 								).TooltipTruncated()
 							}
 							if tab.Pinned {
@@ -2045,7 +2045,7 @@ func (s *Shell) renderInlineTabStrip(tok theme.Tokens, pane *PaneNode) {
 								s.middleHeld[tab.ID] = false
 							}
 						})
-						clsBtn := components.IconButton(lucide.X(), "关闭 "+tab.Title, components.ButtonGhost)
+						clsBtn := components.IconButton(lucide.X(), "关闭 "+tab.Title, components.ButtonGhost).Style(style.NoShrink(true))
 						clsBtn.OnClick(func() {
 							s.CloseTabInPane(pane.ID, tab.ID)
 							s.Invalidate()

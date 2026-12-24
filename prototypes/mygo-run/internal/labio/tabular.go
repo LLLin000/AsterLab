@@ -194,6 +194,340 @@ func ParseTabularData(data []byte, opts ...TabularOptions) (*TabularData, error)
 	}, nil
 }
 
+// DirtyMatrixCell represents a single cell parsed by ParsePlateReaderMatrixTolerant.
+// For abnormal instrument tokens (OVRFLW, NaN, N/A, ERR, etc.), Value is always nil
+// (never NaN/Inf floats) and Raw preserves the exact instrument token text.
+type DirtyMatrixCell struct {
+	Coord    string   `json:"coord"`
+	Row      int      `json:"row"` // 0-based
+	Col      int      `json:"col"` // 0-based
+	Raw      string   `json:"raw"`
+	Value    *float64 `json:"value,omitempty"`
+	Abnormal bool     `json:"abnormal,omitempty"`
+	Token    string   `json:"token,omitempty"`
+}
+
+// DirtyMatrixPreview summarizes a raw-data-only tolerant plate-reader matrix parse
+// prior to user confirmation. No statistical fitting is performed.
+type DirtyMatrixPreview struct {
+	Rows            int               `json:"rows"`
+	Cols            int               `json:"cols"`
+	Cells           []DirtyMatrixCell `json:"cells"`
+	ValidCount      int               `json:"validCount"`
+	AbnormalCount   int               `json:"abnormalCount"`
+	EmptyCount      int               `json:"emptyCount"`
+	AbnormalTokens  []string          `json:"abnormalTokens,omitempty"`
+	IsPartial       bool              `json:"isPartial"`
+	NeedsConfirm    bool              `json:"needsConfirm"`
+	SkippedMetadata int               `json:"skippedMetadata"`
+	Delimiter       rune              `json:"-"`
+}
+
+// ParsePlateReaderMatrixTolerant parses a full (e.g. 8×12) or partial (e.g. 4×6)
+// plate-reader matrix from pasted/exported TSV, CSV, or semicolon-delimited text.
+// It strips blank/metadata lines cleanly, supports scientific notation (e.g. 1.23e-4),
+// and flags instrument overflow/error tokens (OVRFLW, OVER, NaN, N/A, ERR, #VALUE!,
+// ****) as raw text + abnormal wells without ever emitting NaN/Inf floats.
+func ParsePlateReaderMatrixTolerant(raw []byte, maxRows, maxCols int) (*DirtyMatrixPreview, error) {
+	if maxRows <= 0 {
+		maxRows = 8
+	}
+	if maxCols <= 0 {
+		maxCols = 12
+	}
+	cleaned := bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})
+	text := strings.ReplaceAll(string(cleaned), "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	if strings.TrimSpace(text) == "" {
+		return nil, errors.New("labio: empty matrix input")
+	}
+
+	// Detect delimiter across comma, tab, and semicolon.
+	delim := detectTolerantDelimiter(text)
+	rawLines := strings.Split(text, "\n")
+
+	type rawDataLine struct {
+		rowIdx int // -1 if unlabeled
+		cells  []string
+	}
+	var dataLines []rawDataLine
+	skippedMeta := 0
+	started := false
+
+	for _, ln := range rawLines {
+		if strings.TrimSpace(ln) == "" {
+			continue
+		}
+		fields := splitTolerantFields(ln, delim)
+		// Trim trailing completely empty fields from trailing delimiters.
+		for len(fields) > 0 && strings.TrimSpace(fields[len(fields)-1]) == "" {
+			fields = fields[:len(fields)-1]
+		}
+		if len(fields) == 0 {
+			continue
+		}
+
+		// Column header line (e.g. "1,2,3..." or "OD450,1,2,3...").
+		if !started {
+			if _, _, ok := detectColumnHeaderRow(fields); ok {
+				skippedMeta++
+				continue
+			}
+		}
+
+		// Check optional leading row letter (A..P).
+		rowLetterIdx := -1
+		dataFields := fields
+		if len(fields) >= 2 {
+			if rl, ok := parsePlateRowLetter(fields[0]); ok && rl < maxRows {
+				rowLetterIdx = rl
+				dataFields = fields[1:]
+			}
+		}
+
+		numHits, abnHits := 0, 0
+		for _, cell := range dataFields {
+			cs := strings.TrimSpace(cell)
+			if cs == "" || cs == "-" || cs == "—" {
+				continue
+			}
+			if _, ok := classifyAbnormalMatrixToken(cs); ok {
+				abnHits++
+				continue
+			}
+			if _, err := parseFiniteFloat(cs); err == nil {
+				numHits++
+			}
+		}
+
+		// Determine whether this line is a genuine plate data row or metadata/preamble/footer.
+		isDataRow := false
+		if rowLetterIdx >= 0 && (numHits+abnHits) >= 1 && (numHits+abnHits)*2 >= nonEmptyCount(dataFields) {
+			isDataRow = true
+		} else if len(fields) >= 2 && (numHits+abnHits) >= 2 && (numHits+abnHits)*2 >= nonEmptyCount(dataFields) {
+			isDataRow = true
+		} else if started && len(dataFields) >= 2 && (numHits+abnHits) >= 1 && rowLetterIdx >= 0 {
+			isDataRow = true
+		}
+
+		if !isDataRow {
+			if !started {
+				skippedMeta++
+				continue
+			}
+			// After matrix rows begin, skip trailing footer metadata lines cleanly.
+			skippedMeta++
+			continue
+		}
+		started = true
+		dataLines = append(dataLines, rawDataLine{
+			rowIdx: rowLetterIdx,
+			cells:  dataFields,
+		})
+	}
+
+	if len(dataLines) == 0 {
+		return nil, errors.New("labio: no valid plate reader matrix rows found")
+	}
+
+	// Only trust leading row labels when ALL rows have valid non-decreasing row labels.
+	useRowLabels := true
+	for i, dl := range dataLines {
+		if dl.rowIdx < 0 || (i > 0 && dl.rowIdx <= dataLines[i-1].rowIdx) {
+			useRowLabels = false
+			break
+		}
+	}
+
+	prev := &DirtyMatrixPreview{
+		SkippedMetadata: skippedMeta,
+		Delimiter:       delim,
+	}
+	seenToken := map[string]bool{}
+	maxRSeen, maxCSeen := -1, -1
+
+	for i, dl := range dataLines {
+		r := i
+		if useRowLabels {
+			r = dl.rowIdx
+		}
+		if r >= maxRows {
+			break
+		}
+		if r > maxRSeen {
+			maxRSeen = r
+		}
+		for c, rawCell := range dl.cells {
+			if c >= maxCols {
+				break
+			}
+			if c > maxCSeen {
+				maxCSeen = c
+			}
+			cs := strings.TrimSpace(rawCell)
+			if cs == "" || cs == "-" || cs == "—" {
+				prev.EmptyCount++
+				continue
+			}
+			coord := fmt.Sprintf("%c%d", 'A'+r, c+1)
+			if tok, isAbn := classifyAbnormalMatrixToken(cs); isAbn {
+				prev.Cells = append(prev.Cells, DirtyMatrixCell{
+					Coord:    coord,
+					Row:      r,
+					Col:      c,
+					Raw:      cs,
+					Value:    nil,
+					Abnormal: true,
+					Token:    tok,
+				})
+				prev.AbnormalCount++
+				if !seenToken[tok] {
+					seenToken[tok] = true
+					prev.AbnormalTokens = append(prev.AbnormalTokens, tok)
+				}
+				continue
+			}
+			val, err := parseFiniteFloat(cs)
+			if err != nil {
+				// Treat unexpected non-numeric token inside a data row as raw abnormal text.
+				prev.Cells = append(prev.Cells, DirtyMatrixCell{
+					Coord:    coord,
+					Row:      r,
+					Col:      c,
+					Raw:      cs,
+					Value:    nil,
+					Abnormal: true,
+					Token:    cs,
+				})
+				prev.AbnormalCount++
+				if !seenToken[cs] {
+					seenToken[cs] = true
+					prev.AbnormalTokens = append(prev.AbnormalTokens, cs)
+				}
+				continue
+			}
+			vc := val
+			prev.Cells = append(prev.Cells, DirtyMatrixCell{
+				Coord:    coord,
+				Row:      r,
+				Col:      c,
+				Raw:      cs,
+				Value:    &vc,
+				Abnormal: false,
+			})
+			prev.ValidCount++
+		}
+	}
+
+	if maxRSeen >= 0 {
+		prev.Rows = maxRSeen + 1
+	}
+	if maxCSeen >= 0 {
+		prev.Cols = maxCSeen + 1
+	}
+	if prev.ValidCount == 0 && prev.AbnormalCount == 0 {
+		return nil, errors.New("labio: no numeric or instrument readings found in matrix")
+	}
+	prev.IsPartial = prev.Rows < maxRows || prev.Cols < maxCols
+	prev.NeedsConfirm = prev.IsPartial || prev.AbnormalCount > 0
+	return prev, nil
+}
+
+func detectTolerantDelimiter(text string) rune {
+	lines := strings.Split(text, "\n")
+	tabLines, semiLines, commaLines := 0, 0, 0
+	for _, ln := range lines {
+		ln = strings.TrimSpace(ln)
+		if ln == "" {
+			continue
+		}
+		if strings.Contains(ln, "\t") {
+			tabLines++
+		}
+		if strings.Contains(ln, ";") {
+			semiLines++
+		}
+		if strings.Contains(ln, ",") {
+			commaLines++
+		}
+	}
+	if tabLines > 0 && tabLines >= commaLines && tabLines >= semiLines {
+		return '\t'
+	}
+	if semiLines > 0 && semiLines >= commaLines {
+		return ';'
+	}
+	return ','
+}
+
+func splitTolerantFields(line string, delim rune) []string {
+	r := csv.NewReader(strings.NewReader(line))
+	r.Comma = delim
+	r.LazyQuotes = true
+	r.FieldsPerRecord = -1
+	rec, err := r.Read()
+	if err != nil {
+		parts := strings.Split(line, string(delim))
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		return parts
+	}
+	for i := range rec {
+		rec[i] = strings.TrimSpace(rec[i])
+	}
+	return rec
+}
+
+func nonEmptyCount(fields []string) int {
+	n := 0
+	for _, f := range fields {
+		s := strings.TrimSpace(f)
+		if s != "" && s != "-" && s != "—" {
+			n++
+		}
+	}
+	return n
+}
+
+func parseFiniteFloat(s string) (float64, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, errors.New("empty")
+	}
+	// Do not strip commas if this is clearly not a thousands-grouped number.
+	clean := strings.ReplaceAll(s, ",", "")
+	f, err := strconv.ParseFloat(clean, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, errors.New("non-finite")
+	}
+	return f, nil
+}
+
+func classifyAbnormalMatrixToken(s string) (string, bool) {
+	t := strings.TrimSpace(s)
+	if t == "" {
+		return "", false
+	}
+	u := strings.ToUpper(t)
+	switch u {
+	case "OVRFLW", "OVER", "OVERFLOW", "SAT", "SATURATED", ">ULOQ", "ABOVE_ULOQ", "+INF", "-INF", "INF", "∞":
+		return t, true
+	case "NAN", "N/A", "NA", "NULL", "NONE", "ND", "NOT_DETECTED", "ERR", "ERROR",
+		"#VALUE!", "#REF!", "#DIV/0!", "#NAME?", "#N/A", "#NUM!", "UNDETERMINED", "NO_AMPLIFICATION":
+		return t, true
+	}
+	if len(u) >= 3 && strings.Trim(u, "*") == "" {
+		return t, true
+	}
+	if strings.HasPrefix(u, "OVRFLW") || strings.HasPrefix(u, "OVERFLOW") ||
+		strings.HasPrefix(u, ">ULOQ") || strings.HasPrefix(u, "<LOD") ||
+		strings.HasPrefix(u, "ERR:") || (strings.HasPrefix(u, "#") && strings.HasSuffix(u, "!")) {
+		return t, true
+	}
+	return "", false
+}
+
 // ParsePlateReaderMatrix8x12 parses an 8×12 (96-well) plate-reader export from
 // pasted TSV/CSV text, CSV bytes, or XLSX bytes. It handles:
 //   - optional instrument metadata preamble lines (SpectraMax / BioTek / Tecan)

@@ -448,7 +448,7 @@ func (s *Shell) calendarHomeBody(
 					if s.CalendarMode == 1 {
 						wStart := cursor.AddDate(0, 0, -weekdayMondayIndex(cursor.Weekday()))
 						wEnd := wStart.AddDate(0, 0, 6)
-						rangeLbl := fmt.Sprintf("%s – %s", wStart.Format("01/02"), wEnd.Format("01/02"))
+						rangeLbl := formatCalendarWeekRange(wStart, wEnd)
 						ui.Text(rangeLbl).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 					}
 				})
@@ -458,7 +458,7 @@ func (s *Shell) calendarHomeBody(
 						s.calAnimDir = -1
 						s.DayPopoverOpen = false
 						if s.CalendarMode == 0 {
-							cursor = cursor.AddDate(0, -1, 0)
+							cursor = shiftMonthStart(cursor, -1)
 						} else {
 							cursor = cursor.AddDate(0, 0, -7)
 						}
@@ -478,7 +478,7 @@ func (s *Shell) calendarHomeBody(
 						s.calAnimDir = 1
 						s.DayPopoverOpen = false
 						if s.CalendarMode == 0 {
-							cursor = cursor.AddDate(0, 1, 0)
+							cursor = shiftMonthStart(cursor, 1)
 						} else {
 							cursor = cursor.AddDate(0, 0, 7)
 						}
@@ -669,7 +669,7 @@ func (s *Shell) renderMobileCalendarToolbar(tok theme.Tokens, cursor *time.Time,
 					s.calAnimDir = -1
 					s.DayPopoverOpen = false
 					if s.CalendarMode == 0 {
-						*cursor = cursor.AddDate(0, -1, 0)
+						*cursor = shiftMonthStart(*cursor, -1)
 					} else {
 						*cursor = cursor.AddDate(0, 0, -7)
 					}
@@ -689,7 +689,7 @@ func (s *Shell) renderMobileCalendarToolbar(tok theme.Tokens, cursor *time.Time,
 					s.calAnimDir = 1
 					s.DayPopoverOpen = false
 					if s.CalendarMode == 0 {
-						*cursor = cursor.AddDate(0, 1, 0)
+						*cursor = shiftMonthStart(*cursor, 1)
 					} else {
 						*cursor = cursor.AddDate(0, 0, 7)
 					}
@@ -1213,6 +1213,17 @@ func monthCellMaxVisiblePills(estCellH float32, totalItems int) int {
 	return fitWithOverflow
 }
 
+func shiftMonthStart(cursor time.Time, deltaMonths int) time.Time {
+	return time.Date(cursor.Year(), cursor.Month(), 1, 0, 0, 0, 0, cursor.Location()).AddDate(0, deltaMonths, 0)
+}
+
+func formatCalendarWeekRange(wStart, wEnd time.Time) string {
+	if wStart.Year() != wEnd.Year() {
+		return fmt.Sprintf("%s – %s", wStart.Format("2006/01/02"), wEnd.Format("2006/01/02"))
+	}
+	return fmt.Sprintf("%s – %s", wStart.Format("01/02"), wEnd.Format("01/02"))
+}
+
 func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYMD, selDateYMD string, compactV bool, byDate map[string][]ExperimentItem, evByDate map[string][]schedule.Event) {
 	c := ui.Current()
 	firstOfMonth := time.Date(cursor.Year(), cursor.Month(), 1, 0, 0, 0, 0, cursor.Location())
@@ -1249,8 +1260,8 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 				if idx >= 5 {
 					txtCol = tok.TextMuted.Alpha(.75)
 				}
-				ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.End), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8))).Children(func() {
-					ui.Text(wd).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(txtCol))
+				ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.End), style.Padding(float32(tok.Spacing4), float32(tok.Spacing4))).Children(func() {
+					ui.Text(wd).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(txtCol), style.SingleLine(true), style.NoShrink(true))
 				})
 			}
 		})
@@ -1264,15 +1275,16 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 				ui.Animate(&ui.Transition{Animation: theme.MotionFluid, Pose: true, Opacity: true}),
 			)
 		}
-		gridBody.Children(func() {
-			availH := c.Size().Peek().Height
-			cellMinH := max(float32(96), float32(tok.Spacing48)*2.0)
-			if s.PeekMobileLayout() {
-				cellMinH = float32(tok.Spacing48) * 0.95
-			} else if compactV || (availH > 0 && availH < 720) {
-				cellMinH = max(float32(84), float32(tok.Spacing48)*1.75)
-			}
-			estCellH := cellMinH
+		renderGridBody := func() {
+			gridBody.Children(func() {
+				availH := c.Size().Peek().Height
+				cellMinH := max(float32(96), float32(tok.Spacing48)*2.0)
+				if s.PeekMobileLayout() {
+					cellMinH = float32(tok.Spacing48) * 0.95
+				} else if compactV || (availH > 0 && availH < 720) {
+					cellMinH = max(float32(72), float32(tok.Spacing48)*1.5)
+				}
+				estCellH := cellMinH
 			if !s.PeekMobileLayout() && availH > 0 {
 				if rowH := (availH - 220) / float32(weeks); rowH > estCellH {
 					estCellH = rowH
@@ -1388,7 +1400,7 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 									} else {
 										ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 											if day.Day() == 1 {
-												ui.Text(fmt.Sprintf("%d月", day.Month())).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent))
+												ui.Text(fmt.Sprintf("%d月", day.Month())).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent), style.SingleLine(true), style.NoShrink(true))
 											}
 											ui.Spacer()
 											s.renderAppleDayNumberBadge(tok, day.Day(), isToday, isSelected, inMonth)
@@ -1519,7 +1531,15 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 					}
 				})
 			}
-		})
+			})
+		}
+		if !s.PeekMobileLayout() {
+			ui.ScrollView().Key("cal-month-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+				renderGridBody()
+			})
+		} else {
+			renderGridBody()
+		}
 	})
 }
 
@@ -1876,11 +1896,11 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 				isSel := ymd == selDateYMD
 				dayExps := byDate[ymd]
 				ui.Box().Style(style.Height(style.Fill), style.Width(1), style.Background(tok.Border))
-				hdrBtn := ui.ButtonBase().Key("wk-hdr-"+ymd).Style(style.Grow(1), style.MinWidth(0), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8))).Label(ymd)
+				hdrBtn := ui.ButtonBase().Key("wk-hdr-"+ymd).Style(style.Grow(1), style.MinWidth(0), style.Padding(float32(tok.Spacing4), float32(tok.Spacing4))).Label(ymd)
 
 				hdrBtn.Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-						ui.Text("周"+weekdayCNShort(day.Weekday())).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						ui.Text("周"+weekdayCNShort(day.Weekday())).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.NoShrink(true))
 						s.renderAppleDayNumberBadge(tok, day.Day(), isToday, isSel, true)
 					})
 				})

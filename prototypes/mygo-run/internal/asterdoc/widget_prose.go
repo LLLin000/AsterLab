@@ -196,7 +196,7 @@ func renderCompactEditableTitle(v *View, moduleID, title string, editable bool) 
 
 func renderCompactEditableTitleGroupHover(v *View, moduleID, title string, editable bool, ownGroup bool) {
 	c := ui.Current()
-	tok := theme.GetTokens(c.Theme())
+	tok := theme.GetTokens(ui.Untrack(c.Theme))
 	displayTitle := FormatDisplayText(title)
 	if v == nil || !editable || moduleID == "" {
 		ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()

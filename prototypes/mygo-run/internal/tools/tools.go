@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -222,6 +223,7 @@ type Workspace struct {
 	boxDialogErr        string
 	boxConfirmDel       bool
 	boxEditingID        string
+	boxColorByCategory  bool
 
 	// Level 3 Vivarium (动物房: 实验动物笼卡与繁育/福利/伦理合规台账)
 	pantryDomainTab          int // 0 = 试剂耗材, 1 = 动物房
@@ -559,8 +561,40 @@ func (w *Workspace) ExportPantryLabels() {
 		w.PantryRetry = w.ExportPantryLabels
 		return
 	}
+	asOf := w.pantryAsOfTime()
+	filename := fmt.Sprintf("labels_%s.json", asOf.Format("20060102"))
+	savedPath := ""
+	if w.Callbacks.SavePantryFile != nil {
+		sp, sErr := w.Callbacks.SavePantryFile(filename, "json", data)
+		if sErr != nil {
+			w.Error, w.Status = "导出贴标清单失败："+sErr.Error(), ""
+			w.PantryRetry = w.ExportPantryLabels
+			return
+		}
+		savedPath = sp
+	} else if strings.TrimSpace(w.PantryExportDir) != "" {
+		if mkErr := os.MkdirAll(w.PantryExportDir, 0o755); mkErr != nil {
+			w.Error, w.Status = "创建导出目录失败："+mkErr.Error(), ""
+			w.PantryRetry = w.ExportPantryLabels
+			return
+		}
+		target := filepath.Join(w.PantryExportDir, filename)
+		if wrErr := os.WriteFile(target, data, 0o644); wrErr != nil {
+			w.Error, w.Status = "写入贴标清单失败："+wrErr.Error(), ""
+			w.PantryRetry = w.ExportPantryLabels
+			return
+		}
+		savedPath = target
+	}
 	w.PantryExportJSON = string(data)
-	w.Error, w.Status, w.PantryRetry = "", fmt.Sprintf("贴标清单已就绪 · %d 项", len(labels.Labels)), nil
+	msg := fmt.Sprintf("贴标清单已就绪 · %d 项", len(labels.Labels))
+	if savedPath != "" {
+		msg = fmt.Sprintf("已导出贴标清单至 %s（%d 项，%d 字节）", savedPath, len(labels.Labels), len(data))
+	}
+	w.Error, w.Status, w.PantryRetry = "", msg, nil
+	if w.Callbacks.OnToast != nil {
+		w.Callbacks.OnToast(kit.Toast{Tone: kit.ToastSuccess, Message: msg})
+	}
 }
 
 func blockInstance(kind blocks.BlockType, props any) (blocks.Instance, error) {
@@ -1121,6 +1155,16 @@ func ViewPantry(w *Workspace) {
 		}
 		outer := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas))
 		outer.Children(func() {
+			if w.Error != "" || w.Status != "" {
+				bannerTop := float32(tok.Spacing8)
+				if mobileLayout {
+					bannerTop = scrollTopInset
+					padTop = float32(tok.Spacing8)
+				}
+				ui.Box().Style(s.Width(s.Fill), s.Padding(bannerTop, padH, 0, padH), s.NoShrink(true)).Children(func() {
+					renderToolsStatusBanner(w, tok)
+				})
+			}
 			sc := ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0), s.Background(tok.Canvas))
 			if mobileLayout {
 				sc.ScrollbarInsets(s.Edges{Top: scrollTopInset, Bottom: scrollBottomInset})
@@ -1131,21 +1175,6 @@ func ViewPantry(w *Workspace) {
 			sc.Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(padTop, padH, padBottom, padH), s.Gap(float32(tok.Spacing12))).Children(func() {
 					pantryView(w, tok)
-					if w.Error != "" {
-						ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.DangerBg), s.BorderWidth(1), s.BorderColor(tok.Danger), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-							ui.Text(w.Error).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.DangerText), s.Grow(1), s.MinWidth(0))
-							if w.PantryRetry != nil {
-								components.Button("重试", components.ButtonSecondary).OnClick(func() {
-									w.PantryRetry()
-									w.Invalidate()
-								})
-							}
-						})
-					} else if w.Status != "" {
-						ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.SuccessBg), s.BorderWidth(1), s.BorderColor(tok.Success.Alpha(.4)), s.Align(s.Center)).Children(func() {
-							ui.Text(w.Status).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.SuccessText))
-						})
-					}
 				})
 			})
 			if !mobileLayout && w.pantryDomainTab == 0 && w.pantryViewTab == 1 && w.SelectedPantryCount() > 0 {
@@ -1274,6 +1303,11 @@ func View(w *Workspace) {
 		return 0
 	}
 	renderContent := func(tok theme.Tokens, padH float32) {
+		if w.Error != "" || w.Status != "" {
+			ui.Box().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), padH, 0, padH), s.NoShrink(true)).Children(func() {
+				renderToolsStatusBanner(w, tok)
+			})
+		}
 		ui.ScrollView().Style(s.Grow(1), s.Basis(0), s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 			ui.Column().Style(
 				s.Width(s.Fill),
@@ -1291,21 +1325,6 @@ func View(w *Workspace) {
 				case ToolDilution:
 					dilutionView(w, tok)
 				}
-				if w.Error != "" {
-					ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.DangerBg), s.BorderWidth(1), s.BorderColor(tok.Danger), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-						ui.Text(w.Error).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.DangerText), s.Grow(1), s.MinWidth(0))
-						if w.PantryRetry != nil {
-							components.Button("重试", components.ButtonSecondary).OnClick(func() {
-								w.PantryRetry()
-								w.Invalidate()
-							})
-						}
-					})
-				} else if w.Status != "" {
-					ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.SuccessBg), s.BorderWidth(1), s.BorderColor(tok.Success.Alpha(.4)), s.Align(s.Center)).Children(func() {
-						ui.Text(w.Status).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.SuccessText))
-					})
-				}
 			})
 		})
 		if w.Active == ToolPantry && !isMobileToolsLayout() && w.pantryDomainTab == 0 && w.pantryViewTab == 1 && w.SelectedPantryCount() > 0 {
@@ -1319,15 +1338,14 @@ func View(w *Workspace) {
 		s.Width(s.Fill),
 		s.Height(s.Fill),
 		s.MinWidth(0),
-		s.Background(func() s.Color { return theme.GetTokens(c.Theme()).Canvas }),
 	)
 	rootSize := root.Size()
 	isCompactNav := func() bool {
-		if cw := rootSize.Get().Width; cw > 0 {
-			return cw < 920
+		cw := rootSize.Peek().Width
+		if cw <= 0 {
+			cw = c.Size().Get().Width
 		}
-		vw := c.Size().Get().Width
-		return vw > 0 && vw < 920
+		return cw > 0 && cw < 920
 	}
 	type shellKey struct {
 		rev     uint64
@@ -1526,6 +1544,69 @@ func pantryStatusText(exhausted, opened bool) string {
 		return "已开封"
 	}
 	return "未开封"
+}
+
+func renderToolsStatusBanner(w *Workspace, tok theme.Tokens) {
+	c := ui.Current()
+	if w.Error != "" {
+		ui.Row().Key("tools-error-banner").Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.DangerBg), s.BorderWidth(1), s.BorderColor(tok.Danger), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Text(w.Error).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.DangerText), s.Grow(1), s.MinWidth(0))
+			if w.PantryRetry != nil {
+				components.Button("重试", components.ButtonSecondary).OnClick(func() {
+					w.PantryRetry()
+					w.Invalidate()
+				})
+			}
+			components.Button("关闭", components.ButtonGhost).OnClick(func() {
+				w.Error = ""
+				w.Invalidate()
+			})
+		})
+	} else if w.Status != "" {
+		ui.Row().Key("tools-status-banner").Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.SuccessBg), s.BorderWidth(1), s.BorderColor(tok.Success.Alpha(.4)), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Text(w.Status).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Bold), s.TextColor(tok.SuccessText), s.Grow(1), s.MinWidth(0))
+			if w.PantryExportJSON != "" {
+				components.Button("复制 JSON", components.ButtonSecondary).OnClick(func() {
+					c.WriteClipboard(w.PantryExportJSON)
+					w.Status = "已复制贴标清单 JSON"
+					w.Invalidate()
+				})
+			}
+			components.Button("关闭", components.ButtonGhost).OnClick(func() {
+				w.Status = ""
+				w.PantryExportJSON = ""
+				w.Invalidate()
+			})
+		})
+	}
+}
+
+func pantryEffectiveStatusKey(item runs.PantryItem, meta PantryItemMeta, asOf time.Time) (statusKey, label string) {
+	if item.Exhausted || item.Status == "exhausted" {
+		return "exhausted", "已用尽"
+	}
+	lc := pantryEffectiveLifecycle(item, meta, asOf)
+	daysRem := lc.DaysRemaining
+	if daysRem == nil && item.DaysRemaining != nil {
+		d := int(*item.DaysRemaining)
+		daysRem = &d
+	}
+	if lc.IsExpired || item.Status == "expired" || (daysRem != nil && *daysRem < 0) {
+		return "expired", "已过期"
+	}
+	if lc.IsNearExpiry || item.Status == "near_expiry" || (daysRem != nil && *daysRem >= 0 && *daysRem <= 30) {
+		if daysRem != nil && *daysRem == 0 {
+			return "near_expiry", "今日到期"
+		}
+		return "near_expiry", "临期"
+	}
+	if pantryIsDepleted(item, meta) {
+		return "exhausted", "已耗尽"
+	}
+	if item.OpenedOn != "" || item.Status == "opened" {
+		return "opened", "已开封"
+	}
+	return "unopened", "未开封"
 }
 
 func pantryItemStatus(item runs.PantryItem) string {

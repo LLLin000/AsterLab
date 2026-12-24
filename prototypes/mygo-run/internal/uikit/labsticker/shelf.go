@@ -119,7 +119,7 @@ func itemHeightDIP(item ShelfItem) float32 {
 // pair into balanced side-by-side cabinet bays, while fuller zones span the cabinet width.
 func RenderShelfGrid(tiers []ShelfTier, opts ShelfRenderOptions) {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	// TODO(mygo 1.0): .Gap(t.Space(4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(4))).Children(func() {
 		for i := 0; i < len(tiers); {
@@ -158,7 +158,7 @@ func RenderShelfTier(tier ShelfTier, onSelect func(ShelfItem)) {
 // RenderShelfTierWithOptions renders a laboratory cabinet tier configured by ShelfRenderOptions.
 func RenderShelfTierWithOptions(tier ShelfTier, opts ShelfRenderOptions) {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	tok := theme.GetTokens(t)
 
 	// Top-lit recessed cabinet interior & beveled deck colors derived strictly from tokens.
@@ -417,7 +417,7 @@ func renderEmptyShelfBay(
 	opts ShelfRenderOptions,
 ) {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	// TODO(mygo 1.0): .Border(tok.Border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	// TODO(mygo 1.0): .InsetShadow(tok.Text.Alpha(0.06)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.InsetShadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -479,7 +479,7 @@ func clampFloat32(v, lo, hi float32) float32 {
 // sticker showcase grid for documentation and visual inspection.
 func RenderStickerCatalogSheet() {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	tok := theme.GetTokens(t)
 	specs := AllVessels()
 	stageTop := tok.Canvas.Mix(tok.BorderStrong, 0.22)
@@ -563,7 +563,7 @@ func RenderStickerCatalogSheet() {
 // RenderBoxCatalogSheet renders the 5 BioRender-style storage box & tube rack die-cut stickers.
 func RenderBoxCatalogSheet() {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	tok := theme.GetTokens(t)
 	specs := AllBoxes()
 	stageTop := tok.Canvas.Mix(tok.BorderStrong, 0.22)
