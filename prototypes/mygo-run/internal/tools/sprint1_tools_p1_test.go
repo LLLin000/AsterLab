@@ -241,9 +241,9 @@ func TestSprint1MobileReagentDetailStickyDispenseAction(t *testing.T) {
 	if editRect.H < 44 {
 		t.Fatalf("expected mobile 编辑 touch target >= 44px, got %.1f", editRect.H)
 	}
-	deductRect, ok := tt.Find("-10 μL")
+	deductRect, ok := tt.Find("-5 mL")
 	if !ok || deductRect.H < 44 {
-		t.Fatalf("expected >=44px glove quick-deduct button, ok=%v rect=%+v texts=%v", ok, deductRect, tt.Texts())
+		t.Fatalf("expected >=44px adaptive-unit mL glove quick-deduct button, ok=%v rect=%+v texts=%v", ok, deductRect, tt.Texts())
 	}
 }
 

@@ -346,12 +346,34 @@ var virtualAdapterTokens = []string{
 	"radmin", "npcap", "bridge", "virbr",
 }
 
-func isVirtualLANAdapter(name string, ip4 net.IP) bool {
+var dockerOrVirtualAdapterTokens = []string{
+	"docker", "br-", "veth", "wsl", "vbox", "virtual", "hyper-v",
+	"vethernet", "vmnet", "tun", "tap",
+}
+
+func looksLikeDockerOrVirtualName(name string) bool {
+	low := strings.ToLower(strings.TrimSpace(name))
+	for _, tok := range dockerOrVirtualAdapterTokens {
+		if strings.Contains(low, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func isVirtualLANAdapterName(name string) bool {
 	low := strings.ToLower(strings.TrimSpace(name))
 	for _, tok := range virtualAdapterTokens {
 		if strings.Contains(low, tok) {
 			return true
 		}
+	}
+	return looksLikeDockerOrVirtualName(name)
+}
+
+func isVirtualLANAdapter(name string, ip4 net.IP) bool {
+	if isVirtualLANAdapterName(name) {
+		return true
 	}
 	if ip4 != nil {
 		// RFC 2544 benchmark / proxy fake-IP range (Clash, Mihomo, sing-box, Surge, Shadowrocket).
@@ -370,8 +392,9 @@ func isVirtualLANAdapter(name string, ip4 net.IP) bool {
 		if ip4[0] == 169 && ip4[1] == 254 {
 			return true
 		}
-		// Docker default bridge subnet.
-		if ip4[0] == 172 && ip4[1] == 17 {
+		// Only treat 172.17.0.0/16 as Docker when the adapter name looks virtual;
+		// many campus/enterprise Wi-Fi networks legitimately assign 172.17.x.x.
+		if ip4[0] == 172 && ip4[1] == 17 && looksLikeDockerOrVirtualName(name) {
 			return true
 		}
 	}
@@ -394,8 +417,24 @@ func isProxyFakeOrLinkLocalIPv4(ip4 net.IP) bool {
 }
 
 func isPreferredPhysicalAdapterName(name string) bool {
+	if isVirtualLANAdapterName(name) {
+		return false
+	}
 	low := strings.ToLower(strings.TrimSpace(name))
-	for _, tok := range []string{"wi-fi", "wifi", "wlan", "en0", "en1", "ethernet", "以太网", "eth", "enp", "wlp"} {
+	for _, tok := range []string{"wi-fi", "wifi", "wlan", "en0", "en1", "ethernet", "以太网", "eth", "enp", "wlp", "无线"} {
+		if strings.Contains(low, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func isClearPhysicalNICName(name string) bool {
+	if isVirtualLANAdapterName(name) {
+		return false
+	}
+	low := strings.ToLower(strings.TrimSpace(name))
+	for _, tok := range []string{"wlan", "wi-fi", "wifi", "ethernet", "以太网", "en0", "eth0", "无线"} {
 		if strings.Contains(low, tok) {
 			return true
 		}
@@ -429,11 +468,14 @@ func rankLANIPv4Candidates(raw []rawLANAdapter) []LANAdapterCandidate {
 		case ip4[0] == 172 && ip4[1] >= 16 && ip4[1] <= 31:
 			score = 20
 		}
-		if isPreferredPhysicalAdapterName(item.name) {
-			score += 15
-		}
 		if isVirtualLANAdapter(item.name, ip4) {
 			score -= 1000
+		} else {
+			if isClearPhysicalNICName(item.name) {
+				score += 500
+			} else if isPreferredPhysicalAdapterName(item.name) {
+				score += 15
+			}
 		}
 		list = append(list, scored{
 			cand: LANAdapterCandidate{

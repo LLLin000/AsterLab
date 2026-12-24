@@ -2527,6 +2527,7 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 			}
 
 			stateFilterDraft := v.ensureWidgetDraft("dt:"+moduleID+":state_filter", "all")
+			dupMap := computeDataTableUniqueDuplicates(cols, authoredRows)
 			missingCount, abnormalCount := 0, 0
 			for rIdx, pre := range authoredRows {
 				switch v.dataTableRowQualifier(moduleID, rIdx, pre, cols).Category {
@@ -2625,6 +2626,10 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 								}
 								components.TextBox(formSig, components.TextBoxOptions{Placeholder: "列公式，如 (c1+c2)/2"})
 								ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing4))).Children(func() {
+									components.Button("ng/µL → nM", components.ButtonGhost).OnClick(func() {
+										*formBuf = defaultNgULToNMFormula(cols)
+										formSig.Set(*formBuf)
+									})
 									for _, other := range cols {
 										okKey := textValue(other, "key")
 										if okKey == "" || okKey == ckey || textValue(other, "value_kind") == "formula" {
@@ -2758,7 +2763,7 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 							if vkind == "formula" {
 								res, err := EvalFormula(textValue(cm, "formula"), rowVars)
 								if err != nil {
-									ui.Text("—").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+									renderFormulaErrorCell(tok, err)
 								} else {
 									// UI-07: Always format qualifying numbers (>= 1000 or <= 0.001) in native scientific notation.
 									renderSciNumber(tok, res, cunit, float32(tok.TextData), tok.Accent, true)
@@ -2771,6 +2776,7 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 							}
 							cellKey := v.cellDraftKey(moduleID, rIdx, ckey)
 							buf := v.ensureWidgetDraft(cellKey, initStr)
+							dupFirstRow, hasDup := lookupUniqueDuplicate(dupMap, ckey, rIdx)
 							if rowWellExcluded && vkind == "number" && strings.TrimSpace(*buf) != "" {
 								renderStrikethroughExcludedReading(tok, *buf)
 								goto rangeCheck
@@ -2802,28 +2808,58 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 									}
 								}
 								{
-									tb := BorderlessTextInput(tok, buf, float32(tok.TextData), false, "—")
-									tb.Style(style.FontFeatures("tnum"))
-									commit := func() {
-										if strings.TrimSpace(*buf) != strings.TrimSpace(initStr) {
-											syncRowEdit(rIdx, ckey, *buf)
+									renderInput := func() {
+										tb := BorderlessTextInput(tok, buf, float32(tok.TextData), false, "—")
+										tb.Style(style.FontFeatures("tnum"))
+										if hasDup {
+											tb.Style(style.Grow(1), style.MinWidth(0))
 										}
+										commit := func() {
+											if strings.TrimSpace(*buf) != strings.TrimSpace(initStr) {
+												syncRowEdit(rIdx, ckey, *buf)
+											}
+										}
+										tb.OnShortcut(ui.Ctrl, ui.KeyD, func() {
+											if val, ok := fillDownCellValue(authoredRows, rIdx, ckey); ok {
+												*buf = val
+												syncRowEdit(rIdx, ckey, val)
+												v.invalidate()
+											}
+										})
+										tb.OnPaste(func(text string) bool {
+											if !strings.ContainsAny(text, "\t\n\r") {
+												return false
+											}
+											v.applyClipboardToDataTableAt(moduleID, cols, len(authoredRows), rIdx, cIdx, text)
+											v.flushTableCellsToSource(moduleID, cols, authoredRows)
+											return true
+										})
+										tb.OnSubmit(commit)
+										tb.OnFocus(func(focused bool) {
+											if !focused {
+												commit()
+											}
+										})
+										tb.FocusBind(focusedCellSig, cellKey)
 									}
-									tb.OnPaste(func(text string) bool {
-										if !strings.ContainsAny(text, "\t\n\r") {
-											return false
-										}
-										v.applyClipboardToDataTableAt(moduleID, cols, len(authoredRows), rIdx, cIdx, text)
-										v.flushTableCellsToSource(moduleID, cols, authoredRows)
-										return true
-									})
-									tb.OnSubmit(commit)
-									tb.OnFocus(func(focused bool) {
-										if !focused {
-											commit()
-										}
-									})
-									tb.FocusBind(focusedCellSig, cellKey)
+									if hasDup {
+										dupWrap := ui.Row().Key(fmt.Sprintf("dt-dup:%s:%s:%d", moduleID, ckey, rIdx)).Style(
+											style.Width(style.Fill),
+											style.Align(style.Center),
+											style.Gap(float32(tok.Spacing4)),
+											style.Padding(0, float32(tok.Spacing4)),
+											style.Radius(float32(tok.ControlRadius)),
+											style.BorderWidth(1),
+											style.BorderColor(tok.Danger),
+										)
+										dupWrap.Children(func() {
+											renderInput()
+											ui.Text("⚠").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Danger), style.NoShrink(true))
+										})
+										components.Tooltip(dupWrap, fmt.Sprintf("重复值：与第 %d 行冲突", dupFirstRow+1))
+									} else {
+										renderInput()
+									}
 								}
 							} else {
 								if vkind == "number" && strings.TrimSpace(*buf) != "" {
@@ -2836,7 +2872,24 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 								if dispText != "—" {
 									dispText = resolveDataTableCellGroupLabel(ckey, dispText, PlateGroupLabelMap(v.Doc))
 								}
-								ui.Text(dispText).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
+								if hasDup {
+									dupWrap := ui.Row().Key(fmt.Sprintf("dt-dup-ro:%s:%s:%d", moduleID, ckey, rIdx)).Style(
+										style.Width(style.Fill),
+										style.Align(style.Center),
+										style.Gap(float32(tok.Spacing4)),
+										style.Padding(0, float32(tok.Spacing4)),
+										style.Radius(float32(tok.ControlRadius)),
+										style.BorderWidth(1),
+										style.BorderColor(tok.Danger),
+									)
+									dupWrap.Children(func() {
+										ui.Text(dispText).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+										ui.Text("⚠").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Danger), style.NoShrink(true))
+									})
+									components.Tooltip(dupWrap, fmt.Sprintf("重复值：与第 %d 行冲突", dupFirstRow+1))
+								} else {
+									ui.Text(dispText).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
+								}
 							}
 						rangeCheck:
 							if q, qOK := classifyDataTableToken(strings.TrimSpace(initStr)); qOK && q.Category != "ok" {
@@ -3468,6 +3521,7 @@ func (v *View) renderDataTable(data map[string]any) {
 			})
 
 			visLegacyRow := 0
+			legacyDupMap := computeDataTableUniqueDuplicates(cols, authoredRows)
 			ui.Column().Style(
 				style.Width(style.Fill),
 				style.Radius(float32(tok.ControlRadius)),
@@ -3516,7 +3570,7 @@ func (v *View) renderDataTable(data map[string]any) {
 								expr := textValue(cm, "formula")
 								res, err := EvalFormula(expr, rowVars)
 								if err != nil {
-									ui.Text("—").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+									renderFormulaErrorCell(tok, err)
 								} else {
 									txt := formatNumber(round4(res))
 									if cunit != "" {
@@ -3541,21 +3595,49 @@ func (v *View) renderDataTable(data map[string]any) {
 									*buf = saved
 								}
 							}
+							legacyDupFirst, legacyHasDup := lookupUniqueDuplicate(legacyDupMap, ckey, rIdx)
 							if interactiveRun {
 								bufSig := stringSignalFromPtr(v, "dt_cell_sig:"+cellKey, buf)
-								tb := components.TextBox(bufSig, components.TextBoxOptions{Placeholder: "输入"})
 								eColIdx := editableColPos[ckey]
 								rowIdxSnap := rIdx
 								colKeySnap := ckey
-								tb.OnPaste(func(text string) bool {
-									if !strings.ContainsAny(text, "\t\n\r") {
-										return false
+								renderLegacyInput := func() {
+									tb := components.TextBox(bufSig, components.TextBoxOptions{Placeholder: "输入"})
+									if legacyHasDup {
+										tb.Style(style.Grow(1), style.MinWidth(0))
 									}
-									v.applyClipboardToDataTableAt(moduleID, cols, len(authoredRows), rowIdxSnap, eColIdx, text)
-									return true
-								})
-								tb.OnTextKey(func(k ui.TextKey) bool {
-									switch k.Key {
+									tb.OnPaste(func(text string) bool {
+										if !strings.ContainsAny(text, "\t\n\r") {
+											return false
+										}
+										v.applyClipboardToDataTableAt(moduleID, cols, len(authoredRows), rowIdxSnap, eColIdx, text)
+										return true
+									})
+									tb.OnTextKey(func(k ui.TextKey) bool {
+										if k.Key == ui.KeyD && k.Mods&ui.Ctrl != 0 {
+											if val, ok := fillDownCellValue(authoredRows, rowIdxSnap, colKeySnap); ok {
+												*buf = val
+												bufSig.Set(val)
+												v.setTableCell(moduleID, v.cellDraftKey(moduleID, rowIdxSnap, colKeySnap), val)
+												v.invalidate()
+												return true
+											}
+											if rowIdxSnap > 0 {
+												aboveKey := v.cellDraftKey(moduleID, rowIdxSnap-1, colKeySnap)
+												aboveVal := v.dataTableCellVal(moduleID, rowIdxSnap-1, colKeySnap, nil)
+												if v.TableCells != nil && v.TableCells[moduleID] != nil {
+													if saved, exists := v.TableCells[moduleID][aboveKey]; exists {
+														aboveVal = saved
+													}
+												}
+												*buf = aboveVal
+												bufSig.Set(aboveVal)
+												v.setTableCell(moduleID, v.cellDraftKey(moduleID, rowIdxSnap, colKeySnap), aboveVal)
+												v.invalidate()
+												return true
+											}
+										}
+										switch k.Key {
 									case ui.KeyDown:
 										if rowIdxSnap+1 < rowCount {
 											*buf = k.Text()
@@ -3627,12 +3709,48 @@ func (v *View) renderDataTable(data map[string]any) {
 								})
 								tb.FocusBind(focusedCellSig, cellKey)
 								v.setTableCell(moduleID, cellKey, *buf)
+								}
+								if legacyHasDup {
+									dupWrap := ui.Row().Key(fmt.Sprintf("dt-leg-dup:%s:%s:%d", moduleID, ckey, rIdx)).Style(
+										style.Width(style.Fill),
+										style.Align(style.Center),
+										style.Gap(float32(tok.Spacing4)),
+										style.Padding(0, float32(tok.Spacing4)),
+										style.Radius(float32(tok.ControlRadius)),
+										style.BorderWidth(1),
+										style.BorderColor(tok.Danger),
+									)
+									dupWrap.Children(func() {
+										renderLegacyInput()
+										ui.Text("⚠").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Danger), style.NoShrink(true))
+									})
+									components.Tooltip(dupWrap, fmt.Sprintf("重复值：与第 %d 行冲突", legacyDupFirst+1))
+								} else {
+									renderLegacyInput()
+								}
 							} else {
 								dispText := firstNonEmpty(*buf, "—")
 								if dispText != "—" {
 									dispText = resolveDataTableCellGroupLabel(ckey, dispText, PlateGroupLabelMap(v.Doc))
 								}
-								ui.Text(dispText).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+								if legacyHasDup {
+									dupWrap := ui.Row().Key(fmt.Sprintf("dt-leg-dup-ro:%s:%s:%d", moduleID, ckey, rIdx)).Style(
+										style.Width(style.Fill),
+										style.Align(style.Center),
+										style.Gap(float32(tok.Spacing4)),
+										style.Padding(0, float32(tok.Spacing4)),
+										style.Radius(float32(tok.ControlRadius)),
+										style.BorderWidth(1),
+										style.BorderColor(tok.Danger),
+									)
+									dupWrap.Children(func() {
+										ui.Text(dispText).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.Grow(1), style.MinWidth(0))
+										ui.Text("⚠").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Danger), style.NoShrink(true))
+									})
+									components.Tooltip(dupWrap, fmt.Sprintf("重复值：与第 %d 行冲突", legacyDupFirst+1))
+								} else {
+									ui.Text(dispText).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+								}
 							}
 							if qBadge, qOK := classifyDataTableToken(*buf); qOK && qBadge.Category != "ok" {
 								bv := components.BadgeWarning
@@ -3809,7 +3927,7 @@ func (v *View) renderMobileDataTableCards(
 								expr := textValue(cm, "formula")
 								res, err := EvalFormula(expr, rowVars)
 								if err != nil {
-									ui.Text("—").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+									renderFormulaErrorCell(tok, err)
 								} else {
 									txt := formatNumber(round4(res))
 									if cunit != "" {
@@ -4076,6 +4194,11 @@ func (v *View) renderDataTableAddColBar(tok theme.Tokens, moduleID string, cols 
 					return
 				}
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Text("快捷模板：").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					components.Button("ng/µL → nM", components.ButtonGhost).OnClick(func() {
+						*newFormula = defaultNgULToNMFormula(cols)
+						formSig.Set(*newFormula)
+					})
 					ui.Text("点选列插入：").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 					for _, cm := range cols {
 						if textValue(cm, "value_kind") == "formula" {
@@ -5741,13 +5864,21 @@ type xyCurveRefLine struct {
 	Label string
 }
 
+type xyCurveEventLine struct {
+	X     float64
+	Label string
+}
+
 type xyCurveConfig struct {
 	XCol     string
 	YCols    []string
 	GroupCol string
 	XScale   string // "linear" | "log10"
 	YScale   string // "linear" | "log10"
+	Y2Label  string
+	YAxes    map[string]string // colKey -> "y" | "y2"
 	RefLines []xyCurveRefLine
+	Events   []xyCurveEventLine
 }
 
 type xyCurvePoint struct {
@@ -5760,6 +5891,7 @@ type xyCurvePoint struct {
 	YColKey  string
 	YLabel   string
 	YUnit    string
+	Axis     string // "y" | "y2"
 }
 
 type xyCurveSeries struct {
@@ -5767,6 +5899,7 @@ type xyCurveSeries struct {
 	YColKey string
 	YLabel  string
 	YUnit   string
+	Axis    string // "y" | "y2"
 	Points  []xyCurvePoint
 }
 
@@ -5777,6 +5910,9 @@ type xyCurveData struct {
 	XUnit         string
 	YLabel        string
 	YUnit         string
+	HasY2         bool
+	Y2Label       string
+	Y2Unit        string
 	Series        []xyCurveSeries
 	AllXPositive  bool
 	AllYPositive  bool
@@ -5787,6 +5923,7 @@ type xyCurveData struct {
 	TextCols      []map[string]any
 	MinX, MaxX    float64
 	MinY, MaxY    float64
+	MinY2, MaxY2  float64
 }
 
 func xyIsFinite(v float64) bool {
@@ -5832,11 +5969,29 @@ func parseXYCurveConfig(raw any) xyCurveConfig {
 		cfg.YCols = append([]string(nil), ysStr...)
 	}
 	cfg.GroupCol = textValue(m, "group_col")
+	cfg.Y2Label = textValue(m, "y2_label")
 	if strings.EqualFold(textValue(m, "x_scale"), "log10") {
 		cfg.XScale = "log10"
 	}
 	if strings.EqualFold(textValue(m, "y_scale"), "log10") {
 		cfg.YScale = "log10"
+	}
+	// Optional per-series axis overrides: series: [{col: "do_pct", axis: "y2"}]
+	var rawSeries []map[string]any
+	if ms := mapSlice(m["series"]); len(ms) > 0 {
+		rawSeries = ms
+	} else if typed, ok := m["series"].([]map[string]any); ok {
+		rawSeries = typed
+	}
+	for _, sm := range rawSeries {
+		colKey := firstNonEmpty(textValue(sm, "col"), textValue(sm, "y_col"), textValue(sm, "key"))
+		ax := strings.ToLower(strings.TrimSpace(textValue(sm, "axis")))
+		if colKey != "" && ax == "y2" {
+			if cfg.YAxes == nil {
+				cfg.YAxes = map[string]string{}
+			}
+			cfg.YAxes[colKey] = "y2"
+		}
 	}
 	var rawRefs []map[string]any
 	if ms := mapSlice(m["ref_lines"]); len(ms) > 0 {
@@ -5857,6 +6012,23 @@ func parseXYCurveConfig(raw any) xyCurveConfig {
 			Axis:  axis,
 			Value: val,
 			Label: textValue(rm, "label"),
+		})
+	}
+	// Optional vertical X-axis event lines: events: [{x: 4, label: "IPTG 诱导"}]
+	var rawEvents []map[string]any
+	if ms := mapSlice(m["events"]); len(ms) > 0 {
+		rawEvents = ms
+	} else if typed, ok := m["events"].([]map[string]any); ok {
+		rawEvents = typed
+	}
+	for _, em := range rawEvents {
+		xv, ok := numericValue(em["x"])
+		if !ok || !xyIsFinite(xv) {
+			continue
+		}
+		cfg.Events = append(cfg.Events, xyCurveEventLine{
+			X:     xv,
+			Label: textValue(em, "label"),
 		})
 	}
 	return cfg
@@ -6027,7 +6199,18 @@ func extractXYCurveSeries(cols, rows []map[string]any, cfg xyCurveConfig) xyCurv
 
 	// Collect series & points
 	seriesIdx := map[string]int{}
-	addPoint := func(seriesName, yKey, yLabel, yUnit string, pt xyCurvePoint) {
+	axisForCol := func(yc map[string]any, yKey string) string {
+		if cfg.YAxes != nil {
+			if strings.EqualFold(cfg.YAxes[yKey], "y2") {
+				return "y2"
+			}
+		}
+		if strings.EqualFold(strings.TrimSpace(textValue(yc, "axis")), "y2") {
+			return "y2"
+		}
+		return "y"
+	}
+	addPoint := func(seriesName, yKey, yLabel, yUnit, axis string, pt xyCurvePoint) {
 		idx, ok := seriesIdx[seriesName]
 		if !ok {
 			idx = len(out.Series)
@@ -6037,8 +6220,10 @@ func extractXYCurveSeries(cols, rows []map[string]any, cfg xyCurveConfig) xyCurv
 				YColKey: yKey,
 				YLabel:  yLabel,
 				YUnit:   yUnit,
+				Axis:    axis,
 			})
 		}
+		pt.Axis = axis
 		out.Series[idx].Points = append(out.Series[idx].Points, pt)
 		out.TotalPoints++
 	}
@@ -6053,6 +6238,7 @@ func extractXYCurveSeries(cols, rows []map[string]any, cfg xyCurveConfig) xyCurv
 			yKey := textValue(yc, "key")
 			yLabel := firstNonEmpty(textValue(yc, "label"), yKey)
 			yUnit := DisplayUnit(textValue(yc, "unit"))
+			yAxis := axisForCol(yc, yKey)
 			yv, yok := xyRowValue(r, yc, rowVarsList[rIdx])
 			if !yok {
 				continue
@@ -6096,7 +6282,7 @@ func extractXYCurveSeries(cols, rows []map[string]any, cfg xyCurveConfig) xyCurv
 					sName = gv + " · " + yLabel
 				}
 			}
-			addPoint(sName, yKey, yLabel, yUnit, xyCurvePoint{
+			addPoint(sName, yKey, yLabel, yUnit, yAxis, xyCurvePoint{
 				X:        xv,
 				Y:        yv,
 				PlotX:    px,
@@ -6106,6 +6292,7 @@ func extractXYCurveSeries(cols, rows []map[string]any, cfg xyCurveConfig) xyCurv
 				YColKey:  yKey,
 				YLabel:   yLabel,
 				YUnit:    yUnit,
+				Axis:     yAxis,
 			})
 		}
 	}
@@ -6134,13 +6321,22 @@ func extractXYCurveSeries(cols, rows []map[string]any, cfg xyCurveConfig) xyCurv
 		out.Series[i].Points = pts
 	}
 
-	// Compute shared Y axis label/unit
-	if len(yCols) == 1 {
-		out.YLabel = firstNonEmpty(textValue(yCols[0], "label"), textValue(yCols[0], "key"))
-		out.YUnit = DisplayUnit(textValue(yCols[0], "unit"))
-	} else {
-		sharedUnit := DisplayUnit(textValue(yCols[0], "unit"))
-		for _, yc := range yCols[1:] {
+	// Partition primary Y1 vs secondary Y2 columns for labels & bounds
+	var y1Cols, y2Cols []map[string]any
+	for _, yc := range yCols {
+		if axisForCol(yc, textValue(yc, "key")) == "y2" {
+			y2Cols = append(y2Cols, yc)
+		} else {
+			y1Cols = append(y1Cols, yc)
+		}
+	}
+	out.HasY2 = len(y2Cols) > 0
+	if len(y1Cols) == 1 {
+		out.YLabel = firstNonEmpty(textValue(y1Cols[0], "label"), textValue(y1Cols[0], "key"))
+		out.YUnit = DisplayUnit(textValue(y1Cols[0], "unit"))
+	} else if len(y1Cols) > 1 {
+		sharedUnit := DisplayUnit(textValue(y1Cols[0], "unit"))
+		for _, yc := range y1Cols[1:] {
 			if DisplayUnit(textValue(yc, "unit")) != sharedUnit {
 				sharedUnit = ""
 				break
@@ -6148,19 +6344,33 @@ func extractXYCurveSeries(cols, rows []map[string]any, cfg xyCurveConfig) xyCurv
 		}
 		out.YUnit = sharedUnit
 	}
+	if out.HasY2 {
+		if strings.TrimSpace(cfg.Y2Label) != "" {
+			out.Y2Label = strings.TrimSpace(cfg.Y2Label)
+		} else if len(y2Cols) == 1 {
+			out.Y2Label = firstNonEmpty(textValue(y2Cols[0], "label"), textValue(y2Cols[0], "key"))
+		}
+		sharedY2Unit := DisplayUnit(textValue(y2Cols[0], "unit"))
+		for _, yc := range y2Cols[1:] {
+			if DisplayUnit(textValue(yc, "unit")) != sharedY2Unit {
+				sharedY2Unit = ""
+				break
+			}
+		}
+		out.Y2Unit = sharedY2Unit
+	}
 
 	out.HasValidCurve = out.TotalPoints >= 2
 	if !out.HasValidCurve {
 		return out
 	}
 
-	// Compute axis bounds across plotted points & valid ref_lines
-	first := true
-	include := func(px, py float64) {
-		if first {
+	// Compute axis bounds across plotted points, ref_lines, and event lines
+	firstX, firstY1, firstY2 := true, true, true
+	includeX := func(px float64) {
+		if firstX {
 			out.MinX, out.MaxX = px, px
-			out.MinY, out.MaxY = py, py
-			first = false
+			firstX = false
 			return
 		}
 		if px < out.MinX {
@@ -6169,6 +6379,13 @@ func extractXYCurveSeries(cols, rows []map[string]any, cfg xyCurveConfig) xyCurv
 		if px > out.MaxX {
 			out.MaxX = px
 		}
+	}
+	includeY1 := func(py float64) {
+		if firstY1 {
+			out.MinY, out.MaxY = py, py
+			firstY1 = false
+			return
+		}
 		if py < out.MinY {
 			out.MinY = py
 		}
@@ -6176,10 +6393,38 @@ func extractXYCurveSeries(cols, rows []map[string]any, cfg xyCurveConfig) xyCurv
 			out.MaxY = py
 		}
 	}
+	includeY2 := func(py float64) {
+		if firstY2 {
+			out.MinY2, out.MaxY2 = py, py
+			firstY2 = false
+			return
+		}
+		if py < out.MinY2 {
+			out.MinY2 = py
+		}
+		if py > out.MaxY2 {
+			out.MaxY2 = py
+		}
+	}
 	for _, s := range out.Series {
 		for _, pt := range s.Points {
-			include(pt.PlotX, pt.PlotY)
+			includeX(pt.PlotX)
+			if s.Axis == "y2" {
+				includeY2(pt.PlotY)
+			} else {
+				includeY1(pt.PlotY)
+			}
 		}
+	}
+	for _, ev := range cfg.Events {
+		vx := ev.X
+		if cfg.XScale == "log10" {
+			if vx <= 0 {
+				continue
+			}
+			vx = math.Log10(vx)
+		}
+		includeX(vx)
 	}
 	for _, rl := range cfg.RefLines {
 		if rl.Axis == "x" {
@@ -6190,12 +6435,7 @@ func extractXYCurveSeries(cols, rows []map[string]any, cfg xyCurveConfig) xyCurv
 				}
 				vx = math.Log10(vx)
 			}
-			if vx < out.MinX {
-				out.MinX = vx
-			}
-			if vx > out.MaxX {
-				out.MaxX = vx
-			}
+			includeX(vx)
 		} else {
 			vy := rl.Value
 			if cfg.YScale == "log10" {
@@ -6204,13 +6444,11 @@ func extractXYCurveSeries(cols, rows []map[string]any, cfg xyCurveConfig) xyCurv
 				}
 				vy = math.Log10(vy)
 			}
-			if vy < out.MinY {
-				out.MinY = vy
-			}
-			if vy > out.MaxY {
-				out.MaxY = vy
-			}
+			includeY1(vy)
 		}
+	}
+	if firstY1 && !firstY2 {
+		out.MinY, out.MaxY = out.MinY2, out.MaxY2
 	}
 
 	padAxis := func(lo, hi float64, frac float64) (float64, float64) {
@@ -6223,6 +6461,9 @@ func extractXYCurveSeries(cols, rows []map[string]any, cfg xyCurveConfig) xyCurv
 	}
 	out.MinX, out.MaxX = padAxis(out.MinX, out.MaxX, 0.03)
 	out.MinY, out.MaxY = padAxis(out.MinY, out.MaxY, 0.08)
+	if out.HasY2 && !firstY2 {
+		out.MinY2, out.MaxY2 = padAxis(out.MinY2, out.MaxY2, 0.08)
+	}
 	return out
 }
 
@@ -6533,12 +6774,16 @@ func (v *View) renderDataTableXYCurve(tok theme.Tokens, dark bool, moduleID stri
 		}
 
 		// Recessed vector XY curve canvas
-		const (
-			padL = float32(56)
-			padR = float32(18)
-			padT = float32(18)
-			padB = float32(34)
-		)
+		padL := float32(56)
+		padR := float32(18)
+		if curve.HasY2 {
+			padR = float32(56)
+		}
+		padT := float32(18)
+		if len(curve.Config.Events) > 0 {
+			padT = float32(28)
+		}
+		padB := float32(34)
 		canvas := ui.Box().Key("dt-xy-canvas:"+moduleID).Style(
 			style.Width(style.Fill),
 			style.Height(float32(tok.Spacing48)*5),
@@ -6546,20 +6791,27 @@ func (v *View) renderDataTableXYCurve(tok theme.Tokens, dark bool, moduleID stri
 			style.Background(tok.Elevated),
 		)
 
-		mapPoint := func(r ui.Rect, px, py float64) (float32, float32) {
+		mapPointAxis := func(r ui.Rect, px, py float64, axis string) (float32, float32) {
 			pw := r.W - padL - padR
 			ph := r.H - padT - padB
 			xSpan := curve.MaxX - curve.MinX
-			ySpan := curve.MaxY - curve.MinY
 			if xSpan <= 0 {
 				xSpan = 1
 			}
+			yMin, yMax := curve.MinY, curve.MaxY
+			if axis == "y2" && curve.HasY2 {
+				yMin, yMax = curve.MinY2, curve.MaxY2
+			}
+			ySpan := yMax - yMin
 			if ySpan <= 0 {
 				ySpan = 1
 			}
 			sx := r.X + padL + float32((px-curve.MinX)/xSpan)*pw
-			sy := r.Y + padT + ph - float32((py-curve.MinY)/ySpan)*ph
+			sy := r.Y + padT + ph - float32((py-yMin)/ySpan)*ph
 			return sx, sy
+		}
+		mapPoint := func(r ui.Rect, px, py float64) (float32, float32) {
+			return mapPointAxis(r, px, py, "y")
 		}
 
 		canvas.OnHover(func(in bool) {
@@ -6578,7 +6830,7 @@ func (v *View) renderDataTableXYCurve(tok theme.Tokens, dark bool, moduleID stri
 			bestDist2 := float32(24 * 24)
 			for sIdx, ser := range curve.Series {
 				for pIdx, pt := range ser.Points {
-					sx, sy := mapPoint(localRect, pt.PlotX, pt.PlotY)
+					sx, sy := mapPointAxis(localRect, pt.PlotX, pt.PlotY, ser.Axis)
 					dx := mx - sx
 					dy := my - sy
 					d2 := dx*dx + dy*dy
@@ -6619,6 +6871,18 @@ func (v *View) renderDataTableXYCurve(tok theme.Tokens, dark bool, moduleID stri
 				lay := p.ShapeText(lbl, tickStyle, padL-float32(tok.Spacing8))
 				p.Text(lay, originX-lay.Width-float32(tok.Spacing8), sy-lay.Height*0.5, tok.TextMuted)
 			}
+			if curve.HasY2 {
+				y2Ticks := niceXYTicks(curve.MinY2, curve.MaxY2, 4, curve.Config.YScale)
+				for _, yt2 := range y2Ticks {
+					_, sy := mapPointAxis(r, curve.MinX, yt2, "y2")
+					if sy < originY-1 || sy > originY+ph+1 {
+						continue
+					}
+					lbl := formatXYTick(yt2, curve.Config.YScale)
+					lay := p.ShapeText(lbl, tickStyle, padR-float32(tok.Spacing8))
+					p.Text(lay, originX+pw+float32(tok.Spacing8), sy-lay.Height*0.5, tok.TextMuted)
+				}
+			}
 			for _, xt := range xTicks {
 				sx, _ := mapPoint(r, xt, curve.MinY)
 				if sx < originX-1 || sx > originX+pw+1 {
@@ -6640,6 +6904,9 @@ func (v *View) renderDataTableXYCurve(tok theme.Tokens, dark bool, moduleID stri
 			// Axis spines
 			p.Line(originX, originY, originX, originY+ph, 1, tok.Border)
 			p.Line(originX, originY+ph, originX+pw, originY+ph, 1, tok.Border)
+			if curve.HasY2 {
+				p.Line(originX+pw, originY, originX+pw, originY+ph, 1, tok.Border)
+			}
 
 			// Compact axis unit labels
 			if curve.YUnit != "" || curve.YLabel != "" {
@@ -6649,8 +6916,20 @@ func (v *View) renderDataTableXYCurve(tok theme.Tokens, dark bool, moduleID stri
 				} else if curve.YLabel != "" {
 					yMeta = curve.YLabel + " (" + curve.YUnit + ")"
 				}
-				lay := p.ShapeText(yMeta, tickStyle, pw*0.6)
+				lay := p.ShapeText(yMeta, tickStyle, pw*0.5)
 				p.Text(lay, originX+float32(tok.Spacing4), r.Y+float32(tok.Spacing4)*0.5, tok.TextMuted)
+			}
+			if curve.HasY2 && (curve.Y2Unit != "" || curve.Y2Label != "") {
+				y2Meta := curve.Y2Label
+				if curve.Y2Unit != "" && !strings.Contains(y2Meta, curve.Y2Unit) {
+					if y2Meta != "" {
+						y2Meta += " (" + curve.Y2Unit + ")"
+					} else {
+						y2Meta = curve.Y2Unit
+					}
+				}
+				lay := p.ShapeText(y2Meta, tickStyle, pw*0.5)
+				p.Text(lay, originX+pw-lay.Width-float32(tok.Spacing4), r.Y+float32(tok.Spacing4)*0.5, tok.TextMuted)
 			}
 			if curve.XLabel != "" || curve.XUnit != "" {
 				xMeta := curve.XLabel
@@ -6663,6 +6942,44 @@ func (v *View) renderDataTableXYCurve(tok theme.Tokens, dark bool, moduleID stri
 				}
 				lay := p.ShapeText(xMeta, tickStyle, pw*0.7)
 				p.Text(lay, originX+pw-lay.Width, originY+ph+lay.Height+float32(tok.Spacing4), tok.TextMuted)
+			}
+
+			// Optional X-axis vertical event lines with top pill label (e.g. "IPTG 诱导")
+			for _, ev := range curve.Config.Events {
+				vx := ev.X
+				if curve.Config.XScale == "log10" {
+					if vx <= 0 {
+						continue
+					}
+					vx = math.Log10(vx)
+				}
+				sx, _ := mapPoint(r, vx, curve.MinY)
+				if sx < originX || sx > originX+pw {
+					continue
+				}
+				var dp ui.Path
+				dp.MoveTo(sx, originY).LineTo(sx, originY+ph).Dash(0, 4, 3)
+				p.StrokePath(&dp, 1, tok.BorderStrong)
+				if strings.TrimSpace(ev.Label) != "" {
+					lay := p.ShapeText(ev.Label, tickStyle, 140)
+					pillW := lay.Width + float32(tok.Spacing12)
+					pillH := lay.Height + float32(tok.Spacing4)
+					bx := sx - pillW*0.5
+					if bx < originX {
+						bx = originX
+					}
+					if bx+pillW > originX+pw {
+						bx = originX + pw - pillW
+					}
+					by := originY - pillH - float32(tok.Spacing4)*0.5
+					if by < r.Y+1 {
+						by = originY + float32(tok.Spacing4)
+					}
+					pillRect := ui.Rect{X: bx, Y: by, W: pillW, H: pillH}
+					p.Fill(pillRect, tok.Surface, float32(tok.PillRadius))
+					p.Border(pillRect, tok.BorderSubtle, 1, float32(tok.PillRadius))
+					p.Text(lay, pillRect.X+float32(tok.Spacing8)*0.75, pillRect.Y+float32(tok.Spacing4)*0.5, tok.Text)
+				}
 			}
 
 			// Optional dashed reference lines
@@ -6729,13 +7046,13 @@ func (v *View) renderDataTableXYCurve(tok theme.Tokens, dark bool, moduleID stri
 					if len(ser.Points) >= 2 {
 						coords := make([][2]float32, len(ser.Points))
 						for i, pt := range ser.Points {
-							sx, sy := mapPoint(r, pt.PlotX, pt.PlotY)
+							sx, sy := mapPointAxis(r, pt.PlotX, pt.PlotY, ser.Axis)
 							coords[i] = [2]float32{sx, sy}
 						}
 						p.StrokePolyline(coords, 1.75, col)
 					}
 					for _, pt := range ser.Points {
-						sx, sy := mapPoint(r, pt.PlotX, pt.PlotY)
+						sx, sy := mapPointAxis(r, pt.PlotX, pt.PlotY, ser.Axis)
 						drawCircleFilled(p, sx, sy, 3.5, col)
 					}
 				}
@@ -6748,9 +7065,10 @@ func (v *View) renderDataTableXYCurve(tok theme.Tokens, dark bool, moduleID stri
 					sIdx, err1 := strconv.Atoi(parts[0])
 					pIdx, err2 := strconv.Atoi(parts[1])
 					if err1 == nil && err2 == nil && sIdx >= 0 && sIdx < len(curve.Series) && pIdx >= 0 && pIdx < len(curve.Series[sIdx].Points) {
-						pt := curve.Series[sIdx].Points[pIdx]
+						ser := curve.Series[sIdx]
+						pt := ser.Points[pIdx]
 						col := xyCurveSeriesColor(tok, dark, len(curve.Series), sIdx)
-						sx, sy := mapPoint(r, pt.PlotX, pt.PlotY)
+						sx, sy := mapPointAxis(r, pt.PlotX, pt.PlotY, ser.Axis)
 
 						// Hairline crosshair
 						p.Line(sx, originY, sx, originY+ph, 1, tok.Border)
@@ -6770,7 +7088,11 @@ func (v *View) renderDataTableXYCurve(tok theme.Tokens, dark bool, moduleID stri
 						if pt.YUnit != "" {
 							yStr += " " + pt.YUnit
 						}
-						readout := fmt.Sprintf("%s · X = %s, Y = %s", pt.Series, xStr, yStr)
+						axisTag := ""
+						if ser.Axis == "y2" {
+							axisTag = " (Y2)"
+						}
+						readout := fmt.Sprintf("%s%s · X = %s, Y = %s", pt.Series, axisTag, xStr, yStr)
 						lay := p.ShapeText(readout, tickStyle, pw-float32(tok.Spacing16))
 						chipW := lay.Width + float32(tok.Spacing16)
 						chipH := lay.Height + float32(tok.Spacing8)
@@ -6786,5 +7108,141 @@ func (v *View) renderDataTableXYCurve(tok theme.Tokens, dark bool, moduleID stri
 				}
 			}
 		})
+	})
+}
+
+// computeDataTableUniqueDuplicates scans columns marked with `unique: true` and returns
+// dupMap[colKey][rowIdx] = firstRowIdx for every colliding non-empty cell (case-insensitive trimmed).
+func computeDataTableUniqueDuplicates(cols, rows []map[string]any) map[string]map[int]int {
+	var dupMap map[string]map[int]int
+	for _, cm := range cols {
+		if u, _ := cm["unique"].(bool); !u {
+			continue
+		}
+		ckey := textValue(cm, "key")
+		if ckey == "" {
+			continue
+		}
+		seen := map[string]int{}
+		for rIdx, r := range rows {
+			if r == nil || r[ckey] == nil {
+				continue
+			}
+			norm := strings.ToLower(strings.TrimSpace(formatAnyValue(r[ckey])))
+			if norm == "" {
+				continue
+			}
+			if firstIdx, exists := seen[norm]; exists {
+				if dupMap == nil {
+					dupMap = map[string]map[int]int{}
+				}
+				if dupMap[ckey] == nil {
+					dupMap[ckey] = map[int]int{}
+				}
+				dupMap[ckey][rIdx] = firstIdx
+				// Also mark the first colliding row so both sides display the conflict indicator.
+				if _, already := dupMap[ckey][firstIdx]; !already {
+					dupMap[ckey][firstIdx] = rIdx
+				}
+			} else {
+				seen[norm] = rIdx
+			}
+		}
+	}
+	return dupMap
+}
+
+func lookupUniqueDuplicate(dupMap map[string]map[int]int, colKey string, rowIdx int) (int, bool) {
+	if dupMap == nil {
+		return 0, false
+	}
+	colDups := dupMap[colKey]
+	if colDups == nil {
+		return 0, false
+	}
+	firstRow, ok := colDups[rowIdx]
+	return firstRow, ok
+}
+
+// fillDownCellValue returns the formatted value from row rIdx-1 for the same column (Ctrl+D fill-down).
+func fillDownCellValue(rows []map[string]any, rowIdx int, colKey string) (string, bool) {
+	if rowIdx <= 0 || rowIdx-1 >= len(rows) || colKey == "" {
+		return "", false
+	}
+	prev := rows[rowIdx-1]
+	if prev == nil || prev[colKey] == nil {
+		return "", true
+	}
+	return formatAnyValue(prev[colKey]), true
+}
+
+// formatFormulaErrorReason translates formula evaluation errors into concise Chinese tooltips.
+func formatFormulaErrorReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.TrimSpace(err.Error())
+	low := strings.ToLower(msg)
+	switch {
+	case strings.Contains(msg, "除数不能为 0"), strings.Contains(msg, "分母不能为 0"), strings.Contains(low, "division by zero"), strings.Contains(low, "divide by zero"):
+		return "公式错误：除数为 0"
+	case strings.Contains(low, "missing variable"):
+		name := msg
+		if i := strings.Index(msg, `"`); i >= 0 {
+			if j := strings.Index(msg[i+1:], `"`); j >= 0 {
+				name = msg[i+1 : i+1+j]
+			}
+		}
+		return "公式错误：未知列名 " + name
+	case strings.Contains(low, "cannot be empty"):
+		return "公式错误：公式为空"
+	case strings.Contains(msg, "缺少"), strings.Contains(msg, "多余"), strings.Contains(msg, "无法识别"), strings.Contains(msg, "未完成"), strings.Contains(msg, "未完整"), strings.Contains(msg, "数字格式无效"):
+		return "公式错误：语法错误（" + msg + "）"
+	case strings.HasPrefix(msg, "公式错误"):
+		return msg
+	default:
+		return "公式错误：" + msg
+	}
+}
+
+func renderFormulaErrorCell(tok theme.Tokens, err error) {
+	reason := formatFormulaErrorReason(err)
+	errBox := ui.Row().Style(
+		style.Align(style.Center),
+		style.Gap(float32(tok.Spacing4)),
+	)
+	errBox.Children(func() {
+		ui.Text("—").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+		ui.Text("⚠").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+	})
+	if reason != "" {
+		components.Tooltip(errBox, reason)
+	}
+}
+
+const ngULToNMFormulaExpr = "(conc * 1000000) / (660 * bp)"
+
+// defaultNgULToNMFormula returns the NGS/molecular ng/µL → nM formula bound to matching columns when present.
+func defaultNgULToNMFormula(cols []map[string]any) string {
+	concKey := "conc"
+	bpKey := "bp"
+	for _, cm := range cols {
+		k := textValue(cm, "key")
+		lk := strings.ToLower(k)
+		if concKey == "conc" && (strings.Contains(lk, "conc") || strings.Contains(lk, "ng")) {
+			concKey = k
+		}
+		if bpKey == "bp" && (strings.Contains(lk, "bp") || strings.Contains(lk, "len") || strings.Contains(lk, "size")) {
+			bpKey = k
+		}
+	}
+	return fmt.Sprintf("(%s * 1000000) / (660 * %s)", concKey, bpKey)
+}
+
+// EvalNgULToNM converts dsDNA mass concentration (ng/µL) and fragment length (bp) to nM.
+func EvalNgULToNM(concNgUL, lengthBP float64) (float64, error) {
+	return EvalFormula(ngULToNMFormulaExpr, map[string]float64{
+		"conc": concNgUL,
+		"bp":   lengthBP,
 	})
 }

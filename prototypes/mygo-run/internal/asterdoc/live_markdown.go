@@ -100,7 +100,7 @@ var (
 	reMDCode          = regexp.MustCompile("`([^`\r\n]+?)`")
 	reMDStrike        = regexp.MustCompile(`~~([^~\r\n]+?)~~`)
 	reWikiBracket     = regexp.MustCompile(`(!?)\[\[([^\]|\r\n]+?)(?:\|([^\]\r\n]*))?\]\]`)
-	reMDInlineMention = regexp.MustCompile(`\[@([^\]\r\n]+)\]\((asterlab://pantry\?code=[^)\r\n]+|#[A-Za-z0-9_.:-]+)\)`)
+	reMDInlineMention = regexp.MustCompile(`\[@([^\]\r\n]+)\]\((asterlab://(?:pantry\?code|vivarium\?cage)=[^)\r\n]+|#[A-Za-z0-9_.:-]+)\)`)
 	reMDFootnoteRef   = regexp.MustCompile(`\[\^([^\s\]\r\n]+)\]`)
 	reMDDisplayMath   = regexp.MustCompile(`^\s*\$\$(.+?)\$\$\s*$`)
 	reMDInlineMath    = regexp.MustCompile(`\$([^\$\r\n]+?)\$`)
@@ -244,6 +244,8 @@ type liveCalloutHooks struct {
 	isFolded      func(key, foldMod, tone string) bool
 	onToggleFold  func(key string, nextFolded bool)
 	onToggleTimer func(moduleID string)
+	lookupReagent func(codeOrName string) (ReagentCapsuleInfo, bool)
+	lookupCage    func(codeOrID string) (CageHoverInfo, bool)
 }
 
 // ComputeLivePreviewDecorations builds MyGo editor LineStyles, Replacements, and Diagnostics
@@ -1020,10 +1022,78 @@ func computeLivePreviewDecorationsFull(
 											ui.Text(rawLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(fgCol), style.SingleLine(true))
 										})
 									})
-									components.Tooltip(pill, tip)
+									if calloutHooks != nil && calloutHooks.lookupReagent != nil {
+										if rInfo, ok := calloutHooks.lookupReagent(codeCapture); ok {
+											renderReagentHoverPreview(pill, tok, rInfo, rawLabel)
+										} else if rInfo, ok := calloutHooks.lookupReagent(rawLabel); ok {
+											renderReagentHoverPreview(pill, tok, rInfo, rawLabel)
+										} else if hasInfo {
+											renderReagentHoverPreview(pill, tok, ReagentCapsuleInfo{
+												ID:        pInfo.ID,
+												Name:      firstNonEmpty(pInfo.Name, rawLabel),
+												LabelCode: pInfo.LabelCode,
+												Location:  pInfo.Location,
+												Status:    pInfo.Status,
+											}, rawLabel)
+										} else {
+											components.Tooltip(pill, tip)
+										}
+									} else if hasInfo {
+										renderReagentHoverPreview(pill, tok, ReagentCapsuleInfo{
+											ID:        pInfo.ID,
+											Name:      firstNonEmpty(pInfo.Name, rawLabel),
+											LabelCode: pInfo.LabelCode,
+											Location:  pInfo.Location,
+											Status:    pInfo.Status,
+										}, rawLabel)
+									} else {
+										components.Tooltip(pill, tip)
+									}
 									pill.OnClick(func() {
 										if onLocatePantry != nil {
 											onLocatePantry(codeCapture)
+										}
+									})
+								})
+							})
+						},
+					})
+				} else if strings.HasPrefix(href, "asterlab://vivarium?cage=") {
+					rawCage := strings.TrimPrefix(href, "asterlab://vivarium?cage=")
+					if dec, err := url.QueryUnescape(rawCage); err == nil && dec != "" {
+						rawCage = dec
+					}
+					chipLabel := "@" + rawLabel
+					chipW := estimateInlinePillWidth(rawLabel, float32(tok.TextMeta), true)
+					cageCapture := rawCage
+					repls = append(repls, editor.Replacement{
+						Start:       lineStart + m[0],
+						End:         lineStart + m[1],
+						Width:       chipW,
+						Interactive: true,
+						Label:       chipLabel,
+						Content: func(e ui.Element, r editor.Replacement) {
+							e.Children(func() {
+								ui.Row().Style(style.Align(style.Center)).Children(func() {
+									pill := ui.ButtonBase().
+										Style(style.Padding(0, float32(tok.Spacing8)*0.75), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(0)).
+										KeepFocus().Label(chipLabel)
+									pill.Children(func() {
+										ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+											ui.Icon(lucide.Box()).Style(style.Width(float32(tok.TextMeta)), style.Height(float32(tok.TextMeta)), style.TextColor(tok.Accent))
+											ui.Text(rawLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Accent), style.SingleLine(true))
+										})
+									})
+									if calloutHooks != nil && calloutHooks.lookupCage != nil {
+										if cInfo, ok := calloutHooks.lookupCage(cageCapture); ok {
+											renderCageHoverPreview(pill, tok, cInfo)
+										} else if cInfo, ok := calloutHooks.lookupCage(rawLabel); ok {
+											renderCageHoverPreview(pill, tok, cInfo)
+										}
+									}
+									pill.OnClick(func() {
+										if onClickTarget != nil && cageCapture != "" {
+											onClickTarget(cageCapture, "")
 										}
 									})
 								})
@@ -1052,6 +1122,13 @@ func computeLivePreviewDecorationsFull(
 											ui.Text(rawLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Accent), style.SingleLine(true))
 										})
 									})
+									if calloutHooks != nil && calloutHooks.lookupCage != nil {
+										if cInfo, ok := calloutHooks.lookupCage(objID); ok {
+											renderCageHoverPreview(pill, tok, cInfo)
+										} else if cInfo, ok := calloutHooks.lookupCage(rawLabel); ok {
+											renderCageHoverPreview(pill, tok, cInfo)
+										}
+									}
 									pill.OnClick(func() {
 										if onClickTarget != nil && objID != "" {
 											onClickTarget(objID, "")
@@ -2457,6 +2534,8 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				v.calloutFoldGen++
 			},
 			onToggleTimer: v.toggleTimerByID,
+			lookupReagent: v.lookupReagentCapsule,
+			lookupCage:    v.LookupVivariumCage,
 		}
 		styles, repls, diags := computeLivePreviewDecorationsFull(
 			curBuf,
@@ -4144,4 +4223,168 @@ func (v *View) applyMobileMentionSelection(it editor.Completion) {
 			v.OnChange(nextSrc)
 		}
 	}
+}
+
+func renderReagentHoverPreview(trigger ui.Element, tok theme.Tokens, info ReagentCapsuleInfo, fallbackName string) {
+	components.PreviewCard(trigger, func(panel ui.Element) {
+		panel.Style(
+			style.Width(float32(tok.Spacing48)*5),
+			style.Padding(float32(tok.Spacing12)),
+			style.Radius(float32(tok.PanelRadius)),
+			style.Background(tok.Surface),
+			style.BorderWidth(1),
+			style.BorderColor(tok.BorderSubtle),
+			style.Gap(float32(tok.Spacing8)),
+		).Children(func() {
+			name := firstNonEmpty(info.Name, fallbackName, info.LabelCode)
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Icon(lucide.FlaskConical()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+				ui.Text(name).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+			})
+			loc := strings.TrimSpace(info.Location)
+			if loc != "" && info.BoxSlot != "" && !strings.Contains(loc, info.BoxSlot) {
+				loc += " · " + info.BoxSlot
+			} else if loc == "" && info.BoxSlot != "" {
+				loc = info.BoxSlot
+			}
+			if loc != "" {
+				ui.Text(loc).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+			}
+			if info.InitialQty > 0 || info.RemainingQty > 0 {
+				ratio := 0.0
+				if info.InitialQty > 0 {
+					ratio = info.RemainingQty / info.InitialQty
+				} else if info.RemainingQty > 0 {
+					ratio = 1.0
+				}
+				if ratio < 0 {
+					ratio = 0
+				}
+				if ratio > 1 {
+					ratio = 1
+				}
+				barCol := tok.Accent
+				switch info.Status {
+				case "expired", "exhausted":
+					barCol = tok.Danger
+				case "near_expiry":
+					barCol = tok.Warning
+				default:
+					if ratio <= 0.2 {
+						barCol = tok.Warning
+					}
+				}
+				unit := strings.TrimSpace(info.QtyUnit)
+				qtyTxt := formatNumber(round4(info.RemainingQty))
+				if unit != "" {
+					qtyTxt += " " + unit
+				}
+				if info.InitialQty > 0 {
+					qtyTxt += " / " + formatNumber(round4(info.InitialQty))
+					if unit != "" {
+						qtyTxt += " " + unit
+					}
+				}
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
+					ui.Text("余量").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					ui.Text(qtyTxt).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+				})
+				ui.Box().Style(
+					style.Width(style.Fill),
+					style.Height(float32(tok.Spacing4)),
+					style.Radius(float32(tok.PillRadius)),
+					style.Background(tok.Elevated),
+					style.Overflow(style.Clip),
+				).Children(func() {
+					ui.Box().Style(
+						style.Width(style.Percent(float32(ratio*100))),
+						style.Height(style.Fill),
+						style.Radius(float32(tok.PillRadius)),
+						style.Background(barCol),
+					)
+				})
+			}
+		})
+	}, ui.PreviewCardOptions{
+		Delay:      250 * time.Millisecond,
+		CloseDelay: -1,
+	})
+}
+
+func renderCageHoverPreview(trigger ui.Element, tok theme.Tokens, info CageHoverInfo) {
+	components.PreviewCard(trigger, func(panel ui.Element) {
+		panel.Style(
+			style.Width(float32(tok.Spacing48)*5),
+			style.Padding(float32(tok.Spacing12)),
+			style.Radius(float32(tok.PanelRadius)),
+			style.Background(tok.Surface),
+			style.BorderWidth(1),
+			style.BorderColor(tok.BorderSubtle),
+			style.Gap(float32(tok.Spacing8)),
+		).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Text(firstNonEmpty(info.Code, "笼位")).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true))
+				if info.Count > 0 {
+					ui.Text(fmt.Sprintf("%d 只", info.Count)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+				}
+			})
+			meta := strings.TrimSpace(info.Strain)
+			if meta == "" {
+				meta = strings.TrimSpace(info.Species)
+			} else if strings.TrimSpace(info.Species) != "" && !strings.Contains(meta, info.Species) {
+				meta = info.Species + " · " + meta
+			}
+			if meta != "" {
+				ui.Text(meta).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+			}
+			if loc := strings.TrimSpace(info.Location); loc != "" {
+				ui.Text(loc).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+			}
+			if info.LatestWeightG > 0 || len(info.WeightSpark) >= 2 {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(float32(tok.Spacing8))).Children(func() {
+					if info.LatestWeightG > 0 {
+						ui.Text(fmt.Sprintf("均重 %.1f g", info.LatestWeightG)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
+					} else {
+						ui.Text("体重趋势").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					}
+					if len(info.WeightSpark) >= 2 {
+						sparkVals := append([]float64(nil), info.WeightSpark...)
+						spark := ui.Box().Style(
+							style.Width(float32(tok.Spacing48)*1.8),
+							style.Height(float32(tok.Spacing24)),
+							style.NoShrink(true),
+						)
+						spark.Draw(func(p *ui.Painter, r ui.Rect) {
+							minV, maxV := sparkVals[0], sparkVals[0]
+							for _, v := range sparkVals[1:] {
+								if v < minV {
+									minV = v
+								}
+								if v > maxV {
+									maxV = v
+								}
+							}
+							span := maxV - minV
+							if span <= 0 {
+								span = 1
+							}
+							pad := float32(2)
+							coords := make([][2]float32, len(sparkVals))
+							for i, v := range sparkVals {
+								fx := r.X + pad + float32(i)/float32(len(sparkVals)-1)*(r.W-pad*2)
+								fy := r.Y + pad + (r.H-pad*2)*(1-float32((v-minV)/span))
+								coords[i] = [2]float32{fx, fy}
+							}
+							p.StrokePolyline(coords, 1.5, tok.Accent)
+							last := coords[len(coords)-1]
+							drawCircleFilled(p, last[0], last[1], 2.5, tok.Accent)
+						})
+					}
+				})
+			}
+		})
+	}, ui.PreviewCardOptions{
+		Delay:      250 * time.Millisecond,
+		CloseDelay: -1,
+	})
 }

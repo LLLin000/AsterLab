@@ -304,6 +304,9 @@ type pantrySprint5State struct {
 	mobileEditMode     bool
 	moreComplianceOpen bool
 	customDeductOpen   bool
+	spotlightBoxID     string
+	spotlightSlot      string
+	spotlightLabel     string
 }
 
 var (
@@ -949,8 +952,211 @@ func convertVolumeUnit(amount float64, fromUnit, toUnit string) (float64, error)
 	return amount * fm / tm, nil
 }
 
+func normalizeMassUnit(u string) string {
+	s := strings.ToLower(strings.TrimSpace(u))
+	switch s {
+	case "μg", "ug", "µg", "微克":
+		return "ug"
+	case "mg", "毫克":
+		return "mg"
+	case "g", "克":
+		return "g"
+	case "kg", "千克", "公斤":
+		return "kg"
+	default:
+		return s
+	}
+}
+
+func isVolumeUnit(u string) bool {
+	switch normalizeVolumeUnit(u) {
+	case "ul", "ml", "l":
+		return true
+	default:
+		return false
+	}
+}
+
+func isMassUnit(u string) bool {
+	switch normalizeMassUnit(u) {
+	case "ug", "mg", "g", "kg":
+		return true
+	default:
+		return false
+	}
+}
+
+func dispenseUnitFamily(u string) []string {
+	switch {
+	case isVolumeUnit(u):
+		return []string{"μL", "mL", "L"}
+	case isMassUnit(u):
+		return []string{"mg", "g", "kg"}
+	default:
+		u = strings.TrimSpace(u)
+		if u == "" {
+			return []string{"μL", "mL", "L"}
+		}
+		return []string{u}
+	}
+}
+
+func samePhysicalUnit(a, b string) bool {
+	if a == b {
+		return true
+	}
+	if isVolumeUnit(a) && isVolumeUnit(b) {
+		return normalizeVolumeUnit(a) == normalizeVolumeUnit(b)
+	}
+	if isMassUnit(a) && isMassUnit(b) {
+		return normalizeMassUnit(a) == normalizeMassUnit(b)
+	}
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+}
+
+func convertQuantityUnit(amount float64, fromUnit, toUnit string) (float64, error) {
+	if isMassUnit(fromUnit) && isMassUnit(toUnit) {
+		f := normalizeMassUnit(fromUnit)
+		t := normalizeMassUnit(toUnit)
+		if f == t {
+			return amount, nil
+		}
+		toG := map[string]float64{"ug": 1e-6, "mg": 0.001, "g": 1.0, "kg": 1000.0}
+		return amount * toG[f] / toG[t], nil
+	}
+	return convertVolumeUnit(amount, fromUnit, toUnit)
+}
+
+type quickDeductPreset struct {
+	Delta float64
+	Unit  string
+	Label string
+}
+
+func quickDeductPresetsForUnit(unit string) []quickDeductPreset {
+	trimmed := strings.TrimSpace(unit)
+	if isVolumeUnit(trimmed) {
+		switch normalizeVolumeUnit(trimmed) {
+		case "ul":
+			return []quickDeductPreset{
+				{Delta: -5, Unit: "μL", Label: "-5 μL"},
+				{Delta: -10, Unit: "μL", Label: "-10 μL"},
+				{Delta: -50, Unit: "μL", Label: "-50 μL"},
+				{Delta: -100, Unit: "μL", Label: "-100 μL"},
+			}
+		case "ml":
+			return []quickDeductPreset{
+				{Delta: -1, Unit: "mL", Label: "-1 mL"},
+				{Delta: -5, Unit: "mL", Label: "-5 mL"},
+				{Delta: -25, Unit: "mL", Label: "-25 mL"},
+				{Delta: -50, Unit: "mL", Label: "-50 mL"},
+			}
+		case "l":
+			return []quickDeductPreset{
+				{Delta: -0.1, Unit: "L", Label: "-0.1 L"},
+				{Delta: -0.5, Unit: "L", Label: "-0.5 L"},
+				{Delta: -1, Unit: "L", Label: "-1 L"},
+				{Delta: -2, Unit: "L", Label: "-2 L"},
+			}
+		}
+	}
+	if isMassUnit(trimmed) {
+		switch normalizeMassUnit(trimmed) {
+		case "mg":
+			return []quickDeductPreset{
+				{Delta: -1, Unit: "mg", Label: "-1 mg"},
+				{Delta: -5, Unit: "mg", Label: "-5 mg"},
+				{Delta: -10, Unit: "mg", Label: "-10 mg"},
+				{Delta: -50, Unit: "mg", Label: "-50 mg"},
+			}
+		case "g":
+			return []quickDeductPreset{
+				{Delta: -0.1, Unit: "g", Label: "-0.1 g"},
+				{Delta: -0.5, Unit: "g", Label: "-0.5 g"},
+				{Delta: -1, Unit: "g", Label: "-1 g"},
+				{Delta: -5, Unit: "g", Label: "-5 g"},
+			}
+		case "kg":
+			return []quickDeductPreset{
+				{Delta: -0.1, Unit: "kg", Label: "-0.1 kg"},
+				{Delta: -0.5, Unit: "kg", Label: "-0.5 kg"},
+				{Delta: -1, Unit: "kg", Label: "-1 kg"},
+				{Delta: -2, Unit: "kg", Label: "-2 kg"},
+			}
+		}
+	}
+	if trimmed == "" {
+		return []quickDeductPreset{
+			{Delta: -1, Unit: "", Label: "-1"},
+			{Delta: -2, Unit: "", Label: "-2"},
+			{Delta: -5, Unit: "", Label: "-5"},
+			{Delta: -10, Unit: "", Label: "-10"},
+		}
+	}
+	return []quickDeductPreset{
+		{Delta: -1, Unit: trimmed, Label: fmt.Sprintf("-1 %s", trimmed)},
+		{Delta: -2, Unit: trimmed, Label: fmt.Sprintf("-2 %s", trimmed)},
+		{Delta: -5, Unit: trimmed, Label: fmt.Sprintf("-5 %s", trimmed)},
+		{Delta: -10, Unit: trimmed, Label: fmt.Sprintf("-10 %s", trimmed)},
+	}
+}
+
+func ensureDispenseUnitInFamily(w *Workspace, stockUnit string) []string {
+	opts := dispenseUnitFamily(stockUnit)
+	for _, u := range opts {
+		if samePhysicalUnit(w.pantryDispenseUnit, u) {
+			return opts
+		}
+	}
+	if len(opts) > 0 {
+		w.pantryDispenseUnit = firstNonEmptyStr(stockUnit, opts[0])
+	}
+	return opts
+}
+
+// renderPantryQtyAndUnitFields renders clearly separated quantity-number and unit inputs
+// so users never accidentally type a numeric quantity into the unit text field.
+func renderPantryQtyAndUnitFields(w *Workspace, tok theme.Tokens, scrubKey, qtyLabel, unitKey string, mobile bool) {
+	c := ui.Current()
+	t := ui.Untrack(c.Theme)
+	scrubW := float32(tok.Spacing48) * 2.4
+	unitMinW := float32(tok.Spacing48) * 2.0
+	if mobile {
+		scrubW = float32(tok.Spacing48) * 2.6
+		unitMinW = float32(tok.Spacing48) * 2.2
+	}
+	ui.Column().Style(s.Gap(float32(tok.Spacing4))).Children(func() {
+		ui.Text(qtyLabel).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true))
+		kit.ScrubNumber(scrubKey, tok, &w.pantryDraftMeta.RemainingQty, kit.ScrubOptions{
+			Unit: "", Min: 0, Max: 100000, Step: 0.5, Decimals: 1, Width: scrubW,
+		})
+	})
+	ui.Box().Style(s.Width(1), s.Height(float32(tok.Spacing24)), s.Background(tok.HairlineDivider), s.NoShrink(true))
+	unitCol := ui.Column().Style(s.MinWidth(unitMinW), s.Gap(float32(tok.Spacing4)))
+	if mobile {
+		unitCol.Style(s.Grow(1))
+	} else {
+		unitCol.Style(s.Width(float32(tok.Spacing48) * 2.4))
+	}
+	unitCol.Children(func() {
+		ui.Text("单位").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true))
+		ui.Box().Style(
+			s.Width(s.Fill),
+			s.Radius(float32(tok.ControlRadius)),
+			s.Background(tok.RecessedWell),
+		).Children(func() {
+			tb := bindPantryTextBox(w, unitKey, &w.pantryDraftMeta.QtyUnit, components.TextBoxOptions{Placeholder: "如 mL / μL / g"})
+			if mobile {
+				tb.Style(s.Width(s.Fill), s.MinHeight(t.Space(11)))
+			} else {
+				tb.Style(s.Width(s.Fill))
+			}
+		})
+	})
+}
+
 // ApplyCustomPantryDispense parses w.pantryDispenseStr with unit w.pantryDispenseUnit
-// (μL / mL / L), converts to the reagent's stock unit, and logs a TxOut ledger transaction.
+// (μL / mL / L or mg / g / kg), converts to the reagent's stock unit, and logs a TxOut ledger transaction.
 func (w *Workspace) ApplyCustomPantryDispense() error {
 	raw := strings.TrimSpace(w.pantryDispenseStr)
 	if raw == "" {
@@ -966,7 +1172,7 @@ func (w *Workspace) ApplyCustomPantryDispense() error {
 	}
 	targetUnit := firstNonEmptyStr(w.pantryDraftMeta.QtyUnit, "mL")
 	srcUnit := firstNonEmptyStr(w.pantryDispenseUnit, targetUnit)
-	delta, cErr := convertVolumeUnit(amt, srcUnit, targetUnit)
+	delta, cErr := convertQuantityUnit(amt, srcUnit, targetUnit)
 	if cErr != nil {
 		w.pantryDialogErr = cErr.Error()
 		return cErr
@@ -978,7 +1184,7 @@ func (w *Workspace) ApplyCustomPantryDispense() error {
 	if prevQty+actualDelta < 0 {
 		actualDelta = -prevQty
 		actualDisp := -actualDelta
-		if conv, cErr2 := convertVolumeUnit(actualDisp, targetUnit, srcUnit); cErr2 == nil {
+		if conv, cErr2 := convertQuantityUnit(actualDisp, targetUnit, srcUnit); cErr2 == nil {
 			actualDisp = conv
 		}
 		note = fmt.Sprintf("实验领用 %g %s（请求 %s %s，按实扣清）", actualDisp, srcUnit, raw, srcUnit)
@@ -1242,6 +1448,12 @@ func quickDispenseSpec(item runs.PantryItem, meta PantryItemMeta, asOf time.Time
 		return "-5 μL", -5, unit, false
 	case norm == "ml" && meta.RemainingQty >= 100:
 		return "-10 mL", -10, unit, false
+	case norm == "l":
+		return "-0.1 L", -0.1, unit, false
+	case norm == "mg":
+		return "-1 mg", -1, unit, false
+	case norm == "g" && meta.RemainingQty >= 100:
+		return "-5 g", -5, unit, false
 	default:
 		return "-1 " + unit, -1, unit, false
 	}
@@ -1261,7 +1473,7 @@ func (w *Workspace) QuickDispensePantryItem(itemID string, delta float64, unit, 
 	if amt > 0 {
 		amt = -amt
 	}
-	if conv, err := convertVolumeUnit(-amt, srcUnit, targetUnit); err == nil {
+	if conv, err := convertQuantityUnit(-amt, srcUnit, targetUnit); err == nil {
 		amt = -conv
 	}
 	op := strings.TrimSpace(firstNonEmptyStr(operator, meta.Operator))
@@ -1277,7 +1489,7 @@ func (w *Workspace) QuickDispensePantryItem(itemID string, delta float64, unit, 
 		reqDisp = delta
 	}
 	actualDisp := -actualDelta
-	if conv, err := convertVolumeUnit(actualDisp, targetUnit, srcUnit); err == nil {
+	if conv, err := convertQuantityUnit(actualDisp, targetUnit, srcUnit); err == nil {
 		actualDisp = conv
 	}
 	note := fmt.Sprintf("快捷领用 %g %s", reqDisp, srcUnit)
@@ -3517,18 +3729,9 @@ func (w *Workspace) renderPantryDetailDialog() {
 								}
 							})
 							if !isBio {
-								// Essential core field #3 (desktop): 规格余量 + 单位 right upfront
-								ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2)), s.Align(s.End)).Children(func() {
-									ui.Column().Style(s.Gap(float32(tok.Spacing4))).Children(func() {
-										ui.Text("规格余量").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true))
-										kit.ScrubNumber("rg-rem-qty-core", tok, &w.pantryDraftMeta.RemainingQty, kit.ScrubOptions{
-											Unit: w.pantryDraftMeta.QtyUnit, Min: 0, Max: 100000, Step: 0.5, Decimals: 1, Width: float32(tok.Spacing48) * 2.8,
-										})
-									})
-									ui.Column().Style(s.Width(float32(tok.Spacing48)*1.5), s.Gap(float32(tok.Spacing4))).Children(func() {
-										ui.Text("单位").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true))
-										bindPantryTextBox(w, "pantry-qty-unit-core", &w.pantryDraftMeta.QtyUnit, components.TextBoxOptions{Placeholder: "mL / μL"})
-									})
+								// Essential core field #3 (desktop): clearly separated 余量数值 + 单位
+								ui.Row().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing12)), s.Align(s.End)).Children(func() {
+									renderPantryQtyAndUnitFields(w, tok, "rg-rem-qty-core", "余量数值", "pantry-qty-unit-core", false)
 								})
 								if p5.moreComplianceOpen {
 									ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
@@ -3657,7 +3860,14 @@ func (w *Workspace) renderPantryDetailDialog() {
 							ui.Text(secTitle).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
 							ui.Spacer()
 							if placedInBox {
+								spotSlot := NormalizeBoxSlot(firstNonEmptyStr(w.pantryDraftMeta.BoxSlot, "A1"))
+								if slots := ItemBoxSlots(w.pantryDraftMeta); len(slots) > 0 {
+									spotSlot = slots[0]
+								}
 								components.Badge(fmt.Sprintf("%s · %s · 孔位 %s", ZoneDisplayPrefix(activeBox.ZoneKey), activeBox.Name, firstNonEmptyStr(w.pantryDraftMeta.BoxSlot, "未选")), components.BadgeAccent)
+								components.Button("定位冻存盒", components.ButtonSecondary).Key("pantry-locate-box").Style(s.NoShrink(true)).OnClick(func() {
+									w.ActivateBoxSpotlight(activeBox.ID, spotSlot, w.PantryName)
+								})
 								components.Button("移出收纳盒", components.ButtonGhost).Key("pantry-detach-box").Style(s.NoShrink(true)).OnClick(func() {
 									w.pantryDraftMeta.BoxID = ""
 									w.pantryDraftMeta.BoxSlot = ""
@@ -3920,18 +4130,10 @@ func (w *Workspace) renderPantryDetailDialog() {
 						if w.pantryDispenseUnit == "" {
 							w.pantryDispenseUnit = firstNonEmptyStr(w.pantryDraftMeta.QtyUnit, "mL")
 						}
+						dispUnitOpts := ensureDispenseUnitInFamily(w, w.pantryDraftMeta.QtyUnit)
 						renderPantryStockMeterState(tok, w.pantryDraftMeta.RemainingQty, w.pantryDraftMeta.LowStockThreshold, w.pantryDraftMeta.QtyUnit, len(w.pantryDraftMeta.StockLedger) > 0, w.pantryStatusIdx == 2)
-						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.End), s.Gap(t.Space(2))).Children(func() {
-							ui.Column().Style(s.Gap(float32(tok.Spacing4))).Children(func() {
-								ui.Text("当前余量").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true))
-								kit.ScrubNumber("rg-rem-qty", tok, &w.pantryDraftMeta.RemainingQty, kit.ScrubOptions{
-									Unit: w.pantryDraftMeta.QtyUnit, Min: 0, Max: 100000, Step: 0.5, Decimals: 1, Width: float32(tok.Spacing48) * 2.6,
-								})
-							})
-							ui.Column().Style(s.Width(float32(tok.Spacing48)*1.3), s.Gap(float32(tok.Spacing4))).Children(func() {
-								ui.Text("单位").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true))
-								bindPantryTextBox(w, "pantry-qty-unit", &w.pantryDraftMeta.QtyUnit, components.TextBoxOptions{Placeholder: "mL"})
-							})
+						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.End), s.Gap(float32(tok.Spacing12))).Children(func() {
+							renderPantryQtyAndUnitFields(w, tok, "rg-rem-qty", "余量数值", "pantry-qty-unit", false)
 							ui.Column().Style(s.Gap(float32(tok.Spacing4))).Children(func() {
 								ui.Text("低库存警戒线").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true))
 								kit.ScrubNumber("rg-low-thr", tok, &w.pantryDraftMeta.LowStockThreshold, kit.ScrubOptions{
@@ -3949,9 +4151,9 @@ func (w *Workspace) renderPantryDetailDialog() {
 								bindPantryTextBox(w, "pantry-dispense-qty", &w.pantryDispenseStr, components.TextBoxOptions{Placeholder: "领用量"})
 							})
 							ui.Row().Style(s.Padding(float32(tok.Spacing4)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.RecessedWell), s.Gap(float32(tok.Spacing4))).Children(func() {
-								for _, unitOpt := range []string{"μL", "mL"} {
+								for _, unitOpt := range dispUnitOpts {
 									unitOpt := unitOpt
-									active := normalizeVolumeUnit(w.pantryDispenseUnit) == normalizeVolumeUnit(unitOpt)
+									active := samePhysicalUnit(w.pantryDispenseUnit, unitOpt)
 									bg, fg := s.Transparent, tok.TextMuted
 									if active {
 										bg, fg = tok.Surface, tok.Text
@@ -4113,8 +4315,9 @@ func (w *Workspace) renderMobilePantryQuickDeductPage(tok theme.Tokens, title st
 	unit := firstNonEmptyStr(meta.QtyUnit, "mL")
 	locText := strings.TrimSpace(firstNonEmptyStr(item.Location, w.PantryLocation))
 	w.EnsurePantryBoxesLoaded()
-	if bx, ok := w.FindPantryBox(meta.BoxID); ok {
-		locText = formatBoxItemLocation(bx, meta.BoxSlot)
+	locatedBox, inCryoBox := w.FindPantryBox(meta.BoxID)
+	if inCryoBox {
+		locText = formatBoxItemLocation(locatedBox, meta.BoxSlot)
 	}
 	if locText == "" {
 		locText = "常温避光"
@@ -4122,37 +4325,9 @@ func (w *Workspace) renderMobilePantryQuickDeductPage(tok theme.Tokens, title st
 	dispName := firstNonEmptyStr(item.Name, w.PantryName, title)
 	btnH := max(float32(tok.Spacing48), t.Space(12))
 
-	// Preset glove-friendly deduct steps (auto-convert μL -> mL for volume items)
-	type deductPreset struct {
-		label string
-		delta float64
-		unit  string
-	}
-	normU := normalizeVolumeUnit(unit)
-	var presets []deductPreset
-	isVolUnit := normU == "ul" || normU == "ml" || normU == "l"
-	if isVolUnit {
-		presets = []deductPreset{
-			{"-5 μL", -5, "μL"},
-			{"-10 μL", -10, "μL"},
-			{"-50 μL", -50, "μL"},
-			{"-100 μL", -100, "μL"},
-		}
-	} else {
-		presets = []deductPreset{
-			{fmt.Sprintf("-1 %s", unit), -1, unit},
-			{fmt.Sprintf("-2 %s", unit), -2, unit},
-			{fmt.Sprintf("-5 %s", unit), -5, unit},
-			{fmt.Sprintf("-10 %s", unit), -10, unit},
-		}
-	}
-	if w.pantryDispenseUnit == "" {
-		if isVolUnit {
-			w.pantryDispenseUnit = "μL"
-		} else {
-			w.pantryDispenseUnit = unit
-		}
-	}
+	// Adaptive glove-friendly deduct presets based on reagent unit (μL/mL/L, mg/g/kg, or count)
+	presets := quickDeductPresetsForUnit(unit)
+	dispUnitOpts := ensureDispenseUnitInFamily(w, unit)
 
 	ui.Column().Key("mb-rg-quick-root").Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas)).Modal().Children(func() {
 		ui.Shortcut(0, ui.KeyEscape, func() {
@@ -4206,10 +4381,39 @@ func (w *Workspace) renderMobilePantryQuickDeductPage(tok theme.Tokens, title st
 						})
 						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Start), s.Gap(t.Space(1))).Children(func() {
 							ui.Text(dispName).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
-							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(1))).Children(func() {
-								ui.Icon(lucide.MapPin()).Style(s.Width(float32(tok.IconSm)), s.Height(float32(tok.IconSm)), s.TextColor(tok.TextMuted), s.NoShrink(true))
-								ui.Text(locText).Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.TextMuted), s.FontFeatures("tnum"), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
-							})
+							if inCryoBox {
+								spotSlot := NormalizeBoxSlot(firstNonEmptyStr(meta.BoxSlot, "A1"))
+								if slots := ItemBoxSlots(meta); len(slots) > 0 {
+									spotSlot = slots[0]
+								}
+								locBtn := ui.ButtonBase().Key("mb-rg-locate-box-btn").Label("定位冻存盒 "+locText).
+									Style(
+										s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+										s.MinHeight(float32(tok.Spacing32)),
+										s.Radius(float32(tok.ControlRadius)),
+										s.Background(tok.RecessedWell),
+										s.BorderWidth(1),
+										s.BorderColor(tok.BorderSubtle),
+										s.Align(s.Center),
+										s.Gap(t.Space(1)),
+										s.MaxWidth(s.Fill),
+									).
+									OnClick(func() {
+										mygo.Haptics.Selection()
+										w.ActivateBoxSpotlight(locatedBox.ID, spotSlot, dispName)
+									})
+								theme.ApplyTactilePress(locBtn)
+								locBtn.Children(func() {
+									ui.Icon(lucide.Crosshair()).Style(s.Width(float32(tok.IconSm)), s.Height(float32(tok.IconSm)), s.TextColor(tok.Accent), s.NoShrink(true))
+									ui.Text(locText).Style(s.FontSize(float32(tok.TextData)), s.FontWeight(s.Medium), s.TextColor(tok.Text), s.FontFeatures("tnum"), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
+									ui.Icon(lucide.ChevronRight()).Style(s.Width(float32(tok.IconSm)), s.Height(float32(tok.IconSm)), s.TextColor(tok.TextMuted), s.NoShrink(true))
+								})
+							} else {
+								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(1))).Children(func() {
+									ui.Icon(lucide.MapPin()).Style(s.Width(float32(tok.IconSm)), s.Height(float32(tok.IconSm)), s.TextColor(tok.TextMuted), s.NoShrink(true))
+									ui.Text(locText).Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.TextMuted), s.FontFeatures("tnum"), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+								})
+							}
 							if foundItem {
 								effKey, effLbl := pantryEffectiveStatusKey(item, meta, w.pantryAsOfTime())
 								ui.Row().Style(s.Width(s.Fill), s.Justify(s.Start)).Children(func() {
@@ -4277,7 +4481,7 @@ func (w *Workspace) renderMobilePantryQuickDeductPage(tok theme.Tokens, title st
 						ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
 							for j := i; j < min(i+2, len(presets)); j++ {
 								pr := presets[j]
-								btn := ui.ButtonBase().Key("mb-rg-deduct-"+pr.label).Label(pr.label).
+								btn := ui.ButtonBase().Key("mb-rg-deduct-"+pr.Label).Label(pr.Label).
 									Style(
 										s.Grow(1),
 										s.Basis(0),
@@ -4291,7 +4495,7 @@ func (w *Workspace) renderMobilePantryQuickDeductPage(tok theme.Tokens, title st
 									).
 									OnClick(func() {
 										mygo.Haptics.Selection()
-										if err := w.QuickDispensePantryItem(w.PantryID, pr.delta, pr.unit, ""); err == nil {
+										if err := w.QuickDispensePantryItem(w.PantryID, pr.Delta, pr.Unit, ""); err == nil {
 											if cur, ok := w.PantryMeta[w.PantryID]; ok {
 												w.pantryDraftMeta = clonePantryMeta(cur)
 											}
@@ -4300,7 +4504,7 @@ func (w *Workspace) renderMobilePantryQuickDeductPage(tok theme.Tokens, title st
 									})
 								theme.ApplyTactilePress(btn)
 								btn.Children(func() {
-									ui.Text(pr.label).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.FontFeatures("tnum"), s.TextColor(tok.Text), s.SingleLine(true))
+									ui.Text(pr.Label).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.FontFeatures("tnum"), s.TextColor(tok.Text), s.SingleLine(true))
 								})
 							}
 						})
@@ -4342,16 +4546,16 @@ func (w *Workspace) renderMobilePantryQuickDeductPage(tok theme.Tokens, title st
 								ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 									bindPantryTextBox(w, "mb-rg-custom-deduct-qty", &w.pantryDispenseStr, components.TextBoxOptions{Placeholder: "输入扣减量"}).Style(s.Width(s.Fill), s.MinHeight(btnH))
 								})
-								if isVolUnit {
-									for _, uOpt := range []string{"μL", "mL"} {
+								if len(dispUnitOpts) > 1 {
+									for _, uOpt := range dispUnitOpts {
 										uOpt := uOpt
-										active := normalizeVolumeUnit(w.pantryDispenseUnit) == normalizeVolumeUnit(uOpt)
+										active := samePhysicalUnit(w.pantryDispenseUnit, uOpt)
 										bg, fg := tok.RecessedWell, tok.TextMuted
 										if active {
 											bg, fg = tok.SelectedRow, tok.Text
 										}
 										ui.ButtonBase().Key("mb-rg-cust-unit-"+uOpt).Label(uOpt).
-											Style(s.MinHeight(btnH), s.Padding(0, float32(tok.Spacing16)), s.Radius(float32(tok.ControlRadius)), s.Background(bg), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).
+											Style(s.MinHeight(btnH), s.Padding(0, float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(bg), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).
 											OnClick(func() {
 												w.pantryDispenseUnit = uOpt
 												w.Invalidate()
@@ -4360,6 +4564,10 @@ func (w *Workspace) renderMobilePantryQuickDeductPage(tok theme.Tokens, title st
 												ui.Text(uOpt).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Semibold), s.TextColor(fg), s.SingleLine(true))
 											})
 									}
+								} else if unit != "" {
+									ui.Box().Style(s.MinHeight(btnH), s.Padding(0, float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.RecessedWell), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+										ui.Text(unit).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Semibold), s.TextColor(tok.TextMuted), s.SingleLine(true))
+									})
 								}
 							})
 							components.Button("确认扣减", components.ButtonPrimary).Key("mb-rg-custom-deduct-confirm").Style(s.Width(s.Fill), s.MinHeight(btnH)).OnClick(func() {
@@ -4492,9 +4700,9 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 						ui.Box().Style(s.Grow(1), s.MinWidth(float32(tok.Spacing48)*2.0)).Children(func() {
 							bindPantryTextBox(w, "mb-pantry-dispense-qty", &w.pantryDispenseStr, components.TextBoxOptions{Placeholder: "领用量"}).Style(s.Width(s.Fill), s.MinHeight(t.Space(11)))
 						})
-						for _, unitOpt := range []string{"μL", "mL"} {
+						for _, unitOpt := range ensureDispenseUnitInFamily(w, w.pantryDraftMeta.QtyUnit) {
 							unitOpt := unitOpt
-							active := normalizeVolumeUnit(w.pantryDispenseUnit) == normalizeVolumeUnit(unitOpt)
+							active := samePhysicalUnit(w.pantryDispenseUnit, unitOpt)
 							variant := components.ButtonGhost
 							if active {
 								variant = components.ButtonSecondary
@@ -4679,18 +4887,9 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 						if w.pantryDraftMeta.QtyUnit == "" {
 							w.pantryDraftMeta.QtyUnit = "mL"
 						}
-						// Essential core field #3 (mobile): 规格余量 + 单位 right upfront
-						ui.Row().Style(s.Width(s.Fill), s.Align(s.End), s.Gap(t.Space(2))).Children(func() {
-							ui.Column().Style(s.Gap(t.Space(1))).Children(func() {
-								ui.Text("规格余量").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-								kit.ScrubNumber("mb-rg-rem-qty-core", tok, &w.pantryDraftMeta.RemainingQty, kit.ScrubOptions{
-									Unit: w.pantryDraftMeta.QtyUnit, Min: 0, Max: 100000, Step: 0.5, Decimals: 1, Width: float32(tok.Spacing48) * 2.8,
-								})
-							})
-							ui.Column().Style(s.Grow(1), s.MinWidth(float32(tok.Spacing48)*1.5), s.Gap(t.Space(1))).Children(func() {
-								ui.Text("单位").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-								bindPantryTextBox(w, "pantry-qty-unit-core", &w.pantryDraftMeta.QtyUnit, components.TextBoxOptions{Placeholder: "mL / μL"}).Style(s.Width(s.Fill), s.MinHeight(t.Space(11)))
-							})
+						// Essential core field #3 (mobile): clearly separated 余量数值 + 单位
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.End), s.Gap(float32(tok.Spacing12))).Children(func() {
+							renderPantryQtyAndUnitFields(w, tok, "mb-rg-rem-qty-core", "余量数值", "pantry-qty-unit-core", true)
 						})
 						if p5.moreComplianceOpen {
 							ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1))).Children(func() {
@@ -5013,17 +5212,8 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 						}
 					})
 					renderPantryStockMeterState(tok, w.pantryDraftMeta.RemainingQty, w.pantryDraftMeta.LowStockThreshold, w.pantryDraftMeta.QtyUnit, len(w.pantryDraftMeta.StockLedger) > 0, w.pantryStatusIdx == 2)
-					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.End), s.Gap(t.Space(2))).Children(func() {
-						ui.Column().Style(s.Gap(t.Space(1))).Children(func() {
-							ui.Text("当前余量").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-							kit.ScrubNumber("mb-rg-rem-qty", tok, &w.pantryDraftMeta.RemainingQty, kit.ScrubOptions{
-								Unit: w.pantryDraftMeta.QtyUnit, Min: 0, Max: 100000, Step: 0.5, Decimals: 1, Width: float32(tok.Spacing48) * 2.8,
-							})
-						})
-						ui.Column().Style(s.Width(float32(tok.Spacing48)*1.6), s.Gap(t.Space(1))).Children(func() {
-							ui.Text("单位").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-							bindPantryTextBox(w, "pantry-qty-unit", &w.pantryDraftMeta.QtyUnit, components.TextBoxOptions{Placeholder: "mL"}).Style(s.Width(s.Fill))
-						})
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.End), s.Gap(float32(tok.Spacing12))).Children(func() {
+						renderPantryQtyAndUnitFields(w, tok, "mb-rg-rem-qty", "余量数值", "pantry-qty-unit", true)
 						ui.Column().Style(s.Gap(t.Space(1))).Children(func() {
 							ui.Text("低库存警戒线").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 							kit.ScrubNumber("mb-rg-low-thr", tok, &w.pantryDraftMeta.LowStockThreshold, kit.ScrubOptions{

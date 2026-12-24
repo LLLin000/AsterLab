@@ -286,6 +286,52 @@ func calendarEventDisplayTitle(ev schedule.Event) string {
 	return ev.Title
 }
 
+func (s *Shell) primaryExperimentDate(filePath, fallback string) string {
+	fp := strings.TrimSpace(filePath)
+	if fp != "" {
+		for _, item := range s.Experiments {
+			if !item.IsDerivedStep && strings.EqualFold(strings.TrimSpace(item.FilePath), fp) && strings.TrimSpace(item.Date) != "" {
+				return strings.TrimSpace(item.Date)
+			}
+		}
+	}
+	return strings.TrimSpace(fallback)
+}
+
+func formatStartHourHHMM(startHour float32) string {
+	if startHour <= 0 {
+		return ""
+	}
+	hr := int(startHour)
+	mn := int((startHour-float32(hr))*60 + 0.5)
+	if mn >= 60 {
+		hr++
+		mn -= 60
+	}
+	if hr < 0 || hr > 23 {
+		return ""
+	}
+	return fmt.Sprintf("%02d:%02d", hr, mn)
+}
+
+func (s *Shell) cascadeExperimentByDays(exp ExperimentItem, deltaDays int) {
+	if s.OnRescheduleExperiment == nil || exp.FilePath == "" || deltaDays == 0 {
+		return
+	}
+	baseYMD := s.primaryExperimentDate(exp.FilePath, exp.Date)
+	baseT, err := time.ParseInLocation("2006-01-02", baseYMD, time.Local)
+	if err != nil {
+		return
+	}
+	targetYMD := baseT.AddDate(0, 0, deltaDays).Format("2006-01-02")
+	hhmm := ""
+	if !exp.IsDerivedStep {
+		hhmm = formatStartHourHHMM(exp.StartHour)
+	}
+	s.OnRescheduleExperiment(exp.FilePath, "cascade:"+targetYMD, hhmm)
+	s.Invalidate()
+}
+
 func (s *Shell) openExperimentInSplit(exp ExperimentItem) {
 	s.DayPopoverOpen = false
 	path := strings.TrimSpace(exp.FilePath)
@@ -1157,6 +1203,14 @@ func (s *Shell) renderMobileAgendaExperimentCard(tok theme.Tokens, exp Experimen
 				s.openExperiment(exp)
 				s.Invalidate()
 			})
+			if s.OnRescheduleExperiment != nil && exp.Stage != StageCompleted && s.primaryExperimentDate(exp.FilePath, exp.Date) != "" {
+				m.Item("级联顺延 +1 天").OnClick(func() {
+					s.cascadeExperimentByDays(exp, 1)
+				})
+				m.Item("级联提前 -1 天").OnClick(func() {
+					s.cascadeExperimentByDays(exp, -1)
+				})
+			}
 			if s.OnVaultDuplicate != nil {
 				m.Item("创建副本到今天").OnClick(func() {
 					s.OnVaultDuplicate(exp.FilePath, s.resolvedToday().Format("2006-01-02"))
@@ -1517,7 +1571,19 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 						})
 						btn.OnDrop(func(dragged ExperimentItem, _ ui.Point) {
 							dragHighlight.Set(false)
-							if dragged.FilePath != "" && s.OnSetExperimentDate != nil {
+							if dragged.FilePath == "" {
+								return
+							}
+							if ui.Current().Modifiers()&ui.Shift != 0 && s.OnRescheduleExperiment != nil {
+								hhmm := ""
+								if !dragged.IsDerivedStep {
+									hhmm = formatStartHourHHMM(dragged.StartHour)
+								}
+								s.OnRescheduleExperiment(dragged.FilePath, "cascade:"+ymd, hhmm)
+								s.Invalidate()
+								return
+							}
+							if s.OnSetExperimentDate != nil {
 								s.OnSetExperimentDate(dragged.FilePath, ymd)
 								s.Invalidate()
 							}
@@ -1804,6 +1870,14 @@ func (s *Shell) renderAppleEventPill(tok theme.Tokens, exp ExperimentItem, compa
 				s.openExperimentInSplit(exp)
 				s.Invalidate()
 			})
+			if s.OnRescheduleExperiment != nil && exp.Stage != StageCompleted && s.primaryExperimentDate(exp.FilePath, exp.Date) != "" {
+				m.Item("级联顺延 +1 天").OnClick(func() {
+					s.cascadeExperimentByDays(exp, 1)
+				})
+				m.Item("级联提前 -1 天").OnClick(func() {
+					s.cascadeExperimentByDays(exp, -1)
+				})
+			}
 			if s.OnVaultDuplicate != nil {
 				m.Item("创建副本到今天").OnClick(func() {
 					s.OnVaultDuplicate(exp.FilePath, s.resolvedToday().Format("2006-01-02"))

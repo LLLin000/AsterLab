@@ -28,6 +28,18 @@ type Tokens struct {
 }
 
 func withDarkroom(t tokens.Tokens) Tokens {
+	if t.Preset == PresetDarkroom {
+		return Tokens{
+			Tokens:           t,
+			DarkroomCanvas:   s.Hex("#000000"),
+			DarkroomSurface:  s.Hex("#0B0303"),
+			DarkroomElevated: s.Hex("#150707"),
+			DarkroomBorder:   s.RGBA(224, 90, 84, 0.14),
+			DarkroomText:     s.Hex("#E05A54"),
+			DarkroomMuted:    s.Hex("#943B37"),
+			DarkroomBadgeBg:  s.RGBA(11, 3, 3, 0.85),
+		}
+	}
 	return Tokens{
 		Tokens:           t,
 		DarkroomCanvas:   s.Hex("#0b0c0e"),
@@ -48,6 +60,8 @@ func normalizePreset(preset string) string {
 		return PresetAmber
 	case PresetZinc:
 		return PresetZinc
+	case PresetDarkroom:
+		return PresetDarkroom
 	default:
 		return PresetPaper
 	}
@@ -59,6 +73,7 @@ const (
 	PresetWarm     = tokens.PresetWarm
 	PresetAmber    = tokens.PresetAmber
 	PresetZinc     = tokens.PresetZinc
+	PresetDarkroom = tokens.PresetDarkroom
 
 	DensityCompact     = tokens.DensityCompact
 	DensityDefault     = tokens.DensityDefault
@@ -75,7 +90,7 @@ func MixColor(c0, c1 s.Color, frac float32) s.Color {
 	return tokens.MixColor(c0, c1, frac)
 }
 
-// SetActiveLook configures the active surface preset ("paper" | "warm" | "amber" | "zinc")
+// SetActiveLook configures the active surface preset ("paper" | "warm" | "amber" | "zinc" | "darkroom")
 // and whether MyGo Liquid Glass refractive surfaces are active.
 func SetActiveLook(preset string, liquidGlass bool) {
 	tokens.SetActiveLook(preset, liquidGlass)

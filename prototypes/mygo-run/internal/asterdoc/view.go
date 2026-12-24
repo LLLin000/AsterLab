@@ -47,6 +47,18 @@ type cachedRatioState struct {
 	state *vizui.RatioPrepBlockState
 }
 
+// CageHoverInfo describes one Vivarium animal cage shown in the inline `@cage`
+// 250ms hover micro-preview card.
+type CageHoverInfo struct {
+	Code          string
+	Species       string
+	Strain        string
+	Count         int
+	Location      string
+	LatestWeightG float64
+	WeightSpark   []float64
+}
+
 // View renders an AsterML document with native modules. It never writes a
 // record: a change replaces the module's fence body and reports the new source
 // to OnChange, leaving validation and persistence to the caller.
@@ -163,6 +175,7 @@ type View struct {
 	OnLocatePantryCode      func(code string)
 	OnOpenPantryDetail      func(code string)
 	LookupPantryReagent     func(codeOrName string) (ReagentCapsuleInfo, bool)
+	LookupVivariumCage      func(codeOrID string) (CageHoverInfo, bool)
 	OnDeductPantryReagent   func(codeOrID string, delta float64, unit, operator, note string) (ReagentCapsuleInfo, error)
 	DefaultOperator         string
 	OnSlashInsert           func(stepID string, afterIndex int, block map[string]any)
@@ -231,6 +244,7 @@ type View struct {
 	plateFactorKey      map[string]string
 	plateStates         map[string]*plateui.InteractionState
 	plateSelections     map[string][]string
+	plateKeyStates      map[string]*PlateKeyState
 	plateInputDrafts    map[string]*string
 	plateFillMode       map[string]int // 0=单值, 1=平铺列表, 2=等比序列
 	plateSerialStart    map[string]*string
@@ -3063,6 +3077,72 @@ func (v *View) plate(p *Plate) {
 		}
 
 		plateGridBox := ui.Column().Key("plate-grid:" + p.ID).Label("孔板网格").Style(style.Width(style.Fill))
+		if !v.ReadOnly && (editable || v.LabMode) {
+			plateGridBox.Focusable()
+			plateGridBox.OnKey(func(ev ui.KeyEvent) bool {
+				if ev.Mods&(ui.Cmd|ui.Ctrl|ui.Alt) != 0 {
+					return false
+				}
+				var keyName string
+				switch ev.Key {
+				case ui.KeyUp:
+					keyName = "up"
+				case ui.KeyDown:
+					keyName = "down"
+				case ui.KeyLeft:
+					keyName = "left"
+				case ui.KeyRight:
+					keyName = "right"
+				case ui.KeySpace:
+					keyName = "space"
+				case ui.Key1:
+					keyName = "1"
+				case ui.Key2:
+					keyName = "2"
+				case ui.Key3:
+					keyName = "3"
+				case ui.Key4:
+					keyName = "4"
+				case ui.Key5:
+					keyName = "5"
+				case ui.Key6:
+					keyName = "6"
+				case ui.Key7:
+					keyName = "7"
+				case ui.Key8:
+					keyName = "8"
+				case ui.Key9:
+					keyName = "9"
+				default:
+					return false
+				}
+				if v.plateKeyStates == nil {
+					v.plateKeyStates = map[string]*PlateKeyState{}
+				}
+				ks := v.plateKeyStates[p.ID]
+				if ks == nil {
+					ks = &PlateKeyState{}
+					v.plateKeyStates[p.ID] = ks
+				}
+				ks.SelectedWells = append([]string(nil), v.plateSelections[p.ID]...)
+				shift := ev.Mods&ui.Shift != 0
+				if !editable && (keyName >= "1" && keyName <= "9") {
+					return false
+				}
+				groupOrder := plateGroupOrderForKeyboard(v.Doc, p)
+				mutated := ApplyPlateKeyAction(p, ks, keyName, shift, groupOrder)
+				v.plateSelections[p.ID] = append([]string(nil), ks.SelectedWells...)
+				if mutated {
+					if keyName == "space" {
+						v.emitAnyModuleEdit(p.ID, map[string]any{"excluded_wells": append([]string(nil), p.ExcludedWells...)})
+					} else {
+						v.emitAnyModuleEdit(p.ID, map[string]any{"groups": copyWellGroupsMap(p.Groups)})
+					}
+				}
+				v.invalidate()
+				return true
+			})
+		}
 		if !v.inPairedRow && v.ExpandedPlate != p.ID {
 			plateGridBox.Style(theme.HeroFlyTransition(plateHeroMatch{PlateID: p.ID}))
 		}

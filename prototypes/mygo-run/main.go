@@ -244,7 +244,9 @@ type app struct {
 	selectedTask string
 	tools        *tools.Workspace
 	// timersPoll throttles the global timer-strip refresh; see pollTimers.
-	timersPoll time.Time
+	timersPoll       time.Time
+	activeTimerCount atomic.Int32
+	timerTickStop    chan struct{}
 	// runLinkArg carries a startup-URL deep link (asterlab://…) handed to
 	// the exe by the OS; the automation env hook stays as fallback.
 	runLinkArg string
@@ -256,6 +258,7 @@ type app struct {
 	liveViews               map[string]*asterdoc.View
 	liveEditors             map[string]*editor.State
 	liveEditorSynced        map[string]string
+	templateEditUnlocked    map[string]bool
 	liveTitleDrafts         map[string]*string
 	liveDateDrafts          map[string]*string
 	pendingFindQuery        map[string]string
@@ -3013,7 +3016,7 @@ func (a *app) openRunWellLink(raw string) {
 // reads replace the strip; a failed poll keeps the last known timers, and a
 // failing service must never crash the frame loop. UX-P5, UX-DESIGN.
 func (a *app) pollTimers() {
-	if a.runSvc == nil || a.shell == nil {
+	if a.shell == nil {
 		return
 	}
 	now := time.Now()
@@ -3021,14 +3024,103 @@ func (a *app) pollTimers() {
 		return
 	}
 	a.timersPoll = now
-	timers, err := listActiveTimers(a.runSvc, now)
-	if err != nil {
-		return
+	var merged []runs.ActiveTimer
+	if a.runSvc != nil {
+		if timers, err := listActiveTimers(a.runSvc, now); err == nil {
+			merged = append(merged, timers...)
+		} else {
+			// Keep existing runSvc-backed timers if the service transiently fails.
+			for _, prev := range a.shell.ActiveTimers {
+				if !strings.HasPrefix(prev.RunID, "vault:") {
+					merged = append(merged, prev)
+				}
+			}
+		}
 	}
-	if !equalTimers(a.shell.ActiveTimers, timers) {
-		a.shell.ActiveTimers = timers
+	if a.vaultIndex != nil {
+		merged = append(merged, vaultTimersToActiveTimers(a.vaultIndex.ActiveTimers(), now)...)
+	} else if len(a.shell.VaultTimers) > 0 {
+		merged = append(merged, vaultTimersToActiveTimers(a.shell.VaultTimers, now)...)
+	}
+	a.activeTimerCount.Store(int32(len(merged)))
+	if !equalTimers(a.shell.ActiveTimers, merged) {
+		a.shell.ActiveTimers = merged
 		a.shell.Invalidate()
 	}
+}
+
+func vaultTimersToActiveTimers(entries []vault.VaultTimerEntry, now time.Time) []runs.ActiveTimer {
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]runs.ActiveTimer, 0, len(entries))
+	for _, vt := range entries {
+		if vt.Status != "running" {
+			continue
+		}
+		elapsed := vt.ElapsedSec
+		if vt.StartedAt != "" {
+			if started, err := time.Parse(time.RFC3339, vt.StartedAt); err == nil {
+				if delta := int(now.Sub(started).Seconds()); delta > elapsed {
+					elapsed = delta
+				}
+			}
+		}
+		if elapsed < 0 {
+			elapsed = 0
+		}
+		title := firstNonEmpty(strings.TrimSpace(vt.Title), strings.TrimSpace(vt.DocTitle), filepath.Base(vt.RelPath))
+		at := runs.ActiveTimer{
+			RunID:    "vault:" + vt.RelPath + "|" + vt.StepID,
+			RunTitle: title,
+			TimerID:  vt.TimerID,
+			ElapsedS: uint64(elapsed),
+		}
+		if vt.Mode == "countdown" && vt.PlannedSec > 0 {
+			rem := vt.PlannedSec - elapsed
+			if rem < 0 {
+				rem = 0
+			}
+			remU := uint64(rem)
+			at.RemainingS = &remU
+		}
+		out = append(out, at)
+	}
+	return out
+}
+
+// startActiveTimerTicker keeps live MM:SS countdowns advancing every second ONLY
+// while at least one timer is actively running across the workspace.
+func (a *app) startActiveTimerTicker() {
+	if a.timerTickStop != nil {
+		return
+	}
+	stop := make(chan struct{})
+	a.timerTickStop = stop
+	go func() {
+		defer diag.RecoverAndLog("active-timer-ticker")
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				if a.activeTimerCount.Load() <= 0 {
+					continue
+				}
+				mygo.RunOnMain(func() {
+					if a.shell == nil || len(a.shell.ActiveTimers) == 0 {
+						a.activeTimerCount.Store(0)
+						return
+					}
+					a.timersPoll = time.Time{}
+					a.pollTimers()
+					a.shell.Invalidate()
+				})
+			}
+		}
+	}()
 }
 
 // listActiveTimers calls the service with a panic guard: the poller runs on
@@ -5167,6 +5259,16 @@ func main() {
 		OnSelect:     func(id string) { a.selectDesign(id) },
 		OnRunSelect:  func(id string) { a.selectRun(id) },
 		OnTimerSelect: func(id string) {
+			if strings.HasPrefix(id, "vault:") {
+				rest := strings.TrimPrefix(id, "vault:")
+				rel, stepID, _ := strings.Cut(rest, "|")
+				a.openVaultIntentInActivePane(shell.OpenExperimentIntent{
+					FilePath: rel,
+					StepID:   stepID,
+					Mode:     shell.OpenModeLab,
+				})
+				return
+			}
 			a.selectRun(id)
 		},
 		OnCreate: func() {
@@ -6082,6 +6184,7 @@ func main() {
 		a.shell.Quit()
 		a.preload()
 		a.startExternalSyncLoop()
+		a.startActiveTimerTicker()
 		a.startAutoUpdateCheck()
 		labsticker.PrewarmAsync()
 		go func() {
@@ -6114,17 +6217,44 @@ func (a *app) flushStateOnQuit() {
 		close(a.syncAutoStop)
 		a.syncAutoStop = nil
 	}
-	for rel, ed := range a.liveEditors {
-		if ed == nil || ed.Buffer == nil || strings.TrimSpace(rel) == "" {
+	if a.timerTickStop != nil {
+		close(a.timerTickStop)
+		a.timerTickStop = nil
+	}
+	a.stopActiveLANHost()
+	for key, ed := range a.liveEditors {
+		if ed == nil || ed.Buffer == nil || strings.TrimSpace(key) == "" {
+			continue
+		}
+		rel := strings.TrimSpace(key)
+		if parts := strings.Split(rel, "|"); len(parts) > 0 {
+			rel = strings.TrimSpace(parts[len(parts)-1])
+		}
+		if rel == "" {
 			continue
 		}
 		curText := strings.ReplaceAll(ed.Buffer.String(), "\r\n", "\n")
-		if synced, ok := a.liveEditorSynced[rel]; ok && curText == synced {
+		if synced, ok := a.liveEditorSynced[key]; ok && curText == synced {
 			continue
 		}
 		if err := a.commitDocumentEdit(rel, curText, false); err != nil {
 			a.stageEmergencyDraft(rel, curText, 0)
+		} else {
+			if a.liveEditorSynced == nil {
+				a.liveEditorSynced = map[string]string{}
+			}
+			a.liveEditorSynced[key] = curText
 		}
+	}
+	if a.docStore != nil {
+		for _, ld := range a.docStore.Docs {
+			if ld != nil {
+				_ = ld.Flush()
+			}
+		}
+	}
+	if a.vaultIndex != nil {
+		_ = a.vaultIndex.FlushCache()
 	}
 	a.saveUpdatePrefs()
 	a.saveVaultSettingsFromShell()

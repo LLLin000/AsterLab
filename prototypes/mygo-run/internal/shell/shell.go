@@ -1610,8 +1610,10 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 				s.Invalidate()
 			})
 		}
-		timerTotal := len(s.ActiveTimers) + len(s.VaultTimers)
-		if timerTotal > 0 {
+		if len(s.ActiveTimers) > 0 {
+			s.renderDesktopTimerDockPill(tok)
+		} else if len(s.VaultTimers) > 0 {
+			timerTotal := len(s.VaultTimers)
 			btn := ui.ButtonBase().Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius))).Label("查看计时器")
 			btn.Children(func() {
 				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
@@ -2681,6 +2683,177 @@ func (s *Shell) timerStrip() {
 			components.Button("收起", components.ButtonGhost).OnClick(func() {
 				s.TimersExpanded = false
 				s.Invalidate()
+			})
+		}
+	})
+}
+
+func compactTimerName(title string, maxRunes int) string {
+	t := strings.TrimSpace(title)
+	if t == "" {
+		t = "计时中"
+	}
+	if maxRunes <= 0 {
+		return t
+	}
+	runes := []rune(t)
+	if len(runes) <= maxRunes {
+		return t
+	}
+	return string(runes[:maxRunes-1]) + "…"
+}
+
+func formatCompactTimerMMSS(timer runs.ActiveTimer) string {
+	total := timer.ElapsedS
+	if timer.RemainingS != nil {
+		total = *timer.RemainingS
+	}
+	h, m, sec := total/3600, (total%3600)/60, total%60
+	if h > 0 {
+		return fmt.Sprintf("%d:%02d:%02d", h, m, sec)
+	}
+	return fmt.Sprintf("%02d:%02d", m, sec)
+}
+
+func (s *Shell) renderDesktopTimerDockPill(tok theme.Tokens) {
+	timers := orderedTimers(s.ActiveTimers)
+	if len(timers) == 0 {
+		return
+	}
+	primary := timers[0]
+	bg := tok.Text
+	fg := tok.Surface
+	dot := tok.Surface
+	if tok.Dark {
+		bg = tok.Elevated
+		fg = tok.Text
+		dot = tok.Accent
+	}
+	pillAttrs := []style.Attr{
+		style.Height(float32(tok.Spacing20)),
+		style.Radius(float32(tok.PillRadius)),
+		style.Background(bg),
+		style.Align(style.Center),
+		style.Padding(0, float32(tok.Spacing8)),
+		style.Gap(float32(tok.Spacing4)),
+		style.NoShrink(true),
+	}
+	if tok.Dark {
+		pillAttrs = append(pillAttrs, style.BorderWidth(1), style.BorderColor(tok.Line2))
+	}
+	ui.Row().Key("status-timer-dock-pill").Style(pillAttrs...).Children(func() {
+		jumpBtn := ui.ButtonBase().Key("status-timer-dock-primary").Style(
+			style.Padding(0),
+			style.Background(style.Transparent),
+			style.BorderWidth(0),
+			style.Align(style.Center),
+			style.Gap(float32(tok.Spacing4)),
+		).Label("跳转到运行中实验")
+		jumpBtn.Children(func() {
+			ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+				ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(dot), style.NoShrink(true))
+				ui.Text(compactTimerName(primary.RunTitle, 14)).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.FontWeight(style.Medium),
+					style.TextColor(fg),
+					style.SingleLine(true),
+				)
+				ui.Text(formatCompactTimerMMSS(primary)).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.FontWeight(style.Semibold),
+					style.TextColor(fg),
+					style.FontFeatures("tnum"),
+					style.SingleLine(true),
+				)
+			})
+		})
+		components.Tooltip(jumpBtn, "点击跳转到运行中实验")
+		jumpBtn.OnClick(func() {
+			if s.OnTimerSelect != nil {
+				s.OnTimerSelect(primary.RunID)
+				s.Invalidate()
+			}
+		})
+
+		if len(timers) > 1 {
+			popSig := s.boolSignal("status-timer-dock-pop", false, nil)
+			moreBtn := ui.ButtonBase().Key("status-timer-dock-more").Style(
+				style.Padding(0, float32(tok.Spacing4)),
+				style.Radius(float32(tok.PillRadius)),
+				style.Background(fg.Alpha(0.16)),
+				style.BorderWidth(0),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+			).Label("展开全部计时器")
+			moreBtn.Children(func() {
+				ui.Textf("+%d", len(timers)-1).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.FontWeight(style.Semibold),
+					style.TextColor(fg),
+					style.FontFeatures("tnum"),
+					style.SingleLine(true),
+				)
+			})
+			moreBtn.OnClick(func() {
+				popSig.Set(!popSig.Peek())
+			})
+			components.Popover(moreBtn, popSig, func(panel ui.Element) {
+				panel.Style(
+					style.Width(280),
+					style.Padding(float32(tok.Spacing8)),
+					style.Gap(float32(tok.Spacing4)),
+					style.Radius(float32(tok.PanelRadius)),
+					style.Background(tok.Surface),
+					style.BorderWidth(1),
+					style.BorderColor(tok.Border),
+				)
+				panel.Children(func() {
+					ui.Textf("进行中计时器（%d）", len(timers)).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.FontWeight(style.Semibold),
+						style.TextColor(tok.TextMuted),
+						style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+					)
+					for _, tm := range timers {
+						tm := tm
+						rowBtn := ui.ButtonBase().Key("status-timer-pop-"+tm.RunID+"-"+tm.TimerID).Style(
+							style.Width(style.Fill),
+							style.Padding(float32(tok.Spacing8)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Hover(style.Background(tok.GhostHover)),
+							style.Align(style.Center),
+							style.Gap(float32(tok.Spacing8)),
+						).Label("跳转 " + tm.RunTitle)
+						rowBtn.Children(func() {
+							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+								ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(tok.Accent), style.NoShrink(true))
+								ui.Text(compactTimerName(tm.RunTitle, 20)).Style(
+									style.FontSize(float32(tok.TextMeta)),
+									style.TextColor(tok.Text),
+									style.Grow(1),
+									style.MinWidth(0),
+									style.SingleLine(true),
+									style.Ellipsis("…"),
+								)
+								ui.Text(formatCompactTimerMMSS(tm)).Style(
+									style.FontSize(float32(tok.TextMeta)),
+									style.FontWeight(style.Semibold),
+									style.TextColor(tok.Accent),
+									style.FontFeatures("tnum"),
+									style.SingleLine(true),
+									style.NoShrink(true),
+								)
+							})
+						})
+						rowBtn.OnClick(func() {
+							popSig.Set(false)
+							if s.OnTimerSelect != nil {
+								s.OnTimerSelect(tm.RunID)
+								s.Invalidate()
+							}
+						})
+					}
+				})
 			})
 		}
 	})

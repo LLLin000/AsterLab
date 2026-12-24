@@ -2883,3 +2883,238 @@ func (v *View) RenderMobilePlateStudio(plate *Plate, ownerStepID string, open *b
 		})
 	})
 }
+
+// PlateKeyState tracks the active keyboard cursor and Shift-selection anchor for
+// deterministic pure-keyboard navigation on 96/384-well plates.
+type PlateKeyState struct {
+	Active        bool
+	CursorRow     int // 0-based row index (A=0)
+	CursorCol     int // 0-based column index (1=0)
+	AnchorRow     int
+	AnchorCol     int
+	HasAnchor     bool
+	SelectedWells []string
+}
+
+func formatPlateWellCoord(row, col int) string {
+	if row < 0 {
+		row = 0
+	}
+	if col < 0 {
+		col = 0
+	}
+	return fmt.Sprintf("%c%d", 'A'+row, col+1)
+}
+
+func plateGroupOrderForKeyboard(doc *Document, pl *Plate) []string {
+	var order []string
+	seen := map[string]bool{}
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		order = append(order, id)
+	}
+	if doc != nil {
+		for _, g := range doc.GroupList() {
+			add(g.ID)
+		}
+	}
+	if pl != nil {
+		for _, gid := range pl.GroupNames() {
+			add(gid)
+		}
+	}
+	return order
+}
+
+func clampIntRange(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+func selectPlateRectangle(rows, cols, r0, c0, r1, c1 int) []string {
+	if rows <= 0 || cols <= 0 {
+		return nil
+	}
+	r0 = clampIntRange(r0, 0, rows-1)
+	r1 = clampIntRange(r1, 0, rows-1)
+	c0 = clampIntRange(c0, 0, cols-1)
+	c1 = clampIntRange(c1, 0, cols-1)
+	if r0 > r1 {
+		r0, r1 = r1, r0
+	}
+	if c0 > c1 {
+		c0, c1 = c1, c0
+	}
+	out := make([]string, 0, (r1-r0+1)*(c1-c0+1))
+	for r := r0; r <= r1; r++ {
+		for c := c0; c <= c1; c++ {
+			out = append(out, formatPlateWellCoord(r, c))
+		}
+	}
+	return out
+}
+
+// ApplyPlateKeyAction applies a single pure-keyboard action ("up", "down",
+// "left", "right", "space", or digits "1"-"9") to a plate and PlateKeyState.
+// It returns mutated=true when the plate's group assignments or excluded wells changed.
+func ApplyPlateKeyAction(pl *Plate, state *PlateKeyState, key string, shift bool, groupOrder []string) (mutated bool) {
+	if pl == nil || state == nil {
+		return false
+	}
+	geom, ok := geometryForPlate(pl.Format, pl.Topology, pl.Rows, pl.Columns)
+	if !ok || geom.Rows <= 0 || geom.Columns <= 0 {
+		return false
+	}
+	rows, cols := geom.Rows, geom.Columns
+
+	syncCursorFromSelection := func() {
+		if !state.Active {
+			if len(state.SelectedWells) > 0 {
+				if r, col1, ok := parseWellCoord(strings.ToUpper(strings.TrimSpace(state.SelectedWells[0]))); ok {
+					state.CursorRow = clampIntRange(r, 0, rows-1)
+					state.CursorCol = clampIntRange(col1-1, 0, cols-1)
+					state.AnchorRow = state.CursorRow
+					state.AnchorCol = state.CursorCol
+					state.HasAnchor = true
+					state.Active = true
+					return
+				}
+			}
+			state.CursorRow = 0
+			state.CursorCol = 0
+			state.AnchorRow = 0
+			state.AnchorCol = 0
+			state.HasAnchor = true
+			state.Active = true
+			return
+		}
+		state.CursorRow = clampIntRange(state.CursorRow, 0, rows-1)
+		state.CursorCol = clampIntRange(state.CursorCol, 0, cols-1)
+		if !state.HasAnchor {
+			state.AnchorRow = state.CursorRow
+			state.AnchorCol = state.CursorCol
+			state.HasAnchor = true
+		}
+	}
+
+	k := strings.ToLower(strings.TrimSpace(key))
+	dr, dc := 0, 0
+	isArrow := false
+	switch k {
+	case "up", "arrowup":
+		dr, isArrow = -1, true
+	case "down", "arrowdown":
+		dr, isArrow = 1, true
+	case "left", "arrowleft":
+		dc, isArrow = -1, true
+	case "right", "arrowright":
+		dc, isArrow = 1, true
+	}
+	if isArrow {
+		wasInactive := !state.Active && len(state.SelectedWells) == 0
+		syncCursorFromSelection()
+		if shift {
+			if !state.HasAnchor {
+				state.AnchorRow = state.CursorRow
+				state.AnchorCol = state.CursorCol
+				state.HasAnchor = true
+			}
+			state.CursorRow = clampIntRange(state.CursorRow+dr, 0, rows-1)
+			state.CursorCol = clampIntRange(state.CursorCol+dc, 0, cols-1)
+			state.SelectedWells = selectPlateRectangle(rows, cols, state.AnchorRow, state.AnchorCol, state.CursorRow, state.CursorCol)
+			return false
+		}
+		if !wasInactive {
+			state.CursorRow = clampIntRange(state.CursorRow+dr, 0, rows-1)
+			state.CursorCol = clampIntRange(state.CursorCol+dc, 0, cols-1)
+		}
+		state.AnchorRow = state.CursorRow
+		state.AnchorCol = state.CursorCol
+		state.HasAnchor = true
+		state.SelectedWells = []string{formatPlateWellCoord(state.CursorRow, state.CursorCol)}
+		return false
+	}
+
+	if k == "space" || key == " " {
+		if len(state.SelectedWells) == 0 {
+			return false
+		}
+		cur := map[string]bool{}
+		for _, ew := range pl.ExcludedWells {
+			if uw := strings.ToUpper(strings.TrimSpace(ew)); uw != "" {
+				cur[uw] = true
+			}
+		}
+		allExcluded := true
+		for _, w := range state.SelectedWells {
+			uw := strings.ToUpper(strings.TrimSpace(w))
+			if uw != "" && !cur[uw] {
+				allExcluded = false
+				break
+			}
+		}
+		for _, w := range state.SelectedWells {
+			uw := strings.ToUpper(strings.TrimSpace(w))
+			if uw == "" {
+				continue
+			}
+			if allExcluded {
+				delete(cur, uw)
+			} else {
+				cur[uw] = true
+			}
+		}
+		var out []string
+		for w := range cur {
+			out = append(out, w)
+		}
+		sort.Strings(out)
+		pl.ExcludedWells = out
+		return true
+	}
+
+	if len(k) == 1 && k[0] >= '1' && k[0] <= '9' {
+		idx := int(k[0] - '1')
+		if idx < 0 || idx >= len(groupOrder) || len(state.SelectedWells) == 0 {
+			return false
+		}
+		targetGroup := strings.TrimSpace(groupOrder[idx])
+		if targetGroup == "" {
+			return false
+		}
+		sel := make([]string, 0, len(state.SelectedWells))
+		seenSel := map[string]bool{}
+		for _, w := range state.SelectedWells {
+			uw := strings.ToUpper(strings.TrimSpace(w))
+			if uw != "" && !seenSel[uw] {
+				seenSel[uw] = true
+				sel = append(sel, uw)
+			}
+		}
+		if len(sel) == 0 {
+			return false
+		}
+		if pl.Groups == nil {
+			pl.Groups = map[string][]string{}
+		}
+		for gid, ws := range pl.Groups {
+			pl.Groups[gid] = removeWellsFromList(ws, sel)
+			if len(pl.Groups[gid]) == 0 && gid != targetGroup {
+				delete(pl.Groups, gid)
+			}
+		}
+		pl.Groups[targetGroup] = appendSortedUnique(pl.Groups[targetGroup], sel...)
+		return true
+	}
+
+	return false
+}

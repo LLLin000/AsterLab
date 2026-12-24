@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -35,6 +36,7 @@ import (
 	"asterlab-mygo-prototype/internal/tools"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/internal/vault"
+	"asterlab-mygo-prototype/internal/vivarium"
 )
 
 const releaseBlankTemplateDoc = `---
@@ -1085,23 +1087,184 @@ func (a *app) commitDocumentEdit(relPath, nextSource string, takeEditSnapshot bo
 	return nil
 }
 
+var cascadeScheduleAnchorRe = regexp.MustCompile(`(?m)^(\s*(?:planned_date|planned_at|forecast_at|due_date|target_date|date_ymd)\s*:\s*["']?)(\d{4}-\d{2}-\d{2})(T[^\s"']*)?(["']?)`)
+
+// shiftDocScheduleDateAnchors shifts explicit schedule-anchor dates (excluding
+// scheduled_date which SetFrontmatterMetadata already updates and excluding
+// historical actual_at/started_at/completed_at timestamps) inside asterlab blocks.
+func shiftDocScheduleDateAnchors(src string, deltaDays int) string {
+	if deltaDays == 0 || src == "" {
+		return src
+	}
+	var out strings.Builder
+	lines := strings.Split(src, "\n")
+	inFence := false
+	isAsterFence := false
+	for i, line := range lines {
+		trim := strings.TrimSpace(line)
+		if strings.HasPrefix(trim, "```") {
+			if !inFence {
+				inFence = true
+				lang := strings.TrimSpace(strings.TrimPrefix(trim, "```"))
+				isAsterFence = strings.EqualFold(lang, "asterlab")
+			} else {
+				inFence = false
+				isAsterFence = false
+			}
+			out.WriteString(line)
+		} else if inFence && isAsterFence {
+			replaced := cascadeScheduleAnchorRe.ReplaceAllStringFunc(line, func(match string) string {
+				sub := cascadeScheduleAnchorRe.FindStringSubmatch(match)
+				if len(sub) != 5 {
+					return match
+				}
+				d, err := time.ParseInLocation("2006-01-02", sub[2], time.Local)
+				if err != nil {
+					return match
+				}
+				shifted := d.AddDate(0, 0, deltaDays).Format("2006-01-02")
+				return sub[1] + shifted + sub[3] + sub[4]
+			})
+			out.WriteString(replaced)
+		} else {
+			out.WriteString(line)
+		}
+		if i < len(lines)-1 {
+			out.WriteByte('\n')
+		}
+	}
+	return out.String()
+}
+
+func experimentMatchesCageRef(cageRef, relPath, expTitle string) bool {
+	ref := strings.ToLower(strings.TrimSpace(filepath.ToSlash(cageRef)))
+	if ref == "" {
+		return false
+	}
+	rel := strings.ToLower(strings.TrimSpace(filepath.ToSlash(relPath)))
+	base := strings.ToLower(strings.TrimSpace(filepath.Base(relPath)))
+	stem := strings.TrimSuffix(base, strings.ToLower(filepath.Ext(base)))
+	title := strings.ToLower(strings.TrimSpace(expTitle))
+
+	candidates := []string{rel, base, stem, title}
+	for _, c := range candidates {
+		if c == "" {
+			continue
+		}
+		if ref == c {
+			return true
+		}
+	}
+	// Also match when cageRef stores a path ending with the experiment filename or vice versa.
+	if base != "" && strings.HasSuffix(ref, "/"+base) {
+		return true
+	}
+	return false
+}
+
+func (a *app) cascadeLinkedVivariumMilestones(relPath, expTitle string, deltaDays int) int {
+	if a.tools == nil || deltaDays == 0 {
+		return 0
+	}
+	a.tools.EnsureVivariumLoaded()
+	if len(a.tools.VivariumCages) == 0 {
+		return 0
+	}
+	shiftedMilestones := 0
+	anyChanged := false
+	for i := range a.tools.VivariumCages {
+		cg := &a.tools.VivariumCages[i]
+		if !experimentMatchesCageRef(cg.ExperimentRef, relPath, expTitle) || len(cg.Milestones) == 0 {
+			continue
+		}
+		in := []vivarium.CageInput{{
+			ID:         cg.ID,
+			CageCode:   cg.CageCode,
+			Milestones: cg.Milestones,
+		}}
+		updated, err := vivarium.ShiftCageMilestones(in, deltaDays)
+		if err != nil {
+			// Skip cages with an unparseable milestone date so other valid cages still shift.
+			continue
+		}
+		for j := range updated[0].Milestones {
+			if j < len(cg.Milestones) && updated[0].Milestones[j].DateYMD != cg.Milestones[j].DateYMD {
+				shiftedMilestones++
+				anyChanged = true
+			}
+		}
+		cg.Milestones = updated[0].Milestones
+	}
+	if anyChanged {
+		if a.tools.Callbacks.SaveVivarium != nil {
+			_ = a.tools.Callbacks.SaveVivarium(a.tools.VivariumCages)
+		} else {
+			_ = a.saveVivarium(a.tools.VivariumCages)
+		}
+		a.syncCalendarEventsToShell()
+	}
+	return shiftedMilestones
+}
+
 func (a *app) rescheduleExperiment(relPath, newDateYMD, newStartHHMM string) error {
 	if a.vault == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" {
 		return nil
+	}
+	cascade := false
+	rawDate := strings.TrimSpace(newDateYMD)
+	if strings.HasPrefix(rawDate, "cascade:") {
+		cascade = true
+		rawDate = strings.TrimSpace(strings.TrimPrefix(rawDate, "cascade:"))
 	}
 	ld, err := a.docStore.Open(relPath)
 	if err != nil || ld == nil {
 		return err
 	}
+	fm, _, _ := asterdoc.ScanFrontmatter(ld.Source)
+	oldDateStr := asterdoc.NormalizeDateYMD(fm.ScheduledDate)
+	targetDateStr := asterdoc.NormalizeDateYMD(rawDate)
+
+	deltaDays := 0
+	if cascade && oldDateStr != "" && targetDateStr != "" {
+		if oldT, err1 := time.ParseInLocation("2006-01-02", oldDateStr, time.Local); err1 == nil {
+			if newT, err2 := time.ParseInLocation("2006-01-02", targetDateStr, time.Local); err2 == nil {
+				deltaDays = int(math.Round(newT.Sub(oldT).Hours() / 24.0))
+			}
+		}
+	}
+
 	next := ld.Source
-	if strings.TrimSpace(newDateYMD) != "" {
-		next = asterdoc.SetFrontmatterMetadata(next, "", newDateYMD, "")
+	if targetDateStr != "" {
+		next = asterdoc.SetFrontmatterMetadata(next, "", targetDateStr, "")
+	} else if rawDate != "" {
+		next = asterdoc.SetFrontmatterMetadata(next, "", rawDate, "")
 	}
 	if normT := asterdoc.NormalizeStartTimeHHMM(newStartHHMM); normT != "" {
 		next = asterdoc.SetFrontmatterStartTime(next, normT)
 	}
+	if cascade && deltaDays != 0 {
+		next = shiftDocScheduleDateAnchors(next, deltaDays)
+	}
 	if next != ld.Source {
-		return a.commitDocumentEdit(relPath, next, false)
+		if err := a.commitDocumentEdit(relPath, next, false); err != nil {
+			return err
+		}
+	}
+	if cascade && deltaDays != 0 {
+		shiftedMilestones := a.cascadeLinkedVivariumMilestones(relPath, fm.Title, deltaDays)
+		if a.shell != nil {
+			sign := "+"
+			verb := "顺延"
+			if deltaDays < 0 {
+				sign = ""
+				verb = "提前"
+			}
+			msg := fmt.Sprintf("已级联%s %s%d 天", verb, sign, deltaDays)
+			if shiftedMilestones > 0 {
+				msg = fmt.Sprintf("已级联%s %s%d 天（同步更新 %d 个关联笼卡节点）", verb, sign, deltaDays, shiftedMilestones)
+			}
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: msg})
+		}
 	}
 	return nil
 }

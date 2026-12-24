@@ -460,11 +460,20 @@ func (w *Workspace) OpenPantryBox(boxID, selectSlot string) {
 	w.activeBoxID = boxID
 	w.boxMoveItemID = ""
 	w.boxMoveFromSlot = ""
+	p5 := w.pantryS5()
 	if norm := NormalizeBoxSlot(selectSlot); norm != "" {
+		if p5.spotlightBoxID != boxID || NormalizeBoxSlot(p5.spotlightSlot) != norm {
+			p5.spotlightBoxID = ""
+			p5.spotlightSlot = ""
+			p5.spotlightLabel = ""
+		}
 		w.selectedBoxSlot = norm
 		w.Invalidate()
 		return
 	}
+	p5.spotlightBoxID = ""
+	p5.spotlightSlot = ""
+	p5.spotlightLabel = ""
 	slotMap := w.BoxSlotMap(box)
 	for r := 0; r < box.Rows; r++ {
 		for c := 0; c < box.Cols; c++ {
@@ -480,12 +489,42 @@ func (w *Workspace) OpenPantryBox(boxID, selectSlot string) {
 	w.Invalidate()
 }
 
+// ActivateBoxSpotlight opens boxID with 30-Second Tube Spotlight focused on slot.
+func (w *Workspace) ActivateBoxSpotlight(boxID, slot, label string) {
+	boxID = strings.TrimSpace(boxID)
+	normSlot := NormalizeBoxSlot(slot)
+	if boxID == "" || normSlot == "" {
+		return
+	}
+	p5 := w.pantryS5()
+	p5.spotlightBoxID = boxID
+	p5.spotlightSlot = normSlot
+	p5.spotlightLabel = strings.TrimSpace(label)
+	w.PantryDialogOpen = false
+	w.pantryDomainTab = 0
+	w.OpenPantryBox(boxID, normSlot)
+	w.Invalidate()
+}
+
+// ClearBoxSpotlight exits the active Tube Spotlight highlight on the cryo box grid.
+func (w *Workspace) ClearBoxSpotlight() {
+	p5 := w.pantryS5()
+	if p5.spotlightBoxID == "" && p5.spotlightSlot == "" && p5.spotlightLabel == "" {
+		return
+	}
+	p5.spotlightBoxID = ""
+	p5.spotlightSlot = ""
+	p5.spotlightLabel = ""
+	w.Invalidate()
+}
+
 // ClosePantryBox returns from a box interior view back up to Level 1 shelves.
 func (w *Workspace) ClosePantryBox() {
 	w.activeBoxID = ""
 	w.selectedBoxSlot = ""
 	w.boxMoveItemID = ""
 	w.boxMoveFromSlot = ""
+	w.ClearBoxSpotlight()
 	w.Invalidate()
 }
 
@@ -508,7 +547,7 @@ func (w *Workspace) LocatePantryItem(itemID string) {
 			if len(slots) > 0 {
 				sel = slots[0]
 			}
-			w.OpenPantryBox(meta.BoxID, sel)
+			w.ActivateBoxSpotlight(meta.BoxID, sel, it.Name)
 			return
 		}
 	}
@@ -1536,6 +1575,9 @@ func renderBoxSlotGrid(
 	colorByCat := w.boxColorByCategory
 	matches := boxSlotSearchMatches(w.pantrySearch, box, slotMap, w)
 	hasQuery := strings.TrimSpace(w.pantrySearch) != ""
+	p5 := w.pantryS5()
+	spotSlot := NormalizeBoxSlot(p5.spotlightSlot)
+	spotlightActive := p5.spotlightBoxID == box.ID && spotSlot != ""
 
 	mobileLayout := isMobileToolsLayout()
 	var cellMinH float32
@@ -1576,6 +1618,28 @@ func renderBoxSlotGrid(
 	}
 
 	ui.Column().Style(style.Width(style.Fill), style.Padding(gridPad), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Elevated), style.BorderWidth(1), style.BorderColor(tok.BorderStrong), style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: tok.Text.Alpha(0.05), Inset: true}), style.Gap(t.Space(1))).Children(func() {
+		if spotlightActive {
+			spotTitle := "聚光定位 · " + spotSlot
+			if p5.spotlightLabel != "" {
+				spotTitle += " · " + p5.spotlightLabel
+			}
+			ui.Row().Key("box-spotlight-bar").Style(
+				style.Width(style.Fill),
+				style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Background(tok.Surface),
+				style.BorderWidth(1),
+				style.BorderColor(tok.BorderStrong),
+				style.Align(style.Center),
+				style.Gap(t.Space(2)),
+			).Children(func() {
+				ui.Icon(lucide.Crosshair()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.Accent), style.NoShrink(true))
+				ui.Text(spotTitle).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.FontFeatures("tnum"), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+				components.Button("退出聚光", components.ButtonGhost).Key("box-spotlight-exit").Label("退出聚光").Style(style.NoShrink(true)).OnClick(func() {
+					w.ClearBoxSpotlight()
+				})
+			})
+		}
 		// Column numbers header (1..Cols)
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
 			ui.Box().Style(style.Width(rowAxisW))
@@ -1598,6 +1662,8 @@ func renderBoxSlotGrid(
 					item, occupied := slotMap[coord]
 					selected := coord == w.selectedBoxSlot
 					isMatch := matches[coord]
+					isSpotlightTarget := spotlightActive && coord == spotSlot
+					isSpotlightDim := spotlightActive && !isSpotlightTarget
 
 					bg := tok.Surface.Alpha(0.75)
 					border := tok.Border
@@ -1654,6 +1720,15 @@ func renderBoxSlotGrid(
 						border = tok.Accent
 						borderW = 2
 					}
+					if isSpotlightDim {
+						bg = tok.Surface.Alpha(0.20)
+						border = tok.BorderSubtle.Alpha(0.35)
+						borderW = 1
+					} else if isSpotlightTarget {
+						bg = tok.AccentSoftBg
+						border = tok.Accent
+						borderW = 3
+					}
 
 					cellBtn := ui.ButtonBase().Key("box-slot-"+box.ID+"-"+coord).
 						Label("孔位 "+coord).
@@ -1678,11 +1753,16 @@ func renderBoxSlotGrid(
 								w.Invalidate()
 								return
 							}
+							if spotlightActive && !isSpotlightTarget {
+								w.ClearBoxSpotlight()
+							}
 							w.selectedBoxSlot = coord
 							w.Invalidate()
 						})
 
-					if !selected {
+					if isSpotlightTarget {
+						cellBtn.Style(style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 6, Spread: 1, Color: tok.Accent.Alpha(0.45)}))
+					} else if !selected {
 						cellBtn.Style(style.Hover(
 							style.BorderColor(tok.Accent.Alpha(0.75)),
 							style.Background(bg.Mix(tok.Accent, 0.04)),
@@ -1690,7 +1770,7 @@ func renderBoxSlotGrid(
 					}
 
 					cellBtn.Children(func() {
-						renderBoxCellContent(tok, box, spec, coord, item, occupied, selected, isMatch, dark, effKey, effLbl, colorByCat)
+						renderBoxCellContent(tok, box, spec, coord, item, occupied, selected, isMatch, dark, effKey, effLbl, colorByCat, isSpotlightDim, isSpotlightTarget)
 					})
 
 					cellBtn.OnPointer(func(ev ui.PointerEvent) {
@@ -1824,13 +1904,16 @@ func renderBoxCellContent(
 	occupied, selected, isMatch, dark bool,
 	effKey, effLbl string,
 	colorByCat bool,
+	spotlightDim, spotlightTarget bool,
 ) {
 	c := ui.Current()
 	t := ui.Untrack(c.Theme)
 	if !occupied {
 		coordColor := tok.TextMuted.Alpha(0.75)
-		if selected {
+		if selected || spotlightTarget {
 			coordColor = tok.Accent
+		} else if spotlightDim {
+			coordColor = tok.TextMuted.Alpha(0.20)
 		}
 		ui.Column().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(0))).Children(func() {
 			ui.Text(coord).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(coordColor))
@@ -1846,12 +1929,27 @@ func renderBoxCellContent(
 		}
 	}
 	ringColor := tok.Surface
-	if effKey == "near_expiry" {
+	if spotlightTarget {
+		ringColor = tok.Accent
+	} else if effKey == "near_expiry" {
 		ringColor = tok.Warning
 	} else if effKey == "expired" {
 		ringColor = tok.Danger
 	} else if isMatch || selected {
 		ringColor = tok.Accent
+	}
+
+	coordFg := tok.TextMuted
+	nameFg := tok.Text
+	statusFg := boxStatusTextColor(tok, effKey)
+	if spotlightTarget {
+		coordFg = tok.Accent
+	} else if spotlightDim {
+		capCol = capCol.Alpha(0.20)
+		ringColor = ringColor.Alpha(0.20)
+		coordFg = tok.TextMuted.Alpha(0.22)
+		nameFg = tok.Text.Alpha(0.22)
+		statusFg = statusFg.Alpha(0.22)
 	}
 
 	var capSz float32
@@ -1868,27 +1966,27 @@ func renderBoxCellContent(
 	if isMobileToolsLayout() && box.Cols > 5 {
 		dotSz := float32(tok.Spacing12)
 		ui.Column().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(t.Space(0))).Children(func() {
-			ui.Text(coord).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted), style.SingleLine(true))
+			ui.Text(coord).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.FontWeight(style.Bold), style.TextColor(coordFg), style.SingleLine(true))
 			ui.Box().Style(style.Width(dotSz), style.Height(dotSz), style.Radius(dotSz*0.5), style.Background(capCol), style.BorderWidth(t.Space(0)+1), style.BorderColor(ringColor))
 		})
 		return
 	}
 	ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(0), t.Space(1)), style.Align(style.Center), style.Gap(t.Space(0))).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(t.Space(1))).Children(func() {
-			ui.Text(coord).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
+			ui.Text(coord).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.FontWeight(style.Bold), style.TextColor(coordFg))
 			ui.Box().Style(style.Width(capSz), style.Height(capSz), style.Radius(capSz*0.5), style.Background(capCol), style.BorderWidth(t.Space(0)+1), style.BorderColor(ringColor))
 		})
 		if box.Cols <= 5 {
-			ui.Text(item.Name).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
+			ui.Text(item.Name).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(nameFg), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
 			if box.Cols <= 4 {
-				ui.Text(effLbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(boxStatusTextColor(tok, effKey)))
+				ui.Text(effLbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(statusFg))
 			}
 		} else if box.Cols <= 10 {
 			shortLabel := truncateRunes(item.Name, 5)
-			ui.Text(shortLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
+			ui.Text(shortLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(nameFg), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
 		} else {
 			// Compact 96-well PCR grid: clear single initial or strip badge + cap dot above
-			ui.Text(truncateRunes(item.Name, 3)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.SingleLine(true), style.MinWidth(0))
+			ui.Text(truncateRunes(item.Name, 3)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(nameFg), style.SingleLine(true), style.MinWidth(0))
 		}
 	})
 }

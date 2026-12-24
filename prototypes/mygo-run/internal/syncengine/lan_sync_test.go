@@ -842,6 +842,27 @@ func TestLANAdapterFilteringExcludesMihomoAndProxyFakeIP(t *testing.T) {
 	}
 }
 
+func TestLANAdapterRankingCampus17217WiFiBeatsVirtualBoxAndDocker(t *testing.T) {
+	raw := []rawLANAdapter{
+		{name: "VirtualBox Host-Only Network", ip: net.ParseIP("192.168.56.1")},
+		{name: "docker0", ip: net.ParseIP("172.17.0.1")},
+		{name: "vEthernet (WSL)", ip: net.ParseIP("172.17.16.1")},
+		{name: "WLAN", ip: net.ParseIP("172.17.65.123")},
+	}
+	cands := rankLANIPv4Candidates(raw)
+	if len(cands) != 4 {
+		t.Fatalf("expected 4 candidates, got %+v", cands)
+	}
+	if cands[0].Name != "WLAN" || cands[0].IP != "172.17.65.123" || !cands[0].Preferred {
+		t.Fatalf("expected physical WLAN (172.17.65.123) ranked first and Preferred, got %+v", cands)
+	}
+	for _, c := range cands[1:] {
+		if c.Preferred {
+			t.Fatalf("virtual adapter must never be marked Preferred: %+v", c)
+		}
+	}
+}
+
 func TestLANHostRevokePeerKeepsPairingTicketAlive(t *testing.T) {
 	ctx := context.Background()
 	hostRoot := t.TempDir()

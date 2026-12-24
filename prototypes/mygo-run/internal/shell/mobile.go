@@ -97,6 +97,7 @@ type mobileExtraState struct {
 	editToolbarScroll           *ui.ScrollState
 	dockHideAnim                *ui.Animated
 	dockHideTarget              float32
+	dockSwipeX                  *ui.Signal[ui.Point]
 	nudges                      map[string]*ui.Animated
 	intSigs                     map[string]*ui.Signal[int]
 	strChoiceSigs               map[string]*ui.Signal[string]
@@ -131,6 +132,7 @@ func (s *Shell) mobileExtra() *mobileExtraState {
 			swipeBackShown:    map[string]*ui.Signal[ui.Point]{},
 			swipeBackDragging: map[string]*ui.Signal[bool]{},
 			editToolbarScroll: ui.NewScrollState(),
+			dockSwipeX:        ui.NewSignal(ui.Point{}),
 			nudges:            map[string]*ui.Animated{},
 			intSigs:           map[string]*ui.Signal[int]{},
 			strChoiceSigs:     map[string]*ui.Signal[string]{},
@@ -1823,35 +1825,192 @@ func (s *Shell) renderMobileFloatingBottomBar(
 	if vw > 48 {
 		maxCapsuleW = vw - 32
 	}
-	ui.Row().Key("mb-dock-wrap").Style(style.Position(style.Absolute), style.Left(16), style.Right(16), style.Bottom(bottomMargin), style.Align(style.Center), style.Justify(style.Center)).PassThrough(true).Children(func() {
-		capsule := ui.Row().Key("mb-dock-capsule").Style(
-			style.Height(48),
-			style.MaxWidth(maxCapsuleW),
-			style.Radius(float32(tok.PillRadius)),
-			style.Padding(0, float32(tok.Spacing12)),
-			style.Align(style.Center),
-			style.Gap(4),
-			style.Overflow(style.Clip),
-			style.Opacity(func() float32 { return 1 - extra.dockHideAnim.Get()*0.92 }),
-			style.Y(func() float32 { return extra.dockHideAnim.Get() * 78 }),
-		)
-
-		if hideT > 0.85 {
-			capsule.PassThrough(true)
+	if len(s.ActiveTimers) > 0 && !editingBar {
+		s.renderMobileMiniTimerCapsule(tok, bottomMargin, maxCapsuleW, hideT)
+	}
+	if extra.dockSwipeX == nil {
+		extra.dockSwipeX = ui.NewSignal(ui.Point{})
+	}
+	swipeWrap := ui.Row().Key("mb-dock-wrap").Style(style.Position(style.Absolute), style.Left(16), style.Right(16), style.Bottom(bottomMargin), style.Align(style.Center), style.Justify(style.Center)).PassThrough(true)
+	swipeWrap.Children(func() {
+		dockSwipe := ui.Row().Key("mb-dock-swipe-host").Style(style.Align(style.Center), style.Justify(style.Center))
+		if hideT <= 0.85 && !editingBar {
+			dockSwipe.Draggable(extra.dockSwipeX, ui.DraggableOptions{
+				Axis:      style.Horizontal,
+				Bounds:    &ui.Rect{X: -64, W: 128},
+				Snap:      func(ui.Point) ui.Point { return ui.Point{} },
+				Animation: theme.MotionSnappy,
+				OnDragEnd: func(_ ui.Point) {
+					pt := extra.dockSwipeX.Peek()
+					extra.dockSwipeX.Set(ui.Point{})
+					s.handleMobileDockSwipe(pt.X, pt.Y)
+				},
+			})
 		}
-		theme.ApplyCapsuleGlass(capsule, tok, false)
-		capsule.Children(func() {
-			if editingBar {
-				ui.Row().Key("mb-dock-edit-inner").Style(style.Align(style.Center), style.Gap(4), theme.MobileDockCrossfadeTransition()).Children(func() {
-					s.renderMobileEditToolbarCapsule(tok, maxCapsuleW-24, activeTab)
-				})
-				return
+		dockSwipe.Children(func() {
+			capsule := ui.Row().Key("mb-dock-capsule").Style(
+				style.Height(48),
+				style.MaxWidth(maxCapsuleW),
+				style.Radius(float32(tok.PillRadius)),
+				style.Padding(0, float32(tok.Spacing12)),
+				style.Align(style.Center),
+				style.Gap(4),
+				style.Overflow(style.Clip),
+				style.Opacity(func() float32 { return 1 - extra.dockHideAnim.Get()*0.92 }),
+				style.Y(func() float32 { return extra.dockHideAnim.Get() * 78 }),
+			)
+
+			if hideT > 0.85 {
+				capsule.PassThrough(true)
 			}
-			ui.Row().Key("mb-dock-nav-inner").Style(style.Align(style.Center), style.Gap(4), theme.MobileDockCrossfadeTransition()).Children(func() {
-				s.renderMobileNavDockItems(tok, activeTab, tabCount)
+			theme.ApplyCapsuleGlass(capsule, tok, false)
+			capsule.Children(func() {
+				if editingBar {
+					ui.Row().Key("mb-dock-edit-inner").Style(style.Align(style.Center), style.Gap(4), theme.MobileDockCrossfadeTransition()).Children(func() {
+						s.renderMobileEditToolbarCapsule(tok, maxCapsuleW-24, activeTab)
+					})
+					return
+				}
+				ui.Row().Key("mb-dock-nav-inner").Style(style.Align(style.Center), style.Gap(4), theme.MobileDockCrossfadeTransition()).Children(func() {
+					s.renderMobileNavDockItems(tok, activeTab, tabCount)
+				})
 			})
 		})
 	})
+}
+
+func (s *Shell) renderMobileMiniTimerCapsule(tok theme.Tokens, bottomMargin, maxCapsuleW, hideT float32) {
+	timers := orderedTimers(s.ActiveTimers)
+	if len(timers) == 0 {
+		return
+	}
+	primary := timers[0]
+	bg := tok.Text
+	fg := tok.Surface
+	dot := tok.Surface
+	if tok.Dark {
+		bg = tok.Elevated
+		fg = tok.Text
+		dot = tok.Accent
+	}
+	capsuleBottom := bottomMargin + 48 + float32(tok.Spacing8)
+	if hideT > 0.85 {
+		capsuleBottom = bottomMargin + float32(tok.Spacing16) + float32(tok.Spacing8)
+	}
+	ui.Row().Key("mb-timer-capsule-wrap").Style(
+		style.Position(style.Absolute),
+		style.Left(float32(tok.Spacing16)),
+		style.Right(float32(tok.Spacing16)),
+		style.Bottom(capsuleBottom),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+	).PassThrough(true).Children(func() {
+		pillAttrs := []style.Attr{
+			style.Height(float32(tok.Spacing24) + float32(tok.Spacing4)),
+			style.MaxWidth(maxCapsuleW),
+			style.Padding(0, float32(tok.Spacing12)),
+			style.Radius(float32(tok.PillRadius)),
+			style.Background(bg),
+			style.Align(style.Center),
+			style.Justify(style.Center),
+			style.Gap(float32(tok.Spacing8)),
+			style.Shadow(style.BoxShadow{Y: 2, Blur: 10, Color: tok.ShadowAmbient}),
+		}
+		if tok.Dark {
+			pillAttrs = append(pillAttrs, style.BorderWidth(1), style.BorderColor(tok.Line2))
+		}
+		pill := ui.ButtonBase().Key("mb-timer-capsule").Style(pillAttrs...).Label("跳转到运行中计时器")
+		theme.ApplyMobileTouchPress(pill)
+		pill.Children(func() {
+			ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+				ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(dot), style.NoShrink(true))
+				ui.Text(compactTimerName(primary.RunTitle, 16)).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.FontWeight(style.Medium),
+					style.TextColor(fg),
+					style.SingleLine(true),
+					style.Ellipsis("…"),
+				)
+				ui.Text(formatCompactTimerMMSS(primary)).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.FontWeight(style.Semibold),
+					style.TextColor(fg),
+					style.FontFeatures("tnum"),
+					style.SingleLine(true),
+					style.NoShrink(true),
+				)
+				if len(timers) > 1 {
+					ui.Textf("+%d", len(timers)-1).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.TextColor(fg.Alpha(0.75)),
+						style.FontFeatures("tnum"),
+						style.SingleLine(true),
+						style.NoShrink(true),
+					)
+				}
+			})
+		})
+		pill.OnClick(func() {
+			if s.OnTimerSelect != nil {
+				s.OnTimerSelect(primary.RunID)
+				s.Invalidate()
+			}
+		})
+	})
+}
+
+func (s *Shell) handleMobileDockSwipe(dx, dy float32) bool {
+	absX := float32(math.Abs(float64(dx)))
+	absY := float32(math.Abs(float64(dy)))
+	if absX <= 36 || absX <= absY*1.4 {
+		return false
+	}
+	delta := 1
+	if dx > 0 {
+		delta = -1
+	}
+	s.cycleMobileDockTab(delta)
+	return true
+}
+
+func (s *Shell) cycleMobileDockTab(delta int) {
+	s.EnsureTabs()
+	pane := s.findPane(s.ActivePaneID)
+	if pane == nil || len(pane.Tabs) <= 1 {
+		return
+	}
+	// Prioritize open experiment/file tabs when 2+ are open so swiping feels like
+	// switching between active lab notebooks instead of hitting static home/calendar tabs.
+	var fileIdxs []int
+	curFilePos := -1
+	for i, t := range pane.Tabs {
+		if t.Kind == TabFile {
+			if t.ID == pane.ActiveTabID {
+				curFilePos = len(fileIdxs)
+			}
+			fileIdxs = append(fileIdxs, i)
+		}
+	}
+	if len(fileIdxs) >= 2 {
+		var targetPos int
+		if curFilePos < 0 {
+			if delta > 0 {
+				targetPos = 0
+			} else {
+				targetPos = len(fileIdxs) - 1
+			}
+		} else {
+			n := len(fileIdxs)
+			targetPos = ((curFilePos + delta) % n + n) % n
+		}
+		target := pane.Tabs[fileIdxs[targetPos]]
+		s.SwitchTabInPane(pane.ID, target.ID, true)
+		mygo.Haptics.Selection()
+		s.Invalidate()
+		return
+	}
+	s.CycleTabInActivePane(delta)
+	mygo.Haptics.Selection()
 }
 
 func (s *Shell) renderMobileNavDockItems(tok theme.Tokens, activeTab *WorkspaceTab, tabCount int) {

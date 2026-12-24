@@ -1407,13 +1407,13 @@ func renderVivariumTableView(w *Workspace, tok theme.Tokens, filtered []Vivarium
 		{ID: "geno", Title: "基因型", Width: 68},
 		{ID: "census", Title: "存栏", Width: 112, Align: style.End},
 		{ID: "age", Title: "周龄", Width: 56, Align: style.End},
-		{ID: "weight", Title: "体重", Width: 112, Align: style.End},
+		{ID: "weight", Title: "体重", Width: 148, Align: style.End},
 		{ID: "loc", Title: "设施/位置", Width: 96},
 		{ID: "iacuc", Title: "伦理批件", Width: 104},
 		{ID: "status", Title: "状态", Width: 96},
 	}
 	ui.ScrollView().Key("viv-table-scroll-x").Style(style.Width(style.Fill), style.Direction(style.Horizontal), style.Overflow(style.ScrollX)).Children(func() {
-		ui.Box().Style(style.Width(style.Fill), style.MinWidth(880)).Children(func() {
+		ui.Box().Style(style.Width(style.Fill), style.MinWidth(916)).Children(func() {
 			components.Table(filtered, func(cg VivariumCage) string { return cg.ID }, cols, func(cg VivariumCage, col int) {
 				spec, _ := labsticker.LookupAnimal(cg.Species)
 				switch col {
@@ -1451,7 +1451,7 @@ func renderVivariumTableView(w *Workspace, tok theme.Tokens, filtered []Vivarium
 					if idx := w.findVivariumCageIdx(cg.ID); idx >= 0 {
 						cageID := cg.ID
 						kit.ScrubNumber("viv-tbl-wt-"+cageID, tok, &w.VivariumCages[idx].WeightG, kit.ScrubOptions{
-							Unit: "g", Min: 0.1, Max: 25000, Step: 0.1, Decimals: 1, Width: float32(tok.Spacing48)*2 + float32(tok.Spacing8),
+							Unit: "g", Min: 0.1, Max: 25000, Step: 0.1, Decimals: 1, Width: float32(tok.Spacing48)*2 + float32(tok.Spacing32),
 							OnCommit: func(_, to float64) {
 								if i := w.findVivariumCageIdx(cageID); i >= 0 {
 									w.VivariumCages[i].WeightG = roundToTenth(to)

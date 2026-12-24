@@ -500,6 +500,18 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		docStatus == "completed" ||
 		tab.Mode == shell.ModeReview
 	isSealed := a.isDocumentSealed(tab.FilePath)
+	isTemplate := a.isTemplateFileRel(tab.FilePath)
+	isTemplateReadOnly := isTemplate && (a.templateEditUnlocked == nil || !a.templateEditUnlocked[tab.FilePath])
+	// Template files must never enter Lab/Review execution mode; coerce back to Edit immediately.
+	if isTemplate && (tab.Mode == shell.ModeLab || tab.Mode == shell.ModeReview) {
+		tab.Mode = shell.ModeEdit
+		for i := range pane.Tabs {
+			if pane.Tabs[i].ID == tab.ID {
+				pane.Tabs[i].Mode = shell.ModeEdit
+				break
+			}
+		}
+	}
 	folderRel := filepath.ToSlash(filepath.Dir(tab.FilePath))
 	if folderRel == "." {
 		folderRel = ""
@@ -511,6 +523,12 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 
 	var modeBlurPark ui.Element
 	setTabMode := func(m shell.ViewMode) {
+		if isTemplate && (m == shell.ModeLab || m == shell.ModeReview) {
+			if a.shell != nil {
+				a.shell.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "模板文件不可直接执行，请先基于此模板新建实验"})
+			}
+			return
+		}
 		if isSealed && (m == shell.ModeEdit || m == shell.ModeLab) {
 			if a.shell != nil {
 				a.shell.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "记录已电子签章锁定，处于只读归档状态"})
@@ -537,6 +555,12 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		if isSealed {
 			if a.shell != nil {
 				a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "记录已锁定，只读状态下不可修改"})
+			}
+			return
+		}
+		if isTemplateReadOnly {
+			if a.shell != nil {
+				a.shell.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "模板处于只读预览，点击「编辑母版」后方可修改"})
 			}
 			return
 		}
@@ -710,12 +734,16 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							}
 							modeSegs := []modeSegItem{
 								{shell.ModeEdit, "doc-mode-ed:", "编辑", "编辑设计模式 (Ctrl+E)", lucide.Pencil()},
-								{shell.ModeLab, "doc-mode-lab:", "实验", "实验执行模式 · 防误触 (Ctrl+E)", lucide.FlaskConical()},
 							}
-							if showReviewTab {
+							if !isTemplate {
 								modeSegs = append(modeSegs, modeSegItem{
-									shell.ModeReview, "doc-mode-rev:", "回顾", "计划 vs 实际回顾", lucide.RotateCcwClock(),
+									shell.ModeLab, "doc-mode-lab:", "实验", "实验执行模式 · 防误触 (Ctrl+E)", lucide.FlaskConical(),
 								})
+								if showReviewTab {
+									modeSegs = append(modeSegs, modeSegItem{
+										shell.ModeReview, "doc-mode-rev:", "回顾", "计划 vs 实际回顾", lucide.RotateCcwClock(),
+									})
+								}
 							}
 							for _, seg := range modeSegs {
 								seg := seg
@@ -1018,6 +1046,10 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
 		}
 
+		if isTemplate {
+			a.renderTemplatePreviewStrip(tok, tab.FilePath, isTemplateReadOnly, mobileLayout)
+		}
+
 		// Native In-Page FindBar (Ctrl+F) + live TextHighlight on document content
 		findMatch := a.docFindMatchSignal(pane.ID + ":" + tab.ID)
 		docHighlight := &ui.TextHighlight{
@@ -1096,26 +1128,29 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			a.ensureLiveViewsMap()
 			srcKey := pane.ID + "|" + tab.ID + "|" + tab.FilePath
 			srcEd := a.ensureLiveSourceEditorForTab(srcKey, tab.FilePath, ld.Source, tok)
-			srcEd.ReadOnly = isSealed
+			srcReadOnly := isSealed || isTemplateReadOnly
+			srcEd.ReadOnly = srcReadOnly
 			bufText := strings.ReplaceAll(srcEd.Buffer.String(), "\r\n", "\n")
 			curSource := strings.ReplaceAll(ld.Source, "\r\n", "\n")
-			if !isSealed && bufText != curSource {
-				a.liveEditorSynced[srcKey] = bufText
+			if !srcReadOnly && bufText != curSource {
 				a.stageEmergencyDraft(tab.FilePath, bufText, srcEd.Cursor())
 				ld.ApplySourceDraft(bufText)
-				for ek, sib := range a.liveEditors {
-					if ek != srcKey && sib != nil && strings.HasSuffix(ek, "|"+tab.FilePath) {
-						sib.Buffer = editor.NewBuffer(bufText)
-						if lang := editor.LanguageFor("design.md"); lang != nil {
-							sib.Buffer.SetLanguage(lang)
+				if strings.ReplaceAll(ld.Source, "\r\n", "\n") == bufText {
+					a.liveEditorSynced[srcKey] = bufText
+					for ek, sib := range a.liveEditors {
+						if ek != srcKey && sib != nil && strings.HasSuffix(ek, "|"+tab.FilePath) {
+							sib.Buffer = editor.NewBuffer(bufText)
+							if lang := editor.LanguageFor("design.md"); lang != nil {
+								sib.Buffer.SetLanguage(lang)
+							}
+							sib.DiffBase = editor.NewBuffer(bufText)
+							a.liveEditorSynced[ek] = bufText
 						}
-						sib.DiffBase = editor.NewBuffer(bufText)
-						a.liveEditorSynced[ek] = bufText
 					}
-				}
-				if ld.ParseErr == nil {
-					_, _, _ = a.snapshotDocFile(tab.FilePath, "source-edit", false)
-					a.refreshVaultTreeAndCalendar()
+					if ld.ParseErr == nil {
+						_, _, _ = a.snapshotDocFile(tab.FilePath, "source-edit", false)
+						a.refreshVaultTreeAndCalendar()
+					}
 				}
 			}
 			ui.Column().Key("src-pane:"+pane.ID+":"+tab.ID).Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
@@ -1391,11 +1426,11 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			}
 			a.openVaultFileInActivePane(resolved, "")
 		}
-		nextLabMode := tab.Mode == shell.ModeLab
+		nextLabMode := !isTemplate && tab.Mode == shell.ModeLab
 		if v.LabMode != nextLabMode {
 			v.ClearLiveFocus()
 		}
-		if isSealed {
+		if isSealed || isTemplateReadOnly {
 			v.Mode = asterdoc.ModeProtocol
 			v.LabMode = false
 			v.ReadOnly = true
@@ -1944,6 +1979,45 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			return asterdoc.ReagentCapsuleInfo{}, false
 		}
 		v.LookupPantryReagent = buildCapsuleInfo
+		v.LookupVivariumCage = func(codeOrID string) (asterdoc.CageHoverInfo, bool) {
+			needle := strings.TrimSpace(codeOrID)
+			if needle == "" || a.vault == nil {
+				return asterdoc.CageHoverInfo{}, false
+			}
+			cages, err := a.loadVivarium()
+			if err != nil {
+				return asterdoc.CageHoverInfo{}, false
+			}
+			for _, cg := range cages {
+				if strings.EqualFold(strings.TrimSpace(cg.ID), needle) || strings.EqualFold(strings.TrimSpace(cg.CageCode), needle) {
+					loc := strings.TrimSpace(strings.Join([]string{strings.TrimSpace(cg.Room), strings.TrimSpace(cg.RackPos)}, " · "))
+					loc = strings.Trim(loc, " ·")
+					var spark []float64
+					for _, wl := range cg.WeightHistory {
+						if wl.WeightG > 0 {
+							spark = append(spark, wl.WeightG)
+						}
+					}
+					if len(spark) > 10 {
+						spark = spark[len(spark)-10:]
+					}
+					latest := cg.WeightG
+					if len(spark) > 0 {
+						latest = spark[len(spark)-1]
+					}
+					return asterdoc.CageHoverInfo{
+						Code:          cg.CageCode,
+						Species:       string(cg.Species),
+						Strain:        cg.Strain,
+						Count:         cg.MaleCount + cg.FemaleCount,
+						Location:      loc,
+						LatestWeightG: latest,
+						WeightSpark:   spark,
+					}, true
+				}
+			}
+			return asterdoc.CageHoverInfo{}, false
+		}
 		v.OnDeductPantryReagent = func(codeOrID string, delta float64, unit, operator, note string) (asterdoc.ReagentCapsuleInfo, error) {
 			if a.tools == nil {
 				a.tools = a.newToolsWorkspace()
@@ -7915,4 +7989,82 @@ func (a *app) importSOPAction() error {
 		})
 	}
 	return nil
+}
+
+func (a *app) isTemplateFileRel(rel string) bool {
+	if a == nil || a.vault == nil {
+		return false
+	}
+	norm := strings.Trim(strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/"), "/")
+	tf := strings.Trim(strings.ReplaceAll(strings.TrimSpace(a.vault.TemplateFolder()), "\\", "/"), "/")
+	if norm == "" || tf == "" {
+		return false
+	}
+	return norm == tf || strings.HasPrefix(norm, tf+"/")
+}
+
+func (a *app) createFromTemplateAndOpen(templateRelPath string) string {
+	if a == nil || a.vault == nil {
+		return ""
+	}
+	folder := ""
+	if a.vault.Config.DefaultProjectDir != "" && a.vault.Config.DefaultProjectDir != "/" {
+		folder = a.vault.Config.DefaultProjectDir
+	}
+	newRel := a.createBlankExperimentAt(folder, time.Now().Format("2006-01-02"), "")
+	if newRel == "" {
+		return ""
+	}
+	if err := a.insertTemplateIntoActiveDoc(templateRelPath); err != nil {
+		return newRel
+	}
+	return newRel
+}
+
+func (a *app) renderTemplatePreviewStrip(tok theme.Tokens, filePath string, readOnly, mobileLayout bool) {
+	padTop := float32(tok.Spacing8)
+	if mobileLayout && a.shell != nil {
+		padTop = max(padTop, a.shell.MobileTopReserve()+float32(tok.Spacing8))
+	}
+	ui.Row().Key("template-preview-strip").Style(
+		style.Width(style.Fill),
+		style.Padding(padTop, float32(tok.Spacing16), float32(tok.Spacing8), float32(tok.Spacing16)),
+		style.Background(tok.Elevated),
+		style.Align(style.Center),
+		style.Gap(float32(tok.Spacing8)),
+		style.NoShrink(true),
+	).Children(func() {
+		kit.IconBox(tok, lucide.LayoutTemplate(), tok.TextMuted)
+		lbl := "模板预览"
+		if !readOnly {
+			lbl = "正在编辑母版"
+		}
+		ui.Text(lbl).Style(
+			style.FontSize(float32(tok.TextMeta)),
+			style.FontWeight(style.Medium),
+			style.TextColor(tok.TextMuted),
+			style.SingleLine(true),
+		)
+		ui.Spacer()
+		if readOnly {
+			components.Button("编辑母版", components.ButtonSecondary).Key("tpl-unlock-edit").OnClick(func() {
+				if a.templateEditUnlocked == nil {
+					a.templateEditUnlocked = map[string]bool{}
+				}
+				a.templateEditUnlocked[filePath] = true
+				a.invalidateUI()
+			})
+		} else {
+			components.Button("完成编辑", components.ButtonSecondary).Key("tpl-lock-preview").OnClick(func() {
+				if a.templateEditUnlocked != nil {
+					a.templateEditUnlocked[filePath] = false
+				}
+				a.invalidateUI()
+			})
+		}
+		components.Button("基于此模板新建实验", components.ButtonPrimary).Key("tpl-create-exp").OnClick(func() {
+			a.createFromTemplateAndOpen(filePath)
+		})
+	})
+	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 }

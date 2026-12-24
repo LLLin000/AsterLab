@@ -193,8 +193,28 @@ func TestDarkroomAndSpecularTokens(t *testing.T) {
 	}
 }
 
+func TestPresetDarkroomWiring(t *testing.T) {
+	if PresetDarkroom != "darkroom" || normalizePreset("darkroom") != PresetDarkroom || normalizePreset(" DARKROOM ") != PresetDarkroom {
+		t.Fatalf("unexpected PresetDarkroom normalization: %q", normalizePreset(" DARKROOM "))
+	}
+	defer SetActiveLook(PresetPaper, true)
+	SetActiveLook(PresetDarkroom, true)
+	for _, reqDark := range []bool{false, true} {
+		tk := TokensFor(PresetDarkroom, reqDark, true)
+		if !tk.Dark || tk.Canvas != s.Hex("#000000") || tk.Surface != s.Hex("#0B0303") || tk.Text != s.Hex("#E05A54") {
+			t.Fatalf("reqDark=%t PresetDarkroom tokens mismatch: %+v", reqDark, tk)
+		}
+		if tk.DarkroomCanvas != s.Hex("#000000") || tk.DarkroomText != s.Hex("#E05A54") {
+			t.Fatalf("reqDark=%t Darkroom* sub-tokens should stay 630nm red OLED: canvas=%+v text=%+v", reqDark, tk.DarkroomCanvas, tk.DarkroomText)
+		}
+	}
+	if gt := GetTokens(PaletteFor(PresetDarkroom, false, true)); !gt.Dark || gt.Canvas != s.Hex("#000000") {
+		t.Fatalf("GetTokens(PaletteFor(PresetDarkroom, false, true)) mismatch: dark=%t canvas=%+v", gt.Dark, gt.Canvas)
+	}
+}
+
 func TestTopinspoOpticalCraftTokensAcrossPresets(t *testing.T) {
-	for _, preset := range []string{PresetPaper, PresetWarm, PresetAmber, PresetZinc} {
+	for _, preset := range []string{PresetPaper, PresetWarm, PresetAmber, PresetZinc, PresetDarkroom} {
 		lt := TokensFor(preset, false, true)
 		dk := TokensFor(preset, true, true)
 
@@ -213,7 +233,12 @@ func TestTopinspoOpticalCraftTokensAcrossPresets(t *testing.T) {
 			t.Fatalf("preset=%s: expected InsetShadow.A > 0 in light (%d) and dark (%d)",
 				preset, lt.InsetShadow.A, dk.InsetShadow.A)
 		}
-		if dk.InsetShadow.A <= lt.InsetShadow.A {
+		if preset == PresetDarkroom {
+			if !lt.Dark || !dk.Dark || lt.InsetShadow.A != dk.InsetShadow.A {
+				t.Fatalf("preset=%s: darkroom must stay dark OLED regardless of light/dark request (lt.Dark=%t dk.Dark=%t lt.A=%d dk.A=%d)",
+					preset, lt.Dark, dk.Dark, lt.InsetShadow.A, dk.InsetShadow.A)
+			}
+		} else if dk.InsetShadow.A <= lt.InsetShadow.A {
 			t.Fatalf("preset=%s: expected dark InsetShadow.A (%d) > light InsetShadow.A (%d)",
 				preset, dk.InsetShadow.A, lt.InsetShadow.A)
 		}

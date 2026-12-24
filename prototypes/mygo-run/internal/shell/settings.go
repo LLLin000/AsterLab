@@ -1727,11 +1727,12 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 					{
 						ID:       "theme-preset",
 						Title:    "配色方案",
-						Keywords: []string{"preset", "paper", "warm", "amber", "zinc", "配色", "画布", "冷瓷", "宣瓷", "琥珀", "普鲁士"},
+						Keywords: []string{"preset", "paper", "warm", "amber", "zinc", "darkroom", "night", "630nm", "oled", "配色", "画布", "冷瓷", "宣瓷", "琥珀", "普鲁士", "暗室", "夜视", "护眼", "红光"},
 						Stacked:  true,
 						Build: func() {
+							c := ui.Current()
 							switch s.ThemePreset {
-							case theme.PresetPaper, theme.PresetWarm, theme.PresetAmber, theme.PresetZinc:
+							case theme.PresetPaper, theme.PresetWarm, theme.PresetAmber, theme.PresetZinc, theme.PresetDarkroom:
 							default:
 								s.ThemePreset = theme.PresetPaper
 							}
@@ -1746,99 +1747,123 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 								{theme.PresetWarm, "温润宣瓷", "温润米瓷×釉绿", "松烟秘色"},
 								{theme.PresetAmber, "石板琥珀", "石板雾灰×琥珀", "烟熏胡桃×暖琥珀"},
 								{theme.PresetZinc, "冷玉普鲁士", "冷玉青灰×普鲁士墨", "雾夜石板×普鲁士霜"},
+								{theme.PresetDarkroom, "暗室夜视", "630nm 纯黑×暗红护眼", "630nm 纯黑×暗红护眼"},
 							}
-							ui.Box().Role(ui.RoleRadioGroup).Label("配色方案").Style(
+							renderPresetTile := func(pr presetSpec) {
+								active := s.ThemePreset == pr.Value
+								pt := theme.TokensFor(pr.Value, tok.Dark, tok.LiquidGlass)
+								desc := pr.LightDesc
+								if tok.Dark {
+									desc = pr.DarkDesc
+								}
+								bg := tok.Surface
+								borderCol := tok.BorderSubtle
+								var borderW float32 = 1
+								if active {
+									bg = tok.SelectedRow
+									borderCol = tok.Accent
+								}
+								tile := ui.ButtonBase().Key("set-preset-"+pr.Value).
+									Role(ui.RoleRadio).
+									Label(pr.Label).
+									Checked(active).
+									Style(
+										style.Width(style.Fill),
+										style.MinWidth(0),
+										style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+										style.Radius(float32(tok.ControlRadius)),
+										style.Background(bg),
+										style.BorderWidth(borderW),
+										style.BorderColor(borderCol),
+										style.Justify(style.Start),
+										style.Align(style.Center),
+										style.When(!active, style.Hover(style.Background(tok.GhostHover))),
+										ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+									).
+									OnClick(func() {
+										if s.ThemePreset != pr.Value {
+											s.ThemePreset = pr.Value
+											s.SyncThemeLook()
+											if c != nil {
+												wantDark := tok.Dark
+												switch s.ThemeSource {
+												case "light":
+													wantDark = false
+												case "dark":
+													wantDark = true
+												}
+												if pr.Value == theme.PresetDarkroom {
+													wantDark = true
+												}
+												c.SetTheme(theme.PaletteFor(pr.Value, wantDark, s.LiquidGlass))
+											}
+											s.notifySettingsChanged()
+											s.Invalidate()
+										}
+									})
+								theme.ApplyTactilePress(tile)
+								kit.ApplyFocusRing(tile, tok)
+								tile.Children(func() {
+									ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+										// 2-swatch geometric preview (Surface + Accent from preset tokens)
+										ui.Box().Style(
+											style.Width(float32(tok.Spacing24)+float32(tok.Spacing4)),
+											style.Height(float32(tok.Spacing16)),
+											style.Radius(float32(tok.ControlRadius)*0.5),
+											style.BorderWidth(1),
+											style.BorderColor(tok.Line2),
+											style.Overflow(style.Clip),
+											style.NoShrink(true),
+										).Children(func() {
+											ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(0)).Children(func() {
+												ui.Box().Style(style.Grow(3), style.Height(style.Fill), style.Background(pt.Surface))
+												ui.Box().Style(style.Grow(2), style.Height(style.Fill), style.Background(pt.Accent))
+											})
+										})
+										ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+											fw := style.Medium
+											if active {
+												fw = style.Semibold
+											}
+											ui.Text(pr.Label).Style(
+												style.FontSize(float32(tok.TextData)),
+												style.FontWeight(fw),
+												style.TextColor(tok.Text),
+												style.SingleLine(true),
+												style.Ellipsis("…"),
+											)
+											ui.Text(desc).Style(
+												style.FontSize(float32(tok.TextMeta)),
+												style.TextColor(tok.TextMuted),
+												style.SingleLine(true),
+												style.Ellipsis("…"),
+											)
+										})
+										if active {
+											geo.StatusGlyph(tok.Tokens, geo.StatusDone,
+												geo.WithStatusSize(12),
+												geo.WithStatusColor(tok.Accent),
+												geo.WithStatusLabel("已选中"),
+											)
+										}
+									})
+								})
+							}
+							ui.Column().Role(ui.RoleRadioGroup).Label("配色方案").Style(
 								style.Width(style.Fill),
-								style.Columns(style.Repeat(2, style.Fr(1))),
 								style.Gap(float32(tok.Spacing8)),
 							).Children(func() {
-								for _, pr := range presets {
-									pr := pr
-									active := s.ThemePreset == pr.Value
-									pt := theme.TokensFor(pr.Value, tok.Dark, tok.LiquidGlass)
-									desc := pr.LightDesc
-									if tok.Dark {
-										desc = pr.DarkDesc
+								ui.Box().Style(
+									style.Width(style.Fill),
+									style.Columns(style.Repeat(2, style.Fr(1))),
+									style.Gap(float32(tok.Spacing8)),
+								).Children(func() {
+									for _, pr := range presets[:4] {
+										renderPresetTile(pr)
 									}
-									bg := tok.Surface
-									borderCol := tok.BorderSubtle
-									var borderW float32 = 1
-									if active {
-										bg = tok.SelectedRow
-										borderCol = tok.Accent
-									}
-									tile := ui.ButtonBase().Key("set-preset-"+pr.Value).
-										Role(ui.RoleRadio).
-										Label(pr.Label).
-										Checked(active).
-										Style(
-											style.Width(style.Fill),
-											style.MinWidth(0),
-											style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
-											style.Radius(float32(tok.ControlRadius)),
-											style.Background(bg),
-											style.BorderWidth(borderW),
-											style.BorderColor(borderCol),
-											style.Justify(style.Start),
-											style.Align(style.Center),
-											style.When(!active, style.Hover(style.Background(tok.GhostHover))),
-											ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
-										).
-										OnClick(func() {
-											if s.ThemePreset != pr.Value {
-												s.ThemePreset = pr.Value
-												s.SyncThemeLook()
-												s.notifySettingsChanged()
-												s.Invalidate()
-											}
-										})
-									theme.ApplyTactilePress(tile)
-									kit.ApplyFocusRing(tile, tok)
-									tile.Children(func() {
-										ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-											// 2-swatch geometric preview (Surface + Accent from preset tokens)
-											ui.Box().Style(
-												style.Width(float32(tok.Spacing24)+float32(tok.Spacing4)),
-												style.Height(float32(tok.Spacing16)),
-												style.Radius(float32(tok.ControlRadius)*0.5),
-												style.BorderWidth(1),
-												style.BorderColor(tok.Line2),
-												style.Overflow(style.Clip),
-												style.NoShrink(true),
-											).Children(func() {
-												ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(0)).Children(func() {
-													ui.Box().Style(style.Grow(3), style.Height(style.Fill), style.Background(pt.Surface))
-													ui.Box().Style(style.Grow(2), style.Height(style.Fill), style.Background(pt.Accent))
-												})
-											})
-											ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-												fw := style.Medium
-												if active {
-													fw = style.Semibold
-												}
-												ui.Text(pr.Label).Style(
-													style.FontSize(float32(tok.TextData)),
-													style.FontWeight(fw),
-													style.TextColor(tok.Text),
-													style.SingleLine(true),
-													style.Ellipsis("…"),
-												)
-												ui.Text(desc).Style(
-													style.FontSize(float32(tok.TextMeta)),
-													style.TextColor(tok.TextMuted),
-													style.SingleLine(true),
-													style.Ellipsis("…"),
-												)
-											})
-											if active {
-												geo.StatusGlyph(tok.Tokens, geo.StatusDone,
-													geo.WithStatusSize(12),
-													geo.WithStatusColor(tok.Accent),
-													geo.WithStatusLabel("已选中"),
-												)
-											}
-										})
-									})
+								})
+								for _, pr := range presets[4:] {
+									renderPresetTile(pr)
 								}
 							})
 						},
