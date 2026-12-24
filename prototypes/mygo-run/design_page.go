@@ -464,7 +464,7 @@ func asterDesignPageBody(a *app) {
 					a.designUndo()
 					a.invalidateUI()
 				})
-			components.Tooltip(undo, "撤销上一步修改 (Ctrl+Z)")
+			components.Tooltip(undo, "撤销 (Ctrl+Z)")
 
 			redo := components.IconButton(lucide.Redo2(), "重做", components.ButtonGhost).
 				Disabled(len(a.designFuture) == 0 && len(a.asterDraftRedo) == 0).

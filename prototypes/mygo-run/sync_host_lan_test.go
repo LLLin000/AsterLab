@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"asterlab-mygo-prototype/internal/shell"
 	"asterlab-mygo-prototype/internal/syncengine"
 	"asterlab-mygo-prototype/internal/vault"
 )
@@ -144,5 +146,161 @@ func TestAppLANHostAndClientMultiRoundSync(t *testing.T) {
 	got3, err := os.ReadFile(filepath.Join(mobileRoot, "exp-host.asterml"))
 	if err != nil || string(got3) != "# Host Experiment v2 updated\n" {
 		t.Fatalf("Round 3 mobile missing updated exp-host.asterml: got=%q err=%v", string(got3), err)
+	}
+}
+
+func TestDefaultSyncDeviceIDUnique(t *testing.T) {
+	id1 := defaultSyncDeviceID()
+	id2 := defaultSyncDeviceID()
+	if id1 == "" || id2 == "" || id1 == id2 {
+		t.Fatalf("expected unique random DeviceIDs, got %q and %q", id1, id2)
+	}
+	parts := strings.Split(id1, "-")
+	suffix := parts[len(parts)-1]
+	if len(suffix) != 8 {
+		t.Fatalf("expected 8-hex random suffix in %q, got %q", id1, suffix)
+	}
+}
+
+func TestAppLANPortPersistenceAndAutoResume(t *testing.T) {
+	root := t.TempDir()
+	v, err := vault.Open(root)
+	if err != nil {
+		t.Fatalf("vault.Open: %v", err)
+	}
+	a1 := &app{vault: v, shell: &shell.Shell{}}
+	if err := a1.startLANHost(); err != nil {
+		t.Fatalf("startLANHost: %v", err)
+	}
+	srv1 := a1.activeLANHost()
+	if srv1 == nil || !srv1.Running() {
+		t.Fatalf("expected running LAN host on a1")
+	}
+	port1 := srv1.BoundPort()
+	if port1 <= 0 {
+		t.Fatalf("expected positive bound port, got %d", port1)
+	}
+	a1.stopActiveLANHost()
+
+	// Simulate app restart with a fresh *app pointing at the same vault.
+	a2 := &app{vault: v, shell: &shell.Shell{}}
+	defer a2.stopActiveLANHost()
+	a2.hydrateSyncShellState()
+	srv2 := a2.activeLANHost()
+	if srv2 == nil || !srv2.Running() {
+		t.Fatalf("expected LAN host auto-resumed on restart via hydrateSyncShellState")
+	}
+	if srv2.BoundPort() != port1 {
+		t.Fatalf("expected persisted port %d reused on restart, got %d", port1, srv2.BoundPort())
+	}
+}
+
+func TestAppLANSyncFailureDoesNotAdvanceLastSyncAt(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	v, err := vault.Open(root)
+	if err != nil {
+		t.Fatalf("vault.Open: %v", err)
+	}
+	a := &app{vault: v, shell: &shell.Shell{}}
+	cfg := defaultSyncHostConfig()
+	cfg.LastSyncAt = "2026-12-24T01:02:03Z"
+	cfg.LANClient = &syncengine.LANPeerClientConfig{
+		BaseURL:        "https://127.0.0.1:1",
+		TLSFingerprint: strings.Repeat("ab", 32),
+		BearerToken:    "dead-token",
+		HostDeviceID:   "host-dead",
+		LocalDeviceID:  cfg.DeviceID,
+	}
+	if err := a.saveSyncConfig(cfg); err != nil {
+		t.Fatalf("saveSyncConfig: %v", err)
+	}
+	if _, err := a.runLANSyncNow(ctx); err == nil {
+		t.Fatalf("expected error connecting to closed port")
+	}
+	after, err := a.loadSyncConfig()
+	if err != nil {
+		t.Fatalf("loadSyncConfig: %v", err)
+	}
+	if after.LastSyncAt != "2026-12-24T01:02:03Z" {
+		t.Fatalf("sync failure MUST NOT advance LastSyncAt: got %q", after.LastSyncAt)
+	}
+	if !strings.Contains(after.LastError, "无法连接到桌面主机") {
+		t.Fatalf("expected calm Chinese error message, got %q", after.LastError)
+	}
+}
+
+func TestAppResolveSyncConflictModes(t *testing.T) {
+	for _, tc := range []struct {
+		choice string
+		toast  string
+	}{
+		{"local", "已保留本机版本"},
+		{"remote", "已采用对端版本"},
+		{"both", "已保留两份文档"},
+	} {
+		t.Run(tc.choice, func(t *testing.T) {
+			root := t.TempDir()
+			v, err := vault.Open(root)
+			if err != nil {
+				t.Fatalf("vault.Open: %v", err)
+			}
+			sh := &shell.Shell{}
+			a := &app{vault: v, shell: sh}
+			baseRel := "exp.asterml"
+			confRel := "exp.sync-conflict-iPhone-20261224-134500.asterml"
+			if err := os.WriteFile(filepath.Join(root, baseRel), []byte("# Local\nlocal body"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, confRel), []byte("# Remote\nremote body"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.resolveSyncConflict(baseRel, confRel, tc.choice); err != nil {
+				t.Fatalf("resolveSyncConflict(%s): %v", tc.choice, err)
+			}
+			if _, err := os.Stat(filepath.Join(root, confRel)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("expected conflict copy removed/renamed, stat err=%v", err)
+			}
+			baseBytes, err := os.ReadFile(filepath.Join(root, baseRel))
+			if err != nil {
+				t.Fatalf("read base: %v", err)
+			}
+			switch tc.choice {
+			case "local":
+				if !strings.Contains(string(baseBytes), "local body") {
+					t.Fatalf("expected local content retained, got %q", string(baseBytes))
+				}
+			case "remote":
+				if !strings.Contains(string(baseBytes), "remote body") {
+					t.Fatalf("expected remote content adopted, got %q", string(baseBytes))
+				}
+			case "both":
+				if !strings.Contains(string(baseBytes), "local body") {
+					t.Fatalf("expected local content retained in base, got %q", string(baseBytes))
+				}
+				entries, _ := os.ReadDir(root)
+				foundCopy := false
+				for _, e := range entries {
+					if strings.Contains(e.Name(), "来自 iPhone") && strings.HasSuffix(e.Name(), ".asterml") {
+						foundCopy = true
+					}
+				}
+				if !foundCopy {
+					t.Fatalf("expected readable kept copy '(来自 iPhone HH-MM).asterml', entries=%v", entries)
+				}
+			}
+			if sh.Toasts == nil {
+				t.Fatalf("expected toast %q queued", tc.toast)
+			}
+			found := false
+			for _, item := range sh.Toasts.Items() {
+				if strings.Contains(item.Message, tc.toast) {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("expected toast %q, got %+v", tc.toast, sh.Toasts.Items())
+			}
+		})
 	}
 }

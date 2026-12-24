@@ -161,6 +161,7 @@ func (ld *LiveDocument) ApplyEdit(nextSource string) error {
 	prevRedo := ld.redoStack
 
 	ld.pushUndoLocked(ld.Source)
+	ld.lastSourceEdit = time.Time{}
 	ld.Source = nextSource
 	ld.Parsed, ld.BlockErrors = asterdoc.ParseResilient(nextSource)
 	if len(ld.BlockErrors) > 0 {
@@ -212,6 +213,28 @@ func (ld *LiveDocument) ApplySourceDraft(nextSource string) {
 	}
 }
 
+// ApplySourceDraftFromHistory syncs a history-restored source snapshot without
+// pushing onto undoStack or clearing redoStack, preventing double-stack ping-pong.
+func (ld *LiveDocument) ApplySourceDraftFromHistory(nextSource string) {
+	ld.mu.Lock()
+	defer ld.mu.Unlock()
+	ld.lastSourceEdit = time.Time{}
+	if nextSource == ld.Source {
+		return
+	}
+	ld.Source = nextSource
+	ld.Parsed, ld.BlockErrors = asterdoc.ParseResilient(nextSource)
+	if len(ld.BlockErrors) > 0 {
+		_, ld.ParseErr = asterdoc.Parse(nextSource)
+	} else {
+		ld.ParseErr = nil
+	}
+	ld.Dirty = true
+	if ld.ParseErr == nil && len(ld.BlockErrors) == 0 {
+		_ = ld.writeLocked()
+	}
+}
+
 // CanUndo reports whether undo snapshots exist.
 func (ld *LiveDocument) CanUndo() bool {
 	ld.mu.Lock()
@@ -236,6 +259,7 @@ func (ld *LiveDocument) Undo() bool {
 	prev := ld.undoStack[len(ld.undoStack)-1]
 	ld.undoStack = ld.undoStack[:len(ld.undoStack)-1]
 	ld.redoStack = append(ld.redoStack, ld.Source)
+	ld.lastSourceEdit = time.Time{}
 	ld.Source = prev
 	ld.Parsed, ld.BlockErrors = asterdoc.ParseResilient(prev)
 	if len(ld.BlockErrors) > 0 {
@@ -258,6 +282,7 @@ func (ld *LiveDocument) Redo() bool {
 	next := ld.redoStack[len(ld.redoStack)-1]
 	ld.redoStack = ld.redoStack[:len(ld.redoStack)-1]
 	ld.undoStack = append(ld.undoStack, ld.Source)
+	ld.lastSourceEdit = time.Time{}
 	ld.Source = next
 	ld.Parsed, ld.BlockErrors = asterdoc.ParseResilient(next)
 	if len(ld.BlockErrors) > 0 {
@@ -291,6 +316,7 @@ func (ld *LiveDocument) ReloadIfExternalChanged() (bool, error) {
 		return false, nil
 	}
 	ld.pushUndoLocked(ld.Source)
+	ld.lastSourceEdit = time.Time{}
 	ld.Source = raw
 	ld.Parsed, ld.BlockErrors = asterdoc.ParseResilient(raw)
 	if len(ld.BlockErrors) > 0 {

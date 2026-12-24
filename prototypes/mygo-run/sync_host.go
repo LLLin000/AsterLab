@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/shell"
@@ -34,11 +36,23 @@ var (
 	networkMeteredKnown          atomic.Bool
 	networkMeteredVal            atomic.Bool
 
-	lanHostsMu      sync.Mutex
-	lanHostsByApp   = map[*app]*syncengine.LANHostServer{}
-	tamperAlertsMu  sync.Mutex
-	tamperByApp     = map[*app][]syncengine.TamperAlert{}
+	lanHostsMu          sync.Mutex
+	lanHostsByApp       = map[*app]*syncengine.LANHostServer{}
+	lanAutoStartedByApp = map[*app]string{}
+	tamperAlertsMu      sync.Mutex
+	tamperByApp         = map[*app][]syncengine.TamperAlert{}
 )
+
+func (a *app) postUI(fn func()) {
+	if fn == nil {
+		return
+	}
+	if a != nil && a.shell != nil {
+		a.shell.PostUI(fn)
+		return
+	}
+	fn()
+}
 
 const lanPairingTicketTTL = 5 * time.Minute
 
@@ -88,6 +102,8 @@ type syncHostConfig struct {
 	LastVaultRevision               int64                           `json:"lastVaultRevision,omitempty"`
 	LastError                       string                          `json:"lastError,omitempty"`
 	LANHostEnabled                  bool                            `json:"lanHostEnabled,omitempty"`
+	LANHostPort                     int                             `json:"lanHostPort,omitempty"`
+	LANPreferredIP                  string                          `json:"lanPreferredIp,omitempty"`
 	LANClient                       *syncengine.LANPeerClientConfig `json:"lanClient,omitempty"`
 }
 
@@ -195,15 +211,33 @@ func (a *app) recordTamperAlerts(alerts []syncengine.TamperAlert) {
 	tamperAlertsMu.Unlock()
 
 	summary := formatTamperAlertSummary(cp)
-	if a.shell != nil {
+	bullets := make([]string, 0, len(cp))
+	rawDetails := make([]string, 0, len(cp))
+	for _, al := range cp {
+		bullets = append(bullets, formatTamperAlertZH(al))
+		if strings.TrimSpace(al.RelPath) != "" {
+			rawDetails = append(rawDetails, fmt.Sprintf("[%s] %s: %s", al.Kind, al.RelPath, al.Detail))
+		} else {
+			rawDetails = append(rawDetails, fmt.Sprintf("[%s] %s", al.Kind, al.Detail))
+		}
+	}
+	detailText := strings.Join(rawDetails, "\n")
+	a.postUI(func() {
+		if a.shell == nil {
+			return
+		}
 		a.shell.SyncSettings.TamperAlertCount = len(cp)
 		a.shell.SyncSettings.TamperAlertSummary = summary
-		a.shell.PushToast(kit.Toast{
-			Tone:     kit.ToastDanger,
-			Message:  summary,
-			Duration: 8 * time.Second,
-		})
-	}
+		a.shell.OpenSyncAlertModal(
+			"同步安全拦截",
+			"为保护本地实验数据，已拦截存在风险的远端变更，本地文件完好无损。",
+			bullets,
+			detailText,
+			"tamper",
+			false,
+			false,
+		)
+	})
 }
 
 func (a *app) currentTamperAlerts() (int, string) {
@@ -219,19 +253,97 @@ func (a *app) currentTamperAlerts() (int, string) {
 	return len(alerts), formatTamperAlertSummary(alerts)
 }
 
+func formatTamperAlertZH(alert syncengine.TamperAlert) string {
+	switch strings.ToLower(strings.TrimSpace(alert.Kind)) {
+	case "manifest_rollback":
+		return "检测到远端版本低于本机上次同步记录，已拦截本次同步，本地数据完好无损。"
+	case "worm_modify", "worm_delete":
+		return "远端试图修改或删除已封存/只读记录，已拦截，本地文件未受影响。"
+	case "seal_invalid":
+		return "检测到已封存实验的签名校验异常，已拦截覆盖，请核查来源设备。"
+	case "audit_chain_broken":
+		return "检测到对端审计记录链不完整，已拦截写入，本地记录保持完好。"
+	case "manifest_signature":
+		return "远端同步清单签名校验未通过，已拦截本次同步，本地数据完好无损。"
+	default:
+		return formatSyncErrorZH(alert.Detail)
+	}
+}
+
+func formatSyncErrorZH(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	low := strings.ToLower(s)
+	switch {
+	case strings.Contains(low, "rollback") || strings.Contains(low, "lastsyncedvaultrev"):
+		return "检测到远端版本低于本机上次同步记录，已拦截本次同步，本地数据完好无损。"
+	case strings.Contains(low, "worm_modify") || strings.Contains(low, "worm_delete") || strings.Contains(low, "immutable"):
+		return "远端试图修改或删除已封存/只读记录，已拦截，本地文件未受影响。"
+	case strings.Contains(low, "seal") && (strings.Contains(low, "invalid") || strings.Contains(low, "tampered") || strings.Contains(low, "signature")):
+		return "检测到已封存实验的签名校验异常，已拦截覆盖，请核查来源设备。"
+	case strings.Contains(low, "audit_chain") || strings.Contains(low, "audit log"):
+		return "检测到对端审计记录链不完整，已拦截写入，本地记录保持完好。"
+	case strings.Contains(low, "signature"):
+		return "远端同步清单签名校验未通过，已拦截本次同步，本地数据完好无损。"
+	case strings.Contains(low, "authorization expired") || strings.Contains(low, "invalid or missing bearer token") || strings.Contains(low, "401") || strings.Contains(low, "revoked") || strings.Contains(low, "unauthorized"):
+		return "当前设备已从桌面主机移除，请重新扫码或输入配对码。"
+	case strings.Contains(low, "connectex") || strings.Contains(low, "connection refused") || strings.Contains(low, "timeout") || strings.Contains(low, "deadline exceeded") || strings.Contains(low, "no such host") || strings.Contains(low, "unreachable") || strings.Contains(low, "dial tcp"):
+		return "无法连接到桌面主机，请确认电脑端 AsterLab 已开启局域网主机且在同一 Wi-Fi 下。"
+	case strings.Contains(low, "invalid pairing code"):
+		return "配对码不正确，请核对桌面端显示的 6 位配对码后重试。"
+	case strings.Contains(low, "no active pairing code"):
+		return "配对码已过期或已使用，请在桌面端点击「刷新配对码」。"
+	case strings.Contains(low, "pairing locked"):
+		return "连续输错次数过多，配对已锁定，请在桌面端点击「刷新配对码」。"
+	case strings.Contains(low, "tls fingerprint mismatch"):
+		return "主机安全指纹与配对信息不一致，已阻止连接，请重新扫码配对。"
+	default:
+		if strings.Contains(s, "同步") || strings.Contains(s, "配对") || strings.Contains(s, "请") || strings.Contains(s, "已拦截") {
+			return s
+		}
+		return "本次同步未完成，本地数据完好无损。请检查网络连接后重试。"
+	}
+}
+
+func isRevokedSyncErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, syncengine.ErrAuthExpired) {
+		return true
+	}
+	low := strings.ToLower(err.Error())
+	return strings.Contains(low, "invalid or missing bearer token") ||
+		strings.Contains(low, "authorization expired") ||
+		strings.Contains(low, "401") ||
+		strings.Contains(low, "unauthorized") ||
+		strings.Contains(low, "revoked")
+}
+
+func isBlockingSyncErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, syncengine.ErrManifestRollback) ||
+		errors.Is(err, syncengine.ErrManifestSignatureInvalid) ||
+		isRevokedSyncErr(err) {
+		return true
+	}
+	low := strings.ToLower(err.Error())
+	return strings.Contains(low, "rollback") || strings.Contains(low, "signature")
+}
+
 func formatTamperAlertSummary(alerts []syncengine.TamperAlert) string {
 	if len(alerts) == 0 {
 		return ""
 	}
-	first := alerts[0]
-	detail := strings.TrimSpace(first.Detail)
-	if first.RelPath != "" {
-		detail = first.RelPath + " · " + detail
-	}
+	firstMsg := formatTamperAlertZH(alerts[0])
 	if len(alerts) == 1 {
-		return "完整性告警：" + detail
+		return firstMsg
 	}
-	return fmt.Sprintf("检测到 %d 项完整性告警：%s", len(alerts), detail)
+	return fmt.Sprintf("已拦截 %d 项异常写入：%s", len(alerts), firstMsg)
 }
 
 func (a *app) startLANHost() error {
@@ -247,45 +359,81 @@ func (a *app) startLANHost() error {
 			_, _ = srv.GeneratePairingTicket(lanPairingTicketTTL)
 		}
 		cfg.LANHostEnabled = true
+		if port := srv.BoundPort(); port > 0 {
+			cfg.LANHostPort = port
+		}
 		_ = a.saveSyncConfig(cfg)
 		return nil
 	}
 	a.stopActiveLANHost()
 
 	keyID, priv, _, _ := a.loadVaultSignerKey(cfg.DeviceID)
-	srv, err := syncengine.NewLANHostServer(syncengine.LANHostOptions{
-		VaultRoot:     a.vault.Root,
-		VaultName:     filepath.Base(a.vault.Root),
-		DeviceID:      cfg.DeviceID,
-		ListenAddr:    "0.0.0.0:0",
-		SignerPrivKey: priv,
-		SignerKeyID:   keyID,
-		OnVaultMutated: func() {
-			if a.docStore != nil {
-				a.docStore.ReloadAllExternalChanged()
-			}
-			if a.tools != nil {
-				a.tools.ReloadPantry()
-			}
-			a.refreshVaultTreeAndCalendar()
-			a.hydrateSyncShellState()
-			if a.shell != nil {
-				a.shell.Invalidate()
-			}
-		},
-	})
-	if err != nil {
-		return err
+	buildServer := func(listenAddr string) (*syncengine.LANHostServer, error) {
+		return syncengine.NewLANHostServer(syncengine.LANHostOptions{
+			VaultRoot:       a.vault.Root,
+			VaultName:       filepath.Base(a.vault.Root),
+			DeviceID:        cfg.DeviceID,
+			ListenAddr:      listenAddr,
+			PreferredHostIP: cfg.LANPreferredIP,
+			SignerPrivKey:   priv,
+			SignerKeyID:     keyID,
+			OnPeersChanged: func() {
+				a.postUI(func() {
+					a.hydrateSyncShellState()
+					if a.shell != nil {
+						a.shell.Invalidate()
+					}
+				})
+			},
+			OnVaultMutated: func() {
+				a.postUI(func() {
+					if a.docStore != nil {
+						a.docStore.ReloadAllExternalChanged()
+					}
+					if a.tools != nil {
+						a.tools.ReloadPantry()
+					}
+					a.refreshVaultTreeAndCalendar()
+					a.hydrateSyncShellState()
+					if a.shell != nil {
+						a.shell.Invalidate()
+					}
+				})
+			},
+		})
 	}
-	if err := srv.Start(); err != nil {
-		return err
+
+	var srv *syncengine.LANHostServer
+	if cfg.LANHostPort > 0 && cfg.LANHostPort <= 65535 {
+		cand, cErr := buildServer(fmt.Sprintf("0.0.0.0:%d", cfg.LANHostPort))
+		if cErr == nil {
+			if sErr := cand.Start(); sErr == nil {
+				srv = cand
+			}
+		}
+	}
+	if srv == nil {
+		var cErr error
+		srv, cErr = buildServer("0.0.0.0:0")
+		if cErr != nil {
+			return cErr
+		}
+		if err := srv.Start(); err != nil {
+			return err
+		}
 	}
 	if _, err := srv.GeneratePairingTicket(lanPairingTicketTTL); err != nil {
 		_ = srv.Stop(context.Background())
 		return err
 	}
 	a.setActiveLANHost(srv)
+	lanHostsMu.Lock()
+	lanAutoStartedByApp[a] = a.vault.Root
+	lanHostsMu.Unlock()
 	cfg.LANHostEnabled = true
+	if port := srv.BoundPort(); port > 0 {
+		cfg.LANHostPort = port
+	}
 	return a.saveSyncConfig(cfg)
 }
 
@@ -325,11 +473,33 @@ func effectiveWebDAVBaseURL(baseURL, remotePath string) string {
 	return u.String()
 }
 
-func defaultSyncDeviceID() string {
-	if host, err := os.Hostname(); err == nil && strings.TrimSpace(host) != "" {
-		return strings.TrimSpace(host) + "-" + runtime.GOOS
+func sanitizeDeviceIDBase(raw string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(raw) {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
 	}
-	return "asterlab-" + runtime.GOOS
+	out := strings.Trim(b.String(), "-")
+	if out == "" {
+		return "asterlab"
+	}
+	return out
+}
+
+func defaultSyncDeviceID() string {
+	base := "asterlab"
+	if host, err := os.Hostname(); err == nil && strings.TrimSpace(host) != "" {
+		base = sanitizeDeviceIDBase(host)
+	}
+	var rnd [4]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%s-%d", base, time.Now().UnixNano())))
+		copy(rnd[:], sum[:4])
+	}
+	return fmt.Sprintf("%s-%s-%s", base, runtime.GOOS, hex.EncodeToString(rnd[:]))
 }
 
 func syncSecretAccountKey(vaultRoot string) string {
@@ -439,6 +609,7 @@ func (a *app) loadSyncConfig() (syncHostConfig, error) {
 	}
 	if strings.TrimSpace(cfg.DeviceID) == "" {
 		cfg.DeviceID = defaultSyncDeviceID()
+		_ = a.saveSyncConfig(cfg)
 	}
 	cfg.Password = a.loadWebDAVPassword(syncSecretAccountKey(a.vault.Root))
 	if cfg.LANClient != nil {
@@ -519,6 +690,7 @@ func (a *app) saveSyncConfig(cfg syncHostConfig) error {
 	}
 	if strings.TrimSpace(cfg.DeviceID) == "" {
 		cfg.DeviceID = defaultSyncDeviceID()
+		_ = a.saveSyncConfig(cfg)
 	}
 	if err := a.storeWebDAVPassword(syncSecretAccountKey(a.vault.Root), cfg.Password); err != nil {
 		return err
@@ -660,24 +832,49 @@ func (a *app) runLANSyncNow(ctx context.Context) (syncengine.SyncReport, error) 
 	if len(report.TamperAlerts) > 0 {
 		a.recordTamperAlerts(report.TamperAlerts)
 	}
-	cfg.LastSyncAt = time.Now().UTC().Format(time.RFC3339)
 	if syncErr != nil {
-		cfg.LastError = syncErr.Error()
+		rawErr := syncErr.Error()
+		cfg.LastError = formatSyncErrorZH(rawErr)
 		_ = a.saveSyncConfig(cfg)
+		if len(report.TamperAlerts) == 0 && isBlockingSyncErr(syncErr) {
+			revoked := isRevokedSyncErr(syncErr)
+			title := "同步安全拦截"
+			kind := "tamper"
+			if revoked {
+				title = "设备配对已失效"
+				kind = "revoked"
+			}
+			a.postUI(func() {
+				if a.shell != nil {
+					a.shell.OpenSyncAlertModal(title, cfg.LastError, nil, rawErr, kind, revoked, !revoked)
+				}
+			})
+		}
 		return report, syncErr
 	}
+	cfg.LastSyncAt = time.Now().UTC().Format(time.RFC3339)
 	cfg.LastError = ""
 	cfg.LastVaultRevision = report.VaultRevision
 	_ = a.saveSyncConfig(cfg)
 
 	if len(report.DownloadedOriginals) > 0 || len(report.DeletedLocal) > 0 || report.MergedPantry || len(report.Conflicts) > 0 {
-		if a.docStore != nil {
-			a.docStore.ReloadAllExternalChanged()
-		}
-		if report.MergedPantry && a.tools != nil {
-			a.tools.ReloadPantry()
-		}
-		a.refreshVaultTreeAndCalendar()
+		a.postUI(func() {
+			if a.docStore != nil {
+				a.docStore.ReloadAllExternalChanged()
+			}
+			if report.MergedPantry && a.tools != nil {
+				a.tools.ReloadPantry()
+			}
+			a.refreshVaultTreeAndCalendar()
+		})
+	}
+	if len(report.Conflicts) > 0 {
+		a.postUI(func() {
+			if a.shell != nil {
+				a.hydrateSyncShellState()
+				a.shell.OpenSyncConflictModal(0)
+			}
+		})
 	}
 	return report, nil
 }
@@ -722,24 +919,49 @@ func (a *app) runSyncNow(ctx context.Context) (syncengine.SyncReport, error) {
 	if len(report.TamperAlerts) > 0 {
 		a.recordTamperAlerts(report.TamperAlerts)
 	}
-	cfg.LastSyncAt = time.Now().UTC().Format(time.RFC3339)
 	if syncErr != nil {
-		cfg.LastError = syncErr.Error()
+		rawErr := syncErr.Error()
+		cfg.LastError = formatSyncErrorZH(rawErr)
 		_ = a.saveSyncConfig(cfg)
+		if len(report.TamperAlerts) == 0 && isBlockingSyncErr(syncErr) {
+			revoked := isRevokedSyncErr(syncErr)
+			title := "同步安全拦截"
+			kind := "tamper"
+			if revoked {
+				title = "设备配对已失效"
+				kind = "revoked"
+			}
+			a.postUI(func() {
+				if a.shell != nil {
+					a.shell.OpenSyncAlertModal(title, cfg.LastError, nil, rawErr, kind, revoked, !revoked)
+				}
+			})
+		}
 		return report, syncErr
 	}
+	cfg.LastSyncAt = time.Now().UTC().Format(time.RFC3339)
 	cfg.LastError = ""
 	cfg.LastVaultRevision = report.VaultRevision
 	_ = a.saveSyncConfig(cfg)
 
 	if len(report.DownloadedOriginals) > 0 || len(report.DeletedLocal) > 0 || report.MergedPantry || len(report.Conflicts) > 0 {
-		if a.docStore != nil {
-			a.docStore.ReloadAllExternalChanged()
-		}
-		if report.MergedPantry && a.tools != nil {
-			a.tools.ReloadPantry()
-		}
-		a.refreshVaultTreeAndCalendar()
+		a.postUI(func() {
+			if a.docStore != nil {
+				a.docStore.ReloadAllExternalChanged()
+			}
+			if report.MergedPantry && a.tools != nil {
+				a.tools.ReloadPantry()
+			}
+			a.refreshVaultTreeAndCalendar()
+		})
+	}
+	if len(report.Conflicts) > 0 {
+		a.postUI(func() {
+			if a.shell != nil {
+				a.hydrateSyncShellState()
+				a.shell.OpenSyncConflictModal(0)
+			}
+		})
 	}
 	return report, nil
 }
@@ -813,11 +1035,13 @@ func (a *app) resolveSyncConflict(relPath, conflictCopyPath, keepSide string) er
 	targetAbs := filepath.Join(a.vault.Root, filepath.FromSlash(normTarget))
 	conflictAbs := filepath.Join(a.vault.Root, filepath.FromSlash(normConflict))
 
+	var resolvedToast string
 	switch strings.ToLower(strings.TrimSpace(keepSide)) {
 	case "local", "keep_local":
 		if err := os.Remove(conflictAbs); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+		resolvedToast = "已保留本机版本"
 	case "remote", "keep_remote", "use_remote":
 		remoteData, err := os.ReadFile(conflictAbs)
 		if err != nil {
@@ -834,24 +1058,39 @@ func (a *app) resolveSyncConflict(relPath, conflictCopyPath, keepSide string) er
 			a.docStore.Evict(normTarget)
 		}
 		a.resetLiveDraftCachesForFile(normTarget)
+		resolvedToast = "已采用对端版本"
 	case "open_copy":
 		a.openVaultFileInActivePane(normConflict, filepath.Base(normConflict))
 		return nil
 	case "both", "keep_both":
 		ext := filepath.Ext(normTarget)
 		stem := strings.TrimSuffix(normTarget, ext)
+		devLabel := parseConflictRemoteDeviceLabel(normConflict)
+		if devLabel == "" || devLabel == "对端设备" {
+			devLabel = "对端"
+		}
+		stamp := time.Now().Local().Format("15-04")
+		if info, stErr := os.Stat(conflictAbs); stErr == nil {
+			stamp = info.ModTime().Local().Format("15-04")
+		}
 		var destAbs string
-		for n := 1; ; n++ {
-			candRel := fmt.Sprintf("%s (冲突副本 %d)%s", stem, n, ext)
-			candAbs := filepath.Join(a.vault.Root, filepath.FromSlash(candRel))
-			if _, stErr := os.Stat(candAbs); errors.Is(stErr, os.ErrNotExist) {
-				destAbs = candAbs
-				break
+		baseCand := fmt.Sprintf("%s (来自 %s %s)%s", stem, devLabel, stamp, ext)
+		if _, stErr := os.Stat(filepath.Join(a.vault.Root, filepath.FromSlash(baseCand))); errors.Is(stErr, os.ErrNotExist) {
+			destAbs = filepath.Join(a.vault.Root, filepath.FromSlash(baseCand))
+		} else {
+			for n := 2; ; n++ {
+				candRel := fmt.Sprintf("%s (来自 %s %s %d)%s", stem, devLabel, stamp, n, ext)
+				candAbs := filepath.Join(a.vault.Root, filepath.FromSlash(candRel))
+				if _, stErr := os.Stat(candAbs); errors.Is(stErr, os.ErrNotExist) {
+					destAbs = candAbs
+					break
+				}
 			}
 		}
 		if err := os.Rename(conflictAbs, destAbs); err != nil {
 			return err
 		}
+		resolvedToast = "已保留两份文档"
 	default:
 		return fmt.Errorf("sync: unsupported conflict resolution %q", keepSide)
 	}
@@ -862,6 +1101,11 @@ func (a *app) resolveSyncConflict(relPath, conflictCopyPath, keepSide string) er
 		}
 	}
 	a.refreshVaultTreeAndCalendar()
+	if resolvedToast != "" && a.shell != nil {
+		a.postUI(func() {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: resolvedToast})
+		})
+	}
 	return nil
 }
 
@@ -898,6 +1142,21 @@ func (a *app) hydrateSyncShellState() {
 	cfg, err := a.loadSyncConfig()
 	if err != nil {
 		cfg = defaultSyncHostConfig()
+	}
+	if cfg.LANHostEnabled && a.activeLANHost() == nil {
+		lanHostsMu.Lock()
+		alreadyTried := lanAutoStartedByApp[a] == a.vault.Root
+		if !alreadyTried {
+			lanAutoStartedByApp[a] = a.vault.Root
+		}
+		lanHostsMu.Unlock()
+		if !alreadyTried {
+			if err := a.startLANHost(); err == nil {
+				if reloaded, rErr := a.loadSyncConfig(); rErr == nil {
+					cfg = reloaded
+				}
+			}
+		}
 	}
 	thMB := int(cfg.ThresholdBytes >> 20)
 	switch thMB {
@@ -964,37 +1223,49 @@ func (a *app) hydrateSyncShellState() {
 		providerVal = shell.NormalizeSyncProvider(providerVal)
 	}
 
+	rawCands := syncengine.ListLANIPv4Candidates()
+	adapterOpts := make([]shell.LANAdapterOption, 0, len(rawCands))
+	for _, c := range rawCands {
+		adapterOpts = append(adapterOpts, shell.LANAdapterOption{
+			Name:      c.Name,
+			IP:        c.IP,
+			Preferred: c.Preferred,
+		})
+	}
+
 	a.shell.SyncSettings = shell.SyncSettings{
-		Provider:            providerVal,
-		Enabled:             cfg.Enabled,
-		Endpoint:            cfg.BaseURL,
-		Username:            cfg.Username,
-		Password:            cfg.Password,
-		RemotePath:          firstNonEmptyString(cfg.RemotePath, "/AsterLab"),
-		AutoIntervalMin:     cfg.AutoIntervalMin,
-		ImagePolicy:         shell.NormalizeImagePolicy(string(cfg.PolicyMode)),
-		ImageThresholdMB:    thMB,
-		WiFiOnlyOriginals:   cfg.WiFiOnlyForOriginals,
-		OAuthClientID:       cfg.OAuthClientID,
-		OAuthAuthorized:     cfg.OAuthAuthorized || a.loadOAuthTokens(cfg.Provider).RefreshToken != "" || a.loadOAuthTokens(cfg.Provider).AccessToken != "",
-		OAuthAccountHint:    cfg.OAuthAccountHint,
-		OAuthUserCode:       prevSS.OAuthUserCode,
-		OAuthVerifyURL:      prevSS.OAuthVerifyURL,
-		OAuthPending:        prevSS.OAuthPending,
-		LANHostRunning:      lanRunning,
-		LANHostAddr:         lanAddr,
-		LANPairingCode:      lanCode,
-		LANPairingURI:       lanURI,
-		LANPairingQRMatrix:  lanQRMatrix,
-		LANPairingExpiresAt: lanExpires,
-		LANTLSFingerprint:   lanFP,
-		LANPeerTarget:       prevSS.LANPeerTarget,
-		LANPeerCode:         prevSS.LANPeerCode,
-		LANConnectedHost:    connectedHost,
-		LANPairedPeers:      lanPeersView,
-		TamperAlertCount:    tamperCount,
-		TamperAlertSummary:  tamperSummary,
-		CloudBetaExpanded:   prevSS.CloudBetaExpanded,
+		Provider:             providerVal,
+		Enabled:              cfg.Enabled,
+		Endpoint:             cfg.BaseURL,
+		Username:             cfg.Username,
+		Password:             cfg.Password,
+		RemotePath:           firstNonEmptyString(cfg.RemotePath, "/AsterLab"),
+		AutoIntervalMin:      cfg.AutoIntervalMin,
+		ImagePolicy:          shell.NormalizeImagePolicy(string(cfg.PolicyMode)),
+		ImageThresholdMB:     thMB,
+		WiFiOnlyOriginals:    cfg.WiFiOnlyForOriginals,
+		OAuthClientID:        cfg.OAuthClientID,
+		OAuthAuthorized:      cfg.OAuthAuthorized || a.loadOAuthTokens(cfg.Provider).RefreshToken != "" || a.loadOAuthTokens(cfg.Provider).AccessToken != "",
+		OAuthAccountHint:     cfg.OAuthAccountHint,
+		OAuthUserCode:        prevSS.OAuthUserCode,
+		OAuthVerifyURL:       prevSS.OAuthVerifyURL,
+		OAuthPending:         prevSS.OAuthPending,
+		LANHostRunning:       lanRunning,
+		LANHostAddr:          lanAddr,
+		LANPreferredIP:       cfg.LANPreferredIP,
+		LANAdapterCandidates: adapterOpts,
+		LANPairingCode:       lanCode,
+		LANPairingURI:        lanURI,
+		LANPairingQRMatrix:   lanQRMatrix,
+		LANPairingExpiresAt:  lanExpires,
+		LANTLSFingerprint:    lanFP,
+		LANPeerTarget:        prevSS.LANPeerTarget,
+		LANPeerCode:          prevSS.LANPeerCode,
+		LANConnectedHost:     connectedHost,
+		LANPairedPeers:       lanPeersView,
+		TamperAlertCount:     tamperCount,
+		TamperAlertSummary:   tamperSummary,
+		CloudBetaExpanded:    prevSS.CloudBetaExpanded,
 	}
 
 	var cacheMB float64
@@ -1029,13 +1300,117 @@ func (a *app) hydrateSyncShellState() {
 		Status:                status,
 		LastSyncText:          lastSyncText,
 		LocalOriginalsCacheMB: cacheMB,
-		ErrorText:             cfg.LastError,
+		ErrorText:             formatSyncErrorZH(cfg.LastError),
 	}
+}
+
+func parseConflictRemoteDeviceLabel(conflictRel string) string {
+	base := filepath.Base(conflictRel)
+	idx := strings.Index(base, ".sync-conflict-")
+	if idx < 0 {
+		return "对端设备"
+	}
+	rest := base[idx+len(".sync-conflict-"):]
+	ext := filepath.Ext(rest)
+	rest = strings.TrimSuffix(rest, ext)
+	// Expected formats:
+	//  - <device>-YYYYMMDD-HHMMSS (from sync.go)
+	//  - <device>-YYYYMMDDTHHMMSSZ (legacy)
+	parts := strings.Split(rest, "-")
+	if len(parts) >= 3 {
+		last := parts[len(parts)-1]
+		prev := parts[len(parts)-2]
+		if len(prev) == 8 && len(last) == 6 && isAllDigits(prev) && isAllDigits(last) {
+			return strings.Join(parts[:len(parts)-2], "-")
+		}
+	}
+	if len(parts) >= 2 {
+		last := parts[len(parts)-1]
+		if len(last) >= 15 && strings.Contains(last, "T") {
+			return strings.Join(parts[:len(parts)-1], "-")
+		}
+	}
+	if strings.TrimSpace(rest) != "" {
+		return rest
+	}
+	return "对端设备"
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func extractConflictDocSummary(absPath, fallbackRel string) (title string, modTime string, sizeBytes int64, preview string) {
+	title = strings.TrimSuffix(filepath.Base(fallbackRel), filepath.Ext(fallbackRel))
+	info, err := os.Stat(absPath)
+	if err == nil {
+		modTime = info.ModTime().Local().Format("2006-01-02 15:04:05")
+		sizeBytes = info.Size()
+	}
+	data, rErr := os.ReadFile(absPath)
+	if rErr != nil {
+		return title, modTime, sizeBytes, ""
+	}
+	if sizeBytes == 0 {
+		sizeBytes = int64(len(data))
+	}
+	text := string(data)
+	// Extract title from frontmatter or first markdown heading if present.
+	inFM := false
+	var bodyLines []string
+	for i, rawLine := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if i == 0 && line == "---" {
+			inFM = true
+			continue
+		}
+		if inFM {
+			if line == "---" {
+				inFM = false
+				continue
+			}
+			if strings.HasPrefix(line, "title:") {
+				v := strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, "title:")), `"'`)
+				if v != "" {
+					title = v
+				}
+			}
+			continue
+		}
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "# ") && title == strings.TrimSuffix(filepath.Base(fallbackRel), filepath.Ext(fallbackRel)) {
+			title = strings.TrimSpace(strings.TrimPrefix(line, "# "))
+		}
+		bodyLines = append(bodyLines, line)
+		if len(bodyLines) >= 6 {
+			break
+		}
+	}
+	joined := strings.Join(bodyLines, " ")
+	if utf8.RuneCountInString(joined) > 120 {
+		runes := []rune(joined)
+		joined = string(runes[:120]) + "…"
+	}
+	return title, modTime, sizeBytes, joined
 }
 
 func (a *app) scanVaultSyncConflicts() []shell.SyncConflictItem {
 	if a == nil || a.vault == nil || strings.TrimSpace(a.vault.Root) == "" {
 		return nil
+	}
+	localDeviceLabel := "当前设备（电脑）"
+	if isMobileRuntime() {
+		localDeviceLabel = "当前设备（手机）"
 	}
 	var out []shell.SyncConflictItem
 	_ = filepath.WalkDir(a.vault.Root, func(path string, d fs.DirEntry, err error) error {
@@ -1062,14 +1437,28 @@ func (a *app) scanVaultSyncConflicts() []shell.SyncConflictItem {
 			ext := filepath.Ext(baseRel)
 			baseRel = baseRel[:idx] + ext
 		}
-		det := ""
-		if info, stErr := d.Info(); stErr == nil {
-			det = info.ModTime().Format("2006-01-02 15:04")
+		baseAbs := filepath.Join(a.vault.Root, filepath.FromSlash(baseRel))
+		localTitle, localMod, localSize, localPrev := extractConflictDocSummary(baseAbs, baseRel)
+		_, remoteMod, remoteSize, remotePrev := extractConflictDocSummary(path, baseRel)
+		det := remoteMod
+		if det == "" {
+			if info, stErr := d.Info(); stErr == nil {
+				det = info.ModTime().Local().Format("2006-01-02 15:04:05")
+			}
 		}
 		out = append(out, shell.SyncConflictItem{
-			RelPath:      baseRel,
-			ConflictPath: rel,
-			DetectedAt:   det,
+			RelPath:           baseRel,
+			ConflictPath:      rel,
+			DetectedAt:        det,
+			Title:             localTitle,
+			LocalDeviceLabel:  localDeviceLabel,
+			LocalModTime:      localMod,
+			LocalSizeBytes:    localSize,
+			LocalPreview:      localPrev,
+			RemoteDeviceLabel: parseConflictRemoteDeviceLabel(rel),
+			RemoteModTime:     remoteMod,
+			RemoteSizeBytes:   remoteSize,
+			RemotePreview:     remotePrev,
 		})
 		return nil
 	})
@@ -1114,7 +1503,7 @@ func (a *app) wireSyncAndBackupShellCallbacks() {
 	a.shell.OnTestSyncConnection = func() {
 		if _, err := applySettingsFromShell(); err != nil {
 			a.shell.SyncState.Status = "error"
-			a.shell.SyncState.ErrorText = err.Error()
+			a.shell.SyncState.ErrorText = formatSyncErrorZH(err.Error())
 			return
 		}
 		a.shell.SyncState.Status = "syncing"
@@ -1123,17 +1512,19 @@ func (a *app) wireSyncAndBackupShellCallbacks() {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			err := a.testSyncConnection(ctx)
-			if a.shell == nil {
-				return
-			}
-			if err != nil {
-				a.shell.SyncState.Status = "error"
-				a.shell.SyncState.ErrorText = err.Error()
-			} else {
-				a.shell.SyncState.ErrorText = ""
-				a.shell.SyncState.Status = "idle"
-			}
-			a.shell.Invalidate()
+			a.postUI(func() {
+				if a.shell == nil {
+					return
+				}
+				if err != nil {
+					a.shell.SyncState.Status = "error"
+					a.shell.SyncState.ErrorText = formatSyncErrorZH(err.Error())
+				} else {
+					a.shell.SyncState.ErrorText = ""
+					a.shell.SyncState.Status = "idle"
+				}
+				a.shell.Invalidate()
+			})
 		}()
 	}
 	a.shell.OnTriggerSyncNow = func() {
@@ -1144,19 +1535,21 @@ func (a *app) wireSyncAndBackupShellCallbacks() {
 			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			defer cancel()
 			report, err := a.runSyncNow(ctx)
-			if a.shell == nil {
-				return
-			}
-			a.hydrateSyncShellState()
-			if err != nil {
-				a.shell.SyncState.Status = "error"
-				a.shell.SyncState.ErrorText = err.Error()
-			} else if len(report.Conflicts) > 0 {
-				a.shell.SyncState.Status = "conflict"
-			} else {
-				a.shell.SyncState.Status = "synced"
-			}
-			a.shell.Invalidate()
+			a.postUI(func() {
+				if a.shell == nil {
+					return
+				}
+				a.hydrateSyncShellState()
+				if err != nil {
+					a.shell.SyncState.Status = "error"
+					a.shell.SyncState.ErrorText = formatSyncErrorZH(err.Error())
+				} else if len(report.Conflicts) > 0 {
+					a.shell.SyncState.Status = "conflict"
+				} else {
+					a.shell.SyncState.Status = "synced"
+				}
+				a.shell.Invalidate()
+			})
 		}()
 	}
 	a.shell.OnStartCloudOAuth = func(provider string) {
@@ -1184,19 +1577,26 @@ func (a *app) wireSyncAndBackupShellCallbacks() {
 		go func() {
 			defer cancel()
 			ch, err := oa.StartDeviceCode(ctx)
-			if a.shell == nil {
-				return
-			}
 			if err != nil {
-				a.shell.SyncSettings.OAuthPending = false
-				a.shell.SyncState.Status = "error"
-				a.shell.SyncState.ErrorText = err.Error()
-				a.shell.Invalidate()
+				a.postUI(func() {
+					if a.shell == nil {
+						return
+					}
+					a.shell.SyncSettings.OAuthPending = false
+					a.shell.SyncState.Status = "error"
+					a.shell.SyncState.ErrorText = formatSyncErrorZH(err.Error())
+					a.shell.Invalidate()
+				})
 				return
 			}
-			a.shell.SyncSettings.OAuthUserCode = ch.UserCode
-			a.shell.SyncSettings.OAuthVerifyURL = ch.VerificationURI
-			a.shell.Invalidate()
+			a.postUI(func() {
+				if a.shell == nil {
+					return
+				}
+				a.shell.SyncSettings.OAuthUserCode = ch.UserCode
+				a.shell.SyncSettings.OAuthVerifyURL = ch.VerificationURI
+				a.shell.Invalidate()
+			})
 
 			interval := time.Duration(max(ch.Interval, 2)) * time.Second
 			for ctx.Err() == nil {
@@ -1207,11 +1607,16 @@ func (a *app) wireSyncAndBackupShellCallbacks() {
 				}
 				toks, pending, slowDown, pErr := oa.PollDeviceCodeOnce(ctx, ch.DeviceCode)
 				if pErr != nil {
-					a.shell.SyncSettings.OAuthPending = false
-					a.shell.SyncSettings.OAuthUserCode = ""
-					a.shell.SyncState.Status = "error"
-					a.shell.SyncState.ErrorText = pErr.Error()
-					a.shell.Invalidate()
+					a.postUI(func() {
+						if a.shell == nil {
+							return
+						}
+						a.shell.SyncSettings.OAuthPending = false
+						a.shell.SyncSettings.OAuthUserCode = ""
+						a.shell.SyncState.Status = "error"
+						a.shell.SyncState.ErrorText = formatSyncErrorZH(pErr.Error())
+						a.shell.Invalidate()
+					})
 					return
 				}
 				if slowDown {
@@ -1224,12 +1629,17 @@ func (a *app) wireSyncAndBackupShellCallbacks() {
 				_ = a.storeOAuthTokens(cur.Provider, toks)
 				cur.OAuthAuthorized = true
 				_ = a.saveSyncConfig(cur)
-				a.shell.SyncSettings.OAuthPending = false
-				a.shell.SyncSettings.OAuthUserCode = ""
-				a.shell.SyncSettings.OAuthVerifyURL = ""
-				a.shell.SyncSettings.OAuthAuthorized = true
-				a.hydrateSyncShellState()
-				a.shell.Invalidate()
+				a.postUI(func() {
+					if a.shell == nil {
+						return
+					}
+					a.shell.SyncSettings.OAuthPending = false
+					a.shell.SyncSettings.OAuthUserCode = ""
+					a.shell.SyncSettings.OAuthVerifyURL = ""
+					a.shell.SyncSettings.OAuthAuthorized = true
+					a.hydrateSyncShellState()
+					a.shell.Invalidate()
+				})
 				return
 			}
 		}()
@@ -1252,15 +1662,23 @@ func (a *app) wireSyncAndBackupShellCallbacks() {
 		a.hydrateSyncShellState()
 	}
 	a.shell.OnClearOriginalsCache = func() {
-		if _, err := a.clearLocalOriginalsCache(); err != nil {
-			a.shell.SyncState.ErrorText = err.Error()
+		res, err := a.clearLocalOriginalsCache()
+		if err != nil {
+			a.shell.SyncState.ErrorText = formatSyncErrorZH(err.Error())
 			return
 		}
+		freedMB := float64(res.BytesFreed) / (1024 * 1024)
 		a.hydrateSyncShellState()
+		a.postUI(func() {
+			a.shell.PushToast(kit.Toast{
+				Tone:    kit.ToastInfo,
+				Message: fmt.Sprintf("已释放 %.1f MB 原图缓存", freedMB),
+			})
+		})
 	}
 	a.shell.OnResolveSyncConflict = func(relPath, conflictPath, choice string) {
 		if err := a.resolveSyncConflict(relPath, conflictPath, choice); err != nil {
-			a.shell.SyncState.ErrorText = err.Error()
+			a.shell.SyncState.ErrorText = formatSyncErrorZH(err.Error())
 			return
 		}
 		a.hydrateSyncShellState()
@@ -1269,7 +1687,7 @@ func (a *app) wireSyncAndBackupShellCallbacks() {
 		if enable {
 			if err := a.startLANHost(); err != nil {
 				a.shell.SyncState.Status = "error"
-				a.shell.SyncState.ErrorText = err.Error()
+				a.shell.SyncState.ErrorText = formatSyncErrorZH(err.Error())
 				a.shell.SyncSettings.LANHostRunning = false
 				a.shell.Invalidate()
 				return
@@ -1277,10 +1695,27 @@ func (a *app) wireSyncAndBackupShellCallbacks() {
 			a.shell.SyncState.ErrorText = ""
 		} else {
 			a.stopActiveLANHost()
+			if a.vault != nil {
+				lanHostsMu.Lock()
+				lanAutoStartedByApp[a] = a.vault.Root
+				lanHostsMu.Unlock()
+			}
 			if cfg, err := a.loadSyncConfig(); err == nil {
 				cfg.LANHostEnabled = false
 				_ = a.saveSyncConfig(cfg)
 			}
+		}
+		a.hydrateSyncShellState()
+		a.shell.Invalidate()
+	}
+	a.shell.OnSelectLANAdapter = func(ip string) {
+		ip = strings.TrimSpace(ip)
+		if cfg, err := a.loadSyncConfig(); err == nil {
+			cfg.LANPreferredIP = ip
+			_ = a.saveSyncConfig(cfg)
+		}
+		if srv := a.activeLANHost(); srv != nil && srv.Running() {
+			srv.SetPreferredHostIP(ip)
 		}
 		a.hydrateSyncShellState()
 		a.shell.Invalidate()
@@ -1292,7 +1727,7 @@ func (a *app) wireSyncAndBackupShellCallbacks() {
 		}
 		if _, err := srv.GeneratePairingTicket(lanPairingTicketTTL); err != nil {
 			a.shell.SyncState.Status = "error"
-			a.shell.SyncState.ErrorText = err.Error()
+			a.shell.SyncState.ErrorText = formatSyncErrorZH(err.Error())
 		}
 		a.hydrateSyncShellState()
 		a.shell.Invalidate()
@@ -1323,46 +1758,54 @@ func (a *app) wireSyncAndBackupShellCallbacks() {
 			defer cancel()
 			peerCfg, pErr := syncengine.PairWithLANHost(ctx, target, code, cfg.DeviceID, localName, localPubHex)
 			if pErr != nil {
-				if a.shell != nil {
-					a.shell.SyncState.Status = "error"
-					a.shell.SyncState.ErrorText = pErr.Error()
-					a.shell.Invalidate()
-				}
+				a.postUI(func() {
+					if a.shell != nil {
+						a.shell.SyncState.Status = "error"
+						a.shell.SyncState.ErrorText = formatSyncErrorZH(pErr.Error())
+						a.shell.Invalidate()
+					}
+				})
 				return
 			}
 			if sErr := a.storeWebDAVPassword(syncLANTokenSecretKey(a.vault.Root), peerCfg.BearerToken); sErr != nil {
-				if a.shell != nil {
-					a.shell.SyncState.Status = "error"
-					a.shell.SyncState.ErrorText = sErr.Error()
-					a.shell.Invalidate()
-				}
+				a.postUI(func() {
+					if a.shell != nil {
+						a.shell.SyncState.Status = "error"
+						a.shell.SyncState.ErrorText = formatSyncErrorZH(sErr.Error())
+						a.shell.Invalidate()
+					}
+				})
 				return
 			}
 			cfg.Provider = shell.SyncProviderLAN
 			cfg.LANClient = &peerCfg
 			cfg.LastError = ""
 			_ = a.saveSyncConfig(cfg)
-			if a.shell != nil {
-				a.shell.SyncSettings.LANPeerCode = ""
-				a.hydrateSyncShellState()
-				a.shell.Invalidate()
-			}
+			a.postUI(func() {
+				if a.shell != nil {
+					a.shell.SyncSettings.LANPeerCode = ""
+					a.hydrateSyncShellState()
+					a.shell.Invalidate()
+				}
+			})
 			syncCtx, syncCancel := context.WithTimeout(context.Background(), 90*time.Second)
 			defer syncCancel()
 			report, syncErr := a.runLANSyncNow(syncCtx)
-			if a.shell == nil {
-				return
-			}
-			a.hydrateSyncShellState()
-			if syncErr != nil {
-				a.shell.SyncState.Status = "error"
-				a.shell.SyncState.ErrorText = syncErr.Error()
-			} else if len(report.Conflicts) > 0 {
-				a.shell.SyncState.Status = "conflict"
-			} else {
-				a.shell.SyncState.Status = "synced"
-			}
-			a.shell.Invalidate()
+			a.postUI(func() {
+				if a.shell == nil {
+					return
+				}
+				a.hydrateSyncShellState()
+				if syncErr != nil {
+					a.shell.SyncState.Status = "error"
+					a.shell.SyncState.ErrorText = formatSyncErrorZH(syncErr.Error())
+				} else if len(report.Conflicts) > 0 {
+					a.shell.SyncState.Status = "conflict"
+				} else {
+					a.shell.SyncState.Status = "synced"
+				}
+				a.shell.Invalidate()
+			})
 		}()
 	}
 	a.shell.OnRevokeLANPeer = func(deviceID string) {
@@ -1372,7 +1815,7 @@ func (a *app) wireSyncAndBackupShellCallbacks() {
 		}
 		if srv := a.activeLANHost(); srv != nil {
 			if err := srv.RevokePeer(deviceID); err != nil {
-				a.shell.SyncState.ErrorText = err.Error()
+				a.shell.SyncState.ErrorText = formatSyncErrorZH(err.Error())
 			}
 		} else if a.vault != nil && strings.TrimSpace(a.vault.Root) != "" {
 			if peers, err := syncengine.LoadLANTrustedPeers(a.vault.Root); err == nil {
@@ -1406,19 +1849,21 @@ func (a *app) wireSyncAndBackupShellCallbacks() {
 			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			defer cancel()
 			report, err := a.runLANSyncNow(ctx)
-			if a.shell == nil {
-				return
-			}
-			a.hydrateSyncShellState()
-			if err != nil {
-				a.shell.SyncState.Status = "error"
-				a.shell.SyncState.ErrorText = err.Error()
-			} else if len(report.Conflicts) > 0 {
-				a.shell.SyncState.Status = "conflict"
-			} else {
-				a.shell.SyncState.Status = "synced"
-			}
-			a.shell.Invalidate()
+			a.postUI(func() {
+				if a.shell == nil {
+					return
+				}
+				a.hydrateSyncShellState()
+				if err != nil {
+					a.shell.SyncState.Status = "error"
+					a.shell.SyncState.ErrorText = formatSyncErrorZH(err.Error())
+				} else if len(report.Conflicts) > 0 {
+					a.shell.SyncState.Status = "conflict"
+				} else {
+					a.shell.SyncState.Status = "synced"
+				}
+				a.shell.Invalidate()
+			})
 		}()
 	}
 	a.shell.OnVaultBackupZip = func() {
@@ -1458,9 +1903,11 @@ func (a *app) wireSyncAndBackupShellCallbacks() {
 		a.syncNetOff = mygo.Network.OnChanged(func(next mygo.NetworkStatus) {
 			networkMeteredVal.Store(next.Metered)
 			networkMeteredKnown.Store(true)
-			if a.shell != nil {
-				a.shell.Invalidate()
-			}
+			a.postUI(func() {
+				if a.shell != nil {
+					a.shell.Invalidate()
+				}
+			})
 		})
 	}
 	a.hydrateSyncShellState()
@@ -1491,14 +1938,16 @@ func (a *app) configureAutoSyncTicker(cfg syncHostConfig) {
 				ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 				_, err := a.runSyncNow(ctx)
 				cancel()
-				if a.shell != nil {
-					a.hydrateSyncShellState()
-					if err != nil {
-						a.shell.SyncState.Status = "error"
-						a.shell.SyncState.ErrorText = err.Error()
+				a.postUI(func() {
+					if a.shell != nil {
+						a.hydrateSyncShellState()
+						if err != nil {
+							a.shell.SyncState.Status = "error"
+							a.shell.SyncState.ErrorText = formatSyncErrorZH(err.Error())
+						}
+						a.shell.Invalidate()
 					}
-					a.shell.Invalidate()
-				}
+				})
 			}
 		}
 	}()

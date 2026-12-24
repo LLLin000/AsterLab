@@ -2,6 +2,7 @@ package shell
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/geo"
@@ -14,6 +15,147 @@ import (
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/internal/vault"
 )
+
+type folderDeleteState struct {
+	open        bool
+	relPath     string
+	displayName string
+}
+
+var (
+	folderDeleteMu     sync.Mutex
+	folderDeleteStates = map[*Shell]*folderDeleteState{}
+)
+
+func getFolderDeleteState(s *Shell) *folderDeleteState {
+	folderDeleteMu.Lock()
+	defer folderDeleteMu.Unlock()
+	st, ok := folderDeleteStates[s]
+	if !ok {
+		st = &folderDeleteState{}
+		folderDeleteStates[s] = st
+	}
+	return st
+}
+
+func clearFolderDeleteState(s *Shell) {
+	folderDeleteMu.Lock()
+	defer folderDeleteMu.Unlock()
+	delete(folderDeleteStates, s)
+}
+
+func (s *Shell) requestDeleteFolder(relPath, displayName string) {
+	st := getFolderDeleteState(s)
+	st.relPath = relPath
+	st.displayName = firstNonEmptyStr(displayName, relPath)
+	st.open = true
+	if s.pool != nil {
+		s.pool.Bool("vault-delete-folder-open", &st.open).Set(true)
+	}
+	s.Invalidate()
+}
+
+func (s *Shell) cancelPendingDeleteFolder() {
+	st := getFolderDeleteState(s)
+	st.open = false
+	if s.pool != nil {
+		s.pool.Bool("vault-delete-folder-open", &st.open).Set(false)
+	}
+	clearFolderDeleteState(s)
+	s.Invalidate()
+}
+
+func (s *Shell) confirmPendingDeleteFolder() {
+	st := getFolderDeleteState(s)
+	rel := st.relPath
+	st.open = false
+	if s.pool != nil {
+		s.pool.Bool("vault-delete-folder-open", &st.open).Set(false)
+	}
+	clearFolderDeleteState(s)
+	if rel != "" && s.OnVaultDelete != nil {
+		s.OnVaultDelete(rel)
+	}
+	s.Invalidate()
+}
+
+// treeFolderDisplayName returns the localized label for system vault folders
+// so both visible text and accessible button labels stay in Chinese.
+func treeFolderDisplayName(node *vault.TreeNode) string {
+	if node == nil {
+		return ""
+	}
+	if node.IsSystem {
+		switch strings.ToLower(node.Name) {
+		case "templates":
+			return "实验模板"
+		case "assets":
+			return "图片与附件"
+		}
+	}
+	return node.Name
+}
+
+// isSyncConflictNode reports whether node is a raw sync conflict duplicate file
+// that should stay hidden from the file tree (conflicts are resolved via modal dialog).
+func isSyncConflictNode(node *vault.TreeNode) bool {
+	return node != nil && !node.IsDir && strings.Contains(strings.ToLower(node.Name), ".sync-conflict-")
+}
+
+func (s *Shell) selectedTreeFolder() string {
+	sel := strings.Trim(strings.ReplaceAll(strings.TrimSpace(s.SelectedTreePath), "\\", "/"), "/")
+	if sel == "" {
+		return ""
+	}
+	var walk func(nodes []*vault.TreeNode) (found bool, folder string)
+	walk = func(nodes []*vault.TreeNode) (bool, string) {
+		for _, n := range nodes {
+			if n == nil {
+				continue
+			}
+			norm := strings.Trim(strings.ReplaceAll(strings.TrimSpace(n.RelPath), "\\", "/"), "/")
+			if norm == sel {
+				if n.IsDir {
+					if n.IsSystem {
+						return true, ""
+					}
+					return true, norm
+				}
+				if idx := strings.LastIndexByte(norm, '/'); idx >= 0 {
+					parent := norm[:idx]
+					first := strings.ToLower(strings.SplitN(parent, "/", 2)[0])
+					if first == vault.TemplatesDirName || first == vault.AssetsDirName {
+						return true, ""
+					}
+					return true, parent
+				}
+				return true, ""
+			}
+			if n.IsDir {
+				if ok, dir := walk(n.Children); ok {
+					return true, dir
+				}
+			}
+		}
+		return false, ""
+	}
+	if s.VaultTree != nil {
+		if ok, dir := walk(s.VaultTree.Children); ok {
+			return dir
+		}
+	}
+	first := strings.ToLower(strings.SplitN(sel, "/", 2)[0])
+	if first == vault.TemplatesDirName || first == vault.AssetsDirName {
+		return ""
+	}
+	if strings.HasSuffix(strings.ToLower(sel), ".asterml") {
+		if idx := strings.LastIndexByte(sel, '/'); idx >= 0 {
+			return sel[:idx]
+		}
+		return ""
+	}
+	return sel
+}
 
 type fileDragPayload struct {
 	RelPath string
@@ -149,7 +291,7 @@ func (s *Shell) renderFileTreePane(tok theme.Tokens) {
 			style.SingleLine(true), style.NoShrink(true))
 		ui.Spacer()
 		components.IconButton(lucide.FilePlus(), "新建实验 (Ctrl+N)", components.ButtonGhost).OnClick(func() {
-			s.triggerVaultNewFile("")
+			s.triggerVaultNewFile(s.selectedTreeFolder())
 		})
 		components.IconButton(lucide.FolderPlus(), "新建项目文件夹", components.ButtonGhost).OnClick(func() {
 			s.startNewFolderPrompt("")
@@ -352,7 +494,7 @@ func renderTreeIndentGuides(tok theme.Tokens, depth int) {
 }
 
 func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int) {
-	if node == nil {
+	if node == nil || isSyncConflictNode(node) {
 		return
 	}
 	if node.IsDir {
@@ -379,12 +521,13 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			icon = lucide.Paperclip()
 		}
 
+		dispName := treeFolderDisplayName(node)
 		targetBg := style.Transparent
 		if selected {
 			targetBg = tok.SelectedRow
 		}
 		dragOver := ui.NewSignal(false)
-		row := ui.ButtonBase().Key("tree-dir:"+node.RelPath).Label(node.Name).
+		row := ui.ButtonBase().Key("tree-dir:"+node.RelPath).Label(dispName).
 			Style(
 				style.Width(style.Fill), style.MinWidth(0), style.Height(float32(tok.RowHeight)),
 				style.Justify(style.Start), style.Radius(float32(tok.ControlRadius)),
@@ -418,15 +561,6 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 					icoCol = tok.Text
 				}
 				ui.Icon(icon).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(icoCol)).ContentTransition(theme.IconMorph())
-				dispName := node.Name
-				if node.IsSystem {
-					switch strings.ToLower(node.Name) {
-					case "templates":
-						dispName = "实验模板"
-					case "assets":
-						dispName = "图片与附件"
-					}
-				}
 				folderWeight := style.Medium
 				if selected {
 					folderWeight = style.Semibold
@@ -451,8 +585,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 		})
 		row.OnShortcut(0, ui.KeyDelete, func() {
 			if s.SelectedTreePath == node.RelPath && !node.IsSystem && s.OnVaultDelete != nil {
-				s.OnVaultDelete(node.RelPath)
-				s.Invalidate()
+				s.requestDeleteFolder(node.RelPath, dispName)
 			}
 		})
 
@@ -553,9 +686,8 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 				}
 			})
 			m.Item("删除").Shortcut("Del").Disabled(node.IsSystem || s.OnVaultDelete == nil).OnClick(func() {
-				if s.OnVaultDelete != nil {
-					s.OnVaultDelete(node.RelPath)
-					s.Invalidate()
+				if !node.IsSystem && s.OnVaultDelete != nil {
+					s.requestDeleteFolder(node.RelPath, dispName)
 				}
 			})
 		})
@@ -872,8 +1004,13 @@ func (s *Shell) renderInlineTreeRename(tok theme.Tokens, relPath, origName strin
 }
 
 func (s *Shell) triggerVaultNewFile(folderRel string) {
+	norm := strings.Trim(strings.ReplaceAll(strings.TrimSpace(folderRel), "\\", "/"), "/")
+	s.CreateTargetFolder = norm
+	if norm != "" {
+		s.SelectAndExpandFolder(norm)
+	}
 	if s.OnVaultCreateFile != nil {
-		s.OnVaultCreateFile(folderRel, s.ensureSelectedDate())
+		s.OnVaultCreateFile(norm, s.ensureSelectedDate())
 		return
 	}
 	s.triggerCreateForDate(s.ensureSelectedDate())
@@ -990,8 +1127,40 @@ func (s *Shell) renderVaultDialogs() {
 		})
 	}
 
+	s.renderDeleteFolderDialog(tok)
 	s.renderVaultLauncherDialog()
 	if s.VaultSettingsOpen {
 		s.renderObsidianSettingsDialog()
 	}
+}
+
+func (s *Shell) renderDeleteFolderDialog(tok theme.Tokens) {
+	st := getFolderDeleteState(s)
+	openSig := s.signalPool().Bool("vault-delete-folder-open", &st.open)
+	if !st.open {
+		return
+	}
+	ui.Watch(openSig.Get, func(open, prev bool) {
+		if prev && !open && st.open {
+			s.cancelPendingDeleteFolder()
+		}
+	})
+	components.Dialog(openSig, func(panel ui.Element) {
+		panel.Label("移入回收站？").Style(
+			style.Width(float32(tok.Spacing48)*8),
+			style.Gap(float32(tok.Spacing12)),
+			theme.LiquidDialogTransition(),
+		).Children(func() {
+			ui.Text("移入回收站？").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+			ui.Text("确认将文件夹「"+st.displayName+"」及其内容移入回收站？稍后可从回收站恢复。").Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
+			ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
+				components.Button("取消", components.ButtonGhost).OnClick(func() {
+					s.cancelPendingDeleteFolder()
+				})
+				components.Button("移入回收站", components.ButtonPrimary).OnClick(func() {
+					s.confirmPendingDeleteFolder()
+				})
+			})
+		})
+	})
 }

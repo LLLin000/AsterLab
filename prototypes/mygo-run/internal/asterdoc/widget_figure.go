@@ -183,7 +183,7 @@ func (v *View) renderFigure(data map[string]any) {
 	}
 
 	badge := "补充视觉表达"
-	if svgRaw != "" {
+	if !isPlaceholderSVG(svgRaw) {
 		badge = "矢量 SVG"
 	} else if src != "" {
 		badge = "本地图片"
@@ -301,15 +301,10 @@ func (v *View) renderFigure(data map[string]any) {
 					return
 				}
 				picked := dropped[0]
-				srcVal := portableFigureAssetSrc(v.BaseDir, picked)
-				props := map[string]any{"src": srcVal}
-				if strings.EqualFold(filepath.Ext(picked), ".svg") {
-					if rawBytes, readErr := os.ReadFile(picked); readErr == nil && strings.Contains(string(rawBytes), "<svg") {
-						props["svg"] = string(rawBytes)
-					}
+				if props, ok := v.importFigureFileProps(picked); ok {
+					v.emitAnyModuleEdit(moduleID, props)
+					v.invalidate()
 				}
-				v.emitAnyModuleEdit(moduleID, props)
-				v.invalidate()
 			})
 	}
 }
@@ -341,22 +336,9 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 			}
 		}
 		if files, err := data.Files(); err == nil && len(files) > 0 {
-			picked := files[0]
-			srcVal := portableFigureAssetSrc(v.BaseDir, picked)
-			if v.OnImportAssetBytes != nil {
-				if raw, rErr := os.ReadFile(picked); rErr == nil && len(raw) > 0 {
-					if srcPath, impErr := v.OnImportAssetBytes(raw, filepath.Base(picked)); impErr == nil && srcPath != "" {
-						srcVal = srcPath
-					}
-				}
+			if props, ok := v.importFigureFileProps(files[0]); ok {
+				v.emitAnyModuleEdit(moduleID, props)
 			}
-			props := map[string]any{"src": srcVal}
-			if strings.EqualFold(filepath.Ext(picked), ".svg") {
-				if rawBytes, readErr := os.ReadFile(picked); readErr == nil && strings.Contains(string(rawBytes), "<svg") {
-					props["svg"] = string(rawBytes)
-				}
-			}
-			v.emitAnyModuleEdit(moduleID, props)
 		}
 	}
 
@@ -364,9 +346,7 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 		v.FigureZoom = 1
 	}
 
-	trimSVG := strings.TrimSpace(svgRaw)
-	isPlaceholderSVG := trimSVG == "" || (strings.HasPrefix(trimSVG, "<svg") && strings.HasSuffix(trimSVG, "></svg>") && strings.Count(trimSVG, "<") == 2)
-	hasGraphic := strings.TrimSpace(src) != "" || !isPlaceholderSVG
+	hasGraphic := strings.TrimSpace(src) != "" || !isPlaceholderSVG(svgRaw)
 	isNested := v.StepID != ""
 	cardHoverSig := ui.NewSignal(false)
 	dragOverSig := ui.NewSignal(false)
@@ -515,23 +495,10 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 			if len(dropped) == 0 {
 				return
 			}
-			picked := dropped[0]
-			srcVal := portableFigureAssetSrc(v.BaseDir, picked)
-			if v.OnImportAssetBytes != nil {
-				if raw, rErr := os.ReadFile(picked); rErr == nil && len(raw) > 0 {
-					if srcPath, impErr := v.OnImportAssetBytes(raw, filepath.Base(picked)); impErr == nil && srcPath != "" {
-						srcVal = srcPath
-					}
-				}
+			if props, ok := v.importFigureFileProps(dropped[0]); ok {
+				v.emitAnyModuleEdit(moduleID, props)
+				v.invalidate()
 			}
-			props := map[string]any{"src": srcVal}
-			if strings.EqualFold(filepath.Ext(picked), ".svg") {
-				if rawBytes, readErr := os.ReadFile(picked); readErr == nil && strings.Contains(string(rawBytes), "<svg") {
-					props["svg"] = string(rawBytes)
-				}
-			}
-			v.emitAnyModuleEdit(moduleID, props)
-			v.invalidate()
 		})
 	}
 
@@ -947,16 +914,54 @@ func resolveFigurePath(baseDir, src string) string {
 	return filepath.Join(baseDir, filepath.FromSlash(trimmed))
 }
 
+func isPlaceholderSVG(svgRaw string) bool {
+	trimSVG := strings.TrimSpace(svgRaw)
+	return trimSVG == "" || (strings.HasPrefix(trimSVG, "<svg") && strings.HasSuffix(trimSVG, "></svg>") && strings.Count(trimSVG, "<") == 2)
+}
+
+// importFigureFileProps reads a pasted/dropped local file once, persists it via
+// OnImportAssetBytes (falling back to portableFigureAssetSrc only when unavailable),
+// and always clears stale svg when importing a raster image.
+func (v *View) importFigureFileProps(picked string) (map[string]any, bool) {
+	trimmed := strings.TrimSpace(picked)
+	if trimmed == "" {
+		return nil, false
+	}
+	raw, readErr := os.ReadFile(trimmed)
+	var srcVal string
+	if v.OnImportAssetBytes != nil && readErr == nil && len(raw) > 0 {
+		if srcPath, impErr := v.OnImportAssetBytes(raw, filepath.Base(trimmed)); impErr == nil && srcPath != "" {
+			srcVal = srcPath
+		}
+	}
+	if srcVal == "" {
+		srcVal = portableFigureAssetSrc(v.BaseDir, trimmed)
+	}
+	if srcVal == "" {
+		return nil, false
+	}
+	props := map[string]any{"src": srcVal}
+	if strings.EqualFold(filepath.Ext(trimmed), ".svg") && readErr == nil && strings.Contains(string(raw), "<svg") {
+		props["svg"] = string(raw)
+	} else {
+		props["svg"] = ""
+	}
+	return props, true
+}
+
 func portableFigureAssetSrc(baseDir, picked string) string {
 	trimmed := strings.TrimSpace(picked)
 	if baseDir == "" || trimmed == "" {
 		return trimmed
 	}
+	assetsDir := filepath.Join(baseDir, "assets")
+	base := filepath.Base(trimmed)
+	dest := filepath.Join(assetsDir, base)
+	if filepath.Clean(dest) == filepath.Clean(trimmed) {
+		return "./assets/" + base
+	}
 	if rawBytes, err := os.ReadFile(trimmed); err == nil {
-		assetsDir := filepath.Join(baseDir, "assets")
 		if mkErr := os.MkdirAll(assetsDir, 0o755); mkErr == nil {
-			base := filepath.Base(trimmed)
-			dest := filepath.Join(assetsDir, base)
 			if writeErr := os.WriteFile(dest, rawBytes, 0o644); writeErr == nil {
 				return "./assets/" + base
 			}
@@ -1036,7 +1041,7 @@ func (v *View) drawFigureCanvasInteractive(moduleID, src, svgRaw string, annotat
 	frameRad := tok.InnerPanelRadius(tok.Spacing8)
 	imgRad := tok.InnerRadius(int(frameRad), tok.Spacing4)
 
-	if svgRaw != "" {
+	if !isPlaceholderSVG(svgRaw) {
 		vbX, vbY, vbW, vbH, labels := CachedSVGMetrics(svgRaw)
 		allLabels := append(labels, annotations...)
 		drawH := maxH * zoom

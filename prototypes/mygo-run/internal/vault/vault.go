@@ -697,12 +697,39 @@ func (v *Vault) SaveAsTemplate(relPath, templateName string) (FileEntry, error) 
 	if err != nil {
 		return FileEntry{}, err
 	}
+	// Strip source document id so templates never collide with the originating experiment's id.
+	clean = stripFrontmatterIDLine(clean)
 	targetAbs := v.uniqueAsterMLPath(v.TemplatesDir(), SanitizeFileName(base))
 	if err := asterdoc.WriteFileAtomic(targetAbs, []byte(clean)); err != nil {
 		return FileEntry{}, err
 	}
 	rel := v.RelPath(targetAbs)
 	return v.inspectFileEntry(targetAbs, rel, TemplatesDirName), nil
+}
+
+// stripFrontmatterIDLine removes any `id:` key inside the leading YAML frontmatter
+// so saved templates never duplicate the originating experiment's unique id.
+func stripFrontmatterIDLine(src string) string {
+	norm := strings.ReplaceAll(src, "\r\n", "\n")
+	if !strings.HasPrefix(norm, "---\n") {
+		return src
+	}
+	endIdx := strings.Index(norm[4:], "\n---")
+	if endIdx < 0 {
+		return src
+	}
+	fmBody := norm[4 : 4+endIdx]
+	rest := norm[4+endIdx:]
+	lines := strings.Split(fmBody, "\n")
+	kept := make([]string, 0, len(lines))
+	for _, ln := range lines {
+		trim := strings.TrimSpace(ln)
+		if strings.HasPrefix(trim, "id:") && !strings.HasPrefix(ln, " ") && !strings.HasPrefix(ln, "\t") {
+			continue
+		}
+		kept = append(kept, ln)
+	}
+	return "---\n" + strings.Join(kept, "\n") + rest
 }
 
 // Rename renames a file (updating its title metadata) or folder on disk.

@@ -337,7 +337,7 @@ func (s *Shell) renderWelcomeDialog() {
 								primary                 bool
 								choice                  string
 							}{
-								{"guide", "新手入门指南", "边看边试玩 12 孔板、配液计算器与计时器", "推荐", lucide.BookOpen(), true, "guide"},
+								{"guide", "新手入门指南", "边看边试玩可交互孔板、配液计算器与计时器", "推荐", lucide.BookOpen(), true, "guide"},
 								{"new", "新建空白实验文档", "打开干净白纸，随时插入步骤、孔板与数据表", "", lucide.FilePlus(), false, "new"},
 								{"demo", "体验 CCK-8 示范实验", "一键生成含分组、96 孔板与 OD450 汇总的实例", "", lucide.FlaskConical(), false, "demo"},
 								{"existing", "打开已有实验库目录", fmt.Sprintf("当前目录：%s", firstNonEmptyStr(s.VaultPathInput, "默认实验库目录")), "", lucide.FolderOpen(), false, "existing"},
@@ -562,7 +562,7 @@ func (s *Shell) renderMobileWelcomePage(tok theme.Tokens, openSig *ui.Signal[boo
 							primary                 bool
 							choice                  string
 						}{
-							{"guide", "新手入门指南", "内含可交互 12 孔板、配液计算器与计时器", "推荐", lucide.BookOpen(), true, "guide"},
+							{"guide", "新手入门指南", "内含可交互孔板、配液计算器与计时器", "推荐", lucide.BookOpen(), true, "guide"},
 							{"new", "新建空白实验文档", "直接开始记录步骤、试剂与数据", "", lucide.FilePlus(), false, "new"},
 							{"demo", "体验 CCK-8 示范实验", "生成分组、96 孔板与 OD450 汇总实例", "", lucide.FlaskConical(), false, "demo"},
 							{"existing", "打开已有实验库目录", firstNonEmptyStr(s.VaultPathInput, "默认实验库目录"), "", lucide.FolderOpen(), false, "existing"},

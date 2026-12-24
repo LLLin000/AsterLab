@@ -401,6 +401,159 @@ func extractRunGroupSummaries(doc *asterdoc.Document) []runGroupSummaryItem {
 	return out
 }
 
+type runChecklistRefItem struct {
+	Key  string
+	Text string
+}
+
+func extractRunChecklistItems(doc *asterdoc.Document) []runChecklistRefItem {
+	if doc == nil {
+		return nil
+	}
+	var out []runChecklistRefItem
+	seen := 0
+	for _, m := range asterdoc.FlattenModules(doc) {
+		if m.Kind != "checklist" || m.Data == nil {
+			continue
+		}
+		items, ok := m.Data["items"].([]any)
+		if !ok {
+			continue
+		}
+		for _, raw := range items {
+			text := ""
+			switch v := raw.(type) {
+			case string:
+				text = strings.TrimSpace(v)
+			case map[string]any:
+				for _, k := range []string{"label", "text", "title", "name"} {
+					if s, ok := v[k].(string); ok && strings.TrimSpace(s) != "" {
+						text = strings.TrimSpace(s)
+						break
+					}
+				}
+			}
+			if text == "" {
+				continue
+			}
+			seen++
+			out = append(out, runChecklistRefItem{
+				Key:  fmt.Sprintf("%s:%d", m.ID, seen),
+				Text: text,
+			})
+		}
+	}
+	return out
+}
+
+func (a *app) renderRunDesignQuickRefStrip(tok theme.Tokens, run *asterdoc.ScientificRun, doc *asterdoc.Document) {
+	if run == nil || doc == nil {
+		return
+	}
+	checks := extractRunChecklistItems(doc)
+	groups := extractRunGroupSummaries(doc)
+	if len(checks) == 0 && len(groups) == 0 {
+		return
+	}
+	openSig := getRunBoolSig("run-quickref-open:"+run.RunID, false)
+	var parts []string
+	if len(checks) > 0 {
+		parts = append(parts, fmt.Sprintf("核对清单 %d 项", len(checks)))
+	}
+	if len(groups) > 0 {
+		parts = append(parts, fmt.Sprintf("实验分组 %d 组", len(groups)))
+	}
+	title := "设计速览 · " + strings.Join(parts, " · ")
+
+	ui.Column().Key("run-design-quickref:"+run.RunID).Style(
+		style.Width(style.Fill),
+		style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+		style.Radius(float32(tok.PanelRadius)),
+		style.Background(tok.Elevated),
+		style.Gap(float32(tok.Spacing8)),
+	).Children(func() {
+		toggleBtn := ui.ButtonBase().Key("run-quickref-toggle:"+run.RunID).Label(title).Style(
+			style.Width(style.Fill),
+			style.Padding(float32(tok.Spacing4), 0),
+			style.Background(style.Transparent),
+			style.BorderWidth(0),
+			style.Align(style.Center),
+			style.Justify(style.SpaceBetween),
+			style.Cursor(style.CursorPointer),
+		)
+		toggleBtn.Children(func() {
+			ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				kit.IconBox(tok, lucide.ClipboardList(), tok.TextMuted)
+				ui.Text(title).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+			})
+			lbl := func() string {
+				if openSig.Get() {
+					return "收起"
+				}
+				return "展开"
+			}
+			ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+		})
+		toggleBtn.OnClick(func() {
+			openSig.Set(!openSig.Peek())
+			a.invalidateUI()
+		})
+		ui.Show(openSig.Get, func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Padding(0, 0, float32(tok.Spacing4), 0)).Children(func() {
+				if len(checks) > 0 {
+					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Text("准备核对").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted))
+						for _, ch := range checks {
+							ch := ch
+							chkSig := getRunBoolSig("run-quickref-chk:"+run.RunID+":"+ch.Key, false)
+							rowBtn := ui.ButtonBase().Key("run-qchk:"+run.RunID+":"+ch.Key).Label(ch.Text).Style(
+								style.Width(style.Fill),
+								style.Justify(style.Start),
+								style.Align(style.Center),
+								style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Background(style.Transparent),
+								style.Gap(float32(tok.Spacing8)),
+								style.Cursor(style.CursorPointer),
+								style.Hover(style.Background(tok.GhostHover)),
+							)
+							rowBtn.Children(func() {
+								ui.Text(func() string {
+									if chkSig.Get() {
+										return "☑"
+									}
+									return "☐"
+								}).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Accent), style.NoShrink(true))
+								ui.Text(ch.Text).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
+							})
+							rowBtn.OnClick(func() {
+								chkSig.Set(!chkSig.Peek())
+							})
+						}
+					})
+				}
+				if len(groups) > 0 {
+					if len(checks) > 0 {
+						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+					}
+					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Text("实验分组").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted))
+						ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
+							for _, it := range groups {
+								lbl := it.Name
+								if it.Condition != "" {
+									lbl += " · " + it.Condition
+								}
+								kit.Badge(lbl, components.BadgeNeutral)
+							}
+						})
+					})
+				}
+			})
+		})
+	})
+}
+
 func renderMobileGroupSummaryStrip(tok theme.Tokens, runID string, doc *asterdoc.Document) {
 	items := extractRunGroupSummaries(doc)
 	if len(items) == 0 {
@@ -541,7 +694,7 @@ func (a *app) renderRunStepGroupedSelector(tok theme.Tokens, relPath string, run
 	dayFilterSig := a.runInputSig("run-day-filter:"+run.RunID, defaultDay)
 	selectedDayStr := "all"
 	if len(distinctDays) >= 2 {
-		cur := strings.TrimSpace(dayFilterSig.Get())
+		cur := strings.TrimSpace(dayFilterSig.Peek())
 		if cur != "all" {
 			if dv, err := strconv.Atoi(cur); err == nil {
 				if _, ok := dayStats[dv]; ok {
@@ -884,7 +1037,7 @@ func (a *app) renderMobilePocketBenchNav(tok theme.Tokens, relPath string, run *
 	selectedDay := -1
 	filterByDay := false
 	if len(distinctDays) >= 2 {
-		cur := strings.TrimSpace(dayFilterSig.Get())
+		cur := strings.TrimSpace(dayFilterSig.Peek())
 		if cur != "all" {
 			if dv, err := strconv.Atoi(cur); err == nil && daySeen[dv] {
 				selectedDayStr = cur
@@ -1685,6 +1838,19 @@ func (a *app) setRunError(relPath, msg string) {
 	a.runErrByDoc[relPath] = strings.TrimSpace(msg)
 }
 
+func (a *app) rejectIfSealedForRun(relPath string) bool {
+	if !a.isDocumentSealed(relPath) {
+		return false
+	}
+	const msg = "该实验已封存锁定，无法修改或启动新执行"
+	a.setRunError(relPath, msg)
+	if a.shell != nil {
+		a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: msg})
+	}
+	a.invalidateUI()
+	return true
+}
+
 func (a *app) syncDesignStageForRunLifecycle(relPath, fromStage, toStage string) {
 	if a == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" || strings.TrimSpace(toStage) == "" {
 		return
@@ -1705,40 +1871,72 @@ func (a *app) syncDesignStageForRunLifecycle(relPath, fromStage, toStage string)
 		return
 	}
 	if curStage == toStage {
+		// Ensure disk matches memory even if a previous edit only mutated in-memory state.
+		if a.vault != nil {
+			if abs := a.vault.AbsPath(relPath); abs != "" {
+				if raw, rErr := os.ReadFile(abs); rErr == nil && string(raw) != ld.Source {
+					_ = asterdoc.WriteFileAtomic(abs, []byte(ld.Source))
+				}
+			}
+		}
 		return
 	}
 	nextSrc := asterdoc.SetFrontmatterMetadata(ld.Source, "", fm.ScheduledDate, toStage)
 	if nextSrc == ld.Source {
 		return
 	}
-	if err := ld.ApplyEdit(nextSrc); err != nil {
-		return
-	}
-	if a.vault != nil {
-		ld.NotifySaved(a.vault, false)
-	}
-	if a.vaultIndex != nil {
-		a.vaultIndex.UpsertSource(relPath, ld.Source)
-	}
-	if a.liveEditorSynced != nil {
-		a.liveEditorSynced[relPath] = strings.ReplaceAll(ld.Source, "\r\n", "\n")
-	}
-	a.lastCompanionKey = ""
-	if a.vault != nil {
-		a.refreshVaultTreeAndCalendar()
+	if err := a.commitDocumentEdit(relPath, nextSrc, false); err != nil {
+		// Fallback to direct atomic write + in-memory sync if commitDocumentEdit failed.
+		if a.vault != nil {
+			if abs := a.vault.AbsPath(relPath); abs != "" {
+				if wErr := asterdoc.WriteFileAtomic(abs, []byte(nextSrc)); wErr != nil {
+					a.setRunError(relPath, fmt.Sprintf("同步实验阶段失败：%v", wErr))
+					return
+				}
+			}
+		}
+		if err2 := ld.ApplyEdit(nextSrc); err2 != nil {
+			return
+		}
+		if a.vault != nil {
+			ld.NotifySaved(a.vault, false)
+		}
+		if a.vaultIndex != nil {
+			a.vaultIndex.UpsertSource(relPath, ld.Source)
+		}
+		if a.liveEditorSynced != nil {
+			a.liveEditorSynced[relPath] = strings.ReplaceAll(ld.Source, "\r\n", "\n")
+		}
+		a.lastCompanionKey = ""
+		if a.vault != nil {
+			a.refreshVaultTreeAndCalendar()
+		}
 	}
 }
 
 func (a *app) completeRunAndSyncStage(relPath string, run *asterdoc.ScientificRun) bool {
+	if a.rejectIfSealedForRun(relPath) {
+		return false
+	}
 	if err := asterdoc.CompleteRun(run, time.Now()); err != nil {
 		a.setRunError(relPath, err.Error())
 		a.invalidateUI()
 		return false
 	}
-	if !a.saveUpdatedRun(relPath, run) {
+	if a.vault == nil || run == nil {
 		return false
 	}
-	a.syncDesignStageForRunLifecycle(relPath, "in_progress", "completed")
+	if err := a.vault.SaveRun(run); err != nil {
+		a.setRunError(relPath, fmt.Sprintf("保存 Run 状态失败：%v", err))
+		bumpRunConsoleRev(run.RunID)
+		a.invalidateUI()
+		return false
+	}
+	// Transition planned or in_progress designs to completed and persist to disk.
+	a.syncDesignStageForRunLifecycle(relPath, "", "completed")
+	a.setRunError(relPath, "")
+	bumpRunConsoleRev(run.RunID)
+	a.invalidateUI()
 	return true
 }
 
@@ -1746,9 +1944,18 @@ func (a *app) startNewRunForDesign(relPath, curSource string) {
 	if a.vault == nil || strings.TrimSpace(relPath) == "" {
 		return
 	}
+	if a.isDocumentSealed(relPath) {
+		const msg = "该实验已封存锁定，无法启动新执行"
+		a.setRunError(relPath, msg)
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: msg})
+		}
+		a.invalidateUI()
+		return
+	}
 	stagedSource := curSource
 	stageTransitioned := false
-	if strings.TrimSpace(curSource) != "" && !a.isDocumentSealed(relPath) {
+	if strings.TrimSpace(curSource) != "" {
 		fm, _, _ := asterdoc.ScanFrontmatter(curSource)
 		curStage := strings.TrimSpace(fm.Stage)
 		if curStage != "in_progress" && curStage != "completed" {
@@ -1812,6 +2019,9 @@ func (a *app) saveUpdatedRun(relPath string, run *asterdoc.ScientificRun) bool {
 	if a.vault == nil || run == nil {
 		return false
 	}
+	if a.rejectIfSealedForRun(relPath) {
+		return false
+	}
 	if err := a.vault.SaveRun(run); err != nil {
 		a.setRunError(relPath, fmt.Sprintf("保存 Run 状态失败：%v", err))
 		bumpRunConsoleRev(run.RunID)
@@ -1826,6 +2036,9 @@ func (a *app) saveUpdatedRun(relPath string, run *asterdoc.ScientificRun) bool {
 
 func (a *app) recordRunDeviation(relPath string, run *asterdoc.ScientificRun, opID, kind string, noteSig *ui.Signal[string], draftKey, feedbackKey string) bool {
 	if run == nil {
+		return false
+	}
+	if a.rejectIfSealedForRun(relPath) {
 		return false
 	}
 	txt := ""
@@ -1931,15 +2144,23 @@ func (a *app) renderModeLabRunStrip(relPath, curSource string, runs []*asterdoc.
 						})
 					}
 					ui.Spacer()
-					startLabel := "开始执行"
-					if len(runs) > 0 {
-						startLabel = "启动新执行"
+					if a.isDocumentSealed(relPath) {
+						ui.Text("已封存只读").Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.TextColor(tok.TextMuted),
+							style.SingleLine(true),
+						)
+					} else {
+						startLabel := "开始执行"
+						if len(runs) > 0 {
+							startLabel = "启动新执行"
+						}
+						startBtn := components.Button(startLabel, components.ButtonPrimary)
+						theme.ApplyTactilePress(startBtn)
+						startBtn.OnClick(func() {
+							a.startNewRunForDesign(relPath, curSource)
+						})
 					}
-					startBtn := components.Button(startLabel, components.ButtonPrimary)
-					theme.ApplyTactilePress(startBtn)
-					startBtn.OnClick(func() {
-						a.startNewRunForDesign(relPath, curSource)
-					})
 				})
 				if a.runErrByDoc != nil {
 					if stripErr := strings.TrimSpace(a.runErrByDoc[relPath]); stripErr != "" {
@@ -1985,12 +2206,14 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 
 	var otherRunningTimer *asterdoc.RunOperationRecord
 	anyRunningTimer := false
-	for i := range run.Operations {
-		cand := &run.Operations[i]
-		if cand.Timer != nil && cand.Timer.Status == "running" {
-			anyRunningTimer = true
-			if otherRunningTimer == nil && cand.OperationID != run.ActiveOperationID {
-				otherRunningTimer = cand
+	if run.Status == asterdoc.RunStatusRunning {
+		for i := range run.Operations {
+			cand := &run.Operations[i]
+			if cand.Timer != nil && cand.Timer.Status == "running" {
+				anyRunningTimer = true
+				if otherRunningTimer == nil && cand.OperationID != run.ActiveOperationID {
+					otherRunningTimer = cand
+				}
 			}
 		}
 	}
@@ -1998,21 +2221,31 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 	if anyRunningTimer {
 		liveTickSig = ui.NewSignal(time.Now())
 		stopped := false
+		tickCtx := ui.Current()
 		ui.OnCleanup(func() { stopped = true })
 		var scheduleTick func()
 		scheduleTick = func() {
-			if stopped {
+			if stopped || run.Status != asterdoc.RunStatusRunning || tickCtx == nil {
 				return
 			}
-			if c := ui.Current(); c != nil {
-				c.After(time.Second, func() {
-					if stopped {
-						return
+			tickCtx.After(time.Second, func() {
+				if stopped || run.Status != asterdoc.RunStatusRunning {
+					return
+				}
+				stillRunning := false
+				for i := range run.Operations {
+					if tr := run.Operations[i].Timer; tr != nil && tr.Status == "running" {
+						stillRunning = true
+						break
 					}
-					liveTickSig.Set(time.Now())
-					scheduleTick()
-				})
-			}
+				}
+				if !stillRunning {
+					stopped = true
+					return
+				}
+				liveTickSig.Set(time.Now())
+				scheduleTick()
+			})
 		}
 		scheduleTick()
 	}
@@ -2101,44 +2334,61 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 					})
 
 					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)), style.NoShrink(true)).Children(func() {
-						switch run.Status {
-						case asterdoc.RunStatusRunning:
-							components.Button("暂停", components.ButtonGhost).OnClick(func() {
-								if err := asterdoc.PauseRun(run, time.Now()); err != nil {
-									a.setRunError(relPath, err.Error())
-									a.invalidateUI()
-									return
+						if a.isDocumentSealed(relPath) {
+							ui.Text("已封存只读").Style(
+								style.FontSize(float32(tok.TextMeta)),
+								style.TextColor(tok.TextMuted),
+								style.SingleLine(true),
+							)
+						} else {
+							switch run.Status {
+							case asterdoc.RunStatusRunning:
+								components.Button("暂停", components.ButtonGhost).OnClick(func() {
+									if a.rejectIfSealedForRun(relPath) {
+										return
+									}
+									if err := asterdoc.PauseRun(run, time.Now()); err != nil {
+										a.setRunError(relPath, err.Error())
+										a.invalidateUI()
+										return
+									}
+									a.saveUpdatedRun(relPath, run)
+								})
+								completeRunVariant := components.ButtonSecondary
+								if allOpsFinished || len(run.Operations) == 0 {
+									completeRunVariant = components.ButtonPrimary
 								}
-								a.saveUpdatedRun(relPath, run)
-							})
-							completeRunVariant := components.ButtonSecondary
-							if allOpsFinished || len(run.Operations) == 0 {
-								completeRunVariant = components.ButtonPrimary
+								components.Button("完成执行", completeRunVariant).OnClick(func() {
+									a.completeRunAndSyncStage(relPath, run)
+								})
+							case asterdoc.RunStatusPaused:
+								components.Button("恢复执行", components.ButtonPrimary).OnClick(func() {
+									if a.rejectIfSealedForRun(relPath) {
+										return
+									}
+									if err := asterdoc.ResumeRun(run, time.Now()); err != nil {
+										a.setRunError(relPath, err.Error())
+										a.invalidateUI()
+										return
+									}
+									a.saveUpdatedRun(relPath, run)
+								})
+								components.Button("完成执行", components.ButtonSecondary).OnClick(func() {
+									a.completeRunAndSyncStage(relPath, run)
+								})
+							case asterdoc.RunStatusCompleted, asterdoc.RunStatusTerminated:
+								components.Button("重新开启", components.ButtonSecondary).OnClick(func() {
+									if a.rejectIfSealedForRun(relPath) {
+										return
+									}
+									if err := asterdoc.ReopenRun(run, time.Now()); err != nil {
+										a.setRunError(relPath, err.Error())
+										a.invalidateUI()
+										return
+									}
+									a.saveUpdatedRun(relPath, run)
+								})
 							}
-							components.Button("完成执行", completeRunVariant).OnClick(func() {
-								a.completeRunAndSyncStage(relPath, run)
-							})
-						case asterdoc.RunStatusPaused:
-							components.Button("恢复执行", components.ButtonPrimary).OnClick(func() {
-								if err := asterdoc.ResumeRun(run, time.Now()); err != nil {
-									a.setRunError(relPath, err.Error())
-									a.invalidateUI()
-									return
-								}
-								a.saveUpdatedRun(relPath, run)
-							})
-							components.Button("完成执行", components.ButtonSecondary).OnClick(func() {
-								a.completeRunAndSyncStage(relPath, run)
-							})
-						case asterdoc.RunStatusCompleted, asterdoc.RunStatusTerminated:
-							components.Button("重新开启", components.ButtonSecondary).OnClick(func() {
-								if err := asterdoc.ReopenRun(run, time.Now()); err != nil {
-									a.setRunError(relPath, err.Error())
-									a.invalidateUI()
-									return
-								}
-								a.saveUpdatedRun(relPath, run)
-							})
 						}
 						moreBtn := ui.ButtonBase().
 							Key("run-more-menu:"+run.RunID).
@@ -2160,9 +2410,11 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 						})
 						theme.ApplyTactilePress(moreBtn)
 						kit.PopoverMenuButton(moreBtn, func(m *ui.Menu) {
-							m.Item("启动新执行").OnClick(func() {
-								a.startNewRunForDesign(relPath, currentDesignSource)
-							})
+							if !a.isDocumentSealed(relPath) {
+								m.Item("启动新执行").OnClick(func() {
+									a.startNewRunForDesign(relPath, currentDesignSource)
+								})
+							}
 							provItemLabel := "溯源与基准快照详情"
 							if provOpenSig.Peek() == "1" {
 								provItemLabel = "收起基准快照详情"
@@ -2183,7 +2435,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 								a.setRunError(relPath, "")
 								a.invalidateUI()
 							})
-							if run.Status == asterdoc.RunStatusRunning || run.Status == asterdoc.RunStatusPaused {
+							if !a.isDocumentSealed(relPath) && (run.Status == asterdoc.RunStatusRunning || run.Status == asterdoc.RunStatusPaused) {
 								m.Separator()
 								m.Item("提前终止本次执行…").OnClick(func() {
 									if termOpenSig.Peek() == "1" {
@@ -2298,6 +2550,9 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 							styleRunRecessedInput(tok, ti)
 						})
 						components.Button("确认提前终止", components.ButtonSecondary).OnClick(func() {
+							if a.rejectIfSealedForRun(relPath) {
+								return
+							}
 							if err := asterdoc.TerminateRun(run, strings.TrimSpace(termSig.Peek()), time.Now()); err != nil {
 								a.setRunError(relPath, err.Error())
 								a.invalidateUI()
@@ -2308,14 +2563,14 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 					})
 				})
 
-				// 2. Operation Stepper (or free-form bench observation composer for prose / custom experiments)
+				// 2. Collapsible design quick-reference strip (checklist + groups, default collapsed)
+				a.renderRunDesignQuickRefStrip(tok, run, frozenDoc)
+
+				// 2b. Operation Stepper (or free-form bench observation composer for prose / custom experiments)
 				if len(run.Operations) == 0 {
 					draftKey := "blank-run-note:" + run.RunID
 					fbKey := "blank-run-fb:" + run.RunID
-					noteSig := a.runInputSig(draftKey, "")
-					if curDraft, ok := runNoteDraftByKey[draftKey]; ok && curDraft != "" && strings.TrimSpace(noteSig.Peek()) == "" {
-						noteSig.Set(curDraft)
-					}
+					noteSig := a.runInputSig(draftKey, runNoteDraftByKey[draftKey])
 					btnMinH := float32(tok.Spacing32 + tok.Spacing12)
 					ui.Column().Key("blank-run-notes-card:"+run.RunID).Style(
 						style.Width(style.Fill),
@@ -2628,6 +2883,9 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 							})
 							if activeOp.Status == asterdoc.RunOpCompleted {
 								components.Button("更正读数记录", components.ButtonSecondary).OnClick(func() {
+									if a.rejectIfSealedForRun(relPath) {
+										return
+									}
 									var store asterdoc.ExternalAttachmentStore
 									if a.vault != nil {
 										store = a.vault
@@ -2645,6 +2903,9 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 								})
 							} else {
 								components.Button("写入本 Run 数据集", components.ButtonSecondary).OnClick(func() {
+									if a.rejectIfSealedForRun(relPath) {
+										return
+									}
 									var store asterdoc.ExternalAttachmentStore
 									if a.vault != nil {
 										store = a.vault
@@ -2706,6 +2967,9 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 							ti := ui.TextInputBase(rowsSig).Placeholder("如 24").Key("run-readout-rows:" + baseKey).Label("实测读数行数")
 							styleRunRecessedInput(tok, ti, style.Width(float32(tok.Spacing48)*2))
 							components.Button("仅记行数", components.ButtonGhost).OnClick(func() {
+								if a.rejectIfSealedForRun(relPath) {
+									return
+								}
 								rows, err := strconv.Atoi(strings.TrimSpace(rowsSig.Peek()))
 								if err != nil {
 									a.setRunError(relPath, "实测读数行数必须为整数")
@@ -3081,7 +3345,7 @@ func buildRunPlateHeatmapState(doc *asterdoc.Document, run *asterdoc.ScientificR
 }
 
 func (a *app) renderPlateLayerSwitcher(tok theme.Tokens, key string, layerSig *ui.Signal[string]) {
-	curLayer := layerSig.Get()
+	curLayer := layerSig.Peek()
 	renderRunSegmentedTrack(tok, "plate-layer-switch:"+key, []runSegOption{
 		{ID: "layout", Label: "分组排布"},
 		{ID: "heatmap", Label: "读数热图"},
@@ -3492,7 +3756,7 @@ func (a *app) renderRunStepRefStrip(tok theme.Tokens, relPath string, run *aster
 		toggleBtn.Children(func() {
 			ui.Text(stripTitle).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
 			chevron := "展开"
-			if openSig.Get() {
+			if openSig.Peek() {
 				chevron = "收起"
 			}
 			ui.Text(chevron).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
@@ -3704,6 +3968,9 @@ func (a *app) renderRunLiveTimerPanel(tok theme.Tokens, relPath string, run *ast
 					)
 				})
 				playBtn.OnClick(func() {
+					if a.rejectIfSealedForRun(relPath) {
+						return
+					}
 					var err error
 					if isRunning {
 						err = asterdoc.PauseRunTimer(run, op.OperationID, time.Now())
@@ -3786,6 +4053,9 @@ func (a *app) renderRunLiveTimerPanel(tok theme.Tokens, relPath string, run *ast
 					)
 				})
 				finishBtn.OnClick(func() {
+					if a.rejectIfSealedForRun(relPath) {
+						return
+					}
 					if err := asterdoc.CompleteRunTimer(run, op.OperationID, time.Now()); err != nil {
 						a.setRunError(relPath, err.Error())
 						a.invalidateUI()
@@ -3827,6 +4097,9 @@ func (a *app) renderRunLiveTimerPanel(tok theme.Tokens, relPath string, run *ast
 						styleRunRecessedInput(tok, ti)
 					})
 					components.Button("更正耗时记录", components.ButtonSecondary).OnClick(func() {
+						if a.rejectIfSealedForRun(relPath) {
+							return
+						}
 						mins, err := strconv.Atoi(strings.TrimSpace(timerSig.Peek()))
 						if err != nil {
 							a.setRunError(relPath, "实测耗时 (分钟) 必须为整数")
@@ -3842,6 +4115,9 @@ func (a *app) renderRunLiveTimerPanel(tok theme.Tokens, relPath string, run *ast
 					})
 				} else {
 					components.Button("记录耗时", components.ButtonSecondary).OnClick(func() {
+						if a.rejectIfSealedForRun(relPath) {
+							return
+						}
 						mins, err := strconv.Atoi(strings.TrimSpace(timerSig.Peek()))
 						if err != nil {
 							a.setRunError(relPath, "实测耗时 (分钟) 必须为整数")
@@ -4084,7 +4360,7 @@ func (a *app) renderMobilePrecisionTimerRing(
 				)
 			})
 			finishBtn.OnClick(func() {
-				if !canFinish {
+				if !canFinish || a.rejectIfSealedForRun(relPath) {
 					return
 				}
 				mygo.Haptics.Success()
@@ -4149,7 +4425,7 @@ func (a *app) renderMobilePrecisionTimerRing(
 				)
 			})
 			playBtn.OnClick(func() {
-				if playDisabled {
+				if playDisabled || a.rejectIfSealedForRun(relPath) {
 					return
 				}
 				var err error
@@ -4292,6 +4568,9 @@ func (a *app) renderMobilePrecisionTimerRing(
 					})
 					btn := components.Button("更正耗时记录", components.ButtonSecondary).Key("mob-timer-amend-btn:" + baseKey).Style(style.Width(style.Fill), style.MinHeight(ctrlH))
 					btn.OnClick(func() {
+						if a.rejectIfSealedForRun(relPath) {
+							return
+						}
 						mins := hrSig.Peek()*60 + minSig.Peek()
 						if err := asterdoc.AmendRunTimerActual(run, op.OperationID, mins*60, noteSig.Peek(), reasonSig.Peek(), time.Now()); err != nil {
 							a.setRunError(relPath, err.Error())
@@ -4304,6 +4583,9 @@ func (a *app) renderMobilePrecisionTimerRing(
 				} else {
 					btn := components.Button("记录耗时", components.ButtonSecondary).Key("mob-timer-record-btn:" + baseKey).Style(style.Width(style.Fill), style.MinHeight(ctrlH))
 					btn.OnClick(func() {
+						if a.rejectIfSealedForRun(relPath) {
+							return
+						}
 						mins := hrSig.Peek()*60 + minSig.Peek()
 						if err := asterdoc.RecordRunTimerActual(run, op.OperationID, mins*60, noteSig.Peek(), time.Now()); err != nil {
 							a.setRunError(relPath, err.Error())
@@ -4340,10 +4622,7 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 	volSig := a.runInputSig("actual-vol:"+baseKey, defaultActual)
 	noteDraftKey := "actual-note:" + baseKey
 	noteFBKey := "actual-note-fb:" + baseKey
-	noteSig := a.runInputSig(noteDraftKey, op.ActualNote)
-	if curDraft, ok := runNoteDraftByKey[noteDraftKey]; ok && curDraft != "" && strings.TrimSpace(noteSig.Peek()) == "" {
-		noteSig.Set(curDraft)
-	}
+	noteSig := a.runInputSig(noteDraftKey, firstNonEmptyRun(runNoteDraftByKey[noteDraftKey], op.ActualNote))
 
 	syncDayAfterAdvance := func() {
 		daySig, exists := a.runInputSigs["run-day-filter:"+run.RunID]
@@ -4417,6 +4696,9 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 					)
 					theme.ApplyTactilePress(skipBtn)
 					skipBtn.OnClick(func() {
+						if a.rejectIfSealedForRun(relPath) {
+							return
+						}
 						if err := asterdoc.SkipRunOperation(run, op.OperationID, noteSig.Peek(), time.Now()); err != nil {
 							a.setRunError(relPath, err.Error())
 							a.invalidateUI()
@@ -4436,6 +4718,9 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 				)
 				theme.ApplyTactilePress(amendBtn)
 				amendBtn.OnClick(func() {
+					if a.rejectIfSealedForRun(relPath) {
+						return
+					}
 					var actualPtr *float64
 					var mode asterdoc.RunActualConfirmation
 					if showVol {
@@ -4473,6 +4758,9 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 				)
 				theme.ApplyTactilePress(doneBtn)
 				doneBtn.OnClick(func() {
+					if a.rejectIfSealedForRun(relPath) {
+						return
+					}
 					if allOpsFinished {
 						a.completeRunAndSyncStage(relPath, run)
 						return
@@ -4545,6 +4833,9 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 					}
 					theme.ApplyTactilePress(amendBtn)
 					amendBtn.OnClick(func() {
+						if a.rejectIfSealedForRun(relPath) {
+							return
+						}
 						var actualPtr *float64
 						var mode asterdoc.RunActualConfirmation
 						if showVol {
@@ -4570,6 +4861,9 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 					planBtn := components.Button("确认按计划", components.ButtonGhost).Style(style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)))
 					theme.ApplyTactilePress(planBtn)
 					planBtn.OnClick(func() {
+						if a.rejectIfSealedForRun(relPath) {
+							return
+						}
 						if err := asterdoc.CompleteRunOperationWithConfirm(run, op.OperationID, asterdoc.ActualConfirmedAsPlanned, nil, noteSig.Peek(), time.Now()); err != nil {
 							a.setRunError(relPath, err.Error())
 							a.invalidateUI()
@@ -4581,6 +4875,9 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 					skipBtn := components.Button("跳过", components.ButtonGhost).Style(style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)))
 					theme.ApplyTactilePress(skipBtn)
 					skipBtn.OnClick(func() {
+						if a.rejectIfSealedForRun(relPath) {
+							return
+						}
 						if err := asterdoc.SkipRunOperation(run, op.OperationID, noteSig.Peek(), time.Now()); err != nil {
 							a.setRunError(relPath, err.Error())
 							a.invalidateUI()
@@ -4599,6 +4896,9 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 					}
 					theme.ApplyTactilePress(doneBtn)
 					doneBtn.OnClick(func() {
+						if a.rejectIfSealedForRun(relPath) {
+							return
+						}
 						var actualPtr *float64
 						if showVol {
 							if raw := strings.TrimSpace(volSig.Peek()); raw != "" {
@@ -4924,6 +5224,9 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 						theme.ApplyTactilePress(btn)
 					} else {
 						btn := components.Button("重新开启", components.ButtonGhost).OnClick(func() {
+							if a.rejectIfSealedForRun(relPath) {
+								return
+							}
 							if err := asterdoc.ReopenRun(selectedRun, time.Now()); err != nil {
 								a.setRunError(relPath, err.Error())
 								a.invalidateUI()

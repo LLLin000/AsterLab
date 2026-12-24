@@ -24,7 +24,7 @@ var workbenchTourSteps = []tourStepSpec{
 	{
 		Badge:   "1 / 5 · 目录与库",
 		Title:   "左侧管理实验、模板与试剂",
-		Summary: "实验记录保存在本地目录，顶部切文件、日程与储藏室。",
+		Summary: "实验记录保存在本地目录，最左侧图标栏切换文件库、实验日程与储藏室。",
 		Tips: []string{
 			"右键文件夹：新建实验、建目录、重命名或移入回收站",
 			"常用流程可「另存为模板」，开新实验时一键复用",
@@ -58,7 +58,7 @@ var workbenchTourSteps = []tourStepSpec{
 		Summary: "写出稀释体积或孵育时长后，行尾自动提示可转化组件。",
 		Tips: []string{
 			"光标停在操作句时，点击行尾 ✦ 图标即可预览并插入",
-			"也可按住 Alt 悬停句子，或按 Alt+Enter 锁定预览弹窗",
+			"也可按住 Alt 悬停句子预览可转化的计算器或计时器",
 		},
 		Region: "ai",
 	},
@@ -67,7 +67,7 @@ var workbenchTourSteps = []tourStepSpec{
 		Title:   "步骤大纲、计时与质检随手看",
 		Summary: "长方案按步骤跳转，同时自动核对对照组、样本量与照片。",
 		Tips: []string{
-			"可随时从状态栏「指南」或命令面板（Ctrl+K）重新打开导览与新手文档",
+			"点击右下角指南图标可随时重看导览，也可从命令面板（Ctrl+K）打开",
 			"按 Ctrl+K 快速切文档，Ctrl+Shift+F 搜索全部实验记录",
 		},
 		Region: "right",
@@ -149,6 +149,88 @@ func (s *Shell) syncTourRightDrawer() {
 	} else if s.tourAutoOpenedRight {
 		s.tourAutoOpenedRight = false
 		s.SetRightDrawer(false, s.RightTab)
+	}
+}
+
+type tourChromeGeom struct {
+	WinW, WinH   float32
+	TitleBarH    float32
+	LeftRibbonW  float32
+	LeftSidebarW float32
+	RightRailW   float32
+	RightDrawerW float32
+	StatusBarH   float32
+	DocHeaderH   float32
+}
+
+type tourRect struct {
+	Top, Left, Width, Height float32
+}
+
+// tourHighlightRect derives responsive spotlight coordinates from real chrome geometry
+// so highlight frames never overlap the titlebar, tab bar, or status bar.
+func tourHighlightRect(region string, g tourChromeGeom) tourRect {
+	if g.WinW <= 0 {
+		g.WinW = 1280
+	}
+	if g.WinH <= 0 {
+		g.WinH = 820
+	}
+	if g.TitleBarH <= 0 {
+		g.TitleBarH = 44
+	}
+	if g.LeftRibbonW <= 0 {
+		g.LeftRibbonW = 40
+	}
+	if g.RightRailW <= 0 {
+		g.RightRailW = 36
+	}
+	if g.StatusBarH <= 0 {
+		g.StatusBarH = 28
+	}
+	if g.DocHeaderH <= 0 {
+		g.DocHeaderH = 44
+	}
+
+	leftEdge := g.LeftRibbonW + g.LeftSidebarW
+	rightTotal := g.RightRailW + g.RightDrawerW
+	centerW := max(float32(200), g.WinW-leftEdge-rightTotal)
+	bodyTop := g.TitleBarH + 4
+	bodyH := max(float32(120), g.WinH-bodyTop-g.StatusBarH-4)
+
+	switch region {
+	case "left":
+		w := max(g.LeftRibbonW, g.LeftRibbonW+g.LeftSidebarW-4)
+		return tourRect{Top: bodyTop, Left: 4, Width: w, Height: bodyH}
+	case "top":
+		// Target the right-side 编辑 / 实验 mode switch inside the document header (below TitleBar).
+		w := min(float32(300), max(float32(160), centerW*0.40))
+		left := leftEdge + centerW - w - 12
+		if left < leftEdge+8 {
+			left = leftEdge + 8
+			w = max(float32(120), centerW-16)
+		}
+		return tourRect{Top: g.TitleBarH + 8, Left: left, Width: w, Height: g.DocHeaderH}
+	case "center":
+		top := g.TitleBarH + g.DocHeaderH + 16
+		h := max(float32(120), g.WinH-top-g.StatusBarH-12)
+		return tourRect{Top: top, Left: leftEdge + 12, Width: max(float32(160), centerW-24), Height: h}
+	case "ai":
+		top := g.TitleBarH + g.DocHeaderH + 48
+		maxH := max(float32(96), g.WinH-top-g.StatusBarH-16)
+		h := min(float32(156), max(float32(96), bodyH*0.26))
+		if h > maxH {
+			h = maxH
+		}
+		return tourRect{Top: top, Left: leftEdge + 20, Width: max(float32(160), centerW-40), Height: h}
+	case "right":
+		w := max(float32(220), g.RightDrawerW) + g.RightRailW - 4
+		if w > g.WinW-leftEdge-40 {
+			w = max(float32(180), g.WinW-leftEdge-40)
+		}
+		return tourRect{Top: bodyTop, Left: g.WinW - w - 4, Width: w, Height: bodyH}
+	default:
+		return tourRect{Top: bodyTop, Left: leftEdge + 12, Width: max(float32(160), centerW-24), Height: bodyH}
 	}
 }
 
@@ -260,23 +342,48 @@ func (s *Shell) renderSpotlightTour(tok theme.Tokens) {
 	}
 
 	// Compute dynamic desktop highlight rects from real chrome geometry
-	winW := c.Size().Peek().Width
+	sz := c.Size().Peek()
+	winW := sz.Width
 	if winW <= 0 {
 		winW = 1280
 	}
-	leftW := float32(0)
+	winH := sz.Height
+	if winH <= 0 {
+		winH = 820
+	}
+	titleBarH := float32(tok.Spacing32) + float32(tok.Spacing12)
+	if tb := c.TitleBar().Peek(); tb.Height > float32(tok.Spacing32) {
+		titleBarH = tb.Height
+	}
+	ribbonW := float32(tok.Spacing32) + float32(tok.Spacing8)
+	leftSidebarW := float32(0)
 	if s.LeftExpanded() {
-		leftW = 284
-		if winW < 1100 {
-			leftW = 220
+		leftSidebarW = 244
+		if s.leftSidebarW != nil {
+			if w := s.leftSidebarW.Peek(); w >= 180 {
+				leftSidebarW = w
+			}
+		} else if winW < 1100 {
+			leftSidebarW = 216
 		}
 	}
-	railW := float32(40)
+	rightRailW := float32(tok.Spacing32) + float32(tok.Spacing4)
 	rightW := float32(0)
 	if s.RightOpen {
 		rightW = s.desktopRightDrawerWidth(tok, winW)
 	}
 	statusH := float32(28)
+	rect := tourHighlightRect(step.Region, tourChromeGeom{
+		WinW:         winW,
+		WinH:         winH,
+		TitleBarH:    titleBarH,
+		LeftRibbonW:  ribbonW,
+		LeftSidebarW: leftSidebarW,
+		RightRailW:   rightRailW,
+		RightDrawerW: rightW,
+		StatusBarH:   statusH,
+		DocHeaderH:   float32(tok.Spacing32) + float32(tok.Spacing12),
+	})
 
 	// Full-window calm scrim overlay (modal + Esc/←/→ keyboard navigation)
 	scrim := ui.Box().Key("spotlight-tour-scrim").Style(
@@ -291,27 +398,17 @@ func (s *Shell) renderSpotlightTour(tok theme.Tokens) {
 
 	scrim.Children(func() {
 		// Visual spotlight frame highlighting the target region of the current step
-		hl := ui.Box().Key("tour-hl-"+step.Region).Style(
+		ui.Box().Key("tour-hl-"+step.Region).Style(
 			style.Position(style.Absolute),
+			style.Top(rect.Top),
+			style.Left(rect.Left),
+			style.Width(rect.Width),
+			style.Height(rect.Height),
 			style.Radius(float32(tok.PanelRadius)),
 			style.Background(tok.SelectedRow.Alpha(0.45)),
 			style.BorderWidth(2),
 			style.BorderColor(tok.Accent),
 		)
-		switch step.Region {
-		case "left":
-			w := max(float32(tok.Spacing48), leftW-float32(tok.Spacing16))
-			hl.Style(style.Top(float32(tok.Spacing8)), style.Bottom(statusH+float32(tok.Spacing8)), style.Left(float32(tok.Spacing8)), style.Width(w))
-		case "top":
-			hl.Style(style.Top(float32(tok.Spacing4)), style.Left(leftW+float32(tok.Spacing8)), style.Right(railW+rightW+float32(tok.Spacing8)), style.Height(80))
-		case "center":
-			hl.Style(style.Top(56), style.Bottom(statusH+float32(tok.Spacing12)), style.Left(leftW+float32(tok.Spacing12)), style.Right(railW+rightW+float32(tok.Spacing12)))
-		case "ai":
-			hl.Style(style.Top(144), style.Left(leftW+float32(tok.Spacing24)), style.Right(railW+rightW+float32(tok.Spacing24)), style.Height(112))
-		case "right":
-			w := max(float32(220), rightW)
-			hl.Style(style.Top(float32(tok.Spacing4)), style.Bottom(statusH+float32(tok.Spacing4)), style.Right(railW+float32(tok.Spacing4)), style.Width(w))
-		}
 
 		// Anchor guide card opposite target zone so it never covers its own highlight
 		justify := style.Center

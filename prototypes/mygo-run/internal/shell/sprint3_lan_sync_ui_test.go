@@ -40,7 +40,10 @@ func sampleQRMatrix(n int) [][]bool {
 
 func saveSprint3Shot(t *testing.T, name string, tt *ui.Tester) {
 	t.Helper()
-	outDir := strings.TrimSpace(os.Getenv("ASTERLAB_SPRINT3_SHOTS"))
+	outDir := strings.TrimSpace(os.Getenv("ASTERLAB_SPRINT4_SHOTS"))
+	if outDir == "" {
+		outDir = strings.TrimSpace(os.Getenv("ASTERLAB_SPRINT3_SHOTS"))
+	}
 	if outDir == "" {
 		return
 	}
@@ -334,7 +337,10 @@ func TestTamperAlertBannerAndCloudBetaToggle(t *testing.T) {
 	saveSprint3Shot(t, "sprint3_desktop_tamper_alert.png", tt)
 
 	if !tt.HasText(s.SyncSettings.TamperAlertSummary) {
-		t.Fatalf("expected tamper alert banner visible; texts=%q", tt.Texts())
+		t.Fatalf("expected calm tamper alert row visible; texts=%q", tt.Texts())
+	}
+	if !tt.HasText("查看详情") {
+		t.Fatalf("expected 查看详情 button on calm tamper row; texts=%q", tt.Texts())
 	}
 	if tt.HasText("WebDAV 多端同步") {
 		t.Fatalf("expected 云同步（Beta） collapsed initially with Provider=lan")
@@ -364,5 +370,208 @@ func TestTamperAlertBannerAndCloudBetaToggle(t *testing.T) {
 	tt.Frame()
 	if tt.HasText("WebDAV 多端同步") {
 		t.Fatalf("expected 云同步（Beta） collapsed after second click")
+	}
+}
+
+func TestSyncConflictModalDesktopAndMobile(t *testing.T) {
+	conflicts := []SyncConflictItem{
+		{
+			RelPath:           "肿瘤耐药/wb_blot.asterml",
+			ConflictPath:      "肿瘤耐药/wb_blot.sync-conflict-iPhone-20261224-134500.asterml",
+			Title:             "Western Blot 耐药筛选",
+			LocalDeviceLabel:  "当前设备（电脑）",
+			LocalModTime:      "2026-12-24 13:45:12",
+			LocalSizeBytes:    2048,
+			LocalPreview:      "对照组电泳时间调整为 90 分钟，4 °C 湿转过夜，β-actin 内参显影清晰。",
+			RemoteDeviceLabel: "iPhone",
+			RemoteModTime:     "2026-12-24 13:46:03",
+			RemoteSizeBytes:   2190,
+			RemotePreview:     "对照组电泳时间 85 分钟，补充拍照记录 Gel-02 并标记条带 42 kDa。",
+		},
+	}
+	for _, tc := range []struct {
+		name   string
+		dark   bool
+		mobile bool
+		w, h   int
+	}{
+		{"desktop_light", false, false, 1280, 800},
+		{"desktop_dark", true, false, 1280, 800},
+		{"mobile_light", false, true, 402, 874},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotChoice string
+			s := &Shell{
+				TodayDate:             "2026-12-24",
+				ForceMobilePreview:    tc.mobile,
+				SyncConflicts:         conflicts,
+				SyncConflictModalOpen: true,
+				OnResolveSyncConflict: func(relPath, conflictPath, choice string) {
+					gotChoice = choice
+				},
+			}
+			tt := ui.NewTesterWith(func() {
+				s.RenderSplitView()
+			}, float32(tc.w), float32(tc.h), ui.TesterOptions{Dark: tc.dark})
+			if tc.mobile {
+				tt.SetInsets(44, 0, 34, 0)
+			}
+			tt.Frame()
+			advanceMobileFrames(tt, 240*time.Millisecond)
+			saveSprint3Shot(t, "sprint4_conflict_modal_"+tc.name+".png", tt)
+
+			for _, want := range []string{
+				"同步冲突处理",
+				"文档在两台设备上分别做了修改，请选择保留版本",
+				"本机版本",
+				"对端版本",
+				"采用本机版本",
+				"采用对端版本",
+				"两份都保留",
+				"稍后处理",
+			} {
+				if !tt.HasText(want) {
+					t.Fatalf("[%s] missing %q; texts=%q", tc.name, want, tt.Texts())
+				}
+			}
+			if err := tt.Click("采用对端版本"); err != nil {
+				t.Fatalf("[%s] click 采用对端版本: %v", tc.name, err)
+			}
+			tt.Frame()
+			if gotChoice != "remote" {
+				t.Fatalf("[%s] expected choice=remote, got %q", tc.name, gotChoice)
+			}
+		})
+	}
+}
+
+func TestSyncAlertModalChineseNoTripleSpam(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		dark   bool
+		mobile bool
+		w, h   int
+	}{
+		{"desktop_light", false, false, 1280, 800},
+		{"desktop_dark", true, false, 1280, 800},
+		{"mobile_light", false, true, 402, 874},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &Shell{
+				TodayDate:          "2026-12-24",
+				ForceMobilePreview: tc.mobile,
+				SyncAlertModalOpen: true,
+				SyncAlertTitle:     "同步安全拦截",
+				SyncAlertMessage:   "为保护本地实验数据，已拦截存在风险的远端变更，本地文件完好无损。",
+				SyncAlertBullets: []string{
+					"检测到远端版本低于本机上次同步记录，已拦截本次同步，本地数据完好无损。",
+					"远端试图修改或删除已封存/只读记录，已拦截，本地文件未受影响。",
+				},
+				SyncAlertDetail:    "[manifest_rollback] .asterlab/sync-manifest.json: remote vaultRevision 3 < local 5",
+				SyncAlertKind:      "tamper",
+				SyncAlertCanRepair: false,
+				SyncAlertCanRetry:  false,
+			}
+			tt := ui.NewTesterWith(func() {
+				s.RenderSplitView()
+			}, float32(tc.w), float32(tc.h), ui.TesterOptions{Dark: tc.dark})
+			if tc.mobile {
+				tt.SetInsets(44, 0, 34, 0)
+			}
+			tt.Frame()
+			advanceMobileFrames(tt, 240*time.Millisecond)
+			saveSprint3Shot(t, "sprint4_alert_modal_"+tc.name+".png", tt)
+
+			if !tt.HasText("同步安全拦截") || !tt.HasText("知道了") || !tt.HasText("技术详情") {
+				t.Fatalf("[%s] missing expected Chinese modal elements; texts=%q", tc.name, tt.Texts())
+			}
+			if err := tt.Click("技术详情"); err != nil {
+				t.Fatalf("[%s] click 技术详情: %v", tc.name, err)
+			}
+			tt.Frame()
+			if !tt.HasText(s.SyncAlertDetail) {
+				t.Fatalf("[%s] expected expandable technical detail after click", tc.name)
+			}
+		})
+	}
+}
+
+func TestSettingsHotkeyUnbindConflictAndBackslash(t *testing.T) {
+	s := &Shell{
+		TodayDate:         "2026-12-24",
+		VaultSettingsOpen: true,
+		SettingsView:      SettingsState{Category: "hotkeys"},
+	}
+	tt := renderThemeViewport(s.RenderSplitView, false, 1280, 800)
+	tt.Frame()
+	advanceMobileFrames(tt, 220*time.Millisecond)
+
+	if !scrollSettingsUntilFound(tt, "Ctrl+\\", 1280, 800) {
+		t.Fatalf("expected non-blank Ctrl+\\ keycap in hotkey settings; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("清除快捷键 向右分屏"); err != nil {
+		t.Fatalf("click clear Ctrl+\\: %v", err)
+	}
+	tt.Frame()
+	if s.Hotkeys["pane.split_right"] != "none" {
+		t.Fatalf("expected explicit unbind to store 'none', got %q", s.Hotkeys["pane.split_right"])
+	}
+	if got := s.HotkeyDisplay("pane.split_right"); got != "" {
+		t.Fatalf("expected HotkeyDisplay of unbound hotkey to be empty, got %q", got)
+	}
+}
+
+func TestMobileDrawerSyncStatusLANAndCacheClearHeight(t *testing.T) {
+	s := &Shell{
+		TodayDate:          "2026-12-24",
+		ForceMobilePreview: true,
+		MobileDrawer:       "tree",
+		SyncSettings: SyncSettings{
+			Provider:         SyncProviderLAN,
+			LANConnectedHost: "Lab-PC (192.168.1.42:8443)",
+		},
+		SyncState: SyncStateSummary{
+			Status:       "synced",
+			LastSyncText: "13:02",
+		},
+	}
+	s.OpenCalendarTab()
+	tt := ui.NewTesterWith(func() { s.RenderSplitView() }, 402, 874, ui.TesterOptions{Dark: false})
+	tt.SetInsets(44, 0, 34, 0)
+	tt.Frame()
+	advanceMobileFrames(tt, 240*time.Millisecond)
+
+	if !tt.HasText("已同步") {
+		t.Fatalf("expected mobile drawer to show 已同步 for LAN connected phone; texts=%q", tt.Texts())
+	}
+
+	// Conflicts show calm 待处理 1 and tapping opens SyncConflictModal.
+	s.SyncConflicts = []SyncConflictItem{{RelPath: "exp.asterml", ConflictPath: "exp.sync-conflict-PC-20261224-130000.asterml"}}
+	s.Invalidate()
+	tt.Frame()
+	if !tt.HasText("待处理 1") {
+		t.Fatalf("expected mobile drawer calm 待处理 1; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("同步状态 待处理 1"); err != nil {
+		t.Fatalf("click 待处理 1: %v", err)
+	}
+	tt.Frame()
+	if !s.SyncConflictModalOpen {
+		t.Fatalf("expected tapping 待处理 1 to open SyncConflictModal")
+	}
+
+	// Verify mobile cache clear button height >=44px.
+	s.SyncConflictModalOpen = false
+	s.VaultSettingsOpen = true
+	s.SettingsView.Category = "sync"
+	s.Invalidate()
+	tt.Frame()
+	advanceMobileFrames(tt, 200*time.Millisecond)
+	if !scrollSettingsUntilFound(tt, "一键释放本地原图缓存", 402, 874) {
+		t.Fatalf("could not find cache clear button on mobile sync settings")
+	}
+	rect, ok := tt.Find("一键释放本地原图缓存")
+	if !ok || rect.H < 44 {
+		t.Fatalf("mobile cache clear button must be >=44px, got ok=%v rect=%+v", ok, rect)
 	}
 }

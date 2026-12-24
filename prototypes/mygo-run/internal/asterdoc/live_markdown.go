@@ -66,6 +66,8 @@ type liveEditorEntry struct {
 	toolbarSlashLen    int
 	toolbarSlashActive bool
 	slashPopupActive   bool
+	mentionPopupActive bool
+	forceSync          bool
 	lastDocSrcForUndo  string
 	docUndoPreferred   bool
 	wasFocused         bool
@@ -1714,10 +1716,14 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	if curDocSrc != "" {
 		entry.lastDocSrcForUndo = curDocSrc
 	}
-	if norm != entry.syncedText && curBuf == entry.syncedText && !isSelfCommit && !entry.toolbarSlashActive {
+	if (entry.forceSync || (norm != entry.syncedText && curBuf == entry.syncedText && !isSelfCommit)) && !entry.toolbarSlashActive {
+		entry.forceSync = false
 		st.Buffer = editor.NewBuffer(norm)
 		if lang := editor.LanguageFor("note.md"); lang != nil {
 			st.Buffer.SetLanguage(lang)
+		}
+		if cur := st.Cursor(); cur > len(norm) {
+			st.Select(len(norm), len(norm))
 		}
 		entry.syncedText = norm
 		entry.lastVersion = ^uint64(0)
@@ -1725,6 +1731,53 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		entry.lastOwnedSource = ""
 		entry.docUndoPreferred = true
 		curBuf = norm
+	}
+
+	markAllLiveEditorsForResync := func() {
+		for _, other := range v.liveEditors {
+			if other != nil {
+				other.forceSync = true
+				other.lastOwnedSource = ""
+			}
+		}
+	}
+	runDocUndo := func(park func()) bool {
+		if readOnly || v.OnDocUndo == nil {
+			return false
+		}
+		if !entry.toolbarSlashActive && onCommit != nil {
+			curNow := strings.ReplaceAll(st.Buffer.String(), "\r\n", "\n")
+			if curNow != entry.syncedText {
+				if _, _, _, matched := extractSlashSentinel(curNow, v.effectiveSlashItems()); !matched {
+					entry.syncedText = curNow
+					entry.lastOwnedSource = onCommit(curNow)
+					entry.lastDocSrcForUndo = entry.lastOwnedSource
+				}
+			}
+		}
+		entry.docUndoPreferred = false
+		if park != nil {
+			park()
+		}
+		if v.OnDocUndo() {
+			markAllLiveEditorsForResync()
+			v.invalidate()
+		}
+		return true
+	}
+	runDocRedo := func(park func()) bool {
+		if readOnly || v.OnDocRedo == nil {
+			return false
+		}
+		entry.docUndoPreferred = false
+		if park != nil {
+			park()
+		}
+		if v.OnDocRedo() {
+			markAllLiveEditorsForResync()
+			v.invalidate()
+		}
+		return true
 	}
 
 	st.ReadOnly = readOnly
@@ -1736,12 +1789,11 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			v.OnOpenFind()
 			return true
 		}
-		if !readOnly && ev.Kind == editor.InputKeyDown && ev.Mods == ui.Cmd && ev.Key == ui.KeyZ && (!st.Buffer.CanUndo() || entry.docUndoPreferred) && v.OnDocUndo != nil {
-			entry.docUndoPreferred = false
-			if v.OnDocUndo() {
-				v.invalidate()
-			}
-			return true
+		if !readOnly && ev.Kind == editor.InputKeyDown && ev.Mods == ui.Cmd && ev.Key == ui.KeyZ && v.OnDocUndo != nil {
+			return runDocUndo(nil)
+		}
+		if !readOnly && ev.Kind == editor.InputKeyDown && ((ev.Mods == (ui.Cmd|ui.Shift) && ev.Key == ui.KeyZ) || (ev.Mods == ui.Cmd && ev.Key == ui.KeyY)) && v.OnDocRedo != nil {
+			return runDocRedo(nil)
 		}
 		if !readOnly && ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyEnter && ev.Mods == 0 {
 			full := st.Buffer.String()
@@ -1768,6 +1820,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		if !readOnly && ((ev.Kind == editor.InputText && ev.Text == "/") || (ev.Kind == editor.InputKeyDown && ev.Mods == 0 && (ev.Key == ui.KeySlash || ev.Text == "/"))) {
 			entry.dismissedSlashVer = 0
 			entry.slashPopupActive = true
+			entry.mentionPopupActive = false
 			c.Post(func() {
 				if entry.state == nil {
 					return
@@ -1782,6 +1835,30 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					}
 					entry.state.ShowCompletions(slashStart, v.buildSlashCompletions())
 					entry.lastCompletionVer = entry.state.Buffer.Version()
+				}
+			})
+		}
+		if !readOnly && ((ev.Kind == editor.InputText && ev.Text == "@") || (ev.Kind == editor.InputKeyDown && ev.Text == "@")) {
+			entry.dismissedSlashVer = 0
+			entry.slashPopupActive = false
+			entry.mentionPopupActive = true
+			c.Post(func() {
+				if entry.state == nil {
+					return
+				}
+				bufNow := entry.state.Buffer.String()
+				curNow := entry.state.Cursor()
+				if atStart, wrapped, ok := findRelationAtTrigger(bufNow, curNow); ok {
+					items := v.buildRelationTargetCompletions(wrapped)
+					if len(items) > 0 {
+						if v.MobileCompact {
+							entry.state.ShowCompletions(-1, nil)
+							v.openMobilePickerAt(key, "mention", atStart, curNow, wrapped, bufNow[atStart+1:curNow])
+							return
+						}
+						entry.state.ShowCompletions(atStart, items)
+						entry.lastCompletionVer = entry.state.Buffer.Version()
+					}
 				}
 			})
 		}
@@ -1804,6 +1881,14 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		}
 		if !readOnly && ev.Kind == editor.InputCommand {
 			switch ev.Text {
+			case "undo":
+				if v.OnDocUndo != nil {
+					return runDocUndo(nil)
+				}
+			case "redo":
+				if v.OnDocRedo != nil {
+					return runDocRedo(nil)
+				}
 			case "formatBold":
 				v.lastFocusedLiveKey = key
 				v.applyMarkdownInlineWrap("**", "**")
@@ -2056,6 +2141,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		off = min(max(0, off), len(full))
 		if slashStart, q, isSlash := ShouldTriggerSlashAt(full, off); isSlash && len(v.effectiveSlashItems()) > 0 {
 			entry.slashPopupActive = true
+			entry.mentionPopupActive = false
 			if v.MobileCompact {
 				st.ShowCompletions(-1, nil)
 				v.openMobilePickerAt(key, "slash", slashStart, off, false, q)
@@ -2068,6 +2154,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		if atStart, wrapped, ok := findRelationAtTrigger(full, off); ok {
 			items := v.buildRelationTargetCompletions(wrapped)
 			if len(items) > 0 {
+				entry.mentionPopupActive = true
 				if v.MobileCompact {
 					st.ShowCompletions(-1, nil)
 					v.openMobilePickerAt(key, "mention", atStart, off, wrapped, full[atStart+1:off])
@@ -2077,6 +2164,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				return true
 			}
 		}
+		entry.mentionPopupActive = false
 		if wikiStart, ok := findWikiTrigger(full, off); ok && len(v.VaultCompletionTargets) > 0 {
 			st.ShowCompletions(wikiStart, buildWikiItems())
 			return true
@@ -2169,6 +2257,26 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				entry.lastCompletionVer = st.Buffer.Version()
 			} else {
 				entry.slashPopupActive = false
+			}
+		}
+	} else if !readOnly && focused && entry.mentionPopupActive && st.Buffer.Version() != entry.dismissedSlashVer {
+		// Re-open `@` mention popup on fresh editor.State created by reactive rebuild.
+		sel := st.Selection()
+		if sel.Start() == sel.End() {
+			if atStart, wrapped, ok := findRelationAtTrigger(curBuf, st.Cursor()); ok {
+				if items := v.buildRelationTargetCompletions(wrapped); len(items) > 0 {
+					if v.MobileCompact {
+						st.ShowCompletions(-1, nil)
+						v.openMobilePickerAt(key, "mention", atStart, st.Cursor(), wrapped, curBuf[atStart+1:st.Cursor()])
+					} else {
+						st.ShowCompletions(atStart, items)
+					}
+					entry.lastCompletionVer = st.Buffer.Version()
+				} else {
+					entry.mentionPopupActive = false
+				}
+			} else {
+				entry.mentionPopupActive = false
 			}
 		}
 	}
@@ -2444,21 +2552,11 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		}
 		if !readOnly && (v.OnDocUndo != nil || v.OnDocRedo != nil) {
 			edEl.OnKey(func(ev ui.KeyEvent) bool {
-				if ev.Mods == ui.Cmd && ev.Key == ui.KeyZ && (!st.Buffer.CanUndo() || entry.docUndoPreferred) && v.OnDocUndo != nil {
-					entry.docUndoPreferred = false
-					parkFocusForRebuild()
-					if v.OnDocUndo() {
-						v.invalidate()
-					}
-					return true
+				if ev.Mods == ui.Cmd && ev.Key == ui.KeyZ && v.OnDocUndo != nil {
+					return runDocUndo(parkFocusForRebuild)
 				}
-				if ((ev.Mods == (ui.Cmd|ui.Shift) && ev.Key == ui.KeyZ) || (ev.Mods == ui.Cmd && ev.Key == ui.KeyY)) && (!st.Buffer.CanRedo() || entry.docUndoPreferred) && v.OnDocRedo != nil {
-					entry.docUndoPreferred = false
-					parkFocusForRebuild()
-					if v.OnDocRedo() {
-						v.invalidate()
-					}
-					return true
+				if ((ev.Mods == (ui.Cmd|ui.Shift) && ev.Key == ui.KeyZ) || (ev.Mods == ui.Cmd && ev.Key == ui.KeyY)) && v.OnDocRedo != nil {
+					return runDocRedo(parkFocusForRebuild)
 				}
 				return false
 			})
@@ -2711,9 +2809,9 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			})
 		}
 
-		// Formatting hotkeys (Ctrl+B bold, Ctrl+I italic) directly inside Live Preview
+		// Formatting hotkeys (Ctrl+Shift+B bold to avoid Ctrl+B left sidebar clash, Ctrl+I italic) directly inside Live Preview
 		if !readOnly {
-			edEl.OnShortcut(ui.Cmd, ui.KeyB, func() {
+			edEl.OnShortcut(ui.Cmd|ui.Shift, ui.KeyB, func() {
 				v.lastFocusedLiveKey = key
 				v.applyMarkdownInlineWrap("**", "**")
 				v.invalidate()
@@ -2754,12 +2852,14 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					entry.toolbarSlashStart = -1
 					entry.toolbarSlashLen = 0
 					entry.slashPopupActive = false
+					entry.mentionPopupActive = false
 					entry.dismissedSlashVer = st.Buffer.Version()
 					st.ShowCompletions(-1, nil)
 					return true
 				}
-				if entry.slashPopupActive {
+				if entry.slashPopupActive || entry.mentionPopupActive {
 					entry.slashPopupActive = false
+					entry.mentionPopupActive = false
 					entry.dismissedSlashVer = st.Buffer.Version()
 					st.ShowCompletions(-1, nil)
 					return true
@@ -3505,7 +3605,7 @@ func isAtTriggerBoundaryRune(r rune) bool {
 		return true
 	}
 	switch r {
-	case '(', '[', '{', ',', ':', ';', '，', '、', '：', '；', '（', '【', '「':
+	case '(', '[', ']', '{', ')', ',', ':', ';', '+', '=', '/', '>', '|', '•', '—', '–', '·', '，', '、', '：', '；', '（', '【', '「', '『', '《', '》', '。', '！', '？', '“', '”', '‘', '’':
 		return true
 	}
 	return false

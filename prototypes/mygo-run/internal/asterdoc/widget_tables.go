@@ -817,8 +817,7 @@ func (v *View) renderUnifiedGroupTable(
 							break
 						}
 					}
-					ui.ScrollView().Key("ugt-mscroll:"+moduleID).Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.MinWidth(0)).Children(func() {
-						ui.Column().Style(style.MinWidth(style.Fill)).Children(func() {
+					renderMatrixTable := func() {
 					// Desktop Factor Matrix Header
 					ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						ui.Box().Style(style.Width(float32(tok.Spacing8)), style.NoShrink(true))
@@ -965,8 +964,24 @@ func (v *View) renderUnifiedGroupTable(
 						})
 					}
 					})
+					}
+					minMatrixW := float32(tok.Spacing8) + float32(tok.Spacing48)*1.8 + float32(len(factorCols))*float32(tok.Spacing48) + float32(tok.Spacing48) + float32(tok.Spacing8)*float32(len(factorCols)+3)
+					if showTechRepCol {
+						minMatrixW += float32(tok.Spacing48)*1.05 + float32(tok.Spacing8)
+					}
+					if showDotCol {
+						minMatrixW += dotsColW + float32(tok.Spacing8)
+					}
+					if editable {
+						minMatrixW += float32(tok.Spacing24) + float32(tok.Spacing8)
+					}
+					if cw > 0 && cw < minMatrixW {
+						ui.ScrollView().Key("ugt-mscroll:"+moduleID).Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.MinWidth(0)).Children(func() {
+							ui.Column().Style(style.MinWidth(minMatrixW)).Children(renderMatrixTable)
 						})
-					})
+					} else {
+						ui.Column().Style(style.Width(style.Fill), style.MinWidth(0)).Children(renderMatrixTable)
+					}
 				} else if len(coreIndices) > 0 {
 					// Compact or >5 factors: clean multi-row cards (full-width name row 1, wrapping role+n row 2, chips row 3)
 					for _, idx := range coreIndices {
@@ -1323,9 +1338,23 @@ func (v *View) renderUnifiedGroupTable(
 				if compact {
 					renderLegacyRows()
 				} else {
-					ui.ScrollView().Key("ugt-lscroll:"+moduleID).Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.MinWidth(0)).Children(func() {
-						ui.Column().Style(style.MinWidth(style.Fill)).Children(renderLegacyRows)
-					})
+					minLegacyW := float32(tok.Spacing8) + float32(tok.Spacing48)*1.6 + float32(tok.Spacing48)*1.8 + float32(tok.Spacing48)*1.6 + nColW + float32(tok.Spacing8)*5
+					if showTechRepCol {
+						minLegacyW += repColW + float32(tok.Spacing8)
+					}
+					if hasAnyDots {
+						minLegacyW += dotsColW + float32(tok.Spacing8)
+					}
+					if editable {
+						minLegacyW += float32(tok.Spacing24) + float32(tok.Spacing8)
+					}
+					if cw > 0 && cw < minLegacyW {
+						ui.ScrollView().Key("ugt-lscroll:"+moduleID).Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.MinWidth(0)).Children(func() {
+							ui.Column().Style(style.MinWidth(minLegacyW)).Children(renderLegacyRows)
+						})
+					} else {
+						ui.Column().Style(style.Width(style.Fill), style.MinWidth(0)).Children(renderLegacyRows)
+					}
 				}
 			}
 
@@ -2518,7 +2547,7 @@ func (v *View) renderUnifiedDataTable(tok theme.Tokens, dark bool, data map[stri
 					vkind := firstNonEmpty(textValue(cm, "value_kind"), "text")
 					cformula := textValue(cm, "formula")
 					hdrText := clbl
-					if cunit != "" {
+					if cunit != "" && !columnLabelAlreadyHasUnit(clbl, cunit) {
 						hdrText += " (" + cunit + ")"
 					}
 					if vkind == "formula" {
@@ -5100,7 +5129,11 @@ func (v *View) BuildDataTableRawRecords(moduleID string, pl *Plate, cols, author
 		if grpName != "" {
 			grpName = resolveHumanGroupName(grpName, lblMap)
 		}
-		sampleID := strings.TrimSpace(firstNonEmpty(textValue(row, "sample_id"), ""))
+		sampleID := strings.TrimSpace(firstNonEmpty(
+			v.dataTableCellVal(moduleID, rIdx, "sample_id", row),
+			textValue(row, "sample_id"),
+			textValue(row, "sample"),
+		))
 		if sampleID == "" && pl != nil && wID != "" {
 			sampleID = pl.Samples[wID]
 		}
@@ -5168,6 +5201,20 @@ func (v *View) BuildDataTableRawRecords(moduleID string, pl *Plate, cols, author
 	return out
 }
 
+// columnLabelAlreadyHasUnit reports whether label already includes a parenthesized
+// unit suffix such as "相对活力 (%)" or "温度（°C）" so headers never duplicate "(%) (%)".
+func columnLabelAlreadyHasUnit(label, unit string) bool {
+	l := strings.ToLower(strings.TrimSpace(label))
+	u := strings.ToLower(strings.TrimSpace(unit))
+	if l == "" || u == "" {
+		return false
+	}
+	return strings.HasSuffix(l, "("+u+")") ||
+		strings.HasSuffix(l, "（"+u+"）") ||
+		strings.HasSuffix(l, "["+u+"]") ||
+		strings.HasSuffix(l, " "+u)
+}
+
 // ExportDataTableRaw emits raw-data-only bytes in "csv", "xlsx", or "pzfx"
 // format with zero in-app statistical fitting.
 func (v *View) ExportDataTableRaw(moduleID string, pl *Plate, cols, authoredRows []map[string]any, valColKey, format string) ([]byte, string, error) {
@@ -5188,7 +5235,66 @@ func (v *View) ExportDataTableRaw(moduleID string, pl *Plate, cols, authoredRows
 		b, err := labio.ExportDataTableRawXLSX(title, records)
 		return b, "xlsx", err
 	case "csv", "":
-		b, err := labio.ExportDataTableRawCSV(records, labio.TidyCSVOptions{IncludeUTF8BOM: true})
+		expName := firstNonEmpty(strings.TrimSpace(v.DocumentTitle), strings.TrimSpace(title))
+		plateID := ""
+		if pl != nil {
+			plateID = strings.TrimSpace(pl.ID)
+		}
+		obs := make([]labio.TidyObservation, 0, len(records))
+		for _, r := range records {
+			raw := strings.TrimSpace(r.RawValue)
+			var val float64
+			missing := false
+			status := "ok"
+			if r.Value != nil {
+				val = *r.Value
+				if raw == "" {
+					raw = strconv.FormatFloat(val, 'g', -1, 64)
+				}
+				if val == 0 {
+					status = "zero"
+				}
+			} else if parsed, pErr := strconv.ParseFloat(raw, 64); pErr == nil {
+				val = parsed
+				if val == 0 {
+					status = "zero"
+				}
+			} else if labio.IsOverflowValue(raw) {
+				missing = true
+				status = "overflow"
+			} else {
+				missing = true
+				status = "missing"
+			}
+			var extra map[string]string
+			if strings.TrimSpace(r.Concentration) != "" {
+				extra = map[string]string{"concentration": strings.TrimSpace(r.Concentration)}
+			}
+			metric := strings.TrimSpace(r.Metric)
+			if metric == "" {
+				metric = "raw_value"
+			}
+			obs = append(obs, labio.TidyObservation{
+				Experiment:    expName,
+				TableID:       strings.TrimSpace(moduleID),
+				PlateID:       plateID,
+				SampleID:      strings.TrimSpace(r.SampleID),
+				Well:          strings.ToUpper(strings.TrimSpace(r.Well)),
+				Group:         strings.TrimSpace(r.Group),
+				Role:          strings.TrimSpace(r.Role),
+				Metric:        metric,
+				Value:         val,
+				ValueStatus:   status,
+				Missing:       missing,
+				RawValue:      raw,
+				Unit:          strings.TrimSpace(r.Unit),
+				DataKind:      "raw",
+				Excluded:      r.Excluded,
+				ExcludeReason: strings.TrimSpace(r.ExcludeReason),
+				Extra:         extra,
+			})
+		}
+		b, err := labio.ExportTidyCSV(obs, labio.TidyCSVOptions{IncludeUTF8BOM: true})
 		return b, "csv", err
 	default:
 		return nil, "", fmt.Errorf("不支持的导出格式 %q（支持 pzfx / xlsx / csv）", format)

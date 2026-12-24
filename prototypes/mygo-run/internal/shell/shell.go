@@ -143,39 +143,48 @@ type LANPeerView struct {
 	LastSyncAt string
 }
 
+// LANAdapterOption describes one local IPv4 network interface offered in the LAN host adapter switcher.
+type LANAdapterOption struct {
+	Name      string
+	IP        string
+	Preferred bool
+}
+
 // SyncSettings holds LAN direct sync and WebDAV / OneDrive / Google Drive connection
 // parameters, tamper alerts, and the dual-track scientific image download policy.
 type SyncSettings struct {
-	Provider            string // "lan" | "webdav" | "onedrive" | "gdrive"
-	Enabled             bool
-	Endpoint            string
-	Username            string
-	Password            string
-	RemotePath          string
-	AutoIntervalMin     int
-	ImagePolicy         string // "preview_only" | "threshold" | "always_original"
-	ImageThresholdMB    int    // 1 | 2 | 5 | 10
-	WiFiOnlyOriginals   bool
-	OAuthClientID       string
-	OAuthAuthorized     bool
-	OAuthAccountHint    string
-	OAuthUserCode       string
-	OAuthVerifyURL      string
-	OAuthPending        bool
-	LANHostRunning      bool
-	LANHostAddr         string
-	LANPairingCode      string
-	LANPairingURI       string
-	LANPairingQRMatrix  [][]bool
-	LANPairingExpiresAt string
-	LANTLSFingerprint   string
-	LANPeerTarget       string
-	LANPeerCode         string
-	LANConnectedHost    string
-	LANPairedPeers      []LANPeerView
-	TamperAlertCount    int
-	TamperAlertSummary  string
-	CloudBetaExpanded   bool
+	Provider             string // "lan" | "webdav" | "onedrive" | "gdrive"
+	Enabled              bool
+	Endpoint             string
+	Username             string
+	Password             string
+	RemotePath           string
+	AutoIntervalMin      int
+	ImagePolicy          string // "preview_only" | "threshold" | "always_original"
+	ImageThresholdMB     int    // 1 | 2 | 5 | 10
+	WiFiOnlyOriginals    bool
+	OAuthClientID        string
+	OAuthAuthorized      bool
+	OAuthAccountHint     string
+	OAuthUserCode        string
+	OAuthVerifyURL       string
+	OAuthPending         bool
+	LANHostRunning       bool
+	LANHostAddr          string
+	LANPreferredIP       string
+	LANAdapterCandidates []LANAdapterOption
+	LANPairingCode       string
+	LANPairingURI        string
+	LANPairingQRMatrix   [][]bool
+	LANPairingExpiresAt  string
+	LANTLSFingerprint    string
+	LANPeerTarget        string
+	LANPeerCode          string
+	LANConnectedHost     string
+	LANPairedPeers       []LANPeerView
+	TamperAlertCount     int
+	TamperAlertSummary   string
+	CloudBetaExpanded    bool
 }
 
 // NormalizeImagePolicy maps syncengine.DownloadPolicyMode or UI policy values into canonical UI keys.
@@ -233,9 +242,18 @@ type SyncStateSummary struct {
 
 // SyncConflictItem describes one preserved `.sync-conflict-*` copy awaiting user resolution.
 type SyncConflictItem struct {
-	RelPath      string
-	ConflictPath string
-	DetectedAt   string
+	RelPath           string
+	ConflictPath      string
+	DetectedAt        string
+	Title             string
+	LocalDeviceLabel  string
+	LocalModTime      string
+	LocalSizeBytes    int64
+	LocalPreview      string
+	RemoteDeviceLabel string
+	RemoteModTime     string
+	RemoteSizeBytes   int64
+	RemotePreview     string
 }
 
 // DiagnosticItem renders one graded scientific or structural diagnostic in the companion drawer.
@@ -387,8 +405,12 @@ type Shell struct {
 	DefaultPlateFormat    int
 	DefaultExcessPct      int
 	AutoArchiveAssets     bool
-	Hotkeys               map[string]string
-	HotkeyFilter          string
+	Hotkeys                   map[string]string
+	HotkeyFilter              string
+	hotkeyConflictSpecID      string
+	hotkeyConflictAcc         string
+	hotkeyConflictOtherID     string
+	hotkeyConflictOtherAction string
 	ThemePreset           string // aurora | zinc | warm
 	LiquidGlass           bool
 	themeLookInited       bool
@@ -513,6 +535,17 @@ type Shell struct {
 	SyncSettings             SyncSettings
 	SyncState                SyncStateSummary
 	SyncConflicts            []SyncConflictItem
+	SyncConflictModalOpen    bool
+	SyncConflictActiveIdx    int
+	SyncAlertModalOpen       bool
+	SyncAlertTitle           string
+	SyncAlertMessage         string
+	SyncAlertBullets         []string
+	SyncAlertDetail          string
+	SyncAlertKind            string // "tamper" | "revoked" | "error"
+	SyncAlertCanRepair       bool
+	SyncAlertCanRetry        bool
+	syncAlertDetailExpanded  bool
 	syncPrefsInited          bool
 	syncPasswordVisible      bool
 	cloudBetaUserSet         bool
@@ -527,6 +560,7 @@ type Shell struct {
 	OnResolveSyncConflict    func(relPath, conflictPath, choice string)
 	OnToggleLANHost          func(enable bool)
 	OnRefreshLANPairing      func()
+	OnSelectLANAdapter       func(ip string)
 	OnPairLANHost            func(target, code string)
 	OnRevokeLANPeer          func(deviceID string)
 	OnDisconnectLANPeer      func()
@@ -1039,6 +1073,27 @@ func (s *Shell) navigationFooter() {
 	)
 }
 
+// PostUI runs fn on the UI thread when invoked from a background goroutine,
+// falling back to direct execution on the UI thread or in headless tests.
+func (s *Shell) PostUI(fn func()) {
+	if fn == nil {
+		return
+	}
+	if s == nil {
+		fn()
+		return
+	}
+	if cur := currentUIContext(); cur != nil {
+		fn()
+		return
+	}
+	if s.hostCtx != nil {
+		s.hostCtx.Post(fn)
+		return
+	}
+	fn()
+}
+
 func (s *Shell) handleGlobalShortcuts() {
 	c := ui.Current()
 	ui.Shortcut(0, ui.KeyEscape, func() {
@@ -1056,6 +1111,8 @@ func (s *Shell) handleGlobalShortcuts() {
 		} else {
 			s.GlobalSearchOpen = false
 			s.PaletteMode = mode
+			s.PaletteQuery = ""
+			s.signalPool().String("palette-query", &s.PaletteQuery).Set("")
 			s.PaletteOpen = true
 			s.PaletteCursor = 0
 		}
@@ -1078,6 +1135,11 @@ func (s *Shell) handleGlobalShortcuts() {
 		s.GlobalSearchOpen = !s.GlobalSearchOpen
 		if s.GlobalSearchOpen {
 			s.PaletteOpen = false
+			s.GlobalSearchQuery = ""
+			s.GlobalSearchLastQuery = ""
+			s.GlobalSearchHits = nil
+			s.GlobalSearchCursor = 0
+			s.signalPool().String("global-search-query", &s.GlobalSearchQuery).Set("")
 			s.refreshGlobalSearch()
 		}
 		s.Invalidate()
@@ -1091,6 +1153,10 @@ func (s *Shell) handleGlobalShortcuts() {
 	})
 
 	s.bindHotkey("vault.new_exp", func() {
+		if s.OnVaultCreateFile != nil {
+			s.OnVaultCreateFile("", "")
+			return
+		}
 		s.triggerCreateBlankExperiment()
 	}, parsedHotkey{ui.Cmd, ui.KeyN})
 
@@ -1412,6 +1478,7 @@ func (s *Shell) renderPage() {
 		s.renderCommandPalette()
 		s.renderGlobalSearchModal()
 		s.renderVaultDialogs()
+		s.renderSyncModals(tok)
 		s.renderFeedbackDialog()
 		s.renderWelcomeDialog()
 		if !inSplit {

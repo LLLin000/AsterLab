@@ -21,6 +21,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -325,34 +326,161 @@ func SaveLANTrustedPeers(vaultRoot string, peers []LANTrustedPeer) error {
 	return writeFileAtomicMode(p, data, 0o600)
 }
 
-// DetectPrimaryLANIPv4 picks the best active non-loopback RFC1918 IPv4 address,
-// falling back to 127.0.0.1 when offline or no private interface is present.
-func DetectPrimaryLANIPv4() string {
-	ips := detectLocalIPv4s()
-	// Prefer RFC1918 private LAN addresses (192.168.x.x > 10.x.x.x > 172.16-31.x.x).
-	var best string
-	bestRank := 0
-	for _, ip := range ips {
-		ip4 := ip.To4()
-		if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() {
-			continue
-		}
-		rank := 1
-		switch {
-		case ip4[0] == 192 && ip4[1] == 168:
-			rank = 4
-		case ip4[0] == 10:
-			rank = 3
-		case ip4[0] == 172 && ip4[1] >= 16 && ip4[1] <= 31:
-			rank = 2
-		}
-		if rank > bestRank {
-			bestRank = rank
-			best = ip4.String()
+// LANAdapterCandidate describes a selectable local IPv4 network interface for the LAN host.
+type LANAdapterCandidate struct {
+	Name      string `json:"name"`
+	IP        string `json:"ip"`
+	Preferred bool   `json:"preferred,omitempty"`
+}
+
+type rawLANAdapter struct {
+	name string
+	ip   net.IP
+}
+
+var virtualAdapterTokens = []string{
+	"virtualbox", "vbox", "vmware", "vmnet", "hyper-v", "vethernet",
+	"docker", "wsl", "tailscale", "zerotier", "loopback", "utun",
+	"hamachi", "radmin", "clash", "npcap", "bridge", "virbr",
+}
+
+func isVirtualLANAdapter(name string, ip4 net.IP) bool {
+	low := strings.ToLower(strings.TrimSpace(name))
+	for _, tok := range virtualAdapterTokens {
+		if strings.Contains(low, tok) {
+			return true
 		}
 	}
-	if best != "" {
-		return best
+	if low == "tun" || low == "tap" || strings.HasPrefix(low, "tun") || strings.HasPrefix(low, "tap") {
+		return true
+	}
+	if ip4 != nil {
+		// VirtualBox Host-Only default subnet.
+		if ip4[0] == 192 && ip4[1] == 168 && ip4[2] == 56 {
+			return true
+		}
+		// Carrier-grade NAT (Tailscale / ZeroTier style overlay).
+		if ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
+			return true
+		}
+		// Docker default bridge subnet.
+		if ip4[0] == 172 && ip4[1] == 17 {
+			return true
+		}
+	}
+	return false
+}
+
+func isPreferredPhysicalAdapterName(name string) bool {
+	low := strings.ToLower(strings.TrimSpace(name))
+	for _, tok := range []string{"wi-fi", "wifi", "wlan", "en0", "en1", "ethernet", "以太网", "eth", "enp", "wlp"} {
+		if strings.Contains(low, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func rankLANIPv4Candidates(raw []rawLANAdapter) []LANAdapterCandidate {
+	type scored struct {
+		cand  LANAdapterCandidate
+		score int
+	}
+	seen := map[string]bool{}
+	var list []scored
+	for _, item := range raw {
+		ip4 := item.ip.To4()
+		if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() || ip4.IsMulticast() || ip4.IsUnspecified() {
+			continue
+		}
+		ipStr := ip4.String()
+		if seen[ipStr] {
+			continue
+		}
+		seen[ipStr] = true
+		score := 10
+		switch {
+		case ip4[0] == 192 && ip4[1] == 168:
+			score = 40
+		case ip4[0] == 10:
+			score = 30
+		case ip4[0] == 172 && ip4[1] >= 16 && ip4[1] <= 31:
+			score = 20
+		}
+		if isPreferredPhysicalAdapterName(item.name) {
+			score += 15
+		}
+		if isVirtualLANAdapter(item.name, ip4) {
+			score -= 100
+		}
+		list = append(list, scored{
+			cand: LANAdapterCandidate{
+				Name: strings.TrimSpace(item.name),
+				IP:   ipStr,
+			},
+			score: score,
+		})
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].score != list[j].score {
+			return list[i].score > list[j].score
+		}
+		return list[i].cand.IP < list[j].cand.IP
+	})
+	out := make([]LANAdapterCandidate, 0, len(list))
+	for i, s := range list {
+		c := s.cand
+		if i == 0 && s.score > 0 {
+			c.Preferred = true
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// ListLANIPv4Candidates enumerates active non-loopback IPv4 adapters ordered with
+// real physical Wi-Fi / Ethernet LAN interfaces first and virtual adapters last.
+func ListLANIPv4Candidates() []LANAdapterCandidate {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var raw []rawLANAdapter
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, aErr := iface.Addrs()
+		if aErr != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			var ip net.IP
+			switch v := addr.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if ip4 := ip.To4(); ip4 != nil {
+				raw = append(raw, rawLANAdapter{name: iface.Name, ip: ip4})
+			}
+		}
+	}
+	return rankLANIPv4Candidates(raw)
+}
+
+// DetectPrimaryLANIPv4 picks the best active non-loopback, non-virtual RFC1918 IPv4 address,
+// falling back to 127.0.0.1 when offline or no private interface is present.
+func DetectPrimaryLANIPv4() string {
+	cands := ListLANIPv4Candidates()
+	for _, c := range cands {
+		if c.Preferred && c.IP != "" {
+			return c.IP
+		}
+	}
+	if len(cands) > 0 && cands[0].IP != "" {
+		return cands[0].IP
 	}
 	return "127.0.0.1"
 }

@@ -294,29 +294,29 @@ func TestSyncConflictResolutionAndZipBackupRestore(t *testing.T) {
 	tt.Frame()
 	advanceMobileFrames(tt, 220*time.Millisecond)
 
-	if !scrollSettingsUntilFound(tt, "冲突副本处理", 1280, 800) {
-		t.Fatalf("expected 冲突副本处理 group; texts=%q", tt.Texts())
+	if !scrollSettingsUntilFound(tt, "1 份文档冲突待处理", 1280, 800) {
+		t.Fatalf("expected calm conflict summary row; texts=%q", tt.Texts())
 	}
 	for _, act := range []struct {
 		label  string
 		choice string
 	}{
-		{"保留本地", "keep_local"},
-		{"采用远端", "use_remote"},
-		{"打开副本", "open_copy"},
+		{"采用本机版本", "local"},
+		{"采用对端版本", "remote"},
+		{"两份都保留", "both"},
 	} {
-		if !scrollSettingsUntilFound(tt, act.label, 1280, 800) {
-			t.Fatalf("expected conflict button %q", act.label)
-		}
+		s.SyncConflictModalOpen = true
+		s.Invalidate()
+		tt.Frame()
 		if err := tt.Click(act.label); err != nil {
 			t.Fatalf("click %q: %v", act.label, err)
 		}
 		tt.Frame()
 	}
 	if len(resolved) != 3 ||
-		resolved[0].choice != "keep_local" ||
-		resolved[1].choice != "use_remote" ||
-		resolved[2].choice != "open_copy" {
+		resolved[0].choice != "local" ||
+		resolved[1].choice != "remote" ||
+		resolved[2].choice != "both" {
 		t.Fatalf("unexpected conflict resolutions: %+v", resolved)
 	}
 	if resolved[0].rel != "肿瘤耐药/wb_blot.asterml" || resolved[0].conflict != "肿瘤耐药/wb_blot.sync-conflict-ipad-20261126-001200.asterml" {
@@ -384,20 +384,20 @@ func TestMobileDrawerSyncIndicatorLightAndDark390x844(t *testing.T) {
 				t.Fatalf("[%s] expected tap on enabled sync pill to trigger OnTriggerSyncNow, got %d", name, syncCalls)
 			}
 
-			// When conflicts exist, indicator switches to warning copy and tapping opens Sync settings.
+			// When conflicts exist, indicator switches to calm neutral copy and tapping opens SyncConflictModal.
 			s.SyncConflicts = []SyncConflictItem{{RelPath: "a.asterml", ConflictPath: "a.sync-conflict-m-1.asterml"}}
 			s.Invalidate()
 			tt.Frame()
-			if !tt.HasText("冲突 1") {
-				t.Fatalf("[%s] expected 冲突 1 warning indicator; texts=%q", name, tt.Texts())
+			if !tt.HasText("待处理 1") {
+				t.Fatalf("[%s] expected 待处理 1 indicator; texts=%q", name, tt.Texts())
 			}
-			if err := tt.Click("同步状态 冲突 1"); err != nil {
+			if err := tt.Click("同步状态 待处理 1"); err != nil {
 				t.Fatalf("[%s] tap conflict sync pill: %v", name, err)
 			}
 			tt.Frame()
-			if s.MobileDrawer != "" || !s.VaultSettingsOpen || s.SettingsView.Category != "sync" {
-				t.Fatalf("[%s] expected tapping conflict pill to open sync settings, got drawer=%q open=%v cat=%q",
-					name, s.MobileDrawer, s.VaultSettingsOpen, s.SettingsView.Category)
+			if s.MobileDrawer != "" || !s.SyncConflictModalOpen {
+				t.Fatalf("[%s] expected tapping conflict pill to open SyncConflictModal, got drawer=%q modalOpen=%v",
+					name, s.MobileDrawer, s.SyncConflictModalOpen)
 			}
 		})
 	}

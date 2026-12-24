@@ -14,6 +14,117 @@ import (
 	"asterlab-mygo-prototype/internal/vault"
 )
 
+// centerSearchSnippet trims raw text to at most maxRunes Unicode runes while centering
+// the window around the first case-insensitive occurrence of query so matched keywords
+// stay visible instead of being clipped at the trailing edge.
+func centerSearchSnippet(raw, query string, maxRunes int) string {
+	s := strings.Join(strings.Fields(strings.TrimSpace(raw)), " ")
+	if maxRunes <= 0 {
+		return s
+	}
+	prefix := ""
+	if strings.HasPrefix(s, "语义相近 · ") {
+		prefix = "语义相近 · "
+		s = strings.TrimPrefix(s, prefix)
+	}
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return prefix + s
+	}
+	q := strings.ToLower(strings.TrimSpace(query))
+	qRunes := []rune(q)
+	lowerRunes := []rune(strings.ToLower(s))
+	matchIdx := -1
+	if len(qRunes) > 0 && len(qRunes) <= len(lowerRunes) {
+		for i := 0; i <= len(lowerRunes)-len(qRunes); i++ {
+			ok := true
+			for j := range qRunes {
+				if lowerRunes[i+j] != qRunes[j] {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				matchIdx = i
+				break
+			}
+		}
+	}
+	if matchIdx < 0 {
+		return prefix + string(runes[:maxRunes]) + "…"
+	}
+	start := matchIdx - (maxRunes-len(qRunes))/2
+	if start < 0 {
+		start = 0
+	}
+	end := start + maxRunes
+	if end > len(runes) {
+		end = len(runes)
+		start = max(0, end-maxRunes)
+	}
+	out := string(runes[start:end])
+	if start > 0 {
+		out = "…" + out
+	}
+	if end < len(runes) {
+		out += "…"
+	}
+	return prefix + out
+}
+
+// isRelevantSemanticHit applies a strict relevance floor to semantic fallback hits so
+// unrelated/gibberish queries cleanly return zero results instead of noisy suggestions.
+func isRelevantSemanticHit(h vault.SearchHit, query string) bool {
+	lowTitle := strings.ToLower(h.Title)
+	if strings.Contains(lowTitle, "空白实验") || strings.Contains(lowTitle, "未命名实验") {
+		return false
+	}
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return false
+	}
+	bodySnip := strings.TrimPrefix(h.Snippet, "语义相近 · ")
+	hay := strings.ToLower(h.Title + " " + h.Folder + " " + h.RelPath + " " + bodySnip)
+	if strings.Contains(hay, q) {
+		return true
+	}
+	// Multi-term queries require >= 60% of terms to appear in the hit text.
+	if fields := strings.Fields(q); len(fields) > 1 {
+		matched := 0
+		for _, f := range fields {
+			if len([]rune(f)) >= 2 && strings.Contains(hay, f) {
+				matched++
+			}
+		}
+		return float64(matched)/float64(len(fields)) >= 0.6
+	}
+	qRunes := []rune(q)
+	if len(qRunes) < 3 {
+		return false
+	}
+	// Single-token non-substring semantic hits require >= 50% unique rune-bigram recall.
+	seen := make(map[string]struct{}, len(qRunes)-1)
+	total, matched := 0, 0
+	for i := 0; i+1 < len(qRunes); i++ {
+		bg := string(qRunes[i : i+2])
+		if _, dup := seen[bg]; dup {
+			continue
+		}
+		seen[bg] = struct{}{}
+		total++
+		if strings.Contains(hay, bg) {
+			matched++
+		}
+	}
+	if total == 0 {
+		return false
+	}
+	if total >= 3 && matched < 2 {
+		return false
+	}
+	return float64(matched)/float64(total) >= 0.72
+}
+
 func (s *Shell) refreshGlobalSearch() {
 	q := strings.TrimSpace(s.GlobalSearchQuery)
 	s.GlobalSearchLastQuery = s.GlobalSearchQuery
@@ -25,30 +136,11 @@ func (s *Shell) refreshGlobalSearch() {
 	if s.OnGlobalSearch != nil {
 		raw := s.OnGlobalSearch(q)
 		var exact, semantic []vault.SearchHit
-		lq := strings.ToLower(q)
 		for _, h := range raw {
 			if strings.HasPrefix(h.Snippet, "语义相近 · ") {
-				// Skip weak semantic fallbacks pointing at generic blank/untitled templates or unrelated docs.
-				lowTitle := strings.ToLower(h.Title)
-				if strings.Contains(lowTitle, "空白实验") || strings.Contains(lowTitle, "未命名实验") {
-					continue
+				if isRelevantSemanticHit(h, q) {
+					semantic = append(semantic, h)
 				}
-				hay := strings.ToLower(h.Title + " " + h.Folder + " " + h.RelPath + " " + h.Snippet)
-				if !strings.Contains(hay, lq) && len([]rune(q)) >= 3 {
-					// Require at least one shared rune-bigram for non-substring semantic fallback.
-					qRunes := []rune(lq)
-					shared := false
-					for i := 0; i+1 < len(qRunes); i++ {
-						if strings.Contains(hay, string(qRunes[i:i+2])) {
-							shared = true
-							break
-						}
-					}
-					if !shared {
-						continue
-					}
-				}
-				semantic = append(semantic, h)
 			} else {
 				exact = append(exact, h)
 			}
@@ -64,11 +156,15 @@ func (s *Shell) refreshGlobalSearch() {
 	var hits []vault.SearchHit
 	for _, exp := range s.resolvedExperiments() {
 		if strings.Contains(strings.ToLower(exp.Title+" "+exp.Summary+" "+exp.FilePath), lq) {
+			snip := firstNonEmptyStr(exp.Summary, string(exp.Stage))
+			if strings.Contains(strings.ToLower(exp.Summary), lq) {
+				snip = centerSearchSnippet(exp.Summary, q, 60)
+			}
 			hits = append(hits, vault.SearchHit{
 				RelPath: exp.FilePath,
 				Title:   exp.Title,
 				Folder:  exp.Folder,
-				Snippet: firstNonEmptyStr(exp.Summary, string(exp.Stage)),
+				Snippet: snip,
 				Date:    exp.Date,
 				Status:  string(exp.Stage),
 			})
@@ -456,6 +552,8 @@ func (s *Shell) renderGlobalSearchModal() {
 						snip := hit.Snippet
 						if snip == "" {
 							snip = firstNonEmptyStr(hit.Title, hit.RelPath)
+						} else {
+							snip = centerSearchSnippet(snip, qSig.Peek(), 56)
 						}
 						ui.Text(snip).Style(
 							style.FontSize(float32(tok.TextData)),
@@ -602,7 +700,7 @@ func (s *Shell) renderMobileGlobalSearchPage(tok theme.Tokens, _ []vault.SearchH
 														Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Shrink(0))
 												}
 											})
-											snip := hit.Snippet
+											snip := centerSearchSnippet(hit.Snippet, qSig.Peek(), 40)
 											if hit.LineNum > 0 {
 												snip = fmt.Sprintf("第 %d 行 · %s", hit.LineNum, snip)
 											}

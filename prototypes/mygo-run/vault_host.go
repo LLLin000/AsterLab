@@ -287,6 +287,8 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 		_, _ = v.MigrateLegacyExperiments(dataDir)
 	}
 	a.stopInstrumentWatcher()
+	a.stopActiveLANHost()
+	a.newExpFolder = ""
 	a.vault = v
 	a.syncVaultCustomComponents()
 	a.resetDevFeedbackDirCache()
@@ -981,6 +983,7 @@ func (a *app) openNewExperimentDialogAt(folderRel, dateYMD, startTimeHHMM string
 }
 
 func (a *app) renderVaultNewExperimentDialog() {
+	a.renderSealConfirmDialog()
 	c := ui.Current()
 	if !a.newExpOpen {
 		return
@@ -1103,7 +1106,7 @@ func (a *app) renderVaultNewExperimentDialog() {
 						ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 							components.TextBox(folderSig, components.TextBoxOptions{Placeholder: "留空存入根目录；支持 Fig4 或 Fig4/子目录"}).Style(style.Width(style.Fill))
 						})
-						ui.Box().Style(style.MinWidth(108), style.NoShrink(true)).Children(func() {
+						ui.Box().Style(style.Width(float32(tok.Spacing48)*3), style.MaxWidth(float32(tok.Spacing48)*3), style.NoShrink(true)).Children(func() {
 							components.Select(folderSig, folderOpts, "已有目录").Style(style.Width(style.Fill))
 						})
 					})
@@ -1942,6 +1945,7 @@ func (a *app) switchVaultRootErr(newPath string) error {
 	a.lastWorkbenchSourceFile = ""
 	a.designSelected = ""
 	a.scrollToStepID = ""
+	a.newExpFolder = ""
 	a.clearDocSelectedSteps()
 	if a.tools != nil {
 		a.tools.ClearWritebackTarget()
@@ -3274,7 +3278,211 @@ func (a *app) invalidateDocumentSealCache(relPath string) {
 	delete(a.sealedDocCache, norm)
 }
 
+type sealConfirmDialogState struct {
+	open    bool
+	relPath string
+	meaning string
+	signer  string
+	errMsg  string
+}
+
+var sealConfirmStates = map[*app]*sealConfirmDialogState{}
+
+func (a *app) sealDialogState() *sealConfirmDialogState {
+	st := sealConfirmStates[a]
+	if st == nil {
+		st = &sealConfirmDialogState{
+			meaning: "final_lock",
+			signer:  defaultSealActor(),
+		}
+		sealConfirmStates[a] = st
+	}
+	return st
+}
+
+func defaultSealActor() string {
+	for _, k := range []string{"ASTERLAB_ACTOR", "USERNAME", "USER"} {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	if host, err := os.Hostname(); err == nil && strings.TrimSpace(host) != "" {
+		return strings.TrimSpace(host)
+	}
+	return "local-user"
+}
+
+func formatSealLocalTime(iso string) string {
+	s := strings.TrimSpace(iso)
+	if s == "" {
+		return ""
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t.Local().Format("2006-01-02 15:04")
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.Local().Format("2006-01-02 15:04")
+	}
+	return s
+}
+
+func sealMeaningLabel(meaning string) string {
+	switch strings.TrimSpace(meaning) {
+	case "final_lock":
+		return "终稿归档"
+	case "review":
+		return "复核确认"
+	case "approval":
+		return "批准放行"
+	default:
+		return "终稿归档"
+	}
+}
+
+func (a *app) openSealConfirmDialog(relPath string) error {
+	if a == nil || a.vault == nil {
+		return errors.New("本地实验库尚未初始化")
+	}
+	norm := filepath.ToSlash(strings.TrimSpace(relPath))
+	if norm == "" {
+		return errors.New("请先打开一份 .asterml 实验文档")
+	}
+	if a.isDocumentSealed(norm) {
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "该实验已封存锁定"})
+		}
+		return nil
+	}
+	st := a.sealDialogState()
+	st.open = true
+	st.relPath = norm
+	if strings.TrimSpace(st.meaning) == "" {
+		st.meaning = "final_lock"
+	}
+	if strings.TrimSpace(st.signer) == "" {
+		st.signer = defaultSealActor()
+	}
+	st.errMsg = ""
+	a.invalidateUI()
+	return nil
+}
+
+func (a *app) renderSealConfirmDialog() {
+	if a == nil {
+		return
+	}
+	st := sealConfirmStates[a]
+	if st == nil || !st.open {
+		return
+	}
+	c := ui.Current()
+	if c == nil {
+		return
+	}
+	tok := theme.GetTokens(ui.Untrack(c.Theme))
+	openSig := a.pool().Bool("seal-confirm-dlg-open", &st.open)
+	signerSig := a.pool().String("seal-confirm-signer", &st.signer)
+	meaningSig := a.pool().String("seal-confirm-meaning", &st.meaning)
+
+	ui.Box().Key("seal-confirm-dlg").Children(func() {
+		components.Dialog(openSig, func(panel ui.Element) {
+			panel.Label("封存并电子签章").Style(
+				style.Width(float32(tok.Spacing48)*9.5),
+				style.Padding(float32(tok.Spacing20)),
+				style.Radius(float32(tok.DialogRadius)),
+				style.Background(tok.Surface),
+				style.Gap(float32(tok.Spacing12)),
+			)
+			panel.Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+					kit.IconBox(tok, lucide.Lock(), tok.Text)
+					ui.Text("封存并电子签章").Style(
+						style.FontSize(float32(tok.TextSection)),
+						style.FontWeight(style.Semibold),
+						style.TextColor(tok.Text),
+					)
+				})
+				ui.Text("封存后实验正文、孔板、读数与执行记录将转为只读锁定，不可再修改或追加执行。").Style(
+					style.FontSize(float32(tok.TextBody)),
+					style.TextColor(tok.TextMuted),
+				)
+				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Text("签章含义").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted))
+					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
+						meaningOpts := []struct {
+							id    string
+							label string
+						}{
+							{"final_lock", "终稿归档 (final_lock)"},
+							{"review", "复核确认 (review)"},
+							{"approval", "批准放行 (approval)"},
+						}
+						cur := meaningSig.Peek()
+						for _, opt := range meaningOpts {
+							opt := opt
+							variant := components.ButtonSecondary
+							if cur == opt.id {
+								variant = components.ButtonPrimary
+							}
+							btn := components.Button(opt.label, variant).Key("seal-meaning-" + opt.id)
+							btn.OnClick(func() {
+								st.meaning = opt.id
+								meaningSig.Set(opt.id)
+								a.invalidateUI()
+							})
+						}
+					})
+				})
+				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Text("签署人").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted))
+					components.TextBox(signerSig, components.TextBoxOptions{Placeholder: "请输入签署人姓名"}).Key("seal-signer-input")
+				})
+				if strings.TrimSpace(st.errMsg) != "" {
+					ui.Text(st.errMsg).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.TextColor(tok.DangerText),
+					)
+				}
+				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
+					components.Button("取消", components.ButtonSecondary).Key("seal-cancel-btn").OnClick(func() {
+						st.open = false
+						st.errMsg = ""
+						openSig.Set(false)
+						a.invalidateUI()
+					})
+					components.Button("确认封存", components.ButtonPrimary).Key("seal-confirm-btn").OnClick(func() {
+						signer := strings.TrimSpace(signerSig.Peek())
+						if signer == "" {
+							st.errMsg = "请填写签署人姓名"
+							a.invalidateUI()
+							return
+						}
+						meaning := strings.TrimSpace(meaningSig.Peek())
+						if meaning == "" {
+							meaning = "final_lock"
+						}
+						if _, err := a.sealActiveDocumentWithOptions(st.relPath, signer, meaning); err != nil {
+							st.errMsg = err.Error()
+							a.invalidateUI()
+							return
+						}
+						st.open = false
+						st.errMsg = ""
+						openSig.Set(false)
+						a.invalidateUI()
+					})
+				})
+			})
+		})
+	})
+}
+
 func (a *app) sealActiveDocument(relPath string) (*vault.ExperimentSealRecord, error) {
+	return a.sealActiveDocumentWithOptions(relPath, defaultSealActor(), "approval")
+}
+
+func (a *app) sealActiveDocumentWithOptions(relPath, actor, meaning string) (*vault.ExperimentSealRecord, error) {
 	if a == nil || a.vault == nil {
 		return nil, errors.New("本地实验库尚未初始化")
 	}
@@ -3287,19 +3495,17 @@ func (a *app) sealActiveDocument(relPath string) (*vault.ExperimentSealRecord, e
 			_ = ld.Flush()
 		}
 	}
-	actor := strings.TrimSpace(os.Getenv("ASTERLAB_ACTOR"))
+	actor = strings.TrimSpace(actor)
 	if actor == "" {
-		actor = strings.TrimSpace(os.Getenv("USERNAME"))
+		actor = defaultSealActor()
 	}
-	if actor == "" {
-		actor = strings.TrimSpace(os.Getenv("USER"))
-	}
-	if actor == "" {
-		actor = "local-user"
+	meaning = strings.TrimSpace(meaning)
+	if meaning == "" {
+		meaning = "final_lock"
 	}
 	rec, err := a.vault.SealExperiment(norm, vault.SealOptions{
 		SealedBy: actor,
-		Meaning:  "approval",
+		Meaning:  meaning,
 	})
 	if err != nil {
 		return nil, err
@@ -3325,9 +3531,14 @@ func (a *app) sealActiveDocument(relPath string) (*vault.ExperimentSealRecord, e
 				a.shell.Tabs[ti].Mode = shell.ModeEdit
 			}
 		}
+		tsText := formatSealLocalTime(rec.Payload.SealedAt)
+		msg := fmt.Sprintf("已封存（%s）· 签署人 %s", sealMeaningLabel(rec.Payload.Meaning), rec.Payload.SealedBy)
+		if tsText != "" {
+			msg += " · " + tsText
+		}
 		a.shell.PushToast(kit.Toast{
 			Tone:    kit.ToastSuccess,
-			Message: fmt.Sprintf("记录已锁定并电子签章 (%s)", rec.Payload.KeyID),
+			Message: msg,
 		})
 	}
 	a.invalidateUI()
@@ -3357,9 +3568,14 @@ func (a *app) verifyActiveDocumentSeal(relPath string) (*vault.SealVerificationR
 		return res, err
 	}
 	if res != nil && res.Valid && res.Record != nil && a.shell != nil {
+		tsText := formatSealLocalTime(res.Record.Payload.SealedAt)
+		msg := fmt.Sprintf("签章完整有效 · 签署人 %s", res.Record.Payload.SealedBy)
+		if tsText != "" {
+			msg += " · " + tsText
+		}
 		a.shell.PushToast(kit.Toast{
 			Tone:    kit.ToastSuccess,
-			Message: fmt.Sprintf("签章完整有效 · 签署人 %s (%s)", res.Record.Payload.SealedBy, res.Record.Payload.KeyID),
+			Message: msg,
 		})
 	}
 	return res, nil
@@ -3367,8 +3583,7 @@ func (a *app) verifyActiveDocumentSeal(relPath string) (*vault.SealVerificationR
 
 func (a *app) sealActiveDocumentAction() error {
 	rel := a.activeDocRelPath()
-	_, err := a.sealActiveDocument(rel)
-	return err
+	return a.openSealConfirmDialog(rel)
 }
 
 func (a *app) verifyActiveDocumentSealAction() error {

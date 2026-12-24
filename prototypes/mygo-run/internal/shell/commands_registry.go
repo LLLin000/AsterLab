@@ -1,6 +1,8 @@
 package shell
 
 import (
+	"time"
+
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo/ui"
 
@@ -8,9 +10,10 @@ import (
 	"asterlab-mygo-prototype/internal/uikit/kit"
 )
 
-// PushToast enqueues an optimistic non-blocking notification / undo snackbar
+// PushToast enqueues a restrained non-blocking top-right dark pill notification
 // onto MyGo's unified native toast viewport (components.Toasts / c.AddToast)
 // while keeping s.Toasts populated for headless unit-test inspection.
+// Safe to call from any goroutine: off-UI calls automatically marshal via c.Post.
 func (s *Shell) PushToast(t kit.Toast) {
 	if s == nil {
 		return
@@ -18,9 +21,13 @@ func (s *Shell) PushToast(t kit.Toast) {
 	if s.Toasts == nil {
 		s.Toasts = kit.NewToastQueue()
 	}
+	if t.Duration <= 0 {
+		t.Duration = 3500 * time.Millisecond
+	}
 	id := s.Toasts.Push(t)
 
-	c := currentUIContext()
+	cur := currentUIContext()
+	c := cur
 	if c == nil {
 		c = s.hostCtx
 	}
@@ -49,13 +56,20 @@ func (s *Shell) PushToast(t kit.Toast) {
 			s.Invalidate()
 		}
 	}
-	c.AddToast(ui.Toast{
+	uiToast := ui.Toast{
 		ID:       id,
 		Title:    t.Message,
 		Type:     tone,
 		Timeout:  t.Duration,
 		Action:   action,
 		OnAction: onAction,
+	}
+	if cur != nil {
+		c.AddToast(uiToast)
+		return
+	}
+	c.Post(func() {
+		c.AddToast(uiToast)
 	})
 }
 

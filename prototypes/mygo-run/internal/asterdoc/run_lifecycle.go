@@ -1479,10 +1479,14 @@ func BuildRunResumeSummary(run *ScientificRun, now time.Time) RunResumeSummary {
 			out.SummaryText = fmt.Sprintf("上次完成：%s（%s） · 待办 %d 项", out.LastTitle, out.ElapsedText, out.TotalPending)
 		}
 	} else {
+		runPrefix := "首次执行"
+		if run.RunNumber > 1 {
+			runPrefix = fmt.Sprintf("第 %d 次执行", run.RunNumber)
+		}
 		if isMultiDay && out.ActiveDay != nil {
-			out.SummaryText = fmt.Sprintf("首次执行 · D%d 待办 %d 项", *out.ActiveDay, out.DayPendingCount)
+			out.SummaryText = fmt.Sprintf("%s · D%d 待办 %d 项", runPrefix, *out.ActiveDay, out.DayPendingCount)
 		} else {
-			out.SummaryText = fmt.Sprintf("首次执行 · 待办 %d 项", out.TotalPending)
+			out.SummaryText = fmt.Sprintf("%s · 待办 %d 项", runPrefix, out.TotalPending)
 		}
 	}
 	return out
@@ -4378,6 +4382,24 @@ func CompleteRun(run *ScientificRun, now time.Time) error {
 	}
 	now = normalizeRunNow(now)
 	ts := now
+	// Cleanly stop any still-running timers so the completed Run UI never keeps a live ticker alive.
+	for i := range run.Operations {
+		tr := run.Operations[i].Timer
+		if tr == nil || tr.Status != "running" {
+			continue
+		}
+		elapsed := RunTimerElapsedSec(tr, now)
+		tr.AccumulatedSec = elapsed
+		tr.StartedAt = nil
+		if tr.ActualSec == nil {
+			v := elapsed
+			tr.ActualSec = &v
+		}
+		if tr.PlannedSec > 0 && elapsed > tr.PlannedSec {
+			tr.OvertimeSec = elapsed - tr.PlannedSec
+		}
+		tr.Status = "completed"
+	}
 	run.Status = RunStatusCompleted
 	run.CompletedAt = &ts
 	run.Revision++

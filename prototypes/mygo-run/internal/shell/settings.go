@@ -473,8 +473,10 @@ func (s *Shell) ensureSettingsDefaults() {
 		s.Hotkeys = map[string]string{}
 	}
 	for _, spec := range defaultHotkeySpecs {
-		if strings.TrimSpace(s.Hotkeys[spec.ID]) == "" {
+		if _, exists := s.Hotkeys[spec.ID]; !exists {
 			s.Hotkeys[spec.ID] = spec.Default
+		} else if strings.TrimSpace(s.Hotkeys[spec.ID]) == "" {
+			s.Hotkeys[spec.ID] = "none"
 		}
 	}
 }
@@ -516,15 +518,15 @@ func (s *Shell) notifySettingsChanged() {
 }
 
 // HotkeyDisplay returns the active shortcut badge text for a command ID.
+// Returns "" when explicitly unbound ("none").
 func (s *Shell) HotkeyDisplay(id string) string {
 	s.ensureSettingsDefaults()
-	if v := strings.TrimSpace(s.Hotkeys[id]); v != "" {
-		return v
+	v := strings.TrimSpace(s.Hotkeys[id])
+	if strings.EqualFold(v, "none") {
+		return ""
 	}
-	for _, spec := range defaultHotkeySpecs {
-		if spec.ID == id {
-			return spec.Default
-		}
+	if v != "" {
+		return v
 	}
 	return ""
 }
@@ -1493,7 +1495,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 									}
 									ui.Row().Key("snap-"+sn.ID).Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(float32(tok.Spacing8), 0), style.Gap(float32(tok.Spacing8))).Children(func() {
 										ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-											ui.Text(sn.CreatedAt.Format("2006-01-02 15:04:05")).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+											ui.Text(sn.CreatedAt.Local().Format("2006-01-02 15:04:05")).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
 											ui.Text(fmt.Sprintf("%d B · %s", sn.Size, sn.RelPath)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"), style.FontFeatures("tnum"))
 										})
 										components.Button("恢复此版本", components.ButtonSecondary).OnClick(func() {
@@ -2117,6 +2119,10 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 						s.Hotkeys[spec.ID] = spec.Default
 					}
 					s.hotkeySigs = nil
+					s.hotkeyConflictSpecID = ""
+					s.hotkeyConflictAcc = ""
+					s.hotkeyConflictOtherID = ""
+					s.hotkeyConflictOtherAction = ""
 					s.notifySettingsChanged()
 					s.Invalidate()
 				})
@@ -2133,42 +2139,168 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 					c := ui.Current()
 					cur := s.HotkeyDisplay(spec.ID)
 					curKS := parsePrimaryKeyShortcut(cur)
+					unrenderable := cur != "" && !curKS.IsZero() && strings.TrimSpace(curKS.String()) == ""
 					if s.hotkeySigs == nil {
 						s.hotkeySigs = map[string]*ui.Signal[ui.KeyShortcut]{}
 					}
 					ksSig, ok := s.hotkeySigs[spec.ID]
 					if !ok {
-						ksSig = ui.NewSignal(curKS)
+						if unrenderable {
+							ksSig = ui.NewSignal(ui.KeyShortcut{})
+						} else {
+							ksSig = ui.NewSignal(curKS)
+						}
 						s.hotkeySigs[spec.ID] = ksSig
-					} else if ksSig.Peek() != curKS {
+					} else if !unrenderable && ksSig.Peek() != curKS {
 						ksSig.Set(curKS)
+					}
+					findConflict := func(acc string) (string, string) {
+						want := strings.ToLower(strings.TrimSpace(acc))
+						if want == "" {
+							return "", ""
+						}
+						wantKS := parsePrimaryKeyShortcut(acc)
+						for _, other := range defaultHotkeySpecs {
+							if other.ID == spec.ID {
+								continue
+							}
+							otherCur := s.HotkeyDisplay(other.ID)
+							if otherCur == "" {
+								continue
+							}
+							for _, part := range strings.Split(otherCur, "/") {
+								p := strings.TrimSpace(part)
+								if strings.EqualFold(p, want) {
+									return other.ID, other.Action
+								}
+								if !wantKS.IsZero() {
+									if pks := parsePrimaryKeyShortcut(p); !pks.IsZero() && pks == wantKS {
+										return other.ID, other.Action
+									}
+								}
+							}
+						}
+						return "", ""
 					}
 					onRecordChange := func() {
 						next := ksSig.Peek()
 						if next.IsZero() {
-							s.Hotkeys[spec.ID] = spec.Default
-							ksSig.Set(parsePrimaryKeyShortcut(spec.Default))
-						} else if acc := strings.TrimSpace(next.Accelerator()); acc != "" {
-							s.Hotkeys[spec.ID] = acc
+							s.Hotkeys[spec.ID] = "none"
+							if s.hotkeyConflictSpecID == spec.ID {
+								s.hotkeyConflictSpecID = ""
+								s.hotkeyConflictAcc = ""
+								s.hotkeyConflictOtherID = ""
+								s.hotkeyConflictOtherAction = ""
+							}
+							s.notifySettingsChanged()
+							s.Invalidate()
+							return
+						}
+						acc := strings.TrimSpace(next.Accelerator())
+						if acc == "" {
+							return
+						}
+						if conflictID, conflictAction := findConflict(acc); conflictID != "" {
+							s.hotkeyConflictSpecID = spec.ID
+							s.hotkeyConflictAcc = acc
+							s.hotkeyConflictOtherID = conflictID
+							s.hotkeyConflictOtherAction = conflictAction
+							s.Invalidate()
+							return
+						}
+						s.Hotkeys[spec.ID] = acc
+						if s.hotkeyConflictSpecID == spec.ID {
+							s.hotkeyConflictSpecID = ""
+							s.hotkeyConflictAcc = ""
+							s.hotkeyConflictOtherID = ""
+							s.hotkeyConflictOtherAction = ""
 						}
 						s.notifySettingsChanged()
 						s.Invalidate()
 					}
-					if s.PeekMobileLayout() {
-						ui.Box().Style(style.Width(style.Fill)).Children(func() {
-							rec := components.ShortcutRecorder(ksSig).Label(spec.Action).Placeholder(spec.Default)
-							rec.Style(style.Width(style.Fill))
-							rec.OnChange(onRecordChange)
+					renderControl := func(fill bool) {
+						ui.Column().Style(style.Align(style.End), style.Gap(float32(tok.Spacing4))).Children(func() {
+							if fill {
+								ui.Box().Style(style.Width(style.Fill)).Children(func() {
+									ph := "未绑定"
+									if unrenderable {
+										ph = cur
+									}
+									rec := components.ShortcutRecorder(ksSig).Label(spec.Action).Placeholder(ph)
+									rec.Style(style.Width(style.Fill))
+									rec.OnChange(onRecordChange)
+								})
+							} else if unrenderable {
+								// MyGo's keyName omits KeyBackslash (e.g. Ctrl+\), so render the explicit keycap + unbind button.
+								ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+									ui.Box().Key("hk-keycap-"+spec.ID).Style(
+										style.MinWidth(peekTheme(c).Space(24)),
+										style.MinHeight(float32(tok.InputHeight)),
+										style.Padding(0, float32(tok.Spacing12)),
+										style.Radius(float32(tok.ControlRadius)),
+										style.Background(tok.Surface),
+										style.BorderWidth(1),
+										style.BorderColor(tok.BorderSubtle),
+										style.Align(style.Center),
+										style.Justify(style.Center),
+									).Children(func() {
+										ui.Text(cur).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text), style.SingleLine(true))
+									})
+									components.IconButton(lucide.X(), "清除快捷键 "+spec.Action, components.ButtonGhost).Key("hk-clear-"+spec.ID).OnClick(func() {
+										s.Hotkeys[spec.ID] = "none"
+										ksSig.Set(ui.KeyShortcut{})
+										s.notifySettingsChanged()
+										s.Invalidate()
+									})
+								})
+							} else {
+								ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+									ui.Box().Style(style.Width(peekTheme(c).Space(36))).Children(func() {
+										ph := "未绑定"
+										rec := components.ShortcutRecorder(ksSig).Label(spec.Action).Placeholder(ph)
+										rec.Style(style.Width(style.Fill))
+										rec.OnChange(onRecordChange)
+									})
+								})
+							}
+							if s.hotkeyConflictSpecID == spec.ID && s.hotkeyConflictOtherID != "" {
+								ui.Row().Key("hk-conflict-"+spec.ID).Style(
+									style.Align(style.Center),
+									style.Gap(float32(tok.Spacing8)),
+									style.Wrap(true),
+								).Children(func() {
+									ui.Text(fmt.Sprintf("与「%s」冲突", s.hotkeyConflictOtherAction)).Style(
+										style.FontSize(float32(tok.TextMeta)),
+										style.TextColor(tok.TextMuted),
+									)
+									components.Button("覆盖", components.ButtonSecondary).Key("hk-conflict-overwrite-"+spec.ID).OnClick(func() {
+										s.Hotkeys[s.hotkeyConflictOtherID] = "none"
+										s.Hotkeys[spec.ID] = s.hotkeyConflictAcc
+										s.hotkeySigs = nil
+										s.hotkeyConflictSpecID = ""
+										s.hotkeyConflictAcc = ""
+										s.hotkeyConflictOtherID = ""
+										s.hotkeyConflictOtherAction = ""
+										s.notifySettingsChanged()
+										s.Invalidate()
+									})
+									components.Button("取消", components.ButtonGhost).Key("hk-conflict-cancel-"+spec.ID).OnClick(func() {
+										ksSig.Set(curKS)
+										s.hotkeyConflictSpecID = ""
+										s.hotkeyConflictAcc = ""
+										s.hotkeyConflictOtherID = ""
+										s.hotkeyConflictOtherAction = ""
+										s.Invalidate()
+									})
+								})
+							}
 						})
+					}
+					if s.PeekMobileLayout() {
+						renderControl(true)
 						return
 					}
-					ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-						ui.Box().Style(style.Width(peekTheme(c).Space(36))).Children(func() {
-							rec := components.ShortcutRecorder(ksSig).Label(spec.Action).Placeholder(spec.Default)
-							rec.Style(style.Width(style.Fill))
-							rec.OnChange(onRecordChange)
-						})
-					})
+					renderControl(false)
 				},
 			})
 		}
@@ -2621,14 +2753,49 @@ func (s *Shell) buildLANSyncSettingsGroup(tok theme.Tokens, isMobile bool) setti
 							)
 						})
 						if addr := strings.TrimSpace(s.SyncSettings.LANHostAddr); addr != "" {
-							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Row().Style(style.Align(style.Center), style.Wrap(true), style.Gap(float32(tok.Spacing4))).Children(func() {
 								ui.Icon(lucide.Server()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 								ui.Text(addr).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
+								copyBtn := components.Button("复制地址", components.ButtonGhost).Key("sync-lan-copy-addr").OnClick(func() {
+									c.WriteClipboard(addr)
+									s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已复制主机地址"})
+								})
+								styleTouch(copyBtn)
+							})
+						}
+						if len(s.SyncSettings.LANAdapterCandidates) > 1 {
+							adapterOpts := make([]components.SelectOption[string], 0, len(s.SyncSettings.LANAdapterCandidates))
+							curIP := strings.TrimSpace(s.SyncSettings.LANPreferredIP)
+							for _, ad := range s.SyncSettings.LANAdapterCandidates {
+								lbl := ad.IP
+								if strings.TrimSpace(ad.Name) != "" {
+									lbl = fmt.Sprintf("%s · %s", ad.Name, ad.IP)
+								}
+								if ad.Preferred {
+									lbl += "（推荐）"
+								}
+								adapterOpts = append(adapterOpts, components.SelectOption[string]{Value: ad.IP, Label: lbl})
+								if curIP == "" && ad.Preferred {
+									curIP = ad.IP
+								}
+							}
+							if curIP == "" {
+								curIP = adapterOpts[0].Value
+							}
+							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Wrap(true)).Children(func() {
+								ui.Text("网卡").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+								settingsSelect(s, "sync-lan-adapter", curIP, adapterOpts, t.Space(56), func(v string) {
+									s.SyncSettings.LANPreferredIP = v
+									if s.OnSelectLANAdapter != nil {
+										s.OnSelectLANAdapter(v)
+									}
+									s.Invalidate()
+								})
 							})
 						}
 						if fp := shortLANFingerprint(s.SyncSettings.LANTLSFingerprint); fp != "" {
 							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-								ui.Icon(lucide.ShieldCheck()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.Success), style.NoShrink(true))
+								ui.Icon(lucide.ShieldCheck()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 								ui.Text(fp).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
 							})
 						}
@@ -2761,20 +2928,31 @@ func (s *Shell) buildLANSyncSettingsGroup(tok theme.Tokens, isMobile bool) setti
 							})
 							switch s.SyncState.Status {
 							case "syncing":
-								kit.Badge("同步中…", components.BadgeAccent)
+								kit.Badge("同步中…", components.BadgeNeutral)
 							case "error":
-								kit.Badge("同步异常", components.BadgeDanger)
+								kit.Badge("同步未完成", components.BadgeNeutral)
 							case "conflict":
-								kit.Badge("存在冲突", components.BadgeWarning)
+								kit.Badge("待处理", components.BadgeNeutral)
 							case "synced":
-								kit.Badge("已同步", components.BadgeSuccess)
+								kit.Badge("已同步", components.BadgeNeutral)
 							}
 						})
 						if strings.TrimSpace(s.SyncState.ErrorText) != "" && NormalizeSyncProvider(s.SyncSettings.Provider) == SyncProviderLAN {
-							kit.InlineBanner(tok, lucide.CircleAlert(), kit.BannerDanger, s.SyncState.ErrorText, "重试", func() {
-								if s.OnSyncLANNow != nil {
-									s.OnSyncLANNow()
-								}
+							ui.Row().Key("sync-lan-error-row").Style(
+								style.Width(style.Fill),
+								style.Align(style.Center),
+								style.Justify(style.SpaceBetween),
+								style.Gap(float32(tok.Spacing8)),
+								style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Background(tok.Elevated),
+								style.BorderWidth(1),
+								style.BorderColor(tok.HairlineDivider),
+							).Children(func() {
+								ui.Text("同步未完成，本地数据完好无损").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0))
+								components.Button("查看详情", components.ButtonGhost).Key("sync-lan-error-detail").OnClick(func() {
+									s.OpenSyncAlertModal("同步未完成", "本次局域网同步未能完成，本地数据完好无损。", nil, s.SyncState.ErrorText, "error", false, true)
+								})
 							})
 						}
 						ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -2827,7 +3005,7 @@ func (s *Shell) buildLANSyncSettingsGroup(tok theme.Tokens, isMobile bool) setti
 							s.SyncSettings.LANPeerCode = codeSig.Peek()
 						})
 						if strings.TrimSpace(s.SyncState.ErrorText) != "" && NormalizeSyncProvider(s.SyncSettings.Provider) == SyncProviderLAN {
-							kit.InlineBanner(tok, lucide.CircleAlert(), kit.BannerDanger, s.SyncState.ErrorText, "", nil)
+							ui.Text(s.SyncState.ErrorText).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 						}
 						ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 							pairBtn := components.Button("配对并连接", components.ButtonPrimary).Key("sync-lan-pair-submit").Label("提交配对并连接").OnClick(func() {
@@ -3250,7 +3428,7 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 	if s.SyncSettings.TamperAlertCount > 0 {
 		msg := strings.TrimSpace(s.SyncSettings.TamperAlertSummary)
 		if msg == "" {
-			msg = fmt.Sprintf("检测到 %d 项数据完整性告警，已阻止疑似篡改或回滚操作", s.SyncSettings.TamperAlertCount)
+			msg = fmt.Sprintf("已拦截 %d 项异常写入，本地数据完好无损", s.SyncSettings.TamperAlertCount)
 		}
 		groups = append(groups, settingsGroup{
 			ID: "sync-tamper-alert",
@@ -3260,8 +3438,21 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 					Keywords: []string{"tamper", "alert", "integrity", "audit", "完整性", "篡改", "告警"},
 					Stacked:  true,
 					Content: func() {
-						ui.Box().Key("sync-tamper-alert-banner").Style(style.Width(style.Fill)).Children(func() {
-							kit.InlineBanner(tok, lucide.ShieldAlert(), kit.BannerDanger, msg, "", nil)
+						ui.Row().Key("sync-tamper-alert-row").Style(
+							style.Width(style.Fill),
+							style.Align(style.Center),
+							style.Gap(float32(tok.Spacing12)),
+						).Children(func() {
+							kit.IconBox(tok, lucide.ShieldAlert(), tok.TextMuted)
+							ui.Text(msg).Style(
+								style.FontSize(float32(tok.TextData)),
+								style.TextColor(tok.Text),
+								style.Grow(1),
+								style.MinWidth(0),
+							)
+							components.Button("查看详情", components.ButtonSecondary).Key("sync-tamper-detail-btn").OnClick(func() {
+								s.OpenSyncAlertModal("同步安全拦截", msg, nil, s.SyncAlertDetail, "tamper", false, false)
+							})
 						})
 					},
 				},
@@ -3388,65 +3579,51 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 					ID:       "sync-originals-cache",
 					Title:    "本地原图缓存空间",
 					Keywords: []string{"cache", "clear", "释放", "缓存", "原图"},
-					Stacked:     true,
+					Stacked:  true,
 					Build: func() {
 						label := fmt.Sprintf("本地原图缓存 %.1f MB · 一键释放", s.SyncState.LocalOriginalsCacheMB)
-						components.Button(label, components.ButtonSecondary).OnClick(func() {
+						btn := components.Button(label, components.ButtonSecondary).Key("sync-clear-originals-cache").Label("一键释放本地原图缓存").OnClick(func() {
 							if s.OnClearOriginalsCache != nil {
 								s.OnClearOriginalsCache()
 							}
 						})
+						if isMobile {
+							btn.Style(style.MinHeight(float32(tok.Spacing48)), style.Width(style.Fill))
+						}
 					},
 				},
 			},
 		})
 
 	if len(s.SyncConflicts) > 0 {
-		conflictItems := make([]settingsItem, 0, len(s.SyncConflicts))
-		for idx, cf := range s.SyncConflicts {
-			idx := idx
-			cf := cf
-			conflictItems = append(conflictItems, settingsItem{
-				ID:       fmt.Sprintf("sync-conflict-%d", idx),
-				Title:    cf.RelPath,
-				Keywords: []string{"conflict", "冲突", cf.RelPath, cf.ConflictPath},
-				Stacked:  true,
-				Build: func() {
-					ui.Column().Key(fmt.Sprintf("sync-conflict-row-%d", idx)).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-						ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-								ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(tok.Warning), style.NoShrink(true))
-								ui.Text("冲突副本: "+cf.ConflictPath).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.WarningText), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
-							})
-							if strings.TrimSpace(cf.DetectedAt) != "" {
-								ui.Text("检测时间: "+cf.DetectedAt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
-							}
-						})
-						ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-							components.Button("保留本地", components.ButtonSecondary).OnClick(func() {
-								if s.OnResolveSyncConflict != nil {
-									s.OnResolveSyncConflict(cf.RelPath, cf.ConflictPath, "keep_local")
-								}
-							})
-							components.Button("采用远端", components.ButtonOutline).OnClick(func() {
-								if s.OnResolveSyncConflict != nil {
-									s.OnResolveSyncConflict(cf.RelPath, cf.ConflictPath, "use_remote")
-								}
-							})
-							components.Button("打开副本", components.ButtonGhost).OnClick(func() {
-								if s.OnResolveSyncConflict != nil {
-									s.OnResolveSyncConflict(cf.RelPath, cf.ConflictPath, "open_copy")
-								}
-							})
-						})
-					})
-				},
-			})
-		}
 		groups = append(groups, settingsGroup{
-			ID:    "sync-conflicts",
-			Title: "冲突副本处理",
-			Items: conflictItems,
+			ID: "sync-conflicts",
+			Items: []settingsItem{
+				{
+					ID:       "sync-conflict-summary-row",
+					Keywords: []string{"conflict", "冲突", "待处理"},
+					Stacked:  true,
+					Content: func() {
+						ui.Row().Key("sync-conflicts-row").Style(
+							style.Width(style.Fill),
+							style.Align(style.Center),
+							style.Gap(float32(tok.Spacing12)),
+						).Children(func() {
+							kit.IconBox(tok, lucide.GitCompareArrows(), tok.TextMuted)
+							ui.Text(fmt.Sprintf("%d 份文档冲突待处理", len(s.SyncConflicts))).Style(
+								style.FontSize(float32(tok.TextData)),
+								style.TextColor(tok.Text),
+								style.Grow(1),
+								style.MinWidth(0),
+								style.FontFeatures("tnum"),
+							)
+							components.Button("处理冲突", components.ButtonSecondary).Key("sync-conflicts-open-modal").OnClick(func() {
+								s.OpenSyncConflictModal(0)
+							})
+						})
+					},
+				},
+			},
 		})
 	}
 

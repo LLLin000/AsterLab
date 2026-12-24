@@ -730,7 +730,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									segAttrs = append(segAttrs, style.Padding(0, float32(tok.Spacing8)))
 								} else {
 									segAttrs = append(segAttrs,
-										style.Width(float32(tok.Spacing24)+float32(tok.Spacing4)),
+										style.Padding(0, float32(tok.Spacing8)),
 										style.Hover(style.Background(tok.GhostHover)),
 									)
 								}
@@ -770,20 +770,40 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 										col = tok.Text
 									}
 									icoSz := float32(tok.IconSm) - 2
+									fw := style.Medium
+									if act {
+										fw = style.Semibold
+									}
 									ui.Row().Style(style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 										ui.Icon(seg.icon).Style(style.Width(icoSz), style.Height(icoSz), style.TextColor(col), style.NoShrink(true))
-										if act {
-											ui.Text(seg.short).Style(
-												style.FontSize(float32(tok.TextMeta)),
-												style.FontWeight(style.Semibold),
-												style.TextColor(col),
-												style.SingleLine(true),
-											)
-										}
+										ui.Text(seg.short).Style(
+											style.FontSize(float32(tok.TextMeta)),
+											style.FontWeight(fw),
+											style.TextColor(col),
+											style.SingleLine(true),
+										)
 									})
 								})
 							}
 						})
+					}
+
+					if tab.Mode == shell.ModeEdit && !isSealed {
+						undoBtn := components.IconButton(lucide.Undo2(), "撤销 (Ctrl+Z)", components.ButtonGhost).
+							Disabled(!ld.CanUndo()).
+							OnClick(func() {
+								a.undoActiveLiveDoc()
+							})
+						theme.ApplyTactilePress(undoBtn)
+						components.Tooltip(undoBtn, "撤销 (Ctrl+Z)")
+
+						redoBtn := components.IconButton(lucide.Redo2(), "重做 (Ctrl+Y)", components.ButtonGhost).
+							Disabled(!ld.CanRedo()).
+							OnClick(func() {
+								a.redoActiveLiveDoc()
+							})
+						theme.ApplyTactilePress(redoBtn)
+						components.Tooltip(redoBtn, "重做 (Ctrl+Y)")
 					}
 
 					findBtn := components.IconButton(lucide.Search(), "页内查找 (Ctrl+F)", components.ButtonGhost).
@@ -2069,6 +2089,15 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 		}
 
+		if !mobileLayout && tab.Mode == shell.ModeLab {
+			activeRun := a.activeRunForDesign(tab.FilePath)
+			if activeRun == nil {
+				ui.Box().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing24))).Children(func() {
+					a.renderModeLabRunStrip(tab.FilePath, ld.Source, docRuns, activeRun)
+				})
+			}
+		}
+
 		ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
 			scrollKey := "doc-scroll:" + pane.ID + ":" + tab.ID + ":" + tab.FilePath
 			docScrollSt := a.docScrollState(scrollKey)
@@ -2607,7 +2636,9 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 
 						if tab.Mode == shell.ModeLab {
 							activeRun := a.activeRunForDesign(tab.FilePath)
-							a.renderModeLabRunStrip(tab.FilePath, ld.Source, docRuns, activeRun)
+							if mobileLayout {
+								a.renderModeLabRunStrip(tab.FilePath, ld.Source, docRuns, activeRun)
+							}
 							if activeRun != nil {
 								a.renderScientificRunConsole(tab.FilePath, ld.Source, activeRun, setTabMode)
 								if len(activeRun.Operations) == 0 {
@@ -2716,7 +2747,11 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 																if !mobileLayout {
 																	lblEl.Style(style.MinWidth(float32(tok.Spacing48)*3 + float32(tok.Spacing16)))
 																}
-																ui.Textf("均值 %s ± %s（%d 复孔）", asterdoc.FormatSciStat(g.Mean), asterdoc.FormatSciStat(g.SD), g.N).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1))
+																cckStat := fmt.Sprintf("均值 %s ± %s（%d 复孔）", asterdoc.FormatSciStat(g.Mean), asterdoc.FormatSciStat(g.SD), g.N)
+																if g.N <= 1 {
+																	cckStat = fmt.Sprintf("均值 %s（n=%d）", asterdoc.FormatSciStat(g.Mean), g.N)
+																}
+																ui.Text(cckStat).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.Grow(1))
 																ui.Textf("相对活力 %.1f%%", g.RelativeActivity*100).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
 															})
 														}

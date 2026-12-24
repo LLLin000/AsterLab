@@ -31,6 +31,7 @@ type paletteEntry struct {
 	key      string
 	title    string
 	subtitle string
+	keywords string
 	shortcut string
 	icon     *ui.SVG
 	pantryID string
@@ -39,11 +40,15 @@ type paletteEntry struct {
 }
 
 func (e paletteEntry) toCommandItem() command.Item {
+	kw := e.subtitle
+	if e.keywords != "" {
+		kw = strings.TrimSpace(kw + " " + e.keywords)
+	}
 	return command.Item{
 		ID:       e.key,
 		Title:    e.title,
 		Detail:   e.subtitle,
-		Keywords: e.subtitle,
+		Keywords: kw,
 	}
 }
 
@@ -487,7 +492,7 @@ func (s *Shell) renderCommandPalette() {
 }
 
 func renderPaletteShortcutKeycaps(tok theme.Tokens, chord string) {
-	chord = strings.TrimSpace(chord)
+	chord = formatHotkeySpecDisplay(chord)
 	if chord == "" {
 		return
 	}
@@ -773,22 +778,40 @@ func paletteScoreEntry(e paletteEntry, terms [][]rune) (int, bool) {
 	if len(terms) == 0 {
 		return 0, true
 	}
+	lowSub := strings.ToLower(e.subtitle)
+	lowKW := strings.ToLower(e.keywords)
 	total := 0
 	for _, q := range terms {
+		lowQ := strings.ToLower(string(q))
 		a, okA := paletteFuzzyScore(e.title, q)
 		b, okB := paletteFuzzyScore(e.subtitle, q)
-		if !okA && !okB {
+		c, okC := 0, false
+		if e.keywords != "" {
+			c, okC = paletteFuzzyScore(e.keywords, q)
+			if okC && strings.Contains(lowKW, lowQ) {
+				c += 400
+			}
+		}
+		if okB && strings.Contains(lowSub, lowQ) {
+			b += 250
+		}
+		if !okA && !okB && !okC {
 			return 0, false
 		}
 		if okA {
 			a += 500
 		}
-		if !okA {
-			a = b
-		} else if okB {
-			a = max(a, b)
+		best := -1 << 30
+		if okA && a > best {
+			best = a
 		}
-		total += a
+		if okB && b > best {
+			best = b
+		}
+		if okC && c > best {
+			best = c
+		}
+		total += best
 	}
 	return total, true
 }
@@ -917,25 +940,46 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 	includeCommands := s.PaletteMode != "files"
 
 	if includeFiles {
-		// 1. Experiments
+		// 1. Experiments (disambiguate duplicate titles in the same folder with filename)
+		resolved := s.resolvedExperiments()
+		dupCount := make(map[string]int, len(resolved))
+		for _, exp := range resolved {
+			dupKey := strings.ToLower(strings.TrimSpace(exp.Folder)) + "\x00" + strings.ToLower(strings.TrimSpace(exp.Title))
+			dupCount[dupKey]++
+		}
 		var exps []paletteEntry
-		for _, exp := range s.resolvedExperiments() {
+		for _, exp := range resolved {
 			exp := exp
 			sub := fmt.Sprintf("%s · %s", firstNonEmptyStr(exp.Date, s.resolvedToday().Format("2006-01-02")), StageLabel(exp.Stage))
 			if exp.Summary != "" {
 				sub += " · " + exp.Summary
 			}
+			fileName := strings.TrimSpace(exp.FileName)
+			if fileName == "" && exp.FilePath != "" {
+				norm := strings.ReplaceAll(exp.FilePath, "\\", "/")
+				if idx := strings.LastIndexByte(norm, '/'); idx >= 0 {
+					fileName = norm[idx+1:]
+				} else {
+					fileName = norm
+				}
+			}
+			dupKey := strings.ToLower(strings.TrimSpace(exp.Folder)) + "\x00" + strings.ToLower(strings.TrimSpace(exp.Title))
+			if dupCount[dupKey] > 1 && fileName != "" {
+				sub += " · " + fileName
+			}
+			kw := strings.TrimSpace(strings.Join([]string{fileName, exp.FilePath, exp.Folder}, " "))
 			exps = append(exps, paletteEntry{
 				kind:     paletteExperiment,
 				key:      "exp-" + exp.ID,
 				title:    exp.Title,
 				subtitle: sub,
+				keywords: kw,
 				exp:      &exp,
 			})
 		}
 		out = append(out, filterAndRankPaletteEntries(exps, terms)...)
 
-		// 2. Pantry reagents & biosamples
+		// 2. Pantry reagents & biosamples (index Location, LotNumber, CatalogNumber)
 		var pantry []paletteEntry
 		for _, p := range s.PantryItems {
 			stLabel, _ := pantryQuickStatusBadge(p.Status)
@@ -946,11 +990,16 @@ func (s *Shell) buildPaletteEntries() []paletteEntry {
 			if p.LotNumber != "" {
 				sub += " · " + p.LotNumber
 			}
+			if p.CatalogNumber != "" {
+				sub += " · " + p.CatalogNumber
+			}
+			kw := strings.TrimSpace(strings.Join([]string{p.LotNumber, p.CatalogNumber, p.Location, p.Name}, " "))
 			pantry = append(pantry, paletteEntry{
 				kind:     palettePantry,
 				key:      "pan-" + p.ID,
 				title:    p.Name,
 				subtitle: sub,
+				keywords: kw,
 				pantryID: p.ID,
 			})
 		}

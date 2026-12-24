@@ -67,6 +67,7 @@ type SealOptions struct {
 	KeyID         string
 	SealedBy      string
 	Meaning       string
+	DeviceID      string
 	AssetRelPaths []string
 }
 
@@ -387,7 +388,16 @@ func (v *Vault) SealExperiment(expRelPath string, opts SealOptions) (*Experiment
 		return nil, err
 	}
 
-	_, _ = v.AppendAuditEvent(sealedBy, "experiment_sealed", normExp, map[string]any{
+	deviceID := strings.TrimSpace(opts.DeviceID)
+	if deviceID == "" {
+		if host, hErr := os.Hostname(); hErr == nil && strings.TrimSpace(host) != "" {
+			deviceID = strings.TrimSpace(host)
+		}
+	}
+	if deviceID == "" {
+		deviceID = "local"
+	}
+	_, _ = v.AppendDeviceAuditEvent(deviceID, sealedBy, "experiment_sealed", normExp, map[string]any{
 		"experimentSha256": expSHA,
 		"assetCount":       len(assets),
 		"keyId":            keyInfo.KeyID,

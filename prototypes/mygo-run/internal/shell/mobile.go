@@ -1342,6 +1342,7 @@ func (s *Shell) renderMobileWorkbench(tok theme.Tokens) {
 	s.renderCommandPalette()
 	s.renderGlobalSearchModal()
 	s.renderVaultDialogs()
+	s.renderSyncModals(tok)
 	s.renderFeedbackDialog()
 	s.renderWelcomeDialog()
 	s.renderSpotlightTour(tok)
@@ -2485,27 +2486,29 @@ func (s *Shell) renderMobileDrawerSyncIndicator(tok theme.Tokens) {
 	textColor := tok.TextMuted
 	label := "未同步"
 	hasConflict := len(s.SyncConflicts) > 0
+	lanConnected := strings.TrimSpace(s.SyncSettings.LANConnectedHost) != ""
+	syncConfigured := s.SyncSettings.Enabled || lanConnected || s.SyncSettings.LANHostRunning
 
 	switch {
 	case hasConflict:
 		gState = geo.StatusOverdue
-		bgColor = tok.WarningBg
-		borderColor = tok.Warning
-		textColor = tok.WarningText
-		label = fmt.Sprintf("冲突 %d", len(s.SyncConflicts))
+		bgColor = tok.Elevated
+		borderColor = tok.BorderSubtle
+		textColor = tok.Text
+		label = fmt.Sprintf("待处理 %d", len(s.SyncConflicts))
 	case s.SyncState.Status == "error":
-		gState = geo.StatusDanger
-		bgColor = tok.DangerBg
-		borderColor = tok.Danger
-		textColor = tok.DangerText
+		gState = geo.StatusBlocked
+		bgColor = tok.Elevated
+		borderColor = tok.BorderSubtle
+		textColor = tok.Text
 		label = "同步异常"
 	case s.SyncState.Status == "syncing":
 		gState = geo.StatusActive
-		bgColor = tok.InfoBg
-		borderColor = tok.Border
-		textColor = tok.InfoText
+		bgColor = tok.Elevated
+		borderColor = tok.BorderSubtle
+		textColor = tok.Text
 		label = "同步中"
-	case s.SyncSettings.Enabled:
+	case syncConfigured:
 		bgColor = tok.Elevated
 		borderColor = tok.BorderSubtle
 		textColor = tok.TextMuted
@@ -2531,12 +2534,21 @@ func (s *Shell) renderMobileDrawerSyncIndicator(tok theme.Tokens) {
 	})
 	syncPill.OnClick(func() {
 		mygo.Haptics.Selection()
-		if hasConflict || !s.SyncSettings.Enabled || s.SyncState.Status == "error" || s.OnTriggerSyncNow == nil {
+		if hasConflict {
+			s.closeMobileDrawer(s.mobileExtra())
+			s.OpenSyncConflictModal(0)
+		} else if !syncConfigured || s.SyncState.Status == "error" {
 			s.closeMobileDrawer(s.mobileExtra())
 			s.SettingsView.Category = "sync"
 			s.VaultSettingsOpen = true
-		} else {
+		} else if lanConnected && s.OnSyncLANNow != nil {
+			s.OnSyncLANNow()
+		} else if s.OnTriggerSyncNow != nil {
 			s.OnTriggerSyncNow()
+		} else {
+			s.closeMobileDrawer(s.mobileExtra())
+			s.SettingsView.Category = "sync"
+			s.VaultSettingsOpen = true
 		}
 		s.Invalidate()
 	})

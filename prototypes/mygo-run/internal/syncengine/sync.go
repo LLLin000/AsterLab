@@ -165,6 +165,7 @@ func (e *Engine) Sync(ctx context.Context) (SyncReport, error) {
 	}
 
 	manifestDirty := false
+	isEmptyFirstSync := state.LastSyncedVaultRev == 0 && len(state.Files) == 0 && !hasUserExperimentFiles(localFiles)
 	localMutations := map[string]ManifestEntry{}
 	dirtyStateOps := 0
 	checkpointState := func() {
@@ -275,6 +276,16 @@ func (e *Engine) Sync(ctx context.Context) (SyncReport, error) {
 				continue
 			}
 			if hasLocal && hasRemote && !remoteEntry.Deleted {
+				// On first sync of a brand-new empty vault (no user experiments, no sync history),
+				// adopt remote .asterlab/config.json cleanly instead of creating a spurious conflict copy.
+				if isEmptyFirstSync && relPath == ".asterlab/config.json" {
+					if err := e.pullRemoteEntry(ctx, relPath, remoteEntry, state, &report); err != nil {
+						checkpointState()
+						return report, err
+					}
+					dirtyStateOps++
+					continue
+				}
 				if isWORMProtected(relPath) {
 					e.recordTamperAlert(&report, "worm_modify", relPath, "remote attempted to modify immutable or sealed path")
 					continue
@@ -1050,6 +1061,16 @@ func sanitizeDeviceTag(raw string) string {
 		}
 	}
 	return strings.Trim(b.String(), "-")
+}
+
+func hasUserExperimentFiles(files map[string]localFileInfo) bool {
+	for rel := range files {
+		low := strings.ToLower(rel)
+		if !strings.HasPrefix(low, ".asterlab/") && strings.HasSuffix(low, ".asterml") {
+			return true
+		}
+	}
+	return false
 }
 
 func mustRel(root, target string) string {

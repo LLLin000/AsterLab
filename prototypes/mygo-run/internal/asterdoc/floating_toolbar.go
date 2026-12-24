@@ -159,7 +159,7 @@ func (v *View) RenderFloatingToolbar(locked bool) {
 			toolBtn("heading", lucide.Heading(), "标题层级 H1–H3 (#)", false, func() {
 				v.applyMarkdownLineTransform(cycleMarkdownHeading)
 			})
-			toolBtn("bold", lucide.Bold(), "加粗 (Ctrl+B)", false, func() {
+			toolBtn("bold", lucide.Bold(), "加粗 (Ctrl+Shift+B)", false, func() {
 				v.applyMarkdownInlineWrap("**", "**")
 			})
 			toolBtn("italic", lucide.Italic(), "斜体 (Ctrl+I)", false, func() {

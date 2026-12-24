@@ -2,12 +2,14 @@ package kit
 
 import (
 	"fmt"
+	"strings"
+	"sync"
 	"time"
 
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/theme"
 )
@@ -53,8 +55,9 @@ func toastRemainingRatio(it Toast, now time.Time) float32 {
 	return 1 - elapsed
 }
 
-// ToastQueue manages Linear-style stacked optimistic notifications & undo snackbars.
+// ToastQueue manages thread-safe, deduplicated non-blocking top-right dark pill notifications.
 type ToastQueue struct {
+	mu    sync.Mutex
 	items []Toast
 	seq   int
 }
@@ -64,23 +67,35 @@ func NewToastQueue() *ToastQueue {
 	return &ToastQueue{}
 }
 
-// Push appends a toast notification, defaulting Duration to 5s, and caps queue length at 6.
+// Push appends a toast notification, defaulting Duration to 3.5s, deduplicating
+// identical active non-undo messages, and capping queue length at 6.
 func (q *ToastQueue) Push(t Toast) string {
 	if q == nil {
 		return ""
 	}
-	q.seq++
-	if t.ID == "" {
-		t.ID = fmt.Sprintf("toast-%d", q.seq)
-	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
 	if t.Duration <= 0 {
-		t.Duration = 5 * time.Second
+		t.Duration = 3500 * time.Millisecond
 	}
 	if t.createdAt.IsZero() {
 		t.createdAt = time.Now()
 	}
 	if t.UndoLabel == "" && t.OnUndo != nil {
 		t.UndoLabel = "撤销"
+	}
+	msgTrim := strings.TrimSpace(t.Message)
+	for i := range q.items {
+		if strings.TrimSpace(q.items[i].Message) == msgTrim && msgTrim != "" && q.items[i].OnUndo == nil && t.OnUndo == nil {
+			q.items[i].createdAt = t.createdAt
+			q.items[i].Duration = t.Duration
+			q.items[i].Tone = t.Tone
+			return q.items[i].ID
+		}
+	}
+	q.seq++
+	if t.ID == "" {
+		t.ID = fmt.Sprintf("toast-%d", q.seq)
 	}
 	q.items = append(q.items, t)
 	if len(q.items) > 6 {
@@ -94,6 +109,8 @@ func (q *ToastQueue) Dismiss(id string) {
 	if q == nil {
 		return
 	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
 	kept := q.items[:0]
 	for _, it := range q.items {
 		if it.ID != id {
@@ -105,7 +122,12 @@ func (q *ToastQueue) Dismiss(id string) {
 
 // Prune drops expired toasts whose createdAt + Duration <= now.
 func (q *ToastQueue) Prune(now time.Time) {
-	if q == nil || len(q.items) == 0 {
+	if q == nil {
+		return
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.items) == 0 {
 		return
 	}
 	kept := q.items[:0]
@@ -122,6 +144,8 @@ func (q *ToastQueue) Len() int {
 	if q == nil {
 		return 0
 	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
 	return len(q.items)
 }
 
@@ -130,12 +154,14 @@ func (q *ToastQueue) Items() []Toast {
 	if q == nil {
 		return nil
 	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
 	out := make([]Toast, len(q.items))
 	copy(out, q.items)
 	return out
 }
 
-// Render paints up to 3 active toasts stacked at the bottom-right corner without blocking background input.
+// Render paints up to 3 active toasts stacked at the top-right corner as sleek dark floating capsules.
 func (q *ToastQueue) Render(tok theme.Tokens) {
 	c := ui.Current()
 	if q == nil || c == nil {
@@ -143,88 +169,70 @@ func (q *ToastQueue) Render(tok theme.Tokens) {
 	}
 	now := time.Now()
 	q.Prune(now)
-	if len(q.items) == 0 {
+	visible := q.Items()
+	if len(visible) == 0 {
 		return
 	}
-	visible := q.items
 	if len(visible) > 3 {
 		visible = visible[len(visible)-3:]
 	}
-	// TODO(mygo 1.0): .Bottom(float32(tok.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Bottom(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Right(float32(tok.Spacing24)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Right(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Width(float32(tok.Spacing48) * 7.6) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	bg := tok.Text
+	fg := tok.Surface
+	fgMuted := tok.Surface.Alpha(0.74)
+	borderAttr := s.BorderWidth(0)
+	if tok.Dark {
+		bg = tok.Elevated
+		fg = tok.Text
+		fgMuted = tok.TextMuted
+		borderAttr = s.Of(s.BorderWidth(1), s.BorderColor(tok.Line2))
+	}
 	stack := ui.Column().Key("kit-toast-stack").
-		Style(s.Position(s.Absolute), s.Bottom(float32(tok.Spacing24)), s.Right(float32(tok.Spacing24)), s.Width(float32(tok.Spacing48)*7.6), s.Gap(float32(tok.Spacing8)))
+		Style(s.Position(s.Absolute), s.Top(float32(tok.Spacing48)+float32(tok.Spacing8)), s.Right(float32(tok.Spacing16)), s.Width(float32(tok.Spacing48)*7.2), s.Gap(float32(tok.Spacing8)))
 	stack.Children(func() {
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, it := range visible {
 			it := it
-			fg, icon := tok.Accent, lucide.Info()
+			icon := lucide.Info()
 			switch it.Tone {
 			case ToastSuccess:
-				fg, icon = tok.Success, lucide.CircleCheck()
+				icon = lucide.Check()
 			case ToastWarning:
-				fg, icon = tok.Warning, lucide.TriangleAlert()
+				icon = lucide.TriangleAlert()
 			case ToastDanger:
-				fg, icon = tok.Danger, lucide.CircleAlert()
+				icon = lucide.CircleAlert()
 			}
 			card := ui.Column().Key("toast-" + it.ID).
-				Style(s.Width(s.Fill), theme.AnchoredPopoverTransition())
-			ApplyElevation(card, tok, ElevationFloating)
-			if !tok.Dark && tok.SpecularRim.A > 0 {
-				rim := tok.SpecularRim
-				rad := float32(tok.PanelRadius)
-				card.DrawOver(func(p *ui.Painter, r ui.Rect) {
-					if r.W > 4 && r.H > 4 {
-						p.Border(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, rim, 1, theme.ConcentricRadius(rad, 1))
-					}
-				})
-			}
+				Style(
+					s.Width(s.Fill),
+					s.Radius(float32(tok.PanelRadius)),
+					s.Background(bg),
+					borderAttr,
+					s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: tok.ShadowColor}),
+					theme.AnchoredPopoverTransition(),
+				)
 			innerRad := tok.InnerPanelRadius(tok.Spacing8)
-			remaining := toastRemainingRatio(it, now)
-			elapsedPct := 1 - remaining
-			if elapsedPct < 0 {
-				elapsedPct = 0
-			} else if elapsedPct > 1 {
-				elapsedPct = 1
-			}
 			card.Children(func() {
-				// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Column().Style(s.Width(s.Fill), s.Radius(float32(tok.PanelRadius)), s.Overflow(s.Clip)).Children(func() {
-					// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-						ui.Icon(icon).Style(s.Width(float32(tok.IconSm)), s.Height(float32(tok.IconSm)), s.TextColor(fg), s.NoShrink(true))
-						ui.Text(it.Message).Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.Text), s.Grow(1), s.MinWidth(0))
-						if it.OnUndo != nil {
-							lbl := it.UndoLabel
-							if lbl == "" {
-								lbl = "撤销"
-							}
-							components.Button(lbl, components.ButtonSecondary).
-								Style(s.Radius(innerRad)).
-								OnClick(func() {
-									fn := it.OnUndo
-									id := it.ID
-									q.Dismiss(id)
-									fn()
-								})
+				ui.Row().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Icon(icon).Style(s.Width(float32(tok.IconSm)), s.Height(float32(tok.IconSm)), s.TextColor(fgMuted), s.NoShrink(true))
+					ui.Text(it.Message).Style(s.FontSize(float32(tok.TextData)), s.TextColor(fg), s.Grow(1), s.MinWidth(0))
+					if it.OnUndo != nil {
+						lbl := it.UndoLabel
+						if lbl == "" {
+							lbl = "撤销"
 						}
-						components.IconButton(lucide.X(), "关闭提示", components.ButtonGhost).
-							Style(s.Radius(innerRad)).
+						components.Button(lbl, components.ButtonGhost).
+							Style(s.Radius(innerRad), s.TextColor(fg)).
 							OnClick(func() {
-								q.Dismiss(it.ID)
+								fn := it.OnUndo
+								id := it.ID
+								q.Dismiss(id)
+								fn()
 							})
-					})
-					ui.Box().Style(s.Width(s.Fill), s.Height(2), s.Background(tok.HairlineDivider)).Children(func() {
-						ui.Box().Key("toast-prog-"+it.ID).Style(
-							s.Width(s.Fill),
-							s.Height(s.Fill),
-							s.Background(fg),
-							s.ClipInset(s.Inset{Right: elapsedPct * 100, Percent: true}),
-						)
-					})
+					}
+					components.IconButton(lucide.X(), "关闭提示", components.ButtonGhost).
+						Style(s.Radius(innerRad), s.TextColor(fgMuted)).
+						OnClick(func() {
+							q.Dismiss(it.ID)
+						})
 				})
 			})
 		}

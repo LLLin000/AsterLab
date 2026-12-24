@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -790,6 +791,145 @@ func TestLANSignedManifestTwoVaultRoundTrip(t *testing.T) {
 	}
 	if len(repBad.TamperAlerts) == 0 || repBad.TamperAlerts[0].Kind != "manifest_signature" {
 		t.Fatalf("expected manifest_signature TamperAlert, got %+v", repBad.TamperAlerts)
+	}
+}
+
+func TestLANAdapterFilteringSkipsVirtualNICs(t *testing.T) {
+	raw := []rawLANAdapter{
+		{name: "VirtualBox Host-Only Network", ip: net.ParseIP("192.168.56.1")},
+		{name: "vEthernet (WSL)", ip: net.ParseIP("172.24.160.1")},
+		{name: "docker0", ip: net.ParseIP("172.17.0.1")},
+		{name: "Tailscale", ip: net.ParseIP("100.80.12.34")},
+		{name: "VMware Network Adapter VMnet8", ip: net.ParseIP("192.168.133.1")},
+		{name: "Wi-Fi", ip: net.ParseIP("192.168.1.42")},
+	}
+	cands := rankLANIPv4Candidates(raw)
+	if len(cands) == 0 {
+		t.Fatalf("expected non-empty adapter candidates")
+	}
+	if cands[0].IP != "192.168.1.42" || !cands[0].Preferred {
+		t.Fatalf("expected real Wi-Fi 192.168.1.42 preferred first, got %+v", cands)
+	}
+}
+
+func TestLANHostRevokePeerKeepsPairingTicketAlive(t *testing.T) {
+	ctx := context.Background()
+	hostRoot := t.TempDir()
+	writeFile(t, hostRoot, "exp.asterml", "# Host\n")
+
+	srv, err := NewLANHostServer(LANHostOptions{
+		VaultRoot:  hostRoot,
+		VaultName:  "Lab",
+		DeviceID:   "desktop-01",
+		ListenAddr: "127.0.0.1:0",
+	})
+	if err != nil {
+		t.Fatalf("NewLANHostServer: %v", err)
+	}
+	if err := srv.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = srv.Stop(ctx) }()
+
+	// Pair a peer first (consuming the initial ticket), then verify RevokePeer auto-refreshes a ticket.
+	t1, err := srv.GeneratePairingTicket(2 * time.Minute)
+	if err != nil {
+		t.Fatalf("GeneratePairingTicket 1: %v", err)
+	}
+	if _, err := PairWithLANHost(ctx, t1.URI, "", "phone-01", "Phone 1", ""); err != nil {
+		t.Fatalf("PairWithLANHost: %v", err)
+	}
+	if _, ok := srv.CurrentPairingTicket(); ok {
+		t.Fatalf("expected single-use ticket consumed after pair")
+	}
+	if err := srv.RevokePeer("phone-01"); err != nil {
+		t.Fatalf("RevokePeer: %v", err)
+	}
+	tAfterRevoke, ok := srv.CurrentPairingTicket()
+	if !ok || tAfterRevoke.Code == "" || tAfterRevoke.URI == "" {
+		t.Fatalf("expected fresh active pairing ticket after RevokePeer when previous was consumed, got ok=%v ticket=%+v", ok, tAfterRevoke)
+	}
+
+	// Now pair a second peer, explicitly generate a fresh active ticket, revoke, and verify it stays identical & alive.
+	t2, err := srv.GeneratePairingTicket(2 * time.Minute)
+	if err != nil {
+		t.Fatalf("GeneratePairingTicket 2: %v", err)
+	}
+	if _, err := PairWithLANHost(ctx, t2.URI, "", "phone-02", "Phone 2", ""); err != nil {
+		t.Fatalf("PairWithLANHost 2: %v", err)
+	}
+	tKeep, err := srv.GeneratePairingTicket(2 * time.Minute)
+	if err != nil {
+		t.Fatalf("GeneratePairingTicket keep: %v", err)
+	}
+	if err := srv.RevokePeer("phone-02"); err != nil {
+		t.Fatalf("RevokePeer 2: %v", err)
+	}
+	gotKeep, ok := srv.CurrentPairingTicket()
+	if !ok || gotKeep.Code != tKeep.Code {
+		t.Fatalf("expected active ticket %q preserved across RevokePeer, got ok=%v ticket=%+v", tKeep.Code, ok, gotKeep)
+	}
+}
+
+func TestEmptyVaultFirstSyncNoConfigConflict(t *testing.T) {
+	ctx := context.Background()
+	hostRoot := t.TempDir()
+	mobileRoot := t.TempDir()
+
+	writeFile(t, hostRoot, ".asterlab/config.json", `{"name":"Desktop Lab"}`)
+	writeFile(t, hostRoot, "exp-01.asterml", "# Experiment 01\n")
+	writeFile(t, mobileRoot, ".asterlab/config.json", `{"name":"Fresh Mobile"}`)
+
+	srv, err := NewLANHostServer(LANHostOptions{
+		VaultRoot:  hostRoot,
+		VaultName:  "Desktop Lab",
+		DeviceID:   "desktop-01",
+		ListenAddr: "127.0.0.1:0",
+	})
+	if err != nil {
+		t.Fatalf("NewLANHostServer: %v", err)
+	}
+	if err := srv.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = srv.Stop(ctx) }()
+
+	ticket, err := srv.GeneratePairingTicket(2 * time.Minute)
+	if err != nil {
+		t.Fatalf("GeneratePairingTicket: %v", err)
+	}
+	peerCfg, err := PairWithLANHost(ctx, ticket.URI, "", "mobile-01", "Phone", "")
+	if err != nil {
+		t.Fatalf("PairWithLANHost: %v", err)
+	}
+	store, err := NewLANRemoteStore(peerCfg)
+	if err != nil {
+		t.Fatalf("NewLANRemoteStore: %v", err)
+	}
+	eng, err := NewEngine(mobileRoot, store, DefaultMobileDownloadPolicy(), "mobile-01")
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	rep, err := eng.Sync(ctx)
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if len(rep.Conflicts) != 0 {
+		t.Fatalf("expected zero conflicts on empty vault first sync, got %+v", rep.Conflicts)
+	}
+	// Verify no .asterlab/config.sync-conflict-*.json file was created.
+	entries, err := os.ReadDir(filepath.Join(mobileRoot, ".asterlab"))
+	if err != nil {
+		t.Fatalf("ReadDir .asterlab: %v", err)
+	}
+	for _, e := range entries {
+		if strings.Contains(e.Name(), "sync-conflict") {
+			t.Fatalf("unexpected spurious conflict file %q in empty vault first sync", e.Name())
+		}
+	}
+	gotCfg, err := os.ReadFile(filepath.Join(mobileRoot, ".asterlab", "config.json"))
+	if err != nil || string(gotCfg) != `{"name":"Desktop Lab"}` {
+		t.Fatalf("expected remote config adopted cleanly, got=%q err=%v", string(gotCfg), err)
 	}
 }
 

@@ -33,27 +33,31 @@ const (
 
 // LANHostOptions configures the Desktop HTTPS LAN Sync Host server.
 type LANHostOptions struct {
-	VaultRoot      string
-	VaultName      string
-	DeviceID       string
-	ListenAddr     string // e.g. "0.0.0.0:0" or "127.0.0.1:0" for tests
-	SignerPrivKey  ed25519.PrivateKey
-	SignerKeyID    string
-	OnVaultMutated func()
+	VaultRoot       string
+	VaultName       string
+	DeviceID        string
+	ListenAddr      string // e.g. "0.0.0.0:0" or "127.0.0.1:0" for tests
+	PreferredHostIP string // optional advertised IPv4 when listening on 0.0.0.0
+	SignerPrivKey   ed25519.PrivateKey
+	SignerKeyID     string
+	OnVaultMutated  func()
+	OnPeersChanged  func()
 }
 
 // LANHostServer serves a live local AsterLab Vault over cert-pinnable HTTPS so
 // paired mobile/desktop peers can sync directly via LANRemoteStore without cloud relays.
 type LANHostServer struct {
-	vaultRoot      string
-	vaultName      string
-	deviceID       string
-	listenAddr     string
-	pubKeyHex      string
-	signerPrivKey  ed25519.PrivateKey
-	signerKeyID    string
-	onVaultMutated func()
-	tlsID          *LANTLSIdentity
+	vaultRoot       string
+	vaultName       string
+	deviceID        string
+	listenAddr      string
+	preferredHostIP string
+	pubKeyHex       string
+	signerPrivKey   ed25519.PrivateKey
+	signerKeyID     string
+	onVaultMutated  func()
+	onPeersChanged  func()
+	tlsID           *LANTLSIdentity
 
 	mu                 sync.Mutex
 	vaultMu            sync.Mutex
@@ -107,17 +111,19 @@ func NewLANHostServer(opts LANHostOptions) (*LANHostServer, error) {
 	}
 
 	return &LANHostServer{
-		vaultRoot:      absRoot,
-		vaultName:      vaultName,
-		deviceID:       deviceID,
-		listenAddr:     listenAddr,
-		pubKeyHex:      pubKeyHex,
-		signerPrivKey:  signerPrivKey,
-		signerKeyID:    strings.TrimSpace(opts.SignerKeyID),
-		onVaultMutated: opts.OnVaultMutated,
-		tlsID:          tlsID,
-		peers:          peers,
-		lastPeerFlush:  map[string]time.Time{},
+		vaultRoot:       absRoot,
+		vaultName:       vaultName,
+		deviceID:        deviceID,
+		listenAddr:      listenAddr,
+		preferredHostIP: strings.TrimSpace(opts.PreferredHostIP),
+		pubKeyHex:       pubKeyHex,
+		signerPrivKey:   signerPrivKey,
+		signerKeyID:     strings.TrimSpace(opts.SignerKeyID),
+		onVaultMutated:  opts.OnVaultMutated,
+		onPeersChanged:  opts.OnPeersChanged,
+		tlsID:           tlsID,
+		peers:           peers,
+		lastPeerFlush:   map[string]time.Time{},
 	}, nil
 }
 
@@ -140,6 +146,13 @@ func (s *LANHostServer) Start() error {
 	tlsLn := tls.NewListener(rawLn, tlsCfg)
 
 	host, port := resolveAdvertisedHostPort(rawLn.Addr())
+	if s.preferredHostIP != "" {
+		if tcpAddr, ok := rawLn.Addr().(*net.TCPAddr); ok && (tcpAddr.IP == nil || tcpAddr.IP.IsUnspecified()) {
+			if ip := net.ParseIP(s.preferredHostIP); ip != nil && ip.To4() != nil {
+				host = ip.To4().String()
+			}
+		}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/lan/v1/info", s.handleInfo)
 	mux.HandleFunc("/lan/v1/pair", s.handlePair)
@@ -199,6 +212,36 @@ func (s *LANHostServer) Running() bool {
 	return s.running
 }
 
+// BoundPort returns the active TCP port bound by the listener, or 0 if stopped.
+func (s *LANHostServer) BoundPort() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.boundPort
+}
+
+// SetPreferredHostIP updates the advertised host IPv4 used for ListenURL and pairing tickets.
+func (s *LANHostServer) SetPreferredHostIP(ip string) {
+	trimmed := strings.TrimSpace(ip)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.preferredHostIP = trimmed
+	if trimmed != "" {
+		if parsed := net.ParseIP(trimmed); parsed != nil && parsed.To4() != nil {
+			s.boundHost = parsed.To4().String()
+		}
+	} else {
+		s.boundHost = DetectPrimaryLANIPv4()
+	}
+	if s.running && s.boundPort > 0 && s.activeTicket != nil && !s.pairLocked && time.Now().UTC().Before(s.activeTicket.ExpiresAt) {
+		code := s.activeTicket.Code
+		uri := BuildPairingURI(s.boundHost, s.boundPort, s.tlsID.Fingerprint, s.pubKeyHex, code, s.vaultName)
+		updated := *s.activeTicket
+		updated.URI = uri
+		updated.HostAddr = net.JoinHostPort(s.boundHost, fmt.Sprintf("%d", s.boundPort))
+		s.activeTicket = &updated
+	}
+}
+
 // ListenURL returns the advertised `https://<host>:<port>` URL for peers.
 func (s *LANHostServer) ListenURL() string {
 	s.mu.Lock()
@@ -217,6 +260,12 @@ func (s *LANHostServer) TLSFingerprint() string {
 // GeneratePairingTicket creates a fresh single-use 6-digit pairing code and QR URI,
 // replacing any previous ticket and resetting failed-attempt lockout state.
 func (s *LANHostServer) GeneratePairingTicket(ttl time.Duration) (LANPairingTicket, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.generatePairingTicketLocked(ttl)
+}
+
+func (s *LANHostServer) generatePairingTicketLocked(ttl time.Duration) (LANPairingTicket, error) {
 	if ttl <= 0 {
 		ttl = lanDefaultPairTTL
 	}
@@ -225,13 +274,14 @@ func (s *LANHostServer) GeneratePairingTicket(ttl time.Duration) (LANPairingTick
 		return LANPairingTicket{}, err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	host := s.boundHost
 	port := s.boundPort
 	if host == "" {
-		host = DetectPrimaryLANIPv4()
+		if s.preferredHostIP != "" {
+			host = s.preferredHostIP
+		} else {
+			host = DetectPrimaryLANIPv4()
+		}
 	}
 	if port == 0 {
 		return LANPairingTicket{}, errors.New("lan sync: server must be started before generating a pairing ticket")
@@ -297,6 +347,10 @@ func (s *LANHostServer) RevokePeer(deviceID string) error {
 		return err
 	}
 	s.peers = updated
+	// Keep the host pairing ticket/QR alive when revoking a single peer; auto-refresh if expired or missing.
+	if s.running && s.boundPort > 0 && (s.activeTicket == nil || s.pairLocked || time.Now().UTC().After(s.activeTicket.ExpiresAt)) {
+		_, _ = s.generatePairingTicketLocked(lanDefaultPairTTL)
+	}
 	return nil
 }
 
@@ -343,13 +397,14 @@ func (s *LANHostServer) handlePair(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	if s.pairLocked {
+		s.mu.Unlock()
 		writeJSONError(w, http.StatusTooManyRequests, "pairing locked after too many failed attempts")
 		return
 	}
 	if s.activeTicket == nil || time.Now().UTC().After(s.activeTicket.ExpiresAt) {
+		s.mu.Unlock()
 		writeJSONError(w, http.StatusForbidden, "no active pairing code")
 		return
 	}
@@ -358,10 +413,13 @@ func (s *LANHostServer) handlePair(w http.ResponseWriter, r *http.Request) {
 		if s.failedPairAttempts >= lanMaxPairAttempts {
 			s.pairLocked = true
 			s.activeTicket = nil
+			s.mu.Unlock()
 			writeJSONError(w, http.StatusTooManyRequests, "pairing locked after too many failed attempts")
 			return
 		}
-		writeJSONError(w, http.StatusUnauthorized, fmt.Sprintf("invalid pairing code (%d/%d attempts)", s.failedPairAttempts, lanMaxPairAttempts))
+		attempts := s.failedPairAttempts
+		s.mu.Unlock()
+		writeJSONError(w, http.StatusUnauthorized, fmt.Sprintf("invalid pairing code (%d/%d attempts)", attempts, lanMaxPairAttempts))
 		return
 	}
 
@@ -371,6 +429,7 @@ func (s *LANHostServer) handlePair(w http.ResponseWriter, r *http.Request) {
 
 	token, err := generateBearerToken()
 	if err != nil {
+		s.mu.Unlock()
 		writeJSONError(w, http.StatusInternalServerError, "failed to generate peer token")
 		return
 	}
@@ -397,10 +456,20 @@ func (s *LANHostServer) handlePair(w http.ResponseWriter, r *http.Request) {
 		updated = append(updated, peer)
 	}
 	if err := SaveLANTrustedPeers(s.vaultRoot, updated); err != nil {
+		s.mu.Unlock()
 		writeJSONError(w, http.StatusInternalServerError, "failed to persist trusted peer")
 		return
 	}
 	s.peers = updated
+	onPeersChanged := s.onPeersChanged
+	onVaultMutated := s.onVaultMutated
+	s.mu.Unlock()
+
+	if onPeersChanged != nil {
+		onPeersChanged()
+	} else if onVaultMutated != nil {
+		onVaultMutated()
+	}
 
 	writeJSON(w, http.StatusOK, LANPairResponse{
 		BearerToken:    token,

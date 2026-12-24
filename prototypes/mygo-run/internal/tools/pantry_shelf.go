@@ -3072,7 +3072,11 @@ func (w *Workspace) renderPantryDetailDialog() {
 	openSig := w.pool().Bool("pantry-detail-dlg-open", nil)
 	if !w.PantryDialogOpen {
 		if openSig.Peek() {
-			openSig.Set(false)
+			c.Post(func() {
+				if !w.PantryDialogOpen && openSig.Peek() {
+					openSig.Set(false)
+				}
+			})
 		}
 		ui.Box().Key("pantry-detail-dlg").Children(func() {
 			components.Dialog(openSig, func(ui.Element) {})
@@ -3080,7 +3084,11 @@ func (w *Workspace) renderPantryDetailDialog() {
 		return
 	}
 	if !openSig.Peek() {
-		openSig.Set(true)
+		c.Post(func() {
+			if w.PantryDialogOpen && !openSig.Peek() {
+				openSig.Set(true)
+			}
+		})
 	}
 	// Esc / backdrop dismissal guard: unbacked openSig ensures kit/reactive.go
 	// never clears w.PantryDialogOpen before this watch runs.

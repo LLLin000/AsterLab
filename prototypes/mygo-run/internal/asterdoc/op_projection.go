@@ -160,11 +160,11 @@ func ProjectRunOperation(op RunOperationRecord) RunOperationProjection {
 				}
 				proj.TargetBadge = fmt.Sprintf("%d/1 计时", proj.RecordedUnits)
 			}
-			proj.PlannedSummary = fmt.Sprintf("计划时长 %d 分钟", op.Timer.PlannedSec/60)
+			proj.PlannedSummary = "计划时长 " + formatTimerDurationZH(op.Timer.PlannedSec)
 			if op.Timer.ActualSec != nil {
-				proj.ResolvedSummary = fmt.Sprintf("实际时长 %d 分钟", *op.Timer.ActualSec/60)
+				proj.ResolvedSummary = "实际时长 " + formatTimerDurationZH(*op.Timer.ActualSec)
 				if op.Timer.OvertimeSec > 0 {
-					over := fmt.Sprintf("超时 +%d 分钟", op.Timer.OvertimeSec/60)
+					over := "超时 +" + formatTimerDurationZH(op.Timer.OvertimeSec)
 					proj.ResolvedSummary += "（" + over + "）"
 					proj.DeviationSummary = over
 				}
@@ -708,4 +708,19 @@ func projectWave6RunOperation(op RunOperationRecord) RunOperationProjection {
 		proj.ActualSummary = formatWave4CompletionActual(op.Status, proj.ResolvedSummary, done > 0)
 	}
 	return proj
+}
+
+// formatTimerDurationZH formats elapsed/planned seconds without truncating sub-minute
+// durations to "0 分钟".
+func formatTimerDurationZH(sec int) string {
+	if sec < 0 {
+		sec = 0
+	}
+	if sec < 60 {
+		return fmt.Sprintf("%d 秒", sec)
+	}
+	if sec < 600 && sec%60 != 0 {
+		return fmt.Sprintf("%d 分 %d 秒", sec/60, sec%60)
+	}
+	return fmt.Sprintf("%d 分钟", sec/60)
 }
