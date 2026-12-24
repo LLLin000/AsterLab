@@ -35,22 +35,22 @@ func TestSprint6DarkroomSettingsRenderAndScreenshot(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	if !tt.HasText("暗室夜视") {
-		t.Fatalf("expected Settings -> 外观 to render '暗室夜视' swatch tile")
+	if !tt.HasText("暗室纯黑") {
+		t.Fatalf("expected Settings -> 外观 to render '暗室纯黑' swatch tile")
 	}
-	if !tt.HasText("630nm 纯黑×暗红护眼") {
-		t.Fatalf("expected Settings -> 外观 to render '630nm 纯黑×暗红护眼' subtitle")
+	if !tt.HasText("OLED 纯黑×无偏色低眩光") {
+		t.Fatalf("expected Settings -> 外观 to render 'OLED 纯黑×无偏色低眩光' subtitle")
 	}
 	tok := theme.TokensFor(theme.PresetDarkroom, false, true)
-	if !tok.Dark || tok.Canvas != style.Hex("#000000") || tok.Surface != style.Hex("#0B0303") {
-		t.Fatalf("darkroom tokens must stay pure OLED black/red even when light requested: %+v", tok)
+	if !tok.Dark || tok.Canvas != style.Hex("#000000") || tok.Surface != style.Hex("#0C0C0C") {
+		t.Fatalf("darkroom tokens must stay pure OLED neutral darkroom even when light requested: %+v", tok)
 	}
 
 	img := tt.Image()
 	if img == nil {
 		t.Fatal("expected non-nil rendered image")
 	}
-	shotPath := `C:\Users\Lin\.gemini\antigravity-cli\brain\042e8fc5-a5d2-4389-90fc-0ae4530de957\sprint6-shots\sprint6_darkroom_630nm_settings.png`
+	shotPath := `C:\Users\Lin\.gemini\antigravity-cli\brain\042e8fc5-a5d2-4389-90fc-0ae4530de957\sprint6-shots\sprint6_darkroom_oled_settings.png`
 	if err := os.MkdirAll(filepath.Dir(shotPath), 0o755); err != nil {
 		t.Fatalf("mkdir shot dir: %v", err)
 	}
@@ -91,8 +91,8 @@ func TestSprint6DarkroomSwitchFromLightMode(t *testing.T) {
 	}, 1080, 720, ui.TesterOptions{Dark: false})
 	tt.Frame()
 
-	if err := tt.Click("暗室夜视"); err != nil {
-		t.Fatalf("failed to click '暗室夜视' radio tile in Settings -> 外观: %v", err)
+	if err := tt.Click("暗室纯黑"); err != nil {
+		t.Fatalf("failed to click '暗室纯黑' radio tile in Settings -> 外观: %v", err)
 	}
 	tt.Frame()
 

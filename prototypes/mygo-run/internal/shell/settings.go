@@ -1727,7 +1727,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 					{
 						ID:       "theme-preset",
 						Title:    "配色方案",
-						Keywords: []string{"preset", "paper", "warm", "amber", "zinc", "darkroom", "night", "630nm", "oled", "配色", "画布", "冷瓷", "宣瓷", "琥珀", "普鲁士", "暗室", "夜视", "护眼", "红光"},
+						Keywords: []string{"preset", "paper", "warm", "amber", "zinc", "darkroom", "night", "oled", "配色", "画布", "冷瓷", "宣瓷", "琥珀", "普鲁士", "暗室", "纯黑", "夜间", "护眼"},
 						Stacked:  true,
 						Build: func() {
 							c := ui.Current()
@@ -1747,7 +1747,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 								{theme.PresetWarm, "温润宣瓷", "温润米瓷×釉绿", "松烟秘色"},
 								{theme.PresetAmber, "石板琥珀", "石板雾灰×琥珀", "烟熏胡桃×暖琥珀"},
 								{theme.PresetZinc, "冷玉普鲁士", "冷玉青灰×普鲁士墨", "雾夜石板×普鲁士霜"},
-								{theme.PresetDarkroom, "暗室夜视", "630nm 纯黑×暗红护眼", "630nm 纯黑×暗红护眼"},
+								{theme.PresetDarkroom, "暗室纯黑", "OLED 纯黑×无偏色低眩光", "OLED 纯黑×无偏色低眩光"},
 							}
 							renderPresetTile := func(pr presetSpec) {
 								active := s.ThemePreset == pr.Value

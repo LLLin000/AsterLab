@@ -201,11 +201,11 @@ func TestPresetDarkroomWiring(t *testing.T) {
 	SetActiveLook(PresetDarkroom, true)
 	for _, reqDark := range []bool{false, true} {
 		tk := TokensFor(PresetDarkroom, reqDark, true)
-		if !tk.Dark || tk.Canvas != s.Hex("#000000") || tk.Surface != s.Hex("#0B0303") || tk.Text != s.Hex("#E05A54") {
+		if !tk.Dark || tk.Canvas != s.Hex("#000000") || tk.Surface != s.Hex("#0C0C0C") || tk.Text != s.Hex("#C4C4C4") {
 			t.Fatalf("reqDark=%t PresetDarkroom tokens mismatch: %+v", reqDark, tk)
 		}
-		if tk.DarkroomCanvas != s.Hex("#000000") || tk.DarkroomText != s.Hex("#E05A54") {
-			t.Fatalf("reqDark=%t Darkroom* sub-tokens should stay 630nm red OLED: canvas=%+v text=%+v", reqDark, tk.DarkroomCanvas, tk.DarkroomText)
+		if tk.DarkroomCanvas != s.Hex("#000000") || tk.DarkroomText != s.Hex("#C4C4C4") {
+			t.Fatalf("reqDark=%t Darkroom* sub-tokens should stay achromatic OLED studio darkroom: canvas=%+v text=%+v", reqDark, tk.DarkroomCanvas, tk.DarkroomText)
 		}
 	}
 	if gt := GetTokens(PaletteFor(PresetDarkroom, false, true)); !gt.Dark || gt.Canvas != s.Hex("#000000") {

@@ -32,12 +32,12 @@ func withDarkroom(t tokens.Tokens) Tokens {
 		return Tokens{
 			Tokens:           t,
 			DarkroomCanvas:   s.Hex("#000000"),
-			DarkroomSurface:  s.Hex("#0B0303"),
-			DarkroomElevated: s.Hex("#150707"),
-			DarkroomBorder:   s.RGBA(224, 90, 84, 0.14),
-			DarkroomText:     s.Hex("#E05A54"),
-			DarkroomMuted:    s.Hex("#943B37"),
-			DarkroomBadgeBg:  s.RGBA(11, 3, 3, 0.85),
+			DarkroomSurface:  s.Hex("#0C0C0C"),
+			DarkroomElevated: s.Hex("#141414"),
+			DarkroomBorder:   s.RGBA(255, 255, 255, 0.065),
+			DarkroomText:     s.Hex("#C4C4C4"),
+			DarkroomMuted:    s.Hex("#737373"),
+			DarkroomBadgeBg:  s.RGBA(12, 12, 12, 0.86),
 		}
 	}
 	return Tokens{
