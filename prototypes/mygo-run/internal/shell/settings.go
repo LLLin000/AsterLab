@@ -3677,6 +3677,49 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 			},
 		})
 
+	extLookupVal := "manual"
+	if s.ExternalLookupOffline {
+		extLookupVal = "offline"
+	}
+	extLookupSig := s.strChoiceSignal("ext-lookup-mode-pill", extLookupVal, nil)
+	groups = append(groups, settingsGroup{
+		ID:    "privacy-network",
+		Title: "隐私与网络",
+		Items: []settingsItem{
+			{
+				ID:          "external-reagent-lookup",
+				Title:       "外部试剂档案查询",
+				Description: "仅在手动点击或按 Enter 确认后联网查询公开试剂档案",
+				Keywords:    []string{"external", "reagent", "lookup", "offline", "privacy", "network", "外部", "试剂", "档案", "查询", "离线", "隐私", "网络", "外联"},
+				Stacked:     true,
+				Build: func() {
+					shellSharedPill(tok, extLookupSig, []craft.SharedPillOption[string]{
+						{Value: "manual", Label: "手动确认（推荐）"},
+						{Value: "offline", Label: "离线模式（禁止外联）"},
+					}, craft.SharedPillOptions{
+						MatchKey:  "ext-lookup-mode-pill",
+						FillWidth: isMobile,
+						Compact:   true,
+						Label:     "外部试剂档案查询",
+					}, func(v string) {
+						offline := v == "offline"
+						if offline != s.ExternalLookupOffline {
+							s.ExternalLookupOffline = offline
+							if offline {
+								s.resetExternalLookupState()
+							}
+							if s.OnExternalLookupModeChanged != nil {
+								s.OnExternalLookupModeChanged(offline)
+							}
+							s.notifySettingsChanged()
+							s.Invalidate()
+						}
+					})
+				},
+			},
+		},
+	})
+
 	if len(s.SyncConflicts) > 0 {
 		groups = append(groups, settingsGroup{
 			ID: "sync-conflicts",

@@ -175,6 +175,7 @@ type View struct {
 	OnLocatePantryCode      func(code string)
 	OnOpenPantryDetail      func(code string)
 	LookupPantryReagent     func(codeOrName string) (ReagentCapsuleInfo, bool)
+	OnEnrichPantryReagent   func(codeOrID string, done func(updated ReagentCapsuleInfo, notice string, err error))
 	LookupVivariumCage      func(codeOrID string) (CageHoverInfo, bool)
 	OnDeductPantryReagent   func(codeOrID string, delta float64, unit, operator, note string) (ReagentCapsuleInfo, error)
 	DefaultOperator         string
@@ -270,6 +271,8 @@ type View struct {
 	reagentDilRatio     map[string]*string
 	reagentDilVol       map[string]*string
 	reagentDilUnit      map[string]*string
+	reagentEnrichBusy   map[string]bool
+	reagentEnrichNotice map[string]string
 	stepDayTimeBuf      map[string]*string
 	gridPointerDown     bool
 	gridPointerStart    ui.Point

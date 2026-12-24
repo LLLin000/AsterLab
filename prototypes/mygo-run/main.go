@@ -56,6 +56,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/richtext"
+	"github.com/LLLin000/AsterNous/pkg/source"
 	"github.com/LLLin000/AsterUI/components"
 )
 
@@ -328,6 +329,11 @@ type app struct {
 	runInputSigs     map[string]*ui.Signal[string]
 	runErrByDoc      map[string]string
 	runPlateStates   map[string]*plateui.InteractionState
+
+	reagentLookupMu       sync.Mutex
+	reagentLookup         *source.ReagentLookupService
+	reagentLookupCache    string
+	externalLookupOffline bool
 }
 
 func (a *app) pool() *kit.SignalPool {
@@ -2739,9 +2745,10 @@ type workspaceSession struct {
 	DesignPreview bool                                    `json:"design_preview,omitempty"`
 	DesignSubflow string                                  `json:"design_subflow,omitempty"`
 	Collapsed     map[string]bool                         `json:"collapsed,omitempty"`
-	Page          string                                  `json:"page"`
-	DesignTab     int                                     `json:"design_tab"`
-	UpdatedAt     string                                  `json:"updated_at"`
+	Page                  string                                  `json:"page"`
+	DesignTab             int                                     `json:"design_tab"`
+	ExternalLookupOffline bool                                    `json:"external_lookup_offline,omitempty"`
+	UpdatedAt             string                                  `json:"updated_at"`
 }
 
 func workspaceDataDir() string {
@@ -2788,10 +2795,11 @@ func (a *app) saveSession() {
 	session := workspaceSession{
 		Project: a.shell.Project, DesignID: a.shell.Selected,
 		Page: a.shell.PageName(), DesignTab: a.designTab,
-		CanvasLayouts: a.designLayouts,
-		AssetRoots:    a.assetRoots,
-		DesignPaths:   a.designPaths,
-		UpdatedAt:     time.Now().Format(time.RFC3339),
+		CanvasLayouts:         a.designLayouts,
+		AssetRoots:            a.assetRoots,
+		DesignPaths:           a.designPaths,
+		ExternalLookupOffline: a.externalLookupOffline,
+		UpdatedAt:             time.Now().Format(time.RFC3339),
 	}
 	if a.snap.RunID != "" {
 		// The selected Run belongs to the workspace, not only to the Run page.
@@ -2853,6 +2861,11 @@ func (a *app) restoreSession() {
 	if session.Project != "" {
 		a.shell.Project = session.Project
 	}
+	a.externalLookupOffline = session.ExternalLookupOffline
+	if a.shell != nil {
+		a.shell.ExternalLookupOffline = session.ExternalLookupOffline
+	}
+	a.ensureReagentLookupService()
 	loadedRun := false
 	if session.RunID != "" {
 		a.selectRun(session.RunID)
@@ -5090,11 +5103,413 @@ func (a *app) newToolsWorkspace() *tools.Workspace {
 		WritebackToTarget: func(target tools.ToolWritebackTarget, preview tools.WritebackPreview) error {
 			return a.writebackToTarget(target, preview)
 		},
+		ClassifyReagentInput: func(raw string) tools.ReagentInputHint {
+			c := source.ClassifyReagentInput(raw)
+			return tools.ReagentInputHint{
+				Kind:       string(c.Kind),
+				Vendor:     c.Vendor,
+				CatalogNo:  c.CatalogNo,
+				CAS:        c.CAS,
+				RRID:       c.RRID,
+				ProductURL: c.ProductURL,
+				Lookupable: c.Lookupable,
+			}
+		},
+		ExtractReagentFromText: func(raw, pageURL string) tools.ReagentLookupPreview {
+			return reagentProfileToTools(source.ExtractReagentFromPastedText(raw, pageURL))
+		},
+		ExtractReagentFromPDF: func(pdfBytes []byte, filename string) (tools.ReagentLookupPreview, error) {
+			p, err := source.ExtractReagentFromPDF(pdfBytes, filename)
+			if err != nil {
+				return tools.ReagentLookupPreview{}, err
+			}
+			return reagentProfileToTools(p), nil
+		},
+		LookupReagent: func(ctx context.Context, raw string) (tools.ReagentLookupPreview, error) {
+			p, err := a.ensureReagentLookupService().Lookup(ctx, raw)
+			if err != nil {
+				return tools.ReagentLookupPreview{}, err
+			}
+			return reagentProfileToTools(p), nil
+		},
+		ExternalLookupOffline: func() bool {
+			return a.externalLookupOffline
+		},
 	})
 	if a.vault != nil && strings.TrimSpace(a.vault.Root) != "" {
 		ws.PantryExportDir = filepath.Join(a.vault.Root, "exports")
 	}
 	return ws
+}
+
+func (a *app) ensureReagentLookupService() *source.ReagentLookupService {
+	a.reagentLookupMu.Lock()
+	cachePath := ""
+	if a.vault != nil && strings.TrimSpace(a.vault.Root) != "" {
+		cachePath = filepath.Join(a.vault.Root, ".asterlab", "cache", "reagent_lookup.json")
+	} else if dir := workspaceDataDir(); dir != "" {
+		cachePath = filepath.Join(dir, "cache", "reagent_lookup.json")
+	}
+	mode := source.LookupModeManual
+	if a.externalLookupOffline {
+		mode = source.LookupModeOffline
+	}
+	if a.reagentLookup != nil && a.reagentLookupCache == cachePath {
+		a.reagentLookup.SetMode(mode)
+		svc := a.reagentLookup
+		a.reagentLookupMu.Unlock()
+		return svc
+	}
+	a.reagentLookupCache = cachePath
+	svc := source.NewReagentLookupService(source.ReagentLookupConfig{
+		Router:    source.NewRouter(source.RouterConfig{}),
+		CachePath: cachePath,
+		Mode:      mode,
+	})
+	a.reagentLookup = svc
+	sh := a.shell
+	a.reagentLookupMu.Unlock()
+	if sh != nil {
+		sh.SyncNousReagentLookup(svc)
+	}
+	return svc
+}
+
+func (a *app) setExternalLookupOffline(offline bool) {
+	a.externalLookupOffline = offline
+	if a.shell != nil {
+		a.shell.ExternalLookupOffline = offline
+	}
+	svc := a.ensureReagentLookupService()
+	if offline {
+		svc.SetMode(source.LookupModeOffline)
+	} else {
+		svc.SetMode(source.LookupModeManual)
+	}
+	if a.shell != nil {
+		a.shell.SyncNousReagentLookup(svc)
+	}
+	a.saveSession()
+}
+
+func reagentProfileToTools(p source.ReagentProfile) tools.ReagentLookupPreview {
+	var sources map[string]string
+	if len(p.Sources) > 0 {
+		sources = make(map[string]string, len(p.Sources))
+		for k, v := range p.Sources {
+			sources[k] = string(v)
+		}
+	}
+	return tools.ReagentLookupPreview{
+		Name:                p.Name,
+		Vendor:              p.Vendor,
+		CatalogNo:           p.CatalogNo,
+		LotNo:               p.LotNo,
+		ExpiresOn:           p.ExpiresOn,
+		CAS:                 p.CAS,
+		RRID:                p.RRID,
+		MolecularFormula:    p.MolecularFormula,
+		MolecularWeight:     p.MolecularWeight,
+		StorageTemp:         p.StorageTemp,
+		LightSensitive:      p.LightSensitive,
+		PackQty:             p.PackQty,
+		PackUnit:            p.PackUnit,
+		VolumeNote:          p.VolumeNote,
+		ShelfLifeDays:       p.ShelfLifeDays,
+		OpenedShelfLifeDays: p.OpenedShelfLifeDays,
+		ProductURL:          p.ProductURL,
+		SDSURL:              p.SDSURL,
+		Notes:               p.Notes,
+		ItemType:            p.ItemType,
+		SampleKind:          p.SampleKind,
+		AdapterName:         p.AdapterName,
+		AdapterTier:         p.AdapterTier,
+		Sources:             sources,
+		SourceLabel:         p.SourceLabel,
+		FromCache:           p.FromCache,
+		NeedsTextPaste:      p.NeedsTextPaste,
+		Notice:              p.Notice,
+	}
+}
+
+func reagentProfileToShell(p source.ReagentProfile) shell.ExternalReagentPreview {
+	var sources map[string]string
+	if len(p.Sources) > 0 {
+		sources = make(map[string]string, len(p.Sources))
+		for k, v := range p.Sources {
+			sources[k] = string(v)
+		}
+	}
+	return shell.ExternalReagentPreview{
+		Name:                p.Name,
+		Vendor:              p.Vendor,
+		CatalogNo:           p.CatalogNo,
+		CAS:                 p.CAS,
+		RRID:                p.RRID,
+		MolecularFormula:    p.MolecularFormula,
+		MolecularWeight:     p.MolecularWeight,
+		StorageTemp:         p.StorageTemp,
+		LightSensitive:      p.LightSensitive,
+		PackQty:             p.PackQty,
+		PackUnit:            p.PackUnit,
+		VolumeNote:          p.VolumeNote,
+		ShelfLifeDays:       p.ShelfLifeDays,
+		OpenedShelfLifeDays: p.OpenedShelfLifeDays,
+		ProductURL:          p.ProductURL,
+		SDSURL:              p.SDSURL,
+		Notes:               p.Notes,
+		ItemType:            p.ItemType,
+		SampleKind:          p.SampleKind,
+		AdapterName:         p.AdapterName,
+		AdapterTier:         p.AdapterTier,
+		SourceLabel:         p.SourceLabel,
+		Sources:             sources,
+		FromCache:           p.FromCache,
+		NeedsTextPaste:      p.NeedsTextPaste,
+		Notice:              p.Notice,
+	}
+}
+
+func shellPreviewToTools(p shell.ExternalReagentPreview) tools.ReagentLookupPreview {
+	var sources map[string]string
+	if len(p.Sources) > 0 {
+		sources = make(map[string]string, len(p.Sources))
+		for k, v := range p.Sources {
+			sources[k] = v
+		}
+	}
+	return tools.ReagentLookupPreview{
+		Name:                p.Name,
+		Vendor:              p.Vendor,
+		CatalogNo:           p.CatalogNo,
+		CAS:                 p.CAS,
+		RRID:                p.RRID,
+		MolecularFormula:    p.MolecularFormula,
+		MolecularWeight:     p.MolecularWeight,
+		StorageTemp:         p.StorageTemp,
+		LightSensitive:      p.LightSensitive,
+		PackQty:             p.PackQty,
+		PackUnit:            p.PackUnit,
+		VolumeNote:          p.VolumeNote,
+		ShelfLifeDays:       p.ShelfLifeDays,
+		OpenedShelfLifeDays: p.OpenedShelfLifeDays,
+		ProductURL:          p.ProductURL,
+		SDSURL:              p.SDSURL,
+		Notes:               p.Notes,
+		ItemType:            p.ItemType,
+		SampleKind:          p.SampleKind,
+		AdapterName:         p.AdapterName,
+		AdapterTier:         p.AdapterTier,
+		Sources:             sources,
+		SourceLabel:         p.SourceLabel,
+		FromCache:           p.FromCache,
+		NeedsTextPaste:      p.NeedsTextPaste,
+		Notice:              p.Notice,
+	}
+}
+
+func (a *app) insertReagentRefInActiveDoc(p shell.ExternalReagentPreview) {
+	label := strings.TrimSpace(p.Name)
+	if label == "" {
+		label = strings.TrimSpace(strings.TrimSpace(p.Vendor + " " + p.CatalogNo))
+	}
+	if label == "" {
+		label = firstNonEmpty(p.CAS, p.RRID, "试剂")
+	}
+	code := strings.TrimSpace(firstNonEmpty(p.CatalogNo, p.CAS, p.RRID, label))
+	ref := fmt.Sprintf("[@%s](asterlab://pantry?code=%s)", label, url.QueryEscape(code))
+	if a.shell == nil || a.docStore == nil || a.vault == nil {
+		return
+	}
+	tab := a.shell.ActiveTab()
+	if tab == nil || tab.FilePath == "" || !strings.HasSuffix(strings.ToLower(tab.FilePath), ".asterml") {
+		a.shell.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "请先打开一个实验记录文档再插入 @试剂"})
+		return
+	}
+	ld, err := a.docStore.Open(tab.FilePath)
+	if err != nil {
+		a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "无法插入引用：" + err.Error()})
+		return
+	}
+	next := ld.Source
+	if next != "" && !strings.HasSuffix(next, "\n") {
+		next += "\n"
+	}
+	next += ref + "\n"
+	if err := a.commitDocumentEdit(tab.FilePath, next, true); err != nil {
+		return
+	}
+	a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "已插入试剂引用：" + label})
+	a.invalidateUI()
+}
+
+func (a *app) attachReagentEnrichHookToLiveViews() {
+	for _, lv := range a.liveViews {
+		if lv != nil && lv.OnEnrichPantryReagent == nil {
+			lv.OnEnrichPantryReagent = a.enrichPantryReagent
+		}
+	}
+}
+
+func (a *app) enrichPantryReagent(codeOrID string, done func(asterdoc.ReagentCapsuleInfo, string, error)) {
+	if a.tools == nil {
+		a.tools = a.newToolsWorkspace()
+	}
+	a.tools.EnsurePantryMetaLoaded()
+	key := strings.TrimSpace(codeOrID)
+	var target *runs.PantryItem
+	for i := range a.tools.Pantry.Items {
+		it := &a.tools.Pantry.Items[i]
+		if strings.EqualFold(it.ID, key) || strings.EqualFold(it.LabelCode, key) || strings.EqualFold(it.Name, key) {
+			cp := *it
+			target = &cp
+			break
+		}
+	}
+	if target == nil {
+		if done != nil {
+			done(asterdoc.ReagentCapsuleInfo{}, "", fmt.Errorf("未找到试剂"))
+		}
+		return
+	}
+	meta := a.tools.PantryMeta[target.ID]
+	query := firstNonEmpty(strings.TrimSpace(meta.ProductURL), strings.TrimSpace(meta.CatalogNo), strings.TrimSpace(target.Name))
+	if query == "" {
+		if done != nil {
+			done(asterdoc.ReagentCapsuleInfo{}, "", fmt.Errorf("缺少货号或链接"))
+		}
+		return
+	}
+	svc := a.ensureReagentLookupService()
+	ctxUI := ui.Current()
+	post := func(fn func()) {
+		if ctxUI != nil {
+			ctxUI.Post(fn)
+		} else {
+			fn()
+		}
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		profile, err := svc.Lookup(ctx, query)
+		post(func() {
+			if err != nil {
+				if done != nil {
+					done(asterdoc.ReagentCapsuleInfo{}, "", err)
+				}
+				return
+			}
+			if profile.NeedsTextPaste && profile.StorageTemp == "" && profile.PackQty == 0 && profile.CAS == "" && profile.MolecularWeight == "" {
+				notice := firstNonEmpty(profile.Notice, "该官网需复制页面文字后在试剂详情本地解析")
+				if done != nil {
+					done(asterdoc.ReagentCapsuleInfo{}, notice, nil)
+				}
+				return
+			}
+			changed := 0
+			item := *target
+			curMeta := a.tools.PantryMeta[item.ID]
+			upsert := runs.PantryUpsert{
+				ID:                  item.ID,
+				Name:                item.Name,
+				Location:            item.Location,
+				PurchasedOn:         item.PurchasedOn,
+				OpenedOn:            item.OpenedOn,
+				ShelfLifeDays:       item.ShelfLifeDays,
+				OpenedShelfLifeDays: item.OpenedShelfLifeDays,
+				Exhausted:           item.Exhausted,
+			}
+			rev := item.Revision
+			upsert.ExpectedRevision = &rev
+
+			if strings.TrimSpace(upsert.Location) == "" && strings.TrimSpace(profile.StorageTemp) != "" {
+				upsert.Location = profile.StorageTemp
+				if profile.LightSensitive && strings.Contains(strings.ToLower(profile.StorageTemp), "rt") {
+					upsert.Location = "常温避光"
+				}
+				changed++
+			}
+			if upsert.ShelfLifeDays == nil && profile.ShelfLifeDays > 0 {
+				d := uint32(profile.ShelfLifeDays)
+				upsert.ShelfLifeDays = &d
+				changed++
+			}
+			if upsert.OpenedShelfLifeDays == nil && profile.OpenedShelfLifeDays > 0 {
+				d := uint32(profile.OpenedShelfLifeDays)
+				upsert.OpenedShelfLifeDays = &d
+				changed++
+			}
+			if curMeta.RemainingQty == 0 && profile.PackQty > 0 {
+				curMeta.RemainingQty = profile.PackQty
+				if strings.TrimSpace(curMeta.QtyUnit) == "" && strings.TrimSpace(profile.PackUnit) != "" {
+					curMeta.QtyUnit = profile.PackUnit
+				}
+				changed++
+			}
+			if strings.TrimSpace(curMeta.VolumeNote) == "" && strings.TrimSpace(profile.VolumeNote) != "" {
+				curMeta.VolumeNote = profile.VolumeNote
+				changed++
+			}
+			if strings.TrimSpace(curMeta.ProductURL) == "" && strings.TrimSpace(profile.ProductURL) != "" {
+				curMeta.ProductURL = profile.ProductURL
+				changed++
+			}
+			if strings.TrimSpace(curMeta.Notes) == "" {
+				var parts []string
+				if profile.CAS != "" {
+					parts = append(parts, "CAS "+profile.CAS)
+				}
+				if profile.RRID != "" {
+					parts = append(parts, profile.RRID)
+				}
+				if profile.MolecularWeight != "" {
+					parts = append(parts, "MW "+profile.MolecularWeight)
+				}
+				if profile.LightSensitive {
+					parts = append(parts, "避光保存")
+				}
+				if profile.Notes != "" {
+					parts = append(parts, profile.Notes)
+				}
+				if len(parts) > 0 {
+					curMeta.Notes = strings.Join(parts, " · ")
+					changed++
+				}
+			}
+
+			if changed > 0 {
+				if _, uErr := a.localUpsertPantry(upsert); uErr == nil {
+					a.tools.PantryMeta[item.ID] = curMeta
+					_ = a.savePantryMeta(a.tools.PantryMeta)
+					a.tools.ReloadPantry()
+					a.syncPantrySnapshotToShell()
+				}
+			}
+			notice := fmt.Sprintf("已补全 %d 项空白字段", changed)
+			if changed == 0 {
+				notice = firstNonEmpty(profile.Notice, "暂无可补全的空白字段")
+			}
+			if a.shell != nil {
+				a.shell.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: notice})
+			}
+			info := asterdoc.ReagentCapsuleInfo{
+				ID:           item.ID,
+				Name:         item.Name,
+				LabelCode:    item.LabelCode,
+				CatalogNo:    curMeta.CatalogNo,
+				ProductURL:   curMeta.ProductURL,
+				Notes:        curMeta.Notes,
+				Location:     upsert.Location,
+				RemainingQty: curMeta.RemainingQty,
+				QtyUnit:      curMeta.QtyUnit,
+				Status:       item.Status,
+			}
+			if done != nil {
+				done(info, notice, nil)
+			}
+		})
+	}()
 }
 
 func (a *app) linkedDocsForResource(cage bool, codes ...string) []tools.LinkedDocRef {
@@ -5525,6 +5940,51 @@ func main() {
 				a.shell.OpenPantryTab()
 			}
 		},
+		ExternalLookupOffline: a.externalLookupOffline,
+		OnClassifyReagentQuery: func(query string) bool {
+			return source.ClassifyReagentInput(query).Lookupable
+		},
+		OnLookupExternalReagent: func(query string, done func(shell.ExternalReagentPreview, error)) {
+			svc := a.ensureReagentLookupService()
+			ctxUI := ui.Current()
+			post := func(fn func()) {
+				if ctxUI != nil {
+					ctxUI.Post(fn)
+				} else {
+					fn()
+				}
+			}
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				defer cancel()
+				p, err := svc.Lookup(ctx, query)
+				post(func() {
+					if done != nil {
+						if err != nil {
+							done(shell.ExternalReagentPreview{}, err)
+							return
+						}
+						done(reagentProfileToShell(p), nil)
+					}
+				})
+			}()
+		},
+		OnPrefillNewReagent: func(p shell.ExternalReagentPreview) {
+			if a.tools == nil {
+				a.tools = a.newToolsWorkspace()
+			}
+			a.tools.Active = tools.ToolPantry
+			if a.shell != nil {
+				a.shell.OpenPantryTab()
+			}
+			a.tools.OpenNewPantryDialogWithProfile(shellPreviewToTools(p))
+		},
+		OnInsertReagentRef: func(p shell.ExternalReagentPreview) {
+			a.insertReagentRefInActiveDoc(p)
+		},
+		OnExternalLookupModeChanged: func(offline bool) {
+			a.setExternalLookupOffline(offline)
+		},
 		OnOpenScheduleEvent: func(ev schedule.Event) {
 			if a.tools == nil {
 				a.tools = a.newToolsWorkspace()
@@ -5583,6 +6043,7 @@ func main() {
 		},
 		RenderTabContent: func(pane *shell.PaneNode, tab shell.WorkspaceTab) {
 			a.renderVaultTabContent(pane, tab)
+			a.attachReagentEnrichHookToLiveViews()
 		},
 		RenderPantryContent: func() {
 			a.renderStandalonePantry()
@@ -5736,6 +6197,7 @@ func main() {
 		Content: func() { contentPage(a) },
 	}
 	a.wireHomeAndWorkbenchCallbacks()
+	a.shell.SetNousReagentLookupProvider(a.ensureReagentLookupService)
 
 	// runui workspace.
 	cb := runui.Callbacks{

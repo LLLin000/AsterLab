@@ -51,6 +51,12 @@ func centerSearchSnippet(raw, query string, maxRunes int) string {
 		}
 	}
 	if matchIdx < 0 {
+		if fStart, fLen, ok := vault.FindFoldedRuneSpan(s, query); ok {
+			matchIdx = fStart
+			qRunes = make([]rune, fLen)
+		}
+	}
+	if matchIdx < 0 {
 		return prefix + string(runes[:maxRunes]) + "…"
 	}
 	start := matchIdx - (maxRunes-len(qRunes))/2
@@ -84,25 +90,32 @@ func isRelevantSemanticHit(h vault.SearchHit, query string) bool {
 		return false
 	}
 	bodySnip := strings.TrimPrefix(h.Snippet, "语义相近 · ")
-	hay := strings.ToLower(h.Title + " " + h.Folder + " " + h.RelPath + " " + bodySnip)
-	if strings.Contains(hay, q) {
+	rawHay := h.Title + " " + h.Folder + " " + h.RelPath + " " + bodySnip
+	hay := strings.ToLower(rawHay)
+	foldHay := vault.FoldSearchText(rawHay)
+	foldQ := vault.FoldSearchText(q)
+	if strings.Contains(hay, q) || (foldQ != "" && strings.Contains(foldHay, foldQ)) {
 		return true
 	}
 	// Multi-term queries require >= 60% of terms to appear in the hit text.
 	if fields := strings.Fields(q); len(fields) > 1 {
 		matched := 0
 		for _, f := range fields {
-			if len([]rune(f)) >= 2 && strings.Contains(hay, f) {
+			ff := vault.FoldSearchText(f)
+			if len([]rune(f)) >= 2 && (strings.Contains(hay, f) || (ff != "" && strings.Contains(foldHay, ff))) {
 				matched++
 			}
 		}
 		return float64(matched)/float64(len(fields)) >= 0.6
 	}
-	qRunes := []rune(q)
+	qRunes := []rune(foldQ)
+	if len(qRunes) == 0 {
+		qRunes = []rune(q)
+	}
 	if len(qRunes) < 3 {
 		return false
 	}
-	// Single-token non-substring semantic hits require >= 50% unique rune-bigram recall.
+	// Single-token non-substring semantic hits require >= 72% unique rune-bigram recall.
 	seen := make(map[string]struct{}, len(qRunes)-1)
 	total, matched := 0, 0
 	for i := 0; i+1 < len(qRunes); i++ {
@@ -112,7 +125,7 @@ func isRelevantSemanticHit(h vault.SearchHit, query string) bool {
 		}
 		seen[bg] = struct{}{}
 		total++
-		if strings.Contains(hay, bg) {
+		if strings.Contains(hay, bg) || strings.Contains(foldHay, bg) {
 			matched++
 		}
 	}
@@ -152,13 +165,28 @@ func (s *Shell) refreshGlobalSearch() {
 		}
 		return
 	}
-	lq := strings.ToLower(q)
+	fields := strings.Fields(strings.ToLower(q))
+	foldFields := make([]string, len(fields))
+	for i, f := range fields {
+		foldFields[i] = vault.FoldSearchText(f)
+	}
 	var hits []vault.SearchHit
 	for _, exp := range s.resolvedExperiments() {
-		if strings.Contains(strings.ToLower(exp.Title+" "+exp.Summary+" "+exp.FilePath), lq) {
+		rawHay := exp.Title + " " + exp.Summary + " " + exp.FilePath
+		lowHay := strings.ToLower(rawHay)
+		foldHay := vault.FoldSearchText(rawHay)
+		allMatch := len(fields) > 0
+		for i, f := range fields {
+			ff := foldFields[i]
+			if !strings.Contains(lowHay, f) && (ff == "" || !strings.Contains(foldHay, ff)) {
+				allMatch = false
+				break
+			}
+		}
+		if allMatch {
 			snip := firstNonEmptyStr(exp.Summary, string(exp.Stage))
-			if strings.Contains(strings.ToLower(exp.Summary), lq) {
-				snip = centerSearchSnippet(exp.Summary, q, 60)
+			if snip != "" {
+				snip = centerSearchSnippet(snip, q, 60)
 			}
 			hits = append(hits, vault.SearchHit{
 				RelPath: exp.FilePath,
@@ -388,7 +416,7 @@ func (s *Shell) renderGlobalSearchModal() {
 			panel.OnShortcut(ui.Cmd, ui.KeyO, func() {
 				s.GlobalSearchOpen = false
 				openSig.Set(false)
-				s.PaletteMode = "files"
+				s.PaletteMode = ""
 				s.PaletteOpen = true
 				s.PaletteCursor = 0
 				s.Invalidate()

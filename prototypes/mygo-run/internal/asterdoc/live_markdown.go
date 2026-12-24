@@ -245,6 +245,9 @@ type liveCalloutHooks struct {
 	onToggleFold  func(key string, nextFolded bool)
 	onToggleTimer func(moduleID string)
 	lookupReagent func(codeOrName string) (ReagentCapsuleInfo, bool)
+	enrichReagent func(codeOrID string)
+	isEnriching   func(codeOrID string) bool
+	enrichNotice  func(codeOrID string) string
 	lookupCage    func(codeOrID string) (CageHoverInfo, bool)
 }
 
@@ -1024,9 +1027,9 @@ func computeLivePreviewDecorationsFull(
 									})
 									if calloutHooks != nil && calloutHooks.lookupReagent != nil {
 										if rInfo, ok := calloutHooks.lookupReagent(codeCapture); ok {
-											renderReagentHoverPreview(pill, tok, rInfo, rawLabel)
+											renderReagentHoverPreview(pill, tok, rInfo, rawLabel, calloutHooks)
 										} else if rInfo, ok := calloutHooks.lookupReagent(rawLabel); ok {
-											renderReagentHoverPreview(pill, tok, rInfo, rawLabel)
+											renderReagentHoverPreview(pill, tok, rInfo, rawLabel, calloutHooks)
 										} else if hasInfo {
 											renderReagentHoverPreview(pill, tok, ReagentCapsuleInfo{
 												ID:        pInfo.ID,
@@ -1034,7 +1037,7 @@ func computeLivePreviewDecorationsFull(
 												LabelCode: pInfo.LabelCode,
 												Location:  pInfo.Location,
 												Status:    pInfo.Status,
-											}, rawLabel)
+											}, rawLabel, calloutHooks)
 										} else {
 											components.Tooltip(pill, tip)
 										}
@@ -1045,7 +1048,7 @@ func computeLivePreviewDecorationsFull(
 											LabelCode: pInfo.LabelCode,
 											Location:  pInfo.Location,
 											Status:    pInfo.Status,
-										}, rawLabel)
+										}, rawLabel, calloutHooks)
 									} else {
 										components.Tooltip(pill, tip)
 									}
@@ -2535,6 +2538,9 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			},
 			onToggleTimer: v.toggleTimerByID,
 			lookupReagent: v.lookupReagentCapsule,
+			enrichReagent: v.triggerReagentEnrich,
+			isEnriching:   v.isReagentEnrichBusy,
+			enrichNotice:  v.getReagentEnrichNotice,
 			lookupCage:    v.LookupVivariumCage,
 		}
 		styles, repls, diags := computeLivePreviewDecorationsFull(
@@ -3946,6 +3952,15 @@ func (v *View) renderRelationHoverContent(tok theme.Tokens, rr ResolvedRelation)
 		if rr.Note != "" {
 			ui.Text("备注: "+rr.Note).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 		}
+		if v.OnEnrichPantryReagent != nil {
+			for _, tc := range rr.Contexts {
+				if rInfo, ok := v.lookupReagentCapsule(tc.ObjectID); ok && reagentNeedsEnrich(rInfo) {
+					key := firstNonEmpty(rInfo.ID, rInfo.LabelCode, tc.ObjectID)
+					v.renderReagentEnrichGhostRow(tok, key)
+					break
+				}
+			}
+		}
 	})
 }
 
@@ -4225,7 +4240,105 @@ func (v *View) applyMobileMentionSelection(it editor.Completion) {
 	}
 }
 
-func renderReagentHoverPreview(trigger ui.Element, tok theme.Tokens, info ReagentCapsuleInfo, fallbackName string) {
+func reagentNeedsEnrich(info ReagentCapsuleInfo) bool {
+	hasIdentifier := strings.TrimSpace(info.CatalogNo) != "" || strings.TrimSpace(info.ProductURL) != ""
+	if !hasIdentifier {
+		return false
+	}
+	missingLoc := strings.TrimSpace(info.Location) == ""
+	missingNotes := strings.TrimSpace(info.Notes) == ""
+	missingSpec := info.InitialQty <= 0 && info.RemainingQty <= 0
+	return missingLoc || missingNotes || missingSpec
+}
+
+func (v *View) isReagentEnrichBusy(codeOrID string) bool {
+	if v == nil || v.reagentEnrichBusy == nil {
+		return false
+	}
+	return v.reagentEnrichBusy[strings.TrimSpace(codeOrID)]
+}
+
+func (v *View) getReagentEnrichNotice(codeOrID string) string {
+	if v == nil || v.reagentEnrichNotice == nil {
+		return ""
+	}
+	return v.reagentEnrichNotice[strings.TrimSpace(codeOrID)]
+}
+
+func (v *View) triggerReagentEnrich(codeOrID string) {
+	if v == nil || v.OnEnrichPantryReagent == nil {
+		return
+	}
+	key := strings.TrimSpace(codeOrID)
+	if key == "" {
+		return
+	}
+	if v.reagentEnrichBusy == nil {
+		v.reagentEnrichBusy = map[string]bool{}
+	}
+	if v.reagentEnrichNotice == nil {
+		v.reagentEnrichNotice = map[string]string{}
+	}
+	if v.reagentEnrichBusy[key] {
+		return
+	}
+	v.reagentEnrichBusy[key] = true
+	v.reagentEnrichNotice[key] = ""
+	v.invalidate()
+	v.OnEnrichPantryReagent(key, func(_ ReagentCapsuleInfo, notice string, err error) {
+		delete(v.reagentEnrichBusy, key)
+		if err != nil {
+			v.reagentEnrichNotice[key] = "补全未命中：" + err.Error()
+		} else if strings.TrimSpace(notice) != "" {
+			v.reagentEnrichNotice[key] = strings.TrimSpace(notice)
+		} else {
+			v.reagentEnrichNotice[key] = "已补全空白档案"
+		}
+		v.invalidate()
+	})
+}
+
+func (v *View) renderReagentEnrichGhostRow(tok theme.Tokens, key string) {
+	busy := v.isReagentEnrichBusy(key)
+	notice := v.getReagentEnrichNotice(key)
+	renderReagentEnrichActionRow(tok, key, busy, notice, func() {
+		v.triggerReagentEnrich(key)
+	})
+}
+
+func renderReagentEnrichActionRow(tok theme.Tokens, key string, busy bool, notice string, onClick func()) {
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(float32(tok.Spacing8))).Children(func() {
+		if strings.TrimSpace(notice) != "" {
+			ui.Text(notice).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+		} else {
+			ui.Spacer()
+		}
+		label := "✦ 补全档案"
+		fg := tok.Accent
+		if busy {
+			label = "补全中…"
+			fg = tok.TextMuted
+		}
+		btn := ui.ButtonBase().Key("hover-enrich-reagent-"+key).Label(label).
+			Style(
+				style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+				style.Radius(float32(tok.PillRadius)),
+				style.Background(tok.GhostHover),
+				style.Align(style.Center),
+				style.NoShrink(true),
+			).
+			OnClick(func() {
+				if !busy && onClick != nil {
+					onClick()
+				}
+			})
+		btn.Children(func() {
+			ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(fg), style.SingleLine(true))
+		})
+	})
+}
+
+func renderReagentHoverPreview(trigger ui.Element, tok theme.Tokens, info ReagentCapsuleInfo, fallbackName string, hooks *liveCalloutHooks) {
 	components.PreviewCard(trigger, func(panel ui.Element) {
 		panel.Style(
 			style.Width(float32(tok.Spacing48)*5),
@@ -4302,6 +4415,17 @@ func renderReagentHoverPreview(trigger ui.Element, tok theme.Tokens, info Reagen
 						style.Radius(float32(tok.PillRadius)),
 						style.Background(barCol),
 					)
+				})
+			}
+			if hooks != nil && hooks.enrichReagent != nil && reagentNeedsEnrich(info) {
+				key := firstNonEmpty(info.ID, info.LabelCode, fallbackName)
+				busy := hooks.isEnriching != nil && hooks.isEnriching(key)
+				notice := ""
+				if hooks.enrichNotice != nil {
+					notice = hooks.enrichNotice(key)
+				}
+				renderReagentEnrichActionRow(tok, key, busy, notice, func() {
+					hooks.enrichReagent(key)
 				})
 			}
 		})

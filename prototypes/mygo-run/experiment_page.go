@@ -1953,6 +1953,8 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 					Name:         it.Name,
 					LabelCode:    it.LabelCode,
 					CatalogNo:    meta.CatalogNo,
+					ProductURL:   meta.ProductURL,
+					Notes:        meta.Notes,
 					Location:     loc,
 					ExpiresOn:    it.ExpiresOn,
 					RemainingQty: meta.RemainingQty,

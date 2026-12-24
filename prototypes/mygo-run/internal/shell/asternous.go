@@ -17,6 +17,7 @@ import (
 	"asterlab-mygo-prototype/internal/vault"
 
 	asternous "github.com/LLLin000/AsterNous"
+	"github.com/LLLin000/AsterNous/pkg/source"
 	nousui "github.com/LLLin000/AsterNous/ui"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/geo"
@@ -75,9 +76,10 @@ type nousSelectionBinding struct {
 }
 
 var (
-	nousLiveDocProviders weakShellMap[func() *vault.LiveDocument]
-	nousPendingSelection weakShellMap[nousSelectionBinding]
-	nousStoreGenSigs     weakShellMap[*ui.Signal[int]]
+	nousLiveDocProviders       weakShellMap[func() *vault.LiveDocument]
+	nousReagentLookupProviders weakShellMap[func() *source.ReagentLookupService]
+	nousPendingSelection       weakShellMap[nousSelectionBinding]
+	nousStoreGenSigs           weakShellMap[*ui.Signal[int]]
 
 	nousSecretsMu       sync.Mutex
 	nousSecretsFallback = map[string]string{}
@@ -182,6 +184,30 @@ func (s *Shell) SetNousLiveDocProvider(fn func() *vault.LiveDocument) {
 func (s *Shell) nousLiveDocProvider() func() *vault.LiveDocument {
 	fn, _ := nousLiveDocProviders.get(s)
 	return fn
+}
+
+// SetNousReagentLookupProvider wires the shared *source.ReagentLookupService
+// accessor so AsterNous Harness sessions reuse the host app's Vault cache,
+// per-host rate limiter, and offline mode toggle.
+func (s *Shell) SetNousReagentLookupProvider(fn func() *source.ReagentLookupService) {
+	nousReagentLookupProviders.set(s, fn)
+}
+
+func (s *Shell) nousReagentLookup() *source.ReagentLookupService {
+	fn, _ := nousReagentLookupProviders.get(s)
+	if fn == nil {
+		return nil
+	}
+	return fn()
+}
+
+// SyncNousReagentLookup pushes a freshly created or updated shared
+// ReagentLookupService into the live AsterNous controller if one exists.
+func (s *Shell) SyncNousReagentLookup(svc *source.ReagentLookupService) {
+	if s == nil || s.nousCtrl == nil {
+		return
+	}
+	s.nousCtrl.SetReagentLookup(svc)
 }
 
 func (s *Shell) activeNousPendingSelection() string {
@@ -516,8 +542,9 @@ func (s *Shell) ensureNous() *nousadapter.LiveController {
 			s.nousStore,
 			postFn,
 			nousadapter.LiveControllerOptions{
-				ACIMode: asternous.ACINLRouter,
-				Advisor: s.nousAdvisor,
+				ACIMode:       asternous.ACINLRouter,
+				Advisor:       s.nousAdvisor,
+				ReagentLookup: s.nousReagentLookup(),
 			},
 		)
 		s.nousCtrl.SetOnTurnSent(s.clearNousPendingSelection)

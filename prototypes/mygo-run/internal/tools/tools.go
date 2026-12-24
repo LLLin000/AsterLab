@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -139,6 +140,11 @@ type Callbacks struct {
 	WritebackToTarget      func(target ToolWritebackTarget, preview WritebackPreview) error
 	ListWritebackTargets   func() []WritebackDocOption
 	LookupWritebackDocHash func(docPath string) string
+	ClassifyReagentInput   func(raw string) ReagentInputHint
+	ExtractReagentFromText func(raw, pageURL string) ReagentLookupPreview
+	ExtractReagentFromPDF  func(pdfBytes []byte, filename string) (ReagentLookupPreview, error)
+	LookupReagent          func(ctx context.Context, raw string) (ReagentLookupPreview, error)
+	ExternalLookupOffline  func() bool
 }
 
 // Workspace holds editable tool drafts until an explicit handoff action.
@@ -201,12 +207,14 @@ type Workspace struct {
 	pantryDateOpen         map[string]bool
 	pantryCalScrollPending string
 	pantryExpiresOn        string
-	pantryVesselUserPicked bool
-	pantryDispenseStr      string
+	pantryVesselUserPicked   bool
+	pantryLocationUserEdited bool
+	pantryDispenseStr        string
 	pantryDispenseUnit     string
 	mobileDispenseOpen     bool
 	pantryDirtyConfirmOpen bool
 	pantryInitialSnapshot  string
+	pantryLookup           pantryLookupState
 
 	// Level 2 Storage Boxes & Tube Racks (冻存盒 / EP 盒 / 离心管架 / PCR 盒)
 	PantryBoxes         []PantryBox
@@ -539,9 +547,11 @@ func (w *Workspace) clearPantryForm() {
 	w.pantryStatusIdx = 0
 	w.pantryDialogErr = ""
 	w.pantryVesselUserPicked = false
+	w.pantryLocationUserEdited = false
 	w.pantryDateSigs = nil
 	w.pantryDateOpen = nil
 	w.pantryCalScrollPending = ""
+	w.resetPantryLookupState()
 }
 func (w *Workspace) ExportPantryLabels() {
 	w.PantryRetry, w.PantryExportJSON = nil, ""

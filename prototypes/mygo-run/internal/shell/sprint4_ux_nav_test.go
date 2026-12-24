@@ -48,7 +48,7 @@ func TestSprint4SearchSnippetCenteredAndRejectsGibberish(t *testing.T) {
 
 func TestSprint4PaletteReagentLotAndFilenameDisambiguation(t *testing.T) {
 	sh := &Shell{
-		PaletteMode:  "files",
+		PaletteMode:  "pantry",
 		PaletteQuery: "LOT-AB4821",
 		PantryItems: []QuickPantryItem{
 			{
@@ -81,6 +81,7 @@ func TestSprint4PaletteReagentLotAndFilenameDisambiguation(t *testing.T) {
 	}
 
 	// Duplicate experiment titles in the same folder include disambiguating filenames.
+	sh.PaletteMode = "files"
 	sh.PaletteQuery = "HUVEC 测定"
 	sh.Experiments = []ExperimentItem{
 		{ID: "e1", Folder: "Fig4", Title: "HUVEC 测定", FilePath: "Fig4/huvec.asterml", FileName: "huvec.asterml", Date: "2026-12-20", Stage: StageDraft},

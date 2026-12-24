@@ -287,9 +287,12 @@ func (s *Shell) renderRibbon(tok theme.Tokens) {
 			s.OpenPantryTab()
 		})
 
-		// Quick Search / Switcher (Ctrl+O / Ctrl+K)
+		// Quick Command Palette (Ctrl+K / Ctrl+P)
 		renderRailItem("search", lucide.Search(), "快速打开与命令 (Ctrl+K)", false, tok.TextMuted, func() {
 			s.GlobalSearchOpen = false
+			s.PaletteMode = "commands"
+			s.signalPool().String("palette-mode", &s.PaletteMode).Set("commands")
+			s.resetExternalLookupState()
 			s.PaletteOpen = true
 			s.PaletteCursor = 0
 			s.Invalidate()

@@ -198,6 +198,37 @@ type PaletteCageItem struct {
 	Project  string
 }
 
+// ExternalReagentPreview holds a decoupled reagent metadata preview returned by
+// host-side on-demand external lookup for display inside Ctrl+O Quick Switcher.
+type ExternalReagentPreview struct {
+	Name                string
+	Vendor              string
+	CatalogNo           string
+	CAS                 string
+	RRID                string
+	MolecularFormula    string
+	MolecularWeight     string
+	StorageTemp         string
+	LightSensitive      bool
+	PackQty             float64
+	PackUnit            string
+	VolumeNote          string
+	ShelfLifeDays       int
+	OpenedShelfLifeDays int
+	ProductURL          string
+	SDSURL              string
+	Notes               string
+	ItemType            string // "" | "reagent" | "biosample"
+	SampleKind          string // "" | "细胞株" | "质粒" | "菌株" | "组织"
+	AdapterName         string // e.g. "CST 专精适配", "Addgene 直连", "Cellosaurus API", "碧云天 · 本地粘贴解析"
+	AdapterTier         string // "api" | "direct" | "paste"
+	SourceLabel         string
+	Sources             map[string]string // "api" | "jsonld" | "kb_model" | "url_rule"
+	FromCache           bool
+	NeedsTextPaste      bool
+	Notice              string
+}
+
 // NormalizeImagePolicy maps syncengine.DownloadPolicyMode or UI policy values into canonical UI keys.
 func NormalizeImagePolicy(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -386,10 +417,23 @@ type Shell struct {
 	OutlineSteps     []OutlineItem
 	OutlineOnlySteps bool
 	PaletteOpen      bool
-	PaletteMode      string // "" (all) | "files" (Ctrl+O files+pantry) | "commands" (Ctrl+P/K actions)
+	PaletteMode      string // "" (Ctrl+O all) | "files" | "pantry" | "vivarium" | "commands" (Ctrl+P/K) | "templates"
 	PaletteQuery     string
 	PaletteCursor    int
 	PaletteCommands  []PaletteCommand
+
+	// On-demand external reagent lookup callbacks (Ctrl+O Quick Switcher & Settings).
+	ExternalLookupOffline       bool
+	OnClassifyReagentQuery      func(query string) bool // pure local 0ms check (catalog#/CAS/RRID/URL)
+	OnLookupExternalReagent     func(query string, done func(ExternalReagentPreview, error))
+	OnPrefillNewReagent         func(p ExternalReagentPreview) // open add-reagent modal prefilled
+	OnInsertReagentRef          func(p ExternalReagentPreview) // insert @reagent into active experiment
+	OnExternalLookupModeChanged func(offline bool)
+	extLookupLoading            bool
+	extLookupQuery              string
+	extLookupErr                string
+	extLookupPreview            *ExternalReagentPreview
+	extLookupSeq                uint64
 
 	// Vault tree & file lifecycle callbacks
 	VaultTree             *vault.TreeNode
@@ -1123,26 +1167,31 @@ func (s *Shell) handleGlobalShortcuts() {
 	}, parsedHotkey{ui.Cmd, ui.KeyB})
 
 	togglePalette := func(mode string) {
-		if s.PaletteOpen && s.PaletteMode == mode {
+		sameFamily := (isPaletteSwitcherMode(mode) && isPaletteSwitcherMode(s.PaletteMode)) ||
+			(isPaletteCommandMode(mode) && isPaletteCommandMode(s.PaletteMode))
+		if s.PaletteOpen && sameFamily {
 			s.PaletteOpen = false
+			s.resetExternalLookupState()
 		} else {
 			s.GlobalSearchOpen = false
 			s.PaletteMode = mode
 			s.PaletteQuery = ""
 			s.signalPool().String("palette-query", &s.PaletteQuery).Set("")
+			s.signalPool().String("palette-mode", &s.PaletteMode).Set(mode)
+			s.resetExternalLookupState()
 			s.PaletteOpen = true
 			s.PaletteCursor = 0
 		}
 		s.Invalidate()
 	}
-	// UI-14: Obsidian-style split shortcuts:
-	// Ctrl+O -> Quick Switcher (files + pantry two-group lookup)
-	// Ctrl+P / Ctrl+K -> Command Palette (workspace & tool actions)
+	// Obsidian-style split shortcuts:
+	// Ctrl+O -> Quick Switcher (全部 | 文件 | 试剂库 | 动物房, zero commands)
+	// Ctrl+P / Ctrl+K -> Pure Command Palette (no tab bar)
 	s.bindHotkey("cmd.palette", func() {
 		togglePalette("commands")
 	}, parsedHotkey{ui.Cmd, ui.KeyK})
 	ui.Shortcut(ui.Cmd, ui.KeyO, func() {
-		togglePalette("files")
+		togglePalette("")
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyP, func() {
 		togglePalette("commands")

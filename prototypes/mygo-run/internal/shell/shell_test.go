@@ -322,13 +322,16 @@ func TestCommandPaletteSearchAndAction(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !s.PaletteOpen || !tt.HasText("实验 (.asterml)") || !tt.HasText("储藏室试剂") || !tt.HasText("导出当前实验 PDF") {
-		t.Fatalf("command palette did not render groups: open=%v texts=%q", s.PaletteOpen, tt.Texts())
+	if !s.PaletteOpen || s.PaletteMode != "commands" || !tt.HasText("导出当前实验 PDF") {
+		t.Fatalf("command palette did not open commands mode: open=%v mode=%q texts=%q", s.PaletteOpen, s.PaletteMode, tt.Texts())
+	}
+	if tt.HasText("SYBR Green 预混液") || tt.HasText("实验 (.asterml)") {
+		t.Fatalf("commands mode must not mix in experiments or pantry items: texts=%q", tt.Texts())
 	}
 	s.PaletteQuery = "导出"
 	s.Invalidate()
 	tt.Frame()
-	if tt.HasText("SYBR Green 预混液") || !tt.HasText("导出当前实验 PDF") {
+	if !tt.HasText("导出当前实验 PDF") {
 		t.Fatalf("palette query filtering failed: texts=%q", tt.Texts())
 	}
 	if err := tt.Click("导出当前实验 PDF"); err != nil {

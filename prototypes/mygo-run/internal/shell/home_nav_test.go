@@ -196,8 +196,8 @@ func TestTabBarPlusDoubleClickAndShortcuts(t *testing.T) {
 	// Ctrl+O / Ctrl+K / Ctrl+P / Ctrl+Shift+F preserve semantics.
 	tt.Key(ui.Cmd, ui.KeyO)
 	tt.Frame()
-	if !s.PaletteOpen || s.PaletteMode != "files" {
-		t.Fatalf("expected Ctrl+O to open Quick Open files palette, open=%v mode=%q", s.PaletteOpen, s.PaletteMode)
+	if !s.PaletteOpen || s.PaletteMode != "" {
+		t.Fatalf("expected Ctrl+O to open Quick Switcher all tab, open=%v mode=%q", s.PaletteOpen, s.PaletteMode)
 	}
 	s.PaletteOpen = false
 	s.Invalidate()
@@ -400,13 +400,13 @@ func TestHomeResponsiveThreeTiersAndResumePriority(t *testing.T) {
 		t.Fatalf("expected OnRemoveHomePin(pin-3), got %q", removedPin)
 	}
 
-	// Quick-Jump Pill opens Quick Open files palette
+	// Quick-Jump Pill opens Ctrl+O Quick Switcher on default "全部" ("") tab
 	if err := ttWide.Click("快速跳转"); err != nil {
 		t.Fatalf("click 快速跳转 pill: %v", err)
 	}
 	ttWide.Frame()
-	if !s.PaletteOpen || s.PaletteMode != "files" {
-		t.Fatalf("expected 快速跳转 pill to open files palette, open=%v mode=%q", s.PaletteOpen, s.PaletteMode)
+	if !s.PaletteOpen || s.PaletteMode != "" {
+		t.Fatalf("expected 快速跳转 pill to open switcher palette on 全部 (\"\"), open=%v mode=%q", s.PaletteOpen, s.PaletteMode)
 	}
 	s.PaletteOpen = false
 	ttWide.Frame()

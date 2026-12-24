@@ -428,7 +428,7 @@ func (w *Workspace) BoxStats(box PantryBox, query string) (occupiedSlots, unique
 				occupiedSlots++
 			}
 			if q != "" && !seenMatch[sl] {
-				hay := strings.ToLower(strings.Join([]string{
+				hay := strings.Join([]string{
 					it.Name,
 					it.Location,
 					pantryItemStatus(it),
@@ -439,8 +439,8 @@ func (w *Workspace) BoxStats(box PantryBox, query string) (occupiedSlots, unique
 					box.Name,
 					box.ShelfPos,
 					sl,
-				}, " "))
-				if strings.Contains(hay, q) {
+				}, " ")
+				if pantryMatchesAllTerms(hay, query) {
 					seenMatch[sl] = true
 					matchingSlots = append(matchingSlots, sl)
 				}

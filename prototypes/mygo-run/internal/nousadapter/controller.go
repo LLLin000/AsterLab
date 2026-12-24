@@ -10,6 +10,7 @@ import (
 	"asterlab-mygo-prototype/internal/nlengine"
 	asternous "github.com/LLLin000/AsterNous"
 	"github.com/LLLin000/AsterNous/pkg/host"
+	"github.com/LLLin000/AsterNous/pkg/source"
 	"github.com/LLLin000/AsterNous/pkg/tx"
 	nousui "github.com/LLLin000/AsterNous/ui"
 	"github.com/egoist/mygo/ui"
@@ -33,6 +34,7 @@ type LiveControllerOptions struct {
 	ACIMode       asternous.ACIMode
 	Advisor       asternous.SemanticAdvisor
 	AlwaysAskEdit *bool
+	ReagentLookup *source.ReagentLookupService
 }
 
 func NewLiveController(p DocProvider, store *nousui.ChatStore) *LiveController {
@@ -93,6 +95,7 @@ func NewLiveControllerWithOptions(p DocProvider, store *nousui.ChatStore, postFn
 		ACIMode:         aciMode,
 		Advisor:         advisor,
 		ActiveSelection: activeSel,
+		ReagentLookup:   opts.ReagentLookup,
 	})
 	ctrl := &LiveController{
 		Host:            h,
@@ -138,6 +141,15 @@ func (c *LiveController) SetOnTurnSent(fn func()) {
 		return
 	}
 	c.onTurnSent = fn
+}
+
+// SetReagentLookup updates the shared ReagentLookupService on the underlying
+// AsterNous controller and any active session Router.
+func (c *LiveController) SetReagentLookup(svc *source.ReagentLookupService) {
+	if c == nil || c.inner == nil {
+		return
+	}
+	c.inner.SetReagentLookup(svc)
 }
 
 // SyncContext dynamically refreshes VaultRoot, DocID, DocPath, and ActiveSelection

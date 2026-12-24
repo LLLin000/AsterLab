@@ -643,6 +643,7 @@ func (a *app) refreshVaultTreeAndCalendar() {
 	a.shell.TrashItems = a.vault.ListTrash()
 	if a.vaultIndex != nil {
 		_ = a.vaultIndex.RefreshWithEntries(files)
+		a.vaultIndex.WarmSearchIndexAsync()
 		a.shell.VaultTimers = a.vaultIndex.ActiveTimers()
 		a.shell.TodayAgenda = a.vaultIndex.TodayAgenda(time.Now())
 	}

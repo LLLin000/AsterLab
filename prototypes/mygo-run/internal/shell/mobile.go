@@ -973,6 +973,9 @@ func (s *Shell) executeMobilePullAction() {
 		s.MobileDrawer = ""
 		s.MobileTabSwitcherOpen = false
 		s.MobileMenuSheetOpen = false
+		s.PaletteMode = ""
+		s.signalPool().String("palette-mode", &s.PaletteMode).Set("")
+		s.resetExternalLookupState()
 		s.PaletteOpen = true
 		s.PaletteCursor = 0
 	}
@@ -1464,6 +1467,9 @@ func (s *Shell) renderMobileGlassTopBar(tok theme.Tokens, activeTab *WorkspaceTa
 				}
 			})
 			pillIcon("search", lucide.Search(), "快速打开", false, func() {
+				s.PaletteMode = ""
+				s.signalPool().String("palette-mode", &s.PaletteMode).Set("")
+				s.resetExternalLookupState()
 				s.PaletteOpen = true
 				s.PaletteCursor = 0
 			})
@@ -1477,6 +1483,9 @@ func (s *Shell) attachMobileDocMenu(trigger ui.Element, activeTab *WorkspaceTab)
 			s.MobileDrawer = "outline"
 		})
 		m.Item("快速打开命令").OnClick(func() {
+			s.PaletteMode = "commands"
+			s.signalPool().String("palette-mode", &s.PaletteMode).Set("commands")
+			s.resetExternalLookupState()
 			s.PaletteOpen = true
 			s.PaletteCursor = 0
 		})
@@ -1572,6 +1581,9 @@ func (s *Shell) renderMobileDockedTopChrome(tok theme.Tokens, activeTab *Workspa
 			s.attachMobileDocMenu(moreBtn, activeTab)
 		} else {
 			components.IconButton(lucide.Search(), "快速打开 (Ctrl+K)", components.ButtonGhost).OnClick(func() {
+				s.PaletteMode = "commands"
+				s.signalPool().String("palette-mode", &s.PaletteMode).Set("commands")
+				s.resetExternalLookupState()
 				s.PaletteOpen = true
 				s.PaletteCursor = 0
 				s.Invalidate()
@@ -1598,7 +1610,7 @@ func (s *Shell) renderMobileRibbonMenuSheet(tok theme.Tokens) {
 		}
 		quickTiles := []ribbonAction{
 			{key: "new-exp", icon: lucide.FilePlus(), label: "新建实验", run: func() { s.triggerVaultNewFile("") }},
-			{key: "quick-switcher", icon: lucide.FileSearch(), label: "快速切换", run: func() { s.PaletteMode = "files"; s.PaletteOpen = true; s.PaletteCursor = 0 }},
+			{key: "quick-switcher", icon: lucide.FileSearch(), label: "快速切换", run: func() { s.PaletteMode = ""; s.signalPool().String("palette-mode", &s.PaletteMode).Set(""); s.PaletteOpen = true; s.PaletteCursor = 0; s.resetExternalLookupState() }},
 			{key: "global-search", icon: lucide.Search(), label: "全局搜索", run: func() { s.GlobalSearchOpen = true; s.refreshGlobalSearch() }},
 			{key: "asternous", icon: lucide.Sparkles(), label: "AsterNous", run: func() { s.MobileNousSheetOpen = true }},
 		}
@@ -2062,6 +2074,9 @@ func (s *Shell) renderMobileNavDockItems(tok theme.Tokens, activeTab *WorkspaceT
 	}, func() {
 		s.MobileDrawer = ""
 		s.MobileTabSwitcherOpen = false
+		s.PaletteMode = ""
+		s.signalPool().String("palette-mode", &s.PaletteMode).Set("")
+		s.resetExternalLookupState()
 		s.PaletteOpen = true
 		s.PaletteCursor = 0
 	})

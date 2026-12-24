@@ -17,6 +17,7 @@ import (
 
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
+	"asterlab-mygo-prototype/internal/vault"
 )
 
 type paletteEntryKind uint8
@@ -27,21 +28,177 @@ const (
 	paletteCage
 	palettePantry
 	paletteAction
+	paletteExternalLookup
 )
 
+var paletteSwitcherTabs = []struct{ key, lbl string }{
+	{"", "全部"},
+	{"files", "文件"},
+	{"pantry", "试剂库"},
+	{"vivarium", "动物房"},
+}
+
+func isPaletteSwitcherMode(mode string) bool {
+	return mode == "" || mode == "files" || mode == "pantry" || mode == "vivarium"
+}
+
+func isPaletteCommandMode(mode string) bool {
+	return mode == "commands" || mode == "templates"
+}
+
+func isExternalLookupMode(mode string) bool {
+	return mode == "" || mode == "pantry"
+}
+
+func cyclePaletteSwitcherMode(cur string, delta int) string {
+	idx := 0
+	for i, tab := range paletteSwitcherTabs {
+		if tab.key == cur {
+			idx = i
+			break
+		}
+	}
+	n := len(paletteSwitcherTabs)
+	next := (idx + delta) % n
+	if next < 0 {
+		next += n
+	}
+	return paletteSwitcherTabs[next].key
+}
+
+func pivotGreaterPrefix(mode, q string) (string, string, bool) {
+	if !isPaletteSwitcherMode(mode) {
+		return mode, q, false
+	}
+	trimmedLeft := strings.TrimLeft(q, " ")
+	if !strings.HasPrefix(trimmedLeft, ">") {
+		return mode, q, false
+	}
+	rest := strings.TrimLeft(strings.TrimPrefix(trimmedLeft, ">"), " ")
+	return "commands", rest, true
+}
+
+func palettePlaceholder(s *Shell, mode string) string {
+	switch mode {
+	case "files":
+		return "搜索实验文档（输入 > 切换命令）…"
+	case "pantry":
+		return "输入货号、CAS 或试剂名…"
+	case "vivarium":
+		return "搜索动物笼卡、品系或位置…"
+	case "commands":
+		return "输入操作名称（如 插入模板、新建、导出、设置）…"
+	case "templates":
+		return "搜索 " + s.effectiveTemplateFolder() + "/ 中的模板并插入当前实验…"
+	default:
+		return "搜索实验文件、试剂货号或动物笼卡…"
+	}
+}
+
+func (s *Shell) shouldShowExternalLookupRow(rawQ string, pantryHits int) bool {
+	if s.ExternalLookupOffline || s.OnLookupExternalReagent == nil {
+		return false
+	}
+	if !isExternalLookupMode(s.PaletteMode) {
+		return false
+	}
+	q := strings.TrimSpace(rawQ)
+	if q == "" {
+		return false
+	}
+	if s.OnClassifyReagentQuery != nil && s.OnClassifyReagentQuery(q) {
+		return true
+	}
+	return pantryHits == 0
+}
+
+func (s *Shell) resetExternalLookupState() {
+	s.extLookupSeq++
+	s.extLookupLoading = false
+	s.extLookupQuery = ""
+	s.extLookupErr = ""
+	s.extLookupPreview = nil
+}
+
+func (s *Shell) triggerExternalReagentLookup(query string) {
+	q := strings.TrimSpace(query)
+	if q == "" || s.ExternalLookupOffline || s.OnLookupExternalReagent == nil {
+		return
+	}
+	s.extLookupSeq++
+	seq := s.extLookupSeq
+	s.extLookupLoading = true
+	s.extLookupQuery = q
+	s.extLookupErr = ""
+	s.extLookupPreview = nil
+	s.Invalidate()
+	s.OnLookupExternalReagent(q, func(p ExternalReagentPreview, err error) {
+		if seq != s.extLookupSeq {
+			return
+		}
+		s.extLookupLoading = false
+		if err != nil {
+			s.extLookupErr = strings.TrimSpace(err.Error())
+			if s.extLookupErr == "" {
+				s.extLookupErr = "外部检索暂不可用，请稍后重试"
+			}
+			s.extLookupPreview = nil
+		} else {
+			cp := p
+			s.extLookupErr = ""
+			s.extLookupPreview = &cp
+		}
+		s.Invalidate()
+	})
+}
+
 type paletteEntry struct {
-	kind     paletteEntryKind
-	key      string
-	title    string
-	subtitle string
-	keywords string
-	shortcut string
-	icon     *ui.SVG
-	tplPath  string
-	cageID   string
-	pantryID string
-	exp      *ExperimentItem
-	runAct   func()
+	kind      paletteEntryKind
+	key       string
+	title     string
+	subtitle  string
+	keywords  string
+	shortcut  string
+	icon      *ui.SVG
+	tplPath   string
+	cageID    string
+	pantryID  string
+	lookupQ   string
+	exp       *ExperimentItem
+	runAct    func()
+	lowTitle  string
+	lowSub    string
+	lowKW     string
+	foldTitle string
+	foldSub   string
+	foldKW    string
+	foldMask  uint64
+}
+
+func asciiAlnumMask(s string) uint64 {
+	var m uint64
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' {
+			m |= 1 << (c - 'a')
+		} else if c >= '0' && c <= '9' {
+			m |= 1 << (26 + (c - '0'))
+		}
+	}
+	return m
+}
+
+func preparePaletteEntries(entries []paletteEntry) {
+	for i := range entries {
+		e := &entries[i]
+		e.lowTitle = strings.ToLower(e.title)
+		e.lowSub = strings.ToLower(e.subtitle)
+		e.lowKW = strings.ToLower(e.keywords)
+		e.foldTitle = vault.FoldSearchText(e.title)
+		e.foldSub = vault.FoldSearchText(e.subtitle)
+		e.foldKW = vault.FoldSearchText(e.keywords)
+		e.foldMask = asciiAlnumMask(e.foldTitle) | asciiAlnumMask(e.foldSub) | asciiAlnumMask(e.foldKW)
+	}
 }
 
 func (e paletteEntry) toCommandItem() command.Item {
@@ -190,7 +347,11 @@ func (s *Shell) renderCommandPalette() {
 
 	ui.Box().Key("command-palette-dlg").Children(func() {
 		components.Dialog(openSig, func(panel ui.Element) {
-			panel.Label("命令面板").Style(
+			dlgLabel := "命令面板"
+			if isPaletteSwitcherMode(modeSig.Peek()) {
+				dlgLabel = "快速切换"
+			}
+			panel.Label(dlgLabel).Style(
 				style.Width(panelW),
 				style.MaxWidth(panelW),
 				style.Padding(float32(tok.Spacing16)),
@@ -203,12 +364,51 @@ func (s *Shell) renderCommandPalette() {
 			panel.OnShortcut(0, ui.KeyUp, func() { stepCursor(-1) })
 			panel.OnShortcut(0, ui.KeyPageDown, func() { stepCursor(8) })
 			panel.OnShortcut(0, ui.KeyPageUp, func() { stepCursor(-8) })
+			cycleSwitcher := func(delta int) {
+				if !isPaletteSwitcherMode(s.PaletteMode) {
+					return
+				}
+				nextMode := cyclePaletteSwitcherMode(s.PaletteMode, delta)
+				s.PaletteMode = nextMode
+				modeSig.Set(nextMode)
+				s.PaletteCursor = 0
+				cursorSig.Set(0)
+				if !isExternalLookupMode(nextMode) {
+					s.resetExternalLookupState()
+				}
+				s.Invalidate()
+			}
+			returnToCommands := func() {
+				s.PaletteMode = "commands"
+				s.PaletteQuery = ""
+				s.PaletteCursor = 0
+				modeSig.Set("commands")
+				qSig.Set("")
+				cursorSig.Set(0)
+				s.Invalidate()
+			}
+			panel.OnShortcut(0, ui.KeyTab, func() { cycleSwitcher(1) })
+			panel.OnShortcut(ui.Shift, ui.KeyTab, func() { cycleSwitcher(-1) })
+			panel.OnShortcut(0, ui.KeyEscape, func() {
+				if s.PaletteMode == "templates" {
+					returnToCommands()
+					openSig.Set(true)
+					s.PaletteOpen = true
+					return
+				}
+				s.PaletteOpen = false
+				openSig.Set(false)
+				s.resetExternalLookupState()
+				s.Invalidate()
+			})
 			syncPaletteSignals := func() {
 				openSig.Set(s.PaletteOpen)
 				if s.PaletteOpen {
 					modeSig.Set(s.PaletteMode)
 					qSig.Set(s.PaletteQuery)
 					cursorSig.Set(s.PaletteCursor)
+				} else {
+					s.resetExternalLookupState()
 				}
 			}
 			panel.OnShortcut(0, ui.KeyEnter, func() {
@@ -232,6 +432,7 @@ func (s *Shell) renderCommandPalette() {
 			panel.OnShortcut(ui.Cmd|ui.Shift, ui.KeyF, func() {
 				s.PaletteOpen = false
 				openSig.Set(false)
+				s.resetExternalLookupState()
 				s.GlobalSearchOpen = true
 				s.refreshGlobalSearch()
 				s.Invalidate()
@@ -239,6 +440,30 @@ func (s *Shell) renderCommandPalette() {
 
 			var inp *ui.TextInputElement
 			panel.Children(func() {
+				ui.Show(func() bool { return modeSig.Get() == "templates" }, func() {
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+						backBtn := ui.ButtonBase().Key("pal-tpl-back").Label("返回命令").
+							Style(
+								style.Direction(style.Horizontal),
+								style.Align(style.Center),
+								style.Gap(float32(tok.Spacing4)),
+								style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Background(style.Transparent),
+								style.Hover(style.Background(tok.GhostHover)),
+								ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+								style.NoShrink(true),
+							).OnClick(returnToCommands)
+						theme.ApplyTactilePress(backBtn)
+						backBtn.Children(func() {
+							ui.Icon(lucide.ArrowLeft()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
+							ui.Text("返回命令").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.SingleLine(true))
+						})
+						ui.Text("·").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						ui.Text("插入模板").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true))
+					})
+				})
+
 				searchWell := ui.Row().Style(
 					style.Width(style.Fill),
 					style.MinHeight(float32(tok.InputHeight)+float32(tok.Spacing4)),
@@ -250,20 +475,39 @@ func (s *Shell) renderCommandPalette() {
 				theme.ApplyRecessedWell(searchWell, tok)
 				searchWell.Children(func() {
 					ui.Icon(lucide.Search()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.TextMuted), style.NoShrink(true))
-					ph := "搜索实验、试剂、笼卡或命令…"
-					if s.PaletteMode == "files" {
-						ph = "快速切换：搜索实验文档、笼卡或储藏室试剂…"
-					} else if s.PaletteMode == "commands" {
-						ph = "输入操作名称（如 插入模板、新建、冻存盒、导出、切库）…"
-					} else if s.PaletteMode == "templates" {
-						ph = "搜索 " + s.effectiveTemplateFolder() + "/ 中的任意模板并插入当前实验…"
-					}
 					inp = ui.TextInputBase(qSig)
-					inp.Label("命令面板").Role(ui.RoleComboBox)
+					inpLabel := "命令面板"
+					if isPaletteSwitcherMode(modeSig.Peek()) {
+						inpLabel = "快速切换"
+					}
+					inp.Label(inpLabel).Role(ui.RoleComboBox)
 					inp.AutoComplete(ui.AutoCompleteList).HasPopup(ui.PopupListBox)
-					inp.Placeholder(ph).Style(style.Width(style.Fill), style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.PlaceholderColor(tok.TextPlaceholder), style.Padding(float32(tok.Spacing4)*0.5, 0), style.Grow(1), style.MinWidth(0))
-					// UI-15: Handle Enter / Up / Down / PageUp / PageDown directly on the focused TextInput
+					inp.Placeholder(palettePlaceholder(s, modeSig.Peek())).Style(style.Width(style.Fill), style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.PlaceholderColor(tok.TextPlaceholder), style.Padding(float32(tok.Spacing4)*0.5, 0), style.Grow(1), style.MinWidth(0))
+					ui.Effect(func() {
+						m := modeSig.Get()
+						inp.Placeholder(palettePlaceholder(s, m))
+						if isPaletteSwitcherMode(m) {
+							inp.Label("快速切换")
+							panel.Label("快速切换")
+						} else {
+							inp.Label("命令面板")
+							panel.Label("命令面板")
+						}
+					})
+					// UI-15: Handle Enter / Up / Down / PageUp / PageDown / Tab / Esc directly on the focused TextInput
 					inp.OnTextKey(func(k ui.TextKey) bool {
+						if k.Key == ui.KeyTab && isPaletteSwitcherMode(s.PaletteMode) {
+							if k.Mods&ui.Shift != 0 {
+								cycleSwitcher(-1)
+							} else {
+								cycleSwitcher(1)
+							}
+							return true
+						}
+						if k.Key == ui.KeyEscape && s.PaletteMode == "templates" {
+							returnToCommands()
+							return true
+						}
 						entries := s.buildPaletteEntries()
 						if len(entries) == 0 {
 							return false
@@ -292,79 +536,99 @@ func (s *Shell) renderCommandPalette() {
 					inp.AutoFocus()
 				})
 
-				// Compact borderless mode switcher track (Obsidian Ctrl+O vs Ctrl+P separation — UI-14)
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-					modeTrack := ui.Row().Style(style.Align(style.Center), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(0), style.Gap(2), style.NoShrink(true))
-					theme.ApplyRecessedWell(modeTrack, tok)
-					modeTrack.Children(func() {
-						pillShadow := style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient})
-						if tok.Dark {
-							pillShadow = style.Shadow(
-								style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
-								style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient},
-							)
-						}
-						for _, m := range []struct{ key, lbl string }{
-							{"", "全部"},
-							{"files", "文件/储藏室"},
-							{"templates", "模板"},
-							{"commands", "命令"},
-						} {
-							m := m
-							isSel := func() bool { return modeSig.Get() == m.key }
-							chip := ui.ButtonBase().Key("pal-mode-"+m.key).Label(m.lbl).
-								Style(
-									style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
-									style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
-									style.BorderWidth(0),
-									style.Background(style.Transparent),
-									style.When(func() bool { return !isSel() }, style.Hover(style.Background(tok.GhostHover))),
-									ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
-									style.NoShrink(true),
-								).OnClick(func() {
-								s.PaletteMode = m.key
-								modeSig.Set(m.key)
-								s.PaletteCursor = 0
-								cursorSig.Set(0)
-							})
-							theme.ApplyTactilePress(chip)
-							chip.Children(func() {
-								ui.Box().IgnoreInput(true).Style(
-									style.Position(style.Absolute),
-									style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
-								).Children(func() {
-									ui.Show(isSel, func() {
-										ui.Box().IgnoreInput(true).Style(
-											style.Position(style.Absolute),
-											style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
-											style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
-											style.Background(tok.Surface),
-											style.BorderWidth(0),
-											pillShadow,
-											theme.SharedPillTransition("pal-mode-pill"),
-										)
-									})
-								})
-								ui.Text(m.lbl).Style(
-									style.FontSize(float32(tok.TextMeta)),
-									style.TextColor(func() style.Color {
-										if isSel() {
-											return tok.Text
-										}
-										return tok.TextMuted
-									}),
-									style.When(isSel, style.FontWeight(style.Medium)),
-									style.SingleLine(true),
+				// Ctrl+O Quick Switcher ONLY: 4 recessed pills (全部 | 文件 | 试剂库 | 动物房).
+				// Ctrl+P / Ctrl+K commands mode and templates sub-view show NO recessed tab bar.
+				ui.Show(func() bool { return isPaletteSwitcherMode(modeSig.Get()) }, func() {
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+						modeTrack := ui.Row().Style(style.Align(style.Center), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(0), style.Gap(2), style.NoShrink(true))
+						theme.ApplyRecessedWell(modeTrack, tok)
+						modeTrack.Children(func() {
+							pillShadow := style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient})
+							if tok.Dark {
+								pillShadow = style.Shadow(
+									style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
+									style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient},
 								)
-							})
-						}
+							}
+							for _, m := range paletteSwitcherTabs {
+								m := m
+								isSel := func() bool { return modeSig.Get() == m.key }
+								chip := ui.ButtonBase().Key("pal-mode-"+m.key).Label(m.lbl).
+									Style(
+										style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+										style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
+										style.BorderWidth(0),
+										style.Background(style.Transparent),
+										style.When(func() bool { return !isSel() }, style.Hover(style.Background(tok.GhostHover))),
+										ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+										style.NoShrink(true),
+									).OnClick(func() {
+									s.PaletteMode = m.key
+									modeSig.Set(m.key)
+									s.PaletteCursor = 0
+									cursorSig.Set(0)
+									if !isExternalLookupMode(m.key) {
+										s.resetExternalLookupState()
+									}
+									if inp != nil {
+										inp.Focus()
+									}
+								})
+								theme.ApplyTactilePress(chip)
+								chip.Children(func() {
+									ui.Box().IgnoreInput(true).Style(
+										style.Position(style.Absolute),
+										style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+									).Children(func() {
+										ui.Show(isSel, func() {
+											ui.Box().IgnoreInput(true).Style(
+												style.Position(style.Absolute),
+												style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+												style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
+												style.Background(tok.Surface),
+												style.BorderWidth(0),
+												pillShadow,
+												theme.SharedPillTransition("pal-mode-pill"),
+											)
+										})
+									})
+									ui.Text(m.lbl).Style(
+										style.FontSize(float32(tok.TextMeta)),
+										style.TextColor(func() style.Color {
+											if isSel() {
+												return tok.Text
+											}
+											return tok.TextMuted
+										}),
+										style.When(isSel, style.FontWeight(style.Medium)),
+										style.SingleLine(true),
+									)
+								})
+							}
+						})
 					})
 				})
 
 				ui.Divider()
 
-				// Sync selection whenever query or mode changes
+				// Smoothly pivot `>` prefix from Ctrl+O switcher into Ctrl+P commands mode,
+				// clear stale external preview when query diverges, and keep selection synced.
 				ui.Watch(func() string { return qSig.Get() + "\x00" + modeSig.Get() }, func(_, _ string) {
+					curQ := qSig.Get()
+					curMode := modeSig.Get()
+					if nextMode, nextQ, pivoted := pivotGreaterPrefix(curMode, curQ); pivoted {
+						s.PaletteMode = nextMode
+						s.PaletteQuery = nextQ
+						s.PaletteCursor = 0
+						s.resetExternalLookupState()
+						modeSig.Set(nextMode)
+						qSig.Set(nextQ)
+						cursorSig.Set(0)
+						return
+					}
+					if s.extLookupQuery != "" && strings.TrimSpace(curQ) != s.extLookupQuery {
+						s.resetExternalLookupState()
+					}
 					rows := shownRowsMemo.Get()
 					var entries []paletteEntry
 					for _, r := range rows {
@@ -376,7 +640,8 @@ func (s *Shell) renderCommandPalette() {
 				})
 
 				ui.Show(func() bool { return len(shownRowsMemo.Get()) == 0 }, func() {
-					if modeSig.Get() == "templates" && strings.TrimSpace(qSig.Get()) == "" {
+					curMode := modeSig.Peek()
+					if curMode == "templates" && strings.TrimSpace(qSig.Peek()) == "" {
 						actionLbl := ""
 						var onAct func()
 						if s.OnSeedDefaultTemplates != nil {
@@ -396,9 +661,14 @@ func (s *Shell) renderCommandPalette() {
 						})
 						return
 					}
-					emptyTitle := "未找到匹配实验、试剂或命令"
-					emptyHint := "尝试输入实验名称、试剂位置或直接清空搜索。"
-					if modeSig.Get() == "templates" {
+					emptyTitle := "未找到匹配命令"
+					emptyHint := "尝试输入命令名称或清空搜索。"
+					emptyShortcuts := []string{"Ctrl", "K"}
+					if isPaletteSwitcherMode(curMode) {
+						emptyTitle = "未找到匹配文件、试剂或笼卡"
+						emptyHint = "尝试输入实验名称、货号、试剂位置或直接清空搜索。"
+						emptyShortcuts = []string{"Ctrl", "O"}
+					} else if curMode == "templates" {
 						emptyTitle = "未找到匹配模板"
 						emptyHint = "尝试其他关键词或清空搜索。"
 					}
@@ -407,7 +677,7 @@ func (s *Shell) renderCommandPalette() {
 						Title:       emptyTitle,
 						Hint:        emptyHint,
 						ActionLabel: "清空搜索",
-						Shortcuts:   []string{"Ctrl", "K"},
+						Shortcuts:   emptyShortcuts,
 						OnAction: func() {
 							s.PaletteQuery = ""
 							qSig.Set("")
@@ -509,6 +779,21 @@ func (s *Shell) renderCommandPalette() {
 						if entry.shortcut != "" {
 							renderPaletteShortcutKeycaps(tok, entry.shortcut)
 						}
+						if entry.kind == paletteExternalLookup {
+							tagText := "手动触发"
+							if s.extLookupLoading && s.extLookupQuery == entry.lookupQ {
+								tagText = "检索中…"
+							}
+							ui.Text(tagText).Style(
+								style.FontSize(float32(tok.TextMeta)),
+								style.TextColor(tok.TextMuted),
+								style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+								style.Radius(float32(tok.PillRadius)),
+								style.Background(tok.RecessedWell),
+								style.SingleLine(true),
+								style.NoShrink(true),
+							)
+						}
 						if entry.kind == paletteExperiment && entry.exp != nil {
 							components.IconButton(lucide.Columns2(), "在分屏中打开", components.ButtonGhost).OnClick(func() {
 								s.executePaletteEntry(entry, true)
@@ -530,7 +815,255 @@ func (s *Shell) renderCommandPalette() {
 						inp.Controls(palList.Element)
 					}
 				})
+
+				ui.Show(func() bool {
+					return isExternalLookupMode(modeSig.Get()) &&
+						!s.ExternalLookupOffline &&
+						(s.extLookupLoading || s.extLookupErr != "" || s.extLookupPreview != nil)
+				}, func() {
+					s.renderExternalReagentPreviewCard(tok, openSig, false)
+				})
 			})
+		})
+	})
+}
+
+func provenanceDotColor(tok theme.Tokens, prov string) style.Color {
+	switch prov {
+	case "kb_model":
+		return tok.Warning
+	case "api", "jsonld", "url_rule":
+		return tok.Success
+	default:
+		return tok.TextMuted
+	}
+}
+
+func previewOverallProvenance(p ExternalReagentPreview) string {
+	hasGreen := false
+	hasAmber := false
+	for _, prov := range p.Sources {
+		switch prov {
+		case "api", "jsonld", "url_rule":
+			hasGreen = true
+		case "kb_model":
+			hasAmber = true
+		}
+	}
+	if hasGreen {
+		return "api"
+	}
+	if hasAmber {
+		return "kb_model"
+	}
+	return ""
+}
+
+func adapterTierDotColor(tok theme.Tokens, p ExternalReagentPreview) style.Color {
+	switch strings.ToLower(strings.TrimSpace(p.AdapterTier)) {
+	case "api", "direct":
+		return tok.Success
+	case "paste":
+		return tok.Warning
+	}
+	return provenanceDotColor(tok, previewOverallProvenance(p))
+}
+
+func externalAdapterDisplayLabel(p ExternalReagentPreview) string {
+	return firstNonEmptyStr(strings.TrimSpace(p.AdapterName), strings.TrimSpace(p.SourceLabel))
+}
+
+func (s *Shell) renderExternalReagentPreviewCard(tok theme.Tokens, openSig *ui.Signal[bool], isMobile bool) {
+	card := ui.Column().Key("ext-reagent-preview-card").Style(
+		style.Width(style.Fill),
+		style.Padding(float32(tok.Spacing12)),
+		style.Gap(float32(tok.Spacing8)),
+		style.Radius(float32(tok.ControlRadius)),
+		style.Background(tok.Elevated),
+		style.BorderWidth(1),
+		style.BorderColor(tok.BorderSubtle),
+	)
+	card.Children(func() {
+		if s.extLookupLoading {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Icon(lucide.LoaderCircle()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+				ui.Text(fmt.Sprintf("检索中… “%s”", s.extLookupQuery)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+			})
+			return
+		}
+		if s.extLookupErr != "" {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Icon(lucide.CircleAlert()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.Warning), style.NoShrink(true))
+				ui.Text(s.extLookupErr).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Wrap(true))
+			})
+			return
+		}
+		p := s.extLookupPreview
+		if p == nil {
+			return
+		}
+		displayTitle := firstNonEmptyStr(p.Name, p.CatalogNo, s.extLookupQuery)
+		adapterLabel := externalAdapterDisplayLabel(*p)
+		adapterDot := adapterTierDotColor(tok, *p)
+		// Header row: overall provenance dot + name + optional biosample kind + cache indicator + transparent adapter pill
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Box().Style(
+				style.Width(6),
+				style.Height(6),
+				style.Radius(float32(tok.PillRadius)),
+				style.Background(adapterDot),
+				style.NoShrink(true),
+			)
+			ui.Text(displayTitle).Style(
+				style.FontSize(float32(tok.TextBody)),
+				style.FontWeight(style.Medium),
+				style.TextColor(tok.Text),
+				style.Grow(1),
+				style.MinWidth(0),
+				style.SingleLine(true),
+				style.Ellipsis("…"),
+			)
+			if strings.TrimSpace(p.ItemType) == "biosample" {
+				bioTag := firstNonEmptyStr(strings.TrimSpace(p.SampleKind), "生物样本")
+				kit.Badge(bioTag, components.BadgeNeutral).Key("ext-reagent-biosample-tag")
+			}
+			if p.FromCache {
+				kit.Badge("缓存", components.BadgeNeutral)
+			}
+			if adapterLabel != "" {
+				ui.Row().Key("ext-reagent-adapter-pill").Style(
+					style.Align(style.Center),
+					style.Gap(float32(tok.Spacing4)),
+					style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+					style.Radius(float32(tok.PillRadius)),
+					style.Background(tok.RecessedWell),
+					style.NoShrink(true),
+				).Children(func() {
+					ui.Box().Style(
+						style.Width(6),
+						style.Height(6),
+						style.Radius(float32(tok.PillRadius)),
+						style.Background(adapterDot),
+						style.NoShrink(true),
+					)
+					ui.Text(adapterLabel).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.TextColor(tok.TextMuted),
+						style.SingleLine(true),
+					)
+				})
+			}
+		})
+
+		// Compact matched metadata items with per-field provenance dots
+		type metaField struct {
+			label string
+			prov  string
+		}
+		var fields []metaField
+		if vc := strings.TrimSpace(strings.Trim(p.Vendor+" "+p.CatalogNo, " ")); vc != "" {
+			prov := p.Sources["catalogNo"]
+			if prov == "" {
+				prov = p.Sources["vendor"]
+			}
+			fields = append(fields, metaField{label: vc, prov: prov})
+		}
+		if p.StorageTemp != "" {
+			st := p.StorageTemp
+			if p.LightSensitive {
+				st += " · 避光"
+			}
+			fields = append(fields, metaField{label: st, prov: p.Sources["storageTemp"]})
+		}
+		if p.PackQty > 0 {
+			qtyStr := strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", p.PackQty), "0"), ".")
+			pack := strings.TrimSpace(qtyStr + " " + p.PackUnit)
+			if pack != "" {
+				fields = append(fields, metaField{label: pack, prov: p.Sources["packQty"]})
+			}
+		} else if p.VolumeNote != "" {
+			fields = append(fields, metaField{label: p.VolumeNote, prov: p.Sources["packQty"]})
+		}
+		if p.MolecularWeight != "" {
+			fields = append(fields, metaField{label: "MW " + p.MolecularWeight, prov: p.Sources["mw"]})
+		}
+		if p.CAS != "" {
+			fields = append(fields, metaField{label: "CAS " + p.CAS, prov: p.Sources["cas"]})
+		}
+		if p.RRID != "" {
+			fields = append(fields, metaField{label: p.RRID, prov: p.Sources["rrid"]})
+		}
+		if p.ShelfLifeDays > 0 {
+			fields = append(fields, metaField{label: fmt.Sprintf("效期 %d 天", p.ShelfLifeDays), prov: p.Sources["shelfLifeDays"]})
+		}
+		if len(fields) > 0 {
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
+				for _, f := range fields {
+					f := f
+					ui.Row().Style(
+						style.Align(style.Center),
+						style.Gap(float32(tok.Spacing4)),
+						style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+						style.Radius(float32(tok.PillRadius)),
+						style.Background(tok.RecessedWell),
+						style.NoShrink(true),
+					).Children(func() {
+						ui.Box().Style(
+							style.Width(6),
+							style.Height(6),
+							style.Radius(float32(tok.PillRadius)),
+							style.Background(provenanceDotColor(tok, f.prov)),
+							style.NoShrink(true),
+						)
+						ui.Text(f.label).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.SingleLine(true))
+					})
+				}
+			})
+		}
+
+		if p.NeedsTextPaste || strings.TrimSpace(p.Notice) != "" {
+			noticeText := strings.TrimSpace(p.Notice)
+			if noticeText == "" {
+				noticeText = "该官网启用了反爬保护，可在浏览器复制商品页文字后在添加弹窗粘贴，本地离线解析填入。"
+			}
+			ui.Row().Style(
+				style.Width(style.Fill),
+				style.Align(style.Start),
+				style.Gap(float32(tok.Spacing8)),
+				style.Padding(float32(tok.Spacing8)),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Background(tok.RecessedWell),
+			).Children(func() {
+				ui.Icon(lucide.Info()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+				ui.Text(noticeText).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Wrap(true), style.Grow(1), style.MinWidth(0))
+			})
+		}
+
+		// 1-click actions: 插入 @试剂 / + 预填入库
+		previewCopy := *p
+		ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Wrap(true)).Children(func() {
+			insBtn := components.Button("插入 @试剂", components.ButtonSecondary).Key("ext-reagent-insert-ref").OnClick(func() {
+				s.PaletteOpen = false
+				openSig.Set(false)
+				s.resetExternalLookupState()
+				if s.OnInsertReagentRef != nil {
+					s.OnInsertReagentRef(previewCopy)
+				}
+				s.Invalidate()
+			})
+			preBtn := components.Button("+ 预填入库", components.ButtonPrimary).Key("ext-reagent-prefill").OnClick(func() {
+				s.PaletteOpen = false
+				openSig.Set(false)
+				s.resetExternalLookupState()
+				if s.OnPrefillNewReagent != nil {
+					s.OnPrefillNewReagent(previewCopy)
+				}
+				s.Invalidate()
+			})
+			if isMobile {
+				insBtn.Style(style.MinHeight(float32(tok.Spacing48)))
+				preBtn.Style(style.MinHeight(float32(tok.Spacing48)))
+			}
 		})
 	})
 }
@@ -564,100 +1097,147 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Sig
 	s.renderMobileSwipeBackContainer("mb-pal-root", tok, func() {
 		s.PaletteOpen = false
 		openSig.Set(false)
+		s.resetExternalLookupState()
 		s.Invalidate()
 	}, func() {
-		// Sticky Full-Screen Header: Search box + Cancel + Scope selector row
+		// Sticky Full-Screen Header: Search box + Cancel + Scope selector row (Ctrl+O only)
 		ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(3), t.Space(4)+leftSafe), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
+			ui.Show(func() bool { return modeSig.Get() == "templates" }, func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+					backBtn := ui.ButtonBase().Key("mb-pal-tpl-back").Label("返回命令").
+						Style(
+							style.Direction(style.Horizontal),
+							style.Align(style.Center),
+							style.Gap(t.Space(1)),
+							style.Padding(t.Space(1), t.Space(2)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Background(style.Transparent),
+							style.Hover(style.Background(tok.GhostHover)),
+						).OnClick(func() {
+						s.PaletteMode = "commands"
+						s.PaletteQuery = ""
+						s.PaletteCursor = 0
+						modeSig.Set("commands")
+						qSig.Set("")
+						s.Invalidate()
+					})
+					theme.ApplyTactilePress(backBtn)
+					backBtn.Children(func() {
+						ui.Icon(lucide.ArrowLeft()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
+						ui.Text("返回命令").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.SingleLine(true))
+					})
+					ui.Text("·").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					ui.Text("插入模板").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true))
+				})
+			})
+
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 				searchWell := ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Padding(t.Space(2), t.Space(3)), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(0), style.Align(style.Center), style.Gap(t.Space(2)))
 				theme.ApplyRecessedWell(searchWell, tok)
 				searchWell.Children(func() {
 					ui.Icon(lucide.Search()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.TextMuted))
 					inp := ui.TextInputBase(qSig)
-					mbPH := "搜索实验、试剂、笼卡或快捷命令…"
-					if modeSig.Get() == "templates" {
-						mbPH = "搜索 " + s.effectiveTemplateFolder() + "/ 中的模板…"
-					}
-					inp.Placeholder(mbPH).Style(style.Grow(1), style.MinWidth(0), style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.PlaceholderColor(tok.TextPlaceholder))
+					inp.Placeholder(palettePlaceholder(s, modeSig.Peek())).Style(style.Grow(1), style.MinWidth(0), style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.PlaceholderColor(tok.TextPlaceholder))
+					ui.Effect(func() {
+						inp.Placeholder(palettePlaceholder(s, modeSig.Get()))
+					})
 					inp.AutoFocus()
 				})
 				components.Button("取消", components.ButtonGhost).Style(style.Shrink(0)).OnClick(func() {
 					s.PaletteOpen = false
 					openSig.Set(false)
+					s.resetExternalLookupState()
 					s.Invalidate()
 				})
 			})
 
-			modeTrack := ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(t.Space(1)/2), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(0), style.Gap(t.Space(1)))
-			theme.ApplyRecessedWell(modeTrack, tok)
-			modeTrack.Children(func() {
-				pillShadow := style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient})
-				if tok.Dark {
-					pillShadow = style.Shadow(
-						style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
-						style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient},
-					)
-				}
-				for _, m := range []struct{ key, lbl string }{
-					{"", "全部"},
-					{"files", "文件/储藏室"},
-					{"templates", "模板"},
-					{"commands", "命令"},
-				} {
-					m := m
-					isSel := func() bool { return modeSig.Get() == m.key }
-					chip := ui.ButtonBase().Key("mb-pal-mode-"+m.key).Label(m.lbl).
-						Style(
-							style.Grow(1),
-							style.Basis(0),
-							style.Padding(t.Space(1), t.Space(2)),
-							style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
-							style.BorderWidth(0),
-							style.Background(style.Transparent),
-							style.When(func() bool { return !isSel() }, style.Hover(style.Background(tok.GhostHover))),
-							ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
-							style.Align(style.Center),
-							style.Justify(style.Center),
-						).
-						OnClick(func() {
-							s.PaletteMode = m.key
-							modeSig.Set(m.key)
-							s.PaletteCursor = 0
-						})
-					theme.ApplyTactilePress(chip)
-					chip.Children(func() {
-						ui.Box().IgnoreInput(true).Style(
-							style.Position(style.Absolute),
-							style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
-						).Children(func() {
-							ui.Show(isSel, func() {
-								ui.Box().IgnoreInput(true).Style(
-									style.Position(style.Absolute),
-									style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
-									style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
-									style.Background(tok.Surface),
-									style.BorderWidth(0),
-									pillShadow,
-									theme.SharedPillTransition("mb-pal-mode-pill"),
-								)
-							})
-						})
-						ui.Text(m.lbl).Style(
-							style.FontSize(float32(tok.TextMeta)),
-							style.TextColor(func() style.Color {
-								if isSel() {
-									return tok.Text
-								}
-								return tok.TextMuted
-							}),
-							style.When(isSel, style.FontWeight(style.Medium)),
-							style.SingleLine(true),
+			ui.Show(func() bool { return isPaletteSwitcherMode(modeSig.Get()) }, func() {
+				modeTrack := ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(t.Space(1)/2), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(0), style.Gap(t.Space(1)))
+				theme.ApplyRecessedWell(modeTrack, tok)
+				modeTrack.Children(func() {
+					pillShadow := style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient})
+					if tok.Dark {
+						pillShadow = style.Shadow(
+							style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
+							style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient},
 						)
-					})
-				}
+					}
+					for _, m := range paletteSwitcherTabs {
+						m := m
+						isSel := func() bool { return modeSig.Get() == m.key }
+						chip := ui.ButtonBase().Key("mb-pal-mode-"+m.key).Label(m.lbl).
+							Style(
+								style.Grow(1),
+								style.Basis(0),
+								style.Padding(t.Space(1), t.Space(2)),
+								style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
+								style.BorderWidth(0),
+								style.Background(style.Transparent),
+								style.When(func() bool { return !isSel() }, style.Hover(style.Background(tok.GhostHover))),
+								ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+								style.Align(style.Center),
+								style.Justify(style.Center),
+							).
+							OnClick(func() {
+								s.PaletteMode = m.key
+								modeSig.Set(m.key)
+								s.PaletteCursor = 0
+								if !isExternalLookupMode(m.key) {
+									s.resetExternalLookupState()
+								}
+							})
+						theme.ApplyTactilePress(chip)
+						chip.Children(func() {
+							ui.Box().IgnoreInput(true).Style(
+								style.Position(style.Absolute),
+								style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+							).Children(func() {
+								ui.Show(isSel, func() {
+									ui.Box().IgnoreInput(true).Style(
+										style.Position(style.Absolute),
+										style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+										style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
+										style.Background(tok.Surface),
+										style.BorderWidth(0),
+										pillShadow,
+										theme.SharedPillTransition("mb-pal-mode-pill"),
+									)
+								})
+							})
+							ui.Text(m.lbl).Style(
+								style.FontSize(float32(tok.TextMeta)),
+								style.TextColor(func() style.Color {
+									if isSel() {
+										return tok.Text
+									}
+									return tok.TextMuted
+								}),
+								style.When(isSel, style.FontWeight(style.Medium)),
+								style.SingleLine(true),
+							)
+						})
+					}
+				})
 			})
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
+
+		ui.Watch(func() string { return qSig.Get() + "\x00" + modeSig.Get() }, func(_, _ string) {
+			curQ := qSig.Get()
+			curMode := modeSig.Get()
+			if nextMode, nextQ, pivoted := pivotGreaterPrefix(curMode, curQ); pivoted {
+				s.PaletteMode = nextMode
+				s.PaletteQuery = nextQ
+				s.PaletteCursor = 0
+				s.resetExternalLookupState()
+				modeSig.Set(nextMode)
+				qSig.Set(nextQ)
+				return
+			}
+			if s.extLookupQuery != "" && strings.TrimSpace(curQ) != s.extLookupQuery {
+				s.resetExternalLookupState()
+			}
+		})
 
 		ui.Dynamic(func() {
 			s.PaletteQuery = qSig.Get()
@@ -688,13 +1268,14 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Sig
 						}
 						kit.EmptyStateCard(tok, kit.EmptyStateProps{
 							Icon:        lucide.Search(),
-							Title:       "未找到匹配实验、试剂或命令",
-							Hint:        "尝试输入实验名称、试剂位置或清空搜索词。",
+							Title:       "未找到匹配项",
+							Hint:        "尝试输入其他关键词或清空搜索词。",
 							ActionLabel: "清空搜索",
 							OnAction: func() {
 								s.PaletteQuery = ""
 								qSig.Set("")
 								s.PaletteCursor = 0
+								s.resetExternalLookupState()
 							},
 						})
 					})
@@ -742,8 +1323,26 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Sig
 										ui.Text(entry.subtitle).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 									}
 								})
+								if entry.kind == paletteExternalLookup {
+									tagText := "手动触发"
+									if s.extLookupLoading && s.extLookupQuery == entry.lookupQ {
+										tagText = "检索中…"
+									}
+									ui.Text(tagText).Style(
+										style.FontSize(float32(tok.TextMeta)),
+										style.TextColor(tok.TextMuted),
+										style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+										style.Radius(float32(tok.PillRadius)),
+										style.Background(tok.RecessedWell),
+										style.SingleLine(true),
+										style.NoShrink(true),
+									)
+								}
 							})
 						})
+					}
+					if isExternalLookupMode(s.PaletteMode) && !s.ExternalLookupOffline && (s.extLookupLoading || s.extLookupErr != "" || s.extLookupPreview != nil) {
+						s.renderExternalReagentPreviewCard(tok, openSig, true)
 					}
 				})
 			})
@@ -776,6 +1375,8 @@ func paletteGroupLabel(k paletteEntryKind) string {
 		return "动物房笼卡"
 	case palettePantry:
 		return "储藏室试剂"
+	case paletteExternalLookup:
+		return "外部档案"
 	default:
 		return "快捷命令"
 	}
@@ -797,6 +1398,8 @@ func paletteEntryIcon(e paletteEntry) *ui.SVG {
 		return lucide.PawPrint()
 	case palettePantry:
 		return lucide.Package()
+	case paletteExternalLookup:
+		return lucide.Globe()
 	default:
 		return lucide.Terminal()
 	}
@@ -865,46 +1468,254 @@ func (s *Shell) executePaletteEntry(entry paletteEntry, split bool) {
 		if entry.runAct != nil {
 			entry.runAct()
 		}
+	case paletteExternalLookup:
+		s.triggerExternalReagentLookup(entry.lookupQ)
+		return
 	}
 	s.Invalidate()
 }
 
-func paletteScoreEntry(e paletteEntry, terms [][]rune) (int, bool) {
+type paletteQueryTerm struct {
+	low      string
+	fold     string
+	runes    []rune
+	lowASCII bool
+	foldMask uint64
+}
+
+func isASCIIString(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+func hasASCIISubseq(hay, needle string) bool {
+	nl := len(needle)
+	if nl == 0 {
+		return true
+	}
+	if len(hay) < nl {
+		return false
+	}
+	j := 0
+	nb := needle[0]
+	for i := 0; i < len(hay); i++ {
+		if hay[i] == nb {
+			j++
+			if j == nl {
+				return true
+			}
+			nb = needle[j]
+		}
+	}
+	return false
+}
+
+func hasRuneSubseq(hay, needle []rune) bool {
+	nl := len(needle)
+	if nl == 0 {
+		return true
+	}
+	j := 0
+	nr := needle[0]
+	for _, r := range hay {
+		if r == nr {
+			j++
+			if j == nl {
+				return true
+			}
+			nr = needle[j]
+		}
+	}
+	return false
+}
+
+func buildPaletteQueryTerms(rawQ string) []paletteQueryTerm {
+	if rawQ == "" {
+		return nil
+	}
+	fields := strings.Fields(rawQ)
+	terms := make([]paletteQueryTerm, len(fields))
+	for i, f := range fields {
+		low := strings.ToLower(f)
+		fold := vault.FoldSearchText(low)
+		terms[i] = paletteQueryTerm{
+			low:      low,
+			fold:     fold,
+			runes:    []rune(f),
+			lowASCII: isASCIIString(low),
+			foldMask: asciiAlnumMask(fold),
+		}
+	}
+	return terms
+}
+
+func paletteFieldMayFuzzyMatch(raw, low, fold string, t paletteQueryTerm) bool {
+	if raw == "" {
+		return false
+	}
+	if t.lowASCII {
+		if hasASCIISubseq(low, t.low) {
+			return true
+		}
+		if t.fold != "" && fold != "" && isASCIIString(t.fold) && hasASCIISubseq(fold, t.fold) {
+			return true
+		}
+		return false
+	}
+	if hasRuneSubseq([]rune(low), []rune(t.low)) {
+		return true
+	}
+	if t.fold != "" && fold != "" && hasRuneSubseq([]rune(fold), []rune(t.fold)) {
+		return true
+	}
+	return false
+}
+
+func paletteScoreEntry(e *paletteEntry, terms []paletteQueryTerm) (int, bool) {
 	if len(terms) == 0 {
 		return 0, true
 	}
-	lowSub := strings.ToLower(e.subtitle)
-	lowKW := strings.ToLower(e.keywords)
 	total := 0
-	for _, q := range terms {
-		lowQ := strings.ToLower(string(q))
-		a, okA := paletteFuzzyScore(e.title, q)
-		b, okB := paletteFuzzyScore(e.subtitle, q)
-		c, okC := 0, false
-		if e.keywords != "" {
-			c, okC = paletteFuzzyScore(e.keywords, q)
-			if okC && strings.Contains(lowKW, lowQ) {
-				c += 400
-			}
-		}
-		if okB && strings.Contains(lowSub, lowQ) {
-			b += 250
-		}
-		if !okA && !okB && !okC {
+	for _, t := range terms {
+		// Single-cycle Bloom bitmask reject: if any ASCII letter/digit in the folded query
+		// is completely absent from title+subtitle+keywords, skip all string/fuzzy scans.
+		if t.foldMask != 0 && (e.foldMask&t.foldMask) != t.foldMask {
 			return 0, false
 		}
-		if okA {
-			a += 500
-		}
 		best := -1 << 30
-		if okA && a > best {
-			best = a
+		matched := false
+
+		// Fast path: pre-computed lowercase & separator/scientific-folded exact/prefix/substring.
+		if t.low != "" {
+			if e.lowTitle == t.low {
+				best = 4500
+				matched = true
+			} else if strings.HasPrefix(e.lowTitle, t.low) {
+				best = 3200
+				matched = true
+			} else if idx := strings.Index(e.lowTitle, t.low); idx >= 0 {
+				if idx > 300 {
+					idx = 300
+				}
+				sc := 2200 - idx
+				if sc > best {
+					best = sc
+				}
+				matched = true
+			}
 		}
-		if okB && b > best {
-			best = b
+		if t.fold != "" && e.foldTitle != "" {
+			var sc int
+			fMatched := false
+			if e.foldTitle == t.fold {
+				sc = 4200
+				fMatched = true
+			} else if strings.HasPrefix(e.foldTitle, t.fold) {
+				sc = 3000
+				fMatched = true
+			} else if idx := strings.Index(e.foldTitle, t.fold); idx >= 0 {
+				if idx > 300 {
+					idx = 300
+				}
+				sc = 2100 - idx
+				fMatched = true
+			}
+			if fMatched {
+				if !matched || sc > best {
+					best = sc
+				}
+				matched = true
+			}
 		}
-		if okC && c > best {
-			best = c
+
+		// Keywords (catalog no, lot no, filename, folder, location) rank above subtitle.
+		if e.lowKW != "" {
+			if t.low != "" {
+				if idx := strings.Index(e.lowKW, t.low); idx >= 0 {
+					if idx > 200 {
+						idx = 200
+					}
+					sc := 950 - idx
+					if !matched || sc > best {
+						best = sc
+					}
+					matched = true
+				}
+			}
+			if t.fold != "" && e.foldKW != "" {
+				if idx := strings.Index(e.foldKW, t.fold); idx >= 0 {
+					if idx > 200 {
+						idx = 200
+					}
+					sc := 900 - idx
+					if !matched || sc > best {
+						best = sc
+					}
+					matched = true
+				}
+			}
+		}
+
+		// Subtitle (date, stage, summary, status, lot/catalog display).
+		if e.lowSub != "" {
+			if t.low != "" {
+				if idx := strings.Index(e.lowSub, t.low); idx >= 0 {
+					if idx > 200 {
+						idx = 200
+					}
+					sc := 650 - idx
+					if !matched || sc > best {
+						best = sc
+					}
+					matched = true
+				}
+			}
+			if t.fold != "" && e.foldSub != "" {
+				if idx := strings.Index(e.foldSub, t.fold); idx >= 0 {
+					if idx > 200 {
+						idx = 200
+					}
+					sc := 600 - idx
+					if !matched || sc > best {
+						best = sc
+					}
+					matched = true
+				}
+			}
+		}
+
+		// Fallback to rune-level fuzzy scoring ONLY after fast subsequence pre-filter passes.
+		if !matched {
+			var a, b, c int
+			var okA, okB, okC bool
+			if paletteFieldMayFuzzyMatch(e.title, e.lowTitle, e.foldTitle, t) {
+				a, okA = paletteFuzzyScore(e.title, t.runes)
+			}
+			if paletteFieldMayFuzzyMatch(e.subtitle, e.lowSub, e.foldSub, t) {
+				b, okB = paletteFuzzyScore(e.subtitle, t.runes)
+			}
+			if paletteFieldMayFuzzyMatch(e.keywords, e.lowKW, e.foldKW, t) {
+				c, okC = paletteFuzzyScore(e.keywords, t.runes)
+			}
+			if !okA && !okB && !okC {
+				return 0, false
+			}
+			if okA {
+				a += 500
+				if a > best {
+					best = a
+				}
+			}
+			if okB && b > best {
+				best = b
+			}
+			if okC && c > best {
+				best = c
+			}
 		}
 		total += best
 	}
@@ -996,26 +1807,32 @@ func paletteFoldEqual(a, b rune) bool {
 }
 
 type scoredPaletteEntry struct {
-	entry paletteEntry
+	idx   int
 	score int
 }
 
-func filterAndRankPaletteEntries(items []paletteEntry, terms [][]rune) []paletteEntry {
+func filterAndRankPaletteEntries(items []paletteEntry, terms []paletteQueryTerm) []paletteEntry {
 	if len(terms) == 0 {
 		return items
 	}
-	matched := make([]scoredPaletteEntry, 0, len(items))
-	for _, it := range items {
-		if sc, ok := paletteScoreEntry(it, terms); ok {
-			matched = append(matched, scoredPaletteEntry{entry: it, score: sc})
+	var stackBuf [32]scoredPaletteEntry
+	matched := stackBuf[:0]
+	for i := range items {
+		if sc, ok := paletteScoreEntry(&items[i], terms); ok {
+			matched = append(matched, scoredPaletteEntry{idx: i, score: sc})
 		}
 	}
-	slices.SortStableFunc(matched, func(a, b scoredPaletteEntry) int {
-		return cmp.Compare(b.score, a.score)
-	})
+	if len(matched) == 0 {
+		return nil
+	}
+	if len(matched) > 1 {
+		slices.SortStableFunc(matched, func(a, b scoredPaletteEntry) int {
+			return cmp.Compare(b.score, a.score)
+		})
+	}
 	out := make([]paletteEntry, len(matched))
 	for i, m := range matched {
-		out[i] = m.entry
+		out[i] = items[m.idx]
 	}
 	return out
 }
@@ -1034,6 +1851,11 @@ type paletteBaseCacheKey struct {
 	lastFileRel    string
 	firstCmdID     string
 	lastCmdID      string
+	extOffline     bool
+	extHasLookup   bool
+	extHasClassify bool
+	extLoading     bool
+	extQuery       string
 }
 
 type paletteBaseCache struct {
@@ -1094,6 +1916,11 @@ func (s *Shell) paletteCacheKey() paletteBaseCacheKey {
 		lastFileRel:    lastFileRel,
 		firstCmdID:     firstCmdID,
 		lastCmdID:      lastCmdID,
+		extOffline:     s.ExternalLookupOffline,
+		extHasLookup:   s.OnLookupExternalReagent != nil,
+		extHasClassify: s.OnClassifyReagentQuery != nil,
+		extLoading:     s.extLookupLoading,
+		extQuery:       s.extLookupQuery,
 	}
 }
 
@@ -1153,11 +1980,14 @@ func (s *Shell) buildPaletteEntriesAndRows() ([]paletteEntry, []paletteListRow) 
 					tplPath:  f.RelPath,
 				})
 			}
+			preparePaletteEntries(tpls)
 			base.tpls = tpls
 		} else {
-			includeFiles := s.PaletteMode != "commands"
-			includeCommands := s.PaletteMode != "files"
-			if includeFiles {
+			includeExps := s.PaletteMode == "" || s.PaletteMode == "files"
+			includeCages := s.PaletteMode == "" || s.PaletteMode == "vivarium"
+			includePantry := s.PaletteMode == "" || s.PaletteMode == "pantry"
+			includeCommands := s.PaletteMode == "commands"
+			if includeExps {
 				// 1. Experiments (disambiguate duplicate titles in the same folder with filename)
 				resolved := s.resolvedExperiments()
 				dupCount := make(map[string]int, len(resolved))
@@ -1195,8 +2025,10 @@ func (s *Shell) buildPaletteEntriesAndRows() ([]paletteEntry, []paletteListRow) 
 						exp:      &exp,
 					})
 				}
+				preparePaletteEntries(exps)
 				base.exps = exps
-
+			}
+			if includeCages {
 				// 2b. Vivarium cages (index Code, Strain, Species, Project/IACUC, Location)
 				var cages []paletteEntry
 				for _, cg := range s.PaletteCages {
@@ -1235,8 +2067,10 @@ func (s *Shell) buildPaletteEntriesAndRows() ([]paletteEntry, []paletteListRow) 
 						cageID:   cg.ID,
 					})
 				}
+				preparePaletteEntries(cages)
 				base.cages = cages
-
+			}
+			if includePantry {
 				// 3. Pantry reagents & biosamples (index Location, LotNumber, CatalogNumber)
 				var pantry []paletteEntry
 				for _, p := range s.PantryItems {
@@ -1261,33 +2095,53 @@ func (s *Shell) buildPaletteEntriesAndRows() ([]paletteEntry, []paletteListRow) 
 						pantryID: p.ID,
 					})
 				}
+				preparePaletteEntries(pantry)
 				base.pantry = pantry
 			}
 			if includeCommands {
-				base.actions = s.buildPaletteActions()
+				acts := s.buildPaletteActions()
+				preparePaletteEntries(acts)
+				base.actions = acts
 			}
 		}
 	}
 
-	var terms [][]rune
-	if rawQ != "" {
-		fields := strings.Fields(rawQ)
-		terms = make([][]rune, len(fields))
-		for i, f := range fields {
-			terms[i] = []rune(f)
-		}
-	}
+	terms := buildPaletteQueryTerms(rawQ)
 	var out []paletteEntry
-	if s.PaletteMode == "templates" {
+	switch s.PaletteMode {
+	case "templates":
 		out = filterAndRankPaletteEntries(base.tpls, terms)
-	} else {
-		if s.PaletteMode != "commands" {
-			out = append(out, filterAndRankPaletteEntries(base.exps, terms)...)
-			out = append(out, filterAndRankPaletteEntries(base.cages, terms)...)
-			out = append(out, filterAndRankPaletteEntries(base.pantry, terms)...)
+	case "commands":
+		out = filterAndRankPaletteEntries(base.actions, terms)
+	case "files":
+		out = append(out, filterAndRankPaletteEntries(base.exps, terms)...)
+	case "pantry":
+		pantryHits := filterAndRankPaletteEntries(base.pantry, terms)
+		out = append(out, pantryHits...)
+		if s.shouldShowExternalLookupRow(rawQ, len(pantryHits)) {
+			out = append(out, paletteEntry{
+				kind:    paletteExternalLookup,
+				key:     "ext-lookup-" + rawQ,
+				title:   fmt.Sprintf("↵ 联网检索试剂档案：“%s”", rawQ),
+				icon:    lucide.Globe(),
+				lookupQ: rawQ,
+			})
 		}
-		if s.PaletteMode != "files" {
-			out = append(out, filterAndRankPaletteEntries(base.actions, terms)...)
+	case "vivarium":
+		out = append(out, filterAndRankPaletteEntries(base.cages, terms)...)
+	default: // "" (Ctrl+O 全部：严禁混入动作命令)
+		out = append(out, filterAndRankPaletteEntries(base.exps, terms)...)
+		out = append(out, filterAndRankPaletteEntries(base.cages, terms)...)
+		pantryHits := filterAndRankPaletteEntries(base.pantry, terms)
+		out = append(out, pantryHits...)
+		if s.shouldShowExternalLookupRow(rawQ, len(pantryHits)) {
+			out = append(out, paletteEntry{
+				kind:    paletteExternalLookup,
+				key:     "ext-lookup-" + rawQ,
+				title:   fmt.Sprintf("↵ 联网检索试剂档案：“%s”", rawQ),
+				icon:    lucide.Globe(),
+				lookupQ: rawQ,
+			})
 		}
 	}
 	rows := buildPaletteListRows(out)

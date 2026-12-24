@@ -391,12 +391,13 @@ func TestShellRolloutCraftPrimitives(t *testing.T) {
 	}
 
 	// 3. Command Palette EmptyStateCard + ShortcutKeycaps + 清空搜索 action.
+	s.PaletteMode = "commands"
 	s.PaletteOpen = true
 	s.PaletteQuery = "no-such-rollout-match"
 	s.Invalidate()
 	tt.Frame()
 	advanceMobileFrames(tt, 140*time.Millisecond)
-	if !tt.HasText("未找到匹配实验、试剂或命令") || !tt.HasText("清空搜索") {
+	if !tt.HasText("未找到匹配命令") || !tt.HasText("清空搜索") {
 		t.Fatalf("expected CommandPalette EmptyStateCard, got %v", tt.Texts())
 	}
 	if !tt.HasText("Ctrl") || !tt.HasText("K") {

@@ -405,6 +405,8 @@ type ReagentCapsuleInfo struct {
 	Name         string
 	LabelCode    string
 	CatalogNo    string
+	ProductURL   string
+	Notes        string
 	Location     string
 	ExpiresOn    string
 	RemainingQty float64

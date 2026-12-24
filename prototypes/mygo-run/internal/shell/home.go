@@ -518,9 +518,11 @@ func (s *Shell) renderHomeHeader(tok theme.Tokens, today time.Time, isMobile boo
 			components.Tooltip(quickBtn, "快速跳转 (Ctrl+O)")
 			quickBtn.OnClick(func() {
 				s.GlobalSearchOpen = false
-				s.PaletteMode = "files"
+				s.PaletteMode = ""
+				s.signalPool().String("palette-mode", &s.PaletteMode).Set("")
 				s.PaletteOpen = true
 				s.PaletteCursor = 0
+				s.resetExternalLookupState()
 				s.Invalidate()
 			})
 		}

@@ -363,6 +363,7 @@ func (w *Workspace) OpenPantryDetail(item runs.PantryItem) {
 	w.pantryConfirmDel = false
 	w.pantryDirtyConfirmOpen = false
 	w.pantryVesselUserPicked = true
+	w.pantryLocationUserEdited = true
 	w.pantryDispenseStr = ""
 	w.pantryDispenseUnit = firstNonEmptyStr(w.pantryDraftMeta.QtyUnit, "mL")
 	w.pantryExpiresOn = firstNonEmptyStr(w.pantryDraftMeta.ExpiresOn, item.ExpiresOn)
@@ -393,6 +394,7 @@ func (w *Workspace) OpenNewPantryDialog(presetLocation string) {
 	w.pantryConfirmDel = false
 	w.pantryDirtyConfirmOpen = false
 	w.pantryVesselUserPicked = false
+	w.pantryLocationUserEdited = false
 	w.pantryDispenseStr = ""
 	w.pantryDispenseUnit = "mL"
 	w.pantryExpiresOn = ""
@@ -476,6 +478,7 @@ func (w *Workspace) AttachManualFiles(paths []string) error {
 		itemKey = fmt.Sprintf("draft-%d", time.Now().Unix()%100000)
 	}
 	added := 0
+	var firstPDFPath, firstPDFName string
 	for _, src := range paths {
 		src = strings.TrimSpace(src)
 		if src == "" {
@@ -507,6 +510,12 @@ func (w *Workspace) AttachManualFiles(paths []string) error {
 			AddedOn:   time.Now().Format("2006-01-02"),
 		}
 		w.pantryDraftMeta.Manuals = append(w.pantryDraftMeta.Manuals, manual)
+		if firstPDFPath == "" && (strings.EqualFold(filepath.Ext(name), ".pdf") || strings.EqualFold(filepath.Ext(src), ".pdf")) {
+			if sizeBytes <= maxManualPDFParseBytes {
+				firstPDFPath = src
+				firstPDFName = name
+			}
+		}
 		added++
 	}
 	if added > 0 && w.PantryID != "" {
@@ -517,6 +526,9 @@ func (w *Workspace) AttachManualFiles(paths []string) error {
 		}
 	}
 	w.pantryDialogErr = ""
+	if firstPDFPath != "" {
+		w.parseManualPDFForLookup(firstPDFPath, firstPDFName)
+	}
 	return nil
 }
 
@@ -820,6 +832,7 @@ func (w *Workspace) ForceClosePantryDialog() {
 	w.pantryDirtyConfirmOpen = false
 	w.pantryDialogErr = ""
 	w.pantryInitialSnapshot = ""
+	w.resetPantryLookupState()
 	w.Invalidate()
 }
 
@@ -835,6 +848,7 @@ func (w *Workspace) SetPantryDraftZone(zoneKey string) {
 		}
 	}
 	w.PantryLocation = zonePresetLocation(zoneKey)
+	w.pantryLocationUserEdited = true
 	w.Invalidate()
 }
 
@@ -1785,6 +1799,73 @@ func (w *Workspace) BatchMarkDepletedSelectedPantry() (int, error) {
 	return count, nil
 }
 
+func foldPantrySearchText(s string) string {
+	clean := true
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b >= 0x80 || (b >= 'A' && b <= 'Z') ||
+			b == '-' || b == '_' || b == ' ' || b == '\t' || b == '\r' || b == '\n' ||
+			b == '/' || b == '\\' || b == '.' || b == '#' || b == ':' {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r >= 0xFF01 && r <= 0xFF5E {
+			r -= 0xFEE0
+		}
+		switch r {
+		case '-', '_', ' ', '\t', '\r', '\n', '/', '\\', '.', '·', '–', '—', '−', '#', ':', '\u3000', '°':
+			continue
+		case 'µ', 'μ', 'Μ':
+			b.WriteByte('u')
+			continue
+		case '℃':
+			b.WriteByte('c')
+			continue
+		case 'α', 'Α':
+			b.WriteString("alpha")
+			continue
+		case 'β', 'Β':
+			b.WriteString("beta")
+			continue
+		}
+		if r >= 'A' && r <= 'Z' {
+			r += 'a' - 'A'
+		} else if r >= 0x80 && (r < 0x4E00 || r > 0x9FFF) {
+			r = []rune(strings.ToLower(string(r)))[0]
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func pantryMatchesAllTerms(hay, query string) bool {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return true
+	}
+	lowHay := strings.ToLower(hay)
+	foldHay := foldPantrySearchText(hay)
+	for _, term := range strings.Fields(q) {
+		lt := strings.ToLower(term)
+		if strings.Contains(lowHay, lt) {
+			continue
+		}
+		ft := foldPantrySearchText(term)
+		if ft != "" && strings.Contains(foldHay, ft) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func pantryMatchesFilter(item runs.PantryItem, meta PantryItemMeta, query, zoneFilter string, asOf time.Time) bool {
 	effKey, effLabel := pantryEffectiveStatusKey(item, meta, asOf)
 	if zoneFilter != "" && zoneFilter != "all" {
@@ -1799,11 +1880,10 @@ func pantryMatchesFilter(item runs.PantryItem, meta PantryItemMeta, query, zoneF
 			}
 		}
 	}
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
+	if strings.TrimSpace(query) == "" {
 		return true
 	}
-	hay := strings.ToLower(strings.Join([]string{
+	hay := strings.Join([]string{
 		item.Name,
 		item.Location,
 		effLabel,
@@ -1812,8 +1892,8 @@ func pantryMatchesFilter(item runs.PantryItem, meta PantryItemMeta, query, zoneF
 		meta.LotNo,
 		meta.VolumeNote,
 		meta.Notes,
-	}, " "))
-	return strings.Contains(hay, q)
+	}, " ")
+	return pantryMatchesAllTerms(hay, query)
 }
 
 func toLabStickerStatus(item runs.PantryItem, meta PantryItemMeta, asOf time.Time) (labsticker.ItemStatus, string) {
@@ -3490,6 +3570,11 @@ func (w *Workspace) renderPantryDetailDialog() {
 			return
 		}
 		if prev && !cur && w.PantryDialogOpen {
+			// Close the inline lookup Diff preview card before closing the dialog.
+			if w.DismissPantryLookupDiff() {
+				openSig.Set(true)
+				return
+			}
 			// If an inline date calendar is currently open, close only the calendar first.
 			if w.hasOpenPantryDateCalendar() {
 				w.closeAllPantryDateCalendars()
@@ -3544,6 +3629,13 @@ func (w *Workspace) renderPantryDetailDialog() {
 				s.Overflow(s.Clip),
 			)
 			kit.ApplyElevation(panel, tok, kit.ElevationModal)
+			panel.OnFileDrop(func(dropped []string) {
+				if len(dropped) == 0 {
+					return
+				}
+				_ = w.AttachManualFiles(dropped)
+				w.Invalidate()
+			})
 
 			// Header strip
 			ui.Row().Style(
@@ -3669,8 +3761,11 @@ func (w *Workspace) renderPantryDetailDialog() {
 										nameLbl = "细胞株 / 菌株 / 样本名称 *"
 										namePH = "例如：HUVEC / S. aureus ATCC 25923 / pEGFP-N1"
 									}
-									ui.Text(nameLbl).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-									bindPantryTextBox(w, "pantry-name", &w.PantryName, components.TextBoxOptions{Placeholder: namePH}).OnChange(func() {
+									ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(t.Space(1))).Children(func() {
+										ui.Text(nameLbl).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
+										w.renderPantryLookupTrailingChip(tok, "name")
+									})
+									w.pantryTextBoxWithSniff("pantry-name", "name", &w.PantryName, components.TextBoxOptions{Placeholder: namePH}, func() {
 										if w.PantryID == "" && !w.pantryVesselUserPicked && w.pantryDraftMeta.CustomStickerRel == "" {
 											w.pantryDraftMeta.VesselID = SuggestPantryVesselID(w.PantryName, w.PantryLocation, w.pantryDraftMeta.VolumeNote)
 											w.Invalidate()
@@ -3729,6 +3824,7 @@ func (w *Workspace) renderPantryDetailDialog() {
 								}
 							})
 							if !isBio {
+								w.renderPantryLookupDiffCardIfAnchored(tok, "name")
 								// Essential core field #3 (desktop): clearly separated 余量数值 + 单位
 								ui.Row().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing12)), s.Align(s.End)).Children(func() {
 									renderPantryQtyAndUnitFields(w, tok, "rg-rem-qty-core", "余量数值", "pantry-qty-unit-core", false)
@@ -3736,8 +3832,11 @@ func (w *Workspace) renderPantryDetailDialog() {
 								if p5.moreComplianceOpen {
 									ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
 										ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
-											ui.Text("品牌与货号 (Catalog #)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-											bindPantryTextBox(w, "pantry-catalog", &w.pantryDraftMeta.CatalogNo, components.TextBoxOptions{Placeholder: "如 Takara RR820A"})
+											ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(t.Space(1))).Children(func() {
+												ui.Text("品牌与货号 (Catalog #)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
+												w.renderPantryLookupTrailingChip(tok, "catalog")
+											})
+											w.pantryTextBoxWithSniff("pantry-catalog", "catalog", &w.pantryDraftMeta.CatalogNo, components.TextBoxOptions{Placeholder: "如 Takara RR820A"}, nil)
 										})
 										ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
 											ui.Text("批次号 (Lot #)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
@@ -3753,8 +3852,10 @@ func (w *Workspace) renderPantryDetailDialog() {
 											})
 										})
 									})
+									w.renderPantryLookupDiffCardIfAnchored(tok, "catalog")
 								}
 							} else {
+								w.renderPantryLookupDiffCardIfAnchored(tok, "name")
 								ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(t.Space(2))).Children(func() {
 									ui.Column().Style(s.Width(float32(tok.Spacing48)*1.8), s.Gap(t.Space(1))).Children(func() {
 										ui.Text("代次 (Passage)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
@@ -3873,6 +3974,7 @@ func (w *Workspace) renderPantryDetailDialog() {
 									w.pantryDraftMeta.BoxSlot = ""
 									w.pantryDraftMeta.BoxSlots = nil
 									w.PantryLocation = zonePresetLocation(activeBox.ZoneKey)
+									w.pantryLocationUserEdited = true
 									w.Invalidate()
 								})
 							}
@@ -3909,8 +4011,17 @@ func (w *Workspace) renderPantryDetailDialog() {
 							if !placedInBox {
 								ui.Column().Style(s.Grow(1), s.MinWidth(float32(tok.Spacing48)*4), s.Gap(t.Space(1))).Children(func() {
 									ui.Text("存放柜层").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-									bindPantryTextBox(w, "pantry-location", &w.PantryLocation, components.TextBoxOptions{
+									locSig := w.pool().String("pantry-location", &w.PantryLocation)
+									components.TextBox(locSig, components.TextBoxOptions{
 										Placeholder: "点击上方温区或填写位置（留空归常温避光）",
+									}).OnChange(func() {
+										w.pantryLookup.mu.Lock()
+										suppressed := w.pantryLookup.suppressSniff
+										w.pantryLookup.mu.Unlock()
+										w.PantryLocation = locSig.Peek()
+										if !suppressed {
+											w.pantryLocationUserEdited = true
+										}
 									})
 								})
 							}
@@ -4053,14 +4164,13 @@ func (w *Workspace) renderPantryDetailDialog() {
 						// Vendor / Catalog URL row
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
 							ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-								urlSig := w.pool().String("pantry-product-url", &w.pantryDraftMeta.ProductURL)
-								components.TextBox(urlSig, components.TextBoxOptions{
+								w.pantryTextBoxWithSniff("pantry-product-url", "url", &w.pantryDraftMeta.ProductURL, components.TextBoxOptions{
 									Placeholder: "官网产品页 / 说明书链接（https://...）",
-								}).OnChange(func() {
-									w.pantryDraftMeta.ProductURL = urlSig.Peek()
+								}, func() {
 									w.Invalidate()
 								})
 							})
+							w.renderPantryLookupTrailingChip(tok, "url")
 							if host := extractURLHost(w.pantryDraftMeta.ProductURL); host != "" {
 								components.Badge(host, components.BadgeNeutral)
 							}
@@ -4069,6 +4179,7 @@ func (w *Workspace) renderPantryDetailDialog() {
 								w.Invalidate()
 							})
 						})
+						w.renderPantryLookupDiffCardIfAnchored(tok, "url")
 
 						// Manual / COA / SDS upload dropzone + file list
 						dropBox := ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.RecessedWell), s.Gap(float32(tok.Spacing8)))
@@ -4646,6 +4757,9 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 	topSafe, rightSafe, bottomSafe, leftSafe := sa.Top, sa.Right, sa.Bottom, sa.Left
 	ui.Column().Key("mb-rg-root").Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas)).Modal().Children(func() {
 		ui.Shortcut(0, ui.KeyEscape, func() {
+			if w.DismissPantryLookupDiff() {
+				return
+			}
 			_ = w.RequestClosePantryDialog()
 		})
 		// Full-Screen Form Navigation Bar: Cancel | Title | Primary Save
@@ -4879,9 +4993,13 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 							nameLbl = "细胞株 / 菌株 / 样本名称 *"
 							namePH = "例如：HUVEC / S. aureus ATCC 25923"
 						}
-						ui.Text(nameLbl).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-						bindPantryTextBox(w, "pantry-name", &w.PantryName, components.TextBoxOptions{Placeholder: namePH}).Style(s.Width(s.Fill))
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(t.Space(1))).Children(func() {
+							ui.Text(nameLbl).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
+							w.renderPantryLookupTrailingChip(tok, "name")
+						})
+						w.pantryTextBoxWithSniff("pantry-name", "name", &w.PantryName, components.TextBoxOptions{Placeholder: namePH}, nil).Style(s.Width(s.Fill))
 					})
+					w.renderPantryLookupDiffCardIfAnchored(tok, "name")
 
 					if !isBio {
 						if w.pantryDraftMeta.QtyUnit == "" {
@@ -4916,8 +5034,11 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 							})
 							ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
 								ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
-									ui.Text("品牌与货号 (Catalog #)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
-									bindPantryTextBox(w, "pantry-catalog", &w.pantryDraftMeta.CatalogNo, components.TextBoxOptions{Placeholder: "如 Takara RR820A"}).Style(s.Width(s.Fill))
+									ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(t.Space(1))).Children(func() {
+										ui.Text("品牌与货号 (Catalog #)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
+										w.renderPantryLookupTrailingChip(tok, "catalog")
+									})
+									w.pantryTextBoxWithSniff("pantry-catalog", "catalog", &w.pantryDraftMeta.CatalogNo, components.TextBoxOptions{Placeholder: "如 Takara RR820A"}, nil).Style(s.Width(s.Fill))
 								})
 								ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
 									ui.Text("批次号 (Lot #)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true))
@@ -4928,6 +5049,7 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 								ui.Text("货架标签说明").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 								bindPantryTextBox(w, "pantry-volnote", &w.pantryDraftMeta.VolumeNote, components.TextBoxOptions{Placeholder: "如 2 mL · 余 40%"}).Style(s.Width(s.Fill))
 							})
+							w.renderPantryLookupDiffCardIfAnchored(tok, "catalog")
 						}
 					} else {
 						ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1))).Children(func() {
@@ -4995,6 +5117,7 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 								w.pantryDraftMeta.BoxSlot = ""
 								w.pantryDraftMeta.BoxSlots = nil
 								w.PantryLocation = zonePresetLocation(activeBox.ZoneKey)
+								w.pantryLocationUserEdited = true
 								w.Invalidate()
 							})
 						})
@@ -5026,9 +5149,18 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 					if !placedInBox {
 						ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1))).Children(func() {
 							ui.Text("存放柜层").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-							bindPantryTextBox(w, "pantry-location", &w.PantryLocation, components.TextBoxOptions{
+							locSig := w.pool().String("pantry-location", &w.PantryLocation)
+							components.TextBox(locSig, components.TextBoxOptions{
 								Placeholder: "点击上方温区或填写位置",
-							}).Style(s.Width(s.Fill))
+							}).Style(s.Width(s.Fill)).OnChange(func() {
+								w.pantryLookup.mu.Lock()
+								suppressed := w.pantryLookup.suppressSniff
+								w.pantryLookup.mu.Unlock()
+								w.PantryLocation = locSig.Peek()
+								if !suppressed {
+									w.pantryLocationUserEdited = true
+								}
+							})
 						})
 					}
 					if p5.moreComplianceOpen {
@@ -5162,15 +5294,17 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 					})
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
 						ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-							bindPantryTextBox(w, "pantry-product-url", &w.pantryDraftMeta.ProductURL, components.TextBoxOptions{
+							w.pantryTextBoxWithSniff("pantry-product-url", "url", &w.pantryDraftMeta.ProductURL, components.TextBoxOptions{
 								Placeholder: "官网产品页链接（https://...）",
-							}).Style(s.Width(s.Fill))
+							}, nil).Style(s.Width(s.Fill))
 						})
+						w.renderPantryLookupTrailingChip(tok, "url")
 						components.Button("打开网页", components.ButtonSecondary).Key("mb-rg-open-url").Style(s.NoShrink(true)).OnClick(func() {
 							_ = w.ValidateAndOpenProductURL(w.pantryDraftMeta.ProductURL)
 							w.Invalidate()
 						})
 					})
+					w.renderPantryLookupDiffCardIfAnchored(tok, "url")
 					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
 						ui.Text("说明书 / COA / SDS (PDF · 图片)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.Grow(1), s.MinWidth(0))
 						components.Button("上传说明书", components.ButtonSecondary).Key("mb-rg-upload").OnClick(func() {

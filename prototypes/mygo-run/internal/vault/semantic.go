@@ -263,7 +263,7 @@ func (idx *VaultIndex) HybridSearch(query string, limit int) []SearchHit {
 		limit = 50
 	}
 	hits := idx.SearchFullText(q, limit)
-	if len(hits) >= limit || len([]rune(q)) < 2 {
+	if len(hits) > 0 || len([]rune(q)) < 2 {
 		return hits
 	}
 
