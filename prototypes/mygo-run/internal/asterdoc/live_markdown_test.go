@@ -230,19 +230,22 @@ groups:
 		"R-001": v.PantryCompletionItems[0],
 	}
 	_, replsUnfocused, _ := computeLivePreviewDecorationsFull(proseSeg.Text, mentionLine, false, th, tok, doc, proseSeg.Start, true, pantryByKey, nil, nil, nil, func(string, string) {}, func(string) {}, func(string) {})
-	var gotPantryChip, gotPlateChip, gotDocChip bool
+	var gotPantryMention, gotPlateChip, gotDocChip bool
 	for _, r := range replsUnfocused {
+		if r.Text == "@" && !r.Interactive {
+			// Reagent mentions use pure white-paper Markdown ink: hide markdown link syntax,
+			// fade `@` to muted ink, keep reagent name as native editor text (1px dashed underline).
+			gotPantryMention = true
+		}
 		switch r.Label {
-		case "@DMEM 培养基":
-			gotPantryChip = r.Interactive
 		case "@96孔板":
 			gotPlateChip = r.Interactive
 		case "CCK8-实验":
 			gotDocChip = r.Interactive
 		}
 	}
-	if !gotPantryChip || !gotPlateChip || !gotDocChip {
-		t.Fatalf("expected interactive pills on unfocused line: pantry=%v plate=%v doc=%v", gotPantryChip, gotPlateChip, gotDocChip)
+	if !gotPantryMention || !gotPlateChip || !gotDocChip {
+		t.Fatalf("expected mentions on unfocused line: pantryPureInk=%v plate=%v doc=%v", gotPantryMention, gotPlateChip, gotDocChip)
 	}
 
 	// Cursor on the mention line suppresses mention pills so user edits raw Markdown cleanly.

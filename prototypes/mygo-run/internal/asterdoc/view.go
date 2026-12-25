@@ -19,6 +19,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/mobile"
 
+	"asterlab-mygo-prototype/internal/labguide"
 	"asterlab-mygo-prototype/internal/protocol"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
@@ -91,7 +92,10 @@ type View struct {
 	OnMoveStepBlock      func(stepID, blockID, direction string)
 	OnMoveStepBlockIndex func(stepID, blockID string, toIndex int)
 	OnRemoveStepBlock    func(stepID, blockID string)
-	OnPickFigureFile     func(stepID, blockID string)
+	OnPickFigureFile        func(stepID, blockID string)
+	OnPickFigureFromGallery func(stepID, moduleID string)
+	OnIngestDroppedFile     func(stepID, filePath string)
+	MaterialsPantryProvider func() []labguide.PantryStockSnapshot
 	StepID               string
 	BaseDir              string
 	ComponentBrowserOpen   bool
@@ -349,6 +353,14 @@ type View struct {
 	plateGradientMode        map[string]bool
 	clusterCountSigs         map[string]*ui.Signal[interact.ClusterCount]
 	interactCtrl             *interact.SessionController
+	materialsExpanded        bool
+	materialsExpandedRecipe  map[string]bool
+	materialsRevSig          *ui.Signal[int]
+	dismissedFatalRules      map[string]bool
+	fatalBannerRevSig        *ui.Signal[int]
+	openDilutionPopoverKey   string
+	dilutionVolDraft         string
+	dilutionUnitDraft        string
 }
 
 func (v *View) ensureUI() (*kit.ViewHost, *kit.SignalPool) {
@@ -768,6 +780,15 @@ func (v *View) renderUnifiedLiveDocument() {
 			}
 		}
 		docCol := ui.Column().Key("unified-doc-root").Style(colAttrs...)
+		if !v.ReadOnly && v.OnIngestDroppedFile != nil {
+			docCol.OnFileDrop(func(dropped []string) {
+				for _, p := range dropped {
+					if strings.TrimSpace(p) != "" {
+						v.OnIngestDroppedFile("", p)
+					}
+				}
+			})
+		}
 		colSize := docCol.Size()
 		resolveAvailW := func(measuredW float32) float32 {
 			if measuredW > 0 {
@@ -1266,6 +1287,16 @@ func (v *View) renderUnifiedLiveDocument() {
 							}
 						}
 						scopeCol := ui.Column().Key("step-scope:"+sn.ID).Style(style.Width(style.Fill), style.Padding(topGap, 0, 0, 0), style.Gap(float32(tok.Spacing8)))
+						if !v.ReadOnly && v.OnIngestDroppedFile != nil {
+							dropStepID := sn.ID
+							scopeCol.OnFileDrop(func(dropped []string) {
+								for _, p := range dropped {
+									if strings.TrimSpace(p) != "" {
+										v.OnIngestDroppedFile(dropStepID, p)
+									}
+								}
+							})
+						}
 						if v.ScrollToStepID != "" && v.ScrollToStepID == sn.ID {
 							scopeCol.ScrollIntoView(ui.ScrollIntoViewOptions{})
 							v.ScrollToStepID = ""

@@ -20,6 +20,7 @@ import (
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 
+	"asterlab-mygo-prototype/internal/labguide"
 	"asterlab-mygo-prototype/internal/theme"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 )
@@ -81,6 +82,13 @@ type liveEditorEntry struct {
 	mobileTouchSwiped  bool
 	mobileTouchX       float32
 	mobileTouchY       float32
+	lastPointerPt      ui.Point
+	pointerInside      bool
+	lastPointerCtrl    bool
+	lastHoverCueStart  int
+	lastHoverCueEnd    int
+	hoverCueSig        *ui.Signal[int]
+	semanticCues       []inlineSemanticCue
 	sparkLineIdx       int
 	sparkHasSug        bool
 	sparkSug           *NLSuggestion
@@ -244,11 +252,15 @@ type liveCalloutHooks struct {
 	isFolded      func(key, foldMod, tone string) bool
 	onToggleFold  func(key string, nextFolded bool)
 	onToggleTimer func(moduleID string)
-	lookupReagent func(codeOrName string) (ReagentCapsuleInfo, bool)
-	enrichReagent func(codeOrID string)
-	isEnriching   func(codeOrID string) bool
-	enrichNotice  func(codeOrID string) string
-	lookupCage    func(codeOrID string) (CageHoverInfo, bool)
+	lookupReagent     func(codeOrName string) (ReagentCapsuleInfo, bool)
+	enrichReagent     func(codeOrID string)
+	isEnriching       func(codeOrID string) bool
+	enrichNotice      func(codeOrID string) string
+	lookupCage        func(codeOrID string) (CageHoverInfo, bool)
+	pantrySnaps       []labguide.PantryStockSnapshot
+	openDilutionKey   string
+	setOpenDilution   func(key, tokenStr string)
+	renderDilutionPop func(anchor ui.Element, popKey, tokenStr string, globalStart, globalEnd int)
 }
 
 // ComputeLivePreviewDecorations builds MyGo editor LineStyles, Replacements, and Diagnostics
@@ -903,10 +915,15 @@ func computeLivePreviewDecorationsFull(
 				}
 				return false
 			}
+			occupiedRanges := make([][2]int, 0, len(codeSpans)+4)
+			for _, cs := range codeSpans {
+				occupiedRanges = append(occupiedRanges, [2]int{cs[0], cs[1]})
+			}
 			for _, m := range reWikiBracket.FindAllStringSubmatchIndex(lineText, -1) {
 				if inCodeSpan(m[0]) {
 					continue
 				}
+				occupiedRanges = append(occupiedRanges, [2]int{m[0], m[1]})
 				isEmbed := m[2] >= 0 && m[3] > m[2]
 				target := strings.TrimSpace(lineText[m[4]:m[5]])
 				disp := target
@@ -964,103 +981,28 @@ func computeLivePreviewDecorationsFull(
 				if inCodeSpan(m[0]) || (m[1] < len(lineText) && lineText[m[1]] == '{') {
 					continue
 				}
+				occupiedRanges = append(occupiedRanges, [2]int{m[0], m[1]})
 				rawLabel := strings.TrimSpace(lineText[m[2]:m[3]])
 				href := strings.TrimSpace(lineText[m[4]:m[5]])
 				if rawLabel == "" || href == "" {
 					continue
 				}
 				if strings.HasPrefix(href, "asterlab://pantry?code=") {
-					rawCode := strings.TrimPrefix(href, "asterlab://pantry?code=")
-					if dec, err := url.QueryUnescape(rawCode); err == nil && dec != "" {
-						rawCode = dec
-					}
-					pInfo, hasInfo := pantryByKey[rawCode]
-					if !hasInfo {
-						pInfo, hasInfo = pantryByKey[rawLabel]
-					}
-					bgCol := tok.AccentSoftBg.Alpha(0.62)
-					fgCol := tok.Accent
-					icon := lucide.FlaskConical()
-					tip := "点击在储藏室中定位"
-					if hasInfo {
-						if pInfo.ItemType == "biosample" {
-							icon = lucide.Snowflake()
-						}
-						switch pInfo.Status {
-						case "expired":
-							bgCol = tok.DangerBg
-							fgCol = tok.DangerText
-							tip = "已过期 · "
-						case "near_expiry", "exhausted":
-							bgCol = tok.WarningBg
-							fgCol = tok.WarningText
-							tip = "临期/余量不足 · "
-						default:
-							tip = ""
-						}
-						if pInfo.Location != "" {
-							tip += pInfo.Location + " · 点击定位储藏室"
-						} else {
-							tip += "点击定位储藏室"
-						}
-					}
-					chipLabel := "@" + rawLabel
-					chipW := estimateInlinePillWidth(rawLabel, float32(tok.TextMeta), true)
-					codeCapture := rawCode
-					repls = append(repls, editor.Replacement{
-						Start:       lineStart + m[0],
-						End:         lineStart + m[1],
-						Width:       chipW,
-						Interactive: true,
-						Label:       chipLabel,
-						Content: func(e ui.Element, r editor.Replacement) {
-							e.Children(func() {
-								ui.Row().Style(style.Align(style.Center)).Children(func() {
-									pill := ui.ButtonBase().
-										Style(style.Padding(0, float32(tok.Spacing8)*0.75), style.Radius(float32(tok.ControlRadius)), style.Background(bgCol), style.BorderWidth(0)).
-										KeepFocus().Label(chipLabel)
-									pill.Children(func() {
-										ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-											ui.Icon(icon).Style(style.Width(float32(tok.TextMeta)), style.Height(float32(tok.TextMeta)), style.TextColor(fgCol))
-											ui.Text(rawLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(fgCol), style.SingleLine(true))
-										})
-									})
-									if calloutHooks != nil && calloutHooks.lookupReagent != nil {
-										if rInfo, ok := calloutHooks.lookupReagent(codeCapture); ok {
-											renderReagentHoverPreview(pill, tok, rInfo, rawLabel, calloutHooks)
-										} else if rInfo, ok := calloutHooks.lookupReagent(rawLabel); ok {
-											renderReagentHoverPreview(pill, tok, rInfo, rawLabel, calloutHooks)
-										} else if hasInfo {
-											renderReagentHoverPreview(pill, tok, ReagentCapsuleInfo{
-												ID:        pInfo.ID,
-												Name:      firstNonEmpty(pInfo.Name, rawLabel),
-												LabelCode: pInfo.LabelCode,
-												Location:  pInfo.Location,
-												Status:    pInfo.Status,
-											}, rawLabel, calloutHooks)
-										} else {
-											components.Tooltip(pill, tip)
-										}
-									} else if hasInfo {
-										renderReagentHoverPreview(pill, tok, ReagentCapsuleInfo{
-											ID:        pInfo.ID,
-											Name:      firstNonEmpty(pInfo.Name, rawLabel),
-											LabelCode: pInfo.LabelCode,
-											Location:  pInfo.Location,
-											Status:    pInfo.Status,
-										}, rawLabel, calloutHooks)
-									} else {
-										components.Tooltip(pill, tip)
-									}
-									pill.OnClick(func() {
-										if onLocatePantry != nil {
-											onLocatePantry(codeCapture)
-										}
-									})
-								})
-							})
+					// Pure-paper Markdown: zero pill box, zero dot, zero border, zero click hijack.
+					// Fades `@` to TextMuted.Alpha(0.55) while keeping reagent name raw in tok.Text.
+					// 1px dashed underline + Ctrl+Hover / Ctrl+Click are handled by semantic cues.
+					repls = append(repls,
+						editor.Replacement{
+							Start: lineStart + m[0],
+							End:   lineStart + m[2],
+							Text:  "@",
+							Color: tok.TextMuted.Alpha(0.55),
 						},
-					})
+						editor.Replacement{
+							Start: lineStart + m[3],
+							End:   lineStart + m[1],
+						},
+					)
 				} else if strings.HasPrefix(href, "asterlab://vivarium?cage=") {
 					rawCage := strings.TrimPrefix(href, "asterlab://vivarium?cage=")
 					if dec, err := url.QueryUnescape(rawCage); err == nil && dec != "" {
@@ -1143,6 +1085,55 @@ func computeLivePreviewDecorationsFull(
 					})
 				}
 			}
+			// Live Inline Committed Legacy Dilution / Molarity Tokens (`@Akt-Ab [1:1000 · 5 mL → 5 μL + 4.995 mL]`)
+			// Smoothly folded into pure plain text (zero box, zero dot, zero click hijack);
+			// Ctrl+Hover shows the above-line whisper bar and Ctrl+Click opens the recipe card.
+			if dilMatches := extractCommittedDilutionTokens(lineText); len(dilMatches) > 0 && calloutHooks != nil {
+				for _, dm := range dilMatches {
+					if inCodeSpan(dm.Start) {
+						continue
+					}
+					occupiedRanges = append(occupiedRanges, [2]int{dm.Start, dm.End})
+					dmCap := dm
+					refLabel, shortRes := formatCollapsedLegacyToken(dmCap.Token)
+					dispText := refLabel
+					if shortRes != "" {
+						if dispText != "" {
+							dispText += " · " + shortRes
+						} else {
+							dispText = shortRes
+						}
+					}
+					if dispText == "" {
+						dispText = dmCap.Token
+					}
+					if strings.HasPrefix(dispText, "@") {
+						repls = append(repls,
+							editor.Replacement{
+								Start: lineStart + dm.Start,
+								End:   lineStart + dm.Start + 1,
+								Text:  "@",
+								Color: tok.TextMuted.Alpha(0.55),
+							},
+							editor.Replacement{
+								Start: lineStart + dm.Start + 1,
+								End:   lineStart + dm.End,
+								Text:  strings.TrimPrefix(dispText, "@"),
+								Color: tok.Text,
+								Label: dmCap.Token,
+							},
+						)
+					} else {
+						repls = append(repls, editor.Replacement{
+							Start: lineStart + dm.Start,
+							End:   lineStart + dm.End,
+							Text:  dispText,
+							Color: tok.Text,
+							Label: dmCap.Token,
+						})
+					}
+				}
+			}
 			// Live Inline Scientific Primitives (`{{@param.od600}}`, `{{@calc.id.key}}`, `{{@timer.id}}`, `{{@group.id}}`, `{{@plate.id:A5}}`)
 			if sciMatches := reMDInlineSciRef.FindAllStringSubmatchIndex(lineText, -1); len(sciMatches) > 0 {
 				var sciGraph *SciGraph
@@ -1154,6 +1145,7 @@ func computeLivePreviewDecorationsFull(
 					if inCodeSpan(m[0]) {
 						continue
 					}
+					occupiedRanges = append(occupiedRanges, [2]int{m[0], m[1]})
 					kind := lineText[m[2]:m[3]]
 					ref := lineText[m[4]:m[5]]
 					res := resolveInlineSciRef(doc, sciGraph, kind, ref, useDark)
@@ -1287,6 +1279,20 @@ func computeLivePreviewDecorationsFull(
 								})
 							})
 						},
+					})
+				}
+			}
+			// Bare `@试剂名` mentions: pure-paper Markdown typography — fade only `@` to
+			// TextMuted.Alpha(0.55) while keeping the reagent name in normal tok.Text.
+			// Zero box, zero fill, zero border, zero dot, zero click hijack.
+			if bareMatches := findBareAtReagentMatches(lineText, occupiedRanges); len(bareMatches) > 0 {
+				for _, bm := range bareMatches {
+					repls = append(repls, editor.Replacement{
+						Start: lineStart + bm.Start,
+						End:   lineStart + bm.Start + 1,
+						Text:  "@",
+						Color: tok.TextMuted.Alpha(0.55),
+						Label: "@" + bm.Name,
 					})
 				}
 			}
@@ -1911,9 +1917,141 @@ func (v *View) renderLiveMarkdownSegmentFull(
 
 	st.ReadOnly = readOnly
 	st.Placeholder = placeholder
+	openCueCard := func(cue inlineSemanticCue) {
+		cardKey := fmt.Sprintf("%s:%d:%d", key, cue.LineIdx, cue.Start)
+		pantryNow := v.pantrySnapshotsForInlineCalc()
+		st.ShowPopup(cue.Start, func(panel ui.Element) {
+			switch cue.Kind {
+			case inlineCueCalc:
+				var onWriteBack func(string)
+				if !readOnly && cue.Sug.Status == "ok" && cue.SpanEnd > cue.SpanStart {
+					sStart, sEnd := cue.SpanStart, cue.SpanEnd
+					onWriteBack = func(tokStr string) {
+						full := st.Buffer.String()
+						if sStart < 0 || sEnd > len(full) || sStart >= sEnd {
+							return
+						}
+						nextAll := full[:sStart] + tokStr + full[sEnd:]
+						nextCur := sStart + len(tokStr)
+						st.Buffer = editor.NewBuffer(nextAll)
+						if lang := editor.LanguageFor("note.md"); lang != nil {
+							st.Buffer.SetLanguage(lang)
+						}
+						st.Select(nextCur, nextCur)
+						entry.syncedText = nextAll
+						entry.lastVersion = ^uint64(0)
+						entry.lastActiveLn = -1
+						if onCommit != nil {
+							entry.lastOwnedSource = onCommit(nextAll)
+							entry.lastDocSrcForUndo = entry.lastOwnedSource
+						}
+						st.ClosePopup()
+						v.invalidate()
+					}
+				}
+				renderInlineCalcCardPanel(panel, tok, cardKey, cue.Sug, pantryNow, cue.Capsule, onWriteBack)
+			case inlineCueFatal:
+				renderInlineFatalCardPanel(panel, tok, cardKey, cue.Fatal, func() {
+					if v.fatalBannerRevSig == nil {
+						v.fatalBannerRevSig = ui.NewSignal(0)
+					}
+					v.dismissFatalAlert(key, cue.Fatal.RuleID)
+					v.fatalBannerRevSig.Set(v.fatalBannerRevSig.Peek() + 1)
+					st.ClosePopup()
+					v.invalidate()
+				})
+			case inlineCueLegacyDilution:
+				if cue.Sug.Status == "ok" {
+					var onWriteBack func(string)
+					if !readOnly && v.Doc != nil && v.OnChange != nil {
+						gStart, gEnd := cue.LegacyGlobalStart, cue.LegacyGlobalEnd
+						onWriteBack = func(tokStr string) {
+							vol, unit := parseDilutionTokenVolUnit(tokStr)
+							if nextSrc, _, ok := v.recalculateDilutionTokenInSource(v.Doc.Source, gStart, gEnd, vol, unit); ok {
+								st.ClosePopup()
+								v.OnChange(nextSrc)
+								v.invalidate()
+							}
+						}
+					}
+					renderInlineCalcCardPanel(panel, tok, "legacy:"+cardKey, cue.Sug, pantryNow, cue.Capsule, onWriteBack)
+				} else {
+					info := ReagentCapsuleInfo{Name: firstNonEmpty(cue.ReagentName, cue.LegacyToken)}
+					if cue.Capsule != nil {
+						info = *cue.Capsule
+					}
+					renderInlineReagentCardPanel(panel, tok, cardKey, info, cue.LegacyToken, nil)
+				}
+			case inlineCueReagent:
+				info := ReagentCapsuleInfo{Name: cue.ReagentName, LabelCode: cue.PantryCode}
+				if cue.Capsule != nil {
+					info = *cue.Capsule
+				}
+				var onLocate func()
+				if v.OnLocatePantryCode != nil && (cue.PantryCode != "" || info.LabelCode != "" || info.ID != "") {
+					code := firstNonEmpty(cue.PantryCode, info.LabelCode, cue.ReagentName)
+					onLocate = func() {
+						st.ClosePopup()
+						v.OnLocatePantryCode(code)
+					}
+				}
+				renderInlineReagentCardPanel(panel, tok, cardKey, info, cue.ReagentName, onLocate)
+			}
+		})
+	}
 	// Mobile native edit-menu commands & strict ModeLab single-tap shield (zero focus/caret on single tap,
 	// while long-press Clicks>=2 still selects a word for native iOS Copy / Select All).
 	st.OnInput = func(ev editor.InputEvent) bool {
+		if ev.Kind == editor.InputPointerMove {
+			entry.lastPointerPt = ui.Point{X: ev.X, Y: ev.Y}
+			entry.pointerInside = true
+			ctrlNow := ev.Mods&(ui.Ctrl|ui.Cmd) != 0 || ui.Untrack(c.Modifiers)&(ui.Ctrl|ui.Cmd) != 0
+			ctrlChanged := ctrlNow != entry.lastPointerCtrl
+			entry.lastPointerCtrl = ctrlNow
+			if !v.MobileCompact && ctrlNow && len(entry.semanticCues) > 0 {
+				nextS, nextE := -1, -1
+				if off, ok := st.OffsetAt(entry.lastPointerPt); ok {
+					if cue, hit := hitTestInlineSemanticCue(entry.semanticCues, off); hit {
+						nextS, nextE = cue.Start, cue.End
+					}
+				}
+				if ctrlChanged || nextS != entry.lastHoverCueStart || nextE != entry.lastHoverCueEnd {
+					entry.lastHoverCueStart = nextS
+					entry.lastHoverCueEnd = nextE
+					if entry.hoverCueSig != nil {
+						entry.hoverCueSig.Set(entry.hoverCueSig.Peek() + 1)
+					}
+				}
+			} else if ctrlChanged {
+				entry.lastHoverCueStart = -1
+				entry.lastHoverCueEnd = -1
+				if entry.hoverCueSig != nil {
+					entry.hoverCueSig.Set(entry.hoverCueSig.Peek() + 1)
+				}
+			}
+			return false
+		}
+		if ev.Kind == editor.InputPointerDown && ev.Button == 0 && !v.MobileCompact && (ev.Mods&(ui.Ctrl|ui.Cmd) != 0 || ui.Untrack(c.Modifiers)&(ui.Ctrl|ui.Cmd) != 0) && len(entry.semanticCues) > 0 {
+			if off, ok := st.OffsetAt(ui.Point{X: ev.X, Y: ev.Y}); ok {
+				if cue, hit := hitTestInlineSemanticCue(entry.semanticCues, off); hit {
+					entry.lastHoverCueStart = -1
+					entry.lastHoverCueEnd = -1
+					if entry.hoverCueSig != nil {
+						entry.hoverCueSig.Set(entry.hoverCueSig.Peek() + 1)
+					}
+					openCueCard(cue)
+					return true
+				}
+			}
+		}
+		if ev.Kind == editor.InputPointerDown && ev.Button == 0 && v.MobileCompact && readOnly && len(entry.semanticCues) > 0 {
+			if off, ok := st.OffsetAt(ui.Point{X: ev.X, Y: ev.Y}); ok {
+				if cue, hit := hitTestInlineSemanticCue(entry.semanticCues, off); hit {
+					openCueCard(cue)
+					return true
+				}
+			}
+		}
 		if ev.Kind == editor.InputKeyDown && ev.Mods == ui.Cmd && ev.Key == ui.KeyF && v.OnOpenFind != nil {
 			v.OnOpenFind()
 			return true
@@ -1923,6 +2061,26 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		}
 		if !readOnly && ev.Kind == editor.InputKeyDown && ((ev.Mods == (ui.Cmd|ui.Shift) && ev.Key == ui.KeyZ) || (ev.Mods == ui.Cmd && ev.Key == ui.KeyY)) && v.OnDocRedo != nil {
 			return runDocRedo(nil)
+		}
+		if !readOnly && ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyTab && ev.Mods == 0 && !entry.slashPopupActive {
+			full := st.Buffer.String()
+			cur := min(max(0, st.Cursor()), len(full))
+			if nextAll, nextCur, _, matched := v.tryCommitInlineDilution(full, cur); matched {
+				st.Buffer = editor.NewBuffer(nextAll)
+				if lang := editor.LanguageFor("note.md"); lang != nil {
+					st.Buffer.SetLanguage(lang)
+				}
+				st.Select(nextCur, nextCur)
+				entry.syncedText = nextAll
+				entry.lastVersion = ^uint64(0)
+				entry.lastActiveLn = -1
+				if onCommit != nil {
+					entry.lastOwnedSource = onCommit(nextAll)
+					entry.lastDocSrcForUndo = entry.lastOwnedSource
+				}
+				v.invalidate()
+				return true
+			}
 		}
 		if !readOnly && ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyEnter && ev.Mods == 0 {
 			full := st.Buffer.String()
@@ -2051,8 +2209,8 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	st.Font = editor.Font{Family: fontFamily, Size: float32(tok.TextProse)}
 	st.LineHeight = 1.62
 
-	// Unified Hover Card for inline `{@...}` scientific relations AND instant real Alt+Hover NL->Module preview
-	altHeld := ui.Untrack(c.Modifiers)&ui.Alt != 0
+	// Obsidian-aligned single modifier key: Ctrl (Cmd on macOS) for inline semantic whisper/card.
+	// Alt+Hover realtime polling is retired; Alt+Enter explicit keyboard command remains intact.
 	closeOtherHovers := func() {
 		for otherKey, otherEnt := range v.liveEditors {
 			if otherKey != key && otherEnt != nil && otherEnt.state != nil {
@@ -2232,12 +2390,9 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				}
 			}
 		}
-		if altHeld {
-			activateNLHoverForLine(st.Buffer.String(), req.Offset, false)
-		}
 	}
 
-	// Deterministic visual-test / demo trigger for Alt+Hover preview dropdown on a matching sentence
+	// Deterministic visual-test / demo trigger for Alt+Enter preview dropdown on a matching sentence
 	if !readOnly && v.AltHoverPreviewQuery != "" {
 		if idx := strings.Index(curBuf, v.AltHoverPreviewQuery); idx >= 0 {
 			activateNLHoverForLine(curBuf, idx, true)
@@ -2421,8 +2576,18 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	if v.Doc != nil {
 		docHash = FastSourceHash("", v.Doc.Source)
 	}
+	pantrySnaps := v.pantrySnapshotsForInlineCalc()
 	for _, pm := range v.PantryCompletionItems {
 		docHash = FastSourceHash(pm.ID+"|"+pm.Status+"|"+pm.Location+"|"+pm.LabelCode, "") ^ (docHash * 1315423911)
+	}
+	for _, ps := range pantrySnaps {
+		docHash = FastSourceHash(ps.ID+"|"+ps.Name+"|"+ps.QtyUnit+"|"+ps.Notes, "") ^ (docHash * 1315423911)
+	}
+	if v.openDilutionPopoverKey != "" {
+		docHash = FastSourceHash(v.openDilutionPopoverKey, "") ^ (docHash * 1315423911)
+	}
+	if v.fatalBannerRevSig != nil {
+		docHash ^= uint64(v.fatalBannerRevSig.Peek()+1) * 2654435761
 	}
 	isLabLike := v.LabMode || v.Mode == ModeProtocol || v.Mode == ModeRun || v.docZoomTab == 1
 	if ver != entry.lastVersion || activeLine != entry.lastActiveLn || focused != entry.lastFocused || dark != entry.lastDark || readOnly != entry.lastReadOnly || docHash != entry.lastDocHash || entry.docOffset != entry.lastDocOffset || v.calloutFoldGen != entry.lastCalloutFoldGen || isLabLike != entry.lastLabMode {
@@ -2542,6 +2707,37 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			isEnriching:   v.isReagentEnrichBusy,
 			enrichNotice:  v.getReagentEnrichNotice,
 			lookupCage:    v.LookupVivariumCage,
+			pantrySnaps:   pantrySnaps,
+			openDilutionKey: v.openDilutionPopoverKey,
+			setOpenDilution: func(popKey, tokenStr string) {
+				v.openDilutionPopoverKey = popKey
+				if popKey == "" {
+					v.dilutionVolDraft = ""
+					v.dilutionUnitDraft = ""
+				} else {
+					vol, unit := parseDilutionTokenVolUnit(tokenStr)
+					v.dilutionVolDraft = formatDilutionStepVol(vol)
+					v.dilutionUnitDraft = unit
+				}
+				v.invalidate()
+			},
+			renderDilutionPop: func(anchor ui.Element, popKey, tokenStr string, globalStart, globalEnd int) {
+				v.renderInlineDilutionPopover(tok, anchor, popKey, tokenStr, func(newVol float64, newUnit string) {
+					if v.Doc == nil || v.OnChange == nil {
+						return
+					}
+					if nextSrc, updated, ok := v.recalculateDilutionTokenInSource(v.Doc.Source, globalStart, globalEnd, newVol, newUnit); ok {
+						v.openDilutionPopoverKey = fmt.Sprintf("dil:%d:%d", globalStart, globalStart+len(updated.InlineToken))
+						v.OnChange(nextSrc)
+						v.invalidate()
+					}
+				}, func() {
+					v.openDilutionPopoverKey = ""
+					v.dilutionVolDraft = ""
+					v.dilutionUnitDraft = ""
+					v.invalidate()
+				})
+			},
 		}
 		styles, repls, diags := computeLivePreviewDecorationsFull(
 			curBuf,
@@ -2597,6 +2793,16 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				}
 			}
 		}
+		entry.semanticCues = collectInlineSemanticCues(
+			curBuf,
+			activeLine,
+			focused && !readOnly,
+			pantrySnaps,
+			pantryByKey,
+			v.lookupReagentCapsule,
+			func(ruleID string) bool { return v.isFatalAlertDismissed(key, ruleID) },
+			entry.docOffset,
+		)
 		st.SetLineStyles(styles)
 		entry.baseRepls = repls
 		st.SetReplacements(repls)
@@ -2659,6 +2865,11 @@ func (v *View) renderLiveMarkdownSegmentFull(
 						entry.mobileTouchSwiped = false
 						if wasPending && !swiped {
 							if off, ok := st.OffsetAt(ui.Point{X: ev.X, Y: ev.Y}); ok {
+								if cue, hit := hitTestInlineSemanticCue(entry.semanticCues, off); hit {
+									openCueCard(cue)
+									v.invalidate()
+									return
+								}
 								st.Select(off, off)
 							}
 							v.lastFocusedLiveKey = key
@@ -2817,64 +3028,69 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			}
 		}
 
-		// Instant zero-delay real Alt+Hover tracking (rock-solid while Alt is held OR while pointer is on card/line)
-		if !v.MobileCompact && !readOnly && v.AltHoverPreviewQuery == "" {
-			edEl.OnPointerMove(func(_, py float32) {
-				if c.Modifiers()&ui.Alt == 0 {
-					return
+		// Track pointer exit so the Ctrl/Cmd whisper bar clears immediately upon leaving.
+		if entry.hoverCueSig == nil {
+			entry.hoverCueSig = ui.NewSignal(0)
+		}
+		edEl.OnHover(func(in bool) {
+			if !in && (entry.pointerInside || entry.lastPointerCtrl || entry.lastHoverCueEnd > 0) {
+				entry.pointerInside = false
+				entry.lastPointerCtrl = false
+				entry.lastHoverCueStart = -1
+				entry.lastHoverCueEnd = -1
+				if entry.hoverCueSig != nil {
+					entry.hoverCueSig.Set(entry.hoverCueSig.Peek() + 1)
 				}
-				contentY := float64(py) + st.ScrollY()
-				lineCount := strings.Count(curBuf, "\n") + 1
-				hitLine := -1
-				for ln := 0; ln < lineCount; ln++ {
-					top := st.LineTop(ln)
-					bot := st.LineTop(ln + 1)
-					if bot <= top {
-						bot = top + float64(tok.TextProse)*1.62
-					}
-					if contentY >= top && contentY < bot {
-						hitLine = ln
-						break
-					}
-				}
-				if hitLine >= 0 {
-					if lnStart, _, ok := lineBoundsForIndex(curBuf, hitLine); ok {
-						activateNLHoverForLine(curBuf, lnStart, false)
-						v.invalidate()
-					}
-				}
-			})
-			activeHere := v.nlHover != nil && v.nlHover.editorKey == key
-			if altHeld {
-				if activeHere && v.nlHover.overCard {
-					v.nlHover.hideAt = time.Time{}
-				} else if focused {
-					// Fallback: when user holds Alt while typing/cursoring without moving mouse onto the line
-					activateNLHoverForLine(curBuf, st.Cursor(), false)
-				} else if activeHere {
-					v.nlHover.hideAt = time.Time{}
-				}
-			} else if activeHere && !v.nlHover.byShortcut {
-				if v.nlHover.overCard {
-					v.nlHover.hideAt = time.Time{}
-				} else {
-					if v.nlHover.hideAt.IsZero() {
-						v.nlHover.hideAt = c.Now().Add(900 * time.Millisecond)
-					}
-					if wait := v.nlHover.hideAt.Sub(c.Now()); wait > 0 {
-						c.After(wait, func() {
-							v.invalidate()
-						})
-					} else {
-						v.nlHover = nil
+			}
+		})
+
+		// Pure-paper Markdown 1px dashed underlines hugging the baseline (zero pill box, zero right column).
+		if len(entry.semanticCues) > 0 {
+			cuesSnapshot := entry.semanticCues
+			ui.Box().Key("inline-cue-underlines:" + key).
+				IgnoreInput(true).
+				Style(
+					style.Position(style.Absolute),
+					style.Top(0),
+					style.Left(0),
+					style.Right(0),
+					style.Bottom(0),
+				).
+				Draw(func(p *ui.Painter, r ui.Rect) {
+					drawSemanticCueUnderlines(p, st, tok, r, cuesSnapshot)
+				})
+		}
+
+		// Obsidian-style Ctrl/Cmd + Hover: ultra-thin single-line passthrough whisper bar strictly ABOVE current line.
+		// Never pops without Ctrl/Cmd, never hijacks mouse, never occludes rows below.
+		ui.Dynamic(func() {
+			_ = entry.hoverCueSig.Get()
+			ctrlNow := c.Modifiers()&(ui.Ctrl|ui.Cmd) != 0 || entry.lastPointerCtrl
+			if !v.MobileCompact && ctrlNow && entry.pointerInside && len(entry.semanticCues) > 0 && !st.PopupShown() {
+				if off, ok := st.OffsetAt(entry.lastPointerPt); ok {
+					if cue, hit := hitTestInlineSemanticCue(entry.semanticCues, off); hit {
+						lineTop := float32(st.LineTop(cue.LineIdx) - st.ScrollY())
+						leftX := st.TextX()
+						if rc, okR := st.Rect(cue.VisualStart); okR {
+							leftX = rc.X
+						}
+						renderInlineCueWhisperBar(tok, fmt.Sprintf("%s:%d:%d", key, cue.LineIdx, cue.Start), cue, pantrySnaps, lineTop, leftX)
 					}
 				}
 			}
-		}
+		})
 
-		// Quiet, single focused-line inline pill at right margin (L1 progressive disclosure: zero noise on unfocused lines).
+		hasActiveDilSug := false
+		if focused {
+			for _, c := range entry.semanticCues {
+				if c.LineIdx == activeLine && c.Kind == inlineCueCalc {
+					hasActiveDilSug = true
+					break
+				}
+			}
+		}
 		// UI-21: Strictly memoized per (docSource, bufferVersion, activeLine) — zero per-frame SciGraph/ONNX churn!
-		if !readOnly && focused && (v.nlHover == nil || v.nlHover.editorKey != key) {
+		if !readOnly && focused && !hasActiveDilSug && (v.nlHover == nil || v.nlHover.editorKey != key) {
 			if lnStart, lnEnd, ok := lineBoundsForIndex(curBuf, activeLine); ok {
 				if entry.sparkDocSrc != curDocSrc || entry.sparkBufVer != ver || entry.sparkLineIdx != activeLine {
 					entry.sparkDocSrc = curDocSrc
@@ -2960,7 +3176,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				lineH = float32(tok.TextProse) * 1.62
 			}
 			nlAnchor := v.renderNLLineSweepHighlight(tok, dark, lineTop, lineH, v.nlHover.openedAt)
-			v.renderNLHoverOverlay(tok, dark, altHeld, nlAnchor, v.nlHover, func() {
+			v.renderNLHoverOverlay(tok, dark, false, nlAnchor, v.nlHover, func() {
 				v.AltHoverPreviewQuery = ""
 				v.nlHover = nil
 				st.Run(editor.Cancel)
@@ -3064,7 +3280,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			if isTail && !v.MobileCompact {
 				blankMinH = float32(tok.Spacing48) * 4
 			}
-			ui.Box().Key("live-md-blank-focus:" + key).
+			blankBox := ui.Box().Key("live-md-blank-focus:" + key).
 				Style(
 					style.Width(style.Fill),
 					style.MinHeight(blankMinH),
@@ -3078,6 +3294,16 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					edEl.Focus()
 					v.invalidate()
 				})
+			if v.OnIngestDroppedFile != nil {
+				dropStepID := stepID
+				blankBox.OnFileDrop(func(dropped []string) {
+					for _, p := range dropped {
+						if strings.TrimSpace(p) != "" {
+							v.OnIngestDroppedFile(dropStepID, p)
+						}
+					}
+				})
+			}
 		}
 		// Mobile Scheme A: Silky animated inline Tufte accordion note directly beneath the paragraph (zero heavy chrome).
 		if v.MobileCompact && strings.Contains(curBuf, "[^") && v.Doc != nil {
@@ -3952,6 +4178,16 @@ func (v *View) renderRelationHoverContent(tok theme.Tokens, rr ResolvedRelation)
 		if rr.Note != "" {
 			ui.Text("备注: "+rr.Note).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 		}
+		if h, ok := labguide.LookupChemicalHazard(filepath.Base(rr.Asset)); ok {
+			labguide.RenderNoticeInline(tok, formatHazardNoticeText(h))
+		} else {
+			for _, tc := range rr.Contexts {
+				if h, ok := labguide.LookupChemicalHazard(tc.ObjectTitle); ok {
+					labguide.RenderNoticeInline(tok, formatHazardNoticeText(h))
+					break
+				}
+			}
+		}
 		if v.OnEnrichPantryReagent != nil {
 			for _, tc := range rr.Contexts {
 				if rInfo, ok := v.lookupReagentCapsule(tc.ObjectID); ok && reagentNeedsEnrich(rInfo) {
@@ -4416,6 +4652,9 @@ func renderReagentHoverPreview(trigger ui.Element, tok theme.Tokens, info Reagen
 						style.Background(barCol),
 					)
 				})
+			}
+			if h, ok := lookupChemicalHazardForPreview(info, fallbackName); ok {
+				labguide.RenderNoticeInline(tok, formatHazardNoticeText(h))
 			}
 			if hooks != nil && hooks.enrichReagent != nil && reagentNeedsEnrich(info) {
 				key := firstNonEmpty(info.ID, info.LabelCode, fallbackName)

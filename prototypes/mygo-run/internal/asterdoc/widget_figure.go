@@ -250,10 +250,8 @@ func (v *View) renderFigure(data map[string]any) {
 						ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 							components.TextBox(srcSig, components.TextBoxOptions{Placeholder: "本地图片路径（可选，支持直接拖入文件）"}).Style(style.Width(style.Fill))
 						})
-						if v.OnPickFigureFile != nil {
-							components.Button("选择文件", components.ButtonOutline).OnClick(func() {
-								v.OnPickFigureFile(v.StepID, moduleID)
-							})
+						if v.OnPickFigureFile != nil || v.OnPickFigureFromGallery != nil {
+							v.renderPickFigureMenuButton(moduleID, "+ 图片", components.ButtonOutline)
 						}
 					})
 					components.TextBox(capSig, components.TextBoxOptions{Placeholder: "图注 caption"}).Style(style.Width(style.Fill))
@@ -402,10 +400,8 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 				ui.Text("拖入或点击添加实验图 / SVG").
 					Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 				ui.Row().Style(style.NoShrink(true), style.Gap(float32(tok.Spacing4))).Children(func() {
-					if v.OnPickFigureFile != nil && editableDesign {
-						components.Button("选择文件", components.ButtonGhost).OnClick(func() {
-							v.OnPickFigureFile(v.StepID, moduleID)
-						})
+					if (v.OnPickFigureFile != nil || v.OnPickFigureFromGallery != nil) && editableDesign {
+						v.renderPickFigureMenuButton(moduleID, "+ 图片", components.ButtonGhost)
 					}
 					if editableDesign {
 						components.Button("粘贴", components.ButtonGhost).OnClick(func() {
@@ -506,8 +502,13 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 	svgEdSig := boolSignalFromPtr(v, "fig_svg_dlg:"+moduleID, svgEdOpen)
 	asterContextMenu(card, func(m *asterMenu) {
 		if editableDesign && v.OnPickFigureFile != nil {
-			m.Item("从本地选择图片…").OnClick(func() {
+			m.Item("从本地目录选择…").OnClick(func() {
 				v.OnPickFigureFile(v.StepID, moduleID)
+			})
+		}
+		if editableDesign && v.OnPickFigureFromGallery != nil {
+			m.Item("从 AsterLab 图库选择…").OnClick(func() {
+				v.OnPickFigureFromGallery(v.StepID, moduleID)
 			})
 		}
 		if editableDesign {
@@ -800,6 +801,36 @@ func (v *View) renderDarkroomFigureLightbox(tok theme.Tokens, opts figureLightbo
 		v.figureOpen = false
 		v.FigureZoom = 1
 	}
+}
+
+func (v *View) renderPickFigureMenuButton(moduleID, label string, variant components.ButtonVariant) {
+	hasLocal := v.OnPickFigureFile != nil
+	hasGallery := v.OnPickFigureFromGallery != nil
+	if !hasLocal && !hasGallery {
+		return
+	}
+	stepID := v.StepID
+	if hasLocal && hasGallery {
+		btn := components.Button(label, variant).Key("fig-pick-menu:" + moduleID)
+		kit.PopoverMenuButton(btn, func(m *ui.Menu) {
+			m.Item("从本地目录选择…").OnClick(func() {
+				v.OnPickFigureFile(stepID, moduleID)
+			})
+			m.Item("从 AsterLab 图库选择…").OnClick(func() {
+				v.OnPickFigureFromGallery(stepID, moduleID)
+			})
+		})
+		return
+	}
+	if hasLocal {
+		components.Button(label, variant).Key("fig-pick-local:" + moduleID).OnClick(func() {
+			v.OnPickFigureFile(stepID, moduleID)
+		})
+		return
+	}
+	components.Button(label, variant).Key("fig-pick-gallery:" + moduleID).OnClick(func() {
+		v.OnPickFigureFromGallery(stepID, moduleID)
+	})
 }
 
 func (v *View) drawDarkroomFigureStage(src, svgRaw string, annotations []svgTextLabel, imgSrc ui.ImageSource, loadErr string, zoom float32) {

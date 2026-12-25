@@ -222,6 +222,7 @@ func (s *Shell) renderRibbon(tok theme.Tokens) {
 	homeActive := activeTab != nil && activeTab.Kind == TabHome
 	calActive := activeTab != nil && activeTab.Kind == TabCalendar
 	pantryActive := activeTab != nil && isWorkbenchTabKind(activeTab.Kind)
+	galleryActive := activeTab != nil && activeTab.Kind == TabGallery
 
 	renderRailItem := func(key string, icon *ui.SVG, label string, active bool, iconCol style.Color, onClick func()) {
 		slot := ui.Box().Key("rail-slot-"+key).Style(style.Align(style.Center), style.Justify(style.Center))
@@ -256,7 +257,7 @@ func (s *Shell) renderRibbon(tok theme.Tokens) {
 		// hiding the sidebar belongs strictly to the top-left collapse button / Ctrl+B).
 		// Keep active view pill exclusive to the active tab destination (Home/Calendar/Pantry);
 		// FolderTree shows a subtle icon tint when expanded instead of competing for the active pill.
-		treeActive := s.LeftExpanded() && !homeActive && !calActive && !pantryActive
+		treeActive := s.LeftExpanded() && !homeActive && !calActive && !pantryActive && !galleryActive
 		treeCol := tok.TextMuted
 		if treeActive {
 			treeCol = tok.Accent
@@ -285,6 +286,19 @@ func (s *Shell) renderRibbon(tok theme.Tokens) {
 		}
 		renderRailItem("pantry", lucide.Package(), "储藏室", pantryActive, pantryCol, func() {
 			s.OpenPantryTab()
+		})
+
+		// Lab Gallery (monochrome ribbon entry matching rail spec)
+		galleryCol := tok.TextMuted
+		if galleryActive {
+			galleryCol = tok.Accent
+		}
+		renderRailItem("gallery", lucide.Images(), "科研图库", galleryActive, galleryCol, func() {
+			if s.PeekMobileLayout() && s.OnOpenLabGallery != nil {
+				s.OnOpenLabGallery()
+				return
+			}
+			s.OpenGalleryTab()
 		})
 
 		// Quick Command Palette (Ctrl+K / Ctrl+P)

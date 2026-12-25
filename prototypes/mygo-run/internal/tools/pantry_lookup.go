@@ -694,7 +694,16 @@ func (w *Workspace) applyReagentPreview(p ReagentLookupPreview, overwrite bool) 
 	}
 
 	if w.PantryID == "" && !w.pantryVesselUserPicked && w.pantryDraftMeta.CustomStickerRel == "" {
-		w.pantryDraftMeta.VesselID = SuggestPantryVesselID(w.PantryName, w.PantryLocation, w.pantryDraftMeta.VolumeNote)
+		w.pantryDraftMeta.VesselID = SuggestPantryVesselIDWithProfile(
+			w.PantryName,
+			w.PantryLocation,
+			w.pantryDraftMeta.VolumeNote,
+			w.pantryDraftMeta.ItemType,
+			w.pantryDraftMeta.SampleKind,
+			w.pantryDraftMeta.RemainingQty,
+			w.pantryDraftMeta.QtyUnit,
+			p.LightSensitive,
+		)
 	}
 	return filled
 }

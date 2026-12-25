@@ -330,7 +330,7 @@ func TestSprint6MentionHoverPreviewCards(t *testing.T) {
 	if len(repls) < 2 {
 		t.Fatalf("expected at least 2 mention replacements (@DMSO and @C-101), got %d", len(repls))
 	}
-	// Render replacement content to execute PreviewCard attachment paths.
+	// Render replacement content for cage pills + verify pure-Markdown reagent semantic cue lookup.
 	tt := ui.NewTesterWith(func() {
 		ui.Row().Children(func() {
 			for _, r := range repls {
@@ -342,7 +342,11 @@ func TestSprint6MentionHoverPreviewCards(t *testing.T) {
 		})
 	}, 640, 120, ui.TesterOptions{})
 	_ = tt
+	cues := collectInlineSemanticCues(md, -1, false, nil, nil, hooks.lookupReagent, nil, 0)
+	if len(cues) == 0 {
+		t.Fatalf("expected inline semantic cue for @DMSO reagent link")
+	}
 	if !calledReagent || !calledCage {
-		t.Fatalf("expected both reagent and cage hover lookup callbacks invoked (reagent=%v cage=%v)", calledReagent, calledCage)
+		t.Fatalf("expected both reagent semantic-cue lookup and cage hover callback invoked (reagent=%v cage=%v)", calledReagent, calledCage)
 	}
 }

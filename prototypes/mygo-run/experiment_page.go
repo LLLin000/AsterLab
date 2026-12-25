@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,9 +28,11 @@ import (
 	"asterlab-mygo-prototype/internal/astercmd"
 	"asterlab-mygo-prototype/internal/astercore"
 	"asterlab-mygo-prototype/internal/asterdoc"
+	"asterlab-mygo-prototype/internal/labguide"
 	"asterlab-mygo-prototype/internal/labio"
 	"asterlab-mygo-prototype/internal/manuscript"
 	"asterlab-mygo-prototype/internal/reagent"
+	"asterlab-mygo-prototype/internal/scicamera"
 	"asterlab-mygo-prototype/internal/shell"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/tools"
@@ -355,6 +358,224 @@ func (a *app) buildPantryMentionItems() []asterdoc.PantryMentionItem {
 		})
 	}
 	return out
+}
+
+var reNotesMolecularWeight = regexp.MustCompile(`(?i)(?:mw|molecular\s*weight|分子量)\s*[:=：]?\s*(\d+(?:\.\d+)?)`)
+
+func parseMolecularWeightFromNotes(notes string) float64 {
+	m := reNotesMolecularWeight.FindStringSubmatch(notes)
+	if len(m) < 2 {
+		return 0
+	}
+	v, err := strconv.ParseFloat(m[1], 64)
+	if err != nil || v <= 0 {
+		return 0
+	}
+	return v
+}
+
+func (a *app) buildMaterialsPantrySnapshot() []labguide.PantryStockSnapshot {
+	if a == nil || a.tools == nil || len(a.tools.Pantry.Items) == 0 {
+		return nil
+	}
+	a.tools.EnsurePantryMetaLoaded()
+	out := make([]labguide.PantryStockSnapshot, 0, len(a.tools.Pantry.Items))
+	for _, it := range a.tools.Pantry.Items {
+		meta := a.tools.MetaForPantryItem(it)
+		loc := a.tools.FormatPantryDisplayLocation(it)
+		if loc == "" {
+			loc = it.Location
+		}
+		exp := strings.TrimSpace(meta.ExpiresOn)
+		if exp == "" {
+			exp = strings.TrimSpace(it.ExpiresOn)
+		}
+		out = append(out, labguide.PantryStockSnapshot{
+			ID:                it.ID,
+			Name:              it.Name,
+			Location:          loc,
+			BoxSlot:           meta.BoxSlot,
+			ExpiresOn:         exp,
+			Status:            it.Status,
+			Notes:             meta.Notes,
+			RemainingQty:      meta.RemainingQty,
+			LowStockThreshold: meta.LowStockThreshold,
+			QtyUnit:           meta.QtyUnit,
+			MolecularWeight:   parseMolecularWeightFromNotes(meta.Notes),
+		})
+	}
+	return out
+}
+
+func insertMarkdownLineInStepOrDoc(src string, doc *asterdoc.Document, stepID, line string) string {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return src
+	}
+	if stepID != "" {
+		tree := asterdoc.ParseStepTree(src, doc)
+		if tree != nil {
+			for _, sn := range tree.Flat {
+				if sn != nil && sn.ID == stepID {
+					at := sn.ScopeEnd
+					if at < sn.LineEnd || at > len(src) {
+						at = len(src)
+					}
+					prefix := "\n"
+					if at > 0 && src[at-1] == '\n' {
+						prefix = ""
+					}
+					return src[:at] + prefix + line + "\n" + src[at:]
+				}
+			}
+		}
+	}
+	if src == "" {
+		return line + "\n"
+	}
+	if strings.HasSuffix(src, "\n\n") {
+		return src + line + "\n"
+	}
+	if strings.HasSuffix(src, "\n") {
+		return src + "\n" + line + "\n"
+	}
+	return src + "\n\n" + line + "\n"
+}
+
+func sanitizeRawColKey(header string, idx int, used map[string]int) string {
+	var b strings.Builder
+	lastUnderscore := false
+	for _, r := range strings.ToLower(strings.TrimSpace(header)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			lastUnderscore = false
+		} else if !lastUnderscore && b.Len() > 0 {
+			b.WriteByte('_')
+			lastUnderscore = true
+		}
+	}
+	key := strings.Trim(b.String(), "_")
+	if key == "" {
+		key = fmt.Sprintf("col_%d", idx+1)
+	}
+	count := used[key]
+	used[key] = count + 1
+	if count > 0 {
+		key = fmt.Sprintf("%s_%d", key, count+1)
+	}
+	return key
+}
+
+func buildRawIngestDataTableBlock(dec labio.IngestDecision, baseName, assetRel string) map[string]any {
+	numCols := len(dec.Headers)
+	for _, r := range dec.Rows {
+		if len(r) > numCols {
+			numCols = len(r)
+		}
+	}
+	if numCols == 0 {
+		numCols = 1
+	}
+	usedKeys := map[string]int{}
+	keys := make([]string, numCols)
+	cols := make([]any, 0, numCols)
+	for i := 0; i < numCols; i++ {
+		lbl := ""
+		if i < len(dec.Headers) {
+			lbl = strings.TrimSpace(dec.Headers[i])
+		}
+		if lbl == "" {
+			lbl = fmt.Sprintf("列 %d", i+1)
+		}
+		k := sanitizeRawColKey(lbl, i, usedKeys)
+		keys[i] = k
+		cols = append(cols, map[string]any{
+			"key":        k,
+			"label":      lbl,
+			"value_kind": "text",
+		})
+	}
+	rows := make([]any, 0, len(dec.Rows))
+	for _, rawRow := range dec.Rows {
+		m := make(map[string]any, numCols)
+		for i := 0; i < numCols; i++ {
+			val := ""
+			if i < len(rawRow) {
+				val = rawRow[i]
+			}
+			m[keys[i]] = val
+		}
+		rows = append(rows, m)
+	}
+	brand := firstNonEmpty(strings.TrimSpace(dec.InstrumentBrand), "仪器原始数据")
+	shortSHA := dec.RawSHA256
+	if len(shortSHA) > 12 {
+		shortSHA = shortSHA[:12]
+	}
+	caption := fmt.Sprintf("%s · 只读原始值 · raw_sha256: %s", brand, shortSHA)
+	title := firstNonEmpty(strings.TrimSpace(dec.TableTitle), baseName)
+	blk := map[string]any{
+		"kind":          "data_table",
+		"id":            fmt.Sprintf("dt-raw-%d", time.Now().UnixNano()%1000000),
+		"schema":        1,
+		"title":         title,
+		"caption":       caption,
+		"source_asset":  assetRel,
+		"source_name":   baseName,
+		"source_sha256": dec.RawSHA256,
+		"imported_at":   time.Now().UTC().Format(time.RFC3339),
+		"readonly":      true,
+		"columns":       cols,
+		"rows":          rows,
+	}
+	if strings.TrimSpace(dec.InstrumentBrand) != "" {
+		blk["instrument"] = strings.TrimSpace(dec.InstrumentBrand)
+	}
+	return blk
+}
+
+func (a *app) registerBoothPhotoSidecar(assetRel, rawSHA, expPath, stepID string) {
+	if a == nil || a.vault == nil || strings.TrimSpace(assetRel) == "" {
+		return
+	}
+	assetsDir := a.vault.AssetsDir()
+	if strings.TrimSpace(assetsDir) == "" {
+		return
+	}
+	base := filepath.Base(assetRel)
+	ext := strings.ToLower(filepath.Ext(base))
+	if ext != ".jpg" && ext != ".jpeg" && ext != ".png" {
+		return
+	}
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	if stem == "" {
+		return
+	}
+	sidecarPath := filepath.Join(assetsDir, stem+".asterphoto.json")
+	if _, err := os.Stat(sidecarPath); err == nil {
+		return
+	}
+	meta := scicamera.PhotoMetadata{
+		Schema:     scicamera.MetadataSchema,
+		LabPhotoID: stem,
+		Raw: scicamera.RawInfo{
+			Format:    "imported_image",
+			RawSHA256: rawSHA,
+		},
+		Calibration: scicamera.CalibrationInfo{
+			ColorSpacePreview: "sRGB",
+		},
+		Experiment: scicamera.ExperimentInfo{
+			ExperimentID: expPath,
+			StepID:       stepID,
+			FrameRole:    scicamera.RoleSample,
+			CapturedAt:   time.Now().Format(time.RFC3339),
+			Bucket:       scicamera.BucketBooth,
+		},
+	}
+	if err := scicamera.WriteSidecarJSON(sidecarPath, meta); err == nil && a.labGallery != nil {
+		a.labGallery.dirty = true
+	}
 }
 
 func (a *app) ensureLiveSourceEditor(relPath, src string) *editor.State {
@@ -1408,6 +1629,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		}
 		v.PantryLocationMap = a.buildPantryLocationMap()
 		v.PantryCompletionItems = a.buildPantryMentionItems()
+		v.MaterialsPantryProvider = a.buildMaterialsPantrySnapshot
 		v.OnOpenVaultLink = func(relPath string) {
 			resolved := strings.TrimSpace(relPath)
 			if a.shell != nil && resolved != "" {
@@ -1878,6 +2100,133 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				}
 			} else if next, uErr := asterdoc.UpdateStepBlockInSource(ld.Source, stepID, blockID, props); uErr == nil {
 				applyLiveSource(next)
+			}
+		}
+		v.OnPickFigureFromGallery = func(stepID, blockID string) {
+			if isSealed {
+				return
+			}
+			if blockID != "" {
+				a.setDocActiveSelection(tab.FilePath, blockID)
+			} else if stepID != "" {
+				a.setDocActiveSelection(tab.FilePath, stepID)
+			}
+			a.openLabGalleryPicker(func(relAsset, labID string) {
+				if isSealed || strings.TrimSpace(relAsset) == "" {
+					return
+				}
+				props := map[string]any{"src": relAsset}
+				if strings.TrimSpace(labID) != "" {
+					props["lab_photo_id"] = strings.TrimSpace(labID)
+				}
+				curSrc := ld.Source
+				curParsed := ld.Parsed
+				if a.docStore != nil {
+					if latest, err := a.docStore.Open(tab.FilePath); err == nil && latest != nil {
+						curSrc = latest.Source
+						curParsed = latest.Parsed
+					}
+				}
+				if stepID == "" && curParsed != nil {
+					if next, uErr := curParsed.UpdateModule(blockID, props); uErr == nil {
+						applyLiveSource(next)
+						return
+					}
+				}
+				if next, uErr := asterdoc.UpdateStepBlockInSource(curSrc, stepID, blockID, props); uErr == nil {
+					applyLiveSource(next)
+				}
+			})
+		}
+		v.OnIngestDroppedFile = func(stepID, filePath string) {
+			if isSealed || strings.TrimSpace(filePath) == "" {
+				return
+			}
+			st, sErr := os.Stat(filePath)
+			if sErr != nil || st.IsDir() {
+				addPageToast("无法读取拖入的文件", "warning")
+				return
+			}
+			const maxDropBytes = 32 << 20
+			if st.Size() > maxDropBytes {
+				addPageToast("文件超过 32 MiB 限制，未导入", "warning")
+				return
+			}
+			raw, rErr := os.ReadFile(filePath)
+			if rErr != nil {
+				addPageToast("读取文件失败："+rErr.Error(), "warning")
+				return
+			}
+			baseName := filepath.Base(filePath)
+			dec := labio.ClassifyAndIngestFile(baseName, raw)
+			importAsset := func() string {
+				if a.vault != nil && (a.shell == nil || a.shell.AutoArchiveAssets) {
+					if rel, impErr := a.vault.ImportAssetFile(filePath); impErr == nil {
+						return rel
+					}
+				}
+				return filePath
+			}
+			curSrc := ld.Source
+			curDoc := ld.Parsed
+			if a.docStore != nil {
+				if latest, err := a.docStore.Open(tab.FilePath); err == nil && latest != nil {
+					curSrc = latest.Source
+					curDoc = latest.Parsed
+				}
+			}
+			switch dec.Kind {
+			case labio.IngestImage:
+				relPath := importAsset()
+				a.registerBoothPhotoSidecar(relPath, dec.RawSHA256, tab.FilePath, stepID)
+				alt := strings.TrimSuffix(baseName, filepath.Ext(baseName))
+				if alt == "" {
+					alt = baseName
+				}
+				next := insertMarkdownLineInStepOrDoc(curSrc, curDoc, stepID, fmt.Sprintf("![%s](%s)", alt, relPath))
+				applyLiveSource(next)
+				addPageToast("已插入随手拍图片："+baseName, "success")
+			case labio.IngestPlateReader, labio.IngestQPCRResults:
+				relPath := importAsset()
+				blk := buildRawIngestDataTableBlock(dec, baseName, relPath)
+				var next string
+				var insErr error
+				if stepID != "" {
+					next, insErr = asterdoc.InsertStepBlockInSource(curSrc, stepID, -1, blk)
+				} else {
+					insErr = errors.New("top-level")
+				}
+				if insErr != nil {
+					insertAt := -1
+					if stepID != "" {
+						if tree := asterdoc.ParseStepTree(curSrc, curDoc); tree != nil {
+							for _, sn := range tree.Flat {
+								if sn != nil && sn.ID == stepID {
+									insertAt = sn.ScopeEnd
+									break
+								}
+							}
+						}
+					}
+					next, _, insErr = asterdoc.InsertTopLevelModuleInSource(curSrc, insertAt, blk)
+				}
+				if insErr != nil {
+					addPageToast("导入原始数据表失败："+insErr.Error(), "warning")
+					return
+				}
+				applyLiveSource(next)
+				brand := firstNonEmpty(strings.TrimSpace(dec.InstrumentBrand), "仪器")
+				addPageToast(fmt.Sprintf("已按 %s 原始格式导入数据表", brand), "success")
+			case labio.IngestReagentDatasheet:
+				relPath := importAsset()
+				next := insertMarkdownLineInStepOrDoc(curSrc, curDoc, stepID, fmt.Sprintf("[%s](%s)", baseName, relPath))
+				applyLiveSource(next)
+				addPageToast("已附加说明书；也可拖入「新建试剂」自动填表", "info")
+			default:
+				relPath := importAsset()
+				next := insertMarkdownLineInStepOrDoc(curSrc, curDoc, stepID, fmt.Sprintf("[%s](%s)", baseName, relPath))
+				applyLiveSource(next)
+				addPageToast("已附加文件："+baseName, "success")
 			}
 		}
 		v.OnCopyImage = func(pngBytes []byte) error {

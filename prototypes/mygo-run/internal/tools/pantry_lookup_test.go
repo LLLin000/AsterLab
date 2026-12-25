@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/internal/uikit/labsticker"
 	"asterlab-mygo-prototype/modules/runs"
 )
 
@@ -666,5 +667,94 @@ func TestAttachManualPDFOpensDiffAndFillsLotAndExpiry(t *testing.T) {
 	w2.ApplyPantryLookup(false)
 	if w2.pantryDraftMeta.LotNo != "USER-LOT-01" || w2.pantryExpiresOn != "2027-05-01" || w2.PantryLocation != "4°C 冷藏架" {
 		t.Fatalf("existing values were overwritten: lot=%q exp=%q loc=%q", w2.pantryDraftMeta.LotNo, w2.pantryExpiresOn, w2.PantryLocation)
+	}
+}
+
+func TestSuggestPantryVesselIDWithProfileAndUserPickedGuard(t *testing.T) {
+	cases := []struct {
+		name           string
+		reagentName    string
+		location       string
+		volumeNote     string
+		itemType       string
+		sampleKind     string
+		packQty        float64
+		packUnit       string
+		lightSensitive bool
+		want           labsticker.VesselID
+	}{
+		{"cell_line_biosample", "HeLa", "-196°C 液氮", "", "biosample", "细胞株", 1, "mL", false, labsticker.VesselCryovial2},
+		{"plasmid_biosample", "pSpCas9", "-20°C 酶盒", "", "biosample", "质粒", 20, "μL", false, labsticker.VesselEP15},
+		{"light_sensitive_100mL", "DMSO", "常温避光", "100 mL", "reagent", "", 100, "mL", true, labsticker.VesselAmberBottle500},
+		{"antibody_100uL", "Phospho-Akt", "-20°C 酶盒", "100 μL", "reagent", "", 100, "μL", false, labsticker.VesselEP15},
+		{"light_sensitive_uL", "Cy3 Secondary Ab", "4°C 冷藏架", "100 μL", "reagent", "", 100, "μL", true, labsticker.VesselAmberMicrovial},
+		{"tube_15mL", "Trypsin-EDTA", "-20°C", "15 mL", "reagent", "", 15, "mL", false, labsticker.VesselFalcon15},
+		{"tube_40mL", "Wash Buffer", "4°C", "40 mL", "reagent", "", 40, "mL", false, labsticker.VesselFalcon50},
+		{"media_500mL", "DMEM 高糖培养基", "4°C 冷藏架", "500 mL", "reagent", "", 500, "mL", false, labsticker.VesselMediaBottle500},
+		{"lyophilized_10mg", "BSA 冻干粉", "-20°C", "10 mg", "reagent", "", 10, "mg", false, labsticker.VesselSerumVial},
+		{"bulk_powder_500g", "NaCl", "常温", "500 g", "reagent", "", 500, "g", false, labsticker.VesselReagentGL45},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := SuggestPantryVesselIDWithProfile(tc.reagentName, tc.location, tc.volumeNote, tc.itemType, tc.sampleKind, tc.packQty, tc.packUnit, tc.lightSensitive)
+			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	// 1. Auto-selected in applyReagentPreview when user has NOT manually picked a sticker.
+	w, _ := newTestLookupWorkspace(nil)
+	w.OpenNewPantryDialog("")
+	w.pantryLookup.preview = &ReagentLookupPreview{
+		Name:           "DMSO",
+		StorageTemp:    "RT",
+		LightSensitive: true,
+		PackQty:        100,
+		PackUnit:       "mL",
+	}
+	w.pantryLookup.diffOpen = true
+	w.ApplyPantryLookup(false)
+	if w.pantryDraftMeta.VesselID != labsticker.VesselAmberBottle500 {
+		t.Fatalf("expected auto-selected VesselAmberBottle500, got %q", w.pantryDraftMeta.VesselID)
+	}
+
+	// 2. User-picked sticker MUST NEVER be overwritten (even in overwrite mode!).
+	w2, _ := newTestLookupWorkspace(nil)
+	w2.OpenNewPantryDialog("")
+	w2.SelectDraftVessel(labsticker.VesselErlenmeyer250)
+	if !w2.pantryVesselUserPicked {
+		t.Fatalf("expected pantryVesselUserPicked=true")
+	}
+	w2.pantryLookup.preview = &ReagentLookupPreview{
+		Name:        "HeLa",
+		ItemType:    "biosample",
+		SampleKind:  "细胞株",
+		StorageTemp: "-196°C",
+		PackQty:     1,
+		PackUnit:    "mL",
+	}
+	w2.pantryLookup.diffOpen = true
+	w2.ApplyPantryLookup(true)
+	if w2.pantryDraftMeta.VesselID != labsticker.VesselErlenmeyer250 {
+		t.Fatalf("user-picked sticker was overwritten: got %q", w2.pantryDraftMeta.VesselID)
+	}
+
+	// 3. CustomStickerRel MUST NEVER be overwritten either!
+	w3, _ := newTestLookupWorkspace(nil)
+	w3.OpenNewPantryDialog("")
+	w3.pantryDraftMeta.CustomStickerRel = "stickers/custom.png"
+	w3.pantryDraftMeta.VesselID = labsticker.VesselPCRStrip
+	w3.pantryVesselUserPicked = false
+	w3.pantryLookup.preview = &ReagentLookupPreview{
+		Name:           "DMSO",
+		LightSensitive: true,
+		PackQty:        500,
+		PackUnit:       "mL",
+	}
+	w3.pantryLookup.diffOpen = true
+	w3.ApplyPantryLookup(true)
+	if w3.pantryDraftMeta.VesselID != labsticker.VesselPCRStrip {
+		t.Fatalf("custom sticker item vessel was overwritten: got %q", w3.pantryDraftMeta.VesselID)
 	}
 }

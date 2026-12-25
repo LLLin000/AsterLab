@@ -27,6 +27,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"asterlab-mygo-prototype/internal/labguide"
 	"asterlab-mygo-prototype/internal/reagent"
 	"asterlab-mygo-prototype/internal/schedule"
 	"asterlab-mygo-prototype/internal/theme"
@@ -183,6 +184,121 @@ func parseLargestVolumeML(texts ...string) float64 {
 		}
 	}
 	return best
+}
+
+// SuggestPantryVesselIDWithProfile infers the container silhouette using both
+// free-text cues and structured profile attributes from the 19 KB reagent model
+// (itemType, sampleKind, packQty, packUnit, lightSensitive).
+func SuggestPantryVesselIDWithProfile(name, location, volumeNote, itemType, sampleKind string, packQty float64, packUnit string, lightSensitive bool) labsticker.VesselID {
+	combined := strings.ToLower(strings.TrimSpace(name + " " + volumeNote + " " + location))
+	it := strings.ToLower(strings.TrimSpace(itemType))
+	sk := strings.ToLower(strings.TrimSpace(sampleKind))
+	unit := strings.ToLower(strings.TrimSpace(packUnit))
+	unit = strings.ReplaceAll(unit, "µ", "u")
+	unit = strings.ReplaceAll(unit, "μ", "u")
+
+	isLight := lightSensitive || strings.Contains(combined, "避光") || strings.Contains(combined, "amber") || strings.Contains(combined, "棕色")
+	isExplicitTube := (strings.Contains(combined, "离心管") || strings.Contains(combined, "falcon") || strings.Contains(combined, "ep管") || strings.Contains(combined, "ep 管")) && !strings.Contains(combined, "瓶")
+	isCryoZone := strings.Contains(combined, "-196") || strings.Contains(combined, "液氮") || strings.Contains(combined, "ln2") || strings.Contains(combined, "冻存") || strings.Contains(combined, "cryo")
+
+	// PCR strips always take priority.
+	if strings.Contains(combined, "pcr") && (strings.Contains(combined, "条") || strings.Contains(combined, "联") || strings.Contains(combined, "strip") || strings.Contains(combined, "0.2")) {
+		return labsticker.VesselPCRStrip
+	}
+
+	// Structured biosample routing (cells/strains/tissues -> cryovial; plasmids -> microcentrifuge tube).
+	if it == "biosample" {
+		if strings.Contains(sk, "细胞") || strings.Contains(sk, "cell") || strings.Contains(sk, "菌") || strings.Contains(sk, "strain") || strings.Contains(sk, "组织") || strings.Contains(sk, "tissue") || isCryoZone {
+			return labsticker.VesselCryovial2
+		}
+		if strings.Contains(sk, "质粒") || strings.Contains(sk, "plasmid") {
+			return labsticker.VesselEP15
+		}
+	}
+	if isCryoZone && (packQty <= 0 || unit == "" || (unit == "ml" && packQty <= 5) || unit == "ul" || unit == "nl" || unit == "vial" || unit == "支") {
+		return labsticker.VesselCryovial2
+	}
+
+	// Convert explicit pack quantity into mL (liquids) or mg (solids).
+	volML := -1.0
+	massMG := -1.0
+	if packQty > 0 && unit != "" {
+		switch unit {
+		case "nl":
+			volML = packQty * 1e-6
+		case "ul":
+			volML = packQty * 1e-3
+		case "ml":
+			volML = packQty
+		case "l":
+			volML = packQty * 1000
+		case "ng":
+			massMG = packQty * 1e-6
+		case "ug":
+			massMG = packQty * 1e-3
+		case "mg":
+			massMG = packQty
+		case "g":
+			massMG = packQty * 1000
+		case "kg":
+			massMG = packQty * 1e6
+		}
+	}
+	if volML < 0 {
+		if parsed := parseLargestVolumeML(name, volumeNote, location); parsed > 0 {
+			volML = parsed
+		}
+	}
+
+	// Explicit liquid volume rules.
+	if volML >= 0 {
+		if volML >= 50 && !isExplicitTube {
+			if isLight || strings.Contains(combined, "戊二醛") || strings.Contains(combined, "glutaraldehyde") || strings.Contains(combined, "pfa") || strings.Contains(combined, "多聚甲醛") || strings.Contains(combined, "trizol") || strings.Contains(combined, "ecl") {
+				return labsticker.VesselAmberBottle500
+			}
+			if strings.Contains(combined, "dmem") || strings.Contains(combined, "rpmi") || strings.Contains(combined, "培养基") || strings.Contains(combined, "fbs") || strings.Contains(combined, "胎牛血清") || strings.Contains(combined, "血清") {
+				if strings.Contains(combined, "lb") || strings.Contains(combined, "摇瓶") {
+					return labsticker.VesselErlenmeyer250
+				}
+				return labsticker.VesselMediaBottle500
+			}
+			return labsticker.VesselReagentGL45
+		}
+		if volML > 15 && volML <= 50 {
+			return labsticker.VesselFalcon50
+		}
+		if volML > 2 && volML <= 15 {
+			return labsticker.VesselFalcon15
+		}
+		if volML <= 2 {
+			if isLight {
+				return labsticker.VesselAmberMicrovial
+			}
+			return labsticker.VesselEP15
+		}
+	}
+
+	// Explicit solid / lyophilized powder rules.
+	if massMG >= 0 {
+		if massMG >= 50000 { // >= 50 g bulk powder bottle
+			if isLight {
+				return labsticker.VesselAmberBottle500
+			}
+			return labsticker.VesselReagentGL45
+		}
+		if isLight && massMG <= 1000 {
+			return labsticker.VesselAmberMicrovial
+		}
+		return labsticker.VesselSerumVial
+	}
+
+	if strings.Contains(combined, "冻干") || strings.Contains(combined, "西林瓶") || strings.Contains(combined, "lyophil") || unit == "iu" || unit == "u" || unit == "units" {
+		return labsticker.VesselSerumVial
+	}
+	if isLight {
+		return labsticker.VesselAmberMicrovial
+	}
+	return SuggestPantryVesselID(name, location, volumeNote)
 }
 
 // SuggestPantryVesselID infers the container silhouette for a pantry reagent,
@@ -410,6 +526,46 @@ func (w *Workspace) OpenNewPantryDialog(presetLocation string) {
 	w.PantryDialogOpen = true
 	w.capturePantryFormSnapshot()
 	w.Invalidate()
+}
+
+func (w *Workspace) draftCabinetCompatibilityNotice() (string, bool) {
+	loc := strings.TrimSpace(w.PantryLocation)
+	if loc == "" {
+		return "", false
+	}
+	draftHz, ok := labguide.LookupChemicalHazard(w.PantryName)
+	if !ok && strings.TrimSpace(w.pantryDraftMeta.Notes) != "" {
+		draftHz, ok = labguide.LookupChemicalHazard(w.pantryDraftMeta.Notes)
+	}
+	if !ok || len(draftHz.Tags) == 0 {
+		return "", false
+	}
+	existing := map[string][]string{}
+	for _, it := range w.Pantry.Items {
+		if w.PantryID != "" && it.ID == w.PantryID {
+			continue
+		}
+		if it.Exhausted || it.Status == "exhausted" {
+			continue
+		}
+		if !strings.EqualFold(strings.TrimSpace(it.Location), loc) {
+			continue
+		}
+		hz, exOK := labguide.LookupChemicalHazard(it.Name)
+		if !exOK {
+			meta := w.MetaForPantryItem(it)
+			if strings.TrimSpace(meta.Notes) != "" {
+				hz, exOK = labguide.LookupChemicalHazard(meta.Notes)
+			}
+		}
+		if exOK && len(hz.Tags) > 0 {
+			existing[it.Name] = hz.Tags
+		}
+	}
+	if len(existing) == 0 {
+		return "", false
+	}
+	return labguide.CheckCabinetCompatibility(draftHz.Tags, existing)
 }
 
 func zonePresetLocation(zone string) string {
@@ -4041,6 +4197,11 @@ func (w *Workspace) renderPantryDetailDialog() {
 								})
 							}
 						})
+						if msg, warn := w.draftCabinetCompatibilityNotice(); warn {
+							ui.Box().Key("pantry-cabinet-compat-notice").Style(s.Width(s.Fill)).Children(func() {
+								labguide.RenderNoticeInline(tok, msg)
+							})
+						}
 						if p5.moreComplianceOpen {
 							purchaseDateLabel := "购入日期"
 							if isHarvestedTissueTube(w.PantryID, w.pantryDraftMeta) {
@@ -5161,6 +5322,11 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 									w.pantryLocationUserEdited = true
 								}
 							})
+						})
+					}
+					if msg, warn := w.draftCabinetCompatibilityNotice(); warn {
+						ui.Box().Key("mb-pantry-cabinet-compat-notice").Style(s.Width(s.Fill)).Children(func() {
+							labguide.RenderNoticeInline(tok, msg)
 						})
 					}
 					if p5.moreComplianceOpen {

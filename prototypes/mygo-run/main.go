@@ -6038,6 +6038,11 @@ func main() {
 			var curTab *shell.WorkspaceTab
 			if a.shell != nil {
 				curTab = a.shell.ActiveTab()
+				if !a.shell.PeekMobileLayout() {
+					a.ensureLabGallery().dirty = true
+					a.shell.OpenGalleryTab()
+					return
+				}
 			}
 			a.openLabGallery(curTab, nil)
 		},
@@ -6045,8 +6050,23 @@ func main() {
 			a.renderVaultTabContent(pane, tab)
 			a.attachReagentEnrichHookToLiveViews()
 		},
+		RenderOutlineFooter: func(tok theme.Tokens) {
+			if a.shell == nil {
+				return
+			}
+			tab := a.shell.ActiveTab()
+			if tab == nil || tab.Kind != shell.TabFile || tab.FilePath == "" {
+				return
+			}
+			if v := a.activeLiveViewForTab(*tab); v != nil {
+				v.RenderMaterialsSection(tok)
+			}
+		},
 		RenderPantryContent: func() {
 			a.renderStandalonePantry()
+		},
+		RenderGalleryContent: func() {
+			a.renderLabGalleryContent(false)
 		},
 		RenderOverlays: func() {
 			a.pollPDFExport()

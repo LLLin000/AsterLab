@@ -259,9 +259,14 @@ func TestScientificCameraHUDCaptureAndLabGallery402x874(t *testing.T) {
 	assertNoHorizontalOverflow402(t, tt, "LabGallery402v5")
 	maybeSaveIPhoneSnapshot(t, tt, "lab_gallery_v5_402x874.png")
 
-	for _, want := range []string{"返回拍摄", "科研图库", "RAW+JPG", "1 张"} {
+	for _, want := range []string{"科研图库", "暗房", "随手拍", "1 组"} {
 		if !tt.HasText(want) {
-			t.Fatalf("expected %q in Contact-Sheet Lab Gallery, texts=%v", want, tt.Texts())
+			t.Fatalf("expected %q in minimal Lab Gallery, texts=%v", want, tt.Texts())
+		}
+	}
+	for _, banned := range []string{"DNG 原片", "RAW+JPG", "用途标注"} {
+		if tt.HasText(banned) {
+			t.Fatalf("expected legacy control/badge %q removed from gallery, texts=%v", banned, tt.Texts())
 		}
 	}
 
@@ -276,11 +281,18 @@ func TestScientificCameraHUDCaptureAndLabGallery402x874(t *testing.T) {
 	}
 	settleIPhoneFrames(tt, 260)
 	assertNoHorizontalOverflow402(t, tt, "LabGalleryLightbox402")
-	for _, want := range []string{"100%", "ISO 200", "4900K", "用途标注", "插入当前实验", "导出原片 (.DNG)", "设为叠影参考"} {
+	for _, want := range []string{"100%", "ISO 200", "4900K", "胶图反色", "标签", "插入当前实验", "导出原片 (.DNG)", "叠影参考"} {
 		if !tt.HasText(want) {
 			t.Fatalf("expected %q in DarkroomLightbox, texts=%v", want, tt.Texts())
 		}
 	}
+	if tt.HasText("灰卡") {
+		t.Fatalf("expected role annotation drawer hidden by default, texts=%v", tt.Texts())
+	}
+	if err := tt.Click("标签"); err != nil {
+		t.Fatalf("click 标签 to expand role drawer: %v", err)
+	}
+	settleIPhoneFrames(tt, 120)
 	if err := tt.Click("标注 灰卡"); err != nil {
 		t.Fatalf("click role pill 灰卡: %v", err)
 	}
@@ -288,8 +300,8 @@ func TestScientificCameraHUDCaptureAndLabGallery402x874(t *testing.T) {
 	if !tt.HasText("灰卡") {
 		t.Fatalf("expected updated role 灰卡 in lightbox, texts=%v", tt.Texts())
 	}
-	if err := tt.Click("设为叠影参考"); err != nil {
-		t.Fatalf("click 设为叠影参考: %v", err)
+	if err := tt.Click("叠影参考"); err != nil {
+		t.Fatalf("click 叠影参考: %v", err)
 	}
 	settleIPhoneFrames(tt, 140)
 	if !sess.ghostEnabled || sess.ghostImagePath == "" || g.open {
@@ -406,28 +418,32 @@ func TestScientificCameraLabGalleryContactSheetAndLightbox402x874(t *testing.T) 
 	maybeSaveIPhoneSnapshot(t, tt, "lab_gallery_contact_sheet_402x874.png")
 
 	for _, want := range []string{
-		"科研图库", "4 组原片 · DNG 3", "全部", "DNG 原片",
-		"2026-11-27 · B20261127-01", "3 张",
-		"2026-11-26 · B20261126-02", "1 张",
-		"RAW+JPG", "灰卡 · RAW+JPG", "DNG", "JPG",
+		"科研图库", "暗房", "随手拍", "4",
+		"2026-11-27 · HUVECTUBE", "3 组",
+		"2026-11-26 · HUVECTUBE", "1 组",
 	} {
 		if !tt.HasText(want) {
-			t.Fatalf("expected %q in contact-sheet gallery, texts=%v", want, tt.Texts())
+			t.Fatalf("expected %q in minimal contact-sheet gallery, texts=%v", want, tt.Texts())
+		}
+	}
+	for _, banned := range []string{"全部", "DNG 原片", "RAW+JPG", "灰卡 · RAW+JPG"} {
+		if tt.HasText(banned) {
+			t.Fatalf("expected legacy filter/badge %q removed, texts=%v", banned, tt.Texts())
 		}
 	}
 
-	// Verify filter pill: DNG 原片 hides JPG-only item
-	if err := tt.Click("筛选 DNG 原片"); err != nil {
-		t.Fatalf("click DNG filter: %v", err)
+	// Verify dual-view tone: Photo Booth follows LightTheme paper canvas; Darkroom stays dark.
+	if err := tt.Click("切换 随手拍"); err != nil {
+		t.Fatalf("click 切换 随手拍: %v", err)
 	}
-	settleIPhoneFrames(tt, 120)
-	if tt.HasText("2026-11-26 · B20261126-02") {
-		t.Fatalf("expected JPG-only batch hidden when filtering DNG 原片, texts=%v", tt.Texts())
+	settleIPhoneFrames(tt, 160)
+	if lumaBooth := imageMeanLuma(tt.Image()); lumaBooth <= 180 {
+		t.Fatalf("expected Photo Booth paper canvas in LightTheme (mean_luma > 180), got %.1f", lumaBooth)
 	}
-	if err := tt.Click("筛选 全部"); err != nil {
-		t.Fatalf("click 全部 filter: %v", err)
+	if err := tt.Click("切换 暗房"); err != nil {
+		t.Fatalf("click 切换 暗房: %v", err)
 	}
-	settleIPhoneFrames(tt, 120)
+	settleIPhoneFrames(tt, 160)
 
 	// Tap first tile -> opens DarkroomLightbox directly over Lab Gallery
 	if err := tt.Click("20261127_HUVECTUBE_SMP_001"); err != nil {
@@ -442,12 +458,15 @@ func TestScientificCameraLabGalleryContactSheetAndLightbox402x874(t *testing.T) 
 
 	for _, want := range []string{
 		"20261127_HUVECTUBE_SMP_001", "100%",
-		"ISO 400 · 1/125 · 5600K · F0.42 · -1.2°/0.4°",
-		"用途标注", "插入当前实验", "导出原片 (.DNG)", "设为叠影参考",
+		"ISO 400 · 1/125 · 5600K · 清晰度 0",
+		"胶图反色", "标签", "插入当前实验", "导出原片 (.DNG)", "叠影参考",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("expected %q in DarkroomLightbox, texts=%v", want, tt.Texts())
 		}
+	}
+	if tt.HasText("用途") || tt.HasText("标注 平场") {
+		t.Fatalf("expected role drawer hidden by default so it never blocks image, texts=%v", tt.Texts())
 	}
 
 	// Single-tap stage toggles chrome hidden, tap again restores chrome
@@ -482,7 +501,27 @@ func TestScientificCameraLabGalleryContactSheetAndLightbox402x874(t *testing.T) 
 		t.Fatalf("expected second double-click back to 1.0x, got %.2f", g.lightboxState.Zoom)
 	}
 
-	// Role tagging updates metadata & badge
+	// Toggle non-destructive gel invert preview
+	if err := tt.Click("胶图反色"); err != nil {
+		t.Fatalf("click 胶图反色: %v", err)
+	}
+	settleIPhoneFrames(tt, 120)
+	if !g.invertPreview || !strings.Contains(strings.Join(tt.Texts(), " "), "反色预览") {
+		t.Fatalf("expected invert preview active, invert=%v texts=%v", g.invertPreview, tt.Texts())
+	}
+	if err := tt.Click("胶图反色"); err != nil {
+		t.Fatalf("click 胶图反色 off: %v", err)
+	}
+	settleIPhoneFrames(tt, 100)
+	if g.invertPreview {
+		t.Fatalf("expected invert preview restored off")
+	}
+
+	// Role tagging via expandable bottom-bar 标签 drawer
+	if err := tt.Click("标签"); err != nil {
+		t.Fatalf("click 标签 drawer toggle: %v", err)
+	}
+	settleIPhoneFrames(tt, 120)
 	if err := tt.Click("标注 平场"); err != nil {
 		t.Fatalf("click role pill 平场: %v", err)
 	}
@@ -603,71 +642,56 @@ func TestScientificCameraLabGalleryCraftPrimitivesAndEmptyState402x874(t *testin
 
 	a.openLabGallery(&curTab, nil)
 	settleIPhoneFrames(tt, 260)
-	if luma := imageMeanLuma(tt.Image()); luma >= 60 {
-		t.Fatalf("expected darkroom canvas in LightTheme (mean_luma < 60), got %.1f", luma)
+	if luma := imageMeanLuma(tt.Image()); luma <= 180 {
+		t.Fatalf("expected standalone Lab Gallery to follow LightTheme native paper canvas (mean_luma > 180), got %.1f", luma)
 	}
 	assertNoHorizontalOverflow402(t, tt, "LabGalleryCraftInitial402")
 
-	// Verify MiddleTruncate in contact sheet batch header and NumericRoll counts
-	wantBatchHeaderFile := kit.MiddleTruncate(longPhotoID+".dng", 18)
-	if !tt.HasText("2 组原片 · DNG 2") || !tt.HasText("2 张") {
-		t.Fatalf("expected header & batch counts, texts=%v", tt.Texts())
+	// Verify minimal header counts and zero legacy filter bar
+	if !tt.HasText("科研图库") || !tt.HasText("2") || !tt.HasText("2 组") {
+		t.Fatalf("expected minimal header & batch counts, texts=%v", tt.Texts())
 	}
-	foundTruncHeader := false
-	for _, txt := range tt.Texts() {
-		if strings.Contains(txt, wantBatchHeaderFile) {
-			foundTruncHeader = true
-			break
-		}
-	}
-	if !foundTruncHeader {
-		t.Fatalf("expected MiddleTruncate(18) filename %q in contact sheet header, texts=%v", wantBatchHeaderFile, tt.Texts())
-	}
-	for _, filterLbl := range []string{"全部", "DNG 原片", "样本", "灰卡"} {
-		if !tt.HasText(filterLbl) {
-			t.Fatalf("expected filter pill %q in EdgeFade strip, texts=%v", filterLbl, tt.Texts())
+	for _, banned := range []string{"全部", "DNG 原片", "筛选 灰卡"} {
+		if tt.HasText(banned) {
+			t.Fatalf("expected legacy filter %q removed, texts=%v", banned, tt.Texts())
 		}
 	}
 
-	// Verify MorphActionButton export state + ToastQueue countdown hairline
+	// Verify batch export triggers unified Obsidian toast feedback via Shell.Toasts
 	if err := tt.Click("导出本批"); err != nil {
 		t.Fatalf("click 导出本批: %v", err)
 	}
 	settleIPhoneFrames(tt, 240)
 	g := a.ensureLabGallery()
-	if g.toasts == nil || g.toasts.Len() == 0 {
-		t.Fatalf("expected ToastQueue feedback after batch export")
-	}
-	if !tt.HasText("已导出") {
-		t.Fatalf("expected MorphActionButton Done state (已导出), texts=%v", tt.Texts())
+	if sh.Toasts == nil || sh.Toasts.Len() == 0 {
+		t.Fatalf("expected Shell.Toasts feedback after batch export")
 	}
 	assertNoHorizontalOverflow402(t, tt, "LabGalleryCraftMorphAndToast402")
 	saveCameraRolloutShot(t, tt, "rollout_lab_gallery_craft_402x874.png")
 
-	// Dismiss export toast before capturing clean empty-state screenshot
-	_ = tt.Click("关闭提示")
-	settleIPhoneFrames(tt, 140)
+	// Wait for export toast to auto-dismiss before interacting with top header controls
+	settleIPhoneFrames(tt, 5500)
 
-	// Verify empty filter -> calm darkroom EmptyStateCard + 返回全部 action
-	if err := tt.Click("筛选 灰卡"); err != nil {
-		t.Fatalf("click 筛选 灰卡: %v", err)
+	// Verify Photo Booth empty state uses LightTheme paper tone + 切回暗房
+	if err := tt.Click("切换 随手拍"); err != nil {
+		t.Fatalf("click 切换 随手拍: %v", err)
 	}
 	settleIPhoneFrames(tt, 160)
-	if luma := imageMeanLuma(tt.Image()); luma >= 60 {
-		t.Fatalf("expected darkroom EmptyStateCard mean_luma < 60, got %.1f", luma)
+	if luma := imageMeanLuma(tt.Image()); luma <= 180 {
+		t.Fatalf("expected paper Photo Booth EmptyStateCard mean_luma > 180, got %.1f", luma)
 	}
-	if !tt.HasText("暂无「灰卡」原片") || !tt.HasText("返回全部") {
-		t.Fatalf("expected darkroom EmptyStateCard for empty 灰卡 filter, texts=%v", tt.Texts())
+	if !tt.HasText("随手拍暂无图片") || !tt.HasText("切回暗房") {
+		t.Fatalf("expected Photo Booth EmptyStateCard, texts=%v", tt.Texts())
 	}
 	assertNoHorizontalOverflow402(t, tt, "LabGalleryCraftEmptyState402")
 	saveCameraRolloutShot(t, tt, "rollout_lab_gallery_empty_402x874.png")
 
-	if err := tt.Click("返回全部"); err != nil {
-		t.Fatalf("click 返回全部: %v", err)
+	if err := tt.Click("切回暗房"); err != nil {
+		t.Fatalf("click 切回暗房: %v", err)
 	}
 	settleIPhoneFrames(tt, 140)
-	if g.filterRole != "" || !tt.HasText("2 张") {
-		t.Fatalf("expected filter reset to 全部, filterRole=%q texts=%v", g.filterRole, tt.Texts())
+	if g.activeBucket() != scicamera.BucketDarkroom || !tt.HasText("2 组") {
+		t.Fatalf("expected switched back to darkroom, bucket=%q texts=%v", g.activeBucket(), tt.Texts())
 	}
 
 	// Verify MiddleTruncate in Lightbox top bar + footer metadata strip, plus Undo Toast on role change
@@ -692,6 +716,10 @@ func TestScientificCameraLabGalleryCraftPrimitivesAndEmptyState402x874(t *testin
 	}
 	assertNoHorizontalOverflow402(t, tt, "LabGalleryCraftLightboxTrunc402")
 
+	if err := tt.Click("标签"); err != nil {
+		t.Fatalf("click 标签 drawer toggle: %v", err)
+	}
+	settleIPhoneFrames(tt, 120)
 	if err := tt.Click("标注 灰卡"); err != nil {
 		t.Fatalf("click 标注 灰卡: %v", err)
 	}
@@ -705,5 +733,257 @@ func TestScientificCameraLabGalleryCraftPrimitivesAndEmptyState402x874(t *testin
 	settleIPhoneFrames(tt, 140)
 	if len(g.items) == 0 || g.items[0].Meta.Experiment.FrameRole != scicamera.RoleSample {
 		t.Fatalf("expected role reverted to sample after undo, items=%+v", g.items)
+	}
+}
+
+func TestLabGalleryDesktopRibbonBurstCompareAndInvert(t *testing.T) {
+	vaultRoot := filepath.Join(t.TempDir(), "LabGalleryDesktopVault")
+	a, sh := newWiredFSMTestApp(t, vaultRoot)
+	sh.ForceMobilePreview = false
+
+	origOverlays := sh.RenderOverlays
+	sh.RenderOverlays = func() {
+		if origOverlays != nil {
+			origOverlays()
+		}
+		a.renderLabGalleryOverlay()
+	}
+	sh.RenderGalleryContent = func() {
+		a.renderLabGalleryContent(false)
+	}
+	sh.OnOpenLabGallery = func() {
+		if !sh.PeekMobileLayout() {
+			a.ensureLabGallery().dirty = true
+			sh.OpenGalleryTab()
+			return
+		}
+		a.openLabGallery(sh.ActiveTab(), nil)
+	}
+	sh.IsExternalModalOpen = func() bool {
+		return a.isExternalModalOrGalleryOpen()
+	}
+
+	tmpDir := t.TempDir()
+	assetsDir := a.vault.AssetsDir()
+	imgBest := filepath.Join(tmpDir, "best.png")
+	imgAlt := filepath.Join(tmpDir, "alt.png")
+	imgBooth := filepath.Join(tmpDir, "booth.png")
+	writeSpecimenPNG(t, imgBest, 40, 200, 180)
+	writeSpecimenPNG(t, imgAlt, 180, 120, 60)
+	// Write a solid bright-blue 400x200 landscape PNG to verify edge-to-edge ui.Cover cropping (no gray bars).
+	{
+		land := image.NewRGBA(image.Rect(0, 0, 400, 200))
+		for y := 0; y < 200; y++ {
+			for x := 0; x < 400; x++ {
+				land.Set(x, y, color.RGBA{R: 20, G: 110, B: 235, A: 255})
+			}
+		}
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, land); err != nil {
+			t.Fatalf("encode landscape booth png: %v", err)
+		}
+		if err := os.WriteFile(imgBooth, buf.Bytes(), 0o644); err != nil {
+			t.Fatalf("write landscape booth png: %v", err)
+		}
+	}
+
+	seed := func(id, sampleKey, bucket, capturedAt, imgPath string, blur, clip float64) {
+		t.Helper()
+		meta := scicamera.PhotoMetadata{
+			Schema:     scicamera.MetadataSchema,
+			LabPhotoID: id,
+			Raw:        scicamera.RawInfo{Format: "processed_jpeg", BitDepth: 8},
+			Exposure:   scicamera.ExposureInfo{ISO: 100, ShutterS: 0.01, WBKelvinEst: 5200},
+			Calibration: scicamera.CalibrationInfo{
+				BlurLaplacianScore:  blur,
+				HighlightClippedPct: clip,
+			},
+			Experiment: scicamera.ExperimentInfo{
+				ExperimentID: "WB p-Akt",
+				BatchID:      "B-20261224",
+				SampleKey:    sampleKey,
+				Bucket:       bucket,
+				FrameRole:    scicamera.RoleSample,
+				CapturedAt:   capturedAt,
+			},
+		}
+		if _, err := scicamera.SaveCapturedTrio(assetsDir, id, imgPath, "", meta); err != nil {
+			t.Fatalf("seed %s: %v", id, err)
+		}
+	}
+
+	seed("20261224_WB_001", "Lane-1", scicamera.BucketDarkroom, "2026-12-24T10:00:00+08:00", imgBest, 420, 0.5)
+	seed("20261224_WB_002", "Lane-1", scicamera.BucketDarkroom, "2026-12-24T10:00:02+08:00", imgAlt, 280, 2.0)
+	seed("20261224_WB_003", "Lane-1", scicamera.BucketDarkroom, "2026-12-24T10:00:04+08:00", imgAlt, 180, 4.5)
+	seed("20261224_BOOTH_001", "", scicamera.BucketBooth, "2026-12-24T11:00:00+08:00", imgBooth, 0, 0)
+
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(theme.LightTheme())
+		sh.RenderSplitView()
+	}, 1186, 753)
+	settleIPhoneFrames(tt, 200)
+
+	// 1. Open gallery from desktop 40px monochrome ribbon entry -> embedded TabGallery (NO fullscreen overlay)
+	if err := tt.Click("科研图库"); err != nil {
+		t.Fatalf("click desktop ribbon 科研图库: %v", err)
+	}
+	settleIPhoneFrames(tt, 220)
+	g := a.ensureLabGallery()
+	curTab := sh.ActiveTab()
+	if curTab == nil || curTab.Kind != shell.TabGallery {
+		t.Fatalf("expected active tab to be TabGallery after clicking desktop ribbon icon, got %+v", curTab)
+	}
+	if g.open {
+		t.Fatalf("expected desktop TabGallery embedded inside center island, not fullscreen g.open overlay")
+	}
+	for _, txt := range tt.Texts() {
+		if txt == "关闭" {
+			t.Fatalf("expected no redundant 关闭 button inside embedded TabGallery, texts=%v", tt.Texts())
+		}
+	}
+	if !tt.HasText("关闭 科研图库") {
+		t.Fatalf("expected closable TabGallery tab button 关闭 科研图库, texts=%v", tt.Texts())
+	}
+	// Embedded TabGallery (both header and Darkroom grid body) follows LightTheme native paper canvas.
+	if img := tt.Image(); img != nil {
+		hdrRect := img.SubImage(image.Rect(300, 44, 1100, 88))
+		if luma := imageMeanLuma(hdrRect); luma <= 180 {
+			t.Fatalf("expected embedded TabGallery header to follow LightTheme (mean_luma > 180), got %.1f", luma)
+		}
+		bodyRect := img.SubImage(image.Rect(320, 120, 1100, 700))
+		if luma := imageMeanLuma(bodyRect); luma <= 180 {
+			t.Fatalf("expected native paper Darkroom gallery body in LightTheme (mean_luma > 180, no black slab), got %.1f", luma)
+		}
+		if shotPath := strings.TrimSpace(os.Getenv("ASTERLAB_GALLERY_SHOT")); shotPath != "" {
+			if f, err := os.Create(shotPath); err == nil {
+				_ = png.Encode(f, img)
+				_ = f.Close()
+			}
+		}
+	}
+	for _, want := range []string{"科研图库", "暗房", "随手拍", "2026-12-24 · WB p-Akt", "1 组", "×3"} {
+		if !tt.HasText(want) {
+			t.Fatalf("expected %q in desktop darkroom view, texts=%v", want, tt.Texts())
+		}
+	}
+	for _, banned := range []string{"DNG 原片", "RAW+JPG", "疑似重图"} {
+		if tt.HasText(banned) {
+			t.Fatalf("expected legacy clutter %q absent, texts=%v", banned, tt.Texts())
+		}
+	}
+
+	// Singleton check: switching to Home and clicking 科研图库 again keeps 1 TabGallery.
+	sh.OpenHomeTab()
+	settleIPhoneFrames(tt, 120)
+	if err := tt.Click("科研图库"); err != nil {
+		t.Fatalf("re-click desktop ribbon 科研图库: %v", err)
+	}
+	settleIPhoneFrames(tt, 120)
+	galTabCount := 0
+	for _, tb := range sh.Tabs {
+		if tb.Kind == shell.TabGallery {
+			galTabCount++
+		}
+	}
+	if galTabCount != 1 {
+		t.Fatalf("expected singleton TabGallery, got %d tabs", galTabCount)
+	}
+
+	// 2. Photo Booth uses paper theme in Light mode & fills landscape image edge-to-edge without gray bars
+	if err := tt.Click("切换 随手拍"); err != nil {
+		t.Fatalf("click 切换 随手拍: %v", err)
+	}
+	settleIPhoneFrames(tt, 180)
+	if luma := imageMeanLuma(tt.Image()); luma <= 180 {
+		t.Fatalf("expected desktop Photo Booth paper canvas mean_luma > 180, got %.1f", luma)
+	}
+	if b, ok := tt.Find("20261224_BOOTH_001"); ok {
+		if b.W > 20 && b.H > 20 {
+			shot := tt.Image()
+			midX := int(b.X + b.W*0.5)
+			for _, labelY := range []struct {
+				name string
+				y    int
+			}{
+				{"top", int(b.Y + 6)},
+				{"mid", int(b.Y + b.H*0.5)},
+				{"bot", int(b.Y + b.H - 6)},
+			} {
+				r, gr, bl, _ := shot.At(midX, labelY.y).RGBA()
+				r8, g8, b8 := int(r>>8), int(gr>>8), int(bl>>8)
+				// Solid blue source (20, 110, 235): blue channel must dominate red strongly (no gray letterbox bar).
+				if b8-r8 < 100 || g8 < 50 {
+					t.Fatalf("landscape booth tile %s pixel (%d,%d) rgb=(%d,%d,%d) indicates letterbox bar instead of Cover fill", labelY.name, midX, labelY.y, r8, g8, b8)
+				}
+			}
+		}
+	} else {
+		t.Fatalf("expected landscape booth tile 20261224_BOOTH_001 in Photo Booth grid")
+	}
+	if err := tt.Click("切换 暗房"); err != nil {
+		t.Fatalf("click 切换 暗房: %v", err)
+	}
+	settleIPhoneFrames(tt, 180)
+
+	// 3. Expand burst stack & open lightbox for frame 2 -> A/B Compare + Gel Invert + Pick Best
+	if err := tt.Click("20261224_WB_001"); err != nil {
+		t.Fatalf("click burst cover to expand strip: %v", err)
+	}
+	settleIPhoneFrames(tt, 160)
+	if err := tt.Click("查看 20261224_WB_002"); err != nil {
+		t.Fatalf("click burst frame 2 thumbnail: %v", err)
+	}
+	settleIPhoneFrames(tt, 200)
+	if !g.lightboxOpen || !tt.HasText("A/B 对比") || !tt.HasText("胶图反色") || !tt.HasText("标签") {
+		t.Fatalf("expected lightbox tools A/B 对比 / 胶图反色 / 标签, open=%v texts=%v", g.lightboxOpen, tt.Texts())
+	}
+
+	// Verify A/B side-by-side compare shows best vs candidate with sharpness/clip stats
+	if err := tt.Click("A/B 对比"); err != nil {
+		t.Fatalf("click A/B 对比: %v", err)
+	}
+	settleIPhoneFrames(tt, 160)
+	for _, want := range []string{"当前最佳 ★", "当前候选", "清晰度 420 · 过曝 0.5%", "清晰度 280 · 过曝 2.0%", "设为最佳", "排除废片"} {
+		if !tt.HasText(want) {
+			t.Fatalf("expected %q in A/B compare view, texts=%v", want, tt.Texts())
+		}
+	}
+
+	// Verify non-destructive gel invert leaves source file untouched
+	var srcPath string
+	for _, it := range g.items {
+		if it.LabPhotoID == "20261224_WB_002" {
+			srcPath = it.PreviewAbs
+			break
+		}
+	}
+	beforeBytes, err := os.ReadFile(srcPath)
+	if err != nil {
+		t.Fatalf("read source preview before invert: %v", err)
+	}
+	if err := tt.Click("胶图反色"); err != nil {
+		t.Fatalf("click 胶图反色: %v", err)
+	}
+	settleIPhoneFrames(tt, 160)
+	if !g.invertPreview || !strings.Contains(strings.Join(tt.Texts(), " "), "反色预览") {
+		t.Fatalf("expected invert preview active in A/B compare, texts=%v", tt.Texts())
+	}
+	afterBytes, err := os.ReadFile(srcPath)
+	if err != nil {
+		t.Fatalf("read source preview after invert: %v", err)
+	}
+	if !bytes.Equal(beforeBytes, afterBytes) {
+		t.Fatalf("expected gel invert preview to be strictly non-destructive (source file modified)")
+	}
+
+	// Pick candidate as best cover inside A/B compare
+	if err := tt.Click("设为最佳"); err != nil {
+		t.Fatalf("click 设为最佳 in A/B compare: %v", err)
+	}
+	settleIPhoneFrames(tt, 160)
+	st := findStackForPhoto(g.items, "20261224_WB_002")
+	if st == nil || st.Cover.LabPhotoID != "20261224_WB_002" {
+		t.Fatalf("expected 20261224_WB_002 promoted to stack cover, got %+v", st)
 	}
 }

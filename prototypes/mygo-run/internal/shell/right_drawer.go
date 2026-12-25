@@ -504,6 +504,9 @@ func (s *Shell) rightDrawerBodyOnly(tok theme.Tokens) {
 					switch s.RightTab {
 					case 0:
 						s.renderDrawerOutline(tok)
+						if s.RenderOutlineFooter != nil {
+							s.RenderOutlineFooter(tok)
+						}
 					case 1:
 						s.renderDrawerTimerAndCalc(tok)
 					case 2:

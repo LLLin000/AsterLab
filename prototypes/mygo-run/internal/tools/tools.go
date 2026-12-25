@@ -282,6 +282,8 @@ type Workspace struct {
 	viewRev              *ui.Signal[uint64]
 	viewCtx              *ui.Context
 	signals              *kit.SignalPool
+	lastToastedStatus    string
+	lastToastedError     string
 }
 
 func New(cb Callbacks) *Workspace {
@@ -1165,7 +1167,9 @@ func ViewPantry(w *Workspace) {
 		}
 		outer := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas))
 		outer.Children(func() {
-			if w.Error != "" || w.Status != "" {
+			flushToolsToasts(w)
+			needsInlineBanner := (w.Error != "" && w.PantryRetry != nil) || (w.Status != "" && w.PantryExportJSON != "")
+			if needsInlineBanner {
 				bannerTop := float32(tok.Spacing8)
 				if mobileLayout {
 					bannerTop = scrollTopInset
@@ -1313,7 +1317,9 @@ func View(w *Workspace) {
 		return 0
 	}
 	renderContent := func(tok theme.Tokens, padH float32) {
-		if w.Error != "" || w.Status != "" {
+		flushToolsToasts(w)
+		needsInlineBanner := (w.Error != "" && w.PantryRetry != nil) || (w.Status != "" && w.PantryExportJSON != "")
+		if needsInlineBanner {
 			ui.Box().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), padH, 0, padH), s.NoShrink(true)).Children(func() {
 				renderToolsStatusBanner(w, tok)
 			})
@@ -1554,6 +1560,37 @@ func pantryStatusText(exhausted, opened bool) string {
 		return "已开封"
 	}
 	return "未开封"
+}
+
+func flushToolsToasts(w *Workspace) {
+	c := ui.Current()
+	if c == nil {
+		return
+	}
+	if w.Error != "" && w.PantryRetry == nil {
+		if w.Error != w.lastToastedError {
+			msg := w.Error
+			w.lastToastedError = msg
+			c.Post(func() {
+				c.AddToast(ui.Toast{Title: msg, Type: "error"})
+			})
+		}
+		w.Error = ""
+	} else if w.Error == "" {
+		w.lastToastedError = ""
+	}
+	if w.Status != "" && w.PantryExportJSON == "" {
+		if w.Status != w.lastToastedStatus {
+			msg := w.Status
+			w.lastToastedStatus = msg
+			c.Post(func() {
+				c.AddToast(ui.Toast{Title: msg, Type: "success"})
+			})
+		}
+		w.Status = ""
+	} else if w.Status == "" {
+		w.lastToastedStatus = ""
+	}
 }
 
 func renderToolsStatusBanner(w *Workspace, tok theme.Tokens) {

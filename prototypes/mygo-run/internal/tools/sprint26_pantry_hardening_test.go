@@ -440,9 +440,12 @@ func TestSprint26HarvestLabelContradictoryDatesAndMobileSegHeightAndTopStatus(t 
 	}, 1280, 720)
 	tt.Frame()
 
-	// Status banner must render ABOVE/OUTSIDE scroll container near top of viewport.
-	if stRect, ok := tt.Find(w.Status); !ok || stRect.Y > 80 {
-		t.Fatalf("expected status banner pinned near top (y<=80), ok=%v rect=%+v", ok, stRect)
+	// Transient status notice must route to floating Toast (cleared from w.Status, no inline top banner pushing Pantry down).
+	if w.Status != "" {
+		t.Fatalf("expected transient w.Status to be promoted to floating toast and cleared, got %q", w.Status)
+	}
+	if stRect, ok := tt.Find("已导出测试文件至 /tmp/test.csv"); ok && stRect.Y <= 80 {
+		t.Fatalf("expected no inline top status banner pushing Pantry layout down, got rect=%+v", stRect)
 	}
 
 	// Harvest tube detail shows "取材日期" instead of "购入日期" + contradictory date warning.

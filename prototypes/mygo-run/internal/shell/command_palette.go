@@ -2252,6 +2252,16 @@ func (s *Shell) buildPaletteActions() []paletteEntry {
 			runAct:   func() { s.OpenPantryTab() },
 		},
 		paletteEntry{
+			kind: paletteAction, key: "cmd-lab-gallery", title: "打开科研图库（暗房 / 随手拍）",
+			subtitle: "暗房科学数据图与随手拍双视图 · 同一样品连拍叠层选优与查重",
+			icon:     lucide.Images(),
+			runAct: func() {
+				if s.OnOpenLabGallery != nil {
+					s.OnOpenLabGallery()
+				}
+			},
+		},
+		paletteEntry{
 			kind: paletteAction, key: "cmd-preset-paper", title: "切换配色：纯净白纸 (默认)",
 			subtitle: "100% 纯净白纸底搭配无边框冷灰层次与克制主色",
 			icon:     lucide.Palette(),

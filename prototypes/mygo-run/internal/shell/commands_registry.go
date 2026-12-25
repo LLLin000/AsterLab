@@ -87,6 +87,8 @@ func (s *Shell) activeCommandContext() kit.CommandContext {
 			activePage = "calendar"
 		case TabPantry, TabWorkbench:
 			activePage = "pantry"
+		case TabGallery:
+			activePage = "gallery"
 		case TabFile:
 			activePage = "file"
 			isFile = true

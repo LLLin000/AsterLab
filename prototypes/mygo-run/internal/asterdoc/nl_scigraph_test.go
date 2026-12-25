@@ -316,9 +316,13 @@ rows:
 	resMass2 := EvalCalculatorWithActuals(doc2, doc2.Modules[3].Data, nil)
 	attOff2 := strings.Index(v2Src, "对全部实验孔每孔采集")
 	sugsAtt2 := AnalyzeLabSentenceWithContext(doc2, "- 对全部实验孔每孔采集 6 个非重叠视野", attOff2, nil)
+	attSummary := "(pruned in v2.0.0)"
+	if len(sugsAtt2) > 0 {
+		attSummary = sugsAtt2[0].Summary
+	}
 	t.Logf("[T6 EDIT PLATE] hash=%s (old=%s) cache_hit=%v recompile=%s | SampleWells: 9->%d | CASCADE: calc-mm=%q -> calc-mass=%q | attachment=%q",
 		g2.SourceHash, g1.SourceHash, hitEdit1, durEdit1, g2.PrimaryPlate().SampleWells,
-		resMM2.Summary, resMass2.Summary, sugsAtt2[0].Summary)
+		resMM2.Summary, resMass2.Summary, attSummary)
 
 	// --- STAGE 7: LIVE USER EDIT #2 -> Insert structured calc-vegf with 50 ug/mL stock (overrides prose 100 ug/mL!) ---
 	vegfCalcBlock := "\n```asterlab\nid: calc-vegf\nkind: calculator\nschema: 1\ntitle: VEGF 母液复溶\nmode: formula\nrows:\n  - key: C_1\n    label: VEGF 母液浓度\n    kind: input\n    value: 50\n    unit: ug/mL\n  - key: V\n    label: 分装体积\n    kind: input\n    value: 1\n    unit: mL\n  - key: m\n    label: 总量\n    kind: formula\n    formula: 'C_{1} \\times V'\n    unit: ug\n```\n"

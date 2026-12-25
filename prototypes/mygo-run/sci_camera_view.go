@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"math"
 	"os"
 	"path/filepath"
@@ -111,29 +115,31 @@ type sciCameraSession struct {
 type labGalleryState struct {
 	open             bool
 	fromCamera       bool
-	filterRole       string // "" | "dng" | sample | flat_field | wb_reference | scale_bar_ref
+	bucket           string // "" | scicamera.BucketDarkroom | scicamera.BucketBooth
 	items            []scicamera.GalleryItem
 	selectedID       string
+	expandedStackKey string
+	pickerMode       bool
+	onPickSelect     func(relAsset, labID string)
 	lightboxOpen     bool
 	lightboxState    kit.DarkroomLightboxState
+	compareMode      bool
+	invertPreview    bool
+	tagDrawerOpen    bool
 	dirty            bool
 	tabPath          string
 	applyDoc         func(string)
 	exportAllMorph   kit.MorphActionState
 	batchExportMorph map[string]*kit.MorphActionState
-	toasts           *kit.ToastQueue
+	nearDups         map[string][]string
 
-	imgMu    sync.Mutex
-	imgCache map[string]ui.ImageSource
-	imgErr   map[string]bool
-	imgOrder []string
-}
-
-func (g *labGalleryState) ensureToasts() *kit.ToastQueue {
-	if g.toasts == nil {
-		g.toasts = kit.NewToastQueue()
-	}
-	return g.toasts
+	imgMu          sync.Mutex
+	imgCache       map[string]ui.ImageSource
+	imgErr         map[string]bool
+	imgOrder       []string
+	imgInvertCache map[string]ui.ImageSource
+	imgInvertOrder []string
+	dhashCache     map[string]uint64
 }
 
 func (g *labGalleryState) batchMorphState(key string) *kit.MorphActionState {
@@ -196,12 +202,52 @@ func (a *app) ensureSciCamera() *sciCameraSession {
 func (a *app) ensureLabGallery() *labGalleryState {
 	if a.labGallery == nil {
 		a.labGallery = &labGalleryState{
-			dirty:    true,
-			imgCache: map[string]ui.ImageSource{},
-			imgErr:   map[string]bool{},
+			dirty:          true,
+			bucket:         scicamera.BucketDarkroom,
+			imgCache:       map[string]ui.ImageSource{},
+			imgErr:         map[string]bool{},
+			imgInvertCache: map[string]ui.ImageSource{},
+			dhashCache:     map[string]uint64{},
 		}
 	}
 	return a.labGallery
+}
+
+func (g *labGalleryState) cachedDHash(path string) uint64 {
+	cleanPath := strings.TrimSpace(path)
+	if g == nil || cleanPath == "" {
+		return 0
+	}
+	info, err := os.Stat(cleanPath)
+	if err != nil {
+		return 0
+	}
+	cacheKey := fmt.Sprintf("%s|%d|%d", cleanPath, info.ModTime().UnixNano(), info.Size())
+	g.imgMu.Lock()
+	if g.dhashCache == nil {
+		g.dhashCache = map[string]uint64{}
+	}
+	if h, ok := g.dhashCache[cacheKey]; ok {
+		g.imgMu.Unlock()
+		return h
+	}
+	g.imgMu.Unlock()
+
+	h, hErr := scicamera.ComputeFileDHash(cleanPath)
+	if hErr != nil {
+		h = 0
+	}
+	g.imgMu.Lock()
+	g.dhashCache[cacheKey] = h
+	g.imgMu.Unlock()
+	return h
+}
+
+func (g *labGalleryState) activeBucket() string {
+	if g != nil && g.bucket == scicamera.BucketBooth {
+		return scicamera.BucketBooth
+	}
+	return scicamera.BucketDarkroom
 }
 
 func (g *labGalleryState) cachedThumb(path string) ui.ImageSource {
@@ -251,6 +297,84 @@ func (g *labGalleryState) cachedThumb(path string) ui.ImageSource {
 	g.imgCache[cacheKey] = img
 	g.imgOrder = append(g.imgOrder, cacheKey)
 	return img
+}
+
+// cachedInvertedThumb produces a non-destructive in-memory inverted grayscale
+// preview (ImageJ-style Invert LUT for faint Western Blot / gel bands). Source
+// files on disk are strictly read-only.
+func (g *labGalleryState) cachedInvertedThumb(path string) ui.ImageSource {
+	cleanPath := strings.TrimSpace(path)
+	if g == nil || cleanPath == "" {
+		return nil
+	}
+	info, statErr := os.Stat(cleanPath)
+	if statErr != nil {
+		return nil
+	}
+	cacheKey := fmt.Sprintf("%s|%d|%d", cleanPath, info.ModTime().UnixNano(), info.Size())
+
+	g.imgMu.Lock()
+	if g.imgInvertCache == nil {
+		g.imgInvertCache = map[string]ui.ImageSource{}
+	}
+	if img, ok := g.imgInvertCache[cacheKey]; ok {
+		g.imgMu.Unlock()
+		return img
+	}
+	g.imgMu.Unlock()
+
+	f, err := os.Open(cleanPath)
+	if err != nil {
+		return nil
+	}
+	src, _, err := image.Decode(f)
+	_ = f.Close()
+	if err != nil {
+		return nil
+	}
+	b := src.Bounds()
+	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			r, gr, bl, al := src.At(x, y).RGBA()
+			lum := (0.2126*float64(r) + 0.7152*float64(gr) + 0.0722*float64(bl)) / 257.0
+			if lum < 0 {
+				lum = 0
+			} else if lum > 255 {
+				lum = 255
+			}
+			inv := uint8(255.0 - lum)
+			dst.SetNRGBA(x-b.Min.X, y-b.Min.Y, color.NRGBA{R: inv, G: inv, B: inv, A: uint8(al >> 8)})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, dst); err != nil {
+		return nil
+	}
+	out, err := ui.DecodeImage(buf.Bytes())
+	if err != nil {
+		return nil
+	}
+	g.imgMu.Lock()
+	defer g.imgMu.Unlock()
+	const maxCachedInverted = 24
+	if len(g.imgInvertCache) >= maxCachedInverted && len(g.imgInvertOrder) > 0 {
+		oldest := g.imgInvertOrder[0]
+		g.imgInvertOrder = g.imgInvertOrder[1:]
+		delete(g.imgInvertCache, oldest)
+	}
+	g.imgInvertCache[cacheKey] = out
+	g.imgInvertOrder = append(g.imgInvertOrder, cacheKey)
+	return out
+}
+
+func (g *labGalleryState) previewImage(path string) ui.ImageSource {
+	if g != nil && g.invertPreview {
+		if inv := g.cachedInvertedThumb(path); inv != nil {
+			return inv
+		}
+	}
+	return g.cachedThumb(path)
 }
 
 func (a *app) openSciCamera(curTab shell.WorkspaceTab, _ *vault.LiveDocument, applyDoc func(string)) {
@@ -338,8 +462,16 @@ func (a *app) openLabGallery(curTab *shell.WorkspaceTab, applyDoc func(string)) 
 	g := a.ensureLabGallery()
 	g.open = true
 	g.fromCamera = a.sciCam != nil && a.sciCam.open
+	g.pickerMode = false
+	g.onPickSelect = nil
+	g.expandedStackKey = ""
+	if g.bucket == "" {
+		g.bucket = scicamera.BucketDarkroom
+	}
 	g.lightboxOpen = false
 	g.lightboxState = kit.DarkroomLightboxState{Zoom: 1.0}
+	g.compareMode = false
+	g.tagDrawerOpen = false
 	g.dirty = true
 	g.exportAllMorph = kit.MorphActionState{}
 	g.batchExportMorph = map[string]*kit.MorphActionState{}
@@ -357,14 +489,47 @@ func (a *app) openLabGallery(curTab *shell.WorkspaceTab, applyDoc func(string)) 
 	a.invalidateUI()
 }
 
+// openLabGalleryPicker opens the single-library gallery in selection mode for figure@1.
+// Clicking any cover/photo returns its existing asset path directly without duplicating files.
+func (a *app) openLabGalleryPicker(onSelect func(relAsset, labID string)) {
+	g := a.ensureLabGallery()
+	g.open = true
+	g.fromCamera = false
+	g.pickerMode = true
+	g.onPickSelect = onSelect
+	g.expandedStackKey = ""
+	g.bucket = scicamera.BucketDarkroom
+	g.lightboxOpen = false
+	g.lightboxState = kit.DarkroomLightboxState{Zoom: 1.0}
+	g.compareMode = false
+	g.tagDrawerOpen = false
+	g.dirty = true
+	if a.shell != nil {
+		if tab := a.shell.ActiveTab(); tab != nil && tab.Kind == shell.TabFile {
+			g.tabPath = tab.FilePath
+		}
+	}
+	a.refreshLabGallery()
+	a.invalidateUI()
+}
+
 func (a *app) refreshLabGallery() {
 	g := a.ensureLabGallery()
 	if a.vault == nil {
 		g.items = nil
+		g.nearDups = nil
 		g.dirty = false
 		return
 	}
 	g.items = scicamera.ScanLabGallery(a.vault.AssetsDir())
+	for i := range g.items {
+		if g.items[i].Meta.Experiment.DHash == 0 && g.items[i].PreviewAbs != "" {
+			if h := g.cachedDHash(g.items[i].PreviewAbs); h != 0 {
+				g.items[i].Meta.Experiment.DHash = h
+			}
+		}
+	}
+	g.nearDups = scicamera.FindNearDuplicates(g.items, scicamera.DefaultNearDupMaxDist)
 	g.dirty = false
 	if len(g.items) > 0 {
 		found := false
@@ -378,6 +543,88 @@ func (a *app) refreshLabGallery() {
 			g.selectedID = g.items[0].LabPhotoID
 		}
 	}
+}
+
+func (a *app) recordLabPhotoRefDoc(labID, docPath string) {
+	if a.vault == nil || strings.TrimSpace(labID) == "" || strings.TrimSpace(docPath) == "" {
+		return
+	}
+	metaPath := filepath.Join(a.vault.AssetsDir(), labID+".asterphoto.json")
+	meta, err := scicamera.ReadSidecarJSON(metaPath)
+	if err != nil {
+		return
+	}
+	if scicamera.AddRefDoc(&meta, docPath) {
+		if wErr := scicamera.WriteSidecarJSON(metaPath, meta); wErr == nil && a.labGallery != nil {
+			a.labGallery.dirty = true
+		}
+	}
+}
+
+func (a *app) setLabPhotoBucket(it scicamera.GalleryItem, targetBucket string) {
+	metaPath := scicamera.SidecarPathForItem(it)
+	if metaPath == "" {
+		return
+	}
+	prevBucket := it.EffectiveBucket()
+	prevSample := it.Meta.Experiment.SampleKey
+	if prevBucket == targetBucket {
+		return
+	}
+	it.Meta.Experiment.Bucket = targetBucket
+	if targetBucket == scicamera.BucketDarkroom && strings.TrimSpace(it.Meta.Experiment.SampleKey) == "" {
+		if s := strings.TrimSpace(it.Meta.Experiment.SlotLabel); s != "" {
+			it.Meta.Experiment.SampleKey = s
+		} else if e := strings.TrimSpace(it.Meta.Experiment.ExperimentID); e != "" {
+			it.Meta.Experiment.SampleKey = e
+		}
+	}
+	if err := scicamera.WriteSidecarJSON(metaPath, it.Meta); err != nil {
+		a.pushLabGalleryToast(kit.Toast{Tone: kit.ToastWarning, Message: "移动失败：" + err.Error(), Duration: 4 * time.Second})
+		return
+	}
+	g := a.ensureLabGallery()
+	g.dirty = true
+	a.refreshLabGallery()
+	msg := "已升入暗房"
+	if targetBucket == scicamera.BucketBooth {
+		msg = "已退回随手拍"
+	}
+	captured := it
+	a.pushLabGalleryToast(kit.Toast{
+		Tone:      kit.ToastInfo,
+		Message:   msg,
+		UndoLabel: "撤销",
+		Duration:  5 * time.Second,
+		OnUndo: func() {
+			captured.Meta.Experiment.Bucket = prevBucket
+			captured.Meta.Experiment.SampleKey = prevSample
+			if uErr := scicamera.WriteSidecarJSON(metaPath, captured.Meta); uErr == nil {
+				g.dirty = true
+				a.refreshLabGallery()
+				a.invalidateUI()
+			}
+		},
+	})
+	mygo.Haptics.Selection()
+	a.invalidateUI()
+}
+
+func (a *app) commitLabGalleryPickerSelection(it scicamera.GalleryItem) {
+	g := a.ensureLabGallery()
+	cb := g.onPickSelect
+	if g.tabPath != "" {
+		a.recordLabPhotoRefDoc(it.LabPhotoID, g.tabPath)
+	}
+	g.open = false
+	g.pickerMode = false
+	g.onPickSelect = nil
+	g.lightboxOpen = false
+	g.expandedStackKey = ""
+	if cb != nil {
+		cb(it.PreviewRel, it.LabPhotoID)
+	}
+	a.invalidateUI()
 }
 
 func (a *app) pollSciCamera() {
@@ -810,9 +1057,6 @@ func (a *app) shareLabFiles(files []string, label string) {
 }
 
 func (a *app) pushLabGalleryToast(t kit.Toast) {
-	if g := a.labGallery; g != nil {
-		g.ensureToasts().Push(t)
-	}
 	if a.shell != nil {
 		a.shell.PushToast(t)
 		return
@@ -878,6 +1122,9 @@ func (a *app) routeArchivedPhotoIntoDoc(relAsset, rawAbs, labID string) {
 			tabPath = tab.FilePath
 		}
 	}
+	if tabPath == "" && a.prevActiveFilePath != "" {
+		tabPath = a.prevActiveFilePath
+	}
 	if tabPath == "" || a.docStore == nil || relAsset == "" {
 		return
 	}
@@ -923,6 +1170,7 @@ func (a *app) routeArchivedPhotoIntoDoc(relAsset, rawAbs, labID string) {
 	res := executePhotoRouteChoice(ld.Source, astercmd.ModeEdit, platFmt, excPct, safeAsset, photoRouteOption{Kind: "inline_embed"})
 	if res.OK {
 		applyDoc(res.NextSource)
+		a.recordLabPhotoRefDoc(labID, tabPath)
 		addPageToast("已归档照片并插入 ![[...]] 图片卡片", "success")
 	}
 }
@@ -953,7 +1201,7 @@ func (a *app) renderSciCameraOverlay() {
 	a.pollSciCamera()
 
 	tok := theme.DarkTokens()
-	ins := c.SafeArea().Get()
+	ins := c.SafeArea().Peek()
 	safeTop, safeRight, safeBottom, safeLeft := ins.Top, ins.Right, ins.Bottom, ins.Left
 	g := a.ensureLabGallery()
 
@@ -1622,7 +1870,7 @@ func (a *app) renderSciCameraOverlay() {
 					theme.ApplyTactilePress(galBtn)
 					galBtn.Children(func() {
 						if img := g.cachedThumb(thumbPath); img != nil {
-							ui.Image(func() ui.ImageSource { return img }).Style(style.Width(style.Fill), style.Height(style.Fill))
+							ui.Image(func() ui.ImageSource { return img }).Fit(ui.Cover).Style(style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Left(0))
 						} else {
 							ui.Icon(lucide.Image()).Style(style.Width(float32(tok.IconLg)), style.Height(float32(tok.IconLg)), style.TextColor(tok.TextMuted))
 						}
@@ -1909,25 +2157,6 @@ func labPhotoFormatBadge(it scicamera.GalleryItem) string {
 	return "JPG"
 }
 
-func labPhotoRoleBadge(it scicamera.GalleryItem) string {
-	role := strings.TrimSpace(it.Meta.Experiment.FrameRole)
-	if role == "" || role == scicamera.RoleSample {
-		return ""
-	}
-	return scicamera.RoleLabel(role)
-}
-
-func labFilterLabel(filterRole string) string {
-	switch filterRole {
-	case "":
-		return "全部"
-	case "dng":
-		return "DNG 原片"
-	default:
-		return scicamera.RoleLabel(filterRole)
-	}
-}
-
 func labItemDisplayFilename(it scicamera.GalleryItem) string {
 	if it.RawAbs != "" {
 		return filepath.Base(it.RawAbs)
@@ -1938,10 +2167,128 @@ func labItemDisplayFilename(it scicamera.GalleryItem) string {
 	return it.LabPhotoID
 }
 
-func (a *app) renderLabGalleryOverlay() {
-	c := ui.Current()
+func findStackForPhoto(items []scicamera.GalleryItem, labPhotoID string) *scicamera.SampleStack {
+	if labPhotoID == "" || len(items) < 2 {
+		return nil
+	}
+	for _, st := range scicamera.BuildSampleStacks(items) {
+		if len(st.Items) < 2 {
+			continue
+		}
+		for _, shot := range st.Items {
+			if shot.LabPhotoID == labPhotoID {
+				cp := st
+				return &cp
+			}
+		}
+	}
+	return nil
+}
+
+func (a *app) pickStackBest(stack scicamera.SampleStack, targetID string) {
+	g := a.ensureLabGallery()
+	changed := scicamera.ApplyStackPick(stack, targetID)
+	for _, ch := range changed {
+		if mp := scicamera.SidecarPathForItem(ch); mp != "" {
+			_ = scicamera.WriteSidecarJSON(mp, ch.Meta)
+		}
+	}
+	g.dirty = true
+	a.refreshLabGallery()
+	a.pushLabGalleryToast(kit.Toast{
+		Tone:     kit.ToastInfo,
+		Message:  "已设为最佳封面 ★",
+		Duration: 3 * time.Second,
+	})
+	mygo.Haptics.Selection()
+	a.invalidateUI()
+}
+
+func (a *app) toggleShotRejected(shot scicamera.GalleryItem) {
+	g := a.ensureLabGallery()
+	isRejected := strings.TrimSpace(shot.Meta.Experiment.PickStatus) == scicamera.PickStatusRejected
+	nextStatus := scicamera.PickStatusRejected
+	msg := "已排除废片"
+	if isRejected {
+		nextStatus = scicamera.PickStatusArchived
+		msg = "已恢复"
+	}
+	shot.Meta.Experiment.PickStatus = nextStatus
+	if mp := scicamera.SidecarPathForItem(shot); mp != "" {
+		_ = scicamera.WriteSidecarJSON(mp, shot.Meta)
+	}
+	g.dirty = true
+	a.refreshLabGallery()
+	a.pushLabGalleryToast(kit.Toast{
+		Tone:     kit.ToastInfo,
+		Message:  msg,
+		Duration: 3 * time.Second,
+	})
+	mygo.Haptics.Selection()
+	a.invalidateUI()
+}
+
+func (a *app) isGalleryTabActive() bool {
+	if a.shell == nil {
+		return false
+	}
+	tab := a.shell.ActiveTab()
+	return tab != nil && tab.Kind == shell.TabGallery
+}
+
+func (a *app) labGalleryLightboxItem(g *labGalleryState) *scicamera.GalleryItem {
+	if g == nil || len(g.items) == 0 {
+		return nil
+	}
+	for i := range g.items {
+		if g.items[i].LabPhotoID == g.selectedID {
+			return &g.items[i]
+		}
+	}
+	return &g.items[0]
+}
+
+func (a *app) closeLabGalleryState(closeCam bool) {
 	g := a.labGallery
-	if g == nil || !g.open {
+	if g != nil {
+		g.lightboxOpen = false
+		g.compareMode = false
+		g.tagDrawerOpen = false
+		g.open = false
+		g.pickerMode = false
+		g.onPickSelect = nil
+		g.expandedStackKey = ""
+	}
+	if closeCam {
+		a.closeSciCamera()
+	}
+}
+
+func (a *app) renderLabGalleryOverlay() {
+	g := a.labGallery
+	if g == nil {
+		return
+	}
+	isMobile := a.shell == nil || a.shell.PeekMobileLayout()
+	overlayMode := g.open && (isMobile || g.fromCamera || g.pickerMode)
+	if overlayMode {
+		a.renderLabGalleryContent(true)
+	}
+	if g.lightboxOpen && (overlayMode || a.isGalleryTabActive()) {
+		if g.dirty {
+			a.refreshLabGallery()
+		}
+		a.renderLabGalleryLightbox(g)
+	}
+}
+
+func (a *app) renderLabGalleryContent(asOverlay bool) {
+	c := ui.Current()
+	g := a.ensureLabGallery()
+	if g == nil {
+		return
+	}
+	if asOverlay && !g.open {
 		return
 	}
 	if g.dirty {
@@ -1949,379 +2296,711 @@ func (a *app) renderLabGalleryOverlay() {
 	}
 
 	now := time.Now()
-	morphActive := g.resetExpiredMorphs(now)
-	if g.toasts != nil {
-		g.toasts.Prune(now)
-	}
-	if morphActive || (g.toasts != nil && g.toasts.Len() > 0) {
+	if g.resetExpiredMorphs(now) && c != nil {
 		c.After(150*time.Millisecond, func() { a.invalidateUI() })
 	}
 
-	// Lock darkroom tokens & dark theme so Camera -> Lab Gallery never flashes white in Light mode.
-	tok := theme.DarkTokens()
-	ins := c.SafeArea().Get()
-	safeTop, safeRight, safeBottom, safeLeft := ins.Top, ins.Right, ins.Bottom, ins.Left
-	vw := c.Size().Get().Width
+	activeBucket := g.activeBucket()
+	isBooth := activeBucket == scicamera.BucketBooth
+
+	// Native gallery aesthetic (Apple Photos / Obsidian): both Darkroom and Photo Booth
+	// follow the active host theme (light paper / dark / 630nm) seamlessly — zero clashing
+	// black rectangle inside light paper! Only when opened directly from the dark SciCamera
+	// shutter (asOverlay && g.fromCamera && !isBooth) do we keep dark tokens to avoid a
+	// blinding white flash in a dark microscope room; full-screen Lightbox still dims on click.
+	hostTheme := ui.Untrack(c.Theme)
+	hostTok := theme.GetTokens(hostTheme)
+	darkTok := theme.DarkTokens()
+	useDarkChrome := asOverlay && g.fromCamera && !isBooth
+	var (
+		tok        theme.Tokens
+		canvasBg   style.Color
+		surfaceBg  style.Color
+		elevatedBg style.Color
+		borderCol  style.Color
+		textCol    style.Color
+		mutedCol   style.Color
+		overlayTh  *ui.Theme
+	)
+	if !useDarkChrome {
+		tok = hostTok
+		canvasBg = tok.Surface
+		if asOverlay {
+			canvasBg = tok.Canvas
+		}
+		surfaceBg = tok.Surface
+		elevatedBg = tok.Elevated
+		borderCol = tok.BorderSubtle
+		textCol = tok.Text
+		mutedCol = tok.TextMuted
+		overlayTh = hostTheme
+	} else {
+		tok = darkTok
+		canvasBg = tok.DarkroomCanvas
+		surfaceBg = tok.DarkroomSurface
+		elevatedBg = tok.DarkroomElevated
+		borderCol = tok.DarkroomBorder
+		textCol = tok.DarkroomText
+		mutedCol = tok.DarkroomMuted
+		overlayTh = theme.DarkTheme()
+	}
+
+	var safeTop, safeRight, safeBottom, safeLeft float32
+	if asOverlay {
+		ins := c.SafeArea().Peek()
+		safeTop, safeRight, safeBottom, safeLeft = ins.Top, ins.Right, ins.Bottom, ins.Left
+	}
+	vw := c.Size().Peek().Width
+	isCompact := asOverlay && (vw == 0 || vw < 680)
 	cols := 4
 	maxHeaderRunes := 44
-	maxFileRunes := 36
-	maxCaptionFileRunes := 44
-	if vw > 0 && vw < 680 {
+	if isCompact {
 		cols = 3
-		maxHeaderRunes = 28
-		maxFileRunes = 18
-		maxCaptionFileRunes = 28
+		maxHeaderRunes = 26
 	}
 
-	rawCount := 0
-	presentRoles := map[string]bool{}
-	filtered := make([]scicamera.GalleryItem, 0, len(g.items))
-	var lightboxItem *scicamera.GalleryItem
+	darkroomCount := 0
+	boothCount := 0
+	bucketItems := make([]scicamera.GalleryItem, 0, len(g.items))
 	for i := range g.items {
 		it := &g.items[i]
-		if it.HasRaw {
-			rawCount++
+		itBucket := it.EffectiveBucket()
+		if itBucket == scicamera.BucketBooth {
+			boothCount++
+		} else {
+			darkroomCount++
 		}
-		if r := strings.TrimSpace(it.Meta.Experiment.FrameRole); r != "" {
-			presentRoles[r] = true
+		if itBucket == activeBucket {
+			bucketItems = append(bucketItems, *it)
 		}
-		if g.selectedID == it.LabPhotoID {
-			lightboxItem = it
-		}
-		switch g.filterRole {
-		case "":
-			filtered = append(filtered, *it)
-		case "dng":
-			if it.HasRaw {
-				filtered = append(filtered, *it)
-			}
-		default:
-			if it.Meta.Experiment.FrameRole == g.filterRole {
-				filtered = append(filtered, *it)
-			}
-		}
-	}
-	if lightboxItem == nil && len(g.items) > 0 {
-		lightboxItem = &g.items[0]
 	}
 
-	// Build timeline-grouped museum contact-sheet batches.
+	// Build Apple Photos-style date/experiment contact-sheet batches for Darkroom.
 	type labBatchSection struct {
 		ID       string
 		BatchID  string
 		Title    string
-		Subtitle string
-		Items    []kit.ContactSheetItem
+		Stacks   []scicamera.SampleStack
+		RawItems []scicamera.GalleryItem
 		RawFiles []string
 	}
 	var batches []labBatchSection
-	batchIndex := map[string]int{}
-	for _, it := range filtered {
-		dateYMD := labPhotoDateYMD(it)
-		batchID := strings.TrimSpace(it.Meta.Experiment.BatchID)
-		if batchID == "" {
-			batchID = "未分组"
-		}
-		bKey := dateYMD + "|" + batchID
-		idx, exists := batchIndex[bKey]
-		if !exists {
-			idx = len(batches)
-			batchIndex[bKey] = idx
+	if !isBooth {
+		batchIndex := map[string]int{}
+		for _, it := range bucketItems {
+			dateYMD := labPhotoDateYMD(it)
+			batchID := strings.TrimSpace(it.Meta.Experiment.BatchID)
 			expID := strings.TrimSpace(it.Meta.Experiment.ExperimentID)
-			repFile := labItemDisplayFilename(it)
-			sub := ""
-			switch {
-			case expID != "" && repFile != "":
-				sub = "实验 " + kit.MiddleTruncate(expID, 16) + " · " + kit.MiddleTruncate(repFile, maxFileRunes)
-			case expID != "":
-				sub = "实验 " + kit.MiddleTruncate(expID, maxHeaderRunes)
-			case repFile != "":
-				sub = kit.MiddleTruncate(repFile, maxFileRunes)
+			groupLabel := batchID
+			if expID != "" {
+				groupLabel = expID
 			}
-			batches = append(batches, labBatchSection{
-				ID:       bKey,
-				BatchID:  batchID,
-				Title:    kit.MiddleTruncate(dateYMD+" · "+batchID, maxHeaderRunes),
-				Subtitle: sub,
-			})
+			if groupLabel == "" {
+				groupLabel = "未分组"
+			}
+			bKey := dateYMD + "|" + groupLabel
+			idx, exists := batchIndex[bKey]
+			if !exists {
+				idx = len(batches)
+				batchIndex[bKey] = idx
+				batches = append(batches, labBatchSection{
+					ID:      bKey,
+					BatchID: groupLabel,
+					Title:   kit.MiddleTruncate(dateYMD+" · "+groupLabel, maxHeaderRunes),
+				})
+			}
+			if it.RawAbs != "" {
+				batches[idx].RawFiles = append(batches[idx].RawFiles, it.RawAbs)
+			} else if it.PreviewAbs != "" {
+				batches[idx].RawFiles = append(batches[idx].RawFiles, it.PreviewAbs)
+			}
+			batches[idx].RawItems = append(batches[idx].RawItems, it)
 		}
-		if it.RawAbs != "" {
-			batches[idx].RawFiles = append(batches[idx].RawFiles, it.RawAbs)
-		} else if it.PreviewAbs != "" {
-			batches[idx].RawFiles = append(batches[idx].RawFiles, it.PreviewAbs)
+		for i := range batches {
+			batches[i].Stacks = scicamera.BuildSampleStacks(batches[i].RawItems)
 		}
-		batches[idx].Items = append(batches[idx].Items, kit.ContactSheetItem{
-			ID:           it.LabPhotoID,
-			Title:        it.LabPhotoID,
-			FormatBadge:  labPhotoFormatBadge(it),
-			RoleBadge:    labPhotoRoleBadge(it),
-			CapturedAt:   it.Meta.Experiment.CapturedAt,
-			Image:        g.cachedThumb(it.PreviewAbs),
-			HeroMatchKey: it.LabPhotoID,
+	}
+
+	renderBucketSwitch := func() {
+		ui.Row().Key("gal-bucket-switch").
+			Style(
+				style.Padding(float32(tok.Spacing4)*0.5),
+				style.Radius(float32(tok.PillRadius)),
+				style.Background(canvasBg),
+				style.BorderWidth(1),
+				style.BorderColor(borderCol),
+				style.Align(style.Center),
+				style.Gap(float32(tok.Spacing4)*0.5),
+				style.NoShrink(true),
+			).Children(func() {
+			for _, bp := range []struct {
+				id  string
+				lbl string
+			}{
+				{scicamera.BucketDarkroom, "暗房"},
+				{scicamera.BucketBooth, "随手拍"},
+			} {
+				bp := bp
+				isAct := activeBucket == bp.id
+				bg, fg := style.Transparent, mutedCol
+				if isAct {
+					bg, fg = elevatedBg, textCol
+				}
+				b := ui.ButtonBase().Key("gal-bucket-"+bp.id).
+					Style(
+						style.Height(float32(tok.Spacing24)),
+						style.Padding(0, float32(tok.Spacing12)),
+						style.Radius(float32(tok.PillRadius)),
+						style.Background(bg),
+						style.Align(style.Center),
+						style.Justify(style.Center),
+					).
+					Label("切换 " + bp.lbl).
+					OnClick(func() {
+						g.bucket = bp.id
+						g.expandedStackKey = ""
+						g.compareMode = false
+						g.tagDrawerOpen = false
+						mygo.Haptics.Selection()
+						a.invalidateUI()
+					})
+				b.Children(func() {
+					ui.Text(bp.lbl).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.FontWeight(style.Medium),
+						style.TextColor(fg),
+						style.SingleLine(true),
+					)
+				})
+			}
 		})
 	}
 
-	closeGallery := func(closeCam bool) {
-		g.lightboxOpen = false
-		g.open = false
-		if closeCam {
-			a.closeSciCamera()
-		}
+	headerTitle := "科研图库"
+	headerCount := fmt.Sprintf("%d", darkroomCount)
+	if isBooth {
+		headerCount = fmt.Sprintf("%d", boothCount)
+	}
+	if asOverlay && g.pickerMode {
+		headerTitle = "选择图片"
+		headerCount = fmt.Sprintf("%d", len(bucketItems))
 	}
 
-	ui.Overlay(func() {
-		root := ui.Themed(theme.DarkTheme()).Key("lab-gallery-overlay").
-			Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.DarkroomCanvas)).Modal()
-		root.Children(func() {
-			stage := ui.Column().Key("lab-gallery-stage").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.DarkroomCanvas), theme.DarkroomLightboxTransition())
-			stage.Children(func() {
-				// Darkroom Header Bar
-				ui.Row().Key("gal-header").Style(style.Width(style.Fill), style.Padding(safeTop+float32(tok.Spacing8), safeRight+float32(tok.Spacing16), float32(tok.Spacing8), safeLeft+float32(tok.Spacing16)), style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Background(tok.DarkroomSurface)).Children(func() {
-					if g.fromCamera {
+	renderBody := func() {
+		stageAttrs := []style.Attr{
+			style.Width(style.Fill),
+			style.Height(style.Fill),
+			style.Background(canvasBg),
+		}
+		if asOverlay {
+			stageAttrs = append(stageAttrs, theme.DarkroomLightboxTransition())
+		}
+		stage := ui.Column().Key("lab-gallery-stage").Style(stageAttrs...)
+		stage.Children(func() {
+			// Minimal Top Bar: Title + count | [暗房 | 随手拍] | + 导入 / 导出 (/ 关闭 in overlay)
+			ui.Row().Key("gal-header").Style(
+				style.Width(style.Fill),
+				style.Padding(safeTop+float32(tok.Spacing8), safeRight+float32(tok.Spacing16), float32(tok.Spacing8), safeLeft+float32(tok.Spacing16)),
+				style.Align(style.Center),
+				style.Gap(float32(tok.Spacing8)),
+				style.Background(surfaceBg),
+			).Children(func() {
+				// Left cluster
+				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.NoShrink(true)).Children(func() {
+					if asOverlay && g.fromCamera {
 						backBtn := ui.ButtonBase().Key("gal-back-cam").
-							Style(style.Height(float32(tok.ButtonHeight)), style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.DarkroomElevated), style.BorderWidth(1), style.BorderColor(tok.DarkroomBorder), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).
+							Style(style.Height(float32(tok.ButtonHeight)), style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(style.Transparent), style.Hover(style.Background(elevatedBg)), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).
 							Label("返回拍摄").
 							OnClick(func() {
 								mygo.Haptics.Selection()
-								closeGallery(false)
+								a.closeLabGalleryState(false)
 								a.invalidateUI()
 							})
 						theme.ApplyTactilePress(backBtn)
 						backBtn.Children(func() {
-							ui.Icon(lucide.ChevronLeft()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.DarkroomText))
-							ui.Text("返回拍摄").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.DarkroomText), style.SingleLine(true))
+							ui.Icon(lucide.ChevronLeft()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(textCol))
+							if !isCompact {
+								ui.Text("拍摄").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(textCol), style.SingleLine(true))
+							}
 						})
-					} else {
-						kit.IconBox(tok, lucide.Images(), tok.DarkroomText)
 					}
-					ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-						ui.Text("科研图库").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.DarkroomText), style.SingleLine(true), style.Ellipsis("…"))
-						ui.Textf("%d 组原片 · DNG %d", len(g.items), rawCount).
-							Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.DarkroomMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…")).ContentTransition(theme.NumericRoll(false))
-					})
-					if !g.fromCamera {
+					ui.Text(headerTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(textCol), style.SingleLine(true))
+					ui.Text(headerCount).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(mutedCol), style.FontFeatures("tnum"), style.SingleLine(true)).ContentTransition(theme.NumericRoll(false))
+				})
+
+				ui.Spacer()
+				// Center dual-view segmented switch
+				renderBucketSwitch()
+				ui.Spacer()
+
+				// Right minimal actions: + 导入 | 导出 (| 关闭 in overlay)
+				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)), style.NoShrink(true)).Children(func() {
+					if !g.fromCamera && !g.pickerMode {
 						pickBtn := ui.ButtonBase().Key("gal-import-album").
-							Style(style.Width(float32(tok.ButtonHeight)), style.Height(float32(tok.ButtonHeight)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.DarkroomElevated), style.BorderWidth(1), style.BorderColor(tok.DarkroomBorder), style.Align(style.Center), style.Justify(style.Center)).Label("从相册导入").
+							Style(style.Height(float32(tok.ButtonHeight)), style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(style.Transparent), style.Hover(style.Background(elevatedBg)), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).
+							Label("导入").
 							OnClick(func() {
 								a.pickFromAlbumInLabGallery()
 								a.invalidateUI()
 							})
 						theme.ApplyTactilePress(pickBtn)
 						pickBtn.Children(func() {
-							ui.Icon(lucide.ImagePlus()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.DarkroomText))
-						})
-					}
-					if len(g.items) > 0 {
-						kit.MorphActionButton(tok, &g.exportAllMorph, kit.MorphActionOptions{
-							Key:       "gal-export-all",
-							IdleLabel: "全部导出",
-							BusyLabel: "导出中…",
-							DoneLabel: "已导出",
-							IdleIcon:  lucide.Download(),
-							OnClick: func() {
-								var allRaw []string
-								for _, it := range g.items {
-									if it.RawAbs != "" {
-										allRaw = append(allRaw, it.RawAbs)
-									} else if it.PreviewAbs != "" {
-										allRaw = append(allRaw, it.PreviewAbs)
-									}
-								}
-								a.exportLabFilesWithFeedback(allRaw, "AsterLab 科研原片批导出", &g.exportAllMorph)
-							},
-						})
-					}
-					closeLabel := "关闭"
-					if g.fromCamera {
-						closeLabel = "完成"
-					}
-					clsBtn := ui.ButtonBase().Key("gal-close").
-						Style(style.Height(float32(tok.ButtonHeight)), style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(style.Transparent), style.Align(style.Center), style.Justify(style.Center)).Label(closeLabel).
-						OnClick(func() {
-							mygo.Haptics.Selection()
-							closeGallery(g.fromCamera)
-						})
-					theme.ApplyTactilePress(clsBtn)
-					clsBtn.Children(func() {
-						ui.Text(closeLabel).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.DarkroomText), style.SingleLine(true))
-					})
-				})
-				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.DarkroomBorder))
-
-				// Lightweight Darkroom Top Filter Pills (全部 / DNG 原片 / 样本 / 灰卡 + present roles)
-				type galFilterPill struct{ id, lbl string }
-				filters := []galFilterPill{
-					{"", "全部"},
-					{"dng", "DNG 原片"},
-					{scicamera.RoleSample, "样本"},
-					{scicamera.RoleWBRef, "灰卡"},
-				}
-				for _, rf := range []galFilterPill{
-					{scicamera.RoleFlat, "平场"},
-					{scicamera.RoleScaleRef, "标尺"},
-				} {
-					if presentRoles[rf.id] || g.filterRole == rf.id {
-						filters = append(filters, rf)
-					}
-				}
-				filterStrip := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.Background(tok.DarkroomCanvas)).Key("gal-filter-scroll").Scrollbars(false).
-					ScrollSnap(style.SnapProximity)
-
-				theme.ApplyEdgeFadeX(filterStrip, tok, false, true)
-				filterStrip.Children(func() {
-					ui.Row().Style(style.Padding(float32(tok.Spacing8), safeRight+float32(tok.Spacing16), float32(tok.Spacing8), safeLeft+float32(tok.Spacing16)), style.Gap(float32(tok.Spacing8))).Children(func() {
-						for _, f := range filters {
-							f := f
-							bg, fg := tok.DarkroomSurface, tok.DarkroomMuted
-							borderCol := tok.DarkroomBorder
-							if g.filterRole == f.id {
-								bg, fg = tok.DarkroomText, tok.DarkroomCanvas
-								borderCol = tok.DarkroomText
+							ui.Icon(lucide.Plus()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(textCol))
+							if !isCompact {
+								ui.Text("导入").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(textCol), style.SingleLine(true))
 							}
-							b := ui.ButtonBase().Key("gal-flt-"+f.id).Style(style.Height(float32(tok.ButtonHeight)), style.Padding(0, float32(tok.Spacing12)), style.Radius(float32(tok.PillRadius)), style.Background(bg), style.BorderWidth(1), style.BorderColor(borderCol), style.Align(style.Center), style.Justify(style.Center), style.SnapAlign(style.Start)).Label("筛选 " + f.lbl).
+						})
+					}
+					if len(bucketItems) > 0 && !g.pickerMode {
+						if isCompact {
+							expBtn := ui.ButtonBase().Key("gal-export-all").
+								Style(style.Width(float32(tok.ButtonHeight)), style.Height(float32(tok.ButtonHeight)), style.Radius(float32(tok.ControlRadius)), style.Background(style.Transparent), style.Hover(style.Background(elevatedBg)), style.Align(style.Center), style.Justify(style.Center)).
+								Label("导出").
 								OnClick(func() {
-									g.filterRole = f.id
-									mygo.Haptics.Selection()
-									a.invalidateUI()
+									var allRaw []string
+									for _, it := range bucketItems {
+										if it.RawAbs != "" {
+											allRaw = append(allRaw, it.RawAbs)
+										} else if it.PreviewAbs != "" {
+											allRaw = append(allRaw, it.PreviewAbs)
+										}
+									}
+									a.exportLabFilesWithFeedback(allRaw, "AsterLab 科研原片导出", &g.exportAllMorph)
 								})
-							b.Children(func() {
-								ui.Text(f.lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fg), style.SingleLine(true))
+							theme.ApplyTactilePress(expBtn)
+							expBtn.Children(func() {
+								ui.Icon(lucide.Download()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(mutedCol))
+							})
+						} else {
+							kit.MorphActionButton(tok, &g.exportAllMorph, kit.MorphActionOptions{
+								Key:       "gal-export-all",
+								IdleLabel: "导出",
+								BusyLabel: "导出中…",
+								DoneLabel: "已导出",
+								IdleIcon:  lucide.Download(),
+								OnClick: func() {
+									var allRaw []string
+									for _, it := range bucketItems {
+										if it.RawAbs != "" {
+											allRaw = append(allRaw, it.RawAbs)
+										} else if it.PreviewAbs != "" {
+											allRaw = append(allRaw, it.PreviewAbs)
+										}
+									}
+									a.exportLabFilesWithFeedback(allRaw, "AsterLab 科研原片导出", &g.exportAllMorph)
+								},
 							})
 						}
-					})
+					}
+					if asOverlay {
+						closeLabel := "关闭"
+						if g.pickerMode {
+							closeLabel = "取消"
+						} else if g.fromCamera {
+							closeLabel = "完成"
+						}
+						clsBtn := ui.ButtonBase().Key("gal-close").
+							Style(style.Height(float32(tok.ButtonHeight)), style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(style.Transparent), style.Hover(style.Background(elevatedBg)), style.Align(style.Center), style.Justify(style.Center)).
+							Label(closeLabel).
+							OnClick(func() {
+								mygo.Haptics.Selection()
+								a.closeLabGalleryState(g.fromCamera)
+							})
+						theme.ApplyTactilePress(clsBtn)
+						clsBtn.Children(func() {
+							ui.Text(closeLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(mutedCol), style.SingleLine(true))
+						})
+					}
 				})
+			})
+			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(borderCol))
 
-				// Museum Contact-Sheet Grid inside continuous DarkroomCanvas
-				ui.ScrollView().Key("gal-body-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Background(tok.DarkroomCanvas)).Children(func() {
-					ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), safeRight+float32(tok.Spacing16), safeBottom+float32(tok.Spacing24), safeLeft+float32(tok.Spacing16)), style.Background(tok.DarkroomCanvas)).Children(func() {
-						if len(batches) == 0 {
-							emptyProps := kit.EmptyStateProps{
-								Icon:  lucide.Images(),
-								Title: "暂无带编号的科研原片",
-								Hint:  "拍摄后自动保存 Bayer DNG 与光学元数据。",
-							}
-							if g.filterRole != "" {
-								emptyProps = kit.EmptyStateProps{
-									Icon:        lucide.SlidersHorizontal(),
-									Title:       fmt.Sprintf("暂无「%s」原片", labFilterLabel(g.filterRole)),
-									Hint:        "当前筛选条件下无匹配原片，可切换回全部批次。",
-									ActionLabel: "返回全部",
-									OnAction: func() {
-										g.filterRole = ""
-										mygo.Haptics.Selection()
-									},
-								}
-							} else if g.fromCamera {
-								emptyProps.ActionLabel = "返回拍摄"
-								emptyProps.OnAction = func() {
+			// Scrollable Gallery Body (4px tight square grids; zero filter strip)
+			tileGap := float32(tok.Spacing4)
+			ui.ScrollView().Key("gal-body-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Background(canvasBg)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing16), safeRight+float32(tok.Spacing16), safeBottom+float32(tok.Spacing24), safeLeft+float32(tok.Spacing16)), style.Background(canvasBg)).Children(func() {
+					if isBooth {
+						if len(bucketItems) == 0 {
+							kit.EmptyStateCard(tok, kit.EmptyStateProps{
+								Icon:        lucide.Images(),
+								Title:       "随手拍暂无图片",
+								Hint:        "日常记录或正文拖入的图片将在此显示。",
+								ActionLabel: "切回暗房",
+								OnAction: func() {
+									g.bucket = scicamera.BucketDarkroom
 									mygo.Haptics.Selection()
-									closeGallery(false)
-								}
-							}
-							kit.EmptyStateCard(tok, emptyProps)
+									a.invalidateUI()
+								},
+							})
 							return
 						}
-
-						tileGap := float32(tok.Spacing4) * 0.5
-						ui.Column().Key("gal-batches-col").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing16))).Children(func() {
-							for _, batch := range batches {
-								batch := batch
-								ui.Column().Key("cs-batch-"+batch.ID).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-									ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-										ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-											ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-												ui.Text(batch.Title).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.FontFeatures("tnum"), style.TextColor(tok.DarkroomText), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
-												ui.Textf("%d 张", len(batch.Items)).
-													Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.DarkroomMuted), style.SingleLine(true), style.NoShrink(true)).ContentTransition(theme.NumericRoll(false))
+						ui.Box().Key("booth-grid").Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(tileGap)).Children(func() {
+							for _, it := range bucketItems {
+								it := it
+								tileHover := ui.NewSignal(false)
+								imgSrc := g.cachedThumb(it.PreviewAbs)
+								tileBg := canvasBg
+								if imgSrc == nil {
+									tileBg = elevatedBg
+								}
+								wrap := ui.Box().Key("cs-wrap-"+it.LabPhotoID).
+									Style(style.Width(style.Fill), style.AspectRatio(1), style.Overflow(style.Clip), style.Radius(float32(tok.ControlRadius)), style.Background(tileBg)).
+									OnHover(func(in bool) { tileHover.Set(in) })
+								wrap.Children(func() {
+									tile := ui.ButtonBase().Key("cs-tile-"+it.LabPhotoID).
+										Style(style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Left(0), style.Padding(0), style.Overflow(style.Clip), style.Background(tileBg), style.Pressed(style.Opacity(0.86))).
+										Label(it.LabPhotoID)
+									tile.Style(theme.ContactSheetCardTransition())
+									tile.Children(func() {
+										if imgSrc != nil {
+											ui.Image(func() ui.ImageSource { return imgSrc }).Fit(ui.Cover).Style(style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Left(0))
+										} else {
+											ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+												ui.Icon(lucide.Image()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(mutedCol))
 											})
-											if batch.Subtitle != "" {
-												ui.Text(batch.Subtitle).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.DarkroomMuted), style.SingleLine(true), style.Ellipsis("…"))
-											}
-										})
-										batchMorph := g.batchMorphState(batch.ID)
-										kit.MorphActionButton(tok, batchMorph, kit.MorphActionOptions{
-											Key:       "cs-act-" + batch.ID,
-											IdleLabel: "导出本批",
-											BusyLabel: "打包中…",
-											DoneLabel: "已导出",
-											IdleIcon:  lucide.Download(),
-											OnClick: func() {
-												a.exportLabFilesWithFeedback(batch.RawFiles, batch.BatchID, batchMorph)
-											},
-										})
+										}
 									})
-									ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.DarkroomBorder))
+									tile.OnClick(func() {
+										if asOverlay && g.pickerMode {
+											mygo.Haptics.Selection()
+											a.commitLabGalleryPickerSelection(it)
+											return
+										}
+										g.selectedID = it.LabPhotoID
+										g.lightboxState = kit.DarkroomLightboxState{Zoom: 1.0}
+										g.compareMode = false
+										g.tagDrawerOpen = false
+										g.lightboxOpen = true
+										mygo.Haptics.Selection()
+										a.invalidateUI()
+									})
 
-									ui.Box().Key("cs-grid-"+batch.ID).Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(tileGap)).Children(func() {
-										for _, item := range batch.Items {
-											item := item
-											tile := ui.ButtonBase().Key("cs-tile-"+item.ID).
-												Style(style.Width(style.Fill), style.AspectRatio(1), style.Overflow(style.Clip), style.Background(tok.DarkroomElevated), style.Pressed(style.Opacity(0.86))).
-												Label(item.Title)
+									if !(asOverlay && g.pickerMode) {
+										actionWrap := ui.Box().Style(
+											style.Position(style.Absolute),
+											style.Top(float32(tok.Spacing4)),
+											style.Right(float32(tok.Spacing4)),
+											ui.LiveOpacity(ui.AnimateTo(func() float32 {
+												if tileHover.Get() {
+													return 1.0
+												}
+												return 0
+											}, theme.MotionMicroFade)),
+										)
+										actionWrap.Children(func() {
+											mvBtn := ui.ButtonBase().Key("cs-mv-"+it.LabPhotoID).
+												Style(
+													style.Height(float32(tok.Spacing24)),
+													style.Padding(0, float32(tok.Spacing8)),
+													style.Radius(float32(tok.PillRadius)),
+													style.Background(surfaceBg.Alpha(0.92)),
+													style.BorderWidth(1),
+													style.BorderColor(borderCol),
+													style.Align(style.Center),
+													style.Gap(float32(tok.Spacing4)*0.5),
+												).
+												Label("升入暗房").
+												OnClick(func() {
+													a.setLabPhotoBucket(it, scicamera.BucketDarkroom)
+												})
+											mvBtn.Children(func() {
+												ui.Icon(lucide.ArrowRight()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(textCol))
+												ui.Text("升入暗房").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(textCol), style.SingleLine(true))
+											})
+										})
+									}
+								})
+							}
+						})
+						return
+					}
+
+					// Darkroom view (Apple Photos-style clean grouped contact sheet)
+					if len(batches) == 0 {
+						emptyProps := kit.EmptyStateProps{
+							Icon:  lucide.Images(),
+							Title: "暂无科研原片",
+							Hint:  "拍摄或导入后自动按实验批次分组。",
+						}
+						if asOverlay && g.fromCamera {
+							emptyProps.ActionLabel = "返回拍摄"
+							emptyProps.OnAction = func() {
+								mygo.Haptics.Selection()
+								a.closeLabGalleryState(false)
+							}
+						}
+						kit.EmptyStateCard(tok, emptyProps)
+						return
+					}
+
+					ui.Column().Key("gal-batches-col").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing24))).Children(func() {
+						for _, batch := range batches {
+							batch := batch
+							var expandedStack *scicamera.SampleStack
+							for si := range batch.Stacks {
+								if batch.Stacks[si].Key == g.expandedStackKey && len(batch.Stacks[si].Items) > 1 {
+									expandedStack = &batch.Stacks[si]
+									break
+								}
+							}
+							ui.Column().Key("cs-batch-"+batch.ID).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+									ui.Text(batch.Title).Style(
+										style.FontSize(float32(tok.TextData)),
+										style.FontWeight(style.Semibold),
+										style.FontFeatures("tnum"),
+										style.TextColor(textCol),
+										style.SingleLine(true),
+										style.Ellipsis("…"),
+										style.MinWidth(0),
+									)
+									ui.Textf("%d 组", len(batch.Stacks)).Style(
+										style.FontSize(float32(tok.TextMeta)),
+										style.FontFeatures("tnum"),
+										style.TextColor(mutedCol),
+										style.SingleLine(true),
+										style.NoShrink(true),
+									).ContentTransition(theme.NumericRoll(false))
+									ui.Spacer()
+									if !(asOverlay && g.pickerMode) {
+										expBatch := ui.ButtonBase().Key("cs-act-"+batch.ID).
+											Style(
+												style.Height(float32(tok.Spacing24)),
+												style.Padding(0, float32(tok.Spacing8)),
+												style.Radius(float32(tok.ControlRadius)),
+												style.Background(style.Transparent),
+												style.Hover(style.Background(elevatedBg)),
+												style.Align(style.Center),
+											).
+											Label("导出本批").
+											OnClick(func() {
+												batchMorph := g.batchMorphState(batch.ID)
+												a.exportLabFilesWithFeedback(batch.RawFiles, batch.BatchID, batchMorph)
+											})
+										expBatch.Children(func() {
+											ui.Text("导出本批").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(mutedCol), style.SingleLine(true))
+										})
+									}
+								})
+
+								ui.Box().Key("cs-grid-"+batch.ID).Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(tileGap)).Children(func() {
+									for _, stack := range batch.Stacks {
+										stack := stack
+										cov := stack.Cover
+										isBurst := len(stack.Items) > 1
+										isPicked := strings.TrimSpace(cov.Meta.Experiment.PickStatus) == scicamera.PickStatusPick
+										tileHover := ui.NewSignal(false)
+										imgSrc := g.cachedThumb(cov.PreviewAbs)
+										tileBg := canvasBg
+										if imgSrc == nil {
+											tileBg = elevatedBg
+										}
+
+										wrap := ui.Box().Key("cs-wrap-"+cov.LabPhotoID).
+											Style(style.Width(style.Fill), style.AspectRatio(1), style.Overflow(style.Clip), style.Radius(float32(tok.ControlRadius)), style.Background(tileBg)).
+											OnHover(func(in bool) { tileHover.Set(in) })
+										wrap.Children(func() {
+											tile := ui.ButtonBase().Key("cs-tile-"+cov.LabPhotoID).
+												Style(style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Left(0), style.Padding(0), style.Overflow(style.Clip), style.Background(tileBg), style.Pressed(style.Opacity(0.86))).
+												Label(cov.LabPhotoID)
 											tile.Style(theme.ContactSheetCardTransition())
 											tile.Children(func() {
-												if item.Image != nil {
-													imgSrc := item.Image
-													ui.Image(func() ui.ImageSource { return imgSrc }).Fit(ui.Cover).Style(style.Width(style.Fill), style.Height(style.Fill))
+												if imgSrc != nil {
+													ui.Image(func() ui.ImageSource { return imgSrc }).Fit(ui.Cover).Style(style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Left(0))
 												} else {
 													ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-														ui.Icon(lucide.Image()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.DarkroomMuted))
+														ui.Icon(lucide.Image()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(mutedCol))
 													})
 												}
-												if item.FormatBadge != "" || item.RoleBadge != "" {
-													badgeText := item.FormatBadge
-													if item.RoleBadge != "" && item.FormatBadge != "" {
-														badgeText = item.RoleBadge + " · " + item.FormatBadge
-													} else if item.RoleBadge != "" {
-														badgeText = item.RoleBadge
-													}
-													ui.Row().Style(style.Position(style.Absolute), style.Bottom(float32(tok.Spacing4)), style.Right(float32(tok.Spacing4)), style.Padding(0, float32(tok.Spacing4)), style.Radius(tok.InnerControlRadius(tok.Spacing4/2)), style.Background(tok.DarkroomBadgeBg)).
-														IgnoreInput(true).Children(func() {
-														ui.Text(badgeText).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.DarkroomText), style.SingleLine(true))
+
+												// Minimal corner badges ONLY: ★ picked cover & ×N burst count (zero extra text over image)
+												if isPicked {
+													ui.Row().Style(
+														style.Position(style.Absolute),
+														style.Top(float32(tok.Spacing4)),
+														style.Left(float32(tok.Spacing4)),
+														style.Padding(0, float32(tok.Spacing4)),
+														style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
+														style.Background(darkTok.DarkroomBadgeBg),
+													).IgnoreInput(true).Children(func() {
+														ui.Text("★").Style(
+															style.FontSize(float32(tok.TextMeta)),
+															style.TextColor(darkTok.DarkroomText),
+															style.SingleLine(true),
+														)
+													})
+												}
+												if isBurst {
+													ui.Row().Style(
+														style.Position(style.Absolute),
+														style.Bottom(float32(tok.Spacing4)),
+														style.Right(float32(tok.Spacing4)),
+														style.Padding(0, float32(tok.Spacing4)),
+														style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
+														style.Background(darkTok.DarkroomBadgeBg),
+													).IgnoreInput(true).Children(func() {
+														ui.Textf("×%d", len(stack.Items)).Style(
+															style.FontSize(float32(tok.TextMeta)),
+															style.FontFeatures("tnum"),
+															style.TextColor(darkTok.DarkroomText),
+															style.SingleLine(true),
+														)
 													})
 												}
 											})
 											tile.OnClick(func() {
-												g.selectedID = item.ID
+												if asOverlay && g.pickerMode {
+													mygo.Haptics.Selection()
+													a.commitLabGalleryPickerSelection(cov)
+													return
+												}
+												if isBurst && g.expandedStackKey != stack.Key {
+													g.expandedStackKey = stack.Key
+													mygo.Haptics.Selection()
+													a.invalidateUI()
+													return
+												}
+												g.selectedID = cov.LabPhotoID
 												g.lightboxState = kit.DarkroomLightboxState{Zoom: 1.0}
+												g.compareMode = false
+												g.tagDrawerOpen = false
 												g.lightboxOpen = true
 												mygo.Haptics.Selection()
 												a.invalidateUI()
 											})
-										}
-									})
+
+											if !(asOverlay && g.pickerMode) {
+												actionWrap := ui.Box().Style(
+													style.Position(style.Absolute),
+													style.Top(float32(tok.Spacing4)),
+													style.Right(float32(tok.Spacing4)),
+													ui.LiveOpacity(ui.AnimateTo(func() float32 {
+														if tileHover.Get() {
+															return 1.0
+														}
+														return 0
+													}, theme.MotionMicroFade)),
+												)
+												actionWrap.Children(func() {
+													mvBtn := ui.ButtonBase().Key("cs-mv-"+cov.LabPhotoID).
+														Style(
+															style.Height(float32(tok.Spacing24)),
+															style.Padding(0, float32(tok.Spacing8)),
+															style.Radius(float32(tok.PillRadius)),
+															style.Background(surfaceBg.Alpha(0.92)),
+															style.BorderWidth(1),
+															style.BorderColor(borderCol),
+															style.Align(style.Center),
+															style.Gap(float32(tok.Spacing4)*0.5),
+														).
+														Label("退回随手拍").
+														OnClick(func() {
+															a.setLabPhotoBucket(cov, scicamera.BucketBooth)
+														})
+													mvBtn.Children(func() {
+														ui.Text("退回随手拍").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(textCol), style.SingleLine(true))
+													})
+												})
+											}
+										})
+									}
 								})
-							}
-						})
+
+								if expandedStack != nil {
+									a.renderBurstStackStrip(tok, useDarkChrome, g, *expandedStack)
+								}
+							})
+						}
 					})
 				})
 			})
 		})
-	})
+	}
 
-	// Tap-to-open DarkroomLightbox directly over Lab Gallery
-	if g.lightboxOpen && lightboxItem != nil {
+	if !asOverlay {
+		renderBody()
+		return
+	}
+
+	ui.Overlay(func() {
+		root := ui.Themed(overlayTh).Key("lab-gallery-overlay").
+			Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(canvasBg)).Modal()
+		root.Children(renderBody)
+	})
+}
+
+func (a *app) renderLabGalleryLightbox(g *labGalleryState) {
+	c := ui.Current()
+	lightboxItem := a.labGalleryLightboxItem(g)
+	if lightboxItem == nil {
+		return
+	}
+	darkTok := theme.DarkTokens()
+	vw := c.Size().Peek().Width
+	isCompact := vw == 0 || vw < 680
+	maxCaptionFileRunes := 44
+	if isCompact {
+		maxCaptionFileRunes = 28
+	}
+	closeGallery := a.closeLabGalleryState
+	{
 		it := *lightboxItem
-		batchID := strings.TrimSpace(it.Meta.Experiment.BatchID)
-		captionFile := labItemDisplayFilename(it)
-		caption := kit.MiddleTruncate(captionFile, maxCaptionFileRunes) + " · " + scicamera.RoleLabel(it.Meta.Experiment.FrameRole)
-		if batchID != "" && len([]rune(it.LabPhotoID)) <= 16 {
-			caption += " · " + kit.MiddleTruncate(batchID, 16)
+		curStack := findStackForPhoto(g.items, it.LabPhotoID)
+		inBurst := curStack != nil && len(curStack.Items) >= 2
+		if !inBurst {
+			g.compareMode = false
 		}
-		metaSummary := fmt.Sprintf("ISO %.0f · %s · %.0fK · F%.2f · %.1f°/%.1f°",
+
+		captionFile := labItemDisplayFilename(it)
+		caption := kit.MiddleTruncate(captionFile, maxCaptionFileRunes)
+		if roleLbl := scicamera.RoleLabel(it.Meta.Experiment.FrameRole); roleLbl != "" {
+			caption += " · " + roleLbl
+		}
+		if inBurst {
+			idx := 0
+			for si, s := range curStack.Items {
+				if s.LabPhotoID == it.LabPhotoID {
+					idx = si + 1
+					break
+				}
+			}
+			caption += fmt.Sprintf(" · %d/%d", idx, len(curStack.Items))
+		}
+		if g.invertPreview {
+			caption += " · 反色预览"
+		}
+
+		metaSummary := fmt.Sprintf("ISO %.0f · %s · 清晰度 %.0f",
 			it.Meta.Exposure.ISO,
 			formatShutterShort(it.Meta.Exposure.ShutterS),
-			it.Meta.Exposure.WBKelvinEst,
-			it.Meta.Geometry.FocusLensPosition,
-			it.Meta.Geometry.IMUPitchDeg,
-			it.Meta.Geometry.IMURollDeg,
+			it.Meta.Calibration.BlurLaplacianScore,
 		)
+		if it.Meta.Exposure.WBKelvinEst > 0 {
+			metaSummary = fmt.Sprintf("ISO %.0f · %s · %.0fK · 清晰度 %.0f",
+				it.Meta.Exposure.ISO,
+				formatShutterShort(it.Meta.Exposure.ShutterS),
+				it.Meta.Exposure.WBKelvinEst,
+				it.Meta.Calibration.BlurLaplacianScore,
+			)
+		}
+
 		exportLabel := "导出原片"
 		if it.HasRaw {
 			exportLabel = "导出原片 (.DNG)"
 		}
+
 		actions := make([]kit.DarkroomLightboxAction, 0, 3)
-		if it.PreviewRel != "" {
+		if g.pickerMode && it.PreviewRel != "" {
+			actions = append(actions, kit.DarkroomLightboxAction{
+				ID:      "pick-for-figure",
+				Label:   "选用此图",
+				Icon:    lucide.Check(),
+				Primary: true,
+				OnClick: func() {
+					a.commitLabGalleryPickerSelection(it)
+				},
+			})
+		} else if it.PreviewRel != "" {
 			actions = append(actions, kit.DarkroomLightboxAction{
 				ID:      "insert",
 				Label:   "插入当前实验",
@@ -2359,7 +3038,7 @@ func (a *app) renderLabGalleryOverlay() {
 			},
 			kit.DarkroomLightboxAction{
 				ID:    "ghost",
-				Label: "设为叠影参考",
+				Label: "叠影参考",
 				Icon:  lucide.Layers(),
 				OnClick: func() {
 					sess := a.ensureSciCamera()
@@ -2400,84 +3079,517 @@ func (a *app) renderLabGalleryOverlay() {
 			},
 		)
 
-		kit.DarkroomLightbox(tok, &g.lightboxOpen, &g.lightboxState, kit.DarkroomLightboxProps{
+		// Practical non-destructive bottom-bar toggle tools (zero clutter over the image)
+		tools := make([]kit.DarkroomLightboxAction, 0, 3)
+		if inBurst {
+			tools = append(tools, kit.DarkroomLightboxAction{
+				ID:     "ab-compare",
+				Label:  "A/B 对比",
+				Icon:   lucide.Columns2(),
+				Active: g.compareMode,
+				OnClick: func() {
+					next := !g.compareMode
+					g.compareMode = next
+					if next && curStack != nil && it.LabPhotoID == curStack.Cover.LabPhotoID {
+						for _, sib := range curStack.Items {
+							if sib.LabPhotoID != curStack.Cover.LabPhotoID {
+								g.selectedID = sib.LabPhotoID
+								break
+							}
+						}
+					}
+					mygo.Haptics.Selection()
+					a.invalidateUI()
+				},
+			})
+		}
+		tools = append(tools,
+			kit.DarkroomLightboxAction{
+				ID:     "gel-invert",
+				Label:  "胶图反色",
+				Icon:   lucide.Contrast(),
+				Active: g.invertPreview,
+				OnClick: func() {
+					g.invertPreview = !g.invertPreview
+					mygo.Haptics.Selection()
+					a.invalidateUI()
+				},
+			},
+			kit.DarkroomLightboxAction{
+				ID:     "role-drawer",
+				Label:  "标签",
+				Icon:   lucide.Tag(),
+				Active: g.tagDrawerOpen,
+				OnClick: func() {
+					g.tagDrawerOpen = !g.tagDrawerOpen
+					mygo.Haptics.Selection()
+					a.invalidateUI()
+				},
+			},
+		)
+
+		// Optional keyboard frame navigation & pick best (only when viewing a burst stack)
+		var onPrev, onNext, onSpace func()
+		if inBurst {
+			st := *curStack
+			curIdx := 0
+			for si, s := range st.Items {
+				if s.LabPhotoID == it.LabPhotoID {
+					curIdx = si
+					break
+				}
+			}
+			n := len(st.Items)
+			onPrev = func() {
+				g.selectedID = st.Items[(curIdx-1+n)%n].LabPhotoID
+				mygo.Haptics.Selection()
+				a.invalidateUI()
+			}
+			onNext = func() {
+				g.selectedID = st.Items[(curIdx+1)%n].LabPhotoID
+				mygo.Haptics.Selection()
+				a.invalidateUI()
+			}
+			onSpace = func() {
+				if !g.pickerMode {
+					a.pickStackBest(st, it.LabPhotoID)
+				}
+			}
+		}
+
+		// Side-by-side A/B compare image renderer when active inside a burst stack
+		var renderImage func(zoom float32)
+		if g.compareMode && inBurst {
+			st := *curStack
+			cov := st.Cover
+			cand := it
+			sz := c.Size().Peek()
+			availW := float32(900)
+			availH := float32(520)
+			if sz.Width > 0 {
+				availW = sz.Width - float32(darkTok.Spacing32)*2
+			}
+			if sz.Height > 0 {
+				availH = sz.Height * 0.62
+			}
+			paneW := (availW - float32(darkTok.Spacing12)) * 0.5
+			if paneW < 140 {
+				paneW = 140
+			}
+			renderImage = func(zoom float32) {
+				renderComparePane := func(paneKey string, shot scicamera.GalleryItem, heading string, isCand bool) {
+					isCover := shot.LabPhotoID == cov.LabPhotoID
+					isRej := strings.TrimSpace(shot.Meta.Experiment.PickStatus) == scicamera.PickStatusRejected
+					stats := fmt.Sprintf("清晰度 %.0f · 过曝 %.1f%%", shot.Meta.Calibration.BlurLaplacianScore, shot.Meta.Calibration.HighlightClippedPct)
+					ui.Column().Key(paneKey).Style(
+						style.Width(paneW),
+						style.Align(style.Center),
+						style.Gap(float32(darkTok.Spacing8)),
+					).Children(func() {
+						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(darkTok.Spacing8))).Children(func() {
+							ui.Text(heading).Style(style.FontSize(float32(darkTok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(darkTok.DarkroomText), style.SingleLine(true))
+							ui.Spacer()
+							ui.Text(stats).Style(style.FontSize(float32(darkTok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(darkTok.DarkroomMuted), style.SingleLine(true))
+						})
+						ui.Box().Style(
+							style.Width(paneW),
+							style.Height(availH),
+							style.Radius(float32(darkTok.ControlRadius)),
+							style.Background(darkTok.DarkroomSurface),
+							style.Overflow(style.Clip),
+							style.Align(style.Center),
+							style.Justify(style.Center),
+						).Children(func() {
+							if src := g.previewImage(shot.PreviewAbs); src != nil {
+								op := float32(1.0)
+								if isRej {
+									op = 0.45
+								}
+								ui.Image(func() ui.ImageSource { return src }).Fit(ui.Contain).Style(
+									style.Width(paneW*zoom),
+									style.Height(availH*zoom),
+									style.Opacity(op),
+								)
+							} else {
+								ui.Icon(lucide.Image()).Style(style.Width(float32(darkTok.IconLg)), style.Height(float32(darkTok.IconLg)), style.TextColor(darkTok.DarkroomMuted))
+							}
+						})
+						if isCand && !g.pickerMode {
+							ui.Row().Style(style.Gap(float32(darkTok.Spacing8)), style.Align(style.Center)).Children(func() {
+								if !isCover && !isRej {
+									pickBtn := ui.ButtonBase().Key("ab-pick-best").
+										Style(
+											style.Height(float32(darkTok.Spacing24)),
+											style.Padding(0, float32(darkTok.Spacing12)),
+											style.Radius(float32(darkTok.PillRadius)),
+											style.Background(darkTok.DarkroomText),
+											style.Align(style.Center),
+										).
+										Label("设为最佳").
+										OnClick(func() {
+											a.pickStackBest(st, shot.LabPhotoID)
+										})
+									pickBtn.Children(func() {
+										ui.Text("设为最佳").Style(style.FontSize(float32(darkTok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(darkTok.DarkroomCanvas), style.SingleLine(true))
+									})
+								}
+								rejLbl := "排除废片"
+								if isRej {
+									rejLbl = "恢复"
+								}
+								rejBtn := ui.ButtonBase().Key("ab-toggle-rej").
+									Style(
+										style.Height(float32(darkTok.Spacing24)),
+										style.Padding(0, float32(darkTok.Spacing12)),
+										style.Radius(float32(darkTok.PillRadius)),
+										style.Background(darkTok.DarkroomElevated),
+										style.BorderWidth(1),
+										style.BorderColor(darkTok.DarkroomBorder),
+										style.Align(style.Center),
+									).
+									Label(rejLbl).
+									OnClick(func() {
+										a.toggleShotRejected(shot)
+									})
+								rejBtn.Children(func() {
+									ui.Text(rejLbl).Style(style.FontSize(float32(darkTok.TextMeta)), style.TextColor(darkTok.DarkroomMuted), style.SingleLine(true))
+								})
+							})
+						}
+					})
+				}
+				candHeading := "当前候选"
+				if cand.LabPhotoID == cov.LabPhotoID {
+					candHeading = "当前最佳 ★"
+				}
+				ui.Row().Key("ab-compare-stage").Style(
+					style.Align(style.Start),
+					style.Justify(style.Center),
+					style.Gap(float32(darkTok.Spacing12)),
+				).Children(func() {
+					renderComparePane("ab-pane-best", cov, "当前最佳 ★", false)
+					renderComparePane("ab-pane-cand", cand, candHeading, true)
+				})
+			}
+		}
+
+		// Secondary role/bucket annotation drawer — hidden by default inside bottom strip, never obstructs image
+		var roleDrawer func()
+		if g.tagDrawerOpen {
+			roleDrawer = func() {
+				ui.Row().Key("lab-gallery-role-strip").
+					Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(darkTok.Spacing8))).Children(func() {
+					ui.Text("用途").Style(style.FontSize(float32(darkTok.TextMeta)), style.TextColor(darkTok.DarkroomMuted), style.SingleLine(true))
+					for _, rp := range []struct{ id, lbl string }{
+						{scicamera.RoleSample, "样本"},
+						{scicamera.RoleWBRef, "灰卡"},
+						{scicamera.RoleFlat, "平场"},
+						{scicamera.RoleScaleRef, "标尺"},
+					} {
+						rp := rp
+						bg, fg := darkTok.DarkroomElevated, darkTok.DarkroomMuted
+						if it.Meta.Experiment.FrameRole == rp.id {
+							bg, fg = darkTok.DarkroomText, darkTok.DarkroomCanvas
+						}
+						tb := ui.ButtonBase().Key("gal-tag-"+rp.id).
+							Style(style.Height(float32(darkTok.Spacing24)), style.Padding(0, float32(darkTok.Spacing8)), style.Radius(float32(darkTok.PillRadius)), style.Background(bg), style.Align(style.Center), style.Justify(style.Center)).
+							Label("标注 " + rp.lbl).
+							OnClick(func() {
+								prevRole := it.Meta.Experiment.FrameRole
+								it.Meta.Experiment.FrameRole = rp.id
+								metaDir := filepath.Dir(it.PreviewAbs)
+								if it.PreviewAbs == "" {
+									metaDir = filepath.Dir(it.RawAbs)
+								}
+								metaPath := filepath.Join(metaDir, it.LabPhotoID+".asterphoto.json")
+								if err := scicamera.WriteSidecarJSON(metaPath, it.Meta); err == nil {
+									g.dirty = true
+									a.refreshLabGallery()
+									if prevRole != rp.id {
+										capturedItem := it
+										capturedMetaPath := metaPath
+										a.pushLabGalleryToast(kit.Toast{
+											Tone:      kit.ToastInfo,
+											Message:   fmt.Sprintf("已标注为「%s」", rp.lbl),
+											UndoLabel: "撤销",
+											Duration:  5 * time.Second,
+											OnUndo: func() {
+												capturedItem.Meta.Experiment.FrameRole = prevRole
+												if uErr := scicamera.WriteSidecarJSON(capturedMetaPath, capturedItem.Meta); uErr == nil {
+													g.dirty = true
+													a.refreshLabGallery()
+												}
+											},
+										})
+									}
+								}
+								mygo.Haptics.Selection()
+							})
+						tb.Children(func() {
+							ui.Text(rp.lbl).Style(style.FontSize(float32(darkTok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(fg), style.SingleLine(true))
+						})
+					}
+					if !g.pickerMode {
+						ui.Box().Style(style.Width(1), style.Height(float32(darkTok.Spacing12)), style.Background(darkTok.DarkroomBorder))
+						mvLbl, mvTarget := "退回随手拍", scicamera.BucketBooth
+						if it.EffectiveBucket() == scicamera.BucketBooth {
+							mvLbl, mvTarget = "升入暗房", scicamera.BucketDarkroom
+						}
+						mvBtn := ui.ButtonBase().Key("gal-lb-bucket-toggle").
+							Style(
+								style.Height(float32(darkTok.Spacing24)),
+								style.Padding(0, float32(darkTok.Spacing8)),
+								style.Radius(float32(darkTok.PillRadius)),
+								style.Background(darkTok.DarkroomElevated),
+								style.Align(style.Center),
+							).
+							Label(mvLbl).
+							OnClick(func() {
+								a.setLabPhotoBucket(it, mvTarget)
+							})
+						mvBtn.Children(func() {
+							ui.Text(mvLbl).Style(style.FontSize(float32(darkTok.TextMeta)), style.TextColor(darkTok.DarkroomText), style.SingleLine(true))
+						})
+					}
+				})
+			}
+		}
+
+		kit.DarkroomLightbox(darkTok, &g.lightboxOpen, &g.lightboxState, kit.DarkroomLightboxProps{
 			Key:          "lab-gallery-lightbox",
 			Title:        it.LabPhotoID,
 			FormatBadge:  labPhotoFormatBadge(it),
 			MetaSummary:  metaSummary,
 			Caption:      caption,
 			HeroMatchKey: it.LabPhotoID,
-			Image:        g.cachedThumb(it.PreviewAbs),
+			Image:        g.previewImage(it.PreviewAbs),
+			RenderImage:  renderImage,
+			Tools:        tools,
 			Actions:      actions,
+			Drawer:       roleDrawer,
+			OnPrev:       onPrev,
+			OnNext:       onNext,
+			OnSpace:      onSpace,
 			OnClose: func() {
 				g.lightboxOpen = false
+				g.compareMode = false
+				g.tagDrawerOpen = false
+				a.invalidateUI()
 			},
 		})
-
-		// Role annotation floating pill strip synced with DarkroomLightbox chrome visibility
-		if g.lightboxOpen && !g.lightboxState.ChromeHidden {
-			ui.Overlay(func() {
-				roleWrap := ui.Box().Key("lab-gallery-role-strip").
-					Style(style.Position(style.Absolute), style.Top(safeTop+float32(tok.Spacing48)+float32(tok.Spacing16)), style.Left(safeLeft+float32(tok.Spacing16)), style.Right(safeRight+float32(tok.Spacing16)), style.Background(style.Transparent), style.Align(style.Center), style.Justify(style.Center)).PassThrough(true)
-
-				roleWrap.Children(func() {
-					ui.Row().
-						Style(style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(tok.DarkroomSurface.Alpha(0.92)), style.BorderWidth(1), style.BorderColor(tok.DarkroomBorder), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-						ui.Text("用途标注").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.DarkroomMuted), style.SingleLine(true))
-						for _, rp := range []struct{ id, lbl string }{
-							{scicamera.RoleSample, "样本"},
-							{scicamera.RoleWBRef, "灰卡"},
-							{scicamera.RoleFlat, "平场"},
-							{scicamera.RoleScaleRef, "标尺"},
-						} {
-							rp := rp
-							bg, fg := tok.DarkroomElevated, tok.DarkroomMuted
-							if it.Meta.Experiment.FrameRole == rp.id {
-								bg, fg = tok.DarkroomText, tok.DarkroomCanvas
-							}
-							tb := ui.ButtonBase().Key("gal-tag-"+rp.id).Style(style.Height(float32(tok.Spacing24)), style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Background(bg), style.Align(style.Center), style.Justify(style.Center)).Label("标注 " + rp.lbl).
-								OnClick(func() {
-									prevRole := it.Meta.Experiment.FrameRole
-									it.Meta.Experiment.FrameRole = rp.id
-									metaDir := filepath.Dir(it.PreviewAbs)
-									if it.PreviewAbs == "" {
-										metaDir = filepath.Dir(it.RawAbs)
-									}
-									metaPath := filepath.Join(metaDir, it.LabPhotoID+".asterphoto.json")
-									if err := scicamera.WriteSidecarJSON(metaPath, it.Meta); err == nil {
-										g.dirty = true
-										a.refreshLabGallery()
-										if prevRole != rp.id {
-											capturedItem := it
-											capturedMetaPath := metaPath
-											a.pushLabGalleryToast(kit.Toast{
-												Tone:      kit.ToastInfo,
-												Message:   fmt.Sprintf("已标注为「%s」", rp.lbl),
-												UndoLabel: "撤销",
-												Duration:  5 * time.Second,
-												OnUndo: func() {
-													capturedItem.Meta.Experiment.FrameRole = prevRole
-													if uErr := scicamera.WriteSidecarJSON(capturedMetaPath, capturedItem.Meta); uErr == nil {
-														g.dirty = true
-														a.refreshLabGallery()
-													}
-												},
-											})
-										}
-									}
-									mygo.Haptics.Selection()
-								})
-							tb.Children(func() {
-								ui.Text(rp.lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fg), style.SingleLine(true))
-							})
-						}
-					})
-				})
-			})
-		}
 	}
 }
 
+func (a *app) renderBurstStackStrip(tok theme.Tokens, darkChrome bool, g *labGalleryState, stack scicamera.SampleStack) {
+	stripBg, cardBg, thumbBg := tok.Elevated, tok.Surface, tok.Canvas
+	borderCol, txtCol, mutedCol := tok.BorderSubtle, tok.Text, tok.TextMuted
+	if darkChrome {
+		stripBg, cardBg, thumbBg = tok.DarkroomSurface, tok.DarkroomElevated, tok.DarkroomCanvas
+		borderCol, txtCol, mutedCol = tok.DarkroomBorder, tok.DarkroomText, tok.DarkroomMuted
+	}
+	ui.Column().Key("burst-strip-"+stack.Key).
+		Style(
+			style.Width(style.Fill),
+			style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+			style.Radius(float32(tok.PanelRadius)),
+			style.Background(stripBg),
+			style.BorderWidth(1),
+			style.BorderColor(borderCol),
+			style.Gap(float32(tok.Spacing8)),
+		).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			label := "样品连拍 · " + kit.MiddleTruncate(stack.SampleKey, 24)
+			ui.Text(label).Style(
+				style.FontSize(float32(tok.TextMeta)),
+				style.FontWeight(style.Bold),
+				style.TextColor(txtCol),
+				style.SingleLine(true),
+				style.Ellipsis("…"),
+				style.MinWidth(0),
+			)
+			ui.Textf("×%d", len(stack.Items)).Style(
+				style.FontSize(float32(tok.TextMeta)),
+				style.FontFeatures("tnum"),
+				style.TextColor(mutedCol),
+				style.SingleLine(true),
+				style.NoShrink(true),
+			)
+			ui.Spacer()
+			if stack.RejectedCount > 0 {
+				clrBtn := ui.ButtonBase().Key("burst-clear-rej-"+stack.Key).
+					Style(
+						style.Height(float32(tok.Spacing24)),
+						style.Padding(0, float32(tok.Spacing8)),
+						style.Radius(float32(tok.PillRadius)),
+						style.Background(cardBg),
+						style.BorderWidth(1),
+						style.BorderColor(borderCol),
+						style.Align(style.Center),
+						style.Gap(float32(tok.Spacing4)*0.5),
+					).
+					Label("清空已排除").
+					OnClick(func() {
+						removed, err := scicamera.RemoveRejectedFromStack(stack)
+						if err != nil {
+							a.pushLabGalleryToast(kit.Toast{Tone: kit.ToastWarning, Message: "清理部分废片失败：" + err.Error(), Duration: 4 * time.Second})
+						} else if removed > 0 {
+							a.pushLabGalleryToast(kit.Toast{Tone: kit.ToastSuccess, Message: fmt.Sprintf("已清空 %d 张废片（保留备选原图）", removed), Duration: 4 * time.Second})
+						}
+						g.dirty = true
+						a.refreshLabGallery()
+						mygo.Haptics.Selection()
+						a.invalidateUI()
+					})
+				clrBtn.Children(func() {
+					ui.Icon(lucide.Trash()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(txtCol))
+					ui.Textf("清空已排除 (%d)", stack.RejectedCount).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(txtCol), style.SingleLine(true))
+				})
+			}
+			closeStrip := ui.ButtonBase().Key("burst-close-"+stack.Key).
+				Style(
+					style.Height(float32(tok.Spacing24)),
+					style.Padding(0, float32(tok.Spacing8)),
+					style.Radius(float32(tok.PillRadius)),
+					style.Background(style.Transparent),
+					style.Align(style.Center),
+				).
+				Label("收起连拍").
+				OnClick(func() {
+					g.expandedStackKey = ""
+					a.invalidateUI()
+				})
+			closeStrip.Children(func() {
+				ui.Text("收起").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(mutedCol), style.SingleLine(true))
+			})
+		})
+
+		strip := ui.ScrollView().Key("burst-scroll-"+stack.Key).
+			Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill)).
+			Scrollbars(false)
+		strip.Children(func() {
+			ui.Row().Style(style.Gap(float32(tok.Spacing8)), style.Align(style.Start)).Children(func() {
+				for _, shot := range stack.Items {
+					shot := shot
+					isCover := shot.LabPhotoID == stack.Cover.LabPhotoID
+					isRejected := strings.TrimSpace(shot.Meta.Experiment.PickStatus) == scicamera.PickStatusRejected
+					cardW := float32(tok.Spacing48)*2 + float32(tok.Spacing24)
+					itemBorder := borderCol
+					if isCover {
+						itemBorder = txtCol
+					}
+					ui.Column().Key("burst-item-"+shot.LabPhotoID).
+						Style(
+							style.Width(cardW),
+							style.Padding(float32(tok.Spacing4)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Background(cardBg),
+							style.BorderWidth(1),
+							style.BorderColor(itemBorder),
+							style.Gap(float32(tok.Spacing4)),
+							style.NoShrink(true),
+						).Children(func() {
+						imgSrc := g.cachedThumb(shot.PreviewAbs)
+						thumbBtn := ui.ButtonBase().Key("burst-thumb-"+shot.LabPhotoID).
+							Style(style.Width(style.Fill), style.AspectRatio(1), style.Padding(0), style.Radius(tok.InnerControlRadius(tok.Spacing4)), style.Overflow(style.Clip), style.Background(thumbBg)).
+							Label("查看 " + shot.LabPhotoID).
+							OnClick(func() {
+								if g.pickerMode {
+									a.commitLabGalleryPickerSelection(shot)
+									return
+								}
+								g.selectedID = shot.LabPhotoID
+								g.lightboxState = kit.DarkroomLightboxState{Zoom: 1.0}
+								g.lightboxOpen = true
+								mygo.Haptics.Selection()
+								a.invalidateUI()
+							})
+						thumbBtn.Children(func() {
+							if imgSrc != nil {
+								op := float32(1.0)
+								if isRejected {
+									op = 0.42
+								}
+								ui.Image(func() ui.ImageSource { return imgSrc }).Fit(ui.Cover).Style(style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Left(0), style.Opacity(op))
+							} else {
+								ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+									ui.Icon(lucide.Image()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(mutedCol))
+								})
+							}
+						})
+
+						statusTxt := "备选"
+						if isRejected {
+							statusTxt = "已排除"
+						} else if isCover {
+							statusTxt = "最佳"
+						}
+						scoreTxt := statusTxt
+						if shot.Meta.Calibration.BlurLaplacianScore > 0 || shot.Meta.Calibration.HighlightClippedPct > 0 {
+							scoreTxt = fmt.Sprintf("%s · %.0f / %.0f%%", statusTxt, shot.Meta.Calibration.BlurLaplacianScore, shot.Meta.Calibration.HighlightClippedPct)
+						}
+						ui.Text(scoreTxt).Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.FontFeatures("tnum"),
+							style.TextColor(mutedCol),
+							style.SingleLine(true),
+							style.Ellipsis("…"),
+						)
+
+						if !g.pickerMode {
+							ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+								if !isCover && !isRejected {
+									pickBtn := ui.ButtonBase().Key("burst-pick-"+shot.LabPhotoID).
+										Style(
+											style.Grow(1),
+											style.Basis(0),
+											style.Height(float32(tok.Spacing24)),
+											style.Radius(float32(tok.ControlRadius)),
+											style.Background(stripBg),
+											style.BorderWidth(1),
+											style.BorderColor(borderCol),
+											style.Align(style.Center),
+											style.Justify(style.Center),
+										).
+										Label("设为最佳").
+										OnClick(func() {
+											a.pickStackBest(stack, shot.LabPhotoID)
+										})
+									pickBtn.Children(func() {
+										ui.Text("设为最佳").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(txtCol), style.SingleLine(true))
+									})
+								}
+								rejLbl := "排除废片"
+								if isRejected {
+									rejLbl = "恢复"
+								}
+								rejBtn := ui.ButtonBase().Key("burst-rej-"+shot.LabPhotoID).
+									Style(
+										style.Grow(1),
+										style.Basis(0),
+										style.Height(float32(tok.Spacing24)),
+										style.Radius(float32(tok.ControlRadius)),
+										style.Background(stripBg),
+										style.BorderWidth(1),
+										style.BorderColor(borderCol),
+										style.Align(style.Center),
+										style.Justify(style.Center),
+									).
+									Label(rejLbl).
+									OnClick(func() {
+										a.toggleShotRejected(shot)
+									})
+								rejBtn.Children(func() {
+									ui.Text(rejLbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(mutedCol), style.SingleLine(true))
+								})
+							})
+						}
+					})
+				}
+			})
+		})
+	})
+}
+
 func (a *app) isExternalModalOrGalleryOpen() bool {
-	return (a.sciCam != nil && a.sciCam.open) || (a.labGallery != nil && a.labGallery.open)
+	return (a.sciCam != nil && a.sciCam.open) || (a.labGallery != nil && (a.labGallery.open || a.labGallery.lightboxOpen))
 }

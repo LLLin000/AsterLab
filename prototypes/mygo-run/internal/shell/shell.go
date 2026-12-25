@@ -646,7 +646,9 @@ type Shell struct {
 	nousDockedSettings     *ui.Signal[bool]
 	nousStaticOrb          bool
 	RenderTabContent        func(*PaneNode, WorkspaceTab)
+	RenderOutlineFooter     func(tok theme.Tokens)
 	RenderPantryContent     func()
+	RenderGalleryContent    func()
 	RenderSecondaryContent  func(WorkspaceTab)
 	RenderOverlays          func()
 	RenderRecoverySnapshots func(relPath string)
@@ -1819,6 +1821,14 @@ func (s *Shell) renderLeafPane(tok theme.Tokens, pane *PaneNode) {
 						} else if s.Content != nil {
 							s.Content()
 						}
+					case TabGallery:
+						if s.RenderGalleryContent != nil {
+							s.RenderGalleryContent()
+						} else if s.OnOpenLabGallery != nil {
+							s.OnOpenLabGallery()
+						} else {
+							s.renderEmptyTabFallback(tok, false)
+						}
 					default:
 						if s.RenderTabContent != nil {
 							s.RenderTabContent(pane, *activeTab)
@@ -2162,6 +2172,8 @@ func (s *Shell) renderInlineTabStrip(tok theme.Tokens, pane *PaneNode) {
 								icon = lucide.Package()
 							case TabWorkbench:
 								icon = lucide.Wrench()
+							case TabGallery:
+								icon = lucide.Images()
 							default:
 								icon = lucide.FlaskConical()
 							}

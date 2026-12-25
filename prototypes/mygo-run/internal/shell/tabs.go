@@ -30,6 +30,7 @@ const (
 	TabPantry                  // 2
 	TabHome                    // 3 (global singleton, pinned, non-closable)
 	TabWorkbench               // 4 (global singleton, compatible alias with TabPantry)
+	TabGallery                 // 5 (global singleton, closable)
 	// Legacy aliases preserved for backward test/caller compatibility.
 	TabExperiment = TabFile
 	TabTools      = TabPantry
@@ -197,6 +198,7 @@ const (
 	homeTabID      = "home"
 	calendarTabID  = "calendar"
 	pantryTabID    = "pantry"
+	galleryTabID   = "gallery"
 	workbenchTabID = pantryTabID
 	defaultPaneID  = "pane-root"
 )
@@ -705,7 +707,7 @@ func (s *Shell) syncLegacyMirror() {
 	s.SplitOpen = s.leafCount() > 1
 	if t := s.ActiveTab(); t != nil {
 		switch t.Kind {
-		case TabHome, TabCalendar:
+		case TabHome, TabCalendar, TabGallery:
 			s.Page = Project
 		case TabPantry, TabWorkbench:
 			s.Page = Tools
@@ -966,6 +968,23 @@ func (s *Shell) OpenToolsTab() {
 	s.OpenPantryTab()
 }
 
+// OpenGalleryTab activates the global singleton closable Lab Gallery tab in whichever
+// pane holds it (or opens it in the active pane).
+func (s *Shell) OpenGalleryTab() {
+	s.EnsureTabs()
+	if pane := findPaneWithTab(s.RootPane, galleryTabID); pane != nil {
+		s.SwitchTabInPane(pane.ID, galleryTabID, true)
+		return
+	}
+	pane := s.ActivePane()
+	if pane == nil {
+		return
+	}
+	gt := WorkspaceTab{ID: galleryTabID, Kind: TabGallery, Title: "科研图库", Pinned: false}
+	pane.Tabs = append(pane.Tabs, gt)
+	s.SwitchTabInPane(pane.ID, galleryTabID, true)
+}
+
 // OpenFileInPane opens a vault `.asterml` file inside paneID (focusing an existing tab for that
 // file in the same pane unless forceNewTab is true). Two different panes CAN open the same file!
 func (s *Shell) OpenFileInPane(paneID, filePath, title string, mode ViewMode, forceNewTab bool) {
@@ -1060,13 +1079,15 @@ func (s *Shell) SplitPaneWithTab(targetPaneID string, tabCopy WorkspaceTab, dire
 	if target == nil {
 		return
 	}
-	// Home, Calendar, and Workbench/Pantry are singleton surfaces: splitting them moves the existing
+	// Home, Calendar, Gallery, and Workbench/Pantry are singleton surfaces: splitting them moves the existing
 	// tab into the new split pane instead of creating duplicate singleton tabs.
-	if tabCopy.Kind == TabHome || tabCopy.Kind == TabCalendar || isWorkbenchTabKind(tabCopy.Kind) {
+	if tabCopy.Kind == TabHome || tabCopy.Kind == TabCalendar || tabCopy.Kind == TabGallery || isWorkbenchTabKind(tabCopy.Kind) {
 		singletonID := calendarTabID
 		switch {
 		case tabCopy.Kind == TabHome:
 			singletonID = homeTabID
+		case tabCopy.Kind == TabGallery:
+			singletonID = galleryTabID
 		case isWorkbenchTabKind(tabCopy.Kind):
 			singletonID = pantryTabID
 		}
@@ -1095,6 +1116,11 @@ func (s *Shell) splitPaneNode(target *PaneNode, tabCopy WorkspaceTab, direction 
 		tabCopy.Pinned = true
 	case tabCopy.Kind == TabCalendar:
 		tabCopy.ID = calendarTabID
+		if !preservePin {
+			tabCopy.Pinned = false
+		}
+	case tabCopy.Kind == TabGallery:
+		tabCopy.ID = galleryTabID
 		if !preservePin {
 			tabCopy.Pinned = false
 		}
@@ -1691,6 +1717,8 @@ func fmtTabTooltip(t WorkspaceTab) string {
 		return "储藏室"
 	case TabWorkbench:
 		return firstNonEmptyStr(t.Title, "工作台")
+	case TabGallery:
+		return "科研图库"
 	case TabFile:
 		modeLabel := "编辑"
 		switch t.Mode {

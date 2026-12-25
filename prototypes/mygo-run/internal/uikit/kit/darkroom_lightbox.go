@@ -26,6 +26,7 @@ type DarkroomLightboxAction struct {
 	Label    string
 	Icon     *ui.SVG
 	Primary  bool
+	Active   bool
 	Disabled bool
 	OnClick  func()
 }
@@ -49,6 +50,11 @@ type DarkroomLightboxProps struct {
 	Image        ui.ImageSource
 	RenderImage  func(zoom float32)
 	Actions      []DarkroomLightboxAction
+	Tools        []DarkroomLightboxAction
+	Drawer       func()
+	OnPrev       func()
+	OnNext       func()
+	OnSpace      func()
 	OnClose      func()
 }
 
@@ -128,6 +134,15 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 		}
 
 		ui.Shortcut(0, ui.KeyEscape, closeLightbox)
+		if props.OnPrev != nil {
+			ui.Shortcut(0, ui.KeyLeft, props.OnPrev)
+		}
+		if props.OnNext != nil {
+			ui.Shortcut(0, ui.KeyRight, props.OnNext)
+		}
+		if props.OnSpace != nil {
+			ui.Shortcut(0, ui.KeySpace, props.OnSpace)
+		}
 
 		sz := c.Size().Peek()
 		vw, vh := sz.Width, sz.Height
@@ -331,8 +346,11 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 					}
 					actionRad := tok.InnerPanelRadius(tok.Spacing8)
 					strip.Children(func() {
+						if props.Drawer != nil {
+							props.Drawer()
+							ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.DarkroomBorder))
+						}
 						buildMeta := func() {
-							// TODO(mygo 1.0): .Gap(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
 								metaLine := props.MetaSummary
 								zoomStr := fmt.Sprintf("%.0f%%", st.Zoom*100)
@@ -341,35 +359,43 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 								} else {
 									metaLine = metaLine + " · " + zoomStr
 								}
-								// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 									if props.FormatBadge != "" {
 										renderDarkroomBadge(tok, props.FormatBadge, "")
 									}
-									// TODO(mygo 1.0): .FontSize(float32(tok.TextData)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .TextColor(tok.DarkroomText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 									ui.Text(metaLine).Style(s.FontSize(float32(tok.TextData)), s.FontFeatures("tnum"), s.TextColor(tok.DarkroomText), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
 								})
 								if props.Caption != "" {
-									// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .TextColor(tok.DarkroomMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 									ui.Text(props.Caption).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.DarkroomMuted), s.SingleLine(true), s.Ellipsis("…"))
 								}
 							})
 						}
 						buildActions := func() {
-							if len(props.Actions) == 0 {
+							if len(props.Tools) == 0 && len(props.Actions) == 0 {
 								return
 							}
-							limit := len(props.Actions)
-							if limit > 3 {
-								limit = 3
+							toolLimit := len(props.Tools)
+							if toolLimit > 3 {
+								toolLimit = 3
 							}
-							// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							actLimit := len(props.Actions)
+							if actLimit > 3 {
+								actLimit = 3
+							}
 							ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-								for i := 0; i < limit; i++ {
-									act := props.Actions[i]
+								for i := 0; i < toolLimit; i++ {
+									act := props.Tools[i]
 									btn := renderDarkroomActionBtn(tok, i, act, actionRad)
+									if act.OnClick != nil {
+										btn.OnClick(act.OnClick)
+									}
+								}
+								if toolLimit > 0 && actLimit > 0 {
+									ui.Box().Style(s.Width(1), s.Height(float32(tok.Spacing16)), s.Background(tok.DarkroomBorder))
+								}
+								for i := 0; i < actLimit; i++ {
+									act := props.Actions[i]
+									btn := renderDarkroomActionBtn(tok, toolLimit+i, act, actionRad)
 									if act.OnClick != nil {
 										btn.OnClick(act.OnClick)
 									}
@@ -379,13 +405,11 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 
 						if compact {
 							buildMeta()
-							if len(props.Actions) > 0 {
-								// TODO(mygo 1.0): .Background(tok.DarkroomBorder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							if len(props.Tools) > 0 || len(props.Actions) > 0 {
 								ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.DarkroomBorder))
 								buildActions()
 							}
 						} else {
-							// TODO(mygo 1.0): .Gap(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing12))).Children(func() {
 								buildMeta()
 								buildActions()
@@ -443,9 +467,14 @@ func renderDarkroomIconPill(key string, tok theme.Tokens, icon *ui.SVG, label st
 func renderDarkroomActionBtn(tok theme.Tokens, idx int, act DarkroomLightboxAction, rad float32) ui.Element {
 	bg := tok.DarkroomElevated
 	fg := tok.DarkroomText
+	border := tok.DarkroomBorder
 	if act.Primary {
 		bg = tok.DarkroomText
 		fg = tok.DarkroomCanvas
+	} else if act.Active {
+		bg = tok.AccentSoftBg
+		fg = tok.Accent
+		border = tok.Accent.Alpha(0.55)
 	}
 	if act.Disabled {
 		fg = tok.DarkroomMuted
@@ -458,7 +487,7 @@ func renderDarkroomActionBtn(tok theme.Tokens, idx int, act DarkroomLightboxActi
 			s.Radius(rad),
 			s.Background(bg),
 			s.BorderWidth(1),
-			s.BorderColor(tok.DarkroomBorder),
+			s.BorderColor(border),
 			s.Align(s.Center),
 			s.Gap(float32(tok.Spacing4)),
 			s.When(!act.Disabled, s.Pressed(s.Opacity(0.82))),

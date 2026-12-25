@@ -26,6 +26,20 @@ const (
 	RoleScaleRef = "scale_bar_ref"
 )
 
+// Library bucket constants for the single-library dual-view (暗房 | 随手拍).
+const (
+	BucketDarkroom = "darkroom"
+	BucketBooth    = "booth"
+)
+
+// Burst stack pick status constants.
+const (
+	PickStatusNone     = ""
+	PickStatusPick     = "pick"
+	PickStatusArchived = "archived"
+	PickStatusRejected = "rejected"
+)
+
 // PhotoMetadata captures the 5-layer linear DNG & experimental provenance sidecar
 // (`<LabPhotoID>.asterphoto.json`) co-archived with every captured `.dng` + `.jpg`.
 type PhotoMetadata struct {
@@ -98,6 +112,13 @@ type ExperimentInfo struct {
 	BatchRefAssetID   string   `json:"batch_ref_asset_id,omitempty"`
 	CapturedAt        string   `json:"captured_at"`
 	NonDestructiveOps []string `json:"non_destructive_ops"`
+
+	// Single-library dual-bucket, same-sample burst stacks, perceptual dedup, and reverse refs.
+	Bucket     string   `json:"bucket,omitempty"`      // "darkroom" | "booth"
+	SampleKey  string   `json:"sample_key,omitempty"`  // same-sample burst group key
+	PickStatus string   `json:"pick_status,omitempty"` // "" | "pick" | "archived" | "rejected"
+	DHash      uint64   `json:"dhash,omitempty"`       // 64-bit difference hash (9x8 luma gradient)
+	RefDocs    []string `json:"ref_docs,omitempty"`    // reverse-reference experiment paths/IDs
 }
 
 // ArchivedPhoto holds resolved Vault paths and metadata after archiving a shot.
@@ -114,13 +135,28 @@ type ArchivedPhoto struct {
 
 // GalleryItem summarizes a vault lab photo for fast in-app Lab Gallery rendering.
 type GalleryItem struct {
-	LabPhotoID string
-	PreviewRel string
-	PreviewAbs string
-	RawRel     string
-	RawAbs     string
-	HasRaw     bool
-	Meta       PhotoMetadata
+	LabPhotoID     string
+	ExperimentPath string
+	PreviewRel     string
+	PreviewAbs     string
+	RawRel         string
+	RawAbs         string
+	HasRaw         bool
+	Meta           PhotoMetadata
+}
+
+// EffectiveBucket returns the canonical library bucket for the item.
+// Legacy scientific photos with an empty bucket default to BucketDarkroom.
+func (it GalleryItem) EffectiveBucket() string {
+	return EffectiveBucket(it.Meta)
+}
+
+// EffectiveBucket returns "booth" if explicitly tagged as such; otherwise "darkroom".
+func EffectiveBucket(meta PhotoMetadata) string {
+	if strings.TrimSpace(strings.ToLower(meta.Experiment.Bucket)) == BucketBooth {
+		return BucketBooth
+	}
+	return BucketDarkroom
 }
 
 // ShutterPreset represents an anti-flicker shutter option aligned to local AC power frequency.
@@ -347,6 +383,9 @@ func SaveCapturedTrio(assetsDir, labPhotoID, previewSrcPath, rawSrcPath string, 
 	if meta.Calibration.ColorSpacePreview == "" {
 		meta.Calibration.ColorSpacePreview = "sRGB"
 	}
+	if strings.TrimSpace(meta.Experiment.Bucket) == "" {
+		meta.Experiment.Bucket = BucketDarkroom
+	}
 
 	out.LabPhotoID = labPhotoID
 	if strings.TrimSpace(previewSrcPath) != "" {
@@ -361,6 +400,11 @@ func SaveCapturedTrio(assetsDir, labPhotoID, previewSrcPath, rawSrcPath string, 
 		}
 		out.PreviewRel = "./assets/" + name
 		out.PreviewAbs = dst
+		if meta.Experiment.DHash == 0 {
+			if h, hErr := ComputeFileDHash(dst); hErr == nil && h != 0 {
+				meta.Experiment.DHash = h
+			}
+		}
 	}
 
 	if strings.TrimSpace(rawSrcPath) != "" {
@@ -411,9 +455,13 @@ func ScanLabGallery(assetsDir string) []GalleryItem {
 		if meta.LabPhotoID != "" {
 			id = meta.LabPhotoID
 		}
+		if meta.Experiment.Bucket == "" {
+			meta.Experiment.Bucket = BucketDarkroom
+		}
 		item := GalleryItem{
-			LabPhotoID: id,
-			Meta:       meta,
+			LabPhotoID:     id,
+			ExperimentPath: meta.Experiment.ExperimentID,
+			Meta:           meta,
 		}
 		for _, ext := range []string{".jpg", ".jpeg", ".png"} {
 			cand := filepath.Join(assetsDir, id+ext)
