@@ -490,6 +490,94 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 			}
 			return out
 		},
+		OnTimerAction: func(action, _ string, seconds int, _ string) error {
+			apply := func() {
+				bt := &s.BenchTimer
+				bt.Initialized = true
+				switch action {
+				case "start":
+					if seconds > 0 {
+						bt.TotalSec = seconds
+						bt.RemainingSec = seconds
+					} else if bt.RemainingSec <= 0 {
+						bt.TotalSec = 15 * 60
+						bt.RemainingSec = bt.TotalSec
+					}
+					bt.Running = true
+				case "pause", "stop":
+					bt.Running = false
+				case "resume":
+					if bt.RemainingSec > 0 {
+						bt.Running = true
+					}
+				case "reset":
+					bt.Running = false
+					if seconds > 0 {
+						bt.TotalSec = seconds
+					}
+					bt.RemainingSec = bt.TotalSec
+				}
+				s.saveBenchTimerState()
+				s.Invalidate()
+			}
+			if s.hostCtx != nil {
+				s.hostCtx.Post(apply)
+			} else {
+				apply()
+			}
+			return nil
+		},
+		OnAppAction: func(action, target string, _ map[string]any) error {
+			t := strings.ToLower(strings.TrimSpace(target))
+			apply := func() {
+				switch action {
+				case "navigate", "open":
+					switch t {
+					case "home":
+						s.OpenHomeTab()
+					case "calendar", "schedule":
+						s.OpenCalendarTab()
+					case "pantry", "reagents", "vivarium":
+						s.OpenPantryTab()
+					case "gallery", "images":
+						s.OpenGalleryTab()
+					case "krt":
+						if s.OnOpenKRTModal != nil {
+							s.OnOpenKRTModal()
+						}
+					}
+				case "mode":
+					if tab := s.ActiveTab(); tab != nil {
+						if t == "run" || t == "lab" {
+							tab.Mode = ModeLab
+						} else if t == "design" || t == "edit" {
+							tab.Mode = ModeEdit
+						}
+					}
+				case "export":
+					if t == "krt" && s.OnOpenKRTModal != nil {
+						s.OnOpenKRTModal()
+					}
+				}
+				s.Invalidate()
+			}
+			if s.hostCtx != nil {
+				s.hostCtx.Post(apply)
+			} else {
+				apply()
+			}
+			return nil
+		},
+		OnWorkspaceMutated: func(scheme, _ string) {
+			apply := func() {
+				s.Invalidate()
+			}
+			if s.hostCtx != nil {
+				s.hostCtx.Post(apply)
+			} else {
+				apply()
+			}
+		},
 	}
 }
 

@@ -142,36 +142,10 @@ func (s *openAIScriptedServer) serveHTTP(w http.ResponseWriter, r *http.Request)
 				},
 			},
 			{
-				"name": "viz",
+				"name": "eval",
 				"args": map[string]any{
-					"action":   "compose",
-					"scene_id": "if-prep",
-					"spec": map[string]any{
-						"title": "IF Prep",
-						"inputs": []map[string]any{
-							{"id": "replicates", "label": "Replicates", "value": 3, "unit": "", "min": 1, "max": 24, "step": 1},
-							{"id": "well_vol", "label": "Well Vol", "value": 100, "unit": "uL"},
-						},
-						"state": []map[string]any{
-							{"id": "include_ctrl", "label": "Include Control", "kind": "bool", "value": true},
-						},
-						"derived": []map[string]any{
-							{"id": "prep_vol", "label": "Prep Volume", "expr": "4 * replicates * well_vol", "unit": "mL"},
-						},
-						"constraints": []map[string]any{
-							{"id": "fits_5ml", "label": "Fits 5 mL", "expr": "prep_vol <= 5 mL", "severity": "warning"},
-						},
-						"nodes": []map[string]any{
-							{
-								"id":        "master_mix",
-								"kind":      "vessel",
-								"role":      "primary",
-								"label":     "Master Mix",
-								"fill_frac": 0.24,
-								"bind":      "prep_vol",
-							},
-						},
-					},
+					"runtime": "js",
+					"code":    "4 * 3 * 100",
 				},
 			},
 		})
@@ -307,6 +281,23 @@ func TestRC1WorkbenchClosedLoop(t *testing.T) {
 	}
 	if !hasEvidence || !hasQuestion {
 		t.Fatalf("expected EvidenceRef & OpenQuestion in ledger, got %+v", ledger)
+	}
+
+	// Seed a local Host.Viz scene directly (viz LLM tool is retired in Harness vNext,
+	// while local Host.Viz persistence/patching remains covered for backwards compat).
+	specBytes, _ := json.Marshal(map[string]any{
+		"title": "IF Prep",
+		"inputs": []map[string]any{
+			{"id": "replicates", "label": "Replicates", "value": 3, "unit": "", "min": 1, "max": 24, "step": 1},
+			{"id": "well_vol", "label": "Well Vol", "value": 100, "unit": "uL"},
+		},
+		"state":       []map[string]any{{"id": "include_ctrl", "label": "Include Control", "kind": "bool", "value": true}},
+		"derived":     []map[string]any{{"id": "prep_vol", "label": "Prep Volume", "expr": "4 * replicates * well_vol", "unit": "mL"}},
+		"constraints": []map[string]any{{"id": "fits_5ml", "label": "Fits 5 mL", "expr": "prep_vol <= 5 mL", "severity": "warning"}},
+		"nodes":       []map[string]any{{"id": "master_mix", "kind": "vessel", "role": "primary", "label": "Master Mix", "fill_frac": 0.24, "bind": "prep_vol"}},
+	})
+	if _, err := ctrl.Host.Viz.Compose("if-prep", specBytes); err != nil {
+		t.Fatalf("Host.Viz.Compose: %v", err)
 	}
 
 	// Verify interactive scene was composed.

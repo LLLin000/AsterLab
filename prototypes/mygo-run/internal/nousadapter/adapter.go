@@ -86,8 +86,11 @@ type DocProvider struct {
 	PantryItems     func() []PantryEntry
 	MatchedReagents func() []PantryEntry
 	ActiveTimers    func() []TimerEntry
-	VaultFiles      func() []VaultFileEntry
-	ActiveSelection func() string
+	VaultFiles         func() []VaultFileEntry
+	ActiveSelection    func() string
+	OnTimerAction      func(action, id string, seconds int, title string) error
+	OnAppAction        func(action, target string, props map[string]any) error
+	OnWorkspaceMutated func(scheme, id string)
 }
 
 func (p DocProvider) path() string {
@@ -590,6 +593,10 @@ func (a *adapter) ReadWorkspace(uri, query string, offset, limit int) (string, e
 				"files":  sliceAny(filtered, offset, limit),
 			})
 		}
+	}
+
+	if extraOut, handled, extraErr := a.readExtraWorkspaceSchemes(scheme, hostPart, pathPart, qLower, offset, limit); handled {
+		return extraOut, extraErr
 	}
 
 	a.mu.Lock()
