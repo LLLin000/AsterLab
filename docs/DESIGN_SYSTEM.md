@@ -10,7 +10,7 @@
 
 | 类别 | 唯一来源 | 规范取值 |
 |---|---|---|
-| **字号（12/13/14 宪法）** | `tok.TextPage/Section/Prose/Body/Data/Meta` | Chrome 统一 `13px`（`TextBody`/`TextData`），正文 `14px`（`TextProse`），元信息 `12px`（`TextMeta`），页面大标题 `20px`（`TextPage`）；数值一律配 `FontFeatures("tnum")` |
+| **字号（12/13/14 宪法）** | `tok.TextPage/Section/Prose/Body/Data/Meta` | Chrome 统一 `13px`（`TextBody`/`TextData`），文件树与设置页 1:1 校准为 `12px`（`TextData` 跟随全局缩放倍数），正文 `14px`（`TextProse`），元信息 `12px`（`TextMeta`），页面大标题 `20px`（`TextPage`）；数值一律配 `FontFeatures("tnum")` |
 | **间距（严格 4px 栅格）** | `tok.Spacing4/8/12/16/20/24/32/48` 或 `t.Space(n)` | 顶层块间距 `Spacing16`；模块内部 `Spacing12`；行内/控件间距 `Spacing8` / `Spacing4` |
 | **图标（偶数光学对齐）** | `tok.IconSm(14) / IconMd(16) / IconLg(18)` + `IconBoxSize(20)` | 列表/行内/标题图标统一走 `kit.IconBox`，保证不同宽高比矢量图标视觉居中 |
 | **圆角（四档同心几何）** | `ControlRadius(8)` / `PanelRadius(14)` / `DialogRadius(18)` / `PillRadius(999)` | 嵌套内圆角必须用 `tok.InnerPanelRadius(pad)` / `theme.ConcentricRadius(outer, pad)`（`max(2, R_outer - pad)`），禁止内外同值 |
@@ -28,7 +28,13 @@
 | 文字层级 | `Text / TextMuted` | `#11141b / #636b7a` | `#f1f4f9 / #8b95a8` | 靠字重与灰阶区分层级，不靠彩色文字 |
 | 主强调 & 蓝信号 | `Accent / AccentHover / InfoText` | `#141821 / #252b3b / #2563eb` | `#f1f4f9 / #ffffff / #60a5fa` | 每屏唯一 Primary CTA；钴蓝仅作精密仪器高亮 |
 | 信号色 | `Success / Warning / Danger` | `#0f8a5f / #b45309 / #dc2626` | `#65c996 / #f0a52b / #f08e96` | 语义状态与警示，软底无硬边框 |
-| 顶光与暗房 | `SpecularRimTop` / `HairlineDivider` / `Darkroom*` | 1px 顶光边线（`ApplyTopLitBorder`）与暗房灯箱 `#0b0c0e` | 同左（暗房不随浅色漂移） | 实体仪器质感与显微镜/电泳暗室检视 |
+| 顶光与暗房 | `SpecularRimTop` / `HairlineDivider` / `Darkroom*` | 1px 顶光边线（`ApplyTopLitBorder`）与中性无彩色 OLED 纯黑暗室（`#000000`） | 同左 | 实体仪器质感与低眩光暗室使用 |
+
+**外观主题命名与极简原则**：
+- 所有用户可见外观主题一律采用**朴素直观中文名**（`默认 / 暖纸 / 柔暖 / 冷灰 / 纯黑`），严禁出现晦涩参数名或非主流命名（已明确废弃 `630nm 暗室红` 命名，暗室预设统一为 DaVinci/Capture One 风格中性无彩色 OLED 纯黑）。
+- **桌面三栏统一悬浮圆角岛**：左「实验库」、中「主工作区」、右「伴随抽屉」统一 `12px` 圆角悬浮岛 + `8px` 桌面留白沟槽，消除直角撞圆角；外侧 `40px` 图标轨无框贴桌。
+- **半透明磨砂玻璃浮层规范**：命令面板（`Ctrl+P`）、快速切换（`Ctrl+O`）与设置面板统一采用真实 GPU 模糊 `ApplyPanelGlass` 配高不透明度瓷面底色（如 `SidebarBackground.Alpha(0.86)` / `Canvas.Alpha(0.92)`），彻底杜绝未模糊底色导致的文字透底重影。
+- **图库视觉一致性**：实验图库（`TabGallery`）直接继承当前主题的原生纸面画廊视觉，严禁强加独立黑色背景割裂整体风格。
 
 **唯一允许的具名科学调色板**（定义于 `internal/theme/theme.go`，禁止在调用点散写色值）：
 - `theme.CategoricalPalette(dark)` / `theme.CategoricalColor(key, dark)`：8 色无障碍实验室分类色（分组/因子/样本）。
@@ -39,7 +45,14 @@
 
 ## 3. 排版、去框化与几何化组件语言
 
-- **纸面正文无卡片**：普通 Markdown 正文（`LineHeight = 1.65`）直接铺在 `tok.Canvas` 纸面上，零外边框、零卡片底色。
+- **纸面正文与 Z1 零缩进单轴排版（预设 1 行距 × 预设 4 极简风）**：
+  - 普通 Markdown 正文（`LineHeight = 1.65`）直接铺在 `tok.Canvas` 纸面上，零外边框、零卡片底色。
+  - **视觉重心绝对锁死在 `0px` 左轴**：文档大标题、属性条、H1/H2/H3/H4 步骤标题与步骤正文严格左对齐，**彻底取消步骤缩进与左侧竖导轨**。
+  - **原生同基线步骤编号与紧凑节奏**：`1.`、`1.1`、`1.2.1` 使用同文本流原生编号（零基线偏移）；遵循 Gestalt 邻近律，步骤标题与紧随正文间距压缩至 `4–5px`，段间保留清晰呼吸留白；折叠三角、`D+` 跨天胶囊与 `⏱` 仅悬停显现。
+  - **分隔线归还用户控制**：严禁为 H2/步骤自动渲染水平分隔线；分隔线仅由用户在 Markdown 中显式书写 `---` 产生。
+- **风格 A 悬浮「备料速记本」（Steno Pad）视觉规范**：
+  - 模拟立式线圈速记本（Kokuyo Steno）：顶部 9 枚居中装订线圈、纸面中轴双栏分隔线（左 `材料 · 盒位` | 右 `浓度 · 用量`）、支持翻页切至独立配液页。
+  - 桌面端从文档主区右缘约 `Top(15%)` 滑出（宽 `296–332px`，不遮挡顶栏与文档属性）；移动端暗色模式下必须使用抬高明度的深灰纸面 + 清晰亮边轮廓 + 钛灰线圈 + `0.68` 深色遮罩，杜绝与暗底融成一片。
 - **去大框套小框**：同类行放入单个容器并用 `1px` `tok.Line1`/`tok.HairlineDivider` 分隔；嵌套在 `step@1` 内的子块自动省略外层重框；宽表格（如分组表/矩阵表）必须包入横向 `ScrollX` + 顶层卡片 `Overflow(Clip)`，严禁内容飞出卡片边界。
 - **几何化优先（少文字多几何）**：
   - 时间排班采用 **GPU 绘制的 24h 昼夜带 / 跨天节点标尺**（实心胶囊=人工操作，半透描边=等待孵育，琥珀点=夜间触点，水平拖拽直接推移启动时间），禁止按钮墙和纯文字清单。
@@ -62,9 +75,9 @@
 
 严禁在界面中到处铺设大块红/绿/橙色提示横幅（禁止“顶红条 + 卡内红框 + 底部红 Toast”三联轰炸），严禁在文件树上给冲突文件贴刺眼红色角标。全产品反馈严格收敛为**两级克制形态**：
 
-1. **非阻碍性轻提示 → 右上角极简深色悬浮条（Top-Right Floating Dark Pill）**：
-   - 统一由 `components.Toasts()` / `s.PushToast(...)` 承载，固定悬浮于**右上角安全区**（不遮挡底栏、工具条与移动端科学面板），单行紧凑、同类消息自动去重、3.5 秒自动消隐。
-   - **视觉克制**：浅色模式采用深墨黑胶囊底（`tok.Text`）+ 白字（`tok.Surface`），暗色模式采用高对比深灰浮层（`tok.Elevated` + `1px` `tok.Line2` 发丝边）+ 浅字（`tok.Text`）；**禁止使用刺眼的红/绿/橙粗边框或大面积彩色进度条**，仅以左侧一枚克制的 14px 小图标区隔语义，必要时右侧附低调 `撤销` 轻动作。
+1. **非阻碍性轻提示 → 右上角 Obsidian 风格半透明纸面轻提示（Obsidian-Calm Translucent Notice）**：
+   - 统一由 `components.Toasts()` / `s.PushToast(...)` 承载，固定悬浮于**右上角安全区并避开桌面右侧工具轨**（不遮挡底栏、工具条与移动端科学面板），单行紧凑、同类消息自动去重、3.5 秒自动消隐。
+   - **视觉克制**：采用与当前主题同源的半透明瓷面/雾面浮层 + `1px` 极细发丝边与轻柔阴影（彻底替代厚重黑胶囊与高饱和警报框）；**严禁使用刺眼的红/绿/橙粗边框或大面积彩色进度条**，仅以左侧一枚克制的 14px 小图标区隔语义，必要时右侧附低调 `撤销` 轻动作。
    - 后台 goroutine 触发 `PushToast` 必须自动切回 UI 主线程（`c.Post`），严禁跨线程直接写 UI 状态。
 2. **阻碍性错误 / 冲突 / 安全拦截 → 居中克制模态解决面板（Modal Resolution Dialog）**：
    - 凡需用户知情或拍板的问题——**同步文档冲突、防篡改/版本回滚/WORM 拦截、设备配对被撤销、21 CFR Part 11 封存确认**——一律通过 `components.Dialog`（`DialogRadius`、90% 中性纸面、发丝线分隔、单一 Primary CTA）直接弹窗引导解决，不用吓人的红绿横幅堆满页面。

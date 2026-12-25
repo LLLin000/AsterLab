@@ -38,6 +38,30 @@
 3. **领域显示标签文档自描述**：`endpoint_label`、`role_label`、`class_label` 等人类可读标签直接写入 `.asterml` 文档本身；Go 内置翻译字典（`materialRoleLabel` / `assayEndpointLabel` / `instrumentClassLabel`）已冻结为遗留兜底，禁止继续追加新学科词条。
 4. **学科规则内核外置**：跨学科专用质控与分析规则（如 ICH M10、化学计量学配平、Mouse-on-Mouse 等）一律通过 Custom Components 与 Domain Skills 在 Go 内核之外扩展。
 
+### 3.2 纯 Markdown 标题即步骤树（退场 `#@` 语法）
+
+- **用户写作零专有标记**：实验步骤不再要求输入 `#@`；用户直接书写标准 Markdown `# / ## / ### / ####` 标题。
+- **10 KB 纯 Go 标题角色识别 + 严格层级树**：`AsterCore/asterdoc/heading_kb.go`（`HKC1` 量化权重 `10.09 KB`，推理 `< 10 µs/标题`）结合上下文结构特征输出三区置信门控（`Section ≤ 0.25` / `Neutral` / `Step ≥ 0.75`）；一旦某标题识别为步骤，引擎严格以 Markdown `## / ### / ####` 级数作为硬约束构建嵌套 `StepTree`（编号 `1.` / `1.1` / `1.2.1`），彻底消除同义词标题误判（如「实验步骤」下的 `Western Blot` vs 「实验结果」下的 `Western Blot`）。
+
+### 3.3 离线双层轻量模型家族与统一文件接入（KB Tier-1 → MB Tier-2）
+
+严禁为了局部智能引入臃肿运行时或强绑云端大模型；所有本地智能采用 **Tier-1 KB 级纯 Go 编译内嵌模型 → Tier-2 MB 级按需 ONNX 兜底** 的双层漏斗：
+
+| 层级 | 模型 / 引擎 | 体积与位置 | 职责与性能基线 |
+|---|---|---|---|
+| **Tier-1 (KB)** | `heading-kb` (`HKC1`) | `10.09 KB` 内嵌 · `AsterCore/asterdoc/heading_kb.go` | 纯 Markdown 标题步骤角色分类（`< 10 µs/标题`，零外部依赖） |
+| **Tier-1 (KB)** | `reagent-kb-v1.0.0` | `19.12 KB` INT8 内嵌 · `AsterNous/pkg/source/reagent_model_weights.go`（训练脚本与数据在 `pkg/source/reagent_model_train/`） | 跨 24 家试剂厂商 HTML/PDF COA 字段抽取（600 样本分组零泄漏，held-out Macro-F1 `0.9979`）；配 5 直连 + 9 粘贴厂商适配器，与 AsterNous `read("reagent://...")` 同源 |
+| **Tier-1 (KB)** | `ingest-classifier` | 纯 Go 内嵌 · `AsterLab/prototypes/mygo-run/internal/labio/ingest_classifier.go` | 拖拽与打开文件**单一路径**分类（SpectraMax / BioTek / Tecan 酶标仪、QuantStudio / Bio-Rad qPCR、通用表、图片、PDF COA、SOP、安全附件）+ 试剂容器贴纸推断（绝不覆盖人工已选贴纸） |
+| **Tier-1 (KB)** | `sop-kb` & **路线 2 原生 OCR** | 纯 Go 内嵌 · `AsterLab/prototypes/mygo-run/internal/labio/{sop_import.go, native_ocr*.go, instrument_ocr_parser.go}` | 零体积增量调用 OS 原生 OCR（Windows WinRT OCR）+ KB 级科学字段整理；SOP 乱序文本解析首层拦截 |
+| **Tier-1 (KB)** | `labguide` 化学与备料引擎 | 纯 Go 内嵌 · `AsterLab/prototypes/mygo-run/internal/labguide/{chem_properties.go, inline_dilution.go, hazards.go, materials.go}` | 205 种常见化学试剂理化性质库、行内溶液稀释速算（兼容 `1:N` 实耗母液核算）、防误报安全提示（如 `Tris-HCl` 零误报浓盐酸）与备料速记本数据源 |
+| **Tier-2 (MB)** | `nl-router v2.0.0` | `22.84 MB` INT8 ONNX（发布包分发，不入 Git；训练脚本在 `AsterLab/scripts/nl-router/`） | 仅在 Tier-1 无法处理的复杂 SOP 段落或模糊语义路由时作为离线第二层兜底 |
+
+### 3.4 高性能索引、缓存与局域网同步基线（Wave P1–P3）
+
+- **全库检索与扫描**：`Vault.ScanTree`（1,000 份实验 `5.54 ms`）+ RCU 折叠中英文 N-gram 索引（`0.025–0.036 ms` 微秒级检索，`Ctrl+O` 与全局搜索同源）。
+- **渲染与媒体缓存**：显微/电泳图 512px 磁盘缩略图 + 全局 Texture LRU 金字塔（热命中 `41.5 ns`），仅灯箱按需解原图；400 行重文档 256-LRU 分段缓存（`0.38 µs`）；Pantry `O(1)` 增量 `O_APPEND` JSONL（2,000 试剂写入 `0.275 ms`）。
+- **局域网直连同步与防篡改**：`DigestCache` + `304 Not Modified` 零磁盘读取轮询；TLS + 6 位配对码 / QR 扫码配对；私钥（`.key.json` / `lan_tls.key.pem` / `sync_config.json` / `lan_peers.json`）严格隔离不出本机，仅交换公钥；已封存实验（21 CFR Part 11 Seal）、`plan-snapshots`、WORM 审计链与 `VaultRevision` 受防篡改/防回滚硬拦截。
+
 ---
 
 ## 4. 不可违背的科学语义与计算红线
