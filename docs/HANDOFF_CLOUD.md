@@ -97,8 +97,11 @@ done
 - ❌ 实验图库强制黑色暗房背景、`DNG原片 / 灰卡` 冗余筛选标签、花哨不可用的 BioRender 拟物调色旋钮/倍率滚轮
 - ❌ 非主流/参数化主题名（如 `630nm 暗室红`）
 - ❌ 内置语音识别模块（明确交给系统语音输入法，防止安装包膨胀）
-- ❌ 移动端塞入 GPL 传染的 Linux 虚拟机（`iSH` / `PRoot`）
-- ❌ 用纯 Bash CLI 替换 AsterNous 的 5 个强类型科研原语，或每轮前置再调一次 LLM 做 `toolanalysis`
+- ❌ 移动端塞入 GPL 传染的 Linux 虚拟机（`iSH` / `PRoot`），以及现阶段不必要的跨设备手机→桌面 LAN 远程算力委派
+- ❌ 强加四阶段科研闭环（AsterLab 本质是“后端语义连通的科研笔记本”，不强加用户行为）
+- ❌ 为每种具体湿实验换算/公式建细化 LLM 工具（退场 75 参 `compute` 与独立 `calc`，践行「Harness 管数据，后端存在工具计算，开放算账/分析交给 `eval`」）
+- ❌ 69 组件 / 10.8 KB 私有 JSON DSL `viz` 工具、Google A2UI Express DSL（含 DSL+`.asterml` 拼接层）、OpenAI `DIL` 流式编译器与 JS Reconciler
+- ❌ 在桌面端人为“默认关闭”或分多档切换去阉割 LLM 写代码/跑分析的能力，或每轮前置再调一次 LLM 做 `toolanalysis`
 
 ---
 
@@ -115,32 +118,37 @@ done
 
 ## 5. 云端下一阶段开发路线图（按优先级排序）
 
-### P0 — AsterNous Harness vNext Wave A（对标 `yetone/alma` & `OpenMinis` 精华，纯 Go 零新依赖）
-详见 `AsterNous/docs/design/01-harness-kernel-architecture.md` §7.2，全部落在 `AsterNous`：
+### P0 — AsterNous Harness vNext Wave A（稳定性底座 + OMP 4+1 极简原语收敛）
+详见 `AsterNous/docs/design/01-harness-kernel-architecture.md` §7，全部落在 `AsterNous`：
 1. **上下文压缩四件套（`pkg/compaction` + `pkg/runtime/session.go`）**：
-   - 游标式 `toolclear`：压缩前先把最新 3 条以外 `> 600` 字符的旧 `read` 工具输出归档并替换为单行指针，记录 `toolOutputsClearedThrough` 游标保证后续轮次 KV-Cache 前缀稳定；
-   - Usage-Anchored 估算 + 防空压滞回状态机（以上轮真实 `PromptTokens` 为锚，无收益时暂停至再增长 `min(50k, 10% window)` 再重武装）；
-   - 全退出路径持久化中途压缩（正常、用户停止、看门狗中止、报错、中途插话均写盘）；
-   - 科研版 4 段交接单（`## Active work` 置顶 → `## Constraints` → `## Decisions` 含 `✗` → `## Context`）+ **仅对标识符（DOI/PMID/货号/浓度/BlockID/`draft_id`）逐字校验** + 压缩后首次生成隐式 `<system-reminder>` 恢复提示。
+   - 游标式 `toolclear`：压缩前先把最新 3 条以外 `> 600` 字符的旧 `read` 输出归档并替换为单行指针，固定 `toolOutputsClearedThrough` 游标保证后续轮次 KV-Cache 前缀稳定；
+   - 校准型 Outbound 上下文计量 + Usage-Anchored 防空压滞回状态机（按模型校准系数 + 上轮真实 `PromptTokens` 为锚，无收益时暂停至再增长 `min(50k, 10% window)` 再重武装）；
+   - 全退出路径持久化中途压缩（正常、用户停止、看门狗中止、报错、中途插话均写盘，且清理广播不复用已取消 `ctx`）；
+   - 科研版 4 段交接单（`## Active work` 置顶 → `## Constraints` → `## Decisions` 含 `✗` → `## Context`）+ **仅对标识符（DOI/PMID/货号/浓度/BlockID）逐字校验** + 压缩后首次生成隐式 `<system-reminder>` 恢复提示。
 2. **五道流式运行时护栏（`pkg/control` + `pkg/runtime/loop.go` + `pkg/model`）**：
-   - 双层静默看门狗 `watchdog`（`streamMs`/`toolMs`/`chattyMs`，SSE keepalive 绝不重置主超时，**等待用户审批 `ApprovalRequired` 期间暂停计时**）；
-   - 成功态复读熔断 `repeatcall`（剥离 `*Ms`/`*At` 后比对 `(tool, args, state, output)`）+ **OpenMinis `repeated_validation_error`**（同一工具连续 3 次校验错即打断纠偏，专治 `compute` 多参反复填错）；
+   - 双层静默看门狗 `watchdog`（`streamMs`/`toolMs`/`chattyMs`，SSE keepalive 绝不重置主超时，**等待用户审批 / `ask_user` 期间暂停计时**）；
+   - 成功态复读熔断 `repeatcall`（剥离 `*Ms`/`*At` 后比对 `(tool, args, state, output)`）+ **OpenMinis `repeated_validation_error`**（同一工具连续 3 次校验错即打断纠偏）；
    - 流式工具参数退化掐断 `runaway`（末尾 16 KB 周期 ≤ 256 复读立即截断并纠偏）；
    - 思考链死循环熔断 `reasoningloop`（32 KB 内 200B 精确重复 ≥ 4 次且跨度 ≥ 4 KB）；
    - `cache_control` 严格代理 4xx / 200 SSE 首帧报错自动剥离缓存 + Gemini `thoughtSignature` 兼容。
+3. **工具层瘦身、OMP 对称架构骨架与 AsterViz v3 转向**（详见 `AsterCore/docs/asterviz-next-rfc.md` v3 & `AsterNous/docs/design/03-frontend-ui-architecture.md`）：
+   - 退场 75 参 `compute` 与 10.8 KB 私有 DSL `viz`，收敛为 **4+1 极简原语**：`read(uri)`、`edit(uri, ...)`、`eval`、`delegate`、`ask_user`；
+   - 建立声明式 `SchemeRegistry`（`SchemeSpec`：`backing`、`write.tier`、`rewrites` 并发锁、`read-supersede`）；
+   - **AsterViz v3 聊天多格式管线（借鉴 Tern，落地于 `mygo/ui/markdown.Options`）**：原生 ```` ```asterlab ```` 块原位预览（复用 `AsterCore/vizui` + 一键插入笔记）+ ```` ```svg ```` 矢量示意图（暗亮底板/放大/源码切换）+ LaTeX / ```` ```diff ```` / ```` ```csv ```` 表格 + `eval` 侧通道 PNG/SVG/独立 `.html` 媒体卡片 + 极简 `ask_user` 卡片（拒绝 3D/TikZ/WebView/`:::tabs` 膨胀项）。
 
-### P1 — 桌面端 vs 移动端“同核三层差异化执行”架构
-（基于 OpenMinis 调研定稿，严禁引入 GPL 传染的 iSH/PRoot）：
-1. **L2 五端内置轻量脚本沙盒**：在 `AsterNous` 新增 Pure-Go 嵌入式沙盒脚本原语（推荐 `go.starlark.net` 类 Python 语法，BSD-3，~1 MB，限步限内存，只挂载当前 Vault/会话沙盒目录），毫秒级解决奇葩仪器导出表清洗、跨文件汇总、自定义数学批处理等长尾需求；五端（含 iOS/Android）零差异运行。
-2. **L3 桌面端本机科研环境桥（可选开启、逐次审批）**：调用用户电脑现成的 Python / R / Conda / CLI / MCP 释放重度生信与画图上限。
-3. **L3 移动端实验台原生能力 + LAN 算力委派**：强化手机相机 OCR / 锁屏系统倒计时 / 系统分享面板，并在连着已配对局域网桌面主机时，支持把重型 Python/R/MCP 任务一键委派给桌面端执行并回传结果。
+### P1 — 桌面全能力 `eval`（不阉割）+ 手机轻量差异化 + 全软件对称操控补全
+1. **`eval` 端差异化实现**：
+   - **桌面端**：直接开放本机 Python / R / Shell 执行能力（走统一 `ApprovalMode` 审批，绝不默认禁用或制造复杂切换摩擦）；仅在裸机未装 Python 时无缝回落内嵌 Pure-Go ES6 JS（`goja`，MIT，限步限内存），确保算账与 CSV 数据分析永不罢工；后端 `AsterCore` 确定性算法按需经 `asterlab` CLI 或轻桥接供脚本调用。
+   - **移动端**：自然差异化，仅保留轻量纯 Go 内嵌 `eval`（`goja`）+ 手机原生实验台能力（相机 OCR / 计时 / 速记本 / 系统语音输入法），零 GPL 虚拟机、不做跨设备 LAN 算力委派。
+2. **全软件对称 `edit(uri)` 处理器补全**：按 `SchemeSpec` 依次打通 `asterml://`（含 `docengine` 全量事务与 `Undo`）、`vault://`、`pantry://`（含 `reagent-kb` 自动补全与 KRT 回写）、`vivarium://`、`calendar://`、`timer://`、`run://`、`labguide://`、`gallery://`、`app://`（导航/聚焦/导出）与 `cfg://` 设置。
 
-### P2 — Harness vNext Wave B & C（体验、隐私可观测性与跨实验记忆）
-1. **MyGo 聊天 UI 加固（`AsterNous/ui` + `AsterLab`）**：引入 Alma 同源 `SendKey` 消息状态账本 + Tombstone 规则、首字静默 10 秒计时器（`思考中… 24s · 约 XXK tokens`）、排查并统一 MyGo 小动画至 30fps 节拍避免长期占住 GPU 显存。
-2. **科研版 `Rearview` 隐私足迹账本**：封闭词表（`turn>read>compute!>edit ✓`）+ 只降不升诚实回执 + 分钟级时间戳 + 零自动上传，接入现有脱敏诊断包。
-3. **可选 `ToolModel` + Vault 原生跨实验实验室记忆**：存为 Vault 内透明 JSONL/Markdown（天然随 LAN Sync 同步），无 Embedding 时直接复用 `AsterLab/internal/vault/index.go` 的 0.025ms 中英文 N-gram 索引，绝不因缺向量模型静默失效。
+### P2 — Harness vNext Wave B & C（MyGo 聊天体验、隐私可观测性与跨实验记忆）
+1. **MyGo 聊天 UI 与 `vizui/chatfence` 完善（`AsterCore/vizui` + `AsterNous/ui` + `AsterLab`）**：抽离共享 `chatfence`（补齐 CSV/TSV 表格、Obsidian `> [!NOTE]` Callout、`doi://`/`pmid://`/`vault://` 悬停预览卡与图片灯箱）；引入 Alma 同源 `SendKey` 消息状态账本 + Tombstone 规则、首字静默 10 秒计时器（`思考中… 24s · 约 XXK tokens`）、统一 MyGo 小动画至 30fps 节拍避免长期占住 GPU 显存；接入会话相对媒体 URI（借鉴 `minis://`）与 `ModelImageGate`。
+2. **科研版 `Rearview` 隐私足迹账本**：封闭词表（`turn>read>eval!>edit ✓`）+ 只降不升诚实回执 + 分钟级时间戳 + 零自动上传，接入现有脱敏诊断包。
+3. **可选 `ToolModel` + Vault 原生跨实验实验室记忆**：存为 Vault 内透明 JSONL/Markdown（天然随 LAN Sync 同步），无 Embedding 时直接复用 `AsterLab/internal/vault/index.go` 的 0.025 ms 中英文 N-gram 索引，绝不因缺向量模型静默失效。
 
 ### P3 — 发版与跨平台收口
 1. 决定是否将 `v0.1.17` 正式发布至 GitHub Releases（并托管 `nl-router v2.0.0` ONNX 包供云端/用户按需下载）。
 2. 为 `AsterLab/prototypes/mygo-run/internal/labio/native_ocr_other.go` 补齐 macOS（Apple Vision）/ Linux 原生 OCR 适配。
-3. 在 `AsterNous/pkg/eval/aci/` 40 题基准前挂透明 usage 统计代理，量化每次 Harness 升级的真实 KV-Cache 命中率、步骤数与单题成本。
+3. 在 `AsterNous/pkg/eval/aci/` 40 题基准前挂透明 usage 统计代理，实测对比收敛后 4+1 原语与旧 75 参 `compute` 的准确率、KV-Cache 命中率、步骤数与单题成本。
+
