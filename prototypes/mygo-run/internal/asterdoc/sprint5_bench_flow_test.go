@@ -63,13 +63,13 @@ func TestSprint5StepTitleNormalizationAndAnchorGuard(t *testing.T) {
 	_, repls, _ := ComputeLivePreviewDecorations(src, 0, true, nil, tok, doc, 0, true, nil, nil)
 	foundStepPill := false
 	for _, r := range repls {
-		if r.Start == 0 && strings.HasPrefix(r.Label, "STEP") {
+		if r.Start == 0 && r.Label == "1." {
 			foundStepPill = true
 			break
 		}
 	}
 	if !foundStepPill {
-		t.Fatalf("expected active #@ heading line to keep STEP pill replacement so raw #@ stays hidden, got %+v", repls)
+		t.Fatalf("expected active #@ heading line to keep Z1 step marker replacement so raw #@ stays hidden, got %+v", repls)
 	}
 
 	// 4. ExtractStepBodyProse recovers the step instructions beneath `#@ 1. ...`

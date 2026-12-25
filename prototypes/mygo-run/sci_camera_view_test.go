@@ -987,3 +987,131 @@ func TestLabGalleryDesktopRibbonBurstCompareAndInvert(t *testing.T) {
 		t.Fatalf("expected 20261224_WB_002 promoted to stack cover, got %+v", st)
 	}
 }
+
+func TestLabGalleryLightboxLayeredEscapeAndArrowNav(t *testing.T) {
+	vaultRoot := filepath.Join(t.TempDir(), "LabGalleryEscVault")
+	a, sh := newWiredFSMTestApp(t, vaultRoot)
+	sh.ForceMobilePreview = true
+
+	origOverlays := sh.RenderOverlays
+	sh.RenderOverlays = func() {
+		if origOverlays != nil {
+			origOverlays()
+		}
+		a.renderLabGalleryOverlay()
+	}
+	sh.IsExternalModalOpen = func() bool {
+		return a.isExternalModalOrGalleryOpen()
+	}
+
+	tmpDir := t.TempDir()
+	assetsDir := a.vault.AssetsDir()
+	img1 := filepath.Join(tmpDir, "p1.png")
+	img2 := filepath.Join(tmpDir, "p2.png")
+	img3 := filepath.Join(tmpDir, "p3.png")
+	writeSpecimenPNG(t, img1, 60, 200, 190)
+	writeSpecimenPNG(t, img2, 220, 140, 50)
+	writeSpecimenPNG(t, img3, 80, 160, 240)
+
+	seedSingle := func(id, sampleKey, capturedAt, imgPath string) {
+		t.Helper()
+		meta := scicamera.PhotoMetadata{
+			Schema:     scicamera.MetadataSchema,
+			LabPhotoID: id,
+			Raw:        scicamera.RawInfo{Format: "processed_jpeg", BitDepth: 8},
+			Exposure:   scicamera.ExposureInfo{ISO: 100, ShutterS: 0.01, WBKelvinEst: 5200},
+			Experiment: scicamera.ExperimentInfo{
+				ExperimentID: "EXP-ESC",
+				BatchID:      "B-ESC-01",
+				SampleKey:    sampleKey,
+				Bucket:       scicamera.BucketDarkroom,
+				FrameRole:    scicamera.RoleSample,
+				CapturedAt:   capturedAt,
+			},
+		}
+		if _, err := scicamera.SaveCapturedTrio(assetsDir, id, imgPath, "", meta); err != nil {
+			t.Fatalf("seed %s: %v", id, err)
+		}
+	}
+	seedSingle("20261225_ESC_001", "S1", "2026-12-25T10:00:00+08:00", img1)
+	seedSingle("20261225_ESC_002", "S2", "2026-12-25T10:01:00+08:00", img2)
+	seedSingle("20261225_ESC_003", "S3", "2026-12-25T10:02:00+08:00", img3)
+
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(theme.DarkTheme())
+		sh.RenderSplitView()
+	}, 402, 874)
+	tt.SetInsets(59, 0, 34, 0)
+	settleIPhoneFrames(tt, 160)
+
+	a.openLabGallery(nil, nil)
+	settleIPhoneFrames(tt, 160)
+	g := a.ensureLabGallery()
+	if !g.open || len(g.items) != 3 {
+		t.Fatalf("expected gallery open with 3 items, open=%v n=%d", g.open, len(g.items))
+	}
+
+	firstID := g.items[0].LabPhotoID
+	secondID := g.items[1].LabPhotoID
+	lastID := g.items[2].LabPhotoID
+
+	if err := tt.Click(firstID); err != nil {
+		t.Fatalf("click first gallery tile %s: %v", firstID, err)
+	}
+	settleIPhoneFrames(tt, 180)
+	if !g.lightboxOpen || g.selectedID != firstID {
+		t.Fatalf("expected lightbox open on %s, open=%v sel=%q", firstID, g.lightboxOpen, g.selectedID)
+	}
+
+	// Arrow Right / Left cycle smoothly across non-burst photos.
+	tt.Key(0, ui.KeyRight)
+	settleIPhoneFrames(tt, 120)
+	if g.selectedID != secondID {
+		t.Fatalf("expected KeyRight to advance %s -> %s, got %s", firstID, secondID, g.selectedID)
+	}
+	tt.Key(0, ui.KeyLeft)
+	settleIPhoneFrames(tt, 120)
+	if g.selectedID != firstID {
+		t.Fatalf("expected KeyLeft to return %s -> %s, got %s", secondID, firstID, g.selectedID)
+	}
+	tt.Key(0, ui.KeyLeft)
+	settleIPhoneFrames(tt, 120)
+	if g.selectedID != lastID {
+		t.Fatalf("expected KeyLeft wrap %s -> %s, got %s", firstID, lastID, g.selectedID)
+	}
+
+	// Open tag/role drawer -> 1st Esc closes drawer ONLY, keeps lightbox open.
+	if err := tt.Click("标签"); err != nil {
+		t.Fatalf("click 标签: %v", err)
+	}
+	settleIPhoneFrames(tt, 120)
+	if !g.tagDrawerOpen {
+		t.Fatalf("expected tagDrawerOpen=true")
+	}
+	tt.Key(0, ui.KeyEscape)
+	settleIPhoneFrames(tt, 120)
+	if g.tagDrawerOpen {
+		t.Fatalf("expected 1st Esc to close tag drawer")
+	}
+	if !g.lightboxOpen {
+		t.Fatalf("expected lightbox to remain open after closing tag drawer")
+	}
+
+	// 2nd Esc closes lightbox back to gallery grid.
+	tt.Key(0, ui.KeyEscape)
+	settleIPhoneFrames(tt, 120)
+	if g.lightboxOpen {
+		t.Fatalf("expected 2nd Esc to close lightbox")
+	}
+	if !g.open {
+		t.Fatalf("expected gallery grid to remain open after closing lightbox")
+	}
+
+	// 3rd Esc closes gallery overlay.
+	tt.Key(0, ui.KeyEscape)
+	settleIPhoneFrames(tt, 120)
+	if g.open {
+		t.Fatalf("expected 3rd Esc to close gallery overlay")
+	}
+}

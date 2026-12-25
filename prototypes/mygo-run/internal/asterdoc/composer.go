@@ -128,7 +128,7 @@ func IsRawUIPrimitiveID(id string) bool {
 }
 
 // DefaultStepSlashItem returns the beginner-friendly /step slash command entry
-// so researchers never need to memorize raw `#@` heading syntax.
+// so researchers insert clean native Markdown step headings (`## 步骤 N`).
 func DefaultStepSlashItem() SlashCommandItem {
 	return SlashCommandItem{
 		CommandID:   "step.create",
@@ -137,13 +137,13 @@ func DefaultStepSlashItem() SlashCommandItem {
 		Slash:       "/step",
 		Kind:        "step",
 		Preset:      "blank",
-		SearchTerms: "step buzhou 步骤 新建 #@ day timer",
+		SearchTerms: "step buzhou 步骤 新建 ## day timer",
 	}
 }
 
-// InsertNewHeadingStepInSource inserts a clean `#@ 步骤 N` heading step with an
-// auto-incremented step number (stripping any redundant manual number prefix so
-// users never see "1 1." double numbering).
+// InsertNewHeadingStepInSource inserts a clean standard Markdown `## 步骤 N`
+// heading step with an auto-incremented step number (stripping any redundant
+// manual number prefix so users never see "1 1." double numbering).
 func InsertNewHeadingStepInSource(source string, insertOffset int, title string) (nextSource string, stepNumber int, err error) {
 	doc, pErr := Parse(source)
 	if pErr != nil {
@@ -166,7 +166,7 @@ func InsertNewHeadingStepInSource(source string, insertOffset int, title string)
 	if cleanTitle == "" {
 		cleanTitle = fmt.Sprintf("步骤 %d", nextNum)
 	}
-	headerLine := FormatHeadingStep(1, cleanTitle, "")
+	headerLine := coreasterdoc.FormatStandardHeadingStep(2, cleanTitle)
 
 	_, bodyStart, _ := ScanFrontmatter(source)
 	pos := insertOffset

@@ -295,8 +295,8 @@ title: Live Preview Multi-Frame Test
 	// Frame 1 & Frame 2+: rebuilding fresh editor.State MUST keep Step Pills & Checkboxes
 	for frame := 1; frame <= 3; frame++ {
 		tt.Frame()
-		if !tt.HasText("STEP 1") || !tt.HasText("STEP 2") {
-			t.Fatalf("frame %d: missing STEP pills, texts=%v", frame, tt.Texts())
+		if !tt.HasText("1.") || !tt.HasText("2.") {
+			t.Fatalf("frame %d: missing Z1 step markers, texts=%v", frame, tt.Texts())
 		}
 		joined := strings.Join(tt.Texts(), "\n")
 		if strings.Contains(joined, "#@ 1.") || strings.Contains(joined, "#@ 2.") || strings.Contains(joined, "- [ ]") {

@@ -270,24 +270,214 @@ func TestMaterialsSectionCollapsedByDefaultAndExpand(t *testing.T) {
 		t.Fatalf("expected pantry location and box slot after expanding Materials Table")
 	}
 
-	// Verify clicking a row with PrepRecipe expands its recipe inline.
+	// Verify clicking a row with prep info expands its prep card inline.
 	var recipeRow labguide.MaterialRow
 	for _, r := range rows {
-		if strings.TrimSpace(r.PrepRecipe) != "" {
+		if strings.TrimSpace(materialPrepText(r, 1)) != "" {
 			recipeRow = r
 			break
 		}
 	}
 	if recipeRow.Key == "" {
-		t.Fatalf("expected at least one row with PrepRecipe, got %+v", rows)
+		t.Fatalf("expected at least one row with prep info, got %+v", rows)
 	}
 	if _, ok := tt.Find(recipeRow.DisplayName); !ok {
 		t.Fatalf("expected clickable row for %q", recipeRow.DisplayName)
 	}
 	tt.Click(recipeRow.DisplayName)
 	tt.Frame()
-	if _, found := tt.Find(recipeRow.PrepRecipe); !found {
-		t.Fatalf("expected expanded PrepRecipe %q after clicking row", recipeRow.PrepRecipe)
+	wantPrep := materialPrepText(recipeRow, 1)
+	if _, found := tt.Find(wantPrep); !found {
+		t.Fatalf("expected expanded prep instruction %q after clicking row; texts=%q", wantPrep, tt.Texts())
+	}
+}
+
+func TestMaterialsBenchTableScalingHoverAndMobileSheet(t *testing.T) {
+	src := strings.Join([]string{
+		"---",
+		"title: WB 实验备料",
+		"---",
+		"",
+		"#@ 配液与孵育 {#step-prep}",
+		"配制 50 mM Tris-HCl 100 mL 缓冲液。",
+		"配制 10 mM DMSO 2 mL。",
+		"加入 150 μL RIPA 裂解液。",
+		"使用 @Anti-Akt 1:1000 5 mL 过夜孵育。",
+		"",
+	}, "\n")
+	doc, err := Parse(src)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	pantry := []labguide.PantryStockSnapshot{
+		{
+			ID:                "p-akt",
+			Name:              "Anti-Akt (pan)",
+			Location:          "-20°C 冰箱 · 盒#1",
+			BoxSlot:           "A1",
+			RemainingQty:      15,
+			LowStockThreshold: 10,
+			QtyUnit:           "μL",
+		},
+		{
+			ID:           "p-ripa",
+			Name:         "RIPA 裂解液",
+			Location:     "4°C",
+			RemainingQty: 35,
+			QtyUnit:      "mL",
+		},
+	}
+
+	located := ""
+	v := &View{
+		Doc: doc,
+		MaterialsPantryProvider: func() []labguide.PantryStockSnapshot {
+			return pantry
+		},
+		OnLocatePantryCode: func(code string) {
+			located = code
+		},
+	}
+	rows := v.MaterialsRows(time.Now())
+	if len(rows) < 4 {
+		t.Fatalf("expected at least 4 rows, got %d (%+v)", len(rows), rows)
+	}
+
+	th := ui.LightTheme()
+	tok := theme.GetTokens(th)
+	tt := ui.NewTester(func() {
+		v.RenderMaterialsSection(tok)
+	}, 320, 720)
+	tt.Frame()
+
+	// Expand desktop table.
+	summaryLabel := "材料表 · " + strconv.Itoa(len(rows)) + " 项"
+	tt.Click(summaryLabel)
+	tt.Frame()
+
+	// 2-column faint header present; NO "未入库" spam; NO "浓盐酸" misdetection.
+	if _, ok := tt.Find("材料"); !ok {
+		t.Fatalf("expected left header '材料', texts=%q", tt.Texts())
+	}
+	if _, ok := tt.Find("浓度 · 用量"); !ok {
+		t.Fatalf("expected right header '浓度 · 用量', texts=%q", tt.Texts())
+	}
+	if tt.HasText("未入库") {
+		t.Fatalf("expected zero '未入库' spam in bench table, texts=%q", tt.Texts())
+	}
+	if tt.HasText("浓盐酸") {
+		t.Fatalf("expected Tris-HCl not to appear as '浓盐酸', texts=%q", tt.Texts())
+	}
+	// Pantry location shown ONLY for in-pantry items; no false low-stock on Anti-Akt (5 μL used vs 15 μL left).
+	if _, ok := tt.Find("-20°C 冰箱 · 盒#1 · A1"); !ok {
+		t.Fatalf("expected Anti-Akt pantry location, texts=%q", tt.Texts())
+	}
+	if tt.HasText("余量不足") {
+		t.Fatalf("expected no false low-stock alert for Anti-Akt, texts=%q", tt.Texts())
+	}
+
+	// Hover opens Tris-HCl prep card; moving away closes it cleanly.
+	trisRect, ok := tt.Find("Tris-HCl")
+	if !ok {
+		t.Fatalf("expected Tris-HCl row, texts=%q", tt.Texts())
+	}
+	tt.MoveTo(trisRect.Center())
+	tt.Frame()
+	if _, ok := tt.Find("称取 0.788 g (MW 157.60)，定容至 100 mL"); !ok {
+		t.Fatalf("expected Tris-HCl prep card on hover, texts=%q", tt.Texts())
+	}
+	tt.MoveTo(ui.Point{X: 300, Y: 700})
+	tt.Frame()
+	if tt.HasText("称取 0.788 g (MW 157.60)，定容至 100 mL") {
+		t.Fatalf("expected unpinned hover card to close when pointer leaves, texts=%q", tt.Texts())
+	}
+
+	// Click pins card, and ×2 / ×0.5 scale live in memory without mutating document source.
+	tt.Click("Tris-HCl")
+	tt.Frame()
+	tt.Click("×2")
+	tt.Frame()
+	if _, ok := tt.Find("称取 1.576 g (MW 157.60)，定容至 200 mL"); !ok {
+		t.Fatalf("expected scaled 2x Tris-HCl prep, texts=%q", tt.Texts())
+	}
+	tt.Click("×0.5")
+	tt.Frame()
+	if _, ok := tt.Find("称取 0.394 g (MW 157.60)，定容至 50 mL"); !ok {
+		t.Fatalf("expected scaled 0.5x Tris-HCl prep, texts=%q", tt.Texts())
+	}
+	if v.Doc.Source != src {
+		t.Fatalf("dynamic scaling must NEVER mutate document source")
+	}
+
+	// Click DMSO -> calm safety tip + 5x liquid scaling.
+	tt.Click("DMSO")
+	tt.Frame()
+	if _, ok := tt.Find("可促渗皮肤，佩戴丁腈手套"); !ok {
+		t.Fatalf("expected calm SafetyTip for DMSO, texts=%q", tt.Texts())
+	}
+	tt.Click("×5")
+	tt.Frame()
+	if _, ok := tt.Find("移取 7.1 μL 纯液，定容至 10 mL"); !ok {
+		t.Fatalf("expected scaled 5x DMSO prep, texts=%q", tt.Texts())
+	}
+
+	// Click Anti-Akt -> locate pantry slot button invokes OnLocatePantryCode.
+	tt.Click("Anti-Akt (pan)")
+	tt.Frame()
+	if _, ok := tt.Find("移取 5 μL 原液 + 4.995 mL 稀释液"); !ok {
+		t.Fatalf("expected Anti-Akt prep instruction, texts=%q", tt.Texts())
+	}
+	tt.Click("定位盒位")
+	tt.Frame()
+	if located != "p-akt" {
+		t.Fatalf("expected OnLocatePantryCode('p-akt'), got %q", located)
+	}
+
+	// Mobile sheet: empty state when no materials exist.
+	emptyDoc, _ := Parse("# 纯笔记\n今天整理了文件夹。\n")
+	ev := &View{Doc: emptyDoc}
+	ett := ui.NewTester(func() {
+		ev.RenderMaterialsMobileSheet(tok)
+	}, 390, 480)
+	ett.Frame()
+	if !ett.HasText("正文写上试剂或配液（如 50 mM Tris-HCl 100 mL）后自动汇总在此") {
+		t.Fatalf("expected calm empty hint in mobile sheet, texts=%q", ett.Texts())
+	}
+
+	// Mobile sheet: immediately expanded (no toggle header), local check circle works without mutating doc.
+	mv := &View{
+		Doc: doc,
+		MaterialsPantryProvider: func() []labguide.PantryStockSnapshot {
+			return pantry
+		},
+		OnLocatePantryCode: func(code string) {
+			located = code
+		},
+	}
+	mtt := ui.NewTester(func() {
+		mv.RenderMaterialsMobileSheet(tok)
+	}, 390, 720)
+	mtt.Frame()
+	if mtt.HasText(summaryLabel) {
+		t.Fatalf("mobile sheet must be expanded directly without collapsible header")
+	}
+	if _, ok := mtt.Find("Tris-HCl"); !ok {
+		t.Fatalf("expected Tris-HCl visible immediately in mobile sheet, texts=%q", mtt.Texts())
+	}
+	mtt.Click("标记已备 Tris-HCl")
+	mtt.Frame()
+	if _, ok := mtt.Find("已备 1/" + strconv.Itoa(len(rows))); !ok {
+		t.Fatalf("expected mobile checked counter '已备 1/%d', texts=%q", len(rows), mtt.Texts())
+	}
+	if mv.Doc.Source != src {
+		t.Fatalf("mobile check circle must NEVER mutate document source")
+	}
+	mtt.Click("Tris-HCl")
+	mtt.Frame()
+	mtt.Click("×2")
+	mtt.Frame()
+	if _, ok := mtt.Find("称取 1.576 g (MW 157.60)，定容至 200 mL"); !ok {
+		t.Fatalf("expected scaled 2x prep in mobile sheet, texts=%q", mtt.Texts())
 	}
 }
 
@@ -709,5 +899,234 @@ func TestPureMarkdownCtrlHoverAndClickDualStage(t *testing.T) {
 	mtt.Frame()
 	if !mEntry.state.PopupShown() {
 		t.Fatalf("expected mobile single tap on underlined span to open locked recipe card")
+	}
+}
+
+func TestFloatingStenoPadKeyboardAndMobileStyleA(t *testing.T) {
+	src := strings.Join([]string{
+		"---",
+		"title: 速记本测试",
+		"---",
+		"",
+		"#@ 配液与孵育 {#step-prep}",
+		"配制 50 mM Tris-HCl 100 mL 缓冲液。",
+		"配制 10 mM DMSO 2 mL。",
+		"使用 @Anti-Akt 1:1000 5 mL 过夜孵育。",
+		"",
+	}, "\n")
+	doc, err := Parse(src)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	pantry := []labguide.PantryStockSnapshot{
+		{
+			ID:           "p-akt",
+			Name:         "Anti-Akt (pan)",
+			Location:     "-20°C 冰箱 · 盒#1",
+			BoxSlot:      "A1",
+			RemainingQty: 15,
+			QtyUnit:      "μL",
+		},
+	}
+
+	located := ""
+	closedMobile := false
+	v := &View{
+		Doc: doc,
+		MaterialsPantryProvider: func() []labguide.PantryStockSnapshot {
+			return pantry
+		},
+		OnLocatePantryCode: func(code string) {
+			located = code
+		},
+		OnCloseMobileMaterials: func() {
+			closedMobile = true
+		},
+	}
+	rows := v.MaterialsRows(time.Now())
+	if len(rows) < 3 {
+		t.Fatalf("expected at least 3 material rows, got %d (%+v)", len(rows), rows)
+	}
+
+	// 1. Dark mode palette must lift paper well above dark canvas.
+	darkTok := theme.GetTokens(ui.DarkTheme())
+	lightTok := theme.GetTokens(ui.LightTheme())
+	darkPal := resolveStenoPalette(darkTok)
+	lightPal := resolveStenoPalette(lightTok)
+	if darkPal.p1Bg == darkTok.Canvas || darkPal.p2Bg == darkPal.p1Bg {
+		t.Fatalf("expected dark mode steno paper surfaces to elevate distinctly above canvas")
+	}
+	if lightPal.p1Bg == lightPal.p2Bg {
+		t.Fatalf("expected light mode P.1 and P.2 paper shades to differ subtly")
+	}
+
+	// 2. Empty doc shows zero collapsed bookmark footprint, yet ToggleStenoPad opens scratchpad.
+	emptyDoc, _ := Parse("# 空白实验\n今天仅做整理。\n")
+	ev := &View{Doc: emptyDoc}
+	ett := ui.NewTester(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ev.RenderFloatingStenoPad(lightTok)
+		})
+	}, 900, 600)
+	ett.Frame()
+	if ett.HasText("材") || ett.HasText("料") {
+		t.Fatalf("expected zero bookmark footprint on 0-material doc, texts=%q", ett.Texts())
+	}
+	ev.ToggleStenoPad()
+	ett.Frame()
+	if !ev.StenoPadOpen() || !ett.HasText("打开草稿速算 →") {
+		t.Fatalf("expected Alt+M / ToggleStenoPad to open empty pad with scratch shortcut, texts=%q", ett.Texts())
+	}
+
+	// 3. Collapsed bookmark -> click opens P.1 in dark mode without unindexed/acid noise.
+	tt := ui.NewTester(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			v.RenderFloatingStenoPad(darkTok)
+		})
+	}, 960, 680)
+	tt.Frame()
+	if !tt.HasText("材") || !tt.HasText(strconv.Itoa(len(rows))) {
+		t.Fatalf("expected right-edge bookmark with count %d, texts=%q", len(rows), tt.Texts())
+	}
+	tt.Click("打开备料速记本")
+	tt.Frame()
+	if !v.StenoPadOpen() || !tt.HasText("备料速记本") || !tt.HasText("P.1/2") {
+		t.Fatalf("expected opened steno pad P.1/2, texts=%q", tt.Texts())
+	}
+	if !tt.HasText("材料 · 盒位") || !tt.HasText("浓度 · 用量") {
+		t.Fatalf("expected Gregg 2-column headers, texts=%q", tt.Texts())
+	}
+	if tt.HasText("未入库") || tt.HasText("浓盐酸") {
+		t.Fatalf("expected zero '未入库' / '浓盐酸' noise, texts=%q", tt.Texts())
+	}
+
+	// 4. Full desktop keyboard flow + strict 3-layer Escape unwind.
+	// P.1: Down moves cursor, Space checks locally without mutating source, Enter flips to P.2.
+	startCur := v.stenoCursor
+	if !v.HandleStenoKey(ui.KeyDown, 0) || v.stenoCursor != startCur+1 {
+		t.Fatalf("expected Down to advance stenoCursor from %d, got %d", startCur, v.stenoCursor)
+	}
+	if !v.HandleStenoKey(ui.KeyUp, 0) || v.stenoCursor != startCur {
+		t.Fatalf("expected Up to decrement stenoCursor back to %d, got %d", startCur, v.stenoCursor)
+	}
+	if !v.HandleStenoKey(ui.KeySpace, 0) || !v.isMaterialChecked(rows[startCur].Key) {
+		t.Fatalf("expected Space to check current row")
+	}
+	if v.Doc.Source != src {
+		t.Fatalf("keyboard check must NOT mutate document source")
+	}
+	// Modified chords must pass through.
+	if v.HandleStenoKey(ui.KeySpace, ui.Ctrl) || v.HandleStenoKey(ui.KeyM, ui.Alt) {
+		t.Fatalf("modified chords (Ctrl/Alt) must not be swallowed by HandleStenoKey")
+	}
+	if !v.HandleStenoKey(ui.KeyEnter, 0) || !v.stenoFlipped {
+		t.Fatalf("expected Enter to flip P.1 -> P.2")
+	}
+	tt.Frame()
+	if !tt.HasText("配液草稿页") || !tt.HasText("P.2/2") || !tt.HasText("临时草稿速算（不写入正文）") {
+		t.Fatalf("expected P.2 prep/scratch page after Enter, texts=%q", tt.Texts())
+	}
+
+	// P.2: 1/2/3/4 scale focused item; [ / ] switch prep items; L locates Anti-Akt.
+	trisKey := ""
+	aktKey := ""
+	for _, r := range rows {
+		if strings.Contains(r.DisplayName, "Tris-HCl") {
+			trisKey = r.Key
+		}
+		if strings.Contains(r.DisplayName, "Anti-Akt") {
+			aktKey = r.Key
+		}
+	}
+	v.stenoSelectFocusKey(rows, trisKey)
+	if !v.HandleStenoKey(ui.Key3, 0) || v.materialScale(trisKey) != 2.0 {
+		t.Fatalf("expected key '3' to select x2 scale, got %v", v.materialScale(trisKey))
+	}
+	if !v.HandleStenoKey(ui.Key1, 0) || v.materialScale(trisKey) != 0.5 {
+		t.Fatalf("expected key '1' to select x0.5 scale, got %v", v.materialScale(trisKey))
+	}
+	if !v.HandleStenoKey(ui.Key4, 0) || v.materialScale(trisKey) != 5.0 {
+		t.Fatalf("expected key '4' to select x5 scale, got %v", v.materialScale(trisKey))
+	}
+	if !v.HandleStenoKey(ui.Key2, 0) || v.materialScale(trisKey) != 1.0 {
+		t.Fatalf("expected key '2' to select x1 scale, got %v", v.materialScale(trisKey))
+	}
+	if !v.HandleStenoKey(ui.KeyBracketRight, 0) || v.stenoFocusKey == trisKey {
+		t.Fatalf("expected ']' to cycle to next prep item")
+	}
+	if !v.HandleStenoKey(ui.KeyBracketLeft, 0) || v.stenoFocusKey != trisKey {
+		t.Fatalf("expected '[' to cycle back to previous prep item")
+	}
+	v.stenoSelectFocusKey(rows, aktKey)
+	if !v.HandleStenoKey(ui.KeyL, 0) || located != "p-akt" {
+		t.Fatalf("expected key 'L' to call OnLocatePantryCode('p-akt'), got %q", located)
+	}
+
+	// Live scratchpad calculation result without mutating document source.
+	v.stenoScratch = "10 mM DMSO 2 mL"
+	v.ensureStenoScratchSig().Set(v.stenoScratch)
+	tt.Frame()
+	if !tt.HasText("移取 1.42 μL，定容至 2 mL") {
+		t.Fatalf("expected live scratchpad result for DMSO, texts=%q", tt.Texts())
+	}
+	if v.Doc.Source != src {
+		t.Fatalf("scratchpad must NEVER mutate document source")
+	}
+
+	// Strict 3-layer Escape:
+	// Tier 1: scratchpad focused -> unfocuses, stays on P.2, pad stays open.
+	v.stenoScratchFocused = true
+	if !v.HandleStenoKey(ui.KeyEscape, 0) {
+		t.Fatalf("expected Esc tier 1 to be consumed")
+	}
+	if v.stenoScratchFocused || !v.stenoFlipped || !v.StenoPadOpen() {
+		t.Fatalf("Esc tier 1 must only unfocus scratchpad (focused=%v flipped=%v open=%v)", v.stenoScratchFocused, v.stenoFlipped, v.StenoPadOpen())
+	}
+	// Tier 2: on P.2 -> flips back to P.1, pad stays open.
+	if !v.HandleStenoKey(ui.KeyEscape, 0) {
+		t.Fatalf("expected Esc tier 2 to be consumed")
+	}
+	if v.stenoFlipped || !v.StenoPadOpen() {
+		t.Fatalf("Esc tier 2 must flip P.2 -> P.1 while staying open (flipped=%v open=%v)", v.stenoFlipped, v.StenoPadOpen())
+	}
+	// Tier 3: on P.1 -> closes pad.
+	if !v.HandleStenoKey(ui.KeyEscape, 0) {
+		t.Fatalf("expected Esc tier 3 to be consumed")
+	}
+	if v.StenoPadOpen() {
+		t.Fatalf("Esc tier 3 must close steno pad")
+	}
+
+	// 5. Mobile Style A sheet close callback + flip back to P.1.
+	mv := &View{
+		Doc: doc,
+		MaterialsPantryProvider: func() []labguide.PantryStockSnapshot {
+			return pantry
+		},
+		OnCloseMobileMaterials: func() {
+			closedMobile = true
+		},
+	}
+	mtt := ui.NewTester(func() {
+		mv.RenderMaterialsMobileSheet(darkTok)
+	}, 390, 560)
+	mtt.Frame()
+	if !mtt.HasText("备料速记本") || !mtt.HasText("P.1/2") {
+		t.Fatalf("expected mobile Style A P.1/2 header, texts=%q", mtt.Texts())
+	}
+	mtt.Click("配液页 ›")
+	mtt.Frame()
+	if !mtt.HasText("配液草稿页") || !mtt.HasText("P.2/2") {
+		t.Fatalf("expected mobile flip to P.2/2, texts=%q", mtt.Texts())
+	}
+	mtt.Click("‹ 材料表")
+	mtt.Frame()
+	if !mtt.HasText("备料速记本") || !mtt.HasText("P.1/2") {
+		t.Fatalf("expected mobile flip back to P.1/2, texts=%q", mtt.Texts())
+	}
+	mtt.Click("关闭速记本")
+	mtt.Frame()
+	if !closedMobile {
+		t.Fatalf("expected mobile close button to invoke OnCloseMobileMaterials")
 	}
 }

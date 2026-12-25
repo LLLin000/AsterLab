@@ -35,9 +35,14 @@ func TestToolsFourSectionNavSOPLibraryAndBenchCalc(t *testing.T) {
 	}, 1280, 820)
 	tt.Frame()
 
-	for _, want := range []string{"储藏室", "参考示例", "孔板速排", "实验台速算"} {
+	for _, want := range []string{"储藏室"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing tool section %q in %v", want, tt.Texts())
+		}
+	}
+	for _, removed := range []string{"参考示例", "孔板速排", "实验台速算"} {
+		if tt.HasText(removed) {
+			t.Fatalf("redundant top nav tab %q should not render in default pantry view", removed)
 		}
 	}
 	for _, legacy := range []string{"标准方案库", "实验参数表", "通用模块模板", "结构化数据导入"} {
@@ -51,10 +56,9 @@ func TestToolsFourSectionNavSOPLibraryAndBenchCalc(t *testing.T) {
 		}
 	}
 
-	// Switch to 参考示例 and clone an example into Design on explicit user demand.
-	if err := tt.Click("参考示例"); err != nil {
-		t.Fatal(err)
-	}
+	// Open 参考示例 programmatically (deep-link) and clone an example into Design on explicit user demand.
+	w.OpenTarget(ToolSOP, "")
+	w.Invalidate()
 	tt.Frame()
 	if !tt.HasText("以此新建实验设计") || !tt.HasText("RT-qPCR 多靶点相对定量标准方案") {
 		t.Fatalf("SOP library missing document preview or clone action: %v", tt.Texts())
@@ -97,10 +101,9 @@ func TestToolsFourSectionNavSOPLibraryAndBenchCalc(t *testing.T) {
 		t.Fatalf("ComputeMasterMix = (%+v, mix=%v, single=%v, err=%v)", rows, mixUL, singleUL, err)
 	}
 
-	// Verify BenchCalc block insert button in UI triggers InsertAsterBlock.
-	if err := tt.Click("实验台速算"); err != nil {
-		t.Fatal(err)
-	}
+	// Verify BenchCalc block insert button in UI triggers InsertAsterBlock (opened programmatically via deep-link).
+	w.OpenTarget(ToolDilution, "")
+	w.Invalidate()
 	tt.Frame()
 	if err := tt.Click("插入配液表到设计"); err != nil {
 		t.Fatal(err)

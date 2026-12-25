@@ -158,28 +158,23 @@ func TestMobileObsidianUnderlayDrawersAndRightBottomSwitcher402x874(t *testing.T
 		t.Fatalf("expected mb-main-stage shifted left so visible left peek strip is ~82px at X=0, veilR=%+v", veilR)
 	}
 
-	// Tap Obsidian-style bottom switcher pill ("切换右侧面板 步骤大纲") -> opens upward floating rounded card.
-	if err := tt.Click("切换右侧面板 步骤大纲"); err != nil {
+	// Tap Obsidian-style bottom switcher pill ("切换右侧面板 文档导览") -> opens upward floating rounded card.
+	if err := tt.Click("切换右侧面板 文档导览"); err != nil {
 		t.Fatalf("click bottom right switcher pill: %v", err)
 	}
 	tt.Frame()
 	advanceMobileFrames(tt, 180*time.Millisecond)
-	for _, want := range []string{"步骤大纲", "速算与计时", "关联与诊断"} {
-		if !tt.HasText(want) {
-			t.Fatalf("expected upward switcher menu option %q, texts=%v", want, tt.Texts())
-		}
+	if !tt.HasText("文档导览") {
+		t.Fatalf("expected upward switcher menu option 文档导览, texts=%v", tt.Texts())
 	}
 	maybeExportVerifyPNG(t, "06_right_underlay_switcher_402x874.png", tt.Image())
 
-	if err := tt.Click("速算与计时"); err != nil {
-		t.Fatalf("select 速算与计时 from upward switcher menu: %v", err)
+	if err := tt.Click("收起面板切换菜单"); err != nil {
+		t.Fatalf("dismiss switcher menu: %v", err)
 	}
 	advanceMobileFrames(tt, 160*time.Millisecond)
-	if s.RightTab != 1 {
-		t.Fatalf("expected RightTab=1 after selecting 速算与计时, got %d", s.RightTab)
-	}
 	if s.mobileExtra().rightSwitcherOpen {
-		t.Fatalf("expected switcher menu to close after selecting tab")
+		t.Fatalf("expected switcher menu to close after dismissing")
 	}
 
 	// Full-screen swipe-close from inside open Right Underlay (middle area drag rightwards).

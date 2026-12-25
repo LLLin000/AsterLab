@@ -187,7 +187,7 @@ func TestSprint25TimerSlashStepCompletionAndInsert(t *testing.T) {
 		t.Fatalf("expected sentinel and '/' stripped, got %q", cleaned)
 	}
 
-	// Verify inserting /step produces clean auto-incremented `#@ 步骤 N` with no `1 1.` duplicate prefix
+	// Verify inserting /step produces clean auto-incremented native `## 步骤 N` with no `1 1.` duplicate prefix
 	src := `---
 asterml: "2.1"
 title: "步骤编号测试"
@@ -201,8 +201,8 @@ stage: planned
 	if err != nil {
 		t.Fatalf("InsertNewHeadingStepInSource #1 failed: %v", err)
 	}
-	if n1 != 2 || !strings.Contains(next1, "#@ 步骤 2") {
-		t.Fatalf("expected '#@ 步骤 2' (n=2), got n=%d\nsource:\n%s", n1, next1)
+	if n1 != 2 || !strings.Contains(next1, "## 步骤 2") {
+		t.Fatalf("expected '## 步骤 2' (n=2), got n=%d\nsource:\n%s", n1, next1)
 	}
 	if strings.Contains(next1, "2 2.") || strings.Contains(next1, "1 1.") {
 		t.Fatalf("duplicate step numbering detected:\n%s", next1)
@@ -212,8 +212,8 @@ stage: planned
 	if err != nil {
 		t.Fatalf("InsertNewHeadingStepInSource #2 failed: %v", err)
 	}
-	if n2 != 3 || !strings.Contains(next2, "#@ 显色读数") || strings.Contains(next2, "#@ 3.") {
-		t.Fatalf("expected leading manual number stripped to '#@ 显色读数' (n=3), got n=%d\nsource:\n%s", n2, next2)
+	if n2 != 3 || !strings.Contains(next2, "## 显色读数") || strings.Contains(next2, "## 3.") {
+		t.Fatalf("expected leading manual number stripped to '## 显色读数' (n=3), got n=%d\nsource:\n%s", n2, next2)
 	}
 }
 

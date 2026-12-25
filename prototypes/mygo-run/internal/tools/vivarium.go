@@ -898,6 +898,10 @@ func vivariumNextStatus(cur string) string {
 }
 
 func renderVivariumView(w *Workspace, tok theme.Tokens) {
+	renderVivariumViewBody(w, tok, true)
+}
+
+func renderVivariumViewBody(w *Workspace, tok theme.Tokens, includeDesktopHeader bool) {
 	c := ui.Current()
 	w.EnsureVivariumLoaded()
 
@@ -956,7 +960,7 @@ func renderVivariumView(w *Workspace, tok theme.Tokens) {
 				})
 			}
 		})
-	} else {
+	} else if includeDesktopHeader {
 		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			renderToolsLensTabs(tok, "viv-view-lens", w.vivariumViewTab, []string{"笼架视图", "动物台账"}, false, func(cur int) {
 				if cur != w.vivariumViewTab {

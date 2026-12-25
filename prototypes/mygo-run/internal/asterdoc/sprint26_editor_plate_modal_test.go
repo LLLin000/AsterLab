@@ -297,14 +297,14 @@ stage: planned
 	if len(executed) != 1 || executed[0].CommandID != "step.create" {
 		t.Fatalf("expected OnExecuteSlash called once with step.create, got %+v", executed)
 	}
-	if !strings.Contains(latestSrc, "#@ 步骤 2") {
-		t.Fatalf("expected '#@ 步骤 2' inserted into source, got:\n%s", latestSrc)
+	if !strings.Contains(latestSrc, "## 步骤 2") {
+		t.Fatalf("expected '## 步骤 2' inserted into source, got:\n%s", latestSrc)
 	}
-	// Also verify standalone fallback when doc has 0 steps inserts '#@ 步骤 1'.
+	// Also verify standalone fallback when doc has 0 steps inserts '## 步骤 1'.
 	emptyDocSrc := "---\nasterml: \"2.1\"\ntitle: \"空文档\"\nstage: planned\n---\n"
 	nextFirst, n1, err := InsertNewHeadingStepInSource(emptyDocSrc, -1, "")
-	if err != nil || n1 != 1 || !strings.Contains(nextFirst, "#@ 步骤 1") {
-		t.Fatalf("expected '#@ 步骤 1' for empty doc, got n=%d err=%v src:\n%s", n1, err, nextFirst)
+	if err != nil || n1 != 1 || !strings.Contains(nextFirst, "## 步骤 1") {
+		t.Fatalf("expected '## 步骤 1' for empty doc, got n=%d err=%v src:\n%s", n1, err, nextFirst)
 	}
 	_ = fmt.Sprintf("")
 }

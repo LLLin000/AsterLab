@@ -19,6 +19,7 @@ import (
 	"github.com/egoist/mygo/ui/mobile"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
+	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 
 	"asterlab-mygo-prototype/internal/labguide"
 	"asterlab-mygo-prototype/internal/theme"
@@ -76,8 +77,6 @@ type liveEditorEntry struct {
 	docOffset          int
 	baseRepls          []editor.Replacement
 	lastNLTextSig      string
-	sparkDocSrc        string
-	sparkBufVer        uint64
 	mobileTouchPending bool
 	mobileTouchSwiped  bool
 	mobileTouchX       float32
@@ -89,9 +88,6 @@ type liveEditorEntry struct {
 	lastHoverCueEnd    int
 	hoverCueSig        *ui.Signal[int]
 	semanticCues       []inlineSemanticCue
-	sparkLineIdx       int
-	sparkHasSug        bool
-	sparkSug           *NLSuggestion
 	stepID             string
 	onCommit           func(nextText string) (ownedSource string)
 }
@@ -193,7 +189,7 @@ func GuardStepHeadingPrefix(prevText, nextText string) (guarded string, changed 
 			continue
 		}
 		pHS, wasStep := ParseHeadingStepLine(pLine)
-		if !wasStep {
+		if !wasStep || !pHS.IsLegacy {
 			continue
 		}
 		if _, stillStep := ParseHeadingStepLine(nLine); stillStep {
@@ -258,9 +254,10 @@ type liveCalloutHooks struct {
 	enrichNotice      func(codeOrID string) string
 	lookupCage        func(codeOrID string) (CageHoverInfo, bool)
 	pantrySnaps       []labguide.PantryStockSnapshot
-	openDilutionKey   string
-	setOpenDilution   func(key, tokenStr string)
-	renderDilutionPop func(anchor ui.Element, popKey, tokenStr string, globalStart, globalEnd int)
+	openDilutionKey     string
+	setOpenDilution     func(key, tokenStr string)
+	renderDilutionPop   func(anchor ui.Element, popKey, tokenStr string, globalStart, globalEnd int)
+	onToggleHeadingRole func(absLineStart int, asStep bool)
 }
 
 // ComputeLivePreviewDecorations builds MyGo editor LineStyles, Replacements, and Diagnostics
@@ -388,80 +385,66 @@ func computeLivePreviewDecorationsFull(
 			continue
 		}
 
-		// 1a. AsterML orthogonal hierarchical step header (`#@ 主步骤` / `##@ 子步骤`)
+		// 1a-meta. Standalone `<!-- aster:step ... -->` / `<!-- aster:section -->` metadata line -> 0-height invisible on non-active lines.
+		if isStMeta, isSecMeta, _ := coreasterdoc.ParseStandaloneAsterComment(lineText); isStMeta || isSecMeta {
+			if !isActive {
+				styles = append(styles, editor.LineStyle{
+					Line:       lineIdx,
+					Font:       editor.Font{Family: fontFamily, Size: 1},
+					LineHeight: 0.01,
+				})
+				repls = append(repls, editor.Replacement{
+					Start: lineStart,
+					End:   lineStart + len(lineText),
+					Text:  "",
+				})
+			}
+			lineStart += len(rawLine)
+			continue
+		}
+
+		// 1a. AsterML step header (Z1 minimalist single-axis tabular number typography):
+		//   - Legacy `#@ 主步骤` / `##@ 子步骤`
+		//   - Standard `# / ## / ### 标题 <!-- aster:step ... -->`
+		//   - Model-inferred native `# / ## / ### 标题` (p >= 0.75)
 		if hs, isStep := ParseHeadingStepLine(lineText); isStep {
 			var sn *StepNode
 			if stepTree != nil {
 				sn = stepTree.ByLineStart[docOffset+lineStart]
 			}
-			isMainStep := sn == nil || sn.Depth == 0
-			fSize := float32(tok.TextSection)
-			lh := float32(1.48)
-			weight := 600
-			if isMainStep {
-				fSize = float32(tok.TextSection) + 2
-				lh = 1.56
-				weight = 600
-			}
+			pillLabel, _, _, fSize, weight, lh, _ := stepHeaderZ1Typography(sn, tok)
 			styles = append(styles, editor.LineStyle{
 				Line:       lineIdx,
 				Font:       editor.Font{Family: fontFamily, Size: fSize, Weight: weight},
 				LineHeight: lh,
 			})
-			if !isActive || isStep {
-				pillLabel := "STEP 1"
-				if sn != nil {
-					if sn.Depth == 0 {
-						pillLabel = "STEP " + sn.Number
-					} else {
-						pillLabel = sn.Number
-					}
-				}
-				// Hide `#@ ` (and redundant manual numbering like "1. " or "01 ") on both resting and active lines
-				// so beginners never see raw `#@` syntax to accidentally delete and never see double numbering ("STEP 1  1.").
+			showPill := hs.IsLegacy || !isActive
+			if showPill {
+				// Hide `#@ ` (legacy) or `## ` (standard non-active) and redundant manual numbering
+				// so users never see raw `#@` syntax or double numbering ("1.  1.").
+				// Render via native same-run Text + Color so the number locks onto the EXACT
+				// sub-pixel baseline and x=0 left axis of the heading glyphs.
 				pillEnd := lineStart + hs.PrefixEnd
 				if hs.PrefixEnd < len(lineText) {
 					pillEnd += LeadingStepNumberPrefixLen(lineText[hs.PrefixEnd:])
 				}
-				if isMainStep {
-					// Scheme B Mainline Stage Header Pill: soft accent wash + leading 6px dot (no heavy side stripe)
-					pillW := estimateStepPillWidth(pillLabel, float32(tok.TextMeta)) + float32(tok.Spacing8) + float32(tok.Spacing8)
-					repls = append(repls, editor.Replacement{
-						Start: lineStart,
-						End:   pillEnd,
-						Width: pillW,
-						Label: pillLabel,
-						Content: func(e ui.Element, r editor.Replacement) {
-							e.Children(func() {
-								ui.Row().Style(style.Align(style.Center), style.Justify(style.Start), style.Padding(0, float32(tok.Spacing8), 0, 0)).Children(func() {
-									ui.Row().Style(style.Height(float32(tok.Spacing24)), style.Padding(0, float32(tok.Spacing8)), style.Gap(float32(tok.Spacing4)+float32(tok.Spacing4)*0.5), style.Align(style.Center), style.AlignSelf(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(0)).Children(func() {
-										ui.Box().Style(style.Width(float32(tok.Spacing8)*0.75), style.Height(float32(tok.Spacing8)*0.75), style.Radius(float32(tok.PillRadius)), style.Background(tok.Accent))
-										ui.Text(pillLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
-									})
-								})
-							})
-						},
-					})
-				} else {
-					// Scheme B2 Sub-Step Header Pill: crisp quiet muted number pill (continuous rail is drawn by container!)
-					pillW := estimateStepPillWidth(pillLabel, float32(tok.TextMeta))
-					repls = append(repls, editor.Replacement{
-						Start: lineStart,
-						End:   pillEnd,
-						Width: pillW,
-						Label: pillLabel,
-						Content: func(e ui.Element, r editor.Replacement) {
-							e.Children(func() {
-								ui.Row().Style(style.Align(style.Center), style.Justify(style.Start), style.Padding(0, float32(tok.Spacing8), 0, 0)).Children(func() {
-									ui.Row().Style(style.Height(float32(tok.Spacing24)-4), style.Padding(0, float32(tok.Spacing8)*0.85), style.Align(style.Center), style.AlignSelf(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Elevated), style.BorderWidth(0)).Children(func() {
-										ui.Text(pillLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
-									})
-								})
-							})
-						},
-					})
-				}
-				if hs.AttrStart >= 0 && hs.AttrEnd > hs.AttrStart {
+				repls = append(repls, editor.Replacement{
+					Start: lineStart,
+					End:   pillEnd,
+					Text:  pillLabel + " ",
+					Color: tok.TextMuted,
+					Label: pillLabel,
+				})
+				if !hs.IsLegacy {
+					// Hide standard HTML metadata comment ` <!-- aster:step ... -->` completely (0-width invisible metadata).
+					if commRawStart, commRawEnd, isStepC, _, _ := coreasterdoc.ParseHeadingMetaComment(lineText); isStepC && commRawStart >= 0 {
+						repls = append(repls, editor.Replacement{
+							Start: lineStart + commRawStart,
+							End:   lineStart + commRawEnd,
+							Text:  "",
+						})
+					}
+				} else if hs.AttrStart >= 0 && hs.AttrEnd > hs.AttrStart {
 					// UI-02: Only surface step time anchors when an active window timer references it;
 					// otherwise hide raw `{#t0}` syntax cleanly so headings stay focused for bench scientists.
 					if hs.Anchor != "" && usedAnchors[hs.Anchor] {
@@ -612,11 +595,18 @@ func computeLivePreviewDecorationsFull(
 			continue
 		}
 
-		// 1b. Plain Headings (# .. ####) -> Editorial typographic scale + crisp breathing
+		// 1b. Plain Headings (# .. ####) -> Editorial typographic scale + inferred step pills + 0-width hidden comments
 		if m := reMDHeading.FindStringSubmatchIndex(lineText); m != nil {
 			level := m[3] - m[2]
+			var snInferred *StepNode
+			if stepTree != nil && level <= 6 {
+				if cand := stepTree.ByLineStart[docOffset+lineStart]; cand != nil && cand.SourceKind == "heading" {
+					snInferred = cand
+				}
+			}
 			var fSize float32
 			var lh float32 = 1.45
+			weight := 600
 			switch level {
 			case 1:
 				fSize = float32(tok.TextPage)
@@ -631,16 +621,42 @@ func computeLivePreviewDecorationsFull(
 				fSize = float32(tok.TextProse)
 				lh = 1.45
 			}
+			var pillLabel string
+			if snInferred != nil {
+				pillLabel, _, _, fSize, weight, lh, _ = stepHeaderZ1Typography(snInferred, tok)
+			}
 			styles = append(styles, editor.LineStyle{
 				Line:       lineIdx,
-				Font:       editor.Font{Family: fontFamily, Size: fSize, Weight: 600},
+				Font:       editor.Font{Family: fontFamily, Size: fSize, Weight: weight},
 				LineHeight: lh,
 			})
 			if !isActive {
-				repls = append(repls, editor.Replacement{
-					Start: lineStart + m[0],
-					End:   lineStart + m[1],
-				})
+				if snInferred != nil {
+					pillEnd := lineStart + m[1]
+					if m[1] < len(lineText) {
+						pillEnd += LeadingStepNumberPrefixLen(lineText[m[1]:])
+					}
+					repls = append(repls, editor.Replacement{
+						Start: lineStart + m[0],
+						End:   pillEnd,
+						Text:  pillLabel + " ",
+						Color: tok.TextMuted,
+						Label: pillLabel,
+					})
+				} else {
+					repls = append(repls, editor.Replacement{
+						Start: lineStart + m[0],
+						End:   lineStart + m[1],
+					})
+				}
+				// Fold trailing ` <!-- aster:section -->` or ` <!-- aster:step ... -->` to 0-width invisible metadata.
+				if commRawStart, commRawEnd, isStepC, isSecC, _ := coreasterdoc.ParseHeadingMetaComment(lineText); (isStepC || isSecC) && commRawStart >= m[1] {
+					repls = append(repls, editor.Replacement{
+						Start: lineStart + commRawStart,
+						End:   lineStart + commRawEnd,
+						Text:  "",
+					})
+				}
 			}
 		}
 
@@ -1649,6 +1665,64 @@ func formatRelationChipLabel(ir InlineRelation, rr ResolvedRelation, hasResolved
 	return strings.Join(parts, " · ")
 }
 
+func stepHeaderZ1Typography(sn *StepNode, tok theme.Tokens) (label string, numFontSize float32, numWeight style.Weight, titleFontSize float32, titleWeight int, lineHeight float32, rightPad float32) {
+	depth := 0
+	rawNum := "1"
+	if sn != nil {
+		depth = sn.Depth
+		if strings.TrimSpace(sn.Number) != "" {
+			rawNum = strings.TrimSpace(sn.Number)
+		}
+	}
+	switch {
+	case depth <= 0:
+		label = rawNum + "."
+		if strings.HasSuffix(rawNum, ".") {
+			label = rawNum
+		}
+		numFontSize = float32(tok.TextSection) + 3
+		numWeight = style.Semibold
+		titleFontSize = float32(tok.TextSection) + 3
+		titleWeight = 600
+		lineHeight = 1.35
+		rightPad = float32(tok.Spacing4)
+	case depth == 1:
+		label = rawNum
+		numFontSize = float32(tok.TextSection) + 1
+		numWeight = style.Medium
+		titleFontSize = float32(tok.TextSection) + 1
+		titleWeight = 600
+		lineHeight = 1.35
+		rightPad = float32(tok.Spacing4)
+	default:
+		label = rawNum
+		numFontSize = float32(tok.TextBody)
+		numWeight = style.Regular
+		titleFontSize = float32(tok.TextBody)
+		titleWeight = 500
+		lineHeight = 1.35
+		rightPad = float32(tok.Spacing4)
+	}
+	return
+}
+
+func estimateZ1StepNumberWidth(label string, fontSize, rightPad float32) float32 {
+	var w float32
+	for _, r := range label {
+		switch {
+		case r == '.':
+			w += fontSize * 0.32
+		case r >= '0' && r <= '9':
+			w += fontSize * 0.62
+		case r > 0x7F:
+			w += fontSize * 1.02
+		default:
+			w += fontSize * 0.56
+		}
+	}
+	return w + rightPad + 2
+}
+
 func estimateStepPillWidth(label string, fontSize float32) float32 {
 	// Include outer spacing, 3px left accent stripe, inner padding, and bold glyph advance
 	// so scaled UIs (1.2x/1.5x) never truncate "STEP 1" into "STE...".
@@ -2207,7 +2281,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		fontFamily = t.Font
 	}
 	st.Font = editor.Font{Family: fontFamily, Size: float32(tok.TextProse)}
-	st.LineHeight = 1.62
+	st.LineHeight = 1.65
 
 	// Obsidian-aligned single modifier key: Ctrl (Cmd on macOS) for inline semantic whisper/card.
 	// Alt+Hover realtime polling is retired; Alt+Enter explicit keyboard command remains intact.
@@ -2227,27 +2301,6 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		}
 		lineIdx = strings.Count(bufStr[:lnStart], "\n")
 		return lineIdx, lnStart, lnEnd
-	}
-	lineBoundsForIndex := func(bufStr string, targetLine int) (lnStart, lnEnd int, ok bool) {
-		if targetLine < 0 {
-			return 0, 0, false
-		}
-		cur := 0
-		pos := 0
-		for cur < targetLine {
-			nl := strings.IndexByte(bufStr[pos:], '\n')
-			if nl < 0 {
-				return 0, 0, false
-			}
-			pos += nl + 1
-			cur++
-		}
-		lnStart = pos
-		lnEnd = len(bufStr)
-		if nl := strings.IndexByte(bufStr[pos:], '\n'); nl >= 0 {
-			lnEnd = pos + nl
-		}
-		return lnStart, lnEnd, true
 	}
 	// UI-21: Per-document line suggestion cache — guarantees AnalyzeLabSentenceWithContext
 	// (including SciGraph + ONNX inference) runs AT MOST ONCE per unique line while Alt is held
@@ -2738,6 +2791,9 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					v.invalidate()
 				})
 			},
+			onToggleHeadingRole: func(absLineStart int, asStep bool) {
+				v.ToggleHeadingRoleAtLine(absLineStart, asStep)
+			},
 		}
 		styles, repls, diags := computeLivePreviewDecorationsFull(
 			curBuf,
@@ -3079,93 +3135,6 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				}
 			}
 		})
-
-		hasActiveDilSug := false
-		if focused {
-			for _, c := range entry.semanticCues {
-				if c.LineIdx == activeLine && c.Kind == inlineCueCalc {
-					hasActiveDilSug = true
-					break
-				}
-			}
-		}
-		// UI-21: Strictly memoized per (docSource, bufferVersion, activeLine) — zero per-frame SciGraph/ONNX churn!
-		if !readOnly && focused && !hasActiveDilSug && (v.nlHover == nil || v.nlHover.editorKey != key) {
-			if lnStart, lnEnd, ok := lineBoundsForIndex(curBuf, activeLine); ok {
-				if entry.sparkDocSrc != curDocSrc || entry.sparkBufVer != ver || entry.sparkLineIdx != activeLine {
-					entry.sparkDocSrc = curDocSrc
-					entry.sparkBufVer = ver
-					entry.sparkLineIdx = activeLine
-					lnTxt := strings.TrimSpace(curBuf[lnStart:lnEnd])
-					if len([]rune(lnTxt)) >= 6 {
-						sugs := lookupLineSuggestionsCached(lnTxt, entry.docOffset+lnStart, nil)
-						if len(sugs) > 0 && sugs[0] != nil {
-							entry.sparkHasSug = true
-							entry.sparkSug = sugs[0]
-						} else {
-							entry.sparkHasSug = false
-							entry.sparkSug = nil
-						}
-					} else {
-						entry.sparkHasSug = false
-						entry.sparkSug = nil
-					}
-				}
-				if entry.sparkHasSug && entry.sparkSug != nil {
-					lineTop := float32(st.LineTop(activeLine) - st.ScrollY())
-					lineBot := float32(st.LineTop(activeLine+1) - st.ScrollY())
-					lineH := lineBot - lineTop
-					if lineH < float32(tok.TextProse)*1.3 {
-						lineH = float32(tok.TextProse) * 1.62
-					}
-					if v.MobileCompact {
-						btnH := float32(tok.Spacing32)
-						sparkBtn := ui.ButtonBase().Key(fmt.Sprintf("nl-spark-mb:%s:%d", key, activeLine)).
-							Style(style.Position(style.Absolute), style.Top(lineTop+(lineH-btnH)/2), style.Right(2), style.Height(btnH), style.Padding(0, float32(tok.Spacing12)), style.Align(style.Center), style.Justify(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(1), style.BorderColor(tok.Accent.Alpha(0.45))).
-							Label("✨ 转结构")
-						sparkBtn.Children(func() {
-							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-								ui.Icon(lucide.Sparkles()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.Accent))
-								ui.Text("转结构").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
-							})
-						})
-						sparkBtn.OnClick(func() {
-							v.OpenMobileNLSheetForLine(key, curBuf, lnStart)
-							v.invalidate()
-						})
-					} else {
-						chipIcon, chipLbl := shortNLChipLabel(entry.sparkSug)
-						btnH := float32(tok.Spacing24) - 2
-						sparkBtn := ui.ButtonBase().Key(fmt.Sprintf("nl-spark:%s:%d", key, activeLine)).
-							Style(
-								style.Position(style.Absolute),
-								style.Top(lineTop+(lineH-btnH)/2),
-								style.Right(2),
-								style.Height(btnH),
-								style.Padding(0, float32(tok.Spacing8)),
-								style.Align(style.Center),
-								style.Justify(style.Center),
-								style.Radius(float32(tok.ControlRadius)),
-								style.Background(tok.AccentSoftBg),
-								style.BorderWidth(0),
-								style.Hover(style.Background(tok.SelectedRow)),
-							).
-							Label("转为" + chipLbl + "组件")
-						sparkBtn.Children(func() {
-							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-								ui.Icon(chipIcon).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Accent))
-								ui.Text(chipLbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Accent), style.SingleLine(true))
-							})
-						})
-						components.Tooltip(sparkBtn, "转为交互组件（点击或 Alt+Enter）")
-						sparkBtn.OnClick(func() {
-							activateNLHoverForLine(curBuf, lnStart, true)
-							v.invalidate()
-						})
-					}
-				}
-			}
-		}
 
 		// Render colorful left-to-right luminous sweep on the exact hovered sentence + non-occluding popover BELOW it
 		if !readOnly && v.nlHover != nil && v.nlHover.editorKey == key && v.nlHover.sug != nil {
@@ -4399,6 +4368,21 @@ func (v *View) renderMobilePickerSheet(tok theme.Tokens) {
 			})
 		})
 	})
+}
+
+// ToggleHeadingRoleAtLine explicitly marks a standard Markdown `# / ## / ###` heading
+// at absLineStart as `<!-- aster:step -->` (asStep=true) or `<!-- aster:section -->` (asStep=false).
+func (v *View) ToggleHeadingRoleAtLine(absLineStart int, asStep bool) bool {
+	if v == nil || v.Doc == nil || v.OnChange == nil {
+		return false
+	}
+	nextSrc, err := coreasterdoc.ToggleHeadingRoleCommentInSource(v.Doc.Source, absLineStart, asStep)
+	if err != nil {
+		return false
+	}
+	v.OnChange(nextSrc)
+	v.invalidate()
+	return true
 }
 
 func (v *View) applyMobileSlashSelection(si SlashCommandItem) {

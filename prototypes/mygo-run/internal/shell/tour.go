@@ -67,8 +67,8 @@ var workbenchTourSteps = []tourStepSpec{
 		Title:   "步骤大纲、计时与质检随手看",
 		Summary: "长方案按步骤跳转，同时自动核对对照组、样本量与照片。",
 		Tips: []string{
-			"点击右下角指南图标可随时重看导览，也可从命令面板（Ctrl+K）打开",
-			"按 Ctrl+K 快速切文档，Ctrl+Shift+F 搜索全部实验记录",
+			"点击右下角指南图标可随时重看导览，也可从命令面板（Ctrl+P）打开",
+			"按 Ctrl+O 快速切文档，Ctrl+P 打开命令，Ctrl+Shift+F 搜索全部实验记录",
 		},
 		Region: "right",
 	},

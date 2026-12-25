@@ -174,7 +174,109 @@ func TestPantryBoxUIDrillDownNavigationAndSelection(t *testing.T) {
 		t.Fatalf("click back to shelf failed: %v", err)
 	}
 	tt.Frame()
-	if w.activeBoxID != "" || !tt.HasText("+ 收纳盒") {
+	if w.activeBoxID != "" || !tt.HasText("+ 盒") {
 		t.Fatalf("expected return to Level 1 shelf, activeBox=%q", w.activeBoxID)
+	}
+}
+
+func TestPantryBoxLayeredEscapeBackNavigation(t *testing.T) {
+	items := []runs.PantryItem{
+		{ID: "p-ab", Name: "兔抗-VEGFA 一抗", Location: "-80°C", Status: "opened", Revision: 1},
+		{ID: "p-loose", Name: "游离冻存管", Location: "-80°C", Status: "unopened", Revision: 1},
+	}
+	meta := map[string]PantryItemMeta{
+		"p-ab": {BoxID: "box-1", BoxSlot: "C2"},
+	}
+	boxes := []PantryBox{
+		{ID: "box-1", Name: "抗体冻存盒 #1", Kind: BoxCryo9x9, ZoneKey: "-80", Rows: 9, Cols: 9},
+	}
+	w := New(Callbacks{
+		ListPantry: func() (runs.PantryLedger, error) {
+			return runs.PantryLedger{Items: items}, nil
+		},
+		LoadPantryMeta:  func() (map[string]PantryItemMeta, error) { return meta, nil },
+		LoadPantryBoxes: func() ([]PantryBox, error) { return boxes, nil },
+	})
+
+	tt := ui.NewTester(func() {
+		View(w)
+	}, 1360, 920)
+	tt.Frame()
+
+	// Drill down into box-1.
+	if err := tt.Click("打开盒子 抗体冻存盒 #1"); err != nil {
+		t.Fatalf("click box sticker failed: %v", err)
+	}
+	tt.Frame()
+	if w.activeBoxID != "box-1" {
+		t.Fatalf("expected activeBoxID=box-1, got %q", w.activeBoxID)
+	}
+
+	// Sub-state 1: Move slot mode -> 1st Esc exits move mode, stays in box.
+	w.boxMoveItemID = "p-ab"
+	w.boxMoveFromSlot = "C2"
+	w.Invalidate()
+	tt.Frame()
+	tt.KeyPress(0, ui.KeyEscape)
+	tt.Frame()
+	if w.boxMoveItemID != "" || w.boxMoveFromSlot != "" {
+		t.Fatalf("expected Esc to exit move mode, got item=%q from=%q", w.boxMoveItemID, w.boxMoveFromSlot)
+	}
+	if w.activeBoxID != "box-1" {
+		t.Fatalf("expected Esc from move mode to keep box open, activeBox=%q", w.activeBoxID)
+	}
+
+	// Sub-state 2: Batch placement mode (>1 tubes) -> Esc resets to 1, stays in box.
+	w.boxBatchCountStr = "6"
+	w.Invalidate()
+	tt.Frame()
+	tt.KeyPress(0, ui.KeyEscape)
+	tt.Frame()
+	if w.boxBatchCountStr != "1" {
+		t.Fatalf("expected Esc to reset batch count to 1, got %q", w.boxBatchCountStr)
+	}
+	if w.activeBoxID != "box-1" {
+		t.Fatalf("expected Esc from batch mode to keep box open, activeBox=%q", w.activeBoxID)
+	}
+
+	// Sub-state 3: Spotlight highlight -> Esc clears spotlight, stays in box.
+	w.ActivateBoxSpotlight("box-1", "C2", "兔抗-VEGFA 一抗")
+	tt.Frame()
+	tt.KeyPress(0, ui.KeyEscape)
+	tt.Frame()
+	if w.pantryS5().spotlightBoxID != "" {
+		t.Fatalf("expected Esc to clear box spotlight, got %q", w.pantryS5().spotlightBoxID)
+	}
+	if w.activeBoxID != "box-1" {
+		t.Fatalf("expected Esc from spotlight to keep box open, activeBox=%q", w.activeBoxID)
+	}
+
+	// Sub-state 4: Edit box dialog with delete confirmation -> Esc cancels confirm first, then closes dialog, stays in box.
+	w.OpenEditBoxDialog(boxes[0])
+	w.boxConfirmDel = true
+	w.Invalidate()
+	tt.Frame()
+	tt.KeyPress(0, ui.KeyEscape)
+	tt.Frame()
+	if w.boxConfirmDel {
+		t.Fatalf("expected 1st Esc in box dialog to cancel delete confirmation")
+	}
+	if !w.PantryBoxDialogOpen || w.activeBoxID != "box-1" {
+		t.Fatalf("expected box dialog and box interior to remain open after canceling delete confirmation, dlg=%v box=%q", w.PantryBoxDialogOpen, w.activeBoxID)
+	}
+	tt.KeyPress(0, ui.KeyEscape)
+	tt.Frame()
+	if w.PantryBoxDialogOpen {
+		t.Fatalf("expected 2nd Esc to close box edit dialog")
+	}
+	if w.activeBoxID != "box-1" {
+		t.Fatalf("expected closing box edit dialog to keep box interior open, box=%q", w.activeBoxID)
+	}
+
+	// Final Esc: closes box interior view back to Level 1 shelf.
+	tt.KeyPress(0, ui.KeyEscape)
+	tt.Frame()
+	if w.activeBoxID != "" || !tt.HasText("+ 盒") {
+		t.Fatalf("expected final Esc to return to Level 1 shelf, activeBox=%q", w.activeBoxID)
 	}
 }

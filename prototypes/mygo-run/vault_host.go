@@ -2011,16 +2011,12 @@ func (a *app) syncActiveDocCompanionState(relPath, source string, doc *asterdoc.
 		a.shell.CurrentBacklinks = a.vaultIndex.BacklinksFor(relPath)
 		a.shell.VaultTimers = a.vaultIndex.ActiveTimers()
 	}
-	knownPantry := map[string]bool{}
 	var matchedReagents []shell.MatchedReagentItem
 	var pantryDiags []shell.DiagnosticItem
 	if a.tools != nil {
 		srcLower := strings.ToLower(source)
 		seenReag := map[string]bool{}
 		for _, p := range a.tools.Pantry.Items {
-			if p.LabelCode != "" {
-				knownPantry[strings.TrimSpace(p.LabelCode)] = true
-			}
 			pName := strings.TrimSpace(p.Name)
 			if len([]rune(pName)) < 2 || seenReag[pName] {
 				continue
@@ -2088,39 +2084,8 @@ func (a *app) syncActiveDocCompanionState(relPath, source string, doc *asterdoc.
 	}
 	a.shell.CurrentMatchedReagents = matchedReagents
 
-	rep := astercore.AssessDocument(doc, knownPantry)
-	diags := make([]shell.DiagnosticItem, 0, len(pantryDiags)+len(rep.Diagnostics))
-	diags = append(diags, pantryDiags...)
-	for _, d := range rep.Diagnostics {
-		diags = append(diags, shell.DiagnosticItem{
-			Code:       d.Code,
-			Severity:   string(d.Severity),
-			Path:       d.Path,
-			Message:    d.Message,
-			NextAction: d.NextAction,
-		})
-	}
-	a.shell.CurrentDiagnostics = diags
-
-	var docSugs []shell.DocSuggestionItem
-	if doc != nil {
-		sRep := asterdoc.SuggestDocumentModules(doc)
-		for _, sg := range sRep.Suggestions {
-			if strings.TrimSpace(sg.YAML) == "" {
-				continue
-			}
-			docSugs = append(docSugs, shell.DocSuggestionItem{
-				Line:         sg.Line,
-				ByteOffset:   sg.ByteOffset,
-				Kind:         sg.Kind,
-				KindLabel:    sg.KindLabel,
-				Summary:      sg.Summary,
-				OriginalLine: sg.OriginalLine,
-				YAML:         sg.YAML,
-			})
-		}
-	}
-	a.shell.CurrentDocSuggestions = docSugs
+	a.shell.CurrentDiagnostics = pantryDiags
+	a.shell.CurrentDocSuggestions = nil
 
 	if a.vaultIndex != nil {
 		idx := a.vaultIndex

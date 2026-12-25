@@ -6,7 +6,6 @@ import (
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo/ui"
 
-	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 )
 
@@ -174,21 +173,6 @@ func (s *Shell) ensureCommandRegistry() *kit.CommandRegistry {
 			ID: "app.settings", Title: "打开设置", Subtitle: "配置外观主题、界面密度、快捷键与更新",
 			Category: "系统", DefaultShortcut: "Ctrl+,", Icon: lucide.Settings(),
 			Run: func() { s.VaultSettingsOpen = true },
-		},
-		{
-			ID: "theme.preset.paper", Title: "切换配色：纯净白纸 (默认)", Subtitle: "100% 纯净白纸底搭配冷灰层次",
-			Category: "外观",
-			Run:      func() { s.ThemePreset = theme.PresetPaper; s.notifySettingsChanged(); s.Invalidate() },
-		},
-		{
-			ID: "theme.preset.zinc", Title: "切换配色：冷银极简 (Cool Zinc)", Subtitle: "中性冷灰底配纯白卡片",
-			Category: "外观",
-			Run:      func() { s.ThemePreset = theme.PresetZinc; s.notifySettingsChanged(); s.Invalidate() },
-		},
-		{
-			ID: "theme.preset.warm", Title: "切换配色：经典暖润实验纸 (Warm Paper)", Subtitle: "温润米白护眼纸面 (#f7f6f3)",
-			Category: "外观",
-			Run:      func() { s.ThemePreset = theme.PresetWarm; s.notifySettingsChanged(); s.Invalidate() },
 		},
 	}
 	for _, sp := range specs {

@@ -300,19 +300,25 @@ func TestBuildMaterialsTableAggregationAndNotices(t *testing.T) {
 		t.Fatalf("expected Akt-Ab recipe & low-stock notice, got %+v", ab)
 	}
 
-	// TRIzol: 1 mL + expired + hazard tags.
+	// TRIzol: 1 mL + expired (Notices has ONLY stock/expiry alerts; SafetyTip has 1 calm tip).
 	trizol, ok := byName["TRIzol"]
-	if !ok || !containsStr(trizol.Notices, "已过期") || !containsStr(trizol.Notices, "有毒 · 通风橱") {
-		t.Fatalf("expected TRIzol expired & toxic notices, got %+v", trizol)
+	if !ok || !containsStr(trizol.Notices, "已过期") || containsStr(trizol.Notices, "有毒 · 通风橱") {
+		t.Fatalf("expected TRIzol expired-only notices (no hazard tag stacking), got %+v", trizol)
+	}
+	if trizol.SafetyTip == "" || !strings.Contains(trizol.SafetyTip, "通风橱") {
+		t.Fatalf("expected TRIzol concise SafetyTip, got %+v", trizol)
 	}
 	if trizol.RequiredQty != 1 || trizol.RequiredUnit != "mL" {
 		t.Fatalf("expected TRIzol 1 mL, got %g %s", trizol.RequiredQty, trizol.RequiredUnit)
 	}
 
-	// Uncataloged hazard: 多聚甲醛.
+	// Uncataloged hazard: 多聚甲醛 (no stacked Notices, concise SafetyTip only).
 	pfa, ok := byName["多聚甲醛"]
-	if !ok || pfa.InPantry || !containsStr(pfa.Notices, "致癌/致突变") {
-		t.Fatalf("expected uncataloged 多聚甲醛 hazard row, got %+v", pfa)
+	if !ok || pfa.InPantry || len(pfa.Notices) != 0 {
+		t.Fatalf("expected uncataloged 多聚甲醛 row with empty Notices, got %+v", pfa)
+	}
+	if pfa.SafetyTip == "" || !strings.Contains(pfa.SafetyTip, "通风橱") {
+		t.Fatalf("expected uncataloged 多聚甲醛 concise SafetyTip, got %+v", pfa)
 	}
 
 	// Email must NOT become a material row.
@@ -400,4 +406,224 @@ func containsStr(slice []string, target string) bool {
 		}
 	}
 	return false
+}
+
+func TestHazardHyphenAndCompoundBoundaries(t *testing.T) {
+	// Hyphenated salts/buffers/terms MUST NOT falsely match standalone strong acids/bases/gases.
+	noAcidHits := []string{
+		"配制 50 mM Tris-HCl 100 mL 缓冲液",
+		"Guanidine-HCl 6 M lysis buffer",
+		"L-Cysteine-HCl monohydrate solution",
+		"Dopamine-HCl stock 10 mM",
+		"TCEP-HCl reducing buffer",
+		"Wash membrane with PBS-T three times",
+		"Co-IP lysis and co-culture assay",
+		"三羟甲基氨基甲烷盐酸盐缓冲液",
+	}
+	for _, line := range noAcidHits {
+		for _, h := range ScanLineHazards(line) {
+			if h.CanonicalName == "浓盐酸" || h.CanonicalName == "氢氧化钠" || h.CanonicalName == "一氧化碳" {
+				t.Errorf("ScanLineHazards(%q) falsely matched %q: %+v", line, h.CanonicalName, h)
+			}
+		}
+	}
+	// Standalone strong acids/bases MUST still match.
+	mustMatch := []struct {
+		line string
+		want string
+	}{
+		{"用 HCl 调节 pH 至 7.4", "浓盐酸"},
+		{"加入 1 mL 浓盐酸", "浓盐酸"},
+		{"加入HCl溶液", "浓盐酸"},
+		{"用 NaOH 颗粒配制 1 M 溶液", "氢氧化钠"},
+		{"1 M KOH 清洗", "氢氧化钾"},
+		{"48% HF 刻蚀", "氢氟酸"},
+		{"98% H2SO4 消化", "浓硫酸"},
+		{"用盐酸调节 pH", "浓盐酸"},
+	}
+	for _, tc := range mustMatch {
+		hits := ScanLineHazards(tc.line)
+		found := false
+		for _, h := range hits {
+			if h.CanonicalName == tc.want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("ScanLineHazards(%q) missed %q (got %+v)", tc.line, tc.want, hits)
+		}
+	}
+}
+
+func TestPantryDotRefNoGarbageRow(t *testing.T) {
+	pantry := []PantryStockSnapshot{
+		{ID: "P001", Name: "Anti-Akt (pan)", Location: "-20°C 冰箱", BoxSlot: "盒#1 · A1", RemainingQty: 15, QtyUnit: "μL"},
+	}
+	doc := "## 抗体孵育\n取 @pantry.P001 5 μL 加入封闭液，另记 @pantry.P999 10 μL。\n"
+	rows := BuildMaterialsTable(doc, pantry, time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC))
+	for _, r := range rows {
+		if strings.EqualFold(r.DisplayName, "pantry") || strings.EqualFold(r.Key, "ref:pantry") {
+			t.Fatalf("garbage pantry row emitted: %+v", r)
+		}
+	}
+	byName := map[string]MaterialRow{}
+	for _, r := range rows {
+		byName[r.DisplayName] = r
+	}
+	akt, ok := byName["Anti-Akt (pan)"]
+	if !ok || !akt.InPantry || akt.PantryID != "P001" {
+		t.Fatalf("expected @pantry.P001 to resolve to Anti-Akt (pan), got rows=%+v", rows)
+	}
+	if akt.RequiredQty != 5 || akt.RequiredUnit != "μL" {
+		t.Fatalf("expected Anti-Akt 5 μL, got %g %s", akt.RequiredQty, akt.RequiredUnit)
+	}
+	if _, ok := byName["P999"]; !ok {
+		t.Fatalf("expected unresolved @pantry.P999 to keep code P999, got %+v", rows)
+	}
+}
+
+func TestPlainTextPantryAbsorptionAndQtyBeforeAfter(t *testing.T) {
+	pantry := []PantryStockSnapshot{
+		{ID: "P002", Name: "RIPA 裂解液", Location: "4°C 冷藏", RemainingQty: 35, QtyUnit: "mL"},
+		{ID: "P003", Name: "PBS 缓冲液", Location: "4°C 冷藏", RemainingQty: 500, QtyUnit: "mL"},
+		{ID: "P004", Name: "PBS", Location: "4°C 冷藏", RemainingQty: 100, QtyUnit: "mL"},
+	}
+	doc := `## 1. 细胞裂解
+用 PBS 缓冲液洗涤两次后加入 150 μL RIPA 裂解液。
+## 2. 补充裂解
+再加入 RIPA 裂解液 50 μL。
+`
+	rows := BuildMaterialsTable(doc, pantry, time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC))
+	byName := map[string]MaterialRow{}
+	for _, r := range rows {
+		byName[r.DisplayName] = r
+	}
+	ripa, ok := byName["RIPA 裂解液"]
+	if !ok || !ripa.InPantry {
+		t.Fatalf("expected plain-text RIPA 裂解液 row, got %+v", rows)
+	}
+	if ripa.RequiredQty != 200 || ripa.RequiredUnit != "μL" {
+		t.Fatalf("expected RIPA 150+50=200 μL, got %g %s", ripa.RequiredQty, ripa.RequiredUnit)
+	}
+	if ripa.SpecSummary != "200 μL" {
+		t.Fatalf("expected RIPA SpecSummary '200 μL', got %q", ripa.SpecSummary)
+	}
+	pbs, ok := byName["PBS 缓冲液"]
+	if !ok || !pbs.InPantry {
+		t.Fatalf("expected plain-text PBS 缓冲液 row, got %+v", rows)
+	}
+	if pbs.RequiredQty != 0 {
+		t.Fatalf("expected PBS 缓冲液 NOT to steal 150 μL from RIPA, got %g %s", pbs.RequiredQty, pbs.RequiredUnit)
+	}
+	if _, dup := byName["PBS"]; dup {
+		t.Fatalf("expected longest-match PBS 缓冲液 to prevent duplicate PBS row, got %+v", rows)
+	}
+}
+
+func TestScreenshotEndToEndMaterialsEngineV2(t *testing.T) {
+	asOf := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
+	pantry := []PantryStockSnapshot{
+		{ID: "P001", Name: "Anti-Akt (pan)", Location: "-20°C 冰箱", BoxSlot: "盒#1 · A1", RemainingQty: 15, QtyUnit: "μL", LowStockThreshold: 5},
+		{ID: "P002", Name: "RIPA 裂解液", Location: "4°C 冷藏", RemainingQty: 35, QtyUnit: "mL"},
+		{ID: "P003", Name: "PBS 缓冲液", Location: "4°C 冷藏", RemainingQty: 500, QtyUnit: "mL"},
+	}
+	doc := `## 1. 细胞裂解与配液
+用 PBS 缓冲液洗涤 2 次。
+加入 150 μL RIPA 裂解液。
+配制 50 mM Tris-HCl 100 mL 缓冲液。
+配制 10 mM DMSO 2 mL。
+@Anti-Akt 1:1000 5 mL
+参考编号 @pantry.P001。
+加入甲醇溶液固定 10 min。
+`
+	rows := BuildMaterialsTable(doc, pantry, asOf)
+	byName := map[string]MaterialRow{}
+	for _, r := range rows {
+		byName[r.DisplayName] = r
+		if r.DisplayName == "浓盐酸" {
+			t.Fatalf("Tris-HCl must NEVER produce 浓盐酸 row: %+v", rows)
+		}
+		if strings.EqualFold(r.DisplayName, "pantry") {
+			t.Fatalf("@pantry.P001 must NEVER produce pantry row: %+v", rows)
+		}
+		if r.DisplayName == "二甲基亚砜" {
+			t.Fatalf("DMSO must NOT produce duplicate 二甲基亚砜 row: %+v", rows)
+		}
+	}
+
+	// Tris-HCl: solid molarity calc, NO hazard tip, NO notices.
+	tris, ok := byName["Tris-HCl"]
+	if !ok {
+		t.Fatalf("missing Tris-HCl row, got %+v", rows)
+	}
+	if tris.SpecSummary != "50 mM · 100 mL" || tris.CalcMode != "solid" {
+		t.Fatalf("unexpected Tris-HCl spec/mode: %+v", tris)
+	}
+	if tris.PrepAction != "称取 0.788 g (MW 157.60)，定容至 100 mL" {
+		t.Fatalf("unexpected Tris-HCl PrepAction: %q", tris.PrepAction)
+	}
+	if tris.FormatScaledPrep(2) != "称取 1.576 g (MW 157.60)，定容至 200 mL" {
+		t.Fatalf("unexpected Tris-HCl 2x prep: %q", tris.FormatScaledPrep(2))
+	}
+	if tris.FormatScaledPrep(0.5) != "称取 0.394 g (MW 157.60)，定容至 50 mL" {
+		t.Fatalf("unexpected Tris-HCl 0.5x prep: %q", tris.FormatScaledPrep(0.5))
+	}
+	if tris.SafetyTip != "" || len(tris.Notices) != 0 {
+		t.Fatalf("Tris-HCl should be calm with no safety tip/notices: %+v", tris)
+	}
+
+	// DMSO: liquid molarity calc, concise SafetyTip, NO notices, deduplicated.
+	dmso, ok := byName["DMSO"]
+	if !ok {
+		t.Fatalf("missing DMSO row, got %+v", rows)
+	}
+	if dmso.SpecSummary != "10 mM · 2 mL" || dmso.CalcMode != "liquid" {
+		t.Fatalf("unexpected DMSO spec/mode: %+v", dmso)
+	}
+	if dmso.PrepAction != "移取 1.42 μL 纯液，定容至 2 mL" {
+		t.Fatalf("unexpected DMSO PrepAction: %q", dmso.PrepAction)
+	}
+	if dmso.FormatScaledPrep(5) != "移取 7.1 μL 纯液，定容至 10 mL" {
+		t.Fatalf("unexpected DMSO 5x prep: %q", dmso.FormatScaledPrep(5))
+	}
+	if dmso.SafetyTip != "可促渗皮肤，佩戴丁腈手套" || len(dmso.Notices) != 0 {
+		t.Fatalf("unexpected DMSO SafetyTip/Notices: tip=%q notices=%v", dmso.SafetyTip, dmso.Notices)
+	}
+
+	// Anti-Akt: dilution consumes 5 μL stock (NOT 5 mL!) -> sufficient vs 15 μL remaining!
+	akt, ok := byName["Anti-Akt (pan)"]
+	if !ok || !akt.InPantry || akt.PantryID != "P001" {
+		t.Fatalf("missing Anti-Akt (pan) pantry row, got %+v", rows)
+	}
+	if akt.RequiredQty != 5 || akt.RequiredUnit != "μL" {
+		t.Fatalf("Anti-Akt MUST consume 5 μL stock (not 5 mL!), got %g %s", akt.RequiredQty, akt.RequiredUnit)
+	}
+	if containsStr(akt.Notices, "余量不足") {
+		t.Fatalf("Anti-Akt has 15 μL remaining vs 5 μL required; must NOT warn 余量不足: %+v", akt)
+	}
+	if akt.SpecSummary != "1:1000 · 5 mL" || akt.CalcMode != "dilution" {
+		t.Fatalf("unexpected Anti-Akt spec/mode: %+v", akt)
+	}
+	if akt.PrepAction != "移取 5 μL 原液 + 4.995 mL 稀释液" {
+		t.Fatalf("unexpected Anti-Akt PrepAction: %q", akt.PrepAction)
+	}
+	if akt.FormatScaledPrep(2) != "移取 10 μL 原液 + 9.99 mL 稀释液" {
+		t.Fatalf("unexpected Anti-Akt 2x prep: %q", akt.FormatScaledPrep(2))
+	}
+
+	// RIPA & PBS absorbed from plain text.
+	ripa, ok := byName["RIPA 裂解液"]
+	if !ok || !ripa.InPantry || ripa.RequiredQty != 150 || ripa.RequiredUnit != "μL" || ripa.SpecSummary != "150 μL" {
+		t.Fatalf("unexpected RIPA row: %+v", ripa)
+	}
+	if _, ok := byName["PBS 缓冲液"]; !ok {
+		t.Fatalf("missing plain-text PBS 缓冲液 row")
+	}
+
+	// Methanol: single calm SafetyTip, empty Notices.
+	meoh, ok := byName["甲醇"]
+	if !ok || meoh.InPantry || len(meoh.Notices) != 0 || meoh.SafetyTip == "" {
+		t.Fatalf("unexpected 甲醇 row: %+v", meoh)
+	}
 }

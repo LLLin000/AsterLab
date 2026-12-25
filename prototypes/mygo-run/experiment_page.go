@@ -1630,6 +1630,18 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		v.PantryLocationMap = a.buildPantryLocationMap()
 		v.PantryCompletionItems = a.buildPantryMentionItems()
 		v.MaterialsPantryProvider = a.buildMaterialsPantrySnapshot
+		v.OnCloseMobileMaterials = func() {
+			if a.shell != nil {
+				a.shell.MobileMaterialsOpen = false
+			}
+			a.invalidateUI()
+		}
+		if !mobileLayout && a.shell != nil && pane.ID == a.shell.ActivePaneID {
+			ui.Shortcut(ui.Alt, ui.KeyM, func() {
+				v.ToggleStenoPad()
+				a.invalidateUI()
+			})
+		}
 		v.OnOpenVaultLink = func(relPath string) {
 			resolved := strings.TrimSpace(relPath)
 			if a.shell != nil && resolved != "" {
@@ -2978,7 +2990,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								return
 							}
 
-							ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
+							ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, 0, float32(tok.Spacing4)), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
 								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 									ui.Icon(lucide.Calendar()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
 									if tab.Mode == shell.ModeEdit && !isSealed {
@@ -3258,6 +3270,9 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 						v.RenderFloatingToolbar(false)
 					})
 				})
+			}
+			if !mobileLayout {
+				v.RenderFloatingStenoPad(tok)
 			}
 			v.RenderPlateOverlay()
 			a.renderPlateImportDialog(tab.FilePath)

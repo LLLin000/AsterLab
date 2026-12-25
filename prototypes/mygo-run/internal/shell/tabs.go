@@ -141,13 +141,15 @@ type MatchedReagentItem struct {
 	ExpiresOn string
 }
 
-// PaletteCommand represents a host-registered quick action inside Ctrl+K Command Palette.
+// PaletteCommand represents a host-registered quick action inside Ctrl+P Command Palette.
 type PaletteCommand struct {
-	ID       string
-	Title    string
-	Subtitle string
-	Shortcut string
-	OnRun    func()
+	ID            string
+	Title         string
+	Subtitle      string
+	Shortcut      string
+	Group         string // "" | "export" | "import" (auto-grouped into sub-views)
+	OnlyInFileTab bool   // true: only shown when the active tab is TabFile
+	OnRun         func()
 }
 
 // RightCalcState stores live wet-lab quick calculator inputs inside the companion drawer.

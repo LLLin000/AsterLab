@@ -259,7 +259,7 @@ func TestSlimRightCompanionDrawerOutlineAndCalc(t *testing.T) {
 	tt := render(s.RenderSplitView, 1400, 880)
 	tt.Frame()
 
-	// Tab 0: Outline
+	// Tab 0: 文档导览 (Outline + Links merged)
 	if err := tt.Click("跳至 02 滤纸片贴敷"); err != nil {
 		t.Fatal(err)
 	}
@@ -267,11 +267,13 @@ func TestSlimRightCompanionDrawerOutlineAndCalc(t *testing.T) {
 	if jumpedStep != "step-2" {
 		t.Fatalf("jumpedStep = %q, want step-2", jumpedStep)
 	}
-
-	// Tab 1: Quick Calculator & Timers (defaults empty with placeholder, bottom timer always visible)
-	if err := tt.Click("速算与计时"); err != nil {
-		t.Fatal(err)
+	// Right rail must stay converged to 3 icons: 文档导览 / 模块详情 / AsterNous AI (no standalone 速算与计时 rail button).
+	if _, ok := tt.Find("速算与计时"); ok {
+		t.Fatalf("desktop right rail should no longer expose standalone 速算与计时 button")
 	}
+
+	// Quick Calculator & Timers remain accessible when explicitly opened via SetRightDrawer(true, 1) (e.g. timer dock).
+	s.SetRightDrawer(true, 1)
 	tt.Frame()
 	if !tt.HasText("取母液 V₁") || !tt.HasText("—") || !tt.HasText("快捷倒计时") || !tt.HasText("15:00") {
 		t.Fatalf("expected blank default calc + bottom countdown timer: %q", tt.Texts())
@@ -318,7 +320,7 @@ func TestCommandPaletteSearchAndAction(t *testing.T) {
 	}
 	tt := render(s.RenderSplitView, 1360, 880)
 	tt.Frame()
-	if err := tt.Click("快速打开与命令 (Ctrl+K)"); err != nil {
+	if err := tt.Click("快速打开 (Ctrl+O) · 命令 (Ctrl+P)"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -678,7 +680,6 @@ func TestWeekHoverQuantizedSkipsHorizontalSweepsAndSubMinuteJitter(t *testing.T)
 
 func TestAmbientStewardStatusPillAndCompactDrawer(t *testing.T) {
 	applied := ""
-	located := ""
 	opened := ""
 	s := &Shell{
 		TodayDate:         "2026-11-25",
@@ -694,42 +695,103 @@ func TestAmbientStewardStatusPillAndCompactDrawer(t *testing.T) {
 			{RelPath: "exp/prev.asterml", Title: "上一轮抑菌试验", Date: "2026-11-18", Folder: "抗菌", Score: 0.78},
 		},
 		OnApplyDocSuggestion: func(it DocSuggestionItem) { applied = it.KindLabel },
-		OnLocatePantry:       func(id string) { located = id },
 		OnOpenSearchHit:      func(rel, _ string) { opened = rel },
 	}
 	s.EnsureTabs()
 	s.OpenFileInPane(s.ActivePaneID, "exp/demo.asterml", "示范实验", ModeEdit, false)
+	if got := s.docLinksItemCount(); got != 1 {
+		t.Fatalf("docLinksItemCount should only count related docs + backlinks (1), got %d", got)
+	}
 	tt := render(s.RenderSplitView, 1365, 860)
 	tt.Frame()
-	if !tt.HasText("方案体检与关联建议") || !tt.HasText("1") {
-		t.Fatalf("expected status bar structuring pill, got %q", tt.Texts())
+	// Quiet status bar: NL suggestion count badge (✨ 1) is no longer shown when there are zero blocking/warning diagnostics.
+	if tt.HasText("方案体检与关联建议") {
+		t.Fatalf("status bar should not show noisy NL suggestion pill when diagnostics are clean, got %q", tt.Texts())
 	}
-	if err := tt.Click("方案体检与关联建议"); err != nil {
-		t.Fatalf("click status steward pill: %v", err)
-	}
+	// Open merged 文档导览 drawer (tab 0): legacy 方案体检, 可转交互组件, and duplicate 关联试剂 chips are removed.
+	s.SetRightDrawer(true, 0)
 	tt.Frame()
-	if !s.RightOpen || s.RightTab != 2 {
-		t.Fatalf("expected right drawer opened to tab 2, got open=%v tab=%d", s.RightOpen, s.RightTab)
+	if tt.HasText("方案体检") || tt.HasText("结构与试剂状态正常") || tt.HasText("可转交互组件") || tt.HasText("插入") {
+		t.Fatalf("drawer should no longer show 方案体检 or 可转交互组件, got %q", tt.Texts())
 	}
-	if !tt.HasText("结构与试剂状态正常") || !tt.HasText("Vancomycin · 已过期") || !tt.HasText("相关历史实验") {
-		t.Fatalf("expected compact Tab 2 sections, got %q", tt.Texts())
+	if tt.HasText("关联试剂") || tt.HasText("Vancomycin · 已过期") {
+		t.Fatalf("drawer should no longer duplicate 关联试剂 section, got %q", tt.Texts())
 	}
-	if err := tt.Click("插入"); err != nil {
-		t.Fatal(err)
+	if !tt.HasText("相关历史实验") {
+		t.Fatalf("expected compact merged doc guide related docs section, got %q", tt.Texts())
 	}
-	if applied != "倒计时器" {
-		t.Fatalf("expected OnApplyDocSuggestion fired, got %q", applied)
-	}
-	if err := tt.Click("Vancomycin"); err != nil {
-		t.Fatal(err)
-	}
-	if located != "r1" {
-		t.Fatalf("expected OnLocatePantry fired with r1, got %q", located)
+	if applied != "" {
+		t.Fatalf("OnApplyDocSuggestion should not fire, got %q", applied)
 	}
 	if err := tt.Click("上一轮抑菌试验"); err != nil {
 		t.Fatal(err)
 	}
 	if opened != "exp/prev.asterml" {
 		t.Fatalf("expected OnOpenSearchHit fired with exp/prev.asterml, got %q", opened)
+	}
+}
+
+func TestMobileMaterialsDockAndBottomSheet(t *testing.T) {
+	renderedMaterials := false
+	s := &Shell{
+		TodayDate:          "2026-11-25",
+		ForceMobilePreview: true,
+		MobileMaterialsCount: func() int {
+			return 3
+		},
+		RenderMobileMaterials: func(tok theme.Tokens) {
+			renderedMaterials = true
+			ui.Text("DMEM 培养基 · 50 mL").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
+		},
+	}
+	s.EnsureTabs()
+	s.OpenFileInPane(s.ActivePaneID, "exp/demo.asterml", "细胞培养", ModeLab, false)
+	tt := render(s.RenderSplitView, 402, 874)
+	tt.Frame()
+
+	// Floating bottom bar renders 材料表 button and compact numeric count hint.
+	if !tt.HasText("3") {
+		t.Fatalf("expected materials count '3' in mobile floating bottom bar, got %q", tt.Texts())
+	}
+
+	// Simulate another drawer/sheet being open, then click 材料表 to verify mutual exclusion.
+	s.MobileDrawer = "tree"
+	s.MobileTabSwitcherOpen = true
+	s.MobileMenuSheetOpen = true
+	s.SetMobileSciPadOpen(true)
+	tt.Frame()
+	if err := tt.Click("材料表"); err != nil {
+		t.Fatalf("failed to click 材料表 button: %v", err)
+	}
+	tt.Frame()
+	if !s.MobileMaterialsOpen {
+		t.Fatalf("expected MobileMaterialsOpen=true after clicking 材料表")
+	}
+	if s.MobileDrawer != "" || s.MobileTabSwitcherOpen || s.MobileMenuSheetOpen || s.MobileSciPadOpen() {
+		t.Fatalf("expected other mobile sheets/drawers closed, got drawer=%q tabs=%v menu=%v sci=%v",
+			s.MobileDrawer, s.MobileTabSwitcherOpen, s.MobileMenuSheetOpen, s.MobileSciPadOpen())
+	}
+	if !renderedMaterials || !tt.HasText("DMEM 培养基 · 50 mL") {
+		t.Fatalf("expected materials bottom sheet content rendered, got %q", tt.Texts())
+	}
+
+	// Clicking backdrop dismisses materials sheet cleanly.
+	if err := tt.Click("收起材料与配液"); err != nil {
+		t.Fatalf("failed to click backdrop dismiss button: %v", err)
+	}
+	tt.Frame()
+	if s.MobileMaterialsOpen {
+		t.Fatalf("expected MobileMaterialsOpen=false after clicking close")
+	}
+
+	// Re-open materials sheet and open tab switcher: materials sheet must auto-close.
+	s.MobileMaterialsOpen = true
+	tt.Frame()
+	if err := tt.Click("标签"); err != nil {
+		t.Fatalf("failed to click 标签 button: %v", err)
+	}
+	tt.Frame()
+	if s.MobileMaterialsOpen || !s.MobileTabSwitcherOpen {
+		t.Fatalf("expected materials closed and tabs open, got materials=%v tabs=%v", s.MobileMaterialsOpen, s.MobileTabSwitcherOpen)
 	}
 }

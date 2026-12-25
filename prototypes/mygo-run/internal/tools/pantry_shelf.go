@@ -20,7 +20,6 @@ import (
 	xdraw "golang.org/x/image/draw"
 
 	"github.com/LLLin000/AsterUI/components"
-	"github.com/LLLin000/AsterUI/craft"
 	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo"
@@ -2459,11 +2458,15 @@ func hasContradictoryPantryDates(purchasedOn, expiresOn string) bool {
 }
 
 func renderPantrySearchField(tok theme.Tokens, key string, searchSig *ui.Signal[string], onChange func()) {
+	renderPantrySearchFieldWithPlaceholder(tok, key, "搜试剂、货号、盒子或孔位…", "搜索试剂、货号、盒子或孔位", searchSig, onChange)
+}
+
+func renderPantrySearchFieldWithPlaceholder(tok theme.Tokens, key, placeholder, label string, searchSig *ui.Signal[string], onChange func()) {
 	sf := ui.SearchField(searchSig).
-		Placeholder("搜试剂、货号、盒子或孔位…")
+		Placeholder(placeholder)
 	el := sf.
 		Key(key).
-		Label("搜索试剂、货号、盒子或孔位").
+		Label(label).
 		Style(
 			s.Width(s.Fill),
 			s.MinHeight(float32(tok.InputHeight)),
@@ -2476,6 +2479,142 @@ func renderPantrySearchField(tok theme.Tokens, key string, searchSig *ui.Signal[
 	if onChange != nil {
 		el.OnChange(onChange)
 	}
+}
+
+type pantryViewToggleOpt struct {
+	val   int
+	label string
+	a11y  string
+	icon  *ui.SVG
+}
+
+func renderPantryDomainUnderlineTabs(w *Workspace, tok theme.Tokens) {
+	tabH := float32(tok.Spacing32 + tok.Spacing8)
+	ui.Row().Key("pantry-domain-tabs").Style(
+		s.Align(s.Center),
+		s.Gap(float32(tok.Spacing20)),
+		s.NoShrink(true),
+	).Children(func() {
+		for _, opt := range []struct {
+			val   int
+			label string
+		}{
+			{0, "试剂耗材"},
+			{1, "动物房"},
+		} {
+			opt := opt
+			active := w.pantryDomainTab == opt.val
+			fg := tok.TextMuted
+			fw := s.Regular
+			if active {
+				fg = tok.Text
+				fw = s.Semibold
+			}
+			btn := ui.ButtonBase().Key(fmt.Sprintf("pantry-domain-tab-%d", opt.val)).Label(opt.label).
+				Style(
+					s.Position(s.Relative),
+					s.Height(tabH),
+					s.Padding(0),
+					s.Background(s.Transparent),
+					s.BorderWidth(0),
+					s.Align(s.Center),
+					s.Justify(s.Center),
+					s.Cursor(s.CursorPointer),
+					s.NoShrink(true),
+					s.Hover(s.TextColor(tok.Text)),
+				).
+				OnClick(func() {
+					if w.pantryDomainTab != opt.val {
+						w.pantryDomainTab = opt.val
+						w.Invalidate()
+					}
+				})
+			btn.Children(func() {
+				ui.Text(opt.label).Style(
+					s.FontSize(float32(tok.TextSection)),
+					s.FontWeight(fw),
+					s.TextColor(fg),
+					s.SingleLine(true),
+				)
+				if active {
+					ui.Box().Key(fmt.Sprintf("pantry-domain-underline-%d", opt.val)).Style(
+						s.Position(s.Absolute),
+						s.Left(0),
+						s.Right(0),
+						s.Bottom(0),
+						s.Height(2),
+						s.Background(tok.Accent),
+					)
+				}
+			})
+		}
+	})
+}
+
+func renderPantryCompactViewToggle(tok theme.Tokens, keyPrefix string, selected int, opts []pantryViewToggleOpt, onSelect func(int)) {
+	ui.Row().Key(keyPrefix).Style(
+		s.Align(s.Center),
+		s.Background(tok.RecessedWell),
+		s.BorderWidth(1),
+		s.BorderColor(tok.BorderSubtle),
+		s.Radius(float32(tok.ControlRadius)),
+		s.NoShrink(true),
+	).Children(func() {
+		for _, opt := range opts {
+			opt := opt
+			active := selected == opt.val
+			bg := s.Transparent
+			fg := tok.TextMuted
+			fw := s.Regular
+			btnStyle := []s.Attr{
+				s.Height(float32(tok.Spacing24)),
+				s.Padding(0, float32(tok.Spacing8)),
+				s.Radius(tok.InnerControlRadius(1)),
+				s.Gap(float32(tok.Spacing4)),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+				s.BorderWidth(0),
+				s.Cursor(s.CursorPointer),
+				s.NoShrink(true),
+			}
+			if active {
+				bg = tok.Surface
+				fg = tok.Text
+				fw = s.Medium
+				btnStyle = append(btnStyle, s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient}))
+			} else {
+				btnStyle = append(btnStyle, s.Hover(s.Background(tok.GhostHover), s.TextColor(tok.Text)))
+			}
+			btnStyle = append(btnStyle, s.Background(bg))
+			a11y := opt.a11y
+			if a11y == "" {
+				a11y = opt.label
+			}
+			btn := ui.ButtonBase().Key(fmt.Sprintf("%s-%d", keyPrefix, opt.val)).Label(a11y).
+				Style(btnStyle...).
+				OnClick(func() {
+					if selected != opt.val && onSelect != nil {
+						onSelect(opt.val)
+					}
+				})
+			btn.Children(func() {
+				if opt.icon != nil {
+					ui.Icon(opt.icon).Style(
+						s.Width(float32(tok.IconMd)),
+						s.Height(float32(tok.IconMd)),
+						s.TextColor(fg),
+						s.NoShrink(true),
+					)
+				}
+				ui.Text(opt.label).Style(
+					s.FontSize(float32(tok.TextMeta)),
+					s.FontWeight(fw),
+					s.TextColor(fg),
+					s.SingleLine(true),
+				)
+			})
+		}
+	})
 }
 
 func pantryStockMeterLevels(tok theme.Tokens, remaining, lowThreshold float64) (maxVal float64, levels *ui.MeterLevels) {
@@ -2710,56 +2849,97 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 					})
 				})
 			} else {
-				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-					domainSig := ui.NewSignal(w.pantryDomainTab)
-					ui.Watch(domainSig.Get, func(cur, _ int) {
-						if cur != w.pantryDomainTab {
-							w.pantryDomainTab = cur
-							w.Invalidate()
+				// Row 1 (desktop): Editorial underline domain tabs + right-aligned integrated tool cluster
+				ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+					ui.Row().Key("pantry-header-row-1").Style(
+						s.Width(s.Fill),
+						s.MinWidth(0),
+						s.MinHeight(float32(tok.Spacing32+tok.Spacing8)),
+						s.Wrap(true),
+						s.Align(s.Center),
+						s.Gap(float32(tok.Spacing8)),
+					).Children(func() {
+						renderPantryDomainUnderlineTabs(w, tok)
+						ui.Spacer()
+						if w.pantryDomainTab == 0 && hasInventory {
+							ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(float32(tok.Spacing8)), s.NoShrink(true)).Children(func() {
+								ui.Box().Style(
+									s.Width(float32(tok.Spacing48)*4.5),
+									s.MinWidth(float32(tok.Spacing48)*4.0),
+									s.MaxWidth(float32(tok.Spacing48)*5.0),
+									s.Shrink(1),
+								).Children(func() {
+									renderPantrySearchFieldWithPlaceholder(
+										tok,
+										"pantry-search-desktop",
+										"搜名称 / 货号 / 孔位…",
+										"搜索名称、货号或孔位",
+										w.pool().String("pantry-search", &w.pantrySearch),
+										func() {
+											w.Invalidate()
+										},
+									)
+								})
+								renderPantryCompactViewToggle(tok, "pantry-view-toggle", w.pantryViewTab, []pantryViewToggleOpt{
+									{val: 0, label: "货架", a11y: "贴纸货架", icon: lucide.LayoutGrid()},
+									{val: 1, label: "表格", a11y: "台账表格", icon: lucide.Table2()},
+								}, func(cur int) {
+									w.pantryViewTab = cur
+									w.Invalidate()
+								})
+								components.Button("+ 盒", components.ButtonSecondary).Key("pantry-new-box-btn").Label("+ 盒").Style(s.NoShrink(true)).OnClick(func() {
+									zone := w.pantryZoneFilter
+									if zone == "" || zone == "all" || zone == "near_expiry" {
+										zone = "-80"
+									}
+									w.OpenNewBoxDialog(zone)
+									w.Invalidate()
+								})
+								components.Button("+ 试剂", components.ButtonPrimary).Key("pantry-new-item-btn").Label("+ 试剂").Style(s.NoShrink(true)).OnClick(func() {
+									w.OpenNewPantryDialog(zonePresetLocation(w.pantryZoneFilter))
+									w.Invalidate()
+								})
+							})
+						} else if w.pantryDomainTab == 1 {
+							w.EnsureVivariumLoaded()
+							if len(w.VivariumCages) > 0 {
+								totalAnimals := 0
+								for _, cg := range w.VivariumCages {
+									if cg.Status != "archived" {
+										totalAnimals += cg.TotalAnimals()
+									}
+								}
+								ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(float32(tok.Spacing8)), s.NoShrink(true)).Children(func() {
+									ui.Textf("%d 笼 · %d 只/尾", len(w.VivariumCages), totalAnimals).Style(
+										s.FontSize(float32(tok.TextMeta)),
+										s.TextColor(tok.TextMuted),
+										s.FontFeatures("tnum"),
+										s.SingleLine(true),
+										s.NoShrink(true),
+									)
+									renderPantryCompactViewToggle(tok, "viv-view-toggle", w.vivariumViewTab, []pantryViewToggleOpt{
+										{val: 0, label: "笼架", a11y: "笼架视图", icon: lucide.LayoutGrid()},
+										{val: 1, label: "台账", a11y: "动物台账", icon: lucide.Table2()},
+									}, func(cur int) {
+										w.vivariumViewTab = cur
+										w.Invalidate()
+									})
+									components.Button("连续称重", components.ButtonSecondary).Key("viv-open-weigh").Style(s.NoShrink(true)).OnClick(func() {
+										w.OpenVivariumWeighSheet("")
+									})
+									components.Button("+ 新建笼卡", components.ButtonPrimary).Key("viv-new-cage").Style(s.NoShrink(true)).OnClick(func() {
+										w.OpenNewVivariumDialog()
+										w.Invalidate()
+									})
+								})
+							}
 						}
 					})
-					craft.SharedPill(tok.Tokens, domainSig, []craft.SharedPillOption[int]{
-						{Value: 0, Label: "试剂耗材"},
-						{Value: 1, Label: "动物房"},
-					}, craft.SharedPillOptions{
-						MatchKey: "pantry-domain-pill",
-						Compact:  true,
-						Label:    "储藏室分类",
-					})
-					if w.pantryDomainTab == 0 && hasInventory {
-						viewSig := ui.NewSignal(w.pantryViewTab)
-						ui.Watch(viewSig.Get, func(cur, _ int) {
-							if cur != w.pantryViewTab {
-								w.pantryViewTab = cur
-								w.Invalidate()
-							}
-						})
-						craft.SharedPill(tok.Tokens, viewSig, []craft.SharedPillOption[int]{
-							{Value: 0, Label: "贴纸货架"},
-							{Value: 1, Label: "台账表格"},
-						}, craft.SharedPillOptions{
-							MatchKey: "pantry-view-pill",
-							Compact:  true,
-							Label:    "视图切换",
-						})
-						ui.Spacer()
-						components.Button("+ 收纳盒", components.ButtonSecondary).OnClick(func() {
-							zone := w.pantryZoneFilter
-							if zone == "" || zone == "all" || zone == "near_expiry" {
-								zone = "-80"
-							}
-							w.OpenNewBoxDialog(zone)
-							w.Invalidate()
-						})
-						components.Button("+ 新建试剂", components.ButtonPrimary).OnClick(func() {
-							w.OpenNewPantryDialog(zonePresetLocation(w.pantryZoneFilter))
-							w.Invalidate()
-						})
-					}
+					ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.HairlineDivider))
 				})
 			}
 			if w.pantryDomainTab == 1 {
-				renderVivariumView(w, tok)
+				renderVivariumViewBody(w, tok, false)
 				return
 			}
 
@@ -2974,76 +3154,263 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 					}
 				})
 			} else {
-				// Top Search & Zone Filter toolbar (fluid wrapping guarantees 4°C / RT never clip)
-				ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(float32(tok.Spacing8), 0), s.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-						ui.Box().Style(s.Grow(1), s.MinWidth(float32(tok.Spacing48)*3.0), s.Width(s.Fill)).Children(func() {
-							renderPantrySearchField(tok, "pantry-search-desktop", w.pool().String("pantry-search", &w.pantrySearch), func() {
-								w.Invalidate()
-							})
-						})
-						ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4)), s.NoShrink(true)).Children(func() {
-							exportTrig := components.Button("↓ 导出盘点/补货", components.ButtonSecondary).Key("pantry-export-menu").Style(s.NoShrink(true))
-							kit.PopoverMenuButton(exportTrig, func(m *ui.Menu) {
-								m.Item("全库盘点表 (CSV)").OnClick(func() {
-									_, csvData, savedPath, _, err := w.ExportPantryData(ExportInventory, "csv", false)
-									if err == nil && savedPath == "" && len(csvData) > 0 {
-										c.WriteClipboard(string(csvData))
-									}
-									w.Invalidate()
-								})
-								m.Item("全库盘点表 (XLSX)").OnClick(func() {
-									_, _, _, _, _ = w.ExportPantryData(ExportInventory, "xlsx", false)
-									w.Invalidate()
-								})
-								m.Separator()
-								m.Item("采购补货与临期单 (CSV)").OnClick(func() {
-									_, csvData, savedPath, _, err := w.ExportPantryData(ExportRestock, "csv", false)
-									if err == nil && savedPath == "" && len(csvData) > 0 {
-										c.WriteClipboard(string(csvData))
-									}
-									w.Invalidate()
-								})
-								m.Item("采购补货与临期单 (XLSX)").OnClick(func() {
-									_, _, _, _, _ = w.ExportPantryData(ExportRestock, "xlsx", false)
-									w.Invalidate()
-								})
-								m.Separator()
-								m.Item("复制全库盘点 CSV").OnClick(func() {
-									rows := BuildPantryExportRows(w, ExportInventory, false, w.pantryAsOfTime())
-									c.WriteClipboard(string(BuildPantryCSV(rows)))
-									w.Status = fmt.Sprintf("已复制全库盘点 CSV（%d 条）", len(rows))
-									w.Invalidate()
-								})
-								m.Item("导出贴标清单 JSON").OnClick(func() {
-									w.ExportPantryLabels()
-									w.Invalidate()
-								})
-							})
-							components.Button("刷新", components.ButtonGhost).Style(s.NoShrink(true)).OnClick(func() {
-								w.ReloadPantry()
-								w.Invalidate()
-							})
-						})
-					})
-					ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
-						for _, f := range filters {
+				// Row 2 (desktop): Single unified filter strip (zone buttons left, smart status + export + refresh right)
+				desktopZones := []struct {
+					key   string
+					label string
+					count int
+				}{
+					{"all", "全部", total},
+					{"-196", "液氮", zoneCounts["-196"]},
+					{"-80", "-80°C", zoneCounts["-80"]},
+					{"-20", "-20°C", zoneCounts["-20"]},
+					{"4C", "4°C", zoneCounts["4C"]},
+					{"ambient", "常温", zoneCounts["ambient"]},
+				}
+				desktopStatuses := []struct {
+					key   string
+					label string
+					count int
+					tone  string
+				}{
+					{"low_stock", "低库存", lowStockCount, "warning"},
+					{"depleted", "已耗尽", depletedCount, "neutral"},
+					{"near_expiry", "临期", nearCount, "danger"},
+				}
+				hasActiveStatus := w.pantryStatusFilter != "" && w.pantryStatusFilter != "all"
+				hasAnyAlert := lowStockCount > 0 || depletedCount > 0 || nearCount > 0
+
+				ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+					ui.Row().Key("pantry-header-row-2").Style(
+						s.Width(s.Fill),
+						s.MinWidth(0),
+						s.Wrap(true),
+						s.Align(s.Center),
+						s.Padding(float32(tok.Spacing8), 0),
+						s.Gap(float32(tok.Spacing4)),
+					).Children(func() {
+						// Left: temperature zone buttons (never show (0); dim empty zones)
+						for _, f := range desktopZones {
 							f := f
 							active := w.pantryZoneFilter == f.key || (w.pantryZoneFilter == "" && f.key == "all")
-							variant := components.ButtonGhost
-							if active {
-								variant = components.ButtonSecondary
+							bg := s.Transparent
+							fg := tok.TextMuted
+							fw := s.Regular
+							if f.count == 0 && !active {
+								fg = tok.TextMuted.Alpha(0.55)
 							}
-							components.Button(f.label, variant).Style(s.NoShrink(true), s.FontFeatures("tnum")).OnClick(func() {
-								w.pantryZoneFilter = f.key
-								w.pantryTablePage = 0
-								w.Invalidate()
+							if active {
+								bg = tok.SelectedRow
+								fg = tok.Text
+								fw = s.Semibold
+							}
+							a11y := f.label
+							if f.count > 0 {
+								a11y = fmt.Sprintf("%s %d", f.label, f.count)
+							}
+							btnStyle := []s.Attr{
+								s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+								s.Radius(float32(tok.ControlRadius)),
+								s.Background(bg),
+								s.BorderWidth(0),
+								s.Gap(float32(tok.Spacing4)),
+								s.Align(s.Center),
+								s.Cursor(s.CursorPointer),
+								s.NoShrink(true),
+							}
+							if !active {
+								btnStyle = append(btnStyle, s.Hover(s.Background(tok.GhostHover)))
+							}
+							zoneBtn := ui.ButtonBase().Key("pantry-zone-btn-" + f.key).Label(a11y).
+								Style(btnStyle...).
+								OnClick(func() {
+									w.pantryZoneFilter = f.key
+									w.pantryTablePage = 0
+									w.Invalidate()
+								})
+							zoneBtn.Children(func() {
+								ui.Text(f.label).Style(
+									s.FontSize(float32(tok.TextData)),
+									s.FontWeight(fw),
+									s.TextColor(fg),
+									s.SingleLine(true),
+								)
+								if f.count > 0 {
+									cntColor := tok.TextMuted
+									if active {
+										cntColor = tok.Text.Alpha(0.75)
+									}
+									ui.Text(strconv.Itoa(f.count)).Style(
+										s.FontSize(float32(tok.TextMeta)),
+										s.FontFeatures("tnum"),
+										s.TextColor(cntColor),
+										s.SingleLine(true),
+									)
+								}
 							})
 						}
+
+						ui.Spacer()
+
+						// Right: smart status summary / active anomaly pills + hairline + export + refresh
+						ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(float32(tok.Spacing8)), s.NoShrink(true)).Children(func() {
+							if !hasAnyAlert && !hasActiveStatus {
+								ui.Text("库存均正常").Style(
+									s.FontSize(float32(tok.TextMeta)),
+									s.TextColor(tok.TextMuted.Alpha(0.75)),
+									s.SingleLine(true),
+									s.NoShrink(true),
+								)
+							} else {
+								ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4)), s.NoShrink(true)).Children(func() {
+									for _, sp := range desktopStatuses {
+										if sp.count == 0 && w.pantryStatusFilter != sp.key {
+											continue
+										}
+										sp := sp
+										active := w.pantryStatusFilter == sp.key
+										bg, fg, bd, dotCol := tok.RecessedWell, tok.TextMuted, tok.BorderSubtle, tok.TextMuted
+										switch sp.tone {
+										case "warning":
+											dotCol = tok.Warning
+											fg = tok.WarningText
+											if active {
+												bg, bd = tok.WarningBg, tok.Warning
+											} else {
+												bg, bd = tok.WarningBg.Alpha(0.65), tok.Warning.Alpha(0.35)
+											}
+										case "danger":
+											dotCol = tok.Danger
+											fg = tok.DangerText
+											if active {
+												bg, bd = tok.DangerBg, tok.Danger
+											} else {
+												bg, bd = tok.DangerBg.Alpha(0.65), tok.Danger.Alpha(0.35)
+											}
+										default:
+											if active {
+												bg, fg, bd = tok.SelectedRow, tok.Text, tok.BorderStrong
+											}
+										}
+										labelTxt := fmt.Sprintf("%s %d", sp.label, sp.count)
+										pill := ui.ButtonBase().Key("pantry-status-pill-" + sp.key).Label(labelTxt).
+											Style(
+												s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+												s.Radius(float32(tok.PillRadius)),
+												s.Background(bg),
+												s.BorderWidth(1),
+												s.BorderColor(bd),
+												s.Gap(float32(tok.Spacing4)),
+												s.Align(s.Center),
+												s.Cursor(s.CursorPointer),
+												s.NoShrink(true),
+											).
+											OnClick(func() {
+												if w.pantryStatusFilter == sp.key {
+													w.pantryStatusFilter = ""
+												} else {
+													w.pantryStatusFilter = sp.key
+												}
+												w.pantryTablePage = 0
+												w.Invalidate()
+											})
+										pill.Children(func() {
+											ui.Box().Style(
+												s.Width(6),
+												s.Height(6),
+												s.Radius(float32(tok.PillRadius)),
+												s.Background(dotCol),
+												s.NoShrink(true),
+											)
+											txt := ui.Text(labelTxt).Style(
+												s.FontSize(float32(tok.TextMeta)),
+												s.FontFeatures("tnum"),
+												s.TextColor(fg),
+												s.SingleLine(true),
+											)
+											if active {
+												txt.Style(s.FontWeight(s.Semibold))
+											}
+										})
+									}
+									if hasActiveStatus {
+										components.Button("重置", components.ButtonGhost).Key("pantry-status-reset").Label("重置状态").Style(
+											s.Padding(0, float32(tok.Spacing8)),
+											s.MinHeight(float32(tok.Spacing24)),
+											s.FontSize(float32(tok.TextMeta)),
+											s.NoShrink(true),
+										).OnClick(func() {
+											w.pantryStatusFilter = ""
+											w.pantryTablePage = 0
+											w.Invalidate()
+										})
+									}
+								})
+							}
+							ui.Box().Style(s.Width(1), s.Height(float32(tok.Spacing16)), s.Background(tok.HairlineDivider), s.NoShrink(true))
+							ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4)), s.NoShrink(true)).Children(func() {
+								exportTrig := components.Button("↓ 导出", components.ButtonGhost).
+									Key("pantry-export-menu").
+									Label("导出盘点/补货").
+									Style(
+										s.Padding(0, float32(tok.Spacing8)),
+										s.MinHeight(float32(tok.Spacing24)),
+										s.FontSize(float32(tok.TextMeta)),
+										s.NoShrink(true),
+									)
+								kit.PopoverMenuButton(exportTrig, func(m *ui.Menu) {
+									m.Item("全库盘点表 (CSV)").OnClick(func() {
+										_, csvData, savedPath, _, err := w.ExportPantryData(ExportInventory, "csv", false)
+										if err == nil && savedPath == "" && len(csvData) > 0 {
+											c.WriteClipboard(string(csvData))
+										}
+										w.Invalidate()
+									})
+									m.Item("全库盘点表 (XLSX)").OnClick(func() {
+										_, _, _, _, _ = w.ExportPantryData(ExportInventory, "xlsx", false)
+										w.Invalidate()
+									})
+									m.Separator()
+									m.Item("采购补货与临期单 (CSV)").OnClick(func() {
+										_, csvData, savedPath, _, err := w.ExportPantryData(ExportRestock, "csv", false)
+										if err == nil && savedPath == "" && len(csvData) > 0 {
+											c.WriteClipboard(string(csvData))
+										}
+										w.Invalidate()
+									})
+									m.Item("采购补货与临期单 (XLSX)").OnClick(func() {
+										_, _, _, _, _ = w.ExportPantryData(ExportRestock, "xlsx", false)
+										w.Invalidate()
+									})
+									m.Separator()
+									m.Item("复制全库盘点 CSV").OnClick(func() {
+										rows := BuildPantryExportRows(w, ExportInventory, false, w.pantryAsOfTime())
+										c.WriteClipboard(string(BuildPantryCSV(rows)))
+										w.Status = fmt.Sprintf("已复制全库盘点 CSV（%d 条）", len(rows))
+										w.Invalidate()
+									})
+									m.Item("导出贴标清单 JSON").OnClick(func() {
+										w.ExportPantryLabels()
+										w.Invalidate()
+									})
+								})
+								components.IconButton(lucide.RefreshCw(), "刷新", components.ButtonGhost).
+									Key("pantry-refresh-btn").
+									Style(
+										s.Width(float32(tok.Spacing24)),
+										s.Height(float32(tok.Spacing24)),
+										s.MinHeight(float32(tok.Spacing24)),
+										s.NoShrink(true),
+									).
+									OnClick(func() {
+										w.ReloadPantry()
+										w.Invalidate()
+									})
+							})
+						})
 					})
-					renderStatusPillRow(true, true)
+					ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.HairlineDivider))
 				})
-				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.HairlineDivider))
 			}
 
 			if mobileLayout {

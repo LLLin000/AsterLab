@@ -2918,13 +2918,33 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 	}
 
 	if !asOverlay {
+		if g.expandedStackKey != "" && !g.lightboxOpen {
+			ui.Shortcut(0, ui.KeyEscape, func() {
+				g.expandedStackKey = ""
+				a.invalidateUI()
+			})
+		}
 		renderBody()
 		return
 	}
 
 	ui.Overlay(func() {
 		root := ui.Themed(overlayTh).Key("lab-gallery-overlay").
-			Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(canvasBg)).Modal()
+			Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(canvasBg)).
+			Modal().
+			OverlayShortcut(0, ui.KeyEscape, func() {
+				if g.lightboxOpen {
+					return
+				}
+				if g.expandedStackKey != "" {
+					g.expandedStackKey = ""
+					a.invalidateUI()
+					return
+				}
+				mygo.Haptics.Selection()
+				a.closeLabGalleryState(false)
+				a.invalidateUI()
+			})
 		root.Children(renderBody)
 	})
 }
@@ -3128,7 +3148,8 @@ func (a *app) renderLabGalleryLightbox(g *labGalleryState) {
 			},
 		)
 
-		// Optional keyboard frame navigation & pick best (only when viewing a burst stack)
+		// Keyboard frame navigation & pick best: cycle burst frames when inside a burst stack,
+		// otherwise cycle through all photos in the active gallery bucket.
 		var onPrev, onNext, onSpace func()
 		if inBurst {
 			st := *curStack
@@ -3153,6 +3174,38 @@ func (a *app) renderLabGalleryLightbox(g *labGalleryState) {
 			onSpace = func() {
 				if !g.pickerMode {
 					a.pickStackBest(st, it.LabPhotoID)
+				}
+			}
+		} else {
+			activeBucket := g.activeBucket()
+			navItems := make([]scicamera.GalleryItem, 0, len(g.items))
+			for _, cand := range g.items {
+				if cand.EffectiveBucket() == activeBucket {
+					navItems = append(navItems, cand)
+				}
+			}
+			if len(navItems) >= 2 {
+				curIdx := 0
+				for ni, cand := range navItems {
+					if cand.LabPhotoID == it.LabPhotoID {
+						curIdx = ni
+						break
+					}
+				}
+				n := len(navItems)
+				onPrev = func() {
+					g.selectedID = navItems[(curIdx-1+n)%n].LabPhotoID
+					g.compareMode = false
+					g.lightboxState.Zoom = 1.0
+					mygo.Haptics.Selection()
+					a.invalidateUI()
+				}
+				onNext = func() {
+					g.selectedID = navItems[(curIdx+1)%n].LabPhotoID
+					g.compareMode = false
+					g.lightboxState.Zoom = 1.0
+					mygo.Haptics.Selection()
+					a.invalidateUI()
 				}
 			}
 		}
@@ -3377,6 +3430,31 @@ func (a *app) renderLabGalleryLightbox(g *labGalleryState) {
 				a.invalidateUI()
 			},
 		})
+		if g.lightboxOpen {
+			ui.Overlay(func() {
+				ui.Box().Key("lab-gallery-lb-esc-guard").
+					IgnoreInput(true).
+					Style(style.Position(style.Absolute), style.Width(0), style.Height(0)).
+					OverlayShortcut(0, ui.KeyEscape, func() {
+						if g.tagDrawerOpen {
+							g.tagDrawerOpen = false
+							a.invalidateUI()
+							return
+						}
+						if g.compareMode {
+							g.compareMode = false
+							a.invalidateUI()
+							return
+						}
+						g.lightboxOpen = false
+						g.compareMode = false
+						g.tagDrawerOpen = false
+						g.lightboxState.Zoom = 1.0
+						g.lightboxState.ChromeHidden = false
+						a.invalidateUI()
+					})
+			})
+		}
 	}
 }
 

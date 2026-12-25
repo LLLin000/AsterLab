@@ -11,6 +11,8 @@ import (
 
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
+	"github.com/LLLin000/AsterUI/tokens"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/command"
@@ -42,8 +44,25 @@ func isPaletteSwitcherMode(mode string) bool {
 	return mode == "" || mode == "files" || mode == "pantry" || mode == "vivarium"
 }
 
+func isPaletteSubViewMode(mode string) bool {
+	return mode == "templates" || mode == "export" || mode == "theme"
+}
+
 func isPaletteCommandMode(mode string) bool {
-	return mode == "commands" || mode == "templates"
+	return mode == "commands" || isPaletteSubViewMode(mode)
+}
+
+func paletteSubViewTitle(mode string) string {
+	switch mode {
+	case "templates":
+		return "插入模板"
+	case "export":
+		return "导出"
+	case "theme":
+		return "切换外观主题"
+	default:
+		return ""
+	}
 }
 
 func isExternalLookupMode(mode string) bool {
@@ -87,9 +106,13 @@ func palettePlaceholder(s *Shell, mode string) string {
 	case "vivarium":
 		return "搜索动物笼卡、品系或位置…"
 	case "commands":
-		return "输入操作名称（如 插入模板、新建、导出、设置）…"
+		return "输入操作名称（如 新建、模板、导出、主题、设置）…"
 	case "templates":
 		return "搜索 " + s.effectiveTemplateFolder() + "/ 中的模板并插入当前实验…"
+	case "export":
+		return "选择导出格式（PDF、Excel、Prism、归档、KRT）…"
+	case "theme":
+		return "选择外观主题（默认、暖纸、冷灰、深色、纯黑）…"
 	default:
 		return "搜索实验文件、试剂货号或动物笼卡…"
 	}
@@ -346,20 +369,45 @@ func (s *Shell) renderCommandPalette() {
 	}
 
 	ui.Box().Key("command-palette-dlg").Children(func() {
-		components.Dialog(openSig, func(panel ui.Element) {
+		ui.DialogBase(openSig, func(backdrop, panel ui.Element) {
+			scrimCol := tok.Scrim.Alpha(0.43) // ~0.12 alpha in light mode
+			if tok.Dark {
+				scrimCol = tok.Scrim.Alpha(0.68) // ~0.38 alpha in dark mode
+			}
+			backdrop.Style(
+				theme.MobileOverlayFadeTransition(),
+				style.Background(scrimCol),
+				style.Padding(float32(tok.Spacing24)),
+			)
 			dlgLabel := "命令面板"
 			if isPaletteSwitcherMode(modeSig.Peek()) {
 				dlgLabel = "快速切换"
 			}
+			panelShadow := style.Shadow(
+				style.BoxShadow{Y: 2, Blur: 8, Color: tok.ShadowAmbient},
+				style.BoxShadow{Y: 16, Blur: 40, Color: tok.ShadowColor.Alpha(0.85)},
+			)
+			if tok.Dark {
+				panelShadow = style.Shadow(
+					style.BoxShadow{Y: 2, Blur: 10, Color: tok.ShadowAmbient},
+					style.BoxShadow{Y: 20, Blur: 48, Color: tok.ShadowColor},
+				)
+			}
 			panel.Label(dlgLabel).Style(
 				style.Width(panelW),
 				style.MaxWidth(panelW),
-				style.Padding(float32(tok.Spacing16)),
+				style.Padding(float32(tok.Spacing12)),
 				style.Gap(float32(tok.Spacing8)),
 				style.MaxHeight(panelH),
+				style.Radius(float32(tok.DialogRadius)),
+				tokens.TopLitBorder(tok.Tokens, 1),
+				panelShadow,
 				theme.LiquidDialogTransition(),
 			)
-			kit.ApplyElevation(panel, tok, kit.ElevationModal)
+			theme.ApplyPanelGlass(panel, tok, 0.32)
+			if !tok.LiquidGlass {
+				panel.Style(style.Background(tok.Surface.Alpha(0.86)))
+			}
 			panel.OnShortcut(0, ui.KeyDown, func() { stepCursor(1) })
 			panel.OnShortcut(0, ui.KeyUp, func() { stepCursor(-1) })
 			panel.OnShortcut(0, ui.KeyPageDown, func() { stepCursor(8) })
@@ -378,28 +426,41 @@ func (s *Shell) renderCommandPalette() {
 				}
 				s.Invalidate()
 			}
+			var inp *ui.TextInputElement
 			returnToCommands := func() {
 				s.PaletteMode = "commands"
 				s.PaletteQuery = ""
 				s.PaletteCursor = 0
+				s.PaletteOpen = true
 				modeSig.Set("commands")
 				qSig.Set("")
 				cursorSig.Set(0)
+				openSig.Set(true)
+				if inp != nil {
+					inp.Focus()
+				}
 				s.Invalidate()
 			}
-			panel.OnShortcut(0, ui.KeyTab, func() { cycleSwitcher(1) })
-			panel.OnShortcut(ui.Shift, ui.KeyTab, func() { cycleSwitcher(-1) })
-			panel.OnShortcut(0, ui.KeyEscape, func() {
-				if s.PaletteMode == "templates" {
+			handleEscape := func() {
+				if isPaletteSubViewMode(s.PaletteMode) || isPaletteSubViewMode(modeSig.Peek()) {
 					returnToCommands()
-					openSig.Set(true)
-					s.PaletteOpen = true
 					return
 				}
 				s.PaletteOpen = false
 				openSig.Set(false)
 				s.resetExternalLookupState()
 				s.Invalidate()
+			}
+			panel.OnShortcut(0, ui.KeyTab, func() { cycleSwitcher(1) })
+			panel.OnShortcut(ui.Shift, ui.KeyTab, func() { cycleSwitcher(-1) })
+			panel.OnShortcut(0, ui.KeyEscape, handleEscape)
+			panel.OverlayShortcut(0, ui.KeyEscape, handleEscape)
+			panel.OnShortcut(0, ui.KeyBackspace, func() {
+				if isPaletteSubViewMode(s.PaletteMode) && strings.TrimSpace(qSig.Peek()) == "" {
+					returnToCommands()
+					openSig.Set(true)
+					s.PaletteOpen = true
+				}
 			})
 			syncPaletteSignals := func() {
 				openSig.Set(s.PaletteOpen)
@@ -438,11 +499,10 @@ func (s *Shell) renderCommandPalette() {
 				s.Invalidate()
 			})
 
-			var inp *ui.TextInputElement
 			panel.Children(func() {
-				ui.Show(func() bool { return modeSig.Get() == "templates" }, func() {
+				ui.Show(func() bool { return isPaletteSubViewMode(modeSig.Get()) }, func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-						backBtn := ui.ButtonBase().Key("pal-tpl-back").Label("返回命令").
+						backBtn := ui.ButtonBase().Key("pal-sub-back").Label("返回命令").
 							Style(
 								style.Direction(style.Horizontal),
 								style.Align(style.Center),
@@ -460,7 +520,7 @@ func (s *Shell) renderCommandPalette() {
 							ui.Text("返回命令").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.SingleLine(true))
 						})
 						ui.Text("·").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						ui.Text("插入模板").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true))
+						ui.Text(func() string { return paletteSubViewTitle(modeSig.Get()) }).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true))
 					})
 				})
 
@@ -504,7 +564,11 @@ func (s *Shell) renderCommandPalette() {
 							}
 							return true
 						}
-						if k.Key == ui.KeyEscape && s.PaletteMode == "templates" {
+						if k.Key == ui.KeyEscape && isPaletteSubViewMode(s.PaletteMode) {
+							returnToCommands()
+							return true
+						}
+						if k.Key == ui.KeyBackspace && isPaletteSubViewMode(s.PaletteMode) && strings.TrimSpace(qSig.Peek()) == "" {
 							returnToCommands()
 							return true
 						}
@@ -671,6 +735,12 @@ func (s *Shell) renderCommandPalette() {
 					} else if curMode == "templates" {
 						emptyTitle = "未找到匹配模板"
 						emptyHint = "尝试其他关键词或清空搜索。"
+					} else if curMode == "export" {
+						emptyTitle = "暂无可用导出项"
+						emptyHint = "请先打开一份实验文档，或搜索其他关键词。"
+					} else if curMode == "theme" {
+						emptyTitle = "未找到匹配主题"
+						emptyHint = "尝试输入 默认、暖纸、冷灰、深色 或 纯黑。"
 					}
 					kit.EmptyStateCard(tok, kit.EmptyStateProps{
 						Icon:        lucide.Search(),
@@ -687,14 +757,14 @@ func (s *Shell) renderCommandPalette() {
 					})
 				})
 
-				rowH := float32(tok.Spacing32) + float32(tok.Spacing4)
-				listMaxH := rowH * 9.0
+				rowH := float32(tok.Spacing32)
+				listMaxH := rowH * 10.0
 				ui.Show(func() bool { return len(shownRowsMemo.Get()) > 0 }, func() {
 					palList = ui.List(shownRowsMemo, func(r paletteListRow) string { return r.key }, func(r paletteListRow, row ui.ListRow) {
 						if r.isHeader {
 							row.Element().Disabled(true).Style(
 								style.Width(style.Fill),
-								style.Padding(float32(tok.Spacing8), float32(tok.Spacing8), float32(tok.Spacing4), float32(tok.Spacing8)),
+								style.Padding(float32(tok.Spacing4), float32(tok.Spacing12), float32(tok.Spacing4), float32(tok.Spacing12)),
 								style.Align(style.Start),
 								style.Justify(style.Center),
 							)
@@ -708,6 +778,7 @@ func (s *Shell) renderCommandPalette() {
 						}
 
 						entry := r.entry
+						isCmdLike := entry.kind == paletteAction || entry.kind == paletteTemplate
 						row.Element().OnClick(func() {
 							s.executePaletteEntry(entry, false)
 							syncPaletteSignals()
@@ -722,10 +793,11 @@ func (s *Shell) renderCommandPalette() {
 						})
 						row.Element().Style(
 							style.Width(style.Fill),
+							style.MinHeight(rowH),
 							style.Direction(style.Horizontal),
 							style.Align(style.Center),
 							style.Gap(float32(tok.Spacing8)),
-							style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+							style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
 							style.Radius(tok.InnerDialogRadius(tok.Spacing8)),
 							style.Background(func() style.Color {
 								if row.Selected() {
@@ -738,46 +810,72 @@ func (s *Shell) renderCommandPalette() {
 							ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 						)
 
-						ui.Box().Style(
-							style.Width(float32(tok.IconBoxSize)),
-							style.Height(float32(tok.IconBoxSize)),
-							style.Radius(float32(tok.ControlRadius)),
-							style.Background(func() style.Color {
+						ui.Icon(paletteEntryIcon(entry)).Style(
+							style.Width(float32(tok.IconSm)),
+							style.Height(float32(tok.IconSm)),
+							style.TextColor(func() style.Color {
 								if row.Selected() {
-									return tok.InfoBg
+									return tok.Accent
 								}
-								return tok.Elevated
+								return tok.TextMuted
 							}),
-							style.BorderWidth(1),
-							style.BorderColor(func() style.Color {
-								if row.Selected() {
-									return tok.InfoText.Alpha(0.28)
-								}
-								return tok.BorderSubtle
-							}),
-							style.Align(style.Center),
-							style.Justify(style.Center),
 							style.NoShrink(true),
-						).Children(func() {
-							ui.Icon(paletteEntryIcon(entry)).Style(
-								style.Width(float32(tok.IconSm)),
-								style.Height(float32(tok.IconSm)),
-								style.TextColor(func() style.Color {
-									if row.Selected() {
-										return tok.InfoText
-									}
-									return tok.TextMuted
-								}),
+						)
+						if isCmdLike {
+							// Obsidian-style single-line compact command row: keep subtitle/keywords
+							// for fuzzy search only, never draw noisy gray sub-text on line 2.
+							ui.Text(entry.title).Style(
+								style.FontSize(float32(tok.TextData)),
+								style.FontWeight(style.Medium),
+								style.TextColor(tok.Text),
+								style.SingleLine(true),
+								style.Ellipsis("…"),
+								style.Grow(1),
+								style.MinWidth(0),
 							)
-						})
-						ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-							ui.Text(entry.title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
-							if entry.subtitle != "" {
-								ui.Text(entry.subtitle).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+							if entry.shortcut != "" {
+								renderPaletteShortcutKeycaps(tok, entry.shortcut)
+							} else if isPaletteSubViewTriggerKey(entry.key) {
+								ui.Icon(lucide.ChevronRight()).Style(
+									style.Width(float32(tok.IconSm)),
+									style.Height(float32(tok.IconSm)),
+									style.TextColor(tok.TextMuted),
+									style.NoShrink(true),
+								)
 							}
-						})
-						if entry.shortcut != "" {
-							renderPaletteShortcutKeycaps(tok, entry.shortcut)
+							return
+						}
+
+						// Ctrl+O Quick Switcher: compact single-line left/right row.
+						if badge := paletteSwitcherKindBadge(entry.kind); badge != "" {
+							ui.Text(badge).Style(
+								style.FontSize(float32(tok.TextMeta)),
+								style.TextColor(tok.TextMuted),
+								style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Background(tok.RecessedWell),
+								style.SingleLine(true),
+								style.NoShrink(true),
+							)
+						}
+						ui.Text(entry.title).Style(
+							style.FontSize(float32(tok.TextData)),
+							style.FontWeight(style.Medium),
+							style.TextColor(tok.Text),
+							style.SingleLine(true),
+							style.Ellipsis("…"),
+							style.Grow(1),
+							style.MinWidth(0),
+						)
+						if rightMeta := paletteSwitcherRightMeta(entry); rightMeta != "" && entry.kind != paletteExternalLookup {
+							ui.Text(rightMeta).Style(
+								style.FontSize(float32(tok.TextMeta)),
+								style.TextColor(tok.TextMuted),
+								style.SingleLine(true),
+								style.Ellipsis("…"),
+								style.MaxWidth(style.Percent(40)),
+								style.NoShrink(true),
+							)
 						}
 						if entry.kind == paletteExternalLookup {
 							tagText := "手动触发"
@@ -1101,10 +1199,26 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Sig
 		s.Invalidate()
 	}, func() {
 		// Sticky Full-Screen Header: Search box + Cancel + Scope selector row (Ctrl+O only)
-		ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(3), t.Space(4)+leftSafe), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
-			ui.Show(func() bool { return modeSig.Get() == "templates" }, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(3), t.Space(4)+leftSafe), style.Gap(t.Space(2)), style.Background(tok.Surface)).OverlayShortcut(0, ui.KeyEscape, func() {
+			if isPaletteSubViewMode(s.PaletteMode) || isPaletteSubViewMode(modeSig.Peek()) {
+				s.PaletteMode = "commands"
+				s.PaletteQuery = ""
+				s.PaletteCursor = 0
+				s.PaletteOpen = true
+				modeSig.Set("commands")
+				qSig.Set("")
+				openSig.Set(true)
+				s.Invalidate()
+				return
+			}
+			s.PaletteOpen = false
+			openSig.Set(false)
+			s.resetExternalLookupState()
+			s.Invalidate()
+		}).Children(func() {
+			ui.Show(func() bool { return isPaletteSubViewMode(modeSig.Get()) }, func() {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-					backBtn := ui.ButtonBase().Key("mb-pal-tpl-back").Label("返回命令").
+					backBtn := ui.ButtonBase().Key("mb-pal-sub-back").Label("返回命令").
 						Style(
 							style.Direction(style.Horizontal),
 							style.Align(style.Center),
@@ -1127,7 +1241,7 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Sig
 						ui.Text("返回命令").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.SingleLine(true))
 					})
 					ui.Text("·").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-					ui.Text("插入模板").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true))
+					ui.Text(func() string { return paletteSubViewTitle(modeSig.Get()) }).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true))
 				})
 			})
 
@@ -1365,6 +1479,49 @@ func pantryQuickStatusBadge(st string) (string, components.BadgeVariant) {
 	}
 }
 
+func isPaletteSubViewTriggerKey(key string) bool {
+	return key == "cmd-insert-template" || key == "cmd-export-menu" || key == "cmd-theme-menu"
+}
+
+func paletteSwitcherKindBadge(k paletteEntryKind) string {
+	switch k {
+	case paletteExperiment:
+		return "文件"
+	case palettePantry:
+		return "试剂"
+	case paletteCage:
+		return "动物"
+	default:
+		return ""
+	}
+}
+
+func paletteSwitcherRightMeta(e paletteEntry) string {
+	if e.kind == paletteExperiment && e.exp != nil {
+		var parts []string
+		if p := strings.TrimSpace(e.exp.Folder); p != "" {
+			parts = append(parts, p)
+		} else if p := strings.TrimSpace(e.exp.FilePath); p != "" {
+			parts = append(parts, p)
+		}
+		if d := strings.TrimSpace(e.exp.Date); d != "" {
+			parts = append(parts, d)
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, " · ")
+		}
+	}
+	return e.subtitle
+}
+
+func isSecondaryHostCommand(cmd PaletteCommand) bool {
+	lowID := strings.ToLower(strings.TrimSpace(cmd.ID))
+	if lowID == "feedback-mode-toggle" || strings.HasPrefix(lowID, "dev-ui-") {
+		return true
+	}
+	return strings.Contains(cmd.Title, "截图标注反馈")
+}
+
 func paletteGroupLabel(k paletteEntryKind) string {
 	switch k {
 	case paletteExperiment:
@@ -1408,8 +1565,12 @@ func paletteEntryIcon(e paletteEntry) *ui.SVG {
 func hostCommandIcon(cmd PaletteCommand) *ui.SVG {
 	hay := strings.ToLower(cmd.ID + " " + cmd.Title)
 	switch {
+	case strings.Contains(hay, "krt") || strings.Contains(hay, "材料表"):
+		return lucide.Table()
+	case strings.Contains(hay, "import") || strings.Contains(hay, "导入"):
+		return lucide.FileInput()
 	case strings.Contains(hay, "pdf") || strings.Contains(hay, "导出"):
-		return lucide.FileCode()
+		return lucide.Download()
 	case strings.Contains(hay, "new") || strings.Contains(hay, "新建"):
 		return lucide.FilePlus()
 	case strings.Contains(hay, "search") || strings.Contains(hay, "搜"):
@@ -1838,24 +1999,33 @@ func filterAndRankPaletteEntries(items []paletteEntry, terms []paletteQueryTerm)
 }
 
 type paletteBaseCacheKey struct {
-	mode           string
-	expCount       int
-	fileCount      int
-	pantryCount    int
-	cageCount      int
-	cmdCount       int
-	templateFolder string
-	firstExpKey    string
-	lastExpKey     string
-	firstFileRel   string
-	lastFileRel    string
-	firstCmdID     string
-	lastCmdID      string
-	extOffline     bool
-	extHasLookup   bool
-	extHasClassify bool
-	extLoading     bool
-	extQuery       string
+	mode             string
+	expCount         int
+	fileCount        int
+	pantryCount      int
+	cageCount        int
+	cmdCount         int
+	templateFolder   string
+	firstExpKey      string
+	lastExpKey       string
+	firstFileRel     string
+	lastFileRel      string
+	firstCmdID       string
+	lastCmdID        string
+	extOffline       bool
+	extHasLookup     bool
+	extHasClassify   bool
+	extLoading       bool
+	extQuery         string
+	isFileTab        bool
+	hasKRT           bool
+	hasLANSync       bool
+	hasNewReagent    bool
+	hasUnifiedImport bool
+	hasImport        bool
+	hasGallery       bool
+	themeSource      string
+	themePreset      string
 }
 
 type paletteBaseCache struct {
@@ -1865,6 +2035,9 @@ type paletteBaseCache struct {
 	cages       []paletteEntry
 	pantry      []paletteEntry
 	actions     []paletteEntry
+	subActions  []paletteEntry
+	exportItems []paletteEntry
+	themeItems  []paletteEntry
 	lastQuery   string
 	lastValid   bool
 	lastEntries []paletteEntry
@@ -1903,24 +2076,33 @@ func (s *Shell) paletteCacheKey() paletteBaseCacheKey {
 		lastCmdID = s.PaletteCommands[cmdCount-1].ID
 	}
 	return paletteBaseCacheKey{
-		mode:           s.PaletteMode,
-		expCount:       expCount,
-		fileCount:      fileCount,
-		pantryCount:    len(s.PantryItems),
-		cageCount:      len(s.PaletteCages),
-		cmdCount:       cmdCount,
-		templateFolder: s.effectiveTemplateFolder(),
-		firstExpKey:    firstExpKey,
-		lastExpKey:     lastExpKey,
-		firstFileRel:   firstFileRel,
-		lastFileRel:    lastFileRel,
-		firstCmdID:     firstCmdID,
-		lastCmdID:      lastCmdID,
-		extOffline:     s.ExternalLookupOffline,
-		extHasLookup:   s.OnLookupExternalReagent != nil,
-		extHasClassify: s.OnClassifyReagentQuery != nil,
-		extLoading:     s.extLookupLoading,
-		extQuery:       s.extLookupQuery,
+		mode:             s.PaletteMode,
+		expCount:         expCount,
+		fileCount:        fileCount,
+		pantryCount:      len(s.PantryItems),
+		cageCount:        len(s.PaletteCages),
+		cmdCount:         cmdCount,
+		templateFolder:   s.effectiveTemplateFolder(),
+		firstExpKey:      firstExpKey,
+		lastExpKey:       lastExpKey,
+		firstFileRel:     firstFileRel,
+		lastFileRel:      lastFileRel,
+		firstCmdID:       firstCmdID,
+		lastCmdID:        lastCmdID,
+		extOffline:       s.ExternalLookupOffline,
+		extHasLookup:     s.OnLookupExternalReagent != nil,
+		extHasClassify:   s.OnClassifyReagentQuery != nil,
+		extLoading:       s.extLookupLoading,
+		extQuery:         s.extLookupQuery,
+		isFileTab:        s.isActiveTabFile(),
+		hasKRT:           s.OnOpenKRTModal != nil,
+		hasLANSync:       s.OnQuickLANSync != nil,
+		hasNewReagent:    s.OnQuickNewReagent != nil,
+		hasUnifiedImport: s.OnUnifiedImport != nil,
+		hasImport:        s.OnImport != nil,
+		hasGallery:       s.OnOpenLabGallery != nil,
+		themeSource:      s.ThemeSource,
+		themePreset:      s.ThemePreset,
 	}
 }
 
@@ -1987,6 +2169,8 @@ func (s *Shell) buildPaletteEntriesAndRows() ([]paletteEntry, []paletteListRow) 
 			includeCages := s.PaletteMode == "" || s.PaletteMode == "vivarium"
 			includePantry := s.PaletteMode == "" || s.PaletteMode == "pantry"
 			includeCommands := s.PaletteMode == "commands"
+			includeExport := s.PaletteMode == "export"
+			includeTheme := s.PaletteMode == "theme"
 			if includeExps {
 				// 1. Experiments (disambiguate duplicate titles in the same folder with filename)
 				resolved := s.resolvedExperiments()
@@ -2099,9 +2283,21 @@ func (s *Shell) buildPaletteEntriesAndRows() ([]paletteEntry, []paletteListRow) 
 				base.pantry = pantry
 			}
 			if includeCommands {
-				acts := s.buildPaletteActions()
+				acts, subActs := s.buildPaletteActionsWithSearchExtras()
 				preparePaletteEntries(acts)
+				preparePaletteEntries(subActs)
 				base.actions = acts
+				base.subActions = subActs
+			}
+			if includeExport {
+				expItems := s.buildPaletteExportItems()
+				preparePaletteEntries(expItems)
+				base.exportItems = expItems
+			}
+			if includeTheme {
+				thItems := s.buildPaletteThemeItems()
+				preparePaletteEntries(thItems)
+				base.themeItems = thItems
 			}
 		}
 	}
@@ -2111,8 +2307,19 @@ func (s *Shell) buildPaletteEntriesAndRows() ([]paletteEntry, []paletteListRow) 
 	switch s.PaletteMode {
 	case "templates":
 		out = filterAndRankPaletteEntries(base.tpls, terms)
+	case "export":
+		out = filterAndRankPaletteEntries(base.exportItems, terms)
+	case "theme":
+		out = filterAndRankPaletteEntries(base.themeItems, terms)
 	case "commands":
-		out = filterAndRankPaletteEntries(base.actions, terms)
+		if len(terms) == 0 {
+			out = base.actions
+		} else {
+			combined := make([]paletteEntry, 0, len(base.actions)+len(base.subActions))
+			combined = append(combined, base.actions...)
+			combined = append(combined, base.subActions...)
+			out = filterAndRankPaletteEntries(combined, terms)
+		}
 	case "files":
 		out = append(out, filterAndRankPaletteEntries(base.exps, terms)...)
 	case "pantry":
@@ -2172,24 +2379,174 @@ func (s *Shell) buildPaletteEntriesAndRows() ([]paletteEntry, []paletteListRow) 
 	return out, rows
 }
 
-func (s *Shell) buildPaletteActions() []paletteEntry {
-	var actions []paletteEntry
+func (s *Shell) isActiveTabFile() bool {
+	tab := s.ActiveTab()
+	return tab != nil && tab.Kind == TabFile
+}
+
+func effectivePaletteCommandGroup(cmd PaletteCommand) string {
+	switch strings.ToLower(strings.TrimSpace(cmd.Group)) {
+	case "export":
+		return "export"
+	case "import":
+		return "import"
+	}
+	lowID := strings.ToLower(strings.TrimSpace(cmd.ID))
+	if strings.HasPrefix(lowID, "export-") {
+		return "export"
+	}
+	if strings.HasPrefix(lowID, "import-") {
+		return "import"
+	}
+	return ""
+}
+
+func (s *Shell) applyQuickTheme(source, preset string) {
+	if source != "" {
+		s.ThemeSource = source
+		if s.window != nil || s.desktopWin != nil || s.mobileWin != nil {
+			switch source {
+			case "light":
+				mygo.Theme.SetSource(mygo.ThemeLight)
+			case "dark":
+				mygo.Theme.SetSource(mygo.ThemeDark)
+			default:
+				mygo.Theme.SetSource(mygo.ThemeSystem)
+			}
+		}
+	}
+	if preset != "" {
+		s.ThemePreset = preset
+	}
+	tok := s.SyncThemeLook()
+	if c := currentUIContext(); c != nil {
+		wantDark := tok.Dark
+		switch s.ThemeSource {
+		case "light":
+			wantDark = false
+		case "dark":
+			wantDark = true
+		}
+		if s.ThemePreset == theme.PresetDarkroom {
+			wantDark = true
+		}
+		c.SetTheme(theme.PaletteFor(s.ThemePreset, wantDark, s.LiquidGlass))
+	}
+	s.notifySettingsChanged()
+	s.Invalidate()
+}
+
+func (s *Shell) buildPaletteExportItems() []paletteEntry {
+	isFile := s.isActiveTabFile()
+	var items []paletteEntry
 	for _, cmd := range s.PaletteCommands {
 		cmd := cmd
-		actions = append(actions, paletteEntry{
+		if effectivePaletteCommandGroup(cmd) != "export" {
+			continue
+		}
+		if cmd.OnlyInFileTab && !isFile {
+			continue
+		}
+		items = append(items, paletteEntry{
 			kind:     paletteAction,
 			key:      "host-" + cmd.ID,
 			title:    cmd.Title,
 			subtitle: cmd.Subtitle,
+			keywords: "export 导出 " + cmd.ID,
 			shortcut: cmd.Shortcut,
 			icon:     hostCommandIcon(cmd),
 			runAct:   cmd.OnRun,
 		})
 	}
+	items = append(items, paletteEntry{
+		kind:     paletteAction,
+		key:      "cmd-export-krt",
+		title:    "论文材料表 (KRT 可编辑面板)",
+		subtitle: "汇总试剂、抗体、模型与仪器，导出 Markdown / CSV / Word",
+		keywords: "krt key resources table 论文材料表 导出 试剂表",
+		icon:     lucide.Table(),
+		runAct: func() {
+			if s.OnOpenKRTModal != nil {
+				s.OnOpenKRTModal()
+				return
+			}
+			s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "论文材料表面板暂未连接"})
+		},
+	})
+	return items
+}
+
+func (s *Shell) buildPaletteThemeItems() []paletteEntry {
+	return []paletteEntry{
+		{
+			kind:     paletteAction,
+			key:      "cmd-theme-default-light",
+			title:    "默认（浅色）",
+			subtitle: "浅色白纸",
+			keywords: "theme preset default light paper white 默认 浅色 白纸 主题 外观",
+			icon:     lucide.Sun(),
+			runAct:   func() { s.applyQuickTheme("light", theme.PresetPaper) },
+		},
+		{
+			kind:     paletteAction,
+			key:      "cmd-theme-warm",
+			title:    "暖纸",
+			subtitle: "米白暖纸",
+			keywords: "theme preset warm paper 暖纸 米白 护眼 主题 外观",
+			icon:     lucide.Palette(),
+			runAct:   func() { s.applyQuickTheme("light", theme.PresetWarm) },
+		},
+		{
+			kind:     paletteAction,
+			key:      "cmd-theme-zinc",
+			title:    "冷灰",
+			subtitle: "浅冷灰",
+			keywords: "theme preset zinc gray grey cool 冷灰 主题 外观",
+			icon:     lucide.Palette(),
+			runAct:   func() { s.applyQuickTheme("light", theme.PresetZinc) },
+		},
+		{
+			kind:     paletteAction,
+			key:      "cmd-theme-dark",
+			title:    "深色",
+			subtitle: "深色背景",
+			keywords: "theme preset dark night 深色 夜间 暗色 主题 外观",
+			icon:     lucide.Moon(),
+			runAct:   func() { s.applyQuickTheme("dark", theme.PresetPaper) },
+		},
+		{
+			kind:     paletteAction,
+			key:      "cmd-theme-darkroom",
+			title:    "纯黑",
+			subtitle: "纯黑背景",
+			keywords: "theme preset black darkroom 纯黑 深黑 夜间 主题 外观",
+			icon:     lucide.Moon(),
+			runAct:   func() { s.applyQuickTheme("dark", theme.PresetDarkroom) },
+		},
+	}
+}
+
+func (s *Shell) buildPaletteActions() []paletteEntry {
+	actions, _ := s.buildPaletteActionsWithSearchExtras()
+	return actions
+}
+
+func (s *Shell) buildPaletteActionsWithSearchExtras() ([]paletteEntry, []paletteEntry) {
+	isFile := s.isActiveTabFile()
+	hasUnifiedImport := s.OnUnifiedImport != nil
+	var actions []paletteEntry
+	var subActions []paletteEntry
+
 	actions = append(actions,
 		paletteEntry{
+			kind: paletteAction, key: "cmd-new", title: "新建实验",
+			subtitle: "创建并打开空白实验文档", shortcut: s.HotkeyDisplay("vault.new_exp"),
+			icon:   lucide.FilePlus(),
+			runAct: func() { s.triggerCreateForDate(s.ensureSelectedDate()) },
+		},
+		paletteEntry{
 			kind: paletteAction, key: "cmd-insert-template", title: "插入模板…",
-			subtitle: "从模板文件夹选择任意文件插入当前实验",
+			subtitle: "从模板文件夹选择模板插入当前实验",
 			icon:     lucide.FileCode(),
 			runAct: func() {
 				s.PaletteOpen = true
@@ -2198,15 +2555,145 @@ func (s *Shell) buildPaletteActions() []paletteEntry {
 				s.PaletteCursor = 0
 			},
 		},
+	)
+
+	if isFile {
+		actions = append(actions, paletteEntry{
+			kind: paletteAction, key: "cmd-toggle-mode", title: "切换编辑 / 实验操作模式",
+			subtitle: "在编辑与实验记录模式之间切换", shortcut: s.HotkeyDisplay("doc.toggle_mode"),
+			icon: lucide.FlaskConical(),
+			runAct: func() {
+				if t := s.ActiveTab(); t != nil && t.Kind == TabFile {
+					if t.Mode == ModeEdit {
+						s.SetActiveTabMode(ModeLab)
+					} else {
+						s.SetActiveTabMode(ModeEdit)
+					}
+				}
+			},
+		})
+	}
+
+	actions = append(actions, paletteEntry{
+		kind: paletteAction, key: "cmd-export-menu", title: "导出…",
+		subtitle: "PDF / Excel / Prism / 归档 / 论文材料表 (KRT)",
+		keywords: "export 导出 pdf excel xlsx prism pzfx 归档 krt",
+		icon:     lucide.Download(),
+		runAct: func() {
+			s.PaletteOpen = true
+			s.PaletteMode = "export"
+			s.PaletteQuery = ""
+			s.PaletteCursor = 0
+		},
+	})
+
+	if hasUnifiedImport || s.OnImport != nil {
+		actions = append(actions, paletteEntry{
+			kind: paletteAction, key: "cmd-import-unified", title: "导入文件…",
+			subtitle: "按文件后缀自动识别 Prism / 项目包 / SOP 文档",
+			keywords: "import 导入 pzfx asterbundle sop docx md txt",
+			icon:     lucide.FileInput(),
+			runAct: func() {
+				if s.OnUnifiedImport != nil {
+					s.OnUnifiedImport()
+				} else if s.OnImport != nil {
+					s.OnImport()
+				}
+			},
+		})
+	}
+
+	if s.OnQuickLANSync != nil {
+		actions = append(actions, paletteEntry{
+			kind: paletteAction, key: "cmd-quick-lan-sync", title: "局域网同步 / 配对二维码",
+			subtitle: "查看配对二维码或立即与局域网设备同步",
+			keywords: "lan sync qr 局域网 同步 配对 二维码",
+			icon:     lucide.RefreshCw(),
+			runAct:   func() { s.OnQuickLANSync() },
+		})
+	}
+
+	if s.OnQuickNewReagent != nil {
+		actions = append(actions, paletteEntry{
+			kind: paletteAction, key: "cmd-quick-new-reagent", title: "快速登记试剂",
+			subtitle: "打开试剂录入弹窗并加入储藏室",
+			keywords: "reagent pantry new 登记 试剂 新增 入库",
+			icon:     lucide.Package(),
+			runAct:   func() { s.OnQuickNewReagent() },
+		})
+	}
+
+	actions = append(actions, paletteEntry{
+		kind: paletteAction, key: "cmd-theme-menu", title: "切换外观主题…",
+		subtitle: "默认 / 暖纸 / 冷灰 / 深色 / 纯黑",
+		keywords: "theme appearance preset 主题 外观 配色 默认 暖纸 冷灰 深色 纯黑",
+		icon:     lucide.Palette(),
+		runAct: func() {
+			s.PaletteOpen = true
+			s.PaletteMode = "theme"
+			s.PaletteQuery = ""
+			s.PaletteCursor = 0
+		},
+	})
+
+	// Host-registered commands: filter by OnlyInFileTab, route export/import groups cleanly,
+	// and defer visual feedback/dev inspector toggles to the bottom.
+	var secondaryHostActions []paletteEntry
+	for _, cmd := range s.PaletteCommands {
+		cmd := cmd
+		if cmd.OnlyInFileTab && !isFile {
+			continue
+		}
+		grp := effectivePaletteCommandGroup(cmd)
+		if grp == "export" {
+			// Surfaced inside 导出… sub-view and directly searchable from top-level commands.
+			continue
+		}
+		entry := paletteEntry{
+			kind:     paletteAction,
+			key:      "host-" + cmd.ID,
+			title:    cmd.Title,
+			subtitle: cmd.Subtitle,
+			shortcut: cmd.Shortcut,
+			icon:     hostCommandIcon(cmd),
+			runAct:   cmd.OnRun,
+		}
+		if grp == "import" && hasUnifiedImport {
+			subActions = append(subActions, entry)
+			continue
+		}
+		if isSecondaryHostCommand(cmd) {
+			secondaryHostActions = append(secondaryHostActions, entry)
+			continue
+		}
+		actions = append(actions, entry)
+	}
+
+	actions = append(actions,
 		paletteEntry{
-			kind: paletteAction, key: "cmd-new", title: "新建实验",
-			subtitle: "直接创建并打开空白实验文档", shortcut: s.HotkeyDisplay("vault.new_exp"),
-			icon:   lucide.FilePlus(),
-			runAct: func() { s.triggerCreateForDate(s.ensureSelectedDate()) },
+			kind: paletteAction, key: "cmd-global-search", title: "全库搜索",
+			subtitle: "搜索全部实验步骤、配方、试剂编号与笔记", shortcut: s.HotkeyDisplay("nav.global_search"),
+			icon: lucide.Search(),
+			runAct: func() {
+				s.GlobalSearchOpen = true
+				s.refreshGlobalSearch()
+			},
+		},
+		paletteEntry{
+			kind: paletteAction, key: "cmd-split", title: "向右分屏",
+			subtitle: "并排对照两份实验或储藏室", shortcut: s.HotkeyDisplay("pane.split_right"),
+			icon:   lucide.Columns2(),
+			runAct: func() { s.ToggleSplit() },
+		},
+		paletteEntry{
+			kind: paletteAction, key: "cmd-drawer-outline", title: "打开 / 收起右侧栏",
+			subtitle: "步骤大纲与稀释速算抽屉", shortcut: s.HotkeyDisplay("nav.right_drawer"),
+			icon:   lucide.PanelRight(),
+			runAct: func() { s.ToggleRightDrawer() },
 		},
 		paletteEntry{
 			kind: paletteAction, key: "cmd-vault-launcher", title: "切换实验库…",
-			subtitle: "新建实验库、切换已有文件夹或管理最近打开的实验库",
+			subtitle: "新建实验库、切换文件夹或管理最近实验库",
 			icon:     lucide.FolderOpen(),
 			runAct:   func() { s.openVaultLauncher() },
 		},
@@ -2219,29 +2706,23 @@ func (s *Shell) buildPaletteActions() []paletteEntry {
 			},
 		},
 		paletteEntry{
-			kind: paletteAction, key: "cmd-global-search", title: "全库搜索",
-			subtitle: "搜索全部实验步骤、配方、试剂编号与笔记", shortcut: s.HotkeyDisplay("nav.global_search"),
-			icon: lucide.Search(),
+			kind: paletteAction, key: "cmd-feedback-diag", title: "反馈问题 / 诊断包",
+			subtitle: "收集脱敏运行日志并提交问题反馈",
+			icon:     lucide.LifeBuoy(),
 			runAct: func() {
-				s.GlobalSearchOpen = true
-				s.refreshGlobalSearch()
+				s.FeedbackOpen = true
 			},
 		},
+		// Left-sidebar navigation pinned at the very bottom so they do not crowd primary commands.
 		paletteEntry{
-			kind: paletteAction, key: "cmd-drawer-outline", title: "打开 / 收起右侧步骤大纲与速算抽屉",
-			subtitle: "查看当前实验步骤大纲或使用稀释/摩尔速算器", shortcut: s.HotkeyDisplay("nav.right_drawer"),
-			icon:   lucide.PanelRight(),
-			runAct: func() { s.ToggleRightDrawer() },
-		},
-		paletteEntry{
-			kind: paletteAction, key: "cmd-split", title: "向右分屏打开当前标签页",
-			subtitle: "并排对照两份实验、同一实验的不同区域或储藏室", shortcut: s.HotkeyDisplay("pane.split_right"),
-			icon:   lucide.Columns2(),
-			runAct: func() { s.ToggleSplit() },
+			kind: paletteAction, key: "cmd-home", title: "回到主页",
+			subtitle: "查看今日议程与固定入口",
+			icon:     lucide.House(),
+			runAct:   func() { s.OpenHomeTab() },
 		},
 		paletteEntry{
 			kind: paletteAction, key: "cmd-cal", title: "切换到实验日程",
-			subtitle: "查看月/周实验安排与排期", shortcut: s.HotkeyDisplay("nav.calendar"),
+			subtitle: "查看月 / 周实验安排与排期", shortcut: s.HotkeyDisplay("nav.calendar"),
 			icon:   lucide.Calendar(),
 			runAct: func() { s.OpenCalendarTab() },
 		},
@@ -2251,68 +2732,19 @@ func (s *Shell) buildPaletteActions() []paletteEntry {
 			icon:     lucide.Box(),
 			runAct:   func() { s.OpenPantryTab() },
 		},
-		paletteEntry{
-			kind: paletteAction, key: "cmd-lab-gallery", title: "打开科研图库（暗房 / 随手拍）",
-			subtitle: "暗房科学数据图与随手拍双视图 · 同一样品连拍叠层选优与查重",
-			icon:     lucide.Images(),
-			runAct: func() {
-				if s.OnOpenLabGallery != nil {
-					s.OnOpenLabGallery()
-				}
-			},
-		},
-		paletteEntry{
-			kind: paletteAction, key: "cmd-preset-paper", title: "切换配色：纯净白纸 (默认)",
-			subtitle: "100% 纯净白纸底搭配无边框冷灰层次与克制主色",
-			icon:     lucide.Palette(),
-			runAct:   func() { s.ThemePreset = theme.PresetPaper; s.notifySettingsChanged(); s.Invalidate() },
-		},
-		paletteEntry{
-			kind: paletteAction, key: "cmd-preset-zinc", title: "配色：冷银灰",
-			subtitle: "无彩色中性冷灰底配纯白卡片，干净克制",
-			icon:     lucide.Palette(),
-			runAct:   func() { s.ThemePreset = theme.PresetZinc; s.notifySettingsChanged(); s.Invalidate() },
-		},
-		paletteEntry{
-			kind: paletteAction, key: "cmd-preset-warm", title: "配色：暖润纸面",
-			subtitle: "温润米白护眼纸面，适合长时间实验记录",
-			icon:     lucide.Palette(),
-			runAct:   func() { s.ThemePreset = theme.PresetWarm; s.notifySettingsChanged(); s.Invalidate() },
-		},
-		paletteEntry{
-			kind: paletteAction, key: "cmd-toggle-glass", title: "切换液态玻璃效果",
-			subtitle: "在折射液态玻璃与经典平铺表面之间实时切换",
-			icon:     lucide.Layers(),
-			runAct:   func() { s.LiquidGlass = !s.LiquidGlass; s.notifySettingsChanged(); s.Invalidate() },
-		},
-		paletteEntry{
-			kind: paletteAction, key: "cmd-check-update", title: "检查软件更新",
-			subtitle: "查询 AsterLab 最新发布版本并下载更新",
-			icon:     lucide.RefreshCw(),
-			runAct: func() {
-				s.SettingsView.Category = "about"
-				s.VaultSettingsOpen = true
-				if s.OnCheckUpdate != nil {
-					s.OnCheckUpdate()
-				}
-			},
-		},
-		paletteEntry{
-			kind: paletteAction, key: "cmd-feedback-diag", title: "反馈问题 / 导出脱敏诊断包",
-			subtitle: "收集脱敏运行日志、异常快照并在 GitHub 快速提交反馈",
-			icon:     lucide.LifeBuoy(),
-			runAct: func() {
-				s.FeedbackOpen = true
-			},
-		},
-		paletteEntry{
-			kind: paletteAction, key: "cmd-welcome-guide", title: "打开首次使用引导 / 示范实验库",
-			subtitle: "创建 CCK-8 示范实验与预置试剂，快速熟悉 AsterLab 结构",
-			icon:     lucide.BookOpen(),
-			runAct: func() {
-				s.WelcomeOpen = true
-			},
-		},
 	)
-	return actions
+	if s.OnOpenLabGallery != nil {
+		actions = append(actions, paletteEntry{
+			kind: paletteAction, key: "cmd-lab-gallery", title: "打开科研图库",
+			subtitle: "查看实验图片与暗房对比视图",
+			icon:     lucide.Images(),
+			runAct:   func() { s.OnOpenLabGallery() },
+		})
+	}
+	actions = append(actions, secondaryHostActions...)
+
+	// Sub-view items remain directly searchable when typing in top-level commands mode.
+	subActions = append(subActions, s.buildPaletteExportItems()...)
+	subActions = append(subActions, s.buildPaletteThemeItems()...)
+	return actions, subActions
 }

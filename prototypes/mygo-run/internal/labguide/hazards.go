@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -143,7 +142,7 @@ var chemDict = []chemEntry{
 	{"庚烷", "heptane|n-heptane", hkFlammable, ""},
 	{"戊烷", "pentane|n-pentane", hkFlammable, ""},
 	{"辛烷", "octane", hkFlammable, ""},
-	{"二甲基亚砜", "dmso|dimethyl sulfoxide", hkToxic, "强透皮助渗剂，接触毒物溶液时须防渗透。"},
+	{"二甲基亚砜", "dmso|dimethyl sulfoxide", hkToxic, "可促渗皮肤，佩戴丁腈手套。"},
 	{"二甲基甲酰胺", "dmf|n,n-dimethylformamide", hkFlammable | hkToxic, "具生殖毒性，通风橱操作。"},
 	{"二甲基乙酰胺", "dmac|dma", hkToxic, ""},
 	{"n-甲基吡咯烷酮", "nmp", hkToxic, ""},
@@ -404,8 +403,11 @@ func isPureASCII(s string) bool {
 	return true
 }
 
-func isWordRune(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
+func isASCIIWordOrCompoundJoiner(r rune) bool {
+	if r < 128 {
+		return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-'
+	}
+	return r == '‑' || r == '–' || r == '−' || r == '·' || r == '•'
 }
 
 func containsKey(lowerText, key string, asciiOnly, shortCode bool) bool {
@@ -421,19 +423,29 @@ func containsKey(lowerText, key string, asciiOnly, shortCode bool) bool {
 		if asciiOnly {
 			if start > 0 {
 				r, _ := utf8.DecodeLastRuneInString(lowerText[:start])
-				if isWordRune(r) {
+				// Reject substrings inside words AND hyphen/middot-joined compounds
+				// (e.g. Tris-HCl, Guanidine-HCl, L-Cysteine-HCl, Dopamine-HCl, PBS-T, TCEP-HCl).
+				if isASCIIWordOrCompoundJoiner(r) {
 					ok = false
 				}
 			}
 			if ok && end < len(lowerText) {
 				r, _ := utf8.DecodeRuneInString(lowerText[end:])
-				if isWordRune(r) {
+				if isASCIIWordOrCompoundJoiner(r) {
 					ok = false
 				}
 			}
 			// Guard very short numeric/common aliases like "84" unless near bleach context.
 			if ok && shortCode && key == "84" {
 				if !strings.Contains(lowerText, "84消毒") && !strings.Contains(lowerText, "84液") && !strings.Contains(lowerText, "84 ") {
+					ok = false
+				}
+			}
+		} else if key == "盐酸" {
+			// Guard Chinese salt names like "盐酸胍" or "三羟甲基氨基甲烷盐酸盐" (Tris-HCl).
+			if end < len(lowerText) {
+				rest := lowerText[end:]
+				if strings.HasPrefix(rest, "盐") || strings.HasPrefix(rest, "胍") {
 					ok = false
 				}
 			}

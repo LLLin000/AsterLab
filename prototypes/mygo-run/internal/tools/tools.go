@@ -1280,42 +1280,7 @@ func View(w *Workspace) {
 	if w == nil {
 		return
 	}
-	type viewKey struct {
-		rev    uint64
-		mobile bool
-	}
 	rev := w.ensureRev()
-	navItems := []struct {
-		tool  Tool
-		label string
-		icon  *ui.SVG
-	}{
-		{ToolPantry, "储藏室", lucide.FlaskConical()},
-		{ToolSOP, "参考示例", lucide.BookOpen()},
-		{ToolPlate, "孔板速排", lucide.Grid2x2()},
-		{ToolDilution, "实验台速算", lucide.Calculator()},
-	}
-	toolLabels := make([]string, len(navItems))
-	for i, it := range navItems {
-		toolLabels[i] = it.label
-	}
-	selectTool := func(next Tool) {
-		if next != w.Active {
-			w.Active = next
-			if w.PantryRetry == nil {
-				w.Error, w.Status = "", ""
-			}
-			w.Invalidate()
-		}
-	}
-	activeToolIdx := func() int {
-		for i, it := range navItems {
-			if it.tool == w.Active {
-				return i
-			}
-		}
-		return 0
-	}
 	renderContent := func(tok theme.Tokens, padH float32) {
 		flushToolsToasts(w)
 		needsInlineBanner := (w.Error != "" && w.PantryRetry != nil) || (w.Status != "" && w.PantryExportJSON != "")
@@ -1355,18 +1320,9 @@ func View(w *Workspace) {
 		s.Height(s.Fill),
 		s.MinWidth(0),
 	)
-	rootSize := root.Size()
-	isCompactNav := func() bool {
-		cw := rootSize.Peek().Width
-		if cw <= 0 {
-			cw = c.Size().Get().Width
-		}
-		return cw > 0 && cw < 920
-	}
 	type shellKey struct {
 		rev     uint64
 		mobile  bool
-		compact bool
 		dark    bool
 		preset  string
 		glass   bool
@@ -1378,34 +1334,15 @@ func View(w *Workspace) {
 			return shellKey{
 				rev:     rev.Get(),
 				mobile:  isMobileToolsLayoutTracked(),
-				compact: isCompactNav(),
 				dark:    tk.Dark,
 				preset:  tk.Preset,
 				glass:   tk.LiquidGlass,
 				density: tk.Density,
 			}
-		}, func(sk shellKey) {
+		}, func(shellKey) {
 			t := ui.Untrack(c.Theme)
 			tok := theme.GetTokens(t)
-			// Single-row sleek 40px horizontal top nav bar across both wide and narrow desktop.
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.Background(tok.Canvas)).Children(func() {
-				ui.Row().Style(
-					s.Width(s.Fill),
-					s.MinWidth(0),
-					s.MinHeight(float32(tok.Spacing32)+float32(tok.Spacing8)),
-					s.Wrap(sk.compact),
-					s.Align(s.Center),
-					s.Padding(float32(tok.Spacing4), float32(tok.Spacing16)),
-					s.Gap(float32(tok.Spacing8)),
-					s.Background(tok.Canvas),
-				).Children(func() {
-					renderToolsLensTabs(tok, "tools-nav-lens", activeToolIdx(), toolLabels, sk.compact, func(idx int) {
-						if idx >= 0 && idx < len(navItems) {
-							selectTool(navItems[idx].tool)
-						}
-					})
-				})
-				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.HairlineDivider), s.NoShrink(true))
 				renderContent(tok, float32(tok.Spacing16))
 			})
 			if w.Active == ToolPlate && w.plateView != nil {

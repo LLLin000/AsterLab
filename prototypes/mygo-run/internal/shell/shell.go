@@ -392,7 +392,12 @@ type Shell struct {
 	rescheduleTime           string
 	OnInspectDesign          func(designID string)
 	OnImport                 func()
-	Content                  func()
+	// Quick-action hooks surfaced in Ctrl+P Command Palette.
+	OnOpenKRTModal    func() // open editable Key Resources Table (KRT) modal
+	OnQuickLANSync    func() // open/trigger LAN sync and pairing QR
+	OnQuickNewReagent func() // quick-add new reagent
+	OnUnifiedImport   func() // unified import router by file extension
+	Content           func()
 
 	// Peer split-tree state
 	RootPane     *PaneNode
@@ -417,7 +422,7 @@ type Shell struct {
 	OutlineSteps     []OutlineItem
 	OutlineOnlySteps bool
 	PaletteOpen      bool
-	PaletteMode      string // "" (Ctrl+O all) | "files" | "pantry" | "vivarium" | "commands" (Ctrl+P/K) | "templates"
+	PaletteMode      string // "" (Ctrl+O all) | "files" | "pantry" | "vivarium" | "commands" (Ctrl+P/K) | "templates" | "export" | "theme"
 	PaletteQuery     string
 	PaletteCursor    int
 	PaletteCommands  []PaletteCommand
@@ -483,6 +488,7 @@ type Shell struct {
 	MobileTabSwitcherOpen bool
 	MobileMenuSheetOpen   bool
 	MobileNousSheetOpen   bool
+	MobileMaterialsOpen   bool
 	MobileKeyboardOpen    bool
 	MobileDockForceNav    bool
 	MobileDockHidden      bool
@@ -563,6 +569,9 @@ type Shell struct {
 	CurrentMatchedReagents []MatchedReagentItem
 	OnApplyDocSuggestion   func(DocSuggestionItem)
 	drawerExpandAllSugs    bool
+	drawerOutlineCollapsed bool
+	drawerLinksToggled     bool
+	drawerLinksExpanded    bool
 	CurrentSnapshots       []vault.SnapshotMeta
 	OnRestoreSnapshot      func(relPath, snapshotID string)
 
@@ -647,6 +656,8 @@ type Shell struct {
 	nousStaticOrb          bool
 	RenderTabContent        func(*PaneNode, WorkspaceTab)
 	RenderOutlineFooter     func(tok theme.Tokens)
+	RenderMobileMaterials   func(tok theme.Tokens)
+	MobileMaterialsCount    func() int
 	RenderPantryContent     func()
 	RenderGalleryContent    func()
 	RenderSecondaryContent  func(WorkspaceTab)
@@ -691,7 +702,7 @@ func (s *Shell) AnyModalOpen() bool {
 		return true
 	}
 	return s.VaultSettingsOpen || s.PaletteOpen || s.MobileMenuSheetOpen ||
-		s.MobileNousSheetOpen || s.DayPopoverOpen || s.VaultLauncherOpen ||
+		s.MobileNousSheetOpen || s.MobileMaterialsOpen || s.DayPopoverOpen || s.VaultLauncherOpen ||
 		s.newFolderDialogOpen || s.FeedbackOpen || s.WelcomeOpen || s.GlobalSearchOpen
 }
 
@@ -1191,11 +1202,14 @@ func (s *Shell) handleGlobalShortcuts() {
 	// Ctrl+P / Ctrl+K -> Pure Command Palette (no tab bar)
 	s.bindHotkey("cmd.palette", func() {
 		togglePalette("commands")
-	}, parsedHotkey{ui.Cmd, ui.KeyK})
+	}, parsedHotkey{ui.Cmd, ui.KeyP})
 	ui.Shortcut(ui.Cmd, ui.KeyO, func() {
 		togglePalette("")
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyP, func() {
+		togglePalette("commands")
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyK, func() {
 		togglePalette("commands")
 	})
 
@@ -1405,7 +1419,7 @@ func (s *Shell) currentPageLookKey(c *ui.Context) pageLookKey {
 	}
 }
 
-// SyncThemeLook ensures Shell's ThemePreset ("paper" | "warm" | "amber" | "zinc"),
+// SyncThemeLook ensures Shell's ThemePreset ("paper" | "warm" | "amber" | "zinc" | "darkroom"),
 // LiquidGlass, TextScale, and ReduceMotion are synced to package theme and installed on c.
 func (s *Shell) SyncThemeLook() theme.Tokens {
 	c := currentUIContext()
@@ -1612,8 +1626,7 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 				}
 			}
 			alertCnt := blockingCnt + warnCnt
-			sugCnt := len(s.CurrentDocSuggestions)
-			if alertCnt > 0 || sugCnt > 0 {
+			if alertCnt > 0 {
 				pill := ui.ButtonBase().Key("status-steward-pill").
 					Style(
 						style.Padding(0, float32(tok.Spacing8)),
@@ -1621,7 +1634,7 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 						style.Hover(style.Background(tok.GhostHover)),
 						ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 					).
-					Label("方案体检与关联建议")
+					Label("试剂库存提醒")
 				theme.ApplyTactilePress(pill)
 				pill.Children(func() {
 					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
@@ -1631,17 +1644,16 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 							if warnCnt > 0 {
 								ui.Textf("· %d 待确认", warnCnt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 							}
-						} else if warnCnt > 0 {
-							ui.Textf("%d 项待确认", warnCnt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 						} else {
-							ui.Icon(lucide.Sparkles()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.Accent))
-							ui.Textf("%d", sugCnt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
+							ui.Textf("%d 项待确认", warnCnt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 						}
 					})
 				})
-				components.Tooltip(pill, "查看方案体检、关联试剂与可结构化步骤")
+				components.Tooltip(pill, "查看关联试剂库存状态")
 				pill.OnClick(func() {
-					s.SetRightDrawer(true, 2)
+					s.drawerLinksToggled = true
+					s.drawerLinksExpanded = true
+					s.SetRightDrawer(true, 0)
 				})
 			}
 		}

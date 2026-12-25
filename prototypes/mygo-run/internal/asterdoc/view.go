@@ -267,6 +267,7 @@ type View struct {
 	openReagentStepID   string
 	openReagentCode     string
 	openTimerStepID     string
+	hoveredStepID       string
 	stepCyclicTimers    map[string]*CyclicTimerState
 	reagentDeductQty    map[string]string
 	reagentDeductCustom map[string]bool
@@ -356,6 +357,22 @@ type View struct {
 	materialsExpanded        bool
 	materialsExpandedRecipe  map[string]bool
 	materialsRevSig          *ui.Signal[int]
+	materialsHoveredKey      string
+	materialsPinnedKey       string
+	materialsScaleMap        map[string]float64
+	materialsCheckedMap      map[string]bool
+	OnCloseMobileMaterials   func()
+	stenoOpen                bool
+	stenoFlipped             bool
+	stenoCursor              int
+	stenoFocusKey            string
+	stenoScratch             string
+	stenoScratchFocused      bool
+	stenoScratchSig          *ui.Signal[string]
+	stenoRevSig              *ui.Signal[int]
+	stenoHoveredKey          string
+	stenoPadRootEl           ui.Element
+	stenoNeedFocus           bool
 	dismissedFatalRules      map[string]bool
 	fatalBannerRevSig        *ui.Signal[int]
 	openDilutionPopoverKey   string
@@ -992,26 +1009,27 @@ func (v *View) renderUnifiedLiveDocument() {
 							displayText = displayText[:len(displayText)-1]
 						}
 					} else {
-						if strings.HasPrefix(displayText, "\r\n") {
-							editStart += 2
-							displayText = displayText[2:]
-						} else if strings.HasPrefix(displayText, "\n") {
-							editStart++
-							displayText = displayText[1:]
+						// Strip leading blank lines directly after a step heading (or segment boundary)
+						// so standard Markdown `## Heading\n\nBody` keeps tight Gestalt proximity (4-5px)
+						// while leaving raw newlines untouched on disk via editStart.
+						for strings.HasPrefix(displayText, "\r\n") || strings.HasPrefix(displayText, "\n") {
+							if strings.HasPrefix(displayText, "\r\n") {
+								editStart += 2
+								displayText = displayText[2:]
+							} else {
+								editStart++
+								displayText = displayText[1:]
+							}
 						}
 						if !isLastVisual {
-							if strings.HasSuffix(displayText, "\r\n\r\n") {
-								editEnd -= 4
-								displayText = displayText[:len(displayText)-4]
-							} else if strings.HasSuffix(displayText, "\n\n") {
-								editEnd -= 2
-								displayText = displayText[:len(displayText)-2]
-							} else if strings.HasSuffix(displayText, "\r\n") {
-								editEnd -= 2
-								displayText = displayText[:len(displayText)-2]
-							} else if strings.HasSuffix(displayText, "\n") {
-								editEnd--
-								displayText = displayText[:len(displayText)-1]
+							for strings.HasSuffix(displayText, "\r\n") || strings.HasSuffix(displayText, "\n") {
+								if strings.HasSuffix(displayText, "\r\n") {
+									editEnd -= 2
+									displayText = displayText[:len(displayText)-2]
+								} else {
+									editEnd--
+									displayText = displayText[:len(displayText)-1]
+								}
 							}
 						}
 					}
@@ -1280,13 +1298,16 @@ func (v *View) renderUnifiedLiveDocument() {
 						}
 						topGap := float32(0)
 						if i > 0 {
-							if sn.Depth == 0 {
+							switch {
+							case sn.Depth == 0:
+								topGap = float32(tok.Spacing24)
+							case sn.Depth == 1:
+								topGap = float32(tok.Spacing16)
+							default:
 								topGap = float32(tok.Spacing12)
-							} else {
-								topGap = float32(tok.Spacing8)
 							}
 						}
-						scopeCol := ui.Column().Key("step-scope:"+sn.ID).Style(style.Width(style.Fill), style.Padding(topGap, 0, 0, 0), style.Gap(float32(tok.Spacing8)))
+						scopeCol := ui.Column().Key("step-scope:"+sn.ID).Style(style.Width(style.Fill), style.Padding(topGap, 0, 0, 0), style.Gap(0))
 						if !v.ReadOnly && v.OnIngestDroppedFile != nil {
 							dropStepID := sn.ID
 							scopeCol.OnFileDrop(func(dropped []string) {
@@ -1308,24 +1329,57 @@ func (v *View) renderUnifiedLiveDocument() {
 							collapsed := v.stepCollapsed[sn.ID]
 							hasBody := j > i+1
 							badges := collectStepModuleSummaryBadges(sn, modByID)
+							isRowHovered := v.hoveredStepID == sn.ID
 
-							// 1. Step header row with left fold chevron + live heading + right summary/progress pills
-							ui.Row().Key("step-hdr-row:"+sn.ID).Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+							// 1. Z1 single-axis step header row: zero-footprint left fold chevron (hovered/collapsed only)
+							//    + flush-left baseline-locked number & heading + on-demand/hover right-side schedule/timer pills.
+							hdrStepID := sn.ID
+							hdrRow := ui.Row().Key("step-hdr-row:"+sn.ID).
+								Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).
+								Group().
+								OnHover(func(in bool) {
+									if in {
+										if v.hoveredStepID != hdrStepID {
+											v.hoveredStepID = hdrStepID
+											v.invalidate()
+										}
+									} else if v.hoveredStepID == hdrStepID {
+										v.hoveredStepID = ""
+										v.invalidate()
+									}
+								})
+							if !v.ReadOnly && sn.HeadingSyntax != "legacy" {
+								absLine := sn.LineStart
+								asterContextMenu(hdrRow, func(m *asterMenu) {
+									m.Item("设为普通章节").OnClick(func() {
+										v.ToggleHeadingRoleAtLine(absLine, false)
+									})
+								})
+							}
+							hdrRow.Children(func() {
 								if hasBody {
 									chev := lucide.ChevronDown()
 									if collapsed {
 										chev = lucide.ChevronRight()
 									}
+									foldOpacity := float32(0)
+									if collapsed || isRowHovered {
+										foldOpacity = 1
+									}
 									foldBtn := ui.ButtonBase().Key("step-fold-btn:"+sn.ID).
 										Style(
-											style.Width(float32(tok.Spacing24)),
-											style.Height(float32(tok.Spacing24)),
+											style.Position(style.Absolute),
+											style.Left(-float32(tok.Spacing20)),
+											style.Top(0),
+											style.Bottom(0),
+											style.Width(float32(tok.Spacing20)),
 											style.Radius(float32(tok.ControlRadius)),
 											style.Align(style.Center),
 											style.Justify(style.Center),
-											style.NoShrink(true),
+											style.Opacity(foldOpacity),
+											style.GroupHover(style.Opacity(1)),
 											style.Hover(style.Background(tok.Elevated)),
-											ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+											ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Colors: true, Opacity: true}),
 										).
 										Label("折叠步骤 " + sn.Title)
 									theme.ApplyTactilePress(foldBtn)
@@ -1468,7 +1522,10 @@ func (v *View) renderUnifiedLiveDocument() {
 									})
 								}
 								_, hasStepTimerMod := v.stepTimerModule(sn)
-								if !v.MobileCompact || v.openDayOffsetStepID == sn.ID || v.openTimerStepID == sn.ID || (sn.DayOffset != nil && *sn.DayOffset > 0) || sn.FixedTimeHHMM != "" || v.stepCyclicTimers[sn.ID] != nil || hasStepTimerMod != nil {
+								hasSched := (sn.DayOffset != nil && *sn.DayOffset > 0) || sn.FixedTimeHHMM != ""
+								hasActiveTimer := v.stepCyclicTimers[sn.ID] != nil || hasStepTimerMod != nil
+								hasPopOpen := v.openDayOffsetStepID == sn.ID || v.openTimerStepID == sn.ID
+								if hasSched || hasActiveTimer || hasPopOpen || (!v.MobileCompact && isRowHovered) {
 									ui.Row().Key("step-hdr-pills-wrap:"+sn.ID).Style(style.NoShrink(true), style.Align(style.Center), style.Justify(style.End), style.Gap(float32(tok.Spacing4))).Children(func() {
 										v.renderStepHeaderGeometricPills(tok, sn, !v.ReadOnly)
 									})
@@ -1487,7 +1544,7 @@ func (v *View) renderUnifiedLiveDocument() {
 
 							if collapsed {
 								if v.MobileCompact && len(badges) > 0 {
-									ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Padding(0, 0, 0, float32(tok.Spacing24)+float32(tok.Spacing4)), style.Gap(float32(tok.Spacing8))).Children(func() {
+									ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
 										for bi, b := range badges {
 											b := b
 											chipBtn := ui.ButtonBase().Key(fmt.Sprintf("step-msum-chip:%s:%d", sn.ID, bi)).
@@ -1507,25 +1564,10 @@ func (v *View) renderUnifiedLiveDocument() {
 								}
 								return
 							}
-							// 2. Step body inside ONE continuous vertical guide rail + clean indent!
+							// 2. Z1 zero-indent single-axis step body (hierarchy stays in the right outline).
 							if j > i+1 {
-								railColor := tok.BorderStrong.Alpha(0.60)
-								railW := float32(1.5)
-								railLeftPad := float32(tok.Spacing8)
-								if sn.Depth == 0 {
-									railColor = tok.Accent.Alpha(0.28)
-									railW = 2
-									railLeftPad = float32(tok.Spacing8)
-								}
-								ui.Row().Key("step-body:"+sn.ID).Style(style.Width(style.Fill), style.Padding(0, 0, 0, railLeftPad), style.Align(style.Stretch), style.Gap(float32(tok.Spacing12))).Children(func() {
-									ui.Box().Style(style.Width(railW), style.Radius(float32(tok.PillRadius)), style.Background(railColor), style.NoShrink(true))
-									ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing8))).Children(func() {
-										nestedW := colW - float32(tok.Spacing24)
-										if nestedW < 0 {
-											nestedW = 0
-										}
-										renderRange(i+1, j, nestedW)
-									})
+								ui.Column().Key("step-body:"+sn.ID).Style(style.Width(style.Fill), style.Gap(0)).Children(func() {
+									renderRange(i+1, j, colW)
 								})
 							}
 							if labWritable && v.obsComposerStep == sn.ID && v.OnAppendStepObservation != nil {
@@ -1762,55 +1804,8 @@ func (v *View) renderUnifiedLiveDocument() {
 				v.currentColW = prevColW
 			})
 
-			// Visual Component Browser (SC-34): unified L3 + Custom default, optional basic primitives toggle
+			// Component Browser renders only when explicitly opened (insertion lives in `/` slash commands).
 			if editableDesign && v.OnExecuteSlash != nil {
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					lbl := "组件图库浏览"
-					btnBg := tok.Elevated
-					iconCol := tok.TextMuted
-					chevIco := lucide.ChevronDown()
-					if v.ComponentBrowserOpen {
-						lbl = "收起组件图库"
-						btnBg = tok.SelectedRow
-						iconCol = tok.Accent
-						chevIco = lucide.ChevronUp()
-					}
-					browserBtn := ui.ButtonBase().Key("doc-comp-browser-toggle").
-						Style(
-							style.Height(float32(tok.Spacing32)),
-							style.Padding(0, float32(tok.Spacing12)),
-							style.Radius(float32(tok.PillRadius)),
-							style.Background(btnBg),
-							style.BorderWidth(0),
-							style.Align(style.Center),
-							style.Hover(style.Background(tok.SelectedRow)),
-							ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
-						).
-						Label(lbl)
-					theme.ApplyTactilePress(browserBtn)
-					browserBtn.Children(func() {
-						ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-							ui.Icon(lucide.LayoutGrid()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(iconCol))
-							ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true))
-							ui.Icon(chevIco).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
-						})
-					})
-					browserBtn.OnClick(func() {
-						v.ComponentBrowserOpen = !v.ComponentBrowserOpen
-						v.invalidate()
-					})
-					if v.ComponentBrowserOpen {
-						advLbl := "展开全部基础组件"
-						advTone := components.ButtonGhost
-						if v.ShowAdvancedPrimitives {
-							advTone = components.ButtonSecondary
-						}
-						components.Button(advLbl, advTone).OnClick(func() {
-							v.ShowAdvancedPrimitives = !v.ShowAdvancedPrimitives
-							v.invalidate()
-						})
-					}
-				})
 				if v.ComponentBrowserOpen {
 					insertAt := v.componentBrowserInsertOffset
 					if insertAt <= 0 || insertAt > len(src) {

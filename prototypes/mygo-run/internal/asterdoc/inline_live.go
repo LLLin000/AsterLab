@@ -11,6 +11,7 @@ import (
 
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
+	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 	style "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -473,9 +474,12 @@ func FormatStepDayBadge(sn *StepNode) string {
 	return fmt.Sprintf("D%d", day)
 }
 
-// UpdateStepDayOffsetInSource updates or inserts `{day_offset=N at=HH:MM}` on a
-// `#@` heading step header without touching its title, other attributes, body,
-// or sibling steps.
+// UpdateStepDayOffsetInSource updates or inserts schedule metadata (`day_offset=N at=HH:MM`)
+// on a heading step header without touching its title, other attributes, body, or siblings:
+//   - legacy `#@` heading steps are updated in place using `{...}`
+//   - standard Markdown `# / ## / ###` heading steps use `<!-- aster:step ... -->`
+//     (updating an inline comment, an immediately following standalone comment, or appending
+//     a new inline comment if none exists yet).
 func UpdateStepDayOffsetInSource(source, stepID string, dayOffset *int, atHHMM string) (string, error) {
 	if strings.TrimSpace(stepID) == "" {
 		return source, fmt.Errorf("empty step id")
@@ -504,45 +508,103 @@ func UpdateStepDayOffsetInSource(source, stepID string, dayOffset *int, atHHMM s
 		rawLine = strings.TrimSuffix(rawLine, "\n")
 	}
 
-	parsed, ok := ParseHeadingStepLine(rawLine)
-	if !ok {
-		return source, fmt.Errorf("step %q line is not a valid heading step", stepID)
-	}
-
 	normTime := ""
 	if strings.TrimSpace(atHHMM) != "" {
 		normTime = NormalizeStartTimeHHMM(strings.TrimSpace(atHHMM))
 	}
 
-	var keptTokens []string
-	if parsed.AttrStart >= 0 && parsed.AttrEnd > parsed.AttrStart {
-		inner := strings.TrimSpace(rawLine[parsed.AttrStart+1 : parsed.AttrEnd-1])
+	rebuildTokens := func(inner string) []string {
+		var kept []string
 		for _, tok := range strings.Fields(inner) {
 			if reStepDayAttrToken.MatchString(tok) || reStepAtAttrToken.MatchString(tok) {
 				continue
 			}
-			keptTokens = append(keptTokens, tok)
+			kept = append(kept, tok)
 		}
-	}
-	if dayOffset != nil && *dayOffset >= 0 {
-		keptTokens = append(keptTokens, fmt.Sprintf("day_offset=%d", *dayOffset))
-	}
-	if normTime != "" {
-		keptTokens = append(keptTokens, "at="+normTime)
+		if dayOffset != nil && *dayOffset >= 0 {
+			kept = append(kept, fmt.Sprintf("day_offset=%d", *dayOffset))
+		}
+		if normTime != "" {
+			kept = append(kept, "at="+normTime)
+		}
+		return kept
 	}
 
-	var base string
-	if parsed.AttrStart >= 0 {
-		base = strings.TrimRight(rawLine[:parsed.AttrStart], " \t")
-	} else {
-		base = strings.TrimRight(rawLine, " \t")
+	// Priority 1 & Priority 2 inline comment via ParseHeadingStepLine
+	if parsed, ok := ParseHeadingStepLine(rawLine); ok {
+		if parsed.IsLegacy {
+			inner := ""
+			if parsed.AttrStart >= 0 && parsed.AttrEnd > parsed.AttrStart {
+				inner = strings.TrimSpace(rawLine[parsed.AttrStart+1 : parsed.AttrEnd-1])
+			}
+			keptTokens := rebuildTokens(inner)
+			base := strings.TrimRight(rawLine, " \t")
+			if parsed.AttrStart >= 0 {
+				base = strings.TrimRight(rawLine[:parsed.AttrStart], " \t")
+			}
+			var nextLine string
+			if len(keptTokens) > 0 {
+				nextLine = base + " {" + strings.Join(keptTokens, " ") + "}" + eol
+			} else {
+				nextLine = base + eol
+			}
+			return source[:sn.LineStart] + nextLine + source[sn.LineEnd:], nil
+		}
+
+		// Standard heading with inline `<!-- aster:step ... -->`
+		_, _, _, _, existingAttrs := coreasterdoc.ParseHeadingMetaComment(rawLine)
+		keptTokens := rebuildTokens(existingAttrs)
+		nextLine := coreasterdoc.FormatStandardHeadingStep(parsed.Level, parsed.Title, keptTokens...) + eol
+		return source[:sn.LineStart] + nextLine + source[sn.LineEnd:], nil
 	}
-	var nextLine string
-	if len(keptTokens) > 0 {
-		nextLine = base + " {" + strings.Join(keptTokens, " ") + "}" + eol
-	} else {
-		nextLine = base + eol
+
+	// Standard heading (`#` .. `###`) with either a next-line standalone comment or no comment yet.
+	pm := rePlainHeadingLine.FindStringSubmatchIndex(rawLine)
+	if pm == nil {
+		return source, fmt.Errorf("step %q line is not a valid heading step", stepID)
 	}
+	lvl := pm[3] - pm[2]
+	title := coreasterdoc.StripHeadingAsterComment(strings.TrimSpace(rawLine[pm[4]:]))
+
+	// Check immediately following line for standalone `<!-- aster:step ... -->`
+	if sn.LineEnd < len(source) {
+		afterHead := source[sn.LineEnd:]
+		skipEOL := 0
+		if strings.HasPrefix(afterHead, "\r\n") {
+			skipEOL = 2
+		} else if strings.HasPrefix(afterHead, "\n") {
+			skipEOL = 1
+		}
+		if skipEOL > 0 && sn.LineEnd+skipEOL < len(source) {
+			nStart := sn.LineEnd + skipEOL
+			nRel := strings.IndexByte(source[nStart:], '\n')
+			nEnd := len(source)
+			nEOL := ""
+			if nRel >= 0 {
+				nEnd = nStart + nRel
+				if nEnd > nStart && source[nEnd-1] == '\r' {
+					nEnd--
+					nEOL = "\r\n"
+				} else {
+					nEOL = "\n"
+				}
+			}
+			nText := source[nStart:nEnd]
+			if nIsStep, _, nAttrs := coreasterdoc.ParseStandaloneAsterComment(nText); nIsStep {
+				keptTokens := rebuildTokens(nAttrs)
+				var nextComm string
+				if len(keptTokens) > 0 {
+					nextComm = "<!-- aster:step " + strings.Join(keptTokens, " ") + " -->"
+				} else {
+					nextComm = "<!-- aster:step -->"
+				}
+				return source[:nStart] + nextComm + nEOL + source[nEnd+len(nEOL):], nil
+			}
+		}
+	}
+
+	keptTokens := rebuildTokens("")
+	nextLine := coreasterdoc.FormatStandardHeadingStep(lvl, title, keptTokens...) + eol
 	return source[:sn.LineStart] + nextLine + source[sn.LineEnd:], nil
 }
 
@@ -1320,92 +1382,98 @@ func (v *View) renderStepHeaderGeometricPills(tok theme.Tokens, sn *StepNode, wr
 	dayLbl := FormatStepDayBadge(sn)
 	hasSched := (sn.DayOffset != nil && *sn.DayOffset > 0) || sn.FixedTimeHHMM != ""
 	dayOpen := v.openDayOffsetStepID == sn.ID
-	dayBg := tok.Elevated
-	dayFg := tok.TextMuted
-	dayBorder := tok.BorderSubtle
-	if hasSched || dayOpen {
-		dayBg = tok.Accent
-		dayFg = tok.AccentText
-		dayBorder = tok.Accent
-	}
-
-	dayBtn := ui.ButtonBase().Key("step-day-pill:"+sn.ID).
-		Style(
-			style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-			style.Radius(float32(tok.PillRadius)),
-			style.Background(dayBg),
-			style.BorderWidth(1),
-			style.BorderColor(dayBorder),
-			style.NoShrink(true),
-			ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
-		).
-		Label("排期 " + dayLbl)
-	theme.ApplyTactilePress(dayBtn)
-	dayBtn.Children(func() {
-		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-			ui.Text(dayLbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.FontFeatures("tnum"), style.TextColor(dayFg), style.SingleLine(true))
-			ui.Icon(lucide.ChevronDown()).Style(style.Width(float32(tok.TextMeta)), style.Height(float32(tok.TextMeta)), style.TextColor(dayFg))
-		})
-	})
-	components.Tooltip(dayBtn, "设置跨天偏移与执行时间（免写 YAML）")
-	dayBtn.OnClick(func() {
-		if !writable {
-			return
-		}
-		if v.openDayOffsetStepID == sn.ID {
-			v.openDayOffsetStepID = ""
-		} else {
-			v.openDayOffsetStepID = sn.ID
-			v.openTimerStepID = ""
-			v.openReagentStepID = ""
-		}
-		v.invalidate()
-	})
-
 	ct := v.ensureStepCyclicTimer(sn)
 	tmOpen := v.openTimerStepID == sn.ID
-	tmBg := tok.Surface
-	tmFg := tok.Text
-	tmBorder := tok.BorderSubtle
-	if ct != nil && ct.Status == "running" {
-		tmBg = tok.AccentSoftBg
-		tmFg = tok.Accent
-		tmBorder = tok.Accent
-	} else if tmOpen {
-		tmBg = tok.Elevated
-		tmBorder = tok.BorderStrong
-	}
-	tmBtn := ui.ButtonBase().Key("step-timer-pill:"+sn.ID).
-		Style(
-			style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-			style.Radius(float32(tok.PillRadius)),
-			style.Background(tmBg),
-			style.BorderWidth(1),
-			style.BorderColor(tmBorder),
-			style.NoShrink(true),
-			ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
-		).
-		Label("连环计时器")
-	theme.ApplyTactilePress(tmBtn)
-	tmBtn.Children(func() {
-		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-			v.renderStepCycleDots(tok, ct, false)
-			if ct != nil {
-				ui.Text(ct.FormatPill(now)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.FontFeatures("tnum"), style.TextColor(tmFg), style.SingleLine(true))
-			}
-		})
-	})
-	components.Tooltip(tmBtn, "连环计时器（3×5m / 3×10m / 10m / 过夜→09:00）")
-	tmBtn.OnClick(func() {
-		if v.openTimerStepID == sn.ID {
-			v.openTimerStepID = ""
-		} else {
-			v.openTimerStepID = sn.ID
-			v.openDayOffsetStepID = ""
-			v.openReagentStepID = ""
+	isHovered := v.hoveredStepID == sn.ID
+
+	if hasSched || dayOpen || isHovered {
+		lblText := dayLbl
+		dayBg := tok.AccentSoftBg
+		dayFg := tok.Accent
+		if !hasSched && !dayOpen {
+			lblText = "D+"
+			dayBg = style.Transparent
+			dayFg = tok.TextMuted
 		}
-		v.invalidate()
-	})
+		dayBtn := ui.ButtonBase().Key("step-day-pill:"+sn.ID).
+			Style(
+				style.Height(float32(tok.Spacing20)),
+				style.Padding(0, float32(tok.Spacing8)),
+				style.Radius(float32(tok.PillRadius)),
+				style.Background(dayBg),
+				style.BorderWidth(0),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+				style.NoShrink(true),
+				style.Hover(style.Background(tok.GhostHover)),
+				ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+			).
+			Label("排期 " + lblText)
+		theme.ApplyTactilePress(dayBtn)
+		dayBtn.Children(func() {
+			ui.Text(lblText).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.FontFeatures("tnum"), style.TextColor(dayFg), style.SingleLine(true))
+		})
+		components.Tooltip(dayBtn, "设置跨天偏移与执行时间（免写 YAML）")
+		dayBtn.OnClick(func() {
+			if !writable {
+				return
+			}
+			if v.openDayOffsetStepID == sn.ID {
+				v.openDayOffsetStepID = ""
+			} else {
+				v.openDayOffsetStepID = sn.ID
+				v.openTimerStepID = ""
+				v.openReagentStepID = ""
+			}
+			v.invalidate()
+		})
+	}
+
+	if ct != nil || tmOpen || isHovered {
+		tmBg := style.Transparent
+		tmFg := tok.TextMuted
+		if ct != nil && ct.Status == "running" {
+			tmBg = tok.AccentSoftBg
+			tmFg = tok.Accent
+		} else if ct != nil || tmOpen {
+			tmBg = tok.Elevated
+			tmFg = tok.TextMuted
+		}
+		tmBtn := ui.ButtonBase().Key("step-timer-pill:"+sn.ID).
+			Style(
+				style.Height(float32(tok.Spacing20)),
+				style.Padding(0, float32(tok.Spacing8)),
+				style.Radius(float32(tok.PillRadius)),
+				style.Background(tmBg),
+				style.BorderWidth(0),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+				style.NoShrink(true),
+				style.Hover(style.Background(tok.GhostHover)),
+				ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+			).
+			Label("连环计时器")
+		theme.ApplyTactilePress(tmBtn)
+		tmBtn.Children(func() {
+			ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+				v.renderStepCycleDots(tok, ct, false)
+				if ct != nil {
+					ui.Text(ct.FormatPill(now)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.FontFeatures("tnum"), style.TextColor(tmFg), style.SingleLine(true))
+				}
+			})
+		})
+		components.Tooltip(tmBtn, "连环计时器（3×5m / 3×10m / 10m / 过夜→09:00）")
+		tmBtn.OnClick(func() {
+			if v.openTimerStepID == sn.ID {
+				v.openTimerStepID = ""
+			} else {
+				v.openTimerStepID = sn.ID
+				v.openDayOffsetStepID = ""
+				v.openReagentStepID = ""
+			}
+			v.invalidate()
+		})
+	}
 }
 
 // FormatStepDayTargetPreview returns an absolute target calendar date preview
@@ -1464,15 +1532,15 @@ func (v *View) renderStepDayOffsetPopover(tok theme.Tokens, sn *StepNode) {
 		v.invalidate()
 	}
 
-	ui.Column().Key("step-day-popover:"+sn.ID).Style(
+	dayPop := ui.Column().Key("step-day-popover:"+sn.ID).Style(
 		style.Width(style.Fill),
 		style.Padding(float32(tok.Spacing12)),
 		style.Radius(float32(tok.PanelRadius)),
-		style.Background(tok.Surface),
-		style.BorderWidth(1),
-		style.BorderColor(tok.Border),
 		style.Gap(float32(tok.Spacing8)),
-	).Children(func() {
+	)
+	theme.ApplyPanelGlass(dayPop, tok, 0.35)
+	theme.ApplyTopLitBorder(dayPop, tok, 1)
+	dayPop.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Text("跨天偏移（免写 YAML）").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 			ui.Spacer()
@@ -1603,15 +1671,15 @@ func (v *View) renderCyclicTimerPopover(tok theme.Tokens, sn *StepNode) {
 		sched()
 	}
 
-	ui.Column().Key("step-timer-popover:"+sn.ID).Style(
+	tmPop := ui.Column().Key("step-timer-popover:"+sn.ID).Style(
 		style.Width(style.Fill),
 		style.Padding(float32(tok.Spacing12)),
 		style.Radius(float32(tok.PanelRadius)),
-		style.Background(tok.Surface),
-		style.BorderWidth(1),
-		style.BorderColor(tok.Border),
 		style.Gap(float32(tok.Spacing8)),
-	).Children(func() {
+	)
+	theme.ApplyPanelGlass(tmPop, tok, 0.35)
+	theme.ApplyTopLitBorder(tmPop, tok, 1)
+	tmPop.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Text("连环计时器").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 			ui.Spacer()
@@ -1865,15 +1933,15 @@ func (v *View) renderReagentCapsulePopover(tok theme.Tokens, sn *StepNode, codeO
 	}
 	metaLine := strings.Join(metaParts, " · ")
 
-	ui.Column().Key("step-reagent-popover:"+key).Style(
+	rgPop := ui.Column().Key("step-reagent-popover:"+key).Style(
 		style.Width(style.Fill),
 		style.Padding(float32(tok.Spacing12)),
 		style.Radius(float32(tok.PanelRadius)),
-		style.Background(tok.Surface),
-		style.BorderWidth(1),
-		style.BorderColor(tok.Border),
 		style.Gap(float32(tok.Spacing8)),
-	).Children(func() {
+	)
+	theme.ApplyPanelGlass(rgPop, tok, 0.35)
+	theme.ApplyTopLitBorder(rgPop, tok, 1)
+	rgPop.Children(func() {
 		// Header + Mini Box Locator
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(float32(tok.Spacing12))).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)/2)).Children(func() {

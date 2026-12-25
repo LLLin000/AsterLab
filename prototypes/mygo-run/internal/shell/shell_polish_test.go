@@ -370,10 +370,8 @@ func TestShellRolloutCraftPrimitives(t *testing.T) {
 		t.Fatalf("expected outline step count in right drawer, got %v", tt.Texts())
 	}
 
-	// 2. Right drawer calculator + timer NumericRoll readouts.
-	if err := tt.Click("速算与计时"); err != nil {
-		t.Fatalf("switch right drawer to 速算与计时: %v", err)
-	}
+	// 2. Right drawer calculator + timer NumericRoll readouts (opened explicitly via SetRightDrawer(true, 1)).
+	s.SetRightDrawer(true, 1)
 	s.RightCalc.Stock = "100"
 	s.RightCalc.Target = "50"
 	s.RightCalc.FinalVol = "4"

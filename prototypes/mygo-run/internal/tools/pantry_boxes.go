@@ -1171,6 +1171,33 @@ func boxSlotSearchMatches(query string, box PantryBox, slotMap map[string]runs.P
 	return out
 }
 
+func handlePantryBoxEscape(w *Workspace, box PantryBox) bool {
+	if w == nil || w.activeBoxID == "" {
+		return false
+	}
+	if w.PantryDialogOpen || w.PantryBoxDialogOpen {
+		return false
+	}
+	if w.boxMoveItemID != "" || w.boxMoveFromSlot != "" {
+		w.boxMoveItemID = ""
+		w.boxMoveFromSlot = ""
+		w.Invalidate()
+		return true
+	}
+	if n, err := strconv.Atoi(strings.TrimSpace(w.boxBatchCountStr)); err == nil && n > 1 {
+		w.boxBatchCountStr = "1"
+		w.Invalidate()
+		return true
+	}
+	p5 := w.pantryS5()
+	if p5.spotlightBoxID == box.ID && NormalizeBoxSlot(p5.spotlightSlot) != "" {
+		w.ClearBoxSpotlight()
+		return true
+	}
+	w.ClosePantryBox()
+	return true
+}
+
 func renderPantryBoxInteriorView(w *Workspace, tok theme.Tokens, box PantryBox) {
 	c := ui.Current()
 	t := ui.Untrack(c.Theme)
@@ -1183,6 +1210,9 @@ func renderPantryBoxInteriorView(w *Workspace, tok theme.Tokens, box PantryBox) 
 	} else if _, _, ok := ParseBoxSlot(w.selectedBoxSlot, box.Rows, box.Cols); !ok {
 		w.selectedBoxSlot = "A1"
 	}
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		handlePantryBoxEscape(w, box)
+	})
 
 	if box.ZoneKey == "-196" {
 		metaLine := formatBoxItemLocation(box, fmt.Sprintf("%d/%d 孔", occupied, totalSlots))
@@ -1354,7 +1384,13 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 			boxZoom.Set(z)
 		}
 
-		ui.Column().Style(style.Width(style.Fill), style.Height(sheetBodyH), style.Padding(t.Space(3)), style.Gap(t.Space(2))).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(sheetBodyH), style.Padding(t.Space(3)), style.Gap(t.Space(2))).OverlayShortcut(0, ui.KeyEscape, func() {
+			if handlePantryBoxEscape(w, box) && w.activeBoxID == "" {
+				w.mobileBoxSheetOpen = false
+				boxSheetOpen.Set(false)
+				w.mobileLastBoxID = ""
+			}
+		}).Children(func() {
 			// iOS Sheet Navigation Bar: [关闭 | Box Name + Occupancy | 编辑]
 			ui.Row().Style(style.Width(style.Fill), style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 				closeBtn := components.Button("关闭", components.ButtonGhost).Style(style.NoShrink(true)).OnClick(func() {
@@ -2331,7 +2367,18 @@ func (w *Workspace) renderPantryBoxDialog() {
 				style.Background(tok.Surface),
 				style.BorderWidth(1),
 				style.BorderColor(tok.BorderStrong),
-			)
+			).OverlayShortcut(0, ui.KeyEscape, func() {
+				if w.boxConfirmDel {
+					w.boxConfirmDel = false
+					w.Invalidate()
+					return
+				}
+				w.PantryBoxDialogOpen = false
+				openSig.Set(false)
+				w.boxConfirmDel = false
+				w.boxDialogErr = ""
+				w.Invalidate()
+			})
 
 			ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
@@ -2501,7 +2548,17 @@ func (w *Workspace) renderMobilePantryBoxPage(tok theme.Tokens, title string) {
 	t := ui.Untrack(c.Theme)
 	sa := c.SafeArea().Peek()
 	topSafe, rightSafe, bottomSafe, leftSafe := sa.Top, sa.Right, sa.Bottom, sa.Left
-	ui.Column().Key("mb-box-root").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas)).Modal().Children(func() {
+	ui.Column().Key("mb-box-root").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(tok.Canvas)).Modal().OverlayShortcut(0, ui.KeyEscape, func() {
+		if w.boxConfirmDel {
+			w.boxConfirmDel = false
+			w.Invalidate()
+			return
+		}
+		w.PantryBoxDialogOpen = false
+		w.boxConfirmDel = false
+		w.boxDialogErr = ""
+		w.Invalidate()
+	}).Children(func() {
 		// Full-Screen Form Navigation Bar: Cancel | Title | Save
 		ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2)+topSafe, t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe), style.MinHeight(t.Space(12)+topSafe), style.Align(style.Center), style.Gap(t.Space(2)), style.Background(tok.Surface)).Children(func() {
 			components.Button("取消", components.ButtonGhost).Key("mb-box-dlg-cancel").Style(style.NoShrink(true)).OnClick(func() {

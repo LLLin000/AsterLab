@@ -721,6 +721,9 @@ func (s *Shell) HandleMobileBack() bool {
 	case s.MobileNousSheetOpen:
 		s.MobileNousSheetOpen = false
 		return true
+	case s.MobileMaterialsOpen:
+		s.MobileMaterialsOpen = false
+		return true
 	case s.MobileMenuSheetOpen:
 		s.MobileMenuSheetOpen = false
 		return true
@@ -932,7 +935,7 @@ func (s *Shell) updateMobileScrollBehavior() {
 	dy := curY - prevY
 	s.mobileLastScrollY[key] = curY
 
-	if !s.MobileAutoHideDock || s.MobileDrawer != "" || s.MobileTabSwitcherOpen {
+	if !s.MobileAutoHideDock || s.MobileDrawer != "" || s.MobileTabSwitcherOpen || s.MobileMaterialsOpen {
 		if !s.MobileAutoHideDock {
 			s.MobileDockHidden = false
 		}
@@ -963,16 +966,20 @@ func (s *Shell) executeMobilePullAction() {
 	case "new_exp":
 		s.MobileDrawer = ""
 		s.MobileTabSwitcherOpen = false
+		s.MobileMaterialsOpen = false
 		s.triggerVaultNewFile("")
 	case "calc":
+		s.MobileMaterialsOpen = false
 		s.RightTab = 1
 		s.MobileDrawer = "outline"
 	case "tree":
+		s.MobileMaterialsOpen = false
 		s.MobileDrawer = "tree"
 	default:
 		s.MobileDrawer = ""
 		s.MobileTabSwitcherOpen = false
 		s.MobileMenuSheetOpen = false
+		s.MobileMaterialsOpen = false
 		s.PaletteMode = ""
 		s.signalPool().String("palette-mode", &s.PaletteMode).Set("")
 		s.resetExternalLookupState()
@@ -1137,7 +1144,7 @@ func (s *Shell) renderMobileWorkbench(tok theme.Tokens) {
 			extra.drawerX = ui.NewSignal(ui.Point{X: -sheetMaxW})
 		}
 
-		modalBlocking := s.MobileTabSwitcherOpen || s.MobileMenuSheetOpen || s.AnyModalOpen()
+		modalBlocking := s.MobileTabSwitcherOpen || s.MobileMenuSheetOpen || s.MobileMaterialsOpen || s.AnyModalOpen()
 
 		drawerViewport := ui.Box().Key("mb-drawer-viewport").Style(style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip))
 		drawerViewport.Children(func() {
@@ -1166,7 +1173,7 @@ func (s *Shell) renderMobileWorkbench(tok theme.Tokens) {
 				style.Radius(drawerProg.CornerRadius(0, float32(tok.PanelRadius))),
 				style.Overflow(style.Clip),
 			)
-			theme.ApplySheetBackdropDepth(stageWrap, s.MobileMenuSheetOpen || s.MobileTabSwitcherOpen)
+			theme.ApplySheetBackdropDepth(stageWrap, s.MobileMenuSheetOpen || s.MobileTabSwitcherOpen || s.MobileMaterialsOpen)
 			if s.MobileDrawer != "" || math.Abs(float64(extra.drawerX.Peek().X)) > 1 {
 				stageWrap.Style(style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 24, Spread: 0, Color: tok.ShadowColor.Alpha(drawerProg.ScrimAlpha(1.0))}))
 			}
@@ -1341,9 +1348,12 @@ func (s *Shell) renderMobileWorkbench(tok theme.Tokens) {
 			s.renderMobileTabSwitcherOverlay(tok, activePane, activeTab)
 		}
 
-		// 4. Obsidian iOS Ribbon Quick Options Bottom Sheet (≡ button) & AsterNous Mobile Sheet
+		// 4. Obsidian iOS Ribbon Quick Options Bottom Sheet (≡ button) & AsterNous / Materials Sheets
 		s.renderMobileRibbonMenuSheet(tok)
 		s.renderMobileNousSheet(tok)
+		if s.MobileMaterialsOpen && s.RenderMobileMaterials != nil {
+			s.renderMobileMaterialsSheet(tok)
+		}
 	})
 
 	s.renderCommandPalette()
@@ -1580,7 +1590,7 @@ func (s *Shell) renderMobileDockedTopChrome(tok theme.Tokens, activeTab *Workspa
 			moreBtn := components.IconButton(lucide.Ellipsis(), "文档与更多操作", components.ButtonGhost)
 			s.attachMobileDocMenu(moreBtn, activeTab)
 		} else {
-			components.IconButton(lucide.Search(), "快速打开 (Ctrl+K)", components.ButtonGhost).OnClick(func() {
+			components.IconButton(lucide.Search(), "快速打开 (Ctrl+O) · 命令 (Ctrl+P)", components.ButtonGhost).OnClick(func() {
 				s.PaletteMode = "commands"
 				s.signalPool().String("palette-mode", &s.PaletteMode).Set("commands")
 				s.resetExternalLookupState()
@@ -1636,6 +1646,7 @@ func (s *Shell) renderMobileRibbonMenuSheet(tok theme.Tokens) {
 		runAction := func(item ribbonAction) {
 			mygo.Haptics.Selection()
 			s.MobileMenuSheetOpen = false
+			s.MobileMaterialsOpen = false
 			openSig.Set(false)
 			item.run()
 			s.Invalidate()
@@ -1860,13 +1871,19 @@ func (s *Shell) renderMobileFloatingBottomBar(
 			})
 		}
 		dockSwipe.Children(func() {
+			capPadX := float32(tok.Spacing12)
+			capGap := float32(tok.Spacing4)
+			if !editingBar && s.isMobileDocTab(activeTab) {
+				capPadX = float32(tok.Spacing8)
+				capGap = float32(tok.Spacing4) * 0.5
+			}
 			capsule := ui.Row().Key("mb-dock-capsule").Style(
 				style.Height(48),
 				style.MaxWidth(maxCapsuleW),
 				style.Radius(float32(tok.PillRadius)),
-				style.Padding(0, float32(tok.Spacing12)),
+				style.Padding(0, capPadX),
 				style.Align(style.Center),
-				style.Gap(4),
+				style.Gap(capGap),
 				style.Overflow(style.Clip),
 				style.Opacity(func() float32 { return 1 - extra.dockHideAnim.Get()*0.92 }),
 				style.Y(func() float32 { return extra.dockHideAnim.Get() * 78 }),
@@ -1883,7 +1900,7 @@ func (s *Shell) renderMobileFloatingBottomBar(
 					})
 					return
 				}
-				ui.Row().Key("mb-dock-nav-inner").Style(style.Align(style.Center), style.Gap(4), theme.MobileDockCrossfadeTransition()).Children(func() {
+				ui.Row().Key("mb-dock-nav-inner").Style(style.Align(style.Center), style.Gap(capGap), theme.MobileDockCrossfadeTransition()).Children(func() {
 					s.renderMobileNavDockItems(tok, activeTab, tabCount)
 				})
 			})
@@ -2074,6 +2091,7 @@ func (s *Shell) renderMobileNavDockItems(tok theme.Tokens, activeTab *WorkspaceT
 	}, func() {
 		s.MobileDrawer = ""
 		s.MobileTabSwitcherOpen = false
+		s.MobileMaterialsOpen = false
 		s.PaletteMode = ""
 		s.signalPool().String("palette-mode", &s.PaletteMode).Set("")
 		s.resetExternalLookupState()
@@ -2087,6 +2105,7 @@ func (s *Shell) renderMobileNavDockItems(tok theme.Tokens, activeTab *WorkspaceT
 	}, func() {
 		s.MobileDrawer = ""
 		s.MobileTabSwitcherOpen = false
+		s.MobileMaterialsOpen = false
 		s.MobileDockForceNav = false
 		s.triggerVaultNewFile("")
 	})
@@ -2100,7 +2119,54 @@ func (s *Shell) renderMobileNavDockItems(tok theme.Tokens, activeTab *WorkspaceT
 			s.MobileDrawer = ""
 			s.MobileTabSwitcherOpen = false
 			s.MobileMenuSheetOpen = false
+			s.MobileMaterialsOpen = false
 			s.SetMobileSciPadOpen(!sciOpen)
+		})
+
+		matOpen := s.MobileMaterialsOpen
+		matCount := 0
+		if s.MobileMaterialsCount != nil {
+			matCount = s.MobileMaterialsCount()
+		}
+		navBtn("materials", "材料表", true, matOpen, func(fg style.Color) {
+			ui.Box().Style(
+				style.Width(style.Fill),
+				style.Height(style.Fill),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+			).Children(func() {
+				ui.Icon(lucide.FlaskConical()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(fg))
+				if matCount > 0 {
+					countFg := tok.TextMuted
+					if matOpen {
+						countFg = tok.Accent
+					}
+					ui.Box().IgnoreInput(true).Style(
+						style.Position(style.Absolute),
+						style.Top(float32(tok.Spacing4)*0.5),
+						style.Right(float32(tok.Spacing4)*0.5),
+					).Children(func() {
+						ui.Text(fmt.Sprintf("%d", matCount)).Key("mb-nav-materials-count").
+							ContentTransition(theme.NumericRoll(false)).
+							Style(
+								style.FontSize(float32(tok.TextMeta)),
+								style.FontWeight(style.Semibold),
+								style.TextColor(countFg),
+								style.FontFeatures("tnum"),
+								style.SingleLine(true),
+							)
+					})
+				}
+			})
+		}, func() {
+			s.MobileDrawer = ""
+			s.MobileTabSwitcherOpen = false
+			s.MobileMenuSheetOpen = false
+			s.SetMobileSciPadOpen(false)
+			s.MobileMaterialsOpen = !matOpen
+			if s.MobileMaterialsOpen {
+				s.MobileDockHidden = false
+			}
 		})
 	}
 
@@ -2113,15 +2179,17 @@ func (s *Shell) renderMobileNavDockItems(tok theme.Tokens, activeTab *WorkspaceT
 		})
 	}, func() {
 		s.MobileDrawer = ""
+		s.MobileMaterialsOpen = false
 		s.MobileTabSwitcherOpen = !s.MobileTabSwitcherOpen
 	})
 
-	// 6. Ribbon Quick Options Sheet (≡) - matches Obsidian iOS bottom quick actions menu
+	// 7. Ribbon Quick Options Sheet (≡) - matches Obsidian iOS bottom quick actions menu
 	navBtn("menu", "功能菜单", true, s.MobileMenuSheetOpen, func(fg style.Color) {
 		ui.Icon(lucide.Menu()).Style(style.Width(20), style.Height(20), style.TextColor(fg))
 	}, func() {
 		s.MobileDrawer = ""
 		s.MobileTabSwitcherOpen = false
+		s.MobileMaterialsOpen = false
 		s.MobileMenuSheetOpen = !s.MobileMenuSheetOpen
 	})
 }
@@ -3435,6 +3503,66 @@ func (s *Shell) renderMobileNousSheet(tok theme.Tokens) {
 	}, func() {
 		ui.Box().Key("mb-nous-sheet-body").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
 			s.renderDockedAsterNous()
+		})
+	})
+}
+
+func (s *Shell) renderMobileMaterialsSheet(tok theme.Tokens) {
+	c := ui.Current()
+	sa := c.SafeArea().Peek()
+	vh := c.Size().Peek().Height
+	sheetBottom := sa.Bottom + s.MobileBottomReserve() + float32(tok.Spacing8)
+	sheetH := float32(520)
+	if vh > 0 {
+		sheetH = vh * 0.68
+		maxAvail := vh - sa.Top - sheetBottom - float32(tok.Spacing12)
+		if maxAvail > 0 && sheetH > maxAvail {
+			sheetH = maxAvail
+		}
+		if sheetH < 320 && maxAvail >= 320 {
+			sheetH = 320
+		}
+	}
+	backdropAlpha := float32(0.28)
+	if tok.Dark {
+		backdropAlpha = 0.68
+	}
+
+	ui.Overlay(func() {
+		ui.Box().Key("mb-materials-layer").Style(
+			style.Position(style.Absolute),
+			style.Width(style.Fill),
+			style.Height(style.Fill),
+		).Modal().Children(func() {
+			backdrop := ui.ButtonBase().Key("mb-materials-backdrop").Style(
+				style.Position(style.Absolute),
+				style.Width(style.Fill),
+				style.Height(style.Fill),
+				style.Background(tok.Scrim),
+				style.Opacity(backdropAlpha),
+				style.Enter(style.Opacity(0)),
+				style.Exit(style.Opacity(0)),
+				ui.Animate(&ui.Transition{Animation: theme.MotionSnappy, Opacity: true}),
+			).Label("收起材料与配液")
+			backdrop.OnClick(func() {
+				mygo.Haptics.Light()
+				s.MobileMaterialsOpen = false
+				s.Invalidate()
+			})
+
+			sheet := ui.Column().Key("mb-materials-sheet").Style(
+				style.Position(style.Absolute),
+				style.Left(float32(tok.Spacing8)),
+				style.Right(float32(tok.Spacing8)),
+				style.Bottom(sheetBottom),
+				style.Height(sheetH),
+				style.Enter(style.TranslatePercent(0, 12), style.Opacity(0)),
+				style.Exit(style.TranslatePercent(0, 12), style.Opacity(0)),
+				ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true, Opacity: true}),
+			)
+			sheet.Children(func() {
+				s.RenderMobileMaterials(tok)
+			})
 		})
 	})
 }

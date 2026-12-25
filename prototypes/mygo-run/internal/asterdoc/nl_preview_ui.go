@@ -831,26 +831,6 @@ func (v *View) renderMiniParamDiagram(tok theme.Tokens, sug *NLSuggestion) {
 	})
 }
 
-func shortNLChipLabel(sug *NLSuggestion) (*ui.SVG, string) {
-	if sug == nil {
-		return lucide.Sparkles(), "组件"
-	}
-	switch sug.Kind {
-	case "timer":
-		return lucide.Timer(), "计时"
-	case "calculator":
-		return lucide.Calculator(), "配液"
-	case "plate_group":
-		return lucide.Grid2x2(), "孔板"
-	case "attachment":
-		return lucide.Camera(), "采图"
-	case "param_table":
-		return lucide.SlidersHorizontal(), "参数"
-	default:
-		return lucide.Sparkles(), "组件"
-	}
-}
-
 func lineBoundsInString(bufStr string, off int) (lineIdx, lnStart, lnEnd int) {
 	off = min(max(0, off), len(bufStr))
 	lnStart = strings.LastIndexByte(bufStr[:off], '\n') + 1

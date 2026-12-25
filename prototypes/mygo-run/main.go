@@ -6050,7 +6050,7 @@ func main() {
 			a.renderVaultTabContent(pane, tab)
 			a.attachReagentEnrichHookToLiveViews()
 		},
-		RenderOutlineFooter: func(tok theme.Tokens) {
+		RenderMobileMaterials: func(tok theme.Tokens) {
 			if a.shell == nil {
 				return
 			}
@@ -6059,8 +6059,21 @@ func main() {
 				return
 			}
 			if v := a.activeLiveViewForTab(*tab); v != nil {
-				v.RenderMaterialsSection(tok)
+				v.RenderMaterialsMobileSheet(tok)
 			}
+		},
+		MobileMaterialsCount: func() int {
+			if a.shell == nil {
+				return 0
+			}
+			tab := a.shell.ActiveTab()
+			if tab == nil || tab.Kind != shell.TabFile || tab.FilePath == "" {
+				return 0
+			}
+			if v := a.activeLiveViewForTab(*tab); v != nil {
+				return len(v.MaterialsRows(time.Now()))
+			}
+			return 0
 		},
 		RenderPantryContent: func() {
 			a.renderStandalonePantry()
@@ -6078,6 +6091,7 @@ func main() {
 			a.renderPhotoRouteSheet()
 			a.renderSciCameraOverlay()
 			a.renderLabGalleryOverlay()
+			a.renderKRTModal()
 			a.renderDevInspectorOverlay()
 		},
 		IsExternalModalOpen: func() bool {
@@ -6085,13 +6099,61 @@ func main() {
 				a.pendingNousInsert != nil ||
 				(a.pendingPhotoRoute != nil && a.pendingPhotoRoute.open) ||
 				a.isExternalModalOrGalleryOpen() ||
+				getKRTModalState(a).open ||
 				(a.tools != nil && (a.tools.PantryDialogOpen || a.tools.PantryBoxDialogOpen || a.tools.VivariumDialogOpen || a.tools.VivariumPeekOpen))
+		},
+		OnOpenKRTModal: func() {
+			a.openKRTModal()
+		},
+		OnQuickLANSync: func() {
+			if a.shell != nil {
+				a.shell.SettingsView.Category = "sync"
+				a.shell.VaultSettingsOpen = true
+				a.invalidateUI()
+			}
+		},
+		OnQuickNewReagent: func() {
+			if a.tools != nil {
+				a.tools.Active = tools.ToolPantry
+			}
+			if a.shell != nil {
+				a.shell.OpenPantryTab()
+			}
+			if a.tools != nil {
+				a.tools.OpenNewPantryDialog("")
+			}
+		},
+		OnUnifiedImport: func() {
+			a.importOpen = true
+			a.invalidateUI()
 		},
 		PaletteCommands: append([]shell.PaletteCommand{
 			{
-				ID:       "export-pdf",
-				Title:    "导出当前实验 PDF",
-				Subtitle: "按组件级 A4 版式导出当前聚焦的实验文档",
+				ID:            "toggle-materials-steno",
+				Title:         "材料与配液速记本",
+				Subtitle:      "拉出或收起当前实验的悬浮备料与配液速记本",
+				Shortcut:      "Alt+M",
+				OnlyInFileTab: true,
+				OnRun: func() {
+					if a.shell == nil {
+						return
+					}
+					tab := a.shell.ActiveTab()
+					if tab == nil || tab.Kind != shell.TabFile || tab.FilePath == "" {
+						return
+					}
+					if v := a.activeLiveViewForTab(*tab); v != nil {
+						v.ToggleStenoPad()
+						a.invalidateUI()
+					}
+				},
+			},
+			{
+				ID:            "export-pdf",
+				Title:         "导出当前实验 PDF",
+				Subtitle:      "按组件级 A4 版式导出当前聚焦的实验文档",
+				Group:         "export",
+				OnlyInFileTab: true,
 				OnRun: func() {
 					if a.shell == nil || a.docStore == nil || a.vault == nil {
 						return
@@ -6111,68 +6173,71 @@ func main() {
 				},
 			},
 			{
-				ID:       "export-xlsx",
-				Title:    "导出 Excel (.xlsx)",
-				Subtitle: "导出包含元数据、实验分组、孔板布局、配方与统计汇总的多工作表 Excel",
-				OnRun:    func() { a.runPaletteActionErrorToast("导出 Excel", a.exportActiveDocXLSX()) },
+				ID:            "export-xlsx",
+				Title:         "导出 Excel (.xlsx)",
+				Subtitle:      "导出包含元数据、实验分组、孔板布局、配方与原始数据的多工作表 Excel",
+				Group:         "export",
+				OnlyInFileTab: true,
+				OnRun:         func() { a.runPaletteActionErrorToast("导出 Excel", a.exportActiveDocXLSX()) },
 			},
 			{
-				ID:       "export-pzfx",
-				Title:    "导出 GraphPad Prism (.pzfx)",
-				Subtitle: "导出兼容 GraphPad Prism 5+ 的 XML 表格文件（保留剔除异常值标记）",
-				OnRun:    func() { a.runPaletteActionErrorToast("导出 Prism", a.exportActiveDocPZFX()) },
+				ID:            "export-pzfx",
+				Title:         "导出 GraphPad Prism (.pzfx)",
+				Subtitle:      "导出兼容 GraphPad Prism 5+ 的 XML 表格文件（保留剔除异常值标记）",
+				Group:         "export",
+				OnlyInFileTab: true,
+				OnRun:         func() { a.runPaletteActionErrorToast("导出 Prism", a.exportActiveDocPZFX()) },
 			},
 			{
 				ID:       "import-pzfx",
 				Title:    "导入 Prism (.pzfx)",
 				Subtitle: "导入 GraphPad Prism .pzfx 数据表到当前实验文档或新建实验",
+				Group:    "import",
 				OnRun:    func() { a.runPaletteActionErrorToast("导入 Prism", a.importPZFXAction()) },
 			},
 			{
-				ID:       "export-asterbundle",
-				Title:    "导出完整项目包 (.asterbundle)",
-				Subtitle: "打包当前实验、关联附件及计划快照为含 SHA-256 清单的可迁移归档",
-				OnRun:    func() { a.runPaletteActionErrorToast("导出项目包", a.exportActiveDocBundle()) },
+				ID:            "export-asterbundle",
+				Title:         "导出完整项目包 (.asterbundle)",
+				Subtitle:      "打包当前实验、关联附件及计划快照为含 SHA-256 清单的可迁移归档",
+				Group:         "export",
+				OnlyInFileTab: true,
+				OnRun:         func() { a.runPaletteActionErrorToast("导出项目包", a.exportActiveDocBundle()) },
 			},
 			{
 				ID:       "import-asterbundle",
 				Title:    "导入项目包 (.asterbundle)",
 				Subtitle: "校验 SHA-256 清单并将完整实验及附件导入当前实验库",
+				Group:    "import",
 				OnRun:    func() { a.runPaletteActionErrorToast("导入项目包", a.importAsterBundleAction()) },
 			},
 			{
-				ID:       "export-eln",
-				Title:    "导出 RO-Crate 归档 (.eln)",
-				Subtitle: "按 ELN Consortium RO-Crate v1.1 标准归档实验记录、附件与原始数据",
-				OnRun:    func() { a.runPaletteActionErrorToast("导出 RO-Crate 归档", a.exportActiveDocELN()) },
+				ID:            "export-eln",
+				Title:         "导出 RO-Crate 归档 (.eln)",
+				Subtitle:      "按 ELN Consortium RO-Crate v1.1 标准归档实验记录、附件与原始数据",
+				Group:         "export",
+				OnlyInFileTab: true,
+				OnRun:         func() { a.runPaletteActionErrorToast("导出 RO-Crate 归档", a.exportActiveDocELN()) },
 			},
 			{
 				ID:       "import-sop",
 				Title:    "导入 SOP 文档 (.docx / .md / .txt)",
 				Subtitle: "自动解析 SOP 步骤、参数、计时与核对项生成新实验记录",
+				Group:    "import",
 				OnRun:    func() { a.runPaletteActionErrorToast("导入 SOP 文档", a.importSOPAction()) },
 			},
 			{
-				ID:       "seal-doc",
-				Title:    "电子签章锁定记录",
-				Subtitle: "使用 Ed25519 私钥签名归档并设为只读锁定状态 (21 CFR Part 11)",
-				OnRun:    func() { a.runPaletteActionErrorToast("电子签章锁定", a.sealActiveDocumentAction()) },
+				ID:            "seal-doc",
+				Title:         "电子签章锁定记录",
+				Subtitle:      "使用 Ed25519 私钥签名归档并设为只读锁定状态 (21 CFR Part 11)",
+				OnlyInFileTab: true,
+				OnRun:         func() { a.runPaletteActionErrorToast("电子签章锁定", a.sealActiveDocumentAction()) },
 			},
 			{
-				ID:       "verify-seal",
-				Title:    "校验签名完整性",
-				Subtitle: "验证当前实验文档及其关联附件的 Ed25519 签章与 SHA-256 摘要",
-				OnRun:    func() { a.runPaletteActionErrorToast("签名校验", a.verifyActiveDocumentSealAction()) },
-			},
-			{
-				ID:       "open-calc",
-				Title:    "打开右侧速算与计时面板",
-				Subtitle: "摩尔配液 · C1·V1=C2·V2 稀释 · 计时器",
-				OnRun: func() {
-					if a.shell != nil {
-						a.shell.SetRightDrawer(true, 1)
-					}
-				},
+				ID:            "verify-seal",
+				Title:         "校验签名完整性",
+				Subtitle:      "验证当前实验文档及其关联附件的 Ed25519 签章与 SHA-256 摘要",
+				OnlyInFileTab: true,
+				OnRun:         func() { a.runPaletteActionErrorToast("签名校验", a.verifyActiveDocumentSealAction()) },
 			},
 			{
 				ID:       "pantry-new-box",
@@ -6187,22 +6252,6 @@ func main() {
 					}
 					if a.tools != nil {
 						a.tools.OpenNewBoxDialog("-80")
-					}
-				},
-			},
-			{
-				ID:       "pantry-new-reagent",
-				Title:    "新增储藏室试剂 / 生物样本",
-				Subtitle: "打开储藏室并录入新试剂、细胞株、菌株或质粒档案",
-				OnRun: func() {
-					if a.tools != nil {
-						a.tools.Active = tools.ToolPantry
-					}
-					if a.shell != nil {
-						a.shell.OpenPantryTab()
-					}
-					if a.tools != nil {
-						a.tools.OpenNewPantryDialog("")
 					}
 				},
 			},

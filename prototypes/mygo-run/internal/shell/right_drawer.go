@@ -217,18 +217,14 @@ func (s *Shell) drawerTabSpecsForContext(ctx drawerContextKind) []rightDrawerTab
 	case drawerCtxCalendar:
 		return []rightDrawerTabSpec{
 			{short: "日程概览", title: "日程概览", icon: lucide.CalendarDays()},
-			{short: "速算计时", title: "速算与计时", icon: lucide.Calculator()},
 		}
 	case drawerCtxPantry:
 		return []rightDrawerTabSpec{
 			{short: "库存概览", title: "试剂库存概览", icon: lucide.Package()},
-			{short: "速算计时", title: "速算与计时", icon: lucide.Calculator()},
 		}
 	default:
 		return []rightDrawerTabSpec{
-			{short: "大纲", title: "步骤大纲", icon: lucide.ListTree()},
-			{short: "速算计时", title: "速算与计时", icon: lucide.Calculator()},
-			{short: "关联体检", title: "关联与诊断", icon: lucide.Link2()},
+			{short: "文档导览", title: "文档导览", icon: lucide.ListTree()},
 		}
 	}
 }
@@ -390,11 +386,11 @@ func (s *Shell) rightDrawerHeader() {
 	}
 	ctx := s.activeDrawerContext()
 	_, titles := s.drawerTabsForContext(ctx)
-	idx := s.RightTab
-	if idx < 0 || idx >= len(titles) {
-		idx = 0
+	title := titles[0]
+	if s.RightTab == 1 {
+		title = "速算与计时"
 	}
-	ui.Text(titles[idx]).Style(
+	ui.Text(title).Style(
 		style.FontSize(float32(tok.TextBody)),
 		style.FontWeight(style.Semibold),
 		style.TextColor(tok.Text),
@@ -412,8 +408,10 @@ func (s *Shell) rightDrawer() {
 		s.ensureRightDrawerDefaults()
 		ctx := s.activeDrawerContext()
 		shortLabels, _ := s.drawerTabsForContext(ctx)
-		if s.RightTab != 3 && s.RightTab != RightTabInspector && s.RightTab >= len(shortLabels) {
+		if s.RightTab == 2 {
 			s.RightTab = 0
+			s.drawerLinksToggled = true
+			s.drawerLinksExpanded = true
 		}
 
 		drawerCol := ui.Column().Style(
@@ -427,7 +425,7 @@ func (s *Shell) rightDrawer() {
 			}),
 		)
 		drawerCol.Children(func() {
-			if s.PeekMobileLayout() && s.RightTab != 3 && s.RightTab != RightTabInspector {
+			if s.PeekMobileLayout() && s.RightTab != 3 && s.RightTab != RightTabInspector && len(shortLabels) > 1 {
 				ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12))).Children(func() {
 					tabSig := s.intSignal(fmt.Sprintf("rd-tab-ctx-%d", ctx), s.RightTab, nil)
 					opts := make([]craft.SharedPillOption[int], len(shortLabels))
@@ -480,38 +478,24 @@ func (s *Shell) rightDrawerBodyOnly(tok theme.Tokens) {
 		return
 	}
 	ctx := s.activeDrawerContext()
-	specs := s.drawerTabSpecsForContext(ctx)
-	if s.RightTab >= len(specs) {
-		s.RightTab = 0
+	activeTab := s.RightTab
+	if activeTab != 1 && activeTab != 2 {
+		activeTab = 0
 	}
-	ui.Box().Key(fmt.Sprintf("rd-body-ctx-%d-tab-%d", ctx, s.RightTab)).Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), theme.LiquidDrawerTransition()).Children(func() {
+	ui.Box().Key(fmt.Sprintf("rd-body-ctx-%d-tab-%d", ctx, activeTab)).Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), theme.LiquidDrawerTransition()).Children(func() {
 		ui.ScrollView().Key("rd-body-scroll").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12)), style.Gap(float32(tok.Spacing8))).Children(func() {
+				if activeTab == 1 {
+					s.renderDrawerTimerAndCalc(tok)
+					return
+				}
 				switch ctx {
 				case drawerCtxCalendar:
-					if s.RightTab == 0 {
-						s.renderDrawerCalendarSummary(tok)
-					} else {
-						s.renderDrawerTimerAndCalc(tok)
-					}
+					s.renderDrawerCalendarSummary(tok)
 				case drawerCtxPantry:
-					if s.RightTab == 0 {
-						s.renderDrawerPantrySummary(tok)
-					} else {
-						s.renderDrawerTimerAndCalc(tok)
-					}
+					s.renderDrawerPantrySummary(tok)
 				default:
-					switch s.RightTab {
-					case 0:
-						s.renderDrawerOutline(tok)
-						if s.RenderOutlineFooter != nil {
-							s.RenderOutlineFooter(tok)
-						}
-					case 1:
-						s.renderDrawerTimerAndCalc(tok)
-					case 2:
-						s.renderDrawerLinksAndDiagnostics(tok)
-					}
+					s.renderDrawerDocGuide(tok, activeTab == 2)
 				}
 			})
 		})
@@ -950,6 +934,123 @@ func renderDrawerPantryAlertRow(tok theme.Tokens, key string, it QuickPantryItem
 				ui.Text(meta).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 			}
 		})
+	})
+}
+
+func (s *Shell) docLinksItemCount() int {
+	return len(s.CurrentRelatedDocs) + len(s.CurrentBacklinks)
+}
+
+func (s *Shell) reagentAnomalySummary(tok theme.Tokens) (string, style.Color) {
+	var expiredCnt, exhaustedCnt, nearCnt int
+	for _, rg := range s.CurrentMatchedReagents {
+		switch strings.ToLower(strings.TrimSpace(rg.Status)) {
+		case "expired":
+			expiredCnt++
+		case "exhausted":
+			exhaustedCnt++
+		case "near_expiry":
+			nearCnt++
+		}
+	}
+	var parts []string
+	if expiredCnt > 0 {
+		parts = append(parts, fmt.Sprintf("%d 项过期", expiredCnt))
+	}
+	if exhaustedCnt > 0 {
+		parts = append(parts, fmt.Sprintf("%d 项用尽", exhaustedCnt))
+	}
+	if nearCnt > 0 {
+		parts = append(parts, fmt.Sprintf("%d 项临期", nearCnt))
+	}
+	if len(parts) == 0 {
+		return "", tok.TextMuted
+	}
+	col := tok.WarningText
+	if expiredCnt > 0 {
+		col = tok.Danger.Alpha(0.85)
+	}
+	return "· " + strings.Join(parts, " · "), col
+}
+
+func (s *Shell) renderDrawerCollapsibleSection(tok theme.Tokens, key, title string, badgeCount int, expanded bool, onToggle func(), body func()) {
+	hdr := ui.ButtonBase().Key(key).Style(
+		style.Width(style.Fill),
+		style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)),
+		style.Radius(float32(tok.ControlRadius)),
+		style.Justify(style.Start),
+		style.Hover(style.Background(tok.GhostHover)),
+	).Label(title)
+	hdr.Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+			chev := lucide.ChevronRight()
+			if expanded {
+				chev = lucide.ChevronDown()
+			}
+			ui.Icon(chev).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+			ui.Text(title).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true))
+			ui.Spacer()
+			if badgeCount > 0 {
+				components.Badge(fmt.Sprintf("%d", badgeCount))
+			}
+		})
+	})
+	hdr.OnClick(onToggle)
+	if expanded {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(body)
+	}
+}
+
+func (s *Shell) renderDrawerDocGuide(tok theme.Tokens, forceExpandLinks bool) {
+	outlineOpen := !s.drawerOutlineCollapsed
+	s.renderDrawerCollapsibleSection(tok, "rd-sec-outline", "步骤大纲", len(s.OutlineSteps), outlineOpen, func() {
+		s.drawerOutlineCollapsed = !s.drawerOutlineCollapsed
+		s.Invalidate()
+	}, func() {
+		s.renderDrawerOutline(tok)
+		if s.RenderOutlineFooter != nil {
+			if summary, col := s.reagentAnomalySummary(tok); summary != "" {
+				const materialsDividerH float32 = 1
+				topOffset := float32(tok.Spacing8) + materialsDividerH + float32(tok.Spacing4)
+				ui.Box().Style(style.Width(style.Fill), style.Overflow(style.Clip)).Children(func() {
+					s.RenderOutlineFooter(tok)
+					ui.Box().IgnoreInput(true).Style(
+						style.Position(style.Absolute),
+						style.Top(topOffset),
+						style.Right(0),
+						style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+					).Children(func() {
+						ui.Text(summary).Key("rd-materials-anomaly").Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.TextColor(col),
+							style.FontFeatures("tnum"),
+							style.SingleLine(true),
+						)
+					})
+				})
+			} else {
+				s.RenderOutlineFooter(tok)
+			}
+		}
+	})
+
+	linksCount := s.docLinksItemCount()
+	if linksCount == 0 {
+		return
+	}
+
+	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+
+	linksOpen := true
+	if s.drawerLinksToggled && !forceExpandLinks {
+		linksOpen = s.drawerLinksExpanded
+	}
+	s.renderDrawerCollapsibleSection(tok, "rd-sec-links", "关联", linksCount, linksOpen, func() {
+		s.drawerLinksToggled = true
+		s.drawerLinksExpanded = !linksOpen
+		s.Invalidate()
+	}, func() {
+		s.renderDrawerLinksAndDiagnostics(tok)
 	})
 }
 
@@ -1497,162 +1598,16 @@ func formatVaultTimerClock(vt vault.VaultTimerEntry, now time.Time) string {
 }
 
 func (s *Shell) renderDrawerLinksAndDiagnostics(tok theme.Tokens) {
+	if s.docLinksItemCount() == 0 {
+		return
+	}
 	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-		// 1. 方案体检（始终紧凑：无异常仅一行绿标，不堆砌废话）
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-			ui.Text("方案体检").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
-			ui.Spacer()
-			if len(s.CurrentDiagnostics) > 0 {
-				components.Badge(fmt.Sprintf("%d", len(s.CurrentDiagnostics)))
-			}
-		})
-		if len(s.CurrentDiagnostics) == 0 {
-			ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), 0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(tok.Success), style.NoShrink(true))
-				ui.Text("结构与试剂状态正常").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-			})
-		} else {
-			for i, diag := range s.CurrentDiagnostics {
-				diag := diag
-				if i > 0 {
-					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
-				}
-				sevLbl := "建议"
-				sevCol := tok.Accent
-				switch diag.Severity {
-				case "blocking":
-					sevLbl = "阻断"
-					sevCol = tok.Danger
-				case "needs_confirmation":
-					sevLbl = "待确认"
-					sevCol = tok.Warning
-				}
-				ui.Column().Key(fmt.Sprintf("rd-diag-%d-%s", i, diag.Code)).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), 0), style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-						ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(sevCol))
-						ui.Text(sevLbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(sevCol))
-						ui.Spacer()
-						if diag.PantryItemID != "" && s.OnLocatePantry != nil {
-							itemID := diag.PantryItemID
-							components.Button("查看储藏室", components.ButtonGhost).OnClick(func() {
-								s.OnLocatePantry(itemID)
-								s.Invalidate()
-							})
-						}
-					})
-					ui.Text(diag.Message).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text))
-					if nextAct := strings.TrimSpace(diag.NextAction); nextAct != "" {
-						ui.Text("下一步：" + nextAct).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-					}
-				})
-			}
-		}
+		hasSection := false
 
-		// 2. 关联试剂（仅在正文识别到储藏室试剂时轻盈展示）
-		if len(s.CurrentMatchedReagents) > 0 {
-			ui.Divider()
-			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-				ui.Text("关联试剂").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
-				ui.Spacer()
-				components.Badge(fmt.Sprintf("%d", len(s.CurrentMatchedReagents)))
-			})
-			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing4))).Children(func() {
-				for i, rg := range s.CurrentMatchedReagents {
-					rg := rg
-					bg := tok.Elevated
-					bd := tok.Border
-					fg := tok.Text
-					tag := rg.Location
-					switch rg.Status {
-					case "expired":
-						bg = tok.Danger.Alpha(0.08)
-						bd = tok.Danger.Alpha(0.38)
-						fg = tok.Danger
-						tag = "已过期"
-					case "exhausted":
-						bg = tok.Warning.Alpha(0.10)
-						bd = tok.Warning.Alpha(0.38)
-						fg = tok.WarningText
-						tag = "已用尽"
-					case "near_expiry":
-						bg = tok.Warning.Alpha(0.10)
-						bd = tok.Warning.Alpha(0.38)
-						fg = tok.WarningText
-						tag = "临期"
-					}
-					label := rg.Name
-					if tag != "" {
-						label += " · " + tag
-					}
-					chip := ui.ButtonBase().Key(fmt.Sprintf("rd-reag-%d-%s", i, rg.ID)).
-						Style(
-							style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-							style.Radius(float32(tok.ControlRadius)),
-							style.Background(bg),
-							style.BorderWidth(1), style.BorderColor(bd),
-							style.Hover(style.Background(tok.AccentSoftBg)),
-						).
-						Label(rg.Name)
-					chip.Children(func() {
-						ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(fg), style.SingleLine(true))
-					})
-					chip.OnClick(func() {
-						if s.OnLocatePantry != nil {
-							s.OnLocatePantry(rg.ID)
-							s.Invalidate()
-						}
-					})
-				}
-			})
-		}
-
-		// 3. 可转交互组件（仅在当前文档仍有未结构化动作句时显示）
-		if len(s.CurrentDocSuggestions) > 0 {
-			ui.Divider()
-			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-				ui.Text("可转交互组件").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
-				ui.Spacer()
-				components.Badge(fmt.Sprintf("%d", len(s.CurrentDocSuggestions)))
-			})
-			limit := len(s.CurrentDocSuggestions)
-			if !s.drawerExpandAllSugs && limit > 6 {
-				limit = 6
-			}
-			for i := 0; i < limit; i++ {
-				sug := s.CurrentDocSuggestions[i]
-				if i > 0 {
-					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
-				}
-				ui.Row().Key(fmt.Sprintf("rd-sug-%d-%d", i, sug.ByteOffset)).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), 0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-						ui.Text(sug.KindLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Accent), style.SingleLine(true), style.Ellipsis("…"))
-						ui.Text(firstNonEmptyStr(sug.Summary, sug.OriginalLine)).
-							Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
-					})
-					if s.OnApplyDocSuggestion != nil {
-						components.Button("插入", components.ButtonSecondary).Style(style.Shrink(0)).OnClick(func() {
-							s.OnApplyDocSuggestion(sug)
-							s.Invalidate()
-						})
-					}
-				})
-			}
-			if len(s.CurrentDocSuggestions) > 6 {
-				lbl := fmt.Sprintf("展开其余 %d 项", len(s.CurrentDocSuggestions)-6)
-				if s.drawerExpandAllSugs {
-					lbl = "收起"
-				}
-				components.Button(lbl, components.ButtonGhost).OnClick(func() {
-					s.drawerExpandAllSugs = !s.drawerExpandAllSugs
-					s.Invalidate()
-				})
-			}
-		}
-
-		// 4. 相关历史实验（语义/关键词召回）
+		// 1. 相关历史实验（语义/关键词召回）
 		if len(s.CurrentRelatedDocs) > 0 {
-			ui.Divider()
-			ui.Text("相关历史实验").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+			hasSection = true
+			ui.Text("相关历史实验").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 			for i, rd := range s.CurrentRelatedDocs {
 				rd := rd
 				if i > 0 {
@@ -1692,11 +1647,13 @@ func (s *Shell) renderDrawerLinksAndDiagnostics(tok theme.Tokens) {
 			}
 		}
 
-		// 5. 反向链接（仅存在引用时显示，零空状态占屏）
+		// 2. 反向链接（仅存在引用时显示，零空状态占屏）
 		if len(s.CurrentBacklinks) > 0 {
-			ui.Divider()
+			if hasSection {
+				ui.Divider()
+			}
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-				ui.Text("反向链接").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+				ui.Text("反向链接").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 				ui.Spacer()
 				components.Badge(fmt.Sprintf("%d", len(s.CurrentBacklinks)))
 			})

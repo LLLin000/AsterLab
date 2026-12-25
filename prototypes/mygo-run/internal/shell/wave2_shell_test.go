@@ -63,16 +63,15 @@ func TestGlobalSearchModalAndCompanionDiagnosticsTab(t *testing.T) {
 		t.Fatalf("OnOpenSearchHit mismatch: rel=%q query=%q", openedRel, openedQuery)
 	}
 
-	// Open document tab and companion drawer tab 2 ("关联与诊断")
+	// Open document tab and merged 文档导览 drawer (tab 0 includes Outline + 关联, without 方案体检).
 	s.OpenFileInPane(s.ActivePaneID, "2026/cck8.asterml", "CCK-8 筛选实验", ModeEdit, false)
 	s.SetRightDrawer(true, 0)
 	tt.Frame()
-	if err := tt.Click("关联与诊断"); err != nil {
-		t.Fatal(err)
+	if !tt.HasText("复现验证实验") {
+		t.Fatalf("expected backlinks in merged doc guide tab 0, got: %q", tt.Texts())
 	}
-	tt.Frame()
-	if !tt.HasText("复现验证实验") || !tt.HasText("缺少独立 n") {
-		t.Fatalf("expected backlinks and diagnostics in tab 2, got: %q", tt.Texts())
+	if tt.HasText("缺少独立 n") || tt.HasText("关联与诊断") || tt.HasText("结构与试剂状态正常") || tt.HasText("可转交互组件") {
+		t.Fatalf("expected 方案体检 diagnostics removed from doc guide drawer, got: %q", tt.Texts())
 	}
 
 	// Open File Recovery snapshot item in settings and focus it via search so OS font metrics never clip it below the fold

@@ -35,7 +35,7 @@ func TestLivePreviewLaTeX_InlineAndDisplayMath(t *testing.T) {
 		if strings.Contains(r.Label, "10 到") {
 			t.Fatalf("currency span accidentally treated as LaTeX math: %+v", r)
 		}
-		if r.Label == "STEP 1" && strings.Contains(src[r.Start:r.End], "1.") {
+		if r.Label == "1." && strings.Contains(src[r.Start:r.End], "1.") {
 			foundStepStripped = true
 		}
 	}

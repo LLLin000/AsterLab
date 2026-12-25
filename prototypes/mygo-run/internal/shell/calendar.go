@@ -99,6 +99,49 @@ func stageIcon(stage ExperimentStage) *ui.SVG {
 	}
 }
 
+// timedInterval represents a scheduled block's [startMin, endMin) span within a day.
+type timedInterval struct {
+	id       string
+	startMin float32
+	endMin   float32
+}
+
+// detectOverlappingExperimentIDs returns the set of experiment IDs whose
+// [startMin, endMin) interval intersects at least one other event on the same day
+// (strict half-open overlap: startA < endB && startB < endA).
+func detectOverlappingExperimentIDs(items []timedInterval) map[string]bool {
+	overlaps := make(map[string]bool)
+	for i := 0; i < len(items); i++ {
+		for j := i + 1; j < len(items); j++ {
+			a, b := items[i], items[j]
+			if a.startMin < b.endMin && b.startMin < a.endMin {
+				overlaps[a.id] = true
+				overlaps[b.id] = true
+			}
+		}
+	}
+	return overlaps
+}
+
+func overlappingTimedIDsForExperiments(exps []ExperimentItem) map[string]bool {
+	var intervals []timedInterval
+	for _, exp := range exps {
+		if exp.StartHour <= 0 {
+			continue
+		}
+		sMin := exp.StartHour * 60.0
+		durM := float32(exp.DurationMin)
+		if durM < 30 {
+			durM = 30
+		}
+		intervals = append(intervals, timedInterval{id: exp.ID, startMin: sMin, endMin: sMin + durM})
+	}
+	if len(intervals) < 2 {
+		return nil
+	}
+	return detectOverlappingExperimentIDs(intervals)
+}
+
 func experimentPillColors(tok theme.Tokens, exp ExperimentItem) (bg, accent, fg style.Color) {
 	if exp.Stage == StageCompleted {
 		return tok.Elevated, tok.BorderStrong, tok.TextMuted
@@ -1005,6 +1048,7 @@ func (s *Shell) renderMobileAgendaView(
 					return
 				}
 
+				dayOverlaps := overlappingTimedIDsForExperiments(dayExps)
 				for idx, exp := range dayExps {
 					if idx > 0 {
 						ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, 0, float32(tok.Spacing16))).Children(func() {
@@ -1013,7 +1057,7 @@ func (s *Shell) renderMobileAgendaView(
 					} else {
 						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 					}
-					s.renderMobileAgendaExperimentCard(tok, exp)
+					s.renderMobileAgendaExperimentCard(tok, exp, dayOverlaps[exp.ID])
 				}
 				s.renderMobileFoldedDomainEvents(tok, ymd, dayEvs, len(dayExps) > 0)
 			})
@@ -1140,7 +1184,7 @@ func (s *Shell) renderMobileFoldedDomainEvents(tok theme.Tokens, ymd string, day
 	}
 }
 
-func (s *Shell) renderMobileAgendaExperimentCard(tok theme.Tokens, exp ExperimentItem) {
+func (s *Shell) renderMobileAgendaExperimentCard(tok theme.Tokens, exp ExperimentItem, isOverlap bool) {
 	timeText := "全天"
 	if exp.StartHour > 0 {
 		hr := int(exp.StartHour)
@@ -1155,12 +1199,22 @@ func (s *Shell) renderMobileAgendaExperimentCard(tok theme.Tokens, exp Experimen
 	if rowH < 48 {
 		rowH = 48
 	}
+	cardBg := tok.Surface
+	cardBorderW := float32(0)
+	cardBorderCol := style.Transparent
+	if isOverlap {
+		cardBg = tok.Warning.Alpha(0.14)
+		cardBorderW = 1
+		cardBorderCol = tok.Warning.Alpha(0.45)
+	}
 	row := ui.ButtonBase().Key("mb-ag-card-"+exp.ID).Style(
 		motion.TactileRowPress(),
 		style.Width(style.Fill),
 		style.MinHeight(rowH),
 		style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)),
-		style.Background(tok.Surface),
+		style.Background(cardBg),
+		style.BorderWidth(cardBorderW),
+		style.BorderColor(cardBorderCol),
 		style.Hover(style.Background(tok.GhostHover)),
 		style.Pressed(style.Background(tok.GhostActive)),
 		style.Justify(style.Start),
@@ -1250,8 +1304,9 @@ func (s *Shell) renderMobileDayAgenda(tok theme.Tokens, ymd string, dayExps []Ex
 			ui.Text("当天暂无排期实验，点击右上角「+ 新建」安排实验。").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 			return
 		}
+		dayOverlaps := overlappingTimedIDsForExperiments(dayExps)
 		for _, exp := range dayExps {
-			s.renderMobileAgendaExperimentCard(tok, exp)
+			s.renderMobileAgendaExperimentCard(tok, exp, dayOverlaps[exp.ID])
 		}
 		s.renderMobileFoldedDomainEvents(tok, ymd, dayDomainEvs, len(dayExps) > 0)
 	})
@@ -2241,6 +2296,12 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 								}
 							}
 
+							overlapIntervals := make([]timedInterval, len(timed))
+							for i, it := range timed {
+								overlapIntervals[i] = timedInterval{id: it.exp.ID, startMin: it.startMin, endMin: it.endMin}
+							}
+							overlappingIDs := detectOverlappingExperimentIDs(overlapIntervals)
+
 							minBlkH := float32(tok.Spacing24) + float32(tok.Spacing4)*0.5
 							const maxVisibleWeekLanes = 2
 							popSig := s.signalPool().Bool("cal-day-popover", &s.DayPopoverOpen)
@@ -2310,6 +2371,12 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 														continue
 													}
 													bg, bar, fg := experimentPillColors(tok, exp)
+													borderCol := tok.Surface
+													isOverlap := overlappingIDs[exp.ID]
+													if isOverlap {
+														bg = tok.Warning.Alpha(0.14)
+														borderCol = tok.Warning.Alpha(0.45)
+													}
 													tallCard := blkH >= float32(tok.Spacing48)*0.92
 													blk := ui.ButtonBase().Key("wk-hr-"+exp.ID).Style(
 														style.Position(style.Absolute),
@@ -2323,12 +2390,15 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 														style.Radius(float32(tok.ControlRadius)),
 														style.Background(bg),
 														style.BorderWidth(1),
-														style.BorderColor(tok.Surface),
+														style.BorderColor(borderCol),
 														style.Overflow(style.Clip),
 													).Label(exp.Title)
 													tip := exp.Title + "\n" + formatEventClockRange(exp.StartHour, exp.DurationMin)
 													if exp.DayBadge != "" {
 														tip = exp.DayBadge + " · " + tip
+													}
+													if isOverlap {
+														tip += "\n时间段与其他事项重叠"
 													}
 													components.Tooltip(blk, tip)
 													blk.Children(func() {

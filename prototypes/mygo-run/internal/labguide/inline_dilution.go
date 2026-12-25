@@ -89,6 +89,9 @@ var (
 	// (d2) Molarity: "@DMSO 10mM 2mL", "未知化合物X (MW=342.5) 10 mM 5 mL", "某酸 (85% w/w, ρ=1.685, MW=98.0) 配 2 M 250 mL"
 	reMolarity = regexp.MustCompile(`(?i)^(.+?)\s+(?:(?:配制|配成|配至|配为|配到|配)\s*)?(-?\d+(?:\.\d+)?)\s*` + molarUnitPat + `\s+(-?\d+(?:\.\d+)?)\s*` + volUnitPat + `\s*$`)
 
+	// (d3) Molarity before reagent: "50 mM Tris-HCl 100 mL", "配制 10 mM DMSO 2 mL"
+	reMolarityBeforeRef = regexp.MustCompile(`(?i)^(?:请|帮我|准备|配置|配制|制备|配|取|用)?\s*(-?\d+(?:\.\d+)?)\s*` + molarUnitPat + `\s+(.+?)\s+(-?\d+(?:\.\d+)?)\s*` + volUnitPat + `\s*$`)
+
 	// (e) Direct mass concentration preparation (no stock): "BSA 5 mg/mL 10 mL", "NaCl 10 g/L 500 mL"
 	reMassConcPrep = regexp.MustCompile(`(?i)^(.+?)\s+(-?\d+(?:\.\d+)?)\s*(ng/μL|ng/uL|ng/µL|μg/μL|ug/μL|µg/µL|μg/uL|mg/μL|mg/uL|ng/mL|μg/mL|ug/mL|µg/mL|mg/mL|g/L|mg/L|μg/L|ug/L)\s+(-?\d+(?:\.\d+)?)\s*` + volUnitPat + `\s*$`)
 
@@ -1619,6 +1622,32 @@ func suggestInlineCalcCore(lineBeforeCursor string, lookupMW func(name string) f
 			}
 			if ref != "" && !isNoiseRef(ref) {
 				return finalize(calcNormality(ref, nv, nUnit, fVol, fUnit, rp, span))
+			}
+		}
+	}
+
+	// (d3) Molarity before reagent: "50 mM Tris-HCl 100 mL", "配制 10 mM DMSO 2 mL"
+	if m := reMolarityBeforeRef.FindStringSubmatch(clause); len(m) >= 6 {
+		cv, err1 := strconv.ParseFloat(m[1], 64)
+		cUnit := m[2]
+		rawRef := strings.TrimSpace(m[3])
+		fVol, err2 := strconv.ParseFloat(m[4], 64)
+		fUnit := m[5]
+		if err1 == nil && err2 == nil && !reDateGuard.MatchString(rawRef) && !reActionInRef.MatchString(rawRef) {
+			rp := resolveChemProps(rawRef, lookupMW, pantry)
+			ref := strings.TrimSpace(rp.DisplayName)
+			if ref == "" {
+				ref = strings.TrimSpace(stripLeadingReagentVerbs(rawRef))
+			}
+			if ref != "" && !isNoiseRef(ref) {
+				out, ok := calcMolaritySmart(ref, cv, cUnit, fVol, fUnit, rp, span)
+				if ok && out.Status == "ok" && rp.HasInline && !rp.HasBuiltin && rp.InlineHints.RawParen != "" && !strings.Contains(out.InlineToken, "(") && !strings.Contains(out.InlineToken, "（") {
+					tokRef := strings.TrimSpace(reTrailingVerbSuffix.ReplaceAllString(stripLeadingReagentVerbs(rawRef), ""))
+					if tokRef != "" && strings.HasPrefix(out.InlineToken, ref+" [") {
+						out.InlineToken = tokRef + out.InlineToken[len(ref):]
+					}
+				}
+				return finalize(out, ok)
 			}
 		}
 	}

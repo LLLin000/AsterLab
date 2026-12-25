@@ -301,8 +301,8 @@ func (s *Shell) renderRibbon(tok theme.Tokens) {
 			s.OpenGalleryTab()
 		})
 
-		// Quick Command Palette (Ctrl+K / Ctrl+P)
-		renderRailItem("search", lucide.Search(), "快速打开与命令 (Ctrl+K)", false, tok.TextMuted, func() {
+		// Quick Open / Command Palette (Ctrl+O / Ctrl+P)
+		renderRailItem("search", lucide.Search(), "快速打开 (Ctrl+O) · 命令 (Ctrl+P)", false, tok.TextMuted, func() {
 			s.GlobalSearchOpen = false
 			s.PaletteMode = "commands"
 			s.signalPool().String("palette-mode", &s.PaletteMode).Set("commands")
