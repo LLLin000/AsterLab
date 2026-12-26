@@ -147,6 +147,7 @@ func isEmptyPantryMeta(m tools.PantryItemMeta) bool {
 		m.Operator == "" &&
 		m.VesselID == "" &&
 		m.CustomStickerRel == "" &&
+		m.Vendor == "" &&
 		m.CatalogNo == "" &&
 		m.LotNo == "" &&
 		m.VolumeNote == "" &&
@@ -1330,6 +1331,7 @@ func pantryMetaEqual(a, b tools.PantryItemMeta) bool {
 		a.Operator == b.Operator &&
 		a.VesselID == b.VesselID &&
 		a.CustomStickerRel == b.CustomStickerRel &&
+		a.Vendor == b.Vendor &&
 		a.CatalogNo == b.CatalogNo &&
 		a.LotNo == b.LotNo &&
 		a.VolumeNote == b.VolumeNote &&
@@ -1370,6 +1372,7 @@ func vivariumCageEqual(a, b tools.VivariumCage) bool {
 		a.AnimalIDs == b.AnimalIDs &&
 		a.Status == b.Status &&
 		a.ExperimentRef == b.ExperimentRef &&
+		a.Group == b.Group &&
 		a.HealthNotes == b.HealthNotes &&
 		a.UpdatedAt == b.UpdatedAt &&
 		slices.Equal(a.WeightHistory, b.WeightHistory) &&

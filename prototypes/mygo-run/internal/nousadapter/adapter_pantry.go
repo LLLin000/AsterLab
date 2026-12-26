@@ -56,6 +56,7 @@ type pantryItemView struct {
 	ExpiresOn         string                `json:"expires_on,omitempty"`
 	Exhausted         bool                  `json:"exhausted,omitempty"`
 	Revision          int64                 `json:"revision,omitempty"`
+	Vendor            string                `json:"vendor,omitempty"`
 	CatalogNo         string                `json:"catalog_no,omitempty"`
 	LotNo             string                `json:"lot_no,omitempty"`
 	ItemType          string                `json:"item_type,omitempty"`
@@ -93,8 +94,9 @@ func (p *pantryAdapter) loadAll() ([]runs.PantryItem, map[string]tools.PantryIte
 				Status:    pe.Status,
 				ExpiresOn: pe.ExpiresOn,
 			})
-			if pe.LotNumber != "" || pe.CatalogNumber != "" {
+			if pe.Vendor != "" || pe.LotNumber != "" || pe.CatalogNumber != "" {
 				projMeta[pe.ID] = tools.PantryItemMeta{
+					Vendor:    pe.Vendor,
 					LotNo:     pe.LotNumber,
 					CatalogNo: pe.CatalogNumber,
 				}
@@ -148,6 +150,7 @@ func toPantryItemView(it runs.PantryItem, meta tools.PantryItemMeta) pantryItemV
 		ExpiresOn:         effectivePantryExpiresOn(it, meta),
 		Exhausted:         it.Exhausted,
 		Revision:          it.Revision,
+		Vendor:            meta.Vendor,
 		CatalogNo:         meta.CatalogNo,
 		LotNo:             meta.LotNo,
 		ItemType:          meta.ItemType,
@@ -214,15 +217,16 @@ func isASCIIString(s string) bool {
 }
 
 const (
-	supportedPantryItemFilters = "status, location, zone, catalog_no, lot_no, item_type, type, sample_kind, box_id, expires_on, remaining_qty, qty, exhausted"
+	supportedPantryItemFilters = "status, location, zone, vendor, catalog_no, lot_no, item_type, type, sample_kind, box_id, expires_on, remaining_qty, qty, exhausted"
 	supportedPantryBoxFilters  = "zone_key, zone, kind"
-	supportedPantrySortFields  = "id, name, status, expires_on, remaining_qty, qty"
+	supportedPantrySortFields  = "id, name, vendor, status, expires_on, remaining_qty, qty"
 )
 
 func validatePantryItemFilters(u host.ParsedURI) error {
 	for k := range u.Filters {
 		switch strings.ToLower(strings.TrimSpace(k)) {
-		case "status", "location", "zone", "catalog_no", "catalog_number", "catalog",
+		case "status", "location", "zone", "vendor", "brand", "manufacturer", "supplier",
+			"catalog_no", "catalog_number", "catalog",
 			"lot_no", "lot_number", "lot", "item_type", "type", "sample_kind",
 			"box_id", "expires_on", "remaining_qty", "qty", "exhausted":
 		default:
@@ -231,7 +235,7 @@ func validatePantryItemFilters(u host.ParsedURI) error {
 	}
 	for _, sp := range u.Sort {
 		switch strings.ToLower(strings.TrimSpace(sp.Field)) {
-		case "", "id", "name", "status", "expires_on", "remaining_qty", "qty":
+		case "", "id", "name", "vendor", "status", "expires_on", "remaining_qty", "qty":
 		default:
 			return fmt.Errorf("[INVALID_FILTER] unsupported pantry sort field %q | hint: supported sort fields are %s", sp.Field, supportedPantrySortFields)
 		}
@@ -273,6 +277,10 @@ func matchPantryItemFilters(it runs.PantryItem, meta tools.PantryItemMeta, u hos
 			}
 		case "location", "zone":
 			if !matchStringFilterFast(it.Location, expr) {
+				return false
+			}
+		case "vendor", "brand", "manufacturer", "supplier":
+			if !matchStringFilterFast(meta.Vendor, expr) {
 				return false
 			}
 		case "catalog_no", "catalog_number", "catalog":
@@ -317,7 +325,7 @@ func matchPantryItemFilters(it runs.PantryItem, meta tools.PantryItemMeta, u hos
 		if qHasSpace {
 			hay := strings.ToLower(strings.Join([]string{
 				it.ID, it.LabelCode, it.Name, it.Location, st,
-				meta.CatalogNo, meta.LotNo, meta.ItemType, meta.SampleKind, meta.BoxID, meta.Notes,
+				meta.Vendor, meta.CatalogNo, meta.LotNo, meta.ItemType, meta.SampleKind, meta.BoxID, meta.Notes,
 			}, " "))
 			if !strings.Contains(hay, qLower) {
 				return false
@@ -328,6 +336,7 @@ func matchPantryItemFilters(it runs.PantryItem, meta tools.PantryItemMeta, u hos
 				!containsASCIILower(it.LabelCode, qLower) &&
 				!containsASCIILower(it.Location, qLower) &&
 				!containsASCIILower(st, qLower) &&
+				!containsASCIILower(meta.Vendor, qLower) &&
 				!containsASCIILower(meta.CatalogNo, qLower) &&
 				!containsASCIILower(meta.LotNo, qLower) &&
 				!containsASCIILower(meta.ItemType, qLower) &&
@@ -342,6 +351,7 @@ func matchPantryItemFilters(it runs.PantryItem, meta tools.PantryItemMeta, u hos
 				!strings.Contains(strings.ToLower(it.LabelCode), qLower) &&
 				!strings.Contains(strings.ToLower(it.Location), qLower) &&
 				!strings.Contains(strings.ToLower(st), qLower) &&
+				!strings.Contains(strings.ToLower(meta.Vendor), qLower) &&
 				!strings.Contains(strings.ToLower(meta.CatalogNo), qLower) &&
 				!strings.Contains(strings.ToLower(meta.LotNo), qLower) &&
 				!strings.Contains(strings.ToLower(meta.ItemType), qLower) &&
@@ -514,6 +524,8 @@ func (p *pantryAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 			switch field {
 			case "name":
 				return strings.Compare(a.Name, b.Name)
+			case "vendor":
+				return strings.Compare(a.Vendor, b.Vendor)
 			case "status":
 				return strings.Compare(a.Status, b.Status)
 			case "expires_on":
@@ -548,6 +560,8 @@ func pantryGroupKey(it pantryItemView, field string) string {
 	switch strings.ToLower(strings.TrimSpace(field)) {
 	case "status":
 		return it.Status
+	case "vendor", "brand", "manufacturer", "supplier":
+		return it.Vendor
 	case "location", "zone":
 		return it.Location
 	case "item_type", "type":
@@ -646,6 +660,9 @@ func buildPantryUpsertAndMeta(id string, base *runs.PantryItem, baseMeta tools.P
 	}
 
 	meta := baseMeta
+	if s := strField(params, "vendor", "brand", "manufacturer", "supplier"); s != "" {
+		meta.Vendor = s
+	}
 	if s := strField(params, "catalog_no", "catalog_number", "catalogNo"); s != "" {
 		meta.CatalogNo = s
 	}

@@ -154,12 +154,11 @@ func designReadinessState(a *app) (string, components.BadgeVariant) {
 
 func designExperimentTitle(doc *asterdoc.Document) string {
 	if doc != nil {
-		for _, module := range doc.Modules {
-			if module.Kind == "experiment" {
-				if title := moduleString(module.Data, "title"); title != "" {
-					return title
-				}
-			}
+		if title := strings.TrimSpace(doc.DisplayTitle()); title != "" {
+			return title
+		}
+		if title := strings.TrimSpace(asterdoc.ExtractTitle(doc.Source)); title != "" {
+			return title
 		}
 	}
 	return "未命名实验方案"

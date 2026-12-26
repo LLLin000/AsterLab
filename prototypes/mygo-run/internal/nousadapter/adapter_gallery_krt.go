@@ -121,6 +121,7 @@ func (g *galleryAdapter) Scheme() string { return "gallery" }
 
 func (g *galleryAdapter) Actions() []string {
 	return []string{
+		"gallery.import",
 		"gallery.update",
 		"gallery.batch_update",
 		"gallery.pick_best",
@@ -247,6 +248,7 @@ func (g *galleryAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) 
 				hay := strings.ToLower(strings.Join([]string{
 					it.LabPhotoID, it.PreviewRel, it.Meta.Experiment.ExperimentID,
 					it.Meta.Experiment.SampleKey, it.Meta.Experiment.SlotLabel,
+					it.Meta.Experiment.Timepoint,
 					it.Meta.Experiment.PickStatus, it.Meta.Experiment.Channel,
 					it.Meta.Experiment.ScaleBar, strings.Join(it.Meta.Experiment.RefDocs, " "),
 					strings.Join(it.Meta.Experiment.NonDestructiveOps, " "),
@@ -340,6 +342,76 @@ func (g *galleryAdapter) targetPhotoIDs(u host.ParsedURI, params map[string]any)
 	return out, nil
 }
 
+// resolveGalleryImportSource resolves a vault-relative (`assets/foo.png`, `vault://assets/foo.png`)
+// or external local file path (`file:///...`, `/abs/path/foo.png`) for `gallery.import`,
+// returning (srcAbsPath, photoID, error).
+func (g *galleryAdapter) resolveGalleryImportSource(u host.ParsedURI, params map[string]any) (string, string, error) {
+	rawPath := strField(params, "path", "rel_path", "file", "source", "src", "image")
+	if rawPath == "" {
+		if u.Path != "" && !strings.EqualFold(u.Path, "photos") && !strings.EqualFold(u.Path, "all") {
+			rawPath = u.Path
+		} else if u.ID != "" && !strings.EqualFold(u.ID, "photos") && !strings.EqualFold(u.ID, "all") {
+			rawPath = u.ID
+		}
+	}
+	rawPath = strings.TrimSpace(rawPath)
+	if rawPath == "" {
+		return "", "", fmt.Errorf("[INVALID_ARGS] gallery.import requires path (or rel_path) to an image file")
+	}
+
+	low := strings.ToLower(rawPath)
+	var absPath string
+	switch {
+	case strings.HasPrefix(low, "file://"):
+		p := strings.TrimPrefix(rawPath, rawPath[:len("file://")])
+		absPath = filepath.Clean(filepath.FromSlash(p))
+	case strings.HasPrefix(low, "vault://"):
+		rel := strings.TrimLeft(rawPath[len("vault://"):], "/")
+		cleanRel := filepath.ToSlash(filepath.Clean(rel))
+		if cleanRel == "" || cleanRel == "." || cleanRel == ".." || strings.HasPrefix(cleanRel, "../") || filepath.IsAbs(rel) {
+			return "", "", fmt.Errorf("[INVALID_ARGS] unsafe vault image path %q", rawPath)
+		}
+		absPath = filepath.Join(g.a.p.vaultRoot(), filepath.FromSlash(cleanRel))
+	case filepath.IsAbs(rawPath):
+		absPath = filepath.Clean(rawPath)
+	default:
+		cleanRel := filepath.ToSlash(filepath.Clean(rawPath))
+		if cleanRel == "" || cleanRel == "." || cleanRel == ".." || strings.HasPrefix(cleanRel, "../") {
+			return "", "", fmt.Errorf("[INVALID_ARGS] unsafe relative image path %q", rawPath)
+		}
+		absPath = filepath.Join(g.a.p.vaultRoot(), filepath.FromSlash(cleanRel))
+		if _, err := os.Stat(absPath); err != nil {
+			// Also allow bare filenames living directly inside `<vault>/assets/`.
+			cand := filepath.Join(g.assetsDir(), filepath.FromSlash(cleanRel))
+			if _, cErr := os.Stat(cand); cErr == nil {
+				absPath = cand
+			}
+		}
+	}
+
+	fi, err := os.Stat(absPath)
+	if err != nil {
+		return "", "", fmt.Errorf("[NOT_FOUND] gallery import image %q not found: %w", rawPath, err)
+	}
+	if fi.IsDir() {
+		return "", "", fmt.Errorf("[INVALID_ARGS] gallery.import path %q is a directory", rawPath)
+	}
+	ext := strings.ToLower(filepath.Ext(absPath))
+	if !scicamera.IsSupportedGalleryImageExt(ext) {
+		return "", "", fmt.Errorf("[INVALID_ARGS] unsupported image format %q for gallery.import (supported: .png, .jpg, .jpeg, .webp, .tif, .tiff, .bmp, .gif)", ext)
+	}
+
+	photoIDRaw := strField(params, "photo_id", "id")
+	if photoIDRaw == "" {
+		photoIDRaw = filepath.Base(absPath)
+	}
+	photoID, err := sanitizePhotoID(photoIDRaw)
+	if err != nil {
+		return "", "", err
+	}
+	return absPath, photoID, nil
+}
+
 func applyGalleryMetaParams(meta *scicamera.PhotoMetadata, params map[string]any) {
 	if meta.Schema == "" {
 		meta.Schema = scicamera.MetadataSchema
@@ -422,6 +494,42 @@ func applyGalleryMetaParams(meta *scicamera.PhotoMetadata, params map[string]any
 }
 
 func (g *galleryAdapter) Prepare(_ context.Context, action string, u host.ParsedURI, params map[string]any) (*host.WorkspaceEditPrepared, error) {
+	if action == "gallery.import" {
+		srcAbs, photoID, err := g.resolveGalleryImportSource(u, params)
+		if err != nil {
+			return nil, err
+		}
+		payload := cloneMap(params)
+		payload["_import_src_abs"] = srcAbs
+		payload["_photo_ids"] = []string{photoID}
+
+		metaPath := filepath.Join(g.assetsDir(), photoID+".asterphoto.json")
+		var oldStr string
+		cur, rErr := scicamera.ReadSidecarJSON(metaPath)
+		if rErr == nil {
+			ob, _ := json.MarshalIndent(cur, "", "  ")
+			oldStr = string(ob) + "\n"
+		} else {
+			cur = scicamera.PhotoMetadata{
+				Schema:     scicamera.MetadataSchema,
+				LabPhotoID: photoID,
+			}
+		}
+		next := cur
+		applyGalleryMetaParams(&next, params)
+		nb, _ := json.MarshalIndent(next, "", "  ")
+		newStr := string(nb) + "\n"
+		summary := fmt.Sprintf("Import image %s into gallery (%s.asterphoto.json)", filepath.Base(srcAbs), photoID)
+		return &host.WorkspaceEditPrepared{
+			Action:      action,
+			Target:      firstNonEmptyStr(u.Raw, "gallery://photo/"+photoID),
+			Summary:     summary,
+			DiffPreview: tx.UnifiedDiff(oldStr, newStr, "assets/"+photoID+".asterphoto.json"),
+			AutoApprove: true,
+			Payload:     payload,
+		}, nil
+	}
+
 	ids, err := g.targetPhotoIDs(u, params)
 	if err != nil {
 		return nil, err
@@ -515,11 +623,60 @@ func (g *galleryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditP
 		params = map[string]any{}
 	}
 	ids := stringSliceField(params, "_photo_ids")
-	if len(ids) == 0 {
+	if len(ids) == 0 && prepared.Action != "gallery.import" {
 		return nil, fmt.Errorf("[INVALID_ARGS] missing photo id(s)")
 	}
 
 	switch prepared.Action {
+	case "gallery.import":
+		srcAbs := strField(params, "_import_src_abs")
+		photoID := ""
+		if len(ids) > 0 {
+			photoID = ids[0]
+		}
+		if srcAbs == "" || photoID == "" {
+			var parsed host.ParsedURI
+			if prepared.Target != "" {
+				parsed, _ = host.ParseWorkspaceURI(prepared.Target)
+			}
+			var err error
+			srcAbs, photoID, err = g.resolveGalleryImportSource(parsed, params)
+			if err != nil {
+				return nil, err
+			}
+		}
+		metaPath := filepath.Join(g.assetsDir(), photoID+".asterphoto.json")
+		meta, err := scicamera.ReadSidecarJSON(metaPath)
+		if err != nil {
+			meta = scicamera.PhotoMetadata{
+				Schema:     scicamera.MetadataSchema,
+				LabPhotoID: photoID,
+			}
+		}
+		applyGalleryMetaParams(&meta, params)
+		archived, err := scicamera.ImportImageToGallery(g.assetsDir(), srcAbs, photoID, meta)
+		if err != nil {
+			return nil, err
+		}
+		invalidateGalleryScanCache(g.assetsDir())
+		if g.a.p.Bridge != nil {
+			g.a.p.Bridge.RefreshGallery()
+		}
+		g.a.notifyWorkspaceMutated("gallery", archived.LabPhotoID)
+		return &host.WorkspaceEditResult{
+			OK:          true,
+			Action:      prepared.Action,
+			Target:      firstNonEmptyStr(prepared.Target, "gallery://photo/"+archived.LabPhotoID),
+			Summary:     fmt.Sprintf("Imported %s into gallery (%s)", archived.PreviewRel, archived.LabPhotoID),
+			AffectedIDs: []string{archived.LabPhotoID},
+			Data: map[string]any{
+				"photo_id":    archived.LabPhotoID,
+				"preview_rel": archived.PreviewRel,
+				"meta_rel":    archived.MetaRel,
+				"meta":        archived.Meta,
+			},
+		}, nil
+
 	case "gallery.update":
 		meta, err := g.updateSidecar(ids[0], func(m *scicamera.PhotoMetadata) {
 			applyGalleryMetaParams(m, params)
@@ -758,7 +915,14 @@ func (k *krtAdapter) extractAll(scope, relPath, folderRel string) (labio.KRTResu
 	pantrySnap := make([]labio.KRTPantrySnapshot, 0, len(st.Items))
 	for _, it := range st.Items {
 		m := st.Meta[it.ID]
-		vendor, catNo := labio.ParsePantryVendorCatalog(m.CatalogNo)
+		vendor := strings.TrimSpace(m.Vendor)
+		catNo := strings.TrimSpace(m.CatalogNo)
+		if pv, pc := labio.ParsePantryVendorCatalog(catNo); pv != "" {
+			if vendor == "" {
+				vendor = pv
+			}
+			catNo = pc
+		}
 		rrid := labio.ExtractRRIDFromText(m.Notes)
 		if rrid == "" {
 			rrid = labio.ExtractRRIDFromText(m.CatalogNo)
@@ -797,7 +961,7 @@ func (k *krtAdapter) extractAll(scope, relPath, folderRel string) (labio.KRTResu
 		Pantry: pantrySnap,
 		Cages:  cagesSnap,
 	})
-	// Also include canonical pantry entries that carry explicit RRID or CatalogNo
+	// Also include canonical pantry entries that carry explicit RRID, Vendor, or CatalogNo
 	// even if not yet referenced in a doc, so krt.upsert_row -> read("krt://rows")
 	// is 100% symmetric without any shadow file!
 	seenPantry := map[string]bool{}
@@ -810,7 +974,7 @@ func (k *krtAdapter) extractAll(scope, relPath, folderRel string) (labio.KRTResu
 		if seenPantry[ps.ID] {
 			continue
 		}
-		if ps.RRID == "" && ps.CatalogNo == "" && !strings.Contains(strings.ToLower(ps.Notes), "krt") {
+		if ps.RRID == "" && ps.CatalogNo == "" && ps.Vendor == "" && !strings.Contains(strings.ToLower(ps.Notes), "krt") {
 			continue
 		}
 		res.Rows = append(res.Rows, labio.KRTRow{
@@ -858,7 +1022,10 @@ func (k *krtAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if u.Selector == host.SelectorSingle {
+	// Support `krt://table`, `krt://rows`, `krt://all`, and `krt://` as collection reads.
+	isCollectionAlias := u.Selector == host.SelectorSingle &&
+		(strings.EqualFold(u.ID, "table") || strings.EqualFold(u.ID, "rows") || strings.EqualFold(u.ID, "all"))
+	if u.Selector == host.SelectorSingle && !isCollectionAlias {
 		for _, r := range res.Rows {
 			if r.ID == u.ID || r.PantryID == u.ID {
 				return map[string]any{"engine": "asterlab-live", "row": r}, nil
@@ -917,10 +1084,9 @@ func (k *krtAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 	}
 	paged := paginateSlice(filtered, u.Offset, u.Limit)
 	return map[string]any{
-		"engine":  "asterlab-live",
-		"total":   len(filtered),
-		"rows":    paged,
-		"entries": paged, // legacy compatibility alias
+		"engine": "asterlab-live",
+		"total":  len(filtered),
+		"rows":   paged,
 	}, nil
 }
 
@@ -989,12 +1155,6 @@ func (k *krtAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPrepa
 		lotNo := strField(params, "lot_no", "lotNo")
 		category := strField(params, "category", "reagent_type")
 
-		combinedCat := strings.TrimSpace(catNo)
-		if vendor != "" && combinedCat != "" && !strings.Contains(strings.ToLower(combinedCat), strings.ToLower(vendor)) {
-			combinedCat = vendor + " " + combinedCat
-		} else if vendor != "" && combinedCat == "" {
-			combinedCat = vendor
-		}
 		notes := strField(params, "notes")
 		if rrid != "" {
 			notes = labio.UpsertRRIDInNotes(notes, rrid)
@@ -1009,7 +1169,8 @@ func (k *krtAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPrepa
 		pa := &pantryAdapter{a: k.a}
 		saved, _, err := pa.upsertOne(id, map[string]any{
 			"name":        name,
-			"catalog_no":  combinedCat,
+			"vendor":      vendor,
+			"catalog_no":  strings.TrimSpace(catNo),
 			"lot_no":      lotNo,
 			"sample_kind": category,
 			"notes":       notes,
@@ -1024,7 +1185,7 @@ func (k *krtAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPrepa
 			Target:      prepared.Target,
 			Summary:     fmt.Sprintf("Upserted KRT row %s (%s)", saved.Name, saved.ID),
 			AffectedIDs: []string{saved.ID},
-			Data:        map[string]any{"id": saved.ID, "name": saved.Name, "rrid": rrid, "catalog_no": combinedCat, "lot_no": lotNo},
+			Data:        map[string]any{"id": saved.ID, "name": saved.Name, "vendor": vendor, "rrid": rrid, "catalog_no": strings.TrimSpace(catNo), "lot_no": lotNo},
 		}, nil
 
 	case "krt.delete_row":
@@ -1119,6 +1280,10 @@ func (k *krtAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPrepa
 				}
 				m := st.Meta[r.PantryID]
 				changed := false
+				if r.Vendor != "" && r.Vendor != m.Vendor {
+					m.Vendor = r.Vendor
+					changed = true
+				}
 				if r.CatalogNo != "" && r.CatalogNo != m.CatalogNo {
 					m.CatalogNo = r.CatalogNo
 					changed = true

@@ -507,7 +507,7 @@ func (r *runAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 		return map[string]any{
 			"engine":       "asterlab-live",
 			"doc_path":     docPath,
-			"mode_lab":     r.a.p.modeLab(),
+			"mode_lab":     r.a.modeLab(),
 			"steps":        []any{},
 			"checklist":    []any{},
 			"param_tables": []any{},
@@ -641,7 +641,7 @@ func (r *runAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 		"doc_path":     docPath,
 		"title":        fm.Title,
 		"stage":        fm.Stage,
-		"mode_lab":     r.a.p.modeLab(),
+		"mode_lab":     r.a.modeLab(),
 		"steps":        steps,
 		"checklist":    allChecklist,
 		"param_tables": allParamTables,
@@ -1253,7 +1253,7 @@ func (v *vaultAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPre
 		if content == "" {
 			title := firstNonEmptyStr(strField(params, "title"), strings.TrimSuffix(filepath.Base(rel), ".asterml"))
 			date := firstNonEmptyStr(strField(params, "date"), time.Now().Format("2006-01-02"))
-			content = fmt.Sprintf("---\nasterml: \"2.1\"\ntitle: %s\ndate: %s\nstage: planned\n---\n\n# %s\n", title, date, title)
+			content = fmt.Sprintf("---\nasterml: \"2.1\"\nid: %s\ntitle: %q\ndate: %s\nstage: planned\n---\n\n# %s\n", vault.NewExperimentDocID(), title, date, title)
 		}
 		if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
 			return nil, err
@@ -1517,7 +1517,7 @@ func (u *uiAdapter) Read(_ context.Context, _ host.ParsedURI) (any, error) {
 	return map[string]any{
 		"engine":                "asterlab-live",
 		"doc_path":              u.a.p.path(),
-		"mode_lab":              u.a.p.modeLab(),
+		"mode_lab":              u.a.modeLab(),
 		"dirty":                 u.a.hasUnsavedDraft(),
 		"active_selection":      selText,
 		"selected_vivarium_ids": vivSel,
@@ -1623,19 +1623,48 @@ func (u *uiAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPrepar
 		}, nil
 
 	case "ui.set_mode":
-		mode := strings.ToLower(strField(params, "mode"))
-		if mode == "" && strings.HasPrefix(strings.ToLower(targetURI), "ui://mode/") {
-			mode = strings.ToLower(strings.Trim(strings.TrimPrefix(strings.ToLower(targetURI), "ui://mode/"), "/"))
+		mode := strings.ToLower(strings.TrimSpace(strField(params, "mode")))
+		if mode == "" {
+			lowURI := strings.ToLower(strings.TrimSpace(targetURI))
+			switch {
+			case strings.HasPrefix(lowURI, "ui://mode/"):
+				mode = strings.Trim(strings.TrimPrefix(lowURI, "ui://mode/"), "/")
+			case strings.HasPrefix(lowURI, "app://mode/"):
+				mode = strings.Trim(strings.TrimPrefix(lowURI, "app://mode/"), "/")
+			}
 		}
 		if mode == "" {
 			mode = "design"
+		}
+		var nextModeLab bool
+		switch mode {
+		case "run", "lab":
+			nextModeLab = true
+		case "design", "edit", "review", "source":
+			nextModeLab = false
+		default:
+			return nil, fmt.Errorf("[INVALID_ARGS] unsupported ui mode %q (expected design, edit, run, lab, review, or source)", mode)
 		}
 		if u.a.p.OnAppAction != nil {
 			if err := u.a.p.OnAppAction("mode", mode, params); err != nil {
 				return nil, err
 			}
 		}
-		return &host.WorkspaceEditResult{OK: true, Action: prepared.Action, Target: prepared.Target, Summary: "Switched mode to " + mode}, nil
+		// Immediately update authoritative ModeLab state so both headless/CLI servers
+		// (where OnAppAction == nil) and live GUI sessions (where OnAppAction posts
+		// asynchronously to the UI thread) observe mode_lab on the very next read/edit.
+		if u.a.bus != nil {
+			u.a.bus.SetModeLab(nextModeLab)
+		} else {
+			u.a.setModeLabOverride(nextModeLab)
+		}
+		return &host.WorkspaceEditResult{
+			OK:      true,
+			Action:  prepared.Action,
+			Target:  prepared.Target,
+			Summary: "Switched mode to " + mode,
+			Data:    map[string]any{"mode": mode, "mode_lab": u.a.modeLab()},
+		}, nil
 
 	case "ui.prefill_new", "ui.undo", "ui.redo", "ui.export", "ui.sync_lan", "ui.pin":
 		verb := strings.TrimPrefix(prepared.Action, "ui.")

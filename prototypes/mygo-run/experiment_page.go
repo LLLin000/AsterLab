@@ -696,6 +696,9 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 	fm, _, _ := asterdoc.ScanFrontmatter(ld.Source)
 	docTitle := strings.TrimSpace(fm.Title)
 	if docTitle == "" {
+		docTitle = strings.TrimSpace(asterdoc.ExtractTitle(ld.Source))
+	}
+	if docTitle == "" {
 		docTitle = strings.TrimSuffix(filepath.Base(tab.FilePath), ".asterml")
 	}
 	docDate := asterdoc.NormalizeDateYMD(fm.ScheduledDate)

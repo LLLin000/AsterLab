@@ -264,7 +264,14 @@ func (a *app) collectKRTPantryAndCages(docs []labio.KRTDocInput, scope string) (
 	pantryOut := make([]labio.KRTPantrySnapshot, 0, len(store.Items))
 	for _, it := range store.Items {
 		meta := store.Meta[it.ID]
-		vendor, catNo := labio.ParsePantryVendorCatalog(meta.CatalogNo)
+		vendor := strings.TrimSpace(meta.Vendor)
+		catNo := strings.TrimSpace(meta.CatalogNo)
+		if pv, pc := labio.ParsePantryVendorCatalog(catNo); pv != "" {
+			if vendor == "" {
+				vendor = pv
+			}
+			catNo = pc
+		}
 		rrid := labio.ExtractRRIDFromText(meta.Notes)
 		if rrid == "" {
 			rrid = labio.ExtractRRIDFromText(meta.CatalogNo)
@@ -392,9 +399,13 @@ func (a *app) syncKRTToPantry(rows []labio.KRTRow) (int, error) {
 		meta := store.Meta[r.PantryID]
 		changed := false
 
-		// Combine Vendor + CatalogNo using AsterLab's Pantry convention ("Vendor CatNo").
+		// Persist dedicated Vendor field and keep CatalogNo convention ("Vendor CatNo") in sync.
 		newCat := strings.TrimSpace(r.CatalogNo)
 		newVendor := strings.TrimSpace(r.Vendor)
+		if newVendor != "" && newVendor != strings.TrimSpace(meta.Vendor) {
+			meta.Vendor = newVendor
+			changed = true
+		}
 		if newVendor != "" || newCat != "" {
 			combined := newCat
 			switch {

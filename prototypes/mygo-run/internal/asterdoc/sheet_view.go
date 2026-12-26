@@ -9,12 +9,14 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"asterlab-mygo-prototype/internal/protocol"
 	"asterlab-mygo-prototype/internal/theme"
 )
 
 // RenderDocumentSheet renders the entire AsterML v2 document as a single continuous,
 // publication-clean sheet covering experiment metadata, group/material overviews,
-// unowned top-level blocks, and all sequential workflow steps in read-only fidelity.
+// unowned top-level blocks, pure Markdown prose, and all sequential workflow steps
+// in read-only fidelity.
 func (v *View) RenderDocumentSheet() {
 	if v == nil || v.Doc == nil {
 		return
@@ -65,17 +67,34 @@ func (v *View) renderDocumentSheetBody() {
 		}
 	}
 
-	expTitle := "未命名实验方案"
+	fm, _, _ := ScanFrontmatter(doc.Source)
 	var expData map[string]any
 	for _, m := range doc.Modules {
 		if m.Kind == "experiment" {
 			expData = m.Data
-			if s := strings.TrimSpace(textValue(m.Data, "title")); s != "" {
-				expTitle = s
-			}
 			break
 		}
 	}
+	expTitle := strings.TrimSpace(doc.DisplayTitle())
+	if expTitle == "" || expTitle == "未命名实验方案" {
+		if s := strings.TrimSpace(v.DocumentTitle); s != "" {
+			expTitle = s
+		} else if s := strings.TrimSpace(ExtractTitle(doc.Source)); s != "" {
+			expTitle = s
+		} else if expTitle == "" {
+			expTitle = "未命名实验方案"
+		}
+	}
+
+	schedDate := ""
+	if expData != nil {
+		schedDate = NormalizeDateYMD(textValue(expData, "scheduled_date"))
+	}
+	if schedDate == "" {
+		schedDate = NormalizeDateYMD(fm.ScheduledDate)
+	}
+
+	bodySrc := strings.TrimLeft(MarkdownBody(doc.Source), "\r\n")
 
 	ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(4)), style.Align(style.Center)).Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.MaxWidth(style.Percent(100)), style.Padding(t.Space(4)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: tok.Text.Alpha(0.05)}), style.Gap(t.Space(4))).Children(func() {
@@ -84,10 +103,8 @@ func (v *View) renderDocumentSheetBody() {
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 					ui.Icon(lucide.FileText()).Style(style.Width(t.Space(5)), style.Height(t.Space(5)), style.TextColor(tok.Accent))
 					ui.Text(expTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3.2))
-					if expData != nil {
-						if sched := NormalizeDateYMD(textValue(expData, "scheduled_date")); sched != "" {
-							inlineBadge("计划 "+sched, components.BadgeNeutral)
-						}
+					if schedDate != "" {
+						inlineBadge("计划 "+schedDate, components.BadgeNeutral)
 					}
 					sheetTag := "实验方案预览"
 					if strings.TrimSpace(v.RunID) != "" {
@@ -131,6 +148,16 @@ func (v *View) renderDocumentSheetBody() {
 			})
 
 			ui.Divider()
+
+			// Pure Markdown / heading-step documents (no structured `kind: step` blocks):
+			// render full Markdown prose + embedded modules faithfully instead of a blank sheet.
+			if len(steps) == 0 && strings.TrimSpace(bodySrc) != "" {
+				renderedBody := stripDuplicateLeadingH1(bodySrc, expTitle)
+				if strings.TrimSpace(renderedBody) != "" {
+					protocol.RenderMarkdownWith(renderedBody, v.codeBlock)
+				}
+				return
+			}
 
 			// Global Overview Modules (groups, materials, top-level unowned figures/plates/tables)
 			hasGlobal := false

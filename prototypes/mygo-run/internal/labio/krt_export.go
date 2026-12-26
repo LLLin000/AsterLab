@@ -167,7 +167,7 @@ var (
 	reKRTLotPrefix = regexp.MustCompile(`(?i)^(?:lot\s*#?\s*:?\s*|#\s*)`)
 	reKRTCatSplit  = regexp.MustCompile(`[,;、，；/\n]+`)
 	reKRTNonAlnum  = regexp.MustCompile(`[^a-z0-9\p{Han}]+`)
-	reKRTSWHint    = regexp.MustCompile(`(?i)\b(GraphPad\s*Prism|ImageJ|Fiji|FlowJo|QuantStudio|Bio-Rad\s*ChemiDoc|ChemiDoc|SpectraMax|Cytation|Synergy\s*H1|BD\s*FACSAria|FACSAria|NanoDrop|MATLAB|RStudio|SPSS|Zeiss\s*LSM\s*\d+|Leica\s*[A-Za-z0-9-]+|Olympus\s*[A-Za-z0-9-]+|Nikon\s*[A-Za-z0-9-]+|AsterLab)(?:\s+v?\d+(?:\.\d+)*)?`)
+	reKRTSWHint    = regexp.MustCompile(`(?i)\b(GraphPad\s*Prism|ImageJ|Fiji|FlowJo|QuantStudio|Bio-Rad\s*ChemiDoc|ChemiDoc|SpectraMax|Cytation|Synergy\s*H1|BD\s*FACSAria|FACSAria|NanoDrop|MATLAB|RStudio|SPSS|Zeiss\s*LSM\s*\d+|Leica\s*[A-Za-z0-9-]+|Olympus\s*[A-Za-z0-9-]+|Nikon\s*[A-Za-z0-9-]+)(?:\s+v?\d+(?:\.\d+)*)?`)
 )
 
 // ExtractRRIDFromText extracts the first canonical `RRID:...` token from s, or "".

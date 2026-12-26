@@ -358,8 +358,8 @@ func TestWorkspaceBusScalePerfReport(t *testing.T) {
 	ds, bus := setupSyntheticScaleDataset(t)
 
 	allActions := bus.RegisteredActions()
-	if len(allActions) != 67 {
-		t.Fatalf("expected 67 registered actions on WorkspaceBus, got %d", len(allActions))
+	if len(allActions) != 68 {
+		t.Fatalf("expected 68 registered actions on WorkspaceBus, got %d", len(allActions))
 	}
 
 	// Verify dataset cardinality & query matches before timing.
@@ -693,8 +693,8 @@ func BenchmarkWorkspaceBusActTimerStart(b *testing.B) {
 func BenchmarkWorkspaceBusDispatchLookup67(b *testing.B) {
 	_, bus := setupSyntheticScaleDataset(b)
 	actions := bus.RegisteredActions()
-	if len(actions) != 67 {
-		b.Fatalf("expected 67 actions, got %d", len(actions))
+	if len(actions) != 68 {
+		b.Fatalf("expected 68 actions, got %d", len(actions))
 	}
 	b.ReportAllocs()
 	b.ResetTimer()

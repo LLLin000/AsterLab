@@ -25,8 +25,8 @@ func TestWorkspaceBusParityContractAll67Actions(t *testing.T) {
 
 	reg := runtime.DefaultActionRegistry()
 	specs := reg.List()
-	if len(specs) != 67 {
-		t.Fatalf("expected 67 canonical actions in DefaultActionRegistry, got %d", len(specs))
+	if len(specs) != 68 {
+		t.Fatalf("expected 68 canonical actions in DefaultActionRegistry, got %d", len(specs))
 	}
 
 	var missing []string

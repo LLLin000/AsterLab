@@ -152,6 +152,18 @@ func validateCalendarFiltersAndSort(u host.ParsedURI) error {
 	return nil
 }
 
+func isBareCalendarRootURI(raw string) bool {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if !strings.HasPrefix(s, "calendar://") {
+		return false
+	}
+	rest := s[len("calendar://"):]
+	if idx := strings.IndexAny(rest, "?#"); idx >= 0 {
+		rest = rest[:idx]
+	}
+	return strings.Trim(rest, "/") == ""
+}
+
 func (c *calendarAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 	all := c.listAllEvents()
 	today := time.Now().Format("2006-01-02")
@@ -168,6 +180,9 @@ func (c *calendarAdapter) Read(_ context.Context, u host.ParsedURI) (any, error)
 		return nil, err
 	}
 
+	bareRoot := isBareCalendarRootURI(u.Raw)
+	explicitWindowParam := len(u.RawQuery["window"]) > 0
+
 	var filtered []CalendarEntry
 	for _, ev := range all {
 		if q := strings.ToLower(strings.TrimSpace(u.Query)); q != "" {
@@ -183,6 +198,11 @@ func (c *calendarAdapter) Read(_ context.Context, u host.ParsedURI) (any, error)
 			case "window":
 				switch strings.ToLower(strings.TrimSpace(expr.Raw)) {
 				case "today":
+					// Bare `calendar://` (without explicit `calendar://today` or `?window=today`)
+					// returns all scheduled events instead of silently restricting to today only.
+					if bareRoot && !explicitWindowParam {
+						continue
+					}
 					if ev.DateYMD != today {
 						matched = false
 					}
@@ -250,13 +270,17 @@ func (c *calendarAdapter) Read(_ context.Context, u host.ParsedURI) (any, error)
 			return strings.Compare(a.DateYMD, b.DateYMD)
 		}
 	})
+	viewName := u.LegacyAlias
+	if bareRoot && !explicitWindowParam {
+		viewName = "all"
+	}
 	if u.CountOnly {
 		return map[string]any{"engine": "asterlab-live", "today": today, "total": len(filtered)}, nil
 	}
 	return map[string]any{
 		"engine": "asterlab-live",
 		"today":  today,
-		"view":   u.LegacyAlias,
+		"view":   viewName,
 		"total":  len(filtered),
 		"events": paginateSlice(filtered, u.Offset, u.Limit),
 	}, nil
@@ -442,10 +466,14 @@ func (c *calendarAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 			if err != nil {
 				return nil, err
 			}
-			// Stamp requested title and optional notes into the newly created canonical `.asterml` file.
+			// Stamp requested title, heading, and optional notes into the newly created canonical `.asterml` file.
 			abs := filepath.Join(root, filepath.FromSlash(relPath))
 			if raw, rErr := os.ReadFile(abs); rErr == nil {
 				next := asterdoc.SetFrontmatterMetadata(string(raw), title, dateYMD, "")
+				_, bodyStart, _ := asterdoc.ScanFrontmatter(next)
+				if bodyStart >= 0 && bodyStart <= len(next) && strings.TrimSpace(next[bodyStart:]) == "" {
+					next = strings.TrimRight(next, "\n") + "\n\n# " + title + "\n"
+				}
 				if extraSection != "" {
 					next = strings.TrimRight(next, "\n") + "\n" + extraSection
 				}
@@ -461,7 +489,7 @@ func (c *calendarAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 			if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 				return nil, err
 			}
-			body := fmt.Sprintf("---\nasterml: \"2.1\"\ntitle: %s\ndate: %s\nstage: planned\n---\n\n# %s\n%s", title, dateYMD, title, extraSection)
+			body := fmt.Sprintf("---\nasterml: \"2.1\"\nid: %s\ntitle: %q\ndate: %s\nstage: planned\n---\n\n# %s\n%s", vault.NewExperimentDocID(), title, dateYMD, title, extraSection)
 			if startTime != "" {
 				body = asterdoc.SetFrontmatterStartTime(body, startTime)
 			}

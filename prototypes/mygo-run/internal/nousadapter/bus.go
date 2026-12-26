@@ -125,6 +125,7 @@ type CalendarExperimentEntry struct {
 // across registered pluggable DomainAdapters.
 type WorkspaceBus struct {
 	mu         sync.RWMutex
+	a          *adapter
 	byScheme   map[string]DomainAdapter
 	byAction   map[string]DomainAdapter
 	actionList []string
@@ -139,9 +140,10 @@ func NewWorkspaceBus() *WorkspaceBus {
 }
 
 // BuildDefaultWorkspaceBus registers all 10 AsterLab domain adapters (covering
-// all 67 canonical actions) onto a fresh WorkspaceBus bound to adapter a.
+// all canonical actions) onto a fresh WorkspaceBus bound to adapter a.
 func BuildDefaultWorkspaceBus(a *adapter) *WorkspaceBus {
 	bus := NewWorkspaceBus()
+	bus.a = a
 	bus.Register(&vivariumAdapter{a: a})
 	bus.Register(&pantryAdapter{a: a})
 	bus.Register(&calendarAdapter{a: a})
@@ -153,6 +155,24 @@ func BuildDefaultWorkspaceBus(a *adapter) *WorkspaceBus {
 	bus.Register(&uiAdapter{a: a})
 	bus.Register(&cfgAdapter{a: a})
 	return bus
+}
+
+// SetModeLab updates the authoritative ModeLab state immediately so both
+// headless/CLI servers and async-posted live GUI sessions see mode transitions
+// (e.g. Run -> Design) on the very next read("ui://state") or edit call.
+func (b *WorkspaceBus) SetModeLab(lab bool) {
+	if b == nil || b.a == nil {
+		return
+	}
+	b.a.setModeLabOverride(lab)
+}
+
+// ModeLab returns the current effective ModeLab state of the bound adapter.
+func (b *WorkspaceBus) ModeLab() bool {
+	if b == nil || b.a == nil {
+		return false
+	}
+	return b.a.modeLab()
 }
 
 // Register attaches a DomainAdapter by its canonical scheme and all declared actions.
@@ -423,6 +443,7 @@ func isEmptyCanonicalPantryMeta(m tools.PantryItemMeta) bool {
 		m.Operator == "" &&
 		m.VesselID == "" &&
 		m.CustomStickerRel == "" &&
+		m.Vendor == "" &&
 		m.CatalogNo == "" &&
 		m.LotNo == "" &&
 		m.VolumeNote == "" &&

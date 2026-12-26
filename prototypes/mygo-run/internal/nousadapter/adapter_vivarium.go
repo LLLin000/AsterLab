@@ -129,9 +129,9 @@ func vivariumCageEngineInput(c tools.VivariumCage) vivarium.CageInput {
 }
 
 const (
-	supportedVivariumFilters    = "strain, species, status, grade, facility_grade, sex, age_wk, age_weeks, room, rack_pos, genotype, iacuc_no, experiment_ref, cage_code, weight_g, count, male_count, female_count, alert"
-	supportedVivariumSortFields = "id, cage_code, code, strain, weight_g, weight, count, total_animals, room, status, age_wk, age_weeks, grade, facility_grade"
-	vivariumFilterExamples      = "grade=SPF, sex=M|F, age_wk=8-10, sort=age_wk:asc"
+	supportedVivariumFilters    = "strain, species, status, group, grade, facility_grade, sex, age_wk, age_weeks, room, rack_pos, genotype, iacuc_no, experiment_ref, cage_code, weight_g, count, male_count, female_count, alert"
+	supportedVivariumSortFields = "id, cage_code, code, strain, group, weight_g, weight, count, total_animals, room, status, age_wk, age_weeks, grade, facility_grade"
+	vivariumFilterExamples      = "grade=SPF, sex=M|F, group=GPV, age_wk=8-10, sort=age_wk:asc"
 )
 
 type vivariumCageView struct {
@@ -180,7 +180,8 @@ func cageHasAlert(c tools.VivariumCage) bool {
 func validateVivariumFiltersAndSort(u host.ParsedURI) error {
 	for k := range u.Filters {
 		switch strings.ToLower(strings.TrimSpace(k)) {
-		case "strain", "species", "status", "grade", "facility_grade", "sex",
+		case "strain", "species", "status", "group", "treatment_group", "cohort",
+			"grade", "facility_grade", "sex",
 			"age_wk", "age_weeks", "age", "room", "rack_pos", "rack", "genotype",
 			"iacuc_no", "iacuc", "experiment_ref", "experiment", "cage_code", "code",
 			"weight_g", "weight", "count", "total_animals", "total",
@@ -191,7 +192,7 @@ func validateVivariumFiltersAndSort(u host.ParsedURI) error {
 	}
 	for _, sp := range u.Sort {
 		switch strings.ToLower(strings.TrimSpace(sp.Field)) {
-		case "", "id", "cage_code", "code", "strain", "weight_g", "weight",
+		case "", "id", "cage_code", "code", "strain", "group", "weight_g", "weight",
 			"count", "total_animals", "room", "status", "age_wk", "age_weeks", "age",
 			"grade", "facility_grade":
 		default:
@@ -258,7 +259,7 @@ func matchSexFilter(c tools.VivariumCage, expr host.FilterExpr) bool {
 func matchCageFilters(c tools.VivariumCage, u host.ParsedURI, now time.Time) bool {
 	if q := strings.ToLower(strings.TrimSpace(u.Query)); q != "" {
 		hay := strings.ToLower(strings.Join([]string{
-			c.ID, c.CageCode, string(c.Species), c.Strain, c.Genotype, c.FacilityGrade,
+			c.ID, c.CageCode, string(c.Species), c.Strain, c.Genotype, c.Group, c.FacilityGrade,
 			c.Room, c.RackPos, c.IACUCNo, c.ExperimentRef, c.Status, c.HealthNotes,
 		}, " "))
 		if !strings.Contains(hay, q) {
@@ -277,6 +278,10 @@ func matchCageFilters(c tools.VivariumCage, u host.ParsedURI, now time.Time) boo
 			}
 		case "status":
 			if !matchStringFilterFast(c.Status, expr) {
+				return false
+			}
+		case "group", "treatment_group", "cohort":
+			if !matchStringFilterFast(c.Group, expr) {
 				return false
 			}
 		case "grade", "facility_grade":
@@ -470,6 +475,8 @@ func (v *vivariumAdapter) Read(_ context.Context, u host.ParsedURI) (any, error)
 				return strings.Compare(a.CageCode, b.CageCode)
 			case "strain":
 				return strings.Compare(a.Strain, b.Strain)
+			case "group":
+				return strings.Compare(a.Group, b.Group)
 			case "weight_g", "weight":
 				return cmpFloat(a.WeightG, b.WeightG)
 			case "count", "total_animals":
@@ -523,6 +530,8 @@ func vivariumGroupKey(c tools.VivariumCage, field string) string {
 		return c.Strain
 	case "species":
 		return string(c.Species)
+	case "group", "treatment_group", "cohort":
+		return c.Group
 	case "room":
 		return c.Room
 	case "status":
@@ -619,6 +628,9 @@ func applyVivariumParams(cg *tools.VivariumCage, params map[string]any) {
 	}
 	if s := strField(params, "experiment_ref", "experimentRef"); s != "" {
 		cg.ExperimentRef = s
+	}
+	if s := strField(params, "group", "treatment_group", "cohort"); s != "" {
+		cg.Group = s
 	}
 	if s := strField(params, "health_notes", "healthNotes", "notes"); s != "" {
 		cg.HealthNotes = s
@@ -1053,12 +1065,19 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 		}
 		splitM, _ := intField(params, "_split_male", "male_count", "split_male")
 		splitF, _ := intField(params, "_split_female", "female_count", "split_female")
+		overrideGroup := strField(params, "group", "treatment_group", "cohort")
 		var child tools.VivariumCage
 		if v.a.p.Bridge != nil {
 			var err error
 			child, err = v.a.p.Bridge.SplitVivariumCage(ids[0], splitM, splitF)
 			if err != nil {
 				return nil, err
+			}
+			if overrideGroup != "" && child.Group != overrideGroup {
+				child.Group = overrideGroup
+				if updated, uErr := v.a.p.Bridge.UpsertVivariumCage(child); uErr == nil {
+					child = updated
+				}
 			}
 		} else {
 			cages, err := v.listCagesReadOnly()
@@ -1092,6 +1111,9 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 			child.RackPos = firstNonEmptyStr(strField(params, "rack_pos"), childIn.RackPos)
 			if rm := strField(params, "room"); rm != "" {
 				child.Room = rm
+			}
+			if overrideGroup != "" {
+				child.Group = overrideGroup
 			}
 			child.MaleCount = childIn.MaleCount
 			child.FemaleCount = childIn.FemaleCount

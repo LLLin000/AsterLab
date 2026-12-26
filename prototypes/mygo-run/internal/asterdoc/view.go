@@ -29,6 +29,7 @@ import (
 	vizreg "github.com/LLLin000/AsterCore/asterviz/registry"
 	"github.com/LLLin000/AsterCore/docengine"
 	"github.com/LLLin000/AsterCore/vizui"
+	"github.com/LLLin000/AsterCore/vizui/chatfence"
 	"github.com/LLLin000/AsterUI/geo/interact"
 )
 
@@ -1203,6 +1204,9 @@ func (v *View) renderUnifiedLiveDocument() {
 							v.ScrollToModuleID = ""
 						}
 						modWrap.Children(func() {
+							if m.CardPreview && v.renderCardPreviewModule(m.Kind, m.Data) {
+								return
+							}
 							v.renderRegisteredModule(registry, m.Kind, m.Schema, m.ID, m.Data)
 						})
 						if editableDesign && !v.MobileCompact && !v.suppressLeftGutter {
@@ -2363,6 +2367,17 @@ func (v *View) RenderPlateOverlay() {
 	v.plateOverlay()
 }
 
+func (v *View) renderCardPreviewModule(kind string, data map[string]any) bool {
+	c := ui.Current()
+	if c == nil || len(data) == 0 {
+		return false
+	}
+	tok := theme.GetTokens(c.Theme())
+	return chatfence.RenderAsterLabModuleCard(kind, data, chatfence.Config{
+		Tokens: tok.Tokens,
+	})
+}
+
 func (v *View) codeBlock(_ *ui.Context, block *markdown.CodeBlockView) {
 	if block.Language != "asterlab" {
 		markdown.DefaultCodeBlock(block)
@@ -2374,6 +2389,16 @@ func (v *View) codeBlock(_ *ui.Context, block *markdown.CodeBlockView) {
 	}
 	module, err := parseModuleWith(block.Code(), 0, 0, registry)
 	if err != nil {
+		// Gracefully degrade chat-card shorthand asterlab blocks (protocol_brief, mass_volume, etc.)
+		// via AsterCore's ParseResilient + chatfence card renderer instead of a hard red error wall.
+		if pdoc, blkErrs := ParseResilient("```asterlab\n" + block.Code() + "\n```"); pdoc != nil && len(blkErrs) == 0 && len(pdoc.Modules) > 0 {
+			m := pdoc.Modules[0]
+			if m.CardPreview && v.renderCardPreviewModule(m.Kind, m.Data) {
+				return
+			}
+			v.renderRegisteredModule(registry, m.Kind, m.Schema, m.ID, m.Data)
+			return
+		}
 		v.moduleError(err)
 		return
 	}
@@ -2585,6 +2610,9 @@ func (v *View) renderRegisteredModule(registry *Registry, kind string, schema in
 	}
 	spec, ok := registry.Lookup(kind, schema)
 	if !ok {
+		if IsChatCardKind(kind) && v.renderCardPreviewModule(kind, data) {
+			return
+		}
 		v.rendererGap(kind, schema, "")
 		return
 	}

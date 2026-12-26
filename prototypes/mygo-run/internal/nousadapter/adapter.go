@@ -44,6 +44,7 @@ type PantryEntry struct {
 	Location      string `json:"location,omitempty"`
 	Status        string `json:"status,omitempty"`
 	ExpiresOn     string `json:"expires_on,omitempty"`
+	Vendor        string `json:"vendor,omitempty"`
 	LotNumber     string `json:"lot_number,omitempty"`
 	CatalogNumber string `json:"catalog_number,omitempty"`
 }
@@ -151,10 +152,49 @@ type adapter struct {
 	host *host.Host
 	bus  *WorkspaceBus
 
+	modeMu          sync.RWMutex
+	modeOverrideSet bool
+	modeOverrideVal bool
+
 	selMu      sync.Mutex
 	selViv     []string
 	selPantry  []string
 	selGallery []string
+}
+
+func (a *adapter) setModeLabOverride(lab bool) {
+	if a == nil {
+		return
+	}
+	a.modeMu.Lock()
+	a.modeOverrideSet = true
+	a.modeOverrideVal = lab
+	a.modeMu.Unlock()
+}
+
+func (a *adapter) modeLab() bool {
+	if a == nil {
+		return false
+	}
+	providerVal := a.p.modeLab()
+	a.modeMu.RLock()
+	overSet := a.modeOverrideSet
+	overVal := a.modeOverrideVal
+	a.modeMu.RUnlock()
+	if !overSet {
+		return providerVal
+	}
+	// Once a live UI provider catches up to the requested mode (e.g. after async UI post),
+	// clear the override so subsequent manual UI mode switches take effect immediately.
+	if a.p.ModeLab != nil && providerVal == overVal {
+		a.modeMu.Lock()
+		if a.modeOverrideSet && a.modeOverrideVal == providerVal {
+			a.modeOverrideSet = false
+		}
+		a.modeMu.Unlock()
+		return providerVal
+	}
+	return overVal
 }
 
 var (
@@ -317,7 +357,7 @@ func (a *adapter) refresh() {
 	a.doc.Buffer = src
 	a.doc.Dirty = dirty
 	a.doc.DiskHash = diskHash
-	a.gate.ModeLab = a.p.modeLab()
+	a.gate.ModeLab = a.modeLab()
 	a.gate.WALPath = filepath.Join(a.p.vaultRoot(), ".asterlab", "tx", "wal.jsonl")
 }
 
@@ -330,7 +370,7 @@ func (a *adapter) DiskHash() string {
 
 func (a *adapter) Dirty() bool { return a.hasUnsavedDraft() }
 
-func (a *adapter) ModeLab() bool { return a.p.modeLab() }
+func (a *adapter) ModeLab() bool { return a.modeLab() }
 
 func (a *adapter) RefreshContext() (tx.ContextNotice, error) {
 	a.mu.Lock()
@@ -366,7 +406,7 @@ func (a *adapter) PreviewEdit(expectedHash string, ops []tx.EditOp) (string, err
 	if hasDisk && !a.hasUnsavedDraft() {
 		src = string(diskBytes)
 	}
-	next, err := astercorehost.ApplyOps(src, ops, a.p.modeLab())
+	next, err := astercorehost.ApplyOps(src, ops, a.modeLab())
 	if err != nil {
 		return "", err
 	}

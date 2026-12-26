@@ -235,6 +235,9 @@ var (
 	NumOrDefault = coreasterdoc.NumOrDefault
 	NumOrZero = coreasterdoc.NumOrZero
 	NumericValue = coreasterdoc.NumericValue
+	ExtractTitle = coreasterdoc.ExtractTitle
+	IsChatCardKind = coreasterdoc.IsChatCardKind
+	MarkdownBody = coreasterdoc.MarkdownBody
 	IntervalHasNightWorkWarning = coreasterdoc.IntervalHasNightWorkWarning
 	IsNightWorkMinute = coreasterdoc.IsNightWorkMinute
 	Parse = coreasterdoc.Parse

@@ -56,6 +56,7 @@ type PantryItemMeta struct {
 	Operator          string              `json:"operator,omitempty"`
 	VesselID          labsticker.VesselID `json:"vesselId,omitempty"`
 	CustomStickerRel  string              `json:"customStickerRel,omitempty"`
+	Vendor            string              `json:"vendor,omitempty"`
 	CatalogNo         string              `json:"catalogNo,omitempty"`
 	LotNo             string              `json:"lotNo,omitempty"`
 	VolumeNote        string              `json:"volumeNote,omitempty"`
@@ -442,7 +443,8 @@ func (w *Workspace) pantryS5() *pantrySprint5State {
 
 func (w *Workspace) draftHasComplianceFields() bool {
 	m := w.pantryDraftMeta
-	return strings.TrimSpace(m.CatalogNo) != "" ||
+	return strings.TrimSpace(m.Vendor) != "" ||
+		strings.TrimSpace(m.CatalogNo) != "" ||
 		strings.TrimSpace(m.LotNo) != "" ||
 		strings.TrimSpace(m.VolumeNote) != "" ||
 		strings.TrimSpace(w.PantryPurchasedOn) != "" ||

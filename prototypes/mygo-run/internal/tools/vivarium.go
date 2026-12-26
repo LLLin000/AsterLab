@@ -57,6 +57,7 @@ type VivariumCage struct {
 	AnimalIDs      string                     `json:"animalIds,omitempty"`
 	Status         string                     `json:"status"` // quarantine | active | in_study | breeding | archived
 	ExperimentRef     string                      `json:"experimentRef,omitempty"`
+	Group             string                      `json:"group,omitempty"`
 	HealthNotes       string                      `json:"healthNotes,omitempty"`
 	UpdatedAt         string                      `json:"updatedAt,omitempty"`
 	IndividualWeights []vivarium.IndividualWeight `json:"individualWeights,omitempty"`
@@ -661,6 +662,7 @@ func (w *Workspace) SaveVivariumDraft() bool {
 	w.vivariumDraft.IDMethod = strings.TrimSpace(w.vivariumDraft.IDMethod)
 	w.vivariumDraft.AnimalIDs = strings.TrimSpace(w.vivariumDraft.AnimalIDs)
 	w.vivariumDraft.ExperimentRef = strings.TrimSpace(w.vivariumDraft.ExperimentRef)
+	w.vivariumDraft.Group = strings.TrimSpace(w.vivariumDraft.Group)
 	w.vivariumDraft.HealthNotes = strings.TrimSpace(w.vivariumDraft.HealthNotes)
 	w.vivariumDraft.UpdatedAt = time.Now().Format("2006-01-02 15:04")
 
@@ -802,7 +804,7 @@ func vivariumMatchesFilter(c VivariumCage, query, filter string) bool {
 	}
 	spec, _ := labsticker.LookupAnimal(c.Species)
 	hay := strings.ToLower(strings.Join([]string{
-		c.CageCode, spec.Title, c.Strain, c.Genotype, c.Room, c.RackPos,
+		c.CageCode, spec.Title, c.Strain, c.Genotype, c.Group, c.Room, c.RackPos,
 		c.IACUCNo, c.Vendor, c.CertNo, c.AnimalIDs, c.ExperimentRef, c.HealthNotes,
 	}, " "))
 	return strings.Contains(hay, q)

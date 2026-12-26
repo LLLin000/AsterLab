@@ -437,6 +437,100 @@ func SaveCapturedTrio(assetsDir, labPhotoID, previewSrcPath, rawSrcPath string, 
 	return out, nil
 }
 
+// IsSupportedGalleryImageExt reports whether ext (with leading dot) is a supported
+// scientific gallery image format.
+func IsSupportedGalleryImageExt(ext string) bool {
+	switch strings.ToLower(strings.TrimSpace(ext)) {
+	case ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp", ".gif":
+		return true
+	default:
+		return false
+	}
+}
+
+// ImportImageToGallery registers an existing image in assetsDir (in-place when already
+// located directly in assetsDir with the same photo ID) or atomically copies srcAbsPath
+// into assetsDir and writes its canonical `<labPhotoID>.asterphoto.json` sidecar.
+func ImportImageToGallery(assetsDir, srcAbsPath, labPhotoID string, meta PhotoMetadata) (ArchivedPhoto, error) {
+	var out ArchivedPhoto
+	if strings.TrimSpace(assetsDir) == "" {
+		return out, fmt.Errorf("assetsDir is required")
+	}
+	srcClean := filepath.Clean(strings.TrimSpace(srcAbsPath))
+	if srcClean == "" {
+		return out, fmt.Errorf("source image path is required")
+	}
+	fi, err := os.Stat(srcClean)
+	if err != nil {
+		return out, err
+	}
+	if fi.IsDir() {
+		return out, fmt.Errorf("source path %q is a directory, expected image file", srcClean)
+	}
+	ext := strings.ToLower(filepath.Ext(srcClean))
+	if !IsSupportedGalleryImageExt(ext) {
+		return out, fmt.Errorf("unsupported gallery image extension %q", ext)
+	}
+	if err := os.MkdirAll(assetsDir, 0o755); err != nil {
+		return out, err
+	}
+	if strings.TrimSpace(labPhotoID) == "" {
+		stem := strings.TrimSuffix(filepath.Base(srcClean), filepath.Ext(srcClean))
+		stem = strings.TrimSpace(stem)
+		if stem == "" || stem == "." || stem == ".." {
+			labPhotoID = NextLabPhotoID(assetsDir, "", "", meta.Experiment.FrameRole)
+		} else {
+			labPhotoID = stem
+		}
+	}
+
+	targetName := labPhotoID + ext
+	targetAbs := filepath.Join(assetsDir, targetName)
+	absSrc, _ := filepath.Abs(srcClean)
+	absDst, _ := filepath.Abs(targetAbs)
+	if !strings.EqualFold(filepath.Clean(absSrc), filepath.Clean(absDst)) {
+		if err := copyFileAtomic(srcClean, targetAbs); err != nil {
+			return out, err
+		}
+	}
+
+	meta.Schema = MetadataSchema
+	meta.LabPhotoID = labPhotoID
+	if meta.Raw.Format == "" {
+		meta.Raw.Format = "imported_" + strings.TrimPrefix(ext, ".")
+	}
+	if meta.Experiment.CapturedAt == "" {
+		meta.Experiment.CapturedAt = time.Now().Format(time.RFC3339)
+	}
+	if meta.Experiment.FrameRole == "" {
+		meta.Experiment.FrameRole = RoleSample
+	}
+	if meta.Calibration.ColorSpacePreview == "" {
+		meta.Calibration.ColorSpacePreview = "sRGB"
+	}
+	if strings.TrimSpace(meta.Experiment.Bucket) == "" {
+		meta.Experiment.Bucket = BucketDarkroom
+	}
+	if meta.Experiment.DHash == 0 {
+		if h, hErr := ComputeFileDHash(targetAbs); hErr == nil && h != 0 {
+			meta.Experiment.DHash = h
+		}
+	}
+
+	metaName := labPhotoID + ".asterphoto.json"
+	metaDst := filepath.Join(assetsDir, metaName)
+	if err := WriteSidecarJSON(metaDst, meta); err != nil {
+		return out, err
+	}
+	out.LabPhotoID = labPhotoID
+	out.PreviewRel = "./assets/" + targetName
+	out.PreviewAbs = targetAbs
+	out.MetaRel = "./assets/" + metaName
+	out.MetaAbs = metaDst
+	out.Meta = meta
+	return out, nil
+}
+
 // ScanLabGallery enumerates all captured `.asterphoto.json` items in assetsDir newest-first.
 func ScanLabGallery(assetsDir string) []GalleryItem {
 	entries, err := os.ReadDir(assetsDir)
@@ -466,7 +560,7 @@ func ScanLabGallery(assetsDir string) []GalleryItem {
 			ExperimentPath: meta.Experiment.ExperimentID,
 			Meta:           meta,
 		}
-		for _, ext := range []string{".jpg", ".jpeg", ".png"} {
+		for _, ext := range []string{".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp", ".gif"} {
 			cand := filepath.Join(assetsDir, id+ext)
 			if _, sErr := os.Stat(cand); sErr == nil {
 				item.PreviewAbs = cand
