@@ -1,3 +1,10 @@
-AsterLab Beta includes Rust crates and the Tabler/Dagre/marked/DOMPurify browser assets.
-Their licenses are distributed with the source dependencies. This Beta package is a local
-research workbench; review third-party license obligations before public redistribution.
+AsterLab is a native Pure-Go research workbench built with Go, MyGo, and the
+AsterCore / AsterUI / AsterNous companion modules.
+
+Third-party Go module dependencies and their licenses are recorded in
+`prototypes/mygo-run/go.mod` and distributed with the source dependencies.
+
+Design and architecture credits—including Alma (`yetone/alma`), Tern
+(`stencil-hq/tern`), oh-my-pi / OMP (`can1357/oh-my-pi`), Go, and MyGo—are
+documented in `ACKNOWLEDGMENTS.md` at the repository root. Review applicable
+third-party license obligations before public redistribution.

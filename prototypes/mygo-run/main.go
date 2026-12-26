@@ -5154,6 +5154,17 @@ func (a *app) newToolsWorkspace() *tools.Workspace {
 		OnScheduleChanged: func() {
 			a.syncCalendarEventsToShell()
 		},
+		OnSelectionChanged: func() {
+			if a.shell == nil {
+				return
+			}
+			if a.tools != nil && a.tools.IsVivariumActive() {
+				a.shell.ActiveWorkbenchSubTarget = tools.SubTargetVivarium
+			} else if a.shell.ActiveWorkbenchSubTarget == tools.SubTargetVivarium || strings.HasPrefix(a.shell.ActiveWorkbenchSubTarget, "cage:") {
+				a.shell.ActiveWorkbenchSubTarget = tools.SubTargetShelf
+			}
+			a.shell.SyncNousContext()
+		},
 		OnMobilePullRefresh: func(el ui.Element) {
 			if a.shell != nil {
 				a.shell.HandleMobilePullRefresh(el)
@@ -6867,6 +6878,9 @@ func (a *app) flushStateOnQuit() {
 	}
 	if a.vaultIndex != nil {
 		_ = a.vaultIndex.FlushCache()
+	}
+	if a.shell != nil {
+		a.shell.CloseNous()
 	}
 	a.saveUpdatePrefs()
 	a.saveVaultSettingsFromShell()

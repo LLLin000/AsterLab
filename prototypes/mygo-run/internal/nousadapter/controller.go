@@ -22,6 +22,7 @@ type LiveController struct {
 	Host            *host.Host
 	Store           *nousui.ChatStore
 	p               DocProvider
+	cfg             nousui.ControllerConfig
 	inner           *nousui.LiveController
 	ownedAdvisor    *nlengine.SemanticAdvisor
 	activeSelection string
@@ -31,11 +32,12 @@ type LiveController struct {
 // LiveControllerOptions configures optional Scientific ACI & semantic assist
 // settings on LiveController without breaking existing NewLiveController callers.
 type LiveControllerOptions struct {
-	ACIMode        asternous.ACIMode
-	Advisor        asternous.SemanticAdvisor
-	AlwaysAskEdit  *bool
-	ReagentLookup  *source.ReagentLookupService
-	EvalMobileMode bool
+	ACIMode         asternous.ACIMode
+	Advisor         asternous.SemanticAdvisor
+	AlwaysAskEdit   *bool
+	ReagentLookup   *source.ReagentLookupService
+	EvalMobileMode  bool
+	EnableAutoTitle bool
 }
 
 func NewLiveController(p DocProvider, store *nousui.ChatStore) *LiveController {
@@ -93,7 +95,7 @@ func NewLiveControllerWithOptions(p DocProvider, store *nousui.ChatStore, postFn
 	if p.ActiveSelection != nil {
 		activeSel = strings.TrimSpace(p.ActiveSelection())
 	}
-	inner := nousui.NewLiveController(store, nousui.ControllerConfig{
+	baseCfg := nousui.ControllerConfig{
 		VaultRoot:       vaultRoot,
 		DocID:           docIDFromProvider(p),
 		DocPath:         p.path(),
@@ -104,11 +106,14 @@ func NewLiveControllerWithOptions(p DocProvider, store *nousui.ChatStore, postFn
 		ActiveSelection: activeSel,
 		ReagentLookup:   opts.ReagentLookup,
 		EvalMobileMode:  opts.EvalMobileMode,
-	})
+		EnableAutoTitle: opts.EnableAutoTitle,
+	}
+	inner := nousui.NewLiveController(store, baseCfg)
 	ctrl := &LiveController{
 		Host:            h,
 		Store:           store,
 		p:               p,
+		cfg:             baseCfg,
 		inner:           inner,
 		ownedAdvisor:    ownedAdv,
 		activeSelection: activeSel,
@@ -138,6 +143,47 @@ func (c *LiveController) Inner() *nousui.LiveController {
 	return c.inner
 }
 
+// ControllerConfig returns a copy of the base nousui.ControllerConfig wired to
+// this adapter's live Host, PostFn, Advisor, AuthStore, and ReagentLookup so
+// nousui.SessionManager spawns peer sessions sharing the exact same workspace host.
+func (c *LiveController) ControllerConfig() nousui.ControllerConfig {
+	if c == nil {
+		return nousui.ControllerConfig{}
+	}
+	cfg := c.cfg
+	cfg.VaultRoot = c.p.vaultRoot()
+	cfg.DocID = docIDFromProvider(c.p)
+	cfg.DocPath = c.p.path()
+	cfg.ActiveSelection = c.ActiveSelection()
+	if c.Store != nil {
+		if cfg.AuthStore == nil {
+			cfg.AuthStore = c.Store.AuthStore()
+		}
+		if cfg.SkillsRegistry == nil {
+			cfg.SkillsRegistry = c.Store.SkillsRegistry()
+		}
+		if cfg.MCPRegistry == nil {
+			cfg.MCPRegistry = c.Store.MCPRegistry()
+		}
+	}
+	return cfg
+}
+
+// SetActivePageContext propagates the active AsterLab page context to the
+// underlying AsterNous LiveController (KV-cache-safe append-only reminder).
+func (c *LiveController) SetActivePageContext(page asternous.ActivePageContext) {
+	if c == nil {
+		return
+	}
+	if c.inner != nil {
+		c.inner.SetActivePageContext(page)
+		return
+	}
+	if c.Store != nil {
+		c.Store.SetActivePageContext(page)
+	}
+}
+
 func (c *LiveController) Wait() {
 	if c == nil || c.inner == nil {
 		return
@@ -157,7 +203,11 @@ func (c *LiveController) SetOnTurnSent(fn func()) {
 // SetReagentLookup updates the shared ReagentLookupService on the underlying
 // AsterNous controller and any active session Router.
 func (c *LiveController) SetReagentLookup(svc *source.ReagentLookupService) {
-	if c == nil || c.inner == nil {
+	if c == nil {
+		return
+	}
+	c.cfg.ReagentLookup = svc
+	if c.inner == nil {
 		return
 	}
 	c.inner.SetReagentLookup(svc)

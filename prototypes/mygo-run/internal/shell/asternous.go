@@ -26,7 +26,6 @@ import (
 	nousui "github.com/LLLin000/AsterNous/ui"
 	"github.com/LLLin000/AsterUI/agent"
 	"github.com/LLLin000/AsterUI/components"
-	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -233,12 +232,21 @@ func (s *Shell) nousReagentLookup() *source.ReagentLookupService {
 }
 
 // SyncNousReagentLookup pushes a freshly created or updated shared
-// ReagentLookupService into the live AsterNous controller if one exists.
+// ReagentLookupService into the live AsterNous controller and all managed sessions.
 func (s *Shell) SyncNousReagentLookup(svc *source.ReagentLookupService) {
-	if s == nil || s.nousCtrl == nil {
+	if s == nil {
 		return
 	}
-	s.nousCtrl.SetReagentLookup(svc)
+	if s.nousCtrl != nil {
+		s.nousCtrl.SetReagentLookup(svc)
+	}
+	if s.nousMgr != nil {
+		for _, ms := range s.nousMgr.AllSessions() {
+			if ms != nil && ms.Controller != nil {
+				ms.Controller.SetReagentLookup(svc)
+			}
+		}
+	}
 }
 
 // SetNousWorkspaceURIHandler registers the host URI router invoked when users
@@ -332,20 +340,45 @@ func (s *Shell) CloseNousZoomSVG() {
 	}
 }
 
-// SyncNousContext immediately pushes the active tab's file path and ModeLab
-// state to the live AsterNous controller so tab switches and Design↔Run toggles
-// never leave ModeLab or activeDocURI stale.
+// SyncNousContext immediately pushes the active tab's file path, ModeLab state,
+// and KV-cache-safe ActivePageContext (page kind, title, live selections, focus
+// step) to all managed AsterNous sessions so tab switches, selection changes,
+// and Design↔Run toggles stay live on desktop and mobile.
 func (s *Shell) SyncNousContext() {
 	if s == nil {
 		return
 	}
+	vp := strings.TrimSpace(s.VaultPathInput)
 	if s.nousStore != nil {
-		s.nousStore.VaultRoot = strings.TrimSpace(s.VaultPathInput)
+		s.nousStore.VaultRoot = vp
 	}
-	if s.nousCtrl == nil {
+	pageCtx := s.BuildActivePageContext()
+	if s.nousCtrl != nil {
+		liveCtx := s.nousCtrl.SyncContext()
+		if s.nousMgr != nil {
+			s.nousMgr.UpdateContext(liveCtx)
+			s.nousMgr.SetActivePageContext(pageCtx)
+			ml := pageCtx.ModeLab
+			for _, ms := range s.nousMgr.AllSessions() {
+				if ms != nil && ms.Store != nil {
+					ms.Store.VaultRoot = vp
+					if ms.Store.ModeLab != nil && ms.Store.ModeLab.Peek() != ml {
+						ms.Store.ModeLab.Set(ml)
+					}
+				}
+			}
+			return
+		}
+		s.nousCtrl.SetActivePageContext(pageCtx)
 		return
 	}
-	s.nousCtrl.SyncContext()
+	if s.nousMgr != nil {
+		s.nousMgr.SetActivePageContext(pageCtx)
+		return
+	}
+	if s.nousStore != nil {
+		s.nousStore.SetActivePageContext(pageCtx)
+	}
 }
 
 // IsMediaArtifactPath classifies a path/URI by file extension into raster/SVG
@@ -473,6 +506,7 @@ func (s *Shell) SetNousWorkspaceMutatedHandler(fn func(scheme, id string)) {
 // AsterLab stores and live GUI selections.
 func (s *Shell) SetNousWorkspaceBridge(bridge nousadapter.WorkspaceBridge) {
 	nousWorkspaceBridges.set(s, bridge)
+	s.invalidateNousRefCache()
 }
 
 func (s *Shell) nousWorkspaceBridge() nousadapter.WorkspaceBridge {
@@ -504,6 +538,7 @@ func (s *Shell) clearNousPendingSelection() {
 	prev, _ := nousPendingSelection.get(s)
 	nousPendingSelection.set(s, nousSelectionBinding{})
 	if prev.Selection != "" {
+		s.SyncNousContext()
 		s.Invalidate()
 	}
 }
@@ -518,8 +553,8 @@ func formatNousSelectionDraft(selection string) string {
 
 // BindNousSelection pre-binds a focused component/block description for the next
 // AsterNous turn (e.g. triggered from the Inspector's "让 AI 修改" action),
-// pre-populates the composer draft idempotently, and optionally opens the docked
-// AsterNous drawer tab.
+// pre-populates the composer draft idempotently, updates the unified Context Pill,
+// and optionally opens the docked AsterNous drawer tab.
 func (s *Shell) BindNousSelection(selection string, openDrawer bool) {
 	if s == nil {
 		return
@@ -542,29 +577,53 @@ func (s *Shell) BindNousSelection(selection string, openDrawer bool) {
 	case !strings.Contains(curInput, trimmed):
 		store.SetComposerDraft(draft + "\n" + curInput)
 	}
-	if s.nousCtrl != nil {
-		s.nousCtrl.SyncContext()
-	}
+	s.SyncNousContext()
 	if openDrawer {
 		s.RightOpen = true
 		s.RightTab = 3
 		s.ensureNousDockedSettings().Set(false)
 		s.ensureNousOpen().Set(false)
+		s.markActiveNousSessionRead()
 		s.Invalidate()
 	}
 }
 
-// resetNousForVault closes and drops the cached AsterNous controller/store and
-// any pending selection when switching Vaults so AI never points at the old Vault.
-func (s *Shell) resetNousForVault() {
+// CloseNous flushes unsent composer drafts and cleanly closes all managed
+// AsterNous session controllers (used on app shutdown and vault switch).
+func (s *Shell) CloseNous() {
 	if s == nil {
 		return
+	}
+	if s.nousMgr != nil {
+		for _, ms := range s.nousMgr.AllSessions() {
+			if ms != nil && ms.Store != nil && ms.Store.Input != nil {
+				ms.Store.SaveSessionDraft(ms.ID, ms.Store.Input.Peek())
+			}
+		}
+		_ = s.nousMgr.CloseAll()
+		s.nousMgr = nil
+	} else if s.nousStore != nil && s.nousStore.Input != nil {
+		sid := ""
+		if s.nousStore.ActiveSessionID != nil {
+			sid = s.nousStore.ActiveSessionID.Peek()
+		}
+		s.nousStore.SaveSessionDraft(sid, s.nousStore.Input.Peek())
 	}
 	if s.nousCtrl != nil {
 		_ = s.nousCtrl.Close()
 		s.nousCtrl = nil
 	}
 	s.nousStore = nil
+	s.invalidateNousRefCache()
+}
+
+// resetNousForVault closes and drops the cached AsterNous manager/controller/store
+// and any pending selection when switching Vaults so AI never points at the old Vault.
+func (s *Shell) resetNousForVault() {
+	if s == nil {
+		return
+	}
+	s.CloseNous()
 	nousPendingSelection.set(s, nousSelectionBinding{})
 	if s.nousDockedSettings != nil {
 		s.nousDockedSettings.Set(false)
@@ -835,6 +894,7 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 			return s.applyNousAppAction(act, rawTarget, t, props)
 		},
 		OnWorkspaceMutated: func(scheme, id string) {
+			s.invalidateNousRefCache()
 			if fn, ok := nousWorkspaceMutatedHandlers.get(s); ok && fn != nil {
 				fn(scheme, id)
 				return
@@ -1366,37 +1426,112 @@ func (s *Shell) ensureNousStoreGenSig() *ui.Signal[int] {
 	return sig
 }
 
+func (s *Shell) postNousUI(fn func()) {
+	if fn == nil {
+		return
+	}
+	if c := currentUIContext(); c != nil {
+		c.Post(fn)
+		return
+	}
+	if s.hostCtx != nil {
+		s.hostCtx.Post(fn)
+		return
+	}
+	fn()
+}
+
 // ensureNousStoreRef creates the lightweight Signal-backed ChatStore without
-// spinning up LiveController, and wires root-level overlay mounting flags.
+// spinning up LiveController, and wires root-level overlay mounting flags,
+// drawer header hiding, and vault-scoped draft persistence.
 func (s *Shell) ensureNousStoreRef() *nousui.ChatStore {
+	created := false
 	if s.nousStore == nil {
 		s.nousStore = nousui.NewChatStore()
+		created = true
 	}
 	s.nousStore.RootOverlayMounted = true
+	s.nousStore.HideSessionHeader = true
 	s.nousStore.OnRequestCloseHostSettings = s.CloseSettings
 	s.nousStore.VaultRoot = strings.TrimSpace(s.VaultPathInput)
+	draftPath := s.nousDraftStoragePath()
+	s.nousStore.DraftStoragePath = draftPath
+	if created && draftPath != "" && s.nousStore.Input != nil && s.nousStore.Input.Peek() == "" {
+		if saved := s.nousStore.LoadSessionDraft("default"); saved != "" {
+			s.nousStore.SetComposerDraft(saved)
+		}
+	}
 	return s.nousStore
+}
+
+// ActiveNousStore returns the active managed session's ChatStore (or the
+// default store for single-session callers).
+func (s *Shell) ActiveNousStore() *nousui.ChatStore {
+	if s == nil {
+		return nil
+	}
+	if s.nousMgr != nil {
+		if st := s.nousMgr.ActiveStore(); st != nil {
+			return st
+		}
+	}
+	return s.nousStore
+}
+
+// ActiveNousController returns the active managed session's *nousui.LiveController.
+func (s *Shell) ActiveNousController() *nousui.LiveController {
+	if s == nil {
+		return nil
+	}
+	if s.nousMgr != nil {
+		if c := s.nousMgr.ActiveController(); c != nil {
+			return c
+		}
+	}
+	if s.nousCtrl != nil {
+		return s.nousCtrl.Inner()
+	}
+	return nil
+}
+
+// NousSessionManager returns the initialized multi-session SessionManager on Shell.
+func (s *Shell) NousSessionManager() *nousui.SessionManager {
+	return s.ensureNousMgr()
+}
+
+func (s *Shell) markActiveNousSessionRead() {
+	if s == nil || s.nousMgr == nil {
+		return
+	}
+	sid := strings.TrimSpace(s.nousMgr.ActiveID.Peek())
+	if sid != "" {
+		s.nousMgr.MarkSessionRead(sid)
+	}
 }
 
 func (s *Shell) ensureNousStore() *nousui.ChatStore {
 	s.ensureNous()
+	if st := s.ActiveNousStore(); st != nil {
+		return st
+	}
 	return s.nousStore
 }
 
-// ensureNous lazily creates the AsterNous store/controller pair.
+func (s *Shell) ensureNousMgr() *nousui.SessionManager {
+	if s == nil {
+		return nil
+	}
+	s.ensureNous()
+	return s.nousMgr
+}
+
+// ensureNous lazily creates the AsterNous store/controller pair and binds it
+// into s.nousMgr (nousui.SessionManager) so multi-session drawer tabs and
+// full-width TabChat views share the exact same live ManagedSession instances.
 func (s *Shell) ensureNous() *nousadapter.LiveController {
 	s.ensureNousStoreRef()
 	if s.nousCtrl == nil {
-		postFn := func(fn func()) {
-			if fn == nil {
-				return
-			}
-			if s.hostCtx != nil {
-				s.hostCtx.Post(fn)
-				return
-			}
-			fn()
-		}
+		postFn := s.postNousUI
 		if s.nousAdvisor == nil {
 			s.nousAdvisor = nlengine.OpenDefaultSemanticAdvisor()
 		}
@@ -1413,19 +1548,30 @@ func (s *Shell) ensureNous() *nousadapter.LiveController {
 			},
 		)
 		s.nousCtrl.SetOnTurnSent(s.clearNousPendingSelection)
-		if c := currentUIContext(); c != nil {
-			store := s.nousStore
-			c.Post(func() {
-				hydrateNousSecrets(store)
-			})
-		} else if s.hostCtx != nil {
-			store := s.nousStore
-			s.hostCtx.Post(func() {
-				hydrateNousSecrets(store)
-			})
-		} else {
-			hydrateNousSecrets(s.nousStore)
+		s.nousStore.Hooks.OnQueryReferences = s.queryNousReferences
+		s.nousStore.Hooks.OnOpenMediaArtifact = s.onNousOpenMediaArtifact
+		store := s.nousStore
+		s.postNousUI(func() {
+			hydrateNousSecrets(store)
+		})
+	}
+	if s.nousMgr == nil && s.nousCtrl != nil {
+		cfg := s.nousCtrl.ControllerConfig()
+		cfg.SessionID = "default"
+		cfg.ActivePageContext = s.BuildActivePageContext()
+		mgr := nousui.NewSessionManager(cfg)
+		oldDefault := mgr.GetSession("default")
+		mgr.AttachExistingSession("default", s.nousStore, s.nousCtrl.Inner())
+		if oldDefault != nil && oldDefault.Controller != nil && oldDefault.Controller != s.nousCtrl.Inner() {
+			_ = oldDefault.Controller.Close()
 		}
+		s.nousMgr = mgr
+		pageCtx := cfg.ActivePageContext
+		s.postNousUI(func() {
+			mgr.SetActivePageContext(pageCtx)
+			genSig := s.ensureNousStoreGenSig()
+			genSig.Set(genSig.Peek() + 1)
+		})
 	}
 	return s.nousCtrl
 }
@@ -1446,7 +1592,7 @@ func (s *Shell) ensureNousDockedSettings() *ui.Signal[bool] {
 
 // saveNousSettings persists write-only secrets via cross-platform mygo.Secrets
 // (deleting them when cleared), applies updated model/provider/key settings to
-// the live AsterNous session immediately, and reports status via toast.
+// all managed AsterNous sessions immediately, and reports status via toast.
 func (s *Shell) saveNousSettings(st nousui.SettingsState) {
 	if s == nil {
 		return
@@ -1481,7 +1627,28 @@ func (s *Shell) saveNousSettings(st nousui.SettingsState) {
 		st.ExaKeyMasked = ""
 	}
 
+	if s.nousMgr != nil {
+		for _, ms := range s.nousMgr.AllSessions() {
+			if ms == nil || ms.Store == nil {
+				continue
+			}
+			if apiKey != "" {
+				ms.Store.SetAPIKey(apiKey)
+			} else {
+				ms.Store.ClearAPIKey()
+			}
+			if exaKey != "" {
+				ms.Store.SetExaKey(exaKey)
+			} else {
+				ms.Store.ClearExaKey()
+			}
+		}
+	}
+
 	err := ctrl.SaveSettings(st)
+	if s.nousMgr != nil {
+		s.nousMgr.ApplySettingsAll(context.Background(), st)
+	}
 	s.notifySettingsChanged()
 	s.Invalidate()
 	if err != nil {
@@ -1711,32 +1878,99 @@ func (s *Shell) onNousAct(action, targetURI string, params map[string]any) {
 	s.Invalidate()
 }
 
-func (s *Shell) nousChatCallbacks(ctrl *nousadapter.LiveController) nousui.ChatCallbacks {
-	return nousui.ChatCallbacks{
+func (s *Shell) sendOnManagedSession(ms *nousui.ManagedSession, prompt string) {
+	if s == nil {
+		return
+	}
+	s.SyncNousContext()
+	if ms != nil && ms.Controller != nil {
+		ms.Controller.Send(prompt, nil)
+	} else if ctrl := s.ensureNous(); ctrl != nil {
+		ctrl.Send(prompt)
+	}
+	s.clearNousPendingSelection()
+}
+
+func (s *Shell) nousChatCallbacksForSession(ms *nousui.ManagedSession, allowExpand bool) nousui.ChatCallbacks {
+	resolveSession := func() *nousui.ManagedSession {
+		if ms != nil {
+			return ms
+		}
+		if mgr := s.ensureNousMgr(); mgr != nil {
+			return mgr.ActiveSession()
+		}
+		return nil
+	}
+	cb := nousui.ChatCallbacks{
 		OnSend: func(prompt string) {
-			ctrl.Send(prompt)
-			s.clearNousPendingSelection()
+			s.sendOnManagedSession(resolveSession(), prompt)
 		},
-		OnSteer:             ctrl.Steer,
-		OnStop:              ctrl.Cancel,
-		OnApprove:           ctrl.Approve,
+		OnSteer: func(prompt string) {
+			if target := resolveSession(); target != nil && target.Controller != nil {
+				target.Controller.Steer(prompt)
+				return
+			}
+			s.ensureNous().Steer(prompt)
+		},
+		OnStop: func() {
+			if target := resolveSession(); target != nil && target.Controller != nil {
+				target.Controller.Cancel()
+				return
+			}
+			if s.nousCtrl != nil {
+				s.nousCtrl.Cancel()
+			}
+		},
+		OnApprove: func(id string, ok bool) {
+			s.SyncNousContext()
+			if target := resolveSession(); target != nil && target.Controller != nil {
+				target.Controller.RespondApproval(id, ok)
+				return
+			}
+			if s.nousCtrl != nil {
+				s.nousCtrl.Approve(id, ok)
+			}
+		},
 		OnOpenCitation:      s.onNousOpenCitation,
 		OnOpenMediaArtifact: s.onNousOpenMediaArtifact,
+		OnAttach: func() {
+			var targetStore *nousui.ChatStore
+			if target := resolveSession(); target != nil {
+				targetStore = target.Store
+			}
+			s.onNousAttachForStore(targetStore)
+		},
 		OnSelectModel: func(modelID string) {
-			st := nousui.ApplyModelPreset(s.ensureNousStore().Settings.Peek(), modelID)
-			_ = ctrl.SaveSettings(st)
+			targetStore := s.ensureNousStore()
+			if target := resolveSession(); target != nil && target.Store != nil {
+				targetStore = target.Store
+			}
+			st := nousui.ApplyModelPreset(targetStore.Settings.Peek(), modelID)
+			s.saveNousSettings(st)
 		},
-		OnNewSession: ctrl.NewSession,
+		OnNewSession: func() {
+			if mgr := s.ensureNousMgr(); mgr != nil {
+				mgr.NewSessionTab()
+				return
+			}
+			s.ensureNous().NewSession()
+		},
 		OnSwitchSession: func(id string) {
-			_ = ctrl.SwitchSession(id)
+			if mgr := s.ensureNousMgr(); mgr != nil {
+				mgr.OpenOrActivateSession(id)
+				return
+			}
+			_ = s.ensureNous().SwitchSession(id)
 		},
+		OnQueryReferences: s.queryNousReferences,
+		OnExportMarkdown:  s.onNousExportMarkdown,
 		OnInsertAsterML: func(aml string) {
-			if err := ctrl.InsertAsterML(aml); err != nil {
+			if err := s.ensureNous().InsertAsterML(aml); err != nil {
 				s.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
 			}
 		},
 		OnInsertAsterMLChecked: func(aml string) bool {
-			if err := ctrl.InsertAsterML(aml); err != nil {
+			if err := s.ensureNous().InsertAsterML(aml); err != nil {
 				s.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
 				return false
 			}
@@ -1746,6 +1980,14 @@ func (s *Shell) nousChatCallbacks(ctrl *nousadapter.LiveController) nousui.ChatC
 		OnAct:     s.onNousAct,
 		StaticOrb: s.nousStaticOrb,
 	}
+	if allowExpand {
+		cb.OnExpandSessionTab = s.OpenChatTab
+	}
+	return cb
+}
+
+func (s *Shell) nousChatCallbacks(_ *nousadapter.LiveController) nousui.ChatCallbacks {
+	return s.nousChatCallbacksForSession(nil, !s.PeekMobileLayout())
 }
 
 func (s *Shell) renderNousSettingsToggleBtn(tok theme.Tokens) {
@@ -1766,19 +2008,45 @@ func (s *Shell) renderNousSettingsToggleBtn(tok theme.Tokens) {
 }
 
 func (s *Shell) renderDockedAsterNousBody() {
-	ctrl := s.ensureNous()
-	store := s.ensureNousStore()
+	mgr := s.ensureNousMgr()
 	inSettings := s.ensureNousDockedSettings()
+	c := ui.Current()
+	tok := ui.Untrack(func() theme.Tokens { return theme.GetTokens(c.Theme()) })
+	allowExpand := !s.PeekMobileLayout()
 
-	ui.Box().Style(
+	ui.Column().Style(
 		style.Width(style.Fill),
 		style.Grow(1),
 		style.MinHeight(0),
 	).Children(func() {
 		ui.Show(inSettings, func() {
-			nousui.RenderSettings(store, true, s.nousSaveSettings(ctrl))
+			store := s.ensureNousStore()
+			nousui.RenderSettings(store, true, s.saveNousSettings)
 		}, func() {
-			nousui.RenderChat(store, s.nousChatCallbacks(ctrl))
+			if mgr != nil {
+				nousui.RenderSessionTabBar(tok.Tokens, mgr, s.nousChatCallbacksForSession(nil, allowExpand))
+				ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+					ui.DynamicOn(func() string {
+						return mgr.ActiveID.Get()
+					}, func(activeID string) {
+						ms := mgr.GetSession(activeID)
+						if ms == nil {
+							ms = mgr.ActiveSession()
+						}
+						var store *nousui.ChatStore
+						if ms != nil && ms.Store != nil {
+							store = ms.Store
+							store.HideSessionHeader = true
+						} else {
+							store = s.ensureNousStore()
+						}
+						nousui.RenderChat(store, s.nousChatCallbacksForSession(ms, allowExpand))
+					})
+				})
+				return
+			}
+			store := s.ensureNousStore()
+			nousui.RenderChat(store, s.nousChatCallbacksForSession(nil, allowExpand))
 		})
 	})
 }
@@ -1818,91 +2086,12 @@ func (s *Shell) renderDockedAsterNous() {
 			s.renderNousSettingsToggleBtn(tok)
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
-		ui.Show(func() bool { return !inSettings.Get() }, func() {
-			if pending := s.activeNousPendingSelection(); pending != "" {
-				s.renderNousPendingSelectionBar(tok, pending)
-			}
-		})
 		s.renderDockedAsterNousBody()
 	})
 }
 
-func (s *Shell) renderNousPendingSelectionBar(tok theme.Tokens, pending string) {
-	ui.Row().Style(
-		style.Width(style.Fill),
-		style.Align(style.Center),
-		style.Gap(float32(tok.Spacing8)),
-		style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
-		style.Radius(float32(tok.ControlRadius)),
-		style.Background(tok.InfoBg),
-		style.BorderWidth(0, 0, 1, 0),
-		style.BorderColor(tok.HairlineDivider),
-	).Children(func() {
-		geo.StatusGlyph(tok.Tokens, geo.StatusActive, geo.WithStatusSize(12), geo.WithStatusColor(tok.InfoText), geo.WithStatusLabel("已绑定上下文"))
-		kit.IconBox(tok, lucide.Sparkles(), tok.InfoText)
-		ui.Text(pending).Style(
-			style.FontSize(float32(tok.TextMeta)),
-			style.FontWeight(style.Medium),
-			style.TextColor(tok.InfoText),
-			style.Grow(1),
-			style.MinWidth(0),
-			style.SingleLine(true),
-			style.Ellipsis("…"),
-		)
-		components.IconButton(lucide.X(), "清除选中上下文", components.ButtonGhost).OnClick(func() {
-			s.clearNousPendingSelection()
-		})
-	})
-}
-
 func (s *Shell) nousRootChatCallbacks() nousui.ChatCallbacks {
-	return nousui.ChatCallbacks{
-		OnSend: func(prompt string) {
-			s.ensureNous().Send(prompt)
-			s.clearNousPendingSelection()
-		},
-		OnSteer: func(prompt string) {
-			s.ensureNous().Steer(prompt)
-		},
-		OnStop: func() {
-			if s.nousCtrl != nil {
-				s.nousCtrl.Cancel()
-			}
-		},
-		OnApprove: func(id string, ok bool) {
-			if s.nousCtrl != nil {
-				s.nousCtrl.Approve(id, ok)
-			}
-		},
-		OnOpenCitation:      s.onNousOpenCitation,
-		OnOpenMediaArtifact: s.onNousOpenMediaArtifact,
-		OnSelectModel: func(modelID string) {
-			ctrl := s.ensureNous()
-			st := nousui.ApplyModelPreset(s.ensureNousStore().Settings.Peek(), modelID)
-			_ = ctrl.SaveSettings(st)
-		},
-		OnNewSession: func() {
-			s.ensureNous().NewSession()
-		},
-		OnSwitchSession: func(id string) {
-			_ = s.ensureNous().SwitchSession(id)
-		},
-		OnInsertAsterML: func(aml string) {
-			if err := s.ensureNous().InsertAsterML(aml); err != nil {
-				s.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
-			}
-		},
-		OnInsertAsterMLChecked: func(aml string) bool {
-			if err := s.ensureNous().InsertAsterML(aml); err != nil {
-				s.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
-				return false
-			}
-			return true
-		},
-		OnZoomSVG: s.onNousZoomSVG,
-		OnAct:     s.onNousAct,
-		StaticOrb: s.nousStaticOrb,
-	}
+	return s.nousChatCallbacksForSession(nil, !s.PeekMobileLayout())
 }
 
 func (s *Shell) renderNousMediaLightbox() {
@@ -2087,6 +2276,116 @@ func (s *Shell) renderNousZoomSVGLightbox() {
 	})
 }
 
+func nousStoreHasOpenOverlay(store *nousui.ChatStore, track bool) bool {
+	if store == nil || store.Overlay == nil {
+		return false
+	}
+	var kind nousui.OverlayKind
+	if track {
+		kind = store.Overlay.Get()
+	} else {
+		kind = store.Overlay.Peek()
+	}
+	host := ""
+	if store.OverlayHost != nil {
+		if track {
+			host = store.OverlayHost.Get()
+		} else {
+			host = store.OverlayHost.Peek()
+		}
+	}
+	return kind != nousui.OverlayNone && host == ""
+}
+
+// activeNousOverlaySession returns whichever ManagedSession currently has an
+// open root overlay (preferring the focused TabChat session, then the drawer's
+// ActiveID, then lowest session ID for determinism). When track is true it
+// subscribes to the manager's session-list version, ActiveID, and every
+// managed session's Overlay signal so ui.DynamicOn remounts immediately when
+// any session (including a TabChat session) opens or closes an overlay.
+func (s *Shell) activeNousOverlaySession(track bool) *nousui.ManagedSession {
+	if s == nil || s.nousMgr == nil {
+		return nil
+	}
+	activeID := ""
+	if track {
+		if s.nousMgr.Version != nil {
+			_ = s.nousMgr.Version.Get()
+		}
+		if s.nousMgr.ActiveID != nil {
+			activeID = strings.TrimSpace(s.nousMgr.ActiveID.Get())
+		}
+	} else if s.nousMgr.ActiveID != nil {
+		activeID = strings.TrimSpace(s.nousMgr.ActiveID.Peek())
+	}
+	tabSessionID := ""
+	if tab := s.ActiveTab(); tab != nil && tab.Kind == TabChat {
+		tabSessionID = strings.TrimSpace(tab.SessionID)
+	}
+	var (
+		best         *nousui.ManagedSession
+		bestPriority int
+	)
+	for _, ms := range s.nousMgr.AllSessions() {
+		if ms == nil || ms.Store == nil {
+			continue
+		}
+		// Always read every session's overlay signal when track=true so
+		// ui.DynamicOn stays subscribed to all sessions.
+		if !nousStoreHasOpenOverlay(ms.Store, track) {
+			continue
+		}
+		prio := 1
+		switch {
+		case tabSessionID != "" && ms.ID == tabSessionID:
+			prio = 3
+		case activeID != "" && ms.ID == activeID:
+			prio = 2
+		}
+		if best == nil || prio > bestPriority || (prio == bestPriority && ms.ID < best.ID) {
+			best = ms
+			bestPriority = prio
+		}
+	}
+	return best
+}
+
+// activeNousOverlayStore returns the ChatStore that currently owns an open root
+// overlay across all managed sessions (or the pre-manager nousStore fallback).
+// Shared by renderNousRootOverlays, AnyModalOpen, and Escape/Back handlers so
+// visibility, modal locking, and dismissal never drift apart.
+func (s *Shell) activeNousOverlayStore() *nousui.ChatStore {
+	if s == nil {
+		return nil
+	}
+	if s.nousMgr != nil {
+		if ms := s.activeNousOverlaySession(false); ms != nil && ms.Store != nil {
+			return ms.Store
+		}
+		if len(s.nousMgr.AllSessions()) == 0 && nousStoreHasOpenOverlay(s.nousStore, false) {
+			return s.nousStore
+		}
+		return nil
+	}
+	if nousStoreHasOpenOverlay(s.nousStore, false) {
+		return s.nousStore
+	}
+	return nil
+}
+
+func (s *Shell) hasOpenNousOverlay() bool {
+	return s.activeNousOverlayStore() != nil
+}
+
+func (s *Shell) dismissActiveNousOverlay() bool {
+	store := s.activeNousOverlayStore()
+	if store == nil {
+		return false
+	}
+	store.CloseOverlay()
+	return true
+}
+
 // renderNousRootOverlays mounts the single standalone Tern-OMP overlay layer
 // (/login, /logout, /model, /sessions, /skills, /mcp, /usage) at the root
 // window layer for both desktop and mobile layouts.
@@ -2095,10 +2394,32 @@ func (s *Shell) renderNousRootOverlays() {
 		return
 	}
 	genSig := s.ensureNousStoreGenSig()
-	ui.DynamicOn(func() int {
-		return genSig.Get()
-	}, func(_ int) {
-		store := s.ensureNousStoreRef()
+	ui.DynamicOn(func() string {
+		gen := genSig.Get()
+		if ms := s.activeNousOverlaySession(true); ms != nil {
+			return fmt.Sprintf("%d:%s", gen, ms.ID)
+		}
+		activeID := ""
+		if s.nousMgr != nil && s.nousMgr.ActiveID != nil {
+			activeID = strings.TrimSpace(s.nousMgr.ActiveID.Get())
+		}
+		return fmt.Sprintf("%d:%s", gen, activeID)
+	}, func(_ string) {
+		var (
+			ms    *nousui.ManagedSession
+			store *nousui.ChatStore
+		)
+		if ms = s.activeNousOverlaySession(false); ms != nil && ms.Store != nil {
+			store = ms.Store
+		} else {
+			if s.nousMgr != nil {
+				ms = s.nousMgr.ActiveSession()
+			}
+			store = s.ActiveNousStore()
+			if store == nil {
+				store = s.ensureNousStoreRef()
+			}
+		}
 		isMob := s.PeekMobileLayout()
 		if store.MobilePreview != nil && store.MobilePreview.Peek() != isMob {
 			mp := store.MobilePreview
@@ -2112,7 +2433,25 @@ func (s *Shell) renderNousRootOverlays() {
 				mp.Set(isMob)
 			}
 		}
-		nousui.RenderRootOverlays(store, s.nousRootChatCallbacks())
+		cb := s.nousRootChatCallbacks()
+		if ms != nil {
+			cb = s.nousChatCallbacksForSession(ms, !isMob)
+		}
+		nousui.RenderRootOverlays(store, cb)
+		ui.Show(func() bool {
+			return nousStoreHasOpenOverlay(store, true)
+		}, func() {
+			ui.Overlay(func() {
+				ui.Box().IgnoreInput(true).Style(
+					style.Position(style.Absolute),
+					style.Width(0),
+					style.Height(0),
+				).OverlayShortcut(0, ui.KeyEscape, func() {
+					store.CloseOverlay()
+					s.Invalidate()
+				})
+			})
+		})
 	})
 	s.renderNousZoomSVGLightbox()
 	s.renderNousMediaLightbox()

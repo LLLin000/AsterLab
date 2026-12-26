@@ -31,6 +31,7 @@ const (
 	TabHome                    // 3 (global singleton, pinned, non-closable)
 	TabWorkbench               // 4 (global singleton, compatible alias with TabPantry)
 	TabGallery                 // 5 (global singleton, closable)
+	TabChat                    // 6 (expanded AsterNous session tab, closable)
 	// Legacy aliases preserved for backward test/caller compatibility.
 	TabExperiment = TabFile
 	TabTools      = TabPantry
@@ -56,6 +57,7 @@ type WorkspaceTab struct {
 	Kind      TabKind         `json:"kind"`
 	Title     string          `json:"title"`
 	FilePath  string          `json:"filePath,omitempty"` // vault-relative `.asterml` path
+	SessionID string          `json:"sessionId,omitempty"`
 	DesignID  string          `json:"designId,omitempty"`
 	RunID     string          `json:"runId,omitempty"`
 	Mode      ViewMode        `json:"mode,omitempty"`
@@ -721,7 +723,7 @@ func (s *Shell) syncLegacyMirror() {
 	s.SplitOpen = s.leafCount() > 1
 	if t := s.ActiveTab(); t != nil {
 		switch t.Kind {
-		case TabHome, TabCalendar, TabGallery:
+		case TabHome, TabCalendar, TabGallery, TabChat:
 			s.Page = Project
 		case TabPantry, TabWorkbench:
 			s.Page = Tools
@@ -792,6 +794,9 @@ func (s *Shell) pushHistory(paneID, tabID, filePath string, mode ViewMode) {
 
 func (s *Shell) notifyTabChange(tab WorkspaceTab) {
 	s.syncLegacyMirror()
+	if tab.Kind == TabChat && strings.TrimSpace(tab.SessionID) != "" && s.nousMgr != nil {
+		s.nousMgr.MarkSessionRead(tab.SessionID)
+	}
 	if s.OnActivateTab != nil {
 		s.OnActivateTab(tab)
 	}
@@ -998,6 +1003,65 @@ func (s *Shell) OpenGalleryTab() {
 	gt := WorkspaceTab{ID: galleryTabID, Kind: TabGallery, Title: "科研图库", Pinned: false}
 	pane.Tabs = append(pane.Tabs, gt)
 	s.SwitchTabInPane(pane.ID, galleryTabID, true)
+}
+
+func chatTabID(sessionID string) string {
+	return "chat:" + strings.TrimSpace(sessionID)
+}
+
+// OpenChatTab opens or focuses a full-width main-workspace TabChat bound to the
+// exact same ManagedSession in s.nousMgr without interrupting any active stream
+// or pending approval.
+func (s *Shell) OpenChatTab(sessionID string) {
+	if s == nil {
+		return
+	}
+	s.EnsureTabs()
+	mgr := s.ensureNousMgr()
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" && mgr != nil {
+		sid = strings.TrimSpace(mgr.ActiveID.Peek())
+	}
+	if sid == "" {
+		sid = "default"
+	}
+	title := "AsterNous 对话"
+	if mgr != nil {
+		ms := mgr.GetSession(sid)
+		if ms == nil {
+			ms = mgr.OpenOrActivateSession(sid)
+		}
+		mgr.MarkSessionRead(sid)
+		if ms != nil && ms.Title != nil {
+			if t := strings.TrimSpace(ms.Title.Peek()); t != "" {
+				title = t
+			}
+		}
+	}
+	tid := chatTabID(sid)
+	if pane := findPaneWithTab(s.RootPane, tid); pane != nil {
+		for i := range pane.Tabs {
+			if pane.Tabs[i].ID == tid {
+				pane.Tabs[i].Title = title
+				break
+			}
+		}
+		s.SwitchTabInPane(pane.ID, tid, true)
+		return
+	}
+	pane := s.ActivePane()
+	if pane == nil {
+		return
+	}
+	ct := WorkspaceTab{
+		ID:        tid,
+		Kind:      TabChat,
+		Title:     title,
+		SessionID: sid,
+		Pinned:    false,
+	}
+	pane.Tabs = append(pane.Tabs, ct)
+	s.SwitchTabInPane(pane.ID, tid, true)
 }
 
 // OpenFileInPane opens a vault `.asterml` file inside paneID (focusing an existing tab for that
@@ -1734,6 +1798,8 @@ func fmtTabTooltip(t WorkspaceTab) string {
 		return firstNonEmptyStr(t.Title, "工作台")
 	case TabGallery:
 		return "科研图库"
+	case TabChat:
+		return "AsterNous 对话 · " + firstNonEmptyStr(t.Title, "新对话")
 	case TabFile:
 		modeLabel := "编辑"
 		switch t.Mode {

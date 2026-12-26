@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
+	"github.com/LLLin000/AsterUI/agent"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/craft"
 	"github.com/LLLin000/AsterUI/geo"
@@ -708,6 +709,9 @@ func (s *Shell) HandleMobileBack() bool {
 	if s == nil {
 		return false
 	}
+	if s.dismissActiveNousOverlay() {
+		return true
+	}
 	if s.Layers.HasOpen() {
 		return s.Layers.DismissTop()
 	}
@@ -1271,6 +1275,8 @@ func (s *Shell) renderMobileWorkbench(tok theme.Tokens) {
 									} else if s.Content != nil {
 										s.Content()
 									}
+								case TabChat:
+									s.renderWorkspaceChatTab(tok, *activeTab)
 								default:
 									if isReviewMode {
 										s.renderMobileReviewShell(tok, activePane, activeTab)
@@ -1622,7 +1628,10 @@ func (s *Shell) renderMobileRibbonMenuSheet(tok theme.Tokens) {
 			{key: "new-exp", icon: lucide.FilePlus(), label: "新建实验", run: func() { s.triggerVaultNewFile("") }},
 			{key: "quick-switcher", icon: lucide.FileSearch(), label: "快速切换", run: func() { s.PaletteMode = ""; s.signalPool().String("palette-mode", &s.PaletteMode).Set(""); s.PaletteOpen = true; s.PaletteCursor = 0; s.resetExternalLookupState() }},
 			{key: "global-search", icon: lucide.Search(), label: "全局搜索", run: func() { s.GlobalSearchOpen = true; s.refreshGlobalSearch() }},
-			{key: "asternous", icon: lucide.Sparkles(), label: "AsterNous", run: func() { s.MobileNousSheetOpen = true }},
+			{key: "asternous", icon: lucide.Sparkles(), label: "AsterNous", run: func() {
+				s.MobileNousSheetOpen = true
+				s.markActiveNousSessionRead()
+			}},
 		}
 		workspaceItems := []ribbonAction{
 			{key: "home", icon: lucide.House(), label: "回到主页", run: func() { s.OpenHomeTab() }},
@@ -1714,6 +1723,7 @@ func (s *Shell) renderMobileRibbonMenuSheet(tok theme.Tokens) {
 						tile := tile
 						btn := ui.ButtonBase().Key("mb-ribbon-"+tile.key).Label(tile.label).Style(
 							motion.TactilePress(),
+							style.Position(style.Relative),
 							style.Grow(1),
 							style.MinWidth(0),
 							style.Height(float32(tok.Spacing48)+float32(tok.Spacing16)),
@@ -1734,6 +1744,30 @@ func (s *Shell) renderMobileRibbonMenuSheet(tok theme.Tokens) {
 								kit.IconBox(tok, tile.icon, tok.Accent)
 								ui.Text(tile.label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
 							})
+							if tile.key == "asternous" {
+								ui.DynamicOn(s.nousOrbState, func(orbState agent.OrbState) {
+									var dotCol style.Color
+									switch orbState {
+									case agent.OrbApproval, agent.OrbUnread:
+										dotCol = tok.Warning
+									case agent.OrbThinking:
+										dotCol = tok.Accent
+									default:
+										return
+									}
+									ui.Box().Key("mb-nous-attention-dot").IgnoreInput(true).Style(
+										style.Position(style.Absolute),
+										style.Top(float32(tok.Spacing8)),
+										style.Right(float32(tok.Spacing8)),
+										style.Width(float32(tok.Spacing8)),
+										style.Height(float32(tok.Spacing8)),
+										style.Radius(float32(tok.PillRadius)),
+										style.Background(dotCol),
+										style.BorderWidth(1),
+										style.BorderColor(tok.Surface),
+									)
+								})
+							}
 						})
 					}
 				})
@@ -3209,6 +3243,10 @@ func (s *Shell) renderMobileTabSwitcherOverlay(tok theme.Tokens, activePane *Pan
 												ico = lucide.Package()
 											case TabWorkbench:
 												ico = lucide.Wrench()
+											case TabGallery:
+												ico = lucide.Images()
+											case TabChat:
+												ico = lucide.Sparkles()
 											}
 											ui.Icon(ico).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
 											ui.Spacer()
@@ -3238,6 +3276,10 @@ func (s *Shell) renderMobileTabSwitcherOverlay(tok theme.Tokens, activePane *Pan
 											sub = "试剂耗材储藏室"
 										case TabWorkbench:
 											sub = "科研工作台与工具"
+										case TabGallery:
+											sub = "实验暗房与科研图库"
+										case TabChat:
+											sub = "AsterNous 科研对话"
 										case TabFile:
 											modeLbl := "编辑态"
 											if t.Mode == ModeRead {

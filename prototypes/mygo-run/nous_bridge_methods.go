@@ -705,6 +705,9 @@ func (a *app) handleGalleryURI(u *url.URL) error {
 						g.lightboxOpen = true
 						g.lightboxState = kit.DarkroomLightboxState{Zoom: 1.0}
 					}
+					if a.shell != nil {
+						a.shell.SyncNousContext()
+					}
 					break
 				}
 			}
@@ -2120,6 +2123,16 @@ func (a *app) nousListGalleryPhotos(bucket string) ([]scicamera.GalleryItem, err
 	return out, nil
 }
 
+func (a *app) nousSelectedGalleryIDs() []string {
+	if a == nil || a.labGallery == nil {
+		return nil
+	}
+	if id := strings.TrimSpace(a.labGallery.selectedID); id != "" {
+		return []string{id}
+	}
+	return nil
+}
+
 func (a *app) nousUpdateGalleryPhotoMeta(labPhotoID string, mutate func(*scicamera.PhotoMetadata)) (scicamera.PhotoMetadata, error) {
 	if a == nil || a.vault == nil {
 		return scicamera.PhotoMetadata{}, errors.New("未打开本地实验库")
@@ -2740,6 +2753,9 @@ func (b *appNousWorkspaceBridge) PickGalleryStackBest(labPhotoID string) error {
 }
 func (b *appNousWorkspaceBridge) RefreshGallery() {
 	b.a.nousRefreshGallery()
+}
+func (b *appNousWorkspaceBridge) SelectedGalleryIDs() []string {
+	return b.a.nousSelectedGalleryIDs()
 }
 
 func (b *appNousWorkspaceBridge) ExtractKRT(scope, relPath, folderRel string) (labio.KRTResult, error) {

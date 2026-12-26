@@ -145,6 +145,7 @@ type Callbacks struct {
 	ExtractReagentFromPDF  func(pdfBytes []byte, filename string) (ReagentLookupPreview, error)
 	LookupReagent          func(ctx context.Context, raw string) (ReagentLookupPreview, error)
 	ExternalLookupOffline  func() bool
+	OnSelectionChanged     func()
 }
 
 // Workspace holds editable tool drafts until an explicit handoff action.
@@ -336,6 +337,17 @@ func (w *Workspace) Invalidate() {
 		return
 	}
 	w.viewRev.Update(func(n uint64) uint64 { return n + 1 })
+}
+
+// IsVivariumActive reports whether the Vivarium sub-tab is currently active inside Tools.
+func (w *Workspace) IsVivariumActive() bool {
+	return w != nil && w.pantryDomainTab == 1
+}
+
+func (w *Workspace) notifySelectionChanged() {
+	if w != nil && w.Callbacks.OnSelectionChanged != nil {
+		w.Callbacks.OnSelectionChanged()
+	}
 }
 
 func (w *Workspace) ReloadPantry() {

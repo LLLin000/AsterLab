@@ -649,6 +649,10 @@ type Shell struct {
 	NousActiveSelection    func() string
 	OnNousCommitted        func(newSource string)
 	OnNousInsertAsterML    func(asterml string) error
+	OnPickNousAttachments  func() ([]string, error)
+	OnExportNousMarkdown   func(markdown string) (string, error)
+	IsKRTModalOpen         func() bool
+	nousMgr                *nousui.SessionManager
 	nousStore              *nousui.ChatStore
 	nousCtrl               *nousadapter.LiveController
 	nousAdvisor            *nlengine.SemanticAdvisor
@@ -696,7 +700,7 @@ func (s *Shell) AnyModalOpen() bool {
 	if s.ExternalModalOpen || (s.IsExternalModalOpen != nil && s.IsExternalModalOpen()) {
 		return true
 	}
-	if s.nousStore != nil && s.nousStore.Overlay != nil && s.nousStore.Overlay.Peek() != nousui.OverlayNone {
+	if s.hasOpenNousOverlay() {
 		return true
 	}
 	if s.weekAllDayPopoverOpen() {
@@ -1172,6 +1176,10 @@ func (s *Shell) PostUI(fn func()) {
 func (s *Shell) handleGlobalShortcuts() {
 	c := ui.Current()
 	ui.Shortcut(0, ui.KeyEscape, func() {
+		if s.dismissActiveNousOverlay() {
+			s.Invalidate()
+			return
+		}
 		if s.Layers.DismissTop() {
 			s.Invalidate()
 		}
@@ -1842,6 +1850,8 @@ func (s *Shell) renderLeafPane(tok theme.Tokens, pane *PaneNode) {
 						} else {
 							s.renderEmptyTabFallback(tok, false)
 						}
+					case TabChat:
+						s.renderWorkspaceChatTab(tok, *activeTab)
 					default:
 						if s.RenderTabContent != nil {
 							s.RenderTabContent(pane, *activeTab)
@@ -2187,6 +2197,8 @@ func (s *Shell) renderInlineTabStrip(tok theme.Tokens, pane *PaneNode) {
 								icon = lucide.Wrench()
 							case TabGallery:
 								icon = lucide.Images()
+							case TabChat:
+								icon = lucide.Sparkles()
 							default:
 								icon = lucide.FlaskConical()
 							}

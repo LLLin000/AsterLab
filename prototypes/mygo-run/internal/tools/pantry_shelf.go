@@ -1789,6 +1789,7 @@ func (w *Workspace) TogglePantrySelection(id string) {
 	if len(w.pantrySelectedIDs) == 0 {
 		w.pantryBatchMoveOpen = false
 	}
+	w.notifySelectionChanged()
 }
 
 // SelectPantryIDs replaces the current multi-select set with the given IDs.
@@ -1805,6 +1806,7 @@ func (w *Workspace) SelectPantryIDs(ids []string) {
 	if len(w.pantrySelectedIDs) == 0 {
 		w.pantryBatchMoveOpen = false
 	}
+	w.notifySelectionChanged()
 }
 
 // ClearPantrySelection clears all selected pantry rows and collapses the batch bar.
@@ -1815,6 +1817,7 @@ func (w *Workspace) ClearPantrySelection() {
 	w.pantrySelectedIDs = nil
 	w.pantryBatchMoveOpen = false
 	w.pantryBatchLocation = ""
+	w.notifySelectionChanged()
 }
 
 // SelectedPantryCount returns the number of currently checked pantry items.
@@ -2548,6 +2551,7 @@ func renderPantryDomainUnderlineTabs(w *Workspace, tok theme.Tokens) {
 				OnClick(func() {
 					if w.pantryDomainTab != opt.val {
 						w.pantryDomainTab = opt.val
+						w.notifySelectionChanged()
 						w.Invalidate()
 					}
 				})
@@ -2861,6 +2865,7 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 									if w.pantryDomainTab != opt.val {
 										mygo.Haptics.Selection()
 										w.pantryDomainTab = opt.val
+										w.notifySelectionChanged()
 										w.Invalidate()
 									}
 								})

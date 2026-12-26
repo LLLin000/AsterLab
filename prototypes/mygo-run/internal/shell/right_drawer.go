@@ -523,7 +523,21 @@ func (s *Shell) rightDrawerBodyOnly(tok theme.Tokens) {
 }
 
 func (s *Shell) nousOrbState() agent.OrbState {
-	store := s.ensureNousStore()
+	_ = s.ensureNousStoreGenSig().Get()
+	drawerOpen := (s.RightOpen && s.RightTab == 3) || s.ensureNousOpen().Get()
+	if tab := s.ActiveTab(); tab != nil && tab.Kind == TabChat {
+		drawerOpen = true
+	}
+	if s.nousMgr != nil {
+		if s.nousMgr.AggregateState != nil {
+			_ = s.nousMgr.AggregateState.Get()
+		}
+		if s.nousMgr.Version != nil {
+			_ = s.nousMgr.Version.Get()
+		}
+		return s.nousMgr.OrbState(drawerOpen)
+	}
+	store := s.ensureNousStoreRef()
 	if store.Streaming.Get() {
 		return agent.OrbThinking
 	}
@@ -532,7 +546,7 @@ func (s *Shell) nousOrbState() agent.OrbState {
 			return agent.OrbApproval
 		}
 	}
-	if (s.RightOpen && s.RightTab == 3) || s.ensureNousOpen().Get() {
+	if drawerOpen {
 		return agent.OrbOpen
 	}
 	return agent.OrbIdle
@@ -683,6 +697,7 @@ func (s *Shell) renderDesktopRightRail(tok theme.Tokens) {
 					s.RightOpen = true
 					s.RightTab = 3
 					s.ensureNousOpen().Set(false)
+					s.markActiveNousSessionRead()
 					s.autoCollapseOppositeForNarrowDesktop(true)
 				}
 				s.Invalidate()

@@ -2671,6 +2671,9 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 										g.compareMode = false
 										g.tagDrawerOpen = false
 										g.lightboxOpen = true
+										if a.shell != nil {
+											a.shell.SyncNousContext()
+										}
 										mygo.Haptics.Selection()
 										a.invalidateUI()
 									})
@@ -2865,6 +2868,9 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 												g.compareMode = false
 												g.tagDrawerOpen = false
 												g.lightboxOpen = true
+												if a.shell != nil {
+													a.shell.SyncNousContext()
+												}
 												mygo.Haptics.Selection()
 												a.invalidateUI()
 											})
@@ -3163,11 +3169,17 @@ func (a *app) renderLabGalleryLightbox(g *labGalleryState) {
 			n := len(st.Items)
 			onPrev = func() {
 				g.selectedID = st.Items[(curIdx-1+n)%n].LabPhotoID
+				if a.shell != nil {
+					a.shell.SyncNousContext()
+				}
 				mygo.Haptics.Selection()
 				a.invalidateUI()
 			}
 			onNext = func() {
 				g.selectedID = st.Items[(curIdx+1)%n].LabPhotoID
+				if a.shell != nil {
+					a.shell.SyncNousContext()
+				}
 				mygo.Haptics.Selection()
 				a.invalidateUI()
 			}
@@ -3197,6 +3209,9 @@ func (a *app) renderLabGalleryLightbox(g *labGalleryState) {
 					g.selectedID = navItems[(curIdx-1+n)%n].LabPhotoID
 					g.compareMode = false
 					g.lightboxState.Zoom = 1.0
+					if a.shell != nil {
+						a.shell.SyncNousContext()
+					}
 					mygo.Haptics.Selection()
 					a.invalidateUI()
 				}
@@ -3204,6 +3219,9 @@ func (a *app) renderLabGalleryLightbox(g *labGalleryState) {
 					g.selectedID = navItems[(curIdx+1)%n].LabPhotoID
 					g.compareMode = false
 					g.lightboxState.Zoom = 1.0
+					if a.shell != nil {
+						a.shell.SyncNousContext()
+					}
 					mygo.Haptics.Selection()
 					a.invalidateUI()
 				}
@@ -3578,6 +3596,9 @@ func (a *app) renderBurstStackStrip(tok theme.Tokens, darkChrome bool, g *labGal
 								g.selectedID = shot.LabPhotoID
 								g.lightboxState = kit.DarkroomLightboxState{Zoom: 1.0}
 								g.lightboxOpen = true
+								if a.shell != nil {
+									a.shell.SyncNousContext()
+								}
 								mygo.Haptics.Selection()
 								a.invalidateUI()
 							})

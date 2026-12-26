@@ -1498,15 +1498,18 @@ func (u *uiAdapter) Actions() []string {
 }
 
 func (u *uiAdapter) Read(_ context.Context, _ host.ParsedURI) (any, error) {
-	var vivSel, pantrySel []string
+	var vivSel, pantrySel, galSel []string
 	if u.a.p.Bridge != nil {
 		vivSel = u.a.p.Bridge.SelectedVivariumCageIDs()
 		pantrySel = u.a.p.Bridge.SelectedPantryIDs()
+		galSel = u.a.p.Bridge.SelectedGalleryIDs()
 	} else {
 		vivSel = u.a.headlessSelectedVivariumIDs()
 		pantrySel = u.a.headlessSelectedPantryIDs()
 	}
-	galSel := u.a.headlessSelectedGalleryIDs()
+	if len(galSel) == 0 {
+		galSel = u.a.headlessSelectedGalleryIDs()
+	}
 	selText := ""
 	if u.a.p.ActiveSelection != nil {
 		selText = u.a.p.ActiveSelection()

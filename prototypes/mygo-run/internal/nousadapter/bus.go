@@ -93,6 +93,7 @@ type WorkspaceBridge interface {
 	LinkGalleryPhotoToDoc(labPhotoID, docPath string) (bool, error)
 	PickGalleryStackBest(labPhotoID string) error
 	RefreshGallery()
+	SelectedGalleryIDs() []string
 
 	// KRT
 	ExtractKRT(scope, relPath, folderRel string) (labio.KRTResult, error)

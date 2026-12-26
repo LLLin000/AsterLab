@@ -443,6 +443,7 @@ func (w *Workspace) toggleVivariumCageSelection(id string) {
 	if len(st.selectedCageIDs) == 0 {
 		st.tplMenuOpen = false
 	}
+	w.notifySelectionChanged()
 	w.Invalidate()
 }
 
@@ -458,6 +459,7 @@ func (w *Workspace) clearVivariumSelection() {
 	st := w.vivS2()
 	st.selectedCageIDs = map[string]bool{}
 	st.tplMenuOpen = false
+	w.notifySelectionChanged()
 	w.Invalidate()
 }
 
@@ -485,6 +487,7 @@ func (w *Workspace) SelectVivariumCageIDs(ids []string) {
 	if len(st.selectedCageIDs) == 0 {
 		st.tplMenuOpen = false
 	}
+	w.notifySelectionChanged()
 	w.Invalidate()
 }
 

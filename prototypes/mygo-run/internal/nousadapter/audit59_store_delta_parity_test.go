@@ -266,6 +266,7 @@ func (m *mockPantryBridge) UpdateGalleryPhotoMeta(string, func(*scicamera.PhotoM
 func (m *mockPantryBridge) LinkGalleryPhotoToDoc(string, string) (bool, error) { return false, nil }
 func (m *mockPantryBridge) PickGalleryStackBest(string) error                  { return nil }
 func (m *mockPantryBridge) RefreshGallery()                                    {}
+func (m *mockPantryBridge) SelectedGalleryIDs() []string                       { return nil }
 func (m *mockPantryBridge) ExtractKRT(string, string, string) (labio.KRTResult, error) {
 	return labio.KRTResult{}, nil
 }
