@@ -861,6 +861,7 @@ func (a *app) syncPantrySnapshotToShell() {
 	if !a.tools.PantryLoaded {
 		a.tools.ReloadPantry()
 	}
+	a.tools.EnsurePantryMetaLoaded()
 	if len(a.tools.Pantry.Items) == 0 {
 		a.shell.PantryItems = nil
 		return
@@ -871,13 +872,19 @@ func (a *app) syncPantrySnapshotToShell() {
 		if loc == "" {
 			loc = p.Location
 		}
+		meta := a.tools.MetaForPantryItem(p)
+		expiresOn := strings.TrimSpace(meta.ExpiresOn)
+		if expiresOn == "" {
+			expiresOn = p.ExpiresOn
+		}
 		qItems = append(qItems, shell.QuickPantryItem{
-			ID:        p.ID,
-			Name:      p.Name,
-			Location:  loc,
-			Status:    p.Status,
-			ExpiresOn: p.ExpiresOn,
-			LotNumber: p.LabelCode,
+			ID:            p.ID,
+			Name:          p.Name,
+			Location:      loc,
+			Status:        p.Status,
+			ExpiresOn:     expiresOn,
+			LotNumber:     strings.TrimSpace(meta.LotNo),
+			CatalogNumber: strings.TrimSpace(meta.CatalogNo),
 		})
 	}
 	a.shell.PantryItems = qItems
@@ -2649,6 +2656,12 @@ func (a *app) wireHomeAndWorkbenchCallbacks() {
 	a.shell.OnOpenWorkbench = func(toolID, subTarget string) {
 		a.openWorkbench(toolID, subTarget)
 	}
+	a.shell.SetNousWorkspaceURIHandler(a.handleWorkspaceURI)
+	a.shell.SetNousWorkspaceMutatedHandler(func(scheme, _ string) {
+		a.notifyDomainMutated(scheme)
+	})
+	a.shell.SetNousZoomSVGHandler(a.handleNousZoomSVG)
+	a.shell.SetNousWorkspaceBridge(a.nousWorkspaceBridge())
 	a.shell.OnActivateTab = func(tab shell.WorkspaceTab) {
 		if a.tools != nil && a.writebackBoundFromTab && a.tools.HasExplicitWritebackTarget() &&
 			!a.isFileOpenInAnyPane(a.tools.WritebackTarget.DocumentPath) {

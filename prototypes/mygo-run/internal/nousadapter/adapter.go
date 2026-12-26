@@ -6,15 +6,15 @@
 package nousadapter
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
+	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	"asterlab-mygo-prototype/internal/vault"
 	"github.com/LLLin000/AsterNous/pkg/aci"
@@ -73,24 +73,25 @@ type VaultFileEntry struct {
 // funcs are re-evaluated on each host call so tab switches, saves and mode
 // changes are picked up without rebuilding the host.
 type DocProvider struct {
-	Path            func() string
-	Source          func() string
-	Dirty           func() bool
-	ModeLab         func() bool
-	VaultRoot       func() string
-	LiveDoc         func() *vault.LiveDocument
-	AlwaysAskEdit   func() bool
-	OnCommitted     func(newSource string)
-	OnInsertAsterML func(asterml string) error
-	CalendarEvents  func() []CalendarEntry
-	PantryItems     func() []PantryEntry
-	MatchedReagents func() []PantryEntry
-	ActiveTimers    func() []TimerEntry
+	Path               func() string
+	Source             func() string
+	Dirty              func() bool
+	ModeLab            func() bool
+	VaultRoot          func() string
+	LiveDoc            func() *vault.LiveDocument
+	AlwaysAskEdit      func() bool
+	OnCommitted        func(newSource string)
+	OnInsertAsterML    func(asterml string) error
+	CalendarEvents     func() []CalendarEntry
+	PantryItems        func() []PantryEntry
+	MatchedReagents    func() []PantryEntry
+	ActiveTimers       func() []TimerEntry
 	VaultFiles         func() []VaultFileEntry
 	ActiveSelection    func() string
 	OnTimerAction      func(action, id string, seconds int, title string) error
 	OnAppAction        func(action, target string, props map[string]any) error
 	OnWorkspaceMutated func(scheme, id string)
+	Bridge             WorkspaceBridge
 }
 
 func (p DocProvider) path() string {
@@ -136,29 +137,105 @@ type adapter struct {
 	doc  *tx.LiveDocument
 	gate *tx.HarnessGate
 	host *host.Host
+	bus  *WorkspaceBus
+
+	selMu      sync.Mutex
+	selViv     []string
+	selPantry  []string
+	selGallery []string
 }
 
 var (
-	_ host.DocumentHost    = (*adapter)(nil)
-	_ host.ComputeHost     = (*adapter)(nil)
-	_ host.VizHost         = (*adapter)(nil)
-	_ host.StateVizHost    = (*adapter)(nil)
-	_ host.SceneStoreHost  = (*adapter)(nil)
-	_ host.SceneMutateHost = (*adapter)(nil)
-	_ host.SceneIRHost     = (*adapter)(nil)
-	_ host.WorkspaceHost   = (*adapter)(nil)
+	_ host.DocumentHost        = (*adapter)(nil)
+	_ host.ComputeHost         = (*adapter)(nil)
+	_ host.VizHost             = (*adapter)(nil)
+	_ host.StateVizHost        = (*adapter)(nil)
+	_ host.SceneStoreHost      = (*adapter)(nil)
+	_ host.SceneMutateHost     = (*adapter)(nil)
+	_ host.SceneIRHost         = (*adapter)(nil)
+	_ host.WorkspaceHost       = (*adapter)(nil)
+	_ host.WorkspaceMutateHost = (*adapter)(nil)
+	_ host.WorkspaceActionHost = (*adapter)(nil)
 )
 
-// NewHost returns an asternous.Host backed by AsterCore semantics and the
-// live document described by p.
+// NewHost returns an asternous.Host backed by AsterCore semantics, the live
+// document described by p, and the unified WorkspaceBus + DomainAdapters.
 func NewHost(p DocProvider) *host.Host {
+	h, _ := NewHostWithBus(p)
+	return h
+}
+
+// NewHostWithBus constructs both the asternous.Host and exposes its backing
+// WorkspaceBus for inspection and parity contract verification.
+func NewHostWithBus(p DocProvider) (*host.Host, *WorkspaceBus) {
 	a := &adapter{p: p, doc: &tx.LiveDocument{}, gate: tx.NewHarnessGate(p.vaultRoot(), nil)}
 	a.host = astercorehost.NewHost(a.doc, a.gate)
 	if a.host == nil {
-		// astercorehost.NewHost never returns nil; keep a.host non-nil guard simple.
 		a.host = &host.Host{}
 	}
-	return &host.Host{Docs: a, Compute: a, Viz: a, Workspace: a}
+	a.bus = BuildDefaultWorkspaceBus(a)
+	return &host.Host{Docs: a, Compute: a, Viz: a, Workspace: a}, a.bus
+}
+
+func dedupeSortedIDs(ids []string) []string {
+	seen := make(map[string]bool, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if t := strings.TrimSpace(id); t != "" && !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (a *adapter) headlessSelectedVivariumIDs() []string {
+	a.selMu.Lock()
+	defer a.selMu.Unlock()
+	return append([]string(nil), a.selViv...)
+}
+
+func (a *adapter) setHeadlessSelectedVivariumIDs(ids []string, appendMode bool) {
+	a.selMu.Lock()
+	defer a.selMu.Unlock()
+	if appendMode {
+		a.selViv = dedupeSortedIDs(append(a.selViv, ids...))
+	} else {
+		a.selViv = dedupeSortedIDs(ids)
+	}
+}
+
+func (a *adapter) headlessSelectedPantryIDs() []string {
+	a.selMu.Lock()
+	defer a.selMu.Unlock()
+	return append([]string(nil), a.selPantry...)
+}
+
+func (a *adapter) setHeadlessSelectedPantryIDs(ids []string, appendMode bool) {
+	a.selMu.Lock()
+	defer a.selMu.Unlock()
+	if appendMode {
+		a.selPantry = dedupeSortedIDs(append(a.selPantry, ids...))
+	} else {
+		a.selPantry = dedupeSortedIDs(ids)
+	}
+}
+
+func (a *adapter) headlessSelectedGalleryIDs() []string {
+	a.selMu.Lock()
+	defer a.selMu.Unlock()
+	return append([]string(nil), a.selGallery...)
+}
+
+func (a *adapter) setHeadlessSelectedGalleryIDs(ids []string, appendMode bool) {
+	a.selMu.Lock()
+	defer a.selMu.Unlock()
+	if appendMode {
+		a.selGallery = dedupeSortedIDs(append(a.selGallery, ids...))
+	} else {
+		a.selGallery = dedupeSortedIDs(ids)
+	}
 }
 
 // refresh points the inner astercore host's LiveDocument at the provider's
@@ -452,151 +529,9 @@ func (a *adapter) ReadWorkspace(uri, query string, offset, limit int) (string, e
 	if err != nil {
 		return "", fmt.Errorf("invalid workspace URI %q: %w", uri, err)
 	}
-	scheme := strings.ToLower(u.Scheme)
-	hostPart := strings.ToLower(u.Host)
-	pathPart := strings.TrimPrefix(u.Path, "/")
-	qParam := strings.TrimSpace(query)
-	if qParam == "" {
-		qParam = strings.TrimSpace(u.Query().Get("q"))
-	}
-	qLower := strings.ToLower(qParam)
-
-	switch scheme {
-	case "calendar":
-		if a.p.CalendarEvents != nil {
-			events := a.p.CalendarEvents()
-			today := time.Now().Format("2006-01-02")
-			var filtered []CalendarEntry
-			for _, ev := range events {
-				if qLower != "" {
-					hay := strings.ToLower(ev.Title + " " + ev.Subtitle + " " + ev.Kind + " " + ev.Domain)
-					if !strings.Contains(hay, qLower) {
-						continue
-					}
-				}
-				switch hostPart {
-				case "", "today":
-					if ev.DateYMD != today {
-						continue
-					}
-				case "upcoming":
-					days := 7
-					if dStr := u.Query().Get("days"); dStr != "" {
-						if d, cerr := strconv.Atoi(dStr); cerr == nil && d > 0 {
-							days = d
-						}
-					}
-					cutoff := time.Now().AddDate(0, 0, days).Format("2006-01-02")
-					if ev.DateYMD < today || ev.DateYMD > cutoff {
-						continue
-					}
-				case "date":
-					target := strings.TrimSpace(pathPart)
-					if target == "" {
-						target = today
-					}
-					if ev.DateYMD != target {
-						continue
-					}
-				case "range":
-					from := strings.TrimSpace(u.Query().Get("from"))
-					to := strings.TrimSpace(u.Query().Get("to"))
-					if (from != "" && ev.DateYMD < from) || (to != "" && ev.DateYMD > to) {
-						continue
-					}
-				case "all":
-				default:
-					return "", fmt.Errorf("unsupported calendar:// view %q", hostPart)
-				}
-				filtered = append(filtered, ev)
-			}
-			return marshalJSON(map[string]any{
-				"engine": "asterlab-live",
-				"today":  today,
-				"view":   hostPart,
-				"total":  len(filtered),
-				"events": sliceAny(filtered, offset, limit),
-			})
-		}
-	case "pantry":
-		if hostPart == "matched" && a.p.MatchedReagents != nil {
-			items := a.p.MatchedReagents()
-			return marshalJSON(map[string]any{
-				"engine": "asterlab-live",
-				"view":   "matched",
-				"total":  len(items),
-				"items":  sliceAny(items, offset, limit),
-			})
-		}
-		if a.p.PantryItems != nil && hostPart != "boxes" && hostPart != "item" {
-			items := a.p.PantryItems()
-			var filtered []PantryEntry
-			for _, it := range items {
-				st := strings.ToLower(strings.TrimSpace(it.Status))
-				switch hostPart {
-				case "low":
-					if st != "low" && st != "exhausted" {
-						continue
-					}
-				case "expired":
-					if st != "expired" {
-						continue
-					}
-				case "expiring":
-					if st != "near_expiry" && st != "expired" {
-						continue
-					}
-				case "", "all", "search", "matched":
-				default:
-					return "", fmt.Errorf("unsupported pantry:// view %q", hostPart)
-				}
-				if qLower != "" {
-					hay := strings.ToLower(it.ID + " " + it.Name + " " + it.Location + " " + it.LotNumber + " " + it.CatalogNumber + " " + it.Status)
-					if !strings.Contains(hay, qLower) {
-						continue
-					}
-				}
-				filtered = append(filtered, it)
-			}
-			return marshalJSON(map[string]any{
-				"engine": "asterlab-live",
-				"view":   hostPart,
-				"total":  len(filtered),
-				"items":  sliceAny(filtered, offset, limit),
-			})
-		}
-	case "timer":
-		if a.p.ActiveTimers != nil {
-			timers := a.p.ActiveTimers()
-			return marshalJSON(map[string]any{
-				"engine": "asterlab-live",
-				"total":  len(timers),
-				"timers": sliceAny(timers, offset, limit),
-			})
-		}
-	case "vault":
-		if hostPart == "index" && a.p.VaultFiles != nil {
-			files := a.p.VaultFiles()
-			var filtered []VaultFileEntry
-			for _, f := range files {
-				if qLower != "" {
-					hay := strings.ToLower(f.RelPath + " " + f.Title + " " + f.Date + " " + f.Folder)
-					if !strings.Contains(hay, qLower) {
-						continue
-					}
-				}
-				filtered = append(filtered, f)
-			}
-			return marshalJSON(map[string]any{
-				"engine": "asterlab-live",
-				"total":  len(filtered),
-				"files":  sliceAny(filtered, offset, limit),
-			})
-		}
-	}
-
-	if extraOut, handled, extraErr := a.readExtraWorkspaceSchemes(scheme, hostPart, pathPart, qLower, offset, limit); handled {
-		return extraOut, extraErr
+	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
+	if a.bus != nil && a.bus.HasScheme(scheme) {
+		return a.bus.ReadURI(context.Background(), uri, query, offset, limit)
 	}
 
 	a.mu.Lock()
@@ -608,18 +543,20 @@ func (a *adapter) ReadWorkspace(uri, query string, offset, limit int) (string, e
 	return astercorehost.ReadBuiltinWorkspace(a.p.vaultRoot(), uri, query, offset, limit)
 }
 
-func sliceAny[T any](items []T, offset, limit int) []T {
-	if offset < 0 {
-		offset = 0
+// PrepareWorkspaceAction implements host.WorkspaceActionHost via WorkspaceBus.
+func (a *adapter) PrepareWorkspaceAction(ctx context.Context, req host.ActionRequest) (*host.WorkspaceEditPrepared, error) {
+	if a.bus == nil {
+		return nil, fmt.Errorf("[ACTION_HOST_UNAVAILABLE] workspace bus not initialized")
 	}
-	if offset >= len(items) {
-		return []T{}
+	return a.bus.PrepareWorkspaceAction(ctx, req)
+}
+
+// CommitWorkspaceAction implements host.WorkspaceActionHost via WorkspaceBus.
+func (a *adapter) CommitWorkspaceAction(ctx context.Context, prepared *host.WorkspaceEditPrepared) (*host.WorkspaceEditResult, error) {
+	if a.bus == nil {
+		return nil, fmt.Errorf("[ACTION_HOST_UNAVAILABLE] workspace bus not initialized")
 	}
-	end := len(items)
-	if limit > 0 && offset+limit < end {
-		end = offset + limit
-	}
-	return items[offset:end]
+	return a.bus.CommitWorkspaceAction(ctx, prepared)
 }
 
 func marshalJSON(v any) (string, error) {

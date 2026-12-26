@@ -446,10 +446,45 @@ func (w *Workspace) toggleVivariumCageSelection(id string) {
 	w.Invalidate()
 }
 
+// ToggleVivariumCageSelection toggles live selection for cage id in the Vivarium UI.
+func (w *Workspace) ToggleVivariumCageSelection(id string) {
+	if w == nil || strings.TrimSpace(id) == "" {
+		return
+	}
+	w.toggleVivariumCageSelection(strings.TrimSpace(id))
+}
+
 func (w *Workspace) clearVivariumSelection() {
 	st := w.vivS2()
 	st.selectedCageIDs = map[string]bool{}
 	st.tplMenuOpen = false
+	w.Invalidate()
+}
+
+// ClearVivariumSelection clears all selected cages in the Vivarium UI.
+func (w *Workspace) ClearVivariumSelection() {
+	if w == nil {
+		return
+	}
+	w.clearVivariumSelection()
+}
+
+// SelectVivariumCageIDs replaces the live GUI Vivarium cage selection set.
+func (w *Workspace) SelectVivariumCageIDs(ids []string) {
+	if w == nil {
+		return
+	}
+	st := w.vivS2()
+	next := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if t := strings.TrimSpace(id); t != "" {
+			next[t] = true
+		}
+	}
+	st.selectedCageIDs = next
+	if len(st.selectedCageIDs) == 0 {
+		st.tplMenuOpen = false
+	}
 	w.Invalidate()
 }
 
@@ -462,6 +497,15 @@ func (w *Workspace) selectedVivariumCageIDs() []string {
 		}
 	}
 	return ids
+}
+
+// SelectedVivariumCageIDs returns the currently selected cage IDs in the live Vivarium UI.
+func (w *Workspace) SelectedVivariumCageIDs() []string {
+	if w == nil {
+		return nil
+	}
+	w.EnsureVivariumLoaded()
+	return w.selectedVivariumCageIDs()
 }
 
 func (w *Workspace) selectedVivariumRangeLabel() string {

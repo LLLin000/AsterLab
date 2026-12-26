@@ -88,3 +88,28 @@
 
 - 统一提供机器可读 JSON 输出（供自动化脚本与 Agent 调用）：支持 Vault 列表、文档校验（`validate`/`assess`）、`SciGraph` 查询、日程投影与 `asterlab://` 深度链接定位。
 - 全部状态变更走 `AsterCore/astercmd` / `docengine` 原子事务接口，保证与 GUI 行为 100% 等价。
+
+---
+
+## 6. AsterNous v3 统一控制面（Read / Edit / Act 三分与统一 `WorkspaceBus`）
+
+Agent 对 AsterLab 的读写与操控严格收敛为**正交三分协议**，与 GUI 共享同一套真实持久化存储：
+
+1. **`read(uri)`（纯 URL 只读查询与渐进式发现）**：
+   - 统一语法 `<scheme>://<selector>[?<filter_and_sort>][#<anchor>]`（由 `AsterNous/pkg/host/uri.go` 的 `ParseWorkspaceURI` 权威解析），支持 **5 种选择器**：
+     - 集合（`collection`）：`vivarium://cages`、`pantry://items`、`pantry://boxes`、`calendar://events`、`gallery://photos`、`krt://rows`
+     - 单项（`single`）：`vivarium://cage/C-104`、`pantry://item/PN-012`、`pantry://box/B-01`、`gallery://photo/IMG_001`
+     - 子资源与切片（`subresource`）：`vivarium://cage/C-104/animals/1,2,4`、`vivarium://cage/C-104/milestones`、`pantry://item/PN-012/ledger`、`pantry://item/PN-012/trace_animal`、`pantry://box/B-01/slots/A1..A6`
+     - 多 ID 批量（`multi_id`）：`vivarium://cages/C-101,C-104,C-105`、`pantry://items/PN-001,PN-005`
+     - 实时 GUI 选中态（`selection`）：`vivarium://selection`、`pantry://selection`、`gallery://selection`
+   - 过滤微语法：`q`、`sort=field:asc|desc`、`limit`（默认 `30`）、`offset`、`view=compact|full`、`group_by`、`count_only`，以及任意字段上的 OR（`a,b`）、NOT（`!x`）、数值/日期区间（`8-10`、`2026-12-25..2027-01-03`）、比较符（`>=`、`<=`、`>`、`<`、`!=`）与 `min_*`/`max_*`；所有域适配器复用同一套 `host.MatchFilter` / `MatchStringFilter` / `MatchFloatFilter`。
+   - 100% 兼容历史别名（`pantry://{all,low,expired,expiring,matched,search}`、`vivarium://{all,alerts}`、`calendar://{today,week,upcoming,date/YYYY-MM-DD,range,all}`、`krt://all`、`gallery://all`、`timer://{active,bench,all}`、`cfg://all`、`run://current`、`vault://index`），并提供 `read("help://actions")` / `read("help://actions/<domain>")` 渐进式披露动作参数提示。
+2. **`edit(uri, ...)`（纯 `.asterml` 文档与会话账本原子编辑）**：
+   - 负责 `.asterml` / `vault://` 科学文档结构化变更与 `ledger://` 状态更新（统一经 `HarnessGate` + `ExpectedHash` + `PolicyAbortOnPinned` + Intent WAL，写后自动回传 `SciGraph` 诊断）；对历史非文档 `WorkspaceMutateHost` URI 保留向后兼容转发垫片。
+3. **`act(action, target, params)`（领域级全软件操控与强审批门禁）**：
+   - 经 `host.WorkspaceActionHost` 两阶段 `PrepareWorkspaceAction` / `CommitWorkspaceAction` 执行；`runtime.DefaultActionRegistry()` 注册 **10 域共 67 个标准动作**：`vivarium`（12）、`pantry`（14）、`calendar`（4）、`gallery`（4）、`krt`（4）、`timer`（5）、`run`（4）、`vault`（10）、`ui`（9）、`cfg`（1）。
+   - 严格区分 `WriteTierAuto`（计时器、勾选、UI 导航/选中、导出等零摩擦执行）与 `WriteTierApproval`（持久化变更走预览与审批断点）；高风险不可逆动作 **`run.unblind` 与 `vault.seal` 强制 `ForceApproval`**，在任何 `ApprovalMode`（含 `ApprovalAutoEdit` / `ApprovalSessionSmart`）下均不可跳过人工确认；`cfg.set` 仅允许白名单非密钥配置，硬拦截所有 API Key / Token。
+4. **1 条统一 `WorkspaceBus` + N 个可插拔 `DomainAdapter` 与零影子文件铁律**：
+   - `AsterLab/prototypes/mygo-run/internal/nousadapter` 通过统一 `WorkspaceBus` 调度各域 `DomainAdapter`，并以契约测试强校验与 `DefaultActionRegistry()` 67/67 动作对齐。
+   - 所有读写与变更直连 AsterLab 唯一真实存储：camelCase `.asterlab/pantry.jsonl`（含嵌套 `meta`、`box`、`vivarium`）、`bench_timer.json`、`assets/<id>.asterphoto.json`、`.asterlab/config.json` 与 `.asterml` 文档；**严禁另建任何影子存储文件**（禁止 `calendar-notes.jsonl`、`krt.jsonl`、`gallery-meta.json`、`vault-prefs.json`、`bench-timer.json`）。
+

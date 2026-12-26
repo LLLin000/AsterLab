@@ -88,7 +88,7 @@ func TestP1WorkspaceMutateHostEndToEndAllSchemes(t *testing.T) {
 		t.Fatalf("symmetric read(vivarium://all) failed: out=%s err=%v", vivRead, err)
 	}
 
-	// 3. calendar:// upsert -> commit -> file persisted
+	// 3. calendar:// upsert -> commit -> persisted as canonical .asterml file (ZERO shadow file)
 	pwCal, err := tools["edit"].PrepareWrite(context.Background(), "cal1", `{"uri":"calendar://event/if-day2","props":{"date_ymd":"2026-12-26","title":"Secondary Antibody Incubation"}}`)
 	if err != nil || pwCal == nil {
 		t.Fatalf("calendar PrepareWrite failed: %v", err)
@@ -96,9 +96,9 @@ func TestP1WorkspaceMutateHostEndToEndAllSchemes(t *testing.T) {
 	if _, err := tools["edit"].CommitWrite(context.Background(), pwCal); err != nil {
 		t.Fatalf("calendar CommitWrite failed: %v", err)
 	}
-	calBytes, err := os.ReadFile(filepath.Join(vaultDir, ".asterlab", "calendar-notes.jsonl"))
-	if err != nil || !strings.Contains(string(calBytes), "Secondary Antibody Incubation") {
-		t.Fatalf("calendar JSONL persistence failed: %v", err)
+	calRead, err := tools["read"].Run(context.Background(), "r-cal", `{"uri":"calendar://date/2026-12-26"}`)
+	if err != nil || !strings.Contains(calRead, "Secondary Antibody Incubation") {
+		t.Fatalf("symmetric read(calendar://date/2026-12-26) failed: out=%s err=%v", calRead, err)
 	}
 
 	// 4. timer:// auto-commits (WriteTierAuto) via OnTimerAction
@@ -148,11 +148,11 @@ func TestP1WorkspaceMutateHostEndToEndAllSchemes(t *testing.T) {
 		t.Fatalf("expected OnAppAction navigate:calendar, got %v", appCalls)
 	}
 
-	// 8. cfg:// blocks secret keys & symmetrically persists non-secret prefs
+	// 8. cfg:// blocks secret keys & symmetrically persists non-secret prefs into canonical config.json
 	if _, _, err := mut.PrepareWorkspaceEdit("cfg://prefs/openai_api_key", `{"value":"sk-123"}`); err == nil || !strings.Contains(err.Error(), "SECURITY_BLOCKED") {
 		t.Fatalf("expected SECURITY_BLOCKED for secret cfg key, got %v", err)
 	}
-	pwCfg, err := tools["edit"].PrepareWrite(context.Background(), "c1", `{"uri":"cfg://prefs/theme_preset","props":{"value":"paper-light"}}`)
+	pwCfg, err := tools["edit"].PrepareWrite(context.Background(), "c1", `{"uri":"cfg://prefs/theme_preset","props":{"value":"warm"}}`)
 	if err != nil || pwCfg == nil {
 		t.Fatalf("cfg PrepareWrite failed: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestP1WorkspaceMutateHostEndToEndAllSchemes(t *testing.T) {
 		t.Fatalf("symmetric read(cfg://prefs/theme_preset) failed: %v", err)
 	}
 	var cfgObj map[string]any
-	if err := json.Unmarshal([]byte(cfgRead), &cfgObj); err != nil || cfgObj["value"] != "paper-light" {
+	if err := json.Unmarshal([]byte(cfgRead), &cfgObj); err != nil || cfgObj["value"] != "warm" {
 		t.Fatalf("unexpected cfg readback: %s", cfgRead)
 	}
 

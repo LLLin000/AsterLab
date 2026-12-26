@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"weak"
 
 	"asterlab-mygo-prototype/internal/nlengine"
@@ -17,8 +19,10 @@ import (
 	"asterlab-mygo-prototype/internal/vault"
 
 	asternous "github.com/LLLin000/AsterNous"
+	"github.com/LLLin000/AsterNous/pkg/host"
 	"github.com/LLLin000/AsterNous/pkg/source"
 	nousui "github.com/LLLin000/AsterNous/ui"
+	"github.com/LLLin000/AsterUI/agent"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
@@ -75,11 +79,22 @@ type nousSelectionBinding struct {
 	DocPath   string
 }
 
+type nousZoomSVGState struct {
+	open     bool
+	source   string
+	lightbox kit.DarkroomLightboxState
+}
+
 var (
-	nousLiveDocProviders       weakShellMap[func() *vault.LiveDocument]
-	nousReagentLookupProviders weakShellMap[func() *source.ReagentLookupService]
-	nousPendingSelection       weakShellMap[nousSelectionBinding]
-	nousStoreGenSigs           weakShellMap[*ui.Signal[int]]
+	nousLiveDocProviders         weakShellMap[func() *vault.LiveDocument]
+	nousReagentLookupProviders   weakShellMap[func() *source.ReagentLookupService]
+	nousWorkspaceURIHandlers     weakShellMap[func(uri string) error]
+	nousZoomSVGHandlers          weakShellMap[func(svgSource string)]
+	nousWorkspaceMutatedHandlers weakShellMap[func(scheme, id string)]
+	nousWorkspaceBridges         weakShellMap[nousadapter.WorkspaceBridge]
+	nousZoomSVGStates            weakShellMap[*nousZoomSVGState]
+	nousPendingSelection         weakShellMap[nousSelectionBinding]
+	nousStoreGenSigs             weakShellMap[*ui.Signal[int]]
 
 	nousSecretsMu       sync.Mutex
 	nousSecretsFallback = map[string]string{}
@@ -208,6 +223,115 @@ func (s *Shell) SyncNousReagentLookup(svc *source.ReagentLookupService) {
 		return
 	}
 	s.nousCtrl.SetReagentLookup(svc)
+}
+
+// SetNousWorkspaceURIHandler registers the host URI router invoked when users
+// click citations/links (pantry://, vivarium://, calendar://, vault://, krt://,
+// gallery://, doi://, https://) inside AsterNous chat or app actions.
+func (s *Shell) SetNousWorkspaceURIHandler(fn func(uri string) error) {
+	nousWorkspaceURIHandlers.set(s, fn)
+}
+
+// HandleWorkspaceURI dispatches a workspace or external citation URI through
+// the registered host handler, falling back to built-in shell views when unset.
+func (s *Shell) HandleWorkspaceURI(uri string) error {
+	if s == nil {
+		return nil
+	}
+	raw := strings.TrimSpace(uri)
+	if raw == "" {
+		return nil
+	}
+	if fn, ok := nousWorkspaceURIHandlers.get(s); ok && fn != nil {
+		return fn(raw)
+	}
+	lower := strings.ToLower(raw)
+	switch {
+	case strings.HasPrefix(lower, "vivarium://"):
+		s.OpenWorkbench("pantry", "vivarium")
+		s.Invalidate()
+		return nil
+	case strings.HasPrefix(lower, "pantry://"):
+		s.OpenPantryTab()
+		s.Invalidate()
+		return nil
+	case strings.HasPrefix(lower, "calendar://"):
+		s.OpenCalendarTab()
+		s.Invalidate()
+		return nil
+	case strings.HasPrefix(lower, "gallery://"):
+		s.OpenGalleryTab()
+		s.Invalidate()
+		return nil
+	case strings.HasPrefix(lower, "krt://"):
+		if s.OnOpenKRTModal != nil {
+			s.OnOpenKRTModal()
+			s.Invalidate()
+		}
+		return nil
+	default:
+		return fmt.Errorf("未配置工作区链接处理器：%s", raw)
+	}
+}
+
+// SetNousZoomSVGHandler registers an optional host handler for zooming SVG
+// figures rendered inside AsterNous chat fences.
+func (s *Shell) SetNousZoomSVGHandler(fn func(svgSource string)) {
+	nousZoomSVGHandlers.set(s, fn)
+}
+
+func (s *Shell) ensureNousZoomSVGState() *nousZoomSVGState {
+	if st, ok := nousZoomSVGStates.get(s); ok && st != nil {
+		return st
+	}
+	st := &nousZoomSVGState{
+		lightbox: kit.DarkroomLightboxState{Zoom: 1.0},
+	}
+	nousZoomSVGStates.set(s, st)
+	return st
+}
+
+// OpenNousZoomSVG opens the built-in darkroom lightbox overlay for an SVG
+// diagram emitted in AsterNous chat.
+func (s *Shell) OpenNousZoomSVG(svgSource string) {
+	if s == nil || strings.TrimSpace(svgSource) == "" {
+		return
+	}
+	st := s.ensureNousZoomSVGState()
+	st.source = svgSource
+	st.lightbox = kit.DarkroomLightboxState{Zoom: 1.0}
+	st.open = true
+	s.Invalidate()
+}
+
+// CloseNousZoomSVG dismisses the built-in chat SVG zoom lightbox.
+func (s *Shell) CloseNousZoomSVG() {
+	if s == nil {
+		return
+	}
+	if st, ok := nousZoomSVGStates.get(s); ok && st != nil {
+		st.open = false
+		st.source = ""
+		s.Invalidate()
+	}
+}
+
+// SetNousWorkspaceMutatedHandler registers the host callback invoked after
+// AsterNous commits a domain mutation so real stores and views refresh cleanly.
+func (s *Shell) SetNousWorkspaceMutatedHandler(fn func(scheme, id string)) {
+	nousWorkspaceMutatedHandlers.set(s, fn)
+}
+
+// SetNousWorkspaceBridge wires the live AsterLab WorkspaceBridge into
+// nousadapter.DocProvider so every DomainAdapter operates directly on real
+// AsterLab stores and live GUI selections.
+func (s *Shell) SetNousWorkspaceBridge(bridge nousadapter.WorkspaceBridge) {
+	nousWorkspaceBridges.set(s, bridge)
+}
+
+func (s *Shell) nousWorkspaceBridge() nousadapter.WorkspaceBridge {
+	b, _ := nousWorkspaceBridges.get(s)
+	return b
 }
 
 func (s *Shell) activeNousPendingSelection() string {
@@ -456,8 +580,19 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 			}
 			if s.BenchTimer.Initialized && (s.BenchTimer.Running || s.BenchTimer.RemainingSec > 0) {
 				status := "paused"
+				rem := s.BenchTimer.RemainingSec
 				if s.BenchTimer.Running {
 					status = "running"
+					if !s.BenchTimer.StartedAt.IsZero() {
+						rem = s.BenchTimer.BaseRemSec - int(time.Since(s.BenchTimer.StartedAt).Seconds())
+						if rem < 0 {
+							rem = 0
+						}
+					}
+				}
+				elapsed := s.BenchTimer.TotalSec - rem
+				if elapsed < 0 {
+					elapsed = 0
 				}
 				out = append(out, nousadapter.TimerEntry{
 					Source:       "bench",
@@ -465,8 +600,8 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 					Title:        "Bench Countdown",
 					Status:       status,
 					Mode:         "countdown",
-					ElapsedSec:   s.BenchTimer.TotalSec - s.BenchTimer.RemainingSec,
-					RemainingSec: s.BenchTimer.RemainingSec,
+					ElapsedSec:   elapsed,
+					RemainingSec: rem,
 				})
 			}
 			return out
@@ -492,33 +627,7 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 		},
 		OnTimerAction: func(action, _ string, seconds int, _ string) error {
 			apply := func() {
-				bt := &s.BenchTimer
-				bt.Initialized = true
-				switch action {
-				case "start":
-					if seconds > 0 {
-						bt.TotalSec = seconds
-						bt.RemainingSec = seconds
-					} else if bt.RemainingSec <= 0 {
-						bt.TotalSec = 15 * 60
-						bt.RemainingSec = bt.TotalSec
-					}
-					bt.Running = true
-				case "pause", "stop":
-					bt.Running = false
-				case "resume":
-					if bt.RemainingSec > 0 {
-						bt.Running = true
-					}
-				case "reset":
-					bt.Running = false
-					if seconds > 0 {
-						bt.TotalSec = seconds
-					}
-					bt.RemainingSec = bt.TotalSec
-				}
-				s.saveBenchTimerState()
-				s.Invalidate()
+				s.applyBenchTimerAction(action, seconds)
 			}
 			if s.hostCtx != nil {
 				s.hostCtx.Post(apply)
@@ -527,39 +636,12 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 			}
 			return nil
 		},
-		OnAppAction: func(action, target string, _ map[string]any) error {
-			t := strings.ToLower(strings.TrimSpace(target))
+		OnAppAction: func(action, target string, props map[string]any) error {
+			act := strings.ToLower(strings.TrimSpace(action))
+			rawTarget := strings.TrimSpace(target)
+			t := strings.ToLower(rawTarget)
 			apply := func() {
-				switch action {
-				case "navigate", "open":
-					switch t {
-					case "home":
-						s.OpenHomeTab()
-					case "calendar", "schedule":
-						s.OpenCalendarTab()
-					case "pantry", "reagents", "vivarium":
-						s.OpenPantryTab()
-					case "gallery", "images":
-						s.OpenGalleryTab()
-					case "krt":
-						if s.OnOpenKRTModal != nil {
-							s.OnOpenKRTModal()
-						}
-					}
-				case "mode":
-					if tab := s.ActiveTab(); tab != nil {
-						if t == "run" || t == "lab" {
-							tab.Mode = ModeLab
-						} else if t == "design" || t == "edit" {
-							tab.Mode = ModeEdit
-						}
-					}
-				case "export":
-					if t == "krt" && s.OnOpenKRTModal != nil {
-						s.OnOpenKRTModal()
-					}
-				}
-				s.Invalidate()
+				s.applyNousAppAction(act, rawTarget, t, props)
 			}
 			if s.hostCtx != nil {
 				s.hostCtx.Post(apply)
@@ -568,7 +650,11 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 			}
 			return nil
 		},
-		OnWorkspaceMutated: func(scheme, _ string) {
+		OnWorkspaceMutated: func(scheme, id string) {
+			if fn, ok := nousWorkspaceMutatedHandlers.get(s); ok && fn != nil {
+				fn(scheme, id)
+				return
+			}
 			apply := func() {
 				s.Invalidate()
 			}
@@ -578,7 +664,247 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 				apply()
 			}
 		},
+		Bridge: s.nousWorkspaceBridge(),
 	}
+}
+
+func (s *Shell) applyBenchTimerAction(action string, seconds int) {
+	if s == nil {
+		return
+	}
+	bt := &s.BenchTimer
+	bt.Initialized = true
+	now := time.Now()
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "start":
+		if seconds > 0 {
+			bt.TotalSec = seconds
+			bt.RemainingSec = seconds
+		} else if bt.RemainingSec <= 0 {
+			if bt.TotalSec <= 0 {
+				bt.TotalSec = 15 * 60
+			}
+			bt.RemainingSec = bt.TotalSec
+		}
+		bt.BaseRemSec = bt.RemainingSec
+		bt.StartedAt = now
+		bt.Running = true
+	case "resume":
+		if bt.RemainingSec > 0 {
+			bt.BaseRemSec = bt.RemainingSec
+			bt.StartedAt = now
+			bt.Running = true
+		}
+	case "pause", "stop":
+		if bt.Running && !bt.StartedAt.IsZero() {
+			rem := bt.BaseRemSec - int(time.Since(bt.StartedAt).Seconds())
+			if rem < 0 {
+				rem = 0
+			}
+			bt.RemainingSec = rem
+		}
+		bt.BaseRemSec = bt.RemainingSec
+		bt.StartedAt = time.Time{}
+		bt.Running = false
+	case "reset":
+		bt.Running = false
+		bt.StartedAt = time.Time{}
+		if seconds > 0 {
+			bt.TotalSec = seconds
+		} else if bt.TotalSec <= 0 {
+			bt.TotalSec = 15 * 60
+		}
+		bt.RemainingSec = bt.TotalSec
+		bt.BaseRemSec = bt.TotalSec
+	}
+	s.saveBenchTimerState()
+	s.Invalidate()
+}
+
+func propString(props map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if props == nil {
+			continue
+		}
+		if v, ok := props[k]; ok {
+			if str, ok := v.(string); ok {
+				if trimmed := strings.TrimSpace(str); trimmed != "" {
+					return trimmed
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func parseOpenModeProp(raw string) OpenMode {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "lab", "run":
+		return OpenModeLab
+	case "edit", "design":
+		return OpenModeEdit
+	case "review":
+		return OpenModeReview
+	case "source":
+		return OpenModeSource
+	default:
+		return OpenModeDefault
+	}
+}
+
+func (s *Shell) applyNousAppAction(act, rawTarget, lowerTarget string, props map[string]any) {
+	switch act {
+	case "navigate", "open":
+		if strings.Contains(rawTarget, "://") {
+			if err := s.HandleWorkspaceURI(rawTarget); err != nil {
+				s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+			}
+			s.Invalidate()
+			return
+		}
+		switch lowerTarget {
+		case "home":
+			s.OpenHomeTab()
+		case "calendar", "schedule":
+			s.OpenCalendarTab()
+		case "vivarium", "animals", "cages":
+			s.OpenWorkbench("pantry", "vivarium")
+		case "pantry", "reagents":
+			s.OpenPantryTab()
+		case "gallery", "images":
+			s.OpenGalleryTab()
+		case "krt":
+			if s.OnOpenKRTModal != nil {
+				s.OnOpenKRTModal()
+			}
+		}
+	case "open_uri", "uri":
+		uri := rawTarget
+		if uri == "" {
+			uri = propString(props, "uri", "url")
+		}
+		if uri != "" {
+			if err := s.HandleWorkspaceURI(uri); err != nil {
+				s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+			}
+		}
+	case "open_file":
+		filePath := rawTarget
+		if filePath == "" {
+			filePath = propString(props, "path", "file", "rel_path", "file_path")
+		}
+		if filePath != "" {
+			if strings.Contains(filePath, "://") {
+				if err := s.HandleWorkspaceURI(filePath); err != nil {
+					s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+				}
+				s.Invalidate()
+				return
+			}
+			s.dispatchOpenIntent(OpenExperimentIntent{
+				FilePath: filePath,
+				Title:    propString(props, "title"),
+				StepID:   propString(props, "step_id", "step", "block_id"),
+				Query:    propString(props, "query"),
+				Mode:     parseOpenModeProp(propString(props, "mode")),
+			})
+		}
+	case "focus":
+		if strings.Contains(rawTarget, "://") {
+			if err := s.HandleWorkspaceURI(rawTarget); err != nil {
+				s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+			}
+			s.Invalidate()
+			return
+		}
+		stepID := rawTarget
+		if stepID == "" {
+			stepID = propString(props, "step_id", "step", "block_id", "id")
+		}
+		filePath := propString(props, "path", "file", "rel_path", "file_path")
+		if filePath != "" {
+			s.dispatchOpenIntent(OpenExperimentIntent{
+				FilePath: filePath,
+				StepID:   stepID,
+				Query:    propString(props, "query"),
+				Mode:     parseOpenModeProp(propString(props, "mode")),
+			})
+		} else if stepID != "" && s.OnSelectOutlineStep != nil {
+			s.OnSelectOutlineStep(stepID)
+		}
+	case "mode":
+		if tab := s.ActiveTab(); tab != nil {
+			switch lowerTarget {
+			case "run", "lab":
+				tab.Mode = ModeLab
+			case "design", "edit":
+				tab.Mode = ModeEdit
+			case "review":
+				tab.Mode = ModeReview
+			case "source":
+				tab.Mode = ModeSource
+			}
+		}
+	case "prefill_new":
+		switch {
+		case strings.HasPrefix(lowerTarget, "pantry://") || lowerTarget == "pantry" || lowerTarget == "reagents":
+			if s.OnPrefillNewReagent != nil {
+				catNo := propString(props, "catalog_no", "catalog", "cat_no")
+				if catNo == "" {
+					from := propString(props, "from_reagent")
+					if strings.HasPrefix(strings.ToLower(from), "reagent://") {
+						catNo = strings.TrimSpace(from[len("reagent://"):])
+					}
+				}
+				s.OnPrefillNewReagent(ExternalReagentPreview{
+					Name:        propString(props, "name", "title"),
+					Vendor:      propString(props, "vendor", "brand", "manufacturer"),
+					CatalogNo:   catNo,
+					RRID:        propString(props, "rrid"),
+					StorageTemp: propString(props, "storage", "storage_temp"),
+					ProductURL:  propString(props, "product_url", "source_url", "url"),
+					Notes:       propString(props, "notes", "from_reagent"),
+				})
+			} else {
+				s.OpenPantryTab()
+			}
+		case strings.HasPrefix(lowerTarget, "vivarium://") || lowerTarget == "vivarium":
+			if s.OnCreateAnimalForDate != nil {
+				s.OnCreateAnimalForDate(propString(props, "date"))
+			} else {
+				s.OpenWorkbench("pantry", "vivarium")
+			}
+		case strings.HasPrefix(lowerTarget, "calendar://") || lowerTarget == "calendar":
+			if s.OnCreateForDate != nil {
+				s.OnCreateForDate(propString(props, "date"))
+			} else {
+				s.OpenCalendarTab()
+			}
+		default:
+			if strings.Contains(rawTarget, "://") {
+				_ = s.HandleWorkspaceURI(rawTarget)
+			} else if s.OnCreate != nil {
+				s.OnCreate()
+			}
+		}
+	case "undo":
+		if s.OnUndo != nil {
+			s.OnUndo()
+		}
+	case "redo":
+		if s.OnRedo != nil {
+			s.OnRedo()
+		}
+	case "pin":
+		if s.OnPinToHome != nil && rawTarget != "" {
+			s.OnPinToHome("uri", rawTarget, "", propString(props, "label", "title"))
+		}
+	case "export":
+		if lowerTarget == "krt" && s.OnOpenKRTModal != nil {
+			s.OnOpenKRTModal()
+		}
+	}
+	s.Invalidate()
 }
 
 func (s *Shell) nousDocProviderPath() string { return s.nousDocProvider().Path() }
@@ -718,15 +1044,156 @@ func (s *Shell) nousSaveSettings(_ *nousadapter.LiveController) func(nousui.Sett
 	return s.saveNousSettings
 }
 
+func (s *Shell) onNousOpenCitation(item agent.CitationItem) {
+	if s == nil {
+		return
+	}
+	uri := strings.TrimSpace(item.URI)
+	if uri == "" {
+		uri = strings.TrimSpace(item.ID)
+	}
+	if uri == "" {
+		return
+	}
+	if err := s.HandleWorkspaceURI(uri); err != nil {
+		s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+		s.Invalidate()
+	}
+}
+
+func (s *Shell) onNousZoomSVG(svgSource string) {
+	if s == nil || strings.TrimSpace(svgSource) == "" {
+		return
+	}
+	if fn, ok := nousZoomSVGHandlers.get(s); ok && fn != nil {
+		fn(svgSource)
+		return
+	}
+	s.OpenNousZoomSVG(svgSource)
+}
+
+func (s *Shell) nousActionHost() host.WorkspaceActionHost {
+	if s == nil {
+		return nil
+	}
+	if s.nousCtrl != nil && s.nousCtrl.Host != nil && s.nousCtrl.Host.Workspace != nil {
+		if ah, ok := s.nousCtrl.Host.Workspace.(host.WorkspaceActionHost); ok {
+			return ah
+		}
+	}
+	h := nousadapter.NewHost(s.nousDocProvider())
+	if h != nil && h.Workspace != nil {
+		if ah, ok := h.Workspace.(host.WorkspaceActionHost); ok {
+			return ah
+		}
+	}
+	return nil
+}
+
+// onNousAct executes TierAuto interactive chat card actions (ui.open,
+// ui.select, ui.prefill_new, timer.start, etc.) directly in-process via
+// WorkspaceBus (zero LLM round-trip) and emits a calm top-right toast.
+func (s *Shell) onNousAct(action, targetURI string, params map[string]any) {
+	if s == nil {
+		return
+	}
+	act := strings.ToLower(strings.TrimSpace(action))
+	target := strings.TrimSpace(targetURI)
+	if act == "" {
+		if target != "" {
+			if err := s.HandleWorkspaceURI(target); err != nil {
+				s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+			}
+			s.Invalidate()
+		}
+		return
+	}
+
+	ah := s.nousActionHost()
+	if ah == nil {
+		if target != "" {
+			if err := s.HandleWorkspaceURI(target); err != nil {
+				s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+			}
+			s.Invalidate()
+		}
+		return
+	}
+
+	ctx := context.Background()
+	prep, err := ah.PrepareWorkspaceAction(ctx, host.ActionRequest{
+		Action: act,
+		Target: target,
+		Params: params,
+	})
+	if err != nil {
+		s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "执行失败：" + err.Error()})
+		s.Invalidate()
+		return
+	}
+	if prep == nil || prep.RequireApproval || !prep.AutoApprove {
+		s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "该操作涉及数据变更，请在对话中确认后执行"})
+		s.Invalidate()
+		return
+	}
+
+	res, err := ah.CommitWorkspaceAction(ctx, prep)
+	if err != nil {
+		s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "执行失败：" + err.Error()})
+		s.Invalidate()
+		return
+	}
+
+	switch act {
+	case "ui.select":
+		lowerTgt := strings.ToLower(target)
+		switch {
+		case strings.HasPrefix(lowerTgt, "vivarium://"):
+			s.OpenWorkbench("pantry", "vivarium")
+		case strings.HasPrefix(lowerTgt, "pantry://"):
+			s.OpenPantryTab()
+		case strings.HasPrefix(lowerTgt, "gallery://"):
+			s.OpenGalleryTab()
+		}
+		n := 0
+		if res != nil {
+			n = len(res.AffectedIDs)
+		}
+		if n > 0 {
+			s.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: fmt.Sprintf("已高亮选中 %d 项", n)})
+		} else {
+			s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已更新当前选中状态"})
+		}
+	case "timer.start":
+		s.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "已启动实验台计时器"})
+	case "timer.pause":
+		s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已暂停实验台计时器"})
+	case "timer.resume":
+		s.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "已继续实验台计时器"})
+	case "timer.reset":
+		s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已重置实验台计时器"})
+	case "ui.prefill_new":
+		s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已打开预填表单，核对后保存"})
+	case "ui.open":
+		// Navigation itself is immediate visual feedback; no noisy toast needed.
+	default:
+		if res != nil && strings.TrimSpace(res.Summary) != "" {
+			s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: res.Summary})
+		}
+	}
+	s.Invalidate()
+}
+
 func (s *Shell) nousChatCallbacks(ctrl *nousadapter.LiveController) nousui.ChatCallbacks {
 	return nousui.ChatCallbacks{
 		OnSend: func(prompt string) {
 			ctrl.Send(prompt)
 			s.clearNousPendingSelection()
 		},
-		OnSteer:   ctrl.Steer,
-		OnStop:    ctrl.Cancel,
-		OnApprove: ctrl.Approve,
+		OnSteer:        ctrl.Steer,
+		OnStop:         ctrl.Cancel,
+		OnApprove:      ctrl.Approve,
+		OnOpenCitation: s.onNousOpenCitation,
 		OnSelectModel: func(modelID string) {
 			st := nousui.ApplyModelPreset(s.ensureNousStore().Settings.Peek(), modelID)
 			_ = ctrl.SaveSettings(st)
@@ -740,6 +1207,8 @@ func (s *Shell) nousChatCallbacks(ctrl *nousadapter.LiveController) nousui.ChatC
 				s.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
 			}
 		},
+		OnZoomSVG: s.onNousZoomSVG,
+		OnAct:     s.onNousAct,
 		StaticOrb: s.nousStaticOrb,
 	}
 }
@@ -870,6 +1339,7 @@ func (s *Shell) nousRootChatCallbacks() nousui.ChatCallbacks {
 				s.nousCtrl.Approve(id, ok)
 			}
 		},
+		OnOpenCitation: s.onNousOpenCitation,
 		OnSelectModel: func(modelID string) {
 			ctrl := s.ensureNous()
 			st := nousui.ApplyModelPreset(s.ensureNousStore().Settings.Peek(), modelID)
@@ -886,8 +1356,76 @@ func (s *Shell) nousRootChatCallbacks() nousui.ChatCallbacks {
 				s.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
 			}
 		},
+		OnZoomSVG: s.onNousZoomSVG,
+		OnAct:     s.onNousAct,
 		StaticOrb: s.nousStaticOrb,
 	}
+}
+
+func (s *Shell) renderNousZoomSVGLightbox() {
+	st, ok := nousZoomSVGStates.get(s)
+	if !ok || st == nil || !st.open || strings.TrimSpace(st.source) == "" {
+		return
+	}
+	c := ui.Current()
+	if c == nil {
+		return
+	}
+	tok := ui.Untrack(func() theme.Tokens { return theme.GetTokens(c.Theme()) })
+	src := st.source
+	kit.DarkroomLightbox(tok, &st.open, &st.lightbox, kit.DarkroomLightboxProps{
+		Key:         "nous-chat-svg-lightbox",
+		Title:       "科研示意图",
+		FormatBadge: "SVG",
+		RenderImage: func(zoom float32) {
+			if zoom <= 0 {
+				zoom = 1.0
+			}
+			parsed, err := ui.ParseSVG([]byte(src))
+			if err != nil {
+				ui.Row().Style(
+					style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Background(tok.DarkroomSurface),
+					style.BorderWidth(1),
+					style.BorderColor(tok.Danger),
+				).Children(func() {
+					ui.Text("SVG 预览失败：" + err.Error()).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.TextColor(tok.DangerText),
+					)
+				})
+				return
+			}
+			sz := c.Size().Peek()
+			baseW := float32(640)
+			baseH := float32(400)
+			if sz.Width > 0 {
+				baseW = min(float32(840), max(float32(320), sz.Width*0.72))
+			}
+			if sz.Height > 0 {
+				baseH = min(float32(540), max(float32(240), sz.Height*0.62))
+			}
+			ui.Row().Style(
+				style.Justify(style.Center),
+				style.Align(style.Center),
+				style.Padding(float32(tok.Spacing16)),
+				style.Radius(float32(tok.PanelRadius)),
+				style.Background(tok.DarkroomSurface),
+				style.BorderWidth(1),
+				style.BorderColor(tok.DarkroomBorder),
+				style.Overflow(style.Clip),
+			).Children(func() {
+				ui.Image(parsed).Fit(ui.Contain).Style(
+					style.Width(baseW * zoom),
+					style.Height(baseH * zoom),
+				)
+			})
+		},
+		OnClose: func() {
+			s.CloseNousZoomSVG()
+		},
+	})
 }
 
 // renderNousRootOverlays mounts the single standalone Tern-OMP overlay layer
@@ -917,6 +1455,7 @@ func (s *Shell) renderNousRootOverlays() {
 		}
 		nousui.RenderRootOverlays(store, s.nousRootChatCallbacks())
 	})
+	s.renderNousZoomSVGLightbox()
 }
 
 func (s *Shell) renderFloatingAsterNous() {

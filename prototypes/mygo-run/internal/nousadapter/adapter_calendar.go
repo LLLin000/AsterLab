@@ -1,0 +1,545 @@
+package nousadapter
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"asterlab-mygo-prototype/internal/asterdoc"
+	"asterlab-mygo-prototype/internal/schedule"
+	"asterlab-mygo-prototype/internal/vault"
+	"asterlab-mygo-prototype/internal/vivarium"
+	"github.com/LLLin000/AsterNous/pkg/host"
+	"github.com/LLLin000/AsterNous/pkg/tx"
+)
+
+type calendarAdapter struct {
+	a *adapter
+}
+
+func (c *calendarAdapter) Scheme() string { return "calendar" }
+
+func (c *calendarAdapter) Actions() []string {
+	return []string{
+		"calendar.create_event",
+		"calendar.reschedule",
+		"calendar.cascade_shift",
+		"calendar.toggle_done",
+	}
+}
+
+func (c *calendarAdapter) listAllEvents() []CalendarEntry {
+	var out []CalendarEntry
+	seen := map[string]bool{}
+	add := func(ev CalendarEntry) {
+		if ev.ID != "" && seen[ev.ID] {
+			return
+		}
+		if ev.ID != "" {
+			seen[ev.ID] = true
+		}
+		out = append(out, ev)
+	}
+
+	if c.a.p.Bridge != nil {
+		evs, exps := c.a.p.Bridge.ListCalendarEvents()
+		for _, ev := range evs {
+			add(CalendarEntry{
+				ID:         ev.ID,
+				Domain:     string(ev.Domain),
+				Kind:       string(ev.Kind),
+				DateYMD:    ev.DateYMD,
+				Title:      ev.Title,
+				Subtitle:   ev.Subtitle,
+				Severity:   string(ev.Severity),
+				SourceID:   ev.SourceID,
+				SourceType: ev.SourceType,
+				Done:       ev.Done,
+			})
+		}
+		for _, exp := range exps {
+			add(CalendarEntry{
+				ID:         exp.ID,
+				Domain:     "experiment",
+				Kind:       "experiment",
+				DateYMD:    exp.Date,
+				Title:      exp.Title,
+				Subtitle:   exp.Folder,
+				SourceID:   exp.FilePath,
+				SourceType: "vault",
+				Done:       exp.Stage == "completed",
+			})
+		}
+		return out
+	}
+
+	if c.a.p.CalendarEvents != nil {
+		for _, ev := range c.a.p.CalendarEvents() {
+			add(ev)
+		}
+	}
+
+	// Scan real vault `.asterml` files and canonical vivarium milestones (ZERO shadow files).
+	root := c.a.p.vaultRoot()
+	if v, err := vault.Open(root); err == nil {
+		if _, files, err := v.ScanTree(); err == nil {
+			for _, f := range files {
+				if f.IsTemplate || f.IsAsset || strings.TrimSpace(f.Date) == "" {
+					continue
+				}
+				add(CalendarEntry{
+					ID:         f.RelPath,
+					Domain:     "experiment",
+					Kind:       "experiment",
+					DateYMD:    f.Date,
+					Title:      firstNonEmptyStr(f.Title, f.Name),
+					Subtitle:   f.Folder,
+					SourceID:   f.RelPath,
+					SourceType: "vault",
+					Done:       f.Status == "completed",
+				})
+			}
+		}
+	}
+	if st, err := loadCanonicalPantryStore(root); err == nil && len(st.Vivarium) > 0 {
+		ins := make([]vivarium.CageInput, 0, len(st.Vivarium))
+		for _, cg := range st.Vivarium {
+			ins = append(ins, vivariumCageEngineInput(cg))
+		}
+		for _, ev := range vivarium.ProjectCalendarEvents(ins, time.Now()) {
+			add(CalendarEntry{
+				ID:         ev.ID,
+				Domain:     string(ev.Domain),
+				Kind:       string(ev.Kind),
+				DateYMD:    ev.DateYMD,
+				Title:      ev.Title,
+				Subtitle:   ev.Subtitle,
+				Severity:   string(ev.Severity),
+				SourceID:   ev.SourceID,
+				SourceType: ev.SourceType,
+				Done:       ev.Done,
+			})
+		}
+	}
+	return out
+}
+
+func (c *calendarAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
+	all := c.listAllEvents()
+	today := time.Now().Format("2006-01-02")
+
+	if u.Selector == host.SelectorSingle {
+		for _, ev := range all {
+			if ev.ID == u.ID || ev.SourceID == u.ID {
+				return map[string]any{"engine": "asterlab-live", "event": ev}, nil
+			}
+		}
+		return nil, fmt.Errorf("[NOT_FOUND] calendar event %q not found", u.ID)
+	}
+
+	var filtered []CalendarEntry
+	for _, ev := range all {
+		if q := strings.ToLower(strings.TrimSpace(u.Query)); q != "" {
+			hay := strings.ToLower(ev.ID + " " + ev.Title + " " + ev.Subtitle + " " + ev.Domain + " " + ev.Kind + " " + ev.DateYMD)
+			if !strings.Contains(hay, q) {
+				continue
+			}
+		}
+		// Legacy alias windows & explicit filters
+		matched := true
+		for k, expr := range u.Filters {
+			switch strings.ToLower(strings.TrimSpace(k)) {
+			case "window":
+				switch strings.ToLower(strings.TrimSpace(expr.Raw)) {
+				case "today":
+					if ev.DateYMD != today {
+						matched = false
+					}
+				case "week", "upcoming":
+					days := 7
+					if rawDays := u.RawQuery["days"]; len(rawDays) > 0 {
+						if d, err := strconv.Atoi(rawDays[0]); err == nil && d > 0 {
+							days = d
+						}
+					}
+					cutoff := time.Now().AddDate(0, 0, days).Format("2006-01-02")
+					if ev.DateYMD < today || ev.DateYMD > cutoff {
+						matched = false
+					}
+				}
+			case "date", "date_ymd":
+				if !host.MatchStringFilter(ev.DateYMD, expr) {
+					matched = false
+				}
+			case "domain":
+				if !host.MatchStringFilter(ev.Domain, expr) {
+					matched = false
+				}
+			case "kind":
+				if !host.MatchStringFilter(ev.Kind, expr) {
+					matched = false
+				}
+			case "severity":
+				if !host.MatchStringFilter(ev.Severity, expr) {
+					matched = false
+				}
+			case "done":
+				if !host.MatchFilter(ev.Done, expr) {
+					matched = false
+				}
+			}
+			if !matched {
+				break
+			}
+		}
+		if matched {
+			if fromVals := u.RawQuery["from"]; len(fromVals) > 0 && fromVals[0] != "" && ev.DateYMD < fromVals[0] {
+				matched = false
+			}
+			if toVals := u.RawQuery["to"]; len(toVals) > 0 && toVals[0] != "" && ev.DateYMD > toVals[0] {
+				matched = false
+			}
+		}
+		if matched {
+			filtered = append(filtered, ev)
+		}
+	}
+
+	sortBySpecs(filtered, u.Sort, func(a, b CalendarEntry, field string) int {
+		switch field {
+		case "title":
+			return strings.Compare(a.Title, b.Title)
+		case "domain":
+			return strings.Compare(a.Domain, b.Domain)
+		default:
+			return strings.Compare(a.DateYMD, b.DateYMD)
+		}
+	})
+	if u.CountOnly {
+		return map[string]any{"engine": "asterlab-live", "today": today, "total": len(filtered)}, nil
+	}
+	return map[string]any{
+		"engine": "asterlab-live",
+		"today":  today,
+		"view":   u.LegacyAlias,
+		"total":  len(filtered),
+		"events": paginateSlice(filtered, u.Offset, u.Limit),
+	}, nil
+}
+
+func (c *calendarAdapter) resolveRelPath(u host.ParsedURI, params map[string]any) string {
+	if p := strField(params, "rel_path", "file_path", "experiment_ref", "path"); p != "" {
+		return filepath.ToSlash(strings.TrimLeft(p, "/"))
+	}
+	if u.Scheme == "vault" {
+		return filepath.ToSlash(strings.TrimLeft(firstNonEmptyStr(u.Path, u.ID), "/"))
+	}
+	if u.ID != "" && strings.HasSuffix(strings.ToLower(u.ID), ".asterml") {
+		return filepath.ToSlash(strings.TrimLeft(u.ID, "/"))
+	}
+	return ""
+}
+
+func (c *calendarAdapter) Prepare(_ context.Context, action string, u host.ParsedURI, params map[string]any) (*host.WorkspaceEditPrepared, error) {
+	payload := cloneMap(params)
+	if u.Raw != "" {
+		payload["_target_uri"] = u.Raw
+	}
+	if u.ID != "" {
+		payload["_target_id"] = u.ID
+	}
+	if expr, ok := u.Filters["date"]; ok && expr.Raw != "" && strField(payload, "date", "date_ymd") == "" {
+		payload["date"] = expr.Raw
+	}
+	rel := c.resolveRelPath(u, payload)
+	if rel != "" {
+		payload["_rel_path"] = rel
+	}
+
+	var summary string
+	autoApprove := false
+
+	switch action {
+	case "calendar.create_event":
+		title := strField(payload, "title")
+		if title == "" {
+			return nil, fmt.Errorf("[INVALID_ARGS] calendar.create_event requires title")
+		}
+		dateYMD := firstNonEmptyStr(strField(payload, "date", "date_ymd"), time.Now().Format("2006-01-02"))
+		payload["date"] = dateYMD
+		summary = fmt.Sprintf("Schedule experiment %q on %s", title, dateYMD)
+
+	case "calendar.reschedule":
+		if rel == "" {
+			return nil, fmt.Errorf("[INVALID_ARGS] calendar.reschedule requires vault://<relpath> target or experiment_ref")
+		}
+		newDate := strField(payload, "new_date", "date", "date_ymd")
+		delta, hasDelta := intField(payload, "delta_days", "days")
+		if newDate == "" && !hasDelta {
+			return nil, fmt.Errorf("[INVALID_ARGS] calendar.reschedule requires new_date or delta_days")
+		}
+		if newDate != "" {
+			summary = fmt.Sprintf("Reschedule %s -> %s", rel, newDate)
+		} else {
+			summary = fmt.Sprintf("Reschedule %s by %+dd", rel, delta)
+		}
+
+	case "calendar.cascade_shift":
+		if rel == "" {
+			return nil, fmt.Errorf("[INVALID_ARGS] calendar.cascade_shift requires vault://<relpath> target or experiment_ref")
+		}
+		delta, hasDelta := intField(payload, "delta_days", "days")
+		newDate := strField(payload, "new_date", "date")
+		if !hasDelta && newDate == "" {
+			return nil, fmt.Errorf("[INVALID_ARGS] calendar.cascade_shift requires delta_days or new_date")
+		}
+		if hasDelta {
+			summary = fmt.Sprintf("Cascade-shift %s by %+dd", rel, delta)
+		} else {
+			summary = fmt.Sprintf("Cascade-shift %s -> %s", rel, newDate)
+		}
+
+	case "calendar.toggle_done":
+		autoApprove = true
+		evID := firstNonEmptyStr(u.ID, strField(payload, "event_id", "milestone_id", "id"))
+		if evID == "" {
+			return nil, fmt.Errorf("[INVALID_ARGS] calendar.toggle_done requires event id")
+		}
+		payload["_event_id"] = evID
+		summary = fmt.Sprintf("Toggle completion for calendar event %s", evID)
+
+	default:
+		return nil, fmt.Errorf("[UNKNOWN_ACTION] unsupported calendar action %q", action)
+	}
+
+	return &host.WorkspaceEditPrepared{
+		Action:      action,
+		Target:      u.Raw,
+		Summary:     summary,
+		DiffPreview: tx.UnifiedDiff("", summary+"\n", firstNonEmptyStr(rel, "vault/.asterml")),
+		AutoApprove: autoApprove,
+		Payload:     payload,
+	}, nil
+}
+
+func (c *calendarAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPrepared) (*host.WorkspaceEditResult, error) {
+	params := prepared.Payload
+	if params == nil {
+		params = map[string]any{}
+	}
+	root := c.a.p.vaultRoot()
+
+	switch prepared.Action {
+	case "calendar.create_event":
+		title := strField(params, "title")
+		dateYMD := firstNonEmptyStr(strField(params, "date", "date_ymd"), time.Now().Format("2006-01-02"))
+		startTime := strField(params, "start_time", "time")
+		folder := strField(params, "folder")
+
+		var relPath string
+		if c.a.p.Bridge != nil {
+			var err error
+			relPath, err = c.a.p.Bridge.CreateExperimentOnDate(folder, dateYMD, startTime)
+			if err != nil {
+				return nil, err
+			}
+			// Stamp requested title into the newly created canonical `.asterml` file.
+			abs := filepath.Join(root, filepath.FromSlash(relPath))
+			if raw, rErr := os.ReadFile(abs); rErr == nil {
+				next := asterdoc.SetFrontmatterMetadata(string(raw), title, dateYMD, "")
+				_ = os.WriteFile(abs, []byte(next), 0o644)
+			}
+		} else {
+			slug := slugID("exp", firstNonEmptyStr(strField(params, "_target_id"), title))
+			relPath = slug + ".asterml"
+			if folder != "" {
+				relPath = filepath.ToSlash(filepath.Join(folder, relPath))
+			}
+			abs := filepath.Join(root, filepath.FromSlash(relPath))
+			if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+				return nil, err
+			}
+			body := fmt.Sprintf("---\nasterml: \"2.1\"\ntitle: %s\ndate: %s\nstage: planned\n---\n\n# %s\n", title, dateYMD, title)
+			if startTime != "" {
+				body = asterdoc.SetFrontmatterStartTime(body, startTime)
+			}
+			if err := os.WriteFile(abs, []byte(body), 0o644); err != nil {
+				return nil, err
+			}
+		}
+		c.a.notifyWorkspaceMutated("calendar", relPath)
+		return &host.WorkspaceEditResult{
+			OK:          true,
+			Action:      prepared.Action,
+			Target:      prepared.Target,
+			Summary:     fmt.Sprintf("Scheduled %q on %s (%s)", title, dateYMD, relPath),
+			AffectedIDs: []string{relPath},
+			Data:        map[string]any{"rel_path": relPath, "date": dateYMD, "title": title},
+		}, nil
+
+	case "calendar.reschedule", "calendar.cascade_shift":
+		cascade := prepared.Action == "calendar.cascade_shift"
+		rel := strField(params, "_rel_path")
+		abs := filepath.Join(root, filepath.FromSlash(rel))
+		rawBytes, err := os.ReadFile(abs)
+		if err != nil {
+			return nil, fmt.Errorf("[NOT_FOUND] experiment %q: %w", rel, err)
+		}
+		fm, _, _ := asterdoc.ScanFrontmatter(string(rawBytes))
+		oldDate := asterdoc.NormalizeDateYMD(fm.ScheduledDate)
+		newDate := asterdoc.NormalizeDateYMD(strField(params, "new_date", "date", "date_ymd"))
+		deltaDays, hasDelta := intField(params, "delta_days", "days")
+		if newDate == "" && hasDelta {
+			baseDate := oldDate
+			if baseDate == "" {
+				baseDate = time.Now().Format("2006-01-02")
+			}
+			if baseT, pErr := time.ParseInLocation("2006-01-02", baseDate, time.Local); pErr == nil {
+				newDate = baseT.AddDate(0, 0, deltaDays).Format("2006-01-02")
+			}
+		} else if !hasDelta && oldDate != "" && newDate != "" {
+			if t1, e1 := time.ParseInLocation("2006-01-02", oldDate, time.Local); e1 == nil {
+				if t2, e2 := time.ParseInLocation("2006-01-02", newDate, time.Local); e2 == nil {
+					deltaDays = int(math.Round(t2.Sub(t1).Hours() / 24.0))
+				}
+			}
+		}
+		if newDate == "" {
+			return nil, fmt.Errorf("[INVALID_ARGS] unable to compute target date for %s", rel)
+		}
+		startTime := strField(params, "start_time", "new_start_time")
+
+		if c.a.p.Bridge != nil {
+			if err := c.a.p.Bridge.RescheduleExperiment(rel, newDate, startTime, cascade); err != nil {
+				return nil, err
+			}
+		} else {
+			next := asterdoc.SetFrontmatterMetadata(string(rawBytes), "", newDate, "")
+			if startTime != "" {
+				next = asterdoc.SetFrontmatterStartTime(next, startTime)
+			}
+			if err := os.WriteFile(abs, []byte(next), 0o644); err != nil {
+				return nil, err
+			}
+			if cascade && deltaDays != 0 {
+				// Shift any linked vivarium cage milestones in canonical pantry.jsonl.
+				if st, sErr := loadCanonicalPantryStore(root); sErr == nil && len(st.Vivarium) > 0 {
+					changedViv := false
+					for i := range st.Vivarium {
+						ref := strings.TrimSpace(st.Vivarium[i].ExperimentRef)
+						if ref != "" && (strings.EqualFold(ref, rel) || strings.EqualFold(ref, fm.Title)) {
+							upd, uErr := vivarium.ShiftCageMilestones([]vivarium.CageInput{vivariumCageEngineInput(st.Vivarium[i])}, deltaDays)
+							if uErr == nil && len(upd) == 1 {
+								st.Vivarium[i].Milestones = upd[0].Milestones
+								changedViv = true
+							}
+						}
+					}
+					if changedViv {
+						_ = saveCanonicalPantryStore(root, st)
+					}
+				}
+			}
+		}
+		c.a.notifyWorkspaceMutated("calendar", rel)
+		return &host.WorkspaceEditResult{
+			OK:          true,
+			Action:      prepared.Action,
+			Target:      prepared.Target,
+			Summary:     fmt.Sprintf("Rescheduled %s -> %s (cascade=%v, delta=%+dd)", rel, newDate, cascade, deltaDays),
+			AffectedIDs: []string{rel},
+			Data:        map[string]any{"rel_path": rel, "new_date": newDate, "delta_days": deltaDays, "cascade": cascade},
+		}, nil
+
+	case "calendar.toggle_done":
+		evID := strField(params, "_event_id", "event_id", "milestone_id", "id")
+		sourceID := strField(params, "source_id", "cage_id")
+		msID := strField(params, "milestone_id")
+		if msID == "" {
+			msID = evID
+		}
+		if c.a.p.Bridge != nil {
+			evs, _ := c.a.p.Bridge.ListCalendarEvents()
+			for _, ev := range evs {
+				if ev.ID == evID || ev.MilestoneID == evID {
+					lbl, done, err := c.a.p.Bridge.ToggleCalendarEventDone(ev)
+					if err != nil {
+						return nil, err
+					}
+					c.a.notifyWorkspaceMutated("calendar", ev.ID)
+					return &host.WorkspaceEditResult{
+						OK:          true,
+						Action:      prepared.Action,
+						Target:      prepared.Target,
+						Summary:     fmt.Sprintf("Toggled %q done=%v", lbl, done),
+						AffectedIDs: []string{ev.ID},
+						Data:        map[string]any{"title": lbl, "done": done},
+					}, nil
+				}
+			}
+			if sourceID != "" && msID != "" {
+				lbl, done, err := c.a.p.Bridge.ToggleCalendarEventDone(schedule.Event{
+					Domain:      schedule.DomainVivarium,
+					SourceID:    sourceID,
+					MilestoneID: msID,
+				})
+				if err != nil {
+					return nil, err
+				}
+				c.a.notifyWorkspaceMutated("calendar", msID)
+				return &host.WorkspaceEditResult{
+					OK:          true,
+					Action:      prepared.Action,
+					Target:      prepared.Target,
+					Summary:     fmt.Sprintf("Toggled %q done=%v", lbl, done),
+					AffectedIDs: []string{msID},
+					Data:        map[string]any{"title": lbl, "done": done},
+				}, nil
+			}
+		}
+		// Headless: toggle matching vivarium milestone in canonical pantry.jsonl.
+		st, err := loadCanonicalPantryStore(root)
+		if err != nil {
+			return nil, err
+		}
+		for i := range st.Vivarium {
+			if sourceID != "" && st.Vivarium[i].ID != sourceID {
+				continue
+			}
+			for j := range st.Vivarium[i].Milestones {
+				ms := &st.Vivarium[i].Milestones[j]
+				if ms.ID == msID || ms.ID == evID || strings.HasSuffix(evID, ":"+ms.ID) {
+					if explicit, ok := boolField(params, "done"); ok {
+						ms.Done = explicit
+					} else {
+						ms.Done = !ms.Done
+					}
+					if ms.Done {
+						ms.DoneAt = time.Now().Format("2006-01-02")
+					} else {
+						ms.DoneAt = ""
+					}
+					if err := saveCanonicalPantryStore(root, st); err != nil {
+						return nil, err
+					}
+					c.a.notifyWorkspaceMutated("calendar", ms.ID)
+					return &host.WorkspaceEditResult{
+						OK:          true,
+						Action:      prepared.Action,
+						Target:      prepared.Target,
+						Summary:     fmt.Sprintf("Toggled milestone %q done=%v", ms.Title, ms.Done),
+						AffectedIDs: []string{ms.ID},
+						Data:        map[string]any{"milestone_id": ms.ID, "done": ms.Done},
+					}, nil
+				}
+			}
+		}
+		return nil, fmt.Errorf("[NOT_FOUND] calendar event %q not found", evID)
+	}
+	return nil, fmt.Errorf("[UNKNOWN_ACTION] unsupported calendar action %q", prepared.Action)
+}

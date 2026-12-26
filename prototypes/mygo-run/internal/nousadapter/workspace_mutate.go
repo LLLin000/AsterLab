@@ -1,27 +1,20 @@
 package nousadapter
 
 import (
-	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"os"
-	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/LLLin000/AsterNous/pkg/host"
-	"github.com/LLLin000/AsterNous/pkg/tx"
 )
 
-// Compile-time check: adapter satisfies symmetric WorkspaceMutateHost.
-var _ host.WorkspaceMutateHost = (*adapter)(nil)
-
-// workspaceEditPayload is the flexible JSON request shape accepted by
-// edit(uri, ...) for workspace/UI schemes (pantry, vivarium, calendar, timer,
-// run, krt, gallery, app, cfg). Callers may place fields either inside "props"
-// or at the top level.
+// workspaceEditPayload is the legacy JSON request shape accepted by
+// edit(uri, ...) for workspace/UI schemes. All calls are cleanly translated
+// into canonical ActionRequests and routed through WorkspaceBus (ZERO shadow
+// files).
 type workspaceEditPayload struct {
 	Action string         `json:"action"`
 	URI    string         `json:"uri"`
@@ -65,7 +58,11 @@ func floatField(m map[string]any, keys ...string) (float64, bool) {
 			switch x := v.(type) {
 			case float64:
 				return x, true
+			case float32:
+				return float64(x), true
 			case int:
+				return float64(x), true
+			case int64:
 				return float64(x), true
 			case json.Number:
 				if f, err := x.Float64(); err == nil {
@@ -86,622 +83,6 @@ func boolField(m map[string]any, keys ...string) (bool, bool) {
 		}
 	}
 	return false, false
-}
-
-func (a *adapter) PrepareWorkspaceEdit(uri, argsJSON string) (diffPreview string, autoApprove bool, err error) {
-	u, err := url.Parse(strings.TrimSpace(uri))
-	if err != nil {
-		return "", false, fmt.Errorf("[INVALID_ARGS] invalid workspace URI %q: %w", uri, err)
-	}
-	scheme := strings.ToLower(u.Scheme)
-	hostPart := strings.ToLower(u.Host)
-	pathPart := strings.Trim(strings.TrimPrefix(u.Path, "/"), "/")
-	payload, fields, err := decodeWorkspacePayload(argsJSON)
-	if err != nil {
-		return "", false, err
-	}
-
-	switch scheme {
-	case "pantry":
-		rec, oldJSON, err := a.buildPantryMutation(hostPart, pathPart, fields)
-		if err != nil {
-			return "", false, err
-		}
-		newJSON, _ := json.MarshalIndent(rec, "", "  ")
-		return tx.UnifiedDiff(oldJSON, string(newJSON)+"\n", ".asterlab/pantry.jsonl"), false, nil
-
-	case "vivarium":
-		rec, oldJSON, err := a.buildVivariumMutation(hostPart, pathPart, fields)
-		if err != nil {
-			return "", false, err
-		}
-		newJSON, _ := json.MarshalIndent(rec, "", "  ")
-		return tx.UnifiedDiff(oldJSON, string(newJSON)+"\n", ".asterlab/pantry.jsonl"), false, nil
-
-	case "calendar":
-		rec, oldJSON, err := a.buildCalendarMutation(hostPart, pathPart, fields)
-		if err != nil {
-			return "", false, err
-		}
-		newJSON, _ := json.MarshalIndent(rec, "", "  ")
-		return tx.UnifiedDiff(oldJSON, string(newJSON)+"\n", ".asterlab/calendar-notes.jsonl"), false, nil
-
-	case "timer":
-		act, id, sec, title, err := parseTimerMutation(hostPart, pathPart, payload.Action, fields)
-		if err != nil {
-			return "", false, err
-		}
-		return fmt.Sprintf("timer %s (%s): %s [%ds]", act, id, title, sec), true, nil
-
-	case "run":
-		ops, err := a.buildRunOps(hostPart, pathPart, payload.Action, fields)
-		if err != nil {
-			return "", false, err
-		}
-		diff, err := a.PreviewEdit("", ops)
-		if err != nil {
-			return "", false, err
-		}
-		return diff, false, nil
-
-	case "krt":
-		rec, oldJSON, err := a.buildKRTMutation(hostPart, pathPart, fields)
-		if err != nil {
-			return "", false, err
-		}
-		newJSON, _ := json.MarshalIndent(rec, "", "  ")
-		return tx.UnifiedDiff(oldJSON, string(newJSON)+"\n", ".asterlab/krt.jsonl"), false, nil
-
-	case "gallery":
-		relPath, entry, oldJSON, err := a.buildGalleryMutation(hostPart, pathPart, fields)
-		if err != nil {
-			return "", false, err
-		}
-		newJSON, _ := json.MarshalIndent(entry, "", "  ")
-		return tx.UnifiedDiff(oldJSON, string(newJSON)+"\n", ".asterlab/gallery-meta.json ("+relPath+")"), false, nil
-
-	case "app":
-		act, target, err := parseAppMutation(hostPart, pathPart, payload.Action, fields)
-		if err != nil {
-			return "", false, err
-		}
-		return fmt.Sprintf("app.%s -> %s", act, target), true, nil
-
-	case "cfg":
-		key, val, oldJSON, err := a.buildCfgMutation(hostPart, pathPart, fields)
-		if err != nil {
-			return "", false, err
-		}
-		newJSON, _ := json.MarshalIndent(map[string]any{key: val}, "", "  ")
-		return tx.UnifiedDiff(oldJSON, string(newJSON)+"\n", ".asterlab/vault-prefs.json"), false, nil
-
-	default:
-		return "", false, fmt.Errorf("[UNSUPPORTED_SCHEME] workspace edit is not supported for scheme %q", scheme)
-	}
-}
-
-func (a *adapter) CommitWorkspaceEdit(uri, argsJSON string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(uri))
-	if err != nil {
-		return "", fmt.Errorf("[INVALID_ARGS] invalid workspace URI %q: %w", uri, err)
-	}
-	scheme := strings.ToLower(u.Scheme)
-	hostPart := strings.ToLower(u.Host)
-	pathPart := strings.Trim(strings.TrimPrefix(u.Path, "/"), "/")
-	payload, fields, err := decodeWorkspacePayload(argsJSON)
-	if err != nil {
-		return "", err
-	}
-
-	switch scheme {
-	case "pantry":
-		rec, _, err := a.buildPantryMutation(hostPart, pathPart, fields)
-		if err != nil {
-			return "", err
-		}
-		if err := appendJSONLRecord(filepath.Join(a.p.vaultRoot(), ".asterlab", "pantry.jsonl"), rec); err != nil {
-			return "", err
-		}
-		id, _ := rec["id"].(string)
-		a.notifyWorkspaceMutated("pantry", id)
-		return marshalJSON(map[string]any{"ok": true, "scheme": "pantry", "id": id, "record": rec})
-
-	case "vivarium":
-		rec, _, err := a.buildVivariumMutation(hostPart, pathPart, fields)
-		if err != nil {
-			return "", err
-		}
-		if err := appendJSONLRecord(filepath.Join(a.p.vaultRoot(), ".asterlab", "pantry.jsonl"), rec); err != nil {
-			return "", err
-		}
-		id, _ := rec["id"].(string)
-		a.notifyWorkspaceMutated("vivarium", id)
-		return marshalJSON(map[string]any{"ok": true, "scheme": "vivarium", "id": id, "record": rec})
-
-	case "calendar":
-		rec, _, err := a.buildCalendarMutation(hostPart, pathPart, fields)
-		if err != nil {
-			return "", err
-		}
-		if err := appendJSONLRecord(filepath.Join(a.p.vaultRoot(), ".asterlab", "calendar-notes.jsonl"), rec); err != nil {
-			return "", err
-		}
-		id, _ := rec["id"].(string)
-		a.notifyWorkspaceMutated("calendar", id)
-		return marshalJSON(map[string]any{"ok": true, "scheme": "calendar", "id": id, "event": rec})
-
-	case "timer":
-		act, id, sec, title, err := parseTimerMutation(hostPart, pathPart, payload.Action, fields)
-		if err != nil {
-			return "", err
-		}
-		if a.p.OnTimerAction != nil {
-			if err := a.p.OnTimerAction(act, id, sec, title); err != nil {
-				return "", err
-			}
-		} else {
-			// Headless fallback persistence.
-			state := map[string]any{
-				"id":         id,
-				"action":     act,
-				"title":      title,
-				"seconds":    sec,
-				"updated_at": time.Now().UTC().Format(time.RFC3339),
-			}
-			if err := writeAtomicJSON(filepath.Join(a.p.vaultRoot(), ".asterlab", "bench-timer.json"), state); err != nil {
-				return "", err
-			}
-		}
-		a.notifyWorkspaceMutated("timer", id)
-		return marshalJSON(map[string]any{"ok": true, "scheme": "timer", "action": act, "id": id, "seconds": sec, "title": title})
-
-	case "run":
-		ops, err := a.buildRunOps(hostPart, pathPart, payload.Action, fields)
-		if err != nil {
-			return "", err
-		}
-		idemKey := fmt.Sprintf("run-%d", time.Now().UnixNano())
-		res, err := a.CommitEdit(a.DiskHash(), idemKey, ops)
-		if err != nil {
-			return "", err
-		}
-		a.notifyWorkspaceMutated("run", pathPart)
-		return marshalJSON(map[string]any{"ok": true, "scheme": "run", "commit": res})
-
-	case "krt":
-		rec, _, err := a.buildKRTMutation(hostPart, pathPart, fields)
-		if err != nil {
-			return "", err
-		}
-		if err := appendJSONLRecord(filepath.Join(a.p.vaultRoot(), ".asterlab", "krt.jsonl"), rec); err != nil {
-			return "", err
-		}
-		id, _ := rec["id"].(string)
-		a.notifyWorkspaceMutated("krt", id)
-		return marshalJSON(map[string]any{"ok": true, "scheme": "krt", "id": id, "entry": rec})
-
-	case "gallery":
-		relPath, entry, _, err := a.buildGalleryMutation(hostPart, pathPart, fields)
-		if err != nil {
-			return "", err
-		}
-		metaPath := filepath.Join(a.p.vaultRoot(), ".asterlab", "gallery-meta.json")
-		all := loadJSONMap(metaPath)
-		all[relPath] = entry
-		if err := writeAtomicJSON(metaPath, all); err != nil {
-			return "", err
-		}
-		a.notifyWorkspaceMutated("gallery", relPath)
-		return marshalJSON(map[string]any{"ok": true, "scheme": "gallery", "rel_path": relPath, "meta": entry})
-
-	case "app":
-		act, target, err := parseAppMutation(hostPart, pathPart, payload.Action, fields)
-		if err != nil {
-			return "", err
-		}
-		if a.p.OnAppAction != nil {
-			if err := a.p.OnAppAction(act, target, fields); err != nil {
-				return "", err
-			}
-		}
-		return marshalJSON(map[string]any{"ok": true, "scheme": "app", "action": act, "target": target})
-
-	case "cfg":
-		key, val, _, err := a.buildCfgMutation(hostPart, pathPart, fields)
-		if err != nil {
-			return "", err
-		}
-		prefsPath := filepath.Join(a.p.vaultRoot(), ".asterlab", "vault-prefs.json")
-		all := loadJSONMap(prefsPath)
-		all[key] = val
-		if err := writeAtomicJSON(prefsPath, all); err != nil {
-			return "", err
-		}
-		a.notifyWorkspaceMutated("cfg", key)
-		return marshalJSON(map[string]any{"ok": true, "scheme": "cfg", "key": key, "value": val})
-
-	default:
-		return "", fmt.Errorf("[UNSUPPORTED_SCHEME] workspace edit is not supported for scheme %q", scheme)
-	}
-}
-
-func (a *adapter) notifyWorkspaceMutated(scheme, id string) {
-	if a.p.OnWorkspaceMutated != nil {
-		a.p.OnWorkspaceMutated(scheme, id)
-	}
-}
-
-// --- Per-scheme builders & validators ---
-
-func (a *adapter) buildPantryMutation(hostPart, pathPart string, fields map[string]any) (map[string]any, string, error) {
-	recType := "reagent"
-	if hostPart == "box" || hostPart == "boxes" || strings.EqualFold(strField(fields, "type"), "box") {
-		recType = "box"
-	}
-	id := resolveRecordID(hostPart, pathPart, fields, "reagent")
-	if id == "" {
-		name := strField(fields, "name")
-		if name == "" {
-			return nil, "", fmt.Errorf("[INVALID_ARGS] pantry edit requires id or name")
-		}
-		id = slugID(recType, name)
-	}
-	existing := findLatestJSONLRecord(filepath.Join(a.p.vaultRoot(), ".asterlab", "pantry.jsonl"), recType, id)
-	oldJSON := ""
-	if existing != nil {
-		b, _ := json.MarshalIndent(existing, "", "  ")
-		oldJSON = string(b) + "\n"
-	}
-	rec := mergeMaps(existing, fields)
-	rec["type"] = recType
-	rec["id"] = id
-	if strField(rec, "name") == "" {
-		rec["name"] = id
-	}
-	rec["updated_at"] = time.Now().UTC().Format(time.RFC3339)
-	return rec, oldJSON, nil
-}
-
-func (a *adapter) buildVivariumMutation(hostPart, pathPart string, fields map[string]any) (map[string]any, string, error) {
-	id := resolveRecordID(hostPart, pathPart, fields, "cage")
-	if id == "" {
-		name := strField(fields, "name", "cage_code", "strain")
-		if name == "" {
-			return nil, "", fmt.Errorf("[INVALID_ARGS] vivarium edit requires id, cage_code, or name")
-		}
-		id = slugID("viv", name)
-	}
-	existing := findLatestJSONLRecord(filepath.Join(a.p.vaultRoot(), ".asterlab", "pantry.jsonl"), "vivarium", id)
-	oldJSON := ""
-	if existing != nil {
-		b, _ := json.MarshalIndent(existing, "", "  ")
-		oldJSON = string(b) + "\n"
-	}
-	rec := mergeMaps(existing, fields)
-	rec["type"] = "vivarium"
-	rec["id"] = id
-	if strField(rec, "name") == "" {
-		rec["name"] = strField(rec, "cage_code", "strain")
-		if rec["name"] == "" {
-			rec["name"] = id
-		}
-	}
-	rec["updated_at"] = time.Now().UTC().Format(time.RFC3339)
-	return rec, oldJSON, nil
-}
-
-func (a *adapter) buildCalendarMutation(hostPart, pathPart string, fields map[string]any) (map[string]any, string, error) {
-	id := resolveRecordID(hostPart, pathPart, fields, "event")
-	if id == "" {
-		title := strField(fields, "title")
-		if title == "" {
-			return nil, "", fmt.Errorf("[INVALID_ARGS] calendar edit requires id or title")
-		}
-		id = slugID("cal", title)
-	}
-	calPath := filepath.Join(a.p.vaultRoot(), ".asterlab", "calendar-notes.jsonl")
-	existing := findLatestJSONLRecord(calPath, "", id)
-	oldJSON := ""
-	if existing != nil {
-		b, _ := json.MarshalIndent(existing, "", "  ")
-		oldJSON = string(b) + "\n"
-	}
-	rec := mergeMaps(existing, fields)
-	rec["id"] = id
-	if hostPart == "done" {
-		rec["done"] = true
-	}
-	if strField(rec, "date_ymd") == "" {
-		rec["date_ymd"] = time.Now().Format("2006-01-02")
-	}
-	if strField(rec, "title") == "" {
-		return nil, "", fmt.Errorf("[INVALID_ARGS] calendar event requires title")
-	}
-	if strField(rec, "domain") == "" {
-		rec["domain"] = "lab"
-	}
-	if strField(rec, "kind") == "" {
-		rec["kind"] = "note"
-	}
-	rec["updated_at"] = time.Now().UTC().Format(time.RFC3339)
-	return rec, oldJSON, nil
-}
-
-func parseTimerMutation(hostPart, pathPart, action string, fields map[string]any) (act, id string, sec int, title string, err error) {
-	act = strings.ToLower(strings.TrimSpace(action))
-	if act == "" {
-		switch hostPart {
-		case "start", "pause", "resume", "reset", "stop":
-			act = hostPart
-		default:
-			act = strings.ToLower(strField(fields, "command", "state"))
-		}
-	}
-	if act == "" {
-		act = "start"
-	}
-	switch act {
-	case "start", "pause", "resume", "reset", "stop":
-	default:
-		return "", "", 0, "", fmt.Errorf("[INVALID_ARGS] unsupported timer action %q (use start|pause|resume|reset|stop)", act)
-	}
-	id = pathPart
-	if id == "" && hostPart != "" && hostPart != act {
-		id = hostPart
-	}
-	if id == "" {
-		id = strField(fields, "id")
-	}
-	if id == "" {
-		id = "bench-timer"
-	}
-	if sVal, ok := floatField(fields, "seconds", "duration_sec"); ok && sVal > 0 {
-		sec = int(sVal)
-	} else if mVal, ok := floatField(fields, "minutes", "duration_min"); ok && mVal > 0 {
-		sec = int(mVal * 60)
-	}
-	title = strField(fields, "title", "label")
-	if title == "" {
-		title = "Bench Countdown"
-	}
-	return act, id, sec, title, nil
-}
-
-func (a *adapter) buildRunOps(hostPart, pathPart, action string, fields map[string]any) ([]tx.EditOp, error) {
-	cmd := strings.ToLower(strings.TrimSpace(action))
-	if cmd == "" {
-		cmd = hostPart
-	}
-	switch cmd {
-	case "check", "lab.check":
-		target := pathPart
-		if target == "" {
-			target = strField(fields, "target_block_id", "item_id", "step_id")
-		}
-		if target == "" {
-			return nil, fmt.Errorf("[INVALID_ARGS] run://check requires target_block_id or path")
-		}
-		checked, _ := boolField(fields, "checked", "done")
-		args := map[string]any{"checked": checked}
-		for k, v := range fields {
-			args[k] = v
-		}
-		return []tx.EditOp{{CommandID: "lab.check", TargetBlockID: target, Args: args}}, nil
-
-	case "actual", "param_actual", "lab.param_actual":
-		target := pathPart
-		if target == "" {
-			target = strField(fields, "target_block_id", "module_id")
-		}
-		if target == "" {
-			return nil, fmt.Errorf("[INVALID_ARGS] run://actual requires target_block_id or path")
-		}
-		return []tx.EditOp{{CommandID: "lab.param_actual", TargetBlockID: target, Args: fields}}, nil
-
-	case "plate_exclude", "lab.plate_exclude":
-		target := pathPart
-		if target == "" {
-			target = strField(fields, "target_block_id", "plate_id")
-		}
-		if target == "" {
-			return nil, fmt.Errorf("[INVALID_ARGS] run://plate_exclude requires plate_id/target_block_id")
-		}
-		return []tx.EditOp{{CommandID: "lab.plate_exclude", TargetBlockID: target, Args: fields}}, nil
-
-	case "note", "append_note", "doc.append_note":
-		note := strField(fields, "note", "text", "content")
-		if note == "" {
-			return nil, fmt.Errorf("[INVALID_ARGS] run://note requires note/text")
-		}
-		return []tx.EditOp{{CommandID: "doc.append_note", Args: map[string]any{"note": note}}}, nil
-
-	default:
-		return nil, fmt.Errorf("[INVALID_ARGS] unsupported run:// action %q (use check|actual|plate_exclude|note)", cmd)
-	}
-}
-
-func (a *adapter) buildKRTMutation(hostPart, pathPart string, fields map[string]any) (map[string]any, string, error) {
-	id := resolveRecordID(hostPart, pathPart, fields, "entry")
-	if id == "" {
-		name := strField(fields, "name", "reagent", "identifier")
-		if name == "" {
-			return nil, "", fmt.Errorf("[INVALID_ARGS] krt edit requires id, name, or identifier")
-		}
-		id = slugID("krt", name)
-	}
-	krtPath := filepath.Join(a.p.vaultRoot(), ".asterlab", "krt.jsonl")
-	existing := findLatestJSONLRecord(krtPath, "", id)
-	oldJSON := ""
-	if existing != nil {
-		b, _ := json.MarshalIndent(existing, "", "  ")
-		oldJSON = string(b) + "\n"
-	}
-	rec := mergeMaps(existing, fields)
-	rec["id"] = id
-	if strField(rec, "reagent_type", "category") == "" {
-		rec["reagent_type"] = "Reagent"
-	}
-	if strField(rec, "name") == "" {
-		rec["name"] = id
-	}
-	rec["updated_at"] = time.Now().UTC().Format(time.RFC3339)
-	return rec, oldJSON, nil
-}
-
-func (a *adapter) buildGalleryMutation(hostPart, pathPart string, fields map[string]any) (string, map[string]any, string, error) {
-	relPath := pathPart
-	if relPath == "" {
-		relPath = strField(fields, "rel_path", "path", "file")
-	}
-	relPath = filepath.ToSlash(filepath.Clean(strings.TrimSpace(relPath)))
-	if relPath == "" || relPath == "." || strings.HasPrefix(relPath, "..") || filepath.IsAbs(relPath) {
-		return "", nil, "", fmt.Errorf("[INVALID_ARGS] gallery edit requires a safe vault-relative image path")
-	}
-	metaPath := filepath.Join(a.p.vaultRoot(), ".asterlab", "gallery-meta.json")
-	all := loadJSONMap(metaPath)
-	var existing map[string]any
-	oldJSON := ""
-	if prev, ok := all[relPath].(map[string]any); ok {
-		existing = prev
-		b, _ := json.MarshalIndent(prev, "", "  ")
-		oldJSON = string(b) + "\n"
-	}
-	entry := mergeMaps(existing, fields)
-	entry["rel_path"] = relPath
-	entry["updated_at"] = time.Now().UTC().Format(time.RFC3339)
-	return relPath, entry, oldJSON, nil
-}
-
-func parseAppMutation(hostPart, pathPart, action string, fields map[string]any) (act, target string, err error) {
-	act = strings.ToLower(strings.TrimSpace(action))
-	if act == "" {
-		act = hostPart
-	}
-	target = pathPart
-	if target == "" {
-		target = strField(fields, "target", "page", "file", "block_id", "tab")
-	}
-	switch act {
-	case "navigate", "open", "focus", "open_file", "export", "mode":
-		if target == "" {
-			return "", "", fmt.Errorf("[INVALID_ARGS] app://%s requires a target (e.g. calendar, gallery, pantry, krt, or relpath)", act)
-		}
-		return act, target, nil
-	default:
-		return "", "", fmt.Errorf("[INVALID_ARGS] unsupported app:// action %q (use navigate|open|focus|open_file|export|mode)", act)
-	}
-}
-
-func (a *adapter) buildCfgMutation(hostPart, pathPart string, fields map[string]any) (string, any, string, error) {
-	key := pathPart
-	if key == "" && hostPart != "" && hostPart != "set" && hostPart != "prefs" {
-		key = hostPart
-	}
-	if key == "" {
-		key = strField(fields, "key")
-	}
-	key = strings.TrimSpace(key)
-	if key == "" {
-		return "", nil, "", fmt.Errorf("[INVALID_ARGS] cfg edit requires a preference key")
-	}
-	low := strings.ToLower(key)
-	for _, blocked := range []string{"api_key", "apikey", "secret", "token", "password", "credential"} {
-		if strings.Contains(low, blocked) {
-			return "", nil, "", fmt.Errorf("[SECURITY_BLOCKED] cfg:// cannot read or write secret key %q", key)
-		}
-	}
-	val, ok := fields["value"]
-	if !ok {
-		return "", nil, "", fmt.Errorf("[INVALID_ARGS] cfg edit requires a value field")
-	}
-	prefsPath := filepath.Join(a.p.vaultRoot(), ".asterlab", "vault-prefs.json")
-	all := loadJSONMap(prefsPath)
-	oldJSON := ""
-	if prev, exists := all[key]; exists {
-		b, _ := json.MarshalIndent(map[string]any{key: prev}, "", "  ")
-		oldJSON = string(b) + "\n"
-	}
-	return key, val, oldJSON, nil
-}
-
-// --- Symmetric read helpers for new P1 schemes (krt://, gallery://, cfg://, calendar-notes) ---
-
-func (a *adapter) readExtraWorkspaceSchemes(scheme, hostPart, pathPart, qLower string, offset, limit int) (string, bool, error) {
-	switch scheme {
-	case "krt":
-		items := loadAllLatestJSONL(filepath.Join(a.p.vaultRoot(), ".asterlab", "krt.jsonl"))
-		filtered := filterMapRecords(items, qLower)
-		out, err := marshalJSON(map[string]any{
-			"engine":  "asterlab-live",
-			"total":   len(filtered),
-			"entries": sliceAny(filtered, offset, limit),
-		})
-		return out, true, err
-
-	case "gallery":
-		metaPath := filepath.Join(a.p.vaultRoot(), ".asterlab", "gallery-meta.json")
-		all := loadJSONMap(metaPath)
-		keys := make([]string, 0, len(all))
-		for k := range all {
-			if qLower == "" || strings.Contains(strings.ToLower(k), qLower) {
-				keys = append(keys, k)
-			}
-		}
-		sort.Strings(keys)
-		items := make([]any, 0, len(keys))
-		for _, k := range keys {
-			items = append(items, all[k])
-		}
-		out, err := marshalJSON(map[string]any{
-			"engine": "asterlab-live",
-			"total":  len(items),
-			"items":  sliceAny(items, offset, limit),
-		})
-		return out, true, err
-
-	case "cfg":
-		prefsPath := filepath.Join(a.p.vaultRoot(), ".asterlab", "vault-prefs.json")
-		all := loadJSONMap(prefsPath)
-		safe := make(map[string]any, len(all))
-		for k, v := range all {
-			low := strings.ToLower(k)
-			if strings.Contains(low, "key") || strings.Contains(low, "secret") || strings.Contains(low, "token") {
-				continue
-			}
-			safe[k] = v
-		}
-		if key := pathPart; key != "" {
-			out, err := marshalJSON(map[string]any{"key": key, "value": safe[key]})
-			return out, true, err
-		}
-		out, err := marshalJSON(map[string]any{"engine": "asterlab-live", "prefs": safe})
-		return out, true, err
-
-	case "app":
-		out, err := marshalJSON(map[string]any{
-			"engine":   "asterlab-live",
-			"doc_path": a.p.path(),
-			"mode_lab": a.p.modeLab(),
-			"dirty":    a.hasUnsavedDraft(),
-		})
-		return out, true, err
-	}
-	return "", false, nil
-}
-
-// --- Atomic JSON/JSONL persistence utilities ---
-
-func resolveRecordID(hostPart, pathPart string, fields map[string]any, defaultHost string) string {
-	if id := strField(fields, "id"); id != "" {
-		return id
-	}
-	if pathPart != "" {
-		return pathPart
-	}
-	if hostPart != "" && hostPart != "upsert" && hostPart != "add" && hostPart != "new" && hostPart != defaultHost && hostPart != "item" && hostPart != "box" && hostPart != "boxes" && hostPart != "done" {
-		return hostPart
-	}
-	return ""
 }
 
 func slugID(prefix, raw string) string {
@@ -725,141 +106,211 @@ func slugID(prefix, raw string) string {
 	return s
 }
 
-func mergeMaps(base, overlay map[string]any) map[string]any {
-	out := make(map[string]any, len(base)+len(overlay)+4)
-	for k, v := range base {
-		out[k] = v
+func (a *adapter) notifyWorkspaceMutated(scheme, id string) {
+	if a.p.OnWorkspaceMutated != nil {
+		a.p.OnWorkspaceMutated(scheme, id)
 	}
-	for k, v := range overlay {
-		out[k] = v
+	if a.p.Bridge != nil {
+		a.p.Bridge.NotifyDomainMutated(scheme)
 	}
-	return out
 }
 
-func findLatestJSONLRecord(path, wantType, id string) map[string]any {
-	f, err := os.Open(path)
+// legacyEditToActionRequest maps legacy `edit(uri, argsJSON)` calls onto
+// canonical WorkspaceBus `host.ActionRequest`s so older callers and tests stay
+// 100% compatible while persisting exclusively to real canonical AsterLab stores.
+func legacyEditToActionRequest(rawURI, argsJSON string) (host.ActionRequest, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURI))
 	if err != nil {
-		return nil
+		return host.ActionRequest{}, fmt.Errorf("[INVALID_ARGS] invalid workspace URI %q: %w", rawURI, err)
 	}
-	defer f.Close()
-	var found map[string]any
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 16*1024), 4*1024*1024)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
+	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
+	hostPart := strings.ToLower(strings.TrimSpace(u.Host))
+	pathPart := strings.Trim(strings.TrimPrefix(u.Path, "/"), "/")
+
+	payload, fields, err := decodeWorkspacePayload(argsJSON)
+	if err != nil {
+		return host.ActionRequest{}, err
+	}
+	actHint := strings.ToLower(strings.TrimSpace(payload.Action))
+
+	switch scheme {
+	case "pantry":
+		if hostPart == "box" || hostPart == "boxes" || strings.EqualFold(strField(fields, "type"), "box") {
+			target := "pantry://boxes"
+			if pathPart != "" {
+				target = "pantry://box/" + pathPart
+			}
+			return host.ActionRequest{Action: "pantry.box_upsert", Target: target, Params: fields}, nil
 		}
-		var m map[string]any
-		if json.Unmarshal([]byte(line), &m) != nil {
-			continue
+		target := "pantry://items"
+		if pathPart != "" {
+			target = "pantry://item/" + pathPart
+		} else if hostPart != "" && hostPart != "reagent" && hostPart != "item" && hostPart != "items" && hostPart != "upsert" && hostPart != "add" && hostPart != "new" {
+			target = "pantry://item/" + hostPart
 		}
-		if rid, _ := m["id"].(string); rid != id {
-			continue
+		return host.ActionRequest{Action: "pantry.upsert", Target: target, Params: fields}, nil
+
+	case "vivarium":
+		target := "vivarium://cages"
+		action := "vivarium.create"
+		if pathPart != "" {
+			target = "vivarium://cage/" + pathPart
+			action = "vivarium.update"
+		} else if hostPart != "" && hostPart != "cage" && hostPart != "cages" && hostPart != "create" && hostPart != "new" {
+			target = "vivarium://cage/" + hostPart
+			action = "vivarium.update"
 		}
-		if wantType != "" {
-			if rt, _ := m["type"].(string); !strings.EqualFold(rt, wantType) {
-				continue
+		return host.ActionRequest{Action: action, Target: target, Params: fields}, nil
+
+	case "calendar":
+		if hostPart == "done" {
+			return host.ActionRequest{Action: "calendar.toggle_done", Target: "calendar://event/" + pathPart, Params: fields}, nil
+		}
+		target := "calendar://events"
+		if pathPart != "" {
+			target = "calendar://event/" + pathPart
+		}
+		return host.ActionRequest{Action: "calendar.create_event", Target: target, Params: fields}, nil
+
+	case "timer":
+		verb := actHint
+		if verb == "" {
+			switch hostPart {
+			case "start", "pause", "resume", "reset", "stop", "set":
+				verb = hostPart
+			default:
+				verb = strings.ToLower(strField(fields, "command", "state"))
 			}
 		}
-		found = m
+		if verb == "" {
+			verb = "start"
+		}
+		if verb == "stop" {
+			verb = "pause"
+		}
+		id := firstNonEmptyStr(pathPart, strField(fields, "id"), "bench-timer")
+		if hostPart != "" && hostPart != verb && hostPart != "stop" && pathPart == "" {
+			id = hostPart
+		}
+		return host.ActionRequest{
+			Action: "timer." + verb,
+			Target: "timer://timer/" + id,
+			Params: fields,
+		}, nil
+
+	case "run":
+		verb := actHint
+		if verb == "" {
+			verb = hostPart
+		}
+		switch verb {
+		case "check", "lab.check":
+			if pathPart != "" && strField(fields, "target_block_id") == "" {
+				fields["target_block_id"] = pathPart
+			}
+			return host.ActionRequest{Action: "run.check", Target: "run://current", Params: fields}, nil
+		case "actual", "param_actual", "lab.param_actual":
+			if pathPart != "" && strField(fields, "target_block_id") == "" {
+				fields["target_block_id"] = pathPart
+			}
+			return host.ActionRequest{Action: "run.actual", Target: "run://current", Params: fields}, nil
+		case "plate_exclude", "lab.plate_exclude":
+			if pathPart != "" && strField(fields, "plate_id") == "" {
+				fields["plate_id"] = pathPart
+			}
+			return host.ActionRequest{Action: "run.exclude_wells", Target: "run://current", Params: fields}, nil
+		case "unblind":
+			return host.ActionRequest{Action: "run.unblind", Target: "run://current", Params: fields}, nil
+		default:
+			return host.ActionRequest{}, fmt.Errorf("[INVALID_ARGS] unsupported run:// action %q", verb)
+		}
+
+	case "krt":
+		target := "krt://rows"
+		if pathPart != "" {
+			target = "krt://row/" + pathPart
+		}
+		return host.ActionRequest{Action: "krt.upsert_row", Target: target, Params: fields}, nil
+
+	case "gallery":
+		rawPath := pathPart
+		if rawPath == "" {
+			rawPath = strField(fields, "rel_path", "path", "file")
+		}
+		id, sErr := sanitizePhotoID(rawPath)
+		if sErr != nil {
+			return host.ActionRequest{}, sErr
+		}
+		return host.ActionRequest{Action: "gallery.update", Target: "gallery://photo/" + id, Params: fields}, nil
+
+	case "app", "ui":
+		verb := actHint
+		if verb == "" {
+			verb = hostPart
+		}
+		tgt := firstNonEmptyStr(pathPart, strField(fields, "target", "page", "file", "block_id", "tab"))
+		if tgt == "" {
+			return host.ActionRequest{}, fmt.Errorf("[INVALID_ARGS] app://%s requires a target", verb)
+		}
+		fields["_legacy_app_action"] = verb
+		fields["_legacy_app_target"] = tgt
+		switch verb {
+		case "navigate", "open", "focus", "open_file":
+			return host.ActionRequest{Action: "ui.open", Target: "ui://state", Params: fields}, nil
+		case "mode":
+			fields["mode"] = tgt
+			return host.ActionRequest{Action: "ui.set_mode", Target: "ui://state", Params: fields}, nil
+		case "export":
+			fields["format"] = tgt
+			return host.ActionRequest{Action: "ui.export", Target: "ui://state", Params: fields}, nil
+		default:
+			return host.ActionRequest{}, fmt.Errorf("[INVALID_ARGS] unsupported app:// action %q", verb)
+		}
+
+	case "cfg":
+		key := pathPart
+		if key == "" && hostPart != "" && hostPart != "set" && hostPart != "prefs" && hostPart != "settings" {
+			key = hostPart
+		}
+		if key == "" {
+			key = strField(fields, "key")
+		}
+		fields["key"] = key
+		return host.ActionRequest{Action: "cfg.set", Target: "cfg://key/" + key, Params: fields}, nil
+
+	default:
+		return host.ActionRequest{}, fmt.Errorf("[UNSUPPORTED_SCHEME] workspace edit is not supported for scheme %q", scheme)
 	}
-	return found
 }
 
-func loadAllLatestJSONL(path string) []map[string]any {
-	f, err := os.Open(path)
+// PrepareWorkspaceEdit implements host.WorkspaceMutateHost as a backward-compatible
+// shim forwarding all non-doc workspace edits into WorkspaceBus.
+func (a *adapter) PrepareWorkspaceEdit(uri, argsJSON string) (diffPreview string, autoApprove bool, err error) {
+	req, err := legacyEditToActionRequest(uri, argsJSON)
 	if err != nil {
-		return nil
+		return "", false, err
 	}
-	defer f.Close()
-	byID := map[string]map[string]any{}
-	var order []string
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 16*1024), 4*1024*1024)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-		var m map[string]any
-		if json.Unmarshal([]byte(line), &m) != nil {
-			continue
-		}
-		id, _ := m["id"].(string)
-		if id == "" {
-			continue
-		}
-		if _, ok := byID[id]; !ok {
-			order = append(order, id)
-		}
-		byID[id] = m
+	prep, err := a.PrepareWorkspaceAction(context.Background(), req)
+	if err != nil {
+		return "", false, err
 	}
-	out := make([]map[string]any, 0, len(order))
-	for _, id := range order {
-		out = append(out, byID[id])
-	}
-	return out
+	return prep.DiffPreview, prep.AutoApprove, nil
 }
 
-func filterMapRecords(items []map[string]any, qLower string) []map[string]any {
-	if qLower == "" {
-		return items
-	}
-	var out []map[string]any
-	for _, it := range items {
-		b, _ := json.Marshal(it)
-		if strings.Contains(strings.ToLower(string(b)), qLower) {
-			out = append(out, it)
-		}
-	}
-	return out
-}
-
-func appendJSONLRecord(path string, rec map[string]any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	b, err := json.Marshal(rec)
+// CommitWorkspaceEdit implements host.WorkspaceMutateHost as a backward-compatible
+// shim forwarding into WorkspaceBus.
+func (a *adapter) CommitWorkspaceEdit(uri, argsJSON string) (string, error) {
+	req, err := legacyEditToActionRequest(uri, argsJSON)
 	if err != nil {
-		return err
+		return "", err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	prep, err := a.PrepareWorkspaceAction(context.Background(), req)
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer f.Close()
-	_, err = f.Write(append(b, '\n'))
-	return err
-}
-
-func loadJSONMap(path string) map[string]any {
-	b, err := os.ReadFile(path)
+	res, err := a.CommitWorkspaceAction(context.Background(), prep)
 	if err != nil {
-		return map[string]any{}
+		return "", err
 	}
-	var m map[string]any
-	if err := json.Unmarshal(b, &m); err != nil || m == nil {
-		return map[string]any{}
-	}
-	return m
-}
-
-func writeAtomicJSON(path string, v any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return marshalJSON(res)
 }
