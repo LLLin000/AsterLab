@@ -1132,6 +1132,7 @@ func (s *Shell) renderDaySwimlanesView(
 					style.Width(style.Fill),
 					style.Height(totalGridH),
 				)
+				s.dayAxisRepaint = func() { axisBox.Repaint() }
 				axisBox.Draw(func(p *ui.Painter, r ui.Rect) {
 					s.dayAxisBounds = r
 					gridW := r.W - gutterW
@@ -1250,7 +1251,7 @@ func (s *Shell) renderDaySwimlanesView(
 								startY := r.Y + (float32(s.dayDrag.origStartMin)-float32(dayViewStartHr*60))*pxPerMin
 								endMin := s.dayDrag.origStartMin + s.dayDrag.previewDurMin
 								targetY = r.Y + (float32(endMin)-float32(dayViewStartHr*60))*pxPerMin
-								if s.dayDrag.kind == dayDragMilestonePull && len(lanes) > 0 && s.dayDrag.laneIdx >= 0 && s.dayDrag.laneIdx < len(lanes) {
+								if len(lanes) > 0 && s.dayDrag.laneIdx >= 0 && s.dayDrag.laneIdx < len(lanes) {
 									gridW := r.W - gutterW
 									laneW := gridW / float32(len(lanes))
 									if useHScroll {
@@ -1261,7 +1262,7 @@ func (s *Shell) renderDaySwimlanesView(
 									lh := targetY - startY
 									if lw > 4 && lh > 2 {
 										accent := lanes[s.dayDrag.laneIdx].Accent
-										p.Fill(ui.Rect{X: lx, Y: startY, W: lw, H: lh}, accent.Alpha(0.16), float32(tok.ControlRadius))
+										p.Fill(ui.Rect{X: lx, Y: startY, W: lw, H: lh}, accent.Alpha(0.14), float32(tok.ControlRadius))
 										p.StrokeDashed(ui.Rect{X: lx, Y: startY, W: lw, H: lh}, accent, float32(tok.ControlRadius), 1.5)
 									}
 								}
@@ -1269,6 +1270,21 @@ func (s *Shell) renderDaySwimlanesView(
 						case dayDragMoveAt:
 							badgeText = formatClockHHMM(s.dayDrag.previewStartMin)
 							targetY = r.Y + (float32(s.dayDrag.previewStartMin)-float32(dayViewStartHr*60))*pxPerMin
+							if len(lanes) > 0 && s.dayDrag.laneIdx >= 0 && s.dayDrag.laneIdx < len(lanes) {
+								gridW := r.W - gutterW
+								laneW := gridW / float32(len(lanes))
+								if useHScroll {
+									laneW = laneMinW
+								}
+								lx := r.X + gutterW + float32(s.dayDrag.laneIdx)*laneW + float32(tok.Spacing4)
+								lw := laneW - float32(tok.Spacing8)
+								lh := max(float32(tok.Spacing24), float32(s.dayDrag.origDurMin)*pxPerMin)
+								if lw > 4 && lh > 2 {
+									accent := lanes[s.dayDrag.laneIdx].Accent
+									p.Fill(ui.Rect{X: lx, Y: targetY, W: lw, H: lh}, accent.Alpha(0.14), float32(tok.ControlRadius))
+									p.StrokeDashed(ui.Rect{X: lx, Y: targetY, W: lw, H: lh}, accent, float32(tok.ControlRadius), 1.5)
+								}
+							}
 						}
 						if badgeText != "" {
 							p.Fill(ui.Rect{X: r.X + gutterW, Y: targetY - 0.75, W: r.W - gutterW, H: 1.5}, tok.Accent.Alpha(0.75), 0)
@@ -1450,7 +1466,9 @@ func (s *Shell) renderDayUntimedStrip(tok theme.Tokens, untimed []dayUntimedEntr
 					} else {
 						s.dayUntimedDrag.hoverValid = false
 					}
-					s.Invalidate()
+					if s.dayAxisRepaint != nil {
+						s.dayAxisRepaint()
+					}
 				case ui.PointerRelease:
 					if !s.dayUntimedDrag.active {
 						return
@@ -1653,7 +1671,9 @@ func (s *Shell) renderDaySwimlaneStep(
 					} else {
 						s.dayDrag.previewDurMin = 0
 					}
-					s.Invalidate()
+					if s.dayAxisRepaint != nil {
+						s.dayAxisRepaint()
+					}
 				case ui.PointerRelease:
 					if !s.dayDrag.active || s.dayDrag.kind != dayDragMilestonePull {
 						return
@@ -1785,7 +1805,9 @@ func (s *Shell) renderDaySwimlaneStep(
 						float64(s.dayDrag.origStartMin)+float64(dy)/float64(pxPerMin),
 						snapUnit, dayViewStartHr, dayViewEndHr,
 					)
-					s.Invalidate()
+					if s.dayAxisRepaint != nil {
+						s.dayAxisRepaint()
+					}
 				}
 			case ui.PointerRelease:
 				if !s.dayDrag.active || s.dayDrag.kind != dayDragMoveAt {
@@ -1996,7 +2018,9 @@ func (s *Shell) renderDaySwimlaneStep(
 						float64(s.dayDrag.origDurMin)+float64(dy)/float64(pxPerMin),
 						snapUnit,
 					)
-					s.Invalidate()
+					if s.dayAxisRepaint != nil {
+						s.dayAxisRepaint()
+					}
 				}
 			case ui.PointerRelease:
 				if !s.dayDrag.active || s.dayDrag.kind != dayDragResize {

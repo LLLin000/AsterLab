@@ -471,7 +471,11 @@ func (s *Shell) calendarHomeView() {
 				continue
 			}
 			if strings.TrimSpace(exp.Date) == "" {
-				exp.Date = todayYMD
+				if exp.Stage == StageInProgress {
+					exp.Date = todayYMD
+				} else {
+					continue
+				}
 			}
 			byDate[exp.Date] = append(byDate[exp.Date], exp)
 			fk := firstNonEmptyStr(exp.FilePath, exp.DesignID, exp.ID)
@@ -2531,6 +2535,7 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 			// updates hover state only when the 5-min/30-min snapped line actually changes so
 			// horizontal pointer sweeps across columns cost zero full-window rebuilds.
 			axisBox := ui.Box().Key("wk-axis-canvas").Label("周视图时间轴").Style(style.Width(style.Fill), style.Height(totalGridH))
+			s.weekAxisRepaint = func() { axisBox.Repaint() }
 			axisBox.OnHover(func(in bool) {
 				if !in || s.AnyModalOpen() {
 					s.weekHoverOn = false
@@ -3465,7 +3470,9 @@ func (s *Shell) renderWeekAllDayPill(tok theme.Tokens, ymd string, pill weekAllD
 					} else {
 						s.weekUntimedDrag.hoverValid = false
 					}
-					s.Invalidate()
+					if s.weekAxisRepaint != nil {
+						s.weekAxisRepaint()
+					}
 				}
 			case ui.PointerRelease:
 				if !s.weekUntimedDrag.active {

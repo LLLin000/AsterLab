@@ -389,8 +389,10 @@ type Shell struct {
 	weekHoverSnapped             bool
 	weekUntimedDrag              weekUntimedDragState
 	weekAxisBounds               ui.Rect
+	weekAxisRepaint              func()
 	dayDrag                      dayStepDragState
 	dayAxisBounds                ui.Rect
+	dayAxisRepaint               func()
 	dayUntimedDrag               dayUntimedDragState
 
 	ShowAllRuns              bool

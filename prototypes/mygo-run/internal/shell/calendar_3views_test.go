@@ -693,3 +693,89 @@ func TestCalendar3Views_ScreenshotsExport(t *testing.T) {
 	}
 }
 
+func TestCalendar3Views_DayViewMultiFrameResizeAndMoveDrag(t *testing.T) {
+	type durCall struct {
+		rel, step string
+		dur       int
+	}
+	var durCalls []durCall
+	var atCalls []struct{ rel, step, at string }
+
+	s := &Shell{
+		TodayDate:      "2026-07-20",
+		SelectedDate:   "2026-07-20",
+		CalendarCursor: "2026-07-20",
+		CalendarMode:   2,
+		Experiments: []ExperimentItem{
+			{
+				ID:           "proj/wb.md",
+				FilePath:     "proj/wb.md",
+				Title:        "WB · CD31 蛋白验证",
+				Date:         "2026-07-20",
+				StartTimeSet: true,
+				StartHour:    9.5,
+				Stage:        StageReady,
+				DaySteps: []CalendarDayStep{
+					{StepID: "wb1", Title: "上样与 SDS-PAGE 准备", DateYMD: "2026-07-20", DayOffset: 0, AtHHMM: "09:30", StartMin: 9*60 + 30, HasDuration: true, DurationMin: 30, ActionKind: "hands_on"},
+				},
+			},
+		},
+		OnCalendarStepUpdateDuration: func(relPath, stepID string, durationMin int) {
+			durCalls = append(durCalls, durCall{relPath, stepID, durationMin})
+		},
+		OnCalendarStepUpdateAt: func(relPath, stepID, atHHMM string) {
+			atCalls = append(atCalls, struct{ rel, step, at string }{relPath, stepID, atHHMM})
+		},
+	}
+	s.OpenCalendarTab()
+
+	tt := render(s.page, 1280, 900)
+	tt.Frame()
+	tt.Frame()
+
+	// 1. Multi-frame resize drag (30m -> 75m via +54px over 8 frames)
+	handleRect, okHandle := tt.Find("调节时长 上样与 SDS-PAGE 准备")
+	if !okHandle {
+		t.Fatalf("missing resize handle")
+	}
+	from := rectCenter(handleRect)
+	to := ui.Point{X: from.X, Y: from.Y + 54}
+	tt.PressButton(from, 0, 1)
+	for i := 1; i <= 8; i++ {
+		frac := float32(i) / 8.0
+		tt.MoveTo(ui.Point{X: from.X + (to.X-from.X)*frac, Y: from.Y + (to.Y-from.Y)*frac})
+	}
+	tt.ReleaseButton(to, 0)
+	tt.Frame()
+
+	if s.dayDrag.active {
+		t.Fatalf("dayDrag stayed active after multi-frame resize release: %+v", s.dayDrag)
+	}
+	if len(durCalls) != 1 || durCalls[0].dur != 75 {
+		t.Fatalf("expected multi-frame resize duration=75m, got calls=%+v step=%+v", durCalls, s.Experiments[0].DaySteps[0])
+	}
+
+	// 2. Multi-frame body move drag (09:30 -> 10:00 via +36px over 8 frames)
+	cardRect, okCard := tt.Find("上样与 SDS-PAGE 准备")
+	if !okCard {
+		t.Fatalf("missing card after resize")
+	}
+	moveFrom := ui.Point{X: cardRect.X + cardRect.W*0.5, Y: cardRect.Y + cardRect.H - 20}
+	moveTo := ui.Point{X: moveFrom.X, Y: moveFrom.Y + 36}
+	tt.PressButton(moveFrom, 0, 1)
+	for i := 1; i <= 8; i++ {
+		frac := float32(i) / 8.0
+		tt.MoveTo(ui.Point{X: moveFrom.X, Y: moveFrom.Y + (moveTo.Y-moveFrom.Y)*frac})
+	}
+	tt.ReleaseButton(moveTo, 0)
+	tt.Frame()
+
+	if s.dayDrag.active {
+		t.Fatalf("dayDrag stayed active after multi-frame move release: %+v", s.dayDrag)
+	}
+	if len(atCalls) != 1 || atCalls[0].at != "10:00" {
+		t.Fatalf("expected multi-frame move at=10:00, got calls=%+v step=%+v", atCalls, s.Experiments[0].DaySteps[0])
+	}
+}
+
+

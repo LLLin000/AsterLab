@@ -373,20 +373,20 @@ func estimateProportionalTextWidth(s string, fontSize float32) float32 {
 		case r == ' ':
 			w += fontSize * 0.28
 		case r == '.' || r == ',' || r == ':' || r == ';' || r == '!' || r == '\'' || r == 'i' || r == 'l' || r == 'I' || r == '|' || r == '·':
-			w += fontSize * 0.30
+			w += fontSize * 0.36
 		case r == '(' || r == ')' || r == '[' || r == ']' || r == '/' || r == '-' || r == '°' || r == 't' || r == 'f' || r == 'r' || r == 'j':
-			w += fontSize * 0.38
+			w += fontSize * 0.45
 		case r == '–' || r == '−' || r == '+' || r == '=' || r == '~' || r == '≈' || r == '±' || r == '×' || r == '≤' || r == '≥' || r == '≠' || r == '÷':
-			w += fontSize * 0.56
+			w += fontSize * 0.68
 		case (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z'):
-			w += fontSize * 0.54
-		case r >= 'A' && r <= 'Z':
 			w += fontSize * 0.66
+		case r >= 'A' && r <= 'Z':
+			w += fontSize * 0.78
 		case unicode.Is(unicode.Han, r) || (r >= 0x3000 && r <= 0x303F) || (r >= 0xFF00 && r <= 0xFFEF):
-			w += fontSize * 1.00
+			w += fontSize * 1.04
 		default:
 			// Greek letters, math symbols, Latin extended, etc.
-			w += fontSize * 0.58
+			w += fontSize * 0.68
 		}
 	}
 	return w
@@ -402,7 +402,7 @@ func measureInlineTextSpanWidth(text string, fontSize float32, _ bool) float32 {
 // measureInlineLatexWidth returns a snug pixel width for an inline `$...$` replacement slot
 // so rendered math never clips and never leaves a giant trailing blank gap before punctuation.
 func measureInlineLatexWidth(tok theme.Tokens, expr, pretty string, use2D bool, baseSize float32) float32 {
-	padX := float32(tok.Spacing4)*1.5 + 3
+	padX := float32(tok.Spacing8) + 6
 	if use2D {
 		w := measureInlineTextSpanWidth(pretty, baseSize, true) + padX
 		if strings.Contains(expr, `\frac`) || strings.Contains(expr, `\dfrac`) {
@@ -424,9 +424,9 @@ func measureInlineLatexWidth(tok theme.Tokens, expr, pretty string, use2D bool, 
 	var total float32
 	for _, r := range runs {
 		if r.Kind == scriptSup || r.Kind == scriptSub {
-			total += measureInlineTextSpanWidth(r.Text, scriptSize, false)
+			total += measureInlineTextSpanWidth(r.Text, scriptSize, false) + 2
 		} else {
-			total += measureInlineTextSpanWidth(r.Text, baseSize, true)
+			total += measureInlineTextSpanWidth(r.Text, baseSize, true) + 1
 		}
 	}
 	w := total + padX
@@ -452,23 +452,23 @@ func renderNativeScriptRow(tok theme.Tokens, expr string, baseSize float32, col 
 		for _, r := range runs {
 			switch r.Kind {
 			case scriptSup:
-				ui.Box().Style(style.Padding(0, 0, offset, 0), style.AlignSelf(style.Start)).Children(func() {
-					attrs := []style.Attr{style.FontSize(scriptSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true)}
+				ui.Box().Style(style.Padding(0, 0, offset, 0), style.AlignSelf(style.Start), style.NoShrink(true)).Children(func() {
+					attrs := []style.Attr{style.FontSize(scriptSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true)}
 					if bold {
 						attrs = append(attrs, style.FontWeight(style.Bold))
 					}
 					ui.Text(r.Text).Style(attrs...)
 				})
 			case scriptSub:
-				ui.Box().Style(style.Padding(offset, 0, 0, 0), style.AlignSelf(style.End)).Children(func() {
-					attrs := []style.Attr{style.FontSize(scriptSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true)}
+				ui.Box().Style(style.Padding(offset, 0, 0, 0), style.AlignSelf(style.End), style.NoShrink(true)).Children(func() {
+					attrs := []style.Attr{style.FontSize(scriptSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true)}
 					if bold {
 						attrs = append(attrs, style.FontWeight(style.Bold))
 					}
 					ui.Text(r.Text).Style(attrs...)
 				})
 			default:
-				attrs := []style.Attr{style.FontSize(baseSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true)}
+				attrs := []style.Attr{style.FontSize(baseSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true)}
 				if italic {
 					attrs = append(attrs, style.Italic(true))
 				}
