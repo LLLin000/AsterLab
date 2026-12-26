@@ -28,6 +28,7 @@ import (
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/internal/vault"
 	"asterlab-mygo-prototype/modules/runs"
+	asternous "github.com/LLLin000/AsterNous"
 	nousui "github.com/LLLin000/AsterNous/ui"
 )
 
@@ -659,6 +660,7 @@ type Shell struct {
 	nousOpen               *ui.Signal[bool]
 	nousDockedSettings     *ui.Signal[bool]
 	nousStaticOrb          bool
+	lastScientificPageCtx  asternous.ActivePageContext
 	RenderTabContent        func(*PaneNode, WorkspaceTab)
 	RenderOutlineFooter     func(tok theme.Tokens)
 	RenderMobileMaterials   func(tok theme.Tokens)

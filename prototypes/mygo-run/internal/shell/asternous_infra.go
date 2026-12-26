@@ -100,20 +100,36 @@ func (s *Shell) nousDraftStoragePath() string {
 	return filepath.Join(vp, ".asterlab", "nous_drafts.json")
 }
 
+func cloneActivePageContext(ctx asternous.ActivePageContext) asternous.ActivePageContext {
+	if len(ctx.SelectedURIs) > 0 {
+		ctx.SelectedURIs = append([]string(nil), ctx.SelectedURIs...)
+	}
+	return ctx
+}
+
+func (s *Shell) rememberScientificPageContext(ctx asternous.ActivePageContext) asternous.ActivePageContext {
+	if s != nil {
+		s.lastScientificPageCtx = cloneActivePageContext(ctx)
+	}
+	return ctx
+}
+
 // BuildActivePageContext projects the user's currently active AsterLab page,
 // document mode, focus step, and live selections (vivarium cages, pantry items,
 // gallery photo, or active document selection) into AsterNous's KV-cache-safe
-// ActivePageContext.
+// ActivePageContext. When a main-workspace TabChat is active, it preserves the
+// last non-chat scientific page/document context (or returns zero if none yet)
+// rather than showing a self-referential pill for the chat tab itself.
 func (s *Shell) BuildActivePageContext() asternous.ActivePageContext {
 	if s == nil {
 		return asternous.ActivePageContext{}
 	}
 	if s.IsKRTModalOpen != nil && s.IsKRTModalOpen() {
-		return asternous.ActivePageContext{
+		return s.rememberScientificPageContext(asternous.ActivePageContext{
 			PageKind:     "krt",
 			PageTitle:    "关键资源表",
 			SelectedURIs: []string{"krt://table"},
-		}
+		})
 	}
 	if s.VaultSettingsOpen {
 		return asternous.ActivePageContext{
@@ -146,7 +162,7 @@ func (s *Shell) BuildActivePageContext() asternous.ActivePageContext {
 			ctx.SelectedSummary = d
 			ctx.SelectedURIs = []string{"calendar://date/" + d}
 		}
-		return ctx
+		return s.rememberScientificPageContext(ctx)
 	case TabGallery:
 		ctx := asternous.ActivePageContext{
 			PageKind:  "gallery",
@@ -168,7 +184,7 @@ func (s *Shell) BuildActivePageContext() asternous.ActivePageContext {
 				}
 			}
 		}
-		return ctx
+		return s.rememberScientificPageContext(ctx)
 	case TabPantry, TabWorkbench:
 		sub := strings.ToLower(strings.TrimSpace(s.ActiveWorkbenchSubTarget))
 		isVivarium := sub == tools.SubTargetVivarium || strings.HasPrefix(sub, "cage:")
@@ -193,7 +209,7 @@ func (s *Shell) BuildActivePageContext() asternous.ActivePageContext {
 			if len(ctx.SelectedURIs) > 0 {
 				ctx.SelectedSummary = fmt.Sprintf("已选 %d 个笼位", len(ctx.SelectedURIs))
 			}
-			return ctx
+			return s.rememberScientificPageContext(ctx)
 		}
 		ctx := asternous.ActivePageContext{
 			PageKind:  "pantry",
@@ -207,12 +223,9 @@ func (s *Shell) BuildActivePageContext() asternous.ActivePageContext {
 		if len(ctx.SelectedURIs) > 0 {
 			ctx.SelectedSummary = fmt.Sprintf("已选 %d 项试剂", len(ctx.SelectedURIs))
 		}
-		return ctx
+		return s.rememberScientificPageContext(ctx)
 	case TabChat:
-		return asternous.ActivePageContext{
-			PageKind:  "chat",
-			PageTitle: firstNonEmptyStr(tab.Title, "AsterNous 对话"),
-		}
+		return cloneActivePageContext(s.lastScientificPageCtx)
 	default:
 		// TabFile (Design editor vs Bench Run mode)
 		modeLab := tab.Mode == ModeLab
@@ -243,7 +256,7 @@ func (s *Shell) BuildActivePageContext() asternous.ActivePageContext {
 		if sel != "" {
 			ctx.SelectedSummary = sel
 		}
-		return ctx
+		return s.rememberScientificPageContext(ctx)
 	}
 }
 

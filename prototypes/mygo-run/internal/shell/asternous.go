@@ -624,6 +624,7 @@ func (s *Shell) resetNousForVault() {
 		return
 	}
 	s.CloseNous()
+	s.lastScientificPageCtx = asternous.ActivePageContext{}
 	nousPendingSelection.set(s, nousSelectionBinding{})
 	if s.nousDockedSettings != nil {
 		s.nousDockedSettings.Set(false)

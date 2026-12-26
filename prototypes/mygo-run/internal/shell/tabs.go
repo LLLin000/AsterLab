@@ -813,6 +813,11 @@ func (s *Shell) SwitchTabInPane(paneID, tabID string, recordHistory bool) {
 	}
 	for i := range pane.Tabs {
 		if pane.Tabs[i].ID == tabID {
+			if pane.Tabs[i].Kind == TabChat {
+				if prev := s.ActiveTab(); prev != nil && prev.Kind != TabChat {
+					_ = s.BuildActivePageContext()
+				}
+			}
 			pane.ActiveTabID = tabID
 			s.ActivePaneID = pane.ID
 			if recordHistory {

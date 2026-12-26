@@ -701,3 +701,138 @@ func TestHarnessInfra_TabChatRootOverlayAndEscapeCoherence(t *testing.T) {
 	}
 }
 
+func TestHarnessInfra_TabChatPreservesLastScientificPageContext(t *testing.T) {
+	isolateNousTestEnv(t)
+	vaultDir := t.TempDir()
+
+	bridge := &stubHarnessBridge{
+		selVivarium: []string{"cage-01"},
+	}
+
+	s := &Shell{
+		VaultPathInput: vaultDir,
+		nousStaticOrb:  true,
+		OutlineSteps: []OutlineItem{
+			{ID: "s1", Title: "加药处理 24h", IsStep: true, Active: true},
+		},
+	}
+	s.EnsureTabs()
+	s.SetNousWorkspaceBridge(bridge)
+	t.Cleanup(s.CloseNous)
+
+	mgr := s.NousSessionManager()
+	ms := mgr.NewSessionTab("Ki-67 免疫荧光配液")
+
+	// 1. Opening TabChat before visiting any scientific page returns an empty
+	//    ActivePageContext instead of echoing the chat tab's own title.
+	s.OpenChatTab(ms.ID)
+	if got := s.BuildActivePageContext(); !got.IsZero() {
+		t.Fatalf("expected zero ActivePageContext when TabChat opened with no prior scientific page, got %+v", got)
+	}
+	if got := ms.Store.ActivePageContext.Peek(); !got.IsZero() {
+		t.Fatalf("expected zero store ActivePageContext on fresh TabChat, got %+v", got)
+	}
+
+	// 2. Open a scientific document, then switch to TabChat -> Context Pill preserves
+	//    the scientific document (CCK8-增殖检测.asterml), never the chat title.
+	s.OpenFileInPane(s.ActivePaneID, "exp/cck8.asterml", "CCK8-增殖检测.asterml", ModeEdit, false)
+	if got := s.BuildActivePageContext(); got.PageKind != "editor" || got.PageTitle != "CCK8-增殖检测.asterml" {
+		t.Fatalf("expected editor ActivePageContext for CCK8 doc, got %+v", got)
+	}
+	s.OpenChatTab(ms.ID)
+	got := s.BuildActivePageContext()
+	if got.PageKind != "editor" || got.PageTitle != "CCK8-增殖检测.asterml" || got.FocusStep != "加药处理 24h" {
+		t.Fatalf("expected TabChat to preserve CCK8 document ActivePageContext, got %+v", got)
+	}
+	if storeCtx := ms.Store.ActivePageContext.Peek(); storeCtx.PageKind != "editor" || storeCtx.PageTitle != "CCK8-增殖检测.asterml" {
+		t.Fatalf("expected TabChat store ActivePageContext to preserve CCK8 doc, got %+v", storeCtx)
+	}
+
+	// Verify headless render of TabChat shows the preserved document pill and not a self-referential pill.
+	ttChat := ui.NewTester(func() {
+		tok := theme.GetTokens(ui.Current().Theme())
+		s.renderWorkspaceChatTab(tok, *s.ActiveTab())
+	}, 820, 640)
+	defer ttChat.Close()
+	ttChat.Frame()
+	if !ttChat.HasText("CCK8-增殖检测.asterml") {
+		t.Fatalf("expected TabChat Context Pill to render preserved scientific doc title, texts=%v", ttChat.Texts())
+	}
+
+	// 3. Switch to Vivarium (动物房), then back to TabChat -> preserves Vivarium + cage selection.
+	s.OpenWorkbench(string(tools.ToolPantry), tools.SubTargetVivarium)
+	s.OpenChatTab(ms.ID)
+	got = s.BuildActivePageContext()
+	if got.PageKind != "vivarium" || got.PageTitle != "动物房" || len(got.SelectedURIs) != 1 || got.SelectedURIs[0] != "vivarium://cage/cage-01" {
+		t.Fatalf("expected TabChat to preserve Vivarium ActivePageContext, got %+v", got)
+	}
+
+	// 4. Opening/closing Settings must not clobber lastScientificPageCtx.
+	s.VaultSettingsOpen = true
+	if settingsCtx := s.BuildActivePageContext(); settingsCtx.PageKind != "settings" {
+		t.Fatalf("expected settings PageKind while settings open, got %+v", settingsCtx)
+	}
+	s.VaultSettingsOpen = false
+	if afterSettings := s.BuildActivePageContext(); afterSettings.PageKind != "vivarium" || afterSettings.PageTitle != "动物房" {
+		t.Fatalf("expected TabChat to retain Vivarium after closing settings, got %+v", afterSettings)
+	}
+
+	// 5. Vault reset clears lastScientificPageCtx so stale docs never leak across vaults.
+	s.ResetWorkspaceForVault()
+	mgr2 := s.NousSessionManager()
+	ms2 := mgr2.NewSessionTab("新 Vault 对话")
+	s.OpenChatTab(ms2.ID)
+	if afterReset := s.BuildActivePageContext(); !afterReset.IsZero() {
+		t.Fatalf("expected ResetWorkspaceForVault to clear lastScientificPageCtx, got %+v", afterReset)
+	}
+}
+
+func TestHarnessInfra_MobileNousSheetComposerVisibleOnInitialOpen(t *testing.T) {
+	isolateNousTestEnv(t)
+	vaultDir := t.TempDir()
+
+	const (
+		phoneW = float32(390)
+		phoneH = float32(844)
+	)
+
+	s := &Shell{
+		VaultPathInput:      vaultDir,
+		nousStaticOrb:       true,
+		MobileNousSheetOpen: false,
+	}
+	s.EnsureTabs()
+	t.Cleanup(s.CloseNous)
+
+	tt := ui.NewTester(func() {
+		tok := theme.GetTokens(ui.Current().Theme())
+		s.renderMobileNousSheet(tok)
+	}, phoneW, phoneH)
+	defer tt.Close()
+	tt.Frame()
+
+	// Open the mobile AsterNous sheet and let the open timer + spring settle.
+	s.MobileNousSheetOpen = true
+	s.signalPool().Bool("mb-nous-sheet-open", &s.MobileNousSheetOpen).Set(true)
+	tt.Frame()
+	tt.Advance(20 * time.Millisecond)
+	tt.Frame()
+	for i := 0; i < 40 && tt.Animating(); i++ {
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+	}
+
+	composer, ok := tt.AccessNamed("实验指令输入")
+	if !ok {
+		t.Fatalf("expected composer input '实验指令输入' in mobile AsterNous sheet, texts=%v", tt.Texts())
+	}
+	b := composer.Bounds
+	if b.H <= 0 || b.W <= 0 {
+		t.Fatalf("expected non-empty composer bounds, got %+v", b)
+	}
+	if b.Y < 0 || b.Y+b.H > phoneH {
+		t.Fatalf("expected mobile AsterNous composer fully visible within viewport [0, %.0f] on initial open without dragging, got bounds %+v (bottom=%.1f)", phoneH, b, b.Y+b.H)
+	}
+}
+
+

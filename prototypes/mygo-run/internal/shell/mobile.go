@@ -3538,8 +3538,11 @@ func (s *Shell) renderMobileReviewShell(tok theme.Tokens, activePane *PaneNode, 
 
 func (s *Shell) renderMobileNousSheet(tok theme.Tokens) {
 	openSig := s.signalPool().Bool("mb-nous-sheet-open", &s.MobileNousSheetOpen)
+	// Use a single 0.92 detent (rest offset = 0%) so mobile.Sheet does not size
+	// the body to a taller max detent and translate the bottom composer below
+	// the viewport on initial open.
 	mobile.Sheet(openSig, mobile.SheetOptions{
-		Detents:    []float32{0.78, 0.94},
+		Detents:    []float32{0.92},
 		Background: tok.Surface,
 		Label:      "AsterNous 科研助手",
 	}, func() {
